@@ -38,10 +38,16 @@ foreach(old_library 5ed_app custom_5ed)
     file(REMOVE_RECURSE ${CMAKE_BINARY_DIR}/CMakeFiles/${old_library}.dir)
 endforeach()
 
+# FIVEED_GUI=OFF skips the window code and its libraries (X11, OpenGL, FreeType).
+# It builds the headless tests only. It is for machines without the -dev packages.
+option(FIVEED_GUI "Build the 5ed executable (needs X11, OpenGL, FreeType)" ON)
+
 find_package(Threads REQUIRED)
-find_package(X11 REQUIRED COMPONENTS Xfixes)
-find_package(OpenGL REQUIRED)
-find_package(Freetype REQUIRED)
+if(FIVEED_GUI)
+    find_package(X11 REQUIRED COMPONENTS Xfixes)
+    find_package(OpenGL REQUIRED)
+    find_package(Freetype REQUIRED)
+endif()
 
 # One include root: paths are base/, core/, custom/ and platform/.
 add_library(5ed_common INTERFACE)
@@ -93,20 +99,24 @@ target_link_libraries(5ed_core PRIVATE 5ed_common 5ed_base)
 ################################################################################
 # Platform layer: 5ed
 
+if(FIVEED_GUI)
 add_executable(5ed src/platform/linux/linux_5ed.cpp)
 target_compile_options(5ed PRIVATE -fno-threadsafe-statics)
 target_link_libraries(5ed PRIVATE 5ed_core 5ed_custom 5ed_common 5ed_base
     X11::X11 X11::Xfixes OpenGL::GL Freetype::Freetype ${CMAKE_DL_LIBS} m rt)
+endif()
 
 ################################################################################
 # Runtime files (fonts, themes, default config and bindings) beside the binary.
 
+if(FIVEED_GUI)
 add_custom_target(5ed_runtime_files ALL
     COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
             ${PROJECT_SOURCE_DIR}/ship_files ${CMAKE_BINARY_DIR}
     COMMENT "Copying ship_files"
     VERBATIM)
 add_dependencies(5ed 5ed_runtime_files)
+endif()
 
 ################################################################################
 # Developer tools are not part of the default build.
@@ -150,10 +160,12 @@ add_custom_target(check-commands
     VERBATIM)
 
 # The tools link 5ed_base too, so define-once also checks their objects.
+if(FIVEED_GUI)
 add_custom_target(check-structure
     COMMAND ${PROJECT_SOURCE_DIR}/scripts/check-structure.sh ${PROJECT_SOURCE_DIR} ${CMAKE_BINARY_DIR}
     VERBATIM)
 add_dependencies(check-structure 5ed check-tools)
+endif()
 
 # Parses a new project.5ed from setup_new_project, this repo's project.5ed and
 # the shipped config.5ed with the real config parser. Not part of ALL.
@@ -180,6 +192,7 @@ add_custom_target(check-command-line
     VERBATIM)
 
 # Security regression checks. See scripts/check-security.sh.
+if(FIVEED_GUI)
 add_custom_target(check-security
     COMMAND ${PROJECT_SOURCE_DIR}/scripts/check-security.sh ${PROJECT_SOURCE_DIR} ${CMAKE_BINARY_DIR}
     DEPENDS 5ed_base 5ed
@@ -199,3 +212,43 @@ add_custom_target(check-opengl
     COMMAND test_glx_fail
     DEPENDS test_opengl_context test_glx_fail
     VERBATIM)
+endif()
+
+################################################################################
+# ctest. Build the test programs first: cmake --build <dir> --target build-tests
+# The scripts that read the 5ed binary run only with FIVEED_GUI=ON.
+
+enable_testing()
+add_custom_target(build-tests)
+add_dependencies(build-tests test_project_file test_command_line check-tools)
+
+add_test(NAME check-commands
+    COMMAND ${PROJECT_SOURCE_DIR}/scripts/check-commands.sh ${PROJECT_SOURCE_DIR})
+add_test(NAME test-check-commands
+    COMMAND ${PROJECT_SOURCE_DIR}/scripts/test-check-commands.sh ${PROJECT_SOURCE_DIR})
+add_test(NAME project-file
+    COMMAND ${PROJECT_SOURCE_DIR}/scripts/test-project-file.sh ${PROJECT_SOURCE_DIR} ${CMAKE_BINARY_DIR})
+add_test(NAME command-line COMMAND test_command_line)
+
+if(FIVEED_GUI)
+    add_dependencies(build-tests 5ed test_opengl_context test_glx_fail)
+    add_test(NAME check-opengl
+        COMMAND ${PROJECT_SOURCE_DIR}/scripts/check-opengl.sh ${PROJECT_SOURCE_DIR})
+    add_test(NAME test-check-opengl
+        COMMAND ${PROJECT_SOURCE_DIR}/scripts/test-check-opengl.sh ${PROJECT_SOURCE_DIR})
+    add_test(NAME opengl-context COMMAND test_opengl_context)
+    add_test(NAME glx-fail COMMAND test_glx_fail)
+    add_test(NAME check-structure
+        COMMAND ${PROJECT_SOURCE_DIR}/scripts/check-structure.sh ${PROJECT_SOURCE_DIR} ${CMAKE_BINARY_DIR})
+    add_test(NAME test-check-structure
+        COMMAND ${PROJECT_SOURCE_DIR}/scripts/test-check-structure.sh ${PROJECT_SOURCE_DIR} ${CMAKE_BINARY_DIR})
+    add_test(NAME check-security
+        COMMAND ${PROJECT_SOURCE_DIR}/scripts/check-security.sh ${PROJECT_SOURCE_DIR} ${CMAKE_BINARY_DIR})
+    add_test(NAME test-check-security
+        COMMAND ${PROJECT_SOURCE_DIR}/scripts/test-check-security.sh ${PROJECT_SOURCE_DIR} ${CMAKE_BINARY_DIR})
+else()
+    add_test(NAME check-opengl
+        COMMAND ${PROJECT_SOURCE_DIR}/scripts/check-opengl.sh ${PROJECT_SOURCE_DIR})
+    add_test(NAME test-check-opengl
+        COMMAND ${PROJECT_SOURCE_DIR}/scripts/test-check-opengl.sh ${PROJECT_SOURCE_DIR})
+endif()

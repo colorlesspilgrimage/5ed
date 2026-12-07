@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build:
+    name: ${{ matrix.build_type }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        build_type: [Debug, Release]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            g++ cmake make binutils \
+            libx11-dev libxfixes-dev libgl-dev libfreetype-dev
+
+      - name: Compiler
+        run: g++ --version && cmake --version
+
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=${{ matrix.build_type }}
+
+      # Release goes through check-release-link.sh. It builds and fails when
+      # the IPO link prints "type of symbol ... changed".
+      - name: Build
+        run: |
+          if [ "${{ matrix.build_type }}" = Release ]; then
+            scripts/check-release-link.sh "$PWD" "$PWD/build"
+          else
+            cmake --build build -j"$(nproc)"
+          fi
+
+      - name: Build test programs and developer tools
+        run: cmake --build build --target build-tests -j"$(nproc)"
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
