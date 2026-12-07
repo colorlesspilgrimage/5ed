@@ -1226,12 +1226,8 @@ struct Scratch_Block{
   
   Scratch_Block(struct Thread_Context *tctx);
   Scratch_Block(struct Thread_Context *tctx, Arena *a1);
-  Scratch_Block(struct Thread_Context *tctx, Arena *a1, Arena *a2);
-  Scratch_Block(struct Thread_Context *tctx, Arena *a1, Arena *a2, Arena *a3);
   Scratch_Block(struct Application_Links *app);
   Scratch_Block(struct Application_Links *app, Arena *a1);
-  Scratch_Block(struct Application_Links *app, Arena *a1, Arena *a2);
-  Scratch_Block(struct Application_Links *app, Arena *a1, Arena *a2, Arena *a3);
   ~Scratch_Block();
   operator Arena*();
   void restore(void);
@@ -1239,7 +1235,6 @@ struct Scratch_Block{
 
 struct Temp_Memory_Block{
   Temp_Memory temp;
-  Temp_Memory_Block(Temp_Memory temp);
   Temp_Memory_Block(Arena *arena);
   ~Temp_Memory_Block();
   void restore(void);

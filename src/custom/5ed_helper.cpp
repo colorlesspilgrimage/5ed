@@ -1186,11 +1186,6 @@ Query_Bar_Group::Query_Bar_Group(Application_Links *app){
     this->view = get_active_view(app, Access_Always);
 }
 
-Query_Bar_Group::Query_Bar_Group(Application_Links *app, View_ID view){
-    this->app = app;
-    this->view = view;
-}
-
 Query_Bar_Group::~Query_Bar_Group(){
     clear_all_query_bars(this->app, this->view);
 }

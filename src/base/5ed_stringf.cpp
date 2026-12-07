@@ -44,21 +44,6 @@ push_u8_stringf(Arena *arena, char *format, ...){
 }
 
 void
-string_list_pushfv(Arena *arena, List_String_Const_char *list, char *format, va_list args){
-    String_Const_u8 string = push_stringfv(arena, format, args);
-    if (arena->alignment < sizeof(u64)){
-        push_align(arena, sizeof(u64));
-    }
-    string_list_push(arena, list, SCchar(string));
-}
-void
-string_list_pushf(Arena *arena, List_String_Const_char *list, char *format, ...){
-    va_list args;
-    va_start(args, format);
-    string_list_pushfv(arena, list, format, args);
-    va_end(args);
-}
-void
 string_list_pushfv(Arena *arena, List_String_Const_u8 *list, char *format, va_list args){
     String_Const_u8 string = push_u8_stringfv(arena, format, args);
     if (arena->alignment < sizeof(u64)){
@@ -295,10 +280,6 @@ date_time_format(Arena *arena, List_String_Const_u8 *list, String_Const_u8 forma
             string_list_push(arena, list, SCu8(start, ptr));
         }
     }
-}
-void
-date_time_format(Arena *arena, List_String_Const_u8 *list, char *format, Date_Time *date_time){
-    date_time_format(arena, list, SCu8(format), date_time);
 }
 
 String_Const_u8

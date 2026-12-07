@@ -54,7 +54,6 @@ struct Memory_Annotation{
 struct Mutex_Lock{
     Mutex_Lock(System_Mutex mutex);
     ~Mutex_Lock();
-    operator System_Mutex();
     System_Mutex mutex;
 };
 

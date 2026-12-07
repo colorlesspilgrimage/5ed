@@ -11,9 +11,5 @@ Mutex_Lock::~Mutex_Lock(){
     system_mutex_release(this->mutex);
 }
 
-Mutex_Lock::operator System_Mutex(){
-    return(this->mutex);
-}
-
 // BOTTOM
 

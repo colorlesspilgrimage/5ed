@@ -416,7 +416,6 @@ struct Query_Bar_Group{
     View_ID view;
     
     Query_Bar_Group(Application_Links *app);
-    Query_Bar_Group(Application_Links *app, View_ID view);
     ~Query_Bar_Group();
 };
 

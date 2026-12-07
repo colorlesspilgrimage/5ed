@@ -40,13 +40,6 @@ copy_modifier_set(Arena *arena, Input_Modifier_Set_Fixed *set){
 }
 
 void
-copy_modifier_set(Input_Modifier_Set_Fixed *dst, Input_Modifier_Set *set){
-    i32 count = clamp_top(set->count, ArrayCount(dst->mods));
-    dst->count = count;
-    block_copy(dst->mods, set->mods, count*sizeof(*set->mods));
-}
-
-void
 add_modifier(Input_Modifier_Set_Fixed *set, Key_Code mod){
     if (!has_modifier(set, mod)){
         if (set->count < ArrayCount(set->mods)){
@@ -134,34 +127,8 @@ is_unmodified_key(Input_Event *event){
 }
 
 b32
-is_modified(Input_Event *event){
-    Input_Modifier_Set *mods = get_modifiers(event);
-    b32 result = false;
-    if (mods != 0){
-        result = (mods->count > 0);
-    }
-    return(result);
-}
-
-b32
 event_is_dead_key(Input_Event *event){
     return(event->kind == InputEventKind_KeyStroke && HasFlag(event->key.flags, KeyFlag_IsDeadKey));
-}
-
-Input_Event
-event_next_text_event(Input_Event *event){
-    Input_Event result = {};
-    if (event != 0){
-        if (event->kind == InputEventKind_KeyStroke &&
-            event->key.first_dependent_text != 0){
-            block_copy_struct(&result, event->key.first_dependent_text);
-        }
-        else if (event->kind == InputEventKind_TextInsert &&
-                 event->text.next_text != 0){
-            block_copy_struct(&result, event->text.next_text);
-        }
-    }
-    return(result);
 }
 
 String_Const_u8

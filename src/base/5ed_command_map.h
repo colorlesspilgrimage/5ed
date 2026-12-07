@@ -30,10 +30,6 @@ struct Command_Binding{
     
     Command_Binding();
     Command_Binding(Custom_Command_Function *c);
-    Command_Binding(char *n);
-    
-    operator Custom_Command_Function*();
-    operator char*();
 };
 
 struct Command_Modified_Binding{
