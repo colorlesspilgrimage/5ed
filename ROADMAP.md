@@ -17,7 +17,7 @@ Items are roughly in the order intended. Each should leave the tree building and
 - The `system_api` vtable is gone. Platform functions have external linkage. Callers use them directly.
 - The `font_api` and `graphics_api` vtables stay. Item 4 or item 6 may remove them. (removed in item 4)
 - Customisation is an edit of `src/custom/` and a rebuild. There is no plugin path.
-- `app_get_functions` stays. The platform calls it directly.
+- `app_get_functions` stays. The platform calls it directly. (removed in shrink phase 4b: the platform calls `app_read_command_line`, `app_init` and `app_step`)
 - `system_load_library`, `system_get_proc`, and `system_release_library` stay unused. Item 4 decides. (removed in item 4)
 - IPO stays off. The Release IPO link printed 57 warnings and still produced `main`.
 - Each warning has this form: `warning: type of symbol 'glAttachShader' changed from 2 to 1`.

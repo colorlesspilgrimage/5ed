@@ -186,8 +186,6 @@ struct Linux_Vars {
     Atom atom__NET_WM_WINDOW_TYPE_NORMAL;
     Atom atom__NET_WM_PID;
     Atom atom_WM_DELETE_WINDOW;
-    
-    Log_Function *log_string;
 };
 
 global Linux_Vars linuxvars;
@@ -1735,11 +1733,6 @@ main(int argc, char **argv){
     
     linuxvars.clipboard_catch_all = false;
     
-    App_Functions app = app_get_functions();
-    
-    // get_logger runs log_init.
-    linuxvars.log_string = app.get_logger();
-    
     Plat_Settings plat_settings = {};
     void *base_ptr = 0;
     {
@@ -1748,7 +1741,7 @@ main(int argc, char **argv){
         
         char **files = 0;
         i32 *file_count = 0;
-        base_ptr = app.read_command_line(&linuxvars.tctx, curdir, &plat_settings, &files, &file_count, argc, argv);
+        base_ptr = app_read_command_line(&linuxvars.tctx, curdir, &plat_settings, &files, &file_count, argc, argv);
     }
     
     // -U replaces the config directory only.
@@ -1764,7 +1757,7 @@ main(int argc, char **argv){
     {
         Scratch_Block scratch(&linuxvars.tctx);
         String_Const_u8 curdir = system_get_path(scratch, SystemPath_CurrentDirectory);
-        app.init(&linuxvars.tctx, &render_target, base_ptr, curdir);
+        app_init(&linuxvars.tctx, &render_target, base_ptr, curdir);
     }
     
     linuxvars.global_frame_mutex = system_mutex_make();
@@ -1826,10 +1819,7 @@ main(int argc, char **argv){
         input.mouse.release_r = linuxvars.input.trans.mouse_r_release;
         input.mouse.wheel = linuxvars.input.trans.mouse_wheel;
         
-        Application_Step_Result result = {};
-        if (app.step != 0){
-            result = app.step(&linuxvars.tctx, &render_target, base_ptr, &input);
-        }
+        Application_Step_Result result = app_step(&linuxvars.tctx, &render_target, base_ptr, &input);
         
         if (result.perform_kill){
             break;

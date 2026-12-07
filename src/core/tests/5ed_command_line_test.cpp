@@ -5,7 +5,7 @@
 // TOP
 
 // Usage: test_command_line
-// The test calls app_read_command_line through app_get_functions.
+// The test calls app_read_command_line.
 // It uses the stubs of the project-file test. It does not need a display.
 
 #include "base/5ed_base.h"
@@ -31,10 +31,9 @@ struct Parse_Result{
 function Parse_Result
 parse(i32 argc, char **argv){
     Parse_Result result = {};
-    App_Functions app = app_get_functions();
     char **files = 0;
     i32 *file_count = 0;
-    app.read_command_line(0, string_u8_litexpr(""), &result.plat, &files, &file_count, argc, argv);
+    app_read_command_line(0, string_u8_litexpr(""), &result.plat, &files, &file_count, argc, argv);
     result.files = files;
     result.file_count = *file_count;
     return(result);
