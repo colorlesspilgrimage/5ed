@@ -868,14 +868,12 @@ struct Scratch_Block{
   Scratch_Block(struct Application_Links *app, Arena *a1);
   ~Scratch_Block();
   operator Arena*();
-  void restore(void);
 };
 
 struct Temp_Memory_Block{
   Temp_Memory temp;
   Temp_Memory_Block(Arena *arena);
   ~Temp_Memory_Block();
-  void restore(void);
 };
 
 ////////////////////////////////

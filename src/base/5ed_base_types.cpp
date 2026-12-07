@@ -46,12 +46,6 @@ round_up_value(T x, T b){
     x -= x%b;
     return(x);
 }
-template <typename T>
-T
-round_down_value(T x, T b){
-    x -= x%b;
-    return(x);
-}
 u32
 round_up_u32(u32 x, u32 b){
     return(round_up_value(x, b));
@@ -1891,58 +1885,6 @@ string_split_chars(Arena *arena, String string, Char *split_characters, i32 spli
 List_String_Const_u8
 string_split(Arena *arena, String_Const_u8 string, u8 *split_characters, i32 split_character_count){
     return(string_split_chars<List_String_Const_u8>(arena, string, split_characters, split_character_count));
-}
-
-template <typename List, typename String>
-List
-string_split_needle_chars(Arena *arena, String string, String needle){
-    List list = {};
-    for (;string.size > 0;){
-        u64 pos = string_find_first(string, needle);
-        String prefix = string_prefix(string, pos);
-        if (pos < string.size){
-            string_list_push(arena, &list, needle);
-        }
-        if (prefix.size > 0){
-            string_list_push(arena, &list, prefix);
-        }
-        string = string_skip(string, prefix.size + needle.size);
-    }
-    return(list);
-}
-
-template <typename Node, typename List, typename String>
-void
-string_list_insert_separators_inner(Arena *arena, List *list, String separator, String_Separator_Flag flags){
-    Node *last = list->last;
-    for (Node *node = list->first, *next = 0;
-         node != last;
-         node = next){
-        next = node->next;
-        Node *new_node = push_array(arena, Node, 1);
-        node->next = new_node;
-        new_node->next = next;
-        new_node->string = separator;
-        list->node_count += 1;
-        list->total_size += separator.size;
-    }
-    if (HasFlag(flags, StringSeparator_BeforeFirst)){
-        Node *new_node = push_array(arena, Node, 1);
-        new_node->next = list->first;
-        list->first = new_node;
-        new_node->string = separator;
-        list->node_count += 1;
-        list->total_size += separator.size;
-    }
-    if (HasFlag(flags, StringSeparator_AfterLast)){
-        Node *new_node = push_array(arena, Node, 1);
-        list->last->next = new_node;
-        list->last = new_node;
-        new_node->next = 0;
-        new_node->string = separator;
-        list->node_count += 1;
-        list->total_size += separator.size;
-    }
 }
 
 List_String_Const_u8
