@@ -264,6 +264,17 @@ endif()
 
 if(FIVEED_GUI)
     add_dependencies(build-tests 5ed test_opengl_context test_glx_fail)
+    # GUI smoke test: starts 5ed in Xvfb and sends keys with XTEST.
+    # It needs xvfb-run and the XTEST library (libxtst). Without them the test is skipped.
+    find_library(FIVEED_XTST_LIB NAMES Xtst libXtst.so.6)
+    if(FIVEED_XTST_LIB)
+        add_executable(xtest_keys EXCLUDE_FROM_ALL src/platform/linux/tests/5ed_xtest_keys.cpp)
+        target_link_libraries(xtest_keys PRIVATE X11::X11 ${FIVEED_XTST_LIB})
+        add_dependencies(build-tests xtest_keys)
+        add_test(NAME gui-smoke
+            COMMAND ${PROJECT_SOURCE_DIR}/scripts/smoke-gui.sh ${CMAKE_BINARY_DIR})
+        set_tests_properties(gui-smoke PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)
+    endif()
     add_test(NAME check-opengl
         COMMAND ${PROJECT_SOURCE_DIR}/scripts/check-opengl.sh ${PROJECT_SOURCE_DIR})
     add_test(NAME test-check-opengl
