@@ -930,8 +930,38 @@ struct SymCode {
     Key_Code code;
 };
 
+// NOTE: by_language also finds the letters, digits and punctuation by their
+// key label; the physical table finds them by position afterwards.
 internal void
-linux_keycode_init_common(Display* dpy, Key_Code* keycode_lookup_table, SymCode* sym_table, SymCode* p, size_t sym_table_size){
+linux_keycode_init_table(Display* dpy, Key_Code* keycode_lookup_table, b32 by_language){
+    SymCode sym_table[300];
+    SymCode* p = sym_table;
+    
+    if (by_language){
+        for(unsigned int i = 0; i < 26; ++i) {
+            *p++ = { XK_a + i, KeyCode_A + i};
+        }
+    
+        for(unsigned int i = 0; i < 26; ++i) {
+            *p++ = { XK_A + i, KeyCode_A + i};
+        }
+    
+        for(unsigned int i = 0; i <= 9; ++i) {
+            *p++ = { XK_0 + i, KeyCode_0 + i};
+        }
+    
+        *p++ = { XK_grave, KeyCode_Tick };
+        *p++ = { XK_minus, KeyCode_Minus };
+        *p++ = { XK_equal, KeyCode_Equal };
+        *p++ = { XK_bracketleft, KeyCode_LeftBracket };
+        *p++ = { XK_bracketright, KeyCode_RightBracket };
+        *p++ = { XK_semicolon, KeyCode_Semicolon };
+        *p++ = { XK_apostrophe, KeyCode_Quote };
+        *p++ = { XK_comma, KeyCode_Comma };
+        *p++ = { XK_period, KeyCode_Period };
+        *p++ = { XK_slash, KeyCode_ForwardSlash };
+        *p++ = { XK_backslash, KeyCode_BackwardSlash };
+    }
     
     *p++ = { XK_space, KeyCode_Space };
     *p++ = { XK_Tab, KeyCode_Tab };
@@ -979,7 +1009,7 @@ linux_keycode_init_common(Display* dpy, Key_Code* keycode_lookup_table, SymCode*
     *p++ = { XK_KP_Enter, KeyCode_Return }; // NumPadEnter?
     
     const int table_size = p - sym_table;
-    Assert((size_t)table_size < sym_table_size);
+    Assert((size_t)table_size < ArrayCount(sym_table));
     
     Key_Code next_extra = KeyCode_Ex1;
     const Key_Code max_extra = KeyCode_Ex29;
@@ -1027,43 +1057,10 @@ linux_keycode_init_common(Display* dpy, Key_Code* keycode_lookup_table, SymCode*
 }
 
 internal void
-linux_keycode_init_language(Display* dpy, Key_Code* keycode_lookup_table){
-    SymCode sym_table[300];
-    SymCode* p = sym_table;
-    
-    for(unsigned int i = 0; i < 26; ++i) {
-        *p++ = { XK_a + i, KeyCode_A + i};
-    }
-    
-    for(unsigned int i = 0; i < 26; ++i) {
-        *p++ = { XK_A + i, KeyCode_A + i};
-    }
-    
-    for(unsigned int i = 0; i <= 9; ++i) {
-        *p++ = { XK_0 + i, KeyCode_0 + i};
-    }
-    
-    *p++ = { XK_grave, KeyCode_Tick };
-    *p++ = { XK_minus, KeyCode_Minus };
-    *p++ = { XK_equal, KeyCode_Equal };
-    *p++ = { XK_bracketleft, KeyCode_LeftBracket };
-    *p++ = { XK_bracketright, KeyCode_RightBracket };
-    *p++ = { XK_semicolon, KeyCode_Semicolon };
-    *p++ = { XK_apostrophe, KeyCode_Quote };
-    *p++ = { XK_comma, KeyCode_Comma };
-    *p++ = { XK_period, KeyCode_Period };
-    *p++ = { XK_slash, KeyCode_ForwardSlash };
-    *p++ = { XK_backslash, KeyCode_BackwardSlash };
-    
-    linux_keycode_init_common(dpy, keycode_lookup_table, sym_table, p, ArrayCount(sym_table));
-}
-
-internal void
 linux_keycode_init_physical(Display* dpy, Key_Code* keycode_lookup_table){
     
     // Find common keys by their key label
-    SymCode sym_table[100];
-    linux_keycode_init_common(dpy, keycode_lookup_table, sym_table, sym_table, ArrayCount(sym_table));
+    linux_keycode_init_table(dpy, keycode_lookup_table, false);
     
     // Find these keys by physical position, and map to QWERTY KeyCodes
 #define K(k) glue(KeyCode_, k)
@@ -1125,7 +1122,7 @@ linux_keycode_init(Display* dpy){
     block_zero_array(keycode_lookup_table_language);
     
     linux_keycode_init_physical(dpy, keycode_lookup_table_physical);
-    linux_keycode_init_language(dpy, keycode_lookup_table_language);
+    linux_keycode_init_table(dpy, keycode_lookup_table_language, true);
 }
 
 internal void
