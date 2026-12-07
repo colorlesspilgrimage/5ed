@@ -261,7 +261,6 @@ function String_Const_u8 def_get_config_string(Arena *arena, String_ID key);
 function void            def_set_config_string(String_ID key, String_Const_u8 val);
 
 function u64  def_get_config_u64(Application_Links *app, String_ID key);
-function void def_set_config_u64(Application_Links *app, String_ID key, u64 val);
 
 #endif
 

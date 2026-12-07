@@ -11,10 +11,6 @@ push_u8_stringfv(Arena *arena, char *format, va_list args);
 String_Const_u8
 push_u8_stringf(Arena *arena, char *format, ...);
 void
-string_list_pushfv(Arena *arena, List_String_Const_char *list, char *format, va_list args);
-void
-string_list_pushf(Arena *arena, List_String_Const_char *list, char *format, ...);
-void
 string_list_pushfv(Arena *arena, List_String_Const_u8 *list, char *format, va_list args);
 void
 string_list_pushf(Arena *arena, List_String_Const_u8 *list, char *format, ...);
@@ -58,8 +54,6 @@ void
 push_millisecond_zeroes(Arena *arena, List_String_Const_u8 *list, u16 msec);
 void
 date_time_format(Arena *arena, List_String_Const_u8 *list, String_Const_u8 format, Date_Time *date_time);
-void
-date_time_format(Arena *arena, List_String_Const_u8 *list, char *format, Date_Time *date_time);
 String_Const_u8
 date_time_format(Arena *arena, String_Const_u8 format, Date_Time *date_time);
 String_Const_u8

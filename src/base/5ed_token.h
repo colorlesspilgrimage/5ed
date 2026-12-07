@@ -134,15 +134,11 @@ token_fill_memory_from_list(Token *dst, Token_List *list, i64 count);
 void
 token_fill_memory_from_list(Token *dst, Token_List *list);
 Token_Array
-token_array_from_list_always_copy(Arena *arena, Token_List *list);
-Token_Array
 token_array_from_list(Arena *arena, Token_List *list);
 i64
 token_index_from_pos(Token *tokens, i64 count, i64 pos);
 i64
 token_index_from_pos(Token_Array *tokens, u64 pos);
-Token*
-token_from_pos(Token *tokens, i64 count, i64 pos);
 Token*
 token_from_pos(Token_Array *tokens, u64 pos);
 Token_Iterator_Array
@@ -154,11 +150,7 @@ token_iterator(u64 user_id, Token *tokens, i64 count, Token *token);
 Token_Iterator_Array
 token_iterator(u64 user_id, Token_Array *tokens, Token *token);
 Token_Iterator_Array
-token_iterator(u64 user_id, Token *tokens, i64 count);
-Token_Iterator_Array
 token_iterator(u64 user_id, Token_Array *tokens);
-Token_Iterator_Array
-token_iterator_pos(u64 user_id, Token *tokens, i64 count, i64 pos);
 Token_Iterator_Array
 token_iterator_pos(u64 user_id, Token_Array *tokens, i64 pos);
 Token*
@@ -179,46 +171,10 @@ b32
 token_it_dec(Token_Iterator_Array *it);
 Token_Iterator_List
 token_iterator_index(u64 user_id, Token_List *list, i64 index);
-Token_Iterator_List
-token_iterator(u64 user_id, Token_List *list);
-Token_Iterator_List
-token_iterator_pos(u64 user_id, Token_List *list, i64 pos);
 Token*
 token_it_read(Token_Iterator_List *it);
-i64
-token_it_index(Token_Iterator_List *it);
-b32
-token_it_inc_all(Token_Iterator_List *it);
 b32
 token_it_dec_all(Token_Iterator_List *it);
-b32
-token_it_inc_non_whitespace(Token_Iterator_List *it);
-b32
-token_it_dec_non_whitespace(Token_Iterator_List *it);
-b32
-token_it_inc(Token_Iterator_List *it);
-b32
-token_it_dec(Token_Iterator_List *it);
-Token_Iterator
-token_iterator(Token_Iterator_Array it);
-Token_Iterator
-token_iterator(Token_Iterator_List it);
-Token*
-token_it_read(Token_Iterator *it);
-i64
-token_it_index(Token_Iterator *it);
-b32
-token_it_inc_all(Token_Iterator *it);
-b32
-token_it_dec_all(Token_Iterator *it);
-b32
-token_it_inc_non_whitespace(Token_Iterator *it);
-b32
-token_it_dec_non_whitespace(Token_Iterator *it);
-b32
-token_it_inc(Token_Iterator *it);
-b32
-token_it_dec(Token_Iterator *it);
 void
 token_drop_eof(Token_List *list);
 i64

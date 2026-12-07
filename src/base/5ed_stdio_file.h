@@ -29,9 +29,6 @@ struct Cross_Platform_File_List{
 
 typedef b32 File_Filter(Filename_Character *name, int32_t len);
 
-static Cross_Platform_File_List
-get_file_list(Arena *arena, Filename_Character *dir, File_Filter *filter);
-
 
 String_Const_u8
 data_from_file(Arena *arena, FILE *file);

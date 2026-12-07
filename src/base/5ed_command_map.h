@@ -127,16 +127,10 @@ u64
 mapping__key(Input_Event_Kind kind, u32 sub_code);
 Command_Map*
 mapping__alloc_map(Mapping *mapping);
-void
-mapping__free_map(Mapping *mapping, Command_Map *map);
 Command_Modified_Binding*
 mapping__alloc_modified_binding(Mapping *mapping);
-void
-mapping__free_modified_binding(Mapping *mapping, Command_Modified_Binding *binding);
 Command_Binding_List*
 mapping__alloc_binding_list(Mapping *mapping);
-void
-mapping__free_binding_list(Mapping *mapping, Command_Binding_List *binding_list);
 Command_Binding_List*
 map__get_list(Command_Map *map, u64 key);
 Command_Binding_List*
@@ -149,12 +143,8 @@ void
 map__init(Mapping *mapping, Command_Map *map, Command_Map_ID id);
 Command_Map*
 mapping_get_map(Mapping *mapping, Command_Map_ID id);
-Command_Map_ID
-mapping_validate_id(Mapping *mapping, Command_Map_ID id);
 Command_Map*
 mapping_get_or_make_map(Mapping *mapping, Command_Map_ID id);
-void
-mapping_release_map(Mapping *mapping, Command_Map *map);
 b32
 map_strict_match(Input_Modifier_Set *binding_mod_set, Input_Modifier_Set *event_mod_set, Key_Code skip_self_mod);
 b32
@@ -172,63 +162,23 @@ map_get_binding_recursive(Mapping *mapping, Command_Map *map, Input_Event *event
 void
 map_set_parent(Command_Map *map, Command_Map *parent);
 void
-map_null_parent(Command_Map *map);
-void
 map__command_add_trigger(Command_Map *map, Command_Binding binding, Command_Trigger *trigger);
 Input_Event
 map_trigger_as_event(Command_Trigger *trigger);
 Command_Trigger_List
 map_get_triggers_non_recursive(Mapping *mapping, Command_Map *map, Command_Binding binding);
 Command_Trigger_List
-map_get_triggers_non_recursive(Command_Map *map, Command_Binding binding);
-Command_Trigger_List
 map_get_triggers_recursive(Arena *arena, Mapping *mapping, Command_Map *map, Command_Binding binding);
-Command_Binding_List*
-map_get_binding_list_on_key(Command_Map *map, Key_Code code);
-Command_Binding_List*
-map_get_binding_list_on_mouse_button(Command_Map *map, Mouse_Code code);
-Command_Binding_List*
-map_get_binding_list_on_core(Command_Map *map, Core_Code code);
 void
 map_set_binding(Mapping *mapping, Command_Map *map, Command_Binding binding, u32 code1, u32 code2, Input_Modifier_Set *mods);
 void
-map_set_binding_key(Mapping *mapping, Command_Map *map, Command_Binding binding, Key_Code code, Input_Modifier_Set *modifiers);
-void
-map_set_binding_mouse(Mapping *mapping, Command_Map *map, Command_Binding binding, Mouse_Code code, Input_Modifier_Set *modifiers);
-void
-map_set_binding_core(Mapping *mapping, Command_Map *map, Command_Binding binding, Core_Code code, Input_Modifier_Set *modifiers);
-void
 map_set_binding_text_input(Command_Map *map, Command_Binding binding);
-Command_Binding_List*
-map_get_binding_list_on_key(Mapping *mapping, Command_Map_ID map_id, Key_Code code);
-Command_Binding
-map_get_binding_non_recursive(Mapping *mapping, Command_Map_ID map_id, Input_Event *event);
 Command_Binding
 map_get_binding_recursive(Mapping *mapping, Command_Map_ID map_id, Input_Event *event);
 Command_Trigger_List
-map_get_triggers_non_recursive(Mapping *mapping, Command_Map_ID map_id, Command_Binding binding);
-Command_Trigger_List
 map_get_triggers_recursive(Arena *arena, Mapping *mapping, Command_Map_ID map_id, Command_Binding binding);
 void
-map_set_parent(Mapping *mapping, Command_Map_ID map_id, Command_Map_ID parent_id);
-void
 map_set_parent(Mapping *mapping, Command_Map *map, Command_Map_ID parent_id);
-void
-map_null_parent(Mapping *mapping, Command_Map_ID map_id);
-void
-map_set_binding(Mapping *mapping, Command_Map_ID map_id, Command_Binding binding,
-                u32 code1, u32 code2, Input_Modifier_Set *modifiers);
-void
-map_set_binding_key(Mapping *mapping, Command_Map_ID map_id, Command_Binding binding,
-                    Key_Code code, Input_Modifier_Set *modifiers);
-void
-map_set_binding_mouse(Mapping *mapping, Command_Map_ID map_id, Command_Binding binding,
-                      Mouse_Code code, Input_Modifier_Set *modifiers);
-void
-map_set_binding_core(Mapping *mapping, Command_Map_ID map_id, Command_Binding binding,
-                     Core_Code code, Input_Modifier_Set *modifiers);
-void
-map_set_binding_text_input(Mapping *mapping, Command_Map_ID map_id, Command_Binding binding);
 void
 command_trigger_stringize_mods(Arena *arena, List_String_Const_u8 *list, Input_Modifier_Set *modifiers);
 void
