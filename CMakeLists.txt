@@ -240,13 +240,14 @@ add_executable(test_lexer EXCLUDE_FROM_ALL
 target_link_libraries(test_lexer PRIVATE 5ed_common 5ed_base)
 add_custom_target(check-lexer COMMAND test_lexer DEPENDS test_lexer VERBATIM)
 
-# Differential lexer test: the lexer in 5ed_base against the old generated
-# lexer, on src/, ship_files/, the frozen data in src/base/tests/lexer_data/
-# and seeded fuzz inputs, whole and in chunks. Not part of ALL.
-add_executable(test_lexer_diff EXCLUDE_FROM_ALL
-    src/base/tests/5ed_lexer_diff_test.cpp
+# Golden lexer test: token digests of the frozen corpus in
+# src/base/tests/lexer_data/ and of seeded fuzz inputs, whole and in chunks,
+# against src/base/tests/lexer_golden.txt. -diff compares with the old
+# generated lexer on src/ and ship_files/. Not part of ALL.
+add_executable(test_lexer_golden EXCLUDE_FROM_ALL
+    src/base/tests/5ed_lexer_golden_test.cpp
     src/custom/tests/5ed_project_file_stubs.cpp)
-target_link_libraries(test_lexer_diff PRIVATE 5ed_common 5ed_base)
+target_link_libraries(test_lexer_golden PRIVATE 5ed_common 5ed_base)
 
 # Security regression checks. See scripts/check-security.sh.
 if(FIVEED_GUI)
@@ -277,7 +278,7 @@ endif()
 
 enable_testing()
 add_custom_target(build-tests)
-add_dependencies(build-tests test_project_file test_command_line test_buffer_undo test_lexer test_lexer_diff check-tools)
+add_dependencies(build-tests test_project_file test_command_line test_buffer_undo test_lexer test_lexer_golden check-tools)
 
 add_test(NAME check-commands
     COMMAND ${PROJECT_SOURCE_DIR}/scripts/check-commands.sh ${PROJECT_SOURCE_DIR})
@@ -288,11 +289,13 @@ add_test(NAME project-file
 add_test(NAME command-line COMMAND test_command_line)
 add_test(NAME buffer-undo COMMAND test_buffer_undo)
 add_test(NAME lexer COMMAND test_lexer)
-add_test(NAME lexer-diff COMMAND test_lexer_diff
+add_test(NAME lexer-golden COMMAND test_lexer_golden
+    ${PROJECT_SOURCE_DIR}/src/base/tests/lexer_data ${PROJECT_SOURCE_DIR}/src/base/tests/lexer_golden.txt)
+add_test(NAME lexer-diff COMMAND test_lexer_golden -diff
     ${PROJECT_SOURCE_DIR}/src/base/tests/lexer_data ${PROJECT_SOURCE_DIR}/src ${PROJECT_SOURCE_DIR}/ship_files)
 if(FIVEED_SANITIZE)
     # The test programs never free their arenas.
-    set_tests_properties(project-file command-line buffer-undo lexer lexer-diff PROPERTIES
+    set_tests_properties(project-file command-line buffer-undo lexer lexer-golden lexer-diff PROPERTIES
         ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0;UBSAN_OPTIONS=print_stacktrace=1")
 endif()
 

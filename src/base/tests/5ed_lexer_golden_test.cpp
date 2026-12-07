@@ -1,21 +1,26 @@
 /*
-5ed_lexer_diff_test.cpp - Differential test of the C++ lexer.
+5ed_lexer_golden_test.cpp - Golden and differential test of the C++ lexer.
 */
 
 // TOP
 
-// Usage: test_lexer_diff [-n inputs] [-seed s] [-v] <data-dir> [file or dir ...]
-// Compares the C++ lexer in 5ed_base (lex_full_input_cpp and
-// lex_full_input_cpp_breaks) with the old generated lexer, which this file
-// includes in the namespace old_cpp. Both must give the same tokens (pos,
-// size, kind, flags, sub_kind, sub_flags) and the same return values.
-// Inputs:
-//   - every file in <data-dir> and in the other files and dirs,
-//   - fixed edge inputs,
-//   - -n seeded fuzz inputs (default 100000): random bytes, C++ token soup,
-//     slices of the data files, mutated slices of all files.
-// Every input is lexed in one call and again in chunks: a seeded random
-// max per call of lex_full_input_cpp_breaks. Old and new get the same chunks.
+// Usage: test_lexer_golden [-v] [-write] <data-dir> <golden-file>
+//        test_lexer_golden -diff [-n inputs] [-seed s] [-v] <data-dir> [file or dir ...]
+// Golden mode lexes a fixed corpus with the lexer in 5ed_base and compares
+// digests with <golden-file> (src/base/tests/lexer_golden.txt). Each digest
+// covers every token field (pos, size, kind, flags, sub_kind, sub_flags) and
+// every return value of lex_full_input_cpp_breaks. The corpus:
+//   - every file in <data-dir> (src/base/tests/lexer_data/), whole and in
+//     4 seeded chunk schedules,
+//   - fixed edge inputs in 8 chunk schedules,
+//   - GOLDEN_FUZZ_COUNT inputs from each of 5 seeded fuzz generators:
+//     random bytes, lexer-relevant ASCII, C++ token soup, slices of the data
+//     files, mutated slices of the data files.
+// The digests were written by -write with the old generated lexer. Changing
+// the corpus, the generators or the schedules changes the digests.
+// -diff compares the new lexer with the old generated one, which this file
+// includes in the namespace old_cpp, on the given files, the edge inputs and
+// -n fuzz inputs (default 100000), whole and in the same chunks.
 
 #include "base/5ed_base.h"
 
@@ -30,6 +35,7 @@ namespace old_cpp{
 #include <string.h>
 #include <string>
 #include <vector>
+#include <algorithm>
 
 global b32 verbose = false;
 global i64 mismatch_count = 0;
@@ -424,15 +430,164 @@ global const char *edge_inputs[] = {
 };
 
 ////////////////////////////////
+// Golden digests, frozen from the old generated lexer.
+
+function void
+run_lexer(i32 which, String_Const_u8 input, u64 schedule_seed, Run *out){
+    if (which == 0){
+        run_old(&arena_old, input, schedule_seed, out);
+    }
+    else{
+        run_new(&arena_new, input, schedule_seed, out);
+    }
+}
+
+// FNV-1a over every token field and every return value.
+function u64
+digest_bytes(u64 h, void *data, u64 size){
+    for (u64 i = 0; i < size; i += 1){
+        h = (h ^ ((u8*)data)[i])*0x100000001B3ull;
+    }
+    return(h);
+}
+
+function u64
+digest_run(u64 h, Run *run){
+    u64 count = run->tokens.size();
+    h = digest_bytes(h, &count, sizeof(count));
+    for (size_t i = 0; i < run->tokens.size(); i += 1){
+        Token *t = &run->tokens[i];
+        i64 fields[] = {t->pos, t->size, t->kind, t->flags, t->sub_kind, t->sub_flags};
+        h = digest_bytes(h, fields, sizeof(fields));
+    }
+    if (!run->results.empty()){
+        h = digest_bytes(h, &run->results[0], run->results.size());
+    }
+    return(h);
+}
+
+// The input whole, then in chunks.
+function u64
+digest_input(u64 h, i32 which, const std::string &text, u64 schedule_seed){
+    String_Const_u8 input = SCu8((u8*)text.data(), text.size());
+    Run run = {};
+    run_lexer(which, input, 0, &run);
+    h = digest_run(h, &run);
+    run_lexer(which, input, schedule_seed, &run);
+    return(digest_run(h, &run));
+}
+
+#define GOLDEN_FUZZ_COUNT 30000
+
+function std::vector<std::string>
+golden_lines(i32 which){
+    std::vector<std::string> lines;
+    char line[256];
+    u64 basis = 0xCBF29CE484222325ull;
+    for (size_t i = 0; i < data_files.size(); i += 1){
+        u64 h = basis;
+        for (u64 k = 1; k <= 4; k += 1){
+            h = digest_input(h, which, data_files[i].text, k);
+        }
+        std::string name = data_files[i].name;
+        name = name.substr(name.find_last_of('/') + 1);
+        snprintf(line, sizeof(line), "file %s %016llx", name.c_str(), (unsigned long long)h);
+        lines.push_back(line);
+    }
+    u64 h = basis;
+    for (i32 i = 0; i < ArrayCount(edge_inputs); i += 1){
+        for (u64 k = 1; k <= 8; k += 1){
+            h = digest_input(h, which, edge_inputs[i], k);
+        }
+    }
+    h = digest_input(h, which, std::string("int a\0b;", 8), 3);
+    snprintf(line, sizeof(line), "edge %016llx", (unsigned long long)h);
+    lines.push_back(line);
+    for (i32 generator = 0; generator < 5; generator += 1){
+        u64 seed = 1000 + generator;
+        Rng rng = {seed};
+        h = basis;
+        for (i32 i = 0; i < GOLDEN_FUZZ_COUNT; i += 1){
+            std::string text = fuzz_input(&rng, generator);
+            h = digest_input(h, which, text, 1 + rng_next(&rng));
+        }
+        snprintf(line, sizeof(line), "fuzz %d %llu %d %016llx", generator, (unsigned long long)seed,
+                 GOLDEN_FUZZ_COUNT, (unsigned long long)h);
+        lines.push_back(line);
+    }
+    return(lines);
+}
+
+function int
+golden_main(const char *golden_name, b32 write){
+    if (write){
+        std::vector<std::string> lines = golden_lines(0);
+        FILE *file = fopen(golden_name, "wb");
+        if (file == 0){
+            printf("FAIL: cannot write %s\n", golden_name);
+            return(1);
+        }
+        for (size_t i = 0; i < lines.size(); i += 1){
+            fprintf(file, "%s\n", lines[i].c_str());
+        }
+        fclose(file);
+        printf("wrote %zu digests to %s\n", lines.size(), golden_name);
+        return(0);
+    }
+    std::string text;
+    if (!read_file(golden_name, &text)){
+        printf("FAIL: cannot read %s\n", golden_name);
+        return(1);
+    }
+    std::vector<std::string> expected;
+    for (size_t at = 0; at < text.size();){
+        size_t nl = text.find('\n', at);
+        if (nl == std::string::npos){
+            nl = text.size();
+        }
+        expected.push_back(text.substr(at, nl - at));
+        at = nl + 1;
+    }
+    std::vector<std::string> got = golden_lines(1);
+    i32 bad = 0;
+    for (size_t i = 0; i < Max(expected.size(), got.size()); i += 1){
+        std::string e = i < expected.size() ? expected[i] : "(none)";
+        std::string g = i < got.size() ? got[i] : "(none)";
+        if (e != g){
+            printf("FAIL: golden line %zu: want '%s', got '%s'\n", i + 1, e.c_str(), g.c_str());
+            bad += 1;
+        }
+        else if (verbose){
+            printf("ok %s\n", g.c_str());
+        }
+    }
+    printf("%s: lexer golden: %zu digests, %d differ\n", bad == 0 ? "PASS" : "FAIL", got.size(), bad);
+    return(bad == 0 ? 0 : 1);
+}
+
+////////////////////////////////
+
+function b32
+corpus_file_less(const Corpus_File &a, const Corpus_File &b){
+    return(a.name < b.name);
+}
 
 int
 main(int argc, char **argv){
     i64 fuzz_count = 100000;
     u64 seed = 1;
+    b32 diff = false;
+    b32 write = false;
     std::vector<const char*> paths;
     for (i32 i = 1; i < argc; i += 1){
         if (strcmp(argv[i], "-v") == 0){
             verbose = true;
+        }
+        else if (strcmp(argv[i], "-diff") == 0){
+            diff = true;
+        }
+        else if (strcmp(argv[i], "-write") == 0){
+            write = true;
         }
         else if (strcmp(argv[i], "-n") == 0 && i + 1 < argc){
             fuzz_count = strtoll(argv[i + 1], 0, 10);
@@ -446,20 +601,25 @@ main(int argc, char **argv){
             paths.push_back(argv[i]);
         }
     }
-    if (paths.empty()){
-        printf("usage: test_lexer_diff [-n inputs] [-seed s] [-v] <data-dir> [file or dir ...]\n");
+    if (paths.size() < 2){
+        printf("usage: test_lexer_golden [-v] [-write] <data-dir> <golden-file>\n"
+               "       test_lexer_golden -diff [-n inputs] [-seed s] [-v] <data-dir> [file or dir ...]\n");
         return(1);
     }
     arena_old = make_arena_system();
     arena_new = make_arena_system();
 
     load_path(paths[0], &data_files);
-    for (size_t i = 1; i < paths.size(); i += 1){
-        load_path(paths[i], &other_files);
-    }
+    std::sort(data_files.begin(), data_files.end(), corpus_file_less);
     if (data_files.empty()){
         printf("FAIL: no data files in %s\n", paths[0]);
         return(1);
+    }
+    if (!diff){
+        return(golden_main(paths[1], write));
+    }
+    for (size_t i = 1; i < paths.size(); i += 1){
+        load_path(paths[i], &other_files);
     }
 
     Rng rng = {seed};
