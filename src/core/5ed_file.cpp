@@ -74,16 +74,6 @@ file_needs_save(Editing_File *file){
     return(result);
 }
 
-internal b32
-file_can_save(Editing_File *file){
-    b32 result = false;
-    if (HasFlag(file->state.dirty, DirtyState_UnsavedChanges) ||
-        HasFlag(file->state.dirty, DirtyState_UnloadedChanges)){
-        result = true;
-    }
-    return(result);
-}
-
 internal void
 file_set_unimportant(Editing_File *file, b32 val){
     if (val){
@@ -458,16 +448,6 @@ file_normalize_buffer_point(Thread_Context *tctx, Models *models, Editing_File *
     point.pixel_shift.x = clamp_bot(0.f, point.pixel_shift.x);
     point.pixel_shift.y = clamp_bot(0.f, point.pixel_shift.y);
     return(point);
-}
-
-internal Vec2_f32
-file_buffer_point_difference(Thread_Context *tctx, Models *models, Editing_File *file,
-                             Layout_Function *layout_func, f32 width, Face *face,
-                             Buffer_Point a, Buffer_Point b){
-    f32 y_difference = file_line_y_difference(tctx, models, file, layout_func, width, face, a.line_number, b.line_number);
-    Vec2_f32 result = a.pixel_shift - b.pixel_shift;
-    result.y += y_difference;
-    return(result);
 }
 
 internal Line_Shift_Character

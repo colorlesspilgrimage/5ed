@@ -166,11 +166,6 @@ get_indentation_array(Application_Links *app, Arena *arena, Buffer_ID buffer, Ra
     i64 *shifted_indentations = indentations - lines.first;
     block_fill_u64(indentations, sizeof(*indentations)*count, (u64)(-1));
     
-#if 0
-    Managed_Scope scope = buffer_get_managed_scope(app, buffer);
-    Token_Array *tokens = scope_attachment(app, scope, attachment_tokens, Token_Array);
-#endif
-    
     Token_Array token_array = get_token_array_from_buffer(app, buffer);
     Token_Array *tokens = &token_array;
     
@@ -272,7 +267,6 @@ get_indentation_array(Application_Links *app, Arena *arena, Buffer_ID buffer, Ra
                         if (nest != 0){
                             following_indent = nest->indent;
                         }
-                        //ignore_unfinished_statement = true;
                     }break;
                 }
                 

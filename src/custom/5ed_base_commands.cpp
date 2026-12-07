@@ -1017,13 +1017,6 @@ isearch(Application_Links *app, Scan_Direction start_scan, i64 first_pos,
 }
 
 function void
-isearch(Application_Links *app, Scan_Direction start_scan, String_Const_u8 query_init){
-    View_ID view = get_active_view(app, Access_ReadVisible);
-    i64 pos = view_get_cursor_pos(app, view);;
-    isearch(app, start_scan, pos, query_init);
-}
-
-function void
 isearch(Application_Links *app, Scan_Direction start_scan){
     View_ID view = get_active_view(app, Access_ReadVisible);
     i64 pos = view_get_cursor_pos(app, view);;
@@ -1656,27 +1649,7 @@ CUSTOM_COMMAND_SIG(reopen)
 internal i64
 record_get_new_cursor_position_undo(Application_Links *app, Buffer_ID buffer_id, History_Record_Index index, Record_Info record){
     i64 new_edit_position = record.pos_before_edit;
-#if 0
-    switch (record.kind){
-        default:
-        case RecordKind_Single:
-        {
-            new_edit_position = (i32)(record.single_first + record.single_string_backward.size);
-        }break;
-        case RecordKind_Group:
-        {
-            Record_Info sub_record = buffer_history_get_group_sub_record(app, buffer_id, index, 0);
-            new_edit_position = (i32)(sub_record.single_first + sub_record.single_string_backward.size);
-        }break;
-    }
-#endif
     return(new_edit_position);
-}
-
-internal i64
-record_get_new_cursor_position_undo(Application_Links *app, Buffer_ID buffer_id, History_Record_Index index){
-    Record_Info record = buffer_history_get_record_info(app, buffer_id, index);
-    return(record_get_new_cursor_position_undo(app, buffer_id, index, record));
 }
 
 internal i64
@@ -1695,12 +1668,6 @@ record_get_new_cursor_position_redo(Application_Links *app, Buffer_ID buffer_id,
         }break;
     }
     return((i32)(new_edit_position));
-}
-
-internal i64
-record_get_new_cursor_position_redo(Application_Links *app, Buffer_ID buffer_id, History_Record_Index index){
-    Record_Info record = buffer_history_get_record_info(app, buffer_id, index);
-    return(record_get_new_cursor_position_redo(app, buffer_id, index, record));
 }
 
 function void

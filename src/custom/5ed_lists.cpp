@@ -182,17 +182,6 @@ get_command_from_user(Application_Links *app, String_Const_u8 query, i32 *comman
 }
 
 function Custom_Command_Function*
-get_command_from_user(Application_Links *app, String_Const_u8 query, Command_Lister_Status_Rule *status_rule){
-    return(get_command_from_user(app, query, 0, 0, status_rule));
-}
-
-function Custom_Command_Function*
-get_command_from_user(Application_Links *app, char *query,
-                      i32 *command_ids, i32 command_id_count, Command_Lister_Status_Rule *status_rule){
-    return(get_command_from_user(app, SCu8(query), command_ids, command_id_count, status_rule));
-}
-
-function Custom_Command_Function*
 get_command_from_user(Application_Links *app, char *query, Command_Lister_Status_Rule *status_rule){
     return(get_command_from_user(app, SCu8(query), 0, 0, status_rule));
 }
@@ -571,41 +560,6 @@ query_create_folder(Application_Links *app, String_Const_u8 folder_name){
 }
 
 ////////////////////////////////
-
-function Lister_Activation_Code
-activate_open_or_new__generic(Application_Links *app, View_ID view,
-                              String_Const_u8 path, String_Const_u8 file_name, b32 is_folder,
-                              Buffer_Create_Flag flags){
-    Lister_Activation_Code result = 0;
-    
-    if (file_name.size == 0){
-#define M "Zero length file_name passed to activate_open_or_new__generic\n"
-        print_message(app, string_u8_litexpr(M));
-#undef M
-        result = ListerActivation_Finished;
-    }
-    else{
-        Scratch_Block scratch(app);
-        String_Const_u8 full_file_name = {};
-        if (character_is_slash(string_get_character(path, path.size - 1))){
-            path = string_chop(path, 1);
-        }
-        full_file_name = push_u8_stringf(scratch, "%.*s/%.*s", string_expand(path), string_expand(file_name));
-        if (is_folder){
-            set_hot_directory(app, full_file_name);
-            result = ListerActivation_ContinueAndRefresh;
-        }
-        else{
-            Buffer_ID buffer = create_buffer(app, full_file_name, flags);
-            if (buffer != 0){
-                view_set_buffer(app, view, buffer, SetBuffer_KeepOriginalGUI);
-            }
-            result = ListerActivation_Finished;
-        }
-    }
-    
-    return(result);
-}
 
 CUSTOM_UI_COMMAND_SIG(interactive_open_or_new)
 {

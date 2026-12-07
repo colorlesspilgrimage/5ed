@@ -126,9 +126,6 @@ struct Lifetime_Key{
     };
 };
 
-global_const u64 LifetimeKeyHash_Empty   = 0&(~bit_63);
-global_const u64 LifetimeKeyHash_Deleted = max_u64&(~bit_63);
-
 struct Lifetime_Allocator{
     Base_Allocator *allocator;
     Arena node_arena;
@@ -139,11 +136,6 @@ struct Lifetime_Allocator{
     Table_u64_u64 key_check_table;
     Table_u64_u64 scope_id_to_scope_ptr_table;
     u32 scope_id_counter;
-};
-
-struct Lifetime_Key_With_Opaque_ID{
-    Lifetime_Key *key;
-    u64 opaque_id;
 };
 
 ////////////////////////////////

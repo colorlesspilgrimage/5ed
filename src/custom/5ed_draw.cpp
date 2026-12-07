@@ -56,17 +56,6 @@ get_panel_margin_color(i32 level){
     return(margin);
 }
 
-function Vec2_f32
-draw_string(Application_Links *app, Face_ID font_id, String_Const_u8 string, Vec2_f32 p, ARGB_Color color){
-    return(draw_string_oriented(app, font_id, color, string, p, 0, V2f32(1.f, 0.f)));
-}
-
-function Vec2_f32
-draw_string(Application_Links *app, Face_ID font_id, String_Const_u8 string, Vec2_f32 p, FColor color){
-    ARGB_Color argb = fcolor_resolve(color);
-    return(draw_string(app, font_id, string, p, argb));
-}
-
 function void
 draw_rectangle_fcolor(Application_Links *app, Rect_f32 rect, f32 roundness, FColor color){
     ARGB_Color argb = fcolor_resolve(color);
@@ -156,13 +145,6 @@ draw_character_wire_frame(Application_Links *app, Text_Layout_ID layout, i64 pos
 }
 
 function void
-draw_character_wire_frame(Application_Links *app, Text_Layout_ID layout, Range_i64 range, f32 roundness, f32 thickness, FColor color){
-    for (i64 i = range.first; i < range.one_past_last; i += 1){
-        draw_character_wire_frame(app, layout, i, roundness, thickness, color);
-    }
-}
-
-function void
 draw_character_i_bar(Application_Links *app, Text_Layout_ID layout, i64 pos, ARGB_Color color){
     Rect_f32 rect = text_layout_character_on_screen(app, layout, pos);
     rect.x1 = rect.x0 + 1.f;
@@ -190,11 +172,6 @@ function void
 draw_line_highlight(Application_Links *app, Text_Layout_ID layout, Range_i64 line_range, FColor color){
     ARGB_Color argb = fcolor_resolve(color);
     draw_line_highlight(app, layout, line_range, argb);
-}
-
-function void
-draw_line_highlight(Application_Links *app, Text_Layout_ID layout, i64 line, ARGB_Color color){
-    draw_line_highlight(app, layout, Ii64(line), color);
 }
 
 function void
@@ -227,18 +204,8 @@ layout_file_bar_on_top(Rect_f32 rect, f32 line_height){
 }
 
 function Rect_f32_Pair
-layout_file_bar_on_bot(Rect_f32 rect, f32 line_height){
-    return(rect_split_top_bottom_neg(rect, line_height + 2.f));
-}
-
-function Rect_f32_Pair
 layout_query_bar_on_top(Rect_f32 rect, f32 line_height, i32 bar_count){
     return(rect_split_top_bottom(rect, (line_height + 2.f)*bar_count));
-}
-
-function Rect_f32_Pair
-layout_query_bar_on_bot(Rect_f32 rect, f32 line_height, i32 bar_count){
-    return(rect_split_top_bottom_neg(rect, (line_height + 2.f)*bar_count));
 }
 
 function Rect_f32_Pair
@@ -272,28 +239,10 @@ draw_background_and_margin(Application_Links *app, View_ID view, ARGB_Color marg
 }
 
 function Rect_f32
-draw_background_and_margin(Application_Links *app, View_ID view, ARGB_Color margin, ARGB_Color back){
-    return(draw_background_and_margin(app, view, margin, back, 3.f));
-}
-
-function Rect_f32
 draw_background_and_margin(Application_Links *app, View_ID view, FColor margin, FColor back, f32 width){
     ARGB_Color margin_argb = fcolor_resolve(margin);
     ARGB_Color back_argb = fcolor_resolve(back);
     return(draw_background_and_margin(app, view, margin_argb, back_argb, width));
-}
-
-function Rect_f32
-draw_background_and_margin(Application_Links *app, View_ID view, FColor margin, FColor back){
-    ARGB_Color margin_argb = fcolor_resolve(margin);
-    ARGB_Color back_argb = fcolor_resolve(back);
-    return(draw_background_and_margin(app, view, margin_argb, back_argb, 3.f));
-}
-
-function Rect_f32
-draw_background_and_margin(Application_Links *app, View_ID view, b32 is_active_view, f32 width){
-    FColor margin_color = get_panel_margin_color(is_active_view?UIHighlight_Active:UIHighlight_None);
-    return(draw_background_and_margin(app, view, margin_color, fcolor_id(defcolor_back), width));
 }
 
 function Rect_f32
@@ -950,27 +899,6 @@ draw_drop_down(Application_Links *app, Face_ID face, Fancy_Block *block,
         draw_set_clip(app, prev_clip);
     }
     return(box);
-}
-
-function b32
-draw_button(Application_Links *app, Rect_f32 rect, Vec2_f32 mouse_p, Face_ID face, String_Const_u8 text){
-    b32 hovered = false;
-    if (rect_contains_point(rect, mouse_p)){
-        hovered = true;
-    }
-    
-    UI_Highlight_Level highlight = hovered?UIHighlight_Active:UIHighlight_None;
-    draw_rectangle_fcolor(app, rect, 3.f, get_item_margin_color(highlight));
-    rect = rect_inner(rect, 3.f);
-    draw_rectangle_fcolor(app, rect, 3.f, get_item_margin_color(highlight, 1));
-    
-    Scratch_Block scratch(app);
-    Fancy_String *fancy = push_fancy_string(scratch, 0, face, fcolor_id(defcolor_text_default), text);
-    Vec2_f32 dim = get_fancy_string_dim(app, 0, fancy);
-    Vec2_f32 p = (rect.p0 + rect.p1 - dim)*0.5f;
-    draw_fancy_string(app, fancy, p);
-    
-    return(hovered);
 }
 
 // BOTTOM

@@ -24,7 +24,6 @@ struct ID_Line_Column_Jump_Location{
     i32 line;
     i32 column;
 };
-typedef ID_Line_Column_Jump_Location ID_Based_Jump_Location;
 
 struct ID_Pos_Jump_Location{
     Buffer_ID buffer_id;
@@ -46,11 +45,6 @@ struct Parsed_Jump{
     b32 sub_jump_note;
     b32 is_ms_style;
     b32 has_rust_arrow;
-};
-
-struct ID_Pos_Jump_Location_Array{
-    struct ID_Pos_Jump_Location *jumps;
-    i32 count;
 };
 
 ////////////////////////////////
@@ -83,8 +77,6 @@ struct Fallback_Dispatch_Result{
 };
 
 ////////////////////////////////
-
-typedef void View_Render_Hook(Application_Links *app, View_ID view, Frame_Info frame_info, Rect_f32 inner);
 
 ////////////////////////////////
 

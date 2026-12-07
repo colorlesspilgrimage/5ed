@@ -162,8 +162,6 @@ has_modifier(Input_Modifier_Set *set, Key_Code modifier);
 Input_Modifier_Set
 copy_modifier_set(Arena *arena, Input_Modifier_Set_Fixed *set);
 void
-copy_modifier_set(Input_Modifier_Set_Fixed *dst, Input_Modifier_Set *set);
-void
 add_modifier(Input_Modifier_Set_Fixed *set, Key_Code mod);
 void
 remove_modifier(Input_Modifier_Set_Fixed *set, Key_Code mod);
@@ -178,11 +176,7 @@ has_modifier(Input_Event *event, Key_Code modifier);
 b32
 is_unmodified_key(Input_Event *event);
 b32
-is_modified(Input_Event *event);
-b32
 event_is_dead_key(Input_Event *event);
-Input_Event
-event_next_text_event(Input_Event *event);
 String_Const_u8
 to_writable(Input_Event *event);
 b32

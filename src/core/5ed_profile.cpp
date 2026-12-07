@@ -127,18 +127,6 @@ thread_profile_record_pop(Thread_Context *tctx, u64 time, Profile_ID id){
     thread_profile_record__inner(tctx, id, time, SCu8(""), SCu8(""));
 }
 
-function Profile_ID
-thread_profile_record_push(Application_Links *app, u64 time,
-                           String_Const_u8 name, String_Const_u8 location){
-    Thread_Context *tctx = get_thread_context(app);
-    return(thread_profile_record_push(tctx, time, name, location));
-}
-function void
-thread_profile_record_pop(Application_Links *app, u64 time, Profile_ID id){
-    Thread_Context *tctx = get_thread_context(app);
-    thread_profile_record_pop(tctx, time, id);
-}
-
 ////////////////////////////////
 
 template <typename T>

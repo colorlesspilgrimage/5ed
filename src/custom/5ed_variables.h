@@ -41,7 +41,6 @@ function Variable_Handle vars_get_root(void);
 function Variable_Handle vars_get_nil(void);
 function b32             vars_is_nil(Variable_Handle var);
 function b32             vars_is_nil(Variable *var);
-function b32             vars_match(Variable_Handle a, Variable_Handle b);
 
 function Variable_Handle vars_first_child(Variable_Handle var);
 function Variable_Handle vars_next_sibling(Variable_Handle var);
@@ -59,10 +58,8 @@ function b32             vars_b32_from_var(Variable_Handle var);
 function u64             vars_u64_from_var(Application_Links *app, Variable_Handle var);
 
 function void            vars_set_string(Variable_Handle var, String_ID string);
-function void            vars_erase(Variable_Handle var, String_ID key);
 function Variable_Handle vars_new_variable(Variable_Handle var, String_ID key);
 function Variable_Handle vars_new_variable(Variable_Handle var, String_ID key, String_ID string);
-function void            vars_clear_keys(Variable_Handle var);
 
 function void            vars_print_indented(Application_Links *app, Variable_Handle var, i32 indent);
 function void            vars_print(Application_Links *app, Variable_Handle var);

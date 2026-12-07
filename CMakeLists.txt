@@ -55,15 +55,15 @@ target_include_directories(5ed_common INTERFACE ${PROJECT_SOURCE_DIR}/src)
 target_compile_definitions(5ed_common INTERFACE
     _GNU_SOURCE
     $<$<CONFIG:Debug>:FRED_INTERNAL>)
-# -Wall -Wextra is on. The four -Wno flags below remain. Each one is a bulk
+# -Wall -Wextra is on. The three -Wno flags below remain. Each one is a bulk
 # finding in inherited code. ROADMAP item 8 lists the counts.
 #   write-strings: string literals are passed as char* (about 1700 sites).
 #   unused-parameter: callback and CUSTOM_COMMAND_SIG signatures (about 200).
-#   unused-function: dead static functions (about 240).
 #   missing-field-initializers: partial brace initialisers (23).
+# -Wunused-function is on: a dead static function is a warning.
 target_compile_options(5ed_common INTERFACE
     -Wall -Wextra
-    -Wno-write-strings -Wno-unused-parameter -Wno-unused-function -Wno-missing-field-initializers)
+    -Wno-write-strings -Wno-unused-parameter -Wno-missing-field-initializers)
 target_link_libraries(5ed_common INTERFACE Threads::Threads)
 
 # AddressSanitizer and UndefinedBehaviorSanitizer. Use a Debug build.
@@ -175,6 +175,9 @@ function(fiveed_regen name tool)
 endfunction()
 
 fiveed_tool(tool_lexer_gen src/custom/languages/5ed_cpp_lexer_gen.cpp)
+# The lexer generator has 32 unused debug functions. Phase 3 of SHRINK_PLAN.md
+# replaces it. Until then its warning stays off for this tool only.
+target_compile_options(tool_lexer_gen PRIVATE -Wno-unused-function)
 fiveed_tool(tool_keycodes src/core/tools/5ed_generate_keycodes.cpp)
 
 fiveed_regen(regen-lexer tool_lexer_gen)

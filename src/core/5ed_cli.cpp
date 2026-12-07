@@ -20,13 +20,6 @@ child_process_container_init(Base_Allocator *allocator, Child_Process_Container 
     container->id_to_return_code_table = make_table_u64_u64(allocator, 10);
 }
 
-internal void
-child_process_container_release(Child_Process_Container *container, Models *models){
-    linalloc_clear(&container->arena);
-    table_free(&container->id_to_ptr_table);
-    block_zero_struct(container);
-}
-
 internal Child_Process_And_ID
 child_process_alloc_new(Models *models, Child_Process_Container *container){
     Child_Process_And_ID result = {};
@@ -84,17 +77,6 @@ child_process_set_return_code(Models *models, Child_Process_Container *container
     return(true);
 }
 
-internal b32
-child_process_lookup_return_code(Child_Process_Container *container, Child_Process_ID id, i64 *out){
-    b32 result = false;
-    Table_Lookup lookup = table_lookup(&container->id_to_return_code_table, id);
-    if (lookup.found_match){
-        table_read(&container->id_to_return_code_table, lookup, (u64*)out);
-        result = true;
-    }
-    return(result);
-}
-
 ////////////////////////////////
 
 internal b32
@@ -136,19 +118,6 @@ child_process_set_target_buffer(Models *models, Child_Process *child_process, Ed
         child_process->cursor_at_end = HasFlag(flags, ChildProcessSet_CursorAtEnd);
         file->state.attached_child_process = child_process->id;
         result = true;
-    }
-    return(result);
-}
-
-internal Process_State
-child_process_get_state(Child_Process_Container *child_processes, Child_Process_ID child_process_id){
-    Process_State result = {};
-    if (child_processes != 0){
-        result.valid = true;
-        result.is_updating = true;
-    }
-    else if (child_process_lookup_return_code(child_processes, child_process_id, &result.return_code)){
-        result.valid = true;
     }
     return(result);
 }

@@ -50,18 +50,6 @@ token_fill_memory_from_list(Token *dst, Token_List *list){
 }
 
 Token_Array
-token_array_from_list_always_copy(Arena *arena, Token_List *list){
-    Token_Array array = {};
-    if (list->node_count >= 1){
-        array.tokens = push_array(arena, Token, list->total_count);
-        token_fill_memory_from_list(array.tokens, list);
-        array.count = list->total_count;
-        array.max = array.count;
-    }
-    return(array);
-}
-
-Token_Array
 token_array_from_list(Arena *arena, Token_List *list){
     Token_Array array = {};
     if (list->node_count > 1){
@@ -116,12 +104,6 @@ token_index_from_pos(Token_Array *tokens, u64 pos){
 }
 
 Token*
-token_from_pos(Token *tokens, i64 count, i64 pos){
-    i64 index = token_index_from_pos(tokens, count, pos);
-    return(tokens + index);
-}
-
-Token*
 token_from_pos(Token_Array *tokens, u64 pos){
     i64 index = token_index_from_pos(tokens, pos);
     return(tokens->tokens + index);
@@ -157,19 +139,8 @@ token_iterator(u64 user_id, Token_Array *tokens, Token *token){
 }
 
 Token_Iterator_Array
-token_iterator(u64 user_id, Token *tokens, i64 count){
-    return(token_iterator_index(user_id, tokens, count, 0));
-}
-
-Token_Iterator_Array
 token_iterator(u64 user_id, Token_Array *tokens){
     return(token_iterator_index(user_id, tokens->tokens, tokens->count, 0));
-}
-
-Token_Iterator_Array
-token_iterator_pos(u64 user_id, Token *tokens, i64 count, i64 pos){
-    i64 index = token_index_from_pos(tokens, count, pos);
-    return(token_iterator_index(user_id, tokens, count, index));
 }
 
 Token_Iterator_Array
@@ -303,79 +274,11 @@ token_iterator_index(u64 user_id, Token_List *list, i64 index){
     return(it);
 }
 
-Token_Iterator_List
-token_iterator(u64 user_id, Token_List *list){
-    return(token_iterator_index(user_id, list, 0));
-}
-
-Token_Iterator_List
-token_iterator_pos(u64 user_id, Token_List *list, i64 pos){
-    Token_Iterator_List it = {};
-    if (list->first != 0){
-        Token_Block *block = list->last;
-        Token *token = &block->tokens[block->count - 1];
-        i64 size = token->pos + token->size;
-        pos = clamp(0, pos, size);
-        i64 base_index = 0;
-        block = 0;
-        for (Token_Block *node = list->first;
-             node != 0;
-             node = node->next){
-            Token *last_token = &node->tokens[node->count - 1];
-            i64 one_past_last = last_token->pos + last_token->size;
-            if (pos < one_past_last ||
-                (node->next == 0 && pos == one_past_last)){
-                block = node;
-                break;
-            }
-            base_index += node->count;
-        }
-        Assert(block != 0);
-        i64 sub_index = token_index_from_pos(block->tokens, block->count, pos);
-        it.user_id = user_id;
-        it.index = base_index + sub_index;
-        it.ptr = block->tokens + sub_index;
-        it.block = block;
-        it.first = list->first;
-        it.last = list->last;
-        it.node_count = list->node_count;
-        it.total_count = list->total_count;
-    }
-    return(it);
-}
-
 Token*
 token_it_read(Token_Iterator_List *it){
     Token *result = 0;
     if (it->block != 0){
         result = it->ptr;
-    }
-    return(result);
-}
-
-i64
-token_it_index(Token_Iterator_List *it){
-    return(it->index);
-}
-
-b32
-token_it_inc_all(Token_Iterator_List *it){
-    b32 result = false;
-    if (it->block != 0){
-        i64 sub_index = (i64)(it->ptr - it->block->tokens);
-        if (sub_index + 1 < it->block->count){
-            it->index += 1;
-            it->ptr += 1;
-            result = true;
-        }
-        else{
-            if (it->block->next != 0){
-                it->block = it->block->next;
-                it->index += 1;
-                it->ptr = it->block->tokens;
-                result = true;
-            }
-        }
     }
     return(result);
 }
@@ -400,200 +303,6 @@ token_it_dec_all(Token_Iterator_List *it){
         }
     }
     return(result);
-}
-
-b32
-token_it_inc_non_whitespace(Token_Iterator_List *it){
-    b32 result = false;
-    repeat:
-    if (token_it_inc_all(it)){
-        Token *token = token_it_read(it);
-        if (token != 0 && token->kind == TokenBaseKind_Whitespace){
-            goto repeat;
-        }
-        result = true;
-    }
-    return(result);
-}
-
-b32
-token_it_dec_non_whitespace(Token_Iterator_List *it){
-    b32 result = false;
-    repeat:
-    if (token_it_dec_all(it)){
-        Token *token = token_it_read(it);
-        if (token != 0 && token->kind == TokenBaseKind_Whitespace){
-            goto repeat;
-        }
-        result = true;
-    }
-    return(result);
-}
-
-b32
-token_it_inc(Token_Iterator_List *it){
-    b32 result = false;
-    repeat:
-    if (token_it_inc_all(it)){
-        Token *token = token_it_read(it);
-        if (token != 0 && (token->kind == TokenBaseKind_Whitespace ||
-                           token->kind == TokenBaseKind_Comment)){
-            goto repeat;
-        }
-        result = true;
-    }
-    return(result);
-}
-
-b32
-token_it_dec(Token_Iterator_List *it){
-    b32 result = false;
-    repeat:
-    if (token_it_dec_all(it)){
-        Token *token = token_it_read(it);
-        if (token != 0 && (token->kind == TokenBaseKind_Whitespace ||
-                           token->kind == TokenBaseKind_Comment)){
-            goto repeat;
-        }
-        result = true;
-    }
-    return(result);
-}
-
-Token_Iterator
-token_iterator(Token_Iterator_Array it){
-    Token_Iterator result = {};
-    result.kind = TokenIterator_Array;
-    result.array = it;
-    return(result);
-}
-
-Token_Iterator
-token_iterator(Token_Iterator_List it){
-    Token_Iterator result = {};
-    result.kind = TokenIterator_List;
-    result.list = it;
-    return(result);
-}
-
-Token*
-token_it_read(Token_Iterator *it){
-    switch (it->kind){
-        case TokenIterator_Array:
-        {
-            return(token_it_read(&it->array));
-        }break;
-        case TokenIterator_List:
-        {
-            return(token_it_read(&it->list));
-        }break;
-    }
-    return(0);
-}
-
-i64
-token_it_index(Token_Iterator *it){
-    switch (it->kind){
-        case TokenIterator_Array:
-        {
-            return(token_it_index(&it->array));
-        }break;
-        case TokenIterator_List:
-        {
-            return(token_it_index(&it->list));
-        }break;
-    }
-    return(0);
-}
-
-b32
-token_it_inc_all(Token_Iterator *it){
-    switch (it->kind){
-        case TokenIterator_Array:
-        {
-            return(token_it_inc_all(&it->array));
-        }break;
-        case TokenIterator_List:
-        {
-            return(token_it_inc_all(&it->list));
-        }break;
-    }
-    return(0);
-}
-
-b32
-token_it_dec_all(Token_Iterator *it){
-    switch (it->kind){
-        case TokenIterator_Array:
-        {
-            return(token_it_dec_all(&it->array));
-        }break;
-        case TokenIterator_List:
-        {
-            return(token_it_dec_all(&it->list));
-        }break;
-    }
-    return(0);
-}
-
-b32
-token_it_inc_non_whitespace(Token_Iterator *it){
-    switch (it->kind){
-        case TokenIterator_Array:
-        {
-            return(token_it_inc_non_whitespace(&it->array));
-        }break;
-        case TokenIterator_List:
-        {
-            return(token_it_inc_non_whitespace(&it->list));
-        }break;
-    }
-    return(0);
-}
-
-b32
-token_it_dec_non_whitespace(Token_Iterator *it){
-    switch (it->kind){
-        case TokenIterator_Array:
-        {
-            return(token_it_dec_non_whitespace(&it->array));
-        }break;
-        case TokenIterator_List:
-        {
-            return(token_it_dec_non_whitespace(&it->list));
-        }break;
-    }
-    return(0);
-}
-
-b32
-token_it_inc(Token_Iterator *it){
-    switch (it->kind){
-        case TokenIterator_Array:
-        {
-            return(token_it_inc(&it->array));
-        }break;
-        case TokenIterator_List:
-        {
-            return(token_it_inc(&it->list));
-        }break;
-    }
-    return(0);
-}
-
-b32
-token_it_dec(Token_Iterator *it){
-    switch (it->kind){
-        case TokenIterator_Array:
-        {
-            return(token_it_dec(&it->array));
-        }break;
-        case TokenIterator_List:
-        {
-            return(token_it_dec(&it->list));
-        }break;
-    }
-    return(0);
 }
 
 ////////////////////////////////

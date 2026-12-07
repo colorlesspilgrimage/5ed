@@ -153,18 +153,6 @@ dynamic_workspace_free(Lifetime_Allocator *lifetime_allocator, Dynamic_Workspace
     heap_free_all(&workspace->heap);
 }
 
-internal void
-dynamic_workspace_clear_contents(Dynamic_Workspace *workspace){
-    Base_Allocator *base_allocator = heap_get_base_allocator(&workspace->heap);
-    heap_free_all(&workspace->heap);
-    heap_init(&workspace->heap, base_allocator);
-    workspace->heap_wrapper = base_allocator_on_heap(&workspace->heap);
-    workspace->object_id_to_object_ptr = make_table_u64_u64(&workspace->heap_wrapper, 10);
-    dynamic_variable_block_init(&workspace->heap_wrapper, &workspace->var_block);
-    block_zero_struct(&workspace->buffer_markers_list);
-    workspace->total_marker_count = 0;
-}
-
 internal u32
 dynamic_workspace_store_pointer(Dynamic_Workspace *workspace, void *ptr){
     if (workspace->object_id_counter == 0){
@@ -329,31 +317,10 @@ lifetime__object_free_all_keys(Lifetime_Allocator *lifetime_allocator, Lifetime_
 }
 
 internal void
-lifetime__object_clear_all_keys(Lifetime_Allocator *lifetime_allocator, Lifetime_Object *lifetime_object){
-    i32 key_i = 0;
-    for (Lifetime_Key_Ref_Node *node = lifetime_object->key_node_first;
-         node != 0;
-         node = node->next){
-        i32 one_past_last = clamp_top(ArrayCount(node->keys), lifetime_object->key_count - key_i);
-        Lifetime_Key **key_ptr = node->keys;
-        for (i32 i = 0; i < one_past_last; i += 1, key_ptr += 1){
-            dynamic_workspace_clear_contents(&(*key_ptr)->dynamic_workspace);
-        }
-        key_i += one_past_last;
-    }
-}
-
-internal void
 lifetime_free_object(Lifetime_Allocator *lifetime_allocator, Lifetime_Object *lifetime_object){
     lifetime__object_free_all_keys(lifetime_allocator, lifetime_object);
     dynamic_workspace_free(lifetime_allocator, &lifetime_object->workspace);
     sll_stack_push(lifetime_allocator->free_objects, lifetime_object);
-}
-
-internal void
-lifetime_object_reset(Lifetime_Allocator *lifetime_allocator, Lifetime_Object *lifetime_object){
-    lifetime__object_clear_all_keys(lifetime_allocator, lifetime_object);
-    dynamic_workspace_clear_contents(&lifetime_object->workspace);
 }
 
 internal i32

@@ -80,11 +80,6 @@ struct Log_Event_Ptr_Array{
     i32 count;
 };
 
-struct Log_Tag_Value_Array{
-    Log_Tag_Value *vals;
-    i32 count;
-};
-
 struct Log_Parse{
     Arena *arena;
     

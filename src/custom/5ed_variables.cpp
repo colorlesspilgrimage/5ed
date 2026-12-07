@@ -104,11 +104,6 @@ vars_is_nil(Variable* ptr) {
 	return(ptr == &vars_nil);
 }
 
-function b32
-vars_match(Variable_Handle a, Variable_Handle b){
-    return(a.ptr == b.ptr);
-}
-
 function Variable_Handle
 vars_first_child(Variable_Handle var){
     Variable_Handle result = {var.ptr->first};
@@ -192,24 +187,11 @@ vars_read_key(Variable_Handle var, String_ID key){
     return(result);
 }
 
-function Variable_Handle
-vars_read_key(Variable_Handle var, String_Const_u8 key){
-    String_ID id = vars_save_string(key);
-    Variable_Handle result = vars_read_key(var, id);
-    return(result);
-}
-
 function void
 vars_set_string(Variable_Handle var, String_ID string){
     if (var.ptr != &vars_nil){
         var.ptr->string = string;
     }
-}
-
-function void
-vars_set_string(Variable_Handle var, String_Const_u8 string){
-    String_ID id = vars_save_string(string);
-    vars_set_string(var, id);
 }
 
 function void
@@ -223,35 +205,6 @@ _vars_free_variable_children(Variable *var){
     if (!vars_is_nil(var->first)){
         var->last->next = vars_free_variables;
         vars_free_variables = var->first;
-    }
-}
-
-function void
-vars_erase(Variable_Handle var, String_ID key){
-    if (var.ptr != &vars_nil){
-        Variable *prev = vars_get_nil().ptr;
-        Variable *node = var.ptr->first;
-        for (; !vars_is_nil(node);
-             node = node->next){
-            if (node->key == key){
-                break;
-            }
-            prev = node;
-        }
-        
-        if (!vars_is_nil(node)){
-            _vars_free_variable_children(node);
-            if (!vars_is_nil(prev)){
-                prev->next = node->next;
-            }
-            if (var.ptr->first == node){
-                var.ptr->first = node->next;
-            }
-            if (var.ptr->last == node){
-                var.ptr->last = prev;
-            }
-            sll_stack_push(vars_free_variables, node);
-        }
     }
 }
 
@@ -302,13 +255,6 @@ vars_new_variable(Variable_Handle var, String_ID key, String_ID string){
     Variable_Handle result = vars_new_variable(var, key);
     vars_set_string(result, string);
     return(result);
-}
-
-function void
-vars_clear_keys(Variable_Handle var){
-    if (var.ptr != &vars_nil){
-        _vars_free_variable_children(var.ptr);
-    }
 }
 
 function void

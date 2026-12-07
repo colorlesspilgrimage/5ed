@@ -226,10 +226,6 @@ translation_step_read(Buffer_Model_Step step, Buffer_Model_Behavior *behavior_ou
 Buffer_Model_Step _step = _emit.steps[_j]; Buffer_Model_Behavior _behav; \
 translation_step_read(_step, &_behav)
 
-#define TRANSLATION_EMIT_LOOP(_j,_emit) _j = 0; _j < (_emit).step_count; ++_j
-#define TRANSLATION_GET_STEP(_step,_behav,_j,_emit)\
-(_step) = _emit.steps[_j]; translation_step_read((_step), &(_behav))
-
 // BOTTOM
 
 

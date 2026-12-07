@@ -64,12 +64,6 @@ CUSTOM_COMMAND_SIG(keyboard_macro_finish_recording)
     Buffer_Cursor back_cursor = buffer_compute_cursor(app, buffer, seek_line_col(cursor.line - 1, 1));
     global_keyboard_macro_range.one_past_last = back_cursor.pos;
     
-#if 0
-    Scratch_Block scratch(app);
-    String_Const_u8 macro = push_buffer_range(app, scratch, buffer, global_keyboard_macro_range);
-    print_message(app, string_u8_litexpr("recorded:\n"));
-    print_message(app, macro);
-#endif
 }
 
 CUSTOM_COMMAND_SIG(keyboard_macro_replay)

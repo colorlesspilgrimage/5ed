@@ -10,19 +10,6 @@ the default 5ed behavior.
 
 global b32 allow_immediate_close_without_checking_for_changes = false;
 
-global char *default_extensions[] = {
-    "cpp",
-    "hpp",
-    "c",
-    "h",
-    "cc",
-    "cs",
-    "java",
-    "rs",
-    "glsl",
-    "m",
-};
-
 #if !defined(AUTO_CENTER_AFTER_JUMPS)
 #define AUTO_CENTER_AFTER_JUMPS true
 #endif

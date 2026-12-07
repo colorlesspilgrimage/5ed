@@ -9,7 +9,8 @@
 #include "platform/opengl/5ed_opengl_defines.h"
 
 typedef int b32;
-#define internal static
+// The test does not call every loader function.
+#define internal static __attribute__((unused))
 
 #include "platform/opengl/5ed_opengl_load.h"
 #include "platform/opengl/5ed_opengl_fail.h"

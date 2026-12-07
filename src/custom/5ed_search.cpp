@@ -64,27 +64,9 @@ print_all_matches_all_buffers(Application_Links *app, String_Const_u8_Array matc
 }
 
 internal void
-print_all_matches_all_buffers(Application_Links *app, String_Const_u8 pattern, String_Match_Flag must_have_flags, String_Match_Flag must_not_have_flags, Buffer_ID out_buffer_id){
-    String_Const_u8_Array array = {&pattern, 1};
-    print_all_matches_all_buffers(app, array, must_have_flags, must_not_have_flags, out_buffer_id);
-}
-
-internal void
 print_all_matches_all_buffers_to_search(Application_Links *app, String_Const_u8_Array match_patterns, String_Match_Flag must_have_flags, String_Match_Flag must_not_have_flags, View_ID default_target_view){
     Buffer_ID search_buffer = create_or_switch_to_buffer_and_clear_by_name(app, search_name, default_target_view);
     print_all_matches_all_buffers(app, match_patterns, must_have_flags, must_not_have_flags, search_buffer);
-}
-
-internal void
-print_all_matches_all_buffers_to_search(Application_Links *app, String_Const_u8 pattern, String_Match_Flag must_have_flags, String_Match_Flag must_not_have_flags, View_ID default_target_view){
-    String_Const_u8_Array array = {&pattern, 1};
-    print_all_matches_all_buffers_to_search(app, array, must_have_flags, must_not_have_flags, default_target_view);
-}
-
-internal String_Const_u8
-query_user_list_needle(Application_Links *app, Arena *arena){
-    u8 *space = push_array(arena, u8, KB(1));
-    return(get_query_string(app, "List Locations For: ", space, KB(1)));
 }
 
 internal String_Const_u8_Array
@@ -331,27 +313,6 @@ word_complete_iter_init(Buffer_ID buffer, Range_i64 range, Word_Complete_Iterato
         String_Const_u8 needle = push_buffer_range(app, scratch, buffer, range);
         word_complete_iter_init__inner(buffer, needle, range, iter); 
     }
-}
-
-function void
-word_complete_iter_init(Buffer_ID first_buffer, String_Const_u8 needle, Word_Complete_Iterator *iter){
-    if (iter->app != 0 && iter->arena != 0){
-        word_complete_iter_init__inner(first_buffer, needle, Ii64(), iter);
-    }
-}
-
-function void
-word_complete_iter_init(String_Const_u8 needle, Word_Complete_Iterator *iter){
-    if (iter->app != 0 && iter->arena != 0){
-        Application_Links *app = iter->app;
-        Buffer_ID first_buffer = get_buffer_next(app, 0, Access_Read);
-        word_complete_iter_init__inner(first_buffer, needle, Ii64(), iter);
-    }
-}
-
-function void
-word_complete_iter_stop_on_this_buffer(Word_Complete_Iterator *iter){
-    iter->scan_all_buffers = false;
 }
 
 function void

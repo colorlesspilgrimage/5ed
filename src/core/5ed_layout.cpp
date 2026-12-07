@@ -10,14 +10,6 @@
 // TOP
 
 internal Panel_Split
-make_panel_split(Panel_Split_Kind kind, i32 v){
-    Panel_Split split = {};
-    split.kind = kind;
-    split.v_i32 = v;
-    return(split);
-}
-
-internal Panel_Split
 make_panel_split(Panel_Split_Kind kind, f32 v){
     Panel_Split split = {};
     split.kind = kind;
@@ -319,16 +311,6 @@ layout_initialize(Arena *arena, Layout *layout){
     layout->panel_state_dirty = true;
     
     return(panel);
-}
-
-internal void
-layout_set_margin(Layout *layout, i32 margin){
-    if (layout->margin != margin){
-        layout->margin = margin;
-        layout__set_panel_rectangle(layout, layout->root, Ri32(0, 0, layout->full_dim.x, layout->full_dim.y));
-        layout_propogate_sizes_down_from_node(layout, layout->root);
-        layout->panel_state_dirty = true;
-    }
 }
 
 internal void

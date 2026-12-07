@@ -65,49 +65,6 @@ buffer_unsort_cursors(Cursor_With_Index *positions, i32 count){
     }
 }
 
-#if 0
-function void
-buffer_sort_batch(Edit *batch, i32 first, i32 one_past_last){
-    if (first + 1 < one_past_last){
-        i32 pivot = one_past_last - 1;
-        i64 pivot_pos = batch[pivot].range.first;
-        i32 j = first;
-        for (i32 i = first; i < pivot; i += 1){
-            i64 pos = batch[i].range.first;
-            if (pos < pivot_pos){
-                Swap(Edit, batch[j], batch[i]);
-                j += 1;
-            }
-        }
-        Swap(Edit, batch[j], batch[pivot]);
-        buffer_sort_batch(batch, first, j);
-        buffer_sort_batch(batch, j + 1, one_past_last);
-    }
-}
-
-function Edit_Array
-buffer_batch_array_from_linked_list(Arena *arena, Batch_Edit *batch, i32 count){
-    Edit_Array result = {};
-    result.count = count;
-    result.vals = push_array(arena, Edit, count);
-    i32 counter = 0;
-    for (Batch_Edit *node = batch;
-         counter < count && node != 0;
-         node = node->next){
-        result.vals[counter] = node->edit;
-        counter += 1;
-    }
-    return(result);
-}
-
-function Edit_Array
-buffer_sort_batch(Arena *arena, Batch_Edit *batch, i32 count){
-    Edit_Array result = buffer_batch_array_from_linked_list(arena, batch, count);
-    buffer_sort_batch(result.vals, 0, result.count);
-    return(result);
-}
-#endif
-
 internal void
 buffer_update_cursors_lean_l(Cursor_With_Index *sorted_positions, i32 count,
                              Batch_Edit *batch){
@@ -171,11 +128,6 @@ buffer_update_cursors_lean_r(Cursor_With_Index *sorted_positions, i32 count,
 }
 
 //////////////////////////////////////
-
-internal b32
-buffer_good(Gap_Buffer *buffer){
-    return(buffer->data != 0);
-}
 
 internal i64
 buffer_size(Gap_Buffer *buffer){
@@ -302,63 +254,6 @@ buffer_stringify(Arena *arena, Gap_Buffer *buffer, Range_i64 range){
     buffer_chunks_clamp(&list, range);
     return(string_list_flatten(arena, list, StringFill_NullTerminate));
 }
-
-internal String_Const_u8
-buffer_eol_convert_out(Arena *arena, Gap_Buffer *buffer, Range_i64 range){
-    List_String_Const_u8 list = buffer_get_chunks(arena, buffer);
-    buffer_chunks_clamp(&list, range);
-    u64 cap = list.total_size*2;
-    u8 *memory = push_array(arena, u8, cap);
-    u8 *memory_opl = memory + cap;
-    u8 *ptr = memory;
-    for (Node_String_Const_u8 *node = list.first;
-         node != 0;
-         node = node->next){
-        u8 *byte = node->string.str;
-        u8 *byte_opl = byte + node->string.size;
-        for (;byte < byte_opl; byte += 1){
-            if (*byte == '\n'){
-                *ptr = '\r';
-                ptr += 1;
-                *ptr = '\n';
-                ptr += 1;
-            }
-            else{
-                *ptr = *byte;
-                ptr += 1;
-            }
-        }
-    }
-    linalloc_pop(arena, (memory_opl - ptr));
-    push_align(arena, 8);
-    return(SCu8(memory, ptr));
-}
-
-#if 0
-internal i64
-buffer_count_newlines(Arena *scratch, Gap_Buffer *buffer, i64 start, i64 end){
-    Temp_Memory temp = begin_temp(scratch);
-    List_String_Const_u8 list = buffer_get_chunks(scratch, buffer);
-    buffer_chunks_clamp(&list, Ii64(start, end));
-    
-    i64 count = 0;
-    for (Node_String_Const_u8 *node = list.first;
-         node != 0;
-         node = node->next){
-        u8 *byte = node->string.str;
-        u8 *byte_opl = byte + node->string.size;
-        for (;byte < byte_opl; byte += 1){
-            if (*byte == '\n'){
-                count += 1;
-            }
-        }
-    }
-    
-    end_temp(temp);
-    
-    return(count);
-}
-#endif
 
 internal void
 buffer_starts__ensure_max_size(Gap_Buffer *buffer, i64 max_size){
@@ -645,29 +540,6 @@ buffer_cursor_from_line_col(Gap_Buffer *buffer, i64 line, i64 col){
     result.pos = pos;
     result.line = line_index + 1;
     result.col = col;
-    return(result);
-}
-
-internal String_Const_u8
-buffer_invert_edit_shift(Arena *arena, Gap_Buffer *buffer, Edit edit, Edit *inv, i64 shift_amount){
-    String_Const_u8 string = buffer_stringify(arena, buffer, edit.range);
-    inv->text = string;
-    inv->range = Ii64(edit.range.start + shift_amount, edit.range.start + edit.text.size + shift_amount);
-    return(string);
-}
-
-internal b32
-buffer_invert_batch(Arena *arena, Gap_Buffer *buffer, Edit *edits, Edit *inverse, i64 count){
-    b32 result = false;
-    i64 pos = 0;
-    i64 shift_amount = 0;
-    Edit *edit = edits;
-    Edit *inv_edit = inverse;
-    for (i64 i = 0; i < count; i += 1, edit += 1, inv_edit += 1){
-        String_Const_u8 inv_str = buffer_invert_edit_shift(arena, buffer, *edit, inv_edit, shift_amount);
-        shift_amount += replace_range_shift(edit->range, edit->text.size);
-        pos += inv_str.size;
-    }
     return(result);
 }
 

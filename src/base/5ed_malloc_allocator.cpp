@@ -45,11 +45,6 @@ make_arena_malloc(u64 chunk_size, u64 align){
 }
 
 Arena
-make_arena_malloc(u64 chunk_size){
-    return(make_arena_malloc(chunk_size, 8));
-}
-
-Arena
 make_arena_malloc(void){
     return(make_arena_malloc(KB(16), 8));
 }
