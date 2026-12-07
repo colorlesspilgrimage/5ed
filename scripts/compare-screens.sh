@@ -15,11 +15,12 @@
 # Scenes: cpp, lister, split, theme, build, open and opennew (Ctrl+O), new
 # (Ctrl+N and interactive_open), wrap and unwrap (line wrap and
 # toggle_line_wrap), jump, jumpns and jumpfirst (list_all_locations and the
-# goto_*_jump commands).
+# goto_*_jump commands), undoall and redoall (undo_all_buffers and
+# redo_all_buffers after edits in two buffers).
 set -u
 
 # FIVEED_SCENES="a b" runs only those scenes.
-SCENES=${FIVEED_SCENES:-"cpp lister split theme build open opennew new wrap unwrap jump jumpns jumpfirst"}
+SCENES=${FIVEED_SCENES:-"cpp lister split theme build open opennew new wrap unwrap jump jumpns jumpfirst undoall redoall"}
 SCREEN=1600x1000x24
 # The window is 800x600 at 0,0. The pointer starts at the screen centre
 # (800,500), outside the window, so no hover effect is drawn.
@@ -200,6 +201,31 @@ if [ "${1:-}" = "--inner" ]; then
             keys alt+n
             keys alt+n
             keys alt+shift+m
+            ;;
+        undoall)
+            # Edits in sample.cpp and in sample.h (new panel), then
+            # undo_all_buffers twice and redo_all_buffers once.
+            keys type:aa
+            keys alt+x type:open_panel_vsplit Return
+            keys ctrl+o type:sample.h Return
+            keys type:bb
+            keys alt+x type:undo_all_buffers Return
+            keys alt+x type:undo_all_buffers Return
+            keys alt+x type:redo_all_buffers Return
+            ;;
+        redoall)
+            # The same edits, undo_all_buffers four times, then
+            # redo_all_buffers three times.
+            keys type:aa
+            keys alt+x type:open_panel_vsplit Return
+            keys ctrl+o type:sample.h Return
+            keys type:bb
+            for _ in 1 2 3 4; do
+                keys alt+x type:undo_all_buffers Return
+            done
+            for _ in 1 2 3; do
+                keys alt+x type:redo_all_buffers Return
+            done
             ;;
         *)
             fail "unknown scene"
