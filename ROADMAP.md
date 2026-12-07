@@ -166,10 +166,10 @@ Items are roughly in the order intended. Each should leave the tree building and
 - Build the test programs first: `cmake --build build --target build-tests`.
 - `-DFIVEED_GUI=OFF` configures without X11, OpenGL and FreeType. It builds the headless tests only.
 - The build uses `-Wall -Wextra`. The old `-Wno-comment`, `-Wno-switch`, `-Wno-null-dereference`, `-Wno-unused-result` and `-Wno-missing-declarations` are gone. The tree builds with no other warning in Debug and Release.
-- Four `-Wno` flags remain in `CMakeLists.txt`. Each is bulk noise in inherited code.
+- Three `-Wno` flags remain in `CMakeLists.txt`. Each is bulk noise in inherited code.
 - `-Wno-write-strings`: 1672 unique sites. String literals go to `char*` parameters. Fix: make those parameters `const char*`.
 - `-Wno-unused-parameter`: 206 sites. These are callback signatures and `CUSTOM_COMMAND_SIG`. Fix: unnamed parameters or a macro.
-- `-Wno-unused-function`: 237 dead `static` functions. Most are in `5ed_helper.cpp` (46), `5ed_fancy.cpp` (38) and the lexer generator (31). Fix: delete them.
+- `-Wunused-function` is on (SHRINK_PLAN.md phase 1). The dead functions are deleted. Only `tool_lexer_gen` keeps `-Wno-unused-function`: the lexer generator has 32 unused debug functions, and phase 3 replaces it.
 - `-Wno-missing-field-initializers`: 23 sites of `{value}` on a struct with an anonymous union. Fix: `{}` then assign.
 - Real bugs found and fixed by this item:
 - `sll_stack_pop_` was `h=h=h->next` (sequence-point UB).
@@ -193,7 +193,8 @@ Items are roughly in the order intended. Each should leave the tree building and
 - It needs `xvfb-run`, `libxtst-dev` (the library; the header is not used) and Mesa software GL. It exits 77 (skipped) without `xvfb-run` or `xtest_keys`.
 - `install()`: `cmake --install build --prefix <dir>` writes `lib/5ed/` (executable plus `ship_files`), `bin/5ed` (symbolic link) and `share/applications/5ed.desktop` (`packaging/5ed.desktop`). 5ed finds its runtime files beside the real path of the binary (`/proc/self/exe`), so the binary stays in `lib/5ed/`. DESTDIR works. There is no icon and no MIME install.
 - Remaining: confirm CI is green on GitHub. Xvfb, software GL and `libxtst-dev` on a runner are unchecked.
-- Remaining: remove the four `-Wno` flags (see the counts above). `-Wno-write-strings` is the largest and can be its own change.
+- Remaining: remove the three `-Wno` flags (see the counts above). `-Wno-write-strings` is the largest and can be its own change.
+- Shrink phases 1 and 2 (SHRINK_PLAN.md): dead code proved by `--gc-sections` and `-Wunused-function` over the editor, every test and tool and the `check-security` harness, then declarations, macros, types, enums and globals that nothing names, then 18 `#if 0` blocks and 36 commented-out code lines. 11,154 physical and 10,469 code lines removed. The 257 commands stay.
 - Remaining: a `View` in the buffer test, so the test covers cursor and marker fixing after an edit.
 - Remaining: tests for `buffer_remeasure_starts` with batch edits (`edit_batch`) and for the layout and view code.
 - Remaining: the leak check for the editor itself.

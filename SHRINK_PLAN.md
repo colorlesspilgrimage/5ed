@@ -84,3 +84,4 @@ Phases 1 to 3 are mechanical and provable. They should reach about 35%. Phase 4 
 | Phase | Physical | Code | Change | PR |
 |---|---|---|---|---|
 | Baseline | 70,495 | 60,516 | | |
+| 1 and 2 | 59,341 | 50,047 | -11,154 physical (-15.8%), -10,469 code (-17.3%) | |
