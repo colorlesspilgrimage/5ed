@@ -1860,67 +1860,8 @@ leave_current_input_unhandled(Application_Links *app){
 void
 set_custom_hook(Application_Links *app, Hook_ID hook_id, Void_Func *func_ptr){
     Models *models = (Models*)app->cmd_context;
-    switch (hook_id){
-        case HookID_BufferViewerUpdate:
-        {
-            models->buffer_viewer_update = (Hook_Function*)func_ptr;
-        }break;
-        case HookID_DeltaRule:
-        {
-            models->delta_rule = (Delta_Rule_Function*)func_ptr;
-        }break;
-        case HookID_ViewEventHandler:
-        {
-            models->view_event_handler = (Custom_Command_Function*)func_ptr;
-        }break;
-        case HookID_Tick:
-        {
-            models->tick = (Tick_Function*)func_ptr;
-        }break;
-        case HookID_RenderCaller:
-        {
-            models->render_caller = (Render_Caller_Function*)func_ptr;
-        }break;
-        case HookID_WholeScreenRenderCaller:
-        {
-            models->whole_screen_render_caller = (Whole_Screen_Render_Caller_Function*)func_ptr;
-        }break;
-        case HookID_BufferNameResolver:
-        {
-            models->buffer_name_resolver = (Buffer_Name_Resolver_Function*)func_ptr;
-        }break;
-        case HookID_BeginBuffer:
-        {
-            models->begin_buffer = (Buffer_Hook_Function*)func_ptr;
-        }break;
-        case HookID_EndBuffer:
-        {
-            models->end_buffer = (Buffer_Hook_Function*)func_ptr;
-        }break;
-        case HookID_NewFile:
-        {
-            models->new_file = (Buffer_Hook_Function*)func_ptr;
-        }break;
-        case HookID_SaveFile:
-        {
-            models->save_file = (Buffer_Hook_Function*)func_ptr;
-        }break;
-        case HookID_BufferEditRange:
-        {
-            models->buffer_edit_range = (Buffer_Edit_Range_Function*)func_ptr;
-        }break;
-        case HookID_BufferRegion:
-        {
-            models->buffer_region = (Buffer_Region_Function*)func_ptr;
-        }break;
-        case HookID_Layout:
-        {
-            models->layout_func = (Layout_Function*)func_ptr;
-        }break;
-        case HookID_ViewChangeBuffer:
-        {
-            models->view_change_buffer = (View_Change_Buffer_Function*)func_ptr;
-        }break;
+    if (0 <= hook_id && hook_id < HookID_COUNT){
+        models->hooks[hook_id] = func_ptr;
     }
 }
 
@@ -1928,67 +1869,8 @@ Void_Func*
 get_custom_hook(Application_Links *app, Hook_ID hook_id){
     Void_Func *result = 0;
     Models *models = (Models*)app->cmd_context;
-    switch (hook_id){
-        case HookID_BufferViewerUpdate:
-        {
-            result = (Void_Func*)models->buffer_viewer_update;
-        }break;
-        case HookID_DeltaRule:
-        {
-            result = (Void_Func*)models->delta_rule;
-        }break;
-        case HookID_ViewEventHandler:
-        {
-            result = (Void_Func*)models->view_event_handler;
-        }break;
-        case HookID_Tick:
-        {
-            result = (Void_Func*)models->tick;
-        }break;
-        case HookID_RenderCaller:
-        {
-            result = (Void_Func*)models->render_caller;
-        }break;
-        case HookID_WholeScreenRenderCaller:
-        {
-            result = (Void_Func*)models->whole_screen_render_caller;
-        }break;
-        case HookID_BufferNameResolver:
-        {
-            result = (Void_Func*)models->buffer_name_resolver;
-        }break;
-        case HookID_BeginBuffer:
-        {
-            result = (Void_Func*)models->begin_buffer;
-        }break;
-        case HookID_EndBuffer:
-        {
-            result = (Void_Func*)models->end_buffer;
-        }break;
-        case HookID_NewFile:
-        {
-            result = (Void_Func*)models->new_file;
-        }break;
-        case HookID_SaveFile:
-        {
-            result = (Void_Func*)models->save_file;
-        }break;
-        case HookID_BufferEditRange:
-        {
-            result = (Void_Func*)models->buffer_edit_range;
-        }break;
-        case HookID_BufferRegion:
-        {
-            result = (Void_Func*)models->buffer_region;
-        }break;
-        case HookID_Layout:
-        {
-            result = (Void_Func*)models->layout_func;
-        }break;
-        case HookID_ViewChangeBuffer:
-        {
-            result = (Void_Func*)models->view_change_buffer;
-        }break;
+    if (0 <= hook_id && hook_id < HookID_COUNT){
+        result = models->hooks[hook_id];
     }
     return(result);
 }
