@@ -265,6 +265,11 @@ add_executable(test_lexer EXCLUDE_FROM_ALL
 target_link_libraries(test_lexer PRIVATE 5ed_common 5ed_base)
 add_custom_target(check-lexer COMMAND test_lexer DEPENDS test_lexer VERBATIM)
 
+# Headless checks of layout_nearest_pos_to_xy against a reference copy. Not part of ALL.
+add_executable(test_layout_lookup EXCLUDE_FROM_ALL
+    src/base/tests/5ed_layout_lookup_test.cpp)
+target_link_libraries(test_layout_lookup PRIVATE 5ed_common 5ed_base)
+
 # Golden lexer test: token digests of the frozen corpus in
 # src/base/tests/lexer_data/ and of seeded fuzz inputs, whole and in chunks,
 # against src/base/tests/lexer_golden.txt (from the old generated lexer).
@@ -303,7 +308,7 @@ endif()
 
 enable_testing()
 add_custom_target(build-tests)
-add_dependencies(build-tests test_project_file test_command_line test_buffer_undo test_api test_code_index test_lexer test_golden test_lexer_golden check-tools)
+add_dependencies(build-tests test_project_file test_command_line test_buffer_undo test_api test_code_index test_lexer test_layout_lookup test_golden test_lexer_golden check-tools)
 
 add_test(NAME check-commands
     COMMAND ${PROJECT_SOURCE_DIR}/scripts/check-commands.sh ${PROJECT_SOURCE_DIR})
@@ -324,13 +329,14 @@ add_test(NAME code-index COMMAND test_code_index
     ${PROJECT_SOURCE_DIR}/scripts/screens/sample.cpp
     ${PROJECT_SOURCE_DIR}/scripts/screens/sample.h)
 add_test(NAME lexer COMMAND test_lexer)
+add_test(NAME layout-lookup COMMAND test_layout_lookup)
 add_test(NAME golden
     COMMAND ${PROJECT_SOURCE_DIR}/scripts/test-golden.sh ${PROJECT_SOURCE_DIR} ${CMAKE_BINARY_DIR})
 add_test(NAME lexer-golden COMMAND test_lexer_golden
     ${PROJECT_SOURCE_DIR}/src/base/tests/lexer_data ${PROJECT_SOURCE_DIR}/src/base/tests/lexer_golden.txt)
 if(FIVEED_SANITIZE)
     # The test programs never free their arenas.
-    set_tests_properties(project-file command-line buffer-undo api code-index lexer lexer-golden golden PROPERTIES
+    set_tests_properties(project-file command-line buffer-undo api code-index lexer layout-lookup lexer-golden golden PROPERTIES
         ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0;UBSAN_OPTIONS=print_stacktrace=1")
 endif()
 
