@@ -68,20 +68,26 @@ dynamic_binding_load_from_file(Application_Links *app, Mapping *mapping, String_
                         
                         Config_Compound *compound = rvalue.compound;
                         
-                        Config_Get_Result_List list = typed_compound_array_reference_list(scratch, parsed, compound);
-                        for (Config_Get_Result_Node *node = list.first; node != 0; node = node->next){
-                            Config_Compound *src = node->result.compound;
+                        for (i32 item_index = 0;; item_index += 1){
+                            Config_Get_Result item = config_compound_item(parsed, compound, item_index);
+                            if (!item.success){
+                                break;
+                            }
+                            if (item.type != ConfigRValueType_Compound){
+                                continue;
+                            }
+                            Config_Compound *src = item.compound;
                             String_Const_u8 cmd_string = {0};
                             String_Const_u8 key_string = {0};
                             String_Const_u8 mod_string[9] = {0};
                             
-                            if (!config_compound_string_member(parsed, src, "cmd", 0, &cmd_string)){
-                                def_config_push_error(scratch, parsed, node->result.pos, "Command string is required in binding");
+                            if (!config_compound_string_member(parsed, src, string_u8_litexpr("cmd"), 0, &cmd_string)){
+                                def_config_push_error(scratch, parsed, item.pos, "Command string is required in binding");
                                 goto finish_map;
                             }
                             
-                            if (!config_compound_string_member(parsed, src, "key", 1, &key_string)){
-                                def_config_push_error(scratch, parsed, node->result.pos, "Key string is required in binding");
+                            if (!config_compound_string_member(parsed, src, string_u8_litexpr("key"), 1, &key_string)){
+                                def_config_push_error(scratch, parsed, item.pos, "Key string is required in binding");
                                 goto finish_map;
                             }
                             
@@ -115,7 +121,7 @@ dynamic_binding_load_from_file(Application_Links *app, Mapping *mapping, String_
                                     map_set_binding(mapping, map, command->proc, InputEventKind_KeyStroke, keycode, &mods_set);
                                 }
                                 else{
-                                    def_config_push_error(scratch, parsed, node->result.pos,
+                                    def_config_push_error(scratch, parsed, item.pos,
                                                           (keycode != 0) ? (char*)"Invalid command" :
                                                           (command != 0) ? (char*)"Invalid key":
                                                           (char*)"Invalid command and key");

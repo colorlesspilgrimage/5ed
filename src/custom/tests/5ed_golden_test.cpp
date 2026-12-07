@@ -397,12 +397,18 @@ golden_check_binding_names(Application_Links *app, Arena *arena, String_Const_u8
         if (rvalue.type != ConfigRValueType_Compound){
             continue;
         }
-        Config_Get_Result_List list = typed_compound_array_reference_list(arena, parsed, rvalue.compound);
-        for (Config_Get_Result_Node *node = list.first; node != 0; node = node->next){
+        for (i32 i = 0;; i += 1){
+            Config_Get_Result item = config_compound_item(parsed, rvalue.compound, i);
+            if (!item.success){
+                break;
+            }
+            if (item.type != ConfigRValueType_Compound){
+                continue;
+            }
             String_Const_u8 cmd = {};
             String_Const_u8 key = {};
-            config_compound_string_member(parsed, node->result.compound, "cmd", 0, &cmd);
-            config_compound_string_member(parsed, node->result.compound, "key", 1, &key);
+            config_compound_string_member(parsed, item.compound, str8_lit("cmd"), 0, &cmd);
+            config_compound_string_member(parsed, item.compound, str8_lit("key"), 1, &key);
             count += 1;
             if (get_command_metadata_from_name(cmd) == 0){
                 GOLDEN_FAIL("bindings.5ed: unknown command \"%.*s\"", string_expand(cmd));
@@ -413,7 +419,7 @@ golden_check_binding_names(Application_Links *app, Arena *arena, String_Const_u8
             for (i32 m = 0; m < 9; m += 1){
                 String_Const_u8 mod = {};
                 String_Const_u8 mod_name = push_stringf(arena, "mod_%i", m);
-                if (config_compound_string_member(parsed, node->result.compound, mod_name, 2 + m, &mod) &&
+                if (config_compound_string_member(parsed, item.compound, mod_name, 2 + m, &mod) &&
                     dynamic_binding_key_code_from_string(mod) == 0){
                     GOLDEN_FAIL("bindings.5ed: unknown modifier \"%.*s\" for %.*s", string_expand(mod), string_expand(cmd));
                 }
