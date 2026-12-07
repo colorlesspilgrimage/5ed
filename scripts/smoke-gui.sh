@@ -103,7 +103,9 @@ start_5ed() {
     shift
     (cd "$dir" && exec "$BUILD/5ed" -w 800 600 "$@") > "$WORK/5ed.log" 2>&1 &
     pid=$!
-    # Wait for the editor to start and open the file.
+    # Wait for the window to be mapped (keys sent earlier are lost), then for
+    # the editor to finish starting and opening the file.
+    "$BUILD/xtest_keys" wait-window || fail "the 5ed window did not appear"
     wait_idle
     if ! kill -0 "$pid" 2> /dev/null; then
         fail "5ed ended before the first key"

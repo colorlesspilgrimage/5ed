@@ -8,6 +8,9 @@
 // A key is a name, or modifiers joined to a name with '+'. Examples:
 //   Z   ctrl+s   alt+F4   Return   ctrl+shift+s
 // "type:text" types the characters of text (letters, digits, space, _ . / -).
+// "wait-window" waits up to 60 s for a viewable top-level window and gives it
+// the input focus. Keys sent before the window is mapped go to the root window
+// and are lost, so a test sends this before its first key.
 // The name is an X key symbol name (XStringToKeysym). The modifiers are
 // ctrl, alt, shift and super. The tool waits 150 ms between keys.
 // It does not use xdotool. The XTEST header is not needed: the three calls
@@ -31,6 +34,46 @@ press(Display *dpy, KeyCode code, int down){
 }
 
 static int send_key(Display *dpy, char *spec);
+
+// Finds a viewable top-level window, or returns 0.
+static Window
+find_top_window(Display *dpy){
+    Window root_return = 0;
+    Window parent = 0;
+    Window *children = 0;
+    unsigned int count = 0;
+    Window result = 0;
+    if (XQueryTree(dpy, DefaultRootWindow(dpy), &root_return, &parent, &children, &count)){
+        for (unsigned int i = 0; i < count; i += 1){
+            XWindowAttributes attr = {};
+            if (XGetWindowAttributes(dpy, children[i], &attr) &&
+                attr.map_state == IsViewable &&
+                attr.c_class == InputOutput &&
+                !attr.override_redirect){
+                result = children[i];
+            }
+        }
+        if (children != 0){
+            XFree(children);
+        }
+    }
+    return(result);
+}
+
+static int
+wait_window(Display *dpy){
+    for (int i = 0; i < 600; i += 1){
+        Window win = find_top_window(dpy);
+        if (win != 0){
+            XSetInputFocus(dpy, win, RevertToParent, CurrentTime);
+            XSync(dpy, False);
+            return(0);
+        }
+        usleep(100*1000);
+    }
+    fprintf(stderr, "xtest_keys: no window appeared within 60 s\n");
+    return(1);
+}
 
 // Types a string, one key per character.
 static int
@@ -67,6 +110,9 @@ static int
 send_key(Display *dpy, char *spec){
     if (strncmp(spec, "type:", 5) == 0){
         return(send_text(dpy, spec + 5));
+    }
+    if (strcmp(spec, "wait-window") == 0){
+        return(wait_window(dpy));
     }
     KeyCode mods[4] = {};
     int mod_count = 0;
