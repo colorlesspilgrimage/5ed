@@ -230,6 +230,15 @@ add_executable(test_lexer_golden EXCLUDE_FROM_ALL
     src/custom/tests/5ed_project_file_stubs.cpp)
 target_link_libraries(test_lexer_golden PRIVATE 5ed_common 5ed_base)
 
+# Base unit tests: each compares a rewritten base function with a copy of the
+# code it replaced. Not part of ALL.
+foreach(unit table)
+    add_executable(test_${unit} EXCLUDE_FROM_ALL
+        src/base/tests/5ed_${unit}_test.cpp
+        src/custom/tests/5ed_project_file_stubs.cpp)
+    target_link_libraries(test_${unit} PRIVATE 5ed_common 5ed_base)
+endforeach()
+
 # Security regression checks. See scripts/check-security.sh.
 if(FIVEED_GUI)
 add_custom_target(check-security
@@ -259,7 +268,7 @@ endif()
 
 enable_testing()
 add_custom_target(build-tests)
-add_dependencies(build-tests test_project_file test_command_line test_buffer_undo test_lexer test_golden test_lexer_golden)
+add_dependencies(build-tests test_project_file test_command_line test_buffer_undo test_lexer test_golden test_lexer_golden test_table)
 
 add_test(NAME check-commands
     COMMAND ${PROJECT_SOURCE_DIR}/scripts/check-commands.sh ${PROJECT_SOURCE_DIR})
@@ -274,9 +283,10 @@ add_test(NAME golden
     COMMAND ${PROJECT_SOURCE_DIR}/scripts/test-golden.sh ${PROJECT_SOURCE_DIR} ${CMAKE_BINARY_DIR})
 add_test(NAME lexer-golden COMMAND test_lexer_golden
     ${PROJECT_SOURCE_DIR}/src/base/tests/lexer_data ${PROJECT_SOURCE_DIR}/src/base/tests/lexer_golden.txt)
+add_test(NAME table COMMAND test_table)
 if(FIVEED_SANITIZE)
     # The test programs never free their arenas.
-    set_tests_properties(project-file command-line buffer-undo lexer lexer-golden golden PROPERTIES
+    set_tests_properties(project-file command-line buffer-undo lexer lexer-golden golden table PROPERTIES
         ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0;UBSAN_OPTIONS=print_stacktrace=1")
 endif()
 
