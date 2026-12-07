@@ -83,11 +83,6 @@ view_get_access_flags(View *view){
     return(result);
 }
 
-internal i32
-view_get_index(Live_Views *live_set, View *view){
-    return((i32)(view - live_set->views));
-}
-
 internal View_ID
 view_get_id(Live_Views *live_set, View *view){
     return((View_ID)(view - live_set->views) + 1);
@@ -165,11 +160,6 @@ view_get_buffer_rect(Thread_Context *tctx, Models *models, View *view){
 internal f32
 view_width(Thread_Context *tctx, Models *models, View *view){
     return(rect_width(view_get_buffer_rect(tctx, models, view)));
-}
-
-internal f32
-view_height(Thread_Context *tctx, Models *models, View *view){
-    return(rect_height(view_get_buffer_rect(tctx, models, view)));
 }
 
 ////////////////////////////////
@@ -254,49 +244,6 @@ view_normalize_buffer_point(Thread_Context *tctx, Models *models, View *view,
     Layout_Function *layout_func = file_get_layout_func(file);
     return(file_normalize_buffer_point(tctx, models, file,
                                        layout_func, width, face, point));
-}
-
-internal Vec2_f32
-view_buffer_point_difference(Thread_Context *tctx, Models *models, View *view,
-                             Buffer_Point a, Buffer_Point b){
-    Editing_File *file = view->file;
-    Face *face = file_get_face(models, file);
-    f32 width = view_width(tctx, models, view);
-    Layout_Function *layout_func = file_get_layout_func(file);
-    return(file_buffer_point_difference(tctx, models, file,
-                                        layout_func, width, face, a, b));
-}
-
-internal Buffer_Point
-view_move_buffer_point(Thread_Context *tctx, Models *models, View *view,
-                       Buffer_Point buffer_point, Vec2_f32 delta){
-    delta += buffer_point.pixel_shift;
-    Line_Shift_Vertical shift = view_line_shift_y(tctx, models, view, buffer_point.line_number, delta.y);
-    buffer_point.line_number = shift.line;
-    buffer_point.pixel_shift = V2f32(delta.x, delta.y - shift.y_delta);
-    return(buffer_point);
-}
-
-internal Line_Shift_Character
-view_line_shift_characters(Thread_Context *tctx, Models *models, View *view,
-                           i64 line_number, i64 character_delta){
-    Editing_File *file = view->file;
-    Face *face = file_get_face(models, file);
-    f32 width = view_width(tctx, models, view);
-    Layout_Function *layout_func = file_get_layout_func(file);
-    return(file_line_shift_characters(tctx, models, file,
-                                      layout_func, width, face, line_number, character_delta));
-}
-
-internal i64
-view_line_character_difference(Thread_Context *tctx, Models *models, View *view,
-                               i64 line_a, i64 line_b){
-    Editing_File *file = view->file;
-    Face *face = file_get_face(models, file);
-    f32 width = view_width(tctx, models, view);
-    Layout_Function *layout_func = file_get_layout_func(file);
-    return(file_line_character_difference(tctx, models, file, layout_func, width, face,
-                                          line_a, line_b));
 }
 
 internal i64
@@ -655,26 +602,6 @@ co_single_abort(Thread_Context *tctx, Models *models, View *view){
     view_check_co_exited(models, view);
 }
 
-internal void
-co_full_abort(Thread_Context *tctx, Models *models, View *view){
-    Coroutine *co = view->co;
-    Co_In in = {};
-    in.user_input.abort = true;
-    for (u32 j = 0; j < 100 && co != 0; ++j){
-        co  = co_run(tctx, models, co, &in, &view->co_out);
-    }
-    if (co != 0){
-        Application_Links app = {};
-        app.tctx = tctx;
-        app.cmd_context = models;
-#define M "SERIOUS ERROR: full stack abort did not complete"
-        print_message(&app, string_u8_litexpr(M));
-#undef M
-    }
-    view->co = 0;
-    init_query_set(&view->query_set);
-}
-
 function b32
 co_send_event(Thread_Context *tctx, Models *models, View *view, Input_Event *event){
     b32 event_was_handled = false;
@@ -769,67 +696,6 @@ view_quit_ui(Thread_Context *tctx, Models *models, View *view){
 }
 
 ////////////////////////////////
-
-internal b32
-file_is_viewed(Layout *layout, Editing_File *file){
-    b32 is_viewed = false;
-    for (Panel *panel = layout_get_first_open_panel(layout);
-         panel != 0;
-         panel = layout_get_next_open_panel(layout, panel)){
-        View *view = panel->view;
-        if (view->file == file){
-            is_viewed = true;
-            break;
-        }
-    }
-    return(is_viewed);
-}
-
-internal void
-adjust_views_looking_at_file_to_new_cursor(Thread_Context *tctx, Models *models, Editing_File *file){
-    Layout *layout = &models->layout;
-    for (Panel *panel = layout_get_first_open_panel(layout);
-         panel != 0;
-         panel = layout_get_next_open_panel(layout, panel)){
-        View *view = panel->view;
-        if (view->file == file){
-            File_Edit_Positions edit_pos = view_get_edit_pos(view);
-            view_set_cursor(tctx, models, view, edit_pos.cursor_pos);
-        }
-    }
-}
-
-internal void
-global_set_font_and_update_files(Models *models, Face *new_global_face){
-    for (Node *node = models->working_set.active_file_sentinel.next;
-         node != &models->working_set.active_file_sentinel;
-         node = node->next){
-        Editing_File *file = CastFromMember(Editing_File, main_chain_node, node);
-        file->settings.face_id = new_global_face->id;
-    }
-    models->global_face_id = new_global_face->id;
-}
-
-internal b32
-release_font_and_update(Models *models, Face *face, Face *replacement_face){
-    b32 success = false;
-    Assert(replacement_face != 0 && replacement_face != face);
-    if (font_set_release_face(&models->font_set, face->id)){
-        for (Node *node = models->working_set.active_file_sentinel.next;
-             node != &models->working_set.active_file_sentinel;
-             node = node->next){
-            Editing_File *file = CastFromMember(Editing_File, main_chain_node, node);
-            if (file->settings.face_id == face->id){
-                file->settings.face_id = replacement_face->id;
-            }
-        }
-        if (models->global_face_id == face->id){
-            models->global_face_id = replacement_face->id;
-        }
-        success = true;
-    }
-    return(success);
-}
 
 ////////////////////////////////
 

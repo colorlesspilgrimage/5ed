@@ -14,8 +14,6 @@
 
 #define FPS 60
 #define frame_useconds (Million(1) / FPS)
-#define frame_nseconds (Billion(1) / FPS)
-#define SLASH '/'
 
 #include "base/5ed_base_types.h"
 #include "base/5ed_stringf.h"
@@ -99,8 +97,6 @@ fprintf(stderr, "\n** ASSERTION FAILURE: %s:%d: %s\n\n", __FILE__, __LINE__, #m)
 ////////////////////////////////
 
 global b32 log_os_enabled = false;
-#define log_os(...) \
-Stmnt( if (log_os_enabled){ fprintf(stdout, __VA_ARGS__); fflush(stdout); } )
 
 ////////////////////////////
 
@@ -295,14 +291,6 @@ linux_alloc_object(Linux_Object_Kind kind){
     return result;
 }
 
-internal void
-linux_free_object(Linux_Object *object){
-    if (object->node.next != 0){
-        dll_remove(&object->node);
-    }
-    dll_insert(&linuxvars.free_linux_objects, &object->node);
-}
-
 ////////////////////////////
 
 internal int
@@ -317,18 +305,6 @@ linux_compare_file_infos(File_Info** a, File_Info** b) {
     
     // push_stringf seems to null terminate
     return strcoll((char*)(*a)->file_name.str, (char*)(*b)->file_name.str);
-}
-
-internal int
-linux_system_get_file_list_filter(const struct dirent *dirent) {
-    String_Const_u8 file_name = SCu8((u8*)dirent->d_name);
-    if (string_match(file_name, string_u8_litexpr("."))) {
-        return 0;
-    }
-    else if (string_match(file_name, string_u8_litexpr(".."))) {
-        return 0;
-    }
-    return 1;
 }
 
 internal u64
@@ -397,11 +373,6 @@ linux_set_wm_state(Atom one, Atom two, enum wm_state_mode mode){
 }
 
 internal void
-linux_window_maximize(enum wm_state_mode mode){
-    linux_set_wm_state(linuxvars.atom__NET_WM_STATE_MAXIMIZED_HORZ, linuxvars.atom__NET_WM_STATE_MAXIMIZED_VERT, mode);
-}
-
-internal void
 linux_window_fullscreen(enum wm_state_mode mode) {
     linux_set_wm_state(linuxvars.atom__NET_WM_STATE_FULLSCREEN, 0, mode);
 }
@@ -436,7 +407,6 @@ linux_get_xsettings_dpi(Display* dpy, int screen){
     Atom XSET_SET = XInternAtom(dpy, "_XSETTINGS_SETTINGS", True);
     
     if (XSET_SEL == None || XSET_SET == None){
-        //LOG("XSETTINGS unavailable.\n");
         return(dpi);
     }
     
@@ -453,12 +423,10 @@ linux_get_xsettings_dpi(Display* dpy, int screen){
         unsigned long pad, num;
         
         if (XGetWindowProperty(dpy, xset_win, XSET_SET, 0, 1024, False, XSET_SET, &type, &fmt, &num, &pad, &prop) != Success){
-            //LOG("XSETTINGS: GetWindowProperty failed.\n");
             goto out;
         }
         
         if (fmt != 8){
-            //LOG("XSETTINGS: Wrong format.\n");
             goto out;
         }
     }
@@ -467,7 +435,6 @@ linux_get_xsettings_dpi(Display* dpy, int screen){
     p  = (char*)(xs + 1);
     
     if (xs->byte_order != 0){
-        //LOG("FIXME: XSETTINGS not host byte order?\n");
         goto out;
     }
     
@@ -500,7 +467,6 @@ linux_get_xsettings_dpi(Display* dpy, int screen){
             } break;
             
             default: {
-                //LOG("XSETTINGS: Got invalid type...\n");
                 goto out;
             } break;
         }
@@ -530,12 +496,6 @@ linux_set_icon(Display* d, Window w){
 }
 
 #include "platform/linux/linux_error_box.cpp"
-
-function void
-os_popup_error(char *title, char *message){
-    system_error_box(message);
-    exit(1);
-}
 
 ////////////////////////////
 
@@ -1038,7 +998,6 @@ linux_keycode_init_common(Display* dpy, Key_Code* keycode_lookup_table, SymCode*
         for(j = 0; j < table_size; ++j) {
             if(sym_table[j].sym == sym) {
                 keycode_lookup_table[i] = sym_table[j].code;
-                //printf("lookup %s = %d\n", key_code_name[sym_table[j].code], i);
                 break;
             }
         }
@@ -1057,7 +1016,6 @@ linux_keycode_init_common(Display* dpy, Key_Code* keycode_lookup_table, SymCode*
         for(j = 0; j < table_size; ++j) {
             if(sym_table[j].sym == shift_sym) {
                 keycode_lookup_table[i] = sym_table[j].code;
-                //printf("lookup %s = %d\n", key_code_name[sym_table[j].code], i);
                 break;
             }
         }
@@ -1308,7 +1266,6 @@ system_get_clipboard(Arena* arena, i32 index){
 void
 system_post_clipboard(String_Const_u8 str, i32 index){
     // TODO(inso): index?
-    //LINUX_FN_DEBUG("%.*s", string_expand(str));
     linalloc_clear(&linuxvars.clipboard_arena);
     linuxvars.clipboard_contents = push_u8_stringf(&linuxvars.clipboard_arena, "%.*s", string_expand(str));
     XSetSelectionOwner(linuxvars.dpy, linuxvars.atom_CLIPBOARD, linuxvars.win, CurrentTime);
@@ -1318,11 +1275,6 @@ void
 system_set_clipboard_catch_all(b32 enabled){
     LINUX_FN_DEBUG("%d", enabled);
     linuxvars.clipboard_catch_all = !!enabled;
-}
-
-b32
-system_get_clipboard_catch_all(void){
-    return linuxvars.clipboard_catch_all;
 }
 
 internal String_Const_u8
@@ -1426,7 +1378,6 @@ linux_handle_x11_events() {
                     key = linux_numlock_convert(key);
                 }
                 
-                //printf("key %d = %s (f:%d)\n", event.xkey.keycode, key_code_name[key], filtered);
                 
                 b32 is_dead = false;
                 if (keysym >= XK_dead_grave && keysym <= XK_dead_greek && len == 0) {
@@ -1447,7 +1398,6 @@ linux_handle_x11_events() {
                 Input_Event* key_event = NULL;
                 if(key) {
                     add_modifier(mods, key);
-                    // printf(" push key %d\n", key);
                     
                     key_event = push_input_event(&linuxvars.frame_arena, &linuxvars.input.trans.event_list);
                     key_event->kind = InputEventKind_KeyStroke;
@@ -1463,7 +1413,6 @@ linux_handle_x11_events() {
                 if(status == XLookupChars || status == XLookupBoth) {
                     String_Const_u8 str = linux_filter_text(&linuxvars.frame_arena, buf, len);
                     if(str.size) {
-                        // printf(" push txt %d\n", key);
                         text_event = push_input_event(&linuxvars.frame_arena, &linuxvars.input.trans.event_list);
                         text_event->kind = InputEventKind_TextInsert;
                         text_event->text.string = str;
@@ -1678,7 +1627,6 @@ linux_epoll_process(struct epoll_event* events, int num_events) {
             } break;
             
             case EPOLL_X11_INTERNAL: {
-                //XProcessInternalConnection(linuxvars.dpy, fd);
             } break;
             
             case EPOLL_STEP_TIMER: {

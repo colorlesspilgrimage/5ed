@@ -14,7 +14,6 @@
 void
 system_error_box(char *msg){
     fprintf(stderr, "Fatal Error: %s\n", msg);
-    //LOGF("Fatal Error: %s\n", msg);
     
     Display *dpy = XOpenDisplay(0);
     if (!dpy){

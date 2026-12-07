@@ -15,15 +15,6 @@ Command_Binding::Command_Binding(){
 Command_Binding::Command_Binding(Custom_Command_Function *c){
     this->custom = c;
 }
-Command_Binding::Command_Binding(char *n){
-    this->name = n;
-}
-Command_Binding::operator Custom_Command_Function*(){
-    return(this->custom);
-}
-Command_Binding::operator char*(){
-    return(this->name);
-}
 
 u64
 mapping__key(Input_Event_Kind kind, u32 sub_code){
@@ -50,32 +41,16 @@ mapping__alloc_map(Mapping *mapping){
     return(result);
 }
 
-void
-mapping__free_map(Mapping *mapping, Command_Map *map){
-    zdll_remove(mapping->first_map, mapping->last_map, map);
-    sll_stack_push(mapping->free_maps, map);
-}
-
 Command_Modified_Binding*
 mapping__alloc_modified_binding(Mapping *mapping){
     Command_Modified_Binding *result = mapping__take_free(&mapping->free_bindings, &mapping->node_arena);
     return(result);
 }
 
-void
-mapping__free_modified_binding(Mapping *mapping, Command_Modified_Binding *binding){
-    sll_stack_push(mapping->free_bindings, binding);
-}
-
 Command_Binding_List*
 mapping__alloc_binding_list(Mapping *mapping){
     Command_Binding_List *result = mapping__take_free(&mapping->free_lists, &mapping->node_arena);
     return(result);
-}
-
-void
-mapping__free_binding_list(Mapping *mapping, Command_Binding_List *binding_list){
-    sll_stack_push(mapping->free_lists, binding_list);
 }
 
 Command_Binding_List*
@@ -141,15 +116,6 @@ mapping_get_map(Mapping *mapping, Command_Map_ID id){
     return(result);
 }
 
-Command_Map_ID
-mapping_validate_id(Mapping *mapping, Command_Map_ID id){
-    Table_Lookup lookup = table_lookup(&mapping->id_to_map, id);
-    if (!lookup.found_match){
-        id = 0;
-    }
-    return(id);
-}
-
 Command_Map*
 mapping_get_or_make_map(Mapping *mapping, Command_Map_ID id){
     Command_Map *result = mapping_get_map(mapping, id);
@@ -159,21 +125,6 @@ mapping_get_or_make_map(Mapping *mapping, Command_Map_ID id){
         table_insert(&mapping->id_to_map, id, (u64)PtrAsInt(result));
     }
     return(result);
-}
-
-void
-mapping_release_map(Mapping *mapping, Command_Map *map){
-    table_erase(&mapping->id_to_map, map->id);
-    if (map->binding_last != 0){
-        map->binding_last->next = mapping->free_bindings;
-        mapping->free_bindings = map->binding_first;
-    }
-    if (map->list_last != 0){
-        map->list_last->next = mapping->free_lists;
-        mapping->free_lists = map->list_first;
-    }
-    table_free(&map->event_code_to_binding_list);
-    linalloc_clear(&map->node_arena);
 }
 
 ////////////////////////////////
@@ -345,11 +296,6 @@ map_set_parent(Command_Map *map, Command_Map *parent){
 }
 
 void
-map_null_parent(Command_Map *map){
-    map->parent = 0;
-}
-
-void
 map__command_add_trigger(Command_Map *map, Command_Binding binding, Command_Trigger *trigger){
     if (map != 0){
         u64 key = (u64)(PtrAsInt(BindingGetPtr(binding)));
@@ -449,11 +395,6 @@ map_get_triggers_non_recursive(Mapping *mapping, Command_Map *map, Command_Bindi
 }
 
 Command_Trigger_List
-map_get_triggers_non_recursive(Command_Map *map, Command_Binding binding){
-    return(map_get_triggers_non_recursive(0, map, binding));
-}
-
-Command_Trigger_List
 map_get_triggers_recursive(Arena *arena, Mapping *mapping, Command_Map *map, Command_Binding binding){
     Command_Trigger_List result = {};
     if (mapping != 0){
@@ -472,36 +413,6 @@ map_get_triggers_recursive(Arena *arena, Mapping *mapping, Command_Map *map, Com
             
             map = mapping_get_map(mapping, map->parent);
         }
-    }
-    return(result);
-}
-
-Command_Binding_List*
-map_get_binding_list_on_key(Command_Map *map, Key_Code code){
-    Command_Binding_List *result = 0;
-    if (map != 0){
-        u64 key = mapping__key(InputEventKind_KeyStroke, code);
-        result = map__get_list(map, key);
-    }
-    return(result);
-}
-
-Command_Binding_List*
-map_get_binding_list_on_mouse_button(Command_Map *map, Mouse_Code code){
-    Command_Binding_List *result = 0;
-    if (map != 0){
-        u64 key = mapping__key(InputEventKind_MouseButton, code);
-        result = map__get_list(map, key);
-    }
-    return(result);
-}
-
-Command_Binding_List*
-map_get_binding_list_on_core(Command_Map *map, Core_Code code){
-    Command_Binding_List *result = 0;
-    if (map != 0){
-        u64 key = mapping__key(InputEventKind_Core, code);
-        result = map__get_list(map, key);
     }
     return(result);
 }
@@ -535,21 +446,6 @@ map_set_binding(Mapping *mapping, Command_Map *map, Command_Binding binding, u32
 }
 
 void
-map_set_binding_key(Mapping *mapping, Command_Map *map, Command_Binding binding, Key_Code code, Input_Modifier_Set *modifiers){
-    map_set_binding(mapping, map, binding, InputEventKind_KeyStroke, code, modifiers);
-}
-
-void
-map_set_binding_mouse(Mapping *mapping, Command_Map *map, Command_Binding binding, Mouse_Code code, Input_Modifier_Set *modifiers){
-    map_set_binding(mapping, map, binding, InputEventKind_MouseButton, code, modifiers);
-}
-
-void
-map_set_binding_core(Mapping *mapping, Command_Map *map, Command_Binding binding, Core_Code code, Input_Modifier_Set *modifiers){
-    map_set_binding(mapping, map, binding, InputEventKind_Core, code, modifiers);
-}
-
-void
 map_set_binding_text_input(Command_Map *map, Command_Binding binding){
     if (map != 0){
         map->text_input_command = binding;
@@ -561,28 +457,10 @@ map_set_binding_text_input(Command_Map *map, Command_Binding binding){
 
 ////////////////////////////////
 
-Command_Binding_List*
-map_get_binding_list_on_key(Mapping *mapping, Command_Map_ID map_id, Key_Code code){
-    Command_Map *map = mapping_get_map(mapping, map_id);
-    return(map_get_binding_list_on_key(map, code));
-}
-
-Command_Binding
-map_get_binding_non_recursive(Mapping *mapping, Command_Map_ID map_id, Input_Event *event){
-    Command_Map *map = mapping_get_map(mapping, map_id);
-    return(map_get_binding_non_recursive(map, event));
-}
-
 Command_Binding
 map_get_binding_recursive(Mapping *mapping, Command_Map_ID map_id, Input_Event *event){
     Command_Map *map = mapping_get_map(mapping, map_id);
     return(map_get_binding_recursive(mapping, map, event));
-}
-
-Command_Trigger_List
-map_get_triggers_non_recursive(Mapping *mapping, Command_Map_ID map_id, Command_Binding binding){
-    Command_Map *map = mapping_get_map(mapping, map_id);
-    return(map_get_triggers_non_recursive(map, binding));
 }
 
 Command_Trigger_List
@@ -592,56 +470,9 @@ map_get_triggers_recursive(Arena *arena, Mapping *mapping, Command_Map_ID map_id
 }
 
 void
-map_set_parent(Mapping *mapping, Command_Map_ID map_id, Command_Map_ID parent_id){
-    Command_Map *map = mapping_get_map(mapping, map_id);
-    Command_Map *parent = mapping_get_map(mapping, parent_id);
-    map_set_parent(map, parent);
-}
-
-void
 map_set_parent(Mapping *mapping, Command_Map *map, Command_Map_ID parent_id){
     Command_Map *parent = mapping_get_map(mapping, parent_id);
     map_set_parent(map, parent);
-}
-
-void
-map_null_parent(Mapping *mapping, Command_Map_ID map_id){
-    Command_Map *map = mapping_get_map(mapping, map_id);
-    map_null_parent(map);
-}
-
-void
-map_set_binding(Mapping *mapping, Command_Map_ID map_id, Command_Binding binding,
-                u32 code1, u32 code2, Input_Modifier_Set *modifiers){
-    Command_Map *map = mapping_get_map(mapping, map_id);
-    map_set_binding(mapping, map, binding, code1, code2, modifiers);
-}
-
-void
-map_set_binding_key(Mapping *mapping, Command_Map_ID map_id, Command_Binding binding,
-                    Key_Code code, Input_Modifier_Set *modifiers){
-    Command_Map *map = mapping_get_map(mapping, map_id);
-    map_set_binding_key(mapping, map, binding, code, modifiers);
-}
-
-void
-map_set_binding_mouse(Mapping *mapping, Command_Map_ID map_id, Command_Binding binding,
-                      Mouse_Code code, Input_Modifier_Set *modifiers){
-    Command_Map *map = mapping_get_map(mapping, map_id);
-    map_set_binding_mouse(mapping, map, binding, code, modifiers);
-}
-
-void
-map_set_binding_core(Mapping *mapping, Command_Map_ID map_id, Command_Binding binding,
-                     Core_Code code, Input_Modifier_Set *modifiers){
-    Command_Map *map = mapping_get_map(mapping, map_id);
-    map_set_binding_core(mapping, map, binding, code, modifiers);
-}
-
-void
-map_set_binding_text_input(Mapping *mapping, Command_Map_ID map_id, Command_Binding binding){
-    Command_Map *map = mapping_get_map(mapping, map_id);
-    map_set_binding_text_input(map, binding);
 }
 
 ////////////////////////////////

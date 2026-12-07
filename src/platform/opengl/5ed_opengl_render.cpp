@@ -206,7 +206,6 @@ gl__make_program(char *header, char *vertex, char *fragment){
     return(result);
 }
 
-#define GLOffsetStruct(p,m) ((void*)(OffsetOfMemberStruct(p,m)))
 #define GLOffset(S,m) ((void*)(OffsetOfMember(S,m)))
 
 internal void

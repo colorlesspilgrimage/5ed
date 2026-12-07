@@ -864,13 +864,6 @@ def_get_config_u64(Application_Links *app, String_ID key){
     return(result);
 }
 
-function void
-def_set_config_u64(Application_Links *app, String_ID key, u64 val){
-    Scratch_Block scratch(app);
-    String_Const_u8 val_string = push_stringf(scratch, "%llu", val);
-    def_set_config_var(key, vars_save_string(val_string));
-}
-
 
 ////////////////////////////////
 // NOTE(allen): Eval
@@ -998,26 +991,6 @@ config_uint_var(Config *config, String_Const_u8 var_name, i32 subscript, u32* va
     return(success);
 }
 
-function b32
-config_uint_var(Config *config, char *var_name, i32 subscript, u32* var_out){
-    return(config_uint_var(config, SCu8(var_name), subscript, var_out));
-}
-
-function b32
-config_string_var(Config *config, String_Const_u8 var_name, i32 subscript, String_Const_u8* var_out){
-    Config_Get_Result result = config_var(config, var_name, subscript);
-    b32 success = result.success && result.type == ConfigRValueType_String;
-    if (success){
-        *var_out = result.string;
-    }
-    return(success);
-}
-
-function b32
-config_string_var(Config *config, char *var_name, i32 subscript, String_Const_u8* var_out){
-    return(config_string_var(config, SCu8(var_name), subscript, var_out));
-}
-
 
 function b32
 config_compound_var(Config *config, String_Const_u8 var_name, i32 subscript, Config_Compound** var_out){
@@ -1027,11 +1000,6 @@ config_compound_var(Config *config, String_Const_u8 var_name, i32 subscript, Con
         *var_out = result.compound;
     }
     return(success);
-}
-
-function b32
-config_compound_var(Config *config, char *var_name, i32 subscript, Config_Compound** var_out){
-    return(config_compound_var(config, SCu8(var_name), subscript, var_out));
 }
 
 

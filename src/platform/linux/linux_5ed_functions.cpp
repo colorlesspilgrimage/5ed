@@ -144,7 +144,6 @@ system_get_canonical(Arena* arena, String_Const_u8 name){
 
 File_List
 system_get_file_list(Arena* arena, String_Const_u8 directory){
-    //LINUX_FN_DEBUG("%.*s", (int)directory.size, directory.str);
     File_List result = {};
     
     char* path = strndupa((char*)directory.str, directory.size);
@@ -206,7 +205,6 @@ system_get_file_list(Arena* arena, String_Const_u8 directory){
 
 File_Attributes
 system_quick_file_attributes(Arena* scratch, String_Const_u8 file_name){
-    //LINUX_FN_DEBUG("%.*s", (int)file_name.size, file_name.str);
     Temp_Memory_Block temp(scratch);
     file_name = push_string_copy(scratch, file_name);
     File_Attributes result = {};
@@ -286,7 +284,6 @@ system_save_file(Arena* scratch, char* file_name, String_Const_u8 data){
 
 u64
 system_now_time(void){
-    //LINUX_FN_DEBUG();
     struct timespec time;
     clock_gettime(CLOCK_MONOTONIC, &time);
     return linux_us_from_timespec(time);
@@ -333,17 +330,6 @@ system_local_date_time_from_universal(Date_Time* date_time){
     return(result);
 }
 
-Date_Time
-system_universal_date_time_from_local(Date_Time* date_time){
-    struct tm local_tm = {};
-    linux_tm_from_date_time(&local_tm, date_time);
-    time_t loc_time = timelocal(&local_tm);
-    struct tm *utc_tm = gmtime(&loc_time);
-    Date_Time result = {};
-    linux_date_time_from_tm(&result, utc_tm);
-    return(result);
-}
-
 Plat_Handle
 system_wake_up_timer_create(void){
     LINUX_FN_DEBUG();
@@ -356,21 +342,7 @@ system_wake_up_timer_create(void){
 }
 
 void
-system_wake_up_timer_release(Plat_Handle handle){
-    LINUX_FN_DEBUG();
-    Linux_Object* object = handle_to_object(handle);
-    if (object->kind == LinuxObjectKind_Timer){
-        if(object->timer.fd != -1) {
-            close(object->timer.fd);
-            object->timer.fd = -1;
-        }
-        linux_free_object(object);
-    }
-}
-
-void
 system_wake_up_timer_set(Plat_Handle handle, u32 time_milliseconds){
-    //LINUX_FN_DEBUG("%u", time_milliseconds);
     Linux_Object* object = handle_to_object(handle);
     
     if (object->kind == LinuxObjectKind_Timer){
@@ -399,7 +371,6 @@ system_signal_step(u32 code){
 
 void
 system_sleep(u64 microseconds){
-    //LINUX_FN_DEBUG("%" PRIu64, microseconds);
     struct timespec requested;
     struct timespec remaining;
     u64 seconds = microseconds / Million(1);
@@ -462,7 +433,6 @@ system_cli_call(Arena* scratch, char* path, char* script, CLI_Handles* cli_out){
 void
 system_cli_begin_update(CLI_Handles* cli){
     // NOTE(inso): I don't think anything needs to be done here.
-    //LINUX_FN_DEBUG();
 }
 
 b32
@@ -514,12 +484,6 @@ system_cli_end_update(CLI_Handles* cli){
     return(close_me);
 }
 
-void
-system_open_color_picker(Color_Picker* picker){
-    // TODO?
-    LINUX_FN_DEBUG();
-}
-
 f32
 system_get_screen_scale_factor(void){
     LINUX_FN_DEBUG();
@@ -567,33 +531,14 @@ system_thread_launch(Thread_Function* proc, void* ptr){
     return result;
 }
 
-void
-system_thread_join(System_Thread thread){
-    LINUX_FN_DEBUG();
-    Linux_Object* object = handle_to_object(thread);
-    void* retval_ignored;
-    int result = pthread_join(object->thread.pthread, &retval_ignored);
-    (void)result;
-}
-
-void
-system_thread_free(System_Thread thread){
-    LINUX_FN_DEBUG();
-    Linux_Object* object = handle_to_object(thread);
-    Assert(object->kind == LinuxObjectKind_Thread);
-    linux_free_object(object);
-}
-
 i32
 system_thread_get_id(void){
     pid_t id = syscall(__NR_gettid);
-    //LINUX_FN_DEBUG("%d", id);
     return id;
 }
 
 void
 system_acquire_global_frame_mutex(Thread_Context* tctx){
-    //LINUX_FN_DEBUG();
     if (tctx->kind == ThreadKind_AsyncTasks ||
         tctx->kind == ThreadKind_Main){
         system_mutex_acquire(linuxvars.global_frame_mutex);
@@ -602,7 +547,6 @@ system_acquire_global_frame_mutex(Thread_Context* tctx){
 
 void
 system_release_global_frame_mutex(Thread_Context* tctx){
-    //LINUX_FN_DEBUG();
     if (tctx->kind == ThreadKind_AsyncTasks ||
         tctx->kind == ThreadKind_Main){
         system_mutex_release(linuxvars.global_frame_mutex);
@@ -618,14 +562,12 @@ system_mutex_make(void){
     pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
     pthread_mutex_init(&object->mutex, &attr);
     result = object_to_handle(object);
-    //LINUX_FN_DEBUG("%p", object);
     return result;
 }
 
 void
 system_mutex_acquire(System_Mutex mutex){
     Linux_Object* object = handle_to_object(mutex);
-    //LINUX_FN_DEBUG("%p", object);
     Assert(object->kind == LinuxObjectKind_Mutex);
     pthread_mutex_lock(&object->mutex);
 }
@@ -633,25 +575,14 @@ system_mutex_acquire(System_Mutex mutex){
 void
 system_mutex_release(System_Mutex mutex){
     Linux_Object* object = handle_to_object(mutex);
-    //LINUX_FN_DEBUG("%p", object);
     Assert(object->kind == LinuxObjectKind_Mutex);
     pthread_mutex_unlock(&object->mutex);
-}
-
-void
-system_mutex_free(System_Mutex mutex){
-    Linux_Object* object = handle_to_object(mutex);
-    //LINUX_FN_DEBUG("%p", object);
-    Assert(object->kind == LinuxObjectKind_Mutex);
-    pthread_mutex_destroy(&object->mutex);
-    linux_free_object(object);
 }
 
 System_Condition_Variable
 system_condition_variable_make(void){
     System_Condition_Variable result = {};
     Linux_Object* object = linux_alloc_object(LinuxObjectKind_ConditionVariable);
-    //LINUX_FN_DEBUG("%p", object);
     pthread_cond_init(&object->condition_variable, NULL);
     result = object_to_handle(object);
     return result;
@@ -661,7 +592,6 @@ void
 system_condition_variable_wait(System_Condition_Variable cv, System_Mutex mutex){
     Linux_Object* cv_object = handle_to_object(cv);
     Linux_Object* mutex_object = handle_to_object(mutex);
-    //LINUX_FN_DEBUG("%p / %p", cv_object, mutex_object);
     Assert(cv_object->kind == LinuxObjectKind_ConditionVariable);
     Assert(mutex_object->kind == LinuxObjectKind_Mutex);
     pthread_cond_wait(&cv_object->condition_variable, &mutex_object->mutex);
@@ -670,18 +600,8 @@ system_condition_variable_wait(System_Condition_Variable cv, System_Mutex mutex)
 void
 system_condition_variable_signal(System_Condition_Variable cv){
     Linux_Object* object = handle_to_object(cv);
-    //LINUX_FN_DEBUG("%p", object);
     Assert(object->kind == LinuxObjectKind_ConditionVariable);
     pthread_cond_signal(&object->condition_variable);
-}
-
-void
-system_condition_variable_free(System_Condition_Variable cv){
-    Linux_Object* object = handle_to_object(cv);
-    LINUX_FN_DEBUG("%p", &object->condition_variable);
-    Assert(object->kind == LinuxObjectKind_ConditionVariable);
-    pthread_cond_destroy(&object->condition_variable);
-    linux_free_object(object);
 }
 
 #define MEMORY_PREFIX_SIZE 64
@@ -714,17 +634,6 @@ system_memory_allocate(u64 size, String_Const_u8 location){
     pthread_mutex_unlock(&linuxvars.memory_tracker_mutex);
     
     return (u8*)result + MEMORY_PREFIX_SIZE;
-}
-
-b32
-system_memory_set_protection(void* ptr, u64 size, u32 flags){
-    LINUX_FN_DEBUG("%p / %ld / %d", ptr, size, flags);
-    int protect = 0;
-    MovFlag(flags, MemProtect_Read, protect, PROT_READ);
-    MovFlag(flags, MemProtect_Write, protect, PROT_WRITE);
-    MovFlag(flags, MemProtect_Execute, protect, PROT_EXEC);
-    int result = mprotect(ptr, size, protect);
-    return result == 0;
 }
 
 void
@@ -814,7 +723,6 @@ system_is_fullscreen(void){
 
 Input_Modifier_Set
 system_get_keyboard_modifiers(Arena* arena){
-    //LINUX_FN_DEBUG();
     return(copy_modifier_set(arena, &linuxvars.input.pers.modifiers));
 }
 

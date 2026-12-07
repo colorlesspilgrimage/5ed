@@ -12,12 +12,6 @@
 ////////////////////////////////
 
 function void
-def_search_list_add_path(Arena *arena, List_String_Const_u8 *list, String_Const_u8 path){
-    String_Const_u8 path_copy = push_string_copy(arena, path);
-    string_list_push(arena, list, path_copy);
-}
-
-function void
 def_search_list_add_system_path(Arena *arena, List_String_Const_u8 *list, System_Path_Code path){
     String_Const_u8 path_string = system_get_path(arena, path);
     if (path_string.size > 0){

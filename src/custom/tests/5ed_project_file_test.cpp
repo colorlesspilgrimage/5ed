@@ -9,13 +9,19 @@
 // A parse error fails the test.
 // The test calls no host API.
 
-#include "custom/5ed_default_include.cpp"
-
-// 5ed_default_bindings.cpp defines this for the real custom layer.
-void
-custom_layer_init(Application_Links *app){}
+#include "custom/5ed_default_bindings.cpp"
 
 #include <sys/stat.h>
+
+function b32
+test_string_var(Config *config, String_Const_u8 var_name, i32 subscript, String_Const_u8 *var_out){
+    Config_Get_Result result = config_var(config, var_name, subscript);
+    b32 success = result.success && result.type == ConfigRValueType_String;
+    if (success){
+        *var_out = result.string;
+    }
+    return(success);
+}
 
 function Config*
 test_parse_data(Arena *arena, String8 file_name, String8 data){
@@ -95,12 +101,12 @@ test_hostile_project(Arena *arena, String8 dir){
         String8 expect_run = string_u8_litexpr("'out dir/a\"b\\c $(x)'");
         String8 got_run = {};
         Config_Compound *commands = 0;
-        if (!config_string_var(config, "project_name", 0, &got_name) ||
+        if (!test_string_var(config, str8_lit("project_name"), 0, &got_name) ||
             !string_match(got_name, name)){
             printf("FAIL: project_name round trip\n");
             ok = false;
         }
-        if (!config_compound_var(config, "commands", 0, &commands)){
+        if (!config_compound_var(config, str8_lit("commands"), 0, &commands)){
             printf("FAIL: no commands compound\n");
             ok = false;
         }
@@ -290,8 +296,8 @@ test_escape_round_trip(Arena *arena, String8 dir){
         printf("FAIL: escaped string does not parse\n");
         ok = false;
     }
-    else if (!config_string_var(config, "x", 0, &got_x) || !string_match(got_x, raw) ||
-             !config_string_var(config, "y", 0, &got_y) || !string_match(got_y, str8_lit("z"))){
+    else if (!test_string_var(config, str8_lit("x"), 0, &got_x) || !string_match(got_x, raw) ||
+             !test_string_var(config, str8_lit("y"), 0, &got_y) || !string_match(got_y, str8_lit("z"))){
         printf("FAIL: escaped string round trip\n");
         ok = false;
     }

@@ -13,8 +13,6 @@ get_allocator_malloc(void);
 Arena
 make_arena_malloc(u64 chunk_size, u64 align);
 Arena
-make_arena_malloc(u64 chunk_size);
-Arena
 make_arena_malloc(void);
 
 Base_Allocator*

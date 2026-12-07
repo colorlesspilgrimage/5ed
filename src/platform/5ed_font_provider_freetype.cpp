@@ -30,39 +30,6 @@ ft__load_flags(b32 use_hinting){
     return(ft_flags);
 }
 
-internal FT_Codepoint_Index_Pair_Array
-ft__get_codepoint_index_pairs(Arena *arena, FT_Face face, u16 *maximum_index_out){
-    FT_Long glyph_count = face->num_glyphs;
-    
-    FT_Codepoint_Index_Pair_Array array = {};
-    array.count = glyph_count;
-    array.vals = push_array(arena, FT_Codepoint_Index_Pair, glyph_count);
-    
-    u16 maximum_index = 0;
-    
-    i32 counter = 0;
-    FT_UInt index = 0;
-    FT_ULong codepoint = FT_Get_First_Char(face, &index);
-    array.vals[counter].codepoint = codepoint;
-    array.vals[counter].index = (u16)index;
-    maximum_index = Max(maximum_index, (u16)index);
-    counter += 1;
-    for (;;){
-        codepoint = FT_Get_Next_Char(face, codepoint, &index);
-        array.vals[counter].codepoint = codepoint;
-        array.vals[counter].index = (u16)index;
-        maximum_index = Max(maximum_index, (u16)index);
-        counter += 1;
-        if (counter == glyph_count){
-            break;
-        }
-    }
-    
-    *maximum_index_out = maximum_index;
-    
-    return(array);
-}
-
 internal Codepoint_Index_Map
 ft__get_codepoint_index_map(Base_Allocator *base_allocator, FT_Face face){
     FT_Long glyph_count = face->num_glyphs;

@@ -146,28 +146,12 @@ struct Models{
 
 ////////////////////////////////
 
-typedef i32 Dynamic_Workspace_Type;
 enum{
     DynamicWorkspace_Global = 0,
     DynamicWorkspace_Unassociated = 1,
     DynamicWorkspace_Buffer = 2,
     DynamicWorkspace_View = 3,
     DynamicWorkspace_Intersected = 4,
-};
-
-enum Input_Types{
-    Input_AnyKey,
-    Input_Esc,
-    Input_MouseMove,
-    Input_MouseLeftButton,
-    Input_MouseRightButton,
-    Input_MouseWheel,
-    Input_Count
-};
-
-struct Consumption_Record{
-    b32 consumed;
-    char consumer[32];
 };
 
 struct File_Init{

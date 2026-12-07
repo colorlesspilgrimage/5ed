@@ -9,8 +9,6 @@
 
 // TOP
 
-#define REMOVE_OLD_STRING
-
 #include "base/5ed_base_types.h"
 #include "base/5ed_stringf.h"
 #include "base/5ed_hash_functions.h"

@@ -70,13 +70,6 @@ api_check_view(View *view, Access_Flag access){
     return(api_check_view(view) && access_test(view_get_access_flags(view), access));
 }
 
-function b32
-is_running_coroutine(Application_Links *app){
-    Thread_Context *tctx = app->tctx;
-    Thread_Context_Extra_Info *info = (Thread_Context_Extra_Info*)tctx->user_data;
-    return(info->coroutine != 0);
-}
-
 b32
 global_set_setting(Application_Links *app, Global_Setting_ID setting, i64 value){
     Models *models = (Models*)app->cmd_context;
@@ -92,12 +85,6 @@ global_set_setting(Application_Links *app, Global_Setting_ID setting, i64 value)
         }break;
     }
     return(result);
-}
-
-Rect_f32
-global_get_screen_rectangle(Application_Links *app){
-    Models *models = (Models*)app->cmd_context;
-    return(Rf32(V2f32(0, 0), V2f32(layout_get_root_size(&models->layout))));
 }
 
 Thread_Context*
@@ -127,34 +114,6 @@ child_process_set_target_buffer(Application_Links *app, Child_Process_ID child_p
     return(result);
 }
 
-Child_Process_ID
-buffer_get_attached_child_process(Application_Links *app, Buffer_ID buffer_id){
-    Models *models = (Models*)app->cmd_context;
-    Editing_File *file = imp_get_file(models, buffer_id);
-    Child_Process_ID result = 0;
-    if (api_check_buffer(file)){
-        result = file->state.attached_child_process;
-    }
-    return(result);
-}
-
-Buffer_ID
-child_process_get_attached_buffer(Application_Links *app, Child_Process_ID child_process_id){
-    Models *models = (Models*)app->cmd_context;
-    Child_Process *child_process = child_process_from_id(&models->child_processes, child_process_id);
-    Buffer_ID result = 0;
-    if (child_process != 0 && child_process->out_file != 0){
-        result = child_process->out_file->id;
-    }
-    return(result);
-}
-
-Process_State
-child_process_get_state(Application_Links *app, Child_Process_ID child_process_id){
-    Models *models = (Models*)app->cmd_context;
-    return(child_process_get_state(&models->child_processes, child_process_id));
-}
-
 b32
 enqueue_virtual_event(Application_Links *app, Input_Event *event){
     Models *models = (Models*)app->cmd_context;
@@ -163,14 +122,6 @@ enqueue_virtual_event(Application_Links *app, Input_Event *event){
         models_push_virtual_event(models, event);
     }
     return(result);
-}
-
-i32
-get_buffer_count(Application_Links *app)
-{
-    Models *models = (Models*)app->cmd_context;
-    Working_Set *working_set = &models->working_set;
-    return(working_set->active_file_count);
 }
 
 Buffer_ID
@@ -383,44 +334,6 @@ buffer_seek_character_class(Application_Links *app, Buffer_ID buffer, Character_
     return(result);
 }
 
-f32
-buffer_line_y_difference(Application_Links *app, Buffer_ID buffer_id,
-                         f32 width, Face_ID face_id,
-                         i64 line_a, i64 line_b){
-    Models *models = (Models*)app->cmd_context;
-    Editing_File *file = imp_get_file(models, buffer_id);
-    f32 result = 0.0f;
-    if (api_check_buffer(file)){
-        Face *face = font_set_face_from_id(&models->font_set, face_id);
-        if (face != 0){
-            Layout_Function *layout_func = file_get_layout_func(file);
-            result = file_line_y_difference(app->tctx, models, file,
-                                            layout_func, width, face,
-                                            line_a, line_b);
-        }
-    }
-    return(result);
-}
-
-Line_Shift_Vertical
-buffer_line_shift_y(Application_Links *app, Buffer_ID buffer_id,
-                    f32 width, Face_ID face_id,
-                    i64 line, f32 y_shift){
-    Models *models = (Models*)app->cmd_context;
-    Editing_File *file = imp_get_file(models, buffer_id);
-    Line_Shift_Vertical result = {};
-    if (api_check_buffer(file)){
-        Face *face = font_set_face_from_id(&models->font_set, face_id);
-        if (face != 0){
-            Layout_Function *layout_func = file_get_layout_func(file);
-            result = file_line_shift_y(app->tctx, models, file,
-                                       layout_func, width, face,
-                                       line, y_shift);
-        }
-    }
-    return(result);
-}
-
 i64
 buffer_pos_at_relative_xy(Application_Links *app, Buffer_ID buffer_id,
                           f32 width, Face_ID face_id,
@@ -452,60 +365,6 @@ buffer_relative_box_of_pos(Application_Links *app, Buffer_ID buffer_id, f32 widt
             result = file_relative_box_of_pos(app->tctx, models, file,
                                               layout_func, width, face,
                                               base_line, pos);
-        }
-    }
-    return(result);
-}
-
-Rect_f32
-buffer_padded_box_of_pos(Application_Links *app, Buffer_ID buffer_id, f32 width, Face_ID face_id, i64 base_line, i64 pos){
-    Models *models = (Models*)app->cmd_context;
-    Editing_File *file = imp_get_file(models, buffer_id);
-    Rect_f32 result = {};
-    if (api_check_buffer(file)){
-        Face *face = font_set_face_from_id(&models->font_set, face_id);
-        if (face != 0){
-            Layout_Function *layout_func = file_get_layout_func(file);
-            result = file_padded_box_of_pos(app->tctx, models, file,
-                                            layout_func, width, face,
-                                            base_line, pos);
-        }
-    }
-    return(result);
-}
-
-i64
-buffer_relative_character_from_pos(Application_Links *app, Buffer_ID buffer_id,
-                                   f32 width, Face_ID face_id, i64 base_line, i64 pos)
-{
-    Models *models = (Models*)app->cmd_context;
-    Editing_File *file = imp_get_file(models, buffer_id);
-    i64 result = 0;
-    if (api_check_buffer(file)){
-        Face *face = font_set_face_from_id(&models->font_set, face_id);
-        if (face != 0){
-            Layout_Function *layout_func = file_get_layout_func(file);
-            result = file_relative_character_from_pos(app->tctx, models, file,
-                                                      layout_func, width, face,
-                                                      base_line, pos);
-        }
-    }
-    return(result);
-}
-
-i64
-buffer_pos_from_relative_character(Application_Links *app,  Buffer_ID buffer_id, f32 width, Face_ID face_id, i64 base_line, i64 relative_character)
-{
-    Models *models = (Models*)app->cmd_context;
-    Editing_File *file = imp_get_file(models, buffer_id);
-    i64 result = -1;
-    if (api_check_buffer(file)){
-        Face *face = font_set_face_from_id(&models->font_set, face_id);
-        if (face != 0){
-            Layout_Function *layout_func = file_get_layout_func(file);
-            result = file_pos_from_relative_character(app->tctx, models, file,
-                                                      layout_func, width, face,
-                                                      base_line, relative_character);
         }
     }
     return(result);
@@ -596,17 +455,6 @@ buffer_exists(Application_Links *app, Buffer_ID buffer_id){
     return(api_check_buffer(file));
 }
 
-Access_Flag
-buffer_get_access_flags(Application_Links *app, Buffer_ID buffer_id){
-    Models *models = (Models*)app->cmd_context;
-    Editing_File *file = imp_get_file(models, buffer_id);
-    Access_Flag result = 0;
-    if (api_check_buffer(file)){
-        result = file_get_access_flags(file);
-    }
-    return(result);
-}
-
 i64
 buffer_get_size(Application_Links *app, Buffer_ID buffer_id){
     Models *models = (Models*)app->cmd_context;
@@ -674,18 +522,6 @@ buffer_get_dirty_state(Application_Links *app, Buffer_ID buffer_id){
 }
 
 b32
-buffer_set_dirty_state(Application_Links *app, Buffer_ID buffer_id, Dirty_State dirty_state){
-    Models *models = (Models*)app->cmd_context;
-    Editing_File *file = imp_get_file(models, buffer_id);
-    b32 result = false;
-    if (api_check_buffer(file)){
-        result = true;
-        file->state.dirty = dirty_state;
-    }
-    return(result);
-}
-
-b32
 buffer_set_layout(Application_Links *app, Buffer_ID buffer_id, Layout_Function *layout_func){
     Models *models = (Models*)app->cmd_context;
     Editing_File *file = imp_get_file(models, buffer_id);
@@ -706,55 +542,6 @@ buffer_clear_layout_cache(Application_Links *app, Buffer_ID buffer_id){
     if (api_check_buffer(file)){
         result = true;
         file_clear_layout_cache(file);
-    }
-    return(result);
-}
-
-Layout_Function*
-buffer_get_layout(Application_Links *app, Buffer_ID buffer_id){
-    Models *models = (Models*)app->cmd_context;
-    Editing_File *file = imp_get_file(models, buffer_id);
-    Layout_Function *result = 0;
-    if (api_check_buffer(file)){
-        result = file->settings.layout_func;
-    }
-    return(result);
-}
-
-b32
-buffer_get_setting(Application_Links *app, Buffer_ID buffer_id, Buffer_Setting_ID setting, i64 *value_out)
-{
-    Models *models = (Models*)app->cmd_context;
-    Editing_File *file = imp_get_file(models, buffer_id);
-    b32 result = false;
-    if (api_check_buffer(file)){
-        result = true;
-        switch (setting){
-            case BufferSetting_Unimportant:
-            {
-                *value_out = file->settings.unimportant;
-            }break;
-            
-            case BufferSetting_Unkillable:
-            {
-                *value_out = (file->settings.never_kill || file->settings.unkillable);
-            }break;
-            
-            case BufferSetting_ReadOnly:
-            {
-                *value_out = file->settings.read_only;
-            }break;
-            
-            case BufferSetting_RecordsHistory:
-            {
-                *value_out = history_is_activated(&file->state.history);
-            }break;
-            
-            default:
-            {
-                result = false;
-            }break;
-        }
     }
     return(result);
 }
@@ -1015,18 +802,6 @@ buffer_reopen(Application_Links *app, Buffer_ID buffer_id, Buffer_Reopen_Flag fl
     return(result);
 }
 
-File_Attributes
-buffer_get_file_attributes(Application_Links *app, Buffer_ID buffer_id)
-{
-    Models *models = (Models*)app->cmd_context;
-    Editing_File *file = imp_get_file(models, buffer_id);
-    File_Attributes result = {};
-    if (api_check_buffer(file)){
-        block_copy_struct(&result, &file->attributes);
-    }
-    return(result);
-}
-
 function View*
 get_view_next__inner(Layout *layout, View *view){
     if (view != 0){
@@ -1243,32 +1018,6 @@ panel_get_view(Application_Links *app, Panel_ID panel_id, Access_Flag access){
 }
 
 b32
-panel_is_split(Application_Links *app, Panel_ID panel_id){
-    Models *models = (Models*)app->cmd_context;
-    b32 result = false;
-    Panel *panel = imp_get_panel(models, panel_id);
-    if (api_check_panel(panel)){
-        if (panel->kind == PanelKind_Intermediate){
-            result = true;
-        }
-    }
-    return(result);
-}
-
-b32
-panel_is_leaf(Application_Links *app, Panel_ID panel_id){
-    Models *models = (Models*)app->cmd_context;
-    b32 result = false;
-    Panel *panel = imp_get_panel(models, panel_id);
-    if (api_check_panel(panel)){
-        if (panel->kind == PanelKind_Final){
-            result = true;
-        }
-    }
-    return(result);
-}
-
-b32
 panel_split(Application_Links *app, Panel_ID panel_id, Dimension split_dim){
     Models *models = (Models*)app->cmd_context;
     Layout *layout = &models->layout;
@@ -1335,14 +1084,6 @@ panel_swap_children(Application_Links *app, Panel_ID panel_id){
         }
     }
     return(result);
-}
-
-Panel_ID
-panel_get_root(Application_Links *app){
-    Models *models = (Models*)app->cmd_context;
-    Layout *layout = &models->layout;
-    Panel *panel = layout->root;
-    return(panel_get_id(layout, panel));
 }
 
 Panel_ID
@@ -1656,18 +1397,6 @@ view_set_mark(Application_Links *app, View_ID view_id, Buffer_Seek seek)
 }
 
 b32
-view_quit_ui(Application_Links *app, View_ID view_id){
-    Models *models = (Models*)app->cmd_context;
-    View *view = imp_get_view(models, view_id);
-    b32 result = false;
-    if (view != 0){
-        view_quit_ui(app->tctx, models, view);
-        result = true;
-    }
-    return(result);
-}
-
-b32
 view_set_buffer(Application_Links *app, View_ID view_id, Buffer_ID buffer_id, Set_Buffer_Flag flags)
 {
     Models *models = (Models*)app->cmd_context;
@@ -1766,37 +1495,6 @@ get_dynamic_workspace(Models *models, Managed_Scope handle){
         result = (Dynamic_Workspace*)IntAsPtr(val);
     }
     return(result);
-}
-
-Managed_Scope
-create_user_managed_scope(Application_Links *app)
-{
-    Models *models = (Models*)app->cmd_context;
-    Lifetime_Object *object = lifetime_alloc_object(&models->lifetime_allocator, DynamicWorkspace_Unassociated, 0);
-    object->workspace.user_back_ptr = object;
-    Managed_Scope scope = (Managed_Scope)object->workspace.scope_id;
-    return(scope);
-}
-
-b32
-destroy_user_managed_scope(Application_Links *app, Managed_Scope scope)
-{
-    Models *models = (Models*)app->cmd_context;
-    Dynamic_Workspace *workspace = get_dynamic_workspace(models, scope);
-    b32 result = false;
-    if (workspace != 0 && workspace->user_type == DynamicWorkspace_Unassociated){
-        Lifetime_Object *lifetime_object = (Lifetime_Object*)workspace->user_back_ptr;
-        lifetime_free_object(&models->lifetime_allocator, lifetime_object);
-        result = true;
-    }
-    return(result);
-}
-
-Managed_Scope
-get_global_managed_scope(Application_Links *app)
-{
-    Models *models = (Models*)app->cmd_context;
-    return((Managed_Scope)models->dynamic_workspace.scope_id);
 }
 
 function Lifetime_Object*
@@ -1906,34 +1604,6 @@ get_managed_scope_with_multiple_dependencies(Application_Links *app, Managed_Sco
         result = (Managed_Scope)key->dynamic_workspace.scope_id;
     }
     
-    return(result);
-}
-
-b32
-managed_scope_clear_contents(Application_Links *app, Managed_Scope scope)
-{
-    Models *models = (Models*)app->cmd_context;
-    Dynamic_Workspace *workspace = get_dynamic_workspace(models, scope);
-    b32 result = false;
-    if (workspace != 0){
-        dynamic_workspace_clear_contents(workspace);
-        result = true;
-    }
-    return(result);
-}
-
-b32
-managed_scope_clear_self_all_dependent_scopes(Application_Links *app, Managed_Scope scope)
-{
-    Models *models = (Models*)app->cmd_context;
-    Dynamic_Workspace *workspace = get_dynamic_workspace(models, scope);
-    b32 result = false;
-    if (workspace != 0 && workspace->user_type != DynamicWorkspace_Global && workspace->user_type != DynamicWorkspace_Intersected){
-        Lifetime_Object *object = get_lifetime_object_from_workspace(workspace);
-        Assert(object != 0);
-        lifetime_object_reset(&models->lifetime_allocator, object);
-        result = true;
-    }
     return(result);
 }
 
@@ -2100,18 +1770,6 @@ managed_object_get_type(Application_Links *app, Managed_Object object)
     return(ManagedObjectType_Error);
 }
 
-Managed_Scope
-managed_object_get_containing_scope(Application_Links *app, Managed_Object object)
-{
-    Models *models = (Models*)app->cmd_context;
-    u32 hi_id = (object >> 32)&max_u32;
-    Dynamic_Workspace *workspace = get_dynamic_workspace(models, hi_id);
-    if (workspace != 0){
-        return((Managed_Scope)hi_id);
-    }
-    return(0);
-}
-
 b32
 managed_object_free(Application_Links *app, Managed_Object object)
 {
@@ -2186,25 +1844,11 @@ get_next_input_raw(Application_Links *app)
     return(result);
 }
 
-i64
-get_current_input_sequence_number(Application_Links *app)
-{
-    Models *models = (Models*)app->cmd_context;
-    return(models->current_input_sequence_number);
-}
-
 User_Input
 get_current_input(Application_Links *app)
 {
     Models *models = (Models*)app->cmd_context;
     return(models->current_input);
-}
-
-void
-set_current_input(Application_Links *app, User_Input *input)
-{
-    Models *models = (Models*)app->cmd_context;
-    block_copy_struct(&models->current_input, input);
 }
 
 void
@@ -2450,19 +2094,6 @@ get_largest_face_id(Application_Links *app)
     return(font_set_get_largest_id(&models->font_set));
 }
 
-b32
-set_global_face(Application_Links *app, Face_ID id)
-{
-    Models *models = (Models*)app->cmd_context;
-    b32 result = false;
-    Face *face = font_set_face_from_id(&models->font_set, id);
-    if (face != 0){
-        models->global_face_id = face->id;
-        result = true;
-    }
-    return(result);
-}
-
 History_Record_Index
 buffer_history_get_max_record_index(Application_Links *app, Buffer_ID buffer_id){
     Models *models = (Models*)app->cmd_context;
@@ -2605,18 +2236,6 @@ buffer_history_merge_record_range(Application_Links *app, Buffer_ID buffer_id, H
     b32 result = false;
     if (api_check_buffer(file)){
         result = edit_merge_history_range(app->tctx, models, file, first_index, last_index, flags);
-    }
-    return(result);
-}
-
-b32
-buffer_history_clear_after_current_state(Application_Links *app, Buffer_ID buffer_id){
-    Models *models = (Models*)app->cmd_context;
-    Editing_File *file = imp_get_file(models, buffer_id);
-    b32 result = false;
-    if (api_check_buffer(file) && history_is_activated(&file->state.history)){
-        history_dump_records_after_index(&file->state.history, file->state.current_record_index);
-        result = true;
     }
     return(result);
 }
@@ -2766,16 +2385,6 @@ try_modify_face(Application_Links *app, Face_ID id, Face_Description *descriptio
         result = font_set_modify_face(&models->font_set, id, description);
     }
     return(result);
-}
-
-b32
-try_release_face(Application_Links *app, Face_ID id, Face_ID replacement_id)
-{
-    Models *models = (Models*)app->cmd_context;
-    Font_Set *font_set = &models->font_set;
-    Face *face = font_set_face_from_id(font_set, id);
-    Face *replacement = font_set_face_from_id(font_set, replacement_id);
-    return(release_font_and_update(models, face, replacement));
 }
 
 String_Const_u8
@@ -2960,17 +2569,6 @@ text_layout_region(Application_Links *app, Text_Layout_ID text_layout_id){
     return(result);
 }
 
-Buffer_ID
-text_layout_get_buffer(Application_Links *app, Text_Layout_ID text_layout_id){
-    Models *models = (Models*)app->cmd_context;
-    Buffer_ID result = 0;
-    Text_Layout *layout = text_layout_get(&models->text_layouts, text_layout_id);
-    if (layout != 0){
-        result = layout->buffer_id;
-    }
-    return(result);
-}
-
 Range_i64
 text_layout_get_visible_range(Application_Links *app, Text_Layout_ID text_layout_id){
     Models *models = (Models*)app->cmd_context;
@@ -3138,15 +2736,6 @@ draw_text_layout(Application_Links *app, Text_Layout_ID layout_id, ARGB_Color sp
     if (layout != 0 && models->target != 0){
         text_layout_render(app->tctx, models, layout, special_color, ghost_color);
     }
-}
-
-void
-open_color_picker(Application_Links *app, Color_Picker *picker)
-{
-    if (picker->finished != 0){
-        *picker->finished = false;
-    }
-    system_open_color_picker(picker);
 }
 
 void

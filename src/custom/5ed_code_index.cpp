@@ -44,21 +44,6 @@ Code_Index_Note_List *result = &global_code_index.name_hash[hash % ArrayCount(gl
 return(result);
 }
 
-function Code_Index_Note*
-code_index_note_from_string(String_Const_u8 string){
-Code_Index_Note_List *list = code_index__list_from_string(string);
-Code_Index_Note *result = 0;
-for (Code_Index_Note *node = list->first;
-     node != 0;
-     node = node->next_in_hash){
-if (string_match(string, node->text)){
-result = node;
-break;
-}
-}
-return(result);
-}
-
 
 ////////////////////////////////
 // NOTE(allen): Global Code Index
@@ -295,37 +280,6 @@ state->prev_line_start = contents.str;
 
 ////////////////////////////////
 // NOTE(allen): Parser
-
-#if 0
-/*
-// NOTE(allen): grammar syntax
-(X) = X
-X Y = X and then Y
-X? = zero or one X
-$X = check for X but don't consume
-[X] = zero or more Xs
-X | Y = either X or Y
-* = anything that does not match previous options in a X | Y | ... chain
-* - X = anything that does not match X or previous options in a Y | Z | ... chain
-<X> = a token of type X
-"X" = literally the string "X"
-X{Y} = X with flag Y
-
-// NOTE(allen): grammar of code index parse
-file: [preprocessor | scope | parens | function | type | * - <end-of-file>] <end-of-file>
-preprocessor: <preprocessor> [scope | parens | stmnt]{pp-body}
-scope: <scope-open> [preprocessor | scope | parens | * - <scope-close>] <scope-close>
-paren: <paren-open> [preprocessor | scope | parens | * - <paren-close>] <paren-close>
-stmnt-close-pattern: <scope-open> | <scope-close> | <paren-open> | <paren-close> | <stmnt-close> | <preprocessor>
-stmnt: [type | * - stmnt-close-pattern] stmnt-close-pattern
-type: struct | union | enum | typedef
-struct: "struct" <identifier> $(";" | "{")
-union: "union" <identifier> $(";" | "{")
-enum: "enum" <identifier> $(";" | "{")
-typedef: "typedef" [* - (<identifier> (";" | "("))] <identifier> $(";" | "(")
-function: <identifier> >"(" ["(" ")" | * - ("(" | ")")] ")" ("{" | ";")
-*/
-#endif
 
 function Code_Index_Note*
 index_new_note(Code_Index_File *index, Generic_Parse_State *state, Range_i64 range, Code_Index_Note_Kind kind, Code_Index_Nest *parent){
@@ -1042,10 +996,6 @@ lr_tb_align_rightward(&pos_vars, wrap_align_x);
 lr_tb_write_ghost(&pos_vars, face, arena, &list, index, '\\');
 
 lr_tb_next_line(&pos_vars);
-#if 0
-f32 shift = layout_index_x_shift(app, &reflex, file, index, regular_indent);
-lr_tb_advance_x_without_item(&pos_vars, shift);
-#endif
 
 ptr = pending_wrap_ptr;
 pending_wrap_accumulated_w = 0.f;
@@ -1201,16 +1151,6 @@ result = layout_basic(app, arena, buffer, range, face, width, kind);
 }
 
 return(result);
-}
-
-function Layout_Item_List
-layout_virt_indent_index_unwrapped(Application_Links *app, Arena *arena, Buffer_ID buffer, Range_i64 range, Face_ID face, f32 width){
-return(layout_virt_indent_index(app, arena, buffer, range, face, width, Layout_Unwrapped));
-}
-
-function Layout_Item_List
-layout_virt_indent_index_wrapped(Application_Links *app, Arena *arena, Buffer_ID buffer, Range_i64 range, Face_ID face, f32 width){
-return(layout_virt_indent_index(app, arena, buffer, range, face, width, Layout_Wrapped));
 }
 
 function Layout_Item_List

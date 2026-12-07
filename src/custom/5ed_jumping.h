@@ -7,11 +7,6 @@
 #if !defined(FIVEED_JUMPING_H)
 #define FIVEED_JUMPING_H
 
-typedef u32 Jump_Flag;
-enum{
-    JumpFlag_SkipSubs = 1,
-};
-
 #endif
 
 // BOTTOM

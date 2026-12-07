@@ -74,17 +74,6 @@ make_colors(Arena *arena, ARGB_Color c1, ARGB_Color c2){
 }
 
 function Color_Array
-make_colors(Arena *arena, ARGB_Color c1, ARGB_Color c2, ARGB_Color c3){
-    Color_Array result = {};
-    result.count = 3;
-    result.vals = push_array(arena, ARGB_Color, 3);
-    result.vals[0] = c1;
-    result.vals[1] = c2;
-    result.vals[2] = c3;
-    return(result);
-}
-
-function Color_Array
 make_colors(Arena *arena, ARGB_Color c1, ARGB_Color c2, ARGB_Color c3, ARGB_Color c4){
     Color_Array result = {};
     result.count = 4;
@@ -179,12 +168,6 @@ set_active_color(Color_Table *table){
     if (table != 0){
         active_color_table = *table;
     }
-}
-
-// TODO(allen): Need to make this nicer.
-function void
-set_single_active_color(u64 id, ARGB_Color color){
-    active_color_table.arrays[id] = make_colors(&global_theme_arena, color);
 }
 
 function void

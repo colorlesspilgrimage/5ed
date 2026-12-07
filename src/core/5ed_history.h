@@ -12,12 +12,6 @@
 #if !defined(FRED_HISTORY_H)
 #define FRED_HISTORY_H
 
-struct Record_Batch_Slot{
-    i64 length_forward;
-    i64 length_backward;
-    i32 first;
-};
-
 struct Record{
     Node node;
     Temp_Memory restore_point;

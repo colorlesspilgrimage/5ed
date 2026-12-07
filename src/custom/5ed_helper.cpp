@@ -64,16 +64,6 @@ get_token_array_from_buffer(Application_Links *app, Buffer_ID buffer){
 ////////////////////////////////
 
 function Buffer_Seek
-seek_location(ID_Line_Column_Jump_Location location){
-    return(seek_line_col(location.line, location.column));
-}
-
-function Buffer_Seek
-seek_location(ID_Pos_Jump_Location location){
-    return(seek_pos(location.pos));
-}
-
-function Buffer_Seek
 seek_location(Name_Line_Column_Location location){
     return(seek_line_col(location.line, location.column));
 }
@@ -99,28 +89,6 @@ View_Context_Block::~View_Context_Block(){
 ////////////////////////////////
 
 function Character_Predicate
-character_predicate_from_function(Character_Predicate_Function *func){
-    Character_Predicate predicate = {};
-    i32 byte_index = 0;
-    for (u32 i = 0; i <= 255;){
-        b8 v[8];
-        for (i32 bit_index = 0; bit_index < 8; i += 1, bit_index += 1){
-            v[bit_index] = func((u8)i);
-        }
-        predicate.b[byte_index] = ((v[0] << 0) |
-                                   (v[1] << 1) |
-                                   (v[2] << 2) |
-                                   (v[3] << 3) |
-                                   (v[4] << 4) |
-                                   (v[5] << 5) |
-                                   (v[6] << 6) |
-                                   (v[7] << 7));
-        byte_index += 1;
-    }
-    return(predicate);
-}
-
-function Character_Predicate
 character_predicate_from_character(u8 character){
     Character_Predicate predicate = {};
     predicate.b[character/8] = (1 << (character%8));
@@ -134,15 +102,6 @@ character_predicate_or(Character_Predicate *a, Character_Predicate *b){
     Character_Predicate p = {};
     for (i32 i = 0; i < ArrayCount(p.b); i += 1){
         p.b[i] = a->b[i] | b->b[i];
-    }
-    return(p);
-}
-
-function Character_Predicate
-character_predicate_and(Character_Predicate *a, Character_Predicate *b){
-    Character_Predicate p = {};
-    for (i32 i = 0; i < ArrayCount(p.b); i += 1){
-        p.b[i] = a->b[i] & b->b[i];
     }
     return(p);
 }
@@ -215,12 +174,6 @@ view_move_buffer_point(Application_Links *app, View_ID view, Buffer_Point buffer
     return(buffer_point);
 }
 
-function void
-view_zero_scroll(Application_Links *app, View_ID view){
-    Buffer_Scroll scroll = {};
-    view_set_buffer_scroll(app, view, scroll, SetBufferScroll_SnapCursorIntoView);
-}
-
 function Vec2_f32
 view_relative_xy_of_pos(Application_Links *app, View_ID view, i64 base_line, i64 pos){
     Rect_f32 rect = view_relative_box_of_pos(app, view, base_line, pos);
@@ -268,15 +221,6 @@ view_correct_mark(Application_Links *app, View_ID view){
 }
 
 function Vec2_f32
-buffer_point_difference(Application_Links *app, Buffer_ID buffer, f32 width, Face_ID face_id,
-                        Buffer_Point a, Buffer_Point b){
-    f32 y_difference = buffer_line_y_difference(app, buffer, width, face_id, a.line_number, b.line_number);
-    Vec2_f32 result = a.pixel_shift - b.pixel_shift;
-    result.y += y_difference;
-    return(result);
-}
-
-function Vec2_f32
 view_point_difference(Application_Links *app, View_ID view, Buffer_Point a, Buffer_Point b){
     f32 y_difference = view_line_y_difference(app, view, a.line_number, b.line_number);
     Vec2_f32 result = a.pixel_shift - b.pixel_shift;
@@ -291,11 +235,6 @@ buffer_range(Application_Links *app, Buffer_ID buffer){
     Range_i64 range = {};
     range.end = buffer_get_size(app, buffer);
     return(range);
-}
-
-function i64
-buffer_side(Application_Links *app, Buffer_ID buffer, Side side){
-    return(range_side(buffer_range(app, buffer), side));
 }
 
 function Range_i64
@@ -333,13 +272,6 @@ function i64
 get_line_number_from_pos(Application_Links *app, Buffer_ID buffer, i64 pos){
     Buffer_Cursor cursor = buffer_compute_cursor(app, buffer, seek_pos(pos));
     return(cursor.line);
-}
-
-function i64
-buffer_get_character_legal_pos_from_pos(Application_Links *app, Buffer_ID buffer, f32 width, Face_ID face, i64 pos){
-    Buffer_Cursor cursor = buffer_compute_cursor(app, buffer, seek_pos(pos));
-    i64 character = buffer_relative_character_from_pos(app, buffer, width, face, cursor.line, pos);
-    return(buffer_pos_from_relative_character(app, buffer, width, face, cursor.line, character));
 }
 
 function i64
@@ -413,46 +345,13 @@ get_line_pos_range(Application_Links *app, Buffer_ID buffer, i64 line_number){
     return(result);
 }
 
-function Range_i64
-make_range_from_cursors(Range_Cursor range){
-    return(Ii64(range.start.pos, range.end.pos));
-}
-
 function i64
 get_line_side_pos_from_pos(Application_Links *app, Buffer_ID buffer, i64 pos, Side side){
     i64 line_number = get_line_number_from_pos(app, buffer, pos);
     return(get_line_side_pos(app, buffer, line_number, side));
 }
-function i64
-get_line_start_pos_from_pos(Application_Links *app, Buffer_ID buffer, i64 pos){
-    return(get_line_side_pos_from_pos(app, buffer, pos, Side_Min));
-}
-function i64
-get_line_end_pos_from_pos(Application_Links *app, Buffer_ID buffer, i64 pos){
-    return(get_line_side_pos_from_pos(app, buffer, pos, Side_Max));
-}
-
-function Token*
-get_first_token_from_line(Application_Links *app, Buffer_ID buffer, Token_Array tokens, i64 line){
-    i64 line_start = get_line_start_pos(app, buffer, line);
-    return(token_from_pos(&tokens, line_start));
-}
 
 ////////////////////////////////
-
-function i64
-scan_any_boundary(Application_Links *app, Boundary_Function *func, Buffer_ID buffer, Scan_Direction direction, i64 pos){
-    i64 a = func(app, buffer, Side_Min, direction, pos);
-    i64 b = func(app, buffer, Side_Max, direction, pos);
-    i64 result = 0;
-    if (direction == Scan_Forward){
-        result = Min(a, b);
-    }
-    else{
-        result = Max(a, b);
-    }
-    return(result);
-}
 
 function i64
 scan(Application_Links *app, Boundary_Function *func, Buffer_ID buffer, Scan_Direction direction, i64 pos){
@@ -551,11 +450,6 @@ boundary_base10_colon(Application_Links *app, Buffer_ID buffer, Side side, Scan_
         predicate = character_predicate_or(&character_predicate_base10, &colon);
     }
     return(boundary_predicate(app, buffer, side, direction, pos, &predicate));
-}
-
-function i64
-boundary_base16(Application_Links *app, Buffer_ID buffer, Side side, Scan_Direction direction, i64 pos){
-    return(boundary_predicate(app, buffer, side, direction, pos, &character_predicate_base16));
 }
 
 function i64
@@ -724,23 +618,6 @@ seek_string_forward(Application_Links *app, Buffer_ID buffer, i64 pos, i64 end, 
 }
 
 function void
-seek_string_backward(Application_Links *app, Buffer_ID buffer, i64 pos, i64 min, String_Const_u8 needle, i64 *result){
-    String_Match match = {};
-    match.range.first = pos;
-    for (;;){
-        match = buffer_seek_string(app, buffer, needle, Scan_Backward, match.range.first);
-        if (HasFlag(match.flags, StringMatch_CaseSensitive) ||
-            match.buffer != buffer || match.range.first < min) break;
-    }
-    if (match.range.first >= min && match.buffer == buffer){
-        *result = match.range.first;
-    }
-    else{
-        *result = -1;
-    }
-}
-
-function void
 seek_string_insensitive_forward(Application_Links *app, Buffer_ID buffer, i64 pos, i64 end, String_Const_u8 needle, i64 *result){
     if (end == 0){
         end = (i32)buffer_get_size(app, buffer);
@@ -762,31 +639,6 @@ seek_string_insensitive_backward(Application_Links *app, Buffer_ID buffer, i64 p
     }
     else{
         *result = -1;
-    }
-}
-
-function void
-seek_string(Application_Links *app, Buffer_ID buffer_id, i64 pos, i64 end, i64 min, String_Const_u8 str, i64 *result, Buffer_Seek_String_Flags flags){
-    switch (flags & 3){
-        case 0:
-        {
-            seek_string_forward(app, buffer_id, pos, end, str, result);
-        }break;
-        
-        case BufferSeekString_Backward:
-        {
-            seek_string_backward(app, buffer_id, pos, min, str, result);
-        }break;
-        
-        case BufferSeekString_CaseInsensitive:
-        {
-            seek_string_insensitive_forward(app, buffer_id, pos, end, str, result);
-        }break;
-        
-        case BufferSeekString_Backward|BufferSeekString_CaseInsensitive:
-        {
-            seek_string_insensitive_backward(app, buffer_id, pos, min, str, result);
-        }break;
     }
 }
 
@@ -834,17 +686,6 @@ enclose_boundary(Application_Links *app, Buffer_ID buffer, Range_i64 range,
 }
 
 function Range_i64
-left_enclose_boundary(Application_Links *app, Buffer_ID buffer, Range_i64 range,
-                      Boundary_Function *func){
-    i64 new_min       = func(app, buffer, Side_Min, Scan_Backward, range.min + 1);
-    i64 new_min_check = func(app, buffer, Side_Max, Scan_Backward, range.min + 1);
-    if (new_min_check <= new_min && new_min < range.min){
-        range.min = new_min;
-    }
-    return(range);
-}
-
-function Range_i64
 right_enclose_boundary(Application_Links *app, Buffer_ID buffer, Range_i64 range,
                        Boundary_Function *func){
     i64 new_max       = func(app, buffer, Side_Max, Scan_Forward, range.max - 1);
@@ -856,105 +697,31 @@ right_enclose_boundary(Application_Links *app, Buffer_ID buffer, Range_i64 range
 }
 
 function Range_i64
-enclose_non_whitespace(Application_Links *app, Buffer_ID buffer, Range_i64 range){
-    return(enclose_boundary(app, buffer, range, boundary_non_whitespace));
-}
-function Range_i64
-enclose_pos_non_whitespace(Application_Links *app, Buffer_ID buffer, i64 pos){
-    return(enclose_boundary(app, buffer, Ii64(pos), boundary_non_whitespace));
-}
-
-function Range_i64
 enclose_tokens(Application_Links *app, Buffer_ID buffer, Range_i64 range){
     return(enclose_boundary(app, buffer, range, boundary_token));
 }
-function Range_i64
-enclose_pos_tokens(Application_Links *app, Buffer_ID buffer, i64 pos){
-    return(enclose_boundary(app, buffer, Ii64(pos), boundary_token));
-}
 
-function Range_i64
-enclose_base10(Application_Links *app, Buffer_ID buffer, Range_i64 range){
-    return(enclose_boundary(app, buffer, range, boundary_base10));
-}
 function Range_i64
 enclose_pos_base10(Application_Links *app, Buffer_ID buffer, i64 pos){
     return(enclose_boundary(app, buffer, Ii64(pos), boundary_base10));
 }
 
 function Range_i64
-enclose_base16(Application_Links *app, Buffer_ID buffer, Range_i64 range){
-    return(enclose_boundary(app, buffer, range, boundary_base16));
-}
-function Range_i64
-enclose_pos_base16(Application_Links *app, Buffer_ID buffer, i64 pos){
-    return(enclose_boundary(app, buffer, Ii64(pos), boundary_base16));
-}
-
-function Range_i64
-enclose_base10_colon(Application_Links *app, Buffer_ID buffer, Range_i64 range){
-    return(enclose_boundary(app, buffer, range, boundary_base10_colon));
-}
-function Range_i64
 enclose_pos_base10_colon(Application_Links *app, Buffer_ID buffer, i64 pos){
     return(enclose_boundary(app, buffer, Ii64(pos), boundary_base10_colon));
 }
 
 function Range_i64
-enclose_alpha_numeric(Application_Links *app, Buffer_ID buffer, Range_i64 range){
-    return(enclose_boundary(app, buffer, range, boundary_alpha_numeric));
-}
-function Range_i64
-enclose_pos_alpha_numeric(Application_Links *app, Buffer_ID buffer, i64 pos){
-    return(enclose_boundary(app, buffer, Ii64(pos), boundary_alpha_numeric));
-}
-
-function Range_i64
-enclose_alpha_numeric_unicode(Application_Links *app, Buffer_ID buffer, Range_i64 range){
-    return(enclose_boundary(app, buffer, range, boundary_alpha_numeric_unicode));
-}
-function Range_i64
-enclose_pos_alpha_numeric_unicode(Application_Links *app, Buffer_ID buffer, i64 pos){
-    return(enclose_boundary(app, buffer, Ii64(pos), boundary_alpha_numeric_unicode));
-}
-
-function Range_i64
-enclose_alpha_numeric_underscore(Application_Links *app, Buffer_ID buffer, Range_i64 range){
-    return(enclose_boundary(app, buffer, range, boundary_alpha_numeric_underscore));
-}
-function Range_i64
 enclose_pos_alpha_numeric_underscore(Application_Links *app, Buffer_ID buffer, i64 pos){
     return(enclose_boundary(app, buffer, Ii64(pos), boundary_alpha_numeric_underscore));
 }
-function Range_i64
-right_enclose_alpha_numeric_underscore(Application_Links *app, Buffer_ID buffer,
-                                       Range_i64 range){
-    return(right_enclose_boundary(app, buffer, range, boundary_alpha_numeric_underscore));
-}
 
-function Range_i64
-enclose_alpha_numeric_underscore_utf8(Application_Links *app, Buffer_ID buffer, Range_i64 range){
-    return(enclose_boundary(app, buffer, range, boundary_alpha_numeric_underscore_utf8));
-}
-function Range_i64
-enclose_pos_alpha_numeric_underscore_utf8(Application_Links *app, Buffer_ID buffer, i64 pos){
-    return(enclose_boundary(app, buffer, Ii64(pos), boundary_alpha_numeric_underscore_utf8));
-}
 function Range_i64
 right_enclose_alpha_numeric_underscore_utf8(Application_Links *app, Buffer_ID buffer,
                                             Range_i64 range){
     return(right_enclose_boundary(app, buffer, range, boundary_alpha_numeric_underscore_utf8));
 }
 
-
-function Range_i64
-enclose_alpha_numeric_camel(Application_Links *app, Buffer_ID buffer, Range_i64 range){
-    return(enclose_boundary(app, buffer, range, boundary_alpha_numeric_camel));
-}
-function Range_i64
-enclose_pos_alpha_numeric_camel(Application_Links *app, Buffer_ID buffer, i64 pos){
-    return(enclose_boundary(app, buffer, Ii64(pos), boundary_alpha_numeric_camel));
-}
 
 function Range_i64
 enclose_pos_inside_quotes(Application_Links *app, Buffer_ID buffer, i64 pos){
@@ -964,10 +731,6 @@ enclose_pos_inside_quotes(Application_Links *app, Buffer_ID buffer, i64 pos){
 function Range_i64
 enclose_whole_lines(Application_Links *app, Buffer_ID buffer, Range_i64 range){
     return(enclose_boundary(app, buffer, range, boundary_line));
-}
-function Range_i64
-enclose_pos_whole_lines(Application_Links *app, Buffer_ID buffer, i64 pos){
-    return(enclose_boundary(app, buffer, Ii64(pos), boundary_line));
 }
 
 ////////////////////////////////
@@ -991,12 +754,6 @@ get_snipe_range(Application_Links *app, Boundary_Function_List funcs, Buffer_ID 
         }
     }
     return(result);
-}
-
-function Range_i64
-get_snipe_range(Application_Links *app, Boundary_Function *func, Buffer_ID buffer, i64 pos, Scan_Direction direction){
-    Scratch_Block scratch(app);
-    return(get_snipe_range(app, push_boundary_list(scratch, func), buffer, pos, direction));
 }
 
 ////////////////////////////////
@@ -1056,47 +813,10 @@ push_view_range_string(Application_Links *app, Arena *arena){
     return(push_view_range_string(app, arena, view));
 }
 
-function String_Const_u8
-push_enclose_range_at_pos(Application_Links *app, Arena *arena, Buffer_ID buffer, i64 pos, Enclose_Function *enclose){
-    Range_i64 range = enclose(app, buffer, Ii64(pos));
-    return(push_buffer_range(app, arena, buffer, range));
-}
-
 ////////////////////////////////
-
-function String_Const_u8
-token_it_lexeme(Application_Links *app, Arena *arena, Token_Iterator_Array *it){
-    String_Const_u8 result = {};
-    Token *token = token_it_read(it);
-    if (token != 0){
-        result = push_token_lexeme(app, arena, (Buffer_ID)it->user_id, token);
-    }
-    return(result);
-}
 
 function b32
 token_it_check_and_get_lexeme(Application_Links *app, Arena *arena, Token_Iterator_Array *it, Token_Base_Kind kind, String_Const_u8 *lexeme_out){
-    Token *token = token_it_read(it);
-    b32 result = {};
-    if (token != 0 && token->kind == kind){
-        result = true;
-        *lexeme_out = push_token_lexeme(app, arena, (Buffer_ID)it->user_id, token);
-    }
-    return(result);
-}
-
-function String_Const_u8
-token_it_lexeme(Application_Links *app, Arena *arena, Token_Iterator_List *it){
-    String_Const_u8 result = {};
-    Token *token = token_it_read(it);
-    if (token != 0){
-        result = push_token_lexeme(app, arena, (Buffer_ID)it->user_id, token);
-    }
-    return(result);
-}
-
-function b32
-token_it_check_and_get_lexeme(Application_Links *app, Arena *arena, Token_Iterator_List *it, Token_Base_Kind kind, String_Const_u8 *lexeme_out){
     Token *token = token_it_read(it);
     b32 result = {};
     if (token != 0 && token->kind == kind){
@@ -1174,12 +894,6 @@ move_past_lead_whitespace(Application_Links *app, View_ID view, Buffer_ID buffer
     view_set_cursor_and_preferred_x(app, view, seek_pos(new_pos));
 }
 
-function void
-move_past_lead_whitespace(Application_Links *app, View_ID view){
-    Buffer_ID buffer = view_get_buffer(app, view, Access_ReadVisible);
-    move_past_lead_whitespace(app, view, buffer);
-}
-
 function b32
 line_is_blank(Application_Links *app, Buffer_ID buffer, i64 line_number){
     Scratch_Block scratch(app);
@@ -1216,14 +930,6 @@ get_line_number_of_non_blank_line(Application_Links *app, Buffer_ID buffer, Scan
 function i64
 get_line_number_of_blank_line(Application_Links *app, Buffer_ID buffer, Scan_Direction direction, i64 line_number_start){
     return(get_line_number_of__whitespace_status_line(app, buffer, direction, line_number_start, true));
-}
-
-function i64
-get_pos_of_blank_line(Application_Links *app, Buffer_ID buffer, Scan_Direction direction, i64 pos_start){
-    i64 line_number_start = get_line_number_from_pos(app, buffer, pos_start);
-    i64 blank_line = get_line_number_of_blank_line(app, buffer, direction, line_number_start);
-    i64 pos = get_line_start_pos(app, buffer, blank_line);
-    return(pos);
 }
 
 function i64
@@ -1408,18 +1114,7 @@ find_all_matches_all_buffers(Application_Links *app, Arena *arena, String_Const_
     return(all_matches);
 }
 
-function String_Match_List
-find_all_matches_all_buffers(Application_Links *app, Arena *arena, String_Const_u8 pattern, String_Match_Flag must_have_flags, String_Match_Flag must_not_have_flags){
-    String_Const_u8_Array array = {&pattern, 1};
-    return(find_all_matches_all_buffers(app, arena, array, must_have_flags, must_not_have_flags));
-}
-
 ////////////////////////////////
-
-function b32
-is_modified(User_Input *input){
-    return(is_modified(&input->event));
-}
 
 function String_Const_u8
 to_writable(User_Input *in){
@@ -1489,11 +1184,6 @@ get_next_input(Application_Links *app, Event_Property use_flags, Event_Property 
 Query_Bar_Group::Query_Bar_Group(Application_Links *app){
     this->app = app;
     this->view = get_active_view(app, Access_Always);
-}
-
-Query_Bar_Group::Query_Bar_Group(Application_Links *app, View_ID view){
-    this->app = app;
-    this->view = view;
 }
 
 Query_Bar_Group::~Query_Bar_Group(){
@@ -1895,11 +1585,6 @@ view_look_at_region(Application_Links *app, View_ID view, i64 major_pos, i64 min
     }
 }
 
-function void
-view_look_at_region(Application_Links *app, View_ID view, Range_i64 range){
-    view_look_at_region(app, view, range.min, range.max);
-}
-
 ////////////////////////////////
 
 function Buffer_ID
@@ -2001,20 +1686,6 @@ file_exists(Application_Links *app, String_Const_u8 file_name){
     Scratch_Block scratch(app);
     File_Attributes attributes = system_quick_file_attributes(scratch, file_name);
     return(attributes.last_write_time > 0);
-}
-
-function b32
-file_exists_and_is_file(Application_Links *app, String_Const_u8 file_name){
-    Scratch_Block scratch(app);
-    File_Attributes attributes = system_quick_file_attributes(scratch, file_name);
-    return(attributes.last_write_time > 0 && !HasFlag(attributes.flags, FileAttribute_IsDirectory));
-}
-
-function b32
-file_exists_and_is_folder(Application_Links *app, String_Const_u8 file_name){
-    Scratch_Block scratch(app);
-    File_Attributes attributes = system_quick_file_attributes(scratch, file_name);
-    return(attributes.last_write_time > 0 && HasFlag(attributes.flags, FileAttribute_IsDirectory));
 }
 
 function String_Const_u8
@@ -2287,11 +1958,6 @@ view_set_split(Application_Links *app, View_ID view, View_Split_Kind kind, f32 t
 }
 
 function b32
-view_set_split_proportion(Application_Links *app, View_ID view, f32 t){
-    return(view_set_split(app, view, ViewSplitKind_Ratio, t));
-}
-
-function b32
 view_set_split_pixel_size(Application_Links *app, View_ID view, i32 t){
     return(view_set_split(app, view, ViewSplitKind_FixedPixels, (f32)t));
 }
@@ -2499,23 +2165,6 @@ exec_system_command(Application_Links *app, View_ID view, Buffer_Identifier buff
 // TODO(allen): --- end ---
 
 ////////////////////////////////
-
-#if 0
-function f32
-font_get_glyph_advance(Face_Advance_Map *map, Face_Metrics *metrics, u32 codepoint, f32 tab_width){
-    return(font_get_glyph_advance(map, metrics, codepoint, tab_width));
-}
-function f32
-font_get_max_glyph_advance_range(Face_Advance_Map *map, Face_Metrics *metrics,
-                                 u32 codepoint_first, u32 codepoint_last, f32 tab_width){
-    return(font_get_max_glyph_advance_range(map, metrics, codepoint_first, codepoint_last, tab_width));
-}
-function f32
-font_get_average_glyph_advance_range(Face_Advance_Map *map, Face_Metrics *metrics,
-                                     u32 codepoint_first, u32 codepoint_last, f32 tab_width){
-    return(font_get_average_glyph_advance_range(map, metrics, codepoint_first, codepoint_last, tab_width));
-}
-#endif
 
 ////////////////////////////////
 // NOTE(allen): Layout Invalidate

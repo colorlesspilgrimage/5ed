@@ -213,7 +213,6 @@ list_all_functions(Application_Links *app, Buffer_ID optional_target_buffer){
         decls_buffer = create_buffer(app, decls_name, BufferCreate_AlwaysNew);
         buffer_set_setting(app, decls_buffer, BufferSetting_Unimportant, true);
         buffer_set_setting(app, decls_buffer, BufferSetting_ReadOnly, true);
-        //buffer_set_setting(app, decls_buffer, BufferSetting_WrapLine, false);
     }
     else{
         clear_buffer(app, decls_buffer);

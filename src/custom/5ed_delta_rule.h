@@ -20,11 +20,6 @@ struct Vec2_f32_Delta_Result{
     b32 still_animating;
 };
 
-struct Smooth_Step{
-    f32 p;
-    f32 v;
-};
-
 #endif
 
 // BOTTOM
