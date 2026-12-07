@@ -29,7 +29,7 @@ enum{
     TokenBaseKind_COUNT = 16,
 };
 
-static char *token_base_kind_names[] ={
+static __attribute__((unused)) char *token_base_kind_names[] ={
     "EOF",
     "Whitespace",
     "LexError",

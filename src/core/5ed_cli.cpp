@@ -142,7 +142,6 @@ child_process_set_target_buffer(Models *models, Child_Process *child_process, Ed
 
 internal Process_State
 child_process_get_state(Child_Process_Container *child_processes, Child_Process_ID child_process_id){
-    Child_Process *child_process = child_process_from_id(child_processes, child_process_id);
     Process_State result = {};
     if (child_processes != 0){
         result.valid = true;

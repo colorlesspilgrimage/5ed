@@ -352,8 +352,8 @@ if (token != 0 && token->kind == TokenBaseKind_Identifier){
 generic_parse_inc(state);
 generic_parse_skip_soft_tokens(index, state);
 Token *peek = token_it_read(&state->it);
-if (peek != 0 && peek->kind == TokenBaseKind_StatementClose ||
-    peek->kind == TokenBaseKind_ScopeOpen){
+if (peek != 0 && (peek->kind == TokenBaseKind_StatementClose ||
+                  peek->kind == TokenBaseKind_ScopeOpen)){
 index_new_note(index, state, Ii64(token), CodeIndexNote_Type, parent);
 }
 }
@@ -374,8 +374,8 @@ generic_parse_inc(state);
 generic_parse_skip_soft_tokens(index, state);
 did_advance = true;
 Token *peek = token_it_read(&state->it);
-if (peek != 0 && peek->kind == TokenBaseKind_StatementClose ||
-    peek->kind == TokenBaseKind_ParentheticalOpen){
+if (peek != 0 && (peek->kind == TokenBaseKind_StatementClose ||
+                  peek->kind == TokenBaseKind_ParentheticalOpen)){
 index_new_note(index, state, Ii64(token), CodeIndexNote_Type, parent);
 break;
 }
@@ -442,8 +442,8 @@ generic_parse_inc(state);
 generic_parse_skip_soft_tokens(index, state);
 peek = token_it_read(&state->it);
 if (peek != 0 &&
-    peek->kind == TokenBaseKind_ScopeOpen ||
-    peek->kind == TokenBaseKind_StatementClose){
+    (peek->kind == TokenBaseKind_ScopeOpen ||
+     peek->kind == TokenBaseKind_StatementClose)){
 index_new_note(index, state, Ii64(token), CodeIndexNote_Function, parent);
 }
 }
@@ -672,20 +672,6 @@ result->kind = CodeIndexNest_Paren;
 result->open = Ii64(token);
 result->close = Ii64(max_i64);
 result->file = index;
-
-i64 manifested_characters_on_line = 0;
-{
-u8 *ptr = state->prev_line_start;
-u8 *end_ptr = state->contents.str + token->pos;
-// NOTE(allen): Initial whitespace
-for (;ptr < end_ptr; ptr += 1){
-if (!character_is_whitespace(*ptr)){
-break;
-}
-}
-// NOTE(allen): Manifested characters
-manifested_characters_on_line = (i64)(end_ptr - ptr) + token->size;
-}
 
 state->paren_counter += 1;
 

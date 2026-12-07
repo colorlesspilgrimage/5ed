@@ -56,8 +56,8 @@ target_compile_definitions(5ed_common INTERFACE
     _GNU_SOURCE
     $<$<CONFIG:Debug>:FRED_INTERNAL>)
 target_compile_options(5ed_common INTERFACE
-    -Wno-write-strings -Wno-comment -Wno-switch -Wno-null-dereference -Wno-unused-result
-    -Wno-missing-declarations)
+    -Wall -Wextra
+    -Wno-write-strings -Wno-unused-parameter -Wno-unused-function -Wno-missing-field-initializers)
 target_link_libraries(5ed_common INTERFACE Threads::Threads)
 
 # 5ed_base is compiled once and is linked into the one executable.

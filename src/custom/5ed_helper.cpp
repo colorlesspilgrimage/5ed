@@ -1849,11 +1849,6 @@ view_set_highlight_range(Application_Links *app, View_ID view, Range_i64 range){
 function void
 view_look_at_region(Application_Links *app, View_ID view, i64 major_pos, i64 minor_pos){
     Range_i64 range = Ii64(major_pos, minor_pos);
-    b32 bottom_major = false;
-    if (major_pos == range.max){
-        bottom_major = true;
-    }
-    
     Buffer_Cursor top = view_compute_cursor(app, view, seek_pos(range.min));
     if (top.line > 0){
         Buffer_Cursor bottom = view_compute_cursor(app, view, seek_pos(range.max));
@@ -2031,7 +2026,7 @@ dump_file_handle(Arena *arena, FILE *file){
         char *mem = push_array(arena, char, size);
         if (mem != 0){
             fseek(file, 0, SEEK_SET);
-            fread(mem, 1, (size_t)size, file);
+            size = (u64)fread(mem, 1, (size_t)size, file);
             result = make_data(mem, size);
         }
     }

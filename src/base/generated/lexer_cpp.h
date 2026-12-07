@@ -194,7 +194,7 @@ TokenCppKind_PPUnknown = 175,
 TokenCppKind_PPDefined = 176,
 TokenCppKind_COUNT = 177,
 };
-static char *token_cpp_kind_names[] = {
+static __attribute__((unused)) char *token_cpp_kind_names[] = {
 "EOF",
 "Whitespace",
 "LexError",

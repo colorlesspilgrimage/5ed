@@ -74,7 +74,7 @@ parse_jump_location(String_Const_u8 line){
         if (ms_style_verify(line, left_paren_pos, right_paren_pos)){
             jump.is_ms_style = true;
             jump.colon_position = (i32)(right_paren_pos + string_find_first(string_skip(line, right_paren_pos), ':'));
-            if (jump.colon_position < line.size){
+            if (jump.colon_position < (i64)line.size){
                 if (check_is_note(line, jump.colon_position)){
                     jump.sub_jump_note = true;
                 }
@@ -85,7 +85,7 @@ parse_jump_location(String_Const_u8 line){
                 i32 close_pos = (i32)right_paren_pos;
                 i32 open_pos = (i32)left_paren_pos;
                 
-                if (0 < open_pos && open_pos < location_str.size){
+                if (0 < open_pos && open_pos < (i64)location_str.size){
                     String_Const_u8 file = SCu8(location_str.str, open_pos);
                     file = string_skip_chop_whitespace(file);
                     

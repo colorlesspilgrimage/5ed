@@ -1388,7 +1388,6 @@ b32
 view_close(Application_Links *app, View_ID view_id)
 {
     Models *models = (Models*)app->cmd_context;
-    Layout *layout = &models->layout;
     View *view = imp_get_view(models, view_id);
     b32 result = false;
     if (api_check_view(view)){
@@ -2136,7 +2135,7 @@ managed_object_store_data(Application_Links *app, Managed_Object object, u32 fir
     b32 result = false;
     if (ptr != 0){
         u32 item_count = object_ptrs.header->count;
-        if (0 <= first_index && first_index + count <= item_count){
+        if (first_index + count <= item_count){
             u32 item_size = object_ptrs.header->item_size;
             block_copy(ptr + first_index*item_size, mem, count*item_size);
             heap_assert_good(&object_ptrs.workspace->heap);
@@ -2155,7 +2154,7 @@ managed_object_load_data(Application_Links *app, Managed_Object object, u32 firs
     b32 result = false;
     if (ptr != 0){
         u32 item_count = object_ptrs.header->count;
-        if (0 <= first_index && first_index + count <= item_count){
+        if (first_index + count <= item_count){
             u32 item_size = object_ptrs.header->item_size;
             block_copy(mem_out, ptr + first_index*item_size, count*item_size);
             heap_assert_good(&object_ptrs.workspace->heap);
@@ -2168,7 +2167,6 @@ managed_object_load_data(Application_Links *app, Managed_Object object, u32 firs
 User_Input
 get_next_input_raw(Application_Links *app)
 {
-    Models *models = (Models*)app->cmd_context;
     Thread_Context *tctx = app->tctx;
     Thread_Context_Extra_Info *tctx_info = (Thread_Context_Extra_Info*)tctx->user_data;
     User_Input result = {};
@@ -3061,7 +3059,6 @@ text_layout_character_on_screen(Application_Links *app, Text_Layout_ID layout_id
                 // TODO(allen): optimization: This is some fairly heavy computation.  We really
                 // need to accelerate the (pos -> item) lookup within a single
                 // Buffer_Layout_Item_List.
-                b32 is_first_item = true;
                 result = Rf32_negative_infinity;
                 for (Layout_Item_Block *block = line.first;
                      block != 0;
@@ -3094,7 +3091,6 @@ text_layout_character_on_screen(Application_Links *app, Text_Layout_ID layout_id
 void
 paint_text_color(Application_Links *app, Text_Layout_ID layout_id, Range_i64 range, ARGB_Color color){
     Models *models = (Models*)app->cmd_context;
-    Rect_f32 result = {};
     Text_Layout *layout = text_layout_get(&models->text_layouts, layout_id);
     if (layout != 0){
         range.min = clamp_bot(layout->visible_range.min, range.min);
@@ -3111,7 +3107,6 @@ paint_text_color(Application_Links *app, Text_Layout_ID layout_id, Range_i64 ran
 void
 paint_text_color_blend(Application_Links *app, Text_Layout_ID layout_id, Range_i64 range, ARGB_Color color, f32 blend){
     Models *models = (Models*)app->cmd_context;
-    Rect_f32 result = {};
     Text_Layout *layout = text_layout_get(&models->text_layouts, layout_id);
     if (layout != 0){
         range.min = clamp_bot(layout->visible_range.min, range.min);
@@ -3148,7 +3143,6 @@ draw_text_layout(Application_Links *app, Text_Layout_ID layout_id, ARGB_Color sp
 void
 open_color_picker(Application_Links *app, Color_Picker *picker)
 {
-    Models *models = (Models*)app->cmd_context;
     if (picker->finished != 0){
         *picker->finished = false;
     }

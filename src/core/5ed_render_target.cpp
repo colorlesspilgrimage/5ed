@@ -172,7 +172,6 @@ draw_font_glyph(Render_Target *target, Face *face, u32 codepoint, Vec2_f32 p,
         glyph_index = 0;
     }
     Glyph_Bounds bounds = face->bounds[glyph_index];
-    Vec3_f32 texture_dim = face->texture_dim;
     
     Render_Vertex vertices[6] = {};
     

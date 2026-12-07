@@ -65,9 +65,6 @@ function void
 async_task_thread(void *thread_ptr){
     Base_Allocator *allocator = get_base_allocator_system();
     
-    Thread_Context_Extra_Info tctx_info = {};
-    tctx_info.async_thread = thread_ptr;
-    
     Thread_Context tctx_ = {};
     Thread_Context *tctx = &tctx_;
     thread_ctx_init(tctx, ThreadKind_AsyncTasks, allocator, allocator);
