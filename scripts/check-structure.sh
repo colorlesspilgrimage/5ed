@@ -305,7 +305,7 @@ gen_bad=0
 for f in src/base/generated/*; do
     base=$(basename "$f")
     case "$base" in
-        5ed_event_codes.h|lexer_cpp.h|lexer_cpp.cpp) ;;
+        5ed_event_codes.h) ;;
         *)
             echo "FAIL: no-generators extra file $f"
             gen_bad=1
