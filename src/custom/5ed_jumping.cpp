@@ -223,19 +223,9 @@ set_view_to_location(Application_Links *app, View_ID view, Buffer_ID buffer, Buf
 }
 
 function void
-jump_to_location(Application_Links *app, View_ID view, Buffer_ID buffer, i64 pos){
+jump_to_location(Application_Links *app, View_ID view, Buffer_ID buffer, Buffer_Seek seek){
     view_set_active(app, view);
-    set_view_to_location(app, view, buffer, seek_pos(pos));
-    if (auto_center_after_jumps){
-        center_view(app);
-    }
-}
-
-function void
-jump_to_location(Application_Links *app, View_ID view, Buffer_ID buffer,
-                 Name_Line_Column_Location location){
-    view_set_active(app, view);
-    set_view_to_location(app, view, buffer, seek_line_col(location.line, location.column));
+    set_view_to_location(app, view, buffer, seek);
     if (auto_center_after_jumps){
         center_view(app);
     }
@@ -246,16 +236,7 @@ jump_to_location(Application_Links *app, View_ID view,
                  Name_Line_Column_Location location){
     Buffer_ID buffer = 0;
     if (get_jump_buffer(app, &buffer, &location)){
-        jump_to_location(app, view, buffer, location);
-    }
-}
-
-function void
-jump_to_location(Application_Links *app, View_ID view, Buffer_ID buffer, ID_Pos_Jump_Location location){
-    view_set_active(app, view);
-    set_view_to_location(app, view, buffer, seek_pos(location.pos));
-    if (auto_center_after_jumps){
-        center_view(app);
+        jump_to_location(app, view, buffer, seek_line_col(location.line, location.column));
     }
 }
 

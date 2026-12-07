@@ -365,7 +365,7 @@ CUSTOM_COMMAND_SIG(goto_jump_at_cursor)
                 change_active_panel(app);
                 View_ID target_view = get_active_view(app, Access_Always);
                 switch_to_existing_view(app, target_view, buffer);
-                jump_to_location(app, target_view, buffer, location);
+                jump_to_location(app, target_view, buffer, seek_pos(location.pos));
             }
         }
     }
@@ -389,7 +389,7 @@ CUSTOM_COMMAND_SIG(goto_jump_at_cursor_same_panel)
         ID_Pos_Jump_Location location = {};
         if (get_jump_from_list(app, list, list_index, &location)){
             if (get_jump_buffer(app, &buffer, &location)){
-                jump_to_location(app, view, buffer, location);
+                jump_to_location(app, view, buffer, seek_pos(location.pos));
             }
         }
     }
@@ -405,7 +405,7 @@ goto_jump_in_order(Application_Links *app, Marker_List *list, View_ID jump_view,
             target_view = get_active_view(app, Access_Always);
         }
         switch_to_existing_view(app, target_view, buffer);
-        jump_to_location(app, target_view, buffer, location);
+        jump_to_location(app, target_view, buffer, seek_pos(location.pos));
         prev_location = location;
     }
 }
@@ -531,7 +531,7 @@ CUSTOM_COMMAND_SIG(goto_first_jump_same_panel_sticky)
         if (get_jump_from_list(app, jump_state.list, list_index, &location)){
             Buffer_ID buffer = {};
             if (get_jump_buffer(app, &buffer, &location)){
-                jump_to_location(app, jump_state.view, buffer, location);
+                jump_to_location(app, jump_state.view, buffer, seek_pos(location.pos));
             }
         }
     }

@@ -60,7 +60,7 @@ CUSTOM_UI_COMMAND_SIG(jump_to_definition)
     if (result.buffer != 0){
         View_ID view = get_this_ctx_view(app, Access_Always);
         point_stack_push_view_cursor(app, view);
-        jump_to_location(app, view, result.buffer, result.pos);
+        jump_to_location(app, view, result.buffer, seek_pos(result.pos));
     }
 }
 
@@ -82,7 +82,7 @@ CUSTOM_UI_COMMAND_SIG(jump_to_definition_at_cursor)
                     Code_Index_Note *note = file->note_array.ptrs[i];
                     if (string_match(note->text, query)){
                         point_stack_push_view_cursor(app, view);
-                        jump_to_location(app, view, buffer, note->pos.first);
+                        jump_to_location(app, view, buffer, seek_pos(note->pos.first));
                         goto done;
                     }
                 }
