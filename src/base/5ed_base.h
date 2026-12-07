@@ -1,5 +1,5 @@
-#if !defined(FCODER_5ED_BASE_H)
-#define FCODER_5ED_BASE_H
+#if !defined(FIVEED_5ED_BASE_H)
+#define FIVEED_5ED_BASE_H
 
 #include "base/5ed_base_types.h"
 #include "base/5ed_stringf.h"

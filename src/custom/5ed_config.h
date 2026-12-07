@@ -20,8 +20,8 @@ A deeper compound is a parse error.
 
 // TOP
 
-#if !defined(FCODER_CONFIG_H)
-#define FCODER_CONFIG_H
+#if !defined(FIVEED_CONFIG_H)
+#define FIVEED_CONFIG_H
 
 ////////////////////////////////
 // NOTE(allen): Config Parser Types

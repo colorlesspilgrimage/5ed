@@ -9,8 +9,8 @@
 
 // TOP
 
-#if !defined(FCODER_LOG_PARSER_H)
-#define FCODER_LOG_PARSER_H
+#if !defined(FIVEED_LOG_PARSER_H)
+#define FIVEED_LOG_PARSER_H
 
 typedef i64 Log_Tag_Kind;
 enum{

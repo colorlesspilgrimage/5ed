@@ -155,12 +155,30 @@ Items are roughly in the order intended. Each should leave the tree building and
 - Add `install()` rules and a desktop file once the binary layout settles.
 - CI: build Debug and Release with the current GCC.
 
-## 9. Housekeeping
+## 9. Housekeeping (partly done)
 
-- Trim `ship_files/themes` and `UPSTREAM_CHANGES.txt` as wanted.
-- Replace the tutorial content (`5ed_tutorial.cpp`, still the Handmade Seattle demo) or remove it.
-- Rename `FCODER_*` include guards.
-- Add a copyright line for 5ed contributors to `LICENSE` if wanted.
+- Done: include guards. `FCODER_*` is now `FIVEED_*` in `src/` (55 files, 111 lines, including `src/base/generated/lexer_cpp.*`).
+- The guard text is the old name with the prefix changed. No guard collides with another. `regen-lexer` gives no diff.
+- The comment after the last `#endif` in `5ed_default_bindings.cpp` now names its real guard.
+- Not renamed, on purpose: `FCODER_AUDIO_H` and `FCODER_SKIP_WAV` in `5ed_audio.h` and `5ed_audio.cpp`. Item 7 deletes both files. `FCODER_SKIP_WAV` is a feature switch, not a guard.
+- `FCODER_TRANSITION_TO` stays in `scripts/check-structure.sh` (a removed-macro check) and in `UPSTREAM_CHANGES.txt` (history). No code uses it.
+- Awaiting a decision: the tutorial.
+- `src/custom/5ed_tutorial.cpp` (896 lines) and `.h` are the Handmade Seattle demo. Nothing else calls them.
+- Wiring: four `COMMAND` lines in `src/custom/5ed_command_list.h` (`hms_demo_tutorial`, `kill_tutorial`, `tutorial_maximize`, `tutorial_minimize`).
+- Wiring: two includes in `src/custom/5ed_default_include.cpp`. Wiring: the startup message in `default_5ed_initialize` (`5ed_default_framework.cpp`) tells the user to run `hms_demo_tutorial`.
+- No key binding, no hook. The tutorial sets its own `render_caller` on a passive view.
+- Remove: delete the two files. Drop the two includes, the four `COMMAND` lines (264 becomes 260) and the three tutorial lines of the startup message. Run `check-commands`.
+- A user `bindings.5ed` that names one of the four commands shows an unknown-command error.
+- Replace: do the removal, then add a small `5ed_tutorial.cpp` with one `CUSTOM_COMMAND_SIG(5ed_tutorial)` and one slide. The slide text is a few lines of 5ed keys, taken from `ship_files/bindings.5ed`.
+- The replacement reuses `Tutorial_State`, `run_tutorial` and `tutorial_render`, and keeps the four commands and the two includes. It rewrites only slides 1 to 11, `hms_title` and the startup message.
+- Slides 1 to 11 are the Handmade Seattle demo (`hms_title`, welcome text). Check every key and command name in them against `ship_files/bindings.5ed` first.
+- Awaiting a decision: `ship_files/themes` is 11 files, 21 KB. `ship_files` is 264 KB, fonts 196 KB.
+- Themes: `5ed` (the default in `config.5ed`), `fleury`, `handmade-hero`, `hjortshoej`, `midnight`, `stb`, `stb-dark`, `strange`, `sunlight`, `twilight`, `wombat`. Each is about 1.6 KB. `fleury` is 3.3 KB.
+- Recommendation: keep all. The size is small. No code names a theme but `5ed`. If a trim is wanted, keep `5ed`, one dark, one light (`sunlight`), and move the rest to a docs folder.
+- Awaiting a decision: `UPSTREAM_CHANGES.txt` is 22.8 KB, 389 lines. It is the 4coder changelog up to 4.1.8. `README.md` links to it.
+- Recommendation: keep. It is history and the fork notice points to it. Delete it only with the README sentence.
+- Awaiting a decision: `LICENSE` is the MIT text with one line, `Copyright (c) 2022 Allen Webster`.
+- Recommendation: add a second line above it, `Copyright (c) 2026 5ed contributors`. Keep Allen Webster's line. MIT requires it.
 
 ## 10. Open an OMP session from a hotkey
 

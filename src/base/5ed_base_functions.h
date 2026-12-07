@@ -1,5 +1,5 @@
-#if !defined(FCODER_5ED_BASE_FUNCTIONS_H)
-#define FCODER_5ED_BASE_FUNCTIONS_H
+#if !defined(FIVEED_5ED_BASE_FUNCTIONS_H)
+#define FIVEED_5ED_BASE_FUNCTIONS_H
 
 #include <math.h>
 

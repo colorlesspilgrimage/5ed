@@ -1,5 +1,5 @@
-#if !defined(FCODER_COMMAND_TABLE_H)
-#define FCODER_COMMAND_TABLE_H
+#if !defined(FIVEED_COMMAND_TABLE_H)
+#define FIVEED_COMMAND_TABLE_H
 
 #define COMMAND(name, is_ui, description) CUSTOM_COMMAND_SIG(name);
 #include "custom/5ed_command_list.h"

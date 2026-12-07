@@ -4,8 +4,8 @@
 
 // TOP
 
-#if !defined(FCODER_JUMP_STICKY_H)
-#define FCODER_JUMP_STICKY_H
+#if !defined(FIVEED_JUMP_STICKY_H)
+#define FIVEED_JUMP_STICKY_H
 
 struct Sticky_Jump{
     i64 list_line;

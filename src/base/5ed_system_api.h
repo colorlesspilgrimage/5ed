@@ -1,5 +1,5 @@
-#if !defined(FCODER_SYSTEM_API_H)
-#define FCODER_SYSTEM_API_H
+#if !defined(FIVEED_SYSTEM_API_H)
+#define FIVEED_SYSTEM_API_H
 
 // The platform layer defines these functions. Core and custom call them.
 

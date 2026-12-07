@@ -4,8 +4,8 @@
 
 // TOP
 
-#if !defined(FCODER_SYSTEM_TYPES_H)
-#define FCODER_SYSTEM_TYPES_H
+#if !defined(FIVEED_SYSTEM_TYPES_H)
+#define FIVEED_SYSTEM_TYPES_H
 
 typedef i32 Key_Mode;
 enum{

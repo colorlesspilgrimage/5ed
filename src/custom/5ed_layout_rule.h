@@ -4,8 +4,8 @@
 
 // TOP
 
-#if !defined(FCODER_LAYOUT_RULE_H)
-#define FCODER_LAYOUT_RULE_H
+#if !defined(FIVEED_LAYOUT_RULE_H)
+#define FIVEED_LAYOUT_RULE_H
 
 struct Newline_Layout_Vars{
     i64 newline_character_index;

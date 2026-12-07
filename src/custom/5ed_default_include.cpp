@@ -4,8 +4,8 @@
 
 // TOP
 
-#if !defined(FCODER_DEFAULT_INCLUDE_CPP)
-#define FCODER_DEFAULT_INCLUDE_CPP
+#if !defined(FIVEED_DEFAULT_INCLUDE_CPP)
+#define FIVEED_DEFAULT_INCLUDE_CPP
 
 
 #include <stdio.h>

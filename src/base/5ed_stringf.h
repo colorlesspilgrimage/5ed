@@ -1,5 +1,5 @@
-#if !defined(FCODER_5ED_STRINGF_H)
-#define FCODER_5ED_STRINGF_H
+#if !defined(FIVEED_5ED_STRINGF_H)
+#define FIVEED_5ED_STRINGF_H
 
 #include <stdarg.h>
 String_Const_u8
