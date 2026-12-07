@@ -17,105 +17,56 @@ layout_nearest_pos_to_xy(Layout_Item_List list, Vec2_f32 p){
         closest_match = list.manifested_index_range.max;
     }
     else{
-        if (0.f < p.x && p.x < max_f32){
-            f32 closest_x = -max_f32;
-            for (Layout_Item_Block *block = list.first;
-                 block != 0;
-                 block = block->next){
-                i64 count = block->item_count;
-                Layout_Item *item = block->items;
-                for (i32 i = 0; i < count; i += 1, item += 1){
-                    if (HasFlag(item->flags, LayoutItemFlag_Ghost_Character)){
-                        continue;
-                    }
-                    // NOTE(allen): This only works if we build layouts in y-sorted order.
-                    if (p.y < item->rect.y0){
-                        goto double_break;
-                    }
-                    if (item->padded_y1 <= p.y){
-                        continue;
-                    }
-                    f32 dist0 = p.x - item->rect.x0;
-                    f32 dist1 = item->rect.x1 - p.x;
-                    if (dist0 >= 0.f && dist1 > 0.f){
-                        closest_match = item->index;
-                        goto double_break;
-                    }
-                    // NOTE(allen): One of dist0 and dist1 are negative, but certainly not both.
-                    // 1. Take the negative one.
-                    // 2. If the negative distance is larger than closest_x, then this is closer.
-                    f32 neg_dist = Min(dist0, dist1);
-                    if (closest_x < neg_dist){
-                        closest_x = neg_dist;
-                        closest_match = item->index;
-                    }
+        // NOTE(allen): x inside the line: the item under x, else the nearest item on the line.
+        // x at max_f32: the last item at or above y. Any other x: the first item on the line.
+        b32 x_inside = (0.f < p.x && p.x < max_f32);
+        Layout_Item *closest_item = 0;
+        f32 closest_x = -max_f32;
+        for (Layout_Item_Block *block = list.first;
+             block != 0;
+             block = block->next){
+            i64 count = block->item_count;
+            Layout_Item *item = block->items;
+            for (i32 i = 0; i < count; i += 1, item += 1){
+                if (HasFlag(item->flags, LayoutItemFlag_Ghost_Character)){
+                    continue;
+                }
+                // NOTE(allen): This only works if we build layouts in y-sorted order.
+                if (p.y < item->rect.y0){
+                    goto double_break;
+                }
+                if (p.x == max_f32){
+                    closest_item = item;
+                    continue;
+                }
+                if (item->padded_y1 <= p.y){
+                    continue;
+                }
+                f32 dist0 = p.x - item->rect.x0;
+                f32 dist1 = item->rect.x1 - p.x;
+                if (!x_inside || (dist0 >= 0.f && dist1 > 0.f)){
+                    closest_item = item;
+                    goto double_break;
+                }
+                // NOTE(allen): One of dist0 and dist1 are negative, but certainly not both.
+                // 1. Take the negative one.
+                // 2. If the negative distance is larger than closest_x, then this is closer.
+                f32 neg_dist = Min(dist0, dist1);
+                if (closest_x < neg_dist){
+                    closest_x = neg_dist;
+                    closest_item = item;
                 }
             }
-            double_break:;
         }
-        else{
-            
-            if (p.x == max_f32){
-                Layout_Item *prev_item = 0;
-                for (Layout_Item_Block *block = list.first;
-                     block != 0;
-                     block = block->next){
-                    i64 count = block->item_count;
-                    Layout_Item *item = block->items;
-                    for (i32 i = 0; i < count; i += 1, item += 1){
-                        if (HasFlag(item->flags, LayoutItemFlag_Ghost_Character)){
-                            continue;
-                        }
-                        if (p.y < item->rect.y0){
-                            goto double_break_2;
-                        }
-                        prev_item = item;
-                        if (item->padded_y1 <= p.y){
-                            continue;
-                        }
-                    }
-                }
-                
-                double_break_2:;
-                if (prev_item != 0){
-                    closest_match = prev_item->index;
-                }
-                else{
-                    closest_match = list.manifested_index_range.max;
-                }
-            }
-            else{
-                Layout_Item *closest_item = 0;
-                for (Layout_Item_Block *block = list.first;
-                     block != 0;
-                     block = block->next){
-                    i64 count = block->item_count;
-                    Layout_Item *item = block->items;
-                    for (i32 i = 0; i < count; i += 1, item += 1){
-                        if (HasFlag(item->flags, LayoutItemFlag_Ghost_Character)){
-                            continue;
-                        }
-                        // NOTE(allen): This only works if we build layouts in y-sorted order.
-                        if (p.y < item->rect.y0){
-                            goto double_break_3;
-                        }
-                        if (item->padded_y1 <= p.y){
-                            continue;
-                        }
-                        closest_item = item;
-                        goto double_break_3;
-                    }
-                }
-                
-                double_break_3:;
-                if (closest_item != 0){
-                    closest_match = closest_item->index;
-                }
-                else{
-                    closest_match = list.manifested_index_range.min;
-                }
-            }
-            
+        double_break:;
+        if (closest_item != 0){
+            closest_match = closest_item->index;
+        }
+        else if (p.x == max_f32){
+            closest_match = list.manifested_index_range.max;
+        }
+        else if (!x_inside){
+            closest_match = list.manifested_index_range.min;
         }
     }
     return(closest_match);
