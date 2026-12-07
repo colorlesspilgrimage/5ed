@@ -136,13 +136,26 @@ global Token_Base_Kind lex_cpp_base_kinds[] = {
 #undef X
 };
 
+// Byte order, shorter string first on a tie. The keyword table is sorted this way.
+function i32
+lex_cpp_compare(String_Const_u8 a, String_Const_u8 b){
+    for (u64 i = 0; i < a.size || i < b.size; i += 1){
+        u8 ca = (i < a.size)?a.str[i]:0;
+        u8 cb = (i < b.size)?b.str[i]:0;
+        if (ca != cb){
+            return((ca > cb)?1:-1);
+        }
+    }
+    return(0);
+}
+
 function Token_Cpp_Kind
 lex_cpp_keyword(String_Const_u8 word){
     i32 first = 0;
     i32 one_past_last = ArrayCount(lex_cpp_keywords);
     while (first < one_past_last){
         i32 mid = (first + one_past_last)/2;
-        i32 cmp = string_compare(word, SCu8(lex_cpp_keywords[mid].text));
+        i32 cmp = lex_cpp_compare(word, SCu8(lex_cpp_keywords[mid].text));
         if (cmp == 0){
             return(lex_cpp_keywords[mid].kind);
         }
