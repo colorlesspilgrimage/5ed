@@ -59,6 +59,7 @@ sort -o "$TMP/defs" "$TMP/defs"
 # List lines are COMMAND(name, true|false, "description").
 grep -E '^COMMAND\(' "$ROOT/src/custom/5ed_command_list.h" > "$TMP/list_raw.txt" || true
 : > "$TMP/list"
+: > "$TMP/full"
 desc_bad=0
 while IFS= read -r line; do
     [ -n "$line" ] || continue
@@ -77,6 +78,7 @@ while IFS= read -r line; do
         desc_bad=1
     fi
     printf '%s %s\n' "$name" "$kind" >> "$TMP/list"
+    printf '%s\t%s\t%s\n' "$name" "$kind" "$desc" >> "$TMP/full"
 done < "$TMP/list_raw.txt"
 sort -o "$TMP/list" "$TMP/list"
 
@@ -134,6 +136,43 @@ fi
 
 if [ "$desc_bad" -eq 0 ]; then
     pass "descriptions are not empty"
+fi
+
+# Golden list: src/custom/tests/golden/commands.txt holds every command that
+# existed when the shrink work started (name, kind, description, one per line,
+# sorted). No command may disappear or change its kind or description.
+# A new command is allowed. Add it to the golden list in the same change.
+GOLDEN=$ROOT/src/custom/tests/golden/commands.txt
+if [ ! -f "$GOLDEN" ]; then
+    fail_check "golden list $GOLDEN is missing"
+else
+    sort -o "$TMP/full" "$TMP/full"
+    golden_bad=0
+    golden_count=0
+    while IFS=$'\t' read -r g_name g_kind g_desc; do
+        [ -n "$g_name" ] || continue
+        golden_count=$((golden_count + 1))
+        row=$(awk -F '\t' -v n="$g_name" '$1 == n { print; exit }' "$TMP/full")
+        if [ -z "$row" ]; then
+            fail_check "golden command $g_name is gone"
+            golden_bad=1
+        elif [ "$row" != "$g_name"$'\t'"$g_kind"$'\t'"$g_desc" ]; then
+            fail_check "golden command $g_name changed: was $g_kind $g_desc, is now ${row#*$'\t'}"
+            golden_bad=1
+        fi
+    done < "$GOLDEN"
+    list_total=$(wc -l < "$TMP/full")
+    if [ "$list_total" -lt "$golden_count" ]; then
+        fail_check "golden count: the list has $list_total commands, the golden list $golden_count"
+        golden_bad=1
+    fi
+    if ! sort -c "$GOLDEN" 2> /dev/null; then
+        fail_check "golden list is not sorted"
+        golden_bad=1
+    fi
+    if [ "$golden_bad" -eq 0 ]; then
+        pass "all $golden_count golden commands are present and unchanged ($list_total in the list)"
+    fi
 fi
 
 exit "$fail"

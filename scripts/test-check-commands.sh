@@ -87,6 +87,31 @@ new_tree
 sed 's/^COMMAND(undo, false, ".*")$/COMMAND(undo, false, "")/' "$ROOT/$LIST" > "$WORK/tree/$LIST"
 expect_fail "empty description" "empty description undo"
 
+# The golden list: a command that existed must not disappear.
+GOLDEN=src/custom/tests/golden/commands.txt
+new_tree
+printf 'aaa_gone_command\tfalse\t"Gone."\n' | cat - "$ROOT/$GOLDEN" > "$WORK/tree/$GOLDEN"
+expect_fail "golden command gone" "golden command aaa_gone_command is gone"
+
+new_tree
+sed 's/^COMMAND(undo, false, ".*")$/COMMAND(undo, false, "Changed.")/' "$ROOT/$LIST" > "$WORK/tree/$LIST"
+expect_fail "golden description changed" "golden command undo changed"
+
+new_tree
+rm "$WORK/tree/$GOLDEN"
+expect_fail "golden list missing" "golden list .* is missing"
+
+# A new command (definition and list line) passes. The golden list is a floor.
+new_tree
+printf '\nCUSTOM_COMMAND_SIG(aaa_new_command)\n{\n}\n' >> "$WORK/tree/src/custom/5ed_examples.cpp"
+{ printf 'COMMAND(aaa_new_command, false, "New.")\n'; cat "$ROOT/$LIST"; } > "$WORK/tree/$LIST"
+if "$CHECK" "$WORK/tree" > "$WORK/out.txt" 2>&1; then
+    pass "new command passes the golden check"
+else
+    fail_test "new command passes the golden check"
+    cat "$WORK/out.txt"
+fi
+
 new_tree
 printf '\nCUSTOM_COMMAND_SIG(audit_declared_command);\n' >> "$WORK/tree/src/custom/5ed_examples.cpp"
 if "$CHECK" "$WORK/tree" > "$WORK/out.txt" 2>&1; then
