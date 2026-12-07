@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=5ed
+GenericName=Text Editor
+Comment=Programmable text editor
+Exec=5ed %F
+Terminal=false
+Categories=Development;TextEditor;
+MimeType=text/plain;text/x-c;text/x-c++src;text/x-chdr;
+Keywords=editor;code;

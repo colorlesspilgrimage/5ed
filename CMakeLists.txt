@@ -129,6 +129,24 @@ add_dependencies(5ed 5ed_runtime_files)
 endif()
 
 ################################################################################
+# install(). 5ed finds its fonts, themes and default config beside the real
+# path of the binary (/proc/self/exe). The executable and ship_files/ go to
+# <prefix>/lib/5ed/. <prefix>/bin/5ed is a symbolic link to it.
+if(FIVEED_GUI)
+    include(GNUInstallDirs)
+    install(TARGETS 5ed RUNTIME DESTINATION ${CMAKE_INSTALL_LIBDIR}/5ed)
+    install(DIRECTORY ${PROJECT_SOURCE_DIR}/ship_files/ DESTINATION ${CMAKE_INSTALL_LIBDIR}/5ed)
+    # CMAKE_INSTALL_PREFIX is read when `cmake --install` runs.
+    install(CODE "
+        file(MAKE_DIRECTORY \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}\")
+        file(CREATE_LINK \"../${CMAKE_INSTALL_LIBDIR}/5ed/5ed\"
+             \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}/5ed\" SYMBOLIC)
+    ")
+    install(FILES ${PROJECT_SOURCE_DIR}/packaging/5ed.desktop
+            DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+endif()
+
+################################################################################
 # Developer tools are not part of the default build.
 # regen-* rewrites checked-in files in src/base/generated/.
 # regen does not run regen-lexer.
