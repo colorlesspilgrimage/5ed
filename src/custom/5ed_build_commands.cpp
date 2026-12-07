@@ -28,13 +28,8 @@ global String_Const_u8 standard_build_cmd_string_array[] = {
 };
 
 static String_Const_u8
-push_fallback_command(Arena *arena, String_Const_u8 file_name){
+push_fallback_command(Arena *arena, String_Const_u8 file_name = standard_build_file_name_array[0]){
     return(push_u8_stringf(arena, "echo could not find %.*s", string_expand(file_name)));
-}
-
-static String_Const_u8
-push_fallback_command(Arena *arena){
-    return(push_fallback_command(arena, standard_build_file_name_array[0]));
 }
 
 global_const Buffer_Identifier standard_build_build_buffer_identifier = buffer_identifier(string_u8_litexpr("*compilation*"));

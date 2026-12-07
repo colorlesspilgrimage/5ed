@@ -12,7 +12,7 @@ draw_text_layout_default(Application_Links *app, Text_Layout_ID layout_id){
 }
 
 function FColor
-get_item_margin_color(i32 level, i32 sub_id){
+get_item_margin_color(i32 level, i32 sub_id = 0){
     FColor margin = fcolor_zero();
     switch (level){
         default:
@@ -30,10 +30,6 @@ get_item_margin_color(i32 level, i32 sub_id){
         }break;
     }
     return(margin);
-}
-function FColor
-get_item_margin_color(i32 level){
-    return(get_item_margin_color(level, 0));
 }
 function FColor
 get_panel_margin_color(i32 level){

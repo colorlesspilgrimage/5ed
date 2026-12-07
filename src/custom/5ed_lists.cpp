@@ -189,7 +189,7 @@ get_command_from_user(Application_Links *app, char *query, Command_Lister_Status
 ////////////////////////////////
 
 function Color_Table*
-get_color_table_from_user(Application_Links *app, String_Const_u8 query, Color_Table_List *color_table_list){
+get_color_table_from_user(Application_Links *app, String_Const_u8 query = string_u8_litexpr("Theme:"), Color_Table_List *color_table_list = 0){
     if (color_table_list == 0){
         color_table_list = &global_theme_list;
     }
@@ -216,11 +216,6 @@ get_color_table_from_user(Application_Links *app, String_Const_u8 query, Color_T
         result = (Color_Table*)l_result.user_data;
     }
     return(result);
-}
-
-function Color_Table*
-get_color_table_from_user(Application_Links *app){
-    return(get_color_table_from_user(app, string_u8_litexpr("Theme:"), 0));
 }
 
 ////////////////////////////////

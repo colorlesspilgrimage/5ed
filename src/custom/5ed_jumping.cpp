@@ -191,14 +191,9 @@ get_jump_buffer(Application_Links *app, Buffer_ID *buffer, Name_Line_Column_Loca
 }
 
 function b32
-get_jump_buffer(Application_Links *app, Buffer_ID *buffer, ID_Pos_Jump_Location *location, Access_Flag access){
+get_jump_buffer(Application_Links *app, Buffer_ID *buffer, ID_Pos_Jump_Location *location){
     *buffer = location->buffer_id;
     return(buffer_exists(app, *buffer));
-}
-
-function b32
-get_jump_buffer(Application_Links *app, Buffer_ID *buffer, ID_Pos_Jump_Location *location){
-    return(get_jump_buffer(app, buffer, location, Access_Always));
 }
 
 function View_ID

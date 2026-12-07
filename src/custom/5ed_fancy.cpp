@@ -305,7 +305,7 @@ get_fancy_string_width(Application_Links *app, Face_ID face,
 
 function Vec2_f32
 draw_fancy_string(Application_Links *app, Face_ID face, FColor fore,
-                  Fancy_String *string, Vec2_f32 p, u32 flags, Vec2_f32 delta){
+                  Fancy_String *string, Vec2_f32 p, u32 flags = 0, Vec2_f32 delta = V2f32(1.f, 0.f)){
     Fancy_String *next = string->next;
     string->next = 0;
     Vec2_f32 result = draw_fancy_string__inner(app, face, fore, string, p, flags, delta);
@@ -339,7 +339,7 @@ get_fancy_line_height(Application_Links *app, Face_ID face, Fancy_Line *line){
 
 function Vec2_f32
 draw_fancy_line(Application_Links *app, Face_ID face, FColor fore,
-                Fancy_Line *line, Vec2_f32 p, u32 flags, Vec2_f32 delta){
+                Fancy_Line *line, Vec2_f32 p, u32 flags = 0, Vec2_f32 delta = V2f32(1.f, 0.f)){
     Vec2_f32 result = {};
     if (line != 0){
         if (line->face != 0){
@@ -386,31 +386,13 @@ get_fancy_block_dim(Application_Links *app, Face_ID face, Fancy_Block *block){
 
 function void
 draw_fancy_block(Application_Links *app, Face_ID face, FColor fore,
-                 Fancy_Block *block, Vec2_f32 p, u32 flags, Vec2_f32 delta){
+                 Fancy_Block *block, Vec2_f32 p, u32 flags = 0, Vec2_f32 delta = V2f32(1.f, 0.f)){
     for (Fancy_Line *node = block->first;
          node != 0;
          node = node->next){
         draw_fancy_line(app, face, fore, node, p, flags, delta);
         p.y += get_fancy_line_height(app, face, node);
     }
-}
-
-function Vec2_f32
-draw_fancy_string(Application_Links *app, Face_ID face, FColor fore,
-                  Fancy_String *string, Vec2_f32 p){
-    return(draw_fancy_string(app, face, fore, string, p, 0, V2f32(1.f, 0.f)));
-}
-
-function Vec2_f32
-draw_fancy_line(Application_Links *app, Face_ID face, FColor fore,
-                Fancy_Line *line, Vec2_f32 p){
-    return(draw_fancy_line(app, face, fore, line, p, 0, V2f32(1.f, 0.f)));
-}
-
-function void
-draw_fancy_block(Application_Links *app, Face_ID face, FColor fore,
-                 Fancy_Block *block, Vec2_f32 p){
-    draw_fancy_block(app, face, fore, block, p, 0, V2f32(1.f, 0.f));
 }
 
 ////////////////////////////////

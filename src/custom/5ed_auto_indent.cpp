@@ -383,7 +383,7 @@ auto_indent_buffer(Application_Links *app, Buffer_ID buffer, Range_i64 pos, Inde
 }
 
 function void
-auto_indent_buffer(Application_Links *app, Buffer_ID buffer, Range_i64 pos, Indent_Flag flags){
+auto_indent_buffer(Application_Links *app, Buffer_ID buffer, Range_i64 pos, Indent_Flag flags = 0){
     i32 indent_width = (i32)def_get_config_u64(app, vars_save_string_lit("indent_width"));
     i32 tab_width = (i32)def_get_config_u64(app, vars_save_string_lit("default_tab_width"));
     tab_width = clamp_bot(1, tab_width);
@@ -393,11 +393,6 @@ auto_indent_buffer(Application_Links *app, Buffer_ID buffer, Range_i64 pos, Inde
         AddFlag(flags, Indent_UseTab);
     }
     auto_indent_buffer(app, buffer, pos, flags, indent_width, tab_width);
-}
-
-function void
-auto_indent_buffer(Application_Links *app, Buffer_ID buffer, Range_i64 pos){
-    auto_indent_buffer(app, buffer, pos, 0);
 }
 
 ////////////////////////////////
