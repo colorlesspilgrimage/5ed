@@ -161,11 +161,6 @@ return(result);
 }
 
 function b32
-lr_tb_crosses_width(LefRig_TopBot_Layout_Vars *vars, f32 advance, f32 width){
-return(vars->p.x + advance > width);
-}
-
-function b32
 lr_tb_crosses_width(LefRig_TopBot_Layout_Vars *vars, f32 advance){
 return(vars->p.x + advance > vars->width);
 }
@@ -264,15 +259,6 @@ vars->text_y = vars->line_y + vars->line_to_text_shift;
 }
 
 function void
-lr_tb_next_line_padded(LefRig_TopBot_Layout_Vars *vars, f32 top, f32 bot){
-vars->p.x = 0.f;
-vars->p.y = vars->line_y + top;
-vars->line_y += top + vars->metrics->line_height;
-vars->text_y = vars->line_y + vars->line_to_text_shift;
-vars->line_y += bot;
-}
-
-function void
 lr_tb_advance_x_without_item(LefRig_TopBot_Layout_Vars *vars, f32 advance){
 vars->p.x += advance;
 }
@@ -283,177 +269,6 @@ vars->p.x = clamp_bot(align_x, vars->p.x);
 }
 
 ////////////////////////////////
-
-function Layout_Item_List
-layout_unwrapped_small_blank_lines(Application_Links *app, Arena *arena, Buffer_ID buffer, Range_i64 range, Face_ID face, f32 width){
-Layout_Item_List list = get_empty_item_list(range);
-
-Scratch_Block scratch(app);
-String_Const_u8 text = push_buffer_range(app, scratch, buffer, range);
-
-Face_Advance_Map advance_map = get_face_advance_map(app, face);
-Face_Metrics metrics = get_face_metrics(app, face);
-f32 tab_width = (f32)def_get_config_u64(app, vars_save_string_lit("default_tab_width"));
-tab_width = clamp_bot(1, tab_width);
-LefRig_TopBot_Layout_Vars pos_vars = get_lr_tb_layout_vars(&advance_map, &metrics, tab_width, width);
-
-pos_vars.blank_dim = V2f32(metrics.space_advance, metrics.text_height*0.5f);
-
-if (text.size == 0){
-lr_tb_write_blank(&pos_vars, face, arena, &list, range.start);
-}
-else{
-Newline_Layout_Vars newline_vars = get_newline_layout_vars();
-
-b32 all_whitespace = true;
-for (u64 i = 0; i < text.size; i += 1){
-if (!character_is_whitespace(text.str[i])){
-all_whitespace = false;
-break;
-}
-}
-
-if (!all_whitespace){
-pos_vars.blank_dim.y = metrics.text_height;
-}
-
-u8 *ptr = text.str;
-u8 *end_ptr = ptr + text.size;
-for (;ptr < end_ptr;){
-Character_Consume_Result consume = utf8_consume(ptr, (u64)(end_ptr - ptr));
-
-i64 index = layout_index_from_ptr(ptr, text.str, range.first);
-switch (consume.codepoint){
-case '\t':
-{
-newline_layout_consume_default(&newline_vars);
-Vec2_f32 dim = pos_vars.blank_dim;
-dim.x = lr_tb_advance(&pos_vars, face, '\t');
-lr_tb_write_blank_dim(&pos_vars, face, dim, arena, &list, index);
-}break;
-
-case ' ':
-case '\f':
-case '\v':
-{
-newline_layout_consume_default(&newline_vars);
-lr_tb_write_blank(&pos_vars, face, arena, &list, index);
-}break;
-
-default:
-{
-newline_layout_consume_default(&newline_vars);
-lr_tb_write(&pos_vars, face, arena, &list, index, consume.codepoint);
-}break;
-
-case '\r':
-{
-newline_layout_consume_CR(&newline_vars, index);
-}break;
-
-case '\n':
-{
-i64 newline_index = newline_layout_consume_LF(&newline_vars, index);
-lr_tb_write_blank(&pos_vars, face, arena, &list, newline_index);
-lr_tb_next_line(&pos_vars);
-}break;
-
-case max_u32:
-{
-newline_layout_consume_default(&newline_vars);
-lr_tb_write_byte(&pos_vars, face, arena, &list, index, *ptr);
-}break;
-}
-
-ptr += consume.inc;
-}
-
-if (newline_layout_consume_finish(&newline_vars)){
-i64 index = layout_index_from_ptr(ptr, text.str, range.first);
-lr_tb_write_blank(&pos_vars, face, arena, &list, index);
-}
-}
-
-layout_item_list_finish(&list, -pos_vars.line_to_text_shift);
-
-return(list);
-}
-
-function Layout_Item_List
-layout_wrap_anywhere(Application_Links *app, Arena *arena, Buffer_ID buffer, Range_i64 range, Face_ID face, f32 width){
-Scratch_Block scratch(app);
-
-Layout_Item_List list = get_empty_item_list(range);
-
-String_Const_u8 text = push_buffer_range(app, scratch, buffer, range);
-
-Face_Advance_Map advance_map = get_face_advance_map(app, face);
-Face_Metrics metrics = get_face_metrics(app, face);
-f32 tab_width = (f32)def_get_config_u64(app, vars_save_string_lit("default_tab_width"));
-tab_width = clamp_bot(1, tab_width);
-LefRig_TopBot_Layout_Vars pos_vars = get_lr_tb_layout_vars(&advance_map, &metrics, tab_width, width);
-
-if (text.size == 0){
-lr_tb_write_blank(&pos_vars, face, arena, &list, range.first);
-}
-else{
-b32 first_of_the_line = true;
-Newline_Layout_Vars newline_vars = get_newline_layout_vars();
-
-u8 *ptr = text.str;
-u8 *end_ptr = ptr + text.size;
-for (;ptr < end_ptr;){
-Character_Consume_Result consume = utf8_consume(ptr, (u64)(end_ptr - ptr));
-i64 index = layout_index_from_ptr(ptr, text.str, range.first);
-switch (consume.codepoint){
-default:
-{
-newline_layout_consume_default(&newline_vars);
-f32 advance = lr_tb_advance(&pos_vars, face, consume.codepoint);
-if (!first_of_the_line && lr_tb_crosses_width(&pos_vars, advance)){
-lr_tb_next_line(&pos_vars);
-}
-lr_tb_write_with_advance(&pos_vars, face, advance, arena, &list, index, consume.codepoint);
-first_of_the_line = false;
-}break;
-
-case '\r':
-{
-newline_layout_consume_CR(&newline_vars, index);
-}break;
-
-case '\n':
-{
-i64 newline_index = newline_layout_consume_LF(&newline_vars, index);
-lr_tb_write_blank(&pos_vars, face, arena, &list, newline_index);
-lr_tb_next_line(&pos_vars);
-first_of_the_line = true;
-}break;
-
-case max_u32:
-{
-newline_layout_consume_default(&newline_vars);
-f32 advance = lr_tb_advance_byte(&pos_vars);
-if (!first_of_the_line && lr_tb_crosses_width(&pos_vars, advance)){
-lr_tb_next_line(&pos_vars);
-}
-lr_tb_write_byte_with_advance(&pos_vars, face, advance, arena, &list, index, *ptr);
-first_of_the_line = false;
-}break;
-}
-ptr += consume.inc;
-}
-
-if (newline_layout_consume_finish(&newline_vars)){
-i64 index = layout_index_from_ptr(ptr, text.str, range.first);
-lr_tb_write_blank(&pos_vars, face, arena, &list, index);
-}
-}
-
-layout_item_list_finish(&list, -pos_vars.line_to_text_shift);
-
-return(list);
-}
 
 function Layout_Item_List
 layout_unwrapped__inner(Application_Links *app, Arena *arena, Buffer_ID buffer, Range_i64 range, Face_ID face, f32 width, Layout_Virtual_Indent virt_indent){

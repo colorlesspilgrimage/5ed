@@ -864,13 +864,6 @@ def_get_config_u64(Application_Links *app, String_ID key){
     return(result);
 }
 
-function void
-def_set_config_u64(Application_Links *app, String_ID key, u64 val){
-    Scratch_Block scratch(app);
-    String_Const_u8 val_string = push_stringf(scratch, "%llu", val);
-    def_set_config_var(key, vars_save_string(val_string));
-}
-
 
 ////////////////////////////////
 // NOTE(allen): Eval
@@ -996,11 +989,6 @@ config_uint_var(Config *config, String_Const_u8 var_name, i32 subscript, u32* va
         *var_out = result.uinteger;
     }
     return(success);
-}
-
-function b32
-config_uint_var(Config *config, char *var_name, i32 subscript, u32* var_out){
-    return(config_uint_var(config, SCu8(var_name), subscript, var_out));
 }
 
 function b32

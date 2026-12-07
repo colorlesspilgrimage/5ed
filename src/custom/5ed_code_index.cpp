@@ -44,21 +44,6 @@ Code_Index_Note_List *result = &global_code_index.name_hash[hash % ArrayCount(gl
 return(result);
 }
 
-function Code_Index_Note*
-code_index_note_from_string(String_Const_u8 string){
-Code_Index_Note_List *list = code_index__list_from_string(string);
-Code_Index_Note *result = 0;
-for (Code_Index_Note *node = list->first;
-     node != 0;
-     node = node->next_in_hash){
-if (string_match(string, node->text)){
-result = node;
-break;
-}
-}
-return(result);
-}
-
 
 ////////////////////////////////
 // NOTE(allen): Global Code Index
@@ -1201,16 +1186,6 @@ result = layout_basic(app, arena, buffer, range, face, width, kind);
 }
 
 return(result);
-}
-
-function Layout_Item_List
-layout_virt_indent_index_unwrapped(Application_Links *app, Arena *arena, Buffer_ID buffer, Range_i64 range, Face_ID face, f32 width){
-return(layout_virt_indent_index(app, arena, buffer, range, face, width, Layout_Unwrapped));
-}
-
-function Layout_Item_List
-layout_virt_indent_index_wrapped(Application_Links *app, Arena *arena, Buffer_ID buffer, Range_i64 range, Face_ID face, f32 width){
-return(layout_virt_indent_index(app, arena, buffer, range, face, width, Layout_Wrapped));
 }
 
 function Layout_Item_List

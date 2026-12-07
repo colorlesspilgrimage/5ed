@@ -97,11 +97,6 @@ lock_jump_buffer(Application_Links *app, String_Const_u8 name){
 }
 
 function void
-lock_jump_buffer(Application_Links *app, char *name, i32 size){
-    lock_jump_buffer(app, SCu8(name, size));
-}
-
-function void
 lock_jump_buffer(Application_Links *app, Buffer_ID buffer_id){
     Scratch_Block scratch(app);
     String_Const_u8 buffer_name = push_buffer_unique_name(app, scratch, buffer_id);
@@ -629,24 +624,11 @@ default_5ed_initialize(Application_Links *app, String_Const_u8_Array file_names,
 }
 
 function void
-default_5ed_initialize(Application_Links *app, i32 override_font_size, b32 override_hinting){
-    String_Const_u8_Array file_names = {};
-    default_5ed_initialize(app, file_names, override_font_size, override_hinting);
-}
-
-function void
 default_5ed_initialize(Application_Links *app, String_Const_u8_Array file_names){
     Face_Description description = get_face_description(app, 0);
     default_5ed_initialize(app, file_names,
                               description.parameters.pt_size,
                               description.parameters.hinting);
-}
-
-function void
-default_5ed_initialize(Application_Links *app){
-    Face_Description command_line_description = get_face_description(app, 0);
-    String_Const_u8_Array file_names = {};
-    default_5ed_initialize(app, file_names, command_line_description.parameters.pt_size, command_line_description.parameters.hinting);
 }
 
 function void
@@ -687,35 +669,6 @@ default_5ed_side_by_side_panels(Application_Links *app, String_Const_u8_Array fi
     Buffer_Identifier left = buffer_identifier(string_u8_litexpr("*scratch*"));
     Buffer_Identifier right = buffer_identifier(string_u8_litexpr("*messages*"));
     default_5ed_side_by_side_panels(app, left, right, file_names);
-}
-
-function void
-default_5ed_side_by_side_panels(Application_Links *app){
-    String_Const_u8_Array file_names = {};
-    default_5ed_side_by_side_panels(app, file_names);
-}
-
-function void
-default_5ed_one_panel(Application_Links *app, Buffer_Identifier buffer){
-    Buffer_ID id = buffer_identifier_to_id(app, buffer);
-    View_ID view = get_active_view(app, Access_Always);
-    new_view_settings(app, view);
-    view_set_buffer(app, view, id, 0);
-}
-
-function void
-default_5ed_one_panel(Application_Links *app, String_Const_u8_Array file_names){
-    Buffer_Identifier buffer = buffer_identifier(string_u8_litexpr("*messages*"));
-    if (file_names.count > 0){
-        buffer = buffer_identifier(file_names.vals[0]);
-    }
-    default_5ed_one_panel(app, buffer);
-}
-
-function void
-default_5ed_one_panel(Application_Links *app){
-    String_Const_u8_Array file_names = {};
-    default_5ed_one_panel(app, file_names);
 }
 
 ////////////////////////////////

@@ -29,15 +29,6 @@ begin_buffer_insertion_at_buffered(Application_Links *app, Buffer_ID buffer_id, 
     return(begin_buffer_insertion_at_buffered(app, buffer_id, at, cursor));
 }
 
-function Buffer_Insertion
-begin_buffer_insertion(Application_Links *app){
-    View_ID view = get_active_view(app, Access_Always);
-    Buffer_ID buffer = view_get_buffer(app, view, Access_Always);
-    i64 cursor_pos = view_get_cursor_pos(app, view);
-    Buffer_Insertion result = begin_buffer_insertion_at(app, buffer, cursor_pos);
-    return(result);
-}
-
 function void
 insert_string__no_buffering(Buffer_Insertion *insertion, String_Const_u8 string){
     buffer_replace_range(insertion->app, insertion->buffer, Ii64(insertion->at), string);
@@ -100,21 +91,6 @@ insertf(Buffer_Insertion *insertion, char *format, ...){
 function void
 insertc(Buffer_Insertion *insertion, char C){
     insert_string(insertion, SCu8(&C, 1));
-}
-
-function b32
-insert_line_from_buffer(Buffer_Insertion *insertion, Buffer_ID buffer_id, i32 line, i32 truncate_at){
-    b32 success = is_valid_line(insertion->app, buffer_id, line);
-    if (success){
-        Scratch_Block scratch(insertion->app);
-        insert_string(insertion, push_buffer_line(insertion->app, scratch, buffer_id, line));
-    }
-    return(success);
-}
-
-function b32
-insert_line_from_buffer(Buffer_Insertion *insertion, Buffer_ID buffer_id, i32 line){
-    return(insert_line_from_buffer(insertion, buffer_id, line, 0));
 }
 
 // BOTTOM

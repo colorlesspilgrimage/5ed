@@ -14,11 +14,6 @@ get_buffer_face_description(Application_Links *app, Buffer_ID buffer){
     return(description);
 }
 
-internal Face_Description
-get_global_face_description(Application_Links *app){
-    return(get_buffer_face_description(app, 0));
-}
-
 internal b32
 font_load_location_match(Font_Load_Location *a, Font_Load_Location *b){
     return(string_match(a->file_name, b->file_name));
@@ -35,34 +30,6 @@ face_description_match(Face_Description *a, Face_Description *b){
     if (font_load_location_match(&a->font, &b->font) &&
         face_load_parameters_match(&a->parameters, &b->parameters)){
         result = true;
-    }
-    return(result);
-}
-
-internal Face_ID
-face_id_from_font_load_target(Application_Links *app, Font_Load_Location *font){
-    Face_ID largest_id = get_largest_face_id(app);
-    Face_ID result = 0;
-    for (Face_ID id = 1; id <= largest_id; ++id){
-        Face_Description compare = get_face_description(app, id);
-        if (font_load_location_match(&compare.font, font)){
-            result = id;
-            break;
-        }
-    }
-    return(result);
-}
-
-internal Face_ID
-face_id_from_face_load_parameters(Application_Links *app, Face_Load_Parameters *parameters){
-    Face_ID largest_id = get_largest_face_id(app);
-    Face_ID result = 0;
-    for (Face_ID id = 1; id <= largest_id; ++id){
-        Face_Description compare = get_face_description(app, id);
-        if (face_load_parameters_match(&compare.parameters, parameters)){
-            result = id;
-            break;
-        }
     }
     return(result);
 }
@@ -102,13 +69,6 @@ internal void
 set_buffer_face_by_font_load_location(Application_Links *app, Buffer_ID buffer, Font_Load_Location *font){
     Face_Description description = get_buffer_face_description(app, buffer);
     description.font = *font;
-    set_buffer_face_by_description(app, buffer, &description);
-}
-
-internal void
-set_buffer_face_by_face_load_parameters(Application_Links *app, Buffer_ID buffer, Face_Load_Parameters *parameters){
-    Face_Description description = get_buffer_face_description(app, buffer);
-    description.parameters = *parameters;
     set_buffer_face_by_description(app, buffer, &description);
 }
 

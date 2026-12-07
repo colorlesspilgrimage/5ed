@@ -154,22 +154,6 @@ async_task_no_dep(Async_System *async_system, Async_Task_Function_Type *func, St
 }
 
 function b32
-async_task_is_pending(Async_System *async_system, Async_Task task){
-    system_mutex_acquire(async_system->mutex);
-    Async_Node *node = async_get_pending_node(async_system, task);
-    system_mutex_release(async_system->mutex);
-    return(node != 0);
-}
-
-function b32
-async_task_is_running(Async_System *async_system, Async_Task task){
-    system_mutex_acquire(async_system->mutex);
-    Async_Node *node = async_get_running_node(async_system, task);
-    system_mutex_release(async_system->mutex);
-    return(node != 0);
-}
-
-function b32
 async_task_is_running_or_pending__inner(Async_System *async_system, Async_Task task){
     Async_Node *node = async_get_pending_node(async_system, task);
     if (node == 0){

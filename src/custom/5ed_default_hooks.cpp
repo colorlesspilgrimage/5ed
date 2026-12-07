@@ -219,44 +219,6 @@ default_buffer_region(Application_Links *app, View_ID view_id, Rect_f32 region){
 }
 
 function void
-recursive_nest_highlight(Application_Links *app, Text_Layout_ID layout_id, Range_i64 range,
-                         Code_Index_Nest_Ptr_Array *array, i32 counter){
-    Code_Index_Nest **ptr = array->ptrs;
-    Code_Index_Nest **ptr_end = ptr + array->count;
-    
-    for (;ptr < ptr_end; ptr += 1){
-        Code_Index_Nest *nest = *ptr;
-        if (!nest->is_closed){
-            break;
-        }
-        if (range.first <= nest->close.max){
-            break;
-        }
-    }
-    
-    ARGB_Color argb = finalize_color(defcolor_text_cycle, counter);
-    
-    for (;ptr < ptr_end; ptr += 1){
-        Code_Index_Nest *nest = *ptr;
-        if (range.max <= nest->open.min){
-            break;
-        }
-        
-        paint_text_color(app, layout_id, nest->open, argb);
-        if (nest->is_closed){
-            paint_text_color(app, layout_id, nest->close, argb);
-        }
-        recursive_nest_highlight(app, layout_id, range, &nest->nest_array, counter + 1);
-    }
-}
-
-function void
-recursive_nest_highlight(Application_Links *app, Text_Layout_ID layout_id, Range_i64 range,
-                         Code_Index_File *file){
-    recursive_nest_highlight(app, layout_id, range, &file->nest_array, 0);
-}
-
-function void
 default_render_buffer(Application_Links *app, View_ID view_id, Face_ID face_id,
                       Buffer_ID buffer, Text_Layout_ID text_layout_id,
                       Rect_f32 rect){
@@ -619,44 +581,6 @@ BUFFER_NAME_RESOLVER_SIG(default_buffer_name_resolution){
                 break;
             }
         }
-    }
-}
-
-function void
-parse_async__inner(Async_Context *actx, Buffer_ID buffer_id,
-                   String_Const_u8 contents, Token_Array *tokens, i32 limit_factor){
-    Application_Links *app = actx->app;
-    ProfileBlock(app, "async parse");
-    
-    Arena arena = make_arena_system(KB(16));
-    Code_Index_File *index = push_array_zero(&arena, Code_Index_File, 1);
-    index->buffer = buffer_id;
-    
-    Generic_Parse_State state = {};
-    generic_parse_init(app, &arena, contents, tokens, &state);
-    
-    b32 canceled = false;
-    
-    for (;;){
-        if (generic_parse_full_input_breaks(index, &state, limit_factor)){
-            break;
-        }
-        if (async_check_canceled(actx)){
-            canceled = true;
-            break;
-        }
-    }
-    
-    if (!canceled){
-        acquire_global_frame_mutex(app);
-        code_index_lock();
-        code_index_set_file(buffer_id, arena, index);
-        code_index_unlock();
-        buffer_clear_layout_cache(app, buffer_id);
-        release_global_frame_mutex(app);
-    }
-    else{
-        linalloc_clear(&arena);
     }
 }
 

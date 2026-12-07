@@ -4,21 +4,6 @@
 
 // TOP
 
-function Vec2_f32
-panel_space_from_screen_space(Vec2_f32 p, Vec2_f32 file_region_p0){
-    return(p - file_region_p0);
-}
-
-function Vec2_f32
-get_mouse_position_in_panel_space(Mouse_State mouse, Vec2_f32 file_region_p0){
-    return(panel_space_from_screen_space(V2f32(mouse.p), file_region_p0));
-}
-
-function Vec2_f32
-get_mouse_position_in_panel_space(Application_Links *app, Vec2_f32 file_region_p0){
-    return(get_mouse_position_in_panel_space(get_mouse_state(app), file_region_p0));
-}
-
 ////////////////////////////////
 
 function f32
@@ -59,12 +44,6 @@ view_set_lister(Application_Links *app, View_ID view, Lister *lister){
         *ptr = lister;
     }
     return(result);
-}
-
-function void
-lister_set_map(Lister *lister, Mapping *mapping, Command_Map *map){
-    lister->mapping = mapping;
-    lister->map = map;
 }
 
 function void
@@ -128,41 +107,17 @@ lister_set_text_field(Lister *lister, String_Const_u8 string){
     lister_set_string(string, &lister->text_field);
 }
 function void
-lister_set_text_field(Lister *lister, char *string){
-    lister_set_string(SCu8(string), &lister->text_field);
-}
-function void
 lister_set_key(Lister *lister, String_Const_u8 string){
     lister_set_string(string, &lister->key_string);
 }
-function void
-lister_set_key(Lister *lister, char *string){
-    lister_set_string(SCu8(string), &lister->key_string);
-}
 
-function void
-lister_append_query(Lister *lister, String_Const_u8 string){
-    lister_append_string(string, &lister->query);
-}
-function void
-lister_append_query(Lister *lister, char *string){
-    lister_append_string(SCu8(string), &lister->query);
-}
 function void
 lister_append_text_field(Lister *lister, String_Const_u8 string){
     lister_append_string(string, &lister->text_field);
 }
 function void
-lister_append_text_field(Lister *lister, char *string){
-    lister_append_string(SCu8(string), &lister->text_field);
-}
-function void
 lister_append_key(Lister *lister, String_Const_u8 string){
     lister_append_string(string, &lister->key_string);
-}
-function void
-lister_append_key(Lister *lister, char *string){
-    lister_append_string(SCu8(string), &lister->key_string);
 }
 
 function void
@@ -756,17 +711,6 @@ lister_add_item(Lister *lister, Lister_Prealloced_String string, Lister_Prealloc
 }
 
 function void*
-lister_add_item(Lister *lister, Lister_Prealloced_String string, String_Const_u8 status,
-                void *user_data, u64  extra_space){
-    return(lister_add_item(lister, string, lister_prealloced(push_string_copy(lister->arena, status)), user_data, extra_space));
-}
-
-function void*
-lister_add_item(Lister *lister, String_Const_u8 string, Lister_Prealloced_String status, void *user_data, u64 extra_space){
-    return(lister_add_item(lister, lister_prealloced(push_string_copy(lister->arena, string)), status, user_data, extra_space));
-}
-
-function void*
 lister_add_item(Lister *lister, String_Const_u8 string, String_Const_u8 status, void *user_data, u64 extra_space){
     return(lister_add_item(lister,
                            lister_prealloced(push_string_copy(lister->arena, string)),
@@ -866,16 +810,6 @@ run_lister_with_refresh_handler(Application_Links *app, String_Const_u8 query,  
     return(run_lister_with_refresh_handler(app, scratch, query, handlers));
 }
 
-function Lister_Result
-run_lister_with_refresh_handler(Application_Links *app, Arena *arena, char *query, Lister_Handlers handlers){
-    return(run_lister_with_refresh_handler(app, arena, SCu8(query), handlers));
-}
-
-function Lister_Result
-run_lister_with_refresh_handler(Application_Links *app, char *query, Lister_Handlers handlers){
-    return(run_lister_with_refresh_handler(app, SCu8(query), handlers));
-}
-
 ////////////////////////////////
 
 function void
@@ -889,39 +823,9 @@ lister_choice(Arena *arena, Lister_Choice_List *list, String_Const_u8 string, St
 }
 
 function void
-lister_choice(Arena *arena, Lister_Choice_List *list, char *string, String_Const_u8 status, Key_Code code, u64 user_data){
-    lister_choice(arena, list, SCu8(string), status, code, (u64)PtrAsInt(user_data));
-}
-
-function void
-lister_choice(Arena *arena, Lister_Choice_List *list, String_Const_u8 string, char *status, Key_Code code, u64 user_data){
-    lister_choice(arena, list, string, SCu8(status), code, (u64)PtrAsInt(user_data));
-}
-
-function void
 lister_choice(Arena *arena, Lister_Choice_List *list, char *string, char *status, Key_Code code, u64 user_data){
     lister_choice(arena, list, SCu8(string), SCu8(status), code,
                   (u64)PtrAsInt(user_data));
-}
-
-function void
-lister_choice(Arena *arena, Lister_Choice_List *list, String_Const_u8 string, String_Const_u8 status, Key_Code code, void *user_data){
-    lister_choice(arena, list, string, status, code, (u64)PtrAsInt(user_data));
-}
-
-function void
-lister_choice(Arena *arena, Lister_Choice_List *list, char *string, String_Const_u8 status, Key_Code code, void *user_data){
-    lister_choice(arena, list, string, status, code, (u64)PtrAsInt(user_data));
-}
-
-function void
-lister_choice(Arena *arena, Lister_Choice_List *list, String_Const_u8 string, char *status, Key_Code code, void *user_data){
-    lister_choice(arena, list, string, status, code, (u64)PtrAsInt(user_data));
-}
-
-function void
-lister_choice(Arena *arena, Lister_Choice_List *list, char *string, char *status, Key_Code code, void *user_data){
-    lister_choice(arena, list, string, status, code, (u64)PtrAsInt(user_data));
 }
 
 function Lister_Activation_Code
