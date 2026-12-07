@@ -991,21 +991,6 @@ config_uint_var(Config *config, String_Const_u8 var_name, i32 subscript, u32* va
     return(success);
 }
 
-function b32
-config_string_var(Config *config, String_Const_u8 var_name, i32 subscript, String_Const_u8* var_out){
-    Config_Get_Result result = config_var(config, var_name, subscript);
-    b32 success = result.success && result.type == ConfigRValueType_String;
-    if (success){
-        *var_out = result.string;
-    }
-    return(success);
-}
-
-function b32
-config_string_var(Config *config, char *var_name, i32 subscript, String_Const_u8* var_out){
-    return(config_string_var(config, SCu8(var_name), subscript, var_out));
-}
-
 
 function b32
 config_compound_var(Config *config, String_Const_u8 var_name, i32 subscript, Config_Compound** var_out){
@@ -1015,11 +1000,6 @@ config_compound_var(Config *config, String_Const_u8 var_name, i32 subscript, Con
         *var_out = result.compound;
     }
     return(success);
-}
-
-function b32
-config_compound_var(Config *config, char *var_name, i32 subscript, Config_Compound** var_out){
-    return(config_compound_var(config, SCu8(var_name), subscript, var_out));
 }
 
 
