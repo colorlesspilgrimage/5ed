@@ -126,15 +126,6 @@ push_fancy_stringfv(Arena *arena, Fancy_Line *line, Face_ID face, FColor fore,
 #define StringFEnd() va_end(args); return(result)
 
 function Fancy_String*
-push_fancy_stringf(Arena *arena, Fancy_Line *line, Face_ID face, FColor fore,
-                   f32 pre_margin, f32 post_margin,
-                   char *format, ...){
-    StringFBegin();
-    StringFPass(push_fancy_string(arena, line, face, fore, pre_margin, post_margin,
-                                  push_u8_stringfv(arena, format, args)));
-    StringFEnd();
-}
-function Fancy_String*
 push_fancy_stringf(Arena *arena, Fancy_Line *line, FColor fore,
                    f32 pre_margin, f32 post_margin,
                    char *format, ...){
@@ -164,11 +155,11 @@ function Fancy_String*
 push_fancy_string_fixed(Arena *arena, Fancy_Line *line, FColor fore,
                         String_Const_u8 value, i32 max){
     if ((i64)value.size <= max){
-        return(push_fancy_stringf(arena, line, (Face_ID)0, fore, 0.f, 0.f,
+        return(push_fancy_stringf(arena, line, fore, 0.f, 0.f,
                                   "%-*.*s", max, string_expand(value)));
     }
     else{
-        return(push_fancy_stringf(arena, line, (Face_ID)0, fore, 0.f, 0.f,
+        return(push_fancy_stringf(arena, line, fore, 0.f, 0.f,
                                   "%-*.*s...", max - 3, string_expand(value)));
     }
 }
@@ -177,11 +168,11 @@ function Fancy_String*
 push_fancy_string_trunc(Arena *arena, Fancy_Line *line, String_Const_u8 value,
                         i32 max){
     if ((i64)value.size <= max){
-        return(push_fancy_stringf(arena, line, (Face_ID)0, fcolor_zero(), 0.f, 0.f,
+        return(push_fancy_stringf(arena, line,
                                   "%.*s", string_expand(value)));
     }
     else{
-        return(push_fancy_stringf(arena, line, (Face_ID)0, fcolor_zero(), 0.f, 0.f,
+        return(push_fancy_stringf(arena, line,
                                   "%.*s...", max - 3, value.str));
     }
 }
@@ -189,8 +180,8 @@ push_fancy_string_trunc(Arena *arena, Fancy_Line *line, String_Const_u8 value,
 ////////////////////////////////
 
 function Fancy_Line*
-push_fancy_line(Arena *arena, Fancy_Block *block, Face_ID face, FColor fore,
-                String_Const_u8 text){
+push_fancy_line(Arena *arena, Fancy_Block *block, Face_ID face = 0, FColor fore = fcolor_zero(),
+                String_Const_u8 text = SCu8()){
     Fancy_Line *line = push_array_zero(arena, Fancy_Line, 1);
     line->face = face;
     line->fore = fore;
@@ -203,16 +194,8 @@ push_fancy_line(Arena *arena, Fancy_Block *block, Face_ID face, FColor fore,
     return(line);
 }
 function Fancy_Line*
-push_fancy_line(Arena *arena, Fancy_Block *block, Face_ID face){
-    return(push_fancy_line(arena, block, face, fcolor_zero(), SCu8()));
-}
-function Fancy_Line*
 push_fancy_line(Arena *arena, Fancy_Block *block, FColor color){
     return(push_fancy_line(arena, block, 0, color, SCu8()));
-}
-function Fancy_Line*
-push_fancy_line(Arena *arena, Fancy_Block *block){
-    return(push_fancy_line(arena, block, 0, fcolor_zero(), SCu8()));
 }
 
 ////////////////////////////////
