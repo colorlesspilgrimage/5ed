@@ -535,21 +535,6 @@ global String_Const_u8 month_full_name[] = {
   str8_lit("December"),
 };
 
-global String_Const_u8 month_abrev_name[] = {
-  str8_lit("Jan"),
-  str8_lit("Feb"),
-  str8_lit("Mar"),
-  str8_lit("Apr"),
-  str8_lit("May"),
-  str8_lit("Jun"),
-  str8_lit("Jul"),
-  str8_lit("Aug"),
-  str8_lit("Sep"),
-  str8_lit("Oct"),
-  str8_lit("Nov"),
-  str8_lit("Dec"),
-};
-
 global String_Const_u8 ordinal_numeric_name[] = {
   str8_lit("1st"),
   str8_lit("2nd"),
