@@ -191,7 +191,6 @@ Items are roughly in the order intended. Each should leave the tree building and
 - It checks: open a file, type `Z`, `Ctrl+S` writes `Zabc`. `Alt+x setup_new_project` in an empty folder writes `project.5ed` (`version(2)`) and `build.sh`. `Alt+x load_project` on this repo's `project.5ed` leaves 5ed running. `Alt+F4` ends with status 0 each time.
 - That covers steps D and E of the item 1/2 plan. The test cannot read the `*messages*` buffer, so it does not check for `Project errors:`. `check-project-file` parses the same file.
 - It needs `xvfb-run`, `libxtst-dev` (the library; the header is not used) and Mesa software GL. It exits 77 (skipped) without `xvfb-run` or `xtest_keys`.
-- The smoke test sets `ALSA_CONFIG_PATH` to a null PCM. Without it the audio thread aborts (item 7). Remove that line when item 7 lands.
 - `install()`: `cmake --install build --prefix <dir>` writes `lib/5ed/` (executable plus `ship_files`), `bin/5ed` (symbolic link) and `share/applications/5ed.desktop` (`packaging/5ed.desktop`). 5ed finds its runtime files beside the real path of the binary (`/proc/self/exe`), so the binary stays in `lib/5ed/`. DESTDIR works. There is no icon and no MIME install.
 - Remaining: remove the four `-Wno` flags (see the counts above).
 - Remaining: a `View` in the buffer test, so the test covers cursor and marker fixing after an edit.
@@ -204,7 +203,7 @@ Items are roughly in the order intended. Each should leave the tree building and
 - Done: include guards. `FCODER_*` is now `FIVEED_*` in `src/` (55 files, 111 lines, including `src/base/generated/lexer_cpp.*`).
 - The guard text is the old name with the prefix changed. No guard collides with another. `regen-lexer` gives no diff.
 - The comment after the last `#endif` in `5ed_default_bindings.cpp` now names its real guard.
-- Not renamed, on purpose: `FCODER_AUDIO_H` and `FCODER_SKIP_WAV` in `5ed_audio.h` and `5ed_audio.cpp`. Item 7 deletes both files. `FCODER_SKIP_WAV` is a feature switch, not a guard.
+- `FCODER_AUDIO_H` and `FCODER_SKIP_WAV` went with the audio files in item 7.
 - `FCODER_TRANSITION_TO` stays in `scripts/check-structure.sh` (a removed-macro check) and in `UPSTREAM_CHANGES.txt` (history). No code uses it.
 - Awaiting a decision: the tutorial.
 - `src/custom/5ed_tutorial.cpp` (896 lines) and `.h` are the Handmade Seattle demo. Nothing else calls them.

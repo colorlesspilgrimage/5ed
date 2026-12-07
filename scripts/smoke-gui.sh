@@ -45,10 +45,6 @@ trap cleanup EXIT
 mkdir -p "$WORK/config" "$WORK/data" "$WORK/files"
 printf 'abc\n' > "$WORK/files/hello.txt"
 
-# The audio code asks ALSA for a "default" device and aborts on a machine
-# without a sound card. A null device avoids that. (ROADMAP item 7 removes audio.)
-printf 'pcm.!default { type null }\nctl.!default { type null }\n' > "$WORK/asound.conf"
-export ALSA_CONFIG_PATH=$WORK/asound.conf
 export XDG_CONFIG_HOME=$WORK/config
 export XDG_DATA_HOME=$WORK/data
 export ASAN_OPTIONS=${ASAN_OPTIONS:-detect_leaks=0}
