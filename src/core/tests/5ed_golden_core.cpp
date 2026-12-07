@@ -6,7 +6,7 @@
 
 // This file includes the core translation unit. It makes a Models value with
 // the parts that the custom layer's loaders need: managed ids, profiles, a
-// *messages* buffer and an empty layout. 5ed_golden_test.cpp includes the
+// *messages* buffer and an empty layout. src/custom/tests/5ed_golden_test.cpp includes the
 // custom layer and calls the loaders through the real core API.
 // It also gives the two file system functions that the config search needs.
 

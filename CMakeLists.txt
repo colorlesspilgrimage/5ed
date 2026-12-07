@@ -238,7 +238,7 @@ add_custom_target(check-buffer-undo COMMAND test_buffer_undo DEPENDS test_buffer
 # src/custom/tests/golden/. Not part of ALL.
 add_executable(test_golden EXCLUDE_FROM_ALL
     src/custom/tests/5ed_golden_test.cpp
-    src/custom/tests/5ed_golden_core.cpp
+    src/core/tests/5ed_golden_core.cpp
     src/custom/tests/5ed_project_file_stubs.cpp)
 target_compile_definitions(test_golden PRIVATE FIVEED_TEST_FILE_SYSTEM)
 target_link_libraries(test_golden PRIVATE 5ed_common 5ed_base)

@@ -25,7 +25,7 @@
 void
 custom_layer_init(Application_Links *app){}
 
-// 5ed_golden_core.cpp
+// src/core/tests/5ed_golden_core.cpp
 Application_Links golden_app_make(void);
 String_Const_u8 golden_messages_take(Arena *arena);
 b32 golden_lalt_lctrl_is_altgr(void);
