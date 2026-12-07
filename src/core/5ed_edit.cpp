@@ -77,18 +77,6 @@ edit_fix_markers__read_workspace_markers(Dynamic_Workspace *workspace, Buffer_ID
     }
 }
 
-function f32
-edit_fix_markers__compute_scroll_y(i32 line_height, f32 old_y_val, f32 new_y_val_aligned){
-    f32 y_offset = mod_f32(old_y_val, line_height);
-    f32 y_position = new_y_val_aligned + y_offset;
-    return(y_position);
-}
-
-function i32
-edit_fix_markers__compute_scroll_y(i32 line_height, i32 old_y_val, f32 new_y_val_aligned){
-    return((i32)edit_fix_markers__compute_scroll_y(line_height, (f32)old_y_val, new_y_val_aligned));
-}
-
 function void
 edit_fix_markers(Thread_Context *tctx, Models *models, Editing_File *file, Batch_Edit *batch){
     Layout *layout = &models->layout;

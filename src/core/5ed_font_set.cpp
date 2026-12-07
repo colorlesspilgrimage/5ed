@@ -25,25 +25,6 @@ font_set__alloc_face_id(Font_Set *set){
     return(result);
 }
 
-internal void
-font_set__free_face_id(Font_Set *set, Face_ID id){
-    if (id + 1 == set->next_id_counter){
-        set->next_id_counter -= 1;
-    }
-    else{
-        Font_Face_ID_Node *node = 0;
-        if (set->free_id_nodes == 0){
-            node = push_array(&set->arena, Font_Face_ID_Node, 1);
-        }
-        else{
-            node = set->free_id_nodes;
-            sll_stack_pop(set->free_id_nodes);
-        }
-        sll_stack_push(set->free_ids, node);
-        node->id = id;
-    }
-}
-
 internal Font_Face_Slot*
 font_set__alloc_face_slot(Font_Set *set){
     Font_Face_Slot *result = 0;
@@ -55,16 +36,6 @@ font_set__alloc_face_slot(Font_Set *set){
         sll_stack_pop(set->free_face_slots);
     }
     return(result);
-}
-
-internal void
-font_set__free_face_slot(Font_Set *set, Font_Face_Slot *slot){
-    if (slot->arena.base_allocator != 0){
-        table_free(&slot->face->advance_map.codepoint_to_index.table);
-        linalloc_clear(&slot->arena);
-    }
-    block_zero_struct(slot);
-    sll_stack_push(set->free_face_slots, slot);
 }
 
 internal void
@@ -104,37 +75,12 @@ font_set__get_face_slot(Font_Set *set, Face_ID id){
     return(result);
 }
 
-internal b32
-font_set_release_face(Font_Set *set, Face_ID id){
-    b32 result = false;
-    Font_Face_Slot *slot = font_set__get_face_slot(set, id);
-    if (slot != 0){
-        table_erase(&set->id_to_slot_table, id);
-        font_set__free_face_slot(set, slot);
-        font_set__free_face_id(set, id);
-        result = true;
-    }
-    return(result);
-}
-
 Face*
 font_set_face_from_id(Font_Set *set, Face_ID id){
     Face *result = 0;
     Font_Face_Slot *slot = font_set__get_face_slot(set, id);
     if (slot != 0){
         result = slot->face;
-    }
-    return(result);
-}
-
-internal Face_ID
-font_set_get_fallback_face(Font_Set *set){
-    Face_ID result = 0;
-    for (Face_ID i = 1; i < set->next_id_counter; i += 1){
-        if (font_set__get_face_slot(set, i) != 0){
-            result = i;
-            break;
-        }
     }
     return(result);
 }

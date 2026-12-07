@@ -295,14 +295,6 @@ linux_alloc_object(Linux_Object_Kind kind){
     return result;
 }
 
-internal void
-linux_free_object(Linux_Object *object){
-    if (object->node.next != 0){
-        dll_remove(&object->node);
-    }
-    dll_insert(&linuxvars.free_linux_objects, &object->node);
-}
-
 ////////////////////////////
 
 internal int
@@ -317,18 +309,6 @@ linux_compare_file_infos(File_Info** a, File_Info** b) {
     
     // push_stringf seems to null terminate
     return strcoll((char*)(*a)->file_name.str, (char*)(*b)->file_name.str);
-}
-
-internal int
-linux_system_get_file_list_filter(const struct dirent *dirent) {
-    String_Const_u8 file_name = SCu8((u8*)dirent->d_name);
-    if (string_match(file_name, string_u8_litexpr("."))) {
-        return 0;
-    }
-    else if (string_match(file_name, string_u8_litexpr(".."))) {
-        return 0;
-    }
-    return 1;
 }
 
 internal u64
@@ -394,11 +374,6 @@ linux_set_wm_state(Atom one, Atom two, enum wm_state_mode mode){
     XSendEvent(linuxvars.dpy,
                RootWindow(linuxvars.dpy, 0),
                0, SubstructureNotifyMask | SubstructureRedirectMask, &e);
-}
-
-internal void
-linux_window_maximize(enum wm_state_mode mode){
-    linux_set_wm_state(linuxvars.atom__NET_WM_STATE_MAXIMIZED_HORZ, linuxvars.atom__NET_WM_STATE_MAXIMIZED_VERT, mode);
 }
 
 internal void
@@ -530,12 +505,6 @@ linux_set_icon(Display* d, Window w){
 }
 
 #include "platform/linux/linux_error_box.cpp"
-
-function void
-os_popup_error(char *title, char *message){
-    system_error_box(message);
-    exit(1);
-}
 
 ////////////////////////////
 
@@ -1318,11 +1287,6 @@ void
 system_set_clipboard_catch_all(b32 enabled){
     LINUX_FN_DEBUG("%d", enabled);
     linuxvars.clipboard_catch_all = !!enabled;
-}
-
-b32
-system_get_clipboard_catch_all(void){
-    return linuxvars.clipboard_catch_all;
 }
 
 internal String_Const_u8

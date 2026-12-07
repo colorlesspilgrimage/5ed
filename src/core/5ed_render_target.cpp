@@ -322,28 +322,8 @@ draw_string(Render_Target *target, Face *face, String_Const_u8 string, Vec2_f32 
 }
 
 internal f32
-draw_string(Render_Target *target, Face *face, String_Const_u8 string, Vec2_f32 point, u32 color){
-    return(draw_string(target, face, string, point, color, 0, V2f32(1.f, 0.f)));
-}
-
-internal f32
-draw_string(Render_Target *target, Face *face, u8 *str, Vec2_f32 point, u32 color, u32 flags, Vec2_f32 delta){
-    return(draw_string(target, face, SCu8(str), point, color, flags, delta));
-}
-
-internal f32
-draw_string(Render_Target *target, Face *face, u8 *str, Vec2_f32 point, u32 color){
-    return(draw_string(target, face, SCu8(str), point, color, 0, V2f32(1.f, 0.f)));
-}
-
-internal f32
 font_string_width(Render_Target *target, Face *face, String_Const_u8 str){
     return(draw_string(target, face, str, V2f32(0, 0), 0, 0, V2f32(0, 0)));
-}
-
-internal f32
-font_string_width(Render_Target *target, Face *face, u8 *str){
-    return(draw_string(target, face, SCu8(str), V2f32(0, 0), 0, 0, V2f32(0, 0)));
 }
 
 // BOTTOM

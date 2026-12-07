@@ -191,19 +191,6 @@ working_set_remove_name(Working_Set *working_set, String_Const_u8 name){
     working_set_remove__generic(&working_set->name_table, name);
 }
 
-internal Editing_File*
-get_file_from_identifier(Working_Set *working_set, Buffer_Identifier buffer){
-    Editing_File *file = 0;
-    if (buffer.id != 0){
-        file = working_set_get_file(working_set, buffer.id);
-    }
-    else if (buffer.name != 0){
-        String_Const_u8 name = SCu8(buffer.name, buffer.name_len);
-        file = working_set_contains_name(working_set, name);
-    }
-    return(file);
-}
-
 ////////////////////////////////
 
 #if 0
