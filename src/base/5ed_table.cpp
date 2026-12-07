@@ -23,53 +23,161 @@ extern const u32 table_erased_u32_key = max_u32;
 
 ////////////////////////////////
 
-Table_u64_u64
-make_table_u64_u64__inner(Base_Allocator *allocator, u32 slot_count, String_Const_u8 location){
-    Table_u64_u64 table = {};
+// Key traits: the hash of a key, the erased mark, and where a slot keeps its
+// mark (keys for integer keys, hashes for string keys).
+
+function u64
+table_key_hash(u64 key){
+    return(key);
+}
+
+function u64
+table_key_hash(String_Const_u8 key){
+    return(table_hash(key));
+}
+
+function u64
+table_erased_mark(u64 *keys){
+    return(table_erased_key);
+}
+
+function u64
+table_erased_mark(u32 *keys){
+    return(table_erased_u32_key);
+}
+
+function u64
+table_erased_mark(String_Const_u8 *keys){
+    return(table_erased_slot);
+}
+
+template <typename K, typename V>
+function u64
+table_mark(Table<K, V> *table, u32 index){
+    return(table->keys[index]);
+}
+
+template <typename V>
+function u64
+table_mark(Table<String_Const_u8, V> *table, u32 index){
+    return(table->hashes[index]);
+}
+
+template <typename K, typename V>
+function b32
+table_key_match(Table<K, V> *table, u32 index, K key){
+    return(true);
+}
+
+template <typename V>
+function b32
+table_key_match(Table<String_Const_u8, V> *table, u32 index, String_Const_u8 key){
+    return(data_match(key, table->keys[index]));
+}
+
+template <typename K, typename V>
+function void
+table_set_slot(Table<K, V> *table, u32 index, u64 mark, K key){
+    table->keys[index] = (K)mark;
+}
+
+template <typename V>
+function void
+table_set_slot(Table<String_Const_u8, V> *table, u32 index, u64 mark, String_Const_u8 key){
+    table->hashes[index] = mark;
+    table->keys[index] = key;
+}
+
+// Upstream differences, kept: the string table refuses only a null key, and
+// Table_u64_Data refuses only key 0 and marks an erased slot empty.
+
+template <typename K, typename V>
+function b32
+table_key_insertable(Table<K, V> *table, K key){
+    return(key != 0 && key != (K)table_erased_mark(table->keys));
+}
+
+template <typename V>
+function b32
+table_key_insertable(Table<String_Const_u8, V> *table, String_Const_u8 key){
+    return(key.str != 0);
+}
+
+function b32
+table_key_insertable(Table_u64_Data *table, u64 key){
+    return(key != table_empty_key);
+}
+
+template <typename K, typename V>
+function u64
+table_erase_mark(Table<K, V> *table){
+    return(table_erased_mark(table->keys));
+}
+
+function u64
+table_erase_mark(Table_u64_Data *table){
+    return(table_empty_key);
+}
+
+////////////////////////////////
+
+template <typename K, typename V>
+Table<K, V>
+make_table__inner(Base_Allocator *allocator, u32 slot_count, String_Const_u8 location){
+    Table<K, V> table = {};
     table.allocator = allocator;
     slot_count = clamp_bot(8, slot_count);
-    String_Const_u8 mem = base_allocate__inner(allocator, slot_count*(sizeof(*table.keys) + sizeof(*table.vals)), location);
+    // Only string keys keep hashes.
+    u64 hash_size = (table_erased_mark((K*)0) == table_erased_slot)?sizeof(u64):0;
+    String_Const_u8 mem = base_allocate__inner(allocator, slot_count*(hash_size + sizeof(*table.keys) + sizeof(*table.vals)), location);
     block_zero(mem.str, mem.size);
     table.memory = mem.str;
-    table.keys = (u64*)table.memory;
-    table.vals = (u64*)(table.keys + slot_count);
+    if (hash_size > 0){
+        table.hashes = (u64*)table.memory;
+    }
+    table.keys = (K*)(mem.str + slot_count*hash_size);
+    table.vals = (V*)(table.keys + slot_count);
     table.slot_count = slot_count;
     table.used_count = 0;
     table.dirty_count = 0;
     return(table);
 }
 
-
+template <typename K, typename V>
 void
-table_free(Table_u64_u64 *table){
+table_free(Table<K, V> *table){
     base_free(table->allocator, table->memory);
     block_zero_struct(table);
 }
 
-template <typename Key>
+template <typename K, typename V>
 Table_Lookup
-table_lookup_probe(Key *keys, u32 slot_count, Key key, Key empty_key, Key erased_key){
+table_lookup(Table<K, V> *table, typename Table<K, V>::Key key){
     Table_Lookup result = {};
-    if (key != empty_key && key != erased_key && slot_count > 0){
-        u32 first_index = key % slot_count;
+    u64 hash = table_key_hash(key);
+    u64 erased = table_erased_mark(table->keys);
+    u32 slot_count = table->slot_count;
+    if (hash != table_empty_slot && hash != erased && slot_count > 0){
+        u32 first_index = hash % slot_count;
         u32 index = first_index;
-        result.hash = key;
+        result.hash = hash;
         for (;;){
-            if (key == keys[index]){
+            u64 mark = table_mark(table, index);
+            if (hash == mark && table_key_match(table, index, key)){
                 result.index = index;
                 result.found_match = true;
                 result.found_empty_slot = false;
                 result.found_erased_slot = false;
                 break;
             }
-            if (empty_key == keys[index]){
+            if (mark == table_empty_slot){
                 if (!result.found_erased_slot){
                     result.index = index;
                     result.found_empty_slot = true;
                 }
                 break;
             }
-            if (erased_key == keys[index]){
+            if (mark == erased){
                 if (!result.found_erased_slot){
                     result.index = index;
                     result.found_erased_slot = true;
@@ -87,13 +195,9 @@ table_lookup_probe(Key *keys, u32 slot_count, Key key, Key empty_key, Key erased
     return(result);
 }
 
-Table_Lookup
-table_lookup(Table_u64_u64 *table, u64 key){
-    return(table_lookup_probe(table->keys, table->slot_count, key, table_empty_key, table_erased_key));
-}
-
+template <typename K, typename V>
 b32
-table_read(Table_u64_u64 *table, Table_Lookup lookup, u64 *val_out){
+table_read(Table<K, V> *table, Table_Lookup lookup, typename Table<K, V>::Val *val_out){
     b32 result = false;
     if (lookup.found_match){
         *val_out = table->vals[lookup.index];
@@ -102,16 +206,18 @@ table_read(Table_u64_u64 *table, Table_Lookup lookup, u64 *val_out){
     return(result);
 }
 
+template <typename K, typename V>
 b32
-table_read(Table_u64_u64 *table, u64 key, u64 *val_out){
+table_read(Table<K, V> *table, typename Table<K, V>::Key key, typename Table<K, V>::Val *val_out){
     Table_Lookup lookup = table_lookup(table, key);
     return(table_read(table, lookup, val_out));
 }
 
-void
-table_insert__inner(Table_u64_u64 *table, Table_Lookup lookup, u64 val){
+template <typename K, typename V>
+function void
+table_insert__inner(Table<K, V> *table, Table_Lookup lookup, K key, V val){
     Assert(lookup.found_empty_slot || lookup.found_erased_slot);
-    table->keys[lookup.index] = lookup.hash;
+    table_set_slot(table, lookup.index, lookup.hash, key);
     table->vals[lookup.index] = val;
     table->used_count += 1;
     if (lookup.found_empty_slot){
@@ -119,135 +225,17 @@ table_insert__inner(Table_u64_u64 *table, Table_Lookup lookup, u64 val){
     }
 }
 
-b32
-table_rehash(Table_u64_u64 *dst, Table_u64_u64 *src){
+template <typename K, typename V>
+function b32
+table_rehash(Table<K, V> *dst, Table<K, V> *src){
     b32 result = false;
     u32 src_slot_count = src->slot_count;
     if ((dst->dirty_count + src->used_count)*8 < dst->slot_count*7){
-        u64 *src_keys = src->keys;
+        u64 erased = table_erased_mark(src->keys);
         for (u32 i = 0; i < src_slot_count; i += 1){
-            u64 key = src_keys[i];
-            if (key != table_empty_key &&
-                key != table_erased_key){
-                Table_Lookup lookup = table_lookup(dst, key);
-                table_insert__inner(dst, lookup, src->vals[i]);
-            }
-        }
-        result = true;
-    }
-    return(result);
-}
-
-b32
-table_insert(Table_u64_u64 *table, u64 key, u64 val){
-    b32 result = false;
-    if (key != table_empty_key && key != table_erased_key){
-        Table_Lookup lookup = table_lookup(table, key);
-        if (!lookup.found_match){
-            if ((table->dirty_count + 1)*8 >= table->slot_count*7){
-                i32 new_slot_count = table->slot_count;
-                if (table->used_count*2 >= table->slot_count){
-                    new_slot_count = table->slot_count*4;
-                }
-                Table_u64_u64 new_table = make_table_u64_u64(table->allocator, new_slot_count);
-                table_rehash(&new_table, table);
-                table_free(table);
-                *table = new_table;
-                lookup = table_lookup(table, key);
-                Assert(lookup.found_empty_slot);
-            }
-            table_insert__inner(table, lookup, val);
-            result = true;
-        }
-    }
-    return(result);
-}
-
-b32
-table_erase(Table_u64_u64 *table, Table_Lookup lookup){
-    b32 result = false;
-    if (lookup.found_match){
-        table->keys[lookup.index] = table_erased_key;
-        table->vals[lookup.index] = 0;
-        table->used_count -= 1;
-        result = true;
-    }
-    return(result);
-}
-
-b32
-table_erase(Table_u64_u64 *table, u64 key){
-    Table_Lookup lookup = table_lookup(table, key);
-    return(table_erase(table, lookup));
-}
-
-void
-table_clear(Table_u64_u64 *table){
-    block_zero_dynamic_array(table->keys, table->slot_count);
-    block_zero_dynamic_array(table->vals, table->slot_count);
-}
-
-////////////////////////////////
-
-Table_u32_u16
-make_table_u32_u16__inner(Base_Allocator *allocator, u32 slot_count, String_Const_u8 location){
-    Table_u32_u16 table = {};
-    table.allocator = allocator;
-    slot_count = clamp_bot(8, slot_count);
-    String_Const_u8 mem = base_allocate__inner(allocator, slot_count*(sizeof(*table.keys) + sizeof(*table.vals)), location);
-    block_zero(mem.str, mem.size);
-    table.memory = mem.str;
-    table.keys = (u32*)table.memory;
-    table.vals = (u16*)(table.keys + slot_count);
-    table.slot_count = slot_count;
-    table.used_count = 0;
-    table.dirty_count = 0;
-    return(table);
-}
-
-
-void
-table_free(Table_u32_u16 *table){
-    base_free(table->allocator, table->memory);
-    block_zero_struct(table);
-}
-
-Table_Lookup
-table_lookup(Table_u32_u16 *table, u32 key){
-    return(table_lookup_probe(table->keys, table->slot_count, key, table_empty_u32_key, table_erased_u32_key));
-}
-
-b32
-table_read(Table_u32_u16 *table, u32 key, u16 *val_out){
-    b32 result = false;
-    Table_Lookup lookup = table_lookup(table, key);
-    if (lookup.found_match){
-        *val_out = table->vals[lookup.index];
-        result = true;
-    }
-    return(result);
-}
-
-void
-table_insert__inner(Table_u32_u16 *table, Table_Lookup lookup, u32 key, u16 val){
-    Assert(lookup.found_empty_slot || lookup.found_erased_slot);
-    table->keys[lookup.index] = key;
-    table->vals[lookup.index] = val;
-    table->used_count += 1;
-    if (lookup.found_empty_slot){
-        table->dirty_count += 1;
-    }
-}
-
-b32
-table_rehash(Table_u32_u16 *dst, Table_u32_u16 *src){
-    b32 result = false;
-    u32 src_slot_count = src->slot_count;
-    if ((dst->dirty_count + src->used_count)*8 < dst->slot_count*7){
-        u32 *src_keys = src->keys;
-        for (u32 i = 0; i < src_slot_count; i += 1){
-            u32 key = src_keys[i];
-            if (key != table_empty_u32_key && key != table_erased_u32_key){
+            u64 mark = table_mark(src, i);
+            if (mark != table_empty_slot && mark != erased){
+                K key = src->keys[i];
                 Table_Lookup lookup = table_lookup(dst, key);
                 table_insert__inner(dst, lookup, key, src->vals[i]);
             }
@@ -257,10 +245,11 @@ table_rehash(Table_u32_u16 *dst, Table_u32_u16 *src){
     return(result);
 }
 
+template <typename K, typename V>
 b32
-table_insert(Table_u32_u16 *table, u32 key, u16 val){
+table_insert(Table<K, V> *table, typename Table<K, V>::Key key, typename Table<K, V>::Val val){
     b32 result = false;
-    if (key != table_empty_u32_key && key != table_erased_u32_key){
+    if (table_key_insertable(table, key)){
         Table_Lookup lookup = table_lookup(table, key);
         if (!lookup.found_match){
             if ((table->dirty_count + 1)*8 >= table->slot_count*7){
@@ -268,7 +257,7 @@ table_insert(Table_u32_u16 *table, u32 key, u16 val){
                 if (table->used_count*2 >= table->slot_count){
                     new_slot_count = table->slot_count*4;
                 }
-                Table_u32_u16 new_table = make_table_u32_u16(table->allocator, new_slot_count);
+                Table<K, V> new_table = make_table__inner<K, V>(table->allocator, new_slot_count, file_name_line_number_lit_u8);
                 table_rehash(&new_table, table);
                 table_free(table);
                 *table = new_table;
@@ -282,274 +271,12 @@ table_insert(Table_u32_u16 *table, u32 key, u16 val){
     return(result);
 }
 
-////////////////////////////////
-
-Table_Data_u64
-make_table_Data_u64__inner(Base_Allocator *allocator, u32 slot_count, String_Const_u8 location){
-    Table_Data_u64 table = {};
-    table.allocator = allocator;
-    slot_count = clamp_bot(8, slot_count);
-    String_Const_u8 mem = base_allocate__inner(allocator, slot_count*(sizeof(*table.hashes) + sizeof(*table.keys) + sizeof(*table.vals)), location);
-    block_zero(mem.str, mem.size);
-    table.memory = mem.str;
-    table.hashes = (u64*)table.memory;
-    table.keys = (String_Const_u8*)(table.hashes + slot_count);
-    table.vals = (u64*)(table.keys + slot_count);
-    table.slot_count = slot_count;
-    table.used_count = 0;
-    table.dirty_count = 0;
-    return(table);
-}
-
-
-void
-table_free(Table_Data_u64 *table){
-    base_free(table->allocator, table->memory);
-    block_zero_struct(table);
-}
-
-Table_Lookup
-table_lookup(Table_Data_u64 *table, String_Const_u8 key){
-    Table_Lookup result = {};
-    
-    if (table->slot_count > 0){
-        u64 *hashes = table->hashes;
-        u32 slot_count = table->slot_count;
-        
-        u64 hash = table_hash(key);
-        u32 first_index = hash % slot_count;
-        u32 index = first_index;
-        result.hash = hash;
-        for (;;){
-            if (hash == hashes[index]){
-                if (data_match(key, table->keys[index])){
-                    result.index = index;
-                    result.found_match = true;
-                    result.found_empty_slot = false;
-                    result.found_erased_slot = false;
-                    break;
-                }
-            }
-            if (table_empty_slot == hashes[index]){
-                if (!result.found_erased_slot){
-                    result.index = index;
-                    result.found_empty_slot = true;
-                }
-                break;
-            }
-            if (table_erased_slot == hashes[index]){
-                if (!result.found_erased_slot){
-                    result.index = index;
-                    result.found_erased_slot = true;
-                }
-            }
-            index += 1;
-            if (index >= slot_count){
-                index = 0;
-            }
-            if (index == first_index){
-                break;
-            }
-        }
-    }
-    
-    return(result);
-}
-
+template <typename K, typename V>
 b32
-table_read(Table_Data_u64 *table, Table_Lookup lookup, u64 *val_out){
+table_erase(Table<K, V> *table, Table_Lookup lookup){
     b32 result = false;
     if (lookup.found_match){
-        *val_out = table->vals[lookup.index];
-        result = true;
-    }
-    return(result);
-}
-
-b32
-table_read(Table_Data_u64 *table, String_Const_u8 key, u64 *val_out){
-    Table_Lookup lookup = table_lookup(table, key);
-    return(table_read(table, lookup, val_out));
-}
-
-void
-table_insert__inner(Table_Data_u64 *table, Table_Lookup lookup, String_Const_u8 key, u64 val){
-    Assert(lookup.found_empty_slot || lookup.found_erased_slot);
-    table->hashes[lookup.index] = lookup.hash;
-    table->keys[lookup.index] = key;
-    table->vals[lookup.index] = val;
-    table->used_count += 1;
-    if (lookup.found_empty_slot){
-        table->dirty_count += 1;
-    }
-}
-
-b32
-table_rehash(Table_Data_u64 *dst, Table_Data_u64 *src){
-    b32 result = false;
-    u32 src_slot_count = src->slot_count;
-    if ((dst->dirty_count + src->used_count)*8 < dst->slot_count*7){
-        u64 *src_hashes = src->hashes;
-        for (u32 i = 0; i < src_slot_count; i += 1){
-            if (HasFlag(src_hashes[i], bit_64)){
-                String_Const_u8 key = src->keys[i];
-                Table_Lookup lookup = table_lookup(dst, key);
-                table_insert__inner(dst, lookup, key, src->vals[i]);
-            }
-        }
-        result = true;
-    }
-    return(result);
-}
-
-b32
-table_insert(Table_Data_u64 *table, String_Const_u8 key, u64 val){
-    b32 result = false;
-    if (key.str != 0){
-        Table_Lookup lookup = table_lookup(table, key);
-        if (!lookup.found_match){
-            if ((table->dirty_count + 1)*8 >= table->slot_count*7){
-                i32 new_slot_count = table->slot_count;
-                if (table->used_count*2 >= table->slot_count){
-                    new_slot_count = table->slot_count*4;
-                }
-                Table_Data_u64 new_table = make_table_Data_u64(table->allocator, new_slot_count);
-                table_rehash(&new_table, table);
-                table_free(table);
-                *table = new_table;
-                lookup = table_lookup(table, key);
-                Assert(lookup.found_empty_slot);
-            }
-            table_insert__inner(table, lookup, key, val);
-            result = true;
-        }
-    }
-    return(result);
-}
-
-b32
-table_erase(Table_Data_u64 *table, String_Const_u8 key){
-    b32 result = false;
-    Table_Lookup lookup = table_lookup(table, key);
-    if (lookup.found_match){
-        table->hashes[lookup.index] = table_erased_slot;
-        block_zero_struct(&table->keys[lookup.index]);
-        table->vals[lookup.index] = 0;
-        table->used_count -= 1;
-        result = true;
-    }
-    return(result);
-}
-
-void
-table_clear(Table_Data_u64 *table){
-    block_zero_dynamic_array(table->hashes, table->slot_count);
-    block_zero_dynamic_array(table->keys, table->slot_count);
-    block_zero_dynamic_array(table->vals, table->slot_count);
-    table->used_count = 0;
-    table->dirty_count = 0;
-}
-
-////////////////////////////////
-
-Table_u64_Data
-make_table_u64_Data__inner(Base_Allocator *allocator, u32 slot_count, String_Const_u8 location){
-    Table_u64_Data table = {};
-    table.allocator = allocator;
-    slot_count = clamp_bot(8, slot_count);
-    String_Const_u8 mem = base_allocate__inner(allocator, slot_count*(sizeof(*table.keys) + sizeof(*table.vals)), location);
-    block_zero(mem.str, mem.size);
-    table.memory = mem.str;
-    table.keys = (u64*)table.memory;
-    table.vals = (String_Const_u8*)(table.keys + slot_count);
-    table.slot_count = slot_count;
-    table.used_count = 0;
-    table.dirty_count = 0;
-    return(table);
-}
-
-
-void
-table_free(Table_u64_Data *table){
-    base_free(table->allocator, table->memory);
-    block_zero_struct(table);
-}
-
-Table_Lookup
-table_lookup(Table_u64_Data *table, u64 key){
-    return(table_lookup_probe(table->keys, table->slot_count, key, table_empty_key, table_erased_key));
-}
-
-b32
-table_read(Table_u64_Data *table, Table_Lookup lookup, String_Const_u8 *val_out){
-    b32 result = false;
-    if (lookup.found_match){
-        *val_out = table->vals[lookup.index];
-        result = true;
-    }
-    return(result);
-}
-
-void
-table_insert__inner(Table_u64_Data *table, Table_Lookup lookup, String_Const_u8 val){
-    Assert(lookup.found_empty_slot || lookup.found_erased_slot);
-    table->keys[lookup.index] = lookup.hash;
-    table->vals[lookup.index] = val;
-    table->used_count += 1;
-    if (lookup.found_empty_slot){
-        table->dirty_count += 1;
-    }
-}
-
-b32
-table_rehash(Table_u64_Data *dst, Table_u64_Data *src){
-    b32 result = false;
-    u32 src_slot_count = src->slot_count;
-    if ((dst->dirty_count + src->used_count)*8 < dst->slot_count*7){
-        u64 *src_keys = src->keys;
-        for (u32 i = 0; i < src_slot_count; i += 1){
-            u64 key = src_keys[i];
-            if (key != table_empty_key &&
-                key != table_erased_key){
-                Table_Lookup lookup = table_lookup(dst, key);
-                table_insert__inner(dst, lookup, src->vals[i]);
-            }
-        }
-        result = true;
-    }
-    return(result);
-}
-
-b32
-table_insert(Table_u64_Data *table, u64 key, String_Const_u8 val){
-    b32 result = false;
-    if (key != table_empty_key && table_erased_key){
-        Table_Lookup lookup = table_lookup(table, key);
-        if (!lookup.found_match){
-            if ((table->dirty_count + 1)*8 >= table->slot_count*7){
-                i32 new_slot_count = table->slot_count;
-                if (table->used_count*2 >= table->slot_count){
-                    new_slot_count = table->slot_count*4;
-                }
-                Table_u64_Data new_table = make_table_u64_Data(table->allocator, new_slot_count);
-                table_rehash(&new_table, table);
-                table_free(table);
-                *table = new_table;
-                lookup = table_lookup(table, key);
-                Assert(lookup.found_empty_slot);
-            }
-            table_insert__inner(table, lookup, val);
-            result = true;
-        }
-    }
-    return(result);
-}
-
-b32
-table_erase(Table_u64_Data *table, Table_Lookup lookup){
-    b32 result = false;
-    if (lookup.found_match){
-        table->keys[lookup.index] = 0;
+        table_set_slot(table, lookup.index, table_erase_mark(table), K{});
         block_zero_struct(&table->vals[lookup.index]);
         table->used_count -= 1;
         result = true;
@@ -557,13 +284,40 @@ table_erase(Table_u64_Data *table, Table_Lookup lookup){
     return(result);
 }
 
+template <typename K, typename V>
 b32
-table_erase(Table_u64_Data *table, u64 key){
+table_erase(Table<K, V> *table, typename Table<K, V>::Key key){
     Table_Lookup lookup = table_lookup(table, key);
     return(table_erase(table, lookup));
 }
 
-////////////////////////////////
+template <typename K, typename V>
+void
+table_clear(Table<K, V> *table){
+    block_zero_dynamic_array(table->keys, table->slot_count);
+    block_zero_dynamic_array(table->vals, table->slot_count);
+    if (table->hashes != 0){
+        // Upstream: only the string table resets its counts.
+        block_zero_dynamic_array(table->hashes, table->slot_count);
+        table->used_count = 0;
+        table->dirty_count = 0;
+    }
+}
 
+#define TABLE_INSTANTIATE(K, V) \
+template Table<K, V> make_table__inner<K, V>(Base_Allocator*, u32, String_Const_u8); \
+template void table_free(Table<K, V>*); \
+template Table_Lookup table_lookup(Table<K, V>*, K); \
+template b32 table_read(Table<K, V>*, Table_Lookup, V*); \
+template b32 table_read(Table<K, V>*, K, V*); \
+template b32 table_insert(Table<K, V>*, K, V); \
+template b32 table_erase(Table<K, V>*, Table_Lookup); \
+template b32 table_erase(Table<K, V>*, K); \
+template void table_clear(Table<K, V>*);
+
+TABLE_INSTANTIATE(u64, u64)
+TABLE_INSTANTIATE(u32, u16)
+TABLE_INSTANTIATE(String_Const_u8, u64)
+TABLE_INSTANTIATE(u64, String_Const_u8)
 
 // BOTTOM
