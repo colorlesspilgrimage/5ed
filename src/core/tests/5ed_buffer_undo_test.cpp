@@ -350,6 +350,88 @@ test_history_merge_tail(void){
     check_matches(&env, ref, "tail merge redo to end");
 }
 
+// The cursor update rules as they were before they were merged into one
+// function: the reference for test_cursor_lean.
+function void
+ref_update_cursors(Cursor_With_Index *pos, i32 count, Batch_Edit *batch, b32 lean_r){
+    Cursor_With_Index *end_pos = pos + count;
+    i64 shift_amount = 0;
+    for (; batch != 0 && pos < end_pos; batch = batch->next){
+        Range_i64 range = batch->edit.range;
+        i64 len = batch->edit.text.size;
+        for (;pos < end_pos && pos->pos < range.first; pos += 1){
+            pos->pos += shift_amount;
+        }
+        if (lean_r){
+            i64 new_pos = range.first + len + shift_amount;
+            for (;pos < end_pos && pos->pos < range.one_past_last; pos += 1){
+                pos->pos = new_pos;
+            }
+        }
+        else{
+            i64 new_pos = range.first + shift_amount;
+            for (;pos < end_pos && pos->pos <= range.one_past_last; pos += 1){
+                pos->pos = new_pos;
+            }
+        }
+        shift_amount += len - (range.one_past_last - range.first);
+    }
+    for (;pos < end_pos; pos += 1){
+        pos->pos += shift_amount;
+    }
+}
+
+// Random sorted cursors through random batches of edits, both lean rules,
+// against the reference.
+function void
+test_cursor_lean(u64 seed){
+    u64 state = seed;
+    auto next = [&](u64 n) -> u64{
+        state = state*6364136223846793005ull + 1442695040888963407ull;
+        return((state >> 33) % n);
+    };
+    const char *texts[] = {"", "a", "xyz", "0123456789"};
+    for (i32 round = 0; round < 200; round += 1){
+        Batch_Edit edits[8] = {};
+        i32 edit_count = (i32)next(8) + 1;
+        i64 at = (i64)next(4);
+        for (i32 i = 0; i < edit_count; i += 1){
+            edits[i].edit.range.first = at;
+            edits[i].edit.range.one_past_last = at + (i64)next(5);
+            edits[i].edit.text = SCu8((char*)texts[next(ArrayCount(texts))]);
+            edits[i].next = (i + 1 < edit_count)?(&edits[i + 1]):(0);
+            at = edits[i].edit.range.one_past_last + (i64)next(4);
+        }
+        Cursor_With_Index got[16] = {};
+        Cursor_With_Index want[16] = {};
+        i32 count = (i32)next(17);
+        i64 p = 0;
+        for (i32 i = 0; i < count; i += 1){
+            p += (i64)next(3);
+            got[i].pos = want[i].pos = p;
+            got[i].index = want[i].index = i;
+        }
+        for (i32 lean_r = 0; lean_r <= 1; lean_r += 1){
+            Cursor_With_Index g[16];
+            Cursor_With_Index w[16];
+            block_copy(g, got, sizeof(g));
+            block_copy(w, want, sizeof(w));
+            if (lean_r){
+                buffer_update_cursors_lean_r(g, count, edits);
+            }
+            else{
+                buffer_update_cursors_lean_l(g, count, edits);
+            }
+            ref_update_cursors(w, count, edits, lean_r);
+            b32 same = true;
+            for (i32 i = 0; i < count; i += 1){
+                same = same && (g[i].pos == w[i].pos);
+            }
+            CHECK(same, "cursor lean %d, seed %llu, round %d", lean_r, (unsigned long long)seed, round);
+        }
+    }
+}
+
 int
 main(void){
     test_gap_buffer_basics();
@@ -360,6 +442,7 @@ main(void){
     u64 seeds[] = {1, 2, 3, 42, 12345, 987654321};
     for (i32 i = 0; i < ArrayCount(seeds); i += 1){
         test_undo_random(seeds[i], 120);
+        test_cursor_lean(seeds[i]);
     }
     if (fail_count == 0){
         printf("PASS: buffer and undo (%d checks)\n", check_count);
