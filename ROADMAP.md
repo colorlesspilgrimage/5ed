@@ -170,14 +170,48 @@ Items are roughly in the order intended. Each should leave the tree building and
 - Drop the three `COMMAND` lines from `src/custom/5ed_command_list.h` (`hit_sfx`, `music_start`, `music_stop`).
 - `scripts/check-commands.sh` checks that list against the command definitions.
 
-## 8. Quality
+## 8. Quality (mostly done)
 
-- Make the build warning-clean under `-Wall -Wextra` (the build currently suppresses several warnings).
-- Run with ASan/UBSan and fix findings.
-- Add a small regression suite that exercises buffers, undo and the lexer without a window.
-- Add a GUI smoke test that drives the real window (key injection under Xvfb or a similar tool). Steps D and E of the item 1/2 plan were not run: `Alt+x setup_new_project` in an empty folder, then `load_project` on this repo. Until this exists, check them by hand.
-- Add `install()` rules and a desktop file once the binary layout settles.
-- CI: build Debug and Release with the current GCC.
+- CI: `.github/workflows/ci.yml` builds Debug and Release with the system GCC on Ubuntu 24.04.
+- CI runs `ctest` in both. Release goes through `scripts/check-release-link.sh` (no IPO symbol warning).
+- A third CI job builds Debug with `-DFIVEED_SANITIZE=ON` and runs `ctest`.
+- CI has not run yet. It is verified only by the same commands run by hand here.
+- `ctest` runs: `check-commands`, `test-check-commands`, `check-opengl`, `test-check-opengl`, `opengl-context`, `glx-fail`, `check-structure`, `test-check-structure`, `check-security`, `test-check-security`, `project-file`, `command-line`, `buffer-undo`, `lexer`, `gui-smoke`.
+- Build the test programs first: `cmake --build build --target build-tests`.
+- `-DFIVEED_GUI=OFF` configures without X11, OpenGL and FreeType. It builds the headless tests only.
+- The build uses `-Wall -Wextra`. The old `-Wno-comment`, `-Wno-switch`, `-Wno-null-dereference`, `-Wno-unused-result` and `-Wno-missing-declarations` are gone. The tree builds with no other warning in Debug and Release (the audio code still has 2 `unused variable` warnings; item 7 deletes it).
+- Four `-Wno` flags remain in `CMakeLists.txt`. Each is bulk noise in inherited code.
+- `-Wno-write-strings`: 1672 unique sites. String literals go to `char*` parameters. Fix: make those parameters `const char*`.
+- `-Wno-unused-parameter`: 206 sites. These are callback signatures and `CUSTOM_COMMAND_SIG`. Fix: unnamed parameters or a macro.
+- `-Wno-unused-function`: 237 dead `static` functions. Most are in `5ed_helper.cpp` (46), `5ed_fancy.cpp` (38) and the lexer generator (31). Fix: delete them.
+- `-Wno-missing-field-initializers`: 23 sites of `{value}` on a struct with an anonymous union. Fix: `{}` then assign.
+- Real bugs found and fixed by this item:
+- `sll_stack_pop_` was `h=h=h->next` (sequence-point UB).
+- The code index tested `peek != 0 && A || B` and read `peek` when it was null (3 sites).
+- The lexer generator merged pins with `pin->flag == pin->flag`. It now compares `b_pin` with `pin`. `regen-lexer` output is the same.
+- `vars_erase` looped on `vars_is_nil(node)` instead of `!vars_is_nil(node)`. It has no caller.
+- The platform layer cast `Plat_Handle` to pointers through `*(Linux_Object**)&x`. This broke strict aliasing in Release. It now uses `memcpy`.
+- `fread` results were ignored in 3 places. A short read now sets the size.
+- `ArrayCount` is now `i32`. It was `size_t` and made about 50 sign-compare warnings.
+- `check-structure` expected one copy of 3 base symbols in the Release `5ed`. IPO inlines them. It now fails only for more than one copy.
+- ASan and UBSan: `-DFIVEED_SANITIZE=ON`. ctest, `check-security` and the GUI smoke test pass with it.
+- Found by UBSan: `linalloc_push(Arena*)` returned a misaligned pointer after a pop (`string_interpret_escapes` pops its unused tail). It aligns first now.
+- Found by UBSan: `block_copy` with size 0 and `dst > src` formed `src - 1` on a null pointer (startup, empty buffer).
+- The test programs leak their arenas. ctest sets `detect_leaks=0` for them. The leak check on `5ed` itself was not run (the editor never frees its models at exit).
+- Headless tests: `test_buffer_undo` (`src/core/tests/5ed_buffer_undo_test.cpp`) includes the core translation unit. It drives file creation, `edit_single`, undo, redo and history merge against a `std::string` (fixed and seeded random edits, line and column mapping). `test_lexer` (`src/base/tests/5ed_lexer_test.cpp`) checks token kinds, ranges, the resumable lexer, hostile input and random input.
+- Found by `test_buffer_undo`: `history__merge_record_ptr_range_to_one_ptr` passed an element count to `block_copy` where bytes were needed. A merged history range corrupted a record pointer and undo crashed. The fix multiplies by `sizeof(Record*)`.
+- The buffer test has no `View`. The edit path fixes no cursors or markers. Cursor and marker tracking has no test yet.
+- GUI smoke test: `scripts/smoke-gui.sh <build-dir>` (ctest `gui-smoke`). It runs the real `5ed` in `xvfb-run` and sends keys with `xtest_keys` (`src/platform/linux/tests/5ed_xtest_keys.cpp`, XTEST, no `xdotool`).
+- It checks: open a file, type `Z`, `Ctrl+S` writes `Zabc`. `Alt+x setup_new_project` in an empty folder writes `project.5ed` (`version(2)`) and `build.sh`. `Alt+x load_project` on this repo's `project.5ed` leaves 5ed running. `Alt+F4` ends with status 0 each time.
+- That covers steps D and E of the item 1/2 plan. The test cannot read the `*messages*` buffer, so it does not check for `Project errors:`. `check-project-file` parses the same file.
+- It needs `xvfb-run`, `libxtst-dev` (the library; the header is not used) and Mesa software GL. It exits 77 (skipped) without `xvfb-run` or `xtest_keys`.
+- The smoke test sets `ALSA_CONFIG_PATH` to a null PCM. Without it the audio thread aborts (item 7). Remove that line when item 7 lands.
+- `install()`: `cmake --install build --prefix <dir>` writes `lib/5ed/` (executable plus `ship_files`), `bin/5ed` (symbolic link) and `share/applications/5ed.desktop` (`packaging/5ed.desktop`). 5ed finds its runtime files beside the real path of the binary (`/proc/self/exe`), so the binary stays in `lib/5ed/`. DESTDIR works. There is no icon and no MIME install.
+- Remaining: remove the four `-Wno` flags (see the counts above).
+- Remaining: a `View` in the buffer test, so the test covers cursor and marker fixing after an edit.
+- Remaining: tests for `buffer_remeasure_starts` with batch edits (`edit_batch`) and for the layout and view code.
+- Remaining: the leak check for the editor itself.
+- Remaining: add an icon, then `Icon=` in the desktop file.
 
 ## 9. Housekeeping
 

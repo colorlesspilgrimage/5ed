@@ -55,6 +55,12 @@ target_include_directories(5ed_common INTERFACE ${PROJECT_SOURCE_DIR}/src)
 target_compile_definitions(5ed_common INTERFACE
     _GNU_SOURCE
     $<$<CONFIG:Debug>:FRED_INTERNAL>)
+# -Wall -Wextra is on. The four -Wno flags below remain. Each one is a bulk
+# finding in inherited code. ROADMAP item 8 lists the counts.
+#   write-strings: string literals are passed as char* (about 1700 sites).
+#   unused-parameter: callback and CUSTOM_COMMAND_SIG signatures (about 200).
+#   unused-function: dead static functions (about 240).
+#   missing-field-initializers: partial brace initialisers (23).
 target_compile_options(5ed_common INTERFACE
     -Wall -Wextra
     -Wno-write-strings -Wno-unused-parameter -Wno-unused-function -Wno-missing-field-initializers)
