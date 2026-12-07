@@ -153,33 +153,7 @@ if(FIVEED_GUI)
 endif()
 
 ################################################################################
-# Developer tools are not part of the default build.
-# regen-* rewrites checked-in files in src/base/generated/.
-# Regenerated keycodes differ only in indentation.
-
-function(fiveed_tool name)
-    add_executable(${name} EXCLUDE_FROM_ALL ${ARGN})
-    target_link_libraries(${name} PRIVATE 5ed_common 5ed_base)
-endfunction()
-
-function(fiveed_regen name tool)
-    add_custom_target(${name}
-        COMMAND ${tool} ${ARGN}
-        WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}
-        DEPENDS ${tool}
-        VERBATIM)
-endfunction()
-
-fiveed_tool(tool_keycodes src/core/tools/5ed_generate_keycodes.cpp)
-
-fiveed_regen(regen-keycodes tool_keycodes)
-
-add_custom_target(regen)
-add_dependencies(regen regen-keycodes)
-
-# Builds the keycode tool. It does not run it.
-add_custom_target(check-tools)
-add_dependencies(check-tools tool_keycodes)
+# Developer targets are not part of the default build.
 
 # Runs the command-list check and its tests. Not part of ALL.
 add_custom_target(check-commands
@@ -187,12 +161,11 @@ add_custom_target(check-commands
     COMMAND ${PROJECT_SOURCE_DIR}/scripts/test-check-commands.sh ${PROJECT_SOURCE_DIR}
     VERBATIM)
 
-# The tools link 5ed_base too, so define-once also checks their objects.
 if(FIVEED_GUI)
 add_custom_target(check-structure
     COMMAND ${PROJECT_SOURCE_DIR}/scripts/check-structure.sh ${PROJECT_SOURCE_DIR} ${CMAKE_BINARY_DIR}
     VERBATIM)
-add_dependencies(check-structure 5ed check-tools)
+add_dependencies(check-structure 5ed)
 endif()
 
 # Parses a new project.5ed from setup_new_project, this repo's project.5ed and
@@ -286,7 +259,7 @@ endif()
 
 enable_testing()
 add_custom_target(build-tests)
-add_dependencies(build-tests test_project_file test_command_line test_buffer_undo test_lexer test_golden test_lexer_golden check-tools)
+add_dependencies(build-tests test_project_file test_command_line test_buffer_undo test_lexer test_golden test_lexer_golden)
 
 add_test(NAME check-commands
     COMMAND ${PROJECT_SOURCE_DIR}/scripts/check-commands.sh ${PROJECT_SOURCE_DIR})

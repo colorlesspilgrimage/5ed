@@ -39,7 +39,7 @@ jobs:
             cmake --build build -j"$(nproc)"
           fi
 
-      - name: Build test programs and developer tools
+      - name: Build test programs
         run: cmake --build build --target build-tests -j"$(nproc)"
 
       - name: Test
