@@ -225,9 +225,11 @@ else
         comm -12 "$TMP/base-syms.txt" "$TMP/other-syms.txt" | head -20
         sym_ok=0
     fi
+    # A Release build uses IPO. IPO inlines a small function and removes its
+    # symbol. Zero copies is fine. More than one copy is a define-once break.
     for bin in "$BUILD/5ed"; do
         count=$(count_sym "$bin" TtWw "i32_ceil32(float)")
-        if [ "$count" -ne 1 ]; then
+        if [ "$count" -gt 1 ]; then
             echo "FAIL: define-once $bin i32_ceil32 count $count"
             sym_ok=0
         fi
@@ -241,7 +243,7 @@ else
         "font_set_face_from_id(Font_Set*, unsigned int)"
     do
         count=$(count_sym "$BUILD/5ed" TtWw "$sym")
-        if [ "$count" -ne 1 ]; then
+        if [ "$count" -gt 1 ]; then
             echo "FAIL: define-once $BUILD/5ed count $count for $sym"
             sym_ok=0
         fi

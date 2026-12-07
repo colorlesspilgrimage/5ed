@@ -1360,7 +1360,7 @@ CUSTOM_COMMAND_SIG(load_theme_current_buffer)
         print_message(app, error_text);
         
         u64 problem_score = 0;
-        if (color_table.count < defcolor_line_numbers_text){
+        if ((u64)color_table.count < defcolor_line_numbers_text){
             problem_score = defcolor_line_numbers_text - color_table.count;
         }
         for (i32 i = 0; i < color_table.count; i += 1){

@@ -244,7 +244,7 @@ system_load_file(Plat_Handle handle, char* buffer, u32 size){
     LINUX_FN_DEBUG("%.*s", size, buffer);
     int fd = *(int*)&handle;
     int bytes_read = read(fd, buffer, size);
-    if (bytes_read == size) {
+    if (bytes_read >= 0 && (u32)bytes_read == size) {
         return true;
     }
     return false;
@@ -269,7 +269,7 @@ system_save_file(Arena* scratch, char* file_name, String_Const_u8 data){
         int bytes_written = write(fd, data.str, data.size);
         if (bytes_written == -1) {
             perror("write");
-        } else if (bytes_written == data.size) {
+        } else if (bytes_written >= 0 && (u64)bytes_written == data.size) {
             struct stat file_stat;
             if (fstat(fd, &file_stat) == 0){
                 result = linux_file_attributes_from_struct_stat(&file_stat);
@@ -560,7 +560,7 @@ system_thread_launch(Thread_Function* proc, void* ptr){
     // TODO(andrew): Need to wait for thread to confirm it launched?
     if (create_result == 0) {
         static_assert(sizeof(Linux_Object*) <= sizeof(System_Thread), "Linux_Object doesn't fit inside System_Thread");
-        *(Linux_Object**)&result = thread_info;
+        result = object_to_handle(thread_info);
         return result;
     }
     
@@ -570,15 +570,16 @@ system_thread_launch(Thread_Function* proc, void* ptr){
 void
 system_thread_join(System_Thread thread){
     LINUX_FN_DEBUG();
-    Linux_Object* object = *(Linux_Object**)&thread;
+    Linux_Object* object = handle_to_object(thread);
     void* retval_ignored;
     int result = pthread_join(object->thread.pthread, &retval_ignored);
+    (void)result;
 }
 
 void
 system_thread_free(System_Thread thread){
     LINUX_FN_DEBUG();
-    Linux_Object* object = *(Linux_Object**)&thread;
+    Linux_Object* object = handle_to_object(thread);
     Assert(object->kind == LinuxObjectKind_Thread);
     linux_free_object(object);
 }
@@ -616,14 +617,14 @@ system_mutex_make(void){
     pthread_mutexattr_init(&attr);
     pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
     pthread_mutex_init(&object->mutex, &attr);
-    *(Linux_Object**)&result = object;
+    result = object_to_handle(object);
     //LINUX_FN_DEBUG("%p", object);
     return result;
 }
 
 void
 system_mutex_acquire(System_Mutex mutex){
-    Linux_Object* object = *(Linux_Object**)&mutex;
+    Linux_Object* object = handle_to_object(mutex);
     //LINUX_FN_DEBUG("%p", object);
     Assert(object->kind == LinuxObjectKind_Mutex);
     pthread_mutex_lock(&object->mutex);
@@ -631,7 +632,7 @@ system_mutex_acquire(System_Mutex mutex){
 
 void
 system_mutex_release(System_Mutex mutex){
-    Linux_Object* object = *(Linux_Object**)&mutex;
+    Linux_Object* object = handle_to_object(mutex);
     //LINUX_FN_DEBUG("%p", object);
     Assert(object->kind == LinuxObjectKind_Mutex);
     pthread_mutex_unlock(&object->mutex);
@@ -639,7 +640,7 @@ system_mutex_release(System_Mutex mutex){
 
 void
 system_mutex_free(System_Mutex mutex){
-    Linux_Object* object = *(Linux_Object**)&mutex;
+    Linux_Object* object = handle_to_object(mutex);
     //LINUX_FN_DEBUG("%p", object);
     Assert(object->kind == LinuxObjectKind_Mutex);
     pthread_mutex_destroy(&object->mutex);
@@ -652,14 +653,14 @@ system_condition_variable_make(void){
     Linux_Object* object = linux_alloc_object(LinuxObjectKind_ConditionVariable);
     //LINUX_FN_DEBUG("%p", object);
     pthread_cond_init(&object->condition_variable, NULL);
-    *(Linux_Object**)&result = object;
+    result = object_to_handle(object);
     return result;
 }
 
 void
 system_condition_variable_wait(System_Condition_Variable cv, System_Mutex mutex){
-    Linux_Object* cv_object = *(Linux_Object**)&cv;
-    Linux_Object* mutex_object = *(Linux_Object**)&mutex;
+    Linux_Object* cv_object = handle_to_object(cv);
+    Linux_Object* mutex_object = handle_to_object(mutex);
     //LINUX_FN_DEBUG("%p / %p", cv_object, mutex_object);
     Assert(cv_object->kind == LinuxObjectKind_ConditionVariable);
     Assert(mutex_object->kind == LinuxObjectKind_Mutex);
@@ -668,7 +669,7 @@ system_condition_variable_wait(System_Condition_Variable cv, System_Mutex mutex)
 
 void
 system_condition_variable_signal(System_Condition_Variable cv){
-    Linux_Object* object = *(Linux_Object**)&cv;
+    Linux_Object* object = handle_to_object(cv);
     //LINUX_FN_DEBUG("%p", object);
     Assert(object->kind == LinuxObjectKind_ConditionVariable);
     pthread_cond_signal(&object->condition_variable);
@@ -676,7 +677,7 @@ system_condition_variable_signal(System_Condition_Variable cv){
 
 void
 system_condition_variable_free(System_Condition_Variable cv){
-    Linux_Object* object = *(Linux_Object**)&cv;
+    Linux_Object* object = handle_to_object(cv);
     LINUX_FN_DEBUG("%p", &object->condition_variable);
     Assert(object->kind == LinuxObjectKind_ConditionVariable);
     pthread_cond_destroy(&object->condition_variable);

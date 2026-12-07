@@ -736,8 +736,8 @@ smi_field_set_intersect(Arena *arena, Field_Set a, Field_Set b){
                 for (Field_Pin *pin = new_list->first;
                      pin != 0;
                      pin = pin->next){
-                    if (pin->flag == pin->flag){
-                        if (pin->value != pin->value){
+                    if (b_pin->flag == pin->flag){
+                        if (b_pin->value != pin->value){
                             end_temp(restore_point);
                             has_conflicts = true;
                             goto double_break;
@@ -2750,14 +2750,14 @@ opt_key_layout(Arena *arena, Keyword_Set keywords){
     // heavy optimization effort
     f32 acceptable_error_threshold = 2.f;
     f32 accumulated_error_threshold = 8000.f;
-    i32 acceptable_max_single_error = 4;
-    i32 accumulated_max_single_error_threshold = Thousand(800);
+    u64 acceptable_max_single_error = 4;
+    u64 accumulated_max_single_error_threshold = Thousand(800);
 #else
     // light optimization effort
     f32 acceptable_error_threshold = 1.1f;
     f32 accumulated_error_threshold = 200.f;
-    i32 acceptable_max_single_error = 5;
-    i32 accumulated_max_single_error_threshold = Thousand(40);
+    u64 acceptable_max_single_error = 5;
+    u64 accumulated_max_single_error_threshold = Thousand(40);
 #endif
     
     Keyword_Layout best_layout = {};
@@ -3130,9 +3130,9 @@ debug_print_keyword_table_metrics(Keyword_Layout key_layout, i32 keyword_count){
     printf("used count: %d\n", keyword_count);
     printf("slot count: %d\n", key_layout.slot_count);
     printf("table load factor: %f\n", (f32)keyword_count/(f32)key_layout.slot_count);
-    printf("error score: %llu\n", key_layout.error_score);
+    printf("error score: %llu\n", (unsigned long long)key_layout.error_score);
     printf("error per lookup: %f\n", key_layout.iterations_per_lookup);
-    printf("max single error score: %llu\n", key_layout.max_single_error_score);
+    printf("max single error score: %llu\n", (unsigned long long)key_layout.max_single_error_score);
     for (i32 i = 0; i < key_layout.slot_count; i += 1){
         Keyword *keyword = key_layout.slots[i];
         if (keyword == 0){
@@ -3170,7 +3170,7 @@ gen_tokens(Arena *scratch, Token_Kind_Set tokens, FILE *out){
     char *full_name = gen_token_full_name(scratch, SCu8("COUNT"));
     fprintf(out, "%s = %d,\n", full_name, counter);
     fprintf(out, "};\n");
-    fprintf(out, "static char *token_" LANG_NAME_LOWER_STR "_kind_names[] = {\n");
+    fprintf(out, "static __attribute__((unused)) char *token_" LANG_NAME_LOWER_STR "_kind_names[] = {\n");
     for (Token_Kind_Node *node = tokens.first;
          node != 0;
          node = node->next){
@@ -3192,7 +3192,7 @@ gen_keyword_table(Arena *scratch, Token_Kind_Set tokens, Keyword_Set keywords, F
             fprintf(out, "0x%016x,", 0);
         }
         else{
-            fprintf(out, "0x%016llx,", (u64)((u64)(key_layout.hashes[i]) | 1));
+            fprintf(out, "0x%016llx,", (unsigned long long)((u64)(key_layout.hashes[i]) | 1));
         }
         if (i % 4 == 3 || i + 1 == key_layout.slot_count){
             fprintf(out, "\n");
@@ -3220,7 +3220,7 @@ gen_keyword_table(Arena *scratch, Token_Kind_Set tokens, Keyword_Set keywords, F
         }
         else{
             fprintf(out, "{" LANG_NAME_LOWER_STR "_%.*s_key_array_%d, %llu},\n",
-                    string_expand(keywords.pretty_name), i, key_layout.slots[i]->lexeme.size);
+                    string_expand(keywords.pretty_name), i, (unsigned long long)key_layout.slots[i]->lexeme.size);
         }
     }
     fprintf(out, "};\n");
@@ -3252,7 +3252,7 @@ gen_keyword_table(Arena *scratch, Token_Kind_Set tokens, Keyword_Set keywords, F
     fprintf(out, "i32 " LANG_NAME_LOWER_STR "_%.*s_slot_count = %d;\n",
             string_expand(keywords.pretty_name), key_layout.slot_count);
     fprintf(out, "u64 " LANG_NAME_LOWER_STR "_%.*s_seed = 0x%016llx;\n",
-            string_expand(keywords.pretty_name), key_layout.seed);
+            string_expand(keywords.pretty_name), (unsigned long long)key_layout.seed);
     
     end_temp(temp);
 }
@@ -3903,7 +3903,8 @@ file_read_all(Arena *arena, FILE *file){
     result.size = ftell(file);
     fseek(file, 0, SEEK_SET);
     result.str = push_array(arena, u8, result.size + 1);
-    fread(result.str, result.size, 1, file);
+    size_t read_count = fread(result.str, 1, (size_t)result.size, file);
+    result.size = (u64)read_count;
     result.str[result.size] = 0;
     return(result);
 }

@@ -215,7 +215,6 @@ enum {
 
 internal Epoll_Kind epoll_tag_step_timer = EPOLL_STEP_TIMER;
 internal Epoll_Kind epoll_tag_x11 = EPOLL_X11;
-internal Epoll_Kind epoll_tag_x11_internal = EPOLL_X11_INTERNAL;
 internal Epoll_Kind epoll_tag_cli_pipe = EPOLL_CLI_PIPE;
 
 ////////////////////////////
@@ -249,12 +248,16 @@ struct Linux_Object {
 
 Linux_Object*
 handle_to_object(Plat_Handle ph){
-    return *(Linux_Object**)&ph;
+    Linux_Object* obj = 0;
+    memcpy(&obj, &ph, sizeof(obj));
+    return obj;
 }
 
 Plat_Handle
 object_to_handle(Linux_Object* obj) {
-    return *(Plat_Handle*)&obj;
+    Plat_Handle ph = {};
+    memcpy(&ph, &obj, sizeof(obj));
+    return ph;
 }
 
 internal Linux_Object*
@@ -468,7 +471,7 @@ linux_get_xsettings_dpi(Display* dpy, int screen){
         goto out;
     }
     
-    for (int i = 0; i < xs->num_settings; ++i){
+    for (u32 i = 0; i < xs->num_settings; ++i){
         struct XSettingHeader* h = (struct XSettingHeader*)p;
         
         p += sizeof(struct XSettingHeader);
@@ -657,13 +660,7 @@ glx_destroy_context_proc(Display *dpy, GLXContext ctx){
 
 internal b32
 glx_create_context(GLXFBConfig fb_config){
-    const char *glx_exts = glXQueryExtensionsString(linuxvars.dpy, DefaultScreen(linuxvars.dpy));
-    
     glXCreateContextAttribsARB_Function *glXCreateContextAttribsARB = 0;
-    glXSwapIntervalEXT_Function         *glXSwapIntervalEXT = 0;
-    glXSwapIntervalMESA_Function        *glXSwapIntervalMESA = 0;
-    glXGetSwapIntervalMESA_Function     *glXGetSwapIntervalMESA = 0;
-    glXSwapIntervalSGI_Function         *glXSwapIntervalSGI = 0;
     
 #define GLXLOAD(f) f = (f##_Function*) glXGetProcAddressARB((const GLubyte*) #f);
     GLXLOAD(glXCreateContextAttribsARB);
@@ -1024,7 +1021,7 @@ linux_keycode_init_common(Display* dpy, Key_Code* keycode_lookup_table, SymCode*
     *p++ = { XK_KP_Enter, KeyCode_Return }; // NumPadEnter?
     
     const int table_size = p - sym_table;
-    Assert(table_size < sym_table_size);
+    Assert((size_t)table_size < sym_table_size);
     
     Key_Code next_extra = KeyCode_Ex1;
     const Key_Code max_extra = KeyCode_Ex29;
@@ -1375,7 +1372,6 @@ linux_numlock_convert(KeyCode in){
 
 internal void
 linux_handle_x11_events() {
-    static XEvent prev_event = {};
     b32 should_step = false;
     
     while (XPending(linuxvars.dpy)) {
@@ -1389,8 +1385,6 @@ linux_handle_x11_events() {
                 continue;
             }
         }
-        
-        u64 event_id = (u64)event.xkey.serial << 32 | event.xkey.time;
         
         switch(event.type) {
             case KeyPress: {
@@ -1830,7 +1824,6 @@ main(int argc, char **argv){
     
     linux_schedule_step();
     b32 first_step = true;
-    u64 timer_start = system_now_time();
     
     for (;;) {
         

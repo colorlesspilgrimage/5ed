@@ -60,12 +60,13 @@ enum{
 
 #define internal static
 #define local_persist static
-#define global static
+// Tables in headers are unused in some translation units.
+#define global static __attribute__((unused))
 #define local_const static const
 #define global_const static const
 #define external extern "C"
 
-#define ArrayCount(a) ((sizeof(a))/(sizeof(*a)))
+#define ArrayCount(a) ((i32)((sizeof(a))/(sizeof(*a))))
 #define ArraySafe(a,i) ((a)[(i)%ArrayCount(a)])
 #define ExpandArray(a) (a), (ArrayCount(a))
 #define FixSize(s) struct{ u8 __size_fixer__[s]; }
@@ -362,7 +363,7 @@ union SNode{
 #define dll_remove_multiple(n1,n2) (dll_remove_multiple_((n1),(n2)))
 
 #define sll_stack_push_(h,n) n->next=h,h=n
-#define sll_stack_pop_(h) h=h=h->next
+#define sll_stack_pop_(h) h=h->next
 #define sll_queue_push_multiple_(f,l,ff,ll) if(ll){if(f){l->next=ff;}else{f=ff;}l=ll;l->next=0;}
 #define sll_queue_push_(f,l,n) sll_queue_push_multiple_(f,l,n,n)
 #define sll_queue_pop_(f,l) if (f==l) { f=l=0; } else { f=f->next; }
