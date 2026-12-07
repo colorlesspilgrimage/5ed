@@ -416,12 +416,7 @@ test_cursor_lean(u64 seed){
             Cursor_With_Index w[16];
             block_copy(g, got, sizeof(g));
             block_copy(w, want, sizeof(w));
-            if (lean_r){
-                buffer_update_cursors_lean_r(g, count, edits);
-            }
-            else{
-                buffer_update_cursors_lean_l(g, count, edits);
-            }
+            buffer_update_cursors(g, count, edits, lean_r);
             ref_update_cursors(w, count, edits, lean_r);
             b32 same = true;
             for (i32 i = 0; i < count; i += 1){

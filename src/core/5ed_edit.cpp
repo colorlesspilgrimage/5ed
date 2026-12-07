@@ -152,8 +152,8 @@ edit_fix_markers(Thread_Context *tctx, Models *models, Editing_File *file, Batch
         buffer_sort_cursors(  cursors,   cursor_count);
         buffer_sort_cursors(r_cursors, r_cursor_count);
         
-        buffer_update_cursors_lean_l(  cursors,   cursor_count, batch);
-        buffer_update_cursors_lean_r(r_cursors, r_cursor_count, batch);
+        buffer_update_cursors(  cursors,   cursor_count, batch, false);
+        buffer_update_cursors(r_cursors, r_cursor_count, batch, true);
         
         buffer_unsort_cursors(  cursors,   cursor_count);
         buffer_unsort_cursors(r_cursors, r_cursor_count);
