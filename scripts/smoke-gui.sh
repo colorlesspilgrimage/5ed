@@ -195,4 +195,37 @@ if ! kill -0 "$pid" 2> /dev/null; then
 fi
 echo "PASS: load_project ran and 5ed stays running"
 quit_5ed "load_project"
+
+# 4. Bound keys in both key modes. The keys go through the X keycode tables:
+# the language table by default, the physical table with bind_by_physical_key.
+# Navigation and editing keys, letters and a punctuation key with Ctrl edit
+# keys.cpp; the result must be the same in both modes.
+keys_result() {
+    printf 'abc1\n//de\n2def\n'
+}
+run_keys() {
+    label=$1
+    mkdir -p "$WORK/keys"
+    printf 'abc\ndef\n' > "$WORK/keys/keys.cpp"
+    start_5ed "$WORK/keys" "$WORK/keys/keys.cpp"
+    "$BUILD/xtest_keys" End type:1 Down Home type:2 ctrl+l Up Home Delete End BackSpace \
+        ctrl+semicolon ctrl+z ctrl+y ctrl+s || fail "xtest_keys"
+    wait_idle
+    if ! kill -0 "$pid" 2> /dev/null; then
+        fail "$label: 5ed ended after the keys"
+    fi
+    if [ "$(cat "$WORK/keys/keys.cpp")" = "$(keys_result)" ]; then
+        echo "PASS: $label: the bound keys edited and saved the file"
+    else
+        echo "---- keys.cpp ----"
+        cat "$WORK/keys/keys.cpp"
+        fail "$label: keys.cpp is not the expected result"
+    fi
+    quit_5ed "$label"
+}
+run_keys "keys by language"
+mkdir -p "$WORK/config/5ed"
+sed 's/^bind_by_physical_key = false;/bind_by_physical_key = true;/' "$BUILD/config.5ed" > "$WORK/config/5ed/config.5ed"
+grep -q '^bind_by_physical_key = true;' "$WORK/config/5ed/config.5ed" || fail "could not set bind_by_physical_key"
+run_keys "keys by physical position"
 exit 0
