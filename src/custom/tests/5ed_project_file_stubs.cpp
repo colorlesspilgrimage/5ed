@@ -164,12 +164,6 @@ Input_Modifier_Set system_get_keyboard_modifiers(Arena* arena)
 void system_set_key_mode(Key_Mode mode)
 {}
 
-void system_set_source_mixer(void* ctx, Audio_Mix_Sources_Function* mix_func)
-{}
-
-void system_set_destination_mixer(Audio_Mix_Destination_Function* mix_func)
-{}
-
 struct Face;
 typedef i32 Texture_Kind;
 

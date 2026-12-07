@@ -1,6 +1,6 @@
 # Roadmap
 
-Status: 5ed 0.1.0 builds and runs on x86-64 Linux (X11/GLX, GCC, CMake). Done so far: upstream import, Linux-only, rebrand, CMake port, Linux-only cleanup (item 1), base layer and source layout (item 2), one executable (item 3), generated code (item 4), config (item 5). See `git log`.
+Status: 5ed 0.1.0 builds and runs on x86-64 Linux (X11/GLX, GCC, CMake). Done so far: upstream import, Linux-only, rebrand, CMake port, Linux-only cleanup (item 1), base layer and source layout (item 2), one executable (item 3), generated code (item 4), config (item 5), audio removal (item 7). See `git log`.
 
 Items are roughly in the order intended. Each should leave the tree building and the editor launching.
 
@@ -121,54 +121,30 @@ Items are roughly in the order intended. Each should leave the tree building and
 - The loader is `src/platform/opengl/5ed_opengl_load.h`. Each pointer name starts with `fiveed_`.
 - The 57 link warnings are gone. Release uses IPO.
 - The window path is still X11 and GLX.
-- Wayland, dependency trimming, and audio are unchanged.
+- Wayland and dependency trimming are unchanged.
 - Remove unused system dependencies (`fontconfig` already dropped from the link line).
-- Audio: remove it (item 7).
 
-## 7. Remove audio
+## 7. Remove audio (done)
 
-- Remove all audio code. No ALSA. No `dlopen` of `libasound.so.2`. No audio API.
-- Normal editing writes silence. It never queues a clip.
-- `music_start` and `hit_sfx` are the only calls to `def_audio_play_clip`.
-- They are not bound. The command lister can still run them.
-- They open `audio_test/chtulthu.wav` and `audio_test/hit.wav`. Those files are not in the tree.
-- `music_stop` calls `def_audio_stop`. It is not bound.
-- `src/custom/5ed_tutorial.cpp` has no audio calls. There is no bell.
-- Core has no audio calls.
-- Startup launches the audio thread from `main` in `src/platform/linux/linux_5ed.cpp`.
-- The call is `system_thread_launch(&linux_audio_main, NULL)`. It runs before `app.init`.
-- `linux_audio_main` in `src/platform/linux/linux_5ed_audio.cpp` loads `libasound.so.2`.
-- It opens the PCM name `"default"`.
-- `snd_pcm.hw_params_any` is the first call into `snd_pcm_hw_refine` inside libasound.
-- `snd_pcm.hw_params` calls `snd_pcm_hw_refine` again.
-- `chk` prints a negative code and continues. A crash on that thread kills the process.
-- A null ALSA default device lets refine succeed. Any other default device hit this crash in an earlier test.
-- Delete `src/platform/linux/linux_5ed_audio.cpp`.
-- Delete `src/platform/linux/alsa_funcs.txt`.
-- Drop `#include "platform/linux/linux_5ed_audio.cpp"` from `src/platform/linux/linux_5ed.cpp`.
-- Drop `#include <dlfcn.h>` from that file. The audio thread is the only `dlopen` in the build.
-- Drop `${CMAKE_DL_LIBS}` from the `5ed` link line in `CMakeLists.txt`.
-- There is no `-lasound` link. `alsa/asoundlib.h` is included only by the audio file.
-- In `Linux_Vars`, delete `audio_mutex`, `audio_cond`, `audio_ctx`, `audio_src_func`, `audio_dst_func` and `audio_thread`.
-- In `main`, delete the `audio_mutex` init, the `audio_cond` init, and the `linux_audio_main` launch.
-- `audio_cond` is never waited or signaled.
-- Delete `linux_audio_main`, `linux_submit_audio`, `linux_default_mix_sources` and `linux_default_mix_destination` with the audio file.
-- Delete `system_set_source_mixer` and `system_set_destination_mixer` from `src/platform/linux/linux_5ed_functions.cpp`.
-- Delete the same two stubs from `src/custom/tests/5ed_project_file_stubs.cpp`.
-- Delete their declarations from `src/base/5ed_system_api.h`.
-- Delete `Audio_Mix_Sources_Function` and `Audio_Mix_Destination_Function` from `src/base/5ed_types.h`.
-- Delete `src/custom/5ed_audio.h` and `src/custom/5ed_audio.cpp`.
-- Drop `#include "custom/5ed_audio.h"` and `#include "custom/5ed_audio.cpp"` from `src/custom/5ed_default_include.cpp`.
-- In `default_startup` (`src/custom/5ed_default_hooks.cpp`), delete the `def_audio_init()` call.
-- `default_startup` is bound to `CoreCode_Startup` in `setup_essential_mapping`.
-- `def_audio_init` only calls the two mixer setters. It does not play a clip.
-- Delete these with the custom audio files: `def_audio_init`, `def_audio_play_clip`, `def_audio_is_playing`, `def_audio_stop`, `def_audio_mix_sources`, `def_audio_mix_destination`, `def_audio_begin_ticket_mutex`, `def_audio_end_ticket_mutex`, `audio_clip_from_wav_data`, `audio_clip_from_wav_FILE`, `audio_clip_from_wav_file_name`.
-- `audio_clip_from_wav_file_name` has no caller.
-- Delete `Audio_Control`, `Audio_Clip`, `Audio_System` and `def_audio_system`.
-- In `src/custom/5ed_examples.cpp`, delete `the_music_control`, `music_start`, `music_stop` and `hit_sfx`.
-- The other example commands in that file stay.
-- Drop the three `COMMAND` lines from `src/custom/5ed_command_list.h` (`hit_sfx`, `music_start`, `music_stop`).
-- `scripts/check-commands.sh` checks that list against the command definitions.
+- All audio code is removed. No ALSA. No `dlopen` of `libasound.so.2`. No audio API.
+- Startup no longer launches an audio thread. `def_audio_init` is gone from `default_startup`.
+- Deleted files: `src/platform/linux/linux_5ed_audio.cpp`, `src/platform/linux/alsa_funcs.txt`, `src/custom/5ed_audio.h`, `src/custom/5ed_audio.cpp`.
+- `Linux_Vars` lost `audio_mutex`, `audio_cond`, `audio_ctx`, `audio_src_func`, `audio_dst_func` and `audio_thread`.
+- `main` lost the two audio inits and the `linux_audio_main` launch.
+- `system_set_source_mixer` and `system_set_destination_mixer` are gone (platform, test stubs, `5ed_system_api.h`).
+- `Audio_Mix_Sources_Function` and `Audio_Mix_Destination_Function` are gone from `5ed_types.h`.
+- `Audio_Control`, `Audio_Clip`, `Audio_System` and all `def_audio_*` functions are gone.
+- `the_music_control`, `music_start`, `music_stop` and `hit_sfx` are gone from `5ed_examples.cpp`.
+- Their three `COMMAND` lines are gone from `5ed_command_list.h`. The list has 261 commands.
+- A user `bindings.5ed` that names one of the three commands shows an unknown-command error.
+- `#include <dlfcn.h>` and `${CMAKE_DL_LIBS}` are gone. The audio thread was the only `dlopen` user in the build.
+- `src/platform/unix/unix_library_wrapper.h` and `unix_5ed_headers.h` still name `dlfcn.h`. Nothing includes them.
+- `FEATURES.md` no longer lists `libasound2-dev` or the null pcm step.
+- Without `ROADMAP.md`, `git diff --shortstat` shows 15 files changed, 3 insertions, 580 deletions.
+- Debug `build/5ed` was 3091264 bytes before and 3028744 after.
+- Release `build/5ed` was 4854776 bytes before and 4788512 after.
+- Checked: clean Debug and Release builds, all `scripts/check-*` and `scripts/test-*`, and `check-release-link`.
+- Smoke check: under Xvfb with a private HOME, 5ed ran 25 s until `timeout` stopped it.
 
 ## 8. Quality
 

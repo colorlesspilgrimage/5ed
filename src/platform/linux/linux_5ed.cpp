@@ -45,7 +45,6 @@
 #include "platform/5ed_font_provider_freetype.cpp"
 
 #include <dirent.h>
-#include <dlfcn.h>
 #include <fcntl.h>
 #include <string.h>
 #include <time.h>
@@ -178,13 +177,6 @@ struct Linux_Vars {
     String_Const_u8 clipboard_contents;
     b32 received_new_clipboard;
     b32 clipboard_catch_all;
-    
-    pthread_mutex_t audio_mutex;
-    pthread_cond_t audio_cond;
-    void* audio_ctx;
-    Audio_Mix_Sources_Function* audio_src_func;
-    Audio_Mix_Destination_Function* audio_dst_func;
-    System_Thread audio_thread;
     
     Atom atom_TARGETS;
     Atom atom_CLIPBOARD;
@@ -545,7 +537,6 @@ os_popup_error(char *title, char *message){
 ////////////////////////////
 
 #include "platform/linux/linux_5ed_functions.cpp"
-#include "platform/linux/linux_5ed_audio.cpp"
 
 ////////////////////////////
 
@@ -1736,9 +1727,6 @@ main(int argc, char **argv){
     pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
     pthread_mutex_init(&linuxvars.memory_tracker_mutex, &attr);
     
-    pthread_mutex_init(&linuxvars.audio_mutex, &attr);
-    pthread_cond_init(&linuxvars.audio_cond, NULL);
-    
     {
         Base_Allocator* alloc = get_base_allocator_system();
         thread_ctx_init(&linuxvars.tctx, ThreadKind_Main, alloc, alloc);
@@ -1785,9 +1773,6 @@ main(int argc, char **argv){
     linux_x11_init(argc, argv, &plat_settings);
     linux_keycode_init(linuxvars.dpy);
     linux_epoll_init();
-    
-    linuxvars.audio_thread = system_thread_launch(&linux_audio_main, NULL);
-    
     
     {
         Scratch_Block scratch(&linuxvars.tctx);

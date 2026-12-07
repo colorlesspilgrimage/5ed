@@ -822,20 +822,5 @@ system_set_key_mode(Key_Mode mode){
     linuxvars.key_mode = mode;
 }
 
-void
-system_set_source_mixer(void* ctx, Audio_Mix_Sources_Function* mix_func){
-    pthread_mutex_lock(&linuxvars.audio_mutex);
-    linuxvars.audio_ctx = ctx;
-    linuxvars.audio_src_func = mix_func;
-    pthread_mutex_unlock(&linuxvars.audio_mutex);
-}
-
-void
-system_set_destination_mixer(Audio_Mix_Destination_Function* mix_func){
-    pthread_mutex_lock(&linuxvars.audio_mutex);
-    linuxvars.audio_dst_func = mix_func;
-    pthread_mutex_unlock(&linuxvars.audio_mutex);
-}
-
 // NOTE(inso): to prevent me continuously messing up indentation
 // vim: et:ts=4:sts=4:sw=4

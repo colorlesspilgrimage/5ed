@@ -36,7 +36,6 @@
 
 #include "base/5ed_lexer_cpp_api.h"
 #include "custom/5ed_variables.h"
-#include "custom/5ed_audio.h"
 #include "base/5ed_profile.h"
 #include "custom/5ed_async_tasks.h"
 #include "base/5ed_string_match.h"
@@ -112,7 +111,6 @@
 #include "custom/5ed_profile_inspect.cpp"
 #include "custom/5ed_tutorial.cpp"
 #include "custom/5ed_variables.cpp"
-#include "custom/5ed_audio.cpp"
 #include "custom/5ed_search_list.cpp"
 
 #include "custom/5ed_examples.cpp"

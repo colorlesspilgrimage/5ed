@@ -203,58 +203,5 @@ CUSTOM_COMMAND_SIG(string_repeat)
  }
 }
 
-global Audio_Control the_music_control = {};
-
-CUSTOM_COMMAND_SIG(music_start)
-{
- local_persist Audio_Clip the_music_clip = {};
- if (the_music_clip.sample_count == 0){
-  Scratch_Block scratch(app);
-  FILE *file = def_search_normal_fopen(scratch, "audio_test/chtulthu.wav", "rb");
-  if (file != 0){
-   the_music_clip = audio_clip_from_wav_FILE(&global_permanent_arena, file);
-   fclose(file);
-  }
- }
- 
- if (!def_audio_is_playing(&the_music_control)){
-  the_music_control.loop = true;
-  the_music_control.channel_volume[0] = 1.f;
-  the_music_control.channel_volume[1] = 1.f;
-  def_audio_play_clip(the_music_clip, &the_music_control);
- }
-}
-
-CUSTOM_COMMAND_SIG(music_stop)
-{
- def_audio_stop(&the_music_control);
-}
-
-CUSTOM_COMMAND_SIG(hit_sfx)
-{
- local_persist Audio_Clip the_hit_clip = {};
- if (the_hit_clip.sample_count == 0){
-  Scratch_Block scratch(app);
-  FILE *file = def_search_normal_fopen(scratch, "audio_test/hit.wav", "rb");
-  if (file != 0){
-   the_hit_clip = audio_clip_from_wav_FILE(&global_permanent_arena, file);
-   fclose(file);
-  }
- }
- 
- local_persist u32 index = 0;
- local_persist Audio_Control controls[8] = {};
- 
- Audio_Control *control = &controls[index%8];
- if (!def_audio_is_playing(control)){
-  control->loop = false;
-  control->channel_volume[0] = 1.f;
-  control->channel_volume[1] = 1.f;
-  def_audio_play_clip(the_hit_clip, control);
-  index += 1;
- }
-}
-
-
 // BOTTOM
 
