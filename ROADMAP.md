@@ -53,6 +53,7 @@ Items are roughly in the order intended. Each should leave the tree building and
 - The checked-in output is regenerated.
 - `regen-lexer` now gave no diff.
 - Shrink phase 3: the generated lexer (`src/base/generated/lexer_cpp.*`), the generator (`src/custom/lexer_generator/`), its C++ spec and old harness (`src/custom/languages/`) and `regen-lexer` are gone.
+- Shrink 4a: undefined operator prototypes and their vector types, the keycode generator (`regen`, `check-tools`), the four copied hash tables (now `Table<K, V>`), the hook switches (now `Models::hooks`), the `date_time_format` interpreter, the `char` string width, the config iteration helpers, 48 forward declarations and the icon hex header (now `packaging/5ed.png`) are gone. New tests: `test_table`, `test_date_time`, `test_escapes`, `test_icon`, and a hook check in `test_golden`.
 - The C++ lexer is hand-written: `src/base/5ed_lexer_cpp.cpp` (749 lines) and `5ed_lexer_cpp.h` (kind list, state, API). Same API, kinds, names, tokens and resumable behaviour.
 - A differential test matched it with the old lexer on every file in `src/` and `ship_files/` and 12M seeded fuzz inputs (1M under ASan/UBSan), each lexed whole and in random chunks. No mismatch.
 - Kept quirks of the old lexer: literal flags survive a `max` break, so chunked lexing can differ from one call (about 0.16% of fuzz inputs). A line comment ending in `\` at the end of the input gives no token and no EOF in that call.
