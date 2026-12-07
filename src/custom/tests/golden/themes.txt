@@ -1,0 +1,1286 @@
+parse theme-5ed.5ed
+  version none
+  errors 0
+  assignments 39
+  defcolor_back[0] = int -15987700 (0xFF0C0C0C)
+  defcolor_margin[0] = int -15198184 (0xFF181818)
+  defcolor_margin_hover[0] = int -14342875 (0xFF252525)
+  defcolor_margin_active[0] = int -13487566 (0xFF323232)
+  defcolor_list_item[0] = compound 2 {
+    ref defcolor_margin[0]
+    ref defcolor_back[0]
+  }
+  defcolor_list_item_hover[0] = compound 2 {
+    ref defcolor_margin_hover[0]
+    ref defcolor_margin[0]
+  }
+  defcolor_list_item_active[0] = compound 2 {
+    ref defcolor_margin_active[0]
+    ref defcolor_margin_active[0]
+  }
+  defcolor_cursor[0] = compound 2 {
+    int -16716288 (0xFF00EE00)
+    int -1149184 (0xFFEE7700)
+  }
+  defcolor_at_cursor[0] = ref defcolor_back[0]
+  defcolor_highlight_cursor_line[0] = int -14803426 (0xFF1E1E1E)
+  defcolor_highlight[0] = int -2232832 (0xFFDDEE00)
+  defcolor_mark[0] = int -11974327 (0xFF494949)
+  defcolor_text_default[0] = int -7294848 (0xFF90B080)
+  defcolor_at_highlight[0] = int -47907 (0xFFFF44DD)
+  defcolor_comment[0] = int -14642960 (0xFF2090F0)
+  defcolor_comment_pop[0] = compound 2 {
+    int -16736256 (0xFF00A000)
+    int -6291456 (0xFFA00000)
+  }
+  defcolor_keyword[0] = int -3109088 (0xFFD08F20)
+  defcolor_str_constant[0] = int -11469008 (0xFF50FF30)
+  defcolor_char_constant[0] = ref defcolor_str_constant[0]
+  defcolor_int_constant[0] = ref defcolor_str_constant[0]
+  defcolor_float_constant[0] = ref defcolor_str_constant[0]
+  defcolor_bool_constant[0] = ref defcolor_str_constant[0]
+  defcolor_include[0] = ref defcolor_str_constant[0]
+  defcolor_preproc[0] = ref defcolor_text_default[0]
+  defcolor_special_character[0] = int -65536 (0xFFFF0000)
+  defcolor_ghost_character[0] = int -11641274 (0xFF4E5E46)
+  defcolor_paste[0] = int -2232832 (0xFFDDEE00)
+  defcolor_undo[0] = int -16720402 (0xFF00DDEE)
+  defcolor_highlight_junk[0] = int -12976128 (0xFF3A0000)
+  defcolor_highlight_white[0] = int -16762310 (0xFF003A3A)
+  defcolor_bar[0] = int -7829368 (0xFF888888)
+  defcolor_bar_active[0] = int -10066330 (0xFF666666)
+  defcolor_base[0] = int -16777216 (0xFF000000)
+  defcolor_pop1[0] = int -12822564 (0xFF3C57DC)
+  defcolor_pop2[0] = int -65536 (0xFFFF0000)
+  defcolor_back_cycle[0] = compound 4 {
+    int 278921216 (0x10A00000)
+    int 201367552 (0x0C00A000)
+    int 201326752 (0x0C0000A0)
+    int 211853312 (0x0CA0A000)
+  }
+  defcolor_text_cycle[0] = compound 4 {
+    int -6291456 (0xFFA00000)
+    int -16736256 (0xFF00A000)
+    int -16764752 (0xFF0030B0)
+    int -6250496 (0xFFA0A000)
+  }
+  defcolor_line_numbers_back[0] = int -15724528 (0xFF101010)
+  defcolor_line_numbers_text[0] = int -12566464 (0xFF404040)
+parse theme-fleury.5ed
+  version none
+  errors 0
+  assignments 63
+  defcolor_bar[0] = int -16777216 (0xFF000000)
+  defcolor_base[0] = int -218619 (0xFFFCAA05)
+  defcolor_pop1[0] = int -2195120 (0xFFDE8150)
+  defcolor_pop2[0] = int -65536 (0xFFFF0000)
+  defcolor_back[0] = int -16645630 (0xFF020202)
+  defcolor_margin[0] = int -14539739 (0xFF222425)
+  defcolor_margin_hover[0] = int -10268099 (0xFF63523D)
+  defcolor_margin_active[0] = int -10268099 (0xFF63523D)
+  defcolor_list_item[0] = compound 2 {
+    int -14539739 (0xFF222425)
+    ref defcolor_back[0]
+  }
+  defcolor_list_item_hover[0] = compound 2 {
+    int -13226459 (0xFF362E25)
+    ref defcolor_margin[0]
+  }
+  defcolor_list_item_active[0] = compound 2 {
+    int -10268099 (0xFF63523D)
+    ref defcolor_margin[0]
+  }
+  defcolor_cursor[0] = compound 4 {
+    int -16716288 (0xFF00EE00)
+    int -2067429 (0xFFE0741B)
+    int -14950252 (0xFF1BE094)
+    int -4562748 (0xFFBA60C4)
+  }
+  defcolor_at_cursor[0] = int -15987700 (0xFF0C0C0C)
+  defcolor_highlight_cursor_line[0] = int -14803426 (0xFF1E1E1E)
+  defcolor_highlight[0] = int -13619136 (0xFF303040)
+  defcolor_at_highlight[0] = int -47907 (0xFFFF44DD)
+  defcolor_mark[0] = int -11974327 (0xFF494949)
+  defcolor_text_default[0] = int -4615064 (0xFFB99468)
+  defcolor_comment[0] = int -10066330 (0xFF666666)
+  defcolor_comment_pop[0] = compound 2 {
+    int -13978801 (0xFF2AB34F)
+    int -2414552 (0xFFDB2828)
+  }
+  defcolor_keyword[0] = int -997772 (0xFFF0C674)
+  defcolor_str_constant[0] = int -22272 (0xFFFFA900)
+  defcolor_char_constant[0] = int -22272 (0xFFFFA900)
+  defcolor_int_constant[0] = int -22272 (0xFFFFA900)
+  defcolor_float_constant[0] = int -22272 (0xFFFFA900)
+  defcolor_bool_constant[0] = int -22272 (0xFFFFA900)
+  defcolor_preproc[0] = int -2329227 (0xFFDC7575)
+  defcolor_include[0] = int -22272 (0xFFFFA900)
+  defcolor_special_character[0] = int -65536 (0xFFFF0000)
+  defcolor_ghost_character[0] = int -11641274 (0xFF4E5E46)
+  defcolor_highlight_junk[0] = int -12976128 (0xFF3A0000)
+  defcolor_highlight_white[0] = int -16762310 (0xFF003A3A)
+  defcolor_paste[0] = int -2232832 (0xFFDDEE00)
+  defcolor_undo[0] = int -16720402 (0xFF00DDEE)
+  defcolor_back_cycle[0] = compound 11 {
+    int -16645630 (0xFF020202)
+    int -16645630 (0xFF020202)
+    int -16645630 (0xFF020202)
+    int -16645630 (0xFF020202)
+    int -16645630 (0xFF020202)
+    int -16645630 (0xFF020202)
+    int -16645630 (0xFF020202)
+    int -15728126 (0xFF100202)
+    int -13630974 (0xFF300202)
+    int -11533822 (0xFF500202)
+    int -9436670 (0xFF700202)
+  }
+  defcolor_text_cycle[0] = compound 4 {
+    int -6291456 (0xFFA00000)
+    int -16736256 (0xFF00A000)
+    int -16764752 (0xFF0030B0)
+    int -6250496 (0xFFA0A000)
+  }
+  defcolor_line_numbers_back[0] = int -15724528 (0xFF101010)
+  defcolor_line_numbers_text[0] = int -12566464 (0xFF404040)
+  fleury_color_syntax_crap[0] = int -10728132 (0xFF5C4D3C)
+  fleury_color_operators[0] = int -4379347 (0xFFBD2D2D)
+  fleury_color_inactive_pane_overlay[0] = int 1140850688 (0x44000000)
+  fleury_color_inactive_pane_background[0] = int -16777216 (0xFF000000)
+  fleury_color_file_progress_bar[0] = int 1617117987 (0x60634323)
+  fleury_color_brace_highlight[0] = compound 1 {
+    int -7340046 (0xFF8FFFF2)
+  }
+  fleury_color_brace_line[0] = compound 1 {
+    int -2137283952 (0x809BA290)
+  }
+  fleury_color_brace_annotation[0] = compound 1 {
+    int -2137283952 (0x809BA290)
+  }
+  fleury_color_index_product_type[0] = int -1199599 (0xFFEDB211)
+  fleury_color_index_sum_type[0] = int -5772525 (0xFFA7EB13)
+  fleury_color_index_function[0] = int -2210529 (0xFFDE451F)
+  fleury_color_index_macro[0] = int -14117433 (0xFF2895C7)
+  fleury_color_index_constant[0] = int -9521867 (0xFF6EB535)
+  fleury_color_index_comment_tag[0] = int -20992 (0xFFFFAE00)
+  fleury_color_index_decl[0] = int -3581558 (0xFFC9598A)
+  fleury_color_cursor_macro[0] = int -2219160 (0xFFDE2368)
+  fleury_color_cursor_power_mode[0] = int -1069265 (0xFFEFAF2F)
+  fleury_color_cursor_inactive[0] = int -7864320 (0xFF880000)
+  fleury_color_plot_cycle[0] = compound 4 {
+    int -16526340 (0xFF03D3FC)
+    int -14501877 (0xFF22B80B)
+    int -1000692 (0xFFF0BB0C)
+    int -1028084 (0xFFF0500C)
+  }
+  fleury_color_token_highlight[0] = int -1997352105 (0x88F2D357)
+  fleury_color_token_minor_highlight[0] = int 1154584645 (0x44D19045)
+  fleury_color_error_annotation[0] = int -65536 (0xFFFF0000)
+  fleury_color_lego_grab[0] = int -1069201 (0xFFEFAF6F)
+  fleury_color_lego_splat[0] = int -1070353 (0xFFEFAAEF)
+  fleury_color_comment_user_name[0] = int -8925 (0xFFFFDD23)
+parse theme-handmade-hero.5ed
+  version none
+  errors 0
+  assignments 39
+  defcolor_back[0] = int -15329770 (0xFF161616)
+  defcolor_margin[0] = int -14277082 (0xFF262626)
+  defcolor_margin_hover[0] = int -13421773 (0xFF333333)
+  defcolor_margin_active[0] = int -12566464 (0xFF404040)
+  defcolor_list_item[0] = compound 2 {
+    ref defcolor_margin[0]
+    ref defcolor_back[0]
+  }
+  defcolor_list_item_hover[0] = compound 2 {
+    ref defcolor_margin_hover[0]
+    ref defcolor_margin[0]
+  }
+  defcolor_list_item_active[0] = compound 2 {
+    ref defcolor_margin_active[0]
+    ref defcolor_margin_active[0]
+  }
+  defcolor_cursor[0] = compound 2 {
+    int -12517568 (0xFF40FF40)
+    int -49088 (0xFFFF4040)
+  }
+  defcolor_at_cursor[0] = ref defcolor_back[0]
+  defcolor_highlight_cursor_line[0] = int -15589870 (0xFF121E12)
+  defcolor_highlight[0] = int -9423847 (0xFF703419)
+  defcolor_mark[0] = int -8355712 (0xFF808080)
+  defcolor_text_default[0] = int -6257309 (0xFFA08563)
+  defcolor_at_highlight[0] = int -3298691 (0xFFCDAA7D)
+  defcolor_comment[0] = int -8553091 (0xFF7D7D7D)
+  defcolor_comment_pop[0] = compound 2 {
+    int -16736256 (0xFF00A000)
+    int -6291456 (0xFFA00000)
+  }
+  defcolor_keyword[0] = int -3304180 (0xFFCD950C)
+  defcolor_str_constant[0] = int -9728477 (0xFF6B8E23)
+  defcolor_char_constant[0] = ref defcolor_str_constant[0]
+  defcolor_int_constant[0] = ref defcolor_str_constant[0]
+  defcolor_float_constant[0] = ref defcolor_str_constant[0]
+  defcolor_bool_constant[0] = ref defcolor_str_constant[0]
+  defcolor_include[0] = ref defcolor_str_constant[0]
+  defcolor_preproc[0] = int -2442865 (0xFFDAB98F)
+  defcolor_special_character[0] = int -65536 (0xFFFF0000)
+  defcolor_ghost_character[0] = int -10793668 (0xFF5B4D3C)
+  defcolor_paste[0] = int -17664 (0xFFFFBB00)
+  defcolor_undo[0] = int -8388515 (0xFF80005D)
+  defcolor_highlight_junk[0] = int -12976128 (0xFF3A0000)
+  defcolor_highlight_white[0] = int -16762310 (0xFF003A3A)
+  defcolor_bar[0] = int -3487030 (0xFFCACACA)
+  defcolor_bar_active[0] = ref FFA8A8A8[0]
+  defcolor_base[0] = int -16777216 (0xFF000000)
+  defcolor_pop1[0] = int -16527604 (0xFF03CF0C)
+  defcolor_pop2[0] = int -65536 (0xFFFF0000)
+  defcolor_back_cycle[0] = compound 4 {
+    int 211812352 (0x0CA00000)
+    int 134258688 (0x0800A000)
+    int 134217888 (0x080000A0)
+    int 144744448 (0x08A0A000)
+  }
+  defcolor_text_cycle[0] = compound 4 {
+    int -6291456 (0xFFA00000)
+    int -16736256 (0xFF00A000)
+    int -16768848 (0xFF0020B0)
+    int -6250496 (0xFFA0A000)
+  }
+  defcolor_line_numbers_back[0] = int -14671840 (0xFF202020)
+  defcolor_line_numbers_text[0] = int -12040120 (0xFF484848)
+parse theme-hjortshoej.5ed
+  version none
+  errors 0
+  assignments 39
+  defcolor_back[0] = int -986896 (0xFFF0F0F0)
+  defcolor_margin[0] = int -6381922 (0xFF9E9E9E)
+  defcolor_margin_hover[0] = int -8487298 (0xFF7E7E7E)
+  defcolor_margin_active[0] = int -10724260 (0xFF5C5C5C)
+  defcolor_list_item[0] = compound 2 {
+    ref defcolor_margin[0]
+    ref defcolor_back[0]
+  }
+  defcolor_list_item_hover[0] = compound 2 {
+    ref defcolor_margin_hover[0]
+    ref defcolor_margin[0]
+  }
+  defcolor_list_item_active[0] = compound 2 {
+    ref defcolor_margin_active[0]
+    ref defcolor_margin_active[0]
+  }
+  defcolor_cursor[0] = compound 2 {
+    int -16777216 (0xFF000000)
+    int -16744320 (0xFF008080)
+  }
+  defcolor_at_cursor[0] = int -2697514 (0xFFD6D6D6)
+  defcolor_highlight_cursor_line[0] = int -4673384 (0xFFB8B098)
+  defcolor_mark[0] = int -11382190 (0xFF525252)
+  defcolor_highlight[0] = int -4688384 (0xFFB87600)
+  defcolor_at_highlight[0] = int -16777216 (0xFF000000)
+  defcolor_text_default[0] = int -16777216 (0xFF000000)
+  defcolor_comment[0] = int -16744960 (0xFF007E00)
+  defcolor_comment_pop[0] = compound 2 {
+    int -14626784 (0xFF20D020)
+    int -1044464 (0xFFF01010)
+  }
+  defcolor_keyword[0] = int -7650557 (0xFF8B4303)
+  defcolor_str_constant[0] = int -8650752 (0xFF7C0000)
+  defcolor_char_constant[0] = ref defcolor_str_constant[0]
+  defcolor_include[0] = ref defcolor_str_constant[0]
+  defcolor_int_constant[0] = int -16745472 (0xFF007C00)
+  defcolor_float_constant[0] = ref defcolor_int_constant[0]
+  defcolor_bool_constant[0] = ref defcolor_int_constant[0]
+  defcolor_preproc[0] = int -16776961 (0xFF0000FF)
+  defcolor_special_character[0] = int -6684672 (0xFF9A0000)
+  defcolor_ghost_character[0] = int -9737365 (0xFF6B6B6B)
+  defcolor_paste[0] = int -16711681 (0xFF00FFFF)
+  defcolor_undo[0] = int -65281 (0xFFFF00FF)
+  defcolor_highlight_junk[0] = int -12050400 (0xFF482020)
+  defcolor_highlight_white[0] = int -13092808 (0xFF383838)
+  defcolor_bar[0] = int -10461088 (0xFF606060)
+  defcolor_bar_active[0] = int -12698050 (0xFF3E3E3E)
+  defcolor_base[0] = int -1 (0xFFFFFFFF)
+  defcolor_pop1[0] = int -16744960 (0xFF007E00)
+  defcolor_pop2[0] = int -1571579 (0xFFE80505)
+  defcolor_back_cycle[0] = compound 4 {
+    int 480247808 (0x1CA00000)
+    int 469803008 (0x1C00A000)
+    int 469762208 (0x1C0000A0)
+    int 480288768 (0x1CA0A000)
+  }
+  defcolor_text_cycle[0] = compound 4 {
+    int -1044464 (0xFFF01010)
+    int -14626784 (0xFF20D020)
+    int -16776976 (0xFF0000F0)
+    int -3092480 (0xFFD0D000)
+  }
+  defcolor_line_numbers_back[0] = int -3092272 (0xFFD0D0D0)
+  defcolor_line_numbers_text[0] = int -12566464 (0xFF404040)
+parse theme-midnight.5ed
+  version none
+  errors 0
+  assignments 39
+  defcolor_back[0] = int -14671840 (0xFF202020)
+  defcolor_margin[0] = int -13092808 (0xFF383838)
+  defcolor_margin_hover[0] = int -12566464 (0xFF404040)
+  defcolor_margin_active[0] = int -12040120 (0xFF484848)
+  defcolor_list_item[0] = compound 2 {
+    ref defcolor_margin[0]
+    ref defcolor_back[0]
+  }
+  defcolor_list_item_hover[0] = compound 2 {
+    ref defcolor_margin_hover[0]
+    ref defcolor_margin[0]
+  }
+  defcolor_list_item_active[0] = compound 2 {
+    ref defcolor_margin_active[0]
+    ref defcolor_margin_active[0]
+  }
+  defcolor_cursor[0] = compound 2 {
+    int -2236963 (0xFFDDDDDD)
+    int -2263177 (0xFFDD7777)
+  }
+  defcolor_at_cursor[0] = ref defcolor_back[0]
+  defcolor_highlight_cursor_line[0] = int -13092808 (0xFF383838)
+  defcolor_mark[0] = int -8355712 (0xFF808080)
+  defcolor_highlight[0] = int -16752512 (0xFF006080)
+  defcolor_at_highlight[0] = ref defcolor_back[0]
+  defcolor_text_default[0] = int -4671312 (0xFFB8B8B0)
+  defcolor_comment[0] = int -9781248 (0xFF6AC000)
+  defcolor_comment_pop[0] = compound 2 {
+    int -14626784 (0xFF20D020)
+    int -1044464 (0xFFF01010)
+  }
+  defcolor_keyword[0] = int -8790 (0xFFFFDDAA)
+  defcolor_str_constant[0] = ref defcolor_keyword[0]
+  defcolor_char_constant[0] = ref defcolor_str_constant[0]
+  defcolor_int_constant[0] = ref defcolor_str_constant[0]
+  defcolor_float_constant[0] = ref defcolor_str_constant[0]
+  defcolor_bool_constant[0] = ref defcolor_str_constant[0]
+  defcolor_include[0] = ref defcolor_str_constant[0]
+  defcolor_preproc[0] = int -1 (0xFFFFFFFF)
+  defcolor_special_character[0] = int -65536 (0xFFFF0000)
+  defcolor_ghost_character[0] = int -9605779 (0xFF6D6D6D)
+  defcolor_paste[0] = int -16711681 (0xFF00FFFF)
+  defcolor_undo[0] = int -65281 (0xFFFF00FF)
+  defcolor_highlight_junk[0] = int -12050400 (0xFF482020)
+  defcolor_highlight_white[0] = int -13092808 (0xFF383838)
+  defcolor_bar[0] = int -10461088 (0xFF606060)
+  defcolor_bar_active[0] = int -12698050 (0xFF3E3E3E)
+  defcolor_base[0] = int -16777216 (0xFF000000)
+  defcolor_pop1[0] = int -16731952 (0xFF00B0D0)
+  defcolor_pop2[0] = int -50688 (0xFFFF3A00)
+  defcolor_back_cycle[0] = compound 4 {
+    int 144703488 (0x08A00000)
+    int 134258688 (0x0800A000)
+    int 134217888 (0x080000A0)
+    int 144744448 (0x08A0A000)
+  }
+  defcolor_text_cycle[0] = compound 4 {
+    int -1044464 (0xFFF01010)
+    int -14626784 (0xFF20D020)
+    int -16744224 (0xFF0080E0)
+    int -3092480 (0xFFD0D000)
+  }
+  defcolor_line_numbers_back[0] = int -13092808 (0xFF383838)
+  defcolor_line_numbers_text[0] = int -9934752 (0xFF686860)
+parse theme-stb-dark.5ed
+  version none
+  errors 0
+  assignments 39
+  defcolor_back[0] = int -13619152 (0xFF303030)
+  defcolor_margin[0] = int -13092808 (0xFF383838)
+  defcolor_margin_hover[0] = int -12566464 (0xFF404040)
+  defcolor_margin_active[0] = int -12040120 (0xFF484848)
+  defcolor_list_item[0] = compound 2 {
+    ref defcolor_margin[0]
+    ref defcolor_back[0]
+  }
+  defcolor_list_item_hover[0] = compound 2 {
+    ref defcolor_margin_hover[0]
+    ref defcolor_margin[0]
+  }
+  defcolor_list_item_active[0] = compound 2 {
+    ref defcolor_margin_active[0]
+    ref defcolor_margin_active[0]
+  }
+  defcolor_cursor[0] = compound 2 {
+    int -2236963 (0xFFDDDDDD)
+    int -2232080 (0xFFDDF0F0)
+  }
+  defcolor_at_cursor[0] = ref defcolor_back[0]
+  defcolor_highlight_cursor_line[0] = int -13092808 (0xFF383838)
+  defcolor_mark[0] = int -8355712 (0xFF808080)
+  defcolor_highlight[0] = int -16752512 (0xFF006080)
+  defcolor_at_highlight[0] = ref defcolor_back[0]
+  defcolor_text_default[0] = int -5592406 (0xFFAAAAAA)
+  defcolor_comment[0] = int -9781248 (0xFF6AC000)
+  defcolor_comment_pop[0] = compound 2 {
+    int -15429612 (0xFF149014)
+    int -5633526 (0xFFAA0A0A)
+  }
+  defcolor_keyword[0] = ref defcolor_text_default[0]
+  defcolor_str_constant[0] = ref defcolor_text_default[0]
+  defcolor_char_constant[0] = ref defcolor_str_constant[0]
+  defcolor_int_constant[0] = ref defcolor_str_constant[0]
+  defcolor_float_constant[0] = ref defcolor_str_constant[0]
+  defcolor_bool_constant[0] = ref defcolor_str_constant[0]
+  defcolor_include[0] = ref defcolor_str_constant[0]
+  defcolor_preproc[0] = ref defcolor_text_default[0]
+  defcolor_special_character[0] = int -65536 (0xFFFF0000)
+  defcolor_ghost_character[0] = int -9605779 (0xFF6D6D6D)
+  defcolor_paste[0] = int -16711681 (0xFF00FFFF)
+  defcolor_undo[0] = int -65281 (0xFFFF00FF)
+  defcolor_highlight_junk[0] = int -12050400 (0xFF482020)
+  defcolor_highlight_white[0] = int -13092808 (0xFF383838)
+  defcolor_bar[0] = int -10461088 (0xFF606060)
+  defcolor_bar_active[0] = int -12698050 (0xFF3E3E3E)
+  defcolor_base[0] = int -16777216 (0xFF000000)
+  defcolor_pop1[0] = int -16731952 (0xFF00B0D0)
+  defcolor_pop2[0] = int -50688 (0xFFFF3A00)
+  defcolor_back_cycle[0] = compound 4 {
+    int 111149056 (0x06A00000)
+    int 100704256 (0x0600A000)
+    int 100663456 (0x060000A0)
+    int 111190016 (0x06A0A000)
+  }
+  defcolor_text_cycle[0] = compound 4 {
+    int -5633526 (0xFFAA0A0A)
+    int -15429612 (0xFF149014)
+    int -16752472 (0xFF0060A8)
+    int -7303168 (0xFF909000)
+  }
+  defcolor_line_numbers_back[0] = int -8355712 (0xFF808080)
+  defcolor_line_numbers_text[0] = int -13619152 (0xFF303030)
+parse theme-stb.5ed
+  version none
+  errors 0
+  assignments 39
+  defcolor_back[0] = int -2697514 (0xFFD6D6D6)
+  defcolor_margin[0] = int -6381922 (0xFF9E9E9E)
+  defcolor_margin_hover[0] = int -8487298 (0xFF7E7E7E)
+  defcolor_margin_active[0] = int -10724260 (0xFF5C5C5C)
+  defcolor_list_item[0] = compound 2 {
+    ref defcolor_margin[0]
+    ref defcolor_back[0]
+  }
+  defcolor_list_item_hover[0] = compound 2 {
+    ref defcolor_margin_hover[0]
+    ref defcolor_margin[0]
+  }
+  defcolor_list_item_active[0] = compound 2 {
+    ref defcolor_margin_active[0]
+    ref defcolor_margin_active[0]
+  }
+  defcolor_cursor[0] = compound 2 {
+    int -16777216 (0xFF000000)
+    int -16768992 (0xFF002020)
+  }
+  defcolor_at_cursor[0] = ref defcolor_back[0]
+  defcolor_highlight_cursor_line[0] = int -4408132 (0xFFBCBCBC)
+  defcolor_mark[0] = int -11382190 (0xFF525252)
+  defcolor_highlight[0] = int -16759553 (0xFF0044FF)
+  defcolor_at_highlight[0] = ref defcolor_back[0]
+  defcolor_text_default[0] = int -16777216 (0xFF000000)
+  defcolor_comment[0] = int -16754688 (0xFF005800)
+  defcolor_comment_pop[0] = compound 2 {
+    int -16736256 (0xFF00A000)
+    int -6291456 (0xFFA00000)
+  }
+  defcolor_keyword[0] = ref defcolor_text_default[0]
+  defcolor_str_constant[0] = ref defcolor_text_default[0]
+  defcolor_char_constant[0] = ref defcolor_str_constant[0]
+  defcolor_int_constant[0] = ref defcolor_str_constant[0]
+  defcolor_float_constant[0] = ref defcolor_str_constant[0]
+  defcolor_bool_constant[0] = ref defcolor_str_constant[0]
+  defcolor_include[0] = ref defcolor_str_constant[0]
+  defcolor_preproc[0] = ref defcolor_text_default[0]
+  defcolor_special_character[0] = int -6684672 (0xFF9A0000)
+  defcolor_ghost_character[0] = int -9737365 (0xFF6B6B6B)
+  defcolor_paste[0] = int -16729928 (0xFF00B8B8)
+  defcolor_undo[0] = int -4718408 (0xFFB800B8)
+  defcolor_highlight_junk[0] = int -34696 (0xFFFF7878)
+  defcolor_highlight_white[0] = int -4408132 (0xFFBCBCBC)
+  defcolor_bar[0] = int -10461088 (0xFF606060)
+  defcolor_bar_active[0] = int -12698050 (0xFF3E3E3E)
+  defcolor_base[0] = int -16777216 (0xFF000000)
+  defcolor_pop1[0] = int -15658532 (0xFF1111DC)
+  defcolor_pop2[0] = int -1571579 (0xFFE80505)
+  defcolor_back_cycle[0] = compound 4 {
+    int 278921216 (0x10A00000)
+    int 268476416 (0x1000A000)
+    int 268435616 (0x100000A0)
+    int 278962176 (0x10A0A000)
+  }
+  defcolor_text_cycle[0] = compound 4 {
+    int -6291456 (0xFFA00000)
+    int -16736256 (0xFF00A000)
+    int -16777056 (0xFF0000A0)
+    int -6250496 (0xFFA0A000)
+  }
+  defcolor_line_numbers_back[0] = int -8355712 (0xFF808080)
+  defcolor_line_numbers_text[0] = int -2697514 (0xFFD6D6D6)
+parse theme-strange.5ed
+  version none
+  errors 0
+  assignments 39
+  defcolor_back[0] = int -15329770 (0xFF161616)
+  defcolor_margin[0] = int -10459760 (0xFF606590)
+  defcolor_margin_hover[0] = int -10459760 (0xFF606590)
+  defcolor_margin_active[0] = int -6645273 (0xFF9A99E7)
+  defcolor_list_item[0] = compound 2 {
+    ref defcolor_margin[0]
+    ref defcolor_back[0]
+  }
+  defcolor_list_item_hover[0] = compound 2 {
+    ref defcolor_margin_hover[0]
+    ref defcolor_margin[0]
+  }
+  defcolor_list_item_active[0] = compound 2 {
+    ref defcolor_margin_active[0]
+    ref defcolor_margin_active[0]
+  }
+  defcolor_cursor[0] = compound 2 {
+    int -2527706 (0xFFD96E26)
+    int -2500314 (0xFFD9D926)
+  }
+  defcolor_at_cursor[0] = ref defcolor_back[0]
+  defcolor_highlight_cursor_line[0] = int -16768478 (0xFF002222)
+  defcolor_mark[0] = int -8355712 (0xFF808080)
+  defcolor_highlight[0] = int -9423847 (0xFF703419)
+  defcolor_at_highlight[0] = int -3298691 (0xFFCDAA7D)
+  defcolor_text_default[0] = int -1 (0xFFFFFFFF)
+  defcolor_comment[0] = int -11509879 (0xFF505F89)
+  defcolor_comment_pop[0] = compound 2 {
+    int -16715776 (0xFF00F000)
+    int -1048576 (0xFFF00000)
+  }
+  defcolor_keyword[0] = int -5599833 (0xFFAA8DA7)
+  defcolor_str_constant[0] = int -6645273 (0xFF9A99E7)
+  defcolor_char_constant[0] = ref defcolor_str_constant[0]
+  defcolor_include[0] = ref defcolor_str_constant[0]
+  defcolor_int_constant[0] = int -16745472 (0xFF007C00)
+  defcolor_float_constant[0] = ref defcolor_int_constant[0]
+  defcolor_bool_constant[0] = ref defcolor_int_constant[0]
+  defcolor_preproc[0] = int -10459760 (0xFF606590)
+  defcolor_special_character[0] = int -65536 (0xFFFF0000)
+  defcolor_ghost_character[0] = int -7697782 (0xFF8A8A8A)
+  defcolor_paste[0] = int -17664 (0xFFFFBB00)
+  defcolor_undo[0] = int -8388515 (0xFF80005D)
+  defcolor_highlight_junk[0] = int -12976128 (0xFF3A0000)
+  defcolor_highlight_white[0] = int -16762310 (0xFF003A3A)
+  defcolor_bar[0] = int -6645273 (0xFF9A99E7)
+  defcolor_bar_active[0] = int -6645273 (0xFF9A99E7)
+  defcolor_base[0] = int -16777216 (0xFF000000)
+  defcolor_pop1[0] = int -16527604 (0xFF03CF0C)
+  defcolor_pop2[0] = int -65536 (0xFFFF0000)
+  defcolor_back_cycle[0] = compound 4 {
+    int 211812352 (0x0CA00000)
+    int 201367552 (0x0C00A000)
+    int 201326752 (0x0C0000A0)
+    int 211853312 (0x0CA0A000)
+  }
+  defcolor_text_cycle[0] = compound 4 {
+    int -1048576 (0xFFF00000)
+    int -16715776 (0xFF00F000)
+    int -16744208 (0xFF0080F0)
+    int -987136 (0xFFF0F000)
+  }
+  defcolor_line_numbers_back[0] = int -14277082 (0xFF262626)
+  defcolor_line_numbers_text[0] = int -7831360 (0xFF8880C0)
+parse theme-sunlight.5ed
+  version none
+  errors 0
+  assignments 39
+  defcolor_back[0] = int -2107952 (0xFFDFD5D0)
+  defcolor_margin[0] = int -3684409 (0xFFC7C7C7)
+  defcolor_margin_hover[0] = int -4210753 (0xFFBFBFBF)
+  defcolor_margin_active[0] = int -4737097 (0xFFB7B7B7)
+  defcolor_list_item[0] = compound 2 {
+    ref defcolor_margin[0]
+    ref defcolor_back[0]
+  }
+  defcolor_list_item_hover[0] = compound 2 {
+    ref defcolor_margin_hover[0]
+    ref defcolor_margin[0]
+  }
+  defcolor_list_item_active[0] = compound 2 {
+    ref defcolor_margin_active[0]
+    ref defcolor_margin_active[0]
+  }
+  defcolor_cursor[0] = compound 2 {
+    int -14540254 (0xFF222222)
+    int -12311996 (0xFF442244)
+  }
+  defcolor_at_cursor[0] = ref defcolor_back[0]
+  defcolor_highlight_cursor_line[0] = int -3684409 (0xFFC7C7C7)
+  defcolor_mark[0] = int -8816263 (0xFF797979)
+  defcolor_highlight[0] = int -26247 (0xFFFF9979)
+  defcolor_at_highlight[0] = ref defcolor_back[0]
+  defcolor_text_default[0] = int -12105905 (0xFF47474F)
+  defcolor_comment[0] = int -6995969 (0xFF953FFF)
+  defcolor_comment_pop[0] = compound 2 {
+    int -16728016 (0xFF00C030)
+    int -1048576 (0xFFF00000)
+  }
+  defcolor_keyword[0] = int -16768427 (0xFF002255)
+  defcolor_str_constant[0] = int -1564448 (0xFFE820E0)
+  defcolor_char_constant[0] = ref defcolor_str_constant[0]
+  defcolor_int_constant[0] = int -15689712 (0xFF109810)
+  defcolor_float_constant[0] = ref defcolor_int_constant[0]
+  defcolor_bool_constant[0] = ref defcolor_int_constant[0]
+  defcolor_include[0] = int -1044240 (0xFFF010F0)
+  defcolor_preproc[0] = int -16777216 (0xFF000000)
+  defcolor_special_character[0] = int -65281 (0xFFFF00FF)
+  defcolor_ghost_character[0] = int -7171438 (0xFF929292)
+  defcolor_paste[0] = int -65536 (0xFFFF0000)
+  defcolor_undo[0] = int -16711936 (0xFF00FF00)
+  defcolor_highlight_junk[0] = int -4726817 (0xFFB7DFDF)
+  defcolor_highlight_white[0] = int -3684409 (0xFFC7C7C7)
+  defcolor_bar[0] = int -7303024 (0xFF909090)
+  defcolor_bar_active[0] = int -4079167 (0xFFC1C1C1)
+  defcolor_base[0] = int -1 (0xFFFFFFFF)
+  defcolor_pop1[0] = int -45265 (0xFFFF4F2F)
+  defcolor_pop2[0] = int -16726529 (0xFF00C5FF)
+  defcolor_back_cycle[0] = compound 4 {
+    int 346030080 (0x14A00000)
+    int 335585280 (0x1400A000)
+    int 335544480 (0x140000A0)
+    int 346071040 (0x14A0A000)
+  }
+  defcolor_text_cycle[0] = compound 4 {
+    int -1048576 (0xFFF00000)
+    int -16728016 (0xFF00C030)
+    int -16776976 (0xFF0000F0)
+    int -987136 (0xFFF0F000)
+  }
+  defcolor_line_numbers_back[0] = int -3684409 (0xFFC7C7C7)
+  defcolor_line_numbers_text[0] = int -7895153 (0xFF87878F)
+parse theme-twilight.5ed
+  version none
+  errors 0
+  assignments 39
+  defcolor_back[0] = int -16184046 (0xFF090D12)
+  defcolor_margin[0] = int -15063500 (0xFF1A2634)
+  defcolor_margin_hover[0] = int -13811365 (0xFF2D415B)
+  defcolor_margin_active[0] = int -12558974 (0xFF405D82)
+  defcolor_list_item[0] = compound 2 {
+    ref defcolor_margin[0]
+    ref defcolor_back[0]
+  }
+  defcolor_list_item_hover[0] = compound 2 {
+    ref defcolor_margin_hover[0]
+    ref defcolor_margin[0]
+  }
+  defcolor_list_item_active[0] = compound 2 {
+    ref defcolor_margin_active[0]
+    ref defcolor_margin_active[0]
+  }
+  defcolor_cursor[0] = compound 2 {
+    int -1120256 (0xFFEEE800)
+    int -1179416 (0xFFEE00E8)
+  }
+  defcolor_at_cursor[0] = ref defcolor_back[0]
+  defcolor_highlight_cursor_line[0] = int -15063500 (0xFF1A2634)
+  defcolor_mark[0] = int -7624500 (0xFF8BA8CC)
+  defcolor_highlight[0] = int -16549253 (0xFF037A7B)
+  defcolor_at_highlight[0] = ref defcolor_back[0]
+  defcolor_text_default[0] = int -4734562 (0xFFB7C19E)
+  defcolor_comment[0] = int -14619408 (0xFF20ECF0)
+  defcolor_comment_pop[0] = compound 2 {
+    int -16728016 (0xFF00C030)
+    int -1048576 (0xFFF00000)
+  }
+  defcolor_keyword[0] = int -2594551 (0xFFD86909)
+  defcolor_str_constant[0] = int -3872163 (0xFFC4EA5D)
+  defcolor_char_constant[0] = ref defcolor_str_constant[0]
+  defcolor_int_constant[0] = ref defcolor_str_constant[0]
+  defcolor_float_constant[0] = ref defcolor_str_constant[0]
+  defcolor_bool_constant[0] = ref defcolor_str_constant[0]
+  defcolor_include[0] = ref defcolor_str_constant[0]
+  defcolor_preproc[0] = ref defcolor_text_default[0]
+  defcolor_special_character[0] = int -65536 (0xFFFF0000)
+  defcolor_ghost_character[0] = int -12170931 (0xFF46494D)
+  defcolor_paste[0] = int -2232832 (0xFFDDEE00)
+  defcolor_undo[0] = int -16720402 (0xFF00DDEE)
+  defcolor_highlight_junk[0] = int -12976128 (0xFF3A0000)
+  defcolor_highlight_white[0] = int -15392982 (0xFF151F2A)
+  defcolor_bar[0] = int -13541784 (0xFF315E68)
+  defcolor_bar_active[0] = int -15778746 (0xFF0F3C46)
+  defcolor_base[0] = int -16777216 (0xFF000000)
+  defcolor_pop1[0] = int -14942452 (0xFF1BFF0C)
+  defcolor_pop2[0] = int -57331 (0xFFFF200D)
+  defcolor_back_cycle[0] = compound 4 {
+    int 245366784 (0x0EA00000)
+    int 218144768 (0x0D00A000)
+    int 218103968 (0x0D0000A0)
+    int 245407744 (0x0EA0A000)
+  }
+  defcolor_text_cycle[0] = compound 4 {
+    int -1048576 (0xFFF00000)
+    int -16728016 (0xFF00C030)
+    int -16760592 (0xFF0040F0)
+    int -5197824 (0xFFB0B000)
+  }
+  defcolor_line_numbers_back[0] = int -15063500 (0xFF1A2634)
+  defcolor_line_numbers_text[0] = int -9469570 (0xFF6F817E)
+parse theme-wombat.5ed
+  version none
+  errors 0
+  assignments 39
+  defcolor_back[0] = int -14408668 (0xFF242424)
+  defcolor_margin[0] = int -15198184 (0xFF181818)
+  defcolor_margin_hover[0] = int -14342875 (0xFF252525)
+  defcolor_margin_active[0] = int -13487566 (0xFF323232)
+  defcolor_list_item[0] = compound 2 {
+    ref defcolor_margin[0]
+    ref defcolor_back[0]
+  }
+  defcolor_list_item_hover[0] = compound 2 {
+    ref defcolor_margin_hover[0]
+    ref defcolor_margin[0]
+  }
+  defcolor_list_item_active[0] = compound 2 {
+    ref defcolor_margin_active[0]
+    ref defcolor_margin_active[0]
+  }
+  defcolor_cursor[0] = compound 2 {
+    int -10132123 (0xFF656565)
+    int -10141595 (0xFF654065)
+  }
+  defcolor_highlight[0] = int -10264474 (0xFF636066)
+  defcolor_mark[0] = ref defcolor_cursor[0]
+  defcolor_text_default[0] = int -1842985 (0xFFE3E0D7)
+  defcolor_at_cursor[0] = ref defcolor_back[0]
+  defcolor_highlight_cursor_line[0] = int -13092808 (0xFF383838)
+  defcolor_at_highlight[0] = int -2652161 (0xFFD787FF)
+  defcolor_comment[0] = int -6514290 (0xFF9C998E)
+  defcolor_comment_pop[0] = compound 2 {
+    int -16736256 (0xFF00A000)
+    int -6291456 (0xFFA00000)
+  }
+  defcolor_keyword[0] = int -7816970 (0xFF88B8F6)
+  defcolor_str_constant[0] = int -6953900 (0xFF95E454)
+  defcolor_char_constant[0] = int -2827897 (0xFFD4D987)
+  defcolor_int_constant[0] = int -1738387 (0xFFE5796D)
+  defcolor_float_constant[0] = ref defcolor_int_constant[0]
+  defcolor_bool_constant[0] = int -2827897 (0xFFD4D987)
+  defcolor_include[0] = ref defcolor_str_constant[0]
+  defcolor_preproc[0] = ref defcolor_int_constant[0]
+  defcolor_special_character[0] = ref defcolor_int_constant[0]
+  defcolor_ghost_character[0] = ref defcolor_char_constant[0]
+  defcolor_paste[0] = ref defcolor_ghost_character[0]
+  defcolor_undo[0] = ref defcolor_keyword[0]
+  defcolor_highlight_junk[0] = int -8709010 (0xFF7B1C6E)
+  defcolor_highlight_white[0] = int -12699287 (0xFF3E3969)
+  defcolor_bar[0] = int -7829368 (0xFF888888)
+  defcolor_bar_active[0] = int -10066330 (0xFF666666)
+  defcolor_base[0] = int -16777216 (0xFF000000)
+  defcolor_pop1[0] = int -12822564 (0xFF3C57DC)
+  defcolor_pop2[0] = ref defcolor_highlight_junk[0]
+  defcolor_back_cycle[0] = compound 4 {
+    int 278921216 (0x10A00000)
+    int 201367552 (0x0C00A000)
+    int 201326752 (0x0C0000A0)
+    int 211853312 (0x0CA0A000)
+  }
+  defcolor_text_cycle[0] = compound 4 {
+    int -6291456 (0xFFA00000)
+    int -16736256 (0xFF00A000)
+    int -16764744 (0xFF0030B8)
+    int -6250496 (0xFFA0A000)
+  }
+  defcolor_line_numbers_back[0] = int -14671840 (0xFF202020)
+  defcolor_line_numbers_text[0] = int -9211801 (0xFF737067)
+color ids 38
+themes 11
+theme (built-in default)
+  count 39
+  0 <unnamed> = 0xFF90B080
+  1 defcolor_bar = 0xFF888888
+  2 defcolor_base = 0xFF000000
+  3 defcolor_pop1 = 0xFF3C57DC
+  4 defcolor_pop2 = 0xFFFF0000
+  5 defcolor_back = 0xFF0C0C0C
+  6 defcolor_margin = 0xFF181818
+  7 defcolor_margin_hover = 0xFF252525
+  8 defcolor_margin_active = 0xFF323232
+  9 defcolor_list_item = 0xFF181818 0xFF0C0C0C
+  10 defcolor_list_item_hover = 0xFF252525 0xFF181818
+  11 defcolor_list_item_active = 0xFF323232 0xFF323232
+  12 defcolor_cursor = 0xFF00EE00 0xFFEE7700
+  13 defcolor_at_cursor = 0xFF0C0C0C
+  14 defcolor_highlight_cursor_line = 0xFF1E1E1E
+  15 defcolor_highlight = 0xFFDDEE00
+  16 defcolor_at_highlight = 0xFFFF44DD
+  17 defcolor_mark = 0xFF494949
+  18 defcolor_text_default = 0xFF90B080
+  19 defcolor_comment = 0xFF2090F0
+  20 defcolor_comment_pop = 0xFF00A000 0xFFA00000
+  21 defcolor_keyword = 0xFFD08F20
+  22 defcolor_str_constant = 0xFF50FF30
+  23 defcolor_char_constant = 0xFF50FF30
+  24 defcolor_int_constant = 0xFF50FF30
+  25 defcolor_float_constant = 0xFF50FF30
+  26 defcolor_bool_constant = 0xFF50FF30
+  27 defcolor_preproc = 0xFFA0B8A0
+  28 defcolor_include = 0xFF50FF30
+  29 defcolor_special_character = 0xFFFF0000
+  30 defcolor_ghost_character = 0xFF4E5E46
+  31 defcolor_highlight_junk = 0xFF3A0000
+  32 defcolor_highlight_white = 0xFF003A3A
+  33 defcolor_paste = 0xFFDDEE00
+  34 defcolor_undo = 0xFF00DDEE
+  35 defcolor_back_cycle = 0xFF130707 0xFF071307 0xFF070713 0xFF131307
+  36 defcolor_text_cycle = 0xFFA00000 0xFF00A000 0xFF0030B0 0xFFA0A000
+  37 defcolor_line_numbers_back = 0xFF101010
+  38 defcolor_line_numbers_text = 0xFF404040
+theme theme-5ed
+  count 39
+  0 <unnamed> = 0xFF990099
+  1 defcolor_bar = 0xFF888888
+  2 defcolor_base = 0xFF000000
+  3 defcolor_pop1 = 0xFF3C57DC
+  4 defcolor_pop2 = 0xFFFF0000
+  5 defcolor_back = 0xFF0C0C0C
+  6 defcolor_margin = 0xFF181818
+  7 defcolor_margin_hover = 0xFF252525
+  8 defcolor_margin_active = 0xFF323232
+  9 defcolor_list_item = 0xFF181818 0xFF0C0C0C
+  10 defcolor_list_item_hover = 0xFF252525 0xFF181818
+  11 defcolor_list_item_active = 0xFF323232 0xFF323232
+  12 defcolor_cursor = 0xFF00EE00 0xFFEE7700
+  13 defcolor_at_cursor = 0xFF0C0C0C
+  14 defcolor_highlight_cursor_line = 0xFF1E1E1E
+  15 defcolor_highlight = 0xFFDDEE00
+  16 defcolor_at_highlight = 0xFFFF44DD
+  17 defcolor_mark = 0xFF494949
+  18 defcolor_text_default = 0xFF90B080
+  19 defcolor_comment = 0xFF2090F0
+  20 defcolor_comment_pop = 0xFF00A000 0xFFA00000
+  21 defcolor_keyword = 0xFFD08F20
+  22 defcolor_str_constant = 0xFF50FF30
+  23 defcolor_char_constant = 0xFF50FF30
+  24 defcolor_int_constant = 0xFF50FF30
+  25 defcolor_float_constant = 0xFF50FF30
+  26 defcolor_bool_constant = 0xFF50FF30
+  27 defcolor_preproc = 0xFF90B080
+  28 defcolor_include = 0xFF50FF30
+  29 defcolor_special_character = 0xFFFF0000
+  30 defcolor_ghost_character = 0xFF4E5E46
+  31 defcolor_highlight_junk = 0xFF3A0000
+  32 defcolor_highlight_white = 0xFF003A3A
+  33 defcolor_paste = 0xFFDDEE00
+  34 defcolor_undo = 0xFF00DDEE
+  35 defcolor_back_cycle = 0x10A00000 0x0C00A000 0x0C0000A0 0x0CA0A000
+  36 defcolor_text_cycle = 0xFFA00000 0xFF00A000 0xFF0030B0 0xFFA0A000
+  37 defcolor_line_numbers_back = 0xFF101010
+  38 defcolor_line_numbers_text = 0xFF404040
+theme theme-fleury
+  count 39
+  0 <unnamed> = 0xFF990099
+  1 defcolor_bar = 0xFF000000
+  2 defcolor_base = 0xFFFCAA05
+  3 defcolor_pop1 = 0xFFDE8150
+  4 defcolor_pop2 = 0xFFFF0000
+  5 defcolor_back = 0xFF020202
+  6 defcolor_margin = 0xFF222425
+  7 defcolor_margin_hover = 0xFF63523D
+  8 defcolor_margin_active = 0xFF63523D
+  9 defcolor_list_item = 0xFF222425 0xFF020202
+  10 defcolor_list_item_hover = 0xFF362E25 0xFF222425
+  11 defcolor_list_item_active = 0xFF63523D 0xFF222425
+  12 defcolor_cursor = 0xFF00EE00 0xFFE0741B 0xFF1BE094 0xFFBA60C4
+  13 defcolor_at_cursor = 0xFF0C0C0C
+  14 defcolor_highlight_cursor_line = 0xFF1E1E1E
+  15 defcolor_highlight = 0xFF303040
+  16 defcolor_at_highlight = 0xFFFF44DD
+  17 defcolor_mark = 0xFF494949
+  18 defcolor_text_default = 0xFFB99468
+  19 defcolor_comment = 0xFF666666
+  20 defcolor_comment_pop = 0xFF2AB34F 0xFFDB2828
+  21 defcolor_keyword = 0xFFF0C674
+  22 defcolor_str_constant = 0xFFFFA900
+  23 defcolor_char_constant = 0xFFFFA900
+  24 defcolor_int_constant = 0xFFFFA900
+  25 defcolor_float_constant = 0xFFFFA900
+  26 defcolor_bool_constant = 0xFFFFA900
+  27 defcolor_preproc = 0xFFDC7575
+  28 defcolor_include = 0xFFFFA900
+  29 defcolor_special_character = 0xFFFF0000
+  30 defcolor_ghost_character = 0xFF4E5E46
+  31 defcolor_highlight_junk = 0xFF3A0000
+  32 defcolor_highlight_white = 0xFF003A3A
+  33 defcolor_paste = 0xFFDDEE00
+  34 defcolor_undo = 0xFF00DDEE
+  35 defcolor_back_cycle = 0xFF020202 0xFF020202 0xFF020202 0xFF020202 0xFF020202 0xFF020202 0xFF020202 0xFF100202 0xFF300202 0xFF500202 0xFF700202
+  36 defcolor_text_cycle = 0xFFA00000 0xFF00A000 0xFF0030B0 0xFFA0A000
+  37 defcolor_line_numbers_back = 0xFF101010
+  38 defcolor_line_numbers_text = 0xFF404040
+theme theme-handmade-hero
+  count 39
+  0 <unnamed> = 0xFF990099
+  1 defcolor_bar = 0xFFCACACA
+  2 defcolor_base = 0xFF000000
+  3 defcolor_pop1 = 0xFF03CF0C
+  4 defcolor_pop2 = 0xFFFF0000
+  5 defcolor_back = 0xFF161616
+  6 defcolor_margin = 0xFF262626
+  7 defcolor_margin_hover = 0xFF333333
+  8 defcolor_margin_active = 0xFF404040
+  9 defcolor_list_item = 0xFF262626 0xFF161616
+  10 defcolor_list_item_hover = 0xFF333333 0xFF262626
+  11 defcolor_list_item_active = 0xFF404040 0xFF404040
+  12 defcolor_cursor = 0xFF40FF40 0xFFFF4040
+  13 defcolor_at_cursor = 0xFF161616
+  14 defcolor_highlight_cursor_line = 0xFF121E12
+  15 defcolor_highlight = 0xFF703419
+  16 defcolor_at_highlight = 0xFFCDAA7D
+  17 defcolor_mark = 0xFF808080
+  18 defcolor_text_default = 0xFFA08563
+  19 defcolor_comment = 0xFF7D7D7D
+  20 defcolor_comment_pop = 0xFF00A000 0xFFA00000
+  21 defcolor_keyword = 0xFFCD950C
+  22 defcolor_str_constant = 0xFF6B8E23
+  23 defcolor_char_constant = 0xFF6B8E23
+  24 defcolor_int_constant = 0xFF6B8E23
+  25 defcolor_float_constant = 0xFF6B8E23
+  26 defcolor_bool_constant = 0xFF6B8E23
+  27 defcolor_preproc = 0xFFDAB98F
+  28 defcolor_include = 0xFF6B8E23
+  29 defcolor_special_character = 0xFFFF0000
+  30 defcolor_ghost_character = 0xFF5B4D3C
+  31 defcolor_highlight_junk = 0xFF3A0000
+  32 defcolor_highlight_white = 0xFF003A3A
+  33 defcolor_paste = 0xFFFFBB00
+  34 defcolor_undo = 0xFF80005D
+  35 defcolor_back_cycle = 0x0CA00000 0x0800A000 0x080000A0 0x08A0A000
+  36 defcolor_text_cycle = 0xFFA00000 0xFF00A000 0xFF0020B0 0xFFA0A000
+  37 defcolor_line_numbers_back = 0xFF202020
+  38 defcolor_line_numbers_text = 0xFF484848
+theme theme-hjortshoej
+  count 39
+  0 <unnamed> = 0xFF990099
+  1 defcolor_bar = 0xFF606060
+  2 defcolor_base = 0xFFFFFFFF
+  3 defcolor_pop1 = 0xFF007E00
+  4 defcolor_pop2 = 0xFFE80505
+  5 defcolor_back = 0xFFF0F0F0
+  6 defcolor_margin = 0xFF9E9E9E
+  7 defcolor_margin_hover = 0xFF7E7E7E
+  8 defcolor_margin_active = 0xFF5C5C5C
+  9 defcolor_list_item = 0xFF9E9E9E 0xFFF0F0F0
+  10 defcolor_list_item_hover = 0xFF7E7E7E 0xFF9E9E9E
+  11 defcolor_list_item_active = 0xFF5C5C5C 0xFF5C5C5C
+  12 defcolor_cursor = 0xFF000000 0xFF008080
+  13 defcolor_at_cursor = 0xFFD6D6D6
+  14 defcolor_highlight_cursor_line = 0xFFB8B098
+  15 defcolor_highlight = 0xFFB87600
+  16 defcolor_at_highlight = 0xFF000000
+  17 defcolor_mark = 0xFF525252
+  18 defcolor_text_default = 0xFF000000
+  19 defcolor_comment = 0xFF007E00
+  20 defcolor_comment_pop = 0xFF20D020 0xFFF01010
+  21 defcolor_keyword = 0xFF8B4303
+  22 defcolor_str_constant = 0xFF7C0000
+  23 defcolor_char_constant = 0xFF7C0000
+  24 defcolor_int_constant = 0xFF007C00
+  25 defcolor_float_constant = 0xFF007C00
+  26 defcolor_bool_constant = 0xFF007C00
+  27 defcolor_preproc = 0xFF0000FF
+  28 defcolor_include = 0xFF7C0000
+  29 defcolor_special_character = 0xFF9A0000
+  30 defcolor_ghost_character = 0xFF6B6B6B
+  31 defcolor_highlight_junk = 0xFF482020
+  32 defcolor_highlight_white = 0xFF383838
+  33 defcolor_paste = 0xFF00FFFF
+  34 defcolor_undo = 0xFFFF00FF
+  35 defcolor_back_cycle = 0x1CA00000 0x1C00A000 0x1C0000A0 0x1CA0A000
+  36 defcolor_text_cycle = 0xFFF01010 0xFF20D020 0xFF0000F0 0xFFD0D000
+  37 defcolor_line_numbers_back = 0xFFD0D0D0
+  38 defcolor_line_numbers_text = 0xFF404040
+theme theme-midnight
+  count 39
+  0 <unnamed> = 0xFF990099
+  1 defcolor_bar = 0xFF606060
+  2 defcolor_base = 0xFF000000
+  3 defcolor_pop1 = 0xFF00B0D0
+  4 defcolor_pop2 = 0xFFFF3A00
+  5 defcolor_back = 0xFF202020
+  6 defcolor_margin = 0xFF383838
+  7 defcolor_margin_hover = 0xFF404040
+  8 defcolor_margin_active = 0xFF484848
+  9 defcolor_list_item = 0xFF383838 0xFF202020
+  10 defcolor_list_item_hover = 0xFF404040 0xFF383838
+  11 defcolor_list_item_active = 0xFF484848 0xFF484848
+  12 defcolor_cursor = 0xFFDDDDDD 0xFFDD7777
+  13 defcolor_at_cursor = 0xFF202020
+  14 defcolor_highlight_cursor_line = 0xFF383838
+  15 defcolor_highlight = 0xFF006080
+  16 defcolor_at_highlight = 0xFF202020
+  17 defcolor_mark = 0xFF808080
+  18 defcolor_text_default = 0xFFB8B8B0
+  19 defcolor_comment = 0xFF6AC000
+  20 defcolor_comment_pop = 0xFF20D020 0xFFF01010
+  21 defcolor_keyword = 0xFFFFDDAA
+  22 defcolor_str_constant = 0xFFFFDDAA
+  23 defcolor_char_constant = 0xFFFFDDAA
+  24 defcolor_int_constant = 0xFFFFDDAA
+  25 defcolor_float_constant = 0xFFFFDDAA
+  26 defcolor_bool_constant = 0xFFFFDDAA
+  27 defcolor_preproc = 0xFFFFFFFF
+  28 defcolor_include = 0xFFFFDDAA
+  29 defcolor_special_character = 0xFFFF0000
+  30 defcolor_ghost_character = 0xFF6D6D6D
+  31 defcolor_highlight_junk = 0xFF482020
+  32 defcolor_highlight_white = 0xFF383838
+  33 defcolor_paste = 0xFF00FFFF
+  34 defcolor_undo = 0xFFFF00FF
+  35 defcolor_back_cycle = 0x08A00000 0x0800A000 0x080000A0 0x08A0A000
+  36 defcolor_text_cycle = 0xFFF01010 0xFF20D020 0xFF0080E0 0xFFD0D000
+  37 defcolor_line_numbers_back = 0xFF383838
+  38 defcolor_line_numbers_text = 0xFF686860
+theme theme-stb-dark
+  count 39
+  0 <unnamed> = 0xFF990099
+  1 defcolor_bar = 0xFF606060
+  2 defcolor_base = 0xFF000000
+  3 defcolor_pop1 = 0xFF00B0D0
+  4 defcolor_pop2 = 0xFFFF3A00
+  5 defcolor_back = 0xFF303030
+  6 defcolor_margin = 0xFF383838
+  7 defcolor_margin_hover = 0xFF404040
+  8 defcolor_margin_active = 0xFF484848
+  9 defcolor_list_item = 0xFF383838 0xFF303030
+  10 defcolor_list_item_hover = 0xFF404040 0xFF383838
+  11 defcolor_list_item_active = 0xFF484848 0xFF484848
+  12 defcolor_cursor = 0xFFDDDDDD 0xFFDDF0F0
+  13 defcolor_at_cursor = 0xFF303030
+  14 defcolor_highlight_cursor_line = 0xFF383838
+  15 defcolor_highlight = 0xFF006080
+  16 defcolor_at_highlight = 0xFF303030
+  17 defcolor_mark = 0xFF808080
+  18 defcolor_text_default = 0xFFAAAAAA
+  19 defcolor_comment = 0xFF6AC000
+  20 defcolor_comment_pop = 0xFF149014 0xFFAA0A0A
+  21 defcolor_keyword = 0xFFAAAAAA
+  22 defcolor_str_constant = 0xFFAAAAAA
+  23 defcolor_char_constant = 0xFFAAAAAA
+  24 defcolor_int_constant = 0xFFAAAAAA
+  25 defcolor_float_constant = 0xFFAAAAAA
+  26 defcolor_bool_constant = 0xFFAAAAAA
+  27 defcolor_preproc = 0xFFAAAAAA
+  28 defcolor_include = 0xFFAAAAAA
+  29 defcolor_special_character = 0xFFFF0000
+  30 defcolor_ghost_character = 0xFF6D6D6D
+  31 defcolor_highlight_junk = 0xFF482020
+  32 defcolor_highlight_white = 0xFF383838
+  33 defcolor_paste = 0xFF00FFFF
+  34 defcolor_undo = 0xFFFF00FF
+  35 defcolor_back_cycle = 0x06A00000 0x0600A000 0x060000A0 0x06A0A000
+  36 defcolor_text_cycle = 0xFFAA0A0A 0xFF149014 0xFF0060A8 0xFF909000
+  37 defcolor_line_numbers_back = 0xFF808080
+  38 defcolor_line_numbers_text = 0xFF303030
+theme theme-stb
+  count 39
+  0 <unnamed> = 0xFF990099
+  1 defcolor_bar = 0xFF606060
+  2 defcolor_base = 0xFF000000
+  3 defcolor_pop1 = 0xFF1111DC
+  4 defcolor_pop2 = 0xFFE80505
+  5 defcolor_back = 0xFFD6D6D6
+  6 defcolor_margin = 0xFF9E9E9E
+  7 defcolor_margin_hover = 0xFF7E7E7E
+  8 defcolor_margin_active = 0xFF5C5C5C
+  9 defcolor_list_item = 0xFF9E9E9E 0xFFD6D6D6
+  10 defcolor_list_item_hover = 0xFF7E7E7E 0xFF9E9E9E
+  11 defcolor_list_item_active = 0xFF5C5C5C 0xFF5C5C5C
+  12 defcolor_cursor = 0xFF000000 0xFF002020
+  13 defcolor_at_cursor = 0xFFD6D6D6
+  14 defcolor_highlight_cursor_line = 0xFFBCBCBC
+  15 defcolor_highlight = 0xFF0044FF
+  16 defcolor_at_highlight = 0xFFD6D6D6
+  17 defcolor_mark = 0xFF525252
+  18 defcolor_text_default = 0xFF000000
+  19 defcolor_comment = 0xFF005800
+  20 defcolor_comment_pop = 0xFF00A000 0xFFA00000
+  21 defcolor_keyword = 0xFF000000
+  22 defcolor_str_constant = 0xFF000000
+  23 defcolor_char_constant = 0xFF000000
+  24 defcolor_int_constant = 0xFF000000
+  25 defcolor_float_constant = 0xFF000000
+  26 defcolor_bool_constant = 0xFF000000
+  27 defcolor_preproc = 0xFF000000
+  28 defcolor_include = 0xFF000000
+  29 defcolor_special_character = 0xFF9A0000
+  30 defcolor_ghost_character = 0xFF6B6B6B
+  31 defcolor_highlight_junk = 0xFFFF7878
+  32 defcolor_highlight_white = 0xFFBCBCBC
+  33 defcolor_paste = 0xFF00B8B8
+  34 defcolor_undo = 0xFFB800B8
+  35 defcolor_back_cycle = 0x10A00000 0x1000A000 0x100000A0 0x10A0A000
+  36 defcolor_text_cycle = 0xFFA00000 0xFF00A000 0xFF0000A0 0xFFA0A000
+  37 defcolor_line_numbers_back = 0xFF808080
+  38 defcolor_line_numbers_text = 0xFFD6D6D6
+theme theme-strange
+  count 39
+  0 <unnamed> = 0xFF990099
+  1 defcolor_bar = 0xFF9A99E7
+  2 defcolor_base = 0xFF000000
+  3 defcolor_pop1 = 0xFF03CF0C
+  4 defcolor_pop2 = 0xFFFF0000
+  5 defcolor_back = 0xFF161616
+  6 defcolor_margin = 0xFF606590
+  7 defcolor_margin_hover = 0xFF606590
+  8 defcolor_margin_active = 0xFF9A99E7
+  9 defcolor_list_item = 0xFF606590 0xFF161616
+  10 defcolor_list_item_hover = 0xFF606590 0xFF606590
+  11 defcolor_list_item_active = 0xFF9A99E7 0xFF9A99E7
+  12 defcolor_cursor = 0xFFD96E26 0xFFD9D926
+  13 defcolor_at_cursor = 0xFF161616
+  14 defcolor_highlight_cursor_line = 0xFF002222
+  15 defcolor_highlight = 0xFF703419
+  16 defcolor_at_highlight = 0xFFCDAA7D
+  17 defcolor_mark = 0xFF808080
+  18 defcolor_text_default = 0xFFFFFFFF
+  19 defcolor_comment = 0xFF505F89
+  20 defcolor_comment_pop = 0xFF00F000 0xFFF00000
+  21 defcolor_keyword = 0xFFAA8DA7
+  22 defcolor_str_constant = 0xFF9A99E7
+  23 defcolor_char_constant = 0xFF9A99E7
+  24 defcolor_int_constant = 0xFF007C00
+  25 defcolor_float_constant = 0xFF007C00
+  26 defcolor_bool_constant = 0xFF007C00
+  27 defcolor_preproc = 0xFF606590
+  28 defcolor_include = 0xFF9A99E7
+  29 defcolor_special_character = 0xFFFF0000
+  30 defcolor_ghost_character = 0xFF8A8A8A
+  31 defcolor_highlight_junk = 0xFF3A0000
+  32 defcolor_highlight_white = 0xFF003A3A
+  33 defcolor_paste = 0xFFFFBB00
+  34 defcolor_undo = 0xFF80005D
+  35 defcolor_back_cycle = 0x0CA00000 0x0C00A000 0x0C0000A0 0x0CA0A000
+  36 defcolor_text_cycle = 0xFFF00000 0xFF00F000 0xFF0080F0 0xFFF0F000
+  37 defcolor_line_numbers_back = 0xFF262626
+  38 defcolor_line_numbers_text = 0xFF8880C0
+theme theme-sunlight
+  count 39
+  0 <unnamed> = 0xFF990099
+  1 defcolor_bar = 0xFF909090
+  2 defcolor_base = 0xFFFFFFFF
+  3 defcolor_pop1 = 0xFFFF4F2F
+  4 defcolor_pop2 = 0xFF00C5FF
+  5 defcolor_back = 0xFFDFD5D0
+  6 defcolor_margin = 0xFFC7C7C7
+  7 defcolor_margin_hover = 0xFFBFBFBF
+  8 defcolor_margin_active = 0xFFB7B7B7
+  9 defcolor_list_item = 0xFFC7C7C7 0xFFDFD5D0
+  10 defcolor_list_item_hover = 0xFFBFBFBF 0xFFC7C7C7
+  11 defcolor_list_item_active = 0xFFB7B7B7 0xFFB7B7B7
+  12 defcolor_cursor = 0xFF222222 0xFF442244
+  13 defcolor_at_cursor = 0xFFDFD5D0
+  14 defcolor_highlight_cursor_line = 0xFFC7C7C7
+  15 defcolor_highlight = 0xFFFF9979
+  16 defcolor_at_highlight = 0xFFDFD5D0
+  17 defcolor_mark = 0xFF797979
+  18 defcolor_text_default = 0xFF47474F
+  19 defcolor_comment = 0xFF953FFF
+  20 defcolor_comment_pop = 0xFF00C030 0xFFF00000
+  21 defcolor_keyword = 0xFF002255
+  22 defcolor_str_constant = 0xFFE820E0
+  23 defcolor_char_constant = 0xFFE820E0
+  24 defcolor_int_constant = 0xFF109810
+  25 defcolor_float_constant = 0xFF109810
+  26 defcolor_bool_constant = 0xFF109810
+  27 defcolor_preproc = 0xFF000000
+  28 defcolor_include = 0xFFF010F0
+  29 defcolor_special_character = 0xFFFF00FF
+  30 defcolor_ghost_character = 0xFF929292
+  31 defcolor_highlight_junk = 0xFFB7DFDF
+  32 defcolor_highlight_white = 0xFFC7C7C7
+  33 defcolor_paste = 0xFFFF0000
+  34 defcolor_undo = 0xFF00FF00
+  35 defcolor_back_cycle = 0x14A00000 0x1400A000 0x140000A0 0x14A0A000
+  36 defcolor_text_cycle = 0xFFF00000 0xFF00C030 0xFF0000F0 0xFFF0F000
+  37 defcolor_line_numbers_back = 0xFFC7C7C7
+  38 defcolor_line_numbers_text = 0xFF87878F
+theme theme-twilight
+  count 39
+  0 <unnamed> = 0xFF990099
+  1 defcolor_bar = 0xFF315E68
+  2 defcolor_base = 0xFF000000
+  3 defcolor_pop1 = 0xFF1BFF0C
+  4 defcolor_pop2 = 0xFFFF200D
+  5 defcolor_back = 0xFF090D12
+  6 defcolor_margin = 0xFF1A2634
+  7 defcolor_margin_hover = 0xFF2D415B
+  8 defcolor_margin_active = 0xFF405D82
+  9 defcolor_list_item = 0xFF1A2634 0xFF090D12
+  10 defcolor_list_item_hover = 0xFF2D415B 0xFF1A2634
+  11 defcolor_list_item_active = 0xFF405D82 0xFF405D82
+  12 defcolor_cursor = 0xFFEEE800 0xFFEE00E8
+  13 defcolor_at_cursor = 0xFF090D12
+  14 defcolor_highlight_cursor_line = 0xFF1A2634
+  15 defcolor_highlight = 0xFF037A7B
+  16 defcolor_at_highlight = 0xFF090D12
+  17 defcolor_mark = 0xFF8BA8CC
+  18 defcolor_text_default = 0xFFB7C19E
+  19 defcolor_comment = 0xFF20ECF0
+  20 defcolor_comment_pop = 0xFF00C030 0xFFF00000
+  21 defcolor_keyword = 0xFFD86909
+  22 defcolor_str_constant = 0xFFC4EA5D
+  23 defcolor_char_constant = 0xFFC4EA5D
+  24 defcolor_int_constant = 0xFFC4EA5D
+  25 defcolor_float_constant = 0xFFC4EA5D
+  26 defcolor_bool_constant = 0xFFC4EA5D
+  27 defcolor_preproc = 0xFFB7C19E
+  28 defcolor_include = 0xFFC4EA5D
+  29 defcolor_special_character = 0xFFFF0000
+  30 defcolor_ghost_character = 0xFF46494D
+  31 defcolor_highlight_junk = 0xFF3A0000
+  32 defcolor_highlight_white = 0xFF151F2A
+  33 defcolor_paste = 0xFFDDEE00
+  34 defcolor_undo = 0xFF00DDEE
+  35 defcolor_back_cycle = 0x0EA00000 0x0D00A000 0x0D0000A0 0x0EA0A000
+  36 defcolor_text_cycle = 0xFFF00000 0xFF00C030 0xFF0040F0 0xFFB0B000
+  37 defcolor_line_numbers_back = 0xFF1A2634
+  38 defcolor_line_numbers_text = 0xFF6F817E
+theme theme-wombat
+  count 39
+  0 <unnamed> = 0xFF990099
+  1 defcolor_bar = 0xFF888888
+  2 defcolor_base = 0xFF000000
+  3 defcolor_pop1 = 0xFF3C57DC
+  4 defcolor_pop2 = 0xFF7B1C6E
+  5 defcolor_back = 0xFF242424
+  6 defcolor_margin = 0xFF181818
+  7 defcolor_margin_hover = 0xFF252525
+  8 defcolor_margin_active = 0xFF323232
+  9 defcolor_list_item = 0xFF181818 0xFF242424
+  10 defcolor_list_item_hover = 0xFF252525 0xFF181818
+  11 defcolor_list_item_active = 0xFF323232 0xFF323232
+  12 defcolor_cursor = 0xFF656565 0xFF654065
+  13 defcolor_at_cursor = 0xFF242424
+  14 defcolor_highlight_cursor_line = 0xFF383838
+  15 defcolor_highlight = 0xFF636066
+  16 defcolor_at_highlight = 0xFFD787FF
+  17 defcolor_mark = 0xFF656565 0xFF654065
+  18 defcolor_text_default = 0xFFE3E0D7
+  19 defcolor_comment = 0xFF9C998E
+  20 defcolor_comment_pop = 0xFF00A000 0xFFA00000
+  21 defcolor_keyword = 0xFF88B8F6
+  22 defcolor_str_constant = 0xFF95E454
+  23 defcolor_char_constant = 0xFFD4D987
+  24 defcolor_int_constant = 0xFFE5796D
+  25 defcolor_float_constant = 0xFFE5796D
+  26 defcolor_bool_constant = 0xFFD4D987
+  27 defcolor_preproc = 0xFFE5796D
+  28 defcolor_include = 0xFF95E454
+  29 defcolor_special_character = 0xFFE5796D
+  30 defcolor_ghost_character = 0xFFD4D987
+  31 defcolor_highlight_junk = 0xFF7B1C6E
+  32 defcolor_highlight_white = 0xFF3E3969
+  33 defcolor_paste = 0xFFD4D987
+  34 defcolor_undo = 0xFF88B8F6
+  35 defcolor_back_cycle = 0x10A00000 0x0C00A000 0x0C0000A0 0x0CA0A000
+  36 defcolor_text_cycle = 0xFFA00000 0xFF00A000 0xFF0030B8 0xFFA0A000
+  37 defcolor_line_numbers_back = 0xFF202020
+  38 defcolor_line_numbers_text = 0xFF737067

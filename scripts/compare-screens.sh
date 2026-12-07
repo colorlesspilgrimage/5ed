@@ -1,0 +1,214 @@
+#!/bin/bash
+# Golden screens: runs two 5ed builds through the same fixed scenes in Xvfb,
+# takes a screenshot of each scene and compares the pixels exactly.
+# Usage: scripts/compare-screens.sh <old-build-dir> <new-build-dir> [out-dir]
+# Each build dir must hold 5ed and its ship_files (a normal build does). Each
+# run copies them to one fixed folder first, so paths on screen match. The keys are sent with
+# xtest_keys from <new-build-dir> (or <old-build-dir>); build it with
+# cmake --build <dir> --target build-tests.
+# The screenshots go to <out-dir> (default ${TMPDIR:-/tmp}/5ed-screens):
+# <scene>-old.png, <scene>-new.png and <scene>-diff.png for a scene that differs.
+# Needs xvfb-run and ImageMagick (import, compare).
+# A local tool: pixels differ between machines (Mesa, FreeType), so CI does not
+# run it. Compare a baseline build with a candidate build on one machine.
+# Running it with the same build twice must print PASS for every scene.
+set -u
+
+SCENES="cpp lister split theme build"
+SCREEN=1600x1000x24
+# The window is 800x600 at 0,0. The pointer starts at the screen centre
+# (800,500), outside the window, so no hover effect is drawn.
+WIN_W=800
+WIN_H=600
+
+SELF=$(cd -- "$(dirname -- "$0")" && pwd)/$(basename -- "$0")
+ROOT=$(cd -- "$(dirname -- "$SELF")/.." && pwd)
+
+# ---------------------------------------------------------------------------
+# Inner mode: one scene of one build, inside xvfb-run.
+# compare-screens.sh --inner <build-dir> <xtest_keys> <scene> <png> <work-dir>
+if [ "${1:-}" = "--inner" ]; then
+    BUILD=$2
+    KEYS=$3
+    SCENE=$4
+    PNG=$5
+    WORK=$6
+    pid=
+    cleanup() {
+        if [ -n "$pid" ] && kill -0 "$pid" 2> /dev/null; then
+            kill -9 "$pid" 2> /dev/null
+            wait "$pid" 2> /dev/null
+        fi
+    }
+    trap cleanup EXIT
+    fail() {
+        echo "FAIL: $SCENE: $1"
+        echo "---- 5ed output ----"
+        cat "$WORK/5ed.log" 2> /dev/null
+        exit 1
+    }
+
+    # The same absolute paths for every build, so file bars and listers match.
+    rm -rf "$WORK"
+    mkdir -p "$WORK/config" "$WORK/data" "$WORK/files"
+    cp "$ROOT/scripts/screens/sample.cpp" "$ROOT/scripts/screens/sample.h" "$WORK/files/"
+    printf '#!/bin/sh\necho build output line one\necho build output line two\n' > "$WORK/files/build.sh"
+    chmod +x "$WORK/files/build.sh"
+    export XDG_CONFIG_HOME=$WORK/config
+    export XDG_DATA_HOME=$WORK/data
+    export HOME=$WORK
+    export ASAN_OPTIONS=${ASAN_OPTIONS:-detect_leaks=0}
+
+    cpu_ticks() {
+        awk '{ print $14 + $15 }' "/proc/$pid/stat" 2> /dev/null
+    }
+    # Waits until 5ed used almost no CPU for 2 s in a row (see smoke-gui.sh).
+    wait_idle() {
+        quiet=0
+        for _ in $(seq 1 90); do
+            before=$(cpu_ticks)
+            sleep 1
+            after=$(cpu_ticks)
+            if [ -z "$before" ] || [ -z "$after" ]; then
+                fail "5ed ended"
+            fi
+            if [ $((after - before)) -le 2 ]; then
+                quiet=$((quiet + 1))
+                if [ "$quiet" -ge 2 ]; then
+                    return 0
+                fi
+            else
+                quiet=0
+            fi
+        done
+        fail "5ed did not become idle"
+    }
+    keys() {
+        "$KEYS" "$@" || fail "xtest_keys $*"
+        wait_idle
+    }
+
+    # Run a copy of the build from one fixed folder: 5ed prints the path of its
+    # bindings.5ed (beside the binary) in *messages*, which is on screen.
+    mkdir -p "$WORK/bin"
+    cp "$BUILD/5ed" "$WORK/bin/5ed" || fail "cannot copy $BUILD/5ed"
+    for entry in "$ROOT"/ship_files/*; do
+        name=$(basename -- "$entry")
+        if [ -e "$BUILD/$name" ]; then
+            cp -r "$BUILD/$name" "$WORK/bin/$name"
+        fi
+    done
+
+    (cd "$WORK/files" && exec "$WORK/bin/5ed" -w "$WIN_W" "$WIN_H" sample.cpp) > "$WORK/5ed.log" 2>&1 &
+    pid=$!
+    "$KEYS" wait-window || fail "the 5ed window did not appear"
+    wait_idle
+
+    case "$SCENE" in
+        cpp)
+            # The C++ sample with syntax highlighting, cursor at the start.
+            ;;
+        lister)
+            # The command lister (Alt+x) with its full list.
+            keys alt+x
+            ;;
+        split)
+            # A vertical split. The new panel shows sample.h.
+            keys alt+x type:open_panel_vsplit Return
+            keys ctrl+o type:sample.h Return
+            ;;
+        theme)
+            # Switch the theme with the theme lister.
+            keys alt+x type:theme_lister Return
+            keys type:twilight Return
+            ;;
+        build)
+            # Alt+m: build_in_build_panel runs build.sh into the footer panel.
+            keys alt+m
+            ;;
+        *)
+            fail "unknown scene"
+            ;;
+    esac
+
+    # 5ed draws a frame only after an event. The lexer and the code-file
+    # settings finish on another thread after the frame that shows a newly
+    # opened file, so that frame can be stale. A Shift press has no binding and
+    # changes nothing, but makes 5ed draw the finished state.
+    keys Shift_L
+    if ! kill -0 "$pid" 2> /dev/null; then
+        fail "5ed ended during the scene"
+    fi
+    import -window root -crop "${WIN_W}x${WIN_H}+0+0" +repage "$PNG" || fail "import"
+    exit 0
+fi
+
+# ---------------------------------------------------------------------------
+# Outer mode.
+if [ "$#" -lt 2 ] || [ "$#" -gt 3 ]; then
+    echo "FAIL: usage scripts/compare-screens.sh <old-build-dir> <new-build-dir> [out-dir]"
+    exit 1
+fi
+OLD=$(cd -- "$1" && pwd) || exit 1
+NEW=$(cd -- "$2" && pwd) || exit 1
+OUT=${3:-${TMPDIR:-/tmp}/5ed-screens}
+mkdir -p "$OUT" || exit 1
+OUT=$(cd -- "$OUT" && pwd)
+
+for tool in xvfb-run import compare; do
+    if ! command -v "$tool" > /dev/null 2>&1; then
+        echo "FAIL: $tool is not installed"
+        exit 1
+    fi
+done
+for build in "$OLD" "$NEW"; do
+    if [ ! -x "$build/5ed" ]; then
+        echo "FAIL: $build/5ed is not built"
+        exit 1
+    fi
+done
+KEYS=$NEW/xtest_keys
+if [ ! -x "$KEYS" ]; then
+    KEYS=$OLD/xtest_keys
+fi
+if [ ! -x "$KEYS" ]; then
+    echo "FAIL: no xtest_keys in $NEW or $OLD (cmake --build <dir> --target build-tests)"
+    exit 1
+fi
+
+fail=0
+for scene in $SCENES; do
+    rm -f "$OUT/$scene-old.png" "$OUT/$scene-new.png" "$OUT/$scene-diff.png"
+    ok=1
+    for side in old new; do
+        if [ "$side" = old ]; then build=$OLD; else build=$NEW; fi
+        if ! xvfb-run -a -s "-screen 0 $SCREEN" \
+                "$SELF" --inner "$build" "$KEYS" "$scene" "$OUT/$scene-$side.png" "$OUT/work" \
+                > "$OUT/$scene-$side.log" 2>&1; then
+            echo "FAIL: $scene: the $side run failed"
+            cat "$OUT/$scene-$side.log"
+            ok=0
+        fi
+    done
+    if [ "$ok" -eq 1 ]; then
+        # compare prints the number of different pixels on stderr.
+        pixels=$(compare -metric AE "$OUT/$scene-old.png" "$OUT/$scene-new.png" "$OUT/$scene-diff.png" 2>&1)
+        status=$?
+        if [ "$status" -eq 0 ]; then
+            echo "PASS: $scene"
+            rm -f "$OUT/$scene-diff.png"
+        elif [ "$status" -eq 1 ]; then
+            echo "FAIL: $scene: $pixels pixels differ (see $OUT/$scene-diff.png)"
+            ok=0
+        else
+            echo "FAIL: $scene: compare failed: $pixels"
+            ok=0
+        fi
+    fi
+    if [ "$ok" -eq 0 ]; then
+        fail=1
+    fi
+done
+rm -rf "$OUT/work"
+echo "Screenshots: $OUT"
+exit "$fail"

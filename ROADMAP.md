@@ -162,7 +162,8 @@ Items are roughly in the order intended. Each should leave the tree building and
 - CI runs `ctest` in both. Release goes through `scripts/check-release-link.sh` (no IPO symbol warning).
 - A third CI job builds Debug with `-DFIVEED_SANITIZE=ON` and runs `ctest`.
 - CI has not run on GitHub yet. It is verified only by the same commands run by hand here.
-- `ctest` runs: `check-commands`, `test-check-commands`, `check-opengl`, `test-check-opengl`, `opengl-context`, `glx-fail`, `check-structure`, `test-check-structure`, `check-security`, `test-check-security`, `project-file`, `command-line`, `buffer-undo`, `lexer`, `gui-smoke`.
+- `ctest` runs: `check-commands`, `test-check-commands`, `check-opengl`, `test-check-opengl`, `opengl-context`, `glx-fail`, `check-structure`, `test-check-structure`, `check-security`, `test-check-security`, `project-file`, `command-line`, `buffer-undo`, `lexer`, `golden`, `gui-smoke`.
+- `golden` (`scripts/test-golden.sh`) compares headless dumps of the shipped bindings, config, themes and `project.5ed` with `src/custom/tests/golden/`. `scripts/compare-screens.sh` compares screenshots of two builds (local only). See SHRINK_PLAN.md, Safety net.
 - Build the test programs first: `cmake --build build --target build-tests`.
 - `-DFIVEED_GUI=OFF` configures without X11, OpenGL and FreeType. It builds the headless tests only.
 - The build uses `-Wall -Wextra`. The old `-Wno-comment`, `-Wno-switch`, `-Wno-null-dereference`, `-Wno-unused-result` and `-Wno-missing-declarations` are gone. The tree builds with no other warning in Debug and Release.

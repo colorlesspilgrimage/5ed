@@ -233,6 +233,20 @@ add_executable(test_buffer_undo EXCLUDE_FROM_ALL
 target_link_libraries(test_buffer_undo PRIVATE 5ed_common 5ed_base)
 add_custom_target(check-buffer-undo COMMAND test_buffer_undo DEPENDS test_buffer_undo VERBATIM)
 
+# Golden dumps of bindings.5ed, config.5ed, the themes and project.5ed, made by
+# the real loaders. scripts/test-golden.sh compares them with
+# src/custom/tests/golden/. Not part of ALL.
+add_executable(test_golden EXCLUDE_FROM_ALL
+    src/custom/tests/5ed_golden_test.cpp
+    src/core/tests/5ed_golden_core.cpp
+    src/custom/tests/5ed_project_file_stubs.cpp)
+target_compile_definitions(test_golden PRIVATE FIVEED_TEST_FILE_SYSTEM)
+target_link_libraries(test_golden PRIVATE 5ed_common 5ed_base)
+add_custom_target(check-golden
+    COMMAND ${PROJECT_SOURCE_DIR}/scripts/test-golden.sh ${PROJECT_SOURCE_DIR} ${CMAKE_BINARY_DIR}
+    DEPENDS test_golden
+    VERBATIM)
+
 # Headless lexer test. Not part of ALL.
 add_executable(test_lexer EXCLUDE_FROM_ALL
     src/base/tests/5ed_lexer_test.cpp
@@ -269,7 +283,7 @@ endif()
 
 enable_testing()
 add_custom_target(build-tests)
-add_dependencies(build-tests test_project_file test_command_line test_buffer_undo test_lexer check-tools)
+add_dependencies(build-tests test_project_file test_command_line test_buffer_undo test_lexer test_golden check-tools)
 
 add_test(NAME check-commands
     COMMAND ${PROJECT_SOURCE_DIR}/scripts/check-commands.sh ${PROJECT_SOURCE_DIR})
@@ -280,9 +294,11 @@ add_test(NAME project-file
 add_test(NAME command-line COMMAND test_command_line)
 add_test(NAME buffer-undo COMMAND test_buffer_undo)
 add_test(NAME lexer COMMAND test_lexer)
+add_test(NAME golden
+    COMMAND ${PROJECT_SOURCE_DIR}/scripts/test-golden.sh ${PROJECT_SOURCE_DIR} ${CMAKE_BINARY_DIR})
 if(FIVEED_SANITIZE)
     # The test programs never free their arenas.
-    set_tests_properties(project-file command-line buffer-undo lexer PROPERTIES
+    set_tests_properties(project-file command-line buffer-undo lexer golden PROPERTIES
         ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0;UBSAN_OPTIONS=print_stacktrace=1")
 endif()
 

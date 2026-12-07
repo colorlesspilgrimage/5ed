@@ -1,0 +1,272 @@
+map keys_global
+  text_input -> <none>
+  <B holding: Alt> -> toggle_filebar (lookup toggle_filebar)
+  <H holding: Control> -> project_go_to_root_directory (lookup project_go_to_root_directory)
+  <I holding: Control Shift> -> list_all_functions_current_buffer_lister (lookup list_all_functions_current_buffer_lister)
+  <I holding: Control> -> interactive_switch_buffer (lookup interactive_switch_buffer)
+  <K holding: Control> -> interactive_kill_buffer (lookup interactive_kill_buffer)
+  <M holding: Alt Shift> -> goto_first_jump (lookup goto_first_jump)
+  <M holding: Alt> -> build_in_build_panel (lookup build_in_build_panel)
+  <N holding: Alt Shift> -> goto_prev_jump (lookup goto_prev_jump)
+  <N holding: Alt> -> goto_next_jump (lookup goto_next_jump)
+  <N holding: Control> -> interactive_new (lookup interactive_new)
+  <O holding: Alt> -> open_in_other (lookup open_in_other)
+  <O holding: Control> -> interactive_open_or_new (lookup interactive_open_or_new)
+  <P holding: Control> -> jump_to_last_point (lookup jump_to_last_point)
+  <S holding: Control Shift> -> save_all_dirty_buffers (lookup save_all_dirty_buffers)
+  <U holding: Alt> -> keyboard_macro_replay (lookup keyboard_macro_replay)
+  <U holding: Control Shift> -> keyboard_macro_finish_recording (lookup keyboard_macro_finish_recording)
+  <U holding: Control> -> keyboard_macro_start_recording (lookup keyboard_macro_start_recording)
+  <X holding: Alt Shift> -> project_command_lister (lookup project_command_lister)
+  <X holding: Alt> -> command_lister (lookup command_lister)
+  <Z holding: Alt Shift> -> execute_previous_cli (lookup execute_previous_cli)
+  <Z holding: Alt> -> execute_any_cli (lookup execute_any_cli)
+  <Comma holding: Alt> -> close_build_panel (lookup close_build_panel)
+  <Comma holding: Control Shift> -> change_active_panel_backwards (lookup change_active_panel_backwards)
+  <Comma holding: Control> -> change_active_panel (lookup change_active_panel)
+  <Period holding: Alt> -> change_to_build_panel (lookup change_to_build_panel)
+  <BackwardSlash holding: Alt> -> quick_swap_buffer (lookup quick_swap_buffer)
+  <F1> -> project_fkey_command (lookup project_fkey_command)
+  <F2> -> project_fkey_command (lookup project_fkey_command)
+  <F3> -> project_fkey_command (lookup project_fkey_command)
+  <F4> -> project_fkey_command (lookup project_fkey_command)
+  <F4 holding: Alt> -> exit_5ed (lookup exit_5ed)
+  <F5> -> project_fkey_command (lookup project_fkey_command)
+  <F6> -> project_fkey_command (lookup project_fkey_command)
+  <F7> -> project_fkey_command (lookup project_fkey_command)
+  <F8> -> project_fkey_command (lookup project_fkey_command)
+  <F9> -> project_fkey_command (lookup project_fkey_command)
+  <F10> -> project_fkey_command (lookup project_fkey_command)
+  <F11> -> project_fkey_command (lookup project_fkey_command)
+  <F12> -> project_fkey_command (lookup project_fkey_command)
+  <F13> -> project_fkey_command (lookup project_fkey_command)
+  <F14> -> project_fkey_command (lookup project_fkey_command)
+  <F15> -> project_fkey_command (lookup project_fkey_command)
+  <F16> -> project_fkey_command (lookup project_fkey_command)
+  <MouseWheel holding: Control> -> mouse_wheel_change_face_size (lookup mouse_wheel_change_face_size)
+  <MouseWheel> -> mouse_wheel_scroll (lookup mouse_wheel_scroll)
+  <Core Startup> -> default_startup (lookup default_startup)
+  <Core TryExit> -> default_try_exit (lookup default_try_exit)
+  <Core NewClipboardContents> -> clipboard_record_clip (lookup clipboard_record_clip)
+map keys_file
+  parent keys_global
+  text_input -> write_text_input
+  <A holding: Control> -> replace_in_range (lookup replace_in_range)
+  <C holding: Control> -> copy (lookup copy)
+  <D holding: Control Shift> -> delete_line (lookup delete_line)
+  <D holding: Control> -> delete_range (lookup delete_range)
+  <E holding: Control Shift> -> left_adjust_view (lookup left_adjust_view)
+  <E holding: Control> -> center_view (lookup center_view)
+  <F holding: Alt> -> list_all_substring_locations_case_insensitive (lookup list_all_substring_locations_case_insensitive)
+  <F holding: Control Shift> -> list_all_locations (lookup list_all_locations)
+  <F holding: Control> -> search (lookup search)
+  <G holding: Control Shift> -> list_all_locations_of_selection (lookup list_all_locations_of_selection)
+  <G holding: Control> -> goto_line (lookup goto_line)
+  <J holding: Control> -> snippet_lister (lookup snippet_lister)
+  <K holding: Control Shift> -> kill_buffer (lookup kill_buffer)
+  <L holding: Control> -> duplicate_line (lookup duplicate_line)
+  <M holding: Control> -> cursor_mark_swap (lookup cursor_mark_swap)
+  <O holding: Control Shift> -> reopen (lookup reopen)
+  <Q holding: Alt> -> query_replace_selection (lookup query_replace_selection)
+  <Q holding: Control Shift> -> query_replace_identifier (lookup query_replace_identifier)
+  <Q holding: Control> -> query_replace (lookup query_replace)
+  <R holding: Control> -> reverse_search (lookup reverse_search)
+  <S holding: Control Shift> -> save_all_dirty_buffers (lookup save_all_dirty_buffers)
+  <S holding: Control> -> save (lookup save)
+  <T holding: Control Shift> -> list_all_locations_of_identifier (lookup list_all_locations_of_identifier)
+  <T holding: Control> -> search_identifier (lookup search_identifier)
+  <V holding: Control Shift> -> paste_next_and_indent (lookup paste_next_and_indent)
+  <V holding: Control> -> paste_and_indent (lookup paste_and_indent)
+  <X holding: Control> -> cut (lookup cut)
+  <Y holding: Control> -> redo (lookup redo)
+  <Z holding: Control> -> undo (lookup undo)
+  <1 holding: Control> -> view_buffer_other_panel (lookup view_buffer_other_panel)
+  <2 holding: Control> -> swap_panels (lookup swap_panels)
+  <Space holding: Control> -> set_mark (lookup set_mark)
+  <Period holding: Control Shift> -> view_jump_list_with_lister (lookup view_jump_list_with_lister)
+  <Up holding: Alt> -> move_line_up (lookup move_line_up)
+  <Up holding: Control> -> move_up_to_blank_line_end (lookup move_up_to_blank_line_end)
+  <Up> -> move_up (lookup move_up)
+  <Down holding: Alt> -> move_line_down (lookup move_line_down)
+  <Down holding: Control> -> move_down_to_blank_line_end (lookup move_down_to_blank_line_end)
+  <Down> -> move_down (lookup move_down)
+  <Left holding: Control> -> move_left_whitespace_boundary (lookup move_left_whitespace_boundary)
+  <Left> -> move_left (lookup move_left)
+  <Right holding: Control> -> move_right_whitespace_boundary (lookup move_right_whitespace_boundary)
+  <Right> -> move_right (lookup move_right)
+  <Backspace holding: Alt> -> snipe_backward_whitespace_or_token_boundary (lookup snipe_backward_whitespace_or_token_boundary)
+  <Backspace holding: Control> -> backspace_alpha_numeric_boundary (lookup backspace_alpha_numeric_boundary)
+  <Backspace> -> backspace_char (lookup backspace_char)
+  <Return holding: Shift> -> if_read_only_goto_position_same_panel (lookup if_read_only_goto_position_same_panel)
+  <Return> -> if_read_only_goto_position (lookup if_read_only_goto_position)
+  <Delete holding: Alt> -> snipe_forward_whitespace_or_token_boundary (lookup snipe_forward_whitespace_or_token_boundary)
+  <Delete holding: Control> -> delete_alpha_numeric_boundary (lookup delete_alpha_numeric_boundary)
+  <Delete> -> delete_char (lookup delete_char)
+  <Home> -> seek_beginning_of_line (lookup seek_beginning_of_line)
+  <End> -> seek_end_of_line (lookup seek_end_of_line)
+  <PageUp holding: Control> -> goto_beginning_of_file (lookup goto_beginning_of_file)
+  <PageUp> -> page_up (lookup page_up)
+  <PageDown holding: Control> -> goto_end_of_file (lookup goto_end_of_file)
+  <PageDown> -> page_down (lookup page_down)
+  <Mouse Left> -> click_set_cursor_and_mark (lookup click_set_cursor_and_mark)
+  <Release Mouse Left> -> click_set_cursor (lookup <none>)
+  <MouseMove> -> click_set_cursor_if_lbutton (lookup click_set_cursor_if_lbutton)
+  <Core ClickActivateView> -> click_set_cursor_and_mark (lookup click_set_cursor_and_mark)
+map keys_code
+  parent keys_file
+  text_input -> write_text_and_auto_indent
+  <D holding: Alt> -> list_all_locations_of_type_definition (lookup list_all_locations_of_type_definition)
+  <I holding: Alt> -> if0_off (lookup if0_off)
+  <R holding: Alt> -> write_block (lookup write_block)
+  <T holding: Alt Shift> -> list_all_locations_of_type_definition_of_identifier (lookup list_all_locations_of_type_definition_of_identifier)
+  <T holding: Alt> -> write_todo (lookup write_todo)
+  <W holding: Control> -> jump_to_definition_at_cursor (lookup jump_to_definition_at_cursor)
+  <Y holding: Alt> -> write_note (lookup write_note)
+  <0 holding: Control> -> write_zero_struct (lookup write_zero_struct)
+  <1 holding: Alt> -> open_file_in_quotes (lookup open_file_in_quotes)
+  <2 holding: Alt> -> open_matching_file_cpp (lookup open_matching_file_cpp)
+  <Minus holding: Alt> -> delete_current_scope (lookup delete_current_scope)
+  <LeftBracket holding: Alt Shift> -> select_surrounding_scope_maximal (lookup select_surrounding_scope_maximal)
+  <LeftBracket holding: Alt> -> select_surrounding_scope (lookup select_surrounding_scope)
+  <LeftBracket holding: Control Shift> -> open_long_braces_semicolon (lookup open_long_braces_semicolon)
+  <LeftBracket holding: Control> -> open_long_braces (lookup open_long_braces)
+  <RightBracket holding: Alt Shift> -> select_prev_top_most_scope (lookup select_prev_top_most_scope)
+  <RightBracket holding: Alt> -> select_prev_scope_absolute (lookup select_prev_scope_absolute)
+  <RightBracket holding: Control Shift> -> open_long_braces_break (lookup open_long_braces_break)
+  <Semicolon holding: Control> -> comment_line_toggle (lookup comment_line_toggle)
+  <Quote holding: Alt Shift> -> select_next_scope_after_current (lookup select_next_scope_after_current)
+  <Quote holding: Alt> -> select_next_scope_absolute (lookup select_next_scope_absolute)
+  <ForwardSlash holding: Alt> -> place_in_scope (lookup place_in_scope)
+  <Tab holding: Shift Control> -> word_complete_drop_down (lookup word_complete_drop_down)
+  <Tab holding: Shift> -> auto_indent_line_at_cursor (lookup auto_indent_line_at_cursor)
+  <Tab holding: Control> -> auto_indent_range (lookup auto_indent_range)
+  <Tab> -> word_complete (lookup word_complete)
+  <Left holding: Alt> -> move_left_alpha_numeric_or_camel_boundary (lookup move_left_alpha_numeric_or_camel_boundary)
+  <Left holding: Control> -> move_left_alpha_numeric_boundary (lookup move_left_alpha_numeric_boundary)
+  <Right holding: Alt> -> move_right_alpha_numeric_or_camel_boundary (lookup move_right_alpha_numeric_or_camel_boundary)
+  <Right holding: Control> -> move_right_alpha_numeric_boundary (lookup move_right_alpha_numeric_boundary)
+triggers
+  auto_indent_line_at_cursor in keys_code: <Tab holding: Shift>
+  auto_indent_range in keys_code: <Tab holding: Control>
+  backspace_alpha_numeric_boundary in keys_file: <Backspace holding: Control>
+  backspace_char in keys_file: <Backspace>
+  build_in_build_panel in keys_global: <M holding: Alt>
+  center_view in keys_file: <E holding: Control>
+  change_active_panel in keys_global: <Comma holding: Control>
+  change_active_panel_backwards in keys_global: <Comma holding: Control Shift>
+  change_to_build_panel in keys_global: <Period holding: Alt>
+  click_set_cursor_and_mark in keys_file: <Mouse Left> <Core ClickActivateView>
+  click_set_cursor_if_lbutton in keys_file: <MouseMove>
+  clipboard_record_clip in keys_global: <Core NewClipboardContents>
+  close_build_panel in keys_global: <Comma holding: Alt>
+  command_lister in keys_global: <X holding: Alt>
+  comment_line_toggle in keys_code: <Semicolon holding: Control>
+  copy in keys_file: <C holding: Control>
+  cursor_mark_swap in keys_file: <M holding: Control>
+  cut in keys_file: <X holding: Control>
+  default_startup in keys_global: <Core Startup>
+  default_try_exit in keys_global: <Core TryExit>
+  delete_alpha_numeric_boundary in keys_file: <Delete holding: Control>
+  delete_char in keys_file: <Delete>
+  delete_current_scope in keys_code: <Minus holding: Alt>
+  delete_line in keys_file: <D holding: Control Shift>
+  delete_range in keys_file: <D holding: Control>
+  duplicate_line in keys_file: <L holding: Control>
+  execute_any_cli in keys_global: <Z holding: Alt>
+  execute_previous_cli in keys_global: <Z holding: Alt Shift>
+  exit_5ed in keys_global: <F4 holding: Alt>
+  goto_beginning_of_file in keys_file: <PageUp holding: Control>
+  goto_end_of_file in keys_file: <PageDown holding: Control>
+  goto_first_jump in keys_global: <M holding: Alt Shift>
+  goto_line in keys_file: <G holding: Control>
+  goto_next_jump in keys_global: <N holding: Alt>
+  goto_prev_jump in keys_global: <N holding: Alt Shift>
+  if0_off in keys_code: <I holding: Alt>
+  if_read_only_goto_position in keys_file: <Return>
+  if_read_only_goto_position_same_panel in keys_file: <Return holding: Shift>
+  interactive_kill_buffer in keys_global: <K holding: Control>
+  interactive_new in keys_global: <N holding: Control>
+  interactive_open_or_new in keys_global: <O holding: Control>
+  interactive_switch_buffer in keys_global: <I holding: Control>
+  jump_to_definition_at_cursor in keys_code: <W holding: Control>
+  jump_to_last_point in keys_global: <P holding: Control>
+  keyboard_macro_finish_recording in keys_global: <U holding: Control Shift>
+  keyboard_macro_replay in keys_global: <U holding: Alt>
+  keyboard_macro_start_recording in keys_global: <U holding: Control>
+  kill_buffer in keys_file: <K holding: Control Shift>
+  left_adjust_view in keys_file: <E holding: Control Shift>
+  list_all_functions_current_buffer_lister in keys_global: <I holding: Control Shift>
+  list_all_locations in keys_file: <F holding: Control Shift>
+  list_all_locations_of_identifier in keys_file: <T holding: Control Shift>
+  list_all_locations_of_selection in keys_file: <G holding: Control Shift>
+  list_all_locations_of_type_definition in keys_code: <D holding: Alt>
+  list_all_locations_of_type_definition_of_identifier in keys_code: <T holding: Alt Shift>
+  list_all_substring_locations_case_insensitive in keys_file: <F holding: Alt>
+  mouse_wheel_change_face_size in keys_global: <MouseWheel holding: Control>
+  mouse_wheel_scroll in keys_global: <MouseWheel>
+  move_down in keys_file: <Down>
+  move_down_to_blank_line_end in keys_file: <Down holding: Control>
+  move_left in keys_file: <Left>
+  move_left_alpha_numeric_boundary in keys_code: <Left holding: Control>
+  move_left_alpha_numeric_or_camel_boundary in keys_code: <Left holding: Alt>
+  move_left_whitespace_boundary in keys_file: <Left holding: Control>
+  move_line_down in keys_file: <Down holding: Alt>
+  move_line_up in keys_file: <Up holding: Alt>
+  move_right in keys_file: <Right>
+  move_right_alpha_numeric_boundary in keys_code: <Right holding: Control>
+  move_right_alpha_numeric_or_camel_boundary in keys_code: <Right holding: Alt>
+  move_right_whitespace_boundary in keys_file: <Right holding: Control>
+  move_up in keys_file: <Up>
+  move_up_to_blank_line_end in keys_file: <Up holding: Control>
+  open_file_in_quotes in keys_code: <1 holding: Alt>
+  open_in_other in keys_global: <O holding: Alt>
+  open_long_braces in keys_code: <LeftBracket holding: Control>
+  open_long_braces_break in keys_code: <RightBracket holding: Control Shift>
+  open_long_braces_semicolon in keys_code: <LeftBracket holding: Control Shift>
+  open_matching_file_cpp in keys_code: <2 holding: Alt>
+  page_down in keys_file: <PageDown>
+  page_up in keys_file: <PageUp>
+  paste_and_indent in keys_file: <V holding: Control>
+  paste_next_and_indent in keys_file: <V holding: Control Shift>
+  place_in_scope in keys_code: <ForwardSlash holding: Alt>
+  project_command_lister in keys_global: <X holding: Alt Shift>
+  project_fkey_command in keys_global: <F1> <F2> <F3> <F4> <F5> <F6> <F7> <F8> <F9> <F10> <F11> <F12> <F13> <F14> <F15> <F16>
+  project_go_to_root_directory in keys_global: <H holding: Control>
+  query_replace in keys_file: <Q holding: Control>
+  query_replace_identifier in keys_file: <Q holding: Control Shift>
+  query_replace_selection in keys_file: <Q holding: Alt>
+  quick_swap_buffer in keys_global: <BackwardSlash holding: Alt>
+  redo in keys_file: <Y holding: Control>
+  reopen in keys_file: <O holding: Control Shift>
+  replace_in_range in keys_file: <A holding: Control>
+  reverse_search in keys_file: <R holding: Control>
+  save in keys_file: <S holding: Control>
+  save_all_dirty_buffers in keys_global: <S holding: Control Shift>
+  save_all_dirty_buffers in keys_file: <S holding: Control Shift>
+  search in keys_file: <F holding: Control>
+  search_identifier in keys_file: <T holding: Control>
+  seek_beginning_of_line in keys_file: <Home>
+  seek_end_of_line in keys_file: <End>
+  select_next_scope_absolute in keys_code: <Quote holding: Alt>
+  select_next_scope_after_current in keys_code: <Quote holding: Alt Shift>
+  select_prev_scope_absolute in keys_code: <RightBracket holding: Alt>
+  select_prev_top_most_scope in keys_code: <RightBracket holding: Alt Shift>
+  select_surrounding_scope in keys_code: <LeftBracket holding: Alt>
+  select_surrounding_scope_maximal in keys_code: <LeftBracket holding: Alt Shift>
+  set_mark in keys_file: <Space holding: Control>
+  snipe_backward_whitespace_or_token_boundary in keys_file: <Backspace holding: Alt>
+  snipe_forward_whitespace_or_token_boundary in keys_file: <Delete holding: Alt>
+  snippet_lister in keys_file: <J holding: Control>
+  swap_panels in keys_file: <2 holding: Control>
+  toggle_filebar in keys_global: <B holding: Alt>
+  undo in keys_file: <Z holding: Control>
+  view_buffer_other_panel in keys_file: <1 holding: Control>
+  view_jump_list_with_lister in keys_file: <Period holding: Control Shift>
+  word_complete in keys_code: <Tab>
+  word_complete_drop_down in keys_code: <Tab holding: Shift Control>
+  write_block in keys_code: <R holding: Alt>
+  write_note in keys_code: <Y holding: Alt>
+  write_text_and_auto_indent in keys_code: <TextInsert>
+  write_text_input in keys_file: <TextInsert>
+  write_todo in keys_code: <T holding: Alt>
+  write_zero_struct in keys_code: <0 holding: Control>
