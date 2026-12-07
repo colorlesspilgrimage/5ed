@@ -12,9 +12,14 @@
 # A local tool: pixels differ between machines (Mesa, FreeType), so CI does not
 # run it. Compare a baseline build with a candidate build on one machine.
 # Running it with the same build twice must print PASS for every scene.
+# Scenes: cpp, lister, split, theme, build, open and opennew (Ctrl+O), new
+# (Ctrl+N and interactive_open), wrap and unwrap (line wrap and
+# toggle_line_wrap), jump, jumpns and jumpfirst (list_all_locations and the
+# goto_*_jump commands).
 set -u
 
-SCENES="cpp lister split theme build"
+# FIVEED_SCENES="a b" runs only those scenes.
+SCENES=${FIVEED_SCENES:-"cpp lister split theme build open opennew new wrap unwrap jump jumpns jumpfirst"}
 SCREEN=1600x1000x24
 # The window is 800x600 at 0,0. The pointer starts at the screen centre
 # (800,500), outside the window, so no hover effect is drawn.
@@ -54,6 +59,19 @@ if [ "${1:-}" = "--inner" ]; then
     cp "$ROOT/scripts/screens/sample.cpp" "$ROOT/scripts/screens/sample.h" "$WORK/files/"
     printf '#!/bin/sh\necho build output line one\necho build output line two\n' > "$WORK/files/build.sh"
     chmod +x "$WORK/files/build.sh"
+    # Long lines for the wrap scene: words, a long run without spaces, tabs.
+    {
+        for n in 1 2 3; do
+            printf 'line %s: the quick brown fox jumps over the lazy dog and keeps running past the right edge of the panel until it wraps more than once %s\n' "$n" "$n"
+        done
+        printf 'nospace_'; for _ in $(seq 1 30); do printf 'abcdefgh'; done; printf '\n'
+        printf '\tindented\twith\ttabs and a long tail of words that should wrap at the panel edge too\n'
+    } > "$WORK/files/long.txt"
+    {
+        printf 'int\nfunc(int a){\n    if (a > 0){\n'
+        printf '        return(some_function_name(a, a + 1, a + 2, a + 3, a + 4, a + 5, a + 6, a + 7, a + 8, a + 9));\n'
+        printf '    }\n    return(0);\n}\n'
+    } > "$WORK/files/long.cpp"
     export XDG_CONFIG_HOME=$WORK/config
     export XDG_DATA_HOME=$WORK/data
     export HOME=$WORK
@@ -99,7 +117,11 @@ if [ "${1:-}" = "--inner" ]; then
         fi
     done
 
-    (cd "$WORK/files" && exec "$WORK/bin/5ed" -w "$WIN_W" "$WIN_H" sample.cpp) > "$WORK/5ed.log" 2>&1 &
+    start_file=sample.cpp
+    if [ "$SCENE" = wrap ] || [ "$SCENE" = unwrap ]; then
+        start_file=long.txt
+    fi
+    (cd "$WORK/files" && exec "$WORK/bin/5ed" -w "$WIN_W" "$WIN_H" "$start_file") > "$WORK/5ed.log" 2>&1 &
     pid=$!
     "$KEYS" wait-window || fail "the 5ed window did not appear"
     wait_idle
@@ -125,6 +147,59 @@ if [ "${1:-}" = "--inner" ]; then
         build)
             # Alt+m: build_in_build_panel runs build.sh into the footer panel.
             keys alt+m
+            ;;
+        open)
+            # Ctrl+O: interactive_open_or_new with a typed partial path.
+            keys ctrl+o type:sam
+            ;;
+        opennew)
+            # Ctrl+O with a name that does not exist makes a new buffer.
+            keys ctrl+o type:made.txt Return
+            keys "type:new text"
+            ;;
+        new)
+            # Ctrl+N: interactive_new, then interactive_open (Alt+x).
+            keys ctrl+n type:other.txt Return
+            keys alt+x type:interactive_open Return
+            keys type:sample.h Return
+            ;;
+        wrap)
+            # A text file with long lines wraps by default. A code file in a
+            # new panel wraps with virtual indentation.
+            keys alt+x type:open_panel_vsplit Return
+            keys ctrl+o type:long.cpp Return
+            ;;
+        unwrap)
+            # toggle_line_wrap on the wrapped text file.
+            keys alt+x type:toggle_line_wrap Return
+            ;;
+        jump)
+            # list_all_locations (Ctrl+Shift+F). Return jumps to the result at
+            # the cursor and locks the jump buffer. Then goto_next_jump (Alt+N)
+            # three times and goto_prev_jump (Alt+Shift+N) once.
+            keys ctrl+shift+f type:int Return
+            keys Return
+            keys alt+n
+            keys alt+n
+            keys alt+n
+            keys alt+shift+n
+            ;;
+        jumpns)
+            # The same with goto_next_jump_no_skips and goto_prev_jump_no_skips.
+            keys ctrl+shift+f type:int Return
+            keys Return
+            keys alt+x type:goto_next_jump_no_skips Return
+            keys alt+x type:goto_next_jump_no_skips Return
+            keys alt+x type:goto_next_jump_no_skips Return
+            keys alt+x type:goto_prev_jump_no_skips Return
+            ;;
+        jumpfirst)
+            # goto_first_jump (Alt+Shift+M) after two goto_next_jump.
+            keys ctrl+shift+f type:int Return
+            keys Return
+            keys alt+n
+            keys alt+n
+            keys alt+shift+m
             ;;
         *)
             fail "unknown scene"
