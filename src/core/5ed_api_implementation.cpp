@@ -802,76 +802,38 @@ buffer_reopen(Application_Links *app, Buffer_ID buffer_id, Buffer_Reopen_Flag fl
     return(result);
 }
 
-function View*
-get_view_next__inner(Layout *layout, View *view){
-    if (view != 0){
-        Panel *panel = view->panel;
-        panel = layout_get_next_open_panel(layout, panel);
-        if (panel != 0){
-            view = panel->view;
-        }
-        else{
-            view = 0;
-        }
-    }
-    else{
-        Panel *panel = layout_get_first_open_panel(layout);
-        view = panel->view;
-    }
-    return(view);
-}
-
-function View*
-get_view_prev__inner(Layout *layout, View *view){
-    if (view != 0){
-        Panel *panel = view->panel;
-        panel = layout_get_prev_open_panel(layout, panel);
-        if (panel != 0){
-            view = panel->view;
-        }
-        else{
-            view = 0;
-        }
-    }
-    else{
-        Panel *panel = layout_get_last_open_panel(layout);
-        view = panel->view;
-    }
-    return(view);
-}
-
-View_ID
-get_view_next(Application_Links *app, View_ID view_id, Access_Flag access)
-{
+// The view after (or before) view_id in panel order whose access flags
+// include access. An invalid view_id starts at the first (or last) panel.
+function View_ID
+get_view_next_or_prev(Application_Links *app, View_ID view_id, Access_Flag access, b32 backward){
     Models *models = (Models*)app->cmd_context;
-    Layout *layout = &models->layout;
+    Node *sentinel = &models->layout.open_panels;
     View *view = imp_get_view(models, view_id);
-    view = get_view_next__inner(layout, view);
-    for (;view != 0 && !access_test(view_get_access_flags(view), access);){
-        view = get_view_next__inner(layout, view);
-    }
+    Node *node = (view != 0)?(&view->panel->node):(sentinel);
     View_ID result = 0;
-    if (view != 0){
-        result = view_get_id(&models->view_set, view);
+    for (;;){
+        node = (backward)?(node->prev):(node->next);
+        if (node == sentinel){
+            break;
+        }
+        Panel *panel = CastFromMember(Panel, node, node);
+        view = panel->view;
+        if (access_test(view_get_access_flags(view), access)){
+            result = view_get_id(&models->view_set, view);
+            break;
+        }
     }
     return(result);
 }
 
 View_ID
-get_view_prev(Application_Links *app, View_ID view_id, Access_Flag access)
-{
-    Models *models = (Models*)app->cmd_context;
-    Layout *layout = &models->layout;
-    View *view = imp_get_view(models, view_id);
-    view = get_view_prev__inner(layout, view);
-    for (;view != 0 && !access_test(view_get_access_flags(view), access);){
-        view = get_view_prev__inner(layout, view);
-    }
-    View_ID result = 0;
-    if (view != 0){
-        result = view_get_id(&models->view_set, view);
-    }
-    return(result);
+get_view_next(Application_Links *app, View_ID view_id, Access_Flag access){
+    return(get_view_next_or_prev(app, view_id, access, false));
+}
+
+View_ID
+get_view_prev(Application_Links *app, View_ID view_id, Access_Flag access){
+    return(get_view_next_or_prev(app, view_id, access, true));
 }
 
 View_ID
