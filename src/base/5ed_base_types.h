@@ -406,10 +406,6 @@ enum{
   StringMatch_CaseInsensitive = 1,
 };
 
-struct String_Const_char{
-  char *str;
-  u64 size;
-};
 struct String_Const_u8{
   u8 *str;
   u64 size;
@@ -443,16 +439,6 @@ struct List_String_Const_u8{
 typedef Node_String_Const_u8 String8Node;
 typedef List_String_Const_u8 String8List;
 
-struct String_char{
-  union{
-    String_Const_char string;
-    struct{
-      char *str;
-      u64 size;
-    };
-  };
-  u64 cap;
-};
 struct String_u8{
   union{
     String_Const_u8 string;

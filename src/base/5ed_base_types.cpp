@@ -712,11 +712,6 @@ cstring_length(u8 *str){
     return(length);
 }
 
-String_char
-Schar(char *str, u64 size, u64 cap){
-    String_char string = {str, size, cap};
-    return(string);
-}
 String_u8
 Su8(u8 *str, u64 size, u64 cap){
     String_u8 string = {str, size, cap};
@@ -729,11 +724,6 @@ Su8(String_Const_u8 str, u64 cap){
     return(string);
 }
 
-String_Const_char
-SCchar(char *str, u64 size){
-    String_Const_char string = {str, size};
-    return(string);
-}
 String_Const_u8
 SCu8(u8 *str, u64 size){
     String_Const_u8 string = {str, size};
@@ -756,15 +746,6 @@ SCu8(u8 *str){
     u64 size = cstring_length(str);
     String_Const_u8 string = {str, size};
     return(string);
-}
-
-String_Const_char
-SCchar(String_Const_u8 str){
-    return(SCchar((char*)str.str, str.size));
-}
-String_Const_u8
-SCu8(String_Const_char str){
-    return(SCu8((u8*)str.str, str.size));
 }
 
 String_Const_u8
@@ -1409,12 +1390,6 @@ string_get_character(String_Const_u8 str, u64 i){
     return(r);
 }
 
-String_Const_char
-string_prefix(String_Const_char str, u64 size){
-    size = clamp_top(size, str.size);
-    str.size = size;
-    return(str);
-}
 String_Const_u8
 string_prefix(String_Const_u8 str, u64 size){
     size = clamp_top(size, str.size);
@@ -1430,13 +1405,6 @@ string_postfix(String_Const_u8 str, u64 size){
     return(str);
 }
 
-String_Const_char
-string_skip(String_Const_char str, u64 n){
-    n = clamp_top(n, str.size);
-    str.str += n;;
-    str.size -= n;
-    return(str);
-}
 String_Const_u8
 string_skip(String_Const_u8 str, u64 n){
     n = clamp_top(n, str.size);
@@ -1458,22 +1426,12 @@ string_substring(String_Const_u8 str, Range_i64 range){
 }
 
 u64
-string_find_first(String_Const_char str, u64 start_pos, char c){
-    u64 i = start_pos;
-    for (;i < str.size && c != str.str[i]; i += 1);
-    return(i);
-}
-u64
 string_find_first(String_Const_u8 str, u64 start_pos, u8 c){
     u64 i = start_pos;
     for (;i < str.size && c != str.str[i]; i += 1);
     return(i);
 }
 
-u64
-string_find_first(String_Const_char str, char c){
-    return(string_find_first(str, 0, c));
-}
 u64
 string_find_first(String_Const_u8 str, u8 c){
     return(string_find_first(str, 0, c));
@@ -1701,18 +1659,6 @@ string_mod_replace_character(String_Const_u8 str, u8 o, u8 n){
 }
 
 b32
-string_append(String_char *dst, String_Const_char src){
-    b32 result = false;
-    u64 available = dst->cap - dst->size;
-    if (src.size <= available){
-        result = true;
-    }
-    u64 copy_size = clamp_top(src.size, available);
-    block_copy(dst->str + dst->size, src.str, copy_size);
-    dst->size += copy_size;
-    return(result);
-}
-b32
 string_append(String_u8 *dst, String_Const_u8 src){
     b32 result = false;
     u64 available = dst->cap - dst->size;
@@ -1725,10 +1671,6 @@ string_append(String_u8 *dst, String_Const_u8 src){
     return(result);
 }
 
-b32
-string_append_character(String_char *dst, char c){
-    return(string_append(dst, SCchar(&c, 1)));
-}
 
 b32
 string_null_terminate(String_u8 *str){
@@ -2123,10 +2065,12 @@ string_escape(Arena *arena, String_Const_u8 string){
     return(string_list_flatten(arena, list, StringFill_NullTerminate));
 }
 
-String_Const_char
-string_interpret_escapes(Arena *arena, String_Const_char string){
-    char *space = push_array(arena, char, string.size + 1);
-    String_char result = Schar(space, 0, string.size);
+
+
+String_Const_u8
+string_interpret_escapes(Arena *arena, String_Const_u8 string){
+    u8 *space = push_array(arena, u8, string.size + 1);
+    String_u8 result = Su8(space, 0, string.size);
     for (;;){
         u64 back_slash_pos = string_find_first(string, '\\');
         string_append(&result, string_prefix(string, back_slash_pos));
@@ -2134,49 +2078,21 @@ string_interpret_escapes(Arena *arena, String_Const_char string){
         if (string.size == 0){
             break;
         }
-        switch (string.str[0]){
-            case '\\':
-            {
-                string_append_character(&result, '\\');
-            }break;
-            
-            case 'n':
-            {
-                string_append_character(&result, '\n');
-            }break;
-            
-            case 't':
-            {
-                string_append_character(&result, '\t');
-            }break;
-            
-            case '"':
-            {
-                string_append_character(&result, '\"');
-            }break;
-            
-            case '0':
-            {
-                string_append_character(&result, '\0');
-            }break;
-            
-            default:
-            {
-                char c[2] = {'\\'};
-                c[1] = string.str[0];
-                string_append(&result, SCchar(c, 2));
-            }break;
+        u8 c = string.str[0];
+        switch (c){
+            case 'n': c = '\n'; break;
+            case 't': c = '\t'; break;
+            case '0': c = 0; break;
+            case '\\': case '"': break;
+            // An unknown escape stays as it is.
+            default: string_append(&result, string_u8_litexpr("\\")); break;
         }
+        string_append(&result, SCu8(&c, 1));
         string = string_skip(string, 1);
     }
     result.str[result.size] = 0;
-    pop_array(arena, char, result.cap - result.size);
+    pop_array(arena, u8, result.cap - result.size);
     return(result.string);
-}
-
-String_Const_u8
-string_interpret_escapes(Arena *arena, String_Const_u8 string){
-    return(SCu8(string_interpret_escapes(arena, SCchar(string))));
 }
 
 extern const u8 integer_symbols[] = {

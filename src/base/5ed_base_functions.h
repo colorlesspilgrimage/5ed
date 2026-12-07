@@ -236,14 +236,10 @@ u64
 cstring_length(char *str);
 u64
 cstring_length(u8 *str);
-String_char
-Schar(char *str, u64 size, u64 cap);
 String_u8
 Su8(u8 *str, u64 size, u64 cap);
 String_u8
 Su8(String_Const_u8 str, u64 cap);
-String_Const_char
-SCchar(char *str, u64 size);
 String_Const_u8
 SCu8(u8 *str, u64 size);
 String_Const_u8
@@ -252,10 +248,6 @@ String_Const_u8
 SCu8(u8 *str, u8 *one_past_last);
 String_Const_u8
 SCu8(u8 *str);
-String_Const_char
-SCchar(String_Const_u8 str);
-String_Const_u8
-SCu8(String_Const_char str);
 String_Const_u8
 SCu8(char *str, u64 length);
 String_Const_u8
@@ -397,14 +389,10 @@ b32
 character_is_alpha_numeric(u8 c);
 u8
 string_get_character(String_Const_u8 str, u64 i);
-String_Const_char
-string_prefix(String_Const_char str, u64 size);
 String_Const_u8
 string_prefix(String_Const_u8 str, u64 size);
 String_Const_u8
 string_postfix(String_Const_u8 str, u64 size);
-String_Const_char
-string_skip(String_Const_char str, u64 n);
 String_Const_u8
 string_skip(String_Const_u8 str, u64 n);
 String_Const_u8
@@ -412,11 +400,7 @@ string_chop(String_Const_u8 str, u64 n);
 String_Const_u8
 string_substring(String_Const_u8 str, Range_i64 range);
 u64
-string_find_first(String_Const_char str, u64 start_pos, char c);
-u64
 string_find_first(String_Const_u8 str, u64 start_pos, u8 c);
-u64
-string_find_first(String_Const_char str, char c);
 u64
 string_find_first(String_Const_u8 str, u8 c);
 i64
@@ -462,11 +446,7 @@ string_mod_lower(String_Const_u8 str);
 String_Const_u8
 string_mod_replace_character(String_Const_u8 str, u8 o, u8 n);
 b32
-string_append(String_char *dst, String_Const_char src);
-b32
 string_append(String_u8 *dst, String_Const_u8 src);
-b32
-string_append_character(String_char *dst, char c);
 b32
 string_null_terminate(String_u8 *str);
 String_u8
@@ -514,8 +494,6 @@ String_Const_u8
 string_replace(Arena *arena, String_Const_u8 source, String_Const_u8 needle, String_Const_u8 replacement);
 String_Const_u8
 string_escape(Arena *arena, String_Const_u8 string);
-String_Const_char
-string_interpret_escapes(Arena *arena, String_Const_char string);
 String_Const_u8
 string_interpret_escapes(Arena *arena, String_Const_u8 string);
 extern const u8 integer_symbols[];

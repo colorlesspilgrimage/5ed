@@ -232,7 +232,7 @@ target_link_libraries(test_lexer_golden PRIVATE 5ed_common 5ed_base)
 
 # Base unit tests: each compares a rewritten base function with a copy of the
 # code it replaced. Not part of ALL.
-foreach(unit table date_time)
+foreach(unit table date_time escapes)
     add_executable(test_${unit} EXCLUDE_FROM_ALL
         src/base/tests/5ed_${unit}_test.cpp
         src/custom/tests/5ed_project_file_stubs.cpp)
@@ -268,7 +268,7 @@ endif()
 
 enable_testing()
 add_custom_target(build-tests)
-add_dependencies(build-tests test_project_file test_command_line test_buffer_undo test_lexer test_golden test_lexer_golden test_table test_date_time)
+add_dependencies(build-tests test_project_file test_command_line test_buffer_undo test_lexer test_golden test_lexer_golden test_table test_date_time test_escapes)
 
 add_test(NAME check-commands
     COMMAND ${PROJECT_SOURCE_DIR}/scripts/check-commands.sh ${PROJECT_SOURCE_DIR})
@@ -285,9 +285,10 @@ add_test(NAME lexer-golden COMMAND test_lexer_golden
     ${PROJECT_SOURCE_DIR}/src/base/tests/lexer_data ${PROJECT_SOURCE_DIR}/src/base/tests/lexer_golden.txt)
 add_test(NAME table COMMAND test_table)
 add_test(NAME date-time COMMAND test_date_time)
+add_test(NAME escapes COMMAND test_escapes)
 if(FIVEED_SANITIZE)
     # The test programs never free their arenas.
-    set_tests_properties(project-file command-line buffer-undo lexer lexer-golden golden table date-time PROPERTIES
+    set_tests_properties(project-file command-line buffer-undo lexer lexer-golden golden table date-time escapes PROPERTIES
         ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0;UBSAN_OPTIONS=print_stacktrace=1")
 endif()
 
