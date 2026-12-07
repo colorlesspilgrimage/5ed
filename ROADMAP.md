@@ -114,15 +114,26 @@ Items are roughly in the order intended. Each should leave the tree building and
 - With `;`, every generated project printed `Project errors:`.
 - `git diff --shortstat` shows 19 files changed, 650 insertions, 919 deletions.
 
-## 6. Platform and rendering
+## 6. Platform and rendering (partly done)
 
-- Wayland-native window (currently X11 via XWayland). Needs an alternative to GLX and XIM.
 - The context is OpenGL 3.3 core. The attribute list is in `src/platform/opengl/5ed_opengl_context.h`.
 - The loader is `src/platform/opengl/5ed_opengl_load.h`. Each pointer name starts with `fiveed_`.
 - The 57 link warnings are gone. Release uses IPO.
-- The window path is still X11 and GLX.
-- Wayland and dependency trimming are unchanged.
-- Remove unused system dependencies (`fontconfig` already dropped from the link line).
+- Dependency trim: `rt` is gone from the `5ed` link line. `clock_gettime` is in libc. Nothing else needs librt.
+- `m` stays. The binary calls `sinf` and `cosf`.
+- Xfixes stays. It gives the clipboard change event.
+- `fontconfig` was dropped earlier.
+- `readelf -d build/5ed` Release lists libX11, libXfixes, libGL, libfreetype, libstdc++, libgcc_s and libc. Debug adds libm.
+- Dead code is deleted: `src/platform/unix/` (4 files, 545 lines) and `src/platform/linux/linux_release_compat.c`.
+- Nothing included or built them. `unix_library_wrapper.h` held a second `dlopen` wrapper.
+- Wayland is a design only. See `WAYLAND_PLAN.md`. No Wayland code is in the tree.
+- The plan lists every X11, GLX and XIM touchpoint in `src/platform/`, the Wayland replacement for each, and six stages.
+- A seam exists: `main` calls `window_has_pending_events`, `window_handle_events`, `window_clipboard_needs_poll`, `window_request_clipboard`, `window_set_title`, `window_set_cursor` and `window_swap_buffers`.
+- Those seven functions are defined above `main` in `linux_5ed.cpp`. They hold the only Xlib and GLX calls left in the main loop.
+- Window init, keycode init, epoll init, `system_*` window functions and `system_error_box` still call Xlib directly. Plan stage 1 moves them.
+- No Wayland display was available. The seam was tested only under Xvfb.
+- Next: plan stage 1 (finish the seam and move X11 into its own file), then stage 2 (keysym-based input).
+- Audio is removed (item 7).
 
 ## 7. Remove audio (done)
 
@@ -138,7 +149,6 @@ Items are roughly in the order intended. Each should leave the tree building and
 - Their three `COMMAND` lines are gone from `5ed_command_list.h`. The list has 261 commands.
 - A user `bindings.5ed` that names one of the three commands shows an unknown-command error.
 - `#include <dlfcn.h>` and `${CMAKE_DL_LIBS}` are gone. The audio thread was the only `dlopen` user in the build.
-- `src/platform/unix/unix_library_wrapper.h` and `unix_5ed_headers.h` still name `dlfcn.h`. Nothing includes them.
 - `FEATURES.md` no longer lists `libasound2-dev` or the null pcm step.
 - Without `ROADMAP.md`, `git diff --shortstat` shows 15 files changed, 3 insertions, 580 deletions.
 - Debug `build/5ed` was 3091264 bytes before and 3028744 after.

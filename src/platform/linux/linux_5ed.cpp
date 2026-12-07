@@ -1712,6 +1712,51 @@ linux_epoll_process(struct epoll_event* events, int num_events) {
     return do_step;
 }
 
+////////////////////////////
+
+// Window seam. main() reaches the window system only through these functions.
+// This block is the X11 implementation. A Wayland backend replaces it (see
+// WAYLAND_PLAN.md). linux_x11_init, linux_keycode_init and
+// linux_epoll_init still run directly from main.
+
+internal b32
+window_has_pending_events(void){
+    return XEventsQueued(linuxvars.dpy, QueuedAlready) != 0;
+}
+
+internal void
+window_handle_events(void){
+    linux_handle_x11_events();
+}
+
+// True when the window system does not announce clipboard changes.
+internal b32
+window_clipboard_needs_poll(void){
+    return !linuxvars.has_xfixes;
+}
+
+internal void
+window_request_clipboard(void){
+    XConvertSelection(linuxvars.dpy, linuxvars.atom_CLIPBOARD, linuxvars.atom_UTF8_STRING, linuxvars.atom_CLIPBOARD, linuxvars.win, CurrentTime);
+}
+
+internal void
+window_set_title(char* title){
+    XStoreName(linuxvars.dpy, linuxvars.win, title);
+}
+
+internal void
+window_set_cursor(Application_Mouse_Cursor cursor){
+    if (linuxvars.cursor_show){
+        XDefineCursor(linuxvars.dpy, linuxvars.win, linuxvars.xcursors[cursor]);
+    }
+}
+
+internal void
+window_swap_buffers(void){
+    glXSwapBuffers(linuxvars.dpy, linuxvars.win);
+}
+
 int
 main(int argc, char **argv){
     
@@ -1789,8 +1834,8 @@ main(int argc, char **argv){
     
     for (;;) {
         
-        if (XEventsQueued(linuxvars.dpy, QueuedAlready)){
-            linux_handle_x11_events();
+        if (window_has_pending_events()){
+            window_handle_events();
         }
         
         system_mutex_release(linuxvars.global_frame_mutex);
@@ -1814,8 +1859,8 @@ main(int argc, char **argv){
         linuxvars.last_step_time = system_now_time();
         
         // Ask X11 for the clipboard on the first step, or each step without XFixes.
-        if (first_step || (!linuxvars.has_xfixes && linuxvars.clipboard_catch_all)){
-            XConvertSelection(linuxvars.dpy, linuxvars.atom_CLIPBOARD, linuxvars.atom_UTF8_STRING, linuxvars.atom_CLIPBOARD, linuxvars.win, CurrentTime);
+        if (first_step || (window_clipboard_needs_poll() && linuxvars.clipboard_catch_all)){
+            window_request_clipboard();
         }
         
         Application_Step_Input input = {};
@@ -1850,19 +1895,16 @@ main(int argc, char **argv){
         }
         
         if (result.has_new_title){
-            XStoreName(linuxvars.dpy, linuxvars.win, result.title_string);
+            window_set_title(result.title_string);
         }
         
         if (result.mouse_cursor_type != linuxvars.cursor && !linuxvars.input.pers.mouse_l){
-            XCursor c = linuxvars.xcursors[result.mouse_cursor_type];
-            if (linuxvars.cursor_show){
-                XDefineCursor(linuxvars.dpy, linuxvars.win, c);
-            }
+            window_set_cursor(result.mouse_cursor_type);
             linuxvars.cursor = result.mouse_cursor_type;
         }
         
         gl_render(&render_target);
-        glXSwapBuffers(linuxvars.dpy, linuxvars.win);
+        window_swap_buffers();
         
         // TODO(allen): don't let the screen size change until HERE after the render
         
