@@ -9,8 +9,13 @@
 void system_error_box(char* msg)
 {}
 
+// The golden test defines FIVEED_TEST_FILE_SYSTEM and gives its own
+// system_get_path and system_quick_file_attributes, so that the config search
+// finds real files.
+#if !defined(FIVEED_TEST_FILE_SYSTEM)
 String_Const_u8 system_get_path(Arena* arena, System_Path_Code path_code)
 { return {}; }
+#endif
 
 String_Const_u8 system_get_canonical(Arena* arena, String_Const_u8 name)
 { return {}; }
@@ -18,8 +23,10 @@ String_Const_u8 system_get_canonical(Arena* arena, String_Const_u8 name)
 File_List system_get_file_list(Arena* arena, String_Const_u8 directory)
 { return {}; }
 
+#if !defined(FIVEED_TEST_FILE_SYSTEM)
 File_Attributes system_quick_file_attributes(Arena* scratch, String_Const_u8 file_name)
 { return {}; }
+#endif
 
 b32 system_load_handle(Arena* scratch, char* file_name, Plat_Handle* out)
 { return {}; }

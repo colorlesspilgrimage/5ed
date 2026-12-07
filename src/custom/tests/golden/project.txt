@@ -1,0 +1,145 @@
+parse project.5ed
+  version 2
+  errors 0
+  assignments 6
+  project_name[0] = string "5ed"
+  patterns[0] = compound 6 {
+    string "*.c"
+    string "*.cpp"
+    string "*.h"
+    string "*.txt"
+    string "*.5ed"
+    string "CMakeLists.txt"
+  }
+  blacklist_patterns[0] = compound 1 {
+    string ".*"
+  }
+  load_paths[0] = compound 1 {
+    .linux = compound 1 {
+      compound 3 {
+        .path = string "."
+        .recursive = bool true
+        .relative = bool true
+      }
+    }
+  }
+  commands[0] = compound 3 {
+    .build = compound 5 {
+      .linux = string "cmake -S . -B build && cmake --build build -j"
+      .out = string "*compilation*"
+      .footer_panel = bool true
+      .save_dirty_files = bool true
+      .cursor_at_end = bool false
+    }
+    .run = compound 5 {
+      .linux = string "build/5ed"
+      .out = string "*run*"
+      .footer_panel = bool false
+      .save_dirty_files = bool false
+      .cursor_at_end = bool false
+    }
+    .regen = compound 5 {
+      .linux = string "cmake --build build --target regen -j"
+      .out = string "*compilation*"
+      .footer_panel = bool true
+      .save_dirty_files = bool true
+      .cursor_at_end = bool false
+    }
+  }
+  fkey_command[0] = compound 2 {
+    .F1 = string "build"
+    .F2 = string "run"
+  }
+messages:
+prj_config
+  prj_config = "project.5ed"
+    project_name = "5ed"
+    patterns = ""
+      0 = "*.c"
+      1 = "*.cpp"
+      2 = "*.h"
+      3 = "*.txt"
+      4 = "*.5ed"
+      5 = "CMakeLists.txt"
+    blacklist_patterns = ""
+      0 = ".*"
+    load_paths = ""
+      linux = ""
+        0 = ""
+          path = "."
+          recursive = "true"
+          relative = "true"
+    commands = ""
+      build = ""
+        linux = "cmake -S . -B build && cmake --build build -j"
+        out = "*compilation*"
+        footer_panel = "true"
+        save_dirty_files = "true"
+        cursor_at_end = "false"
+      run = ""
+        linux = "build/5ed"
+        out = "*run*"
+        footer_panel = "false"
+        save_dirty_files = "false"
+        cursor_at_end = "false"
+      regen = ""
+        linux = "cmake --build build --target regen -j"
+        out = "*compilation*"
+        footer_panel = "true"
+        save_dirty_files = "true"
+        cursor_at_end = "false"
+    fkey_command = ""
+      F1 = "build"
+      F2 = "run"
+stringize
+version(2);
+project_name = "5ed";
+
+patterns = {
+"*.c",
+"*.cpp",
+"*.h",
+"*.txt",
+"*.5ed",
+"CMakeLists.txt",
+};
+blacklist_patterns = {
+".*",
+};
+
+load_paths = {
+.linux = {
+{ .path = ".", .recursive = true, .relative = true, },
+},
+};
+
+commands = {
+.build = {
+.linux = "cmake -S . -B build && cmake --build build -j",
+.out = "*compilation*",
+.footer_panel = true,
+.save_dirty_files = true,
+.cursor_at_end = false,
+},
+.run = {
+.linux = "build/5ed",
+.out = "*run*",
+.footer_panel = false,
+.save_dirty_files = false,
+.cursor_at_end = false,
+},
+.regen = {
+.linux = "cmake --build build --target regen -j",
+.out = "*compilation*",
+.footer_panel = true,
+.save_dirty_files = true,
+.cursor_at_end = false,
+},
+};
+
+fkey_command = {
+.F1 = "build",
+.F2 = "run",
+};
+
+end stringize

@@ -1,0 +1,158 @@
+parse config.5ed
+  version none
+  errors 0
+  assignments 36
+  mapping[0] = string ""
+  mode[0] = string "5ed"
+  bind_by_physical_key[0] = bool false
+  use_file_bars[0] = bool true
+  hide_file_bar_in_ui[0] = bool true
+  use_error_highlight[0] = bool true
+  use_jump_highlight[0] = bool true
+  use_scope_highlight[0] = bool true
+  use_paren_helper[0] = bool true
+  use_comment_keywords[0] = bool true
+  lister_whole_word_backspace_when_modified[0] = bool true
+  show_line_number_margins[0] = bool false
+  enable_output_wrapping[0] = bool false
+  enable_undo_fade_out[0] = bool true
+  cursor_roundness[0] = int 45 (0x0000002D)
+  mark_thickness[0] = int 2 (0x00000002)
+  lister_roundness[0] = int 20 (0x00000014)
+  treat_as_code[0] = string ".cpp.c.hpp.h.cc.cs.java.rs.glsl.m.mm"
+  enable_virtual_whitespace[0] = bool true
+  virtual_whitespace_regular_indent[0] = int 4 (0x00000004)
+  enable_code_wrapping[0] = bool true
+  automatically_indent_text_on_save[0] = bool true
+  automatically_save_changes_on_build[0] = bool true
+  automatically_load_project[0] = bool false
+  indent_with_tabs[0] = bool false
+  indent_width[0] = int 4 (0x00000004)
+  default_tab_width[0] = int 4 (0x00000004)
+  default_theme_name[0] = string "5ed"
+  default_font_name[0] = string "liberation-mono.ttf"
+  default_font_size[0] = int 16 (0x00000010)
+  default_font_hinting[0] = bool false
+  default_font_aa_mode[0] = string "8bit"
+  user_name[0] = string "not-set"
+  lalt_lctrl_is_altgr[0] = bool false
+  default_compiler_sh[0] = string "g++"
+  default_flags_sh[0] = string "-g"
+messages:
+  | def_config: "config.5ed"
+  |  mapping: ""
+  |  mode: "5ed"
+  |  bind_by_physical_key: "false"
+  |  use_file_bars: "true"
+  |  hide_file_bar_in_ui: "true"
+  |  use_error_highlight: "true"
+  |  use_jump_highlight: "true"
+  |  use_scope_highlight: "true"
+  |  use_paren_helper: "true"
+  |  use_comment_keywords: "true"
+  |  lister_whole_word_backspace_when_modified: "true"
+  |  show_line_number_margins: "false"
+  |  enable_output_wrapping: "false"
+  |  enable_undo_fade_out: "true"
+  |  cursor_roundness: "45"
+  |  mark_thickness: "2"
+  |  lister_roundness: "20"
+  |  treat_as_code: ".cpp.c.hpp.h.cc.cs.java.rs.glsl.m.mm"
+  |  enable_virtual_whitespace: "true"
+  |  virtual_whitespace_regular_indent: "4"
+  |  enable_code_wrapping: "true"
+  |  automatically_indent_text_on_save: "true"
+  |  automatically_save_changes_on_build: "true"
+  |  automatically_load_project: "false"
+  |  indent_with_tabs: "false"
+  |  indent_width: "4"
+  |  default_tab_width: "4"
+  |  default_theme_name: "5ed"
+  |  default_font_name: "liberation-mono.ttf"
+  |  default_font_size: "16"
+  |  default_font_hinting: "false"
+  |  default_font_aa_mode: "8bit"
+  |  user_name: "not-set"
+  |  lalt_lctrl_is_altgr: "false"
+  |  default_compiler_sh: "g++"
+  |  default_flags_sh: "-g"
+  | 
+def_config
+  def_config = "config.5ed"
+    mapping = ""
+    mode = "5ed"
+    bind_by_physical_key = "false"
+    use_file_bars = "true"
+    hide_file_bar_in_ui = "true"
+    use_error_highlight = "true"
+    use_jump_highlight = "true"
+    use_scope_highlight = "true"
+    use_paren_helper = "true"
+    use_comment_keywords = "true"
+    lister_whole_word_backspace_when_modified = "true"
+    show_line_number_margins = "false"
+    enable_output_wrapping = "false"
+    enable_undo_fade_out = "true"
+    cursor_roundness = "45"
+    mark_thickness = "2"
+    lister_roundness = "20"
+    treat_as_code = ".cpp.c.hpp.h.cc.cs.java.rs.glsl.m.mm"
+    enable_virtual_whitespace = "true"
+    virtual_whitespace_regular_indent = "4"
+    enable_code_wrapping = "true"
+    automatically_indent_text_on_save = "true"
+    automatically_save_changes_on_build = "true"
+    automatically_load_project = "false"
+    indent_with_tabs = "false"
+    indent_width = "4"
+    default_tab_width = "4"
+    default_theme_name = "5ed"
+    default_font_name = "liberation-mono.ttf"
+    default_font_size = "16"
+    default_font_hinting = "false"
+    default_font_aa_mode = "8bit"
+    user_name = "not-set"
+    lalt_lctrl_is_altgr = "false"
+    default_compiler_sh = "g++"
+    default_flags_sh = "-g"
+getters
+  mapping: b32 1, u64 0, string ""
+  mode: b32 1, u64 0, string "5ed"
+  bind_by_physical_key: b32 0, u64 0, string "false"
+  use_file_bars: b32 1, u64 0, string "true"
+  hide_file_bar_in_ui: b32 1, u64 0, string "true"
+  use_error_highlight: b32 1, u64 0, string "true"
+  use_jump_highlight: b32 1, u64 0, string "true"
+  use_scope_highlight: b32 1, u64 0, string "true"
+  use_paren_helper: b32 1, u64 0, string "true"
+  use_comment_keywords: b32 1, u64 0, string "true"
+  lister_whole_word_backspace_when_modified: b32 1, u64 0, string "true"
+  show_line_number_margins: b32 0, u64 0, string "false"
+  enable_output_wrapping: b32 0, u64 0, string "false"
+  enable_undo_fade_out: b32 1, u64 0, string "true"
+  cursor_roundness: b32 1, u64 45, string "45"
+  mark_thickness: b32 1, u64 2, string "2"
+  lister_roundness: b32 1, u64 20, string "20"
+  treat_as_code: b32 1, u64 0, string ".cpp.c.hpp.h.cc.cs.java.rs.glsl.m.mm"
+  enable_virtual_whitespace: b32 1, u64 0, string "true"
+  virtual_whitespace_regular_indent: b32 1, u64 4, string "4"
+  enable_code_wrapping: b32 1, u64 0, string "true"
+  automatically_indent_text_on_save: b32 1, u64 0, string "true"
+  automatically_save_changes_on_build: b32 1, u64 0, string "true"
+  automatically_load_project: b32 0, u64 0, string "false"
+  indent_with_tabs: b32 0, u64 0, string "false"
+  indent_width: b32 1, u64 4, string "4"
+  default_tab_width: b32 1, u64 4, string "4"
+  default_theme_name: b32 1, u64 0, string "5ed"
+  default_font_name: b32 1, u64 0, string "liberation-mono.ttf"
+  default_font_size: b32 1, u64 16, string "16"
+  default_font_hinting: b32 0, u64 0, string "false"
+  default_font_aa_mode: b32 1, u64 0, string "8bit"
+  user_name: b32 1, u64 0, string "not-set"
+  lalt_lctrl_is_altgr: b32 0, u64 0, string "false"
+  default_compiler_sh: b32 1, u64 0, string "g++"
+  default_flags_sh: b32 1, u64 0, string "-g"
+applied
+  fcoder_mode 0
+  lalt_lctrl_is_altgr 0
+  active theme (built-in default)
