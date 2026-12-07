@@ -62,7 +62,6 @@
 #include "custom/5ed_combined_write_commands.h"
 #include "custom/5ed_log_parser.h"
 #include "custom/5ed_profile_inspect.h"
-#include "custom/5ed_tutorial.h"
 #include "custom/5ed_search_list.h"
 
 ////////////////////////////////
@@ -109,7 +108,6 @@
 #include "custom/5ed_combined_write_commands.cpp"
 #include "custom/5ed_miblo_numbers.cpp"
 #include "custom/5ed_profile_inspect.cpp"
-#include "custom/5ed_tutorial.cpp"
 #include "custom/5ed_variables.cpp"
 #include "custom/5ed_search_list.cpp"
 
