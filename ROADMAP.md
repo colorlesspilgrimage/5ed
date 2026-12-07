@@ -45,13 +45,18 @@ Items are roughly in the order intended. Each should leave the tree building and
 - `app_get_functions` has no `load_vtables`.
 - `system_load_library`, `system_get_proc` and `system_release_library` are removed.
 - Item 3 left those three unused.
-- The lexer generator stays as a developer tool (`regen-lexer`).
+- The lexer generator stayed as a developer tool (`regen-lexer`). Shrink phase 3 removed it (see below).
 - `main()` seeded the random generator with `time(0)`.
 - The keyword table layout changed on every run.
 - The checked-in header had a hand edit (`static` on `token_cpp_kind_names`).
 - The seed is fixed and the generator prints `static`.
 - The checked-in output is regenerated.
-- `regen-lexer` now gives no diff.
+- `regen-lexer` now gave no diff.
+- Shrink phase 3: the generated lexer (`src/base/generated/lexer_cpp.*`), the generator (`src/custom/lexer_generator/`), its C++ spec and old harness (`src/custom/languages/`) and `regen-lexer` are gone.
+- The C++ lexer is hand-written: `src/base/5ed_lexer_cpp.cpp` (749 lines) and `5ed_lexer_cpp.h` (kind list, state, API). Same API, kinds, names, tokens and resumable behaviour.
+- A differential test matched it with the old lexer on every file in `src/` and `ship_files/` and 12M seeded fuzz inputs (1M under ASan/UBSan), each lexed whole and in random chunks. No mismatch.
+- Kept quirks of the old lexer: literal flags survive a `max` break, so chunked lexing can differ from one call (about 0.16% of fuzz inputs). A line comment ending in `\` at the end of the input gives no token and no EOF in that call.
+- `test_lexer_golden` (ctest `lexer-golden`) checks digests of the old lexer's tokens on a frozen corpus (`src/base/tests/lexer_data/`) and seeded fuzz inputs (`src/base/tests/lexer_golden.txt`).
 - The docs system is removed (`src/core/docs/`, `5ed_doc_*`, `check-api-docs`).
 - It was 4000+ lines of Custom API text for a plugin path that no longer exists.
 - It served two commands only (`custom_api_documentation`, `command_documentation`).
@@ -162,7 +167,7 @@ Items are roughly in the order intended. Each should leave the tree building and
 - CI runs `ctest` in both. Release goes through `scripts/check-release-link.sh` (no IPO symbol warning).
 - A third CI job builds Debug with `-DFIVEED_SANITIZE=ON` and runs `ctest`.
 - CI has not run on GitHub yet. It is verified only by the same commands run by hand here.
-- `ctest` runs: `check-commands`, `test-check-commands`, `check-opengl`, `test-check-opengl`, `opengl-context`, `glx-fail`, `check-structure`, `test-check-structure`, `check-security`, `test-check-security`, `project-file`, `command-line`, `buffer-undo`, `lexer`, `golden`, `gui-smoke`.
+- `ctest` runs: `check-commands`, `test-check-commands`, `check-opengl`, `test-check-opengl`, `opengl-context`, `glx-fail`, `check-structure`, `test-check-structure`, `check-security`, `test-check-security`, `project-file`, `command-line`, `buffer-undo`, `lexer`, `lexer-golden`, `golden`, `gui-smoke`.
 - `golden` (`scripts/test-golden.sh`) compares headless dumps of the shipped bindings, config, themes and `project.5ed` with `src/custom/tests/golden/`. `scripts/compare-screens.sh` compares screenshots of two builds (local only). See SHRINK_PLAN.md, Safety net.
 - Build the test programs first: `cmake --build build --target build-tests`.
 - `-DFIVEED_GUI=OFF` configures without X11, OpenGL and FreeType. It builds the headless tests only.
