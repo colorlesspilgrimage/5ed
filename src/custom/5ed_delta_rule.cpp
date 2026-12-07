@@ -104,10 +104,6 @@ delta_apply(Application_Links *app, View_ID view,
 
 ////////////////////////////////
 
-global_const u64 original_delta_memory_size = sizeof(Vec2_f32);
-
-global_const u64 snap_delta_memory_size = 0;
-
 function f32
 cubic_reinterpolate(f32 t){
     f32 t2 = t*t;

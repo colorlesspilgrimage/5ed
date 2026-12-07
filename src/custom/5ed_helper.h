@@ -29,22 +29,7 @@ enum{
     PositionWithinLine_End,
 };
 
-typedef u32 Buffer_Seek_String_Flags;
-enum{
-    BufferSeekString_Backward = 1,
-    BufferSeekString_CaseInsensitive = 2,
-};
-
 ////////////////////////////////
-
-typedef b8 Character_Predicate_Function(u8 c);
-
-global Character_Predicate character_predicate_alpha = { {
-        0,   0,   0,   0,   0,   0,   0,   0, 
-        254, 255, 255,   7, 254, 255, 255,   7, 
-        0,   0,   0,   0,   0,   0,   0,   0, 
-        0,   0,   0,   0,   0,   0,   0,   0, 
-    } };
 
 global Character_Predicate character_predicate_alpha_numeric = { {
         0,   0,   0,   0,   0,   0, 255,   3, 
@@ -67,29 +52,8 @@ global Character_Predicate character_predicate_uppercase = { {
         0,   0,   0,   0,   0,   0,   0,   0, 
     } };
 
-global Character_Predicate character_predicate_lowercase = { {
-        0,   0,   0,   0,   0,   0,   0,   0, 
-        0,   0,   0,   0, 254, 255, 255,   7, 
-        0,   0,   0,   0,   0,   0,   0,   0, 
-        0,   0,   0,   0,   0,   0,   0,   0, 
-    } };
-
 global Character_Predicate character_predicate_base10 = { {
         0,   0,   0,   0,   0,   0, 255,   3, 
-        0,   0,   0,   0,   0,   0,   0,   0, 
-        0,   0,   0,   0,   0,   0,   0,   0, 
-        0,   0,   0,   0,   0,   0,   0,   0, 
-    } };
-
-global Character_Predicate character_predicate_base16 = { {
-        0,   0,   0,   0,   0,   0, 255,   3, 
-        126,   0,   0,   0, 126,   0,   0,   0, 
-        0,   0,   0,   0,   0,   0,   0,   0, 
-        0,   0,   0,   0,   0,   0,   0,   0, 
-    } };
-
-global Character_Predicate character_predicate_whitespace = { {
-        0,  62,   0,   0,   1,   0,   0,   0, 
         0,   0,   0,   0,   0,   0,   0,   0, 
         0,   0,   0,   0,   0,   0,   0,   0, 
         0,   0,   0,   0,   0,   0,   0,   0, 
@@ -98,13 +62,6 @@ global Character_Predicate character_predicate_whitespace = { {
 global Character_Predicate character_predicate_non_whitespace = { {
         255, 193, 255, 255, 254, 255, 255, 255, 
         255, 255, 255, 255, 255, 255, 255, 255, 
-        255, 255, 255, 255, 255, 255, 255, 255, 
-        255, 255, 255, 255, 255, 255, 255, 255, 
-    } };
-
-global Character_Predicate character_predicate_utf8_byte = { {
-        0,   0,   0,   0,   0,   0,   0,   0, 
-        0,   0,   0,   0,   0,   0,   0,   0, 
         255, 255, 255, 255, 255, 255, 255, 255, 
         255, 255, 255, 255, 255, 255, 255, 255, 
     } };

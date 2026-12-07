@@ -89,11 +89,6 @@ struct Editing_File{
     Editing_File_Name canon;
 };
 
-struct Buffer_Point_Delta{
-    Buffer_Point new_point;
-    f32 y_shift;
-};
-
 #endif
 
 // BOTTOM

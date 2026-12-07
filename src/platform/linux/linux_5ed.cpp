@@ -14,8 +14,6 @@
 
 #define FPS 60
 #define frame_useconds (Million(1) / FPS)
-#define frame_nseconds (Billion(1) / FPS)
-#define SLASH '/'
 
 #include "base/5ed_base_types.h"
 #include "base/5ed_stringf.h"
@@ -99,8 +97,6 @@ fprintf(stderr, "\n** ASSERTION FAILURE: %s:%d: %s\n\n", __FILE__, __LINE__, #m)
 ////////////////////////////////
 
 global b32 log_os_enabled = false;
-#define log_os(...) \
-Stmnt( if (log_os_enabled){ fprintf(stdout, __VA_ARGS__); fflush(stdout); } )
 
 ////////////////////////////
 

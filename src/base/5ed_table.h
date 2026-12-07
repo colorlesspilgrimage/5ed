@@ -56,23 +56,11 @@ struct Table_u64_Data{
     u32 dirty_count;
 };
 
-struct Table_Data_Data{
-    Base_Allocator *allocator;
-    void *memory;
-    u64 *hashes;
-    String_Const_u8 *keys;
-    String_Const_u8 *vals;
-    u32 slot_count;
-    u32 used_count;
-    u32 dirty_count;
-};
-
 
 #define make_table_u64_u64(a,s) make_table_u64_u64__inner((a),(s),file_name_line_number_lit_u8)
 #define make_table_u32_u16(a,s) make_table_u32_u16__inner((a),(s),file_name_line_number_lit_u8)
 #define make_table_Data_u64(a,s) make_table_Data_u64__inner((a),(s),file_name_line_number_lit_u8)
 #define make_table_u64_Data(a,s) make_table_u64_Data__inner((a),(s),file_name_line_number_lit_u8)
-#define make_table_Data_Data(a,s) make_table_Data_Data__inner((a),(s),file_name_line_number_lit_u8)
 
 u64
 table_hash(String_Const_u8 key);

@@ -43,12 +43,6 @@ typedef double f64;
 
 typedef void Void_Func(void);
 
-typedef i32 Generated_Group;
-enum{
-  GeneratedGroup_Core,
-  GeneratedGroup_Custom
-};
-
 #define glue_(a,b) a##b
 #define glue(a,b) glue_(a,b)
 
@@ -68,17 +62,12 @@ enum{
 
 #define ArrayCount(a) ((i32)((sizeof(a))/(sizeof(*a))))
 #define ArraySafe(a,i) ((a)[(i)%ArrayCount(a)])
-#define ExpandArray(a) (a), (ArrayCount(a))
 #define FixSize(s) struct{ u8 __size_fixer__[s]; }
 
 #define PtrDif(a,b) ((u8*)(a) - (u8*)(b))
 #define PtrAsInt(a) PtrDif(a,0)
-#define HandleAsU64(a) (u64)(PtrAsInt(a))
 #define Member(S,m) (((S*)0)->m)
-#define NullMember(S,m) (&Member(S,m))
 #define OffsetOfMember(S,m) PtrAsInt(&Member(S,m))
-#define OffsetOfMemberStruct(s,m) PtrDif(&(s)->m, (s))
-#define SizeAfterMember(S,m) (sizeof(S) - OffsetOfMember(S,m))
 #define CastFromMember(S,m,ptr) (S*)( (u8*)(ptr) - OffsetOfMember(S,m) )
 #define IntAsPtr(a) (void*)(((u8*)0) + a)
 
@@ -112,32 +101,20 @@ enum{
 #define AssertImplies(a,b) Assert(!(a) || (b))
 #define InvalidPath AssertMessage("invalid path")
 #define NotImplemented AssertMessage("not implemented")
-#define DontCompile NoSeriouslyDontCompile
 
 #define  B(x)  (x)
 #define KB(x) ((x) << 10)
-#define MB(x) ((x) << 20)
-#define GB(x) ((x) << 30)
 #define TB(x) (((u64)x) << 40)
 
 #define Thousand(x) ((x)*1000)
 #define Million(x)  ((x)*1000000)
-#define Billion(x)  ((x)*1000000000)
 
 #define HasFlag(fi,fl) (((fi)&(fl))!=0)
-#define HasAllFlag(fi,fl) (((fi)&(fl))==(fl))
 #define AddFlag(fi,fl) ((fi)|=(fl))
 #define RemFlag(fi,fl) ((fi)&=(~(fl)))
 #define MovFlag(fi1,fl1,fi2,fl2) ((HasFlag(fi1,fl1))?(AddFlag(fi2,fl2)):(fi2))
 
 #define Swap(t,a,b) do { t glue(hidden_temp_,__LINE__) = a; a = b; b = glue(hidden_temp_,__LINE__); } while(0)
-
-#define div_round_up_positive_(n,d) (n + d - 1)/d
-#define div_round_up_positive(n,d) (div_round_up_positive_((n),(d)))
-
-#define DrCase(PC) case PC: goto resumespot_##PC
-#define DrYield(PC, n) { *S_ptr = S; S_ptr->__pc__ = PC; return(n); resumespot_##PC:; }
-#define DrReturn(n) { *S_ptr = S; S_ptr->__pc__ = -1; return(n); }
 
 #define Max(a,b) (((a)>(b))?(a):(b))
 #define Min(a,b) (((a)<(b))?(a):(b))
@@ -146,52 +123,20 @@ enum{
 #define clamp_(a,x,b) ((a>x)?a:((b<x)?b:x))
 #define clamp(a,x,b) clamp_((a),(x),(b))
 
-#define array_initr(a) {(a), ArrayCount(a)}
-
 global_const u8 max_u8 = 0xFF;
 global_const u16 max_u16 = 0xFFFF;
 global_const u32 max_u32 = 0xFFFFFFFF;
 global_const u64 max_u64 = 0xFFFFFFFFFFFFFFFF;
 
-global_const i8 max_i8 = 127;
-global_const i16 max_i16 = 32767;
 global_const i32 max_i32 = 2147483647;
 global_const i64 max_i64 = 9223372036854775807;
 
-global_const i8 min_i8   = -127 - 1;
-global_const i16 min_i16 = -32767 - 1;
-global_const i32 min_i32 = -2147483647 - 1;
 global_const i64 min_i64 = -9223372036854775807 - 1;
 
 global_const f32 max_f32 = 3.402823466e+38f;
-global_const f32 min_f32 = -max_f32;
-global_const f32 smallest_positive_f32 = 1.1754943508e-38f;
 global_const f32 epsilon_f32 = 5.96046448e-8f;
 
 global_const f32 pi_f32 = 3.14159265359f;
-global_const f32 half_pi_f32 = 1.5707963267f;
-
-global_const f64 max_f64 = 1.79769313486231e+308;
-global_const f64 min_f64 = -max_f64;
-global_const f64 smallest_positive_f64 = 4.94065645841247e-324;
-global_const f64 epsilon_f64 = 1.11022302462515650e-16;
-
-#define clamp_signed_to_i8(x) (i8)(clamp((i64)i8_min, (i64)(x), (i64)i8_max))
-#define clamp_signed_to_i16(x) (i16)(clamp((i64)i16_min, (i64)(x), (i64)i16_max))
-#define clamp_signed_to_i32(x) (i32)(clamp((i64)i32_min, (i64)(x), (i64)i32_max))
-#define clamp_signed_to_i64(x) (i64)(clamp((i64)i64_min, (i64)(x), (i64)i64_max))
-#define clamp_unsigned_to_i8(x) (i8)(clamp_top((u64)(x), (u64)i8_max))
-#define clamp_unsigned_to_i16(x) (i16)(clamp_top((u64)(x), (u64)i16_max))
-#define clamp_unsigned_to_i32(x) (i32)(clamp_top((u64)(x), (u64)i32_max))
-#define clamp_unsigned_to_i64(x) (i64)(clamp_top((u64)(x), (u64)i64_max))
-#define clamp_signed_to_u8(x) (u8)(clamp_top((u64)clamp_bot(0, (i64)(x)), (u64)u8_max))
-#define clamp_signed_to_u16(x) (u16)(clamp_top((u64)clamp_bot(0, (i64)(x)), (u64)u16_max))
-#define clamp_signed_to_u32(x) (u32)(clamp_top((u64)clamp_bot(0, (i64)(x)), (u64)u32_max))
-#define clamp_signed_to_u64(x) (u64)(clamp_top((u64)clamp_bot(0, (i64)(x)), (u64)u64_max))
-#define clamp_unsigned_to_u8(x) (u8)(clamp_top((u64)(x), (u64)u8_max))
-#define clamp_unsigned_to_u16(x) (u16)(clamp_top((u64)(x), (u64)u16_max))
-#define clamp_unsigned_to_u32(x) (u32)(clamp_top((u64)(x), (u64)u32_max))
-#define clamp_unsigned_to_u64(x) (u64)(clamp_top((u64)(x), (u64)u64_max))
 
 #define line_number_as_string stringify(__LINE__)
 #define file_name_line_number __FILE__ ":" line_number_as_string ":"
@@ -200,136 +145,13 @@ global_const f64 epsilon_f64 = 1.11022302462515650e-16;
 
 ////////////////////////////////
 
-global_const u32 bit_1  = 0x00000001;
-global_const u32 bit_2  = 0x00000002;
-global_const u32 bit_3  = 0x00000004;
-global_const u32 bit_4  = 0x00000008;
-global_const u32 bit_5  = 0x00000010;
-global_const u32 bit_6  = 0x00000020;
-global_const u32 bit_7  = 0x00000040;
-global_const u32 bit_8  = 0x00000080;
-global_const u32 bit_9  = 0x00000100;
-global_const u32 bit_10 = 0x00000200;
-global_const u32 bit_11 = 0x00000400;
-global_const u32 bit_12 = 0x00000800;
-global_const u32 bit_13 = 0x00001000;
-global_const u32 bit_14 = 0x00002000;
-global_const u32 bit_15 = 0x00004000;
-global_const u32 bit_16 = 0x00008000;
-global_const u32 bit_17 = 0x00010000;
-global_const u32 bit_18 = 0x00020000;
-global_const u32 bit_19 = 0x00040000;
-global_const u32 bit_20 = 0x00080000;
-global_const u32 bit_21 = 0x00100000;
-global_const u32 bit_22 = 0x00200000;
-global_const u32 bit_23 = 0x00400000;
-global_const u32 bit_24 = 0x00800000;
-global_const u32 bit_25 = 0x01000000;
-global_const u32 bit_26 = 0x02000000;
-global_const u32 bit_27 = 0x04000000;
-global_const u32 bit_28 = 0x08000000;
-global_const u32 bit_29 = 0x10000000;
-global_const u32 bit_30 = 0x20000000;
-global_const u32 bit_31 = 0x40000000;
-global_const u32 bit_32 = 0x80000000;
-
-global_const u64 bit_33 = 0x0000000100000000;
-global_const u64 bit_34 = 0x0000000200000000;
-global_const u64 bit_35 = 0x0000000400000000;
-global_const u64 bit_36 = 0x0000000800000000;
-global_const u64 bit_37 = 0x0000001000000000;
-global_const u64 bit_38 = 0x0000002000000000;
-global_const u64 bit_39 = 0x0000004000000000;
-global_const u64 bit_40 = 0x0000008000000000;
-global_const u64 bit_41 = 0x0000010000000000;
-global_const u64 bit_42 = 0x0000020000000000;
-global_const u64 bit_43 = 0x0000040000000000;
-global_const u64 bit_44 = 0x0000080000000000;
-global_const u64 bit_45 = 0x0000100000000000;
-global_const u64 bit_46 = 0x0000200000000000;
-global_const u64 bit_47 = 0x0000400000000000;
-global_const u64 bit_48 = 0x0000800000000000;
-global_const u64 bit_49 = 0x0001000000000000;
-global_const u64 bit_50 = 0x0002000000000000;
-global_const u64 bit_51 = 0x0004000000000000;
-global_const u64 bit_52 = 0x0008000000000000;
-global_const u64 bit_53 = 0x0010000000000000;
-global_const u64 bit_54 = 0x0020000000000000;
-global_const u64 bit_55 = 0x0040000000000000;
-global_const u64 bit_56 = 0x0080000000000000;
-global_const u64 bit_57 = 0x0100000000000000;
-global_const u64 bit_58 = 0x0200000000000000;
-global_const u64 bit_59 = 0x0400000000000000;
-global_const u64 bit_60 = 0x0800000000000000;
-global_const u64 bit_61 = 0x1000000000000000;
-global_const u64 bit_62 = 0x2000000000000000;
-global_const u64 bit_63 = 0x4000000000000000;
 global_const u64 bit_64 = 0x8000000000000000;
 
-global_const u32 bitmask_1  = 0x00000001;
 global_const u32 bitmask_2  = 0x00000003;
 global_const u32 bitmask_3  = 0x00000007;
 global_const u32 bitmask_4  = 0x0000000f;
 global_const u32 bitmask_5  = 0x0000001f;
 global_const u32 bitmask_6  = 0x0000003f;
-global_const u32 bitmask_7  = 0x0000007f;
-global_const u32 bitmask_8  = 0x000000ff;
-global_const u32 bitmask_9  = 0x000001ff;
-global_const u32 bitmask_10 = 0x000003ff;
-global_const u32 bitmask_11 = 0x000007ff;
-global_const u32 bitmask_12 = 0x00000fff;
-global_const u32 bitmask_13 = 0x00001fff;
-global_const u32 bitmask_14 = 0x00003fff;
-global_const u32 bitmask_15 = 0x00007fff;
-global_const u32 bitmask_16 = 0x0000ffff;
-global_const u32 bitmask_17 = 0x0001ffff;
-global_const u32 bitmask_18 = 0x0003ffff;
-global_const u32 bitmask_19 = 0x0007ffff;
-global_const u32 bitmask_20 = 0x000fffff;
-global_const u32 bitmask_21 = 0x001fffff;
-global_const u32 bitmask_22 = 0x003fffff;
-global_const u32 bitmask_23 = 0x007fffff;
-global_const u32 bitmask_24 = 0x00ffffff;
-global_const u32 bitmask_25 = 0x01ffffff;
-global_const u32 bitmask_26 = 0x03ffffff;
-global_const u32 bitmask_27 = 0x07ffffff;
-global_const u32 bitmask_28 = 0x0fffffff;
-global_const u32 bitmask_29 = 0x1fffffff;
-global_const u32 bitmask_30 = 0x3fffffff;
-global_const u32 bitmask_31 = 0x7fffffff;
-
-global_const u64 bitmask_32 = 0x00000000ffffffff;
-global_const u64 bitmask_33 = 0x00000001ffffffff;
-global_const u64 bitmask_34 = 0x00000003ffffffff;
-global_const u64 bitmask_35 = 0x00000007ffffffff;
-global_const u64 bitmask_36 = 0x0000000fffffffff;
-global_const u64 bitmask_37 = 0x0000001fffffffff;
-global_const u64 bitmask_38 = 0x0000003fffffffff;
-global_const u64 bitmask_39 = 0x0000007fffffffff;
-global_const u64 bitmask_40 = 0x000000ffffffffff;
-global_const u64 bitmask_41 = 0x000001ffffffffff;
-global_const u64 bitmask_42 = 0x000003ffffffffff;
-global_const u64 bitmask_43 = 0x000007ffffffffff;
-global_const u64 bitmask_44 = 0x00000fffffffffff;
-global_const u64 bitmask_45 = 0x00001fffffffffff;
-global_const u64 bitmask_46 = 0x00003fffffffffff;
-global_const u64 bitmask_47 = 0x00007fffffffffff;
-global_const u64 bitmask_48 = 0x0000ffffffffffff;
-global_const u64 bitmask_49 = 0x0001ffffffffffff;
-global_const u64 bitmask_50 = 0x0003ffffffffffff;
-global_const u64 bitmask_51 = 0x0007ffffffffffff;
-global_const u64 bitmask_52 = 0x000fffffffffffff;
-global_const u64 bitmask_53 = 0x001fffffffffffff;
-global_const u64 bitmask_54 = 0x003fffffffffffff;
-global_const u64 bitmask_55 = 0x007fffffffffffff;
-global_const u64 bitmask_56 = 0x00ffffffffffffff;
-global_const u64 bitmask_57 = 0x01ffffffffffffff;
-global_const u64 bitmask_58 = 0x03ffffffffffffff;
-global_const u64 bitmask_59 = 0x07ffffffffffffff;
-global_const u64 bitmask_60 = 0x0fffffffffffffff;
-global_const u64 bitmask_61 = 0x1fffffffffffffff;
-global_const u64 bitmask_62 = 0x3fffffffffffffff;
-global_const u64 bitmask_63 = 0x7fffffffffffffff;
 
 ////////////////////////////////
 
@@ -348,7 +170,6 @@ union SNode{
 
 #define dll_init_sentinel_(s) dll_init_sentinel_NP_(s,next,prev)
 #define dll_insert_(p,n) dll_insert_NP_(p,n,n,next,prev)
-#define dll_insert_multiple_(p,n1,n2) dll_insert_NP_(p,n1,n2,next,prev)
 #define dll_insert_back_(p,n) dll_insert_NP_(p,n,n,prev,next)
 #define dll_insert_multiple_back_(p,n1,n2) dll_insert_NP_(p,n2,n1,prev,next)
 #define dll_remove_(n) dll_remove_NP_(n,n,next,prev)
@@ -356,7 +177,6 @@ union SNode{
 
 #define dll_init_sentinel(s) (dll_init_sentinel_((s)))
 #define dll_insert(p,n) (dll_insert_((p),(n)))
-#define dll_insert_multiple(p,n1,n2) (dll_insert_multiple_((p),(n1),(n2)))
 #define dll_insert_back(p,n) (dll_insert_back_((p),(n)))
 #define dll_insert_multiple_back(p,n1,n2) (dll_insert_multiple_back_((p),(n1),(n2)))
 #define dll_remove(n) (dll_remove_((n)))
@@ -383,12 +203,7 @@ union SNode{
 
 #define zdll_push_back(f,l,n) zdll_push_back_NP_((f),(l),(n),next,prev)
 #define zdll_push_front(f,l,n) zdll_push_back_NP_((l),(f),(n),prev,next)
-#define zdll_remove_back(f,l) zdll_remove_back_NP_((f),(l),next,prev)
-#define zdll_remove_front(f,l) zdll_remove_back_NP_((l),(f),prev,next)
 #define zdll_remove(f,l,n) zdll_remove_NP_((f),(l),(n),next,prev)
-
-#define zdll_assert_good(T,f) Stmnt( if (f != 0){ Assert(f->prev == 0); \
-for(T *p_ = f; p_ != 0; p_ = p_->next){ Assert(p_->prev == 0 || p_->prev->next == p_); Assert(p_->next == 0 || p_->next->prev == p_); }  } )
 
 ////////////////////////////////
 
@@ -604,14 +419,6 @@ struct Range_i64_Array{
   Range_i64 *ranges;
   i32 count;
 };
-struct Range_u64_Array{
-  Range_u64 *ranges;
-  i32 count;
-};
-struct Range_f32_Array{
-  Range_f32 *ranges;
-  i32 count;
-};
 
 union Rect_i32{
   struct{
@@ -658,35 +465,6 @@ typedef u32 ARGB_Color;
 
 ////////////////////////////////
 
-struct i8_Array{
-  i8 *vals;
-  i32 count;
-};
-struct i16_Array{
-  i16 *vals;
-  i32 count;
-};
-struct i32_Array{
-  i32 *vals;
-  i32 count;
-};
-struct i64_Array{
-  i64 *vals;
-  i32 count;
-};
-
-struct u8_Array{
-  u8 *vals;
-  i32 count;
-};
-struct u16_Array{
-  u16 *vals;
-  i32 count;
-};
-struct u32_Array{
-  u32 *vals;
-  i32 count;
-};
 struct u64_Array{
   u64 *vals;
   i32 count;
@@ -721,24 +499,9 @@ struct String_Const_u8{
   u8 *str;
   u64 size;
 };
-struct String_Const_u16{
-  u16 *str;
-  u64 size;
-};
-struct String_Const_u32{
-  u32 *str;
-  u64 size;
-};
 
 typedef String_Const_u8 String8;
 
-struct String_Const_char_Array{
-  union{
-    String_Const_char *strings;
-    String_Const_char *vals;
-  };
-  i32 count;
-};
 struct String_Const_u8_Array{
   union{
     String_Const_u8 *strings;
@@ -746,70 +509,14 @@ struct String_Const_u8_Array{
   };
   i32 count;
 };
-struct String_Const_u16_Array{
-  union{
-    String_Const_u16 *strings;
-    String_Const_u16 *vals;
-  };
-  i32 count;
-};
-struct String_Const_u32_Array{
-  union{
-    String_Const_u32 *strings;
-    String_Const_u32 *vals;
-  };
-  i32 count;
-};
 
 typedef String_Const_u8_Array String8Array;
 
-typedef i32 String_Encoding;
-enum{
-  StringEncoding_ASCII = 0,
-  StringEncoding_UTF8  = 1,
-  StringEncoding_UTF16 = 2,
-  StringEncoding_UTF32 = 3,
-};
-
-struct String_Const_Any{
-  String_Encoding encoding;
-  union{
-    struct{
-      void *str;
-      u64 size;
-    };
-    String_Const_char s_char;
-    String_Const_u8 s_u8;
-    String_Const_u16 s_u16;
-    String_Const_u32 s_u32;
-  };
-};
-
 #define str8_lit(s) {(u8*)(s), sizeof(s) - 1}
-#define string_litinit(s) {(u8*)(s), sizeof(s) - 1}
-#define string_u8_litinit(s) {(u8*)(s), sizeof(s) - 1}
 
-struct Node_String_Const_char{
-  Node_String_Const_char *next;
-  String_Const_char string;
-};
 struct Node_String_Const_u8{
   Node_String_Const_u8 *next;
   String_Const_u8 string;
-};
-struct Node_String_Const_u16{
-  Node_String_Const_u16 *next;
-  String_Const_u16 string;
-};
-struct Node_String_Const_u32{
-  Node_String_Const_u32 *next;
-  String_Const_u32 string;
-};
-struct List_String_Const_char{
-  Node_String_Const_char *first;
-  Node_String_Const_char *last;
-  u64 total_size;
-  i32 node_count;
 };
 struct List_String_Const_u8{
   Node_String_Const_u8 *first;
@@ -817,32 +524,9 @@ struct List_String_Const_u8{
   u64 total_size;
   i32 node_count;
 };
-struct List_String_Const_u16{
-  Node_String_Const_u16 *first;
-  Node_String_Const_u16 *last;
-  u64 total_size;
-  i32 node_count;
-};
-struct List_String_Const_u32{
-  Node_String_Const_u32 *first;
-  Node_String_Const_u32 *last;
-  u64 total_size;
-  i32 node_count;
-};
 
 typedef Node_String_Const_u8 String8Node;
 typedef List_String_Const_u8 String8List;
-
-struct Node_String_Const_Any{
-  Node_String_Const_Any *next;
-  String_Const_Any string;
-};
-struct List_String_Const_Any{
-  Node_String_Const_Any *first;
-  Node_String_Const_Any *last;
-  u64 total_size;
-  i32 node_count;
-};
 
 struct String_char{
   union{
@@ -864,41 +548,6 @@ struct String_u8{
   };
   u64 cap;
 };
-struct String_u16{
-  union{
-    String_Const_u16 string;
-    struct{
-      u16 *str;
-      u64 size;
-    };
-  };
-  u64 cap;
-};
-struct String_u32{
-  union{
-    String_Const_u32 string;
-    struct{
-      u32 *str;
-      u64 size;
-    };
-  };
-  u64 cap;
-};
-
-struct String_Any{
-  String_Encoding encoding;
-  union{
-    struct{
-      void *str;
-      u64 size;
-      u64 cap;
-    };
-    String_char s_char;
-    String_u8 s_u8;
-    String_u16 s_u16;
-    String_u32 s_u32;
-  };
-};
 
 typedef i32 Line_Ending_Kind;
 enum{
@@ -911,9 +560,6 @@ struct Character_Consume_Result{
   u32 inc;
   u32 codepoint;
 };
-
-global u32 surrogate_min = 0xD800;
-global u32 surrogate_max = 0xDFFF;
 
 global u32 nonchar_min = 0xFDD0;
 global u32 nonchar_max = 0xFDEF;
@@ -933,14 +579,6 @@ enum{
   Dimension_Y = 1,
   Dimension_Z = 2,
   Dimension_W = 3,
-};
-
-typedef i32 Coordinate;
-enum{
-  Coordinate_X = 0,
-  Coordinate_Y = 1,
-  Coordinate_Z = 2,
-  Coordinate_W = 3,
 };
 
 typedef i32 Side;

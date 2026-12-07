@@ -9,7 +9,6 @@ struct Application_Links{
     Thread_Context *tctx;
     void *cmd_context;
 };
-typedef void Custom_Layer_Init_Type(Application_Links *app);
 void custom_layer_init(Application_Links *app);
 
 ////////////////////////////////
@@ -29,11 +28,6 @@ union FColor{
     };
 };
 
-struct Theme_Color{
-    ID_Color tag;
-    ARGB_Color color;
-};
-
 struct Color_Array{
     ARGB_Color *vals;
     i32 count;
@@ -42,12 +36,6 @@ struct Color_Array{
 struct Color_Table{
     Color_Array *arrays;
     i32 count;
-};
-
-struct Color_Picker{
-    String_Const_u8 title;
-    ARGB_Color *dest;
-    b32 *finished;
 };
 
 ////////////////////////////////
@@ -117,20 +105,6 @@ enum{
     ChildProcessSet_FailIfProcessAlreadyAttachedToABuffer = 2,
     ChildProcessSet_NeverOverrideExistingAttachment = 3,
     ChildProcessSet_CursorAtEnd = 4,
-};
-
-typedef u32 Memory_Protect_Flags;
-enum{
-    MemProtect_Read    = 0x1,
-    MemProtect_Write   = 0x2,
-    MemProtect_Execute = 0x4,
-};
-
-typedef i32 Wrap_Indicator_Mode;
-enum{
-    WrapIndicator_Hide,
-    WrapIndicator_Show_After_Line,
-    WrapIndicator_Show_At_Wrap_Edge,
 };
 
 typedef i32 Global_Setting_ID;
@@ -238,7 +212,6 @@ enum{
     SetBuffer_KeepOriginalGUI = 0x1
 };
 
-typedef i32 Mouse_Cursor_Show_Type;
 enum{
     MouseCursorShow_Never,
     MouseCursorShow_Always,
@@ -260,8 +233,6 @@ enum{
     PanelSplitKind_FixedPixels_Max = 3,
 };
 
-typedef u8 Key_Modifier;
-
 struct Mouse_State{
     b8 l;
     b8 r;
@@ -278,12 +249,6 @@ struct Mouse_State{
         };
         Vec2_i32 p;
     };
-};
-
-struct Parser_String_And_Type{
-    char *str;
-    u32 length;
-    u32 type;
 };
 
 typedef u32 File_Attribute_Flag;
@@ -388,12 +353,6 @@ typedef u64 Managed_ID;
 
 typedef u64 Managed_Scope;
 typedef u64 Managed_Object;
-
-struct Marker_Visual{
-    Managed_Scope scope;
-    u32 slot_id;
-    u32 gen_id;
-};
 
 typedef u32 Glyph_Flag;
 enum{
@@ -588,9 +547,6 @@ typedef Vec2_f32 Delta_Rule_Function(Vec2_f32 pending, b32 is_new_target, f32 dt
 
 typedef Rect_f32 Buffer_Region_Function(Application_Links *app, View_ID view_id, Rect_f32 region);
 
-typedef void New_Clipboard_Contents_Function(Application_Links *app, String_Const_u8 contents);
-#define NEW_CLIPBOARD_CONTENTS_SIG(name) void name(Application_Links *app, String_Const_u8 contents)
-
 typedef void Tick_Function(Application_Links *app, Frame_Info frame_info);
 
 typedef void Render_Caller_Function(Application_Links *app, Frame_Info frame_info, View_ID view);
@@ -665,12 +621,6 @@ struct String_Match_List{
     String_Match *first;
     String_Match *last;
     i32 count;
-};
-
-struct Process_State{
-    b32 valid;
-    b32 is_updating;
-    i64 return_code;
 };
 
 #endif

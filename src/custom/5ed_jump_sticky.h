@@ -33,17 +33,6 @@ struct Sticky_Jump_Array{
     i32 count;
 };
 
-struct Sticky_Jump_Node_Header{
-    Managed_Object memory;
-    Managed_Object markers;
-    i32 first_index;
-    i32 count;
-};
-
-enum Jump_Location_Flag{
-    JumpFlag_IsSubJump = 0x1,
-};
-
 struct Marker_List{
     Managed_Object jump_array;
     i32 jump_count;

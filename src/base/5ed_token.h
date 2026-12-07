@@ -110,20 +110,6 @@ struct Token_Iterator_List{
     i64 total_count;
 };
 
-typedef i32 Token_Iterator_Kind;
-enum{
-    TokenIterator_Array,
-    TokenIterator_List,
-};
-
-struct Token_Iterator{
-    Token_Iterator_Kind kind;
-    union{
-        Token_Iterator_Array array;
-        Token_Iterator_List list;
-    };
-};
-
 
 Range_i64
 Ii64(Token *token);

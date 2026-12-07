@@ -109,8 +109,6 @@ struct Map_Event_Breakdown{
 #define BindTextInput(F) map_set_binding_text_input(map, BindFWrap_(F))
 #define Bind(F, K, ...) \
 map_set_binding_l(m, map, BindFWrap_(F), InputEventKind_KeyStroke, (K), ##__VA_ARGS__, 0)
-#define BindRelease(F, K, ...) \
-map_set_binding_l(m, map, BindFWrap_(F), InputEventKind_KeyRelease, (K), ##__VA_ARGS__, 0)
 #define BindMouse(F, K, ...) \
 map_set_binding_l(m, map, BindFWrap_(F), InputEventKind_MouseButton, (K), ##__VA_ARGS__, 0)
 #define BindMouseRelease(F, K, ...) \

@@ -39,14 +39,6 @@ struct Prj_Setup_Status{
     b32 everything_exists;
 };
 
-struct Prj_Key_Strings{
-    b32 success;
-    String8 script_file;
-    String8 code_file;
-    String8 output_dir;
-    String8 binary_file;
-};
-
 typedef u32 Prj_Setup_Script_Flags;
 enum{
     PrjSetupScriptFlag_Project = 0x1,

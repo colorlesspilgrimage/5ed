@@ -12,16 +12,6 @@
 #if !defined(FIVEED_FONT_PROVIDER_FREETYPE_H)
 #define FIVEED_FONT_PROVIDER_FREETYPE_H
 
-struct FT_Codepoint_Index_Pair{
-    u32 codepoint;
-    u16 index;
-};
-
-struct FT_Codepoint_Index_Pair_Array{
-    FT_Codepoint_Index_Pair *vals;
-    i32 count;
-};
-
 #endif
 
 // BOTTOM

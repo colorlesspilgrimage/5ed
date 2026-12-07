@@ -4,25 +4,14 @@
 #include <math.h>
 
 #define make_data_struct(s) make_data((s), sizeof(*(s)))
-#define data_initr(m,s) {(u8*)(m), (s)}
-#define data_initr_struct(s) {(u8*)(s), sizeof(*(s))}
-#define data_initr_array(a) {(u8*)(a), sizeof(a)}
-#define data_initr_string(s) {(u8*)(s), sizeof(s) - 1}
 #define block_zero_struct(p) block_zero((p), sizeof(*(p)))
 #define block_zero_array(a) block_zero((a), sizeof(a))
 #define block_zero_dynamic_array(p,c) block_zero((p), sizeof(*(p))*(c))
 #define block_copy_struct(d,s) block_copy((d), (s), sizeof(*(d)))
-#define block_copy_array(d,s) block_copy((d), (s), sizeof(d))
 #define block_copy_dynamic_array(d,s,c) block_copy((d), (s), sizeof(*(d))*(c))
 #define block_match_struct(a,b) block_match((a), (b), sizeof(*(a)))
-#define block_match_array(a,b) block_match((a), (b), sizeof(a))
-#define block_range_copy(d,s,r,h) block_range_copy__inner((d),(s),Iu64(r),(i64)(h))
-#define block_range_copy_sized(d,s,r,h,i) block_range_copy__inner((d),(s),Iu64(r),(i64)(h),(i))
-#define block_range_copy_typed(d,s,r,h) block_range_copy_sized((d),(s),(r),(h),sizeof(*(d)))
 #define block_copy_array_shift(d,s,r,h) block_copy_array_shift__inner((d),(s),sizeof(*(d)),(r),(h))
-#define string_litexpr(s) SCchar((s), sizeof(s) - 1)
 #define string_u8_litexpr(s) SCu8((u8*)(s), (u64)(sizeof(s) - 1))
-#define string_u16_litexpr(s) SCu16((u16*)(s), (u64)(sizeof(s)/2 - 1))
 #define string_expand(s) (i32)(s).size, (char*)(s).str
 #define file_name_line_number_lit_u8 string_u8_litexpr(file_name_line_number)
 #define base_allocate(a,s) base_allocate__inner((a), (s), file_name_line_number_lit_u8)
@@ -33,7 +22,6 @@
 #define push_array_write(a,T,c,s) ((T*)linalloc_wrap_write(linalloc_push((a), sizeof(T)*(c), file_name_line_number_lit_u8), sizeof(T)*(c), (s)))
 #define pop_array(a,T,c) (linalloc_pop((a), sizeof(T)*(c)))
 #define push_align(a,b) (linalloc_align((a), (b)))
-#define push_align_zero(a,b) (linalloc_wrap_zero(linalloc_align((a), (b))))
 #define heap__sent_init(s) (s)->next=(s)->prev=(s)
 #define heap__insert_next(p,n) ((n)->next=(p)->next,(n)->prev=(p),(n)->next->prev=(n),(p)->next=(n))
 #define heap__insert_prev(p,n) ((n)->prev=(p)->prev,(n)->next=(p),(n)->prev->next=(n),(p)->prev=(n))
@@ -42,20 +30,7 @@
 #define heap_assert_good(heap) ((void)(heap))
 #endif
 #define heap_array(heap, T, c) (T*)(heap_allocate((heap), sizeof(T)*(c)))
-#define push_string_u8 string_u8_push
-#define push_string_u16 string_u16_push
-#define push_string_u32 string_u32_push
-#define push_string_u64 string_u64_push
-#define push_string_const_u8 string_const_u8_push
-#define push_string_const_u16 string_const_u16_push
-#define push_string_const_u32 string_const_u32_push
-#define push_string_const_u64 string_const_u64_push
-#define string_list_push_lit(a,l,s) string_list_push((a), (l), string_litexpr(s))
 #define string_list_push_u8_lit(a,l,s) string_list_push((a), (l), string_u8_litexpr(s))
-#define push_string_list string_list_push
-#define push_string_list_lit(a,l,s) string_list_push_lit(a,l,s)
-#define push_string_list_u8_lit(a,l,s) string_list_u8_push_lit(a,l,s)
-#define push_string_list_overlap(a,l,o,s) string_list_push_overlap(a,l,o,s)
 
 i32
 i32_ceil32(f32 v);
@@ -77,7 +52,6 @@ u64
 round_up_u64(u64 x, u64 b);
 String_Const_u8
 make_data(void *memory, u64 size);
-extern const String_Const_u8 zero_data;
 void
 block_zero(void *mem, u64 size);
 void
@@ -408,10 +382,7 @@ Range_i64
 Ii64(i64 a);
 Range_i64
 Ii64();
-extern Range_i32 Ii32_neg_inf;
 extern Range_i64 Ii64_neg_inf;
-extern Range_u64 Iu64_neg_inf;
-extern Range_f32 If32_neg_inf;
 b32
 operator==(Range_i32 a, Range_i32 b);
 b32
@@ -498,10 +469,7 @@ Rect_f32
 Rf32_xy_wh(Vec2_f32 p0, Vec2_f32 d);
 Rect_f32
 Rf32(Range_f32 x, Range_f32 y);
-extern const Rect_f32 Rf32_infinity;
 extern const Rect_f32 Rf32_negative_infinity;
-extern const Rect_i32 Ri32_infinity;
-extern const Rect_i32 Ri32_negative_infinity;
 b32
 rect_contains_point(Rect_i32 a, Vec2_i32 b);
 b32
@@ -568,7 +536,6 @@ String_Const_u8
 SCu8(char *str, u64 length);
 String_Const_u8
 SCu8(char *str);
-extern String_Const_char string_empty;
 extern String_Const_u8 string_u8_empty;
 void*
 base_reserve__noop(void *user_data, u64 size, u64 *size_out, String_Const_u8 location);
@@ -792,10 +759,7 @@ void
 string_list_push(List_String_Const_u8 *list, List_String_Const_u8 *src_list);
 void
 string_list_push_overlap(Arena *arena, List_String_Const_u8 *list, u8 overlap, String_Const_u8 string);
-typedef String_Const_char String_char_Mod_Function_Type(String_Const_char string);
 typedef String_Const_u8 String_u8_Mod_Function_Type(String_Const_u8 string);
-typedef String_Const_u16 String_u16_Mod_Function_Type(String_Const_u16 string);
-typedef String_Const_u32 String_u32_Mod_Function_Type(String_Const_u32 string);
 
 String_Const_u8
 string_list_flatten(Arena *arena, List_String_Const_u8 list, String_u8_Mod_Function_Type *mod, String_Const_u8 separator, String_Separator_Flag separator_flags, String_Fill_Terminate_Rule rule);
@@ -832,8 +796,6 @@ String_Const_u8
 string_interpret_escapes(Arena *arena, String_Const_u8 string);
 extern const u8 integer_symbols[];
 extern const u8 integer_symbol_reverse[128];
-extern const u8 base64[64];
-extern const u8 base64_reverse[128];
 u64
 digit_count_from_integer(u64 x, u32 radix);
 String_Const_u8

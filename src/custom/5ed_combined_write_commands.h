@@ -11,10 +11,5 @@ struct Snippet{
     i32 mark_offset;
 };
 
-struct Snippet_Array{
-    Snippet *snippets;
-    i32 count;
-};
-
 // BOTTOM
 
