@@ -93,7 +93,7 @@ add_library(5ed_base STATIC
     src/base/5ed_malloc_allocator.cpp
     src/base/5ed_stdio_file.cpp
     src/base/5ed_command_map.cpp
-    src/base/5ed_lexer_cpp_unit.cpp
+    src/base/5ed_lexer_cpp.cpp
     src/base/5ed_system_helpers.cpp
     src/base/5ed_system_allocator.cpp)
 target_link_libraries(5ed_base PUBLIC 5ed_common)
@@ -155,10 +155,6 @@ endif()
 ################################################################################
 # Developer tools are not part of the default build.
 # regen-* rewrites checked-in files in src/base/generated/.
-# regen does not run regen-lexer.
-# regen-lexer output is the same on every run and equals the checked-in files.
-# Run regen-lexer only when the lexer definition changes.
-# Do not build regen-lexer with a target that compiles the lexer.
 # Regenerated keycodes differ only in indentation.
 
 function(fiveed_tool name)
@@ -174,21 +170,16 @@ function(fiveed_regen name tool)
         VERBATIM)
 endfunction()
 
-fiveed_tool(tool_lexer_gen src/custom/languages/5ed_cpp_lexer_gen.cpp)
-# The lexer generator has 32 unused debug functions. Phase 3 of SHRINK_PLAN.md
-# replaces it. Until then its warning stays off for this tool only.
-target_compile_options(tool_lexer_gen PRIVATE -Wno-unused-function)
 fiveed_tool(tool_keycodes src/core/tools/5ed_generate_keycodes.cpp)
 
-fiveed_regen(regen-lexer tool_lexer_gen)
 fiveed_regen(regen-keycodes tool_keycodes)
 
 add_custom_target(regen)
 add_dependencies(regen regen-keycodes)
 
-# Builds the lexer tool and the keycode tool. It does not run them.
+# Builds the keycode tool. It does not run it.
 add_custom_target(check-tools)
-add_dependencies(check-tools tool_lexer_gen tool_keycodes)
+add_dependencies(check-tools tool_keycodes)
 
 # Runs the command-list check and its tests. Not part of ALL.
 add_custom_target(check-commands
@@ -257,6 +248,15 @@ add_executable(test_lexer EXCLUDE_FROM_ALL
 target_link_libraries(test_lexer PRIVATE 5ed_common 5ed_base)
 add_custom_target(check-lexer COMMAND test_lexer DEPENDS test_lexer VERBATIM)
 
+# Golden lexer test: token digests of the frozen corpus in
+# src/base/tests/lexer_data/ and of seeded fuzz inputs, whole and in chunks,
+# against src/base/tests/lexer_golden.txt (from the old generated lexer).
+# Not part of ALL.
+add_executable(test_lexer_golden EXCLUDE_FROM_ALL
+    src/base/tests/5ed_lexer_golden_test.cpp
+    src/custom/tests/5ed_project_file_stubs.cpp)
+target_link_libraries(test_lexer_golden PRIVATE 5ed_common 5ed_base)
+
 # Security regression checks. See scripts/check-security.sh.
 if(FIVEED_GUI)
 add_custom_target(check-security
@@ -286,7 +286,7 @@ endif()
 
 enable_testing()
 add_custom_target(build-tests)
-add_dependencies(build-tests test_project_file test_command_line test_buffer_undo test_lexer test_golden check-tools)
+add_dependencies(build-tests test_project_file test_command_line test_buffer_undo test_lexer test_golden test_lexer_golden check-tools)
 
 add_test(NAME check-commands
     COMMAND ${PROJECT_SOURCE_DIR}/scripts/check-commands.sh ${PROJECT_SOURCE_DIR})
@@ -299,9 +299,11 @@ add_test(NAME buffer-undo COMMAND test_buffer_undo)
 add_test(NAME lexer COMMAND test_lexer)
 add_test(NAME golden
     COMMAND ${PROJECT_SOURCE_DIR}/scripts/test-golden.sh ${PROJECT_SOURCE_DIR} ${CMAKE_BINARY_DIR})
+add_test(NAME lexer-golden COMMAND test_lexer_golden
+    ${PROJECT_SOURCE_DIR}/src/base/tests/lexer_data ${PROJECT_SOURCE_DIR}/src/base/tests/lexer_golden.txt)
 if(FIVEED_SANITIZE)
     # The test programs never free their arenas.
-    set_tests_properties(project-file command-line buffer-undo lexer golden PROPERTIES
+    set_tests_properties(project-file command-line buffer-undo lexer lexer-golden golden PROPERTIES
         ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0;UBSAN_OPTIONS=print_stacktrace=1")
 endif()
 

@@ -92,3 +92,4 @@ Phases 1 to 3 are mechanical and provable. They should reach about 35%. Phase 4 
 |---|---|---|---|---|
 | Baseline | 70,495 | 60,516 | | |
 | 1 and 2 | 59,341 | 50,047 | -11,154 physical (-15.8%), -10,469 code (-17.3%) | |
+| 3 (lexer), on top of 1 and 2 | 49,106 | 40,683 | -30.3% physical, -32.8% code since baseline (lexer alone: -10,235 / -9,364) | |

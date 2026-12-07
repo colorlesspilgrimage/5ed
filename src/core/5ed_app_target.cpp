@@ -58,8 +58,7 @@
 #include "core/5ed_log.h"
 #include "core/5ed_app_models.h"
 
-#include "base/generated/lexer_cpp.h"
-#include "base/5ed_lexer_cpp_api.h"
+#include "base/5ed_lexer_cpp.h"
 
 ////////////////////////////////
 

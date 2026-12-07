@@ -32,9 +32,8 @@
 #include "custom/5ed_command_table.h"
 
 #include "base/5ed_token.h"
-#include "base/generated/lexer_cpp.h"
+#include "base/5ed_lexer_cpp.h"
 
-#include "base/5ed_lexer_cpp_api.h"
 #include "custom/5ed_variables.h"
 #include "base/5ed_profile.h"
 #include "custom/5ed_async_tasks.h"

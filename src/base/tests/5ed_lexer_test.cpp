@@ -10,7 +10,6 @@
 // inputs. -v prints every token. It needs no display and no files.
 
 #include "base/5ed_base.h"
-#include "base/5ed_lexer_cpp_api.h"
 
 #include <stdio.h>
 #include <string.h>

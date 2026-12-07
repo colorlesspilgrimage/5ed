@@ -105,6 +105,8 @@ else
 fi
 
 # 5. include-style
+# src/base/tests/lexer_data/ holds frozen copies of sources as lexer test
+# input. Their includes are data, so checks 5 to 7 skip that folder.
 inc_bad=0
 while IFS= read -r line; do
     file=${line%%:*}
@@ -124,7 +126,7 @@ while IFS= read -r line; do
             inc_bad=1
             ;;
     esac
-done < <(grep -rn '#include "' src || true)
+done < <(grep -rn --exclude-dir=lexer_data '#include "' src || true)
 if [ "$inc_bad" -eq 0 ]; then
     pass "include-style"
 else
@@ -155,7 +157,7 @@ while IFS= read -r line; do
         echo "FAIL: layer-direction $file -> $inc"
         layer_bad=1
     fi
-done < <(grep -rn '#include "' src || true)
+done < <(grep -rn --exclude-dir=lexer_data '#include "' src || true)
 if [ "$layer_bad" -eq 0 ]; then
     pass "layer-direction"
 else
@@ -179,12 +181,13 @@ once=(
     5ed_malloc_allocator.cpp
     5ed_stdio_file.cpp
     5ed_command_map.cpp
+    5ed_lexer_cpp.cpp
     5ed_system_helpers.cpp
     5ed_system_allocator.cpp
 )
 cpp_bad=0
 for name in "${once[@]}"; do
-    if grep -rn "#include \"base/${name}\"" src > "$TMP/check-7.txt"; then
+    if grep -rn --exclude-dir=lexer_data "#include \"base/${name}\"" src > "$TMP/check-7.txt"; then
         echo "FAIL: base-cpp-not-included $name"
         cat "$TMP/check-7.txt"
         cpp_bad=1
@@ -302,7 +305,7 @@ gen_bad=0
 for f in src/base/generated/*; do
     base=$(basename "$f")
     case "$base" in
-        5ed_event_codes.h|lexer_cpp.h|lexer_cpp.cpp) ;;
+        5ed_event_codes.h) ;;
         *)
             echo "FAIL: no-generators extra file $f"
             gen_bad=1
