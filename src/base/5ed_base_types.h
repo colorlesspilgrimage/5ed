@@ -207,76 +207,6 @@ union SNode{
 
 ////////////////////////////////
 
-union Vec2_i8{
-  struct{
-    i8 x;
-    i8 y;
-  };
-  i8 v[2];
-};
-union Vec3_i8{
-  struct{
-    i8 x;
-    i8 y;
-    i8 z;
-  };
-  struct{
-    i8 r;
-    i8 g;
-    i8 b;
-  };
-  i8 v[3];
-};
-union Vec4_i8{
-  struct{
-    i8 x;
-    i8 y;
-    i8 z;
-    i8 w;
-  };
-  struct{
-    i8 r;
-    i8 g;
-    i8 b;
-    i8 a;
-  };
-  i8 v[4];
-};
-union Vec2_i16{
-  struct{
-    i16 x;
-    i16 y;
-  };
-  i16 v[2];
-};
-union Vec3_i16{
-  struct{
-    i16 x;
-    i16 y;
-    i16 z;
-  };
-  struct{
-    i16 r;
-    i16 g;
-    i16 b;
-  };
-  i16 v[3];
-};
-union Vec4_i16{
-  struct{
-    i16 x;
-    i16 y;
-    i16 z;
-    i16 w;
-  };
-  struct{
-    i16 r;
-    i16 g;
-    i16 b;
-    i16 a;
-  };
-  i16 v[4];
-};
 union Vec2_i32{
   struct{
     i32 x;
@@ -296,21 +226,6 @@ union Vec3_i32{
     i32 b;
   };
   i32 v[3];
-};
-union Vec4_i32{
-  struct{
-    i32 x;
-    i32 y;
-    i32 z;
-    i32 w;
-  };
-  struct{
-    i32 r;
-    i32 g;
-    i32 b;
-    i32 a;
-  };
-  i32 v[4];
 };
 union Vec2_f32{
   struct{
