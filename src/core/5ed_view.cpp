@@ -164,109 +164,9 @@ view_width(Thread_Context *tctx, Models *models, View *view){
 
 ////////////////////////////////
 
-internal Layout_Item_List
-view_get_line_layout(Thread_Context *tctx, Models *models, View *view, i64 line_number){
-    Editing_File *file = view->file;
-    Face *face = file_get_face(models, file);
-    f32 width = view_width(tctx, models, view);
-    Layout_Function *layout_func = file_get_layout_func(file);
-    return(file_get_line_layout(tctx, models, file, layout_func, width, face, line_number));
-}
-
-internal Line_Shift_Vertical
-view_line_shift_y(Thread_Context *tctx, Models *models, View *view,
-                  i64 line_number, f32 y_delta){
-    Editing_File *file = view->file;
-    Face *face = file_get_face(models, file);
-    f32 width = view_width(tctx, models, view);
-    Layout_Function *layout_func = file_get_layout_func(file);
-    return(file_line_shift_y(tctx, models, file, layout_func, width, face,
-                             line_number, y_delta));
-}
-
-internal f32
-view_line_y_difference(Thread_Context *tctx, Models *models, View *view,
-                       i64 line_a, i64 line_b){
-    Editing_File *file = view->file;
-    Face *face = file_get_face(models, file);
-    f32 width = view_width(tctx, models, view);
-    Layout_Function *layout_func = file_get_layout_func(file);
-    return(file_line_y_difference(tctx, models, file,
-                                  layout_func, width, face, line_a, line_b));
-}
-
-internal i64
-view_pos_at_relative_xy(Thread_Context *tctx, Models *models, View *view,
-                        i64 base_line, Vec2_f32 relative_xy){
-    Editing_File *file = view->file;
-    Face *face = file_get_face(models, file);
-    f32 width = view_width(tctx, models, view);
-    Layout_Function *layout_func = file_get_layout_func(file);
-    return(file_pos_at_relative_xy(tctx, models, file,
-                                   layout_func, width, face, base_line, relative_xy));
-}
-
-internal Rect_f32
-view_relative_box_of_pos(Thread_Context *tctx, Models *models, View *view,
-                         i64 base_line, i64 pos){
-    Editing_File *file = view->file;
-    Face *face = file_get_face(models, file);
-    f32 width = view_width(tctx, models, view);
-    Layout_Function *layout_func = file_get_layout_func(file);
-    return(file_relative_box_of_pos(tctx, models, file,
-                                    layout_func, width, face, base_line, pos));
-}
-
-internal Vec2_f32
-view_relative_xy_of_pos(Thread_Context *tctx, Models *models, View *view,
-                        i64 base_line, i64 pos){
-    Rect_f32 rect = view_relative_box_of_pos(tctx, models, view, base_line, pos);
-    return(rect_center(rect));
-}
-
-function Rect_f32
-view_padded_box_of_pos(Thread_Context *tctx, Models *models, View *view,
-                       i64 base_line, i64 pos){
-    Editing_File *file = view->file;
-    Face *face = file_get_face(models, file);
-    f32 width = view_width(tctx, models, view);
-    Layout_Function *layout_func = file_get_layout_func(file);
-    return(file_padded_box_of_pos(tctx, models, file,
-                                  layout_func, width, face, base_line, pos));
-}
-
-internal Buffer_Point
-view_normalize_buffer_point(Thread_Context *tctx, Models *models, View *view,
-                            Buffer_Point point){
-    Editing_File *file = view->file;
-    Face *face = file_get_face(models, file);
-    f32 width = view_width(tctx, models, view);
-    Layout_Function *layout_func = file_get_layout_func(file);
-    return(file_normalize_buffer_point(tctx, models, file,
-                                       layout_func, width, face, point));
-}
-
-internal i64
-view_pos_from_relative_character(Thread_Context *tctx, Models *models, View *view,
-                                 i64 base_line, i64 relative_character){
-    Editing_File *file = view->file;
-    Face *face = file_get_face(models, file);
-    f32 width = view_width(tctx, models, view);
-    Layout_Function *layout_func = file_get_layout_func(file);
-    return(file_pos_from_relative_character(tctx, models, file, layout_func, width, face,
-                                            base_line, relative_character));
-}
-
-internal i64
-view_relative_character_from_pos(Thread_Context *tctx, Models *models, View *view,
-                                 i64 base_line, i64 pos){
-    Editing_File *file = view->file;
-    Face *face = file_get_face(models, file);
-    f32 width = view_width(tctx, models, view);
-    Layout_Function *layout_func = file_get_layout_func(file);
-    return(file_relative_character_from_pos(tctx, models, file,
-                                            layout_func, width, face, base_line, pos));
-}
+// The first six arguments of the file_* layout functions, for the file of a
+// view at the width of its buffer region.
+#define view_layout_args(tctx, models, view) (tctx), (models), (view)->file, file_get_layout_func((view)->file), view_width((tctx), (models), (view)), file_get_face((models), (view)->file)
 
 internal Buffer_Cursor
 view_compute_cursor(View *view, Buffer_Seek seek){
@@ -321,7 +221,7 @@ view_move_view_to_cursor(Thread_Context *tctx, Models *models, View *view, Buffe
         target_p_relative.x = (p.x + margin.x + normal_advance*push_in.x) - view_dim.x;
     }
     scroll->target.pixel_shift += target_p_relative;
-    scroll->target = view_normalize_buffer_point(tctx, models, view, scroll->target);
+    scroll->target = file_normalize_buffer_point(view_layout_args(tctx, models, view), scroll->target);
     scroll->target.pixel_shift.x = f32_round32(scroll->target.pixel_shift.x);
     scroll->target.pixel_shift.y = f32_round32(scroll->target.pixel_shift.y);
     
@@ -394,7 +294,7 @@ view_set_cursor_and_scroll(Thread_Context *tctx, Models *models, View *view, i64
     File_Edit_Positions edit_pos = view_get_edit_pos(view);
     file_edit_positions_set_cursor(&edit_pos, pos);
     Buffer_Cursor cursor = view_compute_cursor(view, seek_pos(pos));
-    Vec2_f32 p = view_relative_xy_of_pos(tctx, models, view, cursor.line, pos);
+    Vec2_f32 p = file_relative_xy_of_pos(view_layout_args(tctx, models, view), cursor.line, pos);
     view->preferred_x = p.x;
     file_edit_positions_set_scroll(&edit_pos, scroll);
     edit_pos.last_set_type = EditPos_None;
@@ -428,7 +328,7 @@ view_set_file(Thread_Context *tctx, Models *models, View *view, Editing_File *fi
     view_set_edit_pos(view, edit_pos);
     view->mark = edit_pos.cursor_pos;
     Buffer_Cursor cursor = view_compute_cursor(view, seek_pos(edit_pos.cursor_pos));
-    Vec2_f32 p = view_relative_xy_of_pos(tctx, models, view, cursor.line, edit_pos.cursor_pos);
+    Vec2_f32 p = file_relative_xy_of_pos(view_layout_args(tctx, models, view), cursor.line, edit_pos.cursor_pos);
     view->preferred_x = p.x;
     
     models->layout.panel_state_dirty = true;

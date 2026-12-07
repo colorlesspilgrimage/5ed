@@ -667,7 +667,7 @@ app_step(Thread_Context *tctx, Render_Target *target, void *base_ptr, Applicatio
              panel = layout_get_next_open_panel(layout, panel)){
             View *view = panel->view;
             File_Edit_Positions edit_pos = view_get_edit_pos(view);
-            edit_pos.scroll.position = view_normalize_buffer_point(tctx, models, view, edit_pos.scroll.target);
+            edit_pos.scroll.position = file_normalize_buffer_point(view_layout_args(tctx, models, view), edit_pos.scroll.target);
             block_zero_struct(&edit_pos.scroll.target);
             view_set_edit_pos(view, edit_pos);
         }

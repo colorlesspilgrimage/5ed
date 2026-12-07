@@ -377,7 +377,7 @@ view_line_y_difference(Application_Links *app, View_ID view_id, i64 line_a, i64 
     View *view = imp_get_view(models, view_id);
     f32 result = 0.0f;
     if (api_check_view(view)){
-        result = view_line_y_difference(app->tctx, models, view, line_a, line_b);
+        result = file_line_y_difference(view_layout_args(app->tctx, models, view), line_a, line_b);
     }
     return(result);
 }
@@ -388,7 +388,7 @@ view_line_shift_y(Application_Links *app, View_ID view_id, i64 line, f32 y_shift
     View *view = imp_get_view(models, view_id);
     Line_Shift_Vertical result = {};
     if (api_check_view(view)){
-        result = view_line_shift_y(app->tctx, models, view, line, y_shift);
+        result = file_line_shift_y(view_layout_args(app->tctx, models, view), line, y_shift);
     }
     return(result);
 }
@@ -399,7 +399,7 @@ view_pos_at_relative_xy(Application_Links *app, View_ID view_id, i64 base_line, 
     View *view = imp_get_view(models, view_id);
     i64 result = -1;
     if (api_check_view(view)){
-        result = view_pos_at_relative_xy(app->tctx, models, view, base_line, relative_xy);
+        result = file_pos_at_relative_xy(view_layout_args(app->tctx, models, view), base_line, relative_xy);
     }
     return(result);
 }
@@ -410,7 +410,7 @@ view_relative_box_of_pos(Application_Links *app, View_ID view_id, i64 base_line,
     View *view = imp_get_view(models, view_id);
     Rect_f32 result = {};
     if (api_check_view(view)){
-        result = view_relative_box_of_pos(app->tctx, models, view, base_line, pos);
+        result = file_relative_box_of_pos(view_layout_args(app->tctx, models, view), base_line, pos);
     }
     return(result);
 }
@@ -421,7 +421,7 @@ view_padded_box_of_pos(Application_Links *app, View_ID view_id, i64 base_line, i
     View *view = imp_get_view(models, view_id);
     Rect_f32 result = {};
     if (api_check_view(view)){
-        result = view_padded_box_of_pos(app->tctx, models, view, base_line, pos);
+        result = file_padded_box_of_pos(view_layout_args(app->tctx, models, view), base_line, pos);
     }
     return(result);
 }
@@ -432,7 +432,7 @@ view_relative_character_from_pos(Application_Links *app,  View_ID view_id, i64 b
     View *view = imp_get_view(models, view_id);
     i64 result = 0;
     if (api_check_view(view)){
-        result = view_relative_character_from_pos(app->tctx, models, view, base_line, pos);
+        result = file_relative_character_from_pos(view_layout_args(app->tctx, models, view), base_line, pos);
     }
     return(result);
 }
@@ -443,7 +443,7 @@ view_pos_from_relative_character(Application_Links *app,  View_ID view_id, i64 b
     View *view = imp_get_view(models, view_id);
     i64 result = 0;
     if (api_check_view(view)){
-        result = view_pos_from_relative_character(app->tctx, models, view, base_line, character);
+        result = file_pos_from_relative_character(view_layout_args(app->tctx, models, view), base_line, character);
     }
     return(result);
 }
@@ -1349,13 +1349,12 @@ view_set_buffer_scroll(Application_Links *app, View_ID view_id, Buffer_Scroll sc
     View *view = imp_get_view(models, view_id);
     if (api_check_view(view)){
         Thread_Context *tctx = app->tctx;
-        scroll.position = view_normalize_buffer_point(tctx, models, view, scroll.position);
-        scroll.target = view_normalize_buffer_point(tctx, models, view, scroll.target);
+        scroll.position = file_normalize_buffer_point(view_layout_args(tctx, models, view), scroll.position);
+        scroll.target = file_normalize_buffer_point(view_layout_args(tctx, models, view), scroll.target);
         scroll.target.pixel_shift.x = f32_round32(scroll.target.pixel_shift.x);
         scroll.target.pixel_shift.y = f32_round32(scroll.target.pixel_shift.y);
         scroll.target.pixel_shift.x = clamp_bot(0.f, scroll.target.pixel_shift.x);
-        Layout_Item_List line = view_get_line_layout(tctx, models, view,
-                                                     scroll.target.line_number);
+        Layout_Item_List line = file_get_line_layout(view_layout_args(tctx, models, view), scroll.target.line_number);
         scroll.target.pixel_shift.y =
             clamp(0.f, scroll.target.pixel_shift.y, line.height);
         if (rule == SetBufferScroll_SnapCursorIntoView){
