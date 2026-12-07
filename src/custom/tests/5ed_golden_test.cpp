@@ -23,7 +23,10 @@
 
 // 5ed_default_bindings.cpp defines this for the real custom layer.
 void
-custom_layer_init(Application_Links *app){}
+custom_layer_init(Application_Links *app){
+    // Not called by the test. The reference keeps set_all_default_hooks used.
+    (void)&set_all_default_hooks;
+}
 
 // src/core/tests/5ed_golden_core.cpp
 Application_Links golden_app_make(void);
@@ -362,7 +365,7 @@ golden_put_mapping(FILE *out, Arena *arena, Mapping *mapping){
         Command_Metadata *meta = get_command_metadata_from_name(SCu8(names[i]));
         for (Command_Map *map = mapping->first_map; map != 0; map = map->next){
             Temp_Memory_Block temp(arena);
-            Command_Trigger_List list = map_get_triggers_non_recursive(map, meta->proc);
+            Command_Trigger_List list = map_get_triggers_non_recursive(0, map, meta->proc);
             if (list.first == 0){
                 continue;
             }
