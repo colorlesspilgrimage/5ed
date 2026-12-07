@@ -193,44 +193,6 @@ draw_font_glyph(Render_Target *target, Face *face, u32 codepoint, Vec2_f32 p,
     vertices[2].xy = p_x_min + y_max;
     vertices[5].xy = p_x_max + y_max;
     
-#if 0    
-    Vec2_f32 xy_min = p + bounds.xy_off.x0*x_axis + bounds.xy_off.y0*y_axis;
-    Vec2_f32 xy_max = p + bounds.xy_off.x1*x_axis + bounds.xy_off.y1*y_axis;
-    
-    vertices[0].xy = V2f32(xy_min.x, xy_min.y);
-    vertices[1].xy = V2f32(xy_max.x, xy_min.y);
-    vertices[2].xy = V2f32(xy_min.x, xy_max.y);
-    vertices[5].xy = V2f32(xy_max.x, xy_max.y);
-#endif
-    
-#if 0    
-    if (!HasFlag(flags, GlyphFlag_Rotate90)){
-        Rect_f32 xy = Rf32(p + bounds.xy_off.p0, p + bounds.xy_off.p1);
-        
-        vertices[0].xy  = V2f32(xy.x0, xy.y1);
-        vertices[0].uvw = V3f32(uv.x0, uv.y1, bounds.w);
-        vertices[1].xy  = V2f32(xy.x1, xy.y1);
-        vertices[1].uvw = V3f32(uv.x1, uv.y1, bounds.w);
-        vertices[2].xy  = V2f32(xy.x0, xy.y0);
-        vertices[2].uvw = V3f32(uv.x0, uv.y0, bounds.w);
-        vertices[5].xy  = V2f32(xy.x1, xy.y0);
-        vertices[5].uvw = V3f32(uv.x1, uv.y0, bounds.w);
-    }
-    else{
-        Rect_f32 xy = Rf32(p.x - bounds.xy_off.y1, p.y + bounds.xy_off.x0,
-                           p.x - bounds.xy_off.y0, p.y + bounds.xy_off.x1);
-        
-        vertices[0].xy  = V2f32(xy.x0, xy.y1);
-        vertices[0].uvw = V3f32(uv.x1, uv.y1, bounds.w);
-        vertices[1].xy  = V2f32(xy.x1, xy.y1);
-        vertices[1].uvw = V3f32(uv.x1, uv.y0, bounds.w);
-        vertices[2].xy  = V2f32(xy.x0, xy.y0);
-        vertices[2].uvw = V3f32(uv.x0, uv.y1, bounds.w);
-        vertices[5].xy  = V2f32(xy.x1, xy.y0);
-        vertices[5].uvw = V3f32(uv.x0, uv.y0, bounds.w);
-    }
-#endif
-    
     vertices[3] = vertices[1];
     vertices[4] = vertices[2];
     

@@ -281,37 +281,6 @@ state->prev_line_start = contents.str;
 ////////////////////////////////
 // NOTE(allen): Parser
 
-#if 0
-/*
-// NOTE(allen): grammar syntax
-(X) = X
-X Y = X and then Y
-X? = zero or one X
-$X = check for X but don't consume
-[X] = zero or more Xs
-X | Y = either X or Y
-* = anything that does not match previous options in a X | Y | ... chain
-* - X = anything that does not match X or previous options in a Y | Z | ... chain
-<X> = a token of type X
-"X" = literally the string "X"
-X{Y} = X with flag Y
-
-// NOTE(allen): grammar of code index parse
-file: [preprocessor | scope | parens | function | type | * - <end-of-file>] <end-of-file>
-preprocessor: <preprocessor> [scope | parens | stmnt]{pp-body}
-scope: <scope-open> [preprocessor | scope | parens | * - <scope-close>] <scope-close>
-paren: <paren-open> [preprocessor | scope | parens | * - <paren-close>] <paren-close>
-stmnt-close-pattern: <scope-open> | <scope-close> | <paren-open> | <paren-close> | <stmnt-close> | <preprocessor>
-stmnt: [type | * - stmnt-close-pattern] stmnt-close-pattern
-type: struct | union | enum | typedef
-struct: "struct" <identifier> $(";" | "{")
-union: "union" <identifier> $(";" | "{")
-enum: "enum" <identifier> $(";" | "{")
-typedef: "typedef" [* - (<identifier> (";" | "("))] <identifier> $(";" | "(")
-function: <identifier> >"(" ["(" ")" | * - ("(" | ")")] ")" ("{" | ";")
-*/
-#endif
-
 function Code_Index_Note*
 index_new_note(Code_Index_File *index, Generic_Parse_State *state, Range_i64 range, Code_Index_Note_Kind kind, Code_Index_Nest *parent){
 Code_Index_Note *result = push_array(state->arena, Code_Index_Note, 1);
@@ -1027,10 +996,6 @@ lr_tb_align_rightward(&pos_vars, wrap_align_x);
 lr_tb_write_ghost(&pos_vars, face, arena, &list, index, '\\');
 
 lr_tb_next_line(&pos_vars);
-#if 0
-f32 shift = layout_index_x_shift(app, &reflex, file, index, regular_indent);
-lr_tb_advance_x_without_item(&pos_vars, shift);
-#endif
 
 ptr = pending_wrap_ptr;
 pending_wrap_accumulated_w = 0.f;

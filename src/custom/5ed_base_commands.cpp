@@ -1649,20 +1649,6 @@ CUSTOM_COMMAND_SIG(reopen)
 internal i64
 record_get_new_cursor_position_undo(Application_Links *app, Buffer_ID buffer_id, History_Record_Index index, Record_Info record){
     i64 new_edit_position = record.pos_before_edit;
-#if 0
-    switch (record.kind){
-        default:
-        case RecordKind_Single:
-        {
-            new_edit_position = (i32)(record.single_first + record.single_string_backward.size);
-        }break;
-        case RecordKind_Group:
-        {
-            Record_Info sub_record = buffer_history_get_group_sub_record(app, buffer_id, index, 0);
-            new_edit_position = (i32)(sub_record.single_first + sub_record.single_string_backward.size);
-        }break;
-    }
-#endif
     return(new_edit_position);
 }
 

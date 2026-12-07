@@ -407,7 +407,6 @@ linux_get_xsettings_dpi(Display* dpy, int screen){
     Atom XSET_SET = XInternAtom(dpy, "_XSETTINGS_SETTINGS", True);
     
     if (XSET_SEL == None || XSET_SET == None){
-        //LOG("XSETTINGS unavailable.\n");
         return(dpi);
     }
     
@@ -424,12 +423,10 @@ linux_get_xsettings_dpi(Display* dpy, int screen){
         unsigned long pad, num;
         
         if (XGetWindowProperty(dpy, xset_win, XSET_SET, 0, 1024, False, XSET_SET, &type, &fmt, &num, &pad, &prop) != Success){
-            //LOG("XSETTINGS: GetWindowProperty failed.\n");
             goto out;
         }
         
         if (fmt != 8){
-            //LOG("XSETTINGS: Wrong format.\n");
             goto out;
         }
     }
@@ -438,7 +435,6 @@ linux_get_xsettings_dpi(Display* dpy, int screen){
     p  = (char*)(xs + 1);
     
     if (xs->byte_order != 0){
-        //LOG("FIXME: XSETTINGS not host byte order?\n");
         goto out;
     }
     
@@ -471,7 +467,6 @@ linux_get_xsettings_dpi(Display* dpy, int screen){
             } break;
             
             default: {
-                //LOG("XSETTINGS: Got invalid type...\n");
                 goto out;
             } break;
         }
@@ -1003,7 +998,6 @@ linux_keycode_init_common(Display* dpy, Key_Code* keycode_lookup_table, SymCode*
         for(j = 0; j < table_size; ++j) {
             if(sym_table[j].sym == sym) {
                 keycode_lookup_table[i] = sym_table[j].code;
-                //printf("lookup %s = %d\n", key_code_name[sym_table[j].code], i);
                 break;
             }
         }
@@ -1022,7 +1016,6 @@ linux_keycode_init_common(Display* dpy, Key_Code* keycode_lookup_table, SymCode*
         for(j = 0; j < table_size; ++j) {
             if(sym_table[j].sym == shift_sym) {
                 keycode_lookup_table[i] = sym_table[j].code;
-                //printf("lookup %s = %d\n", key_code_name[sym_table[j].code], i);
                 break;
             }
         }
@@ -1273,7 +1266,6 @@ system_get_clipboard(Arena* arena, i32 index){
 void
 system_post_clipboard(String_Const_u8 str, i32 index){
     // TODO(inso): index?
-    //LINUX_FN_DEBUG("%.*s", string_expand(str));
     linalloc_clear(&linuxvars.clipboard_arena);
     linuxvars.clipboard_contents = push_u8_stringf(&linuxvars.clipboard_arena, "%.*s", string_expand(str));
     XSetSelectionOwner(linuxvars.dpy, linuxvars.atom_CLIPBOARD, linuxvars.win, CurrentTime);
@@ -1386,7 +1378,6 @@ linux_handle_x11_events() {
                     key = linux_numlock_convert(key);
                 }
                 
-                //printf("key %d = %s (f:%d)\n", event.xkey.keycode, key_code_name[key], filtered);
                 
                 b32 is_dead = false;
                 if (keysym >= XK_dead_grave && keysym <= XK_dead_greek && len == 0) {
@@ -1407,7 +1398,6 @@ linux_handle_x11_events() {
                 Input_Event* key_event = NULL;
                 if(key) {
                     add_modifier(mods, key);
-                    // printf(" push key %d\n", key);
                     
                     key_event = push_input_event(&linuxvars.frame_arena, &linuxvars.input.trans.event_list);
                     key_event->kind = InputEventKind_KeyStroke;
@@ -1423,7 +1413,6 @@ linux_handle_x11_events() {
                 if(status == XLookupChars || status == XLookupBoth) {
                     String_Const_u8 str = linux_filter_text(&linuxvars.frame_arena, buf, len);
                     if(str.size) {
-                        // printf(" push txt %d\n", key);
                         text_event = push_input_event(&linuxvars.frame_arena, &linuxvars.input.trans.event_list);
                         text_event->kind = InputEventKind_TextInsert;
                         text_event->text.string = str;
@@ -1638,7 +1627,6 @@ linux_epoll_process(struct epoll_event* events, int num_events) {
             } break;
             
             case EPOLL_X11_INTERNAL: {
-                //XProcessInternalConnection(linuxvars.dpy, fd);
             } break;
             
             case EPOLL_STEP_TIMER: {

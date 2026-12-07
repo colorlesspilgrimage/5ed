@@ -397,7 +397,6 @@ create_or_switch_to_buffer_and_clear_by_name(Application_Links *app, String_Cons
             target_view = view_with_buffer_already_open;
             // TODO(allen): there needs to be something like
             // view_exit_to_base_context(app, target_view);
-            //view_end_ui_mode(app, target_view);
         }
         else{
             view_set_buffer(app, target_view, search_buffer, 0);
@@ -411,9 +410,6 @@ create_or_switch_to_buffer_and_clear_by_name(Application_Links *app, String_Cons
         search_buffer = create_buffer(app, name_string, BufferCreate_AlwaysNew);
         buffer_set_setting(app, search_buffer, BufferSetting_Unimportant, true);
         buffer_set_setting(app, search_buffer, BufferSetting_ReadOnly, true);
-#if 0
-        buffer_set_setting(app, search_buffer, BufferSetting_WrapLine, false);
-#endif
         view_set_buffer(app, default_target_view, search_buffer, 0);
         view_set_active(app, default_target_view);
     }
