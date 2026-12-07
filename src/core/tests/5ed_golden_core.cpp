@@ -97,4 +97,32 @@ golden_lalt_lctrl_is_altgr(void){
     return(golden_models->settings.lctrl_lalt_is_altgr);
 }
 
+// The hook fields that the core calls, in Hook_ID order, and the delta rule
+// memory size.
+void
+golden_core_hooks(Void_Func **out, u64 *delta_rule_memory_size){
+    Models *m = golden_models;
+    Void_Func *hooks[] = {
+        (Void_Func*)m->tick,
+        (Void_Func*)m->render_caller,
+        (Void_Func*)m->whole_screen_render_caller,
+        (Void_Func*)m->delta_rule,
+        (Void_Func*)m->buffer_viewer_update,
+        (Void_Func*)m->view_event_handler,
+        (Void_Func*)m->buffer_name_resolver,
+        (Void_Func*)m->begin_buffer,
+        (Void_Func*)m->end_buffer,
+        (Void_Func*)m->new_file,
+        (Void_Func*)m->save_file,
+        (Void_Func*)m->buffer_edit_range,
+        (Void_Func*)m->buffer_region,
+        (Void_Func*)m->layout_func,
+        (Void_Func*)m->view_change_buffer,
+    };
+    for (i32 i = 0; i < ArrayCount(hooks); i += 1){
+        out[i] = hooks[i];
+    }
+    *delta_rule_memory_size = m->delta_rule_memory_size;
+}
+
 // BOTTOM

@@ -207,76 +207,6 @@ union SNode{
 
 ////////////////////////////////
 
-union Vec2_i8{
-  struct{
-    i8 x;
-    i8 y;
-  };
-  i8 v[2];
-};
-union Vec3_i8{
-  struct{
-    i8 x;
-    i8 y;
-    i8 z;
-  };
-  struct{
-    i8 r;
-    i8 g;
-    i8 b;
-  };
-  i8 v[3];
-};
-union Vec4_i8{
-  struct{
-    i8 x;
-    i8 y;
-    i8 z;
-    i8 w;
-  };
-  struct{
-    i8 r;
-    i8 g;
-    i8 b;
-    i8 a;
-  };
-  i8 v[4];
-};
-union Vec2_i16{
-  struct{
-    i16 x;
-    i16 y;
-  };
-  i16 v[2];
-};
-union Vec3_i16{
-  struct{
-    i16 x;
-    i16 y;
-    i16 z;
-  };
-  struct{
-    i16 r;
-    i16 g;
-    i16 b;
-  };
-  i16 v[3];
-};
-union Vec4_i16{
-  struct{
-    i16 x;
-    i16 y;
-    i16 z;
-    i16 w;
-  };
-  struct{
-    i16 r;
-    i16 g;
-    i16 b;
-    i16 a;
-  };
-  i16 v[4];
-};
 union Vec2_i32{
   struct{
     i32 x;
@@ -296,21 +226,6 @@ union Vec3_i32{
     i32 b;
   };
   i32 v[3];
-};
-union Vec4_i32{
-  struct{
-    i32 x;
-    i32 y;
-    i32 z;
-    i32 w;
-  };
-  struct{
-    i32 r;
-    i32 g;
-    i32 b;
-    i32 a;
-  };
-  i32 v[4];
 };
 union Vec2_f32{
   struct{
@@ -491,10 +406,6 @@ enum{
   StringMatch_CaseInsensitive = 1,
 };
 
-struct String_Const_char{
-  char *str;
-  u64 size;
-};
 struct String_Const_u8{
   u8 *str;
   u64 size;
@@ -528,16 +439,6 @@ struct List_String_Const_u8{
 typedef Node_String_Const_u8 String8Node;
 typedef List_String_Const_u8 String8List;
 
-struct String_char{
-  union{
-    String_Const_char string;
-    struct{
-      char *str;
-      u64 size;
-    };
-  };
-  u64 cap;
-};
 struct String_u8{
   union{
     String_Const_u8 string;
@@ -618,21 +519,6 @@ global String_Const_u8 month_full_name[] = {
   str8_lit("October"),
   str8_lit("November"),
   str8_lit("December"),
-};
-
-global String_Const_u8 month_abrev_name[] = {
-  str8_lit("Jan"),
-  str8_lit("Feb"),
-  str8_lit("Mar"),
-  str8_lit("Apr"),
-  str8_lit("May"),
-  str8_lit("Jun"),
-  str8_lit("Jul"),
-  str8_lit("Aug"),
-  str8_lit("Sep"),
-  str8_lit("Oct"),
-  str8_lit("Nov"),
-  str8_lit("Dec"),
 };
 
 global String_Const_u8 ordinal_numeric_name[] = {

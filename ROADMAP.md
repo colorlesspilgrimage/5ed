@@ -53,6 +53,7 @@ Items are roughly in the order intended. Each should leave the tree building and
 - The checked-in output is regenerated.
 - `regen-lexer` now gave no diff.
 - Shrink phase 3: the generated lexer (`src/base/generated/lexer_cpp.*`), the generator (`src/custom/lexer_generator/`), its C++ spec and old harness (`src/custom/languages/`) and `regen-lexer` are gone.
+- Shrink 4a: undefined operator prototypes and their vector types, the keycode generator (`regen`, `check-tools`), the four copied hash tables (now `Table<K, V>`), the hook switches (now `Models::hooks`), the `date_time_format` interpreter, the `char` string width, the config iteration helpers, 48 forward declarations and the icon hex header (now `packaging/5ed.png`) are gone. New tests: `test_table`, `test_date_time`, `test_escapes`, `test_icon`, and a hook check in `test_golden`.
 - The C++ lexer is hand-written: `src/base/5ed_lexer_cpp.cpp` (749 lines) and `5ed_lexer_cpp.h` (kind list, state, API). Same API, kinds, names, tokens and resumable behaviour.
 - A differential test matched it with the old lexer on every file in `src/` and `ship_files/` and 12M seeded fuzz inputs (1M under ASan/UBSan), each lexed whole and in random chunks. No mismatch.
 - Kept quirks of the old lexer: literal flags survive a `max` break, so chunked lexing can differ from one call (about 0.16% of fuzz inputs). A line comment ending in `\` at the end of the input gives no token and no EOF in that call.
@@ -197,14 +198,14 @@ Items are roughly in the order intended. Each should leave the tree building and
 - It checks: open a file, type `Z`, `Ctrl+S` writes `Zabc`. `Alt+x setup_new_project` in an empty folder writes `project.5ed` (`version(2)`) and `build.sh`. `Alt+x load_project` on this repo's `project.5ed` leaves 5ed running. `Alt+F4` ends with status 0 each time.
 - That covers steps D and E of the item 1/2 plan. The test cannot read the `*messages*` buffer, so it does not check for `Project errors:`. `check-project-file` parses the same file.
 - It needs `xvfb-run`, `libxtst-dev` (the library; the header is not used) and Mesa software GL. It exits 77 (skipped) without `xvfb-run` or `xtest_keys`.
-- `install()`: `cmake --install build --prefix <dir>` writes `lib/5ed/` (executable plus `ship_files`), `bin/5ed` (symbolic link) and `share/applications/5ed.desktop` (`packaging/5ed.desktop`). 5ed finds its runtime files beside the real path of the binary (`/proc/self/exe`), so the binary stays in `lib/5ed/`. DESTDIR works. There is no icon and no MIME install.
+- `install()`: `cmake --install build --prefix <dir>` writes `lib/5ed/` (executable plus `ship_files`), `bin/5ed` (symbolic link) and `share/applications/5ed.desktop` (`packaging/5ed.desktop`). 5ed finds its runtime files beside the real path of the binary (`/proc/self/exe`), so the binary stays in `lib/5ed/`. DESTDIR works. There is no MIME install.
 - Remaining: confirm CI is green on GitHub. Xvfb, software GL and `libxtst-dev` on a runner are unchecked.
 - Remaining: remove the three `-Wno` flags (see the counts above). `-Wno-write-strings` is the largest and can be its own change.
 - Shrink phases 1 and 2 (SHRINK_PLAN.md): dead code proved by `--gc-sections` and `-Wunused-function` over the editor, every test and tool and the `check-security` harness, then declarations, macros, types, enums and globals that nothing names, then 18 `#if 0` blocks and 36 commented-out code lines. 11,154 physical and 10,469 code lines removed. The 257 commands stay.
 - Remaining: a `View` in the buffer test, so the test covers cursor and marker fixing after an edit.
 - Remaining: tests for `buffer_remeasure_starts` with batch edits (`edit_batch`) and for the layout and view code.
 - Remaining: the leak check for the editor itself.
-- Remaining: add an icon, then `Icon=` in the desktop file.
+- The icon is `packaging/5ed.png`. It installs to `share/icons/hicolor/48x48/apps/` and the desktop file has `Icon=5ed`. CMake writes the window icon array from it (shrink 4a).
 
 ## 9. Housekeeping (done)
 

@@ -106,7 +106,11 @@ test_hostile_project(Arena *arena, String8 dir){
             printf("FAIL: project_name round trip\n");
             ok = false;
         }
-        if (!config_compound_var(config, str8_lit("commands"), 0, &commands)){
+        Config_Get_Result commands_get = config_var(config, str8_lit("commands"), 0);
+        if (commands_get.success && commands_get.type == ConfigRValueType_Compound){
+            commands = commands_get.compound;
+        }
+        if (commands == 0){
             printf("FAIL: no commands compound\n");
             ok = false;
         }
@@ -117,7 +121,7 @@ test_hostile_project(Arena *arena, String8 dir){
                 run = run_get.compound;
             }
             if (run == 0 ||
-                !config_compound_string_member(config, run, "linux", 0, &got_run) ||
+                !config_compound_string_member(config, run, str8_lit("linux"), 0, &got_run) ||
                 !string_match(got_run, expect_run)){
                 printf("FAIL: commands.run.linux round trip\n");
                 ok = false;

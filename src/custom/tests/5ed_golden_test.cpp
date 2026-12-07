@@ -18,14 +18,15 @@
 // scripts/test-golden.sh compares the dumps with src/custom/tests/golden/.
 // The test itself fails when a file has a parse error or a binding names an
 // unknown command or key.
+// It also checks the hooks: after set_all_default_hooks, get_custom_hook and
+// the fields the core calls hold each default function.
 
 #include "custom/5ed_default_include.cpp"
 
 // 5ed_default_bindings.cpp defines this for the real custom layer.
 void
 custom_layer_init(Application_Links *app){
-    // Not called by the test. The reference keeps set_all_default_hooks used.
-    (void)&set_all_default_hooks;
+    // Not called by the test.
 }
 
 // src/core/tests/5ed_golden_core.cpp
@@ -33,6 +34,7 @@ Application_Links golden_app_make(void);
 String_Const_u8 golden_messages_take(Arena *arena);
 b32 golden_lalt_lctrl_is_altgr(void);
 extern char golden_search_dir[4096];
+void golden_core_hooks(Void_Func **out, u64 *delta_rule_memory_size);
 
 #include <dirent.h>
 #include <string.h>
@@ -395,12 +397,18 @@ golden_check_binding_names(Application_Links *app, Arena *arena, String_Const_u8
         if (rvalue.type != ConfigRValueType_Compound){
             continue;
         }
-        Config_Get_Result_List list = typed_compound_array_reference_list(arena, parsed, rvalue.compound);
-        for (Config_Get_Result_Node *node = list.first; node != 0; node = node->next){
+        for (i32 i = 0;; i += 1){
+            Config_Get_Result item = config_compound_item(parsed, rvalue.compound, i);
+            if (!item.success){
+                break;
+            }
+            if (item.type != ConfigRValueType_Compound){
+                continue;
+            }
             String_Const_u8 cmd = {};
             String_Const_u8 key = {};
-            config_compound_string_member(parsed, node->result.compound, "cmd", 0, &cmd);
-            config_compound_string_member(parsed, node->result.compound, "key", 1, &key);
+            config_compound_string_member(parsed, item.compound, str8_lit("cmd"), 0, &cmd);
+            config_compound_string_member(parsed, item.compound, str8_lit("key"), 1, &key);
             count += 1;
             if (get_command_metadata_from_name(cmd) == 0){
                 GOLDEN_FAIL("bindings.5ed: unknown command \"%.*s\"", string_expand(cmd));
@@ -411,7 +419,7 @@ golden_check_binding_names(Application_Links *app, Arena *arena, String_Const_u8
             for (i32 m = 0; m < 9; m += 1){
                 String_Const_u8 mod = {};
                 String_Const_u8 mod_name = push_stringf(arena, "mod_%i", m);
-                if (config_compound_string_member(parsed, node->result.compound, mod_name, 2 + m, &mod) &&
+                if (config_compound_string_member(parsed, item.compound, mod_name, 2 + m, &mod) &&
                     dynamic_binding_key_code_from_string(mod) == 0){
                     GOLDEN_FAIL("bindings.5ed: unknown modifier \"%.*s\" for %.*s", string_expand(mod), string_expand(cmd));
                 }
@@ -619,6 +627,85 @@ golden_project(Application_Links *app, Arena *arena, char *root, char *out_dir){
     fclose(out);
 }
 
+////////////////////////////////
+// Hooks
+
+#define GOLDEN_HOOK_COUNT 15
+
+function void
+golden_check_hooks(Application_Links *app, char *when, Void_Func **expect, u64 expect_memory_size){
+    Void_Func *core[GOLDEN_HOOK_COUNT] = {};
+    u64 memory_size = 0;
+    golden_core_hooks(core, &memory_size);
+    for (i32 id = 0; id < GOLDEN_HOOK_COUNT; id += 1){
+        if (get_custom_hook(app, id) != expect[id]){
+            GOLDEN_FAIL("hooks %s: get_custom_hook(%d) is not the expected function", when, id);
+        }
+        if (core[id] != expect[id]){
+            GOLDEN_FAIL("hooks %s: core hook %d is not the expected function", when, id);
+        }
+    }
+    if (memory_size != expect_memory_size){
+        GOLDEN_FAIL("hooks %s: delta rule memory size %llu", when, (unsigned long long)memory_size);
+    }
+    // Ids outside Hook_ID read as null.
+    i32 outside[] = {-1, GOLDEN_HOOK_COUNT, 1000};
+    for (i32 i = 0; i < ArrayCount(outside); i += 1){
+        if (get_custom_hook(app, outside[i]) != 0){
+            GOLDEN_FAIL("hooks %s: get_custom_hook(%d) is not null", when, outside[i]);
+        }
+    }
+}
+
+function void
+golden_hooks(Application_Links *app){
+    Void_Func *expect[GOLDEN_HOOK_COUNT] = {};
+    expect[HookID_Tick] = (Void_Func*)default_tick;
+    expect[HookID_RenderCaller] = (Void_Func*)default_render_caller;
+    expect[HookID_WholeScreenRenderCaller] = (Void_Func*)default_whole_screen_render_caller;
+    expect[HookID_DeltaRule] = (Void_Func*)fixed_time_cubic_delta;
+    expect[HookID_BufferViewerUpdate] = (Void_Func*)default_view_adjust;
+    expect[HookID_ViewEventHandler] = (Void_Func*)default_view_input_handler;
+    expect[HookID_BufferNameResolver] = (Void_Func*)default_buffer_name_resolution;
+    expect[HookID_BeginBuffer] = (Void_Func*)default_begin_buffer;
+    expect[HookID_EndBuffer] = (Void_Func*)end_buffer_close_jump_list;
+    expect[HookID_NewFile] = (Void_Func*)default_new_file;
+    expect[HookID_SaveFile] = (Void_Func*)default_file_save;
+    expect[HookID_BufferEditRange] = (Void_Func*)default_buffer_edit_range;
+    expect[HookID_BufferRegion] = (Void_Func*)default_buffer_region;
+    expect[HookID_Layout] = (Void_Func*)layout_unwrapped;
+    expect[HookID_ViewChangeBuffer] = (Void_Func*)default_view_change_buffer;
+    u64 memory_size = delta_ctx_size(fixed_time_cubic_delta_memory_size);
+    
+    Void_Func *none[GOLDEN_HOOK_COUNT] = {};
+    golden_check_hooks(app, "at start", none, 0);
+    
+    set_all_default_hooks(app);
+    golden_check_hooks(app, "after set_all_default_hooks", expect, memory_size);
+    
+    // An id outside Hook_ID changes nothing.
+    set_custom_hook(app, -1, (Void_Func*)default_tick);
+    set_custom_hook(app, GOLDEN_HOOK_COUNT, (Void_Func*)default_tick);
+    if (set_custom_hook_memory_size(app, HookID_Tick, 1)){
+        GOLDEN_FAIL("hooks: set_custom_hook_memory_size accepts HookID_Tick");
+    }
+    golden_check_hooks(app, "after ids outside Hook_ID", expect, memory_size);
+    
+    // Each hook can be set to null and back, without touching the others.
+    for (i32 id = 0; id < GOLDEN_HOOK_COUNT; id += 1){
+        Void_Func *saved = expect[id];
+        set_custom_hook(app, id, 0);
+        expect[id] = 0;
+        golden_check_hooks(app, "after a null hook", expect, memory_size);
+        set_custom_hook(app, id, saved);
+        expect[id] = saved;
+    }
+    golden_check_hooks(app, "after restoring", expect, memory_size);
+    if (golden_ok){
+        printf("PASS: hooks\n");
+    }
+}
+
 int
 main(int argc, char **argv){
     if (argc != 3){
@@ -644,6 +731,7 @@ main(int argc, char **argv){
     golden_config(app, &arena, real_root, out_dir);
     golden_bindings(app, &arena, real_root, out_dir);
     golden_project(app, &arena, real_root, out_dir);
+    golden_hooks(app);
 
     if (golden_ok){
         printf("PASS: golden dumps written to %s\n", out_dir);

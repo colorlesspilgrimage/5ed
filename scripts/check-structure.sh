@@ -301,7 +301,12 @@ fi
 
 # 11. no-generators
 require_no_grep no-generators -rnE "META_PASS|CUSTOM_DOC|CUSTOM_ID\\(|STATIC_LINK_API|DYNAMIC_LINK_API|API_VTable|api_read_vtable|api_fill_vtable|\\bapi\\((custom|system|font|graphics)\\)" src CMakeLists.txt
+# 5ed_event_codes.h is checked in. No tool generates it.
 gen_bad=0
+if [ -e src/core/tools ]; then
+    echo "FAIL: no-generators src/core/tools exists"
+    gen_bad=1
+fi
 for f in src/base/generated/*; do
     base=$(basename "$f")
     case "$base" in

@@ -518,6 +518,7 @@ enum{
     HookID_BufferRegion,
     HookID_Layout,
     HookID_ViewChangeBuffer,
+    HookID_COUNT,
 };
 
 typedef i32 Hook_Function(Application_Links *app);

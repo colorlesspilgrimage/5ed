@@ -69,11 +69,16 @@ Phases 1 to 3 are mechanical and provable. They should reach about 35%. Phase 4 
 - Proof: the golden token streams from phase 0, `test_lexer`, and a differential fuzz test that runs old and new lexers on random and mutated input until the old one is deleted.
 - Expected new size: 1-1.5K lines.
 
-### Phase 4: consolidation (survey first)
+### Phase 4: consolidation (surveyed)
 
-- After phases 1 to 3, rank the remaining files by lines and look for duplicates: several hash tables, string builders and list types; four string widths (`char`, `u8`, `u16`, `u32`) where one or two are used; helper wrappers in `5ed_helper.cpp` that repeat core API calls; layout and delta rules with near-identical variants.
-- Each candidate gets: lines saved, risk, and the golden test that covers it.
-- Cut in order of lines per risk. Re-check the metric after each cut.
+- The survey (after phase 3) found that duplication is small: about 2.6K redundant lines in the whole tree. Behaviour-preserving work alone reaches about -43% on code lines. 50% needs feature cuts.
+- Owner decision: do the behaviour-preserving work (4a to 4c), then remove the features in 4d.
+- 4a, mechanical (one PR, base and config area): operator prototypes with no definition and the vector types only they use; the keycode generator tool; one hash-table template for the 4 copied `Table_*` variants; the hook switch statements become an array; `date_time_format` becomes a fixed formatter; the `char` string width goes; theme and bindings loaders move to the Variables tree; forward declarations that ordering makes unneeded; the icon becomes an image file turned into a header at build time.
+- 4b, mechanical (one PR, API and custom area): API boilerplate (`Models*` cast, ID lookups), the 8 `view_*` layout adapters, DLL leftovers (`App_Functions`); merge near-duplicate functions (open/new dialogs, undo/redo all buffers, scope/paren parsing, jump commands, cursor lean, keycode init, layout and overload families); short command families through one macro; single-caller helpers inlined where it reads as well.
+- Kept on purpose: `string_looks_like_drive_letter` in the open dialogs (dropping it changes behaviour for names like `c:/`).
+- 4c, structural (one PR each, after 4a and 4b): one translation unit for base, core, custom and platform (drops prototype headers; reverses ROADMAP item 3); custom works on core objects directly (API collapse); explicit per-buffer attachments instead of managed scopes; GL prototypes instead of the loader; the built-in mapping comes from an embedded `bindings.5ed` only if the golden `bindings-builtin` dump stays equal.
+- 4d, features removed by owner decision: profiler (`profile_inspect`, core profile, `ProfileScope`), log graph (`show_the_log_graph`), project script generation (`setup_new_project`, `setup_build_sh`), the 6 miblo number and timestamp commands, the 5 example commands, the custom X11 error box (errors go to stderr), the XSETTINGS DPI probe. The golden command list is updated for exactly these.
+- New characterization tests come with each cut, as listed in the survey (hash-table random operations, date sweep, escape sequences, invalid-ID API defaults, hook defaults, extra compare-screens scenes for the open dialog, line wrap and the jump list).
 
 ### Phase 5: comments and declarations
 
@@ -92,4 +97,5 @@ Phases 1 to 3 are mechanical and provable. They should reach about 35%. Phase 4 
 |---|---|---|---|---|
 | Baseline | 70,495 | 60,516 | | |
 | 1 and 2 | 59,341 | 50,047 | -11,154 physical (-15.8%), -10,469 code (-17.3%) | #11 |
-| 3 (lexer), on top of 1 and 2 | 49,119 | 40,694 | -30.3% physical, -32.8% code since baseline (lexer alone: -10,235 / -9,364) | |
+| 3 (lexer), on top of 1 and 2 | 49,119 | 40,694 | -30.3% physical, -32.8% code since baseline (lexer alone: -10,235 / -9,364) | #12 |
+| 4a, on top of 3 | 47,120 | 38,848 | -1,999 / -1,846 (icon data alone: -433 / -411, so -1,566 / -1,435 without it); -33.2% physical, -35.8% code since baseline. Theme and bindings loaders stay on the Config tree (the Variables tree drops error positions and changes duplicate and type handling) | |

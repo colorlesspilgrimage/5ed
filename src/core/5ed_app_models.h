@@ -65,23 +65,29 @@ struct Models{
     
     Child_Process_Container child_processes;
     
-    Tick_Function *tick;
-    Render_Caller_Function *render_caller;
-    Whole_Screen_Render_Caller_Function *whole_screen_render_caller;
-    Delta_Rule_Function *delta_rule;
+    // set_custom_hook and get_custom_hook index hooks by Hook_ID. The named
+    // fields are in Hook_ID order.
+    union{
+        struct{
+            Tick_Function *tick;
+            Render_Caller_Function *render_caller;
+            Whole_Screen_Render_Caller_Function *whole_screen_render_caller;
+            Delta_Rule_Function *delta_rule;
+            Hook_Function *buffer_viewer_update;
+            Custom_Command_Function *view_event_handler;
+            Buffer_Name_Resolver_Function *buffer_name_resolver;
+            Buffer_Hook_Function *begin_buffer;
+            Buffer_Hook_Function *end_buffer;
+            Buffer_Hook_Function *new_file;
+            Buffer_Hook_Function *save_file;
+            Buffer_Edit_Range_Function *buffer_edit_range;
+            Buffer_Region_Function *buffer_region;
+            Layout_Function *layout_func;
+            View_Change_Buffer_Function *view_change_buffer;
+        };
+        Void_Func *hooks[HookID_COUNT];
+    };
     u64 delta_rule_memory_size;
-    
-    Hook_Function *buffer_viewer_update;
-    Custom_Command_Function *view_event_handler;
-    Buffer_Name_Resolver_Function *buffer_name_resolver;
-    Buffer_Hook_Function *begin_buffer;
-    Buffer_Hook_Function *end_buffer;
-    Buffer_Hook_Function *new_file;
-    Buffer_Hook_Function *save_file;
-    Buffer_Edit_Range_Function *buffer_edit_range;
-    Buffer_Region_Function *buffer_region;
-    Layout_Function *layout_func;
-    View_Change_Buffer_Function *view_change_buffer;
     
     Color_Table color_table_;
     

@@ -982,29 +982,6 @@ config_compound_member(Config *config, Config_Compound *compound, String_Const_u
 
 
 function b32
-config_uint_var(Config *config, String_Const_u8 var_name, i32 subscript, u32* var_out){
-    Config_Get_Result result = config_var(config, var_name, subscript);
-    b32 success = result.success && result.type == ConfigRValueType_Integer;
-    if (success){
-        *var_out = result.uinteger;
-    }
-    return(success);
-}
-
-
-function b32
-config_compound_var(Config *config, String_Const_u8 var_name, i32 subscript, Config_Compound** var_out){
-    Config_Get_Result result = config_var(config, var_name, subscript);
-    b32 success = (result.success && result.type == ConfigRValueType_Compound);
-    if (success){
-        *var_out = result.compound;
-    }
-    return(success);
-}
-
-
-
-function b32
 config_compound_string_member(Config *config, Config_Compound *compound,
                               String_Const_u8 var_name, i32 index, String_Const_u8* var_out){
     Config_Get_Result result = config_compound_member(config, compound, var_name, index);
@@ -1015,57 +992,11 @@ config_compound_string_member(Config *config, Config_Compound *compound,
     return(success);
 }
 
-function b32
-config_compound_string_member(Config *config, Config_Compound *compound,
-                              char *var_name, i32 index, String_Const_u8* var_out){
-    return(config_compound_string_member(config, compound, SCu8(var_name), index, var_out));
-}
-
-
-
-
-////////////////////////////////
-
-function Config_Iteration_Step_Result
-typed_array_iteration_step(Config *parsed, Config_Compound *compound, Config_RValue_Type type, i32 index){
-    Config_Iteration_Step_Result result = {};
-    result.step = Iteration_Quit;
-    Config_Get_Result get_result = config_compound_member(parsed, compound, string_u8_litexpr("~"), index);
-    if (get_result.success){
-        if (get_result.type == type){
-            result.step = Iteration_Good;
-            result.get = get_result;
-        }
-        else{
-            result.step = Iteration_Skip;
-        }
-    }
-    return(result);
-}
-
-
-function Config_Get_Result_List
-typed_array_reference_list(Arena *arena, Config *parsed, Config_Compound *compound, Config_RValue_Type type){
-    Config_Get_Result_List list = {};
-    for (i32 i = 0;; ++i){
-        Config_Iteration_Step_Result result = typed_array_iteration_step(parsed, compound, type, i);
-        if (result.step == Iteration_Skip){
-            continue;
-        }
-        else if (result.step == Iteration_Quit){
-            break;
-        }
-        Config_Get_Result_Node *node = push_array(arena, Config_Get_Result_Node, 1);
-        node->result = result.get;
-        zdll_push_back(list.first, list.last, node);
-        list.count += 1;
-    }
-    return(list);
-}
-function Config_Get_Result_List
-typed_compound_array_reference_list(Arena *arena, Config *config, Config_Compound *compound){
-    Config_Get_Result_List list = typed_array_reference_list(arena, config, compound, ConfigRValueType_Compound);
-    return(list);
+// Element i of an array compound: the element with implicit index i or
+// layout .i. A missing element ends the array.
+function Config_Get_Result
+config_compound_item(Config *config, Config_Compound *compound, i32 index){
+    return(config_compound_member(config, compound, string_u8_litexpr("~"), index));
 }
 
 ////////////////////////////////
@@ -1099,35 +1030,25 @@ theme_parse__data(Application_Links *app, Arena *arena, String_Const_u8 file_nam
             Config_LValue *l = node->l;
             String_Const_u8 l_name = push_string_copy(scratch, l->identifier);
             Managed_ID id = managed_id_get(app, string_u8_litexpr("colors"), l_name);
-            if (id != 0){
-                u32 color = 0;
-                if (config_uint_var(parsed, l_name, 0, &color)){
-                    color_table->arrays[id%color_table->count] = make_colors(color_arena, color);
-                }
-                else{
-                    Config_Compound *compound = 0;
-                    if (config_compound_var(parsed, l_name, 0, &compound)){
-                        local_persist u32 color_array[256];
-                        i32 counter = 0;
-                        for (i32 i = 0;; i += 1){
-                            Config_Iteration_Step_Result result = typed_array_iteration_step(parsed, compound, ConfigRValueType_Integer, i);
-                            if (result.step == Iteration_Skip){
-                                continue;
-                            }
-                            else if (result.step == Iteration_Quit){
-                                break;
-                            }
-                            
-                            color_array[counter] = result.get.uinteger;
-                            counter += 1;
-                            if (counter == 256){
-                                break;
-                            }
-                        }
-                        
-                        color_table->arrays[id%color_table->count] = make_colors(color_arena, color_array, counter);
+            Config_Get_Result value = config_var(parsed, l_name, 0);
+            if (id != 0 && value.success && value.type == ConfigRValueType_Integer){
+                color_table->arrays[id%color_table->count] = make_colors(color_arena, value.uinteger);
+            }
+            else if (id != 0 && value.success && value.type == ConfigRValueType_Compound){
+                // Up to 256 integers. Other element types are skipped.
+                local_persist u32 color_array[256];
+                i32 counter = 0;
+                for (i32 i = 0; counter < 256; i += 1){
+                    Config_Get_Result item = config_compound_item(parsed, value.compound, i);
+                    if (!item.success){
+                        break;
+                    }
+                    if (item.type == ConfigRValueType_Integer){
+                        color_array[counter] = item.uinteger;
+                        counter += 1;
                     }
                 }
+                color_table->arrays[id%color_table->count] = make_colors(color_arena, color_array, counter);
             }
             
         }

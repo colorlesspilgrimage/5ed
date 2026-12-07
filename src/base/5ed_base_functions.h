@@ -82,270 +82,30 @@ Vec2_f32
 V2f32(Vec2_i32 o);
 Vec3_f32
 V3f32(Vec3_i32 o);
-Vec2_i8
-operator+(Vec2_i8 a, Vec2_i8 b);
-Vec3_i8
-operator+(Vec3_i8 a, Vec3_i8 b);
-Vec4_i8
-operator+(Vec4_i8 a, Vec4_i8 b);
-Vec2_i16
-operator+(Vec2_i16 a, Vec2_i16 b);
-Vec3_i16
-operator+(Vec3_i16 a, Vec3_i16 b);
-Vec4_i16
-operator+(Vec4_i16 a, Vec4_i16 b);
-Vec2_i32
-operator+(Vec2_i32 a, Vec2_i32 b);
-Vec3_i32
-operator+(Vec3_i32 a, Vec3_i32 b);
-Vec4_i32
-operator+(Vec4_i32 a, Vec4_i32 b);
 Vec2_f32
 operator+(Vec2_f32 a, Vec2_f32 b);
-Vec3_f32
-operator+(Vec3_f32 a, Vec3_f32 b);
 Vec4_f32
 operator+(Vec4_f32 a, Vec4_f32 b);
-Vec2_i8&
-operator+=(Vec2_i8 &a, Vec2_i8 b);
-Vec3_i8&
-operator+=(Vec3_i8 &a, Vec3_i8 b);
-Vec4_i8&
-operator+=(Vec4_i8 &a, Vec4_i8 b);
-Vec2_i16&
-operator+=(Vec2_i16 &a, Vec2_i16 b);
-Vec3_i16&
-operator+=(Vec3_i16 &a, Vec3_i16 b);
-Vec4_i16&
-operator+=(Vec4_i16 &a, Vec4_i16 b);
-Vec2_i32&
-operator+=(Vec2_i32 &a, Vec2_i32 b);
-Vec3_i32&
-operator+=(Vec3_i32 &a, Vec3_i32 b);
-Vec4_i32&
-operator+=(Vec4_i32 &a, Vec4_i32 b);
 Vec2_f32&
 operator+=(Vec2_f32 &a, Vec2_f32 b);
-Vec3_f32&
-operator+=(Vec3_f32 &a, Vec3_f32 b);
-Vec4_f32&
-operator+=(Vec4_f32 &a, Vec4_f32 b);
-Vec2_i8
-operator-(Vec2_i8 a, Vec2_i8 b);
-Vec3_i8
-operator-(Vec3_i8 a, Vec3_i8 b);
-Vec4_i8
-operator-(Vec4_i8 a, Vec4_i8 b);
-Vec2_i16
-operator-(Vec2_i16 a, Vec2_i16 b);
-Vec3_i16
-operator-(Vec3_i16 a, Vec3_i16 b);
-Vec4_i16
-operator-(Vec4_i16 a, Vec4_i16 b);
-Vec2_i32
-operator-(Vec2_i32 a, Vec2_i32 b);
-Vec3_i32
-operator-(Vec3_i32 a, Vec3_i32 b);
-Vec4_i32
-operator-(Vec4_i32 a, Vec4_i32 b);
 Vec2_f32
 operator-(Vec2_f32 a, Vec2_f32 b);
-Vec3_f32
-operator-(Vec3_f32 a, Vec3_f32 b);
-Vec4_f32
-operator-(Vec4_f32 a, Vec4_f32 b);
-Vec2_i8&
-operator-=(Vec2_i8 &a, Vec2_i8 b);
-Vec3_i8&
-operator-=(Vec3_i8 &a, Vec3_i8 b);
-Vec4_i8&
-operator-=(Vec4_i8 &a, Vec4_i8 b);
-Vec2_i16&
-operator-=(Vec2_i16 &a, Vec2_i16 b);
-Vec3_i16&
-operator-=(Vec3_i16 &a, Vec3_i16 b);
-Vec4_i16&
-operator-=(Vec4_i16 &a, Vec4_i16 b);
-Vec2_i32&
-operator-=(Vec2_i32 &a, Vec2_i32 b);
-Vec3_i32&
-operator-=(Vec3_i32 &a, Vec3_i32 b);
-Vec4_i32&
-operator-=(Vec4_i32 &a, Vec4_i32 b);
 Vec2_f32&
 operator-=(Vec2_f32 &a, Vec2_f32 b);
-Vec3_f32&
-operator-=(Vec3_f32 &a, Vec3_f32 b);
-Vec4_f32&
-operator-=(Vec4_f32 &a, Vec4_f32 b);
-Vec2_i8
-operator*(i8 s, Vec2_i8 v);
-Vec2_i8
-operator*(Vec2_i8 v, i8 s);
-Vec3_i8
-operator*(i8 s, Vec3_i8 v);
-Vec3_i8
-operator*(Vec3_i8 v, i8 s);
-Vec4_i8
-operator*(i8 s, Vec4_i8 v);
-Vec4_i8
-operator*(Vec4_i8 v, i8 s);
-Vec2_i16
-operator*(i16 s, Vec2_i16 v);
-Vec2_i16
-operator*(Vec2_i16 v, i16 s);
-Vec3_i16
-operator*(i16 s, Vec3_i16 v);
-Vec3_i16
-operator*(Vec3_i16 v, i16 s);
-Vec4_i16
-operator*(i16 s, Vec4_i16 v);
-Vec4_i16
-operator*(Vec4_i16 v, i16 s);
-Vec2_i32
-operator*(i32 s, Vec2_i32 v);
-Vec2_i32
-operator*(Vec2_i32 v, i32 s);
-Vec3_i32
-operator*(i32 s, Vec3_i32 v);
-Vec3_i32
-operator*(Vec3_i32 v, i32 s);
-Vec4_i32
-operator*(i32 s, Vec4_i32 v);
-Vec4_i32
-operator*(Vec4_i32 v, i32 s);
 Vec2_f32
 operator*(f32 s, Vec2_f32 v);
 Vec2_f32
 operator*(Vec2_f32 v, f32 s);
-Vec3_f32
-operator*(f32 s, Vec3_f32 v);
-Vec3_f32
-operator*(Vec3_f32 v, f32 s);
-Vec4_f32
-operator*(f32 s, Vec4_f32 v);
 Vec4_f32
 operator*(Vec4_f32 v, f32 s);
-Vec2_i8&
-operator*=(Vec2_i8 &v, i8 s);
-Vec3_i8&
-operator*=(Vec3_i8 &v, i8 s);
-Vec4_i8&
-operator*=(Vec4_i8 &v, i8 s);
-Vec2_i16&
-operator*=(Vec2_i16 &v, i16 s);
-Vec3_i16&
-operator*=(Vec3_i16 &v, i16 s);
-Vec4_i16&
-operator*=(Vec4_i16 &v, i16 s);
-Vec2_i32&
-operator*=(Vec2_i32 &v, i32 s);
-Vec3_i32&
-operator*=(Vec3_i32 &v, i32 s);
-Vec4_i32&
-operator*=(Vec4_i32 &v, i32 s);
 Vec2_f32&
 operator*=(Vec2_f32 &v, f32 s);
-Vec3_f32&
-operator*=(Vec3_f32 &v, f32 s);
-Vec4_f32&
-operator*=(Vec4_f32 &v, f32 s);
-Vec2_i8
-operator/(Vec2_i8 v, i8 s);
-Vec3_i8
-operator/(Vec3_i8 v, i8 s);
-Vec4_i8
-operator/(Vec4_i8 v, i8 s);
-Vec2_i16
-operator/(Vec2_i16 v, i16 s);
-Vec3_i16
-operator/(Vec3_i16 v, i16 s);
-Vec4_i16
-operator/(Vec4_i16 v, i16 s);
-Vec2_i32
-operator/(Vec2_i32 v, i32 s);
-Vec3_i32
-operator/(Vec3_i32 v, i32 s);
-Vec4_i32
-operator/(Vec4_i32 v, i32 s);
-Vec2_f32
-operator/(Vec2_f32 v, f32 s);
-Vec3_f32
-operator/(Vec3_f32 v, f32 s);
-Vec4_f32
-operator/(Vec4_f32 v, f32 s);
-Vec2_i8&
-operator/=(Vec2_i8 &v, i8 s);
-Vec3_i8&
-operator/=(Vec3_i8 &v, i8 s);
-Vec4_i8&
-operator/=(Vec4_i8 &v, i8 s);
-Vec2_i16&
-operator/=(Vec2_i16 &v, i16 s);
-Vec3_i16&
-operator/=(Vec3_i16 &v, i16 s);
-Vec4_i16&
-operator/=(Vec4_i16 &v, i16 s);
-Vec2_i32&
-operator/=(Vec2_i32 &v, i32 s);
-Vec3_i32&
-operator/=(Vec3_i32 &v, i32 s);
-Vec4_i32&
-operator/=(Vec4_i32 &v, i32 s);
-Vec2_f32&
-operator/=(Vec2_f32 &v, f32 s);
-Vec3_f32&
-operator/=(Vec3_f32 &v, f32 s);
-Vec4_f32&
-operator/=(Vec4_f32 &v, f32 s);
-b32
-operator==(Vec2_i8 a, Vec2_i8 b);
-b32
-operator==(Vec3_i8 a, Vec3_i8 b);
-b32
-operator==(Vec4_i8 a, Vec4_i8 b);
-b32
-operator==(Vec2_i16 a, Vec2_i16 b);
-b32
-operator==(Vec3_i16 a, Vec3_i16 b);
-b32
-operator==(Vec4_i16 a, Vec4_i16 b);
-b32
-operator==(Vec2_i32 a, Vec2_i32 b);
-b32
-operator==(Vec3_i32 a, Vec3_i32 b);
-b32
-operator==(Vec4_i32 a, Vec4_i32 b);
 b32
 operator==(Vec2_f32 a, Vec2_f32 b);
 b32
-operator==(Vec3_f32 a, Vec3_f32 b);
-b32
-operator==(Vec4_f32 a, Vec4_f32 b);
-b32
-operator!=(Vec2_i8 a, Vec2_i8 b);
-b32
-operator!=(Vec3_i8 a, Vec3_i8 b);
-b32
-operator!=(Vec4_i8 a, Vec4_i8 b);
-b32
-operator!=(Vec2_i16 a, Vec2_i16 b);
-b32
-operator!=(Vec3_i16 a, Vec3_i16 b);
-b32
-operator!=(Vec4_i16 a, Vec4_i16 b);
-b32
 operator!=(Vec2_i32 a, Vec2_i32 b);
 b32
-operator!=(Vec3_i32 a, Vec3_i32 b);
-b32
-operator!=(Vec4_i32 a, Vec4_i32 b);
-b32
 operator!=(Vec2_f32 a, Vec2_f32 b);
-b32
-operator!=(Vec3_f32 a, Vec3_f32 b);
-b32
-operator!=(Vec4_f32 a, Vec4_f32 b);
 b32
 near_zero(Vec2_f32 p, f32 epsilon);
 Vec2_f32
@@ -359,11 +119,7 @@ unlerp(u64 a, u64 x, u64 b);
 f32
 clamp_range(Range_f32 range, f32 x);
 b32
-operator==(Rect_i32 a, Rect_i32 b);
-b32
 operator==(Rect_f32 a, Rect_f32 b);
-b32
-operator!=(Rect_i32 a, Rect_i32 b);
 b32
 operator!=(Rect_f32 a, Rect_f32 b);
 Vec4_f32
@@ -384,45 +140,13 @@ Range_i64
 Ii64();
 extern Range_i64 Ii64_neg_inf;
 b32
-operator==(Range_i32 a, Range_i32 b);
-b32
 operator==(Range_i64 a, Range_i64 b);
 b32
-operator==(Range_u64 a, Range_u64 b);
-b32
 operator==(Range_f32 a, Range_f32 b);
-Range_i32
-operator+(Range_i32 r, i32 s);
-Range_i64
-operator+(Range_i64 r, i64 s);
-Range_u64
-operator+(Range_u64 r, u64 s);
 Range_f32
 operator+(Range_f32 r, f32 s);
-Range_i32
-operator-(Range_i32 r, i32 s);
-Range_i64
-operator-(Range_i64 r, i64 s);
-Range_u64
-operator-(Range_u64 r, u64 s);
-Range_f32
-operator-(Range_f32 r, f32 s);
-Range_i32&
-operator+=(Range_i32 &r, i32 s);
-Range_i64&
-operator+=(Range_i64 &r, i64 s);
-Range_u64&
-operator+=(Range_u64 &r, u64 s);
 Range_f32&
 operator+=(Range_f32 &r, f32 s);
-Range_i32&
-operator-=(Range_i32 &r, i32 s);
-Range_i64&
-operator-=(Range_i64 &r, i64 s);
-Range_u64&
-operator-=(Range_u64 &r, u64 s);
-Range_f32&
-operator-=(Range_f32 &r, f32 s);
 b32
 range_overlap(Range_i64 a, Range_i64 b);
 b32
@@ -512,14 +236,10 @@ u64
 cstring_length(char *str);
 u64
 cstring_length(u8 *str);
-String_char
-Schar(char *str, u64 size, u64 cap);
 String_u8
 Su8(u8 *str, u64 size, u64 cap);
 String_u8
 Su8(String_Const_u8 str, u64 cap);
-String_Const_char
-SCchar(char *str, u64 size);
 String_Const_u8
 SCu8(u8 *str, u64 size);
 String_Const_u8
@@ -528,10 +248,6 @@ String_Const_u8
 SCu8(u8 *str, u8 *one_past_last);
 String_Const_u8
 SCu8(u8 *str);
-String_Const_char
-SCchar(String_Const_u8 str);
-String_Const_u8
-SCu8(String_Const_char str);
 String_Const_u8
 SCu8(char *str, u64 length);
 String_Const_u8
@@ -673,14 +389,10 @@ b32
 character_is_alpha_numeric(u8 c);
 u8
 string_get_character(String_Const_u8 str, u64 i);
-String_Const_char
-string_prefix(String_Const_char str, u64 size);
 String_Const_u8
 string_prefix(String_Const_u8 str, u64 size);
 String_Const_u8
 string_postfix(String_Const_u8 str, u64 size);
-String_Const_char
-string_skip(String_Const_char str, u64 n);
 String_Const_u8
 string_skip(String_Const_u8 str, u64 n);
 String_Const_u8
@@ -688,11 +400,7 @@ string_chop(String_Const_u8 str, u64 n);
 String_Const_u8
 string_substring(String_Const_u8 str, Range_i64 range);
 u64
-string_find_first(String_Const_char str, u64 start_pos, char c);
-u64
 string_find_first(String_Const_u8 str, u64 start_pos, u8 c);
-u64
-string_find_first(String_Const_char str, char c);
 u64
 string_find_first(String_Const_u8 str, u8 c);
 i64
@@ -738,11 +446,7 @@ string_mod_lower(String_Const_u8 str);
 String_Const_u8
 string_mod_replace_character(String_Const_u8 str, u8 o, u8 n);
 b32
-string_append(String_char *dst, String_Const_char src);
-b32
 string_append(String_u8 *dst, String_Const_u8 src);
-b32
-string_append_character(String_char *dst, char c);
 b32
 string_null_terminate(String_u8 *str);
 String_u8
@@ -790,8 +494,6 @@ String_Const_u8
 string_replace(Arena *arena, String_Const_u8 source, String_Const_u8 needle, String_Const_u8 replacement);
 String_Const_u8
 string_escape(Arena *arena, String_Const_u8 string);
-String_Const_char
-string_interpret_escapes(Arena *arena, String_Const_char string);
 String_Const_u8
 string_interpret_escapes(Arena *arena, String_Const_u8 string);
 extern const u8 integer_symbols[];
