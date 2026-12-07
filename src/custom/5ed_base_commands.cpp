@@ -1776,31 +1776,41 @@ CUSTOM_COMMAND_SIG(redo)
     }
 }
 
-CUSTOM_COMMAND_SIG(undo_all_buffers)
-{
+// The index of the record that the next undo (redo) step of buffer applies,
+// or 0 when there is none.
+function History_Record_Index
+undo_redo_record_index(Application_Links *app, Buffer_ID buffer, b32 redo){
+    History_Record_Index index = buffer_history_get_current_state_index(app, buffer);
+    if (redo){
+        index = (index < buffer_history_get_max_record_index(app, buffer))?(index + 1):(0);
+    }
+    return(index);
+}
+
+// Undo (redo) the most recent (oldest) edit number in every buffer that has it.
+function void
+undo_redo_all_buffers(Application_Links *app, b32 redo){
     Scratch_Block scratch(app);
-    i32 highest_edit_number = -1;
+    i32 best_edit_number = (redo)?(0x7FFFFFFF):(-1);
     Buffer_ID first_buffer_match = 0;
     Buffer_ID last_buffer_match = 0;
     i32 match_count = 0;
     
-    {
-        for (Buffer_ID buffer = get_buffer_next(app, 0, Access_Always);
-             buffer != 0;
-             buffer = get_buffer_next(app, buffer, Access_Always)){
-            History_Record_Index index = buffer_history_get_current_state_index(app, buffer);
-            if (index > 0){
-                Record_Info record = buffer_history_get_record_info(app, buffer, index);
-                if (record.edit_number > highest_edit_number){
-                    highest_edit_number = record.edit_number;
-                    first_buffer_match = buffer;
-                    last_buffer_match = buffer;
-                    match_count = 1;
-                }
-                else if (record.edit_number == highest_edit_number){
-                    last_buffer_match = buffer;
-                    match_count += 1;
-                }
+    for (Buffer_ID buffer = get_buffer_next(app, 0, Access_Always);
+         buffer != 0;
+         buffer = get_buffer_next(app, buffer, Access_Always)){
+        History_Record_Index index = undo_redo_record_index(app, buffer, redo);
+        if (index > 0){
+            Record_Info record = buffer_history_get_record_info(app, buffer, index);
+            if ((redo)?(record.edit_number < best_edit_number):(record.edit_number > best_edit_number)){
+                best_edit_number = record.edit_number;
+                first_buffer_match = buffer;
+                last_buffer_match = buffer;
+                match_count = 1;
+            }
+            else if (record.edit_number == best_edit_number){
+                last_buffer_match = buffer;
+                match_count += 1;
             }
         }
     }
@@ -1809,114 +1819,51 @@ CUSTOM_COMMAND_SIG(undo_all_buffers)
     i64 *new_positions = push_array(scratch, i64, match_count);
     match_count = 0;
     
-    if (highest_edit_number != -1){
-        for (Buffer_ID buffer = first_buffer_match;
-             buffer != 0;
-             buffer = get_buffer_next(app, buffer, Access_Always)){
-            b32 did_match = false;
-            i64 new_edit_position = 0;
-            for (;;){
-                History_Record_Index index = buffer_history_get_current_state_index(app, buffer);
-                if (index > 0){
-                    Record_Info record = buffer_history_get_record_info(app, buffer, index);
-                    if (record.edit_number == highest_edit_number){
-                        did_match = true;
-                        new_edit_position = record_get_new_cursor_position_undo(app, buffer, index, record);
-                        buffer_history_set_current_state_index(app, buffer, index - 1);
-                    }
-                    else{
-                        break;
-                    }
-                }
-                else{
-                    break;
-                }
-            }
-            if (did_match){
-                match_buffers[match_count] = buffer;
-                new_positions[match_count] = new_edit_position;
-                match_count += 1;
-            }
-            if (buffer == last_buffer_match){
+    for (Buffer_ID buffer = first_buffer_match;
+         buffer != 0;
+         buffer = get_buffer_next(app, buffer, Access_Always)){
+        b32 did_match = false;
+        i64 new_edit_position = 0;
+        for (;;){
+            History_Record_Index index = undo_redo_record_index(app, buffer, redo);
+            if (index == 0){
                 break;
             }
+            Record_Info record = buffer_history_get_record_info(app, buffer, index);
+            if (record.edit_number != best_edit_number){
+                break;
+            }
+            did_match = true;
+            if (redo){
+                new_edit_position = record_get_new_cursor_position_redo(app, buffer, index, record);
+                buffer_history_set_current_state_index(app, buffer, index);
+            }
+            else{
+                new_edit_position = record_get_new_cursor_position_undo(app, buffer, index, record);
+                buffer_history_set_current_state_index(app, buffer, index - 1);
+            }
+        }
+        if (did_match){
+            match_buffers[match_count] = buffer;
+            new_positions[match_count] = new_edit_position;
+            match_count += 1;
+        }
+        if (buffer == last_buffer_match){
+            break;
         }
     }
     
     view_buffer_set(app, match_buffers, new_positions, match_count);
 }
 
+CUSTOM_COMMAND_SIG(undo_all_buffers)
+{
+    undo_redo_all_buffers(app, false);
+}
+
 CUSTOM_COMMAND_SIG(redo_all_buffers)
 {
-    Scratch_Block scratch(app);
-    
-    i32 lowest_edit_number = 0x7FFFFFFF;
-    Buffer_ID first_buffer_match = 0;
-    Buffer_ID last_buffer_match = 0;
-    i32 match_count = 0;
-    
-    {
-        for (Buffer_ID buffer = get_buffer_next(app, 0, Access_Always);
-             buffer != 0;
-             buffer = get_buffer_next(app, buffer, Access_Always)){
-            History_Record_Index max_index = buffer_history_get_max_record_index(app, buffer);
-            History_Record_Index index = buffer_history_get_current_state_index(app, buffer);
-            if (index < max_index){
-                Record_Info record = buffer_history_get_record_info(app, buffer, index + 1);
-                if (record.edit_number < lowest_edit_number){
-                    lowest_edit_number = record.edit_number;
-                    first_buffer_match = buffer;
-                    last_buffer_match = buffer;
-                    match_count = 1;
-                }
-                else if (record.edit_number == lowest_edit_number){
-                    last_buffer_match = buffer;
-                    match_count += 1;
-                }
-            }
-        }
-    }
-    
-    Buffer_ID *match_buffers = push_array(scratch, Buffer_ID, match_count);
-    i64 *new_positions = push_array(scratch, i64, match_count);
-    match_count = 0;
-    
-    if (lowest_edit_number != -1){
-        for (Buffer_ID buffer = first_buffer_match;
-             buffer != 0;
-             buffer = get_buffer_next(app, buffer, Access_Always)){
-            b32 did_match = false;
-            i64 new_edit_position = 0;
-            History_Record_Index max_index = buffer_history_get_max_record_index(app, buffer);
-            for (;;){
-                History_Record_Index index = buffer_history_get_current_state_index(app, buffer);
-                if (index < max_index){
-                    Record_Info record = buffer_history_get_record_info(app, buffer, index + 1);
-                    if (record.edit_number == lowest_edit_number){
-                        did_match = true;
-                        new_edit_position = record_get_new_cursor_position_redo(app, buffer, index + 1, record);
-                        buffer_history_set_current_state_index(app, buffer, index + 1);
-                    }
-                    else{
-                        break;
-                    }
-                }
-                else{
-                    break;
-                }
-            }
-            if (did_match){
-                match_buffers[match_count] = buffer;
-                new_positions[match_count] = new_edit_position;
-                match_count += 1;
-            }
-            if (buffer == last_buffer_match){
-                break;
-            }
-        }
-    }
-    
-    view_buffer_set(app, match_buffers, new_positions, match_count);
+    undo_redo_all_buffers(app, true);
 }
 
 ////////////////////////////////
