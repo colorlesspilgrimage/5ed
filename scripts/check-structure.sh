@@ -181,6 +181,7 @@ once=(
     5ed_malloc_allocator.cpp
     5ed_stdio_file.cpp
     5ed_command_map.cpp
+    5ed_lexer_cpp.cpp
     5ed_system_helpers.cpp
     5ed_system_allocator.cpp
 )

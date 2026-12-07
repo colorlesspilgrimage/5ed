@@ -18,7 +18,6 @@
 // max per call of lex_full_input_cpp_breaks. Old and new get the same chunks.
 
 #include "base/5ed_base.h"
-#include "base/5ed_lexer_cpp_api.h"
 
 namespace old_cpp{
 #include "base/generated/lexer_cpp.h"

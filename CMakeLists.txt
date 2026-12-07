@@ -93,7 +93,7 @@ add_library(5ed_base STATIC
     src/base/5ed_malloc_allocator.cpp
     src/base/5ed_stdio_file.cpp
     src/base/5ed_command_map.cpp
-    src/base/5ed_lexer_cpp_unit.cpp
+    src/base/5ed_lexer_cpp.cpp
     src/base/5ed_system_helpers.cpp
     src/base/5ed_system_allocator.cpp)
 target_link_libraries(5ed_base PUBLIC 5ed_common)

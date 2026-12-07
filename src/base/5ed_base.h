@@ -17,7 +17,7 @@
 #include "base/5ed_system_types.h"
 #include "base/5ed_system_api.h"
 #include "base/5ed_token.h"
-#include "base/generated/lexer_cpp.h"
+#include "base/5ed_lexer_cpp.h"
 #include "base/5ed_string_match.h"
 #include "base/5ed_command_map.h"
 
