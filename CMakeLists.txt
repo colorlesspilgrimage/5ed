@@ -201,6 +201,21 @@ add_custom_target(check-command-line
     DEPENDS test_command_line
     VERBATIM)
 
+# Headless regression tests: gap buffer, edit path, undo, redo, history merge.
+# The test includes the core translation unit. Not part of ALL.
+add_executable(test_buffer_undo EXCLUDE_FROM_ALL
+    src/core/tests/5ed_buffer_undo_test.cpp
+    src/custom/tests/5ed_project_file_stubs.cpp)
+target_link_libraries(test_buffer_undo PRIVATE 5ed_common 5ed_base)
+add_custom_target(check-buffer-undo COMMAND test_buffer_undo DEPENDS test_buffer_undo VERBATIM)
+
+# Headless lexer test. Not part of ALL.
+add_executable(test_lexer EXCLUDE_FROM_ALL
+    src/base/tests/5ed_lexer_test.cpp
+    src/custom/tests/5ed_project_file_stubs.cpp)
+target_link_libraries(test_lexer PRIVATE 5ed_common 5ed_base)
+add_custom_target(check-lexer COMMAND test_lexer DEPENDS test_lexer VERBATIM)
+
 # Security regression checks. See scripts/check-security.sh.
 if(FIVEED_GUI)
 add_custom_target(check-security
@@ -230,7 +245,7 @@ endif()
 
 enable_testing()
 add_custom_target(build-tests)
-add_dependencies(build-tests test_project_file test_command_line check-tools)
+add_dependencies(build-tests test_project_file test_command_line test_buffer_undo test_lexer check-tools)
 
 add_test(NAME check-commands
     COMMAND ${PROJECT_SOURCE_DIR}/scripts/check-commands.sh ${PROJECT_SOURCE_DIR})
@@ -239,9 +254,11 @@ add_test(NAME test-check-commands
 add_test(NAME project-file
     COMMAND ${PROJECT_SOURCE_DIR}/scripts/test-project-file.sh ${PROJECT_SOURCE_DIR} ${CMAKE_BINARY_DIR})
 add_test(NAME command-line COMMAND test_command_line)
+add_test(NAME buffer-undo COMMAND test_buffer_undo)
+add_test(NAME lexer COMMAND test_lexer)
 if(FIVEED_SANITIZE)
     # The test programs never free their arenas.
-    set_tests_properties(project-file command-line PROPERTIES
+    set_tests_properties(project-file command-line buffer-undo lexer PROPERTIES
         ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0;UBSAN_OPTIONS=print_stacktrace=1")
 endif()
 

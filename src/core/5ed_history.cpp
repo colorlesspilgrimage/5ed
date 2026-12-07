@@ -55,7 +55,8 @@ history__merge_record_ptr_range_to_one_ptr(Record_Ptr_Lookup_Table *lookup, i32 
     Assert(0 <= first && first <= one_past_last && one_past_last <= lookup->count);
     if (first < one_past_last){
         i32 shift = 1 + first - one_past_last;
-        block_copy(lookup->records + one_past_last + shift, lookup->records + one_past_last, lookup->count - one_past_last);
+        // The size is in bytes. It was the element count.
+        block_copy(lookup->records + one_past_last + shift, lookup->records + one_past_last, (lookup->count - one_past_last)*sizeof(*lookup->records));
         lookup->count += shift;
     }
     lookup->records[first] = record;
