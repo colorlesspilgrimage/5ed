@@ -9,8 +9,8 @@
 
 // TOP
 
-#if !defined(FCODER_FONT_INTERFACE_H)
-#define FCODER_FONT_INTERFACE_H
+#if !defined(FIVEED_FONT_INTERFACE_H)
+#define FIVEED_FONT_INTERFACE_H
 
 typedef i32 Texture_Kind;
 enum{

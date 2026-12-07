@@ -4,8 +4,8 @@
 
 // TOP
 
-#if !defined(FCODER_DELTA_RULE_H)
-#define FCODER_DELTA_RULE_H
+#if !defined(FIVEED_DELTA_RULE_H)
+#define FIVEED_DELTA_RULE_H
 
 union Delta_Context_Header{
     Buffer_Point point;

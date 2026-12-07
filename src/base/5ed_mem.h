@@ -1,5 +1,5 @@
-#if !defined(FCODER_5ED_MEM_H)
-#define FCODER_5ED_MEM_H
+#if !defined(FIVEED_5ED_MEM_H)
+#define FIVEED_5ED_MEM_H
 
 #if 0
 #define block_zero_struct(s) block_zero((s), sizeof(*(s)))

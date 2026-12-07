@@ -4,8 +4,8 @@
 
 // TOP
 
-#if !defined(FCODER_TABLES_H)
-#define FCODER_TABLES_H
+#if !defined(FIVEED_TABLES_H)
+#define FIVEED_TABLES_H
 
 struct Table_Lookup{
     u64 hash;

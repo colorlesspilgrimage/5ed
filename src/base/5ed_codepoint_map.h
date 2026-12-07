@@ -1,5 +1,5 @@
-#if !defined(FCODER_5ED_CODEPOINT_MAP_H)
-#define FCODER_5ED_CODEPOINT_MAP_H
+#if !defined(FIVEED_5ED_CODEPOINT_MAP_H)
+#define FIVEED_5ED_CODEPOINT_MAP_H
 
 b32
 codepoint_index_map_read(Codepoint_Index_Map *map, u32 codepoint, u16 *index_out);

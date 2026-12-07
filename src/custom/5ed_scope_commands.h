@@ -4,8 +4,8 @@
 
 // TOP
 
-#if !defined(FCODER_SCOPE_COMMANDS_H)
-#define FCODER_SCOPE_COMMANDS_H
+#if !defined(FIVEED_SCOPE_COMMANDS_H)
+#define FIVEED_SCOPE_COMMANDS_H
 
 #endif
 

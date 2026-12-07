@@ -4,8 +4,8 @@
 
 // TOP
 
-#if !defined(FCODER_PROFILE_INSPECT_H)
-#define FCODER_PROFILE_INSPECT_H
+#if !defined(FIVEED_PROFILE_INSPECT_H)
+#define FIVEED_PROFILE_INSPECT_H
 
 struct Profile_Node_Ptr{
     Profile_Node_Ptr *next;

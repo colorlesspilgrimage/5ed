@@ -4,8 +4,8 @@
 
 // TOP
 
-#if !defined(FCODER_BASE_TYPES)
-#define FCODER_BASE_TYPES
+#if !defined(FIVEED_BASE_TYPES)
+#define FIVEED_BASE_TYPES
 
 ////////////////////////////////
 

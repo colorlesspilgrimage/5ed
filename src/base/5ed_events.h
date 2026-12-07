@@ -4,8 +4,8 @@
 
 // TOP
 
-#if !defined(FCODER_EVENTS_H)
-#define FCODER_EVENTS_H
+#if !defined(FIVEED_EVENTS_H)
+#define FIVEED_EVENTS_H
 
 typedef void Custom_Command_Function(struct Application_Links *app);
 

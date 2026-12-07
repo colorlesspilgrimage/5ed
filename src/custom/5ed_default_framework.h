@@ -4,8 +4,8 @@
 
 // TOP
 
-#if !defined(FCODER_DEFAULT_FRAMEWORK_H)
-#define FCODER_DEFAULT_FRAMEWORK_H
+#if !defined(FIVEED_DEFAULT_FRAMEWORK_H)
+#define FIVEED_DEFAULT_FRAMEWORK_H
 
 ////////////////////////////////
 

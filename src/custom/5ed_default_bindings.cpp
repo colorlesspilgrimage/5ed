@@ -4,8 +4,8 @@
 
 // TOP
 
-#if !defined(FCODER_DEFAULT_BINDINGS_CPP)
-#define FCODER_DEFAULT_BINDINGS_CPP
+#if !defined(FIVEED_DEFAULT_BINDINGS_CPP)
+#define FIVEED_DEFAULT_BINDINGS_CPP
 
 #include "custom/5ed_default_include.cpp"
 
@@ -27,7 +27,7 @@ custom_layer_init(Application_Links *app){
 	setup_essential_mapping(&framework_mapping, global_map_id, file_map_id, code_map_id);
 }
 
-#endif //FCODER_DEFAULT_BINDINGS
+#endif //FIVEED_DEFAULT_BINDINGS_CPP
 
 // BOTTOM
 

@@ -1,5 +1,5 @@
-#if !defined(FCODER_LEX_GEN_HAND_WRITTEN)
-#define FCODER_LEX_GEN_HAND_WRITTEN
+#if !defined(FIVEED_LEX_GEN_HAND_WRITTEN)
+#define FIVEED_LEX_GEN_HAND_WRITTEN
 
 internal u64
 lexeme_hash(u64 seed, u8 *ptr, u64 size){
