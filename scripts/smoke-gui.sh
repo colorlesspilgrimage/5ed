@@ -57,14 +57,56 @@ fail() {
     exit 1
 }
 
+# wait_idle: waits until 5ed has used almost no CPU for 2 seconds in a row, so
+# it has finished starting or handling the last keys. A fixed sleep was too
+# short for the sanitizer build on a slow machine. It gives up after 90 s.
+cpu_ticks() {
+    awk '{ print $14 + $15 }' "/proc/$pid/stat" 2> /dev/null
+}
+wait_idle() {
+    quiet=0
+    for _ in $(seq 1 90); do
+        before=$(cpu_ticks)
+        sleep 1
+        after=$(cpu_ticks)
+        if [ -z "$before" ] || [ -z "$after" ]; then
+            return 1
+        fi
+        if [ $((after - before)) -le 2 ]; then
+            quiet=$((quiet + 1))
+            if [ "$quiet" -ge 2 ]; then
+                return 0
+            fi
+        else
+            quiet=0
+        fi
+    done
+    return 0
+}
+
+# wait_for <seconds> <command...>: polls the command until it succeeds.
+wait_for() {
+    limit=$1
+    shift
+    for _ in $(seq 1 "$limit"); do
+        if "$@"; then
+            return 0
+        fi
+        sleep 1
+    done
+    "$@"
+}
+
 # start_5ed <directory> [argument...]: runs 5ed there in the background.
 start_5ed() {
     dir=$1
     shift
     (cd "$dir" && exec "$BUILD/5ed" -w 800 600 "$@") > "$WORK/5ed.log" 2>&1 &
     pid=$!
-    # Give the editor a few seconds to start and open the file.
-    sleep 4
+    # Wait for the window to be mapped (keys sent earlier are lost), then for
+    # the editor to finish starting and opening the file.
+    "$BUILD/xtest_keys" wait-window || fail "the 5ed window did not appear"
+    wait_idle
     if ! kill -0 "$pid" 2> /dev/null; then
         fail "5ed ended before the first key"
     fi
@@ -95,12 +137,15 @@ quit_5ed() {
 start_5ed "$WORK/files" "$WORK/files/hello.txt"
 echo "PASS: open file: 5ed started and stays running"
 
+saved_z() {
+    [ "$(head -c 4 "$WORK/files/hello.txt")" = "Zabc" ]
+}
 "$BUILD/xtest_keys" Z ctrl+s || fail "xtest_keys"
-sleep 2
+wait_for 30 saved_z
 if ! kill -0 "$pid" 2> /dev/null; then
     fail "5ed ended after the keys"
 fi
-if [ "$(head -c 4 "$WORK/files/hello.txt")" = "Zabc" ]; then
+if saved_z; then
     echo "PASS: open file: typed text reached the buffer and Ctrl+S saved it"
 else
     fail "hello.txt holds '$(head -c 16 "$WORK/files/hello.txt")', expected it to start with Zabc"
@@ -112,14 +157,17 @@ mkdir -p "$WORK/newproj"
 start_5ed "$WORK/newproj"
 # The command asks three questions: build target, output directory (empty means
 # ".") and binary output. The binary output needs an answer.
+project_written() {
+    [ -f "$WORK/newproj/project.5ed" ] && [ -f "$WORK/newproj/build.sh" ]
+}
 "$BUILD/xtest_keys" alt+x type:setup_new_project Return || fail "xtest_keys"
-sleep 2
+wait_idle
 "$BUILD/xtest_keys" type:main Return Return type:app Return || fail "xtest_keys"
-sleep 3
+wait_for 30 project_written
 if ! kill -0 "$pid" 2> /dev/null; then
     fail "5ed ended during setup_new_project"
 fi
-if [ -f "$WORK/newproj/project.5ed" ] && [ -f "$WORK/newproj/build.sh" ]; then
+if project_written; then
     echo "PASS: setup_new_project wrote project.5ed and build.sh"
 else
     ls -la "$WORK/newproj"
@@ -141,7 +189,7 @@ mkdir -p "$WORK/repo"
 cp "$ROOT/project.5ed" "$WORK/repo/project.5ed"
 start_5ed "$WORK/repo"
 "$BUILD/xtest_keys" alt+x type:load_project Return || fail "xtest_keys"
-sleep 3
+wait_idle
 if ! kill -0 "$pid" 2> /dev/null; then
     fail "5ed ended during load_project"
 fi

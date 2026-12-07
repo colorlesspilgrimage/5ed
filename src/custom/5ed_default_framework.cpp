@@ -590,9 +590,6 @@ function void
 default_5ed_initialize(Application_Links *app, String_Const_u8_Array file_names, i32 override_font_size, b32 override_hinting){
 #define M \
 "Welcome to " VERSION "\n" \
-"If you're new to 5ed there is a built in tutorial\n" \
-"Use the key combination [ X Alt ]\n" \
-"Type in 'hms_demo_tutorial' and press enter\n" \
 "\n"
     print_message(app, string_u8_litexpr(M));
 #undef M

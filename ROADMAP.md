@@ -1,6 +1,6 @@
 # Roadmap
 
-Status: 5ed 0.1.0 builds and runs on x86-64 Linux (X11/GLX, GCC, CMake). Done so far: upstream import, Linux-only, rebrand, CMake port, Linux-only cleanup (item 1), base layer and source layout (item 2), one executable (item 3), generated code (item 4), config (item 5), audio removal (item 7). See `git log`.
+Status: 5ed 0.1.0 builds and runs on x86-64 Linux (X11/GLX, GCC, CMake). Done: items 1 to 5, 7 and 9, and most of 8. Open: Wayland (6), the rest of quality (8), documentation (10), agent panes (11). See `git log`.
 
 Items are roughly in the order intended. Each should leave the tree building and the editor launching.
 
@@ -132,8 +132,8 @@ Items are roughly in the order intended. Each should leave the tree building and
 - Those seven functions are defined above `main` in `linux_5ed.cpp`. They hold the only Xlib and GLX calls left in the main loop.
 - Window init, keycode init, epoll init, `system_*` window functions and `system_error_box` still call Xlib directly. Plan stage 1 moves them.
 - No Wayland display was available. The seam was tested only under Xvfb.
-- Next: plan stage 1 (finish the seam and move X11 into its own file), then stage 2 (keysym-based input).
-- Audio is removed (item 7).
+- Remaining: plan stage 1 (finish the seam, move X11 into its own file), then stage 2 (keysym-based input).
+- Remaining: plan stages 3 to 5 (Wayland window, EGL, text-input, clipboard). They need a real Wayland display to test.
 
 ## 7. Remove audio (done)
 
@@ -161,11 +161,11 @@ Items are roughly in the order intended. Each should leave the tree building and
 - CI: `.github/workflows/ci.yml` builds Debug and Release with the system GCC on Ubuntu 24.04.
 - CI runs `ctest` in both. Release goes through `scripts/check-release-link.sh` (no IPO symbol warning).
 - A third CI job builds Debug with `-DFIVEED_SANITIZE=ON` and runs `ctest`.
-- CI has not run yet. It is verified only by the same commands run by hand here.
+- CI has not run on GitHub yet. It is verified only by the same commands run by hand here.
 - `ctest` runs: `check-commands`, `test-check-commands`, `check-opengl`, `test-check-opengl`, `opengl-context`, `glx-fail`, `check-structure`, `test-check-structure`, `check-security`, `test-check-security`, `project-file`, `command-line`, `buffer-undo`, `lexer`, `gui-smoke`.
 - Build the test programs first: `cmake --build build --target build-tests`.
 - `-DFIVEED_GUI=OFF` configures without X11, OpenGL and FreeType. It builds the headless tests only.
-- The build uses `-Wall -Wextra`. The old `-Wno-comment`, `-Wno-switch`, `-Wno-null-dereference`, `-Wno-unused-result` and `-Wno-missing-declarations` are gone. The tree builds with no other warning in Debug and Release (the audio code still has 2 `unused variable` warnings; item 7 deletes it).
+- The build uses `-Wall -Wextra`. The old `-Wno-comment`, `-Wno-switch`, `-Wno-null-dereference`, `-Wno-unused-result` and `-Wno-missing-declarations` are gone. The tree builds with no other warning in Debug and Release.
 - Four `-Wno` flags remain in `CMakeLists.txt`. Each is bulk noise in inherited code.
 - `-Wno-write-strings`: 1672 unique sites. String literals go to `char*` parameters. Fix: make those parameters `const char*`.
 - `-Wno-unused-parameter`: 206 sites. These are callback signatures and `CUSTOM_COMMAND_SIG`. Fix: unnamed parameters or a macro.
@@ -192,39 +192,53 @@ Items are roughly in the order intended. Each should leave the tree building and
 - That covers steps D and E of the item 1/2 plan. The test cannot read the `*messages*` buffer, so it does not check for `Project errors:`. `check-project-file` parses the same file.
 - It needs `xvfb-run`, `libxtst-dev` (the library; the header is not used) and Mesa software GL. It exits 77 (skipped) without `xvfb-run` or `xtest_keys`.
 - `install()`: `cmake --install build --prefix <dir>` writes `lib/5ed/` (executable plus `ship_files`), `bin/5ed` (symbolic link) and `share/applications/5ed.desktop` (`packaging/5ed.desktop`). 5ed finds its runtime files beside the real path of the binary (`/proc/self/exe`), so the binary stays in `lib/5ed/`. DESTDIR works. There is no icon and no MIME install.
-- Remaining: remove the four `-Wno` flags (see the counts above).
+- Remaining: confirm CI is green on GitHub. Xvfb, software GL and `libxtst-dev` on a runner are unchecked.
+- Remaining: remove the four `-Wno` flags (see the counts above). `-Wno-write-strings` is the largest and can be its own change.
 - Remaining: a `View` in the buffer test, so the test covers cursor and marker fixing after an edit.
 - Remaining: tests for `buffer_remeasure_starts` with batch edits (`edit_batch`) and for the layout and view code.
 - Remaining: the leak check for the editor itself.
 - Remaining: add an icon, then `Icon=` in the desktop file.
 
-## 9. Housekeeping (partly done)
+## 9. Housekeeping (done)
 
-- Done: include guards. `FCODER_*` is now `FIVEED_*` in `src/` (55 files, 111 lines, including `src/base/generated/lexer_cpp.*`).
+- `FCODER_*` include guards are now `FIVEED_*` in `src/` (55 files, 111 lines, including `src/base/generated/lexer_cpp.*`).
 - The guard text is the old name with the prefix changed. No guard collides with another. `regen-lexer` gives no diff.
-- The comment after the last `#endif` in `5ed_default_bindings.cpp` now names its real guard.
-- `FCODER_AUDIO_H` and `FCODER_SKIP_WAV` went with the audio files in item 7.
 - `FCODER_TRANSITION_TO` stays in `scripts/check-structure.sh` (a removed-macro check) and in `UPSTREAM_CHANGES.txt` (history). No code uses it.
-- Awaiting a decision: the tutorial.
-- `src/custom/5ed_tutorial.cpp` (896 lines) and `.h` are the Handmade Seattle demo. Nothing else calls them.
-- Wiring: four `COMMAND` lines in `src/custom/5ed_command_list.h` (`hms_demo_tutorial`, `kill_tutorial`, `tutorial_maximize`, `tutorial_minimize`).
-- Wiring: two includes in `src/custom/5ed_default_include.cpp`. Wiring: the startup message in `default_5ed_initialize` (`5ed_default_framework.cpp`) tells the user to run `hms_demo_tutorial`.
-- No key binding, no hook. The tutorial sets its own `render_caller` on a passive view.
-- Remove: delete the two files. Drop the two includes, the four `COMMAND` lines (264 becomes 260) and the three tutorial lines of the startup message. Run `check-commands`.
+- The tutorial is removed. Documentation replaces it (item 10).
+- Deleted: `src/custom/5ed_tutorial.cpp` and `.h`, their two includes, and the startup message lines that named `hms_demo_tutorial`.
+- Removed commands: `hms_demo_tutorial`, `kill_tutorial`, `tutorial_maximize`, `tutorial_minimize`. The list has 257 commands.
 - A user `bindings.5ed` that names one of the four commands shows an unknown-command error.
-- Replace: do the removal, then add a small `5ed_tutorial.cpp` with one `CUSTOM_COMMAND_SIG(5ed_tutorial)` and one slide. The slide text is a few lines of 5ed keys, taken from `ship_files/bindings.5ed`.
-- The replacement reuses `Tutorial_State`, `run_tutorial` and `tutorial_render`, and keeps the four commands and the two includes. It rewrites only slides 1 to 11, `hms_title` and the startup message.
-- Slides 1 to 11 are the Handmade Seattle demo (`hms_title`, welcome text). Check every key and command name in them against `ship_files/bindings.5ed` first.
-- Awaiting a decision: `ship_files/themes` is 11 files, 21 KB. `ship_files` is 264 KB, fonts 196 KB.
-- Themes: `5ed` (the default in `config.5ed`), `fleury`, `handmade-hero`, `hjortshoej`, `midnight`, `stb`, `stb-dark`, `strange`, `sunlight`, `twilight`, `wombat`. Each is about 1.6 KB. `fleury` is 3.3 KB.
-- Recommendation: keep all. The size is small. No code names a theme but `5ed`. If a trim is wanted, keep `5ed`, one dark, one light (`sunlight`), and move the rest to a docs folder.
-- Awaiting a decision: `UPSTREAM_CHANGES.txt` is 22.8 KB, 389 lines. It is the 4coder changelog up to 4.1.8. `README.md` links to it.
-- Recommendation: keep. It is history and the fork notice points to it. Delete it only with the README sentence.
-- Awaiting a decision: `LICENSE` is the MIT text with one line, `Copyright (c) 2022 Allen Webster`.
-- Recommendation: add a second line above it, `Copyright (c) 2026 5ed contributors`. Keep Allen Webster's line. MIT requires it.
+- `ship_files/themes` stays (11 files, 21 KB). `UPSTREAM_CHANGES.txt` stays (4coder changelog, linked from `README.md`).
+- `LICENSE` has a new first line, `Copyright (c) 2026 5ed contributors`. The line for Allen Webster stays, as MIT requires.
 
-## 10. Open an OMP session from a hotkey
+## 10. Documentation
 
-- Support binding a hotkey that opens an OMP session in a pane.
-- The hotkey is user-bindable with the other key bindings (`.5ed` bindings, `ship_files/bindings.5ed`).
-- Pressing the bound hotkey opens the OMP session in a pane.
+- Write user documentation. It replaces the tutorial.
+- Cover: build and install, first launch, the default key bindings, the command lister, projects and `build.sh`, `config.5ed`, `bindings.5ed`, themes, the config and data directories.
+- Generate the key list and the command list from `ship_files/bindings.5ed` and `src/custom/5ed_command_list.h`, or add a check that they match the text. A hand-written list goes stale.
+- `scripts/check-structure.sh` forbids a top-level `docs` directory. Pick a location and change that rule if needed.
+- Document the agent panes (item 11) when they land.
+
+## 11. Agent panes
+
+- Goal: a user opens a pane that runs their agent tool (Codex, Claude Code, or any command) and watches it edit their code in the editor pane as it works.
+- The tool runs as an ordinary child process. 5ed does not speak an agent protocol. A structured protocol is a later question.
+- Agents are configured in `config.5ed` only. `project.5ed` is not read for them: the hot directory can be an untrusted checkout, so it must not start a program.
+- One entry has a name, a command, arguments, a working directory (default: the project directory) and extra environment values. It uses the existing `.5ed` grammar.
+- `agent_open` lists the configured agents in a lister and opens the chosen one in a pane. A binding can name one agent directly. Both go through `bindings.5ed`.
+- Stage 1, terminal pane: run a command on a pty (`openpty`, `fork`, `TIOCSWINSZ` on resize) and draw it in a pane.
+- Codex and Claude Code are full-screen programs. The emulator must cover cursor movement, SGR colours, the alternate screen, scroll regions, scrollback, key encoding, bracketed paste and resize.
+- This stage is a plain terminal pane. It is useful without any agent.
+- Keys go to the pane while it has focus. One binding moves focus back to the editor.
+- Stage 2, live files: watch open buffers with `inotify` and reload a changed file.
+- A buffer with no unsaved edits reloads and keeps its cursor and scroll as far as the change allows.
+- A buffer with unsaved edits is never overwritten. The user picks: keep mine, take disk, or diff.
+- Undo covers a reload as one step.
+- Stage 3, watching: show what changed. Mark the changed lines for a short time after a reload.
+- Optional follow mode jumps the editor pane to the file the agent last wrote. It is off by default and any user input in the editor pane stops it.
+- Opening files the agent creates or touches is a separate option, off by default.
+- Stage 4, wiring: agent config entries, `agent_open`, bindings, and the docs in item 10.
+- Tests: feed recorded byte streams to the emulator headless and compare the screen grid. Reload tests go in `test_buffer_undo`.
+- Smoke test: a fake agent (`sh -c` that edits a file) runs in the pane under `xvfb-run`, and the editor buffer shows the edit.
+- The agent runs with the user's permissions, as any terminal program would. 5ed does not sandbox it and does not grant it extra access.
+- Open questions: pane layout (split next to the editor or a tab), whether to share the emulator code with a later general terminal command, and how an external edit interacts with 5ed's undo history.
