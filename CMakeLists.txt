@@ -248,6 +248,16 @@ add_custom_target(check-golden
     DEPENDS test_golden
     VERBATIM)
 
+# Characterization test of the code index parser: nests and notes of the
+# lexer corpus and the screen samples against
+# src/custom/tests/code_index_golden.txt. Not part of ALL.
+add_executable(test_code_index EXCLUDE_FROM_ALL
+    src/custom/tests/5ed_code_index_test.cpp
+    src/core/tests/5ed_golden_core.cpp
+    src/custom/tests/5ed_project_file_stubs.cpp)
+target_compile_definitions(test_code_index PRIVATE FIVEED_TEST_FILE_SYSTEM)
+target_link_libraries(test_code_index PRIVATE 5ed_common 5ed_base)
+
 # Headless lexer test. Not part of ALL.
 add_executable(test_lexer EXCLUDE_FROM_ALL
     src/base/tests/5ed_lexer_test.cpp
@@ -293,7 +303,7 @@ endif()
 
 enable_testing()
 add_custom_target(build-tests)
-add_dependencies(build-tests test_project_file test_command_line test_buffer_undo test_api test_lexer test_golden test_lexer_golden check-tools)
+add_dependencies(build-tests test_project_file test_command_line test_buffer_undo test_api test_code_index test_lexer test_golden test_lexer_golden check-tools)
 
 add_test(NAME check-commands
     COMMAND ${PROJECT_SOURCE_DIR}/scripts/check-commands.sh ${PROJECT_SOURCE_DIR})
@@ -304,6 +314,15 @@ add_test(NAME project-file
 add_test(NAME command-line COMMAND test_command_line)
 add_test(NAME buffer-undo COMMAND test_buffer_undo)
 add_test(NAME api COMMAND test_api ${PROJECT_SOURCE_DIR}/src/core/tests/api_golden.txt)
+add_test(NAME code-index COMMAND test_code_index
+    ${PROJECT_SOURCE_DIR}/src/custom/tests/code_index_golden.txt
+    ${PROJECT_SOURCE_DIR}/src/base/tests/lexer_data/base_types.h.txt
+    ${PROJECT_SOURCE_DIR}/src/base/tests/lexer_data/code_index.cpp.txt
+    ${PROJECT_SOURCE_DIR}/src/base/tests/lexer_data/config.cpp.txt
+    ${PROJECT_SOURCE_DIR}/src/base/tests/lexer_data/linux_5ed.cpp.txt
+    ${PROJECT_SOURCE_DIR}/src/base/tests/lexer_data/torture.cpp.txt
+    ${PROJECT_SOURCE_DIR}/scripts/screens/sample.cpp
+    ${PROJECT_SOURCE_DIR}/scripts/screens/sample.h)
 add_test(NAME lexer COMMAND test_lexer)
 add_test(NAME golden
     COMMAND ${PROJECT_SOURCE_DIR}/scripts/test-golden.sh ${PROJECT_SOURCE_DIR} ${CMAKE_BINARY_DIR})
@@ -311,7 +330,7 @@ add_test(NAME lexer-golden COMMAND test_lexer_golden
     ${PROJECT_SOURCE_DIR}/src/base/tests/lexer_data ${PROJECT_SOURCE_DIR}/src/base/tests/lexer_golden.txt)
 if(FIVEED_SANITIZE)
     # The test programs never free their arenas.
-    set_tests_properties(project-file command-line buffer-undo api lexer lexer-golden golden PROPERTIES
+    set_tests_properties(project-file command-line buffer-undo api code-index lexer lexer-golden golden PROPERTIES
         ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0;UBSAN_OPTIONS=print_stacktrace=1")
 endif()
 
