@@ -60,6 +60,16 @@ target_compile_options(5ed_common INTERFACE
     -Wno-write-strings -Wno-unused-parameter -Wno-unused-function -Wno-missing-field-initializers)
 target_link_libraries(5ed_common INTERFACE Threads::Threads)
 
+# AddressSanitizer and UndefinedBehaviorSanitizer. Use a Debug build.
+# Example: cmake -S . -B build-asan -DFIVEED_SANITIZE=ON
+# Run with UBSAN_OPTIONS=print_stacktrace=1. A finding in a test fails the test.
+option(FIVEED_SANITIZE "Build with -fsanitize=address,undefined" OFF)
+if(FIVEED_SANITIZE)
+    target_compile_options(5ed_common INTERFACE
+        -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer)
+    target_link_options(5ed_common INTERFACE -fsanitize=address,undefined)
+endif()
+
 # 5ed_base is compiled once and is linked into the one executable.
 add_library(5ed_base STATIC
     src/base/5ed_base_types.cpp
@@ -229,6 +239,11 @@ add_test(NAME test-check-commands
 add_test(NAME project-file
     COMMAND ${PROJECT_SOURCE_DIR}/scripts/test-project-file.sh ${PROJECT_SOURCE_DIR} ${CMAKE_BINARY_DIR})
 add_test(NAME command-line COMMAND test_command_line)
+if(FIVEED_SANITIZE)
+    # The test programs never free their arenas.
+    set_tests_properties(project-file command-line PROPERTIES
+        ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0;UBSAN_OPTIONS=print_stacktrace=1")
+endif()
 
 if(FIVEED_GUI)
     add_dependencies(build-tests 5ed test_opengl_context test_glx_fail)
@@ -246,6 +261,10 @@ if(FIVEED_GUI)
         COMMAND ${PROJECT_SOURCE_DIR}/scripts/check-security.sh ${PROJECT_SOURCE_DIR} ${CMAKE_BINARY_DIR})
     add_test(NAME test-check-security
         COMMAND ${PROJECT_SOURCE_DIR}/scripts/test-check-security.sh ${PROJECT_SOURCE_DIR} ${CMAKE_BINARY_DIR})
+    if(FIVEED_SANITIZE)
+        set_tests_properties(check-security test-check-security PROPERTIES
+            ENVIRONMENT "FIVEED_CXXFLAGS=-fsanitize=address,undefined")
+    endif()
 else()
     add_test(NAME check-opengl
         COMMAND ${PROJECT_SOURCE_DIR}/scripts/check-opengl.sh ${PROJECT_SOURCE_DIR})

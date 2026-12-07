@@ -172,6 +172,9 @@ void
 block_copy(void *dst, const void *src, u64 size){
     u8 *d = (u8*)dst;
     u8 *s = (u8*)src;
+    if (size == 0){
+        return;
+    }
     if (d < s){
         u8 *e = d + size;
         for (; d < e; d += 1, s += 1){
@@ -3099,6 +3102,8 @@ linalloc_push(Arena *arena, u64 size, String_Const_u8 location){
         if (cursor_node == 0){
             cursor_node = arena__new_node(arena, size, location);
         }
+        // A pop can leave the cursor unaligned. Align before the push too.
+        linalloc_align(&cursor_node->cursor, arena->alignment);
         result = linalloc_push(&cursor_node->cursor, size, location);
         if (result.str == 0){
             cursor_node = arena__new_node(arena, size, location);
