@@ -20,12 +20,19 @@ Goal: cut the codebase at least in half. Keep every feature.
 
 ## Safety net (phase 0, before any cut)
 
-- Golden command list: the 257 names in a frozen file. A test fails if one goes missing.
-- Golden bindings: every command in `ship_files/bindings.5ed` resolves. No unknown-command error.
-- Golden config: load the default config, every theme and this repo's `project.5ed`, dump the values, compare with a frozen dump.
-- Golden lexer: lex every source file in the tree with the current lexer and freeze the token stream (kind, sub-kind, flags, range).
-- Golden screens: under Xvfb, screenshot fixed scenes (C++ file with highlighting, a lister open, a split with a build panel, a theme switch). Compare pixels with the pre-change binary.
-- The existing suite stays: 15 ctest targets, Debug, Release and ASan/UBSan, plus the GUI smoke test.
+- Golden command list (done): `src/custom/tests/golden/commands.txt` freezes the 257 commands (name, kind, description), sorted. `check-commands` fails when one is gone, its kind or description changed, or the count drops. A new command passes.
+- Golden bindings, config, themes, project (done): ctest `golden` (`scripts/test-golden.sh`, program `test_golden`). It loads the shipped files headless with the real loaders: `dynamic_binding_load_from_file` and `setup_essential_mapping`, the built-in mapping, `load_config_and_apply`, `load_theme_file_into_live_set`, the `load_project` steps.
+- It dumps the raw parse, every variable and getter value, every binding (map, key, modifiers, command, and the command the real lookup returns), the triggers per command, and every color of every theme. The dumps must equal `src/custom/tests/golden/*.txt`.
+- It fails on a parse error, an unknown command, key or modifier in `bindings.5ed`, or a binding count that differs from the file.
+- It then changes six inputs in a scratch copy (a theme color, a removed binding, an unknown command, a config value, a parse error, a project field) and checks that each one fails.
+- After a wanted change: `FIVEED_GOLDEN_UPDATE=1 scripts/test-golden.sh . <build-dir>`, then review the diff.
+- Found while freezing: `default_theme_name = "5ed"` matches no loaded theme (they are named `theme-5ed` and so on), so startup keeps the built-in colors. The golden dump records this.
+- Golden lexer (not done yet): lex every source file in the tree with the current lexer and freeze the token stream (kind, sub-kind, flags, range).
+- Golden screens (done): `scripts/compare-screens.sh <old-build-dir> <new-build-dir> [out-dir]`. Five scenes: C++ sample with highlighting, command lister (Alt+x), vertical split with `sample.h`, theme switch with `theme_lister`, build panel (Alt+m). Pixel-exact compare (`compare -metric AE`), PASS or FAIL per scene, screenshots and diffs in the out dir (default `/tmp/5ed-screens`).
+- It needs `xvfb-run`, ImageMagick and `xtest_keys` (`--target build-tests`). Not in ctest or CI: pixels depend on Mesa and FreeType. Run it on one machine: baseline build of `master`, then the candidate.
+- Each run copies the build to one fixed folder, with fixed work, XDG and HOME folders, so paths on screen match. A final Shift press makes 5ed draw after the lexer thread is done.
+- Checked: the same build twice gives 0 different pixels in every scene, also across runs. A default keyword color changed by 1 fails the 3 scenes that show the default theme.
+- The existing suite stays: now 16 ctest targets, Debug, Release and ASan/UBSan, plus the GUI smoke test.
 - Every phase passes all of this before it merges.
 
 ## Phases (ordered by safety and size)
