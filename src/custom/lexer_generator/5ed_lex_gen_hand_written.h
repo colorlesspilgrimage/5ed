@@ -1,5 +1,5 @@
-#if !defined(FCODER_LEX_GEN_HAND_WRITTEN_TYPES)
-#define FCODER_LEX_GEN_HAND_WRITTEN_TYPES
+#if !defined(FIVEED_LEX_GEN_HAND_WRITTEN_TYPES)
+#define FIVEED_LEX_GEN_HAND_WRITTEN_TYPES
 
 struct Lexeme_Table_Value{
     Token_Base_Kind base_kind;

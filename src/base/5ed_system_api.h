@@ -1,5 +1,5 @@
-#if !defined(FCODER_SYSTEM_API_H)
-#define FCODER_SYSTEM_API_H
+#if !defined(FIVEED_SYSTEM_API_H)
+#define FIVEED_SYSTEM_API_H
 
 // The platform layer defines these functions. Core and custom call them.
 
@@ -55,7 +55,5 @@ b32 system_set_fullscreen(b32 full_screen);
 b32 system_is_fullscreen(void);
 Input_Modifier_Set system_get_keyboard_modifiers(Arena* arena);
 void system_set_key_mode(Key_Mode mode);
-void system_set_source_mixer(void* ctx, Audio_Mix_Sources_Function* mix_func);
-void system_set_destination_mixer(Audio_Mix_Destination_Function* mix_func);
 
 #endif

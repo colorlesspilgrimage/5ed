@@ -172,6 +172,9 @@ void
 block_copy(void *dst, const void *src, u64 size){
     u8 *d = (u8*)dst;
     u8 *s = (u8*)src;
+    if (size == 0){
+        return;
+    }
     if (d < s){
         u8 *e = d + size;
         for (; d < e; d += 1, s += 1){
@@ -2021,8 +2024,8 @@ range_size(Range_i64 a){
 }
 u64
 range_size(Range_u64 a){
+    // Unsigned: a.max < a.min wraps. A zero clamp does nothing.
     u64 size = a.max - a.min;
-    size = clamp_bot(0, size);
     return(size);
 }
 f32
@@ -2047,7 +2050,6 @@ range_size_inclusive(Range_i64 a){
 u64
 range_size_inclusive(Range_u64 a){
     u64 size = a.max - a.min + 1;
-    size = clamp_bot(0, size);
     return(size);
 }
 f32
@@ -3100,6 +3102,8 @@ linalloc_push(Arena *arena, u64 size, String_Const_u8 location){
         if (cursor_node == 0){
             cursor_node = arena__new_node(arena, size, location);
         }
+        // A pop can leave the cursor unaligned. Align before the push too.
+        linalloc_align(&cursor_node->cursor, arena->alignment);
         result = linalloc_push(&cursor_node->cursor, size, location);
         if (result.str == 0){
             cursor_node = arena__new_node(arena, size, location);
@@ -6972,7 +6976,7 @@ string_base64_encode_from_binary(Arena *arena, void *data, u64 size){
         b32 partial_fill = (in_byte_count < 3);
         u8 D_space[3] = {};
         if (partial_fill){
-            block_copy(D_space, d, clamp_top(sizeof(D_space), in_byte_count));
+            block_copy(D_space, d, clamp_top((i32)sizeof(D_space), in_byte_count));
             D = D_space;
         }
         s[0] =   D[0]      &bitmask_6;
@@ -7034,7 +7038,7 @@ data_decode_from_base64(Arena *arena, u8 *str, u64 size){
             D[1] = ((S[1] >> 2)&bitmask_4) | ((S[2]&bitmask_4) << 4);
             D[2] = ((S[2] >> 4)&bitmask_2) | ((S[3]&bitmask_6) << 2);
             if (partial_fill){
-                Assert(out_byte_count <= sizeof(D_space));
+                Assert((u64)out_byte_count <= sizeof(D_space));
                 block_copy(D, D_space, out_byte_count);
             }
         }

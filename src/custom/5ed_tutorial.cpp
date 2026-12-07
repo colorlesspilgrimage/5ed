@@ -334,7 +334,7 @@ hms_demo_tutorial_binding_line(Application_Links *app, Arena *arena, Fancy_Block
         pad_size = 40.f - fill_size;
     }
     
-    Fancy_Line *line = line = push_fancy_line(arena, long_details, face, fcolor_id(defcolor_text_default));
+    Fancy_Line *line = push_fancy_line(arena, long_details, face, fcolor_id(defcolor_text_default));
     push_fancy_stringf(arena, line, pad_size, 0.5f, "<");
     if (m.size > 0){
         push_fancy_stringf(arena, line, fcolor_id(defcolor_keyword), 0.f, 0.5f, "%s", modifiers);

@@ -1,5 +1,5 @@
-#if !defined(FCODER_TYPES_H)
-#define FCODER_TYPES_H
+#if !defined(FIVEED_TYPES_H)
+#define FIVEED_TYPES_H
 
 struct Thread_Context_Extra_Info{
     void *coroutine;
@@ -673,11 +673,5 @@ struct Process_State{
     b32 is_updating;
     i64 return_code;
 };
-
-////////////////////////////////
-
-// Mix buffers use 2 channels. array_count is channel_count times sample_count.
-typedef void Audio_Mix_Sources_Function(void *ctx, f32 *buffer, u32 sample_count);
-typedef void Audio_Mix_Destination_Function(i16 *dst, f32 *src, u32 sample_count);
 
 #endif

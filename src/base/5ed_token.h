@@ -4,8 +4,8 @@
 
 // TOP
 
-#if !defined(FCODER_TOKEN_H)
-#define FCODER_TOKEN_H
+#if !defined(FIVEED_TOKEN_H)
+#define FIVEED_TOKEN_H
 
 typedef i16 Token_Base_Kind;
 enum{
@@ -29,7 +29,7 @@ enum{
     TokenBaseKind_COUNT = 16,
 };
 
-static char *token_base_kind_names[] ={
+static __attribute__((unused)) char *token_base_kind_names[] ={
     "EOF",
     "Whitespace",
     "LexError",

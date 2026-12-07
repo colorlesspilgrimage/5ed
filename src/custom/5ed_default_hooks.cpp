@@ -20,10 +20,6 @@ CUSTOM_COMMAND_SIG(default_startup)
     }
     
     {
-        def_audio_init();
-    }
-    
-    {
         def_enable_virtual_whitespace = def_get_config_b32(vars_save_string_lit("enable_virtual_whitespace"));
         clear_all_layouts(app);
     }

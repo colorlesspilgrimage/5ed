@@ -95,7 +95,10 @@ main(int argc, char **argv){
 EOF
 } > "$harness"
 
-if ! "$CXX" -std=c++11 -w -D_GNU_SOURCE -I"$ROOT/src" "$harness" "$BUILD/lib5ed_base.a" -o "$work/prj_harness" 2> "$work/cc.txt"; then
+# FIVEED_CXXFLAGS holds extra flags, for example -fsanitize=address,undefined
+# when lib5ed_base.a was built with FIVEED_SANITIZE.
+# shellcheck disable=SC2086
+if ! "$CXX" -std=c++11 -w -D_GNU_SOURCE ${FIVEED_CXXFLAGS:-} -I"$ROOT/src" "$harness" "$BUILD/lib5ed_base.a" -o "$work/prj_harness" 2> "$work/cc.txt"; then
     fail_check "setup-no-symlink-follow (harness does not compile)"
     cat "$work/cc.txt"
 else

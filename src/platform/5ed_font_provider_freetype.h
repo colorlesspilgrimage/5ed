@@ -9,8 +9,8 @@
 
 // TOP
 
-#if !defined(FCODER_FONT_PROVIDER_FREETYPE_H)
-#define FCODER_FONT_PROVIDER_FREETYPE_H
+#if !defined(FIVEED_FONT_PROVIDER_FREETYPE_H)
+#define FIVEED_FONT_PROVIDER_FREETYPE_H
 
 struct FT_Codepoint_Index_Pair{
     u32 codepoint;

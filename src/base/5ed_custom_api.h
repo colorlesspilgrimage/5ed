@@ -1,5 +1,5 @@
-#if !defined(FCODER_CUSTOM_API_H)
-#define FCODER_CUSTOM_API_H
+#if !defined(FIVEED_CUSTOM_API_H)
+#define FIVEED_CUSTOM_API_H
 
 // Core defines these functions. Custom calls them.
 

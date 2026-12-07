@@ -55,7 +55,8 @@ history__merge_record_ptr_range_to_one_ptr(Record_Ptr_Lookup_Table *lookup, i32 
     Assert(0 <= first && first <= one_past_last && one_past_last <= lookup->count);
     if (first < one_past_last){
         i32 shift = 1 + first - one_past_last;
-        block_copy(lookup->records + one_past_last + shift, lookup->records + one_past_last, lookup->count - one_past_last);
+        // The size is in bytes. It was the element count.
+        block_copy(lookup->records + one_past_last + shift, lookup->records + one_past_last, (lookup->count - one_past_last)*sizeof(*lookup->records));
         lookup->count += shift;
     }
     lookup->records[first] = record;
@@ -317,8 +318,6 @@ history__optimize_group(Arena *scratch, History *history, Record *record){
             b32 do_merge = false;
             
             Temp_Memory temp = begin_temp(scratch);
-            i64 new_length_forward  = left->single.forward_text.size  + right->single.forward_text.size ;
-            i64 new_length_backward = left->single.backward_text.size + right->single.backward_text.size;
             
             String_Const_u8 merged_forward = {};
             String_Const_u8 merged_backward = {};

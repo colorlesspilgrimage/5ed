@@ -1,5 +1,5 @@
-#if !defined(FCODER_LEX_GEN_HAND_WRITTEN_TYPES)
-#define FCODER_LEX_GEN_HAND_WRITTEN_TYPES
+#if !defined(FIVEED_LEX_GEN_HAND_WRITTEN_TYPES)
+#define FIVEED_LEX_GEN_HAND_WRITTEN_TYPES
 
 struct Lexeme_Table_Value{
     Token_Base_Kind base_kind;
@@ -194,7 +194,7 @@ TokenCppKind_PPUnknown = 175,
 TokenCppKind_PPDefined = 176,
 TokenCppKind_COUNT = 177,
 };
-static char *token_cpp_kind_names[] = {
+static __attribute__((unused)) char *token_cpp_kind_names[] = {
 "EOF",
 "Whitespace",
 "LexError",

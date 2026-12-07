@@ -62,7 +62,6 @@ struct Miblo_Timestamp{
     i32 minute;
     i32 hour;
 };
-static Miblo_Timestamp null_miblo_timestamp = {};
 
 enum{
     MIBLO_SECOND,
@@ -90,6 +89,7 @@ increment_timestamp(Miblo_Timestamp t, i32 type, i32 amt){
             r.second = (r.second % 60);
         }
         
+        // fall through
         case MIBLO_MINUTE:  /* CASE minute */
         r.minute += amt;
         
@@ -106,6 +106,7 @@ increment_timestamp(Miblo_Timestamp t, i32 type, i32 amt){
             r.minute = (r.minute % 60);
         }
         
+        // fall through
         case MIBLO_HOUR:  /* CASE hour */
         r.hour += amt;
         if (r.hour < 0){

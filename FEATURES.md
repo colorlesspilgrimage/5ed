@@ -10,9 +10,9 @@ Use:
 
 1. Run the Debug setup. Install the packages. Configure with g++. Build the tree.
 
-        sudo apt-get update && sudo apt-get install -y g++ cmake pkg-config libgl-dev mesa-common-dev libx11-dev libxfixes-dev libfreetype-dev libasound2-dev && cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_COMPILER=g++ && cmake --build build -j
+        sudo apt-get update && sudo apt-get install -y g++ cmake pkg-config libgl-dev mesa-common-dev libx11-dev libxfixes-dev libfreetype-dev && cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_COMPILER=g++ && cmake --build build -j
 
-2. Run ./build/5ed from the build directory. Use a private HOME. Save XAUTHORITY before you change HOME. Put a null pcm in that HOME so the audio thread does not open a sound card.
+2. Run ./build/5ed from the build directory. Use a private HOME. Save XAUTHORITY before you change HOME.
 
 3. Read the window name with xwininfo.
 

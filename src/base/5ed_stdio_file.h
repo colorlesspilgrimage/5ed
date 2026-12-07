@@ -1,7 +1,7 @@
 // TOP
 
-#if !defined(FCODER_FILE_ENUMERATOR_CPP)
-#define FCODER_FILE_ENUMERATOR_CPP
+#if !defined(FIVEED_FILE_ENUMERATOR_CPP)
+#define FIVEED_FILE_ENUMERATOR_CPP
 
 #include "base/5ed_base_types.h"
 
@@ -65,7 +65,7 @@ unencode(Arena *arena, Filename_Character *str, int32_t len){
     }
     
     for (int32_t i = 0; i <= len; ++i){
-        if (str[i] <= 127){
+        if ((unsigned char)str[i] <= 127){
             out[i] = (char)str[i];
         }
         else{
@@ -190,7 +190,7 @@ get_file_list(Arena *arena, Filename_Character *pattern, File_Filter *filter){
     
     Filename_Character path_name[4096];
     int32_t path_length = cstring_length(pattern);
-    if (path_length + 1 > sizeof(path_name)){
+    if ((size_t)(path_length + 1) > sizeof(path_name)){
         fprintf(stdout, "fatal error: path name too long for local buffer\n");
         exit(1);
     }

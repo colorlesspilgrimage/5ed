@@ -1,5 +1,5 @@
-#if !defined(FCODER_5ED_LOG_HELPERS_H)
-#define FCODER_5ED_LOG_HELPERS_H
+#if !defined(FIVEED_5ED_LOG_HELPERS_H)
+#define FIVEED_5ED_LOG_HELPERS_H
 
 #define LogEventStr(log_call, arena, B, V, T, E) \
 Stmnt(Temp_Memory temp_LOG = begin_temp(arena); \

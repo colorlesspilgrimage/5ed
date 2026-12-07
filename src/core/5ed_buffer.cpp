@@ -611,7 +611,6 @@ buffer_cursor_from_pos(Gap_Buffer *buffer, i64 pos){
 
 internal Buffer_Cursor
 buffer_cursor_from_line_col(Gap_Buffer *buffer, i64 line, i64 col){
-    i64 size = buffer_size(buffer);
     i64 line_index = line - 1;
     i64 line_count = buffer_line_count(buffer);
     line_index = clamp(0, line_index, line_count - 1);

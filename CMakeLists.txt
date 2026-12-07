@@ -38,10 +38,16 @@ foreach(old_library 5ed_app custom_5ed)
     file(REMOVE_RECURSE ${CMAKE_BINARY_DIR}/CMakeFiles/${old_library}.dir)
 endforeach()
 
+# FIVEED_GUI=OFF skips the window code and its libraries (X11, OpenGL, FreeType).
+# It builds the headless tests only. It is for machines without the -dev packages.
+option(FIVEED_GUI "Build the 5ed executable (needs X11, OpenGL, FreeType)" ON)
+
 find_package(Threads REQUIRED)
-find_package(X11 REQUIRED COMPONENTS Xfixes)
-find_package(OpenGL REQUIRED)
-find_package(Freetype REQUIRED)
+if(FIVEED_GUI)
+    find_package(X11 REQUIRED COMPONENTS Xfixes)
+    find_package(OpenGL REQUIRED)
+    find_package(Freetype REQUIRED)
+endif()
 
 # One include root: paths are base/, core/, custom/ and platform/.
 add_library(5ed_common INTERFACE)
@@ -49,10 +55,26 @@ target_include_directories(5ed_common INTERFACE ${PROJECT_SOURCE_DIR}/src)
 target_compile_definitions(5ed_common INTERFACE
     _GNU_SOURCE
     $<$<CONFIG:Debug>:FRED_INTERNAL>)
+# -Wall -Wextra is on. The four -Wno flags below remain. Each one is a bulk
+# finding in inherited code. ROADMAP item 8 lists the counts.
+#   write-strings: string literals are passed as char* (about 1700 sites).
+#   unused-parameter: callback and CUSTOM_COMMAND_SIG signatures (about 200).
+#   unused-function: dead static functions (about 240).
+#   missing-field-initializers: partial brace initialisers (23).
 target_compile_options(5ed_common INTERFACE
-    -Wno-write-strings -Wno-comment -Wno-switch -Wno-null-dereference -Wno-unused-result
-    -Wno-missing-declarations)
+    -Wall -Wextra
+    -Wno-write-strings -Wno-unused-parameter -Wno-unused-function -Wno-missing-field-initializers)
 target_link_libraries(5ed_common INTERFACE Threads::Threads)
+
+# AddressSanitizer and UndefinedBehaviorSanitizer. Use a Debug build.
+# Example: cmake -S . -B build-asan -DFIVEED_SANITIZE=ON
+# Run with UBSAN_OPTIONS=print_stacktrace=1. A finding in a test fails the test.
+option(FIVEED_SANITIZE "Build with -fsanitize=address,undefined" OFF)
+if(FIVEED_SANITIZE)
+    target_compile_options(5ed_common INTERFACE
+        -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer)
+    target_link_options(5ed_common INTERFACE -fsanitize=address,undefined)
+endif()
 
 # 5ed_base is compiled once and is linked into the one executable.
 add_library(5ed_base STATIC
@@ -93,20 +115,42 @@ target_link_libraries(5ed_core PRIVATE 5ed_common 5ed_base)
 ################################################################################
 # Platform layer: 5ed
 
+if(FIVEED_GUI)
 add_executable(5ed src/platform/linux/linux_5ed.cpp)
 target_compile_options(5ed PRIVATE -fno-threadsafe-statics)
 target_link_libraries(5ed PRIVATE 5ed_core 5ed_custom 5ed_common 5ed_base
-    X11::X11 X11::Xfixes OpenGL::GL Freetype::Freetype ${CMAKE_DL_LIBS} m rt)
+    X11::X11 X11::Xfixes OpenGL::GL Freetype::Freetype m)
+endif()
 
 ################################################################################
 # Runtime files (fonts, themes, default config and bindings) beside the binary.
 
+if(FIVEED_GUI)
 add_custom_target(5ed_runtime_files ALL
     COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
             ${PROJECT_SOURCE_DIR}/ship_files ${CMAKE_BINARY_DIR}
     COMMENT "Copying ship_files"
     VERBATIM)
 add_dependencies(5ed 5ed_runtime_files)
+endif()
+
+################################################################################
+# install(). 5ed finds its fonts, themes and default config beside the real
+# path of the binary (/proc/self/exe). The executable and ship_files/ go to
+# <prefix>/lib/5ed/. <prefix>/bin/5ed is a symbolic link to it.
+if(FIVEED_GUI)
+    include(GNUInstallDirs)
+    install(TARGETS 5ed RUNTIME DESTINATION ${CMAKE_INSTALL_LIBDIR}/5ed)
+    install(DIRECTORY ${PROJECT_SOURCE_DIR}/ship_files/ DESTINATION ${CMAKE_INSTALL_LIBDIR}/5ed)
+    # CMAKE_INSTALL_PREFIX is read when `cmake --install` runs.
+    install(CODE "
+        file(MAKE_DIRECTORY \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}\")
+        file(CREATE_LINK \"../${CMAKE_INSTALL_LIBDIR}/5ed/5ed\"
+             \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}/5ed\" SYMBOLIC)
+    ")
+    install(FILES ${PROJECT_SOURCE_DIR}/packaging/5ed.desktop
+            DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+endif()
 
 ################################################################################
 # Developer tools are not part of the default build.
@@ -150,10 +194,12 @@ add_custom_target(check-commands
     VERBATIM)
 
 # The tools link 5ed_base too, so define-once also checks their objects.
+if(FIVEED_GUI)
 add_custom_target(check-structure
     COMMAND ${PROJECT_SOURCE_DIR}/scripts/check-structure.sh ${PROJECT_SOURCE_DIR} ${CMAKE_BINARY_DIR}
     VERBATIM)
 add_dependencies(check-structure 5ed check-tools)
+endif()
 
 # Parses a new project.5ed from setup_new_project, this repo's project.5ed and
 # the shipped config.5ed with the real config parser. Not part of ALL.
@@ -179,7 +225,23 @@ add_custom_target(check-command-line
     DEPENDS test_command_line
     VERBATIM)
 
+# Headless regression tests: gap buffer, edit path, undo, redo, history merge.
+# The test includes the core translation unit. Not part of ALL.
+add_executable(test_buffer_undo EXCLUDE_FROM_ALL
+    src/core/tests/5ed_buffer_undo_test.cpp
+    src/custom/tests/5ed_project_file_stubs.cpp)
+target_link_libraries(test_buffer_undo PRIVATE 5ed_common 5ed_base)
+add_custom_target(check-buffer-undo COMMAND test_buffer_undo DEPENDS test_buffer_undo VERBATIM)
+
+# Headless lexer test. Not part of ALL.
+add_executable(test_lexer EXCLUDE_FROM_ALL
+    src/base/tests/5ed_lexer_test.cpp
+    src/custom/tests/5ed_project_file_stubs.cpp)
+target_link_libraries(test_lexer PRIVATE 5ed_common 5ed_base)
+add_custom_target(check-lexer COMMAND test_lexer DEPENDS test_lexer VERBATIM)
+
 # Security regression checks. See scripts/check-security.sh.
+if(FIVEED_GUI)
 add_custom_target(check-security
     COMMAND ${PROJECT_SOURCE_DIR}/scripts/check-security.sh ${PROJECT_SOURCE_DIR} ${CMAKE_BINARY_DIR}
     DEPENDS 5ed_base 5ed
@@ -199,3 +261,65 @@ add_custom_target(check-opengl
     COMMAND test_glx_fail
     DEPENDS test_opengl_context test_glx_fail
     VERBATIM)
+endif()
+
+################################################################################
+# ctest. Build the test programs first: cmake --build <dir> --target build-tests
+# The scripts that read the 5ed binary run only with FIVEED_GUI=ON.
+
+enable_testing()
+add_custom_target(build-tests)
+add_dependencies(build-tests test_project_file test_command_line test_buffer_undo test_lexer check-tools)
+
+add_test(NAME check-commands
+    COMMAND ${PROJECT_SOURCE_DIR}/scripts/check-commands.sh ${PROJECT_SOURCE_DIR})
+add_test(NAME test-check-commands
+    COMMAND ${PROJECT_SOURCE_DIR}/scripts/test-check-commands.sh ${PROJECT_SOURCE_DIR})
+add_test(NAME project-file
+    COMMAND ${PROJECT_SOURCE_DIR}/scripts/test-project-file.sh ${PROJECT_SOURCE_DIR} ${CMAKE_BINARY_DIR})
+add_test(NAME command-line COMMAND test_command_line)
+add_test(NAME buffer-undo COMMAND test_buffer_undo)
+add_test(NAME lexer COMMAND test_lexer)
+if(FIVEED_SANITIZE)
+    # The test programs never free their arenas.
+    set_tests_properties(project-file command-line buffer-undo lexer PROPERTIES
+        ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0;UBSAN_OPTIONS=print_stacktrace=1")
+endif()
+
+if(FIVEED_GUI)
+    add_dependencies(build-tests 5ed test_opengl_context test_glx_fail)
+    # GUI smoke test: starts 5ed in Xvfb and sends keys with XTEST.
+    # It needs xvfb-run and the XTEST library (libxtst). Without them the test is skipped.
+    find_library(FIVEED_XTST_LIB NAMES Xtst libXtst.so.6)
+    if(FIVEED_XTST_LIB)
+        add_executable(xtest_keys EXCLUDE_FROM_ALL src/platform/linux/tests/5ed_xtest_keys.cpp)
+        target_link_libraries(xtest_keys PRIVATE X11::X11 ${FIVEED_XTST_LIB})
+        add_dependencies(build-tests xtest_keys)
+        add_test(NAME gui-smoke
+            COMMAND ${PROJECT_SOURCE_DIR}/scripts/smoke-gui.sh ${CMAKE_BINARY_DIR})
+        set_tests_properties(gui-smoke PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)
+    endif()
+    add_test(NAME check-opengl
+        COMMAND ${PROJECT_SOURCE_DIR}/scripts/check-opengl.sh ${PROJECT_SOURCE_DIR})
+    add_test(NAME test-check-opengl
+        COMMAND ${PROJECT_SOURCE_DIR}/scripts/test-check-opengl.sh ${PROJECT_SOURCE_DIR})
+    add_test(NAME opengl-context COMMAND test_opengl_context)
+    add_test(NAME glx-fail COMMAND test_glx_fail)
+    add_test(NAME check-structure
+        COMMAND ${PROJECT_SOURCE_DIR}/scripts/check-structure.sh ${PROJECT_SOURCE_DIR} ${CMAKE_BINARY_DIR})
+    add_test(NAME test-check-structure
+        COMMAND ${PROJECT_SOURCE_DIR}/scripts/test-check-structure.sh ${PROJECT_SOURCE_DIR} ${CMAKE_BINARY_DIR})
+    add_test(NAME check-security
+        COMMAND ${PROJECT_SOURCE_DIR}/scripts/check-security.sh ${PROJECT_SOURCE_DIR} ${CMAKE_BINARY_DIR})
+    add_test(NAME test-check-security
+        COMMAND ${PROJECT_SOURCE_DIR}/scripts/test-check-security.sh ${PROJECT_SOURCE_DIR} ${CMAKE_BINARY_DIR})
+    if(FIVEED_SANITIZE)
+        set_tests_properties(check-security test-check-security PROPERTIES
+            ENVIRONMENT "FIVEED_CXXFLAGS=-fsanitize=address,undefined")
+    endif()
+else()
+    add_test(NAME check-opengl
+        COMMAND ${PROJECT_SOURCE_DIR}/scripts/check-opengl.sh ${PROJECT_SOURCE_DIR})
+    add_test(NAME test-check-opengl
+        COMMAND ${PROJECT_SOURCE_DIR}/scripts/test-check-opengl.sh ${PROJECT_SOURCE_DIR})
+endif()

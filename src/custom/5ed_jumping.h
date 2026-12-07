@@ -4,8 +4,8 @@
 
 // TOP
 
-#if !defined(FCODER_JUMPING_H)
-#define FCODER_JUMPING_H
+#if !defined(FIVEED_JUMPING_H)
+#define FIVEED_JUMPING_H
 
 typedef u32 Jump_Flag;
 enum{
