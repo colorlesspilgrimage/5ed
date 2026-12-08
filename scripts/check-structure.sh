@@ -231,7 +231,7 @@ else
 fi
 
 # 9. ship-files
-if grep -q "default_compiler_sh" ship_files/config.5ed && grep -q "default_flags_sh" ship_files/config.5ed; then
+if [ -f ship_files/config.5ed ] && [ -f ship_files/bindings.5ed ]; then
     pass "ship-files"
 else
     fail_check "ship-files"

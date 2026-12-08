@@ -68,7 +68,6 @@ fprintf(stderr, "\n** ASSERTION FAILURE: %s:%d: %s\n\n", __FILE__, __LINE__, #m)
 #define LINUX_FN_DEBUG(...)
 #endif
 
-global b32 log_os_enabled = false;
 
 struct Linux_Input_Chunk_Transient {
     Input_List event_list;
@@ -1529,13 +1528,6 @@ window_swap_buffers(void){
 
 int
 main(int argc, char **argv){
-    
-    for (i32 i = 0; i < argc; i += 1){
-        String_Const_u8 arg = SCu8(argv[i]);
-        if (string_match(arg, str8_lit("-L"))){
-            log_os_enabled = true;
-        }
-    }
     
     pthread_mutexattr_t attr;
     pthread_mutexattr_init(&attr);

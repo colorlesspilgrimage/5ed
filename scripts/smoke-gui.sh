@@ -368,6 +368,49 @@ fi
 echo "PASS: follow: the editor panel showed the file the agent changed"
 quit_5ed "follow"
 
+# 6c. Build and jump (the worked example of docs/buffers-and-jumps.md). Alt+M runs build.sh,
+# whose output names target.txt:2:1. Alt+Shift+M goes to the first jump, and a typed letter lands
+# at that place of that file.
+mkdir -p "$WORK/build-proj"
+printf 'one\ntwo\nthree\n' > "$WORK/build-proj/target.txt"
+printf 'main\n' > "$WORK/build-proj/main.txt"
+printf '#!/bin/sh\necho "target.txt:2:1: error: example"\n' > "$WORK/build-proj/build.sh"
+chmod +x "$WORK/build-proj/build.sh"
+start_5ed "$WORK/build-proj" "$WORK/build-proj/main.txt"
+"$BUILD/xtest_keys" alt+m || fail "xtest_keys"
+wait_idle
+sleep 2
+"$BUILD/xtest_keys" alt+shift+m || fail "xtest_keys"
+wait_idle
+"$BUILD/xtest_keys" Z ctrl+s || fail "xtest_keys"
+jump_saved() {
+    [ "$(sed -n 2p "$WORK/build-proj/target.txt")" = "Ztwo" ]
+}
+wait_for 30 jump_saved
+if ! jump_saved; then
+    fail "build and jump: target.txt holds '$(tr '\n' '|' < "$WORK/build-proj/target.txt")', expected line 2 to be 'Ztwo'"
+fi
+echo "PASS: build and jump: Alt+M ran build.sh and Alt+Shift+M went to the file and line it printed"
+quit_5ed "build and jump"
+
+# 6d. Notepad-like mode (docs/notepad-mode.md). With mode = "notepad-like", Shift+Right twice
+# selects two characters and the next typed letter replaces them.
+mkdir -p "$WORK/notepad"
+printf 'hello\n' > "$WORK/notepad/n.txt"
+sed 's/^mode = .*/mode = "notepad-like";/' "$BUILD/config.5ed" > "$WORK/config/5ed/config.5ed"
+grep -q '^mode = "notepad-like";' "$WORK/config/5ed/config.5ed" || fail "could not set the mode"
+start_5ed "$WORK/notepad" "$WORK/notepad/n.txt"
+"$BUILD/xtest_keys" shift+Right shift+Right X ctrl+s || fail "xtest_keys"
+notepad_saved() {
+    [ "$(cat "$WORK/notepad/n.txt")" = "Xllo" ]
+}
+wait_for 30 notepad_saved
+if ! notepad_saved; then
+    fail "notepad-like: n.txt holds '$(cat "$WORK/notepad/n.txt")', expected 'Xllo'"
+fi
+echo "PASS: notepad-like: Shift+Right selected a range and typing replaced it"
+quit_5ed "notepad-like"
+
 # 7. A fatal startup error prints to stderr and ends with status 1. A copy of
 # the binary with no fonts folder next to it cannot load the fallback font.
 mkdir -p "$WORK/nofont"

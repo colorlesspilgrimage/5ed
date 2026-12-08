@@ -201,8 +201,9 @@ fi
 
 # Golden list: src/custom/tests/golden/commands.txt holds every command that
 # existed when the shrink work started (name, kind, description, one per line,
-# sorted). No command may disappear or change its kind or description.
-# A new command is allowed. Add it to the golden list in the same change.
+# sorted). No command may disappear or change its kind or description by accident.
+# A new command is allowed. Add it to the golden list in the same change. To reword
+# a description, change the golden line in the same change.
 GOLDEN=$ROOT/src/custom/tests/golden/commands.txt
 if [ ! -f "$GOLDEN" ]; then
     fail_check "golden list $GOLDEN is missing"

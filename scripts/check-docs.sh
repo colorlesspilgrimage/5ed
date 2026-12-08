@@ -78,12 +78,13 @@ footer_panel
 keys_global
 keys_file
 keys_code
+keys_agent
 LIST
 # The color names of a theme.
 sed -n 's/^\(defcolor_[a-z_0-9]*\) *=.*/\1/p' "$ROOT/ship_files/themes/theme-5ed.5ed" >> "$TMP/known"
 sort -u "$TMP/known" -o "$TMP/known"
 bad=0
-for page in README getting-started using config bindings themes projects; do
+for page in README getting-started using config bindings themes projects agents buffers-and-jumps notepad-mode code-index; do
     file=$ROOT/docs/$page.md
     if [ ! -f "$file" ]; then
         fail_check "docs/$page.md is missing"

@@ -45,7 +45,7 @@ Items are roughly in the order intended. Each should leave the tree building and
 - `.5ed` strings escape `\`, `"`, newline, tab and NUL, and `project_reprint` uses the same escapes.
 - A compound can be 64 levels deep and a file can hold 65536 values. These limits stop a hostile `project.5ed` (for example `a = { a };`).
 - `fkey_command` keeps `,` between `.F1` and `.F2`: the grammar needs `,` between compound elements.
-- The config keys `default_flags_sh` and `default_compiler_sh` stay in `ship_files/config.5ed`. Nothing reads them. Removing them changes the golden `config.txt` assignment count.
+- The config keys `default_flags_sh` and `default_compiler_sh` were removed from `ship_files/config.5ed`; nothing read them.
 
 ## 6. Platform and rendering (partly done)
 
@@ -65,7 +65,7 @@ Items are roughly in the order intended. Each should leave the tree building and
 - CI: `.github/workflows/ci.yml` builds Debug and Release with the system GCC on Ubuntu 24.04 and runs `ctest` in both. Release also runs `scripts/check-release-link.sh`. A third job builds Debug with `-DFIVEED_SANITIZE=ON` and runs `ctest`.
 - `ctest -N` lists the tests: the check scripts and their tests (`check-commands`, `check-docs`, `check-structure`, `check-security`, `check-opengl`), `project-file`, `command-line`, `buffer-undo`, `api`, `code-index`, `lexer`, `lexer-golden`, `layout-lookup`, `table`, `date-time`, `escapes`, `icon`, `opengl-context`, `glx-fail`, `golden` and `gui-smoke`.
 - `golden` (`scripts/test-golden.sh`) compares headless dumps of the shipped bindings, config, themes and `project.5ed` with `src/custom/tests/golden/`.
-- `gui-smoke` (`scripts/smoke-gui.sh <build-dir>`) runs the real `5ed` in `xvfb-run` and sends keys with `xtest_keys` (XTEST, no `xdotool`). It opens a file, types and saves, runs `duplicate_line` from the command lister, loads this repo's `project.5ed`, ends with `Alt+F4` (status 0), and checks the fatal error line and status 1 for a binary without fonts. It needs `xvfb-run`, `libxtst-dev` and Mesa software GL, and exits 77 (skipped) without `xvfb-run` or `xtest_keys`.
+- `gui-smoke` (`scripts/smoke-gui.sh <build-dir>`) runs the real `5ed` in `xvfb-run` and sends keys with `xtest_keys` (XTEST, no `xdotool`). It opens a file, types and saves, runs `duplicate_line` from the command lister, loads this repo's `project.5ed`, checks the reload of a changed file, an agent pane and follow mode, builds and jumps with `Alt+M` and `Alt+Shift+M`, selects with `Shift+Right` in notepad-like mode, ends with `Alt+F4` (status 0), and checks the fatal error line and status 1 for a binary without fonts. It needs `xvfb-run`, `libxtst-dev` and Mesa software GL, and exits 77 (skipped) without `xvfb-run` or `xtest_keys`.
 - The build uses `-Wall -Wextra` and `-Wunused-function` is on. Three `-Wno` flags remain, each bulk noise in inherited code: `-Wno-write-strings` (string literals passed to `char*` parameters, about 1,700 sites; fix: `const char*` parameters), `-Wno-unused-parameter` (callback and `CUSTOM_COMMAND_SIG` signatures, about 200 sites; fix: unnamed parameters or a macro) and `-Wno-missing-field-initializers` (23 sites of `{value}` on a struct with an anonymous union; fix: `{}` then assign).
 - The sanitizer build (`-DFIVEED_SANITIZE=ON`) passes ctest, `check-security` and the GUI smoke test. The test programs leak their arenas, so ctest sets `detect_leaks=0` for them. The leak check on `5ed` itself was not run (the editor never frees its models at exit).
 - `cmake --install build --prefix <dir>` writes `lib/5ed/` (executable plus `ship_files`), `bin/5ed` (symbolic link), `share/applications/5ed.desktop` and `share/icons/hicolor/48x48/apps/5ed.png`. 5ed finds its runtime files beside the real path of the binary (`/proc/self/exe`), so the binary stays in `lib/5ed/`. DESTDIR works. There is no MIME install. The window icon is `packaging/5ed.png` (48x48 RGBA, saved with uncompressed pixels); CMake writes the icon array from it.
@@ -74,7 +74,7 @@ Items are roughly in the order intended. Each should leave the tree building and
 - Remaining: a `View` in the buffer test, so the test covers cursor and marker fixing after an edit.
 - Remaining: tests for `buffer_remeasure_starts` with batch edits (`edit_batch`) and for the layout and view code.
 - Remaining: the leak check for the editor itself.
-- Known, not fixed (each needs the owner's say, because the fix changes what a user sees): the shipped `config.5ed` spells the key `use_comment_keywords`, but the code reads `use_comment_keyword`, so `NOTE` and `TODO` in comments are never highlighted. `-L` on the command line sets a flag that nothing reads. `default_compiler_sh` and `default_flags_sh` in `config.5ed` are read by nothing; removing them changes the golden `config.txt` (`assignments 36` becomes 34).
+- Fixed, and each changes what a user sees: the code now reads `use_comment_keywords`, the key the shipped `config.5ed` already had, so `NOTE` and `TODO` in comments are highlighted by default (the old spelling `use_comment_keyword` still works); the unused `-L` option and its flag are gone (`-L` is still accepted and ignored); `default_compiler_sh` and `default_flags_sh` are gone from the shipped `config.5ed` (golden `config.txt`: two assignments fewer).
 
 ## 9. Housekeeping (done)
 
@@ -86,8 +86,9 @@ Items are roughly in the order intended. Each should leave the tree building and
 
 - `docs/` holds the user documentation: `README.md` (index), `getting-started.md`, `using.md`, `config.md`, `bindings.md`, `themes.md`, `projects.md`, and the generated `keys.md` and `commands.md`. The tutorial it replaces is gone. The root `README.md` links to it.
 - `scripts/gen-docs.sh` writes `keys.md` (from `ship_files/bindings.5ed`) and `commands.md` (from `src/custom/5ed_command_list.h`). The test `check-docs` regenerates both and fails on a difference. It also checks that every key of `ship_files/config.5ed` is in `docs/config.md`, that every command or setting name in the hand-written pages exists, and that relative links resolve. `scripts/test-check-docs.sh` tests that script. `check-structure` no longer forbids a top-level `docs/`.
-- Remaining: the descriptions in `commands.md` are the upstream one-line texts and some are wrong or terse (for example `auto_indent_whole_file` says "Audo-indents"). Rewrite them in `5ed_command_list.h`; `commands.md` follows.
-- Remaining: a page for the `*messages*` and `*compilation*` buffers and the jump list, with a worked build-and-jump example; a page for the notepad-like mode; a page on the code index and `jump_to_definition_at_cursor`.
+- Done: the descriptions in `5ed_command_list.h` that were wrong or terse are rewritten (typos, the `project_command_F1` to `F16` texts, the startup, exit and input hooks, the `_skip_whitespace` seeks); more can follow. To reword one, change the golden line in `commands.txt` in the same change.
+- Done: `buffers-and-jumps.md` (the special buffers, the jump formats, the jump list and a worked build-and-jump example that the GUI smoke test also runs), `notepad-mode.md` (checked by the smoke test) and `code-index.md`. `check-docs` now checks the names in these pages and in `agents.md` too.
+- Found while writing them: `treat_as_code` lists `.cs`, `.java`, `.rs`, `.glsl`, `.m` and `.mm`, but only `.cpp`, `.h`, `.c`, `.hpp` and `.cc` get the lexer, the code keys and the index (the lexer is C++ only). `config.md` says so. The shipped value is unchanged.
 - `agents.md` documents the agent panes, the reload and the follow mode.
 
 ## 11. Agent panes (done, with the gaps below)

@@ -9,6 +9,9 @@
 | [Configuration](config.md) | Every key of `config.5ed` |
 | [Key bindings](bindings.md) | The format of `bindings.5ed`, key names, how to rebind |
 | [Themes](themes.md) | The format of a theme file, the shipped themes, how to switch |
+| [Special buffers and jumps](buffers-and-jumps.md) | `*messages*`, `*compilation*`, `*search*`, the jump list, a build-and-jump example |
+| [Notepad-like mode](notepad-mode.md) | The second edit mode: one cursor, Shift selection, typing replaces |
+| [Code index](code-index.md) | What is indexed, `jump_to_definition_at_cursor`, the definition lister |
 | [Projects](projects.md) | `project.5ed`, `build.sh`, the F-key commands |
 | [Agent panes](agents.md) | Run Claude Code, Codex or another tool in a pane next to the editor |
 | [Default keys](keys.md) | The shipped key bindings (generated) |

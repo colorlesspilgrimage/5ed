@@ -240,7 +240,9 @@ default_render_buffer(Application_Links *app, View_ID view_id, Face_ID face_id,
         draw_cpp_token_colors(app, text_layout_id, &token_array);
         
         // NOTE(allen): Scan for TODOs and NOTEs
-        b32 use_comment_keyword = def_get_config_b32(vars_save_string_lit("use_comment_keyword"));
+        // The shipped config.5ed spells the key use_comment_keywords. The old spelling still works.
+        b32 use_comment_keyword = (def_get_config_b32(vars_save_string_lit("use_comment_keywords")) ||
+                                   def_get_config_b32(vars_save_string_lit("use_comment_keyword")));
         if (use_comment_keyword){
             Comment_Highlight_Pair pairs[] = {
                 {string_u8_litexpr("NOTE"), finalize_color(defcolor_comment_pop, 0)},

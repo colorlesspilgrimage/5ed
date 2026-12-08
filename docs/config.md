@@ -25,7 +25,7 @@ The state of a few settings can also be toggled while 5ed runs with the commands
 | `use_jump_highlight` | `true` | Highlights the lines that the locked jump list (a search result list, for example) names. | |
 | `use_scope_highlight` | `true` | Tints the scopes around the cursor in code. | `toggle_highlight_enclosing_scopes` |
 | `use_paren_helper` | `true` | Colors matching parentheses in code. | `toggle_paren_matching_helper` |
-| `use_comment_keyword` | not set | Highlights `NOTE` and `TODO` in comments. The shipped file spells the key `use_comment_keywords`, which 5ed does not read (see `ROADMAP.md`, item 8), so the highlight is off unless you set `use_comment_keyword = true;`. | |
+| `use_comment_keywords` | `true` | Highlights `NOTE` and `TODO` in comments. The old spelling `use_comment_keyword` still works. | |
 | `highlight_line_at_cursor` | not set | Highlights the line of the cursor. | `toggle_highlight_line_at_cursor` |
 | `lister_whole_word_backspace_when_modified` | `true` | In a lister, `Backspace` deletes a whole word when `Control` or `Alt` is held. | |
 | `show_line_number_margins` | `false` | Shows line numbers in the left margin. | `toggle_line_numbers` |
@@ -39,7 +39,7 @@ The state of a few settings can also be toggled while 5ed runs with the commands
 
 | Key | Shipped value | Meaning | Toggle command |
 | --- | --- | --- | --- |
-| `treat_as_code` | `".cpp.c.hpp.h.cc.cs.java.rs.glsl.m.mm"` | The file extensions that count as code. Write them one after the other, each with its dot. Code buffers use `keys_code` and syntax colors. | |
+| `treat_as_code` | `".cpp.c.hpp.h.cc.cs.java.rs.glsl.m.mm"` | The file extensions that count as code. Write them one after the other, each with its dot. Only `.cpp`, `.h`, `.c`, `.hpp` and `.cc` buffers get the lexer, the syntax colors, `keys_code` and the [code index](code-index.md); the other extensions only matter to `open_all_code` and `close_all_code`. | |
 | `enable_virtual_whitespace` | `true` | Shows wrapped lines of code at their indentation without changing the file. | `toggle_virtual_whitespace` |
 | `virtual_whitespace_regular_indent` | `4` | The extra indentation of a wrapped line, in spaces. | |
 | `enable_code_wrapping` | `true` | Wraps long lines of code. | |
@@ -56,7 +56,6 @@ The state of a few settings can also be toggled while 5ed runs with the commands
 | `automatically_load_project` | `false` | Runs `load_project` at startup. It searches from the start directory upward for a `project.5ed`. |
 | `reload_changed_files` | `true` | When a file changes on disk and its buffer has no unsaved changes, 5ed reloads the buffer within a quarter of a second and fades the changed lines. The reload is one edit, so undo reverts it. A buffer with unsaved changes is never touched: 5ed prints a message, and `reload_from_disk` takes the file on disk when you want it. With `false` 5ed only prints "Modified externally" and marks the buffer with `!`. |
 | `user_name` | `"not-set"` | Your name. A project can name F-key commands per user (see [Projects](projects.md)), and some write commands insert it. |
-| `default_compiler_sh`, `default_flags_sh` | `"g++"`, `"-g"` | Not used any more. They remain in the shipped file and are ignored. |
 
 ## Theme and font
 

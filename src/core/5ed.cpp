@@ -49,8 +49,8 @@ init_command_line_settings(App_Settings *settings, Plat_Settings *plat_settings,
                                 // Skip that path. Do not open it as a file.
                                 case 'd': case 'D': action = CLAct_SkipArgument; break;
                                 
+                                // -L is a removed option that took no value. Accept and ignore it.
                                 case 'L': action = CLAct_Nothing; break;
-                                // -L is parsed in main before this function.
                             }
                         }
                         else if (arg[0] != 0){
