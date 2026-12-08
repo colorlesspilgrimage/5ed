@@ -540,7 +540,6 @@ linux_x11_init(int argc, char** argv, Plat_Settings* settings) {
     int w = WINDOW_W_DEFAULT;
     int h = WINDOW_H_DEFAULT;
     
-    // TEMP
     render_target.width = w;
     render_target.height = h;
     
