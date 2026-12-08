@@ -13,7 +13,7 @@ struct Miblo_Number_Info{
 static b32
 get_numeric_at_cursor(Application_Links *app, Buffer_ID buffer, i64 pos, Miblo_Number_Info *info){
     b32 result = false;
-    Range_i64 range = enclose_pos_base10(app, buffer, pos);
+    Range_i64 range = enclose_boundary(app, buffer, Ii64(pos), boundary_base10);
     if (range_size(range) > 0){
         Scratch_Block scratch(app);
         String_Const_u8 str = push_buffer_range(app, scratch, buffer, range);
@@ -144,7 +144,7 @@ get_timestamp_at_cursor(Application_Links *app, Buffer_ID buffer, i64 pos, Miblo
     
     Scratch_Block scratch(app);
     
-    Range_i64 time_stamp_range = enclose_pos_base10_colon(app, buffer, pos);
+    Range_i64 time_stamp_range = enclose_boundary(app, buffer, Ii64(pos), boundary_base10_colon);
     if (range_size(time_stamp_range) > 0){
         String_Const_u8 string = push_buffer_range(app, scratch, buffer, time_stamp_range);
         if (string.size > 0){

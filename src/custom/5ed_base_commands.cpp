@@ -1360,7 +1360,7 @@ CUSTOM_COMMAND_SIG(open_file_in_quotes)
         
         i64 pos = view_get_cursor_pos(app, view);
         
-        Range_i64 range = enclose_pos_inside_quotes(app, buffer, pos);
+        Range_i64 range = enclose_boundary(app, buffer, Ii64(pos), boundary_inside_quotes);
         
         String_Const_u8 quoted_name = push_buffer_range(app, scratch, buffer, range);
         

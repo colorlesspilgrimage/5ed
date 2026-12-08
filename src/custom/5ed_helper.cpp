@@ -63,16 +63,6 @@ get_token_array_from_buffer(Application_Links *app, Buffer_ID buffer){
 
 ////////////////////////////////
 
-function Buffer_Seek
-seek_location(Name_Line_Column_Location location){
-    return(seek_line_col(location.line, location.column));
-}
-
-function Buffer_Seek
-seek_jump(Parsed_Jump jump){
-    return(seek_location(jump.location));
-}
-
 ////////////////////////////////
 
 View_Context_Block::View_Context_Block(Application_Links *a, View_ID v,
@@ -137,18 +127,6 @@ buffer_seek_character_class_change__inner(Application_Links *app, Buffer_ID buff
         }break;
     }
     return(pos);
-}
-
-function i64
-buffer_seek_character_class_change_1_0(Application_Links *app, Buffer_ID buffer, Character_Predicate *predicate, Scan_Direction direction, i64 start_pos){
-    Character_Predicate negative = character_predicate_not(predicate);
-    return(buffer_seek_character_class_change__inner(app, buffer, predicate, &negative, direction, start_pos));
-}
-
-function i64
-buffer_seek_character_class_change_0_1(Application_Links *app, Buffer_ID buffer, Character_Predicate *predicate, Scan_Direction direction, i64 start_pos){
-    Character_Predicate negative = character_predicate_not(predicate);
-    return(buffer_seek_character_class_change__inner(app, buffer, &negative, predicate, direction, start_pos));
 }
 
 ////////////////////////////////
@@ -295,11 +273,6 @@ get_line_side_pos(Application_Links *app, Buffer_ID buffer, i64 line_number, Sid
     }
     return(pos);
 }
-
-function Buffer_Cursor
-get_line_start(Application_Links *app, Buffer_ID buffer, i64 line_number){
-    return(get_line_side(app, buffer, line_number, Side_Min));
-}
 function i64
 get_line_start_pos(Application_Links *app, Buffer_ID buffer, i64 line_number){
     return(get_line_side_pos(app, buffer, line_number, Side_Min));
@@ -307,10 +280,6 @@ get_line_start_pos(Application_Links *app, Buffer_ID buffer, i64 line_number){
 
 // NOTE(allen): The position returned has the index of the terminating LF.
 // not one past the newline character.
-function Buffer_Cursor
-get_line_end(Application_Links *app, Buffer_ID buffer, i64 line_number){
-    return(get_line_side(app, buffer, line_number, Side_Max));
-}
 function i64
 get_line_end_pos(Application_Links *app, Buffer_ID buffer, i64 line_number){
     return(get_line_side_pos(app, buffer, line_number, Side_Max));
@@ -321,9 +290,9 @@ function Range_Cursor
 get_line_range(Application_Links *app, Buffer_ID buffer, i64 line_number){
     b32 success = false;
     Range_Cursor result = {};
-    result.start = get_line_start(app, buffer, line_number);
+    result.start = get_line_side(app, buffer, line_number, Side_Min);
     if (result.start.line != 0){
-        result.end = get_line_end(app, buffer, line_number);
+        result.end = get_line_side(app, buffer, line_number, Side_Max);
         if (result.end.line != 0){
             success = true;
         }
@@ -417,14 +386,15 @@ push_boundary_list__inner(Arena *arena, ...){
 function i64
 boundary_predicate(Application_Links *app, Buffer_ID buffer, Side side, Scan_Direction direction, i64 pos, Character_Predicate *predicate){
     i64 result = 0;
+    Character_Predicate negative = character_predicate_not(predicate);
     switch (side){
         case Side_Min:
         {
-            result = buffer_seek_character_class_change_0_1(app, buffer, predicate, direction, pos);
+            result = buffer_seek_character_class_change__inner(app, buffer, &negative, predicate, direction, pos);
         }break;
         case Side_Max:
         {
-            result = buffer_seek_character_class_change_1_0(app, buffer, predicate, direction, pos);
+            result = buffer_seek_character_class_change__inner(app, buffer, predicate, &negative, direction, pos);
         }break;
     }
     return(result);
@@ -697,21 +667,6 @@ right_enclose_boundary(Application_Links *app, Buffer_ID buffer, Range_i64 range
 }
 
 function Range_i64
-enclose_tokens(Application_Links *app, Buffer_ID buffer, Range_i64 range){
-    return(enclose_boundary(app, buffer, range, boundary_token));
-}
-
-function Range_i64
-enclose_pos_base10(Application_Links *app, Buffer_ID buffer, i64 pos){
-    return(enclose_boundary(app, buffer, Ii64(pos), boundary_base10));
-}
-
-function Range_i64
-enclose_pos_base10_colon(Application_Links *app, Buffer_ID buffer, i64 pos){
-    return(enclose_boundary(app, buffer, Ii64(pos), boundary_base10_colon));
-}
-
-function Range_i64
 enclose_pos_alpha_numeric_underscore(Application_Links *app, Buffer_ID buffer, i64 pos){
     return(enclose_boundary(app, buffer, Ii64(pos), boundary_alpha_numeric_underscore));
 }
@@ -722,16 +677,6 @@ right_enclose_alpha_numeric_underscore_utf8(Application_Links *app, Buffer_ID bu
     return(right_enclose_boundary(app, buffer, range, boundary_alpha_numeric_underscore_utf8));
 }
 
-
-function Range_i64
-enclose_pos_inside_quotes(Application_Links *app, Buffer_ID buffer, i64 pos){
-    return(enclose_boundary(app, buffer, Ii64(pos), boundary_inside_quotes));
-}
-
-function Range_i64
-enclose_whole_lines(Application_Links *app, Buffer_ID buffer, Range_i64 range){
-    return(enclose_boundary(app, buffer, range, boundary_line));
-}
 
 ////////////////////////////////
 
@@ -1786,11 +1731,6 @@ sort_pairs_by_key__quick(Sort_Pair_i32 *pairs, i32 first, i32 one_past_last){
         sort_pairs_by_key__quick(pairs, first, j);
         sort_pairs_by_key__quick(pairs, j + 1, one_past_last);
     }
-}
-
-function void
-sort_pairs_by_key(Sort_Pair_i32 *pairs, i32 count){
-    sort_pairs_by_key__quick(pairs, 0, count);
 }
 
 function Range_i32_Array

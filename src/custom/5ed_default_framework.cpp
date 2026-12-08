@@ -80,11 +80,6 @@ point_stack_read_top(Application_Links *app, Buffer_ID *buffer_out, i64 *pos_out
 ////////////////////////////////
 
 function void
-unlock_jump_buffer(void){
-    locked_buffer.size = 0;
-}
-
-function void
 lock_jump_buffer(Application_Links *app, String_Const_u8 name){
     if (name.size < sizeof(locked_buffer_space)){
         block_copy(locked_buffer_space, name.str, name.size);
@@ -110,7 +105,7 @@ get_locked_jump_buffer(Application_Links *app){
         result = get_buffer_by_name(app, locked_buffer, Access_Always);
     }
     if (result == 0){
-        unlock_jump_buffer();
+        locked_buffer.size = 0;
     }
     return(result);
 }

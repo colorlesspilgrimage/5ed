@@ -360,8 +360,8 @@ auto_indent_buffer(Application_Links *app, Buffer_ID buffer, Range_i64 pos, Inde
         if (HasFlag(flags, Indent_FullTokens)){
             i32 safety_counter = 0;
             for (;;){
-                Range_i64 expanded = enclose_tokens(app, buffer, pos);
-                expanded = enclose_whole_lines(app, buffer, expanded);
+                Range_i64 expanded = enclose_boundary(app, buffer, pos, boundary_token);
+                expanded = enclose_boundary(app, buffer, expanded, boundary_line);
                 if (expanded == pos){
                     break;
                 }
