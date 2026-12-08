@@ -783,6 +783,8 @@ alloc_buffer_markers_on_buffer 1
   managed_object_get_item_size 16
 get_managed_scope_with_multiple_dependencies 1
 get_managed_scope_with_multiple_dependencies(global) 0
+get_managed_scope_with_multiple_dependencies(none) 1
+get_managed_scope_with_multiple_dependencies(only global) 1
 alloc_buffer_markers_on_buffer(extra scope) 1
 scope 1
   managed_scope_allocator 1

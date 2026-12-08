@@ -17,9 +17,12 @@
 //     files, mutated slices of the data files.
 // The digests come from the old generated lexer, which this lexer replaced
 // (differential test: 12M fuzz inputs and every file in src/ and ship_files/,
-// whole and in chunks, no mismatch). Changing the corpus, the generators or
+// whole and in chunks, no mismatch). The fuzz digests were regenerated once,
+// when the lexer stopped carrying literal flags across chunk breaks; the file
+// and edge digests did not change. Changing the corpus, the generators or
 // the schedules changes the digests. -write rewrites the file from the current
 // lexer: use it only for an intended change of the lexer's behaviour.
+// The test also fails when lexing in chunks gives other tokens than one call.
 
 #include "base/5ed_base.cpp"
 #include "custom/tests/5ed_project_file_stubs.cpp"
@@ -306,14 +309,41 @@ digest_run(u64 h, Run *run){
     return(h);
 }
 
+// Lexing in chunks must give the tokens of one call. Counted over the corpus.
+global i64 chunk_mismatches = 0;
+
+function b32
+same_tokens(const Run &a, const Run &b){
+    if (a.tokens.size() != b.tokens.size()){
+        return(false);
+    }
+    for (size_t i = 0; i < a.tokens.size(); i += 1){
+        const Token &x = a.tokens[i];
+        const Token &y = b.tokens[i];
+        if (x.pos != y.pos || x.size != y.size || x.kind != y.kind || x.flags != y.flags ||
+            x.sub_kind != y.sub_kind || x.sub_flags != y.sub_flags){
+            return(false);
+        }
+    }
+    return(true);
+}
+
 // The input whole, then in chunks.
 function u64
 digest_input(u64 h, const std::string &text, u64 schedule_seed){
     String_Const_u8 input = SCu8((u8*)text.data(), text.size());
+    Run whole = {};
+    run_lexer(&arena, input, 0, &whole);
+    h = digest_run(h, &whole);
     Run run = {};
-    run_lexer(&arena, input, 0, &run);
-    h = digest_run(h, &run);
     run_lexer(&arena, input, schedule_seed, &run);
+    if (!same_tokens(whole, run)){
+        if (chunk_mismatches < 5){
+            printf("chunked lexing differs from one call (seed %llu): '%s'\n",
+                   (unsigned long long)schedule_seed, text.substr(0, 60).c_str());
+        }
+        chunk_mismatches += 1;
+    }
     return(digest_run(h, &run));
 }
 
@@ -400,6 +430,10 @@ golden_main(const char *golden_name, b32 write){
         else if (verbose){
             printf("ok %s\n", g.c_str());
         }
+    }
+    if (chunk_mismatches != 0){
+        printf("FAIL: %lld inputs lexed differently in chunks\n", (long long)chunk_mismatches);
+        bad += 1;
     }
     printf("%s: lexer golden: %zu digests, %d differ\n", bad == 0 ? "PASS" : "FAIL", got.size(), bad);
     return(bad == 0 ? 0 : 1);

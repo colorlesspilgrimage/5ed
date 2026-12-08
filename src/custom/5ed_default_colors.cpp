@@ -171,15 +171,25 @@ save_theme(Color_Table table, String_Const_u8 name){
     node->table = table;
 }
 
+// A theme file theme-NAME.5ed is saved as "theme-NAME". The name NAME finds it too.
 function Color_Table*
 get_color_table_by_name(String_Const_u8 name){
     Color_Table *result = 0;
-    for (Color_Table_Node *node = global_theme_list.first;
-         node != 0;
-         node = node->next){
-        if (string_match(node->name, name)){
-            result = &node->table;
-            break;
+    for (i32 pass = 0; pass < 2 && result == 0; pass += 1){
+        for (Color_Table_Node *node = global_theme_list.first;
+             node != 0;
+             node = node->next){
+            String_Const_u8 node_name = node->name;
+            if (pass == 1){
+                if (!string_match(string_prefix(node_name, 6), string_u8_litexpr("theme-"))){
+                    continue;
+                }
+                node_name = string_skip(node_name, 6);
+            }
+            if (string_match(node_name, name)){
+                result = &node->table;
+                break;
+            }
         }
     }
     return(result);

@@ -155,4 +155,4 @@ getters
 applied
   fcoder_mode 0
   lalt_lctrl_is_altgr 0
-  active theme (built-in default)
+  active theme theme-5ed
