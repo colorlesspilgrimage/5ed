@@ -463,8 +463,9 @@ x11_init(int argc, char** argv, Plat_Settings* settings) {
     }
 }
 
-global Key_Code keycode_lookup_table_physical[255];
-global Key_Code keycode_lookup_table_language[255];
+// A key code is 8 bits (XkbMaxLegalKeyCode is 255), so the tables hold 256 entries.
+global Key_Code keycode_lookup_table_physical[256];
+global Key_Code keycode_lookup_table_language[256];
 
 // Fills a table from the key symbols of the current layout. by_language also
 // finds the letters, digits and punctuation by their key label; the physical
