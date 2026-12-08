@@ -594,6 +594,10 @@ fi
 echo "PASS: notepad-like: Shift+Right selected a range and typing replaced it"
 quit_5ed "notepad-like"
 
+# The git panel runs git in the editor's process. It needs a name to commit with, and none of the
+# configuration of the person who runs the test.
+export GIT_AUTHOR_NAME=Test GIT_AUTHOR_EMAIL=test@example.com GIT_COMMITTER_NAME=Test GIT_COMMITTER_EMAIL=test@example.com GIT_CONFIG_GLOBAL=/dev/null
+
 # 6h. The git panel (docs/git.md). A repository with a changed file and two new ones. Alt+G opens
 # the panel for the repository of the open file, with the files box selected. j moves to the next
 # file and Return opens it in the editor panel, so a Z typed and saved lands in that file. Alt+G
