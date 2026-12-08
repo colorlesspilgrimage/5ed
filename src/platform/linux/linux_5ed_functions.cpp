@@ -417,9 +417,9 @@ system_cli_call(Arena* /*scratch*/, char* path, char* script, CLI_Handles* cli_o
             exit(1);
         }
         
-        char* argv[] = { "sh", "-c", script, NULL };
+        const char* argv[] = { "sh", "-c", script, NULL };
         
-        if (execv("/bin/sh", argv) == -1){
+        if (execv("/bin/sh", (char*const*)argv) == -1){
             perror("system_cli_call: execv");
         }
         exit(1);

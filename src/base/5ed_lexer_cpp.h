@@ -63,7 +63,7 @@ enum{
     TokenCppKind_COUNT,
 };
 
-static __attribute__((unused)) char *token_cpp_kind_names[] = {
+static __attribute__((unused)) const char *token_cpp_kind_names[] = {
 #define X(name, base) #name,
     TOKEN_CPP_KIND_LIST(X)
 #undef X

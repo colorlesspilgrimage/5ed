@@ -55,12 +55,11 @@ target_include_directories(5ed_common INTERFACE ${PROJECT_SOURCE_DIR}/src)
 target_compile_definitions(5ed_common INTERFACE
     _GNU_SOURCE
     $<$<CONFIG:Debug>:FRED_INTERNAL>)
-# -Wall -Wextra is on. One -Wno flag remains: write-strings, because string literals
-# are passed as char* (about 1700 sites; ROADMAP item 8).
+# -Wall -Wextra is on, with no -Wno flags: the build has zero warnings.
 # -Wunused-function is on: a dead static function is a warning.
+# -Wwrite-strings is on in C++ by default: string literals are const char*.
 target_compile_options(5ed_common INTERFACE
-    -Wall -Wextra
-    -Wno-write-strings)
+    -Wall -Wextra)
 target_link_libraries(5ed_common INTERFACE Threads::Threads)
 
 # AddressSanitizer and UndefinedBehaviorSanitizer. Use a Debug build.

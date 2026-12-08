@@ -141,7 +141,7 @@ enum{
     KeyCode_Ex29 = 140,
     KeyCode_COUNT = 141,
 };
-global char* key_code_name[KeyCode_COUNT] = {
+global const char* key_code_name[KeyCode_COUNT] = {
     "None",
     "A",
     "B",
@@ -290,7 +290,7 @@ enum{
     MouseCode_Right = 3,
     MouseCode_COUNT = 4,
 };
-global char* mouse_code_name[MouseCode_COUNT] = {
+global const char* mouse_code_name[MouseCode_COUNT] = {
     "None",
     "Left",
     "Middle",
@@ -306,7 +306,7 @@ enum{
     CoreCode_NewClipboardContents = 7,
     CoreCode_COUNT = 8,
 };
-global char* core_code_name[CoreCode_COUNT] = {
+global const char* core_code_name[CoreCode_COUNT] = {
     "None",
     "Startup",
     "Animate",

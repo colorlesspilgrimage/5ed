@@ -86,7 +86,7 @@ lister_set_query(Lister *lister, String_Const_u8 string){
     lister_set_string(string, &lister->query);
 }
 function void
-lister_set_query(Lister *lister, char *string){
+lister_set_query(Lister *lister, const char *string){
     lister_set_string(SCu8(string), &lister->query);
 }
 function void
@@ -805,7 +805,7 @@ lister_choice(Arena *arena, Lister_Choice_List *list, String_Const_u8 string, St
 }
 
 function void
-lister_choice(Arena *arena, Lister_Choice_List *list, char *string, char *status, Key_Code code, u64 user_data){
+lister_choice(Arena *arena, Lister_Choice_List *list, const char *string, const char *status, Key_Code code, u64 user_data){
     lister_choice(arena, list, SCu8(string), SCu8(status), code,
                   (u64)PtrAsInt(user_data));
 }
@@ -867,6 +867,6 @@ get_choice_from_user(Application_Links *app, String_Const_u8 query,
 }
 
 function Lister_Choice*
-get_choice_from_user(Application_Links *app, char *query, Lister_Choice_List list){
+get_choice_from_user(Application_Links *app, const char *query, Lister_Choice_List list){
     return(get_choice_from_user(app, SCu8(query), list));
 }

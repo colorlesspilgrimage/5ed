@@ -338,7 +338,7 @@ linux_set_icon(Display* d, Window w){
 }
 
 void
-system_fatal_error(char *msg){
+system_fatal_error(const char *msg){
     fprintf(stderr, "Fatal Error: %s\n", msg);
     exit(1);
 }
@@ -604,10 +604,11 @@ linux_x11_init(int argc, char** argv, Plat_Settings* settings) {
     wm_hints->input = True;
     wm_hints->initial_state = NormalState;
     
-    cl_hints->res_name = "5ed";
-    cl_hints->res_class = "5ed";
+    cl_hints->res_name = (char*)"5ed";
+    cl_hints->res_class = (char*)"5ed";
     
-    char* win_name_list[] = { WINDOW_NAME };
+    char win_name_buf[] = WINDOW_NAME;
+    char* win_name_list[] = { win_name_buf };
     XTextProperty win_name;
     XStringListToTextProperty(win_name_list, 1, &win_name);
     

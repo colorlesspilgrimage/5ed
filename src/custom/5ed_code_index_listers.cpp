@@ -7,7 +7,7 @@ struct Tiny_Jump{
 
 CUSTOM_UI_COMMAND_SIG(jump_to_definition)
 {
-    char *query = "Definition:";
+    const char *query = "Definition:";
     
     Scratch_Block scratch(app);
     Lister_Block lister(app, scratch);

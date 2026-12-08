@@ -15,7 +15,7 @@ write_string(Application_Links *app, String_Const_u8 string){
 }
 
 function void
-write_named_comment_string(Application_Links *app, char *type_string){
+write_named_comment_string(Application_Links *app, const char *type_string){
     Scratch_Block scratch(app);
     String_Const_u8 name = def_get_config_string(scratch, vars_save_string_lit("user_name"));
     String_Const_u8 str = {};
@@ -191,7 +191,7 @@ get_snippet_from_user(Application_Links *app, Snippet *snippets, i32 snippet_cou
 
 function Snippet*
 get_snippet_from_user(Application_Links *app, Snippet *snippets, i32 snippet_count,
-                      char *query){
+                      const char *query){
     return(get_snippet_from_user(app, snippets, snippet_count, SCu8(query)));
 }
 

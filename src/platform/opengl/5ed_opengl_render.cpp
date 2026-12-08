@@ -59,10 +59,10 @@ gl__error_callback(GLenum /*source*/, GLenum /*type*/, GLuint id, GLenum /*sever
     }
 }
 
-char *gl__header = R"foo(#version 330 core
+const char *gl__header = R"foo(#version 330 core
         )foo";
 
-char *gl__vertex = R"foo(
+const char *gl__vertex = R"foo(
         uniform vec2 view_t;
         uniform mat2x2 view_m;
         in vec2 vertex_p;
@@ -90,7 +90,7 @@ char *gl__vertex = R"foo(
         }
         )foo";
 
-char *gl__fragment = R"foo(
+const char *gl__fragment = R"foo(
         smooth in vec4 fragment_color;
         smooth in vec3 uvw;
         smooth in vec2 xy;
@@ -146,18 +146,18 @@ struct GL_Program{
 };
 
 internal GL_Program
-gl__make_program(char *header, char *vertex, char *fragment){
+gl__make_program(const char *header, const char *vertex, const char *fragment){
     if (header == 0){
         header = "";
     }
     
     GLuint vertex_shader = glCreateShader(GL_VERTEX_SHADER);
-    GLchar *vertex_source_array[] = { header, vertex };
+    const GLchar *vertex_source_array[] = { header, vertex };
     glShaderSource(vertex_shader, ArrayCount(vertex_source_array), vertex_source_array, 0);
     glCompileShader(vertex_shader);
     
     GLuint fragment_shader = glCreateShader(GL_FRAGMENT_SHADER);
-    GLchar *fragment_source_array[] = { header, fragment };
+    const GLchar *fragment_source_array[] = { header, fragment };
     glShaderSource(fragment_shader, ArrayCount(fragment_source_array), fragment_source_array, 0);
     glCompileShader(fragment_shader);
     

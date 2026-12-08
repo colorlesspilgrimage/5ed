@@ -8,9 +8,9 @@
 struct Command_Metadata{
     Custom_Command_Function *proc;
     b32 is_ui;
-    char *name;
+    const char *name;
     i32 name_len;
-    char *description;
+    const char *description;
     i32 description_len;
 };
 

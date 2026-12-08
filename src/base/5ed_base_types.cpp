@@ -644,7 +644,7 @@ flip_side(Side side){
 }
 
 u64
-cstring_length(char *str){
+cstring_length(const char *str){
     u64 length = 0;
     for (;str[length] != 0; length += 1);
     return(length);
@@ -693,11 +693,11 @@ SCu8(u8 *str){
 }
 
 String_Const_u8
-SCu8(char *str, u64 length){
+SCu8(const char *str, u64 length){
     return(SCu8((u8*)str, length));
 }
 String_Const_u8
-SCu8(char *str){
+SCu8(const char *str){
     return(SCu8((u8*)str));
 }
 
