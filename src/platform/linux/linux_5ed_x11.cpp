@@ -7,6 +7,8 @@
 // (see WAYLAND_PLAN.md).
 // Credits: Andrew Chronister (chr) and Alex Baines (inso).
 
+#include "platform/linux/linux_5ed_keysym.cpp"
+
 struct X11_Vars {
     Display* dpy;
     Window win;
@@ -461,97 +463,19 @@ x11_init(int argc, char** argv, Plat_Settings* settings) {
     }
 }
 
-global Key_Code keycode_lookup_table_physical[255];
-global Key_Code keycode_lookup_table_language[255];
+// A key code is 8 bits (XkbMaxLegalKeyCode is 255), so the tables hold 256 entries.
+global Key_Code keycode_lookup_table_physical[256];
+global Key_Code keycode_lookup_table_language[256];
 
-struct SymCode {
-    KeySym sym;
-    Key_Code code;
-};
-
-// NOTE: by_language also finds the letters, digits and punctuation by their
-// key label; the physical table finds them by position afterwards.
+// Fills a table from the key symbols of the current layout. by_language also
+// finds the letters, digits and punctuation by their key label; the physical
+// table finds them by position afterwards.
 internal void
-linux_keycode_init_table(Display* /*dpy*/, Key_Code* keycode_lookup_table, b32 by_language){
-    SymCode sym_table[300];
-    SymCode* p = sym_table;
-    
-    if (by_language){
-        for(unsigned int i = 0; i < 26; ++i) {
-            *p++ = { XK_a + i, KeyCode_A + i};
-        }
-    
-        for(unsigned int i = 0; i < 26; ++i) {
-            *p++ = { XK_A + i, KeyCode_A + i};
-        }
-    
-        for(unsigned int i = 0; i <= 9; ++i) {
-            *p++ = { XK_0 + i, KeyCode_0 + i};
-        }
-    
-        *p++ = { XK_grave, KeyCode_Tick };
-        *p++ = { XK_minus, KeyCode_Minus };
-        *p++ = { XK_equal, KeyCode_Equal };
-        *p++ = { XK_bracketleft, KeyCode_LeftBracket };
-        *p++ = { XK_bracketright, KeyCode_RightBracket };
-        *p++ = { XK_semicolon, KeyCode_Semicolon };
-        *p++ = { XK_apostrophe, KeyCode_Quote };
-        *p++ = { XK_comma, KeyCode_Comma };
-        *p++ = { XK_period, KeyCode_Period };
-        *p++ = { XK_slash, KeyCode_ForwardSlash };
-        *p++ = { XK_backslash, KeyCode_BackwardSlash };
-    }
-    
-    *p++ = { XK_space, KeyCode_Space };
-    *p++ = { XK_Tab, KeyCode_Tab };
-    *p++ = { XK_Escape, KeyCode_Escape };
-    *p++ = { XK_Pause, KeyCode_Pause };
-    *p++ = { XK_Up, KeyCode_Up };
-    *p++ = { XK_Down, KeyCode_Down };
-    *p++ = { XK_Left, KeyCode_Left };
-    *p++ = { XK_Right, KeyCode_Right };
-    *p++ = { XK_BackSpace, KeyCode_Backspace };
-    *p++ = { XK_Return, KeyCode_Return };
-    *p++ = { XK_Delete, KeyCode_Delete };
-    *p++ = { XK_Insert, KeyCode_Insert };
-    *p++ = { XK_Home, KeyCode_Home };
-    *p++ = { XK_End, KeyCode_End };
-    *p++ = { XK_Page_Up, KeyCode_PageUp };
-    *p++ = { XK_Page_Down, KeyCode_PageDown };
-    *p++ = { XK_Caps_Lock, KeyCode_CapsLock };
-    *p++ = { XK_Num_Lock, KeyCode_NumLock };
-    *p++ = { XK_Scroll_Lock, KeyCode_ScrollLock };
-    *p++ = { XK_Menu, KeyCode_Menu };
-    *p++ = { XK_Shift_L, KeyCode_Shift };
-    *p++ = { XK_Shift_R, KeyCode_Shift };
-    *p++ = { XK_Control_L, KeyCode_Control };
-    *p++ = { XK_Control_R, KeyCode_Control };
-    *p++ = { XK_Alt_L, KeyCode_Alt };
-    *p++ = { XK_Alt_R, KeyCode_Alt };
-    *p++ = { XK_Super_L, KeyCode_Command };
-    *p++ = { XK_Super_R, KeyCode_Command };
-    
-    for (Key_Code k = KeyCode_F1; k <= KeyCode_F24; ++k){
-        *p++ = { XK_F1 + (k - KeyCode_F1), k };
-    }
-    
-    for (Key_Code k = KeyCode_NumPad0; k <= KeyCode_NumPad9; ++k){
-        *p++ = { XK_KP_0 + (k - KeyCode_NumPad0), k };
-    }
-    
-    *p++ = { XK_KP_Multiply, KeyCode_NumPadStar };
-    *p++ = { XK_KP_Add, KeyCode_NumPadPlus };
-    *p++ = { XK_KP_Subtract, KeyCode_NumPadMinus };
-    *p++ = { XK_KP_Decimal, KeyCode_NumPadDot };
-    *p++ = { XK_KP_Delete, KeyCode_NumPadDot }; // seems to take precedence over Decimal...
-    *p++ = { XK_KP_Divide, KeyCode_NumPadSlash };
-    *p++ = { XK_KP_Enter, KeyCode_Return }; // NumPadEnter?
-    
-    const int table_size = p - sym_table;
-    Assert((size_t)table_size < ArrayCount(sym_table));
+linux_keycode_init_table(Key_Code* keycode_lookup_table, b32 by_language){
+    Keysym_Code sym_table[KEYSYM_TABLE_MAX];
+    i32 table_size = keysym_table_build(sym_table, by_language);
     
     Key_Code next_extra = KeyCode_Ex1;
-    const Key_Code max_extra = KeyCode_Ex29;
     
     for(int i = XkbMinLegalKeyCode; i <= XkbMaxLegalKeyCode; ++i) {
         KeySym sym = NoSymbol;
@@ -561,107 +485,34 @@ linux_keycode_init_table(Display* /*dpy*/, Key_Code* keycode_lookup_table, b32 b
             continue;
         }
         
-        int j;
-        for(j = 0; j < table_size; ++j) {
-            if(sym_table[j].sym == sym) {
-                keycode_lookup_table[i] = sym_table[j].code;
-                break;
-            }
-        }
-        
-        if(j != table_size){
-            continue;
-        }
-        
-        // nothing found - try with shift held (needed for e.g. belgian numbers to bind).
+        // with shift held (needed for e.g. belgian numbers to bind)
         KeySym shift_sym = NoSymbol;
+        b32 have_shift = XkbTranslateKeyCode(x11vars.xkb, i, XkbBuildCoreState(ShiftMask, x11vars.xkb_group), NULL, &shift_sym);
         
-        if(!XkbTranslateKeyCode(x11vars.xkb, i, XkbBuildCoreState(ShiftMask, x11vars.xkb_group), NULL, &shift_sym)) {
-            continue;
-        }
-        
-        for(j = 0; j < table_size; ++j) {
-            if(sym_table[j].sym == shift_sym) {
-                keycode_lookup_table[i] = sym_table[j].code;
-                break;
-            }
-        }
-        
-        // something unknown bound, put it in extra
-        if(j == table_size && sym != NoSymbol && next_extra <= max_extra && keycode_lookup_table[i] == 0) {
-            keycode_lookup_table[i] = next_extra++;
-        }
+        keycode_lookup_table[i] = keysym_resolve(sym_table, table_size, (u32)sym, have_shift, (u32)shift_sym,
+                                                 keycode_lookup_table[i], &next_extra);
     }
-    
 }
 
 internal void
-linux_keycode_init_physical(Display* dpy, Key_Code* keycode_lookup_table){
+linux_keycode_init_physical(Key_Code* keycode_lookup_table){
     
     // Find common keys by their key label
-    linux_keycode_init_table(dpy, keycode_lookup_table, false);
+    linux_keycode_init_table(keycode_lookup_table, false);
     
-    // Find these keys by physical position, and map to QWERTY KeyCodes
-#define K(k) glue(KeyCode_, k)
-    static const u8 positional_keys[] = {
-        K(1), K(2), K(3), K(4), K(5), K(6), K(7), K(8), K(9), K(0), K(Minus), K(Equal),
-        K(Q), K(W), K(E), K(R), K(T), K(Y), K(U), K(I), K(O), K(P), K(LeftBracket), K(RightBracket),
-        K(A), K(S), K(D), K(F), K(G), K(H), K(J), K(K), K(L), K(Semicolon), K(Quote), /*uk hash*/0,
-        K(Z), K(X), K(C), K(V), K(B), K(N), K(M), K(Comma), K(Period), K(ForwardSlash), 0, 0
-    };
-#undef K
-    
-    // XKB gives the alphanumeric keys names like AE01 -> E is the row (from B-E), 01 is the column (01-12).
-    // to get key names in .ps file: setxkbmap -print | xkbcomp - - | xkbprint -label name - out.ps
-    
-    static const int ncols = 12;
-    static const int nrows = 4;
-    
+    // Find the others by physical position, and map to QWERTY KeyCodes
     for(int i = XkbMinLegalKeyCode; i <= XkbMaxLegalKeyCode; ++i) {
-        const char* name = x11vars.xkb->names->keys[i].name;
-        
-        // alphanumeric keys
-        
-        if(name[0] == 'A' && name[1] >= 'B' && name[1] <= 'E') {
-            int row = (nrows - 1) - (name[1] - 'B');
-            int col = (name[2] - '0') * 10 + (name[3] - '0') - 1;
-            
-            if(row >= 0 && row < nrows && col >= 0 && col < ncols) {
-                keycode_lookup_table[i] = positional_keys[row * ncols + col];
-            }
-        }
-        
-        // numpad
-        
-        else if(name[0] == 'K' && name[1] == 'P' && name[2] >= '0' && name[2] <= '9' && !name[3]) {
-            
-            // don't overwrite - for e.g. laptops with numpad keys embedded in the normal ones, toggling with numlock
-            if(keycode_lookup_table[i] == 0) {
-                keycode_lookup_table[i] = KeyCode_NumPad0 + name[2] - '0';
-            }
-        }
-        
-        // a few special cases:
-        
-        else if(memcmp(name, "TLDE", XkbKeyNameLength) == 0) {
-            keycode_lookup_table[i] = KeyCode_Tick;
-        } else if(memcmp(name, "BKSL", XkbKeyNameLength) == 0) {
-            keycode_lookup_table[i] = KeyCode_BackwardSlash;
-        } else if(memcmp(name, "LSGT", XkbKeyNameLength) == 0) {
-            // UK extra key between left shift and Z
-            // it prints \ and | with shift. KeyCode_Backslash will be where UK # is.
-            keycode_lookup_table[i] = KeyCode_Ex0;
-        }
+        keycode_lookup_table[i] = keycode_from_key_name(x11vars.xkb->names->keys[i].name, keycode_lookup_table[i]);
     }
 }
 
 internal void
-linux_keycode_init(Display* dpy){
+linux_keycode_init(void){
     block_zero_array(keycode_lookup_table_physical);
     block_zero_array(keycode_lookup_table_language);
     
-    linux_keycode_init_physical(dpy, keycode_lookup_table_physical);
-    linux_keycode_init_table(dpy, keycode_lookup_table_language, true);
+    linux_keycode_init_physical(keycode_lookup_table_physical);
+    linux_keycode_init_table(keycode_lookup_table_language, true);
 }
 
 internal void
@@ -1124,7 +975,7 @@ linux_handle_x11_events() {
                     if(kb->any.xkb_type == XkbStateNotify && kb->state.group != x11vars.xkb_group) {
                         x11vars.xkb_group = kb->state.group;
                         XkbRefreshKeyboardMapping((XkbMapNotifyEvent*)kb);
-                        linux_keycode_init(x11vars.dpy);
+                        linux_keycode_init();
                     }
                 }
             } break;
@@ -1142,7 +993,7 @@ linux_handle_x11_events() {
 internal void
 window_init(int argc, char** argv, Plat_Settings* settings){
     x11_init(argc, argv, settings);
-    linux_keycode_init(x11vars.dpy);
+    linux_keycode_init();
 }
 
 // The file descriptor that becomes readable when the window system has events.

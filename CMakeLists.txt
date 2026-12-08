@@ -256,6 +256,11 @@ add_executable(test_pty EXCLUDE_FROM_ALL
     src/platform/linux/tests/5ed_pty_test.cpp)
 target_link_libraries(test_pty PRIVATE 5ed_common)
 
+# Key symbol test: the display-free key tables of linux_5ed_keysym.cpp. Not part of ALL.
+add_executable(test_keysym EXCLUDE_FROM_ALL
+    src/platform/linux/tests/5ed_keysym_test.cpp)
+target_link_libraries(test_keysym PRIVATE 5ed_common)
+
 # Git model test: parsers on canned output, then real repositories in a temporary directory. Not part of ALL.
 add_executable(test_git EXCLUDE_FROM_ALL
     src/custom/tests/5ed_git_test.cpp)
@@ -312,7 +317,7 @@ endif()
 
 enable_testing()
 add_custom_target(build-tests)
-add_dependencies(build-tests test_project_file test_command_line test_buffer_undo test_reload test_api test_code_index test_lexer test_layout_lookup test_golden test_lexer_golden test_term test_pty test_run test_git test_dirwatch test_table test_date_time test_escapes)
+add_dependencies(build-tests test_project_file test_command_line test_buffer_undo test_reload test_api test_code_index test_lexer test_layout_lookup test_golden test_lexer_golden test_term test_pty test_keysym test_run test_git test_dirwatch test_table test_date_time test_escapes)
 
 add_test(NAME check-commands
     COMMAND ${PROJECT_SOURCE_DIR}/scripts/check-commands.sh ${PROJECT_SOURCE_DIR})
@@ -375,6 +380,7 @@ if(FIVEED_GUI)
     add_test(NAME glx-fail COMMAND test_glx_fail)
     add_test(NAME icon COMMAND test_icon)
     add_test(NAME pty COMMAND test_pty)
+    add_test(NAME keysym COMMAND test_keysym)
     add_test(NAME run COMMAND test_run)
     add_test(NAME git COMMAND test_git)
     add_test(NAME dirwatch COMMAND test_dirwatch)
