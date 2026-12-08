@@ -240,36 +240,6 @@ fallback_command_dispatch(Application_Links *app, Mapping *mapping, Command_Map 
     return(result);
 }
 
-function b32
-ui_fallback_command_dispatch(Application_Links *app, View_ID view,
-                             Mapping *mapping, Command_Map *map, User_Input *in){
-    b32 result = false;
-    Fallback_Dispatch_Result disp_result =
-        fallback_command_dispatch(app, mapping, map, in);
-    if (disp_result.code == FallbackDispatch_DelayedUICall){
-        call_after_ctx_shutdown(app, view, disp_result.func);
-        result = true;
-    }
-    if (disp_result.code == FallbackDispatch_Unhandled){
-        leave_current_input_unhandled(app);
-    }
-    return(result);
-}
-
-function b32
-ui_fallback_command_dispatch(Application_Links *app, View_ID view, User_Input *in){
-    b32 result = false;
-    View_Context ctx = view_current_context(app, view);
-    if (ctx.mapping != 0){
-        Command_Map *map = mapping_get_map(ctx.mapping, ctx.map_id);
-        result = ui_fallback_command_dispatch(app, view, ctx.mapping, map, in);
-    }
-    else{
-        leave_current_input_unhandled(app);
-    }
-    return(result);
-}
-
 ////////////////////////////////
 
 function void
