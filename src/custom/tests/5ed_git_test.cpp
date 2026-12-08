@@ -16,10 +16,10 @@
 #include <sys/stat.h>
 
 // The unfinished operation of a repository is found by the files in .git: this is the real thing.
-String_Const_u8 system_get_path(Arena* arena, System_Path_Code path_code)
+String_Const_u8 system_get_path(Arena* /*arena*/, System_Path_Code /*path_code*/)
 { return {}; }
 
-File_Attributes system_quick_file_attributes(Arena* scratch, String_Const_u8 file_name){
+File_Attributes system_quick_file_attributes(Arena* /*scratch*/, String_Const_u8 file_name){
     File_Attributes attributes = {};
     char path[4400];
     u64 n = Min(file_name.size, sizeof(path) - 1);

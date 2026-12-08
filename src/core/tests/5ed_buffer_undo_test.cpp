@@ -26,7 +26,7 @@
 // The core layer calls this function of the custom layer.
 // The test does not start the custom layer.
 void
-custom_layer_init(Application_Links *app){}
+custom_layer_init(Application_Links */*app*/){}
 
 global i32 fail_count = 0;
 global i32 check_count = 0;

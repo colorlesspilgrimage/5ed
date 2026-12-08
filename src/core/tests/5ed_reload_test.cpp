@@ -28,7 +28,7 @@
 
 // The real file functions of the platform layer, as far as the reload needs them.
 b32
-system_load_handle(Arena* scratch, char* file_name, Plat_Handle* out){
+system_load_handle(Arena* /*scratch*/, char* file_name, Plat_Handle* out){
     int fd = open(file_name, O_RDONLY);
     if (fd != -1){
         *(int*)out = fd;
@@ -64,7 +64,7 @@ system_load_close(Plat_Handle handle){
 // The core layer calls this function of the custom layer.
 // The test does not start the custom layer.
 void
-custom_layer_init(Application_Links *app){}
+custom_layer_init(Application_Links */*app*/){}
 
 global i32 fail_count = 0;
 global i32 check_count = 0;

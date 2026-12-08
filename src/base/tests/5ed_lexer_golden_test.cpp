@@ -145,7 +145,7 @@ read_file(const char *name, std::string *out){
 }
 
 function int
-walk_callback(const char *path, const struct stat *info, int type, struct FTW *ftw){
+walk_callback(const char *path, const struct stat */*info*/, int type, struct FTW */*ftw*/){
     if (type == FTW_F){
         Corpus_File file = {};
         file.name = path;

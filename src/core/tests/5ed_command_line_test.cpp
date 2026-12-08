@@ -20,7 +20,7 @@
 // The core layer calls these functions of the custom layer.
 // The test does not start the core, so they do nothing.
 void
-custom_layer_init(Application_Links *app){}
+custom_layer_init(Application_Links */*app*/){}
 
 struct Parse_Result{
     Plat_Settings plat;

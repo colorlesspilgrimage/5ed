@@ -26,7 +26,7 @@
 
 // 5ed_default_bindings.cpp defines this for the real custom layer.
 void
-custom_layer_init(Application_Links *app){
+custom_layer_init(Application_Links */*app*/){
     // Not called by the test.
 }
 
@@ -627,7 +627,7 @@ golden_project(Application_Links *app, Arena *arena, char *root, char *out_dir){
 #define GOLDEN_HOOK_COUNT 15
 
 function void
-golden_check_hooks(Application_Links *app, char *when, Void_Func **expect, u64 expect_memory_size){
+golden_check_hooks(Application_Links */*app*/, char *when, Void_Func **expect, u64 expect_memory_size){
     Void_Func *core[GOLDEN_HOOK_COUNT] = {};
     u64 memory_size = 0;
     golden_core_hooks(core, &memory_size);

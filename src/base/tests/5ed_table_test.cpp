@@ -834,10 +834,10 @@ struct Spec_u64_u64{
     static const char *name(){ return("Table_u64_u64"); }
     static New make_new(u32 n){ return(make_table_u64_u64(get_allocator_malloc(), n)); }
     static Old make_old(u32 n){ return(old::make_table_u64_u64__inner(get_allocator_malloc(), n, string_u8_litexpr("old"))); }
-    static K gen_key(Rng *r, b32 for_insert){ return(gen_u64_key(r, true)); }
+    static K gen_key(Rng *r, b32 /*for_insert*/){ return(gen_u64_key(r, true)); }
     static V gen_val(Rng *r){ return(rng_next(r)); }
     static b32 valid_key(K k){ return(k != 0 && k != max_u64); }
-    static b32 has(Op op){ return(true); }
+    static b32 has(Op /*op*/){ return(true); }
     enum{ erase_breaks_chains = 0 };
     SPEC_OPS
     template <typename T> static b32 read_key(T *t, K k, V *v){ return(table_read(t, k, v)); }
@@ -845,7 +845,7 @@ struct Spec_u64_u64{
     template <typename T> static b32 erase_key(T *t, K k){ return(table_erase(t, k)); }
     template <typename T> static b32 erase_lookup(T *t, Table_Lookup l){ return(table_erase(t, l)); }
     template <typename T> static void clear(T *t){ table_clear(t); }
-    template <typename A, typename B> static b32 same_hashes(A *a, B *b, u32 i){ return(true); }
+    template <typename A, typename B> static b32 same_hashes(A */*a*/, B */*b*/, u32 /*i*/){ return(true); }
 };
 
 struct Spec_u32_u16{
@@ -856,18 +856,18 @@ struct Spec_u32_u16{
     static const char *name(){ return("Table_u32_u16"); }
     static New make_new(u32 n){ return(make_table_u32_u16(get_allocator_malloc(), n)); }
     static Old make_old(u32 n){ return(old::make_table_u32_u16__inner(get_allocator_malloc(), n, string_u8_litexpr("old"))); }
-    static K gen_key(Rng *r, b32 for_insert){ return(gen_u32_key(r)); }
+    static K gen_key(Rng *r, b32 /*for_insert*/){ return(gen_u32_key(r)); }
     static V gen_val(Rng *r){ return((u16)rng_next(r)); }
     static b32 valid_key(K k){ return(k != 0 && k != max_u32); }
     static b32 has(Op op){ return(op == Op_Insert || op == Op_ReadKey || op == Op_Lookup || op == Op_Remake); }
     enum{ erase_breaks_chains = 0 };
     SPEC_OPS
     template <typename T> static b32 read_key(T *t, K k, V *v){ return(table_read(t, k, v)); }
-    template <typename T> static b32 read_lookup(T *t, Table_Lookup l, V *v){ return(false); }
-    template <typename T> static b32 erase_key(T *t, K k){ return(false); }
-    template <typename T> static b32 erase_lookup(T *t, Table_Lookup l){ return(false); }
-    template <typename T> static void clear(T *t){}
-    template <typename A, typename B> static b32 same_hashes(A *a, B *b, u32 i){ return(true); }
+    template <typename T> static b32 read_lookup(T */*t*/, Table_Lookup /*l*/, V */*v*/){ return(false); }
+    template <typename T> static b32 erase_key(T */*t*/, K /*k*/){ return(false); }
+    template <typename T> static b32 erase_lookup(T */*t*/, Table_Lookup /*l*/){ return(false); }
+    template <typename T> static void clear(T */*t*/){}
+    template <typename A, typename B> static b32 same_hashes(A */*a*/, B */*b*/, u32 /*i*/){ return(true); }
 };
 
 struct Spec_Data_u64{
@@ -887,7 +887,7 @@ struct Spec_Data_u64{
     template <typename T> static b32 read_key(T *t, K k, V *v){ return(table_read(t, k, v)); }
     template <typename T> static b32 read_lookup(T *t, Table_Lookup l, V *v){ return(table_read(t, l, v)); }
     template <typename T> static b32 erase_key(T *t, K k){ return(table_erase(t, k)); }
-    template <typename T> static b32 erase_lookup(T *t, Table_Lookup l){ return(false); }
+    template <typename T> static b32 erase_lookup(T */*t*/, Table_Lookup /*l*/){ return(false); }
     template <typename T> static void clear(T *t){ table_clear(t); }
     template <typename A, typename B> static b32 same_hashes(A *a, B *b, u32 i){ return(a->hashes[i] == b->hashes[i]); }
 };
@@ -906,18 +906,18 @@ struct Spec_u64_Data{
     static const char *name(){ return("Table_u64_Data"); }
     static New make_new(u32 n){ return(make_table_u64_Data(get_allocator_malloc(), n)); }
     static Old make_old(u32 n){ return(old::make_table_u64_Data__inner(get_allocator_malloc(), n, string_u8_litexpr("old"))); }
-    static K gen_key(Rng *r, b32 for_insert){ return(gen_u64_key(r, false)); }
+    static K gen_key(Rng *r, b32 /*for_insert*/){ return(gen_u64_key(r, false)); }
     static V gen_val(Rng *r){ return(val_pool[rng_below(r, (u32)val_pool.size())]); }
     static b32 valid_key(K k){ return(k != 0); }
     static b32 has(Op op){ return(op != Op_ReadKey && op != Op_Clear); }
     enum{ erase_breaks_chains = 1 };
     SPEC_OPS
-    template <typename T> static b32 read_key(T *t, K k, V *v){ return(false); }
+    template <typename T> static b32 read_key(T */*t*/, K /*k*/, V */*v*/){ return(false); }
     template <typename T> static b32 read_lookup(T *t, Table_Lookup l, V *v){ return(table_read(t, l, v)); }
     template <typename T> static b32 erase_key(T *t, K k){ return(table_erase(t, k)); }
     template <typename T> static b32 erase_lookup(T *t, Table_Lookup l){ return(table_erase(t, l)); }
-    template <typename T> static void clear(T *t){}
-    template <typename A, typename B> static b32 same_hashes(A *a, B *b, u32 i){ return(true); }
+    template <typename T> static void clear(T */*t*/){}
+    template <typename A, typename B> static b32 same_hashes(A */*a*/, B */*b*/, u32 /*i*/){ return(true); }
 };
 
 ////////////////////////////////

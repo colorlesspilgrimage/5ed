@@ -17,7 +17,7 @@
 
 // 5ed_default_bindings.cpp defines this for the real custom layer.
 void
-custom_layer_init(Application_Links *app){
+custom_layer_init(Application_Links */*app*/){
     (void)&set_all_default_hooks;
 }
 
