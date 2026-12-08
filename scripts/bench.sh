@@ -194,12 +194,20 @@ start_5ed() {
 }
 
 quit_5ed() {
-    "$KEYS" alt+F4 || fail "wl_keys"
-    for _ in $(seq 1 100); do
+    # A busy machine can make the first key press arrive before the window takes keys, so
+    # the key is sent a second time before the run is given up.
+    for attempt in 1 2; do
+        "$KEYS" alt+F4 || fail "wl_keys"
+        for _ in $(seq 1 150); do
+            kill -0 "$pid" 2> /dev/null || break
+            sleep 0.1
+        done
         kill -0 "$pid" 2> /dev/null || break
-        sleep 0.1
     done
-    kill -0 "$pid" 2> /dev/null && fail "5ed did not end after Alt+F4"
+    if kill -0 "$pid" 2> /dev/null; then
+        [ -n "${FIVEED_BENCH_SHOT:-}" ] && command -v grim > /dev/null 2>&1 && grim "$FIVEED_BENCH_SHOT"
+        fail "5ed did not end after Alt+F4"
+    fi
     wait "$pid" 2> /dev/null
     pid=
     wait_for 10 window_gone
@@ -458,13 +466,12 @@ if want git_panel; then
             {
                 for c in $(seq 1 1500); do
                     printf 'commit refs/heads/main\ncommitter Bench <b@example.com> %d +0000\ndata 12\ncommit %05d\n' $((1700000000 + c * 60)) "$c"
-                    [ "$c" -gt 1 ] && printf 'from refs/heads/main^0\n'
                     if [ "$c" -eq 1 ]; then
                         for f in $(seq 1 3000); do
-                            printf 'M 100644 inline dir%d/file%d.txt\ndata 14\nfile %05d one\n' $((f % 60)) "$f" "$f"
+                            printf 'M 100644 inline dir%d/file%d.txt\ndata 15\nfile %05d one\n' $((f % 60)) "$f" "$f"
                         done
                     else
-                        printf 'M 100644 inline dir%d/file%d.txt\ndata 20\nfile %05d rev %05d\n' $((c % 60)) "$c" "$c" "$c"
+                        printf 'M 100644 inline dir%d/file%d.txt\ndata 21\nfile %05d rev %05d\n' $((c % 60)) "$c" "$c" "$c"
                     fi
                 done
             } | git fast-import --quiet 2> /dev/null || exit 1
