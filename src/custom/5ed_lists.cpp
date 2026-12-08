@@ -110,13 +110,6 @@ struct Command_Lister_Status_Rule{
 };
 
 function Command_Lister_Status_Rule
-command_lister_status_descriptions(void){
-    Command_Lister_Status_Rule result = {};
-    result.mode = CommandLister_Descriptions;
-    return(result);
-}
-
-function Command_Lister_Status_Rule
 command_lister_status_bindings(Mapping *mapping, Command_Map_ID map_id){
     Command_Lister_Status_Rule result = {};
     result.mode = CommandLister_Bindings;
@@ -632,7 +625,7 @@ CUSTOM_UI_COMMAND_SIG(command_lister)
             rule = command_lister_status_bindings(&framework_mapping, *map_id_ptr);
         }
         else{
-            rule = command_lister_status_descriptions();
+            rule.mode = CommandLister_Descriptions;
         }
         Custom_Command_Function *func = get_command_from_user(app, "Command:", &rule);
         if (func != 0){

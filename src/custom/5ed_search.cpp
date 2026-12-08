@@ -63,12 +63,6 @@ print_all_matches_all_buffers(Application_Links *app, String_Const_u8_Array matc
     print_string_match_list_to_buffer(app, out_buffer_id, matches);
 }
 
-internal void
-print_all_matches_all_buffers_to_search(Application_Links *app, String_Const_u8_Array match_patterns, String_Match_Flag must_have_flags, String_Match_Flag must_not_have_flags, View_ID default_target_view){
-    Buffer_ID search_buffer = create_or_switch_to_buffer_and_clear_by_name(app, search_name, default_target_view);
-    print_all_matches_all_buffers(app, match_patterns, must_have_flags, must_not_have_flags, search_buffer);
-}
-
 internal String_Const_u8_Array
 user_list_definition_array(Application_Links *app, Arena *arena, String_Const_u8 base_needle){
     String_Const_u8_Array result = {};
@@ -93,13 +87,6 @@ user_list_definition_array(Application_Links *app, Arena *arena, String_Const_u8
     return(result);
 }
 
-internal String_Const_u8_Array
-query_user_list_definition_needle(Application_Links *app, Arena *arena){
-    u8 *space = push_array(arena, u8, KB(1));
-    String_Const_u8 base_needle = get_query_string(app, "List Definitions For: ", space, KB(1));
-    return(user_list_definition_array(app, arena, base_needle));
-}
-
 internal void
 list_all_locations__generic(Application_Links *app, String_Const_u8_Array needle, List_All_Locations_Flag flags){
     if (needle.count > 0){
@@ -113,7 +100,8 @@ list_all_locations__generic(Application_Links *app, String_Const_u8_Array needle
             AddFlag(must_not_have_flags, StringMatch_LeftSideSloppy);
             AddFlag(must_not_have_flags, StringMatch_RightSideSloppy);
         }
-        print_all_matches_all_buffers_to_search(app, needle, must_have_flags, must_not_have_flags, target_view);
+        Buffer_ID search_buffer = create_or_switch_to_buffer_and_clear_by_name(app, search_name, target_view);
+        print_all_matches_all_buffers(app, needle, must_have_flags, must_not_have_flags, search_buffer);
     }
 }
 
@@ -165,7 +153,9 @@ LIST_ALL_LOCATIONS_COMMAND(list_all_locations_of_selection_case_insensitive, lis
 CUSTOM_COMMAND_SIG(list_all_locations_of_type_definition)
 {
     Scratch_Block scratch(app);
-    String_Const_u8_Array array = query_user_list_definition_needle(app, scratch);
+    u8 *space = push_array(scratch, u8, KB(1));
+    String_Const_u8 base_needle = get_query_string(app, "List Definitions For: ", space, KB(1));
+    String_Const_u8_Array array = user_list_definition_array(app, scratch, base_needle);
     list_all_locations__generic(app, array, ListAllLocationsFlag_CaseSensitive|ListAllLocationsFlag_MatchSubstring);
 }
 

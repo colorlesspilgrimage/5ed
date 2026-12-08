@@ -1356,24 +1356,6 @@ place_begin_and_end_on_own_lines(Application_Links *app, char *begin, char *end)
 
 ////////////////////////////////
 
-function Face_ID
-get_view_face_id(Application_Links *app, View_ID view){
-    Buffer_ID buffer = view_get_buffer(app, view, Access_Always);
-    return(get_face_id(app, buffer));
-}
-
-function Face_Metrics
-get_view_face_metrics(Application_Links *app, View_ID view){
-    Face_ID face = get_view_face_id(app, view);
-    return(get_face_metrics(app, face));
-}
-
-function f32
-get_view_line_height(Application_Links *app, View_ID view){
-    Face_Metrics metrics = get_view_face_metrics(app, view);
-    return(metrics.line_height);
-}
-
 function View_ID
 open_view(Application_Links *app, View_ID view_location, View_Split_Position position){
     View_ID result = 0;
@@ -1495,7 +1477,8 @@ view_look_at_region(Application_Links *app, View_ID view, i64 major_pos, i64 min
             
             f32 target_height = view_line_y_difference(app, view, bottom.line + 1, top.line);
             
-            f32 line_height = get_view_line_height(app, view);
+            Face_ID face = get_face_id(app, view_get_buffer(app, view, Access_Always));
+            f32 line_height = get_face_metrics(app, face).line_height;
             if (target_height + 2*line_height > view_height){
                 i64 major_line = bottom.line;
                 if (range.min == major_pos){
