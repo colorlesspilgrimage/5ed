@@ -12,7 +12,7 @@ Items are roughly in the order intended. Each should leave the tree building and
 ## 3. Remove the `.so` split (done)
 
 - The build writes one executable, `build/5ed`. It does not write `5ed_app.so` or `custom_5ed.so`.
-- Core and custom stay two translation units. CMake links both object libraries into `5ed`.
+- Core and custom stay two translation units. CMake links both object libraries into `5ed`. (changed in shrink 4c-1: `src/5ed.cpp` includes base, platform, core and custom, so `5ed` is one translation unit)
 - The `custom_api` vtable stays. Item 4 decides about the API generators. (removed in item 4)
 - The `system_api` vtable is gone. Platform functions have external linkage. Callers use them directly.
 - The `font_api` and `graphics_api` vtables stay. Item 4 or item 6 may remove them. (removed in item 4)
@@ -38,8 +38,8 @@ Items are roughly in the order intended. Each should leave the tree building and
 - The API generators are removed.
 - The vtable APIs did not need generating once item 3 landed.
 - Core defines the custom API with external linkage.
-- The declarations are in `src/base/5ed_custom_api.h`.
-- System functions are in `src/base/5ed_system_api.h`.
+- The declarations are in `src/base/5ed_custom_api.h`. (removed in shrink 4c-1: core is before custom in the one translation unit)
+- System functions are in `src/base/5ed_system_api.h`. (removed in shrink 4c-1: the platform layer is before core and custom)
 - `font_make_face` and the two `graphics_*` functions are declared in `src/core/5ed_font_interface.h`.
 - The platform defines those three functions.
 - `app_get_functions` has no `load_vtables`.
@@ -54,6 +54,7 @@ Items are roughly in the order intended. Each should leave the tree building and
 - `regen-lexer` now gave no diff.
 - Shrink phase 3: the generated lexer (`src/base/generated/lexer_cpp.*`), the generator (`src/custom/lexer_generator/`), its C++ spec and old harness (`src/custom/languages/`) and `regen-lexer` are gone.
 - Shrink 4a: undefined operator prototypes and their vector types, the keycode generator (`regen`, `check-tools`), the four copied hash tables (now `Table<K, V>`), the hook switches (now `Models::hooks`), the `date_time_format` interpreter, the `char` string width, the config iteration helpers, 48 forward declarations and the icon hex header (now `packaging/5ed.png`) are gone. New tests: `test_table`, `test_date_time`, `test_escapes`, `test_icon`, and a hook check in `test_golden`.
+- Shrink 4c-1: one translation unit. `src/5ed.cpp` is the only source of `5ed`. It includes `base/5ed_base.cpp` (the base headers, then the base definitions), the platform layer (`linux_5ed.cpp`, which defines the `system_*` functions), `core/5ed_app_target.cpp` and `custom/5ed_default_bindings.cpp`, in that order. Each layer defines before the next one uses, so the prototype headers `5ed_base_functions.h` (510 lines), `5ed_custom_api.h`, `5ed_system_api.h`, `5ed_base.h` and the prototypes in the other base headers are gone, as are the empty base headers they left and the unused `5ed_profile_static_disable.cpp`. What stays: the three `app_*` prototypes in `core/5ed.h` (the platform main loop is before core), the three `font_make_face` and `graphics_*` prototypes in `core/5ed_font_interface.h`, `font_set_face_from_id` (the OpenGL renderer calls it before core), `custom_layer_init` (core calls it before custom), `get_thread_context`, `get_core_profile_list` and `print_message` (three core files call them before `5ed_api_implementation.cpp`), four `system_*` prototypes in `base/5ed_system_*.cpp` (the platform needs the base first), and the prototypes in core and custom headers. `make_arena_malloc` and `make_arena_system` keep their default arguments on the definitions. `-fno-threadsafe-statics` is gone: it was set for the platform file only, and the one unit now keeps the thread-safe statics that base, core and custom had. The test programs are one unit each as well: they include `base/5ed_base.cpp`, the stubs (`src/custom/tests/5ed_project_file_stubs.cpp`, the platform for tests), then core and custom as they need. `check-structure` has `cpp-included-once` (every `.cpp` of the product is included by exactly one product file) in place of `base-cpp-not-included`, and `define-once` looks at the `5ed` binary and the one object file of the `5ed` target.
 - The C++ lexer is hand-written: `src/base/5ed_lexer_cpp.cpp` (749 lines) and `5ed_lexer_cpp.h` (kind list, state, API). Same API, kinds, names, tokens and resumable behaviour.
 - A differential test matched it with the old lexer on every file in `src/` and `ship_files/` and 12M seeded fuzz inputs (1M under ASan/UBSan), each lexed whole and in random chunks. No mismatch.
 - Kept quirks of the old lexer: literal flags survive a `max` break, so chunked lexing can differ from one call (about 0.16% of fuzz inputs). A line comment ending in `\` at the end of the input gives no token and no EOF in that call.
@@ -148,7 +149,7 @@ Items are roughly in the order intended. Each should leave the tree building and
 - Deleted files: `src/platform/linux/linux_5ed_audio.cpp`, `src/platform/linux/alsa_funcs.txt`, `src/custom/5ed_audio.h`, `src/custom/5ed_audio.cpp`.
 - `Linux_Vars` lost `audio_mutex`, `audio_cond`, `audio_ctx`, `audio_src_func`, `audio_dst_func` and `audio_thread`.
 - `main` lost the two audio inits and the `linux_audio_main` launch.
-- `system_set_source_mixer` and `system_set_destination_mixer` are gone (platform, test stubs, `5ed_system_api.h`).
+- `system_set_source_mixer` and `system_set_destination_mixer` are gone (platform, test stubs, and `5ed_system_api.h` at the time).
 - `Audio_Mix_Sources_Function` and `Audio_Mix_Destination_Function` are gone from `5ed_types.h`.
 - `Audio_Control`, `Audio_Clip`, `Audio_System` and all `def_audio_*` functions are gone.
 - `the_music_control`, `music_start`, `music_stop` and `hit_sfx` are gone from `5ed_examples.cpp`.
