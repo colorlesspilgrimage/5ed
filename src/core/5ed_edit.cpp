@@ -250,7 +250,6 @@ edit_single(Thread_Context *tctx, Models *models, Editing_File *file,
 
 function void
 edit__apply_record_forward(Thread_Context *tctx, Models *models, Editing_File *file, Record *record, Edit_Behaviors behaviors_prototype){
-    // NOTE(allen): // NOTE(allen): // NOTE(allen): // NOTE(allen): // NOTE(allen):
     // Whenever you change this also change the backward version!
     
     switch (record->kind){
@@ -281,7 +280,6 @@ edit__apply_record_forward(Thread_Context *tctx, Models *models, Editing_File *f
 
 function void
 edit__apply_record_backward(Thread_Context *tctx, Models *models, Editing_File *file, Record *record, Edit_Behaviors behaviors_prototype){
-    // NOTE(allen): // NOTE(allen): // NOTE(allen): // NOTE(allen): // NOTE(allen):
     // Whenever you change this also change the forward version!
     
     switch (record->kind){

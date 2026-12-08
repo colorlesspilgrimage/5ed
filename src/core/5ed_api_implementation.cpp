@@ -235,16 +235,10 @@ buffer_seek_character_class(Application_Links *app, Buffer_ID buffer, Character_
         List_String_Const_u8 chunks_list = buffer_get_chunks(scratch, gap_buffer);
         
         if (chunks_list.node_count > 0){
-            // TODO(allen): If you are reading this comment, then I haven't revisited this to tighten it up yet.
-            // buffer_seek_character_class was originally implemented using the chunk indexer helper
-            // Buffer_Chunk_Position, and it was written when buffer chunks were in an array instead
-            // of the new method of listing strings in a linked list.
-            //   This should probably be implemented as a direct iteration-in-an-iteration that avoids the
-            // extra function calls and branches to achieve the iteration.  However, this is a very easy API to
-            // get wrong.  There are _a lot_ of opportunities for off by one errors and necessary code duplication,
-            // really tedious stuff.  Anyway, this is all just to say, cleaning this up would be really nice, but
-            // there are almost certainly lower hanging fruit with higher payoffs elsewhere... unless need to change
-            // this anyway or whatever.
+            // TODO(allen): buffer_seek_character_class still uses the chunk indexer helper
+            // Buffer_Chunk_Position, written when chunks were an array and not a linked list.
+            // A direct nested iteration would avoid the extra calls and branches, but the
+            // off by one cases make it easy to get wrong.
             String_Const_u8 chunk_mem[3] = {};
             String_Const_u8_Array chunks = {chunk_mem};
             for (Node_String_Const_u8 *node = chunks_list.first;

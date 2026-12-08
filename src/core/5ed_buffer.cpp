@@ -1,8 +1,6 @@
 // The 5ed base buffer data structure.
 
-//
 // Buffer low level operations
-//
 
 internal void
 write_cursor_with_index(Cursor_With_Index *positions, i32 *count, i64 pos){

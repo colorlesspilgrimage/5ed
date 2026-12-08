@@ -425,7 +425,7 @@ view_init(Thread_Context *tctx, Models *models, View *view, Editing_File *initia
     Assert(view->co != 0);
 }
 
-// TODO(allen): This doesn't make any sense!!!!!! COROUTINE SHUTDOWN? VIEW CLOSING? WADAFUQ?
+// TODO(allen): It is unclear what should happen here on coroutine shutdown or view closing.
 
 function b32
 view_close(Models *models, View *view){
