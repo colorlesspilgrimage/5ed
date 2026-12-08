@@ -10,6 +10,8 @@
 #define AGENT_MAX_SESSIONS 8
 #define AGENT_SCROLLBACK_LINES 5000
 #define AGENT_READ_PER_TICK KB(256)
+#define AGENT_MAX_TOUCHED_FILES 32
+#define AGENT_DOUBLE_CLICK_US 400000
 
 struct Agent_Session{
     b32 in_use;
@@ -37,6 +39,43 @@ struct Agent_Session{
     u8 *queue;
     u64 queue_size;
     u64 queue_cap;
+
+    // Where the screen was drawn last, for the mouse. Valid when draw_view is not 0.
+    View_ID draw_view;
+    Rect_f32 draw_region;
+    f32 cell_w;
+    f32 cell_h;
+
+    // The mouse. mouse_button is 1 more than the button the program was told is down (0 left, 1
+    // middle, 2 right), or 0 for none. last_cell_x and last_cell_y are the cell of the last motion reported.
+    i32 mouse_button;
+    i32 last_cell_x;
+    i32 last_cell_y;
+
+    // The selection. The ends are lines by id (term_line_id) and columns, so the selection stays
+    // with the text when the picture scrolls. sel_mode: 0 characters, 1 words, 2 lines.
+    b32 sel_active;
+    b32 sel_dragging;
+    b32 sel_alt; // made on the alternate screen
+    i32 sel_mode;
+    i64 sel_a_id;
+    i32 sel_a_col;
+    i64 sel_b_id;
+    i32 sel_b_col;
+    i64 sel_anchor_id; // the first click, for a drag by words or lines
+    i32 sel_anchor_first;
+    i32 sel_anchor_last;
+    u64 click_time;
+    i64 click_id;
+    i32 click_col;
+    i32 click_count;
+
+    // Files the program writes (config agent_open_touched_files).
+    Dir_Watch watch;
+    b32 watch_tried;
+    b32 watch_told;
+    i32 touched_count;
+    char *touched[AGENT_MAX_TOUCHED_FILES];
 };
 
 global Agent_Session agent_sessions[AGENT_MAX_SESSIONS];

@@ -35,6 +35,25 @@ struct Pty_Handles{
     b32 exited;
 };
 
+// A recursive watch for files written under a directory, for the agent panes. The fields are the
+// platform's.
+struct Dir_Watch{
+    b32 active; // system_dirwatch_open succeeded and system_dirwatch_close has not run
+    i32 fd;
+    i32 count;
+    i32 cap;
+    i32 *wds;
+    char **dirs;
+    char **pending; // text files found in a directory that was created, not reported yet
+    i32 pending_first;
+    i32 pending_count;
+    i32 pending_cap;
+    b32 truncated; // some directories are not watched: there were too many
+    u8 buf[8192];
+    i64 buf_size;
+    i64 buf_pos;
+};
+
 typedef i32 System_Path_Code;
 enum{
     SystemPath_CurrentDirectory,

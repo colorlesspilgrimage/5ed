@@ -101,6 +101,8 @@ term_reset_modes(Term *term){
     term->app_keypad = false;
     term->bracketed_paste = false;
     term->focus_events = false;
+    term->mouse_mode = 0;
+    term->mouse_encoding = 0;
     term->mouse_tracking = false;
     term->sync_output = false;
     term->charset[0] = 'B';
@@ -185,6 +187,7 @@ global_const u32 term_dec_graphics[32] = {
 
 function void
 term_sb_push(Term *term, Term_Cell *line, i32 width){
+    term->sb_pushed += 1;
     if (term->sb_max == 0){
         free(line);
         return;
@@ -525,9 +528,24 @@ term_set_mode(Term *term, i32 mode, b32 priv, b32 on){
         case 2004: term->bracketed_paste = on; break;
         case 1004: term->focus_events = on; break;
         case 2026: term->sync_output = on; break;
-        case 1000: case 1002: case 1003: case 1006: case 1005: case 1015:
+        case 1000: case 1002: case 1003:
         {
-            term->mouse_tracking = on;
+            if (on){
+                term->mouse_mode = mode;
+            }
+            else if (term->mouse_mode == mode){
+                term->mouse_mode = 0;
+            }
+            term->mouse_tracking = (term->mouse_mode != 0);
+        }break;
+        case 1005: case 1006: case 1015:
+        {
+            if (on){
+                term->mouse_encoding = mode;
+            }
+            else if (term->mouse_encoding == mode){
+                term->mouse_encoding = 0;
+            }
         }break;
         default: break;
     }
@@ -550,6 +568,8 @@ term_mode_state(Term *term, i32 mode, b32 priv){
         case 2004: return(term->bracketed_paste ? 1 : 2);
         case 1004: return(term->focus_events ? 1 : 2);
         case 2026: return(term->sync_output ? 1 : 2);
+        case 1000: case 1002: case 1003: return(term->mouse_mode == mode ? 1 : 2);
+        case 1005: case 1006: case 1015: return(term->mouse_encoding == mode ? 1 : 2);
     }
     return(0);
 }
@@ -1250,6 +1270,37 @@ term_view_line(Term *term, i32 r, i32 offset, i32 *width_out){
     return(term_rows(term)[r]);
 }
 
+i64
+term_line_id(Term *term, i32 r, i32 offset){
+    if (term->using_alt){
+        return(r);
+    }
+    offset = clamp(0, offset, term->sb_count);
+    return(term->sb_pushed - offset + r);
+}
+
+Term_Cell*
+term_line_by_id(Term *term, i64 id, i32 *width_out){
+    if (term->using_alt){
+        if (id < 0 || id >= term->rows){
+            return(0);
+        }
+        *width_out = term->cols;
+        return(term_rows(term)[id]);
+    }
+    i64 oldest = term->sb_pushed - term->sb_count;
+    if (id < oldest || id >= term->sb_pushed + term->rows){
+        return(0);
+    }
+    if (id < term->sb_pushed){
+        i32 slot = (term->sb_start + (i32)(id - oldest)) % term->sb_max;
+        *width_out = term->sb_widths[slot];
+        return(term->sb_lines[slot]);
+    }
+    *width_out = term->cols;
+    return(term_rows(term)[id - term->sb_pushed]);
+}
+
 ////////////////////////////////
 
 function u32
@@ -1295,6 +1346,149 @@ term_line_to_utf8(Term_Cell *cells, i32 width, u8 *out, u32 max){
         }
         n += term_utf8_encode(ch, out + n);
     }
+    return(n);
+}
+
+u32
+term_select_text(Term *term, i64 id0, i32 col0, i64 id1, i32 col1, u8 *out, u32 max){
+    if (id1 < id0 || (id1 == id0 && col1 < col0)){
+        i64 ti = id0; id0 = id1; id1 = ti;
+        i32 tc = col0; col0 = col1; col1 = tc;
+    }
+    u32 n = 0;
+    for (i64 id = id0; id <= id1; id += 1){
+        i32 width = 0;
+        Term_Cell *cells = term_line_by_id(term, id, &width);
+        i32 first = (id == id0) ? col0 : 0;
+        i32 last = (id == id1) ? col1 : width - 1;
+        if (cells != 0 && width > 0){
+            first = clamp(0, first, width - 1);
+            last = clamp(0, last, width - 1);
+            // Take the whole of a wide character.
+            if (first > 0 && (cells[first].attr & TermAttr_WideTail) != 0){
+                first -= 1;
+            }
+            if (last + 1 < width && (cells[last + 1].attr & TermAttr_WideTail) != 0){
+                last += 1;
+            }
+            if (first <= last && n + 4 < max){
+                n += term_line_to_utf8(cells + first, last - first + 1, out + n, max - n - 1);
+            }
+        }
+        if (id < id1 && n + 1 < max){
+            out[n] = '\n';
+            n += 1;
+        }
+    }
+    return(n);
+}
+
+function b32
+term_is_word_cell(Term_Cell *cell){
+    u32 ch = cell->ch;
+    if (ch == 0 || ch == ' '){
+        return(false);
+    }
+    if (ch < 0x80){
+        return((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+               ch == '_' || ch == '-' || ch == '.' || ch == '/' || ch == '~');
+    }
+    return(true);
+}
+
+void
+term_word_range(Term_Cell *cells, i32 width, i32 col, i32 *first, i32 *last){
+    col = clamp(0, col, width - 1);
+    b32 word = term_is_word_cell(&cells[col]);
+    b32 blank = (cells[col].ch == 0 || cells[col].ch == ' ');
+    i32 a = col;
+    i32 b = col;
+    for (;;){
+        if (a == 0){
+            break;
+        }
+        Term_Cell *cell = &cells[a - 1];
+        b32 same = (cell->attr & TermAttr_WideTail) != 0 || (word ? term_is_word_cell(cell) : (blank ? (cell->ch == 0 || cell->ch == ' ') : (!term_is_word_cell(cell) && cell->ch != 0 && cell->ch != ' ')));
+        if (!same){
+            break;
+        }
+        a -= 1;
+    }
+    for (;;){
+        if (b + 1 >= width){
+            break;
+        }
+        Term_Cell *cell = &cells[b + 1];
+        b32 same = (cell->attr & TermAttr_WideTail) != 0 || (word ? term_is_word_cell(cell) : (blank ? (cell->ch == 0 || cell->ch == ' ') : (!term_is_word_cell(cell) && cell->ch != 0 && cell->ch != ' ')));
+        if (!same){
+            break;
+        }
+        b += 1;
+    }
+    *first = a;
+    *last = b;
+}
+
+////////////////////////////////
+
+u32
+term_encode_mouse(Term *term, i32 kind, i32 button, u32 mods, i32 x, i32 y, u8 *out, u32 max){
+    if (term->mouse_mode == 0 || max < 32){
+        return(0);
+    }
+    if (kind == TermMouse_Motion){
+        if (term->mouse_mode == 1000){
+            return(0);
+        }
+        if (term->mouse_mode == 1002 && button < 0){
+            return(0);
+        }
+    }
+    i32 code = 0;
+    switch (kind){
+        case TermMouse_WheelUp: code = 64; break;
+        case TermMouse_WheelDown: code = 65; break;
+        default:
+        {
+            code = (button < 0) ? 3 : clamp(0, button, 2);
+        }break;
+    }
+    b32 sgr = (term->mouse_encoding == 1006);
+    if (kind == TermMouse_Release && !sgr){
+        code = 3;
+    }
+    if ((mods & TermMod_Shift) != 0){ code += 4; }
+    if ((mods & TermMod_Alt) != 0){ code += 8; }
+    if ((mods & TermMod_Control) != 0){ code += 16; }
+    if (kind == TermMouse_Motion){ code += 32; }
+    x = Max(x, 0) + 1;
+    y = Max(y, 0) + 1;
+    char text[64];
+    if (sgr){
+        i32 n = snprintf(text, sizeof(text), "\x1b[<%d;%d;%d%c", code, x, y, (kind == TermMouse_Release) ? 'm' : 'M');
+        memcpy(out, text, (size_t)n);
+        return((u32)n);
+    }
+    if (term->mouse_encoding == 1015){
+        i32 n = snprintf(text, sizeof(text), "\x1b[%d;%d;%dM", code + 32, x, y);
+        memcpy(out, text, (size_t)n);
+        return((u32)n);
+    }
+    u32 n = 0;
+    out[n++] = 0x1b;
+    out[n++] = '[';
+    out[n++] = 'M';
+    out[n++] = (u8)(code + 32);
+    if (term->mouse_encoding == 1005){
+        n += term_utf8_encode((u32)(x + 32), out + n);
+        n += term_utf8_encode((u32)(y + 32), out + n);
+        return(n);
+    }
+    if (x + 32 > 255 || y + 32 > 255){
+        return(0);
+    }
+    out[n++] = (u8)(x + 32);
+    out[n++] = (u8)(y + 32);
     return(n);
 }
 

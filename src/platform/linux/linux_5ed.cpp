@@ -75,6 +75,8 @@ struct Linux_Input_Chunk_Transient {
     b8 mouse_l_release;
     b8 mouse_r_press;
     b8 mouse_r_release;
+    b8 mouse_m_press;
+    b8 mouse_m_release;
     i8 mouse_wheel;
     b8 trying_to_kill;
 };
@@ -84,6 +86,7 @@ struct Linux_Input_Chunk_Persistent {
     Input_Modifier_Set_Fixed modifiers;
     b8 mouse_l;
     b8 mouse_r;
+    b8 mouse_m;
     b8 mouse_out_of_window;
 };
 
@@ -342,6 +345,7 @@ system_fatal_error(char *msg){
 
 #include "platform/linux/linux_5ed_functions.cpp"
 #include "platform/linux/linux_5ed_pty.cpp"
+#include "platform/linux/linux_5ed_dirwatch.cpp"
 
 #include <GL/gl.h>
 #include "platform/opengl/5ed_opengl_defines.h"
@@ -1311,6 +1315,11 @@ linux_handle_x11_events() {
                         
                     } break;
                     
+                    case Button2: {
+                        linuxvars.input.trans.mouse_m_press = true;
+                        linuxvars.input.pers.mouse_m = true;
+                    } break;
+                    
                     case Button3: {
                         linuxvars.input.trans.mouse_r_press = true;
                         linuxvars.input.pers.mouse_r = true;
@@ -1336,6 +1345,11 @@ linux_handle_x11_events() {
                         XUngrabPointer(linuxvars.dpy, CurrentTime);
                     } break;
                     
+                    case Button2: {
+                        linuxvars.input.trans.mouse_m_release = true;
+                        linuxvars.input.pers.mouse_m = false;
+                    } break;
+                    
                     case Button3: {
                         linuxvars.input.trans.mouse_r_release = true;
                         linuxvars.input.pers.mouse_r = false;
@@ -1347,6 +1361,7 @@ linux_handle_x11_events() {
             case FocusOut: {
                 linuxvars.input.pers.mouse_l = false;
                 linuxvars.input.pers.mouse_r = false;
+                linuxvars.input.pers.mouse_m = false;
                 block_zero_struct(&linuxvars.input.pers.modifiers);
             } break;
             
@@ -1630,10 +1645,13 @@ main(int argc, char **argv){
         input.mouse.p = linuxvars.input.pers.mouse;
         input.mouse.l = linuxvars.input.pers.mouse_l;
         input.mouse.r = linuxvars.input.pers.mouse_r;
+        input.mouse.m = linuxvars.input.pers.mouse_m;
         input.mouse.press_l = linuxvars.input.trans.mouse_l_press;
         input.mouse.release_l = linuxvars.input.trans.mouse_l_release;
         input.mouse.press_r = linuxvars.input.trans.mouse_r_press;
         input.mouse.release_r = linuxvars.input.trans.mouse_r_release;
+        input.mouse.press_m = linuxvars.input.trans.mouse_m_press;
+        input.mouse.release_m = linuxvars.input.trans.mouse_m_release;
         input.mouse.wheel = linuxvars.input.trans.mouse_wheel;
         
         Application_Step_Result result = app_step(&linuxvars.tctx, &render_target, base_ptr, &input);

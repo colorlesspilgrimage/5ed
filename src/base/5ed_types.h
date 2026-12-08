@@ -237,10 +237,13 @@ enum{
 struct Mouse_State{
     b8 l;
     b8 r;
+    b8 m;
     b8 press_l;
     b8 press_r;
+    b8 press_m;
     b8 release_l;
     b8 release_r;
+    b8 release_m;
     b8 out_of_window;
     i32 wheel;
     union{

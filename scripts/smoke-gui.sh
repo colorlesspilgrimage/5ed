@@ -273,6 +273,10 @@ printf 'ready: '
 read line
 echo "$line" > "$AGENT_OUT/line.txt"
 echo "edited by the agent" > "$AGENT_OUT/${AGENT_FILE:-notes.txt}"
+if [ -n "${AGENT_CREATE:-}" ]; then
+    sleep 1
+    echo "made by the agent" > "$AGENT_OUT/$AGENT_CREATE"
+fi
 sleep 300
 AGENT
 chmod +x "$WORK/agent/agent.sh"
@@ -367,6 +371,185 @@ if [ "$(cat "$WORK/agent/a.txt")" != "aaa" ]; then
 fi
 echo "PASS: follow: the editor panel showed the file the agent changed"
 quit_5ed "follow"
+
+# 6e. Files the agent makes. With agent_open_touched_files the pane opens a text file that the
+# agent writes and that is not open, and with follow mode the editor panel shows it. The agent
+# rewrites a.txt, which is open, and then makes created.txt. The first panel shows created.txt,
+# so a key typed there lands in it.
+printf 'aaa\n' > "$WORK/agent/a.txt"
+rm -f "$WORK/agent/created.txt" "$WORK/agent/size.txt" "$WORK/agent/line.txt"
+sed '/^agents = {/,$d;s/^agent_follow_edits = false;/agent_follow_edits = true;/;s/^agent_open_touched_files = false;/agent_open_touched_files = true;/' "$BUILD/config.5ed" > "$WORK/config/5ed/config.5ed"
+cat >> "$WORK/config/5ed/config.5ed" << CONFIG
+agents = {
+    .fake = { .command = "$WORK/agent/agent.sh", .env = { .AGENT_OUT = "$WORK/agent", .AGENT_FILE = "a.txt", .AGENT_CREATE = "created.txt" } },
+};
+CONFIG
+grep -q '^agent_open_touched_files = true;' "$WORK/config/5ed/config.5ed" || fail "could not set agent_open_touched_files"
+start_5ed "$WORK/agent" "$WORK/agent/a.txt"
+"$BUILD/xtest_keys" alt+a || fail "xtest_keys"
+wait_idle
+"$BUILD/xtest_keys" Return || fail "xtest_keys"
+wait_for 30 agent_started || fail "touched: the agent did not start"
+wait_idle
+"$BUILD/xtest_keys" type:hello Return || fail "xtest_keys"
+touched_made() {
+    [ -s "$WORK/agent/created.txt" ]
+}
+wait_for 30 touched_made || fail "touched: the agent did not make created.txt"
+wait_idle
+sleep 2
+"$BUILD/xtest_keys" ctrl+comma Z ctrl+s || fail "xtest_keys"
+touched_saved() {
+    [ "$(cat "$WORK/agent/created.txt")" = "Zmade by the agent" ]
+}
+wait_for 30 touched_saved
+if ! touched_saved; then
+    fail "touched: created.txt holds '$(cat "$WORK/agent/created.txt")', expected 'Zmade by the agent': the pane did not open the file the agent made"
+fi
+echo "PASS: touched files: the file the agent made was opened and shown"
+quit_5ed "touched files"
+
+# 6f. Mouse reporting. The agent turns on button reporting in the SGR encoding, and writes the
+# bytes it gets, one per line in hex. A click, a drag and a wheel step in the pane must reach it.
+cat > "$WORK/agent/mouse.sh" << 'AGENT'
+#!/bin/sh
+stty size > "$AGENT_OUT/size.txt"
+stty raw -echo
+printf '\033[?1002h\033[?1006h'
+echo ready > "$AGENT_OUT/mouse-ready.txt"
+while :; do
+    byte=$(dd bs=1 count=1 2> /dev/null | od -An -tx1)
+    echo $byte >> "$AGENT_OUT/mouse.txt"
+done
+AGENT
+chmod +x "$WORK/agent/mouse.sh"
+rm -f "$WORK/agent/mouse.txt" "$WORK/agent/mouse-ready.txt" "$WORK/agent/size.txt"
+sed '/^agents = {/,$d' "$BUILD/config.5ed" > "$WORK/config/5ed/config.5ed"
+cat >> "$WORK/config/5ed/config.5ed" << CONFIG
+agents = {
+    .mouse = { .command = "$WORK/agent/mouse.sh", .env = { .AGENT_OUT = "$WORK/agent" } },
+};
+CONFIG
+start_5ed "$WORK/agent" "$WORK/agent/a.txt"
+"$BUILD/xtest_keys" alt+a || fail "xtest_keys"
+wait_idle
+"$BUILD/xtest_keys" Return || fail "xtest_keys"
+mouse_ready() {
+    [ -s "$WORK/agent/mouse-ready.txt" ]
+}
+wait_for 30 mouse_ready || fail "mouse: the program did not start"
+wait_idle
+sleep 1
+read -r mouse_rows mouse_cols < "$WORK/agent/size.txt"
+"$BUILD/xtest_keys" mouse:move:300,300 mouse:down:1 mouse:move:340,340 mouse:up:1 mouse:wheel:up || fail "xtest_keys"
+# What the program got, as text.
+mouse_text() {
+    tr -d ' \n' < "$WORK/agent/mouse.txt" 2> /dev/null | sed 's/\(..\)/\\x\1/g' | xargs -0 printf '%b' 2> /dev/null | tr '\033' '^'
+}
+mouse_complete() {
+    mouse_text | grep -q '\^\[<64;'
+}
+wait_for 30 mouse_complete
+got=$(mouse_text)
+case "$got" in
+    '^[<0;'*M*'^[<32;'*M*'^[<0;'*m*'^[<64;'*M) ;;
+    *) fail "mouse: the program got '$got', expected a press, a drag, a release and a wheel step in the SGR encoding" ;;
+esac
+press_col=$(printf '%s' "$got" | sed -n 's/^\^\[<0;\([0-9]*\);\([0-9]*\)M.*/\1/p')
+press_row=$(printf '%s' "$got" | sed -n 's/^\^\[<0;\([0-9]*\);\([0-9]*\)M.*/\2/p')
+if [ -z "$press_col" ] || [ "$press_col" -lt 1 ] || [ "$press_col" -gt "$mouse_cols" ] || [ "$press_row" -lt 1 ] || [ "$press_row" -gt "$mouse_rows" ]; then
+    fail "mouse: the press is at column '$press_col' row '$press_row', outside the $mouse_cols by $mouse_rows screen"
+fi
+echo "PASS: mouse reporting: a press, a drag, a release and a wheel step reached the program (press at column $press_col, row $press_row)"
+# With Shift held the click is the editor's: the program gets nothing more.
+before=$(wc -l < "$WORK/agent/mouse.txt")
+"$BUILD/xtest_keys" hold:shift mouse:move:300,200 mouse:down:1 mouse:move:340,200 mouse:up:1 release:shift || fail "xtest_keys"
+sleep 2
+after=$(wc -l < "$WORK/agent/mouse.txt")
+if [ "$before" != "$after" ]; then
+    fail "mouse: a click with Shift held reached the program ($before bytes before, $after after)"
+fi
+echo "PASS: mouse reporting: a click with Shift held did not reach the program"
+quit_5ed "mouse reporting"
+
+# 6g. Selection. The agent fills its screen with the same line of two words, which is as wide as the
+# pane (19 columns here: the agent pane is the middle one of three panels, from x 200 to 400), and
+# then reads lines. A double click selects a word, a triple click a line, a drag part of the line;
+# Control+Shift+C copies and Control+Shift+V pastes into the program, which writes what it read to
+# a file.
+cat > "$WORK/agent/select.sh" << 'AGENT'
+#!/bin/sh
+rows=$(stty size | cut -d' ' -f1)
+printf '\033[2J\033[H'
+i=1
+while [ "$i" -le "$rows" ]; do
+    printf 'abcdefghij klmnopq'
+    i=$((i + 1))
+    [ "$i" -le "$rows" ] && printf '\r\n'
+done
+echo ready > "$AGENT_OUT/select-ready.txt"
+while :; do
+    IFS= read -r line
+    printf '%s\n' "$line" >> "$AGENT_OUT/select.txt"
+done
+AGENT
+chmod +x "$WORK/agent/select.sh"
+rm -f "$WORK/agent/select.txt" "$WORK/agent/select-ready.txt"
+sed '/^agents = {/,$d' "$BUILD/config.5ed" > "$WORK/config/5ed/config.5ed"
+cat >> "$WORK/config/5ed/config.5ed" << CONFIG
+agents = {
+    .select = { .command = "$WORK/agent/select.sh", .env = { .AGENT_OUT = "$WORK/agent" } },
+};
+CONFIG
+start_5ed "$WORK/agent" "$WORK/agent/a.txt"
+"$BUILD/xtest_keys" alt+a || fail "xtest_keys"
+wait_idle
+"$BUILD/xtest_keys" Return || fail "xtest_keys"
+select_ready() {
+    [ -s "$WORK/agent/select-ready.txt" ]
+}
+wait_for 30 select_ready || fail "select: the program did not start"
+wait_idle
+sleep 1
+# Double click in the first word: it is selected, with no space.
+"$BUILD/xtest_keys" mouse:move:258,300 mouse:double:1 ctrl+shift+c ctrl+shift+v Return || fail "xtest_keys"
+select_word_done() {
+    [ -s "$WORK/agent/select.txt" ]
+}
+wait_for 30 select_word_done
+word=$(sed -n 1p "$WORK/agent/select.txt")
+if [ "$word" != "abcdefghij" ]; then
+    fail "select: a double click gave '$word', expected the word 'abcdefghij'"
+fi
+echo "PASS: selection: a double click selected the word '$word', and copy and paste moved it"
+# Triple click: the whole line.
+"$BUILD/xtest_keys" mouse:move:258,300 mouse:triple:1 ctrl+shift+c ctrl+shift+v Return || fail "xtest_keys"
+select_line_done() {
+    [ "$(wc -l < "$WORK/agent/select.txt")" -ge 2 ]
+}
+wait_for 30 select_line_done
+line=$(sed -n 2p "$WORK/agent/select.txt")
+if [ "$line" != "abcdefghij klmnopq" ]; then
+    fail "select: a triple click gave '$line', expected the whole line"
+fi
+echo "PASS: selection: a triple click selected the line"
+# A drag across part of a line. The text is part of the line and has a space in it.
+"$BUILD/xtest_keys" mouse:move:238,300 mouse:down:1 mouse:move:300,300 mouse:move:358,300 mouse:up:1 ctrl+shift+c ctrl+shift+v Return || fail "xtest_keys"
+select_drag_done() {
+    [ "$(wc -l < "$WORK/agent/select.txt")" -ge 3 ]
+}
+wait_for 30 select_drag_done
+part=$(sed -n 3p "$WORK/agent/select.txt")
+case "abcdefghij klmnopq" in
+    *"$part"*) ;;
+    *) fail "select: a drag gave '$part', which is not part of the line" ;;
+esac
+case "$part" in
+    *" "*) ;;
+    *) fail "select: a drag over 120 pixels gave '$part', expected text over the space of the line" ;;
+esac
+echo "PASS: selection: a drag selected '$part'"
+quit_5ed "selection"
 
 # 6c. Build and jump (the worked example of docs/buffers-and-jumps.md). Alt+M runs build.sh,
 # whose output names target.txt:2:1. Alt+Shift+M goes to the first jump, and a typed letter lands

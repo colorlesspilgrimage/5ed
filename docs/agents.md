@@ -49,7 +49,7 @@ The pane sends every key to the program: letters, `Control` and `Alt` combinatio
 | `Control+,` | `change_active_panel` | Moves the focus to the next panel. This is how you leave the pane. |
 | `Control+Shift+,` | `change_active_panel_backwards` | Moves the focus to the previous panel. |
 | `Control+Shift+V`, `Shift+Insert` | `agent_paste` | Pastes the clipboard. |
-| `Control+Shift+C` | `agent_copy_screen` | Copies the text of the screen to the clipboard. |
+| `Control+Shift+C` | `agent_copy_screen` | Copies the selected text. With nothing selected, it copies the text of the screen. |
 | `Control+Shift+F` | `agent_follow_toggle` | Turns follow mode on or off (see below). |
 | `Shift+PageUp`, `Shift+PageDown` | `agent_scroll_page_up`, `agent_scroll_page_down` | Scroll through the output the program already wrote. |
 | `Control+Shift+W` | `agent_close` | Closes the pane. |
@@ -58,7 +58,23 @@ The pane sends every key to the program: letters, `Control` and `Alt` combinatio
 
 The map has no other keys. In particular, `Control+K`, `Control+U`, `Control+R` and the other keys that a shell or an agent uses go to the program. Use `Control+,` to get back to your files, and the usual keys work there.
 
-The mouse wheel scrolls the output back. A line shows how many lines back you are. Typing a key takes you to the end. When the program draws a full screen of its own (an editor, a pager), there is no history to scroll, and the wheel sends the arrow keys to the program instead.
+The mouse wheel scrolls the output back. A line shows how many lines back you are. Typing a key takes you to the end. When the program draws a full screen of its own (an editor, a pager), there is no history to scroll, and the wheel sends the arrow keys to the program instead. A program that asked for the mouse gets the wheel instead (see below).
+
+### The mouse
+
+A program can ask the terminal to report the mouse: `vim`, `htop`, `tmux` and many agent screens do. When it has, a click, a drag, a release and a wheel step in the pane go to the program, at the cell where they happened, with `Shift`, `Alt` and `Control` as the program sees them. All three buttons are reported. 5ed speaks the common encodings (the classic bytes, UTF-8, urxvt and SGR) and the modes of the program: buttons only, buttons with a drag, or all motion. All motion is reported only while the pane has the focus.
+
+Hold `Shift` while you click to ignore the program's request and select text instead, as in `xterm`. `Control` with the wheel still changes the text size.
+
+When the program has not asked for the mouse, the mouse selects text:
+
+- Press the left button and drag to select. The text is highlighted in the highlight color of the theme. Dragging above or below the pane scrolls the output.
+- A double click selects a word: letters, digits and `_ - . / ~`. Drag after it to extend by words.
+- A triple click selects a line. Drag after it to extend by lines.
+- A click without a drag removes the selection, and so does typing a key into the program or a change of screen (the program started or left a full screen).
+- `Control+Shift+C` (`agent_copy_screen`) copies the selection to the clipboard. The selection is not copied when you release the button, so it does not replace the clipboard unless you ask. With no selection, the command copies the screen.
+
+The selection follows the text when new output scrolls the picture, and it can reach into the scrollback. The text is copied line by line, without the spaces at the end of a line. A long line that the program wrapped at the edge of the pane is copied as several lines, because the pane does not reflow.
 
 A paste reaches the program as a paste when it asked for that (most agents do), so a multi-line text does not run line by line. Otherwise a new line in the text is sent as `Enter`.
 
@@ -78,7 +94,17 @@ A buffer that has unsaved changes is never touched. 5ed prints "Modified externa
 - Keep your text: save it, and your version replaces the agent's.
 - Take the agent's version: `reload_from_disk` replaces the buffer with the file as one edit. Undo brings your unsaved text back.
 
-The reload is on by default. Set `reload_changed_files = false;` in `config.5ed` to go back to the old behaviour, where 5ed only prints a message. See [Configuration](config.md). Files that are not open are not opened by 5ed when an agent changes them. Open them with the usual commands.
+The reload is on by default. Set `reload_changed_files = false;` in `config.5ed` to go back to the old behaviour, where 5ed only prints a message. See [Configuration](config.md). Files that are not open are not opened by 5ed when an agent changes them, unless you ask for it (next section).
+
+### Open the files the agent makes
+
+Set `agent_open_touched_files = true;` in `config.5ed` and 5ed opens a text file that the agent writes and that is not open yet. It is off by default. 5ed watches the directory the agent runs in (its `cwd`) and the directories below it. It opens a file when the program has finished writing it or has moved it into place. The file opens as a buffer. It does not take a panel, so it does not move you. With [follow mode](#follow-mode) on, the editor panel shows it. A message in `*messages*` names each file it opened.
+
+- Only text files are opened: not larger than 2 MB, with no NUL byte in the first 8 KB. Names that start with `.` and names that end with `~` are left out.
+- Directories that start with `.` (such as `.git`) are not watched, nor are the dependency and cache directories that Node and Python create.
+- A pane opens at most 32 files. A file it opened once is not opened again after you close it.
+- At most 4096 directories are watched. A message says when a tree is larger.
+- It sees files that the agent writes. It cannot see files the agent only reads. A file that is open is not affected: the reload above handles it.
 
 ### Follow mode
 
@@ -98,7 +124,7 @@ It behaves like `xterm` for the programs that matter here. It does 16, 256 and t
 
 It does not do these:
 
-- The mouse is not sent to the program, and there is no selection with the mouse. Use `agent_copy_screen`.
+- Mouse reports are sent for the focused pane only (a program that asks for all motion gets no hover reports while another panel has the focus).
 - Text is not reflowed when you resize the pane. Lines keep their place at the top left.
 - Italic and blinking text are drawn as plain text. Accents and other combining characters are dropped.
 - Images (sixel and the like) and hyperlinks are not shown.

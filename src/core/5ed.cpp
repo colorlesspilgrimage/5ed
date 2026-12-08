@@ -368,7 +368,7 @@ app_step(Thread_Context *tctx, Render_Target *target, void *base_ptr, Applicatio
         event.mouse.modifiers = copy_modifier_set(scratch, &modifiers);
         push_input_event(scratch, &input_list, &event);
     }
-    else if (input->mouse.release_l){
+    if (input->mouse.release_l){
         Input_Event event = {};
         event.kind = InputEventKind_MouseButtonRelease;
         event.mouse.code = MouseCode_Left;
@@ -384,10 +384,26 @@ app_step(Thread_Context *tctx, Render_Target *target, void *base_ptr, Applicatio
         event.mouse.modifiers = copy_modifier_set(scratch, &modifiers);
         push_input_event(scratch, &input_list, &event);
     }
-    else if (input->mouse.release_r){
+    if (input->mouse.release_r){
         Input_Event event = {};
         event.kind = InputEventKind_MouseButtonRelease;
         event.mouse.code = MouseCode_Right;
+        event.mouse.p = input->mouse.p;
+        event.mouse.modifiers = copy_modifier_set(scratch, &modifiers);
+        push_input_event(scratch, &input_list, &event);
+    }
+    if (input->mouse.press_m){
+        Input_Event event = {};
+        event.kind = InputEventKind_MouseButton;
+        event.mouse.code = MouseCode_Middle;
+        event.mouse.p = input->mouse.p;
+        event.mouse.modifiers = copy_modifier_set(scratch, &modifiers);
+        push_input_event(scratch, &input_list, &event);
+    }
+    if (input->mouse.release_m){
+        Input_Event event = {};
+        event.kind = InputEventKind_MouseButtonRelease;
+        event.mouse.code = MouseCode_Middle;
         event.mouse.p = input->mouse.p;
         event.mouse.modifiers = copy_modifier_set(scratch, &modifiers);
         push_input_event(scratch, &input_list, &event);

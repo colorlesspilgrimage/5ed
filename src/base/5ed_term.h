@@ -3,7 +3,7 @@
 // grid to draw it, and writes the bytes of term_take_reply and term_encode_key to the pty.
 // The model is xterm, as far as full-screen programs need it: cursor movement, SGR colors
 // (16, 256 and true color), the alternate screen, scroll regions, scrollback, DEC line drawing,
-// bracketed paste, wide characters and resize. It has no mouse reporting, no reflow on resize
+// bracketed paste, mouse reporting, wide characters and resize. It has no reflow on resize
 // and no combining characters (they are dropped).
 
 #if !defined(FIVEED_TERM_H)
@@ -104,7 +104,9 @@ struct Term{
     b32 app_keypad;
     b32 bracketed_paste;
     b32 focus_events;
-    b32 mouse_tracking; // some mouse mode is on; 5ed does not report the mouse
+    i32 mouse_mode; // 0 off, 1000 buttons and wheel, 1002 also motion with a button down, 1003 all motion
+    i32 mouse_encoding; // 0 the classic bytes, 1005 UTF-8, 1006 SGR, 1015 urxvt
+    b32 mouse_tracking; // mouse_mode is not 0
     b32 sync_output;
 
     // Character sets: 'B' is ASCII and '0' is DEC special graphics (line drawing).
@@ -117,6 +119,7 @@ struct Term{
     i32 sb_count;
     i32 sb_start;
     i32 sb_max;
+    i64 sb_pushed; // how many lines ever went to the scrollback. See term_line_id.
 
     // Parser.
     Term_Parse_State state;
@@ -170,6 +173,32 @@ u32 term_encode_key(Term *term, Key_Code code, u32 mods, u8 *out, u32 max);
 // term_paste_begin, the text and term_paste_end. Both are empty unless bracketed paste is on.
 u32 term_paste_begin(Term *term, u8 *out, u32 max);
 u32 term_paste_end(Term *term, u8 *out, u32 max);
+
+// Mouse reporting. kind is a TermMouse_ value. button is 0 left, 1 middle, 2 right, or -1 for
+// none (a motion with no button down). x and y are cells counted from 0. Returns 0 when the
+// program has not asked for this event: the mode is off, or it is a motion the mode does not
+// report, or the position does not fit the encoding.
+enum{
+    TermMouse_Press,
+    TermMouse_Release,
+    TermMouse_Motion,
+    TermMouse_WheelUp,
+    TermMouse_WheelDown,
+};
+u32 term_encode_mouse(Term *term, i32 kind, i32 button, u32 mods, i32 x, i32 y, u8 *out, u32 max);
+
+// Lines have an id that stays with the text when the picture scrolls, for a selection. On the
+// main screen, the id of row r when scrolled back by offset lines is sb_pushed - offset + r.
+// On the alternate screen it is r.
+i64 term_line_id(Term *term, i32 r, i32 offset);
+// The line with this id, or 0 when it has left the scrollback or is not on the screen.
+Term_Cell* term_line_by_id(Term *term, i64 id, i32 *width_out);
+// The text from (id0, col0) to (id1, col1), both included, in either order, as UTF-8 with a new
+// line between the lines and no trailing spaces on them. Returns the size.
+u32 term_select_text(Term *term, i64 id0, i32 col0, i64 id1, i32 col1, u8 *out, u32 max);
+// The columns of the word at col of the line, or of the run of spaces. A word is letters,
+// digits and _ - . / ~.
+void term_word_range(Term_Cell *cells, i32 width, i32 col, i32 *first, i32 *last);
 
 // The width of a code point in cells: 0, 1 or 2.
 i32 term_char_width(u32 code);

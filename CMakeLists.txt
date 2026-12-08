@@ -260,6 +260,11 @@ add_executable(test_pty EXCLUDE_FROM_ALL
     src/platform/linux/tests/5ed_pty_test.cpp)
 target_link_libraries(test_pty PRIVATE 5ed_common)
 
+# Directory watch test: files written under a directory, through linux_5ed_dirwatch.cpp. Not part of ALL.
+add_executable(test_dirwatch EXCLUDE_FROM_ALL
+    src/platform/linux/tests/5ed_dirwatch_test.cpp)
+target_link_libraries(test_dirwatch PRIVATE 5ed_common)
+
 # Base unit tests: each compares a rewritten base function with a copy of the
 # code it replaced. Not part of ALL.
 foreach(unit table date_time escapes)
@@ -301,7 +306,7 @@ endif()
 
 enable_testing()
 add_custom_target(build-tests)
-add_dependencies(build-tests test_project_file test_command_line test_buffer_undo test_reload test_api test_code_index test_lexer test_layout_lookup test_golden test_lexer_golden test_term test_pty test_table test_date_time test_escapes)
+add_dependencies(build-tests test_project_file test_command_line test_buffer_undo test_reload test_api test_code_index test_lexer test_layout_lookup test_golden test_lexer_golden test_term test_pty test_dirwatch test_table test_date_time test_escapes)
 
 add_test(NAME check-commands
     COMMAND ${PROJECT_SOURCE_DIR}/scripts/check-commands.sh ${PROJECT_SOURCE_DIR})
@@ -364,6 +369,7 @@ if(FIVEED_GUI)
     add_test(NAME glx-fail COMMAND test_glx_fail)
     add_test(NAME icon COMMAND test_icon)
     add_test(NAME pty COMMAND test_pty)
+    add_test(NAME dirwatch COMMAND test_dirwatch)
     add_test(NAME check-structure
         COMMAND ${PROJECT_SOURCE_DIR}/scripts/check-structure.sh ${PROJECT_SOURCE_DIR} ${CMAKE_BINARY_DIR})
     add_test(NAME test-check-structure
