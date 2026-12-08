@@ -1,6 +1,6 @@
 # Roadmap
 
-Status: 5ed 0.1.0 builds and runs on x86-64 Linux (X11/GLX, GCC, CMake). Done: items 1 to 5, 7 and 9, most of 8 and of 10. Open: Wayland (6), the rest of quality (8) and documentation (10), agent panes (11). See `git log`. `SHRINK_PLAN.md` has the numbers and the history of the code size cut.
+Status: 5ed 0.1.0 builds and runs on x86-64 Linux (X11/GLX, GCC, CMake). Done: items 1 to 5, 7 and 9, most of 8 and of 10. Open: Wayland (6), the rest of quality (8) and documentation (10), reflow in agent panes (11), the git panel (12), then a performance pass (13) and a theming engine (14). See `git log`. `SHRINK_PLAN.md` has the numbers and the history of the code size cut.
 
 Items are roughly in the order intended. Each should leave the tree building and the editor launching.
 
@@ -108,3 +108,39 @@ Items are roughly in the order intended. Each should leave the tree building and
 - Tests: `term` (68 golden cases fed whole and byte by byte, key encoding, replies, a seeded fuzz with invariants, and 8 recorded streams of vim, less, nano, top and ls whose expected screens come from tmux, in `src/base/tests/term_streams/`), `pty` (`src/platform/linux/tests/5ed_pty_test.cpp`), `reload` (`src/core/tests/5ed_reload_test.cpp`), `dirwatch` (`src/platform/linux/tests/5ed_dirwatch_test.cpp`), and a fake agent in `scripts/smoke-gui.sh` that edits a file under `xvfb-run` and checks the reload, the unsaved case, follow mode, touched files, mouse reports (with and without Shift) and selection.
 - The agent runs with the user's permissions, as any terminal program would. 5ed does not sandbox it and does not grant it extra access.
 - Open questions: whether to share the emulator code with a later general terminal command.
+
+## 12. Git panel, modelled on LazyGit (planned)
+
+- Goal: `Alt+G` (`git_open`) opens a git panel for the repository of the project directory (or of the active buffer's file). It looks and works like LazyGit: a column of stacked boxes on the left (Status, Files, Branches, Commits, Stash), a main box on the right that shows the diff or log of the selected line, and a bar at the bottom with the keys of the focused box. The keys are LazyGit's (`j`/`k`, `space` to stage, `c` to commit, `d` to discard, `enter` to go into a box, `?` for the key list), so a LazyGit user needs no new habits.
+- Not a terminal: the panel is drawn by 5ed, the way the agent pane is. A pane is a buffer `*git*` with no text. `default_render_caller` draws the boxes in its place and `default_view_input_handler` sends the keys to the panel. This keeps the editor's fonts, theme colours, mouse and clipboard. (Running the real `lazygit` is already possible: put it in `agents` in `config.5ed`.)
+- Decision: 5ed runs the `git` program and reads its machine formats (`status --porcelain=v2 -z`, `for-each-ref`, `log` with a format string, `stash list`, `diff`). It does not link libgit2: git's own behaviour (hooks, config, attributes, signing, worktrees, rebase) is then the same as in the user's shell, and there is no dependency to build. Every command that changes something is shown in a command log at the bottom, as LazyGit does.
+- Decision: git runs with `LC_ALL=C`, `GIT_TERMINAL_PROMPT=0` and no standard input, so a command can never wait for a prompt. Read commands also set `GIT_OPTIONAL_LOCKS=0`, so the panel does not fight a build or a second git over `index.lock`. Output is bounded. A command that needs a password or an editor (push over https, `commit` without `-m`) reports the failure in the command log. 5ed never stores a credential.
+- The runner is `system_run_capture` in `src/platform/linux/linux_5ed_run.cpp` (fork, exec, a pipe, `poll` with a timeout, kill on timeout), tested alone. The first version runs a command in the main thread with a short time limit; a command that is slow (a big status, a fetch) moves to a worker with the async task system in a later stage, so the panel never blocks the editor.
+- The parts: `src/custom/5ed_git.cpp` (the model and the parsers, no drawing, tested against real repositories in a temporary directory), `src/custom/5ed_git_ui.cpp` (drawing and keys), the `git_*` commands and a `keys_git` map. The state is rebuilt from git after every command, and when the files change on disk (the file-change thread), so the panel never shows state it made up.
+- Stage 1, read only: the runner, the parsers, the layout, focus (`tab`, `1` to `5`, `[` and `]`), the cursor in each box, and the main box with the coloured diff of the selected file, the log of the selected branch, or the diff of the selected commit and stash. `r` refreshes. `q` or `Escape` closes the panel. `enter` on a file opens it in the editor.
+- Stage 2, files and commits: stage and unstage (`space`, `a` for all), discard with a confirmation (`d`), ignore (`i`), commit with a message box (`c`), amend (`A`), `e` to edit a file, `o` to open it, the list of files in a commit (`enter`), and a one line confirmation box for every destructive command.
+- Stage 3, branches and remotes: checkout (`space`), new branch (`n`), rename (`R`), delete (`d`), merge (`M`), rebase onto (`r`), the ahead and behind counts, fetch (`f`), pull (`p`), push (`P`), set upstream, remote branches, tags, and a conflict view (the files with conflicts are marked, `enter` opens the file at the first marker).
+- Stage 4, history: reset (soft, mixed, hard), revert, cherry-pick (copy `C`, paste `V`), checkout a commit, reword, edit, squash, fixup, drop and move through an interactive rebase (`GIT_SEQUENCE_EDITOR` is a small script written for the run, so no editor opens), stash push, apply, pop and drop, `z` to undo with the reflog, and the commit graph in the log.
+- Stage 5, the rest of LazyGit that matters: stage by hunk and by line (a staging view on `enter` in a file, applied with `git apply --cached`), filter a box with `/`, a menu of the commands that are not a key (`x`), a worktree and submodule list, and config keys for the panel (`git_panel_*`).
+- Tests: the parsers and the runner against real repositories in a temporary directory (`git` is on the CI image; the test skips when it is not), golden files for the rendered layout in a fixed size (`scripts/test-golden.sh`), and `gui-smoke` steps that open the panel in a test repository, stage a file with `space` and read the result with `git status`.
+- Each stage is its own PR, merged when the six CI jobs are green. Docs go in a new `docs/git.md`, with the key list.
+
+## 13. Performance pass (planned)
+
+- Comes after the git panel (12) and the other open items (the rest of 8 and 10, reflow in 11, Wayland in 6).
+- Goal: measure the speed of each feature, then make 5ed faster across the board. Measure first, change second: no change without a number before and after.
+- Measure: start up to the first frame, open a large file, scroll, type and undo in a large file, search and the search list, the code index on a large tree, the lexer, the lister filter, a reload from disk, the file-change poll, the agent pane under heavy output (a `cat` of a large file), the git panel on a large repository (status, log, diff), and the draw time of a frame (CPU and GPU). A `scripts/bench.sh` runs them headless where it can and under `xvfb-run` where it cannot, and writes one table, so a run can be compared with the last one.
+- Targets are set from the first table: for each feature, what a user can notice (a frame over 16 ms, a key that waits, a start over a second) comes first.
+- Known candidates: git commands in the main loop (move them to a worker), the per-frame text layout, the whole-buffer relex, the file-change poll (it stats every open file), the agent pane redraw of unchanged cells.
+- Each change stays its own PR with the table in its body. A change that cannot show a gain is dropped.
+
+## 14. Cosmetic improvements: a theming engine (planned)
+
+- Comes after the performance pass (13).
+- Goal: a real theming engine. A theme is more than a table of colors: it can set the fonts and their sizes, the box and panel style (borders, padding, rounding, shadows), the look of the cursor, the selection and the scope highlight, the tab and file bars, and the icons, and it can carry shaders.
+- Shaders: a theme can name a GLSL fragment shader for a post effect on the finished frame (a CRT scanline, a glow, a blur behind a lister, a vignette) and one for the text and rectangle pass. Shaders are compiled at load. A shader that fails to compile falls back to the plain one and a message names the line. The OpenGL context stays 3.3 core.
+- Themes load from the config directory like the present themes, so `.5ed` files stay the format for the color table. The theme gets a version and the old themes keep loading.
+- Live reload: a changed theme file or shader is applied without a restart, so a theme can be written while looking at it.
+- Animation: eased transitions for the panel focus, the cursor and the fade ranges, driven by the theme.
+- Tests: golden files for the theme parse, a compile check of the shipped shaders (`check-opengl` extends to them), screenshot comparison (`scripts/compare-screens.sh`) for the shipped themes.
+

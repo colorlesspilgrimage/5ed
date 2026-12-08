@@ -60,6 +60,7 @@ COMMAND(duplicate_line, false, "Create a copy of the line on which the cursor si
 COMMAND(execute_any_cli, false, "Queries for an output buffer name and system command, runs the system command as a CLI and prints the output to the specified buffer.")
 COMMAND(execute_previous_cli, false, "If the command execute_any_cli has already been used, this will execute a CLI reusing the most recent buffer name and command.")
 COMMAND(exit_5ed, false, "Attempts to close 5ed.")
+COMMAND(git_open, true, "Opens the git panel for the repository that holds the file you are editing (or the project directory), in a panel on the right: boxes for the status, files, branches, commits and stashes, and the diff or log of the selected line. j and k move, Tab and 1 to 5 change box, Enter opens a file, R reads the repository again, ? lists the keys and q closes it. Used in the panel, it closes it.")
 COMMAND(go_to_user_directory, false, "Makes the 5ed config directory the hot directory. Creates the directory when it is missing.")
 COMMAND(goto_beginning_of_file, false, "Sets the cursor to the beginning of the file.")
 COMMAND(goto_end_of_file, false, "Sets the cursor to the end of the file.")

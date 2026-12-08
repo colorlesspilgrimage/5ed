@@ -486,6 +486,10 @@ setup_essential_mapping(Mapping *mapping, i64 global_id, i64 file_id, i64 code_i
     // exit request, from the global map.
     SelectMap(vars_save_string_lit("keys_agent"));
     ParentMap(global_id);
+    
+    // The git panel is the same.
+    SelectMap(vars_save_string_lit("keys_git"));
+    ParentMap(global_id);
 }
 
 function void

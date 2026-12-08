@@ -346,6 +346,7 @@ system_fatal_error(char *msg){
 #include "platform/linux/linux_5ed_functions.cpp"
 #include "platform/linux/linux_5ed_pty.cpp"
 #include "platform/linux/linux_5ed_dirwatch.cpp"
+#include "platform/linux/linux_5ed_run.cpp"
 
 #include <GL/gl.h>
 #include "platform/opengl/5ed_opengl_defines.h"
@@ -541,11 +542,19 @@ linux_x11_init(int argc, char** argv, Plat_Settings* settings) {
         system_fatal_error("Could not get a matching GLX FBConfig. Check your OpenGL drivers are installed correctly.");
     }
     
-    // TODO: window size
 #define WINDOW_W_DEFAULT 800
 #define WINDOW_H_DEFAULT 600
     int w = WINDOW_W_DEFAULT;
     int h = WINDOW_H_DEFAULT;
+    // -w WIDTH HEIGHT
+    if (settings->set_window_size){
+        if (settings->window_w >= 50 && settings->window_w <= 16384){
+            w = settings->window_w;
+        }
+        if (settings->window_h >= 50 && settings->window_h <= 16384){
+            h = settings->window_h;
+        }
+    }
     
     render_target.width = w;
     render_target.height = h;

@@ -22,6 +22,7 @@ keys_global = {
     { "execute_any_cli",               "Z", "Alt" },
     { "execute_previous_cli",          "Z", "Alt", "Shift" },
     { "agent_open",                    "A", "Alt" },
+    { "git_open",                      "G", "Alt" },
     { "command_lister",                "X", "Alt" },
     { "project_command_lister",        "X", "Alt", "Shift" },
     { "quick_swap_buffer",             "BackwardSlash", "Alt" },
@@ -150,5 +151,14 @@ keys_agent = {
     { "agent_scroll_page_down",        "PageDown", "Shift" },
     { "agent_close",                   "W", "Control", "Shift" },
     { "agent_open",                    "A", "Alt" },
+    { "git_open",                      "G", "Alt" },
+    { "exit_5ed",                      "F4", "Alt" },
+};
+
+keys_git = {
+    { "change_active_panel",           "Comma", "Control" },
+    { "change_active_panel_backwards", "Comma", "Control", "Shift" },
+    { "agent_open",                    "A", "Alt" },
+    { "git_open",                      "G", "Alt" },
     { "exit_5ed",                      "F4", "Alt" },
 };

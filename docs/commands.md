@@ -5,14 +5,14 @@ The test `check-docs` fails when it is out of date.
 
 Every command can be run by name from the command lister (`Alt+X`). The third column shows its keys in the shipped `bindings.5ed`.
 
-251 commands.
+252 commands.
 
 | Command | Default keys | What it does |
 | --- | --- | --- |
 | `agent_close` | `Control+Shift+W` | Closes the agent pane that is active: ends its program and closes its panel and buffer. |
 | `agent_copy_screen` | `Control+Shift+C` | In an agent pane, copies the text you selected with the mouse to the clipboard. With no selection it copies the text on the screen: the lines you see, which is the history if you scrolled back. |
 | `agent_follow_toggle` | `Control+Shift+F` | Turns follow mode on or off. With follow on, the editor panel shows the file an agent changed last, at the change, until you press a key or click in an editor panel. |
-| `agent_open` | `Alt+A`, `Alt+A` | Opens an interactive list of the agents in config.5ed and starts the one you choose in a panel on the right. An agent that is already running is shown again, not started twice. |
+| `agent_open` | `Alt+A`, `Alt+A`, `Alt+A` | Opens an interactive list of the agents in config.5ed and starts the one you choose in a panel on the right. An agent that is already running is shown again, not started twice. |
 | `agent_open_1` |  | Opens the first agent of config.5ed in a panel, as agent_open does, without the list. |
 | `agent_open_2` |  | Opens the second agent of config.5ed in a panel, as agent_open does, without the list. |
 | `agent_open_3` |  | Opens the third agent of config.5ed in a panel, as agent_open does, without the list. |
@@ -31,8 +31,8 @@ Every command can be run by name from the command lister (`Alt+X`). The third co
 | `build_in_build_panel` | `Alt+M` | Looks for a build.sh or makefile in the current and parent directories.  Runs the first that it finds and prints the output to *compilation*.  Puts the *compilation* buffer in a panel at the footer of the current view. |
 | `build_search` |  | Looks for a build.sh or makefile in the current and parent directories.  Runs the first that it finds and prints the output to *compilation*. |
 | `center_view` | `Control+E` | Centers the view vertically on the line on which the cursor sits. |
-| `change_active_panel` | `Control+Comma`, `Control+Comma` | Change the currently active panel, moving to the panel with the next highest view_id. |
-| `change_active_panel_backwards` | `Control+Shift+Comma`, `Control+Shift+Comma` | Change the currently active panel, moving to the panel with the next lowest view_id. |
+| `change_active_panel` | `Control+Comma`, `Control+Comma`, `Control+Comma` | Change the currently active panel, moving to the panel with the next highest view_id. |
+| `change_active_panel_backwards` | `Control+Shift+Comma`, `Control+Shift+Comma`, `Control+Shift+Comma` | Change the currently active panel, moving to the panel with the next lowest view_id. |
 | `change_to_build_panel` | `Alt+Period` | If the special build panel is open, makes the build panel the active panel. |
 | `clean_all_lines` |  | Removes trailing whitespace from all lines and removes all blank lines in the current buffer. |
 | `clean_trailing_whitespace` |  | Removes trailing whitespace from all lines in the current buffer. |
@@ -66,7 +66,8 @@ Every command can be run by name from the command lister (`Alt+X`). The third co
 | `duplicate_line` | `Control+L` | Create a copy of the line on which the cursor sits. |
 | `execute_any_cli` | `Alt+Z` | Queries for an output buffer name and system command, runs the system command as a CLI and prints the output to the specified buffer. |
 | `execute_previous_cli` | `Alt+Shift+Z` | If the command execute_any_cli has already been used, this will execute a CLI reusing the most recent buffer name and command. |
-| `exit_5ed` | `Alt+F4`, `Alt+F4` | Attempts to close 5ed. |
+| `exit_5ed` | `Alt+F4`, `Alt+F4`, `Alt+F4` | Attempts to close 5ed. |
+| `git_open` | `Alt+G`, `Alt+G`, `Alt+G` | Opens the git panel for the repository that holds the file you are editing (or the project directory), in a panel on the right: boxes for the status, files, branches, commits and stashes, and the diff or log of the selected line. j and k move, Tab and 1 to 5 change box, Enter opens a file, R reads the repository again, ? lists the keys and q closes it. Used in the panel, it closes it. |
 | `go_to_user_directory` |  | Makes the 5ed config directory the hot directory. Creates the directory when it is missing. |
 | `goto_beginning_of_file` | `Control+PageUp` | Sets the cursor to the beginning of the file. |
 | `goto_end_of_file` | `Control+PageDown` | Sets the cursor to the end of the file. |

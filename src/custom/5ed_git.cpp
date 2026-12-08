@@ -1,0 +1,575 @@
+// Git panel model. See 5ed_git.h.
+
+////////////////////////////////
+// Running git
+
+// The environment of every git command: no prompt can wait for input, and the messages are
+// in C so the parsers and the user see the same text everywhere.
+global char *git_env_common[] = {
+    (char*)"LC_ALL=C",
+    (char*)"GIT_TERMINAL_PROMPT=0",
+    (char*)"GIT_PAGER=cat",
+    0,
+};
+// Read commands do not take the index lock, so the panel does not fight a build or another git.
+global char *git_env_read[] = {
+    (char*)"LC_ALL=C",
+    (char*)"GIT_TERMINAL_PROMPT=0",
+    (char*)"GIT_PAGER=cat",
+    (char*)"GIT_OPTIONAL_LOCKS=0",
+    0,
+};
+
+struct Git_Output{
+    u8 *data;     // malloc'd, null terminated; the caller frees it with git_output_free
+    u64 size;
+    u8 err[1024]; // the first part of what git wrote on its error output, null terminated
+    u64 err_size;
+};
+
+function void
+git_output_free(Git_Output *output){
+    free(output->data);
+    output->data = 0;
+    output->size = 0;
+}
+
+function String_Const_u8
+git_output_text(Git_Output *output){
+    return(SCu8(output->data, output->size));
+}
+
+function String_Const_u8
+git_output_error(Git_Output *output){
+    String_Const_u8 error = SCu8(output->err, output->err_size);
+    // The first line says what is wrong ("fatal: not a git repository ...").
+    u64 line = string_find_first(error, '\n');
+    if (line < error.size){
+        error = string_prefix(error, line);
+    }
+    return(error);
+}
+
+// Runs `git` with the null terminated arguments in dir. Returns true if git ran and exited with
+// 0 or `ok_code`. The output buffer is malloc'd at its full size, which costs only the pages
+// git writes to.
+function b32
+git_run(char *dir, char **args, i32 timeout_ms, u64 max_output, i32 ok_code, Git_Output *output){
+    block_zero_struct(output);
+    i32 count = 0;
+    while (args[count] != 0){
+        count += 1;
+    }
+    char **argv = (char**)malloc(sizeof(char*)*(count + 2));
+    argv[0] = (char*)"git";
+    for (i32 i = 0; i < count; i += 1){
+        argv[i + 1] = args[i];
+    }
+    argv[count + 1] = 0;
+    output->data = (u8*)malloc(max_output + 1);
+    u64 err_size = 0;
+    i32 code = 0;
+    i32 status = system_run_capture(dir, argv, git_env_read, 0, 0, output->data, max_output, &output->size,
+                                    output->err, sizeof(output->err) - 1, &err_size, &code, timeout_ms);
+    free(argv);
+    output->data[output->size] = 0;
+    output->err_size = err_size;
+    output->err[err_size] = 0;
+    b32 result = false;
+    if (status == RUN_OK){
+        result = (code == 0 || code == ok_code);
+    }
+    else{
+        char *message = (status == RUN_TIMEOUT) ? (char*)"git took too long" : (char*)"cannot run git";
+        output->err_size = cstring_length(message);
+        block_copy(output->err, message, output->err_size + 1);
+    }
+    return(result);
+}
+
+////////////////////////////////
+// Parsing helpers
+
+// Takes the text up to the next `sep` (or the end) off the front of *rest.
+function String_Const_u8
+git_take(String_Const_u8 *rest, u8 sep){
+    u64 i = string_find_first(*rest, sep);
+    String_Const_u8 field = string_prefix(*rest, i);
+    *rest = string_skip(*rest, i + 1);
+    return(field);
+}
+
+function String_Const_u8
+git_trim_end(String_Const_u8 string){
+    while (string.size > 0 && (string.str[string.size - 1] == '\n' || string.str[string.size - 1] == '\r' ||
+                               string.str[string.size - 1] == ' ')){
+        string.size -= 1;
+    }
+    return(string);
+}
+
+function i32
+git_int(String_Const_u8 string){
+    i32 value = 0;
+    for (u64 i = 0; i < string.size; i += 1){
+        if (string.str[i] < '0' || string.str[i] > '9'){
+            break;
+        }
+        value = value*10 + (string.str[i] - '0');
+    }
+    return(value);
+}
+
+function b32
+git_starts_with(String_Const_u8 string, char *prefix){
+    u64 n = cstring_length(prefix);
+    return(string.size >= n && block_match(string.str, prefix, n));
+}
+
+////////////////////////////////
+// Files
+
+function b32
+git_file_has_staged(Git_File *file){
+    return(file->kind == GitFile_Tracked && file->x != '.');
+}
+
+function b32
+git_file_has_unstaged(Git_File *file){
+    return(file->kind == GitFile_Untracked || (file->kind == GitFile_Tracked && file->y != '.') || file->kind == GitFile_Conflict);
+}
+
+function int
+git_file_compare(const void *a, const void *b){
+    Git_File *fa = (Git_File*)a;
+    Git_File *fb = (Git_File*)b;
+    // Conflicts first, then tracked changes, then untracked, each by path.
+    i32 ra = (fa->kind == GitFile_Conflict) ? 0 : (fa->kind == GitFile_Tracked) ? 1 : 2;
+    i32 rb = (fb->kind == GitFile_Conflict) ? 0 : (fb->kind == GitFile_Tracked) ? 1 : 2;
+    if (ra != rb){
+        return(ra < rb ? -1 : 1);
+    }
+    u64 n = Min(fa->path.size, fb->path.size);
+    int c = memcmp(fa->path.str, fb->path.str, n);
+    if (c != 0){
+        return(c);
+    }
+    return(fa->path.size < fb->path.size ? -1 : (fa->path.size > fb->path.size ? 1 : 0));
+}
+
+// `git status --porcelain=v2 --branch -z`: records end in NUL. A header starts with "# ". A
+// record "1" is an ordinary change, "2" a rename or copy (the old path is the next record), "u"
+// a conflict, "?" an untracked file.
+function void
+git_parse_status(Git_State *git, String_Const_u8 text){
+    Arena *arena = &git->arena;
+    git->head = string_u8_litexpr("");
+    git->head_oid = string_u8_litexpr("");
+    git->upstream = string_u8_litexpr("");
+    git->has_ab = false;
+    git->ahead = 0;
+    git->behind = 0;
+    git->no_commits = false;
+    
+    // First count the records, so the array has its size.
+    i32 cap = 0;
+    for (u64 i = 0; i < text.size; i += 1){
+        if (text.str[i] == 0){
+            cap += 1;
+        }
+    }
+    cap += 1;
+    git->files = push_array_zero(arena, Git_File, cap);
+    git->file_count = 0;
+    
+    String_Const_u8 rest = text;
+    while (rest.size > 0){
+        String_Const_u8 record = git_take(&rest, 0);
+        if (record.size < 2){
+            continue;
+        }
+        u8 type = record.str[0];
+        if (type == '#'){
+            String_Const_u8 line = string_skip(record, 2);
+            if (git_starts_with(line, "branch.oid ")){
+                String_Const_u8 oid = string_skip(line, 11);
+                if (string_match(oid, string_u8_litexpr("(initial)"))){
+                    git->no_commits = true;
+                }
+                else{
+                    git->head_oid = push_string_copy(arena, oid);
+                }
+            }
+            else if (git_starts_with(line, "branch.head ")){
+                git->head = push_string_copy(arena, string_skip(line, 12));
+            }
+            else if (git_starts_with(line, "branch.upstream ")){
+                git->upstream = push_string_copy(arena, string_skip(line, 16));
+            }
+            else if (git_starts_with(line, "branch.ab ")){
+                String_Const_u8 ab = string_skip(line, 10);
+                String_Const_u8 plus = git_take(&ab, ' ');
+                String_Const_u8 minus = ab;
+                if (plus.size > 1 && minus.size > 1 && plus.str[0] == '+' && minus.str[0] == '-'){
+                    git->ahead = git_int(string_skip(plus, 1));
+                    git->behind = git_int(string_skip(minus, 1));
+                    git->has_ab = true;
+                }
+            }
+            continue;
+        }
+        
+        Git_File file = {};
+        i32 skip_fields = 0; // the space separated fields between XY and the path
+        if (type == '1'){
+            skip_fields = 6;
+        }
+        else if (type == '2'){
+            skip_fields = 7;
+        }
+        else if (type == 'u'){
+            skip_fields = 8;
+        }
+        else if (type == '?'){
+            file.kind = GitFile_Untracked;
+            file.x = '?';
+            file.y = '?';
+            file.path = push_string_copy(arena, string_skip(record, 2));
+            git->files[git->file_count] = file;
+            git->file_count += 1;
+            continue;
+        }
+        else{
+            // '!' (ignored) or something newer than this parser: not shown.
+            continue;
+        }
+        String_Const_u8 fields = string_skip(record, 2); // after "T "
+        String_Const_u8 xy = git_take(&fields, ' ');
+        if (xy.size < 2){
+            continue;
+        }
+        file.x = xy.str[0];
+        file.y = xy.str[1];
+        file.kind = (type == 'u') ? GitFile_Conflict : GitFile_Tracked;
+        for (i32 i = 0; i < skip_fields && fields.size > 0; i += 1){
+            git_take(&fields, ' ');
+        }
+        file.path = push_string_copy(arena, fields);
+        if (type == '2'){
+            file.orig = push_string_copy(arena, git_take(&rest, 0));
+        }
+        git->files[git->file_count] = file;
+        git->file_count += 1;
+    }
+    if (git->file_count > 1){
+        qsort(git->files, (size_t)git->file_count, sizeof(Git_File), git_file_compare);
+    }
+}
+
+////////////////////////////////
+// Branches, commits, stashes
+
+// `for-each-ref` with fields separated by NUL and records by a new line.
+function void
+git_parse_branches(Git_State *git, String_Const_u8 text){
+    Arena *arena = &git->arena;
+    i32 cap = 1;
+    for (u64 i = 0; i < text.size; i += 1){
+        if (text.str[i] == '\n'){
+            cap += 1;
+        }
+    }
+    git->branches = push_array_zero(arena, Git_Branch, cap);
+    git->branch_count = 0;
+    String_Const_u8 rest = text;
+    while (rest.size > 0){
+        String_Const_u8 line = git_take(&rest, '\n');
+        if (line.size == 0){
+            continue;
+        }
+        Git_Branch branch = {};
+        String_Const_u8 head = git_take(&line, 0);
+        branch.is_head = (head.size > 0 && head.str[0] == '*');
+        branch.name = push_string_copy(arena, git_take(&line, 0));
+        branch.upstream = push_string_copy(arena, git_take(&line, 0));
+        String_Const_u8 track = git_take(&line, 0); // "[ahead 1, behind 2]", "[gone]" or ""
+        if (track.size >= 2 && track.str[0] == '['){
+            track = string_skip(string_chop(track, 1), 1);
+        }
+        branch.track = push_string_copy(arena, track);
+        branch.oid = push_string_copy(arena, git_take(&line, 0));
+        branch.date = push_string_copy(arena, git_take(&line, 0));
+        branch.subject = push_string_copy(arena, line);
+        if (branch.name.size == 0 || git_starts_with(branch.name, "(")){
+            continue; // "(HEAD detached at ...)"
+        }
+        git->branches[git->branch_count] = branch;
+        git->branch_count += 1;
+    }
+    // The branch that is checked out first, then the most recent: the order of for-each-ref
+    // with --sort=-committerdate is kept for the rest.
+    for (i32 i = 1; i < git->branch_count; i += 1){
+        if (git->branches[i].is_head){
+            Git_Branch head = git->branches[i];
+            for (i32 j = i; j > 0; j -= 1){
+                git->branches[j] = git->branches[j - 1];
+            }
+            git->branches[0] = head;
+            break;
+        }
+    }
+}
+
+// `git log -z --format=...`: records end in NUL, fields are separated by 0x1f.
+function void
+git_parse_log(Git_State *git, String_Const_u8 text){
+    Arena *arena = &git->arena;
+    i32 cap = 1;
+    for (u64 i = 0; i < text.size; i += 1){
+        if (text.str[i] == 0){
+            cap += 1;
+        }
+    }
+    git->commits = push_array_zero(arena, Git_Commit, cap);
+    git->commit_count = 0;
+    String_Const_u8 rest = text;
+    while (rest.size > 0){
+        String_Const_u8 record = git_take(&rest, 0);
+        // Git puts a new line between records when -z is not used; be tolerant of leading ones.
+        while (record.size > 0 && record.str[0] == '\n'){
+            record = string_skip(record, 1);
+        }
+        if (record.size == 0){
+            continue;
+        }
+        Git_Commit commit = {};
+        commit.hash = push_string_copy(arena, git_take(&record, 0x1f));
+        commit.short_hash = push_string_copy(arena, git_take(&record, 0x1f));
+        commit.author = push_string_copy(arena, git_take(&record, 0x1f));
+        commit.date = push_string_copy(arena, git_take(&record, 0x1f));
+        commit.refs = push_string_copy(arena, git_take(&record, 0x1f));
+        String_Const_u8 parents = git_take(&record, 0x1f);
+        commit.subject = push_string_copy(arena, record);
+        if (parents.size > 0){
+            commit.parent_count = 1;
+            for (u64 i = 0; i < parents.size; i += 1){
+                if (parents.str[i] == ' '){
+                    commit.parent_count += 1;
+                }
+            }
+        }
+        if (commit.hash.size == 0){
+            continue;
+        }
+        git->commits[git->commit_count] = commit;
+        git->commit_count += 1;
+    }
+}
+
+// `git stash list -z --format=%gd 0x1f %ar 0x1f %s`.
+function void
+git_parse_stash(Git_State *git, String_Const_u8 text){
+    Arena *arena = &git->arena;
+    i32 cap = 1;
+    for (u64 i = 0; i < text.size; i += 1){
+        if (text.str[i] == 0){
+            cap += 1;
+        }
+    }
+    git->stashes = push_array_zero(arena, Git_Stash, cap);
+    git->stash_count = 0;
+    String_Const_u8 rest = text;
+    while (rest.size > 0){
+        String_Const_u8 record = git_take(&rest, 0);
+        while (record.size > 0 && record.str[0] == '\n'){
+            record = string_skip(record, 1);
+        }
+        if (record.size == 0){
+            continue;
+        }
+        Git_Stash stash = {};
+        stash.name = push_string_copy(arena, git_take(&record, 0x1f));
+        stash.date = push_string_copy(arena, git_take(&record, 0x1f));
+        stash.message = push_string_copy(arena, record);
+        git->stashes[git->stash_count] = stash;
+        git->stash_count += 1;
+    }
+}
+
+////////////////////////////////
+// Refresh
+
+function void
+git_free(Git_State *git){
+    if (git->arena_ready){
+        linalloc_clear(&git->arena);
+    }
+}
+
+function void
+git_reset_lists(Git_State *git){
+    git->files = 0;
+    git->file_count = 0;
+    git->branches = 0;
+    git->branch_count = 0;
+    git->commits = 0;
+    git->commit_count = 0;
+    git->stashes = 0;
+    git->stash_count = 0;
+    git->head = string_u8_litexpr("");
+    git->head_oid = string_u8_litexpr("");
+    git->upstream = string_u8_litexpr("");
+    git->has_ab = false;
+    git->ahead = 0;
+    git->behind = 0;
+    git->no_commits = false;
+}
+
+// Reads the whole state of the repository that holds `dir`. After it, is_repo says if there is
+// one; the lists are rebuilt from git every time, so the panel never shows state it made up.
+function void
+git_refresh(Git_State *git, char *dir){
+    if (!git->arena_ready){
+        git->arena = make_arena_system(KB(64));
+        git->arena_ready = true;
+    }
+    linalloc_clear(&git->arena);
+    Arena *arena = &git->arena;
+    git->is_repo = false;
+    git->error = string_u8_litexpr("");
+    git->root = string_u8_litexpr("");
+    git_reset_lists(git);
+    
+    Git_Output output = {};
+    {
+        char *args[] = {(char*)"rev-parse", (char*)"--show-toplevel", 0};
+        b32 ok = git_run(dir, args, GIT_READ_TIMEOUT_MS, KB(8), 0, &output);
+        if (!ok){
+            git->error = push_string_copy(arena, git_output_error(&output));
+            git_output_free(&output);
+            return;
+        }
+        git->root = push_string_copy(arena, git_trim_end(git_output_text(&output)));
+        git_output_free(&output);
+    }
+    git->is_repo = true;
+    char *root = (char*)git->root.str;
+    
+    // Status: the head, the upstream and the files.
+    {
+        char *args[] = {(char*)"status", (char*)"--porcelain=v2", (char*)"--branch", (char*)"-z",
+                        (char*)"--untracked-files=all", 0};
+        if (git_run(root, args, GIT_STATUS_TIMEOUT_MS, GIT_MAX_OUTPUT, 0, &output)){
+            git_parse_status(git, git_output_text(&output));
+        }
+        else{
+            git->error = push_string_copy(arena, git_output_error(&output));
+        }
+        git_output_free(&output);
+    }
+    // Branches.
+    {
+        char *args[] = {(char*)"for-each-ref", (char*)"--sort=-committerdate",
+                        (char*)"--format=%(HEAD)%00%(refname:short)%00%(upstream:short)%00%(upstream:track)%00%(objectname:short)%00%(committerdate:relative)%00%(contents:subject)",
+                        (char*)"refs/heads", 0};
+        if (git_run(root, args, GIT_READ_TIMEOUT_MS, GIT_MAX_OUTPUT, 0, &output)){
+            git_parse_branches(git, git_output_text(&output));
+        }
+        git_output_free(&output);
+    }
+    // Commits. A repository with no commit has none: git log fails then.
+    if (!git->no_commits){
+        char *args[] = {(char*)"log", (char*)"-n300", (char*)"-z", (char*)"--no-color",
+                        (char*)"--format=%H%x1f%h%x1f%an%x1f%ar%x1f%D%x1f%P%x1f%s", 0};
+        if (git_run(root, args, GIT_READ_TIMEOUT_MS, GIT_MAX_OUTPUT, 0, &output)){
+            git_parse_log(git, git_output_text(&output));
+        }
+        git_output_free(&output);
+    }
+    // Stashes.
+    {
+        char *args[] = {(char*)"stash", (char*)"list", (char*)"-z", (char*)"--format=%gd%x1f%ar%x1f%gs", 0};
+        if (git_run(root, args, GIT_READ_TIMEOUT_MS, GIT_MAX_OUTPUT, 0, &output)){
+            git_parse_stash(git, git_output_text(&output));
+        }
+        git_output_free(&output);
+    }
+}
+
+////////////////////////////////
+// Text for the main box
+
+// Runs a read command and returns its output copied into `arena`, or the error text if it failed.
+function String_Const_u8
+git_text_run(Arena *arena, Git_State *git, char **args, i32 ok_code){
+    Git_Output output = {};
+    String_Const_u8 result = {};
+    if (git_run((char*)git->root.str, args, GIT_READ_TIMEOUT_MS, GIT_DIFF_MAX_OUTPUT, ok_code, &output)){
+        result = push_string_copy(arena, git_output_text(&output));
+    }
+    else{
+        String_Const_u8 error = git_output_error(&output);
+        result = push_u8_stringf(arena, "git: %.*s", string_expand(error));
+    }
+    git_output_free(&output);
+    return(result);
+}
+
+function String_Const_u8
+git_text_join(Arena *arena, String_Const_u8 a, char *middle, String_Const_u8 b){
+    return(push_u8_stringf(arena, "%.*s%s%.*s", string_expand(a), middle, string_expand(b)));
+}
+
+// The changes of a file: the work tree changes, then the staged ones. A new file is shown as
+// all added.
+function String_Const_u8
+git_text_file(Arena *arena, Git_State *git, Git_File *file){
+    String_Const_u8 path = push_string_copy(arena, file->path);
+    char *path_c = (char*)path.str;
+    if (file->kind == GitFile_Untracked){
+        // git diff --no-index exits with 1 when the files differ.
+        char *args[] = {(char*)"diff", (char*)"--no-index", (char*)"--no-ext-diff", (char*)"--no-color",
+                        (char*)"--", (char*)"/dev/null", path_c, 0};
+        return(git_text_run(arena, git, args, 1));
+    }
+    String_Const_u8 result = {};
+    if (file->kind == GitFile_Conflict || file->y != '.'){
+        char *args[] = {(char*)"diff", (char*)"--no-ext-diff", (char*)"--no-color", (char*)"--", path_c, 0};
+        result = git_text_run(arena, git, args, 0);
+    }
+    if (git_file_has_staged(file)){
+        char *args[] = {(char*)"diff", (char*)"--cached", (char*)"--no-ext-diff", (char*)"--no-color", (char*)"--", path_c, 0};
+        String_Const_u8 staged = git_text_run(arena, git, args, 0);
+        if (result.size == 0){
+            result = staged;
+        }
+        else{
+            result = git_text_join(arena, result, "\nStaged changes:\n", staged);
+        }
+    }
+    return(result);
+}
+
+function String_Const_u8
+git_text_commit(Arena *arena, Git_State *git, Git_Commit *commit){
+    String_Const_u8 hash = push_string_copy(arena, commit->hash);
+    char *args[] = {(char*)"show", (char*)"--stat", (char*)"--patch", (char*)"--no-ext-diff", (char*)"--no-color",
+                    (char*)hash.str, (char*)"--", 0};
+    return(git_text_run(arena, git, args, 0));
+}
+
+function String_Const_u8
+git_text_branch(Arena *arena, Git_State *git, Git_Branch *branch){
+    String_Const_u8 name = push_string_copy(arena, branch->name);
+    char *args[] = {(char*)"log", (char*)"--graph", (char*)"--oneline", (char*)"--decorate", (char*)"--no-color",
+                    (char*)"-n200", (char*)name.str, (char*)"--", 0};
+    return(git_text_run(arena, git, args, 0));
+}
+
+function String_Const_u8
+git_text_stash(Arena *arena, Git_State *git, Git_Stash *stash){
+    String_Const_u8 name = push_string_copy(arena, stash->name);
+    char *args[] = {(char*)"stash", (char*)"show", (char*)"--patch", (char*)"--stat", (char*)"--no-ext-diff",
+                    (char*)"--no-color", (char*)name.str, 0};
+    return(git_text_run(arena, git, args, 0));
+}

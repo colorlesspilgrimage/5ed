@@ -594,6 +594,56 @@ fi
 echo "PASS: notepad-like: Shift+Right selected a range and typing replaced it"
 quit_5ed "notepad-like"
 
+# 6h. The git panel (docs/git.md). A repository with a changed file and two new ones. Alt+G opens
+# the panel for the repository of the open file, with the files box selected. j moves to the next
+# file and Return opens it in the editor panel, so a Z typed and saved lands in that file. Alt+G
+# from the editor goes back to the panel, and q closes it, so the next key goes to the editor.
+if command -v git > /dev/null 2>&1; then
+    mkdir -p "$WORK/gitrepo"
+    (
+        cd "$WORK/gitrepo" || exit 1
+        export HOME=$WORK GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=Test GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=Test GIT_COMMITTER_EMAIL=t@example.com
+        git init -q -b main . && printf 'one\n' > a.txt && git add a.txt && git commit -q -m first && printf 'two\n' >> a.txt
+        printf 'bbb\n' > b.txt
+        printf 'ccc\n' > c.txt
+    ) || fail "git panel: could not make the repository"
+    rm -rf "$WORK/config/5ed"
+    mkdir -p "$WORK/config/5ed"
+    start_5ed "$WORK/gitrepo" "$WORK/gitrepo/a.txt"
+    "$BUILD/xtest_keys" alt+g || fail "xtest_keys"
+    wait_idle
+    "$BUILD/xtest_keys" j Return || fail "xtest_keys"
+    wait_idle
+    "$BUILD/xtest_keys" Z ctrl+s || fail "xtest_keys"
+    git_file_saved() {
+        [ "$(cat "$WORK/gitrepo/b.txt")" = "Zbbb" ]
+    }
+    wait_for 30 git_file_saved
+    if ! git_file_saved; then
+        fail "git panel: b.txt holds '$(cat "$WORK/gitrepo/b.txt")', expected 'Zbbb': Return did not open the second file"
+    fi
+    if [ "$(cat "$WORK/gitrepo/a.txt")" != "$(printf 'one\ntwo')" ] || [ "$(cat "$WORK/gitrepo/c.txt")" != "ccc" ]; then
+        fail "git panel: another file changed"
+    fi
+    echo "PASS: git panel: j and Return opened the second file in the editor"
+    "$BUILD/xtest_keys" alt+g || fail "xtest_keys"
+    wait_idle
+    "$BUILD/xtest_keys" q || fail "xtest_keys"
+    wait_idle
+    "$BUILD/xtest_keys" Y ctrl+s || fail "xtest_keys"
+    git_panel_closed() {
+        [ "$(cat "$WORK/gitrepo/b.txt")" = "ZYbbb" ]
+    }
+    wait_for 30 git_panel_closed
+    if ! git_panel_closed; then
+        fail "git panel: after q the editor did not get the key (b.txt holds '$(cat "$WORK/gitrepo/b.txt")')"
+    fi
+    echo "PASS: git panel: Alt+G came back to the panel, q closed it"
+    quit_5ed "git panel"
+else
+    echo "SKIP: git panel: git is not installed"
+fi
+
 # 7. A fatal startup error prints to stderr and ends with status 1. A copy of
 # the binary with no fonts folder next to it cannot load the fallback font.
 mkdir -p "$WORK/nofont"
