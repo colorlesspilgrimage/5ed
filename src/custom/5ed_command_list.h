@@ -222,7 +222,6 @@ COMMAND(setup_build_sh, false, "Queries the user for several configuration optio
 COMMAND(setup_new_project, false, "Queries the user for several configuration options and initializes a new 5ed project with a build shell script.")
 COMMAND(show_filebar, false, "Sets the current view to show it's filebar.")
 COMMAND(show_scrollbar, false, "Sets the current view to show it's scrollbar.")
-COMMAND(show_the_log_graph, true, "Parses *log* and displays the 'log graph' UI")
 COMMAND(snipe_backward_whitespace_or_token_boundary, false, "Delete a single, whole token on or to the left of the cursor and post it to the clipboard.")
 COMMAND(snipe_forward_whitespace_or_token_boundary, false, "Delete a single, whole token on or to the right of the cursor and post it to the clipboard.")
 COMMAND(snippet_lister, true, "Opens a snippet lister for inserting whole pre-written snippets of text.")
