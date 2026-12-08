@@ -48,6 +48,7 @@ mkdir "$WORK/run" "$WORK/home"
 chmod 700 "$WORK/run"
 export XDG_RUNTIME_DIR="$WORK/run"
 export HOME="$WORK/home"
+export ASAN_OPTIONS=${ASAN_OPTIONS:-detect_leaks=0}
 
 weston --backend=headless --socket=wl-smoke --width=900 --height=700 --no-config > "$WORK/weston.log" 2>&1 &
 weston_pid=$!

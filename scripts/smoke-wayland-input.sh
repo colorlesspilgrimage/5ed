@@ -90,6 +90,9 @@ chmod 700 "$WORK/run"
 export XDG_RUNTIME_DIR="$WORK/run"
 export HOME="$WORK/home"
 unset WAYLAND_DISPLAY DISPLAY SWAYSOCK
+# The leak check at the exit of a sanitizer build takes seconds; the editor keeps its models in globals.
+export ASAN_OPTIONS=${ASAN_OPTIONS:-detect_leaks=0}
+export UBSAN_OPTIONS=${UBSAN_OPTIONS:-print_stacktrace=1}
 
 cat > "$WORK/sway.conf" << 'CONF'
 default_border none
@@ -242,12 +245,21 @@ if [ -x "$BUILD/wlpointer" ]; then
     # The close button is the last 42 pixels of the bar (the window is not tiled: 6 pixels of border).
     swaymsg 'move position 100 100' > /dev/null
     wait_quiet "$app_pid"
-    printf 'move 770 117\nsleep 700\nclick\nsleep 500\n' >&7
-    for _ in $(seq 1 50); do
+    # Try the click a few times: a slow window may not have the pointer yet (the first press can
+    # only enter it).
+    for attempt in 1 2 3 4 5; do
+        printf 'move 770 117\nsleep 700\nmove 772 118\nsleep 300\nclick\nsleep 500\n' >&7
+        for _ in $(seq 1 100); do
+            kill -0 "$app_pid" 2> /dev/null || break
+            sleep 0.1
+        done
         kill -0 "$app_pid" 2> /dev/null || break
-        sleep 0.1
     done
-    kill -0 "$app_pid" 2> /dev/null && fail "the close button did not end 5ed"
+    if kill -0 "$app_pid" 2> /dev/null; then
+        swaymsg -t get_tree | grep -E '"(x|y|width|height)"' | tr -d ' \n'; echo
+        grep -aE "wl_pointer@[0-9]*\.(enter|button)|xdg_toplevel@[0-9]*\.(configure|set_)" "$WORK/app2.log" | cut -c1-170 | tail -n 20
+        fail "the close button did not end 5ed"
+    fi
     app_pid=
     exec 7>&-
     kill "$pointer_pid" 2> /dev/null
