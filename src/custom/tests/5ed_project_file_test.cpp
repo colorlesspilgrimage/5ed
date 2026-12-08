@@ -5,7 +5,7 @@
 // TOP
 
 // Usage: project_file_test <empty-dir> [file.5ed ...]
-// The test writes project files, then parses them.
+// The test writes a few small config files into <empty-dir>, then parses them.
 // A parse error fails the test.
 // The test calls no host API.
 
@@ -13,8 +13,6 @@
 #include "custom/tests/5ed_project_file_stubs.cpp"
 #include "core/5ed_app_target.cpp"
 #include "custom/5ed_default_bindings.cpp"
-
-#include <sys/stat.h>
 
 function b32
 test_string_var(Config *config, String_Const_u8 var_name, i32 subscript, String_Const_u8 *var_out){
@@ -71,103 +69,8 @@ test_parse_file(Arena *arena, String8 file_name){
 }
 
 function b32
-test_make_dir(String8 path){
-    if (mkdir((char*)path.str, 0755) != 0){
-        printf("FAIL: cannot make %.*s\n", string_expand(path));
-        return(false);
-    }
-    return(true);
-}
-
-function b32
-test_hostile_project(Arena *arena, String8 dir){
+test_version1_file(Arena *arena, String8 dir){
     b32 ok = true;
-    String8 hostile = push_u8_stringf(arena, "%.*s/hostile", string_expand(dir));
-    if (!test_make_dir(hostile)){
-        return(false);
-    }
-    String8 name = string_u8_litexpr("a\"b\\c $(x)");
-    String8 od = string_u8_litexpr("out dir");
-    String8 script = string_u8_litexpr("build");
-    if (!prj_generate_project(arena, hostile, script, od, name)){
-        printf("FAIL: hostile project was not written\n");
-        return(false);
-    }
-    String8 project = push_u8_stringf(arena, "%.*s/project.5ed", string_expand(hostile));
-    Config *config = test_open_config(arena, project);
-    if (config == 0 || config->errors.count > 0){
-        printf("FAIL: hostile project parse\n");
-        ok = false;
-    }
-    else{
-        String8 got_name = {};
-        String8 expect_run = string_u8_litexpr("'out dir/a\"b\\c $(x)'");
-        String8 got_run = {};
-        Config_Compound *commands = 0;
-        if (!test_string_var(config, str8_lit("project_name"), 0, &got_name) ||
-            !string_match(got_name, name)){
-            printf("FAIL: project_name round trip\n");
-            ok = false;
-        }
-        Config_Get_Result commands_get = config_var(config, str8_lit("commands"), 0);
-        if (commands_get.success && commands_get.type == ConfigRValueType_Compound){
-            commands = commands_get.compound;
-        }
-        if (commands == 0){
-            printf("FAIL: no commands compound\n");
-            ok = false;
-        }
-        else{
-            Config_Get_Result run_get = config_compound_member(config, commands, string_u8_litexpr("run"), 0);
-            Config_Compound *run = 0;
-            if (run_get.success && run_get.type == ConfigRValueType_Compound){
-                run = run_get.compound;
-            }
-            if (run == 0 ||
-                !config_compound_string_member(config, run, str8_lit("linux"), 0, &got_run) ||
-                !string_match(got_run, expect_run)){
-                printf("FAIL: commands.run.linux round trip\n");
-                ok = false;
-            }
-        }
-        if (ok){
-            printf("PASS: hostile project round trip\n");
-        }
-    }
-    
-    String8 bad_nl = push_u8_stringf(arena, "%.*s/badnl", string_expand(dir));
-    if (!test_make_dir(bad_nl)){
-        ok = false;
-    }
-    else if (prj_generate_project(arena, bad_nl, script, od, string_u8_litexpr("a\nb"))){
-        printf("FAIL: newline name was accepted\n");
-        ok = false;
-    }
-    else{
-        String8 bad_file = push_u8_stringf(arena, "%.*s/project.5ed", string_expand(bad_nl));
-        FILE *bad = fopen((char*)bad_file.str, "rb");
-        if (bad != 0){
-            fclose(bad);
-            printf("FAIL: newline name wrote a file\n");
-            ok = false;
-        }
-        else{
-            printf("PASS: control character refused\n");
-        }
-    }
-    
-    String8 bad_slash = push_u8_stringf(arena, "%.*s/badslash", string_expand(dir));
-    if (!test_make_dir(bad_slash)){
-        ok = false;
-    }
-    else if (prj_generate_project(arena, bad_slash, string_u8_litexpr("../x"), od, name)){
-        printf("FAIL: slash script name was accepted\n");
-        ok = false;
-    }
-    else{
-        printf("PASS: slash script name refused\n");
-    }
-    
     String8 ver_path = push_u8_stringf(arena, "%.*s/version1.5ed", string_expand(dir));
     FILE *vf = fopen((char*)ver_path.str, "wb");
     if (vf == 0){
@@ -314,6 +217,33 @@ test_escape_round_trip(Arena *arena, String8 dir){
     return(ok);
 }
 
+// The result is wrapped in single quotes. A single quote becomes '\''.
+function b32
+test_shell_quote(Arena *arena){
+    b32 ok = true;
+    struct Quote_Case{
+        char *raw;
+        char *quoted;
+    };
+    Quote_Case cases[] = {
+        {"", "''"},
+        {"out dir/a\"b\\c $(x)", "'out dir/a\"b\\c $(x)'"},
+        {"it's", "'it'\\''s'"},
+        {"''", "''\\'''\\'''"},
+    };
+    for (i32 i = 0; i < ArrayCount(cases); i += 1){
+        String8 got = prj_shell_quote(arena, SCu8(cases[i].raw));
+        if (!string_match(got, SCu8(cases[i].quoted))){
+            printf("FAIL: shell quote of case %d is %.*s\n", i, string_expand(got));
+            ok = false;
+        }
+    }
+    if (ok){
+        printf("PASS: shell quote\n");
+    }
+    return(ok);
+}
+
 function b32
 test_command_table(void){
     b32 ok = true;
@@ -393,16 +323,8 @@ main(int argc, char **argv){
     b32 ok = test_command_table();
     
     String8 dir = SCu8(argv[1]);
-    if (!prj_generate_project(&arena, dir, str8_lit("build"), str8_lit("."), str8_lit("demo")) ||
-        !prj_generate_sh(&arena, str8_lit("-g"), str8_lit("g++"), dir, str8_lit("build"),
-                         str8_lit("main.cpp"), str8_lit("."), str8_lit("demo"))){
-        printf("FAIL: cannot write the project files into %.*s\n", string_expand(dir));
-        return(1);
-    }
-    
-    String8 project = push_u8_stringf(&arena, "%.*s/project.5ed", string_expand(dir));
-    ok = test_parse_file(&arena, project) && ok;
-    ok = test_hostile_project(&arena, dir) && ok;
+    ok = test_version1_file(&arena, dir) && ok;
+    ok = test_shell_quote(&arena) && ok;
     ok = test_config_limits(&arena) && ok;
     ok = test_escape_round_trip(&arena, dir) && ok;
     for (int i = 2; i < argc; i += 1){

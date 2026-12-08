@@ -96,27 +96,13 @@ Items are roughly in the order intended. Each should leave the tree building and
 - Search order: project dir, config dir, data dir, binary dir.
 - 5ed does not read `~/.5ed/`. Move files from that folder.
 - `-U <dir>` replaces the config directory only. 5ed adds a `/` at the end.
-- Typed text in `build.sh` is wrapped in POSIX single quotes.
-- A `'` in typed text becomes `'\''`.
-- `"$code"` and `"$PWD"` are quoted.
-- `build.sh` uses `cd --`. An output dir that starts with `-` is not a `cd` option.
 - `.5ed` string values escape `\`, `"`, newline, tab and NUL.
 - `project_reprint` uses the same escapes. A value then parses back to the same bytes.
-- A shell command is shell-quoted, then escaped for the string literal.
-- A control character is refused. No file is written.
-- A script name that holds `/` is refused.
-- `build.sh` uses `cd --`. An output dir `-` becomes `./-`.
+- Shrink phase 4d-B removed the project script generation (`setup_new_project`, `setup_build_sh`) and its `build.sh` quoting and `O_EXCL|O_NOFOLLOW` guard. The config keys `default_flags_sh` and `default_compiler_sh` stay in `config.5ed` (removing them would change the golden `config.txt` assignment count). See SHRINK_PLAN.md.
 - A compound can be 64 levels deep. A deeper compound is a parse error.
 - 5ed loads at most 65536 values from one file.
 - These limits stop a hostile `project.5ed` (for example `a = { a };`).
 - Before, such a file made 5ed crash with a stack overflow.
-- `default_flags_sh` and `default_compiler_sh` stay raw.
-- They come from `config.5ed`. They are not typed text.
-- An existing `build.sh` or `project.5ed` is not changed.
-- The message names the file.
-- It says to delete the file and run the command again.
-- Reason: the hot directory can be an untrusted checkout.
-- `O_EXCL|O_NOFOLLOW` is the guard that `check-security` tests.
 - `fkey_command` keeps `,` between `.F1` and `.F2`.
 - Reason: the grammar needs `,` between compound elements.
 - With `;`, every generated project printed `Project errors:`.
@@ -197,8 +183,8 @@ Items are roughly in the order intended. Each should leave the tree building and
 - Found by `test_buffer_undo`: `history__merge_record_ptr_range_to_one_ptr` passed an element count to `block_copy` where bytes were needed. A merged history range corrupted a record pointer and undo crashed. The fix multiplies by `sizeof(Record*)`.
 - The buffer test has no `View`. The edit path fixes no cursors or markers. Cursor and marker tracking has no test yet.
 - GUI smoke test: `scripts/smoke-gui.sh <build-dir>` (ctest `gui-smoke`). It runs the real `5ed` in `xvfb-run` and sends keys with `xtest_keys` (`src/platform/linux/tests/5ed_xtest_keys.cpp`, XTEST, no `xdotool`).
-- It checks: open a file, type `Z`, `Ctrl+S` writes `Zabc`. `Alt+x setup_new_project` in an empty folder writes `project.5ed` (`version(2)`) and `build.sh`. `Alt+x load_project` on this repo's `project.5ed` leaves 5ed running. `Alt+F4` ends with status 0 each time.
-- That covers steps D and E of the item 1/2 plan. The test cannot read the `*messages*` buffer, so it does not check for `Project errors:`. `check-project-file` parses the same file.
+- It checks: open a file, type `Z`, `Ctrl+S` writes `Zabc`. `Alt+x duplicate_line` in the command lister, then `Ctrl+S`, writes the duplicated line. `Alt+x load_project` on this repo's `project.5ed` leaves 5ed running. `Alt+F4` ends with status 0 each time.
+- That covers step E of the item 1/2 plan (step D, `setup_new_project`, is gone). The test cannot read the `*messages*` buffer, so it does not check for `Project errors:`. `check-project-file` parses the same file.
 - It needs `xvfb-run`, `libxtst-dev` (the library; the header is not used) and Mesa software GL. It exits 77 (skipped) without `xvfb-run` or `xtest_keys`.
 - `install()`: `cmake --install build --prefix <dir>` writes `lib/5ed/` (executable plus `ship_files`), `bin/5ed` (symbolic link) and `share/applications/5ed.desktop` (`packaging/5ed.desktop`). 5ed finds its runtime files beside the real path of the binary (`/proc/self/exe`), so the binary stays in `lib/5ed/`. DESTDIR works. There is no MIME install.
 - Remaining: confirm CI is green on GitHub. Xvfb, software GL and `libxtst-dev` on a runner are unchecked.

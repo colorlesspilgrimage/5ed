@@ -208,8 +208,6 @@ COMMAND(set_face_size_this_buffer, false, "Set face size of the face used by the
 COMMAND(set_mark, false, "Sets the mark to the current position of the cursor.")
 COMMAND(set_mode_to_notepad_like, false, "Sets the edit mode to Notepad like.")
 COMMAND(set_mode_to_original, false, "Sets the edit mode to 5ed original.")
-COMMAND(setup_build_sh, false, "Queries the user for several configuration options and initializes a new build shell script.")
-COMMAND(setup_new_project, false, "Queries the user for several configuration options and initializes a new 5ed project with a build shell script.")
 COMMAND(show_filebar, false, "Sets the current view to show it's filebar.")
 COMMAND(show_scrollbar, false, "Sets the current view to show it's scrollbar.")
 COMMAND(snipe_backward_whitespace_or_token_boundary, false, "Delete a single, whole token on or to the left of the cursor and post it to the clipboard.")

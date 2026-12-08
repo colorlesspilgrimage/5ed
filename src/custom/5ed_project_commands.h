@@ -33,18 +33,6 @@ enum{
 ///////////////////////////////
 // NOTE(allen): Project Files
 
-struct Prj_Setup_Status{
-    b32 sh_exists;
-    b32 project_exists;
-    b32 everything_exists;
-};
-
-typedef u32 Prj_Setup_Script_Flags;
-enum{
-    PrjSetupScriptFlag_Project = 0x1,
-    PrjSetupScriptFlag_Sh      = 0x2,
-};
-
 // The project file key for this OS. Project files use the key .linux.
 #define PRJ_OS_KEY "linux"
 

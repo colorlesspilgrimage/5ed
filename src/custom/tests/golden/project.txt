@@ -23,7 +23,7 @@ parse project.5ed
       }
     }
   }
-  commands[0] = compound 3 {
+  commands[0] = compound 2 {
     .build = compound 5 {
       .linux = string "cmake -S . -B build && cmake --build build -j"
       .out = string "*compilation*"
@@ -36,13 +36,6 @@ parse project.5ed
       .out = string "*run*"
       .footer_panel = bool false
       .save_dirty_files = bool false
-      .cursor_at_end = bool false
-    }
-    .regen = compound 5 {
-      .linux = string "cmake --build build --target regen -j"
-      .out = string "*compilation*"
-      .footer_panel = bool true
-      .save_dirty_files = bool true
       .cursor_at_end = bool false
     }
   }
@@ -82,12 +75,6 @@ prj_config
         footer_panel = "false"
         save_dirty_files = "false"
         cursor_at_end = "false"
-      regen = ""
-        linux = "cmake --build build --target regen -j"
-        out = "*compilation*"
-        footer_panel = "true"
-        save_dirty_files = "true"
-        cursor_at_end = "false"
     fkey_command = ""
       F1 = "build"
       F2 = "run"
@@ -126,13 +113,6 @@ commands = {
 .out = "*run*",
 .footer_panel = false,
 .save_dirty_files = false,
-.cursor_at_end = false,
-},
-.regen = {
-.linux = "cmake --build build --target regen -j",
-.out = "*compilation*",
-.footer_panel = true,
-.save_dirty_files = true,
 .cursor_at_end = false,
 },
 };
