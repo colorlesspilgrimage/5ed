@@ -495,11 +495,11 @@ test_select(void){
     // A line that wrapped is one line: no line break at the wrap, and its spaces stay.
     term_init(&term, 6, 4, 0);
     feed_text(&term, "ab cdef  ghij\r\nnext");
-    n = term_select_text(&term, 0, 0, 2, 3, out, sizeof(out));
+    n = term_select_text(&term, 0, 0, 3, 3, out, sizeof(out));
     if (std::string((char*)out, n) != "ab cdef  ghij\nnext"){
         FAIL("a wrapped line is copied whole: got '%s'", dump_escaped(out, n).c_str());
     }
-    n = term_select_text(&term, 0, 3, 1, 1, out, sizeof(out));
+    n = term_select_text(&term, 0, 3, 1, 3, out, sizeof(out));
     if (std::string((char*)out, n) != "cdef  g"){
         FAIL("a selection across a wrap: got '%s'", dump_escaped(out, n).c_str());
     }
