@@ -71,12 +71,6 @@ child_process_free(Child_Process_Container *container, Child_Process_ID id){
     return(result);
 }
 
-internal b32
-child_process_set_return_code(Models *models, Child_Process_Container *container, Child_Process_ID id, i64 val){
-    table_insert(&container->id_to_return_code_table, id, val);
-    return(true);
-}
-
 ////////////////////////////////
 
 internal b32

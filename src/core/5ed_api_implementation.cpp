@@ -552,7 +552,7 @@ buffer_kill(Application_Links *app, Buffer_ID buffer_id, Buffer_Kill_Flag flags)
     Buffer_Kill_Result result = BufferKillResult_DoesNotExist;
     if (file != 0){
         if (!file->settings.never_kill && !file->settings.unkillable){
-            b32 needs_to_save = file_needs_save(file);
+            b32 needs_to_save = HasFlag(file->state.dirty, DirtyState_UnsavedChanges);
             if (!needs_to_save || (flags & BufferKill_AlwaysKill) != 0){
                 Thread_Context *tctx = app->tctx;
                 if (models->end_buffer != 0){
@@ -1291,7 +1291,7 @@ get_managed_scope_with_multiple_dependencies(Application_Links *app, Managed_Sco
             case DynamicWorkspace_Intersected:
             {
                 Lifetime_Key *key = (Lifetime_Key*)workspace->user_back_ptr;
-                if (lifetime_key_check(lifetime_allocator, key)){
+                if (table_lookup(&lifetime_allocator->key_check_table, (u64)PtrAsInt(key)).found_match){
                     i32 key_member_count = key->count;
                     Lifetime_Object **key_member_ptr = key->members;
                     for (i32 j = 0; j < key_member_count; j += 1, key_member_ptr += 1){

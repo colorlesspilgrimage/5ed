@@ -28,13 +28,6 @@ text_layout_new__alloc_layout(Text_Layout_Container *container){
     return(node);
 }
 
-internal void
-text_layout_release(Thread_Context *tctx, Models *models, Text_Layout_Container *container, Text_Layout *layout){
-    Arena arena = *layout->arena;
-    linalloc_clear(&arena);
-    sll_stack_push(container->free_nodes, layout);
-}
-
 internal Text_Layout_ID
 text_layout_new(Text_Layout_Container *container, Arena *arena,
                 Buffer_ID buffer_id, Buffer_Point point,
@@ -74,7 +67,9 @@ text_layout_erase(Thread_Context *tctx, Models *models, Text_Layout_Container *c
         u64 ptr_val = 0;
         table_read(&container->table, lookup, &ptr_val);
         Text_Layout *ptr = (Text_Layout*)IntAsPtr(ptr_val);
-        text_layout_release(tctx, models, container, ptr);
+        Arena arena = *ptr->arena;
+        linalloc_clear(&arena);
+        sll_stack_push(container->free_nodes, ptr);
         table_erase(&container->table, lookup);
         result = true;
     }

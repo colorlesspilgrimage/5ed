@@ -65,15 +65,6 @@ file_get_access_flags(Editing_File *file){
     return(flags);
 }
 
-internal b32
-file_needs_save(Editing_File *file){
-    b32 result = false;
-    if (HasFlag(file->state.dirty, DirtyState_UnsavedChanges)){
-        result = true;
-    }
-    return(result);
-}
-
 internal void
 file_set_unimportant(Editing_File *file, b32 val){
     if (val){

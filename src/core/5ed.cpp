@@ -361,7 +361,7 @@ app_step(Thread_Context *tctx, Render_Target *target, void *base_ptr, Applicatio
                     output_file_append(tctx, models, file, str);
                 }
                 processes_to_free[processes_to_free_count++] = child_process;
-                child_process_set_return_code(models, child_processes, child_process->id, cli->exit);
+                table_insert(&child_processes->id_to_return_code_table, child_process->id, cli->exit);
             }
             
             if (child_process->cursor_at_end && file != 0){
@@ -708,7 +708,9 @@ app_step(Thread_Context *tctx, Render_Target *target, void *base_ptr, Applicatio
             models->tick(&app, frame);
         }
         
-        begin_render_section(target, models->frame_counter, literal_dt, animation_dt);
+        target->frame_index = models->frame_counter;
+        target->literal_dt = literal_dt;
+        target->animation_dt = animation_dt;
         models->in_render_mode = true;
         
         Live_Views *live_views = &models->view_set;

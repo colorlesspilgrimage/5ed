@@ -90,12 +90,6 @@ managed_ids_get(Managed_ID_Set *set, String_Const_u8 group_name, String_Const_u8
 
 ////////////////////////////////
 
-internal void
-dynamic_variable_block_init(Base_Allocator *allocator, Dynamic_Variable_Block *block){
-    block->arena = make_arena(allocator, KB(4), 8);
-    block->id_to_data_table = make_table_u64_Data(allocator, 20);
-}
-
 internal String_Const_u8
 dynamic_variable_get(Dynamic_Variable_Block *block, Managed_ID id, u64 size){
     String_Const_u8 result = {};
@@ -131,7 +125,8 @@ dynamic_workspace_init(Lifetime_Allocator *lifetime_allocator, i32 user_type, vo
     heap_init(&workspace->heap, lifetime_allocator->allocator);
     workspace->heap_wrapper = base_allocator_on_heap(&workspace->heap);
     workspace->object_id_to_object_ptr = make_table_u64_u64(&workspace->heap_wrapper, 10);
-    dynamic_variable_block_init(&workspace->heap_wrapper, &workspace->var_block);
+    workspace->var_block.arena = make_arena(&workspace->heap_wrapper, KB(4), 8);
+    workspace->var_block.id_to_data_table = make_table_u64_Data(&workspace->heap_wrapper, 20);
     if (lifetime_allocator->scope_id_counter == 0){
         lifetime_allocator->scope_id_counter = 1;
     }
@@ -399,12 +394,6 @@ lifetime_get_or_create_intersection_key(Lifetime_Allocator *lifetime_allocator, 
     }
     
     return(new_key);
-}
-
-internal b32
-lifetime_key_check(Lifetime_Allocator *lifetime_allocator, Lifetime_Key *key){
-    Table_Lookup lookup = table_lookup(&lifetime_allocator->key_check_table, (u64)PtrAsInt(key));
-    return(lookup.found_match);
 }
 
 ////////////////////////////////
