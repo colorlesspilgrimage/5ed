@@ -26,6 +26,15 @@ struct CLI_Handles{
     i32 exit;
 };
 
+// A program running on a pseudo terminal, for the agent panes. The fields are the platform's.
+struct Pty_Handles{
+    i32 master;
+    i32 pid;
+    i32 pidfd;
+    i32 exit_code;
+    b32 exited;
+};
+
 typedef i32 System_Path_Code;
 enum{
     SystemPath_CurrentDirectory,

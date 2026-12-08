@@ -1,0 +1,57 @@
+[?1049h[22;0;0t[>4;2m[?1h=[?2004h[?1004h[1;24r[?12h[?12l[22;2t[22;1t[27m[23m[29m[m[H[2J[?25l[24;1H"/tmp/claude-0/s/524308034499/scratchpad/streams/sample.cpp" 1493L, 47394B[2;1H▽[6n[2;1H  [3;1HPzz\[0%m[6n[3;1H           [1;1H[>c]10;?]11;?[1;1H[96m// Terminal emulator for agent panes. See 5ed_term.h.[m[2;1H[K[3;1H[38;5;81m#include [m[95m<stdio.h>[m[3;19H[K[4;1H[38;5;81m#include [m[95m<stdlib.h>[m
+[38;5;81m#include [m[95m<string.h>[m
+
+function i32 term_char_width(u32 code);
+
+function Term_Cell
+term_blank(Term *term){
+    Term_Cell cell = {};
+    cell.bg = term->cur_bg;
+    [93mreturn[m(cell);
+}
+
+function Term_Cell*
+term_alloc_row(Term *term, i32 cols){
+    ([38;5;121mvoid[m)term;
+    [93mreturn[m((Term_Cell*)calloc(([38;5;121msize_t[m)Max(cols, [95m1[m), [93msizeof[m(Term_Cell)));
+}
+
+[96m// A wide character is a head cell and a tail cell. After an edit that cut one ii[23;1Hn two, blank the[1;1H[?25h[?4m[?25l[m        }[1;10H[K[2;9H[93melse[m{
+            [93mreturn[m([95m0[m);
+        }[4;10H[K[5;1H        ch = c;[5;16H[K[6;5H}
+    u32 n = [95m0[m;[7;15H[K[8;5H[93mif[m (alt){
+        out[n++] = [95m0x1B[m;
+    }[10;6H[K[11;5Hout[n++] = (u8)ch;[11;23H[K[12;5H[93mreturn[m(n);[12;15H[K[13;1H}[13;5H[K[14;1H[K[15;1Hfunction u32
+term_paste_begin(Term *term, u8 *out, u32 max){
+    [93mreturn[m(term->bracketed_paste ? term_put_text(out, max, [95m"[m[38;5;224m\x1b[m[95m[200~"[m) : [95m0[m);
+}[18;5H[K[19;5H[K[20;1Hfunction u32
+term_paste_end(Term *term, u8 *out, u32 max){
+    [93mreturn[m(term->bracketed_paste ? term_put_text(out, max, [95m"[m[38;5;224m\x1b[m[95m[201~"[m) : [95m0[m);[22;78H[K[23;1H}[23;2H[K[23;1H[?25h[?25l[1;1H[96m// Terminal emulator for agent panes. See 5ed_term.h.[m[2;9H[K[3;1H[38;5;81m#include [m[95m<stdio.h>[m[3;19H[K[4;1H[38;5;81m#include [m[95m<stdlib.h>[m
+[38;5;81m#include [m[95m<string.h>[m[6;5H[K[7;1Hfunction i32 term_char_width(u32 code);[8;5H[K[9;1Hfunction Term_Cell[9;20H[K[10;1Hterm_blank(Term *term){
+    Term_Cell cell = {};
+    cell.bg = term->cur_bg;
+    [93mreturn[m(cell);
+}[15;1H[K[16;1Hfunction Term_Cell*[16;20H[K[17;1Hterm_alloc_row(Term *term, i32 cols){[17;38H[K[18;1H    ([38;5;121mvoid[m)term;
+    [93mreturn[m((Term_Cell*)calloc(([38;5;121msize_t[m)Max(cols, [95m1[m), [93msizeof[m(Term_Cell)));
+}[20;2H[K[21;1H[K[22;1H[96m// A wide character is a head cell and a tail cell. After an edit that cut one ii[23;1Hn two, blank the[1;1H[?25h[?25l[m[24;1H[K[24;1H:set number[1;1H[93m   1 [m[96m// Terminal emulator for agent panes. See 5ed_term.h.[m
+[93m   2 
+   3 [m[38;5;81m#include [m[95m<stdio.h>[m
+[93m   4 [m[38;5;81m#include [m[95m<stdlib.h>[m
+[93m   5 [m[38;5;81m#include [m[95m<string.h>[m
+[93m   6 
+   7 [mfunction i32 term_char_width(u32 code);
+[93m   8 
+   9 [mfunction Term_Cell
+[93m  10 [mterm_blank(Term *term){
+[93m  11 [m    Term_Cell cell = {};
+[93m  12 [m    cell.bg = term->cur_bg;
+[93m  13 [m    [93mreturn[m(cell);
+[93m  14 [m}
+[93m  15 
+  16 [mfunction Term_Cell*
+[93m  17 [mterm_alloc_row(Term *term, i32 cols){
+[93m  18 [m    ([38;5;121mvoid[m)term;
+[93m  19 [m    [93mreturn[m((Term_Cell*)calloc(([38;5;121msize_t[m)Max(cols, [95m1[m), [93msizeof[m(Term_Cell)));
+[93m  20 [m}
+[93m  21 
+  22 [m[96m// A wide character is a head cell and a tail cell. After an edit that cut  [m[23;1H[93m     [m[96mone in two, blank the[1;6H[?25h

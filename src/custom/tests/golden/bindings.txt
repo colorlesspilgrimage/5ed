@@ -1,8 +1,8 @@
 parse bindings.5ed
   version none
   errors 0
-  assignments 3
-  keys_global[0] = compound 43 {
+  assignments 4
+  keys_global[0] = compound 44 {
     compound 3 {
       string "keyboard_macro_start_recording"
       string "U"
@@ -113,6 +113,11 @@ parse bindings.5ed
       string "Z"
       string "Alt"
       string "Shift"
+    }
+    compound 3 {
+      string "agent_open"
+      string "A"
+      string "Alt"
     }
     compound 3 {
       string "command_lister"
@@ -656,10 +661,67 @@ parse bindings.5ed
       string "Control"
     }
   }
+  keys_agent[0] = compound 10 {
+    compound 3 {
+      string "change_active_panel"
+      string "Comma"
+      string "Control"
+    }
+    compound 4 {
+      string "change_active_panel_backwards"
+      string "Comma"
+      string "Control"
+      string "Shift"
+    }
+    compound 4 {
+      string "agent_copy_screen"
+      string "C"
+      string "Control"
+      string "Shift"
+    }
+    compound 4 {
+      string "agent_paste"
+      string "V"
+      string "Control"
+      string "Shift"
+    }
+    compound 3 {
+      string "agent_paste"
+      string "Insert"
+      string "Shift"
+    }
+    compound 3 {
+      string "agent_scroll_page_up"
+      string "PageUp"
+      string "Shift"
+    }
+    compound 3 {
+      string "agent_scroll_page_down"
+      string "PageDown"
+      string "Shift"
+    }
+    compound 4 {
+      string "agent_close"
+      string "W"
+      string "Control"
+      string "Shift"
+    }
+    compound 3 {
+      string "agent_open"
+      string "A"
+      string "Alt"
+    }
+    compound 3 {
+      string "exit_5ed"
+      string "F4"
+      string "Alt"
+    }
+  }
 messages:
   | loading bindings: <search>//bindings.5ed
 map keys_global
   text_input -> <none>
+  <A holding: Alt> -> agent_open (lookup agent_open)
   <B holding: Alt> -> toggle_filebar (lookup toggle_filebar)
   <H holding: Control> -> project_go_to_root_directory (lookup project_go_to_root_directory)
   <I holding: Control Shift> -> list_all_functions_current_buffer_lister (lookup list_all_functions_current_buffer_lister)
@@ -805,7 +867,27 @@ map keys_code
   <Left holding: Control> -> move_left_alpha_numeric_boundary (lookup move_left_alpha_numeric_boundary)
   <Right holding: Alt> -> move_right_alpha_numeric_or_camel_boundary (lookup move_right_alpha_numeric_or_camel_boundary)
   <Right holding: Control> -> move_right_alpha_numeric_boundary (lookup move_right_alpha_numeric_boundary)
+map keys_agent
+  parent keys_global
+  text_input -> <none>
+  <A holding: Alt> -> agent_open (lookup agent_open)
+  <C holding: Control Shift> -> agent_copy_screen (lookup agent_copy_screen)
+  <V holding: Control Shift> -> agent_paste (lookup agent_paste)
+  <W holding: Control Shift> -> agent_close (lookup agent_close)
+  <Comma holding: Control Shift> -> change_active_panel_backwards (lookup change_active_panel_backwards)
+  <Comma holding: Control> -> change_active_panel (lookup change_active_panel)
+  <Insert holding: Shift> -> agent_paste (lookup agent_paste)
+  <PageUp holding: Shift> -> agent_scroll_page_up (lookup agent_scroll_page_up)
+  <PageDown holding: Shift> -> agent_scroll_page_down (lookup agent_scroll_page_down)
+  <F4 holding: Alt> -> exit_5ed (lookup exit_5ed)
 triggers
+  agent_close in keys_agent: <W holding: Control Shift>
+  agent_copy_screen in keys_agent: <C holding: Control Shift>
+  agent_open in keys_global: <A holding: Alt>
+  agent_open in keys_agent: <A holding: Alt>
+  agent_paste in keys_agent: <V holding: Control Shift> <Insert holding: Shift>
+  agent_scroll_page_down in keys_agent: <PageDown holding: Shift>
+  agent_scroll_page_up in keys_agent: <PageUp holding: Shift>
   auto_indent_line_at_cursor in keys_code: <Tab holding: Shift>
   auto_indent_range in keys_code: <Tab holding: Control>
   backspace_alpha_numeric_boundary in keys_file: <Backspace holding: Control>
@@ -813,7 +895,9 @@ triggers
   build_in_build_panel in keys_global: <M holding: Alt>
   center_view in keys_file: <E holding: Control>
   change_active_panel in keys_global: <Comma holding: Control>
+  change_active_panel in keys_agent: <Comma holding: Control>
   change_active_panel_backwards in keys_global: <Comma holding: Control Shift>
+  change_active_panel_backwards in keys_agent: <Comma holding: Control Shift>
   change_to_build_panel in keys_global: <Period holding: Alt>
   click_set_cursor_and_mark in keys_file: <Mouse Left> <Core ClickActivateView>
   click_set_cursor_if_lbutton in keys_file: <MouseMove>
@@ -835,6 +919,7 @@ triggers
   execute_any_cli in keys_global: <Z holding: Alt>
   execute_previous_cli in keys_global: <Z holding: Alt Shift>
   exit_5ed in keys_global: <F4 holding: Alt>
+  exit_5ed in keys_agent: <F4 holding: Alt>
   goto_beginning_of_file in keys_file: <PageUp holding: Control>
   goto_end_of_file in keys_file: <PageDown holding: Control>
   goto_first_jump in keys_global: <M holding: Alt Shift>
@@ -930,4 +1015,4 @@ triggers
   write_text_input in keys_file: <TextInsert>
   write_todo in keys_code: <T holding: Alt>
   write_zero_struct in keys_code: <0 holding: Control>
-file bindings 130, keystroke bindings in the mapping 130
+file bindings 141, keystroke bindings in the mapping 141

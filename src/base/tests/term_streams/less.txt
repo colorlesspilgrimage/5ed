@@ -1,0 +1,25 @@
+                    term_put(term, term->last_printed);
+                }
+            }
+        }break;
+        case 'c':
+        {
+            if (term->private_marker == 0 && (term->param_count == 0 || term->pa
+rams[0] == 0)){
+                term_reply(term, "\x1b[?62;c");
+            }
+        }break;
+        case 'd': term_move_row(term, n - 1); break;
+        case 'e': term_move_to(term, term->cur_x, term->cur_y + n); break;
+        case 'g':
+        {
+            i32 mode = (term->param_count > 0) ? term->params[0] : 0;
+            if (mode == 0){
+                term->tabs[term->cur_x] = false;
+            }
+            else if (mode == 3){
+                for (i32 i = 0; i < term->cols; i += 1){
+                    term->tabs[i] = false;
+                }
+:
+1 23

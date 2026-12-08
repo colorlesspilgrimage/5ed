@@ -1,0 +1,640 @@
+==== plain text and newlines
+-- step 0
+size 10x4 cursor 1,2 region 0-3 alt 0
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+|hello|
+|world|
+|!|
+||
+==== lf without cr
+-- step 0
+size 10x4 cursor 8,2 region 0-3 alt 0
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+|ab|
+|  cd|
+|      ef|
+||
+==== autowrap
+-- step 0
+size 5x3 cursor 2,2 region 0-2 alt 0
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+|abcde|
+|fghij|
+|kl|
+==== pending wrap then cr
+-- step 0
+size 5x3 cursor 2,0 region 0-2 alt 0
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+|XYcde|
+||
+||
+==== autowrap off
+-- step 0
+size 5x3 cursor 4,0 wrap region 0-2 alt 0
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+|abcdZ|
+||
+||
+==== scroll off the top
+-- step 0
+size 6x3 cursor 4,2 region 0-2 alt 0
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+|three|
+|four|
+|five|
+==== backspace and tab
+-- step 0
+size 20x3 cursor 9,1 region 0-2 alt 0
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+|ac      x          y|
+|        z|
+||
+==== cursor movement
+-- step 0
+size 12x6 cursor 3,1 region 0-5 alt 0
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+|     y|
+|  k|
+|    x|
+|q  w  v|
+||
+||
+==== cursor clamps
+-- step 0
+size 8x4 cursor 7,0 wrap region 0-3 alt 0
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+|z      w|
+||
+||
+|       x|
+==== next and previous line
+-- step 0
+size 8x5 cursor 2,3 region 0-4 alt 0
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+||
+||
+||
+|cd|
+|ab|
+==== cha vpa hpa
+-- step 0
+size 10x5 cursor 8,1 region 0-4 alt 0
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+||
+|   y   z|
+||
+|  x|
+||
+==== erase in line
+-- step 0
+size 10x3 cursor 4,2 region 0-2 alt 0
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+|0123|
+|     56789|
+||
+==== erase in display
+-- step 0
+size 8x4 cursor 3,1 region 0-3 alt 0
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+|aaaaaaaa|
+|bbb|
+||
+||
+==== erase display up and all
+-- step 0
+size 8x4 cursor 3,1 region 0-3 alt 0
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+||
+|    bbbb|
+|cccccccc|
+|dddddddd|
+-- step 1
+size 8x4 cursor 3,1 region 0-3 alt 0
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+||
+||
+||
+||
+==== sgr colors
+-- step 0
+size 20x4 cursor 9,2 region 0-3 alt 0
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+|red bold on green|
+|grey on white|
+|inv ul st|
+||
+style 0:0-2 fg=i1 bg=- attr=0
+style 0:4-16 fg=- bg=i2 attr=1
+style 1:0-3 fg=i8 bg=- attr=0
+style 1:4-12 fg=i8 bg=i15 attr=0
+style 2:0-2 fg=- bg=- attr=20
+style 2:4-5 fg=- bg=- attr=8
+style 2:7-8 fg=- bg=- attr=80
+==== sgr 256 and truecolor
+-- step 0
+size 24x4 cursor 4,1 region 0-3 alt 0
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+|ABCD|
+|EFGH|
+||
+||
+style 0:0-0 fg=i196 bg=- attr=0
+style 0:1-1 fg=i196 bg=i21 attr=0
+style 0:2-2 fg=#0a141e bg=- attr=0
+style 0:3-3 fg=#0a141e bg=#010203 attr=0
+style 1:0-0 fg=#090807 bg=- attr=0
+style 1:1-1 fg=#060504 bg=- attr=0
+style 1:2-2 fg=i100 bg=- attr=0
+==== sgr reset and defaults
+-- step 0
+size 16x3 cursor 8,0 region 0-2 alt 0
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+|abcdefgh|
+||
+||
+style 0:0-1 fg=i1 bg=i4 attr=5
+==== sgr attrs
+-- step 0
+size 20x3 cursor 10,0 region 0-2 alt 0
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+|dimitblhid|
+||
+||
+style 0:0-2 fg=- bg=- attr=2
+style 0:3-4 fg=- bg=- attr=4
+style 0:5-6 fg=- bg=- attr=14
+style 0:7-9 fg=- bg=- attr=54
+==== bce erase uses background
+-- step 0
+size 10x3 cursor 0,1 region 0-2 alt 0
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+||
+||
+||
+style 0:0-9 fg=- bg=i4 attr=0
+style 1:0-9 fg=- bg=i4 attr=0
+style 2:0-9 fg=- bg=i4 attr=0
+==== insert and delete chars
+-- step 0
+size 12x3 cursor 3,2 region 0-2 alt 0
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+|abcXYdefghij|
+|abcghij|
+|abc   ghij|
+==== insert and delete lines
+-- step 0
+size 6x5 cursor 0,1 region 0-4 alt 0
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+|11|
+||
+|22|
+|33|
+|44|
+-- step 1
+size 6x5 cursor 0,1 region 0-4 alt 0
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+|11|
+|33|
+|44|
+||
+||
+==== scroll region
+-- step 0
+size 6x6 cursor 5,5 wrap region 1-4 alt 0
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+|top|
+|c|
+|d|
+|e|
+|f|
+|bottom|
+==== scroll region keeps scrollback clean
+-- step 0
+size 6x4 cursor 1,2 region 1-2 alt 0
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+|a|
+|x|
+|y|
+|d|
+==== su and sd
+-- step 0
+size 6x4 cursor 1,3 region 0-3 alt 0
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+|3|
+|4|
+||
+||
+-- step 1
+size 6x4 cursor 1,3 region 0-3 alt 0
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+||
+|3|
+|4|
+||
+==== reverse index
+-- step 0
+size 6x3 cursor 2,1 region 0-2 alt 0
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+|cd|
+|ef|
+||
+==== index and next line
+-- step 0
+size 6x3 cursor 1,2 region 0-2 alt 0
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+|ab|
+|  c|
+|d|
+==== save and restore cursor
+-- step 0
+size 10x4 cursor 3,1 region 0-3 alt 0
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+||
+|  y|
+||
+|z|
+style 1:2-2 fg=i1 bg=- attr=1
+==== save and restore cursor csi
+-- step 0
+size 10x4 cursor 3,1 region 0-3 alt 0
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+||
+|  w|
+||
+|q|
+==== origin mode
+-- step 0
+size 8x6 cursor 7,3 wrap region 1-3 alt 0
+modes wrap=1 origin=1 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+||
+|x|
+||
+|       y|
+||
+||
+reply \e[3;8R
+==== tabs
+-- step 0
+size 24x3 cursor 5,0 region 0-2 alt 0
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+|    !                  b|
+||
+||
+==== tab clear
+-- step 0
+size 24x3 cursor 9,0 region 0-2 alt 0
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+|        y|
+||
+||
+==== cht and cbt
+-- step 0
+size 30x3 cursor 17,0 region 0-2 alt 0
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+|                b|
+||
+||
+==== repeat
+-- step 0
+size 10x3 cursor 8,0 region 0-2 alt 0
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+|aaaaabbb|
+||
+||
+==== utf-8 text
+-- step 0
+size 12x3 cursor 11,0 region 0-2 alt 0
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+|héllo € 😀!|
+||
+||
+==== wide characters
+-- step 0
+size 8x4 cursor 4,1 region 0-3 alt 0
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+|日本語の|
+|日xy|
+||
+||
+-- step 1
+size 8x4 cursor 2,2 region 0-3 alt 0
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+|日本語の|
+|日xy|
+|日b|
+||
+==== wide character at the edge
+-- step 0
+size 5x3 cursor 3,1 region 0-2 alt 0
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+|abcd|
+|日z|
+||
+==== overwrite half of a wide character
+-- step 0
+size 6x2 cursor 1,1 region 0-1 alt 0
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+| x|
+|y|
+==== invalid utf-8
+-- step 0
+size 12x2 cursor 9,0 region 0-1 alt 0
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+|a�(b�c�d�|
+||
+==== dec line drawing
+-- step 0
+size 8x3 cursor 5,2 region 0-2 alt 0
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+|┌──┐|
+|│  │|
+|└──┘q|
+==== shift out and in
+-- step 0
+size 8x2 cursor 3,0 region 0-1 alt 0
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+|a─q|
+||
+==== alternate screen
+-- step 0
+size 10x4 cursor 0,1 region 0-3 alt 1
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+||
+|  alt|
+||
+||
+-- step 1
+size 10x4 cursor 3,1 region 0-3 alt 0
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+|main textb|
+|ack|
+||
+||
+==== alternate screen has no scrollback
+-- step 0
+size 4x2 cursor 1,1 region 0-1 alt 1
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+|3|
+|4|
+==== alternate screen 47
+-- step 0
+size 6x3 cursor 5,0 wrap region 0-2 alt 0
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+|abc|
+||
+||
+==== scrollback
+-- step 0
+size 6x3 cursor 1,2 region 0-2 alt 0
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+|6|
+|7|
+|8|
+scrollback 4
+|2|
+|3|
+|4|
+|5|
+==== scrollback limit
+-- step 0
+size 4x2 cursor 1,1 region 0-1 alt 0
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+|5|
+|6|
+scrollback 2
+|3|
+|4|
+==== clear scrollback
+-- step 0
+size 4x2 cursor 1,1 region 0-1 alt 0
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+|3|
+|4|
+==== title
+-- step 0
+size 8x2 cursor 2,0 region 0-1 alt 0
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+title second
+|xy|
+||
+==== osc is not drawn
+-- step 0
+size 12x2 cursor 7,0 region 0-1 alt 0
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+|alinkbz|
+||
+==== dcs and apc are skipped
+-- step 0
+size 8x2 cursor 3,0 region 0-1 alt 0
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+|abc|
+||
+==== cursor visibility
+-- step 0
+size 8x2 cursor 1,0 region 0-1 alt 0
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+|x|
+||
+==== bracketed paste mode
+-- step 0
+size 8x2 cursor 0,0 region 0-1 alt 0
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=1 appkp=1 paste=1 focus=1 mouse=1
+||
+||
+==== insert mode
+-- step 0
+size 10x2 cursor 4,0 region 0-1 alt 0
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+|abXYcdef|
+||
+==== newline mode
+-- step 0
+size 8x3 cursor 2,1 region 0-2 alt 0
+modes wrap=1 origin=0 insert=0 nl=1 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+|ab|
+|cd|
+||
+==== device status
+-- step 0
+size 10x4 cursor 3,2 region 0-3 alt 0
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+||
+||
+||
+||
+reply \e[0n\e[3;4R\e[?3;4R
+==== device attributes
+-- step 0
+size 10x2 cursor 0,0 region 0-1 alt 0
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+||
+||
+reply \e[?62;c\e[?62;c\e[>0;0;0c\e[?62;c
+==== mode query
+-- step 0
+size 10x2 cursor 0,0 region 0-1 alt 0
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=1 focus=0 mouse=0
+||
+||
+reply \e[?2004;2$y\e[?2004;1$y\e[?9999;0$y\e[4;2$y
+==== decaln
+-- step 0
+size 5x3 cursor 0,0 region 0-2 alt 0
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+|EEEEE|
+|EEEEE|
+|EEEEE|
+==== full reset
+-- step 0
+size 8x3 cursor 1,0 region 0-2 alt 0
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+|c|
+||
+||
+==== unknown sequences are ignored
+-- step 0
+size 12x2 cursor 6,0 region 0-1 alt 0
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+|abcdef|
+||
+==== aborted sequences
+-- step 0
+size 12x2 cursor 4,0 region 0-1 alt 0
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+|abcd|
+||
+style 0:3-3 fg=i1 bg=- attr=0
+==== controls inside sequences
+-- step 0
+size 12x3 cursor 1,1 region 0-2 alt 0
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+|  x|
+|y|
+||
+==== too many parameters
+-- step 0
+size 12x2 cursor 1,1 region 0-1 alt 0
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+|x|
+|y|
+style 0:0-0 fg=- bg=- attr=ff
+style 1:0-0 fg=- bg=- attr=ff
+==== resize shrink and grow
+-- step 0
+size 8x4 cursor 1,3 region 0-3 alt 0
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+|a|
+|b|
+|c|
+|d|
+-- resize
+size 4x2 cursor 1,1 region 0-1 alt 0
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+|c|
+|d|
+scrollback 2
+|a|
+|b|
+-- resize
+size 10x5 cursor 1,1 region 0-4 alt 0
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+|c|
+|d|
+||
+||
+||
+scrollback 2
+|a|
+|b|
+-- step 3
+size 10x5 cursor 2,1 region 0-4 alt 0
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+|c|
+|dx|
+||
+||
+||
+scrollback 2
+|a|
+|b|
+==== resize keeps cursor visible
+-- step 0
+size 6x5 cursor 1,4 region 0-4 alt 0
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+|1|
+|2|
+|3|
+|4|
+|5|
+-- resize
+size 6x3 cursor 1,2 region 0-2 alt 0
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+|3|
+|4|
+|5|
+scrollback 2
+|1|
+|2|
+==== resize on the alternate screen
+-- step 0
+size 6x4 cursor 1,1 region 0-3 alt 1
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+|    al|
+|t|
+||
+||
+-- resize
+size 4x2 cursor 1,1 region 0-1 alt 1
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+||
+|t|
+-- step 2
+size 4x2 cursor 3,0 region 0-1 alt 0
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+|main|
+||
+==== resize cuts a wide character
+-- step 0
+size 6x2 cursor 5,0 wrap region 0-1 alt 0
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+|abcd日|
+||
+-- resize
+size 5x2 cursor 4,0 region 0-1 alt 0
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+|abcd|
+||
+==== resize resets the region
+-- step 0
+size 6x5 cursor 0,0 region 1-2 alt 0
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+||
+||
+||
+||
+||
+-- resize
+size 6x4 cursor 0,0 region 0-3 alt 0
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+||
+||
+||
+||
+-- step 2
+size 6x4 cursor 0,0 region 0-3 alt 0
+modes wrap=1 origin=0 insert=0 nl=0 cursor=1 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+||
+||
+||
+||
+==== full screen program
+-- step 0
+size 20x6 cursor 3,4 region 0-5 alt 1
+modes wrap=1 origin=0 insert=0 nl=0 cursor=0 appcur=0 appkp=0 paste=0 focus=0 mouse=0
+| status|
+||
+|┌─┐|
+|│ │|
+|└─┘|
+||
+style 0:0-7 fg=- bg=- attr=20

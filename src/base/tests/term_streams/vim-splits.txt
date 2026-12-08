@@ -1,0 +1,25 @@
+// Terminal emulator for agent panes. Se|    Term_Cell blank = term_blank(term);
+e 5ed_term.h.                           |    for (i32 i = first; i < opl; i += 1
+                                        |){
+#include <stdio.h>                      |        row[i] = blank;
+#include <stdlib.h>                     |    }
+#include <string.h>                     |    if (first > 0 || opl < term->cols){
+                                        |        term_fix_row(term, row, term->c
+function i32 term_char_width(u32 code); |ols);
+                                        |    }
+function Term_Cell                      |}
+term_blank(Term *term){                 |
+sample.cpp                              |function Term_Screen*
+// Terminal emulator for agent panes. Se|term_screen(Term *term){
+e 5ed_term.h.                           |    return(term->using_alt ? &term->alt
+                                        |_screen : &term->main_screen);
+#include <stdio.h>                      |}
+#include <stdlib.h>                     |
+#include <string.h>                     |function Term_Cell**
+                                        |term_rows(Term *term){
+function i32 term_char_width(u32 code); |    return(term_screen(term)->rows);
+                                        |}
+function Term_Cell                      |
+sample.cpp                               sample.cpp
+:set cursorline
+41 10

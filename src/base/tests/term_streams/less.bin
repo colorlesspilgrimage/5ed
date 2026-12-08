@@ -1,0 +1,181 @@
+[?1049h[22;0;0t[?1h=// Terminal emulator for agent panes. See 5ed_term.h.
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+function i32 term_char_width(u32 code);
+
+function Term_Cell
+term_blank(Term *term){
+    Term_Cell cell = {};
+    cell.bg = term->cur_bg;
+    return(cell);
+}
+
+function Term_Cell*
+term_alloc_row(Term *term, i32 cols){
+    (void)term;
+    return((Term_Cell*)calloc((size_t)Max(cols, 1), sizeof(Term_Cell)));
+}
+
+// A wide character is a head cell and a tail cell. After an edit that cut one i n two, blank the
+[7m/tmp/claude-0/s/524308034499/scratchpad/streams/sample.cpp[27m[K[K// remaining half.
+function void
+term_fix_row(Term *term, Term_Cell *row, i32 cols){
+    for (i32 c = 0; c < cols; c += 1){
+        if ((row[c].attr & TermAttr_WideTail) != 0){
+            if (c == 0 || (row[c - 1].attr & TermAttr_WideTail) != 0 || term_cha r_width(row[c - 1].ch) != 2){
+                row[c] = term_blank(term);
+            }
+        }
+        else if (term_char_width(row[c].ch) == 2){
+            if (c + 1 >= cols || (row[c + 1].attr & TermAttr_WideTail) == 0){
+                row[c] = term_blank(term);
+            }
+        }
+    }
+}
+
+function void
+term_clear_row_range(Term *term, Term_Cell *row, i32 first, i32 opl){
+    Term_Cell blank = term_blank(term);
+    for (i32 i = first; i < opl; i += 1){
+        row[i] = blank;
+:[K[K    }
+    if (first > 0 || opl < term->cols){
+        term_fix_row(term, row, term->cols);
+    }
+}
+
+function Term_Screen*
+term_screen(Term *term){
+    return(term->using_alt ? &term->alt_screen : &term->main_screen);
+}
+
+function Term_Cell**
+term_rows(Term *term){
+    return(term_screen(term)->rows);
+}
+
+function void
+term_alloc_screen(Term *term, Term_Screen *screen, i32 cols, i32 rows){
+    screen->rows = (Term_Cell**)calloc((size_t)rows, sizeof(Term_Cell*));
+    for (i32 i = 0; i < rows; i += 1){
+        screen->rows[i] = term_alloc_row(term, cols);
+    }
+}
+:[K[K[HM        row[i] = blank;
+[HM    for (i32 i = first; i < opl; i += 1){
+[HM    Term_Cell blank = term_blank(term);
+[HMterm_clear_row_range(Term *term, Term_Cell *row, i32 first, i32 opl){
+[HMfunction void
+[HM
+[HM}
+[HM    }
+[HM        }
+[HM            }
+[HM                row[c] = term_blank(term);
+[HM            if (c + 1 >= cols || (row[c + 1].attr & TermAttr_WideTail) == 0){
+[HM        else if (term_char_width(row[c].ch) == 2){
+[HM        }
+[HM            }
+[HM                row[c] = term_blank(term);
+[HMr_width(row[c - 1].ch) != 2){
+[HM            if (c == 0 || (row[c - 1].attr & TermAttr_WideTail) != 0 || term_cha[HM        if ((row[c].attr & TermAttr_WideTail) != 0){
+[HM    for (i32 c = 0; c < cols; c += 1){
+[HMterm_fix_row(Term *term, Term_Cell *row, i32 cols){
+[HMfunction void
+[HM// remaining half.
+[24;1H[K:[K[K/[Ktt[Kee[Krr[Kmm[K__[Kpp[Kuu[Ktt[K[1;1H// remaining half.
+[2;1Hfunction void
+[3;1Hterm_fix_row(Term *term, Term_Cell *row, i32 cols){
+[4;1H    for (i32 c = 0; c < cols; c += 1){
+[5;1H        if ((row[c].attr & TermAttr_WideTail) != 0){
+[6;1H            if (c == 0 || (row[c - 1].attr & TermAttr_WideTail) != 0 || term_cha [7;1Hr_width(row[c - 1].ch) != 2){
+[8;1H                row[c] = term_blank(term);
+[9;1H            }
+[10;1H        }
+[11;1H        else if (term_char_width(row[c].ch) == 2){
+[12;1H            if (c + 1 >= cols || (row[c + 1].attr & TermAttr_WideTail) == 0){
+[13;1H                row[c] = term_blank(term);
+[14;1H            }
+[15;1H        }
+[16;1H    }
+[17;1H}
+[18;1H
+[19;1Hfunction void
+[20;1Hterm_clear_row_range(Term *term, Term_Cell *row, i32 first, i32 opl){
+[21;1H    Term_Cell blank = term_blank(term);
+[22;1H    for (i32 i = first; i < opl; i += 1){
+[23;1H        row[i] = blank;
+[24;1H[1;1H// remaining half.
+[2;1Hfunction void
+[3;1Hterm_fix_row(Term *term, Term_Cell *row, i32 cols){
+[4;1H    for (i32 c = 0; c < cols; c += 1){
+[5;1H        if ((row[c].attr & TermAttr_WideTail) != 0){
+[6;1H            if (c == 0 || (row[c - 1].attr & TermAttr_WideTail) != 0 || term_cha [7;1Hr_width(row[c - 1].ch) != 2){
+[8;1H                row[c] = term_blank(term);
+[9;1H            }
+[10;1H        }
+[11;1H        else if (term_char_width(row[c].ch) == 2){
+[12;1H            if (c + 1 >= cols || (row[c + 1].attr & TermAttr_WideTail) == 0){
+[13;1H                row[c] = term_blank(term);
+[14;1H            }
+[15;1H        }
+[16;1H    }
+[17;1H}
+[18;1H
+[19;1Hfunction void
+[20;1Hterm_clear_row_range(Term *term, Term_Cell *row, i32 first, i32 opl){
+[21;1H    Term_Cell blank = term_blank(term);
+[22;1H    for (i32 i = first; i < opl; i += 1){
+[23;1H        row[i] = blank;
+[24;1H...skipping...
+[7mterm_put[27m(Term *term, u32 c){
+    if (term->charset[term->gl] == '0' && c >= 0x5F && c <= 0x7E){
+        c = term_dec_graphics[c - 0x5F];
+    }
+    i32 w = term_char_width(c);
+    if (w == 0){
+        return;
+    }
+    Term_Cell **rows = term_rows(term);
+    if (term->pending_wrap){
+        term->pending_wrap = false;
+        if (term->mode_wrap){
+            term->cur_x = 0;
+            term_index(term);
+            rows = term_rows(term);
+        }
+    }
+    if (w == 2 && term->cols < 2){
+        w = 1;
+        c = 0xFFFD;
+    }
+    if (w == 2 && term->cur_x == term->cols - 1){
+        if (term->mode_wrap){
+:[K[K/[K...skipping...
+                    [7mterm_put[27m(term, term->last_printed);
+                }
+            }
+        }break;
+        case 'c':
+        {
+            if (term->private_marker == 0 && (term->param_count == 0 || term->pa rams[0] == 0)){
+                term_reply(term, "\x1b[?62;c");
+            }
+        }break;
+        case 'd': term_move_row(term, n - 1); break;
+        case 'e': term_move_to(term, term->cur_x, term->cur_y + n); break;
+        case 'g':
+        {
+            i32 mode = (term->param_count > 0) ? term->params[0] : 0;
+            if (mode == 0){
+                term->tabs[term->cur_x] = false;
+            }
+            else if (mode == 3){
+                for (i32 i = 0; i < term->cols; i += 1){
+                    term->tabs[i] = false;
+                }
+:[K

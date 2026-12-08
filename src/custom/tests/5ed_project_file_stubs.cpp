@@ -85,6 +85,24 @@ b32 system_cli_update_step(CLI_Handles* cli, char* dest, u32 max, u32* amount)
 b32 system_cli_end_update(CLI_Handles* cli)
 { return {}; }
 
+b32 system_pty_open(char *cwd, char **argv, char **extra_env, i32 cols, i32 rows, Pty_Handles *out)
+{ return {}; }
+
+u32 system_pty_read(Pty_Handles *pty, u8 *dest, u32 max)
+{ return {}; }
+
+u32 system_pty_write(Pty_Handles *pty, u8 *data, u32 n)
+{ return {}; }
+
+void system_pty_resize(Pty_Handles *pty, i32 cols, i32 rows)
+{}
+
+b32 system_pty_poll_exit(Pty_Handles *pty)
+{ return {}; }
+
+void system_pty_close(Pty_Handles *pty)
+{}
+
 f32 system_get_screen_scale_factor(void)
 { return {}; }
 

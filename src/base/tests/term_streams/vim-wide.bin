@@ -1,0 +1,71 @@
+[?1049h[22;0;0t[>4;2m[?1h=[?2004h[?1004h[1;43r[?12h[?12l[22;2t[22;1t[27m[23m[29m[m[H[2J[?25l[43;1H"/tmp/claude-0/s/524308034499/scratchpad/streams/sample.cpp" 1493L, 47394B[2;1H▽[6n[2;1H  [3;1HPzz\[0%m[6n[3;1H           [1;1H[>c]10;?]11;?[1;1H[96m// Terminal emulator for agent panes. See 5ed_term.h.[m[2;1H[K[3;1H[38;5;81m#include [m[95m<stdio.h>[m[3;19H[K[4;1H[38;5;81m#include [m[95m<stdlib.h>[m
+[38;5;81m#include [m[95m<string.h>[m
+
+function i32 term_char_width(u32 code);
+
+function Term_Cell
+term_blank(Term *term){
+    Term_Cell cell = {};
+    cell.bg = term->cur_bg;
+    [93mreturn[m(cell);
+}
+
+function Term_Cell*
+term_alloc_row(Term *term, i32 cols){
+    ([38;5;121mvoid[m)term;
+    [93mreturn[m((Term_Cell*)calloc(([38;5;121msize_t[m)Max(cols, [95m1[m), [93msizeof[m(Term_Cell)));
+}
+
+[96m// A wide character is a head cell and a tail cell. After an edit that cut one in two, blank the
+// remaining half.[m
+function [38;5;121mvoid[m
+term_fix_row(Term *term, Term_Cell *row, i32 cols){
+    [93mfor[m (i32 c = [95m0[m; c < cols; c += [95m1[m){[27;9H[93mif[m ((row[c].attr & TermAttr_WideTail) != [95m0[m){[28;13H[93mif[m (c == [95m0[m || (row[c - [95m1[m].attr & TermAttr_WideTail) != [95m0[m || term_char_width(row[c - [95m1[m].ch) != [95m2[m){[29;17Hrow[c] = term_blank(term);[30;13H}[31;9H}[32;9H[93melse[m [93mif[m (term_char_width(row[c].ch) == [95m2[m){[33;13H[93mif[m (c + [95m1[m >= cols || (row[c + [95m1[m].attr & TermAttr_WideTail) == [95m0[m){[34;17Hrow[c] = term_blank(term);[35;13H}[36;9H}
+    }
+}
+
+function [38;5;121mvoid[m
+term_clear_row_range(Term *term, Term_Cell *row, i32 first, i32 opl){
+    Term_Cell blank = term_blank(term);[1;1H[?25h[?4m[?25lfunction [38;5;121mvoid[m[1;14H[K[2;1Hterm_reset_tabs(Term *term){
+    [93mfor[m (i32 i = [95m0[m; i < term->cols; i += [95m1[m){
+        term->tabs[i] = (i % [95m8[m == [95m0[m);
+    }[5;6H[K[6;1H}[7;1H[K[8;1Hfunction [38;5;121mvoid[m
+term_reset_saved(Term_Saved_Cursor *saved){
+    block_zero_struct(saved);
+    saved->charset[[95m0[m] = [95m'B'[m;
+    saved->charset[[95m1[m] = [95m'B'[m;
+}[13;5H[K[14;1H[K[15;1Hfunction [38;5;121mvoid[m
+term_reset_modes(Term *term){
+    term->mode_wrap = [95mtrue[m;[17;28H[K[18;5Hterm->mode_origin = [95mfalse[m;
+    term->mode_insert = [95mfalse[m;[19;31H[K[20;1H    term->mode_newline = [95mfalse[m;
+    term->cursor_visible = [95mtrue[m;
+    term->app_cursor_keys = [95mfalse[m;[22;35H[K[23;1H    term->app_keypad = [95mfalse[m;
+    term->bracketed_paste = [95mfalse[m;
+    term->focus_events = [95mfalse[m;[25;32H[K[26;5Hterm->mouse_tracking = [95mfalse[m;[26;34H[K[27;5Hterm->sync_output = [95mfalse[m;[27;31H[K[28;5Hterm->charset[[95m0[m] = [95m'B'[m;[28;28H[K[29;5Hterm->charset[[95m1[m] = [95m'B'[m;[29;28H[K[30;5Hterm->gl = [95m0[m;
+    term->cur_fg = [95m0[m;
+    term->cur_bg = [95m0[m;[32;22H[K[33;5Hterm->cur_attr = [95m0[m;[33;24H[K[34;5Hterm->pending_wrap = [95mfalse[m;[34;32H[K[35;5Hterm->scroll_top = [95m0[m;
+    term->scroll_bot = term->rows - [95m1[m;
+    term_reset_saved(&term->saved_main);
+    term_reset_saved(&term->saved_alt);
+    term_reset_tabs(term);
+}[40;2H[K[41;1H[K[42;1Hfunction [38;5;121mvoid[m[42;15H[K[21;5H[?25h[?25l[48;5;242m    [mt[48;5;242merm->cursor_visible = [m[95m[48;5;242mtrue[m[48;5;242m; [m[43;1H[1m-- VISUAL LINE --[m[43;18H[K[21;5H[?25h[?25l[48;5;242mt
+    term->app_cursor_keys = [m[95m[48;5;242mfalse[m[48;5;242m; 
+    term->app_keypad = [m[95m[48;5;242mfalse[m[48;5;242m; 
+    term->bracketed_paste = [m[95m[48;5;242mfalse[m[48;5;242m; 
+    term->focus_events = [m[95m[48;5;242mfalse[m[48;5;242m; 
+    term->mouse_tracking = [m[95m[48;5;242mfalse[m[48;5;242m; 
+    term->sync_output = [m[95m[48;5;242mfalse[m[48;5;242m; 
+    term->charset[[m[95m[48;5;242m0[m[48;5;242m] = [m[95m[48;5;242m'B'[m[48;5;242m; 
+    term->charset[[m[95m[48;5;242m1[m[48;5;242m] = [m[95m[48;5;242m'B'[m[48;5;242m; 
+    term->gl = [m[95m[48;5;242m0[m[48;5;242m; 
+    [mt[48;5;242merm->cur_fg = [m[95m[48;5;242m0[m[48;5;242m;     [?25h[?25l[m[43;1H11 lines >ed 1 time[21;1H            term->cursor_visible = [95mtrue[m;
+            term->app_cursor_keys = [95mfalse[m;
+            term->app_keypad = [95mfalse[m;
+            term->bracketed_paste = [95mfalse[m;
+            term->focus_events = [95mfalse[m;
+            term->mouse_tracking = [95mfalse[m;
+            term->sync_output = [95mfalse[m;
+            term->charset[[95m0[m] = [95m'B'[m;
+            term->charset[[95m1[m] = [95m'B'[m;
+            term->gl = [95m0[m;
+            term->cur_fg = [95m0[m;[21;13H[?25h

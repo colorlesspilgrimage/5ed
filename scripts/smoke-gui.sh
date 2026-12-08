@@ -1,7 +1,7 @@
 #!/bin/bash
 # GUI smoke test. It starts the real 5ed in a virtual X server (Xvfb), types a
 # letter with the XTEST extension, saves with Ctrl+S, checks the saved file,
-# then quits with Alt+F4 and checks that the process ends with status 0. A last
+# then quits with Alt+F4 and checks that the process ends with status 0. It also runs an agent pane. A last
 # step checks that a fatal startup error prints to stderr and exits with 1.
 # Usage: scripts/smoke-gui.sh <build-dir>
 # The build dir must hold 5ed and xtest_keys (target xtest_keys).
@@ -223,7 +223,64 @@ sed 's/^bind_by_physical_key = false;/bind_by_physical_key = true;/' "$BUILD/con
 grep -q '^bind_by_physical_key = true;' "$WORK/config/5ed/config.5ed" || fail "could not set bind_by_physical_key"
 run_keys "keys by physical position"
 
-# 5. A fatal startup error prints to stderr and ends with status 1. A copy of
+# 5. An agent pane. Alt+A lists the agents and Return starts the first one in a pane. The fake
+# agent writes the size of its terminal, reads a line and writes it to a file. The test checks
+# that the size is the size of the pane (not 80x24), that keys typed in the pane reach the
+# program, that Alt+F4 still quits from the pane, and that the program ends with 5ed.
+mkdir -p "$WORK/agent" "$WORK/config/5ed"
+cat > "$WORK/agent/agent.sh" << 'AGENT'
+#!/bin/sh
+stty size > "$AGENT_OUT/size.txt"
+echo "$$" > "$AGENT_OUT/pid.txt"
+printf 'ready: '
+read line
+echo "$line" > "$AGENT_OUT/line.txt"
+sleep 300
+AGENT
+chmod +x "$WORK/agent/agent.sh"
+sed '/^agents = {/,$d' "$BUILD/config.5ed" > "$WORK/config/5ed/config.5ed"
+cat >> "$WORK/config/5ed/config.5ed" << CONFIG
+agents = {
+    .fake = { .command = "$WORK/agent/agent.sh", .env = { .AGENT_OUT = "$WORK/agent" } },
+};
+CONFIG
+printf 'int main(){return 0;}\n' > "$WORK/agent/hello.cpp"
+start_5ed "$WORK/agent" "$WORK/agent/hello.cpp"
+"$BUILD/xtest_keys" alt+a || fail "xtest_keys"
+wait_idle
+"$BUILD/xtest_keys" Return || fail "xtest_keys"
+agent_started() {
+    [ -s "$WORK/agent/size.txt" ]
+}
+wait_for 30 agent_started || fail "agent: the program did not start"
+read -r agent_rows agent_cols < "$WORK/agent/size.txt"
+if [ "$agent_cols" -ge 80 ] || [ "$agent_cols" -lt 10 ] || [ "$agent_rows" -lt 10 ] || [ "$agent_rows" -gt 60 ]; then
+    fail "agent: the terminal is $agent_rows rows and $agent_cols columns, expected a pane of this window (fewer than 80 columns)"
+fi
+echo "PASS: agent pane: the program started on a terminal of $agent_rows rows and $agent_cols columns"
+agent_got_line() {
+    [ "$(cat "$WORK/agent/line.txt" 2> /dev/null)" = "hello 5ed" ]
+}
+wait_idle
+"$BUILD/xtest_keys" type:hello space type:5ed Return || fail "xtest_keys"
+wait_for 30 agent_got_line
+if ! agent_got_line; then
+    fail "agent: the program read '$(cat "$WORK/agent/line.txt" 2> /dev/null)', expected 'hello 5ed'"
+fi
+echo "PASS: agent pane: the keys typed in the pane reached the program"
+agent_pid=$(cat "$WORK/agent/pid.txt")
+quit_5ed "agent pane"
+agent_gone() {
+    ! kill -0 "$agent_pid" 2> /dev/null
+}
+wait_for 10 agent_gone
+if ! agent_gone; then
+    kill -9 "$agent_pid" 2> /dev/null
+    fail "agent: the program is still running after 5ed ended"
+fi
+echo "PASS: agent pane: the program ended with 5ed"
+
+# 6. A fatal startup error prints to stderr and ends with status 1. A copy of
 # the binary with no fonts folder next to it cannot load the fallback font.
 mkdir -p "$WORK/nofont"
 cp "$BUILD/5ed" "$WORK/nofont/5ed"

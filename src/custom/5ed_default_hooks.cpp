@@ -83,6 +83,12 @@ CUSTOM_COMMAND_SIG(default_view_input_handler)
             continue;
         }
         
+        // NOTE: A pane with an agent sends its keys to the program.
+        Agent_Session *agent = agent_session_from_view(app, view);
+        if (agent != 0 && agent_handle_input(app, view, agent, &input)){
+            continue;
+        }
+        
         // NOTE(allen): Get binding
         if (implicit_map_function == 0){
             implicit_map_function = default_implicit_map;
@@ -141,6 +147,9 @@ default_tick(Application_Links *app, Frame_Info frame_info){
     // NOTE(allen): Update code index
     
     code_index_update_tick(app);
+    
+    // NOTE: Read what the agents wrote
+    agent_tick(app);
     
     // NOTE(allen): Update fade ranges
     
@@ -381,6 +390,14 @@ default_render_caller(Application_Links *app, Frame_Info frame_info, View_ID vie
         draw_fps_hud(app, frame_info, face_id, pair.max);
         region = pair.min;
         animate_in_n_milliseconds(app, 1000);
+    }
+    
+    // NOTE: An agent pane shows the screen of its program in place of the buffer text.
+    Agent_Session *agent = agent_session_from_buffer(buffer);
+    if (agent != 0){
+        agent_render(app, agent, view_id, face_id, region, is_active_view);
+        draw_set_clip(app, prev_clip);
+        return;
     }
     
     // NOTE(allen): layout line numbers
@@ -848,6 +865,7 @@ BUFFER_EDIT_RANGE_SIG(default_buffer_edit_range){
 }
 
 BUFFER_HOOK_SIG(default_end_buffer){
+    agent_buffer_ended(buffer_id);
     Managed_Scope scope = buffer_get_managed_scope(app, buffer_id);
     Async_Task *lex_task_ptr = scope_attachment(app, scope, buffer_lex_task, Async_Task);
     if (lex_task_ptr != 0){
