@@ -2,7 +2,7 @@
 # Security checks for the project setup commands, the check scripts and the
 # 5ed start sequence.
 # Usage: check-security.sh <source root> <build dir>
-# The build dir must hold lib5ed_base.a and the 5ed executable.
+# The build dir must hold the 5ed executable.
 set -eu
 
 if [ "$#" -ne 2 ]; then
@@ -27,7 +27,7 @@ fail_check() {
     fail=1
 }
 
-for need in lib5ed_base.a 5ed; do
+for need in 5ed; do
     if [ ! -f "$BUILD/$need" ]; then
         echo "FAIL: $BUILD/$need is missing. Build the project first." >&2
         exit 1
@@ -52,7 +52,8 @@ extract_function() {
 src="$ROOT/src/custom/5ed_project_commands.cpp"
 harness="$work/prj_harness.cpp"
 {
-    echo '#include "base/5ed_base.h"'
+    echo '#include "base/5ed_base.cpp"'
+    echo '#include "custom/tests/5ed_project_file_stubs.cpp"'
     echo '#include <stdio.h>'
     echo '#include <fcntl.h>'
     echo '#include <unistd.h>'
@@ -96,9 +97,9 @@ EOF
 } > "$harness"
 
 # FIVEED_CXXFLAGS holds extra flags, for example -fsanitize=address,undefined
-# when lib5ed_base.a was built with FIVEED_SANITIZE.
+# when 5ed was built with FIVEED_SANITIZE.
 # shellcheck disable=SC2086
-if ! "$CXX" -std=c++11 -w -D_GNU_SOURCE ${FIVEED_CXXFLAGS:-} -I"$ROOT/src" "$harness" "$BUILD/lib5ed_base.a" -o "$work/prj_harness" 2> "$work/cc.txt"; then
+if ! "$CXX" -std=c++11 -w -D_GNU_SOURCE ${FIVEED_CXXFLAGS:-} -I"$ROOT/src" "$harness" -o "$work/prj_harness" 2> "$work/cc.txt"; then
     fail_check "setup-no-symlink-follow (harness does not compile)"
     cat "$work/cc.txt"
 else

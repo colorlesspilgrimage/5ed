@@ -1,5 +1,0 @@
-#if !defined(FIVEED_5ED_HASH_FUNCTIONS_H)
-#define FIVEED_5ED_HASH_FUNCTIONS_H
-
-
-#endif

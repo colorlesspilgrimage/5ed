@@ -4,8 +4,6 @@
 
 // TOP
 
-
-
 i64
 layout_nearest_pos_to_xy(Layout_Item_List list, Vec2_f32 p){
     i64 closest_match = 0;

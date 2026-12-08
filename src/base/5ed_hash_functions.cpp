@@ -9,9 +9,6 @@
 
 // TOP
 
-
-
-
 u64
 table_hash_u8(u8 *v, u64 size){
     u64 hash = 0;

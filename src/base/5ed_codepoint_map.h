@@ -1,5 +1,0 @@
-#if !defined(FIVEED_5ED_CODEPOINT_MAP_H)
-#define FIVEED_5ED_CODEPOINT_MAP_H
-
-
-#endif

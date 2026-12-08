@@ -9,8 +9,6 @@
 
 // TOP
 
-
-
 void
 string_match_list_push(Arena *arena, String_Match_List *list,
                        Buffer_ID buffer, i32 string_id, String_Match_Flag flags, Range_i64 range){

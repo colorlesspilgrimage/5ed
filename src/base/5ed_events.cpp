@@ -4,8 +4,6 @@
 
 // TOP
 
-
-
 b32
 has_modifier(Key_Code *mods, i32 count, Key_Code modifier){
     b32 result = false;

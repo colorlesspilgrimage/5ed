@@ -142,8 +142,10 @@ while IFS= read -r line; do
     [ -n "$inc" ] || continue
     rel=${file#src/}
     layer=${rel%%/*}
+    # src/5ed.cpp puts the layers in order. The test programs build their own
+    # translation unit from several layers. Neither is a layer.
     case "$rel" in
-        base/generated/*) continue ;;
+        base/generated/*|5ed.cpp|*/tests/*) continue ;;
     esac
     top=${inc%%/*}
     ok=0
@@ -164,86 +166,57 @@ else
     fail=1
 fi
 
-# 7. base-cpp-not-included
-once=(
-    5ed_base_types.cpp
-    5ed_stringf.cpp
-    5ed_hash_functions.cpp
-    5ed_table.cpp
-    5ed_codepoint_map.cpp
-    5ed_events.cpp
-    5ed_string_match.cpp
-    5ed_token.cpp
-    5ed_buffer_seek_constructors.cpp
-    5ed_layout_lookup.cpp
-    5ed_log_helpers.cpp
-    5ed_mem.cpp
-    5ed_malloc_allocator.cpp
-    5ed_stdio_file.cpp
-    5ed_command_map.cpp
-    5ed_lexer_cpp.cpp
-    5ed_system_helpers.cpp
-    5ed_system_allocator.cpp
-)
+# 7. cpp-included-once
+# The 5ed executable is one translation unit: src/5ed.cpp includes every layer.
+# Each other .cpp file is included by exactly one file of the product (a test
+# program builds its own translation unit and is not counted). A file that is
+# included twice defines its functions twice. A file that nobody includes is
+# dead code.
 cpp_bad=0
-for name in "${once[@]}"; do
-    if grep -rn --exclude-dir=lexer_data "#include \"base/${name}\"" src > "$TMP/check-7.txt"; then
-        echo "FAIL: base-cpp-not-included $name"
-        cat "$TMP/check-7.txt"
+while IFS= read -r cpp; do
+    rel=${cpp#src/}
+    n=$(grep -rl --exclude-dir=lexer_data --exclude-dir=tests "#include \"$rel\"" src | wc -l)
+    if [ "$n" -ne 1 ]; then
+        echo "FAIL: cpp-included-once $rel is included by $n files"
         cpp_bad=1
     fi
-done
+done < <(find src -name '*.cpp' -not -path '*/tests/*' -not -path 'src/5ed.cpp' | sort)
 if [ "$cpp_bad" -eq 0 ]; then
-    pass "base-cpp-not-included"
+    pass "cpp-included-once"
 else
     fail=1
 fi
 
 # 8. define-once
-if [ ! -f "$BUILD/lib5ed_base.a" ]; then
-    fail_check "define-once missing $BUILD/lib5ed_base.a"
+# One translation unit gives one object file. A function that is defined in two
+# places does not compile, so this check looks at the build: only the object
+# of src/5ed.cpp is there, and a few functions of each layer are defined at
+# most once in the binary. A Release build uses IPO. IPO inlines a small
+# function and removes its symbol. Zero copies is fine. More than one is not.
+if [ ! -f "$BUILD/5ed" ]; then
+    fail_check "define-once missing $BUILD/5ed"
 else
-    nm -C --defined-only "$BUILD/lib5ed_base.a" > "$TMP/base-nm.txt"
     sym_ok=1
+    objs=$(find "$BUILD/CMakeFiles/5ed.dir" -name '*.o' | wc -l)
+    if [ "$objs" -ne 1 ] || [ ! -f "$BUILD/CMakeFiles/5ed.dir/src/5ed.cpp.o" ]; then
+        echo "FAIL: define-once $objs object files for the 5ed target, want only src/5ed.cpp.o"
+        sym_ok=0
+    fi
     for sym in \
         "i32_ceil32(float)" \
         "string_list_pushf(Arena*, List_String_Const_u8*, char*, ...)" \
         "table_hash_u8(unsigned char*, unsigned long)" \
         "layout_nearest_pos_to_xy(Layout_Item_List, Vec2_f32)" \
-        "log_event(Arena*, String_Const_u8, String_Const_u8, int, int, int, int)"
-    do
-        count=$(count_sym "$BUILD/lib5ed_base.a" TW "$sym")
-        if [ "$count" -ne 1 ]; then
-            echo "FAIL: define-once archive count $count for $sym"
-            sym_ok=0
-        fi
-    done
-    awk '/^[0-9a-fA-F]+ [TWVDBR] / { $1=""; $2=""; sub(/^ +/, ""); print }' "$TMP/base-nm.txt" | grep -v '^DW\.' | sort -u > "$TMP/base-syms.txt"
-    : > "$TMP/other-syms.txt"
-    while IFS= read -r obj; do
-        nm -C --defined-only "$obj" | awk '/^[0-9a-fA-F]+ [TtwWvVdDbBrR] / { $1=""; $2=""; sub(/^ +/, ""); print }'
-    done < <(find "$BUILD/CMakeFiles" -name '*.o' -not -path "$BUILD/CMakeFiles/5ed_base.dir/*") | sort -u > "$TMP/other-syms.txt"
-    if comm -12 "$TMP/base-syms.txt" "$TMP/other-syms.txt" | grep -q .; then
-        echo "FAIL: define-once other objects define base symbols"
-        comm -12 "$TMP/base-syms.txt" "$TMP/other-syms.txt" | head -20
-        sym_ok=0
-    fi
-    # A Release build uses IPO. IPO inlines a small function and removes its
-    # symbol. Zero copies is fine. More than one copy is a define-once break.
-    for bin in "$BUILD/5ed"; do
-        count=$(count_sym "$bin" TtWw "i32_ceil32(float)")
-        if [ "$count" -gt 1 ]; then
-            echo "FAIL: define-once $bin i32_ceil32 count $count"
-            sym_ok=0
-        fi
-    done
-    for sym in \
+        "log_event(Arena*, String_Const_u8, String_Const_u8, int, int, int, int)" \
         "mapping_init(Thread_Context*, Mapping*)" \
         "Mutex_Lock::Mutex_Lock(Plat_Handle)" \
         "Scratch_Block::Scratch_Block(Application_Links*)" \
-        "make_arena_system()" \
+        "make_arena_system(unsigned long, unsigned long)" \
         "Profile_Block::Profile_Block(Application_Links*, String_Const_u8, String_Const_u8)" \
-        "font_set_face_from_id(Font_Set*, unsigned int)"
+        "font_set_face_from_id(Font_Set*, unsigned int)" \
+        "system_now_time()" \
+        "custom_layer_init(Application_Links*)" \
+        "app_step(Thread_Context*, Render_Target*, void*, Application_Step_Input*)"
     do
         count=$(count_sym "$BUILD/5ed" TtWw "$sym")
         if [ "$count" -gt 1 ]; then

@@ -8,8 +8,6 @@
 
 // TOP
 
-
-
 // Live block helpers are in 5ed_base_types.cpp.
 
 // BOTTOM

@@ -43,30 +43,6 @@ typedef Table<u64, String_Const_u8> Table_u64_Data;
 #define make_table_Data_u64(a,s) make_table__inner<String_Const_u8, u64>((a),(s),file_name_line_number_lit_u8)
 #define make_table_u64_Data(a,s) make_table__inner<u64, String_Const_u8>((a),(s),file_name_line_number_lit_u8)
 
-extern const u64 table_empty_slot;
-extern const u64 table_erased_slot;
-extern const u64 table_empty_key;
-extern const u64 table_erased_key;
-extern const u32 table_empty_u32_key;
-extern const u32 table_erased_u32_key;
-template <typename K, typename V> Table<K, V>
-make_table__inner(Base_Allocator *allocator, u32 slot_count, String_Const_u8 location);
-template <typename K, typename V> void
-table_free(Table<K, V> *table);
-template <typename K, typename V> Table_Lookup
-table_lookup(Table<K, V> *table, typename Table<K, V>::Key key);
-template <typename K, typename V> b32
-table_read(Table<K, V> *table, Table_Lookup lookup, typename Table<K, V>::Val *val_out);
-template <typename K, typename V> b32
-table_read(Table<K, V> *table, typename Table<K, V>::Key key, typename Table<K, V>::Val *val_out);
-template <typename K, typename V> b32
-table_insert(Table<K, V> *table, typename Table<K, V>::Key key, typename Table<K, V>::Val val);
-template <typename K, typename V> b32
-table_erase(Table<K, V> *table, Table_Lookup lookup);
-template <typename K, typename V> b32
-table_erase(Table<K, V> *table, typename Table<K, V>::Key key);
-template <typename K, typename V> void
-table_clear(Table<K, V> *table);
 #endif
 
 // BOTTOM
