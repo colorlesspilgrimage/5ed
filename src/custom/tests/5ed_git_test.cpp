@@ -924,6 +924,13 @@ test_operations(void){
 int
 main(void){
     setvbuf(stdout, 0, _IONBF, 0);
+    // The panel's own commands (commit, merge, rebase) run in this process: they need a name to
+    // commit with, and no configuration of the user's.
+    setenv("GIT_AUTHOR_NAME", "Test", 1);
+    setenv("GIT_AUTHOR_EMAIL", "test@example.com", 1);
+    setenv("GIT_COMMITTER_NAME", "Test", 1);
+    setenv("GIT_COMMITTER_EMAIL", "test@example.com", 1);
+    setenv("GIT_CONFIG_GLOBAL", "/dev/null", 1);
     test_parsers();
     test_ref_parsers();
     if (system("git --version >/dev/null 2>&1") != 0){
