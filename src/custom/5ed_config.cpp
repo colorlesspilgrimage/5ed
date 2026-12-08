@@ -41,7 +41,6 @@ def_search_normal_fopen(Arena *arena, char *file_name, char *opt){
 
 function String_Const_u8_Array
 parse_extension_line_to_extension_list(Application_Links *app, Arena *arena, String_Const_u8 str){
-    ProfileScope(app, "parse extension line to extension list");
     i32 count = 0;
     for (u64 i = 0; i < str.size; i += 1){
         if (str.str[i] == '.'){
@@ -71,7 +70,6 @@ parse_extension_line_to_extension_list(Application_Links *app, Arena *arena, Str
 
 function Token_Array
 token_array_from_text(Application_Links *app, Arena *arena, String_Const_u8 data){
-    ProfileScope(app, "token array from text");
     Token_List list = lex_full_input_cpp(arena, data);
     return(token_array_from_list(arena, &list));
 }
@@ -95,7 +93,6 @@ setup_built_in_mapping(Application_Links *app, String_Const_u8 name, Mapping *ma
 
 function Error_Location
 get_error_location(Application_Links *app, u8 *base, u8 *pos){
-    ProfileScope(app, "get error location");
     Error_Location location = {};
     location.line_number = 1;
     location.column_number = 1;
@@ -115,7 +112,6 @@ get_error_location(Application_Links *app, u8 *base, u8 *pos){
 
 function String_Const_u8
 config_stringize_errors(Application_Links *app, Arena *arena, Config *parsed){
-    ProfileScope(app, "stringize errors");
     String_Const_u8 result = {};
     if (parsed->errors.first != 0){
         List_String_Const_u8 list = {};
@@ -524,7 +520,6 @@ def_config_from_text(Application_Links *app, Arena *arena, String_Const_u8 file_
     Temp_Memory restore_point = begin_temp(arena);
     Token_Array array = token_array_from_text(app, arena, data);
     if (array.tokens != 0){
-        ProfileScope(app, "config parse");
         Config_Parser ctx = def_config_parser_init(arena, file_name, data, array);
         parsed = def_config_parser_top(&ctx);
         if (parsed == 0){

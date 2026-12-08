@@ -145,12 +145,11 @@ make_view(Models *models, Panel *panel, Editing_File *file){
 function Models*
 setup(void){
     Base_Allocator *allocator = get_base_allocator_system();
-    thread_ctx_init(&tctx, ThreadKind_Main, allocator, allocator);
+    thread_ctx_init(&tctx, ThreadKind_Main, allocator);
     tctx.user_data = &tctx_info;
     Models *models = models_init();
     models->keep_playing = true;
     models->virtual_event_arena = make_arena_system();
-    profile_init(&models->profile_list);
     managed_ids_init(allocator, &models->managed_id_set);
     font_set_init(&models->font_set);
     Arena *arena = models->arena;
@@ -466,7 +465,6 @@ run(Models *models){
     leave_current_input_unhandled(app);
     emit("leave_current_input_unhandled %d", models->current_input_unhandled);
     emit("get_current_input %d", (i32)models->current_input.event.kind);
-    emit("get_core_profile_list same %d", get_core_profile_list(app) == &models->profile_list);
     draw_rectangle(app, Rf32(0, 0, 1, 1), 0.f, 0);
     draw_rectangle_outline(app, Rf32(0, 0, 1, 1), 0.f, 1.f, 0);
     Managed_Scope scopes[2] = {12345, 0};

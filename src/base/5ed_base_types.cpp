@@ -454,12 +454,6 @@ range_size(Range_i64 a){
     size = clamp_bot(0, size);
     return(size);
 }
-u64
-range_size(Range_u64 a){
-    // Unsigned: a.max < a.min wraps. A zero clamp does nothing.
-    u64 size = a.max - a.min;
-    return(size);
-}
 f32
 range_size(Range_f32 a){
     f32 size = a.max - a.min;
@@ -653,11 +647,6 @@ rect_split_left_right(Rect_f32 rect, f32 x){
 Rect_f32_Pair
 rect_split_top_bottom_neg(Rect_f32 rect, f32 y){
     return(rect_split_top_bottom__inner(rect, rect.y1 - y));
-}
-
-Rect_f32_Pair
-rect_split_left_right_lerp(Rect_f32 rect, f32 t){
-    return(rect_split_left_right__inner(rect, lerp(rect.x0, t, rect.x1)));
 }
 
 ////////////////////////////////
@@ -1008,16 +997,11 @@ end_temp(Temp_Memory temp){
 ////////////////////////////////
 
 void
-thread_ctx_init(Thread_Context *tctx, Thread_Kind kind, Base_Allocator *allocator,
-                Base_Allocator *prof_allocator){
+thread_ctx_init(Thread_Context *tctx, Thread_Kind kind, Base_Allocator *allocator){
     block_zero_struct(tctx);
     tctx->kind = kind;
     tctx->allocator = allocator;
     tctx->node_arena = make_arena(allocator, KB(4), 8);
-    
-    tctx->prof_allocator = prof_allocator;
-    tctx->prof_id_counter = 1;
-    tctx->prof_arena = make_arena(prof_allocator, KB(16));
 }
 
 Arena_Node*

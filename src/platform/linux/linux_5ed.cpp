@@ -1674,7 +1674,7 @@ main(int argc, char **argv){
     
     {
         Base_Allocator* alloc = get_base_allocator_system();
-        thread_ctx_init(&linuxvars.tctx, ThreadKind_Main, alloc, alloc);
+        thread_ctx_init(&linuxvars.tctx, ThreadKind_Main, alloc);
     }
     
     

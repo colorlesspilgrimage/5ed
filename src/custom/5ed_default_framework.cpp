@@ -403,7 +403,6 @@ create_or_switch_to_buffer_and_clear_by_name(Application_Links *app, String_Cons
 
 function void
 save_all_dirty_buffers_with_postfix(Application_Links *app, String_Const_u8 postfix){
-    ProfileScope(app, "save all dirty buffers");
     Scratch_Block scratch(app);
     for (Buffer_ID buffer = get_buffer_next(app, 0, Access_ReadWriteVisible);
          buffer != 0;
@@ -886,8 +885,6 @@ default_framework_init(Application_Links *app){
     clipboard_init(get_base_allocator_system(), /*history_depth*/ 64, &clipboard0);
     code_index_init();
     buffer_modified_set_init();
-    Profile_Global_List *list = get_core_profile_list(app);
-    ProfileThreadName(tctx, list, string_u8_litexpr("main"));
     initialize_managed_ids(app);
     set_default_color_scheme(app);
     heap_init(&global_heap, tctx->allocator);
@@ -899,14 +896,8 @@ default_framework_init(Application_Links *app){
 ////////////////////////////////
 
 function void
-default_input_handler_init(Application_Links *app, Arena *arena){
-    Thread_Context *tctx = get_thread_context(app);
-    
+default_input_handler_init(Application_Links *app){
     View_ID view = get_this_ctx_view(app, Access_Always);
-    String_Const_u8 name = push_u8_stringf(arena, "view %d", view);
-    
-    Profile_Global_List *list = get_core_profile_list(app);
-    ProfileThreadName(tctx, list, name);
     
     View_Context ctx = view_current_context(app, view);
     ctx.mapping = &framework_mapping;

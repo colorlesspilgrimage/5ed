@@ -7,14 +7,12 @@
 
 function void
 rewrite_lines_to_crlf(Application_Links *app, Buffer_ID buffer){
-    ProfileScope(app, "rewrite lines to crlf");
     Scratch_Block scratch(app);
     i64 size = buffer_get_size(app, buffer);
     
     Batch_Edit *first = 0;
     Batch_Edit *last = 0;
     
-    ProfileBlockNamed(app, "build batch edit", profile_batch);
     i64 pos = -1;
     Character_Predicate pred_cr = character_predicate_from_character('\r');
     Character_Predicate pred_lf = character_predicate_from_character('\n');
@@ -47,20 +45,17 @@ rewrite_lines_to_crlf(Application_Links *app, Buffer_ID buffer){
             edit->edit.range = Ii64(pos);
         }
     }
-    ProfileCloseNow(profile_batch);
     
     buffer_batch_edit(app, buffer, first);
 }
 
 function void
 rewrite_lines_to_lf(Application_Links *app, Buffer_ID buffer){
-    ProfileScope(app, "rewrite lines to lf");
     Scratch_Block scratch(app);
     
     Batch_Edit *first = 0;
     Batch_Edit *last = 0;
     
-    ProfileBlockNamed(app, "build batch edit", profile_batch);
     i64 pos = -1;
     Character_Predicate pred = character_predicate_from_character('\r');
     for (;;){
@@ -76,7 +71,6 @@ rewrite_lines_to_lf(Application_Links *app, Buffer_ID buffer){
         edit->edit.text = string_u8_litexpr("");
         edit->edit.range = match.range;
     }
-    ProfileCloseNow(profile_batch);
     
 	buffer_batch_edit(app, buffer, first);
 }

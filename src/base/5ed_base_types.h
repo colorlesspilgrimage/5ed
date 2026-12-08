@@ -682,35 +682,6 @@ struct Temp_Memory{
 
 ////////////////////////////////
 
-typedef u64 Profile_ID;
-struct Profile_Record{
-  Profile_Record *next;
-  Profile_ID id;
-  u64 time;
-  String_Const_u8 location;
-  String_Const_u8 name;
-};
-
-struct Profile_Thread{
-  Profile_Thread *next;
-  Profile_Record *first_record;
-  Profile_Record *last_record;
-  i32 record_count;
-  i32 thread_id;
-  String_Const_u8 name;
-};
-
-typedef u32 Profile_Enable_Flag;
-enum{
-  ProfileEnable_UserBit    = 0x1,
-  ProfileEnable_InspectBit = 0x2,
-};
-
-// NOTE(allen): full definition in 5ed_profile.h, due to dependency on System_Mutex.
-struct Profile_Global_List;
-
-////////////////////////////////
-
 typedef i32 Thread_Kind;
 enum{
   ThreadKind_Main,
@@ -732,13 +703,6 @@ struct Thread_Context{
   Arena_Node *used_first;
   Arena_Node *used_last;
   Arena_Node *free_arenas;
-  
-  Base_Allocator *prof_allocator;
-  Profile_ID prof_id_counter;
-  Arena prof_arena;
-  Profile_Record *prof_first;
-  Profile_Record *prof_last;
-  i32 prof_record_count;
   
   void *user_data;
 };

@@ -212,7 +212,6 @@ else
         "Mutex_Lock::Mutex_Lock(Plat_Handle)" \
         "Scratch_Block::Scratch_Block(Application_Links*)" \
         "make_arena_system(unsigned long, unsigned long)" \
-        "Profile_Block::Profile_Block(Application_Links*, String_Const_u8, String_Const_u8)" \
         "font_set_face_from_id(Font_Set*, unsigned int)" \
         "system_now_time()" \
         "custom_layer_init(Application_Links*)" \

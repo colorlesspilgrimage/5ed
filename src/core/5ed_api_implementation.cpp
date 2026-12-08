@@ -2107,10 +2107,5 @@ buffer_find_all_matches(Application_Links *app, Arena *arena, Buffer_ID buffer,
 
 ////////////////////////////////
 
-Profile_Global_List*
-get_core_profile_list(Application_Links *app){
-    return(&api_models(app)->profile_list);
-}
-
 
 // BOTTOM

@@ -313,7 +313,6 @@ draw_query_bar(Application_Links *app, Query_Bar *query_bar, Face_ID face_id, Re
 
 function void
 draw_line_number_margin(Application_Links *app, View_ID view_id, Buffer_ID buffer, Face_ID face_id, Text_Layout_ID text_layout_id, Rect_f32 margin){
-    ProfileScope(app, "draw line number margin");
     
     Scratch_Block scratch(app);
     FColor line_color = fcolor_id(defcolor_line_numbers_text);
@@ -840,28 +839,6 @@ get_contained_box_near_point(Rect_f32 container, Vec2_f32 p, Vec2_f32 box_dims){
         }
     }
     return(Rf32_xy_wh(q, box_dims));
-}
-
-function Rect_f32
-draw_tool_tip(Application_Links *app, Face_ID face, Fancy_Block *block,
-              Vec2_f32 p, Rect_f32 region, f32 x_padding, f32 x_half_padding,
-              FColor back_color){
-    Rect_f32 box = Rf32(p, p);
-    if (block->line_count > 0){
-        Vec2_f32 dims = get_fancy_block_dim(app, face, block);
-        dims += V2f32(x_padding, 2.f);
-        box = get_contained_box_near_point(region, p, dims);
-        box.x0 = f32_round32(box.x0);
-        box.y0 = f32_round32(box.y0);
-        box.x1 = f32_round32(box.x1);
-        box.y1 = f32_round32(box.y1);
-        Rect_f32 prev_clip = draw_set_clip(app, box);
-        draw_rectangle_fcolor(app, box, 6.f, back_color);
-        draw_fancy_block(app, face, fcolor_zero(), block,
-                         box.p0 + V2f32(x_half_padding, 1.f));
-        draw_set_clip(app, prev_clip);
-    }
-    return(box);
 }
 
 function Rect_f32
