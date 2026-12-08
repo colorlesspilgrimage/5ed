@@ -1025,7 +1025,7 @@ theme_parse__data(Application_Links *app, Arena *arena, String_Const_u8 file_nam
             Scratch_Block scratch(app, arena);
             Config_LValue *l = node->l;
             String_Const_u8 l_name = push_string_copy(scratch, l->identifier);
-            Managed_ID id = managed_id_get(app, string_u8_litexpr("colors"), l_name);
+            Managed_ID id = managed_ids_get(&api_models(app)->managed_id_set, string_u8_litexpr("colors"), l_name);
             Config_Get_Result value = config_var(parsed, l_name, 0);
             if (id != 0 && value.success && value.type == ConfigRValueType_Integer){
                 color_table->arrays[id%color_table->count] = make_colors(color_arena, value.uinteger);
@@ -1142,7 +1142,7 @@ load_config_and_apply(Application_Links *app, Arena *out_arena, i32 override_fon
     change_mode(app, mode);
     
     b32 lalt_lctrl_is_altgr = def_get_config_b32(vars_save_string_lit("lalt_lctrl_is_altgr"));
-    global_set_setting(app, GlobalSetting_LAltLCtrlIsAltGr, lalt_lctrl_is_altgr);
+    api_models(app)->settings.lctrl_lalt_is_altgr = (b32)(lalt_lctrl_is_altgr != 0);
     
     String_Const_u8 default_theme_name = def_get_config_string(scratch, vars_save_string_lit("default_theme_name"));
     Color_Table *colors = get_color_table_by_name(default_theme_name);
@@ -1282,7 +1282,7 @@ CUSTOM_COMMAND_SIG(go_to_user_directory)
         String8 quoted = prj_shell_quote(scratch, config_dir);
         String8 cmd = push_u8_stringf(scratch, "mkdir -p -- %.*s", string_expand(quoted));
         exec_system_command(app, 0, buffer_identifier(0), hot, cmd, 0);
-        set_hot_directory(app, config_dir);
+        hot_directory_set(&api_models(app)->hot_directory, config_dir);
     }
 }
 

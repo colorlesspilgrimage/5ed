@@ -59,7 +59,7 @@ parse_buffer_to_jump_array(Application_Links *app, Arena *arena, Buffer_ID buffe
                 if (parsed_jump.success){
                     Buffer_ID jump_buffer = {};
                     if (open_file(app, &jump_buffer, parsed_jump.location.file, false, true)){
-                        if (buffer_exists(app, jump_buffer)){
+                        if (api_file(app, jump_buffer)){
                             Buffer_Cursor cursor = buffer_compute_cursor(app, jump_buffer, seek_line_col(parsed_jump.location.line, parsed_jump.location.column));
                             if (cursor.line > 0){
                                 out_buffer_id = jump_buffer;

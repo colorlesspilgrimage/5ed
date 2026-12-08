@@ -26,7 +26,7 @@ face_description_match(Face_Description *a, Face_Description *b){
 
 internal Face_ID
 face_id_from_description(Application_Links *app, Face_Description *description){
-    Face_ID largest_id = get_largest_face_id(app);
+    Face_ID largest_id = api_models(app)->font_set.next_id_counter - 1;
     Face_ID result = 0;
     for (Face_ID id = 1; id <= largest_id; ++id){
         Face_Description compare = get_face_description(app, id);

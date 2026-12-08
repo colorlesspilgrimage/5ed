@@ -6,7 +6,7 @@
 
 CUSTOM_COMMAND_SIG(clipboard_record_clip)
 {
-    User_Input in = get_current_input(app);
+    User_Input in = api_models(app)->current_input;
     if (in.event.kind == InputEventKind_Core &&
         in.event.core.code == CoreCode_NewClipboardContents){
         clipboard_post_internal_only(0, in.event.core.string);

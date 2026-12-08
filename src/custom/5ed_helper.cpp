@@ -240,12 +240,6 @@ is_valid_line(Application_Links *app, Buffer_ID buffer_id, i64 line){
     return(1 <= line && line <= max_line);
 }
 
-function b32
-is_valid_line_range(Application_Links *app, Buffer_ID buffer_id, Range_i64 range){
-    i64 max_line = buffer_get_line_count(app, buffer_id);
-    return(1 <= range.first && range.first <= range.end && range.end <= max_line);
-}
-
 function i64
 get_line_number_from_pos(Application_Links *app, Buffer_ID buffer, i64 pos){
     Buffer_Cursor cursor = buffer_compute_cursor(app, buffer, seek_pos(pos));
@@ -632,7 +626,7 @@ get_line_range_from_pos_range(Application_Links *app, Buffer_ID buffer, Range_i6
 function Range_i64
 get_pos_range_from_line_range(Application_Links *app, Buffer_ID buffer, Range_i64 line_range){
     Range_i64 pos_range = {};
-    if (is_valid_line_range(app, buffer, line_range)){
+    if (1 <= line_range.first && line_range.first <= line_range.end && line_range.end <= buffer_get_line_count(app, buffer)){
         pos_range.first = get_line_start_pos(app, buffer, line_range.first);
         pos_range.one_past_last = get_line_end_pos(app, buffer, line_range.end);
     }
@@ -868,22 +862,12 @@ get_line_number_of__whitespace_status_line(Application_Links *app, Buffer_ID buf
 }
 
 function i64
-get_line_number_of_non_blank_line(Application_Links *app, Buffer_ID buffer, Scan_Direction direction, i64 line_number_start){
-    return(get_line_number_of__whitespace_status_line(app, buffer, direction, line_number_start, false));
-}
-
-function i64
-get_line_number_of_blank_line(Application_Links *app, Buffer_ID buffer, Scan_Direction direction, i64 line_number_start){
-    return(get_line_number_of__whitespace_status_line(app, buffer, direction, line_number_start, true));
-}
-
-function i64
 get_line_number_of_blank_line_grouped(Application_Links *app, Buffer_ID buffer, Scan_Direction direction, i64 line_number_start){
     i64 line_number = line_number_start;
     if (line_is_blank(app, buffer, line_number)){
-        line_number = get_line_number_of_non_blank_line(app, buffer, direction, line_number);
+        line_number = get_line_number_of__whitespace_status_line(app, buffer, direction, line_number, false);
     }
-    line_number = get_line_number_of_blank_line(app, buffer, direction, line_number);
+    line_number = get_line_number_of__whitespace_status_line(app, buffer, direction, line_number, true);
     return(line_number);
 }
 
@@ -1359,7 +1343,7 @@ place_begin_and_end_on_own_lines(Application_Links *app, char *begin, char *end)
 function View_ID
 open_view(Application_Links *app, View_ID view_location, View_Split_Position position){
     View_ID result = 0;
-    if (view_location != 0 && view_exists(app, view_location)){
+    if (view_location != 0 && api_view(app, view_location)){
         Panel_ID panel_id = view_get_panel(app, view_location);
         if (panel_id != 0){
             Dimension split = (position == ViewSplit_Left ||
@@ -1402,7 +1386,7 @@ function b32
 open_file(Application_Links *app, Buffer_ID *buffer_out, String_Const_u8 file_name, b32 background, b32 never_new){
     b32 result = false;
     Buffer_ID buffer = get_buffer_by_name(app, file_name, Access_ReadVisible);
-    b32 exists = buffer_exists(app, buffer);
+    b32 exists = api_file(app, buffer) != 0;
     if (!exists){
         Buffer_Create_Flag flags = 0;
         if (background){
@@ -1412,7 +1396,7 @@ open_file(Application_Links *app, Buffer_ID *buffer_out, String_Const_u8 file_na
             flags |= BufferCreate_NeverNew;
         }
         buffer = create_buffer(app, file_name, flags);
-        exists = buffer_exists(app, buffer);
+        exists = api_file(app, buffer) != 0;
     }
     if (exists){
         if (buffer_out != 0){
@@ -1537,9 +1521,9 @@ get_next_view_looped_all_panels(Application_Links *app, View_ID view_id, Access_
 
 function View_ID
 get_prev_view_looped_all_panels(Application_Links *app, View_ID view_id, Access_Flag access){
-    view_id = get_view_prev(app, view_id, access);
+    view_id = get_view_next_or_prev(app, view_id, access, true);
     if (view_id == 0){
-        view_id = get_view_prev(app, 0, access);
+        view_id = get_view_next_or_prev(app, 0, access, true);
     }
     return(view_id);
 }
@@ -1871,11 +1855,6 @@ view_set_split(Application_Links *app, View_ID view, View_Split_Kind kind, f32 t
     return(result);
 }
 
-function b32
-view_set_split_pixel_size(Application_Links *app, View_ID view, i32 t){
-    return(view_set_split(app, view, ViewSplitKind_FixedPixels, (f32)t));
-}
-
 ////////////////////////////////
 
 function Record_Info
@@ -2046,7 +2025,7 @@ set_buffer_system_command(Application_Links *app, Child_Process_ID process, Buff
         if (HasFlag(flags, CLI_SendEndSignal)){
             buffer_send_end_signal(app, buffer);
             
-            Buffer_Hook_Function *begin_buffer = (Buffer_Hook_Function*)get_custom_hook(app, HookID_BeginBuffer);
+            Buffer_Hook_Function *begin_buffer = (Buffer_Hook_Function*)api_models(app)->hooks[HookID_BeginBuffer];
             if (begin_buffer != 0){
                 begin_buffer(app, buffer);
             }
@@ -2060,7 +2039,10 @@ function b32
 exec_system_command(Application_Links *app, View_ID view, Buffer_Identifier buffer_id,
                     String_Const_u8 path, String_Const_u8 command, Command_Line_Interface_Flag flags){
     b32 result = false;
-    Child_Process_ID child_process_id = create_child_process(app, path, command);
+    Child_Process_ID child_process_id = 0;
+    if (!child_process_call(app->tctx, api_models(app), path, command, &child_process_id)){
+        child_process_id = 0;
+    }
     if (child_process_id != 0){
         result = true;
         Buffer_ID buffer_attach_id = buffer_identifier_to_id_create_out_buffer(app, buffer_id);

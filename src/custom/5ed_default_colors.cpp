@@ -95,7 +95,7 @@ make_colors(Arena *arena, ARGB_Color *colors, i32 count){
 
 function Color_Table
 make_color_table(Application_Links *app, Arena *arena){
-    Managed_ID highest_color_id = managed_id_group_highest_id(app, string_u8_litexpr("colors"));
+    Managed_ID highest_color_id = managed_ids_group_highest_id(&api_models(app)->managed_id_set, string_u8_litexpr("colors"));
     Color_Table result = {};
     result.count = (u32)(clamp_top(highest_color_id + 1, max_u32));
     result.arrays = push_array(arena, Color_Array, result.count);

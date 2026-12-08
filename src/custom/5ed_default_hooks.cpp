@@ -7,7 +7,7 @@
 CUSTOM_COMMAND_SIG(default_startup)
 {
     ProfileScope(app, "default startup");
-    User_Input input = get_current_input(app);
+    User_Input input = api_models(app)->current_input;
     if (match_core_code(&input, CoreCode_Startup)){
         String_Const_u8_Array file_names = input.event.core.file_names;
         load_themes_default_folder(app);
@@ -27,7 +27,7 @@ CUSTOM_COMMAND_SIG(default_startup)
 
 CUSTOM_COMMAND_SIG(default_try_exit)
 {
-    User_Input input = get_current_input(app);
+    User_Input input = api_models(app)->current_input;
     if (match_core_code(&input, CoreCode_TryExit)){
         b32 do_exit = true;
         if (!allow_immediate_close_without_checking_for_changes){
@@ -47,7 +47,7 @@ CUSTOM_COMMAND_SIG(default_try_exit)
             }
         }
         if (do_exit){
-            hard_exit(app);
+            api_models(app)->hard_exit = true;
         }
     }
 }
@@ -419,7 +419,7 @@ default_render_caller(Application_Links *app, Frame_Info frame_info, View_ID vie
     // NOTE(allen): draw the buffer
     default_render_buffer(app, view_id, face_id, buffer, text_layout_id, region);
     
-    text_layout_free(app, text_layout_id);
+    text_layout_erase(app->tctx, api_models(app), &api_models(app)->text_layouts, text_layout_id);
     draw_set_clip(app, prev_clip);
 }
 
@@ -554,10 +554,10 @@ do_full_lex_async__inner(Async_Context *actx, Buffer_ID buffer_id){
     String_Const_u8 contents = {};
     {
         ProfileBlock(app, "async lex contents (before mutex)");
-        acquire_global_frame_mutex(app);
+        api_global_frame_mutex(app, true);
         ProfileBlock(app, "async lex contents (after mutex)");
         contents = push_whole_buffer(app, scratch, buffer_id);
-        release_global_frame_mutex(app);
+        api_global_frame_mutex(app, false);
     }
     
     i32 limit_factor = 10000;
@@ -580,7 +580,7 @@ do_full_lex_async__inner(Async_Context *actx, Buffer_ID buffer_id){
     
     if (!canceled){
         ProfileBlock(app, "async lex save results (before mutex)");
-        acquire_global_frame_mutex(app);
+        api_global_frame_mutex(app, true);
         ProfileBlock(app, "async lex save results (after mutex)");
         Managed_Scope scope = buffer_get_managed_scope(app, buffer_id);
         if (scope != 0){
@@ -595,7 +595,7 @@ do_full_lex_async__inner(Async_Context *actx, Buffer_ID buffer_id){
             block_copy_struct(tokens_ptr, &tokens);
         }
         buffer_mark_as_modified(buffer_id);
-        release_global_frame_mutex(app);
+        api_global_frame_mutex(app, false);
     }
 }
 
@@ -912,8 +912,7 @@ set_all_default_hooks(Application_Links *app){
     set_custom_hook(app, HookID_WholeScreenRenderCaller, default_whole_screen_render_caller);
     
     set_custom_hook(app, HookID_DeltaRule, fixed_time_cubic_delta);
-    set_custom_hook_memory_size(app, HookID_DeltaRule,
-                                delta_ctx_size(fixed_time_cubic_delta_memory_size));
+    api_models(app)->delta_rule_memory_size = delta_ctx_size(fixed_time_cubic_delta_memory_size);
     
     set_custom_hook(app, HookID_BufferNameResolver, default_buffer_name_resolution);
     

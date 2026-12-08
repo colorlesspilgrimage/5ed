@@ -219,7 +219,7 @@ lister__write_character__file_path(Application_Links *app){
     View_ID view = get_this_ctx_view(app, Access_Always);
     Lister *lister = view_get_lister(app, view);
     if (lister != 0){
-        User_Input in = get_current_input(app);
+        User_Input in = api_models(app)->current_input;
         String_Const_u8 string = to_writable(&in);
         if (string.str != 0 && string.size > 0){
             lister_append_text_field(lister, string);
@@ -248,7 +248,7 @@ lister__backspace_text_field__file_path(Application_Links *app){
             char last_char = lister->text_field.str[lister->text_field.size - 1];
             lister->text_field.string = backspace_utf8(lister->text_field.string);
             if (character_is_slash(last_char)){
-                User_Input input = get_current_input(app);
+                User_Input input = api_models(app)->current_input;
                 String_Const_u8 text_field = lister->text_field.string;
                 String_Const_u8 new_hot = string_remove_last_folder(text_field);
                 b32 is_modified = has_modifier(&input, KeyCode_Control);
@@ -257,7 +257,7 @@ lister__backspace_text_field__file_path(Application_Links *app){
                 if (whole_word_backspace){
                     lister->text_field.size = new_hot.size;
                 }
-                set_hot_directory(app, new_hot);
+                hot_directory_set(&api_models(app)->hot_directory, new_hot);
                 // TODO(allen): We have to protect against lister_call_refresh_handler
                 // changing the text_field here. Clean this up.
                 String_u8 dingus = lister->text_field;
@@ -572,22 +572,22 @@ interactive_open_or_new__inner(Application_Links *app, Buffer_Create_Flag flags)
                                                          string_expand(path), string_expand(file_name));
         
         if (result.is_folder){
-            set_hot_directory(app, full_file_name);
+            hot_directory_set(&api_models(app)->hot_directory, full_file_name);
             continue;
         }
         
         if (character_is_slash(file_name.str[file_name.size - 1])){
             File_Attributes attribs = system_quick_file_attributes(scratch, full_file_name);
             if (HasFlag(attribs.flags, FileAttribute_IsDirectory)){
-                set_hot_directory(app, full_file_name);
+                hot_directory_set(&api_models(app)->hot_directory, full_file_name);
                 continue;
             }
             if (!is_open && string_looks_like_drive_letter(file_name)){
-                set_hot_directory(app, file_name);
+                hot_directory_set(&api_models(app)->hot_directory, file_name);
                 continue;
             }
             if (query_create_folder(app, file_name)){
-                set_hot_directory(app, full_file_name);
+                hot_directory_set(&api_models(app)->hot_directory, full_file_name);
                 continue;
             }
             break;

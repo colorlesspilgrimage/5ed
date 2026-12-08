@@ -166,11 +166,11 @@ async_task_is_running_or_pending(Async_System *async_system, Async_Task task){
 
 function void
 async_task_wait__inner(Application_Links *app, Async_System *async_system, Async_Task task){
-    release_global_frame_mutex(app);
+    api_global_frame_mutex(app, false);
     for (;async_task_is_running_or_pending__inner(async_system, task);){
         system_condition_variable_wait(async_system->join_cv, async_system->mutex);
     }
-    acquire_global_frame_mutex(app);
+    api_global_frame_mutex(app, true);
 }
 
 function void

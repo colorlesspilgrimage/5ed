@@ -719,7 +719,7 @@ lister__write_string__default(Application_Links *app){
     View_ID view = get_active_view(app, Access_Always);
     Lister *lister = view_get_lister(app, view);
     if (lister != 0){
-        User_Input in = get_current_input(app);
+        User_Input in = api_models(app)->current_input;
         String_Const_u8 string = to_writable(&in);
         if (string.str != 0 && string.size > 0){
             lister_append_text_field(lister, string);
@@ -829,7 +829,7 @@ lister__key_stroke__choice_list(Application_Links *app){
     View_ID view = get_active_view(app, Access_Always);
     Lister *lister = view_get_lister(app, view);
     if (lister != 0){
-        User_Input in = get_current_input(app);
+        User_Input in = api_models(app)->current_input;
         if (in.event.kind == InputEventKind_KeyStroke){
             void *user_data = 0;
             b32 did_shortcut_key = false;

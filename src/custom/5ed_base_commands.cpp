@@ -58,7 +58,7 @@ write_text(Application_Links *app, String_Const_u8 insert){
 
 CUSTOM_COMMAND_SIG(write_text_input)
 {
-    User_Input in = get_current_input(app);
+    User_Input in = api_models(app)->current_input;
     String_Const_u8 insert = to_writable(&in);
     write_text(app, insert);
 }
@@ -667,7 +667,7 @@ CUSTOM_COMMAND_SIG(toggle_line_wrap)
 
 CUSTOM_COMMAND_SIG(exit_5ed)
 {
-    send_exit_signal(app);
+    api_models(app)->keep_playing = false;
 }
 
 ////////////////////////////////
@@ -701,7 +701,7 @@ isearch(Application_Links *app, Scan_Direction start_scan, i64 first_pos,
         String_Const_u8 query_init){
     View_ID view = get_active_view(app, Access_ReadVisible);
     Buffer_ID buffer = view_get_buffer(app, view, Access_ReadVisible);
-    if (!buffer_exists(app, buffer)){
+    if (!api_file(app, buffer)){
         return;
     }
     
@@ -989,7 +989,7 @@ CUSTOM_COMMAND_SIG(replace_in_buffer)
 
 CUSTOM_COMMAND_SIG(replace_in_all_buffers)
 {
-    global_history_edit_group_begin(app);
+    global_history_adjust_edit_grouping_counter(&api_models(app)->global_history, 1);
     
     Scratch_Block scratch(app);
     Query_Bar_Group group(app);
@@ -1001,7 +1001,7 @@ CUSTOM_COMMAND_SIG(replace_in_all_buffers)
         replace_in_range(app, buffer, range, pair.a, pair.b);
     }
     
-    global_history_edit_group_end(app);
+    global_history_adjust_edit_grouping_counter(&api_models(app)->global_history, -1);
 }
 
 function void
@@ -1355,7 +1355,7 @@ CUSTOM_COMMAND_SIG(open_file_in_quotes)
 {
     View_ID view = get_active_view(app, Access_ReadVisible);
     Buffer_ID buffer = view_get_buffer(app, view, Access_ReadVisible);
-    if (buffer_exists(app, buffer)){
+    if (api_file(app, buffer)){
         Scratch_Block scratch(app);
         
         i64 pos = view_get_cursor_pos(app, view);
@@ -1749,7 +1749,7 @@ CUSTOM_COMMAND_SIG(open_in_other)
 
 CUSTOM_COMMAND_SIG(default_file_externally_modified)
 {
-    User_Input input = get_current_input(app);
+    User_Input input = api_models(app)->current_input;
     if (match_core_code(&input, CoreCode_FileExternallyModified)){
         Scratch_Block scratch(app);
         Buffer_ID buffer_id = input.event.core.id;

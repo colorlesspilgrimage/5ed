@@ -6,12 +6,7 @@ get_buffer_by_name(*scratch*) 2
 get_buffer_by_name(*messages*, write) 0
 get_buffer_by_name(none) 0
 get_buffer_by_file_name(none) 0
-global_set_setting(altgr) 1
-global_set_setting(99) 0
 get_thread_context same 1
-enqueue_virtual_event(none) 0
-set_custom_hook_memory_size(delta) 1
-set_custom_hook_memory_size(tick) 0
 get_largest_face_id 0
 get_face_description(0) 0 0 0
 get_face_description(5) 0 0 0

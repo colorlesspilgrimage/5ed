@@ -209,7 +209,7 @@ list_all_functions(Application_Links *app, Buffer_ID optional_target_buffer){
     // TODO(allen): Use create or switch to buffer and clear here?
     String_Const_u8 decls_name = string_u8_litexpr("*decls*");
     Buffer_ID decls_buffer = get_buffer_by_name(app, decls_name, Access_Always);
-    if (!buffer_exists(app, decls_buffer)){
+    if (!api_file(app, decls_buffer)){
         decls_buffer = create_buffer(app, decls_name, BufferCreate_AlwaysNew);
         buffer_set_setting(app, decls_buffer, BufferSetting_Unimportant, true);
         buffer_set_setting(app, decls_buffer, BufferSetting_ReadOnly, true);

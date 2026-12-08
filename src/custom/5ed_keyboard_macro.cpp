@@ -14,7 +14,7 @@ keyboard_macro_play_single_line(Application_Links *app, String_Const_u8 macro_li
     Scratch_Block scratch(app);
     Input_Event event = parse_keyboard_event(scratch, macro_line);
     if (event.kind != InputEventKind_None){
-        enqueue_virtual_event(app, &event);
+        models_push_virtual_event(api_models(app), &event);
     }
 }
 
@@ -32,7 +32,7 @@ keyboard_macro_play(Application_Links *app, String_Const_u8 macro){
 
 function b32
 get_current_input_is_virtual(Application_Links *app){
-    User_Input input = get_current_input(app);
+    User_Input input = api_models(app)->current_input;
     return(input.event.virtual_event);
 }
 

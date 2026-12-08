@@ -79,27 +79,9 @@ api_check_view(View *view, Access_Flag access){
 // view_layout_args for an API call.
 #define api_view_layout(app, view) view_layout_args((app)->tctx, api_models(app), (view))
 
-b32
-global_set_setting(Application_Links *app, Global_Setting_ID setting, i64 value){
-    b32 result = (setting == GlobalSetting_LAltLCtrlIsAltGr);
-    if (result){
-        api_models(app)->settings.lctrl_lalt_is_altgr = (b32)(value != 0);
-    }
-    return(result);
-}
-
 Thread_Context*
 get_thread_context(Application_Links *app){
     return(app->tctx);
-}
-
-Child_Process_ID
-create_child_process(Application_Links *app, String_Const_u8 path, String_Const_u8 command){
-    Child_Process_ID result = 0;
-    if (!child_process_call(app->tctx, api_models(app), path, command, &result)){
-        result = 0;
-    }
-    return(result);
 }
 
 b32
@@ -112,14 +94,6 @@ child_process_set_target_buffer(Application_Links *app, Child_Process_ID child_p
         result = child_process_set_target_buffer(models, child_process, file, flags);
     }
     return(result);
-}
-
-b32
-enqueue_virtual_event(Application_Links *app, Input_Event *event){
-    if (InputEventKind_None < event->kind && event->kind < InputEventKind_COUNT){
-        models_push_virtual_event(api_models(app), event);
-    }
-    return(false);
 }
 
 Buffer_ID
@@ -382,11 +356,6 @@ i64
 view_pos_from_relative_character(Application_Links *app, View_ID view_id, i64 base_line, i64 character){
     View *view = api_view(app, view_id);
     return((view != 0)?(file_pos_from_relative_character(api_view_layout(app, view), base_line, character)):(0));
-}
-
-b32
-buffer_exists(Application_Links *app, Buffer_ID buffer_id){
-    return(api_file(app, buffer_id) != 0);
 }
 
 i64
@@ -712,11 +681,6 @@ get_view_next(Application_Links *app, View_ID view_id, Access_Flag access){
 }
 
 View_ID
-get_view_prev(Application_Links *app, View_ID view_id, Access_Flag access){
-    return(get_view_next_or_prev(app, view_id, access, true));
-}
-
-View_ID
 get_this_ctx_view(Application_Links *app, Access_Flag access)
 {
     Thread_Context_Extra_Info *tctx_info = (Thread_Context_Extra_Info*)app->tctx->user_data;
@@ -740,11 +704,6 @@ get_active_view(Application_Links *app, Access_Flag access)
     View *view = panel->view;
     Assert(view != 0);
     return(api_check_view(view, access)?(view_get_id(&models->view_set, view)):(0));
-}
-
-b32
-view_exists(Application_Links *app, View_ID view_id){
-    return(api_view(app, view_id) != 0);
 }
 
 Buffer_ID
@@ -1335,21 +1294,6 @@ managed_scope_allocator(Application_Links *app, Managed_Scope scope)
     return((workspace != 0)?(&workspace->heap_wrapper):(0));
 }
 
-u64
-managed_id_group_highest_id(Application_Links *app, String_Const_u8 group){
-    return(managed_ids_group_highest_id(&api_models(app)->managed_id_set, group));
-}
-
-Managed_ID
-managed_id_declare(Application_Links *app, String_Const_u8 group, String_Const_u8 name){
-    return(managed_ids_declare(&api_models(app)->managed_id_set, group, name));
-}
-
-Managed_ID
-managed_id_get(Application_Links *app, String_Const_u8 group, String_Const_u8 name){
-    return(managed_ids_get(&api_models(app)->managed_id_set, group, name));
-}
-
 void*
 managed_scope_get_attachment(Application_Links *app, Managed_Scope scope, Managed_ID id, u64 size){
     Models *models = api_models(app);
@@ -1526,12 +1470,6 @@ get_next_input_raw(Application_Links *app)
     return(result);
 }
 
-User_Input
-get_current_input(Application_Links *app)
-{
-    return(api_models(app)->current_input);
-}
-
 void
 leave_current_input_unhandled(Application_Links *app){
     api_models(app)->current_input_unhandled = true;
@@ -1543,33 +1481,6 @@ set_custom_hook(Application_Links *app, Hook_ID hook_id, Void_Func *func_ptr){
     if (0 <= hook_id && hook_id < HookID_COUNT){
         models->hooks[hook_id] = func_ptr;
     }
-}
-
-Void_Func*
-get_custom_hook(Application_Links *app, Hook_ID hook_id){
-    Void_Func *result = 0;
-    Models *models = (Models*)app->cmd_context;
-    if (0 <= hook_id && hook_id < HookID_COUNT){
-        result = models->hooks[hook_id];
-    }
-    return(result);
-}
-
-b32
-set_custom_hook_memory_size(Application_Links *app, Hook_ID hook_id, u64 size){
-    Models *models = api_models(app);
-    b32 result = true;
-    switch (hook_id){
-        case HookID_DeltaRule:
-        {
-            models->delta_rule_memory_size = size;
-        }break;
-        default:
-        {
-            result = false;
-        }break;
-    }
-    return(result);
 }
 
 Mouse_State
@@ -1634,17 +1545,6 @@ print_message(Application_Links *app, String_Const_u8 message)
         output_file_append(app->tctx, models, file, message);
         file_cursor_to_end(app->tctx, models, file);
     }
-}
-
-b32
-log_string(Application_Links *app, String_Const_u8 str){
-    return(log_string(str));
-}
-
-Face_ID
-get_largest_face_id(Application_Links *app)
-{
-    return(api_models(app)->font_set.next_id_counter - 1);
 }
 
 History_Record_Index
@@ -1753,16 +1653,6 @@ b32
 buffer_history_merge_record_range(Application_Links *app, Buffer_ID buffer_id, History_Record_Index first_index, History_Record_Index last_index, Record_Merge_Flag flags){
     Editing_File *file = api_file(app, buffer_id);
     return((file != 0)?(edit_merge_history_range(app->tctx, api_models(app), file, first_index, last_index, flags)):(false));
-}
-
-void
-global_history_edit_group_begin(Application_Links *app){
-    global_history_adjust_edit_grouping_counter(&api_models(app)->global_history, 1);
-}
-
-void
-global_history_edit_group_end(Application_Links *app){
-    global_history_adjust_edit_grouping_counter(&api_models(app)->global_history, -1);
 }
 
 b32
@@ -1890,24 +1780,6 @@ push_hot_directory(Application_Links *app, Arena *arena)
 }
 
 void
-set_hot_directory(Application_Links *app, String_Const_u8 string)
-{
-    hot_directory_set(&api_models(app)->hot_directory, string);
-}
-
-void
-send_exit_signal(Application_Links *app)
-{
-    api_models(app)->keep_playing = false;
-}
-
-void
-hard_exit(Application_Links *app)
-{
-    api_models(app)->hard_exit = true;
-}
-
-void
 set_window_title(Application_Links *app, String_Const_u8 title)
 {
     Models *models = api_models(app);
@@ -1936,16 +1808,6 @@ api_global_frame_mutex(Application_Links *app, b32 acquire){
     else{
         system_release_global_frame_mutex(tctx);
     }
-}
-
-void
-acquire_global_frame_mutex(Application_Links *app){
-    api_global_frame_mutex(app, true);
-}
-
-void
-release_global_frame_mutex(Application_Links *app){
-    api_global_frame_mutex(app, false);
 }
 
 ////////////////////////////////
@@ -2194,12 +2056,6 @@ paint_text_color_blend(Application_Links *app, Text_Layout_ID layout_id, Range_i
             *color_ptr = pack_color(blended_v4f32);
         }
     }
-}
-
-b32
-text_layout_free(Application_Links *app, Text_Layout_ID text_layout_id){
-    Models *models = api_models(app);
-    return(text_layout_erase(app->tctx, models, &models->text_layouts, text_layout_id));
 }
 
 void
