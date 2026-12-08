@@ -481,7 +481,7 @@ golden_themes(Application_Links *app, Arena *arena, char *root, char *out_dir){
     FILE *out = golden_open_out(arena, out_dir, "themes.txt");
 
     // Names of the color ids.
-    Managed_ID highest = managed_id_group_highest_id(app, str8_lit("colors"));
+    Managed_ID highest = managed_ids_group_highest_id(&api_models(app)->managed_id_set, str8_lit("colors"));
     char **color_names = push_array_zero(arena, char*, highest + 1);
 #define GOLDEN_COLOR_NAME(group, name) if (string_match(str8_lit(#group), str8_lit("colors")) && name <= highest){ color_names[name] = #name; }
     MANAGED_ID_LIST(GOLDEN_COLOR_NAME)
@@ -632,22 +632,12 @@ golden_check_hooks(Application_Links *app, char *when, Void_Func **expect, u64 e
     u64 memory_size = 0;
     golden_core_hooks(core, &memory_size);
     for (i32 id = 0; id < GOLDEN_HOOK_COUNT; id += 1){
-        if (get_custom_hook(app, id) != expect[id]){
-            GOLDEN_FAIL("hooks %s: get_custom_hook(%d) is not the expected function", when, id);
-        }
         if (core[id] != expect[id]){
             GOLDEN_FAIL("hooks %s: core hook %d is not the expected function", when, id);
         }
     }
     if (memory_size != expect_memory_size){
         GOLDEN_FAIL("hooks %s: delta rule memory size %llu", when, (unsigned long long)memory_size);
-    }
-    // Ids outside Hook_ID read as null.
-    i32 outside[] = {-1, GOLDEN_HOOK_COUNT, 1000};
-    for (i32 i = 0; i < ArrayCount(outside); i += 1){
-        if (get_custom_hook(app, outside[i]) != 0){
-            GOLDEN_FAIL("hooks %s: get_custom_hook(%d) is not null", when, outside[i]);
-        }
     }
 }
 
@@ -680,9 +670,6 @@ golden_hooks(Application_Links *app){
     // An id outside Hook_ID changes nothing.
     set_custom_hook(app, -1, (Void_Func*)default_tick);
     set_custom_hook(app, GOLDEN_HOOK_COUNT, (Void_Func*)default_tick);
-    if (set_custom_hook_memory_size(app, HookID_Tick, 1)){
-        GOLDEN_FAIL("hooks: set_custom_hook_memory_size accepts HookID_Tick");
-    }
     golden_check_hooks(app, "after ids outside Hook_ID", expect, memory_size);
     
     // Each hook can be set to null and back, without touching the others.

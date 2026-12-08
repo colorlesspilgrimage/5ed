@@ -66,7 +66,7 @@ MANAGED_ID_LIST(MANAGED_ID_DECLARE)
 
 function void
 initialize_managed_ids(Application_Links *app){
-#define MANAGED_ID_INIT(group, name) name = managed_id_declare(app, string_u8_litexpr(#group), string_u8_litexpr(#name));
+#define MANAGED_ID_INIT(group, name) name = managed_ids_declare(&api_models(app)->managed_id_set, string_u8_litexpr(#group), string_u8_litexpr(#name));
     MANAGED_ID_LIST(MANAGED_ID_INIT)
 #undef MANAGED_ID_INIT
 }

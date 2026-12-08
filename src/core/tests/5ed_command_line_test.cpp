@@ -8,6 +8,8 @@
 // The test calls app_read_command_line.
 // It uses the stubs of the project-file test. It does not need a display.
 
+// The custom layer calls some core functions. This test does not include it.
+#pragma GCC diagnostic ignored "-Wunused-function"
 #include "base/5ed_base.cpp"
 #include "custom/tests/5ed_project_file_stubs.cpp"
 #include "core/5ed_app_target.cpp"

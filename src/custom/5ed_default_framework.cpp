@@ -86,7 +86,7 @@ lock_jump_buffer(Application_Links *app, String_Const_u8 name){
         locked_buffer = SCu8(locked_buffer_space, name.size);
         Scratch_Block scratch(app);
         String_Const_u8 escaped = string_escape(scratch, name);
-        LogEventF(log_string(app, M), scratch, 0, 0, system_thread_get_id(),
+        LogEventF(log_string(M), scratch, 0, 0, system_thread_get_id(),
                   "lock jump buffer [name=\"%.*s\"]", string_expand(escaped));
     }
 }
@@ -165,7 +165,7 @@ open_footer_panel(Application_Links *app, View_ID view){
 
 function View_ID
 open_build_footer_panel(Application_Links *app){
-    if (!view_exists(app, build_footer_panel_view_id)){
+    if (!api_view(app, build_footer_panel_view_id)){
         View_ID view = get_active_view(app, Access_Always);
         build_footer_panel_view_id = open_footer_panel(app, view);
         view_set_active(app, view);

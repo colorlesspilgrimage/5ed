@@ -47,7 +47,7 @@ CUSTOM_COMMAND_SIG(default_try_exit)
             }
         }
         if (do_exit){
-            hard_exit(app);
+            api_models(app)->hard_exit = true;
         }
     }
 }
@@ -554,10 +554,10 @@ do_full_lex_async__inner(Async_Context *actx, Buffer_ID buffer_id){
     String_Const_u8 contents = {};
     {
         ProfileBlock(app, "async lex contents (before mutex)");
-        acquire_global_frame_mutex(app);
+        api_global_frame_mutex(app, true);
         ProfileBlock(app, "async lex contents (after mutex)");
         contents = push_whole_buffer(app, scratch, buffer_id);
-        release_global_frame_mutex(app);
+        api_global_frame_mutex(app, false);
     }
     
     i32 limit_factor = 10000;
@@ -580,7 +580,7 @@ do_full_lex_async__inner(Async_Context *actx, Buffer_ID buffer_id){
     
     if (!canceled){
         ProfileBlock(app, "async lex save results (before mutex)");
-        acquire_global_frame_mutex(app);
+        api_global_frame_mutex(app, true);
         ProfileBlock(app, "async lex save results (after mutex)");
         Managed_Scope scope = buffer_get_managed_scope(app, buffer_id);
         if (scope != 0){
@@ -595,7 +595,7 @@ do_full_lex_async__inner(Async_Context *actx, Buffer_ID buffer_id){
             block_copy_struct(tokens_ptr, &tokens);
         }
         buffer_mark_as_modified(buffer_id);
-        release_global_frame_mutex(app);
+        api_global_frame_mutex(app, false);
     }
 }
 
@@ -912,8 +912,7 @@ set_all_default_hooks(Application_Links *app){
     set_custom_hook(app, HookID_WholeScreenRenderCaller, default_whole_screen_render_caller);
     
     set_custom_hook(app, HookID_DeltaRule, fixed_time_cubic_delta);
-    set_custom_hook_memory_size(app, HookID_DeltaRule,
-                                delta_ctx_size(fixed_time_cubic_delta_memory_size));
+    api_models(app)->delta_rule_memory_size = delta_ctx_size(fixed_time_cubic_delta_memory_size);
     
     set_custom_hook(app, HookID_BufferNameResolver, default_buffer_name_resolution);
     

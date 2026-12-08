@@ -12,6 +12,8 @@
 // The file must match the string after every edit, after undo to each state
 // and after redo to each state.
 
+// The custom layer calls some core functions. This test does not include it.
+#pragma GCC diagnostic ignored "-Wunused-function"
 #include "base/5ed_base.cpp"
 #include "custom/tests/5ed_project_file_stubs.cpp"
 #include "core/5ed_app_target.cpp"

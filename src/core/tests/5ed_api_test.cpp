@@ -13,6 +13,8 @@
 // them with valid IDs. Each result is one line of text. The lines must equal
 // the golden file. FIVEED_GOLDEN_UPDATE=1 writes the golden file instead.
 
+// The custom layer calls some core functions. This test does not include it.
+#pragma GCC diagnostic ignored "-Wunused-function"
 #include "base/5ed_base.cpp"
 #include "custom/tests/5ed_project_file_stubs.cpp"
 #include "core/5ed_app_target.cpp"
@@ -206,7 +208,7 @@ function void
 buffer_calls(Application_Links *app, Buffer_ID id){
     Scratch_Block scratch(app);
     emit("buffer %d", id);
-    emit("  buffer_exists %d", buffer_exists(app, id));
+    emit("  buffer_exists %d", api_file(app, id) != 0);
     emit("  buffer_get_size %lld", (long long)buffer_get_size(app, id));
     emit("  buffer_get_line_count %lld", (long long)buffer_get_line_count(app, id));
     emit("  push_buffer_base_name %s", str(push_buffer_base_name(app, scratch, id)).c_str());
@@ -268,7 +270,7 @@ bad_buffer_writes(Application_Links *app, Buffer_ID id){
 function void
 view_calls(Application_Links *app, View_ID id){
     emit("view %d", id);
-    emit("  view_exists %d", view_exists(app, id));
+    emit("  view_exists %d", api_view(app, id) != 0);
     emit("  view_get_buffer(any) %d", view_get_buffer(app, id, Access_Always));
     emit("  view_get_buffer(write) %d", view_get_buffer(app, id, Access_Write));
     emit("  view_get_cursor_pos %lld", (long long)view_get_cursor_pos(app, id));
@@ -430,14 +432,8 @@ run(Models *models){
     emit("get_buffer_by_name(*messages*, write) %d", get_buffer_by_name(app, string_u8_litexpr("*messages*"), Access_Write));
     emit("get_buffer_by_name(none) %d", get_buffer_by_name(app, string_u8_litexpr("none"), Access_Always));
     emit("get_buffer_by_file_name(none) %d", get_buffer_by_file_name(app, string_u8_litexpr("/none/x"), Access_Always));
-    emit("global_set_setting(altgr) %d", global_set_setting(app, GlobalSetting_LAltLCtrlIsAltGr, 1));
-    emit("global_set_setting(99) %d", global_set_setting(app, (Global_Setting_ID)99, 1));
     emit("get_thread_context same %d", get_thread_context(app) == &tctx);
-    Input_Event event = {};
-    emit("enqueue_virtual_event(none) %d", enqueue_virtual_event(app, &event));
-    emit("set_custom_hook_memory_size(delta) %d", set_custom_hook_memory_size(app, HookID_DeltaRule, 32));
-    emit("set_custom_hook_memory_size(tick) %d", set_custom_hook_memory_size(app, HookID_Tick, 32));
-    emit("get_largest_face_id %d", get_largest_face_id(app));
+    emit("get_largest_face_id %d", models->font_set.next_id_counter - 1);
     Face_Description desc = get_face_description(app, 0);
     emit("get_face_description(0) %d %u %d", (i32)desc.parameters.aa_mode, desc.parameters.pt_size, desc.parameters.hinting);
     desc = get_face_description(app, 5);
@@ -445,13 +441,13 @@ run(Models *models){
     emit("get_face_metrics(5) %g", get_face_metrics(app, 5).line_height);
     emit("get_face_advance_map(5) %d", get_face_advance_map(app, 5).index_count);
     emit("get_face_id(0) %d", get_face_id(app, 0));
-    emit("managed_id_declare %llu", (unsigned long long)managed_id_declare(app, string_u8_litexpr("g"), string_u8_litexpr("a")));
-    emit("managed_id_declare %llu", (unsigned long long)managed_id_declare(app, string_u8_litexpr("g"), string_u8_litexpr("b")));
-    emit("managed_id_declare again %llu", (unsigned long long)managed_id_declare(app, string_u8_litexpr("g"), string_u8_litexpr("a")));
-    emit("managed_id_get %llu", (unsigned long long)managed_id_get(app, string_u8_litexpr("g"), string_u8_litexpr("b")));
-    emit("managed_id_get(none) %llu", (unsigned long long)managed_id_get(app, string_u8_litexpr("g"), string_u8_litexpr("c")));
-    emit("managed_id_group_highest_id %llu", (unsigned long long)managed_id_group_highest_id(app, string_u8_litexpr("g")));
-    emit("managed_id_group_highest_id(none) %llu", (unsigned long long)managed_id_group_highest_id(app, string_u8_litexpr("h")));
+    emit("managed_id_declare %llu", (unsigned long long)managed_ids_declare(&models->managed_id_set, string_u8_litexpr("g"), string_u8_litexpr("a")));
+    emit("managed_id_declare %llu", (unsigned long long)managed_ids_declare(&models->managed_id_set, string_u8_litexpr("g"), string_u8_litexpr("b")));
+    emit("managed_id_declare again %llu", (unsigned long long)managed_ids_declare(&models->managed_id_set, string_u8_litexpr("g"), string_u8_litexpr("a")));
+    emit("managed_id_get %llu", (unsigned long long)managed_ids_get(&models->managed_id_set, string_u8_litexpr("g"), string_u8_litexpr("b")));
+    emit("managed_id_get(none) %llu", (unsigned long long)managed_ids_get(&models->managed_id_set, string_u8_litexpr("g"), string_u8_litexpr("c")));
+    emit("managed_id_group_highest_id %llu", (unsigned long long)managed_ids_group_highest_id(&models->managed_id_set, string_u8_litexpr("g")));
+    emit("managed_id_group_highest_id(none) %llu", (unsigned long long)managed_ids_group_highest_id(&models->managed_id_set, string_u8_litexpr("h")));
     {
         Scratch_Block scratch(app);
         emit("push_hot_directory %s", str(push_hot_directory(app, scratch)).c_str());
@@ -460,9 +456,9 @@ run(Models *models){
     }
     set_window_title(app, string_u8_litexpr("api test title"));
     emit("set_window_title %d %s", models->has_new_title, models->title_space);
-    global_history_edit_group_begin(app);
+    global_history_adjust_edit_grouping_counter(&models->global_history, 1);
     emit("global_history_edit_group_begin %d", models->global_history.edit_grouping_counter);
-    global_history_edit_group_end(app);
+    global_history_adjust_edit_grouping_counter(&models->global_history, -1);
     emit("global_history_edit_group_end %d", models->global_history.edit_grouping_counter);
     animate_in_n_milliseconds(app, 0);
     animate_in_n_milliseconds(app, 40);
@@ -537,7 +533,7 @@ run(Models *models){
     emit("buffer_save(up to date) %d", buffer_save(app, buffer, string_u8_litexpr("/nonexistent/x"), 0));
     emit("child_process_set_target_buffer(no process) %d", child_process_set_target_buffer(app, 1, buffer, 0));
     Managed_Scope buffer_scope = buffer_get_managed_scope(app, buffer);
-    Managed_ID attachment = managed_id_declare(app, string_u8_litexpr("attachment"), string_u8_litexpr("x"));
+    Managed_ID attachment = managed_ids_declare(&models->managed_id_set, string_u8_litexpr("attachment"), string_u8_litexpr("x"));
     scope_calls(app, buffer_scope, attachment);
     Managed_Object markers = alloc_buffer_markers_on_buffer(app, buffer, 2, 0);
     emit("alloc_buffer_markers_on_buffer %d", markers != 0);
@@ -614,7 +610,7 @@ run(Models *models){
     got = get_active_query_bars(app, 2, 4, &array);
     emit("get_active_query_bars after clear %d %d", got, array.count);
     emit("view_close(2) %d", view_close(app, 2));
-    emit("view_exists(2) %d", view_exists(app, 2));
+    emit("view_exists(2) %d", api_view(app, 2) != 0);
     emit("view_close(1) last %d", view_close(app, 1));
     emit("get_active_view %d", get_active_view(app, Access_Always));
     emit("get_view_next(0) %d get_view_prev(0) %d", get_view_next(app, 0, Access_Always), get_view_prev(app, 0, Access_Always));
@@ -622,7 +618,7 @@ run(Models *models){
     // Kill the test buffer last.
     emit("buffer_send_end_signal %d", buffer_send_end_signal(app, buffer));
     emit("buffer_kill %d", buffer_kill(app, buffer, 0));
-    emit("buffer_exists after kill %d", buffer_exists(app, buffer));
+    emit("buffer_exists after kill %d", api_file(app, buffer) != 0);
     emit("buffer_kill(messages) %d", buffer_kill(app, 1, BufferKill_AlwaysKill));
     print_message(app, string_u8_litexpr("api test message\n"));
     {
@@ -630,9 +626,9 @@ run(Models *models){
         Gap_Buffer *gap = &models->message_buffer->state.buffer;
         emit("print_message %s", str(buffer_stringify(scratch, gap, Ii64(0, buffer_size(gap)))).c_str());
     }
-    emit("log_string %d", log_string(app, string_u8_litexpr("x")));
-    send_exit_signal(app);
-    hard_exit(app);
+    emit("log_string %d", log_string(string_u8_litexpr("x")));
+    models->keep_playing = false;
+    models->hard_exit = true;
     emit("send_exit_signal hard_exit %d %d", models->keep_playing, models->hard_exit);
 }
 

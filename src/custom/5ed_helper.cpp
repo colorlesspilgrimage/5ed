@@ -1359,7 +1359,7 @@ place_begin_and_end_on_own_lines(Application_Links *app, char *begin, char *end)
 function View_ID
 open_view(Application_Links *app, View_ID view_location, View_Split_Position position){
     View_ID result = 0;
-    if (view_location != 0 && view_exists(app, view_location)){
+    if (view_location != 0 && api_view(app, view_location)){
         Panel_ID panel_id = view_get_panel(app, view_location);
         if (panel_id != 0){
             Dimension split = (position == ViewSplit_Left ||
@@ -1402,7 +1402,7 @@ function b32
 open_file(Application_Links *app, Buffer_ID *buffer_out, String_Const_u8 file_name, b32 background, b32 never_new){
     b32 result = false;
     Buffer_ID buffer = get_buffer_by_name(app, file_name, Access_ReadVisible);
-    b32 exists = buffer_exists(app, buffer);
+    b32 exists = api_file(app, buffer) != 0;
     if (!exists){
         Buffer_Create_Flag flags = 0;
         if (background){
@@ -1412,7 +1412,7 @@ open_file(Application_Links *app, Buffer_ID *buffer_out, String_Const_u8 file_na
             flags |= BufferCreate_NeverNew;
         }
         buffer = create_buffer(app, file_name, flags);
-        exists = buffer_exists(app, buffer);
+        exists = api_file(app, buffer) != 0;
     }
     if (exists){
         if (buffer_out != 0){
@@ -2046,7 +2046,7 @@ set_buffer_system_command(Application_Links *app, Child_Process_ID process, Buff
         if (HasFlag(flags, CLI_SendEndSignal)){
             buffer_send_end_signal(app, buffer);
             
-            Buffer_Hook_Function *begin_buffer = (Buffer_Hook_Function*)get_custom_hook(app, HookID_BeginBuffer);
+            Buffer_Hook_Function *begin_buffer = (Buffer_Hook_Function*)api_models(app)->hooks[HookID_BeginBuffer];
             if (begin_buffer != 0){
                 begin_buffer(app, buffer);
             }
@@ -2060,7 +2060,10 @@ function b32
 exec_system_command(Application_Links *app, View_ID view, Buffer_Identifier buffer_id,
                     String_Const_u8 path, String_Const_u8 command, Command_Line_Interface_Flag flags){
     b32 result = false;
-    Child_Process_ID child_process_id = create_child_process(app, path, command);
+    Child_Process_ID child_process_id = 0;
+    if (!child_process_call(app->tctx, api_models(app), path, command, &child_process_id)){
+        child_process_id = 0;
+    }
     if (child_process_id != 0){
         result = true;
         Buffer_ID buffer_attach_id = buffer_identifier_to_id_create_out_buffer(app, buffer_id);

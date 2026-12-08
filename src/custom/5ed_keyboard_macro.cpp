@@ -14,7 +14,7 @@ keyboard_macro_play_single_line(Application_Links *app, String_Const_u8 macro_li
     Scratch_Block scratch(app);
     Input_Event event = parse_keyboard_event(scratch, macro_line);
     if (event.kind != InputEventKind_None){
-        enqueue_virtual_event(app, &event);
+        models_push_virtual_event(api_models(app), &event);
     }
 }
 
