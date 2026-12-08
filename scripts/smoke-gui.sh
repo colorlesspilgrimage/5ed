@@ -721,6 +721,34 @@ if command -v git > /dev/null 2>&1; then
     quit_5ed "git branches"
 fi
 
+# 6k. History in the git panel. In a repository with three commits, 4 goes to the commits box, j moves to
+# the middle commit, d and y drop it (an interactive rebase run by a script, so no editor opens). The test
+# reads the result with git: the two other commits stay.
+if command -v git > /dev/null 2>&1; then
+    mkdir -p "$WORK/githist"
+    (
+        cd "$WORK/githist" || exit 1
+        export HOME=$WORK GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=Test GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=Test GIT_COMMITTER_EMAIL=t@example.com
+        git init -q -b main . || exit 1
+        for n in one two three; do printf '%s\n' "$n" > "$n.txt"; git add "$n.txt"; git commit -q -m "$n"; done
+    ) || fail "git history: could not make the repository"
+    rm -rf "$WORK/config/5ed"
+    mkdir -p "$WORK/config/5ed"
+    start_5ed "$WORK/githist" "$WORK/githist/one.txt"
+    "$BUILD/xtest_keys" alt+g || fail "xtest_keys"
+    wait_idle
+    "$BUILD/xtest_keys" 4 j d || fail "xtest_keys"
+    wait_idle
+    "$BUILD/xtest_keys" y || fail "xtest_keys"
+    git_dropped() {
+        [ "$(cd "$WORK/githist" && git log --format=%s 2> /dev/null | tr '\n' ' ')" = "three one " ]
+    }
+    wait_for 30 git_dropped
+    git_dropped || fail "git panel: d and y did not drop the commit (log says '$(cd "$WORK/githist" && git log --format=%s | tr '\n' ' ')')"
+    echo "PASS: git panel: d and y dropped a commit"
+    quit_5ed "git history"
+fi
+
 # 7. A fatal startup error prints to stderr and ends with status 1. A copy of
 # the binary with no fonts folder next to it cannot load the fallback font.
 mkdir -p "$WORK/nofont"

@@ -921,6 +921,173 @@ test_operations(void){
     git_free(&git);
 }
 
+////////////////////////////////
+// History: reset, revert, cherry-pick, rewriting commits, stash, undo
+
+function std::string
+subjects_at(const std::string &dir){
+    std::string out = git_out_at(dir, "log --format=%s");
+    for (size_t i = 0; i < out.size(); i += 1){
+        if (out[i] == '\n'){
+            out[i] = ',';
+        }
+    }
+    return(out);
+}
+
+function Git_Commit*
+commit_named(Git_State *git, const char *subject){
+    for (i32 i = 0; i < git->commit_count; i += 1){
+        if (str(git->commits[i].subject) == subject){
+            return(&git->commits[i]);
+        }
+    }
+    return(0);
+}
+
+function void
+test_history(void){
+    sh("git init -q -b main hist && cd hist && for i in 1 2 3 4 5; do printf \"$i\\n\" > f$i.txt && git add . && git commit -q -m c$i; done");
+    std::string dir = root_dir + "/hist";
+    Git_State git = {};
+    Git_Result r;
+    Git_Command c;
+    git_refresh(&git, (char*)dir.c_str());
+    check_int("five commits", git.commit_count, 5);
+    check_eq("order", subjects_at(dir), "c5,c4,c3,c2,c1");
+
+    // Reword: the new message, with a description.
+    Git_Commit *commit = commit_named(&git, "c3");
+    if (commit == 0 || !git_history_edit(&git, commit, GitEdit_Reword, (char*)"c3 new\n\nwith a body", &r)){ FAIL("reword: %s", r.message); }
+    check_eq("after the reword", subjects_at(dir), "c5,c4,c3 new,c2,c1");
+    check_eq("the body", git_out_at(dir, "log --format=%b --skip=2 -n1"), "with a body");
+    git_refresh(&git, (char*)dir.c_str());
+    {
+        Arena arena = make_arena_system(KB(16));
+        Git_Commit *reworded = commit_named(&git, "c3 new");
+        if (reworded == 0){ FAIL("the reworded commit is not listed"); }
+        else{ check_eq("the whole message", str(git_commit_message(&arena, &git, reworded)), "c3 new\n\nwith a body"); }
+        linalloc_clear(&arena);
+    }
+    check_eq("no operation after the reword", std::to_string(git.op), std::to_string(GitOp_None));
+    // Drop.
+    commit = commit_named(&git, "c2");
+    if (commit == 0 || !git_history_edit(&git, commit, GitEdit_Drop, 0, &r)){ FAIL("drop: %s", r.message); }
+    check_eq("after the drop", subjects_at(dir), "c5,c4,c3 new,c1");
+    check_eq("the dropped file is gone", std::to_string(access((dir + "/f2.txt").c_str(), F_OK) == 0), "0");
+    // Move: c4 above c5, then back.
+    git_refresh(&git, (char*)dir.c_str());
+    commit = commit_named(&git, "c4");
+    if (commit == 0 || !git_history_edit(&git, commit, GitEdit_MoveNewer, 0, &r)){ FAIL("move newer: %s", r.message); }
+    check_eq("after moving c4 up", subjects_at(dir), "c4,c5,c3 new,c1");
+    git_refresh(&git, (char*)dir.c_str());
+    commit = commit_named(&git, "c4");
+    if (commit == 0 || !git_history_edit(&git, commit, GitEdit_MoveOlder, 0, &r)){ FAIL("move older: %s", r.message); }
+    check_eq("after moving c4 down", subjects_at(dir), "c5,c4,c3 new,c1");
+    // Squash c3 into c1, fixup c4 into what is below it.
+    git_refresh(&git, (char*)dir.c_str());
+    commit = commit_named(&git, "c3 new");
+    if (commit == 0 || !git_history_edit(&git, commit, GitEdit_Squash, 0, &r)){ FAIL("squash: %s", r.message); }
+    check_eq("after the squash", subjects_at(dir), "c5,c4,c1");
+    check_eq("the squashed message has both", git_out_at(dir, "log --format=%B --skip=2 -n1").find("c3 new") != std::string::npos ? "yes" : "no", "yes");
+    git_refresh(&git, (char*)dir.c_str());
+    commit = commit_named(&git, "c4");
+    if (commit == 0 || !git_history_edit(&git, commit, GitEdit_Fixup, 0, &r)){ FAIL("fixup: %s", r.message); }
+    check_eq("after the fixup", subjects_at(dir), "c5,c1");
+    check_eq("all the files are there", read_text(dir + "/f4.txt"), "4\n");
+    // Edit stops the rebase at the commit; continue ends it.
+    git_refresh(&git, (char*)dir.c_str());
+    commit = commit_named(&git, "c1");
+    if (commit == 0 || !git_history_edit(&git, commit, GitEdit_Edit, 0, &r)){ FAIL("edit: %s", r.message); }
+    git_refresh(&git, (char*)dir.c_str());
+    check_int("the rebase is stopped", git.op, GitOp_Rebase);
+    if (!git_cmd_op(&c, git.op, 0) || !run_cmd(&git, &c, &r)){ FAIL("continue: %s", r.message); }
+    git_refresh(&git, (char*)dir.c_str());
+    check_int("the rebase is done", git.op, GitOp_None);
+    check_eq("the history is whole", subjects_at(dir), "c5,c1");
+    // A root commit can be rewritten.
+    commit = commit_named(&git, "c1");
+    if (commit == 0 || !git_history_edit(&git, commit, GitEdit_Reword, (char*)"first", &r)){ FAIL("reword the root: %s", r.message); }
+    check_eq("the root is reworded", subjects_at(dir), "c5,first");
+
+    // Reset: soft keeps the changes staged, mixed keeps them unstaged, hard drops them.
+    git_refresh(&git, (char*)dir.c_str());
+    git_cmd_reset(&c, GitReset_Soft, (char*)"HEAD~1");
+    if (!run_cmd(&git, &c, &r)){ FAIL("soft reset: %s", r.message); }
+    check_eq("soft: staged", git_out_at(dir, "diff --cached --name-only"), "f5.txt");
+    git_cmd_reset(&c, GitReset_Mixed, (char*)"HEAD");
+    if (!run_cmd(&git, &c, &r)){ FAIL("mixed reset: %s", r.message); }
+    check_eq("mixed: untracked", git_out_at(dir, "status --porcelain"), "?? f5.txt");
+    sh("cd hist && git add f5.txt && git commit -q -m c5");
+    git_cmd_reset(&c, GitReset_Hard, (char*)"HEAD~1");
+    if (!run_cmd(&git, &c, &r)){ FAIL("hard reset: %s", r.message); }
+    check_eq("hard: gone", subjects_at(dir), "first");
+    check_eq("hard: clean", git_out_at(dir, "status --porcelain"), "");
+
+    // Revert, and cherry-pick from another branch (two commits, oldest first).
+    sh("cd hist && printf 'a\\n' > a.txt && git add . && git commit -q -m add-a");
+    git_refresh(&git, (char*)dir.c_str());
+    std::string head_hash = str(git.commits[0].hash);
+    git_cmd_revert(&c, (char*)head_hash.c_str(), false);
+    if (!run_cmd(&git, &c, &r)){ FAIL("revert: %s", r.message); }
+    check_eq("revert commit", git_out_at(dir, "log -n1 --format=%s"), "Revert \"add-a\"");
+    sh("cd hist && git checkout -q -b other $(git rev-list --max-parents=0 main); printf 'x\\n' > x.txt && git add . && git commit -q -m pick-x && printf 'y\\n' > y.txt && git add . && git commit -q -m pick-y && git checkout -q main");
+    std::string x = git_out_at(dir, "rev-parse other~1");
+    std::string y = git_out_at(dir, "rev-parse other");
+    char *hashes[2] = {(char*)x.c_str(), (char*)y.c_str()};
+    git_cmd_cherry_pick(&c, hashes, 2);
+    if (!run_cmd(&git, &c, &r)){ FAIL("cherry-pick: %s", r.message); }
+    check_eq("picked", git_out_at(dir, "log -n2 --format=%s"), "pick-y\npick-x");
+
+    // Stash: push (new files too), apply, pop, drop.
+    sh("cd hist && printf 'changed\\n' >> f1.txt && printf 'new\\n' > new.txt");
+    git_cmd_stash_push(&c, (char*)"work in progress");
+    if (!run_cmd(&git, &c, &r)){ FAIL("stash push: %s", r.message); }
+    check_eq("the tree is clean after the stash", git_out_at(dir, "status --porcelain"), "");
+    git_refresh(&git, (char*)dir.c_str());
+    check_int("one stash", git.stash_count, 1);
+    check_eq("the stash message", str(git.stashes[0].message).find("work in progress") != std::string::npos ? "yes" : "no", "yes");
+    git_cmd_stash_apply(&c, (char*)"stash@{0}", false);
+    if (!run_cmd(&git, &c, &r)){ FAIL("stash apply: %s", r.message); }
+    check_eq("the files are back", read_text(dir + "/new.txt"), "new\n");
+    git_refresh(&git, (char*)dir.c_str());
+    check_int("apply keeps the stash", git.stash_count, 1);
+    sh("cd hist && git checkout -q -- f1.txt && rm new.txt");
+    git_cmd_stash_apply(&c, (char*)"stash@{0}", true);
+    if (!run_cmd(&git, &c, &r)){ FAIL("stash pop: %s", r.message); }
+    git_refresh(&git, (char*)dir.c_str());
+    check_int("pop drops the stash", git.stash_count, 0);
+    sh("cd hist && git stash push -q -u -m two");
+    git_cmd_stash_drop(&c, (char*)"stash@{0}");
+    if (!run_cmd(&git, &c, &r)){ FAIL("stash drop: %s", r.message); }
+    check_eq("the stash list is empty", git_out_at(dir, "stash list"), "");
+
+    // Fixup commit: a commit that names the older one.
+    sh("cd hist && printf 'fix\\n' >> a.txt && git add a.txt");
+    std::string older = git_out_at(dir, "rev-parse main~3");
+    git_cmd_fixup_commit(&c, (char*)older.c_str());
+    if (!run_cmd(&git, &c, &r)){ FAIL("fixup commit: %s", r.message); }
+    if (git_out_at(dir, "log -n1 --format=%s").rfind("fixup! ", 0) != 0){ FAIL("fixup message: %s", git_out_at(dir, "log -n1 --format=%s").c_str()); }
+
+    // Undo: a commit goes back to staged changes, a checkout goes back to its branch.
+    sh("cd hist && git reset -q --hard HEAD~1 && printf 'u\\n' > u.txt && git add u.txt && git commit -q -m undo-me");
+    char what[256], from[256];
+    if (!git_undo_command(&git, &c, what, sizeof(what), from, sizeof(from))){ FAIL("undo of a commit"); }
+    else{
+        check_eq("the reflog entry", std::string(what).substr(0, 6), "commit");
+        if (!run_cmd(&git, &c, &r)){ FAIL("undo: %s", r.message); }
+        check_eq("undo: staged again", git_out_at(dir, "diff --cached --name-only"), "u.txt");
+    }
+    sh("cd hist && git reset -q --hard && git checkout -q other");
+    if (!git_undo_command(&git, &c, what, sizeof(what), from, sizeof(from))){ FAIL("undo of a checkout"); }
+    else{
+        check_eq("the branch it left", std::string(from), "main");
+        if (!run_cmd(&git, &c, &r)){ FAIL("undo checkout: %s", r.message); }
+        check_eq("back on main", git_out_at(dir, "branch --show-current"), "main");
+    }
+    git_free(&git);
+}
+
 int
 main(void){
     setvbuf(stdout, 0, _IONBF, 0);
@@ -947,6 +1114,7 @@ main(void){
     test_changes_without_commits();
     test_branches();
     test_operations();
+    test_history();
     std::string cleanup = "rm -rf '" + root_dir + "'";
     (void)!system(cleanup.c_str());
     if (failures == 0){

@@ -702,11 +702,11 @@ git_result_command(Git_Result *result, char **args){
 // Runs a command that changes the repository. The message is what git wrote: output on success,
 // the error text on failure.
 function b32
-git_write(Git_State *git, char **args, u8 *input, u64 input_size, Git_Result *result){
+git_write_env(Git_State *git, char **args, char **env, u8 *input, u64 input_size, Git_Result *result){
     block_zero_struct(result);
     git_result_command(result, args);
     Git_Output output = {};
-    b32 ok = git_run_env((char*)git->root.str, args, git_env_common, input, input_size,
+    b32 ok = git_run_env((char*)git->root.str, args, env, input, input_size,
                          GIT_WRITE_TIMEOUT_MS, KB(1024), 0, &output);
     String_Const_u8 text = ok ? SCu8(output.data, output.size) : SCu8(output.err, output.err_size);
     if (!ok && text.size == 0){
@@ -719,6 +719,11 @@ git_write(Git_State *git, char **args, u8 *input, u64 input_size, Git_Result *re
     result->ok = ok;
     git_output_free(&output);
     return(ok);
+}
+
+function b32
+git_write(Git_State *git, char **args, u8 *input, u64 input_size, Git_Result *result){
+    return(git_write_env(git, args, git_env_common, input, input_size, result));
 }
 
 // The paths in the lists are null terminated copies, so they can go to git as they are.
@@ -1141,4 +1146,212 @@ git_job_poll(Git_Job *job, Git_Result *result){
     free(job->cwd);
     job->active = false;
     return(true);
+}
+
+////////////////////////////////
+// History
+
+function void
+git_cmd_reset(Git_Command *c, i32 mode, char *ref){
+    git_cmd_begin(c);
+    git_cmd_add(c, (char*)"reset");
+    git_cmd_add(c, (mode == GitReset_Soft) ? (char*)"--soft" : (mode == GitReset_Hard) ? (char*)"--hard" : (char*)"--mixed");
+    git_cmd_add(c, ref);
+}
+
+function void
+git_cmd_revert(Git_Command *c, char *hash, b32 is_merge){
+    git_cmd_begin(c);
+    git_cmd_add(c, (char*)"revert");
+    git_cmd_add(c, (char*)"--no-edit");
+    if (is_merge){
+        git_cmd_add(c, (char*)"-m");
+        git_cmd_add(c, (char*)"1");
+    }
+    git_cmd_add(c, hash);
+}
+
+function void
+git_cmd_cherry_pick(Git_Command *c, char **hashes, i32 count){
+    git_cmd_begin(c);
+    git_cmd_add(c, (char*)"cherry-pick");
+    for (i32 i = 0; i < count; i += 1){
+        git_cmd_add(c, hashes[i]);
+    }
+}
+
+function void
+git_cmd_fixup_commit(Git_Command *c, char *hash){
+    git_cmd_begin(c);
+    git_cmd_add(c, (char*)"commit");
+    git_cmd_add(c, (char*)"-q");
+    git_cmd_add(c, (char*)"--fixup");
+    git_cmd_add(c, hash);
+}
+
+function void
+git_cmd_stash_push(Git_Command *c, char *message){
+    git_cmd_begin(c);
+    git_cmd_add(c, (char*)"stash");
+    git_cmd_add(c, (char*)"push");
+    git_cmd_add(c, (char*)"--include-untracked");
+    if (message != 0 && message[0] != 0){
+        git_cmd_add(c, (char*)"-m");
+        git_cmd_add(c, message);
+    }
+}
+
+function void
+git_cmd_stash_apply(Git_Command *c, char *name, b32 drop){
+    git_cmd_begin(c);
+    git_cmd_add(c, (char*)"stash");
+    git_cmd_add(c, drop ? (char*)"pop" : (char*)"apply");
+    git_cmd_add(c, name);
+}
+
+function void
+git_cmd_stash_drop(Git_Command *c, char *name){
+    git_cmd_begin(c);
+    git_cmd_add(c, (char*)"stash");
+    git_cmd_add(c, (char*)"drop");
+    git_cmd_add(c, name);
+}
+
+function b32
+git_undo_command(Git_State *git, Git_Command *c, char *what, i32 what_max, char *from_branch, i32 from_max){
+    char *args[] = {(char*)"reflog", (char*)"-n", (char*)"1", (char*)"--format=%gs", 0};
+    Git_Output output = {};
+    b32 ok = git_run((char*)git->root.str, args, GIT_READ_TIMEOUT_MS, KB(8), 0, &output);
+    String_Const_u8 text = ok ? git_trim_end(git_output_text(&output)) : SCu8();
+    if (!ok || text.size == 0){
+        git_output_free(&output);
+        return(false);
+    }
+    i32 n = (i32)Min(text.size, (u64)(what_max - 1));
+    block_copy(what, text.str, n);
+    what[n] = 0;
+    git_output_free(&output);
+    git_cmd_begin(c);
+    const char *prefix = "checkout: moving from ";
+    u64 prefix_length = cstring_length((char*)prefix);
+    if (strncmp(what, prefix, prefix_length) == 0){
+        // "checkout: moving from main to topic": back to main.
+        char *from = what + prefix_length;
+        char *space = strstr(from, " to ");
+        i32 length = (space != 0) ? (i32)(space - from) : (i32)cstring_length(from);
+        length = Min(length, from_max - 1);
+        memcpy(from_branch, from, (size_t)length);
+        from_branch[length] = 0;
+        git_cmd_add(c, (char*)"checkout");
+        git_cmd_add(c, from_branch);
+        git_cmd_add(c, (char*)"--");
+    }
+    else{
+        // A commit goes back to staged changes. Other moves of the branch go back with --keep, which stops
+        // instead of losing changes.
+        git_cmd_add(c, (char*)"reset");
+        git_cmd_add(c, (strncmp(what, "commit", 6) == 0) ? (char*)"--soft" : (char*)"--keep");
+        git_cmd_add(c, (char*)"HEAD@{1}");
+        from_branch[0] = 0;
+    }
+    return(true);
+}
+
+function String_Const_u8
+git_commit_message(Arena *arena, Git_State *git, Git_Commit *commit){
+    char hash[64];
+    i32 n = (i32)Min(commit->hash.size, (u64)sizeof(hash) - 1);
+    block_copy(hash, commit->hash.str, n);
+    hash[n] = 0;
+    char *args[] = {(char*)"log", (char*)"-n", (char*)"1", (char*)"--format=%B", hash, 0};
+    Git_Output output = {};
+    String_Const_u8 result = {};
+    if (git_run((char*)git->root.str, args, GIT_READ_TIMEOUT_MS, KB(64), 0, &output)){
+        result = push_string_copy(arena, git_trim_end(git_output_text(&output)));
+    }
+    git_output_free(&output);
+    return(result);
+}
+
+// The rebase todo is edited by a command that git runs with the path of the todo file: sed for
+// one line, awk for a swap. "pick" and the first seven characters of the hash find the line.
+function b32
+git_history_edit(Git_State *git, Git_Commit *commit, i32 action, char *message, Git_Result *result){
+    block_zero_struct(result);
+    if (commit->hash.size < 40){
+        snprintf(result->message, sizeof(result->message), "no commit");
+        return(false);
+    }
+    char short_hash[8];
+    block_copy(short_hash, commit->hash.str, 7);
+    short_hash[7] = 0;
+    char hash[48];
+    block_copy(hash, commit->hash.str, 40);
+    hash[40] = 0;
+
+    char sequence_editor[1024];
+    char *name = 0;
+    switch (action){
+        case GitEdit_Drop: name = (char*)"drop"; break;
+        case GitEdit_Squash: name = (char*)"squash"; break;
+        case GitEdit_Fixup: name = (char*)"fixup"; break;
+        case GitEdit_Edit: name = (char*)"edit"; break;
+        case GitEdit_Reword: name = (char*)"reword"; break;
+    }
+    if (name != 0){
+        snprintf(sequence_editor, sizeof(sequence_editor), "GIT_SEQUENCE_EDITOR=sed -i -e 's/^pick %s/%s %s/'", short_hash, name, short_hash);
+    }
+    else{
+        // Swap the line with the one after it (newer: the todo is oldest first) or before it.
+        if (action == GitEdit_MoveNewer){
+            snprintf(sequence_editor, sizeof(sequence_editor),
+                     "GIT_SEQUENCE_EDITOR=sed -i -e '/^pick %s/{N;s/^\\(pick [^\\n]*\\)\\n\\(pick [^\\n]*\\)$/\\2\\n\\1/}'", short_hash);
+        }
+        else{
+            snprintf(sequence_editor, sizeof(sequence_editor),
+                     "GIT_SEQUENCE_EDITOR=sed -i -e '$!N;s/^\\(pick [^\\n]*\\)\\n\\(pick %s[^\\n]*\\)$/\\2\\n\\1/;P;D'", short_hash);
+        }
+    }
+    char message_env[2*GIT_PROMPT_MAX + 64];
+    char editor[] = "GIT_EDITOR=true";
+    char reword_editor[] = "GIT_EDITOR=sh -c 'printf \"%s\\n\" \"$GIT_PANEL_MESSAGE\" > \"$1\"' sh";
+    char *env[16];
+    i32 env_count = 0;
+    for (i32 i = 0; git_env_common[i] != 0; i += 1){
+        env[env_count++] = git_env_common[i];
+    }
+    env[env_count++] = sequence_editor;
+    env[env_count++] = editor;
+    if (action == GitEdit_Reword){
+        snprintf(message_env, sizeof(message_env), "GIT_PANEL_MESSAGE=%s", (message != 0) ? message : "");
+        env[env_count++] = reword_editor;
+        env[env_count++] = message_env;
+    }
+    env[env_count] = 0;
+
+    // Everything from the commit's parent, or for a squash, a fixup and a move to an older place,
+    // from the parent's parent: the todo needs the older commit as a line. No such commit: --root.
+    b32 needs_older = (action == GitEdit_Squash || action == GitEdit_Fixup || action == GitEdit_MoveOlder);
+    if (needs_older && commit->parent_count == 0){
+        snprintf(result->message, sizeof(result->message), "There is no older commit");
+        char *shown[] = {(char*)"rebase", (char*)"-i", 0};
+        git_result_command(result, shown);
+        return(false);
+    }
+    char base[64];
+    b32 from_root = (commit->parent_count == 0);
+    if (!from_root){
+        snprintf(base, sizeof(base), needs_older ? "%s^^" : "%s^", hash);
+        if (needs_older){
+            char check[64];
+            snprintf(check, sizeof(check), "%s^^", hash);
+            char *probe[] = {(char*)"rev-parse", (char*)"--verify", (char*)"-q", check, 0};
+            Git_Output output = {};
+            from_root = !git_run((char*)git->root.str, probe, GIT_READ_TIMEOUT_MS, KB(8), 0, &output);
+            git_output_free(&output);
+        }
+    }
+    char *args[] = {(char*)"rebase", (char*)"-i", (char*)"--autostash", (char*)"--no-autosquash",
+                    from_root ? (char*)"--root" : base, 0};
+    return(git_write_env(git, args, env, 0, 0, result));
 }
