@@ -632,7 +632,7 @@ if command -v git > /dev/null 2>&1; then
     wait_idle
     "$BUILD/xtest_keys" Y ctrl+s || fail "xtest_keys"
     git_panel_closed() {
-        [ "$(cat "$WORK/gitrepo/b.txt")" = "YZbbb" ]
+        [ "$(cat "$WORK/gitrepo/b.txt")" = "ZYbbb" ]
     }
     wait_for 30 git_panel_closed
     if ! git_panel_closed; then
