@@ -186,11 +186,6 @@ parse_jump_location(String_Const_u8 line){
 ////////////////////////////////
 
 function b32
-get_jump_buffer(Application_Links *app, Buffer_ID *buffer, Name_Line_Column_Location *location){
-    return(open_file(app, buffer, location->file, false, true));
-}
-
-function b32
 get_jump_buffer(Application_Links *app, Buffer_ID *buffer, ID_Pos_Jump_Location *location){
     *buffer = location->buffer_id;
     return(api_file(app, *buffer) != 0);
@@ -223,23 +218,6 @@ jump_to_location(Application_Links *app, View_ID view, Buffer_ID buffer, Buffer_
     set_view_to_location(app, view, buffer, seek);
     if (auto_center_after_jumps){
         center_view(app);
-    }
-}
-
-function void
-jump_to_location(Application_Links *app, View_ID view,
-                 Name_Line_Column_Location location){
-    Buffer_ID buffer = 0;
-    if (get_jump_buffer(app, &buffer, &location)){
-        jump_to_location(app, view, buffer, seek_line_col(location.line, location.column));
-    }
-}
-
-function void
-jump_to_location(Application_Links *app, View_ID view, String_Const_u8 location){
-    Parsed_Jump jump = parse_jump_location(location);
-    if (jump.success){
-        jump_to_location(app, view, jump.location);
     }
 }
 

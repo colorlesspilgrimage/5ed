@@ -19,6 +19,7 @@ The build writes one executable, `build/5ed`. It also copies `ship_files/` besid
 The command line options `-d` and `-D` are gone. 5ed ignores each of them and the path after it. Files after that path open as usual. After any other unknown option, 5ed ignores all remaining arguments.
 
 Fatal startup errors (no GLX, no X Input, no fallback font and the like) print `Fatal Error: <text>` to stderr and end with status 1. There is no error dialog. 5ed does not read the XSETTINGS DPI (`Xft/DPI`) of the desktop any more. The UI scale comes from the X server's screen size and its size in millimetres, divided by 96, so automatic HiDPI scaling from desktop settings is gone.
+The self profiler is gone. The commands `profile_clear`, `profile_disable`, `profile_enable` and `profile_inspect` no longer exist. No default binding used them. A `bindings.5ed` that names one of them gets the "Invalid command" error from the bindings loader.
 
 Source layout: `src/base`, `src/core`, `src/custom`, `src/platform`. The compile line uses one include root, `-I src`.
 

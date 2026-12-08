@@ -61,7 +61,7 @@ async_task_thread(void *thread_ptr){
     
     Thread_Context tctx_ = {};
     Thread_Context *tctx = &tctx_;
-    thread_ctx_init(tctx, ThreadKind_AsyncTasks, allocator, allocator);
+    thread_ctx_init(tctx, ThreadKind_AsyncTasks, allocator);
     
     Async_Thread *thread = (Async_Thread*)thread_ptr;
     Async_System *async_system = thread->async_system;
@@ -69,9 +69,6 @@ async_task_thread(void *thread_ptr){
     Application_Links app = {};
     app.tctx = tctx;
     app.cmd_context = async_system->cmd_context;
-    
-    Profile_Global_List *list = get_core_profile_list(&app);
-    ProfileThreadName(tctx, list, string_u8_litexpr("async"));
     
     Async_Context ctx = {&app, thread};
     

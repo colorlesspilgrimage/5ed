@@ -199,8 +199,6 @@ app_init(Thread_Context *tctx, Render_Target *target, void *base_ptr, String_Con
     
     models->virtual_event_arena = make_arena_system();
     
-    profile_init(&models->profile_list);
-    
     managed_ids_init(tctx->allocator, &models->managed_id_set);
     
     

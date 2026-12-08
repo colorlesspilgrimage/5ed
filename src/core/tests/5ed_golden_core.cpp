@@ -5,7 +5,7 @@
 // TOP
 
 // This file includes base, a stub platform layer and core. It makes a Models value with
-// the parts that the custom layer's loaders need: managed ids, profiles, a
+// the parts that the custom layer's loaders need: managed ids, a
 // *messages* buffer and an empty layout. The tests include this file, then
 // the custom layer, and call the loaders through the real core API.
 // It also gives the two file system functions that the config search needs.
@@ -58,12 +58,11 @@ global i64 golden_messages_read_pos = 0;
 Application_Links
 golden_app_make(void){
     Base_Allocator *allocator = get_base_allocator_system();
-    thread_ctx_init(&golden_tctx, ThreadKind_Main, allocator, allocator);
+    thread_ctx_init(&golden_tctx, ThreadKind_Main, allocator);
     golden_tctx.user_data = &golden_tctx_info;
     Models *models = models_init();
     golden_models = models;
     models->keep_playing = true;
-    profile_init(&models->profile_list);
     managed_ids_init(allocator, &models->managed_id_set);
     Panel *root = layout_initialize(models->arena, &models->layout);
     dll_remove(&root->node);

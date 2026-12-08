@@ -37,14 +37,12 @@
 #include "custom/5ed_scope_commands.h"
 #include "custom/5ed_combined_write_commands.h"
 #include "custom/5ed_log_parser.h"
-#include "custom/5ed_profile_inspect.h"
 #include "custom/5ed_search_list.h"
 
 ////////////////////////////////
 
 
 
-#include "base/5ed_profile_macros.h"
 #include "custom/5ed_async_tasks.cpp"
 
 
@@ -83,7 +81,6 @@
 #include "custom/5ed_scope_commands.cpp"
 #include "custom/5ed_combined_write_commands.cpp"
 #include "custom/5ed_miblo_numbers.cpp"
-#include "custom/5ed_profile_inspect.cpp"
 #include "custom/5ed_variables.cpp"
 #include "custom/5ed_search_list.cpp"
 

@@ -112,9 +112,7 @@ function void
 prj_open_files_pattern_filter__rec(Application_Links *app, String8 path, Prj_Pattern_List whitelist, Prj_Pattern_List blacklist, Prj_Open_File_Flags flags){
     Scratch_Block scratch(app);
     
-    ProfileScopeNamed(app, "get file list", profile_get_file_list);
     File_List list = system_get_file_list(scratch, path);
-    ProfileCloseNow(profile_get_file_list);
     
     File_Info **info = list.infos;
     for (u32 i = 0; i < list.count; ++i, ++info){
@@ -144,7 +142,6 @@ prj_open_files_pattern_filter__rec(Application_Links *app, String8 path, Prj_Pat
 
 function void
 prj_open_files_pattern_filter(Application_Links *app, String8 dir, Prj_Pattern_List whitelist, Prj_Pattern_List blacklist, Prj_Open_File_Flags flags){
-    ProfileScope(app, "open all files in directory pattern");
     Scratch_Block scratch(app);
     String8 directory = dir;
     if (!character_is_slash(string_get_character(directory, directory.size - 1))){
@@ -905,7 +902,6 @@ CUSTOM_COMMAND_SIG(load_project)
 {
     // TODO(allen): compress this _thoughtfully_
     
-    ProfileScope(app, "load project");
     save_all_dirty_buffers(app);
     Scratch_Block scratch(app);
     
@@ -1000,7 +996,6 @@ CUSTOM_COMMAND_SIG(load_project)
 
 CUSTOM_COMMAND_SIG(project_fkey_command)
 {
-    ProfileScope(app, "project fkey command");
     User_Input input = api_models(app)->current_input;
     b32 got_ind = false;
     i32 ind = 0;
