@@ -1,6 +1,6 @@
 # Roadmap
 
-Status: 5ed 0.1.0 builds and runs on x86-64 Linux (X11/GLX, GCC, CMake). Done: items 1 to 5, 7 and 9, and most of 8. Open: Wayland (6), the rest of quality (8), documentation (10), agent panes (11). See `git log`. `SHRINK_PLAN.md` has the numbers and the history of the code size cut.
+Status: 5ed 0.1.0 builds and runs on x86-64 Linux (X11/GLX, GCC, CMake). Done: items 1 to 5, 7 and 9, most of 8 and of 10. Open: Wayland (6), the rest of quality (8) and documentation (10), agent panes (11). See `git log`. `SHRINK_PLAN.md` has the numbers and the history of the code size cut.
 
 Items are roughly in the order intended. Each should leave the tree building and the editor launching.
 
@@ -62,19 +62,19 @@ Items are roughly in the order intended. Each should leave the tree building and
 
 ## 8. Quality (mostly done)
 
-- CI: `.github/workflows/ci.yml` builds Debug and Release with the system GCC on Ubuntu 24.04 and runs `ctest` in both. Release also runs `scripts/check-release-link.sh`. A third job builds Debug with `-DFIVEED_SANITIZE=ON` and runs `ctest`. CI has not run on GitHub yet: it is verified only by the same commands run by hand.
-- `ctest -N` lists the tests: the check scripts and their tests (`check-commands`, `check-structure`, `check-security`, `check-opengl`), `project-file`, `command-line`, `buffer-undo`, `api`, `code-index`, `lexer`, `lexer-golden`, `layout-lookup`, `table`, `date-time`, `escapes`, `icon`, `opengl-context`, `glx-fail`, `golden` and `gui-smoke`.
+- CI: `.github/workflows/ci.yml` builds Debug and Release with the system GCC on Ubuntu 24.04 and runs `ctest` in both. Release also runs `scripts/check-release-link.sh`. A third job builds Debug with `-DFIVEED_SANITIZE=ON` and runs `ctest`.
+- `ctest -N` lists the tests: the check scripts and their tests (`check-commands`, `check-docs`, `check-structure`, `check-security`, `check-opengl`), `project-file`, `command-line`, `buffer-undo`, `api`, `code-index`, `lexer`, `lexer-golden`, `layout-lookup`, `table`, `date-time`, `escapes`, `icon`, `opengl-context`, `glx-fail`, `golden` and `gui-smoke`.
 - `golden` (`scripts/test-golden.sh`) compares headless dumps of the shipped bindings, config, themes and `project.5ed` with `src/custom/tests/golden/`.
 - `gui-smoke` (`scripts/smoke-gui.sh <build-dir>`) runs the real `5ed` in `xvfb-run` and sends keys with `xtest_keys` (XTEST, no `xdotool`). It opens a file, types and saves, runs `duplicate_line` from the command lister, loads this repo's `project.5ed`, ends with `Alt+F4` (status 0), and checks the fatal error line and status 1 for a binary without fonts. It needs `xvfb-run`, `libxtst-dev` and Mesa software GL, and exits 77 (skipped) without `xvfb-run` or `xtest_keys`.
 - The build uses `-Wall -Wextra` and `-Wunused-function` is on. Three `-Wno` flags remain, each bulk noise in inherited code: `-Wno-write-strings` (string literals passed to `char*` parameters, about 1,700 sites; fix: `const char*` parameters), `-Wno-unused-parameter` (callback and `CUSTOM_COMMAND_SIG` signatures, about 200 sites; fix: unnamed parameters or a macro) and `-Wno-missing-field-initializers` (23 sites of `{value}` on a struct with an anonymous union; fix: `{}` then assign).
 - The sanitizer build (`-DFIVEED_SANITIZE=ON`) passes ctest, `check-security` and the GUI smoke test. The test programs leak their arenas, so ctest sets `detect_leaks=0` for them. The leak check on `5ed` itself was not run (the editor never frees its models at exit).
 - `cmake --install build --prefix <dir>` writes `lib/5ed/` (executable plus `ship_files`), `bin/5ed` (symbolic link), `share/applications/5ed.desktop` and `share/icons/hicolor/48x48/apps/5ed.png`. 5ed finds its runtime files beside the real path of the binary (`/proc/self/exe`), so the binary stays in `lib/5ed/`. DESTDIR works. There is no MIME install. The window icon is `packaging/5ed.png` (48x48 RGBA, saved with uncompressed pixels); CMake writes the icon array from it.
 - The buffer test (`test_buffer_undo`) has no `View`. The edit path fixes no cursors or markers there, so cursor and marker tracking has no test yet.
-- Remaining: confirm CI is green on GitHub. Xvfb, software GL and `libxtst-dev` on a runner are unchecked.
 - Remaining: remove the three `-Wno` flags. `-Wno-write-strings` is the largest and can be its own change.
 - Remaining: a `View` in the buffer test, so the test covers cursor and marker fixing after an edit.
 - Remaining: tests for `buffer_remeasure_starts` with batch edits (`edit_batch`) and for the layout and view code.
 - Remaining: the leak check for the editor itself.
+- Known, not fixed (each needs the owner's say, because the fix changes what a user sees): the shipped `config.5ed` spells the key `use_comment_keywords`, but the code reads `use_comment_keyword`, so `NOTE` and `TODO` in comments are never highlighted. `-L` on the command line sets a flag that nothing reads. `default_compiler_sh` and `default_flags_sh` in `config.5ed` are read by nothing; removing them changes the golden `config.txt` (`assignments 36` becomes 34).
 
 ## 9. Housekeeping (done)
 
@@ -82,13 +82,13 @@ Items are roughly in the order intended. Each should leave the tree building and
 - The tutorial is removed. Documentation replaces it (item 10).
 - `ship_files/themes` stays. The `LICENSE` file has a `Copyright (c) 2026 5ed contributors` line and keeps the line for Allen Webster, as MIT requires.
 
-## 10. Documentation (open)
+## 10. Documentation (mostly done)
 
-- Write user documentation. It replaces the removed tutorial.
-- Cover: build and install, first launch, the default key bindings, the command lister, projects and `build.sh`, `config.5ed`, `bindings.5ed`, themes, the config and data directories.
-- Generate the key list and the command list from `ship_files/bindings.5ed` and `src/custom/5ed_command_list.h`, or add a check that they match the text. A hand-written list goes stale.
-- `scripts/check-structure.sh` forbids a top-level `docs` directory. Pick a location and change that rule if needed.
-- Document the agent panes (item 11) when they land.
+- `docs/` holds the user documentation: `README.md` (index), `getting-started.md`, `using.md`, `config.md`, `bindings.md`, `themes.md`, `projects.md`, and the generated `keys.md` and `commands.md`. The tutorial it replaces is gone. The root `README.md` links to it.
+- `scripts/gen-docs.sh` writes `keys.md` (from `ship_files/bindings.5ed`) and `commands.md` (from `src/custom/5ed_command_list.h`). The test `check-docs` regenerates both and fails on a difference. It also checks that every key of `ship_files/config.5ed` is in `docs/config.md`, that every command or setting name in the hand-written pages exists, and that relative links resolve. `scripts/test-check-docs.sh` tests that script. `check-structure` no longer forbids a top-level `docs/`.
+- Remaining: the descriptions in `commands.md` are the upstream one-line texts and some are wrong or terse (for example `auto_indent_whole_file` says "Audo-indents"). Rewrite them in `5ed_command_list.h`; `commands.md` follows.
+- Remaining: a page for the `*messages*` and `*compilation*` buffers and the jump list, with a worked build-and-jump example; a page for the notepad-like mode; a page on the code index and `jump_to_definition_at_cursor`.
+- Remaining: document the agent panes (item 11) when they land.
 
 ## 11. Agent panes (open)
 

@@ -82,7 +82,7 @@ fi
 
 # 4. layout
 layout_ok=1
-for name in custom generated docs platform_linux platform_unix opengl; do
+for name in custom generated platform_linux platform_unix opengl; do
     if [ -e "$name" ]; then
         echo "FAIL: layout still has $name"
         layout_ok=0

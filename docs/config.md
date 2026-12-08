@@ -1,0 +1,68 @@
+# Configuration: `config.5ed`
+
+5ed reads `config.5ed` at startup from the first place that has one (see [Getting started](getting-started.md#where-files-live)). The shipped file is `ship_files/config.5ed`. Copy it to your config directory and edit the copy. The file is read once; restart 5ed after a change.
+
+Each setting is one assignment: `name = value;`. A boolean is `true` or `false`. A setting that is missing counts as `false`, `0` or the empty string, except where the table gives another default. A change to a key that is not in the table does nothing.
+
+The state of a few settings can also be toggled while 5ed runs with the commands named in the last column. That does not write the file.
+
+## Keys and mode
+
+| Key | Shipped value | Meaning | Toggle command |
+| --- | --- | --- | --- |
+| `mapping` | `""` | `"default"` or `"choose"` loads the built-in key bindings when no `bindings.5ed` is found. `""` leaves the bindings as `bindings.5ed` set them. | |
+| `mode` | `"5ed"` | `"5ed"` is the cursor and mark mode. `"notepad-like"` has one thin cursor and selection ranges. | `set_mode_to_notepad_like` |
+| `bind_by_physical_key` | `false` | `true` binds keys by their place on the keyboard. `false` binds them by the letter they produce in your layout. | |
+| `lalt_lctrl_is_altgr` | `false` | `true` treats left Alt together with left Control as the AltGr key. | |
+
+## Interface
+
+| Key | Shipped value | Meaning | Toggle command |
+| --- | --- | --- | --- |
+| `use_file_bars` | `true` | Panels have a bar on top with the file name and cursor position. | `toggle_filebar` |
+| `hide_file_bar_in_ui` | `true` | Hides that bar in listers. | |
+| `use_error_highlight` | `true` | Highlights the lines of other buffers that the compiler output in `*compilation*` names. | |
+| `use_jump_highlight` | `true` | Highlights the lines that the locked jump list (a search result list, for example) names. | |
+| `use_scope_highlight` | `true` | Tints the scopes around the cursor in code. | `toggle_highlight_enclosing_scopes` |
+| `use_paren_helper` | `true` | Colors matching parentheses in code. | `toggle_paren_matching_helper` |
+| `use_comment_keyword` | not set | Highlights `NOTE` and `TODO` in comments. The shipped file spells the key `use_comment_keywords`, which 5ed does not read (see `ROADMAP.md`, item 8), so the highlight is off unless you set `use_comment_keyword = true;`. | |
+| `highlight_line_at_cursor` | not set | Highlights the line of the cursor. | `toggle_highlight_line_at_cursor` |
+| `lister_whole_word_backspace_when_modified` | `true` | In a lister, `Backspace` deletes a whole word when `Control` or `Alt` is held. | |
+| `show_line_number_margins` | `false` | Shows line numbers in the left margin. | `toggle_line_numbers` |
+| `enable_output_wrapping` | `false` | Wraps long lines in `*compilation*` and other output buffers. | `toggle_line_wrap` (current buffer) |
+| `enable_undo_fade_out` | `true` | Shows undone text in a short fade. | |
+| `cursor_roundness` | `45` | Corner radius of the cursor, 0 to 50, in percent of its width. 50 makes each side a half circle. | |
+| `mark_thickness` | `2` | Width of the mark box, in pixels. | |
+| `lister_roundness` | `20` | Corner radius of listers, 0 to 50, in percent of their height. | |
+
+## Code
+
+| Key | Shipped value | Meaning | Toggle command |
+| --- | --- | --- | --- |
+| `treat_as_code` | `".cpp.c.hpp.h.cc.cs.java.rs.glsl.m.mm"` | The file extensions that count as code. Write them one after the other, each with its dot. Code buffers use `keys_code` and syntax colors. | |
+| `enable_virtual_whitespace` | `true` | Shows wrapped lines of code at their indentation without changing the file. | `toggle_virtual_whitespace` |
+| `virtual_whitespace_regular_indent` | `4` | The extra indentation of a wrapped line, in spaces. | |
+| `enable_code_wrapping` | `true` | Wraps long lines of code. | |
+| `automatically_indent_text_on_save` | `true` | Auto-indents a code buffer when you save it. It applies only to code in code-wrapping mode with virtual whitespace. Plain text does not use it. | |
+| `indent_with_tabs` | `false` | The auto-indenter writes tabs. `false` writes spaces. | |
+| `indent_width` | `4` | The width of one indent level. | |
+| `default_tab_width` | `4` | The width of a tab character, in spaces. | |
+
+## Files and projects
+
+| Key | Shipped value | Meaning |
+| --- | --- | --- |
+| `automatically_save_changes_on_build` | `true` | Saves all changed buffers before `build_in_build_panel` runs. |
+| `automatically_load_project` | `false` | Runs `load_project` at startup. It searches from the start directory upward for a `project.5ed`. |
+| `user_name` | `"not-set"` | Your name. A project can name F-key commands per user (see [Projects](projects.md)), and some write commands insert it. |
+| `default_compiler_sh`, `default_flags_sh` | `"g++"`, `"-g"` | Not used any more. They remain in the shipped file and are ignored. |
+
+## Theme and font
+
+| Key | Shipped value | Meaning |
+| --- | --- | --- |
+| `default_theme_name` | `"5ed"` | The theme to start with. It is the file name of a theme in a `themes/` folder, without `.5ed`. `"5ed"` and `"theme-5ed"` both find `themes/theme-5ed.5ed`. See [Themes](themes.md). When no theme has that name, 5ed keeps its built-in colors. |
+| `default_font_name` | `"liberation-mono.ttf"` | The font file. 5ed looks for it as a path, then in the `fonts/` folder of the places in [Getting started](getting-started.md#where-files-live). The shipped fonts are in `ship_files/fonts`. |
+| `default_font_size` | `16` | Size in points. `-f` on the command line overrides it. |
+| `default_font_hinting` | `false` | Use font hinting. `-h` on the command line forces it. |
+| `default_font_aa_mode` | `"8bit"` | `"8bit"` draws glyphs with 256 opacity levels. `"1bit"` draws them with on or off pixels. |
