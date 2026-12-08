@@ -140,11 +140,11 @@ Each stage must leave the tree building and the X11 editor launching.
 - Fullscreen and maximize from settings.
 - Turn `FIVEED_WAYLAND` on by default when tests pass.
 
-### Stage 5: polish
+### Stage 5: polish (decorations and icon done)
 
-- Client-side decoration fallback (GNOME).
-- `xdg-toplevel-icon-v1`.
-- Drop XWayland-only workarounds.
+- Client-side decoration fallback (GNOME): done (`linux_5ed_wayland_csd.cpp`).
+- `xdg-toplevel-icon-v1`: done where wayland-protocols has it.
+- Drop XWayland-only workarounds: nothing to drop (the Wayland backend never had any).
 - Optional: drop XIM from the X11 backend if Stage 2 made xkbcommon the single path.
 
 ## Risks and open points

@@ -1,7 +1,8 @@
 #!/bin/bash
 # Wayland smoke test. It starts weston with the headless backend, runs the real
 # 5ed with FIVEED_BACKEND=wayland and checks the protocol trace (WAYLAND_DEBUG):
-# the toplevel gets its configure, 5ed acknowledges it and attaches a buffer.
+# the toplevel gets its configure, 5ed acknowledges it and attaches a buffer, and it
+# draws its own decorations (weston has none to give).
 # Then it ends 5ed. Headless weston has no input device, so input is not tested here.
 # Usage: scripts/smoke-wayland.sh <build-dir>
 # The build dir must hold a 5ed built with -DFIVEED_WAYLAND=ON.
@@ -79,6 +80,10 @@ for _ in $(seq 1 100); do
     sleep 0.1
 done
 [ -n "$ok" ] || fail "no configure, buffer attach and commit within 10 seconds"
+
+# Weston has no decoration protocol, so the window draws its own: four subsurfaces.
+decor=$(grep -c "wl_subcompositor@[0-9]*.get_subsurface" "$WORK/app.log")
+[ "$decor" = 4 ] || fail "weston: expected 4 decoration subsurfaces, got $decor"
 
 # The window stays up: a second later 5ed is still running.
 sleep 1

@@ -33,6 +33,9 @@ src/platform/linux/linux_5ed_wayland.cpp
 src/platform/linux/linux_5ed_xkb.cpp
 src/platform/linux/linux_5ed_wayland_clipboard.cpp
 src/platform/linux/linux_5ed_wayland_cursor.cpp
+src/platform/linux/linux_5ed_wayland_csd.cpp
+src/platform/linux/tests/5ed_wlpointer.c
+src/platform/linux/tests/protocol/wlr-virtual-pointer-unstable-v1.xml
 scripts/smoke-wayland-input.sh
 src/platform/linux/tests/5ed_xkb_test.cpp
 scripts/smoke-wayland.sh

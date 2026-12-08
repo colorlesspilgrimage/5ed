@@ -21,7 +21,7 @@
 #include <unistd.h>
 #include <time.h>
 #include <wayland-client.h>
-#include "wlr-virtual-pointer-unstable-v1-client-protocol.h"
+#include <wlr-virtual-pointer-unstable-v1-client-protocol.h>
 
 static struct wl_seat* seat;
 static struct zwlr_virtual_pointer_manager_v1* manager;
