@@ -22,7 +22,7 @@ jobs:
             g++ cmake make binutils pkg-config \
             libfreetype-dev libwayland-dev wayland-protocols libxkbcommon-dev \
             libegl-dev libopengl-dev libegl1-mesa-dev libgl1-mesa-dri libegl1 libgles2 \
-            xkb-data weston sway wtype wl-clipboard wlrctl python3
+            xkb-data weston sway wtype wl-clipboard python3
 
       - name: Compiler
         run: g++ --version && cmake --version
@@ -61,7 +61,7 @@ jobs:
             g++ cmake make binutils pkg-config \
             libfreetype-dev libwayland-dev wayland-protocols libxkbcommon-dev \
             libegl-dev libopengl-dev libegl1-mesa-dev libgl1-mesa-dri libegl1 libgles2 \
-            xkb-data weston sway wtype wl-clipboard wlrctl python3
+            xkb-data weston sway wtype wl-clipboard python3
 
       - name: Configure
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DFIVEED_SANITIZE=ON
