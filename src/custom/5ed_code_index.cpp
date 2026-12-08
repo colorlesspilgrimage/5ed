@@ -679,7 +679,7 @@ return(result);
 // NOTE(allen): Not sure
 
 function void
-default_comment_index(Application_Links *app, Arena *arena, Code_Index_File *index, Token *token, String_Const_u8 contents){
+default_comment_index(Application_Links */*app*/, Arena */*arena*/, Code_Index_File */*index*/, Token */*token*/, String_Const_u8 /*contents*/){
 
 }
 

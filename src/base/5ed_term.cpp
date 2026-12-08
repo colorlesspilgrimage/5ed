@@ -66,7 +66,7 @@ term_alloc_screen(Term *term, Term_Screen *screen, i32 cols, i32 rows){
 }
 
 function void
-term_free_screen(Term *term, Term_Screen *screen, i32 rows){
+term_free_screen(Term */*term*/, Term_Screen *screen, i32 rows){
     if (screen->rows != 0){
         for (i32 i = 0; i < rows; i += 1){
             free(screen->rows[i]);

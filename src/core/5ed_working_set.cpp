@@ -1,7 +1,7 @@
 // Working_Set functions.
 
 internal void
-working_set_file_default_settings(Working_Set *working_set, Editing_File *file){
+working_set_file_default_settings(Working_Set */*working_set*/, Editing_File *file){
     block_zero_struct(&file->settings);
 }
 
@@ -62,7 +62,7 @@ file_change_notification_thread_main(void *ptr){
 }
 
 internal Editing_File*
-working_set_allocate_file(Working_Set *working_set, Lifetime_Allocator *lifetime_allocator){
+working_set_allocate_file(Working_Set *working_set, Lifetime_Allocator */*lifetime_allocator*/){
     Editing_File *file = working_set->free_files;
     if (file == 0){
         file = push_array(&working_set->arena, Editing_File, 1);
@@ -88,7 +88,7 @@ working_set_allocate_file(Working_Set *working_set, Lifetime_Allocator *lifetime
 }
 
 internal void
-working_set_free_file(Heap *heap, Working_Set *working_set, Editing_File *file){
+working_set_free_file(Heap */*heap*/, Working_Set *working_set, Editing_File *file){
     if (working_set->sync_check_iterator == &file->main_chain_node){
         working_set->sync_check_iterator = working_set->sync_check_iterator->next;
     }

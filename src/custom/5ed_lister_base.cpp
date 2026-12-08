@@ -404,7 +404,7 @@ lister_call_refresh_handler(Application_Links *app, Lister *lister){
 }
 
 function void
-lister_activate(Application_Links *app, Lister *lister, void *user_data, b32 mouse){
+lister_activate(Application_Links */*app*/, Lister *lister, void *user_data, b32 mouse){
     lister->out.activated_by_click = mouse;
     lister->out.text_field = lister->text_field.string;
     lister->out.user_data = user_data;
@@ -676,7 +676,7 @@ lister_prealloced(String_Const_u8 string){
 }
 
 function void
-lister_begin_new_item_set(Application_Links *app, Lister *lister){
+lister_begin_new_item_set(Application_Links */*app*/, Lister *lister){
     end_temp(lister->restore_all_point);
     block_zero_struct(&lister->options);
     block_zero_struct(&lister->filtered);
@@ -737,7 +737,7 @@ lister__backspace_text_field__default(Application_Links *app){
 }
 
 function void
-lister__navigate__default(Application_Links *app, View_ID view, Lister *lister, i32 delta){
+lister__navigate__default(Application_Links */*app*/, View_ID /*view*/, Lister *lister, i32 delta){
     i32 new_index = lister->item_index + delta;
     if (new_index < 0 && lister->item_index == 0){
         lister->item_index = lister->filtered.count - 1;

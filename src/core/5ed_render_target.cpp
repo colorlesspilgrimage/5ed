@@ -139,7 +139,7 @@ draw_rectangle(Render_Target *target, Rect_f32 rect, f32 roundness, u32 color){
 
 internal void
 draw_font_glyph(Render_Target *target, Face *face, u32 codepoint, Vec2_f32 p,
-                ARGB_Color color, Glyph_Flag flags, Vec2_f32 x_axis){
+                ARGB_Color color, Glyph_Flag /*flags*/, Vec2_f32 x_axis){
     draw__set_face_id(target, face->id);
     
     u16 glyph_index = 0;

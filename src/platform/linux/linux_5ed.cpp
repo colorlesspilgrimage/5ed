@@ -438,7 +438,7 @@ glx_get_config(GLXFBConfig* fb_config, XVisualInfo* vi) {
 internal b32 glx_ctx_error;
 
 internal int
-glx_error_handler(Display* dpy, XErrorEvent* ev){
+glx_error_handler(Display* /*dpy*/, XErrorEvent* /*ev*/){
     glx_ctx_error = true;
     return 0;
 }
@@ -781,7 +781,7 @@ struct SymCode {
 // NOTE: by_language also finds the letters, digits and punctuation by their
 // key label; the physical table finds them by position afterwards.
 internal void
-linux_keycode_init_table(Display* dpy, Key_Code* keycode_lookup_table, b32 by_language){
+linux_keycode_init_table(Display* /*dpy*/, Key_Code* keycode_lookup_table, b32 by_language){
     SymCode sym_table[300];
     SymCode* p = sym_table;
     
@@ -1101,13 +1101,13 @@ linux_clipboard_recv(XSelectionEvent* ev) {
 }
 
 String_Const_u8
-system_get_clipboard(Arena* arena, i32 index){
+system_get_clipboard(Arena* arena, i32 /*index*/){
     // TODO(inso): index?
     return(push_string_copy(arena, linuxvars.clipboard_contents));
 }
 
 void
-system_post_clipboard(String_Const_u8 str, i32 index){
+system_post_clipboard(String_Const_u8 str, i32 /*index*/){
     // TODO(inso): index?
     linalloc_clear(&linuxvars.clipboard_arena);
     linuxvars.clipboard_contents = push_u8_stringf(&linuxvars.clipboard_arena, "%.*s", string_expand(str));

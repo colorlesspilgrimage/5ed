@@ -156,7 +156,7 @@ return(vars->p.x + advance > vars->width);
 }
 
 function f32
-lr_tb_advance(LefRig_TopBot_Layout_Vars *vars, Face_ID face, u32 codepoint){
+lr_tb_advance(LefRig_TopBot_Layout_Vars *vars, Face_ID /*face*/, u32 codepoint){
 return(font_get_glyph_advance(vars->advance_map, vars->metrics, codepoint, vars->tab_width));
 }
 

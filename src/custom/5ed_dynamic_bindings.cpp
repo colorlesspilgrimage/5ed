@@ -72,9 +72,9 @@ dynamic_binding_load_from_file(Application_Links *app, Mapping *mapping, String_
                                 continue;
                             }
                             Config_Compound *src = item.compound;
-                            String_Const_u8 cmd_string = {0};
-                            String_Const_u8 key_string = {0};
-                            String_Const_u8 mod_string[9] = {0};
+                            String_Const_u8 cmd_string = {};
+                            String_Const_u8 key_string = {};
+                            String_Const_u8 mod_string[9] = {};
                             
                             if (!config_compound_string_member(parsed, src, string_u8_litexpr("cmd"), 0, &cmd_string)){
                                 def_config_push_error(scratch, parsed, item.pos, "Command string is required in binding");

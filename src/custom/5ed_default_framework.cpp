@@ -664,7 +664,7 @@ free_fade_range(Fade_Range *range){
 }
 
 function Fade_Range*
-buffer_post_fade(Application_Links *app, Buffer_ID buffer_id, f32 seconds, Range_i64 range, ARGB_Color color){
+buffer_post_fade(Application_Links */*app*/, Buffer_ID buffer_id, f32 seconds, Range_i64 range, ARGB_Color color){
     Fade_Range *fade_range = alloc_fade_range();
     sll_queue_push(buffer_fade_ranges.first, buffer_fade_ranges.last, fade_range);
     buffer_fade_ranges.count += 1;
@@ -804,22 +804,22 @@ push_clipboard_index(Arena *arena, Clipboard *clipboard, i32 item_index){
 }
 
 function void
-clipboard_clear(i32 clipboard_id){
+clipboard_clear(i32 /*clipboard_id*/){
     clipboard_clear(&clipboard0);
 }
 
 function String_Const_u8
-clipboard_post_internal_only(i32 clipboard_id, String_Const_u8 string){
+clipboard_post_internal_only(i32 /*clipboard_id*/, String_Const_u8 string){
     return(clipboard_post_internal_only(&clipboard0, string));
 }
 
 function i32
-clipboard_count(i32 clipboard_id){
+clipboard_count(i32 /*clipboard_id*/){
     return(clipboard_count(&clipboard0));
 }
 
 function String_Const_u8
-push_clipboard_index(Arena *arena, i32 clipboard_id, i32 item_index){
+push_clipboard_index(Arena *arena, i32 /*clipboard_id*/, i32 item_index){
     return(push_clipboard_index(arena, &clipboard0, item_index));
 }
 

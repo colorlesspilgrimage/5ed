@@ -48,7 +48,7 @@ CUSTOM_COMMAND_SIG(default_try_exit)
 }
 
 function Implicit_Map_Result
-default_implicit_map(Application_Links *app, String_ID lang, String_ID mode, Input_Event *event){
+default_implicit_map(Application_Links *app, String_ID /*lang*/, String_ID /*mode*/, Input_Event *event){
     Implicit_Map_Result result = {};
     
     View_ID view = get_this_ctx_view(app, Access_Always);
@@ -446,7 +446,7 @@ default_render_caller(Application_Links *app, Frame_Info frame_info, View_ID vie
 }
 
 function void
-default_whole_screen_render_caller(Application_Links *app, Frame_Info frame_info){
+default_whole_screen_render_caller(Application_Links */*app*/, Frame_Info /*frame_info*/){
 }
 
 HOOK_SIG(default_view_adjust){
@@ -902,7 +902,7 @@ BUFFER_HOOK_SIG(default_end_buffer){
 
 function void
 default_view_change_buffer(Application_Links *app, View_ID view_id,
-                           Buffer_ID old_buffer_id, Buffer_ID new_buffer_id){
+                           Buffer_ID old_buffer_id, Buffer_ID /*new_buffer_id*/){
     Managed_Scope scope = view_get_managed_scope(app, view_id);
     Buffer_ID *prev_buffer_id = scope_attachment(app, scope, view_previous_buffer, Buffer_ID);
 	if (prev_buffer_id != 0){

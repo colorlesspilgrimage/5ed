@@ -37,7 +37,7 @@ clipboard_update_history_from_system(Application_Links *app, i32 clipboard_id){
 global List_String_Const_u8 clipboard_collection_list = {};
 
 function void
-clipboard_collection_render(Application_Links *app, Frame_Info frame_info, View_ID view){
+clipboard_collection_render(Application_Links *app, Frame_Info /*frame_info*/, View_ID view){
     Scratch_Block scratch(app);
     Rect_f32 region = draw_background_and_margin(app, view);
     Vec2_f32 mid_p = (region.p1 + region.p0)*0.5f;

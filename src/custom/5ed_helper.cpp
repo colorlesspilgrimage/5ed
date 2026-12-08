@@ -1479,7 +1479,7 @@ get_query_string(Application_Links *app, char *query_str, u8 *string_space, i32 
 }
 
 function Token*
-get_token_from_pos(Application_Links *app, Token_Array *array, u64 pos){
+get_token_from_pos(Application_Links */*app*/, Token_Array *array, u64 pos){
     Token *result = 0;
     if (array->count > 0){
         i64 index = token_index_from_pos(array, pos);

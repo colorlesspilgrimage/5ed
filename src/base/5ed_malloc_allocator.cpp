@@ -5,13 +5,13 @@
 #include <malloc.h>
 
 void*
-base_reserve__malloc(void *user_data, u64 size, u64 *size_out, String_Const_u8 location){
+base_reserve__malloc(void */*user_data*/, u64 size, u64 *size_out, String_Const_u8 /*location*/){
     *size_out = size;
     return(malloc((size_t)size));
 }
 
 void
-base_free__malloc(void *user_data, void *ptr){
+base_free__malloc(void */*user_data*/, void *ptr){
     free(ptr);
 }
 

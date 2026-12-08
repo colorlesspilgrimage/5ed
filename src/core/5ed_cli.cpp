@@ -12,7 +12,7 @@ child_process_container_init(Base_Allocator *allocator, Child_Process_Container 
 }
 
 internal Child_Process_And_ID
-child_process_alloc_new(Models *models, Child_Process_Container *container){
+child_process_alloc_new(Models */*models*/, Child_Process_Container *container){
     Child_Process_And_ID result = {};
     Child_Process *new_process = 0;
     if (container->child_process_free_list.next != &container->child_process_free_list){

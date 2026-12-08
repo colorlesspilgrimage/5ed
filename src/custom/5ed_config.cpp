@@ -34,7 +34,7 @@ def_search_normal_fopen(Arena *arena, char *file_name, char *opt){
 // NOTE(allen): Extension List
 
 function String_Const_u8_Array
-parse_extension_line_to_extension_list(Application_Links *app, Arena *arena, String_Const_u8 str){
+parse_extension_line_to_extension_list(Application_Links */*app*/, Arena *arena, String_Const_u8 str){
     i32 count = 0;
     for (u64 i = 0; i < str.size; i += 1){
         if (str.str[i] == '.'){
@@ -62,7 +62,7 @@ parse_extension_line_to_extension_list(Application_Links *app, Arena *arena, Str
 // NOTE(allen): Token Array
 
 function Token_Array
-token_array_from_text(Application_Links *app, Arena *arena, String_Const_u8 data){
+token_array_from_text(Application_Links */*app*/, Arena *arena, String_Const_u8 data){
     Token_List list = lex_full_input_cpp(arena, data);
     return(token_array_from_list(arena, &list));
 }
@@ -83,7 +83,7 @@ setup_built_in_mapping(Application_Links *app, String_Const_u8 name, Mapping *ma
 // NOTE(allen): Errors
 
 function Error_Location
-get_error_location(Application_Links *app, u8 *base, u8 *pos){
+get_error_location(Application_Links */*app*/, u8 *base, u8 *pos){
     Error_Location location = {};
     location.line_number = 1;
     location.column_number = 1;

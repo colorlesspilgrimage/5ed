@@ -28,17 +28,17 @@ table_key_hash(String_Const_u8 key){
 }
 
 function u64
-table_erased_mark(u64 *keys){
+table_erased_mark(u64 */*keys*/){
     return(table_erased_key);
 }
 
 function u64
-table_erased_mark(u32 *keys){
+table_erased_mark(u32 */*keys*/){
     return(table_erased_u32_key);
 }
 
 function u64
-table_erased_mark(String_Const_u8 *keys){
+table_erased_mark(String_Const_u8 */*keys*/){
     return(table_erased_slot);
 }
 
@@ -56,7 +56,7 @@ table_mark(Table<String_Const_u8, V> *table, u32 index){
 
 template <typename K, typename V>
 function b32
-table_key_match(Table<K, V> *table, u32 index, K key){
+table_key_match(Table<K, V> */*table*/, u32 /*index*/, K /*key*/){
     return(true);
 }
 
@@ -68,7 +68,7 @@ table_key_match(Table<String_Const_u8, V> *table, u32 index, String_Const_u8 key
 
 template <typename K, typename V>
 function void
-table_set_slot(Table<K, V> *table, u32 index, u64 mark, K key){
+table_set_slot(Table<K, V> *table, u32 index, u64 mark, K /*key*/){
     table->keys[index] = (K)mark;
 }
 
@@ -90,12 +90,12 @@ table_key_insertable(Table<K, V> *table, K key){
 
 template <typename V>
 function b32
-table_key_insertable(Table<String_Const_u8, V> *table, String_Const_u8 key){
+table_key_insertable(Table<String_Const_u8, V> */*table*/, String_Const_u8 key){
     return(key.str != 0);
 }
 
 function b32
-table_key_insertable(Table_u64_Data *table, u64 key){
+table_key_insertable(Table_u64_Data */*table*/, u64 key){
     return(key != table_empty_key);
 }
 
@@ -106,7 +106,7 @@ table_erase_mark(Table<K, V> *table){
 }
 
 function u64
-table_erase_mark(Table_u64_Data *table){
+table_erase_mark(Table_u64_Data */*table*/){
     return(table_empty_key);
 }
 

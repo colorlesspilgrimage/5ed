@@ -497,7 +497,8 @@ struct Record_Info{
 #error Please do not define CUSTOM_COMMAND_SIG, CUSTOM_UI_COMMAND_SIG, or CUSTOM_COMMAND
 #endif
 
-#define CUSTOM_COMMAND_SIG(name) void name(struct Application_Links *app)
+// A command that does not use app is no warning.
+#define CUSTOM_COMMAND_SIG(name) void name(struct Application_Links *app __attribute__((unused)))
 #define CUSTOM_UI_COMMAND_SIG(name) void name(struct Application_Links *app)
 
 struct User_Input{
@@ -526,7 +527,7 @@ enum{
 };
 
 typedef i32 Hook_Function(Application_Links *app);
-#define HOOK_SIG(name) i32 name(Application_Links *app)
+#define HOOK_SIG(name) i32 name(Application_Links *app __attribute__((unused)))
 
 struct Buffer_Name_Conflict_Entry{
     Buffer_ID buffer_id;

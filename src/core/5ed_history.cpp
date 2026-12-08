@@ -114,7 +114,7 @@ global_history_adjust_edit_grouping_counter(Global_History *global_history, i32 
 }
 
 internal void
-history_init(Thread_Context *tctx, Models *models, History *history){
+history_init(Thread_Context *tctx, Models */*models*/, History *history){
     history->activated = true;
     history->arena = make_arena_system();
     heap_init(&history->heap, tctx->allocator);
@@ -131,7 +131,7 @@ history_is_activated(History *history){
 }
 
 internal void
-history_free(Thread_Context *tctx, History *history){
+history_free(Thread_Context */*tctx*/, History *history){
     if (history->activated){
         linalloc_clear(&history->arena);
         heap_free_all(&history->heap);

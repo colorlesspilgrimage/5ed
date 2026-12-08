@@ -240,7 +240,8 @@ buffer_seek_character_class(Application_Links *app, Buffer_ID buffer, Character_
             // A direct nested iteration would avoid the extra calls and branches, but the
             // off by one cases make it easy to get wrong.
             String_Const_u8 chunk_mem[3] = {};
-            String_Const_u8_Array chunks = {chunk_mem};
+            String_Const_u8_Array chunks = {};
+            chunks.vals = chunk_mem;
             for (Node_String_Const_u8 *node = chunks_list.first;
                  node != 0;
                  node = node->next){
@@ -562,7 +563,7 @@ buffer_kill(Application_Links *app, Buffer_ID buffer_id, Buffer_Kill_Flag flags)
 }
 
 Buffer_Reopen_Result
-buffer_reopen(Application_Links *app, Buffer_ID buffer_id, Buffer_Reopen_Flag flags)
+buffer_reopen(Application_Links *app, Buffer_ID buffer_id, Buffer_Reopen_Flag /*flags*/)
 {
     Models *models = api_models(app);
     Thread_Context *tctx = app->tctx;
@@ -732,7 +733,7 @@ get_view_next(Application_Links *app, View_ID view_id, Access_Flag access){
 }
 
 View_ID
-get_this_ctx_view(Application_Links *app, Access_Flag access)
+get_this_ctx_view(Application_Links *app, Access_Flag /*access*/)
 {
     Thread_Context_Extra_Info *tctx_info = (Thread_Context_Extra_Info*)app->tctx->user_data;
     View_ID result = 0;
@@ -1566,7 +1567,7 @@ get_active_query_bars(Application_Links *app, View_ID view_id, i32 max_result_co
 }
 
 b32
-start_query_bar(Application_Links *app, Query_Bar *bar, u32 flags)
+start_query_bar(Application_Links *app, Query_Bar *bar, u32 /*flags*/)
 {
     View *active_view = layout_get_active_panel(&api_models(app)->layout)->view;
     Query_Slot *slot = alloc_query_slot(&active_view->query_set);
@@ -1577,7 +1578,7 @@ start_query_bar(Application_Links *app, Query_Bar *bar, u32 flags)
 }
 
 void
-end_query_bar(Application_Links *app, Query_Bar *bar, u32 flags)
+end_query_bar(Application_Links *app, Query_Bar *bar, u32 /*flags*/)
 {
     View *active_view = layout_get_active_panel(&api_models(app)->layout)->view;
     free_query_slot(&active_view->query_set, bar);
