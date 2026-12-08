@@ -1,8 +1,4 @@
-/*
- * 5ed_async_tasks.cpp - Types for the custom layer asynchronous task system.
- */
-
-// TOP
+// Types for the custom layer asynchronous task system.
 
 #if !defined(FIVEED_ASYNC_TASKS_H)
 #define FIVEED_ASYNC_TASKS_H
@@ -51,6 +47,3 @@ struct Async_Context{
 };
 
 #endif
-
-// BOTTOM
-

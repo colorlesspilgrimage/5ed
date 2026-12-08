@@ -1,8 +1,4 @@
-/*
- * Serial inserts helpers
- */
-
-// TOP
+// Serial inserts helpers.
 
 function Buffer_Insertion
 begin_buffer_insertion_at(Application_Links *app, Buffer_ID buffer_id, i64 at){
@@ -92,6 +88,3 @@ function void
 insertc(Buffer_Insertion *insertion, char C){
     insert_string(insertion, SCu8(&C, 1));
 }
-
-// BOTTOM
-

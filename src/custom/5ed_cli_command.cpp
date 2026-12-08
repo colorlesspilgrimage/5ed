@@ -1,8 +1,4 @@
-/*
-5ed_system_command.cpp - Commands for executing arbitrary system command line instructions.
-*/
-
-// TOP
+// Commands for executing arbitrary system command line instructions.
 
 CUSTOM_COMMAND_SIG(execute_previous_cli)
 {
@@ -48,6 +44,3 @@ CUSTOM_COMMAND_SIG(execute_any_cli)
     
     execute_previous_cli(app);
 }
-
-// BOTTOM
-

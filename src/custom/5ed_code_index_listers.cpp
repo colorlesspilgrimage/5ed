@@ -1,8 +1,4 @@
-/*
-5ed_code_index_listers.cpp - Listers for exploring the contents of the code index.
-*/
-
-// TOP
+// Listers for exploring the contents of the code index.
 
 struct Tiny_Jump{
     Buffer_ID buffer;
@@ -92,6 +88,3 @@ CUSTOM_UI_COMMAND_SIG(jump_to_definition_at_cursor)
         code_index_unlock();
     }
 }
-
-// BOTTOM
-

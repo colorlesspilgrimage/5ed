@@ -1,8 +1,4 @@
-/*
-5ed_search.h - Types that are used in the search accross all buffers procedures.
-*/
-
-// TOP
+// Types that are used in the search accross all buffers procedures.
 
 #if !defined(FIVEED_SEARCH_H)
 #define FIVEED_SEARCH_H
@@ -38,4 +34,3 @@ struct Word_Complete_Menu{
 #endif
 
 // BOTOTM
-

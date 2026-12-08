@@ -1,8 +1,4 @@
-/*
-5ed_layout_rule.h - Built in layout rule types.
-*/
-
-// TOP
+// Built in layout rule types.
 
 #if !defined(FIVEED_LAYOUT_RULE_H)
 #define FIVEED_LAYOUT_RULE_H
@@ -47,6 +43,3 @@ enum{
 };
 
 #endif
-
-// BOTTOM
-

@@ -1,8 +1,4 @@
-/*
-* Default color slots
-*/
-
-// TOP
+// Default color slots.
 
 struct Color_Table_Node{
     Color_Table_Node *next;
@@ -51,8 +47,6 @@ function ARGB_Color
 finalize_color(u64 id, i32 sub_index){
 	return(finalize_color(active_color_table, id, sub_index));
 }
-
-////////////////////////////////
 
 function Color_Array
 make_colors(Arena *arena, ARGB_Color color){
@@ -161,8 +155,6 @@ set_default_color_scheme(Application_Links *app){
     active_color_table = default_color_table;
 }
 
-////////////////////////////////
-
 function void
 set_active_color(Color_Table *table){
     if (table != 0){
@@ -179,8 +171,6 @@ save_theme(Color_Table table, String_Const_u8 name){
     node->table = table;
 }
 
-////////////////////////////////
-
 function Color_Table*
 get_color_table_by_name(String_Const_u8 name){
     Color_Table *result = 0;
@@ -194,5 +184,3 @@ get_color_table_by_name(String_Const_u8 name){
     }
     return(result);
 }
-
-// BOTTOM

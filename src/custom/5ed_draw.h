@@ -1,8 +1,4 @@
-/*
-5ed_draw.h - Layout and rendering types of standard UI pieces (including buffers)
-*/
-
-// TOP
+// Layout and rendering types of standard UI pieces (including buffers).
 
 #if !defined(FIVEED_DRAW_H)
 #define FIVEED_DRAW_H
@@ -19,6 +15,3 @@ enum{
 };
 
 #endif
-
-// BOTTOM
-

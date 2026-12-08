@@ -1,8 +1,4 @@
-/*
-5ed_jumping.cpp - Routines commonly used when writing code to jump to locations and seek through jump lists.
-*/
-
-// TOP
+// Routines commonly used when writing code to jump to locations and seek through jump lists.
 
 function b32
 ms_style_verify(String_Const_u8 line, u64 left_paren_pos, u64 right_paren_pos){
@@ -183,8 +179,6 @@ parse_jump_location(String_Const_u8 line){
     return(jump);
 }
 
-////////////////////////////////
-
 function b32
 get_jump_buffer(Application_Links *app, Buffer_ID *buffer, ID_Pos_Jump_Location *location){
     *buffer = location->buffer_id;
@@ -220,8 +214,3 @@ jump_to_location(Application_Links *app, View_ID view, Buffer_ID buffer, Buffer_
         center_view(app);
     }
 }
-
-////////////////////////////////
-
-// BOTTOM
-

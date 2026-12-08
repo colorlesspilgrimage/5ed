@@ -1,13 +1,7 @@
-/*
-5ed_default_framework.cpp - Sets up the basics of the framework that is used for default 5ed behaviour.
-*/
-
-// TOP
+// Default framework types.
 
 #if !defined(FIVEED_DEFAULT_FRAMEWORK_H)
 #define FIVEED_DEFAULT_FRAMEWORK_H
-
-////////////////////////////////
 
 typedef i64 Rewrite_Type;
 enum{
@@ -16,8 +10,6 @@ enum{
     Rewrite_Paste,
     Rewrite_WordComplete
 };
-
-////////////////////////////////
 
 struct ID_Line_Column_Jump_Location{
     Buffer_ID buffer_id;
@@ -47,8 +39,6 @@ struct Parsed_Jump{
     b32 has_rust_arrow;
 };
 
-////////////////////////////////
-
 #define POINT_STACK_DEPTH 100
 
 struct Point_Stack_Slot{
@@ -62,8 +52,6 @@ struct Point_Stack{
     i32 bot;
 };
 
-////////////////////////////////
-
 typedef i32 Fallback_Dispatch_Result_Code;
 enum{
     FallbackDispatch_Unhandled,
@@ -76,17 +64,11 @@ struct Fallback_Dispatch_Result{
     Custom_Command_Function *func;
 };
 
-////////////////////////////////
-
-////////////////////////////////
-
 function b32
 do_buffer_kill_user_check(Application_Links *app, Buffer_ID buffer, View_ID view);
 
 function b32
 do_5ed_close_user_check(Application_Links *app, View_ID view);
-
-////////////////////////////////
 
 struct Buffer_Modified_Node{
     Buffer_Modified_Node *next;
@@ -101,8 +83,6 @@ struct Buffer_Modified_Set{
     Buffer_Modified_Node *last;
     Table_u64_u64 id_to_node;
 };
-
-////////////////////////////////
 
 struct Fade_Range{
     Fade_Range *next;
@@ -125,8 +105,6 @@ struct Fade_Range_List{
 
 #endif
 
-////////////////////////////////
-
 struct Implicit_Map_Result{
     String_ID map;
     Custom_Command_Function *command;
@@ -138,6 +116,3 @@ typedef Implicit_Map_Result Implicit_Map_Function(Application_Links *app,
                                                   Input_Event *event);
 
 global Implicit_Map_Function *implicit_map_function = 0;
-
-// BOTTOM
-

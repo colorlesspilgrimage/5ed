@@ -1,10 +1,5 @@
-/*
-5ed_config.cpp - Parsing *.5ed files.
-*/
+// Parsing *.5ed files.
 
-// TOP
-
-////////////////////////////////
 // NOTE(allen): Config Search List
 
 function void
@@ -36,7 +31,6 @@ def_search_normal_fopen(Arena *arena, char *file_name, char *opt){
     return(file);
 }
 
-////////////////////////////////
 // NOTE(allen): Extension List
 
 function String_Const_u8_Array
@@ -65,7 +59,6 @@ parse_extension_line_to_extension_list(Application_Links *app, Arena *arena, Str
     return(array);
 }
 
-////////////////////////////////
 // NOTE(allen): Token Array
 
 function Token_Array
@@ -74,7 +67,6 @@ token_array_from_text(Application_Links *app, Arena *arena, String_Const_u8 data
     return(token_array_from_list(arena, &list));
 }
 
-////////////////////////////////
 // NOTE(allen): Built in Mapping
 
 function void
@@ -88,7 +80,6 @@ setup_built_in_mapping(Application_Links *app, String_Const_u8 name, Mapping *ma
     }
 }
 
-////////////////////////////////
 // NOTE(allen): Errors
 
 function Error_Location
@@ -127,7 +118,6 @@ config_stringize_errors(Application_Links *app, Arena *arena, Config *parsed){
     return(result);
 }
 
-////////////////////////////////
 // NOTE(allen): Parser
 
 function Config_Parser
@@ -568,8 +558,6 @@ def_config_parser_recover(Config_Parser *ctx){
     }
 }
 
-
-////////////////////////////////
 // NOTE(allen): Dump Config to Variables
 
 function Config_Get_Result
@@ -774,8 +762,6 @@ def_fill_var_from_config(Application_Links *app, Variable_Handle parent, String_
     return(result);
 }
 
-
-////////////////////////////////
 // NOTE(allen): Config Variables Read
 
 global const u64 def_config_lookup_count = 4;
@@ -855,8 +841,6 @@ def_get_config_u64(Application_Links *app, String_ID key){
     return(result);
 }
 
-
-////////////////////////////////
 // NOTE(allen): Eval
 
 function Config_Assignment*
@@ -923,8 +907,6 @@ config_var(Config *config, String_Const_u8 var_name, i32 subscript){
     return(result);
 }
 
-
-////////////////////////////////
 // NOTE(allen): Nonsense from the old system
 
 function Config_Get_Result
@@ -970,8 +952,6 @@ config_compound_member(Config *config, Config_Compound *compound, String_Const_u
     return(result);
 }
 
-
-
 function b32
 config_compound_string_member(Config *config, Config_Compound *compound,
                               String_Const_u8 var_name, i32 index, String_Const_u8* var_out){
@@ -990,8 +970,6 @@ config_compound_item(Config *config, Config_Compound *compound, i32 index){
     return(config_compound_member(config, compound, string_u8_litexpr("~"), index));
 }
 
-////////////////////////////////
-
 function void
 change_mode(Application_Links *app, String_Const_u8 mode){
     fcoder_mode = FCoderMode_Original;
@@ -1005,8 +983,6 @@ change_mode(Application_Links *app, String_Const_u8 mode){
         print_message(app, string_u8_litexpr("Unknown mode.\n"));
     }
 }
-
-////////////////////////////////
 
 // TODO(allen): cleanup this mess some more
 
@@ -1077,8 +1053,6 @@ theme_parse__file_name(Application_Links *app, Arena *arena, char *file_name, Ar
     }
     return(parsed);
 }
-
-////////////////////////////////
 
 // TODO(allen): review this function
 function void
@@ -1222,7 +1196,6 @@ load_folder_of_themes_into_live_set(Application_Links *app, String_Const_u8 path
     }
 }
 
-////////////////////////////////
 // NOTE(allen): Commands
 
 CUSTOM_COMMAND_SIG(load_theme_current_buffer)
@@ -1280,6 +1253,3 @@ CUSTOM_COMMAND_SIG(go_to_user_directory)
         hot_directory_set(&api_models(app)->hot_directory, config_dir);
     }
 }
-
-// BOTTOM
-

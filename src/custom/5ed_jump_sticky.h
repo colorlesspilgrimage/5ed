@@ -1,8 +1,4 @@
-/*
-5ed_jump_sticky.h - Types for persistant jump positions.
-*/
-
-// TOP
+// Types for persistant jump positions.
 
 #if !defined(FIVEED_JUMP_STICKY_H)
 #define FIVEED_JUMP_STICKY_H
@@ -54,6 +50,3 @@ struct Locked_Jump_State{
 };
 
 #endif
-
-// BOTTOM
-

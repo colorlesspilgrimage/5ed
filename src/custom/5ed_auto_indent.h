@@ -1,8 +1,4 @@
-/*
-5ed_auto_indent.h - Auto-indentation types.
-*/
-
-// TOP
+// Auto-indentation types.
 
 #if !defined(FIVEED_AUTO_INDENT_H)
 #define FIVEED_AUTO_INDENT_H
@@ -33,6 +29,3 @@ struct Indent_Line_Cache{
 };
 
 #endif
-
-// BOTTOM
-

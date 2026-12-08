@@ -1,8 +1,4 @@
-/*
-5ed_combined_write_commands.cpp - Commands for writing text specialized for particular contexts.
-*/
-
-// TOP
+// Commands for writing text specialized for particular contexts.
 
 function void
 write_string(Application_Links *app, View_ID view, Buffer_ID buffer, String_Const_u8 string){
@@ -129,8 +125,6 @@ CUSTOM_COMMAND_SIG(comment_line_toggle)
     }
 }
 
-////////////////////////////////
-
 static Snippet default_snippets[] = {
     // general (for Allen's style)
     {"if",     "if (){\n\n}\n", 4, 7},
@@ -195,7 +189,6 @@ get_snippet_from_user(Application_Links *app, Snippet *snippets, i32 snippet_cou
     return(result);
 }
 
-
 function Snippet*
 get_snippet_from_user(Application_Links *app, Snippet *snippets, i32 snippet_count,
                       char *query){
@@ -215,6 +208,3 @@ CUSTOM_UI_COMMAND_SIG(snippet_lister)
         write_snippet(app, view, buffer, pos, snippet);
     }
 }
-
-// BOTTOM
-

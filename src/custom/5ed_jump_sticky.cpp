@@ -1,14 +1,7 @@
-/*
-5ed_jump_sticky.cpp - Commands and helpers for parsing jump locations from 
-compiler errors, sticking markers on jump locations, and jumping to them.
-*/
-
-// TOP
+// Commands and helpers for parsing jump locations from compiler errors, sticking markers on jump locations, and jumping to them.
 
 global Marker_List_Node *marker_list_first = 0;
 global Marker_List_Node *marker_list_last = 0;
-
-////////////////////////////////
 
 internal i32
 binary_search(i64 *array, i32 stride, i32 count, i64 x){
@@ -572,6 +565,3 @@ BUFFER_HOOK_SIG(end_buffer_close_jump_list){
     default_end_buffer(app, buffer_id);
     return(0);
 }
-
-// BOTTOM
-

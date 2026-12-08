@@ -1,8 +1,4 @@
-/*
-5ed_delta_rule.h - Types for built in delta rules and delta rule helpers.
-*/
-
-// TOP
+// Types for built in delta rules and delta rule helpers.
 
 #if !defined(FIVEED_DELTA_RULE_H)
 #define FIVEED_DELTA_RULE_H
@@ -21,6 +17,3 @@ struct Vec2_f32_Delta_Result{
 };
 
 #endif
-
-// BOTTOM
-

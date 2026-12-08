@@ -1,8 +1,4 @@
-/*
-5ed_clipboard.cpp - Copy paste commands and clipboard related setup.
-*/
-
-// TOP
+// Clipboard types.
 
 #ifndef FIVEED_CLIPBOARD_H
 #define FIVEED_CLIPBOARD_H
@@ -16,6 +12,3 @@ struct Clipboard{
 };
 
 #endif //5ED_CLIPBOARD_H
-
-// BOTTOM
-

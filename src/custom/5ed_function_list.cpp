@@ -1,8 +1,4 @@
-/*
-5ed_function_list.cpp - Command for listing all functions in a C/C++ file in a jump list.
-*/
-
-// TOP
+// Command for listing all functions in a C/C++ file in a jump list.
 
 // NOTE(allen|a4.0.14): This turned out to be a nasty little routine.  There might
 // be a better way to do it with just tokens that I didn't see the first time
@@ -307,6 +303,3 @@ CUSTOM_UI_COMMAND_SIG(list_all_functions_all_buffers_lister)
         jump_to_jump_lister_result(app, view, list, &jump);
     }
 }
-
-// BOTTOM
-

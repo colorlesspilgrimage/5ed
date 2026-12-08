@@ -1,8 +1,4 @@
-/*
-5ed_build_commands.cpp - Commands for building.
-*/
-
-// TOP
+// Commands for building.
 
 static String_Const_u8
 push_build_directory_at_file(Application_Links *app, Arena *arena, Buffer_ID buffer){
@@ -161,6 +157,3 @@ CUSTOM_COMMAND_SIG(change_to_build_panel)
         view_set_active(app, view);
     }
 }
-
-// BOTTOM
-

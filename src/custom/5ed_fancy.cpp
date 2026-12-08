@@ -1,8 +1,4 @@
-/*
-* Fancy string - immediate mode renderer for colored strings
-*/
-
-// TOP
+// Fancy string - immediate mode renderer for colored strings.
 
 function FColor
 fcolor_argb(ARGB_Color color){
@@ -58,8 +54,6 @@ fcolor_is_valid(FColor color){
     return(color.argb != 0);
 }
 
-////////////////////////////////
-
 function void
 push_fancy_string(Fancy_Line *line, Fancy_String *string){
     sll_queue_push(line->first, line->last, string);
@@ -70,8 +64,6 @@ push_fancy_line(Fancy_Block *block, Fancy_Line *line){
     sll_queue_push(block->first, block->last, line);
     block->line_count += 1;
 }
-
-////////////////////////////////
 
 function Fancy_String*
 fill_fancy_string(Fancy_String *ptr, Face_ID face, FColor fore, f32 pre_margin, f32 post_margin,
@@ -104,8 +96,6 @@ push_fancy_string(Arena *arena, Fancy_Line *line, String_Const_u8 value){
     return(push_fancy_string(arena, line, 0, fcolor_zero(), 0, 0, value));
 }
 
-////////////////////////////////
-
 function Fancy_String*
 push_fancy_stringfv(Arena *arena, Fancy_Line *line, Face_ID face, FColor fore,
                     f32 pre_margin, f32 post_margin,
@@ -133,10 +123,6 @@ push_fancy_stringf(Arena *arena, Fancy_Line *line,
     StringFEnd();
 }
 
-////////////////////////////////
-
-////////////////////////////////
-
 function Fancy_Line*
 push_fancy_line(Arena *arena, Fancy_Block *block, Face_ID face = 0, FColor fore = fcolor_zero(),
                 String_Const_u8 text = SCu8()){
@@ -151,8 +137,6 @@ push_fancy_line(Arena *arena, Fancy_Block *block, Face_ID face = 0, FColor fore 
     }
     return(line);
 }
-
-////////////////////////////////
 
 function f32
 get_fancy_string_width__inner(Application_Links *app, Face_ID face,
@@ -339,13 +323,8 @@ draw_fancy_block(Application_Links *app, Face_ID face, FColor fore,
     }
 }
 
-////////////////////////////////
-
 // TODO(allen): beta: color palette
 global FColor f_white      = fcolor_argb(1.0f, 1.0f, 1.0f, 1.0f);
 global FColor f_black      = fcolor_argb(0.0f, 0.0f, 0.0f, 1.0f);
 global FColor f_green      = fcolor_argb(0.0f, 1.0f, 0.0f, 1.0f);
 global FColor f_pink       = fcolor_argb(1.0f, 0.0f, 1.0f, 1.0f);
-
-// BOTTOM
-

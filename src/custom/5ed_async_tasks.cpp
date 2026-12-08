@@ -1,8 +1,4 @@
-/*
- * 5ed_async_tasks.cpp - Implementation of the custom layer asynchronous task system.
- */
-
-// TOP
+// Implementation of the custom layer asynchronous task system.
 
 // TODO(allen): put atomic wrappers in base type layer
 #define atomic_write_b32(p,v) (*(p)=(v))
@@ -120,8 +116,6 @@ async_get_running_node(Async_System *async_system, Async_Task task){
     return(result);
 }
 
-////////////////////////////////
-
 function void
 async_task_handler_init(Application_Links *app, Async_System *async_system){
     block_zero_struct(async_system);
@@ -205,6 +199,3 @@ async_check_canceled(Async_Context *actx){
     b32 result = atomic_read_b32(cancel_signal);
     return(result);
 }
-
-// BOTTOM
-

@@ -1,13 +1,7 @@
-/*
- * Miscellaneous helpers for common operations.
- */
-
-// TOP
+// Miscellaneous helpers for common operations.
 
 #define scope_attachment(app,S,I,T) ((T*)managed_scope_get_attachment((app), (S), (I), sizeof(T)))
 #define set_custom_hook(app,ID,F) set_custom_hook((app),(ID),(Void_Func*)(F))
-
-////////////////////////////////
 
 function i32
 get_command_id(Custom_Command_Function *func){
@@ -44,8 +38,6 @@ get_command_metadata_from_name(String_Const_u8 name){
     return(result);
 }
 
-////////////////////////////////
-
 function Token_Array
 get_token_array_from_buffer(Application_Links *app, Buffer_ID buffer){
     Token_Array result = {};
@@ -61,10 +53,6 @@ get_token_array_from_buffer(Application_Links *app, Buffer_ID buffer){
     return(result);
 }
 
-////////////////////////////////
-
-////////////////////////////////
-
 View_Context_Block::View_Context_Block(Application_Links *a, View_ID v,
                                        View_Context *ctx){
     this->app = a;
@@ -75,8 +63,6 @@ View_Context_Block::View_Context_Block(Application_Links *a, View_ID v,
 View_Context_Block::~View_Context_Block(){
     view_pop_context(this->app, this->view);
 }
-
-////////////////////////////////
 
 function Character_Predicate
 character_predicate_from_character(u8 character){
@@ -128,8 +114,6 @@ buffer_seek_character_class_change__inner(Application_Links *app, Buffer_ID buff
     }
     return(pos);
 }
-
-////////////////////////////////
 
 function i64
 view_pos_from_xy(Application_Links *app, View_ID view, Vec2_f32 p){
@@ -205,8 +189,6 @@ view_point_difference(Application_Links *app, View_ID view, Buffer_Point a, Buff
     result.y += y_difference;
     return(result);
 }
-
-////////////////////////////////
 
 function Range_i64
 buffer_range(Application_Links *app, Buffer_ID buffer){
@@ -313,8 +295,6 @@ get_line_side_pos_from_pos(Application_Links *app, Buffer_ID buffer, i64 pos, Si
     i64 line_number = get_line_number_from_pos(app, buffer, pos);
     return(get_line_side_pos(app, buffer, line_number, side));
 }
-
-////////////////////////////////
 
 function i64
 scan(Application_Links *app, Boundary_Function *func, Buffer_ID buffer, Scan_Direction direction, i64 pos){
@@ -541,8 +521,6 @@ boundary_line(Application_Links *app, Buffer_ID buffer, Side side, Scan_Directio
     return(new_pos);
 }
 
-////////////////////////////////
-
 // TODO(allen): these need a little more rewrite
 function void
 seek_string_forward(Application_Links *app, Buffer_ID buffer, i64 pos, i64 end, String_Const_u8 needle, i64 *result){
@@ -588,8 +566,6 @@ seek_string_insensitive_backward(Application_Links *app, Buffer_ID buffer, i64 p
         *result = -1;
     }
 }
-
-////////////////////////////////
 
 function Range_i64
 get_line_range_from_pos_range(Application_Links *app, Buffer_ID buffer, Range_i64 pos_range){
@@ -654,9 +630,6 @@ right_enclose_alpha_numeric_underscore_utf8(Application_Links *app, Buffer_ID bu
     return(right_enclose_boundary(app, buffer, range, boundary_alpha_numeric_underscore_utf8));
 }
 
-
-////////////////////////////////
-
 function Range_i64
 get_snipe_range(Application_Links *app, Boundary_Function_List funcs, Buffer_ID buffer, i64 pos, Scan_Direction direction){
     Range_i64 result = {};
@@ -677,8 +650,6 @@ get_snipe_range(Application_Links *app, Boundary_Function_List funcs, Buffer_ID 
     }
     return(result);
 }
-
-////////////////////////////////
 
 function String_Const_u8
 push_buffer_range(Application_Links *app, Arena *arena, Buffer_ID buffer, Range_i64 range){
@@ -735,8 +706,6 @@ push_view_range_string(Application_Links *app, Arena *arena){
     return(push_view_range_string(app, arena, view));
 }
 
-////////////////////////////////
-
 function b32
 token_it_check_and_get_lexeme(Application_Links *app, Arena *arena, Token_Iterator_Array *it, Token_Base_Kind kind, String_Const_u8 *lexeme_out){
     Token *token = token_it_read(it);
@@ -747,8 +716,6 @@ token_it_check_and_get_lexeme(Application_Links *app, Arena *arena, Token_Iterat
     }
     return(result);
 }
-
-////////////////////////////////
 
 function b32
 buffer_has_name_with_star(Application_Links *app, Buffer_ID buffer){
@@ -783,8 +750,6 @@ line_is_valid_and_blank(Application_Links *app, Buffer_ID buffer, i64 line_numbe
     }
     return(result);
 }
-
-////////////////////////////////
 
 function i64
 get_pos_past_lead_whitespace_from_line_number(Application_Links *app, Buffer_ID buffer, i64 line_number){
@@ -900,8 +865,6 @@ get_indent_info_line_number_and_start(Application_Links *app, Buffer_ID buffer, 
     return(get_indent_info_range(app, buffer, Ii64(line_start, end), tab_width));
 }
 
-////////////////////////////////
-
 function History_Group
 history_group_begin(Application_Links *app, Buffer_ID buffer){
     History_Group group = {};
@@ -919,8 +882,6 @@ history_group_end(History_Group group){
         buffer_history_merge_record_range(group.app, group.buffer, group.first, last, RecordMergeFlag_StateInRange_MoveStateForward);
     }
 }
-
-////////////////////////////////
 
 function void
 replace_in_range(Application_Links *app, Buffer_ID buffer, Range_i64 range, String_Const_u8 needle, String_Const_u8 string){
@@ -998,8 +959,6 @@ clear_buffer(Application_Links *app, Buffer_ID buffer){
     buffer_replace_range(app, buffer, buffer_range(app, buffer), string_u8_litexpr(""));
 }
 
-////////////////////////////////
-
 function String_Match_List
 find_all_matches_all_buffers(Application_Links *app, Arena *arena, String_Const_u8_Array match_patterns, String_Match_Flag must_have_flags, String_Match_Flag must_not_have_flags){
     String_Match_List all_matches = {};
@@ -1025,8 +984,6 @@ find_all_matches_all_buffers(Application_Links *app, Arena *arena, String_Const_
     }
     return(all_matches);
 }
-
-////////////////////////////////
 
 function String_Const_u8
 to_writable(User_Input *in){
@@ -1067,8 +1024,6 @@ backspace_utf8(String_Const_u8 string){
     return(string);
 }
 
-////////////////////////////////
-
 function User_Input
 get_next_input(Application_Links *app, Event_Property use_flags, Event_Property abort_flags){
     User_Input in = {};
@@ -1090,8 +1045,6 @@ get_next_input(Application_Links *app, Event_Property use_flags, Event_Property 
     }
     return(in);
 }
-
-////////////////////////////////
 
 Query_Bar_Group::Query_Bar_Group(Application_Links *app){
     this->app = app;
@@ -1199,8 +1152,6 @@ query_user_number(Application_Links *app, Query_Bar *bar, i32 x){
     return(query_user_general(app, bar, true, string));
 }
 
-////////////////////////////////
-
 function Buffer_Identifier
 buffer_identifier(char *str, i32 len){
     Buffer_Identifier identifier;
@@ -1264,8 +1215,6 @@ buffer_identifier_to_id_create_out_buffer(Application_Links *app, Buffer_Identif
     return(result);
 }
 
-////////////////////////////////
-
 function void
 place_begin_and_end_on_own_lines(Application_Links *app, char *begin, char *end){
     View_ID view = get_active_view(app, Access_ReadWriteVisible);
@@ -1320,8 +1269,6 @@ place_begin_and_end_on_own_lines(Application_Links *app, char *begin, char *end)
         view_set_mark(app, view, seek_pos(center_pos));
     }
 }
-
-////////////////////////////////
 
 function View_ID
 open_view(Application_Links *app, View_ID view_location, View_Split_Position position){
@@ -1480,8 +1427,6 @@ view_look_at_region(Application_Links *app, View_ID view, i64 major_pos, i64 min
     }
 }
 
-////////////////////////////////
-
 function Buffer_ID
 get_buffer_next_looped(Application_Links *app, Buffer_ID buffer, Access_Flag access){
     buffer = get_buffer_next(app, buffer, access);
@@ -1490,8 +1435,6 @@ get_buffer_next_looped(Application_Links *app, Buffer_ID buffer, Access_Flag acc
     }
     return(buffer);
 }
-
-////////////////////////////////
 
 function View_ID
 get_next_view_looped_all_panels(Application_Links *app, View_ID view_id, Access_Flag access){
@@ -1511,8 +1454,6 @@ get_prev_view_looped_all_panels(Application_Links *app, View_ID view_id, Access_
     return(view_id);
 }
 
-////////////////////////////////
-
 function Buffer_Kill_Result
 try_buffer_kill(Application_Links *app, Buffer_ID buffer, View_ID gui_view_id, Buffer_Kill_Flag flags){
     Buffer_Kill_Result result = buffer_kill(app, buffer, flags);
@@ -1523,8 +1464,6 @@ try_buffer_kill(Application_Links *app, Buffer_ID buffer, View_ID gui_view_id, B
     }
     return(result);
 }
-
-////////////////////////////////
 
 function String_Const_u8
 get_query_string(Application_Links *app, char *query_str, u8 *string_space, i32 space_size){
@@ -1573,8 +1512,6 @@ push_token_or_word_under_active_cursor(Application_Links *app, Arena *arena){
     i64 pos = view_get_cursor_pos(app, view);
     return(push_token_or_word_under_pos(app, arena, buffer, pos));
 }
-
-////////////////////////////////
 
 function b32
 file_exists(Application_Links *app, String_Const_u8 file_name){
@@ -1763,8 +1700,6 @@ begin_notepad_mode(Application_Links *app){
     }
 }
 
-////////////////////////////////
-
 function void
 seek_pos_of_textual_line(Application_Links *app, Side side){
     View_ID view = get_active_view(app, Access_ReadVisible);
@@ -1814,8 +1749,6 @@ CUSTOM_COMMAND_SIG(goto_end_of_file)
     no_mark_snap_to_cursor_if_shift(app, view);
 }
 
-////////////////////////////////
-
 function b32
 view_set_split(Application_Links *app, View_ID view, View_Split_Kind kind, f32 t){
     b32 result = false;
@@ -1838,8 +1771,6 @@ view_set_split(Application_Links *app, View_ID view, View_Split_Kind kind, f32 t
     return(result);
 }
 
-////////////////////////////////
-
 function Record_Info
 get_single_record(Application_Links *app, Buffer_ID buffer_id, History_Record_Index index){
     Record_Info record = buffer_history_get_record_info(app, buffer_id, index);
@@ -1848,8 +1779,6 @@ get_single_record(Application_Links *app, Buffer_ID buffer_id, History_Record_In
     }
     return(record);
 }
-
-////////////////////////////////
 
 function Nest_Delimiter_Kind
 get_nest_delimiter_kind(Token_Base_Kind kind, Find_Nest_Flag flags){
@@ -1972,8 +1901,6 @@ select_scope(Application_Links *app, View_ID view, Range_i64 range){
     no_mark_snap_to_cursor(app, view);
 }
 
-////////////////////////////////
-
 function Line_Ending_Kind
 guess_line_ending_kind_from_buffer(Application_Links *app, Buffer_ID buffer){
     u64 size = buffer_get_size(app, buffer);
@@ -1982,8 +1909,6 @@ guess_line_ending_kind_from_buffer(Application_Links *app, Buffer_ID buffer){
     String_Const_u8 string = push_buffer_range(app, scratch, buffer, Ii64(0, size));
     return(string_guess_line_ending_kind(string));
 }
-
-////////////////////////////////
 
 // TODO(allen): REWRITE THIS EXACTLY HOW YOU WANT IT --- start ---
 
@@ -2043,9 +1968,6 @@ exec_system_command(Application_Links *app, View_ID view, Buffer_Identifier buff
 
 // TODO(allen): --- end ---
 
-////////////////////////////////
-
-////////////////////////////////
 // NOTE(allen): Layout Invalidate
 
 function void
@@ -2056,6 +1978,3 @@ clear_all_layouts(Application_Links *app){
         buffer_clear_layout_cache(app, buffer);
     }
 }
-
-// BOTTOM
-

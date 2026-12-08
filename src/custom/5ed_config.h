@@ -18,12 +18,9 @@ A compound can contain a compound to a depth of config_parser_max_depth.
 A deeper compound is a parse error.
 */
 
-// TOP
-
 #if !defined(FIVEED_CONFIG_H)
 #define FIVEED_CONFIG_H
 
-////////////////////////////////
 // NOTE(allen): Config Parser Types
 
 struct Error_Location{
@@ -153,7 +150,6 @@ struct Config{
     String_Const_u8 data;
 };
 
-////////////////////////////////
 // NOTE(allen): Config Iteration
 
 struct Config_Get_Result{
@@ -170,7 +166,6 @@ struct Config_Get_Result{
     };
 };
 
-////////////////////////////////
 // NOTE(allen): Config Parser Functions
 
 function void def_config_parser_inc(Config_Parser *ctx);
@@ -189,7 +184,6 @@ function void def_config_parser_push_error_here(Config_Parser *ctx, char *error_
 
 function void def_config_parser_recover(Config_Parser *ctx);
 
-////////////////////////////////
 // NOTE(allen): Config Variables Read
 
 function b32  def_get_config_b32(String_ID key);
@@ -198,6 +192,3 @@ function void def_set_config_b32(String_ID key, b32 val);
 function u64  def_get_config_u64(Application_Links *app, String_ID key);
 
 #endif
-
-// BOTTOM
-

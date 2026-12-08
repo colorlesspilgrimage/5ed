@@ -1,8 +1,4 @@
-/*
-5ed_code_index.h - Generic code indexing system for layout, definition jumps, etc.
-*/
-
-// TOP
+// Generic code indexing system for layout, definition jumps, etc.
 
 #if !defined(FIVEED_CODE_INDEX_H)
 #define FIVEED_CODE_INDEX_H
@@ -99,8 +95,6 @@ struct Code_Index{
     Code_Index_Note_List name_hash[4099];
 };
 
-////////////////////////////////
-
 typedef void Generic_Parse_Comment_Function(Application_Links *app, Arena *arena, Code_Index_File *index,
                                             Token *token, String_Const_u8 contents);
 
@@ -122,6 +116,3 @@ struct Generic_Parse_State{
 };
 
 #endif
-
-// BOTTOM
-
