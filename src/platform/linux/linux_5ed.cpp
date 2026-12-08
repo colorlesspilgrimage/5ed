@@ -346,6 +346,7 @@ system_fatal_error(char *msg){
 #include "platform/linux/linux_5ed_functions.cpp"
 #include "platform/linux/linux_5ed_pty.cpp"
 #include "platform/linux/linux_5ed_dirwatch.cpp"
+#include "platform/linux/linux_5ed_run.cpp"
 
 #include <GL/gl.h>
 #include "platform/opengl/5ed_opengl_defines.h"
