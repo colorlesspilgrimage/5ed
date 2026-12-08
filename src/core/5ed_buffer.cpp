@@ -65,9 +65,12 @@ buffer_unsort_cursors(Cursor_With_Index *positions, i32 count){
     }
 }
 
+// Moves the sorted cursors through the edits of batch. A cursor in an edited
+// range goes to the start of the new text. With lean_r it goes to the end of
+// the new text, and a cursor at the end of the range is not in it.
 internal void
-buffer_update_cursors_lean_l(Cursor_With_Index *sorted_positions, i32 count,
-                             Batch_Edit *batch){
+buffer_update_cursors(Cursor_With_Index *sorted_positions, i32 count,
+                      Batch_Edit *batch, b32 lean_r){
     Cursor_With_Index *pos = sorted_positions;
     Cursor_With_Index *end_pos = sorted_positions + count;
     i64 shift_amount = 0;
@@ -75,55 +78,18 @@ buffer_update_cursors_lean_l(Cursor_With_Index *sorted_positions, i32 count,
          batch = batch->next){
         Range_i64 range = batch->edit.range;
         i64 len = batch->edit.text.size;
-        if (shift_amount != 0){
-            for (;pos < end_pos && pos->pos < range.first; pos += 1){
-                pos->pos += shift_amount;
-            }
+        for (;pos < end_pos && pos->pos < range.first; pos += 1){
+            pos->pos += shift_amount;
         }
-        else{
-            for (;pos < end_pos && pos->pos < range.first; pos += 1);
-        }
-        i64 new_pos = range.first + shift_amount;
-        for (;pos < end_pos && pos->pos <= range.one_past_last; pos += 1){
+        i64 new_pos = range.first + shift_amount + ((lean_r)?(len):(0));
+        i64 last_in_range = (lean_r)?(range.one_past_last - 1):(range.one_past_last);
+        for (;pos < end_pos && pos->pos <= last_in_range; pos += 1){
             pos->pos = new_pos;
         }
         shift_amount += len - (range.one_past_last - range.first);
     }
-    if (shift_amount != 0){
-        for (;pos < end_pos; pos += 1){
-            pos->pos += shift_amount;
-        }
-    }
-}
-
-internal void
-buffer_update_cursors_lean_r(Cursor_With_Index *sorted_positions, i32 count,
-                             Batch_Edit *batch){
-    Cursor_With_Index *pos = sorted_positions;
-    Cursor_With_Index *end_pos = sorted_positions + count;
-    i64 shift_amount = 0;
-    for (; batch != 0 && pos < end_pos;
-         batch = batch->next){
-        Range_i64 range = batch->edit.range;
-        i64 len = batch->edit.text.size;
-        if (shift_amount != 0){
-            for (;pos < end_pos && pos->pos < range.first; pos += 1){
-                pos->pos += shift_amount;
-            }
-        }
-        else{
-            for (;pos < end_pos && pos->pos < range.first; pos += 1);
-        }
-        i64 new_pos = range.first + len + shift_amount;
-        for (;pos < end_pos && pos->pos < range.one_past_last; pos += 1){
-            pos->pos = new_pos;
-        }
-        shift_amount += len - (range.one_past_last - range.first);
-    }
-    if (shift_amount != 0){
-        for (;pos < end_pos; pos += 1){
-            pos->pos += shift_amount;
-        }
+    for (;pos < end_pos; pos += 1){
+        pos->pos += shift_amount;
     }
 }
 

@@ -177,13 +177,9 @@ models_init(void){
 }
 
 
-internal Log_Function*
-app_get_logger(void){
+void*
+app_read_command_line(Thread_Context *tctx, String_Const_u8 current_directory, Plat_Settings *plat_settings, char ***files, i32 **file_count, i32 argc, char **argv){
     log_init();
-    return(log_string);
-}
-
-App_Read_Command_Line_Sig(app_read_command_line){
     Models *models = models_init();
     App_Settings *settings = &models->settings;
     block_zero_struct(settings);
@@ -195,7 +191,8 @@ App_Read_Command_Line_Sig(app_read_command_line){
     return(models);
 }
 
-App_Init_Sig(app_init){
+void
+app_init(Thread_Context *tctx, Render_Target *target, void *base_ptr, String_Const_u8 current_directory){
     Models *models = (Models*)base_ptr;
     models->keep_playing = true;
     models->hard_exit = false;
@@ -307,7 +304,8 @@ App_Init_Sig(app_init){
     }
 }
 
-App_Step_Sig(app_step){
+Application_Step_Result
+app_step(Thread_Context *tctx, Render_Target *target, void *base_ptr, Application_Step_Input *input){
     Models *models = (Models*)base_ptr;
     
     Mutex_Lock file_order_lock(models->working_set.mutex);
@@ -324,7 +322,7 @@ App_Step_Sig(app_step){
         co_send_core_event(tctx, models, CoreCode_NewClipboardContents, input->clipboard);
     }
     
-    Vec2_i32 prev_dim = layout_get_root_size(&models->layout);
+    Vec2_i32 prev_dim = models->layout.full_dim;
     Vec2_i32 current_dim = V2i32(target->width, target->height);
     layout_set_root_size(&models->layout, current_dim);
     
@@ -363,7 +361,7 @@ App_Step_Sig(app_step){
                     output_file_append(tctx, models, file, str);
                 }
                 processes_to_free[processes_to_free_count++] = child_process;
-                child_process_set_return_code(models, child_processes, child_process->id, cli->exit);
+                table_insert(&child_processes->id_to_return_code_table, child_process->id, cli->exit);
             }
             
             if (child_process->cursor_at_end && file != 0){
@@ -669,7 +667,7 @@ App_Step_Sig(app_step){
              panel = layout_get_next_open_panel(layout, panel)){
             View *view = panel->view;
             File_Edit_Positions edit_pos = view_get_edit_pos(view);
-            edit_pos.scroll.position = view_normalize_buffer_point(tctx, models, view, edit_pos.scroll.target);
+            edit_pos.scroll.position = file_normalize_buffer_point(view_layout_args(tctx, models, view), edit_pos.scroll.target);
             block_zero_struct(&edit_pos.scroll.target);
             view_set_edit_pos(view, edit_pos);
         }
@@ -710,7 +708,9 @@ App_Step_Sig(app_step){
             models->tick(&app, frame);
         }
         
-        begin_render_section(target, models->frame_counter, literal_dt, animation_dt);
+        target->frame_index = models->frame_counter;
+        target->literal_dt = literal_dt;
+        target->animation_dt = animation_dt;
         models->in_render_mode = true;
         
         Live_Views *live_views = &models->view_set;
@@ -733,7 +733,6 @@ App_Step_Sig(app_step){
         }
         
         models->in_render_mode = false;
-        end_render_section(target);
     }
     
     // TODO(allen): Change the view cleanup path.
@@ -810,17 +809,6 @@ App_Step_Sig(app_step){
     models->frame_counter += 1;
     
     return(app_result);
-}
-
-extern "C" App_Get_Functions_Sig(app_get_functions){
-    App_Functions result = {};
-    
-    result.get_logger = app_get_logger;
-    result.read_command_line = app_read_command_line;
-    result.init = app_init;
-    result.step = app_step;
-    
-    return(result);
 }
 
 // BOTTOM

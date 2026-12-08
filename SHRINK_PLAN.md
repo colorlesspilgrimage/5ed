@@ -99,3 +99,4 @@ Phases 1 to 3 are mechanical and provable. They should reach about 35%. Phase 4 
 | 1 and 2 | 59,341 | 50,047 | -11,154 physical (-15.8%), -10,469 code (-17.3%) | #11 |
 | 3 (lexer), on top of 1 and 2 | 49,119 | 40,694 | -30.3% physical, -32.8% code since baseline (lexer alone: -10,235 / -9,364) | #12 |
 | 4a, on top of 3 | 47,120 | 38,848 | -1,999 / -1,846 (icon data alone: -433 / -411, so -1,566 / -1,435 without it); -33.2% physical, -35.8% code since baseline. Theme and bindings loaders stay on the Config tree (the Variables tree drops error positions and changes duplicate and type handling) | |
+| 4a and 4b together | 45,492 | 37,357 | 4b alone saved -1,628 / -1,491; -35.5% physical, -38.3% code since baseline | |

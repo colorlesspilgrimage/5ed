@@ -271,7 +271,7 @@ vars->p.x = clamp_bot(align_x, vars->p.x);
 ////////////////////////////////
 
 function Layout_Item_List
-layout_unwrapped__inner(Application_Links *app, Arena *arena, Buffer_ID buffer, Range_i64 range, Face_ID face, f32 width, Layout_Virtual_Indent virt_indent){
+layout_basic__inner(Application_Links *app, Arena *arena, Buffer_ID buffer, Range_i64 range, Face_ID face, f32 width, Layout_Virtual_Indent virt_indent, Layout_Wrap_Kind kind){
 Layout_Item_List list = get_empty_item_list(range);
 
 Scratch_Block scratch(app);
@@ -287,11 +287,13 @@ if (text.size == 0){
 lr_tb_write_blank(&pos_vars, face, arena, &list, range.first);
 }
 else{
-b32 skipping_leading_whitespace = (virt_indent == LayoutVirtualIndent_On);
 Newline_Layout_Vars newline_vars = get_newline_layout_vars();
 
 u8 *ptr = text.str;
 u8 *end_ptr = ptr + text.size;
+
+if (kind == Layout_Unwrapped){
+b32 skipping_leading_whitespace = (virt_indent == LayoutVirtualIndent_On);
 for (;ptr < end_ptr;){
 Character_Consume_Result consume = utf8_consume(ptr, (u64)(end_ptr - ptr));
 
@@ -337,42 +339,10 @@ lr_tb_write_byte(&pos_vars, face, arena, &list, index, *ptr);
 
 ptr += consume.inc;
 }
-
-if (newline_layout_consume_finish(&newline_vars)){
-i64 index = layout_index_from_ptr(ptr, text.str, range.first);
-lr_tb_write_blank(&pos_vars, face, arena, &list, index);
-}
-}
-
-layout_item_list_finish(&list, -pos_vars.line_to_text_shift);
-
-return(list);
-}
-
-function Layout_Item_List
-layout_wrap_whitespace__inner(Application_Links *app, Arena *arena, Buffer_ID buffer, Range_i64 range, Face_ID face, f32 width, Layout_Virtual_Indent virt_indent){
-Scratch_Block scratch(app);
-
-Layout_Item_List list = get_empty_item_list(range);
-
-String_Const_u8 text = push_buffer_range(app, scratch, buffer, range);
-
-Face_Advance_Map advance_map = get_face_advance_map(app, face);
-Face_Metrics metrics = get_face_metrics(app, face);
-f32 tab_width = (f32)def_get_config_u64(app, vars_save_string_lit("default_tab_width"));
-tab_width = clamp_bot(1, tab_width);
-LefRig_TopBot_Layout_Vars pos_vars = get_lr_tb_layout_vars(&advance_map, &metrics, tab_width, width);
-
-if (text.size == 0){
-lr_tb_write_blank(&pos_vars, face, arena, &list, range.first);
 }
 else{
 b32 skipping_leading_whitespace = false;
 b32 first_of_the_line = true;
-Newline_Layout_Vars newline_vars = get_newline_layout_vars();
-
-u8 *ptr = text.str;
-u8 *end_ptr = ptr + text.size;
 u8 *word_ptr = ptr;
 
 if (character_is_whitespace(*ptr)){
@@ -484,6 +454,7 @@ first_of_the_line = true;
 }break;
 }
 }
+}
 
 if (newline_layout_consume_finish(&newline_vars)){
 i64 index = layout_index_from_ptr(ptr, text.str, range.first);
@@ -498,28 +469,12 @@ return(list);
 
 function Layout_Item_List
 layout_unwrapped(Application_Links *app, Arena *arena, Buffer_ID buffer, Range_i64 range, Face_ID face, f32 width){
-return(layout_unwrapped__inner(app, arena, buffer, range, face, width, LayoutVirtualIndent_Off));
-}
-
-function Layout_Item_List
-layout_wrap_whitespace(Application_Links *app, Arena *arena, Buffer_ID buffer, Range_i64 range, Face_ID face, f32 width){
-return(layout_wrap_whitespace__inner(app, arena, buffer, range, face, width, LayoutVirtualIndent_Off));
+return(layout_basic__inner(app, arena, buffer, range, face, width, LayoutVirtualIndent_Off, Layout_Unwrapped));
 }
 
 function Layout_Item_List
 layout_basic(Application_Links *app, Arena *arena, Buffer_ID buffer, Range_i64 range, Face_ID face, f32 width, Layout_Wrap_Kind kind){
-Layout_Item_List result = {};
-switch (kind){
-case Layout_Unwrapped:
-{
-result = layout_unwrapped(app, arena, buffer, range, face, width);
-}break;
-case Layout_Wrapped:
-{
-result = layout_wrap_whitespace(app, arena, buffer, range, face, width);
-}break;
-}
-return(result);
+return(layout_basic__inner(app, arena, buffer, range, face, width, LayoutVirtualIndent_Off, kind));
 }
 
 function Layout_Item_List
@@ -531,29 +486,8 @@ return(layout_basic(app, arena, buffer, range, face, width, wrap_lines?Layout_Wr
 }
 
 function Layout_Item_List
-layout_virt_indent_literal_unwrapped(Application_Links *app, Arena *arena, Buffer_ID buffer, Range_i64 range, Face_ID face, f32 width){
-return(layout_unwrapped__inner(app, arena, buffer, range, face, width, LayoutVirtualIndent_On));
-}
-
-function Layout_Item_List
-layout_virt_indent_literal_wrapped(Application_Links *app, Arena *arena, Buffer_ID buffer, Range_i64 range, Face_ID face, f32 width){
-return(layout_wrap_whitespace__inner(app, arena, buffer, range, face, width, LayoutVirtualIndent_On));
-}
-
-function Layout_Item_List
 layout_virt_indent_literal(Application_Links *app, Arena *arena, Buffer_ID buffer, Range_i64 range, Face_ID face, f32 width, Layout_Wrap_Kind kind){
-Layout_Item_List result = {};
-switch (kind){
-case Layout_Unwrapped:
-{
-result = layout_virt_indent_literal_unwrapped(app, arena, buffer, range, face, width);
-}break;
-case Layout_Wrapped:
-{
-result = layout_virt_indent_literal_wrapped(app, arena, buffer, range, face, width);
-}break;
-}
-return(result);
+return(layout_basic__inner(app, arena, buffer, range, face, width, LayoutVirtualIndent_On, kind));
 }
 
 function Layout_Item_List

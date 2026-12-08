@@ -17,7 +17,7 @@ Items are roughly in the order intended. Each should leave the tree building and
 - The `system_api` vtable is gone. Platform functions have external linkage. Callers use them directly.
 - The `font_api` and `graphics_api` vtables stay. Item 4 or item 6 may remove them. (removed in item 4)
 - Customisation is an edit of `src/custom/` and a rebuild. There is no plugin path.
-- `app_get_functions` stays. The platform calls it directly.
+- `app_get_functions` stays. The platform calls it directly. (removed in shrink phase 4b: the platform calls `app_read_command_line`, `app_init` and `app_step`)
 - `system_load_library`, `system_get_proc`, and `system_release_library` stay unused. Item 4 decides. (removed in item 4)
 - IPO stays off. The Release IPO link printed 57 warnings and still produced `main`.
 - Each warning has this form: `warning: type of symbol 'glAttachShader' changed from 2 to 1`.
@@ -168,7 +168,7 @@ Items are roughly in the order intended. Each should leave the tree building and
 - CI runs `ctest` in both. Release goes through `scripts/check-release-link.sh` (no IPO symbol warning).
 - A third CI job builds Debug with `-DFIVEED_SANITIZE=ON` and runs `ctest`.
 - CI has not run on GitHub yet. It is verified only by the same commands run by hand here.
-- `ctest` runs: `check-commands`, `test-check-commands`, `check-opengl`, `test-check-opengl`, `opengl-context`, `glx-fail`, `check-structure`, `test-check-structure`, `check-security`, `test-check-security`, `project-file`, `command-line`, `buffer-undo`, `lexer`, `lexer-golden`, `golden`, `gui-smoke`.
+- `ctest` runs: `check-commands`, `test-check-commands`, `check-opengl`, `test-check-opengl`, `opengl-context`, `glx-fail`, `check-structure`, `test-check-structure`, `check-security`, `test-check-security`, `project-file`, `command-line`, `buffer-undo`, `api`, `code-index`, `lexer`, `layout-lookup`, `lexer-golden`, `golden`, `gui-smoke`.
 - `golden` (`scripts/test-golden.sh`) compares headless dumps of the shipped bindings, config, themes and `project.5ed` with `src/custom/tests/golden/`. `scripts/compare-screens.sh` compares screenshots of two builds (local only). See SHRINK_PLAN.md, Safety net.
 - Build the test programs first: `cmake --build build --target build-tests`.
 - `-DFIVEED_GUI=OFF` configures without X11, OpenGL and FreeType. It builds the headless tests only.
@@ -202,6 +202,7 @@ Items are roughly in the order intended. Each should leave the tree building and
 - Remaining: confirm CI is green on GitHub. Xvfb, software GL and `libxtst-dev` on a runner are unchecked.
 - Remaining: remove the three `-Wno` flags (see the counts above). `-Wno-write-strings` is the largest and can be its own change.
 - Shrink phases 1 and 2 (SHRINK_PLAN.md): dead code proved by `--gc-sections` and `-Wunused-function` over the editor, every test and tool and the `check-security` harness, then declarations, macros, types, enums and globals that nothing names, then 18 `#if 0` blocks and 36 commented-out code lines. 11,154 physical and 10,469 code lines removed. The 257 commands stay.
+- Shrink phase 4b (SHRINK_PLAN.md): the core API lookups through helpers, one argument macro for the view layout calls, no `App_Functions`, near-duplicate functions merged (open/new dialogs, undo/redo all buffers, scope/paren parsing, jump commands, cursor lean, keycode tables, layouts, layout lookup, overload families), 102 short commands through family macros (`check-commands` reads them) and short single-caller helpers inlined. 1,628 physical and 1,491 code lines removed. New tests: `api`, `code-index`, `layout-lookup`, cursor lean checks in `buffer-undo`, bound keys in both key modes in `gui-smoke`, and ten `compare-screens` scenes.
 - Remaining: a `View` in the buffer test, so the test covers cursor and marker fixing after an edit.
 - Remaining: tests for `buffer_remeasure_starts` with batch edits (`edit_batch`) and for the layout and view code.
 - Remaining: the leak check for the editor itself.

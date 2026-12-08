@@ -53,14 +53,6 @@ make_batch_from_indentations(Application_Links *app, Arena *arena, Buffer_ID buf
     return(batch_first);
 }
 
-internal void
-set_line_indents(Application_Links *app, Arena *arena, Buffer_ID buffer, Range_i64 lines, i64 *indentations, Indent_Flag flags, i32 tab_width){
-    Batch_Edit *batch = make_batch_from_indentations(app, arena, buffer, lines, indentations, flags, tab_width);
-    if (batch != 0){
-        buffer_batch_edit(app, buffer, batch);
-    }
-}
-
 internal Token*
 find_anchor_token(Application_Links *app, Buffer_ID buffer, Token_Array *tokens, i64 invalid_line){
     ProfileScope(app, "find anchor token");
@@ -360,8 +352,8 @@ auto_indent_buffer(Application_Links *app, Buffer_ID buffer, Range_i64 pos, Inde
         if (HasFlag(flags, Indent_FullTokens)){
             i32 safety_counter = 0;
             for (;;){
-                Range_i64 expanded = enclose_tokens(app, buffer, pos);
-                expanded = enclose_whole_lines(app, buffer, expanded);
+                Range_i64 expanded = enclose_boundary(app, buffer, pos, boundary_token);
+                expanded = enclose_boundary(app, buffer, expanded, boundary_line);
                 if (expanded == pos){
                     break;
                 }
@@ -376,14 +368,17 @@ auto_indent_buffer(Application_Links *app, Buffer_ID buffer, Range_i64 pos, Inde
         line_numbers = get_line_range_from_pos_range(app, buffer, pos);
         
         i64 *indentations = get_indentation_array(app, scratch, buffer, line_numbers, flags, tab_width, indent_width);
-        set_line_indents(app, scratch, buffer, line_numbers, indentations, flags, tab_width);
+        Batch_Edit *batch = make_batch_from_indentations(app, scratch, buffer, line_numbers, indentations, flags, tab_width);
+        if (batch != 0){
+            buffer_batch_edit(app, buffer, batch);
+        }
     }
     
     return(result);
 }
 
 function void
-auto_indent_buffer(Application_Links *app, Buffer_ID buffer, Range_i64 pos, Indent_Flag flags){
+auto_indent_buffer(Application_Links *app, Buffer_ID buffer, Range_i64 pos, Indent_Flag flags = 0){
     i32 indent_width = (i32)def_get_config_u64(app, vars_save_string_lit("indent_width"));
     i32 tab_width = (i32)def_get_config_u64(app, vars_save_string_lit("default_tab_width"));
     tab_width = clamp_bot(1, tab_width);
@@ -393,11 +388,6 @@ auto_indent_buffer(Application_Links *app, Buffer_ID buffer, Range_i64 pos, Inde
         AddFlag(flags, Indent_UseTab);
     }
     auto_indent_buffer(app, buffer, pos, flags, indent_width, tab_width);
-}
-
-function void
-auto_indent_buffer(Application_Links *app, Buffer_ID buffer, Range_i64 pos){
-    auto_indent_buffer(app, buffer, pos, 0);
 }
 
 ////////////////////////////////

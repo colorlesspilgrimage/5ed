@@ -60,7 +60,7 @@ parse_buffer_to_jump_array(Application_Links *app, Arena *arena, Buffer_ID buffe
                     Buffer_ID jump_buffer = {};
                     if (open_file(app, &jump_buffer, parsed_jump.location.file, false, true)){
                         if (buffer_exists(app, jump_buffer)){
-                            Buffer_Cursor cursor = buffer_compute_cursor(app, jump_buffer, seek_jump(parsed_jump));
+                            Buffer_Cursor cursor = buffer_compute_cursor(app, jump_buffer, seek_line_col(parsed_jump.location.line, parsed_jump.location.column));
                             if (cursor.line > 0){
                                 out_buffer_id = jump_buffer;
                                 out_pos = cursor.pos;
@@ -112,7 +112,7 @@ init_marker_list(Application_Links *app, Heap *heap, Buffer_ID buffer, Marker_Li
         range_index_buffer_id_pairs[i].index = i;
         range_index_buffer_id_pairs[i].key = jumps.jumps[buffer_ranges.ranges[i].first].jump_buffer_id;
     }
-    sort_pairs_by_key(range_index_buffer_id_pairs, buffer_ranges.count);
+    sort_pairs_by_key__quick(range_index_buffer_id_pairs, 0, buffer_ranges.count);
     Range_i32_Array scoped_buffer_ranges = get_ranges_of_duplicate_keys(scratch,
                                                                         &range_index_buffer_id_pairs->key,
                                                                         sizeof(*range_index_buffer_id_pairs),
@@ -365,7 +365,7 @@ CUSTOM_COMMAND_SIG(goto_jump_at_cursor)
                 change_active_panel(app);
                 View_ID target_view = get_active_view(app, Access_Always);
                 switch_to_existing_view(app, target_view, buffer);
-                jump_to_location(app, target_view, buffer, location);
+                jump_to_location(app, target_view, buffer, seek_pos(location.pos));
             }
         }
     }
@@ -389,7 +389,7 @@ CUSTOM_COMMAND_SIG(goto_jump_at_cursor_same_panel)
         ID_Pos_Jump_Location location = {};
         if (get_jump_from_list(app, list, list_index, &location)){
             if (get_jump_buffer(app, &buffer, &location)){
-                jump_to_location(app, view, buffer, location);
+                jump_to_location(app, view, buffer, seek_pos(location.pos));
             }
         }
     }
@@ -405,14 +405,9 @@ goto_jump_in_order(Application_Links *app, Marker_List *list, View_ID jump_view,
             target_view = get_active_view(app, Access_Always);
         }
         switch_to_existing_view(app, target_view, buffer);
-        jump_to_location(app, target_view, buffer, location);
+        jump_to_location(app, target_view, buffer, seek_pos(location.pos));
         prev_location = location;
     }
-}
-
-internal b32
-jump_is_repeat(ID_Pos_Jump_Location prev, ID_Pos_Jump_Location location){
-    return(prev.buffer_id == location.buffer_id && prev.pos == location.pos);
 }
 
 internal void
@@ -424,7 +419,7 @@ goto_next_filtered_jump(Application_Links *app, Marker_List *list, View_ID jump_
             ID_Pos_Jump_Location location = {};
             if (get_jump_from_list(app, list, list_index, &location)){
                 b32 skip_this = false;
-                if (skip_repeats && jump_is_repeat(prev_location, location)){
+                if (skip_repeats && prev_location.buffer_id == location.buffer_id && prev_location.pos == location.pos){
                     skip_this = true;
                 }
                 else if (skip_sub_errors && get_is_sub_error_from_list(app, list, list_index)){
@@ -459,63 +454,41 @@ get_locked_jump_state(Application_Links *app, Heap *heap){
     return(result);
 }
 
-CUSTOM_COMMAND_SIG(goto_next_jump)
-{
+// From the cursor in the locked jump buffer to the next (prev) jump. Repeats
+// are skipped. skip_sub_errors also skips sub errors.
+internal void
+goto_next_or_prev_jump(Application_Links *app, b32 prev, b32 skip_sub_errors){
     Heap *heap = &global_heap;
     
     Locked_Jump_State jump_state = get_locked_jump_state(app, heap);
     if (jump_state.view != 0){
-        i64 cursor_position = view_get_cursor_pos(app, jump_state.view);
-        Buffer_Cursor cursor = view_compute_cursor(app, jump_state.view, seek_pos(cursor_position));
-        i64 line = get_line_from_list(app, jump_state.list, jump_state.list_index);
-        if (line <= cursor.line){
-            jump_state.list_index += 1;
+        if (prev){
+            if (jump_state.list_index > 0){
+                --jump_state.list_index;
+            }
         }
-        goto_next_filtered_jump(app, jump_state.list, jump_state.view, jump_state.list_index, 1, true, true);
+        else{
+            i64 cursor_position = view_get_cursor_pos(app, jump_state.view);
+            Buffer_Cursor cursor = view_compute_cursor(app, jump_state.view, seek_pos(cursor_position));
+            i64 line = get_line_from_list(app, jump_state.list, jump_state.list_index);
+            if (line <= cursor.line){
+                jump_state.list_index += 1;
+            }
+        }
+        goto_next_filtered_jump(app, jump_state.list, jump_state.view, jump_state.list_index, (prev)?(-1):(1), true, skip_sub_errors);
     }
 }
 
-CUSTOM_COMMAND_SIG(goto_prev_jump)
-{
-    Heap *heap = &global_heap;
-    
-    Locked_Jump_State jump_state = get_locked_jump_state(app, heap);
-    if (jump_state.view != 0){
-        if (jump_state.list_index > 0){
-            --jump_state.list_index;
-        }
-        goto_next_filtered_jump(app, jump_state.list, jump_state.view, jump_state.list_index, -1, true, true);
-    }
+// NOTE: The goto next/prev jump commands: prev, then skip_sub_errors.
+#define GOTO_JUMP_COMMAND(name, prev, skip_sub_errors) \
+CUSTOM_COMMAND_SIG(name){ \
+    goto_next_or_prev_jump(app, (prev), (skip_sub_errors)); \
 }
 
-CUSTOM_COMMAND_SIG(goto_next_jump_no_skips)
-{
-    Heap *heap = &global_heap;
-    
-    Locked_Jump_State jump_state = get_locked_jump_state(app, heap);
-    if (jump_state.view != 0){
-        i64 cursor_position = view_get_cursor_pos(app, jump_state.view);
-        Buffer_Cursor cursor = view_compute_cursor(app, jump_state.view, seek_pos(cursor_position));
-        i64 line = get_line_from_list(app, jump_state.list, jump_state.list_index);
-        if (line <= cursor.line){
-            ++jump_state.list_index;
-        }
-        goto_next_filtered_jump(app, jump_state.list, jump_state.view, jump_state.list_index, 1, true, false);
-    }
-}
-
-CUSTOM_COMMAND_SIG(goto_prev_jump_no_skips)
-{
-    Heap *heap = &global_heap;
-    
-    Locked_Jump_State jump_state = get_locked_jump_state(app, heap);
-    if (jump_state.view != 0){
-        if (jump_state.list_index > 0){
-            --jump_state.list_index;
-        }
-        goto_next_filtered_jump(app, jump_state.list, jump_state.view, jump_state.list_index, -1, true, false);
-    }
-}
+GOTO_JUMP_COMMAND(goto_next_jump, false, true)
+GOTO_JUMP_COMMAND(goto_prev_jump, true, true)
+GOTO_JUMP_COMMAND(goto_next_jump_no_skips, false, false)
+GOTO_JUMP_COMMAND(goto_prev_jump_no_skips, true, false)
 
 CUSTOM_COMMAND_SIG(goto_first_jump)
 {
@@ -544,7 +517,7 @@ CUSTOM_COMMAND_SIG(goto_first_jump_same_panel_sticky)
         if (get_jump_from_list(app, jump_state.list, list_index, &location)){
             Buffer_ID buffer = {};
             if (get_jump_buffer(app, &buffer, &location)){
-                jump_to_location(app, jump_state.view, buffer, location);
+                jump_to_location(app, jump_state.view, buffer, seek_pos(location.pos));
             }
         }
     }

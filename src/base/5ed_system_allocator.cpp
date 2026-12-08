@@ -46,15 +46,5 @@ make_arena_system(u64 chunk_size, u64 align){
     return(make_arena(get_base_allocator_system(), chunk_size, align));
 }
 
-Arena
-make_arena_system(u64 chunk_size){
-    return(make_arena_system(chunk_size, 8));
-}
-
-Arena
-make_arena_system(void){
-    return(make_arena_system(KB(16), 8));
-}
-
 // BOTTOM
 

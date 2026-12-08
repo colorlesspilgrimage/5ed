@@ -1090,85 +1090,28 @@ CUSTOM_COMMAND_SIG(project_reprint)
     }
 }
 
-CUSTOM_COMMAND_SIG(project_command_F1)
-{
-    prj_exec_command_fkey_index(app, 0);
+// NOTE: Runs the project command bound to an F key, by its index from 0.
+#define PROJECT_FKEY_COMMAND(name, index) \
+CUSTOM_COMMAND_SIG(name){ \
+    prj_exec_command_fkey_index(app, (index)); \
 }
 
-CUSTOM_COMMAND_SIG(project_command_F2)
-{
-    prj_exec_command_fkey_index(app, 1);
-}
-
-CUSTOM_COMMAND_SIG(project_command_F3)
-{
-    prj_exec_command_fkey_index(app, 2);
-}
-
-CUSTOM_COMMAND_SIG(project_command_F4)
-{
-    prj_exec_command_fkey_index(app, 3);
-}
-
-CUSTOM_COMMAND_SIG(project_command_F5)
-{
-    prj_exec_command_fkey_index(app, 4);
-}
-
-CUSTOM_COMMAND_SIG(project_command_F6)
-{
-    prj_exec_command_fkey_index(app, 5);
-}
-
-CUSTOM_COMMAND_SIG(project_command_F7)
-{
-    prj_exec_command_fkey_index(app, 6);
-}
-
-CUSTOM_COMMAND_SIG(project_command_F8)
-{
-    prj_exec_command_fkey_index(app, 7);
-}
-
-CUSTOM_COMMAND_SIG(project_command_F9)
-{
-    prj_exec_command_fkey_index(app, 8);
-}
-
-CUSTOM_COMMAND_SIG(project_command_F10)
-{
-    prj_exec_command_fkey_index(app, 9);
-}
-
-CUSTOM_COMMAND_SIG(project_command_F11)
-{
-    prj_exec_command_fkey_index(app, 10);
-}
-
-CUSTOM_COMMAND_SIG(project_command_F12)
-{
-    prj_exec_command_fkey_index(app, 11);
-}
-
-CUSTOM_COMMAND_SIG(project_command_F13)
-{
-    prj_exec_command_fkey_index(app, 12);
-}
-
-CUSTOM_COMMAND_SIG(project_command_F14)
-{
-    prj_exec_command_fkey_index(app, 13);
-}
-
-CUSTOM_COMMAND_SIG(project_command_F15)
-{
-    prj_exec_command_fkey_index(app, 14);
-}
-
-CUSTOM_COMMAND_SIG(project_command_F16)
-{
-    prj_exec_command_fkey_index(app, 15);
-}
+PROJECT_FKEY_COMMAND(project_command_F1, 0)
+PROJECT_FKEY_COMMAND(project_command_F2, 1)
+PROJECT_FKEY_COMMAND(project_command_F3, 2)
+PROJECT_FKEY_COMMAND(project_command_F4, 3)
+PROJECT_FKEY_COMMAND(project_command_F5, 4)
+PROJECT_FKEY_COMMAND(project_command_F6, 5)
+PROJECT_FKEY_COMMAND(project_command_F7, 6)
+PROJECT_FKEY_COMMAND(project_command_F8, 7)
+PROJECT_FKEY_COMMAND(project_command_F9, 8)
+PROJECT_FKEY_COMMAND(project_command_F10, 9)
+PROJECT_FKEY_COMMAND(project_command_F11, 10)
+PROJECT_FKEY_COMMAND(project_command_F12, 11)
+PROJECT_FKEY_COMMAND(project_command_F13, 12)
+PROJECT_FKEY_COMMAND(project_command_F14, 13)
+PROJECT_FKEY_COMMAND(project_command_F15, 14)
+PROJECT_FKEY_COMMAND(project_command_F16, 15)
 
 // BOTTOM
 

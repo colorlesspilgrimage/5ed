@@ -46,12 +46,6 @@ view_set_lister(Application_Links *app, View_ID view, Lister *lister){
     return(result);
 }
 
-function void
-lister_set_map(Lister *lister, Mapping *mapping, Command_Map_ID map){
-    lister->mapping = mapping;
-    lister->map = mapping_get_map(mapping, map);
-}
-
 function Lister_Prev_Current
 begin_lister(Application_Links *app, Arena *arena){
     Lister_Prev_Current result = {};
@@ -65,7 +59,8 @@ begin_lister(Application_Links *app, Arena *arena){
     result.current = lister;
     lister->restore_all_point = begin_temp(lister->arena);
     View_Context ctx = view_current_context(app, view);
-    lister_set_map(lister, ctx.mapping, ctx.map_id);
+    lister->mapping = ctx.mapping;
+    lister->map = mapping_get_map(ctx.mapping, ctx.map_id);
     return(result);
 }
 

@@ -22,8 +22,12 @@ delta_ctx_get_user_data(String_Const_u8 delta_ctx){
 
 function Buffer_Point_Delta_Result
 delta_apply(Application_Links *app, View_ID view,
-            Delta_Rule_Function *func, String_Const_u8 delta_ctx,
-            f32 dt, Buffer_Point position, Buffer_Point target){
+            f32 dt, Buffer_Scroll scroll){
+    View_Context view_ctx = view_current_context(app, view);
+    String_Const_u8 delta_ctx = view_current_context_hook_memory(app, view, HookID_DeltaRule);
+    Delta_Rule_Function *func = view_ctx.delta_rule;
+    Buffer_Point position = scroll.position;
+    Buffer_Point target = scroll.target;
     Buffer_Point_Delta_Result result = {};
     Vec2_f32 pending = view_point_difference(app, view, target, position);
     if (!near_zero(pending, 0.5f)){
@@ -52,19 +56,14 @@ delta_apply(Application_Links *app, View_ID view,
     return(result);
 }
 
-function Buffer_Point_Delta_Result
-delta_apply(Application_Links *app, View_ID view,
-            f32 dt, Buffer_Scroll scroll){
-    View_Context ctx = view_current_context(app, view);
-    String_Const_u8 delta_ctx = view_current_context_hook_memory(app, view, HookID_DeltaRule);
-    return(delta_apply(app, view, ctx.delta_rule, delta_ctx,
-                       dt, scroll.position, scroll.target));
-}
-
 function Vec2_f32_Delta_Result
 delta_apply(Application_Links *app, View_ID view,
-            Delta_Rule_Function *func, String_Const_u8 delta_ctx,
-            f32 dt, Vec2_f32 position, Vec2_f32 target){
+            f32 dt, Basic_Scroll scroll){
+    View_Context view_ctx = view_current_context(app, view);
+    String_Const_u8 delta_ctx = view_current_context_hook_memory(app, view, HookID_DeltaRule);
+    Delta_Rule_Function *func = view_ctx.delta_rule;
+    Vec2_f32 position = scroll.position;
+    Vec2_f32 target = scroll.target;
     Vec2_f32_Delta_Result result = {};
     Vec2_f32 pending = target - position;
     if (!near_zero(pending, 0.5f)){
@@ -91,15 +90,6 @@ delta_apply(Application_Links *app, View_ID view,
         result.p = target;
     }
     return(result);
-}
-
-function Vec2_f32_Delta_Result
-delta_apply(Application_Links *app, View_ID view,
-            f32 dt, Basic_Scroll scroll){
-    View_Context ctx = view_current_context(app, view);
-    String_Const_u8 delta_ctx = view_current_context_hook_memory(app, view, HookID_DeltaRule);
-    return(delta_apply(app, view, ctx.delta_rule, delta_ctx,
-                       dt, scroll.position, scroll.target));
 }
 
 ////////////////////////////////

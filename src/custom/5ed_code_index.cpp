@@ -412,10 +412,7 @@ function Code_Index_Nest*
 generic_parse_preprocessor(Code_Index_File *index, Generic_Parse_State *state);
 
 function Code_Index_Nest*
-generic_parse_scope(Code_Index_File *index, Generic_Parse_State *state);
-
-function Code_Index_Nest*
-generic_parse_paren(Code_Index_File *index, Generic_Parse_State *state);
+generic_parse_nest(Code_Index_File *index, Generic_Parse_State *state, b32 paren);
 
 function Code_Index_Nest*
 generic_parse_statement(Code_Index_File *index, Generic_Parse_State *state){
@@ -515,14 +512,14 @@ potential_macro = false;
 }
 
 if (token->kind == TokenBaseKind_ScopeOpen){
-Code_Index_Nest *nest = generic_parse_scope(index, state);
+Code_Index_Nest *nest = generic_parse_nest(index, state, false);
 nest->parent = result;
 code_index_push_nest(&result->nest_list, nest);
 continue;
 }
 
 if (token->kind == TokenBaseKind_ParentheticalOpen){
-Code_Index_Nest *nest = generic_parse_paren(index, state);
+Code_Index_Nest *nest = generic_parse_nest(index, state, true);
 nest->parent = result;
 code_index_push_nest(&result->nest_list, nest);
 continue;
@@ -538,16 +535,20 @@ state->in_preprocessor = false;
 return(result);
 }
 
+// A scope ({...}) or, with paren, a parenthetical group ((...)).
 function Code_Index_Nest*
-generic_parse_scope(Code_Index_File *index, Generic_Parse_State *state){
+generic_parse_nest(Code_Index_File *index, Generic_Parse_State *state, b32 paren){
 Token *token = token_it_read(&state->it);
 Code_Index_Nest *result = push_array_zero(state->arena, Code_Index_Nest, 1);
-result->kind = CodeIndexNest_Scope;
+result->kind = (paren)?(CodeIndexNest_Paren):(CodeIndexNest_Scope);
 result->open = Ii64(token);
 result->close = Ii64(max_i64);
 result->file = index;
 
-state->scope_counter += 1;
+Token_Base_Kind close_kind = (paren)?(TokenBaseKind_ParentheticalClose):(TokenBaseKind_ScopeClose);
+Token_Base_Kind other_close_kind = (paren)?(TokenBaseKind_ScopeClose):(TokenBaseKind_ParentheticalClose);
+i32 *counter = (paren)?(&state->paren_counter):(&state->scope_counter);
+*counter += 1;
 
 generic_parse_inc(state);
 for (;;){
@@ -571,40 +572,42 @@ continue;
 }
 }
 
-if (token->kind == TokenBaseKind_ScopeClose){
+if (token->kind == close_kind){
 result->is_closed = true;
 result->close = Ii64(token);
 generic_parse_inc(state);
 break;
 }
 
-if (token->kind == TokenBaseKind_ScopeOpen){
-Code_Index_Nest *nest = generic_parse_scope(index, state);
-nest->parent = result;
-code_index_push_nest(&result->nest_list, nest);
-continue;
+// NOTE: a stray '}' ends a parenthetical group. A stray ')' in a scope is skipped.
+if (token->kind == other_close_kind){
+if (paren){
+break;
 }
-
-if (token->kind == TokenBaseKind_ParentheticalClose){
 generic_parse_inc(state);
 continue;
 }
 
-if (token->kind == TokenBaseKind_ParentheticalOpen){
-Code_Index_Nest *nest = generic_parse_paren(index, state);
+if (token->kind == TokenBaseKind_ScopeOpen ||
+    token->kind == TokenBaseKind_ParentheticalOpen){
+Code_Index_Nest *nest = generic_parse_nest(index, state, (token->kind == TokenBaseKind_ParentheticalOpen));
 nest->parent = result;
 code_index_push_nest(&result->nest_list, nest);
 
-// NOTE(allen): after a parenthetical group we consider ourselves immediately
-// transitioning into a statement
+// NOTE(allen): in a scope, after a parenthetical group we consider ourselves
+// immediately transitioning into a statement
+if (!paren && nest->kind == CodeIndexNest_Paren){
 nest = generic_parse_statement(index, state);
 nest->parent = result;
 code_index_push_nest(&result->nest_list, nest);
-
+}
 continue;
 }
 
-{
+if (paren){
+generic_parse_inc(state);
+}
+else{
 Code_Index_Nest *nest = generic_parse_statement(index, state);
 nest->parent = result;
 code_index_push_nest(&result->nest_list, nest);
@@ -613,75 +616,7 @@ code_index_push_nest(&result->nest_list, nest);
 
 result->nest_array = code_index_nest_ptr_array_from_list(state->arena, &result->nest_list);
 
-state->scope_counter -= 1;
-
-return(result);
-}
-
-function Code_Index_Nest*
-generic_parse_paren(Code_Index_File *index, Generic_Parse_State *state){
-Token *token = token_it_read(&state->it);
-Code_Index_Nest *result = push_array_zero(state->arena, Code_Index_Nest, 1);
-result->kind = CodeIndexNest_Paren;
-result->open = Ii64(token);
-result->close = Ii64(max_i64);
-result->file = index;
-
-state->paren_counter += 1;
-
-generic_parse_inc(state);
-for (;;){
-generic_parse_skip_soft_tokens(index, state);
-token = token_it_read(&state->it);
-if (token == 0 || state->finished){
-break;
-}
-
-if (state->in_preprocessor){
-if (!HasFlag(token->flags, TokenBaseFlag_PreprocessorBody) ||
-    token->kind == TokenBaseKind_Preprocessor){
-break;
-}
-}
-else{
-if (token->kind == TokenBaseKind_Preprocessor){
-Code_Index_Nest *nest = generic_parse_preprocessor(index, state);
-code_index_push_nest(&index->nest_list, nest);
-continue;
-}
-}
-
-if (token->kind == TokenBaseKind_ParentheticalClose){
-result->is_closed = true;
-result->close = Ii64(token);
-generic_parse_inc(state);
-break;
-}
-
-if (token->kind == TokenBaseKind_ScopeClose){
-break;
-}
-
-if (token->kind == TokenBaseKind_ScopeOpen){
-Code_Index_Nest *nest = generic_parse_scope(index, state);
-nest->parent = result;
-code_index_push_nest(&result->nest_list, nest);
-continue;
-}
-
-if (token->kind == TokenBaseKind_ParentheticalOpen){
-Code_Index_Nest *nest = generic_parse_paren(index, state);
-nest->parent = result;
-code_index_push_nest(&result->nest_list, nest);
-continue;
-}
-
-generic_parse_inc(state);
-}
-
-result->nest_array = code_index_nest_ptr_array_from_list(state->arena, &result->nest_list);
-
-state->paren_counter -= 1;
+*counter -= 1;
 
 return(result);
 }
@@ -706,11 +641,11 @@ Code_Index_Nest *nest = generic_parse_preprocessor(index, state);
 code_index_push_nest(&index->nest_list, nest);
 }
 else if (token->kind == TokenBaseKind_ScopeOpen){
-Code_Index_Nest *nest = generic_parse_scope(index, state);
+Code_Index_Nest *nest = generic_parse_nest(index, state, false);
 code_index_push_nest(&index->nest_list, nest);
 }
 else if (token->kind == TokenBaseKind_ParentheticalOpen){
-Code_Index_Nest *nest = generic_parse_paren(index, state);
+Code_Index_Nest *nest = generic_parse_nest(index, state, true);
 code_index_push_nest(&index->nest_list, nest);
 }
 else if (state->do_cpp_parse){
@@ -1161,11 +1096,6 @@ b32 wrap_lines = (wrap_lines_ptr != 0 && *wrap_lines_ptr);
 return(layout_virt_indent_index(app, arena, buffer, range, face, width, wrap_lines?Layout_Wrapped:Layout_Unwrapped));
 }
 
-CUSTOM_COMMAND_SIG(toggle_virtual_whitespace)
-{
-String_ID key = vars_save_string_lit("enable_virtual_whitespace");
-b32 enable_virtual_whitespace = def_get_config_b32(key);
-def_set_config_b32(key, !enable_virtual_whitespace);
-}
+TOGGLE_CONFIG_COMMAND(toggle_virtual_whitespace, "enable_virtual_whitespace")
 
 // BOTTOM
