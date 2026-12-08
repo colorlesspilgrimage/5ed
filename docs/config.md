@@ -39,7 +39,7 @@ The state of a few settings can also be toggled while 5ed runs with the commands
 
 | Key | Shipped value | Meaning | Toggle command |
 | --- | --- | --- | --- |
-| `treat_as_code` | `".cpp.c.hpp.h.cc.cs.java.rs.glsl.m.mm"` | The file extensions that count as code. Write them one after the other, each with its dot. Code buffers use `keys_code` and syntax colors. | |
+| `treat_as_code` | `".cpp.c.hpp.h.cc.cs.java.rs.glsl.m.mm"` | The file extensions that count as code. Write them one after the other, each with its dot. Only `.cpp`, `.h`, `.c`, `.hpp` and `.cc` buffers get the lexer, the syntax colors, `keys_code` and the [code index](code-index.md); the other extensions only matter to `open_all_code` and `close_all_code`. | |
 | `enable_virtual_whitespace` | `true` | Shows wrapped lines of code at their indentation without changing the file. | `toggle_virtual_whitespace` |
 | `virtual_whitespace_regular_indent` | `4` | The extra indentation of a wrapped line, in spaces. | |
 | `enable_code_wrapping` | `true` | Wraps long lines of code. | |

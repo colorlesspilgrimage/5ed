@@ -18,7 +18,7 @@ The default mode, `5ed`, works with a cursor and a mark. The range between them 
 - `Control+Shift+V` (`paste_next_and_indent`) replaces the text you just pasted with the next older clipboard entry. 5ed keeps a history of the clipboard.
 - A left click puts the cursor and the mark at the pointer. Dragging with the left button moves the cursor only.
 
-The other mode, `notepad-like` (`mode` in [config](config.md)), has one thin cursor and selection ranges, as in most editors.
+The other mode, `notepad-like` (`mode` in [config](config.md)), has one thin cursor and selection ranges, as in most editors. See [Notepad-like mode](notepad-mode.md).
 
 ## Moving
 
@@ -38,18 +38,18 @@ The window is split into **panels**. Each shows one **view** of a buffer. `Contr
 
 ## The build panel and jumps
 
-`Alt+M` (`build_in_build_panel`) looks for a `build.sh` or a `makefile` in the directory of the current buffer and its parents, runs the first one it finds, and prints the output to `*compilation*` in a panel at the bottom. If the loaded [project](projects.md) defines commands, `F1` to `F16` run them instead of this search.
+`Alt+M` (`build_in_build_panel`) looks for a `build.sh` or a `Makefile` in the directory of the current buffer and its parents, runs the first one it finds, and prints the output to `*compilation*` in a panel at the bottom. If the loaded [project](projects.md) defines commands, `F1` to `F16` run them instead of this search.
 
 Lines of compiler output that look like `file:line` are **jumps**. `Alt+N` goes to the next one and `Alt+Shift+N` to the previous one. `Alt+Shift+M` goes to the first. The buffer gets highlights on the lines with errors (`use_error_highlight`). `Alt+.` makes the build panel active and `Alt+,` closes it. In a result list, or the build panel, `Return` goes to the jump under the cursor.
 
-`Control+P` (`jump_to_last_point`) walks back through the places you jumped from.
+`Control+P` (`jump_to_last_point`) walks back through the places you jumped from. [Special buffers and jumps](buffers-and-jumps.md) lists the buffers 5ed makes (`*messages*`, `*compilation*`, `*search*` and more), the formats of a jump, and a worked build-and-jump example.
 
 ## Code
 
-In buffers whose extension is in `treat_as_code`:
+In code buffers (a file with the extension `.cpp`, `.h`, `.c`, `.hpp` or `.cc`, and the extension is in `treat_as_code`):
 
 - `Tab` completes the word to the left from other words in open buffers. `Control+Shift+Tab` shows the choices in a menu. `Shift+Tab` and `Control+Tab` indent the line or the range.
-- `Control+W` jumps to the definition of the identifier under the cursor. `Control+Shift+I` lists the functions of the buffer.
+- `Control+W` jumps to the definition of the identifier under the cursor (see [Code index](code-index.md)). `Control+Shift+I` lists the functions of the buffer.
 - `Alt+[`, `Alt+]` and `Alt+'` select scopes (the text between `{` and `}`). `place_in_scope` and `delete_current_scope` change them. `Control+;` comments a line or uncomments it.
 - `Alt+2` opens the `.h` file of a `.cpp` file in the other panel, and the reverse.
 - Virtual whitespace and code wrapping (see `enable_virtual_whitespace` and `enable_code_wrapping` in [config](config.md)) wrap long lines at the indentation of the code.
