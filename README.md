@@ -18,6 +18,8 @@ The build writes one executable, `build/5ed`. It also copies `ship_files/` besid
 
 The command line options `-d` and `-D` are gone. 5ed ignores each of them and the path after it. Files after that path open as usual. After any other unknown option, 5ed ignores all remaining arguments.
 
+Fatal startup errors (no GLX, no X Input, no fallback font and the like) print `Fatal Error: <text>` to stderr and end with status 1. There is no error dialog. 5ed does not read the XSETTINGS DPI (`Xft/DPI`) of the desktop any more. The UI scale comes from the X server's screen size and its size in millimetres, divided by 96, so automatic HiDPI scaling from desktop settings is gone.
+
 Source layout: `src/base`, `src/core`, `src/custom`, `src/platform`. The compile line uses one include root, `-I src`.
 
 Config, bindings, themes and projects are `*.5ed` files. 5ed looks in this order. First, the loaded project's directory. Next, the config directory. Next, the data directory. Last, the directory that holds the binary. The config directory is `$XDG_CONFIG_HOME/5ed` when that variable is set and starts with `/`. Otherwise it is `~/.config/5ed`. The data directory is `$XDG_DATA_HOME/5ed` when that variable is set and starts with `/`. Otherwise it is `~/.local/share/5ed`. 5ed uses `$HOME` only when it starts with `/`. 5ed does not read `~/.5ed/`. Move files from that folder. The option `-U <dir>` replaces the config directory.
