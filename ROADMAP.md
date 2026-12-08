@@ -86,7 +86,7 @@ Items are roughly in the order intended. Each should leave the tree building and
 
 - `docs/` holds the user documentation: `README.md` (index), `getting-started.md`, `using.md`, `config.md`, `bindings.md`, `themes.md`, `projects.md`, and the generated `keys.md` and `commands.md`. The tutorial it replaces is gone. The root `README.md` links to it.
 - `scripts/gen-docs.sh` writes `keys.md` (from `ship_files/bindings.5ed`) and `commands.md` (from `src/custom/5ed_command_list.h`). The test `check-docs` regenerates both and fails on a difference. It also checks that every key of `ship_files/config.5ed` is in `docs/config.md`, that every command or setting name in the hand-written pages exists, and that relative links resolve. `scripts/test-check-docs.sh` tests that script. `check-structure` no longer forbids a top-level `docs/`.
-- Remaining: the descriptions in `commands.md` are the upstream one-line texts and some are wrong or terse (for example `auto_indent_whole_file` says "Audo-indents"). Rewrite them in `5ed_command_list.h`; `commands.md` follows.
+- Done: the descriptions in `5ed_command_list.h` that were wrong or terse are rewritten (typos, the `project_command_F1` to `F16` texts, the startup, exit and input hooks, the `_skip_whitespace` seeks); more can follow. To reword one, change the golden line in `commands.txt` in the same change.
 - Remaining: a page for the `*messages*` and `*compilation*` buffers and the jump list, with a worked build-and-jump example; a page for the notepad-like mode; a page on the code index and `jump_to_definition_at_cursor`.
 - `agents.md` documents the agent panes, the reload and the follow mode.
 

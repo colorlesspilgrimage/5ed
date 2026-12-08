@@ -502,7 +502,7 @@ CLEAN_LINES_COMMAND(clean_trailing_whitespace, CleanAllLinesMode_LeaveBlankLines
 CUSTOM_COMMAND_SIG(basic_change_active_panel)
 {
     View_ID view = get_active_view(app, Access_Always);
-    get_next_view_looped_all_panels(app, view, Access_Always);
+    view = get_next_view_looped_all_panels(app, view, Access_Always);
     view_set_active(app, view);
 }
 
