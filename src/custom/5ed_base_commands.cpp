@@ -143,19 +143,16 @@ current_view_boundary_delete(Application_Links *app, Scan_Direction direction, B
     buffer_replace_range(app, buffer, range, string_u8_empty);
 }
 
-CUSTOM_COMMAND_SIG(backspace_alpha_numeric_boundary)
-{
-    Scratch_Block scratch(app);
-    current_view_boundary_delete(app, Scan_Backward,
-                                 push_boundary_list(scratch, boundary_alpha_numeric_unicode));
+// NOTE: A command that calls func with a scan direction and a boundary list
+// made of the remaining arguments.
+#define BOUNDARY_COMMAND(name, func, direction, ...) \
+CUSTOM_COMMAND_SIG(name){ \
+    Scratch_Block scratch(app); \
+    func(app, (direction), push_boundary_list(scratch, __VA_ARGS__)); \
 }
 
-CUSTOM_COMMAND_SIG(delete_alpha_numeric_boundary)
-{
-    Scratch_Block scratch(app);
-    current_view_boundary_delete(app, Scan_Forward,
-                                 push_boundary_list(scratch, boundary_alpha_numeric_unicode));
-}
+BOUNDARY_COMMAND(backspace_alpha_numeric_boundary, current_view_boundary_delete, Scan_Backward, boundary_alpha_numeric_unicode)
+BOUNDARY_COMMAND(delete_alpha_numeric_boundary, current_view_boundary_delete, Scan_Forward, boundary_alpha_numeric_unicode)
 
 function void
 current_view_snipe_delete(Application_Links *app, Scan_Direction direction, Boundary_Function_List funcs){
@@ -166,19 +163,8 @@ current_view_snipe_delete(Application_Links *app, Scan_Direction direction, Boun
     buffer_replace_range(app, buffer, range, string_u8_litexpr(""));
 }
 
-CUSTOM_COMMAND_SIG(snipe_backward_whitespace_or_token_boundary)
-{
-    Scratch_Block scratch(app);
-    current_view_snipe_delete(app, Scan_Backward,
-                              push_boundary_list(scratch, boundary_token, boundary_non_whitespace));
-}
-
-CUSTOM_COMMAND_SIG(snipe_forward_whitespace_or_token_boundary)
-{
-    Scratch_Block scratch(app);
-    current_view_snipe_delete(app, Scan_Forward,
-                              push_boundary_list(scratch, boundary_token, boundary_non_whitespace));
-}
+BOUNDARY_COMMAND(snipe_backward_whitespace_or_token_boundary, current_view_snipe_delete, Scan_Backward, boundary_token, boundary_non_whitespace)
+BOUNDARY_COMMAND(snipe_forward_whitespace_or_token_boundary, current_view_snipe_delete, Scan_Forward, boundary_token, boundary_non_whitespace)
 
 ////////////////////////////////
 
@@ -314,25 +300,16 @@ get_page_jump(Application_Links *app, View_ID view){
     return(rect_height(region)*.9f);
 }
 
-CUSTOM_COMMAND_SIG(move_up)
-{
-    move_vertical_lines(app, -1);
+// NOTE: Moves the cursor of the active view by a number of lines.
+#define MOVE_LINES_COMMAND(name, lines) \
+CUSTOM_COMMAND_SIG(name){ \
+    move_vertical_lines(app, (lines)); \
 }
 
-CUSTOM_COMMAND_SIG(move_down)
-{
-    move_vertical_lines(app, 1);
-}
-
-CUSTOM_COMMAND_SIG(move_up_10)
-{
-    move_vertical_lines(app, -10);
-}
-
-CUSTOM_COMMAND_SIG(move_down_10)
-{
-    move_vertical_lines(app, 10);
-}
+MOVE_LINES_COMMAND(move_up, -1)
+MOVE_LINES_COMMAND(move_down, 1)
+MOVE_LINES_COMMAND(move_up_10, -10)
+MOVE_LINES_COMMAND(move_down_10, 10)
 
 CUSTOM_COMMAND_SIG(move_down_textual)
 {
@@ -378,35 +355,18 @@ seek_blank_line(Application_Links *app, Scan_Direction direction, Position_Withi
     no_mark_snap_to_cursor_if_shift(app, view);
 }
 
-CUSTOM_COMMAND_SIG(move_up_to_blank_line)
-{
-    seek_blank_line(app, Scan_Backward, PositionWithinLine_Start);
+// NOTE: Moves the cursor to the next blank line in a direction.
+#define SEEK_BLANK_LINE_COMMAND(name, direction, position) \
+CUSTOM_COMMAND_SIG(name){ \
+    seek_blank_line(app, (direction), (position)); \
 }
 
-CUSTOM_COMMAND_SIG(move_down_to_blank_line)
-{
-    seek_blank_line(app, Scan_Forward, PositionWithinLine_Start);
-}
-
-CUSTOM_COMMAND_SIG(move_up_to_blank_line_skip_whitespace)
-{
-    seek_blank_line(app, Scan_Backward, PositionWithinLine_SkipLeadingWhitespace);
-}
-
-CUSTOM_COMMAND_SIG(move_down_to_blank_line_skip_whitespace)
-{
-    seek_blank_line(app, Scan_Forward, PositionWithinLine_SkipLeadingWhitespace);
-}
-
-CUSTOM_COMMAND_SIG(move_up_to_blank_line_end)
-{
-    seek_blank_line(app, Scan_Backward, PositionWithinLine_End);
-}
-
-CUSTOM_COMMAND_SIG(move_down_to_blank_line_end)
-{
-    seek_blank_line(app, Scan_Forward, PositionWithinLine_End);
-}
+SEEK_BLANK_LINE_COMMAND(move_up_to_blank_line, Scan_Backward, PositionWithinLine_Start)
+SEEK_BLANK_LINE_COMMAND(move_down_to_blank_line, Scan_Forward, PositionWithinLine_Start)
+SEEK_BLANK_LINE_COMMAND(move_up_to_blank_line_skip_whitespace, Scan_Backward, PositionWithinLine_SkipLeadingWhitespace)
+SEEK_BLANK_LINE_COMMAND(move_down_to_blank_line_skip_whitespace, Scan_Forward, PositionWithinLine_SkipLeadingWhitespace)
+SEEK_BLANK_LINE_COMMAND(move_up_to_blank_line_end, Scan_Backward, PositionWithinLine_End)
+SEEK_BLANK_LINE_COMMAND(move_down_to_blank_line_end, Scan_Forward, PositionWithinLine_End)
 
 CUSTOM_COMMAND_SIG(move_left)
 {
@@ -432,67 +392,16 @@ current_view_scan_move(Application_Links *app, Scan_Direction direction, Boundar
     no_mark_snap_to_cursor_if_shift(app, view);
 }
 
-CUSTOM_COMMAND_SIG(move_right_whitespace_boundary)
-{
-    Scratch_Block scratch(app);
-    current_view_scan_move(app, Scan_Forward,
-                           push_boundary_list(scratch, boundary_non_whitespace));
-}
-
-CUSTOM_COMMAND_SIG(move_left_whitespace_boundary)
-{
-    Scratch_Block scratch(app);
-    current_view_scan_move(app, Scan_Backward,
-                           push_boundary_list(scratch, boundary_non_whitespace));
-}
-
-CUSTOM_COMMAND_SIG(move_right_token_boundary)
-{
-    Scratch_Block scratch(app);
-    current_view_scan_move(app, Scan_Forward, push_boundary_list(scratch, boundary_token));
-}
-
-CUSTOM_COMMAND_SIG(move_left_token_boundary)
-{
-    Scratch_Block scratch(app);
-    current_view_scan_move(app, Scan_Backward, push_boundary_list(scratch, boundary_token));
-}
-
-CUSTOM_COMMAND_SIG(move_right_whitespace_or_token_boundary)
-{
-    Scratch_Block scratch(app);
-    current_view_scan_move(app, Scan_Forward, push_boundary_list(scratch, boundary_token, boundary_non_whitespace));
-}
-
-CUSTOM_COMMAND_SIG(move_left_whitespace_or_token_boundary)
-{
-    Scratch_Block scratch(app);
-    current_view_scan_move(app, Scan_Backward, push_boundary_list(scratch, boundary_token, boundary_non_whitespace));
-}
-
-CUSTOM_COMMAND_SIG(move_right_alpha_numeric_boundary)
-{
-    Scratch_Block scratch(app);
-    current_view_scan_move(app, Scan_Forward, push_boundary_list(scratch, boundary_alpha_numeric));
-}
-
-CUSTOM_COMMAND_SIG(move_left_alpha_numeric_boundary)
-{
-    Scratch_Block scratch(app);
-    current_view_scan_move(app, Scan_Backward, push_boundary_list(scratch, boundary_alpha_numeric));
-}
-
-CUSTOM_COMMAND_SIG(move_right_alpha_numeric_or_camel_boundary)
-{
-    Scratch_Block scratch(app);
-    current_view_scan_move(app, Scan_Forward, push_boundary_list(scratch, boundary_alpha_numeric_camel));
-}
-
-CUSTOM_COMMAND_SIG(move_left_alpha_numeric_or_camel_boundary)
-{
-    Scratch_Block scratch(app);
-    current_view_scan_move(app, Scan_Backward, push_boundary_list(scratch, boundary_alpha_numeric_camel));
-}
+BOUNDARY_COMMAND(move_right_whitespace_boundary, current_view_scan_move, Scan_Forward, boundary_non_whitespace)
+BOUNDARY_COMMAND(move_left_whitespace_boundary, current_view_scan_move, Scan_Backward, boundary_non_whitespace)
+BOUNDARY_COMMAND(move_right_token_boundary, current_view_scan_move, Scan_Forward, boundary_token)
+BOUNDARY_COMMAND(move_left_token_boundary, current_view_scan_move, Scan_Backward, boundary_token)
+BOUNDARY_COMMAND(move_right_whitespace_or_token_boundary, current_view_scan_move, Scan_Forward, boundary_token, boundary_non_whitespace)
+BOUNDARY_COMMAND(move_left_whitespace_or_token_boundary, current_view_scan_move, Scan_Backward, boundary_token, boundary_non_whitespace)
+BOUNDARY_COMMAND(move_right_alpha_numeric_boundary, current_view_scan_move, Scan_Forward, boundary_alpha_numeric)
+BOUNDARY_COMMAND(move_left_alpha_numeric_boundary, current_view_scan_move, Scan_Backward, boundary_alpha_numeric)
+BOUNDARY_COMMAND(move_right_alpha_numeric_or_camel_boundary, current_view_scan_move, Scan_Forward, boundary_alpha_numeric_camel)
+BOUNDARY_COMMAND(move_left_alpha_numeric_or_camel_boundary, current_view_scan_move, Scan_Backward, boundary_alpha_numeric_camel)
 
 ////////////////////////////////
 
@@ -631,29 +540,17 @@ CUSTOM_COMMAND_SIG(close_panel)
 
 ////////////////////////////////
 
-CUSTOM_COMMAND_SIG(show_scrollbar)
-{
-    View_ID view = get_active_view(app, Access_Always);
-    view_set_setting(app, view, ViewSetting_ShowScrollbar, true);
+// NOTE: Sets a setting of the active view.
+#define VIEW_SETTING_COMMAND(name, setting, value) \
+CUSTOM_COMMAND_SIG(name){ \
+    View_ID view = get_active_view(app, Access_Always); \
+    view_set_setting(app, view, (setting), (value)); \
 }
 
-CUSTOM_COMMAND_SIG(hide_scrollbar)
-{
-    View_ID view = get_active_view(app, Access_Always);
-    view_set_setting(app, view, ViewSetting_ShowScrollbar, false);
-}
-
-CUSTOM_COMMAND_SIG(show_filebar)
-{
-    View_ID view = get_active_view(app, Access_Always);
-    view_set_setting(app, view, ViewSetting_ShowFileBar, true);
-}
-
-CUSTOM_COMMAND_SIG(hide_filebar)
-{
-    View_ID view = get_active_view(app, Access_Always);
-    view_set_setting(app, view, ViewSetting_ShowFileBar, false);
-}
+VIEW_SETTING_COMMAND(show_scrollbar, ViewSetting_ShowScrollbar, true)
+VIEW_SETTING_COMMAND(hide_scrollbar, ViewSetting_ShowScrollbar, false)
+VIEW_SETTING_COMMAND(show_filebar, ViewSetting_ShowFileBar, true)
+VIEW_SETTING_COMMAND(hide_filebar, ViewSetting_ShowFileBar, false)
 
 CUSTOM_COMMAND_SIG(toggle_filebar)
 {
@@ -1034,25 +931,16 @@ isearch_identifier(Application_Links *app, Scan_Direction scan){
     isearch(app, scan, range.first, query);
 }
 
-CUSTOM_COMMAND_SIG(search)
-{
-    isearch(app, Scan_Forward);
+// NOTE: An incremental search command: func is isearch or isearch_identifier.
+#define SEARCH_COMMAND(name, func, direction) \
+CUSTOM_COMMAND_SIG(name){ \
+    func(app, (direction)); \
 }
 
-CUSTOM_COMMAND_SIG(reverse_search)
-{
-    isearch(app, Scan_Backward);
-}
-
-CUSTOM_COMMAND_SIG(search_identifier)
-{
-    isearch_identifier(app, Scan_Forward);
-}
-
-CUSTOM_COMMAND_SIG(reverse_search_identifier)
-{
-    isearch_identifier(app, Scan_Backward);
-}
+SEARCH_COMMAND(search, isearch, Scan_Forward)
+SEARCH_COMMAND(reverse_search, isearch, Scan_Backward)
+SEARCH_COMMAND(search_identifier, isearch_identifier, Scan_Forward)
+SEARCH_COMMAND(reverse_search_identifier, isearch_identifier, Scan_Backward)
 
 struct String_Pair{
     b32 valid;

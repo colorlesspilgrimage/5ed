@@ -484,25 +484,16 @@ goto_next_or_prev_jump(Application_Links *app, b32 prev, b32 skip_sub_errors){
     }
 }
 
-CUSTOM_COMMAND_SIG(goto_next_jump)
-{
-    goto_next_or_prev_jump(app, false, true);
+// NOTE: The goto next/prev jump commands: prev, then skip_sub_errors.
+#define GOTO_JUMP_COMMAND(name, prev, skip_sub_errors) \
+CUSTOM_COMMAND_SIG(name){ \
+    goto_next_or_prev_jump(app, (prev), (skip_sub_errors)); \
 }
 
-CUSTOM_COMMAND_SIG(goto_prev_jump)
-{
-    goto_next_or_prev_jump(app, true, true);
-}
-
-CUSTOM_COMMAND_SIG(goto_next_jump_no_skips)
-{
-    goto_next_or_prev_jump(app, false, false);
-}
-
-CUSTOM_COMMAND_SIG(goto_prev_jump_no_skips)
-{
-    goto_next_or_prev_jump(app, true, false);
-}
+GOTO_JUMP_COMMAND(goto_next_jump, false, true)
+GOTO_JUMP_COMMAND(goto_prev_jump, true, true)
+GOTO_JUMP_COMMAND(goto_next_jump_no_skips, false, false)
+GOTO_JUMP_COMMAND(goto_prev_jump_no_skips, true, false)
 
 CUSTOM_COMMAND_SIG(goto_first_jump)
 {

@@ -38,9 +38,10 @@ EOF
 # A definition is a line that starts with a command signature.
 # Text can follow the signature, for example "{" or a comment.
 # A line with ";" after the signature is a declaration, not a definition.
+# A line that ends with "\" is part of a family macro (see below).
 sig='^[[:space:]]*CUSTOM_(UI_)?COMMAND_SIG[[:space:]]*\([[:space:]]*[A-Za-z0-9_]+[[:space:]]*\)'
 grep -rhE "$sig" "$ROOT/src/custom" --include='*.cpp' --include='*.h' \
-    | grep -vE "$sig[[:space:]]*;" > "$TMP/def_raw.txt" || true
+    | grep -vE "$sig[[:space:]]*;" | grep -vE '\\[[:space:]]*$' > "$TMP/def_raw.txt" || true
 : > "$TMP/defs"
 while IFS= read -r line; do
     [ -n "$line" ] || continue
@@ -54,6 +55,66 @@ while IFS= read -r line; do
     name=${name//[[:space:]]/}
     printf '%s %s\n' "$name" "$kind" >> "$TMP/defs"
 done < "$TMP/def_raw.txt"
+
+# A family macro defines a command: a #define whose first parameter is the
+# command name and whose body has CUSTOM_COMMAND_SIG(<that parameter>) or
+# CUSTOM_UI_COMMAND_SIG(<that parameter>) followed by "{". A line that starts
+# with the macro name and has the command name as the first argument is a
+# definition. A macro with the signature followed by ";" only declares.
+find "$ROOT/src/custom" \( -name '*.cpp' -o -name '*.h' \) -print0 | sort -z \
+    | xargs -0 awk '
+FNR == 1 { in_def = 0 }
+{
+    line = $0
+    sub(/\r$/, "", line)
+    if (in_def){
+        buf = buf " " line
+    }
+    else if (line ~ /^[ \t]*#[ \t]*define[ \t]+[A-Za-z_][A-Za-z0-9_]*\(/){
+        buf = line
+        in_def = 1
+    }
+    else{
+        next
+    }
+    if (buf ~ /\\$/){
+        sub(/\\$/, "", buf)
+        next
+    }
+    in_def = 0
+    m = buf
+    sub(/^[ \t]*#[ \t]*define[ \t]+/, "", m)
+    macro = m
+    sub(/\(.*/, "", macro)
+    params = m
+    sub(/^[A-Za-z0-9_]*\(/, "", params)
+    sub(/\).*/, "", params)
+    first = params
+    sub(/,.*/, "", first)
+    gsub(/[ \t]/, "", first)
+    body = m
+    sub(/^[A-Za-z0-9_]*\([^)]*\)/, "", body)
+    if (first == ""){
+        next
+    }
+    if (body ~ ("CUSTOM_UI_COMMAND_SIG[ \t]*\\([ \t]*" first "[ \t]*\\)[ \t]*\\{")){
+        print macro, "true"
+    }
+    else if (body ~ ("CUSTOM_COMMAND_SIG[ \t]*\\([ \t]*" first "[ \t]*\\)[ \t]*\\{")){
+        print macro, "false"
+    }
+}' > "$TMP/families" || true
+while read -r macro kind; do
+    [ -n "$macro" ] || continue
+    grep -rhE "^[[:space:]]*$macro[[:space:]]*\([[:space:]]*[A-Za-z0-9_]+[[:space:]]*[,)]" \
+        "$ROOT/src/custom" --include='*.cpp' --include='*.h' > "$TMP/family_raw.txt" || true
+    while IFS= read -r line; do
+        name=${line#*(}
+        name=${name%%[,)]*}
+        name=${name//[[:space:]]/}
+        printf '%s %s\n' "$name" "$kind" >> "$TMP/defs"
+    done < "$TMP/family_raw.txt"
+done < "$TMP/families"
 sort -o "$TMP/defs" "$TMP/defs"
 
 # List lines are COMMAND(name, true|false, "description").
