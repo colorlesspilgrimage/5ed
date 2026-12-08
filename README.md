@@ -18,6 +18,8 @@ The build writes one executable, `build/5ed`. It also copies `ship_files/` besid
 
 The command line options `-d` and `-D` are gone. 5ed ignores each of them and the path after it. Files after that path open as usual. After any other unknown option, 5ed ignores all remaining arguments.
 
+The self profiler is gone. The commands `profile_clear`, `profile_disable`, `profile_enable` and `profile_inspect` no longer exist. No default binding used them. A `bindings.5ed` that names one of them gets the "Invalid command" error from the bindings loader.
+
 Source layout: `src/base`, `src/core`, `src/custom`, `src/platform`. The compile line uses one include root, `-I src`.
 
 Config, bindings, themes and projects are `*.5ed` files. 5ed looks in this order. First, the loaded project's directory. Next, the config directory. Next, the data directory. Last, the directory that holds the binary. The config directory is `$XDG_CONFIG_HOME/5ed` when that variable is set and starts with `/`. Otherwise it is `~/.config/5ed`. The data directory is `$XDG_DATA_HOME/5ed` when that variable is set and starts with `/`. Otherwise it is `~/.local/share/5ed`. 5ed uses `$HOME` only when it starts with `/`. 5ed does not read `~/.5ed/`. Move files from that folder. The option `-U <dir>` replaces the config directory.
