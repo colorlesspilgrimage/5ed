@@ -1660,7 +1660,13 @@ no_mark_snap_to_cursor(Application_Links *app, View_ID view_id){
 function void
 no_mark_snap_to_cursor_if_shift(Application_Links *app, View_ID view_id){
     Scratch_Block scratch(app);
+    // The modifiers of the key that ran the command. The keyboard state at this moment can differ
+    // when 5ed is busy: Shift can be up again by the time the command runs.
     Input_Modifier_Set mods = system_get_keyboard_modifiers(scratch);
+    User_Input input = api_models(app)->current_input;
+    if (input.event.kind == InputEventKind_KeyStroke){
+        mods = input.event.key.modifiers;
+    }
     if (has_modifier(&mods, KeyCode_Shift)){
         no_mark_snap_to_cursor(app, view_id);
     }
