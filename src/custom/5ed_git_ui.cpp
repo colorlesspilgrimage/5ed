@@ -3,6 +3,12 @@
 // default_view_input_handler sends the keys here.
 
 global char *git_box_names[GIT_BOX_COUNT] = { (char*)"Status", (char*)"Files", (char*)"Branches", (char*)"Commits", (char*)"Stash" };
+function void git_search_next(Git_Panel *panel);
+function void git_staging_close(Git_Panel *panel);
+function void git_staging_reload(Git_Panel *panel);
+function void git_staging_select(Git_Panel *panel);
+function void git_draw_menu(Application_Links *app, Git_Panel *panel, Face_ID face, Rect_f32 region, f32 cell_w, f32 cell_h, i32 cols, i32 rows);
+
 global char *git_tab_names[GIT_TAB_COUNT] = { (char*)"Branches", (char*)"Remotes", (char*)"Tags" };
 
 // The command that runs on a thread (fetch, pull, push). It is not in the panel because closing
@@ -47,6 +53,7 @@ git_panel_from_view(Application_Links *app, View_ID view){
 
 function void
 git_panel_release(Git_Panel *panel){
+    git_staging_close(panel);
     git_free(&panel->git);
     if (panel->text_ready){
         linalloc_clear(&panel->text_arena);
@@ -135,6 +142,9 @@ git_panel_refresh(Git_Panel *panel){
     free(kept_branch);
     git_clamp_cursors(panel);
     panel->main_dirty = true;
+    if (panel->staging){
+        git_staging_reload(panel);
+    }
 }
 
 ////////////////////////////////
@@ -169,6 +179,7 @@ git_ask(Git_Panel *panel, i32 kind, const char *text, const char *path){
     panel->confirm_kind = kind;
     snprintf(panel->confirm_text, sizeof(panel->confirm_text), "%s", text);
     snprintf(panel->confirm_path, sizeof(panel->confirm_path), "%s", path);
+    panel->confirm_arg[0] = 0;
 }
 
 function char*
@@ -243,7 +254,9 @@ git_help_text(Arena *arena, String_Const_u8 *out){
         "  1 2 3 4 5         go to Status, Files, Branches, Commits, Stash\n"
         "  PageDown PageUp   scroll the box on the right\n"
         "  < >, Home End     first and last line\n"
-        "  Enter             files: open the file     commits: show the files of the commit\n"
+        "  Enter             files: stage by hunk and line     commits: show the files of the commit\n"
+        "  /                 search the box (Enter again: next match)\n"
+        "  x                 a menu of the commands of the box\n"
         "  Escape            leave the files of a commit, or cancel a question\n"
         "\n"
         "Files box\n"
@@ -254,6 +267,7 @@ git_help_text(Arena *arena, String_Const_u8 *out){
         "  d                 discard the changes of the file (asks first)\n"
         "  i                 add a new file to .gitignore\n"
         "  e                 open the file in the editor\n"
+        "  Enter             staging view: j k move, [ ] hunk, a whole hunk, v range, space stage, Tab staged/unstaged\n"
         "\n"
         "Branches box (lists: Branches, Remotes, Tags; [ ] changes it)\n"
         "  space             check out the branch (a remote branch makes a local one)\n"
@@ -263,7 +277,25 @@ git_help_text(Arena *arena, String_Const_u8 *out){
         "  M                 merge the selected branch into the current one\n"
         "  r                 rebase the current branch onto the selected one\n"
         "\n"
+        "Commits box\n"
+        "  space             check out the commit (the head is detached)\n"
+        "  n                 new branch from the commit\n"
+        "  r                 reword (summary and description)\n"
+        "  d                 drop the commit\n"
+        "  s, f              squash or fix up the commit into the one before it\n"
+        "  e                 edit: stop the rebase at the commit (continue with m)\n"
+        "  Ctrl+K, Ctrl+J    move the commit up (newer) or down (older)\n"
+        "  F                 commit the staged changes as a fixup of this commit\n"
+        "  g                 reset the branch to the commit: soft, mixed or hard\n"
+        "  t                 revert the commit\n"
+        "  C, V              mark commits, then pick them onto this branch (cherry-pick)\n"
+        "\n"
+        "Stash box and files box\n"
+        "  s (files)         stash all changes, new files too\n"
+        "  space, g, d       apply, pop and drop the stash\n"
+        "\n"
         "Everywhere\n"
+        "  z                 undo the last move of the branch (reflog)\n"
         "  f p P             fetch, pull, push (these run in the background)\n"
         "  m                 continue, abort or skip a merge, rebase, cherry-pick or revert\n"
         "  Ctrl+R, R         read the repository again\n"
@@ -604,6 +636,16 @@ git_draw_file_row(Application_Links *app, Face_ID face, Git_File *file, b32 in_c
     git_draw_pieces(app, face, x, y, cell_w, cols, pieces, 3);
 }
 
+function b32
+git_is_copied(Git_Panel *panel, Git_Commit *commit){
+    for (i32 i = 0; i < panel->copied_count; i += 1){
+        if (strncmp(panel->copied[i], (char*)commit->hash.str, 40) == 0){
+            return(true);
+        }
+    }
+    return(false);
+}
+
 function void
 git_draw_box_row(Application_Links *app, Git_Panel *panel, Face_ID face, i32 box, i32 index,
                  f32 x, f32 y, f32 cell_w, i32 cols){
@@ -656,7 +698,7 @@ git_draw_box_row(Application_Links *app, Git_Panel *panel, Face_ID face, i32 box
             Git_Commit *commit = &git->commits[index];
             Git_Piece pieces[4];
             i32 n = 0;
-            pieces[n++] = {commit->short_hash, (commit->parent_count > 1) ? git_color_unstaged() : git_color_hash()};
+            pieces[n++] = {commit->short_hash, git_is_copied(panel, commit) ? git_color_title() : (commit->parent_count > 1) ? git_color_unstaged() : git_color_hash()};
             pieces[n++] = {string_u8_litexpr(" "), text};
             if (commit->refs.size > 0){
                 pieces[n++] = {push_u8_stringf(scratch, "(%.*s) ", string_expand(commit->refs)), git_color_staged()};
@@ -708,7 +750,10 @@ git_draw_box(Application_Links *app, Git_Panel *panel, Face_ID face, Face_Metric
     String_Const_u8 title;
     if (box == GIT_BOX_MAIN){
         title = panel->show_help ? string_u8_litexpr("Help") : string_u8_litexpr("Main");
-        if (!panel->show_help){
+        if (panel->staging){
+            title = push_u8_stringf(scratch, "Stage lines: %s (%s)", panel->s_path, panel->sdiff.staged ? "staged, space unstages" : "unstaged, space stages");
+        }
+        else if (!panel->show_help){
             switch (panel->focus){
                 case 0: title = string_u8_litexpr("Status"); break;
                 case 1: title = string_u8_litexpr("Diff"); break;
@@ -756,6 +801,49 @@ git_draw_box(Application_Links *app, Git_Panel *panel, Face_ID face, Face_Metric
     i32 text_cols = Max(0, cols - 1);
     Rect_f32 content = Rf32(rect.x0 + 2.f, y0, rect.x1 - 2.f, rect.y1);
     draw_set_clip(app, content);
+
+    if (box == GIT_BOX_MAIN && panel->staging){
+        Git_Diff *diff = &panel->sdiff;
+        panel->s_page_rows = content_rows;
+        git_staging_select(panel);
+        if (panel->s_cursor < panel->s_scroll){
+            panel->s_scroll = panel->s_cursor;
+        }
+        if (panel->s_cursor >= panel->s_scroll + content_rows){
+            panel->s_scroll = panel->s_cursor - content_rows + 1;
+        }
+        panel->s_scroll = clamp(0, panel->s_scroll, Max(0, diff->line_count - 1));
+        i32 cursor_hunk = git_diff_hunk_of(diff, panel->s_cursor);
+        for (i32 r = 0; r < content_rows; r += 1){
+            i32 i = panel->s_scroll + r;
+            if (i >= diff->line_count){
+                break;
+            }
+            f32 y = y0 + r*cell_h;
+            Rect_f32 row = Rf32(rect.x0 + 2.f, y, rect.x1 - 2.f, y + cell_h);
+            if (i == panel->s_cursor){
+                git_draw_row_background(app, row, true);
+            }
+            else if (panel->s_sel != 0 && panel->s_sel[i]){
+                git_draw_row_background(app, row, false);
+            }
+            else if (panel->s_hunk_mode && cursor_hunk >= 0 && git_diff_hunk_of(diff, i) == cursor_hunk){
+                git_draw_row_background(app, row, false);
+            }
+            String_Const_u8 line = diff->lines[i];
+            ARGB_Color color = git_color_text();
+            if (line.size > 0){
+                u8 ch = line.str[0];
+                if (ch == '+' && !git_starts_with(line, "+++")){ color = git_color_staged(); }
+                else if (ch == '-' && !git_starts_with(line, "---")){ color = git_color_unstaged(); }
+                else if (ch == '@'){ color = git_color_title(); }
+                else if (i < diff->header_count){ color = git_color_header(); }
+            }
+            git_draw_text(app, face, x, y, cell_w, text_cols, line, color);
+        }
+        draw_set_clip(app, clip_prev);
+        return;
+    }
 
     if (box == GIT_BOX_MAIN){
         panel->main_page_rows = content_rows;
@@ -956,7 +1044,10 @@ git_draw_modal_frame(Application_Links *app, Face_ID face, Rect_f32 region, f32 
 function void
 git_draw_modals(Application_Links *app, Git_Panel *panel, Face_ID face, Rect_f32 region,
                 f32 cell_w, f32 cell_h, i32 cols, i32 rows){
-    if (panel->prompt_kind != GitPrompt_None){
+    if (panel->menu_open){
+        git_draw_menu(app, panel, face, region, cell_w, cell_h, cols, rows);
+    }
+    else if (panel->prompt_kind != GitPrompt_None){
         b32 two = (panel->prompt_fields == 2);
         i32 h = two ? 10 : 5;
         Git_Cells c = git_draw_modal_frame(app, face, region, cell_w, cell_h, cols, rows, 64, h, panel->prompt_title);
@@ -989,6 +1080,9 @@ git_draw_modals(Application_Links *app, Git_Panel *panel, Face_ID face, Rect_f32
         git_draw_text(app, face, region.x0 + (c.x0 + 1)*cell_w, region.y0 + (c.y0 + 2)*cell_h, cell_w, w,
                       SCu8((u8*)panel->confirm_path, cstring_length(panel->confirm_path)), git_color_unstaged());
         char *hint = (char*)"Enter or y: yes   Esc or n: no";
+        if (panel->confirm_kind == GitConfirm_Reset){
+            hint = (char*)"s: soft  m: mixed  h: hard  Esc: cancel";
+        }
         if (panel->confirm_kind == GitConfirm_Operation){
             hint = (char*)((panel->git.op == GitOp_Merge || panel->git.op == GitOp_Revert) ? "c: continue   a: abort   Esc: close" : "c: continue   a: abort   s: skip   Esc: close");
         }
@@ -1050,6 +1144,12 @@ git_render(Application_Links *app, Git_Panel *panel, View_ID view_id, Face_ID fa
         else if (git_panel_job.active){
             text = push_u8_stringf(scratch, "Running: %s ...", git_panel_job.result.command);
         }
+        else if (panel->staging){
+            text = string_u8_litexpr("j k: line  [ ]: hunk  a: whole hunk  v: range  space: stage or unstage  Tab: staged or unstaged  Esc: back");
+        }
+        else if (panel->menu_open){
+            text = string_u8_litexpr("j k: move  Enter: do it  Esc: close");
+        }
         else if (panel->focus == 1){
             text = string_u8_litexpr("space: stage  a: all  c: commit  A: amend  d: discard  i: ignore  Enter: open  f p P: fetch pull push  ?: keys  q: close");
         }
@@ -1062,7 +1162,10 @@ git_render(Application_Links *app, Git_Panel *panel, View_ID view_id, Face_ID fa
         }
         else if (panel->focus == 3){
             text = panel->in_commit ? string_u8_litexpr("j k: move  Esc: back to the commits  Tab: next box  ?: keys  q: close")
-                                    : string_u8_litexpr("j k: move  Enter: files of the commit  Tab: next box  ?: keys  q: close");
+                                    : string_u8_litexpr("space: checkout  r: reword  d: drop  s: squash  f: fixup  e: edit  g: reset  t: revert  C V: copy paste  Enter: files  ?: keys");
+        }
+        else if (panel->focus == 4){
+            text = string_u8_litexpr("space: apply  g: pop  d: drop  s in Files: stash changes  z: undo  ?: keys  q: close");
         }
         else{
             text = string_u8_litexpr("j k: move  Tab: next box  1-5: go to box  PgUp PgDn: scroll  R: refresh  ?: keys  q: close");
@@ -1078,6 +1181,9 @@ git_render(Application_Links *app, Git_Panel *panel, View_ID view_id, Face_ID fa
 function void
 git_focus(Git_Panel *panel, i32 box){
     box = clamp(0, box, GIT_BOX_COUNT - 1);
+    if (panel->staging){
+        git_staging_close(panel);
+    }
     if (box != panel->focus || panel->show_help){
         panel->focus = box;
         panel->show_help = false;
@@ -1510,11 +1616,330 @@ git_do_operation(Git_Panel *panel, i32 action){
     git_run_and_report(panel, &c);
 }
 
+
+////////////////////////////////
+// History: the commits box and the stash box
+
+function void git_prompt_clear(Git_Panel *panel);
+function void git_prompt_insert(Git_Panel *panel, String_Const_u8 text);
+
+function Git_Commit*
+git_selected_commit(Git_Panel *panel){
+    if (panel->in_commit || panel->cursor[3] < 0 || panel->cursor[3] >= panel->git.commit_count){
+        return(0);
+    }
+    return(&panel->git.commits[panel->cursor[3]]);
+}
+
+function Git_Commit*
+git_find_commit(Git_Panel *panel, char *hash){
+    for (i32 i = 0; i < panel->git.commit_count; i += 1){
+        if (strncmp((char*)panel->git.commits[i].hash.str, hash, 40) == 0){
+            return(&panel->git.commits[i]);
+        }
+    }
+    return(0);
+}
+
+// A question about a commit: the text of the line shows, the hash is kept for the answer.
+function void
+git_ask_commit(Git_Panel *panel, i32 kind, const char *text, Git_Commit *commit){
+    char shown[300];
+    snprintf(shown, sizeof(shown), "%.*s %.*s", string_expand(commit->short_hash), string_expand(commit->subject));
+    git_ask(panel, kind, text, shown);
+    git_copy_name(commit->hash, panel->confirm_arg, sizeof(panel->confirm_arg));
+}
+
+// Changing the commits of a branch is an interactive rebase. It needs a branch with no unfinished
+// operation, and no merge commit on the way (a rebase would flatten it).
+function b32
+git_history_guard(Git_Panel *panel, Git_Commit *commit){
+    Git_State *git = &panel->git;
+    if (commit == 0){
+        return(false);
+    }
+    if (git->op != GitOp_None){
+        git_say(panel, (char*)"Finish the unfinished operation first (m)");
+        return(false);
+    }
+    i32 index = (i32)(commit - git->commits);
+    for (i32 i = 0; i <= index; i += 1){
+        if (git->commits[i].parent_count > 1){
+            git_say(panel, (char*)"There is a merge commit in the way: a rebase would flatten it. Use the shell for this");
+            return(false);
+        }
+    }
+    return(true);
+}
+
+function b32
+git_edit_commit(Git_Panel *panel, Git_Commit *commit, i32 action, char *message){
+    if (!git_history_guard(panel, commit)){
+        return(false);
+    }
+    Git_Result result;
+    b32 ok = git_history_edit(&panel->git, commit, action, message, &result);
+    git_after_op(panel, &result);
+    if (ok){
+        panel->main_dirty = true;
+    }
+    return(ok);
+}
+
+function void
+git_ask_history_edit(Git_Panel *panel, i32 kind, const char *text){
+    Git_Commit *commit = git_selected_commit(panel);
+    if (commit == 0 || !git_history_guard(panel, commit)){
+        return;
+    }
+    git_ask_commit(panel, kind, text, commit);
+}
+
+function void
+git_edit_selected(Git_Panel *panel){
+    Git_Commit *commit = git_selected_commit(panel);
+    if (commit != 0){
+        git_edit_commit(panel, commit, GitEdit_Edit, 0);
+        if (panel->git.op == GitOp_Rebase){
+            git_say(panel, (char*)"The rebase stopped at the commit. Change it, then press m and c to continue");
+        }
+    }
+}
+
+function void
+git_move_commit(Git_Panel *panel, b32 newer){
+    Git_Commit *commit = git_selected_commit(panel);
+    if (commit == 0){
+        return;
+    }
+    i32 index = panel->cursor[3];
+    if (newer ? (index == 0) : (index + 1 >= panel->git.commit_count)){
+        git_say(panel, (char*)(newer ? "That is the newest commit" : "That is the oldest commit that is shown"));
+        return;
+    }
+    git_edit_commit(panel, commit, newer ? GitEdit_MoveNewer : GitEdit_MoveOlder, 0);
+    // The commit moved; the cursor goes with it.
+    if (panel->git.op == GitOp_None){
+        panel->cursor[3] = clamp(0, index + (newer ? -1 : 1), Max(0, panel->git.commit_count - 1));
+        panel->main_dirty = true;
+    }
+}
+
+function void
+git_open_reword_prompt(Git_Panel *panel){
+    Git_Commit *commit = git_selected_commit(panel);
+    if (commit == 0 || !git_history_guard(panel, commit)){
+        return;
+    }
+    Arena arena = make_arena_system(KB(64));
+    String_Const_u8 message = git_commit_message(&arena, &panel->git, commit);
+    String_Const_u8 summary = message;
+    String_Const_u8 description = {};
+    u64 line = string_find_first(message, '\n');
+    if (line < message.size){
+        summary = string_prefix(message, line);
+        description = string_skip(message, line + 1);
+        while (description.size > 0 && (description.str[0] == '\n' || description.str[0] == '\r')){
+            description = string_skip(description, 1);
+        }
+    }
+    git_prompt_clear(panel);
+    panel->prompt_kind = GitPrompt_Reword;
+    snprintf(panel->prompt_title, sizeof(panel->prompt_title), "Reword: summary");
+    panel->prompt_fields = 2;
+    panel->prompt_field = 1;
+    git_prompt_insert(panel, description);
+    panel->prompt_field = 0;
+    git_prompt_insert(panel, summary);
+    git_copy_name(commit->hash, panel->prompt_arg, sizeof(panel->prompt_arg));
+    linalloc_clear(&arena);
+}
+
+function void
+git_checkout_commit(Git_Panel *panel){
+    Git_Commit *commit = git_selected_commit(panel);
+    if (commit == 0){
+        return;
+    }
+    char hash[64];
+    git_copy_name(commit->hash, hash, sizeof(hash));
+    Git_Command c;
+    git_cmd_checkout(&c, hash);
+    git_run_and_report(panel, &c);
+}
+
+function void
+git_new_branch_from_commit(Git_Panel *panel){
+    Git_Commit *commit = git_selected_commit(panel);
+    if (commit == 0){
+        return;
+    }
+    char start[64];
+    git_copy_name(commit->hash, start, sizeof(start));
+    char title[128];
+    snprintf(title, sizeof(title), "New branch from %.*s", string_expand(commit->short_hash));
+    git_open_name_prompt(panel, GitPrompt_NewBranch, title, start, "");
+}
+
+function void
+git_toggle_copy(Git_Panel *panel){
+    Git_Commit *commit = git_selected_commit(panel);
+    if (commit == 0){
+        return;
+    }
+    char hash[64];
+    git_copy_name(commit->hash, hash, sizeof(hash));
+    for (i32 i = 0; i < panel->copied_count; i += 1){
+        if (strcmp(panel->copied[i], hash) == 0){
+            for (i32 k = i + 1; k < panel->copied_count; k += 1){
+                memcpy(panel->copied[k - 1], panel->copied[k], sizeof(panel->copied[0]));
+            }
+            panel->copied_count -= 1;
+            return;
+        }
+    }
+    if (panel->copied_count >= GIT_COPY_MAX){
+        git_say(panel, (char*)"Too many commits are marked");
+        return;
+    }
+    memcpy(panel->copied[panel->copied_count], hash, sizeof(panel->copied[0]));
+    panel->copied_count += 1;
+    char text[100];
+    snprintf(text, sizeof(text), "%d commit%s marked. V picks them onto the current branch", panel->copied_count, (panel->copied_count == 1) ? "" : "s");
+    git_say(panel, text);
+}
+
+function void
+git_paste_commits(Git_Panel *panel){
+    if (panel->copied_count == 0){
+        git_say(panel, (char*)"No commit is marked. Mark commits with C");
+        return;
+    }
+    // Oldest first: the order of the list, bottom up; commits that are not in the list go first.
+    char *order[GIT_COPY_MAX];
+    i32 count = 0;
+    for (i32 i = 0; i < panel->copied_count; i += 1){
+        if (git_find_commit(panel, panel->copied[i]) == 0){
+            order[count++] = panel->copied[i];
+        }
+    }
+    for (i32 i = panel->git.commit_count - 1; i >= 0; i -= 1){
+        if (git_is_copied(panel, &panel->git.commits[i])){
+            for (i32 k = 0; k < panel->copied_count; k += 1){
+                if (strncmp(panel->copied[k], (char*)panel->git.commits[i].hash.str, 40) == 0){
+                    order[count++] = panel->copied[k];
+                }
+            }
+        }
+    }
+    Git_Command c;
+    git_cmd_cherry_pick(&c, order, count);
+    if (git_run_and_report(panel, &c)){
+        panel->copied_count = 0;
+    }
+}
+
+function void
+git_ask_reset(Git_Panel *panel){
+    Git_Commit *commit = git_selected_commit(panel);
+    if (commit != 0){
+        git_ask_commit(panel, GitConfirm_Reset, "Reset the current branch to:", commit);
+    }
+}
+
+function void
+git_do_reset(Git_Panel *panel, i32 mode){
+    char hash[64];
+    snprintf(hash, sizeof(hash), "%s", panel->confirm_arg);
+    if (mode == GitReset_Hard){
+        // Uncommitted work is lost with a hard reset: ask again.
+        Git_Commit *commit = git_find_commit(panel, hash);
+        if (commit != 0){
+            git_ask_commit(panel, GitConfirm_ResetHard, "HARD reset. Uncommitted changes are lost. Reset to:", commit);
+        }
+        return;
+    }
+    panel->confirm_kind = GitConfirm_None;
+    Git_Command c;
+    git_cmd_reset(&c, mode, hash);
+    git_run_and_report(panel, &c);
+}
+
+function void
+git_ask_undo(Git_Panel *panel){
+    Git_Command c;
+    char what[256], from[256];
+    if (!git_undo_command(&panel->git, &c, what, sizeof(what), from, sizeof(from))){
+        git_say(panel, (char*)"Nothing to undo: the reflog is empty");
+        return;
+    }
+    char text[300];
+    snprintf(text, sizeof(text), "Undo the last move of the branch (%s)?", from[0] != 0 ? "back to the branch it left" : (strncmp(what, "commit", 6) == 0 ? "the changes stay staged" : "git reset --keep"));
+    git_ask(panel, GitConfirm_Undo, text, what);
+}
+
+function void
+git_selected_stash_name(Git_Panel *panel, char *out, i32 max){
+    out[0] = 0;
+    if (panel->cursor[4] >= 0 && panel->cursor[4] < panel->git.stash_count){
+        git_copy_name(panel->git.stashes[panel->cursor[4]].name, out, max);
+    }
+}
+
+function void
+git_stash_apply_selected(Git_Panel *panel, b32 pop){
+    char name[64];
+    git_selected_stash_name(panel, name, sizeof(name));
+    if (name[0] == 0){
+        return;
+    }
+    Git_Command c;
+    git_cmd_stash_apply(&c, name, pop);
+    git_run_and_report(panel, &c);
+}
+
+function void
+git_ask_stash_drop(Git_Panel *panel){
+    char name[64];
+    git_selected_stash_name(panel, name, sizeof(name));
+    if (name[0] == 0){
+        return;
+    }
+    git_ask(panel, GitConfirm_StashDrop, "Drop the stash? It cannot be undone.", name);
+    snprintf(panel->confirm_arg, sizeof(panel->confirm_arg), "%s", name);
+}
+
+function void
+git_open_stash_prompt(Git_Panel *panel){
+    if (panel->git.file_count == 0){
+        git_say(panel, (char*)"There are no changes to stash");
+        return;
+    }
+    git_open_name_prompt(panel, GitPrompt_Stash, "Stash all changes (message, optional)", "", "");
+}
+
+function void
+git_fixup_commit_prompt(Git_Panel *panel){
+    Git_Commit *commit = git_selected_commit(panel);
+    if (commit == 0){
+        return;
+    }
+    if (!git_any_staged(panel)){
+        git_say(panel, (char*)"Nothing is staged. Stage the changes first, then press F");
+        return;
+    }
+    char hash[64];
+    git_copy_name(commit->hash, hash, sizeof(hash));
+    Git_Command c;
+    git_cmd_fixup_commit(&c, hash);
+    git_run_and_report(panel, &c);
+}
+
 function void
 git_confirm_yes(Git_Panel *panel){
     i32 kind = panel->confirm_kind;
-    if (kind == GitConfirm_Operation){
-        return; // c, a and s answer this one
+    if (kind == GitConfirm_Operation || kind == GitConfirm_Reset){
+        return; // c, a and s (s, m and h) answer these
     }
     char path[sizeof(panel->confirm_path)];
     snprintf(path, sizeof(path), "%s", panel->confirm_path);
@@ -1589,6 +2014,40 @@ git_confirm_yes(Git_Panel *panel){
             *space = 0;
             git_cmd_push(&c, false, path, space + 1);
             git_start_job(panel, &c, GitJob_Push);
+        }break;
+        case GitConfirm_ResetHard:
+        {
+            git_cmd_reset(&c, GitReset_Hard, panel->confirm_arg);
+            git_run_and_report(panel, &c);
+        }break;
+        case GitConfirm_Revert:
+        {
+            Git_Commit *commit = git_find_commit(panel, panel->confirm_arg);
+            git_cmd_revert(&c, panel->confirm_arg, commit != 0 && commit->parent_count > 1);
+            git_run_and_report(panel, &c);
+        }break;
+        case GitConfirm_Drop:
+        case GitConfirm_Squash:
+        case GitConfirm_Fixup:
+        {
+            Git_Commit *commit = git_find_commit(panel, panel->confirm_arg);
+            if (commit == 0){
+                git_say(panel, (char*)"The history changed. Nothing was done");
+                return;
+            }
+            git_edit_commit(panel, commit, (kind == GitConfirm_Drop) ? GitEdit_Drop : (kind == GitConfirm_Squash) ? GitEdit_Squash : GitEdit_Fixup, 0);
+        }break;
+        case GitConfirm_StashDrop:
+        {
+            git_cmd_stash_drop(&c, panel->confirm_arg);
+            git_run_and_report(panel, &c);
+        }break;
+        case GitConfirm_Undo:
+        {
+            char what[256], from[256];
+            if (git_undo_command(&panel->git, &c, what, sizeof(what), from, sizeof(from))){
+                git_run_and_report(panel, &c);
+            }
         }break;
         case GitConfirm_ForcePush:
         {
@@ -1728,6 +2187,14 @@ git_prompt_vertical(Git_Panel *panel, i32 dir){
 function void
 git_prompt_submit(Git_Panel *panel){
     Git_Result result;
+    if (panel->prompt_kind == GitPrompt_Search){
+        i32 n = Min(panel->prompt_len[0], (i32)sizeof(panel->search) - 1);
+        block_copy(panel->search, panel->prompt_text[0], n);
+        panel->search[n] = 0;
+        git_prompt_clear(panel);
+        git_search_next(panel);
+        return;
+    }
     if (panel->prompt_kind == GitPrompt_NewBranch || panel->prompt_kind == GitPrompt_RenameBranch){
         char name[512];
         i32 n = Min(panel->prompt_len[0], (i32)sizeof(name) - 1);
@@ -1762,6 +2229,31 @@ git_prompt_submit(Git_Panel *panel){
         if (ok){
             git_cursor_to_head(panel);
         }
+        return;
+    }
+    if (panel->prompt_kind == GitPrompt_Reword){
+        if (panel->prompt_len[0] == 0){
+            git_say(panel, (char*)"The summary is empty");
+            return;
+        }
+        Git_Commit *commit = git_find_commit(panel, panel->prompt_arg);
+        if (commit == 0){
+            git_prompt_clear(panel);
+            git_say(panel, (char*)"The history changed. Nothing was done");
+            return;
+        }
+        static char message[2*GIT_PROMPT_MAX + 8];
+        snprintf(message, sizeof(message), "%s%s%s", panel->prompt_text[0], (panel->prompt_len[1] > 0) ? "\n\n" : "", panel->prompt_text[1]);
+        if (git_edit_commit(panel, commit, GitEdit_Reword, message)){
+            git_prompt_clear(panel);
+        }
+        return;
+    }
+    if (panel->prompt_kind == GitPrompt_Stash){
+        Git_Command c;
+        git_cmd_stash_push(&c, panel->prompt_text[0]);
+        git_prompt_clear(panel);
+        git_run_and_report(panel, &c);
         return;
     }
     String_Const_u8 summary = SCu8((u8*)panel->prompt_text[0], (u64)panel->prompt_len[0]);
@@ -1893,7 +2385,12 @@ git_modal_input(Application_Links *app, Git_Panel *panel, User_Input *input){
             }
             else if (event->text.string.size == 1){
                 u8 c = event->text.string.str[0];
-                if (panel->confirm_kind == GitConfirm_Operation){
+                if (panel->confirm_kind == GitConfirm_Reset){
+                    if (c == 's'){ git_do_reset(panel, GitReset_Soft); }
+                    else if (c == 'm'){ git_do_reset(panel, GitReset_Mixed); }
+                    else if (c == 'h'){ git_do_reset(panel, GitReset_Hard); }
+                }
+                else if (panel->confirm_kind == GitConfirm_Operation){
                     if (c == 'c'){ git_do_operation(panel, 0); }
                     else if (c == 'a'){ git_do_operation(panel, 1); }
                     else if (c == 's'){ git_do_operation(panel, 2); }
@@ -1963,11 +2460,578 @@ git_leave_commit(Git_Panel *panel){
 
 function void git_close(Application_Links *app, Git_Panel *panel);
 
+
+////////////////////////////////
+// The staging view: stage and unstage by hunk and by line
+
+function void
+git_staging_close(Git_Panel *panel){
+    git_diff_free(&panel->sdiff);
+    free(panel->s_sel);
+    panel->s_sel = 0;
+    panel->staging = false;
+    panel->main_dirty = true;
+}
+
+// Reads the diff of the file again (after a change, or when the other side is shown).
+function b32
+git_staging_load(Git_Panel *panel, b32 staged){
+    Git_File *file = git_find_file_by_path(panel, panel->s_path);
+    if (file == 0 || file->kind != GitFile_Tracked){
+        return(false);
+    }
+    if (!git_diff_load(&panel->git, file, staged, &panel->sdiff) || panel->sdiff.hunk_count == 0){
+        return(false);
+    }
+    free(panel->s_sel);
+    panel->s_sel = (b32*)calloc((size_t)panel->sdiff.line_count + 1, sizeof(b32));
+    return(true);
+}
+
+// The first line of the diff that can be chosen: the first changed line.
+function i32
+git_staging_first_change(Git_Diff *diff, i32 from){
+    for (i32 i = from; i < diff->line_count; i += 1){
+        if (git_diff_is_change(diff, i)){
+            return(i);
+        }
+    }
+    return(from);
+}
+
+function void
+git_staging_clamp(Git_Panel *panel){
+    Git_Diff *diff = &panel->sdiff;
+    panel->s_cursor = clamp(diff->header_count, panel->s_cursor, Max(diff->header_count, diff->line_count - 1));
+    if (panel->s_anchor >= diff->line_count){
+        panel->s_anchor = -1;
+    }
+}
+
+function void
+git_staging_reload(Git_Panel *panel){
+    b32 staged = panel->sdiff.staged;
+    i32 cursor = panel->s_cursor;
+    Git_File *file = git_find_file_by_path(panel, panel->s_path);
+    if (file == 0){
+        git_staging_close(panel);
+        return;
+    }
+    if (!git_staging_load(panel, staged)){
+        // This side has no changes left: the other side, or the panel goes back to the file list.
+        b32 other_has = staged ? git_file_has_unstaged(file) : git_file_has_staged(file);
+        if (!other_has || !git_staging_load(panel, !staged)){
+            git_staging_close(panel);
+            return;
+        }
+    }
+    panel->s_cursor = git_staging_first_change(&panel->sdiff, Min(cursor, panel->sdiff.line_count - 1));
+    panel->s_anchor = -1;
+    git_staging_clamp(panel);
+}
+
+function void
+git_staging_open(Git_Panel *panel){
+    Git_File *file = git_selected_file(panel);
+    if (file == 0 || panel->in_commit){
+        return;
+    }
+    if (file->kind == GitFile_Untracked){
+        git_say(panel, (char*)"A new file has no hunks. Stage the whole file with space");
+        return;
+    }
+    if (file->kind == GitFile_Conflict){
+        git_say(panel, (char*)"Resolve the conflict in the editor (e), then stage the file");
+        return;
+    }
+    snprintf(panel->s_path, sizeof(panel->s_path), "%s", (char*)file->path.str);
+    b32 staged = !git_file_has_unstaged(file);
+    if (!git_staging_load(panel, staged)){
+        if (staged || !git_file_has_staged(file) || !git_staging_load(panel, true)){
+            git_say(panel, (char*)"There is nothing to stage by hunk in this file (a mode change or a binary file?)");
+            git_diff_free(&panel->sdiff);
+            return;
+        }
+    }
+    panel->staging = true;
+    panel->s_anchor = -1;
+    panel->s_hunk_mode = false;
+    panel->s_scroll = 0;
+    panel->s_cursor = git_staging_first_change(&panel->sdiff, panel->sdiff.header_count);
+    panel->main_dirty = true;
+}
+
+// The lines that a stage would act on: the hunk (in hunk mode), the range from the anchor to the
+// cursor, or the cursor line.
+function void
+git_staging_select(Git_Panel *panel){
+    Git_Diff *diff = &panel->sdiff;
+    if (panel->s_sel == 0){
+        return;
+    }
+    memset(panel->s_sel, 0, sizeof(b32)*(size_t)(diff->line_count + 1));
+    i32 lo = panel->s_cursor;
+    i32 hi = panel->s_cursor;
+    if (panel->s_hunk_mode){
+        i32 h = git_diff_hunk_of(diff, panel->s_cursor);
+        if (h >= 0){
+            lo = diff->hunks[h].first;
+            hi = lo + diff->hunks[h].count - 1;
+        }
+    }
+    else if (panel->s_anchor >= 0){
+        lo = Min(panel->s_anchor, panel->s_cursor);
+        hi = Max(panel->s_anchor, panel->s_cursor);
+    }
+    for (i32 i = lo; i <= hi && i < diff->line_count; i += 1){
+        if (git_diff_is_change(diff, i)){
+            panel->s_sel[i] = true;
+        }
+    }
+}
+
+function void
+git_staging_move(Git_Panel *panel, i32 delta){
+    Git_Diff *diff = &panel->sdiff;
+    if (panel->s_hunk_mode){
+        i32 h = Max(0, git_diff_hunk_of(diff, panel->s_cursor)) + ((delta > 0) ? 1 : (delta < 0) ? -1 : 0);
+        h = clamp(0, h, diff->hunk_count - 1);
+        panel->s_cursor = diff->hunks[h].first;
+    }
+    else{
+        panel->s_cursor += delta;
+    }
+    git_staging_clamp(panel);
+}
+
+function void
+git_staging_hunk_step(Git_Panel *panel, i32 dir){
+    Git_Diff *diff = &panel->sdiff;
+    i32 h = git_diff_hunk_of(diff, panel->s_cursor) + dir;
+    h = clamp(0, h, diff->hunk_count - 1);
+    panel->s_cursor = (panel->s_hunk_mode) ? diff->hunks[h].first : git_staging_first_change(diff, diff->hunks[h].first);
+    git_staging_clamp(panel);
+}
+
+function void
+git_staging_apply(Git_Panel *panel){
+    git_staging_select(panel);
+    Git_Result result;
+    git_diff_apply(&panel->git, &panel->sdiff, panel->s_sel, &result);
+    // git_after_op reads the repository again, which reads the diff again.
+    git_after_op(panel, &result);
+    if (panel->staging){
+        panel->s_anchor = -1;
+    }
+}
+
+function void
+git_staging_switch_side(Git_Panel *panel){
+    Git_File *file = git_find_file_by_path(panel, panel->s_path);
+    b32 staged = panel->sdiff.staged;
+    if (file == 0 || !(staged ? git_file_has_unstaged(file) : git_file_has_staged(file))){
+        git_say(panel, (char*)(staged ? "Nothing unstaged in this file" : "Nothing staged in this file"));
+        return;
+    }
+    i32 cursor = panel->s_cursor;
+    if (git_staging_load(panel, !staged)){
+        panel->s_cursor = git_staging_first_change(&panel->sdiff, Min(cursor, panel->sdiff.line_count - 1));
+        panel->s_anchor = -1;
+        git_staging_clamp(panel);
+    }
+    else{
+        git_staging_load(panel, staged);
+    }
+}
+
+// Keys that are not text. Returns true when the key was used.
+function b32
+git_staging_key(Git_Panel *panel, i32 code, b32 shift){
+    i32 page = Max(1, panel->s_page_rows - 1);
+    switch (code){
+        case KeyCode_Up: git_staging_move(panel, -1); return(true);
+        case KeyCode_Down: git_staging_move(panel, 1); return(true);
+        case KeyCode_PageUp: git_staging_move(panel, -page); return(true);
+        case KeyCode_PageDown: git_staging_move(panel, page); return(true);
+        case KeyCode_Home: panel->s_cursor = 0; git_staging_clamp(panel); return(true);
+        case KeyCode_End: panel->s_cursor = panel->sdiff.line_count; git_staging_clamp(panel); return(true);
+        case KeyCode_Tab: (void)shift; git_staging_switch_side(panel); return(true);
+        case KeyCode_Escape:
+        case KeyCode_Return: git_staging_close(panel); return(true);
+        case KeyCode_Left:
+        case KeyCode_Right: return(true);
+    }
+    return(false);
+}
+
+function void
+git_staging_text(Git_Panel *panel, u8 key){
+    switch (key){
+        case 'j': git_staging_move(panel, 1); break;
+        case 'k': git_staging_move(panel, -1); break;
+        case '[': git_staging_hunk_step(panel, -1); break;
+        case ']': git_staging_hunk_step(panel, 1); break;
+        case 'a':
+        {
+            panel->s_hunk_mode = !panel->s_hunk_mode;
+            panel->s_anchor = -1;
+            if (panel->s_hunk_mode){
+                i32 h = git_diff_hunk_of(&panel->sdiff, panel->s_cursor);
+                if (h >= 0){
+                    panel->s_cursor = panel->sdiff.hunks[h].first;
+                }
+            }
+            else{
+                panel->s_cursor = git_staging_first_change(&panel->sdiff, panel->s_cursor);
+            }
+        }break;
+        case 'v':
+        {
+            if (!panel->s_hunk_mode){
+                panel->s_anchor = (panel->s_anchor >= 0) ? -1 : panel->s_cursor;
+            }
+        }break;
+        case ' ': git_staging_apply(panel); break;
+        case 'q': git_staging_close(panel); break;
+    }
+}
+
+////////////////////////////////
+// Search (/) and the menu (x)
+
+// The text of a line of a box, for the search.
+function void
+git_item_text(Git_Panel *panel, i32 box, i32 index, char *out, i32 max){
+    Git_State *git = &panel->git;
+    out[0] = 0;
+    switch (box){
+        case 1: snprintf(out, (size_t)max, "%.*s", string_expand(git->files[index].path)); break;
+        case 2:
+        {
+            i32 n = 0;
+            Git_Branch *list = git_branch_list(panel, &n);
+            snprintf(out, (size_t)max, "%.*s %.*s", string_expand(list[index].name), string_expand(list[index].subject));
+        }break;
+        case 3:
+        {
+            if (panel->in_commit){
+                snprintf(out, (size_t)max, "%.*s", string_expand(panel->sub_files[index].path));
+            }
+            else{
+                Git_Commit *commit = &git->commits[index];
+                snprintf(out, (size_t)max, "%.*s %.*s %.*s %.*s", string_expand(commit->short_hash), string_expand(commit->subject),
+                         string_expand(commit->refs), string_expand(commit->author));
+            }
+        }break;
+        case 4: snprintf(out, (size_t)max, "%.*s %.*s", string_expand(git->stashes[index].name), string_expand(git->stashes[index].message)); break;
+    }
+}
+
+function void
+git_search_next(Git_Panel *panel){
+    i32 box = panel->focus;
+    i32 count = git_box_count(panel, box);
+    if (box < 1 || count == 0 || panel->search[0] == 0){
+        return;
+    }
+    char needle[sizeof(panel->search)];
+    for (i32 i = 0; (needle[i] = (char)character_to_lower((u8)panel->search[i])) != 0; i += 1){}
+    for (i32 step = 1; step <= count; step += 1){
+        i32 index = (panel->cursor[box] + step) % count;
+        char text[1200];
+        git_item_text(panel, box, index, text, sizeof(text));
+        for (i32 i = 0; text[i] != 0; i += 1){
+            text[i] = (char)character_to_lower((u8)text[i]);
+        }
+        if (strstr(text, needle) != 0){
+            panel->cursor[box] = index;
+            panel->main_dirty = true;
+            panel->show_help = false;
+            return;
+        }
+    }
+    git_say(panel, (char*)"No line matches");
+}
+
+function void
+git_open_search_prompt(Git_Panel *panel){
+    if (panel->focus < 1 || panel->staging){
+        return;
+    }
+    git_open_name_prompt(panel, GitPrompt_Search, "Search this box (Enter again: next match)", "", panel->search);
+}
+
+struct Git_Menu_Item{
+    u8 key;               // what the key does in the box; '\r' is Enter
+    const char *label;
+};
+
+function i32
+git_menu_items(Git_Panel *panel, Git_Menu_Item *items){
+    i32 n = 0;
+    #define GIT_ITEM(k, text) items[n++] = {(u8)(k), text}
+    switch (panel->focus){
+        case 1:
+        {
+            GIT_ITEM(' ', "Stage or unstage the file");
+            GIT_ITEM('a', "Stage everything, or unstage everything");
+            GIT_ITEM('\r', "Stage by hunk and by line");
+            GIT_ITEM('c', "Commit what is staged");
+            GIT_ITEM('A', "Amend the last commit");
+            GIT_ITEM('d', "Discard the changes of the file");
+            GIT_ITEM('i', "Add the file to .gitignore");
+            GIT_ITEM('s', "Stash all changes");
+            GIT_ITEM('e', "Open the file in the editor");
+        }break;
+        case 2:
+        {
+            GIT_ITEM(' ', "Check out");
+            GIT_ITEM('n', "New branch");
+            GIT_ITEM('R', "Rename the branch");
+            GIT_ITEM('d', "Delete the branch or tag");
+            GIT_ITEM('M', "Merge into the current branch");
+            GIT_ITEM('r', "Rebase the current branch onto it");
+            GIT_ITEM('[', "Previous list (branches, remotes, tags)");
+            GIT_ITEM(']', "Next list");
+        }break;
+        case 3:
+        {
+            if (!panel->in_commit){
+                GIT_ITEM(' ', "Check out the commit");
+                GIT_ITEM('n', "New branch from the commit");
+                GIT_ITEM('r', "Reword");
+                GIT_ITEM('d', "Drop");
+                GIT_ITEM('s', "Squash into the commit before it");
+                GIT_ITEM('f', "Fix up into the commit before it");
+                GIT_ITEM('e', "Edit: stop the rebase at the commit");
+                GIT_ITEM('g', "Reset the branch to the commit");
+                GIT_ITEM('t', "Revert");
+                GIT_ITEM('C', "Mark for a cherry-pick");
+                GIT_ITEM('V', "Cherry-pick the marked commits here");
+                GIT_ITEM('F', "Commit the staged changes as a fixup of it");
+                GIT_ITEM('\r', "Show the files of the commit");
+            }
+        }break;
+        case 4:
+        {
+            GIT_ITEM(' ', "Apply the stash");
+            GIT_ITEM('g', "Pop the stash");
+            GIT_ITEM('d', "Drop the stash");
+        }break;
+    }
+    GIT_ITEM('/', "Search this box");
+    GIT_ITEM('f', "Fetch");
+    GIT_ITEM('p', "Pull");
+    GIT_ITEM('P', "Push");
+    GIT_ITEM('m', "Continue or abort a merge or rebase");
+    GIT_ITEM('z', "Undo the last move of the branch");
+    #undef GIT_ITEM
+    return(n);
+}
+
+function void
+git_open_menu(Git_Panel *panel){
+    if (panel->git.is_repo){
+        panel->menu_open = true;
+        panel->menu_cursor = 0;
+    }
+}
+
+function void
+git_draw_menu(Application_Links *app, Git_Panel *panel, Face_ID face, Rect_f32 region, f32 cell_w, f32 cell_h, i32 cols, i32 rows){
+    Git_Menu_Item items[32];
+    i32 count = git_menu_items(panel, items);
+    Git_Cells c = git_draw_modal_frame(app, face, region, cell_w, cell_h, cols, rows, 64, count + 3, (char*)"Commands");
+    i32 w = c.x1 - c.x0 - 2;
+    Rect_f32 clip = draw_set_clip(app, git_cells_rect(region, cell_w, cell_h, c));
+    for (i32 i = 0; i < count && c.y0 + 1 + i < c.y1 - 1; i += 1){
+        f32 y = region.y0 + (c.y0 + 1 + i)*cell_h;
+        f32 x = region.x0 + (c.x0 + 1)*cell_w;
+        if (i == panel->menu_cursor){
+            git_draw_row_background(app, Rf32(x - cell_w*0.5f, y, x + cell_w*(w + 0.5f), y + cell_h), true);
+        }
+        char key[8];
+        if (items[i].key == ' '){ snprintf(key, sizeof(key), "space"); }
+        else if (items[i].key == '\r'){ snprintf(key, sizeof(key), "Enter"); }
+        else{ snprintf(key, sizeof(key), "%c", items[i].key); }
+        git_draw_text(app, face, x, y, cell_w, 6, SCu8((u8*)key, cstring_length(key)), git_color_hash());
+        git_draw_text(app, face, x + cell_w*6, y, cell_w, w - 6, SCu8((u8*)items[i].label, cstring_length((char*)items[i].label)), git_color_text());
+    }
+    char *hint = (char*)"j k: move  Enter: do it  Esc: close";
+    git_draw_text(app, face, region.x0 + (c.x0 + 1)*cell_w, region.y0 + (c.y1 - 1)*cell_h, cell_w, w,
+                  SCu8((u8*)hint, cstring_length(hint)), git_color_dim());
+    draw_set_clip(app, clip);
+}
+
+function void
+git_text_key(Application_Links *app, View_ID view, Git_Panel *panel, u8 key){
+    switch (key){
+        case 'j': git_move_cursor(panel, 1); break;
+        case 'k': git_move_cursor(panel, -1); break;
+        case 'h': git_focus(panel, panel->focus - 1); break;
+        case 'l': git_focus(panel, panel->focus + 1); break;
+        case '[': if (panel->focus == 2){ git_set_tab(panel, panel->branch_tab - 1); } else{ git_focus(panel, panel->focus - 1); } break;
+        case ']': if (panel->focus == 2){ git_set_tab(panel, panel->branch_tab + 1); } else{ git_focus(panel, panel->focus + 1); } break;
+        case '1': case '2': case '3': case '4': case '5': git_focus(panel, key - '1'); break;
+        case '<': git_move_cursor(panel, -1000000); break;
+        case '>': git_move_cursor(panel, 1000000); break;
+        case ' ':
+        {
+            if (panel->focus == 1){ git_toggle_stage(panel); }
+            else if (panel->focus == 2){ git_checkout_selected(panel); }
+            else if (panel->focus == 3 && !panel->in_commit){ git_checkout_commit(panel); }
+            else if (panel->focus == 4){ git_stash_apply_selected(panel, false); }
+        }break;
+        case 'n':
+        {
+            if (panel->focus == 2){ git_new_branch_prompt(panel); }
+            else if (panel->focus == 3 && !panel->in_commit){ git_new_branch_from_commit(panel); }
+        }break;
+        case 'M': if (panel->focus == 2){ git_ask_merge_or_rebase(panel, false); } break;
+        case 'r':
+        {
+            if (panel->focus == 2){ git_ask_merge_or_rebase(panel, true); }
+            else if (panel->focus == 3 && !panel->in_commit){ git_open_reword_prompt(panel); }
+        }break;
+        case 'f':
+        {
+            if (panel->focus == 3 && !panel->in_commit){ git_ask_history_edit(panel, GitConfirm_Fixup, "Fix up into the commit before it (its message stays)?"); }
+            else{ git_fetch(panel); }
+        }break;
+        case 's':
+        {
+            if (panel->focus == 1){ git_open_stash_prompt(panel); }
+            else if (panel->focus == 3 && !panel->in_commit){ git_ask_history_edit(panel, GitConfirm_Squash, "Squash into the commit before it?"); }
+        }break;
+        case 'g':
+        {
+            if (panel->focus == 3 && !panel->in_commit){ git_ask_reset(panel); }
+            else if (panel->focus == 4){ git_stash_apply_selected(panel, true); }
+        }break;
+        case 't': if (panel->focus == 3 && !panel->in_commit){ Git_Commit *commit = git_selected_commit(panel); if (commit != 0){ git_ask_commit(panel, GitConfirm_Revert, "Revert the commit (a new commit that undoes it)?", commit); } } break;
+        case 'C': if (panel->focus == 3 && !panel->in_commit){ git_toggle_copy(panel); } break;
+        case 'V': if (panel->focus == 3 && !panel->in_commit){ git_paste_commits(panel); } break;
+        case 'F': if (panel->focus == 3 && !panel->in_commit){ git_fixup_commit_prompt(panel); } break;
+        case 'z': git_ask_undo(panel); break;
+        case '/': git_open_search_prompt(panel); break;
+        case 'x': git_open_menu(panel); break;
+        case '\r':
+        {
+            if (panel->focus == 1){ git_staging_open(panel); }
+            else if (panel->focus == 3){ git_enter_commit(panel); }
+        }break;
+        case 'p': git_pull(panel); break;
+        case 'P': git_push(panel); break;
+        case 'm': git_ask_operation(panel); break;
+        case 'a': if (panel->focus == 1){ git_toggle_stage_all(panel); } break;
+        case 'd':
+        {
+            if (panel->focus == 1){ git_ask_discard(panel); }
+            else if (panel->focus == 2){ git_ask_delete_branch(panel); }
+            else if (panel->focus == 3 && !panel->in_commit){ git_ask_history_edit(panel, GitConfirm_Drop, "Drop the commit? Its changes are lost from the branch."); }
+            else if (panel->focus == 4){ git_ask_stash_drop(panel); }
+        }break;
+        case 'c': if (panel->focus == 1){ git_open_commit_prompt(panel); } break;
+        case 'A': if (panel->focus == 1){ git_ask_amend(panel); } break;
+        case 'e':
+        {
+            if (panel->focus == 1){ git_open_selected_file(app, panel, view); }
+            else if (panel->focus == 3 && !panel->in_commit){ git_edit_selected(panel); }
+        }break;
+        case 'i':
+        {
+            Git_File *file = (panel->focus == 1) ? git_selected_file(panel) : 0;
+            if (file != 0){
+                Git_Result result;
+                git_op_ignore(&panel->git, file, &result);
+                git_after_op(panel, &result);
+            }
+        }break;
+        case 'R':
+        {
+            if (panel->focus == 2){
+                git_rename_branch_prompt(panel);
+            }
+            else{
+                git_panel_refresh(panel);
+                git_say(panel, (char*)"Read the repository again");
+            }
+        }break;
+        case '?':
+        {
+            panel->show_help = !panel->show_help;
+            panel->main_dirty = true;
+        }break;
+        case 'q': git_close(app, panel); break;
+    }
+}
+
+// Every key goes to the menu while it is open.
+function b32
+git_menu_input(Application_Links *app, View_ID view, Git_Panel *panel, User_Input *input){
+    Input_Event *event = &input->event;
+    Git_Menu_Item items[32];
+    i32 count = git_menu_items(panel, items);
+    switch (event->kind){
+        case InputEventKind_KeyStroke:
+        {
+            Command_Map *map = mapping_get_map(&framework_mapping, vars_save_string_lit("keys_git"));
+            if (map != 0){
+                Command_Binding binding = map_get_binding_non_recursive(map, event);
+                if (binding.custom != 0){
+                    binding.custom(app);
+                    return(true);
+                }
+            }
+            if (has_modifier(&event->key.modifiers, KeyCode_Control) || has_modifier(&event->key.modifiers, KeyCode_Alt)){
+                return(true);
+            }
+            switch (event->key.code){
+                case KeyCode_Escape: panel->menu_open = false; break;
+                case KeyCode_Up: panel->menu_cursor = Max(0, panel->menu_cursor - 1); break;
+                case KeyCode_Down: panel->menu_cursor = Min(count - 1, panel->menu_cursor + 1); break;
+                case KeyCode_Return:
+                {
+                    u8 key = items[clamp(0, panel->menu_cursor, count - 1)].key;
+                    panel->menu_open = false;
+                    git_text_key(app, view, panel, key);
+                }break;
+                default: leave_current_input_unhandled(app); break;
+            }
+            return(true);
+        }break;
+        case InputEventKind_TextInsert:
+        {
+            String_Const_u8 text = event->text.string;
+            if (text.size == 1){
+                switch (text.str[0]){
+                    case 'j': panel->menu_cursor = Min(count - 1, panel->menu_cursor + 1); break;
+                    case 'k': panel->menu_cursor = Max(0, panel->menu_cursor - 1); break;
+                    case 'x': case 'q': panel->menu_open = false; break;
+                }
+            }
+            return(true);
+        }break;
+        case InputEventKind_MouseWheel:
+        {
+            return(false);
+        }break;
+        default:
+        break;
+    }
+    return(true);
+}
+
 function b32
 git_handle_input(Application_Links *app, View_ID view, Git_Panel *panel, User_Input *input){
     Input_Event *event = &input->event;
     if (panel->prompt_kind != GitPrompt_None || panel->confirm_kind != GitConfirm_None){
         if (git_modal_input(app, panel, input)){
+            return(true);
+        }
+    }
+    if (panel->menu_open){
+        if (git_menu_input(app, view, panel, input)){
             return(true);
         }
     }
@@ -1992,7 +3056,15 @@ git_handle_input(Application_Links *app, View_ID view, Git_Panel *panel, User_In
                 git_say(panel, (char*)"Read the repository again");
                 return(true);
             }
+            if (control && !alt && panel->focus == 3 && !panel->in_commit &&
+                (event->key.code == KeyCode_J || event->key.code == KeyCode_K)){
+                git_move_commit(panel, event->key.code == KeyCode_K);
+                return(true);
+            }
             if (control || alt){
+                return(true);
+            }
+            if (panel->staging && git_staging_key(panel, event->key.code, shift)){
                 return(true);
             }
             switch (event->key.code){
@@ -2012,7 +3084,7 @@ git_handle_input(Application_Links *app, View_ID view, Git_Panel *panel, User_In
                 case KeyCode_Return:
                 {
                     if (panel->focus == 1){
-                        git_open_selected_file(app, panel, view);
+                        git_staging_open(panel);
                     }
                     else if (panel->focus == 3){
                         git_enter_commit(panel);
@@ -2032,62 +3104,11 @@ git_handle_input(Application_Links *app, View_ID view, Git_Panel *panel, User_In
             if (text.size != 1){
                 return(true);
             }
-            switch (text.str[0]){
-                case 'j': git_move_cursor(panel, 1); break;
-                case 'k': git_move_cursor(panel, -1); break;
-                case 'h': git_focus(panel, panel->focus - 1); break;
-                case 'l': git_focus(panel, panel->focus + 1); break;
-                case '[': if (panel->focus == 2){ git_set_tab(panel, panel->branch_tab - 1); } else{ git_focus(panel, panel->focus - 1); } break;
-                case ']': if (panel->focus == 2){ git_set_tab(panel, panel->branch_tab + 1); } else{ git_focus(panel, panel->focus + 1); } break;
-                case '1': case '2': case '3': case '4': case '5': git_focus(panel, text.str[0] - '1'); break;
-                case '<': git_move_cursor(panel, -1000000); break;
-                case '>': git_move_cursor(panel, 1000000); break;
-                case ' ':
-                {
-                    if (panel->focus == 1){ git_toggle_stage(panel); }
-                    else if (panel->focus == 2){ git_checkout_selected(panel); }
-                }break;
-                case 'n': if (panel->focus == 2){ git_new_branch_prompt(panel); } break;
-                case 'M': if (panel->focus == 2){ git_ask_merge_or_rebase(panel, false); } break;
-                case 'r': if (panel->focus == 2){ git_ask_merge_or_rebase(panel, true); } break;
-                case 'f': git_fetch(panel); break;
-                case 'p': git_pull(panel); break;
-                case 'P': git_push(panel); break;
-                case 'm': git_ask_operation(panel); break;
-                case 'a': if (panel->focus == 1){ git_toggle_stage_all(panel); } break;
-                case 'd':
-                {
-                    if (panel->focus == 1){ git_ask_discard(panel); }
-                    else if (panel->focus == 2){ git_ask_delete_branch(panel); }
-                }break;
-                case 'c': if (panel->focus == 1){ git_open_commit_prompt(panel); } break;
-                case 'A': if (panel->focus == 1){ git_ask_amend(panel); } break;
-                case 'e': if (panel->focus == 1){ git_open_selected_file(app, panel, view); } break;
-                case 'i':
-                {
-                    Git_File *file = (panel->focus == 1) ? git_selected_file(panel) : 0;
-                    if (file != 0){
-                        Git_Result result;
-                        git_op_ignore(&panel->git, file, &result);
-                        git_after_op(panel, &result);
-                    }
-                }break;
-                case 'R':
-                {
-                    if (panel->focus == 2){
-                        git_rename_branch_prompt(panel);
-                    }
-                    else{
-                        git_panel_refresh(panel);
-                        git_say(panel, (char*)"Read the repository again");
-                    }
-                }break;
-                case '?':
-                {
-                    panel->show_help = !panel->show_help;
-                    panel->main_dirty = true;
-                }break;
-                case 'q': git_close(app, panel); break;
+            if (panel->staging){
+                git_staging_text(panel, text.str[0]);
+            }
+            else{
+                git_text_key(app, view, panel, text.str[0]);
             }
             return(true);
         }break;
@@ -2101,8 +3122,14 @@ git_handle_input(Application_Links *app, View_ID view, Git_Panel *panel, User_In
             i32 row = 0;
             i32 box = git_box_at(panel, event->mouse_wheel.p, &row);
             i32 lines = (mouse.wheel > 0) ? 3 : -3;
-            if (box == GIT_BOX_MAIN){
+            if (box == GIT_BOX_MAIN && panel->staging){
+                git_staging_move(panel, lines);
+            }
+            else if (box == GIT_BOX_MAIN){
                 git_scroll_main(panel, lines);
+            }
+            else if (panel->staging){
+                // The wheel moves in the lines being staged.
             }
             else if (box >= 1){
                 if (box != panel->focus){

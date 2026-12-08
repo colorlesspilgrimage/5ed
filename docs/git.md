@@ -4,7 +4,7 @@
 
 5ed draws the panel itself, so it uses your font, your theme and your mouse. It reads the repository by running the `git` program, so what you see is what `git` reports, with your own git configuration, hooks and attributes. `git` must be installed.
 
-The panel shows the repository, stages and unstages files, discards changes, commits and amends, and works with branches, remotes and tags: checkout, new, rename, delete, merge, rebase, fetch, pull and push. History (reset, cherry-pick, interactive rebase, stash) comes in the next stages (see item 12 of `ROADMAP.md`). Until then, use the shell or an [agent pane](agents.md) for those.
+The panel shows the repository, stages and unstages files, discards changes, commits and amends, and works with branches, remotes and tags: checkout, new, rename, delete, merge, rebase, fetch, pull and push. It also changes history (reset, revert, cherry-pick, reword, drop, squash, fixup, move) and keeps stashes. It stages by hunk and by line, searches the lists and has a menu of the commands of each box. Worktrees and submodules are not in the panel yet (see item 12 of `ROADMAP.md`); use the shell or an [agent pane](agents.md) for those.
 
 ## Open and close
 
@@ -38,8 +38,10 @@ The two letters in front of a file are the same as in `git status --short`: the 
 | `[`, `]` | Previous and next box. In the branches box: the previous and next list (branches, remotes, tags) |
 | `1` to `5` | Go to a box |
 | `PageDown`, `PageUp` | Scroll the box on the right |
-| `Enter` | In the files box: open the file in the editor panel. In the commits box: show the files of the commit |
-| `Escape` | Leave the files of a commit; cancel a question or the commit message |
+| `Enter` | In the files box: stage by hunk and by line. In the commits box: show the files of the commit |
+| `Escape` | Leave the files of a commit or the staging view; cancel a question or the commit message |
+| `/` | Search the lines of the box. A box asks for the text; `Enter` goes to the next line that has it (the case does not matter). `/` and `Enter` again goes to the next one. |
+| `x` | A menu of the commands of the box: `j` and `k` choose, `Enter` does it |
 | `Ctrl+R`, `R` | Read the repository again (`R` in the branches box renames the branch) |
 | `?` | Show the key list in the box on the right |
 | `q` | Close the panel |
@@ -58,6 +60,8 @@ These keys work in the files box (`2`). Every command that changes something is 
 | `d` | Discard the changes of the file, staged and in the work tree. A new file is deleted. It asks first, and it cannot be undone. |
 | `i` | Add a new file to `.gitignore` at the top of the repository. |
 | `e` | Open the file in the editor panel. |
+| `Enter` | Stage by hunk and by line (below). |
+| `s` | Stash all changes, new files too (a box asks for a message). |
 
 If the commit fails (no `user.name` set, a hook that says no), the box stays open with your text and the command log shows why. The message goes to `git commit -F -` on its standard input, so quotes, `$` and backticks in it are just text.
 
@@ -80,7 +84,7 @@ Everywhere in the panel:
 
 | Key | Does |
 | --- | --- |
-| `f` | Fetch all remotes and prune the branches that are gone from them. |
+| `f` | Fetch all remotes and prune the branches that are gone from them (in the commits box `f` is fixup). |
 | `p` | Pull: fetch and merge the upstream branch. |
 | `P` | Push the current branch. A branch with no upstream asks first, then pushes with `--set-upstream` so it has one. If the remote has commits you do not have, the push is refused and the panel asks if you want to force push. A force push uses `--force-with-lease`, which stops if the remote changed since your last fetch. |
 | `m` | A merge, rebase, cherry-pick or revert that stopped is in progress: choose `c` to continue, `a` to abort, or `s` to skip (not for a merge). |
@@ -88,6 +92,48 @@ Everywhere in the panel:
 Fetch, pull, push and the delete of a remote branch run in the background and say `Running: ...` in the bar, so the editor and the panel stay responsive. They stop after 2 minutes. One runs at a time. Everything else runs at once.
 
 When a merge or a rebase stops on a conflict, the status box says `IN PROGRESS: merge`, and the files with conflicts are in yellow, marked `UU` (both changed), `AA` (both added), `DU` and so on. `Enter` opens one in the editor, at the first `<<<<<<<` marker. Edit the file, stage it with `space`, and press `m` then `c` to continue. `git` is given `GIT_EDITOR=true`, so continuing a merge takes the message that `git` proposes.
+
+## History
+
+These keys work in the commits box (`4`). Commits are named by their hash, so a key acts on the commit under the cursor even when the list was read again.
+
+| Key | Does |
+| --- | --- |
+| `space` | Check out the commit. The head is detached; make a branch with `n` to keep working there. |
+| `n` | New branch that starts at the commit. |
+| `r` | Reword: a box with the summary and the description of the commit; `Enter` or `Ctrl+Enter` saves. |
+| `d` | Drop the commit from the branch (asks first). |
+| `s` | Squash the commit into the commit before it (older). The two messages are joined (asks first). |
+| `f` | Fix up: the same, and the message of the older commit stays (asks first). |
+| `e` | Edit: the rebase stops at the commit. Change it (amend with `A` in the files box, or make more commits), then press `m` and `c` to continue. |
+| `Ctrl+K`, `Ctrl+J` | Move the commit up (newer) or down (older) by one place. |
+| `F` | Commit what is staged as `fixup! ...` of this commit. Later `git rebase -i --autosquash` folds it in. |
+| `g` | Reset the branch to the commit: `s` soft (the changes stay staged), `m` mixed (the changes stay in the work tree), `h` hard (asks again, because uncommitted changes are lost). |
+| `t` | Revert the commit: a new commit that undoes it (asks first). |
+| `C` | Mark the commit for a cherry-pick (its hash turns blue). `C` again unmarks it. |
+| `V` | Cherry-pick the marked commits onto the current branch, oldest first. |
+
+Reword, drop, squash, fixup, edit and move run `git rebase -i --autostash`. The todo list is changed by a one-line `sed` command that 5ed gives to `git` (`GIT_SEQUENCE_EDITOR`), so no editor opens. Your uncommitted changes are stashed for the rebase and put back. The panel refuses these when a merge commit is among the commits it would rewrite, because a rebase would flatten the merge; use the shell for that. A conflict stops the rebase like any other: the status box says `IN PROGRESS`, and `m` continues or aborts.
+
+The stash box (`5`): `space` applies the stash, `g` pops it (applies and drops), `d` drops it (asks first). In the files box, `s` stashes all changes, new files too, with an optional message.
+
+`z` (in any box) undoes the last move of the branch, using the reflog: after a commit, the commit goes and its changes stay staged; after a checkout, you go back to the branch you left; after anything else (a reset, a merge, a rebase) the branch goes back with `git reset --keep`, which stops instead of losing uncommitted changes. It asks first. `z` again undoes the undo.
+
+### Staging by hunk and by line
+
+`Enter` on a file in the files box shows its diff in the box on the right, with a cursor. It shows the changes that are not staged; `Tab` shows the staged ones instead.
+
+| Key | Does |
+| --- | --- |
+| `j`, `k`, `Down`, `Up` | Move one line |
+| `[`, `]` | Previous and next hunk |
+| `a` | Choose the whole hunk (the cursor is the hunk; `j` and `k` move by hunk). `a` again goes back to lines. |
+| `v` | Start a range at this line; move to choose the lines in between. `v` again ends it. |
+| `space` | Stage the chosen lines. When the staged changes are shown, unstage them. |
+| `Tab` | Show the staged or the unstaged changes of the file |
+| `Escape`, `Enter`, `q` | Back to the file list |
+
+Only the lines that start with `+` or `-` can be chosen. The panel makes a patch of the chosen lines and runs `git apply --cached --recount` on it (with `--reverse` to unstage), and the command log shows that. A removed line that you do not choose stays in the file as it was; an added line that you do not choose is left out. That means that staging only `+new` of a pair of `-old` and `+new` adds the new line and keeps the old one. A new (untracked) file has no hunks: stage it whole with `space`. A conflicted file is resolved in the editor first.
 
 In the commits box, `Enter` lists the files that the commit changed (`A` added, `M` modified, `D` deleted, `R` renamed), and the box on the right shows the diff of the selected one. `Escape` goes back to the commits.
 
@@ -98,6 +144,6 @@ In a narrow panel (under 80 columns) the panel shows the selected box on top and
 ## Limits
 
 - The reads (status, log, diff) and the quick commands (checkout, merge, commit) run in the editor's main loop with a time limit (10 s for the status, 5 s for the other reads, 60 s for a command that changes things), so a very large repository can make the editor wait for a moment. Fetch, pull and push run in the background.
-- The files box is a flat list; LazyGit's default is a tree. The commit box has no graph yet.
+- The files box is a flat list; LazyGit's default is a tree. The commits box is a flat list too; the graph shows in the box on the right when a branch is selected.
 - `git` is never given a terminal, a password prompt or an editor (`GIT_EDITOR` is `true`). A command that needs one fails and says so; 5ed never stores a credential.
 - The commit box shows 300 commits and the diff box 2 MB of text.

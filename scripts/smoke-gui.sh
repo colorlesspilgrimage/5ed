@@ -616,7 +616,7 @@ if command -v git > /dev/null 2>&1; then
     start_5ed "$WORK/gitrepo" "$WORK/gitrepo/a.txt"
     "$BUILD/xtest_keys" alt+g || fail "xtest_keys"
     wait_idle
-    "$BUILD/xtest_keys" j Return || fail "xtest_keys"
+    "$BUILD/xtest_keys" j e || fail "xtest_keys"
     wait_idle
     "$BUILD/xtest_keys" Z ctrl+s || fail "xtest_keys"
     git_file_saved() {
@@ -723,6 +723,65 @@ if command -v git > /dev/null 2>&1; then
     git_pushed || fail "git panel: P and y did not push the branch"
     echo "PASS: git panel: P and y pushed the branch"
     quit_5ed "git branches"
+fi
+
+# 6k. History in the git panel. In a repository with three commits, 4 goes to the commits box, j moves to
+# the middle commit, d and y drop it (an interactive rebase run by a script, so no editor opens). The test
+# reads the result with git: the two other commits stay.
+if command -v git > /dev/null 2>&1; then
+    mkdir -p "$WORK/githist"
+    (
+        cd "$WORK/githist" || exit 1
+        export HOME=$WORK GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=Test GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=Test GIT_COMMITTER_EMAIL=t@example.com
+        git init -q -b main . || exit 1
+        for n in one two three; do printf '%s\n' "$n" > "$n.txt"; git add "$n.txt"; git commit -q -m "$n"; done
+    ) || fail "git history: could not make the repository"
+    rm -rf "$WORK/config/5ed"
+    mkdir -p "$WORK/config/5ed"
+    start_5ed "$WORK/githist" "$WORK/githist/one.txt"
+    "$BUILD/xtest_keys" alt+g || fail "xtest_keys"
+    wait_idle
+    "$BUILD/xtest_keys" 4 j d || fail "xtest_keys"
+    wait_idle
+    "$BUILD/xtest_keys" y || fail "xtest_keys"
+    git_dropped() {
+        [ "$(cd "$WORK/githist" && git log --format=%s 2> /dev/null | tr '\n' ' ')" = "three one " ]
+    }
+    wait_for 30 git_dropped
+    git_dropped || fail "git panel: d and y did not drop the commit (log says '$(cd "$WORK/githist" && git log --format=%s | tr '\n' ' ')')"
+    echo "PASS: git panel: d and y dropped a commit"
+    quit_5ed "git history"
+fi
+
+# 6l. Staging by hunk in the git panel. A file with two changed places has two hunks. Return opens the
+# staging view, a chooses the whole hunk and space stages it. The test reads the result with git: the
+# index has the first change and not the second.
+if command -v git > /dev/null 2>&1; then
+    mkdir -p "$WORK/githunk"
+    (
+        cd "$WORK/githunk" || exit 1
+        export HOME=$WORK GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=Test GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=Test GIT_COMMITTER_EMAIL=t@example.com
+        git init -q -b main . || exit 1
+        seq 1 30 > big.txt && git add big.txt && git commit -q -m base || exit 1
+        sed -i -e 's/^2$/two/' -e 's/^28$/twenty-eight/' big.txt
+    ) || fail "git hunks: could not make the repository"
+    rm -rf "$WORK/config/5ed"
+    mkdir -p "$WORK/config/5ed"
+    start_5ed "$WORK/githunk" "$WORK/githunk/big.txt"
+    "$BUILD/xtest_keys" alt+g || fail "xtest_keys"
+    wait_idle
+    "$BUILD/xtest_keys" Return a space || fail "xtest_keys"
+    git_hunk_staged() {
+        local diff
+        diff=$(cd "$WORK/githunk" && git diff --cached 2> /dev/null)
+        case "$diff" in *"+two"*) ;; *) return 1 ;; esac
+        case "$diff" in *"twenty-eight"*) return 1 ;; esac
+        return 0
+    }
+    wait_for 30 git_hunk_staged
+    git_hunk_staged || fail "git panel: a and space did not stage the first hunk only"
+    echo "PASS: git panel: Return, a and space staged one hunk"
+    quit_5ed "git hunks"
 fi
 
 # 7. A fatal startup error prints to stderr and ends with status 1. A copy of

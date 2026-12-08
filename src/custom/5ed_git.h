@@ -139,7 +139,7 @@ function String_Const_u8 git_text_commit_file(Arena *arena, Git_State *git, Git_
 // A git command line, for the commands of the branches box. argv has no "git" in front and ends
 // with a null. The strings are not copied; they must live until the command is started.
 struct Git_Command{
-    char *argv[12];
+    char *argv[40];
     i32 count;
 };
 
@@ -159,6 +159,64 @@ function void git_cmd_push(Git_Command *c, b32 force, char *set_upstream_remote,
 // What to do about an unfinished merge, rebase, cherry-pick or revert: 0 continue, 1 abort, 2 skip (rebase and cherry-pick).
 function b32 git_cmd_op(Git_Command *c, i32 op, i32 action);
 
+// Stage 4: history. Commands that act on one commit or on a stash.
+enum{
+    GitReset_Soft = 0,
+    GitReset_Mixed,
+    GitReset_Hard,
+};
+function void git_cmd_reset(Git_Command *c, i32 mode, char *ref);
+function void git_cmd_revert(Git_Command *c, char *hash, b32 is_merge);
+function void git_cmd_cherry_pick(Git_Command *c, char **hashes, i32 count); // oldest first
+function void git_cmd_fixup_commit(Git_Command *c, char *hash);               // commits what is staged as "fixup! ..."
+function void git_cmd_stash_push(Git_Command *c, char *message);              // everything, new files too; message can be empty
+function void git_cmd_stash_apply(Git_Command *c, char *name, b32 drop);      // drop: pop
+function void git_cmd_stash_drop(Git_Command *c, char *name);
+// The command that goes back one step of the reflog: a checkout goes back to the branch it left, anything
+// else is `reset --soft HEAD@{1}` for a commit (the changes stay staged) and `reset --keep HEAD@{1}` for the rest,
+// which stops if it would lose changes. *what gets the reflog entry.
+function b32 git_undo_command(Git_State *git, Git_Command *c, char *what, i32 what_max, char *from_branch, i32 from_max);
+
+// Changes to the commits of the current branch, by an interactive rebase that is told what to do
+// by a small script instead of an editor.
+enum{
+    GitEdit_Drop = 0,
+    GitEdit_Squash,    // into the commit before it (older)
+    GitEdit_Fixup,     // the same, and the message of the older one stays
+    GitEdit_Edit,      // the rebase stops at the commit, to change it: continue it with git_cmd_op
+    GitEdit_Reword,    // needs message
+    GitEdit_MoveNewer, // swap with the next newer commit
+    GitEdit_MoveOlder, // swap with the next older commit
+};
+function b32 git_history_edit(Git_State *git, Git_Commit *commit, i32 action, char *message, Git_Result *result);
+// The whole message of a commit (summary, a blank line, description), allocated from arena.
+function String_Const_u8 git_commit_message(Arena *arena, Git_State *git, Git_Commit *commit);
+
+// Stage 5: stage by hunk and by line. A diff of one file is read into lines and hunks. Some of the
+// change lines (the ones that start with + or -) are chosen, and git_diff_apply makes a patch from
+// them and gives it to `git apply --cached --recount` (reversed, to unstage).
+struct Git_Hunk{
+    i32 first;  // the index of its @@ line in Git_Diff.lines
+    i32 count;  // the lines of the hunk, with the @@ line
+};
+struct Git_Diff{
+    Arena arena;
+    b32 ready;
+    b32 staged;                 // the diff of the index against HEAD; else the work tree against the index
+    String_Const_u8 *lines;
+    i32 line_count;
+    i32 header_count;           // the lines before the first hunk
+    Git_Hunk *hunks;
+    i32 hunk_count;
+};
+function b32 git_diff_load(Git_State *git, Git_File *file, b32 staged, Git_Diff *diff);
+function void git_diff_free(Git_Diff *diff);
+// The hunk that holds the line, or -1 for the header.
+function i32 git_diff_hunk_of(Git_Diff *diff, i32 line);
+function b32 git_diff_is_change(Git_Diff *diff, i32 line);
+// selected has one entry per line; only the change lines count. False with a message if nothing is selected.
+function b32 git_diff_apply(Git_State *git, Git_Diff *diff, b32 *selected, Git_Result *result);
+
 // Runs the command and waits (the tests, and the commands that are fast).
 function b32 git_run_command(Git_State *git, Git_Command *c, Git_Result *result);
 
@@ -166,7 +224,7 @@ function b32 git_run_command(Git_State *git, Git_Command *c, Git_Result *result)
 // git_job_poll each frame, and shows the result when it returns true.
 struct Git_Job{
     Run_Job run;
-    char *argv[14];
+    char *argv[42];
     char *cwd;
     Git_Result result;   // the command line, filled when started
     b32 active;
@@ -190,6 +248,7 @@ function void git_parse_stash(Git_State *git, String_Const_u8 text);
 #define GIT_BOX_MAIN 5
 #define GIT_BOX_LOG 6
 #define GIT_LOG_MAX 40
+#define GIT_COPY_MAX 24
 #define GIT_PROMPT_MAX 4096
 
 enum{
@@ -197,6 +256,9 @@ enum{
     GitPrompt_Commit,
     GitPrompt_NewBranch,
     GitPrompt_RenameBranch,
+    GitPrompt_Reword,
+    GitPrompt_Stash,
+    GitPrompt_Search,
 };
 
 enum{
@@ -212,6 +274,14 @@ enum{
     GitConfirm_PushNew,         // no upstream yet: push and set it
     GitConfirm_ForcePush,
     GitConfirm_Operation,       // continue, abort or skip the unfinished operation
+    GitConfirm_Reset,           // s, m or h: soft, mixed, hard
+    GitConfirm_ResetHard,
+    GitConfirm_Revert,
+    GitConfirm_Drop,
+    GitConfirm_Squash,
+    GitConfirm_Fixup,
+    GitConfirm_StashDrop,
+    GitConfirm_Undo,
 };
 
 // The lists of the branches box.
@@ -269,6 +339,25 @@ struct Git_Panel{
     Log_Entry log[GIT_LOG_MAX];
     i32 log_count;
 
+    // The staging view (Enter on a file): the diff in lines, a cursor, and the lines chosen to stage.
+    b32 staging;
+    Git_Diff sdiff;
+    b32 *s_sel;                    // one flag per line of sdiff, malloc'd
+    i32 s_cursor;
+    i32 s_anchor;                  // the other end of a range of lines, or -1
+    i32 s_scroll;
+    i32 s_page_rows;
+    b32 s_hunk_mode;               // the cursor is a whole hunk
+    char s_path[1024];
+
+    char search[128];              // the last search (/)
+    b32 menu_open;                 // the menu of commands (x)
+    i32 menu_cursor;
+
+    // Commits marked with C, for V to cherry-pick.
+    char copied[GIT_COPY_MAX][48];
+    i32 copied_count;
+
     // A text prompt over the panel (the commit message), and a yes or no question.
     i32 prompt_kind;
     char prompt_title[64];
@@ -280,6 +369,7 @@ struct Git_Panel{
     i32 confirm_kind;
     char confirm_text[256];
     char confirm_path[1024];       // what the question is about
+    char confirm_arg[64];          // the hash or the name the question acts on
     char prompt_arg[256];          // what the name prompt is about: the branch to rename, or to start from
 
     // The files of one commit, shown in place of the commits (Enter on a commit).
