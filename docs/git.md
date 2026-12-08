@@ -4,7 +4,7 @@
 
 5ed draws the panel itself, so it uses your font, your theme and your mouse. It reads the repository by running the `git` program, so what you see is what `git` reports, with your own git configuration, hooks and attributes. `git` must be installed.
 
-This is the first stage. The panel shows the repository and opens files; it does not change the repository yet. Staging, committing, branches, remotes and history come in the next stages (see item 12 of `ROADMAP.md`). Until then, use the shell or an [agent pane](agents.md) for those.
+The panel shows the repository, stages and unstages files, discards changes, commits and amends, and works with branches, remotes and tags: checkout, new, rename, delete, merge, rebase, fetch, pull and push. History (reset, cherry-pick, interactive rebase, stash) comes in the next stages (see item 12 of `ROADMAP.md`). Until then, use the shell or an [agent pane](agents.md) for those.
 
 ## Open and close
 
@@ -19,7 +19,7 @@ This is the first stage. The panel shows the repository and opens files; it does
 | --- | --- | --- |
 | Status | `1` | The repository, the branch, and how far it is ahead of or behind its upstream |
 | Files | `2` | Every changed file: staged changes in green, changes in the work tree in red, new files as `??`, conflicts in yellow, renames as `old -> new` |
-| Branches | `3` | The local branches, the current one first and in green, with how far each is from its upstream |
+| Branches | `3` | The local branches, the current one first and in green, with how far each is from its upstream. `[` and `]` change the list to the remote branches and to the tags |
 | Commits | `4` | The last 300 commits of the current branch: the short hash, the branches and tags that point at it, and the first line of the message. Merges have a red hash |
 | Stash | `5` | The stashes |
 
@@ -33,15 +33,63 @@ The two letters in front of a file are the same as in `git status --short`: the 
 | --- | --- |
 | `j`, `k`, `Down`, `Up` | Move in the box |
 | `<`, `>`, `Home`, `End` | First and last line |
-| `Tab`, `l`, `]`, `Right` | Next box |
-| `Shift+Tab`, `h`, `[`, `Left` | Previous box |
+| `Tab`, `l`, `Right` | Next box |
+| `Shift+Tab`, `h`, `Left` | Previous box |
+| `[`, `]` | Previous and next box. In the branches box: the previous and next list (branches, remotes, tags) |
 | `1` to `5` | Go to a box |
 | `PageDown`, `PageUp` | Scroll the box on the right |
-| `Enter` | In the files box: open the file in the editor panel |
-| `R` | Read the repository again |
+| `Enter` | In the files box: open the file in the editor panel. In the commits box: show the files of the commit |
+| `Escape` | Leave the files of a commit; cancel a question or the commit message |
+| `Ctrl+R`, `R` | Read the repository again (`R` in the branches box renames the branch) |
 | `?` | Show the key list in the box on the right |
 | `q` | Close the panel |
 | `Ctrl+,` | Move to the next panel (the panel passes this and `Alt+A` and `Alt+F4` on to 5ed) |
+
+## Changing files and committing
+
+These keys work in the files box (`2`). Every command that changes something is shown in the command log, in the box at the bottom right, so you can see exactly what `git` ran: `git add -- main.cpp`.
+
+| Key | Does |
+| --- | --- |
+| `space` | Stage the file. A file that is fully staged is unstaged instead. A file with both staged and unstaged changes (`MM`) is staged first. |
+| `a` | Stage everything. When everything is staged already, unstage everything. |
+| `c` | Commit what is staged. A box asks for the summary line; `Tab` goes to the description, where `Enter` starts a new line. `Enter` in the summary, or `Ctrl+Enter` in either field, commits. `Ctrl+V` pastes. `Escape` cancels. |
+| `A` | Amend: put what is staged into the last commit and keep its message (asks first). |
+| `d` | Discard the changes of the file, staged and in the work tree. A new file is deleted. It asks first, and it cannot be undone. |
+| `i` | Add a new file to `.gitignore` at the top of the repository. |
+| `e` | Open the file in the editor panel. |
+
+If the commit fails (no `user.name` set, a hook that says no), the box stays open with your text and the command log shows why. The message goes to `git commit -F -` on its standard input, so quotes, `$` and backticks in it are just text.
+
+The commit command and the others run in the main loop, like the reads. A hook that waits for input is cut off after 60 seconds.
+
+## Branches, remotes and tags
+
+These keys work in the branches box (`3`). `[` and `]` choose the list: the local branches, the remote branches (`origin/main`), or the tags. Each list keeps its own cursor.
+
+| Key | Does |
+| --- | --- |
+| `space` | Check out the branch. On a remote branch it makes a local branch that tracks it, or checks out the local branch of that name if there is one. On a tag it checks out the commit (the head is detached). |
+| `n` | New branch, started from the selected branch or tag, and checked out. A box asks for the name. |
+| `R` | Rename the local branch. |
+| `d` | Delete the branch or the tag (asks first). A branch that is not merged asks a second time before it is deleted with `-D`. On a remote branch it deletes the branch on the remote. The checked out branch cannot be deleted. |
+| `M` | Merge the selected branch into the current one (asks first). |
+| `r` | Rebase the current branch onto the selected one (asks first). |
+
+Everywhere in the panel:
+
+| Key | Does |
+| --- | --- |
+| `f` | Fetch all remotes and prune the branches that are gone from them. |
+| `p` | Pull: fetch and merge the upstream branch. |
+| `P` | Push the current branch. A branch with no upstream asks first, then pushes with `--set-upstream` so it has one. If the remote has commits you do not have, the push is refused and the panel asks if you want to force push. A force push uses `--force-with-lease`, which stops if the remote changed since your last fetch. |
+| `m` | A merge, rebase, cherry-pick or revert that stopped is in progress: choose `c` to continue, `a` to abort, or `s` to skip (not for a merge). |
+
+Fetch, pull, push and the delete of a remote branch run in the background and say `Running: ...` in the bar, so the editor and the panel stay responsive. They stop after 2 minutes. One runs at a time. Everything else runs at once.
+
+When a merge or a rebase stops on a conflict, the status box says `IN PROGRESS: merge`, and the files with conflicts are in yellow, marked `UU` (both changed), `AA` (both added), `DU` and so on. `Enter` opens one in the editor, at the first `<<<<<<<` marker. Edit the file, stage it with `space`, and press `m` then `c` to continue. `git` is given `GIT_EDITOR=true`, so continuing a merge takes the message that `git` proposes.
+
+In the commits box, `Enter` lists the files that the commit changed (`A` added, `M` modified, `D` deleted, `R` renamed), and the box on the right shows the diff of the selected one. `Escape` goes back to the commits.
 
 The mouse works too: a click selects a line and its box, and the wheel moves in a box or scrolls the box on the right.
 
@@ -49,7 +97,7 @@ In a narrow panel (under 80 columns) the panel shows the selected box on top and
 
 ## Limits
 
-- `git` runs in the editor's main loop with a time limit (10 s for the status, 5 s for the rest), so a very large repository can make the editor wait for a moment. A later stage moves the slow commands to a worker.
+- The reads (status, log, diff) and the quick commands (checkout, merge, commit) run in the editor's main loop with a time limit (10 s for the status, 5 s for the other reads, 60 s for a command that changes things), so a very large repository can make the editor wait for a moment. Fetch, pull and push run in the background.
 - The files box is a flat list; LazyGit's default is a tree. The commit box has no graph yet.
-- `git` is never given a terminal, a password prompt or an editor. A command that needs one fails and says so; 5ed never stores a credential.
+- `git` is never given a terminal, a password prompt or an editor (`GIT_EDITOR` is `true`). A command that needs one fails and says so; 5ed never stores a credential.
 - The commit box shows 300 commits and the diff box 2 MB of text.

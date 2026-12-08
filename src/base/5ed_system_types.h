@@ -35,13 +35,35 @@ struct Pty_Handles{
     b32 exited;
 };
 
-// A recursive watch for files written under a directory, for the agent panes. The fields are the
-// platform's.
 // system_run_capture results.
 #define RUN_OK 0
 #define RUN_CANNOT_START 1
 #define RUN_TIMEOUT 2
 
+// A program run on a thread of its own (system_run_start). See linux_5ed_run.cpp.
+struct Run_Job{
+    // The caller sets these. The strings are not copied: they must live until the job is done.
+    char *cwd;
+    char **argv;
+    char **env;
+    u8 *input;
+    u64 input_size;
+    u64 out_max;
+    i32 timeout_ms;
+    
+    // The result.
+    u8 *out;
+    u64 out_size;
+    u8 err[1024];
+    u64 err_size;
+    i32 status;    // RUN_OK, RUN_CANNOT_START, RUN_TIMEOUT
+    i32 exit_code;
+    
+    i32 state;     // 0 not started, 1 running, 2 done (read with __atomic_load_n)
+};
+
+// A recursive watch for files written under a directory, for the agent panes. The fields are the
+// platform's.
 struct Dir_Watch{
     b32 active; // system_dirwatch_open succeeded and system_dirwatch_close has not run
     i32 fd;

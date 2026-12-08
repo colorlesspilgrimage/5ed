@@ -10,8 +10,31 @@
 // for the main box. The test is skipped (and passes) when `git` is not installed.
 
 #define FIVEED_TEST_REAL_RUN
+#define FIVEED_TEST_FILE_SYSTEM
 #include "base/5ed_base.cpp"
 #include "custom/tests/5ed_project_file_stubs.cpp"
+#include <sys/stat.h>
+
+// The unfinished operation of a repository is found by the files in .git: this is the real thing.
+String_Const_u8 system_get_path(Arena* arena, System_Path_Code path_code)
+{ return {}; }
+
+File_Attributes system_quick_file_attributes(Arena* scratch, String_Const_u8 file_name){
+    File_Attributes attributes = {};
+    char path[4400];
+    u64 n = Min(file_name.size, sizeof(path) - 1);
+    memcpy(path, file_name.str, n);
+    path[n] = 0;
+    struct stat st;
+    if (stat(path, &st) == 0){
+        attributes.size = (u64)st.st_size;
+        attributes.last_write_time = (u64)st.st_mtime + 1;
+        if (S_ISDIR(st.st_mode)){
+            attributes.flags |= FileAttribute_IsDirectory;
+        }
+    }
+    return(attributes);
+}
 
 #include <stdio.h>
 #include <string.h>
@@ -23,6 +46,7 @@
 #include <sys/wait.h>
 #include <poll.h>
 #include <string>
+#include <pthread.h>
 
 #include "platform/linux/linux_5ed_run.cpp"
 #include "custom/5ed_git.h"
@@ -64,7 +88,7 @@ function void
 check_file(Git_State *git, const char *path, char x, char y, u8 kind){
     Git_File *f = find_file(git, path);
     if (f == 0){
-        FAIL("file %s is not listed", path);
+        FAIL("file %s is not listed (repo %d, %d files, error '%s', root '%s')", path, git->is_repo, git->file_count, str(git->error).c_str(), str(git->root).c_str());
         return;
     }
     if (f->x != x || f->y != y || f->kind != kind){
@@ -201,7 +225,7 @@ sh(const std::string &script){
         "cd '" + root_dir + "' && "
         "export HOME='" + root_dir + "/home' GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null "
         "GIT_AUTHOR_NAME=Test GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=Test GIT_COMMITTER_EMAIL=t@example.com "
-        "GIT_EDITOR=true LC_ALL=C; set -e; " + script + " >/dev/null 2>&1";
+        "GIT_EDITOR=true LC_ALL=C; ( set -e; " + script + "\n ) >/dev/null 2>&1";
     int r = system(command.c_str());
     if (r != 0){
         FAIL("setup script failed: %s", script.c_str());
@@ -402,9 +426,506 @@ test_odd_names(void){
     git_free(&git);
 }
 
+
+////////////////////////////////
+// Changes
+
+function std::string
+read_text(const std::string &path){
+    FILE *f = fopen(path.c_str(), "rb");
+    std::string out;
+    if (f != 0){
+        char buffer[4096];
+        size_t n;
+        while ((n = fread(buffer, 1, sizeof(buffer), f)) > 0){
+            out.append(buffer, n);
+        }
+        fclose(f);
+    }
+    return(out);
+}
+
+function bool
+exists(const std::string &path){
+    return(access(path.c_str(), F_OK) == 0);
+}
+
+function double
+now_seconds_test(void){
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return((double)ts.tv_sec + (double)ts.tv_nsec*1e-9);
+}
+
+function std::string
+git_out_at(const std::string &dir, const std::string &args){
+    std::string command = "cd '" + dir + "' && GIT_CONFIG_GLOBAL=/dev/null git " + args + " 2>&1";
+    FILE *p = popen(command.c_str(), "r");
+    std::string out;
+    if (p != 0){
+        char buffer[4096];
+        size_t n;
+        while ((n = fread(buffer, 1, sizeof(buffer), p)) > 0){
+            out.append(buffer, n);
+        }
+        pclose(p);
+    }
+    while (!out.empty() && (out.back() == '\n')){ out.pop_back(); }
+    return(out);
+}
+
+function std::string
+git_out(const std::string &args){
+    std::string command = "cd '" + root_dir + "/ops' && GIT_CONFIG_GLOBAL=/dev/null git " + args + " 2>&1";
+    FILE *p = popen(command.c_str(), "r");
+    std::string out;
+    if (p != 0){
+        char buffer[4096];
+        size_t n;
+        while ((n = fread(buffer, 1, sizeof(buffer), p)) > 0){
+            out.append(buffer, n);
+        }
+        pclose(p);
+    }
+    return(out);
+}
+
+function void
+test_changes(void){
+    sh("git init -q -b main ops && cd ops && printf 'one\\n' > a.txt && printf 'two\\n' > b.txt && printf 'three\\n' > c.txt && "
+       "git add . && git commit -q -m 'initial'");
+    std::string dir = root_dir + "/ops";
+    Git_State git = {};
+    Git_Result r;
+
+    // Stage and unstage a modified file.
+    sh("cd ops && printf 'more\\n' >> a.txt");
+    git_refresh(&git, (char*)dir.c_str());
+    check_file(&git, "a.txt", '.', 'M', GitFile_Tracked);
+    if (!git_op_stage(&git, find_file(&git, "a.txt"), &r)){ FAIL("stage: %s", r.message); }
+    check_eq("stage command", r.command, "git add -- a.txt");
+    git_refresh(&git, (char*)dir.c_str());
+    check_file(&git, "a.txt", 'M', '.', GitFile_Tracked);
+    if (!git_op_unstage(&git, find_file(&git, "a.txt"), &r)){ FAIL("unstage: %s", r.message); }
+    git_refresh(&git, (char*)dir.c_str());
+    check_file(&git, "a.txt", '.', 'M', GitFile_Tracked);
+
+    // A new file, and a file with a space.
+    sh("cd ops && printf 'n\\n' > n.txt && printf 's\\n' > 'with space.txt'");
+    git_refresh(&git, (char*)dir.c_str());
+    check_int("files", git.file_count, 3);
+    git_op_stage(&git, find_file(&git, "n.txt"), &r);
+    git_op_stage(&git, find_file(&git, "with space.txt"), &r);
+    git_refresh(&git, (char*)dir.c_str());
+    check_file(&git, "n.txt", 'A', '.', GitFile_Tracked);
+    check_file(&git, "with space.txt", 'A', '.', GitFile_Tracked);
+    git_op_unstage(&git, find_file(&git, "n.txt"), &r);
+    git_refresh(&git, (char*)dir.c_str());
+    check_file(&git, "n.txt", '?', '?', GitFile_Untracked);
+
+    // Everything.
+    if (!git_op_stage_all(&git, &r)){ FAIL("stage all: %s", r.message); }
+    git_refresh(&git, (char*)dir.c_str());
+    check_file(&git, "a.txt", 'M', '.', GitFile_Tracked);
+    check_file(&git, "n.txt", 'A', '.', GitFile_Tracked);
+    if (!git_op_unstage_all(&git, &r)){ FAIL("unstage all: %s", r.message); }
+    git_refresh(&git, (char*)dir.c_str());
+    check_file(&git, "a.txt", '.', 'M', GitFile_Tracked);
+    check_file(&git, "n.txt", '?', '?', GitFile_Untracked);
+
+    // Discard: a modified file goes back, a new file goes away, a staged new file goes away.
+    git_op_discard(&git, find_file(&git, "a.txt"), &r);
+    check_eq("discarded a.txt", read_text(dir + "/a.txt"), "one\n");
+    git_op_discard(&git, find_file(&git, "n.txt"), &r);
+    if (exists(dir + "/n.txt")){ FAIL("discard of an untracked file left it"); }
+    git_refresh(&git, (char*)dir.c_str());
+    git_op_stage(&git, find_file(&git, "with space.txt"), &r);
+    git_refresh(&git, (char*)dir.c_str());
+    git_op_discard(&git, find_file(&git, "with space.txt"), &r);
+    if (exists(dir + "/with space.txt")){ FAIL("discard of a staged new file left it"); }
+    git_refresh(&git, (char*)dir.c_str());
+    check_int("clean after the discards", git.file_count, 0);
+
+    // A file with staged and work tree changes: discard takes both.
+    sh("cd ops && printf 'x\\n' >> b.txt && git add b.txt && printf 'y\\n' >> b.txt");
+    git_refresh(&git, (char*)dir.c_str());
+    check_file(&git, "b.txt", 'M', 'M', GitFile_Tracked);
+    git_op_discard(&git, find_file(&git, "b.txt"), &r);
+    check_eq("discarded MM", read_text(dir + "/b.txt"), "two\n");
+    git_refresh(&git, (char*)dir.c_str());
+    check_int("clean after MM", git.file_count, 0);
+
+    // A staged rename: discard puts the old file back.
+    sh("cd ops && git mv c.txt renamed.txt");
+    git_refresh(&git, (char*)dir.c_str());
+    Git_File *renamed = find_file(&git, "renamed.txt");
+    if (renamed == 0){ FAIL("rename is not listed"); }
+    else{
+        check_eq("rename source", str(renamed->orig), "c.txt");
+        git_op_discard(&git, renamed, &r);
+        if (!exists(dir + "/c.txt") || exists(dir + "/renamed.txt")){ FAIL("discard of a rename: %s", r.message); }
+    }
+    git_refresh(&git, (char*)dir.c_str());
+    check_int("clean after the rename", git.file_count, 0);
+
+    // Unstage of a rename restores both paths in the index.
+    sh("cd ops && git mv c.txt renamed.txt");
+    git_refresh(&git, (char*)dir.c_str());
+    renamed = find_file(&git, "renamed.txt");
+    if (renamed != 0){
+        git_op_unstage(&git, renamed, &r);
+        git_refresh(&git, (char*)dir.c_str());
+        check_file(&git, "c.txt", '.', 'D', GitFile_Tracked);
+        check_file(&git, "renamed.txt", '?', '?', GitFile_Untracked);
+    }
+    sh("cd ops && mv renamed.txt c.txt");
+
+    // Commit: a summary and a description, with characters that a shell would eat.
+    sh("cd ops && printf 'more\\n' >> a.txt");
+    git_refresh(&git, (char*)dir.c_str());
+    git_op_stage(&git, find_file(&git, "a.txt"), &r);
+    const char *summary = "Second \"commit\" with $HOME and `ticks`";
+    const char *description = "A line.\nAnother line with 'quotes'.";
+    if (!git_op_commit(&git, SCu8((u8*)summary), SCu8((u8*)description), &r)){ FAIL("commit: %s", r.message); }
+    git_refresh(&git, (char*)dir.c_str());
+    check_int("commits", git.commit_count, 2);
+    if (git.commit_count == 2){
+        check_eq("summary", str(git.commits[0].subject), summary);
+    }
+    check_eq("full message", git_out("log -1 --format=%B"), std::string(summary) + "\n\n" + description + "\n\n");
+    check_int("clean after the commit", git.file_count, 0);
+    // An empty summary does not commit.
+    sh("cd ops && printf 'again\\n' >> a.txt");
+    git_refresh(&git, (char*)dir.c_str());
+    git_op_stage(&git, find_file(&git, "a.txt"), &r);
+    if (git_op_commit(&git, SCu8((u8*)"  "), SCu8(), &r)){ FAIL("an empty summary committed"); }
+    // Nothing staged: git says so.
+    git_op_unstage(&git, find_file(&git, "a.txt") ? find_file(&git, "a.txt") : 0, &r);
+
+    // Amend keeps the message and takes the staged change.
+    git_refresh(&git, (char*)dir.c_str());
+    git_op_stage(&git, find_file(&git, "a.txt"), &r);
+    std::string before = git_out("rev-parse HEAD");
+    if (!git_op_amend(&git, &r)){ FAIL("amend: %s", r.message); }
+    check_eq("amend keeps one commit", git_out("rev-list --count HEAD"), "2\n");
+    if (git_out("rev-parse HEAD") == before){ FAIL("amend did not change the commit"); }
+    check_eq("amend keeps the message", git_out("log -1 --format=%s"), std::string(summary) + "\n");
+    check_eq("amended content", read_text(dir + "/a.txt"), "one\nmore\nagain\n");
+
+    // Ignore.
+    sh("cd ops && mkdir -p build && printf 'o\\n' > build/out.o && printf 'k\\n' > 'star*.txt'");
+    git_refresh(&git, (char*)dir.c_str());
+    Git_File *out = find_file(&git, "build/out.o");
+    if (out == 0){ FAIL("build/out.o is not listed"); }
+    else{
+        if (!git_op_ignore(&git, out, &r)){ FAIL("ignore: %s", r.message); }
+    }
+    Git_File *star = find_file(&git, "star*.txt");
+    if (star != 0){
+        git_op_ignore(&git, star, &r);
+    }
+    check_eq("gitignore", read_text(dir + "/.gitignore"), "/build/out.o\n/star\\*.txt\n");
+    git_refresh(&git, (char*)dir.c_str());
+    if (find_file(&git, "build/out.o") != 0 || find_file(&git, "star*.txt") != 0){ FAIL("ignored files are still listed"); }
+    check_file(&git, ".gitignore", '?', '?', GitFile_Untracked);
+    // A tracked file is refused.
+    sh("cd ops && printf 'z\\n' >> a.txt");
+    git_refresh(&git, (char*)dir.c_str());
+    if (git_op_ignore(&git, find_file(&git, "a.txt"), &r)){ FAIL("ignore of a tracked file succeeded"); }
+
+    // The files of a commit.
+    git_refresh(&git, (char*)dir.c_str());
+    Arena scratch = make_arena_system(KB(64));
+    if (git.commit_count == 2){
+        i32 count = 0;
+        Git_File *files = git_commit_files(&scratch, &git, &git.commits[1], &count);
+        check_int("root commit files", count, 3);
+        if (count == 3){
+            check_eq("root file 0", str(files[0].path), "a.txt");
+            check_int("root file letter", files[0].x, 'A');
+        }
+        files = git_commit_files(&scratch, &git, &git.commits[0], &count);
+        check_int("second commit files", count, 1);
+        if (count == 1){
+            check_eq("second commit file", str(files[0].path), "a.txt");
+            check_int("second commit letter", files[0].x, 'M');
+            std::string text = str(git_text_commit_file(&scratch, &git, &git.commits[0], &files[0]));
+            if (text.find("+more") == std::string::npos || text.find("+again") == std::string::npos){ FAIL("commit file diff: '%s'", text.c_str()); }
+        }
+    }
+    // A rename in a commit.
+    sh("cd ops && git add -A && git commit -q -m x && git mv b.txt moved.txt && git commit -q -m 'rename it'");
+    git_refresh(&git, (char*)dir.c_str());
+    {
+        i32 count = 0;
+        Git_File *files = git_commit_files(&scratch, &git, &git.commits[0], &count);
+        check_int("rename commit files", count, 1);
+        if (count == 1){
+            check_int("rename letter", files[0].x, 'R');
+            check_eq("rename new path", str(files[0].path), "moved.txt");
+            check_eq("rename old path", str(files[0].orig), "b.txt");
+        }
+    }
+    linalloc_clear(&scratch);
+    git_free(&git);
+}
+
+function void
+test_changes_without_commits(void){
+    sh("git init -q -b main fresh && cd fresh && printf 'a\\n' > a.txt && printf 'b\\n' > b.txt");
+    std::string dir = root_dir + "/fresh";
+    Git_State git = {};
+    Git_Result r;
+    git_refresh(&git, (char*)dir.c_str());
+    check_int("no commits", git.no_commits, 1);
+    if (!git_op_stage(&git, find_file(&git, "a.txt"), &r)){ FAIL("stage in a fresh repo: %s", r.message); }
+    git_refresh(&git, (char*)dir.c_str());
+    check_file(&git, "a.txt", 'A', '.', GitFile_Tracked);
+    if (!git_op_unstage(&git, find_file(&git, "a.txt"), &r)){ FAIL("unstage in a fresh repo: %s", r.message); }
+    git_refresh(&git, (char*)dir.c_str());
+    check_file(&git, "a.txt", '?', '?', GitFile_Untracked);
+    git_op_stage_all(&git, &r);
+    git_refresh(&git, (char*)dir.c_str());
+    if (!git_op_unstage_all(&git, &r)){ FAIL("unstage all in a fresh repo: %s", r.message); }
+    git_refresh(&git, (char*)dir.c_str());
+    check_file(&git, "b.txt", '?', '?', GitFile_Untracked);
+    git_op_stage(&git, find_file(&git, "b.txt"), &r);
+    git_refresh(&git, (char*)dir.c_str());
+    if (!git_op_discard(&git, find_file(&git, "b.txt"), &r)){ FAIL("discard in a fresh repo: %s", r.message); }
+    if (exists(dir + "/b.txt")){ FAIL("discard in a fresh repo left the file"); }
+    // The first commit.
+    git_refresh(&git, (char*)dir.c_str());
+    git_op_stage(&git, find_file(&git, "a.txt"), &r);
+    if (!git_op_commit(&git, SCu8((u8*)"first"), SCu8(), &r)){ FAIL("first commit: %s", r.message); }
+    git_refresh(&git, (char*)dir.c_str());
+    check_int("the repository has a commit", git.commit_count, 1);
+    check_int("and the flag is gone", git.no_commits, 0);
+    git_free(&git);
+}
+
+////////////////////////////////
+// Branches, remotes, tags, unfinished operations
+
+function bool
+run_cmd(Git_State *git, Git_Command *c, Git_Result *r){
+    return(git_run_command(git, c, r) != 0);
+}
+
+function Git_Branch*
+find_branch(Git_Branch *list, i32 count, const char *name){
+    for (i32 i = 0; i < count; i += 1){
+        if (str(list[i].name) == name){
+            return(&list[i]);
+        }
+    }
+    return(0);
+}
+
+function void
+test_ref_parsers(void){
+    Git_State git = {};
+    git.arena = make_arena_system(KB(64));
+    git.arena_ready = true;
+    // The remote HEAD shows as "origin": it is not a branch.
+    const char remotes[] =
+        " \0origin\0\0\0abc1234\0now\0x\n"
+        " \0origin/main\0\0\0abc1234\0 2 days ago\0Fix it\n"
+        " \0origin/feature/x\0\0\0def5678\03 weeks ago\0More\n";
+    git_parse_remote_branches(&git, SCu8((u8*)remotes, sizeof(remotes) - 1));
+    check_int("remote branch count", git.remote_branch_count, 2);
+    if (git.remote_branch_count == 2){
+        check_eq("remote 0", str(git.remote_branches[0].name), "origin/main");
+        check_eq("remote 1", str(git.remote_branches[1].name), "origin/feature/x");
+    }
+    const char tags[] = " \0v2\0\0\0abc1234\0 1 day ago\0Release two\n \0v1\0\0\0def5678\0 9 days ago\0\n";
+    git_parse_tags(&git, SCu8((u8*)tags, sizeof(tags) - 1));
+    check_int("tag count", git.tag_count, 2);
+    if (git.tag_count == 2){
+        check_eq("tag 0", str(git.tags[0].name), "v2");
+        check_eq("tag subject", str(git.tags[0].subject), "Release two");
+    }
+    git_free(&git);
+}
+
+function void
+test_branches(void){
+    sh("git init -q -b main --bare remote.git && git clone -q remote.git br 2>/dev/null && cd br && printf 'a\\n' > a.txt && git add . && git commit -q -m base && "
+       "git push -q origin main");
+    std::string dir = root_dir + "/br";
+    Git_State git = {};
+    Git_Result r;
+    Git_Command c;
+    git_refresh(&git, (char*)dir.c_str());
+    check_eq("upstream remote", str(git.remote), "origin");
+    check_int("no operation", git.op, GitOp_None);
+    check_int("one remote branch", git.remote_branch_count, 1);
+    if (git.remote_branch_count == 1){
+        check_eq("the remote branch", str(git.remote_branches[0].name), "origin/main");
+    }
+
+    // New branch, checkout, rename.
+    git_cmd_new_branch(&c, (char*)"topic", (char*)"");
+    if (!run_cmd(&git, &c, &r)){ FAIL("new branch: %s", r.message); }
+    check_eq("command text", r.command, "git checkout -b topic");
+    git_refresh(&git, (char*)dir.c_str());
+    check_eq("on the new branch", str(git.head), "topic");
+    sh("cd br && printf 'b\\n' > b.txt && git add b.txt && git commit -q -m 'topic work'");
+    git_cmd_checkout(&c, (char*)"main");
+    if (!run_cmd(&git, &c, &r)){ FAIL("checkout: %s", r.message); }
+    git_refresh(&git, (char*)dir.c_str());
+    check_eq("back on main", str(git.head), "main");
+    git_cmd_rename_branch(&c, (char*)"topic", (char*)"topic2");
+    if (!run_cmd(&git, &c, &r)){ FAIL("rename: %s", r.message); }
+    git_refresh(&git, (char*)dir.c_str());
+    if (find_branch(git.branches, git.branch_count, "topic2") == 0 || find_branch(git.branches, git.branch_count, "topic") != 0){ FAIL("rename did not take"); }
+    // A branch that is not merged does not go with -d. It goes with -D.
+    git_cmd_delete_branch(&c, (char*)"topic2", false);
+    if (run_cmd(&git, &c, &r)){ FAIL("delete of an unmerged branch worked without force"); }
+    if (std::string(r.message).find("not fully merged") == std::string::npos){ FAIL("message: '%s'", r.message); }
+    // Merge it (fast forward), then it is merged and -d works.
+    git_cmd_merge(&c, (char*)"topic2");
+    if (!run_cmd(&git, &c, &r)){ FAIL("merge: %s", r.message); }
+    check_eq("merged file", read_text(dir + "/b.txt"), "b\n");
+    git_cmd_delete_branch(&c, (char*)"topic2", false);
+    if (!run_cmd(&git, &c, &r)){ FAIL("delete merged: %s", r.message); }
+
+    // Push: no upstream branch needs the set upstream form.
+    git_cmd_new_branch(&c, (char*)"feature", (char*)"");
+    run_cmd(&git, &c, &r);
+    sh("cd br && printf 'f\\n' > f.txt && git add f.txt && git commit -q -m 'feature work'");
+    git_refresh(&git, (char*)dir.c_str());
+    check_int("no upstream yet", (i64)git.upstream.size, 0);
+    git_cmd_push(&c, false, (char*)git.remote.str, (char*)"feature");
+    check_eq("push command", std::string(c.argv[0]) + " " + c.argv[1] + " " + c.argv[2] + " " + c.argv[3], "push --set-upstream origin feature");
+    if (!run_cmd(&git, &c, &r)){ FAIL("push: %s", r.message); }
+    git_refresh(&git, (char*)dir.c_str());
+    check_eq("upstream after push", str(git.upstream), "origin/feature");
+    check_int("remote branches", git.remote_branch_count, 2);
+
+    // A second clone pushes work, then fetch (on a job) and pull bring it in.
+    sh("git clone -q remote.git other2 && cd other2 && git checkout -q feature && printf 'g\\n' > g.txt && git add g.txt && git commit -q -m 'from other' && git push -q origin feature");
+    git_cmd_fetch(&c);
+    Git_Job job;
+    if (!git_job_start(&job, &git, &c)){ FAIL("job did not start"); }
+    else{
+        double start = now_seconds_test();
+        while (!git_job_poll(&job, &r) && now_seconds_test() - start < 30.0){
+            usleep(10000);
+        }
+        if (!r.ok){ FAIL("fetch job: %s", r.message); }
+        check_eq("job command", r.command, "git fetch --all --prune");
+    }
+    git_refresh(&git, (char*)dir.c_str());
+    check_int("behind after fetch", git.behind, 1);
+    git_cmd_pull(&c);
+    if (!run_cmd(&git, &c, &r)){ FAIL("pull: %s", r.message); }
+    check_eq("pulled file", read_text(dir + "/g.txt"), "g\n");
+    // The push is rejected when the remote has more, and a force push with lease goes through
+    // when we have looked at the remote's state.
+    sh("cd other2 && printf 'h\\n' > h.txt && git add h.txt && git commit -q -m 'more from other' && git push -q origin feature");
+    sh("cd br && printf 'i\\n' > i.txt && git add i.txt && git commit -q -m 'mine'");
+    git_cmd_push(&c, false, (char*)"", (char*)"");
+    if (run_cmd(&git, &c, &r)){ FAIL("a push of a diverged branch went through"); }
+    if (std::string(r.message).find("rejected") == std::string::npos){ FAIL("rejected message: '%s'", r.message); }
+    // Reset our tracking ref by fetching, then force with lease is allowed.
+    git_cmd_fetch(&c);
+    run_cmd(&git, &c, &r);
+    git_cmd_push(&c, true, (char*)"", (char*)"");
+    if (!run_cmd(&git, &c, &r)){ FAIL("force push with lease: %s", r.message); }
+
+    // Remote branches: check one out as a tracking branch. Tags.
+    git_cmd_checkout(&c, (char*)"main");
+    run_cmd(&git, &c, &r);
+    git_cmd_delete_branch(&c, (char*)"feature", true);
+    run_cmd(&git, &c, &r);
+    git_refresh(&git, (char*)dir.c_str());
+    git_cmd_checkout_remote(&c, (char*)"origin/feature");
+    if (!run_cmd(&git, &c, &r)){ FAIL("checkout remote: %s", r.message); }
+    git_refresh(&git, (char*)dir.c_str());
+    check_eq("tracking branch", str(git.head), "feature");
+    check_eq("its upstream", str(git.upstream), "origin/feature");
+    sh("cd br && git tag -a v1 -m 'Release one' && git tag light");
+    git_refresh(&git, (char*)dir.c_str());
+    check_int("tags", git.tag_count, 2);
+    if (find_branch(git.tags, git.tag_count, "v1") == 0 || find_branch(git.tags, git.tag_count, "light") == 0){ FAIL("tags are not listed"); }
+    // Delete the branch on the remote.
+    git_cmd_delete_remote_branch(&c, (char*)"origin", (char*)"feature");
+    if (!run_cmd(&git, &c, &r)){ FAIL("delete remote branch: %s", r.message); }
+    git_refresh(&git, (char*)dir.c_str());
+    check_int("remote branches after the delete", git.remote_branch_count, 1);
+    git_cmd_delete_tag(&c, (char*)"light");
+    run_cmd(&git, &c, &r);
+    git_refresh(&git, (char*)dir.c_str());
+    check_int("one tag after the delete", git.tag_count, 1);
+    git_free(&git);
+}
+
+function void
+test_operations(void){
+    // Two branches change the same line.
+    sh("git init -q -b main ops2 && cd ops2 && printf 'base\\n' > f.txt && git add . && git commit -q -m base && "
+       "git checkout -q -b side && printf 'side\\n' > f.txt && git commit -q -am side && "
+       "git checkout -q main && printf 'main\\n' > f.txt && git commit -q -am mainline");
+    std::string dir = root_dir + "/ops2";
+    Git_State git = {};
+    Git_Result r;
+    Git_Command c;
+    git_refresh(&git, (char*)dir.c_str());
+    // A merge that stops on a conflict: the operation shows, and abort ends it.
+    git_cmd_merge(&c, (char*)"side");
+    if (run_cmd(&git, &c, &r)){ FAIL("a conflicting merge succeeded"); }
+    git_refresh(&git, (char*)dir.c_str());
+    check_int("merge in progress", git.op, GitOp_Merge);
+    check_file(&git, "f.txt", 'U', 'U', GitFile_Conflict);
+    if (!git_cmd_op(&c, git.op, 1) || !run_cmd(&git, &c, &r)){ FAIL("merge abort: %s", r.message); }
+    git_refresh(&git, (char*)dir.c_str());
+    check_int("no operation after abort", git.op, GitOp_None);
+    check_int("clean after abort", git.file_count, 0);
+    // The same merge, resolved by hand and continued.
+    git_cmd_merge(&c, (char*)"side");
+    run_cmd(&git, &c, &r);
+    sh("cd ops2 && printf 'resolved\\n' > f.txt && git add f.txt");
+    if (!git_cmd_op(&c, GitOp_Merge, 0) || !run_cmd(&git, &c, &r)){ FAIL("merge continue: %s", r.message); }
+    git_refresh(&git, (char*)dir.c_str());
+    check_int("no operation after continue", git.op, GitOp_None);
+    check_int("the merge made a commit", git.commits[0].parent_count, 2);
+    // Skip is not for a merge.
+    if (git_cmd_op(&c, GitOp_Merge, 2)){ FAIL("skip is offered for a merge"); }
+
+    // A rebase that stops, then abort.
+    sh("cd ops2 && git checkout -q -b r1 HEAD~1 && printf 'rebase me\\n' > f.txt && git commit -q -am r1");
+    git_cmd_rebase(&c, (char*)"side");
+    if (run_cmd(&git, &c, &r)){ FAIL("a conflicting rebase succeeded"); }
+    git_refresh(&git, (char*)dir.c_str());
+    check_int("rebase in progress", git.op, GitOp_Rebase);
+    if (!git_cmd_op(&c, git.op, 1) || !run_cmd(&git, &c, &r)){ FAIL("rebase abort: %s", r.message); }
+    git_refresh(&git, (char*)dir.c_str());
+    check_int("no operation after the rebase abort", git.op, GitOp_None);
+    check_eq("still on r1", str(git.head), "r1");
+    // A rebase that works.
+    sh("cd ops2 && git checkout -q -b r2 main && printf 'r2\\n' > other.txt && git add other.txt && git commit -q -m r2 && git checkout -q side");
+    git_cmd_rebase(&c, (char*)"r2");
+    if (!run_cmd(&git, &c, &r)){ FAIL("rebase: %s", r.message); }
+    // A cherry-pick that stops, and the skip.
+    sh("cd ops2 && git checkout -q main");
+    git_refresh(&git, (char*)dir.c_str());
+    check_int("clean before the cherry-pick", git.file_count, 0);
+    std::string conflicting = git_out_at(dir, "rev-parse r1");
+    std::string cp = "cd '" + dir + "' && GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=T GIT_AUTHOR_EMAIL=t@e GIT_COMMITTER_NAME=T GIT_COMMITTER_EMAIL=t@e git cherry-pick " + conflicting + " >/dev/null 2>&1";
+    (void)!system(cp.c_str());
+    git_refresh(&git, (char*)dir.c_str());
+    check_int("cherry-pick in progress", git.op, GitOp_CherryPick);
+    if (!git_cmd_op(&c, git.op, 2) || !run_cmd(&git, &c, &r)){ FAIL("cherry-pick skip: %s", r.message); }
+    git_refresh(&git, (char*)dir.c_str());
+    check_int("no operation after the skip", git.op, GitOp_None);
+    git_free(&git);
+}
+
 int
 main(void){
+    setvbuf(stdout, 0, _IONBF, 0);
     test_parsers();
+    test_ref_parsers();
     if (system("git --version >/dev/null 2>&1") != 0){
         printf("git: git is not installed, the repository tests are skipped\n");
         return(failures != 0);
@@ -422,6 +943,10 @@ main(void){
     test_states();
     test_conflict();
     test_odd_names();
+    test_changes();
+    test_changes_without_commits();
+    test_branches();
+    test_operations();
     std::string cleanup = "rm -rf '" + root_dir + "'";
     (void)!system(cleanup.c_str());
     if (failures == 0){
