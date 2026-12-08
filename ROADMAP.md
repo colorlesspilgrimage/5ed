@@ -52,8 +52,8 @@ Items are roughly in the order intended. Each should leave the tree building and
 - The context is OpenGL 3.3 core (`src/platform/opengl/5ed_opengl_context.h`). The loader is `src/platform/opengl/5ed_opengl_load.h`. Each pointer name starts with `fiveed_`, so it is not the OpenGL name.
 - Link libraries: libX11, libXfixes (clipboard change event), libGL, libfreetype, libm, libstdc++, libgcc_s, libc. There is no librt, no fontconfig, no libdl and no ALSA.
 - Wayland is a design only. See `WAYLAND_PLAN.md`. No Wayland code is in the tree.
-- A seam exists: `main` calls `window_has_pending_events`, `window_handle_events`, `window_clipboard_needs_poll`, `window_request_clipboard`, `window_set_title`, `window_set_cursor` and `window_swap_buffers`, defined above `main` in `linux_5ed.cpp`. They hold the only Xlib and GLX calls left in the main loop. Window init, keycode init, epoll init and the `system_*` window functions still call Xlib directly.
-- Remaining: plan stage 1 (finish the seam, move X11 into its own file), then stage 2 (keysym-based input).
+- The window seam is complete (plan stages 0 and 1). `linux_5ed.cpp` declares the `window_*` functions (`window_init`, `window_event_fd`, `window_has_pending_events`, `window_handle_events`, `window_clipboard_needs_poll`, `window_request_clipboard`, `window_set_title`, `window_set_cursor`, `window_show_cursor`, `window_swap_buffers`, `window_get_scale`, `window_set_fullscreen`, `window_is_fullscreen`). `src/platform/linux/linux_5ed_x11.cpp` defines them and holds every Xlib, XKB, XIM, XFixes and GLX call and the `X11_Vars` struct (`x11vars`). The X11 and GLX headers are still included at the top of `linux_5ed.cpp`, because the OpenGL loader and the failure cleanup need the GLX types. The build is still one translation unit. No user-visible change.
+- Remaining: plan stage 2 (keysym-based input).
 - Remaining: plan stages 3 to 5 (Wayland window, EGL, text-input, clipboard). They need a real Wayland display to test.
 
 ## 7. Remove audio (done)

@@ -497,15 +497,7 @@ system_cli_end_update(CLI_Handles* cli){
 f32
 system_get_screen_scale_factor(void){
     LINUX_FN_DEBUG();
-    int scr = DefaultScreen(linuxvars.dpy);
-    int dw = DisplayWidth(linuxvars.dpy, scr);
-    int dh = DisplayHeight(linuxvars.dpy, scr);
-    int dw_mm = DisplayWidthMM(linuxvars.dpy, scr);
-    int dh_mm = DisplayHeightMM(linuxvars.dpy, scr);
-    int dpi_x = dw_mm ? dw / (dw_mm / 25.4) : 96;
-    int dpi_y = dh_mm ? dh / (dh_mm / 25.4) : 96;
-    int dpi = dpi_x > dpi_y ? dpi_x : dpi_y;
-    return dpi / 96.0f;
+    return(window_get_scale());
 }
 
 System_Thread
@@ -689,42 +681,17 @@ system_show_mouse_cursor(i32 show){
     
     linuxvars.cursor_show = show;
     
-    XDefineCursor(
-                  linuxvars.dpy,
-                  linuxvars.win,
-                  show ? None : linuxvars.hidden_cursor);
+    window_show_cursor(show);
 }
 
 b32
 system_set_fullscreen(b32 full_screen){
-    linux_window_fullscreen(full_screen ? WM_STATE_ADD : WM_STATE_DEL);
-    return true;
+    return(window_set_fullscreen(full_screen));
 }
 
 b32
 system_is_fullscreen(void){
-    b32 result = 0;
-    
-    // NOTE(inso): This will get the "true" state of fullscreen,
-    // even if it was toggled outside of 5ed.
-    // (e.g. super-F11 on some WMs sets fullscreen for any window/program)
-    
-    Atom type, *prop;
-    unsigned long nitems, pad;
-    int fmt;
-    int ret = XGetWindowProperty(linuxvars.dpy,
-                                 linuxvars.win,
-                                 linuxvars.atom__NET_WM_STATE,
-                                 0, 32, False, XA_ATOM,
-                                 &type, &fmt, &nitems, &pad,
-                                 (unsigned char**)&prop);
-    
-    if(ret == Success && prop){
-        result = *prop == linuxvars.atom__NET_WM_STATE_FULLSCREEN;
-        XFree((unsigned char*)prop);
-    }
-    
-    return result;
+    return(window_is_fullscreen());
 }
 
 Input_Modifier_Set
