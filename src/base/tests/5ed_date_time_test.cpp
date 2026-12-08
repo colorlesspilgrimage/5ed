@@ -264,7 +264,7 @@ date_time_format(Arena *arena, String_Const_u8 format, Date_Time *date_time){
     return(string_list_flatten(arena, list));
 }
 String_Const_u8
-date_time_format(Arena *arena, char *format, Date_Time *date_time){
+date_time_format(Arena *arena, const char *format, Date_Time *date_time){
     return(date_time_format(arena, SCu8(format), date_time));
 }
 
