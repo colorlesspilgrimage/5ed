@@ -4,7 +4,7 @@
 
 5ed draws the panel itself, so it uses your font, your theme and your mouse. It reads the repository by running the `git` program, so what you see is what `git` reports, with your own git configuration, hooks and attributes. `git` must be installed.
 
-This is the first stage. The panel shows the repository and opens files; it does not change the repository yet. Staging, committing, branches, remotes and history come in the next stages (see item 12 of the [roadmap](../ROADMAP.md)). Until then, use the shell or an [agent pane](agents.md) for those.
+This is the first stage. The panel shows the repository and opens files; it does not change the repository yet. Staging, committing, branches, remotes and history come in the next stages (see item 12 of `ROADMAP.md`). Until then, use the shell or an [agent pane](agents.md) for those.
 
 ## Open and close
 
