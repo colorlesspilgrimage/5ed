@@ -49,12 +49,6 @@ async_push_node__inner(Async_System *async_system, Async_Task_Function_Type *fun
     return(node);
 }
 
-function Async_Task
-async_push_node(Async_System *async_system, Async_Task_Function_Type *func, String_Const_u8 data){
-    Async_Node *node = async_push_node__inner(async_system, func, data);
-    return(node->task);
-}
-
 function void
 async_free_node(Async_System *async_system, Async_Node *node){
     heap_free(&async_system->node_heap, node->data.str);
@@ -148,7 +142,7 @@ async_task_handler_init(Application_Links *app, Async_System *async_system){
 function Async_Task
 async_task_no_dep(Async_System *async_system, Async_Task_Function_Type *func, String_Const_u8 data){
     system_mutex_acquire(async_system->mutex);
-    Async_Task result = async_push_node(async_system, func, data);
+    Async_Task result = async_push_node__inner(async_system, func, data)->task;
     system_mutex_release(async_system->mutex);
     return(result);
 }

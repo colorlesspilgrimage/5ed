@@ -53,14 +53,6 @@ make_batch_from_indentations(Application_Links *app, Arena *arena, Buffer_ID buf
     return(batch_first);
 }
 
-internal void
-set_line_indents(Application_Links *app, Arena *arena, Buffer_ID buffer, Range_i64 lines, i64 *indentations, Indent_Flag flags, i32 tab_width){
-    Batch_Edit *batch = make_batch_from_indentations(app, arena, buffer, lines, indentations, flags, tab_width);
-    if (batch != 0){
-        buffer_batch_edit(app, buffer, batch);
-    }
-}
-
 internal Token*
 find_anchor_token(Application_Links *app, Buffer_ID buffer, Token_Array *tokens, i64 invalid_line){
     ProfileScope(app, "find anchor token");
@@ -376,7 +368,10 @@ auto_indent_buffer(Application_Links *app, Buffer_ID buffer, Range_i64 pos, Inde
         line_numbers = get_line_range_from_pos_range(app, buffer, pos);
         
         i64 *indentations = get_indentation_array(app, scratch, buffer, line_numbers, flags, tab_width, indent_width);
-        set_line_indents(app, scratch, buffer, line_numbers, indentations, flags, tab_width);
+        Batch_Edit *batch = make_batch_from_indentations(app, scratch, buffer, line_numbers, indentations, flags, tab_width);
+        if (batch != 0){
+            buffer_batch_edit(app, buffer, batch);
+        }
     }
     
     return(result);

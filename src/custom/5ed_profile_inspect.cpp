@@ -223,15 +223,6 @@ profile_select_node(Profile_Inspection *inspect, Profile_Node *node){
 }
 
 function String_Const_u8
-profile_node_thread_name(Profile_Node *node){
-    String_Const_u8 result = {};
-    if (node->thread != 0){
-        result = node->thread->name;
-    }
-    return(result);
-}
-
-function String_Const_u8
 profile_node_name(Profile_Node *node){
     String_Const_u8 result = string_u8_litexpr("*root*");
     if (node->slot != 0){
@@ -314,7 +305,10 @@ profile_draw_node(Application_Links *app, View_ID view, Face_ID face_id,
     Range_f32 nav_bar_y = {};
     nav_bar_y.min = y.min;
     
-    String_Const_u8 thread_name = profile_node_thread_name(node);
+    String_Const_u8 thread_name = {};
+    if (node->thread != 0){
+        thread_name = node->thread->name;
+    }
     if (thread_name.size > 0){
         Fancy_String *fstr =
             push_fancy_string(scratch, 0, fcolor_id(defcolor_pop1), thread_name);

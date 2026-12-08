@@ -163,14 +163,6 @@ open_footer_panel(Application_Links *app, View_ID view){
     return(special_view);
 }
 
-function void
-close_build_footer_panel(Application_Links *app){
-    if (view_exists(app, build_footer_panel_view_id)){
-        view_close(app, build_footer_panel_view_id);
-    }
-    build_footer_panel_view_id = 0;
-}
-
 function View_ID
 open_build_footer_panel(Application_Links *app){
     if (!view_exists(app, build_footer_panel_view_id)){
@@ -872,13 +864,6 @@ clipboard_clear(i32 clipboard_id){
 function String_Const_u8
 clipboard_post_internal_only(i32 clipboard_id, String_Const_u8 string){
     return(clipboard_post_internal_only(&clipboard0, string));
-}
-
-function b32
-clipboard_post(i32 clipboard_id, String_Const_u8 string){
-    clipboard_post_internal_only(clipboard_id, string);
-    system_post_clipboard(string, clipboard_id);
-    return(true);
 }
 
 function i32

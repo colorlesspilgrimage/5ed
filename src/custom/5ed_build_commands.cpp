@@ -148,7 +148,10 @@ CUSTOM_COMMAND_SIG(build_in_build_panel)
 
 CUSTOM_COMMAND_SIG(close_build_panel)
 {
-    close_build_footer_panel(app);
+    if (view_exists(app, build_footer_panel_view_id)){
+        view_close(app, build_footer_panel_view_id);
+    }
+    build_footer_panel_view_id = 0;
 }
 
 CUSTOM_COMMAND_SIG(change_to_build_panel)

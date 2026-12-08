@@ -21,7 +21,8 @@ clipboard_post_buffer_range(Application_Links *app, i32 clipboard_index, Buffer_
     Scratch_Block scratch(app);
     String_Const_u8 string = push_buffer_range(app, scratch, buffer, range);
     if (string.size > 0){
-        clipboard_post(clipboard_index, string);
+        clipboard_post_internal_only(clipboard_index, string);
+        system_post_clipboard(string, clipboard_index);
         success = true;
     }
     return(success);
