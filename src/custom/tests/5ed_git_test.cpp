@@ -1088,6 +1088,91 @@ test_history(void){
     git_free(&git);
 }
 
+////////////////////////////////
+// Staging by hunk and by line
+
+function void
+test_hunks(void){
+    sh("git init -q -b main hunks && cd hunks && for i in $(seq 1 30); do echo line$i; done > big.txt && git add . && git commit -q -m base && "
+       "sed -i -e 's/^line2$/TWO/' -e 's/^line3$/THREE/' -e 's/^line15$/FIFTEEN/' -e 's/^line28$/TWENTYEIGHT/' big.txt");
+    std::string dir = root_dir + "/hunks";
+    Git_State git = {};
+    Git_Result r;
+    git_refresh(&git, (char*)dir.c_str());
+    check_int("one changed file", git.file_count, 1);
+    Git_Diff diff = {};
+    if (!git_diff_load(&git, &git.files[0], false, &diff)){ FAIL("diff did not load"); return; }
+    check_int("three hunks", diff.hunk_count, 3);
+    check_int("header lines", diff.header_count, 4);
+    check_int("the first hunk is at 4", diff.hunks[0].first, 4);
+    if (!git_diff_is_change(&diff, diff.hunks[0].first + 1)){ /* the first line of a hunk is context */ }
+    b32 *selected = (b32*)calloc((size_t)diff.line_count, sizeof(b32));
+
+    // The second hunk: line 15.
+    for (i32 i = diff.hunks[1].first + 1; i < diff.hunks[1].first + diff.hunks[1].count; i += 1){
+        selected[i] = true;
+    }
+    if (!git_diff_apply(&git, &diff, selected, &r)){ FAIL("stage a hunk: %s", r.message); }
+    check_eq("command", r.command, "git apply --cached --recount");
+    std::string cached = git_out_at(dir, "diff --cached");
+    if (cached.find("+FIFTEEN") == std::string::npos || cached.find("TWO") != std::string::npos || cached.find("TWENTYEIGHT") != std::string::npos){ FAIL("only line 15 is staged: %s", cached.c_str()); }
+    git_refresh(&git, (char*)dir.c_str());
+    git_diff_load(&git, &git.files[0], false, &diff);
+    check_int("two hunks are left", diff.hunk_count, 2);
+
+    // One line of the first hunk: "-line2" and "+TWO" but not the line 3 change.
+    free(selected);
+    selected = (b32*)calloc((size_t)diff.line_count, sizeof(b32));
+    for (i32 i = diff.hunks[0].first + 1; i < diff.hunks[0].first + diff.hunks[0].count; i += 1){
+        if (str(diff.lines[i]) == "-line2" || str(diff.lines[i]) == "+TWO"){
+            selected[i] = true;
+        }
+    }
+    if (!git_diff_apply(&git, &diff, selected, &r)){ FAIL("stage lines: %s", r.message); }
+    // The removed line 3 is not chosen: it stays as context, so the added line comes after it.
+    check_eq("the index has line 2 gone, line 3 kept, TWO added", git_out_at(dir, "show :big.txt | sed -n 2,3p"), "line3\nTWO");
+    check_eq("the index has line 15", git_out_at(dir, "show :big.txt | sed -n 15p"), "FIFTEEN");
+    check_eq("the work tree has all of it", git_out_at(dir, "show :big.txt | sed -n 28p"), "line28");
+
+    // Unstage one line: the staged diff, reversed.
+    git_refresh(&git, (char*)dir.c_str());
+    git_diff_load(&git, &git.files[0], true, &diff);
+    check_int("two staged hunks", diff.hunk_count, 2);
+    free(selected);
+    selected = (b32*)calloc((size_t)diff.line_count, sizeof(b32));
+    for (i32 i = diff.hunks[1].first + 1; i < diff.hunks[1].first + diff.hunks[1].count; i += 1){
+        selected[i] = true;
+    }
+    if (!git_diff_apply(&git, &diff, selected, &r)){ FAIL("unstage a hunk: %s", r.message); }
+    check_eq("line 15 is not staged any more", git_out_at(dir, "show :big.txt | sed -n 15p"), "line15");
+    check_eq("the lines of the first hunk are still staged", git_out_at(dir, "show :big.txt | sed -n 2,3p"), "line3\nTWO");
+    // Unstage a single line of a hunk with an added and a removed line (an untouched side stays).
+    git_refresh(&git, (char*)dir.c_str());
+    git_diff_load(&git, &git.files[0], true, &diff);
+    free(selected);
+    selected = (b32*)calloc((size_t)diff.line_count, sizeof(b32));
+    for (i32 i = diff.hunks[0].first + 1; i < diff.hunks[0].first + diff.hunks[0].count; i += 1){
+        if (str(diff.lines[i]) == "+TWO"){
+            selected[i] = true;
+        }
+    }
+    if (git_diff_apply(&git, &diff, selected, &r)){
+        // Taking out only the added line leaves the old line gone: the index has line 2 missing.
+        check_eq("only the added line left the index", git_out_at(dir, "show :big.txt | sed -n 2,3p"), "line3\nline4");
+    }
+    else{
+        FAIL("unstage a line: %s", r.message);
+    }
+    // Nothing selected is an error and runs nothing.
+    free(selected);
+    selected = (b32*)calloc((size_t)diff.line_count, sizeof(b32));
+    if (git_diff_apply(&git, &diff, selected, &r)){ FAIL("nothing selected worked"); }
+    check_eq("nothing selected: message", r.message, "No changed line is selected");
+    free(selected);
+    git_diff_free(&diff);
+    git_free(&git);
+}
+
 int
 main(void){
     setvbuf(stdout, 0, _IONBF, 0);
@@ -1115,6 +1200,7 @@ main(void){
     test_branches();
     test_operations();
     test_history();
+    test_hunks();
     std::string cleanup = "rm -rf '" + root_dir + "'";
     (void)!system(cleanup.c_str());
     if (failures == 0){

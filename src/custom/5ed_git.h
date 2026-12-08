@@ -192,6 +192,31 @@ function b32 git_history_edit(Git_State *git, Git_Commit *commit, i32 action, ch
 // The whole message of a commit (summary, a blank line, description), allocated from arena.
 function String_Const_u8 git_commit_message(Arena *arena, Git_State *git, Git_Commit *commit);
 
+// Stage 5: stage by hunk and by line. A diff of one file is read into lines and hunks. Some of the
+// change lines (the ones that start with + or -) are chosen, and git_diff_apply makes a patch from
+// them and gives it to `git apply --cached --recount` (reversed, to unstage).
+struct Git_Hunk{
+    i32 first;  // the index of its @@ line in Git_Diff.lines
+    i32 count;  // the lines of the hunk, with the @@ line
+};
+struct Git_Diff{
+    Arena arena;
+    b32 ready;
+    b32 staged;                 // the diff of the index against HEAD; else the work tree against the index
+    String_Const_u8 *lines;
+    i32 line_count;
+    i32 header_count;           // the lines before the first hunk
+    Git_Hunk *hunks;
+    i32 hunk_count;
+};
+function b32 git_diff_load(Git_State *git, Git_File *file, b32 staged, Git_Diff *diff);
+function void git_diff_free(Git_Diff *diff);
+// The hunk that holds the line, or -1 for the header.
+function i32 git_diff_hunk_of(Git_Diff *diff, i32 line);
+function b32 git_diff_is_change(Git_Diff *diff, i32 line);
+// selected has one entry per line; only the change lines count. False with a message if nothing is selected.
+function b32 git_diff_apply(Git_State *git, Git_Diff *diff, b32 *selected, Git_Result *result);
+
 // Runs the command and waits (the tests, and the commands that are fast).
 function b32 git_run_command(Git_State *git, Git_Command *c, Git_Result *result);
 
@@ -233,6 +258,7 @@ enum{
     GitPrompt_RenameBranch,
     GitPrompt_Reword,
     GitPrompt_Stash,
+    GitPrompt_Search,
 };
 
 enum{
@@ -312,6 +338,21 @@ struct Git_Panel{
     };
     Log_Entry log[GIT_LOG_MAX];
     i32 log_count;
+
+    // The staging view (Enter on a file): the diff in lines, a cursor, and the lines chosen to stage.
+    b32 staging;
+    Git_Diff sdiff;
+    b32 *s_sel;                    // one flag per line of sdiff, malloc'd
+    i32 s_cursor;
+    i32 s_anchor;                  // the other end of a range of lines, or -1
+    i32 s_scroll;
+    i32 s_page_rows;
+    b32 s_hunk_mode;               // the cursor is a whole hunk
+    char s_path[1024];
+
+    char search[128];              // the last search (/)
+    b32 menu_open;                 // the menu of commands (x)
+    i32 menu_cursor;
 
     // Commits marked with C, for V to cherry-pick.
     char copied[GIT_COPY_MAX][48];

@@ -1355,3 +1355,168 @@ git_history_edit(Git_State *git, Git_Commit *commit, i32 action, char *message, 
                     from_root ? (char*)"--root" : base, 0};
     return(git_write_env(git, args, env, 0, 0, result));
 }
+
+////////////////////////////////
+// Staging by hunk and by line
+
+function void
+git_diff_free(Git_Diff *diff){
+    if (diff->ready){
+        linalloc_clear(&diff->arena);
+    }
+    block_zero_struct(diff);
+}
+
+function b32
+git_diff_load(Git_State *git, Git_File *file, b32 staged, Git_Diff *diff){
+    git_diff_free(diff);
+    diff->arena = make_arena_system(KB(64));
+    diff->ready = true;
+    diff->staged = staged;
+    String_Const_u8 path = push_string_copy(&diff->arena, file->path);
+    char *args_cached[] = {(char*)"diff", (char*)"--cached", (char*)"-U3", (char*)"--no-renames", (char*)"--no-ext-diff",
+                           (char*)"--no-color", (char*)"--", (char*)path.str, 0};
+    char *args_tree[] = {(char*)"diff", (char*)"-U3", (char*)"--no-renames", (char*)"--no-ext-diff",
+                         (char*)"--no-color", (char*)"--", (char*)path.str, 0};
+    Git_Output output = {};
+    b32 ok = git_run((char*)git->root.str, staged ? args_cached : args_tree, GIT_READ_TIMEOUT_MS, GIT_DIFF_MAX_OUTPUT, 0, &output);
+    if (ok){
+        String_Const_u8 text = push_string_copy(&diff->arena, git_output_text(&output));
+        i32 count = 0;
+        for (u64 i = 0; i < text.size; i += 1){
+            if (text.str[i] == '\n'){
+                count += 1;
+            }
+        }
+        if (text.size > 0 && text.str[text.size - 1] != '\n'){
+            count += 1;
+        }
+        diff->lines = push_array(&diff->arena, String_Const_u8, count + 1);
+        diff->hunks = push_array(&diff->arena, Git_Hunk, count + 1);
+        u64 at = 0;
+        i32 n = 0;
+        while (at < text.size && n < count){
+            u64 end = at;
+            while (end < text.size && text.str[end] != '\n'){
+                end += 1;
+            }
+            diff->lines[n] = SCu8(text.str + at, end - at);
+            n += 1;
+            at = end + 1;
+        }
+        diff->line_count = n;
+        diff->header_count = n;
+        for (i32 i = 0; i < n; i += 1){
+            if (git_starts_with(diff->lines[i], "@@ ")){
+                if (diff->hunk_count == 0){
+                    diff->header_count = i;
+                }
+                else{
+                    Git_Hunk *prev = &diff->hunks[diff->hunk_count - 1];
+                    prev->count = i - prev->first;
+                }
+                diff->hunks[diff->hunk_count].first = i;
+                diff->hunks[diff->hunk_count].count = n - i;
+                diff->hunk_count += 1;
+            }
+        }
+    }
+    git_output_free(&output);
+    return(ok);
+}
+
+function i32
+git_diff_hunk_of(Git_Diff *diff, i32 line){
+    for (i32 h = 0; h < diff->hunk_count; h += 1){
+        if (line >= diff->hunks[h].first && line < diff->hunks[h].first + diff->hunks[h].count){
+            return(h);
+        }
+    }
+    return(-1);
+}
+
+function b32
+git_diff_is_change(Git_Diff *diff, i32 line){
+    if (line < 0 || line >= diff->line_count || git_diff_hunk_of(diff, line) < 0){
+        return(false);
+    }
+    String_Const_u8 text = diff->lines[line];
+    return(text.size > 0 && (text.str[0] == '+' || text.str[0] == '-'));
+}
+
+function b32
+git_diff_apply(Git_State *git, Git_Diff *diff, b32 *selected, Git_Result *result){
+    u64 total = 16;
+    for (i32 i = 0; i < diff->line_count; i += 1){
+        total += diff->lines[i].size + 2;
+    }
+    char *patch = (char*)malloc(total);
+    u64 n = 0;
+    #define GIT_PATCH_LINE(prefix, text) do{ \
+        if ((prefix) != 0){ patch[n++] = (prefix); } \
+        block_copy(patch + n, (text).str, (text).size); n += (text).size; patch[n++] = '\n'; \
+    } while(0)
+    for (i32 i = 0; i < diff->header_count; i += 1){
+        GIT_PATCH_LINE(0, diff->lines[i]);
+    }
+    i32 used = 0;
+    for (i32 h = 0; h < diff->hunk_count; h += 1){
+        Git_Hunk *hunk = &diff->hunks[h];
+        b32 any = false;
+        for (i32 i = hunk->first + 1; i < hunk->first + hunk->count; i += 1){
+            if (selected[i] && git_diff_is_change(diff, i)){
+                any = true;
+                break;
+            }
+        }
+        if (!any){
+            continue;
+        }
+        used += 1;
+        GIT_PATCH_LINE(0, diff->lines[hunk->first]);
+        b32 last_kept = false;
+        for (i32 i = hunk->first + 1; i < hunk->first + hunk->count; i += 1){
+            String_Const_u8 line = diff->lines[i];
+            u8 c = (line.size > 0) ? line.str[0] : ' ';
+            String_Const_u8 rest = (line.size > 0) ? string_skip(line, 1) : line;
+            if (c == '+' || c == '-'){
+                if (selected[i]){
+                    GIT_PATCH_LINE(0, line);
+                    last_kept = true;
+                }
+                else if ((c == '-') != (diff->staged != 0)){
+                    // Not chosen, and it is in the old side (a removed line when staging, an added line when
+                    // unstaging): it stays, as context.
+                    GIT_PATCH_LINE(' ', rest);
+                    last_kept = true;
+                }
+                else{
+                    last_kept = false;
+                }
+            }
+            else if (c == '\\'){
+                if (last_kept){
+                    GIT_PATCH_LINE(0, line);
+                }
+            }
+            else{
+                GIT_PATCH_LINE(' ', rest);
+                last_kept = true;
+            }
+        }
+    }
+    #undef GIT_PATCH_LINE
+    b32 ok = false;
+    if (used == 0){
+        block_zero_struct(result);
+        snprintf(result->message, sizeof(result->message), "No changed line is selected");
+        snprintf(result->command, sizeof(result->command), "git apply --cached");
+    }
+    else{
+        char *args_forward[] = {(char*)"apply", (char*)"--cached", (char*)"--recount", 0};
+        char *args_reverse[] = {(char*)"apply", (char*)"--cached", (char*)"--recount", (char*)"--reverse", 0};
+        ok = git_write(git, diff->staged ? args_reverse : args_forward, (u8*)patch, n, result);
+    }
+    free(patch);
+    return(ok);
+}
