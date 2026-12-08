@@ -30,7 +30,7 @@ enum{
 
 // Sorted for the binary search in lex_cpp_keyword.
 struct Lex_Cpp_Keyword{
-    char *text;
+    const char *text;
     Token_Cpp_Kind kind;
 };
 

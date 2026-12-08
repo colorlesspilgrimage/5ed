@@ -42,7 +42,7 @@ global b32 golden_ok = true;
 // Output helpers
 
 function FILE*
-golden_open_out(Arena *arena, char *out_dir, char *name){
+golden_open_out(Arena *arena, char *out_dir, const char *name){
     String_Const_u8 path = push_u8_stringf(arena, "%s/%s", out_dir, name);
     FILE *out = fopen((char*)path.str, "wb");
     if (out == 0){
@@ -252,12 +252,12 @@ golden_put_var(FILE *out, Arena *arena, Variable_Handle var, i32 indent){
 ////////////////////////////////
 // Mappings
 
-function char*
+function const char*
 golden_command_name(Command_Binding binding){
-    char *result = "<none>";
+    const char *result = "<none>";
     if (binding.custom != 0){
         Command_Metadata *meta = get_command_metadata(binding.custom);
-        result = (meta != 0)?meta->name:(char*)"<not in the command table>";
+        result = (meta != 0)?meta->name:"<not in the command table>";
         if (meta == 0){
             GOLDEN_FAIL("a binding calls a function that is not in the command table");
         }
@@ -298,7 +298,7 @@ golden_key_compare(const void *a, const void *b){
 
 function int
 golden_cstring_compare(const void *a, const void *b){
-    return(strcmp(*(char**)a, *(char**)b));
+    return(strcmp(*(const char**)a, *(const char**)b));
 }
 
 // For every map: the parent, the text input command, and every binding list in
@@ -352,7 +352,7 @@ golden_put_mapping(FILE *out, Arena *arena, Mapping *mapping){
 
     // Triggers by command, as get_command_triggers gives them to the lister.
     fputs("triggers\n", out);
-    char **names = push_array(arena, char*, command_table_count);
+    const char **names = push_array(arena, const char*, command_table_count);
     for (i32 i = 0; i < command_table_count; i += 1){
         names[i] = fcoder_metacmd_table[i].name;
     }
@@ -424,7 +424,7 @@ golden_check_binding_names(Application_Links *app, Arena *arena, String_Const_u8
 }
 
 function b32
-golden_messages_have(String_Const_u8 text, char *needle){
+golden_messages_have(String_Const_u8 text, const char *needle){
     return(string_find_first(text, SCu8(needle), StringMatch_Exact) < text.size);
 }
 
@@ -482,7 +482,7 @@ golden_themes(Application_Links *app, Arena *arena, char *root, char *out_dir){
 
     // Names of the color ids.
     Managed_ID highest = managed_ids_group_highest_id(&api_models(app)->managed_id_set, str8_lit("colors"));
-    char **color_names = push_array_zero(arena, char*, highest + 1);
+    const char **color_names = push_array_zero(arena, const char*, highest + 1);
 #define GOLDEN_COLOR_NAME(group, name) if (string_match(str8_lit(#group), str8_lit("colors")) && name <= highest){ color_names[name] = #name; }
     MANAGED_ID_LIST(GOLDEN_COLOR_NAME)
 #undef GOLDEN_COLOR_NAME
@@ -531,7 +531,7 @@ golden_themes(Application_Links *app, Arena *arena, char *root, char *out_dir){
         fprintf(out, "  count %d\n", table.count);
         for (i32 id = 0; id < table.count; id += 1){
             Color_Array array = table.arrays[id];
-            char *name = (id <= (i32)highest && color_names[id] != 0)?color_names[id]:(char*)"<unnamed>";
+            const char *name = (id <= (i32)highest && color_names[id] != 0)?color_names[id]:"<unnamed>";
             fprintf(out, "  %d %s =", id, name);
             for (i32 k = 0; k < array.count; k += 1){
                 fprintf(out, " 0x%08X", array.vals[k]);
@@ -627,7 +627,7 @@ golden_project(Application_Links *app, Arena *arena, char *root, char *out_dir){
 #define GOLDEN_HOOK_COUNT 15
 
 function void
-golden_check_hooks(Application_Links */*app*/, char *when, Void_Func **expect, u64 expect_memory_size){
+golden_check_hooks(Application_Links */*app*/, const char *when, Void_Func **expect, u64 expect_memory_size){
     Void_Func *core[GOLDEN_HOOK_COUNT] = {};
     u64 memory_size = 0;
     golden_core_hooks(core, &memory_size);

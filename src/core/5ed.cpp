@@ -3,13 +3,14 @@
 internal void
 init_command_line_settings(App_Settings *settings, Plat_Settings *plat_settings, i32 argc, char **argv){
     char *arg = 0;
+    char empty_arg[1] = {0};
     Command_Line_Mode mode = CLMode_App;
     Command_Line_Action action = CLAct_Nothing;
     
     settings->init_files_max = ArrayCount(settings->init_files);
     for (i32 i = 1; i <= argc; ++i){
         if (i == argc){
-            arg = "";
+            arg = empty_arg;
         }
         else{
             arg = argv[i];

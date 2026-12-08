@@ -5,7 +5,7 @@
 // TOP
 #include <stdlib.h>
 
-void system_fatal_error(char* /*msg*/)
+void system_fatal_error(const char* /*msg*/)
 {}
 
 // The golden test defines FIVEED_TEST_FILE_SYSTEM and gives its own

@@ -85,7 +85,7 @@ get_buffer_from_user(Application_Links *app, String_Const_u8 query){
 }
 
 function Buffer_ID
-get_buffer_from_user(Application_Links *app, char *query){
+get_buffer_from_user(Application_Links *app, const char *query){
     return(get_buffer_from_user(app, SCu8(query)));
 }
 
@@ -168,7 +168,7 @@ get_command_from_user(Application_Links *app, String_Const_u8 query, i32 *comman
 }
 
 function Custom_Command_Function*
-get_command_from_user(Application_Links *app, char *query, Command_Lister_Status_Rule *status_rule){
+get_command_from_user(Application_Links *app, const char *query, Command_Lister_Status_Rule *status_rule){
     return(get_command_from_user(app, SCu8(query), 0, 0, status_rule));
 }
 
@@ -304,8 +304,8 @@ generate_hot_directory_file_list(Application_Links *app, Lister *lister){
              info += 1){
             if (HasFlag((**info).attributes.flags, FileAttribute_IsDirectory)) continue;
             String_Const_u8 file_name = push_string_copy(lister->arena, (**info).file_name);
-            char *is_loaded = "";
-            char *status_flag = "";
+            const char *is_loaded = "";
+            const char *status_flag = "";
             
             Buffer_ID buffer = {};
             

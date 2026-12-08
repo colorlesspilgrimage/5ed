@@ -146,7 +146,7 @@ test_config_limits(Arena *arena){
     }
     
     // A compound that refers to itself must not recurse without end.
-    char *cycles[] = {
+    const char *cycles[] = {
         "version(2);\na = { a };\n",
         "version(2);\na = { b, b };\nb = { a, a };\n",
     };
@@ -222,8 +222,8 @@ function b32
 test_shell_quote(Arena *arena){
     b32 ok = true;
     struct Quote_Case{
-        char *raw;
-        char *quoted;
+        const char *raw;
+        const char *quoted;
     };
     Quote_Case cases[] = {
         {"", "''"},

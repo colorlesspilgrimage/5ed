@@ -23,7 +23,7 @@ def_search_normal_full_path(Arena *arena, String8 relative){
 }
 
 function FILE*
-def_search_normal_fopen(Arena *arena, char *file_name, char *opt){
+def_search_normal_fopen(Arena *arena, const char *file_name, const char *opt){
     Temp_Memory_Block block(arena);
     String8List list = {};
     def_search_normal_load_list(arena, &list);
@@ -520,7 +520,7 @@ def_config_from_text(Application_Links *app, Arena *arena, String_Const_u8 file_
 }
 
 function Config_Error*
-def_config_push_error(Arena *arena, Config_Error_List *list, String_Const_u8 file_name, u8 *pos, char *error_text){
+def_config_push_error(Arena *arena, Config_Error_List *list, String_Const_u8 file_name, u8 *pos, const char *error_text){
     Config_Error *error = push_array(arena, Config_Error, 1);
     zdll_push_back(list->first, list->last, error);
     list->count += 1;
@@ -531,17 +531,17 @@ def_config_push_error(Arena *arena, Config_Error_List *list, String_Const_u8 fil
 }
 
 function Config_Error*
-def_config_push_error(Arena *arena, Config *config, u8 *pos, char *error_text){
+def_config_push_error(Arena *arena, Config *config, u8 *pos, const char *error_text){
     return(def_config_push_error(arena, &config->errors, config->file_name, pos, error_text));
 }
 
 function void
-def_config_parser_push_error(Config_Parser *ctx, u8 *pos, char *error_text){
+def_config_parser_push_error(Config_Parser *ctx, u8 *pos, const char *error_text){
     def_config_push_error(ctx->arena, &ctx->errors, ctx->file_name, pos, error_text);
 }
 
 function void
-def_config_parser_push_error_here(Config_Parser *ctx, char *error_text){
+def_config_parser_push_error_here(Config_Parser *ctx, const char *error_text){
     def_config_parser_push_error(ctx, def_config_parser_get_pos(ctx), error_text);
 }
 

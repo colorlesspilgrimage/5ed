@@ -33,7 +33,7 @@ get_jump_index_from_user(Application_Links *app, Marker_List *list,
 }
 
 function Jump_Lister_Result
-get_jump_index_from_user(Application_Links *app, Marker_List *list, char *query){
+get_jump_index_from_user(Application_Links *app, Marker_List *list, const char *query){
     return(get_jump_index_from_user(app, list, SCu8(query)));
 }
 

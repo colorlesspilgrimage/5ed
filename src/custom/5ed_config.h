@@ -179,8 +179,8 @@ function Config_RValue*           def_config_parser_rvalue    (Config_Parser *ct
 function Config_Compound*         def_config_parser_compound  (Config_Parser *ctx);
 function Config_Compound_Element* def_config_parser_element   (Config_Parser *ctx);
 
-function void def_config_parser_push_error(Config_Parser *ctx, u8 *pos, char *error_text);
-function void def_config_parser_push_error_here(Config_Parser *ctx, char *error_text);
+function void def_config_parser_push_error(Config_Parser *ctx, u8 *pos, const char *error_text);
+function void def_config_parser_push_error_here(Config_Parser *ctx, const char *error_text);
 
 function void def_config_parser_recover(Config_Parser *ctx);
 

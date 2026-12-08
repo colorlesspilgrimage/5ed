@@ -1216,7 +1216,7 @@ buffer_identifier_to_id_create_out_buffer(Application_Links *app, Buffer_Identif
 }
 
 function void
-place_begin_and_end_on_own_lines(Application_Links *app, char *begin, char *end){
+place_begin_and_end_on_own_lines(Application_Links *app, const char *begin, const char *end){
     View_ID view = get_active_view(app, Access_ReadWriteVisible);
     Buffer_ID buffer = view_get_buffer(app, view, Access_ReadWriteVisible);
     
@@ -1466,7 +1466,7 @@ try_buffer_kill(Application_Links *app, Buffer_ID buffer, View_ID gui_view_id, B
 }
 
 function String_Const_u8
-get_query_string(Application_Links *app, char *query_str, u8 *string_space, i32 space_size){
+get_query_string(Application_Links *app, const char *query_str, u8 *string_space, i32 space_size){
     Query_Bar_Group group(app);
     Query_Bar bar = {};
     bar.prompt = SCu8((u8*)query_str);

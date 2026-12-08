@@ -40,7 +40,7 @@ def_search_get_full_path(Arena *arena, List_String_Const_u8 *list, String_Const_
 }
 
 function FILE*
-def_search_fopen(Arena *arena, List_String_Const_u8 *list, char *file_name, char *opt){
+def_search_fopen(Arena *arena, List_String_Const_u8 *list, const char *file_name, const char *opt){
     Temp_Memory_Block block(arena);
     String_Const_u8 full_path = def_search_get_full_path(arena, list, SCu8(file_name));
     FILE *file = 0;

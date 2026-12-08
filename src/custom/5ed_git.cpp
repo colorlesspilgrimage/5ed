@@ -132,9 +132,9 @@ git_int(String_Const_u8 string){
 }
 
 function b32
-git_starts_with(String_Const_u8 string, char *prefix){
+git_starts_with(String_Const_u8 string, const char *prefix){
     u64 n = cstring_length(prefix);
-    return(string.size >= n && block_match(string.str, prefix, n));
+    return(string.size >= n && block_match(string.str, (void*)prefix, n));
 }
 
 ////////////////////////////////
@@ -750,7 +750,7 @@ git_text_run(Arena *arena, Git_State *git, char **args, i32 ok_code){
 }
 
 function String_Const_u8
-git_text_join(Arena *arena, String_Const_u8 a, char *middle, String_Const_u8 b){
+git_text_join(Arena *arena, String_Const_u8 a, const char *middle, String_Const_u8 b){
     return(push_u8_stringf(arena, "%.*s%s%.*s", string_expand(a), middle, string_expand(b)));
 }
 

@@ -74,7 +74,7 @@ insert_string(Buffer_Insertion *insertion, String_Const_u8 string){
 }
 
 function u64
-insertf(Buffer_Insertion *insertion, char *format, ...){
+insertf(Buffer_Insertion *insertion, const char *format, ...){
     Scratch_Block scratch(insertion->app);
     va_list args;
     va_start(args, format);

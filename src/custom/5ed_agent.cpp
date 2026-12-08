@@ -137,7 +137,7 @@ agent_config_by_name(Arena *scratch, String_Const_u8 name){
 }
 
 function String_Const_u8
-agent_config_string(Arena *arena, Variable_Handle agent, char *key){
+agent_config_string(Arena *arena, Variable_Handle agent, const char *key){
     Variable_Handle var = vars_read_key(agent, vars_save_string(SCu8(key)));
     String_Const_u8 result = {};
     if (!vars_is_nil(var)){
@@ -351,7 +351,7 @@ agent_flush_queue(Agent_Session *session){
 
 // Shows a message in the terminal, as if the program had written it.
 function void
-agent_note(Agent_Session *session, char *text){
+agent_note(Agent_Session *session, const char *text){
     term_feed(&session->term, (u8*)text, cstring_length(text));
 }
 

@@ -342,7 +342,7 @@ term_put(Term *term, u32 c){
 ////////////////////////////////
 
 function void
-term_reply(Term *term, char *text){
+term_reply(Term *term, const char *text){
     u32 n = (u32)strlen(text);
     if (term->reply_size + n <= TERM_REPLY_MAX){
         memcpy(term->reply + term->reply_size, text, n);
@@ -351,7 +351,7 @@ term_reply(Term *term, char *text){
 }
 
 function void
-term_replyf(Term *term, char *fmt, i32 a, i32 b){
+term_replyf(Term *term, const char *fmt, i32 a, i32 b){
     char text[64];
     snprintf(text, sizeof(text), fmt, a, b);
     term_reply(term, text);
@@ -1752,7 +1752,7 @@ term_encode_mouse(Term *term, i32 kind, i32 button, u32 mods, i32 x, i32 y, u8 *
 ////////////////////////////////
 
 function u32
-term_put_text(u8 *out, u32 max, char *text){
+term_put_text(u8 *out, u32 max, const char *text){
     u32 n = (u32)strlen(text);
     if (n > max){
         return(0);
