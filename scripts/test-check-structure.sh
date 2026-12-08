@@ -65,7 +65,7 @@ for build in "$@"; do
     # objects. A new configure removes them, and the checks then pass.
     stale_dir=$build/CMakeFiles/5ed_app.dir
     mkdir -p "$stale_dir"
-    cp "$build/CMakeFiles/5ed_base.dir/src/base/5ed_stringf.cpp.o" "$stale_dir/stale.o"
+    cp "$build/CMakeFiles/5ed.dir/src/5ed.cpp.o" "$stale_dir/stale.o"
     touch "$build/5ed_app.so" "$build/custom_5ed.so"
     if cmake "$build" > "$WORK/cfg.txt" 2>&1 &&
        [ ! -e "$stale_dir" ] && [ ! -e "$build/5ed_app.so" ] && [ ! -e "$build/custom_5ed.so" ] &&
@@ -101,7 +101,7 @@ mkdir -p "$copy"
 cp -r "$ROOT/src" "$ROOT/scripts" "$ROOT/ship_files" "$ROOT/CMakeLists.txt" "$ROOT/.gitignore" "$copy/"
 printf '#include "base/5ed_stringf.cpp"\n#include "../5ed_bad.h"\n' >> "$copy/src/custom/5ed_default_bindings.cpp"
 "$CHECK" "$copy" "$WORK" > "$WORK/out.txt" 2>&1 || true
-if grep -q "^FAIL: base-cpp-not-included" "$WORK/out.txt" &&
+if grep -q "^FAIL: cpp-included-once base/5ed_stringf.cpp" "$WORK/out.txt" &&
    grep -q "^FAIL: include-style" "$WORK/out.txt"; then
     pass "bad include found"
 else

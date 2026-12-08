@@ -21,7 +21,8 @@
 // the schedules changes the digests. -write rewrites the file from the current
 // lexer: use it only for an intended change of the lexer's behaviour.
 
-#include "base/5ed_base.h"
+#include "base/5ed_base.cpp"
+#include "custom/tests/5ed_project_file_stubs.cpp"
 
 #include <ftw.h>
 #include <stdio.h>

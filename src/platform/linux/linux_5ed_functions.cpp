@@ -289,6 +289,25 @@ system_now_time(void){
     return linux_us_from_timespec(time);
 }
 
+internal void
+linux_schedule_step(){
+    u64 now  = system_now_time();
+    u64 diff = (now - linuxvars.last_step_time);
+    
+    struct itimerspec its = {};
+    timerfd_gettime(linuxvars.step_timer_fd, &its);
+    
+    if (diff > frame_useconds) {
+        its.it_value.tv_nsec = 1;
+        timerfd_settime(linuxvars.step_timer_fd, 0, &its, NULL);
+    } else {
+        if (its.it_value.tv_sec == 0 && its.it_value.tv_nsec == 0){
+            its.it_value.tv_nsec = (frame_useconds - diff) * 1000UL;
+            timerfd_settime(linuxvars.step_timer_fd, 0, &its, NULL);
+        }
+    }
+}
+
 function void
 linux_date_time_from_tm(Date_Time *out, struct tm *in){
     out->year = in->tm_year + 1900;

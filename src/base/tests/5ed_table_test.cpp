@@ -11,7 +11,8 @@
 // slot of every array) must be equal, so hashing, probing, growth and slot
 // order are the same. Lookups are also checked against a std::map.
 
-#include "base/5ed_base.h"
+#include "base/5ed_base.cpp"
+#include "custom/tests/5ed_project_file_stubs.cpp"
 
 #include <stdio.h>
 #include <string.h>

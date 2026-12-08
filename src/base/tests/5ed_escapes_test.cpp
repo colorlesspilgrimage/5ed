@@ -11,7 +11,8 @@
 // size, a null terminator and the same arena use, on fixed cases and on
 // seeded random strings made mostly of backslashes and escape letters.
 
-#include "base/5ed_base.h"
+#include "base/5ed_base.cpp"
+#include "custom/tests/5ed_project_file_stubs.cpp"
 
 #include <stdio.h>
 #include <string.h>

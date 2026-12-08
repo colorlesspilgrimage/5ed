@@ -13,6 +13,8 @@
 // them with valid IDs. Each result is one line of text. The lines must equal
 // the golden file. FIVEED_GOLDEN_UPDATE=1 writes the golden file instead.
 
+#include "base/5ed_base.cpp"
+#include "custom/tests/5ed_project_file_stubs.cpp"
 #include "core/5ed_app_target.cpp"
 
 #include <stdio.h>

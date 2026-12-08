@@ -8,11 +8,9 @@
 // The test calls app_read_command_line.
 // It uses the stubs of the project-file test. It does not need a display.
 
-#include "base/5ed_base.h"
-#include "core/5ed_font_interface.h"
-#include "core/5ed_font_set.h"
-#include "core/5ed_render_target.h"
-#include "core/5ed.h"
+#include "base/5ed_base.cpp"
+#include "custom/tests/5ed_project_file_stubs.cpp"
+#include "core/5ed_app_target.cpp"
 
 #include <stdio.h>
 #include <string.h>

@@ -10,7 +10,8 @@
 // reference copy of its earlier three-loop form for points inside, around
 // and outside the items, including x at 0, below 0, max_f32, infinity and NaN.
 
-#include "base/5ed_base.h"
+#include "base/5ed_base.cpp"
+#include "custom/tests/5ed_project_file_stubs.cpp"
 
 #include <math.h>
 #include <stdio.h>
