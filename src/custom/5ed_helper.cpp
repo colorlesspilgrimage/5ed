@@ -400,23 +400,6 @@ boundary_non_whitespace(Application_Links *app, Buffer_ID buffer, Side side, Sca
 }
 
 function i64
-boundary_base10(Application_Links *app, Buffer_ID buffer, Side side, Scan_Direction direction, i64 pos){
-    return(boundary_predicate(app, buffer, side, direction, pos, &character_predicate_base10));
-}
-
-function i64
-boundary_base10_colon(Application_Links *app, Buffer_ID buffer, Side side, Scan_Direction direction, i64 pos){
-    function Character_Predicate predicate = {};
-    function b32 first_call = true;
-    if (first_call){
-        first_call = false;
-        Character_Predicate colon = character_predicate_from_character((u8)':');
-        predicate = character_predicate_or(&character_predicate_base10, &colon);
-    }
-    return(boundary_predicate(app, buffer, side, direction, pos, &predicate));
-}
-
-function i64
 boundary_alpha_numeric(Application_Links *app, Buffer_ID buffer, Side side, Scan_Direction direction, i64 pos){
     return(boundary_predicate(app, buffer, side, direction, pos, &character_predicate_alpha_numeric));
 }

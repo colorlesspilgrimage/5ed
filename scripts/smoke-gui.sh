@@ -153,33 +153,26 @@ else
 fi
 quit_5ed "open file"
 
-# 2. setup_new_project in an empty folder (step D of the item 1/2 plan).
-mkdir -p "$WORK/newproj"
-start_5ed "$WORK/newproj"
-# The command asks three questions: build target, output directory (empty means
-# ".") and binary output. The binary output needs an answer.
-project_written() {
-    [ -f "$WORK/newproj/project.5ed" ] && [ -f "$WORK/newproj/build.sh" ]
+# 2. Run a command from the command lister (Alt+x). duplicate_line edits the
+# buffer, Ctrl+S writes it.
+printf 'one\ntwo\n' > "$WORK/files/lines.txt"
+start_5ed "$WORK/files" "$WORK/files/lines.txt"
+lines_duplicated() {
+    [ "$(tr '\n' ' ' < "$WORK/files/lines.txt")" = "one one two " ]
 }
-"$BUILD/xtest_keys" alt+x type:setup_new_project Return || fail "xtest_keys"
+"$BUILD/xtest_keys" alt+x type:duplicate_line Return || fail "xtest_keys"
 wait_idle
-"$BUILD/xtest_keys" type:main Return Return type:app Return || fail "xtest_keys"
-wait_for 30 project_written
+"$BUILD/xtest_keys" ctrl+s || fail "xtest_keys"
+wait_for 30 lines_duplicated
 if ! kill -0 "$pid" 2> /dev/null; then
-    fail "5ed ended during setup_new_project"
+    fail "5ed ended during duplicate_line"
 fi
-if project_written; then
-    echo "PASS: setup_new_project wrote project.5ed and build.sh"
+if lines_duplicated; then
+    echo "PASS: command lister ran duplicate_line and Ctrl+S saved the result"
 else
-    ls -la "$WORK/newproj"
-    fail "setup_new_project did not write project.5ed and build.sh"
+    fail "lines.txt holds '$(tr '\n' ' ' < "$WORK/files/lines.txt")', expected 'one one two '"
 fi
-if grep -q "version(2)" "$WORK/newproj/project.5ed"; then
-    echo "PASS: setup_new_project wrote version(2)"
-else
-    fail "project.5ed has no version(2)"
-fi
-quit_5ed "setup_new_project"
+quit_5ed "duplicate_line"
 
 # 3. load_project on this repo's project.5ed (step E of the item 1/2 plan).
 # The test cannot read the *messages* buffer. It checks that 5ed lives on and

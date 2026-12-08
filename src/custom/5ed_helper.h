@@ -52,13 +52,6 @@ global Character_Predicate character_predicate_uppercase = { {
         0,   0,   0,   0,   0,   0,   0,   0, 
     } };
 
-global Character_Predicate character_predicate_base10 = { {
-        0,   0,   0,   0,   0,   0, 255,   3, 
-        0,   0,   0,   0,   0,   0,   0,   0, 
-        0,   0,   0,   0,   0,   0,   0,   0, 
-        0,   0,   0,   0,   0,   0,   0,   0, 
-    } };
-
 global Character_Predicate character_predicate_non_whitespace = { {
         255, 193, 255, 255, 254, 255, 255, 255, 
         255, 255, 255, 255, 255, 255, 255, 255, 

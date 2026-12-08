@@ -123,11 +123,6 @@ is_unmodified_key(Input_Event *event){
     return(result);
 }
 
-b32
-event_is_dead_key(Input_Event *event){
-    return(event->kind == InputEventKind_KeyStroke && HasFlag(event->key.flags, KeyFlag_IsDeadKey));
-}
-
 String_Const_u8
 to_writable(Input_Event *event){
     String_Const_u8 result = {};

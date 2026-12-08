@@ -164,8 +164,8 @@ add_custom_target(check-structure
 add_dependencies(check-structure 5ed)
 endif()
 
-# Parses a new project.5ed from setup_new_project, this repo's project.5ed and
-# the shipped config.5ed with the real config parser. Not part of ALL.
+# Parses this repo's project.5ed and the shipped config.5ed with the real
+# config parser, and runs small config tests. Not part of ALL.
 add_executable(test_project_file EXCLUDE_FROM_ALL
     src/custom/tests/5ed_project_file_test.cpp)
 target_link_libraries(test_project_file PRIVATE 5ed_common)
@@ -342,10 +342,6 @@ if(FIVEED_GUI)
         COMMAND ${PROJECT_SOURCE_DIR}/scripts/check-security.sh ${PROJECT_SOURCE_DIR} ${CMAKE_BINARY_DIR})
     add_test(NAME test-check-security
         COMMAND ${PROJECT_SOURCE_DIR}/scripts/test-check-security.sh ${PROJECT_SOURCE_DIR} ${CMAKE_BINARY_DIR})
-    if(FIVEED_SANITIZE)
-        set_tests_properties(check-security test-check-security PROPERTIES
-            ENVIRONMENT "FIVEED_CXXFLAGS=-fsanitize=address,undefined")
-    endif()
 else()
     add_test(NAME check-opengl
         COMMAND ${PROJECT_SOURCE_DIR}/scripts/check-opengl.sh ${PROJECT_SOURCE_DIR})

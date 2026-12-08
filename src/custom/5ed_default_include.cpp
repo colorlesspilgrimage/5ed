@@ -36,7 +36,6 @@
 #include "custom/5ed_function_list.h"
 #include "custom/5ed_scope_commands.h"
 #include "custom/5ed_combined_write_commands.h"
-#include "custom/5ed_log_parser.h"
 #include "custom/5ed_search_list.h"
 
 ////////////////////////////////
@@ -72,7 +71,6 @@
 #include "custom/5ed_jump_sticky.cpp"
 #include "custom/5ed_jump_lister.cpp"
 #include "custom/5ed_code_index_listers.cpp"
-#include "custom/5ed_log_parser.cpp"
 #include "custom/5ed_keyboard_macro.cpp"
 #include "custom/5ed_cli_command.cpp"
 #include "custom/5ed_build_commands.cpp"
@@ -80,11 +78,9 @@
 #include "custom/5ed_function_list.cpp"
 #include "custom/5ed_scope_commands.cpp"
 #include "custom/5ed_combined_write_commands.cpp"
-#include "custom/5ed_miblo_numbers.cpp"
 #include "custom/5ed_variables.cpp"
 #include "custom/5ed_search_list.cpp"
 
-#include "custom/5ed_examples.cpp"
 
 #include "custom/5ed_default_hooks.cpp"
 
