@@ -196,9 +196,9 @@ else
     printf '%s\n' "$run_out"
 fi
 
-# --- Failure cleanup is present in the platform file. CWE-459. ---
+# --- Failure cleanup is present in the X11 platform file. CWE-459. ---
 
-platform="$ROOT/src/platform/linux/linux_5ed.cpp"
+platform="$ROOT/src/platform/linux/linux_5ed_x11.cpp"
 cleanup_count=$(grep -c "glx_fail_cleanup" "$platform" || true)
 if [ "$cleanup_count" -eq 3 ]; then
     pass "context failure calls cleanup three times"

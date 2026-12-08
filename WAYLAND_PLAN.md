@@ -13,7 +13,7 @@ Today 5ed runs on Wayland through XWayland. This works. It has costs: blurry out
 
 All of it is under `src/platform/`. The core and custom layers have no window-system calls.
 
-### `src/platform/linux/linux_5ed.cpp`
+### `src/platform/linux/linux_5ed_x11.cpp` (moved here from `linux_5ed.cpp` in Stage 1)
 
 - `Linux_Vars`: `dpy`, `win`, `xim`, `xic`, `xkb`, `xkb_event`, `xkb_group`, `prev_filtered_key`, `xcursors`, `hidden_cursor`, `atom_*`, `has_xfixes`, `xfixes_selection_event`.
 - `linux_x11_init`: `XOpenDisplay`, atoms, window creation, `_NET_WM_*` and `WM_*` properties, `XMapWindow`, `XSetWMProtocols`, XFixes selection input, `setlocale`, `XOpenIM`, `XCreateIC`, `XSelectInput`, `XkbQueryExtension`, `XkbGetMap`, `XkbSetDetectableAutoRepeat`, cursor creation.
@@ -27,9 +27,9 @@ All of it is under `src/platform/`. The core and custom layers have no window-sy
 - `linux_handle_x11_events`: the whole event switch (key, button, motion, focus, enter/leave, configure, client message, selection, expose, XFixes, XKB state).
 - `linux_epoll_init`: adds `ConnectionNumber(dpy)` to epoll as `EPOLL_X11`.
 - `linux_epoll_process`: handles `EPOLL_X11`.
-- `main`: the window seam functions below.
+- The `window_*` functions (the seam, below).
 
-### `src/platform/linux/linux_5ed_functions.cpp`
+### `src/platform/linux/linux_5ed_functions.cpp` (before Stage 1; these now call the `window_*` functions)
 
 - `system_get_screen_scale_factor`: `DisplayWidth*` and `DisplayWidthMM*` (the XSETTINGS probe was removed in shrink phase 4d).
 - `system_show_mouse_cursor`: `XDefineCursor`.
@@ -51,19 +51,20 @@ All of it is under `src/platform/`. The core and custom layers have no window-sy
 - `CMakeLists.txt`: `find_package(X11 ... Xfixes)`, `OpenGL::GL`.
 - `src/platform/linux/tests/5ed_gl_context_attribs_test.cpp`, `5ed_glx_fail_test.cpp`, `scripts/check-opengl.sh`.
 
-## The seam (done)
+## The seam (stages 0 and 1 done)
 
-`main()` now reaches the window system only through these functions. They sit just above `main` in `linux_5ed.cpp`:
+`linux_5ed.cpp` declares the window functions. `linux_5ed_x11.cpp` defines them for X11 and holds all Xlib, XKB, XIM, XFixes and GLX code. A Wayland backend defines the same functions in `linux_5ed_wayland.cpp`.
 
-- `window_has_pending_events()`
-- `window_handle_events()`
-- `window_clipboard_needs_poll()`
-- `window_request_clipboard()`
-- `window_set_title(char*)`
-- `window_set_cursor(Application_Mouse_Cursor)`
+- `window_init(argc, argv, settings)`: connect, create the window and the GL context, read the key tables.
+- `window_event_fd()`: the descriptor for epoll.
+- `window_has_pending_events()`, `window_handle_events()`
+- `window_clipboard_needs_poll()`, `window_request_clipboard()`
+- `window_set_title(char*)`, `window_set_cursor(Application_Mouse_Cursor)`, `window_show_cursor(i32)`
 - `window_swap_buffers()`
+- `window_get_scale()`
+- `window_set_fullscreen(b32)`, `window_is_fullscreen()`
 
-Init still runs directly from `main` (`linux_x11_init`, `linux_keycode_init`, `linux_epoll_init`). Stage 1 below finishes the seam.
+The system functions in `linux_5ed_functions.cpp` call these. The X11 types live in `X11_Vars` (`x11vars`), not in `Linux_Vars`. The X11 and GLX headers are still included at the top of `linux_5ed.cpp` (the OpenGL loader and the failure cleanup need the GLX types). A Wayland build moves them behind the backend choice in Stage 3.
 
 ## What replaces each piece
 
@@ -108,7 +109,7 @@ Each stage must leave the tree building and the X11 editor launching.
 
 - Seven `window_*` functions. The loop in `main` has no Xlib call.
 
-### Stage 1: finish the seam
+### Stage 1: finish the seam (done)
 
 - Add `window_init(argc, argv, settings)`, `window_event_fd()` (for epoll), `window_get_scale()`, `window_set_fullscreen()`, `window_is_fullscreen()`, `window_show_cursor()`.
 - Make `system_*` functions in `linux_5ed_functions.cpp` call these. Remove `dpy` and `win` use from that file.
