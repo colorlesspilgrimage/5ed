@@ -198,17 +198,15 @@ CUSTOM_COMMAND_SIG(paste_next)
     }
 }
 
-CUSTOM_COMMAND_SIG(paste_and_indent)
-{
-    paste(app);
-    auto_indent_range(app);
+// NOTE: Pastes with paste_func, then indents the pasted range.
+#define PASTE_AND_INDENT_COMMAND(name, paste_func) \
+CUSTOM_COMMAND_SIG(name){ \
+    paste_func(app); \
+    auto_indent_range(app); \
 }
 
-CUSTOM_COMMAND_SIG(paste_next_and_indent)
-{
-    paste_next(app);
-    auto_indent_range(app);
-}
+PASTE_AND_INDENT_COMMAND(paste_and_indent, paste)
+PASTE_AND_INDENT_COMMAND(paste_next_and_indent, paste_next)
 
 CUSTOM_COMMAND_SIG(clear_clipboard)
 {

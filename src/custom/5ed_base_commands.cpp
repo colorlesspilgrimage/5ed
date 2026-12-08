@@ -368,19 +368,16 @@ SEEK_BLANK_LINE_COMMAND(move_down_to_blank_line_skip_whitespace, Scan_Forward, P
 SEEK_BLANK_LINE_COMMAND(move_up_to_blank_line_end, Scan_Backward, PositionWithinLine_End)
 SEEK_BLANK_LINE_COMMAND(move_down_to_blank_line_end, Scan_Forward, PositionWithinLine_End)
 
-CUSTOM_COMMAND_SIG(move_left)
-{
-    View_ID view = get_active_view(app, Access_ReadVisible);
-    view_set_cursor_by_character_delta(app, view, -1);
-    no_mark_snap_to_cursor_if_shift(app, view);
+// NOTE: Moves the cursor of the active view by a number of characters.
+#define MOVE_CHARACTER_COMMAND(name, delta) \
+CUSTOM_COMMAND_SIG(name){ \
+    View_ID view = get_active_view(app, Access_ReadVisible); \
+    view_set_cursor_by_character_delta(app, view, (delta)); \
+    no_mark_snap_to_cursor_if_shift(app, view); \
 }
 
-CUSTOM_COMMAND_SIG(move_right)
-{
-    View_ID view = get_active_view(app, Access_ReadVisible);
-    view_set_cursor_by_character_delta(app, view, 1);
-    no_mark_snap_to_cursor_if_shift(app, view);
-}
+MOVE_CHARACTER_COMMAND(move_left, -1)
+MOVE_CHARACTER_COMMAND(move_right, 1)
 
 function void
 current_view_scan_move(Application_Links *app, Scan_Direction direction, Boundary_Function_List funcs){
@@ -507,21 +504,17 @@ clean_all_lines_buffer(Application_Links *app, Buffer_ID buffer, Clean_All_Lines
     }
 }
 
-CUSTOM_COMMAND_SIG(clean_all_lines)
-{
-    ProfileScope(app, "clean all lines");
-    View_ID view = get_active_view(app, Access_ReadWriteVisible);
-    Buffer_ID buffer = view_get_buffer(app, view, Access_ReadWriteVisible);
-    clean_all_lines_buffer(app, buffer, CleanAllLinesMode_RemoveBlankLines);
+// NOTE: Cleans the lines of the active buffer in a clean mode.
+#define CLEAN_LINES_COMMAND(name, mode) \
+CUSTOM_COMMAND_SIG(name){ \
+    ProfileScope(app, "clean all lines"); \
+    View_ID view = get_active_view(app, Access_ReadWriteVisible); \
+    Buffer_ID buffer = view_get_buffer(app, view, Access_ReadWriteVisible); \
+    clean_all_lines_buffer(app, buffer, (mode)); \
 }
 
-CUSTOM_COMMAND_SIG(clean_trailing_whitespace)
-{
-    ProfileScope(app, "clean all lines");
-    View_ID view = get_active_view(app, Access_ReadWriteVisible);
-    Buffer_ID buffer = view_get_buffer(app, view, Access_ReadWriteVisible);
-    clean_all_lines_buffer(app, buffer, CleanAllLinesMode_LeaveBlankLines);
-}
+CLEAN_LINES_COMMAND(clean_all_lines, CleanAllLinesMode_RemoveBlankLines)
+CLEAN_LINES_COMMAND(clean_trailing_whitespace, CleanAllLinesMode_LeaveBlankLines)
 
 ////////////////////////////////
 
@@ -1316,15 +1309,14 @@ current_view_move_line(Application_Links *app, Scan_Direction direction){
     view_set_cursor_and_preferred_x(app, view, seek_pos(pos));
 }
 
-CUSTOM_COMMAND_SIG(move_line_up)
-{
-    current_view_move_line(app, Scan_Backward);
+// NOTE: Swaps the cursor line with the line above or below it.
+#define MOVE_LINE_COMMAND(name, direction) \
+CUSTOM_COMMAND_SIG(name){ \
+    current_view_move_line(app, (direction)); \
 }
 
-CUSTOM_COMMAND_SIG(move_line_down)
-{
-    current_view_move_line(app, Scan_Forward);
-}
+MOVE_LINE_COMMAND(move_line_up, Scan_Backward)
+MOVE_LINE_COMMAND(move_line_down, Scan_Forward)
 
 CUSTOM_COMMAND_SIG(duplicate_line)
 {
@@ -1739,15 +1731,14 @@ undo_redo_all_buffers(Application_Links *app, b32 redo){
     view_buffer_set(app, match_buffers, new_positions, match_count);
 }
 
-CUSTOM_COMMAND_SIG(undo_all_buffers)
-{
-    undo_redo_all_buffers(app, false);
+// NOTE: Undo or redo across all buffers.
+#define UNDO_REDO_ALL_COMMAND(name, redo) \
+CUSTOM_COMMAND_SIG(name){ \
+    undo_redo_all_buffers(app, (redo)); \
 }
 
-CUSTOM_COMMAND_SIG(redo_all_buffers)
-{
-    undo_redo_all_buffers(app, true);
-}
+UNDO_REDO_ALL_COMMAND(undo_all_buffers, false)
+UNDO_REDO_ALL_COMMAND(redo_all_buffers, true)
 
 ////////////////////////////////
 

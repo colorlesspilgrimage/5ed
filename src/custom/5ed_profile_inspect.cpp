@@ -917,17 +917,15 @@ CUSTOM_UI_COMMAND_SIG(profile_inspect)
     profile_set_enabled(list, true, ProfileEnable_InspectBit);
 }
 
-CUSTOM_COMMAND_SIG(profile_enable)
-{
-    Profile_Global_List *list = get_core_profile_list(app);
-    profile_set_enabled(list, true, ProfileEnable_UserBit);
+// NOTE: Turns the user's profiling on or off.
+#define PROFILE_ENABLE_COMMAND(name, enable) \
+CUSTOM_COMMAND_SIG(name){ \
+    Profile_Global_List *list = get_core_profile_list(app); \
+    profile_set_enabled(list, (enable), ProfileEnable_UserBit); \
 }
 
-CUSTOM_COMMAND_SIG(profile_disable)
-{
-    Profile_Global_List *list = get_core_profile_list(app);
-    profile_set_enabled(list, false, ProfileEnable_UserBit);
-}
+PROFILE_ENABLE_COMMAND(profile_enable, true)
+PROFILE_ENABLE_COMMAND(profile_disable, false)
 
 CUSTOM_COMMAND_SIG(profile_clear)
 {

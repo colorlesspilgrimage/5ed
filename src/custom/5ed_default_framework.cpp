@@ -362,23 +362,18 @@ CUSTOM_COMMAND_SIG(change_active_panel_backwards)
     }
 }
 
-CUSTOM_COMMAND_SIG(open_panel_vsplit)
-{
-    View_ID view = get_active_view(app, Access_Always);
-    View_ID new_view = open_view(app, view, ViewSplit_Right);
-    new_view_settings(app, new_view);
-    Buffer_ID buffer = view_get_buffer(app, view, Access_Always);
-    view_set_buffer(app, new_view, buffer, 0);
+// NOTE: Splits the active panel and shows its buffer in the new panel.
+#define OPEN_PANEL_COMMAND(name, split) \
+CUSTOM_COMMAND_SIG(name){ \
+    View_ID view = get_active_view(app, Access_Always); \
+    View_ID new_view = open_view(app, view, (split)); \
+    new_view_settings(app, new_view); \
+    Buffer_ID buffer = view_get_buffer(app, view, Access_Always); \
+    view_set_buffer(app, new_view, buffer, 0); \
 }
 
-CUSTOM_COMMAND_SIG(open_panel_hsplit)
-{
-    View_ID view = get_active_view(app, Access_Always);
-    View_ID new_view = open_view(app, view, ViewSplit_Bottom);
-    new_view_settings(app, new_view);
-    Buffer_ID buffer = view_get_buffer(app, view, Access_Always);
-    view_set_buffer(app, new_view, buffer, 0);
-}
+OPEN_PANEL_COMMAND(open_panel_vsplit, ViewSplit_Right)
+OPEN_PANEL_COMMAND(open_panel_hsplit, ViewSplit_Bottom)
 
 ////////////////////////////////
 
