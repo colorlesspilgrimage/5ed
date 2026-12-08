@@ -240,12 +240,6 @@ is_valid_line(Application_Links *app, Buffer_ID buffer_id, i64 line){
     return(1 <= line && line <= max_line);
 }
 
-function b32
-is_valid_line_range(Application_Links *app, Buffer_ID buffer_id, Range_i64 range){
-    i64 max_line = buffer_get_line_count(app, buffer_id);
-    return(1 <= range.first && range.first <= range.end && range.end <= max_line);
-}
-
 function i64
 get_line_number_from_pos(Application_Links *app, Buffer_ID buffer, i64 pos){
     Buffer_Cursor cursor = buffer_compute_cursor(app, buffer, seek_pos(pos));
@@ -632,7 +626,7 @@ get_line_range_from_pos_range(Application_Links *app, Buffer_ID buffer, Range_i6
 function Range_i64
 get_pos_range_from_line_range(Application_Links *app, Buffer_ID buffer, Range_i64 line_range){
     Range_i64 pos_range = {};
-    if (is_valid_line_range(app, buffer, line_range)){
+    if (1 <= line_range.first && line_range.first <= line_range.end && line_range.end <= buffer_get_line_count(app, buffer)){
         pos_range.first = get_line_start_pos(app, buffer, line_range.first);
         pos_range.one_past_last = get_line_end_pos(app, buffer, line_range.end);
     }
@@ -868,22 +862,12 @@ get_line_number_of__whitespace_status_line(Application_Links *app, Buffer_ID buf
 }
 
 function i64
-get_line_number_of_non_blank_line(Application_Links *app, Buffer_ID buffer, Scan_Direction direction, i64 line_number_start){
-    return(get_line_number_of__whitespace_status_line(app, buffer, direction, line_number_start, false));
-}
-
-function i64
-get_line_number_of_blank_line(Application_Links *app, Buffer_ID buffer, Scan_Direction direction, i64 line_number_start){
-    return(get_line_number_of__whitespace_status_line(app, buffer, direction, line_number_start, true));
-}
-
-function i64
 get_line_number_of_blank_line_grouped(Application_Links *app, Buffer_ID buffer, Scan_Direction direction, i64 line_number_start){
     i64 line_number = line_number_start;
     if (line_is_blank(app, buffer, line_number)){
-        line_number = get_line_number_of_non_blank_line(app, buffer, direction, line_number);
+        line_number = get_line_number_of__whitespace_status_line(app, buffer, direction, line_number, false);
     }
-    line_number = get_line_number_of_blank_line(app, buffer, direction, line_number);
+    line_number = get_line_number_of__whitespace_status_line(app, buffer, direction, line_number, true);
     return(line_number);
 }
 
@@ -1537,9 +1521,9 @@ get_next_view_looped_all_panels(Application_Links *app, View_ID view_id, Access_
 
 function View_ID
 get_prev_view_looped_all_panels(Application_Links *app, View_ID view_id, Access_Flag access){
-    view_id = get_view_prev(app, view_id, access);
+    view_id = get_view_next_or_prev(app, view_id, access, true);
     if (view_id == 0){
-        view_id = get_view_prev(app, 0, access);
+        view_id = get_view_next_or_prev(app, 0, access, true);
     }
     return(view_id);
 }
@@ -1869,11 +1853,6 @@ view_set_split(Application_Links *app, View_ID view, View_Split_Kind kind, f32 t
         }
     }
     return(result);
-}
-
-function b32
-view_set_split_pixel_size(Application_Links *app, View_ID view, i32 t){
-    return(view_set_split(app, view, ViewSplitKind_FixedPixels, (f32)t));
 }
 
 ////////////////////////////////

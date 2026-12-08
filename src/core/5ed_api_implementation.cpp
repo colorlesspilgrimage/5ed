@@ -681,11 +681,6 @@ get_view_next(Application_Links *app, View_ID view_id, Access_Flag access){
 }
 
 View_ID
-get_view_prev(Application_Links *app, View_ID view_id, Access_Flag access){
-    return(get_view_next_or_prev(app, view_id, access, true));
-}
-
-View_ID
 get_this_ctx_view(Application_Links *app, Access_Flag access)
 {
     Thread_Context_Extra_Info *tctx_info = (Thread_Context_Extra_Info*)app->tctx->user_data;

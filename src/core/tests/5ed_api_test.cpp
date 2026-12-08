@@ -280,8 +280,8 @@ view_calls(Application_Links *app, View_ID id){
     emit("  view_get_panel %d", view_get_panel(app, id));
     emit("  get_view_next(any) %d", get_view_next(app, id, Access_Always));
     emit("  get_view_next(write) %d", get_view_next(app, id, Access_Write));
-    emit("  get_view_prev(any) %d", get_view_prev(app, id, Access_Always));
-    emit("  get_view_prev(write) %d", get_view_prev(app, id, Access_Write));
+    emit("  get_view_prev(any) %d", get_view_next_or_prev(app, id, Access_Always, true));
+    emit("  get_view_prev(write) %d", get_view_next_or_prev(app, id, Access_Write, true));
     Buffer_Scroll scroll = view_get_buffer_scroll(app, id);
     emit("  view_get_buffer_scroll %s %s", point(scroll.position).c_str(), point(scroll.target).c_str());
     for (i32 s = 0; s <= 4; s += 1){
@@ -580,7 +580,7 @@ run(Models *models){
     emit("view_current_context %s", context(view_current_context(app, 2)).c_str());
     emit("view_current_context_hook_memory(delta) %llu", (unsigned long long)view_current_context_hook_memory(app, 2, HookID_DeltaRule).size);
     emit("get_view_next(1, visible) %d", get_view_next(app, 1, Access_Visible));
-    emit("get_view_prev(0, visible) %d", get_view_prev(app, 0, Access_Visible));
+    emit("get_view_prev(0, visible) %d", get_view_next_or_prev(app, 0, Access_Visible, true));
     emit("panel_get_view(3, visible) %d", panel_get_view(app, 3, Access_Visible));
     ctx.map_id = 78;
     emit("view_alter_context %d", view_alter_context(app, 2, &ctx));
@@ -613,7 +613,7 @@ run(Models *models){
     emit("view_exists(2) %d", api_view(app, 2) != 0);
     emit("view_close(1) last %d", view_close(app, 1));
     emit("get_active_view %d", get_active_view(app, Access_Always));
-    emit("get_view_next(0) %d get_view_prev(0) %d", get_view_next(app, 0, Access_Always), get_view_prev(app, 0, Access_Always));
+    emit("get_view_next(0) %d get_view_prev(0) %d", get_view_next(app, 0, Access_Always), get_view_next_or_prev(app, 0, Access_Always, true));
 
     // Kill the test buffer last.
     emit("buffer_send_end_signal %d", buffer_send_end_signal(app, buffer));
