@@ -141,6 +141,24 @@ enum{
     FindNest_Balanced = 8,
 };
 
+////////////////////////////////
+
+// NOTE: Command families used in more than one file.
+
+// Flips a boolean config variable.
+#define TOGGLE_CONFIG_COMMAND(name, variable) \
+CUSTOM_COMMAND_SIG(name){ \
+    String_ID key = vars_save_string_lit(variable); \
+    b32 val = def_get_config_b32(key); \
+    def_set_config_b32(key, !val); \
+}
+
+// Puts begin and end on their own lines around the view range.
+#define BEGIN_END_LINES_COMMAND(name, begin, end) \
+CUSTOM_COMMAND_SIG(name){ \
+    place_begin_and_end_on_own_lines(app, (begin), (end)); \
+}
+
 #endif
 
 // BOTTOM

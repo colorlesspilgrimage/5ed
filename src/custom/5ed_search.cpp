@@ -147,45 +147,20 @@ list_all_locations__generic_view_range(Application_Links *app, List_All_Location
     list_all_locations__generic(app, needle, flags);
 }
 
-CUSTOM_COMMAND_SIG(list_all_locations)
-{
-    list_all_locations__generic_query(app, ListAllLocationsFlag_CaseSensitive);
+// NOTE: Lists the locations of a needle; func says where the needle comes from.
+#define LIST_ALL_LOCATIONS_COMMAND(name, func, flags) \
+CUSTOM_COMMAND_SIG(name){ \
+    func(app, (flags)); \
 }
 
-CUSTOM_COMMAND_SIG(list_all_substring_locations)
-{
-    list_all_locations__generic_query(app, ListAllLocationsFlag_CaseSensitive|ListAllLocationsFlag_MatchSubstring);
-}
-
-CUSTOM_COMMAND_SIG(list_all_locations_case_insensitive)
-{
-    list_all_locations__generic_query(app, 0);
-}
-
-CUSTOM_COMMAND_SIG(list_all_substring_locations_case_insensitive)
-{
-    list_all_locations__generic_query(app, ListAllLocationsFlag_MatchSubstring);
-}
-
-CUSTOM_COMMAND_SIG(list_all_locations_of_identifier)
-{
-    list_all_locations__generic_identifier(app, ListAllLocationsFlag_CaseSensitive);
-}
-
-CUSTOM_COMMAND_SIG(list_all_locations_of_identifier_case_insensitive)
-{
-    list_all_locations__generic_identifier(app, ListAllLocationsFlag_CaseSensitive|ListAllLocationsFlag_MatchSubstring);
-}
-
-CUSTOM_COMMAND_SIG(list_all_locations_of_selection)
-{
-    list_all_locations__generic_view_range(app, ListAllLocationsFlag_CaseSensitive);
-}
-
-CUSTOM_COMMAND_SIG(list_all_locations_of_selection_case_insensitive)
-{
-    list_all_locations__generic_view_range(app, 0);
-}
+LIST_ALL_LOCATIONS_COMMAND(list_all_locations, list_all_locations__generic_query, ListAllLocationsFlag_CaseSensitive)
+LIST_ALL_LOCATIONS_COMMAND(list_all_substring_locations, list_all_locations__generic_query, ListAllLocationsFlag_CaseSensitive|ListAllLocationsFlag_MatchSubstring)
+LIST_ALL_LOCATIONS_COMMAND(list_all_locations_case_insensitive, list_all_locations__generic_query, 0)
+LIST_ALL_LOCATIONS_COMMAND(list_all_substring_locations_case_insensitive, list_all_locations__generic_query, ListAllLocationsFlag_MatchSubstring)
+LIST_ALL_LOCATIONS_COMMAND(list_all_locations_of_identifier, list_all_locations__generic_identifier, ListAllLocationsFlag_CaseSensitive)
+LIST_ALL_LOCATIONS_COMMAND(list_all_locations_of_identifier_case_insensitive, list_all_locations__generic_identifier, ListAllLocationsFlag_CaseSensitive|ListAllLocationsFlag_MatchSubstring)
+LIST_ALL_LOCATIONS_COMMAND(list_all_locations_of_selection, list_all_locations__generic_view_range, ListAllLocationsFlag_CaseSensitive)
+LIST_ALL_LOCATIONS_COMMAND(list_all_locations_of_selection_case_insensitive, list_all_locations__generic_view_range, 0)
 
 CUSTOM_COMMAND_SIG(list_all_locations_of_type_definition)
 {

@@ -227,24 +227,15 @@ miblo_time_stamp_alter(Application_Links *app, i32 unit_type, i32 amt){
     }
 }
 
-CUSTOM_COMMAND_SIG(miblo_increment_time_stamp)
-{
-    miblo_time_stamp_alter(app, MIBLO_SECOND, 1);
+// NOTE: Adds amount to a part of the time stamp under the cursor.
+#define MIBLO_TIME_STAMP_COMMAND(name, unit, amount) \
+CUSTOM_COMMAND_SIG(name){ \
+    miblo_time_stamp_alter(app, (unit), (amount)); \
 }
 
-CUSTOM_COMMAND_SIG(miblo_decrement_time_stamp)
-{
-    miblo_time_stamp_alter(app, MIBLO_SECOND, -1);
-}
-
-CUSTOM_COMMAND_SIG(miblo_increment_time_stamp_minute)
-{
-    miblo_time_stamp_alter(app, MIBLO_MINUTE, 1);
-}
-
-CUSTOM_COMMAND_SIG(miblo_decrement_time_stamp_minute)
-{
-    miblo_time_stamp_alter(app, MIBLO_MINUTE, -1);
-}
+MIBLO_TIME_STAMP_COMMAND(miblo_increment_time_stamp, MIBLO_SECOND, 1)
+MIBLO_TIME_STAMP_COMMAND(miblo_decrement_time_stamp, MIBLO_SECOND, -1)
+MIBLO_TIME_STAMP_COMMAND(miblo_increment_time_stamp_minute, MIBLO_MINUTE, 1)
+MIBLO_TIME_STAMP_COMMAND(miblo_decrement_time_stamp_minute, MIBLO_MINUTE, -1)
 
 // BOTTOM

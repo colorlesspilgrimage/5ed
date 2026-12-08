@@ -658,12 +658,7 @@ CUSTOM_COMMAND_SIG(toggle_show_whitespace)
     view_set_setting(app, view, ViewSetting_ShowWhitespace, !show_whitespace);
 }
 
-CUSTOM_COMMAND_SIG(toggle_line_numbers)
-{
-    String_ID key = vars_save_string_lit("show_line_number_margins");
-    b32 val = def_get_config_b32(key);
-    def_set_config_b32(key, !val);
-}
+TOGGLE_CONFIG_COMMAND(toggle_line_numbers, "show_line_number_margins")
 
 CUSTOM_COMMAND_SIG(toggle_line_wrap)
 {

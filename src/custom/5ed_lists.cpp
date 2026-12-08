@@ -608,20 +608,15 @@ interactive_open_or_new__inner(Application_Links *app, Buffer_Create_Flag flags)
     }
 }
 
-CUSTOM_UI_COMMAND_SIG(interactive_open_or_new)
-{
-    interactive_open_or_new__inner(app, 0);
+// NOTE: The open and new file dialogs, by their buffer create flags.
+#define INTERACTIVE_OPEN_COMMAND(name, flags) \
+CUSTOM_UI_COMMAND_SIG(name){ \
+    interactive_open_or_new__inner(app, (flags)); \
 }
 
-CUSTOM_UI_COMMAND_SIG(interactive_new)
-{
-    interactive_open_or_new__inner(app, BufferCreate_AlwaysNew);
-}
-
-CUSTOM_UI_COMMAND_SIG(interactive_open)
-{
-    interactive_open_or_new__inner(app, BufferCreate_NeverNew);
-}
+INTERACTIVE_OPEN_COMMAND(interactive_open_or_new, 0)
+INTERACTIVE_OPEN_COMMAND(interactive_new, BufferCreate_AlwaysNew)
+INTERACTIVE_OPEN_COMMAND(interactive_open, BufferCreate_NeverNew)
 
 ////////////////////////////////
 

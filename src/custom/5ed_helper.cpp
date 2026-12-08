@@ -1897,25 +1897,16 @@ seek_pos_of_visual_line(Application_Links *app, Side side){
     no_mark_snap_to_cursor_if_shift(app, view);
 }
 
-CUSTOM_COMMAND_SIG(seek_beginning_of_textual_line)
-{
-    seek_pos_of_textual_line(app, Side_Min);
+// NOTE: Moves the cursor to a side of its textual or visual line.
+#define SEEK_LINE_SIDE_COMMAND(name, func, side) \
+CUSTOM_COMMAND_SIG(name){ \
+    func(app, (side)); \
 }
 
-CUSTOM_COMMAND_SIG(seek_end_of_textual_line)
-{
-    seek_pos_of_textual_line(app, Side_Max);
-}
-
-CUSTOM_COMMAND_SIG(seek_beginning_of_line)
-{
-    seek_pos_of_visual_line(app, Side_Min);
-}
-
-CUSTOM_COMMAND_SIG(seek_end_of_line)
-{
-    seek_pos_of_visual_line(app, Side_Max);
-}
+SEEK_LINE_SIDE_COMMAND(seek_beginning_of_textual_line, seek_pos_of_textual_line, Side_Min)
+SEEK_LINE_SIDE_COMMAND(seek_end_of_textual_line, seek_pos_of_textual_line, Side_Max)
+SEEK_LINE_SIDE_COMMAND(seek_beginning_of_line, seek_pos_of_visual_line, Side_Min)
+SEEK_LINE_SIDE_COMMAND(seek_end_of_line, seek_pos_of_visual_line, Side_Max)
 
 CUSTOM_COMMAND_SIG(goto_beginning_of_file)
 {

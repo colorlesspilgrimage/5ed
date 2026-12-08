@@ -1096,11 +1096,6 @@ b32 wrap_lines = (wrap_lines_ptr != 0 && *wrap_lines_ptr);
 return(layout_virt_indent_index(app, arena, buffer, range, face, width, wrap_lines?Layout_Wrapped:Layout_Unwrapped));
 }
 
-CUSTOM_COMMAND_SIG(toggle_virtual_whitespace)
-{
-String_ID key = vars_save_string_lit("enable_virtual_whitespace");
-b32 enable_virtual_whitespace = def_get_config_b32(key);
-def_set_config_b32(key, !enable_virtual_whitespace);
-}
+TOGGLE_CONFIG_COMMAND(toggle_virtual_whitespace, "enable_virtual_whitespace")
 
 // BOTTOM

@@ -43,51 +43,31 @@ long_braces(Application_Links *app, char *text, i32 size){
     move_past_lead_whitespace(app, view, buffer);
 }
 
-CUSTOM_COMMAND_SIG(open_long_braces)
-{
-    char text[] = "{\n\n}";
-    i32 size = sizeof(text) - 1;
-    long_braces(app, text, size);
+// NOTE: Writes text, a pair of braces with an empty line between them.
+#define LONG_BRACES_COMMAND(name, literal) \
+CUSTOM_COMMAND_SIG(name){ \
+    char text[] = literal; \
+    i32 size = sizeof(text) - 1; \
+    long_braces(app, text, size); \
 }
 
-CUSTOM_COMMAND_SIG(open_long_braces_semicolon)
-{
-    char text[] = "{\n\n};";
-    i32 size = sizeof(text) - 1;
-    long_braces(app, text, size);
+LONG_BRACES_COMMAND(open_long_braces, "{\n\n}")
+LONG_BRACES_COMMAND(open_long_braces_semicolon, "{\n\n};")
+LONG_BRACES_COMMAND(open_long_braces_break, "{\n\n}break;")
+
+BEGIN_END_LINES_COMMAND(if0_off, "#if 0", "#endif")
+
+// NOTE: Writes a comment that starts with a name such as TODO.
+#define NAMED_COMMENT_COMMAND(name, comment_name) \
+CUSTOM_COMMAND_SIG(name){ \
+    write_named_comment_string(app, (comment_name)); \
 }
 
-CUSTOM_COMMAND_SIG(open_long_braces_break)
-{
-    char text[] = "{\n\n}break;";
-    i32 size = sizeof(text) - 1;
-    long_braces(app, text, size);
-}
+NAMED_COMMENT_COMMAND(write_todo, "TODO")
+NAMED_COMMENT_COMMAND(write_hack, "HACK")
+NAMED_COMMENT_COMMAND(write_note, "NOTE")
 
-CUSTOM_COMMAND_SIG(if0_off)
-{
-    place_begin_and_end_on_own_lines(app, "#if 0", "#endif");
-}
-
-CUSTOM_COMMAND_SIG(write_todo)
-{
-    write_named_comment_string(app, "TODO");
-}
-
-CUSTOM_COMMAND_SIG(write_hack)
-{
-    write_named_comment_string(app, "HACK");
-}
-
-CUSTOM_COMMAND_SIG(write_note)
-{
-    write_named_comment_string(app, "NOTE");
-}
-
-CUSTOM_COMMAND_SIG(write_block)
-{
-    place_begin_and_end_on_own_lines(app, "/* ", " */");
-}
+BEGIN_END_LINES_COMMAND(write_block, "/* ", " */")
 
 CUSTOM_COMMAND_SIG(write_zero_struct)
 {

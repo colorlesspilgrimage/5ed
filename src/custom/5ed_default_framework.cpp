@@ -458,20 +458,15 @@ set_mouse_suppression(b32 suppress){
     }
 }
 
-CUSTOM_COMMAND_SIG(suppress_mouse)
-{
-    set_mouse_suppression(true);
+// NOTE: Sets whether the mouse is suppressed.
+#define MOUSE_SUPPRESSION_COMMAND(name, suppress) \
+CUSTOM_COMMAND_SIG(name){ \
+    set_mouse_suppression(suppress); \
 }
 
-CUSTOM_COMMAND_SIG(allow_mouse)
-{
-    set_mouse_suppression(false);
-}
-
-CUSTOM_COMMAND_SIG(toggle_mouse)
-{
-    set_mouse_suppression(!suppressing_mouse);
-}
+MOUSE_SUPPRESSION_COMMAND(suppress_mouse, true)
+MOUSE_SUPPRESSION_COMMAND(allow_mouse, false)
+MOUSE_SUPPRESSION_COMMAND(toggle_mouse, !suppressing_mouse)
 
 CUSTOM_COMMAND_SIG(set_mode_to_original)
 {
@@ -483,26 +478,9 @@ CUSTOM_COMMAND_SIG(set_mode_to_notepad_like)
     begin_notepad_mode(app);
 }
 
-CUSTOM_COMMAND_SIG(toggle_highlight_line_at_cursor)
-{
-    String_ID key = vars_save_string_lit("highlight_line_at_cursor");
-    b32 val = def_get_config_b32(key);
-    def_set_config_b32(key, !val);
-}
-
-CUSTOM_COMMAND_SIG(toggle_highlight_enclosing_scopes)
-{
-    String_ID key = vars_save_string_lit("use_scope_highlight");
-    b32 val = def_get_config_b32(key);
-    def_set_config_b32(key, !val);
-}
-
-CUSTOM_COMMAND_SIG(toggle_paren_matching_helper)
-{
-    String_ID key = vars_save_string_lit("use_paren_helper");
-    b32 val = def_get_config_b32(key);
-    def_set_config_b32(key, !val);
-}
+TOGGLE_CONFIG_COMMAND(toggle_highlight_line_at_cursor, "highlight_line_at_cursor")
+TOGGLE_CONFIG_COMMAND(toggle_highlight_enclosing_scopes, "use_scope_highlight")
+TOGGLE_CONFIG_COMMAND(toggle_paren_matching_helper, "use_paren_helper")
 
 CUSTOM_COMMAND_SIG(toggle_fullscreen)
 {

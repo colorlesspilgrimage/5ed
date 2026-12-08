@@ -97,10 +97,7 @@ CUSTOM_COMMAND_SIG(select_prev_top_most_scope)
     select_surrounding_scope_maximal(app);
 }
 
-CUSTOM_COMMAND_SIG(place_in_scope)
-{
-    place_begin_and_end_on_own_lines(app, "{", "}");
-}
+BEGIN_END_LINES_COMMAND(place_in_scope, "{", "}")
 
 CUSTOM_COMMAND_SIG(delete_current_scope)
 {
