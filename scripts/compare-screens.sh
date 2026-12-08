@@ -1,14 +1,14 @@
 #!/bin/bash
-# Golden screens: runs two 5ed builds through the same fixed scenes in Xvfb,
+# Golden screens: runs two 5ed builds through the same fixed scenes in a headless sway,
 # takes a screenshot of each scene and compares the pixels exactly.
 # Usage: scripts/compare-screens.sh <old-build-dir> <new-build-dir> [out-dir]
 # Each build dir must hold 5ed and its ship_files (a normal build does). Each
 # run copies them to one fixed folder first, so paths on screen match. The keys are sent with
-# xtest_keys from <new-build-dir> (or <old-build-dir>); build it with
+# wl_keys from <new-build-dir> (or <old-build-dir>); build it with
 # cmake --build <dir> --target build-tests.
 # The screenshots go to <out-dir> (default ${TMPDIR:-/tmp}/5ed-screens):
 # <scene>-old.png, <scene>-new.png and <scene>-diff.png for a scene that differs.
-# Needs xvfb-run and ImageMagick (import, compare).
+# Needs sway, grim and ImageMagick (compare).
 # A local tool: pixels differ between machines (Mesa, FreeType), so CI does not
 # run it. Compare a baseline build with a candidate build on one machine.
 # Running it with the same build twice must print PASS for every scene.
@@ -21,9 +21,9 @@ set -u
 
 # FIVEED_SCENES="a b" runs only those scenes.
 SCENES=${FIVEED_SCENES:-"cpp lister split theme build open opennew new wrap unwrap jump jumpns jumpfirst undoall redoall"}
-SCREEN=1600x1000x24
-# The window is 800x600 at 0,0. The pointer starts at the screen centre
-# (800,500), outside the window, so no hover effect is drawn.
+SCREEN=1600x1000
+# The window is 800x600 at 0,0. The pointer is moved to 1000,700, outside the
+# window, so no hover effect is drawn.
 WIN_W=800
 WIN_H=600
 
@@ -31,8 +31,8 @@ SELF=$(cd -- "$(dirname -- "$0")" && pwd)/$(basename -- "$0")
 ROOT=$(cd -- "$(dirname -- "$SELF")/.." && pwd)
 
 # ---------------------------------------------------------------------------
-# Inner mode: one scene of one build, inside xvfb-run.
-# compare-screens.sh --inner <build-dir> <xtest_keys> <scene> <png> <work-dir>
+# Inner mode: one scene of one build, in a sway of its own.
+# compare-screens.sh --inner <build-dir> <wl_keys> <scene> <png> <work-dir>
 if [ "${1:-}" = "--inner" ]; then
     BUILD=$2
     KEYS=$3
@@ -40,10 +40,15 @@ if [ "${1:-}" = "--inner" ]; then
     PNG=$5
     WORK=$6
     pid=
+    sway_pid=
     cleanup() {
         if [ -n "$pid" ] && kill -0 "$pid" 2> /dev/null; then
             kill -9 "$pid" 2> /dev/null
             wait "$pid" 2> /dev/null
+        fi
+        if [ -n "$sway_pid" ]; then
+            kill "$sway_pid" 2> /dev/null
+            wait "$sway_pid" 2> /dev/null
         fi
     }
     trap cleanup EXIT
@@ -78,6 +83,31 @@ if [ "${1:-}" = "--inner" ]; then
     export HOME=$WORK
     export ASAN_OPTIONS=${ASAN_OPTIONS:-detect_leaks=0}
 
+    # A headless sway with no decorations (see smoke-gui.sh).
+    mkdir "$WORK/run"
+    chmod 700 "$WORK/run"
+    export XDG_RUNTIME_DIR="$WORK/run"
+    unset WAYLAND_DISPLAY DISPLAY SWAYSOCK
+    cat > "$WORK/sway.conf" << CONF
+default_border none
+output HEADLESS-1 resolution $SCREEN
+for_window [app_id="5ed"] floating enable, move position 0 0
+CONF
+    WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman \
+        sway -c "$WORK/sway.conf" > "$WORK/sway.log" 2>&1 &
+    sway_pid=$!
+    for _ in $(seq 1 100); do
+        ls "$XDG_RUNTIME_DIR"/sway-ipc.*.sock > /dev/null 2>&1 && break
+        sleep 0.1
+    done
+    SWAYSOCK=$(ls "$XDG_RUNTIME_DIR"/sway-ipc.*.sock 2> /dev/null | head -n 1)
+    export SWAYSOCK
+    for sock in "$XDG_RUNTIME_DIR"/wayland-*; do
+        case "$sock" in *.lock) ;; *) export WAYLAND_DISPLAY=$(basename "$sock");; esac
+    done
+    [ -n "${WAYLAND_DISPLAY:-}" ] && [ -n "$SWAYSOCK" ] || fail "sway did not start"
+    KEYS="$KEYS -o $SCREEN"
+
     cpu_ticks() {
         awk '{ print $14 + $15 }' "/proc/$pid/stat" 2> /dev/null
     }
@@ -103,7 +133,7 @@ if [ "${1:-}" = "--inner" ]; then
         fail "5ed did not become idle"
     }
     keys() {
-        "$KEYS" "$@" || fail "xtest_keys $*"
+        $KEYS "$@" || fail "wl_keys $*"
         wait_idle
     }
 
@@ -124,8 +154,13 @@ if [ "${1:-}" = "--inner" ]; then
     fi
     (cd "$WORK/files" && exec "$WORK/bin/5ed" -w "$WIN_W" "$WIN_H" "$start_file") > "$WORK/5ed.log" 2>&1 &
     pid=$!
-    "$KEYS" wait-window || fail "the 5ed window did not appear"
+    for _ in $(seq 1 600); do
+        swaymsg -t get_tree 2> /dev/null | grep -q '"app_id": "5ed"' && break
+        sleep 0.1
+    done
+    swaymsg -t get_tree 2> /dev/null | grep -q '"app_id": "5ed"' || fail "the 5ed window did not appear"
     wait_idle
+    $KEYS mouse:move:1000,700 || fail "wl_keys mouse"
 
     case "$SCENE" in
         cpp)
@@ -240,7 +275,7 @@ if [ "${1:-}" = "--inner" ]; then
     if ! kill -0 "$pid" 2> /dev/null; then
         fail "5ed ended during the scene"
     fi
-    import -window root -crop "${WIN_W}x${WIN_H}+0+0" +repage "$PNG" || fail "import"
+    grim -g "0,0 ${WIN_W}x${WIN_H}" "$PNG" || fail "grim"
     exit 0
 fi
 
@@ -256,7 +291,7 @@ OUT=${3:-${TMPDIR:-/tmp}/5ed-screens}
 mkdir -p "$OUT" || exit 1
 OUT=$(cd -- "$OUT" && pwd)
 
-for tool in xvfb-run import compare; do
+for tool in sway swaymsg grim compare; do
     if ! command -v "$tool" > /dev/null 2>&1; then
         echo "FAIL: $tool is not installed"
         exit 1
@@ -268,12 +303,12 @@ for build in "$OLD" "$NEW"; do
         exit 1
     fi
 done
-KEYS=$NEW/xtest_keys
+KEYS=$NEW/wl_keys
 if [ ! -x "$KEYS" ]; then
-    KEYS=$OLD/xtest_keys
+    KEYS=$OLD/wl_keys
 fi
 if [ ! -x "$KEYS" ]; then
-    echo "FAIL: no xtest_keys in $NEW or $OLD (cmake --build <dir> --target build-tests)"
+    echo "FAIL: no wl_keys in $NEW or $OLD (cmake --build <dir> --target build-tests)"
     exit 1
 fi
 
@@ -283,8 +318,7 @@ for scene in $SCENES; do
     ok=1
     for side in old new; do
         if [ "$side" = old ]; then build=$OLD; else build=$NEW; fi
-        if ! xvfb-run -a -s "-screen 0 $SCREEN" \
-                "$SELF" --inner "$build" "$KEYS" "$scene" "$OUT/$scene-$side.png" "$OUT/work" \
+        if ! "$SELF" --inner "$build" "$KEYS" "$scene" "$OUT/$scene-$side.png" "$OUT/work" \
                 > "$OUT/$scene-$side.log" 2>&1; then
             echo "FAIL: $scene: the $side run failed"
             cat "$OUT/$scene-$side.log"

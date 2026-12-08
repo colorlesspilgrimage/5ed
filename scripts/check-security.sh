@@ -51,8 +51,8 @@ fi
 # 2. no-user-library-load
 # 5ed must not load a library from $HOME/.5ed or from -d or -D.
 # That folder is not a config path. A file there can be untrusted.
-# DISPLAY is not set, so 5ed stops at the X11 step.
-# The X11 message shows that 5ed passed the library load.
+# No Wayland display is set, so 5ed stops at the window step.
+# The message shows that 5ed passed the library load.
 lib_src="$work/evil.cpp"
 cat > "$lib_src" <<'EOF'
 #include <fcntl.h>
@@ -88,8 +88,8 @@ else
         if [ -e "$marker" ]; then
             echo "FAIL: 5ed loaded a library from $lib_home/.5ed (args: '$args')"
             lib_ok=0
-        elif ! grep -q "Cannot open X11 Display" "$work/run-$case_no.txt"; then
-            echo "FAIL: 5ed did not reach the X11 display step (args: '$args')"
+        elif ! grep -q "Cannot connect to a Wayland compositor" "$work/run-$case_no.txt"; then
+            echo "FAIL: 5ed did not reach the window step (args: '$args')"
             cat "$work/run-$case_no.txt"
             lib_ok=0
         fi

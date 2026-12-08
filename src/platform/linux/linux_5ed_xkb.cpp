@@ -1,8 +1,7 @@
 // Linux platform layer: the key tables from an xkbcommon keymap.
 //
 // The Wayland backend gets its keymap from the compositor. This file builds the
-// same two Key_Code tables that the X11 backend builds from XKB (see
-// linux_5ed_keysym.cpp for the rules): one by the label of the key (language) and
+// two Key_Code tables from it (see linux_5ed_keysym.cpp for the rules): one by the label of the key (language) and
 // one by its position (physical). It needs no display. test_xkb tests it with
 // keymaps made from rule names.
 

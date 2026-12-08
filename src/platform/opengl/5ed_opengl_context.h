@@ -1,21 +1,22 @@
 /*
  * OpenGL context attributes for 5ed.
  *
- * The caller does not free this static list.
+ * The context is OpenGL 3.3 core, made with EGL (EGL_KHR_create_context, which
+ * is part of EGL 1.5). The caller does not free this static list.
  */
 
 #ifndef FIVEED_OPENGL_CONTEXT_H
 #define FIVEED_OPENGL_CONTEXT_H
 
-#include <GL/glx.h>
+#include <EGL/egl.h>
 
-inline const int *
+inline const EGLint *
 opengl_context_attrib_list(void){
-    static const int attribs[7] = {
-        GLX_CONTEXT_MAJOR_VERSION_ARB, 3,
-        GLX_CONTEXT_MINOR_VERSION_ARB, 3,
-        GLX_CONTEXT_PROFILE_MASK_ARB, GLX_CONTEXT_CORE_PROFILE_BIT_ARB,
-        0
+    static const EGLint attribs[] = {
+        EGL_CONTEXT_MAJOR_VERSION, 3,
+        EGL_CONTEXT_MINOR_VERSION, 3,
+        EGL_CONTEXT_OPENGL_PROFILE_MASK, EGL_CONTEXT_OPENGL_CORE_PROFILE_BIT,
+        EGL_NONE
     };
     return attribs;
 }

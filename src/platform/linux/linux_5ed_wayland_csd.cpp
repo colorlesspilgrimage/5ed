@@ -620,8 +620,9 @@ wayland_csd_set_title(const char* title){
 
 // With the xdg-toplevel-icon protocol the compositor shows the icon of the window in
 // its bar and task switcher. Without it the icon comes from the desktop entry
-// (the app id is 5ed). The pixels are the same as the X11 icon.
+// (the app id is 5ed).
 #if FIVEED_WAYLAND_ICON
+#include "platform/linux/linux_icon.h"
 internal void
 wayland_set_icon(void){
     if (wlvars.icon_manager == 0){

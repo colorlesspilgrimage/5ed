@@ -2,9 +2,9 @@
 
 ## Build
 
-You need GCC (`g++`), CMake 3.20 or newer, and the development packages for X11, Xfixes, OpenGL (GLX) and FreeType. On Debian or Ubuntu:
+You need GCC (`g++`), CMake 3.20 or newer, and the development packages for Wayland, EGL, OpenGL, xkbcommon and FreeType. On Debian or Ubuntu:
 
-    sudo apt-get install -y g++ cmake pkg-config libgl-dev mesa-common-dev libx11-dev libxfixes-dev libfreetype-dev
+    sudo apt-get install -y g++ cmake pkg-config libfreetype-dev libwayland-dev wayland-protocols libxkbcommon-dev libegl-dev libopengl-dev
 
 Then, from the source directory:
 
@@ -14,9 +14,9 @@ Then, from the source directory:
 
 Without `-DCMAKE_BUILD_TYPE` you get a Debug build. The build copies `ship_files/` (fonts, themes, `config.5ed`, `bindings.5ed`) beside the executable, so `./build/5ed` runs from the build folder.
 
-To build the Wayland window backend too, add `-DFIVEED_WAYLAND=ON` and install `libwayland-dev wayland-protocols libxkbcommon-dev libegl-dev`. It is off by default and the default build is X11 only. A build with it chooses at start: Wayland when `WAYLAND_DISPLAY` is set, else X11. Set `FIVEED_BACKEND=x11` or `FIVEED_BACKEND=wayland` to force one. The Wayland backend has the window, keyboard (with dead keys and the compose key), mouse, clipboard, cursor shapes, fractional scaling and input methods (text-input v3). Window decorations come from the compositor when it has them, and 5ed draws its own title bar and resize border when it does not (GNOME); `FIVEED_DECORATIONS=client` or `server` forces one. The window icon comes from the desktop entry, and also from the compositor protocol when the build has it.
+5ed runs on Wayland only; there is no X11 backend. It needs a Wayland compositor (`WAYLAND_DISPLAY` set) and OpenGL 3.3 core through EGL. When it cannot start (no compositor, no OpenGL 3.3 core, no fallback font) it prints `Fatal Error: <text>` to standard error and exits with status 1. There is no error dialog.
 
-5ed needs an X server with GLX and OpenGL 3.3 core. When it cannot start (no GLX, no X Input, no fallback font) it prints `Fatal Error: <text>` to standard error and exits with status 1. There is no error dialog.
+The Wayland backend has the window, keyboard (with dead keys and the compose key), mouse, clipboard, cursor shapes, fractional scaling and input methods (text-input v3). Window decorations come from the compositor when it has them, and 5ed draws its own title bar and resize border when it does not (GNOME); `FIVEED_DECORATIONS=client` or `server` forces one. The window icon comes from the desktop entry, and also from the compositor protocol when the build has it (wayland-protocols 1.36 or newer).
 
 ## Install
 

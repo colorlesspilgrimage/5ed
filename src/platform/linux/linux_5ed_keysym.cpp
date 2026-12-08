@@ -1,13 +1,12 @@
 // Linux platform layer: key symbols and key names to Key_Code.
 //
-// This file needs no display. The key symbol values are those of X11 and of
-// xkbcommon (they are the same), so the X11 backend and a Wayland backend share
-// it. The backend finds the symbols of every hardware key; this file maps them.
+// This file needs no display. The key symbols are those of xkbcommon. The
+// backend finds the symbols of every hardware key; this file maps them.
 // test_keysym (src/platform/linux/tests/5ed_keysym_test.cpp) tests it.
 
-#include <X11/keysym.h>
+#include <xkbcommon/xkbcommon.h>
 
-// The symbol of a key with none. X11 and xkbcommon both use 0.
+// The symbol of a key with none.
 #define KEYSYM_NONE 0
 
 struct Keysym_Code {
@@ -28,74 +27,74 @@ keysym_table_build(Keysym_Code* table, b32 by_language){
     
     if (by_language){
         for(unsigned int i = 0; i < 26; ++i) {
-            *p++ = { XK_a + i, KeyCode_A + i};
+            *p++ = { XKB_KEY_a + i, KeyCode_A + i};
         }
     
         for(unsigned int i = 0; i < 26; ++i) {
-            *p++ = { XK_A + i, KeyCode_A + i};
+            *p++ = { XKB_KEY_A + i, KeyCode_A + i};
         }
     
         for(unsigned int i = 0; i <= 9; ++i) {
-            *p++ = { XK_0 + i, KeyCode_0 + i};
+            *p++ = { XKB_KEY_0 + i, KeyCode_0 + i};
         }
     
-        *p++ = { XK_grave, KeyCode_Tick };
-        *p++ = { XK_minus, KeyCode_Minus };
-        *p++ = { XK_equal, KeyCode_Equal };
-        *p++ = { XK_bracketleft, KeyCode_LeftBracket };
-        *p++ = { XK_bracketright, KeyCode_RightBracket };
-        *p++ = { XK_semicolon, KeyCode_Semicolon };
-        *p++ = { XK_apostrophe, KeyCode_Quote };
-        *p++ = { XK_comma, KeyCode_Comma };
-        *p++ = { XK_period, KeyCode_Period };
-        *p++ = { XK_slash, KeyCode_ForwardSlash };
-        *p++ = { XK_backslash, KeyCode_BackwardSlash };
+        *p++ = { XKB_KEY_grave, KeyCode_Tick };
+        *p++ = { XKB_KEY_minus, KeyCode_Minus };
+        *p++ = { XKB_KEY_equal, KeyCode_Equal };
+        *p++ = { XKB_KEY_bracketleft, KeyCode_LeftBracket };
+        *p++ = { XKB_KEY_bracketright, KeyCode_RightBracket };
+        *p++ = { XKB_KEY_semicolon, KeyCode_Semicolon };
+        *p++ = { XKB_KEY_apostrophe, KeyCode_Quote };
+        *p++ = { XKB_KEY_comma, KeyCode_Comma };
+        *p++ = { XKB_KEY_period, KeyCode_Period };
+        *p++ = { XKB_KEY_slash, KeyCode_ForwardSlash };
+        *p++ = { XKB_KEY_backslash, KeyCode_BackwardSlash };
     }
     
-    *p++ = { XK_space, KeyCode_Space };
-    *p++ = { XK_Tab, KeyCode_Tab };
-    *p++ = { XK_Escape, KeyCode_Escape };
-    *p++ = { XK_Pause, KeyCode_Pause };
-    *p++ = { XK_Up, KeyCode_Up };
-    *p++ = { XK_Down, KeyCode_Down };
-    *p++ = { XK_Left, KeyCode_Left };
-    *p++ = { XK_Right, KeyCode_Right };
-    *p++ = { XK_BackSpace, KeyCode_Backspace };
-    *p++ = { XK_Return, KeyCode_Return };
-    *p++ = { XK_Delete, KeyCode_Delete };
-    *p++ = { XK_Insert, KeyCode_Insert };
-    *p++ = { XK_Home, KeyCode_Home };
-    *p++ = { XK_End, KeyCode_End };
-    *p++ = { XK_Page_Up, KeyCode_PageUp };
-    *p++ = { XK_Page_Down, KeyCode_PageDown };
-    *p++ = { XK_Caps_Lock, KeyCode_CapsLock };
-    *p++ = { XK_Num_Lock, KeyCode_NumLock };
-    *p++ = { XK_Scroll_Lock, KeyCode_ScrollLock };
-    *p++ = { XK_Menu, KeyCode_Menu };
-    *p++ = { XK_Shift_L, KeyCode_Shift };
-    *p++ = { XK_Shift_R, KeyCode_Shift };
-    *p++ = { XK_Control_L, KeyCode_Control };
-    *p++ = { XK_Control_R, KeyCode_Control };
-    *p++ = { XK_Alt_L, KeyCode_Alt };
-    *p++ = { XK_Alt_R, KeyCode_Alt };
-    *p++ = { XK_Super_L, KeyCode_Command };
-    *p++ = { XK_Super_R, KeyCode_Command };
+    *p++ = { XKB_KEY_space, KeyCode_Space };
+    *p++ = { XKB_KEY_Tab, KeyCode_Tab };
+    *p++ = { XKB_KEY_Escape, KeyCode_Escape };
+    *p++ = { XKB_KEY_Pause, KeyCode_Pause };
+    *p++ = { XKB_KEY_Up, KeyCode_Up };
+    *p++ = { XKB_KEY_Down, KeyCode_Down };
+    *p++ = { XKB_KEY_Left, KeyCode_Left };
+    *p++ = { XKB_KEY_Right, KeyCode_Right };
+    *p++ = { XKB_KEY_BackSpace, KeyCode_Backspace };
+    *p++ = { XKB_KEY_Return, KeyCode_Return };
+    *p++ = { XKB_KEY_Delete, KeyCode_Delete };
+    *p++ = { XKB_KEY_Insert, KeyCode_Insert };
+    *p++ = { XKB_KEY_Home, KeyCode_Home };
+    *p++ = { XKB_KEY_End, KeyCode_End };
+    *p++ = { XKB_KEY_Page_Up, KeyCode_PageUp };
+    *p++ = { XKB_KEY_Page_Down, KeyCode_PageDown };
+    *p++ = { XKB_KEY_Caps_Lock, KeyCode_CapsLock };
+    *p++ = { XKB_KEY_Num_Lock, KeyCode_NumLock };
+    *p++ = { XKB_KEY_Scroll_Lock, KeyCode_ScrollLock };
+    *p++ = { XKB_KEY_Menu, KeyCode_Menu };
+    *p++ = { XKB_KEY_Shift_L, KeyCode_Shift };
+    *p++ = { XKB_KEY_Shift_R, KeyCode_Shift };
+    *p++ = { XKB_KEY_Control_L, KeyCode_Control };
+    *p++ = { XKB_KEY_Control_R, KeyCode_Control };
+    *p++ = { XKB_KEY_Alt_L, KeyCode_Alt };
+    *p++ = { XKB_KEY_Alt_R, KeyCode_Alt };
+    *p++ = { XKB_KEY_Super_L, KeyCode_Command };
+    *p++ = { XKB_KEY_Super_R, KeyCode_Command };
     
     for (Key_Code k = KeyCode_F1; k <= KeyCode_F24; ++k){
-        *p++ = { XK_F1 + (k - KeyCode_F1), k };
+        *p++ = { XKB_KEY_F1 + (k - KeyCode_F1), k };
     }
     
     for (Key_Code k = KeyCode_NumPad0; k <= KeyCode_NumPad9; ++k){
-        *p++ = { XK_KP_0 + (k - KeyCode_NumPad0), k };
+        *p++ = { XKB_KEY_KP_0 + (k - KeyCode_NumPad0), k };
     }
     
-    *p++ = { XK_KP_Multiply, KeyCode_NumPadStar };
-    *p++ = { XK_KP_Add, KeyCode_NumPadPlus };
-    *p++ = { XK_KP_Subtract, KeyCode_NumPadMinus };
-    *p++ = { XK_KP_Decimal, KeyCode_NumPadDot };
-    *p++ = { XK_KP_Delete, KeyCode_NumPadDot }; // seems to take precedence over Decimal...
-    *p++ = { XK_KP_Divide, KeyCode_NumPadSlash };
-    *p++ = { XK_KP_Enter, KeyCode_Return }; // NumPadEnter?
+    *p++ = { XKB_KEY_KP_Multiply, KeyCode_NumPadStar };
+    *p++ = { XKB_KEY_KP_Add, KeyCode_NumPadPlus };
+    *p++ = { XKB_KEY_KP_Subtract, KeyCode_NumPadMinus };
+    *p++ = { XKB_KEY_KP_Decimal, KeyCode_NumPadDot };
+    *p++ = { XKB_KEY_KP_Delete, KeyCode_NumPadDot }; // seems to take precedence over Decimal...
+    *p++ = { XKB_KEY_KP_Divide, KeyCode_NumPadSlash };
+    *p++ = { XKB_KEY_KP_Enter, KeyCode_Return }; // NumPadEnter?
     
     const i32 table_size = (i32)(p - table);
     Assert(table_size < KEYSYM_TABLE_MAX);
