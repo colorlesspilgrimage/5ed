@@ -1,12 +1,4 @@
-/*
- * Mr. 4th Dimention - Allen Webster
- *
- * 24.03.2018
- *
- * History
- */
-
-// TOP
+// Undo history.
 
 internal Node*
 history__to_node(Node *sentinel, i32 index){
@@ -69,8 +61,6 @@ history__to_node(History *history, i32 index){
     }
     return(result);
 }
-
-////////////////////////////////
 
 internal Record*
 history__allocate_record(History *history){
@@ -436,6 +426,3 @@ history_merge_records(Arena *scratch, History *history, i32 first_index, i32 las
         }
     }
 }
-
-// BOTTOM
-

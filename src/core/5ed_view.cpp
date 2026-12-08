@@ -1,15 +1,4 @@
-/*
- * Mr. 4th Dimention - Allen Webster
- *
- * 19.08.2015
- *
- * Viewing
- *
- */
-
-// TOP
-
-////////////////////////////////
+// File views.
 
 internal void
 init_query_set(Query_Set *set){
@@ -64,8 +53,6 @@ free_all_queries(Query_Set *set){
     }
 }
 
-////////////////////////////////
-
 internal Access_Flag
 view_get_access_flags(View *view){
     Access_Flag result = file_get_access_flags(view->file);
@@ -114,8 +101,6 @@ live_set_free_view(Lifetime_Allocator *lifetime_allocator, Live_Views *live_set,
     lifetime_free_object(lifetime_allocator, view->lifetime_object);
 }
 
-////////////////////////////////
-
 internal File_Edit_Positions
 view_get_edit_pos(View *view){
     return(view->edit_pos_);
@@ -128,8 +113,6 @@ view_set_edit_pos(View *view, File_Edit_Positions edit_pos){
     view->edit_pos_ = edit_pos;
     view->file->state.edit_pos_most_recent = edit_pos;
 }
-
-////////////////////////////////
 
 internal Rect_f32
 view_get_buffer_rect(Thread_Context *tctx, Models *models, View *view){
@@ -156,8 +139,6 @@ view_width(Thread_Context *tctx, Models *models, View *view){
     return(rect_width(view_get_buffer_rect(tctx, models, view)));
 }
 
-////////////////////////////////
-
 // The first six arguments of the file_* layout functions, for the file of a
 // view at the width of its buffer region.
 #define view_layout_args(tctx, models, view) (tctx), (models), (view)->file, file_get_layout_func((view)->file), view_width((tctx), (models), (view)), file_get_face((models), (view)->file)
@@ -167,8 +148,6 @@ view_compute_cursor(View *view, Buffer_Seek seek){
     Editing_File *file = view->file;
     return(file_compute_cursor(file, seek));
 }
-
-////////////////////////////////
 
 internal b32
 view_move_view_to_cursor(Thread_Context *tctx, Models *models, View *view, Buffer_Scroll *scroll){
@@ -295,8 +274,6 @@ view_set_cursor_and_scroll(Thread_Context *tctx, Models *models, View *view, i64
     view_set_edit_pos(view, edit_pos);
 }
 
-////////////////////////////////
-
 internal void
 view_set_file(Thread_Context *tctx, Models *models, View *view, Editing_File *file){
     Assert(file != 0);
@@ -327,8 +304,6 @@ view_set_file(Thread_Context *tctx, Models *models, View *view, Editing_File *fi
     
     models->layout.panel_state_dirty = true;
 }
-
-////////////////////////////////
 
 function void
 view_push_context(View *view, View_Context *ctx){
@@ -365,8 +340,6 @@ view_current_context(View *view){
     }
     return(ctx);
 }
-
-////////////////////////////////
 
 internal Coroutine*
 co_handle_request(Thread_Context *tctx, Models *models, Coroutine *co, Co_Out *out){
@@ -452,7 +425,7 @@ view_init(Thread_Context *tctx, Models *models, View *view, Editing_File *initia
     Assert(view->co != 0);
 }
 
-// TODO(allen): This doesn't make any sense!!!!!! COROUTINE SHUTDOWN? VIEW CLOSING? WADAFUQ?
+// TODO(allen): It is unclear what should happen here on coroutine shutdown or view closing.
 
 function b32
 view_close(Models *models, View *view){
@@ -494,7 +467,6 @@ co_single_abort(Thread_Context *tctx, Models *models, View *view){
 function b32
 co_send_event(Thread_Context *tctx, Models *models, View *view, Input_Event *event){
     b32 event_was_handled = false;
-    
     
     {
         models->current_input_unhandled = false;
@@ -563,8 +535,6 @@ co_send_core_event(Thread_Context *tctx, Models *models, Core_Code code){
     return(co_send_core_event(tctx, models, code, SCu8()));
 }
 
-////////////////////////////////
-
 function void
 view_quit_ui(Thread_Context *tctx, Models *models, View *view){
     for (u32 j = 0;; j += 1){
@@ -585,10 +555,6 @@ view_quit_ui(Thread_Context *tctx, Models *models, View *view){
     }
 }
 
-////////////////////////////////
-
-////////////////////////////////
-
 internal View*
 imp_get_view(Models *models, View_ID view_id){
     Live_Views *view_set = &models->view_set;
@@ -602,6 +568,3 @@ imp_get_view(Models *models, View_ID view_id){
     }
     return(view);
 }
-
-// BOTTOM
-

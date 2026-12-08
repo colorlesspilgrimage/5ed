@@ -1,8 +1,4 @@
-/*
-5ed_draw.cpp - Layout and rendering implementation of standard UI pieces (including buffers)
-*/
-
-// TOP
+// Layout and rendering implementation of standard UI pieces (including buffers).
 
 function void
 draw_text_layout_default(Application_Links *app, Text_Layout_ID layout_id){
@@ -186,8 +182,6 @@ paint_text_color_pos(Application_Links *app, Text_Layout_ID layout, i64 pos, FCo
     ARGB_Color argb = fcolor_resolve(color);
     paint_text_color_pos(app, layout, pos, argb);
 }
-
-////////////////////////////////
 
 function Rect_f32_Pair
 layout_file_bar_on_top(Rect_f32 rect, f32 line_height){
@@ -821,8 +815,6 @@ draw_notepad_style_cursor_highlight(Application_Links *app, View_ID view_id,
     }
 }
 
-////////////////////////////////
-
 function Rect_f32
 get_contained_box_near_point(Rect_f32 container, Vec2_f32 p, Vec2_f32 box_dims){
     Vec2_f32 container_dims = rect_dim(container);
@@ -863,6 +855,3 @@ draw_drop_down(Application_Links *app, Face_ID face, Fancy_Block *block,
     }
     return(box);
 }
-
-// BOTTOM
-

@@ -1,8 +1,4 @@
-/*
-5ed_layout_rule.cpp - Built in layout rules and layout rule helpers.
-*/
-
-// TOP
+// Built in layout rules and layout rule helpers.
 
 function Layout_Reflex
 get_layout_reflex(Layout_Item_List *list, Buffer_ID buffer, f32 width, Face_ID face){
@@ -34,8 +30,6 @@ rect = buffer_relative_box_of_pos(app, reflex->buffer, reflex->width, reflex->fa
 }
 return(rect);
 }
-
-////////////////////////////////
 
 function i64
 layout_index_from_ptr(u8 *ptr, u8 *string_base, i64 index_base){
@@ -100,8 +94,6 @@ item->padded_y1 = padded_y1;
 list->height = Max(list->height, rect.y1);
 }
 
-////
-
 function Newline_Layout_Vars
 get_newline_layout_vars(void){
 Newline_Layout_Vars result = {};
@@ -138,8 +130,6 @@ function b32
 newline_layout_consume_finish(Newline_Layout_Vars *vars){
 return((!vars->prev_did_emit_newline));
 }
-
-////
 
 function LefRig_TopBot_Layout_Vars
 get_lr_tb_layout_vars(Face_Advance_Map *advance_map, Face_Metrics *metrics, f32 tab_width, f32 width){
@@ -267,8 +257,6 @@ function void
 lr_tb_align_rightward(LefRig_TopBot_Layout_Vars *vars, f32 align_x){
 vars->p.x = clamp_bot(align_x, vars->p.x);
 }
-
-////////////////////////////////
 
 function Layout_Item_List
 layout_basic__inner(Application_Links *app, Arena *arena, Buffer_ID buffer, Range_i64 range, Face_ID face, f32 width, Layout_Virtual_Indent virt_indent, Layout_Wrap_Kind kind){
@@ -497,6 +485,3 @@ b32 *wrap_lines_ptr = scope_attachment(app, scope, buffer_wrap_lines, b32);
 b32 wrap_lines = (wrap_lines_ptr != 0 && *wrap_lines_ptr);
 return(layout_virt_indent_literal(app, arena, buffer, range, face, width, wrap_lines?Layout_Wrapped:Layout_Unwrapped));
 }
-
-// BOTTOM
-

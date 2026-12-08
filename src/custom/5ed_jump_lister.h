@@ -1,8 +1,4 @@
-/*
-5ed_jump_lister.h - Lister for jump buffers.
-*/
-
-// TOP
+// Jump lister types.
 
 #if !defined(FIVEED_JUMP_LISTER_H)
 #define FIVEED_JUMP_LISTER_H
@@ -13,5 +9,3 @@ struct Jump_Lister_Result{
 };
 
 #endif
-
-// BOTTOM

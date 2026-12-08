@@ -1,12 +1,7 @@
-/*
-5ed_default_include.cpp - Default set of commands and setup used in 5ed.
-*/
-
-// TOP
+// Default set of commands and setup used in 5ed.
 
 #if !defined(FIVEED_DEFAULT_INCLUDE_CPP)
 #define FIVEED_DEFAULT_INCLUDE_CPP
-
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -38,12 +33,7 @@
 #include "custom/5ed_combined_write_commands.h"
 #include "custom/5ed_search_list.h"
 
-////////////////////////////////
-
-
-
 #include "custom/5ed_async_tasks.cpp"
-
 
 #include "custom/5ed_default_map.cpp"
 
@@ -81,10 +71,6 @@
 #include "custom/5ed_variables.cpp"
 #include "custom/5ed_search_list.cpp"
 
-
 #include "custom/5ed_default_hooks.cpp"
 
 #endif
-
-// BOTTOM
-

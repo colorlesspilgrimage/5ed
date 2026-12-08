@@ -1,9 +1,4 @@
-/*
- * 5ed_eol.cpp - Commands and routines for controling the end-of-line encoding
- * of files.
- */
-
-// TOP
+// Commands and routines for controling the end-of-line encoding of files.
 
 function void
 rewrite_lines_to_crlf(Application_Links *app, Buffer_ID buffer){
@@ -75,8 +70,6 @@ rewrite_lines_to_lf(Application_Links *app, Buffer_ID buffer){
 	buffer_batch_edit(app, buffer, first);
 }
 
-////////////////////////////////
-
 CUSTOM_COMMAND_SIG(set_eol_mode_to_crlf)
 {
     View_ID view = get_active_view(app, Access_ReadWriteVisible);
@@ -125,6 +118,3 @@ CUSTOM_COMMAND_SIG(set_eol_mode_from_contents)
         *eol_setting = setting;
     }
 }
-
-// BOTTOM
-

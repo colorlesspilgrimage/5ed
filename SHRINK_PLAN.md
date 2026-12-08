@@ -27,12 +27,12 @@ Goal: cut the codebase at least in half. Keep every feature.
 - It then changes six inputs in a scratch copy (a theme color, a removed binding, an unknown command, a config value, a parse error, a project field) and checks that each one fails.
 - After a wanted change: `FIVEED_GOLDEN_UPDATE=1 scripts/test-golden.sh . <build-dir>`, then review the diff.
 - Found while freezing: `default_theme_name = "5ed"` matches no loaded theme (they are named `theme-5ed` and so on), so startup keeps the built-in colors. The golden dump records this.
-- Golden lexer (not done yet): lex every source file in the tree with the current lexer and freeze the token stream (kind, sub-kind, flags, range).
-- Golden screens (done): `scripts/compare-screens.sh <old-build-dir> <new-build-dir> [out-dir]`. Five scenes: C++ sample with highlighting, command lister (Alt+x), vertical split with `sample.h`, theme switch with `theme_lister`, build panel (Alt+m). Pixel-exact compare (`compare -metric AE`), PASS or FAIL per scene, screenshots and diffs in the out dir (default `/tmp/5ed-screens`).
+- Golden lexer (done): `test_lexer_golden` (ctest `lexer-golden`) checks digests of the old generated lexer's tokens (kind, sub-kind, flags, range) on a frozen corpus, `src/base/tests/lexer_data/` (do not edit these copies), and on seeded fuzz inputs, `src/base/tests/lexer_golden.txt`.
+- Golden screens (done): `scripts/compare-screens.sh <old-build-dir> <new-build-dir> [out-dir]`. 15 scenes. The first five: C++ sample with highlighting, command lister (Alt+x), vertical split with `sample.h`, theme switch with `theme_lister`, build panel (Alt+m). The others: open and new dialogs, line wrap on and off, the jump commands, `undo_all_buffers` and `redo_all_buffers` (`FIVEED_SCENES` picks scenes). Pixel-exact compare (`compare -metric AE`), PASS or FAIL per scene, screenshots and diffs in the out dir (default `/tmp/5ed-screens`).
 - It needs `xvfb-run`, ImageMagick and `xtest_keys` (`--target build-tests`). Not in ctest or CI: pixels depend on Mesa and FreeType. Run it on one machine: baseline build of `master`, then the candidate.
 - Each run copies the build to one fixed folder, with fixed work, XDG and HOME folders, so paths on screen match. A final Shift press makes 5ed draw after the lexer thread is done.
 - Checked: the same build twice gives 0 different pixels in every scene, also across runs. A default keyword color changed by 1 fails the 3 scenes that show the default theme.
-- The existing suite stays: now 16 ctest targets, Debug, Release and ASan/UBSan, plus the GUI smoke test.
+- The existing suite stays: the ctest tests (`ctest -N` lists them), Debug, Release and ASan/UBSan, plus the GUI smoke test.
 - Every phase passes all of this before it merges.
 
 ## Phases (ordered by safety and size)
@@ -64,10 +64,10 @@ Phases 1 to 3 are mechanical and provable. They should reach about 35%. Phase 4 
 
 ### Phase 3: lexer
 
-- Today: `src/base/generated/lexer_cpp.*` (5.9K, a generated state machine), the generator `src/custom/lexer_generator/` (4.3K), its C++ spec `src/custom/languages/5ed_cpp_lexer_gen.cpp` (1.1K) and its old test harness (0.5K).
-- Replace with one hand-written lexer that emits the same `Token` stream: same `Token_Base_Kind`, `Token_Cpp_Kind` sub-kinds, flags and ranges, and the same resumable-state behaviour.
+- Before phase 3: `src/base/generated/lexer_cpp.*` (5.9K, a generated state machine), the generator `src/custom/lexer_generator/` (4.3K), its C++ spec `src/custom/languages/5ed_cpp_lexer_gen.cpp` (1.1K) and its old test harness (0.5K). All four are gone.
+- Replaced by one hand-written lexer, `src/base/5ed_lexer_cpp.cpp`, that emits the same `Token` stream: same `Token_Base_Kind`, `Token_Cpp_Kind` sub-kinds, flags and ranges, and the same resumable-state behaviour.
 - Proof: the golden token streams from phase 0, `test_lexer`, and a differential fuzz test that runs old and new lexers on random and mutated input until the old one is deleted.
-- Expected new size: 1-1.5K lines.
+- New size: about 0.8K lines.
 
 ### Phase 4: consolidation (surveyed)
 
@@ -88,7 +88,7 @@ Phases 1 to 3 are mechanical and provable. They should reach about 35%. Phase 4 
 
 ### Phase 5: comments and declarations
 
-- Remove upstream notes that no longer apply, banner lines, and forward declarations that nothing needs. Keep comments that explain why.
+- Done. Removed: the file header blocks (a file name, an upstream authorship banner and a date) replaced by one description line per file, the `// TOP` and `// BOTTOM` markers, the `////` banner lines and separators, runs of blank lines, an empty `#if`/`#else`/`#endif` in `5ed_command_map.h`, repeated `NOTE(allen)` and `TODO(allen)` prefixes, `--- start ---` and `--- end ---` markers, and long rants condensed to the one fact they carry (the translation system and `buffer_seek_character_class` TODOs). Kept: comments that say why, the lexer quirks, the config grammar, still-true TODOs and NOTEs, the credits for the Linux layer (Andrew Chronister, Alex Baines) and the FreeType code (insofaras), and the copyright lines in `LICENSE`. The MIT license needs only the notice in `LICENSE`, not a banner in each file. Forward declarations that nothing needs were already removed in 4a and 4c.
 
 ## Working rules
 
@@ -112,3 +112,4 @@ Phases 1 to 3 are mechanical and provable. They should reach about 35%. Phase 4 
 | 4d-A, profiler removed, on top of 4c-2 | 42,607 | 34,837 | -1,591 / -1,319; -39.6% physical, -42.4% code since baseline. Gone: the commands `profile_clear`, `profile_disable`, `profile_enable` and `profile_inspect` (253 commands remain, the golden list lost exactly those four lines); the files `custom/5ed_profile_inspect.cpp` and `.h`, `core/5ed_profile.cpp`, `base/5ed_profile.h` and `5ed_profile_macros.h`; the 44 `ProfileScope` and `ProfileBlock` sites and the `ProfileTL*` sites in core; `Models::profile_list`; the API function `get_core_profile_list` (one line gone from `api_golden.txt`); the profile fields and types of `Thread_Context`, and the `prof_allocator` argument of `thread_ctx_init`. No binding, setting or hook existed for the profiler (`bindings.5ed` and the built-in mapping name none of the four commands), so none is removed. A user `bindings.5ed` that names one of the four commands now gets the "Invalid command" error from the bindings loader. Helpers that only the inspector used and that the compiler then reported unused are gone: `draw_tool_tip`, `push_fancy_string_fixed`, `push_fancy_string_trunc`, `push_fancy_line(Arena*, Fancy_Block*, FColor)`, `get_fancy_string_width`, `fcolor_change_alpha`, the six-argument `push_fancy_stringf`, the `String_Const_u8` and `Name_Line_Column_Location` overloads of `jump_to_location`, the `Name_Line_Column_Location` overload of `get_jump_buffer`, `range_size(Range_u64)` and `rect_split_left_right_lerp`. `default_input_handler_init` lost its arena argument and its scratch block (they only named the profiler thread). The `lexer_data/*.txt` snapshots keep their profiler text on purpose (frozen lexer inputs). The golden screens of the 15 compare-screens scenes are pixel equal to the pre-shrink baseline | |
 | 4d-B, features removed (log graph, project script generation, miblo commands, example commands), on top of 4c-2 | 42,127 | 34,446 | -2,071 / -1,710 (log graph and log parser -1,251 / -1,059; the 6 miblo commands -272 / -222; the 5 example commands -218 / -142; project script generation -330 / -287). 40.2% physical, 43.1% code since baseline. Commands 257 to 243 (14 removed, listed under 4d-B below) | |
 | 4d, all of stage 2 together (A, B and C; per-agent rows above were measured separately on 4c-2) | 40,216 | 32,886 | -42.9% physical, -45.7% code since baseline. 239 commands remain (257 minus 4 profiler and 14 from 4d-B). Merging A and B left `ui_fallback_command_dispatch` (two overloads) unused, so both are removed too | |
+| 5, comments and leftovers, on top of 4d | 38,277 | 32,883 | -1,939 physical, -3 code (the three lines of an empty `#if MAP_METADATA_ONLY`/`#else`/`#endif` in `5ed_command_map.h`; every other code line is unchanged); -45.7% physical, -45.7% code since baseline. Per-function assembly (`-O0`, one translation unit) before and after is identical for 1,929 of 1,929 functions except 13 that differ only in a line number: 4 log calls (`LogEventF` passes `__LINE__`) and 9 allocation sites (`push_array` and friends pass `string_u8_litexpr(__FILE__ ":" line ":")`, whose length changed because a line number lost a digit, for example 100 to 99). No golden file changed | |

@@ -1,13 +1,4 @@
-/*
- * Mr. 4th Dimention - Allen Webster
- *
- * 07.11.2017
- *
- * Application Cursor Codes
- *
- */
-
-// TOP
+// Mouse cursor codes.
 
 #if !defined(FRED_CURSOR_CODES_H)
 #define FRED_CURSOR_CODES_H
@@ -24,6 +15,3 @@ enum{
 };
 
 #endif
-
-// BOTTOM
-

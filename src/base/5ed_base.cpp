@@ -3,8 +3,6 @@
  * definitions in an order that needs no prototypes. Include it first.
  */
 
-// TOP
-
 #if !defined(FIVEED_5ED_BASE_CPP)
 #define FIVEED_5ED_BASE_CPP
 
@@ -40,5 +38,3 @@
 #include "base/5ed_lexer_cpp.cpp"
 
 #endif
-
-// BOTTOM

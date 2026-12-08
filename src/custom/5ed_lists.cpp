@@ -1,9 +1,4 @@
-/*
-5ed_lists.cpp - List helpers and list commands such as:
-open file, switch buffer, or kill buffer.
-*/
-
-// TOP
+// List helpers and list commands such as: open file, switch buffer, or kill buffer.
 
 function void
 generate_all_buffers_list__output_buffer(Application_Links *app, Lister *lister,
@@ -94,8 +89,6 @@ get_buffer_from_user(Application_Links *app, char *query){
     return(get_buffer_from_user(app, SCu8(query)));
 }
 
-////////////////////////////////
-
 typedef i32 Command_Lister_Status_Mode;
 enum{
     CommandLister_None,
@@ -179,8 +172,6 @@ get_command_from_user(Application_Links *app, char *query, Command_Lister_Status
     return(get_command_from_user(app, SCu8(query), 0, 0, status_rule));
 }
 
-////////////////////////////////
-
 function Color_Table*
 get_color_table_from_user(Application_Links *app, String_Const_u8 query = string_u8_litexpr("Theme:"), Color_Table_List *color_table_list = 0){
     if (color_table_list == 0){
@@ -210,8 +201,6 @@ get_color_table_from_user(Application_Links *app, String_Const_u8 query = string
     }
     return(result);
 }
-
-////////////////////////////////
 
 function Lister_Activation_Code
 lister__write_character__file_path(Application_Links *app){
@@ -391,8 +380,6 @@ get_file_name_from_user(Application_Links *app, Arena *arena, String_Const_u8 qu
     return(result);
 }
 
-////////////////////////////////
-
 enum{
     SureToKill_NULL = 0,
     SureToKill_No = 1,
@@ -478,8 +465,6 @@ do_5ed_close_user_check(Application_Links *app, View_ID view){
     return(do_exit);
 }
 
-////////////////////////////////
-
 CUSTOM_UI_COMMAND_SIG(interactive_switch_buffer)
 {
     Buffer_ID buffer = get_buffer_from_user(app, "Switch:");
@@ -497,8 +482,6 @@ CUSTOM_UI_COMMAND_SIG(interactive_kill_buffer)
         try_buffer_kill(app, buffer, view, 0);
     }
 }
-
-////////////////////////////////
 
 enum{
     SureToCreateFolder_NULL = 0,
@@ -541,8 +524,6 @@ query_create_folder(Application_Links *app, String_Const_u8 folder_name){
     
     return(did_create_folder);
 }
-
-////////////////////////////////
 
 // The open and new file dialogs. flags is 0 (open or new), BufferCreate_AlwaysNew
 // (new) or BufferCreate_NeverNew (open).
@@ -611,8 +592,6 @@ INTERACTIVE_OPEN_COMMAND(interactive_open_or_new, 0)
 INTERACTIVE_OPEN_COMMAND(interactive_new, BufferCreate_AlwaysNew)
 INTERACTIVE_OPEN_COMMAND(interactive_open, BufferCreate_NeverNew)
 
-////////////////////////////////
-
 CUSTOM_UI_COMMAND_SIG(command_lister)
 {
     View_ID view = get_this_ctx_view(app, Access_Always);
@@ -634,8 +613,6 @@ CUSTOM_UI_COMMAND_SIG(command_lister)
     }
 }
 
-////////////////////////////////
-
 CUSTOM_UI_COMMAND_SIG(theme_lister)
 {
     Color_Table *color_table = get_color_table_from_user(app);
@@ -643,6 +620,3 @@ CUSTOM_UI_COMMAND_SIG(theme_lister)
         active_color_table = *color_table;
     }
 }
-
-// BOTTOM
-

@@ -1,13 +1,8 @@
-/*
-5ed_variables.h - Variables system
-*/
-
-// TOP
+// Variables system types.
 
 #if !defined(FIVEED_VARIABLES_H)
 #define FIVEED_VARIABLES_H
 
-////////////////////////////////
 // NOTE(allen): Types
 
 typedef u64 String_ID;
@@ -25,13 +20,9 @@ struct Variable_Handle{
     Variable *ptr;
 };
 
-////////////////////////////////
 // NOTE(allen): Functions
 
-// TODO(allen): fix names fuck you for picking these allen:
-// read_string
-// read_keyu
-// save_string
+// TODO(allen): Fix the names read_string, read_keyu and save_string.
 
 function String_ID       vars_save_string(String_Const_u8 string);
 #define vars_save_string_lit(S) vars_save_string(string_u8_litexpr(S))
@@ -61,5 +52,3 @@ function Variable_Handle vars_new_variable(Variable_Handle var, String_ID key, S
 function void            vars_print(Application_Links *app, Variable_Handle var);
 
 #endif //5ED_VARIABLES_H
-
-// BOTTOM

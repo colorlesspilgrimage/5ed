@@ -1,8 +1,4 @@
-/*
- * 5ed token types
- */
-
-// TOP
+// Token types.
 
 #if !defined(FIVEED_TOKEN_H)
 #define FIVEED_TOKEN_H
@@ -110,8 +106,4 @@ struct Token_Iterator_List{
     i64 total_count;
 };
 
-
 #endif
-
-// BOTTOM
-

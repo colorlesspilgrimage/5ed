@@ -1,8 +1,4 @@
-/*
-5ed_dynamic_bindings.cpp - Dynamic Bindings
-*/
-
-// TOP
+// Dynamic bindings: loading bindings.5ed.
 
 function Key_Code
 dynamic_binding_key_code_from_string(String_Const_u8 key_string){
@@ -64,7 +60,6 @@ dynamic_binding_load_from_file(Application_Links *app, Mapping *mapping, String_
                         String_ID map_name_id = vars_save_string(map_name);
                         
                         SelectMap(map_name_id);
-                        
                         
                         Config_Compound *compound = rvalue.compound;
                         
@@ -131,7 +126,6 @@ dynamic_binding_load_from_file(Application_Links *app, Mapping *mapping, String_
                             finish_map:;
                         }
                         
-                        
                         if (parsed->errors.first != 0){
                             String_Const_u8 error_text = config_stringize_errors(app, scratch, parsed);
                             print_message(app, error_text);
@@ -144,6 +138,3 @@ dynamic_binding_load_from_file(Application_Links *app, Mapping *mapping, String_
     
     return(result);
 }
-
-// BOTTOM
-

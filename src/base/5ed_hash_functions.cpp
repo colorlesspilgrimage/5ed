@@ -1,13 +1,4 @@
-/*
- * Mr. 4th Dimention - Allen Webster
- *
- * 26.08.2018
- *
- * Generic hash functions
- *
- */
-
-// TOP
+// Generic hash functions.
 
 u64
 table_hash_u8(u8 *v, u64 size){
@@ -22,7 +13,3 @@ table_hash_u8(u8 *v, u64 size){
     }
     return(hash);
 }
-
-
-// BOTTOM
-

@@ -1,12 +1,7 @@
-/*
-5ed_code_index.cpp - Generic code indexing system for layout, definition jumps, etc.
-*/
-
-// TOP
+// Generic code indexing system for layout, definition jumps, etc.
 
 global Code_Index global_code_index = {};
 
-////////////////////////////////
 // NOTE(allen): Lookups
 
 // TODO(allen): accelerator for these nest lookups?
@@ -44,8 +39,6 @@ Code_Index_Note_List *result = &global_code_index.name_hash[hash % ArrayCount(gl
 return(result);
 }
 
-
-////////////////////////////////
 // NOTE(allen): Global Code Index
 
 function void
@@ -227,8 +220,6 @@ code_index_shift(Code_Index_File *file, Range_i64 old_range, u64 new_size){
 code_index_shift(&file->nest_array, old_range, new_size);
 }
 
-
-////////////////////////////////
 // NOTE(allen): Parser Helpers
 
 function void
@@ -278,7 +269,6 @@ state->handle_comment = handle_comment;
 state->prev_line_start = contents.str;
 }
 
-////////////////////////////////
 // NOTE(allen): Parser
 
 function Code_Index_Note*
@@ -686,8 +676,6 @@ index->note_array = code_index_note_ptr_array_from_list(state->arena, &index->no
 return(result);
 }
 
-
-////////////////////////////////
 // NOTE(allen): Not sure
 
 function void
@@ -700,8 +688,6 @@ generic_parse_init(Application_Links *app, Arena *arena, String_Const_u8 content
 generic_parse_init(app, arena, contents, tokens, default_comment_index, state);
 }
 
-
-////////////////////////////////
 // NOTE(allen): Virtual Whitespace Layout
 
 function Token_Pair
@@ -1097,5 +1083,3 @@ return(layout_virt_indent_index(app, arena, buffer, range, face, width, wrap_lin
 }
 
 TOGGLE_CONFIG_COMMAND(toggle_virtual_whitespace, "enable_virtual_whitespace")
-
-// BOTTOM

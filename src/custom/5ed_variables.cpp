@@ -1,10 +1,5 @@
-/*
-5ed_variables.cpp - Variables system
-*/
+// Variables system.
 
-// TOP
-
-////////////////////////////////
 // NOTE(allen): String hashing
 
 global Arena vars_arena = {};
@@ -60,7 +55,6 @@ vars_read_string(Arena *arena, String_ID id){
     return(result);
 }
 
-////////////////////////////////
 // NOTE(allen): Variable structure
 
 global Variable vars_global_root = {};
@@ -287,6 +281,3 @@ function void
 vars_print(Application_Links *app, Variable_Handle var){
     vars_print_indented(app, var, 0);
 }
-
-// BOTTOM
-

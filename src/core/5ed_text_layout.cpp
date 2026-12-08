@@ -1,13 +1,4 @@
-/*
- * Mr. 4th Dimention - Allen Webster
- *
- * 31.03.2019
- *
- * Text layout representation
- *
- */
-
-// TOP
+// Text layout functions.
 
 internal void
 text_layout_init(Thread_Context *tctx, Text_Layout_Container *container){
@@ -76,8 +67,6 @@ text_layout_erase(Thread_Context *tctx, Models *models, Text_Layout_Container *c
     return(result);
 }
 
-////////////////////////////////
-
 internal void
 text_layout_render(Thread_Context *tctx, Models *models, Text_Layout *layout,
                    ARGB_Color special_color, ARGB_Color ghost_color){
@@ -125,5 +114,3 @@ text_layout_render(Thread_Context *tctx, Models *models, Text_Layout *layout,
         }
     }
 }
-
-// BOTTOM

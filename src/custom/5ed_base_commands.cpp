@@ -1,9 +1,4 @@
-/*
-5ed_base_commands.cpp - Base commands such as inserting characters, and
-moving the cursor, which work even without the default 5ed framework.
-*/
-
-// TOP
+// Base commands such as inserting characters, and moving the cursor, which work even without the default 5ed framework.
 
 function void
 write_text(Application_Links *app, String_Const_u8 insert){
@@ -165,8 +160,6 @@ current_view_snipe_delete(Application_Links *app, Scan_Direction direction, Boun
 BOUNDARY_COMMAND(snipe_backward_whitespace_or_token_boundary, current_view_snipe_delete, Scan_Backward, boundary_token, boundary_non_whitespace)
 BOUNDARY_COMMAND(snipe_forward_whitespace_or_token_boundary, current_view_snipe_delete, Scan_Forward, boundary_token, boundary_non_whitespace)
 
-////////////////////////////////
-
 CUSTOM_COMMAND_SIG(center_view)
 {
     View_ID view = get_active_view(app, Access_ReadVisible);
@@ -245,8 +238,6 @@ CUSTOM_COMMAND_SIG(mouse_wheel_scroll)
         no_mark_snap_to_cursor(app, view);
     }
 }
-
-////////////////////////////////
 
 internal void
 move_vertical_pixels(Application_Links *app, View_ID view, f32 pixels){
@@ -398,8 +389,6 @@ BOUNDARY_COMMAND(move_left_alpha_numeric_boundary, current_view_scan_move, Scan_
 BOUNDARY_COMMAND(move_right_alpha_numeric_or_camel_boundary, current_view_scan_move, Scan_Forward, boundary_alpha_numeric_camel)
 BOUNDARY_COMMAND(move_left_alpha_numeric_or_camel_boundary, current_view_scan_move, Scan_Backward, boundary_alpha_numeric_camel)
 
-////////////////////////////////
-
 CUSTOM_COMMAND_SIG(select_all)
 {
     View_ID view = get_active_view(app, Access_ReadVisible);
@@ -409,8 +398,6 @@ CUSTOM_COMMAND_SIG(select_all)
     view_set_mark(app, view, seek_pos(buffer_size));
     no_mark_snap_to_cursor(app, view);
 }
-
-////////////////////////////////
 
 CUSTOM_COMMAND_SIG(to_uppercase)
 {
@@ -512,8 +499,6 @@ CUSTOM_COMMAND_SIG(name){ \
 CLEAN_LINES_COMMAND(clean_all_lines, CleanAllLinesMode_RemoveBlankLines)
 CLEAN_LINES_COMMAND(clean_trailing_whitespace, CleanAllLinesMode_LeaveBlankLines)
 
-////////////////////////////////
-
 CUSTOM_COMMAND_SIG(basic_change_active_panel)
 {
     View_ID view = get_active_view(app, Access_Always);
@@ -526,8 +511,6 @@ CUSTOM_COMMAND_SIG(close_panel)
     View_ID view = get_active_view(app, Access_Always);
     view_close(app, view);
 }
-
-////////////////////////////////
 
 // NOTE: Sets a setting of the active view.
 #define VIEW_SETTING_COMMAND(name, setting, value) \
@@ -665,8 +648,6 @@ CUSTOM_COMMAND_SIG(exit_5ed)
 {
     api_models(app)->keep_playing = false;
 }
-
-////////////////////////////////
 
 CUSTOM_COMMAND_SIG(goto_line)
 {
@@ -1121,8 +1102,6 @@ CUSTOM_COMMAND_SIG(query_replace_selection)
     }
 }
 
-////////////////////////////////
-
 CUSTOM_COMMAND_SIG(jump_to_last_point)
 {
     View_ID view = get_active_view(app, Access_Visible);
@@ -1148,8 +1127,6 @@ CUSTOM_COMMAND_SIG(jump_to_last_point)
         }
     }
 }
-
-////////////////////////////////
 
 function void
 delete_file_base(Application_Links *app, String_Const_u8 file_name, Buffer_ID buffer_id){
@@ -1293,8 +1270,6 @@ CUSTOM_COMMAND_SIG(make_directory_query)
     exec_system_command(app, 0, buffer_identifier(0), hot, cmd, 0);
 }
 
-////////////////////////////////
-
 internal void
 current_view_move_line(Application_Links *app, Scan_Direction direction){
     View_ID view = get_active_view(app, Access_ReadWriteVisible);
@@ -1344,8 +1319,6 @@ CUSTOM_COMMAND_SIG(delete_line)
     }
     buffer_replace_range(app, buffer, range, string_u8_litexpr(""));
 }
-
-////////////////////////////////
 
 CUSTOM_COMMAND_SIG(open_file_in_quotes)
 {
@@ -1490,8 +1463,6 @@ CUSTOM_COMMAND_SIG(quick_swap_buffer)
     }
 }
 
-////////////////////////////////
-
 CUSTOM_COMMAND_SIG(kill_buffer)
 {
     View_ID view = get_active_view(app, Access_ReadVisible);
@@ -1514,8 +1485,6 @@ CUSTOM_COMMAND_SIG(reopen)
     Buffer_ID buffer = view_get_buffer(app, view, Access_ReadVisible);
     buffer_reopen(app, buffer, 0);
 }
-
-////////////////////////////////
 
 internal i64
 record_get_new_cursor_position_undo(Application_Links *app, Buffer_ID buffer_id, History_Record_Index index, Record_Info record){
@@ -1736,8 +1705,6 @@ CUSTOM_COMMAND_SIG(name){ \
 UNDO_REDO_ALL_COMMAND(undo_all_buffers, false)
 UNDO_REDO_ALL_COMMAND(redo_all_buffers, true)
 
-////////////////////////////////
-
 CUSTOM_COMMAND_SIG(open_in_other)
 {
     change_active_panel_send_command(app, interactive_open_or_new);
@@ -1754,6 +1721,3 @@ CUSTOM_COMMAND_SIG(default_file_externally_modified)
         print_message(app, str);
     }
 }
-
-// BOTTOM
-

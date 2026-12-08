@@ -1,8 +1,4 @@
-/*
- * 5ed base types
- */
-
-// TOP
+// Base types and helpers.
 
 i32
 i32_ceil32(f32 v){
@@ -54,17 +50,11 @@ round_up_u64(u64 x, u64 b){
     return(round_up_value(x, b));
 }
 
-////////////////////////////////
-
 String_Const_u8
 make_data(void *memory, u64 size){
     String_Const_u8 data = {(u8*)memory, size};
     return(data);
 }
-
-
-
-////////////////////////////////
 
 void
 block_zero(void *mem, u64 size){
@@ -136,10 +126,6 @@ block_fill_u64(void *a, u64 size, u64 val){
     }
 }
 
-
-
-
-
 void
 block_copy_array_shift__bounds(void *dst, void *src, u64 it_size, i64 first, i64 one_past_last, i64 shift){
     u8 *dptr = (u8*)dst;
@@ -152,12 +138,6 @@ void
 block_copy_array_shift__inner(void *dst, void *src, u64 it_size, Range_i64 range, i64 shift){
     block_copy_array_shift__bounds(dst, src, it_size, range.first, range.one_past_last, shift);
 }
-
-
-////////////////////////////////
-
-
-////////////////////////////////
 
 Vec2_i32
 V2i32(i32 x, i32 y){
@@ -272,8 +252,6 @@ operator!=(Vec2_f32 a, Vec2_f32 b){
     return(a.x != b.x || a.y != b.y);
 }
 
-////////////////////////////////
-
 b32
 near_zero(Vec2_f32 p, f32 epsilon){
     return(-epsilon <= p.x && p.x <= epsilon &&
@@ -284,8 +262,6 @@ Vec2_f32
 hadamard(Vec2_f32 a, Vec2_f32 b){
     return(V2f32(a.x*b.x, a.y*b.y));
 }
-
-////////////////////////////////
 
 f32
 lerp(f32 a, f32 t, f32 b){
@@ -320,8 +296,6 @@ clamp_range(Range_f32 range, f32 x){
     return(clamp(range.min, x, range.max));
 }
 
-////////////////////////////////
-
 b32
 operator==(Rect_f32 a, Rect_f32 b){
     return(a.p0 == b.p0 && a.p1 == b.p1);
@@ -331,8 +305,6 @@ b32
 operator!=(Rect_f32 a, Rect_f32 b){
     return(!(a == b));
 }
-
-////////////////////////////////
 
 Vec4_f32
 unpack_color(ARGB_Color color){
@@ -353,8 +325,6 @@ pack_color(Vec4_f32 color){
         ((u8)(color.b*255) << 0);
     return(result);
 }
-
-////////////////////////////////
 
 Range_i64
 Ii64(i64 a, i64 b){
@@ -487,8 +457,6 @@ range_distance(Range_i64 a, Range_i64 b){
     return(result);
 }
 
-////////////////////////////////
-
 i64
 replace_range_shift(Range_i64 range, i64 insert_length){
     return(insert_length - (range.end - range.start));
@@ -501,8 +469,6 @@ i64
 replace_range_shift(Range_i64 range, u64 insert_length){
     return((i64)insert_length - (range.end - range.start));
 }
-
-////////////////////////////////
 
 Rect_i32
 Ri32(i32 x0, i32 y0, i32 x1, i32 y1){
@@ -614,8 +580,6 @@ rect_union(Rect_f32 a, Rect_f32 b){
     return(a);
 }
 
-////////////////////////////////
-
 Rect_f32_Pair
 rect_split_top_bottom__inner(Rect_f32 rect, f32 y){
     y = clamp(rect.y0, y, rect.y1);
@@ -649,8 +613,6 @@ rect_split_top_bottom_neg(Rect_f32 rect, f32 y){
     return(rect_split_top_bottom__inner(rect, rect.y1 - y));
 }
 
-////////////////////////////////
-
 Scan_Direction
 flip_direction(Scan_Direction direction){
     switch (direction){
@@ -680,8 +642,6 @@ flip_side(Side side){
     }
     return(side);
 }
-
-////////////////////////////////
 
 u64
 cstring_length(char *str){
@@ -741,12 +701,7 @@ SCu8(char *str){
     return(SCu8((u8*)str));
 }
 
-
-
 String_Const_u8 string_u8_empty = {(u8*)"", 0};
-
-
-////////////////////////////////
 
 void*
 base_reserve__noop(void *user_data, u64 size, u64 *size_out, String_Const_u8 location){
@@ -807,9 +762,6 @@ base_free(Base_Allocator *allocator, void *ptr){
         allocator->free(allocator->user_data, ptr);
     }
 }
-
-
-////////////////////////////////
 
 Cursor
 make_cursor(void *base, u64 size){
@@ -994,8 +946,6 @@ end_temp(Temp_Memory temp){
     }
 }
 
-////////////////////////////////
-
 void
 thread_ctx_init(Thread_Context *tctx, Thread_Kind kind, Base_Allocator *allocator){
     block_zero_struct(tctx);
@@ -1058,8 +1008,6 @@ tctx_release(Thread_Context *tctx, Arena *arena){
     }
 }
 
-////////////////////////////////
-
 Scratch_Block::Scratch_Block(Thread_Context *t){
     this->tctx = t;
     this->arena = tctx_reserve(t);
@@ -1088,9 +1036,6 @@ Temp_Memory_Block::Temp_Memory_Block(Arena *arena){
 Temp_Memory_Block::~Temp_Memory_Block(){
     end_temp(this->temp);
 }
-
-////////////////////////////////
-
 
 #if defined(DO_HEAP_CHECKS)
 void
@@ -1251,9 +1196,6 @@ heap_free(Heap *heap, void *memory){
     }
 }
 
-
-////////////////////////////////
-
 void*
 base_reserve__heap(void *user_data, u64 size, u64 *size_out, String_Const_u8 location){
     Heap *heap = (Heap*)user_data;
@@ -1272,8 +1214,6 @@ Base_Allocator
 base_allocator_on_heap(Heap *heap){
     return(make_base_allocator(base_reserve__heap, 0, 0, base_free__heap, 0, heap));
 }
-
-////////////////////////////////
 
 String_Const_u8
 push_data(Arena *arena, u64 size){
@@ -1295,8 +1235,6 @@ b32
 data_match(String_Const_u8 a, String_Const_u8 b){
     return(a.size == b.size && block_match(a.str, b.str, a.size));
 }
-
-////////////////////////////////
 
 b32
 character_is_basic_ascii(u16 c){
@@ -1358,7 +1296,6 @@ b32
 character_is_alpha_numeric(u8 c){
     return((('a' <= c) && (c <= 'z')) || (('A' <= c) && (c <= 'Z')) || (('0' <= c) && (c <= '9')) || c == '_');
 }
-
 
 u8
 string_get_character(String_Const_u8 str, u64 i){
@@ -1650,7 +1587,6 @@ string_append(String_u8 *dst, String_Const_u8 src){
     return(result);
 }
 
-
 b32
 string_null_terminate(String_u8 *str){
     b32 result = false;
@@ -1668,7 +1604,6 @@ string_u8_push(Arena *arena, u64 size){
     return(string);
 }
 
-
 String_Const_u8
 string_const_u8_push(Arena *arena, u64 size){
     String_Const_u8 string = {};
@@ -1676,7 +1611,6 @@ string_const_u8_push(Arena *arena, u64 size){
     string.size = size;
     return(string);
 }
-
 
 String_Const_u8
 push_string_copy(Arena *arena, String_Const_u8 src){
@@ -1707,7 +1641,6 @@ string_list_push(Arena *arena, List_String_Const_u8 *list, String_Const_u8 strin
     list->node_count += 1;
     list->total_size += string.size;
 }
-
 
 void
 string_list_push(List_String_Const_u8 *list, List_String_Const_u8 *src_list){
@@ -1742,8 +1675,6 @@ string_list_push_overlap(Arena *arena, List_String_Const_u8 *list, u8 overlap, S
         string_list_push(arena, list, string);
     }
 }
-
-
 
 String_Const_u8
 string_list_flatten(Arena *arena, List_String_Const_u8 list, String_u8_Mod_Function_Type *mod, String_Const_u8 separator, String_Separator_Flag separator_flags, String_Fill_Terminate_Rule rule){
@@ -1878,8 +1809,6 @@ string_list_reverse(List_String_Const_u8 *list){
     list->last = last;
 }
 
-////////////////////////////////
-
 extern const u8 utf8_class[32] = {
     1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,0,0,0,0,0,0,0,0,2,2,2,2,3,3,4,5,
 };
@@ -1937,14 +1866,6 @@ utf8_consume(u8 *str, u64 max){
     return(result);
 }
 
-////////////////////////////////
-
-////////////////////////////////
-
-////////////////////////////////
-
-////////////////////////////////
-
 Line_Ending_Kind
 string_guess_line_ending_kind(String_Const_u8 string){
     b32 looks_like_binary = false;
@@ -1981,8 +1902,6 @@ string_guess_line_ending_kind(String_Const_u8 string){
     return(kind);
 }
 
-////////////////////////////////
-
 template <typename List, typename String>
 List
 string_replace_list_chars(Arena *arena, String source, String needle, String replacement){
@@ -2016,10 +1935,6 @@ string_replace(Arena *arena, String_Const_u8 source, String_Const_u8 needle, Str
     return(string_replace(arena, source, needle, replacement, StringFill_NullTerminate));
 }
 
-////////////////////////////////
-
-////////////////////////////////
-
 String_Const_u8
 string_escape(Arena *arena, String_Const_u8 string){
     List_String_Const_u8 list = string_replace_list(arena, string, string_u8_litexpr("\\"),
@@ -2043,8 +1958,6 @@ string_escape(Arena *arena, String_Const_u8 string){
     }
     return(string_list_flatten(arena, list, StringFill_NullTerminate));
 }
-
-
 
 String_Const_u8
 string_interpret_escapes(Arena *arena, String_Const_u8 string){
@@ -2170,8 +2083,3 @@ string_to_integer(String_Const_u8 string, u32 radix){
     }
     return(x);
 }
-
-////////////////////////////////
-
-
-// BOTTOM

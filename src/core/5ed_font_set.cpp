@@ -1,13 +1,4 @@
-/*
-* Mr. 4th Dimention - Allen Webster
-*
-* 23.07.2019
-*
-* Type for organizating the set of all loaded font faces.
-*
-*/
-
-// TOP
+// The set of all loaded font faces: functions.
 
 internal Face_ID
 font_set__alloc_face_id(Font_Set *set){
@@ -107,6 +98,3 @@ font_set_modify_face(Font_Set *set, Face_ID id, Face_Description *description){
     }
     return(result);
 }
-
-// BOTTOM
-

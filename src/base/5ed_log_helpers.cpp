@@ -1,13 +1,4 @@
-/*
- * Mr. 4th Dimention - Allen Webster
- *
- * 14.08.2019
- *
- * Logging helpers.
- *
- */
-
-// TOP
+// Logging helpers.
 
 String_Const_u8
 log_event(Arena *arena, String_Const_u8 event_name, String_Const_u8 src_name, i32 line_number, i32 buffer, i32 view, i32 thread_id){
@@ -26,10 +17,3 @@ log_event(Arena *arena, String_Const_u8 event_name, String_Const_u8 src_name, i3
     string_list_push(arena, &list, string_u8_litexpr("\n"));
     return(string_list_flatten(arena, list));
 }
-
-
-
-
-
-// BOTTOM
-

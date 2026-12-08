@@ -1,20 +1,9 @@
-/*
- * Mr. 4th Dimention - Allen Webster
- *
- * 03.01.2017
- *
- * File layer for 5ed
- *
- */
-
-// TOP
+// The Editing_File functions.
 
 internal String_Const_u8
 string_from_file_name(Editing_File_Name *name){
     return(SCu8(name->name_space, name->name_size));
 }
-
-////////////////////////////////
 
 internal void
 file_edit_positions_set_cursor(File_Edit_Positions *edit_pos, i64 pos){
@@ -48,8 +37,6 @@ file_edit_positions_pop(Editing_File *file){
     }
     return(edit_pos);
 }
-
-////////////////////////////////
 
 internal Face*
 file_get_face(Models *models, Editing_File *file){
@@ -88,8 +75,6 @@ file_clear_dirty_flags(Editing_File *file){
     file->state.dirty = DirtyState_UpToDate;
 }
 
-////////////////////////////////
-
 internal void
 file_name_terminate(Editing_File_Name *name){
     u64 size = name->name_size;
@@ -97,8 +82,6 @@ file_name_terminate(Editing_File_Name *name){
     name->name_space[size] = 0;
     name->name_size = size;
 }
-
-////////////////////////////////
 
 // TODO(allen): file_name should be String_Const_u8
 internal b32
@@ -147,8 +130,6 @@ save_file_to_name(Thread_Context *tctx, Models *models, Editing_File *file, u8 *
     return(result);
 }
 
-////////////////////////////////
-
 internal Buffer_Cursor
 file_compute_cursor(Editing_File *file, Buffer_Seek seek){
     Buffer_Cursor result = {};
@@ -164,8 +145,6 @@ file_compute_cursor(Editing_File *file, Buffer_Seek seek){
     }
     return(result);
 }
-
-////////////////////////////////
 
 function Layout_Function*
 file_get_layout_func(Editing_File *file){
@@ -209,8 +188,6 @@ file_create_from_string(Thread_Context *tctx, Models *models, Editing_File *file
         end_temp(temp);
     }
     
-    ////////////////////////////////
-    
     if (models->begin_buffer != 0){
         Application_Links app = {};
         app.tctx = tctx;
@@ -237,8 +214,6 @@ file_free(Thread_Context *tctx, Models *models, Editing_File *file){
     table_free(&file->state.line_layout_table);
 }
 
-////////////////////////////////
-
 internal Managed_Scope
 file_get_managed_scope(Editing_File *file){
     Managed_Scope scope = 0;
@@ -248,8 +223,6 @@ file_get_managed_scope(Editing_File *file){
     }
     return(scope);
 }
-
-////////////////////////////////
 
 internal Layout_Item_List
 file_get_line_layout(Thread_Context *tctx, Models *models, Editing_File *file,
@@ -527,6 +500,3 @@ file_relative_character_from_pos(Thread_Context *tctx, Models *models, Editing_F
     result += file_line_character_difference(tctx, models, file, layout_func, width, face, line_number, base_line);
     return(result);
 }
-
-// BOTTOM
-

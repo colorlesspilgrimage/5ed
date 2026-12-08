@@ -1,14 +1,4 @@
-/*
- * chr  - Andrew Chronister &
- * inso - Alex Baines
- *
- * 12.19.2019
- *
- * Updated linux layer for 5ed
- *
- */
-
-// TOP
+// Linux platform layer. Credits: Andrew Chronister (chr) and Alex Baines (inso).
 
 #include <stdio.h>
 
@@ -19,7 +9,6 @@
 #include "core/5ed_font_set.h"
 #include "core/5ed_render_target.h"
 #include "core/5ed.h"
-
 
 #include "platform/5ed_font_provider_freetype.h"
 #include "platform/5ed_font_provider_freetype.cpp"
@@ -76,11 +65,7 @@ fprintf(stderr, "\n** ASSERTION FAILURE: %s:%d: %s\n\n", __FILE__, __LINE__, #m)
 #define LINUX_FN_DEBUG(...)
 #endif
 
-////////////////////////////////
-
 global b32 log_os_enabled = false;
-
-////////////////////////////
 
 struct Linux_Input_Chunk_Transient {
     Input_List event_list;
@@ -173,8 +158,6 @@ struct Linux_Vars {
 global Linux_Vars linuxvars;
 global Render_Target render_target;
 
-////////////////////////////
-
 // An epoll_event data.ptr is one of these event types.
 
 typedef i32 Epoll_Kind;
@@ -192,8 +175,6 @@ enum {
 internal Epoll_Kind epoll_tag_step_timer = EPOLL_STEP_TIMER;
 internal Epoll_Kind epoll_tag_x11 = EPOLL_X11;
 internal Epoll_Kind epoll_tag_cli_pipe = EPOLL_CLI_PIPE;
-
-////////////////////////////
 
 typedef i32 Linux_Object_Kind;
 enum {
@@ -270,8 +251,6 @@ linux_alloc_object(Linux_Object_Kind kind){
     result->kind = kind;
     return result;
 }
-
-////////////////////////////
 
 internal int
 linux_compare_file_infos(File_Info** a, File_Info** b) {
@@ -359,11 +338,7 @@ system_fatal_error(char *msg){
     exit(1);
 }
 
-////////////////////////////
-
 #include "platform/linux/linux_5ed_functions.cpp"
-
-////////////////////////////
 
 #include <GL/gl.h>
 #include "platform/opengl/5ed_opengl_defines.h"
@@ -379,8 +354,6 @@ b32
 graphics_fill_texture(Texture_Kind texture_kind, u32 texture, Vec3_i32 p, Vec3_i32 dim, void *data){
     return(gl__fill_texture(texture_kind, texture, p, dim, data));
 }
-
-////////////////////////////
 
 Face*
 font_make_face(Arena* arena, Face_Description* description, f32 scale_factor) {
@@ -404,8 +377,6 @@ font_make_face(Arena* arena, Face_Description* description, f32 scale_factor) {
     
     return(result);
 }
-
-////////////////////////////
 
 internal b32
 glx_init(void) {
@@ -525,8 +496,6 @@ glx_create_context(GLXFBConfig fb_config){
     return true;
 }
 
-////////////////////////////
-
 internal void
 linux_x11_init(int argc, char** argv, Plat_Settings* settings) {
     
@@ -571,7 +540,6 @@ linux_x11_init(int argc, char** argv, Plat_Settings* settings) {
     int w = WINDOW_W_DEFAULT;
     int h = WINDOW_H_DEFAULT;
     
-    // TEMP
     render_target.width = w;
     render_target.height = h;
     
@@ -1237,7 +1205,6 @@ linux_handle_x11_events() {
                     key = linux_numlock_convert(key);
                 }
                 
-                
                 b32 is_dead = false;
                 if (keysym >= XK_dead_grave && keysym <= XK_dead_greek && len == 0) {
                     is_dead = true;
@@ -1513,8 +1480,6 @@ linux_epoll_process(struct epoll_event* events, int num_events) {
     return do_step;
 }
 
-////////////////////////////
-
 // Window seam. main() reaches the window system only through these functions.
 // This block is the X11 implementation. A Wayland backend replaces it (see
 // WAYLAND_PLAN.md). linux_x11_init, linux_keycode_init and
@@ -1578,19 +1543,15 @@ main(int argc, char **argv){
         thread_ctx_init(&linuxvars.tctx, ThreadKind_Main, alloc);
     }
     
-    
-    
     linuxvars.frame_arena = make_arena_system();
     linuxvars.clipboard_arena = make_arena_system();
     render_target.arena = make_arena_system(KB(256));
-    
     
     linuxvars.cursor_show = MouseCursorShow_Always;
     linuxvars.prev_cursor_show = MouseCursorShow_Always;
     
     dll_init_sentinel(&linuxvars.free_linux_objects);
     dll_init_sentinel(&linuxvars.timer_objects);
-    
     
     linuxvars.clipboard_catch_all = false;
     
@@ -1609,7 +1570,6 @@ main(int argc, char **argv){
     if (plat_settings.user_directory != 0){
         lnx_override_user_directory = plat_settings.user_directory;
     }
-    
     
     linux_x11_init(argc, argv, &plat_settings);
     linux_keycode_init(linuxvars.dpy);

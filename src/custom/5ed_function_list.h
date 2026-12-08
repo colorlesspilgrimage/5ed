@@ -1,8 +1,4 @@
-/*
-5ed_function_list.cpp - Command for listing all functions in a C/C++ file in a jump list.
-*/
-
-// TOP
+// Function list types.
 
 #if !defined(FIVEED_FUNCTION_LIST_H)
 #define FIVEED_FUNCTION_LIST_H
@@ -20,6 +16,3 @@ struct Get_Positions_Results{
 };
 
 #endif
-
-// BOTTOM
-

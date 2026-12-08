@@ -1,13 +1,4 @@
-/*
- * Mr. 4th Dimention - Allen Webster
- *
- * ??.??.????
- *
- * Implementation of the API functions.
- *
- */
-
-// TOP
+// Implementation of the API functions.
 
 function void
 output_file_append(Thread_Context *tctx, Models *models, Editing_File *file, String_Const_u8 value){
@@ -33,8 +24,6 @@ file_cursor_to_end(Thread_Context *tctx, Models *models, Editing_File *file){
         view->mark = pos;
     }
 }
-
-////////////////////////////////
 
 function b32
 access_test(Access_Flag object_flags, Access_Flag access_flags){
@@ -246,16 +235,10 @@ buffer_seek_character_class(Application_Links *app, Buffer_ID buffer, Character_
         List_String_Const_u8 chunks_list = buffer_get_chunks(scratch, gap_buffer);
         
         if (chunks_list.node_count > 0){
-            // TODO(allen): If you are reading this comment, then I haven't revisited this to tighten it up yet.
-            // buffer_seek_character_class was originally implemented using the chunk indexer helper
-            // Buffer_Chunk_Position, and it was written when buffer chunks were in an array instead
-            // of the new method of listing strings in a linked list.
-            //   This should probably be implemented as a direct iteration-in-an-iteration that avoids the
-            // extra function calls and branches to achieve the iteration.  However, this is a very easy API to
-            // get wrong.  There are _a lot_ of opportunities for off by one errors and necessary code duplication,
-            // really tedious stuff.  Anyway, this is all just to say, cleaning this up would be really nice, but
-            // there are almost certainly lower hanging fruit with higher payoffs elsewhere... unless need to change
-            // this anyway or whatever.
+            // TODO(allen): buffer_seek_character_class still uses the chunk indexer helper
+            // Buffer_Chunk_Position, written when chunks were an array and not a linked list.
+            // A direct nested iteration would avoid the extra calls and branches, but the
+            // off by one cases make it easy to get wrong.
             String_Const_u8 chunk_mem[3] = {};
             String_Const_u8_Array chunks = {chunk_mem};
             for (Node_String_Const_u8 *node = chunks_list.first;
@@ -314,7 +297,6 @@ buffer_relative_box_of_pos(Application_Links *app, Buffer_ID buffer_id, f32 widt
     }
     return(result);
 }
-
 
 f32
 view_line_y_difference(Application_Links *app, View_ID view_id, i64 line_a, i64 line_b){
@@ -1810,8 +1792,6 @@ api_global_frame_mutex(Application_Links *app, b32 acquire){
     }
 }
 
-////////////////////////////////
-
 Vec2_f32
 draw_string_oriented(Application_Links *app, Face_ID font_id, ARGB_Color color,
                      String_Const_u8 str, Vec2_f32 point, u32 flags, Vec2_f32 delta)
@@ -2104,8 +2084,3 @@ buffer_find_all_matches(Application_Links *app, Arena *arena, Buffer_ID buffer,
     }
     return(list);
 }
-
-////////////////////////////////
-
-
-// BOTTOM

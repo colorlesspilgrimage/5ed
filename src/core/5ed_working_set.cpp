@@ -1,20 +1,9 @@
-/*
- * Mr. 4th Dimention - Allen Webster
- *
- * 03.01.2017
- *
- * Working_Set data structure
- *
- */
-
-// TOP
+// Working_Set functions.
 
 internal void
 working_set_file_default_settings(Working_Set *working_set, Editing_File *file){
     block_zero_struct(&file->settings);
 }
-
-////////////////////////////////
 
 internal void
 file_change_notification_check(Arena *scratch, Working_Set *working_set, Editing_File *file){
@@ -69,8 +58,6 @@ file_change_notification_thread_main(void *ptr){
         }
     }
 }
-
-////////////////////////////////
 
 internal Editing_File*
 working_set_allocate_file(Working_Set *working_set, Lifetime_Allocator *lifetime_allocator){
@@ -170,10 +157,6 @@ internal Editing_File*
 working_set_contains_name(Working_Set *working_set, String_Const_u8 name){
     return(working_set_contains__generic(working_set, &working_set->name_table, name));
 }
-
-////////////////////////////////
-
-////////////////////////////////
 
 // TODO(allen): get rid of this???
 internal b32
@@ -381,8 +364,6 @@ buffer_bind_name(Thread_Context *tctx, Models *models, Arena *scratch, Working_S
     end_temp(temp);
 }
 
-////////////////////////////////
-
 internal void
 file_touch(Working_Set *working_set, Editing_File *file){
     Assert(file != 0);
@@ -408,15 +389,8 @@ file_get_next(Working_Set *working_set, Editing_File *file){
     return(file);
 }
 
-////////////////////////////////
-
 internal Editing_File*
 imp_get_file(Models *models, Buffer_ID buffer_id){
     Working_Set *working_set = &models->working_set;
     return(working_set_get_file(working_set, buffer_id));
 }
-
-// BOTTOM
-
-
-

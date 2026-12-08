@@ -1,8 +1,4 @@
-/*
- * Lister base
- */
-
-// TOP
+// Lister base types.
 
 #if !defined(FIVEED_LISTER_BASE_H)
 #define FIVEED_LISTER_BASE_H
@@ -115,8 +111,6 @@ struct Lister_Filtered{
     Lister_Node_Ptr_Array substring_matches;
 };
 
-////////////////////////////////
-
 struct Lister_Choice{
     Lister_Choice *next;
     String_Const_u8 string;
@@ -134,6 +128,3 @@ struct Lister_Choice_List{
 };
 
 #endif
-
-// BOTTOM
-

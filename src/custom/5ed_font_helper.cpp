@@ -1,8 +1,4 @@
-/*
-5ed_font_helper.cpp - Procedures for font setting operations
-*/
-
-// TOP
+// Procedures for font setting operations.
 
 internal Face_Description
 get_buffer_face_description(Application_Links *app, Buffer_ID buffer){
@@ -61,6 +57,3 @@ set_buffer_face_by_font_load_location(Application_Links *app, Buffer_ID buffer, 
     description.font = *font;
     set_buffer_face_by_description(app, buffer, &description);
 }
-
-// BOTTOM
-

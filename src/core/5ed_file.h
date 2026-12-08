@@ -1,13 +1,4 @@
-/*
- * Mr. 4th Dimention - Allen Webster
- *
- * 24.01.2018
- *
- * Buffer types
- *
- */
-
-// TOP
+// The Editing_File type.
 
 #if !defined(FRED_FILE_H)
 #define FRED_FILE_H
@@ -90,6 +81,3 @@ struct Editing_File{
 };
 
 #endif
-
-// BOTTOM
-

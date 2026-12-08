@@ -1,13 +1,4 @@
-/*
- * Mr. 4th Dimention - Allen Webster
- *
- * 06.05.2016 (dd.mm.yyyy)
- *
- * Global app level settings definition
- *
- */
-
-// TOP
+// Global app level settings definition.
 
 #if !defined(FRED_APP_MODELS_H)
 #define FRED_APP_MODELS_H
@@ -148,8 +139,6 @@ struct Models{
     Render_Target *target;
 };
 
-////////////////////////////////
-
 enum{
     DynamicWorkspace_Global = 0,
     DynamicWorkspace_Unassociated = 1,
@@ -184,6 +173,3 @@ enum Command_Line_Mode{
 };
 
 #endif
-
-// BOTTOM
-

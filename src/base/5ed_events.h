@@ -1,8 +1,4 @@
-/*
- * 5ed event types
- */
-
-// TOP
+// Input event types.
 
 #if !defined(FIVEED_EVENTS_H)
 #define FIVEED_EVENTS_H
@@ -152,7 +148,4 @@ enum{
         EventProperty_CustomFunction,
 };
 
-
 #endif
-
-// BOTTOM

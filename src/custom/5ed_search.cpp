@@ -1,9 +1,4 @@
-/*
-5ed_search.cpp - Commands that search accross buffers including word complete,
-and list all locations.
-*/
-
-// TOP
+// Commands that search accross buffers including word complete, and list all locations.
 
 global String_Const_u8 search_name = string_u8_litexpr("*search*");
 
@@ -325,7 +320,6 @@ word_complete_iter_read(Word_Complete_Iterator *it){
     return(result);
 }
 
-
 function b32
 word_complete_iter_is_at_base_slot(Word_Complete_Iterator *it){
     return(it->node == 0);
@@ -599,6 +593,3 @@ CUSTOM_COMMAND_SIG(word_complete_drop_down)
         }
     }
 }
-
-// BOTTOM
-

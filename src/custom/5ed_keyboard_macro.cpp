@@ -1,8 +1,4 @@
-/*
-5ed_keyboard_macro.cpp - Keyboard macro recording and replaying commands.
-*/
-
-// TOP
+// Keyboard macro recording and replaying commands.
 
 function Buffer_ID
 get_keyboard_log_buffer(Application_Links *app){
@@ -35,8 +31,6 @@ get_current_input_is_virtual(Application_Links *app){
     User_Input input = api_models(app)->current_input;
     return(input.event.virtual_event);
 }
-
-////////////////////////////////
 
 CUSTOM_COMMAND_SIG(keyboard_macro_start_recording)
 {
@@ -78,6 +72,3 @@ CUSTOM_COMMAND_SIG(keyboard_macro_replay)
     String_Const_u8 macro = push_buffer_range(app, scratch, buffer, global_keyboard_macro_range);
     keyboard_macro_play(app, macro);
 }
-
-// BOTTOM
-

@@ -1,8 +1,4 @@
-/*
-5ed_auto_indent.cpp - Commands for automatic indentation.
-*/
-
-// TOP
+// Commands for automatic indentation.
 
 internal Batch_Edit*
 make_batch_from_indentations(Application_Links *app, Arena *arena, Buffer_ID buffer, Range_i64 lines, i64 *indentations, Indent_Flag flags, i32 tab_width){
@@ -385,8 +381,6 @@ auto_indent_buffer(Application_Links *app, Buffer_ID buffer, Range_i64 pos, Inde
     auto_indent_buffer(app, buffer, pos, flags, indent_width, tab_width);
 }
 
-////////////////////////////////
-
 CUSTOM_COMMAND_SIG(auto_indent_whole_file)
 {
     View_ID view = get_active_view(app, Access_ReadWriteVisible);
@@ -458,6 +452,3 @@ CUSTOM_COMMAND_SIG(write_text_and_auto_indent)
         }
     }
 }
-
-// BOTTOM
-

@@ -1,10 +1,4 @@
-/*
- * Lister base
- */
-
-// TOP
-
-////////////////////////////////
+// Lister base.
 
 function f32
 lister_get_text_field_height(f32 line_height){
@@ -20,8 +14,6 @@ function Rect_f32_Pair
 lister_get_top_level_layout(Rect_f32 rect, f32 text_field_height){
     return(rect_split_top_bottom(rect, text_field_height));
 }
-
-////////////////////////////////
 
 function Lister*
 view_get_lister(Application_Links *app, View_ID view){
@@ -195,7 +187,6 @@ lister_render(Application_Links *app, Frame_Info frame_info, View_ID view){
             draw_fancy_line(app, face_id, fcolor_zero(), &text_field, p);
         }
     }
-    
     
     Range_f32 x = rect_range_x(list_rect);
     draw_set_clip(app, list_rect);
@@ -422,7 +413,7 @@ lister_activate(Application_Links *app, Lister *lister, void *user_data, b32 mou
 function void*
 lister_user_data_at_p(Application_Links *app, View_ID view, Lister *lister, Vec2_f32 m_p){
     Rect_f32 region = view_get_screen_rect(app, view);
-    // TODO(allen): eliminate this. bad bad bad bad :(
+    // TODO(allen): eliminate this.
     region = rect_inner(region, 3.f);
     
     Face_ID face_id = get_face_id(app, 0);
@@ -777,8 +768,6 @@ lister_set_default_handlers(Lister *lister){
     lister_set_handlers(lister, &handlers);
 }
 
-////////////////////////////////
-
 function Lister_Result
 run_lister_with_refresh_handler(Application_Links *app, Arena *arena, String_Const_u8 query, Lister_Handlers handlers){
     Lister_Result result = {};
@@ -804,8 +793,6 @@ run_lister_with_refresh_handler(Application_Links *app, String_Const_u8 query,  
     Scratch_Block scratch(app);
     return(run_lister_with_refresh_handler(app, scratch, query, handlers));
 }
-
-////////////////////////////////
 
 function void
 lister_choice(Arena *arena, Lister_Choice_List *list, String_Const_u8 string, String_Const_u8 status, Key_Code code, u64 user_data){
@@ -883,6 +870,3 @@ function Lister_Choice*
 get_choice_from_user(Application_Links *app, char *query, Lister_Choice_List list){
     return(get_choice_from_user(app, SCu8(query), list));
 }
-
-// BOTTOM
-

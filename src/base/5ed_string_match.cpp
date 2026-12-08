@@ -1,13 +1,4 @@
-/*
- * Mr. 4th Dimention - Allen Webster
- *
- * 17.06.2019
- *
- * Routines for operating on the String_Match and String_Match_List types.
- *
- */
-
-// TOP
+// Routines for operating on the String_Match and String_Match_List types.
 
 void
 string_match_list_push(Arena *arena, String_Match_List *list,
@@ -140,6 +131,3 @@ String_Match_List
 string_match_list_merge_front_to_back(String_Match_List *a, String_Match_List *b){
     return(string_match_list_merge_nearest(a, b, Ii64((i64)0)));
 }
-
-// BOTTOM
-

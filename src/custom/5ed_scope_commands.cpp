@@ -1,8 +1,4 @@
-/*
-5ed_scope_commands.cpp - A set of commands and helpers relevant for scope level navigation and editing.
-*/
-
-// TOP
+// A set of commands and helpers relevant for scope level navigation and editing.
 
 function void
 select_next_scope_after_pos(Application_Links *app, View_ID view, Buffer_ID buffer,
@@ -127,6 +123,3 @@ CUSTOM_COMMAND_SIG(delete_current_scope)
         buffer_batch_edit(app, buffer, &batch_first);
     }
 }
-
-// BOTTOM
-

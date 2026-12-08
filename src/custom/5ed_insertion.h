@@ -1,8 +1,4 @@
-/*
- * Serial inserts helpers
- */
-
-// TOP
+// Serial insert helper types.
 
 #if !defined(FRED_INSERTION_H)
 #define FRED_INSERTION_H
@@ -17,6 +13,3 @@ struct Buffer_Insertion{
 };
 
 #endif
-
-// BOTTOM
-

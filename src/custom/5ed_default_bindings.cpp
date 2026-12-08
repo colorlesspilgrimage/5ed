@@ -1,14 +1,9 @@
-/*
- * Default bindings.
- */
-
-// TOP
+// Built-in key bindings.
 
 #if !defined(FIVEED_DEFAULT_BINDINGS_CPP)
 #define FIVEED_DEFAULT_BINDINGS_CPP
 
 #include "custom/5ed_default_include.cpp"
-
 
 void
 custom_layer_init(Application_Links *app){
@@ -28,6 +23,3 @@ custom_layer_init(Application_Links *app){
 }
 
 #endif //FIVEED_DEFAULT_BINDINGS_CPP
-
-// BOTTOM
-

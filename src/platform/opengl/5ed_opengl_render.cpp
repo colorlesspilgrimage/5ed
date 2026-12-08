@@ -1,13 +1,4 @@
-/*
- * Mr. 4th Dimention - Allen Webster
- *
- * 10.11.2017
- *
- * OpenGL render implementation
- *
- */
-
-// TOP
+// OpenGL renderer.
 
 internal void
 gl__bind_texture(Render_Target *t, i32 texid){
@@ -234,29 +225,19 @@ gl_render(Render_Target *t){
         }
 #endif
         
-        ////////////////////////////////
-        
         GLuint dummy_vao = 0;
         glGenVertexArrays(1, &dummy_vao);
         glBindVertexArray(dummy_vao);
         
-        ////////////////////////////////
-        
         glGenBuffers(1, &attribute_buffer);
         glBindBuffer(GL_ARRAY_BUFFER, attribute_buffer);
-        
-        ////////////////////////////////
         
         glEnable(GL_SCISSOR_TEST);
         glEnable(GL_BLEND);
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
         
-        ////////////////////////////////
-        
         gpu_program = gl__make_program(gl__header, gl__vertex, gl__fragment);
         glUseProgram(gpu_program.program);
-        
-        ////////////////////////////////
         
         {
             t->fallback_texture_id = gl__get_texture(V3i32(2, 2, 1), TextureKind_Mono);
@@ -350,6 +331,3 @@ gl_render(Render_Target *t){
     
     glFlush();
 }
-
-// BOTTOM
-

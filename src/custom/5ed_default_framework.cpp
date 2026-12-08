@@ -1,8 +1,4 @@
-/*
-5ed_default_framework.cpp - Sets up the basics of the framework that is used for default 5ed behaviour.
-*/
-
-// TOP
+// Sets up the basics of the framework that is used for default 5ed behaviour.
 
 function void
 point_stack_push(Application_Links *app, Buffer_ID buffer, i64 pos){
@@ -77,8 +73,6 @@ point_stack_read_top(Application_Links *app, Buffer_ID *buffer_out, i64 *pos_out
     return(result);
 }
 
-////////////////////////////////
-
 function void
 lock_jump_buffer(Application_Links *app, String_Const_u8 name){
     if (name.size < sizeof(locked_buffer_space)){
@@ -120,16 +114,12 @@ get_view_for_locked_jump_buffer(Application_Links *app){
     return(result);
 }
 
-////////////////////////////////
-
 // TODO(allen): re-evaluate the setup of this.
 function void
 new_view_settings(Application_Links *app, View_ID view){
     b32 use_file_bars = def_get_config_b32(vars_save_string_lit("use_file_bars"));
     view_set_setting(app, view, ViewSetting_ShowFileBar, use_file_bars);
 }
-
-////////////////////////////////
 
 function void
 view_set_passive(Application_Links *app, View_ID view_id, b32 value){
@@ -206,8 +196,6 @@ get_next_view_after_active(Application_Links *app, Access_Flag access){
     return(view);
 }
 
-////////////////////////////////
-
 function void
 call_after_ctx_shutdown(Application_Links *app, View_ID view, Custom_Command_Function *func){
     view_enqueue_command_function(app, view, func);
@@ -239,8 +227,6 @@ fallback_command_dispatch(Application_Links *app, Mapping *mapping, Command_Map 
     }
     return(result);
 }
-
-////////////////////////////////
 
 function void
 view_buffer_set(Application_Links *app, Buffer_ID *buffers, i64 *positions, i32 count){
@@ -291,8 +277,6 @@ view_buffer_set(Application_Links *app, Buffer_ID *buffers, i64 *positions, i32 
     }
 }
 
-////////////////////////////////
-
 function void
 change_active_panel_send_command(Application_Links *app, Custom_Command_Function *custom_func){
     View_ID view = get_active_view(app, Access_Always);
@@ -332,8 +316,6 @@ CUSTOM_COMMAND_SIG(name){ \
 OPEN_PANEL_COMMAND(open_panel_vsplit, ViewSplit_Right)
 OPEN_PANEL_COMMAND(open_panel_hsplit, ViewSplit_Bottom)
 
-////////////////////////////////
-
 // NOTE(allen): Credits to nj/FlyingSolomon for authoring the original version of this helper.
 
 function Buffer_ID
@@ -369,8 +351,6 @@ create_or_switch_to_buffer_and_clear_by_name(Application_Links *app, String_Cons
     return(search_buffer);
 }
 
-////////////////////////////////
-
 function void
 save_all_dirty_buffers_with_postfix(Application_Links *app, String_Const_u8 postfix){
     Scratch_Block scratch(app);
@@ -394,8 +374,6 @@ CUSTOM_COMMAND_SIG(save_all_dirty_buffers)
     String_Const_u8 empty = {};
     save_all_dirty_buffers_with_postfix(app, empty);
 }
-
-////////////////////////////////
 
 function void
 set_mouse_suppression(b32 suppress){
@@ -478,8 +456,6 @@ CUSTOM_COMMAND_SIG(clear_all_themes)
     block_zero_struct(&global_theme_list);
     set_default_color_scheme(app);
 }
-
-////////////////////////////////
 
 function void
 setup_essential_mapping(Mapping *mapping, i64 global_id, i64 file_id, i64 code_id){
@@ -596,8 +572,6 @@ default_5ed_side_by_side_panels(Application_Links *app, String_Const_u8_Array fi
     default_5ed_side_by_side_panels(app, left, right, file_names);
 }
 
-////////////////////////////////
-
 function void
 buffer_modified_set_init(void){
     Buffer_Modified_Set *set = &global_buffer_modified_set;
@@ -660,8 +634,6 @@ buffer_modified_set_clear(void){
         set->last = 0;
     }
 }
-
-////////////////////////////////
 
 function Fade_Range*
 alloc_fade_range(void){
@@ -750,8 +722,6 @@ paint_fade_ranges(Application_Links *app, Text_Layout_ID layout, Buffer_ID buffe
     }
 }
 
-////////////////////////////////
-
 function void
 clipboard_init_empty(Clipboard *clipboard, u32 history_depth){
     history_depth = clamp_bot(1, history_depth);
@@ -823,8 +793,6 @@ push_clipboard_index(Arena *arena, Clipboard *clipboard, i32 item_index){
     return(result);
 }
 
-////////////////////////////////
-
 function void
 clipboard_clear(i32 clipboard_id){
     clipboard_clear(&clipboard0);
@@ -845,9 +813,6 @@ push_clipboard_index(Arena *arena, i32 clipboard_id, i32 item_index){
     return(push_clipboard_index(arena, &clipboard0, item_index));
 }
 
-////////////////////////////////
-
-
 function void
 default_framework_init(Application_Links *app){
     Thread_Context *tctx = get_thread_context(app);
@@ -862,8 +827,6 @@ default_framework_init(Application_Links *app){
     global_config_arena = make_arena_system();
     fade_range_arena = make_arena_system(KB(8));
 }
-
-////////////////////////////////
 
 function void
 default_input_handler_init(Application_Links *app){
@@ -944,6 +907,3 @@ default_post_command(Application_Links *app, Managed_Scope scope){
         }
     }
 }
-
-// BOTTOM
-

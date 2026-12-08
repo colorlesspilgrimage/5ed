@@ -1,8 +1,4 @@
-/*
-5ed_jump_lister.cpp - Lister for jump buffers.
-*/
-
-// TOP
+// Lister for jump buffers.
 
 function Jump_Lister_Result
 get_jump_index_from_user(Application_Links *app, Marker_List *list,
@@ -67,6 +63,3 @@ CUSTOM_COMMAND_SIG(view_jump_list_with_lister)
         jump_to_jump_lister_result(app, view, list, &jump);
     }
 }
-
-// BOTTOM
-

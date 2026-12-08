@@ -1,9 +1,4 @@
-
-/*
-5ed_command_map.cpp - Command management functions
-*/
-
-// TOP
+// Command management functions.
 
 Command_Binding::Command_Binding(){
     block_zero_struct(this);
@@ -16,7 +11,6 @@ u64
 mapping__key(Input_Event_Kind kind, u32 sub_code){
     return((((u64)kind) << 32) | sub_code);
 }
-
 
 template <typename T>
 static T*
@@ -73,8 +67,6 @@ map__get_or_make_list(Mapping *mapping, Command_Map *map, u64 key){
     return(result);
 }
 
-////////////////////////////////
-
 void
 mapping_init(Thread_Context *tctx, Mapping *mapping){
     block_zero_struct(mapping);
@@ -122,8 +114,6 @@ mapping_get_or_make_map(Mapping *mapping, Command_Map_ID id){
     }
     return(result);
 }
-
-////////////////////////////////
 
 static b32
 map_set_has_mods(Input_Modifier_Set *need, Input_Modifier_Set *have, b32 use_skip, Key_Code skip){
@@ -413,8 +403,6 @@ map_get_triggers_recursive(Arena *arena, Mapping *mapping, Command_Map *map, Com
     return(result);
 }
 
-////////////////////////////////
-
 void
 map_set_binding(Mapping *mapping, Command_Map *map, Command_Binding binding, u32 code1, u32 code2, Input_Modifier_Set *mods){
     if (map != 0){
@@ -451,8 +439,6 @@ map_set_binding_text_input(Command_Map *map, Command_Binding binding){
     }
 }
 
-////////////////////////////////
-
 Command_Binding
 map_get_binding_recursive(Mapping *mapping, Command_Map_ID map_id, Input_Event *event){
     Command_Map *map = mapping_get_map(mapping, map_id);
@@ -470,8 +456,6 @@ map_set_parent(Mapping *mapping, Command_Map *map, Command_Map_ID parent_id){
     Command_Map *parent = mapping_get_map(mapping, parent_id);
     map_set_parent(map, parent);
 }
-
-////////////////////////////////
 
 void
 command_trigger_stringize_mods(Arena *arena, List_String_Const_u8 *list, Input_Modifier_Set *modifiers){
@@ -544,8 +528,6 @@ command_trigger_stringize(Arena *arena, List_String_Const_u8 *list, Command_Trig
     string_list_push(arena, list, string_u8_litexpr(">"));
 }
 
-////////////////////////////////
-
 void
 map_set_binding_lv(Mapping *mapping, Command_Map *map,
                    Command_Binding binding, u32 code1, u32 code2, va_list args){
@@ -584,10 +566,3 @@ map_set_binding_l(Mapping *mapping, Command_Map *map, Custom_Command_Function *c
     va_end(args);
 }
 #endif
-
-
-
-
-
-// BOTTOM
-

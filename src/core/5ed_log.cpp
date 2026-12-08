@@ -1,13 +1,4 @@
-/*
- * Mr. 4th Dimention - Allen Webster
- *
- * 14.08.2019
- *
- * Core logging implementation.
- *
- */
-
-// TOP
+// Core logging implementation.
 
 global Log global_log = {};
 
@@ -53,5 +44,3 @@ log_flush(Thread_Context *tctx, Models *models){
     
     return(result);
 }
-
-// BOTTOM

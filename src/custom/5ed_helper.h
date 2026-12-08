@@ -1,8 +1,4 @@
-/*
- * Miscellaneous helpers for common operations.
- */
-
-// TOP
+// Miscellaneous helper types.
 
 #if !defined(FIVEED_HELPER_H)
 #define FIVEED_HELPER_H
@@ -20,16 +16,12 @@ struct View_Context_Block{
     ~View_Context_Block();
 };
 
-////////////////////////////////
-
 typedef i32 Position_Within_Line;
 enum{
     PositionWithinLine_Start,
     PositionWithinLine_SkipLeadingWhitespace,
     PositionWithinLine_End,
 };
-
-////////////////////////////////
 
 global Character_Predicate character_predicate_alpha_numeric = { {
         0,   0,   0,   0,   0,   0, 255,   3, 
@@ -94,14 +86,10 @@ struct Indent_Info{
     b32 all_space;
 };
 
-////////////////////////////////
-
 struct Sort_Pair_i32{
     i32 index;
     i32 key;
 };
-
-////////////////////////////////
 
 struct History_Group{
     Application_Links *app;
@@ -109,15 +97,11 @@ struct History_Group{
     History_Record_Index first;
 };
 
-////////////////////////////////
-
 typedef i32 View_Split_Kind;
 enum{
     ViewSplitKind_Ratio,
     ViewSplitKind_FixedPixels,
 };
-
-////////////////////////////////
 
 typedef i32 Nest_Delimiter_Kind;
 enum{
@@ -133,8 +117,6 @@ enum{
     FindNest_EndOfToken = 4,
     FindNest_Balanced = 8,
 };
-
-////////////////////////////////
 
 // NOTE: Command families used in more than one file.
 
@@ -153,5 +135,3 @@ CUSTOM_COMMAND_SIG(name){ \
 }
 
 #endif
-
-// BOTTOM

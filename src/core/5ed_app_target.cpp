@@ -1,13 +1,4 @@
-/*
- * Mr. 4th Dimention - Allen Webster
- *
- * 13.11.2015
- *
- * Application layer build target
- *
- */
-
-// TOP
+// Application layer: includes the core files in order.
 
 #include "core/5ed_font_interface.h"
 #include "core/5ed_render_target.h"
@@ -38,8 +29,6 @@
 Thread_Context* get_thread_context(Application_Links* app);
 void print_message(Application_Links* app, String_Const_u8 message);
 
-////////////////////////////////
-
 #include "core/5ed_app_links_allocator.cpp"
 
 #include "core/5ed_log.cpp"
@@ -62,6 +51,3 @@ void print_message(Application_Links* app, String_Const_u8 message);
 #include "core/5ed_text_layout.cpp"
 #include "core/5ed_api_implementation.cpp"
 #include "core/5ed.cpp"
-
-// BOTTOM
-

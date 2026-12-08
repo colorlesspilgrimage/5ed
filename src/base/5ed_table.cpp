@@ -1,8 +1,4 @@
-/*
- * 5ed tables
- */
-
-// TOP
+// Instantiates the hash tables.
 
 u64
 table_hash(String_Const_u8 key){
@@ -17,8 +13,6 @@ extern const u64 table_erased_key = max_u64;
 
 extern const u32 table_empty_u32_key = 0;
 extern const u32 table_erased_u32_key = max_u32;
-
-////////////////////////////////
 
 // Key traits: the hash of a key, the erased mark, and where a slot keeps its
 // mark (keys for integer keys, hashes for string keys).
@@ -115,8 +109,6 @@ function u64
 table_erase_mark(Table_u64_Data *table){
     return(table_empty_key);
 }
-
-////////////////////////////////
 
 template <typename K, typename V>
 Table<K, V>
@@ -316,5 +308,3 @@ TABLE_INSTANTIATE(u64, u64)
 TABLE_INSTANTIATE(u32, u16)
 TABLE_INSTANTIATE(String_Const_u8, u64)
 TABLE_INSTANTIATE(u64, String_Const_u8)
-
-// BOTTOM

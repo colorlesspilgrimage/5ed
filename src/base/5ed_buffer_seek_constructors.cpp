@@ -1,8 +1,4 @@
-/* 
- * Buffer seek descriptor constructors.
- */
-
-// TOP
+// Buffer seek descriptor constructors.
 
 Buffer_Seek
 seek_pos(i64 pos){
@@ -20,6 +16,3 @@ seek_line_col(i64 line, i64 col){
     result.col = col;
     return(result);
 }
-
-// BOTTOM
-

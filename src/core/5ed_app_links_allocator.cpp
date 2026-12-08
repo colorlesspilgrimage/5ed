@@ -1,8 +1,4 @@
-/*
- * Scratch_Block constructors that use Application_Links.
- */
-
-// TOP
+// Scratch_Block constructors that use Application_Links.
 
 Scratch_Block::Scratch_Block(Application_Links *app){
     Thread_Context *t = this->tctx = get_thread_context(app);
@@ -15,6 +11,3 @@ Scratch_Block::Scratch_Block(Application_Links *app, Arena *a1){
     this->arena = tctx_reserve(t, a1);
     this->temp = begin_temp(this->arena);
 }
-
-// BOTTOM
-

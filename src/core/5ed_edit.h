@@ -1,13 +1,4 @@
-/*
- * Mr. 4th Dimention - Allen Webster
- *
- * 07.02.2019
- *
- * Types used for edit operations
- *
- */
-
-// TOP
+// Types used for edit operations.
 
 #if !defined(FRED_EDIT_H)
 #define FRED_EDIT_H
@@ -18,6 +9,3 @@ struct Edit_Behaviors{
 };
 
 #endif
-
-// BOTTOM
-

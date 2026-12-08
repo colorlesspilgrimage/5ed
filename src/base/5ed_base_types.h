@@ -1,13 +1,7 @@
-/*
- * 5ed base types
- */
-
-// TOP
+// Base types, macros and helpers.
 
 #if !defined(FIVEED_BASE_TYPES)
 #define FIVEED_BASE_TYPES
-
-////////////////////////////////
 
 #if !defined(__GNUC__) || !defined(__gnu_linux__) || !defined(__x86_64__)
 # error 5ed supports GCC on x86-64 Linux only
@@ -19,8 +13,6 @@
 #undef SHIP_MODE
 #define SHIP_MODE 1
 #endif
-
-////////////////////////////////
 
 #include <stdint.h>
 
@@ -48,7 +40,6 @@ typedef void Void_Func(void);
 
 #define stringify_(a) #a
 #define stringify(a) stringify_(a)
-
 
 #define function static
 
@@ -143,8 +134,6 @@ global_const f32 pi_f32 = 3.14159265359f;
 
 #define require(c) Stmnt( if (!(c)){ return(0); } )
 
-////////////////////////////////
-
 global_const u64 bit_64 = 0x8000000000000000;
 
 global_const u32 bitmask_2  = 0x00000003;
@@ -152,8 +141,6 @@ global_const u32 bitmask_3  = 0x00000007;
 global_const u32 bitmask_4  = 0x0000000f;
 global_const u32 bitmask_5  = 0x0000001f;
 global_const u32 bitmask_6  = 0x0000003f;
-
-////////////////////////////////
 
 struct Node{
   Node *next;
@@ -204,8 +191,6 @@ union SNode{
 #define zdll_push_back(f,l,n) zdll_push_back_NP_((f),(l),(n),next,prev)
 #define zdll_push_front(f,l,n) zdll_push_back_NP_((l),(f),(n),prev,next)
 #define zdll_remove(f,l,n) zdll_remove_NP_((f),(l),(n),next,prev)
-
-////////////////////////////////
 
 union Vec2_i32{
   struct{
@@ -378,14 +363,10 @@ union Rect_f32_Pair{
 
 typedef u32 ARGB_Color;
 
-////////////////////////////////
-
 struct u64_Array{
   u64 *vals;
   i32 count;
 };
-
-////////////////////////////////
 
 typedef i32 String_Fill_Terminate_Rule;
 enum{
@@ -465,8 +446,6 @@ struct Character_Consume_Result{
 global u32 nonchar_min = 0xFDD0;
 global u32 nonchar_max = 0xFDEF;
 
-////////////////////////////////
-
 typedef u32 Access_Flag;
 enum{
   AccessFlag_Read  = 1,
@@ -493,8 +472,6 @@ enum{
   Scan_Backward = -1,
   Scan_Forward  =  1,
 };
-
-////////////////////////////////
 
 struct Date_Time{
   u32 year; // Real year, no adjustment
@@ -624,8 +601,6 @@ global String_Const_u8 ordinal_numeric_name[] = {
   str8_lit("100th"),
 };
 
-////////////////////////////////
-
 typedef void *Base_Allocator_Reserve_Signature(void *user_data, u64 size, u64 *size_out, String_Const_u8 location);
 typedef void  Base_Allocator_Commit_Signature(void *user_data, void *ptr, u64 size);
 typedef void  Base_Allocator_Uncommit_Signature(void *user_data, void *ptr, u64 size);
@@ -680,8 +655,6 @@ struct Temp_Memory{
   };
 };
 
-////////////////////////////////
-
 typedef i32 Thread_Kind;
 enum{
   ThreadKind_Main,
@@ -725,8 +698,6 @@ struct Temp_Memory_Block{
   Temp_Memory_Block(Arena *arena);
   ~Temp_Memory_Block();
 };
-
-////////////////////////////////
 
 struct Heap_Basic_Node{
   Heap_Basic_Node *next;
@@ -786,6 +757,3 @@ struct Heap{
 
 typedef String_Const_u8 String_u8_Mod_Function_Type(String_Const_u8 string);
 #endif
-
-// BOTTOM
-

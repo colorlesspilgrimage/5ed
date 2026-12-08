@@ -1,8 +1,4 @@
-/*
-5ed_default_map.cpp - Instantiate default bindings.
-*/
-
-// TOP
+// Instantiates the default bindings.
 
 function void
 setup_default_mapping(Mapping *mapping, i64 global_id, i64 file_id, i64 code_id){
@@ -146,6 +142,3 @@ setup_default_mapping(Mapping *mapping, i64 global_id, i64 file_id, i64 code_id)
     Bind(write_zero_struct,          KeyCode_0, KeyCode_Control);
     Bind(jump_to_definition_at_cursor, KeyCode_W, KeyCode_Control);
 }
-
-// BOTTOM
-

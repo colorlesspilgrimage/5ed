@@ -1,13 +1,4 @@
-/*
- * Mr. 4th Dimention - Allen Webster
- *
- * 12.12.2014
- *
- * Application Layer for 5ed
- *
- */
-
-// TOP
+// Application layer types.
 
 #if !defined(FRED_H)
 #define FRED_H
@@ -57,6 +48,3 @@ void app_init(Thread_Context *tctx, Render_Target *target, void *base_ptr, Strin
 Application_Step_Result app_step(Thread_Context *tctx, Render_Target *target, void *base_ptr, Application_Step_Input *input);
 
 #endif
-
-// BOTTOM
-

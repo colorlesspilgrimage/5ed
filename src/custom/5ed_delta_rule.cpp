@@ -1,8 +1,4 @@
-/*
-5ed_delta_rule.cpp - Built in delta rules and delta rule helpers.
-*/
-
-// TOP
+// Built in delta rules and delta rule helpers.
 
 function u64
 delta_ctx_size(u64 base_size){
@@ -92,8 +88,6 @@ delta_apply(Application_Links *app, View_ID view,
     return(result);
 }
 
-////////////////////////////////
-
 function f32
 cubic_reinterpolate(f32 t){
     f32 t2 = t*t;
@@ -125,6 +119,3 @@ DELTA_RULE_SIG(fixed_time_cubic_delta){
     return(result);
 }
 global_const u64 fixed_time_cubic_delta_memory_size = sizeof(f32);
-
-// BOTTOM
-

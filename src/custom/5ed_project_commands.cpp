@@ -1,10 +1,5 @@
-/*
-5ed_project_commands.cpp - commands for loading and using a project.
-*/
+// Commands for loading and using a project.
 
-// TOP
-
-////////////////////////////////
 // NOTE(allen): File Pattern Operators
 
 function Prj_Pattern_List
@@ -163,7 +158,6 @@ prj_open_all_files_with_ext_in_hot(Application_Links *app, String8Array array, P
     prj_open_files_pattern_filter(app, hot, whitelist, blacklist, flags);
 }
 
-////////////////////////////////
 // NOTE(allen): Project Files
 
 function void
@@ -406,7 +400,6 @@ prj_escape_string(Arena *arena, String8 text){
     return(SCu8(out, j));
 }
 
-////////////////////////////////
 // NOTE(allen): Project Operations
 
 function void
@@ -566,7 +559,6 @@ prj_cmd_from_user(Application_Links *app, Variable_Handle prj_var, String8 query
     return(result);
 }
 
-////////////////////////////////
 // NOTE(allen): Commands
 
 CUSTOM_COMMAND_SIG(close_all_code)
@@ -659,7 +651,6 @@ CUSTOM_COMMAND_SIG(load_project)
         String8 path = vars_string_from_var(scratch, path_var);
         b32 recursive = vars_b32_from_var(recursive_var);
         b32 relative = vars_b32_from_var(relative_var);
-        
         
         u32 flags = 0;
         if (recursive){
@@ -791,6 +782,3 @@ PROJECT_FKEY_COMMAND(project_command_F13, 12)
 PROJECT_FKEY_COMMAND(project_command_F14, 13)
 PROJECT_FKEY_COMMAND(project_command_F15, 14)
 PROJECT_FKEY_COMMAND(project_command_F16, 15)
-
-// BOTTOM
-

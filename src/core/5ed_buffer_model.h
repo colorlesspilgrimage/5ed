@@ -1,13 +1,4 @@
-/*
- * Mr. 4th Dimention - Allen Webster
- *
- * 18.03.2017
- *
- * Abstract model for the describing the characters of a buffer.
- *
- */
-
-// TOP
+// Abstract model for the describing the characters of a buffer.
 
 #if !defined(FRED_BUFFER_MODEL_H)
 #define FRED_BUFFER_MODEL_H
@@ -32,6 +23,3 @@ enum{
 };
 
 #endif
-
-// BOTTOM
-

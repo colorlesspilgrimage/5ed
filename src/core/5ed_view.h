@@ -1,13 +1,4 @@
-/*
- * Mr. 4th Dimention - Allen Webster
- *
- * 17.07.2017
- *
- * File editing view for 5ed.
- *
- */
-
-// TOP
+// File editing view for 5ed.
 
 #if !defined(FRED_VIEW_H)
 #define FRED_VIEW_H
@@ -94,6 +85,3 @@ struct Live_Views{
 };
 
 #endif
-
-// BOTTOM
-

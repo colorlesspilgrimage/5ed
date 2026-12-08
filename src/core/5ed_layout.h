@@ -1,13 +1,4 @@
-/*
- * Mr. 4th Dimention - Allen Webster
- *
- * 24.03.2018
- *
- * Panel layout structures
- *
- */
-
-// TOP
+// Panel layout structures.
 
 #if !defined(FRED_LAYOUT_H)
 #define FRED_LAYOUT_H
@@ -72,6 +63,3 @@ struct Layout{
 };
 
 #endif
-
-// BOTTOM
-

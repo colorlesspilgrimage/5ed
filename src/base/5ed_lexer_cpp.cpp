@@ -1,8 +1,4 @@
-/*
- * C++ lexer. Also lexes the .5ed config files.
- */
-
-// TOP
+// C++ lexer. Also lexes the .5ed config files.
 
 // This lexer replaced a generated state machine and gives the same tokens,
 // quirks included (src/base/tests/5ed_lexer_golden_test.cpp checks it):
@@ -17,7 +13,6 @@
 //   not emitted. The call returns true without a token. A later call gives an
 //   EOF token that covers the comment.
 // - A token that ends because the input ends does not count against max.
-
 
 // literal_flags
 enum{
@@ -757,5 +752,3 @@ lex_full_input_cpp(Arena *arena, String_Const_u8 input){
     lex_full_input_cpp_breaks(arena, &list, &state, max_u64);
     return(list);
 }
-
-// BOTTOM

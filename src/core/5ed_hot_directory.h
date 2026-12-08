@@ -1,13 +1,4 @@
-/*
- * Mr. 4th Dimention - Allen Webster
- *
- * 24.01.2018
- *
- * Buffer types
- *
- */
-
-// TOP
+// Hot_Directory data structure.
 
 #if !defined(FRED_HOT_DIRECTORY_H)
 #define FRED_HOT_DIRECTORY_H
@@ -20,6 +11,3 @@ struct Hot_Directory{
 };
 
 #endif
-
-// BOTTOM
-

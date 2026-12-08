@@ -1,8 +1,4 @@
-/*
-5ed_clipboard.cpp - Copy paste commands and clipboard related setup.
-*/
-
-// TOP
+// Copy paste commands and clipboard related setup.
 
 CUSTOM_COMMAND_SIG(clipboard_record_clip)
 {
@@ -12,8 +8,6 @@ CUSTOM_COMMAND_SIG(clipboard_record_clip)
         clipboard_post_internal_only(0, in.event.core.string);
     }
 }
-
-////////////////////////////////
 
 function b32
 clipboard_post_buffer_range(Application_Links *app, i32 clipboard_index, Buffer_ID buffer, Range_i64 range){
@@ -214,8 +208,6 @@ CUSTOM_COMMAND_SIG(clear_clipboard)
     clipboard_clear(0);
 }
 
-////////////////////////////////
-
 CUSTOM_COMMAND_SIG(multi_paste)
 {
     Scratch_Block scratch(app);
@@ -384,7 +376,3 @@ CUSTOM_COMMAND_SIG(multi_paste_interactive_quick)
         multi_paste_interactive_up_down(app, initial_paste_count, clip_count);
     }
 }
-
-
-// BOTTOM
-

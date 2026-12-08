@@ -1,13 +1,4 @@
-/*
- * Mr. 4th Dimention - Allen Webster
- *
- * 22.06.2018
- *
- * Dynamic variable system
- *
- */
-
-// TOP
+// Dynamic variable system types.
 
 #if !defined(FRED_DYNAMIC_VARIABLES_H)
 #define FRED_DYNAMIC_VARIABLES_H
@@ -58,8 +49,6 @@ struct Managed_Arena_Header_List{
     i32 count;
 };
 
-////////////////////////////////
-
 struct Managed_ID_Group{
     Table_Data_u64 name_to_id_table;
     Managed_ID id_counter;
@@ -75,8 +64,6 @@ struct Dynamic_Variable_Block{
     Table_u64_Data id_to_data_table;
 };
 
-////////////////////////////////
-
 struct Dynamic_Workspace{
     Dynamic_Variable_Block var_block;
     Heap heap;
@@ -91,8 +78,6 @@ struct Dynamic_Workspace{
     Managed_Arena_Header_List arena_list;
     i32 total_marker_count;
 };
-
-////////////////////////////////
 
 global_const i32 lifetime_key_reference_per_node = 32;
 
@@ -138,14 +123,9 @@ struct Lifetime_Allocator{
     u32 scope_id_counter;
 };
 
-////////////////////////////////
-
 struct Managed_Object_Ptr_And_Workspace{
     Dynamic_Workspace *workspace;
     Managed_Object_Standard_Header *header;
 };
 
 #endif
-
-// BOTTOM
-

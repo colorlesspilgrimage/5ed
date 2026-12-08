@@ -1,13 +1,4 @@
-/*
- * Mr. 4th Dimention - Allen Webster
- *
- * 03.08.2019
- *
- * Coroutine implementation from thread+mutex+cv
- *
- */
-
-// TOP
+// Coroutines built from a thread, a mutex and a condition variable.
 
 #if !defined(FRED_COROUTINE_H)
 #define FRED_COROUTINE_H
@@ -54,8 +45,6 @@ struct Coroutine_Group{
     Coroutine root;
 };
 
-////////////////////////////////
-
 typedef i32 Coroutine_Pass_Control;
 enum{
     CoroutinePassControl_ExitMe,
@@ -63,5 +52,3 @@ enum{
 };
 
 #endif
-
-// BOTTOM
