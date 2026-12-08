@@ -112,7 +112,9 @@ function void
 git_read_config(Application_Links *app){
     u64 count = def_get_config_u64(app, vars_save_string_lit("git_panel_commit_count"));
     git_config_commit_limit = (count > 0) ? (i32)Min(count, (u64)5000) : 300;
-    git_config_graph = def_get_config_b32(vars_save_string_lit("git_panel_graph"));
+    // A config.5ed from before the key existed has none: the graph is on, as the shipped file says.
+    String_ID graph_key = vars_save_string_lit("git_panel_graph");
+    git_config_graph = vars_is_nil(def_get_config_var(graph_key)) ? true : def_get_config_b32(graph_key);
 }
 
 // Keeps the lines of the main box and the cursor of each box where they were after a refresh:
@@ -727,7 +729,9 @@ git_draw_box_row(Application_Links *app, Git_Panel *panel, Face_ID face, i32 box
             Git_Branch *branch = &list[index];
             Git_Piece pieces[3];
             i32 n = 0;
-            pieces[n++] = {branch->name, branch->is_head ? git_color_staged() : text};
+            // A worktree is named by its folder; the whole path is in the box on the right.
+            String_Const_u8 shown = (panel->branch_tab == GitTab_Worktrees) ? string_front_of_path(branch->name) : branch->name;
+            pieces[n++] = {shown, branch->is_head ? git_color_staged() : text};
             if (panel->branch_tab == GitTab_Local && branch->track.size > 0){
                 pieces[n++] = {push_u8_stringf(scratch, " (%.*s)", string_expand(branch->track)), git_color_hash()};
             }
