@@ -1,8 +1,4 @@
-/*
- * 5ed token types
- */
-
-// TOP
+// Token list helpers.
 
 Range_i64
 Ii64(Token *token){
@@ -105,8 +101,6 @@ token_from_pos(Token_Array *tokens, u64 pos){
     i64 index = token_index_from_pos(tokens, pos);
     return(tokens->tokens + index);
 }
-
-////////////////////////////////
 
 Token_Iterator_Array
 token_iterator_index(u64 user_id, Token *tokens, i64 count, i64 token_index){
@@ -302,8 +296,6 @@ token_it_dec_all(Token_Iterator_List *it){
     return(result);
 }
 
-////////////////////////////////
-
 void
 token_drop_eof(Token_List *list){
     if (list->last != 0){
@@ -318,8 +310,6 @@ token_drop_eof(Token_List *list){
         }
     }
 }
-
-////////////////////////////////
 
 i64
 token_relex_first(Token_Array *tokens, i64 edit_range_first, i64 backup_repeats){
@@ -393,6 +383,3 @@ token_relex(Token_List relex_list, i64 new_pos_to_old_pos_shift, Token *tokens, 
     }
     return(relex);
 }
-
-// BOTTOM
-

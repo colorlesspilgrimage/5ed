@@ -14,5 +14,4 @@ String_Const_u8 E = push_u8_stringf(arena, Ef, __VA_ARGS__); \
 LogEventStr(log_call, arena, B, V, T, E); \
 end_temp(temp_LOG_F); )
 
-
 #endif

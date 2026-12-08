@@ -11,8 +11,6 @@ struct Application_Links{
 };
 void custom_layer_init(Application_Links *app);
 
-////////////////////////////////
-
 typedef u16 ID_Color;
 
 union FColor{
@@ -38,8 +36,6 @@ struct Color_Table{
     i32 count;
 };
 
-////////////////////////////////
-
 typedef u32 Face_ID;
 
 struct Fancy_String{
@@ -64,8 +60,6 @@ struct Fancy_Block{
     Fancy_Line *last;
     i32 line_count;
 };
-
-////////////////////////////////
 
 typedef i32 Buffer_ID;
 

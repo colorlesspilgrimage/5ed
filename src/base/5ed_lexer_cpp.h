@@ -1,8 +1,4 @@
-/*
- * C++ lexer: token sub kinds and the lexer API. The lexer is 5ed_lexer_cpp.cpp.
- */
-
-// TOP
+// C++ lexer: token sub kinds and the lexer API. The lexer is 5ed_lexer_cpp.cpp.
 
 #if !defined(FIVEED_LEXER_CPP_H)
 #define FIVEED_LEXER_CPP_H
@@ -88,5 +84,3 @@ struct Lex_State_Cpp{
 // Lexes at most max tokens (0: no limit) and returns true at the end of the input.
 
 #endif
-
-// BOTTOM

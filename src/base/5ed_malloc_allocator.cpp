@@ -1,8 +1,4 @@
-/*
- * 5ed malloc base allocator
- */
-
-// TOP
+// Base allocator over malloc.
 
 #include <stdlib.h>
 
@@ -40,6 +36,3 @@ make_arena_malloc(u64 chunk_size = KB(16), u64 align = 8){
     Base_Allocator *allocator = get_allocator_malloc();
     return(make_arena(allocator, chunk_size, align));
 }
-
-// BOTTOM
-

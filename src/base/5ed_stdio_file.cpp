@@ -1,13 +1,4 @@
-/*
- * Mr. 4th Dimention - Allen Webster
- *
- * 03.10.2019
- *
- * Basic helpers for C std file handling.
- *
- */
-
-// TOP
+// Basic helpers for C std file handling.
 
 #include <stdio.h>
 
@@ -25,6 +16,3 @@ data_from_file(Arena *arena, FILE *file){
     }
     return(result);
 }
-
-// BOTTOM
-

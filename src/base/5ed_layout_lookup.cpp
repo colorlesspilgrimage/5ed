@@ -1,8 +1,4 @@
-/*
-5ed_layout_lookup.cpp - Implementation of basic lookup routines on line layout data.
-*/
-
-// TOP
+// Implementation of basic lookup routines on line layout data.
 
 i64
 layout_nearest_pos_to_xy(Layout_Item_List list, Vec2_f32 p){
@@ -195,6 +191,3 @@ layout_character_from_pos(Layout_Item_List list, i64 index){
     double_break:;
     return(result);
 }
-
-// BOTTOM
-

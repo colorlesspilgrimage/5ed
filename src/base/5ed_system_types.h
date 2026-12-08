@@ -1,8 +1,4 @@
-/*
- * 5ed_system_types.h - Types relating to the system api.
- */
-
-// TOP
+// Types relating to the system api.
 
 #if !defined(FIVEED_SYSTEM_TYPES_H)
 #define FIVEED_SYSTEM_TYPES_H
@@ -58,6 +54,3 @@ struct Mutex_Lock{
 };
 
 #endif
-
-// BOTTOM
-

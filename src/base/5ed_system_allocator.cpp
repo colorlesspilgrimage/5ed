@@ -1,8 +1,4 @@
-/*
- * System memory base allocator.
- */
-
-// TOP
+// System memory base allocator.
 
 // The platform layer defines these.
 void* system_memory_allocate(u64 size, String_Const_u8 location);
@@ -47,6 +43,3 @@ Arena
 make_arena_system(u64 chunk_size = KB(16), u64 align = 8){
     return(make_arena(get_base_allocator_system(), chunk_size, align));
 }
-
-// BOTTOM
-

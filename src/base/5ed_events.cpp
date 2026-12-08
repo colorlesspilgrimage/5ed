@@ -1,8 +1,4 @@
-/*
- * 5ed event helpers
- */
-
-// TOP
+// Input event helpers.
 
 b32
 has_modifier(Key_Code *mods, i32 count, Key_Code modifier){
@@ -308,8 +304,6 @@ copy_input_event(Arena *arena, Input_Event *event){
     return(result);
 }
 
-////////////////////////////////
-
 String_Const_u8
 stringize_keyboard_event(Arena *arena, Input_Event *event){
     List_String_Const_u8 list = {};
@@ -422,5 +416,3 @@ parse_keyboard_event(Arena *arena, String_Const_u8 text){
     
     return(result);
 }
-
-// BOTTOM

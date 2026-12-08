@@ -1,8 +1,4 @@
-/*
- * 5ed tables
- */
-
-// TOP
+// Hash table template.
 
 #if !defined(FIVEED_TABLES_H)
 #define FIVEED_TABLES_H
@@ -44,5 +40,3 @@ typedef Table<u64, String_Const_u8> Table_u64_Data;
 #define make_table_u64_Data(a,s) make_table__inner<u64, String_Const_u8>((a),(s),file_name_line_number_lit_u8)
 
 #endif
-
-// BOTTOM

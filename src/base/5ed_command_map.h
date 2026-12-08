@@ -1,8 +1,4 @@
-/*
-5ed_command_map.h - Command management types
-*/
-
-// TOP
+// Command management types.
 
 #if !defined(FIVEED_CODEPOINT_MAP_H)
 #define FIVEED_CODEPOINT_MAP_H
@@ -88,7 +84,6 @@ struct Map_Event_Breakdown{
     Key_Code skip_self_mod;
 };
 
-
 #if !defined(MAP_METADATA_ONLY)
 #define MAP_METADATA_ONLY 0
 #endif
@@ -120,11 +115,8 @@ map_set_binding_l(m, map, BindFWrap_(F), InputEventKind_MouseMove, 0, ##__VA_ARG
 #define BindCore(F, K, ...) \
 map_set_binding_l(m, map, BindFWrap_(F), InputEventKind_Core, (K), ##__VA_ARGS__, 0)
 
-
 #if MAP_METADATA_ONLY
 #else
 #endif
 
 #endif
-
-// BOTTOM

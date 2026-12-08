@@ -1,8 +1,4 @@
-/*
-5ed_codepoint_map.cpp - Codepoint map to index
-*/
-
-// TOP
+// Codepoint map to index.
 
 b32
 codepoint_index_map_read(Codepoint_Index_Map *map, u32 codepoint, u16 *index_out){
@@ -66,6 +62,3 @@ font_get_average_glyph_advance_range(Face_Advance_Map *map, Face_Metrics *metric
     result /= (f32)(codepoint_last - codepoint_first + 1);
     return(result);
 }
-
-// BOTTOM
-
