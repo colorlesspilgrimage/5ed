@@ -89,7 +89,13 @@ CUSTOM_COMMAND_SIG(default_view_input_handler)
             continue;
         }
         if (agent == 0){
-            agent_editor_input(app, &input);
+            Git_Panel *git = git_panel_from_view(app, view);
+            if (git != 0 && git_handle_input(app, view, git, &input)){
+                continue;
+            }
+            if (git == 0){
+                agent_editor_input(app, &input);
+            }
         }
         
         // NOTE(allen): Get binding
@@ -153,6 +159,7 @@ default_tick(Application_Links *app, Frame_Info frame_info){
     
     // NOTE: Read what the agents wrote
     agent_tick(app);
+    git_tick(app);
     
     // NOTE(allen): Update fade ranges
     
@@ -401,6 +408,14 @@ default_render_caller(Application_Links *app, Frame_Info frame_info, View_ID vie
     Agent_Session *agent = agent_session_from_buffer(buffer);
     if (agent != 0){
         agent_render(app, agent, view_id, face_id, region, is_active_view);
+        draw_set_clip(app, prev_clip);
+        return;
+    }
+    
+    // NOTE: The git panel draws its boxes in place of the buffer text.
+    Git_Panel *git_pane = git_panel_from_buffer(buffer);
+    if (git_pane != 0){
+        git_render(app, git_pane, view_id, face_id, region, is_active_view);
         draw_set_clip(app, prev_clip);
         return;
     }
@@ -871,6 +886,7 @@ BUFFER_EDIT_RANGE_SIG(default_buffer_edit_range){
 
 BUFFER_HOOK_SIG(default_end_buffer){
     agent_buffer_ended(buffer_id);
+    git_buffer_ended(buffer_id);
     Managed_Scope scope = buffer_get_managed_scope(app, buffer_id);
     Async_Task *lex_task_ptr = scope_attachment(app, scope, buffer_lex_task, Async_Task);
     if (lex_task_ptr != 0){

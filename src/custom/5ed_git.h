@@ -96,4 +96,50 @@ function void git_parse_branches(Git_State *git, String_Const_u8 text);
 function void git_parse_log(Git_State *git, String_Const_u8 text);
 function void git_parse_stash(Git_State *git, String_Const_u8 text);
 
+
+////////////////////////////////
+// The panel (5ed_git_ui.cpp)
+
+#define GIT_BOX_COUNT 5   // Status, Files, Branches, Commits, Stash
+#define GIT_BOX_MAIN 5
+
+struct Git_Cells{
+    i32 x0, y0, x1, y1; // in cells of the panel, x1 and y1 one past
+};
+
+struct Git_Panel{
+    b32 in_use;
+    Buffer_ID buffer;
+    Git_State git;
+    char *dir;       // where the panel was opened: the repository is the one that holds it
+
+    i32 focus;                     // 0 to 4
+    i32 cursor[GIT_BOX_COUNT];     // the selected line of each box
+    i32 scroll[GIT_BOX_COUNT];     // the first line shown
+    i32 page_rows[GIT_BOX_COUNT];  // the lines the box showed at the last draw
+
+    // The main box: the text for the selected line, cut into lines.
+    Arena text_arena;
+    b32 text_ready;
+    b32 main_dirty;               // the selection changed: read the text before the next draw
+    String_Const_u8 *main_lines;
+    i32 main_line_count;
+    i32 main_scroll;
+    i32 main_page_rows;
+    b32 show_help;
+
+    String_Const_u8 message;      // shown in the bar at the bottom until the next key
+    char message_data[256];
+
+    // Where things were drawn last, for the mouse and for refreshing when the panel is entered.
+    View_ID draw_view;
+    Rect_f32 draw_region;
+    f32 cell_w;
+    f32 cell_h;
+    Git_Cells boxes[GIT_BOX_COUNT + 1];
+    b32 was_active;
+};
+
+global Git_Panel git_panel;
+
 #endif

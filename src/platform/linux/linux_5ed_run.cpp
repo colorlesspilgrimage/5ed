@@ -3,10 +3,6 @@
 // `input` (or /dev/null), its output and error are pipes. A program that does not end within
 // the time limit is killed, so a command can never block the editor for long.
 
-#define RUN_OK 0
-#define RUN_CANNOT_START 1
-#define RUN_TIMEOUT 2
-
 function double
 run_now_seconds(void){
     struct timespec ts;

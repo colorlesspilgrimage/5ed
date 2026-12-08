@@ -11,6 +11,8 @@ The file has one list for each **map**. A map is a set of keys that is active in
 | `keys_global` | Every view. |
 | `keys_file` | A text view. It also has everything in `keys_global`. |
 | `keys_code` | A buffer whose extension is in `treat_as_code`. It also has everything in `keys_file`. |
+| `keys_agent` | An [agent pane](agents.md). Only these chords stay with 5ed; every other key goes to the program. |
+| `keys_git` | The [git panel](git.md). Only these chords stay with 5ed; the panel reads the other keys itself. |
 
 Each entry of a list is `{ "command", "Key", "Modifier", ... }`: the name of a command, the name of a key, then any number of modifiers.
 

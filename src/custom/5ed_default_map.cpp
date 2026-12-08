@@ -28,6 +28,7 @@ setup_default_mapping(Mapping *mapping, i64 global_id, i64 file_id, i64 code_id)
     Bind(execute_any_cli,               KeyCode_Z, KeyCode_Alt);
     Bind(execute_previous_cli,          KeyCode_Z, KeyCode_Alt, KeyCode_Shift);
     Bind(agent_open,                    KeyCode_A, KeyCode_Alt);
+    Bind(git_open,                      KeyCode_G, KeyCode_Alt);
     Bind(command_lister,                KeyCode_X, KeyCode_Alt);
     Bind(project_command_lister,        KeyCode_X, KeyCode_Alt, KeyCode_Shift);
     Bind(quick_swap_buffer,             KeyCode_BackwardSlash, KeyCode_Alt);
@@ -155,5 +156,14 @@ setup_default_mapping(Mapping *mapping, i64 global_id, i64 file_id, i64 code_id)
     Bind(agent_scroll_page_down,        KeyCode_PageDown, KeyCode_Shift);
     Bind(agent_close,                   KeyCode_W, KeyCode_Control, KeyCode_Shift);
     Bind(agent_open,                    KeyCode_A, KeyCode_Alt);
+    Bind(git_open,                      KeyCode_G, KeyCode_Alt);
+    Bind(exit_5ed,                      KeyCode_F4, KeyCode_Alt);
+    
+    // The git panel takes every other key itself.
+    SelectMap(vars_save_string_lit("keys_git"));
+    Bind(change_active_panel,           KeyCode_Comma, KeyCode_Control);
+    Bind(change_active_panel_backwards, KeyCode_Comma, KeyCode_Control, KeyCode_Shift);
+    Bind(agent_open,                    KeyCode_A, KeyCode_Alt);
+    Bind(git_open,                      KeyCode_G, KeyCode_Alt);
     Bind(exit_5ed,                      KeyCode_F4, KeyCode_Alt);
 }

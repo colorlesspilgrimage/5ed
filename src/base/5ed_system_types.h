@@ -37,6 +37,11 @@ struct Pty_Handles{
 
 // A recursive watch for files written under a directory, for the agent panes. The fields are the
 // platform's.
+// system_run_capture results.
+#define RUN_OK 0
+#define RUN_CANNOT_START 1
+#define RUN_TIMEOUT 2
+
 struct Dir_Watch{
     b32 active; // system_dirwatch_open succeeded and system_dirwatch_close has not run
     i32 fd;

@@ -34,6 +34,7 @@ Works in every view, also in a lister or the build panel.
 | `Alt+Z` | `execute_any_cli` | Queries for an output buffer name and system command, runs the system command as a CLI and prints the output to the specified buffer. |
 | `Alt+Shift+Z` | `execute_previous_cli` | If the command execute_any_cli has already been used, this will execute a CLI reusing the most recent buffer name and command. |
 | `Alt+A` | `agent_open` | Opens an interactive list of the agents in config.5ed and starts the one you choose in a panel on the right. An agent that is already running is shown again, not started twice. |
+| `Alt+G` | `git_open` | Opens the git panel for the repository that holds the file you are editing (or the project directory), in a panel on the right: boxes for the status, files, branches, commits and stashes, and the diff or log of the selected line. j and k move, Tab and 1 to 5 change box, Enter opens a file, R reads the repository again, ? lists the keys and q closes it. Used in the panel, it closes it. |
 | `Alt+X` | `command_lister` | Opens an interactive list of all registered commands. |
 | `Alt+Shift+X` | `project_command_lister` | Open a lister of all commands in the currently loaded project. |
 | `Alt+BackwardSlash` | `quick_swap_buffer` | Change to the most recently used buffer in this view - or to the top of the buffer stack if the most recent doesn't exist anymore |

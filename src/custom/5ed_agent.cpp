@@ -232,6 +232,13 @@ agent_any_running(void){
     return(false);
 }
 
+// A panel that shows an agent or the git panel is not an editor panel.
+function b32
+agent_is_special_pane(Application_Links *app, View_ID view){
+    Buffer_ID buffer = view_get_buffer(app, view, Access_Always);
+    return(agent_session_from_buffer(buffer) != 0 || (git_panel.in_use && git_panel.buffer == buffer));
+}
+
 // Remembers the editor panel the user was last in.
 function void
 agent_track_editor_view(Application_Links *app){
@@ -240,7 +247,7 @@ agent_track_editor_view(Application_Links *app){
         agent_follow_ready = true;
     }
     View_ID active = get_active_view(app, Access_Always);
-    if (active != 0 && !view_get_is_passive(app, active) && agent_session_from_view(app, active) == 0){
+    if (active != 0 && !view_get_is_passive(app, active) && !agent_is_special_pane(app, active)){
         agent_editor_view = active;
     }
 }
@@ -248,10 +255,10 @@ agent_track_editor_view(Application_Links *app){
 function View_ID
 agent_find_editor_view(Application_Links *app){
     View_ID view = agent_editor_view;
-    if (view == 0 || api_view(app, view) == 0 || agent_session_from_view(app, view) != 0){
+    if (view == 0 || api_view(app, view) == 0 || agent_is_special_pane(app, view)){
         view = 0;
         for (View_ID it = get_view_next(app, 0, Access_Always); it != 0; it = get_view_next(app, it, Access_Always)){
-            if (!view_get_is_passive(app, it) && agent_session_from_view(app, it) == 0){
+            if (!view_get_is_passive(app, it) && !agent_is_special_pane(app, it)){
                 view = it;
                 break;
             }

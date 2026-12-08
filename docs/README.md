@@ -14,6 +14,7 @@
 | [Code index](code-index.md) | What is indexed, `jump_to_definition_at_cursor`, the definition lister |
 | [Projects](projects.md) | `project.5ed`, `build.sh`, the F-key commands |
 | [Agent panes](agents.md) | Run Claude Code, Codex or another tool in a pane next to the editor |
+| [Git panel](git.md) | A LazyGit-style panel: status, files, branches, commits, stashes and their diffs |
 | [Default keys](keys.md) | The shipped key bindings (generated) |
 | [Commands](commands.md) | All commands and what they do (generated) |
 

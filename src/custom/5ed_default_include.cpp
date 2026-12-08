@@ -33,6 +33,7 @@
 #include "custom/5ed_combined_write_commands.h"
 #include "custom/5ed_search_list.h"
 #include "custom/5ed_agent.h"
+#include "custom/5ed_git.h"
 
 #include "custom/5ed_async_tasks.cpp"
 
@@ -71,7 +72,9 @@
 #include "custom/5ed_combined_write_commands.cpp"
 #include "custom/5ed_variables.cpp"
 #include "custom/5ed_search_list.cpp"
+#include "custom/5ed_git.cpp"
 #include "custom/5ed_agent.cpp"
+#include "custom/5ed_git_ui.cpp"
 
 #include "custom/5ed_default_hooks.cpp"
 
