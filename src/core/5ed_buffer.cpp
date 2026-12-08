@@ -370,24 +370,49 @@ buffer_remeasure_starts(Thread_Context *tctx, Gap_Buffer *buffer, Batch_Edit *ba
     
     i64 *array = buffer->line_starts;
     
-    for (Line_Move *node = moves;
-         node != 0;
-         node = node->next){
-        if (node->kind == LineMove_ShiftOldValues){
+    // The moves are in the reverse of the order of the edits. A move that
+    // shifts lines to higher indices must run after the moves of the lines
+    // above it, and one that shifts to lower indices after the moves of the
+    // lines below it, or it overwrites starts that were not moved yet. The
+    // destinations never overlap, and a move of one direction never reads what a
+    // move of the other writes. So the first pass runs the moves in the
+    // reverse order and takes the moves to higher indices (and the ones that
+    // stay in place), the second runs the rest in the order of the edits.
+    i32 move_count = 0;
+    for (Line_Move *node = moves; node != 0; node = node->next){
+        move_count += 1;
+    }
+    Line_Move **in_edit_order = push_array(scratch, Line_Move*, move_count + 1);
+    {
+        i32 index = move_count;
+        for (Line_Move *node = moves; node != 0; node = node->next){
+            index -= 1;
+            in_edit_order[index] = node;
+        }
+    }
+    for (i32 pass = 0; pass < 2; pass += 1){
+        for (i32 i = 0; i < move_count; i += 1){
+            Line_Move *node = (pass == 0)?(in_edit_order[move_count - 1 - i]):(in_edit_order[i]);
+            if (node->kind != LineMove_ShiftOldValues){
+                continue;
+            }
             i64 line_index_shift = node->new_line_first - node->old_line_first;
+            if ((pass == 0) != (line_index_shift >= 0)){
+                continue;
+            }
             i64 move_text_shift = node->text_shift;
             if (line_index_shift > 0){
-                for (i64 i = node->old_line_opl - 1;
-                     i >= node->old_line_first;
-                     i -= 1){
-                    array[i + line_index_shift] = array[i] + move_text_shift;
+                for (i64 j = node->old_line_opl - 1;
+                     j >= node->old_line_first;
+                     j -= 1){
+                    array[j + line_index_shift] = array[j] + move_text_shift;
                 }
             }
             else{
-                for (i64 i = node->old_line_first;
-                     i < node->old_line_opl;
-                     i += 1){
-                    array[i + line_index_shift] = array[i] + move_text_shift;
+                for (i64 j = node->old_line_first;
+                     j < node->old_line_opl;
+                     j += 1){
+                    array[j + line_index_shift] = array[j] + move_text_shift;
                 }
             }
         }
