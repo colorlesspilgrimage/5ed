@@ -85,6 +85,11 @@ lalt_lctrl_is_altgr = false;
 // at the change. Any key or click in an editor panel turns it off. agent_follow_toggle turns it on.
 agent_follow_edits = false;
 
+// Open the text files that an agent writes and that are not open yet. It watches the directory the
+// agent runs in and the directories below it, except those that start with '.' and node_modules.
+// A file the pane opened once is not opened again after you close it.
+agent_open_touched_files = false;
+
 // Agent panes (Alt+A): a coding agent runs in a pane beside the editor, and you watch it edit
 // your files. Each agent has a command and, if you want them, args, cwd (relative to the
 // project directory) and env. These two start the programs "claude" and "codex" if they are installed.

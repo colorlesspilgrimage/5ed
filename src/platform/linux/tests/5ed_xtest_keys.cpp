@@ -8,6 +8,12 @@
 // A key is a name, or modifiers joined to a name with '+'. Examples:
 //   Z   ctrl+s   alt+F4   Return   ctrl+shift+s
 // "type:text" types the characters of text (letters, digits, space, _ . / -).
+// "mouse:move:X,Y" moves the pointer to the window position X,Y. "mouse:down:N", "mouse:up:N" and
+// "mouse:click:N" press, release and click button N (1 left, 2 middle, 3 right).
+// "mouse:wheel:up" and "mouse:wheel:down" turn the wheel one step. "mouse:double:N" and
+// "mouse:triple:N" click quickly two and three times. The positions are of the screen, which is
+// the window position when the window is at 0,0, as it is under Xvfb with no window manager.
+// "hold:shift" (or ctrl, alt) presses a modifier and keeps it down, until "release:shift".
 // "wait-window" waits up to 60 s for a viewable top-level window and gives it
 // the input focus. Keys sent before the window is mapped go to the root window
 // and are lost, so a test sends this before its first key.
@@ -25,6 +31,8 @@
 #include <unistd.h>
 
 extern "C" int XTestFakeKeyEvent(Display *display, unsigned int keycode, int is_press, unsigned long delay);
+extern "C" int XTestFakeMotionEvent(Display *display, int screen, int x, int y, unsigned long delay);
+extern "C" int XTestFakeButtonEvent(Display *display, unsigned int button, int is_press, unsigned long delay);
 extern "C" int XTestQueryExtension(Display *display, int *event_base, int *error_base, int *major, int *minor);
 
 static void
@@ -107,7 +115,84 @@ send_text(Display *dpy, const char *text){
 }
 
 static int
+send_mouse(Display *dpy, char *spec){
+    char *what = spec + 6;
+    if (strncmp(what, "move:", 5) == 0){
+        int x = 0;
+        int y = 0;
+        if (sscanf(what + 5, "%d,%d", &x, &y) != 2){
+            fprintf(stderr, "xtest_keys: bad position in '%s'\n", spec);
+            return(1);
+        }
+        XTestFakeMotionEvent(dpy, DefaultScreen(dpy), x, y, 0);
+        XFlush(dpy);
+        return(0);
+    }
+    if (strncmp(what, "wheel:", 6) == 0){
+        unsigned int button = (strcmp(what + 6, "up") == 0) ? 4 : 5;
+        XTestFakeButtonEvent(dpy, button, 1, 0);
+        XTestFakeButtonEvent(dpy, button, 0, 0);
+        XFlush(dpy);
+        return(0);
+    }
+    int clicks = 0;
+    int down = 0;
+    int up = 0;
+    char *number = 0;
+    if (strncmp(what, "down:", 5) == 0){ down = 1; number = what + 5; }
+    else if (strncmp(what, "up:", 3) == 0){ up = 1; number = what + 3; }
+    else if (strncmp(what, "click:", 6) == 0){ clicks = 1; number = what + 6; }
+    else if (strncmp(what, "double:", 7) == 0){ clicks = 2; number = what + 7; }
+    else if (strncmp(what, "triple:", 7) == 0){ clicks = 3; number = what + 7; }
+    if (number == 0 || atoi(number) < 1 || atoi(number) > 3){
+        fprintf(stderr, "xtest_keys: bad mouse action '%s'\n", spec);
+        return(1);
+    }
+    unsigned int button = (unsigned int)atoi(number);
+    if (down){
+        XTestFakeButtonEvent(dpy, button, 1, 0);
+    }
+    if (up){
+        XTestFakeButtonEvent(dpy, button, 0, 0);
+    }
+    for (int i = 0; i < clicks; i += 1){
+        XTestFakeButtonEvent(dpy, button, 1, 0);
+        XFlush(dpy);
+        usleep(40*1000);
+        XTestFakeButtonEvent(dpy, button, 0, 0);
+        XFlush(dpy);
+        usleep(40*1000);
+    }
+    XFlush(dpy);
+    return(0);
+}
+
+static int
+send_hold(Display *dpy, char *spec, int down){
+    char *name = spec + (down ? 5 : 8);
+    KeySym sym = NoSymbol;
+    if (strcmp(name, "ctrl") == 0){ sym = XK_Control_L; }
+    else if (strcmp(name, "alt") == 0){ sym = XK_Alt_L; }
+    else if (strcmp(name, "shift") == 0){ sym = XK_Shift_L; }
+    else{
+        fprintf(stderr, "xtest_keys: unknown modifier '%s'\n", name);
+        return(1);
+    }
+    press(dpy, XKeysymToKeycode(dpy, sym), down);
+    return(0);
+}
+
+static int
 send_key(Display *dpy, char *spec){
+    if (strncmp(spec, "hold:", 5) == 0){
+        return(send_hold(dpy, spec, 1));
+    }
+    if (strncmp(spec, "release:", 8) == 0){
+        return(send_hold(dpy, spec, 0));
+    }
+    if (strncmp(spec, "mouse:", 6) == 0){
+        return(send_mouse(dpy, spec));
+    }
     if (strncmp(spec, "type:", 5) == 0){
         return(send_text(dpy, spec + 5));
     }

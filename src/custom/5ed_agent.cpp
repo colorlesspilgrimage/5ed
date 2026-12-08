@@ -56,6 +56,9 @@ agent_free_string_list(char **list){
 
 function void
 agent_stop_program(Agent_Session *session){
+    system_dirwatch_close(&session->watch);
+    session->watch_tried = false;
+    session->mouse_button = 0;
     if (session->started){
         system_pty_close(&session->pty);
         session->started = false;
@@ -73,6 +76,9 @@ agent_release_session(Agent_Session *session){
     agent_free_string_list(session->env);
     free(session->cwd);
     free(session->queue);
+    for (i32 i = 0; i < session->touched_count; i += 1){
+        free(session->touched[i]);
+    }
     block_zero_struct(session);
 }
 
@@ -352,6 +358,11 @@ agent_start_program(Agent_Session *session, i32 cols, i32 rows){
     session->scroll = 0;
     session->queue_size = 0;
     session->exited = false;
+    session->watch_tried = false;
+    session->watch_told = false;
+    session->sel_active = false;
+    session->sel_dragging = false;
+    session->mouse_button = 0;
     if (system_pty_open(session->cwd, session->args, session->env, cols, rows, &session->pty)){
         session->started = true;
     }
@@ -362,12 +373,73 @@ agent_start_program(Agent_Session *session, i32 cols, i32 rows){
     }
 }
 
+// Opens the text files the program writes, when agent_open_touched_files is true. The watch starts
+// with the program and covers its working directory. A file that is open is reloaded by the
+// reload code, so only the ones that are not open come here. A file that the pane opened once
+// is not opened again after the user closes it.
+function void
+agent_open_touched(Application_Links *app, Agent_Session *session){
+    if (!session->watch.active){
+        if (session->watch_tried || session->cwd == 0 ||
+            !def_get_config_b32(vars_save_string_lit("agent_open_touched_files"))){
+            return;
+        }
+        session->watch_tried = true;
+        if (!system_dirwatch_open(session->cwd, &session->watch)){
+            return;
+        }
+    }
+    i32 handled = 0;
+    char path[4096];
+    while (handled < 32 && system_dirwatch_next(&session->watch, path, sizeof(path))){
+        handled += 1;
+        String_Const_u8 name = SCu8((u8*)path);
+        if (get_buffer_by_file_name(app, name, Access_Always) != 0){
+            continue;
+        }
+        b32 seen = false;
+        for (i32 i = 0; i < session->touched_count; i += 1){
+            if (strcmp(session->touched[i], path) == 0){
+                seen = true;
+                break;
+            }
+        }
+        if (seen){
+            continue;
+        }
+        if (session->touched_count >= AGENT_MAX_TOUCHED_FILES){
+            if (!session->watch_told){
+                session->watch_told = true;
+                print_message(app, string_u8_litexpr("agent: it wrote more files than the pane opens (32). The rest are not opened.\n"));
+            }
+            continue;
+        }
+        Buffer_ID buffer = create_buffer(app, name, BufferCreate_NeverNew|BufferCreate_JustChangedFile);
+        if (buffer == 0){
+            continue;
+        }
+        session->touched[session->touched_count] = strdup(path);
+        session->touched_count += 1;
+        Scratch_Block scratch(app);
+        print_message(app, push_u8_stringf(scratch, "agent %s: opened %s\n", session->name, path));
+        agent_follow_to(app, buffer, Ii64((i64)0, (i64)0));
+    }
+    if (handled == 32){
+        animate_in_n_milliseconds(app, 0);
+    }
+    if (session->watch.truncated && !session->watch_told){
+        session->watch_told = true;
+        print_message(app, string_u8_litexpr("agent: there are too many directories to watch. Files in some of them are not opened.\n"));
+    }
+}
+
 function void
 agent_pump(Application_Links *app, Agent_Session *session){
     if (!session->started){
         return;
     }
     Scratch_Block scratch(app);
+    agent_open_touched(app, session);
     u8 *buffer = push_array(scratch, u8, AGENT_READ_PER_TICK);
     u32 got = system_pty_read(&session->pty, buffer, AGENT_READ_PER_TICK);
     if (got > 0){
@@ -388,6 +460,9 @@ agent_pump(Application_Links *app, Agent_Session *session){
             term_feed(&session->term, buffer, rest);
         }
         session->exited = true;
+        // What it wrote just before it exited.
+        agent_open_touched(app, session);
+        system_dirwatch_close(&session->watch);
         char message[160];
         snprintf(message, sizeof(message),
                  "\r\n\x1b[2m[%s exited with code %d. Enter starts it again, Control+Shift+W closes the pane.]\x1b[0m\r\n",
@@ -489,6 +564,17 @@ agent_utf8_from_code(u32 code, u8 *out){
     return(4);
 }
 
+// The ends of the selection in order.
+function void
+agent_selection_ends(Agent_Session *session, i64 *lo_id, i32 *lo_col, i64 *hi_id, i32 *hi_col){
+    b32 a_first = (session->sel_a_id < session->sel_b_id ||
+                   (session->sel_a_id == session->sel_b_id && session->sel_a_col <= session->sel_b_col));
+    *lo_id = a_first ? session->sel_a_id : session->sel_b_id;
+    *lo_col = a_first ? session->sel_a_col : session->sel_b_col;
+    *hi_id = a_first ? session->sel_b_id : session->sel_a_id;
+    *hi_col = a_first ? session->sel_b_col : session->sel_a_col;
+}
+
 function void
 agent_render(Application_Links *app, Agent_Session *session, View_ID view_id, Face_ID face_id,
              Rect_f32 region, b32 is_active_view){
@@ -524,6 +610,26 @@ agent_render(Application_Links *app, Agent_Session *session, View_ID view_id, Fa
     Term *term = &session->term;
 
     session->scroll = clamp(0, session->scroll, term_scrollback_count(term));
+    if (session->size_view == view_id){
+        session->draw_view = view_id;
+        session->draw_region = region;
+        session->cell_w = cell_w;
+        session->cell_h = cell_h;
+    }
+    // A selection made on the other screen is not shown. The program switched screens.
+    if (session->sel_active && session->sel_alt != (term->using_alt != 0)){
+        session->sel_active = false;
+        session->sel_dragging = false;
+    }
+    i64 sel_lo_id = 0;
+    i64 sel_hi_id = 0;
+    i32 sel_lo_col = 0;
+    i32 sel_hi_col = 0;
+    if (session->sel_active){
+        agent_selection_ends(session, &sel_lo_id, &sel_lo_col, &sel_hi_id, &sel_hi_col);
+    }
+    ARGB_Color select_bg = fcolor_resolve(fcolor_id(defcolor_highlight));
+    ARGB_Color select_fg = fcolor_resolve(fcolor_id(defcolor_at_highlight));
 
     ARGB_Color default_fg = fcolor_resolve(fcolor_id(defcolor_text_default));
     ARGB_Color default_bg = fcolor_resolve(fcolor_id(defcolor_back));
@@ -540,6 +646,25 @@ agent_render(Application_Links *app, Agent_Session *session, View_ID view_id, Fa
         }
         width = Min(width, draw_cols);
         f32 y = region.y0 + r*cell_h;
+
+        // The selected columns of this row, or none.
+        i32 sel_first = 0;
+        i32 sel_last = -1;
+        if (session->sel_active){
+            i64 id = term_line_id(term, r, session->scroll);
+            if (id >= sel_lo_id && id <= sel_hi_id){
+                sel_first = (id == sel_lo_id) ? sel_lo_col : 0;
+                sel_last = (id == sel_hi_id) ? sel_hi_col : width - 1;
+                sel_first = clamp(0, sel_first, width - 1);
+                sel_last = clamp(0, sel_last, width - 1);
+                if (sel_first > 0 && (cells[sel_first].attr & TermAttr_WideTail) != 0){
+                    sel_first -= 1;
+                }
+                if (sel_last + 1 < width && (cells[sel_last + 1].attr & TermAttr_WideTail) != 0){
+                    sel_last += 1;
+                }
+            }
+        }
 
         // Backgrounds, in runs.
         for (i32 c = 0; c < width; ){
@@ -564,6 +689,10 @@ agent_render(Application_Links *app, Agent_Session *session, View_ID view_id, Fa
             c = end;
         }
 
+        if (sel_first <= sel_last){
+            draw_rectangle(app, Rf32(region.x0 + sel_first*cell_w, y, region.x0 + (sel_last + 1)*cell_w, y + cell_h), 0.f, select_bg);
+        }
+
         // Characters.
         for (i32 c = 0; c < width; c += 1){
             Term_Cell *cell = &cells[c];
@@ -579,6 +708,9 @@ agent_render(Application_Links *app, Agent_Session *session, View_ID view_id, Fa
             ARGB_Color bg = inverse ? agent_resolve_color(cell->fg, default_fg, false) : agent_resolve_color(cell->bg, default_bg, false);
             if ((cell->attr & TermAttr_Dim) != 0){
                 fg = agent_blend(fg, bg);
+            }
+            if (c >= sel_first && c <= sel_last){
+                fg = select_fg;
             }
             f32 x = region.x0 + c*cell_w;
             if (cell->ch != 0 && cell->ch != ' ' && (cell->attr & TermAttr_Hidden) == 0){
@@ -647,8 +779,13 @@ function u32
 agent_mods_from_event(Input_Event *event){
     u32 mods = 0;
     Input_Modifier_Set *set = 0;
-    if (event->kind == InputEventKind_KeyStroke){
-        set = &event->key.modifiers;
+    switch (event->kind){
+        case InputEventKind_KeyStroke: set = &event->key.modifiers; break;
+        case InputEventKind_MouseButton:
+        case InputEventKind_MouseButtonRelease: set = &event->mouse.modifiers; break;
+        case InputEventKind_MouseWheel: set = &event->mouse_wheel.modifiers; break;
+        case InputEventKind_MouseMove: set = &event->mouse_move.modifiers; break;
+        default: break;
     }
     if (set != 0){
         if (has_modifier(set, KeyCode_Shift)){
@@ -683,6 +820,144 @@ agent_restart(Application_Links *app, Agent_Session *session){
     animate_in_n_milliseconds(app, 0);
 }
 
+// The cell of the program's screen under a point of the window. Returns false when the point is
+// outside the screen. With clamp_inside, a point outside gives the nearest cell and true.
+function b32
+agent_cell_at(Agent_Session *session, Vec2_i32 p, b32 clamp_inside, i32 *col, i32 *row){
+    if (session->draw_view == 0 || session->cell_w < 1.f || session->cell_h < 1.f || !session->term_ready){
+        return(false);
+    }
+    Rect_f32 r = session->draw_region;
+    f32 fx = ((f32)p.x - r.x0)/session->cell_w;
+    f32 fy = ((f32)p.y - r.y0)/session->cell_h;
+    i32 cx = (fx < 0.f) ? -1 : (i32)fx;
+    i32 cy = (fy < 0.f) ? -1 : (i32)fy;
+    i32 cols = session->term.cols;
+    i32 rows = session->term.rows;
+    b32 inside = (cx >= 0 && cx < cols && cy >= 0 && cy < rows);
+    if (!inside && !clamp_inside){
+        return(false);
+    }
+    *col = clamp(0, cx, cols - 1);
+    *row = clamp(0, cy, rows - 1);
+    return(true);
+}
+
+function b32
+agent_mouse_reporting(Agent_Session *session, u32 mods){
+    return(session->term_ready && session->started && !session->exited &&
+           session->term.mouse_mode != 0 && (mods & TermMod_Shift) == 0);
+}
+
+function void
+agent_report_mouse(Agent_Session *session, i32 kind, i32 button, u32 mods, i32 col, i32 row){
+    u8 out[64];
+    u32 n = term_encode_mouse(&session->term, kind, button, mods, col, row, out, sizeof(out));
+    if (n > 0){
+        session->scroll = 0;
+        agent_send(session, out, n);
+    }
+}
+
+function void
+agent_select_clear(Agent_Session *session){
+    session->sel_active = false;
+    session->sel_dragging = false;
+}
+
+// A press of the left button that the program does not get: starts a selection by characters, or
+// by words with a second click quickly after the first, or by lines with a third.
+function void
+agent_select_start(Agent_Session *session, i32 col, i32 row){
+    Term *term = &session->term;
+    i64 id = term_line_id(term, row, session->scroll);
+    u64 now = system_now_time();
+    if (now - session->click_time < AGENT_DOUBLE_CLICK_US && id == session->click_id &&
+        abs(col - session->click_col) <= 1){
+        session->click_count = (session->click_count % 3) + 1;
+    }
+    else{
+        session->click_count = 1;
+    }
+    session->click_time = now;
+    session->click_id = id;
+    session->click_col = col;
+
+    i32 width = 0;
+    Term_Cell *cells = term_line_by_id(term, id, &width);
+    session->sel_active = true;
+    session->sel_dragging = true;
+    session->sel_alt = (term->using_alt != 0);
+    session->sel_mode = 0;
+    session->sel_a_id = id;
+    session->sel_a_col = col;
+    session->sel_b_id = id;
+    session->sel_b_col = col;
+    session->sel_anchor_id = id;
+    session->sel_anchor_first = col;
+    session->sel_anchor_last = col;
+    if (cells != 0 && width > 0 && session->click_count >= 2){
+        if (session->click_count == 2){
+            i32 first = 0;
+            i32 last = 0;
+            term_word_range(cells, width, col, &first, &last);
+            session->sel_mode = 1;
+            session->sel_anchor_first = first;
+            session->sel_anchor_last = last;
+        }
+        else{
+            session->sel_mode = 2;
+            session->sel_anchor_first = 0;
+            session->sel_anchor_last = width - 1;
+        }
+        session->sel_a_col = session->sel_anchor_first;
+        session->sel_b_col = session->sel_anchor_last;
+    }
+}
+
+// The mouse moved to a cell while the left button is down.
+function void
+agent_select_extend(Agent_Session *session, i32 col, i32 row){
+    Term *term = &session->term;
+    i64 id = term_line_id(term, row, session->scroll);
+    i32 width = 0;
+    Term_Cell *cells = term_line_by_id(term, id, &width);
+    if (session->sel_mode == 0 || cells == 0 || width <= 0){
+        session->sel_b_id = id;
+        session->sel_b_col = col;
+        return;
+    }
+    if (session->sel_mode == 1){
+        i32 first = 0;
+        i32 last = 0;
+        term_word_range(cells, width, col, &first, &last);
+        b32 before = (id < session->sel_anchor_id || (id == session->sel_anchor_id && col < session->sel_anchor_first));
+        session->sel_a_id = session->sel_anchor_id;
+        if (before){
+            session->sel_a_col = session->sel_anchor_last;
+            session->sel_b_id = id;
+            session->sel_b_col = first;
+        }
+        else{
+            session->sel_a_col = session->sel_anchor_first;
+            session->sel_b_id = id;
+            session->sel_b_col = last;
+        }
+        return;
+    }
+    session->sel_a_id = session->sel_anchor_id;
+    if (id < session->sel_anchor_id){
+        session->sel_a_col = session->sel_anchor_last;
+        session->sel_b_id = id;
+        session->sel_b_col = 0;
+    }
+    else{
+        session->sel_a_col = 0;
+        session->sel_b_id = id;
+        session->sel_b_col = width - 1;
+    }
+}
+
 // Handles an input event of a view that shows an agent. Returns false when the event is not for
 // the program: then the caller treats it as it would in any panel.
 function b32
@@ -714,6 +989,7 @@ agent_handle_input(Application_Links *app, View_ID view, Agent_Session *session,
             u32 n = term_encode_key(&session->term, event->key.code, agent_mods_from_event(event), out, sizeof(out));
             if (n > 0){
                 session->scroll = 0;
+                agent_select_clear(session);
                 agent_send(session, out, n);
             }
             else{
@@ -727,6 +1003,7 @@ agent_handle_input(Application_Links *app, View_ID view, Agent_Session *session,
         {
             if (session->term_ready && !session->exited){
                 session->scroll = 0;
+                agent_select_clear(session);
                 agent_send_text(session, event->text.string);
             }
             return(true);
@@ -741,6 +1018,18 @@ agent_handle_input(Application_Links *app, View_ID view, Agent_Session *session,
                     if (control){
                         // Control and the wheel change the size of the text everywhere.
                         return(false);
+                    }
+                    u32 mods = agent_mods_from_event(event);
+                    if (agent_mouse_reporting(session, mods)){
+                        // The program asked for the mouse: it gets the wheel too, as buttons 4 and 5.
+                        i32 col = 0;
+                        i32 row = 0;
+                        if (view == session->size_view &&
+                            agent_cell_at(session, event->mouse_wheel.p, false, &col, &row)){
+                            agent_report_mouse(session, (mouse.wheel > 0) ? TermMouse_WheelDown : TermMouse_WheelUp,
+                                               -1, mods, col, row);
+                        }
+                        return(true);
                     }
                     i32 lines = (mouse.wheel > 0) ? -3 : 3;
                     if (session->term.using_alt){
@@ -760,10 +1049,104 @@ agent_handle_input(Application_Links *app, View_ID view, Agent_Session *session,
         }break;
 
         case InputEventKind_MouseButton:
+        {
+            i32 button = -1;
+            switch (event->mouse.code){
+                case MouseCode_Left: button = 0; break;
+                case MouseCode_Middle: button = 1; break;
+                case MouseCode_Right: button = 2; break;
+            }
+            i32 col = 0;
+            i32 row = 0;
+            if (button < 0 || view != session->size_view ||
+                !agent_cell_at(session, event->mouse.p, false, &col, &row)){
+                return(true);
+            }
+            u32 mods = agent_mods_from_event(event);
+            if (agent_mouse_reporting(session, mods)){
+                // The program asked for the mouse. Hold Shift to select text instead.
+                agent_select_clear(session);
+                session->mouse_button = button + 1;
+                session->last_cell_x = col;
+                session->last_cell_y = row;
+                agent_report_mouse(session, TermMouse_Press, button, mods, col, row);
+            }
+            else if (button == 0){
+                agent_select_start(session, col, row);
+            }
+            return(true);
+        }break;
+
         case InputEventKind_MouseButtonRelease:
+        {
+            i32 button = -1;
+            switch (event->mouse.code){
+                case MouseCode_Left: button = 0; break;
+                case MouseCode_Middle: button = 1; break;
+                case MouseCode_Right: button = 2; break;
+            }
+            if (button >= 0 && session->mouse_button == button + 1){
+                session->mouse_button = 0;
+                i32 col = session->last_cell_x;
+                i32 row = session->last_cell_y;
+                agent_cell_at(session, event->mouse.p, true, &col, &row);
+                if (session->started && !session->exited){
+                    agent_report_mouse(session, TermMouse_Release, button, agent_mods_from_event(event), col, row);
+                }
+            }
+            else if (button == 0 && session->sel_dragging){
+                session->sel_dragging = false;
+                // A click with no drag is not a selection.
+                if (session->sel_mode == 0 && session->sel_a_id == session->sel_b_id &&
+                    session->sel_a_col == session->sel_b_col){
+                    session->sel_active = false;
+                }
+            }
+            return(true);
+        }break;
+
         case InputEventKind_MouseMove:
         {
-            // 5ed does not report the mouse to the program, and has no selection in the pane.
+            if (!session->term_ready || view != session->size_view){
+                return(true);
+            }
+            u32 mods = agent_mods_from_event(event);
+            Vec2_i32 p = event->mouse_move.p;
+            if (session->mouse_button != 0){
+                // A button that the program was told is down: report the drag.
+                i32 col = 0;
+                i32 row = 0;
+                if (agent_cell_at(session, p, true, &col, &row) &&
+                    (col != session->last_cell_x || row != session->last_cell_y)){
+                    session->last_cell_x = col;
+                    session->last_cell_y = row;
+                    agent_report_mouse(session, TermMouse_Motion, session->mouse_button - 1, mods, col, row);
+                }
+            }
+            else if (session->sel_dragging){
+                // Above or below the screen, the picture scrolls to follow the mouse.
+                if ((f32)p.y < session->draw_region.y0){
+                    agent_scroll_by(session, 1);
+                }
+                else if ((f32)p.y >= session->draw_region.y1){
+                    agent_scroll_by(session, -1);
+                }
+                i32 col = 0;
+                i32 row = 0;
+                if (agent_cell_at(session, p, true, &col, &row)){
+                    agent_select_extend(session, col, row);
+                }
+            }
+            else if (agent_mouse_reporting(session, mods) && session->term.mouse_mode == 1003){
+                i32 col = 0;
+                i32 row = 0;
+                if (agent_cell_at(session, p, false, &col, &row) &&
+                    (col != session->last_cell_x || row != session->last_cell_y)){
+                    session->last_cell_x = col;
+                    session->last_cell_y = row;
+                    agent_report_mouse(session, TermMouse_Motion, -1, mods, col, row);
+                }
+            }
             return(true);
         }break;
 
@@ -970,6 +1353,26 @@ CUSTOM_COMMAND_SIG(agent_scroll_page_down)
 CUSTOM_COMMAND_SIG(agent_copy_screen)
 {
     Agent_Session *session = agent_active_session(app);
+    if (session != 0 && session->term_ready && session->sel_active &&
+        session->sel_alt == (session->term.using_alt != 0)){
+        // The selection.
+        Scratch_Block scratch(app);
+        i64 lo_id = 0;
+        i64 hi_id = 0;
+        i32 lo_col = 0;
+        i32 hi_col = 0;
+        agent_selection_ends(session, &lo_id, &lo_col, &hi_id, &hi_col);
+        u64 lines = (u64)(hi_id - lo_id + 1);
+        u64 cap = Min(lines*((u64)session->term.cols*4 + 1) + 16, (u64)KB(4096));
+        u8 *text = push_array(scratch, u8, cap);
+        u32 size = term_select_text(&session->term, lo_id, lo_col, hi_id, hi_col, text, (u32)cap);
+        if (size > 0){
+            String_Const_u8 string = SCu8(text, size);
+            clipboard_post_internal_only(0, string);
+            system_post_clipboard(string, 0);
+        }
+        return;
+    }
     if (session != 0 && session->term_ready){
         Scratch_Block scratch(app);
         Term *term = &session->term;

@@ -355,6 +355,156 @@ test_keys(void){
 }
 
 function void
+check_mouse(Term *term, i32 kind, i32 button, u32 mods, i32 x, i32 y, const char *expected, const char *what){
+    u8 out[64];
+    u32 n = term_encode_mouse(term, kind, button, mods, x, y, out, sizeof(out));
+    std::string got = dump_escaped(out, n);
+    if (got != expected){
+        FAIL("mouse %s: want '%s', got '%s'", what, expected, got.c_str());
+    }
+    else if (verbose){
+        printf("ok mouse %s\n", what);
+    }
+}
+
+function void
+feed_text(Term *term, const char *text){
+    term_feed(term, (u8*)text, strlen(text));
+}
+
+function void
+test_mouse(void){
+    Term term;
+    term_init(&term, 80, 24, 100);
+    // Nothing is reported until the program asks.
+    check_mouse(&term, TermMouse_Press, 0, 0, 0, 0, "", "off");
+
+    // The classic encoding: ESC [ M, then button, column and row, each plus 32 (and 1 for the position).
+    feed_text(&term, "\x1b[?1000h");
+    if (term.mouse_mode != 1000 || !term.mouse_tracking){
+        FAIL("mouse mode 1000 not set");
+    }
+    check_mouse(&term, TermMouse_Press, 0, 0, 0, 0, "\\e[M !!", "classic left press at 0,0");
+    check_mouse(&term, TermMouse_Press, 2, 0, 9, 4, "\\e[M\"*%", "classic right press at 9,4");
+    check_mouse(&term, TermMouse_Release, 0, 0, 9, 4, "\\e[M#*%", "classic release");
+    check_mouse(&term, TermMouse_WheelUp, -1, 0, 1, 1, "\\e[M`\"\"", "classic wheel up");
+    check_mouse(&term, TermMouse_WheelDown, -1, 0, 1, 1, "\\e[Ma\"\"", "classic wheel down");
+    check_mouse(&term, TermMouse_Press, 0, TermMod_Shift | TermMod_Control, 0, 0, "\\e[M4!!", "classic modifiers");
+    check_mouse(&term, TermMouse_Motion, 0, 0, 3, 3, "", "1000 reports no motion");
+    check_mouse(&term, TermMouse_Press, 0, 0, 300, 2, "", "classic position out of range");
+
+    // Button motion (1002) reports motion with a button down. All motion (1003) reports every motion.
+    feed_text(&term, "\x1b[?1002h");
+    check_mouse(&term, TermMouse_Motion, 0, 0, 3, 3, "\\e[M@$$", "1002 drag");
+    check_mouse(&term, TermMouse_Motion, -1, 0, 3, 3, "", "1002 no button");
+    feed_text(&term, "\x1b[?1003h");
+    check_mouse(&term, TermMouse_Motion, -1, 0, 3, 3, "\\e[MC$$", "1003 motion, no button");
+
+    // SGR (1006): decimal numbers, and the release has the final m and keeps the button.
+    feed_text(&term, "\x1b[?1006h");
+    check_mouse(&term, TermMouse_Press, 0, 0, 0, 0, "\\e[<0;1;1M", "sgr left press");
+    check_mouse(&term, TermMouse_Release, 0, 0, 0, 0, "\\e[<0;1;1m", "sgr left release");
+    check_mouse(&term, TermMouse_Press, 2, TermMod_Alt, 299, 49, "\\e[<10;300;50M", "sgr right press with alt, far position");
+    check_mouse(&term, TermMouse_Motion, 0, 0, 5, 6, "\\e[<32;6;7M", "sgr drag");
+    check_mouse(&term, TermMouse_WheelUp, -1, 0, 5, 6, "\\e[<64;6;7M", "sgr wheel up");
+    check_mouse(&term, TermMouse_WheelDown, -1, TermMod_Control, 5, 6, "\\e[<81;6;7M", "sgr wheel down with control");
+
+    // urxvt (1015) and UTF-8 (1005).
+    feed_text(&term, "\x1b[?1006l\x1b[?1015h");
+    check_mouse(&term, TermMouse_Press, 0, 0, 0, 0, "\\e[32;1;1M", "urxvt press");
+    feed_text(&term, "\x1b[?1015l\x1b[?1005h");
+    check_mouse(&term, TermMouse_Press, 0, 0, 200, 0, "\\e[M \\xc3\\xa9!", "utf8 press, column 200");
+
+    // Turning the mode off, and the mode query.
+    feed_text(&term, "\x1b[?1003l");
+    if (term.mouse_mode != 0 || term.mouse_tracking){
+        FAIL("mouse mode 1003 off");
+    }
+    feed_text(&term, "\x1b[?1000h\x1b[?1000$p");
+    u8 reply[64];
+    u32 n = term_take_reply(&term, reply, sizeof(reply));
+    if (dump_escaped(reply, n) != "\\e[?1000;1$y"){
+        FAIL("mode query of 1000: got '%s'", dump_escaped(reply, n).c_str());
+    }
+    term_free(&term);
+}
+
+function void
+test_select(void){
+    Term term;
+    term_init(&term, 10, 3, 5);
+    // Six lines on a screen of three: the first three are in the scrollback.
+    feed_text(&term, "one\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix");
+    if (term.sb_pushed != 3 || term.sb_count != 3){
+        FAIL("scrollback of the select test: pushed %lld, count %d", (long long)term.sb_pushed, term.sb_count);
+    }
+    // The id of a row is stable when the picture scrolls.
+    i64 id_live0 = term_line_id(&term, 0, 0);
+    i64 id_back1 = term_line_id(&term, 1, 1);
+    if (id_live0 != 3 || id_back1 != 3){
+        FAIL("line ids: %lld and %lld, want 3 and 3", (long long)id_live0, (long long)id_back1);
+    }
+    i32 width = 0;
+    Term_Cell *line = term_line_by_id(&term, 0, &width);
+    if (line == 0 || line[0].ch != 'o'){
+        FAIL("line 0 is not 'one'");
+    }
+    if (term_line_by_id(&term, -1, &width) != 0 || term_line_by_id(&term, 6, &width) != 0){
+        FAIL("lines outside the scrollback and the screen are found");
+    }
+    u8 out[128];
+    u32 n = term_select_text(&term, 1, 1, 4, 1, out, sizeof(out));
+    if (std::string((char*)out, n) != "wo\nthree\nfour\nfi"){
+        FAIL("selected text: got '%s'", dump_escaped(out, n).c_str());
+    }
+    // The ends in either order.
+    n = term_select_text(&term, 4, 1, 1, 1, out, sizeof(out));
+    if (std::string((char*)out, n) != "wo\nthree\nfour\nfi"){
+        FAIL("selected text, reverse order");
+    }
+    // The text is bounded.
+    n = term_select_text(&term, 0, 0, 5, 9, out, 8);
+    if (n >= 8){
+        FAIL("selected text overflows a small buffer: %u", n);
+    }
+    // The scrollback is a ring: the oldest lines go and their ids are gone.
+    feed_text(&term, "\r\nseven\r\neight\r\nnine\r\nten\r\neleven");
+    if (term_line_by_id(&term, 0, &width) != 0){
+        FAIL("a line that left the scrollback is still found");
+    }
+    // The alternate screen has its own ids, the rows.
+    feed_text(&term, "\x1b[?1049h\x1b[Halt");
+    if (term_line_id(&term, 2, 0) != 2){
+        FAIL("alternate screen line id");
+    }
+    line = term_line_by_id(&term, 0, &width);
+    if (line == 0 || line[0].ch != 'a'){
+        FAIL("alternate screen line 0");
+    }
+    term_free(&term);
+
+    // A wide character is taken whole, and a word is found.
+    term_init(&term, 12, 2, 0);
+    feed_text(&term, "ab \xe4\xb8\xad cd/ef g");
+    n = term_select_text(&term, 0, 4, 0, 4, out, sizeof(out));
+    if (std::string((char*)out, n) != "\xe4\xb8\xad"){
+        FAIL("a selection that starts on the tail of a wide character: got '%s'", dump_escaped(out, n).c_str());
+    }
+    line = term_line_by_id(&term, 0, &width);
+    i32 first = 0;
+    i32 last = 0;
+    term_word_range(line, width, 7, &first, &last);
+    if (first != 6 || last != 10){
+        FAIL("word range at 7: %d to %d", first, last);
+    }
+    term_word_range(line, width, 2, &first, &last);
+    if (first != 2 || last != 2){
+        FAIL("range of a space: %d to %d", first, last);
+    }
+    term_free(&term);
+}
+
+function void
 test_replies(void){
     Term term;
     term_init(&term, 10, 3, 0);
@@ -686,6 +836,8 @@ main(int argc, char **argv){
     }
 
     test_keys();
+    test_mouse();
+    test_select();
     test_replies();
     test_fuzz();
     if (streams_dir != 0){

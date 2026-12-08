@@ -10,7 +10,7 @@ Every command can be run by name from the command lister (`Alt+X`). The third co
 | Command | Default keys | What it does |
 | --- | --- | --- |
 | `agent_close` | `Control+Shift+W` | Closes the agent pane that is active: ends its program and closes its panel and buffer. |
-| `agent_copy_screen` | `Control+Shift+C` | In an agent pane, copies the text on the screen to the clipboard. This is the lines you see, which is the history if you scrolled back. |
+| `agent_copy_screen` | `Control+Shift+C` | In an agent pane, copies the text you selected with the mouse to the clipboard. With no selection it copies the text on the screen: the lines you see, which is the history if you scrolled back. |
 | `agent_follow_toggle` | `Control+Shift+F` | Turns follow mode on or off. With follow on, the editor panel shows the file an agent changed last, at the change, until you press a key or click in an editor panel. |
 | `agent_open` | `Alt+A`, `Alt+A` | Opens an interactive list of the agents in config.5ed and starts the one you choose in a panel on the right. An agent that is already running is shown again, not started twice. |
 | `agent_open_1` |  | Opens the first agent of config.5ed in a panel, as agent_open does, without the list. |

@@ -1,7 +1,7 @@
 parse config.5ed
   version none
   errors 0
-  assignments 37
+  assignments 38
   mapping[0] = string ""
   mode[0] = string "5ed"
   bind_by_physical_key[0] = bool false
@@ -38,6 +38,7 @@ parse config.5ed
   user_name[0] = string "not-set"
   lalt_lctrl_is_altgr[0] = bool false
   agent_follow_edits[0] = bool false
+  agent_open_touched_files[0] = bool false
   agents[0] = compound 2 {
     .claude = compound 1 {
       .command = string "claude"
@@ -84,6 +85,7 @@ messages:
   |  user_name: "not-set"
   |  lalt_lctrl_is_altgr: "false"
   |  agent_follow_edits: "false"
+  |  agent_open_touched_files: "false"
   |  agents: ""
   |   claude: ""
   |    command: "claude"
@@ -128,6 +130,7 @@ def_config
     user_name = "not-set"
     lalt_lctrl_is_altgr = "false"
     agent_follow_edits = "false"
+    agent_open_touched_files = "false"
     agents = ""
       claude = ""
         command = "claude"
@@ -170,6 +173,7 @@ getters
   user_name: b32 1, u64 0, string "not-set"
   lalt_lctrl_is_altgr: b32 0, u64 0, string "false"
   agent_follow_edits: b32 0, u64 0, string "false"
+  agent_open_touched_files: b32 0, u64 0, string "false"
   agents: b32 0, u64 0, string ""
 applied
   fcoder_mode 0

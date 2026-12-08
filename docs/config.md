@@ -71,5 +71,6 @@ The state of a few settings can also be toggled while 5ed runs with the commands
 
 | Key | Shipped value | Meaning |
 | --- | --- | --- |
+| `agent_open_touched_files` | `false` | Opens the text files that an agent writes and that are not open yet, as buffers. 5ed watches the directory the agent runs in. See [Agent panes](agents.md#open-the-files-the-agent-makes). |
 | `agent_follow_edits` | `false` | Starts with follow mode on: when an agent changes an open file, the editor panel shows that file at the change. A key or click in an editor panel turns follow off. See [Agent panes](agents.md#watch-the-agent-work). |
 | `agents` | `claude` and `codex` | The agents that `agent_open` offers. A list of named entries, each with `.command` and, if wanted, `.args`, `.cwd` and `.env`. See [Agent panes](agents.md). Only this file can set it. A project cannot. |

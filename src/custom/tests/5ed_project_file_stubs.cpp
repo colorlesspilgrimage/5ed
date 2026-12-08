@@ -91,6 +91,15 @@ b32 system_cli_end_update(CLI_Handles* cli)
 b32 system_pty_open(char *cwd, char **argv, char **extra_env, i32 cols, i32 rows, Pty_Handles *out)
 { return {}; }
 
+b32 system_dirwatch_open(char *root, Dir_Watch *watch)
+{ return {}; }
+
+b32 system_dirwatch_next(Dir_Watch *watch, char *path, u32 max)
+{ return {}; }
+
+void system_dirwatch_close(Dir_Watch *watch)
+{}
+
 u32 system_pty_read(Pty_Handles *pty, u8 *dest, u32 max)
 { return {}; }
 
