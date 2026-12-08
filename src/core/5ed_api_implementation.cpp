@@ -2058,12 +2058,6 @@ paint_text_color_blend(Application_Links *app, Text_Layout_ID layout_id, Range_i
     }
 }
 
-b32
-text_layout_free(Application_Links *app, Text_Layout_ID text_layout_id){
-    Models *models = api_models(app);
-    return(text_layout_erase(app->tctx, models, &models->text_layouts, text_layout_id));
-}
-
 void
 draw_text_layout(Application_Links *app, Text_Layout_ID layout_id, ARGB_Color special_color, ARGB_Color ghost_color){
     Models *models = api_models(app);

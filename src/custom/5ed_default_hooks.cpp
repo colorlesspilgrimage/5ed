@@ -419,7 +419,7 @@ default_render_caller(Application_Links *app, Frame_Info frame_info, View_ID vie
     // NOTE(allen): draw the buffer
     default_render_buffer(app, view_id, face_id, buffer, text_layout_id, region);
     
-    text_layout_free(app, text_layout_id);
+    text_layout_erase(app->tctx, api_models(app), &api_models(app)->text_layouts, text_layout_id);
     draw_set_clip(app, prev_clip);
 }
 

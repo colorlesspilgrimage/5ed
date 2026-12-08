@@ -404,7 +404,7 @@ text_layout_calls(Application_Links *app, Text_Layout_ID id){
     emit("  text_layout_character_on_screen %s", rect(text_layout_character_on_screen(app, id, 1)).c_str());
     paint_text_color(app, id, Ii64(0, 5), 0xFF00FF00);
     paint_text_color_blend(app, id, Ii64(0, 5), 0xFF00FF00, 0.5f);
-    emit("  text_layout_free %d", text_layout_free(app, id));
+    emit("  text_layout_free %d", text_layout_erase(&tctx, api_models(app), &api_models(app)->text_layouts, id));
     draw_text_layout(app, id, 0, 0);
 }
 
