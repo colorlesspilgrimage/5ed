@@ -1,7 +1,8 @@
 #!/bin/bash
 # GUI smoke test. It starts the real 5ed in a virtual X server (Xvfb), types a
 # letter with the XTEST extension, saves with Ctrl+S, checks the saved file,
-# then quits with Alt+F4 and checks that the process ends with status 0.
+# then quits with Alt+F4 and checks that the process ends with status 0. A last
+# step checks that a fatal startup error prints to stderr and exits with 1.
 # Usage: scripts/smoke-gui.sh <build-dir>
 # The build dir must hold 5ed and xtest_keys (target xtest_keys).
 # It needs xvfb-run. Without xvfb-run or xtest_keys it exits with status 77
@@ -228,4 +229,18 @@ mkdir -p "$WORK/config/5ed"
 sed 's/^bind_by_physical_key = false;/bind_by_physical_key = true;/' "$BUILD/config.5ed" > "$WORK/config/5ed/config.5ed"
 grep -q '^bind_by_physical_key = true;' "$WORK/config/5ed/config.5ed" || fail "could not set bind_by_physical_key"
 run_keys "keys by physical position"
+
+# 5. A fatal startup error prints to stderr and ends with status 1. A copy of
+# the binary with no fonts folder next to it cannot load the fallback font.
+mkdir -p "$WORK/nofont"
+cp "$BUILD/5ed" "$WORK/nofont/5ed"
+(cd "$WORK/nofont" && ./5ed -w 800 600) > "$WORK/5ed.log" 2>&1
+status=$?
+if [ "$status" -ne 1 ]; then
+    fail "fatal error: exit status $status, expected 1"
+fi
+if ! grep -q '^Fatal Error: Unable to load font: ' "$WORK/5ed.log"; then
+    fail "fatal error: no 'Fatal Error: Unable to load font' line on stderr"
+fi
+echo "PASS: fatal error: message on stderr and exit status 1"
 exit 0

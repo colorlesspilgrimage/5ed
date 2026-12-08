@@ -247,7 +247,7 @@ app_init(Thread_Context *tctx, Render_Target *target, void *base_ptr, String_Con
         description.parameters.pt_size = 12;
         Face *new_face = font_set_new_face(&models->font_set, &description);
         if (new_face == 0){
-            system_error_box("Could not load the required fallback font");
+            system_fatal_error("Could not load the required fallback font");
         }
         models->global_face_id = new_face->id;
     }
