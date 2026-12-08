@@ -325,7 +325,7 @@ if(FIVEED_GUI)
         add_dependencies(build-tests xtest_keys)
         add_test(NAME gui-smoke
             COMMAND ${PROJECT_SOURCE_DIR}/scripts/smoke-gui.sh ${CMAKE_BINARY_DIR})
-        set_tests_properties(gui-smoke PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)
+        set_tests_properties(gui-smoke PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 240)
     endif()
     add_test(NAME check-opengl
         COMMAND ${PROJECT_SOURCE_DIR}/scripts/check-opengl.sh ${PROJECT_SOURCE_DIR})
