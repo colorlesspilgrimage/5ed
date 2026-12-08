@@ -18,7 +18,7 @@ gl__bind_any_texture(Render_Target *t){
 }
 
 internal u32
-gl__get_texture(Vec3_i32 dim, Texture_Kind texture_kind){
+gl__get_texture(Vec3_i32 dim, Texture_Kind /*texture_kind*/){
     u32 tex = 0;
     glGenTextures(1, &tex);
     glBindTexture(GL_TEXTURE_2D_ARRAY, tex);
@@ -32,7 +32,7 @@ gl__get_texture(Vec3_i32 dim, Texture_Kind texture_kind){
 }
 
 internal b32
-gl__fill_texture(Texture_Kind texture_kind, u32 texture, Vec3_i32 p, Vec3_i32 dim, void *data){
+gl__fill_texture(Texture_Kind /*texture_kind*/, u32 texture, Vec3_i32 p, Vec3_i32 dim, void *data){
     b32 result = false;
     if (texture != 0){
         glBindTexture(GL_TEXTURE_2D_ARRAY, texture);
@@ -45,7 +45,7 @@ gl__fill_texture(Texture_Kind texture_kind, u32 texture, Vec3_i32 p, Vec3_i32 di
 }
 
 internal void
-gl__error_callback(GLenum source, GLenum type, GLuint id, GLenum severity, GLsizei length, const char *message, const void *userParam){
+gl__error_callback(GLenum /*source*/, GLenum /*type*/, GLuint id, GLenum /*severity*/, GLsizei /*length*/, const char */*message*/, const void */*userParam*/){
     switch (id){
         case 131218:
         {

@@ -145,7 +145,7 @@ line_indent_cache_update(Application_Links *app, Buffer_ID buffer, i32 tab_width
 }
 
 internal i64*
-get_indentation_array(Application_Links *app, Arena *arena, Buffer_ID buffer, Range_i64 lines, Indent_Flag flags, i32 tab_width, i32 indent_width){
+get_indentation_array(Application_Links *app, Arena *arena, Buffer_ID buffer, Range_i64 lines, Indent_Flag /*flags*/, i32 tab_width, i32 indent_width){
     i64 count = lines.max - lines.min + 1;
     i64 *indentations = push_array(arena, i64, count);
     i64 *shifted_indentations = indentations - lines.first;

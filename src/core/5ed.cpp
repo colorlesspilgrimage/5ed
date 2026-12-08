@@ -165,7 +165,7 @@ models_init(void){
 }
 
 void*
-app_read_command_line(Thread_Context *tctx, String_Const_u8 current_directory, Plat_Settings *plat_settings, char ***files, i32 **file_count, i32 argc, char **argv){
+app_read_command_line(Thread_Context */*tctx*/, String_Const_u8 /*current_directory*/, Plat_Settings *plat_settings, char ***files, i32 **file_count, i32 argc, char **argv){
     log_init();
     Models *models = models_init();
     App_Settings *settings = &models->settings;
@@ -179,7 +179,7 @@ app_read_command_line(Thread_Context *tctx, String_Const_u8 current_directory, P
 }
 
 void
-app_init(Thread_Context *tctx, Render_Target *target, void *base_ptr, String_Const_u8 current_directory){
+app_init(Thread_Context *tctx, Render_Target */*target*/, void *base_ptr, String_Const_u8 current_directory){
     Models *models = (Models*)base_ptr;
     models->keep_playing = true;
     models->hard_exit = false;

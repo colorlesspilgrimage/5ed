@@ -704,18 +704,18 @@ SCu8(char *str){
 String_Const_u8 string_u8_empty = {(u8*)"", 0};
 
 void*
-base_reserve__noop(void *user_data, u64 size, u64 *size_out, String_Const_u8 location){
+base_reserve__noop(void */*user_data*/, u64 /*size*/, u64 *size_out, String_Const_u8 /*location*/){
     *size_out = 0;
     return(0);
 }
 void
-base_commit__noop(void *user_data, void *ptr, u64 size){}
+base_commit__noop(void */*user_data*/, void */*ptr*/, u64 /*size*/){}
 void
-base_uncommit__noop(void *user_data, void *ptr, u64 size){}
+base_uncommit__noop(void */*user_data*/, void */*ptr*/, u64 /*size*/){}
 void
-base_free__noop(void *user_data, void *ptr){}
+base_free__noop(void */*user_data*/, void */*ptr*/){}
 void
-base_set_access__noop(void *user_data, void *ptr, u64 size, Access_Flag flags){}
+base_set_access__noop(void */*user_data*/, void */*ptr*/, u64 /*size*/, Access_Flag /*flags*/){}
 
 Base_Allocator
 make_base_allocator(Base_Allocator_Reserve_Signature *func_reserve,
@@ -769,7 +769,7 @@ make_cursor(void *base, u64 size){
     return(cursor);
 }
 String_Const_u8
-linalloc_push(Cursor *cursor, u64 size, String_Const_u8 location){
+linalloc_push(Cursor *cursor, u64 size, String_Const_u8 /*location*/){
     String_Const_u8 result = {};
     if (cursor->pos + size <= cursor->cap){
         result.str = cursor->base + cursor->pos;
@@ -922,13 +922,15 @@ linalloc_wrap_write(String_Const_u8 data, u64 size, void *src){
 }
 Temp_Memory
 begin_temp(Cursor *cursor){
-    Temp_Memory temp = {LinearAllocatorKind_Cursor};
+    Temp_Memory temp = {};
+    temp.kind = LinearAllocatorKind_Cursor;
     temp.temp_memory_cursor = linalloc_begin_temp(cursor);
     return(temp);
 }
 Temp_Memory
 begin_temp(Arena *arena){
-    Temp_Memory temp = {LinearAllocatorKind_Arena};
+    Temp_Memory temp = {};
+    temp.kind = LinearAllocatorKind_Arena;
     temp.temp_memory_arena = linalloc_begin_temp(arena);
     return(temp);
 }
@@ -1197,7 +1199,7 @@ heap_free(Heap *heap, void *memory){
 }
 
 void*
-base_reserve__heap(void *user_data, u64 size, u64 *size_out, String_Const_u8 location){
+base_reserve__heap(void *user_data, u64 size, u64 *size_out, String_Const_u8 /*location*/){
     Heap *heap = (Heap*)user_data;
     void *memory = heap_allocate(heap, size);
     *size_out = size;

@@ -59,7 +59,7 @@ print_all_matches_all_buffers(Application_Links *app, String_Const_u8_Array matc
 }
 
 internal String_Const_u8_Array
-user_list_definition_array(Application_Links *app, Arena *arena, String_Const_u8 base_needle){
+user_list_definition_array(Application_Links */*app*/, Arena *arena, String_Const_u8 base_needle){
     String_Const_u8_Array result = {};
     if (base_needle.size > 0){
         result.count = 12;

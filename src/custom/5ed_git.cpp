@@ -801,7 +801,7 @@ git_text_branch(Arena *arena, Git_State *git, Git_Branch *branch){
 }
 
 function String_Const_u8
-git_text_worktree(Arena *arena, Git_State *git, Git_Branch *worktree){
+git_text_worktree(Arena *arena, Git_State */*git*/, Git_Branch *worktree){
     String_Const_u8 head = push_u8_stringf(arena, "%.*s\n%.*s  %.*s%s%.*s\n\n", string_expand(worktree->name), string_expand(worktree->subject),
                                            string_expand(worktree->oid), (worktree->track.size > 0) ? "  (" : "", string_expand(worktree->track));
     char *path = (char*)push_string_copy(arena, worktree->name).str;

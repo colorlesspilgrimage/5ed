@@ -264,7 +264,7 @@ move_vertical_pixels(Application_Links *app, f32 pixels){
 }
 
 internal void
-move_vertical_lines(Application_Links *app, View_ID view, i64 lines){
+move_vertical_lines(Application_Links *app, View_ID /*view*/, i64 lines){
     if (lines > 0){
         for (i64 i = 0; i < lines; i += 1){
             move_vertical_pixels(app, 1.f);
@@ -1487,7 +1487,7 @@ CUSTOM_COMMAND_SIG(reopen)
 }
 
 internal i64
-record_get_new_cursor_position_undo(Application_Links *app, Buffer_ID buffer_id, History_Record_Index index, Record_Info record){
+record_get_new_cursor_position_undo(Application_Links */*app*/, Buffer_ID /*buffer_id*/, History_Record_Index /*index*/, Record_Info record){
     i64 new_edit_position = record.pos_before_edit;
     return(new_edit_position);
 }

@@ -95,7 +95,7 @@ parse_buffer_to_jump_array(Application_Links *app, Arena *arena, Buffer_ID buffe
 }
 
 internal void
-init_marker_list(Application_Links *app, Heap *heap, Buffer_ID buffer, Marker_List *list){
+init_marker_list(Application_Links *app, Heap */*heap*/, Buffer_ID buffer, Marker_List *list){
     Scratch_Block scratch(app);
     
     Sticky_Jump_Array jumps = parse_buffer_to_jump_array(app, scratch, buffer);
@@ -389,7 +389,7 @@ CUSTOM_COMMAND_SIG(goto_jump_at_cursor_same_panel)
 }
 
 internal void
-goto_jump_in_order(Application_Links *app, Marker_List *list, View_ID jump_view, ID_Pos_Jump_Location location){
+goto_jump_in_order(Application_Links *app, Marker_List */*list*/, View_ID jump_view, ID_Pos_Jump_Location location){
     Buffer_ID buffer = {};
     if (get_jump_buffer(app, &buffer, &location)){
         View_ID target_view = get_active_view(app, Access_Always);

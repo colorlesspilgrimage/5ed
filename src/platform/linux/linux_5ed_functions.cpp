@@ -208,7 +208,7 @@ system_quick_file_attributes(Arena* scratch, String_Const_u8 file_name){
 }
 
 b32
-system_load_handle(Arena* scratch, char* file_name, Plat_Handle* out){
+system_load_handle(Arena* /*scratch*/, char* file_name, Plat_Handle* out){
     LINUX_FN_DEBUG("%s", file_name);
     int fd = open(file_name, O_RDONLY);
     if (fd != -1) {
@@ -248,7 +248,7 @@ system_load_close(Plat_Handle handle){
 }
 
 File_Attributes
-system_save_file(Arena* scratch, char* file_name, String_Const_u8 data){
+system_save_file(Arena* /*scratch*/, char* file_name, String_Const_u8 data){
     LINUX_FN_DEBUG("%s", file_name);
     File_Attributes result = {};
     
@@ -374,7 +374,7 @@ system_wake_up_timer_set(Plat_Handle handle, u32 time_milliseconds){
 }
 
 void
-system_signal_step(u32 code){
+system_signal_step(u32 /*code*/){
     LINUX_FN_DEBUG("%d", code);
     linux_schedule_step();
 }
@@ -390,7 +390,7 @@ system_sleep(u64 microseconds){
 }
 
 b32
-system_cli_call(Arena* scratch, char* path, char* script, CLI_Handles* cli_out){
+system_cli_call(Arena* /*scratch*/, char* path, char* script, CLI_Handles* cli_out){
     LINUX_FN_DEBUG("%s / %s", path, script);
     int pipe_fds[2];
     if (pipe(pipe_fds) == -1){
@@ -441,7 +441,7 @@ system_cli_call(Arena* scratch, char* path, char* script, CLI_Handles* cli_out){
 }
 
 void
-system_cli_begin_update(CLI_Handles* cli){
+system_cli_begin_update(CLI_Handles* /*cli*/){
     // NOTE(inso): I don't think anything needs to be done here.
 }
 

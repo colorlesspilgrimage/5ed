@@ -1,7 +1,7 @@
 // High level edit procedures.
 
 function void
-pre_edit_state_change(Models *models, Editing_File *file){
+pre_edit_state_change(Models */*models*/, Editing_File *file){
     file_add_dirty_flag(file, DirtyState_UnsavedChanges);
 }
 
@@ -202,7 +202,7 @@ file_end_file(Thread_Context *tctx, Models *models, Editing_File *file){
 }
 
 function void
-edit__apply(Thread_Context *tctx, Models *models, Editing_File *file, Range_i64 range, String_Const_u8 string, Edit_Behaviors behaviors){
+edit__apply(Thread_Context */*tctx*/, Models *models, Editing_File *file, Range_i64 range, String_Const_u8 string, Edit_Behaviors behaviors){
     Edit edit = {};
     edit.text = string;
     edit.range = range;

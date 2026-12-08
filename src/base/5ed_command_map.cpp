@@ -78,7 +78,7 @@ mapping_init(Thread_Context *tctx, Mapping *mapping){
 }
 
 void
-mapping_release(Thread_Context *tctx, Mapping *mapping){
+mapping_release(Thread_Context */*tctx*/, Mapping *mapping){
     linalloc_clear(&mapping->node_arena);
     table_free(&mapping->id_to_map);
 }

@@ -344,7 +344,7 @@ struct File_Name_Result{
 };
 
 function File_Name_Result
-get_file_name_from_user(Application_Links *app, Arena *arena, String_Const_u8 query, View_ID view){
+get_file_name_from_user(Application_Links *app, Arena *arena, String_Const_u8 query, View_ID /*view*/){
     Lister_Handlers handlers = lister_get_default_handlers();
     handlers.refresh = generate_hot_directory_file_list;
     handlers.write_character = lister__write_character__file_path;
@@ -388,7 +388,7 @@ enum{
 };
 
 function b32
-do_buffer_kill_user_check(Application_Links *app, Buffer_ID buffer, View_ID view){
+do_buffer_kill_user_check(Application_Links *app, Buffer_ID buffer, View_ID /*view*/){
     Scratch_Block scratch(app);
     Lister_Choice_List list = {};
     lister_choice(scratch, &list, "(N)o"  , "", KeyCode_N, SureToKill_No);
@@ -429,7 +429,7 @@ do_buffer_kill_user_check(Application_Links *app, Buffer_ID buffer, View_ID view
 }
 
 function b32
-do_5ed_close_user_check(Application_Links *app, View_ID view){
+do_5ed_close_user_check(Application_Links *app, View_ID /*view*/){
     Scratch_Block scratch(app);
     Lister_Choice_List list = {};
     lister_choice(scratch, &list, "(N)o"  , "", KeyCode_N, SureToKill_No);

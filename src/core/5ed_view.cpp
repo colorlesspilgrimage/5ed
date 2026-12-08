@@ -202,7 +202,7 @@ view_move_view_to_cursor(Thread_Context *tctx, Models *models, View *view, Buffe
 }
 
 internal b32
-view_move_cursor_to_view(Thread_Context *tctx, Models *models, View *view, Buffer_Scroll scroll, i64 *pos_in_out, f32 preferred_x){
+view_move_cursor_to_view(Thread_Context *tctx, Models *models, View *view, Buffer_Scroll scroll, i64 *pos_in_out, f32 /*preferred_x*/){
     Editing_File *file = view->file;
     Face *face = file_get_face(models, file);
     Rect_f32 rect = view_get_buffer_rect(tctx, models, view);

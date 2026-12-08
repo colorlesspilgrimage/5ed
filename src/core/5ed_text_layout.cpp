@@ -51,7 +51,7 @@ text_layout_get(Text_Layout_Container *container, Text_Layout_ID id){
 }
 
 internal b32
-text_layout_erase(Thread_Context *tctx, Models *models, Text_Layout_Container *container, Text_Layout_ID id){
+text_layout_erase(Thread_Context */*tctx*/, Models */*models*/, Text_Layout_Container *container, Text_Layout_ID id){
     b32 result = false;
     Table_Lookup lookup = table_lookup(&container->table, id);
     if (lookup.found_match){

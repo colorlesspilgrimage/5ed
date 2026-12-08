@@ -5,7 +5,7 @@ void* system_memory_allocate(u64 size, String_Const_u8 location);
 void system_memory_free(void* ptr, u64 size);
 
 internal void*
-base_reserve__system(void *user_data, u64 size, u64 *size_out, String_Const_u8 location){
+base_reserve__system(void */*user_data*/, u64 size, u64 *size_out, String_Const_u8 location){
     u64 extra_size = 128;
     u64 increased_size = size + extra_size;
     size = round_up_u64(increased_size, KB(4));
@@ -17,7 +17,7 @@ base_reserve__system(void *user_data, u64 size, u64 *size_out, String_Const_u8 l
 }
 
 internal void
-base_free__system(void *user_data, void *ptr){
+base_free__system(void */*user_data*/, void *ptr){
     u64 extra_size = 128;
     ptr = (u8*)ptr - extra_size;
     u64 size = *(u64*)ptr;
