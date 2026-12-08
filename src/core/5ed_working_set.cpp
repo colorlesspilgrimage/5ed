@@ -39,8 +39,10 @@ file_change_notification_thread_main(void *ptr){
         system_sleep(Thousand(250));
         Mutex_Lock lock(working_set->mutex);
         if (working_set->active_file_count > 0){
-            i32 check_count = working_set->active_file_count/16;
-            check_count = clamp(1, check_count, 100);
+            // Every file, every round: a stat call is cheap, and an agent that edits files
+            // should show in the editor within a quarter of a second, not after many rounds.
+            i32 check_count = working_set->active_file_count;
+            check_count = clamp(1, check_count, 1000);
             Node *used = &working_set->active_file_sentinel;
             Node *node = working_set->sync_check_iterator;
             if (node == 0 || node == used){

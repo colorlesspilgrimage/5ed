@@ -41,4 +41,7 @@ struct Agent_Session{
 
 global Agent_Session agent_sessions[AGENT_MAX_SESSIONS];
 
+// Follow mode: the editor panel shows the file that the agent changed last.
+function void agent_follow_to(Application_Links *app, Buffer_ID buffer, Range_i64 changed);
+
 #endif

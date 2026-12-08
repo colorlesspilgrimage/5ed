@@ -223,7 +223,44 @@ sed 's/^bind_by_physical_key = false;/bind_by_physical_key = true;/' "$BUILD/con
 grep -q '^bind_by_physical_key = true;' "$WORK/config/5ed/config.5ed" || fail "could not set bind_by_physical_key"
 run_keys "keys by physical position"
 
-# 5. An agent pane. Alt+A lists the agents and Return starts the first one in a pane. The fake
+# 5. A file that changes on disk while it is open. A buffer with no unsaved changes
+# reloads: the text typed afterwards is in front of the new text, and Ctrl+S saves both. A
+# buffer with unsaved changes is not touched: Ctrl+S then overwrites the file with the buffer.
+printf 'abc\n' > "$WORK/files/reload.txt"
+start_5ed "$WORK/files" "$WORK/files/reload.txt"
+printf 'changed on disk\n' > "$WORK/files/reload.txt"
+wait_idle
+sleep 2
+"$BUILD/xtest_keys" Z ctrl+s || fail "xtest_keys"
+reload_saved() {
+    [ "$(cat "$WORK/files/reload.txt")" = "Zchanged on disk" ]
+}
+wait_for 30 reload_saved
+if ! reload_saved; then
+    fail "reload: reload.txt holds '$(cat "$WORK/files/reload.txt")', expected 'Zchanged on disk'"
+fi
+echo "PASS: reload: a file changed on disk was reloaded into its buffer"
+quit_5ed "reload"
+
+printf 'abc\n' > "$WORK/files/keep.txt"
+start_5ed "$WORK/files" "$WORK/files/keep.txt"
+"$BUILD/xtest_keys" Z || fail "xtest_keys"
+wait_idle
+printf 'changed on disk\n' > "$WORK/files/keep.txt"
+wait_idle
+sleep 2
+"$BUILD/xtest_keys" ctrl+s || fail "xtest_keys"
+keep_saved() {
+    [ "$(cat "$WORK/files/keep.txt")" = "Zabc" ]
+}
+wait_for 30 keep_saved
+if ! keep_saved; then
+    fail "reload: keep.txt holds '$(cat "$WORK/files/keep.txt")', expected 'Zabc': unsaved changes were not kept"
+fi
+echo "PASS: reload: a buffer with unsaved changes was not overwritten"
+quit_5ed "keep unsaved"
+
+# 6. An agent pane. Alt+A lists the agents and Return starts the first one in a pane. The fake
 # agent writes the size of its terminal, reads a line and writes it to a file. The test checks
 # that the size is the size of the pane (not 80x24), that keys typed in the pane reach the
 # program, that Alt+F4 still quits from the pane, and that the program ends with 5ed.
@@ -235,6 +272,7 @@ echo "$$" > "$AGENT_OUT/pid.txt"
 printf 'ready: '
 read line
 echo "$line" > "$AGENT_OUT/line.txt"
+echo "edited by the agent" > "$AGENT_OUT/${AGENT_FILE:-notes.txt}"
 sleep 300
 AGENT
 chmod +x "$WORK/agent/agent.sh"
@@ -244,8 +282,8 @@ agents = {
     .fake = { .command = "$WORK/agent/agent.sh", .env = { .AGENT_OUT = "$WORK/agent" } },
 };
 CONFIG
-printf 'int main(){return 0;}\n' > "$WORK/agent/hello.cpp"
-start_5ed "$WORK/agent" "$WORK/agent/hello.cpp"
+printf 'original\n' > "$WORK/agent/notes.txt"
+start_5ed "$WORK/agent" "$WORK/agent/notes.txt"
 "$BUILD/xtest_keys" alt+a || fail "xtest_keys"
 wait_idle
 "$BUILD/xtest_keys" Return || fail "xtest_keys"
@@ -268,6 +306,19 @@ if ! agent_got_line; then
     fail "agent: the program read '$(cat "$WORK/agent/line.txt" 2> /dev/null)', expected 'hello 5ed'"
 fi
 echo "PASS: agent pane: the keys typed in the pane reached the program"
+# The agent rewrote notes.txt, which is open in the other panel. Control+Comma moves the focus to
+# that panel. The buffer has reloaded if the Z typed there is in front of the agent's text.
+wait_idle
+sleep 2
+"$BUILD/xtest_keys" ctrl+comma Z ctrl+s || fail "xtest_keys"
+agent_edit_shown() {
+    [ "$(cat "$WORK/agent/notes.txt")" = "Zedited by the agent" ]
+}
+wait_for 30 agent_edit_shown
+if ! agent_edit_shown; then
+    fail "agent: notes.txt holds '$(cat "$WORK/agent/notes.txt")', expected 'Zedited by the agent': the editor did not show the agent's edit"
+fi
+echo "PASS: agent pane: the file the agent edited reloaded in the editor panel"
 agent_pid=$(cat "$WORK/agent/pid.txt")
 quit_5ed "agent pane"
 agent_gone() {
@@ -280,7 +331,44 @@ if ! agent_gone; then
 fi
 echo "PASS: agent pane: the program ended with 5ed"
 
-# 6. A fatal startup error prints to stderr and ends with status 1. A copy of
+# 6b. Follow mode. Two files are open side by side and the agent opens in a split of the first
+# panel. The agent rewrites b.txt. With agent_follow_edits the first panel, the one the user was
+# in, shows b.txt, so a key typed there after Control+Comma goes to b.txt, and a.txt stays as it was.
+printf 'aaa\n' > "$WORK/agent/a.txt"
+printf 'bbb\n' > "$WORK/agent/b.txt"
+rm -f "$WORK/agent/size.txt" "$WORK/agent/line.txt"
+sed '/^agents = {/,$d;s/^agent_follow_edits = false;/agent_follow_edits = true;/' "$BUILD/config.5ed" > "$WORK/config/5ed/config.5ed"
+cat >> "$WORK/config/5ed/config.5ed" << CONFIG
+agents = {
+    .fake = { .command = "$WORK/agent/agent.sh", .env = { .AGENT_OUT = "$WORK/agent", .AGENT_FILE = "b.txt" } },
+};
+CONFIG
+grep -q '^agent_follow_edits = true;' "$WORK/config/5ed/config.5ed" || fail "could not set agent_follow_edits"
+start_5ed "$WORK/agent" "$WORK/agent/a.txt" "$WORK/agent/b.txt"
+"$BUILD/xtest_keys" alt+a || fail "xtest_keys"
+wait_idle
+"$BUILD/xtest_keys" Return || fail "xtest_keys"
+wait_for 30 agent_started || fail "follow: the agent did not start"
+wait_idle
+"$BUILD/xtest_keys" type:hello Return || fail "xtest_keys"
+wait_for 30 agent_got_line
+wait_idle
+sleep 2
+"$BUILD/xtest_keys" ctrl+comma Z ctrl+s || fail "xtest_keys"
+follow_b_saved() {
+    [ "$(cat "$WORK/agent/b.txt")" = "Zedited by the agent" ]
+}
+wait_for 30 follow_b_saved
+if ! follow_b_saved; then
+    fail "follow: b.txt holds '$(cat "$WORK/agent/b.txt")' and a.txt holds '$(cat "$WORK/agent/a.txt")', expected b.txt to be 'Zedited by the agent'"
+fi
+if [ "$(cat "$WORK/agent/a.txt")" != "aaa" ]; then
+    fail "follow: a.txt holds '$(cat "$WORK/agent/a.txt")', expected it to stay 'aaa'"
+fi
+echo "PASS: follow: the editor panel showed the file the agent changed"
+quit_5ed "follow"
+
+# 7. A fatal startup error prints to stderr and ends with status 1. A copy of
 # the binary with no fonts folder next to it cannot load the fallback font.
 mkdir -p "$WORK/nofont"
 cp "$BUILD/5ed" "$WORK/nofont/5ed"

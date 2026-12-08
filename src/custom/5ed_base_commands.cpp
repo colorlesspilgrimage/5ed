@@ -1710,6 +1710,15 @@ CUSTOM_COMMAND_SIG(open_in_other)
     change_active_panel_send_command(app, interactive_open_or_new);
 }
 
+// Shows the lines that a reload changed, for a short time.
+function void
+reload_mark_changed(Application_Links *app, Buffer_ID buffer, Range_i64 changed){
+    if (changed.max > changed.min){
+        ARGB_Color argb = fcolor_resolve(fcolor_id(defcolor_paste));
+        buffer_post_fade(app, buffer, 1.5f, changed, argb);
+    }
+}
+
 CUSTOM_COMMAND_SIG(default_file_externally_modified)
 {
     User_Input input = api_models(app)->current_input;
@@ -1717,7 +1726,44 @@ CUSTOM_COMMAND_SIG(default_file_externally_modified)
         Scratch_Block scratch(app);
         Buffer_ID buffer_id = input.event.core.id;
         String_Const_u8 name = push_buffer_unique_name(app, scratch, buffer_id);
-        String_Const_u8 str = push_u8_stringf(scratch, "Modified externally: %s\n", name.str);
-        print_message(app, str);
+        b32 reload = def_get_config_b32(vars_save_string_lit("reload_changed_files"));
+        Dirty_State dirty = buffer_get_dirty_state(app, buffer_id);
+        if (!reload){
+            print_message(app, push_u8_stringf(scratch, "Modified externally: %.*s\n", string_expand(name)));
+        }
+        else if (HasFlag(dirty, DirtyState_UnsavedChanges)){
+            // Never overwrite edits that are not saved. The buffer keeps its text and the "!" mark.
+            print_message(app, push_u8_stringf(scratch,
+                                               "Modified externally, and it has unsaved changes, so it was not reloaded: %.*s. "
+                                               "reload_from_disk takes the file on disk, and undo brings your text back.\n",
+                                               string_expand(name)));
+        }
+        else{
+            Range_i64 changed = {};
+            Buffer_Reload_Result result = buffer_reload_from_disk(app, buffer_id, &changed);
+            if (result == BufferReloadResult_Reloaded){
+                reload_mark_changed(app, buffer_id, changed);
+                agent_follow_to(app, buffer_id, changed);
+            }
+            else if (result == BufferReloadResult_Failed){
+                print_message(app, push_u8_stringf(scratch, "Modified externally, and the file cannot be read: %.*s\n",
+                                                   string_expand(name)));
+            }
+        }
+    }
+}
+
+CUSTOM_COMMAND_SIG(reload_from_disk)
+{
+    View_ID view = get_active_view(app, Access_ReadWriteVisible);
+    Buffer_ID buffer = view_get_buffer(app, view, Access_ReadWriteVisible);
+    Scratch_Block scratch(app);
+    Range_i64 changed = {};
+    Buffer_Reload_Result result = buffer_reload_from_disk(app, buffer, &changed);
+    if (result == BufferReloadResult_Reloaded){
+        reload_mark_changed(app, buffer, changed);
+    }
+    else if (result == BufferReloadResult_Failed){
+        print_message(app, str8_lit("reload_from_disk: this buffer has no file that can be read\n"));
     }
 }

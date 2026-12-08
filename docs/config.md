@@ -54,6 +54,7 @@ The state of a few settings can also be toggled while 5ed runs with the commands
 | --- | --- | --- |
 | `automatically_save_changes_on_build` | `true` | Saves all changed buffers before `build_in_build_panel` runs. |
 | `automatically_load_project` | `false` | Runs `load_project` at startup. It searches from the start directory upward for a `project.5ed`. |
+| `reload_changed_files` | `true` | When a file changes on disk and its buffer has no unsaved changes, 5ed reloads the buffer within a quarter of a second and fades the changed lines. The reload is one edit, so undo reverts it. A buffer with unsaved changes is never touched: 5ed prints a message, and `reload_from_disk` takes the file on disk when you want it. With `false` 5ed only prints "Modified externally" and marks the buffer with `!`. |
 | `user_name` | `"not-set"` | Your name. A project can name F-key commands per user (see [Projects](projects.md)), and some write commands insert it. |
 | `default_compiler_sh`, `default_flags_sh` | `"g++"`, `"-g"` | Not used any more. They remain in the shipped file and are ignored. |
 
@@ -71,4 +72,5 @@ The state of a few settings can also be toggled while 5ed runs with the commands
 
 | Key | Shipped value | Meaning |
 | --- | --- | --- |
+| `agent_follow_edits` | `false` | Starts with follow mode on: when an agent changes an open file, the editor panel shows that file at the change. A key or click in an editor panel turns follow off. See [Agent panes](agents.md#watch-the-agent-work). |
 | `agents` | `claude` and `codex` | The agents that `agent_open` offers. A list of named entries, each with `.command` and, if wanted, `.args`, `.cwd` and `.env`. See [Agent panes](agents.md). Only this file can set it. A project cannot. |

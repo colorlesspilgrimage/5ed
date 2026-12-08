@@ -50,6 +50,7 @@ The pane sends every key to the program: letters, `Control` and `Alt` combinatio
 | `Control+Shift+,` | `change_active_panel_backwards` | Moves the focus to the previous panel. |
 | `Control+Shift+V`, `Shift+Insert` | `agent_paste` | Pastes the clipboard. |
 | `Control+Shift+C` | `agent_copy_screen` | Copies the text of the screen to the clipboard. |
+| `Control+Shift+F` | `agent_follow_toggle` | Turns follow mode on or off (see below). |
 | `Shift+PageUp`, `Shift+PageDown` | `agent_scroll_page_up`, `agent_scroll_page_down` | Scroll through the output the program already wrote. |
 | `Control+Shift+W` | `agent_close` | Closes the pane. |
 | `Alt+A` | `agent_open` | Opens an agent. |
@@ -62,6 +63,28 @@ The mouse wheel scrolls the output back. A line shows how many lines back you ar
 A paste reaches the program as a paste when it asked for that (most agents do), so a multi-line text does not run line by line. Otherwise a new line in the text is sent as `Enter`.
 
 The text size of the pane is the size of the face of its buffer, like every panel. `Control` with the mouse wheel changes it. The program is told the new size in cells. Use a monospaced font.
+
+## Watch the agent work
+
+The agent edits your files on disk. 5ed checks the open files four times a second. When a file changed on disk and its buffer has no unsaved changes, 5ed reloads the buffer:
+
+- The reload changes only the part of the text that differs. A cursor before the change stays where it is, and the lines after the change move with it.
+- The changed lines fade in a highlight for a second and a half.
+- The reload is one edit. `Control+Z` (undo) takes it back, and redo brings it again.
+- The buffer is marked as saved, because it has the text of the file.
+
+A buffer that has unsaved changes is never touched. 5ed prints "Modified externally, and it has unsaved changes" to `*messages*` and leaves the text and the `!` mark on the buffer. You choose what happens:
+
+- Keep your text: save it, and your version replaces the agent's.
+- Take the agent's version: `reload_from_disk` replaces the buffer with the file as one edit. Undo brings your unsaved text back.
+
+The reload is on by default. Set `reload_changed_files = false;` in `config.5ed` to go back to the old behaviour, where 5ed only prints a message. See [Configuration](config.md). Files that are not open are not opened by 5ed when an agent changes them. Open them with the usual commands.
+
+### Follow mode
+
+With follow on, the editor panel jumps to the file the agent changed last, at the first changed line, so you watch the edits as they come. It is off by default. `Control+Shift+F` (`agent_follow_toggle`) turns it on, and `agent_follow_edits = true;` in `config.5ed` starts 5ed with it on.
+
+Follow is for watching. When you press a key or click in an editor panel, follow turns itself off and 5ed prints a message, so it never moves the file you are working in. Keys in the agent pane do not turn it off. The editor panel it moves is the one you used last.
 
 ## When the program ends
 

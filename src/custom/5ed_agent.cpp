@@ -208,6 +208,95 @@ agent_fill_from_config(Application_Links *app, Agent_Session *session, Variable_
 }
 
 ////////////////////////////////
+// Follow mode. When it is on and a file changes on disk (the agent wrote it), the editor panel
+// shows that file at the change. Any key or click in an editor panel turns it off, because
+// then the user is reading or editing something and must not be moved.
+
+global b32 agent_follow = false;
+global b32 agent_follow_ready = false;
+global View_ID agent_editor_view = 0;
+
+function b32
+agent_any_running(void){
+    for (i32 i = 0; i < AGENT_MAX_SESSIONS; i += 1){
+        if (agent_sessions[i].in_use && agent_sessions[i].started){
+            return(true);
+        }
+    }
+    return(false);
+}
+
+// Remembers the editor panel the user was last in.
+function void
+agent_track_editor_view(Application_Links *app){
+    if (!agent_follow_ready){
+        agent_follow = def_get_config_b32(vars_save_string_lit("agent_follow_edits"));
+        agent_follow_ready = true;
+    }
+    View_ID active = get_active_view(app, Access_Always);
+    if (active != 0 && !view_get_is_passive(app, active) && agent_session_from_view(app, active) == 0){
+        agent_editor_view = active;
+    }
+}
+
+function View_ID
+agent_find_editor_view(Application_Links *app){
+    View_ID view = agent_editor_view;
+    if (view == 0 || api_view(app, view) == 0 || agent_session_from_view(app, view) != 0){
+        view = 0;
+        for (View_ID it = get_view_next(app, 0, Access_Always); it != 0; it = get_view_next(app, it, Access_Always)){
+            if (!view_get_is_passive(app, it) && agent_session_from_view(app, it) == 0){
+                view = it;
+                break;
+            }
+        }
+    }
+    return(view);
+}
+
+function void
+agent_follow_to(Application_Links *app, Buffer_ID buffer, Range_i64 changed){
+    if (agent_follow && agent_any_running()){
+        View_ID view = agent_find_editor_view(app);
+        if (view != 0){
+            if (view_get_buffer(app, view, Access_Always) != buffer){
+                view_set_buffer(app, view, buffer, 0);
+            }
+            view_set_cursor_and_preferred_x(app, view, seek_pos(changed.min));
+            Buffer_Scroll scroll = view_get_buffer_scroll(app, view);
+            view_set_buffer_scroll(app, view, scroll, SetBufferScroll_SnapCursorIntoView);
+        }
+    }
+}
+
+// Called for the input of every panel that is not an agent pane.
+function void
+agent_editor_input(Application_Links *app, User_Input *input){
+    // With no agent running there is nothing to follow, and the key that opens an agent is not a
+    // reason to stop.
+    if (agent_follow && agent_any_running()){
+        Input_Event_Kind kind = input->event.kind;
+        if (kind == InputEventKind_KeyStroke || kind == InputEventKind_TextInsert ||
+            kind == InputEventKind_MouseButton){
+            agent_follow = false;
+            print_message(app, str8_lit("agent: follow is off because you used the editor panel. agent_follow_toggle turns it on again.\n"));
+        }
+    }
+}
+
+CUSTOM_COMMAND_SIG(agent_follow_toggle)
+{
+    agent_track_editor_view(app);
+    agent_follow = !agent_follow;
+    if (agent_follow){
+        print_message(app, string_u8_litexpr("agent: follow is on. The editor panel shows the file the agent changed last.\n"));
+    }
+    else{
+        print_message(app, string_u8_litexpr("agent: follow is off.\n"));
+    }
+}
+
+////////////////////////////////
 // Program
 
 function void
@@ -321,6 +410,7 @@ agent_pump(Application_Links *app, Agent_Session *session){
 
 function void
 agent_tick(Application_Links *app){
+    agent_track_editor_view(app);
     for (i32 i = 0; i < AGENT_MAX_SESSIONS; i += 1){
         if (agent_sessions[i].in_use){
             agent_pump(app, &agent_sessions[i]);

@@ -166,6 +166,13 @@ enum{
     BufferKillResult_DoesNotExist = 3,
 };
 
+typedef u32 Buffer_Reload_Result;
+enum{
+    BufferReloadResult_Reloaded = 0,  // the text changed to what the file holds
+    BufferReloadResult_Unchanged = 1, // the file holds the text the buffer has
+    BufferReloadResult_Failed = 2,    // the buffer has no file, or the file cannot be read
+};
+
 typedef u32 Buffer_Reopen_Result;
 enum{
     BufferReopenResult_Reopened = 0,

@@ -199,6 +199,11 @@ add_executable(test_buffer_undo EXCLUDE_FROM_ALL
 target_link_libraries(test_buffer_undo PRIVATE 5ed_common)
 add_custom_target(check-buffer-undo COMMAND test_buffer_undo DEPENDS test_buffer_undo VERBATIM)
 
+# Reload test: buffer_reload_from_disk on buffers attached to real files. Not part of ALL.
+add_executable(test_reload EXCLUDE_FROM_ALL
+    src/core/tests/5ed_reload_test.cpp)
+target_link_libraries(test_reload PRIVATE 5ed_common)
+
 # Characterization test of the core API: results for invalid and valid ids
 # against src/core/tests/api_golden.txt. Not part of ALL.
 add_executable(test_api EXCLUDE_FROM_ALL
@@ -296,7 +301,7 @@ endif()
 
 enable_testing()
 add_custom_target(build-tests)
-add_dependencies(build-tests test_project_file test_command_line test_buffer_undo test_api test_code_index test_lexer test_layout_lookup test_golden test_lexer_golden test_term test_pty test_table test_date_time test_escapes)
+add_dependencies(build-tests test_project_file test_command_line test_buffer_undo test_reload test_api test_code_index test_lexer test_layout_lookup test_golden test_lexer_golden test_term test_pty test_table test_date_time test_escapes)
 
 add_test(NAME check-commands
     COMMAND ${PROJECT_SOURCE_DIR}/scripts/check-commands.sh ${PROJECT_SOURCE_DIR})
@@ -310,6 +315,7 @@ add_test(NAME project-file
     COMMAND ${PROJECT_SOURCE_DIR}/scripts/test-project-file.sh ${PROJECT_SOURCE_DIR} ${CMAKE_BINARY_DIR})
 add_test(NAME command-line COMMAND test_command_line)
 add_test(NAME buffer-undo COMMAND test_buffer_undo)
+add_test(NAME reload COMMAND test_reload)
 add_test(NAME api COMMAND test_api ${PROJECT_SOURCE_DIR}/src/core/tests/api_golden.txt)
 add_test(NAME code-index COMMAND test_code_index
     ${PROJECT_SOURCE_DIR}/src/custom/tests/code_index_golden.txt

@@ -48,6 +48,7 @@ map keys_global
   <MouseWheel> -> mouse_wheel_scroll (lookup mouse_wheel_scroll)
   <Core Startup> -> default_startup (lookup default_startup)
   <Core TryExit> -> default_try_exit (lookup default_try_exit)
+  <Core FileExternallyModified> -> default_file_externally_modified (lookup default_file_externally_modified)
   <Core NewClipboardContents> -> clipboard_record_clip (lookup clipboard_record_clip)
 map keys_file
   parent keys_global
@@ -151,6 +152,7 @@ map keys_agent
   text_input -> <none>
   <A holding: Alt> -> agent_open (lookup agent_open)
   <C holding: Control Shift> -> agent_copy_screen (lookup agent_copy_screen)
+  <F holding: Control Shift> -> agent_follow_toggle (lookup agent_follow_toggle)
   <V holding: Control Shift> -> agent_paste (lookup agent_paste)
   <W holding: Control Shift> -> agent_close (lookup agent_close)
   <Comma holding: Control Shift> -> change_active_panel_backwards (lookup change_active_panel_backwards)
@@ -162,6 +164,7 @@ map keys_agent
 triggers
   agent_close in keys_agent: <W holding: Control Shift>
   agent_copy_screen in keys_agent: <C holding: Control Shift>
+  agent_follow_toggle in keys_agent: <F holding: Control Shift>
   agent_open in keys_global: <A holding: Alt>
   agent_open in keys_agent: <A holding: Alt>
   agent_paste in keys_agent: <V holding: Control Shift> <Insert holding: Shift>
@@ -187,6 +190,7 @@ triggers
   copy in keys_file: <C holding: Control>
   cursor_mark_swap in keys_file: <M holding: Control>
   cut in keys_file: <X holding: Control>
+  default_file_externally_modified in keys_global: <Core FileExternallyModified>
   default_startup in keys_global: <Core Startup>
   default_try_exit in keys_global: <Core TryExit>
   delete_alpha_numeric_boundary in keys_file: <Delete holding: Control>

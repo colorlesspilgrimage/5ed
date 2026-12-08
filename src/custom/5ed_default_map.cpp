@@ -148,6 +148,7 @@ setup_default_mapping(Mapping *mapping, i64 global_id, i64 file_id, i64 code_id)
     Bind(change_active_panel,           KeyCode_Comma, KeyCode_Control);
     Bind(change_active_panel_backwards, KeyCode_Comma, KeyCode_Control, KeyCode_Shift);
     Bind(agent_copy_screen,             KeyCode_C, KeyCode_Control, KeyCode_Shift);
+    Bind(agent_follow_toggle,           KeyCode_F, KeyCode_Control, KeyCode_Shift);
     Bind(agent_paste,                   KeyCode_V, KeyCode_Control, KeyCode_Shift);
     Bind(agent_paste,                   KeyCode_Insert, KeyCode_Shift);
     Bind(agent_scroll_page_up,          KeyCode_PageUp, KeyCode_Shift);

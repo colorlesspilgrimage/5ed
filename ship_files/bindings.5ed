@@ -143,6 +143,7 @@ keys_agent = {
     { "change_active_panel",           "Comma", "Control" },
     { "change_active_panel_backwards", "Comma", "Control", "Shift" },
     { "agent_copy_screen",             "C", "Control", "Shift" },
+    { "agent_follow_toggle",           "F", "Control", "Shift" },
     { "agent_paste",                   "V", "Control", "Shift" },
     { "agent_paste",                   "Insert", "Shift" },
     { "agent_scroll_page_up",          "PageUp", "Shift" },
