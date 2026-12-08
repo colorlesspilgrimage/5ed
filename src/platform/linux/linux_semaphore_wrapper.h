@@ -1,13 +1,4 @@
-/*
- * Mr. 4th Dimention - Allen Webster
- *
- * 07.11.2017
- *
- * Linux semaphore wrapper
- *
- */
-
-// TOP
+// Linux semaphore wrapper.
 
 union Semaphore{
     sem_t s;
@@ -28,7 +19,3 @@ internal void
 system_release_semaphore(Semaphore *s){
     sem_post(&s->s);
 }
-
-// BOTTOM
-
-

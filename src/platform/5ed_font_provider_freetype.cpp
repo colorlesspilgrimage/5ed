@@ -1,13 +1,4 @@
-/*
- * Mr. 4th Dimention - Allen Webster
- *
- * 18.07.2017
- *
- * Freetype implementation of the font provider interface.
- *
- */
-
-// TOP
+// FreeType font provider.
 
 // NOTE(allen): Thanks to insofaras.  This is copy-pasted from some work he originally did to get free type working on Linux.
 
@@ -333,6 +324,3 @@ ft__font_make_face(Arena *arena, Face_Description *description, f32 scale_factor
     
     return(face);
 }
-
-// BOTTOM
-

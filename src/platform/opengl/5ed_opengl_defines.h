@@ -1,13 +1,4 @@
-/*
- * Mr. 4th Dimention - Allen Webster
- *
- * 10.11.2017
- *
- * OpenGL defines for 5ed
- *
- */
-
-// TOP
+// OpenGL defines.
 
 #if !defined(FRED_OPENGL_DEFINES_H)
 #define FRED_OPENGL_DEFINES_H
@@ -33,13 +24,9 @@
 
 #define GL_TEXTURE_2D_ARRAY               0x8C1A
 
-////////////////////////////////
-
 #define GL_R8                             0x8229
 
 #define GL_DEBUG_OUTPUT                   0x92E0
-
-////////////////////////////////
 
 #define GL_FRAMEBUFFER_INCOMPLETE_ATTACHMENT 0x8CD6
 #define GL_FRAMEBUFFER_INCOMPLETE_MISSING_ATTACHMENT 0x8CD7
@@ -47,10 +34,7 @@
 #define GL_FRAMEBUFFER_INCOMPLETE_READ_BUFFER 0x8CDC
 #define GL_FRAMEBUFFER_UNSUPPORTED        0x8CDD
 
-////////////////////////////////
-
 typedef char GLchar;
-
 
 typedef void GL_Debug_Function(GLenum src,
                                GLenum type,
@@ -63,6 +47,3 @@ typedef void GL_Debug_Function(GLenum src,
 typedef GL_Debug_Function *GLDEBUGPROC;
 
 #endif
-
-// BOTTOM
-

@@ -1,12 +1,4 @@
-/*
- * chr  - Andrew Chronister &
- * inso - Alex Baines
- *
- * 02.02.2020
- *
- * Updated linux layer for 5ed
- *
- */
+// Linux platform layer: system functions. Credits: Andrew Chronister (chr) and Alex Baines (inso).
 
 global char *lnx_override_user_directory = 0;
 
@@ -280,7 +272,6 @@ system_save_file(Arena* scratch, char* file_name, String_Const_u8 data){
     
     return result;
 }
-
 
 u64
 system_now_time(void){
