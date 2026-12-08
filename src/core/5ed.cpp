@@ -299,6 +299,9 @@ app_step(Thread_Context *tctx, Render_Target *target, void *base_ptr, Applicatio
     models->next_animate_delay = max_u32;
     models->animate_next_frame = false;
     
+    // The scale can change while the program runs (the window moves to another screen).
+    font_set_set_scale_factor(&models->font_set, system_get_screen_scale_factor());
+    
     begin_frame(target, &models->font_set);
     models->target = target;
     models->input = input;

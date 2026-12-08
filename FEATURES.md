@@ -31,6 +31,9 @@ src/platform/linux/linux_5ed.cpp
 src/platform/linux/linux_5ed_x11.cpp
 src/platform/linux/linux_5ed_wayland.cpp
 src/platform/linux/linux_5ed_xkb.cpp
+src/platform/linux/linux_5ed_wayland_clipboard.cpp
+src/platform/linux/linux_5ed_wayland_cursor.cpp
+scripts/smoke-wayland-input.sh
 src/platform/linux/tests/5ed_xkb_test.cpp
 scripts/smoke-wayland.sh
 src/platform/linux/tests/5ed_gl_context_attribs_test.cpp

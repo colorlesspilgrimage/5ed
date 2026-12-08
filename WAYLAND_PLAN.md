@@ -131,7 +131,7 @@ Each stage must leave the tree building and the X11 editor launching.
 - Backend choice at start (`window_init`): `FIVEED_BACKEND=wayland|x11` forces one (a forced Wayland with no compositor is fatal). Otherwise Wayland is tried first when `WAYLAND_DISPLAY` is set, and X11 is the fallback.
 - Needs a Wayland session to test. Use a headless compositor (`weston --backend=headless`, `sway` with `WLR_BACKENDS=headless`) in CI. Rendering needs a software EGL (`mesa` llvmpipe).
 
-### Stage 4: clipboard, cursor, scale, text input
+### Stage 4: clipboard, cursor, scale, text input (done; text input untested with a real input method)
 
 - `wl_data_device` clipboard with a pipe read from epoll.
 - Cursor shapes and hide.

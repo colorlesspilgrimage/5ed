@@ -98,3 +98,22 @@ font_set_modify_face(Font_Set *set, Face_ID id, Face_Description *description){
     }
     return(result);
 }
+
+// The screen scale changed (a window moved to a screen with another scale): every face
+// is made again at the new scale, with the same description. A face made again has a
+// new version number, so the layouts made with it are made again too.
+internal void
+font_set_set_scale_factor(Font_Set *set, f32 scale_factor){
+    if (scale_factor <= 0.f || scale_factor == set->scale_factor){
+        return;
+    }
+    set->scale_factor = scale_factor;
+    for (Face_ID id = 1; id < set->next_id_counter; id += 1){
+        Font_Face_Slot *slot = font_set__get_face_slot(set, id);
+        if (slot != 0){
+            // font_set_modify_face reads the description before it frees the old face.
+            Face_Description description = slot->face->description;
+            font_set_modify_face(set, id, &description);
+        }
+    }
+}
