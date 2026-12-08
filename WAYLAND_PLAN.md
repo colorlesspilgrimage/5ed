@@ -118,11 +118,11 @@ Each stage must leave the tree building and the X11 editor launching.
 - Check: Debug and Release build, launch under Xvfb, `scripts/check-structure.sh`, `check-opengl`.
 - Risk: the file moves conflict with other edits to `linux_5ed.cpp`. Do this when no other branch is open on that file.
 
-### Stage 2: neutral input layer
+### Stage 2: neutral input layer (tables done)
 
 - Make keycode tables, `Key_Code` mapping and modifier handling take `xkb_keysym_t`. X11 gets keysyms from Xlib. Wayland gets them from xkbcommon. X11 keysym values equal xkbcommon keysym values, so the tables port without change.
 - Option: use xkbcommon in the X11 backend too (`xkb_x11_keymap_new_from_device`). That gives one key path. Test it under Xvfb first.
-- Add a test that maps known keysyms to `Key_Code` without a display.
+- Add a test that maps known keysyms to `Key_Code` without a display. Done: `linux_5ed_keysym.cpp` holds the display-free tables and `test_keysym` tests them. The X11 backend calls them.
 
 ### Stage 3: Wayland backend, window only
 
