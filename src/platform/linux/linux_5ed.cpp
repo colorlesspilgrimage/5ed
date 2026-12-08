@@ -369,6 +369,7 @@ font_make_face(Arena* arena, Face_Description* description, f32 scale_factor) {
     return(result);
 }
 
+#if FIVEED_WAYLAND
 // A window backend can add file descriptors of its own (the pipes of the
 // clipboard on Wayland). A ready descriptor calls window_handle_events.
 // events is EPOLLIN or EPOLLOUT; the descriptor is level triggered.
@@ -384,6 +385,7 @@ internal void
 linux_window_unwatch_fd(int fd){
     epoll_ctl(linuxvars.epoll, EPOLL_CTL_DEL, fd, 0);
 }
+#endif
 
 // The window system backends.
 #include "platform/linux/linux_5ed_x11.cpp"
