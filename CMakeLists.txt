@@ -157,6 +157,12 @@ add_custom_target(check-commands
     COMMAND ${PROJECT_SOURCE_DIR}/scripts/test-check-commands.sh ${PROJECT_SOURCE_DIR}
     VERBATIM)
 
+# Checks the user documentation (docs/) against the sources and its tests.
+add_custom_target(check-docs
+    COMMAND ${PROJECT_SOURCE_DIR}/scripts/check-docs.sh ${PROJECT_SOURCE_DIR}
+    COMMAND ${PROJECT_SOURCE_DIR}/scripts/test-check-docs.sh ${PROJECT_SOURCE_DIR}
+    VERBATIM)
+
 if(FIVEED_GUI)
 add_custom_target(check-structure
     COMMAND ${PROJECT_SOURCE_DIR}/scripts/check-structure.sh ${PROJECT_SOURCE_DIR} ${CMAKE_BINARY_DIR}
@@ -285,6 +291,10 @@ add_test(NAME check-commands
     COMMAND ${PROJECT_SOURCE_DIR}/scripts/check-commands.sh ${PROJECT_SOURCE_DIR})
 add_test(NAME test-check-commands
     COMMAND ${PROJECT_SOURCE_DIR}/scripts/test-check-commands.sh ${PROJECT_SOURCE_DIR})
+add_test(NAME check-docs
+    COMMAND ${PROJECT_SOURCE_DIR}/scripts/check-docs.sh ${PROJECT_SOURCE_DIR})
+add_test(NAME test-check-docs
+    COMMAND ${PROJECT_SOURCE_DIR}/scripts/test-check-docs.sh ${PROJECT_SOURCE_DIR})
 add_test(NAME project-file
     COMMAND ${PROJECT_SOURCE_DIR}/scripts/test-project-file.sh ${PROJECT_SOURCE_DIR} ${CMAKE_BINARY_DIR})
 add_test(NAME command-line COMMAND test_command_line)
