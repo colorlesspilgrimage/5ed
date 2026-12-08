@@ -24,6 +24,8 @@ Config, bindings, themes and projects are `*.5ed` files. 5ed looks in this order
 
 All `.5ed` files use one parser and one grammar. The grammar is in `src/custom/5ed_config.h`. A `project.5ed` file needs `version(2);`. A compound can be 64 levels deep. 5ed loads at most 65536 values from one file.
 
+These commands are gone: `show_the_log_graph`, `setup_new_project`, `setup_build_sh`, the six `miblo_*` number and time stamp commands, and the example commands `double_backspace`, `play_with_a_counter`, `display_key_codes`, `display_text_input` and `string_repeat`. A `bindings.5ed` line that names one of them shows the "Invalid command" error. The default bindings did not use them.
+
 # Customising 5ed
 
 Edit the files in `src/custom/` and rebuild with `cmake --build build -j`. There is no plugin path and no custom library option. User config, bindings, and themes (`*.5ed` files) need no rebuild. A new command needs a function with `CUSTOM_COMMAND_SIG(name)`. Use `CUSTOM_UI_COMMAND_SIG` for a user-interface command. Commands that differ only in their arguments can share a family macro, such as `MOVE_LINES_COMMAND(move_up, -1)`: a `#define` whose first parameter is the command name and whose body starts with `CUSTOM_COMMAND_SIG(name){`. Add one `COMMAND` line in `src/custom/5ed_command_list.h`. Run `check-commands` to check the list.
