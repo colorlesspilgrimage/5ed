@@ -354,13 +354,127 @@ git_parse_tags(Git_State *git, String_Const_u8 text){
     git->tags = git_parse_ref_list(git, text, &git->tag_count, false, false);
 }
 
-// `git log -z --format=...`: records end in NUL, fields are separated by 0x1f.
+// `git worktree list --porcelain`: blocks of "worktree <path>", "HEAD <hash>", "branch <ref>" (or
+// "detached", "bare"), "locked", "prunable", separated by an empty line.
+function void
+git_parse_worktrees(Git_State *git, String_Const_u8 text){
+    Arena *arena = &git->arena;
+    i32 cap = 1;
+    for (u64 i = 0; i < text.size; i += 1){
+        if (text.str[i] == '\n'){
+            cap += 1;
+        }
+    }
+    git->worktrees = push_array_zero(arena, Git_Branch, cap);
+    git->worktree_count = 0;
+    Git_Branch *current = 0;
+    String_Const_u8 rest = text;
+    while (rest.size > 0){
+        String_Const_u8 line = git_take(&rest, '\n');
+        line = git_trim_end(line);
+        if (line.size == 0){
+            current = 0;
+            continue;
+        }
+        if (string_match(string_prefix(line, 9), string_u8_litexpr("worktree "))){
+            if (git->worktree_count >= cap){
+                break;
+            }
+            current = &git->worktrees[git->worktree_count++];
+            current->name = push_string_copy(arena, string_skip(line, 9));
+            current->subject = string_u8_litexpr("");
+            current->track = string_u8_litexpr("");
+            current->is_head = string_match(current->name, git->root);
+        }
+        else if (current == 0){
+            continue;
+        }
+        else if (string_match(string_prefix(line, 5), string_u8_litexpr("HEAD "))){
+            String_Const_u8 hash = string_skip(line, 5);
+            current->oid = push_string_copy(arena, string_prefix(hash, 7));
+        }
+        else if (string_match(string_prefix(line, 7), string_u8_litexpr("branch "))){
+            String_Const_u8 ref = string_skip(line, 7);
+            String_Const_u8 heads = string_u8_litexpr("refs/heads/");
+            if (string_match(string_prefix(ref, heads.size), heads)){
+                ref = string_skip(ref, heads.size);
+            }
+            current->subject = push_string_copy(arena, ref);
+        }
+        else if (string_match(line, string_u8_litexpr("detached"))){
+            current->subject = string_u8_litexpr("(detached)");
+        }
+        else if (string_match(line, string_u8_litexpr("bare"))){
+            current->subject = string_u8_litexpr("(bare)");
+        }
+        else if (string_match(string_prefix(line, 6), string_u8_litexpr("locked"))){
+            current->track = string_u8_litexpr("locked");
+        }
+        else if (string_match(string_prefix(line, 8), string_u8_litexpr("prunable"))){
+            current->track = string_u8_litexpr("missing");
+        }
+    }
+}
+
+// `git submodule status`: "<state><hash> <path> (<description>)", where the state is a space, "-"
+// (not initialized), "+" (another commit than the one that the repository records) or "U" (a conflict).
+function void
+git_parse_submodules(Git_State *git, String_Const_u8 text){
+    Arena *arena = &git->arena;
+    i32 cap = 1;
+    for (u64 i = 0; i < text.size; i += 1){
+        if (text.str[i] == '\n'){
+            cap += 1;
+        }
+    }
+    git->submodules = push_array_zero(arena, Git_Branch, cap);
+    git->submodule_count = 0;
+    String_Const_u8 rest = text;
+    while (rest.size > 0 && git->submodule_count < cap){
+        String_Const_u8 line = git_take(&rest, '\n');
+        line = git_trim_end(line);
+        if (line.size < 43){
+            continue;
+        }
+        u8 state = line.str[0];
+        String_Const_u8 hash = string_prefix(string_skip(line, 1), 40);
+        String_Const_u8 after = string_skip(line, 42);
+        String_Const_u8 path = after;
+        String_Const_u8 described = {};
+        u64 paren = string_find_first(after, (u8)'(');
+        if (paren > 0 && paren < after.size && after.str[paren - 1] == ' '){
+            path = string_prefix(after, paren - 1);
+            described = string_skip(after, paren + 1);
+            if (described.size > 0 && described.str[described.size - 1] == ')'){
+                described.size -= 1;
+            }
+        }
+        Git_Branch *submodule = &git->submodules[git->submodule_count++];
+        submodule->name = push_string_copy(arena, path);
+        submodule->oid = push_string_copy(arena, string_prefix(hash, 7));
+        submodule->subject = push_string_copy(arena, described);
+        submodule->track = string_u8_litexpr("");
+        if (state == '-'){
+            submodule->track = string_u8_litexpr("not initialized");
+        }
+        else if (state == '+'){
+            submodule->track = string_u8_litexpr("modified");
+        }
+        else if (state == 'U'){
+            submodule->track = string_u8_litexpr("conflict");
+        }
+    }
+}
+
+// `git log [--graph] --format=%x1f...`: one record per line, the fields separated by 0x1f. A graph
+// puts its columns in front of the first 0x1f, and lines with no 0x1f are only the lines that join
+// the columns (they are dropped).
 function void
 git_parse_log(Git_State *git, String_Const_u8 text){
     Arena *arena = &git->arena;
     i32 cap = 1;
     for (u64 i = 0; i < text.size; i += 1){
-        if (text.str[i] == 0){
+        if (text.str[i] == '\n'){
             cap += 1;
         }
     }
@@ -368,15 +482,14 @@ git_parse_log(Git_State *git, String_Const_u8 text){
     git->commit_count = 0;
     String_Const_u8 rest = text;
     while (rest.size > 0){
-        String_Const_u8 record = git_take(&rest, 0);
-        // Git puts a new line between records when -z is not used; be tolerant of leading ones.
-        while (record.size > 0 && record.str[0] == '\n'){
-            record = string_skip(record, 1);
-        }
-        if (record.size == 0){
+        String_Const_u8 record = git_take(&rest, '\n');
+        u64 first = string_find_first(record, 0x1f);
+        if (first >= record.size){
             continue;
         }
         Git_Commit commit = {};
+        commit.graph = push_string_copy(arena, string_prefix(record, first));
+        record = string_skip(record, first + 1);
         commit.hash = push_string_copy(arena, git_take(&record, 0x1f));
         commit.short_hash = push_string_copy(arena, git_take(&record, 0x1f));
         commit.author = push_string_copy(arena, git_take(&record, 0x1f));
@@ -454,6 +567,10 @@ git_reset_lists(Git_State *git){
     git->remote_branch_count = 0;
     git->tags = 0;
     git->tag_count = 0;
+    git->worktrees = 0;
+    git->worktree_count = 0;
+    git->submodules = 0;
+    git->submodule_count = 0;
     git->remote = string_u8_litexpr("");
     git->op = GitOp_None;
     git->head = string_u8_litexpr("");
@@ -519,8 +636,10 @@ git_refresh(Git_State *git, char *dir){
     }
     // Commits. A repository with no commit has none: git log fails then.
     if (!git->no_commits){
-        char *args[] = {(char*)"log", (char*)"-n300", (char*)"-z", (char*)"--no-color",
-                        (char*)"--format=%H%x1f%h%x1f%an%x1f%ar%x1f%D%x1f%P%x1f%s", 0};
+        char limit[24];
+        snprintf(limit, sizeof(limit), "-n%d", (git->commit_limit > 0) ? git->commit_limit : 300);
+        char *args[] = {(char*)"log", limit, git->graph ? (char*)"--graph" : (char*)"--no-color", (char*)"--no-color",
+                        (char*)"--format=%x1f%H%x1f%h%x1f%an%x1f%ar%x1f%D%x1f%P%x1f%s", 0};
         if (git_run(root, args, GIT_READ_TIMEOUT_MS, GIT_MAX_OUTPUT, 0, &output)){
             git_parse_log(git, git_output_text(&output));
         }
@@ -550,6 +669,20 @@ git_refresh(Git_State *git, char *dir){
                         (char*)"refs/tags", 0};
         if (git_run(root, args, GIT_READ_TIMEOUT_MS, GIT_MAX_OUTPUT, 0, &output)){
             git_parse_tags(git, git_output_text(&output));
+        }
+        git_output_free(&output);
+    }
+    if (git->want_worktrees){
+        char *args[] = {(char*)"worktree", (char*)"list", (char*)"--porcelain", 0};
+        if (git_run(root, args, GIT_READ_TIMEOUT_MS, GIT_MAX_OUTPUT, 0, &output)){
+            git_parse_worktrees(git, git_output_text(&output));
+        }
+        git_output_free(&output);
+    }
+    if (git->want_submodules){
+        char *args[] = {(char*)"submodule", (char*)"status", 0};
+        if (git_run(root, args, GIT_READ_TIMEOUT_MS, GIT_MAX_OUTPUT, 0, &output)){
+            git_parse_submodules(git, git_output_text(&output));
         }
         git_output_free(&output);
     }
@@ -665,6 +798,62 @@ git_text_branch(Arena *arena, Git_State *git, Git_Branch *branch){
     char *args[] = {(char*)"log", (char*)"--graph", (char*)"--oneline", (char*)"--decorate", (char*)"--no-color",
                     (char*)"-n200", (char*)name.str, (char*)"--", 0};
     return(git_text_run(arena, git, args, 0));
+}
+
+function String_Const_u8
+git_text_worktree(Arena *arena, Git_State *git, Git_Branch *worktree){
+    String_Const_u8 head = push_u8_stringf(arena, "%.*s\n%.*s  %.*s%s%.*s\n\n", string_expand(worktree->name), string_expand(worktree->subject),
+                                           string_expand(worktree->oid), (worktree->track.size > 0) ? "  (" : "", string_expand(worktree->track));
+    char *path = (char*)push_string_copy(arena, worktree->name).str;
+    Git_Output output = {};
+    String_Const_u8 status = {};
+    char *args[] = {(char*)"status", (char*)"--short", (char*)"--branch", 0};
+    if (git_run(path, args, GIT_READ_TIMEOUT_MS, GIT_DIFF_MAX_OUTPUT, 0, &output)){
+        status = push_string_copy(arena, git_output_text(&output));
+    }
+    else{
+        status = push_u8_stringf(arena, "git: %.*s\n", string_expand(git_output_error(&output)));
+    }
+    git_output_free(&output);
+    return(git_text_join(arena, head, "", status));
+}
+
+function String_Const_u8
+git_text_submodule(Arena *arena, Git_State *git, Git_Branch *submodule){
+    if (submodule->track.size > 0 && string_match(submodule->track, string_u8_litexpr("not initialized"))){
+        return(push_u8_stringf(arena, "%.*s\nNot initialized. Press u to fetch and check out its commit.\n", string_expand(submodule->name)));
+    }
+    String_Const_u8 head = push_u8_stringf(arena, "%.*s\n%.*s  %.*s%s%.*s\n\n", string_expand(submodule->name), string_expand(submodule->subject),
+                                           string_expand(submodule->oid), (submodule->track.size > 0) ? "  (" : "", string_expand(submodule->track));
+    char *path = (char*)push_u8_stringf(arena, "%.*s/%.*s", string_expand(git->root), string_expand(submodule->name)).str;
+    Git_Output output = {};
+    String_Const_u8 status = {};
+    char *args[] = {(char*)"status", (char*)"--short", (char*)"--branch", 0};
+    if (git_run(path, args, GIT_READ_TIMEOUT_MS, GIT_DIFF_MAX_OUTPUT, 0, &output)){
+        status = push_string_copy(arena, git_output_text(&output));
+    }
+    else{
+        status = push_u8_stringf(arena, "git: %.*s\n", string_expand(git_output_error(&output)));
+    }
+    git_output_free(&output);
+    return(git_text_join(arena, head, "", status));
+}
+
+function b32
+git_superproject(Git_State *git, char *out, i32 max){
+    Git_Output output = {};
+    char *args[] = {(char*)"rev-parse", (char*)"--show-superproject-working-tree", 0};
+    b32 found = false;
+    if (git_run((char*)git->root.str, args, GIT_READ_TIMEOUT_MS, KB(8), 0, &output)){
+        String_Const_u8 text = git_trim_end(git_output_text(&output));
+        if (text.size > 0 && text.size < (u64)max){
+            block_copy(out, text.str, text.size);
+            out[text.size] = 0;
+            found = true;
+        }
+    }
+    git_output_free(&output);
+    return(found);
 }
 
 function String_Const_u8
@@ -1005,6 +1194,36 @@ git_cmd_delete_remote_branch(Git_Command *c, char *remote, char *branch){
     git_cmd_add(c, remote);
     git_cmd_add(c, (char*)"--delete");
     git_cmd_add(c, branch);
+}
+
+function void
+git_cmd_worktree_add(Git_Command *c, char *path){
+    git_cmd_begin(c);
+    git_cmd_add(c, (char*)"worktree");
+    git_cmd_add(c, (char*)"add");
+    git_cmd_add(c, path);
+}
+
+function void
+git_cmd_worktree_remove(Git_Command *c, char *path, b32 force){
+    git_cmd_begin(c);
+    git_cmd_add(c, (char*)"worktree");
+    git_cmd_add(c, (char*)"remove");
+    if (force){
+        git_cmd_add(c, (char*)"--force");
+    }
+    git_cmd_add(c, (char*)"--");
+    git_cmd_add(c, path);
+}
+
+function void
+git_cmd_submodule_update(Git_Command *c, char *path){
+    git_cmd_begin(c);
+    git_cmd_add(c, (char*)"submodule");
+    git_cmd_add(c, (char*)"update");
+    git_cmd_add(c, (char*)"--init");
+    git_cmd_add(c, (char*)"--");
+    git_cmd_add(c, path);
 }
 
 function void
