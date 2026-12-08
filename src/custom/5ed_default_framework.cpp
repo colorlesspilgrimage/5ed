@@ -480,6 +480,11 @@ setup_essential_mapping(Mapping *mapping, i64 global_id, i64 file_id, i64 code_i
     SelectMap(code_id);
     ParentMap(file_id);
     BindTextInput(write_text_and_auto_indent);
+    
+    // An agent pane takes its key chords from its own map, and the other events, such as the
+    // exit request, from the global map.
+    SelectMap(vars_save_string_lit("keys_agent"));
+    ParentMap(global_id);
 }
 
 function void

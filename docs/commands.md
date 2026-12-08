@@ -5,10 +5,20 @@ The test `check-docs` fails when it is out of date.
 
 Every command can be run by name from the command lister (`Alt+X`). The third column shows its keys in the shipped `bindings.5ed`.
 
-239 commands.
+249 commands.
 
 | Command | Default keys | What it does |
 | --- | --- | --- |
+| `agent_close` | `Control+Shift+W` | Closes the agent pane that is active: ends its program and closes its panel and buffer. |
+| `agent_copy_screen` | `Control+Shift+C` | In an agent pane, copies the text on the screen to the clipboard. This is the lines you see, which is the history if you scrolled back. |
+| `agent_open` | `Alt+A`, `Alt+A` | Opens an interactive list of the agents in config.5ed and starts the one you choose in a panel on the right. An agent that is already running is shown again, not started twice. |
+| `agent_open_1` |  | Opens the first agent of config.5ed in a panel, as agent_open does, without the list. |
+| `agent_open_2` |  | Opens the second agent of config.5ed in a panel, as agent_open does, without the list. |
+| `agent_open_3` |  | Opens the third agent of config.5ed in a panel, as agent_open does, without the list. |
+| `agent_open_4` |  | Opens the fourth agent of config.5ed in a panel, as agent_open does, without the list. |
+| `agent_paste` | `Control+Shift+V`, `Shift+Insert` | In an agent pane, pastes the clipboard to the program. The program gets it as a paste if it asked for that. |
+| `agent_scroll_page_down` | `Shift+PageDown` | In an agent pane, scrolls the output one screen toward the newest line. |
+| `agent_scroll_page_up` | `Shift+PageUp` | In an agent pane, scrolls the output one screen back into its history. |
 | `allow_mouse` |  | Shows the mouse and causes all mouse input to be processed normally. |
 | `auto_indent_line_at_cursor` | `Shift+Tab` | Auto-indents the line on which the cursor sits. |
 | `auto_indent_range` | `Control+Tab` | Auto-indents the range between the cursor and the mark. |
@@ -20,8 +30,8 @@ Every command can be run by name from the command lister (`Alt+X`). The third co
 | `build_in_build_panel` | `Alt+M` | Looks for a build.sh or makefile in the current and parent directories.  Runs the first that it finds and prints the output to *compilation*.  Puts the *compilation* buffer in a panel at the footer of the current view. |
 | `build_search` |  | Looks for a build.sh or makefile in the current and parent directories.  Runs the first that it finds and prints the output to *compilation*. |
 | `center_view` | `Control+E` | Centers the view vertically on the line on which the cursor sits. |
-| `change_active_panel` | `Control+Comma` | Change the currently active panel, moving to the panel with the next highest view_id. |
-| `change_active_panel_backwards` | `Control+Shift+Comma` | Change the currently active panel, moving to the panel with the next lowest view_id. |
+| `change_active_panel` | `Control+Comma`, `Control+Comma` | Change the currently active panel, moving to the panel with the next highest view_id. |
+| `change_active_panel_backwards` | `Control+Shift+Comma`, `Control+Shift+Comma` | Change the currently active panel, moving to the panel with the next lowest view_id. |
 | `change_to_build_panel` | `Alt+Period` | If the special build panel is open, makes the build panel the active panel. |
 | `clean_all_lines` |  | Removes trailing whitespace from all lines and removes all blank lines in the current buffer. |
 | `clean_trailing_whitespace` |  | Removes trailing whitespace from all lines in the current buffer. |
@@ -55,7 +65,7 @@ Every command can be run by name from the command lister (`Alt+X`). The third co
 | `duplicate_line` | `Control+L` | Create a copy of the line on which the cursor sits. |
 | `execute_any_cli` | `Alt+Z` | Queries for an output buffer name and system command, runs the system command as a CLI and prints the output to the specified buffer. |
 | `execute_previous_cli` | `Alt+Shift+Z` | If the command execute_any_cli has already been used, this will execute a CLI reusing the most recent buffer name and command. |
-| `exit_5ed` | `Alt+F4` | Attempts to close 5ed. |
+| `exit_5ed` | `Alt+F4`, `Alt+F4` | Attempts to close 5ed. |
 | `go_to_user_directory` |  | Go to the 5ed config directory |
 | `goto_beginning_of_file` | `Control+PageUp` | Sets the cursor to the beginning of the file. |
 | `goto_end_of_file` | `Control+PageDown` | Sets the cursor to the end of the file. |

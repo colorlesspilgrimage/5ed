@@ -1,0 +1,906 @@
+// Agent panes. See 5ed_agent.h.
+
+////////////////////////////////
+// Sessions
+
+function Agent_Session*
+agent_session_from_buffer(Buffer_ID buffer){
+    Agent_Session *result = 0;
+    if (buffer != 0){
+        for (i32 i = 0; i < AGENT_MAX_SESSIONS; i += 1){
+            if (agent_sessions[i].in_use && agent_sessions[i].buffer == buffer){
+                result = &agent_sessions[i];
+                break;
+            }
+        }
+    }
+    return(result);
+}
+
+function Agent_Session*
+agent_session_from_view(Application_Links *app, View_ID view){
+    Buffer_ID buffer = view_get_buffer(app, view, Access_Always);
+    return(agent_session_from_buffer(buffer));
+}
+
+function Agent_Session*
+agent_session_from_name(String_Const_u8 name){
+    Agent_Session *result = 0;
+    for (i32 i = 0; i < AGENT_MAX_SESSIONS; i += 1){
+        Agent_Session *session = &agent_sessions[i];
+        if (session->in_use && string_match(SCu8(session->name), name)){
+            result = session;
+            break;
+        }
+    }
+    return(result);
+}
+
+function char*
+agent_copy_cstring(String_Const_u8 string){
+    char *result = (char*)malloc(string.size + 1);
+    block_copy(result, string.str, string.size);
+    result[string.size] = 0;
+    return(result);
+}
+
+function void
+agent_free_string_list(char **list){
+    if (list != 0){
+        for (i32 i = 0; list[i] != 0; i += 1){
+            free(list[i]);
+        }
+        free(list);
+    }
+}
+
+function void
+agent_stop_program(Agent_Session *session){
+    if (session->started){
+        system_pty_close(&session->pty);
+        session->started = false;
+    }
+}
+
+function void
+agent_release_session(Agent_Session *session){
+    agent_stop_program(session);
+    if (session->term_ready){
+        term_free(&session->term);
+    }
+    free(session->command);
+    agent_free_string_list(session->args);
+    agent_free_string_list(session->env);
+    free(session->cwd);
+    free(session->queue);
+    block_zero_struct(session);
+}
+
+// Called when a buffer is killed.
+function void
+agent_buffer_ended(Buffer_ID buffer){
+    Agent_Session *session = agent_session_from_buffer(buffer);
+    if (session != 0){
+        agent_release_session(session);
+    }
+}
+
+////////////////////////////////
+// Config: agents = { .name = { .command = "...", .args = { "..." }, .cwd = "...", .env = { .NAME = "value" } } }
+// Only the user's config.5ed counts. A project file must not be able to start programs.
+
+function Variable_Handle
+agent_config_list(void){
+    Variable_Handle def_config = vars_read_key(vars_get_root(), vars_save_string_lit("def_config"));
+    return(vars_read_key(def_config, vars_save_string_lit("agents")));
+}
+
+function i32
+agent_config_count(void){
+    i32 count = 0;
+    Variable_Handle list = agent_config_list();
+    for (Variable_Handle node = vars_first_child(list);
+         !vars_is_nil(node);
+         node = vars_next_sibling(node)){
+        count += 1;
+    }
+    return(count);
+}
+
+function Variable_Handle
+agent_config_by_index(i32 index){
+    Variable_Handle list = agent_config_list();
+    Variable_Handle node = vars_first_child(list);
+    for (i32 i = 0; i < index && !vars_is_nil(node); i += 1){
+        node = vars_next_sibling(node);
+    }
+    return(node);
+}
+
+function Variable_Handle
+agent_config_by_name(Arena *scratch, String_Const_u8 name){
+    Variable_Handle list = agent_config_list();
+    for (Variable_Handle node = vars_first_child(list);
+         !vars_is_nil(node);
+         node = vars_next_sibling(node)){
+        if (string_match(vars_key_from_var(scratch, node), name)){
+            return(node);
+        }
+    }
+    return(vars_get_nil());
+}
+
+function String_Const_u8
+agent_config_string(Arena *arena, Variable_Handle agent, char *key){
+    Variable_Handle var = vars_read_key(agent, vars_save_string(SCu8(key)));
+    String_Const_u8 result = {};
+    if (!vars_is_nil(var)){
+        result = vars_string_from_var(arena, var);
+    }
+    return(result);
+}
+
+// The directory to run in: the cwd of the agent (relative to the project directory), or the
+// project directory, or the hot directory.
+function String_Const_u8
+agent_working_directory(Application_Links *app, Arena *arena, String_Const_u8 cwd){
+    String_Const_u8 base = {};
+    Variable_Handle prj_var = vars_read_key(vars_get_root(), vars_save_string_lit("prj_config"));
+    if (!vars_is_nil(prj_var)){
+        base = prj_path_from_project(arena, prj_var);
+    }
+    if (base.size == 0){
+        base = push_hot_directory(app, arena);
+    }
+    String_Const_u8 result = base;
+    if (cwd.size > 0){
+        if (cwd.str[0] == '/'){
+            result = cwd;
+        }
+        else{
+            result = push_u8_stringf(arena, "%.*s/%.*s", string_expand(base), string_expand(cwd));
+        }
+    }
+    return(result);
+}
+
+// Fills the session's command, args, env and cwd from the config of the agent.
+function b32
+agent_fill_from_config(Application_Links *app, Agent_Session *session, Variable_Handle agent){
+    Scratch_Block scratch(app);
+    String_Const_u8 command = agent_config_string(scratch, agent, "command");
+    if (command.size == 0){
+        return(false);
+    }
+    session->command = agent_copy_cstring(command);
+
+    i32 arg_count = 0;
+    Variable_Handle args_var = vars_read_key(agent, vars_save_string_lit("args"));
+    for (Variable_Handle node = vars_first_child(args_var); !vars_is_nil(node); node = vars_next_sibling(node)){
+        arg_count += 1;
+    }
+    session->args = (char**)calloc(arg_count + 2, sizeof(char*));
+    session->args[0] = agent_copy_cstring(command);
+    i32 at = 1;
+    for (Variable_Handle node = vars_first_child(args_var); !vars_is_nil(node); node = vars_next_sibling(node)){
+        session->args[at] = agent_copy_cstring(vars_string_from_var(scratch, node));
+        at += 1;
+    }
+
+    i32 env_count = 0;
+    Variable_Handle env_var = vars_read_key(agent, vars_save_string_lit("env"));
+    for (Variable_Handle node = vars_first_child(env_var); !vars_is_nil(node); node = vars_next_sibling(node)){
+        env_count += 1;
+    }
+    session->env = (char**)calloc(env_count + 1, sizeof(char*));
+    at = 0;
+    for (Variable_Handle node = vars_first_child(env_var); !vars_is_nil(node); node = vars_next_sibling(node)){
+        String_Const_u8 line = push_u8_stringf(scratch, "%.*s=%.*s",
+                                               string_expand(vars_key_from_var(scratch, node)),
+                                               string_expand(vars_string_from_var(scratch, node)));
+        session->env[at] = agent_copy_cstring(line);
+        at += 1;
+    }
+
+    String_Const_u8 cwd = agent_config_string(scratch, agent, "cwd");
+    session->cwd = agent_copy_cstring(agent_working_directory(app, scratch, cwd));
+    return(true);
+}
+
+////////////////////////////////
+// Program
+
+function void
+agent_send(Agent_Session *session, u8 *data, u64 size){
+    if (size == 0 || !session->started || session->exited){
+        return;
+    }
+    u64 taken = 0;
+    if (session->queue_size == 0){
+        taken = system_pty_write(&session->pty, data, (u32)Min(size, (u64)max_u32));
+    }
+    if (taken < size){
+        u64 rest = size - taken;
+        if (session->queue_size + rest > session->queue_cap){
+            u64 cap = Max(session->queue_cap*2, session->queue_size + rest + 4096);
+            session->queue = (u8*)realloc(session->queue, cap);
+            session->queue_cap = cap;
+        }
+        block_copy(session->queue + session->queue_size, data + taken, rest);
+        session->queue_size += rest;
+    }
+}
+
+function void
+agent_send_text(Agent_Session *session, String_Const_u8 text){
+    agent_send(session, text.str, text.size);
+}
+
+function void
+agent_flush_queue(Agent_Session *session){
+    if (session->queue_size > 0 && session->started && !session->exited){
+        u64 taken = system_pty_write(&session->pty, session->queue, (u32)Min(session->queue_size, (u64)max_u32));
+        if (taken > 0){
+            session->queue_size -= taken;
+            block_copy(session->queue, session->queue + taken, session->queue_size);
+        }
+    }
+}
+
+// Shows a message in the terminal, as if the program had written it.
+function void
+agent_note(Agent_Session *session, char *text){
+    term_feed(&session->term, (u8*)text, cstring_length(text));
+}
+
+function void
+agent_start_program(Agent_Session *session, i32 cols, i32 rows){
+    if (session->term_ready){
+        term_free(&session->term);
+    }
+    term_init(&session->term, cols, rows, AGENT_SCROLLBACK_LINES);
+    session->term_ready = true;
+    session->scroll = 0;
+    session->queue_size = 0;
+    session->exited = false;
+    if (system_pty_open(session->cwd, session->args, session->env, cols, rows, &session->pty)){
+        session->started = true;
+    }
+    else{
+        session->started = false;
+        session->exited = true;
+        agent_note(session, "5ed: could not open a pseudo terminal\r\n");
+    }
+}
+
+function void
+agent_pump(Application_Links *app, Agent_Session *session){
+    if (!session->started){
+        return;
+    }
+    Scratch_Block scratch(app);
+    u8 *buffer = push_array(scratch, u8, AGENT_READ_PER_TICK);
+    u32 got = system_pty_read(&session->pty, buffer, AGENT_READ_PER_TICK);
+    if (got > 0){
+        term_feed(&session->term, buffer, got);
+    }
+
+    u8 reply[TERM_REPLY_MAX];
+    u32 reply_size = term_take_reply(&session->term, reply, sizeof(reply));
+    if (reply_size > 0){
+        agent_send(session, reply, reply_size);
+    }
+    agent_flush_queue(session);
+
+    if (!session->exited && system_pty_poll_exit(&session->pty)){
+        // What it wrote just before it exited.
+        u32 rest = system_pty_read(&session->pty, buffer, AGENT_READ_PER_TICK);
+        if (rest > 0){
+            term_feed(&session->term, buffer, rest);
+        }
+        session->exited = true;
+        char message[160];
+        snprintf(message, sizeof(message),
+                 "\r\n\x1b[2m[%s exited with code %d. Enter starts it again, Control+Shift+W closes the pane.]\x1b[0m\r\n",
+                 session->name, session->pty.exit_code);
+        agent_note(session, message);
+        system_pty_close(&session->pty);
+        session->started = false;
+        session->queue_size = 0;
+        got = 1;
+    }
+
+    if (got == AGENT_READ_PER_TICK){
+        // The epoll event is edge triggered: there may be more and nothing will say so.
+        animate_in_n_milliseconds(app, 0);
+    }
+    if (session->queue_size > 0){
+        animate_in_n_milliseconds(app, 10);
+    }
+}
+
+function void
+agent_tick(Application_Links *app){
+    for (i32 i = 0; i < AGENT_MAX_SESSIONS; i += 1){
+        if (agent_sessions[i].in_use){
+            agent_pump(app, &agent_sessions[i]);
+        }
+    }
+}
+
+////////////////////////////////
+// Drawing
+
+function ARGB_Color
+agent_palette_color(u32 index, b32 bold){
+    local_persist u32 base16[16] = {
+        0xff2e3436, 0xffcc0000, 0xff4e9a06, 0xffc4a000, 0xff3465a4, 0xff75507b, 0xff06989a, 0xffd3d7cf,
+        0xff555753, 0xffef2929, 0xff8ae234, 0xfffce94f, 0xff729fcf, 0xffad7fa8, 0xff34e2e2, 0xffeeeeec,
+    };
+    if (index < 16){
+        if (bold && index < 8){
+            index += 8;
+        }
+        return(base16[index]);
+    }
+    if (index < 232){
+        u32 n = index - 16;
+        u32 steps[6] = {0, 95, 135, 175, 215, 255};
+        u32 r = steps[n/36];
+        u32 g = steps[(n/6)%6];
+        u32 b = steps[n%6];
+        return(0xff000000 | (r << 16) | (g << 8) | b);
+    }
+    u32 v = 8 + (index - 232)*10;
+    return(0xff000000 | (v << 16) | (v << 8) | v);
+}
+
+function ARGB_Color
+agent_resolve_color(u32 color, ARGB_Color default_color, b32 bold){
+    ARGB_Color result = default_color;
+    if ((color & 0xff000000) == 0x01000000){
+        result = agent_palette_color(color & 0xff, bold);
+    }
+    else if ((color & 0xff000000) == 0x02000000){
+        result = 0xff000000 | (color & 0x00ffffff);
+    }
+    return(result);
+}
+
+function ARGB_Color
+agent_blend(ARGB_Color a, ARGB_Color b){
+    u32 r = (((a >> 16) & 0xff) + ((b >> 16) & 0xff))/2;
+    u32 g = (((a >> 8) & 0xff) + ((b >> 8) & 0xff))/2;
+    u32 bl = ((a & 0xff) + (b & 0xff))/2;
+    return(0xff000000 | (r << 16) | (g << 8) | bl);
+}
+
+function u32
+agent_utf8_from_code(u32 code, u8 *out){
+    if (code < 0x80){
+        out[0] = (u8)code;
+        return(1);
+    }
+    if (code < 0x800){
+        out[0] = (u8)(0xc0 | (code >> 6));
+        out[1] = (u8)(0x80 | (code & 0x3f));
+        return(2);
+    }
+    if (code < 0x10000){
+        out[0] = (u8)(0xe0 | (code >> 12));
+        out[1] = (u8)(0x80 | ((code >> 6) & 0x3f));
+        out[2] = (u8)(0x80 | (code & 0x3f));
+        return(3);
+    }
+    out[0] = (u8)(0xf0 | (code >> 18));
+    out[1] = (u8)(0x80 | ((code >> 12) & 0x3f));
+    out[2] = (u8)(0x80 | ((code >> 6) & 0x3f));
+    out[3] = (u8)(0x80 | (code & 0x3f));
+    return(4);
+}
+
+function void
+agent_render(Application_Links *app, Agent_Session *session, View_ID view_id, Face_ID face_id,
+             Rect_f32 region, b32 is_active_view){
+    Face_Metrics metrics = get_face_metrics(app, face_id);
+    f32 cell_w = metrics.space_advance;
+    f32 cell_h = metrics.line_height;
+    if (cell_w < 1.f || cell_h < 1.f){
+        return;
+    }
+
+    // The size of the program's screen is what fits in the panel.
+    i32 cols = Max(2, (i32)(rect_width(region)/cell_w));
+    i32 rows = Max(1, (i32)(rect_height(region)/cell_h));
+
+    if (session->size_view == 0 || api_view(app, session->size_view) == 0 ||
+        session->size_view == view_id || is_active_view){
+        session->size_view = view_id;
+    }
+    if (session->size_view == view_id){
+        if (!session->term_ready){
+            agent_start_program(session, cols, rows);
+        }
+        else if (session->term.cols != cols || session->term.rows != rows){
+            term_resize(&session->term, cols, rows);
+            if (session->started){
+                system_pty_resize(&session->pty, cols, rows);
+            }
+        }
+    }
+    if (!session->term_ready){
+        return;
+    }
+    Term *term = &session->term;
+
+    session->scroll = clamp(0, session->scroll, term_scrollback_count(term));
+
+    ARGB_Color default_fg = fcolor_resolve(fcolor_id(defcolor_text_default));
+    ARGB_Color default_bg = fcolor_resolve(fcolor_id(defcolor_back));
+
+    Rect_f32 prev_clip = draw_set_clip(app, region);
+
+    i32 draw_rows = Min(rows, term->rows);
+    i32 draw_cols = Min(cols, term->cols);
+    for (i32 r = 0; r < draw_rows; r += 1){
+        i32 width = 0;
+        Term_Cell *cells = term_view_line(term, r, session->scroll, &width);
+        if (cells == 0){
+            continue;
+        }
+        width = Min(width, draw_cols);
+        f32 y = region.y0 + r*cell_h;
+
+        // Backgrounds, in runs.
+        for (i32 c = 0; c < width; ){
+            Term_Cell *cell = &cells[c];
+            b32 inverse = (cell->attr & TermAttr_Inverse) != 0;
+            u32 bg_code = inverse ? cell->fg : cell->bg;
+            ARGB_Color bg = inverse ? agent_resolve_color(bg_code, default_fg, false) : agent_resolve_color(bg_code, default_bg, false);
+            b32 visible = inverse || bg_code != TERM_COLOR_DEFAULT;
+            i32 end = c + 1;
+            while (end < width){
+                Term_Cell *next = &cells[end];
+                b32 next_inverse = (next->attr & TermAttr_Inverse) != 0;
+                u32 next_code = next_inverse ? next->fg : next->bg;
+                if (next_inverse != inverse || next_code != bg_code){
+                    break;
+                }
+                end += 1;
+            }
+            if (visible){
+                draw_rectangle(app, Rf32(region.x0 + c*cell_w, y, region.x0 + end*cell_w, y + cell_h), 0.f, bg);
+            }
+            c = end;
+        }
+
+        // Characters.
+        for (i32 c = 0; c < width; c += 1){
+            Term_Cell *cell = &cells[c];
+            if ((cell->attr & TermAttr_WideTail) != 0 || cell->ch == 0 || cell->ch == ' ' ||
+                (cell->attr & TermAttr_Hidden) != 0){
+                if ((cell->attr & TermAttr_Underline) == 0 || (cell->attr & TermAttr_WideTail) != 0){
+                    continue;
+                }
+            }
+            b32 inverse = (cell->attr & TermAttr_Inverse) != 0;
+            b32 bold = (cell->attr & TermAttr_Bold) != 0;
+            ARGB_Color fg = inverse ? agent_resolve_color(cell->bg, default_bg, false) : agent_resolve_color(cell->fg, default_fg, bold);
+            ARGB_Color bg = inverse ? agent_resolve_color(cell->fg, default_fg, false) : agent_resolve_color(cell->bg, default_bg, false);
+            if ((cell->attr & TermAttr_Dim) != 0){
+                fg = agent_blend(fg, bg);
+            }
+            f32 x = region.x0 + c*cell_w;
+            if (cell->ch != 0 && cell->ch != ' ' && (cell->attr & TermAttr_Hidden) == 0){
+                u8 text[4];
+                u32 n = agent_utf8_from_code(cell->ch, text);
+                draw_string_oriented(app, face_id, fg, SCu8(text, n), V2f32(x, y), 0, V2f32(1.f, 0.f));
+            }
+            if ((cell->attr & TermAttr_Underline) != 0){
+                f32 cells_wide = (c + 1 < width && (cells[c + 1].attr & TermAttr_WideTail) != 0) ? 2.f : 1.f;
+                f32 uy = y + metrics.ascent + 2.f;
+                draw_rectangle(app, Rf32(x, uy, x + cells_wide*cell_w, uy + 1.f), 0.f, fg);
+            }
+            if ((cell->attr & TermAttr_Strike) != 0){
+                f32 sy = y + cell_h*0.5f;
+                draw_rectangle(app, Rf32(x, sy, x + cell_w, sy + 1.f), 0.f, fg);
+            }
+        }
+    }
+
+    // The cursor: a block in the active pane, an outline in another.
+    if (session->scroll == 0 && term->cursor_visible && !session->exited &&
+        term->cur_x < draw_cols && term->cur_y < draw_rows){
+        f32 x = region.x0 + term->cur_x*cell_w;
+        f32 y = region.y0 + term->cur_y*cell_h;
+        Rect_f32 box = Rf32(x, y, x + cell_w, y + cell_h);
+        ARGB_Color cursor_color = fcolor_resolve(fcolor_id(defcolor_cursor, 0));
+        f32 roundness = metrics.normal_advance*def_get_config_u64(app, vars_save_string_lit("cursor_roundness"))*0.01f;
+        f32 thickness = (f32)def_get_config_u64(app, vars_save_string_lit("mark_thickness"));
+        if (is_active_view){
+            draw_rectangle(app, box, roundness, cursor_color);
+            i32 width = 0;
+            Term_Cell *cells = term_view_line(term, term->cur_y, 0, &width);
+            if (cells != 0 && term->cur_x < width){
+                u32 ch = cells[term->cur_x].ch;
+                if (ch != 0 && ch != ' '){
+                    u8 text[4];
+                    u32 n = agent_utf8_from_code(ch, text);
+                    ARGB_Color at_cursor = fcolor_resolve(fcolor_id(defcolor_at_cursor));
+                    draw_string_oriented(app, face_id, at_cursor, SCu8(text, n), V2f32(x, y), 0, V2f32(1.f, 0.f));
+                }
+            }
+        }
+        else{
+            draw_rectangle_outline(app, box, roundness, thickness, cursor_color);
+        }
+    }
+
+    // When scrolled back, say how far, at the top right.
+    if (session->scroll > 0){
+        Scratch_Block scratch(app);
+        String_Const_u8 label = push_u8_stringf(scratch, " %d lines back ", session->scroll);
+        f32 width = get_string_advance(app, face_id, label);
+        Rect_f32 box = Rf32(region.x1 - width, region.y0, region.x1, region.y0 + cell_h);
+        draw_rectangle_fcolor(app, box, 0.f, fcolor_id(defcolor_bar));
+        draw_string_oriented(app, face_id, fcolor_resolve(fcolor_id(defcolor_base)), label,
+                             V2f32(box.x0, box.y0), 0, V2f32(1.f, 0.f));
+    }
+
+    draw_set_clip(app, prev_clip);
+}
+
+////////////////////////////////
+// Input
+
+function u32
+agent_mods_from_event(Input_Event *event){
+    u32 mods = 0;
+    Input_Modifier_Set *set = 0;
+    if (event->kind == InputEventKind_KeyStroke){
+        set = &event->key.modifiers;
+    }
+    if (set != 0){
+        if (has_modifier(set, KeyCode_Shift)){
+            mods |= TermMod_Shift;
+        }
+        if (has_modifier(set, KeyCode_Alt)){
+            mods |= TermMod_Alt;
+        }
+        if (has_modifier(set, KeyCode_Control)){
+            mods |= TermMod_Control;
+        }
+    }
+    return(mods);
+}
+
+function void
+agent_scroll_by(Agent_Session *session, i32 lines){
+    session->scroll = clamp(0, session->scroll + lines, term_scrollback_count(&session->term));
+}
+
+function void
+agent_restart(Application_Links *app, Agent_Session *session){
+    if (session->started){
+        agent_stop_program(session);
+    }
+    // The next frame starts it, at the size of the panel.
+    if (session->term_ready){
+        term_free(&session->term);
+        session->term_ready = false;
+    }
+    session->exited = false;
+    animate_in_n_milliseconds(app, 0);
+}
+
+// Handles an input event of a view that shows an agent. Returns false when the event is not for
+// the program: then the caller treats it as it would in any panel.
+function b32
+agent_handle_input(Application_Links *app, View_ID view, Agent_Session *session, User_Input *input){
+    Input_Event *event = &input->event;
+
+    switch (event->kind){
+        case InputEventKind_KeyStroke:
+        {
+            // The chords of the agent map are for 5ed. Everything else is for the program.
+            Command_Map *map = mapping_get_map(&framework_mapping, vars_save_string_lit("keys_agent"));
+            if (map != 0){
+                Command_Binding binding = map_get_binding_non_recursive(map, event);
+                if (binding.custom != 0){
+                    binding.custom(app);
+                    return(true);
+                }
+            }
+            if (!session->term_ready){
+                return(true);
+            }
+            if (session->exited){
+                if (event->key.code == KeyCode_Return){
+                    agent_restart(app, session);
+                }
+                return(true);
+            }
+            u8 out[64];
+            u32 n = term_encode_key(&session->term, event->key.code, agent_mods_from_event(event), out, sizeof(out));
+            if (n > 0){
+                session->scroll = 0;
+                agent_send(session, out, n);
+            }
+            else{
+                // A printable key: the text comes next, as a text event.
+                leave_current_input_unhandled(app);
+            }
+            return(true);
+        }break;
+
+        case InputEventKind_TextInsert:
+        {
+            if (session->term_ready && !session->exited){
+                session->scroll = 0;
+                agent_send_text(session, event->text.string);
+            }
+            return(true);
+        }break;
+
+        case InputEventKind_MouseWheel:
+        {
+            if (session->term_ready){
+                Mouse_State mouse = get_mouse_state(app);
+                if (mouse.wheel != 0){
+                    b32 control = has_modifier(&event->mouse_wheel.modifiers, KeyCode_Control);
+                    if (control){
+                        // Control and the wheel change the size of the text everywhere.
+                        return(false);
+                    }
+                    i32 lines = (mouse.wheel > 0) ? -3 : 3;
+                    if (session->term.using_alt){
+                        // No scrollback on the alternate screen: the wheel moves with the arrow keys, as terminals do.
+                        u8 out[32];
+                        u32 n = term_encode_key(&session->term, (lines < 0) ? KeyCode_Down : KeyCode_Up, 0, out, sizeof(out));
+                        for (i32 i = 0; i < 3; i += 1){
+                            agent_send(session, out, n);
+                        }
+                    }
+                    else{
+                        agent_scroll_by(session, lines);
+                    }
+                }
+            }
+            return(true);
+        }break;
+
+        case InputEventKind_MouseButton:
+        case InputEventKind_MouseButtonRelease:
+        case InputEventKind_MouseMove:
+        {
+            // 5ed does not report the mouse to the program, and has no selection in the pane.
+            return(true);
+        }break;
+
+        default: break;
+    }
+    return(false);
+}
+
+////////////////////////////////
+// Commands
+
+function Agent_Session*
+agent_active_session(Application_Links *app){
+    View_ID view = get_active_view(app, Access_Always);
+    return(agent_session_from_view(app, view));
+}
+
+// Opens the pane of the agent `name`, starting it if it is not running.
+function void
+agent_open_named(Application_Links *app, String_Const_u8 name){
+    Scratch_Block scratch(app);
+    Agent_Session *session = agent_session_from_name(name);
+    if (session == 0){
+        Variable_Handle agent = agent_config_by_name(scratch, name);
+        if (vars_is_nil(agent)){
+            print_message(app, push_u8_stringf(scratch, "agent: no agent named %.*s in config.5ed\n", string_expand(name)));
+            return;
+        }
+        i32 slot = -1;
+        for (i32 i = 0; i < AGENT_MAX_SESSIONS; i += 1){
+            if (!agent_sessions[i].in_use){
+                slot = i;
+                break;
+            }
+        }
+        if (slot < 0){
+            print_message(app, str8_lit("agent: too many agent panes are open. Close one first.\n"));
+            return;
+        }
+        session = &agent_sessions[slot];
+        block_zero_struct(session);
+        if (!agent_fill_from_config(app, session, agent)){
+            print_message(app, push_u8_stringf(scratch, "agent: %.*s has no command in config.5ed\n", string_expand(name)));
+            agent_release_session(session);
+            return;
+        }
+        String_Const_u8 buffer_name = push_u8_stringf(scratch, "*agent: %.*s*", string_expand(name));
+        Buffer_ID buffer = create_buffer(app, buffer_name, BufferCreate_AlwaysNew);
+        if (buffer == 0){
+            print_message(app, str8_lit("agent: could not make the buffer\n"));
+            agent_release_session(session);
+            return;
+        }
+        buffer_set_setting(app, buffer, BufferSetting_ReadOnly, true);
+        buffer_set_setting(app, buffer, BufferSetting_Unimportant, true);
+        Managed_Scope scope = buffer_get_managed_scope(app, buffer);
+        Command_Map_ID *map_id = scope_attachment(app, scope, buffer_map_id, Command_Map_ID);
+        if (map_id != 0){
+            *map_id = vars_save_string_lit("keys_agent");
+        }
+        session->in_use = true;
+        session->buffer = buffer;
+        i32 name_size = (i32)Min(name.size, (u64)(sizeof(session->name) - 1));
+        block_copy(session->name, name.str, name_size);
+        session->name[name_size] = 0;
+    }
+
+    View_ID view = get_first_view_with_buffer(app, session->buffer);
+    if (view == 0){
+        View_ID from = get_active_view(app, Access_Always);
+        view = open_view(app, from, ViewSplit_Right);
+        new_view_settings(app, view);
+        view_set_buffer(app, view, session->buffer, 0);
+    }
+    view_set_active(app, view);
+    animate_in_n_milliseconds(app, 0);
+}
+
+function void
+agent_open_by_index(Application_Links *app, i32 index){
+    Scratch_Block scratch(app);
+    Variable_Handle agent = agent_config_by_index(index);
+    if (vars_is_nil(agent)){
+        print_message(app, push_u8_stringf(scratch, "agent: config.5ed has no agent number %d\n", index + 1));
+        return;
+    }
+    agent_open_named(app, vars_key_from_var(scratch, agent));
+}
+
+CUSTOM_UI_COMMAND_SIG(agent_open)
+{
+    Scratch_Block scratch(app);
+    if (agent_config_count() == 0){
+        print_message(app, str8_lit("agent: no agents in config.5ed. Add agents = { .name = { .command = \"program\" } }\n"));
+        return;
+    }
+    Lister_Block lister(app, scratch);
+    lister_set_query(lister, str8_lit("Agent:"));
+    lister_set_default_handlers(lister);
+    for (Variable_Handle node = vars_first_child(agent_config_list());
+         !vars_is_nil(node);
+         node = vars_next_sibling(node)){
+        String_Const_u8 name = vars_key_from_var(scratch, node);
+        String_Const_u8 command = agent_config_string(scratch, node, "command");
+        Agent_Session *running = agent_session_from_name(name);
+        String_Const_u8 status = push_u8_stringf(scratch, "%.*s%s", string_expand(command),
+                                                 running != 0 ? "  (open)" : "");
+        lister_add_item(lister, name, status, node.ptr, 0);
+    }
+    Lister_Result result = run_lister(app, lister);
+    if (!result.canceled && result.user_data != 0){
+        Variable_Handle chosen = {};
+        chosen.ptr = (Variable*)result.user_data;
+        agent_open_named(app, vars_key_from_var(scratch, chosen));
+    }
+}
+
+CUSTOM_COMMAND_SIG(agent_open_1)
+{
+    agent_open_by_index(app, 0);
+}
+
+CUSTOM_COMMAND_SIG(agent_open_2)
+{
+    agent_open_by_index(app, 1);
+}
+
+CUSTOM_COMMAND_SIG(agent_open_3)
+{
+    agent_open_by_index(app, 2);
+}
+
+CUSTOM_COMMAND_SIG(agent_open_4)
+{
+    agent_open_by_index(app, 3);
+}
+
+CUSTOM_COMMAND_SIG(agent_close)
+{
+    Agent_Session *session = agent_active_session(app);
+    if (session != 0){
+        Buffer_ID buffer = session->buffer;
+        close_panel(app);
+        buffer_kill(app, buffer, BufferKill_AlwaysKill);
+    }
+}
+
+CUSTOM_COMMAND_SIG(agent_paste)
+{
+    Agent_Session *session = agent_active_session(app);
+    if (session != 0 && session->term_ready && !session->exited){
+        clipboard_update_history_from_system(app, 0);
+        if (clipboard_count(0) > 0){
+            Scratch_Block scratch(app);
+            String_Const_u8 text = push_clipboard_index(scratch, 0, 0);
+            if (text.size > 0){
+                u8 marker[16];
+                u32 n = term_paste_begin(&session->term, marker, sizeof(marker));
+                b32 bracketed = (n > 0);
+                agent_send(session, marker, n);
+                // In a bracketed paste the program knows where the text ends: keep the text from ending it.
+                // Without brackets, a new line is the Enter key.
+                u8 *clean = push_array(scratch, u8, text.size);
+                u64 size = 0;
+                for (u64 i = 0; i < text.size; i += 1){
+                    u8 c = text.str[i];
+                    if (bracketed && c == 0x1b){
+                        continue;
+                    }
+                    if (!bracketed && c == '\n'){
+                        c = '\r';
+                        if (i > 0 && text.str[i - 1] == '\r'){
+                            continue;
+                        }
+                    }
+                    clean[size] = c;
+                    size += 1;
+                }
+                agent_send(session, clean, size);
+                n = term_paste_end(&session->term, marker, sizeof(marker));
+                agent_send(session, marker, n);
+                session->scroll = 0;
+            }
+        }
+    }
+}
+
+CUSTOM_COMMAND_SIG(agent_scroll_page_up)
+{
+    Agent_Session *session = agent_active_session(app);
+    if (session != 0 && session->term_ready){
+        agent_scroll_by(session, Max(1, session->term.rows - 1));
+    }
+}
+
+CUSTOM_COMMAND_SIG(agent_scroll_page_down)
+{
+    Agent_Session *session = agent_active_session(app);
+    if (session != 0 && session->term_ready){
+        agent_scroll_by(session, -Max(1, session->term.rows - 1));
+    }
+}
+
+CUSTOM_COMMAND_SIG(agent_copy_screen)
+{
+    Agent_Session *session = agent_active_session(app);
+    if (session != 0 && session->term_ready){
+        Scratch_Block scratch(app);
+        Term *term = &session->term;
+        u64 cap = (u64)term->rows*((u64)term->cols*4 + 2) + 1;
+        u8 *text = push_array(scratch, u8, cap);
+        u64 size = 0;
+        for (i32 r = 0; r < term->rows; r += 1){
+            i32 width = 0;
+            Term_Cell *cells = term_view_line(term, r, session->scroll, &width);
+            if (cells != 0){
+                size += term_line_to_utf8(cells, width, text + size, (u32)(cap - size - 1));
+            }
+            text[size] = '\n';
+            size += 1;
+        }
+        // The empty lines at the end of the screen are not wanted.
+        while (size > 1 && text[size - 1] == '\n' && text[size - 2] == '\n'){
+            size -= 1;
+        }
+        String_Const_u8 string = SCu8(text, size);
+        clipboard_post_internal_only(0, string);
+        system_post_clipboard(string, 0);
+    }
+}

@@ -1,0 +1,25 @@
+      /tmp/claude-0/s/524308034499/scratchpad/streams/sample.cpp
+  37     }
+  38 }
+  39
+  40 function void
+  41 term_clear_row_range(Term *term, Term_Cell *row, i32 first, i32 opl){
+  42     Term_Cell blank = term_blank(term);
+  43     for (i32 i = first; i < opl; i += 1){
+  44         row[i] = blank;
+  45     }
+  46     if (first > 0 || opl < term->cols){
+  47         term_fix_row(term, row, term->cols);
+  48     }
+  49 }
+  50
+  51 function Term_Screen*
+  52 term_screen(Term *term){
+  53     return(term->using_alt ? &term->alt_screen : &term->main_screen);
+  54 }
+  55
+  56 function Term_Cell**
+Search:
+^G Help         M-C Case Sens   M-B Backwards   ^P Older        ^T Go To Line
+^C Cancel       M-R Reg.exp.    ^R Replace      ^N Newer
+8 21

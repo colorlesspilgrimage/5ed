@@ -1,0 +1,44 @@
+function void
+term_reset_tabs(Term *term){
+    for (i32 i = 0; i < term->cols; i += 1){
+        term->tabs[i] = (i % 8 == 0);
+    }
+}
+
+function void
+term_reset_saved(Term_Saved_Cursor *saved){
+    block_zero_struct(saved);
+    saved->charset[0] = 'B';
+    saved->charset[1] = 'B';
+}
+
+function void
+term_reset_modes(Term *term){
+    term->mode_wrap = true;
+    term->mode_origin = false;
+    term->mode_insert = false;
+    term->mode_newline = false;
+            term->cursor_visible = true;
+            term->app_cursor_keys = false;
+            term->app_keypad = false;
+            term->bracketed_paste = false;
+            term->focus_events = false;
+            term->mouse_tracking = false;
+            term->sync_output = false;
+            term->charset[0] = 'B';
+            term->charset[1] = 'B';
+            term->gl = 0;
+            term->cur_fg = 0;
+    term->cur_bg = 0;
+    term->cur_attr = 0;
+    term->pending_wrap = false;
+    term->scroll_top = 0;
+    term->scroll_bot = term->rows - 1;
+    term_reset_saved(&term->saved_main);
+    term_reset_saved(&term->saved_alt);
+    term_reset_tabs(term);
+}
+
+function void
+11 lines >ed 1 time
+12 20

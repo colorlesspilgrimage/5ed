@@ -66,3 +66,9 @@ The state of a few settings can also be toggled while 5ed runs with the commands
 | `default_font_size` | `16` | Size in points. `-f` on the command line overrides it. |
 | `default_font_hinting` | `false` | Use font hinting. `-h` on the command line forces it. |
 | `default_font_aa_mode` | `"8bit"` | `"8bit"` draws glyphs with 256 opacity levels. `"1bit"` draws them with on or off pixels. |
+
+## Agents
+
+| Key | Shipped value | Meaning |
+| --- | --- | --- |
+| `agents` | `claude` and `codex` | The agents that `agent_open` offers. A list of named entries, each with `.command` and, if wanted, `.args`, `.cwd` and `.env`. See [Agent panes](agents.md). Only this file can set it. A project cannot. |

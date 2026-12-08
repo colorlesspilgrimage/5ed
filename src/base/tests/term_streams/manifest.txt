@@ -1,0 +1,8 @@
+vim 80 24
+vim-splits 80 24
+vim-wide 132 43
+less 80 24
+nano 80 24
+top-live 80 24
+ls 80 24
+altscreen 80 24

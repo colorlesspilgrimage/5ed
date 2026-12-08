@@ -244,6 +244,17 @@ add_executable(test_lexer_golden EXCLUDE_FROM_ALL
     src/base/tests/5ed_lexer_golden_test.cpp)
 target_link_libraries(test_lexer_golden PRIVATE 5ed_common)
 
+# Terminal emulator test: byte streams, the screen dump against
+# src/base/tests/term_golden.txt, key encoding and fuzz. Not part of ALL.
+add_executable(test_term EXCLUDE_FROM_ALL
+    src/base/tests/5ed_term_test.cpp)
+target_link_libraries(test_term PRIVATE 5ed_common)
+
+# Pseudo terminal test: runs shell programs through linux_5ed_pty.cpp. Not part of ALL.
+add_executable(test_pty EXCLUDE_FROM_ALL
+    src/platform/linux/tests/5ed_pty_test.cpp)
+target_link_libraries(test_pty PRIVATE 5ed_common)
+
 # Base unit tests: each compares a rewritten base function with a copy of the
 # code it replaced. Not part of ALL.
 foreach(unit table date_time escapes)
@@ -285,7 +296,7 @@ endif()
 
 enable_testing()
 add_custom_target(build-tests)
-add_dependencies(build-tests test_project_file test_command_line test_buffer_undo test_api test_code_index test_lexer test_layout_lookup test_golden test_lexer_golden test_table test_date_time test_escapes)
+add_dependencies(build-tests test_project_file test_command_line test_buffer_undo test_api test_code_index test_lexer test_layout_lookup test_golden test_lexer_golden test_term test_pty test_table test_date_time test_escapes)
 
 add_test(NAME check-commands
     COMMAND ${PROJECT_SOURCE_DIR}/scripts/check-commands.sh ${PROJECT_SOURCE_DIR})
@@ -310,6 +321,8 @@ add_test(NAME code-index COMMAND test_code_index
     ${PROJECT_SOURCE_DIR}/scripts/screens/sample.cpp
     ${PROJECT_SOURCE_DIR}/scripts/screens/sample.h)
 add_test(NAME lexer COMMAND test_lexer)
+add_test(NAME term
+    COMMAND test_term -streams ${PROJECT_SOURCE_DIR}/src/base/tests/term_streams ${PROJECT_SOURCE_DIR}/src/base/tests/term_golden.txt)
 add_test(NAME layout-lookup COMMAND test_layout_lookup)
 add_test(NAME golden
     COMMAND ${PROJECT_SOURCE_DIR}/scripts/test-golden.sh ${PROJECT_SOURCE_DIR} ${CMAKE_BINARY_DIR})
@@ -344,6 +357,7 @@ if(FIVEED_GUI)
     add_test(NAME opengl-context COMMAND test_opengl_context)
     add_test(NAME glx-fail COMMAND test_glx_fail)
     add_test(NAME icon COMMAND test_icon)
+    add_test(NAME pty COMMAND test_pty)
     add_test(NAME check-structure
         COMMAND ${PROJECT_SOURCE_DIR}/scripts/check-structure.sh ${PROJECT_SOURCE_DIR} ${CMAKE_BINARY_DIR})
     add_test(NAME test-check-structure

@@ -88,16 +88,21 @@ Items are roughly in the order intended. Each should leave the tree building and
 - `scripts/gen-docs.sh` writes `keys.md` (from `ship_files/bindings.5ed`) and `commands.md` (from `src/custom/5ed_command_list.h`). The test `check-docs` regenerates both and fails on a difference. It also checks that every key of `ship_files/config.5ed` is in `docs/config.md`, that every command or setting name in the hand-written pages exists, and that relative links resolve. `scripts/test-check-docs.sh` tests that script. `check-structure` no longer forbids a top-level `docs/`.
 - Remaining: the descriptions in `commands.md` are the upstream one-line texts and some are wrong or terse (for example `auto_indent_whole_file` says "Audo-indents"). Rewrite them in `5ed_command_list.h`; `commands.md` follows.
 - Remaining: a page for the `*messages*` and `*compilation*` buffers and the jump list, with a worked build-and-jump example; a page for the notepad-like mode; a page on the code index and `jump_to_definition_at_cursor`.
-- Remaining: document the agent panes (item 11) when they land.
+- `agents.md` documents the agent panes as built. It needs a section for the reload and follow behaviour when stages 2 and 3 land.
 
-## 11. Agent panes (open)
+## 11. Agent panes (stage 1 done)
+
+- Done, stage 1 and the wiring of stage 4: `Alt+A` (`agent_open`) lists the agents of `config.5ed` and opens one in a pane; `agent_open_1` to `agent_open_4` skip the list. The pane is documented in `docs/agents.md`.
+- The parts: `src/base/5ed_term.cpp` (the emulator, no I/O), `src/platform/linux/linux_5ed_pty.cpp` (`system_pty_*`: pty, fork, epoll, pidfd), `src/custom/5ed_agent.cpp` (sessions, config, drawing, input, commands). A pane is a buffer `*agent: NAME*` with no text: `default_render_caller` draws the screen in its place and `default_view_input_handler` sends the keys to the program. `keys_agent` holds the chords that stay with 5ed.
+- Tests: `term` (68 golden cases fed whole and byte by byte, key encoding, replies, a seeded fuzz with invariants, and 8 recorded streams of vim, less, nano, top and ls whose expected screens come from tmux, in `src/base/tests/term_streams/`), `pty` (`src/platform/linux/tests/5ed_pty_test.cpp`), and a fake agent in `scripts/smoke-gui.sh`.
+- Not done: stage 2 (live reload of files the agent edits), stage 3 (marking changed lines, follow mode), mouse reporting and mouse selection in the pane, reflow on resize.
 
 - Goal: a user opens a pane that runs their agent tool (Codex, Claude Code, or any command) and watches it edit their code in the editor pane as it works.
 - The tool runs as an ordinary child process. 5ed does not speak an agent protocol. A structured protocol is a later question.
 - Agents are configured in `config.5ed` only. `project.5ed` is not read for them: the hot directory can be an untrusted checkout, so it must not start a program.
 - One entry has a name, a command, arguments, a working directory (default: the project directory) and extra environment values. It uses the existing `.5ed` grammar.
 - `agent_open` lists the configured agents in a lister and opens the chosen one in a pane. A binding can name one agent directly. Both go through `bindings.5ed`.
-- Stage 1, terminal pane: run a command on a pty (`openpty`, `fork`, `TIOCSWINSZ` on resize) and draw it in a pane.
+- Stage 1 (done), terminal pane: run a command on a pty (`openpty`, `fork`, `TIOCSWINSZ` on resize) and draw it in a pane.
 - Codex and Claude Code are full-screen programs. The emulator must cover cursor movement, SGR colours, the alternate screen, scroll regions, scrollback, key encoding, bracketed paste and resize.
 - This stage is a plain terminal pane. It is useful without any agent.
 - Keys go to the pane while it has focus. One binding moves focus back to the editor.
@@ -108,7 +113,7 @@ Items are roughly in the order intended. Each should leave the tree building and
 - Stage 3, watching: show what changed. Mark the changed lines for a short time after a reload.
 - Optional follow mode jumps the editor pane to the file the agent last wrote. It is off by default and any user input in the editor pane stops it.
 - Opening files the agent creates or touches is a separate option, off by default.
-- Stage 4, wiring: agent config entries, `agent_open`, bindings, and the docs in item 10.
+- Stage 4, wiring (done for the pane: agent config entries, `agent_open`, bindings, `docs/agents.md`; the rest follows stages 2 and 3).
 - Tests: feed recorded byte streams to the emulator headless and compare the screen grid. Reload tests go in `test_buffer_undo`.
 - Smoke test: a fake agent (`sh -c` that edits a file) runs in the pane under `xvfb-run`, and the editor buffer shows the edit.
 - The agent runs with the user's permissions, as any terminal program would. 5ed does not sandbox it and does not grant it extra access.

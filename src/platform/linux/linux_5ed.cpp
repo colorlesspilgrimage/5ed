@@ -23,6 +23,9 @@
 #include <pthread.h>
 
 #include <sys/epoll.h>
+#include <sys/ioctl.h>
+#include <poll.h>
+#include <signal.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -339,6 +342,7 @@ system_fatal_error(char *msg){
 }
 
 #include "platform/linux/linux_5ed_functions.cpp"
+#include "platform/linux/linux_5ed_pty.cpp"
 
 #include <GL/gl.h>
 #include "platform/opengl/5ed_opengl_defines.h"

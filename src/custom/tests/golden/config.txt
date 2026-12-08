@@ -1,7 +1,7 @@
 parse config.5ed
   version none
   errors 0
-  assignments 36
+  assignments 37
   mapping[0] = string ""
   mode[0] = string "5ed"
   bind_by_physical_key[0] = bool false
@@ -38,6 +38,14 @@ parse config.5ed
   lalt_lctrl_is_altgr[0] = bool false
   default_compiler_sh[0] = string "g++"
   default_flags_sh[0] = string "-g"
+  agents[0] = compound 2 {
+    .claude = compound 1 {
+      .command = string "claude"
+    }
+    .codex = compound 1 {
+      .command = string "codex"
+    }
+  }
 messages:
   | def_config: "config.5ed"
   |  mapping: ""
@@ -76,6 +84,11 @@ messages:
   |  lalt_lctrl_is_altgr: "false"
   |  default_compiler_sh: "g++"
   |  default_flags_sh: "-g"
+  |  agents: ""
+  |   claude: ""
+  |    command: "claude"
+  |   codex: ""
+  |    command: "codex"
   | 
 def_config
   def_config = "config.5ed"
@@ -115,6 +128,11 @@ def_config
     lalt_lctrl_is_altgr = "false"
     default_compiler_sh = "g++"
     default_flags_sh = "-g"
+    agents = ""
+      claude = ""
+        command = "claude"
+      codex = ""
+        command = "codex"
 getters
   mapping: b32 1, u64 0, string ""
   mode: b32 1, u64 0, string "5ed"
@@ -152,6 +170,7 @@ getters
   lalt_lctrl_is_altgr: b32 0, u64 0, string "false"
   default_compiler_sh: b32 1, u64 0, string "g++"
   default_flags_sh: b32 1, u64 0, string "-g"
+  agents: b32 0, u64 0, string ""
 applied
   fcoder_mode 0
   lalt_lctrl_is_altgr 0

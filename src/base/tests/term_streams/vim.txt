@@ -1,0 +1,25 @@
+   1 // Terminal emulator for agent panes. See 5ed_term.h.
+   2
+   3 #include <stdio.h>
+   4 #include <stdlib.h>
+   5 #include <string.h>
+   6
+   7 function i32 term_char_width(u32 code);
+   8
+   9 function Term_Cell
+  10 term_blank(Term *term){
+  11     Term_Cell cell = {};
+  12     cell.bg = term->cur_bg;
+  13     return(cell);
+  14 }
+  15
+  16 function Term_Cell*
+  17 term_alloc_row(Term *term, i32 cols){
+  18     (void)term;
+  19     return((Term_Cell*)calloc((size_t)Max(cols, 1), sizeof(Term_Cell)));
+  20 }
+  21
+  22 // A wide character is a head cell and a tail cell. After an edit that cut
+     one in two, blank the
+:set number
+5 0

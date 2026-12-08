@@ -1,0 +1,51 @@
+2 files to edit
+[?1049h[22;0;0t[>4;2m[?1h=[?2004h[?1004h[1;24r[?12h[?12l[22;2t[22;1t[27m[23m[29m[m[H[2J[?25l[24;1H"/tmp/claude-0/s/524308034499/scratchpad/streams/sample.cpp" 1493L, 47394B[2;1H▽[6n[2;1H  [3;1HPzz\[0%m[6n[3;1H           [1;1H[>c]10;?]11;?[1;1H[96m// Terminal emulator for agent panes. See 5ed_term.h.[m[2;1H[K[3;1H[38;5;81m#include [m[95m<stdio.h>[m[3;19H[K[4;1H[38;5;81m#include [m[95m<stdlib.h>[m
+[38;5;81m#include [m[95m<string.h>[m
+
+function i32 term_char_width(u32 code);
+
+function Term_Cell
+term_blank(Term *term){
+    Term_Cell cell = {};
+    cell.bg = term->cur_bg;
+    [93mreturn[m(cell);
+}
+
+function Term_Cell*
+term_alloc_row(Term *term, i32 cols){
+    ([38;5;121mvoid[m)term;
+    [93mreturn[m((Term_Cell*)calloc(([38;5;121msize_t[m)Max(cols, [95m1[m), [93msizeof[m(Term_Cell)));
+}
+
+[96m// A wide character is a head cell and a tail cell. After an edit that cut one ii[23;1Hn two, blank the[1;1H[?25h[?4m[?25l[m[24;1H[K[24;1H:vsplit[1;41H[7m|[m
+[96me 5ed_term.h.[m[27C[7m|[m
+                   [21C[7m|[m[4;14H[95mio.h>[m  [20C[7m|[m[5;13H[95mdlib[m[24C[7m|[m
+[38;5;81m#include [m[95m<string.h>[m[21C[7m|[m
+                                        [7m|[m
+function i32 term_char_width(u32 code); [7m|[m
+                  [22C[7m|[m
+function Term_Cell     [17C[7m|[m
+term_blank(Term *term){ [16C[7m|[m
+    Term_Cell cell = {};   [13C[7m|[m
+    cell.bg = term->cur_bg;[13C[7m|[m
+    [93mreturn[m(cell);[23C[7m|[m
+}[39C[7m|[m
+                   [21C[7m|[m
+function Term_Cell*                     [7m|[m
+term_alloc_row(Term *term, i32 cols){   [7m|[m
+    ([38;5;121mvoid[m)term;                         [7m|[m
+    [93mreturn[m((Term_Cell*)calloc(([38;5;121msize_t[m)Ma[7m|[m
+x(cols, [95m1[m), [93msizeof[m(Term_Cell)));[8C[7m|[m
+}                                       [7m|[m
+[1m[7msample.cpp                               [m[1;42H[96m// Terminal emulator for agent panes. S[2;42Hee 5ed_term.h.[m[4;42H[38;5;81m#include [m[95m<stdio.h>[m[5;42H[38;5;81m#include [m[95m<stdlib.h>[m[6;42H[38;5;81m#include [m[95m<string.h>[m[8;42Hfunction i32 term_char_width(u32 code);[10;42Hfunction Term_Cell[11;42Hterm_blank(Term *term){[12;46HTerm_Cell cell = {};[13;46Hcell.bg = term->cur_bg;[14;46H[93mreturn[m(cell);[15;42H}[17;42Hfunction Term_Cell*[18;42Hterm_alloc_row(Term *term, i32 cols){[19;42H    ([38;5;121mvoid[m)term;[19;57H[K[20;46H[93mreturn[m((Term_Cell*)calloc(([38;5;121msize_t[m)M[21;42Hax(cols, [95m1[m), [93msizeof[m(Term_Cell)));[22;42H}[22;43H[K[23;42H[7msample.cpp                             [1;1H[?25h[?25l[m[24;1H[K[24;1H:split[12;1H[1m[7msample.cpp                              [m
+[96m// Terminal emulator for agent panes. Se
+e 5ed_term.h.[m    
+ 
+[38;5;81m#include [m[95m<stdio.h>[m
+[38;5;81m#include [m[95m<stdlib.h>[m
+[38;5;81m#include [m[95m<string.h>[m                  
+               
+function i32 term_char_width(u32 code); 
+                                
+function Term_Cell
+[7msample.cpp[m[1m[7m [m[7m                               [1;1H[?25h[12;1Hsample.cpp[m[1m[7m [m[7m                              [m[23;42H[1m[7msample.cpp                             [1;42H[?25l[m    Term_Cell blank = term_blank(term);[2;42H    [93mfor[m (i32 i = first; i < opl; i += [95m1[m[3;42H){[4;42H        row[i] = blank;[5;42H    }[5;47H[K[6;42H    [93mif[m (first > [95m0[m || opl < term->cols){[7;50Hterm_fix_row(term, row, term->c[8;42Hols);[8;47H[K[9;46H}[10;42H}[10;43H[K[11;42H[K[12;42Hfunction Term_Screen*[12;63H[K[13;42Hterm_screen(Term *term){[13;66H[K[14;53Hterm->using_alt ? &term->alt[15;42H_screen : &term->main_screen);[16;42H}[17;42H[K[18;42Hfunction Term_Cell**[18;62H[K[19;42Hterm_rows(Term *term){[20;53Hterm_screen(term)->rows);[20;78H[K[21;42H}[21;43H[K[22;42H[K[11;42H[?25h[?25l[?25h[?25l[24;1H[K[24;1H:set cursorline[11;42H[4m                                       [11;42H[?25h

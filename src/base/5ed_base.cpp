@@ -17,6 +17,7 @@
 #include "base/5ed_lexer_cpp.h"
 #include "base/5ed_string_match.h"
 #include "base/5ed_command_map.h"
+#include "base/5ed_term.h"
 
 #include "base/5ed_base_types.cpp"
 #include "base/5ed_stringf.cpp"
@@ -36,5 +37,6 @@
 #include "base/5ed_system_allocator.cpp"
 #include "base/5ed_command_map.cpp"
 #include "base/5ed_lexer_cpp.cpp"
+#include "base/5ed_term.cpp"
 
 #endif
