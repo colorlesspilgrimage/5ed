@@ -357,6 +357,9 @@ if [ -n "$big_scenes" ]; then
         echo "done: undo" >&2
     fi
 
+    # The typing left unsaved changes: save, so that Alt+F4 ends the program.
+    "$KEYS" ctrl+s || fail "wl_keys"
+    settle_now
     quit_5ed
     emit open_large first_frame "$(first_frame_ms)" ms
     emit open_large settled "$SETTLE_OPEN" ms
