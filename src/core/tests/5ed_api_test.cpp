@@ -545,6 +545,10 @@ run(Models *models){
     Managed_Scope global_scope = (Managed_Scope)models->dynamic_workspace.scope_id;
     Managed_Scope with_global[2] = {buffer_scope, global_scope};
     emit("get_managed_scope_with_multiple_dependencies(global) %d", get_managed_scope_with_multiple_dependencies(app, with_global, 2) == buffer_scope);
+    // No scopes, or only the global scope, give the global scope.
+    Managed_Scope only_global[1] = {global_scope};
+    emit("get_managed_scope_with_multiple_dependencies(none) %d", get_managed_scope_with_multiple_dependencies(app, with_global, 0) == global_scope);
+    emit("get_managed_scope_with_multiple_dependencies(only global) %d", get_managed_scope_with_multiple_dependencies(app, only_global, 1) == global_scope);
     Managed_Object markers2 = alloc_buffer_markers_on_buffer(app, buffer, 1, &view_scope);
     emit("alloc_buffer_markers_on_buffer(extra scope) %d", markers2 != 0);
     scope_calls(app, both, attachment);

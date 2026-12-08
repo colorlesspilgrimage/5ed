@@ -1252,7 +1252,11 @@ get_managed_scope_with_multiple_dependencies(Application_Links *app, Managed_Sco
     }
     
     Managed_Scope result = 0;
-    if (filled_array){
+    if (filled_array && member_count == 0){
+        // No scopes, or only the global scope: the intersection is the global scope.
+        result = (Managed_Scope)models->dynamic_workspace.scope_id;
+    }
+    else if (filled_array){
         Lifetime_Object **object_ptr_array = push_array(scratch, Lifetime_Object*, member_count);
         i32 index = 0;
         for (Node_Ptr *node = first;

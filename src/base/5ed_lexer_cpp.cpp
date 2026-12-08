@@ -6,9 +6,6 @@
 //   L'x' is the identifier L and then a character literal.
 // - "#include" turns '<' and '"' into include file names until the end of the
 //   line. "#error" turns the rest of the line into one message token.
-// - The literal flags (hex, octal, prefixes, character) are cleared after a
-//   token, but not when lex_full_input_cpp_breaks stops at max. The next call
-//   starts with them still set, so chunked lexing can differ from one call.
 // - A line comment that ends in '\' (and any '\r') at the end of the input is
 //   not emitted. The call returns true without a token. A later call gives an
 //   EOF token that covers the comment.
@@ -735,10 +732,10 @@ lex_full_input_cpp_breaks(Arena *arena, Token_List *list, Lex_State_Cpp *state_p
         }
         lex_cpp_emit(arena, list, &state, kind);
         count += 1;
+        state.literal_flags = 0;
         if (!at_end && count == max){
             break;
         }
-        state.literal_flags = 0;
     }
     *state_ptr = state;
     return(result);
