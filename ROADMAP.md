@@ -45,7 +45,7 @@ Items are roughly in the order intended. Each should leave the tree building and
 - `.5ed` strings escape `\`, `"`, newline, tab and NUL, and `project_reprint` uses the same escapes.
 - A compound can be 64 levels deep and a file can hold 65536 values. These limits stop a hostile `project.5ed` (for example `a = { a };`).
 - `fkey_command` keeps `,` between `.F1` and `.F2`: the grammar needs `,` between compound elements.
-- The config keys `default_flags_sh` and `default_compiler_sh` stay in `ship_files/config.5ed`. Nothing reads them. Removing them changes the golden `config.txt` assignment count.
+- The config keys `default_flags_sh` and `default_compiler_sh` were removed from `ship_files/config.5ed`; nothing read them.
 
 ## 6. Platform and rendering (partly done)
 
@@ -74,7 +74,7 @@ Items are roughly in the order intended. Each should leave the tree building and
 - Remaining: a `View` in the buffer test, so the test covers cursor and marker fixing after an edit.
 - Remaining: tests for `buffer_remeasure_starts` with batch edits (`edit_batch`) and for the layout and view code.
 - Remaining: the leak check for the editor itself.
-- Known, not fixed (each needs the owner's say, because the fix changes what a user sees): the shipped `config.5ed` spells the key `use_comment_keywords`, but the code reads `use_comment_keyword`, so `NOTE` and `TODO` in comments are never highlighted. `-L` on the command line sets a flag that nothing reads. `default_compiler_sh` and `default_flags_sh` in `config.5ed` are read by nothing; removing them changes the golden `config.txt` (`assignments 36` becomes 34).
+- Fixed, and each changes what a user sees: the code now reads `use_comment_keywords`, the key the shipped `config.5ed` already had, so `NOTE` and `TODO` in comments are highlighted by default (the old spelling `use_comment_keyword` still works); the unused `-L` option and its flag are gone (`-L` is still accepted and ignored); `default_compiler_sh` and `default_flags_sh` are gone from the shipped `config.5ed` (golden `config.txt`: two assignments fewer).
 
 ## 9. Housekeeping (done)
 
