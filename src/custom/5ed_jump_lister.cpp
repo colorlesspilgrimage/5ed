@@ -50,7 +50,7 @@ jump_to_jump_lister_result(Application_Links *app, View_ID view,
             Buffer_ID jump_dst_buffer = {};
             if (get_jump_buffer(app, &jump_dst_buffer, &location)){
                 view_set_active(app, view);
-                jump_to_location(app, view, jump_dst_buffer, location);
+                jump_to_location(app, view, jump_dst_buffer, seek_pos(location.pos));
             }
         }
     }

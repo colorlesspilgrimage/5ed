@@ -110,13 +110,6 @@ struct Command_Lister_Status_Rule{
 };
 
 function Command_Lister_Status_Rule
-command_lister_status_descriptions(void){
-    Command_Lister_Status_Rule result = {};
-    result.mode = CommandLister_Descriptions;
-    return(result);
-}
-
-function Command_Lister_Status_Rule
 command_lister_status_bindings(Mapping *mapping, Command_Map_ID map_id){
     Command_Lister_Status_Rule result = {};
     result.mode = CommandLister_Bindings;
@@ -189,7 +182,7 @@ get_command_from_user(Application_Links *app, char *query, Command_Lister_Status
 ////////////////////////////////
 
 function Color_Table*
-get_color_table_from_user(Application_Links *app, String_Const_u8 query, Color_Table_List *color_table_list){
+get_color_table_from_user(Application_Links *app, String_Const_u8 query = string_u8_litexpr("Theme:"), Color_Table_List *color_table_list = 0){
     if (color_table_list == 0){
         color_table_list = &global_theme_list;
     }
@@ -216,11 +209,6 @@ get_color_table_from_user(Application_Links *app, String_Const_u8 query, Color_T
         result = (Color_Table*)l_result.user_data;
     }
     return(result);
-}
-
-function Color_Table*
-get_color_table_from_user(Application_Links *app){
-    return(get_color_table_from_user(app, string_u8_litexpr("Theme:"), 0));
 }
 
 ////////////////////////////////
@@ -403,11 +391,6 @@ get_file_name_from_user(Application_Links *app, Arena *arena, String_Const_u8 qu
     return(result);
 }
 
-function File_Name_Result
-get_file_name_from_user(Application_Links *app, Arena *arena, char *query, View_ID view){
-    return(get_file_name_from_user(app, arena, SCu8(query), view));
-}
-
 ////////////////////////////////
 
 enum{
@@ -561,16 +544,25 @@ query_create_folder(Application_Links *app, String_Const_u8 folder_name){
 
 ////////////////////////////////
 
-CUSTOM_UI_COMMAND_SIG(interactive_open_or_new)
-{
+// The open and new file dialogs. flags is 0 (open or new), BufferCreate_AlwaysNew
+// (new) or BufferCreate_NeverNew (open).
+function void
+interactive_open_or_new__inner(Application_Links *app, Buffer_Create_Flag flags){
+    b32 is_new = HasFlag(flags, BufferCreate_AlwaysNew);
+    b32 is_open = HasFlag(flags, BufferCreate_NeverNew);
     for (;;){
         Scratch_Block scratch(app);
         View_ID view = get_this_ctx_view(app, Access_Always);
-        File_Name_Result result = get_file_name_from_user(app, scratch, "Open:", view);
+        File_Name_Result result = get_file_name_from_user(app, scratch, (is_new)?(string_u8_litexpr("New:")):(string_u8_litexpr("Open:")), view);
         if (result.canceled) break;
         
+        // NOTE(allen): The new dialog takes file_name from the text field
+        // unless this is a folder or a mouse click.
         String_Const_u8 file_name = result.file_name_activated;
-        if (file_name.size == 0){
+        if (is_new && !(result.is_folder || result.clicked)){
+            file_name = result.file_name_in_text_field;
+        }
+        if (flags == 0 && file_name.size == 0){
             file_name = result.file_name_in_text_field;
         }
         if (file_name.size == 0) break;
@@ -589,11 +581,11 @@ CUSTOM_UI_COMMAND_SIG(interactive_open_or_new)
             if (HasFlag(attribs.flags, FileAttribute_IsDirectory)){
                 set_hot_directory(app, full_file_name);
                 continue;
-			}
-			if (string_looks_like_drive_letter(file_name)){
-				set_hot_directory(app, file_name);
-				continue;
-			}
+            }
+            if (!is_open && string_looks_like_drive_letter(file_name)){
+                set_hot_directory(app, file_name);
+                continue;
+            }
             if (query_create_folder(app, file_name)){
                 set_hot_directory(app, full_file_name);
                 continue;
@@ -601,59 +593,6 @@ CUSTOM_UI_COMMAND_SIG(interactive_open_or_new)
             break;
         }
         
-        Buffer_ID buffer = create_buffer(app, full_file_name, 0);
-        if (buffer != 0){
-            view_set_buffer(app, view, buffer, 0);
-        }
-        break;
-    }
-}
-
-CUSTOM_UI_COMMAND_SIG(interactive_new)
-{
-    for (;;){
-        Scratch_Block scratch(app);
-        View_ID view = get_this_ctx_view(app, Access_Always);
-        File_Name_Result result = get_file_name_from_user(app, scratch, "New:",
-                                                          view);
-        if (result.canceled) break;
-        
-        // NOTE(allen): file_name from the text field always
-        // unless this is a folder or a mouse click.
-        String_Const_u8 file_name = result.file_name_in_text_field;
-        if (result.is_folder || result.clicked){
-            file_name = result.file_name_activated;
-        }
-        if (file_name.size == 0) break;
-        
-        String_Const_u8 path = result.path_in_text_field;
-        String_Const_u8 full_file_name =
-            push_u8_stringf(scratch, "%.*s/%.*s",
-                            string_expand(path), string_expand(file_name));
-        
-        if (result.is_folder){
-            set_hot_directory(app, full_file_name);
-            continue;
-        }
-        
-        if (character_is_slash(file_name.str[file_name.size - 1])){
-            File_Attributes attribs = system_quick_file_attributes(scratch, full_file_name);
-            if (HasFlag(attribs.flags, FileAttribute_IsDirectory)){
-                set_hot_directory(app, full_file_name);
-                continue;
-			}
-			if (string_looks_like_drive_letter(file_name)){
-				set_hot_directory(app, file_name);
-				continue;
-			}
-            if (query_create_folder(app, file_name)){
-                set_hot_directory(app, full_file_name);
-                continue;
-            }
-            break;
-        }
-        
-        Buffer_Create_Flag flags = BufferCreate_AlwaysNew;
         Buffer_ID buffer = create_buffer(app, full_file_name, flags);
         if (buffer != 0){
             view_set_buffer(app, view, buffer, 0);
@@ -662,48 +601,15 @@ CUSTOM_UI_COMMAND_SIG(interactive_new)
     }
 }
 
-CUSTOM_UI_COMMAND_SIG(interactive_open)
-{
-    for (;;){
-        Scratch_Block scratch(app);
-        View_ID view = get_this_ctx_view(app, Access_Always);
-        File_Name_Result result = get_file_name_from_user(app, scratch, "Open:", view);
-        if (result.canceled) break;
-        
-        String_Const_u8 file_name = result.file_name_activated;
-        if (file_name.size == 0) break;
-        
-        String_Const_u8 path = result.path_in_text_field;
-        String_Const_u8 full_file_name =
-            push_u8_stringf(scratch, "%.*s/%.*s",
-                            string_expand(path), string_expand(file_name));
-        
-        if (result.is_folder){
-            set_hot_directory(app, full_file_name);
-            continue;
-        }
-        
-        if (character_is_slash(file_name.str[file_name.size - 1])){
-            File_Attributes attribs = system_quick_file_attributes(scratch, full_file_name);
-            if (HasFlag(attribs.flags, FileAttribute_IsDirectory)){
-                set_hot_directory(app, full_file_name);
-                continue;
-            }
-            if (query_create_folder(app, file_name)){
-                set_hot_directory(app, full_file_name);
-                continue;
-            }
-            break;
-        }
-        
-        Buffer_Create_Flag flags = BufferCreate_NeverNew;
-        Buffer_ID buffer = create_buffer(app, full_file_name, flags);
-        if (buffer != 0){
-            view_set_buffer(app, view, buffer, 0);
-        }
-        break;
-    }
+// NOTE: The open and new file dialogs, by their buffer create flags.
+#define INTERACTIVE_OPEN_COMMAND(name, flags) \
+CUSTOM_UI_COMMAND_SIG(name){ \
+    interactive_open_or_new__inner(app, (flags)); \
 }
+
+INTERACTIVE_OPEN_COMMAND(interactive_open_or_new, 0)
+INTERACTIVE_OPEN_COMMAND(interactive_new, BufferCreate_AlwaysNew)
+INTERACTIVE_OPEN_COMMAND(interactive_open, BufferCreate_NeverNew)
 
 ////////////////////////////////
 
@@ -719,7 +625,7 @@ CUSTOM_UI_COMMAND_SIG(command_lister)
             rule = command_lister_status_bindings(&framework_mapping, *map_id_ptr);
         }
         else{
-            rule = command_lister_status_descriptions();
+            rule.mode = CommandLister_Descriptions;
         }
         Custom_Command_Function *func = get_command_from_user(app, "Command:", &rule);
         if (func != 0){

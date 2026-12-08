@@ -117,17 +117,6 @@ begin_frame(Render_Target *target, void *font_set){
     target->font_set = font_set;
 }
 
-internal void
-begin_render_section(Render_Target *target, i32 frame_index, f32 literal_dt, f32 animation_dt){
-    target->frame_index = frame_index;
-    target->literal_dt = literal_dt;
-    target->animation_dt = animation_dt;
-}
-
-internal void
-end_render_section(Render_Target *target){
-}
-
 ////////////////////////////////
 
 internal void
@@ -206,19 +195,13 @@ draw_font_glyph(Render_Target *target, Face *face, u32 codepoint, Vec2_f32 p,
 
 ////////////////////////////////
 
-internal Vec2_f32
-floor32(Vec2_f32 point){
-    point.x = f32_floor32(point.x);
-    point.y = f32_floor32(point.y);
-    return(point);
-}
-
 internal f32
 draw_string(Render_Target *target, Face *face, String_Const_u8 string, Vec2_f32 point,
             ARGB_Color color, u32 flags, Vec2_f32 delta){
     f32 total_delta = 0.f;
     if (face != 0){
-        point = floor32(point);
+        point.x = f32_floor32(point.x);
+        point.y = f32_floor32(point.y);
         
         f32 byte_advance = face->metrics.byte_advance;
         f32 *byte_sub_advances = face->metrics.byte_sub_advances;

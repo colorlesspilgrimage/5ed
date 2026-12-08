@@ -15,20 +15,10 @@ get_buffer_face_description(Application_Links *app, Buffer_ID buffer){
 }
 
 internal b32
-font_load_location_match(Font_Load_Location *a, Font_Load_Location *b){
-    return(string_match(a->file_name, b->file_name));
-}
-
-internal b32
-face_load_parameters_match(Face_Load_Parameters *a, Face_Load_Parameters *b){
-    return(block_compare(a, b, sizeof(*a)) == 0);
-}
-
-internal b32
 face_description_match(Face_Description *a, Face_Description *b){
     b32 result = false;
-    if (font_load_location_match(&a->font, &b->font) &&
-        face_load_parameters_match(&a->parameters, &b->parameters)){
+    if (string_match(a->font.file_name, b->font.file_name) &&
+        block_compare(&a->parameters, &b->parameters, sizeof(a->parameters)) == 0){
         result = true;
     }
     return(result);

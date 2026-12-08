@@ -80,11 +80,6 @@ point_stack_read_top(Application_Links *app, Buffer_ID *buffer_out, i64 *pos_out
 ////////////////////////////////
 
 function void
-unlock_jump_buffer(void){
-    locked_buffer.size = 0;
-}
-
-function void
 lock_jump_buffer(Application_Links *app, String_Const_u8 name){
     if (name.size < sizeof(locked_buffer_space)){
         block_copy(locked_buffer_space, name.str, name.size);
@@ -110,7 +105,7 @@ get_locked_jump_buffer(Application_Links *app){
         result = get_buffer_by_name(app, locked_buffer, Access_Always);
     }
     if (result == 0){
-        unlock_jump_buffer();
+        locked_buffer.size = 0;
     }
     return(result);
 }
@@ -166,14 +161,6 @@ open_footer_panel(Application_Links *app, View_ID view){
     view_set_split_pixel_size(app, special_view, (i32)(metrics.line_height*14.f));
     view_set_passive(app, special_view, true);
     return(special_view);
-}
-
-function void
-close_build_footer_panel(Application_Links *app){
-    if (view_exists(app, build_footer_panel_view_id)){
-        view_close(app, build_footer_panel_view_id);
-    }
-    build_footer_panel_view_id = 0;
 }
 
 function View_ID
@@ -362,23 +349,18 @@ CUSTOM_COMMAND_SIG(change_active_panel_backwards)
     }
 }
 
-CUSTOM_COMMAND_SIG(open_panel_vsplit)
-{
-    View_ID view = get_active_view(app, Access_Always);
-    View_ID new_view = open_view(app, view, ViewSplit_Right);
-    new_view_settings(app, new_view);
-    Buffer_ID buffer = view_get_buffer(app, view, Access_Always);
-    view_set_buffer(app, new_view, buffer, 0);
+// NOTE: Splits the active panel and shows its buffer in the new panel.
+#define OPEN_PANEL_COMMAND(name, split) \
+CUSTOM_COMMAND_SIG(name){ \
+    View_ID view = get_active_view(app, Access_Always); \
+    View_ID new_view = open_view(app, view, (split)); \
+    new_view_settings(app, new_view); \
+    Buffer_ID buffer = view_get_buffer(app, view, Access_Always); \
+    view_set_buffer(app, new_view, buffer, 0); \
 }
 
-CUSTOM_COMMAND_SIG(open_panel_hsplit)
-{
-    View_ID view = get_active_view(app, Access_Always);
-    View_ID new_view = open_view(app, view, ViewSplit_Bottom);
-    new_view_settings(app, new_view);
-    Buffer_ID buffer = view_get_buffer(app, view, Access_Always);
-    view_set_buffer(app, new_view, buffer, 0);
-}
+OPEN_PANEL_COMMAND(open_panel_vsplit, ViewSplit_Right)
+OPEN_PANEL_COMMAND(open_panel_hsplit, ViewSplit_Bottom)
 
 ////////////////////////////////
 
@@ -458,20 +440,15 @@ set_mouse_suppression(b32 suppress){
     }
 }
 
-CUSTOM_COMMAND_SIG(suppress_mouse)
-{
-    set_mouse_suppression(true);
+// NOTE: Sets whether the mouse is suppressed.
+#define MOUSE_SUPPRESSION_COMMAND(name, suppress) \
+CUSTOM_COMMAND_SIG(name){ \
+    set_mouse_suppression(suppress); \
 }
 
-CUSTOM_COMMAND_SIG(allow_mouse)
-{
-    set_mouse_suppression(false);
-}
-
-CUSTOM_COMMAND_SIG(toggle_mouse)
-{
-    set_mouse_suppression(!suppressing_mouse);
-}
+MOUSE_SUPPRESSION_COMMAND(suppress_mouse, true)
+MOUSE_SUPPRESSION_COMMAND(allow_mouse, false)
+MOUSE_SUPPRESSION_COMMAND(toggle_mouse, !suppressing_mouse)
 
 CUSTOM_COMMAND_SIG(set_mode_to_original)
 {
@@ -483,26 +460,9 @@ CUSTOM_COMMAND_SIG(set_mode_to_notepad_like)
     begin_notepad_mode(app);
 }
 
-CUSTOM_COMMAND_SIG(toggle_highlight_line_at_cursor)
-{
-    String_ID key = vars_save_string_lit("highlight_line_at_cursor");
-    b32 val = def_get_config_b32(key);
-    def_set_config_b32(key, !val);
-}
-
-CUSTOM_COMMAND_SIG(toggle_highlight_enclosing_scopes)
-{
-    String_ID key = vars_save_string_lit("use_scope_highlight");
-    b32 val = def_get_config_b32(key);
-    def_set_config_b32(key, !val);
-}
-
-CUSTOM_COMMAND_SIG(toggle_paren_matching_helper)
-{
-    String_ID key = vars_save_string_lit("use_paren_helper");
-    b32 val = def_get_config_b32(key);
-    def_set_config_b32(key, !val);
-}
+TOGGLE_CONFIG_COMMAND(toggle_highlight_line_at_cursor, "highlight_line_at_cursor")
+TOGGLE_CONFIG_COMMAND(toggle_highlight_enclosing_scopes, "use_scope_highlight")
+TOGGLE_CONFIG_COMMAND(toggle_paren_matching_helper, "use_paren_helper")
 
 CUSTOM_COMMAND_SIG(toggle_fullscreen)
 {
@@ -904,13 +864,6 @@ clipboard_clear(i32 clipboard_id){
 function String_Const_u8
 clipboard_post_internal_only(i32 clipboard_id, String_Const_u8 string){
     return(clipboard_post_internal_only(&clipboard0, string));
-}
-
-function b32
-clipboard_post(i32 clipboard_id, String_Const_u8 string){
-    clipboard_post_internal_only(clipboard_id, string);
-    system_post_clipboard(string, clipboard_id);
-    return(true);
 }
 
 function i32

@@ -11,17 +11,11 @@ extern Base_Allocator malloc_base_allocator;
 Base_Allocator*
 get_allocator_malloc(void);
 Arena
-make_arena_malloc(u64 chunk_size, u64 align);
-Arena
-make_arena_malloc(void);
+make_arena_malloc(u64 chunk_size = KB(16), u64 align = 8);
 
 Base_Allocator*
 get_base_allocator_system(void);
 Arena
-make_arena_system(u64 chunk_size, u64 align);
-Arena
-make_arena_system(u64 chunk_size);
-Arena
-make_arena_system(void);
+make_arena_system(u64 chunk_size = KB(16), u64 align = 8);
 
 #endif

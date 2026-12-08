@@ -43,12 +43,6 @@ history__push_back_record_ptr(Base_Allocator *allocator, Record_Ptr_Lookup_Table
 }
 
 internal void
-history__shrink_array(Record_Ptr_Lookup_Table *lookup, i32 new_count){
-    Assert(0 <= new_count && new_count <= lookup->count);
-    lookup->count = new_count;
-}
-
-internal void
 history__merge_record_ptr_range_to_one_ptr(Record_Ptr_Lookup_Table *lookup, i32 first_one_based, i32 last_one_based, Record *record){
     i32 first = first_one_based - 1;
     i32 one_past_last = last_one_based;
@@ -238,7 +232,8 @@ history__free_nodes(History *history, i32 first_index, Node *first_node, Node *l
     }
     Assert(first_index != 0);
     history->record_count = first_index - 1;
-    history__shrink_array(&history->record_lookup, history->record_count);
+    Assert(0 <= history->record_count && history->record_count <= history->record_lookup.count);
+    history->record_lookup.count = history->record_count;
 }
 
 internal void

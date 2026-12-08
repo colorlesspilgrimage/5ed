@@ -12,7 +12,7 @@ draw_text_layout_default(Application_Links *app, Text_Layout_ID layout_id){
 }
 
 function FColor
-get_item_margin_color(i32 level, i32 sub_id){
+get_item_margin_color(i32 level, i32 sub_id = 0){
     FColor margin = fcolor_zero();
     switch (level){
         default:
@@ -30,10 +30,6 @@ get_item_margin_color(i32 level, i32 sub_id){
         }break;
     }
     return(margin);
-}
-function FColor
-get_item_margin_color(i32 level){
-    return(get_item_margin_color(level, 0));
 }
 function FColor
 get_panel_margin_color(i32 level){
@@ -95,7 +91,8 @@ draw_character_block(Application_Links *app, Text_Layout_ID layout, i64 pos, f32
 }
 
 function void
-draw_character_block(Application_Links *app, Text_Layout_ID layout, Range_i64 range, f32 roundness, ARGB_Color color){
+draw_character_block(Application_Links *app, Text_Layout_ID layout, Range_i64 range, f32 roundness, FColor fcolor){
+    ARGB_Color color = fcolor_resolve(fcolor);
     if (range.first < range.one_past_last){
         i64 i = range.first;
         Rect_f32 first_rect = text_layout_character_on_screen(app, layout, i);
@@ -124,12 +121,6 @@ draw_character_block(Application_Links *app, Text_Layout_ID layout, Range_i64 ra
         }
         draw_rectangle(app, Rf32(x, y), roundness, color);
     }
-}
-
-function void
-draw_character_block(Application_Links *app, Text_Layout_ID layout, Range_i64 range, f32 roundness, FColor color){
-    ARGB_Color argb = fcolor_resolve(color);
-    draw_character_block(app, layout, range, roundness, argb);
 }
 
 function void
@@ -228,21 +219,16 @@ layout_fps_hud_on_bottom(Rect_f32 rect, f32 line_height){
 }
 
 function Rect_f32
-draw_background_and_margin(Application_Links *app, View_ID view, ARGB_Color margin, ARGB_Color back, f32 width){
-    Rect_f32 view_rect = view_get_screen_rect(app, view);
-    Rect_f32 inner = rect_inner(view_rect, width);
-    draw_rectangle(app, inner, 0.f, back);
-    if (width > 0.f){
-        draw_margin(app, view_rect, inner, margin);
-    }
-    return(inner);
-}
-
-function Rect_f32
 draw_background_and_margin(Application_Links *app, View_ID view, FColor margin, FColor back, f32 width){
     ARGB_Color margin_argb = fcolor_resolve(margin);
     ARGB_Color back_argb = fcolor_resolve(back);
-    return(draw_background_and_margin(app, view, margin_argb, back_argb, width));
+    Rect_f32 view_rect = view_get_screen_rect(app, view);
+    Rect_f32 inner = rect_inner(view_rect, width);
+    draw_rectangle(app, inner, 0.f, back_argb);
+    if (width > 0.f){
+        draw_margin(app, view_rect, inner, margin_argb);
+    }
+    return(inner);
 }
 
 function Rect_f32

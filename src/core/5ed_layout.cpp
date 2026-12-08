@@ -17,11 +17,6 @@ make_panel_split(Panel_Split_Kind kind, f32 v){
     return(split);
 }
 
-internal Panel_Split
-make_panel_split_50_50(void){
-    return(make_panel_split(PanelSplitKind_Ratio_Min, 0.5f));
-}
-
 internal Panel*
 layout__alloc_panel(Layout *layout){
     Panel *panel = 0;
@@ -100,11 +95,6 @@ layout_propogate_sizes_down_from_node(Layout *layout, Panel *panel){
     }
 }
 
-internal i32
-layout_get_open_panel_count(Layout *layout){
-    return(layout->open_panel_count);
-}
-
 internal Panel*
 layout_get_first_open_panel(Layout *layout){
     Panel *panel = CastFromMember(Panel, node, layout->open_panels.next);
@@ -116,28 +106,8 @@ layout_get_first_open_panel(Layout *layout){
 }
 
 internal Panel*
-layout_get_last_open_panel(Layout *layout){
-    Panel *panel = CastFromMember(Panel, node, layout->open_panels.prev);
-    if (panel != 0 && &panel->node == &layout->open_panels){
-        panel = 0;
-    }
-    AssertImplies(panel != 0, panel->kind == PanelKind_Final);
-    return(panel);
-}
-
-internal Panel*
 layout_get_next_open_panel(Layout *layout, Panel *panel){
     panel = CastFromMember(Panel, node, panel->node.next);
-    if (&panel->node == &layout->open_panels){
-        panel = 0;
-    }
-    AssertImplies(panel != 0, panel->kind == PanelKind_Final);
-    return(panel);
-}
-
-internal Panel*
-layout_get_prev_open_panel(Layout *layout, Panel *panel){
-    panel = CastFromMember(Panel, node, panel->node.prev);
     if (&panel->node == &layout->open_panels){
         panel = 0;
     }
@@ -196,7 +166,7 @@ layout_split_panel(Layout *layout, Panel *panel, b32 vertical_split, Panel **new
         panel->tl_panel = min_panel;
         panel->br_panel = max_panel;
         panel->vertical_split = vertical_split;
-        panel->split = make_panel_split_50_50();
+        panel->split = make_panel_split(PanelSplitKind_Ratio_Min, 0.5f);
         
         // propogate rectangle sizes down from the new intermediate to
         // resize the panel and the new panel.
@@ -321,11 +291,6 @@ layout_set_root_size(Layout *layout, Vec2_i32 dim){
         layout_propogate_sizes_down_from_node(layout, layout->root);
         layout->panel_state_dirty = true;
     }
-}
-
-internal Vec2_i32
-layout_get_root_size(Layout *layout){
-    return(layout->full_dim);
 }
 
 internal i32

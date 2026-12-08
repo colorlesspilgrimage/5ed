@@ -223,15 +223,6 @@ profile_select_node(Profile_Inspection *inspect, Profile_Node *node){
 }
 
 function String_Const_u8
-profile_node_thread_name(Profile_Node *node){
-    String_Const_u8 result = {};
-    if (node->thread != 0){
-        result = node->thread->name;
-    }
-    return(result);
-}
-
-function String_Const_u8
 profile_node_name(Profile_Node *node){
     String_Const_u8 result = string_u8_litexpr("*root*");
     if (node->slot != 0){
@@ -314,7 +305,10 @@ profile_draw_node(Application_Links *app, View_ID view, Face_ID face_id,
     Range_f32 nav_bar_y = {};
     nav_bar_y.min = y.min;
     
-    String_Const_u8 thread_name = profile_node_thread_name(node);
+    String_Const_u8 thread_name = {};
+    if (node->thread != 0){
+        thread_name = node->thread->name;
+    }
     if (thread_name.size > 0){
         Fancy_String *fstr =
             push_fancy_string(scratch, 0, fcolor_id(defcolor_pop1), thread_name);
@@ -917,17 +911,15 @@ CUSTOM_UI_COMMAND_SIG(profile_inspect)
     profile_set_enabled(list, true, ProfileEnable_InspectBit);
 }
 
-CUSTOM_COMMAND_SIG(profile_enable)
-{
-    Profile_Global_List *list = get_core_profile_list(app);
-    profile_set_enabled(list, true, ProfileEnable_UserBit);
+// NOTE: Turns the user's profiling on or off.
+#define PROFILE_ENABLE_COMMAND(name, enable) \
+CUSTOM_COMMAND_SIG(name){ \
+    Profile_Global_List *list = get_core_profile_list(app); \
+    profile_set_enabled(list, (enable), ProfileEnable_UserBit); \
 }
 
-CUSTOM_COMMAND_SIG(profile_disable)
-{
-    Profile_Global_List *list = get_core_profile_list(app);
-    profile_set_enabled(list, false, ProfileEnable_UserBit);
-}
+PROFILE_ENABLE_COMMAND(profile_enable, true)
+PROFILE_ENABLE_COMMAND(profile_disable, false)
 
 CUSTOM_COMMAND_SIG(profile_clear)
 {

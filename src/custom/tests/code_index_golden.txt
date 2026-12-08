@@ -1,0 +1,7 @@
+base_types.h.txt tokens=9256 nests=1785 notes=245 hash=6373d9ae08a1c3c3
+code_index.cpp.txt tokens=10051 nests=1855 notes=51 hash=bc18508bb8422382
+config.cpp.txt tokens=11210 nests=2283 notes=71 hash=a8783a2060e9230e
+linux_5ed.cpp.txt tokens=13870 nests=2826 notes=79 hash=6cb2954b69ed7e0c
+torture.cpp.txt tokens=820 nests=35 notes=5 hash=75e3efe51d6cec93
+sample.cpp tokens=358 nests=75 notes=2 hash=843592d07ebb9368
+sample.h tokens=63 nests=12 notes=3 hash=63274b1de920d94e

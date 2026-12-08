@@ -27,16 +27,6 @@ global String_Const_u8 standard_build_cmd_string_array[] = {
     str8_lit("make"),
 };
 
-static String_Const_u8
-push_fallback_command(Arena *arena, String_Const_u8 file_name){
-    return(push_u8_stringf(arena, "echo could not find %.*s", string_expand(file_name)));
-}
-
-static String_Const_u8
-push_fallback_command(Arena *arena){
-    return(push_fallback_command(arena, standard_build_file_name_array[0]));
-}
-
 global_const Buffer_Identifier standard_build_build_buffer_identifier = buffer_identifier(string_u8_litexpr("*compilation*"));
 
 global_const u32 standard_build_exec_flags = CLI_OverlapWithConflict|CLI_SendEndSignal;
@@ -101,7 +91,8 @@ standard_search_and_build(Application_Links *app, View_ID view, Buffer_ID active
     if (!did_build){
         standard_build_exec_command(app, view,
                                     push_hot_directory(app, scratch),
-                                    push_fallback_command(scratch));
+                                    push_u8_stringf(scratch, "echo could not find %.*s",
+                                                    string_expand(standard_build_file_name_array[0])));
     }
 }
 
@@ -157,7 +148,10 @@ CUSTOM_COMMAND_SIG(build_in_build_panel)
 
 CUSTOM_COMMAND_SIG(close_build_panel)
 {
-    close_build_footer_panel(app);
+    if (view_exists(app, build_footer_panel_view_id)){
+        view_close(app, build_footer_panel_view_id);
+    }
+    build_footer_panel_view_id = 0;
 }
 
 CUSTOM_COMMAND_SIG(change_to_build_panel)

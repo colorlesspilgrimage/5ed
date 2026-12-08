@@ -90,12 +90,6 @@ managed_ids_get(Managed_ID_Set *set, String_Const_u8 group_name, String_Const_u8
 
 ////////////////////////////////
 
-internal void
-dynamic_variable_block_init(Base_Allocator *allocator, Dynamic_Variable_Block *block){
-    block->arena = make_arena(allocator, KB(4), 8);
-    block->id_to_data_table = make_table_u64_Data(allocator, 20);
-}
-
 internal String_Const_u8
 dynamic_variable_get(Dynamic_Variable_Block *block, Managed_ID id, u64 size){
     String_Const_u8 result = {};
@@ -109,11 +103,6 @@ dynamic_variable_get(Dynamic_Variable_Block *block, Managed_ID id, u64 size){
         table_insert(&block->id_to_data_table, id, result);
     }
     return(result);
-}
-
-internal void
-dynamic_variable_erase(Dynamic_Variable_Block *block, Managed_ID id){
-    table_erase(&block->id_to_data_table, id);
 }
 
 ////////////////////////////////
@@ -136,7 +125,8 @@ dynamic_workspace_init(Lifetime_Allocator *lifetime_allocator, i32 user_type, vo
     heap_init(&workspace->heap, lifetime_allocator->allocator);
     workspace->heap_wrapper = base_allocator_on_heap(&workspace->heap);
     workspace->object_id_to_object_ptr = make_table_u64_u64(&workspace->heap_wrapper, 10);
-    dynamic_variable_block_init(&workspace->heap_wrapper, &workspace->var_block);
+    workspace->var_block.arena = make_arena(&workspace->heap_wrapper, KB(4), 8);
+    workspace->var_block.id_to_data_table = make_table_u64_Data(&workspace->heap_wrapper, 20);
     if (lifetime_allocator->scope_id_counter == 0){
         lifetime_allocator->scope_id_counter = 1;
     }
@@ -161,11 +151,6 @@ dynamic_workspace_store_pointer(Dynamic_Workspace *workspace, void *ptr){
     u32 id = workspace->object_id_counter++;
     table_insert(&workspace->object_id_to_object_ptr, id, (u64)PtrAsInt(ptr));
     return(id);
-}
-
-internal void
-dynamic_workspace_erase_pointer(Dynamic_Workspace *workspace, u32 id){
-    table_erase(&workspace->object_id_to_object_ptr, id);
 }
 
 internal void*
@@ -411,12 +396,6 @@ lifetime_get_or_create_intersection_key(Lifetime_Allocator *lifetime_allocator, 
     return(new_key);
 }
 
-internal b32
-lifetime_key_check(Lifetime_Allocator *lifetime_allocator, Lifetime_Key *key){
-    Table_Lookup lookup = table_lookup(&lifetime_allocator->key_check_table, (u64)PtrAsInt(key));
-    return(lookup.found_match);
-}
-
 ////////////////////////////////
 
 // TODO(allen): move this shit somewhere real, clean up all object creation functions to be more cleanly layered.
@@ -487,7 +466,7 @@ managed_object_free(Dynamic_Workspace *workspace, Managed_Object object){
                 workspace->buffer_markers_list.count -= 1;
             }break;
         }
-        dynamic_workspace_erase_pointer(workspace, lo_id);
+        table_erase(&workspace->object_id_to_object_ptr, lo_id);
         base_free(&workspace->heap_wrapper, object_ptr);
         result = true;
     }

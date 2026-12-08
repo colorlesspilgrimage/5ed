@@ -1,0 +1,935 @@
+setup split 1 views 1 2
+get_active_view(any) 2
+get_active_view(write) 0
+get_this_ctx_view 0
+get_buffer_by_name(*scratch*) 2
+get_buffer_by_name(*messages*, write) 0
+get_buffer_by_name(none) 0
+get_buffer_by_file_name(none) 0
+global_set_setting(altgr) 1
+global_set_setting(99) 0
+get_thread_context same 1
+enqueue_virtual_event(none) 0
+set_custom_hook_memory_size(delta) 1
+set_custom_hook_memory_size(tick) 0
+get_largest_face_id 0
+get_face_description(0) 0 0 0
+get_face_description(5) 0 0 0
+get_face_metrics(5) 0
+get_face_advance_map(5) 0
+get_face_id(0) 0
+managed_id_declare 1
+managed_id_declare 2
+managed_id_declare again 1
+managed_id_get 2
+managed_id_get(none) 0
+managed_id_group_highest_id 2
+managed_id_group_highest_id(none) 0
+push_hot_directory "/api/test/"
+push_hot_directory after set "/api/other/"
+set_window_title 1 api test title
+global_history_edit_group_begin 1
+global_history_edit_group_end 0
+animate_in_n_milliseconds 1 0
+leave_current_input_unhandled 1
+get_current_input 0
+get_core_profile_list same 1
+get_managed_scope_with_multiple_dependencies(bad) 0
+buffer 0
+  buffer_exists 0
+  buffer_get_size 0
+  buffer_get_line_count 0
+  push_buffer_base_name ""
+  push_buffer_unique_name ""
+  push_buffer_file_name ""
+  buffer_get_dirty_state 0
+  buffer_get_managed_scope 0
+  get_buffer_next(any) 1
+  get_buffer_next(write) 2
+  buffer_read_range(0..0) 0
+  buffer_read_range(0..3) 0 
+  buffer_read_range(5..2) 0
+  buffer_seek_string(fwd) match(next=0 buffer=0 id=0 flags=0 range=0..0)
+  buffer_seek_string(back) match(next=0 buffer=0 id=0 flags=0 range=0..0)
+  buffer_seek_string(empty) match(next=0 buffer=0 id=0 flags=0 range=0..0)
+  buffer_seek_character_class(fwd) match(next=0 buffer=0 id=0 flags=0 range=0..0)
+  buffer_seek_character_class(back) match(next=0 buffer=0 id=0 flags=0 range=0..0)
+  buffer_pos_at_relative_xy(face 7) -1
+  buffer_relative_box_of_pos(face 7) rect(0 0 0 0)
+  buffer_compute_cursor(pos 3) cursor(0 0 0)
+  buffer_compute_cursor(line 2) cursor(0 0 0)
+  buffer_history_get_max_record_index 0
+  buffer_history_get_current_state_index 0
+  buffer_history_get_record_info(-1) record(error=1 kind=0 pos=0 edit=0)
+  buffer_history_get_group_sub_record(-1, 0) record(error=1 kind=0 pos=0 edit=0)
+  buffer_history_get_record_info(0) record(error=1 kind=0 pos=0 edit=0)
+  buffer_history_get_group_sub_record(0, 0) record(error=1 kind=0 pos=0 edit=0)
+  buffer_history_get_record_info(1) record(error=1 kind=0 pos=0 edit=0)
+  buffer_history_get_group_sub_record(1, 0) record(error=1 kind=0 pos=0 edit=0)
+  buffer_history_get_record_info(2) record(error=1 kind=0 pos=0 edit=0)
+  buffer_history_get_group_sub_record(2, 0) record(error=1 kind=0 pos=0 edit=0)
+  buffer_history_get_record_info(3) record(error=1 kind=0 pos=0 edit=0)
+  buffer_history_get_group_sub_record(3, 0) record(error=1 kind=0 pos=0 edit=0)
+  get_face_id 0
+  buffer_set_face(7) 0
+  buffer_find_all_matches list(count=0)
+  buffer_find_all_matches(empty) list(count=0)
+bad buffer writes 0
+  buffer_replace_range 0
+  buffer_batch_edit 0
+  buffer_set_layout 0
+  buffer_clear_layout_cache 0
+  buffer_set_setting 0
+  buffer_send_end_signal 0
+  buffer_save 0
+  buffer_kill 3
+  buffer_reopen 1
+  buffer_history_set_current_state_index 0
+  buffer_history_merge_record_range 0
+  child_process_set_target_buffer 0
+  text_layout_create 0
+buffer 99
+  buffer_exists 0
+  buffer_get_size 0
+  buffer_get_line_count 0
+  push_buffer_base_name ""
+  push_buffer_unique_name ""
+  push_buffer_file_name ""
+  buffer_get_dirty_state 0
+  buffer_get_managed_scope 0
+  get_buffer_next(any) 1
+  get_buffer_next(write) 2
+  buffer_read_range(0..0) 0
+  buffer_read_range(0..3) 0 
+  buffer_read_range(5..2) 0
+  buffer_seek_string(fwd) match(next=0 buffer=0 id=0 flags=0 range=0..0)
+  buffer_seek_string(back) match(next=0 buffer=0 id=0 flags=0 range=0..0)
+  buffer_seek_string(empty) match(next=0 buffer=0 id=0 flags=0 range=0..0)
+  buffer_seek_character_class(fwd) match(next=0 buffer=0 id=0 flags=0 range=0..0)
+  buffer_seek_character_class(back) match(next=0 buffer=0 id=0 flags=0 range=0..0)
+  buffer_pos_at_relative_xy(face 7) -1
+  buffer_relative_box_of_pos(face 7) rect(0 0 0 0)
+  buffer_compute_cursor(pos 3) cursor(0 0 0)
+  buffer_compute_cursor(line 2) cursor(0 0 0)
+  buffer_history_get_max_record_index 0
+  buffer_history_get_current_state_index 0
+  buffer_history_get_record_info(-1) record(error=1 kind=0 pos=0 edit=0)
+  buffer_history_get_group_sub_record(-1, 0) record(error=1 kind=0 pos=0 edit=0)
+  buffer_history_get_record_info(0) record(error=1 kind=0 pos=0 edit=0)
+  buffer_history_get_group_sub_record(0, 0) record(error=1 kind=0 pos=0 edit=0)
+  buffer_history_get_record_info(1) record(error=1 kind=0 pos=0 edit=0)
+  buffer_history_get_group_sub_record(1, 0) record(error=1 kind=0 pos=0 edit=0)
+  buffer_history_get_record_info(2) record(error=1 kind=0 pos=0 edit=0)
+  buffer_history_get_group_sub_record(2, 0) record(error=1 kind=0 pos=0 edit=0)
+  buffer_history_get_record_info(3) record(error=1 kind=0 pos=0 edit=0)
+  buffer_history_get_group_sub_record(3, 0) record(error=1 kind=0 pos=0 edit=0)
+  get_face_id 0
+  buffer_set_face(7) 0
+  buffer_find_all_matches list(count=0)
+  buffer_find_all_matches(empty) list(count=0)
+bad buffer writes 99
+  buffer_replace_range 0
+  buffer_batch_edit 0
+  buffer_set_layout 0
+  buffer_clear_layout_cache 0
+  buffer_set_setting 0
+  buffer_send_end_signal 0
+  buffer_save 0
+  buffer_kill 3
+  buffer_reopen 1
+  buffer_history_set_current_state_index 0
+  buffer_history_merge_record_range 0
+  child_process_set_target_buffer 0
+  text_layout_create 0
+buffer -1
+  buffer_exists 0
+  buffer_get_size 0
+  buffer_get_line_count 0
+  push_buffer_base_name ""
+  push_buffer_unique_name ""
+  push_buffer_file_name ""
+  buffer_get_dirty_state 0
+  buffer_get_managed_scope 0
+  get_buffer_next(any) 1
+  get_buffer_next(write) 2
+  buffer_read_range(0..0) 0
+  buffer_read_range(0..3) 0 
+  buffer_read_range(5..2) 0
+  buffer_seek_string(fwd) match(next=0 buffer=0 id=0 flags=0 range=0..0)
+  buffer_seek_string(back) match(next=0 buffer=0 id=0 flags=0 range=0..0)
+  buffer_seek_string(empty) match(next=0 buffer=0 id=0 flags=0 range=0..0)
+  buffer_seek_character_class(fwd) match(next=0 buffer=0 id=0 flags=0 range=0..0)
+  buffer_seek_character_class(back) match(next=0 buffer=0 id=0 flags=0 range=0..0)
+  buffer_pos_at_relative_xy(face 7) -1
+  buffer_relative_box_of_pos(face 7) rect(0 0 0 0)
+  buffer_compute_cursor(pos 3) cursor(0 0 0)
+  buffer_compute_cursor(line 2) cursor(0 0 0)
+  buffer_history_get_max_record_index 0
+  buffer_history_get_current_state_index 0
+  buffer_history_get_record_info(-1) record(error=1 kind=0 pos=0 edit=0)
+  buffer_history_get_group_sub_record(-1, 0) record(error=1 kind=0 pos=0 edit=0)
+  buffer_history_get_record_info(0) record(error=1 kind=0 pos=0 edit=0)
+  buffer_history_get_group_sub_record(0, 0) record(error=1 kind=0 pos=0 edit=0)
+  buffer_history_get_record_info(1) record(error=1 kind=0 pos=0 edit=0)
+  buffer_history_get_group_sub_record(1, 0) record(error=1 kind=0 pos=0 edit=0)
+  buffer_history_get_record_info(2) record(error=1 kind=0 pos=0 edit=0)
+  buffer_history_get_group_sub_record(2, 0) record(error=1 kind=0 pos=0 edit=0)
+  buffer_history_get_record_info(3) record(error=1 kind=0 pos=0 edit=0)
+  buffer_history_get_group_sub_record(3, 0) record(error=1 kind=0 pos=0 edit=0)
+  get_face_id 0
+  buffer_set_face(7) 0
+  buffer_find_all_matches list(count=0)
+  buffer_find_all_matches(empty) list(count=0)
+bad buffer writes -1
+  buffer_replace_range 0
+  buffer_batch_edit 0
+  buffer_set_layout 0
+  buffer_clear_layout_cache 0
+  buffer_set_setting 0
+  buffer_send_end_signal 0
+  buffer_save 0
+  buffer_kill 3
+  buffer_reopen 1
+  buffer_history_set_current_state_index 0
+  buffer_history_merge_record_range 0
+  child_process_set_target_buffer 0
+  text_layout_create 0
+view 0
+  view_exists 0
+  view_get_buffer(any) 0
+  view_get_buffer(write) 0
+  view_get_cursor_pos 0
+  view_get_mark_pos 0
+  view_get_preferred_x 0
+  view_get_screen_rect rect(0 0 0 0)
+  view_get_panel 0
+  get_view_next(any) 2
+  get_view_next(write) 1
+  get_view_prev(any) 1
+  get_view_prev(write) 1
+  view_get_buffer_scroll point(0 0 0) point(0 0 0)
+  view_get_setting(0) 0 -7
+  view_get_setting(1) 0 -7
+  view_get_setting(2) 0 -7
+  view_get_setting(3) 0 -7
+  view_get_setting(4) 0 -7
+  view_get_managed_scope 0
+  view_compute_cursor(pos 3) cursor(0 0 0)
+  view_get_camera_bounds 0 -1 -1 -1 -1
+  view_current_context ctx(render=0 delta=0 size=0 hides=0 mapping=0 map=0)
+  view_current_context_hook_memory(delta) 0
+  view_current_context_hook_memory(tick) 0
+  get_active_query_bars 0 -3
+bad view writes 0
+  view_set_preferred_x 0
+  view_set_active 0
+  view_enqueue_command_function 0
+  view_set_setting 0
+  view_set_camera_bounds 0
+  view_set_cursor 0
+  view_set_buffer_scroll 0
+  view_set_mark 0
+  view_set_buffer 0
+  view_push_context 0
+  view_pop_context 0
+  view_alter_context 0
+  view_close 0
+  view_line_y_difference 0
+  view_line_shift_y 0 0
+  view_pos_at_relative_xy -1
+  view_relative_box_of_pos rect(0 0 0 0)
+  view_padded_box_of_pos rect(0 0 0 0)
+  view_relative_character_from_pos 0
+  view_pos_from_relative_character 0
+  view_get_buffer_region rect(0 0 0 0)
+  clear_all_query_bars done
+view 5
+  view_exists 0
+  view_get_buffer(any) 0
+  view_get_buffer(write) 0
+  view_get_cursor_pos 0
+  view_get_mark_pos 0
+  view_get_preferred_x 0
+  view_get_screen_rect rect(0 0 0 0)
+  view_get_panel 0
+  get_view_next(any) 2
+  get_view_next(write) 1
+  get_view_prev(any) 1
+  get_view_prev(write) 1
+  view_get_buffer_scroll point(0 0 0) point(0 0 0)
+  view_get_setting(0) 0 -7
+  view_get_setting(1) 0 -7
+  view_get_setting(2) 0 -7
+  view_get_setting(3) 0 -7
+  view_get_setting(4) 0 -7
+  view_get_managed_scope 0
+  view_compute_cursor(pos 3) cursor(0 0 0)
+  view_get_camera_bounds 0 -1 -1 -1 -1
+  view_current_context ctx(render=0 delta=0 size=0 hides=0 mapping=0 map=0)
+  view_current_context_hook_memory(delta) 0
+  view_current_context_hook_memory(tick) 0
+  get_active_query_bars 0 -3
+bad view writes 5
+  view_set_preferred_x 0
+  view_set_active 0
+  view_enqueue_command_function 0
+  view_set_setting 0
+  view_set_camera_bounds 0
+  view_set_cursor 0
+  view_set_buffer_scroll 0
+  view_set_mark 0
+  view_set_buffer 0
+  view_push_context 0
+  view_pop_context 0
+  view_alter_context 0
+  view_close 0
+  view_line_y_difference 0
+  view_line_shift_y 0 0
+  view_pos_at_relative_xy -1
+  view_relative_box_of_pos rect(0 0 0 0)
+  view_padded_box_of_pos rect(0 0 0 0)
+  view_relative_character_from_pos 0
+  view_pos_from_relative_character 0
+  view_get_buffer_region rect(0 0 0 0)
+  clear_all_query_bars done
+view 99
+  view_exists 0
+  view_get_buffer(any) 0
+  view_get_buffer(write) 0
+  view_get_cursor_pos 0
+  view_get_mark_pos 0
+  view_get_preferred_x 0
+  view_get_screen_rect rect(0 0 0 0)
+  view_get_panel 0
+  get_view_next(any) 2
+  get_view_next(write) 1
+  get_view_prev(any) 1
+  get_view_prev(write) 1
+  view_get_buffer_scroll point(0 0 0) point(0 0 0)
+  view_get_setting(0) 0 -7
+  view_get_setting(1) 0 -7
+  view_get_setting(2) 0 -7
+  view_get_setting(3) 0 -7
+  view_get_setting(4) 0 -7
+  view_get_managed_scope 0
+  view_compute_cursor(pos 3) cursor(0 0 0)
+  view_get_camera_bounds 0 -1 -1 -1 -1
+  view_current_context ctx(render=0 delta=0 size=0 hides=0 mapping=0 map=0)
+  view_current_context_hook_memory(delta) 0
+  view_current_context_hook_memory(tick) 0
+  get_active_query_bars 0 -3
+bad view writes 99
+  view_set_preferred_x 0
+  view_set_active 0
+  view_enqueue_command_function 0
+  view_set_setting 0
+  view_set_camera_bounds 0
+  view_set_cursor 0
+  view_set_buffer_scroll 0
+  view_set_mark 0
+  view_set_buffer 0
+  view_push_context 0
+  view_pop_context 0
+  view_alter_context 0
+  view_close 0
+  view_line_y_difference 0
+  view_line_shift_y 0 0
+  view_pos_at_relative_xy -1
+  view_relative_box_of_pos rect(0 0 0 0)
+  view_padded_box_of_pos rect(0 0 0 0)
+  view_relative_character_from_pos 0
+  view_pos_from_relative_character 0
+  view_get_buffer_region rect(0 0 0 0)
+  clear_all_query_bars done
+view -1
+  view_exists 0
+  view_get_buffer(any) 0
+  view_get_buffer(write) 0
+  view_get_cursor_pos 0
+  view_get_mark_pos 0
+  view_get_preferred_x 0
+  view_get_screen_rect rect(0 0 0 0)
+  view_get_panel 0
+  get_view_next(any) 2
+  get_view_next(write) 1
+  get_view_prev(any) 1
+  get_view_prev(write) 1
+  view_get_buffer_scroll point(0 0 0) point(0 0 0)
+  view_get_setting(0) 0 -7
+  view_get_setting(1) 0 -7
+  view_get_setting(2) 0 -7
+  view_get_setting(3) 0 -7
+  view_get_setting(4) 0 -7
+  view_get_managed_scope 0
+  view_compute_cursor(pos 3) cursor(0 0 0)
+  view_get_camera_bounds 0 -1 -1 -1 -1
+  view_current_context ctx(render=0 delta=0 size=0 hides=0 mapping=0 map=0)
+  view_current_context_hook_memory(delta) 0
+  view_current_context_hook_memory(tick) 0
+  get_active_query_bars 0 -3
+bad view writes -1
+  view_set_preferred_x 0
+  view_set_active 0
+  view_enqueue_command_function 0
+  view_set_setting 0
+  view_set_camera_bounds 0
+  view_set_cursor 0
+  view_set_buffer_scroll 0
+  view_set_mark 0
+  view_set_buffer 0
+  view_push_context 0
+  view_pop_context 0
+  view_alter_context 0
+  view_close 0
+  view_line_y_difference 0
+  view_line_shift_y 0 0
+  view_pos_at_relative_xy -1
+  view_relative_box_of_pos rect(0 0 0 0)
+  view_padded_box_of_pos rect(0 0 0 0)
+  view_relative_character_from_pos 0
+  view_pos_from_relative_character 0
+  view_get_buffer_region rect(0 0 0 0)
+  clear_all_query_bars done
+panel 0
+  panel_get_view(any) 0
+  panel_get_view(write) 0
+  panel_get_parent 0
+  panel_get_child(min) 0
+  panel_get_child(max) 0
+bad panel writes 0
+  panel_split 0
+  panel_set_split 0
+  panel_swap_children 0
+panel 99
+  panel_get_view(any) 0
+  panel_get_view(write) 0
+  panel_get_parent 0
+  panel_get_child(min) 0
+  panel_get_child(max) 0
+bad panel writes 99
+  panel_split 0
+  panel_set_split 0
+  panel_swap_children 0
+scope 0
+  managed_scope_allocator 0
+  managed_scope_get_attachment 0
+  managed_scope_get_attachment again same 1
+  managed_scope_attachment_erase 0
+  alloc_managed_memory_in_scope 0
+  managed_object_get_item_size 0
+  managed_object_get_item_count 0
+  managed_object_get_pointer 0
+  managed_object_get_type 0
+  managed_object_store_data 0
+  managed_object_store_data(past end) 0
+  managed_object_load_data 0 0 0 0
+  managed_object_load_data(past end) 0
+  managed_object_free 0
+  managed_object_free again 0
+  managed_object_get_type after free 0
+object 0
+  managed_object_get_item_size 0
+  managed_object_get_item_count 0
+  managed_object_get_pointer 0
+  managed_object_get_type 0
+  managed_object_store_data 0
+  managed_object_load_data 0
+  managed_object_free 0
+text layout 0
+  text_layout_region rect(0 0 0 0)
+  text_layout_get_visible_range 0..0
+  text_layout_line_on_screen 0..0
+  text_layout_character_on_screen rect(0 0 0 0)
+  text_layout_free 0
+scope 1
+  managed_scope_allocator 0
+  managed_scope_get_attachment 0
+  managed_scope_get_attachment again same 1
+  managed_scope_attachment_erase 0
+  alloc_managed_memory_in_scope 0
+  managed_object_get_item_size 0
+  managed_object_get_item_count 0
+  managed_object_get_pointer 0
+  managed_object_get_type 0
+  managed_object_store_data 0
+  managed_object_store_data(past end) 0
+  managed_object_load_data 0 0 0 0
+  managed_object_load_data(past end) 0
+  managed_object_free 0
+  managed_object_free again 0
+  managed_object_get_type after free 0
+object 3039
+  managed_object_get_item_size 0
+  managed_object_get_item_count 0
+  managed_object_get_pointer 0
+  managed_object_get_type 0
+  managed_object_store_data 0
+  managed_object_load_data 0
+  managed_object_free 0
+text layout 12345
+  text_layout_region rect(0 0 0 0)
+  text_layout_get_visible_range 0..0
+  text_layout_line_on_screen 0..0
+  text_layout_character_on_screen rect(0 0 0 0)
+  text_layout_free 0
+scope 1
+  managed_scope_allocator 0
+  managed_scope_get_attachment 0
+  managed_scope_get_attachment again same 1
+  managed_scope_attachment_erase 0
+  alloc_managed_memory_in_scope 0
+  managed_object_get_item_size 0
+  managed_object_get_item_count 0
+  managed_object_get_pointer 0
+  managed_object_get_type 0
+  managed_object_store_data 0
+  managed_object_store_data(past end) 0
+  managed_object_load_data 0 0 0 0
+  managed_object_load_data(past end) 0
+  managed_object_free 0
+  managed_object_free again 0
+  managed_object_get_type after free 0
+object 6300000001
+  managed_object_get_item_size 0
+  managed_object_get_item_count 0
+  managed_object_get_pointer 0
+  managed_object_get_type 0
+  managed_object_store_data 0
+  managed_object_load_data 0
+  managed_object_free 0
+text layout 1
+  text_layout_region rect(0 0 0 0)
+  text_layout_get_visible_range 0..0
+  text_layout_line_on_screen 0..0
+  text_layout_character_on_screen rect(0 0 0 0)
+  text_layout_free 0
+create_buffer 5
+create_buffer(empty name) 0
+create_buffer(same name) 5
+buffer_replace_range 1
+buffer_replace_range(past end) 0
+buffer_replace_range 1
+buffer_batch_edit 1
+buffer 1
+  buffer_exists 1
+  buffer_get_size 0
+  buffer_get_line_count 1
+  push_buffer_base_name "*messages*"
+  push_buffer_unique_name "*messages*"
+  push_buffer_file_name ""
+  buffer_get_dirty_state 0
+  buffer_get_managed_scope 1
+  get_buffer_next(any) 2
+  get_buffer_next(write) 2
+  buffer_read_range(0..0) 1
+  buffer_read_range(0..3) 0 
+  buffer_read_range(5..2) 0
+  buffer_seek_string(fwd) match(next=0 buffer=0 id=0 flags=0 range=0..0)
+  buffer_seek_string(back) match(next=0 buffer=0 id=0 flags=0 range=101..101)
+  buffer_seek_string(empty) match(next=0 buffer=0 id=0 flags=1 range=7..7)
+  buffer_seek_character_class(fwd) match(next=0 buffer=0 id=0 flags=0 range=0..0)
+  buffer_seek_character_class(back) match(next=0 buffer=0 id=0 flags=0 range=0..0)
+  buffer_pos_at_relative_xy(face 7) -1
+  buffer_relative_box_of_pos(face 7) rect(0 0 0 0)
+  buffer_compute_cursor(pos 3) cursor(0 1 1)
+  buffer_compute_cursor(line 2) cursor(0 1 1)
+  buffer_history_get_max_record_index 0
+  buffer_history_get_current_state_index 0
+  buffer_history_get_record_info(-1) record(error=2 kind=0 pos=0 edit=0)
+  buffer_history_get_group_sub_record(-1, 0) record(error=2 kind=0 pos=0 edit=0)
+  buffer_history_get_record_info(0) record(error=2 kind=0 pos=0 edit=0)
+  buffer_history_get_group_sub_record(0, 0) record(error=2 kind=0 pos=0 edit=0)
+  buffer_history_get_record_info(1) record(error=2 kind=0 pos=0 edit=0)
+  buffer_history_get_group_sub_record(1, 0) record(error=2 kind=0 pos=0 edit=0)
+  buffer_history_get_record_info(2) record(error=2 kind=0 pos=0 edit=0)
+  buffer_history_get_group_sub_record(2, 0) record(error=2 kind=0 pos=0 edit=0)
+  buffer_history_get_record_info(3) record(error=2 kind=0 pos=0 edit=0)
+  buffer_history_get_group_sub_record(3, 0) record(error=2 kind=0 pos=0 edit=0)
+  get_face_id 0
+  buffer_set_face(7) 0
+  buffer_find_all_matches list(count=0)
+  buffer_find_all_matches(empty) list(count=0)
+buffer 2
+  buffer_exists 1
+  buffer_get_size 0
+  buffer_get_line_count 1
+  push_buffer_base_name "*scratch*"
+  push_buffer_unique_name "*scratch*"
+  push_buffer_file_name ""
+  buffer_get_dirty_state 0
+  buffer_get_managed_scope 1
+  get_buffer_next(any) 3
+  get_buffer_next(write) 5
+  buffer_read_range(0..0) 1
+  buffer_read_range(0..3) 0 
+  buffer_read_range(5..2) 0
+  buffer_seek_string(fwd) match(next=0 buffer=0 id=0 flags=0 range=0..0)
+  buffer_seek_string(back) match(next=0 buffer=0 id=0 flags=0 range=101..101)
+  buffer_seek_string(empty) match(next=0 buffer=0 id=0 flags=1 range=7..7)
+  buffer_seek_character_class(fwd) match(next=0 buffer=0 id=0 flags=0 range=0..0)
+  buffer_seek_character_class(back) match(next=0 buffer=0 id=0 flags=0 range=0..0)
+  buffer_pos_at_relative_xy(face 7) -1
+  buffer_relative_box_of_pos(face 7) rect(0 0 0 0)
+  buffer_compute_cursor(pos 3) cursor(0 1 1)
+  buffer_compute_cursor(line 2) cursor(0 1 1)
+  buffer_history_get_max_record_index 0
+  buffer_history_get_current_state_index 0
+  buffer_history_get_record_info(-1) record(error=3 kind=0 pos=0 edit=0)
+  buffer_history_get_group_sub_record(-1, 0) record(error=3 kind=0 pos=0 edit=0)
+  buffer_history_get_record_info(0) record(error=5 kind=0 pos=0 edit=0)
+  buffer_history_get_group_sub_record(0, 0) record(error=5 kind=0 pos=0 edit=0)
+  buffer_history_get_record_info(1) record(error=3 kind=0 pos=0 edit=0)
+  buffer_history_get_group_sub_record(1, 0) record(error=3 kind=0 pos=0 edit=0)
+  buffer_history_get_record_info(2) record(error=3 kind=0 pos=0 edit=0)
+  buffer_history_get_group_sub_record(2, 0) record(error=3 kind=0 pos=0 edit=0)
+  buffer_history_get_record_info(3) record(error=3 kind=0 pos=0 edit=0)
+  buffer_history_get_group_sub_record(3, 0) record(error=3 kind=0 pos=0 edit=0)
+  get_face_id 0
+  buffer_set_face(7) 0
+  buffer_find_all_matches list(count=0)
+  buffer_find_all_matches(empty) list(count=0)
+buffer 3
+  buffer_exists 1
+  buffer_get_size 0
+  buffer_get_line_count 1
+  push_buffer_base_name "*log*"
+  push_buffer_unique_name "*log*"
+  push_buffer_file_name ""
+  buffer_get_dirty_state 0
+  buffer_get_managed_scope 1
+  get_buffer_next(any) 4
+  get_buffer_next(write) 5
+  buffer_read_range(0..0) 1
+  buffer_read_range(0..3) 0 
+  buffer_read_range(5..2) 0
+  buffer_seek_string(fwd) match(next=0 buffer=0 id=0 flags=0 range=0..0)
+  buffer_seek_string(back) match(next=0 buffer=0 id=0 flags=0 range=101..101)
+  buffer_seek_string(empty) match(next=0 buffer=0 id=0 flags=1 range=7..7)
+  buffer_seek_character_class(fwd) match(next=0 buffer=0 id=0 flags=0 range=0..0)
+  buffer_seek_character_class(back) match(next=0 buffer=0 id=0 flags=0 range=0..0)
+  buffer_pos_at_relative_xy(face 7) -1
+  buffer_relative_box_of_pos(face 7) rect(0 0 0 0)
+  buffer_compute_cursor(pos 3) cursor(0 1 1)
+  buffer_compute_cursor(line 2) cursor(0 1 1)
+  buffer_history_get_max_record_index 0
+  buffer_history_get_current_state_index 0
+  buffer_history_get_record_info(-1) record(error=2 kind=0 pos=0 edit=0)
+  buffer_history_get_group_sub_record(-1, 0) record(error=2 kind=0 pos=0 edit=0)
+  buffer_history_get_record_info(0) record(error=2 kind=0 pos=0 edit=0)
+  buffer_history_get_group_sub_record(0, 0) record(error=2 kind=0 pos=0 edit=0)
+  buffer_history_get_record_info(1) record(error=2 kind=0 pos=0 edit=0)
+  buffer_history_get_group_sub_record(1, 0) record(error=2 kind=0 pos=0 edit=0)
+  buffer_history_get_record_info(2) record(error=2 kind=0 pos=0 edit=0)
+  buffer_history_get_group_sub_record(2, 0) record(error=2 kind=0 pos=0 edit=0)
+  buffer_history_get_record_info(3) record(error=2 kind=0 pos=0 edit=0)
+  buffer_history_get_group_sub_record(3, 0) record(error=2 kind=0 pos=0 edit=0)
+  get_face_id 0
+  buffer_set_face(7) 0
+  buffer_find_all_matches list(count=0)
+  buffer_find_all_matches(empty) list(count=0)
+buffer 4
+  buffer_exists 1
+  buffer_get_size 0
+  buffer_get_line_count 1
+  push_buffer_base_name "*keyboard*"
+  push_buffer_unique_name "*keyboard*"
+  push_buffer_file_name ""
+  buffer_get_dirty_state 0
+  buffer_get_managed_scope 1
+  get_buffer_next(any) 5
+  get_buffer_next(write) 5
+  buffer_read_range(0..0) 1
+  buffer_read_range(0..3) 0 
+  buffer_read_range(5..2) 0
+  buffer_seek_string(fwd) match(next=0 buffer=0 id=0 flags=0 range=0..0)
+  buffer_seek_string(back) match(next=0 buffer=0 id=0 flags=0 range=101..101)
+  buffer_seek_string(empty) match(next=0 buffer=0 id=0 flags=1 range=7..7)
+  buffer_seek_character_class(fwd) match(next=0 buffer=0 id=0 flags=0 range=0..0)
+  buffer_seek_character_class(back) match(next=0 buffer=0 id=0 flags=0 range=0..0)
+  buffer_pos_at_relative_xy(face 7) -1
+  buffer_relative_box_of_pos(face 7) rect(0 0 0 0)
+  buffer_compute_cursor(pos 3) cursor(0 1 1)
+  buffer_compute_cursor(line 2) cursor(0 1 1)
+  buffer_history_get_max_record_index 0
+  buffer_history_get_current_state_index 0
+  buffer_history_get_record_info(-1) record(error=2 kind=0 pos=0 edit=0)
+  buffer_history_get_group_sub_record(-1, 0) record(error=2 kind=0 pos=0 edit=0)
+  buffer_history_get_record_info(0) record(error=2 kind=0 pos=0 edit=0)
+  buffer_history_get_group_sub_record(0, 0) record(error=2 kind=0 pos=0 edit=0)
+  buffer_history_get_record_info(1) record(error=2 kind=0 pos=0 edit=0)
+  buffer_history_get_group_sub_record(1, 0) record(error=2 kind=0 pos=0 edit=0)
+  buffer_history_get_record_info(2) record(error=2 kind=0 pos=0 edit=0)
+  buffer_history_get_group_sub_record(2, 0) record(error=2 kind=0 pos=0 edit=0)
+  buffer_history_get_record_info(3) record(error=2 kind=0 pos=0 edit=0)
+  buffer_history_get_group_sub_record(3, 0) record(error=2 kind=0 pos=0 edit=0)
+  get_face_id 0
+  buffer_set_face(7) 0
+  buffer_find_all_matches list(count=0)
+  buffer_find_all_matches(empty) list(count=0)
+buffer 5
+  buffer_exists 1
+  buffer_get_size 21
+  buffer_get_line_count 3
+  push_buffer_base_name "*api*"
+  push_buffer_unique_name "*api*"
+  push_buffer_file_name ""
+  buffer_get_dirty_state 1
+  buffer_get_managed_scope 1
+  get_buffer_next(any) 0
+  get_buffer_next(write) 0
+  buffer_read_range(0..0) 1
+  buffer_read_range(0..3) 1 [h]
+  buffer_read_range(5..2) 1
+  buffer_seek_string(fwd) match(next=0 buffer=5 id=0 flags=9 range=4..6)
+  buffer_seek_string(back) match(next=0 buffer=5 id=0 flags=9 range=18..20)
+  buffer_seek_string(empty) match(next=0 buffer=0 id=0 flags=1 range=7..7)
+  buffer_seek_character_class(fwd) match(next=0 buffer=5 id=0 flags=0 range=12..13)
+  buffer_seek_character_class(back) match(next=0 buffer=5 id=0 flags=0 range=12..13)
+  buffer_pos_at_relative_xy(face 7) -1
+  buffer_relative_box_of_pos(face 7) rect(0 0 0 0)
+  buffer_compute_cursor(pos 3) cursor(3 1 4)
+  buffer_compute_cursor(line 2) cursor(13 2 2)
+  buffer_history_get_max_record_index 3
+  buffer_history_get_current_state_index 3
+  buffer_history_get_record_info(-1) record(error=3 kind=0 pos=0 edit=0)
+  buffer_history_get_group_sub_record(-1, 0) record(error=3 kind=0 pos=0 edit=0)
+  buffer_history_get_record_info(0) record(error=5 kind=0 pos=0 edit=0)
+  buffer_history_get_group_sub_record(0, 0) record(error=5 kind=0 pos=0 edit=0)
+  buffer_history_get_record_info(1) record(error=0 kind=0 pos=0 edit=1 fwd="hello\nworld lo\n" bwd="" first=0)
+  buffer_history_get_group_sub_record(1, 0) record(error=6 kind=0 pos=0 edit=0)
+  buffer_history_get_record_info(2) record(error=0 kind=0 pos=5 edit=2 fwd=", you" bwd="" first=5)
+  buffer_history_get_group_sub_record(2, 0) record(error=6 kind=0 pos=0 edit=0)
+  buffer_history_get_record_info(3) record(error=0 kind=1 pos=0 edit=4 count=2)
+  buffer_history_get_group_sub_record(3, 0) record(error=0 kind=0 pos=0 edit=3 fwd="[" bwd="" first=0)
+  get_face_id 0
+  buffer_set_face(7) 0
+  buffer_find_all_matches list(count=4 3..4 4..5 15..16 18..19)
+  buffer_find_all_matches(empty) list(count=0)
+buffer_history_merge_record_range 1
+buffer_history_get_max_record_index 2
+buffer_history_set_current_state_index(9) 0
+buffer_history_set_current_state_index(1) 1
+buffer_history_get_current_state_index 1
+buffer 5
+  buffer_exists 1
+  buffer_get_size 20
+  buffer_get_line_count 3
+  push_buffer_base_name "*api*"
+  push_buffer_unique_name "*api*"
+  push_buffer_file_name ""
+  buffer_get_dirty_state 1
+  buffer_get_managed_scope 1
+  get_buffer_next(any) 0
+  get_buffer_next(write) 0
+  buffer_read_range(0..0) 1
+  buffer_read_range(0..3) 1 hel
+  buffer_read_range(5..2) 1
+  buffer_seek_string(fwd) match(next=0 buffer=5 id=0 flags=9 range=3..5)
+  buffer_seek_string(back) match(next=0 buffer=5 id=0 flags=9 range=17..19)
+  buffer_seek_string(empty) match(next=0 buffer=0 id=0 flags=1 range=7..7)
+  buffer_seek_character_class(fwd) match(next=0 buffer=5 id=0 flags=0 range=11..12)
+  buffer_seek_character_class(back) match(next=0 buffer=5 id=0 flags=0 range=11..12)
+  buffer_pos_at_relative_xy(face 7) -1
+  buffer_relative_box_of_pos(face 7) rect(0 0 0 0)
+  buffer_compute_cursor(pos 3) cursor(3 1 4)
+  buffer_compute_cursor(line 2) cursor(12 2 2)
+  buffer_history_get_max_record_index 2
+  buffer_history_get_current_state_index 1
+  buffer_history_get_record_info(-1) record(error=3 kind=0 pos=0 edit=0)
+  buffer_history_get_group_sub_record(-1, 0) record(error=3 kind=0 pos=0 edit=0)
+  buffer_history_get_record_info(0) record(error=5 kind=0 pos=0 edit=0)
+  buffer_history_get_group_sub_record(0, 0) record(error=5 kind=0 pos=0 edit=0)
+  buffer_history_get_record_info(1) record(error=0 kind=1 pos=0 edit=2 count=2)
+  buffer_history_get_group_sub_record(1, 0) record(error=0 kind=0 pos=0 edit=1 fwd="hello\nworld lo\n" bwd="" first=0)
+  buffer_history_get_record_info(2) record(error=0 kind=1 pos=0 edit=4 count=2)
+  buffer_history_get_group_sub_record(2, 0) record(error=0 kind=0 pos=0 edit=3 fwd="[" bwd="" first=0)
+  buffer_history_get_record_info(3) record(error=3 kind=0 pos=0 edit=0)
+  buffer_history_get_group_sub_record(3, 0) record(error=3 kind=0 pos=0 edit=0)
+  get_face_id 0
+  buffer_set_face(7) 0
+  buffer_find_all_matches list(count=4 2..3 3..4 14..15 17..18)
+  buffer_find_all_matches(empty) list(count=0)
+buffer_set_setting(unimportant) 1
+buffer_get_dirty_state 0
+buffer_set_setting(read only) 1
+get_buffer_by_name(*api*, write) 0
+buffer_set_setting(read only off) 1
+buffer_set_setting(unkillable) 1
+buffer_kill(unkillable) 2
+buffer_set_setting(unkillable off) 1
+buffer_set_setting(history off) 1
+buffer_history_get_max_record_index 0
+buffer_set_setting(history on) 1
+buffer_set_setting(99) 0
+buffer_set_layout 1
+buffer_clear_layout_cache 1
+buffer_reopen(no file) 1
+buffer_save(up to date) 0
+child_process_set_target_buffer(no process) 0
+scope 1
+  managed_scope_allocator 1
+  managed_scope_get_attachment 1
+  managed_scope_get_attachment again same 1
+  managed_scope_attachment_erase 1
+  alloc_managed_memory_in_scope 1
+  managed_object_get_item_size 4
+  managed_object_get_item_count 3
+  managed_object_get_pointer 1
+  managed_object_get_type 1
+  managed_object_store_data 1
+  managed_object_store_data(past end) 0
+  managed_object_load_data 1 11 22 33
+  managed_object_load_data(past end) 0
+  managed_object_free 1
+  managed_object_free again 0
+  managed_object_get_type after free 0
+alloc_buffer_markers_on_buffer 1
+  managed_object_get_type 2
+  managed_object_get_item_count 2
+  managed_object_get_item_size 16
+get_managed_scope_with_multiple_dependencies 1
+get_managed_scope_with_multiple_dependencies(global) 0
+alloc_buffer_markers_on_buffer(extra scope) 1
+scope 1
+  managed_scope_allocator 1
+  managed_scope_get_attachment 1
+  managed_scope_get_attachment again same 1
+  managed_scope_attachment_erase 1
+  alloc_managed_memory_in_scope 1
+  managed_object_get_item_size 4
+  managed_object_get_item_count 3
+  managed_object_get_pointer 1
+  managed_object_get_type 1
+  managed_object_store_data 1
+  managed_object_store_data(past end) 0
+  managed_object_load_data 1 11 22 33
+  managed_object_load_data(past end) 0
+  managed_object_free 1
+  managed_object_free again 0
+  managed_object_get_type after free 0
+object 800000002
+  managed_object_get_item_size 16
+  managed_object_get_item_count 2
+  managed_object_get_pointer 1
+  managed_object_get_type 2
+  managed_object_store_data 1
+  managed_object_load_data 1
+  managed_object_free 1
+view 1
+  view_exists 1
+  view_get_buffer(any) 2
+  view_get_buffer(write) 2
+  view_get_cursor_pos 0
+  view_get_mark_pos 0
+  view_get_preferred_x 0
+  view_get_screen_rect rect(0 0 0 0)
+  view_get_panel 2
+  get_view_next(any) 0
+  get_view_next(write) 0
+  get_view_prev(any) 2
+  get_view_prev(write) 0
+  view_get_buffer_scroll point(0 0 0) point(0 0 0)
+  view_get_setting(0) 0 -7
+  view_get_setting(1) 1 0
+  view_get_setting(2) 1 1
+  view_get_setting(3) 1 1
+  view_get_setting(4) 0 -7
+  view_get_managed_scope 1
+  view_compute_cursor(pos 3) cursor(0 1 1)
+  view_get_camera_bounds 1 0 0 1.5 1.5
+  view_current_context ctx(render=0 delta=0 size=0 hides=0 mapping=0 map=0)
+  view_current_context_hook_memory(delta) 0
+  view_current_context_hook_memory(tick) 0
+  get_active_query_bars 1 0
+view 2
+  view_exists 1
+  view_get_buffer(any) 1
+  view_get_buffer(write) 0
+  view_get_cursor_pos 0
+  view_get_mark_pos 0
+  view_get_preferred_x 0
+  view_get_screen_rect rect(0 0 0 0)
+  view_get_panel 3
+  get_view_next(any) 1
+  get_view_next(write) 1
+  get_view_prev(any) 0
+  get_view_prev(write) 0
+  view_get_buffer_scroll point(0 0 0) point(0 0 0)
+  view_get_setting(0) 0 -7
+  view_get_setting(1) 1 0
+  view_get_setting(2) 1 1
+  view_get_setting(3) 1 1
+  view_get_setting(4) 0 -7
+  view_get_managed_scope 1
+  view_compute_cursor(pos 3) cursor(0 1 1)
+  view_get_camera_bounds 1 0 0 1.5 1.5
+  view_current_context ctx(render=0 delta=0 size=0 hides=0 mapping=0 map=0)
+  view_current_context_hook_memory(delta) 0
+  view_current_context_hook_memory(tick) 0
+  get_active_query_bars 1 0
+panel 1
+  panel_get_view(any) 0
+  panel_get_view(write) 0
+  panel_get_parent 0
+  panel_get_child(min) 2
+  panel_get_child(max) 3
+panel 2
+  panel_get_view(any) 1
+  panel_get_view(write) 1
+  panel_get_parent 1
+  panel_get_child(min) 0
+  panel_get_child(max) 0
+panel 3
+  panel_get_view(any) 2
+  panel_get_view(write) 0
+  panel_get_parent 1
+  panel_get_child(min) 0
+  panel_get_child(max) 0
+view_set_preferred_x 1
+view_get_preferred_x 3.5
+view_set_setting(whitespace) 1
+view_set_setting(scrollbar) 1
+view_set_setting(file bar) 1
+view_set_setting(99) 0
+view_set_camera_bounds 1
+view_set_mark(pos) 1
+view_get_mark_pos 4
+view_set_mark(line) 1
+view_get_mark_pos 0
+view_set_buffer(same) 1
+view_set_buffer(bad) 0
+view_push_context 1
+view_current_context ctx(render=0 delta=0 size=16 hides=1 mapping=0 map=77)
+view_current_context_hook_memory(delta) 16
+get_view_next(1, visible) 0
+get_view_prev(0, visible) 1
+panel_get_view(3, visible) 0
+view_alter_context 1
+view_current_context ctx(render=0 delta=0 size=16 hides=1 mapping=0 map=78)
+view_pop_context 1
+view_current_context ctx(render=0 delta=0 size=0 hides=0 mapping=0 map=0)
+view_set_active(2) 1
+get_active_view 2
+view_enqueue_command_function 1
+panel_set_split(root, ratio) 1
+panel_set_split(root, pixels) 1
+panel_set_split(leaf) 0
+panel_swap_children(root) 0
+panel_get_child(min) 3
+panel_swap_children(leaf) 0
+start_query_bar 1
+get_active_query_bars 1 1
+get_active_query_bars after end 1 0
+get_active_query_bars after clear 1 0
+view_close(2) 1
+view_exists(2) 0
+view_close(1) last 0
+get_active_view 1
+get_view_next(0) 1 get_view_prev(0) 1
+buffer_send_end_signal 1
+buffer_kill 0
+buffer_exists after kill 0
+buffer_kill(messages) 2
+print_message "api test message\n"
+log_string 0
+send_exit_signal hard_exit 0 1

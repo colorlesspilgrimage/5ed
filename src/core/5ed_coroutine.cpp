@@ -115,11 +115,6 @@ coroutine_system_alloc(Coroutine_Group *sys){
     return(result);
 }
 
-internal void
-coroutine_system_free(Coroutine_Group *sys, Coroutine *coroutine){
-    sll_stack_push(sys->unused, coroutine);
-}
-
 ////////////////////////////////
 
 internal Coroutine*
@@ -145,7 +140,7 @@ coroutine_run(Coroutine_Group *sys, Coroutine *other, void *in, void *out){
     
     Coroutine *result = other;
     if (other->state == CoroutineState_Dead){
-        coroutine_system_free(sys, other);
+        sll_stack_push(sys->unused, other);
         result = 0;
     }
     return(result);
