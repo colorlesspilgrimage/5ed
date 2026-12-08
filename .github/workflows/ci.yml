@@ -88,7 +88,8 @@ jobs:
             libx11-dev libxfixes-dev libgl-dev libfreetype-dev \
             libxtst-dev xvfb libgl1-mesa-dri \
             libwayland-dev wayland-protocols libxkbcommon-dev libegl-dev \
-            libegl1-mesa-dev xkb-data weston libegl1 libgles2
+            libegl1-mesa-dev xkb-data weston libegl1 libgles2 \
+            sway wtype wl-clipboard wlrctl python3
 
       - name: Configure
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DFIVEED_WAYLAND=ON

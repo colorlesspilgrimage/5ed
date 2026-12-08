@@ -119,26 +119,47 @@ target_link_libraries(5ed PRIVATE 5ed_common
 if(FIVEED_WAYLAND)
     enable_language(C)
     find_package(PkgConfig REQUIRED)
-    pkg_check_modules(FIVEED_WL REQUIRED IMPORTED_TARGET wayland-client wayland-egl egl xkbcommon)
+    pkg_check_modules(FIVEED_WL REQUIRED IMPORTED_TARGET wayland-client wayland-cursor wayland-egl egl xkbcommon)
     pkg_get_variable(FIVEED_WL_PROTOCOLS_DIR wayland-protocols pkgdatadir)
     find_program(FIVEED_WAYLAND_SCANNER wayland-scanner REQUIRED)
     if(NOT FIVEED_WL_PROTOCOLS_DIR)
         message(FATAL_ERROR "FIVEED_WAYLAND=ON needs the wayland-protocols package")
     endif()
-    # The protocol glue is generated at build time. xdg-shell is the window protocol.
+    # The protocol glue is generated at build time (wayland-scanner), one header and one
+    # C file per protocol. The tablet protocol is only here because cursor-shape refers to it.
     set(FIVEED_WL_GEN ${CMAKE_BINARY_DIR}/wayland)
     file(MAKE_DIRECTORY ${FIVEED_WL_GEN})
-    set(FIVEED_XDG_XML ${FIVEED_WL_PROTOCOLS_DIR}/stable/xdg-shell/xdg-shell.xml)
-    add_custom_command(
-        OUTPUT ${FIVEED_WL_GEN}/xdg-shell-client-protocol.h ${FIVEED_WL_GEN}/xdg-shell-protocol.c
-        COMMAND ${FIVEED_WAYLAND_SCANNER} client-header ${FIVEED_XDG_XML} ${FIVEED_WL_GEN}/xdg-shell-client-protocol.h
-        COMMAND ${FIVEED_WAYLAND_SCANNER} private-code ${FIVEED_XDG_XML} ${FIVEED_WL_GEN}/xdg-shell-protocol.c
-        DEPENDS ${FIVEED_XDG_XML}
-        VERBATIM)
-    add_library(5ed_wayland_protocols STATIC ${FIVEED_WL_GEN}/xdg-shell-protocol.c)
+    set(FIVEED_WL_XMLS
+        stable/xdg-shell/xdg-shell.xml
+        stable/viewporter/viewporter.xml
+        stable/tablet/tablet-v2.xml
+        staging/cursor-shape/cursor-shape-v1.xml
+        staging/fractional-scale/fractional-scale-v1.xml
+        unstable/text-input/text-input-unstable-v3.xml
+        unstable/xdg-decoration/xdg-decoration-unstable-v1.xml)
+    # xdg-toplevel-icon is newer (wayland-protocols 1.36). Without it the window icon
+    # comes from the desktop entry only.
+    set(FIVEED_WL_HAVE_ICON 0)
+    if(EXISTS ${FIVEED_WL_PROTOCOLS_DIR}/staging/xdg-toplevel-icon/xdg-toplevel-icon-v1.xml)
+        list(APPEND FIVEED_WL_XMLS staging/xdg-toplevel-icon/xdg-toplevel-icon-v1.xml)
+        set(FIVEED_WL_HAVE_ICON 1)
+    endif()
+    set(FIVEED_WL_SOURCES)
+    foreach(xml ${FIVEED_WL_XMLS})
+        get_filename_component(proto ${xml} NAME_WE)
+        set(xml_path ${FIVEED_WL_PROTOCOLS_DIR}/${xml})
+        add_custom_command(
+            OUTPUT ${FIVEED_WL_GEN}/${proto}-client-protocol.h ${FIVEED_WL_GEN}/${proto}-protocol.c
+            COMMAND ${FIVEED_WAYLAND_SCANNER} client-header ${xml_path} ${FIVEED_WL_GEN}/${proto}-client-protocol.h
+            COMMAND ${FIVEED_WAYLAND_SCANNER} private-code ${xml_path} ${FIVEED_WL_GEN}/${proto}-protocol.c
+            DEPENDS ${xml_path}
+            VERBATIM)
+        list(APPEND FIVEED_WL_SOURCES ${FIVEED_WL_GEN}/${proto}-protocol.c)
+    endforeach()
+    add_library(5ed_wayland_protocols STATIC ${FIVEED_WL_SOURCES})
     target_include_directories(5ed_wayland_protocols PRIVATE ${FIVEED_WL_GEN})
     target_link_libraries(5ed_wayland_protocols PRIVATE PkgConfig::FIVEED_WL)
-    target_compile_definitions(5ed PRIVATE FIVEED_WAYLAND=1)
+    target_compile_definitions(5ed PRIVATE FIVEED_WAYLAND=1 FIVEED_WAYLAND_ICON=${FIVEED_WL_HAVE_ICON})
     target_include_directories(5ed PRIVATE ${FIVEED_WL_GEN})
     target_link_libraries(5ed PRIVATE 5ed_wayland_protocols PkgConfig::FIVEED_WL)
 endif()
@@ -421,6 +442,11 @@ if(FIVEED_GUI)
         add_test(NAME wayland-smoke
             COMMAND ${PROJECT_SOURCE_DIR}/scripts/smoke-wayland.sh ${CMAKE_BINARY_DIR})
         set_tests_properties(wayland-smoke PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+        # Wayland input smoke test: keyboard, compose, clipboard, scale and pointer in
+        # headless sway. Skipped without sway, wtype and wl-clipboard.
+        add_test(NAME wayland-input-smoke
+            COMMAND ${PROJECT_SOURCE_DIR}/scripts/smoke-wayland-input.sh ${CMAKE_BINARY_DIR})
+        set_tests_properties(wayland-input-smoke PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
     endif()
     add_test(NAME check-opengl
         COMMAND ${PROJECT_SOURCE_DIR}/scripts/check-opengl.sh ${PROJECT_SOURCE_DIR})

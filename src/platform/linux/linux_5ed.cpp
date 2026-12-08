@@ -3,6 +3,9 @@
 #include <stdio.h>
 
 // 1 builds the Wayland backend (CMake option FIVEED_WAYLAND). The default build is X11 only.
+#ifndef FIVEED_WAYLAND_ICON
+#define FIVEED_WAYLAND_ICON 0
+#endif
 #ifndef FIVEED_WAYLAND
 #define FIVEED_WAYLAND 0
 #endif
@@ -65,7 +68,17 @@
 #include <xkbcommon/xkbcommon.h>
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
+#include <wayland-cursor.h>
+#include <xkbcommon/xkbcommon-compose.h>
 #include <xdg-shell-client-protocol.h>
+#include <viewporter-client-protocol.h>
+#include <cursor-shape-v1-client-protocol.h>
+#include <fractional-scale-v1-client-protocol.h>
+#include <text-input-unstable-v3-client-protocol.h>
+#include <xdg-decoration-unstable-v1-client-protocol.h>
+#if FIVEED_WAYLAND_ICON
+#include <xdg-toplevel-icon-v1-client-protocol.h>
+#endif
 #pragma pop_macro("global")
 #endif
 #include "platform/opengl/5ed_opengl_context.h"
@@ -354,6 +367,22 @@ font_make_face(Arena* arena, Face_Description* description, f32 scale_factor) {
     }
     
     return(result);
+}
+
+// A window backend can add file descriptors of its own (the pipes of the
+// clipboard on Wayland). A ready descriptor calls window_handle_events.
+// events is EPOLLIN or EPOLLOUT; the descriptor is level triggered.
+internal void
+linux_window_watch_fd(int fd, u32 events){
+    struct epoll_event e = {};
+    e.events = events;
+    e.data.ptr = &epoll_tag_window;
+    epoll_ctl(linuxvars.epoll, EPOLL_CTL_ADD, fd, &e);
+}
+
+internal void
+linux_window_unwatch_fd(int fd){
+    epoll_ctl(linuxvars.epoll, EPOLL_CTL_DEL, fd, 0);
 }
 
 // The window system backends.
