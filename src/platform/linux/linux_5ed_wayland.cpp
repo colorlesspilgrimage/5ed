@@ -6,6 +6,41 @@
 
 #include "platform/linux/linux_5ed_xkb.cpp"
 
+#define CSD_BORDER 6        // logical pixels of the border that resizes
+#define CSD_TITLE 34        // logical height of the title bar
+#define CSD_BUTTON_W 42     // logical width of a button
+
+typedef i32 Csd_Hit;
+enum{
+    CsdHit_None,
+    CsdHit_Title,
+    CsdHit_Minimize,
+    CsdHit_Maximize,
+    CsdHit_Close,
+    CsdHit_Top,
+    CsdHit_Bottom,
+    CsdHit_Left,
+    CsdHit_Right,
+    CsdHit_TopLeft,
+    CsdHit_TopRight,
+    CsdHit_BottomLeft,
+    CsdHit_BottomRight,
+};
+
+
+enum{
+    CsdPart_Top,
+    CsdPart_Left,
+    CsdPart_Right,
+    CsdPart_Bottom,
+    CsdPart_Count
+};
+
+// The mouse buttons of the kernel (linux/input-event-codes.h).
+#define WAYLAND_BTN_LEFT 0x110
+#define WAYLAND_BTN_RIGHT 0x111
+#define WAYLAND_BTN_MIDDLE 0x112
+
 #define WAYLAND_MAX_OUTPUTS 8
 #define WAYLAND_MAX_SENDS 8
 
@@ -32,6 +67,35 @@ struct Wayland_Send {
     b32 watched;
 };
 
+// One of the four rectangles around the window that make its decorations.
+struct Wayland_Csd_Part {
+    struct wl_surface* surface;
+    struct wl_subsurface* subsurface;
+    i32 x, y, w, h;     // logical rectangle, relative to the window; w is 0 when hidden
+};
+
+// The decorations the window draws itself (see linux_5ed_wayland_csd.cpp).
+struct Wayland_Csd {
+    Wayland_Csd_Part parts[CsdPart_Count];
+    b32 wanted;         // the compositor wants the window to decorate itself (or has no say)
+    b32 forced;         // 1: FIVEED_DECORATIONS=client, 2: =server
+    b32 active;         // the decorations are drawn
+    b32 activated;      // the window has the focus
+    b32 maximized;
+    b32 tiled;
+    Csd_Hit hover;
+    Csd_Hit pressed;
+    i32 pointer_part;   // the part the pointer is in, or -1
+    i32 pointer_x;
+    i32 pointer_y;
+    Csd_Hit last_click_hit;
+    u32 last_click_time;
+    FT_Library ft;
+    FT_Face face;
+    b32 font_failed;
+    char title[256];
+};
+
 struct Wayland_Vars {
     struct wl_display* display;
     struct wl_registry* registry;
@@ -55,6 +119,8 @@ struct Wayland_Vars {
     i32 pending_h;
     b32 pending_fullscreen;
     b32 pending_maximized;
+    b32 pending_tiled;
+    b32 pending_activated;
     b32 got_configure;
     
     b32 fullscreen;
@@ -76,8 +142,13 @@ struct Wayland_Vars {
     Wayland_Output outputs[WAYLAND_MAX_OUTPUTS];
     
     // Decoration.
+    struct wl_subcompositor* subcompositor;
     struct zxdg_decoration_manager_v1* decoration_manager;
     struct zxdg_toplevel_decoration_v1* toplevel_decoration;
+    Wayland_Csd csd;
+#if FIVEED_WAYLAND_ICON
+    struct xdg_toplevel_icon_manager_v1* icon_manager;
+#endif
     
     // Input.
     struct wl_seat* seat;
@@ -135,6 +206,7 @@ global Wayland_Vars wlvars;
 
 #include "platform/linux/linux_5ed_wayland_clipboard.cpp"
 #include "platform/linux/linux_5ed_wayland_cursor.cpp"
+#include "platform/linux/linux_5ed_wayland_csd.cpp"
 
 internal void wayland_seat_capabilities(void* data, struct wl_seat* seat, u32 caps);
 internal void wayland_seat_name(void* data, struct wl_seat* seat, const char* name);
@@ -263,6 +335,14 @@ wayland_registry_global(void* /*data*/, struct wl_registry* registry, u32 name, 
         wlvars.compositor_version = v;
         wlvars.compositor = (struct wl_compositor*)wl_registry_bind(registry, name, &wl_compositor_interface, v);
     }
+    else if (strcmp(interface, "wl_subcompositor") == 0){
+        wlvars.subcompositor = (struct wl_subcompositor*)wl_registry_bind(registry, name, &wl_subcompositor_interface, 1);
+    }
+#if FIVEED_WAYLAND_ICON
+    else if (strcmp(interface, "xdg_toplevel_icon_manager_v1") == 0){
+        wlvars.icon_manager = (struct xdg_toplevel_icon_manager_v1*)wl_registry_bind(registry, name, &xdg_toplevel_icon_manager_v1_interface, 1);
+    }
+#endif
     else if (strcmp(interface, "wl_shm") == 0){
         wlvars.shm = (struct wl_shm*)wl_registry_bind(registry, name, &wl_shm_interface, 1);
     }
@@ -333,14 +413,19 @@ wayland_toplevel_configure(void* /*data*/, struct xdg_toplevel* /*toplevel*/, i3
     wlvars.pending_h = height;
     wlvars.pending_fullscreen = false;
     wlvars.pending_maximized = false;
+    wlvars.pending_tiled = false;
+    wlvars.pending_activated = false;
     u32* state = (u32*)states->data;
     u32* state_end = (u32*)((u8*)states->data + states->size);
     for (; state < state_end; state += 1){
-        if (*state == XDG_TOPLEVEL_STATE_FULLSCREEN){
-            wlvars.pending_fullscreen = true;
-        }
-        else if (*state == XDG_TOPLEVEL_STATE_MAXIMIZED){
-            wlvars.pending_maximized = true;
+        switch (*state){
+            case XDG_TOPLEVEL_STATE_FULLSCREEN: wlvars.pending_fullscreen = true; break;
+            case XDG_TOPLEVEL_STATE_MAXIMIZED: wlvars.pending_maximized = true; break;
+            case XDG_TOPLEVEL_STATE_ACTIVATED: wlvars.pending_activated = true; break;
+            case XDG_TOPLEVEL_STATE_TILED_LEFT:
+            case XDG_TOPLEVEL_STATE_TILED_RIGHT:
+            case XDG_TOPLEVEL_STATE_TILED_TOP:
+            case XDG_TOPLEVEL_STATE_TILED_BOTTOM: wlvars.pending_tiled = true; break;
         }
     }
 }
@@ -359,14 +444,24 @@ wayland_surface_configure(void* /*data*/, struct xdg_surface* xdg_surface, u32 s
     wlvars.got_configure = true;
     wlvars.fullscreen = wlvars.pending_fullscreen;
     
-    // The size is in the compositor's units. 0 keeps the size the window has.
+    wlvars.csd.maximized = wlvars.pending_maximized;
+    wlvars.csd.tiled = wlvars.pending_tiled;
+    wlvars.csd.activated = wlvars.pending_activated;
+    wayland_csd_apply_choice();
+    // The size is in the compositor's units and is the size of the window with its
+    // decorations. 0 keeps the size the window has.
+    i32 left, top, right, bottom;
+    csd_insets(&left, &top, &right, &bottom);
     if (wlvars.pending_w > 0){
-        wlvars.logical_w = wlvars.pending_w;
+        wlvars.logical_w = clamp_bot(50, wlvars.pending_w - left - right);
     }
     if (wlvars.pending_h > 0){
-        wlvars.logical_h = wlvars.pending_h;
+        wlvars.logical_h = clamp_bot(50, wlvars.pending_h - top - bottom);
     }
     wayland_apply_geometry();
+    wayland_csd_set_geometry();
+    wayland_csd_update();
+    wlvars.should_step = true;
 }
 
 ////////////////////////////////
@@ -805,6 +900,15 @@ internal void
 wayland_pointer_enter(void* /*data*/, struct wl_pointer* /*pointer*/, u32 serial, struct wl_surface* surface, wl_fixed_t x, wl_fixed_t y){
     wlvars.pointer_serial = serial;
     wlvars.pointer_surface = surface;
+    i32 part = wayland_csd_part_of(surface);
+    if (part >= 0){
+        // On a decoration the pointer is out of the editor.
+        linuxvars.input.pers.mouse_out_of_window = 1;
+        wlvars.should_step = true;
+        wayland_csd_pointer_at(part, x, y);
+        wayland_cursor_apply();
+        return;
+    }
     linuxvars.input.pers.mouse_out_of_window = 0;
     linuxvars.input.pers.mouse = wayland_pointer_position(x, y);
     wlvars.should_step = true;
@@ -813,25 +917,34 @@ wayland_pointer_enter(void* /*data*/, struct wl_pointer* /*pointer*/, u32 serial
 }
 
 internal void
-wayland_pointer_leave(void* /*data*/, struct wl_pointer* /*pointer*/, u32 /*serial*/, struct wl_surface* /*surface*/){
+wayland_pointer_leave(void* /*data*/, struct wl_pointer* /*pointer*/, u32 /*serial*/, struct wl_surface* surface){
+    if (wayland_csd_part_of(surface) >= 0){
+        wayland_csd_pointer_leave();
+    }
+    wlvars.pointer_surface = 0;
     linuxvars.input.pers.mouse_out_of_window = 1;
     wlvars.should_step = true;
 }
 
 internal void
 wayland_pointer_motion(void* /*data*/, struct wl_pointer* /*pointer*/, u32 /*time*/, wl_fixed_t x, wl_fixed_t y){
+    i32 part = wayland_csd_part_of(wlvars.pointer_surface);
+    if (part >= 0){
+        wayland_csd_pointer_at(part, x, y);
+        return;
+    }
     linuxvars.input.pers.mouse = wayland_pointer_position(x, y);
     wlvars.should_step = true;
 }
 
-#define WAYLAND_BTN_LEFT 0x110
-#define WAYLAND_BTN_RIGHT 0x111
-#define WAYLAND_BTN_MIDDLE 0x112
-
 internal void
-wayland_pointer_button(void* /*data*/, struct wl_pointer* /*pointer*/, u32 serial, u32 /*time*/, u32 button, u32 state){
+wayland_pointer_button(void* /*data*/, struct wl_pointer* /*pointer*/, u32 serial, u32 time, u32 button, u32 state){
     wlvars.input_serial = serial;
     wlvars.should_step = true;
+    if (wayland_csd_part_of(wlvars.pointer_surface) >= 0){
+        wayland_csd_pointer_button(serial, time, button, state);
+        return;
+    }
     wayland_text_input_update_rectangle();
     b32 pressed = (state == WL_POINTER_BUTTON_STATE_PRESSED);
     // The compositor gives an implicit grab while a button is down, so drags
@@ -1024,7 +1137,10 @@ wayland_window_init(int /*argc*/, char** /*argv*/, Plat_Settings* settings){
     toplevel_listener.close = wayland_toplevel_close;
     xdg_toplevel_add_listener(wlvars.toplevel, &toplevel_listener, 0);
     xdg_toplevel_set_title(wlvars.toplevel, WINDOW_NAME);
+    wayland_csd_set_title(WINDOW_NAME);
     xdg_toplevel_set_app_id(wlvars.toplevel, "5ed");
+    wayland_csd_init();
+    wayland_set_icon();
     xdg_toplevel_set_min_size(wlvars.toplevel, 50, 50);
     if (settings->maximize_window){
         xdg_toplevel_set_maximized(wlvars.toplevel);
@@ -1098,6 +1214,7 @@ wayland_window_handle_events(void){
 internal void
 wayland_window_set_title(char* title){
     xdg_toplevel_set_title(wlvars.toplevel, title);
+    wayland_csd_set_title(title);
 }
 
 internal void
