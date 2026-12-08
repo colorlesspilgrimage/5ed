@@ -41,7 +41,10 @@ WORK=$(mktemp -d "${TMPDIR:-/tmp}/5ed-wl-input.XXXXXX")
 chmod 700 "$WORK"
 sway_pid=
 app_pid=
+pointer_pid=
 cleanup() {
+    exec 7>&- 2> /dev/null
+    [ -n "$pointer_pid" ] && kill "$pointer_pid" 2> /dev/null
     [ -n "$app_pid" ] && kill -9 "$app_pid" 2> /dev/null
     pkill -f "wl-copy" 2> /dev/null
     [ -n "$sway_pid" ] && kill "$sway_pid" 2> /dev/null
@@ -180,7 +183,59 @@ if command -v wlrctl > /dev/null 2>&1; then
     echo "PASS: pointer and cursor"
 fi
 
-kill "$app_pid"
+# 8. Decorations. Sway draws them (server side), so the window draws none. With
+# FIVEED_DECORATIONS=client it draws its own: four subsurfaces, a drag of the title bar
+# moves the window, a press on the border resizes it, a double click maximizes, and the
+# close button ends the program. (A virtual pointer, wlpointer, from the build folder.)
+grep -q "wl_subcompositor@[0-9]*.get_subsurface" "$WORK/app.log" && fail "server decorations: the window drew its own"
+if [ -x "$BUILD/wlpointer" ]; then
+    kill "$app_pid"
+    wait "$app_pid" 2> /dev/null
+    app_pid=
+    swaymsg output HEADLESS-1 scale 1 > /dev/null
+    FIVEED_BACKEND=wayland FIVEED_DECORATIONS=client WAYLAND_DEBUG=1 "$BUILD/5ed" -w 700 500 test.txt > "$WORK/app2.log" 2>&1 &
+    app_pid=$!
+    for _ in $(seq 1 300); do
+        [ "$(grep -c 'wl_subcompositor@[0-9]*.get_subsurface' "$WORK/app2.log")" = 4 ] && break
+        kill -0 "$app_pid" 2> /dev/null || fail "5ed ended before it showed its decorations"
+        sleep 0.1
+    done
+    [ "$(grep -c 'wl_subcompositor@[0-9]*.get_subsurface' "$WORK/app2.log")" = 4 ] || fail "no four decoration subsurfaces"
+    # A floating window of 712 by 540 (the window and its border) at 100, 100.
+    swaymsg 'floating enable, move position 100 100' > /dev/null
+    sleep 1
+    mkfifo "$WORK/pointer.fifo"
+    "$BUILD/wlpointer" < "$WORK/pointer.fifo" > "$WORK/pointer.log" 2>&1 &
+    pointer_pid=$!
+    exec 7> "$WORK/pointer.fifo"
+    seen() { grep -q "$1" "$WORK/app2.log"; }
+    # The bar is at y 100 to 134. A press on it asks the compositor to move the window.
+    printf 'move 400 117\nsleep 500\npress\nsleep 500\nrelease\nsleep 500\n' >&7
+    wait_for seen "xdg_toplevel@[0-9]*.move" || fail "title bar: no move request"
+    # The left border is x 100 to 106 (the window has moved only if the compositor did it).
+    printf 'move 103 400\nsleep 500\npress\nsleep 500\nrelease\nsleep 500\n' >&7
+    wait_for seen "xdg_toplevel@[0-9]*.resize(wl_seat@[0-9]*, [0-9]*, 4)" || fail "left border: no resize request"
+    wait_for seen "set_shape([0-9]*, 25)" || fail "left border: no resize cursor"
+    printf 'move 300 117\nsleep 700\nclick\nclick\nsleep 500\n' >&7
+    wait_for seen "xdg_toplevel@[0-9]*.set_maximized" || fail "double click: no maximize request"
+    echo "PASS: decorations"
+    # The close button is the last 42 pixels of the bar (the window is not tiled: 6 pixels of border).
+    swaymsg 'move position 100 100' > /dev/null
+    sleep 0.5
+    printf 'move 770 117\nsleep 700\nclick\nsleep 500\n' >&7
+    for _ in $(seq 1 50); do
+        kill -0 "$app_pid" 2> /dev/null || break
+        sleep 0.1
+    done
+    kill -0 "$app_pid" 2> /dev/null && fail "the close button did not end 5ed"
+    app_pid=
+    exec 7>&-
+    kill "$pointer_pid" 2> /dev/null
+    pointer_pid=
+    echo "PASS: close button"
+fi
+
+[ -n "$app_pid" ] && kill "$app_pid"
 wait "$app_pid" 2> /dev/null
 app_pid=
 echo "PASS: wayland input smoke"

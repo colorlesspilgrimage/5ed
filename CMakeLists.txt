@@ -156,6 +156,20 @@ if(FIVEED_WAYLAND)
             VERBATIM)
         list(APPEND FIVEED_WL_SOURCES ${FIVEED_WL_GEN}/${proto}-protocol.c)
     endforeach()
+    # A virtual pointer for the smoke test (protocol of wlroots, written out in the tests folder).
+    set(FIVEED_VPTR_XML ${PROJECT_SOURCE_DIR}/src/platform/linux/tests/protocol/wlr-virtual-pointer-unstable-v1.xml)
+    add_custom_command(
+        OUTPUT ${FIVEED_WL_GEN}/wlr-virtual-pointer-unstable-v1-client-protocol.h ${FIVEED_WL_GEN}/wlr-virtual-pointer-unstable-v1-protocol.c
+        COMMAND ${FIVEED_WAYLAND_SCANNER} client-header ${FIVEED_VPTR_XML} ${FIVEED_WL_GEN}/wlr-virtual-pointer-unstable-v1-client-protocol.h
+        COMMAND ${FIVEED_WAYLAND_SCANNER} private-code ${FIVEED_VPTR_XML} ${FIVEED_WL_GEN}/wlr-virtual-pointer-unstable-v1-protocol.c
+        DEPENDS ${FIVEED_VPTR_XML}
+        VERBATIM)
+    add_executable(wlpointer EXCLUDE_FROM_ALL
+        src/platform/linux/tests/5ed_wlpointer.c
+        ${FIVEED_WL_GEN}/wlr-virtual-pointer-unstable-v1-protocol.c)
+    target_include_directories(wlpointer PRIVATE ${FIVEED_WL_GEN})
+    target_compile_options(wlpointer PRIVATE -Wall -Wextra)
+    target_link_libraries(wlpointer PRIVATE PkgConfig::FIVEED_WL)
     add_library(5ed_wayland_protocols STATIC ${FIVEED_WL_SOURCES})
     target_include_directories(5ed_wayland_protocols PRIVATE ${FIVEED_WL_GEN})
     target_link_libraries(5ed_wayland_protocols PRIVATE PkgConfig::FIVEED_WL)
@@ -438,6 +452,7 @@ if(FIVEED_GUI)
         set_tests_properties(gui-smoke PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 240)
     endif()
     if(FIVEED_WAYLAND)
+        add_dependencies(build-tests wlpointer)
         # Wayland smoke test: starts 5ed in headless weston. Skipped without weston.
         add_test(NAME wayland-smoke
             COMMAND ${PROJECT_SOURCE_DIR}/scripts/smoke-wayland.sh ${CMAKE_BINARY_DIR})

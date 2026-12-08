@@ -19,6 +19,48 @@ wayland_cursor_names(Application_Mouse_Cursor cursor){
     return(arrow);
 }
 
+// The shape for an edge or corner of the decorations the pointer is over, or 0 for none.
+internal u32
+wayland_cursor_edge_shape(void){
+    if (wlvars.csd.pointer_part < 0){
+        return(0);
+    }
+    switch (wlvars.csd.hover){
+        case CsdHit_Top: return(WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_N_RESIZE);
+        case CsdHit_Bottom: return(WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_S_RESIZE);
+        case CsdHit_Left: return(WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_W_RESIZE);
+        case CsdHit_Right: return(WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_E_RESIZE);
+        case CsdHit_TopLeft: return(WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NW_RESIZE);
+        case CsdHit_TopRight: return(WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NE_RESIZE);
+        case CsdHit_BottomLeft: return(WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_SW_RESIZE);
+        case CsdHit_BottomRight: return(WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_SE_RESIZE);
+    }
+    return(0);
+}
+
+internal const char* const*
+wayland_cursor_edge_names(u32 shape){
+    static const char* const n[] = { "top_side", "n-resize", 0 };
+    static const char* const s[] = { "bottom_side", "s-resize", 0 };
+    static const char* const w[] = { "left_side", "w-resize", 0 };
+    static const char* const e[] = { "right_side", "e-resize", 0 };
+    static const char* const nw[] = { "top_left_corner", "nw-resize", 0 };
+    static const char* const ne[] = { "top_right_corner", "ne-resize", 0 };
+    static const char* const sw[] = { "bottom_left_corner", "sw-resize", 0 };
+    static const char* const se[] = { "bottom_right_corner", "se-resize", 0 };
+    switch (shape){
+        case WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_N_RESIZE: return(n);
+        case WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_S_RESIZE: return(s);
+        case WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_W_RESIZE: return(w);
+        case WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_E_RESIZE: return(e);
+        case WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NW_RESIZE: return(nw);
+        case WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NE_RESIZE: return(ne);
+        case WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_SW_RESIZE: return(sw);
+        case WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_SE_RESIZE: return(se);
+    }
+    return(wayland_cursor_names(APP_MOUSE_CURSOR_ARROW));
+}
+
 internal u32
 wayland_cursor_shape(Application_Mouse_Cursor cursor){
     switch (cursor){
@@ -40,8 +82,12 @@ wayland_cursor_apply(void){
         wl_pointer_set_cursor(wlvars.pointer, wlvars.pointer_serial, 0, 0, 0);
         return;
     }
+    // On the decorations the cursor is the arrow, or the resize cursor of an edge.
+    u32 edge = wayland_cursor_edge_shape();
+    b32 on_decoration = (wlvars.csd.pointer_part >= 0);
     if (wlvars.cursor_shape_device != 0){
-        wp_cursor_shape_device_v1_set_shape(wlvars.cursor_shape_device, wlvars.pointer_serial, wayland_cursor_shape(wlvars.cursor));
+        u32 shape = (edge != 0)?edge:(on_decoration?(u32)WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT:wayland_cursor_shape(wlvars.cursor));
+        wp_cursor_shape_device_v1_set_shape(wlvars.cursor_shape_device, wlvars.pointer_serial, shape);
         return;
     }
     if (wlvars.shm == 0 || wlvars.compositor == 0){
@@ -60,7 +106,8 @@ wayland_cursor_apply(void){
         return;
     }
     struct wl_cursor* cursor = 0;
-    const char* const* names = wayland_cursor_names(wlvars.cursor);
+    const char* const* names = (edge != 0)?wayland_cursor_edge_names(edge):
+        wayland_cursor_names(on_decoration?(Application_Mouse_Cursor)APP_MOUSE_CURSOR_ARROW:wlvars.cursor);
     for (; *names != 0 && cursor == 0; names += 1){
         cursor = wl_cursor_theme_get_cursor(wlvars.cursor_theme, *names);
     }
