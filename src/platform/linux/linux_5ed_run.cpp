@@ -262,3 +262,59 @@ system_run_capture(char *cwd, char **argv, char **extra_env,
     }
     return(RUN_OK);
 }
+
+////////////////////////////////
+// A program run on a thread of its own, for the commands that can take long (git push, git
+// fetch): the editor goes on while it runs and asks if it is done. The caller fills the first
+// part, calls system_run_start, and polls system_run_done each frame. When it is done the result
+// part is valid and the caller frees `out` with free() (system_run_free).
+
+function void*
+run_job_thread(void *arg){
+    Run_Job *job = (Run_Job*)arg;
+    u64 err_got = 0;
+    job->out = (u8*)malloc(job->out_max + 1);
+    job->status = system_run_capture(job->cwd, job->argv, job->env, job->input, job->input_size,
+                                     job->out, job->out_max, &job->out_size,
+                                     job->err, sizeof(job->err) - 1, &err_got, &job->exit_code, job->timeout_ms);
+    job->out[job->out_size] = 0;
+    job->err_size = err_got;
+    job->err[err_got] = 0;
+    __atomic_store_n(&job->state, 2, __ATOMIC_RELEASE);
+    return(0);
+}
+
+// Starts the job on a detached thread. Returns false if the thread cannot be made.
+b32
+system_run_start(Run_Job *job){
+    job->out = 0;
+    job->out_size = 0;
+    job->err_size = 0;
+    job->status = RUN_CANNOT_START;
+    job->exit_code = 127;
+    __atomic_store_n(&job->state, 1, __ATOMIC_RELEASE);
+    pthread_t thread;
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+    int r = pthread_create(&thread, &attr, run_job_thread, job);
+    pthread_attr_destroy(&attr);
+    if (r != 0){
+        __atomic_store_n(&job->state, 0, __ATOMIC_RELEASE);
+        return(false);
+    }
+    return(true);
+}
+
+b32
+system_run_done(Run_Job *job){
+    return(__atomic_load_n(&job->state, __ATOMIC_ACQUIRE) == 2);
+}
+
+void
+system_run_free(Run_Job *job){
+    free(job->out);
+    job->out = 0;
+    job->out_size = 0;
+    __atomic_store_n(&job->state, 0, __ATOMIC_RELEASE);
+}

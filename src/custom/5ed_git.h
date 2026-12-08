@@ -7,6 +7,7 @@
 
 #define GIT_STATUS_TIMEOUT_MS 10000
 #define GIT_READ_TIMEOUT_MS 5000
+#define GIT_NETWORK_TIMEOUT_MS 120000
 #define GIT_MAX_OUTPUT KB(16384)
 #define GIT_DIFF_MAX_OUTPUT KB(2048)
 #define GIT_LOG_COUNT 300
@@ -74,6 +75,23 @@ struct Git_State{
     i32 commit_count;
     Git_Stash *stashes;
     i32 stash_count;
+
+    // Remote branches and tags, shown in the branches box next to the local branches.
+    Git_Branch *remote_branches;
+    i32 remote_branch_count;
+    Git_Branch *tags;
+    i32 tag_count;
+
+    String_Const_u8 remote;  // the remote that push and fetch use: the upstream's, else the first one; empty if none
+    i32 op;                  // GitOp_*: a merge, rebase, cherry-pick or revert that is not finished
+};
+
+enum{
+    GitOp_None = 0,
+    GitOp_Merge,
+    GitOp_Rebase,
+    GitOp_CherryPick,
+    GitOp_Revert,
 };
 
 // How a file shows in the list: staged, changed in the work tree, untracked, conflicted.
@@ -118,10 +136,50 @@ function Git_File* git_commit_files(Arena *arena, Git_State *git, Git_Commit *co
 // The diff of one file of a commit.
 function String_Const_u8 git_text_commit_file(Arena *arena, Git_State *git, Git_Commit *commit, Git_File *file);
 
+// A git command line, for the commands of the branches box. argv has no "git" in front and ends
+// with a null. The strings are not copied; they must live until the command is started.
+struct Git_Command{
+    char *argv[12];
+    i32 count;
+};
+
+function void git_cmd_checkout(Git_Command *c, char *ref);
+function void git_cmd_checkout_remote(Git_Command *c, char *remote_branch); // a local branch that tracks it
+function void git_cmd_new_branch(Git_Command *c, char *name, char *start); // start can be empty
+function void git_cmd_rename_branch(Git_Command *c, char *old_name, char *new_name);
+function void git_cmd_delete_branch(Git_Command *c, char *name, b32 force);
+function void git_cmd_delete_remote_branch(Git_Command *c, char *remote, char *branch);
+function void git_cmd_delete_tag(Git_Command *c, char *name);
+function void git_cmd_merge(Git_Command *c, char *name);
+function void git_cmd_rebase(Git_Command *c, char *onto);
+function void git_cmd_fetch(Git_Command *c);
+function void git_cmd_pull(Git_Command *c);
+// A push of the current branch. With set_upstream the remote and branch are named and the branch gets an upstream.
+function void git_cmd_push(Git_Command *c, b32 force, char *set_upstream_remote, char *branch);
+// What to do about an unfinished merge, rebase, cherry-pick or revert: 0 continue, 1 abort, 2 skip (rebase and cherry-pick).
+function b32 git_cmd_op(Git_Command *c, i32 op, i32 action);
+
+// Runs the command and waits (the tests, and the commands that are fast).
+function b32 git_run_command(Git_State *git, Git_Command *c, Git_Result *result);
+
+// The same on a thread, for the commands that can take long. The panel starts it, polls
+// git_job_poll each frame, and shows the result when it returns true.
+struct Git_Job{
+    Run_Job run;
+    char *argv[14];
+    char *cwd;
+    Git_Result result;   // the command line, filled when started
+    b32 active;
+};
+function b32 git_job_start(Git_Job *job, Git_State *git, Git_Command *c);
+function b32 git_job_poll(Git_Job *job, Git_Result *result);
+
 // Parsers, exposed for the tests. They allocate from git->arena.
 function void git_parse_status(Git_State *git, String_Const_u8 text);
 function void git_parse_branches(Git_State *git, String_Const_u8 text);
 function void git_parse_log(Git_State *git, String_Const_u8 text);
+function void git_parse_remote_branches(Git_State *git, String_Const_u8 text);
+function void git_parse_tags(Git_State *git, String_Const_u8 text);
 function void git_parse_stash(Git_State *git, String_Const_u8 text);
 
 
@@ -137,12 +195,31 @@ function void git_parse_stash(Git_State *git, String_Const_u8 text);
 enum{
     GitPrompt_None = 0,
     GitPrompt_Commit,
+    GitPrompt_NewBranch,
+    GitPrompt_RenameBranch,
 };
 
 enum{
     GitConfirm_None = 0,
     GitConfirm_Discard,
     GitConfirm_Amend,
+    GitConfirm_DeleteBranch,
+    GitConfirm_ForceDeleteBranch,
+    GitConfirm_DeleteRemoteBranch,
+    GitConfirm_DeleteTag,
+    GitConfirm_Merge,
+    GitConfirm_Rebase,
+    GitConfirm_PushNew,         // no upstream yet: push and set it
+    GitConfirm_ForcePush,
+    GitConfirm_Operation,       // continue, abort or skip the unfinished operation
+};
+
+// The lists of the branches box.
+enum{
+    GitTab_Local = 0,
+    GitTab_Remote,
+    GitTab_Tags,
+    GIT_TAB_COUNT,
 };
 
 struct Git_Cells{
@@ -159,6 +236,9 @@ struct Git_Panel{
     i32 cursor[GIT_BOX_COUNT];     // the selected line of each box
     i32 scroll[GIT_BOX_COUNT];     // the first line shown
     i32 page_rows[GIT_BOX_COUNT];  // the lines the box showed at the last draw
+    i32 branch_tab;                // GitTab_*: what the branches box lists
+    i32 tab_cursor[GIT_TAB_COUNT]; // cursor and scroll of the lists that are not shown
+    i32 tab_scroll[GIT_TAB_COUNT];
 
     // The main box: the text for the selected line, cut into lines.
     Arena text_arena;
@@ -200,6 +280,7 @@ struct Git_Panel{
     i32 confirm_kind;
     char confirm_text[256];
     char confirm_path[1024];       // what the question is about
+    char prompt_arg[256];          // what the name prompt is about: the branch to rename, or to start from
 
     // The files of one commit, shown in place of the commits (Enter on a commit).
     b32 in_commit;

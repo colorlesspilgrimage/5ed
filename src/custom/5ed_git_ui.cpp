@@ -3,6 +3,29 @@
 // default_view_input_handler sends the keys here.
 
 global char *git_box_names[GIT_BOX_COUNT] = { (char*)"Status", (char*)"Files", (char*)"Branches", (char*)"Commits", (char*)"Stash" };
+global char *git_tab_names[GIT_TAB_COUNT] = { (char*)"Branches", (char*)"Remotes", (char*)"Tags" };
+
+// The command that runs on a thread (fetch, pull, push). It is not in the panel because closing
+// the panel clears the panel while the thread still writes to the job.
+enum{
+    GitJob_Other = 0,
+    GitJob_Push,
+    GitJob_ForcePush,
+};
+global Git_Job git_panel_job;
+global i32 git_panel_job_kind;
+
+// The branches, remote branches or tags: what the third box lists.
+function Git_Branch*
+git_branch_list(Git_Panel *panel, i32 *count){
+    Git_State *git = &panel->git;
+    switch (panel->branch_tab){
+        case GitTab_Remote: *count = git->remote_branch_count; return(git->remote_branches);
+        case GitTab_Tags: *count = git->tag_count; return(git->tags);
+    }
+    *count = git->branch_count;
+    return(git->branches);
+}
 
 ////////////////////////////////
 // Panel
@@ -56,7 +79,7 @@ git_box_count(Git_Panel *panel, i32 box){
     Git_State *git = &panel->git;
     switch (box){
         case 1: return(git->file_count);
-        case 2: return(git->branch_count);
+        case 2: { i32 n = 0; git_branch_list(panel, &n); return(n); }
         case 3: return(panel->in_commit ? panel->sub_count : git->commit_count);
         case 4: return(git->stash_count);
     }
@@ -82,8 +105,12 @@ git_panel_refresh(Git_Panel *panel){
         kept_path = strdup((char*)file_path.str);
     }
     char *kept_branch = 0;
-    if (panel->cursor[2] < panel->git.branch_count){
-        kept_branch = strdup((char*)panel->git.branches[panel->cursor[2]].name.str);
+    {
+        i32 n = 0;
+        Git_Branch *list = git_branch_list(panel, &n);
+        if (panel->cursor[2] < n){
+            kept_branch = strdup((char*)list[panel->cursor[2]].name.str);
+        }
     }
     git_refresh(&panel->git, panel->dir);
     if (kept_path != 0){
@@ -95,8 +122,10 @@ git_panel_refresh(Git_Panel *panel){
         }
     }
     if (kept_branch != 0){
-        for (i32 i = 0; i < panel->git.branch_count; i += 1){
-            if (strcmp((char*)panel->git.branches[i].name.str, kept_branch) == 0){
+        i32 n = 0;
+        Git_Branch *list = git_branch_list(panel, &n);
+        for (i32 i = 0; i < n; i += 1){
+            if (strcmp((char*)list[i].name.str, kept_branch) == 0){
                 panel->cursor[2] = i;
                 break;
             }
@@ -135,6 +164,24 @@ git_log_add(Git_Panel *panel, b32 ok, char *command, char *message){
     }
 }
 
+function void
+git_ask(Git_Panel *panel, i32 kind, const char *text, const char *path){
+    panel->confirm_kind = kind;
+    snprintf(panel->confirm_text, sizeof(panel->confirm_text), "%s", text);
+    snprintf(panel->confirm_path, sizeof(panel->confirm_path), "%s", path);
+}
+
+function char*
+git_op_name(i32 op){
+    switch (op){
+        case GitOp_Merge: return((char*)"merge");
+        case GitOp_Rebase: return((char*)"rebase");
+        case GitOp_CherryPick: return((char*)"cherry-pick");
+        case GitOp_Revert: return((char*)"revert");
+    }
+    return((char*)"");
+}
+
 // Notes the result of a command in the log and in the bar, and reads the repository again.
 function void
 git_after_op(Git_Panel *panel, Git_Result *result){
@@ -145,6 +192,41 @@ git_after_op(Git_Panel *panel, Git_Result *result){
         git_say(panel, text);
     }
     git_panel_refresh(panel);
+    if (!result->ok && panel->git.op != GitOp_None){
+        // A conflict is not a failure to hide: the user resolves it and goes on.
+        char text[300];
+        snprintf(text, sizeof(text), "The %s stopped. Fix the conflicts in the files, stage them, then press m", git_op_name(panel->git.op));
+        git_say(panel, text);
+    }
+}
+
+// Runs a command on a thread. The result comes back in git_tick.
+function void
+git_start_job(Git_Panel *panel, Git_Command *c, i32 kind){
+    if (git_panel_job.active){
+        git_say(panel, (char*)"Another git command is still running");
+        return;
+    }
+    if (!git_job_start(&git_panel_job, &panel->git, c)){
+        git_say(panel, (char*)"Could not start git");
+        return;
+    }
+    git_panel_job_kind = kind;
+}
+
+// A command that ran on a thread has ended.
+function void
+git_job_finished(Git_Panel *panel, Git_Result *result, i32 kind){
+    if (kind == GitJob_Push && !result->ok &&
+        (strstr(result->message, "rejected") != 0 || strstr(result->message, "non-fast-forward") != 0 ||
+         strstr(result->message, "fetch first") != 0)){
+        git_log_add(panel, false, result->command, result->message);
+        git_panel_refresh(panel);
+        git_ask(panel, GitConfirm_ForcePush, "The remote has commits you do not have. Force push (with lease)?",
+                (char*)panel->git.head.str);
+        return;
+    }
+    git_after_op(panel, result);
 }
 
 ////////////////////////////////
@@ -156,7 +238,8 @@ git_help_text(Arena *arena, String_Const_u8 *out){
         "Keys of the git panel\n"
         "\n"
         "  j k, Down Up      move in the box\n"
-        "  Tab, l, ], Right  next box      Shift+Tab, h, [, Left  previous box\n"
+        "  Tab, l, Right     next box      Shift+Tab, h, Left  previous box\n"
+        "  [ ]               previous and next box (in Branches: the list)\n"
         "  1 2 3 4 5         go to Status, Files, Branches, Commits, Stash\n"
         "  PageDown PageUp   scroll the box on the right\n"
         "  < >, Home End     first and last line\n"
@@ -172,7 +255,18 @@ git_help_text(Arena *arena, String_Const_u8 *out){
         "  i                 add a new file to .gitignore\n"
         "  e                 open the file in the editor\n"
         "\n"
-        "  R                 read the repository again\n"
+        "Branches box (lists: Branches, Remotes, Tags; [ ] changes it)\n"
+        "  space             check out the branch (a remote branch makes a local one)\n"
+        "  n                 new branch, started from the selected one\n"
+        "  R                 rename the branch\n"
+        "  d                 delete the branch or tag (asks first)\n"
+        "  M                 merge the selected branch into the current one\n"
+        "  r                 rebase the current branch onto the selected one\n"
+        "\n"
+        "Everywhere\n"
+        "  f p P             fetch, pull, push (these run in the background)\n"
+        "  m                 continue, abort or skip a merge, rebase, cherry-pick or revert\n"
+        "  Ctrl+R, R         read the repository again\n"
         "  ?                 this text\n"
         "  q                 close the panel\n"
         "\n"
@@ -270,6 +364,13 @@ git_update_main(Git_Panel *panel){
                 }
                 text = push_u8_stringf(&scratch, "%.*s\n%d changed files, %d branches, %d stashes\n",
                                        string_expand(text), git->file_count, git->branch_count, git->stash_count);
+                if (git->op != GitOp_None){
+                    text = push_u8_stringf(&scratch, "%.*s\nA %s is in progress. Resolve the conflicts (files marked UU),\nstage them, then press m to continue or abort.\n",
+                                           string_expand(text), git_op_name(git->op));
+                }
+                if (git_panel_job.active){
+                    text = push_u8_stringf(&scratch, "%.*s\nRunning: %s\n", string_expand(text), git_panel_job.result.command);
+                }
             }break;
             case 1:
             {
@@ -282,8 +383,10 @@ git_update_main(Git_Panel *panel){
             }break;
             case 2:
             {
-                if (index < git->branch_count){
-                    text = git_text_branch(&scratch, git, &git->branches[index]);
+                i32 count = 0;
+                Git_Branch *list = git_branch_list(panel, &count);
+                if (index < count){
+                    text = git_text_branch(&scratch, git, &list[index]);
                 }
             }break;
             case 3:
@@ -322,6 +425,19 @@ git_tick(Application_Links *app){
     if (git_panel.in_use && git_panel.main_dirty){
         git_update_main(&git_panel);
         animate_in_n_milliseconds(app, 0);
+    }
+    if (git_panel_job.active){
+        Git_Result result;
+        if (git_job_poll(&git_panel_job, &result)){
+            if (git_panel.in_use){
+                git_job_finished(&git_panel, &result, git_panel_job_kind);
+            }
+            animate_in_n_milliseconds(app, 0);
+        }
+        else{
+            // Look again soon; the bar says the command runs.
+            animate_in_n_milliseconds(app, 100);
+        }
     }
 }
 
@@ -500,7 +616,7 @@ git_draw_box_row(Application_Links *app, Git_Panel *panel, Face_ID face, i32 box
         {
             String_Const_u8 repo = string_front_of_path(git->root);
             String_Const_u8 head = git->head;
-            Git_Piece pieces[4];
+            Git_Piece pieces[5];
             i32 n = 0;
             pieces[n++] = {repo, text};
             pieces[n++] = {string_u8_litexpr(" -> "), dim};
@@ -508,6 +624,7 @@ git_draw_box_row(Application_Links *app, Git_Panel *panel, Face_ID face, i32 box
             if (git->has_ab && (git->ahead > 0 || git->behind > 0)){
                 pieces[n++] = {push_u8_stringf(scratch, " (ahead %d, behind %d)", git->ahead, git->behind), git_color_hash()};
             }
+            pieces[n++] = {push_u8_stringf(scratch, "%s%s", (git->op != GitOp_None) ? "  IN PROGRESS: " : "", git_op_name(git->op)), git_color_unstaged()};
             git_draw_pieces(app, face, x, y, cell_w, cols, pieces, n);
         }break;
         case 1:
@@ -516,12 +633,17 @@ git_draw_box_row(Application_Links *app, Git_Panel *panel, Face_ID face, i32 box
         }break;
         case 2:
         {
-            Git_Branch *branch = &git->branches[index];
+            i32 count = 0;
+            Git_Branch *list = git_branch_list(panel, &count);
+            Git_Branch *branch = &list[index];
             Git_Piece pieces[3];
             i32 n = 0;
             pieces[n++] = {branch->name, branch->is_head ? git_color_staged() : text};
-            if (branch->track.size > 0){
+            if (panel->branch_tab == GitTab_Local && branch->track.size > 0){
                 pieces[n++] = {push_u8_stringf(scratch, " (%.*s)", string_expand(branch->track)), git_color_hash()};
+            }
+            else if (panel->branch_tab == GitTab_Tags && branch->subject.size > 0){
+                pieces[n++] = {push_u8_stringf(scratch, "  %.*s", string_expand(branch->subject)), dim};
             }
             git_draw_pieces(app, face, x, y, cell_w, cols, pieces, n);
         }break;
@@ -603,10 +725,13 @@ git_draw_box(Application_Links *app, Git_Panel *panel, Face_ID face, Face_Metric
         i32 count = git_box_count(panel, box);
         if (box >= 1 && count > 0){
             char *name = (box == 3 && panel->in_commit) ? (char*)"Commit files" : git_box_names[box];
+            if (box == 2){
+                name = git_tab_names[panel->branch_tab];
+            }
             title = push_u8_stringf(scratch, "[%d]-%s %d of %d", box + 1, name, panel->cursor[box] + 1, count);
         }
         else{
-            title = push_u8_stringf(scratch, "[%d]-%s", box + 1, git_box_names[box]);
+            title = push_u8_stringf(scratch, "[%d]-%s", box + 1, (box == 2) ? git_tab_names[panel->branch_tab] : git_box_names[box]);
         }
 
     }
@@ -864,6 +989,9 @@ git_draw_modals(Application_Links *app, Git_Panel *panel, Face_ID face, Rect_f32
         git_draw_text(app, face, region.x0 + (c.x0 + 1)*cell_w, region.y0 + (c.y0 + 2)*cell_h, cell_w, w,
                       SCu8((u8*)panel->confirm_path, cstring_length(panel->confirm_path)), git_color_unstaged());
         char *hint = (char*)"Enter or y: yes   Esc or n: no";
+        if (panel->confirm_kind == GitConfirm_Operation){
+            hint = (char*)((panel->git.op == GitOp_Merge || panel->git.op == GitOp_Revert) ? "c: continue   a: abort   Esc: close" : "c: continue   a: abort   s: skip   Esc: close");
+        }
         git_draw_text(app, face, region.x0 + (c.x0 + 1)*cell_w, region.y0 + (c.y1 - 1)*cell_h, cell_w, w,
                       SCu8((u8*)hint, cstring_length(hint)), git_color_dim());
         draw_set_clip(app, clip);
@@ -919,8 +1047,18 @@ git_render(Application_Links *app, Git_Panel *panel, View_ID view_id, Face_ID fa
         else if (panel->prompt_kind != GitPrompt_None || panel->confirm_kind != GitConfirm_None){
             text = string_u8_litexpr("Esc: cancel");
         }
+        else if (git_panel_job.active){
+            text = push_u8_stringf(scratch, "Running: %s ...", git_panel_job.result.command);
+        }
         else if (panel->focus == 1){
-            text = string_u8_litexpr("space: stage  a: all  c: commit  A: amend  d: discard  i: ignore  Enter: open  ?: keys  q: close");
+            text = string_u8_litexpr("space: stage  a: all  c: commit  A: amend  d: discard  i: ignore  Enter: open  f p P: fetch pull push  ?: keys  q: close");
+        }
+        else if (panel->focus == 2){
+            text = (panel->branch_tab == GitTab_Local) ?
+                string_u8_litexpr("space: checkout  n: new  R: rename  d: delete  M: merge  r: rebase  [ ]: list  f p P  ?: keys") :
+                (panel->branch_tab == GitTab_Remote) ?
+                string_u8_litexpr("space: checkout  n: new from it  d: delete  M: merge  r: rebase  [ ]: list  f p P  ?: keys") :
+                string_u8_litexpr("space: checkout  n: new from it  d: delete  [ ]: list  f p P  ?: keys");
         }
         else if (panel->focus == 3){
             text = panel->in_commit ? string_u8_litexpr("j k: move  Esc: back to the commits  Tab: next box  ?: keys  q: close")
@@ -945,6 +1083,23 @@ git_focus(Git_Panel *panel, i32 box){
         panel->show_help = false;
         panel->main_dirty = true;
     }
+}
+
+// The branches box shows another list: the cursors of the lists are kept apart.
+function void
+git_set_tab(Git_Panel *panel, i32 tab){
+    tab = (tab + GIT_TAB_COUNT) % GIT_TAB_COUNT;
+    if (tab == panel->branch_tab){
+        return;
+    }
+    panel->tab_cursor[panel->branch_tab] = panel->cursor[2];
+    panel->tab_scroll[panel->branch_tab] = panel->scroll[2];
+    panel->branch_tab = tab;
+    panel->cursor[2] = panel->tab_cursor[tab];
+    panel->scroll[2] = panel->tab_scroll[tab];
+    git_clamp_cursors(panel);
+    panel->show_help = false;
+    panel->main_dirty = true;
 }
 
 function void
@@ -985,6 +1140,14 @@ git_open_selected_file(Application_Links *app, Git_Panel *panel, View_ID panel_v
     }
     if (view_open_file(app, target, path, true)){
         view_set_active(app, target);
+        if (file->kind == GitFile_Conflict){
+            // The first conflict marker.
+            Buffer_ID buffer = view_get_buffer(app, target, Access_Always);
+            String_Match match = buffer_seek_string(app, buffer, string_u8_litexpr("<<<<<<<"), Scan_Forward, 0);
+            if (match.buffer == buffer && match.range.first >= 0 && match.range.first < buffer_get_size(app, buffer)){
+                view_set_cursor_and_preferred_x(app, target, seek_pos(match.range.first));
+            }
+        }
     }
     else{
         git_say(panel, (char*)"Cannot open that file");
@@ -1092,13 +1255,6 @@ git_toggle_stage_all(Git_Panel *panel){
 }
 
 function void
-git_ask(Git_Panel *panel, i32 kind, char *text, char *path){
-    panel->confirm_kind = kind;
-    snprintf(panel->confirm_text, sizeof(panel->confirm_text), "%s", text);
-    snprintf(panel->confirm_path, sizeof(panel->confirm_path), "%s", path);
-}
-
-function void
 git_ask_discard(Git_Panel *panel){
     Git_File *file = git_selected_file(panel);
     if (file == 0){
@@ -1123,25 +1279,322 @@ git_ask_amend(Git_Panel *panel){
             (panel->git.commit_count > 0) ? (char*)panel->git.commits[0].subject.str : (char*)"");
 }
 
+function void git_do_operation(Git_Panel *panel, i32 action);
+
+// The text of a name for the commands: a copy that does not move when the lists are read again.
+function void
+git_copy_name(String_Const_u8 name, char *out, i32 max){
+    i32 n = (i32)Min(name.size, (u64)(max - 1));
+    block_copy(out, name.str, n);
+    out[n] = 0;
+}
+
+function Git_Branch*
+git_selected_branch(Git_Panel *panel){
+    i32 n = 0;
+    Git_Branch *list = git_branch_list(panel, &n);
+    i32 at = panel->cursor[2];
+    return((at >= 0 && at < n) ? &list[at] : 0);
+}
+
+// What is left of a remote branch name once the remote's name is gone: "origin/main" is "main".
+function char*
+git_after_remote(char *name){
+    char *slash = strchr(name, '/');
+    return((slash != 0) ? slash + 1 : name);
+}
+
+function b32
+git_has_local_branch(Git_Panel *panel, char *name){
+    for (i32 i = 0; i < panel->git.branch_count; i += 1){
+        if (strcmp((char*)panel->git.branches[i].name.str, name) == 0){
+            return(true);
+        }
+    }
+    return(false);
+}
+
+function b32
+git_run_and_report(Git_Panel *panel, Git_Command *c){
+    Git_Result result;
+    b32 ok = git_run_command(&panel->git, c, &result);
+    git_after_op(panel, &result);
+    return(ok);
+}
+
+// The checked out branch is the first of the list: the cursor follows it.
+function void
+git_cursor_to_head(Git_Panel *panel){
+    if (panel->branch_tab == GitTab_Local){
+        panel->cursor[2] = 0;
+        panel->scroll[2] = 0;
+        panel->main_dirty = true;
+    }
+}
+
+function void
+git_checkout_selected(Git_Panel *panel){
+    Git_Branch *branch = git_selected_branch(panel);
+    if (branch == 0){
+        return;
+    }
+    char name[256];
+    git_copy_name(branch->name, name, sizeof(name));
+    Git_Command c;
+    if (panel->branch_tab == GitTab_Local){
+        if (branch->is_head){
+            git_say(panel, (char*)"That branch is checked out already");
+            return;
+        }
+        git_cmd_checkout(&c, name);
+    }
+    else if (panel->branch_tab == GitTab_Remote){
+        char *short_name = git_after_remote(name);
+        if (git_has_local_branch(panel, short_name)){
+            git_cmd_checkout(&c, short_name);
+        }
+        else{
+            git_cmd_checkout_remote(&c, name);
+        }
+    }
+    else{
+        git_cmd_checkout(&c, name); // a tag: the head is detached
+    }
+    if (git_run_and_report(panel, &c)){
+        git_cursor_to_head(panel);
+    }
+}
+
+function void
+git_ask_delete_branch(Git_Panel *panel){
+    Git_Branch *branch = git_selected_branch(panel);
+    if (branch == 0){
+        return;
+    }
+    char name[256];
+    git_copy_name(branch->name, name, sizeof(name));
+    if (panel->branch_tab == GitTab_Local){
+        if (branch->is_head){
+            git_say(panel, (char*)"The checked out branch cannot be deleted. Check out another branch first");
+            return;
+        }
+        git_ask(panel, GitConfirm_DeleteBranch, "Delete the branch?", name);
+    }
+    else if (panel->branch_tab == GitTab_Remote){
+        if (strchr(name, '/') == 0){
+            return;
+        }
+        git_ask(panel, GitConfirm_DeleteRemoteBranch, "Delete the branch on the remote? It cannot be undone.", name);
+    }
+    else{
+        git_ask(panel, GitConfirm_DeleteTag, "Delete the tag?", name);
+    }
+}
+
+function void
+git_ask_merge_or_rebase(Git_Panel *panel, b32 rebase){
+    Git_Branch *branch = git_selected_branch(panel);
+    if (branch == 0 || panel->branch_tab == GitTab_Tags){
+        return;
+    }
+    if (panel->branch_tab == GitTab_Local && branch->is_head){
+        git_say(panel, (char*)(rebase ? "Select another branch to rebase onto" : "Select another branch to merge in"));
+        return;
+    }
+    if (panel->git.no_commits || panel->git.head.size == 0 || string_match(panel->git.head, string_u8_litexpr("(detached)"))){
+        git_say(panel, (char*)"Check out a branch first");
+        return;
+    }
+    char name[256];
+    git_copy_name(branch->name, name, sizeof(name));
+    char text[300];
+    snprintf(text, sizeof(text), rebase ? "Rebase %.60s onto:" : "Merge into %.60s:", (char*)panel->git.head.str);
+    git_ask(panel, rebase ? GitConfirm_Rebase : GitConfirm_Merge, text, name);
+}
+
+function void
+git_open_name_prompt(Git_Panel *panel, i32 kind, const char *title, const char *arg, const char *initial);
+
+function void
+git_new_branch_prompt(Git_Panel *panel){
+    Git_Branch *branch = git_selected_branch(panel);
+    char start[256] = {};
+    if (branch != 0){
+        git_copy_name(branch->name, start, sizeof(start));
+    }
+    char title[128];
+    if (start[0] != 0){
+        snprintf(title, sizeof(title), "New branch from %.80s", start);
+    }
+    else{
+        snprintf(title, sizeof(title), "New branch");
+    }
+    git_open_name_prompt(panel, GitPrompt_NewBranch, title, start, "");
+}
+
+function void
+git_rename_branch_prompt(Git_Panel *panel){
+    Git_Branch *branch = git_selected_branch(panel);
+    if (branch == 0 || panel->branch_tab != GitTab_Local){
+        git_say(panel, (char*)"Only a local branch can be renamed");
+        return;
+    }
+    char name[256];
+    git_copy_name(branch->name, name, sizeof(name));
+    char title[128];
+    snprintf(title, sizeof(title), "Rename %.80s to", name);
+    git_open_name_prompt(panel, GitPrompt_RenameBranch, title, name, name);
+}
+
+function void
+git_fetch(Git_Panel *panel){
+    Git_Command c;
+    git_cmd_fetch(&c);
+    git_start_job(panel, &c, GitJob_Other);
+}
+
+function void
+git_pull(Git_Panel *panel){
+    if (panel->git.upstream.size == 0){
+        git_say(panel, (char*)"This branch has no upstream branch to pull from. Push it first (P)");
+        return;
+    }
+    Git_Command c;
+    git_cmd_pull(&c);
+    git_start_job(panel, &c, GitJob_Other);
+}
+
+function void
+git_push(Git_Panel *panel){
+    Git_State *git = &panel->git;
+    if (git->head.size == 0 || string_match(git->head, string_u8_litexpr("(detached)"))){
+        git_say(panel, (char*)"Check out a branch to push");
+        return;
+    }
+    if (git->upstream.size == 0){
+        if (git->remote.size == 0){
+            git_say(panel, (char*)"There is no remote to push to");
+            return;
+        }
+        char text[300];
+        snprintf(text, sizeof(text), "Push %.80s to %.80s and use it as the upstream?", (char*)git->head.str, (char*)git->remote.str);
+        char target[600];
+        snprintf(target, sizeof(target), "%s %s", (char*)git->remote.str, (char*)git->head.str);
+        git_ask(panel, GitConfirm_PushNew, text, target);
+        return;
+    }
+    Git_Command c;
+    git_cmd_push(&c, false, (char*)"", (char*)"");
+    git_start_job(panel, &c, GitJob_Push);
+}
+
+function void
+git_ask_operation(Git_Panel *panel){
+    if (panel->git.op == GitOp_None){
+        git_say(panel, (char*)"No merge, rebase, cherry-pick or revert is in progress");
+        return;
+    }
+    char text[128];
+    snprintf(text, sizeof(text), "A %s is in progress.", git_op_name(panel->git.op));
+    git_ask(panel, GitConfirm_Operation, text, "");
+}
+
+function void
+git_do_operation(Git_Panel *panel, i32 action){
+    Git_Command c;
+    if (!git_cmd_op(&c, panel->git.op, action)){
+        git_say(panel, (char*)"A merge cannot be skipped");
+        return;
+    }
+    panel->confirm_kind = GitConfirm_None;
+    git_run_and_report(panel, &c);
+}
+
 function void
 git_confirm_yes(Git_Panel *panel){
     i32 kind = panel->confirm_kind;
+    if (kind == GitConfirm_Operation){
+        return; // c, a and s answer this one
+    }
     char path[sizeof(panel->confirm_path)];
     snprintf(path, sizeof(path), "%s", panel->confirm_path);
     panel->confirm_kind = GitConfirm_None;
     Git_Result result;
-    if (kind == GitConfirm_Discard){
-        Git_File *file = git_find_file_by_path(panel, path);
-        if (file == 0){
-            git_say(panel, (char*)"That file has changed. Nothing was discarded");
-            return;
-        }
-        git_op_discard(&panel->git, file, &result);
-        git_after_op(panel, &result);
-    }
-    else if (kind == GitConfirm_Amend){
-        git_op_amend(&panel->git, &result);
-        git_after_op(panel, &result);
+    Git_Command c;
+    switch (kind){
+        case GitConfirm_Discard:
+        {
+            Git_File *file = git_find_file_by_path(panel, path);
+            if (file == 0){
+                git_say(panel, (char*)"That file has changed. Nothing was discarded");
+                return;
+            }
+            git_op_discard(&panel->git, file, &result);
+            git_after_op(panel, &result);
+        }break;
+        case GitConfirm_Amend:
+        {
+            git_op_amend(&panel->git, &result);
+            git_after_op(panel, &result);
+        }break;
+        case GitConfirm_DeleteBranch:
+        {
+            git_cmd_delete_branch(&c, path, false);
+            git_run_command(&panel->git, &c, &result);
+            if (!result.ok && strstr(result.message, "not fully merged") != 0){
+                git_log_add(panel, false, result.command, result.message);
+                git_ask(panel, GitConfirm_ForceDeleteBranch, "The branch has commits that are not merged. Delete it anyway?", path);
+                return;
+            }
+            git_after_op(panel, &result);
+        }break;
+        case GitConfirm_ForceDeleteBranch:
+        {
+            git_cmd_delete_branch(&c, path, true);
+            git_run_and_report(panel, &c);
+        }break;
+        case GitConfirm_DeleteTag:
+        {
+            git_cmd_delete_tag(&c, path);
+            git_run_and_report(panel, &c);
+        }break;
+        case GitConfirm_DeleteRemoteBranch:
+        {
+            // "origin/feature": the remote, then the branch.
+            char *slash = strchr(path, '/');
+            if (slash == 0){
+                return;
+            }
+            *slash = 0;
+            git_cmd_delete_remote_branch(&c, path, slash + 1);
+            git_start_job(panel, &c, GitJob_Other);
+        }break;
+        case GitConfirm_Merge:
+        {
+            git_cmd_merge(&c, path);
+            git_run_and_report(panel, &c);
+        }break;
+        case GitConfirm_Rebase:
+        {
+            git_cmd_rebase(&c, path);
+            git_run_and_report(panel, &c);
+        }break;
+        case GitConfirm_PushNew:
+        {
+            // "origin feature": the remote, then the branch.
+            char *space = strchr(path, ' ');
+            if (space == 0){
+                return;
+            }
+            *space = 0;
+            git_cmd_push(&c, false, path, space + 1);
+            git_start_job(panel, &c, GitJob_Push);
+        }break;
+        case GitConfirm_ForcePush:
+        {
+            git_cmd_push(&c, true, (char*)"", (char*)"");
+            git_start_job(panel, &c, GitJob_ForcePush);
+        }break;
     }
 }
 
@@ -1192,6 +1645,17 @@ git_prompt_insert(Git_Panel *panel, String_Const_u8 text){
         panel->prompt_len[f] += 1;
         panel->prompt_cursor[f] += 1;
     }
+}
+
+function void
+git_open_name_prompt(Git_Panel *panel, i32 kind, const char *title, const char *arg, const char *initial){
+    git_prompt_clear(panel);
+    panel->prompt_kind = kind;
+    snprintf(panel->prompt_title, sizeof(panel->prompt_title), "%s", title);
+    snprintf(panel->prompt_arg, sizeof(panel->prompt_arg), "%s", arg);
+    panel->prompt_fields = 1;
+    panel->prompt_field = 0;
+    git_prompt_insert(panel, SCu8((u8*)initial, cstring_length((char*)initial)));
 }
 
 function i32
@@ -1264,6 +1728,42 @@ git_prompt_vertical(Git_Panel *panel, i32 dir){
 function void
 git_prompt_submit(Git_Panel *panel){
     Git_Result result;
+    if (panel->prompt_kind == GitPrompt_NewBranch || panel->prompt_kind == GitPrompt_RenameBranch){
+        char name[512];
+        i32 n = Min(panel->prompt_len[0], (i32)sizeof(name) - 1);
+        block_copy(name, panel->prompt_text[0], n);
+        name[n] = 0;
+        // Spaces around the name are not part of it.
+        i32 first = 0;
+        while (name[first] == ' '){
+            first += 1;
+        }
+        while (n > first && name[n - 1] == ' '){
+            n -= 1;
+        }
+        name[n] = 0;
+        if (n == first){
+            git_prompt_clear(panel);
+            return;
+        }
+        Git_Command c;
+        if (panel->prompt_kind == GitPrompt_NewBranch){
+            git_cmd_new_branch(&c, name + first, panel->prompt_arg);
+        }
+        else{
+            git_cmd_rename_branch(&c, panel->prompt_arg, name + first);
+        }
+        // On failure (the name is not valid, or is taken) the text stays to be fixed.
+        b32 ok = git_run_command(&panel->git, &c, &result);
+        if (ok){
+            git_prompt_clear(panel);
+        }
+        git_after_op(panel, &result);
+        if (ok){
+            git_cursor_to_head(panel);
+        }
+        return;
+    }
     String_Const_u8 summary = SCu8((u8*)panel->prompt_text[0], (u64)panel->prompt_len[0]);
     String_Const_u8 description = SCu8((u8*)panel->prompt_text[1], (u64)panel->prompt_len[1]);
     if (git_op_commit(&panel->git, summary, description, &result)){
@@ -1393,7 +1893,12 @@ git_modal_input(Application_Links *app, Git_Panel *panel, User_Input *input){
             }
             else if (event->text.string.size == 1){
                 u8 c = event->text.string.str[0];
-                if (c == 'y' || c == 'Y'){
+                if (panel->confirm_kind == GitConfirm_Operation){
+                    if (c == 'c'){ git_do_operation(panel, 0); }
+                    else if (c == 'a'){ git_do_operation(panel, 1); }
+                    else if (c == 's'){ git_do_operation(panel, 2); }
+                }
+                else if (c == 'y' || c == 'Y'){
                     git_confirm_yes(panel);
                 }
                 else if (c == 'n' || c == 'N'){
@@ -1482,6 +1987,11 @@ git_handle_input(Application_Links *app, View_ID view, Git_Panel *panel, User_In
             b32 control = has_modifier(&event->key.modifiers, KeyCode_Control);
             b32 alt = has_modifier(&event->key.modifiers, KeyCode_Alt);
             b32 shift = has_modifier(&event->key.modifiers, KeyCode_Shift);
+            if (control && !alt && event->key.code == KeyCode_R){
+                git_panel_refresh(panel);
+                git_say(panel, (char*)"Read the repository again");
+                return(true);
+            }
             if (control || alt){
                 return(true);
             }
@@ -1525,14 +2035,31 @@ git_handle_input(Application_Links *app, View_ID view, Git_Panel *panel, User_In
             switch (text.str[0]){
                 case 'j': git_move_cursor(panel, 1); break;
                 case 'k': git_move_cursor(panel, -1); break;
-                case 'h': case '[': git_focus(panel, panel->focus - 1); break;
-                case 'l': case ']': git_focus(panel, panel->focus + 1); break;
+                case 'h': git_focus(panel, panel->focus - 1); break;
+                case 'l': git_focus(panel, panel->focus + 1); break;
+                case '[': if (panel->focus == 2){ git_set_tab(panel, panel->branch_tab - 1); } else{ git_focus(panel, panel->focus - 1); } break;
+                case ']': if (panel->focus == 2){ git_set_tab(panel, panel->branch_tab + 1); } else{ git_focus(panel, panel->focus + 1); } break;
                 case '1': case '2': case '3': case '4': case '5': git_focus(panel, text.str[0] - '1'); break;
                 case '<': git_move_cursor(panel, -1000000); break;
                 case '>': git_move_cursor(panel, 1000000); break;
-                case ' ': if (panel->focus == 1){ git_toggle_stage(panel); } break;
+                case ' ':
+                {
+                    if (panel->focus == 1){ git_toggle_stage(panel); }
+                    else if (panel->focus == 2){ git_checkout_selected(panel); }
+                }break;
+                case 'n': if (panel->focus == 2){ git_new_branch_prompt(panel); } break;
+                case 'M': if (panel->focus == 2){ git_ask_merge_or_rebase(panel, false); } break;
+                case 'r': if (panel->focus == 2){ git_ask_merge_or_rebase(panel, true); } break;
+                case 'f': git_fetch(panel); break;
+                case 'p': git_pull(panel); break;
+                case 'P': git_push(panel); break;
+                case 'm': git_ask_operation(panel); break;
                 case 'a': if (panel->focus == 1){ git_toggle_stage_all(panel); } break;
-                case 'd': if (panel->focus == 1){ git_ask_discard(panel); } break;
+                case 'd':
+                {
+                    if (panel->focus == 1){ git_ask_discard(panel); }
+                    else if (panel->focus == 2){ git_ask_delete_branch(panel); }
+                }break;
                 case 'c': if (panel->focus == 1){ git_open_commit_prompt(panel); } break;
                 case 'A': if (panel->focus == 1){ git_ask_amend(panel); } break;
                 case 'e': if (panel->focus == 1){ git_open_selected_file(app, panel, view); } break;
@@ -1547,8 +2074,13 @@ git_handle_input(Application_Links *app, View_ID view, Git_Panel *panel, User_In
                 }break;
                 case 'R':
                 {
-                    git_panel_refresh(panel);
-                    git_say(panel, (char*)"Read the repository again");
+                    if (panel->focus == 2){
+                        git_rename_branch_prompt(panel);
+                    }
+                    else{
+                        git_panel_refresh(panel);
+                        git_say(panel, (char*)"Read the repository again");
+                    }
                 }break;
                 case '?':
                 {

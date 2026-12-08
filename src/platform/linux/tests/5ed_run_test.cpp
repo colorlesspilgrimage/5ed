@@ -20,6 +20,7 @@
 #include <poll.h>
 #include <signal.h>
 #include <stdlib.h>
+#include <pthread.h>
 
 void system_mutex_acquire(Plat_Handle){}
 void system_mutex_release(Plat_Handle){}
@@ -138,6 +139,42 @@ main(void){
         // The program's children can hold the pipe open: the time limit still holds.
         Result r = go("sleep 30 & echo parent", 0, 0, 0, 65536, 300);
         if (r.seconds > 3.0){ FAIL("child holds the pipe: %.2fs", r.seconds); }
+    }
+    {
+        // A job on a thread: the caller goes on, then sees it done.
+        char *argv[] = { (char*)"sh", (char*)"-c", (char*)"sleep 0.3; echo job out; echo job err >&2; exit 4", 0 };
+        Run_Job job = {};
+        job.argv = argv;
+        job.out_max = 4096;
+        job.timeout_ms = 5000;
+        double start = run_now_seconds();
+        if (!system_run_start(&job)){ FAIL("job did not start"); }
+        else{
+            if (system_run_done(&job)){ FAIL("the job was done at once"); }
+            while (!system_run_done(&job) && run_now_seconds() - start < 5.0){
+                usleep(10000);
+            }
+            if (!system_run_done(&job)){ FAIL("the job did not end"); }
+            else{
+                if (job.status != RUN_OK || job.exit_code != 4){ FAIL("job: status %d code %d", job.status, job.exit_code); }
+                if (std::string((char*)job.out, job.out_size) != "job out\n"){ FAIL("job stdout"); }
+                if (std::string((char*)job.err, job.err_size) != "job err\n"){ FAIL("job stderr"); }
+                system_run_free(&job);
+            }
+        }
+        // And one that times out.
+        char *slow[] = { (char*)"sh", (char*)"-c", (char*)"sleep 30", 0 };
+        Run_Job job2 = {};
+        job2.argv = slow;
+        job2.out_max = 16;
+        job2.timeout_ms = 200;
+        system_run_start(&job2);
+        start = run_now_seconds();
+        while (!system_run_done(&job2) && run_now_seconds() - start < 5.0){
+            usleep(10000);
+        }
+        if (!system_run_done(&job2) || job2.status != RUN_TIMEOUT){ FAIL("job timeout: done %d status %d", system_run_done(&job2), job2.status); }
+        system_run_free(&job2);
     }
     if (failures == 0){
         printf("run: all tests passed\n");

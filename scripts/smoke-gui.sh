@@ -644,6 +644,83 @@ else
     echo "SKIP: git panel: git is not installed"
 fi
 
+# 6i. Staging and committing in the git panel. In a repository with one changed file, space stages it,
+# c opens the commit box, the typed summary and Enter commit it. The test reads the result with git:
+# one new commit with that summary, and a clean work tree.
+if command -v git > /dev/null 2>&1; then
+    mkdir -p "$WORK/gitrepo2"
+    (
+        cd "$WORK/gitrepo2" || exit 1
+        export HOME=$WORK GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=Test GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=Test GIT_COMMITTER_EMAIL=t@example.com
+        git init -q -b main . && printf 'one\n' > a.txt && git add a.txt && git commit -q -m first && printf 'two\n' >> a.txt
+    ) || fail "git commit: could not make the repository"
+    rm -rf "$WORK/config/5ed"
+    mkdir -p "$WORK/config/5ed"
+    start_5ed "$WORK/gitrepo2" "$WORK/gitrepo2/a.txt"
+    "$BUILD/xtest_keys" alt+g || fail "xtest_keys"
+    wait_idle
+    "$BUILD/xtest_keys" space || fail "xtest_keys"
+    wait_idle
+    git_staged() {
+        [ "$(cd "$WORK/gitrepo2" && git diff --cached --name-only)" = "a.txt" ]
+    }
+    wait_for 30 git_staged
+    git_staged || fail "git panel: space did not stage a.txt"
+    echo "PASS: git panel: space staged the file"
+    "$BUILD/xtest_keys" c || fail "xtest_keys"
+    wait_idle
+    "$BUILD/xtest_keys" type:Second\ commit Return || fail "xtest_keys"
+    git_committed() {
+        [ "$(cd "$WORK/gitrepo2" && git log -1 --format=%s 2> /dev/null)" = "Second commit" ]
+    }
+    wait_for 30 git_committed
+    if ! git_committed; then
+        fail "git panel: the commit box did not commit (log says '$(cd "$WORK/gitrepo2" && git log -1 --format=%s)')"
+    fi
+    if [ -n "$(cd "$WORK/gitrepo2" && git status --porcelain)" ]; then
+        fail "git panel: the work tree is not clean after the commit"
+    fi
+    echo "PASS: git panel: c, the summary and Enter made the commit"
+    quit_5ed "git commit"
+fi
+
+# 6j. Branches and push in the git panel. In a clone, 3 goes to the branches box, n and a name make a
+# branch and check it out, P and y push it with an upstream (the push runs on a thread). The test reads
+# the result with git: the current branch, and the branch on the bare remote.
+if command -v git > /dev/null 2>&1; then
+    (
+        export HOME=$WORK GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=Test GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=Test GIT_COMMITTER_EMAIL=t@example.com
+        cd "$WORK" || exit 1
+        git init -q -b main --bare gitremote.git && git clone -q gitremote.git gitclone 2> /dev/null || exit 1
+        cd gitclone || exit 1
+        printf 'one\n' > a.txt && git add a.txt && git commit -q -m first && git push -q origin main
+    ) || fail "git branches: could not make the repositories"
+    rm -rf "$WORK/config/5ed"
+    mkdir -p "$WORK/config/5ed"
+    start_5ed "$WORK/gitclone" "$WORK/gitclone/a.txt"
+    "$BUILD/xtest_keys" alt+g || fail "xtest_keys"
+    wait_idle
+    "$BUILD/xtest_keys" 3 n || fail "xtest_keys"
+    wait_idle
+    "$BUILD/xtest_keys" type:topic Return || fail "xtest_keys"
+    git_on_topic() {
+        [ "$(cd "$WORK/gitclone" && git branch --show-current)" = "topic" ]
+    }
+    wait_for 30 git_on_topic
+    git_on_topic || fail "git panel: n and a name did not make and check out a branch"
+    echo "PASS: git panel: n made and checked out a branch"
+    "$BUILD/xtest_keys" P || fail "xtest_keys"
+    wait_idle
+    "$BUILD/xtest_keys" y || fail "xtest_keys"
+    git_pushed() {
+        git --git-dir="$WORK/gitremote.git" rev-parse --verify -q refs/heads/topic > /dev/null 2>&1
+    }
+    wait_for 30 git_pushed
+    git_pushed || fail "git panel: P and y did not push the branch"
+    echo "PASS: git panel: P and y pushed the branch"
+    quit_5ed "git branches"
+fi
+
 # 7. A fatal startup error prints to stderr and ends with status 1. A copy of
 # the binary with no fonts folder next to it cannot load the fallback font.
 mkdir -p "$WORK/nofont"
