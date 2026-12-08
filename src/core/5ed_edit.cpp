@@ -85,7 +85,7 @@ edit_fix_markers(Thread_Context *tctx, Models *models, Editing_File *file, Batch
     Buffer_ID file_id = file->id;
     Assert(file_lifetime_object != 0);
     
-    i32 cursor_max = layout_get_open_panel_count(layout)*4;
+    i32 cursor_max = layout->open_panel_count*4;
     i32 total_marker_count = 0;
     {
         total_marker_count += file_lifetime_object->workspace.total_marker_count;

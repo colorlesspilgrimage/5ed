@@ -85,11 +85,6 @@ font_set_face_from_id(Font_Set *set, Face_ID id){
     return(result);
 }
 
-internal Face_ID
-font_set_get_largest_id(Font_Set *set){
-    return(set->next_id_counter - 1);
-}
-
 internal b32
 font_set_modify_face(Font_Set *set, Face_ID id, Face_Description *description){
     b32 result = false;

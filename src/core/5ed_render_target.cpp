@@ -124,10 +124,6 @@ begin_render_section(Render_Target *target, i32 frame_index, f32 literal_dt, f32
     target->animation_dt = animation_dt;
 }
 
-internal void
-end_render_section(Render_Target *target){
-}
-
 ////////////////////////////////
 
 internal void

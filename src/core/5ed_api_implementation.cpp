@@ -1192,7 +1192,7 @@ view_current_context_hook_memory(Application_Links *app, View_ID view_id,
     View *view = api_view(app, view_id);
     String_Const_u8 result = {};
     if (view != 0){
-        View_Context_Node *ctx = view_current_context_node(view);
+        View_Context_Node *ctx = view->ctx;
         if (ctx != 0){
             switch (hook_id){
                 case HookID_DeltaRule:
@@ -1375,7 +1375,7 @@ b32
 managed_scope_attachment_erase(Application_Links *app, Managed_Scope scope, Managed_ID id){
     Dynamic_Workspace *workspace = get_dynamic_workspace(api_models(app), scope);
     if (workspace != 0){
-        dynamic_variable_erase(&workspace->var_block, id);
+        table_erase(&workspace->var_block.id_to_data_table, id);
     }
     return(workspace != 0);
 }
@@ -1762,7 +1762,7 @@ log_string(Application_Links *app, String_Const_u8 str){
 Face_ID
 get_largest_face_id(Application_Links *app)
 {
-    return(font_set_get_largest_id(&api_models(app)->font_set));
+    return(api_models(app)->font_set.next_id_counter - 1);
 }
 
 History_Record_Index
@@ -1849,7 +1849,7 @@ buffer_history_get_group_sub_record(Application_Links *app, Buffer_ID buffer_id,
 History_Record_Index
 buffer_history_get_current_state_index(Application_Links *app, Buffer_ID buffer_id){
     Editing_File *file = api_file(app, buffer_id);
-    return((file != 0 && history_is_activated(&file->state.history))?(file_get_current_record_index(file)):(0));
+    return((file != 0 && history_is_activated(&file->state.history))?(file->state.current_record_index):(0));
 }
 
 b32

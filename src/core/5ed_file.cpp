@@ -248,11 +248,6 @@ file_free(Thread_Context *tctx, Models *models, Editing_File *file){
 
 ////////////////////////////////
 
-internal i32
-file_get_current_record_index(Editing_File *file){
-    return(file->state.current_record_index);
-}
-
 internal Managed_Scope
 file_get_managed_scope(Editing_File *file){
     Managed_Scope scope = 0;

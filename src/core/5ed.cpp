@@ -322,7 +322,7 @@ app_step(Thread_Context *tctx, Render_Target *target, void *base_ptr, Applicatio
         co_send_core_event(tctx, models, CoreCode_NewClipboardContents, input->clipboard);
     }
     
-    Vec2_i32 prev_dim = layout_get_root_size(&models->layout);
+    Vec2_i32 prev_dim = models->layout.full_dim;
     Vec2_i32 current_dim = V2i32(target->width, target->height);
     layout_set_root_size(&models->layout, current_dim);
     
@@ -731,7 +731,6 @@ app_step(Thread_Context *tctx, Render_Target *target, void *base_ptr, Applicatio
         }
         
         models->in_render_mode = false;
-        end_render_section(target);
     }
     
     // TODO(allen): Change the view cleanup path.

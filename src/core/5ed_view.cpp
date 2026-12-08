@@ -9,12 +9,6 @@
 
 // TOP
 
-function void
-begin_handling_input(Models *models, User_Input *input){
-    block_copy_struct(&models->current_input, input);
-    models->current_input_sequence_number += 1;
-}
-
 ////////////////////////////////
 
 internal void
@@ -362,11 +356,6 @@ view_pop_context(View *view){
     }
 }
 
-function View_Context_Node*
-view_current_context_node(View *view){
-    return(view->ctx);
-}
-
 function View_Context
 view_current_context(View *view){
     View_Context ctx = {};
@@ -512,7 +501,8 @@ co_send_event(Thread_Context *tctx, Models *models, View *view, Input_Event *eve
         Co_In in = {};
         in.user_input.event = *event;
         in.user_input.abort = false;
-        begin_handling_input(models, &in.user_input);
+        block_copy_struct(&models->current_input, &in.user_input);
+        models->current_input_sequence_number += 1;
         view->co = co_run(tctx, models, view->co, &in, &view->co_out);
         view_check_co_exited(models, view);
         if (!(event->kind == InputEventKind_Core && event->core.code == CoreCode_Animate)){

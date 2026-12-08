@@ -111,11 +111,6 @@ dynamic_variable_get(Dynamic_Variable_Block *block, Managed_ID id, u64 size){
     return(result);
 }
 
-internal void
-dynamic_variable_erase(Dynamic_Variable_Block *block, Managed_ID id){
-    table_erase(&block->id_to_data_table, id);
-}
-
 ////////////////////////////////
 
 internal void
@@ -161,11 +156,6 @@ dynamic_workspace_store_pointer(Dynamic_Workspace *workspace, void *ptr){
     u32 id = workspace->object_id_counter++;
     table_insert(&workspace->object_id_to_object_ptr, id, (u64)PtrAsInt(ptr));
     return(id);
-}
-
-internal void
-dynamic_workspace_erase_pointer(Dynamic_Workspace *workspace, u32 id){
-    table_erase(&workspace->object_id_to_object_ptr, id);
 }
 
 internal void*
@@ -487,7 +477,7 @@ managed_object_free(Dynamic_Workspace *workspace, Managed_Object object){
                 workspace->buffer_markers_list.count -= 1;
             }break;
         }
-        dynamic_workspace_erase_pointer(workspace, lo_id);
+        table_erase(&workspace->object_id_to_object_ptr, lo_id);
         base_free(&workspace->heap_wrapper, object_ptr);
         result = true;
     }

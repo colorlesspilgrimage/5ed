@@ -166,29 +166,9 @@ working_set_contains_canon(Working_Set *working_set, String_Const_u8 name){
     return(working_set_contains__generic(working_set, &working_set->canon_table, name));
 }
 
-internal b32
-working_set_canon_add(Working_Set *working_set, Editing_File *file, String_Const_u8 name){
-    return(working_set_add__generic(&working_set->canon_table, file->id, name));
-}
-
-internal void
-working_set_canon_remove(Working_Set *working_set, String_Const_u8 name){
-    working_set_remove__generic(&working_set->canon_table, name);
-}
-
 internal Editing_File*
 working_set_contains_name(Working_Set *working_set, String_Const_u8 name){
     return(working_set_contains__generic(working_set, &working_set->name_table, name));
-}
-
-internal b32
-working_set_add_name(Working_Set *working_set, Editing_File *file, String_Const_u8 name){
-    return(working_set_add__generic(&working_set->name_table, file->id, name));
-}
-
-internal void
-working_set_remove_name(Working_Set *working_set, String_Const_u8 name){
-    working_set_remove__generic(&working_set->name_table, name);
 }
 
 ////////////////////////////////
@@ -217,7 +197,7 @@ file_bind_file_name(Working_Set *working_set, Editing_File *file, String_Const_u
     file->canon.name_size = size;
     block_copy(file->canon.name_space, canon_file_name.str, size);
     file_name_terminate(&file->canon);
-    b32 result = working_set_canon_add(working_set, file, string_from_file_name(&file->canon));
+    b32 result = working_set_add__generic(&working_set->canon_table, file->id, string_from_file_name(&file->canon));
     Assert(result);
 }
 
@@ -225,7 +205,7 @@ internal void
 buffer_unbind_file(Working_Set *working_set, Editing_File *file){
     Assert(file->unique_name.name_size == 0);
     Assert(file->canon.name_size != 0);
-    working_set_canon_remove(working_set, string_from_file_name(&file->canon));
+    working_set_remove__generic(&working_set->canon_table, string_from_file_name(&file->canon));
     file->canon.name_size = 0;
 }
 
@@ -290,7 +270,7 @@ buffer_bind_name_low_level(Arena *scratch, Working_Set *working_set, Editing_Fil
         file->unique_name.name_size = size;
     }
     
-    b32 result = working_set_add_name(working_set, file, string_from_file_name(&file->unique_name));
+    b32 result = working_set_add__generic(&working_set->name_table, file->id, string_from_file_name(&file->unique_name));
     Assert(result);
 }
 
@@ -298,7 +278,7 @@ internal void
 buffer_unbind_name_low_level(Working_Set *working_set, Editing_File *file){
     Assert(file->base_name.name_size != 0);
     Assert(file->unique_name.name_size != 0);
-    working_set_remove_name(working_set, string_from_file_name(&file->unique_name));
+    working_set_remove__generic(&working_set->name_table, string_from_file_name(&file->unique_name));
     file->base_name.name_size = 0;
     file->unique_name.name_size = 0;
 }
