@@ -143,7 +143,6 @@ Each stage must leave the tree building and the X11 editor launching.
 
 - Client-side decoration fallback (GNOME).
 - `xdg-toplevel-icon-v1`.
-- Error box on Wayland.
 - Drop XWayland-only workarounds.
 - Optional: drop XIM from the X11 backend if Stage 2 made xkbcommon the single path.
 
