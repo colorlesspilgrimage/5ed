@@ -1,16 +1,17 @@
 /*
-5ed_golden_core.cpp - The core half of the golden test (test_golden).
+5ed_golden_core.cpp - The base, platform and core half of the golden and code index tests.
 */
 
 // TOP
 
-// This file includes the core translation unit. It makes a Models value with
+// This file includes base, a stub platform layer and core. It makes a Models value with
 // the parts that the custom layer's loaders need: managed ids, profiles, a
-// *messages* buffer and an empty layout. src/custom/tests/5ed_golden_test.cpp includes the
-// custom layer and calls the loaders through the real core API.
+// *messages* buffer and an empty layout. The tests include this file, then
+// the custom layer, and call the loaders through the real core API.
 // It also gives the two file system functions that the config search needs.
 
-#include "core/5ed_app_target.cpp"
+#include "base/5ed_base.cpp"
+#include "custom/tests/5ed_project_file_stubs.cpp"
 
 #include <sys/stat.h>
 
@@ -44,6 +45,8 @@ system_quick_file_attributes(Arena *scratch, String_Const_u8 file_name){
     end_temp(temp);
     return(result);
 }
+
+#include "core/5ed_app_target.cpp"
 
 global Thread_Context golden_tctx = {};
 global Thread_Context_Extra_Info golden_tctx_info = {};

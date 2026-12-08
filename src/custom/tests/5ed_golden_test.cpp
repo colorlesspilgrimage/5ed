@@ -21,6 +21,7 @@
 // It also checks the hooks: after set_all_default_hooks, get_custom_hook and
 // the fields the core calls hold each default function.
 
+#include "core/tests/5ed_golden_core.cpp"
 #include "custom/5ed_default_include.cpp"
 
 // 5ed_default_bindings.cpp defines this for the real custom layer.
@@ -28,13 +29,6 @@ void
 custom_layer_init(Application_Links *app){
     // Not called by the test.
 }
-
-// src/core/tests/5ed_golden_core.cpp
-Application_Links golden_app_make(void);
-String_Const_u8 golden_messages_take(Arena *arena);
-b32 golden_lalt_lctrl_is_altgr(void);
-extern char golden_search_dir[4096];
-void golden_core_hooks(Void_Func **out, u64 *delta_rule_memory_size);
 
 #include <dirent.h>
 #include <string.h>

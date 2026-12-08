@@ -85,13 +85,7 @@ struct Lex_State_Cpp{
     u8 *opl_ptr;
 };
 
-void
-lex_full_input_cpp_init(Lex_State_Cpp *state_ptr, String_Const_u8 input);
 // Lexes at most max tokens (0: no limit) and returns true at the end of the input.
-b32
-lex_full_input_cpp_breaks(Arena *arena, Token_List *list, Lex_State_Cpp *state_ptr, u64 max);
-Token_List
-lex_full_input_cpp(Arena *arena, String_Const_u8 input);
 
 #endif
 

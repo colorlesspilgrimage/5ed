@@ -4,7 +4,9 @@
 
 // TOP
 
-#include "base/5ed_base.h"
+// The platform layer defines these.
+void* system_memory_allocate(u64 size, String_Const_u8 location);
+void system_memory_free(void* ptr, u64 size);
 
 internal void*
 base_reserve__system(void *user_data, u64 size, u64 *size_out, String_Const_u8 location){
@@ -42,7 +44,7 @@ get_base_allocator_system(void){
 }
 
 Arena
-make_arena_system(u64 chunk_size, u64 align){
+make_arena_system(u64 chunk_size = KB(16), u64 align = 8){
     return(make_arena(get_base_allocator_system(), chunk_size, align));
 }
 

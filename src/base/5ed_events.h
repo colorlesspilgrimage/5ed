@@ -153,52 +153,6 @@ enum{
 };
 
 
-b32
-has_modifier(Key_Code *mods, i32 count, Key_Code modifier);
-b32
-has_modifier(Input_Modifier_Set_Fixed *set, Key_Code modifier);
-b32
-has_modifier(Input_Modifier_Set *set, Key_Code modifier);
-Input_Modifier_Set
-copy_modifier_set(Arena *arena, Input_Modifier_Set_Fixed *set);
-void
-add_modifier(Input_Modifier_Set_Fixed *set, Key_Code mod);
-void
-remove_modifier(Input_Modifier_Set_Fixed *set, Key_Code mod);
-void
-set_modifier(Input_Modifier_Set_Fixed *set, Key_Code mod, b32 val);
-Input_Modifier_Set
-copy_modifier_set(Arena *arena, Input_Modifier_Set *set);
-Input_Modifier_Set*
-get_modifiers(Input_Event *event);
-b32
-has_modifier(Input_Event *event, Key_Code modifier);
-b32
-is_unmodified_key(Input_Event *event);
-b32
-event_is_dead_key(Input_Event *event);
-String_Const_u8
-to_writable(Input_Event *event);
-b32
-match_key_code(Input_Event *event, Key_Code code);
-b32
-match_mouse_code(Input_Event *event, Mouse_Code code);
-b32
-match_mouse_code_release(Input_Event *event, Mouse_Code code);
-b32
-match_core_code(Input_Event *event, Core_Code code);
-Event_Property
-get_event_properties(Input_Event *event);
-Input_Event*
-push_input_event(Arena *arena, Input_List *list);
-Input_Event*
-push_input_event(Arena *arena, Input_List *list, Input_Event *event);
-Input_Event
-copy_input_event(Arena *arena, Input_Event *event);
-String_Const_u8
-stringize_keyboard_event(Arena *arena, Input_Event *event);
-Input_Event
-parse_keyboard_event(Arena *arena, String_Const_u8 text);
 #endif
 
 // BOTTOM

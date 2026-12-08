@@ -43,8 +43,6 @@ typedef Table<u64, String_Const_u8> Table_u64_Data;
 #define make_table_Data_u64(a,s) make_table__inner<String_Const_u8, u64>((a),(s),file_name_line_number_lit_u8)
 #define make_table_u64_Data(a,s) make_table__inner<u64, String_Const_u8>((a),(s),file_name_line_number_lit_u8)
 
-u64
-table_hash(String_Const_u8 key);
 extern const u64 table_empty_slot;
 extern const u64 table_erased_slot;
 extern const u64 table_empty_key;

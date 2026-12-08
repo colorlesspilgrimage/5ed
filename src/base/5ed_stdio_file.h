@@ -7,8 +7,6 @@
 
 #include <stdio.h>
 
-String_Const_u8
-data_from_file(Arena *arena, FILE *file);
 #endif
 
 // BOTTOM
