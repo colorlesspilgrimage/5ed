@@ -1910,8 +1910,6 @@ guess_line_ending_kind_from_buffer(Application_Links *app, Buffer_ID buffer){
     return(string_guess_line_ending_kind(string));
 }
 
-// TODO(allen): REWRITE THIS EXACTLY HOW YOU WANT IT --- start ---
-
 function Child_Process_Set_Target_Flags
 flags_system_command(Command_Line_Interface_Flag flags){
     Child_Process_Set_Target_Flags set_buffer_flags = 0;
@@ -1965,8 +1963,6 @@ exec_system_command(Application_Links *app, View_ID view, Buffer_Identifier buff
     }
     return(result);
 }
-
-// TODO(allen): --- end ---
 
 // NOTE(allen): Layout Invalidate
 

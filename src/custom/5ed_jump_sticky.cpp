@@ -215,7 +215,7 @@ get_or_make_list_for_buffer(Application_Links *app, Heap *heap, Buffer_ID buffer
     Marker_List *result = get_marker_list_for_buffer(buffer_id);
     if (result != 0){
         i32 buffer_size = (i32)buffer_get_size(app, buffer_id);
-        // TODO(allen):  // TODO(allen): // TODO(allen): // TODO(allen): // TODO(allen): When buffers get an "edit sequence number" use that instead.
+        // TODO(allen): When buffers get an "edit sequence number" use that instead.
         if (result->previous_size != buffer_size){
             delete_marker_list(result);
             result = 0;
@@ -516,9 +516,7 @@ CUSTOM_COMMAND_SIG(goto_first_jump_same_panel_sticky)
     }
 }
 
-//
-// Insert Newline or Tigger Jump on Read Only Buffer
-//
+// Insert Newline or Trigger Jump on Read Only Buffer
 
 CUSTOM_COMMAND_SIG(if_read_only_goto_position)
 {
@@ -552,9 +550,7 @@ CUSTOM_COMMAND_SIG(if_read_only_goto_position_same_panel)
     }
 }
 
-//
 // End File Hook
-//
 
 BUFFER_HOOK_SIG(default_end_buffer);
 BUFFER_HOOK_SIG(end_buffer_close_jump_list){

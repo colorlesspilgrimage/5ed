@@ -22,10 +22,7 @@ struct Variable_Handle{
 
 // NOTE(allen): Functions
 
-// TODO(allen): fix names fuck you for picking these allen:
-// read_string
-// read_keyu
-// save_string
+// TODO(allen): Fix the names read_string, read_keyu and save_string.
 
 function String_ID       vars_save_string(String_Const_u8 string);
 #define vars_save_string_lit(S) vars_save_string(string_u8_litexpr(S))

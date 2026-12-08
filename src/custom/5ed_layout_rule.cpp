@@ -94,8 +94,6 @@ item->padded_y1 = padded_y1;
 list->height = Max(list->height, rect.y1);
 }
 
-////
-
 function Newline_Layout_Vars
 get_newline_layout_vars(void){
 Newline_Layout_Vars result = {};
@@ -132,8 +130,6 @@ function b32
 newline_layout_consume_finish(Newline_Layout_Vars *vars){
 return((!vars->prev_did_emit_newline));
 }
-
-////
 
 function LefRig_TopBot_Layout_Vars
 get_lr_tb_layout_vars(Face_Advance_Map *advance_map, Face_Metrics *metrics, f32 tab_width, f32 width){

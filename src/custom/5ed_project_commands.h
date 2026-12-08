@@ -30,8 +30,6 @@ enum{
 // The project file key for this OS. Project files use the key .linux.
 #define PRJ_OS_KEY "linux"
 
-// NOTE(allen): Project Files
-
 function String8 prj_shell_quote(Arena *arena, String8 text);
 function String8 prj_escape_string(Arena *arena, String8 text);
 

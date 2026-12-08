@@ -32,5 +32,3 @@ struct Word_Complete_Menu{
 };
 
 #endif
-
-// BOTOTM

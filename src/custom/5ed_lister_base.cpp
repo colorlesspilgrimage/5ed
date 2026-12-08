@@ -413,7 +413,7 @@ lister_activate(Application_Links *app, Lister *lister, void *user_data, b32 mou
 function void*
 lister_user_data_at_p(Application_Links *app, View_ID view, Lister *lister, Vec2_f32 m_p){
     Rect_f32 region = view_get_screen_rect(app, view);
-    // TODO(allen): eliminate this. bad bad bad bad :(
+    // TODO(allen): eliminate this.
     region = rect_inner(region, 3.f);
     
     Face_ID face_id = get_face_id(app, 0);
