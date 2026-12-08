@@ -11,7 +11,8 @@
 // the new formatter gives the same bytes for every valid date and time in
 // several years, and for seeded random values outside the valid ranges.
 
-#include "base/5ed_base.h"
+#include "base/5ed_base.cpp"
+#include "custom/tests/5ed_project_file_stubs.cpp"
 
 #include <stdio.h>
 #include <string.h>

@@ -9,7 +9,8 @@
 // lexemes, the token ranges, the resumable lexer and a fixed set of hostile
 // inputs. -v prints every token. It needs no display and no files.
 
-#include "base/5ed_base.h"
+#include "base/5ed_base.cpp"
+#include "custom/tests/5ed_project_file_stubs.cpp"
 
 #include <stdio.h>
 #include <string.h>

@@ -18,7 +18,6 @@
 //   EOF token that covers the comment.
 // - A token that ends because the input ends does not count against max.
 
-#include "base/5ed_base.h"
 
 // literal_flags
 enum{

@@ -15,25 +15,7 @@
 #define FPS 60
 #define frame_useconds (Million(1) / FPS)
 
-#include "base/5ed_base_types.h"
-#include "base/5ed_stringf.h"
-#include "base/5ed_hash_functions.h"
-#include "base/5ed_log_helpers.h"
-#include "base/5ed_malloc_allocator.h"
-#include "base/5ed_mem.h"
-#include "base/5ed_version.h"
-#include "base/5ed_events.h"
-
-#include "base/5ed_table.h"
-#include "base/5ed_types.h"
-#include "base/5ed_codepoint_map.h"
-#include "base/5ed_buffer_seek_constructors.h"
-#include "base/5ed_layout_lookup.h"
-#include "base/5ed_system_types.h"
 #include "core/5ed_font_interface.h"
-
-#include "base/5ed_system_api.h"
-
 #include "core/5ed_font_set.h"
 #include "core/5ed_render_target.h"
 #include "core/5ed.h"
@@ -324,25 +306,6 @@ linux_file_attributes_from_struct_stat(struct stat* file_stat) {
     result.last_write_time = linux_us_from_timespec(file_stat->st_mtim);
     result.flags = linux_convert_file_attribute_flags(file_stat->st_mode);
     return(result);
-}
-
-internal void
-linux_schedule_step(){
-    u64 now  = system_now_time();
-    u64 diff = (now - linuxvars.last_step_time);
-    
-    struct itimerspec its = {};
-    timerfd_gettime(linuxvars.step_timer_fd, &its);
-    
-    if (diff > frame_useconds) {
-        its.it_value.tv_nsec = 1;
-        timerfd_settime(linuxvars.step_timer_fd, 0, &its, NULL);
-    } else {
-        if (its.it_value.tv_sec == 0 && its.it_value.tv_nsec == 0){
-            its.it_value.tv_nsec = (frame_useconds - diff) * 1000UL;
-            timerfd_settime(linuxvars.step_timer_fd, 0, &its, NULL);
-        }
-    }
 }
 
 enum wm_state_mode {

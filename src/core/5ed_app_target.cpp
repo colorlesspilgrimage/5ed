@@ -9,31 +9,7 @@
 
 // TOP
 
-#include "base/5ed_base_types.h"
-#include "base/5ed_stringf.h"
-#include "base/5ed_hash_functions.h"
-#include "base/5ed_log_helpers.h"
-#include "base/5ed_malloc_allocator.h"
-#include "base/5ed_mem.h"
-#include "base/5ed_version.h"
-#include "base/5ed_table.h"
-#include "base/5ed_events.h"
-#include "base/5ed_types.h"
-#include "base/5ed_codepoint_map.h"
-#include "base/5ed_buffer_seek_constructors.h"
-#include "base/5ed_layout_lookup.h"
-#include "base/5ed_custom_api.h"
-
-#include "base/5ed_string_match.h"
-#include "base/5ed_token.h"
-
-#include "base/5ed_system_types.h"
-#include "base/5ed_system_api.h"
 #include "core/5ed_font_interface.h"
-
-#include "base/5ed_profile.h"
-#include "base/5ed_command_map.h"
-
 #include "core/5ed_render_target.h"
 #include "core/5ed.h"
 #include "core/5ed_buffer_model.h"
@@ -58,7 +34,10 @@
 #include "core/5ed_log.h"
 #include "core/5ed_app_models.h"
 
-#include "base/5ed_lexer_cpp.h"
+// Defined in 5ed_api_implementation.cpp, which comes after the files that call them.
+Thread_Context* get_thread_context(Application_Links* app);
+Profile_Global_List* get_core_profile_list(Application_Links* app);
+void print_message(Application_Links* app, String_Const_u8 message);
 
 ////////////////////////////////
 

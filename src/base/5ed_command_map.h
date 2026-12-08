@@ -121,75 +121,8 @@ map_set_binding_l(m, map, BindFWrap_(F), InputEventKind_MouseMove, 0, ##__VA_ARG
 map_set_binding_l(m, map, BindFWrap_(F), InputEventKind_Core, (K), ##__VA_ARGS__, 0)
 
 
-u64
-mapping__key(Input_Event_Kind kind, u32 sub_code);
-Command_Map*
-mapping__alloc_map(Mapping *mapping);
-Command_Modified_Binding*
-mapping__alloc_modified_binding(Mapping *mapping);
-Command_Binding_List*
-mapping__alloc_binding_list(Mapping *mapping);
-Command_Binding_List*
-map__get_list(Command_Map *map, u64 key);
-Command_Binding_List*
-map__get_or_make_list(Mapping *mapping, Command_Map *map, u64 key);
-void
-mapping_init(Thread_Context *tctx, Mapping *mapping);
-void
-mapping_release(Thread_Context *tctx, Mapping *mapping);
-void
-map__init(Mapping *mapping, Command_Map *map, Command_Map_ID id);
-Command_Map*
-mapping_get_map(Mapping *mapping, Command_Map_ID id);
-Command_Map*
-mapping_get_or_make_map(Mapping *mapping, Command_Map_ID id);
-b32
-map_strict_match(Input_Modifier_Set *binding_mod_set, Input_Modifier_Set *event_mod_set, Key_Code skip_self_mod);
-b32
-map_loose_match(Input_Modifier_Set *binding_mod_set, Input_Modifier_Set *event_mod_set);
-Map_Event_Breakdown
-map_get_event_breakdown(Input_Event *event);
-Command_Binding
-map_get_binding_non_recursive(Command_Map *map, Input_Event *event, Binding_Match_Rule rule);
-Command_Binding
-map_get_binding_non_recursive(Command_Map *map, Input_Event *event);
-Command_Binding
-map_get_binding_recursive(Mapping *mapping, Command_Map *map, Input_Event *event, Binding_Match_Rule rule);
-Command_Binding
-map_get_binding_recursive(Mapping *mapping, Command_Map *map, Input_Event *event);
-void
-map_set_parent(Command_Map *map, Command_Map *parent);
-void
-map__command_add_trigger(Command_Map *map, Command_Binding binding, Command_Trigger *trigger);
-Input_Event
-map_trigger_as_event(Command_Trigger *trigger);
-Command_Trigger_List
-map_get_triggers_non_recursive(Mapping *mapping, Command_Map *map, Command_Binding binding);
-Command_Trigger_List
-map_get_triggers_recursive(Arena *arena, Mapping *mapping, Command_Map *map, Command_Binding binding);
-void
-map_set_binding(Mapping *mapping, Command_Map *map, Command_Binding binding, u32 code1, u32 code2, Input_Modifier_Set *mods);
-void
-map_set_binding_text_input(Command_Map *map, Command_Binding binding);
-Command_Binding
-map_get_binding_recursive(Mapping *mapping, Command_Map_ID map_id, Input_Event *event);
-Command_Trigger_List
-map_get_triggers_recursive(Arena *arena, Mapping *mapping, Command_Map_ID map_id, Command_Binding binding);
-void
-map_set_parent(Mapping *mapping, Command_Map *map, Command_Map_ID parent_id);
-void
-command_trigger_stringize_mods(Arena *arena, List_String_Const_u8 *list, Input_Modifier_Set *modifiers);
-void
-command_trigger_stringize(Arena *arena, List_String_Const_u8 *list, Command_Trigger *trigger);
-void
-map_set_binding_lv(Mapping *mapping, Command_Map *map,
-                   Command_Binding binding, u32 code1, u32 code2, va_list args);
 #if MAP_METADATA_ONLY
-void
-map_set_binding_l(Mapping *mapping, Command_Map *map, char *name, u32 code1, u32 code2, ...);
 #else
-void
-map_set_binding_l(Mapping *mapping, Command_Map *map, Custom_Command_Function *custom, u32 code1, u32 code2, ...);
 #endif
 
 #endif

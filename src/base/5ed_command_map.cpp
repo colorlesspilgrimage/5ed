@@ -1,13 +1,9 @@
-#include "base/5ed_base.h"
 
 /*
 5ed_command_map.cpp - Command management functions
 */
 
 // TOP
-
-
-
 
 Command_Binding::Command_Binding(){
     block_zero_struct(this);

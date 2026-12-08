@@ -9,6 +9,9 @@
 // A parse error fails the test.
 // The test calls no host API.
 
+#include "base/5ed_base.cpp"
+#include "custom/tests/5ed_project_file_stubs.cpp"
+#include "core/5ed_app_target.cpp"
 #include "custom/5ed_default_bindings.cpp"
 
 #include <sys/stat.h>

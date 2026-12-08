@@ -12,6 +12,8 @@
 // The file must match the string after every edit, after undo to each state
 // and after redo to each state.
 
+#include "base/5ed_base.cpp"
+#include "custom/tests/5ed_project_file_stubs.cpp"
 #include "core/5ed_app_target.cpp"
 
 #include <stdio.h>

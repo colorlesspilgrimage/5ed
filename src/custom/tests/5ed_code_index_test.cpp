@@ -12,6 +12,7 @@
 // counts per input with the golden file. FIVEED_GOLDEN_UPDATE=1 writes the
 // golden file. FIVEED_CODE_INDEX_DUMP=<file> also writes the full text.
 
+#include "core/tests/5ed_golden_core.cpp"
 #include "custom/5ed_default_include.cpp"
 
 // 5ed_default_bindings.cpp defines this for the real custom layer.
@@ -19,9 +20,6 @@ void
 custom_layer_init(Application_Links *app){
     (void)&set_all_default_hooks;
 }
-
-// src/core/tests/5ed_golden_core.cpp
-Application_Links golden_app_make(void);
 
 #include <stdio.h>
 #include <stdlib.h>

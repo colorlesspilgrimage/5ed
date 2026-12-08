@@ -1,9 +1,8 @@
 /*
- * Stubs for the project-file test and the command line test.
- * These tests do not link the platform layer.
+ * Stubs for the platform layer, for the tests. They have no platform layer.
+ * A test includes base/5ed_base.cpp, then this file, then core and custom.
  */
 // TOP
-#include "base/5ed_base.h"
 #include <stdlib.h>
 
 void system_error_box(char* msg)
