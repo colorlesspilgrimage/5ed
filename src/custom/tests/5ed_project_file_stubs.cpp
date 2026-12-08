@@ -96,6 +96,15 @@ i32 system_run_capture(char *cwd, char **argv, char **extra_env, u8 *input, u64 
                        u8 *out, u64 out_max, u64 *out_size, u8 *err, u64 err_max, u64 *err_size,
                        i32 *exit_code, i32 timeout_ms)
 { *out_size = 0; if (err_size != 0){ *err_size = 0; } *exit_code = 127; return 1; }
+
+b32 system_run_start(Run_Job *job)
+{ return {}; }
+
+b32 system_run_done(Run_Job *job)
+{ return {}; }
+
+void system_run_free(Run_Job *job)
+{}
 #endif
 
 b32 system_dirwatch_open(char *root, Dir_Watch *watch)
