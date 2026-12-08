@@ -88,6 +88,9 @@ CUSTOM_COMMAND_SIG(default_view_input_handler)
         if (agent != 0 && agent_handle_input(app, view, agent, &input)){
             continue;
         }
+        if (agent == 0){
+            agent_editor_input(app, &input);
+        }
         
         // NOTE(allen): Get binding
         if (implicit_map_function == 0){

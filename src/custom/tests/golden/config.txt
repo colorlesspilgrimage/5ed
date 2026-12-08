@@ -1,7 +1,7 @@
 parse config.5ed
   version none
   errors 0
-  assignments 37
+  assignments 39
   mapping[0] = string ""
   mode[0] = string "5ed"
   bind_by_physical_key[0] = bool false
@@ -26,6 +26,7 @@ parse config.5ed
   automatically_indent_text_on_save[0] = bool true
   automatically_save_changes_on_build[0] = bool true
   automatically_load_project[0] = bool false
+  reload_changed_files[0] = bool true
   indent_with_tabs[0] = bool false
   indent_width[0] = int 4 (0x00000004)
   default_tab_width[0] = int 4 (0x00000004)
@@ -38,6 +39,7 @@ parse config.5ed
   lalt_lctrl_is_altgr[0] = bool false
   default_compiler_sh[0] = string "g++"
   default_flags_sh[0] = string "-g"
+  agent_follow_edits[0] = bool false
   agents[0] = compound 2 {
     .claude = compound 1 {
       .command = string "claude"
@@ -72,6 +74,7 @@ messages:
   |  automatically_indent_text_on_save: "true"
   |  automatically_save_changes_on_build: "true"
   |  automatically_load_project: "false"
+  |  reload_changed_files: "true"
   |  indent_with_tabs: "false"
   |  indent_width: "4"
   |  default_tab_width: "4"
@@ -84,6 +87,7 @@ messages:
   |  lalt_lctrl_is_altgr: "false"
   |  default_compiler_sh: "g++"
   |  default_flags_sh: "-g"
+  |  agent_follow_edits: "false"
   |  agents: ""
   |   claude: ""
   |    command: "claude"
@@ -116,6 +120,7 @@ def_config
     automatically_indent_text_on_save = "true"
     automatically_save_changes_on_build = "true"
     automatically_load_project = "false"
+    reload_changed_files = "true"
     indent_with_tabs = "false"
     indent_width = "4"
     default_tab_width = "4"
@@ -128,6 +133,7 @@ def_config
     lalt_lctrl_is_altgr = "false"
     default_compiler_sh = "g++"
     default_flags_sh = "-g"
+    agent_follow_edits = "false"
     agents = ""
       claude = ""
         command = "claude"
@@ -158,6 +164,7 @@ getters
   automatically_indent_text_on_save: b32 1, u64 0, string "true"
   automatically_save_changes_on_build: b32 1, u64 0, string "true"
   automatically_load_project: b32 0, u64 0, string "false"
+  reload_changed_files: b32 1, u64 0, string "true"
   indent_with_tabs: b32 0, u64 0, string "false"
   indent_width: b32 1, u64 4, string "4"
   default_tab_width: b32 1, u64 4, string "4"
@@ -170,6 +177,7 @@ getters
   lalt_lctrl_is_altgr: b32 0, u64 0, string "false"
   default_compiler_sh: b32 1, u64 0, string "g++"
   default_flags_sh: b32 1, u64 0, string "-g"
+  agent_follow_edits: b32 0, u64 0, string "false"
   agents: b32 0, u64 0, string ""
 applied
   fcoder_mode 0

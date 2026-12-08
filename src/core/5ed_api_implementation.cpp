@@ -633,6 +633,75 @@ buffer_reopen(Application_Links *app, Buffer_ID buffer_id, Buffer_Reopen_Flag fl
     return(result);
 }
 
+// Makes the text of the buffer the text of its file, as one edit. The edit covers only what lies
+// between the start and the end that the two texts share, so cursors outside it stay where they
+// are, and undo brings the old text back. The buffer then counts as unchanged since the load.
+// The caller decides whether to do this when the buffer has unsaved edits: this function does it
+// either way. *changed is the range of the new text that the old text did not have.
+Buffer_Reload_Result
+buffer_reload_from_disk(Application_Links *app, Buffer_ID buffer_id, Range_i64 *changed)
+{
+    Models *models = api_models(app);
+    Thread_Context *tctx = app->tctx;
+    Scratch_Block scratch(tctx);
+    Editing_File *file = api_file(app, buffer_id);
+    Buffer_Reload_Result result = BufferReloadResult_Failed;
+    *changed = Ii64(0, 0);
+    if (file != 0 && file->canon.name_size > 0){
+        Plat_Handle handle = {};
+        if (system_load_handle(scratch, (char*)file->canon.name_space, &handle)){
+            File_Attributes attributes = system_load_attributes(handle);
+            u8 *text = push_array(scratch, u8, attributes.size + 1);
+            b32 loaded = system_load_file(handle, (char*)text, (u32)attributes.size);
+            system_load_close(handle);
+            if (loaded){
+                i64 new_size = (i64)attributes.size;
+                i64 old_size = buffer_size(&file->state.buffer);
+                String_Const_u8 old_text = buffer_stringify(scratch, &file->state.buffer, Ii64(0, old_size));
+                u8 *old = old_text.str;
+                
+                i64 start = 0;
+                while (start < old_size && start < new_size && old[start] == text[start]){
+                    start += 1;
+                }
+                i64 end_shared = 0;
+                while (end_shared < old_size - start && end_shared < new_size - start &&
+                       old[old_size - 1 - end_shared] == text[new_size - 1 - end_shared]){
+                    end_shared += 1;
+                }
+                
+                // Do not cut a UTF-8 character: the edit starts and ends where a character does.
+                // A continuation byte is 10xxxxxx.
+                while (start > 0 &&
+                       ((start < old_size && (old[start] & 0xc0) == 0x80) ||
+                        (start < new_size && (text[start] & 0xc0) == 0x80))){
+                    start -= 1;
+                }
+                while (end_shared > 0 &&
+                       ((old_size - end_shared < old_size && (old[old_size - end_shared] & 0xc0) == 0x80) ||
+                        (new_size - end_shared < new_size && (text[new_size - end_shared] & 0xc0) == 0x80))){
+                    end_shared -= 1;
+                }
+                
+                if (start == old_size && start == new_size){
+                    result = BufferReloadResult_Unchanged;
+                }
+                else{
+                    Range_i64 old_range = Ii64(start, old_size - end_shared);
+                    String_Const_u8 middle = SCu8(text + start, new_size - end_shared - start);
+                    Edit_Behaviors behaviors = get_active_edit_behaviors(models, file);
+                    edit_single(tctx, models, file, old_range, middle, behaviors);
+                    *changed = Ii64(start, new_size - end_shared);
+                    result = BufferReloadResult_Reloaded;
+                }
+                file_clear_dirty_flags(file);
+                file->attributes = attributes;
+            }
+        }
+    }
+    return(result);
+}
+
 // The view after (or before) view_id in panel order whose access flags
 // include access. An invalid view_id starts at the first (or last) panel.
 function View_ID

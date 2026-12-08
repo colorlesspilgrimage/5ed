@@ -27,6 +27,8 @@ File_Attributes system_quick_file_attributes(Arena* scratch, String_Const_u8 fil
 { return {}; }
 #endif
 
+// The reload test reads real files and gives its own versions of these four.
+#if !defined(FIVEED_TEST_LOAD_FILES)
 b32 system_load_handle(Arena* scratch, char* file_name, Plat_Handle* out)
 { return {}; }
 
@@ -38,6 +40,7 @@ b32 system_load_file(Plat_Handle handle, char* buffer, u32 size)
 
 b32 system_load_close(Plat_Handle handle)
 { return {}; }
+#endif
 
 File_Attributes system_save_file(Arena* scratch, char* file_name, String_Const_u8 data)
 { return {}; }

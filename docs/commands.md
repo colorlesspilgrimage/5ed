@@ -5,12 +5,13 @@ The test `check-docs` fails when it is out of date.
 
 Every command can be run by name from the command lister (`Alt+X`). The third column shows its keys in the shipped `bindings.5ed`.
 
-249 commands.
+251 commands.
 
 | Command | Default keys | What it does |
 | --- | --- | --- |
 | `agent_close` | `Control+Shift+W` | Closes the agent pane that is active: ends its program and closes its panel and buffer. |
 | `agent_copy_screen` | `Control+Shift+C` | In an agent pane, copies the text on the screen to the clipboard. This is the lines you see, which is the history if you scrolled back. |
+| `agent_follow_toggle` | `Control+Shift+F` | Turns follow mode on or off. With follow on, the editor panel shows the file an agent changed last, at the change, until you press a key or click in an editor panel. |
 | `agent_open` | `Alt+A`, `Alt+A` | Opens an interactive list of the agents in config.5ed and starts the one you choose in a panel on the right. An agent that is already running is shown again, not started twice. |
 | `agent_open_1` |  | Opens the first agent of config.5ed in a panel, as agent_open does, without the list. |
 | `agent_open_2` |  | Opens the second agent of config.5ed in a panel, as agent_open does, without the list. |
@@ -52,7 +53,7 @@ Every command can be run by name from the command lister (`Alt+X`). The third co
 | `cursor_mark_swap` | `Control+M` | Swaps the position of the cursor and the mark. |
 | `cut` | `Control+X` | Cut the text in the range from the cursor to the mark onto the clipboard. |
 | `decrease_face_size` |  | Decrease the size of the face used by the current buffer. |
-| `default_file_externally_modified` |  | Notes the external modification of attached files by printing a message. |
+| `default_file_externally_modified` |  | Responds to a file that changed on disk: reloads its buffer when the buffer has no unsaved changes and reload_changed_files is true, and otherwise prints a message. |
 | `default_startup` |  | Default command for responding to a startup event |
 | `default_try_exit` |  | Default command for responding to a try-exit event |
 | `default_view_input_handler` |  | Input consumption loop for default view behavior |
@@ -190,6 +191,7 @@ Every command can be run by name from the command lister (`Alt+X`). The third co
 | `redo` | `Control+Y` | Advances forwards through the undo history of the current buffer. |
 | `redo_all_buffers` |  | Advances forward through the undo history in the buffer containing the most recent regular edit. |
 | `rename_file_query` |  | Queries the user for a new name and renames the file of the current buffer, altering the buffer's name too. |
+| `reload_from_disk` |  | Replaces the text of the active buffer with the text of its file on disk. This is one edit: undo brings your text back, even unsaved edits. |
 | `reopen` | `Control+Shift+O` | Reopen the current buffer from the hard drive. |
 | `replace_in_all_buffers` |  | Queries the user for a needle and string. Replaces all occurences of needle with string in all editable buffers. |
 | `replace_in_buffer` |  | Queries the user for a needle and string. Replaces all occurences of needle with string in the active buffer. |
