@@ -42,6 +42,11 @@ endforeach()
 # It builds the headless tests only. It is for machines without the -dev packages.
 option(FIVEED_GUI "Build the 5ed executable (needs X11, OpenGL, FreeType)" ON)
 
+# FIVEED_WAYLAND=ON adds the Wayland backend (needs wayland-client, wayland-egl, EGL,
+# xkbcommon, wayland-protocols and wayland-scanner). The window backend is chosen at
+# start: see WAYLAND_PLAN.md. The default build is X11 only.
+option(FIVEED_WAYLAND "Build the Wayland window backend" OFF)
+
 find_package(Threads REQUIRED)
 if(FIVEED_GUI)
     find_package(X11 REQUIRED COMPONENTS Xfixes)
@@ -110,6 +115,33 @@ add_executable(5ed src/5ed.cpp)
 target_include_directories(5ed PRIVATE ${CMAKE_BINARY_DIR}/generated)
 target_link_libraries(5ed PRIVATE 5ed_common
     X11::X11 X11::Xfixes OpenGL::GL Freetype::Freetype m)
+
+if(FIVEED_WAYLAND)
+    enable_language(C)
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(FIVEED_WL REQUIRED IMPORTED_TARGET wayland-client wayland-egl egl xkbcommon)
+    pkg_get_variable(FIVEED_WL_PROTOCOLS_DIR wayland-protocols pkgdatadir)
+    find_program(FIVEED_WAYLAND_SCANNER wayland-scanner REQUIRED)
+    if(NOT FIVEED_WL_PROTOCOLS_DIR)
+        message(FATAL_ERROR "FIVEED_WAYLAND=ON needs the wayland-protocols package")
+    endif()
+    # The protocol glue is generated at build time. xdg-shell is the window protocol.
+    set(FIVEED_WL_GEN ${CMAKE_BINARY_DIR}/wayland)
+    file(MAKE_DIRECTORY ${FIVEED_WL_GEN})
+    set(FIVEED_XDG_XML ${FIVEED_WL_PROTOCOLS_DIR}/stable/xdg-shell/xdg-shell.xml)
+    add_custom_command(
+        OUTPUT ${FIVEED_WL_GEN}/xdg-shell-client-protocol.h ${FIVEED_WL_GEN}/xdg-shell-protocol.c
+        COMMAND ${FIVEED_WAYLAND_SCANNER} client-header ${FIVEED_XDG_XML} ${FIVEED_WL_GEN}/xdg-shell-client-protocol.h
+        COMMAND ${FIVEED_WAYLAND_SCANNER} private-code ${FIVEED_XDG_XML} ${FIVEED_WL_GEN}/xdg-shell-protocol.c
+        DEPENDS ${FIVEED_XDG_XML}
+        VERBATIM)
+    add_library(5ed_wayland_protocols STATIC ${FIVEED_WL_GEN}/xdg-shell-protocol.c)
+    target_include_directories(5ed_wayland_protocols PRIVATE ${FIVEED_WL_GEN})
+    target_link_libraries(5ed_wayland_protocols PRIVATE PkgConfig::FIVEED_WL)
+    target_compile_definitions(5ed PRIVATE FIVEED_WAYLAND=1)
+    target_include_directories(5ed PRIVATE ${FIVEED_WL_GEN})
+    target_link_libraries(5ed PRIVATE 5ed_wayland_protocols PkgConfig::FIVEED_WL)
+endif()
 endif()
 
 ################################################################################
@@ -261,6 +293,18 @@ add_executable(test_keysym EXCLUDE_FROM_ALL
     src/platform/linux/tests/5ed_keysym_test.cpp)
 target_link_libraries(test_keysym PRIVATE 5ed_common)
 
+# xkb key table test: the tables of linux_5ed_xkb.cpp from keymaps made with xkbcommon. Only where
+# xkbcommon is installed. Not part of ALL.
+find_package(PkgConfig QUIET)
+if(PkgConfig_FOUND)
+    pkg_check_modules(FIVEED_XKB QUIET IMPORTED_TARGET xkbcommon)
+endif()
+if(FIVEED_XKB_FOUND)
+    add_executable(test_xkb EXCLUDE_FROM_ALL
+        src/platform/linux/tests/5ed_xkb_test.cpp)
+    target_link_libraries(test_xkb PRIVATE 5ed_common PkgConfig::FIVEED_XKB)
+endif()
+
 # Git model test: parsers on canned output, then real repositories in a temporary directory. Not part of ALL.
 add_executable(test_git EXCLUDE_FROM_ALL
     src/custom/tests/5ed_git_test.cpp)
@@ -372,6 +416,12 @@ if(FIVEED_GUI)
             COMMAND ${PROJECT_SOURCE_DIR}/scripts/smoke-gui.sh ${CMAKE_BINARY_DIR})
         set_tests_properties(gui-smoke PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 240)
     endif()
+    if(FIVEED_WAYLAND)
+        # Wayland smoke test: starts 5ed in headless weston. Skipped without weston.
+        add_test(NAME wayland-smoke
+            COMMAND ${PROJECT_SOURCE_DIR}/scripts/smoke-wayland.sh ${CMAKE_BINARY_DIR})
+        set_tests_properties(wayland-smoke PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+    endif()
     add_test(NAME check-opengl
         COMMAND ${PROJECT_SOURCE_DIR}/scripts/check-opengl.sh ${PROJECT_SOURCE_DIR})
     add_test(NAME test-check-opengl
@@ -381,6 +431,10 @@ if(FIVEED_GUI)
     add_test(NAME icon COMMAND test_icon)
     add_test(NAME pty COMMAND test_pty)
     add_test(NAME keysym COMMAND test_keysym)
+    if(FIVEED_XKB_FOUND)
+        add_dependencies(build-tests test_xkb)
+        add_test(NAME xkb COMMAND test_xkb)
+    endif()
     add_test(NAME run COMMAND test_run)
     add_test(NAME git COMMAND test_git)
     add_test(NAME dirwatch COMMAND test_dirwatch)

@@ -151,6 +151,11 @@ glx_destroy_context_proc(Display *dpy, GLXContext ctx){
     glXDestroyContext(dpy, ctx);
 }
 
+internal void*
+x11_gl_proc(const char* name){
+    return((void*)glXGetProcAddressARB((const GLubyte*)name));
+}
+
 internal b32
 glx_create_context(GLXFBConfig fb_config){
     glXCreateContextAttribsARB_Function *glXCreateContextAttribsARB = 0;
@@ -185,7 +190,7 @@ glx_create_context(GLXFBConfig fb_config){
                          glx_make_current_proc, glx_destroy_context_proc);
         return false;
     }
-    if (!linux_gl_load_procs()){
+    if (!linux_gl_load_procs(x11_gl_proc)){
         linux_gl_clear_procs();
         XSetErrorHandler(&glx_error_handler);
         glx_fail_cleanup(x11vars.dpy, old_handler, ctx, 1,
@@ -627,20 +632,6 @@ linux_clipboard_recv(XSelectionEvent* ev) {
     }
 }
 
-String_Const_u8
-system_get_clipboard(Arena* arena, i32 /*index*/){
-    // TODO(inso): index?
-    return(push_string_copy(arena, linuxvars.clipboard_contents));
-}
-
-void
-system_post_clipboard(String_Const_u8 str, i32 /*index*/){
-    // TODO(inso): index?
-    linalloc_clear(&linuxvars.clipboard_arena);
-    linuxvars.clipboard_contents = push_u8_stringf(&linuxvars.clipboard_arena, "%.*s", string_expand(str));
-    XSetSelectionOwner(x11vars.dpy, x11vars.atom_CLIPBOARD, x11vars.win, CurrentTime);
-}
-
 internal String_Const_u8
 linux_filter_text(Arena* arena, u8* buf, int len) {
     u8* const result = push_array(arena, u8, len);
@@ -991,21 +982,21 @@ linux_handle_x11_events() {
 // The window_* functions.
 
 internal void
-window_init(int argc, char** argv, Plat_Settings* settings){
+x11_window_init(int argc, char** argv, Plat_Settings* settings){
     x11_init(argc, argv, settings);
     linux_keycode_init();
 }
 
 // The file descriptor that becomes readable when the window system has events.
 internal int
-window_event_fd(void){
+x11_window_event_fd(void){
     return(ConnectionNumber(x11vars.dpy));
 }
 
 // The pixel scale: the larger of the horizontal and vertical dots per inch of
 // the screen, over 96.
 internal f32
-window_get_scale(void){
+x11_window_get_scale(void){
     int scr = DefaultScreen(x11vars.dpy);
     int dw = DisplayWidth(x11vars.dpy, scr);
     int dh = DisplayHeight(x11vars.dpy, scr);
@@ -1018,18 +1009,18 @@ window_get_scale(void){
 }
 
 internal void
-window_show_cursor(i32 show){
+x11_window_show_cursor(i32 show){
     XDefineCursor(x11vars.dpy, x11vars.win, show ? None : x11vars.hidden_cursor);
 }
 
 internal b32
-window_set_fullscreen(b32 full_screen){
+x11_window_set_fullscreen(b32 full_screen){
     linux_window_fullscreen(full_screen ? WM_STATE_ADD : WM_STATE_DEL);
     return true;
 }
 
 internal b32
-window_is_fullscreen(void){
+x11_window_is_fullscreen(void){
     b32 result = 0;
     
     // NOTE(inso): This will get the "true" state of fullscreen,
@@ -1055,39 +1046,44 @@ window_is_fullscreen(void){
 }
 
 internal b32
-window_has_pending_events(void){
+x11_window_has_pending_events(void){
     return XEventsQueued(x11vars.dpy, QueuedAlready) != 0;
 }
 
 internal void
-window_handle_events(void){
+x11_window_handle_events(void){
     linux_handle_x11_events();
 }
 
 // True when the window system does not announce clipboard changes.
 internal b32
-window_clipboard_needs_poll(void){
+x11_window_clipboard_needs_poll(void){
     return !x11vars.has_xfixes;
 }
 
 internal void
-window_request_clipboard(void){
+x11_window_set_clipboard_owner(void){
+    XSetSelectionOwner(x11vars.dpy, x11vars.atom_CLIPBOARD, x11vars.win, CurrentTime);
+}
+
+internal void
+x11_window_request_clipboard(void){
     XConvertSelection(x11vars.dpy, x11vars.atom_CLIPBOARD, x11vars.atom_UTF8_STRING, x11vars.atom_CLIPBOARD, x11vars.win, CurrentTime);
 }
 
 internal void
-window_set_title(char* title){
+x11_window_set_title(char* title){
     XStoreName(x11vars.dpy, x11vars.win, title);
 }
 
 internal void
-window_set_cursor(Application_Mouse_Cursor cursor){
+x11_window_set_cursor(Application_Mouse_Cursor cursor){
     if (linuxvars.cursor_show){
         XDefineCursor(x11vars.dpy, x11vars.win, x11vars.xcursors[cursor]);
     }
 }
 
 internal void
-window_swap_buffers(void){
+x11_window_swap_buffers(void){
     glXSwapBuffers(x11vars.dpy, x11vars.win);
 }

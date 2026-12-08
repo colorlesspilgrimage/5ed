@@ -71,3 +71,32 @@ jobs:
 
       - name: Test
         run: ctest --test-dir build --output-on-failure
+
+  # The Wayland backend (FIVEED_WAYLAND=ON). It builds with the same warnings as
+  # the default build and runs the tests and the smoke test in headless weston.
+  wayland:
+    name: Wayland backend
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            g++ cmake make binutils pkg-config \
+            libx11-dev libxfixes-dev libgl-dev libfreetype-dev \
+            libxtst-dev xvfb libgl1-mesa-dri \
+            libwayland-dev wayland-protocols libxkbcommon-dev libegl-dev \
+            libegl1-mesa-dev xkb-data weston libegl1 libgles2
+
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DFIVEED_WAYLAND=ON
+
+      - name: Build
+        run: |
+          cmake --build build -j"$(nproc)"
+          cmake --build build --target build-tests -j"$(nproc)"
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure

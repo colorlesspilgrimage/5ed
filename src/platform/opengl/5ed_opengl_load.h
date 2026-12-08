@@ -54,16 +54,21 @@ FIVEED_GL_OPTIONAL(FIVEED_GL_PTR)
 FIVEED_GL_REQUIRED(FIVEED_GL_PTR)
 #undef FIVEED_GL_PTR
 
+// Returns the address of an OpenGL function by name, or null. The window backend
+// supplies it: glXGetProcAddressARB for X11, eglGetProcAddress for Wayland.
+typedef void *Gl_Proc_Getter(const char *name);
+
 #define FIVEED_LOAD_REQUIRED(name, ret, args) \
-    fiveed_##name = (fiveed_##name##_Function *)glXGetProcAddressARB((const GLubyte *)#name); \
+    fiveed_##name = (fiveed_##name##_Function *)get_proc(#name); \
     if (fiveed_##name == 0){ return false; }
 
 #define FIVEED_LOAD_OPTIONAL(name, ret, args) \
-    fiveed_##name = (fiveed_##name##_Function *)glXGetProcAddressARB((const GLubyte *)#name)
+    fiveed_##name = (fiveed_##name##_Function *)get_proc(#name)
 
-// Call this only after glXMakeCurrent. A null optional pointer is valid.
+// Call this only after the context is current (glXMakeCurrent or eglMakeCurrent).
+// A null optional pointer is valid.
 internal b32
-linux_gl_load_procs(void){
+linux_gl_load_procs(Gl_Proc_Getter *get_proc){
     FIVEED_GL_REQUIRED(FIVEED_LOAD_REQUIRED);
     FIVEED_GL_OPTIONAL(FIVEED_LOAD_OPTIONAL);
     return true;

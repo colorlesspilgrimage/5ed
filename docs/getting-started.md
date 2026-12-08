@@ -14,6 +14,8 @@ Then, from the source directory:
 
 Without `-DCMAKE_BUILD_TYPE` you get a Debug build. The build copies `ship_files/` (fonts, themes, `config.5ed`, `bindings.5ed`) beside the executable, so `./build/5ed` runs from the build folder.
 
+To build the Wayland window backend too, add `-DFIVEED_WAYLAND=ON` and install `libwayland-dev wayland-protocols libxkbcommon-dev libegl-dev`. It is off by default and the default build is X11 only. A build with it chooses at start: Wayland when `WAYLAND_DISPLAY` is set, else X11. Set `FIVEED_BACKEND=x11` or `FIVEED_BACKEND=wayland` to force one. The Wayland backend is a work in progress: it has a window, keyboard and mouse, but no clipboard, cursor shapes, scaling or input method yet (see `WAYLAND_PLAN.md`).
+
 5ed needs an X server with GLX and OpenGL 3.3 core. When it cannot start (no GLX, no X Input, no fallback font) it prints `Fatal Error: <text>` to standard error and exits with status 1. There is no error dialog.
 
 ## Install

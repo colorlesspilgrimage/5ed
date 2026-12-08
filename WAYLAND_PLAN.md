@@ -124,11 +124,11 @@ Each stage must leave the tree building and the X11 editor launching.
 - Option: use xkbcommon in the X11 backend too (`xkb_x11_keymap_new_from_device`). That gives one key path. Test it under Xvfb first.
 - Add a test that maps known keysyms to `Key_Code` without a display. Done: `linux_5ed_keysym.cpp` holds the display-free tables and `test_keysym` tests them. The X11 backend calls them.
 
-### Stage 3: Wayland backend, window only
+### Stage 3: Wayland backend, window only (done; input untested in a real compositor)
 
 - `linux_5ed_wayland.cpp`: connect, registry, `xdg_toplevel`, EGL context (3.3 core), `eglSwapBuffers`, resize, close, title.
-- Keyboard through xkbcommon with timerfd repeat. Pointer buttons, motion, wheel.
-- Backend choice at start. Fall back to X11 when the Wayland connect fails.
+- Keyboard through xkbcommon with key repeat from the step timer (no timerfd: `system_now_time` and `linux_schedule_step`). Pointer buttons, motion, wheel.
+- Backend choice at start (`window_init`): `FIVEED_BACKEND=wayland|x11` forces one (a forced Wayland with no compositor is fatal). Otherwise Wayland is tried first when `WAYLAND_DISPLAY` is set, and X11 is the fallback.
 - Needs a Wayland session to test. Use a headless compositor (`weston --backend=headless`, `sway` with `WLR_BACKENDS=headless`) in CI. Rendering needs a software EGL (`mesa` llvmpipe).
 
 ### Stage 4: clipboard, cursor, scale, text input
