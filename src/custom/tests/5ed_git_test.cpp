@@ -402,6 +402,259 @@ test_odd_names(void){
     git_free(&git);
 }
 
+
+////////////////////////////////
+// Changes
+
+function std::string
+read_text(const std::string &path){
+    FILE *f = fopen(path.c_str(), "rb");
+    std::string out;
+    if (f != 0){
+        char buffer[4096];
+        size_t n;
+        while ((n = fread(buffer, 1, sizeof(buffer), f)) > 0){
+            out.append(buffer, n);
+        }
+        fclose(f);
+    }
+    return(out);
+}
+
+function bool
+exists(const std::string &path){
+    return(access(path.c_str(), F_OK) == 0);
+}
+
+function std::string
+git_out(const std::string &args){
+    std::string command = "cd '" + root_dir + "/ops' && GIT_CONFIG_GLOBAL=/dev/null git " + args + " 2>&1";
+    FILE *p = popen(command.c_str(), "r");
+    std::string out;
+    if (p != 0){
+        char buffer[4096];
+        size_t n;
+        while ((n = fread(buffer, 1, sizeof(buffer), p)) > 0){
+            out.append(buffer, n);
+        }
+        pclose(p);
+    }
+    return(out);
+}
+
+function void
+test_changes(void){
+    sh("git init -q -b main ops && cd ops && printf 'one\\n' > a.txt && printf 'two\\n' > b.txt && printf 'three\\n' > c.txt && "
+       "git add . && git commit -q -m 'initial'");
+    std::string dir = root_dir + "/ops";
+    Git_State git = {};
+    Git_Result r;
+
+    // Stage and unstage a modified file.
+    sh("cd ops && printf 'more\\n' >> a.txt");
+    git_refresh(&git, (char*)dir.c_str());
+    check_file(&git, "a.txt", '.', 'M', GitFile_Tracked);
+    if (!git_op_stage(&git, find_file(&git, "a.txt"), &r)){ FAIL("stage: %s", r.message); }
+    check_eq("stage command", r.command, "git add -- a.txt");
+    git_refresh(&git, (char*)dir.c_str());
+    check_file(&git, "a.txt", 'M', '.', GitFile_Tracked);
+    if (!git_op_unstage(&git, find_file(&git, "a.txt"), &r)){ FAIL("unstage: %s", r.message); }
+    git_refresh(&git, (char*)dir.c_str());
+    check_file(&git, "a.txt", '.', 'M', GitFile_Tracked);
+
+    // A new file, and a file with a space.
+    sh("cd ops && printf 'n\\n' > n.txt && printf 's\\n' > 'with space.txt'");
+    git_refresh(&git, (char*)dir.c_str());
+    check_int("files", git.file_count, 3);
+    git_op_stage(&git, find_file(&git, "n.txt"), &r);
+    git_op_stage(&git, find_file(&git, "with space.txt"), &r);
+    git_refresh(&git, (char*)dir.c_str());
+    check_file(&git, "n.txt", 'A', '.', GitFile_Tracked);
+    check_file(&git, "with space.txt", 'A', '.', GitFile_Tracked);
+    git_op_unstage(&git, find_file(&git, "n.txt"), &r);
+    git_refresh(&git, (char*)dir.c_str());
+    check_file(&git, "n.txt", '?', '?', GitFile_Untracked);
+
+    // Everything.
+    if (!git_op_stage_all(&git, &r)){ FAIL("stage all: %s", r.message); }
+    git_refresh(&git, (char*)dir.c_str());
+    check_file(&git, "a.txt", 'M', '.', GitFile_Tracked);
+    check_file(&git, "n.txt", 'A', '.', GitFile_Tracked);
+    if (!git_op_unstage_all(&git, &r)){ FAIL("unstage all: %s", r.message); }
+    git_refresh(&git, (char*)dir.c_str());
+    check_file(&git, "a.txt", '.', 'M', GitFile_Tracked);
+    check_file(&git, "n.txt", '?', '?', GitFile_Untracked);
+
+    // Discard: a modified file goes back, a new file goes away, a staged new file goes away.
+    git_op_discard(&git, find_file(&git, "a.txt"), &r);
+    check_eq("discarded a.txt", read_text(dir + "/a.txt"), "one\n");
+    git_op_discard(&git, find_file(&git, "n.txt"), &r);
+    if (exists(dir + "/n.txt")){ FAIL("discard of an untracked file left it"); }
+    git_refresh(&git, (char*)dir.c_str());
+    git_op_stage(&git, find_file(&git, "with space.txt"), &r);
+    git_refresh(&git, (char*)dir.c_str());
+    git_op_discard(&git, find_file(&git, "with space.txt"), &r);
+    if (exists(dir + "/with space.txt")){ FAIL("discard of a staged new file left it"); }
+    git_refresh(&git, (char*)dir.c_str());
+    check_int("clean after the discards", git.file_count, 0);
+
+    // A file with staged and work tree changes: discard takes both.
+    sh("cd ops && printf 'x\\n' >> b.txt && git add b.txt && printf 'y\\n' >> b.txt");
+    git_refresh(&git, (char*)dir.c_str());
+    check_file(&git, "b.txt", 'M', 'M', GitFile_Tracked);
+    git_op_discard(&git, find_file(&git, "b.txt"), &r);
+    check_eq("discarded MM", read_text(dir + "/b.txt"), "two\n");
+    git_refresh(&git, (char*)dir.c_str());
+    check_int("clean after MM", git.file_count, 0);
+
+    // A staged rename: discard puts the old file back.
+    sh("cd ops && git mv c.txt renamed.txt");
+    git_refresh(&git, (char*)dir.c_str());
+    Git_File *renamed = find_file(&git, "renamed.txt");
+    if (renamed == 0){ FAIL("rename is not listed"); }
+    else{
+        check_eq("rename source", str(renamed->orig), "c.txt");
+        git_op_discard(&git, renamed, &r);
+        if (!exists(dir + "/c.txt") || exists(dir + "/renamed.txt")){ FAIL("discard of a rename: %s", r.message); }
+    }
+    git_refresh(&git, (char*)dir.c_str());
+    check_int("clean after the rename", git.file_count, 0);
+
+    // Unstage of a rename restores both paths in the index.
+    sh("cd ops && git mv c.txt renamed.txt");
+    git_refresh(&git, (char*)dir.c_str());
+    renamed = find_file(&git, "renamed.txt");
+    if (renamed != 0){
+        git_op_unstage(&git, renamed, &r);
+        git_refresh(&git, (char*)dir.c_str());
+        check_file(&git, "c.txt", '.', 'D', GitFile_Tracked);
+        check_file(&git, "renamed.txt", '?', '?', GitFile_Untracked);
+    }
+    sh("cd ops && mv renamed.txt c.txt");
+
+    // Commit: a summary and a description, with characters that a shell would eat.
+    sh("cd ops && printf 'more\\n' >> a.txt");
+    git_refresh(&git, (char*)dir.c_str());
+    git_op_stage(&git, find_file(&git, "a.txt"), &r);
+    const char *summary = "Second \"commit\" with $HOME and `ticks`";
+    const char *description = "A line.\nAnother line with 'quotes'.";
+    if (!git_op_commit(&git, SCu8((u8*)summary), SCu8((u8*)description), &r)){ FAIL("commit: %s", r.message); }
+    git_refresh(&git, (char*)dir.c_str());
+    check_int("commits", git.commit_count, 2);
+    if (git.commit_count == 2){
+        check_eq("summary", str(git.commits[0].subject), summary);
+    }
+    check_eq("full message", git_out("log -1 --format=%B"), std::string(summary) + "\n\n" + description + "\n\n");
+    check_int("clean after the commit", git.file_count, 0);
+    // An empty summary does not commit.
+    sh("cd ops && printf 'again\\n' >> a.txt");
+    git_refresh(&git, (char*)dir.c_str());
+    git_op_stage(&git, find_file(&git, "a.txt"), &r);
+    if (git_op_commit(&git, SCu8((u8*)"  "), SCu8(), &r)){ FAIL("an empty summary committed"); }
+    // Nothing staged: git says so.
+    git_op_unstage(&git, find_file(&git, "a.txt") ? find_file(&git, "a.txt") : 0, &r);
+
+    // Amend keeps the message and takes the staged change.
+    git_refresh(&git, (char*)dir.c_str());
+    git_op_stage(&git, find_file(&git, "a.txt"), &r);
+    std::string before = git_out("rev-parse HEAD");
+    if (!git_op_amend(&git, &r)){ FAIL("amend: %s", r.message); }
+    check_eq("amend keeps one commit", git_out("rev-list --count HEAD"), "2\n");
+    if (git_out("rev-parse HEAD") == before){ FAIL("amend did not change the commit"); }
+    check_eq("amend keeps the message", git_out("log -1 --format=%s"), std::string(summary) + "\n");
+    check_eq("amended content", read_text(dir + "/a.txt"), "one\nmore\nagain\n");
+
+    // Ignore.
+    sh("cd ops && mkdir -p build && printf 'o\\n' > build/out.o && printf 'k\\n' > 'star*.txt'");
+    git_refresh(&git, (char*)dir.c_str());
+    Git_File *out = find_file(&git, "build/out.o");
+    if (out == 0){ FAIL("build/out.o is not listed"); }
+    else{
+        if (!git_op_ignore(&git, out, &r)){ FAIL("ignore: %s", r.message); }
+    }
+    Git_File *star = find_file(&git, "star*.txt");
+    if (star != 0){
+        git_op_ignore(&git, star, &r);
+    }
+    check_eq("gitignore", read_text(dir + "/.gitignore"), "/build/out.o\n/star\\*.txt\n");
+    git_refresh(&git, (char*)dir.c_str());
+    if (find_file(&git, "build/out.o") != 0 || find_file(&git, "star*.txt") != 0){ FAIL("ignored files are still listed"); }
+    check_file(&git, ".gitignore", '?', '?', GitFile_Untracked);
+    // A tracked file is refused.
+    sh("cd ops && printf 'z\\n' >> a.txt");
+    git_refresh(&git, (char*)dir.c_str());
+    if (git_op_ignore(&git, find_file(&git, "a.txt"), &r)){ FAIL("ignore of a tracked file succeeded"); }
+
+    // The files of a commit.
+    git_refresh(&git, (char*)dir.c_str());
+    Arena scratch = make_arena_system(KB(64));
+    if (git.commit_count == 2){
+        i32 count = 0;
+        Git_File *files = git_commit_files(&scratch, &git, &git.commits[1], &count);
+        check_int("root commit files", count, 3);
+        if (count == 3){
+            check_eq("root file 0", str(files[0].path), "a.txt");
+            check_int("root file letter", files[0].x, 'A');
+        }
+        files = git_commit_files(&scratch, &git, &git.commits[0], &count);
+        check_int("second commit files", count, 1);
+        if (count == 1){
+            check_eq("second commit file", str(files[0].path), "a.txt");
+            check_int("second commit letter", files[0].x, 'M');
+            std::string text = str(git_text_commit_file(&scratch, &git, &git.commits[0], &files[0]));
+            if (text.find("+more") == std::string::npos || text.find("+again") == std::string::npos){ FAIL("commit file diff: '%s'", text.c_str()); }
+        }
+    }
+    // A rename in a commit.
+    sh("cd ops && git add -A && git commit -q -m x && git mv b.txt moved.txt && git commit -q -m 'rename it'");
+    git_refresh(&git, (char*)dir.c_str());
+    {
+        i32 count = 0;
+        Git_File *files = git_commit_files(&scratch, &git, &git.commits[0], &count);
+        check_int("rename commit files", count, 1);
+        if (count == 1){
+            check_int("rename letter", files[0].x, 'R');
+            check_eq("rename new path", str(files[0].path), "moved.txt");
+            check_eq("rename old path", str(files[0].orig), "b.txt");
+        }
+    }
+    linalloc_clear(&scratch);
+    git_free(&git);
+}
+
+function void
+test_changes_without_commits(void){
+    sh("git init -q -b main fresh && cd fresh && printf 'a\\n' > a.txt && printf 'b\\n' > b.txt");
+    std::string dir = root_dir + "/fresh";
+    Git_State git = {};
+    Git_Result r;
+    git_refresh(&git, (char*)dir.c_str());
+    check_int("no commits", git.no_commits, 1);
+    if (!git_op_stage(&git, find_file(&git, "a.txt"), &r)){ FAIL("stage in a fresh repo: %s", r.message); }
+    git_refresh(&git, (char*)dir.c_str());
+    check_file(&git, "a.txt", 'A', '.', GitFile_Tracked);
+    if (!git_op_unstage(&git, find_file(&git, "a.txt"), &r)){ FAIL("unstage in a fresh repo: %s", r.message); }
+    git_refresh(&git, (char*)dir.c_str());
+    check_file(&git, "a.txt", '?', '?', GitFile_Untracked);
+    git_op_stage_all(&git, &r);
+    git_refresh(&git, (char*)dir.c_str());
+    if (!git_op_unstage_all(&git, &r)){ FAIL("unstage all in a fresh repo: %s", r.message); }
+    git_refresh(&git, (char*)dir.c_str());
+    check_file(&git, "b.txt", '?', '?', GitFile_Untracked);
+    git_op_stage(&git, find_file(&git, "b.txt"), &r);
+    git_refresh(&git, (char*)dir.c_str());
+    if (!git_op_discard(&git, find_file(&git, "b.txt"), &r)){ FAIL("discard in a fresh repo: %s", r.message); }
+    if (exists(dir + "/b.txt")){ FAIL("discard in a fresh repo left the file"); }
+    // The first commit.
+    git_refresh(&git, (char*)dir.c_str());
+    git_op_stage(&git, find_file(&git, "a.txt"), &r);
+    if (!git_op_commit(&git, SCu8((u8*)"first"), SCu8(), &r)){ FAIL("first commit: %s", r.message); }
+    git_refresh(&git, (char*)dir.c_str());
+    check_int("the repository has a commit", git.commit_count, 1);
+    check_int("and the flag is gone", git.no_commits, 0);
+    git_free(&git);
+}
+
 int
 main(void){
     test_parsers();
@@ -422,6 +675,8 @@ main(void){
     test_states();
     test_conflict();
     test_odd_names();
+    test_changes();
+    test_changes_without_commits();
     std::string cleanup = "rm -rf '" + root_dir + "'";
     (void)!system(cleanup.c_str());
     if (failures == 0){

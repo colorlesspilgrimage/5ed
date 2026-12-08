@@ -9,6 +9,9 @@ global char *git_env_common[] = {
     (char*)"LC_ALL=C",
     (char*)"GIT_TERMINAL_PROMPT=0",
     (char*)"GIT_PAGER=cat",
+    (char*)"GIT_EDITOR=true",
+    (char*)"GIT_SEQUENCE_EDITOR=true",
+    (char*)"GIT_MERGE_AUTOEDIT=no",
     0,
 };
 // Read commands do not take the index lock, so the panel does not fight a build or another git.
@@ -17,6 +20,7 @@ global char *git_env_read[] = {
     (char*)"GIT_TERMINAL_PROMPT=0",
     (char*)"GIT_PAGER=cat",
     (char*)"GIT_OPTIONAL_LOCKS=0",
+    (char*)"GIT_EDITOR=true",
     0,
 };
 
@@ -50,11 +54,13 @@ git_output_error(Git_Output *output){
     return(error);
 }
 
-// Runs `git` with the null terminated arguments in dir. Returns true if git ran and exited with
+// Runs `git` with the null terminated arguments in dir. `env` is git_env_read or git_env_common.
+// Returns true if git ran and exited with
 // 0 or `ok_code`. The output buffer is malloc'd at its full size, which costs only the pages
 // git writes to.
 function b32
-git_run(char *dir, char **args, i32 timeout_ms, u64 max_output, i32 ok_code, Git_Output *output){
+git_run_env(char *dir, char **args, char **env, u8 *input, u64 input_size,
+            i32 timeout_ms, u64 max_output, i32 ok_code, Git_Output *output){
     block_zero_struct(output);
     i32 count = 0;
     while (args[count] != 0){
@@ -69,7 +75,7 @@ git_run(char *dir, char **args, i32 timeout_ms, u64 max_output, i32 ok_code, Git
     output->data = (u8*)malloc(max_output + 1);
     u64 err_size = 0;
     i32 code = 0;
-    i32 status = system_run_capture(dir, argv, git_env_read, 0, 0, output->data, max_output, &output->size,
+    i32 status = system_run_capture(dir, argv, env, input, input_size, output->data, max_output, &output->size,
                                     output->err, sizeof(output->err) - 1, &err_size, &code, timeout_ms);
     free(argv);
     output->data[output->size] = 0;
@@ -85,6 +91,11 @@ git_run(char *dir, char **args, i32 timeout_ms, u64 max_output, i32 ok_code, Git
         block_copy(output->err, message, output->err_size + 1);
     }
     return(result);
+}
+
+function b32
+git_run(char *dir, char **args, i32 timeout_ms, u64 max_output, i32 ok_code, Git_Output *output){
+    return(git_run_env(dir, args, git_env_read, 0, 0, timeout_ms, max_output, ok_code, output));
 }
 
 ////////////////////////////////
@@ -571,5 +582,262 @@ git_text_stash(Arena *arena, Git_State *git, Git_Stash *stash){
     String_Const_u8 name = push_string_copy(arena, stash->name);
     char *args[] = {(char*)"stash", (char*)"show", (char*)"--patch", (char*)"--stat", (char*)"--no-ext-diff",
                     (char*)"--no-color", (char*)name.str, 0};
+    return(git_text_run(arena, git, args, 0));
+}
+
+////////////////////////////////
+// Changes
+
+#define GIT_WRITE_TIMEOUT_MS 60000
+
+function void
+git_result_command(Git_Result *result, char **args){
+    u64 used = 0;
+    const char *head = "git";
+    for (u64 i = 0; head[i] != 0 && used + 1 < sizeof(result->command); i += 1){
+        result->command[used++] = head[i];
+    }
+    for (i32 a = 0; args[a] != 0; a += 1){
+        if (used + 2 >= sizeof(result->command)){
+            break;
+        }
+        result->command[used++] = ' ';
+        for (u64 i = 0; args[a][i] != 0 && used + 1 < sizeof(result->command); i += 1){
+            result->command[used++] = args[a][i];
+        }
+    }
+    result->command[used] = 0;
+}
+
+// Runs a command that changes the repository. The message is what git wrote: output on success,
+// the error text on failure.
+function b32
+git_write(Git_State *git, char **args, u8 *input, u64 input_size, Git_Result *result){
+    block_zero_struct(result);
+    git_result_command(result, args);
+    Git_Output output = {};
+    b32 ok = git_run_env((char*)git->root.str, args, git_env_common, input, input_size,
+                         GIT_WRITE_TIMEOUT_MS, KB(1024), 0, &output);
+    String_Const_u8 text = ok ? SCu8(output.data, output.size) : SCu8(output.err, output.err_size);
+    if (!ok && text.size == 0){
+        text = SCu8(output.data, output.size);
+    }
+    text = git_trim_end(text);
+    u64 n = Min(text.size, sizeof(result->message) - 1);
+    block_copy(result->message, text.str, n);
+    result->message[n] = 0;
+    result->ok = ok;
+    git_output_free(&output);
+    return(ok);
+}
+
+// The paths in the lists are null terminated copies, so they can go to git as they are.
+function char*
+git_path_arg(Git_File *file){
+    return((char*)file->path.str);
+}
+
+function b32
+git_op_stage(Git_State *git, Git_File *file, Git_Result *result){
+    char *args[] = {(char*)"add", (char*)"--", git_path_arg(file), 0};
+    return(git_write(git, args, 0, 0, result));
+}
+
+function b32
+git_op_unstage(Git_State *git, Git_File *file, Git_Result *result){
+    if (git->no_commits){
+        // No HEAD to restore from: take the path out of the index.
+        char *args[] = {(char*)"rm", (char*)"--cached", (char*)"-q", (char*)"--", git_path_arg(file), 0};
+        return(git_write(git, args, 0, 0, result));
+    }
+    char *args[] = {(char*)"restore", (char*)"--staged", (char*)"--", git_path_arg(file), 0};
+    if (file->orig.size > 0){
+        // A rename is two paths in the index.
+        char *both[] = {(char*)"restore", (char*)"--staged", (char*)"--", (char*)file->orig.str, git_path_arg(file), 0};
+        return(git_write(git, both, 0, 0, result));
+    }
+    return(git_write(git, args, 0, 0, result));
+}
+
+function b32
+git_op_stage_all(Git_State *git, Git_Result *result){
+    char *args[] = {(char*)"add", (char*)"-A", 0};
+    return(git_write(git, args, 0, 0, result));
+}
+
+function b32
+git_op_unstage_all(Git_State *git, Git_Result *result){
+    if (git->no_commits){
+        char *args[] = {(char*)"rm", (char*)"-r", (char*)"--cached", (char*)"-q", (char*)".", 0};
+        return(git_write(git, args, 0, 0, result));
+    }
+    char *args[] = {(char*)"reset", (char*)"-q", 0};
+    return(git_write(git, args, 0, 0, result));
+}
+
+function b32
+git_op_discard(Git_State *git, Git_File *file, Git_Result *result){
+    if (file->kind == GitFile_Untracked){
+        char *args[] = {(char*)"clean", (char*)"-f", (char*)"-q", (char*)"--", git_path_arg(file), 0};
+        return(git_write(git, args, 0, 0, result));
+    }
+    if (git->no_commits){
+        // Nothing to go back to: the staged new file is removed.
+        char *args[] = {(char*)"rm", (char*)"-f", (char*)"-q", (char*)"--", git_path_arg(file), 0};
+        return(git_write(git, args, 0, 0, result));
+    }
+    if (file->kind == GitFile_Conflict){
+        // Take the version of HEAD, as `git checkout HEAD -- path`.
+        char *args[] = {(char*)"checkout", (char*)"HEAD", (char*)"--", git_path_arg(file), 0};
+        return(git_write(git, args, 0, 0, result));
+    }
+    if (file->x == 'A' || file->x == 'C' || (file->x == 'R' && file->orig.size > 0)){
+        // A file that is new in the index (or a rename target): HEAD has no such path. Remove the new
+        // one, and put a renamed one back at its old path.
+        char *rm[] = {(char*)"rm", (char*)"-f", (char*)"-q", (char*)"--", git_path_arg(file), 0};
+        b32 ok = git_write(git, rm, 0, 0, result);
+        if (ok && file->orig.size > 0){
+            char *back[] = {(char*)"restore", (char*)"--source=HEAD", (char*)"--staged", (char*)"--worktree", (char*)"--", (char*)file->orig.str, 0};
+            ok = git_write(git, back, 0, 0, result);
+        }
+        return(ok);
+    }
+    char *args[] = {(char*)"restore", (char*)"--source=HEAD", (char*)"--staged", (char*)"--worktree", (char*)"--", git_path_arg(file), 0};
+    return(git_write(git, args, 0, 0, result));
+}
+
+function b32
+git_op_ignore(Git_State *git, Git_File *file, Git_Result *result){
+    block_zero_struct(result);
+    snprintf(result->command, sizeof(result->command), "append %s to .gitignore", git_path_arg(file));
+    if (file->kind != GitFile_Untracked){
+        snprintf(result->message, sizeof(result->message), "%s is tracked. Remove it from git first.", git_path_arg(file));
+        return(false);
+    }
+    char path[4096];
+    snprintf(path, sizeof(path), "%.*s/.gitignore", (int)git->root.size, git->root.str);
+    // Does the file end with a new line? If not, start with one.
+    b32 needs_newline = false;
+    FILE *existing = fopen(path, "rb");
+    if (existing != 0){
+        if (fseek(existing, -1, SEEK_END) == 0){
+            int last = fgetc(existing);
+            needs_newline = (last != '\n' && last != EOF);
+        }
+        fclose(existing);
+    }
+    FILE *out = fopen(path, "ab");
+    if (out == 0){
+        snprintf(result->message, sizeof(result->message), "cannot write %s", path);
+        return(false);
+    }
+    // A leading slash anchors the pattern to the top of the repository. Characters that mean
+    // something in a pattern are escaped.
+    if (needs_newline){
+        fputc('\n', out);
+    }
+    fputc('/', out);
+    for (u64 i = 0; i < file->path.size; i += 1){
+        u8 c = file->path.str[i];
+        if (c == '*' || c == '?' || c == '[' || c == '\\' || c == '#' || c == '!' ||
+            (c == ' ' && i + 1 == file->path.size)){
+            fputc('\\', out);
+        }
+        fputc(c, out);
+    }
+    fputc('\n', out);
+    fclose(out);
+    result->ok = true;
+    return(true);
+}
+
+function b32
+git_op_commit(Git_State *git, String_Const_u8 summary, String_Const_u8 description, Git_Result *result){
+    block_zero_struct(result);
+    summary = git_trim_end(summary);
+    description = git_trim_end(description);
+    if (summary.size == 0){
+        snprintf(result->command, sizeof(result->command), "git commit");
+        snprintf(result->message, sizeof(result->message), "A commit needs a summary line.");
+        return(false);
+    }
+    // The message goes in on standard input, so no character of it is special to a shell or to git.
+    u64 size = summary.size + description.size + 4;
+    u8 *message = (u8*)malloc(size);
+    u64 used = 0;
+    block_copy(message, summary.str, summary.size);
+    used += summary.size;
+    message[used++] = '\n';
+    if (description.size > 0){
+        message[used++] = '\n';
+        block_copy(message + used, description.str, description.size);
+        used += description.size;
+        message[used++] = '\n';
+    }
+    char *args[] = {(char*)"commit", (char*)"-q", (char*)"-F", (char*)"-", 0};
+    b32 ok = git_write(git, args, message, used, result);
+    free(message);
+    return(ok);
+}
+
+function b32
+git_op_amend(Git_State *git, Git_Result *result){
+    char *args[] = {(char*)"commit", (char*)"-q", (char*)"--amend", (char*)"--no-edit", 0};
+    return(git_write(git, args, 0, 0, result));
+}
+
+// `git diff-tree -z` prints "M\0path\0" and, for a rename or copy, "R100\0old\0new\0".
+function Git_File*
+git_commit_files(Arena *arena, Git_State *git, Git_Commit *commit, i32 *count){
+    *count = 0;
+    String_Const_u8 hash = push_string_copy(arena, commit->hash);
+    char *args[] = {(char*)"diff-tree", (char*)"-r", (char*)"-z", (char*)"--name-status", (char*)"--no-commit-id",
+                    (char*)"--root", (char*)"-m", (char*)"--first-parent", (char*)hash.str, 0};
+    Git_Output output = {};
+    Git_File *files = 0;
+    if (git_run((char*)git->root.str, args, GIT_READ_TIMEOUT_MS, GIT_MAX_OUTPUT, 0, &output)){
+        String_Const_u8 text = git_output_text(&output);
+        i32 cap = 1;
+        for (u64 i = 0; i < text.size; i += 1){
+            if (text.str[i] == 0){
+                cap += 1;
+            }
+        }
+        files = push_array_zero(arena, Git_File, cap);
+        String_Const_u8 rest = text;
+        while (rest.size > 0){
+            String_Const_u8 status = git_take(&rest, 0);
+            if (status.size == 0){
+                continue;
+            }
+            Git_File file = {};
+            file.x = status.str[0];
+            file.y = '.';
+            file.kind = GitFile_Tracked;
+            String_Const_u8 first = git_take(&rest, 0);
+            if (status.str[0] == 'R' || status.str[0] == 'C'){
+                String_Const_u8 second = git_take(&rest, 0);
+                file.orig = push_string_copy(arena, first);
+                file.path = push_string_copy(arena, second);
+            }
+            else{
+                file.path = push_string_copy(arena, first);
+            }
+            if (file.path.size > 0){
+                files[*count] = file;
+                *count += 1;
+            }
+        }
+    }
+    git_output_free(&output);
+    return(files);
+}
+
+function String_Const_u8
+git_text_commit_file(Arena *arena, Git_State *git, Git_Commit *commit, Git_File *file){
+    String_Const_u8 hash = push_string_copy(arena, commit->hash);
+    String_Const_u8 path = push_string_copy(arena, file->path);
+    char *args[] = {(char*)"show", (char*)"--no-ext-diff", (char*)"--no-color", (char*)"--format=", (char*)"-m",
+                    (char*)"--first-parent", (char*)hash.str, (char*)"--", (char*)path.str, 0};
     return(git_text_run(arena, git, args, 0));
 }
