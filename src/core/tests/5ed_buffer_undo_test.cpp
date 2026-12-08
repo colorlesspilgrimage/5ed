@@ -10,7 +10,10 @@
 // creation, edit_single and history need. It needs no display and no files.
 // A random sequence of edits is applied to a file and to a std::string.
 // The file must match the string after every edit, after undo to each state
-// and after redo to each state.
+// and after redo to each state. A second environment has one view with a fake
+// face and layout: the cursor, the mark and the scroll lines must follow single
+// edits and batches as the reference says, and every pair of ordered edits on
+// a small text must leave the right line starts.
 
 // The custom layer calls some core functions. This test does not include it.
 #pragma GCC diagnostic ignored "-Wunused-function"
@@ -44,6 +47,7 @@ struct Test_Env{
     Thread_Context tctx;
     Models *models;
     Editing_File *file;
+    View *view;
 };
 
 function std::string
@@ -120,18 +124,102 @@ check_matches(Test_Env *env, std::string &ref, const char *what){
     }
 }
 
+// A fixed-width layout with no wrapping: every character is 10 by 16 pixels, one
+// item per character, a blank item for an empty line. It stands in for the
+// layout of the custom layer, which this test does not include.
+#define TEST_CHAR_W 10.f
+#define TEST_LINE_H 16.f
+
+function Layout_Item_List
+test_layout(Application_Links */*app*/, Arena *arena, Buffer_ID /*buffer*/, Range_i64 range, Face_ID face, f32 /*width*/){
+    Layout_Item_List list = {};
+    list.input_index_range = range;
+    list.manifested_index_range = Ii64_neg_inf;
+    i64 count = Max(range.max - range.min, 1);
+    Layout_Item_Block *block = push_array_zero(arena, Layout_Item_Block, 1);
+    block->items = push_array_zero(arena, Layout_Item, count);
+    block->item_count = count;
+    block->character_count = count;
+    block->face = face;
+    sll_queue_push(list.first, list.last, block);
+    list.node_count = 1;
+    list.item_count = count;
+    list.character_count = count;
+    for (i64 i = 0; i < count; i += 1){
+        Layout_Item *item = &block->items[i];
+        item->index = range.min + i;
+        item->codepoint = 'x';
+        item->rect = Rf32(V2f32((f32)i*TEST_CHAR_W, 0.f), V2f32((f32)(i + 1)*TEST_CHAR_W, TEST_LINE_H));
+        item->padded_y1 = TEST_LINE_H;
+        list.manifested_index_range.min = Min(list.manifested_index_range.min, item->index);
+        list.manifested_index_range.max = Max(list.manifested_index_range.max, item->index);
+    }
+    list.height = TEST_LINE_H;
+    return(list);
+}
+
+// Adds a face with ASCII advances and no glyph images to the font set.
+function Face_ID
+env_make_face(Models *models){
+    Font_Set *set = &models->font_set;
+    Arena face_arena = make_arena_system();
+    Face *face = push_array_zero(&face_arena, Face, 1);
+    face->metrics.text_height = 14.f;
+    face->metrics.line_height = TEST_LINE_H;
+    face->metrics.ascent = 12.f;
+    face->metrics.descent = -4.f;
+    face->metrics.line_skip = 2.f;
+    face->metrics.max_advance = TEST_CHAR_W;
+    face->metrics.space_advance = TEST_CHAR_W;
+    face->metrics.decimal_digit_advance = TEST_CHAR_W;
+    face->metrics.hex_digit_advance = TEST_CHAR_W;
+    face->metrics.byte_advance = TEST_CHAR_W;
+    face->advance_map.codepoint_to_index.table = make_table_u32_u16(get_base_allocator_system(), 128);
+    face->advance_map.index_count = 128;
+    face->advance_map.advance = push_array_zero(&face_arena, f32, 128);
+    for (u32 c = 0; c < 128; c += 1){
+        table_insert(&face->advance_map.codepoint_to_index.table, c, (u16)c);
+        face->advance_map.advance[c] = TEST_CHAR_W;
+    }
+    face->advance_map.codepoint_to_index.max_index = 127;
+    face->id = set->next_id_counter;
+    set->next_id_counter += 1;
+    Font_Face_Slot *slot = push_array_zero(&set->arena, Font_Face_Slot, 1);
+    slot->arena = face_arena;
+    slot->face = face;
+    table_insert(&set->id_to_slot_table, face->id, (u64)slot);
+    return(face->id);
+}
+
 function void
-env_init(Test_Env *env, const char *initial){
+env_init(Test_Env *env, const char *initial, b32 with_view = false){
     Base_Allocator *allocator = get_base_allocator_system();
     thread_ctx_init(&env->tctx, ThreadKind_Main, allocator);
     Models *models = models_init();
     env->models = models;
     models->keep_playing = true;
     managed_ids_init(allocator, &models->managed_id_set);
-    // No views: the list of open panels is empty, so the edit path fixes no
+    // Without a view the list of open panels is empty, so the edit path fixes no
     // cursors. The count stays 1 so that edit_fix_markers allocates its arrays.
+    // With a view the one panel stays open and holds the view.
     Panel *root = layout_initialize(models->arena, &models->layout);
-    dll_remove(&root->node);
+    if (!with_view){
+        dll_remove(&root->node);
+    }
+    else{
+        root->rect_full = Ri32(0, 0, 800, 160);
+        root->rect_inner = root->rect_full;
+        models->virtual_event_arena = make_arena_system();
+        font_set_init(&models->font_set);
+        models->global_face_id = env_make_face(models);
+        models->layout_func = test_layout;
+        models->view_set.max = MAX_VIEWS;
+        models->view_set.views = push_array_zero(models->arena, View, models->view_set.max);
+        dll_init_sentinel(&models->view_set.free_sentinel);
+        for (i32 i = models->view_set.max - 1; i >= 0; i -= 1){
+            dll_insert(&models->view_set.free_sentinel, models->view_set.views + i);
+        }
+    }
     lifetime_allocator_init(allocator, &models->lifetime_allocator);
     dynamic_workspace_init(&models->lifetime_allocator, DynamicWorkspace_Global, 0, &models->dynamic_workspace);
     global_history_init(&models->global_history);
@@ -142,6 +230,17 @@ env_init(Test_Env *env, const char *initial){
     File_Attributes attributes = {};
     file_create_from_string(&env->tctx, models, file, SCu8((u8*)initial, strlen(initial)), attributes);
     env->file = file;
+
+    if (with_view){
+        View *view = live_set_alloc_view(&models->lifetime_allocator, &models->view_set, root);
+        view->node_arena = make_arena_system();
+        View_Context ctx = {};
+        view_push_context(view, &ctx);
+        view->cursor_margin = V2f32(0.f, 0.f);
+        view->cursor_push_in_multiplier = V2f32(1.5f, 1.5f);
+        view_set_file(&env->tctx, models, view, file);
+        env->view = view;
+    }
 }
 
 function void
@@ -430,6 +529,301 @@ test_cursor_lean(u64 seed){
     }
 }
 
+
+////////////////////////////////
+// Cursor, mark and scroll tracking with a view
+
+struct Edit_Ref{
+    i64 first;
+    i64 end;
+    std::string text;
+};
+
+// Where a position goes through sorted, non-overlapping edits in old
+// coordinates. A position inside or at the end of a replaced range moves to the
+// start of it; a position after it shifts. This is the rule of the cursors that
+// do not lean right.
+function i64
+ref_fix_pos(i64 pos, const std::vector<Edit_Ref> &edits){
+    i64 shift = 0;
+    for (size_t i = 0; i < edits.size(); i += 1){
+        const Edit_Ref &e = edits[i];
+        if (pos < e.first){
+            break;
+        }
+        if (pos <= e.end){
+            return(e.first + shift);
+        }
+        shift += (i64)e.text.size() - (e.end - e.first);
+    }
+    return(pos + shift);
+}
+
+function void
+ref_apply(std::string &text, const std::vector<Edit_Ref> &edits){
+    for (size_t i = edits.size(); i > 0; i -= 1){
+        const Edit_Ref &e = edits[i - 1];
+        text.replace((size_t)e.first, (size_t)(e.end - e.first), e.text);
+    }
+}
+
+function i64
+ref_line_of(const std::string &text, i64 pos){
+    i64 line = 1;
+    for (i64 i = 0; i < pos; i += 1){
+        if (text[(size_t)i] == '\n'){
+            line += 1;
+        }
+    }
+    return(line);
+}
+
+function i64
+ref_line_start(const std::string &text, i64 line){
+    i64 pos = 0;
+    for (i64 ln = 1; ln < line; ln += 1){
+        size_t nl = text.find('\n', (size_t)pos);
+        if (nl == std::string::npos){
+            break;
+        }
+        pos = (i64)nl + 1;
+    }
+    return(pos);
+}
+
+struct View_Place{
+    i64 cursor;
+    i64 mark;
+    i64 scroll_line;
+    i64 target_line;
+};
+
+function void
+env_place_view(Test_Env *env, View_Place place){
+    if (env->view == 0){
+        return;
+    }
+    Buffer_Scroll scroll = {};
+    scroll.position.line_number = place.scroll_line;
+    scroll.target.line_number = place.target_line;
+    view_set_cursor_and_scroll(&env->tctx, env->models, env->view, place.cursor, scroll);
+    env->view->mark = place.mark;
+}
+
+function View_Place
+env_view_place(Test_Env *env){
+    if (env->view == 0){
+        return(View_Place{});
+    }
+    File_Edit_Positions edit_pos = view_get_edit_pos(env->view);
+    View_Place place = {};
+    place.cursor = edit_pos.cursor_pos;
+    place.mark = env->view->mark;
+    place.scroll_line = edit_pos.scroll.position.line_number;
+    place.target_line = edit_pos.scroll.target.line_number;
+    return(place);
+}
+
+// What the view must hold after the edits, from the old text and the old place.
+function View_Place
+ref_view_place(const std::string &old_text, View_Place old_place, const std::vector<Edit_Ref> &edits){
+    std::string new_text = old_text;
+    ref_apply(new_text, edits);
+    View_Place place = {};
+    place.cursor = ref_fix_pos(old_place.cursor, edits);
+    place.mark = ref_fix_pos(old_place.mark, edits);
+    place.scroll_line = ref_line_of(new_text, ref_fix_pos(ref_line_start(old_text, old_place.scroll_line), edits));
+    place.target_line = ref_line_of(new_text, ref_fix_pos(ref_line_start(old_text, old_place.target_line), edits));
+    return(place);
+}
+
+function void
+check_view_place(Test_Env *env, View_Place want, const char *what){
+    if (env->view == 0){
+        return;
+    }
+    View_Place got = env_view_place(env);
+    CHECK(got.cursor == want.cursor, "%s: cursor got %lld want %lld", what, (long long)got.cursor, (long long)want.cursor);
+    CHECK(got.mark == want.mark, "%s: mark got %lld want %lld", what, (long long)got.mark, (long long)want.mark);
+    CHECK(got.scroll_line == want.scroll_line, "%s: scroll line got %lld want %lld", what, (long long)got.scroll_line, (long long)want.scroll_line);
+    CHECK(got.target_line == want.target_line, "%s: target line got %lld want %lld", what, (long long)got.target_line, (long long)want.target_line);
+}
+
+// Runs the edits through edit_single (one edit) or edit_batch (more), then checks
+// the text, the line starts and the place of the view.
+function void
+env_apply_edits(Test_Env *env, std::string &ref, const std::vector<Edit_Ref> &edits, const char *what){
+    View_Place old_place = env_view_place(env);
+    std::string old_text = ref;
+    View_Place want = ref_view_place(old_text, old_place, edits);
+    Edit_Behaviors behaviors = {};
+    if (edits.size() == 1){
+        behaviors.pos_before_edit = edits[0].first;
+        env_edit(env, edits[0].first, edits[0].end, edits[0].text);
+    }
+    else{
+        std::vector<Batch_Edit> batch(edits.size());
+        for (size_t i = 0; i < edits.size(); i += 1){
+            batch[i].edit.range = Ii64(edits[i].first, edits[i].end);
+            batch[i].edit.text = SCu8((u8*)edits[i].text.data(), edits[i].text.size());
+            batch[i].next = (i + 1 < edits.size())?(&batch[i + 1]):(0);
+        }
+        b32 ok = edit_batch(&env->tctx, env->models, env->file, &batch[0], behaviors);
+        CHECK(ok, "%s: edit_batch refused the batch", what);
+    }
+    ref_apply(ref, edits);
+    i32 fails_before = fail_count;
+    check_matches(env, ref, what);
+    check_view_place(env, want, what);
+    if (fail_count != fails_before){
+        printf("  %s: old text '", what);
+        for (size_t i = 0; i < old_text.size(); i += 1){ printf(old_text[i] == '\n'?"\\n":"%c", old_text[i]); }
+        printf("'\n");
+        for (size_t i = 0; i < edits.size(); i += 1){
+            printf("  edit %lld..%lld '%s'\n", (long long)edits[i].first, (long long)edits[i].end, edits[i].text.c_str());
+        }
+    }
+}
+
+function void
+test_view_tracking(void){
+    Test_Env env = {};
+    env_init(&env, "alpha\nbeta\ngamma\ndelta\n", true);
+    std::string ref = file_text(&env);
+    {
+        // The view starts at the top.
+        View_Place place = env_view_place(&env);
+        CHECK(place.cursor == 0 && place.scroll_line == 1, "view starts at the top");
+    }
+    // Cursor in "gamma" (line 3), mark in "beta", scroll at line 2, target line 3.
+    env_place_view(&env, View_Place{13, 8, 2, 3});
+    check_view_place(&env, View_Place{13, 8, 2, 3}, "placed");
+
+    std::vector<Edit_Ref> edits;
+    // Insert before everything: positions shift by the length.
+    edits = {{0, 0, "XX"}};
+    env_apply_edits(&env, ref, edits, "insert at start");
+    check_view_place(&env, View_Place{15, 10, 2, 3}, "insert at start, literal");
+    // Insert a line before the scroll line: the scroll lines move down.
+    edits = {{0, 0, "new\n"}};
+    env_apply_edits(&env, ref, edits, "insert line at start");
+    check_view_place(&env, View_Place{19, 14, 3, 4}, "insert line at start, literal");
+    // Insert exactly at the cursor: the cursor stays before the new text.
+    edits = {{19, 19, "ins"}};
+    env_apply_edits(&env, ref, edits, "insert at cursor");
+    check_view_place(&env, View_Place{19, 14, 3, 4}, "insert at cursor, literal");
+    // Delete a range that holds the cursor: it moves to the start of the range.
+    // It also holds the start of the target line, so the target moves up a line.
+    edits = {{15, 25, ""}};
+    env_apply_edits(&env, ref, edits, "delete over cursor");
+    check_view_place(&env, View_Place{15, 14, 3, 3}, "delete over cursor, literal");
+    // Delete the lines above the scroll: the scroll lines move up.
+    edits = {{0, 4, ""}};
+    env_apply_edits(&env, ref, edits, "delete first line");
+    check_view_place(&env, View_Place{11, 10, 2, 2}, "delete first line, literal");
+    // A batch of three: one before, one over the mark, one after the cursor.
+    edits = {{0, 1, "AAA"}, {9, 11, "\n\n"}, {16, 16, "tail"}};
+    env_apply_edits(&env, ref, edits, "batch of three");
+}
+
+function void
+test_edit_random(u64 seed, b32 with_view){
+    u64 state = seed;
+    auto next = [&](u64 n) -> u64{
+        state = state*6364136223846793005ull + 1442695040888963407ull;
+        return((state >> 33) % n);
+    };
+    Test_Env env = {};
+    env_init(&env, "one\ntwo two\n\nfour four four\nfive\nsix\n", with_view);
+    std::string ref = file_text(&env);
+    const char *pieces[] = {"", "a", "xyz", "\n", "ab\ncd\n", "\n\n", "long piece of text"};
+    for (i32 round = 0; round < 300; round += 1){
+        i64 size = (i64)ref.size();
+        i64 lines = ref_line_of(ref, size);
+        View_Place place = {};
+        place.cursor = (i64)next((u64)size + 1);
+        place.mark = (i64)next((u64)size + 1);
+        place.scroll_line = (i64)next((u64)lines) + 1;
+        place.target_line = (i64)next((u64)lines) + 1;
+        env_place_view(&env, place);
+
+        std::vector<Edit_Ref> edits;
+        i32 count = (round % 3 == 0)?1:((i32)next(4) + 1);
+        i64 at = (i64)next(4);
+        for (i32 i = 0; i < count && at <= size; i += 1){
+            Edit_Ref e;
+            e.first = at;
+            e.end = Min(size, at + (i64)next(6));
+            e.text = pieces[next(ArrayCount(pieces))];
+            edits.push_back(e);
+            at = e.end + (i64)next(8);
+            if (e.end == e.first && e.text.empty()){
+                // An empty edit at one place must not touch the next one.
+                at += 1;
+            }
+        }
+        if (edits.empty()){
+            continue;
+        }
+        // Keep the text from emptying: the next round needs at least one character.
+        i64 new_size = size;
+        for (size_t i = 0; i < edits.size(); i += 1){
+            new_size += (i64)edits[i].text.size() - (edits[i].end - edits[i].first);
+        }
+        if (new_size < 1){
+            edits[0].text = "z";
+        }
+        env_apply_edits(&env, ref, edits, "random edits");
+    }
+}
+
+
+// Every pair of ordered, non-touching edits on a small text, applied as one
+// batch: the text and the line starts must match the reference.
+function void
+test_batch_exhaustive(void){
+    const char *initial = "ab\ncd\n\ne";
+    const char *texts[] = {"", "x", "\n", "p\nq\n"};
+    Test_Env env = {};
+    env_init(&env, initial);
+    std::string ref = initial;
+    i64 size = (i64)strlen(initial);
+    i32 cases = 0;
+    i32 reported = 0;
+    for (i64 f1 = 0; f1 <= size; f1 += 1){
+    for (i64 e1 = f1; e1 <= size; e1 += 1){
+    for (i64 f2 = e1 + 1; f2 <= size; f2 += 1){
+    for (i64 e2 = f2; e2 <= size; e2 += 1){
+    for (i32 t1 = 0; t1 < ArrayCount(texts); t1 += 1){
+    for (i32 t2 = 0; t2 < ArrayCount(texts); t2 += 1){
+        // Reset the text with one edit.
+        std::string now = file_text(&env);
+        env_edit(&env, 0, (i64)now.size(), initial);
+        ref = initial;
+        std::vector<Edit_Ref> edits;
+        edits.push_back(Edit_Ref{f1, e1, texts[t1]});
+        edits.push_back(Edit_Ref{f2, e2, texts[t2]});
+        std::vector<Batch_Edit> batch(2);
+        for (size_t i = 0; i < 2; i += 1){
+            batch[i].edit.range = Ii64(edits[i].first, edits[i].end);
+            batch[i].edit.text = SCu8((u8*)edits[i].text.data(), edits[i].text.size());
+            batch[i].next = (i == 0)?(&batch[1]):(0);
+        }
+        Edit_Behaviors behaviors = {};
+        edit_batch(&env.tctx, env.models, env.file, &batch[0], behaviors);
+        ref_apply(ref, edits);
+        i32 before = fail_count;
+        check_matches(&env, ref, "exhaustive batch");
+        cases += 1;
+        if (fail_count != before && reported < 3){
+            reported += 1;
+            printf("  case %lld..%lld '%s' and %lld..%lld '%s'\n", (long long)f1, (long long)e1, texts[t1],
+                   (long long)f2, (long long)e2, texts[t2]);
+        }
+    }}}}}}
+    CHECK(cases > 1000, "exhaustive batch ran %d cases", cases);
+}
+
 int
 main(void){
     test_gap_buffer_basics();
@@ -437,10 +831,14 @@ main(void){
     test_undo_redo_sequence();
     test_history_merge();
     test_history_merge_tail();
+    test_view_tracking();
+    test_batch_exhaustive();
     u64 seeds[] = {1, 2, 3, 42, 12345, 987654321};
     for (i32 i = 0; i < ArrayCount(seeds); i += 1){
         test_undo_random(seeds[i], 120);
         test_cursor_lean(seeds[i]);
+        test_edit_random(seeds[i], false);
+        test_edit_random(seeds[i], true);
     }
     if (fail_count == 0){
         printf("PASS: buffer and undo (%d checks)\n", check_count);
