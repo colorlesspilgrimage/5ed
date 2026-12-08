@@ -84,7 +84,6 @@
 #include "custom/5ed_variables.cpp"
 #include "custom/5ed_search_list.cpp"
 
-#include "custom/5ed_examples.cpp"
 
 #include "custom/5ed_default_hooks.cpp"
 
