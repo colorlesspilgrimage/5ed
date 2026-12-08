@@ -2,6 +2,11 @@
 
 #include <stdio.h>
 
+// 1 builds the Wayland backend (CMake option FIVEED_WAYLAND). The default build is X11 only.
+#ifndef FIVEED_WAYLAND
+#define FIVEED_WAYLAND 0
+#endif
+
 #define FPS 60
 #define frame_useconds (Million(1) / FPS)
 
@@ -50,6 +55,19 @@
 #define internal static
 
 #include <GL/glx.h>
+#if FIVEED_WAYLAND
+#define EGL_NO_X11 1
+// The listener structs of the Wayland headers have a member named global.
+#pragma push_macro("global")
+#undef global
+#include <wayland-client.h>
+#include <wayland-egl.h>
+#include <xkbcommon/xkbcommon.h>
+#include <EGL/egl.h>
+#include <EGL/eglext.h>
+#include <xdg-shell-client-protocol.h>
+#pragma pop_macro("global")
+#endif
 #include "platform/opengl/5ed_opengl_context.h"
 #include "platform/opengl/5ed_opengl_fail.h"
 
@@ -281,6 +299,7 @@ system_fatal_error(const char *msg){
 // Wayland backend defines the same functions (see WAYLAND_PLAN.md). Everything
 // else in the platform layer calls them and no Xlib or GLX function.
 internal void window_init(int argc, char** argv, Plat_Settings* settings);
+internal void window_set_clipboard_owner(void);
 internal int window_event_fd(void);
 internal b32 window_has_pending_events(void);
 internal void window_handle_events(void);
@@ -337,8 +356,62 @@ font_make_face(Arena* arena, Face_Description* description, f32 scale_factor) {
     return(result);
 }
 
-// The window system backend.
+// The window system backends.
 #include "platform/linux/linux_5ed_x11.cpp"
+#if FIVEED_WAYLAND
+#include "platform/linux/linux_5ed_wayland.cpp"
+#endif
+
+// The backend is chosen when the window opens. Without FIVEED_WAYLAND it is X11.
+typedef i32 Window_Backend;
+enum {
+    WindowBackend_X11,
+    WindowBackend_Wayland,
+};
+global Window_Backend window_backend = WindowBackend_X11;
+
+#if FIVEED_WAYLAND
+#define WINDOW_CALL(name, ...) (window_backend == WindowBackend_Wayland)?wayland_window_##name(__VA_ARGS__):x11_window_##name(__VA_ARGS__)
+#else
+#define WINDOW_CALL(name, ...) x11_window_##name(__VA_ARGS__)
+#endif
+
+// FIVEED_BACKEND=wayland or x11 chooses. Without it, Wayland is tried first when
+// WAYLAND_DISPLAY is set, and X11 is the fallback.
+internal void
+window_init(int argc, char** argv, Plat_Settings* settings){
+#if FIVEED_WAYLAND
+    const char* want = getenv("FIVEED_BACKEND");
+    b32 force_x11 = (want != 0 && strcmp(want, "x11") == 0);
+    b32 force_wayland = (want != 0 && strcmp(want, "wayland") == 0);
+    const char* wayland_display = getenv("WAYLAND_DISPLAY");
+    if (!force_x11 && (force_wayland || (wayland_display != 0 && wayland_display[0] != 0))){
+        if (wayland_window_init(argc, argv, settings)){
+            window_backend = WindowBackend_Wayland;
+            return;
+        }
+        if (force_wayland){
+            system_fatal_error("FIVEED_BACKEND=wayland: could not connect to a Wayland compositor.");
+        }
+    }
+#endif
+    window_backend = WindowBackend_X11;
+    x11_window_init(argc, argv, settings);
+}
+
+internal int window_event_fd(void){ return(WINDOW_CALL(event_fd)); }
+internal b32 window_has_pending_events(void){ return(WINDOW_CALL(has_pending_events)); }
+internal void window_handle_events(void){ WINDOW_CALL(handle_events); }
+internal b32 window_clipboard_needs_poll(void){ return(WINDOW_CALL(clipboard_needs_poll)); }
+internal void window_request_clipboard(void){ WINDOW_CALL(request_clipboard); }
+internal void window_set_clipboard_owner(void){ WINDOW_CALL(set_clipboard_owner); }
+internal void window_set_title(char* title){ WINDOW_CALL(set_title, title); }
+internal void window_set_cursor(Application_Mouse_Cursor cursor){ WINDOW_CALL(set_cursor, cursor); }
+internal void window_show_cursor(i32 show){ WINDOW_CALL(show_cursor, show); }
+internal void window_swap_buffers(void){ WINDOW_CALL(swap_buffers); }
+internal f32 window_get_scale(void){ return(WINDOW_CALL(get_scale)); }
+internal b32 window_set_fullscreen(b32 full_screen){ return(WINDOW_CALL(set_fullscreen, full_screen)); }
+internal b32 window_is_fullscreen(void){ return(WINDOW_CALL(is_fullscreen)); }
 
 internal void
 linux_epoll_init(void) {
@@ -353,6 +426,20 @@ linux_epoll_init(void) {
     
     e.data.ptr = &epoll_tag_step_timer;
     epoll_ctl(linuxvars.epoll, EPOLL_CTL_ADD, linuxvars.step_timer_fd, &e);
+}
+
+String_Const_u8
+system_get_clipboard(Arena* arena, i32 /*index*/){
+    // TODO(inso): index?
+    return(push_string_copy(arena, linuxvars.clipboard_contents));
+}
+
+void
+system_post_clipboard(String_Const_u8 str, i32 /*index*/){
+    // TODO(inso): index?
+    linalloc_clear(&linuxvars.clipboard_arena);
+    linuxvars.clipboard_contents = push_u8_stringf(&linuxvars.clipboard_arena, "%.*s", string_expand(str));
+    window_set_clipboard_owner();
 }
 
 void
