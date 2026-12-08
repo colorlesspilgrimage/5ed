@@ -784,6 +784,43 @@ if command -v git > /dev/null 2>&1; then
     quit_5ed "git hunks"
 fi
 
+# 6m. Worktrees in the git panel. 3 goes to the branches box, ] three times to the Worktrees list, n and
+# a folder make a worktree (git adds it with a branch of the folder's name), then j, d and y remove it.
+# The test reads the result with git.
+if command -v git > /dev/null 2>&1; then
+    mkdir -p "$WORK/gitwt"
+    (
+        cd "$WORK/gitwt" || exit 1
+        export HOME=$WORK GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=Test GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=Test GIT_COMMITTER_EMAIL=t@example.com
+        git init -q -b main . || exit 1
+        printf 'one\n' > a.txt && git add a.txt && git commit -q -m first || exit 1
+    ) || fail "git worktrees: could not make the repository"
+    rm -rf "$WORK/config/5ed"
+    mkdir -p "$WORK/config/5ed"
+    start_5ed "$WORK/gitwt" "$WORK/gitwt/a.txt"
+    "$BUILD/xtest_keys" alt+g || fail "xtest_keys"
+    wait_idle
+    "$BUILD/xtest_keys" 3 bracketright bracketright bracketright n || fail "xtest_keys"
+    wait_idle
+    "$BUILD/xtest_keys" type:side Return || fail "xtest_keys"
+    git_worktree_added() {
+        (cd "$WORK/gitwt" && git worktree list 2> /dev/null | grep -q 'side')
+    }
+    wait_for 30 git_worktree_added
+    git_worktree_added || fail "git panel: n and a folder did not add a worktree"
+    echo "PASS: git panel: n added a worktree"
+    "$BUILD/xtest_keys" j d || fail "xtest_keys"
+    wait_idle
+    "$BUILD/xtest_keys" y || fail "xtest_keys"
+    git_worktree_removed() {
+        ! (cd "$WORK/gitwt" && git worktree list 2> /dev/null | grep -q 'side')
+    }
+    wait_for 30 git_worktree_removed
+    git_worktree_removed || fail "git panel: d and y did not remove the worktree"
+    echo "PASS: git panel: d and y removed the worktree"
+    quit_5ed "git worktrees"
+fi
+
 # 7. A fatal startup error prints to stderr and ends with status 1. A copy of
 # the binary with no fonts folder next to it cannot load the fallback font.
 mkdir -p "$WORK/nofont"

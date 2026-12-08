@@ -3,13 +3,15 @@
 // default_view_input_handler sends the keys here.
 
 global char *git_box_names[GIT_BOX_COUNT] = { (char*)"Status", (char*)"Files", (char*)"Branches", (char*)"Commits", (char*)"Stash" };
-function void git_search_next(Git_Panel *panel);
+function void git_set_filter(Git_Panel *panel, i32 box);
+function void git_submodule_enter(Git_Panel *panel);
+function void git_apply_filters(Git_Panel *panel);
 function void git_staging_close(Git_Panel *panel);
 function void git_staging_reload(Git_Panel *panel);
 function void git_staging_select(Git_Panel *panel);
 function void git_draw_menu(Application_Links *app, Git_Panel *panel, Face_ID face, Rect_f32 region, f32 cell_w, f32 cell_h, i32 cols, i32 rows);
 
-global char *git_tab_names[GIT_TAB_COUNT] = { (char*)"Branches", (char*)"Remotes", (char*)"Tags" };
+global char *git_tab_names[GIT_TAB_COUNT] = { (char*)"Branches", (char*)"Remotes", (char*)"Tags", (char*)"Worktrees" };
 
 // The command that runs on a thread (fetch, pull, push). It is not in the panel because closing
 // the panel clears the panel while the thread still writes to the job.
@@ -28,6 +30,7 @@ git_branch_list(Git_Panel *panel, i32 *count){
     switch (panel->branch_tab){
         case GitTab_Remote: *count = git->remote_branch_count; return(git->remote_branches);
         case GitTab_Tags: *count = git->tag_count; return(git->tags);
+        case GitTab_Worktrees: *count = git->worktree_count; return(git->worktrees);
     }
     *count = git->branch_count;
     return(git->branches);
@@ -85,7 +88,7 @@ function i32
 git_box_count(Git_Panel *panel, i32 box){
     Git_State *git = &panel->git;
     switch (box){
-        case 1: return(git->file_count);
+        case 1: return(panel->files_tab ? git->submodule_count : git->file_count);
         case 2: { i32 n = 0; git_branch_list(panel, &n); return(n); }
         case 3: return(panel->in_commit ? panel->sub_count : git->commit_count);
         case 4: return(git->stash_count);
@@ -101,13 +104,24 @@ git_clamp_cursors(Git_Panel *panel){
     }
 }
 
+// The config keys git_panel_commit_count and git_panel_graph, read when the panel opens.
+global i32 git_config_commit_limit = 300;
+global b32 git_config_graph = false;
+
+function void
+git_read_config(Application_Links *app){
+    u64 count = def_get_config_u64(app, vars_save_string_lit("git_panel_commit_count"));
+    git_config_commit_limit = (count > 0) ? (i32)Min(count, (u64)5000) : 300;
+    git_config_graph = def_get_config_b32(vars_save_string_lit("git_panel_graph"));
+}
+
 // Keeps the lines of the main box and the cursor of each box where they were after a refresh:
 // a file is found again by its path.
 function void
 git_panel_refresh(Git_Panel *panel){
     String_Const_u8 file_path = {};
     char *kept_path = 0;
-    if (panel->git.file_count > 0 && panel->cursor[1] < panel->git.file_count){
+    if (panel->files_tab == 0 && panel->git.file_count > 0 && panel->cursor[1] < panel->git.file_count){
         file_path = panel->git.files[panel->cursor[1]].path;
         kept_path = strdup((char*)file_path.str);
     }
@@ -119,7 +133,12 @@ git_panel_refresh(Git_Panel *panel){
             kept_branch = strdup((char*)list[panel->cursor[2]].name.str);
         }
     }
+    panel->git.commit_limit = git_config_commit_limit;
+    panel->git.graph = git_config_graph;
+    panel->git.want_worktrees = (panel->branch_tab == GitTab_Worktrees);
+    panel->git.want_submodules = (panel->files_tab != 0);
     git_refresh(&panel->git, panel->dir);
+    git_apply_filters(panel);
     if (kept_path != 0){
         for (i32 i = 0; i < panel->git.file_count; i += 1){
             if (strcmp((char*)panel->git.files[i].path.str, kept_path) == 0){
@@ -255,7 +274,7 @@ git_help_text(Arena *arena, String_Const_u8 *out){
         "  PageDown PageUp   scroll the box on the right\n"
         "  < >, Home End     first and last line\n"
         "  Enter             files: stage by hunk and line     commits: show the files of the commit\n"
-        "  /                 search the box (Enter again: next match)\n"
+        "  /                 filter the box: only the lines with the text show (Escape clears)\n"
         "  x                 a menu of the commands of the box\n"
         "  Escape            leave the files of a commit, or cancel a question\n"
         "\n"
@@ -269,13 +288,18 @@ git_help_text(Arena *arena, String_Const_u8 *out){
         "  e                 open the file in the editor\n"
         "  Enter             staging view: j k move, [ ] hunk, a whole hunk, v range, space stage, Tab staged/unstaged\n"
         "\n"
-        "Branches box (lists: Branches, Remotes, Tags; [ ] changes it)\n"
+        "Submodules (in the Files box: [ ] changes the list)\n"
+        "  space, Enter      go into the submodule (the panel works in it; - goes back up)\n"
+        "  u                 initialize and update the submodule\n"
+        "\n"
+        "Branches box (lists: Branches, Remotes, Tags, Worktrees; [ ] changes it)\n"
         "  space             check out the branch (a remote branch makes a local one)\n"
         "  n                 new branch, started from the selected one\n"
         "  R                 rename the branch\n"
         "  d                 delete the branch or tag (asks first)\n"
         "  M                 merge the selected branch into the current one\n"
         "  r                 rebase the current branch onto the selected one\n"
+        "  Worktrees list:   space or Enter goes into it, n adds one, d removes it, D removes it with changes\n"
         "\n"
         "Commits box\n"
         "  space             check out the commit (the head is detached)\n"
@@ -406,7 +430,11 @@ git_update_main(Git_Panel *panel){
             }break;
             case 1:
             {
-                if (index < git->file_count){
+                if (panel->files_tab != 0){
+                    text = (index < git->submodule_count) ? git_text_submodule(&scratch, git, &git->submodules[index])
+                                                          : string_u8_litexpr("This repository has no submodules.\n");
+                }
+                else if (index < git->file_count){
                     text = git_text_file(&scratch, git, &git->files[index]);
                 }
                 else{
@@ -418,7 +446,11 @@ git_update_main(Git_Panel *panel){
                 i32 count = 0;
                 Git_Branch *list = git_branch_list(panel, &count);
                 if (index < count){
-                    text = git_text_branch(&scratch, git, &list[index]);
+                    text = (panel->branch_tab == GitTab_Worktrees) ? git_text_worktree(&scratch, git, &list[index])
+                                                                   : git_text_branch(&scratch, git, &list[index]);
+                }
+                else if (panel->branch_tab == GitTab_Worktrees){
+                    text = string_u8_litexpr("No worktrees.\n");
                 }
             }break;
             case 3:
@@ -671,6 +703,21 @@ git_draw_box_row(Application_Links *app, Git_Panel *panel, Face_ID face, i32 box
         }break;
         case 1:
         {
+            if (panel->files_tab != 0){
+                Git_Branch *module = &git->submodules[index];
+                Git_Piece pieces[4];
+                i32 n = 0;
+                pieces[n++] = {module->name, text};
+                pieces[n++] = {push_u8_stringf(scratch, " %.*s", string_expand(module->oid)), git_color_hash()};
+                if (module->subject.size > 0){
+                    pieces[n++] = {push_u8_stringf(scratch, " %.*s", string_expand(module->subject)), dim};
+                }
+                if (module->track.size > 0){
+                    pieces[n++] = {push_u8_stringf(scratch, "  %.*s", string_expand(module->track)), git_color_unstaged()};
+                }
+                git_draw_pieces(app, face, x, y, cell_w, cols, pieces, n);
+                break;
+            }
             git_draw_file_row(app, face, &git->files[index], false, x, y, cell_w, cols);
         }break;
         case 2:
@@ -684,8 +731,11 @@ git_draw_box_row(Application_Links *app, Git_Panel *panel, Face_ID face, i32 box
             if (panel->branch_tab == GitTab_Local && branch->track.size > 0){
                 pieces[n++] = {push_u8_stringf(scratch, " (%.*s)", string_expand(branch->track)), git_color_hash()};
             }
-            else if (panel->branch_tab == GitTab_Tags && branch->subject.size > 0){
+            else if ((panel->branch_tab == GitTab_Tags || panel->branch_tab == GitTab_Worktrees) && branch->subject.size > 0){
                 pieces[n++] = {push_u8_stringf(scratch, "  %.*s", string_expand(branch->subject)), dim};
+                if (branch->track.size > 0){
+                    pieces[n++] = {push_u8_stringf(scratch, " (%.*s)", string_expand(branch->track)), git_color_unstaged()};
+                }
             }
             git_draw_pieces(app, face, x, y, cell_w, cols, pieces, n);
         }break;
@@ -696,8 +746,11 @@ git_draw_box_row(Application_Links *app, Git_Panel *panel, Face_ID face, i32 box
                 break;
             }
             Git_Commit *commit = &git->commits[index];
-            Git_Piece pieces[4];
+            Git_Piece pieces[5];
             i32 n = 0;
+            if (commit->graph.size > 0){
+                pieces[n++] = {commit->graph, git_color_title()};
+            }
             pieces[n++] = {commit->short_hash, git_is_copied(panel, commit) ? git_color_title() : (commit->parent_count > 1) ? git_color_unstaged() : git_color_hash()};
             pieces[n++] = {string_u8_litexpr(" "), text};
             if (commit->refs.size > 0){
@@ -773,10 +826,16 @@ git_draw_box(Application_Links *app, Git_Panel *panel, Face_ID face, Face_Metric
             if (box == 2){
                 name = git_tab_names[panel->branch_tab];
             }
+            else if (box == 1 && panel->files_tab != 0){
+                name = (char*)"Submodules";
+            }
             title = push_u8_stringf(scratch, "[%d]-%s %d of %d", box + 1, name, panel->cursor[box] + 1, count);
         }
         else{
-            title = push_u8_stringf(scratch, "[%d]-%s", box + 1, (box == 2) ? git_tab_names[panel->branch_tab] : git_box_names[box]);
+            title = push_u8_stringf(scratch, "[%d]-%s", box + 1, (box == 2) ? git_tab_names[panel->branch_tab] : (box == 1 && panel->files_tab != 0) ? (char*)"Submodules" : git_box_names[box]);
+        }
+        if (panel->filter[box][0] != 0 && !(box == 3 && panel->in_commit)){
+            title = push_u8_stringf(scratch, "%.*s  /%s", string_expand(title), panel->filter[box]);
         }
 
     }
@@ -1150,8 +1209,14 @@ git_render(Application_Links *app, Git_Panel *panel, View_ID view_id, Face_ID fa
         else if (panel->menu_open){
             text = string_u8_litexpr("j k: move  Enter: do it  Esc: close");
         }
+        else if (panel->focus == 1 && panel->files_tab != 0){
+            text = string_u8_litexpr("space: go into it  u: init and update  -: back up  [: files  /: filter  ?: keys  q: close");
+        }
+        else if (panel->focus == 2 && panel->branch_tab == GitTab_Worktrees){
+            text = string_u8_litexpr("space: go into it  n: new  d: remove  D: force  [ ]: list  /: filter  ?: keys  q: close");
+        }
         else if (panel->focus == 1){
-            text = string_u8_litexpr("space: stage  a: all  c: commit  A: amend  d: discard  i: ignore  Enter: open  f p P: fetch pull push  ?: keys  q: close");
+            text = string_u8_litexpr("space: stage  a: all  c: commit  A: amend  d: discard  i: ignore  Enter: lines  ]: submodules  f p P  ?: keys  q: close");
         }
         else if (panel->focus == 2){
             text = (panel->branch_tab == GitTab_Local) ?
@@ -1206,6 +1271,27 @@ git_set_tab(Git_Panel *panel, i32 tab){
     git_clamp_cursors(panel);
     panel->show_help = false;
     panel->main_dirty = true;
+    if (tab == GitTab_Worktrees){
+        git_panel_refresh(panel);
+    }
+}
+
+// The files box shows the changed files or the submodules.
+function void
+git_set_files_tab(Git_Panel *panel, i32 tab){
+    tab = clamp(0, tab, 1);
+    if (tab == panel->files_tab){
+        return;
+    }
+    if (panel->staging){
+        git_staging_close(panel);
+    }
+    panel->files_tab = tab;
+    panel->cursor[1] = 0;
+    panel->scroll[1] = 0;
+    panel->show_help = false;
+    panel->main_dirty = true;
+    git_panel_refresh(panel);
 }
 
 function void
@@ -1227,7 +1313,7 @@ function void
 git_open_selected_file(Application_Links *app, Git_Panel *panel, View_ID panel_view){
     Git_State *git = &panel->git;
     i32 index = panel->cursor[1];
-    if (panel->focus != 1 || index >= git->file_count){
+    if (panel->focus != 1 || panel->files_tab != 0 || index >= git->file_count){
         return;
     }
     Git_File *file = &git->files[index];
@@ -1295,7 +1381,7 @@ git_scroll_main(Git_Panel *panel, i32 lines){
 function Git_File*
 git_selected_file(Git_Panel *panel){
     Git_State *git = &panel->git;
-    if (panel->focus == 1 && panel->cursor[1] < git->file_count){
+    if (panel->focus == 1 && panel->files_tab == 0 && panel->cursor[1] < git->file_count){
         return(&git->files[panel->cursor[1]]);
     }
     return(0);
@@ -1314,12 +1400,8 @@ git_find_file_by_path(Git_Panel *panel, char *path){
 
 function b32
 git_any_staged(Git_Panel *panel){
-    for (i32 i = 0; i < panel->git.file_count; i += 1){
-        if (git_file_has_staged(&panel->git.files[i])){
-            return(true);
-        }
-    }
-    return(false);
+    // Whether a file is staged, also one that the filter hides.
+    return(panel->all_staged);
 }
 
 function void
@@ -1340,16 +1422,14 @@ git_toggle_stage(Git_Panel *panel){
 
 function void
 git_toggle_stage_all(Git_Panel *panel){
+    if (panel->filter[1][0] != 0){
+        git_say(panel, (char*)"The filter hides files. Clear it first (Escape)");
+        return;
+    }
     if (panel->git.file_count == 0){
         return;
     }
-    b32 any_unstaged = false;
-    for (i32 i = 0; i < panel->git.file_count; i += 1){
-        if (git_file_has_unstaged(&panel->git.files[i])){
-            any_unstaged = true;
-            break;
-        }
-    }
+    b32 any_unstaged = panel->all_unstaged;
     Git_Result result;
     if (any_unstaged){
         git_op_stage_all(&panel->git, &result);
@@ -1713,6 +1793,10 @@ git_move_commit(Git_Panel *panel, b32 newer){
         return;
     }
     i32 index = panel->cursor[3];
+    if (panel->filter[3][0] != 0){
+        git_say(panel, (char*)"The filter hides commits. Clear it first (Escape)");
+        return;
+    }
     if (newer ? (index == 0) : (index + 1 >= panel->git.commit_count)){
         git_say(panel, (char*)(newer ? "That is the newest commit" : "That is the oldest commit that is shown"));
         return;
@@ -1811,6 +1895,10 @@ git_toggle_copy(Git_Panel *panel){
 
 function void
 git_paste_commits(Git_Panel *panel){
+    if (panel->filter[3][0] != 0){
+        git_say(panel, (char*)"The filter hides commits. Clear it first (Escape)");
+        return;
+    }
     if (panel->copied_count == 0){
         git_say(panel, (char*)"No commit is marked. Mark commits with C");
         return;
@@ -1976,6 +2064,12 @@ git_confirm_yes(Git_Panel *panel){
         case GitConfirm_ForceDeleteBranch:
         {
             git_cmd_delete_branch(&c, path, true);
+            git_run_and_report(panel, &c);
+        }break;
+        case GitConfirm_RemoveWorktree:
+        case GitConfirm_ForceRemoveWorktree:
+        {
+            git_cmd_worktree_remove(&c, path, kind == GitConfirm_ForceRemoveWorktree);
             git_run_and_report(panel, &c);
         }break;
         case GitConfirm_DeleteTag:
@@ -2187,12 +2281,39 @@ git_prompt_vertical(Git_Panel *panel, i32 dir){
 function void
 git_prompt_submit(Git_Panel *panel){
     Git_Result result;
-    if (panel->prompt_kind == GitPrompt_Search){
-        i32 n = Min(panel->prompt_len[0], (i32)sizeof(panel->search) - 1);
-        block_copy(panel->search, panel->prompt_text[0], n);
-        panel->search[n] = 0;
+    if (panel->prompt_kind == GitPrompt_Filter){
+        i32 box = panel->focus;
+        i32 n = Min(panel->prompt_len[0], (i32)sizeof(panel->filter[0]) - 1);
+        block_copy(panel->filter[box], panel->prompt_text[0], n);
+        panel->filter[box][n] = 0;
         git_prompt_clear(panel);
-        git_search_next(panel);
+        git_set_filter(panel, box);
+        return;
+    }
+    if (panel->prompt_kind == GitPrompt_NewWorktree){
+        char path[1024];
+        i32 n = Min(panel->prompt_len[0], (i32)sizeof(path) - 1);
+        block_copy(path, panel->prompt_text[0], n);
+        path[n] = 0;
+        i32 first = 0;
+        while (path[first] == ' '){
+            first += 1;
+        }
+        while (n > first && path[n - 1] == ' '){
+            n -= 1;
+        }
+        path[n] = 0;
+        if (n == first || strcmp(path + first, "../") == 0){
+            git_prompt_clear(panel);
+            return;
+        }
+        Git_Command c;
+        git_cmd_worktree_add(&c, path + first);
+        b32 ok = git_run_command(&panel->git, &c, &result);
+        if (ok){
+            git_prompt_clear(panel);
+        }
+        git_after_op(panel, &result);
         return;
     }
     if (panel->prompt_kind == GitPrompt_NewBranch || panel->prompt_kind == GitPrompt_RenameBranch){
@@ -2532,6 +2653,10 @@ git_staging_reload(Git_Panel *panel){
 
 function void
 git_staging_open(Git_Panel *panel){
+    if (panel->files_tab != 0){
+        git_submodule_enter(panel);
+        return;
+    }
     Git_File *file = git_selected_file(panel);
     if (file == 0 || panel->in_commit){
         return;
@@ -2699,66 +2824,128 @@ git_staging_text(Git_Panel *panel, u8 key){
 ////////////////////////////////
 // Search (/) and the menu (x)
 
-// The text of a line of a box, for the search.
+// The text of a line of a box, for the filter.
 function void
-git_item_text(Git_Panel *panel, i32 box, i32 index, char *out, i32 max){
+git_branch_text(Git_Branch *branch, char *out, i32 max){
+    snprintf(out, (size_t)max, "%.*s %.*s", string_expand(branch->name), string_expand(branch->subject));
+}
+
+function void
+git_commit_text(Git_Commit *commit, char *out, i32 max){
+    snprintf(out, (size_t)max, "%.*s %.*s %.*s %.*s", string_expand(commit->short_hash), string_expand(commit->subject),
+             string_expand(commit->refs), string_expand(commit->author));
+}
+
+// Does the text have the filter? The case does not matter.
+function b32
+git_filter_has(char *filter, char *text){
+    char needle[128];
+    char lowered[1200];
+    i32 i = 0;
+    for (; filter[i] != 0 && i < (i32)sizeof(needle) - 1; i += 1){
+        needle[i] = (char)character_to_lower((u8)filter[i]);
+    }
+    needle[i] = 0;
+    for (i = 0; text[i] != 0 && i < (i32)sizeof(lowered) - 1; i += 1){
+        lowered[i] = (char)character_to_lower((u8)text[i]);
+    }
+    lowered[i] = 0;
+    return(strstr(lowered, needle) != 0);
+}
+
+// Takes the lines out of the lists that do not have the filter of their box. The lists are read
+// again (git_panel_refresh) whenever a filter changes, so a line comes back when the filter does.
+function void
+git_apply_filters(Git_Panel *panel){
     Git_State *git = &panel->git;
-    out[0] = 0;
-    switch (box){
-        case 1: snprintf(out, (size_t)max, "%.*s", string_expand(git->files[index].path)); break;
-        case 2:
-        {
-            i32 n = 0;
-            Git_Branch *list = git_branch_list(panel, &n);
-            snprintf(out, (size_t)max, "%.*s %.*s", string_expand(list[index].name), string_expand(list[index].subject));
-        }break;
-        case 3:
-        {
-            if (panel->in_commit){
-                snprintf(out, (size_t)max, "%.*s", string_expand(panel->sub_files[index].path));
+    panel->all_staged = false;
+    panel->all_unstaged = false;
+    for (i32 i = 0; i < git->file_count; i += 1){
+        panel->all_staged = panel->all_staged || git_file_has_staged(&git->files[i]);
+        panel->all_unstaged = panel->all_unstaged || git_file_has_unstaged(&git->files[i]);
+    }
+    char text[1200];
+    if (panel->filter[1][0] != 0){
+        i32 w = 0;
+        for (i32 r = 0; r < git->submodule_count; r += 1){
+            git_branch_text(&git->submodules[r], text, sizeof(text));
+            if (git_filter_has(panel->filter[1], text)){
+                git->submodules[w++] = git->submodules[r];
             }
-            else{
-                Git_Commit *commit = &git->commits[index];
-                snprintf(out, (size_t)max, "%.*s %.*s %.*s %.*s", string_expand(commit->short_hash), string_expand(commit->subject),
-                         string_expand(commit->refs), string_expand(commit->author));
+        }
+        git->submodule_count = w;
+        w = 0;
+        for (i32 r = 0; r < git->file_count; r += 1){
+            snprintf(text, sizeof(text), "%.*s", string_expand(git->files[r].path));
+            if (git_filter_has(panel->filter[1], text)){
+                git->files[w++] = git->files[r];
             }
-        }break;
-        case 4: snprintf(out, (size_t)max, "%.*s %.*s", string_expand(git->stashes[index].name), string_expand(git->stashes[index].message)); break;
+        }
+        git->file_count = w;
+    }
+    if (panel->filter[2][0] != 0){
+        Git_Branch *lists[4] = { git->branches, git->remote_branches, git->tags, git->worktrees };
+        i32 *counts[4] = { &git->branch_count, &git->remote_branch_count, &git->tag_count, &git->worktree_count };
+        for (i32 k = 0; k < 4; k += 1){
+            i32 w = 0;
+            for (i32 r = 0; r < *counts[k]; r += 1){
+                git_branch_text(&lists[k][r], text, sizeof(text));
+                if (git_filter_has(panel->filter[2], text)){
+                    lists[k][w++] = lists[k][r];
+                }
+            }
+            *counts[k] = w;
+        }
+    }
+    if (panel->filter[3][0] != 0){
+        i32 w = 0;
+        for (i32 r = 0; r < git->commit_count; r += 1){
+            git_commit_text(&git->commits[r], text, sizeof(text));
+            if (git_filter_has(panel->filter[3], text)){
+                git->commits[w++] = git->commits[r];
+            }
+        }
+        git->commit_count = w;
+        // The graph does not fit a list with lines missing.
+        for (i32 i = 0; i < w; i += 1){
+            git->commits[i].graph = {};
+        }
+    }
+    if (panel->filter[4][0] != 0){
+        i32 w = 0;
+        for (i32 r = 0; r < git->stash_count; r += 1){
+            snprintf(text, sizeof(text), "%.*s %.*s", string_expand(git->stashes[r].name), string_expand(git->stashes[r].message));
+            if (git_filter_has(panel->filter[4], text)){
+                git->stashes[w++] = git->stashes[r];
+            }
+        }
+        git->stash_count = w;
     }
 }
 
 function void
-git_search_next(Git_Panel *panel){
-    i32 box = panel->focus;
-    i32 count = git_box_count(panel, box);
-    if (box < 1 || count == 0 || panel->search[0] == 0){
-        return;
+git_set_filter(Git_Panel *panel, i32 box){
+    git_panel_refresh(panel);
+    panel->cursor[box] = 0;
+    panel->scroll[box] = 0;
+    panel->main_dirty = true;
+    panel->show_help = false;
+    git_clamp_cursors(panel);
+    if (panel->filter[box][0] != 0 && git_box_count(panel, box) == 0){
+        git_say(panel, (char*)"No line has the text. Escape clears the filter");
     }
-    char needle[sizeof(panel->search)];
-    for (i32 i = 0; (needle[i] = (char)character_to_lower((u8)panel->search[i])) != 0; i += 1){}
-    for (i32 step = 1; step <= count; step += 1){
-        i32 index = (panel->cursor[box] + step) % count;
-        char text[1200];
-        git_item_text(panel, box, index, text, sizeof(text));
-        for (i32 i = 0; text[i] != 0; i += 1){
-            text[i] = (char)character_to_lower((u8)text[i]);
-        }
-        if (strstr(text, needle) != 0){
-            panel->cursor[box] = index;
-            panel->main_dirty = true;
-            panel->show_help = false;
-            return;
-        }
-    }
-    git_say(panel, (char*)"No line matches");
 }
 
 function void
-git_open_search_prompt(Git_Panel *panel){
+git_open_filter_prompt(Git_Panel *panel){
     if (panel->focus < 1 || panel->staging){
         return;
     }
-    git_open_name_prompt(panel, GitPrompt_Search, "Search this box (Enter again: next match)", "", panel->search);
+    if (panel->in_commit){
+        git_say(panel, (char*)"Leave the files of the commit first (Escape)");
+        return;
+    }
+    git_open_name_prompt(panel, GitPrompt_Filter, "Filter this box (empty: show all lines)", "", panel->filter[panel->focus]);
 }
 
 struct Git_Menu_Item{
@@ -2770,6 +2957,30 @@ function i32
 git_menu_items(Git_Panel *panel, Git_Menu_Item *items){
     i32 n = 0;
     #define GIT_ITEM(k, text) items[n++] = {(u8)(k), text}
+    if (panel->focus == 1 && panel->files_tab != 0){
+        GIT_ITEM(' ', "Go into the submodule");
+        GIT_ITEM('u', "Initialize and update it");
+        GIT_ITEM('[', "Back to the changed files");
+        GIT_ITEM('-', "Back to the repository above this one");
+        GIT_ITEM('/', "Filter this box");
+        GIT_ITEM('f', "Fetch");
+        GIT_ITEM('p', "Pull");
+        GIT_ITEM('P', "Push");
+        return(n);
+    }
+    if (panel->focus == 2 && panel->branch_tab == GitTab_Worktrees){
+        GIT_ITEM(' ', "Go into the worktree");
+        GIT_ITEM('n', "New worktree");
+        GIT_ITEM('d', "Remove the worktree");
+        GIT_ITEM('D', "Remove it, with its changes");
+        GIT_ITEM('[', "Previous list");
+        GIT_ITEM(']', "Next list");
+        GIT_ITEM('/', "Filter this box");
+        GIT_ITEM('f', "Fetch");
+        GIT_ITEM('p', "Pull");
+        GIT_ITEM('P', "Push");
+        return(n);
+    }
     switch (panel->focus){
         case 1:
         {
@@ -2791,7 +3002,7 @@ git_menu_items(Git_Panel *panel, Git_Menu_Item *items){
             GIT_ITEM('d', "Delete the branch or tag");
             GIT_ITEM('M', "Merge into the current branch");
             GIT_ITEM('r', "Rebase the current branch onto it");
-            GIT_ITEM('[', "Previous list (branches, remotes, tags)");
+            GIT_ITEM('[', "Previous list (branches, remotes, tags, worktrees)");
             GIT_ITEM(']', "Next list");
         }break;
         case 3:
@@ -2819,7 +3030,7 @@ git_menu_items(Git_Panel *panel, Git_Menu_Item *items){
             GIT_ITEM('d', "Drop the stash");
         }break;
     }
-    GIT_ITEM('/', "Search this box");
+    GIT_ITEM('/', "Filter this box");
     GIT_ITEM('f', "Fetch");
     GIT_ITEM('p', "Pull");
     GIT_ITEM('P', "Push");
@@ -2863,15 +3074,167 @@ git_draw_menu(Application_Links *app, Git_Panel *panel, Face_ID face, Rect_f32 r
     draw_set_clip(app, clip);
 }
 
+////////////////////////////////
+// Worktrees and submodules
+
+// The panel works in another directory: a worktree, a submodule, or the repository above one.
+function void
+git_switch_directory(Git_Panel *panel, char *path){
+    if (panel->staging){
+        git_staging_close(panel);
+    }
+    git_leave_commit(panel);
+    free(panel->dir);
+    panel->dir = strdup(path);
+    for (i32 box = 0; box < GIT_BOX_COUNT; box += 1){
+        panel->filter[box][0] = 0;
+        panel->cursor[box] = 0;
+        panel->scroll[box] = 0;
+    }
+    for (i32 tab = 0; tab < GIT_TAB_COUNT; tab += 1){
+        panel->tab_cursor[tab] = 0;
+        panel->tab_scroll[tab] = 0;
+    }
+    panel->copied_count = 0;
+    panel->show_help = false;
+    panel->main_dirty = true;
+    git_panel_refresh(panel);
+    if (panel->branch_tab == GitTab_Worktrees){
+        for (i32 i = 0; i < panel->git.worktree_count; i += 1){
+            if (panel->git.worktrees[i].is_head){
+                panel->cursor[2] = i;
+            }
+        }
+    }
+}
+
+function void
+git_worktree_switch(Git_Panel *panel){
+    Git_Branch *worktree = git_selected_branch(panel);
+    if (worktree == 0){
+        return;
+    }
+    if (worktree->is_head){
+        git_say(panel, (char*)"The panel is in that worktree already");
+        return;
+    }
+    char path[1024];
+    git_copy_name(worktree->name, path, sizeof(path));
+    git_switch_directory(panel, path);
+    git_say(panel, (char*)"Switched to the worktree");
+}
+
+function void
+git_worktree_ask_remove(Git_Panel *panel, b32 force){
+    Git_Branch *worktree = git_selected_branch(panel);
+    if (worktree == 0){
+        return;
+    }
+    if (worktree->is_head){
+        git_say(panel, (char*)"The panel is in that worktree. Switch to another one first");
+        return;
+    }
+    char path[1024];
+    git_copy_name(worktree->name, path, sizeof(path));
+    git_ask(panel, force ? GitConfirm_ForceRemoveWorktree : GitConfirm_RemoveWorktree,
+            force ? "Remove the worktree and its folder, with changes that are not committed?" : "Remove the worktree and its folder?", path);
+}
+
+function void
+git_worktree_new_prompt(Git_Panel *panel){
+    // A path that starts with ../ is next to the repository. The new branch has the name of the folder.
+    git_open_name_prompt(panel, GitPrompt_NewWorktree, "New worktree: the folder (a new branch gets its name)", "", "../");
+}
+
+// Keys in the Worktrees list that are not the keys of the other lists. True if the key is used up.
+function b32
+git_worktree_key(Git_Panel *panel, u8 key){
+    switch (key){
+        case ' ': case '\r': git_worktree_switch(panel); return(true);
+        case 'n': git_worktree_new_prompt(panel); return(true);
+        case 'd': git_worktree_ask_remove(panel, false); return(true);
+        case 'D': git_worktree_ask_remove(panel, true); return(true);
+        case 'M': case 'r': case 'R': return(true); // for branches
+    }
+    return(false);
+}
+
+// Enter on a submodule: the panel goes into it.
+function void
+git_submodule_enter(Git_Panel *panel){
+    Git_State *git = &panel->git;
+    i32 index = panel->cursor[1];
+    if (index < 0 || index >= git->submodule_count){
+        return;
+    }
+    Git_Branch *module = &git->submodules[index];
+    if (module->track.size > 0 && string_match(module->track, string_u8_litexpr("not initialized"))){
+        git_say(panel, (char*)"Not initialized. Press u to fetch and check it out");
+        return;
+    }
+    char path[1100];
+    snprintf(path, sizeof(path), "%.*s/%.*s", string_expand(git->root), string_expand(module->name));
+    git_switch_directory(panel, path);
+    // The panel starts on the files of the submodule.
+    panel->files_tab = 0;
+    git_panel_refresh(panel);
+}
+
+function void
+git_submodule_update(Git_Panel *panel){
+    Git_State *git = &panel->git;
+    i32 index = panel->cursor[1];
+    if (index < 0 || index >= git->submodule_count){
+        return;
+    }
+    char path[1024];
+    git_copy_name(git->submodules[index].name, path, sizeof(path));
+    Git_Command c;
+    git_cmd_submodule_update(&c, path);
+    git_start_job(panel, &c, GitJob_Other);
+}
+
+// Back to the repository that has this one as a submodule.
+function void
+git_to_superproject(Git_Panel *panel){
+    char path[1024];
+    if (!panel->git.is_repo || !git_superproject(&panel->git, path, sizeof(path))){
+        git_say(panel, (char*)"This repository is not a submodule");
+        return;
+    }
+    git_switch_directory(panel, path);
+    git_say(panel, (char*)"Back in the repository above");
+}
+
+// Keys of the Submodules list.
+function b32
+git_submodule_key(Git_Panel *panel, u8 key){
+    switch (key){
+        case ' ': case '\r': git_submodule_enter(panel); return(true);
+        case 'u': git_submodule_update(panel); return(true);
+        case 'd': case 'e': case 'i': return(true); // for files
+    }
+    return(false);
+}
+
 function void
 git_text_key(Application_Links *app, View_ID view, Git_Panel *panel, u8 key){
+    if (!panel->in_commit && !panel->staging){
+        if (panel->focus == 2 && panel->branch_tab == GitTab_Worktrees && git_worktree_key(panel, key)){
+            return;
+        }
+        if (panel->focus == 1 && panel->files_tab != 0 && git_submodule_key(panel, key)){
+            return;
+        }
+    }
     switch (key){
+        case '-': git_to_superproject(panel); break;
         case 'j': git_move_cursor(panel, 1); break;
         case 'k': git_move_cursor(panel, -1); break;
         case 'h': git_focus(panel, panel->focus - 1); break;
         case 'l': git_focus(panel, panel->focus + 1); break;
-        case '[': if (panel->focus == 2){ git_set_tab(panel, panel->branch_tab - 1); } else{ git_focus(panel, panel->focus - 1); } break;
-        case ']': if (panel->focus == 2){ git_set_tab(panel, panel->branch_tab + 1); } else{ git_focus(panel, panel->focus + 1); } break;
+        case '[': if (panel->focus == 2){ git_set_tab(panel, panel->branch_tab - 1); } else if (panel->focus == 1){ git_set_files_tab(panel, panel->files_tab - 1); } else{ git_focus(panel, panel->focus - 1); } break;
+        case ']': if (panel->focus == 2){ git_set_tab(panel, panel->branch_tab + 1); } else if (panel->focus == 1){ git_set_files_tab(panel, panel->files_tab + 1); } else{ git_focus(panel, panel->focus + 1); } break;
         case '1': case '2': case '3': case '4': case '5': git_focus(panel, key - '1'); break;
         case '<': git_move_cursor(panel, -1000000); break;
         case '>': git_move_cursor(panel, 1000000); break;
@@ -2913,7 +3276,7 @@ git_text_key(Application_Links *app, View_ID view, Git_Panel *panel, u8 key){
         case 'V': if (panel->focus == 3 && !panel->in_commit){ git_paste_commits(panel); } break;
         case 'F': if (panel->focus == 3 && !panel->in_commit){ git_fixup_commit_prompt(panel); } break;
         case 'z': git_ask_undo(panel); break;
-        case '/': git_open_search_prompt(panel); break;
+        case '/': git_open_filter_prompt(panel); break;
         case 'x': git_open_menu(panel); break;
         case '\r':
         {
@@ -3086,12 +3449,25 @@ git_handle_input(Application_Links *app, View_ID view, Git_Panel *panel, User_In
                     if (panel->focus == 1){
                         git_staging_open(panel);
                     }
+                    else if (panel->focus == 2 && panel->branch_tab == GitTab_Worktrees){
+                        git_worktree_switch(panel);
+                    }
                     else if (panel->focus == 3){
                         git_enter_commit(panel);
                     }
                     return(true);
                 }break;
-                case KeyCode_Escape: git_leave_commit(panel); return(true);
+                case KeyCode_Escape:
+                {
+                    if (panel->in_commit){
+                        git_leave_commit(panel);
+                    }
+                    else if (panel->focus >= 1 && panel->filter[panel->focus][0] != 0){
+                        panel->filter[panel->focus][0] = 0;
+                        git_set_filter(panel, panel->focus);
+                    }
+                    return(true);
+                }break;
             }
             // A printable key: the text comes next, as a text event.
             leave_current_input_unhandled(app);
@@ -3204,6 +3580,8 @@ git_directory_for_panel(Application_Links *app, Arena *arena){
 // of the space.
 function void
 git_give_room(Application_Links *app, View_ID view){
+    u64 percent = def_get_config_u64(app, vars_save_string_lit("git_panel_width_percent"));
+    f32 ratio = (percent >= 30 && percent <= 95) ? (f32)percent*0.01f : 0.85f;
     Panel_ID panel = view_get_panel(app, view);
     for (i32 depth = 0; depth < 8 && panel != 0; depth += 1){
         Panel_ID parent = panel_get_parent(app, panel);
@@ -3211,7 +3589,7 @@ git_give_room(Application_Links *app, View_ID view){
             break;
         }
         b32 is_min = (panel_get_child(app, parent, Side_Min) == panel);
-        panel_set_split(app, parent, is_min ? PanelSplitKind_Ratio_Min : PanelSplitKind_Ratio_Max, 0.85f);
+        panel_set_split(app, parent, is_min ? PanelSplitKind_Ratio_Min : PanelSplitKind_Ratio_Max, ratio);
         panel = parent;
     }
 }
@@ -3246,6 +3624,7 @@ CUSTOM_UI_COMMAND_SIG(git_open)
     }
     free(panel->dir);
     panel->dir = strdup(git_directory_for_panel(app, scratch));
+    git_read_config(app);
     git_panel_refresh(panel);
     panel->was_active = true;
     

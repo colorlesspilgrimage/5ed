@@ -1,7 +1,7 @@
 parse config.5ed
   version none
   errors 0
-  assignments 38
+  assignments 41
   mapping[0] = string ""
   mode[0] = string "5ed"
   bind_by_physical_key[0] = bool false
@@ -39,6 +39,9 @@ parse config.5ed
   lalt_lctrl_is_altgr[0] = bool false
   agent_follow_edits[0] = bool false
   agent_open_touched_files[0] = bool false
+  git_panel_commit_count[0] = int 300 (0x0000012C)
+  git_panel_graph[0] = bool true
+  git_panel_width_percent[0] = int 85 (0x00000055)
   agents[0] = compound 2 {
     .claude = compound 1 {
       .command = string "claude"
@@ -86,6 +89,9 @@ messages:
   |  lalt_lctrl_is_altgr: "false"
   |  agent_follow_edits: "false"
   |  agent_open_touched_files: "false"
+  |  git_panel_commit_count: "300"
+  |  git_panel_graph: "true"
+  |  git_panel_width_percent: "85"
   |  agents: ""
   |   claude: ""
   |    command: "claude"
@@ -131,6 +137,9 @@ def_config
     lalt_lctrl_is_altgr = "false"
     agent_follow_edits = "false"
     agent_open_touched_files = "false"
+    git_panel_commit_count = "300"
+    git_panel_graph = "true"
+    git_panel_width_percent = "85"
     agents = ""
       claude = ""
         command = "claude"
@@ -174,6 +183,9 @@ getters
   lalt_lctrl_is_altgr: b32 0, u64 0, string "false"
   agent_follow_edits: b32 0, u64 0, string "false"
   agent_open_touched_files: b32 0, u64 0, string "false"
+  git_panel_commit_count: b32 1, u64 300, string "300"
+  git_panel_graph: b32 1, u64 0, string "true"
+  git_panel_width_percent: b32 1, u64 85, string "85"
   agents: b32 0, u64 0, string ""
 applied
   fcoder_mode 0

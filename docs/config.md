@@ -67,6 +67,14 @@ The state of a few settings can also be toggled while 5ed runs with the commands
 | `default_font_hinting` | `false` | Use font hinting. `-h` on the command line forces it. |
 | `default_font_aa_mode` | `"8bit"` | `"8bit"` draws glyphs with 256 opacity levels. `"1bit"` draws them with on or off pixels. |
 
+## Git panel
+
+| Key | Shipped value | Meaning |
+| --- | --- | --- |
+| `git_panel_commit_count` | `300` | How many commits the Commits box lists, from 1 to 5000. A larger number makes each refresh slower in a big repository. |
+| `git_panel_graph` | `true` | Draws the branch graph (`*`, `\|`, `/`) in front of each commit in the Commits box. Turn it off for a plain list. |
+| `git_panel_width_percent` | `85` | How much of the window the panel takes when it opens, from 30 to 95. See [Git panel](git.md). |
+
 ## Agents
 
 | Key | Shipped value | Meaning |

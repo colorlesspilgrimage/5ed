@@ -184,8 +184,9 @@ test_parsers(void){
 
     // Log.
     const char log[] =
-        "1111111111111111111111111111111111111111\x1f" "1111111\x1f" "Ann\x1f" "2 hours ago\x1f" "HEAD -> main, origin/main\x1f" "2222222222222222222222222222222222222222 3333333333333333333333333333333333333333\x1f" "Merge: with \x1f in it\0"
-        "2222222222222222222222222222222222222222\x1f" "2222222\x1f" "Bob\x1f" "3 days ago\x1f\x1f\x1f" "Root\0";
+        "*   \x1f" "1111111111111111111111111111111111111111\x1f" "1111111\x1f" "Ann\x1f" "2 hours ago\x1f" "HEAD -> main, origin/main\x1f" "2222222222222222222222222222222222222222 3333333333333333333333333333333333333333\x1f" "Merge: with \x1f in it\n"
+        "|\\  \n"
+        "| * \x1f" "2222222222222222222222222222222222222222\x1f" "2222222\x1f" "Bob\x1f" "3 days ago\x1f\x1f\x1f" "Root\n";
     git_parse_log(&git, SCu8((u8*)log, sizeof(log) - 1));
     check_int("commit count", git.commit_count, 2);
     if (git.commit_count == 2){
@@ -195,6 +196,8 @@ test_parsers(void){
         check_eq("author", str(git.commits[1].author), "Bob");
         check_eq("subject", str(git.commits[1].subject), "Root");
         check_eq("short", str(git.commits[0].short_hash), "1111111");
+        check_eq("graph of the merge", str(git.commits[0].graph), "*   ");
+        check_eq("graph of the side commit", str(git.commits[1].graph), "| * ");
     }
 
     // Stash.
@@ -748,6 +751,144 @@ test_ref_parsers(void){
 }
 
 function void
+test_worktree_parsers(void){
+    Git_State git = {};
+    git.arena = make_arena_system(KB(64));
+    git.arena_ready = true;
+    git.root = SCu8((u8*)"/work/app", 9);
+    const char worktrees[] =
+        "worktree /work/app\nHEAD 1111111222222233333334444444555555566666\nbranch refs/heads/main\n\n"
+        "worktree /work/app-fix\nHEAD aaaaaaabbbbbbbcccccccdddddddeeeeeeefffff\ndetached\nlocked reason\n\n"
+        "worktree /work/old\nHEAD 9999999999999999999999999999999999999999\nbranch refs/heads/old\nprunable gitdir file points to non-existent location\n";
+    git_parse_worktrees(&git, SCu8((u8*)worktrees, sizeof(worktrees) - 1));
+    check_int("worktree count", git.worktree_count, 3);
+    if (git.worktree_count == 3){
+        check_eq("worktree 0 path", str(git.worktrees[0].name), "/work/app");
+        check_eq("worktree 0 branch", str(git.worktrees[0].subject), "main");
+        check_eq("worktree 0 hash", str(git.worktrees[0].oid), "1111111");
+        check_int("worktree 0 is the current one", git.worktrees[0].is_head, 1);
+        check_int("worktree 1 is not", git.worktrees[1].is_head, 0);
+        check_eq("worktree 1 detached", str(git.worktrees[1].subject), "(detached)");
+        check_eq("worktree 1 locked", str(git.worktrees[1].track), "locked");
+        check_eq("worktree 2 missing", str(git.worktrees[2].track), "missing");
+        check_eq("worktree 2 branch", str(git.worktrees[2].subject), "old");
+    }
+    const char submodules[] =
+        " 1111111111111111111111111111111111111111 libs/a (v1.2-3-gabcdef0)\n"
+        "-2222222222222222222222222222222222222222 libs/not init\n"
+        "+3333333333333333333333333333333333333333 libs/b (heads/main)\n"
+        "U4444444444444444444444444444444444444444 c\n";
+    git_parse_submodules(&git, SCu8((u8*)submodules, sizeof(submodules) - 1));
+    check_int("submodule count", git.submodule_count, 4);
+    if (git.submodule_count == 4){
+        check_eq("submodule 0 path", str(git.submodules[0].name), "libs/a");
+        check_eq("submodule 0 description", str(git.submodules[0].subject), "v1.2-3-gabcdef0");
+        check_eq("submodule 0 state", str(git.submodules[0].track), "");
+        check_eq("submodule 0 hash", str(git.submodules[0].oid), "1111111");
+        check_eq("submodule 1 path with a space", str(git.submodules[1].name), "libs/not init");
+        check_eq("submodule 1 state", str(git.submodules[1].track), "not initialized");
+        check_eq("submodule 2 state", str(git.submodules[2].track), "modified");
+        check_eq("submodule 3 state", str(git.submodules[3].track), "conflict");
+        check_eq("submodule 3 path", str(git.submodules[3].name), "c");
+    }
+    git_free(&git);
+}
+
+function void
+test_worktrees(void){
+    sh("git init -q -b main wt && cd wt && echo one > a.txt && git add . && git commit -q -m base");
+    std::string dir = root_dir + "/wt";
+    Git_State git = {};
+    Git_Result r;
+    git.want_worktrees = true;
+    git_refresh(&git, (char*)dir.c_str());
+    check_int("one worktree", git.worktree_count, 1);
+    Git_Command c;
+    git_cmd_worktree_add(&c, (char*)"../wt-side");
+    if (!git_run_command(&git, &c, &r)){ FAIL("worktree add: %s", r.message); }
+    check_eq("add command", r.command, "git worktree add ../wt-side");
+    git_refresh(&git, (char*)dir.c_str());
+    check_int("two worktrees", git.worktree_count, 2);
+    if (git.worktree_count == 2){
+        check_eq("the new one is on a branch of its name", str(git.worktrees[1].subject), "wt-side");
+        check_int("the first is current", git.worktrees[0].is_head, 1);
+        String_Const_u8 text = git_text_worktree(&git.arena, &git, &git.worktrees[1]);
+        if (str(text).find("## wt-side") == std::string::npos){ FAIL("the text of a worktree shows its status: %s", str(text).c_str()); }
+    }
+    // The new worktree sees the same repository: refresh in it, then find the main one.
+    Git_State side = {};
+    side.want_worktrees = true;
+    git_refresh(&side, (char*)(root_dir + "/wt-side").c_str());
+    check_int("the other worktree lists both", side.worktree_count, 2);
+    if (side.worktree_count == 2){
+        check_int("and is the current one", side.worktrees[1].is_head, 1);
+    }
+    git_free(&side);
+    // A dirty worktree is not removed without force.
+    sh("echo x > wt-side/dirty.txt");
+    git_cmd_worktree_remove(&c, (char*)"../wt-side", false);
+    if (git_run_command(&git, &c, &r)){ FAIL("a dirty worktree was removed"); }
+    git_cmd_worktree_remove(&c, (char*)"../wt-side", true);
+    if (!git_run_command(&git, &c, &r)){ FAIL("worktree remove --force: %s", r.message); }
+    git_refresh(&git, (char*)dir.c_str());
+    check_int("one worktree again", git.worktree_count, 1);
+    git_free(&git);
+}
+
+function void
+test_submodules(void){
+    sh("git init -q -b main subinner && cd subinner && echo lib > lib.txt && git add . && git commit -q -m lib");
+    sh("git init -q -b main subouter && cd subouter && echo app > app.txt && git add . && git commit -q -m app && "
+       "git -c protocol.file.allow=always submodule add -q ../subinner libs/inner && git commit -q -m 'add the submodule'");
+    std::string dir = root_dir + "/subouter";
+    Git_State git = {};
+    git.want_submodules = true;
+    git_refresh(&git, (char*)dir.c_str());
+    check_int("one submodule", git.submodule_count, 1);
+    if (git.submodule_count == 1){
+        check_eq("path", str(git.submodules[0].name), "libs/inner");
+        check_eq("clean", str(git.submodules[0].track), "");
+        String_Const_u8 text = git_text_submodule(&git.arena, &git, &git.submodules[0]);
+        if (str(text).find("libs/inner") == std::string::npos){ FAIL("text of a submodule: %s", str(text).c_str()); }
+    }
+    // Not initialized: a fresh clone has the entry and no work tree.
+    sh("git -c protocol.file.allow=always clone -q subouter subclone");
+    std::string clone = root_dir + "/subclone";
+    Git_State other = {};
+    other.want_submodules = true;
+    git_refresh(&other, (char*)clone.c_str());
+    check_int("the clone lists the submodule", other.submodule_count, 1);
+    if (other.submodule_count == 1){
+        check_eq("not initialized", str(other.submodules[0].track), "not initialized");
+        // The update needs the file protocol, which git denies for submodules by default.
+        setenv("GIT_CONFIG_COUNT", "1", 1);
+        setenv("GIT_CONFIG_KEY_0", "protocol.file.allow", 1);
+        setenv("GIT_CONFIG_VALUE_0", "always", 1);
+        Git_Command c;
+        Git_Result r;
+        git_cmd_submodule_update(&c, (char*)"libs/inner");
+        if (!git_run_command(&other, &c, &r)){ FAIL("submodule update: %s", r.message); }
+        unsetenv("GIT_CONFIG_COUNT");
+        unsetenv("GIT_CONFIG_KEY_0");
+        unsetenv("GIT_CONFIG_VALUE_0");
+        git_refresh(&other, (char*)clone.c_str());
+        check_eq("initialized", str(other.submodules[0].track), "");
+    }
+    // From inside the submodule, the repository above it.
+    Git_State inner = {};
+    git_refresh(&inner, (char*)(clone + "/libs/inner").c_str());
+    char up[1024];
+    if (inner.is_repo){
+        if (!git_superproject(&inner, up, sizeof(up))){ FAIL("the superproject was not found"); }
+        else{ check_eq("the superproject", up, str(other.root)); }
+    }
+    if (git_superproject(&git, up, sizeof(up))){ FAIL("the outer repository has a superproject"); }
+    git_free(&inner);
+    git_free(&other);
+    git_free(&git);
+}
+
+function void
 test_branches(void){
     sh("git init -q -b main --bare remote.git && git clone -q remote.git br 2>/dev/null && cd br && printf 'a\\n' > a.txt && git add . && git commit -q -m base && "
        "git push -q origin main");
@@ -955,6 +1096,17 @@ test_history(void){
     git_refresh(&git, (char*)dir.c_str());
     check_int("five commits", git.commit_count, 5);
     check_eq("order", subjects_at(dir), "c5,c4,c3,c2,c1");
+    check_eq("no graph by default", str(git.commits[0].graph), "");
+    // The limit and the graph.
+    git.commit_limit = 3;
+    git.graph = true;
+    git_refresh(&git, (char*)dir.c_str());
+    check_int("the limit", git.commit_count, 3);
+    check_eq("the graph column", str(git.commits[0].graph), "* ");
+    check_eq("the subject is not in the graph", str(git.commits[0].subject), "c5");
+    git.commit_limit = 0;
+    git.graph = false;
+    git_refresh(&git, (char*)dir.c_str());
 
     // Reword: the new message, with a description.
     Git_Commit *commit = commit_named(&git, "c3");
@@ -1185,6 +1337,7 @@ main(void){
     setenv("GIT_CONFIG_GLOBAL", "/dev/null", 1);
     test_parsers();
     test_ref_parsers();
+    test_worktree_parsers();
     if (system("git --version >/dev/null 2>&1") != 0){
         printf("git: git is not installed, the repository tests are skipped\n");
         return(failures != 0);
@@ -1208,6 +1361,8 @@ main(void){
     test_operations();
     test_history();
     test_hunks();
+    test_worktrees();
+    test_submodules();
     std::string cleanup = "rm -rf '" + root_dir + "'";
     (void)!system(cleanup.c_str());
     if (failures == 0){

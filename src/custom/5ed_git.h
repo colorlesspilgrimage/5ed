@@ -43,6 +43,7 @@ struct Git_Commit{
     String_Const_u8 date;      // relative
     String_Const_u8 refs;      // "HEAD -> main, origin/main" or empty
     String_Const_u8 subject;
+    String_Const_u8 graph;     // the graph columns in front of the commit ("| * "), empty without a graph
     i32 parent_count;
 };
 
@@ -82,7 +83,20 @@ struct Git_State{
     Git_Branch *tags;
     i32 tag_count;
 
+    // Worktrees and submodules, in the lists of Git_Branch: name is the path, oid the short hash,
+    // subject the branch or the description, track the state. They are read only when want_* is
+    // set, because each one runs git once more.
+    Git_Branch *worktrees;
+    i32 worktree_count;
+    Git_Branch *submodules;
+    i32 submodule_count;
+    b32 want_worktrees;
+    b32 want_submodules;
+
     String_Const_u8 remote;  // the remote that push and fetch use: the upstream's, else the first one; empty if none
+    // What git_refresh reads of the history. 0 and false give 300 commits and no graph.
+    i32 commit_limit;
+    b32 graph;
     i32 op;                  // GitOp_*: a merge, rebase, cherry-pick or revert that is not finished
 };
 
@@ -239,6 +253,17 @@ function void git_parse_log(Git_State *git, String_Const_u8 text);
 function void git_parse_remote_branches(Git_State *git, String_Const_u8 text);
 function void git_parse_tags(Git_State *git, String_Const_u8 text);
 function void git_parse_stash(Git_State *git, String_Const_u8 text);
+function void git_parse_worktrees(Git_State *git, String_Const_u8 text);
+function void git_parse_submodules(Git_State *git, String_Const_u8 text);
+
+// The text of a worktree or a submodule for the main box.
+function String_Const_u8 git_text_worktree(Arena *arena, Git_State *git, Git_Branch *worktree);
+function String_Const_u8 git_text_submodule(Arena *arena, Git_State *git, Git_Branch *submodule);
+// The work tree of the repository that has this one as a submodule, into out; false if there is none.
+function b32 git_superproject(Git_State *git, char *out, i32 max);
+function void git_cmd_worktree_add(Git_Command *c, char *path);
+function void git_cmd_worktree_remove(Git_Command *c, char *path, b32 force);
+function void git_cmd_submodule_update(Git_Command *c, char *path);
 
 
 ////////////////////////////////
@@ -258,7 +283,8 @@ enum{
     GitPrompt_RenameBranch,
     GitPrompt_Reword,
     GitPrompt_Stash,
-    GitPrompt_Search,
+    GitPrompt_Filter,
+    GitPrompt_NewWorktree,
 };
 
 enum{
@@ -282,6 +308,8 @@ enum{
     GitConfirm_Fixup,
     GitConfirm_StashDrop,
     GitConfirm_Undo,
+    GitConfirm_RemoveWorktree,
+    GitConfirm_ForceRemoveWorktree,
 };
 
 // The lists of the branches box.
@@ -289,6 +317,7 @@ enum{
     GitTab_Local = 0,
     GitTab_Remote,
     GitTab_Tags,
+    GitTab_Worktrees,
     GIT_TAB_COUNT,
 };
 
@@ -307,6 +336,7 @@ struct Git_Panel{
     i32 scroll[GIT_BOX_COUNT];     // the first line shown
     i32 page_rows[GIT_BOX_COUNT];  // the lines the box showed at the last draw
     i32 branch_tab;                // GitTab_*: what the branches box lists
+    i32 files_tab;                 // 0: the changed files, 1: the submodules
     i32 tab_cursor[GIT_TAB_COUNT]; // cursor and scroll of the lists that are not shown
     i32 tab_scroll[GIT_TAB_COUNT];
 
@@ -350,7 +380,9 @@ struct Git_Panel{
     b32 s_hunk_mode;               // the cursor is a whole hunk
     char s_path[1024];
 
-    char search[128];              // the last search (/)
+    char filter[GIT_BOX_COUNT][128]; // the filter of each box (/): the lines that do not have the text are not in the lists
+    b32 all_staged;                // before the filter: a file is staged
+    b32 all_unstaged;              // before the filter: a file has changes in the work tree
     b32 menu_open;                 // the menu of commands (x)
     i32 menu_cursor;
 

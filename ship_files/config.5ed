@@ -90,6 +90,13 @@ agent_follow_edits = false;
 // A file the pane opened once is not opened again after you close it.
 agent_open_touched_files = false;
 
+// The git panel (Alt+G). git_panel_commit_count is how many commits the Commits box lists (1 to 5000).
+// git_panel_graph draws the branch graph in front of each commit. git_panel_width_percent is how
+// much of the window the panel takes when it opens (30 to 95).
+git_panel_commit_count = 300;
+git_panel_graph = true;
+git_panel_width_percent = 85;
+
 // Agent panes (Alt+A): a coding agent runs in a pane beside the editor, and you watch it edit
 // your files. Each agent has a command and, if you want them, args, cwd (relative to the
 // project directory) and env. These two start the programs "claude" and "codex" if they are installed.
