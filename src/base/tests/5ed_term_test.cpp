@@ -104,18 +104,18 @@ dump_term(Term *term){
         i32 c = 0;
         while (c < width){
             Term_Cell *cell = &cells[c];
-            if (cell->fg == 0 && cell->bg == 0 && (cell->attr & ~TermAttr_WideTail) == 0){
+            if (cell->fg == 0 && cell->bg == 0 && (cell->attr & ~(TermAttr_WideTail | TermAttr_Wrapped)) == 0){
                 c += 1;
                 continue;
             }
             i32 end = c + 1;
             while (end < width && cells[end].fg == cell->fg && cells[end].bg == cell->bg &&
-                   (cells[end].attr & ~TermAttr_WideTail) == (cell->attr & ~TermAttr_WideTail)){
+                   (cells[end].attr & ~(TermAttr_WideTail | TermAttr_Wrapped)) == (cell->attr & ~(TermAttr_WideTail | TermAttr_Wrapped))){
                 end += 1;
             }
             snprintf(buf, sizeof(buf), "style %d:%d-%d fg=%s bg=%s attr=%x\n", r, c, end - 1,
                      color_name(cell->fg).c_str(), color_name(cell->bg).c_str(),
-                     cell->attr & ~TermAttr_WideTail);
+                     cell->attr & ~(TermAttr_WideTail | TermAttr_Wrapped));
             out += buf;
             c = end;
         }
@@ -263,6 +263,15 @@ make_cases(void){
     add("resize keeps cursor visible", 6, 5, 5, {"1\r\n2\r\n3\r\n4\r\n5", "<R:6x3>"});
     add("resize on the alternate screen", 6, 4, 5, {"main\x1b[?1049halt", "<R:4x2>", "\x1b[?1049l"});
     add("resize cuts a wide character", 6, 2, 0, {"abcd\xe6\x97\xa5", "<R:5x2>"});
+    add("reflow joins a wrapped line", 8, 3, 5, {"abcdefghijkl", "<R:12x3>", "<R:5x3>", "<R:20x3>"});
+    add("reflow keeps a hard break", 8, 4, 5, {"abcdefghij\r\nxy", "<R:12x4>", "<R:4x4>"});
+    add("reflow moves the cursor with its character", 6, 4, 5, {"abcdefgh\x1b[2D", "<R:4x4>", "<R:10x4>", "Z"});
+    add("reflow into the scrollback", 4, 3, 10, {"1111222233334444", "<R:2x3>", "<R:16x3>"});
+    add("reflow with a full row and the cursor after it", 4, 3, 5, {"abcd", "<R:8x3>", "ef", "<R:2x3>"});
+    add("reflow keeps colors", 6, 3, 5, {"\x1b[31mredred\x1b[0mblue", "<R:4x3>", "<R:12x3>"});
+    add("reflow a wide character at the edge", 6, 3, 5, {"ab\xe6\x97\xa5\xe6\x97\xa5\xe6\x97\xa5x", "<R:5x3>", "<R:12x3>"});
+    add("reflow after a cleared line", 6, 3, 5, {"abcdefgh\x1b[1;1H\x1b[K", "<R:10x3>"});
+    add("reflow on the alternate screen", 6, 3, 5, {"abcdefgh\x1b[?1049hxyz", "<R:3x3>", "\x1b[?1049l", "<R:12x3>"});
     add("resize resets the region", 6, 5, 0, {"\x1b[2;3r", "<R:6x4>", "\x1b[1;1H"});
     add("full screen program", 20, 6, 0, {"\x1b[?1049h\x1b[2J\x1b[H\x1b[7m status \x1b[0m\x1b[3;1H\xe2\x94\x8c\xe2\x94\x80\xe2\x94\x90\x1b[4;1H\xe2\x94\x82 \xe2\x94\x82\x1b[5;1H\xe2\x94\x94\xe2\x94\x80\xe2\x94\x98\x1b[?25l"});
     return(v);
@@ -480,6 +489,19 @@ test_select(void){
     line = term_line_by_id(&term, 0, &width);
     if (line == 0 || line[0].ch != 'a'){
         FAIL("alternate screen line 0");
+    }
+    term_free(&term);
+
+    // A line that wrapped is one line: no line break at the wrap, and its spaces stay.
+    term_init(&term, 6, 4, 0);
+    feed_text(&term, "ab cdef  ghij\r\nnext");
+    n = term_select_text(&term, 0, 0, 3, 3, out, sizeof(out));
+    if (std::string((char*)out, n) != "ab cdef  ghij\nnext"){
+        FAIL("a wrapped line is copied whole: got '%s'", dump_escaped(out, n).c_str());
+    }
+    n = term_select_text(&term, 0, 3, 1, 3, out, sizeof(out));
+    if (std::string((char*)out, n) != "cdef  g"){
+        FAIL("a selection across a wrap: got '%s'", dump_escaped(out, n).c_str());
     }
     term_free(&term);
 

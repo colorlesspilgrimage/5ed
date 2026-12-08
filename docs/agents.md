@@ -74,7 +74,7 @@ When the program has not asked for the mouse, the mouse selects text:
 - A click without a drag removes the selection, and so does typing a key into the program or a change of screen (the program started or left a full screen).
 - `Control+Shift+C` (`agent_copy_screen`) copies the selection to the clipboard. The selection is not copied when you release the button, so it does not replace the clipboard unless you ask. With no selection, the command copies the screen.
 
-The selection follows the text when new output scrolls the picture, and it can reach into the scrollback. The text is copied line by line, without the spaces at the end of a line. A long line that the program wrapped at the edge of the pane is copied as several lines, because the pane does not reflow.
+The selection follows the text when new output scrolls the picture, and it can reach into the scrollback. The text is copied line by line, without the spaces at the end of a line. A long line that the program wrapped at the edge of the pane is copied as one line, with no break where it wrapped.
 
 A paste reaches the program as a paste when it asked for that (most agents do), so a multi-line text does not run line by line. Otherwise a new line in the text is sent as `Enter`.
 
@@ -125,6 +125,6 @@ It behaves like `xterm` for the programs that matter here. It does 16, 256 and t
 It does not do these:
 
 - Mouse reports are sent for the focused pane only (a program that asks for all motion gets no hover reports while another panel has the focus).
-- Text is not reflowed when you resize the pane. Lines keep their place at the top left.
+- The screen is reflowed when the pane gets another width: a line that the program wrapped is laid out again at the new width, in the screen and in the scrollback, and the cursor stays on its character. A program that draws its own screen (it uses the alternate screen, as `vim` and `less` do) is not reflowed. It redraws when it gets the new size. A program that draws on the main screen with cursor movement can look wrong for a moment after a resize, until it redraws. The selection is cleared when the width changes.
 - Italic and blinking text are drawn as plain text. Accents and other combining characters are dropped.
 - Images (sixel and the like) and hyperlinks are not shown.

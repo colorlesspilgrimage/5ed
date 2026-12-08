@@ -605,6 +605,11 @@ agent_render(Application_Links *app, Agent_Session *session, View_ID view_id, Fa
             agent_start_program(session, cols, rows);
         }
         else if (session->term.cols != cols || session->term.rows != rows){
+            // A new width lays the lines out again, so the lines that the selection names are not the same.
+            if (session->term.cols != cols){
+                session->sel_active = false;
+                session->sel_dragging = false;
+            }
             term_resize(&session->term, cols, rows);
             if (session->started){
                 system_pty_resize(&session->pty, cols, rows);
@@ -1389,11 +1394,14 @@ CUSTOM_COMMAND_SIG(agent_copy_screen)
         for (i32 r = 0; r < term->rows; r += 1){
             i32 width = 0;
             Term_Cell *cells = term_view_line(term, r, session->scroll, &width);
+            b32 joined = (cells != 0 && r + 1 < term->rows && term_row_wrapped(cells, width));
             if (cells != 0){
-                size += term_line_to_utf8(cells, width, text + size, (u32)(cap - size - 1));
+                size += term_line_to_utf8_part(cells, width, text + size, (u32)(cap - size - 1), joined);
             }
-            text[size] = '\n';
-            size += 1;
+            if (!joined){
+                text[size] = '\n';
+                size += 1;
+            }
         }
         // The empty lines at the end of the screen are not wanted.
         while (size > 1 && text[size - 1] == '\n' && text[size - 2] == '\n'){

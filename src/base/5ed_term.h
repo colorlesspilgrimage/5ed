@@ -3,8 +3,8 @@
 // grid to draw it, and writes the bytes of term_take_reply and term_encode_key to the pty.
 // The model is xterm, as far as full-screen programs need it: cursor movement, SGR colors
 // (16, 256 and true color), the alternate screen, scroll regions, scrollback, DEC line drawing,
-// bracketed paste, mouse reporting, wide characters and resize. It has no reflow on resize
-// and no combining characters (they are dropped).
+// bracketed paste, mouse reporting, wide characters and resize. A resize to another width
+// reflows the main screen and its scrollback. It has no combining characters (they are dropped).
 
 #if !defined(FIVEED_TERM_H)
 #define FIVEED_TERM_H
@@ -20,6 +20,7 @@ enum{
     TermAttr_Hidden = 0x40,
     TermAttr_Strike = 0x80,
     TermAttr_WideTail = 0x100, // the right half of a wide character. Draw nothing for it.
+    TermAttr_Wrapped = 0x200, // on the last cell of a row: the line went on in the next row (an automatic wrap). A resize joins the rows.
 };
 
 // A color is 0 (the default color), TERM_COLOR_INDEX(n) for the 256 color palette, or
@@ -152,8 +153,10 @@ void term_free(Term *term);
 // Process bytes the program wrote.
 void term_feed(Term *term, u8 *data, u64 size);
 
-// Change the size. The content stays at the top left, with no reflow. When the cursor would be
-// below the new last row, the main screen scrolls up and the top lines go to the scrollback.
+// Change the size. A new width lays the main screen and its scrollback out again (reflow): rows
+// that an automatic wrap joined are one line. The alternate screen keeps its content at the top
+// left. When the cursor would be below the new last row, the main screen scrolls up and the top
+// lines go to the scrollback.
 void term_resize(Term *term, i32 cols, i32 rows);
 
 // The line r (0 to rows - 1) of the picture seen when scrolled back by `offset` lines
@@ -205,5 +208,8 @@ i32 term_char_width(u32 code);
 
 // The line as UTF-8, without trailing spaces. For tests and for copying text.
 u32 term_line_to_utf8(Term_Cell *cells, i32 width, u8 *out, u32 max);
+// Does the line go on in the next row (an automatic wrap)? Copied text has no line break there.
+b32 term_row_wrapped(Term_Cell *cells, i32 width);
+u32 term_line_to_utf8_part(Term_Cell *cells, i32 width, u8 *out, u32 max, b32 keep_all);
 
 #endif

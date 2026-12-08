@@ -273,6 +273,7 @@ term_put(Term *term, u32 c){
     if (term->pending_wrap){
         term->pending_wrap = false;
         if (term->mode_wrap){
+            rows[term->cur_y][term->cols - 1].attr |= TermAttr_Wrapped;
             term->cur_x = 0;
             term_index(term);
             rows = term_rows(term);
@@ -287,6 +288,7 @@ term_put(Term *term, u32 c){
             Term_Cell blank = term_blank(term);
             rows[term->cur_y][term->cur_x] = blank;
             term_fix_row(term, rows[term->cur_y], term->cols);
+            rows[term->cur_y][term->cur_x].attr |= TermAttr_Wrapped; // a pad: the wide character starts the next row
             term->cur_x = 0;
             term_index(term);
             rows = term_rows(term);
@@ -1167,6 +1169,217 @@ term_feed(Term *term, u8 *data, u64 size){
 
 ////////////////////////////////
 
+////////////////////////////////
+// Reflow
+
+struct Term_Out_Rows{
+    Term_Cell **rows;
+    i32 count;
+    i32 cap;
+};
+
+function Term_Cell*
+term_out_row(Term *term, Term_Out_Rows *out, i32 cols){
+    if (out->count == out->cap){
+        out->cap = Max(16, out->cap*2);
+        out->rows = (Term_Cell**)realloc(out->rows, (size_t)out->cap*sizeof(Term_Cell*));
+    }
+    Term_Cell *row = term_alloc_row(term, cols);
+    out->rows[out->count++] = row;
+    return(row);
+}
+
+function b32
+term_cell_is_blank(Term_Cell *cell){
+    return(cell->ch == 0 && cell->bg == 0 && (cell->attr & ~TermAttr_Wrapped) == 0);
+}
+
+// Lays the main screen and its scrollback out again at a new width. A line is the rows that an
+// automatic wrap joined (TermAttr_Wrapped on the last cell of each but the last). The cursor stays
+// on the same character. Rows below the cursor that hold nothing are not part of it.
+// (*cx, *cy) is the cursor of the main screen, and it is changed.
+function void
+term_reflow_main(Term *term, i32 old_cols, i32 old_rows, i32 cols, i32 rows, i32 *cx, i32 *cy, b32 pending_wrap, b32 *new_pending){
+    Term_Cell **screen = term->main_screen.rows;
+    // The last row of the screen that has something in it, or the cursor.
+    i32 last = *cy;
+    for (i32 r = old_rows - 1; r > last; r -= 1){
+        b32 empty = true;
+        for (i32 c = 0; c < old_cols; c += 1){
+            if (!term_cell_is_blank(&screen[r][c])){
+                empty = false;
+                break;
+            }
+        }
+        if (!empty){
+            last = r;
+            break;
+        }
+    }
+    i32 src_count = term->sb_count + last + 1;
+    i32 cursor_src = term->sb_count + *cy;
+    i32 cursor_col = *cx + (pending_wrap ? 1 : 0);
+
+    *new_pending = false;
+    Term_Out_Rows out = {};
+    i32 out_cursor_row = 0;
+    i32 out_cursor_col = 0;
+    Term_Cell *line = 0;
+    i32 line_cap = 0;
+    i32 i = 0;
+    while (i < src_count){
+        // One line: gather the rows that belong together.
+        i32 len = 0;
+        i32 cursor_off = -1;
+        for (;; i += 1){
+            Term_Cell *cells;
+            i32 width;
+            if (i < term->sb_count){
+                i32 slot = (term->sb_start + i) % term->sb_max;
+                cells = term->sb_lines[slot];
+                width = term->sb_widths[slot];
+            }
+            else{
+                cells = screen[i - term->sb_count];
+                width = old_cols;
+            }
+            b32 wrapped = (i + 1 < src_count) && (width > 0) && ((cells[width - 1].attr & TermAttr_Wrapped) != 0);
+            i32 take = width;
+            if (wrapped){
+                // A pad that a wide character left at the end of the row is not text.
+                if (cells[width - 1].ch == 0 && (cells[width - 1].attr & TermAttr_WideTail) == 0){
+                    take = width - 1;
+                }
+            }
+            else{
+                while (take > 0 && term_cell_is_blank(&cells[take - 1])){
+                    take -= 1;
+                }
+            }
+            if (i == cursor_src){
+                cursor_off = len + cursor_col;
+            }
+            i32 need = len + Max(take, cursor_col) + 2;
+            if (need > line_cap){
+                line_cap = Max(line_cap*2, need + 64);
+                line = (Term_Cell*)realloc(line, (size_t)line_cap*sizeof(Term_Cell));
+            }
+            for (i32 k = 0; k < take; k += 1){
+                line[len + k] = cells[k];
+                line[len + k].attr &= (u16)~TermAttr_Wrapped;
+            }
+            if (i == cursor_src && cursor_col > take){
+                // The cursor is past the text: the cells between are blank.
+                Term_Cell blank = {};
+                for (i32 k = take; k < cursor_col; k += 1){
+                    line[len + k] = blank;
+                }
+                take = cursor_col;
+            }
+            len += take;
+            if (!wrapped){
+                i += 1;
+                break;
+            }
+        }
+        // The cursor is just after the text of its line: it has no cell. It stays after the last
+        // character, and at the end of a full row that is the pending wrap.
+        b32 cursor_after = (cursor_off >= 0 && cursor_off >= len);
+        // Lay it out in rows of the new width.
+        Term_Cell *row = term_out_row(term, &out, cols);
+        i32 x = 0;
+        for (i32 k = 0; k < len; k += 1){
+            Term_Cell cell = line[k];
+            if ((cell.attr & TermAttr_WideTail) != 0){
+                continue; // the head placed it
+            }
+            b32 wide = (k + 1 < len) && (line[k + 1].attr & TermAttr_WideTail) != 0 && term_char_width(cell.ch) == 2;
+            if (wide && cols < 2){
+                wide = false;
+                cell.ch = 0xFFFD;
+            }
+            i32 w = wide ? 2 : 1;
+            if (x + w > cols){
+                // The row is full, or a wide character does not fit in the last column.
+                row[cols - 1].attr |= TermAttr_Wrapped;
+                row = term_out_row(term, &out, cols);
+                x = 0;
+            }
+            if (k == cursor_off){
+                out_cursor_row = out.count - 1;
+                out_cursor_col = x;
+            }
+            row[x] = cell;
+            if (wide){
+                row[x + 1] = line[k + 1];
+            }
+            x += w;
+        }
+        if (cursor_after){
+            out_cursor_row = out.count - 1;
+            out_cursor_col = x;
+            if (x >= cols){
+                out_cursor_col = cols - 1;
+                *new_pending = true;
+            }
+        }
+    }
+    free(line);
+    if (out.count == 0){
+        term_out_row(term, &out, cols);
+    }
+
+    // The screen shows the last rows. The cursor stays on it.
+    i32 top = Max(0, out.count - rows);
+    if (out_cursor_row < top){
+        top = out_cursor_row;
+    }
+    // What was in the scrollback and on the screen goes.
+    for (i32 k = 0; k < term->sb_count; k += 1){
+        free(term->sb_lines[(term->sb_start + k) % term->sb_max]);
+    }
+    for (i32 r = 0; r < old_rows; r += 1){
+        free(screen[r]);
+    }
+    free(screen);
+    i32 old_sb_count = term->sb_count;
+    term->sb_start = 0;
+    term->sb_count = 0;
+    i32 keep_from = 0;
+    if (term->sb_max > 0){
+        keep_from = Max(0, top - term->sb_max);
+    }
+    else{
+        keep_from = top;
+    }
+    for (i32 r = 0; r < keep_from; r += 1){
+        free(out.rows[r]);
+    }
+    for (i32 r = keep_from; r < top; r += 1){
+        term->sb_lines[term->sb_count] = out.rows[r];
+        term->sb_widths[term->sb_count] = cols;
+        term->sb_count += 1;
+    }
+    term->sb_pushed += term->sb_count - old_sb_count;
+    Term_Cell **new_rows = (Term_Cell**)calloc((size_t)rows, sizeof(Term_Cell*));
+    for (i32 r = 0; r < rows; r += 1){
+        i32 index = top + r;
+        if (index < out.count){
+            new_rows[r] = out.rows[index];
+        }
+        else{
+            new_rows[r] = term_alloc_row(term, cols);
+        }
+    }
+    for (i32 r = top + rows; r < out.count; r += 1){
+        free(out.rows[r]); // below the screen: only if the cursor was above them
+    }
+    free(out.rows);
+    term->main_screen.rows = new_rows;
+    *cy = out_cursor_row - top;
+    *cx = out_cursor_col;
+}
+
 function void
 term_resize_screen(Term *term, Term_Screen *screen, i32 old_cols, i32 old_rows, i32 cols, i32 rows){
     Term_Cell **new_rows = (Term_Cell**)calloc((size_t)rows, sizeof(Term_Cell*));
@@ -1210,9 +1423,26 @@ term_resize(Term *term, i32 cols, i32 rows){
     i32 old_cols = term->cols;
     i32 old_rows = term->rows;
 
-    // The main screen keeps its cursor visible by scrolling the top lines out. When the
-    // alternate screen is shown, the cursor of the main screen is the saved one.
-    if (rows < old_rows){
+    // A new width lays the main screen and its scrollback out again. When the alternate screen is
+    // shown, the cursor of the main screen is the saved one.
+    b32 reflowed = false;
+    b32 reflow_pending = false;
+    if (cols != old_cols){
+        i32 *main_x = term->using_alt ? &term->saved_main.x : &term->cur_x;
+        i32 *main_y = term->using_alt ? &term->saved_main.y : &term->cur_y;
+        b32 pending = term->using_alt ? term->saved_main.pending_wrap : term->pending_wrap;
+        b32 new_pending = false;
+        term_reflow_main(term, old_cols, old_rows, cols, rows, main_x, main_y, pending, &new_pending);
+        if (term->using_alt){
+            term->saved_main.pending_wrap = new_pending;
+        }
+        else{
+            reflow_pending = new_pending;
+        }
+        reflowed = true;
+    }
+    // The main screen keeps its cursor visible by scrolling the top lines out.
+    if (!reflowed && rows < old_rows){
         i32 *main_y = term->using_alt ? &term->saved_main.y : &term->cur_y;
         Term_Cell **mrows = term->main_screen.rows;
         while (*main_y >= rows){
@@ -1226,7 +1456,9 @@ term_resize(Term *term, i32 cols, i32 rows){
         }
     }
     
-    term_resize_screen(term, &term->main_screen, old_cols, old_rows, cols, rows);
+    if (!reflowed){
+        term_resize_screen(term, &term->main_screen, old_cols, old_rows, cols, rows);
+    }
     term_resize_screen(term, &term->alt_screen, old_cols, old_rows, cols, rows);
 
     b8 *tabs = (b8*)calloc((size_t)cols, 1);
@@ -1242,7 +1474,7 @@ term_resize(Term *term, i32 cols, i32 rows){
     term->scroll_bot = rows - 1;
     term->cur_x = clamp(0, term->cur_x, cols - 1);
     term->cur_y = clamp(0, term->cur_y, rows - 1);
-    term->pending_wrap = false;
+    term->pending_wrap = reflow_pending && term->mode_wrap;
     term->saved_main.x = clamp(0, term->saved_main.x, cols - 1);
     term->saved_main.y = clamp(0, term->saved_main.y, rows - 1);
     term->saved_alt.x = clamp(0, term->saved_alt.x, cols - 1);
@@ -1327,12 +1559,27 @@ term_utf8_encode(u32 code, u8 *out){
     return(4);
 }
 
+b32
+term_row_wrapped(Term_Cell *cells, i32 width){
+    return(width > 0 && (cells[width - 1].attr & TermAttr_Wrapped) != 0);
+}
+
 u32
-term_line_to_utf8(Term_Cell *cells, i32 width, u8 *out, u32 max){
+term_line_to_utf8_part(Term_Cell *cells, i32 width, u8 *out, u32 max, b32 keep_all){
     i32 last = -1;
-    for (i32 i = 0; i < width; i += 1){
-        if ((cells[i].ch != 0 && cells[i].ch != ' ') || (cells[i].attr & TermAttr_WideTail) != 0){
-            last = i;
+    if (keep_all){
+        // The row goes on in the next one: the spaces at its end are text. A pad that a wide
+        // character left in the last column is not.
+        last = width - 1;
+        if (last >= 0 && cells[last].ch == 0 && (cells[last].attr & TermAttr_WideTail) == 0 && (cells[last].attr & TermAttr_Wrapped) != 0){
+            last -= 1;
+        }
+    }
+    else{
+        for (i32 i = 0; i < width; i += 1){
+            if ((cells[i].ch != 0 && cells[i].ch != ' ') || (cells[i].attr & TermAttr_WideTail) != 0){
+                last = i;
+            }
         }
     }
     u32 n = 0;
@@ -1350,6 +1597,11 @@ term_line_to_utf8(Term_Cell *cells, i32 width, u8 *out, u32 max){
 }
 
 u32
+term_line_to_utf8(Term_Cell *cells, i32 width, u8 *out, u32 max){
+    return(term_line_to_utf8_part(cells, width, out, max, false));
+}
+
+u32
 term_select_text(Term *term, i64 id0, i32 col0, i64 id1, i32 col1, u8 *out, u32 max){
     if (id1 < id0 || (id1 == id0 && col1 < col0)){
         i64 ti = id0; id0 = id1; id1 = ti;
@@ -1358,6 +1610,7 @@ term_select_text(Term *term, i64 id0, i32 col0, i64 id1, i32 col1, u8 *out, u32 
     u32 n = 0;
     for (i64 id = id0; id <= id1; id += 1){
         i32 width = 0;
+        b32 joined = false;
         Term_Cell *cells = term_line_by_id(term, id, &width);
         i32 first = (id == id0) ? col0 : 0;
         i32 last = (id == id1) ? col1 : width - 1;
@@ -1371,11 +1624,15 @@ term_select_text(Term *term, i64 id0, i32 col0, i64 id1, i32 col1, u8 *out, u32 
             if (last + 1 < width && (cells[last + 1].attr & TermAttr_WideTail) != 0){
                 last += 1;
             }
+            // A line that was wrapped goes on in the next row: no line break there.
+            if (id < id1 && last == width - 1 && term_row_wrapped(cells, width)){
+                joined = true;
+            }
             if (first <= last && n + 4 < max){
-                n += term_line_to_utf8(cells + first, last - first + 1, out + n, max - n - 1);
+                n += term_line_to_utf8_part(cells + first, last - first + 1, out + n, max - n - 1, joined);
             }
         }
-        if (id < id1 && n + 1 < max){
+        if (id < id1 && !joined && n + 1 < max){
             out[n] = '\n';
             n += 1;
         }

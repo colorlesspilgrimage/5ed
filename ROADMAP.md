@@ -1,6 +1,6 @@
 # Roadmap
 
-Status: 5ed 0.1.0 builds and runs on x86-64 Linux (X11/GLX, GCC, CMake). Done: items 1 to 5, 7 and 9, most of 8 and of 10. Open: Wayland (6), the rest of quality (8) and documentation (10), reflow in agent panes (11), the git panel (12), then a performance pass (13) and a theming engine (14). See `git log`. `SHRINK_PLAN.md` has the numbers and the history of the code size cut.
+Status: 5ed 0.1.0 builds and runs on x86-64 Linux (X11/GLX, GCC, CMake). Done: items 1 to 5, 7 and 9, most of 8 and of 10. Open: Wayland (6), the rest of quality (8) and documentation (10), then a performance pass (13) and a theming engine (14). See `git log`. `SHRINK_PLAN.md` has the numbers and the history of the code size cut.
 
 Items are roughly in the order intended. Each should leave the tree building and the editor launching.
 
@@ -91,7 +91,7 @@ Items are roughly in the order intended. Each should leave the tree building and
 - Found while writing them: `treat_as_code` lists `.cs`, `.java`, `.rs`, `.glsl`, `.m` and `.mm`, but only `.cpp`, `.h`, `.c`, `.hpp` and `.cc` get the lexer, the code keys and the index (the lexer is C++ only). `config.md` says so. The shipped value is unchanged.
 - `agents.md` documents the agent panes, the reload and the follow mode.
 
-## 11. Agent panes (done, with the gaps below)
+## 11. Agent panes (done)
 
 - `Alt+A` (`agent_open`) lists the agents of `config.5ed` and opens one in a pane; `agent_open_1` to `agent_open_4` skip the list. The pane, the reload and the follow mode are documented in `docs/agents.md`.
 - Goal: a user opens a pane that runs their agent tool (Codex, Claude Code, or any command) and watches it edit their code in the editor pane as it works.
@@ -104,12 +104,12 @@ Items are roughly in the order intended. Each should leave the tree building and
 - Stage 3, watching (done in part): a reloaded buffer fades the changed range for 1.5 s. Follow mode (`agent_follow_edits`, `agent_follow_toggle`, Control+Shift+F in the pane) shows the file the agent changed last, at the change; it is off by default, and a key or a click in an editor panel turns it off.
 - Stage 4, touched files (done): `agent_open_touched_files` (off by default) opens each text file that appears or is rewritten under the agent's directory, in a background buffer, so the tabs show what it touched. `src/platform/linux/linux_5ed_dirwatch.cpp` (`system_dirwatch_*`) is a recursive `inotify` watch in the main `epoll`, with a limit of 4096 directories. Dot directories, `node_modules` and `__pycache__` are skipped. Decision: this uses `inotify` because it must see files that nobody has open yet, where the reload poll only looks at open files.
 - Stage 5, mouse (done): the emulator tracks modes 1000/1002/1003 and the encodings 1005/1006/1015, and `term_encode_mouse` builds the report. The pane sends clicks, drags, motion and the wheel to the program when it asks for them, and Shift bypasses that, as in xterm. Without reporting, a left click selects text (double click a word, triple click a line, drag a range, with autoscroll at the edges) and Control+Shift+C (`agent_copy_screen`) copies the selection, or the screen when nothing is selected. The selection uses stable line ids, so it follows the text into the scrollback. The middle button is now delivered to the core, and a press and release in the same step now give both events.
-- Not done: reflow of the screen on resize.
+- Reflow (done): a resize to another width lays the main screen and its scrollback out again (`term_reflow_main` in `src/base/5ed_term.cpp`). A row that an automatic wrap ended is marked `TermAttr_Wrapped` on its last cell, and the rows that carry the mark form one line. The cursor stays on its character, with the pending wrap at the end of a full row; a wide character that does not fit moves to the next row. The alternate screen is cut as before. Copying a selection joins wrapped rows without a line break and keeps the spaces at the edge. A resize that only changes the height works as before. 9 golden cases and a selection test cover it; the fuzz test resizes at random.
 - Tests: `term` (68 golden cases fed whole and byte by byte, key encoding, replies, a seeded fuzz with invariants, and 8 recorded streams of vim, less, nano, top and ls whose expected screens come from tmux, in `src/base/tests/term_streams/`), `pty` (`src/platform/linux/tests/5ed_pty_test.cpp`), `reload` (`src/core/tests/5ed_reload_test.cpp`), `dirwatch` (`src/platform/linux/tests/5ed_dirwatch_test.cpp`), and a fake agent in `scripts/smoke-gui.sh` that edits a file under `xvfb-run` and checks the reload, the unsaved case, follow mode, touched files, mouse reports (with and without Shift) and selection.
 - The agent runs with the user's permissions, as any terminal program would. 5ed does not sandbox it and does not grant it extra access.
 - Open questions: whether to share the emulator code with a later general terminal command.
 
-## 12. Git panel, modelled on LazyGit (planned)
+## 12. Git panel, modelled on LazyGit (done)
 
 - Goal: `Alt+G` (`git_open`) opens a git panel for the repository of the project directory (or of the active buffer's file). It looks and works like LazyGit: a column of stacked boxes on the left (Status, Files, Branches, Commits, Stash), a main box on the right that shows the diff or log of the selected line, and a bar at the bottom with the keys of the focused box. The keys are LazyGit's (`j`/`k`, `space` to stage, `c` to commit, `d` to discard, `enter` to go into a box, `?` for the key list), so a LazyGit user needs no new habits.
 - Not a terminal: the panel is drawn by 5ed, the way the agent pane is. A pane is a buffer `*git*` with no text. `default_render_caller` draws the boxes in its place and `default_view_input_handler` sends the keys to the panel. This keeps the editor's fonts, theme colours, mouse and clipboard. (Running the real `lazygit` is already possible: put it in `agents` in `config.5ed`.)
@@ -127,7 +127,7 @@ Items are roughly in the order intended. Each should leave the tree building and
 
 ## 13. Performance pass (planned)
 
-- Comes after the git panel (12) and the other open items (the rest of 8 and 10, reflow in 11, Wayland in 6).
+- Comes after the git panel (12) and the other open items (the rest of 8 and 10, and Wayland in 6).
 - Goal: measure the speed of each feature, then make 5ed faster across the board. Measure first, change second: no change without a number before and after.
 - Measure: start up to the first frame, open a large file, scroll, type and undo in a large file, search and the search list, the code index on a large tree, the lexer, the lister filter, a reload from disk, the file-change poll, the agent pane under heavy output (a `cat` of a large file), the git panel on a large repository (status, log, diff), and the draw time of a frame (CPU and GPU). A `scripts/bench.sh` runs them headless where it can and under `xvfb-run` where it cannot, and writes one table, so a run can be compared with the last one.
 - Targets are set from the first table: for each feature, what a user can notice (a frame over 16 ms, a key that waits, a start over a second) comes first.
