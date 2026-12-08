@@ -1,13 +1,4 @@
-/*
- * Mr. 4th Dimention - Allen Webster
- *
- * 24.03.2018
- *
- * History
- *
- */
-
-// TOP
+// Undo history types.
 
 #if !defined(FRED_HISTORY_H)
 #define FRED_HISTORY_H
@@ -54,5 +45,3 @@ struct Global_History{
 };
 
 #endif
-
-// BOTTOM

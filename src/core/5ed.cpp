@@ -1,13 +1,4 @@
-/*
- * Mr. 4th Dimention - Allen Webster
- *
- * 12.12.2014
- *
- * Application layer for project codename "5ed"
- *
- */
-
-// TOP
+// Application layer: command line settings and app startup.
 
 internal void
 init_command_line_settings(App_Settings *settings, Plat_Settings *plat_settings, i32 argc, char **argv){
@@ -69,7 +60,6 @@ init_command_line_settings(App_Settings *settings, Plat_Settings *plat_settings,
                             }
                         }
                     }break;
-                    
                     
                     case CLAct_WindowSize:
                     {
@@ -164,8 +154,6 @@ init_command_line_settings(App_Settings *settings, Plat_Settings *plat_settings,
     }
 }
 
-////////////////////////////////
-
 internal Models*
 models_init(void){
     Arena arena = make_arena_system();
@@ -175,7 +163,6 @@ models_init(void){
     heap_init(&models->heap, get_base_allocator_system());
     return(models);
 }
-
 
 void*
 app_read_command_line(Thread_Context *tctx, String_Const_u8 current_directory, Plat_Settings *plat_settings, char ***files, i32 **file_count, i32 argc, char **argv){
@@ -200,7 +187,6 @@ app_init(Thread_Context *tctx, Render_Target *target, void *base_ptr, String_Con
     models->virtual_event_arena = make_arena_system();
     
     managed_ids_init(tctx->allocator, &models->managed_id_set);
-    
     
     coroutine_system_init(&models->coroutines);
     
@@ -761,7 +747,6 @@ app_step(Thread_Context *tctx, Render_Target *target, void *base_ptr, Applicatio
         sll_stack_push(models->free_wind_downs, node);
     }
     
-    
     log_flush(tctx, models);
     
     Application_Step_Result app_result = {};
@@ -808,6 +793,3 @@ app_step(Thread_Context *tctx, Render_Target *target, void *base_ptr, Applicatio
     
     return(app_result);
 }
-
-// BOTTOM
-

@@ -1,13 +1,4 @@
-/*
- * Mr. 4th Dimention - Allen Webster
- *
- * ??.??.????
- *
- * Implementation of the API functions.
- *
- */
-
-// TOP
+// Implementation of the API functions.
 
 function void
 output_file_append(Thread_Context *tctx, Models *models, Editing_File *file, String_Const_u8 value){
@@ -33,8 +24,6 @@ file_cursor_to_end(Thread_Context *tctx, Models *models, Editing_File *file){
         view->mark = pos;
     }
 }
-
-////////////////////////////////
 
 function b32
 access_test(Access_Flag object_flags, Access_Flag access_flags){
@@ -314,7 +303,6 @@ buffer_relative_box_of_pos(Application_Links *app, Buffer_ID buffer_id, f32 widt
     }
     return(result);
 }
-
 
 f32
 view_line_y_difference(Application_Links *app, View_ID view_id, i64 line_a, i64 line_b){
@@ -1810,8 +1798,6 @@ api_global_frame_mutex(Application_Links *app, b32 acquire){
     }
 }
 
-////////////////////////////////
-
 Vec2_f32
 draw_string_oriented(Application_Links *app, Face_ID font_id, ARGB_Color color,
                      String_Const_u8 str, Vec2_f32 point, u32 flags, Vec2_f32 delta)
@@ -2104,8 +2090,3 @@ buffer_find_all_matches(Application_Links *app, Arena *arena, Buffer_ID buffer,
     }
     return(list);
 }
-
-////////////////////////////////
-
-
-// BOTTOM

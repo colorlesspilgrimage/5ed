@@ -1,13 +1,4 @@
-/*
- * Mr. 4th Dimention - Allen Webster
- *
- * 19.07.2017
- *
- * Coroutine implementation from thread+mutex+cv
- *
- */
-
-// TOP
+// Coroutine implementation from thread+mutex+cv.
 
 internal void
 coroutine__pass_control(Coroutine *me, Coroutine *other,
@@ -115,8 +106,6 @@ coroutine_system_alloc(Coroutine_Group *sys){
     return(result);
 }
 
-////////////////////////////////
-
 internal Coroutine*
 coroutine_create(Coroutine_Group *coroutines, Coroutine_Function *func){
     Coroutine *result = coroutine_system_alloc(coroutines);
@@ -154,6 +143,3 @@ coroutine_yield(Coroutine *me){
     Assert(other->state == CoroutineState_Waiting);
     coroutine__pass_control(me, other, CoroutineState_Inactive, CoroutinePassControl_BlockMe);
 }
-
-// BOTTOM
-

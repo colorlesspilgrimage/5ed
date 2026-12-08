@@ -1,13 +1,4 @@
-/*
- * Mr. 4th Dimention - Allen Webster
- *
- * 25.03.2018
- *
- * High level edit procedures
- *
- */
-
-// TOP
+// High level edit procedures.
 
 function void
 pre_edit_state_change(Models *models, Editing_File *file){
@@ -157,7 +148,6 @@ edit_fix_markers(Thread_Context *tctx, Models *models, Editing_File *file, Batch
         
         buffer_unsort_cursors(  cursors,   cursor_count);
         buffer_unsort_cursors(r_cursors, r_cursor_count);
-        
         
         cursor_count = 0;
         r_cursor_count = 0;
@@ -498,8 +488,6 @@ edit_batch(Thread_Context *tctx, Models *models, Editing_File *file,
     return(result);
 }
 
-////////////////////////////////
-
 function Editing_File*
 create_file(Thread_Context *tctx, Models *models, String_Const_u8 file_name, Buffer_Create_Flag flags){
     Editing_File *result = 0;
@@ -630,6 +618,3 @@ create_file(Thread_Context *tctx, Models *models, String_Const_u8 file_name, Buf
     
     return(result);
 }
-
-// BOTTOM
-

@@ -1,13 +1,4 @@
-/*
- * Mr. 4th Dimention - Allen Webster
- *
- * 31.03.2019
- *
- * Text layout representation
- *
- */
-
-// TOP
+// Text layout representation.
 
 #if !defined(FRED_TEXT_LAYOUT_H)
 #define FRED_TEXT_LAYOUT_H
@@ -34,6 +25,3 @@ struct Text_Layout_Container{
 };
 
 #endif
-
-// BOTTOM
-

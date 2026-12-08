@@ -1,13 +1,4 @@
-/*
- * Mr. 4th Dimention - Allen Webster
- *
- * 10.11.2017
- *
- * Render target type definition
- *
- */
-
-// TOP
+// Render target type definition.
 
 #if !defined(FRED_RENDER_TARGET_H)
 #define FRED_RENDER_TARGET_H
@@ -71,6 +62,3 @@ struct Render_Target{
 };
 
 #endif
-
-// BOTTOM
-

@@ -1,13 +1,4 @@
-/*
- * Mr. 4th Dimention - Allen Webster
- *
- * 24.03.2018
- *
- * Working_Set data structure
- *
- */
-
-// TOP
+// Working_Set data structure.
 
 #if !defined(FRED_WORKING_SET_H)
 #define FRED_WORKING_SET_H
@@ -37,6 +28,3 @@ struct Working_Set{
 };
 
 #endif
-
-// BOTTOM
-

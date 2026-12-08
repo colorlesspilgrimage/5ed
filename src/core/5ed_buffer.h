@@ -1,13 +1,4 @@
-/*
- * Mr. 4th Dimention - Allen Webster
- *
- * 24.01.2018
- *
- * Buffer types
- *
- */
-
-// TOP
+// Buffer types.
 
 #if !defined(FRED_BUFFER_H)
 #define FRED_BUFFER_H
@@ -64,5 +55,3 @@ struct Line_Move{
 };
 
 #endif
-
-// BOTTOM

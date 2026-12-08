@@ -1,13 +1,4 @@
-/*
- * Mr. 4th Dimention - Allen Webster
- *
- * 17.07.2017
- *
- * CLI handling code.
- *
- */
-
-// TOP
+// CLI process handling.
 
 internal void
 child_process_container_init(Base_Allocator *allocator, Child_Process_Container *container){
@@ -71,8 +62,6 @@ child_process_free(Child_Process_Container *container, Child_Process_ID id){
     return(result);
 }
 
-////////////////////////////////
-
 internal b32
 child_process_call(Thread_Context *tctx, Models *models, String_Const_u8 path, String_Const_u8 command, Child_Process_ID *id_out){
     b32 result = false;
@@ -115,6 +104,3 @@ child_process_set_target_buffer(Models *models, Child_Process *child_process, Ed
     }
     return(result);
 }
-
-// BOTTOM
-

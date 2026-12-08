@@ -1,13 +1,4 @@
-/*
- * Mr. 4th Dimention - Allen Webster
- *
- * 03.01.2017
- *
- * Hot_Directory data structure for 5ed
- *
- */
-
-// TOP
+// Hot_Directory functions.
 
 internal void
 hot_directory_clean_end(Hot_Directory *hot_directory){
@@ -36,6 +27,3 @@ hot_directory_init(Arena *scratch, Hot_Directory *hot_directory, String_Const_u8
     hot_directory_set(hot_directory, dir);
     end_temp(temp);
 }
-
-// BOTTOM
-

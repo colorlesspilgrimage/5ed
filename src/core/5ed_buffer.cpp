@@ -1,13 +1,4 @@
-/*
- * Mr. 4th Dimention - Allen Webster
- *
- * 06.01.2017
- *
- * The 5ed base buffer data structure.
- *
- */
-
-// TOP
+// The 5ed base buffer data structure.
 
 //
 // Buffer low level operations
@@ -93,8 +84,6 @@ buffer_update_cursors(Cursor_With_Index *sorted_positions, i32 count,
     }
 }
 
-//////////////////////////////////////
-
 internal i64
 buffer_size(Gap_Buffer *buffer){
     return(buffer->size1 + buffer->size2);
@@ -175,8 +164,6 @@ buffer_replace_range(Gap_Buffer *buffer, Range_i64 range, String_Const_u8 text, 
     
     return(result);
 }
-
-////////////////////////////////
 
 internal List_String_Const_u8
 buffer_get_chunks(Arena *arena, Gap_Buffer *buffer){
@@ -553,6 +540,3 @@ buffer_chunk_position_iterate(String_Const_u8_Array chunks, Buffer_Chunk_Positio
     }
     return(past_end);
 }
-
-// BOTTOM
-

@@ -1,13 +1,4 @@
-/*
- * Mr. 4th Dimention - Allen Webster
- *
- * 19.08.2015
- *
- * Panel layout functions
- *
- */
-
-// TOP
+// Panel layout functions.
 
 internal Panel_Split
 make_panel_split(Panel_Split_Kind kind, f32 v){
@@ -428,8 +419,6 @@ panel_get_id(Layout *layout, Panel *panel){
     return(id);
 }
 
-////////////////////////////////
-
 internal Panel*
 imp_get_panel(Models *models, Panel_ID panel_id){
     Layout *layout = &models->layout;
@@ -439,6 +428,3 @@ imp_get_panel(Models *models, Panel_ID panel_id){
     }
     return(panel);
 }
-
-// BOTTOM
-

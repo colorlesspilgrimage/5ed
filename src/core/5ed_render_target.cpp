@@ -1,13 +1,4 @@
-/*
- * Mr. 4th Dimention - Allen Webster
- *
- * 10.11.2017
- *
- * Render target function implementations.
- *
- */
-
-// TOP
+// Render target function implementations.
 
 internal void
 draw__begin_new_group(Render_Target *target){
@@ -95,8 +86,6 @@ draw__set_face_id(Render_Target *target, Face_ID face_id){
     }
 }
 
-////////////////////////////////
-
 internal Rect_f32
 draw_set_clip(Render_Target *target, Rect_f32 clip_box){
     Rect_f32 result = target->current_clip_box;
@@ -116,8 +105,6 @@ begin_frame(Render_Target *target, void *font_set){
     target->current_clip_box = Rf32(0, 0, (f32)target->width, (f32)target->height);
     target->font_set = font_set;
 }
-
-////////////////////////////////
 
 internal void
 draw_rectangle_outline(Render_Target *target, Rect_f32 rect, f32 roundness, f32 thickness, u32 color){
@@ -192,8 +179,6 @@ draw_font_glyph(Render_Target *target, Face *face, u32 codepoint, Vec2_f32 p,
     
     draw__write_vertices_in_current_group(target, vertices, ArrayCount(vertices));
 }
-
-////////////////////////////////
 
 internal f32
 draw_string(Render_Target *target, Face *face, String_Const_u8 string, Vec2_f32 point,
@@ -270,6 +255,3 @@ internal f32
 font_string_width(Render_Target *target, Face *face, String_Const_u8 str){
     return(draw_string(target, face, str, V2f32(0, 0), 0, 0, V2f32(0, 0)));
 }
-
-// BOTTOM
-

@@ -1,13 +1,4 @@
-/*
- * Mr. 4th Dimention - Allen Webster
- *
- * 24.03.2018
- *
- * CLI handling code.
- *
- */
-
-// TOP
+// CLI process types.
 
 #if !defined(FRED_CLI_H)
 #define FRED_CLI_H
@@ -36,6 +27,3 @@ struct Child_Process_And_ID{
 };
 
 #endif
-
-// BOTTOM
-

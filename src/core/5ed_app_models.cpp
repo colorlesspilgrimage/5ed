@@ -1,13 +1,4 @@
-/*
- * Mr. 4th Dimention - Allen Webster
- *
- * 01.05.2020
- *
- * Implementation of the root models features.
- *
- */
-
-// TOP
+// Implementation of the root models features.
 
 function void
 models_push_view_command_function(Models *models, View_ID view_id, Custom_Command_Function *custom_func){
@@ -73,5 +64,3 @@ models_push_wind_down(Models *models, Coroutine *co){
     sll_stack_push(models->wind_down_stack, node);
     node->co = co;
 }
-
-// BOTTOM

@@ -1,13 +1,4 @@
-/*
- * Mr. 4th Dimention - Allen Webster
- *
- * 14.08.2019
- *
- * Core logging structures.
- *
- */
-
-// TOP
+// Core logging structures.
 
 #if !defined(FRED_LOG_H)
 #define FRED_LOG_H
@@ -21,5 +12,3 @@ struct Log{
 };
 
 #endif
-
-// BOTTOM

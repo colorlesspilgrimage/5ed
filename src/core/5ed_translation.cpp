@@ -1,13 +1,4 @@
-/*
- * Mr. 4th Dimention - Allen Webster
- *
- * 11.03.2017
- *
- * Translation system for turning byte streams into a stream of buffer model steps.
- *
- */
-
-// TOP
+// Translation system for turning byte streams into a stream of buffer model steps.
 
 // TODO(allen): I don't like this code _AT ALL_
 // unravel the mess!
@@ -225,8 +216,3 @@ translation_step_read(Buffer_Model_Step step, Buffer_Model_Behavior *behavior_ou
 #define TRANSLATION_DECL_GET_STEP(_step,_behav,_j,_emit)                 \
 Buffer_Model_Step _step = _emit.steps[_j]; Buffer_Model_Behavior _behav; \
 translation_step_read(_step, &_behav)
-
-// BOTTOM
-
-
-

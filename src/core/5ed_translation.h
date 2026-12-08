@@ -1,13 +1,4 @@
-/*
- * Mr. 4th Dimention - Allen Webster
- *
- * 24.01.2018
- *
- * Buffer types
- *
- */
-
-// TOP
+// Translation system types.
 
 #if !defined(FRED_TRANSLATION_H)
 #define FRED_TRANSLATION_H
@@ -45,6 +36,3 @@ struct Translation_Emits{
 };
 
 #endif
-
-// BOTTOM
-

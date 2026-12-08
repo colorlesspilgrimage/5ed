@@ -1,13 +1,4 @@
-/*
- * Mr. 4th Dimention - Allen Webster
- *
- * 22.06.2018
- *
- * Dynamic variable system
- *
- */
-
-// TOP
+// Dynamic variable system.
 
 internal void
 managed_ids_init(Base_Allocator *allocator, Managed_ID_Set *set){
@@ -88,8 +79,6 @@ managed_ids_get(Managed_ID_Set *set, String_Const_u8 group_name, String_Const_u8
     return(result);
 }
 
-////////////////////////////////
-
 internal String_Const_u8
 dynamic_variable_get(Dynamic_Variable_Block *block, Managed_ID id, u64 size){
     String_Const_u8 result = {};
@@ -105,8 +94,6 @@ dynamic_variable_get(Dynamic_Variable_Block *block, Managed_ID id, u64 size){
     return(result);
 }
 
-////////////////////////////////
-
 internal void
 lifetime_allocator_init(Base_Allocator *base_allocator, Lifetime_Allocator *lifetime_allocator){
     block_zero_struct(lifetime_allocator);
@@ -116,8 +103,6 @@ lifetime_allocator_init(Base_Allocator *base_allocator, Lifetime_Allocator *life
     lifetime_allocator->key_check_table = make_table_u64_u64(base_allocator, 100);
     lifetime_allocator->scope_id_to_scope_ptr_table = make_table_u64_u64(base_allocator, 100);
 }
-
-////////////////////////////////
 
 internal void
 dynamic_workspace_init(Lifetime_Allocator *lifetime_allocator, i32 user_type, void *user_back_ptr, Dynamic_Workspace *workspace){
@@ -164,8 +149,6 @@ dynamic_workspace_get_pointer(Dynamic_Workspace *workspace, u32 id){
     }
     return(result);
 }
-
-////////////////////////////////
 
 internal String_Const_u8
 lifetime__key_as_data(Lifetime_Object **members, i32 count){
@@ -396,8 +379,6 @@ lifetime_get_or_create_intersection_key(Lifetime_Allocator *lifetime_allocator, 
     return(new_key);
 }
 
-////////////////////////////////
-
 // TODO(allen): move this shit somewhere real, clean up all object creation functions to be more cleanly layered.
 internal u8*
 get_dynamic_object_memory_ptr(Managed_Object_Standard_Header *header){
@@ -472,6 +453,3 @@ managed_object_free(Dynamic_Workspace *workspace, Managed_Object object){
     }
     return(result);
 }
-
-// BOTTOM
-

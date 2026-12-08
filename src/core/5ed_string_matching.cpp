@@ -1,13 +1,4 @@
-/*
- * Mr. 4th Dimention - Allen Webster
- *
- * 16.06.2019
- *
- * Routines for string matching within chunked streams.
- *
- */
-
-// TOP
+// Routines for string matching within chunked streams.
 
 internal u64_Array
 string_compute_prefix_table(Arena *arena, String_Const_u8 string, Scan_Direction direction){
@@ -328,6 +319,3 @@ find_all_matches(Arena *arena, i32 maximum_output_count,
     }
     return(list);
 }
-
-// BOTTOM
-

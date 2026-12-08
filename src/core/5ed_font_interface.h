@@ -1,13 +1,4 @@
-/*
- * Mr. 4th Dimention - Allen Webster
- *
- * 11.03.2017
- *
- * Font system interface.
- *
- */
-
-// TOP
+// Font system interface.
 
 #if !defined(FIVEED_FONT_INTERFACE_H)
 #define FIVEED_FONT_INTERFACE_H
@@ -17,9 +8,6 @@ enum{
     TextureKind_Error,
     TextureKind_Mono,
 };
-
-
-////////////////////////////////
 
 struct Glyph_Bounds{
     Rect_f32 uv;
@@ -45,15 +33,9 @@ struct Face{
     Vec3_f32 texture_dim;
 };
 
-////////////////////////////////
-
 // The platform layer defines these three.
 Face* font_make_face(Arena* arena, Face_Description* description, f32 scale_factor);
 u32 graphics_get_texture(Vec3_i32 dim, Texture_Kind texture_kind);
 b32 graphics_fill_texture(Texture_Kind texture_kind, u32 texture, Vec3_i32 p, Vec3_i32 dim, void* data);
 
 #endif
-
-// BOTTOM
-
-
