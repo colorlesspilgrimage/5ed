@@ -1,6 +1,4 @@
-/*
- * C++ lexer. Also lexes the .5ed config files.
- */
+// C++ lexer. Also lexes the .5ed config files.
 
 // This lexer replaced a generated state machine and gives the same tokens,
 // quirks included (src/base/tests/5ed_lexer_golden_test.cpp checks it):

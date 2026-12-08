@@ -115,8 +115,4 @@ map_set_binding_l(m, map, BindFWrap_(F), InputEventKind_MouseMove, 0, ##__VA_ARG
 #define BindCore(F, K, ...) \
 map_set_binding_l(m, map, BindFWrap_(F), InputEventKind_Core, (K), ##__VA_ARGS__, 0)
 
-#if MAP_METADATA_ONLY
-#else
-#endif
-
 #endif
