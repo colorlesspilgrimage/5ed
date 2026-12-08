@@ -421,7 +421,7 @@ CUSTOM_COMMAND_SIG(auto_indent_range)
 CUSTOM_COMMAND_SIG(write_text_and_auto_indent)
 {
     ProfileScope(app, "write and auto indent");
-    User_Input in = get_current_input(app);
+    User_Input in = api_models(app)->current_input;
     String_Const_u8 insert = to_writable(&in);
     if (insert.str != 0 && insert.size > 0){
         b32 do_auto_indent = false;

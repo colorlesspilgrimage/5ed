@@ -58,7 +58,7 @@ write_text(Application_Links *app, String_Const_u8 insert){
 
 CUSTOM_COMMAND_SIG(write_text_input)
 {
-    User_Input in = get_current_input(app);
+    User_Input in = api_models(app)->current_input;
     String_Const_u8 insert = to_writable(&in);
     write_text(app, insert);
 }
@@ -1749,7 +1749,7 @@ CUSTOM_COMMAND_SIG(open_in_other)
 
 CUSTOM_COMMAND_SIG(default_file_externally_modified)
 {
-    User_Input input = get_current_input(app);
+    User_Input input = api_models(app)->current_input;
     if (match_core_code(&input, CoreCode_FileExternallyModified)){
         Scratch_Block scratch(app);
         Buffer_ID buffer_id = input.event.core.id;

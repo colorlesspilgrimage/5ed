@@ -1475,12 +1475,6 @@ get_next_input_raw(Application_Links *app)
     return(result);
 }
 
-User_Input
-get_current_input(Application_Links *app)
-{
-    return(api_models(app)->current_input);
-}
-
 void
 leave_current_input_unhandled(Application_Links *app){
     api_models(app)->current_input_unhandled = true;
@@ -1788,12 +1782,6 @@ push_hot_directory(Application_Links *app, Arena *arena)
     Hot_Directory *hot = &api_models(app)->hot_directory;
     hot_directory_clean_end(hot);
     return(push_string_copy(arena, hot->string));
-}
-
-void
-set_hot_directory(Application_Links *app, String_Const_u8 string)
-{
-    hot_directory_set(&api_models(app)->hot_directory, string);
 }
 
 void

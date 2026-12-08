@@ -451,7 +451,7 @@ run(Models *models){
     {
         Scratch_Block scratch(app);
         emit("push_hot_directory %s", str(push_hot_directory(app, scratch)).c_str());
-        set_hot_directory(app, string_u8_litexpr("/api/other/"));
+        hot_directory_set(&models->hot_directory, string_u8_litexpr("/api/other/"));
         emit("push_hot_directory after set %s", str(push_hot_directory(app, scratch)).c_str());
     }
     set_window_title(app, string_u8_litexpr("api test title"));
@@ -465,7 +465,7 @@ run(Models *models){
     emit("animate_in_n_milliseconds %d %u", models->animate_next_frame, models->next_animate_delay);
     leave_current_input_unhandled(app);
     emit("leave_current_input_unhandled %d", models->current_input_unhandled);
-    emit("get_current_input %d", (i32)get_current_input(app).event.kind);
+    emit("get_current_input %d", (i32)models->current_input.event.kind);
     emit("get_core_profile_list same %d", get_core_profile_list(app) == &models->profile_list);
     draw_rectangle(app, Rf32(0, 0, 1, 1), 0.f, 0);
     draw_rectangle_outline(app, Rf32(0, 0, 1, 1), 0.f, 1.f, 0);

@@ -1282,7 +1282,7 @@ CUSTOM_COMMAND_SIG(go_to_user_directory)
         String8 quoted = prj_shell_quote(scratch, config_dir);
         String8 cmd = push_u8_stringf(scratch, "mkdir -p -- %.*s", string_expand(quoted));
         exec_system_command(app, 0, buffer_identifier(0), hot, cmd, 0);
-        set_hot_directory(app, config_dir);
+        hot_directory_set(&api_models(app)->hot_directory, config_dir);
     }
 }
 

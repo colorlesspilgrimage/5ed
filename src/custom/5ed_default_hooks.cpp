@@ -7,7 +7,7 @@
 CUSTOM_COMMAND_SIG(default_startup)
 {
     ProfileScope(app, "default startup");
-    User_Input input = get_current_input(app);
+    User_Input input = api_models(app)->current_input;
     if (match_core_code(&input, CoreCode_Startup)){
         String_Const_u8_Array file_names = input.event.core.file_names;
         load_themes_default_folder(app);
@@ -27,7 +27,7 @@ CUSTOM_COMMAND_SIG(default_startup)
 
 CUSTOM_COMMAND_SIG(default_try_exit)
 {
-    User_Input input = get_current_input(app);
+    User_Input input = api_models(app)->current_input;
     if (match_core_code(&input, CoreCode_TryExit)){
         b32 do_exit = true;
         if (!allow_immediate_close_without_checking_for_changes){

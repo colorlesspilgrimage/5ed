@@ -1001,7 +1001,7 @@ CUSTOM_COMMAND_SIG(load_project)
 CUSTOM_COMMAND_SIG(project_fkey_command)
 {
     ProfileScope(app, "project fkey command");
-    User_Input input = get_current_input(app);
+    User_Input input = api_models(app)->current_input;
     b32 got_ind = false;
     i32 ind = 0;
     if (input.event.kind == InputEventKind_KeyStroke){
@@ -1029,7 +1029,7 @@ CUSTOM_COMMAND_SIG(project_go_to_root_directory)
     Variable_Handle prj_var = vars_read_key(vars_get_root(), vars_save_string_lit("prj_config"));
     String8 prj_dir = prj_path_from_project(scratch, prj_var);
     if (prj_dir.size > 0){
-        set_hot_directory(app, prj_dir);
+        hot_directory_set(&api_models(app)->hot_directory, prj_dir);
     }
 }
 

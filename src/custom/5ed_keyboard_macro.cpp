@@ -32,7 +32,7 @@ keyboard_macro_play(Application_Links *app, String_Const_u8 macro){
 
 function b32
 get_current_input_is_virtual(Application_Links *app){
-    User_Input input = get_current_input(app);
+    User_Input input = api_models(app)->current_input;
     return(input.event.virtual_event);
 }
 
