@@ -91,6 +91,13 @@ b32 system_cli_end_update(CLI_Handles* cli)
 b32 system_pty_open(char *cwd, char **argv, char **extra_env, i32 cols, i32 rows, Pty_Handles *out)
 { return {}; }
 
+#if !defined(FIVEED_TEST_REAL_RUN)
+i32 system_run_capture(char *cwd, char **argv, char **extra_env, u8 *input, u64 input_size,
+                       u8 *out, u64 out_max, u64 *out_size, u8 *err, u64 err_max, u64 *err_size,
+                       i32 *exit_code, i32 timeout_ms)
+{ *out_size = 0; if (err_size != 0){ *err_size = 0; } *exit_code = 127; return 1; }
+#endif
+
 b32 system_dirwatch_open(char *root, Dir_Watch *watch)
 { return {}; }
 
