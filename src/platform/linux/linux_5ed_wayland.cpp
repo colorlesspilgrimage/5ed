@@ -1,9 +1,10 @@
 // Linux platform layer: the Wayland and EGL window backend.
 //
-// This file is included by linux_5ed.cpp when the build option FIVEED_WAYLAND is
-// on. It defines the wayland_window_* functions that the window_* functions in
-// linux_5ed.cpp call when the backend is Wayland (see WAYLAND_PLAN.md).
+// This file is included by linux_5ed.cpp. It defines the wayland_window_*
+// functions that the window_* functions in linux_5ed.cpp call (see
+// WAYLAND_PLAN.md). Wayland is the only window system of 5ed.
 
+#include "platform/linux/linux_5ed_keysym.cpp"
 #include "platform/linux/linux_5ed_xkb.cpp"
 
 #define CSD_BORDER 6        // logical pixels of the border that resizes
@@ -509,13 +510,7 @@ wayland_egl_init(void){
         return false;
     }
     
-    static const EGLint context_attrs[] = {
-        EGL_CONTEXT_MAJOR_VERSION, 3,
-        EGL_CONTEXT_MINOR_VERSION, 3,
-        EGL_CONTEXT_OPENGL_PROFILE_MASK, EGL_CONTEXT_OPENGL_CORE_PROFILE_BIT,
-        EGL_NONE
-    };
-    wlvars.egl_context = eglCreateContext(wlvars.egl_display, wlvars.egl_config, EGL_NO_CONTEXT, context_attrs);
+    wlvars.egl_context = eglCreateContext(wlvars.egl_display, wlvars.egl_config, EGL_NO_CONTEXT, opengl_context_attrib_list());
     if (wlvars.egl_context == EGL_NO_CONTEXT){
         return false;
     }
@@ -544,6 +539,57 @@ wayland_egl_make_current(void){
         return false;
     }
     return true;
+}
+
+////////////////////////////////
+// Text and key helpers
+
+// Keeps the characters that go into a buffer: printable ASCII, tab, newline (from
+// a carriage return) and every byte of UTF-8.
+internal String_Const_u8
+linux_filter_text(Arena* arena, u8* buf, int len) {
+    u8* const result = push_array(arena, u8, len);
+    u8* outp = result;
+    
+    for(int i = 0; i < len; ++i) {
+        u8 c = buf[i];
+        
+        if(c == '\r') {
+            *outp++ = '\n';
+        } else if(c > 127 || (' ' <= c && c <= '~') || c == '\t') {
+            *outp++ = c;
+        }
+    }
+    
+    return SCu8(result, outp - result);
+}
+
+// With Num Lock off the keypad keys are the navigation keys.
+internal Key_Code
+linux_numlock_convert(Key_Code in){
+    static const Key_Code lookup[] = {
+        KeyCode_Insert,
+        KeyCode_End,
+        KeyCode_Down,
+        KeyCode_PageDown,
+        KeyCode_Left,
+        0,
+        KeyCode_Right,
+        KeyCode_Home,
+        KeyCode_Up,
+        KeyCode_PageUp,
+        0, 0, 0,
+        KeyCode_Delete,
+    };
+    
+    if(in >= KeyCode_NumPad0 && in <= KeyCode_NumPadDot) {
+        Key_Code ret = lookup[in - KeyCode_NumPad0];
+        if(ret != 0) {
+            return ret;
+        }
+    }
+    
+    return in;
 }
 
 ////////////////////////////////
@@ -592,7 +638,7 @@ wayland_key_press(xkb_keycode_t key){
     wayland_set_modifiers_from_state();
     
     // The text is the symbol of the key with no modifier but Shift: Control and
-    // Alt do not change it, as in the X11 backend.
+    // Alt do not change it.
     xkb_keysym_t sym = xkb_state_key_get_one_sym(wlvars.xkb_state, key);
     u8 buf[64] = {};
     i32 len = xkb_keysym_to_utf8(sym, (char*)buf, sizeof(buf));
@@ -1062,7 +1108,7 @@ wayland_window_init(int /*argc*/, char** /*argv*/, Plat_Settings* settings){
     if (wlvars.display == 0){
         return false;
     }
-    // Text, dates and numbers follow the locale, as in the X11 backend.
+    // Text, dates and numbers follow the locale.
     setlocale(LC_ALL, "");
     wlvars.scale = 1.0f;
     wlvars.integer_scale = 1;

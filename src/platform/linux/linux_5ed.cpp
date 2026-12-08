@@ -2,12 +2,9 @@
 
 #include <stdio.h>
 
-// 1 builds the Wayland backend (CMake option FIVEED_WAYLAND). The default build is X11 only.
+// 1 when wayland-protocols has xdg-toplevel-icon-v1 (CMake sets it).
 #ifndef FIVEED_WAYLAND_ICON
 #define FIVEED_WAYLAND_ICON 0
-#endif
-#ifndef FIVEED_WAYLAND
-#define FIVEED_WAYLAND 0
 #endif
 
 #define FPS 60
@@ -42,23 +39,8 @@
 #include <sys/eventfd.h>
 #include <sys/syscall.h>
 
-#define Cursor XCursor
-#undef function
-#undef internal
-#include <X11/Xlib.h>
-#include <X11/Xutil.h>
-#include <X11/cursorfont.h>
-#include <X11/Xatom.h>
-#include <X11/extensions/Xfixes.h>
-#include <X11/XKBlib.h>
-#include <X11/keysym.h>
-#define function static
-#undef Cursor
-
 #define internal static
 
-#include <GL/glx.h>
-#if FIVEED_WAYLAND
 #define EGL_NO_X11 1
 // The listener structs of the Wayland headers have a member named global.
 #pragma push_macro("global")
@@ -80,9 +62,7 @@
 #include <xdg-toplevel-icon-v1-client-protocol.h>
 #endif
 #pragma pop_macro("global")
-#endif
 #include "platform/opengl/5ed_opengl_context.h"
-#include "platform/opengl/5ed_opengl_fail.h"
 
 #ifdef INSO_DEBUG
 #define LINUX_FN_DEBUG(fmt, ...) do { \
@@ -308,9 +288,9 @@ system_fatal_error(const char *msg){
     exit(1);
 }
 
-// The window system. The X11 backend defines these in linux_5ed_x11.cpp. A
-// Wayland backend defines the same functions (see WAYLAND_PLAN.md). Everything
-// else in the platform layer calls them and no Xlib or GLX function.
+// The window system. The Wayland backend (linux_5ed_wayland.cpp) defines these
+// through the wayland_window_* functions. Everything else in the platform layer
+// calls them and no Wayland function.
 internal void window_init(int argc, char** argv, Plat_Settings* settings);
 internal void window_set_clipboard_owner(void);
 internal int window_event_fd(void);
@@ -369,9 +349,8 @@ font_make_face(Arena* arena, Face_Description* description, f32 scale_factor) {
     return(result);
 }
 
-#if FIVEED_WAYLAND
-// A window backend can add file descriptors of its own (the pipes of the
-// clipboard on Wayland). A ready descriptor calls window_handle_events.
+// The window backend can add file descriptors of its own (the pipes of the
+// clipboard). A ready descriptor calls window_handle_events.
 // events is EPOLLIN or EPOLLOUT; the descriptor is level triggered.
 internal void
 linux_window_watch_fd(int fd, u32 events){
@@ -385,64 +364,28 @@ internal void
 linux_window_unwatch_fd(int fd){
     epoll_ctl(linuxvars.epoll, EPOLL_CTL_DEL, fd, 0);
 }
-#endif
 
-// The window system backends.
-#include "platform/linux/linux_5ed_x11.cpp"
-#if FIVEED_WAYLAND
+// The window system.
 #include "platform/linux/linux_5ed_wayland.cpp"
-#endif
 
-// The backend is chosen when the window opens. Without FIVEED_WAYLAND it is X11.
-typedef i32 Window_Backend;
-enum {
-    WindowBackend_X11,
-    WindowBackend_Wayland,
-};
-global Window_Backend window_backend = WindowBackend_X11;
-
-#if FIVEED_WAYLAND
-#define WINDOW_CALL(name, ...) (window_backend == WindowBackend_Wayland)?wayland_window_##name(__VA_ARGS__):x11_window_##name(__VA_ARGS__)
-#else
-#define WINDOW_CALL(name, ...) x11_window_##name(__VA_ARGS__)
-#endif
-
-// FIVEED_BACKEND=wayland or x11 chooses. Without it, Wayland is tried first when
-// WAYLAND_DISPLAY is set, and X11 is the fallback.
-internal void
-window_init(int argc, char** argv, Plat_Settings* settings){
-#if FIVEED_WAYLAND
-    const char* want = getenv("FIVEED_BACKEND");
-    b32 force_x11 = (want != 0 && strcmp(want, "x11") == 0);
-    b32 force_wayland = (want != 0 && strcmp(want, "wayland") == 0);
-    const char* wayland_display = getenv("WAYLAND_DISPLAY");
-    if (!force_x11 && (force_wayland || (wayland_display != 0 && wayland_display[0] != 0))){
-        if (wayland_window_init(argc, argv, settings)){
-            window_backend = WindowBackend_Wayland;
-            return;
-        }
-        if (force_wayland){
-            system_fatal_error("FIVEED_BACKEND=wayland: could not connect to a Wayland compositor.");
-        }
+internal void window_init(int argc, char** argv, Plat_Settings* settings){
+    if (!wayland_window_init(argc, argv, settings)){
+        system_fatal_error("Cannot connect to a Wayland compositor. Is WAYLAND_DISPLAY set?");
     }
-#endif
-    window_backend = WindowBackend_X11;
-    x11_window_init(argc, argv, settings);
 }
-
-internal int window_event_fd(void){ return(WINDOW_CALL(event_fd)); }
-internal b32 window_has_pending_events(void){ return(WINDOW_CALL(has_pending_events)); }
-internal void window_handle_events(void){ WINDOW_CALL(handle_events); }
-internal b32 window_clipboard_needs_poll(void){ return(WINDOW_CALL(clipboard_needs_poll)); }
-internal void window_request_clipboard(void){ WINDOW_CALL(request_clipboard); }
-internal void window_set_clipboard_owner(void){ WINDOW_CALL(set_clipboard_owner); }
-internal void window_set_title(char* title){ WINDOW_CALL(set_title, title); }
-internal void window_set_cursor(Application_Mouse_Cursor cursor){ WINDOW_CALL(set_cursor, cursor); }
-internal void window_show_cursor(i32 show){ WINDOW_CALL(show_cursor, show); }
-internal void window_swap_buffers(void){ WINDOW_CALL(swap_buffers); }
-internal f32 window_get_scale(void){ return(WINDOW_CALL(get_scale)); }
-internal b32 window_set_fullscreen(b32 full_screen){ return(WINDOW_CALL(set_fullscreen, full_screen)); }
-internal b32 window_is_fullscreen(void){ return(WINDOW_CALL(is_fullscreen)); }
+internal int window_event_fd(void){ return(wayland_window_event_fd()); }
+internal b32 window_has_pending_events(void){ return(wayland_window_has_pending_events()); }
+internal void window_handle_events(void){ wayland_window_handle_events(); }
+internal b32 window_clipboard_needs_poll(void){ return(wayland_window_clipboard_needs_poll()); }
+internal void window_request_clipboard(void){ wayland_window_request_clipboard(); }
+internal void window_set_clipboard_owner(void){ wayland_window_set_clipboard_owner(); }
+internal void window_set_title(char* title){ wayland_window_set_title(title); }
+internal void window_set_cursor(Application_Mouse_Cursor cursor){ wayland_window_set_cursor(cursor); }
+internal void window_show_cursor(i32 show){ wayland_window_show_cursor(show); }
+internal void window_swap_buffers(void){ wayland_window_swap_buffers(); }
+internal f32 window_get_scale(void){ return(wayland_window_get_scale()); }
+internal b32 window_set_fullscreen(b32 full_screen){ return(wayland_window_set_fullscreen(full_screen)); }
+internal b32 window_is_fullscreen(void){ return(wayland_window_is_fullscreen()); }
 
 internal void
 linux_epoll_init(void) {

@@ -2,13 +2,13 @@
 
 A personal fork of [4coder](https://github.com/4coder-archive/4coder), the programmable text editor written by Allen Webster (2014-2022, with contributions from Casey Muratori, Alex "insofaras" Baines, Yuval Dolev and Ryan Fleury). Upstream was frozen and open sourced on 2022-05-31; this fork starts from its final commit `c38c7384` (4.1.8). Upstream's changelog is in `UPSTREAM_CHANGES.txt`.
 
-Linux (x86-64, X11/GLX) only.
+Linux (x86-64, Wayland) only. There is no X11 backend.
 
 Documentation for users is in [docs/](docs/README.md): getting started, using the editor, config, key bindings, themes, projects, and the full list of default keys and commands.
 
 # Build
 
-Requires GCC (g++), CMake 3.20+, and the X11, Xfixes, OpenGL (GLX) and FreeType development packages.
+Requires GCC (g++), CMake 3.20+, and the Wayland (client, cursor, egl, protocols, scanner), EGL, OpenGL (libOpenGL), xkbcommon and FreeType development packages.
 
     cmake -S . -B build                          # Debug by default; add -DCMAKE_BUILD_TYPE=Release for -O3
     cmake --build build -j
@@ -20,7 +20,7 @@ The build writes one executable, `build/5ed`. It also copies `ship_files/` besid
 
 The command line options `-d` and `-D` are gone. 5ed ignores each of them and the path after it. Files after that path open as usual. After any other unknown option, 5ed ignores all remaining arguments.
 
-Fatal startup errors (no GLX, no X Input, no fallback font and the like) print `Fatal Error: <text>` to stderr and end with status 1. There is no error dialog. 5ed does not read the XSETTINGS DPI (`Xft/DPI`) of the desktop any more. The UI scale comes from the X server's screen size and its size in millimetres, divided by 96, so automatic HiDPI scaling from desktop settings is gone.
+Fatal startup errors (no Wayland compositor, no OpenGL 3.3 core, no fallback font and the like) print `Fatal Error: <text>` to stderr and end with status 1. There is no error dialog. The UI scale is the scale of the output that the compositor reports for the window (whole or fractional).
 The self profiler is gone. The commands `profile_clear`, `profile_disable`, `profile_enable` and `profile_inspect` no longer exist. No default binding used them. A `bindings.5ed` that names one of them gets the "Invalid command" error from the bindings loader.
 
 Source layout: `src/base`, `src/core`, `src/custom`, `src/platform`. The compile line uses one include root, `-I src`.

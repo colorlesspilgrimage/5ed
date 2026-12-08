@@ -1,13 +1,13 @@
 # Native Wayland window: design and plan
 
-Status: design only. No Wayland code is in the tree. No Wayland display was available to test.
-Today 5ed runs on Wayland through XWayland. This works. It has costs: blurry output on fractional scale, X11 clipboard bridge, XIM for input methods.
+Status: done. Wayland is the only window system of 5ed: the X11 backend (`linux_5ed_x11.cpp`), GLX, XIM, the `FIVEED_WAYLAND` option and `FIVEED_BACKEND` are removed. This file is the design and the history; the text below describes the X11 code as it was when the plan was written.
+The plan was written when 5ed ran on Wayland through XWayland, which has costs: blurry output on fractional scale, an X11 clipboard bridge, XIM for input methods.
 
 ## Goal
 
 - One binary. Pick the backend at start from the environment (`WAYLAND_DISPLAY` set and no override, else X11. The override is a command-line flag, name decided in Stage 3).
 - Keep the OpenGL 3.3 core renderer. It is context-agnostic (`src/platform/opengl/5ed_opengl_render.cpp`).
-- Keep the X11 backend working until Wayland has parity.
+- Keep the X11 backend working until Wayland has parity (done: the X11 backend was removed after stage 5).
 
 ## Where X11, GLX and XIM touch the code
 
@@ -138,14 +138,14 @@ Each stage must leave the tree building and the X11 editor launching.
 - Fractional scale and viewport.
 - `zwp_text_input_v3` for IME and `xkb_compose` for dead keys.
 - Fullscreen and maximize from settings.
-- Turn `FIVEED_WAYLAND` on by default when tests pass.
+- Turn `FIVEED_WAYLAND` on by default when tests pass. Done, and then more: the X11 backend and the option are removed.
 
 ### Stage 5: polish (decorations and icon done)
 
 - Client-side decoration fallback (GNOME): done (`linux_5ed_wayland_csd.cpp`).
 - `xdg-toplevel-icon-v1`: done where wayland-protocols has it.
 - Drop XWayland-only workarounds: nothing to drop (the Wayland backend never had any).
-- Optional: drop XIM from the X11 backend if Stage 2 made xkbcommon the single path.
+- Optional: drop XIM from the X11 backend if Stage 2 made xkbcommon the single path. Done by removing the X11 backend.
 
 ## Risks and open points
 

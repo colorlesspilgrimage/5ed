@@ -1,12 +1,11 @@
 #!/bin/bash
 # Wayland smoke test. It starts weston with the headless backend, runs the real
-# 5ed with FIVEED_BACKEND=wayland and checks the protocol trace (WAYLAND_DEBUG):
+# 5ed and checks the protocol trace (WAYLAND_DEBUG):
 # the toplevel gets its configure, 5ed acknowledges it and attaches a buffer, and it
 # draws its own decorations (weston has none to give).
 # Then it ends 5ed. Headless weston has no input device, so input is not tested here.
 # Usage: scripts/smoke-wayland.sh <build-dir>
-# The build dir must hold a 5ed built with -DFIVEED_WAYLAND=ON.
-# It needs weston. Without weston, or with a 5ed that has no Wayland backend, it
+# The build dir must hold 5ed. It needs weston. Without weston it
 # exits with status 77 (ctest reports a skipped test).
 set -u
 
@@ -24,10 +23,6 @@ fi
 if [ ! -x "$BUILD/5ed" ]; then
     echo "FAIL: $BUILD/5ed is not built"
     exit 1
-fi
-if ! grep -q -a "xdg_toplevel" "$BUILD/5ed"; then
-    echo "SKIP: $BUILD/5ed is built without FIVEED_WAYLAND=ON"
-    exit 77
 fi
 
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/5ed-wl-smoke.XXXXXX")
@@ -53,6 +48,7 @@ mkdir "$WORK/run" "$WORK/home"
 chmod 700 "$WORK/run"
 export XDG_RUNTIME_DIR="$WORK/run"
 export HOME="$WORK/home"
+export ASAN_OPTIONS=${ASAN_OPTIONS:-detect_leaks=0}
 
 weston --backend=headless --socket=wl-smoke --width=900 --height=700 --no-config > "$WORK/weston.log" 2>&1 &
 weston_pid=$!
@@ -63,7 +59,7 @@ done
 [ -S "$XDG_RUNTIME_DIR/wl-smoke" ] || fail "weston did not start"
 
 cd "$BUILD" || exit 1
-WAYLAND_DISPLAY=wl-smoke FIVEED_BACKEND=wayland WAYLAND_DEBUG=1 ./5ed -w 640 480 > "$WORK/app.log" 2>&1 &
+WAYLAND_DISPLAY=wl-smoke WAYLAND_DEBUG=1 ./5ed -w 640 480 > "$WORK/app.log" 2>&1 &
 app_pid=$!
 
 ok=

@@ -29,8 +29,13 @@ if grep -r -q -F -- "GL/glext.h" "$ROOT/src" "$ROOT/CMakeLists.txt"; then
     fail "GL/glext.h"
 fi
 
-if grep -r -q -F -- "GLX_CONTEXT_COMPATIBILITY_PROFILE_BIT_ARB" "$ROOT/src" "$ROOT/CMakeLists.txt"; then
-    fail "GLX_CONTEXT_COMPATIBILITY_PROFILE_BIT_ARB"
+if grep -r -q -F -- "EGL_CONTEXT_OPENGL_COMPATIBILITY_PROFILE_BIT" "$ROOT/src" "$ROOT/CMakeLists.txt"; then
+    fail "EGL_CONTEXT_OPENGL_COMPATIBILITY_PROFILE_BIT"
+fi
+
+# 5ed uses EGL on Wayland only: no GLX call and no Xlib call.
+if grep -r -q -E --exclude-dir=lexer_data -- "glX[A-Z]|GL/glx\.h|X11/Xlib\.h" "$ROOT/src"; then
+    fail "GLX or Xlib in src"
 fi
 
 if grep -r -q -F -- "#version 130" "$ROOT/src" "$ROOT/CMakeLists.txt"; then

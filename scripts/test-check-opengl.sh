@@ -196,27 +196,25 @@ else
     printf '%s\n' "$run_out"
 fi
 
-# --- Failure cleanup is present in the X11 platform file. CWE-459. ---
+# --- Failure cleanup is present in the Wayland platform file. CWE-459. ---
 
-platform="$ROOT/src/platform/linux/linux_5ed_x11.cpp"
-cleanup_count=$(grep -c "glx_fail_cleanup" "$platform" || true)
-if [ "$cleanup_count" -eq 3 ]; then
-    pass "context failure calls cleanup three times"
-else
-    fail_test "context failure calls cleanup three times"
-    printf '%s\n' "count: $cleanup_count"
-fi
-
+platform="$ROOT/src/platform/linux/linux_5ed_wayland.cpp"
 if grep -q "linux_gl_clear_procs" "$platform"; then
     pass "context failure clears loaded pointers"
 else
     fail_test "context failure clears loaded pointers"
 fi
 
-if grep -q "glx_ctx_error = false" "$platform"; then
-    pass "context create clears the error flag"
+if grep -q "eglMakeCurrent(wlvars.egl_display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT)" "$platform"; then
+    pass "context failure releases the context"
 else
-    fail_test "context create clears the error flag"
+    fail_test "context failure releases the context"
+fi
+
+if grep -q "opengl_context_attrib_list()" "$platform"; then
+    pass "the context is made with the checked attribute list"
+else
+    fail_test "the context is made with the checked attribute list"
 fi
 
 exit "$fail"

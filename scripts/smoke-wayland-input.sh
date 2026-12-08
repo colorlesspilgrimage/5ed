@@ -1,6 +1,6 @@
 #!/bin/bash
 # Wayland input smoke test. It starts sway with the headless backend, runs the real
-# 5ed with FIVEED_BACKEND=wayland and drives it with a virtual keyboard (wtype) and
+# 5ed and drives it with a virtual keyboard (wtype) and
 # the clipboard tools (wl-copy, wl-paste). It checks:
 #   typed text and Control+S (keyboard, modifiers, save),
 #   a dead key and the compose key (xkb compose),
@@ -8,11 +8,10 @@
 #   a 300 KB clipboard text both ways (pipes that do not take it at once),
 #   the fractional scale: the viewport and the buffer size follow the scale,
 #   a keyboard that goes away and comes back (each wtype is a new keyboard),
-#   the pointer entering the window and the cursor shape (with wlrctl).
+#   the pointer entering the window and the cursor shape, then the decorations (with wlpointer).
 # Usage: scripts/smoke-wayland-input.sh <build-dir>
-# The build dir must hold a 5ed built with -DFIVEED_WAYLAND=ON. It needs sway, wtype,
-# wl-clipboard and swaymsg; wlrctl adds a pointer check. Without them, or with a 5ed that has no Wayland backend, it
-# exits with status 77 (ctest reports a skipped test).
+# The build dir must hold 5ed, and wlpointer for the pointer checks. It needs sway, wtype,
+# wl-clipboard and swaymsg. Without them it exits with status 77 (ctest reports a skipped test).
 set -u
 
 if [ "$#" -ne 1 ]; then
@@ -31,10 +30,6 @@ done
 if [ ! -x "$BUILD/5ed" ]; then
     echo "FAIL: $BUILD/5ed is not built"
     exit 1
-fi
-if ! grep -q -a "xdg_toplevel" "$BUILD/5ed"; then
-    echo "SKIP: $BUILD/5ed is built without FIVEED_WAYLAND=ON"
-    exit 77
 fi
 
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/5ed-wl-input.XXXXXX")
@@ -71,11 +66,33 @@ wait_for() {
     return 1
 }
 
+# Waits until the program has used almost no CPU for 2 seconds in a row: it has
+# finished the last change of the window. A sanitizer build needs a while.
+wait_quiet() {
+    quiet=0
+    for _ in $(seq 1 90); do
+        before_ticks=$(awk '{ print $14 + $15 }' "/proc/$1/stat" 2> /dev/null)
+        sleep 1
+        after_ticks=$(awk '{ print $14 + $15 }' "/proc/$1/stat" 2> /dev/null)
+        [ -n "$before_ticks" ] && [ -n "$after_ticks" ] || return 1
+        if [ $((after_ticks - before_ticks)) -le 2 ]; then
+            quiet=$((quiet + 1))
+            [ "$quiet" -ge 2 ] && return 0
+        else
+            quiet=0
+        fi
+    done
+    return 0
+}
+
 mkdir "$WORK/run" "$WORK/home" "$WORK/files"
 chmod 700 "$WORK/run"
 export XDG_RUNTIME_DIR="$WORK/run"
 export HOME="$WORK/home"
 unset WAYLAND_DISPLAY DISPLAY SWAYSOCK
+# The leak check at the exit of a sanitizer build takes seconds; the editor keeps its models in globals.
+export ASAN_OPTIONS=${ASAN_OPTIONS:-detect_leaks=0}
+export UBSAN_OPTIONS=${UBSAN_OPTIONS:-print_stacktrace=1}
 
 cat > "$WORK/sway.conf" << 'CONF'
 default_border none
@@ -92,7 +109,7 @@ done
 [ -n "${WAYLAND_DISPLAY:-}" ] || fail "no wayland socket"
 
 cd "$WORK/files" || exit 1
-FIVEED_BACKEND=wayland WAYLAND_DEBUG=1 "$BUILD/5ed" test.txt > "$WORK/app.log" 2>&1 &
+WAYLAND_DEBUG=1 "$BUILD/5ed" test.txt > "$WORK/app.log" 2>&1 &
 app_pid=$!
 # The first buffer shows the window is up. A Debug build needs a few seconds.
 for _ in $(seq 1 300); do
@@ -166,15 +183,22 @@ wait_for bash -c "tail -n +$before '$WORK/app.log' | grep -q 'wp_viewport@[0-9]*
 kill -0 "$app_pid" 2> /dev/null || fail "5ed ended on the scale change"
 echo "PASS: scale"
 
-# 7. The pointer (wlrctl, when installed): entering the window sets the cursor shape.
-if command -v wlrctl > /dev/null 2>&1; then
+# 7. The pointer: entering the window sets the cursor shape. The virtual pointer (wlpointer)
+# stays until the end of the test. (The pointer of wlrctl is gone after each command, and a slow
+# window, the sanitizer build, does not see it long enough to ask for it.)
+if [ -x "$BUILD/wlpointer" ]; then
     swaymsg output HEADLESS-1 scale 1 > /dev/null
-    sleep 1
+    wait_quiet "$app_pid"
     before=$(wc -l < "$WORK/app.log")
-    # The window may be busy making its fonts again after the scale change: move
-    # until the pointer enters.
-    for _ in $(seq 1 20); do
-        wlrctl pointer move 200 200
+    mkfifo "$WORK/pointer.fifo"
+    "$BUILD/wlpointer" < "$WORK/pointer.fifo" > "$WORK/pointer.log" 2>&1 &
+    pointer_pid=$!
+    exec 7> "$WORK/pointer.fifo"
+    # The window may still be busy: move until the pointer enters.
+    x=200
+    for _ in $(seq 1 30); do
+        printf 'move %d 200\nsleep 300\n' "$x" >&7
+        x=$((x + 3))
         tail -n +$before "$WORK/app.log" | grep -q 'wl_pointer@[0-9]*.enter' && break
         sleep 1
     done
@@ -193,7 +217,8 @@ if [ -x "$BUILD/wlpointer" ]; then
     wait "$app_pid" 2> /dev/null
     app_pid=
     swaymsg output HEADLESS-1 scale 1 > /dev/null
-    FIVEED_BACKEND=wayland FIVEED_DECORATIONS=client WAYLAND_DEBUG=1 "$BUILD/5ed" -w 700 500 test.txt > "$WORK/app2.log" 2>&1 &
+    wait_for bash -c '! swaymsg -t get_tree | grep -q "\"app_id\": \"5ed\""' || fail "the first window did not go away"
+    FIVEED_DECORATIONS=client WAYLAND_DEBUG=1 "$BUILD/5ed" -w 700 500 test.txt > "$WORK/app2.log" 2>&1 &
     app_pid=$!
     for _ in $(seq 1 300); do
         [ "$(grep -c 'wl_subcompositor@[0-9]*.get_subsurface' "$WORK/app2.log")" = 4 ] && break
@@ -201,13 +226,11 @@ if [ -x "$BUILD/wlpointer" ]; then
         sleep 0.1
     done
     [ "$(grep -c 'wl_subcompositor@[0-9]*.get_subsurface' "$WORK/app2.log")" = 4 ] || fail "no four decoration subsurfaces"
-    # A floating window of 712 by 540 (the window and its border) at 100, 100.
+    # A floating window of 712 by 540 (the window and its border) at 100, 100. The window has to
+    # be mapped for sway to move it, and a sanitizer build is slow to map it.
+    wait_for bash -c 'swaymsg -t get_tree | grep -q "\"app_id\": \"5ed\""' || fail "the window did not appear in sway"
     swaymsg 'floating enable, move position 100 100' > /dev/null
-    sleep 1
-    mkfifo "$WORK/pointer.fifo"
-    "$BUILD/wlpointer" < "$WORK/pointer.fifo" > "$WORK/pointer.log" 2>&1 &
-    pointer_pid=$!
-    exec 7> "$WORK/pointer.fifo"
+    wait_quiet "$app_pid"
     seen() { grep -q "$1" "$WORK/app2.log"; }
     # The bar is at y 100 to 134. A press on it asks the compositor to move the window.
     printf 'move 400 117\nsleep 500\npress\nsleep 500\nrelease\nsleep 500\n' >&7
@@ -221,13 +244,22 @@ if [ -x "$BUILD/wlpointer" ]; then
     echo "PASS: decorations"
     # The close button is the last 42 pixels of the bar (the window is not tiled: 6 pixels of border).
     swaymsg 'move position 100 100' > /dev/null
-    sleep 0.5
-    printf 'move 770 117\nsleep 700\nclick\nsleep 500\n' >&7
-    for _ in $(seq 1 50); do
+    wait_quiet "$app_pid"
+    # Try the click a few times: a slow window may not have the pointer yet (the first press can
+    # only enter it).
+    for attempt in 1 2 3 4 5; do
+        printf 'move 770 117\nsleep 700\nmove 772 118\nsleep 300\nclick\nsleep 500\n' >&7
+        for _ in $(seq 1 100); do
+            kill -0 "$app_pid" 2> /dev/null || break
+            sleep 0.1
+        done
         kill -0 "$app_pid" 2> /dev/null || break
-        sleep 0.1
     done
-    kill -0 "$app_pid" 2> /dev/null && fail "the close button did not end 5ed"
+    if kill -0 "$app_pid" 2> /dev/null; then
+        swaymsg -t get_tree | grep -E '"(x|y|width|height)"' | tr -d ' \n'; echo
+        grep -aE "wl_pointer@[0-9]*\.(enter|button)|xdg_toplevel@[0-9]*\.(configure|set_)" "$WORK/app2.log" | cut -c1-170 | tail -n 20
+        fail "the close button did not end 5ed"
+    fi
     app_pid=
     exec 7>&-
     kill "$pointer_pid" 2> /dev/null

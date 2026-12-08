@@ -1,12 +1,12 @@
-#!/bin/bash
-# GUI smoke test. It starts the real 5ed in a virtual X server (Xvfb), types a
-# letter with the XTEST extension, saves with Ctrl+S, checks the saved file,
-# then quits with Alt+F4 and checks that the process ends with status 0. It also runs an agent pane. A last
-# step checks that a fatal startup error prints to stderr and exits with 1.
+# GUI smoke test. It starts the real 5ed in a headless Wayland compositor (sway),
+# types a letter with a virtual keyboard (wl_keys), saves with Ctrl+S, checks the
+# saved file, then quits with Alt+F4 and checks that the process ends with status 0.
+# It also runs an agent pane. A last step checks that a fatal startup error prints
+# to stderr and exits with 1.
 # Usage: scripts/smoke-gui.sh <build-dir>
-# The build dir must hold 5ed and xtest_keys (target xtest_keys).
-# It needs xvfb-run. Without xvfb-run or xtest_keys it exits with status 77
-# (ctest reports a skipped test).
+# The build dir must hold 5ed and wl_keys (target wl_keys).
+# It needs sway and swaymsg. Without them, or without wl_keys, it exits with
+# status 77 (ctest reports a skipped test).
 set -u
 
 if [ "$#" -ne 1 ]; then
@@ -17,27 +17,32 @@ fi
 BUILD=$(cd -- "$1" && pwd)
 SELF=$(cd -- "$(dirname -- "$0")" && pwd)/$(basename -- "$0")
 
-if [ -z "${FIVEED_SMOKE_INNER:-}" ]; then
-    if ! command -v xvfb-run > /dev/null 2>&1; then
-        echo "SKIP: xvfb-run is not installed"
+for tool in sway swaymsg; do
+    if ! command -v "$tool" > /dev/null 2>&1; then
+        echo "SKIP: $tool is not installed"
         exit 77
     fi
-    if [ ! -x "$BUILD/xtest_keys" ]; then
-        echo "SKIP: $BUILD/xtest_keys is not built (cmake --build <dir> --target xtest_keys)"
-        exit 77
-    fi
-    if [ ! -x "$BUILD/5ed" ]; then
-        echo "FAIL: $BUILD/5ed is not built"
-        exit 1
-    fi
-    FIVEED_SMOKE_INNER=1 exec xvfb-run -a -s "-screen 0 1280x800x24" "$SELF" "$BUILD"
+done
+if [ ! -x "$BUILD/wl_keys" ]; then
+    echo "SKIP: $BUILD/wl_keys is not built (cmake --build <dir> --target wl_keys)"
+    exit 77
+fi
+if [ ! -x "$BUILD/5ed" ]; then
+    echo "FAIL: $BUILD/5ed is not built"
+    exit 1
 fi
 
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/5ed-smoke.XXXXXX")
+chmod 700 "$WORK"
 pid=
+sway_pid=
 cleanup() {
     if [ -n "$pid" ] && kill -0 "$pid" 2> /dev/null; then
         kill -9 "$pid" 2> /dev/null
+    fi
+    if [ -n "$sway_pid" ]; then
+        kill "$sway_pid" 2> /dev/null
+        wait "$sway_pid" 2> /dev/null
     fi
     rm -rf "$WORK"
 }
@@ -48,6 +53,35 @@ printf 'abc\n' > "$WORK/files/hello.txt"
 
 export XDG_CONFIG_HOME=$WORK/config
 export XDG_DATA_HOME=$WORK/data
+# A headless sway with no decorations: a window opens at 0,0 with the size it asks for
+# (floating), so the pointer positions of the tests are positions in the window.
+mkdir "$WORK/run"
+chmod 700 "$WORK/run"
+export XDG_RUNTIME_DIR="$WORK/run"
+unset WAYLAND_DISPLAY DISPLAY SWAYSOCK
+cat > "$WORK/sway.conf" << 'CONF'
+default_border none
+output HEADLESS-1 resolution 1280x800
+for_window [app_id="5ed"] floating enable, move position 0 0
+CONF
+WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman \
+    sway -c "$WORK/sway.conf" > "$WORK/sway.log" 2>&1 &
+sway_pid=$!
+for _ in $(seq 1 100); do
+    ls "$XDG_RUNTIME_DIR"/sway-ipc.*.sock > /dev/null 2>&1 && break
+    sleep 0.1
+done
+SWAYSOCK=$(ls "$XDG_RUNTIME_DIR"/sway-ipc.*.sock 2> /dev/null | head -n 1)
+export SWAYSOCK
+for sock in "$XDG_RUNTIME_DIR"/wayland-*; do
+    case "$sock" in *.lock) ;; *) export WAYLAND_DISPLAY=$(basename "$sock");; esac
+done
+if [ -z "${WAYLAND_DISPLAY:-}" ] || [ -z "$SWAYSOCK" ]; then
+    echo "FAIL: sway did not start"
+    cat "$WORK/sway.log"
+    exit 1
+fi
+
 export ASAN_OPTIONS=${ASAN_OPTIONS:-detect_leaks=0}
 export UBSAN_OPTIONS=${UBSAN_OPTIONS:-print_stacktrace=1}
 
@@ -98,6 +132,14 @@ wait_for() {
     "$@"
 }
 
+# The window is in the tree of sway.
+window_mapped() {
+    swaymsg -t get_tree 2> /dev/null | grep -q '"app_id": "5ed"'
+}
+window_gone() {
+    ! window_mapped
+}
+
 # start_5ed <directory> [argument...]: runs 5ed there in the background.
 start_5ed() {
     dir=$1
@@ -106,7 +148,7 @@ start_5ed() {
     pid=$!
     # Wait for the window to be mapped (keys sent earlier are lost), then for
     # the editor to finish starting and opening the file.
-    "$BUILD/xtest_keys" wait-window || fail "the 5ed window did not appear"
+    wait_for 60 window_mapped || fail "the 5ed window did not appear"
     wait_idle
     if ! kill -0 "$pid" 2> /dev/null; then
         fail "5ed ended before the first key"
@@ -115,7 +157,7 @@ start_5ed() {
 
 # quit_5ed <label>: Alt+F4, then wait for the process to end with status 0.
 quit_5ed() {
-    "$BUILD/xtest_keys" alt+F4 || fail "xtest_keys"
+    "$BUILD/wl_keys" alt+F4 || fail "wl_keys"
     for _ in 1 2 3 4 5 6 7 8 9 10; do
         if ! kill -0 "$pid" 2> /dev/null; then
             break
@@ -131,6 +173,7 @@ quit_5ed() {
     if [ "$status" -ne 0 ]; then
         fail "$1: 5ed exit status $status"
     fi
+    wait_for 10 window_gone
     echo "PASS: $1: Alt+F4 quits with status 0"
 }
 
@@ -141,7 +184,7 @@ echo "PASS: open file: 5ed started and stays running"
 saved_z() {
     [ "$(head -c 4 "$WORK/files/hello.txt")" = "Zabc" ]
 }
-"$BUILD/xtest_keys" Z ctrl+s || fail "xtest_keys"
+"$BUILD/wl_keys" Z ctrl+s || fail "wl_keys"
 wait_for 30 saved_z
 if ! kill -0 "$pid" 2> /dev/null; then
     fail "5ed ended after the keys"
@@ -160,9 +203,9 @@ start_5ed "$WORK/files" "$WORK/files/lines.txt"
 lines_duplicated() {
     [ "$(tr '\n' ' ' < "$WORK/files/lines.txt")" = "one one two " ]
 }
-"$BUILD/xtest_keys" alt+x type:duplicate_line Return || fail "xtest_keys"
+"$BUILD/wl_keys" alt+x type:duplicate_line Return || fail "wl_keys"
 wait_idle
-"$BUILD/xtest_keys" ctrl+s || fail "xtest_keys"
+"$BUILD/wl_keys" ctrl+s || fail "wl_keys"
 wait_for 30 lines_duplicated
 if ! kill -0 "$pid" 2> /dev/null; then
     fail "5ed ended during duplicate_line"
@@ -182,7 +225,7 @@ ROOT=$(cd -- "$(dirname -- "$SELF")/.." && pwd)
 mkdir -p "$WORK/repo"
 cp "$ROOT/project.5ed" "$WORK/repo/project.5ed"
 start_5ed "$WORK/repo"
-"$BUILD/xtest_keys" alt+x type:load_project Return || fail "xtest_keys"
+"$BUILD/wl_keys" alt+x type:load_project Return || fail "wl_keys"
 wait_idle
 if ! kill -0 "$pid" 2> /dev/null; then
     fail "5ed ended during load_project"
@@ -190,7 +233,7 @@ fi
 echo "PASS: load_project ran and 5ed stays running"
 quit_5ed "load_project"
 
-# 4. Bound keys in both key modes. The keys go through the X keycode tables:
+# 4. Bound keys in both key modes. The keys go through the xkb key tables:
 # the language table by default, the physical table with bind_by_physical_key.
 # Navigation and editing keys, letters and a punctuation key with Ctrl edit
 # keys.cpp; the result must be the same in both modes.
@@ -202,8 +245,8 @@ run_keys() {
     mkdir -p "$WORK/keys"
     printf 'abc\ndef\n' > "$WORK/keys/keys.cpp"
     start_5ed "$WORK/keys" "$WORK/keys/keys.cpp"
-    "$BUILD/xtest_keys" End type:1 Down Home type:2 ctrl+l Up Home Delete End BackSpace \
-        ctrl+semicolon ctrl+z ctrl+y ctrl+s || fail "xtest_keys"
+    "$BUILD/wl_keys" End type:1 Down Home type:2 ctrl+l Up Home Delete End BackSpace \
+        ctrl+semicolon ctrl+z ctrl+y ctrl+s || fail "wl_keys"
     wait_idle
     if ! kill -0 "$pid" 2> /dev/null; then
         fail "$label: 5ed ended after the keys"
@@ -231,7 +274,7 @@ start_5ed "$WORK/files" "$WORK/files/reload.txt"
 printf 'changed on disk\n' > "$WORK/files/reload.txt"
 wait_idle
 sleep 2
-"$BUILD/xtest_keys" Z ctrl+s || fail "xtest_keys"
+"$BUILD/wl_keys" Z ctrl+s || fail "wl_keys"
 reload_saved() {
     [ "$(cat "$WORK/files/reload.txt")" = "Zchanged on disk" ]
 }
@@ -244,12 +287,12 @@ quit_5ed "reload"
 
 printf 'abc\n' > "$WORK/files/keep.txt"
 start_5ed "$WORK/files" "$WORK/files/keep.txt"
-"$BUILD/xtest_keys" Z || fail "xtest_keys"
+"$BUILD/wl_keys" Z || fail "wl_keys"
 wait_idle
 printf 'changed on disk\n' > "$WORK/files/keep.txt"
 wait_idle
 sleep 2
-"$BUILD/xtest_keys" ctrl+s || fail "xtest_keys"
+"$BUILD/wl_keys" ctrl+s || fail "wl_keys"
 keep_saved() {
     [ "$(cat "$WORK/files/keep.txt")" = "Zabc" ]
 }
@@ -288,9 +331,9 @@ agents = {
 CONFIG
 printf 'original\n' > "$WORK/agent/notes.txt"
 start_5ed "$WORK/agent" "$WORK/agent/notes.txt"
-"$BUILD/xtest_keys" alt+a || fail "xtest_keys"
+"$BUILD/wl_keys" alt+a || fail "wl_keys"
 wait_idle
-"$BUILD/xtest_keys" Return || fail "xtest_keys"
+"$BUILD/wl_keys" Return || fail "wl_keys"
 agent_started() {
     [ -s "$WORK/agent/size.txt" ]
 }
@@ -304,7 +347,7 @@ agent_got_line() {
     [ "$(cat "$WORK/agent/line.txt" 2> /dev/null)" = "hello 5ed" ]
 }
 wait_idle
-"$BUILD/xtest_keys" type:hello space type:5ed Return || fail "xtest_keys"
+"$BUILD/wl_keys" type:hello space type:5ed Return || fail "wl_keys"
 wait_for 30 agent_got_line
 if ! agent_got_line; then
     fail "agent: the program read '$(cat "$WORK/agent/line.txt" 2> /dev/null)', expected 'hello 5ed'"
@@ -314,7 +357,7 @@ echo "PASS: agent pane: the keys typed in the pane reached the program"
 # that panel. The buffer has reloaded if the Z typed there is in front of the agent's text.
 wait_idle
 sleep 2
-"$BUILD/xtest_keys" ctrl+comma Z ctrl+s || fail "xtest_keys"
+"$BUILD/wl_keys" ctrl+comma Z ctrl+s || fail "wl_keys"
 agent_edit_shown() {
     [ "$(cat "$WORK/agent/notes.txt")" = "Zedited by the agent" ]
 }
@@ -349,16 +392,16 @@ agents = {
 CONFIG
 grep -q '^agent_follow_edits = true;' "$WORK/config/5ed/config.5ed" || fail "could not set agent_follow_edits"
 start_5ed "$WORK/agent" "$WORK/agent/a.txt" "$WORK/agent/b.txt"
-"$BUILD/xtest_keys" alt+a || fail "xtest_keys"
+"$BUILD/wl_keys" alt+a || fail "wl_keys"
 wait_idle
-"$BUILD/xtest_keys" Return || fail "xtest_keys"
+"$BUILD/wl_keys" Return || fail "wl_keys"
 wait_for 30 agent_started || fail "follow: the agent did not start"
 wait_idle
-"$BUILD/xtest_keys" type:hello Return || fail "xtest_keys"
+"$BUILD/wl_keys" type:hello Return || fail "wl_keys"
 wait_for 30 agent_got_line
 wait_idle
 sleep 2
-"$BUILD/xtest_keys" ctrl+comma Z ctrl+s || fail "xtest_keys"
+"$BUILD/wl_keys" ctrl+comma Z ctrl+s || fail "wl_keys"
 follow_b_saved() {
     [ "$(cat "$WORK/agent/b.txt")" = "Zedited by the agent" ]
 }
@@ -386,19 +429,19 @@ agents = {
 CONFIG
 grep -q '^agent_open_touched_files = true;' "$WORK/config/5ed/config.5ed" || fail "could not set agent_open_touched_files"
 start_5ed "$WORK/agent" "$WORK/agent/a.txt"
-"$BUILD/xtest_keys" alt+a || fail "xtest_keys"
+"$BUILD/wl_keys" alt+a || fail "wl_keys"
 wait_idle
-"$BUILD/xtest_keys" Return || fail "xtest_keys"
+"$BUILD/wl_keys" Return || fail "wl_keys"
 wait_for 30 agent_started || fail "touched: the agent did not start"
 wait_idle
-"$BUILD/xtest_keys" type:hello Return || fail "xtest_keys"
+"$BUILD/wl_keys" type:hello Return || fail "wl_keys"
 touched_made() {
     [ -s "$WORK/agent/created.txt" ]
 }
 wait_for 30 touched_made || fail "touched: the agent did not make created.txt"
 wait_idle
 sleep 2
-"$BUILD/xtest_keys" ctrl+comma Z ctrl+s || fail "xtest_keys"
+"$BUILD/wl_keys" ctrl+comma Z ctrl+s || fail "wl_keys"
 touched_saved() {
     [ "$(cat "$WORK/agent/created.txt")" = "Zmade by the agent" ]
 }
@@ -431,9 +474,9 @@ agents = {
 };
 CONFIG
 start_5ed "$WORK/agent" "$WORK/agent/a.txt"
-"$BUILD/xtest_keys" alt+a || fail "xtest_keys"
+"$BUILD/wl_keys" alt+a || fail "wl_keys"
 wait_idle
-"$BUILD/xtest_keys" Return || fail "xtest_keys"
+"$BUILD/wl_keys" Return || fail "wl_keys"
 mouse_ready() {
     [ -s "$WORK/agent/mouse-ready.txt" ]
 }
@@ -441,7 +484,7 @@ wait_for 30 mouse_ready || fail "mouse: the program did not start"
 wait_idle
 sleep 1
 read -r mouse_rows mouse_cols < "$WORK/agent/size.txt"
-"$BUILD/xtest_keys" mouse:move:300,300 mouse:down:1 mouse:move:340,340 mouse:up:1 mouse:wheel:up || fail "xtest_keys"
+"$BUILD/wl_keys" mouse:move:300,300 mouse:down:1 mouse:move:340,340 mouse:up:1 mouse:wheel:up || fail "wl_keys"
 # What the program got, as text.
 mouse_text() {
     tr -d ' \n' < "$WORK/agent/mouse.txt" 2> /dev/null | sed 's/\(..\)/\\x\1/g' | xargs -0 printf '%b' 2> /dev/null | tr '\033' '^'
@@ -463,7 +506,7 @@ fi
 echo "PASS: mouse reporting: a press, a drag, a release and a wheel step reached the program (press at column $press_col, row $press_row)"
 # With Shift held the click is the editor's: the program gets nothing more.
 before=$(wc -l < "$WORK/agent/mouse.txt")
-"$BUILD/xtest_keys" hold:shift mouse:move:300,200 mouse:down:1 mouse:move:340,200 mouse:up:1 release:shift || fail "xtest_keys"
+"$BUILD/wl_keys" hold:shift mouse:move:300,200 mouse:down:1 mouse:move:340,200 mouse:up:1 release:shift || fail "wl_keys"
 sleep 2
 after=$(wc -l < "$WORK/agent/mouse.txt")
 if [ "$before" != "$after" ]; then
@@ -502,9 +545,9 @@ agents = {
 };
 CONFIG
 start_5ed "$WORK/agent" "$WORK/agent/a.txt"
-"$BUILD/xtest_keys" alt+a || fail "xtest_keys"
+"$BUILD/wl_keys" alt+a || fail "wl_keys"
 wait_idle
-"$BUILD/xtest_keys" Return || fail "xtest_keys"
+"$BUILD/wl_keys" Return || fail "wl_keys"
 select_ready() {
     [ -s "$WORK/agent/select-ready.txt" ]
 }
@@ -512,7 +555,7 @@ wait_for 30 select_ready || fail "select: the program did not start"
 wait_idle
 sleep 1
 # Double click in the first word: it is selected, with no space.
-"$BUILD/xtest_keys" mouse:move:258,300 mouse:double:1 ctrl+shift+c ctrl+shift+v Return || fail "xtest_keys"
+"$BUILD/wl_keys" mouse:move:258,300 mouse:double:1 ctrl+shift+c ctrl+shift+v Return || fail "wl_keys"
 select_word_done() {
     [ -s "$WORK/agent/select.txt" ]
 }
@@ -523,7 +566,7 @@ if [ "$word" != "abcdefghij" ]; then
 fi
 echo "PASS: selection: a double click selected the word '$word', and copy and paste moved it"
 # Triple click: the whole line.
-"$BUILD/xtest_keys" mouse:move:258,300 mouse:triple:1 ctrl+shift+c ctrl+shift+v Return || fail "xtest_keys"
+"$BUILD/wl_keys" mouse:move:258,300 mouse:triple:1 ctrl+shift+c ctrl+shift+v Return || fail "wl_keys"
 select_line_done() {
     [ "$(wc -l < "$WORK/agent/select.txt")" -ge 2 ]
 }
@@ -534,7 +577,7 @@ if [ "$line" != "abcdefghij klmnopq" ]; then
 fi
 echo "PASS: selection: a triple click selected the line"
 # A drag across part of a line. The text is part of the line and has a space in it.
-"$BUILD/xtest_keys" mouse:move:238,300 mouse:down:1 mouse:move:300,300 mouse:move:358,300 mouse:up:1 ctrl+shift+c ctrl+shift+v Return || fail "xtest_keys"
+"$BUILD/wl_keys" mouse:move:238,300 mouse:down:1 mouse:move:300,300 mouse:move:358,300 mouse:up:1 ctrl+shift+c ctrl+shift+v Return || fail "wl_keys"
 select_drag_done() {
     [ "$(wc -l < "$WORK/agent/select.txt")" -ge 3 ]
 }
@@ -560,12 +603,12 @@ printf 'main\n' > "$WORK/build-proj/main.txt"
 printf '#!/bin/sh\necho "target.txt:2:1: error: example"\n' > "$WORK/build-proj/build.sh"
 chmod +x "$WORK/build-proj/build.sh"
 start_5ed "$WORK/build-proj" "$WORK/build-proj/main.txt"
-"$BUILD/xtest_keys" alt+m || fail "xtest_keys"
+"$BUILD/wl_keys" alt+m || fail "wl_keys"
 wait_idle
 sleep 2
-"$BUILD/xtest_keys" alt+shift+m || fail "xtest_keys"
+"$BUILD/wl_keys" alt+shift+m || fail "wl_keys"
 wait_idle
-"$BUILD/xtest_keys" Z ctrl+s || fail "xtest_keys"
+"$BUILD/wl_keys" Z ctrl+s || fail "wl_keys"
 jump_saved() {
     [ "$(sed -n 2p "$WORK/build-proj/target.txt")" = "Ztwo" ]
 }
@@ -583,7 +626,7 @@ printf 'hello\n' > "$WORK/notepad/n.txt"
 sed 's/^mode = .*/mode = "notepad-like";/' "$BUILD/config.5ed" > "$WORK/config/5ed/config.5ed"
 grep -q '^mode = "notepad-like";' "$WORK/config/5ed/config.5ed" || fail "could not set the mode"
 start_5ed "$WORK/notepad" "$WORK/notepad/n.txt"
-"$BUILD/xtest_keys" shift+Right shift+Right X ctrl+s || fail "xtest_keys"
+"$BUILD/wl_keys" shift+Right shift+Right X ctrl+s || fail "wl_keys"
 notepad_saved() {
     [ "$(cat "$WORK/notepad/n.txt")" = "Xllo" ]
 }
@@ -614,11 +657,11 @@ if command -v git > /dev/null 2>&1; then
     rm -rf "$WORK/config/5ed"
     mkdir -p "$WORK/config/5ed"
     start_5ed "$WORK/gitrepo" "$WORK/gitrepo/a.txt"
-    "$BUILD/xtest_keys" alt+g || fail "xtest_keys"
+    "$BUILD/wl_keys" alt+g || fail "wl_keys"
     wait_idle
-    "$BUILD/xtest_keys" j e || fail "xtest_keys"
+    "$BUILD/wl_keys" j e || fail "wl_keys"
     wait_idle
-    "$BUILD/xtest_keys" Z ctrl+s || fail "xtest_keys"
+    "$BUILD/wl_keys" Z ctrl+s || fail "wl_keys"
     git_file_saved() {
         [ "$(cat "$WORK/gitrepo/b.txt")" = "Zbbb" ]
     }
@@ -630,11 +673,11 @@ if command -v git > /dev/null 2>&1; then
         fail "git panel: another file changed"
     fi
     echo "PASS: git panel: j and Return opened the second file in the editor"
-    "$BUILD/xtest_keys" alt+g || fail "xtest_keys"
+    "$BUILD/wl_keys" alt+g || fail "wl_keys"
     wait_idle
-    "$BUILD/xtest_keys" q || fail "xtest_keys"
+    "$BUILD/wl_keys" q || fail "wl_keys"
     wait_idle
-    "$BUILD/xtest_keys" Y ctrl+s || fail "xtest_keys"
+    "$BUILD/wl_keys" Y ctrl+s || fail "wl_keys"
     git_panel_closed() {
         [ "$(cat "$WORK/gitrepo/b.txt")" = "ZYbbb" ]
     }
@@ -661,9 +704,9 @@ if command -v git > /dev/null 2>&1; then
     rm -rf "$WORK/config/5ed"
     mkdir -p "$WORK/config/5ed"
     start_5ed "$WORK/gitrepo2" "$WORK/gitrepo2/a.txt"
-    "$BUILD/xtest_keys" alt+g || fail "xtest_keys"
+    "$BUILD/wl_keys" alt+g || fail "wl_keys"
     wait_idle
-    "$BUILD/xtest_keys" space || fail "xtest_keys"
+    "$BUILD/wl_keys" space || fail "wl_keys"
     wait_idle
     git_staged() {
         [ "$(cd "$WORK/gitrepo2" && git diff --cached --name-only)" = "a.txt" ]
@@ -671,9 +714,9 @@ if command -v git > /dev/null 2>&1; then
     wait_for 30 git_staged
     git_staged || fail "git panel: space did not stage a.txt"
     echo "PASS: git panel: space staged the file"
-    "$BUILD/xtest_keys" c || fail "xtest_keys"
+    "$BUILD/wl_keys" c || fail "wl_keys"
     wait_idle
-    "$BUILD/xtest_keys" type:Second\ commit Return || fail "xtest_keys"
+    "$BUILD/wl_keys" type:Second\ commit Return || fail "wl_keys"
     git_committed() {
         [ "$(cd "$WORK/gitrepo2" && git log -1 --format=%s 2> /dev/null)" = "Second commit" ]
     }
@@ -702,20 +745,20 @@ if command -v git > /dev/null 2>&1; then
     rm -rf "$WORK/config/5ed"
     mkdir -p "$WORK/config/5ed"
     start_5ed "$WORK/gitclone" "$WORK/gitclone/a.txt"
-    "$BUILD/xtest_keys" alt+g || fail "xtest_keys"
+    "$BUILD/wl_keys" alt+g || fail "wl_keys"
     wait_idle
-    "$BUILD/xtest_keys" 3 n || fail "xtest_keys"
+    "$BUILD/wl_keys" 3 n || fail "wl_keys"
     wait_idle
-    "$BUILD/xtest_keys" type:topic Return || fail "xtest_keys"
+    "$BUILD/wl_keys" type:topic Return || fail "wl_keys"
     git_on_topic() {
         [ "$(cd "$WORK/gitclone" && git branch --show-current)" = "topic" ]
     }
     wait_for 30 git_on_topic
     git_on_topic || fail "git panel: n and a name did not make and check out a branch"
     echo "PASS: git panel: n made and checked out a branch"
-    "$BUILD/xtest_keys" P || fail "xtest_keys"
+    "$BUILD/wl_keys" P || fail "wl_keys"
     wait_idle
-    "$BUILD/xtest_keys" y || fail "xtest_keys"
+    "$BUILD/wl_keys" y || fail "wl_keys"
     git_pushed() {
         git --git-dir="$WORK/gitremote.git" rev-parse --verify -q refs/heads/topic > /dev/null 2>&1
     }
@@ -739,11 +782,11 @@ if command -v git > /dev/null 2>&1; then
     rm -rf "$WORK/config/5ed"
     mkdir -p "$WORK/config/5ed"
     start_5ed "$WORK/githist" "$WORK/githist/one.txt"
-    "$BUILD/xtest_keys" alt+g || fail "xtest_keys"
+    "$BUILD/wl_keys" alt+g || fail "wl_keys"
     wait_idle
-    "$BUILD/xtest_keys" 4 j d || fail "xtest_keys"
+    "$BUILD/wl_keys" 4 j d || fail "wl_keys"
     wait_idle
-    "$BUILD/xtest_keys" y || fail "xtest_keys"
+    "$BUILD/wl_keys" y || fail "wl_keys"
     git_dropped() {
         [ "$(cd "$WORK/githist" && git log --format=%s 2> /dev/null | tr '\n' ' ')" = "three one " ]
     }
@@ -768,9 +811,9 @@ if command -v git > /dev/null 2>&1; then
     rm -rf "$WORK/config/5ed"
     mkdir -p "$WORK/config/5ed"
     start_5ed "$WORK/githunk" "$WORK/githunk/big.txt"
-    "$BUILD/xtest_keys" alt+g || fail "xtest_keys"
+    "$BUILD/wl_keys" alt+g || fail "wl_keys"
     wait_idle
-    "$BUILD/xtest_keys" Return a space || fail "xtest_keys"
+    "$BUILD/wl_keys" Return a space || fail "wl_keys"
     git_hunk_staged() {
         local diff
         diff=$(cd "$WORK/githunk" && git diff --cached 2> /dev/null)
@@ -798,20 +841,20 @@ if command -v git > /dev/null 2>&1; then
     rm -rf "$WORK/config/5ed"
     mkdir -p "$WORK/config/5ed"
     start_5ed "$WORK/gitwt" "$WORK/gitwt/a.txt"
-    "$BUILD/xtest_keys" alt+g || fail "xtest_keys"
+    "$BUILD/wl_keys" alt+g || fail "wl_keys"
     wait_idle
-    "$BUILD/xtest_keys" 3 bracketright bracketright bracketright n || fail "xtest_keys"
+    "$BUILD/wl_keys" 3 bracketright bracketright bracketright n || fail "wl_keys"
     wait_idle
-    "$BUILD/xtest_keys" type:side Return || fail "xtest_keys"
+    "$BUILD/wl_keys" type:side Return || fail "wl_keys"
     git_worktree_added() {
         (cd "$WORK/gitwt" && git worktree list 2> /dev/null | grep -q 'side')
     }
     wait_for 30 git_worktree_added
     git_worktree_added || fail "git panel: n and a folder did not add a worktree"
     echo "PASS: git panel: n added a worktree"
-    "$BUILD/xtest_keys" j d || fail "xtest_keys"
+    "$BUILD/wl_keys" j d || fail "wl_keys"
     wait_idle
-    "$BUILD/xtest_keys" y || fail "xtest_keys"
+    "$BUILD/wl_keys" y || fail "wl_keys"
     git_worktree_removed() {
         ! (cd "$WORK/gitwt" && git worktree list 2> /dev/null | grep -q 'side')
     }

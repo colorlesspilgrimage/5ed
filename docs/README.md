@@ -1,6 +1,6 @@
 # 5ed documentation
 
-5ed is a text editor for programmers on Linux (X11, OpenGL). It is a fork of [4coder](https://github.com/4coder-archive/4coder). It is built around a command list: every action is a command, and every key, menu-free action and lister entry runs one.
+5ed is a text editor for programmers on Linux (Wayland, OpenGL). It is a fork of [4coder](https://github.com/4coder-archive/4coder). It is built around a command list: every action is a command, and every key, menu-free action and lister entry runs one.
 
 | Page | What it covers |
 | --- | --- |
