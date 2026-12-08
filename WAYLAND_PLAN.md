@@ -20,7 +20,6 @@ All of it is under `src/platform/`. The core and custom layers have no window-sy
 - `glx_init`, `glx_get_config`, `glx_create_context`, `glx_error_handler`: GLX 1.3 check, FBConfig choice, `glXCreateContextAttribsARB`, `glXMakeCurrent`, then `linux_gl_load_procs`.
 - `linux_set_icon`: `_NET_WM_ICON` property.
 - `linux_set_wm_state`, `linux_window_maximize`, `linux_window_fullscreen`: `_NET_WM_STATE` client messages.
-- `linux_get_xsettings_dpi`: `_XSETTINGS_SETTINGS` parser (scale factor).
 - `linux_keycode_init`, `linux_keycode_init_common`, `linux_keycode_init_language`, `linux_keycode_init_physical`: XKB key names and `XkbKeycodeToKeysym` to `Key_Code` tables.
 - `linux_numlock_convert`.
 - `linux_clipboard_send`, `linux_clipboard_recv` (two overloads): X11 selection protocol (CLIPBOARD, UTF8_STRING, TARGETS).
@@ -32,13 +31,13 @@ All of it is under `src/platform/`. The core and custom layers have no window-sy
 
 ### `src/platform/linux/linux_5ed_functions.cpp`
 
-- `system_get_screen_scale_factor`: `DisplayWidth*`, `linux_get_xsettings_dpi`.
+- `system_get_screen_scale_factor`: `DisplayWidth*` and `DisplayWidthMM*` (the XSETTINGS probe was removed in shrink phase 4d).
 - `system_show_mouse_cursor`: `XDefineCursor`.
 - `system_set_fullscreen`, `system_is_fullscreen`: `_NET_WM_STATE` property read.
 
-### `src/platform/linux/linux_error_box.cpp`
+### Fatal errors
 
-- `system_error_box`: own `XOpenDisplay` and a hand-drawn Xlib window. It runs before the main window exists and on init failure.
+- `system_fatal_error` (in `linux_5ed.cpp`): prints `Fatal Error: <text>` to stderr and exits with status 1. The hand-drawn Xlib error box was removed in shrink phase 4d, so there is nothing to port.
 
 ### `src/platform/opengl/`
 
@@ -92,8 +91,7 @@ Init still runs directly from `main` (`linux_x11_init`, `linux_keycode_init`, `l
 | `XDefineCursor`, hidden cursor | `wl_cursor_theme` (`libwayland-cursor`) plus a cursor surface, or `wp_cursor_shape_v1` when offered. Hidden is `wl_pointer.set_cursor` with a null surface. |
 | CLIPBOARD selection, XFixes | `wl_data_device_manager`: `wl_data_device.selection` event gives the offer (`text/plain;charset=utf-8`). Receive with `wl_data_offer_receive` into a pipe and read the pipe from epoll. Send with `wl_data_source` and the `send` event. Selection events replace XFixes notification, so `window_clipboard_needs_poll()` returns false. |
 | `_NET_WM_ICON` | The `xdg-toplevel-icon-v1` protocol where offered. Else the desktop file `app_id` match. |
-| `_XSETTINGS` DPI | `wl_output.scale` (integer) and `wp_fractional_scale_v1` with `wp_viewporter`. Render at buffer scale. `system_get_screen_scale_factor` returns that scale. |
-| `system_error_box` | Do not draw a window. Print to stderr. Try `zenity`, `kdialog` or `xmessage` through `fork`/`exec` if they exist. Keep the Xlib box for the X11 backend. |
+| DPI (the `_XSETTINGS` probe is gone; today it is the X server's reported screen size) | `wl_output.scale` (integer) and `wp_fractional_scale_v1` with `wp_viewporter`. Render at buffer scale. `system_get_screen_scale_factor` returns that scale. |
 | Title bar | `zxdg_decoration_manager_v1` for server-side decoration. If the compositor lacks it (GNOME), the window has no title bar until a client-side drawing stage exists. |
 
 ## New dependencies

@@ -36,14 +36,11 @@
 
 // Defined in 5ed_api_implementation.cpp, which comes after the files that call them.
 Thread_Context* get_thread_context(Application_Links* app);
-Profile_Global_List* get_core_profile_list(Application_Links* app);
 void print_message(Application_Links* app, String_Const_u8 message);
 
 ////////////////////////////////
 
 #include "core/5ed_app_links_allocator.cpp"
-#include "core/5ed_profile.cpp"
-#include "base/5ed_profile_macros.h"
 
 #include "core/5ed_log.cpp"
 #include "core/5ed_coroutine.cpp"

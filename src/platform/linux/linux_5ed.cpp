@@ -338,109 +338,6 @@ linux_window_fullscreen(enum wm_state_mode mode) {
     linux_set_wm_state(linuxvars.atom__NET_WM_STATE_FULLSCREEN, 0, mode);
 }
 
-internal int
-linux_get_xsettings_dpi(Display* dpy, int screen){
-    struct XSettingHeader {
-        u8 type;
-        u8 pad0;
-        u16 name_len;
-        char name[0];
-    };
-    
-    struct XSettings {
-        u8 byte_order;
-        u8 pad[3];
-        u32 serial;
-        u32 num_settings;
-    };
-    
-    enum { XSettingsTypeInt, XSettingsTypeString, XSettingsTypeColor };
-    
-    int dpi = -1;
-    unsigned char* prop = NULL;
-    char sel_buffer[64];
-    struct XSettings* xs;
-    const char* p;
-    
-    snprintf(sel_buffer, sizeof(sel_buffer), "_XSETTINGS_S%d", screen);
-    
-    Atom XSET_SEL = XInternAtom(dpy, sel_buffer, True);
-    Atom XSET_SET = XInternAtom(dpy, "_XSETTINGS_SETTINGS", True);
-    
-    if (XSET_SEL == None || XSET_SET == None){
-        return(dpi);
-    }
-    
-    Window xset_win = XGetSelectionOwner(dpy, XSET_SEL);
-    if (xset_win == None){
-        // TODO(inso): listen for the ClientMessage about it becoming available?
-        //             there's not much point atm if DPI scaling is only done at startup
-        goto out;
-    }
-    
-    {
-        Atom type;
-        int fmt;
-        unsigned long pad, num;
-        
-        if (XGetWindowProperty(dpy, xset_win, XSET_SET, 0, 1024, False, XSET_SET, &type, &fmt, &num, &pad, &prop) != Success){
-            goto out;
-        }
-        
-        if (fmt != 8){
-            goto out;
-        }
-    }
-    
-    xs = (struct XSettings*)prop;
-    p  = (char*)(xs + 1);
-    
-    if (xs->byte_order != 0){
-        goto out;
-    }
-    
-    for (u32 i = 0; i < xs->num_settings; ++i){
-        struct XSettingHeader* h = (struct XSettingHeader*)p;
-        
-        p += sizeof(struct XSettingHeader);
-        p += h->name_len;
-        p += ((4 - (h->name_len & 3)) & 3);
-        p += 4; // serial
-        
-        switch (h->type){
-            case XSettingsTypeInt: {
-                if (strncmp(h->name, "Xft/DPI", h->name_len) == 0){
-                    dpi = *(i32*)p;
-                    if (dpi != -1) dpi /= 1024;
-                }
-                p += 4;
-            } break;
-            
-            case XSettingsTypeString: {
-                u32 len = *(u32*)p;
-                p += 4;
-                p += len;
-                p += ((4 - (len & 3)) & 3);
-            } break;
-            
-            case XSettingsTypeColor: {
-                p += 8;
-            } break;
-            
-            default: {
-                goto out;
-            } break;
-        }
-    }
-    
-    out:
-    if (prop){
-        XFree(prop);
-    }
-    
-    return dpi;
-}
-
 internal void*
 linux_thread_proc_start(void* arg) {
     Linux_Object* info = (Linux_Object*)arg;
@@ -456,7 +353,11 @@ linux_set_icon(Display* d, Window w){
     XChangeProperty(d, w, WM_ICON, XA_CARDINAL, 32, PropModeReplace, (unsigned char*)linux_icon, sizeof(linux_icon) / sizeof(long));
 }
 
-#include "platform/linux/linux_error_box.cpp"
+void
+system_fatal_error(char *msg){
+    fprintf(stderr, "Fatal Error: %s\n", msg);
+    exit(1);
+}
 
 ////////////////////////////
 
@@ -498,7 +399,7 @@ font_make_face(Arena* arena, Face_Description* description, f32 scale_factor) {
     if(!result) {
         char msg[4096];
         snprintf(msg, sizeof(msg), "Unable to load font: %.*s", string_expand(*name));
-        system_error_box(msg);
+        system_fatal_error(msg);
     }
     
     return(result);
@@ -655,13 +556,13 @@ linux_x11_init(int argc, char** argv, Plat_Settings* settings) {
 #undef LOAD_ATOM
     
     if (!glx_init()){
-        system_error_box("Your XServer's GLX version is too old. GLX 1.3+ is required.");
+        system_fatal_error("Your XServer's GLX version is too old. GLX 1.3+ is required.");
     }
     
     GLXFBConfig fb_config;
     XVisualInfo vi;
     if (!glx_get_config(&fb_config, &vi)){
-        system_error_box("Could not get a matching GLX FBConfig. Check your OpenGL drivers are installed correctly.");
+        system_fatal_error("Could not get a matching GLX FBConfig. Check your OpenGL drivers are installed correctly.");
     }
     
     // TODO: window size
@@ -684,7 +585,7 @@ linux_x11_init(int argc, char** argv, Plat_Settings* settings) {
     linuxvars.win = XCreateWindow(dpy, RootWindow(dpy, vi.screen), 0, 0, w, h, 0, vi.depth, InputOutput, vi.visual, CWflags, &swa);
     
     if (!linuxvars.win){
-        system_error_box("XCreateWindow failed. Make sure your display is set up correctly.");
+        system_fatal_error("XCreateWindow failed. Make sure your display is set up correctly.");
     }
     
     //NOTE(inso): Set the window's type to normal
@@ -739,7 +640,7 @@ linux_x11_init(int argc, char** argv, Plat_Settings* settings) {
     XMapWindow(linuxvars.dpy, linuxvars.win);
     
     if(!glx_create_context(fb_config)) {
-        system_error_box("Unable to create GLX context.");
+        system_fatal_error("Unable to create GLX context.");
     }
     
     XRaiseWindow(linuxvars.dpy, linuxvars.win);
@@ -795,7 +696,7 @@ linux_x11_init(int argc, char** argv, Plat_Settings* settings) {
     
     // No input method is available.
     if (!linuxvars.xim){
-        system_error_box("Could not initialize X Input.");
+        system_fatal_error("Could not initialize X Input.");
     }
     
     XIMStyles *styles = NULL;
@@ -813,7 +714,7 @@ linux_x11_init(int argc, char** argv, Plat_Settings* settings) {
     }
     
     if(!found_style) {
-        system_error_box("Could not find supported X Input style.");
+        system_fatal_error("Could not find supported X Input style.");
     }
     
     XFree(styles);
@@ -825,7 +726,7 @@ linux_x11_init(int argc, char** argv, Plat_Settings* settings) {
                               NULL);
     
     if(!linuxvars.xic) {
-        system_error_box("Error creating X Input context.");
+        system_fatal_error("Error creating X Input context.");
     }
     
     int xim_event_mask;
@@ -848,17 +749,17 @@ linux_x11_init(int argc, char** argv, Plat_Settings* settings) {
     // init XKB keyboard extension
     
     if(!XkbQueryExtension(linuxvars.dpy, 0, &linuxvars.xkb_event, 0, 0, 0)) {
-        system_error_box("XKB Extension not available.");
+        system_fatal_error("XKB Extension not available.");
     }
     
     XkbSelectEvents(linuxvars.dpy, XkbUseCoreKbd, XkbAllEventsMask, XkbAllEventsMask);
     linuxvars.xkb = XkbGetMap(linuxvars.dpy, XkbKeyTypesMask | XkbKeySymsMask, XkbUseCoreKbd);
     if(!linuxvars.xkb) {
-        system_error_box("Error getting XKB keyboard map.");
+        system_fatal_error("Error getting XKB keyboard map.");
     }
     
     if(XkbGetNames(linuxvars.dpy, XkbKeyNamesMask, linuxvars.xkb) != Success) {
-        system_error_box("Error getting XKB key names.");
+        system_fatal_error("Error getting XKB key names.");
     }
     
     // closer to windows behaviour (holding key doesn't generate release events)
@@ -1674,7 +1575,7 @@ main(int argc, char **argv){
     
     {
         Base_Allocator* alloc = get_base_allocator_system();
-        thread_ctx_init(&linuxvars.tctx, ThreadKind_Main, alloc, alloc);
+        thread_ctx_init(&linuxvars.tctx, ThreadKind_Main, alloc);
     }
     
     

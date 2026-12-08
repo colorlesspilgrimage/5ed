@@ -56,6 +56,7 @@ Items are roughly in the order intended. Each should leave the tree building and
 - Shrink 4a: undefined operator prototypes and their vector types, the keycode generator (`regen`, `check-tools`), the four copied hash tables (now `Table<K, V>`), the hook switches (now `Models::hooks`), the `date_time_format` interpreter, the `char` string width, the config iteration helpers, 48 forward declarations and the icon hex header (now `packaging/5ed.png`) are gone. New tests: `test_table`, `test_date_time`, `test_escapes`, `test_icon`, and a hook check in `test_golden`.
 - Shrink 4c-1: one translation unit. `src/5ed.cpp` is the only source of `5ed`. It includes `base/5ed_base.cpp` (the base headers, then the base definitions), the platform layer (`linux_5ed.cpp`, which defines the `system_*` functions), `core/5ed_app_target.cpp` and `custom/5ed_default_bindings.cpp`, in that order. Each layer defines before the next one uses, so the prototype headers `5ed_base_functions.h` (510 lines), `5ed_custom_api.h`, `5ed_system_api.h`, `5ed_base.h` and the prototypes in the other base headers are gone, as are the empty base headers they left and the unused `5ed_profile_static_disable.cpp`. What stays: the three `app_*` prototypes in `core/5ed.h` (the platform main loop is before core), the three `font_make_face` and `graphics_*` prototypes in `core/5ed_font_interface.h`, `font_set_face_from_id` (the OpenGL renderer calls it before core), `custom_layer_init` (core calls it before custom), `get_thread_context`, `get_core_profile_list` and `print_message` (three core files call them before `5ed_api_implementation.cpp`), four `system_*` prototypes in `base/5ed_system_*.cpp` (the platform needs the base first), and the prototypes in core and custom headers. `make_arena_malloc` and `make_arena_system` keep their default arguments on the definitions. `-fno-threadsafe-statics` is gone: it was set for the platform file only, and the one unit now keeps the thread-safe statics that base, core and custom had. The test programs are one unit each as well: they include `base/5ed_base.cpp`, the stubs (`src/custom/tests/5ed_project_file_stubs.cpp`, the platform for tests), then core and custom as they need. `check-structure` has `cpp-included-once` (every `.cpp` of the product is included by exactly one product file) in place of `base-cpp-not-included`, and `define-once` looks at the `5ed` binary and the one object file of the `5ed` target.
 - Shrink 4c-2: the core to custom API layer is thinner. 22 forwarder functions in `5ed_api_implementation.cpp` are removed (`buffer_exists`, `view_exists`, `create_child_process`, `enqueue_virtual_event`, `global_set_setting`, `get_custom_hook`, `set_custom_hook_memory_size`, `get_largest_face_id`, `send_exit_signal`, `hard_exit`, the three `managed_id_*`, the two `global_history_edit_group_*`, the `log_string(app, ...)` overload, `acquire_global_frame_mutex`, `release_global_frame_mutex`, `get_current_input`, `set_hot_directory`, `get_view_prev`, `text_layout_free`). Custom calls the core function or reads the `Models` field. The functions that map an ID to an object and return a default for an invalid ID stay: custom still holds IDs, and removing them would put the check at every call site. The `api` test keeps its golden lines for every function that stays; the lines of cases that no longer exist (a `Global_Setting_ID` other than altgr, an event of kind none, a `Hook_ID` other than the delta rule, a hook id out of range) are removed.
+- Shrink 4d-A: the self profiler is removed (`profile_clear`, `profile_disable`, `profile_enable`, `profile_inspect`; the core profile list and `get_core_profile_list`; every `ProfileScope` and `ProfileBlock` site). No default binding or setting used it. The details and the line counts are in `SHRINK_PLAN.md`.
 - The C++ lexer is hand-written: `src/base/5ed_lexer_cpp.cpp` (749 lines) and `5ed_lexer_cpp.h` (kind list, state, API). Same API, kinds, names, tokens and resumable behaviour.
 - A differential test matched it with the old lexer on every file in `src/` and `ship_files/` and 12M seeded fuzz inputs (1M under ASan/UBSan), each lexed whole and in random chunks. No mismatch.
 - Kept quirks of the old lexer: literal flags survive a `max` break, so chunked lexing can differ from one call (about 0.16% of fuzz inputs). A line comment ending in `\` at the end of the input gives no token and no EOF in that call.
@@ -96,27 +97,13 @@ Items are roughly in the order intended. Each should leave the tree building and
 - Search order: project dir, config dir, data dir, binary dir.
 - 5ed does not read `~/.5ed/`. Move files from that folder.
 - `-U <dir>` replaces the config directory only. 5ed adds a `/` at the end.
-- Typed text in `build.sh` is wrapped in POSIX single quotes.
-- A `'` in typed text becomes `'\''`.
-- `"$code"` and `"$PWD"` are quoted.
-- `build.sh` uses `cd --`. An output dir that starts with `-` is not a `cd` option.
 - `.5ed` string values escape `\`, `"`, newline, tab and NUL.
 - `project_reprint` uses the same escapes. A value then parses back to the same bytes.
-- A shell command is shell-quoted, then escaped for the string literal.
-- A control character is refused. No file is written.
-- A script name that holds `/` is refused.
-- `build.sh` uses `cd --`. An output dir `-` becomes `./-`.
+- Shrink phase 4d-B removed the project script generation (`setup_new_project`, `setup_build_sh`) and its `build.sh` quoting and `O_EXCL|O_NOFOLLOW` guard. The config keys `default_flags_sh` and `default_compiler_sh` stay in `config.5ed` (removing them would change the golden `config.txt` assignment count). See SHRINK_PLAN.md.
 - A compound can be 64 levels deep. A deeper compound is a parse error.
 - 5ed loads at most 65536 values from one file.
 - These limits stop a hostile `project.5ed` (for example `a = { a };`).
 - Before, such a file made 5ed crash with a stack overflow.
-- `default_flags_sh` and `default_compiler_sh` stay raw.
-- They come from `config.5ed`. They are not typed text.
-- An existing `build.sh` or `project.5ed` is not changed.
-- The message names the file.
-- It says to delete the file and run the command again.
-- Reason: the hot directory can be an untrusted checkout.
-- `O_EXCL|O_NOFOLLOW` is the guard that `check-security` tests.
 - `fkey_command` keeps `,` between `.F1` and `.F2`.
 - Reason: the grammar needs `,` between compound elements.
 - With `;`, every generated project printed `Project errors:`.
@@ -138,7 +125,7 @@ Items are roughly in the order intended. Each should leave the tree building and
 - The plan lists every X11, GLX and XIM touchpoint in `src/platform/`, the Wayland replacement for each, and six stages.
 - A seam exists: `main` calls `window_has_pending_events`, `window_handle_events`, `window_clipboard_needs_poll`, `window_request_clipboard`, `window_set_title`, `window_set_cursor` and `window_swap_buffers`.
 - Those seven functions are defined above `main` in `linux_5ed.cpp`. They hold the only Xlib and GLX calls left in the main loop.
-- Window init, keycode init, epoll init, `system_*` window functions and `system_error_box` still call Xlib directly. Plan stage 1 moves them.
+- Window init, keycode init, epoll init, and `system_*` window functions still call Xlib directly. Plan stage 1 moves them.
 - No Wayland display was available. The seam was tested only under Xvfb.
 - Remaining: plan stage 1 (finish the seam, move X11 into its own file), then stage 2 (keysym-based input).
 - Remaining: plan stages 3 to 5 (Wayland window, EGL, text-input, clipboard). They need a real Wayland display to test.
@@ -197,14 +184,15 @@ Items are roughly in the order intended. Each should leave the tree building and
 - Found by `test_buffer_undo`: `history__merge_record_ptr_range_to_one_ptr` passed an element count to `block_copy` where bytes were needed. A merged history range corrupted a record pointer and undo crashed. The fix multiplies by `sizeof(Record*)`.
 - The buffer test has no `View`. The edit path fixes no cursors or markers. Cursor and marker tracking has no test yet.
 - GUI smoke test: `scripts/smoke-gui.sh <build-dir>` (ctest `gui-smoke`). It runs the real `5ed` in `xvfb-run` and sends keys with `xtest_keys` (`src/platform/linux/tests/5ed_xtest_keys.cpp`, XTEST, no `xdotool`).
-- It checks: open a file, type `Z`, `Ctrl+S` writes `Zabc`. `Alt+x setup_new_project` in an empty folder writes `project.5ed` (`version(2)`) and `build.sh`. `Alt+x load_project` on this repo's `project.5ed` leaves 5ed running. `Alt+F4` ends with status 0 each time.
-- That covers steps D and E of the item 1/2 plan. The test cannot read the `*messages*` buffer, so it does not check for `Project errors:`. `check-project-file` parses the same file.
+- It checks: open a file, type `Z`, `Ctrl+S` writes `Zabc`. `Alt+x duplicate_line` in the command lister, then `Ctrl+S`, writes the duplicated line. `Alt+x load_project` on this repo's `project.5ed` leaves 5ed running. `Alt+F4` ends with status 0 each time.
+- That covers step E of the item 1/2 plan (step D, `setup_new_project`, is gone). The test cannot read the `*messages*` buffer, so it does not check for `Project errors:`. `check-project-file` parses the same file.
 - It needs `xvfb-run`, `libxtst-dev` (the library; the header is not used) and Mesa software GL. It exits 77 (skipped) without `xvfb-run` or `xtest_keys`.
 - `install()`: `cmake --install build --prefix <dir>` writes `lib/5ed/` (executable plus `ship_files`), `bin/5ed` (symbolic link) and `share/applications/5ed.desktop` (`packaging/5ed.desktop`). 5ed finds its runtime files beside the real path of the binary (`/proc/self/exe`), so the binary stays in `lib/5ed/`. DESTDIR works. There is no MIME install.
 - Remaining: confirm CI is green on GitHub. Xvfb, software GL and `libxtst-dev` on a runner are unchecked.
 - Remaining: remove the three `-Wno` flags (see the counts above). `-Wno-write-strings` is the largest and can be its own change.
 - Shrink phases 1 and 2 (SHRINK_PLAN.md): dead code proved by `--gc-sections` and `-Wunused-function` over the editor, every test and tool and the `check-security` harness, then declarations, macros, types, enums and globals that nothing names, then 18 `#if 0` blocks and 36 commented-out code lines. 11,154 physical and 10,469 code lines removed. The 257 commands stay.
 - Shrink phase 4b (SHRINK_PLAN.md): the core API lookups through helpers, one argument macro for the view layout calls, no `App_Functions`, near-duplicate functions merged (open/new dialogs, undo/redo all buffers, scope/paren parsing, jump commands, cursor lean, keycode tables, layouts, layout lookup, overload families), 102 short commands through family macros (`check-commands` reads them) and short single-caller helpers inlined. 1,628 physical and 1,491 code lines removed. New tests: `api`, `code-index`, `layout-lookup`, cursor lean checks in `buffer-undo`, bound keys in both key modes in `gui-smoke`, and ten `compare-screens` scenes.
+- Shrink phase 4d-C (SHRINK_PLAN.md): the custom X11 error box and the XSETTINGS DPI probe are removed by owner decision. A fatal error now prints `Fatal Error: <text>` to stderr and exits with status 1 (`system_fatal_error` in `linux_5ed.cpp`; the old function printed the same line, then opened a dialog, then exited with 1). User-visible change: 5ed no longer reads the XSETTINGS manager (`Xft/DPI`), so the automatic HiDPI scale from desktop settings is lost. The UI scale is always the X server's screen size over its physical size in millimetres (the old fallback, unchanged), divided by 96. A desktop that sets a DPI different from what the X server reports gets the server's value. 290 physical and 213 code lines removed. `gui-smoke` has a new last step that starts a copy of the binary without fonts and checks the stderr line and exit status 1.
 - Remaining: a `View` in the buffer test, so the test covers cursor and marker fixing after an edit.
 - Remaining: tests for `buffer_remeasure_starts` with batch edits (`edit_batch`) and for the layout and view code.
 - Remaining: the leak check for the editor itself.

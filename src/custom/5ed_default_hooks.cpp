@@ -6,7 +6,6 @@
 
 CUSTOM_COMMAND_SIG(default_startup)
 {
-    ProfileScope(app, "default startup");
     User_Input input = api_models(app)->current_input;
     if (match_core_code(&input, CoreCode_Startup)){
         String_Const_u8_Array file_names = input.event.core.file_names;
@@ -70,8 +69,7 @@ default_implicit_map(Application_Links *app, String_ID lang, String_ID mode, Inp
 
 CUSTOM_COMMAND_SIG(default_view_input_handler)
 {
-    Scratch_Block scratch(app);
-    default_input_handler_init(app, scratch);
+    default_input_handler_init(app);
     
     View_ID view = get_this_ctx_view(app, Access_Always);
     Managed_Scope scope = view_get_managed_scope(app, view);
@@ -82,8 +80,6 @@ CUSTOM_COMMAND_SIG(default_view_input_handler)
         if (input.abort){
             break;
         }
-        
-        ProfileScopeNamed(app, "before view input", view_input_profile);
         
         // NOTE(allen): Mouse Suppression
         Event_Property event_properties = get_event_properties(&input.event);
@@ -103,9 +99,7 @@ CUSTOM_COMMAND_SIG(default_view_input_handler)
         
         // NOTE(allen): Run the command and pre/post command stuff
         default_pre_command(app, scope);
-        ProfileCloseNow(view_input_profile);
         map_result.command(app);
-        ProfileScope(app, "after view input");
         default_post_command(app, scope);
     }
 }
@@ -222,7 +216,6 @@ function void
 default_render_buffer(Application_Links *app, View_ID view_id, Face_ID face_id,
                       Buffer_ID buffer, Text_Layout_ID text_layout_id,
                       Rect_f32 rect){
-    ProfileScope(app, "render buffer");
     
     View_ID active_view = get_active_view(app, Access_Always);
     b32 is_active_view = (active_view == view_id);
@@ -354,7 +347,6 @@ default_draw_query_bars(Application_Links *app, Rect_f32 region, View_ID view_id
 
 function void
 default_render_caller(Application_Links *app, Frame_Info frame_info, View_ID view_id){
-    ProfileScope(app, "default render caller");
     View_ID active_view = get_active_view(app, Access_Always);
     b32 is_active_view = (active_view == view_id);
     
@@ -434,7 +426,6 @@ HOOK_SIG(default_view_adjust){
 }
 
 BUFFER_NAME_RESOLVER_SIG(default_buffer_name_resolution){
-    ProfileScope(app, "default buffer name resolution");
     if (conflict_count > 1){
         // List of unresolved conflicts
         Scratch_Block scratch(app);
@@ -548,14 +539,11 @@ BUFFER_NAME_RESOLVER_SIG(default_buffer_name_resolution){
 function void
 do_full_lex_async__inner(Async_Context *actx, Buffer_ID buffer_id){
     Application_Links *app = actx->app;
-    ProfileScope(app, "async lex");
     Scratch_Block scratch(app);
     
     String_Const_u8 contents = {};
     {
-        ProfileBlock(app, "async lex contents (before mutex)");
         api_global_frame_mutex(app, true);
-        ProfileBlock(app, "async lex contents (after mutex)");
         contents = push_whole_buffer(app, scratch, buffer_id);
         api_global_frame_mutex(app, false);
     }
@@ -568,7 +556,6 @@ do_full_lex_async__inner(Async_Context *actx, Buffer_ID buffer_id){
     Lex_State_Cpp state = {};
     lex_full_input_cpp_init(&state, contents);
     for (;;){
-        ProfileBlock(app, "async lex block");
         if (lex_full_input_cpp_breaks(scratch, &list, &state, limit_factor)){
             break;
         }
@@ -579,9 +566,7 @@ do_full_lex_async__inner(Async_Context *actx, Buffer_ID buffer_id){
     }
     
     if (!canceled){
-        ProfileBlock(app, "async lex save results (before mutex)");
         api_global_frame_mutex(app, true);
-        ProfileBlock(app, "async lex save results (after mutex)");
         Managed_Scope scope = buffer_get_managed_scope(app, buffer_id);
         if (scope != 0){
             Base_Allocator *allocator = managed_scope_allocator(app, scope);
@@ -608,7 +593,6 @@ do_full_lex_async(Async_Context *actx, String_Const_u8 data){
 }
 
 BUFFER_HOOK_SIG(default_begin_buffer){
-    ProfileScope(app, "begin buffer");
     
     Scratch_Block scratch(app);
     
@@ -660,7 +644,6 @@ BUFFER_HOOK_SIG(default_begin_buffer){
     }
     
     if (use_lexer){
-        ProfileBlock(app, "begin buffer kick off lexer");
         Async_Task *lex_task_ptr = scope_attachment(app, scope, buffer_lex_task, Async_Task);
         *lex_task_ptr = async_task_no_dep(&global_async_system, do_full_lex_async, make_data_struct(&buffer_id));
     }
@@ -741,7 +724,6 @@ BUFFER_HOOK_SIG(default_new_file){
 
 BUFFER_HOOK_SIG(default_file_save){
     // buffer_id
-    ProfileScope(app, "default file save");
     
     b32 auto_indent = def_get_config_b32(vars_save_string_lit("automatically_indent_text_on_save"));
     b32 is_virtual = def_get_config_b32(vars_save_string_lit("enable_virtual_whitespace"));
@@ -769,7 +751,6 @@ BUFFER_HOOK_SIG(default_file_save){
 
 BUFFER_EDIT_RANGE_SIG(default_buffer_edit_range){
     // buffer_id, new_range, original_size
-    ProfileScope(app, "default edit range");
     
     Range_i64 old_range = Ii64(old_cursor_range.min.pos, old_cursor_range.max.pos);
     
@@ -804,8 +785,6 @@ BUFFER_EDIT_RANGE_SIG(default_buffer_edit_range){
     
     Token_Array *ptr = scope_attachment(app, scope, attachment_tokens, Token_Array);
     if (ptr != 0 && ptr->tokens != 0){
-        ProfileBlockNamed(app, "attempt resync", profile_attempt_resync);
-        
         i64 token_index_first = token_relex_first(ptr, old_range.first, 1);
         i64 token_index_resync_guess =
             token_relex_resync(ptr, old_range.one_past_last, 16);
@@ -827,13 +806,10 @@ BUFFER_EDIT_RANGE_SIG(default_buffer_edit_range){
             
             Token_Relex relex = token_relex(relex_list, relex_range.first - text_shift, ptr->tokens, token_index_first, token_index_resync_guess);
             
-            ProfileCloseNow(profile_attempt_resync);
-            
             if (!relex.successful_resync){
                 do_full_relex = true;
             }
             else{
-                ProfileBlock(app, "apply resync");
                 
                 i64 token_index_resync = relex.first_resync_index;
                 

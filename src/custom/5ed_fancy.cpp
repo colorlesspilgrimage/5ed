@@ -48,13 +48,6 @@ fcolor_resolve(FColor color){
 }
 
 function FColor
-fcolor_change_alpha(FColor color, f32 alpha){
-    Vec4_f32 v = unpack_color(fcolor_resolve(color));
-    v.a = alpha;
-    return(fcolor_argb(pack_color(v)));
-}
-
-function FColor
 fcolor_zero(void){
     FColor result = {};
     return(result);
@@ -126,15 +119,6 @@ push_fancy_stringfv(Arena *arena, Fancy_Line *line, Face_ID face, FColor fore,
 #define StringFEnd() va_end(args); return(result)
 
 function Fancy_String*
-push_fancy_stringf(Arena *arena, Fancy_Line *line, FColor fore,
-                   f32 pre_margin, f32 post_margin,
-                   char *format, ...){
-    StringFBegin();
-    StringFPass(push_fancy_stringfv(arena, line, 0, fore, pre_margin, post_margin,
-                                    format, args));
-    StringFEnd();
-}
-function Fancy_String*
 push_fancy_stringf(Arena *arena, Fancy_Line *line, FColor color,
                    char *format, ...){
     StringFBegin();
@@ -151,32 +135,6 @@ push_fancy_stringf(Arena *arena, Fancy_Line *line,
 
 ////////////////////////////////
 
-function Fancy_String*
-push_fancy_string_fixed(Arena *arena, Fancy_Line *line, FColor fore,
-                        String_Const_u8 value, i32 max){
-    if ((i64)value.size <= max){
-        return(push_fancy_stringf(arena, line, fore, 0.f, 0.f,
-                                  "%-*.*s", max, string_expand(value)));
-    }
-    else{
-        return(push_fancy_stringf(arena, line, fore, 0.f, 0.f,
-                                  "%-*.*s...", max - 3, string_expand(value)));
-    }
-}
-
-function Fancy_String*
-push_fancy_string_trunc(Arena *arena, Fancy_Line *line, String_Const_u8 value,
-                        i32 max){
-    if ((i64)value.size <= max){
-        return(push_fancy_stringf(arena, line,
-                                  "%.*s", string_expand(value)));
-    }
-    else{
-        return(push_fancy_stringf(arena, line,
-                                  "%.*s...", max - 3, value.str));
-    }
-}
-
 ////////////////////////////////
 
 function Fancy_Line*
@@ -192,10 +150,6 @@ push_fancy_line(Arena *arena, Fancy_Block *block, Face_ID face = 0, FColor fore 
         push_fancy_line(block, line);
     }
     return(line);
-}
-function Fancy_Line*
-push_fancy_line(Arena *arena, Fancy_Block *block, FColor color){
-    return(push_fancy_line(arena, block, 0, color, SCu8()));
 }
 
 ////////////////////////////////
@@ -291,16 +245,6 @@ draw_fancy_string__inner(Application_Links *app, Face_ID face, FColor fore, Fanc
         }
     }
     return(p);
-}
-
-function f32
-get_fancy_string_width(Application_Links *app, Face_ID face,
-                       Fancy_String *string){
-    Fancy_String *next = string->next;
-    string->next = 0;
-    f32 result = get_fancy_string_width__inner(app, face, string);
-    string->next = next;
-    return(result);
 }
 
 function Vec2_f32
@@ -399,9 +343,6 @@ draw_fancy_block(Application_Links *app, Face_ID face, FColor fore,
 
 // TODO(allen): beta: color palette
 global FColor f_white      = fcolor_argb(1.0f, 1.0f, 1.0f, 1.0f);
-global FColor f_light_gray = fcolor_argb(0.7f, 0.7f, 0.7f, 1.0f);
-global FColor f_gray       = fcolor_argb(0.5f, 0.5f, 0.5f, 1.0f);
-global FColor f_dark_gray  = fcolor_argb(0.3f, 0.3f, 0.3f, 1.0f);
 global FColor f_black      = fcolor_argb(0.0f, 0.0f, 0.0f, 1.0f);
 global FColor f_green      = fcolor_argb(0.0f, 1.0f, 0.0f, 1.0f);
 global FColor f_pink       = fcolor_argb(1.0f, 0.0f, 1.0f, 1.0f);

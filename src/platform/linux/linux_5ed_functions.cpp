@@ -506,18 +506,14 @@ system_cli_end_update(CLI_Handles* cli){
 f32
 system_get_screen_scale_factor(void){
     LINUX_FN_DEBUG();
-    // TODO: correct screen number somehow
-    int dpi = linux_get_xsettings_dpi(linuxvars.dpy, 0);
-    if(dpi == -1){
-        int scr = DefaultScreen(linuxvars.dpy);
-        int dw = DisplayWidth(linuxvars.dpy, scr);
-        int dh = DisplayHeight(linuxvars.dpy, scr);
-        int dw_mm = DisplayWidthMM(linuxvars.dpy, scr);
-        int dh_mm = DisplayHeightMM(linuxvars.dpy, scr);
-        int dpi_x = dw_mm ? dw / (dw_mm / 25.4) : 96;
-        int dpi_y = dh_mm ? dh / (dh_mm / 25.4) : 96;
-        dpi = dpi_x > dpi_y ? dpi_x : dpi_y;
-    }
+    int scr = DefaultScreen(linuxvars.dpy);
+    int dw = DisplayWidth(linuxvars.dpy, scr);
+    int dh = DisplayHeight(linuxvars.dpy, scr);
+    int dw_mm = DisplayWidthMM(linuxvars.dpy, scr);
+    int dh_mm = DisplayHeightMM(linuxvars.dpy, scr);
+    int dpi_x = dw_mm ? dw / (dw_mm / 25.4) : 96;
+    int dpi_y = dh_mm ? dh / (dh_mm / 25.4) : 96;
+    int dpi = dpi_x > dpi_y ? dpi_x : dpi_y;
     return dpi / 96.0f;
 }
 

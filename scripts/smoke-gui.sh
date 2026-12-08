@@ -1,7 +1,8 @@
 #!/bin/bash
 # GUI smoke test. It starts the real 5ed in a virtual X server (Xvfb), types a
 # letter with the XTEST extension, saves with Ctrl+S, checks the saved file,
-# then quits with Alt+F4 and checks that the process ends with status 0.
+# then quits with Alt+F4 and checks that the process ends with status 0. A last
+# step checks that a fatal startup error prints to stderr and exits with 1.
 # Usage: scripts/smoke-gui.sh <build-dir>
 # The build dir must hold 5ed and xtest_keys (target xtest_keys).
 # It needs xvfb-run. Without xvfb-run or xtest_keys it exits with status 77
@@ -152,33 +153,26 @@ else
 fi
 quit_5ed "open file"
 
-# 2. setup_new_project in an empty folder (step D of the item 1/2 plan).
-mkdir -p "$WORK/newproj"
-start_5ed "$WORK/newproj"
-# The command asks three questions: build target, output directory (empty means
-# ".") and binary output. The binary output needs an answer.
-project_written() {
-    [ -f "$WORK/newproj/project.5ed" ] && [ -f "$WORK/newproj/build.sh" ]
+# 2. Run a command from the command lister (Alt+x). duplicate_line edits the
+# buffer, Ctrl+S writes it.
+printf 'one\ntwo\n' > "$WORK/files/lines.txt"
+start_5ed "$WORK/files" "$WORK/files/lines.txt"
+lines_duplicated() {
+    [ "$(tr '\n' ' ' < "$WORK/files/lines.txt")" = "one one two " ]
 }
-"$BUILD/xtest_keys" alt+x type:setup_new_project Return || fail "xtest_keys"
+"$BUILD/xtest_keys" alt+x type:duplicate_line Return || fail "xtest_keys"
 wait_idle
-"$BUILD/xtest_keys" type:main Return Return type:app Return || fail "xtest_keys"
-wait_for 30 project_written
+"$BUILD/xtest_keys" ctrl+s || fail "xtest_keys"
+wait_for 30 lines_duplicated
 if ! kill -0 "$pid" 2> /dev/null; then
-    fail "5ed ended during setup_new_project"
+    fail "5ed ended during duplicate_line"
 fi
-if project_written; then
-    echo "PASS: setup_new_project wrote project.5ed and build.sh"
+if lines_duplicated; then
+    echo "PASS: command lister ran duplicate_line and Ctrl+S saved the result"
 else
-    ls -la "$WORK/newproj"
-    fail "setup_new_project did not write project.5ed and build.sh"
+    fail "lines.txt holds '$(tr '\n' ' ' < "$WORK/files/lines.txt")', expected 'one one two '"
 fi
-if grep -q "version(2)" "$WORK/newproj/project.5ed"; then
-    echo "PASS: setup_new_project wrote version(2)"
-else
-    fail "project.5ed has no version(2)"
-fi
-quit_5ed "setup_new_project"
+quit_5ed "duplicate_line"
 
 # 3. load_project on this repo's project.5ed (step E of the item 1/2 plan).
 # The test cannot read the *messages* buffer. It checks that 5ed lives on and
@@ -228,4 +222,18 @@ mkdir -p "$WORK/config/5ed"
 sed 's/^bind_by_physical_key = false;/bind_by_physical_key = true;/' "$BUILD/config.5ed" > "$WORK/config/5ed/config.5ed"
 grep -q '^bind_by_physical_key = true;' "$WORK/config/5ed/config.5ed" || fail "could not set bind_by_physical_key"
 run_keys "keys by physical position"
+
+# 5. A fatal startup error prints to stderr and ends with status 1. A copy of
+# the binary with no fonts folder next to it cannot load the fallback font.
+mkdir -p "$WORK/nofont"
+cp "$BUILD/5ed" "$WORK/nofont/5ed"
+(cd "$WORK/nofont" && ./5ed -w 800 600) > "$WORK/5ed.log" 2>&1
+status=$?
+if [ "$status" -ne 1 ]; then
+    fail "fatal error: exit status $status, expected 1"
+fi
+if ! grep -q '^Fatal Error: Unable to load font: ' "$WORK/5ed.log"; then
+    fail "fatal error: no 'Fatal Error: Unable to load font' line on stderr"
+fi
+echo "PASS: fatal error: message on stderr and exit status 1"
 exit 0

@@ -123,11 +123,10 @@ check_matches(Test_Env *env, std::string &ref, const char *what){
 function void
 env_init(Test_Env *env, const char *initial){
     Base_Allocator *allocator = get_base_allocator_system();
-    thread_ctx_init(&env->tctx, ThreadKind_Main, allocator, allocator);
+    thread_ctx_init(&env->tctx, ThreadKind_Main, allocator);
     Models *models = models_init();
     env->models = models;
     models->keep_playing = true;
-    profile_init(&models->profile_list);
     managed_ids_init(allocator, &models->managed_id_set);
     // No views: the list of open panels is empty, so the edit path fixes no
     // cursors. The count stays 1 so that edit_fix_markers allocates its arrays.

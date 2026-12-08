@@ -225,7 +225,6 @@ get_complete_list_raw(Application_Links *app, Arena *arena, Buffer_ID buffer,
 
 function void
 word_complete_list_extend_from_raw(Application_Links *app, Arena *arena, String_Match_List *matches, List_String_Const_u8 *list, Table_Data_u64 *used_table){
-    ProfileScope(app, "word complete list extend from raw");
     Scratch_Block scratch(app);
     for (String_Match *node = matches->first;
          node != 0;
@@ -348,7 +347,6 @@ word_complete_get_shared_iter(Application_Links *app){
 
 CUSTOM_COMMAND_SIG(word_complete)
 {
-    ProfileScope(app, "word complete");
     
     View_ID view = get_active_view(app, Access_ReadWriteVisible);
     Buffer_ID buffer = view_get_buffer(app, view, Access_ReadWriteVisible);
@@ -368,7 +366,6 @@ CUSTOM_COMMAND_SIG(word_complete)
         local_persist Range_i64 range = {};
         
         if (first_completion || !initialized){
-            ProfileBlock(app, "word complete state init");
             initialized = false;
             i64 pos = view_get_cursor_pos(app, view);
             Range_i64 needle_range = get_word_complete_needle_range(app, buffer, pos);
@@ -380,7 +377,6 @@ CUSTOM_COMMAND_SIG(word_complete)
         }
         
         if (initialized){
-            ProfileBlock(app, "word complete apply");
             
             word_complete_iter_next(it);
             String_Const_u8 str = word_complete_iter_read(it);

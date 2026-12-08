@@ -7,7 +7,6 @@ moving the cursor, which work even without the default 5ed framework.
 
 function void
 write_text(Application_Links *app, String_Const_u8 insert){
-    ProfileScope(app, "write character");
     if (insert.str != 0 && insert.size > 0){
         View_ID view = get_active_view(app, Access_ReadWriteVisible);
         if_view_has_highlighted_range_delete_range(app, view);
@@ -251,7 +250,6 @@ CUSTOM_COMMAND_SIG(mouse_wheel_scroll)
 
 internal void
 move_vertical_pixels(Application_Links *app, View_ID view, f32 pixels){
-    ProfileScope(app, "move vertical pixels");
     i64 pos = view_get_cursor_pos(app, view);
     Buffer_Cursor cursor = view_compute_cursor(app, view, seek_pos(pos));
     Rect_f32 r = view_padded_box_of_pos(app, view, cursor.line, pos);
@@ -446,7 +444,6 @@ enum{
 
 function void
 clean_all_lines_buffer(Application_Links *app, Buffer_ID buffer, Clean_All_Lines_Mode mode){
-    ProfileScope(app, "clean all lines");
     Scratch_Block scratch(app);
     Batch_Edit *batch_first = 0;
     Batch_Edit *batch_last = 0;
@@ -507,7 +504,6 @@ clean_all_lines_buffer(Application_Links *app, Buffer_ID buffer, Clean_All_Lines
 // NOTE: Cleans the lines of the active buffer in a clean mode.
 #define CLEAN_LINES_COMMAND(name, mode) \
 CUSTOM_COMMAND_SIG(name){ \
-    ProfileScope(app, "clean all lines"); \
     View_ID view = get_active_view(app, Access_ReadWriteVisible); \
     Buffer_ID buffer = view_get_buffer(app, view, Access_ReadWriteVisible); \
     clean_all_lines_buffer(app, buffer, (mode)); \

@@ -34,13 +34,6 @@ commands = {
   .save_dirty_files = false,
   .cursor_at_end = false,
  },
- .regen = {
-  .linux = "cmake --build build --target regen -j",
-  .out = "*compilation*",
-  .footer_panel = true,
-  .save_dirty_files = true,
-  .cursor_at_end = false,
- },
 };
 
 fkey_command = {
