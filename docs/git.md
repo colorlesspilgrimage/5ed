@@ -50,7 +50,7 @@ The two letters in front of a file are the same as in `git status --short`: the 
 
 ## Changing files and committing
 
-These keys work in the files box (`2`). Every command that changes something is shown in the command log, in the box at the bottom right, so you can see exactly what `git` ran: `git add -- main.cpp`.
+These keys work in the files box (`2`). Every command that changes something is shown in the command log, in the box at the bottom right, so you can see exactly what `git` ran: `git --literal-pathspecs add -- main.cpp`.
 
 | Key | Does |
 | --- | --- |

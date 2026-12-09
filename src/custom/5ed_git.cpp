@@ -854,19 +854,19 @@ git_path_arg(Git_File *file){
 
 function b32
 git_op_stage(Git_State *git, Git_File *file, Git_Result *result){
-    char *args[] = {(char*)"add", (char*)"--", git_path_arg(file), 0};
+    char *args[] = {(char*)"--literal-pathspecs", (char*)"add", (char*)"--", git_path_arg(file), 0};
     return(git_write(git, args, 0, 0, result));
 }
 
 function b32
 git_op_unstage(Git_State *git, Git_File *file, Git_Result *result){
     if (git->no_commits){
-        char *args[] = {(char*)"rm", (char*)"--cached", (char*)"-q", (char*)"--", git_path_arg(file), 0};
+        char *args[] = {(char*)"--literal-pathspecs", (char*)"rm", (char*)"--cached", (char*)"-q", (char*)"--", git_path_arg(file), 0};
         return(git_write(git, args, 0, 0, result));
     }
-    char *args[] = {(char*)"restore", (char*)"--staged", (char*)"--", git_path_arg(file), 0};
+    char *args[] = {(char*)"--literal-pathspecs", (char*)"restore", (char*)"--staged", (char*)"--", git_path_arg(file), 0};
     if (file->orig.size > 0){
-        char *both[] = {(char*)"restore", (char*)"--staged", (char*)"--", (char*)file->orig.str, git_path_arg(file), 0};
+        char *both[] = {(char*)"--literal-pathspecs", (char*)"restore", (char*)"--staged", (char*)"--", (char*)file->orig.str, git_path_arg(file), 0};
         return(git_write(git, both, 0, 0, result));
     }
     return(git_write(git, args, 0, 0, result));
@@ -891,27 +891,27 @@ git_op_unstage_all(Git_State *git, Git_Result *result){
 function b32
 git_op_discard(Git_State *git, Git_File *file, Git_Result *result){
     if (file->kind == GitFile_Untracked){
-        char *args[] = {(char*)"clean", (char*)"-f", (char*)"-q", (char*)"--", git_path_arg(file), 0};
+        char *args[] = {(char*)"--literal-pathspecs", (char*)"clean", (char*)"-f", (char*)"-q", (char*)"--", git_path_arg(file), 0};
         return(git_write(git, args, 0, 0, result));
     }
     if (git->no_commits){
-        char *args[] = {(char*)"rm", (char*)"-f", (char*)"-q", (char*)"--", git_path_arg(file), 0};
+        char *args[] = {(char*)"--literal-pathspecs", (char*)"rm", (char*)"-f", (char*)"-q", (char*)"--", git_path_arg(file), 0};
         return(git_write(git, args, 0, 0, result));
     }
     if (file->kind == GitFile_Conflict){
-        char *args[] = {(char*)"checkout", (char*)"HEAD", (char*)"--", git_path_arg(file), 0};
+        char *args[] = {(char*)"--literal-pathspecs", (char*)"checkout", (char*)"HEAD", (char*)"--", git_path_arg(file), 0};
         return(git_write(git, args, 0, 0, result));
     }
     if (file->x == 'A' || file->x == 'C' || (file->x == 'R' && file->orig.size > 0)){
-        char *rm[] = {(char*)"rm", (char*)"-f", (char*)"-q", (char*)"--", git_path_arg(file), 0};
+        char *rm[] = {(char*)"--literal-pathspecs", (char*)"rm", (char*)"-f", (char*)"-q", (char*)"--", git_path_arg(file), 0};
         b32 ok = git_write(git, rm, 0, 0, result);
         if (ok && file->orig.size > 0){
-            char *back[] = {(char*)"restore", (char*)"--source=HEAD", (char*)"--staged", (char*)"--worktree", (char*)"--", (char*)file->orig.str, 0};
+            char *back[] = {(char*)"--literal-pathspecs", (char*)"restore", (char*)"--source=HEAD", (char*)"--staged", (char*)"--worktree", (char*)"--", (char*)file->orig.str, 0};
             ok = git_write(git, back, 0, 0, result);
         }
         return(ok);
     }
-    char *args[] = {(char*)"restore", (char*)"--source=HEAD", (char*)"--staged", (char*)"--worktree", (char*)"--", git_path_arg(file), 0};
+    char *args[] = {(char*)"--literal-pathspecs", (char*)"restore", (char*)"--source=HEAD", (char*)"--staged", (char*)"--worktree", (char*)"--", git_path_arg(file), 0};
     return(git_write(git, args, 0, 0, result));
 }
 
