@@ -744,10 +744,10 @@ parse theme-wombat.5ed
   }
   defcolor_line_numbers_back[0] = int -14671840 (0xFF202020)
   defcolor_line_numbers_text[0] = int -9211801 (0xFF737067)
-color ids 38
+color ids 48
 themes 11
 theme (built-in default)
-  count 39
+  count 49
   0 <unnamed> = 0xFF90B080
   1 defcolor_bar = 0xFF888888
   2 defcolor_base = 0xFF000000
@@ -787,8 +787,18 @@ theme (built-in default)
   36 defcolor_text_cycle = 0xFFA00000 0xFF00A000 0xFF0030B0 0xFFA0A000
   37 defcolor_line_numbers_back = 0xFF101010
   38 defcolor_line_numbers_text = 0xFF404040
+  39 style_panel_border = 0x00000003
+  40 style_bar_padding = 0x00000002
+  41 style_bar_text_inset = 0x00000002
+  42 style_line_number_padding = 0x00000002
+  43 style_list_border = 0x00000003
+  44 style_list_text_inset = 0x00000003
+  45 style_frame_width = 0x00000001
+  46 style_list_roundness = 0xFFFFFFFF
+  47 style_cursor_roundness = 0xFFFFFFFF
+  48 style_mark_thickness = 0xFFFFFFFF
 theme theme-5ed
-  count 39
+  count 49
   0 <unnamed> = 0xFF990099
   1 defcolor_bar = 0xFF888888
   2 defcolor_base = 0xFF000000
@@ -828,8 +838,18 @@ theme theme-5ed
   36 defcolor_text_cycle = 0xFFA00000 0xFF00A000 0xFF0030B0 0xFFA0A000
   37 defcolor_line_numbers_back = 0xFF101010
   38 defcolor_line_numbers_text = 0xFF404040
+  39 style_panel_border = 0x00000003
+  40 style_bar_padding = 0x00000002
+  41 style_bar_text_inset = 0x00000002
+  42 style_line_number_padding = 0x00000002
+  43 style_list_border = 0x00000003
+  44 style_list_text_inset = 0x00000003
+  45 style_frame_width = 0x00000001
+  46 style_list_roundness = 0xFFFFFFFF
+  47 style_cursor_roundness = 0xFFFFFFFF
+  48 style_mark_thickness = 0xFFFFFFFF
 theme theme-fleury
-  count 39
+  count 49
   0 <unnamed> = 0xFF990099
   1 defcolor_bar = 0xFF000000
   2 defcolor_base = 0xFFFCAA05
@@ -869,8 +889,18 @@ theme theme-fleury
   36 defcolor_text_cycle = 0xFFA00000 0xFF00A000 0xFF0030B0 0xFFA0A000
   37 defcolor_line_numbers_back = 0xFF101010
   38 defcolor_line_numbers_text = 0xFF404040
+  39 style_panel_border = 0x00000003
+  40 style_bar_padding = 0x00000002
+  41 style_bar_text_inset = 0x00000002
+  42 style_line_number_padding = 0x00000002
+  43 style_list_border = 0x00000003
+  44 style_list_text_inset = 0x00000003
+  45 style_frame_width = 0x00000001
+  46 style_list_roundness = 0xFFFFFFFF
+  47 style_cursor_roundness = 0xFFFFFFFF
+  48 style_mark_thickness = 0xFFFFFFFF
 theme theme-handmade-hero
-  count 39
+  count 49
   0 <unnamed> = 0xFF990099
   1 defcolor_bar = 0xFFCACACA
   2 defcolor_base = 0xFF000000
@@ -910,8 +940,18 @@ theme theme-handmade-hero
   36 defcolor_text_cycle = 0xFFA00000 0xFF00A000 0xFF0020B0 0xFFA0A000
   37 defcolor_line_numbers_back = 0xFF202020
   38 defcolor_line_numbers_text = 0xFF484848
+  39 style_panel_border = 0x00000003
+  40 style_bar_padding = 0x00000002
+  41 style_bar_text_inset = 0x00000002
+  42 style_line_number_padding = 0x00000002
+  43 style_list_border = 0x00000003
+  44 style_list_text_inset = 0x00000003
+  45 style_frame_width = 0x00000001
+  46 style_list_roundness = 0xFFFFFFFF
+  47 style_cursor_roundness = 0xFFFFFFFF
+  48 style_mark_thickness = 0xFFFFFFFF
 theme theme-hjortshoej
-  count 39
+  count 49
   0 <unnamed> = 0xFF990099
   1 defcolor_bar = 0xFF606060
   2 defcolor_base = 0xFFFFFFFF
@@ -951,8 +991,18 @@ theme theme-hjortshoej
   36 defcolor_text_cycle = 0xFFF01010 0xFF20D020 0xFF0000F0 0xFFD0D000
   37 defcolor_line_numbers_back = 0xFFD0D0D0
   38 defcolor_line_numbers_text = 0xFF404040
+  39 style_panel_border = 0x00000003
+  40 style_bar_padding = 0x00000002
+  41 style_bar_text_inset = 0x00000002
+  42 style_line_number_padding = 0x00000002
+  43 style_list_border = 0x00000003
+  44 style_list_text_inset = 0x00000003
+  45 style_frame_width = 0x00000001
+  46 style_list_roundness = 0xFFFFFFFF
+  47 style_cursor_roundness = 0xFFFFFFFF
+  48 style_mark_thickness = 0xFFFFFFFF
 theme theme-midnight
-  count 39
+  count 49
   0 <unnamed> = 0xFF990099
   1 defcolor_bar = 0xFF606060
   2 defcolor_base = 0xFF000000
@@ -992,8 +1042,18 @@ theme theme-midnight
   36 defcolor_text_cycle = 0xFFF01010 0xFF20D020 0xFF0080E0 0xFFD0D000
   37 defcolor_line_numbers_back = 0xFF383838
   38 defcolor_line_numbers_text = 0xFF686860
+  39 style_panel_border = 0x00000003
+  40 style_bar_padding = 0x00000002
+  41 style_bar_text_inset = 0x00000002
+  42 style_line_number_padding = 0x00000002
+  43 style_list_border = 0x00000003
+  44 style_list_text_inset = 0x00000003
+  45 style_frame_width = 0x00000001
+  46 style_list_roundness = 0xFFFFFFFF
+  47 style_cursor_roundness = 0xFFFFFFFF
+  48 style_mark_thickness = 0xFFFFFFFF
 theme theme-stb-dark
-  count 39
+  count 49
   0 <unnamed> = 0xFF990099
   1 defcolor_bar = 0xFF606060
   2 defcolor_base = 0xFF000000
@@ -1033,8 +1093,18 @@ theme theme-stb-dark
   36 defcolor_text_cycle = 0xFFAA0A0A 0xFF149014 0xFF0060A8 0xFF909000
   37 defcolor_line_numbers_back = 0xFF808080
   38 defcolor_line_numbers_text = 0xFF303030
+  39 style_panel_border = 0x00000003
+  40 style_bar_padding = 0x00000002
+  41 style_bar_text_inset = 0x00000002
+  42 style_line_number_padding = 0x00000002
+  43 style_list_border = 0x00000003
+  44 style_list_text_inset = 0x00000003
+  45 style_frame_width = 0x00000001
+  46 style_list_roundness = 0xFFFFFFFF
+  47 style_cursor_roundness = 0xFFFFFFFF
+  48 style_mark_thickness = 0xFFFFFFFF
 theme theme-stb
-  count 39
+  count 49
   0 <unnamed> = 0xFF990099
   1 defcolor_bar = 0xFF606060
   2 defcolor_base = 0xFF000000
@@ -1074,8 +1144,18 @@ theme theme-stb
   36 defcolor_text_cycle = 0xFFA00000 0xFF00A000 0xFF0000A0 0xFFA0A000
   37 defcolor_line_numbers_back = 0xFF808080
   38 defcolor_line_numbers_text = 0xFFD6D6D6
+  39 style_panel_border = 0x00000003
+  40 style_bar_padding = 0x00000002
+  41 style_bar_text_inset = 0x00000002
+  42 style_line_number_padding = 0x00000002
+  43 style_list_border = 0x00000003
+  44 style_list_text_inset = 0x00000003
+  45 style_frame_width = 0x00000001
+  46 style_list_roundness = 0xFFFFFFFF
+  47 style_cursor_roundness = 0xFFFFFFFF
+  48 style_mark_thickness = 0xFFFFFFFF
 theme theme-strange
-  count 39
+  count 49
   0 <unnamed> = 0xFF990099
   1 defcolor_bar = 0xFF9A99E7
   2 defcolor_base = 0xFF000000
@@ -1115,8 +1195,18 @@ theme theme-strange
   36 defcolor_text_cycle = 0xFFF00000 0xFF00F000 0xFF0080F0 0xFFF0F000
   37 defcolor_line_numbers_back = 0xFF262626
   38 defcolor_line_numbers_text = 0xFF8880C0
+  39 style_panel_border = 0x00000003
+  40 style_bar_padding = 0x00000002
+  41 style_bar_text_inset = 0x00000002
+  42 style_line_number_padding = 0x00000002
+  43 style_list_border = 0x00000003
+  44 style_list_text_inset = 0x00000003
+  45 style_frame_width = 0x00000001
+  46 style_list_roundness = 0xFFFFFFFF
+  47 style_cursor_roundness = 0xFFFFFFFF
+  48 style_mark_thickness = 0xFFFFFFFF
 theme theme-sunlight
-  count 39
+  count 49
   0 <unnamed> = 0xFF990099
   1 defcolor_bar = 0xFF909090
   2 defcolor_base = 0xFFFFFFFF
@@ -1156,8 +1246,18 @@ theme theme-sunlight
   36 defcolor_text_cycle = 0xFFF00000 0xFF00C030 0xFF0000F0 0xFFF0F000
   37 defcolor_line_numbers_back = 0xFFC7C7C7
   38 defcolor_line_numbers_text = 0xFF87878F
+  39 style_panel_border = 0x00000003
+  40 style_bar_padding = 0x00000002
+  41 style_bar_text_inset = 0x00000002
+  42 style_line_number_padding = 0x00000002
+  43 style_list_border = 0x00000003
+  44 style_list_text_inset = 0x00000003
+  45 style_frame_width = 0x00000001
+  46 style_list_roundness = 0xFFFFFFFF
+  47 style_cursor_roundness = 0xFFFFFFFF
+  48 style_mark_thickness = 0xFFFFFFFF
 theme theme-twilight
-  count 39
+  count 49
   0 <unnamed> = 0xFF990099
   1 defcolor_bar = 0xFF315E68
   2 defcolor_base = 0xFF000000
@@ -1197,8 +1297,18 @@ theme theme-twilight
   36 defcolor_text_cycle = 0xFFF00000 0xFF00C030 0xFF0040F0 0xFFB0B000
   37 defcolor_line_numbers_back = 0xFF1A2634
   38 defcolor_line_numbers_text = 0xFF6F817E
+  39 style_panel_border = 0x00000003
+  40 style_bar_padding = 0x00000002
+  41 style_bar_text_inset = 0x00000002
+  42 style_line_number_padding = 0x00000002
+  43 style_list_border = 0x00000003
+  44 style_list_text_inset = 0x00000003
+  45 style_frame_width = 0x00000001
+  46 style_list_roundness = 0xFFFFFFFF
+  47 style_cursor_roundness = 0xFFFFFFFF
+  48 style_mark_thickness = 0xFFFFFFFF
 theme theme-wombat
-  count 39
+  count 49
   0 <unnamed> = 0xFF990099
   1 defcolor_bar = 0xFF888888
   2 defcolor_base = 0xFF000000
@@ -1238,3 +1348,13 @@ theme theme-wombat
   36 defcolor_text_cycle = 0xFFA00000 0xFF00A000 0xFF0030B8 0xFFA0A000
   37 defcolor_line_numbers_back = 0xFF202020
   38 defcolor_line_numbers_text = 0xFF737067
+  39 style_panel_border = 0x00000003
+  40 style_bar_padding = 0x00000002
+  41 style_bar_text_inset = 0x00000002
+  42 style_line_number_padding = 0x00000002
+  43 style_list_border = 0x00000003
+  44 style_list_text_inset = 0x00000003
+  45 style_frame_width = 0x00000001
+  46 style_list_roundness = 0xFFFFFFFF
+  47 style_cursor_roundness = 0xFFFFFFFF
+  48 style_mark_thickness = 0xFFFFFFFF

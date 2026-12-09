@@ -476,6 +476,44 @@ golden_bindings(Application_Links *app, Arena *arena, char *root, char *out_dir)
     fclose(out);
 }
 
+// Style properties: a theme that does not set one has today's value, one that sets it has its
+// value (kept in range), and the properties with no default say so.
+function void
+golden_theme_style(Application_Links *app, Arena *arena){
+    struct Case{ const char *label; const char *text; i32 border; i32 list_round; i32 cursor_round; };
+    Case cases[] = {
+        {"no style",       "defcolor_back = 0xFF112233;\n",                      3, -1, -1},
+        {"set",            "style_panel_border = 7;\nstyle_list_roundness = 40;\nstyle_cursor_roundness = 0;\n", 7, 40, 0},
+        {"too big",        "style_panel_border = 500;\nstyle_list_roundness = 900;\n", 16, 100, -1},
+        {"zero",           "style_panel_border = 0;\n",                          0, -1, -1},
+    };
+    for (i32 i = 0; i < (i32)(sizeof(cases)/sizeof(cases[0])); i += 1){
+        Case *c = &cases[i];
+        Scratch_Block scratch(app, arena);
+        Arena color_arena = make_arena_system();
+        Color_Table table = make_color_table(app, &color_arena);
+        golden_messages_take(scratch);
+        Config *parsed = theme_parse__data(app, scratch, str8_lit("style.5ed"), SCu8((u8*)c->text), &color_arena, &table);
+        String_Const_u8 messages = golden_messages_take(scratch);
+        if (parsed == 0 || parsed->errors.count > 0 || messages.size > 0){
+            GOLDEN_FAIL("style case '%s': did not load cleanly: %.*s", c->label, string_expand(messages));
+            linalloc_clear(&color_arena);
+            continue;
+        }
+        Color_Table saved = active_color_table;
+        active_color_table = table;
+        i32 border = theme_style(style_panel_border, 0, 16, -1);
+        i32 list_round = theme_style(style_list_roundness, 0, 100, -1);
+        i32 cursor_round = theme_style(style_cursor_roundness, 0, 100, -1);
+        active_color_table = saved;
+        if (border != c->border || list_round != c->list_round || cursor_round != c->cursor_round){
+            GOLDEN_FAIL("style case '%s': got %d %d %d, expected %d %d %d", c->label, border, list_round, cursor_round,
+                        c->border, c->list_round, c->cursor_round);
+        }
+        linalloc_clear(&color_arena);
+    }
+}
+
 // Parsing a theme from text: the version header, unknown names and bad values.
 function void
 golden_theme_notes(Application_Links *app, Arena *arena){
@@ -568,6 +606,7 @@ golden_themes(Application_Links *app, Arena *arena, char *root, char *out_dir){
     }
 
     golden_theme_notes(app, arena);
+    golden_theme_style(app, arena);
 
     fprintf(out, "color ids %d\n", (i32)highest);
     Color_Table_Node builtin = {};

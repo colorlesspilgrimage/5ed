@@ -616,6 +616,17 @@ git_cells_rect(Rect_f32 region, f32 cell_w, f32 cell_h, Git_Cells c){
     return(Rf32(region.x0 + c.x0*cell_w, region.y0 + c.y0*cell_h, region.x0 + c.x1*cell_w, region.y0 + c.y1*cell_h));
 }
 
+// The frame of a box: four thin rectangles (the outline primitive draws only the corners of a
+// large rectangle), as thick as the theme says.
+function void
+git_draw_frame(Application_Links *app, Rect_f32 frame, ARGB_Color color){
+    f32 w = theme_style_f32(style_frame_width, 1, 4);
+    draw_rectangle(app, Rf32(frame.x0, frame.y0, frame.x1, frame.y0 + w), 0.f, color);
+    draw_rectangle(app, Rf32(frame.x0, frame.y1 - w, frame.x1, frame.y1), 0.f, color);
+    draw_rectangle(app, Rf32(frame.x0, frame.y0, frame.x0 + w, frame.y1), 0.f, color);
+    draw_rectangle(app, Rf32(frame.x1 - w, frame.y0, frame.x1, frame.y1), 0.f, color);
+}
+
 function void
 git_draw_row_background(Application_Links *app, Rect_f32 rect, b32 focused_box){
     ARGB_Color color = fcolor_resolve(fcolor_id(focused_box ? defcolor_list_item_active : defcolor_list_item_hover));
@@ -797,11 +808,7 @@ git_draw_box(Application_Links *app, Git_Panel *panel, Face_ID face, Face_Metric
     // The frame, with the title on its top line.
     Rect_f32 frame = Rf32(rect.x0 + 1.f, rect.y0 + cell_h*0.5f, rect.x1 - 1.f, rect.y1 - 1.f);
     if (rows > 1){
-        // Four thin rectangles: the outline primitive draws only the corners of a large rectangle.
-        draw_rectangle(app, Rf32(frame.x0, frame.y0, frame.x1, frame.y0 + 1.f), 0.f, line_color);
-        draw_rectangle(app, Rf32(frame.x0, frame.y1 - 1.f, frame.x1, frame.y1), 0.f, line_color);
-        draw_rectangle(app, Rf32(frame.x0, frame.y0, frame.x0 + 1.f, frame.y1), 0.f, line_color);
-        draw_rectangle(app, Rf32(frame.x1 - 1.f, frame.y0, frame.x1, frame.y1), 0.f, line_color);
+        git_draw_frame(app, frame, line_color);
     }
     Scratch_Block scratch(app);
     String_Const_u8 title;
@@ -1091,10 +1098,7 @@ git_draw_modal_frame(Application_Links *app, Face_ID face, Rect_f32 region, f32 
     draw_rectangle(app, rect, 0.f, fcolor_resolve(fcolor_id(defcolor_back)));
     ARGB_Color line = fcolor_resolve(fcolor_id(defcolor_pop1));
     Rect_f32 frame = Rf32(rect.x0 + 1.f, rect.y0 + cell_h*0.5f, rect.x1 - 1.f, rect.y1 - 1.f);
-    draw_rectangle(app, Rf32(frame.x0, frame.y0, frame.x1, frame.y0 + 1.f), 0.f, line);
-    draw_rectangle(app, Rf32(frame.x0, frame.y1 - 1.f, frame.x1, frame.y1), 0.f, line);
-    draw_rectangle(app, Rf32(frame.x0, frame.y0, frame.x0 + 1.f, frame.y1), 0.f, line);
-    draw_rectangle(app, Rf32(frame.x1 - 1.f, frame.y0, frame.x1, frame.y1), 0.f, line);
+    git_draw_frame(app, frame, line);
     Scratch_Block scratch(app);
     String_Const_u8 label = push_u8_stringf(scratch, " %s ", title);
     i32 label_cols = Min((i32)label.size, w - 2);

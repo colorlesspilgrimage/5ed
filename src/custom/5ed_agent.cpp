@@ -765,8 +765,8 @@ agent_render(Application_Links *app, Agent_Session *session, View_ID view_id, Fa
         f32 y = region.y0 + term->cur_y*cell_h;
         Rect_f32 box = Rf32(x, y, x + cell_w, y + cell_h);
         ARGB_Color cursor_color = fcolor_resolve(fcolor_id(defcolor_cursor, 0));
-        f32 roundness = metrics.normal_advance*def_get_config_u64(app, vars_save_string_lit("cursor_roundness"))*0.01f;
-        f32 thickness = (f32)def_get_config_u64(app, vars_save_string_lit("mark_thickness"));
+        f32 roundness = metrics.normal_advance*theme_style(style_cursor_roundness, 0, 100, (i32)def_get_config_u64(app, vars_save_string_lit("cursor_roundness")))*0.01f;
+        f32 thickness = (f32)theme_style(style_mark_thickness, 0, 16, (i32)def_get_config_u64(app, vars_save_string_lit("mark_thickness")));
         if (is_active_view){
             draw_rectangle(app, box, roundness, cursor_color);
             i32 width = 0;

@@ -1011,6 +1011,8 @@ function Config*
 theme_parse__data(Application_Links *app, Arena *arena, String_Const_u8 file_name, String_Const_u8 data, Arena *color_arena, Color_Table *color_table){
     Config *parsed = def_config_from_text(app, arena, file_name, data);
     block_zero_struct(&theme_last_notes);
+    // The style properties a theme does not set keep today's look.
+    theme_style_defaults(color_table, color_arena);
     if (theme_is_too_new(parsed)){
         // A theme for a newer 5ed: it can mean things this one would get wrong. Nothing is
         // applied (the error stops the callers).
