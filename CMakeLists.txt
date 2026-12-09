@@ -296,6 +296,13 @@ add_executable(test_code_index EXCLUDE_FROM_ALL
 target_compile_definitions(test_code_index PRIVATE FIVEED_TEST_FILE_SYSTEM)
 target_link_libraries(test_code_index PRIVATE 5ed_common)
 
+# Differential test of code_index_shift (the lazy subtree shift) against the plain
+# shift of every nest, on seeded random edits. Not part of ALL.
+add_executable(test_code_index_shift EXCLUDE_FROM_ALL
+    src/custom/tests/5ed_code_index_shift_test.cpp)
+target_compile_definitions(test_code_index_shift PRIVATE FIVEED_TEST_FILE_SYSTEM)
+target_link_libraries(test_code_index_shift PRIVATE 5ed_common)
+
 # Headless lexer test. Not part of ALL.
 add_executable(test_lexer EXCLUDE_FROM_ALL
     src/base/tests/5ed_lexer_test.cpp)
@@ -390,7 +397,7 @@ endif()
 
 enable_testing()
 add_custom_target(build-tests)
-add_dependencies(build-tests test_project_file test_command_line test_buffer_undo test_reload test_api test_code_index test_lexer test_layout_lookup test_golden test_lexer_golden test_term test_pty test_run test_git test_dirwatch test_table test_date_time test_escapes)
+add_dependencies(build-tests test_project_file test_command_line test_buffer_undo test_reload test_api test_code_index test_code_index_shift test_lexer test_layout_lookup test_golden test_lexer_golden test_term test_pty test_run test_git test_dirwatch test_table test_date_time test_escapes)
 
 add_test(NAME check-commands
     COMMAND ${PROJECT_SOURCE_DIR}/scripts/check-commands.sh ${PROJECT_SOURCE_DIR})
@@ -415,6 +422,14 @@ add_test(NAME code-index COMMAND test_code_index
     ${PROJECT_SOURCE_DIR}/src/base/tests/lexer_data/torture.cpp.txt
     ${PROJECT_SOURCE_DIR}/scripts/screens/sample.cpp
     ${PROJECT_SOURCE_DIR}/scripts/screens/sample.h)
+add_test(NAME code-index-shift COMMAND test_code_index_shift
+    ${PROJECT_SOURCE_DIR}/src/base/tests/lexer_data/base_types.h.txt
+    ${PROJECT_SOURCE_DIR}/src/base/tests/lexer_data/code_index.cpp.txt
+    ${PROJECT_SOURCE_DIR}/src/base/tests/lexer_data/config.cpp.txt
+    ${PROJECT_SOURCE_DIR}/src/base/tests/lexer_data/linux_5ed.cpp.txt
+    ${PROJECT_SOURCE_DIR}/src/base/tests/lexer_data/torture.cpp.txt
+    ${PROJECT_SOURCE_DIR}/scripts/screens/sample.cpp
+    ${PROJECT_SOURCE_DIR}/scripts/screens/sample.h)
 add_test(NAME lexer COMMAND test_lexer)
 add_test(NAME term
     COMMAND test_term -streams ${PROJECT_SOURCE_DIR}/src/base/tests/term_streams ${PROJECT_SOURCE_DIR}/src/base/tests/term_golden.txt)
@@ -428,7 +443,7 @@ add_test(NAME date-time COMMAND test_date_time)
 add_test(NAME escapes COMMAND test_escapes)
 if(FIVEED_SANITIZE)
     # The test programs never free their arenas.
-    set_tests_properties(project-file command-line buffer-undo api code-index lexer layout-lookup lexer-golden golden table date-time escapes PROPERTIES
+    set_tests_properties(project-file command-line buffer-undo api code-index code-index-shift lexer layout-lookup lexer-golden golden table date-time escapes PROPERTIES
         ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0;UBSAN_OPTIONS=print_stacktrace=1")
 endif()
 
