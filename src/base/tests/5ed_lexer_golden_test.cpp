@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 #include <algorithm>
+#include "base/tests/5ed_read_file.h"
 
 global b32 verbose = false;
 
@@ -89,25 +90,6 @@ struct Corpus_File{
 
 global std::vector<Corpus_File> data_files;
 global std::vector<Corpus_File> *walk_target = 0;
-
-function b32
-read_file(const char *name, std::string *out){
-    FILE *file = fopen(name, "rb");
-    if (file == 0){
-        return(false);
-    }
-    out->clear();
-    char buffer[1 << 16];
-    for (;;){
-        size_t got = fread(buffer, 1, sizeof(buffer), file);
-        if (got == 0){
-            break;
-        }
-        out->append(buffer, got);
-    }
-    fclose(file);
-    return(true);
-}
 
 function int
 walk_callback(const char *path, const struct stat *, int type, struct FTW *){

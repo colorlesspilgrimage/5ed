@@ -6,6 +6,7 @@
 #include <string.h>
 #include <string>
 #include <vector>
+#include "base/tests/5ed_read_file.h"
 
 global b32 verbose = false;
 global i32 failures = 0;
@@ -658,25 +659,6 @@ test_fuzz(void){
     if (verbose){
         printf("ok %d fuzz streams\n", streams);
     }
-}
-
-function b32
-read_file(const char *name, std::string *out){
-    FILE *file = fopen(name, "rb");
-    if (file == 0){
-        return(false);
-    }
-    out->clear();
-    char buffer[1 << 16];
-    for (;;){
-        size_t got = fread(buffer, 1, sizeof(buffer), file);
-        if (got == 0){
-            break;
-        }
-        out->append(buffer, got);
-    }
-    fclose(file);
-    return(true);
 }
 
 function std::string
