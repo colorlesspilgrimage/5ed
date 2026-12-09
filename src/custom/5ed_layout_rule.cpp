@@ -303,6 +303,7 @@ lr_tb_advance_x_without_item(&pos_vars, advance);
 default:
 {
 newline_layout_consume_default(&newline_vars);
+skipping_leading_whitespace = false;
 lr_tb_write(&pos_vars, face, arena, &list, index, consume.codepoint);
 }break;
 
@@ -321,6 +322,7 @@ lr_tb_next_line(&pos_vars);
 case max_u32:
 {
 newline_layout_consume_default(&newline_vars);
+skipping_leading_whitespace = false;
 lr_tb_write_byte(&pos_vars, face, arena, &list, index, *ptr);
 }break;
 }
@@ -347,6 +349,7 @@ break;
 
 {
 newline_layout_consume_default(&newline_vars);
+skipping_leading_whitespace = false;
 
 String_Const_u8 word = SCu8(word_ptr, ptr);
 u8 *word_end = ptr;
