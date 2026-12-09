@@ -450,6 +450,190 @@ scenario_agent_touched(void){
     CHECK(file_becomes(work + "/agent/created.txt", "Zmade by the agent\n"), "created.txt holds '%s'", read_text(work + "/agent/created.txt").c_str());
 }
 
+global const char *mouse_sh =
+"#!/bin/sh\n"
+"stty size > \"$AGENT_OUT/size.txt\"\n"
+"stty raw -echo\n"
+"printf '\\033[?1002h\\033[?1006h'\n"
+"echo ready > \"$AGENT_OUT/mouse-ready.txt\"\n"
+"while :; do\n"
+"    byte=$(dd bs=1 count=1 2> /dev/null | od -An -tx1)\n"
+"    echo $byte >> \"$AGENT_OUT/mouse.txt\"\n"
+"done\n";
+
+internal std::string
+mouse_text(void){
+    std::string raw = read_text(work + "/agent/mouse.txt");
+    std::string result;
+    int value = 0;
+    int digits = 0;
+    for (size_t i = 0; i < raw.size(); i += 1){
+        char c = raw[i];
+        int d = (c >= '0' && c <= '9') ? c - '0' : (c >= 'a' && c <= 'f') ? c - 'a' + 10 : -1;
+        if (d < 0){
+            continue;
+        }
+        value = value*16 + d;
+        digits += 1;
+        if (digits == 2){
+            result += (value == 27) ? '^' : (char)value;
+            value = 0;
+            digits = 0;
+        }
+    }
+    return(result);
+}
+
+internal void
+scenario_agent_mouse(void){
+    write_agent_script("mouse.sh", mouse_sh);
+    write_text(work + "/agent/a.txt", "aaa\n");
+    write_config({}, "agents = {\n    .mouse = { .command = \"" + work + "/agent/mouse.sh\", .env = { .AGENT_OUT = \"" + work + "/agent\" } },\n};\n");
+    start(work + "/agent", "a.txt");
+    keys({"alt+a", "Return"});
+    CHECK(headless_wait_until([&](){ return(!read_text(work + "/agent/mouse-ready.txt").empty()); }, 10000), "the program did not start");
+    headless_wait_ms(300);
+    int rows = 0, cols = 0;
+    sscanf(read_text(work + "/agent/size.txt").c_str(), "%d %d", &rows, &cols);
+    headless_mouse_move(300, 300);
+    headless_mouse_button(true);
+    headless_mouse_move(340, 340);
+    headless_mouse_button(false);
+    headless_mouse_wheel(-15);
+    CHECK(headless_wait_until([&](){ std::string text = mouse_text(); size_t wheel = text.find("^[<64;"); return(wheel != std::string::npos && text.find('M', wheel) != std::string::npos); }, 10000), "no wheel report: the program got '%s'", mouse_text().c_str());
+    std::string got = mouse_text();
+    size_t at = 0;
+    b32 in_order = true;
+    for (const char *part : {"^[<0;", "M", "^[<32;", "M", "^[<0;", "m", "^[<64;", "M"}){
+        size_t found = got.find(part, at);
+        if (found == std::string::npos){
+            in_order = false;
+            break;
+        }
+        at = found + strlen(part);
+    }
+    CHECK(in_order, "the program got '%s', expected a press, a drag, a release and a wheel step in the SGR encoding", got.c_str());
+    int press_col = 0, press_row = 0;
+    CHECK(sscanf(got.c_str(), "^[<0;%d;%d", &press_col, &press_row) == 2 && press_col >= 1 && press_col <= cols && press_row >= 1 && press_row <= rows,
+          "the press is at column %d row %d, outside the %d by %d screen", press_col, press_row, cols, rows);
+
+    size_t before = mouse_text().size();
+    headless_mouse_move(300, 200);
+    headless_mouse_button(true, true);
+    headless_mouse_move(340, 200);
+    headless_mouse_button(false, true);
+    headless_wait_ms(500);
+    CHECK(mouse_text().size() == before, "a click with Shift held reached the program ('%s')", mouse_text().c_str());
+}
+
+global const char *select_sh =
+"#!/bin/sh\n"
+"rows=$(stty size | cut -d' ' -f1)\n"
+"printf '\\033[2J\\033[H'\n"
+"i=1\n"
+"while [ \"$i\" -le \"$rows\" ]; do\n"
+"    printf 'abcdefghij klmnopq'\n"
+"    i=$((i + 1))\n"
+"    [ \"$i\" -le \"$rows\" ] && printf '\\r\\n'\n"
+"done\n"
+"echo ready > \"$AGENT_OUT/select-ready.txt\"\n"
+"while :; do\n"
+"    IFS= read -r line\n"
+"    printf '%s\\n' \"$line\" >> \"$AGENT_OUT/select.txt\"\n"
+"done\n";
+
+internal std::string
+select_line(int n){
+    std::string text = read_text(work + "/agent/select.txt");
+    size_t at = 0;
+    for (int i = 1; i < n; i += 1){
+        at = text.find('\n', at);
+        if (at == std::string::npos){
+            return(std::string());
+        }
+        at += 1;
+    }
+    size_t end = text.find('\n', at);
+    return(end == std::string::npos ? std::string() : text.substr(at, end - at));
+}
+
+internal void
+scenario_agent_select(void){
+    write_agent_script("select.sh", select_sh);
+    write_text(work + "/agent/a.txt", "aaa\n");
+    write_config({}, "agents = {\n    .select = { .command = \"" + work + "/agent/select.sh\", .env = { .AGENT_OUT = \"" + work + "/agent\" } },\n};\n");
+    start(work + "/agent", "a.txt");
+    keys({"alt+a", "Return"});
+    CHECK(headless_wait_until([&](){ return(!read_text(work + "/agent/select-ready.txt").empty()); }, 10000), "the program did not start");
+    headless_wait_ms(300);
+
+    headless_mouse_move(258, 300);
+    headless_mouse_button(true);
+    headless_mouse_button(false);
+    headless_mouse_button(true);
+    headless_mouse_button(false);
+    keys({"ctrl+shift+c", "ctrl+shift+v", "Return"});
+    CHECK(headless_wait_until([&](){ return(!select_line(1).empty()); }, 10000), "nothing was pasted");
+    CHECK(select_line(1) == "abcdefghij", "a double click gave '%s', expected the word 'abcdefghij'", select_line(1).c_str());
+
+    headless_mouse_move(258, 300);
+    for (int i = 0; i < 3; i += 1){
+        headless_mouse_button(true);
+        headless_mouse_button(false);
+    }
+    keys({"ctrl+shift+c", "ctrl+shift+v", "Return"});
+    CHECK(headless_wait_until([&](){ return(!select_line(2).empty()); }, 10000), "nothing was pasted");
+    CHECK(select_line(2) == "abcdefghij klmnopq", "a triple click gave '%s', expected the whole line", select_line(2).c_str());
+
+    headless_mouse_move(238, 300);
+    headless_mouse_button(true);
+    headless_mouse_move(300, 300);
+    headless_mouse_move(358, 300);
+    headless_mouse_button(false);
+    keys({"ctrl+shift+c", "ctrl+shift+v", "Return"});
+    CHECK(headless_wait_until([&](){ return(!select_line(3).empty()); }, 10000), "nothing was pasted");
+    std::string part = select_line(3);
+    CHECK(std::string("abcdefghij klmnopq").find(part) != std::string::npos, "a drag gave '%s', which is not part of the line", part.c_str());
+    CHECK(part.find(' ') != std::string::npos, "a drag over 120 pixels gave '%s', expected text over the space of the line", part.c_str());
+}
+
+internal void
+write_theme(const std::string &path, const std::string &back, const std::string &extra){
+    std::string text = read_text(build_dir() + "/themes/theme-5ed.5ed");
+    size_t at = text.find("\ndefcolor_back");
+    size_t end = text.find('\n', at + 1);
+    text.replace(at + 1, end - at - 1, "defcolor_back = " + back + ";");
+    write_text(path, extra + text);
+}
+
+internal void
+scenario_theme_reload(void){
+    mkdir((work + "/config/5ed").c_str(), 0700);
+    mkdir((work + "/config/5ed/themes").c_str(), 0700);
+    mkdir((work + "/data/5ed").c_str(), 0700);
+    mkdir((work + "/data/5ed/themes").c_str(), 0700);
+    std::string theme = work + "/config/5ed/themes/live.5ed";
+    write_config({{"default_theme_name", "\"live\""}}, "");
+    write_theme(theme, "0xFF102030", "");
+    write_text(work + "/t.txt", "abc\n");
+    start(work, "t.txt");
+    CHECK(finalize_color(defcolor_back, 0) == 0xFF102030, "the first background is %08x", finalize_color(defcolor_back, 0));
+    CHECK(theme_style(style_panel_border, 0, 16, 3) == 3, "the default panel border is %d", theme_style(style_panel_border, 0, 16, 3));
+
+    write_theme(theme, "0xFF304050", "");
+    CHECK(headless_wait_until([&](){ return(finalize_color(defcolor_back, 0) == 0xFF304050); }, 5000), "after the write the background is %08x", finalize_color(defcolor_back, 0));
+
+    write_theme(theme + ".new", "0xFF506070", "version(99);\n");
+    rename((theme + ".new").c_str(), theme.c_str());
+    CHECK(buffer_gets("*messages*", "this theme is version 99"), "no message about the newer version: '%s'", buffer_text("*messages*").c_str());
+    CHECK(finalize_color(defcolor_back, 0) == 0xFF304050, "a theme of version 99 changed the background to %08x", finalize_color(defcolor_back, 0));
+
+    write_theme(theme, "0xFF304050", "");
+    std::string text = read_text(theme) + "style_panel_border = 12;\n";
+    write_text(theme, text);
+    CHECK(headless_wait_until([&](){ return(theme_style(style_panel_border, 0, 16, 3) == 12); }, 5000), "style_panel_border is %d", theme_style(style_panel_border, 0, 16, 3));
+}
+
 struct Scenario{
     const char *name;
     void (*run)(void);
@@ -474,6 +658,9 @@ global Scenario scenarios[] = {
     {"agent_pane", scenario_agent_pane},
     {"agent_follow", scenario_agent_follow},
     {"agent_touched", scenario_agent_touched},
+    {"agent_mouse", scenario_agent_mouse},
+    {"agent_select", scenario_agent_select},
+    {"theme_reload", scenario_theme_reload},
 };
 
 int

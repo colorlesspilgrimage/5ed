@@ -382,7 +382,7 @@ if(FIVEED_GUI)
     set(fiveed_app_scenarios
         save duplicate_line keys reload keep_unsaved quit load_project notepad_like build_jump
         git_open_and_close git_commit git_branches git_drop_commit git_stage_hunk git_worktrees
-        agent_pane agent_follow agent_touched)
+        agent_pane agent_follow agent_touched agent_mouse agent_select theme_reload)
     foreach(scenario ${fiveed_app_scenarios})
         add_test(NAME app-${scenario} COMMAND test_app ${scenario})
         set_tests_properties(app-${scenario} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
