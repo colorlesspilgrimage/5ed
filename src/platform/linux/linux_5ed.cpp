@@ -387,6 +387,96 @@ internal f32 window_get_scale(void){ return(wayland_window_get_scale()); }
 internal b32 window_set_fullscreen(b32 full_screen){ return(wayland_window_set_fullscreen(full_screen)); }
 internal b32 window_is_fullscreen(void){ return(wayland_window_is_fullscreen()); }
 
+// FIVEED_BENCH=<file> records one row per frame and writes them when 5ed ends:
+// the wall clock time of the frame (microseconds), the time of app_step and the
+// time of the draw calls and the swap. scripts/bench.sh reads the file. Without the
+// variable nothing is recorded and the cost is one test per frame.
+#define BENCH_MAX_FRAMES 262144
+struct Bench_Frame {
+    u64 wall_us;
+    u32 step_us;
+    u32 render_us;
+};
+struct Bench_Vars {
+    const char* path;
+    u64 main_wall_us;
+    i32 count;
+    i32 dropped;
+    Bench_Frame* frames;
+};
+global Bench_Vars bench;
+
+internal u64
+bench_wall_us(void){
+    struct timespec ts = {};
+    clock_gettime(CLOCK_REALTIME, &ts);
+    return((u64)ts.tv_sec*1000000 + (u64)ts.tv_nsec/1000);
+}
+
+internal void
+bench_init(void){
+    bench.main_wall_us = bench_wall_us();
+    bench.path = getenv("FIVEED_BENCH");
+    if (bench.path != 0 && bench.path[0] != 0){
+        bench.frames = (Bench_Frame*)system_memory_allocate(sizeof(Bench_Frame)*BENCH_MAX_FRAMES, file_name_line_number_lit_u8);
+    }
+    else{
+        bench.path = 0;
+    }
+}
+
+internal void
+bench_frame(u64 step_us, u64 render_us){
+    if (bench.path == 0){
+        return;
+    }
+    if (bench.count >= BENCH_MAX_FRAMES){
+        bench.dropped += 1;
+        return;
+    }
+    Bench_Frame* f = &bench.frames[bench.count];
+    bench.count += 1;
+    f->wall_us = bench_wall_us();
+    f->step_us = (u32)step_us;
+    f->render_us = (u32)render_us;
+}
+
+// The peak resident size of the process in kilobytes (VmHWM).
+internal i64
+bench_peak_rss_kb(void){
+    i64 result = 0;
+    FILE* f = fopen("/proc/self/status", "r");
+    if (f != 0){
+        char line[256];
+        while (fgets(line, sizeof(line), f) != 0){
+            if (strncmp(line, "VmHWM:", 6) == 0){
+                result = strtoll(line + 6, 0, 10);
+                break;
+            }
+        }
+        fclose(f);
+    }
+    return(result);
+}
+
+internal void
+bench_write(void){
+    if (bench.path == 0){
+        return;
+    }
+    FILE* f = fopen(bench.path, "w");
+    if (f == 0){
+        return;
+    }
+    fprintf(f, "# main_us %llu\n", (unsigned long long)bench.main_wall_us);
+    fprintf(f, "# peak_rss_kb %lld\n", (long long)bench_peak_rss_kb());
+    fprintf(f, "# frames %d dropped %d\n", bench.count, bench.dropped);
+    for (i32 i = 0; i < bench.count; i += 1){
+        fprintf(f, "%llu\t%u\t%u\n", (unsigned long long)bench.frames[i].wall_us, bench.frames[i].step_us, bench.frames[i].render_us);
+    }
+    fclose(f);
+}
+
 internal void
 linux_epoll_init(void) {
     struct epoll_event e = {};
@@ -462,6 +552,8 @@ linux_epoll_process(struct epoll_event* events, int num_events) {
 
 int
 main(int argc, char **argv){
+    
+    bench_init();
     
     pthread_mutexattr_t attr;
     pthread_mutexattr_init(&attr);
@@ -572,7 +664,9 @@ main(int argc, char **argv){
         input.mouse.release_m = linuxvars.input.trans.mouse_m_release;
         input.mouse.wheel = linuxvars.input.trans.mouse_wheel;
         
+        u64 bench_step_start = system_now_time();
         Application_Step_Result result = app_step(&linuxvars.tctx, &render_target, base_ptr, &input);
+        u64 bench_step_end = system_now_time();
         
         if (result.perform_kill){
             break;
@@ -589,6 +683,7 @@ main(int argc, char **argv){
         
         gl_render(&render_target);
         window_swap_buffers();
+        bench_frame(bench_step_end - bench_step_start, system_now_time() - bench_step_end);
         
         // TODO(allen): don't let the screen size change until HERE after the render
         
@@ -602,6 +697,7 @@ main(int argc, char **argv){
         block_zero_struct(&linuxvars.input.trans);
     }
     
+    bench_write();
     return 0;
 }
 
