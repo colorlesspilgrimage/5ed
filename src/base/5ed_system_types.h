@@ -76,6 +76,7 @@ struct Dir_Watch{
     i32 pending_count;
     i32 pending_cap;
     b32 truncated; // some directories are not watched: there were too many
+    i32 max_depth; // how many levels of directories below the root are watched (0: the root only)
     u8 buf[8192];
     i64 buf_size;
     i64 buf_pos;

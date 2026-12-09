@@ -986,10 +986,39 @@ change_mode(Application_Links *app, String_Const_u8 mode){
 
 // TODO(allen): cleanup this mess some more
 
+// What the last theme parse skipped, for the tests (the text itself goes to *messages*).
+struct Theme_Parse_Notes{
+    i32 skipped_names;  // names that this 5ed has no color for
+    i32 skipped_values; // names of colors with a value that is not a color
+};
+global Theme_Parse_Notes theme_last_notes = {};
+
+function void
+theme_note(Application_Links *app, Arena *arena, Config *parsed, u8 *pos, const char *what, String_Const_u8 name){
+    Error_Location location = get_error_location(app, parsed->data.str, pos);
+    String_Const_u8 text = push_u8_stringf(arena, "%.*s:%d:%d: warning: %s '%.*s', skipped\n",
+                                           string_expand(parsed->file_name), location.line_number, location.column_number,
+                                           what, string_expand(name));
+    print_message(app, text);
+}
+
+function b32
+theme_is_too_new(Config *parsed){
+    return(parsed != 0 && parsed->version != 0 && *parsed->version > THEME_VERSION);
+}
+
 function Config*
 theme_parse__data(Application_Links *app, Arena *arena, String_Const_u8 file_name, String_Const_u8 data, Arena *color_arena, Color_Table *color_table){
     Config *parsed = def_config_from_text(app, arena, file_name, data);
-    if (parsed != 0){
+    block_zero_struct(&theme_last_notes);
+    if (theme_is_too_new(parsed)){
+        // A theme for a newer 5ed: it can mean things this one would get wrong. Nothing is
+        // applied (the error stops the callers).
+        String_Const_u8 text = push_u8_stringf(arena, "this theme is version %d and this 5ed reads themes up to version %d",
+                                               *parsed->version, THEME_VERSION);
+        def_config_push_error(arena, &parsed->errors, parsed->file_name, parsed->data.str, (const char*)text.str);
+    }
+    if (parsed != 0 && !theme_is_too_new(parsed)){
         for (Config_Assignment *node = parsed->first;
              node != 0;
              node = node->next){
@@ -1017,7 +1046,14 @@ theme_parse__data(Application_Links *app, Arena *arena, String_Const_u8 file_nam
                 }
                 color_table->arrays[id%color_table->count] = make_colors(color_arena, color_array, counter);
             }
-            
+            else if (id == 0){
+                theme_last_notes.skipped_names += 1;
+                theme_note(app, scratch, parsed, node->pos, "the name", l_name);
+            }
+            else{
+                theme_last_notes.skipped_values += 1;
+                theme_note(app, scratch, parsed, node->pos, "the value of", l_name);
+            }
         }
     }
     return(parsed);
@@ -1163,8 +1199,15 @@ load_theme_file_into_live_set(Application_Links *app, char *file_name){
     Color_Table color_table = make_color_table(app, arena);
     Scratch_Block scratch(app, arena);
     Config *config = theme_parse__file_name(app, scratch, file_name, arena, &color_table);
+    if (config == 0){
+        return;
+    }
     String_Const_u8 error_text = config_stringize_errors(app, scratch, config);
     print_message(app, error_text);
+    if (theme_is_too_new(config)){
+        print_message(app, push_u8_stringf(scratch, "%s: theme not loaded\n", file_name));
+        return;
+    }
     
     String_Const_u8 name = SCu8(file_name);
     name = string_front_of_path(name);
@@ -1172,6 +1215,98 @@ load_theme_file_into_live_set(Application_Links *app, char *file_name){
         name = string_chop(name, 4);
     }
     save_theme(color_table, name);
+    theme_node_set_path(global_theme_list.last, SCu8(file_name));
+}
+
+// Live reload. The directory of the active theme file is watched (inotify, in the main epoll
+// set, so nothing runs while the file does not change). When the file is written it is parsed
+// again, and if that gives no error the new colors replace the old ones in every entry of the
+// list with that file, the active one included. A file with an error changes nothing, and the
+// errors go to *messages*.
+global Dir_Watch theme_watch = {};
+global char theme_watch_dir[4096] = {};
+
+function void
+theme_path_split(String_Const_u8 path, char *dir, u64 dir_max, char *base, u64 base_max){
+    u64 slash = string_find_last(path, '/');
+    String_Const_u8 d = (slash < path.size)?string_prefix(path, slash):string_u8_litexpr(".");
+    String_Const_u8 b = (slash < path.size)?string_skip(path, slash + 1):path;
+    snprintf(dir, dir_max, "%.*s", string_expand(d));
+    snprintf(base, base_max, "%.*s", string_expand(b));
+}
+
+function void
+theme_reload_file(Application_Links *app, Color_Table_Node *first_node){
+    Arena *arena = &global_theme_arena;
+    Scratch_Block scratch(app, arena);
+    char *path = (char*)push_u8_stringf(scratch, "%.*s", string_expand(first_node->path)).str;
+    Color_Table color_table = make_color_table(app, arena);
+    Config *config = theme_parse__file_name(app, scratch, path, arena, &color_table);
+    if (config == 0){
+        return;
+    }
+    String_Const_u8 error_text = config_stringize_errors(app, scratch, config);
+    if (error_text.size > 0){
+        print_message(app, error_text);
+        print_message(app, push_u8_stringf(scratch, "%s: not reloaded, the theme stays as it was\n", path));
+        return;
+    }
+    for (Color_Table_Node *node = global_theme_list.first; node != 0; node = node->next){
+        if (string_match(node->path, first_node->path)){
+            b32 was_active = (active_color_table.arrays == node->table.arrays);
+            node->table = color_table;
+            if (was_active){
+                active_color_table = node->table;
+            }
+        }
+    }
+    print_message(app, push_u8_stringf(scratch, "%s: reloaded\n", path));
+    animate_in_n_milliseconds(app, 0);
+}
+
+function void
+theme_tick(Application_Links *app){
+    Color_Table_Node *active = 0;
+    for (Color_Table_Node *node = global_theme_list.first; node != 0; node = node->next){
+        if (node->path.size > 0 && node->table.arrays == active_color_table.arrays){
+            active = node;
+            break;
+        }
+    }
+    if (active == 0){
+        if (theme_watch.active){
+            system_dirwatch_close(&theme_watch);
+            theme_watch_dir[0] = 0;
+        }
+        return;
+    }
+    char dir[4096];
+    char base[1024];
+    theme_path_split(active->path, dir, sizeof(dir), base, sizeof(base));
+    if (!theme_watch.active || strcmp(dir, theme_watch_dir) != 0){
+        if (theme_watch.active){
+            system_dirwatch_close(&theme_watch);
+        }
+        theme_watch_dir[0] = 0;
+        if (!system_dirwatch_open_depth(dir, 0, &theme_watch)){
+            return;
+        }
+        snprintf(theme_watch_dir, sizeof(theme_watch_dir), "%s", dir);
+    }
+    // A write gives one event or a few: the file is read once for all of them.
+    b32 changed = false;
+    char path[4096];
+    char event_dir[4096];
+    char event_base[1024];
+    while (system_dirwatch_next(&theme_watch, path, sizeof(path))){
+        theme_path_split(SCu8((u8*)path), event_dir, sizeof(event_dir), event_base, sizeof(event_base));
+        if (strcmp(event_base, base) == 0){
+            changed = true;
+        }
+    }
+    if (changed){
+        theme_reload_file(app, active);
+    }
 }
 
 function void
@@ -1232,6 +1367,7 @@ CUSTOM_COMMAND_SIG(load_theme_current_buffer)
                 name = string_chop(name, 4);
             }
             save_theme(color_table, name);
+            theme_node_set_path(global_theme_list.last, file_name);
             
             Color_Table_Node *node = global_theme_list.last;
             if (node != 0 && string_match(node->name, name)){

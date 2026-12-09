@@ -1,7 +1,7 @@
 # GUI smoke test. It starts the real 5ed in a headless Wayland compositor (sway),
 # types a letter with a virtual keyboard (wl_keys), saves with Ctrl+S, checks the
 # saved file, then quits with Alt+F4 and checks that the process ends with status 0.
-# It also runs an agent pane. A last step checks that a fatal startup error prints
+# It also runs an agent pane and a live theme reload. A last step checks that a fatal startup error prints
 # to stderr and exits with 1.
 # Usage: scripts/smoke-gui.sh <build-dir>
 # The build dir must hold 5ed and wl_keys (target wl_keys).
@@ -862,6 +862,45 @@ if command -v git > /dev/null 2>&1; then
     git_worktree_removed || fail "git panel: d and y did not remove the worktree"
     echo "PASS: git panel: d and y removed the worktree"
     quit_5ed "git worktrees"
+fi
+
+# 6h. Live reload of the theme. The theme in use is a file in the themes folder of the config
+# directory. The test reads the color of one pixel of the window (grim), rewrites the file with
+# another background color, and waits for the pixel to change. A file with an error (a theme
+# version this 5ed does not read) must change nothing.
+if command -v grim > /dev/null 2>&1; then
+    mkdir -p "$WORK/config/5ed/themes" "$WORK/theme"
+    cp "$BUILD/config.5ed" "$WORK/config/5ed/config.5ed"
+    sed -i 's/^default_theme_name = .*/default_theme_name = "live";/' "$WORK/config/5ed/config.5ed"
+    grep -q '^default_theme_name = "live";' "$WORK/config/5ed/config.5ed" || fail "could not set default_theme_name"
+    theme_file=$WORK/config/5ed/themes/live.5ed
+    sed 's/^defcolor_back *=.*/defcolor_back = 0xFF102030;/' "$BUILD/themes/theme-5ed.5ed" > "$theme_file"
+    grep -q '^defcolor_back = 0xFF102030;' "$theme_file" || fail "could not make the theme"
+    printf 'abc\n' > "$WORK/theme/t.txt"
+    start_5ed "$WORK/theme" t.txt
+    # The color of a pixel in the empty part of the left panel, as RRGGBB.
+    pixel() {
+        grim -g "300,500 1x1" -t ppm - 2> /dev/null | tail -c 3 | od -An -tx1 | tr -d ' \n'
+    }
+    wait_for 20 test "$(pixel)" = 102030
+    [ "$(pixel)" = 102030 ] || fail "theme reload: the first background is $(pixel), expected 102030"
+    echo "PASS: theme reload: the theme file is in use"
+    sed -i 's/^defcolor_back *=.*/defcolor_back = 0xFF304050;/' "$theme_file"
+    "$BUILD/wl_keys" Shift_L || fail "wl_keys"
+    wait_for 20 test "$(pixel)" = 304050
+    [ "$(pixel)" = 304050 ] || fail "theme reload: after the write the background is $(pixel), expected 304050"
+    echo "PASS: theme reload: a write to the file changed the colors"
+    # A theme for a newer version: nothing changes.
+    { echo 'version(99);'; sed 's/^defcolor_back *=.*/defcolor_back = 0xFF506070;/' "$theme_file"; } > "$theme_file.new"
+    mv "$theme_file.new" "$theme_file"
+    sleep 2
+    "$BUILD/wl_keys" Shift_L || fail "wl_keys"
+    sleep 1
+    [ "$(pixel)" = 304050 ] || fail "theme reload: a theme of version 99 changed the background to $(pixel)"
+    echo "PASS: theme reload: a theme of a newer version changes nothing"
+    quit_5ed "theme reload"
+else
+    echo "SKIP: theme reload: grim is not installed"
 fi
 
 # 7. A fatal startup error prints to stderr and ends with status 1. A copy of

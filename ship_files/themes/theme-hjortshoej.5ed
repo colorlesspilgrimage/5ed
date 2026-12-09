@@ -34,7 +34,6 @@ defcolor_highlight_junk = 0xFF482020;
 defcolor_highlight_white = 0xFF383838;
 
 defcolor_bar = 0xFF606060;
-defcolor_bar_active = 0xFF3E3E3E;
 defcolor_base = 0xFFFFFFFF;
 defcolor_pop1 = 0xFF007E00;
 defcolor_pop2 = 0xFFE80505;

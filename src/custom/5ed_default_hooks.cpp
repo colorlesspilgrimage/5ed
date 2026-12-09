@@ -160,6 +160,7 @@ default_tick(Application_Links *app, Frame_Info frame_info){
     // NOTE: Read what the agents wrote
     agent_tick(app);
     git_tick(app);
+    theme_tick(app);
     
     // NOTE(allen): Update fade ranges
     

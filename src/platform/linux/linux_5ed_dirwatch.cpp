@@ -107,7 +107,7 @@ dirwatch_add(Dir_Watch *watch, char *path, i32 depth, b32 report_files){
             continue;
         }
         if (S_ISDIR(st.st_mode)){
-            if (!dirwatch_skip_name(name) && depth < DIRWATCH_MAX_DEPTH){
+            if (!dirwatch_skip_name(name) && depth < watch->max_depth){
                 dirwatch_add(watch, full, depth + 1, report_files);
             }
         }
@@ -131,11 +131,12 @@ system_dirwatch_free_lists(Dir_Watch *watch){
     free(watch->pending);
 }
 
-// Starts watching root and the directories below it. Returns false when inotify is not
-// available or root cannot be watched.
+// Starts watching root and the directories below it, down to max_depth levels (0 is the root
+// alone). Returns false when inotify is not available or root cannot be watched.
 b32
-system_dirwatch_open(char *root, Dir_Watch *out){
+system_dirwatch_open_depth(char *root, i32 max_depth, Dir_Watch *out){
     block_zero_struct(out);
+    out->max_depth = (max_depth > DIRWATCH_MAX_DEPTH)?DIRWATCH_MAX_DEPTH:max_depth;
     out->fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
     if (out->fd < 0){
         block_zero_struct(out);
@@ -154,6 +155,11 @@ system_dirwatch_open(char *root, Dir_Watch *out){
     e.data.ptr = &epoll_tag_cli_pipe;
     epoll_ctl(linuxvars.epoll, EPOLL_CTL_ADD, out->fd, &e);
     return(true);
+}
+
+b32
+system_dirwatch_open(char *root, Dir_Watch *out){
+    return(system_dirwatch_open_depth(root, DIRWATCH_MAX_DEPTH, out));
 }
 
 // Gives the path of the next text file that was written, without waiting. Returns false when
@@ -205,7 +211,7 @@ system_dirwatch_next(Dir_Watch *watch, char *path, u32 max){
             continue;
         }
         if ((event->mask & IN_ISDIR) != 0){
-            if ((event->mask & (IN_CREATE | IN_MOVED_TO)) != 0 && !dirwatch_skip_name(event->name)){
+            if ((event->mask & (IN_CREATE | IN_MOVED_TO)) != 0 && !dirwatch_skip_name(event->name) && watch->max_depth > 0){
                 dirwatch_add(watch, full, 1, true);
             }
         }
