@@ -12,7 +12,8 @@
 # A local tool: pixels differ between machines (Mesa, FreeType), so CI does not
 # run it. Compare a baseline build with a candidate build on one machine.
 # Running it with the same build twice must print PASS for every scene.
-# Scenes: cpp, lister, split, theme, build, open and opennew (Ctrl+O), new
+# Scenes: th-NAME for each shipped theme (ship_files/themes/theme-NAME.5ed, with its shaders and
+# styles; the theme lister picks it by name), cpp, lister, split, theme, build, open and opennew (Ctrl+O), new
 # (Ctrl+N and interactive_open), wrap and unwrap (line wrap and
 # toggle_line_wrap), jump, jumpns and jumpfirst (list_all_locations and the
 # goto_*_jump commands), undoall and redoall (undo_all_buffers and
@@ -20,7 +21,12 @@
 set -u
 
 # FIVEED_SCENES="a b" runs only those scenes.
-SCENES=${FIVEED_SCENES:-"cpp lister split theme build open opennew new wrap unwrap jump jumpns jumpfirst undoall redoall"}
+THEME_SCENES=
+for theme_file in "$(dirname -- "$0")"/../ship_files/themes/theme-*.5ed; do
+    theme_name=$(basename -- "$theme_file" .5ed)
+    THEME_SCENES="$THEME_SCENES th-${theme_name#theme-}"
+done
+SCENES=${FIVEED_SCENES:-"cpp lister split theme build open opennew new wrap unwrap jump jumpns jumpfirst undoall redoall$THEME_SCENES"}
 SCREEN=1600x1000
 # The window is 800x600 at 0,0. The pointer is moved to 1000,700, outside the
 # window, so no hover effect is drawn.
@@ -179,6 +185,11 @@ CONF
             # Switch the theme with the theme lister.
             keys alt+x type:theme_lister Return
             keys type:twilight Return
+            ;;
+        th-*)
+            # A shipped theme, picked in the theme lister by its full name (theme-NAME).
+            keys alt+x type:theme_lister Return
+            keys "type:theme-${SCENE#th-}" Return
             ;;
         build)
             # Alt+m: build_in_build_panel runs build.sh into the footer panel.
