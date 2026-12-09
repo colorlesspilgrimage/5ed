@@ -10,6 +10,9 @@
 #define AGENT_MAX_SESSIONS 8
 #define AGENT_SCROLLBACK_LINES 5000
 #define AGENT_READ_PER_TICK KB(256)
+// A program that writes a lot fills the terminal faster than one read per frame empties it
+// (the terminal holds about 64 KB), so a tick reads on while data comes, up to this long.
+#define AGENT_READ_BUDGET_US 4000
 #define AGENT_MAX_TOUCHED_FILES 32
 #define AGENT_DOUBLE_CLICK_US 400000
 
