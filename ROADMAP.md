@@ -139,6 +139,13 @@ Items are roughly in the order intended. Each should leave the tree building and
   - incremental search: a step p95 of 80 to 90 ms;
   - opening the file: one step of 20 ms and one frame of 16 to 20 ms of drawing;
   - a frame of drawing is 3.5 to 5 ms in every scene (software GL), a step of 0.3 ms when nothing happens, and 50 idle files cost no CPU.
+- Changes so far (each measured A/B against the build before it, two rounds, Release, same machine):
+  - Dropped: `block_copy`, `block_zero`, `block_fill_u8`, `block_match` and `block_compare` through libc (`memmove`, `memset`, `memcmp`). No gain in any scene (type step p50 1.07x and 0.63x in two rounds: noise), so it was reverted. The compiler already turns the byte loops into calls.
+  - The token array is edited in place on each buffer edit (it was a new 48 MB array, a copy and a free per key). Typing in the 200k line file: step p50 126 and 117 ms to 94 and 100 ms; peak size 319 MB to 276 MB while typing.
+  - The code index shifts a subtree with one `sub_shift` (it visited every nest per key, 40 percent of a key). Typing: step p50 117 and 93 ms to 88 and 95 ms, p95 170 to 119 ms; search p95 98 to 73 ms. Costs 8 bytes per nest (about 6 MB in the 200k line file).
+  - The token tail only moves positions when an edit keeps the token count: typing step p50 109 and 106 ms to 81 and 83 ms, p95 152 and 166 ms to 106 and 105 ms.
+  - Together, against master (typing in the 200k line file): step p50 152 and 119 ms to 88 and 107 ms, p95 245 and 207 ms to 115 and 142 ms, max 283 and 223 ms to 149 and 163 ms. Search, scroll, reload, lister, the git panel and the agent pane do not change outside the noise.
+- Still slow (from the profile of a key in the 200k line file): the pass that adds the text shift to the position of every token after the edit (about half of what is left, it needs positions that do not move with each edit), `code_index_get_nest_` (a scan of every nest of an array for each wrap position; the arrays are not in order, because preprocessor nests are pushed to the file list from inside scopes, so a binary search does not give the same answer), and one undo step of 250 to 400 ms after a reload. The next changes start there.
 - Targets are set from the first table: for each feature, what a user can notice (a frame over 16 ms, a key that waits, a start over a second) comes first.
 - Known candidates: git commands in the main loop (move them to a worker), the per-frame text layout, the whole-buffer relex, the file-change poll (it stats every open file), the agent pane redraw of unchanged cells.
 - Each change stays its own PR with the table in its body. A change that cannot show a gain is dropped.

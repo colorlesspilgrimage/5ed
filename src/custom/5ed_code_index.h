@@ -29,6 +29,10 @@ struct Code_Index_Nest{
     b32 is_closed;
     Range_i64 open;
     Range_i64 close;
+    // Added to the positions of everything below this nest. An edit before a whole subtree
+    // moves the subtree's top nest and records the move here, instead of visiting each nest.
+    // Read positions with code_index_nest_open, code_index_nest_close.
+    i64 sub_shift;
     
     struct Code_Index_File *file;
     Code_Index_Nest *parent;

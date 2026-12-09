@@ -4,17 +4,46 @@ global Code_Index global_code_index = {};
 
 // NOTE(allen): Lookups
 
+// The positions of a nest are the stored ones plus the sub_shift of every nest above it.
+function i64
+code_index_nest_shift_above(Code_Index_Nest *nest){
+i64 shift = 0;
+for (Code_Index_Nest *above = nest->parent; above != 0; above = above->parent){
+shift += above->sub_shift;
+}
+return(shift);
+}
+
+function Range_i64
+code_index_nest_open(Code_Index_Nest *nest){
+i64 shift = code_index_nest_shift_above(nest);
+return(Ii64(nest->open.min + shift, nest->open.max + shift));
+}
+
+// A nest that is not closed has no close position, it stays at max_i64.
+function Range_i64
+code_index_nest_close(Code_Index_Nest *nest){
+Range_i64 result = nest->close;
+if (nest->is_closed){
+i64 shift = code_index_nest_shift_above(nest);
+result = Ii64(nest->close.min + shift, nest->close.max + shift);
+}
+return(result);
+}
+
 // TODO(allen): accelerator for these nest lookups?
 // Looks like the only one I ever actually use is the file one, not the array one.
+// shift is the sum of the sub_shift of the nests above the array.
 function Code_Index_Nest*
-code_index_get_nest_(Code_Index_Nest_Ptr_Array *array, i64 pos){
+code_index_get_nest_(Code_Index_Nest_Ptr_Array *array, i64 shift, i64 pos){
 Code_Index_Nest *result = 0;
 i32 count = array->count;
 Code_Index_Nest **nest_ptrs = array->ptrs;
 for (i32 i = 0; i < count; i += 1){
 Code_Index_Nest *nest = nest_ptrs[i];
-if (nest->open.max <= pos && pos <= nest->close.min){
-Code_Index_Nest *sub_nest = code_index_get_nest_(&nest->nest_array, pos);
+i64 close_min = (nest->is_closed)?(nest->close.min + shift):nest->close.min;
+if (nest->open.max + shift <= pos && pos <= close_min){
+Code_Index_Nest *sub_nest = code_index_get_nest_(&nest->nest_array, shift + nest->sub_shift, pos);
 if (sub_nest != 0){
 result = sub_nest;
 }
@@ -29,7 +58,7 @@ return(result);
 
 function Code_Index_Nest*
 code_index_get_nest(Code_Index_File *file, i64 pos){
-return(code_index_get_nest_(&file->nest_array, pos));
+return(code_index_get_nest_(&file->nest_array, 0, pos));
 }
 
 function Code_Index_Note_List*
@@ -188,36 +217,55 @@ return(result);
 }
 
 function void
-index_shift(i64 *ptr, Range_i64 old_range, u64 new_size){
-i64 i = *ptr;
+index_shift(i64 *ptr, i64 shift, Range_i64 old_range, u64 new_size){
+i64 i = *ptr + shift;
 if (old_range.min <= i && i < old_range.max){
-*ptr = old_range.first;
+*ptr = old_range.first - shift;
 }
 else if (old_range.max <= i){
-*ptr = i + new_size - (old_range.max - old_range.min);
+*ptr = i + new_size - (old_range.max - old_range.min) - shift;
 }
 }
 
+// An edit moves what is after it by one amount. A nest that is wholly after the edit moves
+// by that amount with everything below it: its own positions change and its sub_shift takes
+// the amount, so the nests below are not visited. A nest wholly before the edit stays. The
+// others (the ones around the edit) change their positions one at a time and their children
+// are looked at. shift is the sum of the sub_shift of the nests above the array.
 function void
-code_index_shift(Code_Index_Nest_Ptr_Array *array,
+code_index_shift(Code_Index_Nest_Ptr_Array *array, i64 shift,
                  Range_i64 old_range, u64 new_size){
+i64 moved = (i64)new_size - (old_range.max - old_range.min);
 i32 count = array->count;
 Code_Index_Nest **nest_ptr = array->ptrs;
 for (i32 i = 0; i < count; i += 1, nest_ptr += 1){
 Code_Index_Nest *nest = *nest_ptr;
-index_shift(&nest->open.min, old_range, new_size);
-index_shift(&nest->open.max, old_range, new_size);
-if (nest->is_closed){
-index_shift(&nest->close.min, old_range, new_size);
-index_shift(&nest->close.max, old_range, new_size);
+if (nest->is_closed && nest->close.max + shift < old_range.min){
+continue;
 }
-code_index_shift(&nest->nest_array, old_range, new_size);
+if (nest->open.min + shift >= old_range.max){
+nest->open.min += moved;
+nest->open.max += moved;
+if (nest->is_closed){
+nest->close.min += moved;
+nest->close.max += moved;
+}
+nest->sub_shift += moved;
+continue;
+}
+index_shift(&nest->open.min, shift, old_range, new_size);
+index_shift(&nest->open.max, shift, old_range, new_size);
+if (nest->is_closed){
+index_shift(&nest->close.min, shift, old_range, new_size);
+index_shift(&nest->close.max, shift, old_range, new_size);
+}
+code_index_shift(&nest->nest_array, shift + nest->sub_shift, old_range, new_size);
 }
 }
 
 function void
 code_index_shift(Code_Index_File *file, Range_i64 old_range, u64 new_size){
-code_index_shift(&file->nest_array, old_range, new_size);
+code_index_shift(&file->nest_array, 0, old_range, new_size);
 }
 
 // NOTE(allen): Parser Helpers
@@ -721,8 +769,9 @@ case CodeIndexNest_Scope:
 case CodeIndexNest_Preprocessor:
 {
 result = layout_index_x_shift(app, reflex, nest->parent, pos, regular_indent, unresolved_dependence);
-if (nest->open.min < pos && nest->open.max <= pos &&
-    (!nest->is_closed || pos < nest->close.min)){
+Range_i64 open = code_index_nest_open(nest);
+if (open.min < pos && open.max <= pos &&
+    (!nest->is_closed || pos < code_index_nest_close(nest).min)){
 result += regular_indent;
 }
 }break;
@@ -730,15 +779,16 @@ result += regular_indent;
 case CodeIndexNest_Statement:
 {
 result = layout_index_x_shift(app, reflex, nest->parent, pos, regular_indent, unresolved_dependence);
-if (nest->open.min < pos && nest->open.max <= pos &&
-    (!nest->is_closed || pos < nest->close.min)){
+Range_i64 open = code_index_nest_open(nest);
+if (open.min < pos && open.max <= pos &&
+    (!nest->is_closed || pos < code_index_nest_close(nest).min)){
 result += regular_indent;
 }
 }break;
 
 case CodeIndexNest_Paren:
 {
-Rect_f32 box = layout_reflex_get_rect(app, reflex, nest->open.max - 1, unresolved_dependence);
+Rect_f32 box = layout_reflex_get_rect(app, reflex, code_index_nest_open(nest).max - 1, unresolved_dependence);
 result = box.x1;
 }break;
 }

@@ -843,32 +843,56 @@ BUFFER_EDIT_RANGE_SIG(default_buffer_edit_range){
                 
                 i64 token_index_resync = relex.first_resync_index;
                 
-                Range_i64 head = Ii64(0, token_index_first);
                 Range_i64 replaced = Ii64(token_index_first, token_index_resync);
                 Range_i64 tail = Ii64(token_index_resync, ptr->count);
                 i64 resynced_count = (token_index_resync_guess + 1) - token_index_resync;
                 i64 relexed_count = relex_list.total_count - resynced_count;
                 i64 tail_shift = relexed_count - (token_index_resync - token_index_first);
                 
+                // The array is edited in place: a new array on every key would copy and
+                // fault in the whole array (48 MB for a 200k line file). It grows with some
+                // room left over, so that only a net gain of tokens reallocates it.
                 i64 new_tokens_count = ptr->count + tail_shift;
-                Token *new_tokens = base_array(allocator, Token, new_tokens_count);
+                if (new_tokens_count > ptr->max){
+                    i64 new_max = new_tokens_count + 4096;
+                    Token *grown = base_array(allocator, Token, new_max);
+                    block_copy(grown, ptr->tokens, (u64)ptr->count*sizeof(Token));
+                    base_free(allocator, ptr->tokens);
+                    ptr->tokens = grown;
+                    ptr->max = new_max;
+                }
+                Token *tokens = ptr->tokens;
                 
-                Token *old_tokens = ptr->tokens;
-                block_copy_array_shift(new_tokens, old_tokens, head, 0);
-                token_fill_memory_from_list(new_tokens + replaced.first, &relex_list, relexed_count);
+                // The tail moves by tail_shift and its positions by text_shift.
+                if (tail_shift == 0){
+                    // The usual edit (a letter in a word) only moves positions.
+                    if (text_shift != 0){
+                        for (i64 i = tail.first; i < tail.one_past_last; i += 1){
+                            tokens[i].pos += text_shift;
+                        }
+                    }
+                }
+                else if (tail_shift < 0){
+                    for (i64 i = tail.first; i < tail.one_past_last; i += 1){
+                        Token moved = tokens[i];
+                        moved.pos += text_shift;
+                        tokens[i + tail_shift] = moved;
+                    }
+                }
+                else{
+                    for (i64 i = tail.one_past_last - 1; i >= tail.first; i -= 1){
+                        Token moved = tokens[i];
+                        moved.pos += text_shift;
+                        tokens[i + tail_shift] = moved;
+                    }
+                }
+                
+                token_fill_memory_from_list(tokens + replaced.first, &relex_list, relexed_count);
                 for (i64 i = 0, index = replaced.first; i < relexed_count; i += 1, index += 1){
-                    new_tokens[index].pos += relex_range.first;
+                    tokens[index].pos += relex_range.first;
                 }
-                for (i64 i = tail.first; i < tail.one_past_last; i += 1){
-                    old_tokens[i].pos += text_shift;
-                }
-                block_copy_array_shift(new_tokens, ptr->tokens, tail, tail_shift);
                 
-                base_free(allocator, ptr->tokens);
-                
-                ptr->tokens = new_tokens;
                 ptr->count = new_tokens_count;
-                ptr->max = new_tokens_count;
                 
                 buffer_mark_as_modified(buffer_id);
             }
