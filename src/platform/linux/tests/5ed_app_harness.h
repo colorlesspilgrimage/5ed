@@ -157,6 +157,55 @@ headless_pump_once(int timeout_ms){
 }
 
 internal void
+headless_step(void){
+    linux_schedule_step();
+    for (i32 i = 0; i < 50 && !headless_closed; i += 1){
+        if (headless_pump_once(10)){
+            break;
+        }
+    }
+}
+
+internal void
+headless_mouse_move(i32 x, i32 y){
+    linuxvars.input.pers.mouse_out_of_window = 0;
+    linuxvars.input.pers.mouse = V2i32(clamp(0, x, render_target.width - 1), clamp(0, y, render_target.height - 1));
+    headless_step();
+}
+
+internal void
+headless_mouse_button(b32 pressed, b32 shift = false){
+    Input_Modifier_Set_Fixed *mods = &linuxvars.input.pers.modifiers;
+    if (shift){
+        add_modifier(mods, KeyCode_Shift);
+    }
+    if (pressed){
+        linuxvars.input.trans.mouse_l_press = true;
+    }
+    else{
+        linuxvars.input.trans.mouse_l_release = true;
+    }
+    linuxvars.input.pers.mouse_l = pressed;
+    headless_step();
+    if (shift && !pressed){
+        remove_modifier(mods, KeyCode_Shift);
+    }
+}
+
+internal void
+headless_mouse_click(i32 x, i32 y){
+    headless_mouse_move(x, y);
+    headless_mouse_button(true);
+    headless_mouse_button(false);
+}
+
+internal void
+headless_mouse_wheel(i32 amount){
+    linuxvars.input.trans.mouse_wheel = (i8)clamp(-127, amount, 127);
+    headless_step();
+}
+
+internal void
 headless_settle(void){
     for (i32 i = 0; i < 400 && !headless_closed; i += 1){
         if (!headless_pump_once(60)){
