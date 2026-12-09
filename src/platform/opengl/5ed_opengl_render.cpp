@@ -44,6 +44,10 @@ gl__fill_texture(Texture_Kind /*texture_kind*/, u32 texture, Vec3_i32 p, Vec3_i3
     return(result);
 }
 
+// While a shader of the theme is built the driver may report errors (in the debug output of a
+// debug build too), and that is not a bug of 5ed.
+global b32 gl__building_theme_shader = false;
+
 internal void
 gl__error_callback(GLenum /*source*/, GLenum /*type*/, GLuint id, GLenum /*severity*/, GLsizei /*length*/, const char */*message*/, const void */*userParam*/){
     switch (id){
@@ -54,147 +58,92 @@ gl__error_callback(GLenum /*source*/, GLenum /*type*/, GLuint id, GLenum /*sever
         
         default:
         {
-            InvalidPath;
+            if (!gl__building_theme_shader){
+                InvalidPath;
+            }
         }break;
     }
 }
 
-const char *gl__header = R"foo(#version 330 core
-        )foo";
+#include "platform/opengl/5ed_opengl_shaders.h"
 
-const char *gl__vertex = R"foo(
-        uniform vec2 view_t;
-        uniform mat2x2 view_m;
-        in vec2 vertex_p;
-        in vec3 vertex_t;
-        in uint vertex_c;
-        in float vertex_ht;
-        smooth out vec4 fragment_color;
-        smooth out vec3 uvw;
-        smooth out vec2 xy;
-        smooth out vec2 adjusted_half_dim;
-        smooth out float half_thickness;
-        void main(void)
-        {
-        gl_Position = vec4(view_m*(vertex_p - view_t), 0.0, 1.0);
-         fragment_color.b = (float((vertex_c     )&0xFFu))/255.0;
-        fragment_color.g = (float((vertex_c>> 8u)&0xFFu))/255.0;
-        fragment_color.r = (float((vertex_c>>16u)&0xFFu))/255.0;
-        fragment_color.a = (float((vertex_c>>24u)&0xFFu))/255.0;
-        uvw = vertex_t;
-        vec2 center = vertex_t.xy;
-        vec2 half_dim = abs(vertex_p - center);
-        adjusted_half_dim = half_dim - vertex_t.zz + vec2(0.5, 0.5);
-        half_thickness = vertex_ht;
-        xy = vertex_p;
-        }
-        )foo";
-
-const char *gl__fragment = R"foo(
-        smooth in vec4 fragment_color;
-        smooth in vec3 uvw;
-        smooth in vec2 xy;
-        smooth in vec2 adjusted_half_dim;
-        smooth in float half_thickness;
-        uniform sampler2DArray sampler;
-        out vec4 out_color;
-        
-        float rectangle_sd(vec2 p, vec2 b){
-        vec2 d = abs(p) - b;
-        return(length(max(d, vec2(0.0, 0.0))) + min(max(d.x, d.y), 0.0));
-        }
-        
-        void main(void)
-        {
-        float has_thickness = (step(0.49, half_thickness));
-        float does_not_have_thickness = 1.0 - has_thickness;
-        
-        float sample_value = texture(sampler, uvw).r;
-        sample_value *= does_not_have_thickness;
-        
-        vec2 center = uvw.xy;
-        float roundness = uvw.z;
-        float sd = rectangle_sd(xy - center, adjusted_half_dim);
-        sd = sd - roundness;
-        sd = abs(sd + half_thickness) - half_thickness;
-        float shape_value = 1.0 - smoothstep(-1.0, 0.0, sd);
-        shape_value *= has_thickness;
-        
-        out_color = vec4(fragment_color.xyz, fragment_color.a*(sample_value + shape_value));
-        }
-        )foo";
-
-#define AttributeList(X) \
-X(vertex_p) \
-X(vertex_t) \
-X(vertex_c) \
-X(vertex_ht)
-
-#define UniformList(X) \
-X(view_t) \
-X(view_m) \
-X(sampler)
-
-struct GL_Program{
-    u32 program;
-#define GetAttributeLocation(N) i32 N;
+internal void
+gl__locate(GL_Program *result){
+#define GetAttributeLocation(N) result->N = glGetAttribLocation(result->program, #N);
     AttributeList(GetAttributeLocation)
 #undef GetAttributeLocation
-#define GetUniformLocation(N) i32 N;
+#define GetUniformLocation(N) result->N = glGetUniformLocation(result->program, #N);
     UniformList(GetUniformLocation)
 #undef GetUniformLocation
-};
+}
 
+// The plain program. It is part of 5ed, so a failure is a bug.
 internal GL_Program
 gl__make_program(const char *header, const char *vertex, const char *fragment){
     if (header == 0){
         header = "";
     }
-    
-    GLuint vertex_shader = glCreateShader(GL_VERTEX_SHADER);
-    const GLchar *vertex_source_array[] = { header, vertex };
-    glShaderSource(vertex_shader, ArrayCount(vertex_source_array), vertex_source_array, 0);
-    glCompileShader(vertex_shader);
-    
-    GLuint fragment_shader = glCreateShader(GL_FRAGMENT_SHADER);
-    const GLchar *fragment_source_array[] = { header, fragment };
-    glShaderSource(fragment_shader, ArrayCount(fragment_source_array), fragment_source_array, 0);
-    glCompileShader(fragment_shader);
-    
-    GLuint program = glCreateProgram();
-    glAttachShader(program, vertex_shader);
-    glAttachShader(program, fragment_shader);
-    glLinkProgram(program);
-    glValidateProgram(program);
-    
-    GLint success = false;
-    glGetProgramiv(program, GL_LINK_STATUS, &success);
-    if (!success){
-        GLsizei ignore = 0;
-        char vertex_errors[KB(4)];
-        char fragment_errors[KB(4)];
-        char program_errors[KB(4)];
-        glGetShaderInfoLog(vertex_shader, sizeof(vertex_errors), &ignore, vertex_errors);
-        glGetShaderInfoLog(fragment_shader, sizeof(fragment_errors), &ignore, fragment_errors);
-        glGetProgramInfoLog(program, sizeof(program_errors), &ignore, program_errors);
+    const char *vertex_sources[] = { header, vertex };
+    const char *fragment_sources[] = { header, fragment };
+    char log[KB(4)];
+    GL_Program result = {};
+    if (!gl_build_program(vertex_sources, ArrayCount(vertex_sources), fragment_sources, ArrayCount(fragment_sources),
+                          log, sizeof(log), &result.program)){
 #if SHIP_MODE
         os_popup_error("Error", "Shader compilation failed.");
 #endif
         InvalidPath;
     }
-    
-    glDeleteShader(vertex_shader);
-    glDeleteShader(fragment_shader);
-    
-    GL_Program result = {};
-    result.program = program;
-#define GetAttributeLocation(N) result.N = glGetAttribLocation(program, #N);
-    AttributeList(GetAttributeLocation)
-#undef GetAttributeLocation
-#define GetUniformLocation(N) result.N = glGetUniformLocation(program, #N);
-    UniformList(GetUniformLocation)
-#undef GetUniformLocation
+    gl__locate(&result);
     return(result);
+}
+
+// A shader of the theme: its text is a whole fragment shader. On failure the log goes to the
+// target, for the theme code to print, and the result has no program.
+internal b32
+gl__make_theme_program(Render_Shader *shader, const char *const *vertex_sources, i32 vertex_count, GLuint *out_program){
+    char *source = (char*)malloc(shader->size + 1);
+    memcpy(source, shader->text, shader->size);
+    source[shader->size] = 0;
+    const char *fragment_sources[] = { source };
+    gl__building_theme_shader = true;
+    b32 ok = gl_build_program(vertex_sources, vertex_count, fragment_sources, ArrayCount(fragment_sources),
+                              shader->log, sizeof(shader->log), out_program);
+    gl__building_theme_shader = false;
+    free(source);
+    return(ok);
+}
+
+struct GL_Frame{
+    GLuint fbo;
+    GLuint texture;
+    i32 width;
+    i32 height;
+};
+
+// The frame buffer that the post pass reads. It has the size of the window.
+internal b32
+gl__frame_ready(GL_Frame *frame, i32 width, i32 height){
+    if (frame->fbo != 0 && frame->width == width && frame->height == height){
+        return(true);
+    }
+    if (frame->fbo == 0){
+        glGenFramebuffers(1, &frame->fbo);
+        glGenTextures(1, &frame->texture);
+    }
+    glBindTexture(GL_TEXTURE_2D, frame->texture);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, 0);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glBindFramebuffer(GL_FRAMEBUFFER, frame->fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, frame->texture, 0);
+    b32 complete = (glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    frame->width = width;
+    frame->height = height;
+    return(complete);
 }
 
 #define GLOffset(S,m) ((void*)(OffsetOfMember(S,m)))
@@ -205,7 +154,13 @@ gl_render(Render_Target *t){
     
     local_persist b32 first_opengl_call = true;
     local_persist u32 attribute_buffer = 0;
+    local_persist GL_Program stock_program = {};
     local_persist GL_Program gpu_program = {};
+    local_persist GL_Post_Program post_program = {};
+    local_persist GL_Frame frame = {};
+    local_persist u32 ui_seen = 0;
+    local_persist u32 post_seen = 0;
+    local_persist f32 time_seconds = 0.f;
     
     if (first_opengl_call){
         first_opengl_call = false;
@@ -236,7 +191,8 @@ gl_render(Render_Target *t){
         glEnable(GL_BLEND);
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
         
-        gpu_program = gl__make_program(gl__header, gl__vertex, gl__fragment);
+        stock_program = gl__make_program(gl__header, gl__vertex, gl__fragment);
+        gpu_program = stock_program;
         glUseProgram(gpu_program.program);
         
         {
@@ -248,6 +204,64 @@ gl_render(Render_Target *t){
     
     i32 width = t->width;
     i32 height = t->height;
+    
+    // The shaders of the theme. A change is compiled here, at the start of the frame. A shader
+    // that fails leaves the plain one in use and the log for the theme code to print.
+    if (t->ui_shader.generation != ui_seen){
+        ui_seen = t->ui_shader.generation;
+        if (gpu_program.program != stock_program.program){
+            glDeleteProgram(gpu_program.program);
+        }
+        gpu_program = stock_program;
+        t->ui_shader.failed = false;
+        t->ui_shader.log[0] = 0;
+        if (t->ui_shader.size > 0){
+            const char *vertex_sources[] = { gl__header, gl__vertex };
+            GL_Program candidate = {};
+            if (gl__make_theme_program(&t->ui_shader, vertex_sources, ArrayCount(vertex_sources), &candidate.program)){
+                gl__locate(&candidate);
+                gpu_program = candidate;
+            }
+            else{
+                t->ui_shader.failed = true;
+            }
+        }
+        t->ui_shader.handled = ui_seen;
+        glUseProgram(gpu_program.program);
+    }
+    if (t->post_shader.generation != post_seen){
+        post_seen = t->post_shader.generation;
+        if (post_program.program != 0){
+            glDeleteProgram(post_program.program);
+        }
+        post_program = {};
+        t->post_shader.failed = false;
+        t->post_shader.log[0] = 0;
+        if (t->post_shader.size > 0){
+            const char *vertex_sources[] = { gl__post_vertex };
+            if (gl__make_theme_program(&t->post_shader, vertex_sources, ArrayCount(vertex_sources), &post_program.program)){
+                post_program.frame = glGetUniformLocation(post_program.program, "frame");
+                post_program.size = glGetUniformLocation(post_program.program, "size");
+                post_program.time = glGetUniformLocation(post_program.program, "time");
+            }
+            else{
+                t->post_shader.failed = true;
+            }
+        }
+        t->post_shader.handled = post_seen;
+    }
+    time_seconds += t->literal_dt;
+    
+    // With a post shader the frame is drawn into a texture first.
+    b32 use_post = (post_program.program != 0);
+    if (use_post && !gl__frame_ready(&frame, width, height)){
+        use_post = false;
+        glDeleteProgram(post_program.program);
+        post_program = {};
+        t->post_shader.failed = true;
+        snprintf(t->post_shader.log, sizeof(t->post_shader.log), "the frame buffer is not complete, the post shader is not used\n");
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, use_post?frame.fbo:0);
     
     glViewport(0, 0, width, height);
     glScissor(0, 0, width, height);
@@ -327,6 +341,23 @@ gl_render(Render_Target *t){
             glDisableVertexAttribArray(gpu_program.vertex_c);
             glDisableVertexAttribArray(gpu_program.vertex_ht);
         }
+    }
+    
+    if (use_post){
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glViewport(0, 0, width, height);
+        glDisable(GL_SCISSOR_TEST);
+        glDisable(GL_BLEND);
+        glUseProgram(post_program.program);
+        glBindTexture(GL_TEXTURE_2D, frame.texture);
+        glUniform1i(post_program.frame, 0);
+        glUniform2f(post_program.size, (f32)width, (f32)height);
+        glUniform1f(post_program.time, time_seconds);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+        glBindTexture(GL_TEXTURE_2D, 0);
+        glEnable(GL_SCISSOR_TEST);
+        glEnable(GL_BLEND);
+        glUseProgram(gpu_program.program);
     }
     
     glFlush();

@@ -42,7 +42,7 @@ if grep -r -q -F -- "#version 130" "$ROOT/src" "$ROOT/CMakeLists.txt"; then
     fail "#version 130"
 fi
 
-if ! grep -q -F -- "#version 330 core" "$ROOT/src/platform/opengl/5ed_opengl_render.cpp"; then
+if ! grep -q -F -- "#version 330 core" "$ROOT/src/platform/opengl/5ed_opengl_shaders.h"; then
     fail "#version 330 core"
 fi
 

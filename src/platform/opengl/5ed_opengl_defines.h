@@ -24,6 +24,10 @@
 
 #define GL_TEXTURE_2D_ARRAY               0x8C1A
 
+#define GL_FRAMEBUFFER                    0x8D40
+#define GL_COLOR_ATTACHMENT0              0x8CE0
+#define GL_FRAMEBUFFER_COMPLETE           0x8CD5
+
 #define GL_R8                             0x8229
 
 #define GL_DEBUG_OUTPUT                   0x92E0

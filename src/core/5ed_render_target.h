@@ -36,6 +36,18 @@ struct Render_Group{
     Rect_f32 clip_box;
 };
 
+// A fragment shader from the theme. The theme code sets text and size and raises generation
+// when they change. The renderer compiles it at the next frame and then sets handled to that
+// generation, and failed and log if the compile or the link failed (the plain shader is used).
+struct Render_Shader{
+    u8 *text;
+    u64 size;
+    u32 generation;
+    u32 handled;
+    b32 failed;
+    char log[2048];
+};
+
 struct Render_Target{
     b8 clip_all;
     i32 width;
@@ -59,6 +71,11 @@ struct Render_Target{
     Rect_f32 current_clip_box;
     void *font_set;
     u32 fallback_texture_id;
+    
+    // Fragment shaders of the theme: the pass that draws rectangles and text, and a pass over
+    // the finished frame.
+    Render_Shader ui_shader;
+    Render_Shader post_shader;
 };
 
 #endif

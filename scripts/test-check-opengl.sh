@@ -38,7 +38,8 @@ run_capture() {
 make_clean_tree() {
     tree=$1
     mkdir -p "$tree/src/platform/opengl"
-    printf '%s\n' '#version 330 core' > "$tree/src/platform/opengl/5ed_opengl_render.cpp"
+    printf '%s\n' '#version 330 core' > "$tree/src/platform/opengl/5ed_opengl_shaders.h"
+    : > "$tree/src/platform/opengl/5ed_opengl_render.cpp"
     printf '%s\n' 'set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE ON)' > "$tree/CMakeLists.txt"
 }
 

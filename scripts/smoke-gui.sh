@@ -936,6 +936,39 @@ if command -v grim > /dev/null 2>&1; then
     [ "$(pixel_at 17 36)" = 304050 ] || fail "cursor shape: the bar covers (17,36): $(pixel_at 17 36)"
     [ "$(pixel_at 13 36)" != 304050 ] || fail "cursor shape: the bar is not at (13,36)"
     echo "PASS: theme style: style_cursor_shape gives a block, a line under, a bar"
+    # Shaders of the theme: the folder live/ next to live.5ed. They are read when the theme is
+    # read again, so each step ends with a write to the theme file. The background is 304050.
+    reread_theme() {
+        echo "" >> "$theme_file"
+        "$BUILD/wl_keys" Shift_L || fail "wl_keys"
+    }
+    [ "$(pixel)" = 304050 ] || fail "shaders: the background is $(pixel) before the shaders, expected 304050"
+    mkdir -p "$WORK/config/5ed/themes/live"
+    sed 's/out_color = vec4(c.rgb\*v, c.a);/out_color = vec4(c.bgr, c.a);/' "$BUILD/shaders/post-vignette.frag" > "$WORK/config/5ed/themes/live/post.frag"
+    grep -q 'c.bgr' "$WORK/config/5ed/themes/live/post.frag" || fail "could not make the post shader"
+    reread_theme
+    wait_for 20 test "$(pixel)" = 504030
+    [ "$(pixel)" = 504030 ] || fail "post shader: the background is $(pixel) with a shader that swaps red and blue, expected 504030"
+    echo "PASS: shaders: a post shader changed the colors of the frame"
+    # A shader that does not compile: the plain look comes back.
+    printf '#version 330 core\nout vec4 out_color;\nvoid main(void){\n    out_color = nope;\n}\n' > "$WORK/config/5ed/themes/live/post.frag"
+    reread_theme
+    wait_for 20 test "$(pixel)" = 304050
+    [ "$(pixel)" = 304050 ] || fail "post shader: a shader that does not compile left the background at $(pixel), expected 304050"
+    echo "PASS: shaders: a post shader that does not compile is dropped"
+    rm "$WORK/config/5ed/themes/live/post.frag"
+    # A replacement for the shader that draws rectangles and text: it inverts the colors.
+    sed 's/out_color = vec4(fragment_color.xyz,/out_color = vec4(vec3(1.0) - fragment_color.xyz,/' "$BUILD/shaders/ui.frag" > "$WORK/config/5ed/themes/live/ui.frag"
+    grep -q 'vec3(1.0) - fragment_color' "$WORK/config/5ed/themes/live/ui.frag" || fail "could not make the ui shader"
+    reread_theme
+    wait_for 20 test "$(pixel)" = cfbfaf
+    [ "$(pixel)" = cfbfaf ] || fail "ui shader: the background is $(pixel) with a shader that inverts, expected cfbfaf"
+    echo "PASS: shaders: a ui shader replaced the shader of rectangles and text"
+    rm "$WORK/config/5ed/themes/live/ui.frag"
+    reread_theme
+    wait_for 20 test "$(pixel)" = 304050
+    [ "$(pixel)" = 304050 ] || fail "ui shader: with the file gone the background is $(pixel), expected 304050"
+    echo "PASS: shaders: with no shader file the plain look is back"
     quit_5ed "theme reload"
 else
     echo "SKIP: theme reload: grim is not installed"
