@@ -288,6 +288,12 @@ add_custom_target(check-golden
     DEPENDS test_golden
     VERBATIM)
 
+# Layout rules of the custom layer and the scrolling of a view, headless. Not part of ALL.
+add_executable(test_layout_view EXCLUDE_FROM_ALL
+    src/custom/tests/5ed_layout_view_test.cpp)
+target_compile_definitions(test_layout_view PRIVATE FIVEED_TEST_FILE_SYSTEM)
+target_link_libraries(test_layout_view PRIVATE 5ed_common)
+
 # Characterization test of the code index parser: nests and notes of the
 # lexer corpus and the screen samples against
 # src/custom/tests/code_index_golden.txt. Not part of ALL.
@@ -401,7 +407,7 @@ endif()
 
 enable_testing()
 add_custom_target(build-tests)
-add_dependencies(build-tests test_project_file test_command_line test_buffer_undo test_reload test_api test_code_index test_code_index_shift test_lexer test_layout_lookup test_golden test_lexer_golden test_term test_pty test_run test_git test_dirwatch test_table test_date_time test_escapes)
+add_dependencies(build-tests test_project_file test_command_line test_buffer_undo test_reload test_api test_code_index test_code_index_shift test_lexer test_layout_lookup test_layout_view test_golden test_lexer_golden test_term test_pty test_run test_git test_dirwatch test_table test_date_time test_escapes)
 
 add_test(NAME check-commands
     COMMAND ${PROJECT_SOURCE_DIR}/scripts/check-commands.sh ${PROJECT_SOURCE_DIR})
@@ -438,6 +444,7 @@ add_test(NAME lexer COMMAND test_lexer)
 add_test(NAME term
     COMMAND test_term -streams ${PROJECT_SOURCE_DIR}/src/base/tests/term_streams ${PROJECT_SOURCE_DIR}/src/base/tests/term_golden.txt)
 add_test(NAME layout-lookup COMMAND test_layout_lookup)
+add_test(NAME layout-view COMMAND test_layout_view)
 add_test(NAME golden
     COMMAND ${PROJECT_SOURCE_DIR}/scripts/test-golden.sh ${PROJECT_SOURCE_DIR} ${CMAKE_BINARY_DIR})
 add_test(NAME lexer-golden COMMAND test_lexer_golden
@@ -447,7 +454,7 @@ add_test(NAME date-time COMMAND test_date_time)
 add_test(NAME escapes COMMAND test_escapes)
 if(FIVEED_SANITIZE)
     # The test programs never free their arenas.
-    set_tests_properties(project-file command-line buffer-undo api code-index code-index-shift lexer layout-lookup lexer-golden golden table date-time escapes PROPERTIES
+    set_tests_properties(project-file command-line buffer-undo api code-index code-index-shift lexer layout-lookup layout-view lexer-golden golden table date-time escapes PROPERTIES
         ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0;UBSAN_OPTIONS=print_stacktrace=1")
 endif()
 
