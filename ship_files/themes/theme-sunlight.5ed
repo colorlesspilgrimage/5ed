@@ -33,7 +33,6 @@ defcolor_highlight_junk = 0xFFB7DFDF;
 defcolor_highlight_white = 0xFFC7C7C7;
 
 defcolor_bar = 0xFF909090;
-defcolor_bar_active = 0xFFC1C1C1;
 defcolor_base = 0xFFFFFFFF;
 defcolor_pop1 = 0xFFFF4F2F;
 defcolor_pop2 = 0xFF00C5FF;

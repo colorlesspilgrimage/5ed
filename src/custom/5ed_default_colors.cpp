@@ -1,9 +1,15 @@
 // Default color slots.
 
+// The newest theme file format this 5ed reads. A theme says which one it is written for with
+// version(N); at the top, and a theme with no such line is version 1.
+#define THEME_VERSION 1
+
 struct Color_Table_Node{
     Color_Table_Node *next;
     String_Const_u8 name;
     Color_Table table;
+    // The file the theme was loaded from, watched for changes ("" for the built-in colors).
+    String_Const_u8 path;
 };
 
 struct Color_Table_List{
@@ -169,6 +175,11 @@ save_theme(Color_Table table, String_Const_u8 name){
     global_theme_list.count += 1;
     node->name = push_string_copy(&global_theme_arena, name);
     node->table = table;
+}
+
+function void
+theme_node_set_path(Color_Table_Node *node, String_Const_u8 path){
+    node->path = push_string_copy(&global_theme_arena, path);
 }
 
 // A theme file theme-NAME.5ed is saved as "theme-NAME". The name NAME finds it too.

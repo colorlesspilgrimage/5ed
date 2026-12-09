@@ -24,3 +24,15 @@ Copy a shipped theme to the `themes/` folder of your config directory and edit i
 - `theme-5ed.5ed` sets every color, so it is the list of names.
 
 To try a theme file without restarting, open it in 5ed and run `load_theme_current_buffer`. It adds the theme to the list and switches to it. If the file has errors, they are printed to `*messages*` and nothing changes. `load_themes_hot_directory` loads all themes of the current directory. `clear_all_themes` empties the list.
+
+## Version
+
+A theme can start with `version(1);`. A theme with no version line is version 1. A theme with a higher number than this 5ed reads is not loaded: `*messages*` says which version the theme is and which this 5ed reads.
+
+## Mistakes in a theme
+
+A name that is not a color of this 5ed, and a value that is not a color or a list of colors, are skipped. Each one gets a line in `*messages*` with the file, the line and the name, for example `theme.5ed:12:1: warning: the name 'defcolor_nothing', skipped`. The rest of the theme still loads.
+
+## Reload while 5ed runs
+
+5ed watches the folder of the theme that is in use. When you save the theme file, 5ed reads it again and the colors change at once, with no command. If the new file has an error, nothing changes and the errors go to `*messages*`; fix the file and save again. A theme that was loaded from a file by `load_theme_current_buffer` or from a `themes/` folder reloads the same way.

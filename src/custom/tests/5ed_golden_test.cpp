@@ -476,6 +476,54 @@ golden_bindings(Application_Links *app, Arena *arena, char *root, char *out_dir)
     fclose(out);
 }
 
+// Parsing a theme from text: the version header, unknown names and bad values.
+function void
+golden_theme_notes(Application_Links *app, Arena *arena){
+    struct Case{ const char *label; const char *text; b32 errors; b32 too_new; i32 names; i32 values; b32 applied; };
+    Case cases[] = {
+        {"no header",       "defcolor_back = 0xFF112233;\n",                                  false, false, 0, 0, true},
+        {"version 1",       "version(1);\ndefcolor_back = 0xFF112233;\n",                     false, false, 0, 0, true},
+        {"version 2",       "version(2);\ndefcolor_back = 0xFF112233;\n",                     true,  true,  0, 0, false},
+        {"unknown name",    "defcolor_back = 0xFF112233;\ndefcolor_nothing = 0xFF000000;\n",  false, false, 1, 0, true},
+        {"bad value",       "defcolor_back = 0xFF112233;\ndefcolor_text_default = true;\n",   false, false, 0, 1, true},
+    };
+    for (i32 i = 0; i < (i32)(sizeof(cases)/sizeof(cases[0])); i += 1){
+        Case *c = &cases[i];
+        Scratch_Block scratch(app, arena);
+        Arena color_arena = make_arena_system();
+        Color_Table table = make_color_table(app, &color_arena);
+        table.arrays[defcolor_back] = make_colors(&color_arena, 0xFF000000);
+        golden_messages_take(scratch);
+        Config *parsed = theme_parse__data(app, scratch, str8_lit("case.5ed"), SCu8((u8*)c->text), &color_arena, &table);
+        String_Const_u8 messages = golden_messages_take(scratch);
+        if (parsed == 0){
+            GOLDEN_FAIL("theme case '%s' did not parse", c->label);
+            linalloc_clear(&color_arena);
+            continue;
+        }
+        if ((parsed->errors.count > 0) != c->errors){
+            GOLDEN_FAIL("theme case '%s': errors %d", c->label, parsed->errors.count);
+        }
+        if (theme_is_too_new(parsed) != c->too_new){
+            GOLDEN_FAIL("theme case '%s': too_new is wrong", c->label);
+        }
+        if (theme_last_notes.skipped_names != c->names || theme_last_notes.skipped_values != c->values){
+            GOLDEN_FAIL("theme case '%s': skipped %d names %d values", c->label, theme_last_notes.skipped_names, theme_last_notes.skipped_values);
+        }
+        if (c->names + c->values > 0 && messages.size == 0){
+            GOLDEN_FAIL("theme case '%s': no warning printed", c->label);
+        }
+        if (c->names + c->values == 0 && messages.size > 0){
+            GOLDEN_FAIL("theme case '%s': printed: %.*s", c->label, string_expand(messages));
+        }
+        b32 applied = (table.arrays[defcolor_back].vals[0] == 0xFF112233);
+        if (applied != c->applied){
+            GOLDEN_FAIL("theme case '%s': applied is %d", c->label, applied);
+        }
+        linalloc_clear(&color_arena);
+    }
+}
+
 function void
 golden_themes(Application_Links *app, Arena *arena, char *root, char *out_dir){
     FILE *out = golden_open_out(arena, out_dir, "themes.txt");
@@ -518,6 +566,8 @@ golden_themes(Application_Links *app, Arena *arena, char *root, char *out_dir){
             GOLDEN_FAIL("loading %s printed:\n%.*s", files[i], string_expand(messages));
         }
     }
+
+    golden_theme_notes(app, arena);
 
     fprintf(out, "color ids %d\n", (i32)highest);
     Color_Table_Node builtin = {};

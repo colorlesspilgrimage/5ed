@@ -1,7 +1,7 @@
 parse theme-5ed.5ed
   version none
   errors 0
-  assignments 39
+  assignments 38
   defcolor_back[0] = int -15987700 (0xFF0C0C0C)
   defcolor_margin[0] = int -15198184 (0xFF181818)
   defcolor_margin_hover[0] = int -14342875 (0xFF252525)
@@ -48,7 +48,6 @@ parse theme-5ed.5ed
   defcolor_highlight_junk[0] = int -12976128 (0xFF3A0000)
   defcolor_highlight_white[0] = int -16762310 (0xFF003A3A)
   defcolor_bar[0] = int -7829368 (0xFF888888)
-  defcolor_bar_active[0] = int -10066330 (0xFF666666)
   defcolor_base[0] = int -16777216 (0xFF000000)
   defcolor_pop1[0] = int -12822564 (0xFF3C57DC)
   defcolor_pop2[0] = int -65536 (0xFFFF0000)
@@ -69,7 +68,7 @@ parse theme-5ed.5ed
 parse theme-fleury.5ed
   version none
   errors 0
-  assignments 63
+  assignments 38
   defcolor_bar[0] = int -16777216 (0xFF000000)
   defcolor_base[0] = int -218619 (0xFFFCAA05)
   defcolor_pop1[0] = int -2195120 (0xFFDE8150)
@@ -142,46 +141,10 @@ parse theme-fleury.5ed
   }
   defcolor_line_numbers_back[0] = int -15724528 (0xFF101010)
   defcolor_line_numbers_text[0] = int -12566464 (0xFF404040)
-  fleury_color_syntax_crap[0] = int -10728132 (0xFF5C4D3C)
-  fleury_color_operators[0] = int -4379347 (0xFFBD2D2D)
-  fleury_color_inactive_pane_overlay[0] = int 1140850688 (0x44000000)
-  fleury_color_inactive_pane_background[0] = int -16777216 (0xFF000000)
-  fleury_color_file_progress_bar[0] = int 1617117987 (0x60634323)
-  fleury_color_brace_highlight[0] = compound 1 {
-    int -7340046 (0xFF8FFFF2)
-  }
-  fleury_color_brace_line[0] = compound 1 {
-    int -2137283952 (0x809BA290)
-  }
-  fleury_color_brace_annotation[0] = compound 1 {
-    int -2137283952 (0x809BA290)
-  }
-  fleury_color_index_product_type[0] = int -1199599 (0xFFEDB211)
-  fleury_color_index_sum_type[0] = int -5772525 (0xFFA7EB13)
-  fleury_color_index_function[0] = int -2210529 (0xFFDE451F)
-  fleury_color_index_macro[0] = int -14117433 (0xFF2895C7)
-  fleury_color_index_constant[0] = int -9521867 (0xFF6EB535)
-  fleury_color_index_comment_tag[0] = int -20992 (0xFFFFAE00)
-  fleury_color_index_decl[0] = int -3581558 (0xFFC9598A)
-  fleury_color_cursor_macro[0] = int -2219160 (0xFFDE2368)
-  fleury_color_cursor_power_mode[0] = int -1069265 (0xFFEFAF2F)
-  fleury_color_cursor_inactive[0] = int -7864320 (0xFF880000)
-  fleury_color_plot_cycle[0] = compound 4 {
-    int -16526340 (0xFF03D3FC)
-    int -14501877 (0xFF22B80B)
-    int -1000692 (0xFFF0BB0C)
-    int -1028084 (0xFFF0500C)
-  }
-  fleury_color_token_highlight[0] = int -1997352105 (0x88F2D357)
-  fleury_color_token_minor_highlight[0] = int 1154584645 (0x44D19045)
-  fleury_color_error_annotation[0] = int -65536 (0xFFFF0000)
-  fleury_color_lego_grab[0] = int -1069201 (0xFFEFAF6F)
-  fleury_color_lego_splat[0] = int -1070353 (0xFFEFAAEF)
-  fleury_color_comment_user_name[0] = int -8925 (0xFFFFDD23)
 parse theme-handmade-hero.5ed
   version none
   errors 0
-  assignments 39
+  assignments 38
   defcolor_back[0] = int -15329770 (0xFF161616)
   defcolor_margin[0] = int -14277082 (0xFF262626)
   defcolor_margin_hover[0] = int -13421773 (0xFF333333)
@@ -228,7 +191,6 @@ parse theme-handmade-hero.5ed
   defcolor_highlight_junk[0] = int -12976128 (0xFF3A0000)
   defcolor_highlight_white[0] = int -16762310 (0xFF003A3A)
   defcolor_bar[0] = int -3487030 (0xFFCACACA)
-  defcolor_bar_active[0] = ref FFA8A8A8[0]
   defcolor_base[0] = int -16777216 (0xFF000000)
   defcolor_pop1[0] = int -16527604 (0xFF03CF0C)
   defcolor_pop2[0] = int -65536 (0xFFFF0000)
@@ -249,7 +211,7 @@ parse theme-handmade-hero.5ed
 parse theme-hjortshoej.5ed
   version none
   errors 0
-  assignments 39
+  assignments 38
   defcolor_back[0] = int -986896 (0xFFF0F0F0)
   defcolor_margin[0] = int -6381922 (0xFF9E9E9E)
   defcolor_margin_hover[0] = int -8487298 (0xFF7E7E7E)
@@ -296,7 +258,6 @@ parse theme-hjortshoej.5ed
   defcolor_highlight_junk[0] = int -12050400 (0xFF482020)
   defcolor_highlight_white[0] = int -13092808 (0xFF383838)
   defcolor_bar[0] = int -10461088 (0xFF606060)
-  defcolor_bar_active[0] = int -12698050 (0xFF3E3E3E)
   defcolor_base[0] = int -1 (0xFFFFFFFF)
   defcolor_pop1[0] = int -16744960 (0xFF007E00)
   defcolor_pop2[0] = int -1571579 (0xFFE80505)
@@ -317,7 +278,7 @@ parse theme-hjortshoej.5ed
 parse theme-midnight.5ed
   version none
   errors 0
-  assignments 39
+  assignments 38
   defcolor_back[0] = int -14671840 (0xFF202020)
   defcolor_margin[0] = int -13092808 (0xFF383838)
   defcolor_margin_hover[0] = int -12566464 (0xFF404040)
@@ -364,7 +325,6 @@ parse theme-midnight.5ed
   defcolor_highlight_junk[0] = int -12050400 (0xFF482020)
   defcolor_highlight_white[0] = int -13092808 (0xFF383838)
   defcolor_bar[0] = int -10461088 (0xFF606060)
-  defcolor_bar_active[0] = int -12698050 (0xFF3E3E3E)
   defcolor_base[0] = int -16777216 (0xFF000000)
   defcolor_pop1[0] = int -16731952 (0xFF00B0D0)
   defcolor_pop2[0] = int -50688 (0xFFFF3A00)
@@ -385,7 +345,7 @@ parse theme-midnight.5ed
 parse theme-stb-dark.5ed
   version none
   errors 0
-  assignments 39
+  assignments 38
   defcolor_back[0] = int -13619152 (0xFF303030)
   defcolor_margin[0] = int -13092808 (0xFF383838)
   defcolor_margin_hover[0] = int -12566464 (0xFF404040)
@@ -432,7 +392,6 @@ parse theme-stb-dark.5ed
   defcolor_highlight_junk[0] = int -12050400 (0xFF482020)
   defcolor_highlight_white[0] = int -13092808 (0xFF383838)
   defcolor_bar[0] = int -10461088 (0xFF606060)
-  defcolor_bar_active[0] = int -12698050 (0xFF3E3E3E)
   defcolor_base[0] = int -16777216 (0xFF000000)
   defcolor_pop1[0] = int -16731952 (0xFF00B0D0)
   defcolor_pop2[0] = int -50688 (0xFFFF3A00)
@@ -453,7 +412,7 @@ parse theme-stb-dark.5ed
 parse theme-stb.5ed
   version none
   errors 0
-  assignments 39
+  assignments 38
   defcolor_back[0] = int -2697514 (0xFFD6D6D6)
   defcolor_margin[0] = int -6381922 (0xFF9E9E9E)
   defcolor_margin_hover[0] = int -8487298 (0xFF7E7E7E)
@@ -500,7 +459,6 @@ parse theme-stb.5ed
   defcolor_highlight_junk[0] = int -34696 (0xFFFF7878)
   defcolor_highlight_white[0] = int -4408132 (0xFFBCBCBC)
   defcolor_bar[0] = int -10461088 (0xFF606060)
-  defcolor_bar_active[0] = int -12698050 (0xFF3E3E3E)
   defcolor_base[0] = int -16777216 (0xFF000000)
   defcolor_pop1[0] = int -15658532 (0xFF1111DC)
   defcolor_pop2[0] = int -1571579 (0xFFE80505)
@@ -521,7 +479,7 @@ parse theme-stb.5ed
 parse theme-strange.5ed
   version none
   errors 0
-  assignments 39
+  assignments 38
   defcolor_back[0] = int -15329770 (0xFF161616)
   defcolor_margin[0] = int -10459760 (0xFF606590)
   defcolor_margin_hover[0] = int -10459760 (0xFF606590)
@@ -568,7 +526,6 @@ parse theme-strange.5ed
   defcolor_highlight_junk[0] = int -12976128 (0xFF3A0000)
   defcolor_highlight_white[0] = int -16762310 (0xFF003A3A)
   defcolor_bar[0] = int -6645273 (0xFF9A99E7)
-  defcolor_bar_active[0] = int -6645273 (0xFF9A99E7)
   defcolor_base[0] = int -16777216 (0xFF000000)
   defcolor_pop1[0] = int -16527604 (0xFF03CF0C)
   defcolor_pop2[0] = int -65536 (0xFFFF0000)
@@ -589,7 +546,7 @@ parse theme-strange.5ed
 parse theme-sunlight.5ed
   version none
   errors 0
-  assignments 39
+  assignments 38
   defcolor_back[0] = int -2107952 (0xFFDFD5D0)
   defcolor_margin[0] = int -3684409 (0xFFC7C7C7)
   defcolor_margin_hover[0] = int -4210753 (0xFFBFBFBF)
@@ -636,7 +593,6 @@ parse theme-sunlight.5ed
   defcolor_highlight_junk[0] = int -4726817 (0xFFB7DFDF)
   defcolor_highlight_white[0] = int -3684409 (0xFFC7C7C7)
   defcolor_bar[0] = int -7303024 (0xFF909090)
-  defcolor_bar_active[0] = int -4079167 (0xFFC1C1C1)
   defcolor_base[0] = int -1 (0xFFFFFFFF)
   defcolor_pop1[0] = int -45265 (0xFFFF4F2F)
   defcolor_pop2[0] = int -16726529 (0xFF00C5FF)
@@ -657,7 +613,7 @@ parse theme-sunlight.5ed
 parse theme-twilight.5ed
   version none
   errors 0
-  assignments 39
+  assignments 38
   defcolor_back[0] = int -16184046 (0xFF090D12)
   defcolor_margin[0] = int -15063500 (0xFF1A2634)
   defcolor_margin_hover[0] = int -13811365 (0xFF2D415B)
@@ -704,7 +660,6 @@ parse theme-twilight.5ed
   defcolor_highlight_junk[0] = int -12976128 (0xFF3A0000)
   defcolor_highlight_white[0] = int -15392982 (0xFF151F2A)
   defcolor_bar[0] = int -13541784 (0xFF315E68)
-  defcolor_bar_active[0] = int -15778746 (0xFF0F3C46)
   defcolor_base[0] = int -16777216 (0xFF000000)
   defcolor_pop1[0] = int -14942452 (0xFF1BFF0C)
   defcolor_pop2[0] = int -57331 (0xFFFF200D)
@@ -725,7 +680,7 @@ parse theme-twilight.5ed
 parse theme-wombat.5ed
   version none
   errors 0
-  assignments 39
+  assignments 38
   defcolor_back[0] = int -14408668 (0xFF242424)
   defcolor_margin[0] = int -15198184 (0xFF181818)
   defcolor_margin_hover[0] = int -14342875 (0xFF252525)
@@ -772,7 +727,6 @@ parse theme-wombat.5ed
   defcolor_highlight_junk[0] = int -8709010 (0xFF7B1C6E)
   defcolor_highlight_white[0] = int -12699287 (0xFF3E3969)
   defcolor_bar[0] = int -7829368 (0xFF888888)
-  defcolor_bar_active[0] = int -10066330 (0xFF666666)
   defcolor_base[0] = int -16777216 (0xFF000000)
   defcolor_pop1[0] = int -12822564 (0xFF3C57DC)
   defcolor_pop2[0] = ref defcolor_highlight_junk[0]

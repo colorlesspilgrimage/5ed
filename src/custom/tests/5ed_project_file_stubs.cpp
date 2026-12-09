@@ -107,6 +107,8 @@ void system_run_free(Run_Job */*job*/)
 {}
 #endif
 
+b32 system_dirwatch_open_depth(char */*root*/, i32 /*max_depth*/, Dir_Watch */*watch*/)
+{ return {}; }
 b32 system_dirwatch_open(char */*root*/, Dir_Watch */*watch*/)
 { return {}; }
 
