@@ -225,13 +225,13 @@ scenario_reload(void){
     CHECK(buffer_becomes(path, "changed on disk\n"), "the first change was not reloaded");
 
     std::string replacement = work + "/replacement.txt";
-    write_text(replacement, "older file restored\n");
+    write_text(replacement, "older from disk\n");
     timespec old_times[] = {{1000000000, 0}, {1000000000, 0}};
     CHECK(utimensat(AT_FDCWD, replacement.c_str(), old_times, 0) == 0, "could not set the older timestamp");
     CHECK(rename(replacement.c_str(), path.c_str()) == 0, "could not replace the file");
-    CHECK(buffer_becomes(path, "older file restored\n"), "the replacement with an older timestamp was not reloaded");
+    CHECK(buffer_becomes(path, "older from disk\n"), "the replacement with an older timestamp was not reloaded");
     keys({"Z", "ctrl+s"});
-    CHECK(file_becomes(path, "Zolder file restored\n"), "reload.txt holds '%s'", read_text(path).c_str());
+    CHECK(file_becomes(path, "Zolder from disk\n"), "reload.txt holds '%s'", read_text(path).c_str());
 }
 
 internal void
