@@ -85,40 +85,36 @@ c_line_comment_starts_at_position(Application_Links *app, Buffer_ID buffer, i64 
     return(alread_has_comment);
 }
 
-CUSTOM_COMMAND_SIG(comment_line)
-{
+function void
+comment_line_set(Application_Links *app, b32 want_comment, b32 toggle){
     View_ID view = get_active_view(app, Access_ReadWriteVisible);
     Buffer_ID buffer = view_get_buffer(app, view, Access_ReadWriteVisible);
     i64 pos = get_start_of_line_at_cursor(app, view, buffer);
-    b32 alread_has_comment = c_line_comment_starts_at_position(app, buffer, pos);
-    if (!alread_has_comment){
+    b32 has_comment = c_line_comment_starts_at_position(app, buffer, pos);
+    if (toggle){
+        want_comment = !has_comment;
+    }
+    if (want_comment && !has_comment){
         buffer_replace_range(app, buffer, Ii64(pos), string_u8_litexpr("//"));
     }
+    else if (!want_comment && has_comment){
+        buffer_replace_range(app, buffer, Ii64(pos, pos + 2), string_u8_empty);
+    }
+}
+
+CUSTOM_COMMAND_SIG(comment_line)
+{
+    comment_line_set(app, true, false);
 }
 
 CUSTOM_COMMAND_SIG(uncomment_line)
 {
-    View_ID view = get_active_view(app, Access_ReadWriteVisible);
-    Buffer_ID buffer = view_get_buffer(app, view, Access_ReadWriteVisible);
-    i64 pos = get_start_of_line_at_cursor(app, view, buffer);
-    b32 alread_has_comment = c_line_comment_starts_at_position(app, buffer, pos);
-    if (alread_has_comment){
-        buffer_replace_range(app, buffer, Ii64(pos, pos + 2), string_u8_empty);
-    }
+    comment_line_set(app, false, false);
 }
 
 CUSTOM_COMMAND_SIG(comment_line_toggle)
 {
-    View_ID view = get_active_view(app, Access_ReadWriteVisible);
-    Buffer_ID buffer = view_get_buffer(app, view, Access_ReadWriteVisible);
-    i64 pos = get_start_of_line_at_cursor(app, view, buffer);
-    b32 alread_has_comment = c_line_comment_starts_at_position(app, buffer, pos);
-    if (alread_has_comment){
-        buffer_replace_range(app, buffer, Ii64(pos, pos + 2), string_u8_empty);
-    }
-    else{
-        buffer_replace_range(app, buffer, Ii64(pos), string_u8_litexpr("//"));
-    }
+    comment_line_set(app, false, true);
 }
 
 static Snippet default_snippets[] = {

@@ -23,7 +23,7 @@ dynamic_binding_load_from_file(Application_Links *app, Mapping *mapping, String_
     String_Const_u8 full_path = def_search_get_full_path(scratch, &search_list, filename_copied);
 
     {
-        String8 message = push_stringf(scratch, "loading bindings: %.*s\n",
+        String8 message = push_u8_stringf(scratch, "loading bindings: %.*s\n",
                                        string_expand(full_path));
         print_message(app, message);
     }
@@ -85,7 +85,7 @@ dynamic_binding_load_from_file(Application_Links *app, Mapping *mapping, String_
                             }
 
                             for (i32 mod_idx = 0; mod_idx < ArrayCount(mod_string); mod_idx += 1){
-                                String_Const_u8 str = push_stringf(scratch, "mod_%i", mod_idx);
+                                String_Const_u8 str = push_u8_stringf(scratch, "mod_%i", mod_idx);
                                 if (config_compound_string_member(parsed, src, str, 2 + mod_idx, &mod_string[mod_idx])){
                                 }
                             }

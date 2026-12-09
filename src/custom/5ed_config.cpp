@@ -627,7 +627,7 @@ def_var_dump_rvalue(Arena *scratch, Config *config, Variable_Handle dst, String_
         vars_new_variable(dst, l_value, val);
     }
     else if (integer != 0){
-        String_ID val = vars_save_string(push_stringf(scratch, "%d", *integer));
+        String_ID val = vars_save_string(push_u8_stringf(scratch, "%d", *integer));
         vars_new_variable(dst, l_value, val);
     }
     else if (string != 0){
@@ -652,7 +652,7 @@ def_var_dump_rvalue(Arena *scratch, Config *config, Variable_Handle dst, String_
                 case ConfigLayoutType_Unset:
                 {
                     if (implicit_allowed){
-                        sub_l_value = vars_save_string(push_stringf(scratch, "%d", implicit_index));
+                        sub_l_value = vars_save_string(push_u8_stringf(scratch, "%d", implicit_index));
                     }
                 }break;
 
@@ -665,7 +665,7 @@ def_var_dump_rvalue(Arena *scratch, Config *config, Variable_Handle dst, String_
                 case ConfigLayoutType_Integer:
                 {
                     implicit_allowed = false;
-                    sub_l_value = vars_save_string(push_stringf(scratch, "%d", node->l.integer));
+                    sub_l_value = vars_save_string(push_u8_stringf(scratch, "%d", node->l.integer));
                 }break;
             }
 
@@ -699,7 +699,7 @@ def_fill_var_from_config(Arena *scratch, Variable_Handle parent, String_ID key, 
 
         if (config->version != 0){
             String_ID version_key = vars_save_string(string_u8_litexpr("version"));
-            String_ID version_value = vars_save_string(push_stringf(scratch, "%d", *config->version));
+            String_ID version_value = vars_save_string(push_u8_stringf(scratch, "%d", *config->version));
             vars_new_variable(parent, version_key, version_value);
         }
 
@@ -711,7 +711,7 @@ def_fill_var_from_config(Arena *scratch, Variable_Handle parent, String_ID key, 
             if (l != 0){
                 String_Const_u8 string = l->identifier;
                 if (l->index != 0){
-                    string = push_stringf(scratch, "%.*s.%d", string_expand(string), l->index);
+                    string = push_u8_stringf(scratch, "%.*s.%d", string_expand(string), l->index);
                 }
                 l_value = vars_save_string(string);
             }
