@@ -739,10 +739,13 @@ git_text_branch(Arena *arena, Git_State *git, Git_Branch *branch){
 }
 
 function String_Const_u8
-git_text_worktree(Arena *arena, Git_State *, Git_Branch *worktree){
-    String_Const_u8 head = push_u8_stringf(arena, "%.*s\n%.*s  %.*s%s%.*s\n\n", string_expand(worktree->name), string_expand(worktree->subject),
-                                           string_expand(worktree->oid), (worktree->track.size > 0) ? "  (" : "", string_expand(worktree->track));
-    char *path = (char*)push_string_copy(arena, worktree->name).str;
+git_text_branch_head(Arena *arena, Git_Branch *branch){
+    return(push_u8_stringf(arena, "%.*s\n%.*s  %.*s%s%.*s\n\n", string_expand(branch->name), string_expand(branch->subject),
+                           string_expand(branch->oid), (branch->track.size > 0) ? "  (" : "", string_expand(branch->track)));
+}
+
+function String_Const_u8
+git_text_status_at(Arena *arena, String_Const_u8 head, char *path){
     Git_Output output = {};
     String_Const_u8 status = {};
     char *args[] = {(char*)"status", (char*)"--short", (char*)"--branch", 0};
@@ -757,24 +760,20 @@ git_text_worktree(Arena *arena, Git_State *, Git_Branch *worktree){
 }
 
 function String_Const_u8
+git_text_worktree(Arena *arena, Git_State *, Git_Branch *worktree){
+    String_Const_u8 head = git_text_branch_head(arena, worktree);
+    char *path = (char*)push_string_copy(arena, worktree->name).str;
+    return(git_text_status_at(arena, head, path));
+}
+
+function String_Const_u8
 git_text_submodule(Arena *arena, Git_State *git, Git_Branch *submodule){
     if (submodule->track.size > 0 && string_match(submodule->track, string_u8_litexpr("not initialized"))){
         return(push_u8_stringf(arena, "%.*s\nNot initialized. Press u to fetch and check out its commit.\n", string_expand(submodule->name)));
     }
-    String_Const_u8 head = push_u8_stringf(arena, "%.*s\n%.*s  %.*s%s%.*s\n\n", string_expand(submodule->name), string_expand(submodule->subject),
-                                           string_expand(submodule->oid), (submodule->track.size > 0) ? "  (" : "", string_expand(submodule->track));
+    String_Const_u8 head = git_text_branch_head(arena, submodule);
     char *path = (char*)push_u8_stringf(arena, "%.*s/%.*s", string_expand(git->root), string_expand(submodule->name)).str;
-    Git_Output output = {};
-    String_Const_u8 status = {};
-    char *args[] = {(char*)"status", (char*)"--short", (char*)"--branch", 0};
-    if (git_run(path, args, GIT_READ_TIMEOUT_MS, GIT_DIFF_MAX_OUTPUT, 0, &output)){
-        status = push_string_copy(arena, git_output_text(&output));
-    }
-    else{
-        status = push_u8_stringf(arena, "git: %.*s\n", string_expand(git_output_error(&output)));
-    }
-    git_output_free(&output);
-    return(git_text_join(arena, head, "", status));
+    return(git_text_status_at(arena, head, path));
 }
 
 function b32

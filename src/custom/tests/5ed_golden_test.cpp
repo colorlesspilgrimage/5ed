@@ -367,7 +367,7 @@ golden_check_binding_names(Application_Links *app, Arena *arena, String_Const_u8
             }
             for (i32 m = 0; m < 9; m += 1){
                 String_Const_u8 mod = {};
-                String_Const_u8 mod_name = push_stringf(arena, "mod_%i", m);
+                String_Const_u8 mod_name = push_u8_stringf(arena, "mod_%i", m);
                 if (config_compound_string_member(parsed, item.compound, mod_name, 2 + m, &mod) &&
                     dynamic_binding_key_code_from_string(mod) == 0){
                     GOLDEN_FAIL("bindings.5ed: unknown modifier \"%.*s\" for %.*s", string_expand(mod), string_expand(cmd));

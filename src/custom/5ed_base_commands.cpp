@@ -388,28 +388,26 @@ CUSTOM_COMMAND_SIG(select_all)
     no_mark_snap_to_cursor(app, view);
 }
 
-CUSTOM_COMMAND_SIG(to_uppercase)
-{
+function void
+change_case_of_range(Application_Links *app, b32 upper){
     View_ID view = get_active_view(app, Access_ReadWriteVisible);
     Buffer_ID buffer = view_get_buffer(app, view, Access_ReadWriteVisible);
     Range_i64 range = get_view_range(app, view);
     Scratch_Block scratch(app);
     String_Const_u8 string = push_buffer_range(app, scratch, buffer, range);
-    string = string_mod_upper(string);
+    string = upper ? string_mod_upper(string) : string_mod_lower(string);
     buffer_replace_range(app, buffer, range, string);
     view_set_cursor_and_preferred_x(app, view, seek_pos(range.max));
 }
 
+CUSTOM_COMMAND_SIG(to_uppercase)
+{
+    change_case_of_range(app, true);
+}
+
 CUSTOM_COMMAND_SIG(to_lowercase)
 {
-    View_ID view = get_active_view(app, Access_ReadWriteVisible);
-    Buffer_ID buffer = view_get_buffer(app, view, Access_ReadWriteVisible);
-    Range_i64 range = get_view_range(app, view);
-    Scratch_Block scratch(app);
-    String_Const_u8 string = push_buffer_range(app, scratch, buffer, range);
-    string = string_mod_lower(string);
-    buffer_replace_range(app, buffer, range, string);
-    view_set_cursor_and_preferred_x(app, view, seek_pos(range.max));
+    change_case_of_range(app, false);
 }
 
 typedef i32 Clean_All_Lines_Mode;

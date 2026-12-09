@@ -8,7 +8,7 @@ prj_pattern_list_from_extension_array(Arena *arena, String8Array list){
         sll_queue_push(result.first, result.last, node);
         result.count += 1;
 
-        String8 str = push_stringf(arena, "*.%.*s", string_expand(list.vals[i]));
+        String8 str = push_u8_stringf(arena, "*.%.*s", string_expand(list.vals[i]));
         node->pattern.absolutes = string_split_wildcards(arena, str);
     }
     return(result);
@@ -474,7 +474,7 @@ prj_exec_command_name(Application_Links *app, String8 cmd_name){
 function void
 prj_exec_command_fkey_index(Application_Links *app, i32 fkey_index){
     Scratch_Block scratch(app);
-    String8 fkey_index_str = push_stringf(scratch, "F%d", fkey_index + 1);
+    String8 fkey_index_str = push_u8_stringf(scratch, "F%d", fkey_index + 1);
     String_ID fkey_index_id = vars_save_string(fkey_index_str);
 
     Variable_Handle cmd_name_var = vars_get_nil();
@@ -712,7 +712,7 @@ CUSTOM_COMMAND_SIG(project_reprint)
         Scratch_Block scratch(app);
         String8 prj_full_path = prj_full_file_path_from_project(scratch, prj_var);
         prj_full_path = push_string_copy(scratch, prj_full_path);
-        String8 message = push_stringf(scratch, "Reprinting project file: %.*s\n", string_expand(prj_full_path));
+        String8 message = push_u8_stringf(scratch, "Reprinting project file: %.*s\n", string_expand(prj_full_path));
         print_message(app, message);
 
         String8List prj_string = {};

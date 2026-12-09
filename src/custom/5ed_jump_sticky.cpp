@@ -335,8 +335,8 @@ get_index_exact_from_list(Application_Links *app, Marker_List *list, i64 line){
     return(result);
 }
 
-CUSTOM_COMMAND_SIG(goto_jump_at_cursor)
-{
+internal void
+goto_jump_at_cursor_impl(Application_Links *app, b32 same_panel){
     Heap *heap = &global_heap;
 
     View_ID view = get_active_view(app, Access_ReadVisible);
@@ -352,37 +352,26 @@ CUSTOM_COMMAND_SIG(goto_jump_at_cursor)
         ID_Pos_Jump_Location location = {};
         if (get_jump_from_list(app, list, list_index, &location)){
             if (get_jump_buffer(app, &buffer, &location)){
-                change_active_panel(app);
-                View_ID target_view = get_active_view(app, Access_Always);
-                switch_to_existing_view(app, target_view, buffer);
+                View_ID target_view = view;
+                if (!same_panel){
+                    change_active_panel(app);
+                    target_view = get_active_view(app, Access_Always);
+                    switch_to_existing_view(app, target_view, buffer);
+                }
                 jump_to_location(app, target_view, buffer, seek_pos(location.pos));
             }
         }
     }
 }
 
+CUSTOM_COMMAND_SIG(goto_jump_at_cursor)
+{
+    goto_jump_at_cursor_impl(app, false);
+}
+
 CUSTOM_COMMAND_SIG(goto_jump_at_cursor_same_panel)
 {
-    Heap *heap = &global_heap;
-
-    View_ID view = get_active_view(app, Access_ReadVisible);
-    Buffer_ID buffer = view_get_buffer(app, view, Access_ReadVisible);
-
-    Marker_List *list = get_or_make_list_for_buffer(app, heap, buffer);
-
-    i64 pos = view_get_cursor_pos(app, view);
-    Buffer_Cursor cursor = buffer_compute_cursor(app, buffer, seek_pos(pos));
-
-    i32 list_index = get_index_exact_from_list(app, list, cursor.line);
-
-    if (list_index >= 0){
-        ID_Pos_Jump_Location location = {};
-        if (get_jump_from_list(app, list, list_index, &location)){
-            if (get_jump_buffer(app, &buffer, &location)){
-                jump_to_location(app, view, buffer, seek_pos(location.pos));
-            }
-        }
-    }
+    goto_jump_at_cursor_impl(app, true);
 }
 
 internal void
@@ -510,14 +499,14 @@ CUSTOM_COMMAND_SIG(goto_first_jump_same_panel_sticky)
     }
 }
 
-CUSTOM_COMMAND_SIG(if_read_only_goto_position)
-{
+internal void
+if_read_only_goto_position_impl(Application_Links *app, b32 same_panel){
     View_ID view = get_active_view(app, Access_ReadVisible);
     Buffer_ID buffer = view_get_buffer(app, view, Access_ReadWriteVisible);
     if (buffer == 0){
         buffer = view_get_buffer(app, view, Access_ReadVisible);
         if (buffer != 0){
-            goto_jump_at_cursor(app);
+            goto_jump_at_cursor_impl(app, same_panel);
             lock_jump_buffer(app, buffer);
         }
     }
@@ -526,20 +515,14 @@ CUSTOM_COMMAND_SIG(if_read_only_goto_position)
     }
 }
 
+CUSTOM_COMMAND_SIG(if_read_only_goto_position)
+{
+    if_read_only_goto_position_impl(app, false);
+}
+
 CUSTOM_COMMAND_SIG(if_read_only_goto_position_same_panel)
 {
-    View_ID view = get_active_view(app, Access_ReadVisible);
-    Buffer_ID buffer = view_get_buffer(app, view, Access_ReadWriteVisible);
-    if (buffer == 0){
-        buffer = view_get_buffer(app, view, Access_ReadVisible);
-        if (buffer != 0){
-            goto_jump_at_cursor_same_panel(app);
-            lock_jump_buffer(app, buffer);
-        }
-    }
-    else{
-        leave_current_input_unhandled(app);
-    }
+    if_read_only_goto_position_impl(app, true);
 }
 
 BUFFER_HOOK_SIG(default_end_buffer);

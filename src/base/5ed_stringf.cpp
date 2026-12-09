@@ -2,7 +2,7 @@
 #include <stdio.h>
 
 String_Const_u8
-push_stringfv(Arena *arena, const char *format, va_list args){
+push_u8_stringfv(Arena *arena, const char *format, va_list args){
     va_list args2;
     va_copy(args2, args);
     i32 size = vsnprintf(0, 0, format, args);
@@ -13,22 +13,10 @@ push_stringfv(Arena *arena, const char *format, va_list args){
     return(result);
 }
 String_Const_u8
-push_stringf(Arena *arena, const char *format, ...){
-    va_list args;
-    va_start(args, format);
-    String_Const_u8 result = push_stringfv(arena, format, args);
-    va_end(args);
-    return(result);
-}
-String_Const_u8
-push_u8_stringfv(Arena *arena, const char *format, va_list args){
-    return(push_stringfv(arena, format, args));
-}
-String_Const_u8
 push_u8_stringf(Arena *arena, const char *format, ...){
     va_list args;
     va_start(args, format);
-    String_Const_u8 result = push_stringfv(arena, format, args);
+    String_Const_u8 result = push_u8_stringfv(arena, format, args);
     va_end(args);
     return(result);
 }

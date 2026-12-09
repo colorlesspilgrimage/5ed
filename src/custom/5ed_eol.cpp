@@ -68,40 +68,31 @@ rewrite_lines_to_lf(Application_Links *app, Buffer_ID buffer){
 	buffer_batch_edit(app, buffer, first);
 }
 
-CUSTOM_COMMAND_SIG(set_eol_mode_to_crlf)
-{
+function void
+set_eol_mode_of_active_buffer(Application_Links *app, Line_Ending_Kind kind){
     View_ID view = get_active_view(app, Access_ReadWriteVisible);
     Buffer_ID buffer = view_get_buffer(app, view, Access_ReadWriteVisible);
     Managed_Scope scope = buffer_get_managed_scope(app, buffer);
     Line_Ending_Kind *eol_setting = scope_attachment(app, scope, buffer_eol_setting,
                                                      Line_Ending_Kind);
     if (eol_setting != 0){
-    *eol_setting = LineEndingKind_CRLF;
+        *eol_setting = kind;
     }
+}
+
+CUSTOM_COMMAND_SIG(set_eol_mode_to_crlf)
+{
+    set_eol_mode_of_active_buffer(app, LineEndingKind_CRLF);
 }
 
 CUSTOM_COMMAND_SIG(set_eol_mode_to_lf)
 {
-    View_ID view = get_active_view(app, Access_ReadWriteVisible);
-    Buffer_ID buffer = view_get_buffer(app, view, Access_ReadWriteVisible);
-    Managed_Scope scope = buffer_get_managed_scope(app, buffer);
-    Line_Ending_Kind *eol_setting = scope_attachment(app, scope, buffer_eol_setting,
-                                                     Line_Ending_Kind);
-    if (eol_setting != 0){
-    *eol_setting = LineEndingKind_LF;
-    }
+    set_eol_mode_of_active_buffer(app, LineEndingKind_LF);
 }
 
 CUSTOM_COMMAND_SIG(set_eol_mode_to_binary)
 {
-    View_ID view = get_active_view(app, Access_ReadWriteVisible);
-    Buffer_ID buffer = view_get_buffer(app, view, Access_ReadWriteVisible);
-    Managed_Scope scope = buffer_get_managed_scope(app, buffer);
-    Line_Ending_Kind *eol_setting = scope_attachment(app, scope, buffer_eol_setting,
-                                                     Line_Ending_Kind);
-    if (eol_setting != 0){
-        *eol_setting = LineEndingKind_Binary;
-    }
+    set_eol_mode_of_active_buffer(app, LineEndingKind_Binary);
 }
 
 CUSTOM_COMMAND_SIG(set_eol_mode_from_contents)
