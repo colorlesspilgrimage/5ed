@@ -51,6 +51,11 @@ X(colors, style_frame_width) \
 X(colors, style_list_roundness) \
 X(colors, style_cursor_roundness) \
 X(colors, style_mark_thickness) \
+X(colors, style_cursor_shape) \
+X(colors, style_cursor_width) \
+X(colors, style_fade_undo_ms) \
+X(colors, style_fade_paste_ms) \
+X(colors, style_fade_reload_ms) \
 X(attachment, view_rewrite_loc) \
 X(attachment, view_next_rewrite_loc) \
 X(attachment, view_paste_index_loc) \

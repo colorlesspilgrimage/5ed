@@ -132,6 +132,11 @@ theme_style_defaults(Color_Table *table, Arena *arena){
         {&style_list_roundness, THEME_STYLE_UNSET},
         {&style_cursor_roundness, THEME_STYLE_UNSET},
         {&style_mark_thickness, THEME_STYLE_UNSET},
+        {&style_cursor_shape, 0},
+        {&style_cursor_width, 2},
+        {&style_fade_undo_ms, 330},
+        {&style_fade_paste_ms, 667},
+        {&style_fade_reload_ms, 1500},
     };
     for (i32 i = 0; i < (i32)(sizeof(defaults)/sizeof(defaults[0])); i += 1){
         u64 id = *defaults[i].id;
@@ -148,6 +153,12 @@ theme_style(Managed_ID id, i32 min, i32 max, i32 fallback){
         return(fallback);
     }
     return(clamp(min, (i32)Min(value, (u32)max), max));
+}
+
+// The time of a fade, from a style property in milliseconds. 0 means no fade.
+function f32
+theme_fade_seconds(Managed_ID id){
+    return((f32)theme_style(id, 0, 5000, 0)*0.001f);
 }
 
 function f32

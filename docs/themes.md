@@ -27,7 +27,7 @@ To try a theme file without restarting, open it in 5ed and run `load_theme_curre
 
 ## Style
 
-A theme can also set the size of things. Each entry is a whole number of pixels, written like a color name: `style_panel_border = 3;`. A theme that does not set one gets the value in the table, which is how 5ed looks without a theme. A number outside the range is changed to the nearest end of the range.
+A theme can also set the size of things. Each entry is a whole number (pixels, unless the table says otherwise), written like a color name: `style_panel_border = 3;`. A theme that does not set one gets the value in the table, which is how 5ed looks without a theme. A number outside the range is changed to the nearest end of the range.
 
 | Name | What it is | Default | Range |
 | --- | --- | --- | --- |
@@ -41,8 +41,13 @@ A theme can also set the size of things. Each entry is a whole number of pixels,
 | `style_list_roundness` | Rounding of the corners of a lister item, in percent of its height | the config `lister_roundness` | 0 to 100 |
 | `style_cursor_roundness` | Rounding of the cursor, in percent of the width of a character | the config `cursor_roundness` | 0 to 100 |
 | `style_mark_thickness` | Thickness of the line of the mark and the cursor outline | the config `mark_thickness` | 0 to 16 |
+| `style_cursor_shape` | The cursor of the active panel in the 5ed mode: 0 a block, 1 a bar on the left of the character, 2 a line under it | 0 | 0 to 2 |
+| `style_cursor_width` | Thickness of the bar or the line under (not used by the block) | 2 | 1 to 8 |
+| `style_fade_undo_ms` | How long the text that undo or redo changed stays marked, in milliseconds (0 turns it off) | 330 | 0 to 5000 |
+| `style_fade_paste_ms` | The same for pasted text | 667 | 0 to 5000 |
+| `style_fade_reload_ms` | The same for the lines that a reload of a changed file brought in | 1500 | 0 to 5000 |
 
-The last three have no value of their own. A theme that sets one replaces the config value; a theme that does not leaves the config in use.
+The three rows whose default is a config key (`style_list_roundness`, `style_cursor_roundness`, `style_mark_thickness`) have no value of their own. A theme that sets one replaces the config value; a theme that does not leaves the config in use. The cursor shape is for the 5ed mode; the notepad mode keeps its thin bar.
 
 ## Version
 

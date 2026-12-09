@@ -744,10 +744,10 @@ parse theme-wombat.5ed
   }
   defcolor_line_numbers_back[0] = int -14671840 (0xFF202020)
   defcolor_line_numbers_text[0] = int -9211801 (0xFF737067)
-color ids 48
+color ids 53
 themes 11
 theme (built-in default)
-  count 49
+  count 54
   0 <unnamed> = 0xFF90B080
   1 defcolor_bar = 0xFF888888
   2 defcolor_base = 0xFF000000
@@ -797,8 +797,13 @@ theme (built-in default)
   46 style_list_roundness = 0xFFFFFFFF
   47 style_cursor_roundness = 0xFFFFFFFF
   48 style_mark_thickness = 0xFFFFFFFF
+  49 style_cursor_shape = 0x00000000
+  50 style_cursor_width = 0x00000002
+  51 style_fade_undo_ms = 0x0000014A
+  52 style_fade_paste_ms = 0x0000029B
+  53 style_fade_reload_ms = 0x000005DC
 theme theme-5ed
-  count 49
+  count 54
   0 <unnamed> = 0xFF990099
   1 defcolor_bar = 0xFF888888
   2 defcolor_base = 0xFF000000
@@ -848,8 +853,13 @@ theme theme-5ed
   46 style_list_roundness = 0xFFFFFFFF
   47 style_cursor_roundness = 0xFFFFFFFF
   48 style_mark_thickness = 0xFFFFFFFF
+  49 style_cursor_shape = 0x00000000
+  50 style_cursor_width = 0x00000002
+  51 style_fade_undo_ms = 0x0000014A
+  52 style_fade_paste_ms = 0x0000029B
+  53 style_fade_reload_ms = 0x000005DC
 theme theme-fleury
-  count 49
+  count 54
   0 <unnamed> = 0xFF990099
   1 defcolor_bar = 0xFF000000
   2 defcolor_base = 0xFFFCAA05
@@ -899,8 +909,13 @@ theme theme-fleury
   46 style_list_roundness = 0xFFFFFFFF
   47 style_cursor_roundness = 0xFFFFFFFF
   48 style_mark_thickness = 0xFFFFFFFF
+  49 style_cursor_shape = 0x00000000
+  50 style_cursor_width = 0x00000002
+  51 style_fade_undo_ms = 0x0000014A
+  52 style_fade_paste_ms = 0x0000029B
+  53 style_fade_reload_ms = 0x000005DC
 theme theme-handmade-hero
-  count 49
+  count 54
   0 <unnamed> = 0xFF990099
   1 defcolor_bar = 0xFFCACACA
   2 defcolor_base = 0xFF000000
@@ -950,8 +965,13 @@ theme theme-handmade-hero
   46 style_list_roundness = 0xFFFFFFFF
   47 style_cursor_roundness = 0xFFFFFFFF
   48 style_mark_thickness = 0xFFFFFFFF
+  49 style_cursor_shape = 0x00000000
+  50 style_cursor_width = 0x00000002
+  51 style_fade_undo_ms = 0x0000014A
+  52 style_fade_paste_ms = 0x0000029B
+  53 style_fade_reload_ms = 0x000005DC
 theme theme-hjortshoej
-  count 49
+  count 54
   0 <unnamed> = 0xFF990099
   1 defcolor_bar = 0xFF606060
   2 defcolor_base = 0xFFFFFFFF
@@ -1001,8 +1021,13 @@ theme theme-hjortshoej
   46 style_list_roundness = 0xFFFFFFFF
   47 style_cursor_roundness = 0xFFFFFFFF
   48 style_mark_thickness = 0xFFFFFFFF
+  49 style_cursor_shape = 0x00000000
+  50 style_cursor_width = 0x00000002
+  51 style_fade_undo_ms = 0x0000014A
+  52 style_fade_paste_ms = 0x0000029B
+  53 style_fade_reload_ms = 0x000005DC
 theme theme-midnight
-  count 49
+  count 54
   0 <unnamed> = 0xFF990099
   1 defcolor_bar = 0xFF606060
   2 defcolor_base = 0xFF000000
@@ -1052,8 +1077,13 @@ theme theme-midnight
   46 style_list_roundness = 0xFFFFFFFF
   47 style_cursor_roundness = 0xFFFFFFFF
   48 style_mark_thickness = 0xFFFFFFFF
+  49 style_cursor_shape = 0x00000000
+  50 style_cursor_width = 0x00000002
+  51 style_fade_undo_ms = 0x0000014A
+  52 style_fade_paste_ms = 0x0000029B
+  53 style_fade_reload_ms = 0x000005DC
 theme theme-stb-dark
-  count 49
+  count 54
   0 <unnamed> = 0xFF990099
   1 defcolor_bar = 0xFF606060
   2 defcolor_base = 0xFF000000
@@ -1103,8 +1133,13 @@ theme theme-stb-dark
   46 style_list_roundness = 0xFFFFFFFF
   47 style_cursor_roundness = 0xFFFFFFFF
   48 style_mark_thickness = 0xFFFFFFFF
+  49 style_cursor_shape = 0x00000000
+  50 style_cursor_width = 0x00000002
+  51 style_fade_undo_ms = 0x0000014A
+  52 style_fade_paste_ms = 0x0000029B
+  53 style_fade_reload_ms = 0x000005DC
 theme theme-stb
-  count 49
+  count 54
   0 <unnamed> = 0xFF990099
   1 defcolor_bar = 0xFF606060
   2 defcolor_base = 0xFF000000
@@ -1154,8 +1189,13 @@ theme theme-stb
   46 style_list_roundness = 0xFFFFFFFF
   47 style_cursor_roundness = 0xFFFFFFFF
   48 style_mark_thickness = 0xFFFFFFFF
+  49 style_cursor_shape = 0x00000000
+  50 style_cursor_width = 0x00000002
+  51 style_fade_undo_ms = 0x0000014A
+  52 style_fade_paste_ms = 0x0000029B
+  53 style_fade_reload_ms = 0x000005DC
 theme theme-strange
-  count 49
+  count 54
   0 <unnamed> = 0xFF990099
   1 defcolor_bar = 0xFF9A99E7
   2 defcolor_base = 0xFF000000
@@ -1205,8 +1245,13 @@ theme theme-strange
   46 style_list_roundness = 0xFFFFFFFF
   47 style_cursor_roundness = 0xFFFFFFFF
   48 style_mark_thickness = 0xFFFFFFFF
+  49 style_cursor_shape = 0x00000000
+  50 style_cursor_width = 0x00000002
+  51 style_fade_undo_ms = 0x0000014A
+  52 style_fade_paste_ms = 0x0000029B
+  53 style_fade_reload_ms = 0x000005DC
 theme theme-sunlight
-  count 49
+  count 54
   0 <unnamed> = 0xFF990099
   1 defcolor_bar = 0xFF909090
   2 defcolor_base = 0xFFFFFFFF
@@ -1256,8 +1301,13 @@ theme theme-sunlight
   46 style_list_roundness = 0xFFFFFFFF
   47 style_cursor_roundness = 0xFFFFFFFF
   48 style_mark_thickness = 0xFFFFFFFF
+  49 style_cursor_shape = 0x00000000
+  50 style_cursor_width = 0x00000002
+  51 style_fade_undo_ms = 0x0000014A
+  52 style_fade_paste_ms = 0x0000029B
+  53 style_fade_reload_ms = 0x000005DC
 theme theme-twilight
-  count 49
+  count 54
   0 <unnamed> = 0xFF990099
   1 defcolor_bar = 0xFF315E68
   2 defcolor_base = 0xFF000000
@@ -1307,8 +1357,13 @@ theme theme-twilight
   46 style_list_roundness = 0xFFFFFFFF
   47 style_cursor_roundness = 0xFFFFFFFF
   48 style_mark_thickness = 0xFFFFFFFF
+  49 style_cursor_shape = 0x00000000
+  50 style_cursor_width = 0x00000002
+  51 style_fade_undo_ms = 0x0000014A
+  52 style_fade_paste_ms = 0x0000029B
+  53 style_fade_reload_ms = 0x000005DC
 theme theme-wombat
-  count 49
+  count 54
   0 <unnamed> = 0xFF990099
   1 defcolor_bar = 0xFF888888
   2 defcolor_base = 0xFF000000
@@ -1358,3 +1413,8 @@ theme theme-wombat
   46 style_list_roundness = 0xFFFFFFFF
   47 style_cursor_roundness = 0xFFFFFFFF
   48 style_mark_thickness = 0xFFFFFFFF
+  49 style_cursor_shape = 0x00000000
+  50 style_cursor_width = 0x00000002
+  51 style_fade_undo_ms = 0x0000014A
+  52 style_fade_paste_ms = 0x0000029B
+  53 style_fade_reload_ms = 0x000005DC

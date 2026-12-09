@@ -9,6 +9,15 @@ CUSTOM_COMMAND_SIG(clipboard_record_clip)
     }
 }
 
+// The fade of text that was just pasted, as long as the theme says (none for 0).
+function void
+post_paste_fade(Application_Links *app, Buffer_ID buffer, Range_i64 range, ARGB_Color color){
+    f32 seconds = theme_fade_seconds(style_fade_paste_ms);
+    if (seconds > 0.f){
+        buffer_post_fade(app, buffer, seconds, range, color);
+    }
+}
+
 function b32
 clipboard_post_buffer_range(Application_Links *app, i32 clipboard_index, Buffer_ID buffer, Range_i64 range){
     b32 success = false;
@@ -145,7 +154,7 @@ CUSTOM_COMMAND_SIG(paste)
                 view_set_cursor_and_preferred_x(app, view, seek_pos(pos + (i32)string.size));
                 
                 ARGB_Color argb = fcolor_resolve(fcolor_id(defcolor_paste));
-                buffer_post_fade(app, buffer, 0.667f, Ii64_size(pos, string.size), argb);
+                post_paste_fade(app, buffer, Ii64_size(pos, string.size), argb);
             }
         }
     }
@@ -184,7 +193,7 @@ CUSTOM_COMMAND_SIG(paste_next)
                 view_set_cursor_and_preferred_x(app, view, seek_pos(pos + string.size));
                 
                 ARGB_Color argb = fcolor_resolve(fcolor_id(defcolor_paste));
-                buffer_post_fade(app, buffer, 0.667f, Ii64_size(pos, string.size), argb);
+                post_paste_fade(app, buffer, Ii64_size(pos, string.size), argb);
             }
             else{
                 paste(app);
@@ -237,7 +246,7 @@ CUSTOM_COMMAND_SIG(multi_paste)
                 view_set_cursor_and_preferred_x(app, view, seek_pos(range.max + insert_string.size));
                 
                 ARGB_Color argb = fcolor_resolve(fcolor_id(defcolor_paste));
-                buffer_post_fade(app, buffer, 0.667f, Ii64(range.max + 1, range.max + insert_string.size), argb);
+                post_paste_fade(app, buffer, Ii64(range.max + 1, range.max + insert_string.size), argb);
             }
             else{
                 paste(app);
@@ -294,7 +303,7 @@ multi_paste_range(Application_Links *app, View_ID view, Range_i64 range, i32 pas
             view_set_cursor_and_preferred_x(app, view, seek_pos(finish_range.max));
             
             ARGB_Color argb = fcolor_resolve(fcolor_id(defcolor_paste));
-            buffer_post_fade(app, buffer, 0.667f, finish_range, argb);
+            post_paste_fade(app, buffer, finish_range, argb);
         }
     }
     return(finish_range);

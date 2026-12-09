@@ -138,6 +138,26 @@ draw_character_i_bar(Application_Links *app, Text_Layout_ID layout, i64 pos, ARG
     draw_rectangle(app, rect, 0.f, color);
 }
 
+// The cursor of the active view in the 5ed mode: a block, a bar on the left of the character or
+// a line under it, as the theme says.
+function void
+draw_character_cursor(Application_Links *app, Text_Layout_ID layout, i64 pos, f32 roundness, FColor color){
+    i32 shape = theme_style(style_cursor_shape, 0, 2, 0);
+    if (shape == 0){
+        draw_character_block(app, layout, pos, roundness, color);
+        return;
+    }
+    f32 width = theme_style_f32(style_cursor_width, 1, 8);
+    Rect_f32 rect = text_layout_character_on_screen(app, layout, pos);
+    if (shape == 1){
+        rect.x1 = rect.x0 + width;
+    }
+    else{
+        rect.y0 = rect.y1 - width;
+    }
+    draw_rectangle(app, rect, 0.f, fcolor_resolve(color));
+}
+
 function void
 draw_character_i_bar(Application_Links *app, Text_Layout_ID layout, i64 pos, FColor color){
     ARGB_Color argb = fcolor_resolve(color);
@@ -778,10 +798,12 @@ draw_original_5ed_style_cursor_mark_highlight(Application_Links *app, View_ID vi
         i64 cursor_pos = view_get_cursor_pos(app, view_id);
         i64 mark_pos = view_get_mark_pos(app, view_id);
         if (is_active_view){
-            draw_character_block(app, text_layout_id, cursor_pos, roundness,
-                                 fcolor_id(defcolor_cursor, cursor_sub_id));
-            paint_text_color_pos(app, text_layout_id, cursor_pos,
-                                 fcolor_id(defcolor_at_cursor));
+            draw_character_cursor(app, text_layout_id, cursor_pos, roundness,
+                                  fcolor_id(defcolor_cursor, cursor_sub_id));
+            if (theme_style(style_cursor_shape, 0, 2, 0) == 0){
+                paint_text_color_pos(app, text_layout_id, cursor_pos,
+                                     fcolor_id(defcolor_at_cursor));
+            }
             draw_character_wire_frame(app, text_layout_id, mark_pos,
                                       roundness, outline_thickness,
                                       fcolor_id(defcolor_mark));
