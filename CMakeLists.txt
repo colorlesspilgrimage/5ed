@@ -269,6 +269,12 @@ add_executable(test_pty EXCLUDE_FROM_ALL
 target_link_libraries(test_pty PRIVATE 5ed_common)
 
 if(FIVEED_GUI)
+add_executable(test_app EXCLUDE_FROM_ALL
+    src/platform/linux/tests/5ed_app_test.cpp)
+target_compile_definitions(test_app PRIVATE FIVEED_HEADLESS=1 FIVEED_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+target_link_libraries(test_app PRIVATE 5ed_common Freetype::Freetype m)
+add_dependencies(test_app 5ed_runtime_files)
+
 add_executable(test_keysym EXCLUDE_FROM_ALL
     src/platform/linux/tests/5ed_keysym_test.cpp)
 target_link_libraries(test_keysym PRIVATE 5ed_common PkgConfig::FIVEED_WL)
@@ -372,6 +378,19 @@ if(FIVEED_SANITIZE)
 endif()
 
 if(FIVEED_GUI)
+    add_dependencies(build-tests test_app)
+    set(fiveed_app_scenarios
+        save duplicate_line keys reload keep_unsaved quit load_project notepad_like build_jump
+        git_open_and_close git_commit git_branches git_drop_commit git_stage_hunk git_worktrees
+        agent_pane agent_follow agent_touched)
+    foreach(scenario ${fiveed_app_scenarios})
+        add_test(NAME app-${scenario} COMMAND test_app ${scenario})
+        set_tests_properties(app-${scenario} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+        if(FIVEED_SANITIZE)
+            set_tests_properties(app-${scenario} PROPERTIES
+                ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0;UBSAN_OPTIONS=print_stacktrace=1")
+        endif()
+    endforeach()
     add_dependencies(build-tests 5ed test_opengl_context test_shaders test_icon test_keysym test_xkb wlpointer wl_keys)
     add_test(NAME gui-smoke
         COMMAND ${PROJECT_SOURCE_DIR}/scripts/smoke-gui.sh ${CMAKE_BINARY_DIR})
