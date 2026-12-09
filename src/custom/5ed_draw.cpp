@@ -185,17 +185,17 @@ paint_text_color_pos(Application_Links *app, Text_Layout_ID layout, i64 pos, FCo
 
 function Rect_f32_Pair
 layout_file_bar_on_top(Rect_f32 rect, f32 line_height){
-    return(rect_split_top_bottom(rect, line_height + 2.f));
+    return(rect_split_top_bottom(rect, line_height + theme_style_f32(style_bar_padding, 0, 16)));
 }
 
 function Rect_f32_Pair
 layout_query_bar_on_top(Rect_f32 rect, f32 line_height, i32 bar_count){
-    return(rect_split_top_bottom(rect, (line_height + 2.f)*bar_count));
+    return(rect_split_top_bottom(rect, (line_height + theme_style_f32(style_bar_padding, 0, 16))*bar_count));
 }
 
 function Rect_f32_Pair
 layout_line_number_margin(Rect_f32 rect, f32 digit_advance, i64 digit_count){
-    f32 margin_width = (f32)digit_count*digit_advance + 2.f;
+    f32 margin_width = (f32)digit_count*digit_advance + theme_style_f32(style_line_number_padding, 0, 16);
     return(rect_split_left_right(rect, margin_width));
 }
 
@@ -228,7 +228,7 @@ draw_background_and_margin(Application_Links *app, View_ID view, FColor margin, 
 function Rect_f32
 draw_background_and_margin(Application_Links *app, View_ID view, b32 is_active_view){
     FColor margin_color = get_panel_margin_color(is_active_view?UIHighlight_Active:UIHighlight_None);
-    return(draw_background_and_margin(app, view, margin_color, fcolor_id(defcolor_back), 3.f));
+    return(draw_background_and_margin(app, view, margin_color, fcolor_id(defcolor_back), theme_style_f32(style_panel_border, 0, 16)));
 }
 
 function Rect_f32
@@ -291,7 +291,7 @@ draw_file_bar(Application_Links *app, View_ID view_id, Buffer_ID buffer, Face_ID
         push_fancy_string(scratch, &list, pop2_color, str.string);
     }
     
-    Vec2_f32 p = bar.p0 + V2f32(2.f, 2.f);
+    Vec2_f32 p = bar.p0 + V2f32(theme_style_f32(style_bar_text_inset, 0, 16), theme_style_f32(style_bar_text_inset, 0, 16));
     draw_fancy_line(app, face_id, fcolor_zero(), &list, p);
 }
 
@@ -301,7 +301,7 @@ draw_query_bar(Application_Links *app, Query_Bar *query_bar, Face_ID face_id, Re
     Fancy_Line list = {};
     push_fancy_string(scratch, &list, fcolor_id(defcolor_pop1)        , query_bar->prompt);
     push_fancy_string(scratch, &list, fcolor_id(defcolor_text_default), query_bar->string);
-    Vec2_f32 p = bar.p0 + V2f32(2.f, 2.f);
+    Vec2_f32 p = bar.p0 + V2f32(theme_style_f32(style_bar_text_inset, 0, 16), theme_style_f32(style_bar_text_inset, 0, 16));
     draw_fancy_line(app, face_id, fcolor_zero(), &list, p);
 }
 

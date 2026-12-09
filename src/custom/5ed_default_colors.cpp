@@ -108,6 +108,53 @@ make_color_table(Application_Links *app, Arena *arena){
     return(result);
 }
 
+// The non-color look of a theme. A style property is an entry of the color table whose value is
+// one integer, in pixels at scale 1 (the roundness values are percents), so a theme sets it with
+// style_name = 3; and it loads, reloads and switches with the colors. THEME_STYLE_UNSET means the
+// theme does not say, and the config value stays in use.
+#define THEME_STYLE_UNSET 0xFFFFFFFFu
+
+struct Theme_Style_Default{
+    Managed_ID *id;
+    u32 value;
+};
+
+function void
+theme_style_defaults(Color_Table *table, Arena *arena){
+    Theme_Style_Default defaults[] = {
+        {&style_panel_border, 3},
+        {&style_bar_padding, 2},
+        {&style_bar_text_inset, 2},
+        {&style_line_number_padding, 2},
+        {&style_list_border, 3},
+        {&style_list_text_inset, 3},
+        {&style_frame_width, 1},
+        {&style_list_roundness, THEME_STYLE_UNSET},
+        {&style_cursor_roundness, THEME_STYLE_UNSET},
+        {&style_mark_thickness, THEME_STYLE_UNSET},
+    };
+    for (i32 i = 0; i < (i32)(sizeof(defaults)/sizeof(defaults[0])); i += 1){
+        u64 id = *defaults[i].id;
+        table->arrays[id % table->count] = make_colors(arena, defaults[i].value);
+    }
+}
+
+// The value of a style property of the active theme, kept in min..max. With no value in the
+// theme, it is fallback.
+function i32
+theme_style(Managed_ID id, i32 min, i32 max, i32 fallback){
+    u32 value = finalize_color(id, 0);
+    if (value == THEME_STYLE_UNSET){
+        return(fallback);
+    }
+    return(clamp(min, (i32)Min(value, (u32)max), max));
+}
+
+function f32
+theme_style_f32(Managed_ID id, i32 min, i32 max){
+    return((f32)theme_style(id, min, max, min));
+}
+
 function void
 set_default_color_scheme(Application_Links *app){
     if (global_theme_arena.base_allocator == 0){
@@ -157,6 +204,8 @@ set_default_color_scheme(Application_Links *app){
     default_color_table.arrays[defcolor_text_cycle] = make_colors(arena, 0xFFA00000, 0xFF00A000, 0xFF0030B0, 0xFFA0A000);
     default_color_table.arrays[defcolor_line_numbers_back] = make_colors(arena, 0xFF101010);
     default_color_table.arrays[defcolor_line_numbers_text] = make_colors(arena, 0xFF404040);
+    
+    theme_style_defaults(&default_color_table, arena);
     
     active_color_table = default_color_table;
 }

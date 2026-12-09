@@ -29,6 +29,7 @@ new_tree() {
     mkdir -p "$WORK/tree/src/custom"
     cp -r "$ROOT/docs" "$ROOT/ship_files" "$ROOT/scripts" "$ROOT/README.md" "$WORK/tree/"
     cp "$ROOT/src/custom/5ed_command_list.h" "$WORK/tree/src/custom/"
+    cp "$ROOT/src/custom/5ed_managed_ids.h" "$WORK/tree/src/custom/"
 }
 
 # expect_fail <name> <text>: the check must exit 1 and print <text> in a FAIL line.

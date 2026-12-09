@@ -25,6 +25,25 @@ Copy a shipped theme to the `themes/` folder of your config directory and edit i
 
 To try a theme file without restarting, open it in 5ed and run `load_theme_current_buffer`. It adds the theme to the list and switches to it. If the file has errors, they are printed to `*messages*` and nothing changes. `load_themes_hot_directory` loads all themes of the current directory. `clear_all_themes` empties the list.
 
+## Style
+
+A theme can also set the size of things. Each entry is a whole number of pixels, written like a color name: `style_panel_border = 3;`. A theme that does not set one gets the value in the table, which is how 5ed looks without a theme. A number outside the range is changed to the nearest end of the range.
+
+| Name | What it is | Default | Range |
+| --- | --- | --- | --- |
+| `style_panel_border` | The border around each panel | 3 | 0 to 16 |
+| `style_bar_padding` | Extra height of the file bar and query bars, on top of the text | 2 | 0 to 16 |
+| `style_bar_text_inset` | Distance of the bar text from the left and top of the bar | 2 | 0 to 16 |
+| `style_line_number_padding` | Extra width of the line number margin | 2 | 0 to 16 |
+| `style_list_border` | The border of an item in a lister | 3 | 0 to 16 |
+| `style_list_text_inset` | Distance of the text of a lister item from its border | 3 | 0 to 16 |
+| `style_frame_width` | The line of the frames of the git panel boxes | 1 | 1 to 4 |
+| `style_list_roundness` | Rounding of the corners of a lister item, in percent of its height | the config `lister_roundness` | 0 to 100 |
+| `style_cursor_roundness` | Rounding of the cursor, in percent of the width of a character | the config `cursor_roundness` | 0 to 100 |
+| `style_mark_thickness` | Thickness of the line of the mark and the cursor outline | the config `mark_thickness` | 0 to 16 |
+
+The last three have no value of their own. A theme that sets one replaces the config value; a theme that does not leaves the config in use.
+
 ## Version
 
 A theme can start with `version(1);`. A theme with no version line is version 1. A theme with a higher number than this 5ed reads is not loaded: `*messages*` says which version the theme is and which this 5ed reads.

@@ -41,6 +41,16 @@ X(colors, defcolor_back_cycle) \
 X(colors, defcolor_text_cycle) \
 X(colors, defcolor_line_numbers_back) \
 X(colors, defcolor_line_numbers_text) \
+X(colors, style_panel_border) \
+X(colors, style_bar_padding) \
+X(colors, style_bar_text_inset) \
+X(colors, style_line_number_padding) \
+X(colors, style_list_border) \
+X(colors, style_list_text_inset) \
+X(colors, style_frame_width) \
+X(colors, style_list_roundness) \
+X(colors, style_cursor_roundness) \
+X(colors, style_mark_thickness) \
 X(attachment, view_rewrite_loc) \
 X(attachment, view_next_rewrite_loc) \
 X(attachment, view_paste_index_loc) \

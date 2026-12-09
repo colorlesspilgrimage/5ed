@@ -243,7 +243,7 @@ lister_render(Application_Links *app, Frame_Info frame_info, View_ID view){
         y_pos = y.max;
         
         Rect_f32 item_rect = Rf32(x, y);
-        Rect_f32 item_inner = rect_inner(item_rect, 3.f);
+        Rect_f32 item_inner = rect_inner(item_rect, theme_style_f32(style_list_border, 0, 16));
         
         b32 hovered = rect_contains_point(item_rect, m_p);
         UI_Highlight_Level highlight = UIHighlight_None;
@@ -262,7 +262,7 @@ lister_render(Application_Links *app, Frame_Info frame_info, View_ID view){
             highlight = UIHighlight_Hover;
         }
         
-        u64 lister_roundness_100 = def_get_config_u64(app, vars_save_string_lit("lister_roundness"));
+        u64 lister_roundness_100 = theme_style(style_list_roundness, 0, 100, (i32)def_get_config_u64(app, vars_save_string_lit("lister_roundness")));
         f32 roundness = block_height*lister_roundness_100*0.01f;
         draw_rectangle_fcolor(app, item_rect, roundness, get_item_margin_color(highlight));
         draw_rectangle_fcolor(app, item_inner, roundness, get_item_margin_color(highlight, 1));
@@ -272,7 +272,7 @@ lister_render(Application_Links *app, Frame_Info frame_info, View_ID view){
         push_fancy_stringf(scratch, &line, " ");
         push_fancy_string(scratch, &line, fcolor_id(defcolor_pop2), node->status);
         
-        Vec2_f32 p = item_inner.p0 + V2f32(3.f, (block_height - line_height)*0.5f);
+        Vec2_f32 p = item_inner.p0 + V2f32(theme_style_f32(style_list_text_inset, 0, 16), (block_height - line_height)*0.5f);
         draw_fancy_line(app, face_id, fcolor_zero(), &line, p);
     }
     

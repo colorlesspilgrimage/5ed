@@ -898,6 +898,21 @@ if command -v grim > /dev/null 2>&1; then
     sleep 1
     [ "$(pixel)" = 304050 ] || fail "theme reload: a theme of version 99 changed the background to $(pixel)"
     echo "PASS: theme reload: a theme of a newer version changes nothing"
+    # A style property reloads like a color: the border of the panel is 3 pixels, so the pixel at
+    # x=6 is background; with style_panel_border = 12 it is the border (the active margin color).
+    sed -i 's/^defcolor_margin_active *=.*/defcolor_margin_active = 0xFFAA5500;/' "$theme_file"
+    sed -i '/^version(99);/d' "$theme_file"
+    sed -i 's/^defcolor_back *=.*/defcolor_back = 0xFF304050;/' "$theme_file"
+    border_pixel() {
+        grim -g "6,300 1x1" -t ppm - 2> /dev/null | tail -c 3 | od -An -tx1 | tr -d ' \n'
+    }
+    wait_for 20 test "$(border_pixel)" = 304050
+    [ "$(border_pixel)" = 304050 ] || fail "theme style: the pixel at x=6 is $(border_pixel) with the default border, expected 304050"
+    echo 'style_panel_border = 12;' >> "$theme_file"
+    "$BUILD/wl_keys" Shift_L || fail "wl_keys"
+    wait_for 20 test "$(border_pixel)" = aa5500
+    [ "$(border_pixel)" = aa5500 ] || fail "theme style: the pixel at x=6 is $(border_pixel) with style_panel_border = 12, expected aa5500"
+    echo "PASS: theme style: style_panel_border changed the panel border"
     quit_5ed "theme reload"
 else
     echo "SKIP: theme reload: grim is not installed"

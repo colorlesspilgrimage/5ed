@@ -83,6 +83,8 @@ keys_git
 LIST
 # The color names of a theme.
 sed -n 's/^\(defcolor_[a-z_0-9]*\) *=.*/\1/p' "$ROOT/ship_files/themes/theme-5ed.5ed" >> "$TMP/known"
+# The style names of a theme.
+sed -n 's/^X(colors, \(style_[a-z_0-9]*\)).*/\1/p' "$ROOT/src/custom/5ed_managed_ids.h" >> "$TMP/known"
 sort -u "$TMP/known" -o "$TMP/known"
 bad=0
 for page in README getting-started using config bindings themes projects agents git buffers-and-jumps notepad-mode code-index; do
