@@ -479,8 +479,10 @@ buffer_save(Application_Links *app, Buffer_ID buffer_id, String_Const_u8 file_na
             Thread_Context *tctx = app->tctx;
             Scratch_Block scratch(tctx);
             String_Const_u8 name = push_string_copy(scratch, file_name);
-            save_file_to_name(tctx, models, file, name.str);
-            result = true;
+            result = save_file_to_name(tctx, models, file, name.str);
+            if (!result){
+                print_message(app, push_u8_stringf(scratch, "Could not save '%.*s'.\n", string_expand(file_name)));
+            }
         }
     }
 

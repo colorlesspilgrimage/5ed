@@ -24,17 +24,7 @@ CUSTOM_COMMAND_SIG(default_try_exit)
     if (match_core_code(&input, CoreCode_TryExit)){
         b32 do_exit = true;
         if (!allow_immediate_close_without_checking_for_changes){
-            b32 has_unsaved_changes = false;
-            for (Buffer_ID buffer = get_buffer_next(app, 0, Access_Always);
-                 buffer != 0;
-                 buffer = get_buffer_next(app, buffer, Access_Always)){
-                Dirty_State dirty = buffer_get_dirty_state(app, buffer);
-                if (HasFlag(dirty, DirtyState_UnsavedChanges)){
-                    has_unsaved_changes = true;
-                    break;
-                }
-            }
-            if (has_unsaved_changes){
+            if (has_unsaved_buffers(app)){
                 View_ID view = get_active_view(app, Access_Always);
                 do_exit = do_5ed_close_user_check(app, view);
             }

@@ -115,8 +115,8 @@ save_file_to_name(Thread_Context *tctx, Models *models, Editing_File *file, u8 *
         String_Const_u8 saveable_string = buffer_stringify(scratch, buffer, Ii64(0, buffer_size(buffer)));
 
         File_Attributes new_attributes = system_save_file(scratch, (char*)file_name, saveable_string);
-        if (new_attributes.last_write_time > 0 &&
-            using_actual_file_name){
+        result = (new_attributes.last_write_time > 0);
+        if (result && using_actual_file_name){
             file->state.save_state = FileSaveState_SavedWaitingForNotification;
             file_clear_dirty_flags(file);
         }
