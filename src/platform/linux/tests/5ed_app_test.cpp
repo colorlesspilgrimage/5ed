@@ -1,0 +1,518 @@
+#pragma GCC diagnostic ignored "-Wunused-function"
+#define FIVEED_HEADLESS 1
+#include "base/5ed_base.cpp"
+#include "platform/linux/linux_5ed.cpp"
+#include "core/5ed_app_target.cpp"
+#include "custom/5ed_default_bindings.cpp"
+#include "platform/linux/tests/5ed_app_harness.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string>
+#include <vector>
+#include <utility>
+
+global i32 fail_count = 0;
+global i32 check_count = 0;
+
+#define CHECK(cond, ...) do{ \
+check_count += 1; \
+if (!(cond)){ \
+fail_count += 1; \
+printf("FAIL: %s:%d: %s: ", __FILE__, __LINE__, #cond); \
+printf(__VA_ARGS__); \
+printf("\n"); \
+} } while(0)
+
+global std::string work;
+
+internal std::string
+read_text(const std::string &path){
+    std::string result;
+    FILE *f = fopen(path.c_str(), "rb");
+    if (f != 0){
+        char buf[4096];
+        size_t n = 0;
+        while ((n = fread(buf, 1, sizeof(buf), f)) > 0){
+            result.append(buf, n);
+        }
+        fclose(f);
+    }
+    return(result);
+}
+
+internal void
+write_text(const std::string &path, const std::string &text){
+    FILE *f = fopen(path.c_str(), "wb");
+    if (f != 0){
+        fwrite(text.data(), 1, text.size(), f);
+        fclose(f);
+    }
+}
+
+internal void
+keys(std::initializer_list<const char*> specs){
+    for (const char *spec : specs){
+        if (!headless_send(spec)){
+            CHECK(false, "unknown key spec '%s'", spec);
+        }
+    }
+    headless_settle();
+}
+
+internal b32
+file_becomes(const std::string &path, const std::string &text, i32 timeout_ms = 5000){
+    return(headless_wait_until([&](){ return(read_text(path) == text); }, timeout_ms));
+}
+
+internal std::string
+shell_output(const std::string &command){
+    std::string result;
+    FILE *pipe = popen(command.c_str(), "r");
+    if (pipe != 0){
+        char buf[4096];
+        size_t n = 0;
+        while ((n = fread(buf, 1, sizeof(buf), pipe)) > 0){
+            result.append(buf, n);
+        }
+        pclose(pipe);
+    }
+    while (!result.empty() && result.back() == '\n'){
+        result.pop_back();
+    }
+    return(result);
+}
+
+internal b32
+shell(const std::string &command){
+    return(system(command.c_str()) == 0);
+}
+
+internal Application_Links
+test_app_links(void){
+    Application_Links app = {};
+    app.tctx = &linuxvars.tctx;
+    app.cmd_context = linux_base_ptr;
+    return(app);
+}
+
+internal std::string
+buffer_text(const std::string &name){
+    Application_Links app = test_app_links();
+    Scratch_Block scratch(&app);
+    std::string result;
+    String_Const_u8 key = SCu8((u8*)name.c_str(), name.size());
+    Buffer_ID buffer = get_buffer_by_file_name(&app, key, Access_Always);
+    if (buffer == 0){
+        buffer = get_buffer_by_name(&app, key, Access_Always);
+    }
+    if (buffer != 0){
+        String_Const_u8 text = push_whole_buffer(&app, scratch, buffer);
+        result.assign((char*)text.str, (size_t)text.size);
+    }
+    return(result);
+}
+
+internal b32
+some_view_shows(const std::string &name){
+    Application_Links app = test_app_links();
+    Buffer_ID buffer = get_buffer_by_file_name(&app, SCu8((u8*)name.c_str(), name.size()), Access_Always);
+    if (buffer == 0){
+        return(false);
+    }
+    for (View_ID view = get_view_next(&app, 0, Access_Always); view != 0; view = get_view_next(&app, view, Access_Always)){
+        if (view_get_buffer(&app, view, Access_Always) == buffer){
+            return(true);
+        }
+    }
+    return(false);
+}
+
+internal b32
+buffer_becomes(const std::string &name, const std::string &text, i32 timeout_ms = 5000){
+    return(headless_wait_until([&](){ return(buffer_text(name) == text); }, timeout_ms));
+}
+
+internal b32
+buffer_gets(const std::string &name, const std::string &text, i32 timeout_ms = 5000){
+    return(headless_wait_until([&](){ return(buffer_text(name).find(text) != std::string::npos); }, timeout_ms));
+}
+
+internal b32
+command_becomes(const std::string &command, const std::string &output, i32 timeout_ms = 5000){
+    return(headless_wait_until([&](){ return(shell_output(command) == output); }, timeout_ms));
+}
+
+internal std::string
+build_dir(void){
+    char path[4096] = {};
+    ssize_t n = readlink("/proc/self/exe", path, sizeof(path) - 1);
+    std::string result = (n > 0) ? std::string(path, (size_t)n) : std::string();
+    size_t slash = result.rfind('/');
+    return(slash == std::string::npos ? std::string(".") : result.substr(0, slash));
+}
+
+internal void
+write_config(const std::vector<std::pair<std::string, std::string> > &settings, const std::string &agents){
+    std::string text = read_text(build_dir() + "/config.5ed");
+    size_t agents_at = text.find("\nagents = {");
+    if (agents_at != std::string::npos){
+        text.resize(agents_at + 1);
+    }
+    for (size_t i = 0; i < settings.size(); i += 1){
+        std::string key = settings[i].first + " = ";
+        size_t at = text.find("\n" + key);
+        if (at == std::string::npos){
+            CHECK(false, "config.5ed has no setting '%s'", settings[i].first.c_str());
+            continue;
+        }
+        size_t end = text.find('\n', at + 1);
+        text.replace(at + 1, end - at - 1, key + settings[i].second + ";");
+    }
+    text += agents;
+    mkdir((work + "/config/5ed").c_str(), 0700);
+    write_text(work + "/config/5ed/config.5ed", text);
+}
+
+internal void
+start(const std::string &dir, const char *file, const char *second = 0){
+    static char file_arg[1024];
+    static char second_arg[1024];
+    static char *argv[8];
+    int argc = 0;
+    argv[argc++] = (char*)"5ed";
+    argv[argc++] = (char*)"-w";
+    argv[argc++] = (char*)"800";
+    argv[argc++] = (char*)"600";
+    if (file != 0){
+        snprintf(file_arg, sizeof(file_arg), "%s/%s", dir.c_str(), file);
+        argv[argc++] = file_arg;
+    }
+    if (second != 0){
+        snprintf(second_arg, sizeof(second_arg), "%s/%s", dir.c_str(), second);
+        argv[argc++] = second_arg;
+    }
+    argv[argc] = 0;
+    if (chdir(dir.c_str()) != 0){
+        perror("chdir");
+        exit(2);
+    }
+    headless_start(argc, argv);
+}
+
+internal void
+scenario_save(void){
+    write_text(work + "/hello.txt", "abc\n");
+    start(work, "hello.txt");
+    keys({"Z", "ctrl+s"});
+    CHECK(file_becomes(work + "/hello.txt", "Zabc\n"), "hello.txt holds '%s'", read_text(work + "/hello.txt").c_str());
+    CHECK(!headless_closed, "the app ended after the keys");
+}
+
+internal void
+scenario_duplicate_line(void){
+    write_text(work + "/lines.txt", "one\ntwo\n");
+    start(work, "lines.txt");
+    keys({"alt+x", "type:duplicate_line", "Return", "ctrl+s"});
+    CHECK(file_becomes(work + "/lines.txt", "one\none\ntwo\n"), "lines.txt holds '%s'", read_text(work + "/lines.txt").c_str());
+}
+
+internal void
+scenario_keys(void){
+    write_text(work + "/keys.cpp", "abc\ndef\n");
+    start(work, "keys.cpp");
+    keys({"End", "type:1", "Down", "Home", "type:2", "ctrl+l", "Up", "Home", "Delete", "End", "BackSpace",
+          "ctrl+semicolon", "ctrl+z", "ctrl+y", "ctrl+s"});
+    CHECK(file_becomes(work + "/keys.cpp", "abc1\n//de\n2def\n"), "keys.cpp holds '%s'", read_text(work + "/keys.cpp").c_str());
+}
+
+internal void
+scenario_reload(void){
+    write_text(work + "/reload.txt", "abc\n");
+    start(work, "reload.txt");
+    write_text(work + "/reload.txt", "changed on disk\n");
+    headless_wait_ms(2500);
+    keys({"Z", "ctrl+s"});
+    CHECK(file_becomes(work + "/reload.txt", "Zchanged on disk\n"), "reload.txt holds '%s'", read_text(work + "/reload.txt").c_str());
+}
+
+internal void
+scenario_keep_unsaved(void){
+    write_text(work + "/keep.txt", "abc\n");
+    start(work, "keep.txt");
+    keys({"Z"});
+    write_text(work + "/keep.txt", "changed on disk\n");
+    headless_wait_ms(2500);
+    keys({"ctrl+s"});
+    CHECK(file_becomes(work + "/keep.txt", "Zabc\n"), "keep.txt holds '%s'", read_text(work + "/keep.txt").c_str());
+}
+
+internal void
+scenario_quit(void){
+    write_text(work + "/quit.txt", "abc\n");
+    start(work, "quit.txt");
+    headless_request_close();
+    headless_settle();
+    CHECK(headless_closed, "the close request did not end the app");
+}
+
+internal void
+scenario_load_project(void){
+    mkdir((work + "/repo").c_str(), 0700);
+    write_text(work + "/repo/project.5ed", read_text(FIVEED_SOURCE_DIR "/project.5ed"));
+    start(work + "/repo", 0);
+    keys({"alt+x", "type:load_project", "Return"});
+    CHECK(strcmp(headless_title, "5ed project: 5ed") == 0, "the window title is '%s'", headless_title);
+    CHECK(!headless_closed, "the app ended during load_project");
+}
+
+internal void
+scenario_notepad_like(void){
+    write_text(work + "/n.txt", "hello\n");
+    write_config({{"mode", "\"notepad-like\""}}, "");
+    start(work, "n.txt");
+    keys({"shift+Right", "shift+Right", "X", "ctrl+s"});
+    CHECK(file_becomes(work + "/n.txt", "Xllo\n"), "n.txt holds '%s'", read_text(work + "/n.txt").c_str());
+}
+
+internal void
+scenario_build_jump(void){
+    mkdir((work + "/proj").c_str(), 0700);
+    write_text(work + "/proj/target.txt", "one\ntwo\nthree\n");
+    write_text(work + "/proj/main.txt", "main\n");
+    write_text(work + "/proj/build.sh", "#!/bin/sh\necho \"target.txt:2:1: error: example\"\n");
+    chmod((work + "/proj/build.sh").c_str(), 0755);
+    start(work + "/proj", "main.txt");
+    keys({"alt+m"});
+    CHECK(buffer_gets("*compilation*", "target.txt:2:1: error: example"), "the build output is '%s'", buffer_text("*compilation*").c_str());
+    keys({"alt+shift+m", "Z", "ctrl+s"});
+    CHECK(file_becomes(work + "/proj/target.txt", "one\nZtwo\nthree\n"), "target.txt holds '%s'", read_text(work + "/proj/target.txt").c_str());
+}
+
+internal void
+git_environment(void){
+    if (system("command -v git > /dev/null 2>&1") != 0){
+        printf("SKIP: git is not installed\n");
+        exit(77);
+    }
+    setenv("HOME", work.c_str(), 1);
+    setenv("GIT_CONFIG_GLOBAL", "/dev/null", 1);
+    setenv("GIT_AUTHOR_NAME", "Test", 1);
+    setenv("GIT_AUTHOR_EMAIL", "t@example.com", 1);
+    setenv("GIT_COMMITTER_NAME", "Test", 1);
+    setenv("GIT_COMMITTER_EMAIL", "t@example.com", 1);
+}
+
+internal b32
+git_repo(const std::string &dir, const std::string &setup){
+    git_environment();
+    return(shell("mkdir -p " + dir + " && cd " + dir + " && git init -q -b main . && " + setup));
+}
+
+internal void
+scenario_git_open_and_close(void){
+    CHECK(git_repo(work + "/r", "printf 'one\\n' > a.txt && git add a.txt && git commit -q -m first && printf 'two\\n' >> a.txt && printf 'bbb\\n' > b.txt && printf 'ccc\\n' > c.txt"), "could not make the repository");
+    start(work + "/r", "a.txt");
+    keys({"alt+g", "j", "e", "Z", "ctrl+s"});
+    CHECK(file_becomes(work + "/r/b.txt", "Zbbb\n"), "b.txt holds '%s'", read_text(work + "/r/b.txt").c_str());
+    CHECK(read_text(work + "/r/a.txt") == "one\ntwo\n", "a.txt changed");
+    CHECK(read_text(work + "/r/c.txt") == "ccc\n", "c.txt changed");
+    keys({"alt+g", "q", "Y", "ctrl+s"});
+    CHECK(file_becomes(work + "/r/b.txt", "ZYbbb\n"), "after q the editor did not get the key: b.txt holds '%s'", read_text(work + "/r/b.txt").c_str());
+}
+
+internal void
+scenario_git_commit(void){
+    CHECK(git_repo(work + "/r", "printf 'one\\n' > a.txt && git add a.txt && git commit -q -m first && printf 'two\\n' >> a.txt"), "could not make the repository");
+    start(work + "/r", "a.txt");
+    keys({"alt+g", "space"});
+    CHECK(command_becomes("cd " + work + "/r && git diff --cached --name-only", "a.txt"), "space did not stage a.txt");
+    keys({"c", "type:Second commit", "Return"});
+    CHECK(command_becomes("cd " + work + "/r && git log -1 --format=%s", "Second commit"), "the commit box did not commit");
+    CHECK(shell_output("cd " + work + "/r && git status --porcelain").empty(), "the work tree is not clean after the commit");
+}
+
+internal void
+scenario_git_branches(void){
+    git_environment();
+    CHECK(shell("cd " + work + " && git init -q -b main --bare remote.git && git clone -q remote.git clone 2> /dev/null && cd clone && printf 'one\\n' > a.txt && git add a.txt && git commit -q -m first && git push -q origin main"), "could not make the repositories");
+    start(work + "/clone", "a.txt");
+    keys({"alt+g", "3", "n", "type:topic", "Return"});
+    CHECK(command_becomes("cd " + work + "/clone && git branch --show-current", "topic"), "n and a name did not make and check out a branch");
+    keys({"P", "y"});
+    CHECK(command_becomes("git --git-dir=" + work + "/remote.git rev-parse --verify -q refs/heads/topic > /dev/null && echo pushed", "pushed"), "P and y did not push the branch");
+}
+
+internal void
+scenario_git_drop_commit(void){
+    CHECK(git_repo(work + "/r", "for n in one two three; do printf '%s\\n' $n > $n.txt; git add $n.txt; git commit -q -m $n; done"), "could not make the repository");
+    start(work + "/r", "one.txt");
+    keys({"alt+g", "4", "j", "d", "y"});
+    CHECK(command_becomes("cd " + work + "/r && git log --format=%s | tr '\\n' ' '", "three one "), "d and y did not drop the commit");
+}
+
+internal void
+scenario_git_stage_hunk(void){
+    CHECK(git_repo(work + "/r", "seq 1 30 > big.txt && git add big.txt && git commit -q -m base && sed -i -e 's/^2$/two/' -e 's/^28$/twenty-eight/' big.txt"), "could not make the repository");
+    start(work + "/r", "big.txt");
+    keys({"alt+g", "Return", "a", "space"});
+    CHECK(command_becomes("cd " + work + "/r && git diff --cached | grep -c '^+two$'", "1"), "the first hunk is not staged");
+    CHECK(shell_output("cd " + work + "/r && git diff --cached | grep -c twenty-eight") == "0", "the second hunk is staged too");
+}
+
+internal void
+scenario_git_worktrees(void){
+    CHECK(git_repo(work + "/r", "printf 'one\\n' > a.txt && git add a.txt && git commit -q -m first"), "could not make the repository");
+    start(work + "/r", "a.txt");
+    keys({"alt+g", "3", "bracketright", "bracketright", "bracketright", "n", "type:side", "Return"});
+    CHECK(command_becomes("cd " + work + "/r && git worktree list | grep -c side", "1"), "n and a folder did not add a worktree");
+    keys({"j", "d", "y"});
+    CHECK(command_becomes("cd " + work + "/r && git worktree list | grep -c side", "0"), "d and y did not remove the worktree");
+}
+
+internal void
+write_agent_script(const std::string &name, const std::string &body){
+    mkdir((work + "/agent").c_str(), 0700);
+    write_text(work + "/agent/" + name, body);
+    chmod((work + "/agent/" + name).c_str(), 0755);
+}
+
+global const char *agent_sh =
+"#!/bin/sh\n"
+"stty size > \"$AGENT_OUT/size.txt\"\n"
+"echo \"$$\" > \"$AGENT_OUT/pid.txt\"\n"
+"printf 'ready: '\n"
+"read line\n"
+"echo \"$line\" > \"$AGENT_OUT/line.txt\"\n"
+"echo \"edited by the agent\" > \"$AGENT_OUT/${AGENT_FILE:-notes.txt}\"\n"
+"if [ -n \"${AGENT_CREATE:-}\" ]; then\n"
+"    sleep 1\n"
+"    echo \"made by the agent\" > \"$AGENT_OUT/$AGENT_CREATE\"\n"
+"fi\n"
+"sleep 300\n";
+
+internal std::string
+agents_block(const std::string &env){
+    return("agents = {\n    .fake = { .command = \"" + work + "/agent/agent.sh\", .env = { .AGENT_OUT = \"" + work + "/agent\"" + env + " } },\n};\n");
+}
+
+internal void
+scenario_agent_pane(void){
+    write_agent_script("agent.sh", agent_sh);
+    write_text(work + "/agent/notes.txt", "original\n");
+    write_config({}, agents_block(""));
+    start(work + "/agent", "notes.txt");
+    keys({"alt+a", "Return"});
+    CHECK(headless_wait_until([&](){ return(!read_text(work + "/agent/size.txt").empty()); }, 10000), "the program did not start");
+    int rows = 0, cols = 0;
+    sscanf(read_text(work + "/agent/size.txt").c_str(), "%d %d", &rows, &cols);
+    CHECK(cols >= 10 && cols < 80 && rows >= 10 && rows <= 60, "the terminal is %d rows and %d columns, expected a pane of this window (fewer than 80 columns)", rows, cols);
+    keys({"type:hello 5ed", "Return"});
+    CHECK(file_becomes(work + "/agent/line.txt", "hello 5ed\n"), "the program read '%s'", read_text(work + "/agent/line.txt").c_str());
+    CHECK(buffer_becomes(work + "/agent/notes.txt", "edited by the agent\n"), "the editor shows '%s'", buffer_text(work + "/agent/notes.txt").c_str());
+    keys({"ctrl+comma", "Z", "ctrl+s"});
+    CHECK(file_becomes(work + "/agent/notes.txt", "Zedited by the agent\n"), "notes.txt holds '%s'", read_text(work + "/agent/notes.txt").c_str());
+    headless_request_close();
+    headless_settle();
+    CHECK(headless_closed, "the app did not end");
+}
+
+internal void
+scenario_agent_follow(void){
+    write_agent_script("agent.sh", agent_sh);
+    write_text(work + "/agent/a.txt", "aaa\n");
+    write_text(work + "/agent/b.txt", "bbb\n");
+    write_config({{"agent_follow_edits", "true"}}, agents_block(", .AGENT_FILE = \"b.txt\""));
+    mkdir((work + "/agent").c_str(), 0700);
+    start(work + "/agent", "a.txt", "b.txt");
+    keys({"alt+a", "Return"});
+    CHECK(headless_wait_until([&](){ return(!read_text(work + "/agent/size.txt").empty()); }, 10000), "the agent did not start");
+    keys({"type:hello", "Return"});
+    CHECK(buffer_becomes(work + "/agent/b.txt", "edited by the agent\n"), "b.txt in the editor is '%s'", buffer_text(work + "/agent/b.txt").c_str());
+    CHECK(headless_wait_until([&](){ return(some_view_shows(work + "/agent/b.txt")); }, 5000), "no panel shows b.txt");
+    keys({"ctrl+comma", "Z", "ctrl+s"});
+    CHECK(file_becomes(work + "/agent/b.txt", "Zedited by the agent\n"), "b.txt holds '%s' and a.txt holds '%s'", read_text(work + "/agent/b.txt").c_str(), read_text(work + "/agent/a.txt").c_str());
+    CHECK(read_text(work + "/agent/a.txt") == "aaa\n", "a.txt changed");
+}
+
+internal void
+scenario_agent_touched(void){
+    write_agent_script("agent.sh", agent_sh);
+    write_text(work + "/agent/a.txt", "aaa\n");
+    write_config({{"agent_follow_edits", "true"}, {"agent_open_touched_files", "true"}}, agents_block(", .AGENT_FILE = \"a.txt\", .AGENT_CREATE = \"created.txt\""));
+    start(work + "/agent", "a.txt");
+    keys({"alt+a", "Return"});
+    CHECK(headless_wait_until([&](){ return(!read_text(work + "/agent/size.txt").empty()); }, 10000), "the agent did not start");
+    keys({"type:hello", "Return"});
+    CHECK(headless_wait_until([&](){ return(!read_text(work + "/agent/created.txt").empty()); }, 10000), "the agent did not make created.txt");
+    CHECK(buffer_becomes(work + "/agent/created.txt", "made by the agent\n"), "created.txt in the editor is '%s'", buffer_text(work + "/agent/created.txt").c_str());
+    keys({"ctrl+comma", "Z", "ctrl+s"});
+    CHECK(file_becomes(work + "/agent/created.txt", "Zmade by the agent\n"), "created.txt holds '%s'", read_text(work + "/agent/created.txt").c_str());
+}
+
+struct Scenario{
+    const char *name;
+    void (*run)(void);
+};
+
+global Scenario scenarios[] = {
+    {"save", scenario_save},
+    {"duplicate_line", scenario_duplicate_line},
+    {"keys", scenario_keys},
+    {"reload", scenario_reload},
+    {"keep_unsaved", scenario_keep_unsaved},
+    {"quit", scenario_quit},
+    {"load_project", scenario_load_project},
+    {"notepad_like", scenario_notepad_like},
+    {"build_jump", scenario_build_jump},
+    {"git_open_and_close", scenario_git_open_and_close},
+    {"git_commit", scenario_git_commit},
+    {"git_branches", scenario_git_branches},
+    {"git_drop_commit", scenario_git_drop_commit},
+    {"git_stage_hunk", scenario_git_stage_hunk},
+    {"git_worktrees", scenario_git_worktrees},
+    {"agent_pane", scenario_agent_pane},
+    {"agent_follow", scenario_agent_follow},
+    {"agent_touched", scenario_agent_touched},
+};
+
+int
+main(int argc, char **argv){
+    if (argc != 2){
+        printf("usage: test_app <scenario>\n");
+        return(2);
+    }
+    Scenario *found = 0;
+    for (i32 i = 0; i < (i32)ArrayCount(scenarios); i += 1){
+        if (strcmp(scenarios[i].name, argv[1]) == 0){
+            found = &scenarios[i];
+        }
+    }
+    if (found == 0){
+        printf("unknown scenario '%s'\n", argv[1]);
+        return(2);
+    }
+    char templ[] = "/tmp/5ed-app-test.XXXXXX";
+    if (mkdtemp(templ) == 0){
+        perror("mkdtemp");
+        return(2);
+    }
+    work = templ;
+    mkdir((work + "/config").c_str(), 0700);
+    mkdir((work + "/data").c_str(), 0700);
+    setenv("XDG_CONFIG_HOME", (work + "/config").c_str(), 1);
+    setenv("XDG_DATA_HOME", (work + "/data").c_str(), 1);
+
+    found->run();
+
+    std::string cleanup = "rm -rf " + work;
+    if (system(cleanup.c_str()) != 0){
+        printf("could not remove %s\n", work.c_str());
+    }
+    if (fail_count > 0){
+        printf("%s: %d of %d checks failed\n", found->name, fail_count, check_count);
+        return(1);
+    }
+    printf("%s: %d checks passed\n", found->name, check_count);
+    return(0);
+}

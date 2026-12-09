@@ -38,6 +38,7 @@
 
 #define internal static
 
+#ifndef FIVEED_HEADLESS
 #define EGL_NO_X11 1
 #pragma push_macro("global")
 #undef global
@@ -59,6 +60,7 @@
 #endif
 #pragma pop_macro("global")
 #include "platform/opengl/5ed_opengl_context.h"
+#endif
 
 #ifdef INSO_DEBUG
 #define LINUX_FN_DEBUG(fmt, ...) do { \
@@ -295,6 +297,7 @@ internal b32 window_is_fullscreen(void);
 #include "platform/linux/linux_5ed_dirwatch.cpp"
 #include "platform/linux/linux_5ed_run.cpp"
 
+#ifndef FIVEED_HEADLESS
 #include <GL/gl.h>
 #include "platform/opengl/5ed_opengl_defines.h"
 #include "platform/opengl/5ed_opengl_load.h"
@@ -309,6 +312,7 @@ b32
 graphics_fill_texture(Texture_Kind texture_kind, u32 texture, Vec3_i32 p, Vec3_i32 dim, void *data){
     return(gl__fill_texture(texture_kind, texture, p, dim, data));
 }
+#endif
 
 Face*
 font_make_face(Arena* arena, Face_Description* description, f32 scale_factor) {
@@ -345,6 +349,9 @@ linux_window_unwatch_fd(int fd){
     epoll_ctl(linuxvars.epoll, EPOLL_CTL_DEL, fd, 0);
 }
 
+#ifdef FIVEED_HEADLESS
+#include "platform/linux/linux_5ed_headless.cpp"
+#else
 #include "platform/linux/linux_5ed_wayland.cpp"
 
 internal void window_init(int argc, char** argv, Plat_Settings* settings){
@@ -365,6 +372,11 @@ internal void window_swap_buffers(void){ wayland_window_swap_buffers(); }
 internal f32 window_get_scale(void){ return(wayland_window_get_scale()); }
 internal b32 window_set_fullscreen(b32 full_screen){ return(wayland_window_set_fullscreen(full_screen)); }
 internal b32 window_is_fullscreen(void){ return(wayland_window_is_fullscreen()); }
+internal void window_render_frame(void){
+    gl_render(&render_target);
+    window_swap_buffers();
+}
+#endif
 
 #define BENCH_MAX_FRAMES 262144
 struct Bench_Frame {
@@ -522,8 +534,11 @@ linux_epoll_process(struct epoll_event* events, int num_events) {
     return do_step;
 }
 
-int
-main(int argc, char **argv){
+global void *linux_base_ptr;
+global b32 linux_first_step;
+
+internal void
+linux_platform_init(int argc, char **argv){
 
     bench_init();
 
@@ -577,94 +592,115 @@ main(int argc, char **argv){
     system_mutex_acquire(linuxvars.global_frame_mutex);
 
     linux_schedule_step();
-    b32 first_step = true;
+    linux_base_ptr = base_ptr;
+    linux_first_step = true;
+}
+
+internal b32
+linux_wait_for_step(int timeout_ms){
+    if (window_has_pending_events()){
+        window_handle_events();
+    }
+
+    system_mutex_release(linuxvars.global_frame_mutex);
+
+    struct epoll_event events[16];
+    int num_events = epoll_wait(linuxvars.epoll, events, ArrayCount(events), timeout_ms);
+
+    system_mutex_acquire(linuxvars.global_frame_mutex);
+
+    if (num_events == -1){
+        if (errno != EINTR){
+            perror("epoll_wait");
+        }
+        return(false);
+    }
+
+    return(linux_epoll_process(events, num_events));
+}
+
+internal b32
+linux_run_step(void){
+    void *base_ptr = linux_base_ptr;
+    b32 first_step = linux_first_step;
+
+    linuxvars.last_step_time = system_now_time();
+
+    if (first_step || (window_clipboard_needs_poll() && linuxvars.clipboard_catch_all)){
+        window_request_clipboard();
+    }
+
+    Application_Step_Input input = {};
+
+    if (linuxvars.received_new_clipboard && linuxvars.clipboard_catch_all){
+        input.clipboard = linuxvars.clipboard_contents;
+    }
+    linuxvars.received_new_clipboard = false;
+
+    input.first_step = first_step;
+    input.dt = frame_useconds/1000000.f;
+    input.events = linuxvars.input.trans.event_list;
+    input.trying_to_kill = linuxvars.input.trans.trying_to_kill;
+
+    input.mouse.out_of_window = linuxvars.input.pers.mouse_out_of_window;
+    input.mouse.p = linuxvars.input.pers.mouse;
+    input.mouse.l = linuxvars.input.pers.mouse_l;
+    input.mouse.r = linuxvars.input.pers.mouse_r;
+    input.mouse.m = linuxvars.input.pers.mouse_m;
+    input.mouse.press_l = linuxvars.input.trans.mouse_l_press;
+    input.mouse.release_l = linuxvars.input.trans.mouse_l_release;
+    input.mouse.press_r = linuxvars.input.trans.mouse_r_press;
+    input.mouse.release_r = linuxvars.input.trans.mouse_r_release;
+    input.mouse.press_m = linuxvars.input.trans.mouse_m_press;
+    input.mouse.release_m = linuxvars.input.trans.mouse_m_release;
+    input.mouse.wheel = linuxvars.input.trans.mouse_wheel;
+
+    u64 bench_step_start = system_now_time();
+    Application_Step_Result result = app_step(&linuxvars.tctx, &render_target, base_ptr, &input);
+    u64 bench_step_end = system_now_time();
+
+    if (result.perform_kill){
+        return(false);
+    }
+
+    if (result.has_new_title){
+        window_set_title(result.title_string);
+    }
+
+    if (result.mouse_cursor_type != linuxvars.cursor && !linuxvars.input.pers.mouse_l){
+        window_set_cursor(result.mouse_cursor_type);
+        linuxvars.cursor = result.mouse_cursor_type;
+    }
+
+    window_render_frame();
+    bench_frame(bench_step_end - bench_step_start, system_now_time() - bench_step_end);
+
+    if (result.animating){
+        linux_schedule_step();
+    }
+
+    linux_first_step = false;
+
+    linalloc_clear(&linuxvars.frame_arena);
+    block_zero_struct(&linuxvars.input.trans);
+    return(true);
+}
+
+#ifndef FIVEED_HEADLESS
+int
+main(int argc, char **argv){
+    linux_platform_init(argc, argv);
 
     for (;;) {
-
-        if (window_has_pending_events()){
-            window_handle_events();
-        }
-
-        system_mutex_release(linuxvars.global_frame_mutex);
-
-        struct epoll_event events[16];
-        int num_events = epoll_wait(linuxvars.epoll, events, ArrayCount(events), -1);
-
-        system_mutex_acquire(linuxvars.global_frame_mutex);
-
-        if (num_events == -1){
-            if (errno != EINTR){
-                perror("epoll_wait");
-            }
+        if (!linux_wait_for_step(-1)){
             continue;
         }
-
-        if(!linux_epoll_process(events, num_events)) {
-            continue;
-        }
-
-        linuxvars.last_step_time = system_now_time();
-
-        if (first_step || (window_clipboard_needs_poll() && linuxvars.clipboard_catch_all)){
-            window_request_clipboard();
-        }
-
-        Application_Step_Input input = {};
-
-        if (linuxvars.received_new_clipboard && linuxvars.clipboard_catch_all){
-            input.clipboard = linuxvars.clipboard_contents;
-        }
-        linuxvars.received_new_clipboard = false;
-
-        input.first_step = first_step;
-        input.dt = frame_useconds/1000000.f;
-        input.events = linuxvars.input.trans.event_list;
-        input.trying_to_kill = linuxvars.input.trans.trying_to_kill;
-
-        input.mouse.out_of_window = linuxvars.input.pers.mouse_out_of_window;
-        input.mouse.p = linuxvars.input.pers.mouse;
-        input.mouse.l = linuxvars.input.pers.mouse_l;
-        input.mouse.r = linuxvars.input.pers.mouse_r;
-        input.mouse.m = linuxvars.input.pers.mouse_m;
-        input.mouse.press_l = linuxvars.input.trans.mouse_l_press;
-        input.mouse.release_l = linuxvars.input.trans.mouse_l_release;
-        input.mouse.press_r = linuxvars.input.trans.mouse_r_press;
-        input.mouse.release_r = linuxvars.input.trans.mouse_r_release;
-        input.mouse.press_m = linuxvars.input.trans.mouse_m_press;
-        input.mouse.release_m = linuxvars.input.trans.mouse_m_release;
-        input.mouse.wheel = linuxvars.input.trans.mouse_wheel;
-
-        u64 bench_step_start = system_now_time();
-        Application_Step_Result result = app_step(&linuxvars.tctx, &render_target, base_ptr, &input);
-        u64 bench_step_end = system_now_time();
-
-        if (result.perform_kill){
+        if (!linux_run_step()){
             break;
         }
-
-        if (result.has_new_title){
-            window_set_title(result.title_string);
-        }
-
-        if (result.mouse_cursor_type != linuxvars.cursor && !linuxvars.input.pers.mouse_l){
-            window_set_cursor(result.mouse_cursor_type);
-            linuxvars.cursor = result.mouse_cursor_type;
-        }
-
-        gl_render(&render_target);
-        window_swap_buffers();
-        bench_frame(bench_step_end - bench_step_start, system_now_time() - bench_step_end);
-
-        if (result.animating){
-            linux_schedule_step();
-        }
-
-        first_step = false;
-
-        linalloc_clear(&linuxvars.frame_arena);
-        block_zero_struct(&linuxvars.input.trans);
     }
 
     bench_write();
     return 0;
 }
+#endif

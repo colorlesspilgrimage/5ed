@@ -6,7 +6,6 @@ if [ "$#" -ne 1 ]; then
 fi
 
 BUILD=$(cd -- "$1" && pwd)
-SELF=$(cd -- "$(dirname -- "$0")" && pwd)/$(basename -- "$0")
 
 for tool in sway swaymsg; do
     if ! command -v "$tool" > /dev/null 2>&1; then
@@ -175,37 +174,6 @@ else
 fi
 quit_5ed "open file"
 
-printf 'one\ntwo\n' > "$WORK/files/lines.txt"
-start_5ed "$WORK/files" "$WORK/files/lines.txt"
-lines_duplicated() {
-    [ "$(tr '\n' ' ' < "$WORK/files/lines.txt")" = "one one two " ]
-}
-"$BUILD/wl_keys" alt+x type:duplicate_line Return || fail "wl_keys"
-wait_idle
-"$BUILD/wl_keys" ctrl+s || fail "wl_keys"
-wait_for 30 lines_duplicated
-if ! kill -0 "$pid" 2> /dev/null; then
-    fail "5ed ended during duplicate_line"
-fi
-if lines_duplicated; then
-    echo "PASS: command lister ran duplicate_line and Ctrl+S saved the result"
-else
-    fail "lines.txt holds '$(tr '\n' ' ' < "$WORK/files/lines.txt")', expected 'one one two '"
-fi
-quit_5ed "duplicate_line"
-
-ROOT=$(cd -- "$(dirname -- "$SELF")/.." && pwd)
-mkdir -p "$WORK/repo"
-cp "$ROOT/project.5ed" "$WORK/repo/project.5ed"
-start_5ed "$WORK/repo"
-"$BUILD/wl_keys" alt+x type:load_project Return || fail "wl_keys"
-wait_idle
-if ! kill -0 "$pid" 2> /dev/null; then
-    fail "5ed ended during load_project"
-fi
-echo "PASS: load_project ran and 5ed stays running"
-quit_5ed "load_project"
-
 keys_result() {
     printf 'abc1\n//de\n2def\n'
 }
@@ -229,45 +197,10 @@ run_keys() {
     fi
     quit_5ed "$label"
 }
-run_keys "keys by language"
 mkdir -p "$WORK/config/5ed"
 sed 's/^bind_by_physical_key = false;/bind_by_physical_key = true;/' "$BUILD/config.5ed" > "$WORK/config/5ed/config.5ed"
 grep -q '^bind_by_physical_key = true;' "$WORK/config/5ed/config.5ed" || fail "could not set bind_by_physical_key"
 run_keys "keys by physical position"
-
-printf 'abc\n' > "$WORK/files/reload.txt"
-start_5ed "$WORK/files" "$WORK/files/reload.txt"
-printf 'changed on disk\n' > "$WORK/files/reload.txt"
-wait_idle
-sleep 2
-"$BUILD/wl_keys" Z ctrl+s || fail "wl_keys"
-reload_saved() {
-    [ "$(cat "$WORK/files/reload.txt")" = "Zchanged on disk" ]
-}
-wait_for 30 reload_saved
-if ! reload_saved; then
-    fail "reload: reload.txt holds '$(cat "$WORK/files/reload.txt")', expected 'Zchanged on disk'"
-fi
-echo "PASS: reload: a file changed on disk was reloaded into its buffer"
-quit_5ed "reload"
-
-printf 'abc\n' > "$WORK/files/keep.txt"
-start_5ed "$WORK/files" "$WORK/files/keep.txt"
-"$BUILD/wl_keys" Z || fail "wl_keys"
-wait_idle
-printf 'changed on disk\n' > "$WORK/files/keep.txt"
-wait_idle
-sleep 2
-"$BUILD/wl_keys" ctrl+s || fail "wl_keys"
-keep_saved() {
-    [ "$(cat "$WORK/files/keep.txt")" = "Zabc" ]
-}
-wait_for 30 keep_saved
-if ! keep_saved; then
-    fail "reload: keep.txt holds '$(cat "$WORK/files/keep.txt")', expected 'Zabc': unsaved changes were not kept"
-fi
-echo "PASS: reload: a buffer with unsaved changes was not overwritten"
-quit_5ed "keep unsaved"
 
 mkdir -p "$WORK/agent" "$WORK/config/5ed"
 cat > "$WORK/agent/agent.sh" << 'AGENT'
@@ -300,32 +233,6 @@ agent_started() {
     [ -s "$WORK/agent/size.txt" ]
 }
 wait_for 30 agent_started || fail "agent: the program did not start"
-read -r agent_rows agent_cols < "$WORK/agent/size.txt"
-if [ "$agent_cols" -ge 80 ] || [ "$agent_cols" -lt 10 ] || [ "$agent_rows" -lt 10 ] || [ "$agent_rows" -gt 60 ]; then
-    fail "agent: the terminal is $agent_rows rows and $agent_cols columns, expected a pane of this window (fewer than 80 columns)"
-fi
-echo "PASS: agent pane: the program started on a terminal of $agent_rows rows and $agent_cols columns"
-agent_got_line() {
-    [ "$(cat "$WORK/agent/line.txt" 2> /dev/null)" = "hello 5ed" ]
-}
-wait_idle
-"$BUILD/wl_keys" type:hello space type:5ed Return || fail "wl_keys"
-wait_for 30 agent_got_line
-if ! agent_got_line; then
-    fail "agent: the program read '$(cat "$WORK/agent/line.txt" 2> /dev/null)', expected 'hello 5ed'"
-fi
-echo "PASS: agent pane: the keys typed in the pane reached the program"
-wait_idle
-sleep 2
-"$BUILD/wl_keys" ctrl+comma Z ctrl+s || fail "wl_keys"
-agent_edit_shown() {
-    [ "$(cat "$WORK/agent/notes.txt")" = "Zedited by the agent" ]
-}
-wait_for 30 agent_edit_shown
-if ! agent_edit_shown; then
-    fail "agent: notes.txt holds '$(cat "$WORK/agent/notes.txt")', expected 'Zedited by the agent': the editor did not show the agent's edit"
-fi
-echo "PASS: agent pane: the file the agent edited reloaded in the editor panel"
 agent_pid=$(cat "$WORK/agent/pid.txt")
 quit_5ed "agent pane"
 agent_gone() {
@@ -337,73 +244,6 @@ if ! agent_gone; then
     fail "agent: the program is still running after 5ed ended"
 fi
 echo "PASS: agent pane: the program ended with 5ed"
-
-printf 'aaa\n' > "$WORK/agent/a.txt"
-printf 'bbb\n' > "$WORK/agent/b.txt"
-rm -f "$WORK/agent/size.txt" "$WORK/agent/line.txt"
-sed '/^agents = {/,$d;s/^agent_follow_edits = false;/agent_follow_edits = true;/' "$BUILD/config.5ed" > "$WORK/config/5ed/config.5ed"
-cat >> "$WORK/config/5ed/config.5ed" << CONFIG
-agents = {
-    .fake = { .command = "$WORK/agent/agent.sh", .env = { .AGENT_OUT = "$WORK/agent", .AGENT_FILE = "b.txt" } },
-};
-CONFIG
-grep -q '^agent_follow_edits = true;' "$WORK/config/5ed/config.5ed" || fail "could not set agent_follow_edits"
-start_5ed "$WORK/agent" "$WORK/agent/a.txt" "$WORK/agent/b.txt"
-"$BUILD/wl_keys" alt+a || fail "wl_keys"
-wait_idle
-"$BUILD/wl_keys" Return || fail "wl_keys"
-wait_for 30 agent_started || fail "follow: the agent did not start"
-wait_idle
-"$BUILD/wl_keys" type:hello Return || fail "wl_keys"
-wait_for 30 agent_got_line
-wait_idle
-sleep 2
-"$BUILD/wl_keys" ctrl+comma Z ctrl+s || fail "wl_keys"
-follow_b_saved() {
-    [ "$(cat "$WORK/agent/b.txt")" = "Zedited by the agent" ]
-}
-wait_for 30 follow_b_saved
-if ! follow_b_saved; then
-    fail "follow: b.txt holds '$(cat "$WORK/agent/b.txt")' and a.txt holds '$(cat "$WORK/agent/a.txt")', expected b.txt to be 'Zedited by the agent'"
-fi
-if [ "$(cat "$WORK/agent/a.txt")" != "aaa" ]; then
-    fail "follow: a.txt holds '$(cat "$WORK/agent/a.txt")', expected it to stay 'aaa'"
-fi
-echo "PASS: follow: the editor panel showed the file the agent changed"
-quit_5ed "follow"
-
-printf 'aaa\n' > "$WORK/agent/a.txt"
-rm -f "$WORK/agent/created.txt" "$WORK/agent/size.txt" "$WORK/agent/line.txt"
-sed '/^agents = {/,$d;s/^agent_follow_edits = false;/agent_follow_edits = true;/;s/^agent_open_touched_files = false;/agent_open_touched_files = true;/' "$BUILD/config.5ed" > "$WORK/config/5ed/config.5ed"
-cat >> "$WORK/config/5ed/config.5ed" << CONFIG
-agents = {
-    .fake = { .command = "$WORK/agent/agent.sh", .env = { .AGENT_OUT = "$WORK/agent", .AGENT_FILE = "a.txt", .AGENT_CREATE = "created.txt" } },
-};
-CONFIG
-grep -q '^agent_open_touched_files = true;' "$WORK/config/5ed/config.5ed" || fail "could not set agent_open_touched_files"
-start_5ed "$WORK/agent" "$WORK/agent/a.txt"
-"$BUILD/wl_keys" alt+a || fail "wl_keys"
-wait_idle
-"$BUILD/wl_keys" Return || fail "wl_keys"
-wait_for 30 agent_started || fail "touched: the agent did not start"
-wait_idle
-"$BUILD/wl_keys" type:hello Return || fail "wl_keys"
-touched_made() {
-    [ -s "$WORK/agent/created.txt" ]
-}
-wait_for 30 touched_made || fail "touched: the agent did not make created.txt"
-wait_idle
-sleep 2
-"$BUILD/wl_keys" ctrl+comma Z ctrl+s || fail "wl_keys"
-touched_saved() {
-    [ "$(cat "$WORK/agent/created.txt")" = "Zmade by the agent" ]
-}
-wait_for 30 touched_saved
-if ! touched_saved; then
-    fail "touched: created.txt holds '$(cat "$WORK/agent/created.txt")', expected 'Zmade by the agent': the pane did not open the file the agent made"
-fi
-echo "PASS: touched files: the file the agent made was opened and shown"
-quit_5ed "touched files"
 
 cat > "$WORK/agent/mouse.sh" << 'AGENT'
 #!/bin/sh
@@ -535,249 +375,6 @@ esac
 echo "PASS: selection: a drag selected '$part'"
 quit_5ed "selection"
 
-mkdir -p "$WORK/build-proj"
-printf 'one\ntwo\nthree\n' > "$WORK/build-proj/target.txt"
-printf 'main\n' > "$WORK/build-proj/main.txt"
-printf '#!/bin/sh\necho "target.txt:2:1: error: example"\n' > "$WORK/build-proj/build.sh"
-chmod +x "$WORK/build-proj/build.sh"
-start_5ed "$WORK/build-proj" "$WORK/build-proj/main.txt"
-"$BUILD/wl_keys" alt+m || fail "wl_keys"
-wait_idle
-sleep 2
-"$BUILD/wl_keys" alt+shift+m || fail "wl_keys"
-wait_idle
-"$BUILD/wl_keys" Z ctrl+s || fail "wl_keys"
-jump_saved() {
-    [ "$(sed -n 2p "$WORK/build-proj/target.txt")" = "Ztwo" ]
-}
-wait_for 30 jump_saved
-if ! jump_saved; then
-    fail "build and jump: target.txt holds '$(tr '\n' '|' < "$WORK/build-proj/target.txt")', expected line 2 to be 'Ztwo'"
-fi
-echo "PASS: build and jump: Alt+M ran build.sh and Alt+Shift+M went to the file and line it printed"
-quit_5ed "build and jump"
-
-mkdir -p "$WORK/notepad"
-printf 'hello\n' > "$WORK/notepad/n.txt"
-sed 's/^mode = .*/mode = "notepad-like";/' "$BUILD/config.5ed" > "$WORK/config/5ed/config.5ed"
-grep -q '^mode = "notepad-like";' "$WORK/config/5ed/config.5ed" || fail "could not set the mode"
-start_5ed "$WORK/notepad" "$WORK/notepad/n.txt"
-"$BUILD/wl_keys" shift+Right shift+Right X ctrl+s || fail "wl_keys"
-notepad_saved() {
-    [ "$(cat "$WORK/notepad/n.txt")" = "Xllo" ]
-}
-wait_for 30 notepad_saved
-if ! notepad_saved; then
-    fail "notepad-like: n.txt holds '$(cat "$WORK/notepad/n.txt")', expected 'Xllo'"
-fi
-echo "PASS: notepad-like: Shift+Right selected a range and typing replaced it"
-quit_5ed "notepad-like"
-
-export GIT_AUTHOR_NAME=Test GIT_AUTHOR_EMAIL=test@example.com GIT_COMMITTER_NAME=Test GIT_COMMITTER_EMAIL=test@example.com GIT_CONFIG_GLOBAL=/dev/null
-
-if command -v git > /dev/null 2>&1; then
-    mkdir -p "$WORK/gitrepo"
-    (
-        cd "$WORK/gitrepo" || exit 1
-        export HOME=$WORK GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=Test GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=Test GIT_COMMITTER_EMAIL=t@example.com
-        git init -q -b main . && printf 'one\n' > a.txt && git add a.txt && git commit -q -m first && printf 'two\n' >> a.txt
-        printf 'bbb\n' > b.txt
-        printf 'ccc\n' > c.txt
-    ) || fail "git panel: could not make the repository"
-    rm -rf "$WORK/config/5ed"
-    mkdir -p "$WORK/config/5ed"
-    start_5ed "$WORK/gitrepo" "$WORK/gitrepo/a.txt"
-    "$BUILD/wl_keys" alt+g || fail "wl_keys"
-    wait_idle
-    "$BUILD/wl_keys" j e || fail "wl_keys"
-    wait_idle
-    "$BUILD/wl_keys" Z ctrl+s || fail "wl_keys"
-    git_file_saved() {
-        [ "$(cat "$WORK/gitrepo/b.txt")" = "Zbbb" ]
-    }
-    wait_for 30 git_file_saved
-    if ! git_file_saved; then
-        fail "git panel: b.txt holds '$(cat "$WORK/gitrepo/b.txt")', expected 'Zbbb': Return did not open the second file"
-    fi
-    if [ "$(cat "$WORK/gitrepo/a.txt")" != "$(printf 'one\ntwo')" ] || [ "$(cat "$WORK/gitrepo/c.txt")" != "ccc" ]; then
-        fail "git panel: another file changed"
-    fi
-    echo "PASS: git panel: j and Return opened the second file in the editor"
-    "$BUILD/wl_keys" alt+g || fail "wl_keys"
-    wait_idle
-    "$BUILD/wl_keys" q || fail "wl_keys"
-    wait_idle
-    "$BUILD/wl_keys" Y ctrl+s || fail "wl_keys"
-    git_panel_closed() {
-        [ "$(cat "$WORK/gitrepo/b.txt")" = "ZYbbb" ]
-    }
-    wait_for 30 git_panel_closed
-    if ! git_panel_closed; then
-        fail "git panel: after q the editor did not get the key (b.txt holds '$(cat "$WORK/gitrepo/b.txt")')"
-    fi
-    echo "PASS: git panel: Alt+G came back to the panel, q closed it"
-    quit_5ed "git panel"
-else
-    echo "SKIP: git panel: git is not installed"
-fi
-
-if command -v git > /dev/null 2>&1; then
-    mkdir -p "$WORK/gitrepo2"
-    (
-        cd "$WORK/gitrepo2" || exit 1
-        export HOME=$WORK GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=Test GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=Test GIT_COMMITTER_EMAIL=t@example.com
-        git init -q -b main . && printf 'one\n' > a.txt && git add a.txt && git commit -q -m first && printf 'two\n' >> a.txt
-    ) || fail "git commit: could not make the repository"
-    rm -rf "$WORK/config/5ed"
-    mkdir -p "$WORK/config/5ed"
-    start_5ed "$WORK/gitrepo2" "$WORK/gitrepo2/a.txt"
-    "$BUILD/wl_keys" alt+g || fail "wl_keys"
-    wait_idle
-    "$BUILD/wl_keys" space || fail "wl_keys"
-    wait_idle
-    git_staged() {
-        [ "$(cd "$WORK/gitrepo2" && git diff --cached --name-only)" = "a.txt" ]
-    }
-    wait_for 30 git_staged
-    git_staged || fail "git panel: space did not stage a.txt"
-    echo "PASS: git panel: space staged the file"
-    "$BUILD/wl_keys" c || fail "wl_keys"
-    wait_idle
-    "$BUILD/wl_keys" type:Second\ commit Return || fail "wl_keys"
-    git_committed() {
-        [ "$(cd "$WORK/gitrepo2" && git log -1 --format=%s 2> /dev/null)" = "Second commit" ]
-    }
-    wait_for 30 git_committed
-    if ! git_committed; then
-        fail "git panel: the commit box did not commit (log says '$(cd "$WORK/gitrepo2" && git log -1 --format=%s)')"
-    fi
-    if [ -n "$(cd "$WORK/gitrepo2" && git status --porcelain)" ]; then
-        fail "git panel: the work tree is not clean after the commit"
-    fi
-    echo "PASS: git panel: c, the summary and Enter made the commit"
-    quit_5ed "git commit"
-fi
-
-if command -v git > /dev/null 2>&1; then
-    (
-        export HOME=$WORK GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=Test GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=Test GIT_COMMITTER_EMAIL=t@example.com
-        cd "$WORK" || exit 1
-        git init -q -b main --bare gitremote.git && git clone -q gitremote.git gitclone 2> /dev/null || exit 1
-        cd gitclone || exit 1
-        printf 'one\n' > a.txt && git add a.txt && git commit -q -m first && git push -q origin main
-    ) || fail "git branches: could not make the repositories"
-    rm -rf "$WORK/config/5ed"
-    mkdir -p "$WORK/config/5ed"
-    start_5ed "$WORK/gitclone" "$WORK/gitclone/a.txt"
-    "$BUILD/wl_keys" alt+g || fail "wl_keys"
-    wait_idle
-    "$BUILD/wl_keys" 3 n || fail "wl_keys"
-    wait_idle
-    "$BUILD/wl_keys" type:topic Return || fail "wl_keys"
-    git_on_topic() {
-        [ "$(cd "$WORK/gitclone" && git branch --show-current)" = "topic" ]
-    }
-    wait_for 30 git_on_topic
-    git_on_topic || fail "git panel: n and a name did not make and check out a branch"
-    echo "PASS: git panel: n made and checked out a branch"
-    "$BUILD/wl_keys" P || fail "wl_keys"
-    wait_idle
-    "$BUILD/wl_keys" y || fail "wl_keys"
-    git_pushed() {
-        git --git-dir="$WORK/gitremote.git" rev-parse --verify -q refs/heads/topic > /dev/null 2>&1
-    }
-    wait_for 30 git_pushed
-    git_pushed || fail "git panel: P and y did not push the branch"
-    echo "PASS: git panel: P and y pushed the branch"
-    quit_5ed "git branches"
-fi
-
-if command -v git > /dev/null 2>&1; then
-    mkdir -p "$WORK/githist"
-    (
-        cd "$WORK/githist" || exit 1
-        export HOME=$WORK GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=Test GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=Test GIT_COMMITTER_EMAIL=t@example.com
-        git init -q -b main . || exit 1
-        for n in one two three; do printf '%s\n' "$n" > "$n.txt"; git add "$n.txt"; git commit -q -m "$n"; done
-    ) || fail "git history: could not make the repository"
-    rm -rf "$WORK/config/5ed"
-    mkdir -p "$WORK/config/5ed"
-    start_5ed "$WORK/githist" "$WORK/githist/one.txt"
-    "$BUILD/wl_keys" alt+g || fail "wl_keys"
-    wait_idle
-    "$BUILD/wl_keys" 4 j d || fail "wl_keys"
-    wait_idle
-    "$BUILD/wl_keys" y || fail "wl_keys"
-    git_dropped() {
-        [ "$(cd "$WORK/githist" && git log --format=%s 2> /dev/null | tr '\n' ' ')" = "three one " ]
-    }
-    wait_for 30 git_dropped
-    git_dropped || fail "git panel: d and y did not drop the commit (log says '$(cd "$WORK/githist" && git log --format=%s | tr '\n' ' ')')"
-    echo "PASS: git panel: d and y dropped a commit"
-    quit_5ed "git history"
-fi
-
-if command -v git > /dev/null 2>&1; then
-    mkdir -p "$WORK/githunk"
-    (
-        cd "$WORK/githunk" || exit 1
-        export HOME=$WORK GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=Test GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=Test GIT_COMMITTER_EMAIL=t@example.com
-        git init -q -b main . || exit 1
-        seq 1 30 > big.txt && git add big.txt && git commit -q -m base || exit 1
-        sed -i -e 's/^2$/two/' -e 's/^28$/twenty-eight/' big.txt
-    ) || fail "git hunks: could not make the repository"
-    rm -rf "$WORK/config/5ed"
-    mkdir -p "$WORK/config/5ed"
-    start_5ed "$WORK/githunk" "$WORK/githunk/big.txt"
-    "$BUILD/wl_keys" alt+g || fail "wl_keys"
-    wait_idle
-    "$BUILD/wl_keys" Return a space || fail "wl_keys"
-    git_hunk_staged() {
-        local diff
-        diff=$(cd "$WORK/githunk" && git diff --cached 2> /dev/null)
-        case "$diff" in *"+two"*) ;; *) return 1 ;; esac
-        case "$diff" in *"twenty-eight"*) return 1 ;; esac
-        return 0
-    }
-    wait_for 30 git_hunk_staged
-    git_hunk_staged || fail "git panel: a and space did not stage the first hunk only"
-    echo "PASS: git panel: Return, a and space staged one hunk"
-    quit_5ed "git hunks"
-fi
-
-if command -v git > /dev/null 2>&1; then
-    mkdir -p "$WORK/gitwt"
-    (
-        cd "$WORK/gitwt" || exit 1
-        export HOME=$WORK GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=Test GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=Test GIT_COMMITTER_EMAIL=t@example.com
-        git init -q -b main . || exit 1
-        printf 'one\n' > a.txt && git add a.txt && git commit -q -m first || exit 1
-    ) || fail "git worktrees: could not make the repository"
-    rm -rf "$WORK/config/5ed"
-    mkdir -p "$WORK/config/5ed"
-    start_5ed "$WORK/gitwt" "$WORK/gitwt/a.txt"
-    "$BUILD/wl_keys" alt+g || fail "wl_keys"
-    wait_idle
-    "$BUILD/wl_keys" 3 bracketright bracketright bracketright n || fail "wl_keys"
-    wait_idle
-    "$BUILD/wl_keys" type:side Return || fail "wl_keys"
-    git_worktree_added() {
-        (cd "$WORK/gitwt" && git worktree list 2> /dev/null | grep -q 'side')
-    }
-    wait_for 30 git_worktree_added
-    git_worktree_added || fail "git panel: n and a folder did not add a worktree"
-    echo "PASS: git panel: n added a worktree"
-    "$BUILD/wl_keys" j d || fail "wl_keys"
-    wait_idle
-    "$BUILD/wl_keys" y || fail "wl_keys"
-    git_worktree_removed() {
-        ! (cd "$WORK/gitwt" && git worktree list 2> /dev/null | grep -q 'side')
-    }
-    wait_for 30 git_worktree_removed
-    git_worktree_removed || fail "git panel: d and y did not remove the worktree"
-    echo "PASS: git panel: d and y removed the worktree"
-    quit_5ed "git worktrees"
-fi
 
 if command -v grim > /dev/null 2>&1; then
     mkdir -p "$WORK/config/5ed/themes" "$WORK/theme"
