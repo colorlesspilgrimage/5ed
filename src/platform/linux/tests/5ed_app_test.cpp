@@ -249,10 +249,18 @@ internal void
 scenario_reload(void){
     write_text(work + "/reload.txt", "abc\n");
     start(work, "reload.txt");
-    write_text(work + "/reload.txt", "changed on disk\n");
-    headless_wait_ms(2500);
+    std::string path = work + "/reload.txt";
+    write_text(path, "changed on disk\n");
+    CHECK(buffer_becomes(path, "changed on disk\n"), "the first change was not reloaded");
+
+    std::string replacement = work + "/replacement.txt";
+    write_text(replacement, "older from disk\n");
+    timespec old_times[] = {{1000000000, 0}, {1000000000, 0}};
+    CHECK(utimensat(AT_FDCWD, replacement.c_str(), old_times, 0) == 0, "could not set the older timestamp");
+    CHECK(rename(replacement.c_str(), path.c_str()) == 0, "could not replace the file");
+    CHECK(buffer_becomes(path, "older from disk\n"), "the replacement with an older timestamp was not reloaded");
     keys({"Z", "ctrl+s"});
-    CHECK(file_becomes(work + "/reload.txt", "Zchanged on disk\n"), "reload.txt holds '%s'", read_text(work + "/reload.txt").c_str());
+    CHECK(file_becomes(path, "Zolder from disk\n"), "reload.txt holds '%s'", read_text(path).c_str());
 }
 
 internal void
