@@ -452,6 +452,22 @@ agent_pump(Application_Links *app, Agent_Session *session){
     if (got > 0){
         term_feed(&session->term, buffer, got);
     }
+    // Read on while data comes. When the time is up with data still coming, ask for a new frame.
+    b32 more_to_read = false;
+    if (got > 0){
+        u64 start = system_now_time();
+        for (;;){
+            u32 more = system_pty_read(&session->pty, buffer, AGENT_READ_PER_TICK);
+            if (more == 0){
+                break;
+            }
+            term_feed(&session->term, buffer, more);
+            if (system_now_time() - start >= AGENT_READ_BUDGET_US){
+                more_to_read = true;
+                break;
+            }
+        }
+    }
 
     u8 reply[TERM_REPLY_MAX];
     u32 reply_size = term_take_reply(&session->term, reply, sizeof(reply));
@@ -481,7 +497,7 @@ agent_pump(Application_Links *app, Agent_Session *session){
         got = 1;
     }
 
-    if (got == AGENT_READ_PER_TICK){
+    if (got == AGENT_READ_PER_TICK || more_to_read){
         // The epoll event is edge triggered: there may be more and nothing will say so.
         animate_in_n_milliseconds(app, 0);
     }

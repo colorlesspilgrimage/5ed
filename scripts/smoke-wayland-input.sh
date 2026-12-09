@@ -207,6 +207,19 @@ if [ -x "$BUILD/wlpointer" ]; then
     echo "PASS: pointer and cursor"
 fi
 
+# Floats the window of 5ed at 100, 100 and waits until sway says so. The command names the window:
+# without that it acts on the focused one, which on a slow (sanitizer) run is not yet the new
+# window, and then the window stays tiled at the size of the output, where the close button is
+# not where the test clicks.
+place_window() {
+    for _ in $(seq 1 30); do
+        swaymsg '[app_id="5ed"] floating enable, move position 100 100' > /dev/null 2>&1
+        swaymsg -t get_tree 2> /dev/null | tr -d ' \n' | grep -q '"rect":{"x":100,"y":100,"width":712,"height":540}' && return 0
+        sleep 1
+    done
+    return 1
+}
+
 # 8. Decorations. Sway draws them (server side), so the window draws none. With
 # FIVEED_DECORATIONS=client it draws its own: four subsurfaces, a drag of the title bar
 # moves the window, a press on the border resizes it, a double click maximizes, and the
@@ -229,7 +242,7 @@ if [ -x "$BUILD/wlpointer" ]; then
     # A floating window of 712 by 540 (the window and its border) at 100, 100. The window has to
     # be mapped for sway to move it, and a sanitizer build is slow to map it.
     wait_for bash -c 'swaymsg -t get_tree | grep -q "\"app_id\": \"5ed\""' || fail "the window did not appear in sway"
-    swaymsg 'floating enable, move position 100 100' > /dev/null
+    place_window || fail "sway did not float the window at 100, 100"
     wait_quiet "$app_pid"
     seen() { grep -q "$1" "$WORK/app2.log"; }
     # The bar is at y 100 to 134. A press on it asks the compositor to move the window.
@@ -243,7 +256,7 @@ if [ -x "$BUILD/wlpointer" ]; then
     wait_for seen "xdg_toplevel@[0-9]*.set_maximized" || fail "double click: no maximize request"
     echo "PASS: decorations"
     # The close button is the last 42 pixels of the bar (the window is not tiled: 6 pixels of border).
-    swaymsg 'move position 100 100' > /dev/null
+    place_window || fail "sway did not keep the window at 100, 100"
     wait_quiet "$app_pid"
     # Try the click a few times: a slow window may not have the pointer yet (the first press can
     # only enter it).
