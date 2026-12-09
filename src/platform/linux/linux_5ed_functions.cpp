@@ -232,27 +232,109 @@ system_load_close(Plat_Handle handle){
 }
 
 File_Attributes
-system_save_file(Arena* , char* file_name, String_Const_u8 data){
+system_save_file(Arena *scratch, char *file_name, String_Const_u8 data){
     LINUX_FN_DEBUG("%s", file_name);
-    File_Attributes result = {};
-
-    int fd = open(file_name, O_TRUNC|O_WRONLY|O_CREAT, 0666);
-    if (fd != -1) {
-        int bytes_written = write(fd, data.str, data.size);
-        if (bytes_written == -1) {
-            perror("write");
-        } else if (bytes_written >= 0 && (u64)bytes_written == data.size) {
-            struct stat file_stat;
-            if (fstat(fd, &file_stat) == 0){
-                result = linux_file_attributes_from_struct_stat(&file_stat);
-            }
-        }
-        close(fd);
-    } else {
-        perror("open");
+    if (file_name[0] == 0 || file_name[strlen(file_name) - 1] == '/'){
+        errno = EINVAL;
+        perror("save");
+        return(File_Attributes{});
     }
 
-    return result;
+    Temp_Memory_Block temp(scratch);
+    char resolved[PATH_MAX];
+    char *target = file_name;
+    struct stat original = {};
+    b32 exists = (realpath(file_name, resolved) != 0);
+    if (exists){
+        target = resolved;
+        if (stat(target, &original) != 0){
+            perror("save");
+            return(File_Attributes{});
+        }
+        if (!S_ISREG(original.st_mode)){
+            errno = EINVAL;
+            perror("save");
+            return(File_Attributes{});
+        }
+        int fd = open(target, O_WRONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
+        if (fd == -1){
+            perror("save");
+            return(File_Attributes{});
+        }
+        b32 regular = (fstat(fd, &original) == 0 && S_ISREG(original.st_mode));
+        close(fd);
+        if (!regular){
+            return(File_Attributes{});
+        }
+    }
+    else if (errno != ENOENT || lstat(file_name, &original) == 0){
+        perror("save");
+        return(File_Attributes{});
+    }
+
+    // Keep the replacement on the same filesystem and private until it is complete.
+    char *slash = strrchr(target, '/');
+    i32 prefix = (slash == 0) ? 0 : (i32)(slash + 1 - target);
+    char *directory = (char*)push_u8_stringf(scratch, "%.*s.5ed-save.XXXXXX", prefix, target).str;
+    if (mkdtemp(directory) == 0){
+        perror("save");
+        return(File_Attributes{});
+    }
+
+    char *pending = (char*)push_u8_stringf(scratch, "%s/file", directory).str;
+    int fd = open(pending, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, exists ? 0600 : 0666);
+    b32 ok = (fd != -1);
+    struct stat saved = {};
+    if (ok){
+        for (u64 written = 0; written < data.size;){
+            size_t remaining = (size_t)Min(data.size - written, (u64)SSIZE_MAX);
+            ssize_t count = write(fd, data.str + written, remaining);
+            if (count == -1 && errno == EINTR){
+                continue;
+            }
+            if (count <= 0){
+                if (count == 0){
+                    errno = EIO;
+                }
+                ok = false;
+                break;
+            }
+            written += (u64)count;
+        }
+
+        if (ok && exists){
+            ok = (fstat(fd, &saved) == 0);
+            if (ok && (saved.st_uid != original.st_uid || saved.st_gid != original.st_gid)){
+                ok = (fchown(fd, original.st_uid, original.st_gid) == 0);
+            }
+            if (ok){
+                ok = (fchmod(fd, original.st_mode & 0777) == 0);
+            }
+        }
+        if (ok){
+            ok = (fsync(fd) == 0 && fstat(fd, &saved) == 0);
+        }
+
+        int save_error = errno;
+        if (close(fd) != 0 && ok){
+            ok = false;
+            save_error = errno;
+        }
+        errno = save_error;
+    }
+
+    if (ok && exists){
+        ok = (rename(pending, target) == 0);
+    }
+    else if (ok){
+        ok = (renameat2(AT_FDCWD, pending, AT_FDCWD, target, RENAME_NOREPLACE) == 0);
+    }
+    if (!ok){
+        perror("save");
+        unlink(pending);
+    }
+    rmdir(directory);
+    return(ok ? linux_file_attributes_from_struct_stat(&saved) : File_Attributes{});
 }
 
 u64
