@@ -913,6 +913,29 @@ if command -v grim > /dev/null 2>&1; then
     wait_for 20 test "$(border_pixel)" = aa5500
     [ "$(border_pixel)" = aa5500 ] || fail "theme style: the pixel at x=6 is $(border_pixel) with style_panel_border = 12, expected aa5500"
     echo "PASS: theme style: style_panel_border changed the panel border"
+    # The cursor shape. The panel border is 12 here, so the cursor cell is at x 12 to 20 and y 34
+    # to 50. A block covers the point (17,36); a line under the character covers (17,49); a bar on
+    # the left covers (13,36) and neither of the others.
+    pixel_at() {
+        grim -g "$1,$2 1x1" -t ppm - 2> /dev/null | tail -c 3 | od -An -tx1 | tr -d ' \n'
+    }
+    set_cursor_shape() {
+        sed -i '/^style_cursor_shape/d' "$theme_file"
+        echo "style_cursor_shape = $1;" >> "$theme_file"
+        "$BUILD/wl_keys" Shift_L || fail "wl_keys"
+    }
+    wait_for 20 test "$(pixel_at 17 36)" = 00ee00
+    [ "$(pixel_at 17 36)" = 00ee00 ] || fail "cursor shape: the block does not cover (17,36): $(pixel_at 17 36)"
+    set_cursor_shape 2
+    wait_for 20 test "$(pixel_at 17 49)" = 00ee00
+    [ "$(pixel_at 17 49)" = 00ee00 ] || fail "cursor shape: the underline is not at (17,49): $(pixel_at 17 49)"
+    [ "$(pixel_at 17 36)" = 304050 ] || fail "cursor shape: the underline covers (17,36): $(pixel_at 17 36)"
+    set_cursor_shape 1
+    wait_for 20 test "$(pixel_at 17 49)" = 304050
+    [ "$(pixel_at 17 49)" = 304050 ] || fail "cursor shape: the bar covers (17,49): $(pixel_at 17 49)"
+    [ "$(pixel_at 17 36)" = 304050 ] || fail "cursor shape: the bar covers (17,36): $(pixel_at 17 36)"
+    [ "$(pixel_at 13 36)" != 304050 ] || fail "cursor shape: the bar is not at (13,36)"
+    echo "PASS: theme style: style_cursor_shape gives a block, a line under, a bar"
     quit_5ed "theme reload"
 else
     echo "SKIP: theme reload: grim is not installed"

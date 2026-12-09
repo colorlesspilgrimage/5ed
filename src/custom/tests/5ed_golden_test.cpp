@@ -480,12 +480,14 @@ golden_bindings(Application_Links *app, Arena *arena, char *root, char *out_dir)
 // value (kept in range), and the properties with no default say so.
 function void
 golden_theme_style(Application_Links *app, Arena *arena){
-    struct Case{ const char *label; const char *text; i32 border; i32 list_round; i32 cursor_round; };
+    struct Case{ const char *label; const char *text; i32 border; i32 list_round; i32 cursor_round; i32 shape; f32 fade; f32 paste; f32 reload; };
     Case cases[] = {
-        {"no style",       "defcolor_back = 0xFF112233;\n",                      3, -1, -1},
-        {"set",            "style_panel_border = 7;\nstyle_list_roundness = 40;\nstyle_cursor_roundness = 0;\n", 7, 40, 0},
-        {"too big",        "style_panel_border = 500;\nstyle_list_roundness = 900;\n", 16, 100, -1},
-        {"zero",           "style_panel_border = 0;\n",                          0, -1, -1},
+        {"no style",       "defcolor_back = 0xFF112233;\n",                      3, -1, -1, 0, 0.33f, 0.667f, 1.5f},
+        {"set",            "style_panel_border = 7;\nstyle_list_roundness = 40;\nstyle_cursor_roundness = 0;\n", 7, 40, 0, 0, 0.33f, 0.667f, 1.5f},
+        {"too big",        "style_panel_border = 500;\nstyle_list_roundness = 900;\n", 16, 100, -1, 0, 0.33f, 0.667f, 1.5f},
+        {"zero",           "style_panel_border = 0;\n",                          0, -1, -1, 0, 0.33f, 0.667f, 1.5f},
+        {"cursor and fades", "style_cursor_shape = 2;\nstyle_fade_undo_ms = 0;\nstyle_fade_paste_ms = 9000;\nstyle_fade_reload_ms = 250;\n", 3, -1, -1, 2, 0.f, 5.f, 0.25f},
+        {"bad shape",      "style_cursor_shape = 7;\n",                          3, -1, -1, 2, 0.33f, 0.667f, 1.5f},
     };
     for (i32 i = 0; i < (i32)(sizeof(cases)/sizeof(cases[0])); i += 1){
         Case *c = &cases[i];
@@ -505,7 +507,16 @@ golden_theme_style(Application_Links *app, Arena *arena){
         i32 border = theme_style(style_panel_border, 0, 16, -1);
         i32 list_round = theme_style(style_list_roundness, 0, 100, -1);
         i32 cursor_round = theme_style(style_cursor_roundness, 0, 100, -1);
+        i32 shape = theme_style(style_cursor_shape, 0, 2, -1);
+        f32 fade = theme_fade_seconds(style_fade_undo_ms);
+        f32 paste = theme_fade_seconds(style_fade_paste_ms);
+        f32 reload = theme_fade_seconds(style_fade_reload_ms);
         active_color_table = saved;
+        if (shape != c->shape || fade < c->fade - 0.0001f || fade > c->fade + 0.0001f ||
+            paste < c->paste - 0.0001f || paste > c->paste + 0.0001f || reload < c->reload - 0.0001f || reload > c->reload + 0.0001f){
+            GOLDEN_FAIL("style case '%s': shape %d fades %.3f %.3f %.3f, expected %d %.3f %.3f %.3f", c->label, shape, fade, paste, reload,
+                        c->shape, c->fade, c->paste, c->reload);
+        }
         if (border != c->border || list_round != c->list_round || cursor_round != c->cursor_round){
             GOLDEN_FAIL("style case '%s': got %d %d %d, expected %d %d %d", c->label, border, list_round, cursor_round,
                         c->border, c->list_round, c->cursor_round);

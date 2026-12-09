@@ -1552,7 +1552,7 @@ CUSTOM_COMMAND_SIG(undo)
         i64 new_position = record_get_new_cursor_position_undo(app, buffer, current, record);
         
         b32 do_immedite_undo = true;
-        f32 undo_fade_time = 0.33f;
+        f32 undo_fade_time = theme_fade_seconds(style_fade_undo_ms);
         b32 enable_undo_fade_out = def_get_config_b32(vars_save_string_lit("enable_undo_fade_out"));
         if (enable_undo_fade_out &&
             undo_fade_time > 0.f &&
@@ -1583,7 +1583,9 @@ CUSTOM_COMMAND_SIG(undo)
             if (record.single_string_backward.size > 0){
                 Range_i64 range = Ii64_size(record.single_first, record.single_string_backward.size);
                 ARGB_Color color = fcolor_resolve(fcolor_id(defcolor_undo));
-                buffer_post_fade(app, buffer, undo_fade_time, range, color);
+                if (undo_fade_time > 0.f){
+                    buffer_post_fade(app, buffer, undo_fade_time, range, color);
+                }
             }
         }
         
@@ -1608,8 +1610,10 @@ CUSTOM_COMMAND_SIG(redo)
         if (record.single_string_forward.size > 0){
             Range_i64 range = Ii64_size(record.single_first, record.single_string_forward.size);
             ARGB_Color color = fcolor_resolve(fcolor_id(defcolor_undo));
-            f32 undo_fade_time = 0.33f;
-            buffer_post_fade(app, buffer, undo_fade_time, range, color);
+            f32 undo_fade_time = theme_fade_seconds(style_fade_undo_ms);
+            if (undo_fade_time > 0.f){
+                buffer_post_fade(app, buffer, undo_fade_time, range, color);
+            }
         }
         
         view_set_cursor_and_preferred_x(app, view, seek_pos(new_position));
@@ -1715,7 +1719,10 @@ function void
 reload_mark_changed(Application_Links *app, Buffer_ID buffer, Range_i64 changed){
     if (changed.max > changed.min){
         ARGB_Color argb = fcolor_resolve(fcolor_id(defcolor_paste));
-        buffer_post_fade(app, buffer, 1.5f, changed, argb);
+        f32 seconds = theme_fade_seconds(style_fade_reload_ms);
+        if (seconds > 0.f){
+            buffer_post_fade(app, buffer, seconds, changed, argb);
+        }
     }
 }
 
