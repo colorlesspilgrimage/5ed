@@ -1419,21 +1419,18 @@ get_buffer_next_looped(Application_Links *app, Buffer_ID buffer, Access_Flag acc
 }
 
 function View_ID
-get_next_view_looped_all_panels(Application_Links *app, View_ID view_id, Access_Flag access){
-    view_id = get_view_next(app, view_id, access);
+get_view_looped_all_panels(Application_Links *app, View_ID view_id, Access_Flag access, Scan_Direction direction){
+    b32 backward = (direction == Scan_Backward);
+    view_id = get_view_next_or_prev(app, view_id, access, backward);
     if (view_id == 0){
-        view_id = get_view_next(app, 0, access);
+        view_id = get_view_next_or_prev(app, 0, access, backward);
     }
     return(view_id);
 }
 
 function View_ID
-get_prev_view_looped_all_panels(Application_Links *app, View_ID view_id, Access_Flag access){
-    view_id = get_view_next_or_prev(app, view_id, access, true);
-    if (view_id == 0){
-        view_id = get_view_next_or_prev(app, 0, access, true);
-    }
-    return(view_id);
+get_next_view_looped_all_panels(Application_Links *app, View_ID view_id, Access_Flag access){
+    return(get_view_looped_all_panels(app, view_id, access, Scan_Forward));
 }
 
 function Buffer_Kill_Result
