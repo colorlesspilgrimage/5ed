@@ -50,6 +50,19 @@ reference_shift(Code_Index_Nest_Ptr_Array *array, Range_i64 old_range, u64 new_s
     }
 }
 
+// The lookup as it was before the binary search: the first nest of the array that holds pos.
+function Code_Index_Nest*
+reference_get_nest(Code_Index_Nest_Ptr_Array *array, i64 pos){
+    for (i32 i = 0; i < array->count; i += 1){
+        Code_Index_Nest *nest = array->ptrs[i];
+        if (nest->open.max <= pos && pos <= nest->close.min){
+            Code_Index_Nest *sub_nest = reference_get_nest(&nest->nest_array, pos);
+            return((sub_nest != 0)?sub_nest:nest);
+        }
+    }
+    return(0);
+}
+
 function void
 collect(Code_Index_Nest_Ptr_Array *array, std::vector<Code_Index_Nest*> *out){
     for (i32 i = 0; i < array->count; i += 1){
@@ -147,7 +160,7 @@ main(int argc, char **argv){
             for (i32 probe = 0; probe < 64; probe += 1){
                 i64 pos = (i64)(rng()%(u64)(size + 1));
                 Code_Index_Nest *na = code_index_get_nest(a, pos);
-                Code_Index_Nest *nb = code_index_get_nest(b, pos);
+                Code_Index_Nest *nb = reference_get_nest(&b->nest_array, pos);
                 i64 ia = -1;
                 i64 ib = -1;
                 for (size_t i = 0; i < list_a.size(); i += 1){

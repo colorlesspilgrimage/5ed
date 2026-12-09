@@ -864,7 +864,15 @@ BUFFER_EDIT_RANGE_SIG(default_buffer_edit_range){
                 Token *tokens = ptr->tokens;
                 
                 // The tail moves by tail_shift and its positions by text_shift.
-                if (tail_shift <= 0){
+                if (tail_shift == 0){
+                    // The usual edit (a letter in a word) only moves positions.
+                    if (text_shift != 0){
+                        for (i64 i = tail.first; i < tail.one_past_last; i += 1){
+                            tokens[i].pos += text_shift;
+                        }
+                    }
+                }
+                else if (tail_shift < 0){
                     for (i64 i = tail.first; i < tail.one_past_last; i += 1){
                         Token moved = tokens[i];
                         moved.pos += text_shift;
