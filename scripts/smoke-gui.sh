@@ -882,12 +882,19 @@ if command -v grim > /dev/null 2>&1; then
     pixel() {
         grim -g "300,500 1x1" -t ppm - 2> /dev/null | tail -c 3 | od -An -tx1 | tr -d ' \n'
     }
-    wait_for 20 test "$(pixel)" = 102030
+    # wait_for runs its command again at each try, so these are functions: a $(...) in the
+    # arguments of wait_for would run once.
+    pixel_is() { [ "$(pixel)" = "$1" ]; }
+    pixel_isnt() { [ "$(pixel)" != "$1" ]; }
+    pixel_at_is() { [ "$(pixel_at "$1" "$2")" = "$3" ]; }
+    border_pixel_is() { [ "$(border_pixel)" = "$1" ]; }
+    colors_vary() { [ "$(count_colors)" -gt 1 ]; }
+    wait_for 20 pixel_is 102030
     [ "$(pixel)" = 102030 ] || fail "theme reload: the first background is $(pixel), expected 102030"
     echo "PASS: theme reload: the theme file is in use"
     sed -i 's/^defcolor_back *=.*/defcolor_back = 0xFF304050;/' "$theme_file"
     "$BUILD/wl_keys" Shift_L || fail "wl_keys"
-    wait_for 20 test "$(pixel)" = 304050
+    wait_for 20 pixel_is 304050
     [ "$(pixel)" = 304050 ] || fail "theme reload: after the write the background is $(pixel), expected 304050"
     echo "PASS: theme reload: a write to the file changed the colors"
     # A theme for a newer version: nothing changes.
@@ -906,11 +913,11 @@ if command -v grim > /dev/null 2>&1; then
     border_pixel() {
         grim -g "6,300 1x1" -t ppm - 2> /dev/null | tail -c 3 | od -An -tx1 | tr -d ' \n'
     }
-    wait_for 20 test "$(border_pixel)" = 304050
+    wait_for 20 border_pixel_is 304050
     [ "$(border_pixel)" = 304050 ] || fail "theme style: the pixel at x=6 is $(border_pixel) with the default border, expected 304050"
     echo 'style_panel_border = 12;' >> "$theme_file"
     "$BUILD/wl_keys" Shift_L || fail "wl_keys"
-    wait_for 20 test "$(border_pixel)" = aa5500
+    wait_for 20 border_pixel_is aa5500
     [ "$(border_pixel)" = aa5500 ] || fail "theme style: the pixel at x=6 is $(border_pixel) with style_panel_border = 12, expected aa5500"
     echo "PASS: theme style: style_panel_border changed the panel border"
     # The cursor shape. The panel border is 12 here, so the cursor cell is at x 12 to 20 and y 34
@@ -924,51 +931,97 @@ if command -v grim > /dev/null 2>&1; then
         echo "style_cursor_shape = $1;" >> "$theme_file"
         "$BUILD/wl_keys" Shift_L || fail "wl_keys"
     }
-    wait_for 20 test "$(pixel_at 17 36)" = 00ee00
+    wait_for 20 pixel_at_is 17 36 00ee00
     [ "$(pixel_at 17 36)" = 00ee00 ] || fail "cursor shape: the block does not cover (17,36): $(pixel_at 17 36)"
     set_cursor_shape 2
-    wait_for 20 test "$(pixel_at 17 49)" = 00ee00
+    wait_for 20 pixel_at_is 17 49 00ee00
     [ "$(pixel_at 17 49)" = 00ee00 ] || fail "cursor shape: the underline is not at (17,49): $(pixel_at 17 49)"
     [ "$(pixel_at 17 36)" = 304050 ] || fail "cursor shape: the underline covers (17,36): $(pixel_at 17 36)"
     set_cursor_shape 1
-    wait_for 20 test "$(pixel_at 17 49)" = 304050
+    wait_for 20 pixel_at_is 17 49 304050
     [ "$(pixel_at 17 49)" = 304050 ] || fail "cursor shape: the bar covers (17,49): $(pixel_at 17 49)"
     [ "$(pixel_at 17 36)" = 304050 ] || fail "cursor shape: the bar covers (17,36): $(pixel_at 17 36)"
     [ "$(pixel_at 13 36)" != 304050 ] || fail "cursor shape: the bar is not at (13,36)"
     echo "PASS: theme style: style_cursor_shape gives a block, a line under, a bar"
-    # Shaders of the theme: the folder live/ next to live.5ed. They are read when the theme is
-    # read again, so each step ends with a write to the theme file. The background is 304050.
+    # An eased cursor move: with style_anim_cursor_ms = 1000 a step to the right does not cover
+    # the next cell at once (the block is at x 12 to 22, the next cell is 22 to 32), and covers it
+    # when the move ends. The cursor is a block again; a move of the cursor with the move off is
+    # not eased (checked with the cell at once).
+    set_cursor_shape 0
+    wait_for 20 pixel_at_is 17 36 00ee00
+    sed -i '/^style_anim_cursor_ms/d' "$theme_file"
+    echo "style_anim_cursor_ms = 1000;" >> "$theme_file"
+    "$BUILD/wl_keys" Shift_L || fail "wl_keys"
+    sleep 1
+    "$BUILD/wl_keys" Right || fail "wl_keys"
+    sleep 0.1
+    [ "$(pixel_at 29 36)" != 00ee00 ] || fail "cursor move: the cell at x 29 is covered 0.1 s into a 1 s move"
+    wait_for 40 pixel_at_is 27 36 00ee00
+    [ "$(pixel_at 27 36)" = 00ee00 ] || fail "cursor move: the cell to the right is not covered when the move ends: $(pixel_at 27 36)"
+    [ "$(pixel_at 17 36)" != 00ee00 ] || fail "cursor move: the old cell is still covered when the move ends"
+    sed -i '/^style_anim_cursor_ms/d' "$theme_file"
+    echo "style_anim_cursor_ms = 0;" >> "$theme_file"
+    "$BUILD/wl_keys" Shift_L || fail "wl_keys"
+    sleep 1
+    "$BUILD/wl_keys" Left || fail "wl_keys"
+    wait_for 20 pixel_at_is 17 36 00ee00
+    echo "PASS: theme style: style_anim_cursor_ms eases the cursor move"
+    # Shaders of the theme: the folder live/ next to live.5ed. A write to a shader file is seen
+    # at once (the folder is watched, a new folder too). A removed file is not an event, so that
+    # step ends with a write to the theme file. The background is 304050.
     reread_theme() {
         echo "" >> "$theme_file"
         "$BUILD/wl_keys" Shift_L || fail "wl_keys"
     }
+    shader_dir=$WORK/config/5ed/themes/live
     [ "$(pixel)" = 304050 ] || fail "shaders: the background is $(pixel) before the shaders, expected 304050"
-    mkdir -p "$WORK/config/5ed/themes/live"
-    sed 's/out_color = vec4(c.rgb\*v, c.a);/out_color = vec4(c.bgr, c.a);/' "$BUILD/shaders/post-vignette.frag" > "$WORK/config/5ed/themes/live/post.frag"
-    grep -q 'c.bgr' "$WORK/config/5ed/themes/live/post.frag" || fail "could not make the post shader"
-    reread_theme
-    wait_for 20 test "$(pixel)" = 504030
+    mkdir -p "$shader_dir"
+    sed 's/out_color = vec4(c.rgb\*v, c.a);/out_color = vec4(c.bgr, c.a);/' "$BUILD/shaders/post-vignette.frag" > "$shader_dir/post.frag"
+    grep -q 'c.bgr' "$shader_dir/post.frag" || fail "could not make the post shader"
+    wait_for 20 pixel_is 504030
     [ "$(pixel)" = 504030 ] || fail "post shader: the background is $(pixel) with a shader that swaps red and blue, expected 504030"
-    echo "PASS: shaders: a post shader changed the colors of the frame"
+    echo "PASS: shaders: a new post shader changed the colors of the frame"
     # A shader that does not compile: the plain look comes back.
-    printf '#version 330 core\nout vec4 out_color;\nvoid main(void){\n    out_color = nope;\n}\n' > "$WORK/config/5ed/themes/live/post.frag"
-    reread_theme
-    wait_for 20 test "$(pixel)" = 304050
+    printf '#version 330 core\nout vec4 out_color;\nvoid main(void){\n    out_color = nope;\n}\n' > "$shader_dir/post.frag"
+    wait_for 20 pixel_is 304050
     [ "$(pixel)" = 304050 ] || fail "post shader: a shader that does not compile left the background at $(pixel), expected 304050"
     echo "PASS: shaders: a post shader that does not compile is dropped"
-    rm "$WORK/config/5ed/themes/live/post.frag"
+    rm "$shader_dir/post.frag"
     # A replacement for the shader that draws rectangles and text: it inverts the colors.
-    sed 's/out_color = vec4(fragment_color.xyz,/out_color = vec4(vec3(1.0) - fragment_color.xyz,/' "$BUILD/shaders/ui.frag" > "$WORK/config/5ed/themes/live/ui.frag"
-    grep -q 'vec3(1.0) - fragment_color' "$WORK/config/5ed/themes/live/ui.frag" || fail "could not make the ui shader"
-    reread_theme
-    wait_for 20 test "$(pixel)" = cfbfaf
+    sed 's/out_color = vec4(fragment_color.xyz,/out_color = vec4(vec3(1.0) - fragment_color.xyz,/' "$BUILD/shaders/ui.frag" > "$shader_dir/ui.frag"
+    grep -q 'vec3(1.0) - fragment_color' "$shader_dir/ui.frag" || fail "could not make the ui shader"
+    wait_for 20 pixel_is cfbfaf
     [ "$(pixel)" = cfbfaf ] || fail "ui shader: the background is $(pixel) with a shader that inverts, expected cfbfaf"
     echo "PASS: shaders: a ui shader replaced the shader of rectangles and text"
-    rm "$WORK/config/5ed/themes/live/ui.frag"
+    rm "$shader_dir/ui.frag"
     reread_theme
-    wait_for 20 test "$(pixel)" = 304050
+    wait_for 20 pixel_is 304050
     [ "$(pixel)" = 304050 ] || fail "ui shader: with the file gone the background is $(pixel), expected 304050"
     echo "PASS: shaders: with no shader file the plain look is back"
+    # time: a shader that shows it. Without style_shader_fps 5ed draws only when something
+    # changes, so the color stays; with 20 frames a second it changes.
+    printf '#version 330 core\nuniform sampler2D frame;\nuniform float time;\nin vec2 uv;\nout vec4 out_color;\nvoid main(void){\n    out_color = vec4(vec3(fract(time*2.0)), 1.0);\n}\n' > "$shader_dir/post.frag"
+    count_colors() {
+        seen=
+        for _ in 1 2 3 4 5 6 7 8; do
+            seen="$seen $(pixel)"
+            sleep 0.13
+        done
+        echo "$seen" | tr ' ' '\n' | grep -v '^$' | sort -u | wc -l
+    }
+    wait_for 20 pixel_isnt 304050
+    sleep 1
+    [ "$(count_colors)" = 1 ] || fail "time: the picture changed with style_shader_fps off"
+    echo "PASS: shaders: with style_shader_fps off the picture stays"
+    echo 'style_shader_fps = 20;' >> "$theme_file"
+    wait_for 20 colors_vary
+    [ "$(count_colors)" -gt 1 ] || fail "time: the picture did not change with style_shader_fps = 20"
+    echo "PASS: shaders: with style_shader_fps = 20 the time uniform runs"
+    sed -i '/^style_shader_fps/d' "$theme_file"
+    rm "$shader_dir/post.frag"
+    reread_theme
+    wait_for 20 pixel_is 304050
+    [ "$(pixel)" = 304050 ] || fail "time: the background is $(pixel) after the shader is gone, expected 304050"
     quit_5ed "theme reload"
 else
     echo "SKIP: theme reload: grim is not installed"

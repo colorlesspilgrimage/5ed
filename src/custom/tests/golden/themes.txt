@@ -744,10 +744,10 @@ parse theme-wombat.5ed
   }
   defcolor_line_numbers_back[0] = int -14671840 (0xFF202020)
   defcolor_line_numbers_text[0] = int -9211801 (0xFF737067)
-color ids 53
+color ids 56
 themes 11
 theme (built-in default)
-  count 54
+  count 57
   0 <unnamed> = 0xFF90B080
   1 defcolor_bar = 0xFF888888
   2 defcolor_base = 0xFF000000
@@ -802,8 +802,11 @@ theme (built-in default)
   51 style_fade_undo_ms = 0x0000014A
   52 style_fade_paste_ms = 0x0000029B
   53 style_fade_reload_ms = 0x000005DC
+  54 style_shader_fps = 0x00000000
+  55 style_anim_cursor_ms = 0x00000000
+  56 style_anim_curve = 0x00000000
 theme theme-5ed
-  count 54
+  count 57
   0 <unnamed> = 0xFF990099
   1 defcolor_bar = 0xFF888888
   2 defcolor_base = 0xFF000000
@@ -858,8 +861,11 @@ theme theme-5ed
   51 style_fade_undo_ms = 0x0000014A
   52 style_fade_paste_ms = 0x0000029B
   53 style_fade_reload_ms = 0x000005DC
+  54 style_shader_fps = 0x00000000
+  55 style_anim_cursor_ms = 0x00000000
+  56 style_anim_curve = 0x00000000
 theme theme-fleury
-  count 54
+  count 57
   0 <unnamed> = 0xFF990099
   1 defcolor_bar = 0xFF000000
   2 defcolor_base = 0xFFFCAA05
@@ -914,8 +920,11 @@ theme theme-fleury
   51 style_fade_undo_ms = 0x0000014A
   52 style_fade_paste_ms = 0x0000029B
   53 style_fade_reload_ms = 0x000005DC
+  54 style_shader_fps = 0x00000000
+  55 style_anim_cursor_ms = 0x00000000
+  56 style_anim_curve = 0x00000000
 theme theme-handmade-hero
-  count 54
+  count 57
   0 <unnamed> = 0xFF990099
   1 defcolor_bar = 0xFFCACACA
   2 defcolor_base = 0xFF000000
@@ -970,8 +979,11 @@ theme theme-handmade-hero
   51 style_fade_undo_ms = 0x0000014A
   52 style_fade_paste_ms = 0x0000029B
   53 style_fade_reload_ms = 0x000005DC
+  54 style_shader_fps = 0x00000000
+  55 style_anim_cursor_ms = 0x00000000
+  56 style_anim_curve = 0x00000000
 theme theme-hjortshoej
-  count 54
+  count 57
   0 <unnamed> = 0xFF990099
   1 defcolor_bar = 0xFF606060
   2 defcolor_base = 0xFFFFFFFF
@@ -1026,8 +1038,11 @@ theme theme-hjortshoej
   51 style_fade_undo_ms = 0x0000014A
   52 style_fade_paste_ms = 0x0000029B
   53 style_fade_reload_ms = 0x000005DC
+  54 style_shader_fps = 0x00000000
+  55 style_anim_cursor_ms = 0x00000000
+  56 style_anim_curve = 0x00000000
 theme theme-midnight
-  count 54
+  count 57
   0 <unnamed> = 0xFF990099
   1 defcolor_bar = 0xFF606060
   2 defcolor_base = 0xFF000000
@@ -1082,8 +1097,11 @@ theme theme-midnight
   51 style_fade_undo_ms = 0x0000014A
   52 style_fade_paste_ms = 0x0000029B
   53 style_fade_reload_ms = 0x000005DC
+  54 style_shader_fps = 0x00000000
+  55 style_anim_cursor_ms = 0x00000000
+  56 style_anim_curve = 0x00000000
 theme theme-stb-dark
-  count 54
+  count 57
   0 <unnamed> = 0xFF990099
   1 defcolor_bar = 0xFF606060
   2 defcolor_base = 0xFF000000
@@ -1138,8 +1156,11 @@ theme theme-stb-dark
   51 style_fade_undo_ms = 0x0000014A
   52 style_fade_paste_ms = 0x0000029B
   53 style_fade_reload_ms = 0x000005DC
+  54 style_shader_fps = 0x00000000
+  55 style_anim_cursor_ms = 0x00000000
+  56 style_anim_curve = 0x00000000
 theme theme-stb
-  count 54
+  count 57
   0 <unnamed> = 0xFF990099
   1 defcolor_bar = 0xFF606060
   2 defcolor_base = 0xFF000000
@@ -1194,8 +1215,11 @@ theme theme-stb
   51 style_fade_undo_ms = 0x0000014A
   52 style_fade_paste_ms = 0x0000029B
   53 style_fade_reload_ms = 0x000005DC
+  54 style_shader_fps = 0x00000000
+  55 style_anim_cursor_ms = 0x00000000
+  56 style_anim_curve = 0x00000000
 theme theme-strange
-  count 54
+  count 57
   0 <unnamed> = 0xFF990099
   1 defcolor_bar = 0xFF9A99E7
   2 defcolor_base = 0xFF000000
@@ -1250,8 +1274,11 @@ theme theme-strange
   51 style_fade_undo_ms = 0x0000014A
   52 style_fade_paste_ms = 0x0000029B
   53 style_fade_reload_ms = 0x000005DC
+  54 style_shader_fps = 0x00000000
+  55 style_anim_cursor_ms = 0x00000000
+  56 style_anim_curve = 0x00000000
 theme theme-sunlight
-  count 54
+  count 57
   0 <unnamed> = 0xFF990099
   1 defcolor_bar = 0xFF909090
   2 defcolor_base = 0xFFFFFFFF
@@ -1306,8 +1333,11 @@ theme theme-sunlight
   51 style_fade_undo_ms = 0x0000014A
   52 style_fade_paste_ms = 0x0000029B
   53 style_fade_reload_ms = 0x000005DC
+  54 style_shader_fps = 0x00000000
+  55 style_anim_cursor_ms = 0x00000000
+  56 style_anim_curve = 0x00000000
 theme theme-twilight
-  count 54
+  count 57
   0 <unnamed> = 0xFF990099
   1 defcolor_bar = 0xFF315E68
   2 defcolor_base = 0xFF000000
@@ -1362,8 +1392,11 @@ theme theme-twilight
   51 style_fade_undo_ms = 0x0000014A
   52 style_fade_paste_ms = 0x0000029B
   53 style_fade_reload_ms = 0x000005DC
+  54 style_shader_fps = 0x00000000
+  55 style_anim_cursor_ms = 0x00000000
+  56 style_anim_curve = 0x00000000
 theme theme-wombat
-  count 54
+  count 57
   0 <unnamed> = 0xFF990099
   1 defcolor_bar = 0xFF888888
   2 defcolor_base = 0xFF000000
@@ -1418,3 +1451,6 @@ theme theme-wombat
   51 style_fade_undo_ms = 0x0000014A
   52 style_fade_paste_ms = 0x0000029B
   53 style_fade_reload_ms = 0x000005DC
+  54 style_shader_fps = 0x00000000
+  55 style_anim_cursor_ms = 0x00000000
+  56 style_anim_curve = 0x00000000

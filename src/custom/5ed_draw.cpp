@@ -81,12 +81,6 @@ draw_character_block(Application_Links *app, Text_Layout_ID layout, i64 pos, f32
 }
 
 function void
-draw_character_block(Application_Links *app, Text_Layout_ID layout, i64 pos, f32 roundness, FColor color){
-    ARGB_Color argb = fcolor_resolve(color);
-    draw_character_block(app, layout, pos, roundness, argb);
-}
-
-function void
 draw_character_block(Application_Links *app, Text_Layout_ID layout, Range_i64 range, f32 roundness, FColor fcolor){
     ARGB_Color color = fcolor_resolve(fcolor);
     if (range.first < range.one_past_last){
@@ -138,24 +132,109 @@ draw_character_i_bar(Application_Links *app, Text_Layout_ID layout, i64 pos, ARG
     draw_rectangle(app, rect, 0.f, color);
 }
 
-// The cursor of the active view in the 5ed mode: a block, a bar on the left of the character or
-// a line under it, as the theme says.
-function void
-draw_character_cursor(Application_Links *app, Text_Layout_ID layout, i64 pos, f32 roundness, FColor color){
-    i32 shape = theme_style(style_cursor_shape, 0, 2, 0);
-    if (shape == 0){
-        draw_character_block(app, layout, pos, roundness, color);
-        return;
+// The way an eased move goes from 0 to 1 (t is 0 to 1): style_anim_curve 0 slows at the end,
+// 1 is even, 2 slows at both ends.
+function f32
+theme_ease(f32 t){
+    if (t <= 0.f){
+        return(0.f);
     }
+    if (t >= 1.f){
+        return(1.f);
+    }
+    switch (theme_style(style_anim_curve, 0, 2, 0)){
+        case 1:{
+            return(t);
+        }
+        case 2:{
+            return(t < 0.5f ? 2.f*t*t : 1.f - 2.f*(1.f - t)*(1.f - t));
+        }
+        default:{
+            f32 u = 1.f - t;
+            return(1.f - u*u*u);
+        }
+    }
+}
+
+// Where the cursor of a view was drawn last, for the eased move (style_anim_cursor_ms).
+struct Cursor_Anim{
+    View_ID view;
+    i64 pos;
+    Rect_f32 from;
+    Rect_f32 drawn;
+    u64 start;
+};
+global Cursor_Anim cursor_anims[16];
+
+function Cursor_Anim*
+cursor_anim_for(View_ID view){
+    Cursor_Anim *free_slot = 0;
+    for (i32 i = 0; i < (i32)(sizeof(cursor_anims)/sizeof(cursor_anims[0])); i += 1){
+        if (cursor_anims[i].view == view){
+            return(&cursor_anims[i]);
+        }
+        if (cursor_anims[i].view == 0 && free_slot == 0){
+            free_slot = &cursor_anims[i];
+        }
+    }
+    if (free_slot == 0){
+        free_slot = &cursor_anims[view % 16];
+    }
+    block_zero_struct(free_slot);
+    free_slot->view = view;
+    free_slot->pos = -1;
+    return(free_slot);
+}
+
+// The rectangle to draw for a cursor: the target, or a point of the move from where it was drawn
+// last. A move starts when the position changes; the first draw of a view does not move.
+function Rect_f32
+cursor_anim_rect(Application_Links *app, View_ID view, i64 pos, Rect_f32 target){
+    i32 ms = theme_style(style_anim_cursor_ms, 0, 1000, 0);
+    Cursor_Anim *anim = cursor_anim_for(view);
+    u64 now = system_now_time();
+    if (ms == 0 || anim->pos < 0){
+        anim->from = target;
+        anim->start = now - (u64)Million(2);
+    }
+    else if (anim->pos != pos){
+        anim->from = anim->drawn;
+        anim->start = now;
+    }
+    anim->pos = pos;
+    f32 t = 1.f;
+    if (ms > 0){
+        t = (f32)((f64)(now - anim->start)/(f64)(ms*1000));
+    }
+    Rect_f32 result = target;
+    if (t < 1.f){
+        f32 e = theme_ease(t);
+        result.x0 = anim->from.x0 + (target.x0 - anim->from.x0)*e;
+        result.y0 = anim->from.y0 + (target.y0 - anim->from.y0)*e;
+        result.x1 = anim->from.x1 + (target.x1 - anim->from.x1)*e;
+        result.y1 = anim->from.y1 + (target.y1 - anim->from.y1)*e;
+        // The move needs frames until it ends.
+        animate_in_n_milliseconds(app, 0);
+    }
+    anim->drawn = result;
+    return(result);
+}
+
+// The cursor of the active view in the 5ed mode: a block, a bar on the left of the character or
+// a line under it, as the theme says. With style_anim_cursor_ms it moves to its place.
+function void
+draw_character_cursor(Application_Links *app, View_ID view, Text_Layout_ID layout, i64 pos, f32 roundness, FColor color){
+    i32 shape = theme_style(style_cursor_shape, 0, 2, 0);
     f32 width = theme_style_f32(style_cursor_width, 1, 8);
     Rect_f32 rect = text_layout_character_on_screen(app, layout, pos);
     if (shape == 1){
         rect.x1 = rect.x0 + width;
     }
-    else{
+    else if (shape == 2){
         rect.y0 = rect.y1 - width;
     }
-    draw_rectangle(app, rect, 0.f, fcolor_resolve(color));
+    rect = cursor_anim_rect(app, view, pos, rect);
+    draw_rectangle(app, rect, shape == 0 ? roundness : 0.f, fcolor_resolve(color));
 }
 
 function void
@@ -798,7 +877,7 @@ draw_original_5ed_style_cursor_mark_highlight(Application_Links *app, View_ID vi
         i64 cursor_pos = view_get_cursor_pos(app, view_id);
         i64 mark_pos = view_get_mark_pos(app, view_id);
         if (is_active_view){
-            draw_character_cursor(app, text_layout_id, cursor_pos, roundness,
+            draw_character_cursor(app, view_id, text_layout_id, cursor_pos, roundness,
                                   fcolor_id(defcolor_cursor, cursor_sub_id));
             if (theme_style(style_cursor_shape, 0, 2, 0) == 0){
                 paint_text_color_pos(app, text_layout_id, cursor_pos,

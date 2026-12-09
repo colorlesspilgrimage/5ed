@@ -334,6 +334,7 @@ gl_render(Render_Target *t){
             };
             glUniformMatrix2fv(gpu_program.view_m, 1, GL_FALSE, m);
             glUniform1i(gpu_program.sampler, 0);
+            glUniform1f(gpu_program.time, time_seconds);
             
             glDrawArrays(GL_TRIANGLES, 0, vertex_count);
             glDisableVertexAttribArray(gpu_program.vertex_p);
