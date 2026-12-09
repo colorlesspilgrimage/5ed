@@ -1,10 +1,8 @@
-// Instantiates the default bindings.
-
 function void
 setup_default_mapping(Mapping *mapping, i64 global_id, i64 file_id, i64 code_id){
     MappingScope();
     SelectMapping(mapping);
-    
+
     SelectMap(global_id);
     Bind(keyboard_macro_start_recording , KeyCode_U, KeyCode_Control);
     Bind(keyboard_macro_finish_recording, KeyCode_U, KeyCode_Control, KeyCode_Shift);
@@ -51,7 +49,7 @@ setup_default_mapping(Mapping *mapping, i64 global_id, i64 file_id, i64 code_id)
     Bind(project_fkey_command, KeyCode_F14);
     Bind(project_fkey_command, KeyCode_F15);
     Bind(project_fkey_command, KeyCode_F16);
-    
+
     SelectMap(file_id);
     Bind(delete_char,            KeyCode_Delete);
     Bind(backspace_char,         KeyCode_Backspace);
@@ -110,7 +108,7 @@ setup_default_mapping(Mapping *mapping, i64 global_id, i64 file_id, i64 code_id)
     Bind(if_read_only_goto_position,  KeyCode_Return);
     Bind(if_read_only_goto_position_same_panel, KeyCode_Return, KeyCode_Shift);
     Bind(view_jump_list_with_lister,  KeyCode_Period, KeyCode_Control, KeyCode_Shift);
-    
+
     SelectMap(code_id);
     ParentMap(file_id);
     Bind(move_left_alpha_numeric_boundary,           KeyCode_Left, KeyCode_Control);
@@ -143,8 +141,7 @@ setup_default_mapping(Mapping *mapping, i64 global_id, i64 file_id, i64 code_id)
     Bind(open_matching_file_cpp,     KeyCode_2, KeyCode_Alt);
     Bind(write_zero_struct,          KeyCode_0, KeyCode_Control);
     Bind(jump_to_definition_at_cursor, KeyCode_W, KeyCode_Control);
-    
-    // The agent panes send every other key to the program.
+
     SelectMap(vars_save_string_lit("keys_agent"));
     Bind(change_active_panel,           KeyCode_Comma, KeyCode_Control);
     Bind(change_active_panel_backwards, KeyCode_Comma, KeyCode_Control, KeyCode_Shift);
@@ -158,8 +155,7 @@ setup_default_mapping(Mapping *mapping, i64 global_id, i64 file_id, i64 code_id)
     Bind(agent_open,                    KeyCode_A, KeyCode_Alt);
     Bind(git_open,                      KeyCode_G, KeyCode_Alt);
     Bind(exit_5ed,                      KeyCode_F4, KeyCode_Alt);
-    
-    // The git panel takes every other key itself.
+
     SelectMap(vars_save_string_lit("keys_git"));
     Bind(change_active_panel,           KeyCode_Comma, KeyCode_Control);
     Bind(change_active_panel_backwards, KeyCode_Comma, KeyCode_Control, KeyCode_Shift);

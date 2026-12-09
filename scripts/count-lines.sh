@@ -1,7 +1,4 @@
 #!/bin/bash
-# Prints the SHRINK_PLAN.md metric: product code in src/ (.cpp, .h, .c),
-# without */tests/* and the old lexer test harness.
-# physical = all lines, code = lines that are not blank and not comment.
 set -eu
 cd -- "$(dirname -- "$0")/.."
 git ls-files src | python3 -I -c '

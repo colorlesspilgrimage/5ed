@@ -1,5 +1,3 @@
-// Routines commonly used when writing code to jump to locations and seek through jump lists.
-
 function b32
 ms_style_verify(String_Const_u8 line, u64 left_paren_pos, u64 right_paren_pos){
     i32 result = false;
@@ -59,11 +57,11 @@ function Parsed_Jump
 parse_jump_location(String_Const_u8 line){
     Parsed_Jump jump = {};
     jump.sub_jump_indented = (string_get_character(line, 0) == ' ');
-    
+
     String_Const_u8 reduced_line = string_skip_chop_whitespace(line);
     u64 whitespace_length = (u64)(reduced_line.str - line.str);
     line = reduced_line;
-    
+
     u64 left_paren_pos = string_find_first(line, '(');
     u64 right_paren_pos = left_paren_pos + string_find_first(string_skip(line, left_paren_pos), ')');
     for (;!jump.is_ms_style && right_paren_pos < line.size;){
@@ -74,21 +72,21 @@ parse_jump_location(String_Const_u8 line){
                 if (check_is_note(line, jump.colon_position)){
                     jump.sub_jump_note = true;
                 }
-                
+
                 String_Const_u8 location_str = string_prefix(line, jump.colon_position);
                 location_str = string_skip_chop_whitespace(location_str);
-                
+
                 i32 close_pos = (i32)right_paren_pos;
                 i32 open_pos = (i32)left_paren_pos;
-                
+
                 if (0 < open_pos && open_pos < (i64)location_str.size){
                     String_Const_u8 file = SCu8(location_str.str, open_pos);
                     file = string_skip_chop_whitespace(file);
-                    
+
                     if (file.size > 0){
                         String_Const_u8 line_number = string_skip(string_prefix(location_str, close_pos), open_pos + 1);
                         line_number = string_skip_chop_whitespace(line_number);
-                        
+
                         if (line_number.size > 0){
                             u64 comma_pos = string_find_first(line_number, ',');
                             if (comma_pos < line_number.size){
@@ -114,32 +112,32 @@ parse_jump_location(String_Const_u8 line){
             right_paren_pos = string_find_first(string_skip(line, left_paren_pos), ')') + left_paren_pos;
         }
     }
-    
+
     if (!jump.is_ms_style){
         i32 start = (i32)try_skip_rust_arrow(line);
         if (start != 0){
             jump.has_rust_arrow = true;
         }
-        
+
         u64 colon_pos1 = string_find_first(string_skip(line, start), ':') + start;
         if (line.size > colon_pos1 + 1){
             if (character_is_slash(string_get_character(line, colon_pos1 + 1))){
                 colon_pos1 = string_find_first(string_skip(line, colon_pos1 + 1), ':') + colon_pos1 + 1;
             }
         }
-        
+
         u64 colon_pos2 = string_find_first(string_skip(line, colon_pos1 + 1), ':') + colon_pos1 + 1;
         u64 colon_pos3 = string_find_first(string_skip(line, colon_pos2 + 1), ':') + colon_pos2 + 1;
-        
+
         if (colon_pos3 < line.size){
             if (check_is_note(line, colon_pos3)){
                 jump.sub_jump_note = true;
             }
-            
+
             String_Const_u8 file_name = string_skip(string_prefix(line, colon_pos1), start);
             String_Const_u8 line_number = string_skip(string_prefix(line, colon_pos2), colon_pos1 + 1);
             String_Const_u8 column_number = string_skip(string_prefix(line, colon_pos3), colon_pos2 + 1);
-            
+
             if (file_name.size > 0 && line_number.size > 0 && column_number.size > 0){
                 jump.location.file = file_name;
                 jump.location.line = (i32)string_to_integer(line_number, 10);
@@ -153,10 +151,10 @@ parse_jump_location(String_Const_u8 line){
                 if (check_is_note(line, colon_pos2)){
                     jump.sub_jump_note = true;
                 }
-                
+
                 String_Const_u8 file_name = string_prefix(line, colon_pos1);
                 String_Const_u8 line_number = string_skip(string_prefix(line, colon_pos2), colon_pos1 + 1);
-                
+
                 if (string_is_integer(line_number, 10)){
                     if (file_name.size > 0 && line_number.size > 0){
                         jump.location.file = file_name;
@@ -169,7 +167,7 @@ parse_jump_location(String_Const_u8 line){
             }
         }
     }
-    
+
     if (!jump.success){
         block_zero_struct(&jump);
     }

@@ -1,5 +1,3 @@
-// Lister for jump buffers.
-
 function Jump_Lister_Result
 get_jump_index_from_user(Application_Links *app, Marker_List *list,
                          String_Const_u8 query){
@@ -9,9 +7,9 @@ get_jump_index_from_user(Application_Links *app, Marker_List *list,
         Lister_Block lister(app, scratch);
         lister_set_query(lister, query);
         lister_set_default_handlers(lister);
-        
+
         Buffer_ID list_buffer = list->buffer_id;
-        
+
         i32 option_count = list->jump_count;
         Managed_Object stored_jumps = list->jump_array;
         for (i32 i = 0; i < option_count; i += 1){
@@ -21,14 +19,14 @@ get_jump_index_from_user(Application_Links *app, Marker_List *list,
                                                     stored.list_line);
             lister_add_item(lister, line, SCu8(), IntAsPtr(i), 0);
         }
-        
+
         Lister_Result l_result = run_lister(app, lister);
         if (!l_result.canceled){
             result.success = true;
             result.index = (i32)PtrAsInt(l_result.user_data);
         }
     }
-    
+
     return(result);
 }
 

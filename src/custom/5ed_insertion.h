@@ -1,5 +1,3 @@
-// Serial insert helper types.
-
 #if !defined(FRED_INSERTION_H)
 #define FRED_INSERTION_H
 

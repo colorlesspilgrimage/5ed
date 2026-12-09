@@ -1,23 +1,8 @@
-/*
-5ed_code_index_test.cpp - Characterization test of the code index parser (test_code_index).
-*/
-
-// TOP
-
-// Usage: test_code_index <golden-file> <input-file>...
-// Each input is lexed with the C++ lexer and parsed with
-// generic_parse_full_input_breaks, as code_index_update_tick does. The test
-// writes every nest (kind, closed, open and close range, children) and every
-// note (kind, range, text) as text, and compares one FNV-1a hash and the
-// counts per input with the golden file. FIVEED_GOLDEN_UPDATE=1 writes the
-// golden file. FIVEED_CODE_INDEX_DUMP=<file> also writes the full text.
-
 #include "core/tests/5ed_golden_core.cpp"
 #include "custom/5ed_default_include.cpp"
 
-// 5ed_default_bindings.cpp defines this for the real custom layer.
 void
-custom_layer_init(Application_Links */*app*/){
+custom_layer_init(Application_Links *){
     (void)&set_all_default_hooks;
 }
 
@@ -152,5 +137,3 @@ main(int argc, char **argv){
     printf("PASS: %d inputs equal the golden file\n", argc - 2);
     return(0);
 }
-
-// BOTTOM

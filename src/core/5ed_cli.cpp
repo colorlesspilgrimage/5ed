@@ -1,5 +1,3 @@
-// CLI process handling.
-
 internal void
 child_process_container_init(Base_Allocator *allocator, Child_Process_Container *container){
     container->arena = make_arena(allocator);
@@ -12,7 +10,7 @@ child_process_container_init(Base_Allocator *allocator, Child_Process_Container 
 }
 
 internal Child_Process_And_ID
-child_process_alloc_new(Models */*models*/, Child_Process_Container *container){
+child_process_alloc_new(Models *, Child_Process_Container *container){
     Child_Process_And_ID result = {};
     Child_Process *new_process = 0;
     if (container->child_process_free_list.next != &container->child_process_free_list){
@@ -23,14 +21,14 @@ child_process_alloc_new(Models */*models*/, Child_Process_Container *container){
     else{
         new_process = push_array(&container->arena, Child_Process, 1);
     }
-    
+
     u32 new_id = ++container->child_process_id_counter;
     block_zero_struct(new_process);
     dll_insert_back(&container->child_process_active_list, &new_process->node);
     new_process->id = new_id;
     table_insert(&container->id_to_ptr_table, new_id, (u64)PtrAsInt(new_process));
     container->active_child_process_count += 1;
-    
+
     result.process = new_process;
     result.id = new_id;
     return(result);

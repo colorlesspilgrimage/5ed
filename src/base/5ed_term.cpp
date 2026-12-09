@@ -1,9 +1,6 @@
-// Terminal emulator for agent panes. See 5ed_term.h.
-
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
 
 function Term_Cell
 term_blank(Term *term){
@@ -18,8 +15,6 @@ term_alloc_row(Term *term, i32 cols){
     return((Term_Cell*)calloc((size_t)Max(cols, 1), sizeof(Term_Cell)));
 }
 
-// A wide character is a head cell and a tail cell. After an edit that cut one in two, blank the
-// remaining half.
 function void
 term_fix_row(Term *term, Term_Cell *row, i32 cols){
     for (i32 c = 0; c < cols; c += 1){
@@ -66,7 +61,7 @@ term_alloc_screen(Term *term, Term_Screen *screen, i32 cols, i32 rows){
 }
 
 function void
-term_free_screen(Term */*term*/, Term_Screen *screen, i32 rows){
+term_free_screen(Term *, Term_Screen *screen, i32 rows){
     if (screen->rows != 0){
         for (i32 i = 0; i < rows; i += 1){
             free(screen->rows[i]);
@@ -150,8 +145,6 @@ term_free(Term *term){
     block_zero_struct(term);
 }
 
-////////////////////////////////
-
 i32
 term_char_width(u32 c){
     if (c < 0x300){
@@ -183,8 +176,6 @@ global_const u32 term_dec_graphics[32] = {
     0x252C, 0x2502, 0x2264, 0x2265, 0x03C0, 0x2260, 0x00A3, 0x00B7,
 };
 
-////////////////////////////////
-
 function void
 term_sb_push(Term *term, Term_Cell *line, i32 width){
     term->sb_pushed += 1;
@@ -206,8 +197,6 @@ term_sb_push(Term *term, Term_Cell *line, i32 width){
     }
 }
 
-// Scrolls the lines top to bot up by n. When save is set, the lines that leave the top go to
-// the scrollback if this is the main screen and the region starts at the first row.
 function void
 term_scroll_up(Term *term, i32 top, i32 bot, i32 n, b32 save){
     Term_Cell **rows = term_rows(term);
@@ -288,7 +277,7 @@ term_put(Term *term, u32 c){
             Term_Cell blank = term_blank(term);
             rows[term->cur_y][term->cur_x] = blank;
             term_fix_row(term, rows[term->cur_y], term->cols);
-            rows[term->cur_y][term->cur_x].attr |= TermAttr_Wrapped; // a pad: the wide character starts the next row
+            rows[term->cur_y][term->cur_x].attr |= TermAttr_Wrapped;
             term->cur_x = 0;
             term_index(term);
             rows = term_rows(term);
@@ -305,7 +294,6 @@ term_put(Term *term, u32 c){
             row[i] = row[i - w];
         }
     }
-    // Overwriting half of a wide character blanks the other half.
     if ((row[x].attr & TermAttr_WideTail) != 0 && x > 0){
         row[x - 1] = term_blank(term);
     }
@@ -338,8 +326,6 @@ term_put(Term *term, u32 c){
     }
     term->last_printed = c;
 }
-
-////////////////////////////////
 
 function void
 term_reply(Term *term, const char *text){
@@ -375,7 +361,6 @@ term_move_to(Term *term, i32 x, i32 y){
     term->pending_wrap = false;
 }
 
-// The row of CUP and VPA: relative to the scroll region in origin mode.
 function void
 term_move_row(Term *term, i32 y){
     if (term->mode_origin){
@@ -555,7 +540,6 @@ term_set_mode(Term *term, i32 mode, b32 priv, b32 on){
 
 function i32
 term_mode_state(Term *term, i32 mode, b32 priv){
-    // 0 not known, 1 set, 2 reset.
     if (!priv){
         if (mode == 4){ return(term->mode_insert ? 1 : 2); }
         if (mode == 20){ return(term->mode_newline ? 1 : 2); }
@@ -625,7 +609,6 @@ term_sgr(Term *term){
                 }
                 else if (left >= 4 && term->params[i + 1] == 2){
                     i32 at = i + 2;
-                    // 38:2:<colorspace>:r:g:b has one more field than 38;2;r;g;b.
                     if (colon && left >= 5){
                         at += 1;
                     }
@@ -680,7 +663,6 @@ term_csi(Term *term, u8 final){
     if (term->inter_count > 0){
         u8 inter = term->inter[0];
         if (inter == '$' && final == 'p' && priv){
-            // DECRQM
             i32 mode = (term->param_count > 0) ? term->params[0] : 0;
             term_replyf(term, "\x1b[?%d;%d$y", mode, term_mode_state(term, mode, true));
         }
@@ -688,7 +670,6 @@ term_csi(Term *term, u8 final){
             i32 mode = (term->param_count > 0) ? term->params[0] : 0;
             term_replyf(term, "\x1b[%d;%d$y", mode, term_mode_state(term, mode, false));
         }
-        // DECSCUSR (cursor shape, ' q') and the rest are ignored.
         return;
     }
     if (term->private_marker == '>' || term->private_marker == '=' || term->private_marker == '<'){
@@ -696,7 +677,6 @@ term_csi(Term *term, u8 final){
             term_reply(term, "\x1b[>0;0;0c");
         }
         else if (final == 'c' && term->private_marker == '='){
-            // DA3 has no answer here.
         }
         return;
     }
@@ -759,7 +739,6 @@ term_csi(Term *term, u8 final){
         case 'M':
         {
             if (term->cur_y >= term->scroll_top && term->cur_y <= term->scroll_bot){
-                // Lines deleted inside the region do not go to the scrollback.
                 term_scroll_up(term, term->cur_y, term->scroll_bot, n, false);
                 term->cur_x = 0;
                 term->pending_wrap = false;
@@ -888,7 +867,6 @@ term_esc(Term *term, u8 c){
             term->charset[inter == '(' ? 0 : 1] = set;
         }
         else if (inter == '#' && c == '8'){
-            // DECALN
             Term_Cell **rows = term_rows(term);
             for (i32 r = 0; r < term->rows; r += 1){
                 for (i32 x = 0; x < term->cols; x += 1){
@@ -997,7 +975,6 @@ term_byte(Term *term, u8 c){
                     }
                     return;
                 }
-                // A broken sequence. Show the replacement character, then read c again.
                 term->utf8_left = 0;
                 term_put(term, 0xFFFD);
             }
@@ -1148,7 +1125,6 @@ term_byte(Term *term, u8 c){
                 term->state = TermParse_Ground;
             }
             else{
-                // ESC and a new sequence. The string ends.
                 term->state = TermParse_Escape;
                 term_start_sequence(term);
                 term_byte(term, c);
@@ -1166,11 +1142,6 @@ term_feed(Term *term, u8 *data, u64 size){
         term->generation += 1;
     }
 }
-
-////////////////////////////////
-
-////////////////////////////////
-// Reflow
 
 struct Term_Out_Rows{
     Term_Cell **rows;
@@ -1194,14 +1165,9 @@ term_cell_is_blank(Term_Cell *cell){
     return(cell->ch == 0 && cell->bg == 0 && (cell->attr & ~TermAttr_Wrapped) == 0);
 }
 
-// Lays the main screen and its scrollback out again at a new width. A line is the rows that an
-// automatic wrap joined (TermAttr_Wrapped on the last cell of each but the last). The cursor stays
-// on the same character. Rows below the cursor that hold nothing are not part of it.
-// (*cx, *cy) is the cursor of the main screen, and it is changed.
 function void
 term_reflow_main(Term *term, i32 old_cols, i32 old_rows, i32 cols, i32 rows, i32 *cx, i32 *cy, b32 pending_wrap, b32 *new_pending){
     Term_Cell **screen = term->main_screen.rows;
-    // The last row of the screen that has something in it, or the cursor.
     i32 last = *cy;
     for (i32 r = old_rows - 1; r > last; r -= 1){
         b32 empty = true;
@@ -1228,7 +1194,6 @@ term_reflow_main(Term *term, i32 old_cols, i32 old_rows, i32 cols, i32 rows, i32
     i32 line_cap = 0;
     i32 i = 0;
     while (i < src_count){
-        // One line: gather the rows that belong together.
         i32 len = 0;
         i32 cursor_off = -1;
         for (;; i += 1){
@@ -1246,7 +1211,6 @@ term_reflow_main(Term *term, i32 old_cols, i32 old_rows, i32 cols, i32 rows, i32
             b32 wrapped = (i + 1 < src_count) && (width > 0) && ((cells[width - 1].attr & TermAttr_Wrapped) != 0);
             i32 take = width;
             if (wrapped){
-                // A pad that a wide character left at the end of the row is not text.
                 if (cells[width - 1].ch == 0 && (cells[width - 1].attr & TermAttr_WideTail) == 0){
                     take = width - 1;
                 }
@@ -1269,7 +1233,6 @@ term_reflow_main(Term *term, i32 old_cols, i32 old_rows, i32 cols, i32 rows, i32
                 line[len + k].attr &= (u16)~TermAttr_Wrapped;
             }
             if (i == cursor_src && cursor_col > take){
-                // The cursor is past the text: the cells between are blank.
                 Term_Cell blank = {};
                 for (i32 k = take; k < cursor_col; k += 1){
                     line[len + k] = blank;
@@ -1282,16 +1245,13 @@ term_reflow_main(Term *term, i32 old_cols, i32 old_rows, i32 cols, i32 rows, i32
                 break;
             }
         }
-        // The cursor is just after the text of its line: it has no cell. It stays after the last
-        // character, and at the end of a full row that is the pending wrap.
         b32 cursor_after = (cursor_off >= 0 && cursor_off >= len);
-        // Lay it out in rows of the new width.
         Term_Cell *row = term_out_row(term, &out, cols);
         i32 x = 0;
         for (i32 k = 0; k < len; k += 1){
             Term_Cell cell = line[k];
             if ((cell.attr & TermAttr_WideTail) != 0){
-                continue; // the head placed it
+                continue;
             }
             b32 wide = (k + 1 < len) && (line[k + 1].attr & TermAttr_WideTail) != 0 && term_char_width(cell.ch) == 2;
             if (wide && cols < 2){
@@ -1300,7 +1260,6 @@ term_reflow_main(Term *term, i32 old_cols, i32 old_rows, i32 cols, i32 rows, i32
             }
             i32 w = wide ? 2 : 1;
             if (x + w > cols){
-                // The row is full, or a wide character does not fit in the last column.
                 row[cols - 1].attr |= TermAttr_Wrapped;
                 row = term_out_row(term, &out, cols);
                 x = 0;
@@ -1329,12 +1288,10 @@ term_reflow_main(Term *term, i32 old_cols, i32 old_rows, i32 cols, i32 rows, i32
         term_out_row(term, &out, cols);
     }
 
-    // The screen shows the last rows. The cursor stays on it.
     i32 top = Max(0, out.count - rows);
     if (out_cursor_row < top){
         top = out_cursor_row;
     }
-    // What was in the scrollback and on the screen goes.
     for (i32 k = 0; k < term->sb_count; k += 1){
         free(term->sb_lines[(term->sb_start + k) % term->sb_max]);
     }
@@ -1372,7 +1329,7 @@ term_reflow_main(Term *term, i32 old_cols, i32 old_rows, i32 cols, i32 rows, i32
         }
     }
     for (i32 r = top + rows; r < out.count; r += 1){
-        free(out.rows[r]); // below the screen: only if the cursor was above them
+        free(out.rows[r]);
     }
     free(out.rows);
     term->main_screen.rows = new_rows;
@@ -1390,7 +1347,6 @@ term_resize_screen(Term *term, Term_Screen *screen, i32 old_cols, i32 old_rows, 
                 Term_Cell *row = term_alloc_row(term, cols);
                 i32 keep = Min(cols, old_cols);
                 memcpy(row, old_row, (size_t)keep*sizeof(Term_Cell));
-                // Cut a wide character in two at the new edge.
                 if (keep > 0 && keep < old_cols && (old_row[keep].attr & TermAttr_WideTail) != 0){
                     Term_Cell blank = {};
                     row[keep - 1] = blank;
@@ -1423,8 +1379,6 @@ term_resize(Term *term, i32 cols, i32 rows){
     i32 old_cols = term->cols;
     i32 old_rows = term->rows;
 
-    // A new width lays the main screen and its scrollback out again. When the alternate screen is
-    // shown, the cursor of the main screen is the saved one.
     b32 reflowed = false;
     b32 reflow_pending = false;
     if (cols != old_cols){
@@ -1441,7 +1395,6 @@ term_resize(Term *term, i32 cols, i32 rows){
         }
         reflowed = true;
     }
-    // The main screen keeps its cursor visible by scrolling the top lines out.
     if (!reflowed && rows < old_rows){
         i32 *main_y = term->using_alt ? &term->saved_main.y : &term->cur_y;
         Term_Cell **mrows = term->main_screen.rows;
@@ -1455,7 +1408,7 @@ term_resize(Term *term, i32 cols, i32 rows){
             *main_y -= 1;
         }
     }
-    
+
     if (!reflowed){
         term_resize_screen(term, &term->main_screen, old_cols, old_rows, cols, rows);
     }
@@ -1533,8 +1486,6 @@ term_line_by_id(Term *term, i64 id, i32 *width_out){
     return(term_rows(term)[id - term->sb_pushed]);
 }
 
-////////////////////////////////
-
 function u32
 term_utf8_encode(u32 code, u8 *out){
     if (code < 0x80){
@@ -1568,8 +1519,6 @@ u32
 term_line_to_utf8_part(Term_Cell *cells, i32 width, u8 *out, u32 max, b32 keep_all){
     i32 last = -1;
     if (keep_all){
-        // The row goes on in the next one: the spaces at its end are text. A pad that a wide
-        // character left in the last column is not.
         last = width - 1;
         if (last >= 0 && cells[last].ch == 0 && (cells[last].attr & TermAttr_WideTail) == 0 && (cells[last].attr & TermAttr_Wrapped) != 0){
             last -= 1;
@@ -1617,14 +1566,12 @@ term_select_text(Term *term, i64 id0, i32 col0, i64 id1, i32 col1, u8 *out, u32 
         if (cells != 0 && width > 0){
             first = clamp(0, first, width - 1);
             last = clamp(0, last, width - 1);
-            // Take the whole of a wide character.
             if (first > 0 && (cells[first].attr & TermAttr_WideTail) != 0){
                 first -= 1;
             }
             if (last + 1 < width && (cells[last + 1].attr & TermAttr_WideTail) != 0){
                 last += 1;
             }
-            // A line that was wrapped goes on in the next row: no line break there.
             if (id < id1 && last == width - 1 && term_row_wrapped(cells, width)){
                 joined = true;
             }
@@ -1685,8 +1632,6 @@ term_word_range(Term_Cell *cells, i32 width, i32 col, i32 *first, i32 *last){
     *first = a;
     *last = b;
 }
-
-////////////////////////////////
 
 u32
 term_encode_mouse(Term *term, i32 kind, i32 button, u32 mods, i32 x, i32 y, u8 *out, u32 max){
@@ -1749,8 +1694,6 @@ term_encode_mouse(Term *term, i32 kind, i32 button, u32 mods, i32 x, i32 y, u8 *
     return(n);
 }
 
-////////////////////////////////
-
 function u32
 term_put_text(u8 *out, u32 max, const char *text){
     u32 n = (u32)strlen(text);
@@ -1772,7 +1715,6 @@ term_encode_key(Term *term, Key_Code code, u32 mods, u8 *out, u32 max){
     i32 m = 1 + (shift ? 1 : 0) + (alt ? 2 : 0) + (ctrl ? 4 : 0);
     char text[32];
 
-    // Cursor keys and the keys with a tilde code.
     char letter = 0;
     switch (code){
         case KeyCode_Up: letter = 'A'; break;
@@ -1837,7 +1779,6 @@ term_encode_key(Term *term, Key_Code code, u32 mods, u8 *out, u32 max){
         return(term_put_text(out, max, text));
     }
 
-    // Keys that give one byte.
     i32 base = -1;
     switch (code){
         case KeyCode_Return: base = '\r'; break;
@@ -1860,7 +1801,6 @@ term_encode_key(Term *term, Key_Code code, u32 mods, u8 *out, u32 max){
         return(n);
     }
 
-    // A printable key with Control or Alt. Control and Alt on a US layout.
     i32 ch = -1;
     if (code >= KeyCode_A && code <= KeyCode_Z){
         ch = 'a' + (code - KeyCode_A);

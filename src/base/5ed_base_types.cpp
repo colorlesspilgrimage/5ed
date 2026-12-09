@@ -1,5 +1,3 @@
-// Base types and helpers.
-
 i32
 i32_ceil32(f32 v){
     return(((v)>0)?( (v == (i32)(v))?((i32)(v)):((i32)((v)+1.f)) ):( ((i32)(v)) ));
@@ -704,18 +702,18 @@ SCu8(const char *str){
 String_Const_u8 string_u8_empty = {(u8*)"", 0};
 
 void*
-base_reserve__noop(void */*user_data*/, u64 /*size*/, u64 *size_out, String_Const_u8 /*location*/){
+base_reserve__noop(void *, u64 , u64 *size_out, String_Const_u8 ){
     *size_out = 0;
     return(0);
 }
 void
-base_commit__noop(void */*user_data*/, void */*ptr*/, u64 /*size*/){}
+base_commit__noop(void *, void *, u64 ){}
 void
-base_uncommit__noop(void */*user_data*/, void */*ptr*/, u64 /*size*/){}
+base_uncommit__noop(void *, void *, u64 ){}
 void
-base_free__noop(void */*user_data*/, void */*ptr*/){}
+base_free__noop(void *, void *){}
 void
-base_set_access__noop(void */*user_data*/, void */*ptr*/, u64 /*size*/, Access_Flag /*flags*/){}
+base_set_access__noop(void *, void *, u64 , Access_Flag ){}
 
 Base_Allocator
 make_base_allocator(Base_Allocator_Reserve_Signature *func_reserve,
@@ -769,7 +767,7 @@ make_cursor(void *base, u64 size){
     return(cursor);
 }
 String_Const_u8
-linalloc_push(Cursor *cursor, u64 size, String_Const_u8 /*location*/){
+linalloc_push(Cursor *cursor, u64 size, String_Const_u8 ){
     String_Const_u8 result = {};
     if (cursor->pos + size <= cursor->cap){
         result.str = cursor->base + cursor->pos;
@@ -832,7 +830,6 @@ linalloc_push(Arena *arena, u64 size, String_Const_u8 location){
         if (cursor_node == 0){
             cursor_node = arena__new_node(arena, size, location);
         }
-        // A pop can leave the cursor unaligned. Align before the push too.
         linalloc_align(&cursor_node->cursor, arena->alignment);
         result = linalloc_push(&cursor_node->cursor, size, location);
         if (result.str == 0){
@@ -1002,8 +999,6 @@ tctx_release(Thread_Context *tctx, Arena *arena){
     Arena_Node *node = CastFromMember(Arena_Node, arena, arena);
     node->ref_counter -= 1;
     if (node->ref_counter == 0){
-        // TODO(allen): make a version of clear that keeps memory allocated from the sytem level
-        // but still resets to zero.
         linalloc_clear(&node->arena);
         zdll_remove(tctx->used_first, tctx->used_last, node);
         sll_stack_push(tctx->free_arenas, node);
@@ -1152,7 +1147,7 @@ heap_allocate(Heap *heap, u64 size){
             }
             heap_assert_good(heap);
         }
-        
+
         if (first_try){
             u64 extension_size = clamp_bot(KB(64), size*2);
             heap__extend_automatic(heap, extension_size);
@@ -1199,7 +1194,7 @@ heap_free(Heap *heap, void *memory){
 }
 
 void*
-base_reserve__heap(void *user_data, u64 size, u64 *size_out, String_Const_u8 /*location*/){
+base_reserve__heap(void *user_data, u64 size, u64 *size_out, String_Const_u8 ){
     Heap *heap = (Heap*)user_data;
     void *memory = heap_allocate(heap, size);
     *size_out = size;
@@ -1978,7 +1973,6 @@ string_interpret_escapes(Arena *arena, String_Const_u8 string){
             case 't': c = '\t'; break;
             case '0': c = 0; break;
             case '\\': case '"': break;
-            // An unknown escape stays as it is.
             default: string_append(&result, string_u8_litexpr("\\")); break;
         }
         string_append(&result, SCu8(&c, 1));

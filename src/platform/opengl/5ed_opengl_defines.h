@@ -1,5 +1,3 @@
-// OpenGL defines.
-
 #if !defined(FRED_OPENGL_DEFINES_H)
 #define FRED_OPENGL_DEFINES_H
 

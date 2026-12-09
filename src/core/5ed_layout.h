@@ -1,5 +1,3 @@
-// Panel layout structures.
-
 #if !defined(FRED_LAYOUT_H)
 #define FRED_LAYOUT_H
 
@@ -20,7 +18,7 @@ enum{
 
 struct Panel{
     Node node;
-    
+
     Panel *parent;
     Panel_Kind kind;
     union{
@@ -32,7 +30,7 @@ struct Panel{
             Panel_Split split;
         };
     };
-    
+
     union{
         struct{
             Rect_i32 rect_full;
@@ -49,12 +47,12 @@ struct Layout{
     Node free_panels;
     Node open_panels;
     Node intermediate_panels;
-    
+
     Panel *root;
     Panel *active_panel;
     Panel *panel_first;
     Panel *panel_one_past_last;
-    
+
     i32 margin;
     i32 open_panel_count;
     i32 open_panel_max_count;

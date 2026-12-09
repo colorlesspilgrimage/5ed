@@ -1,5 +1,3 @@
-// Input event types.
-
 #if !defined(FIVEED_EVENTS_H)
 #define FIVEED_EVENTS_H
 
@@ -22,7 +20,7 @@ enum{
     InputEventKind_MouseMove,
     InputEventKind_Core,
     InputEventKind_CustomFunction,
-    
+
     InputEventKind_COUNT,
 };
 
@@ -49,8 +47,7 @@ struct Input_Event{
     union{
         struct{
             String_Const_u8 string;
-            
-            // used internally
+
             Input_Event *next_text;
             b32 blocked;
         } text;
@@ -58,8 +55,7 @@ struct Input_Event{
             Key_Code code;
             Key_Flags flags;
             Input_Modifier_Set modifiers;
-            
-            // used internally
+
             Input_Event *first_dependent_text;
         } key;
         struct{

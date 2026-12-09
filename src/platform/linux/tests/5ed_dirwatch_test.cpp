@@ -1,14 +1,3 @@
-/*
-5ed_dirwatch_test.cpp - Test of the directory watch (src/platform/linux/linux_5ed_dirwatch.cpp).
-*/
-
-// Usage: test_dirwatch
-// Writes files in a temporary directory and checks which of them the watch reports: new files
-// at the top and in sub directories, a file in a directory that was just made, a file moved in,
-// and the ones that are left out (hidden files, backup files, binary files, node_modules, the
-// contents of dot directories). The platform layer needs X11 and GL, so the test provides the
-// globals the watch file uses, and includes only that file.
-
 #include "base/5ed_base.cpp"
 #include <stdio.h>
 #include <string.h>
@@ -23,7 +12,6 @@
 #include <sys/stat.h>
 #include <stdlib.h>
 
-// The base wants these from the platform. Nothing in this test calls them.
 void system_mutex_acquire(Plat_Handle){}
 void system_mutex_release(Plat_Handle){}
 void* system_memory_allocate(u64, String_Const_u8){ return(0); }
@@ -56,7 +44,6 @@ make_dir(const std::string &path){
     }
 }
 
-// What the watch reports now, as paths relative to root, sorted.
 function std::vector<std::string>
 drain(Dir_Watch *watch, const std::string &root){
     std::vector<std::string> result;
@@ -84,7 +71,6 @@ join(const std::vector<std::string> &list){
 
 function void
 expect(Dir_Watch *watch, const std::string &root, const char *want, const char *what){
-    // The events are queued by the kernel before write returns, but give a moment anyway.
     usleep(20*1000);
     std::string got = join(drain(watch, root));
     if (got != want){
@@ -144,7 +130,6 @@ main(void){
     write_file(root + "/.git/config", "x\n");
     expect(&watch, root, "", "hidden, backup, binary, node_modules and dot directory files are left out");
 
-    // A directory that appears, with a file already in it when the watch gets there.
     make_dir(root + "/fresh");
     write_file(root + "/fresh/early.txt", "x\n");
     usleep(50*1000);
@@ -159,7 +144,6 @@ main(void){
         }
     }
 
-    // A directory moved in with files inside is scanned.
     std::string outside = root + "-outside";
     make_dir(outside);
     write_file(outside + "/moved.txt", "x\n");
@@ -169,7 +153,6 @@ main(void){
     }
     expect(&watch, root, "inside/moved.txt", "a directory moved in is scanned");
 
-    // A file moved in.
     write_file(root + "/staging.tmp", "x\n");
     drain(&watch, root);
     if (rename((root + "/staging.tmp").c_str(), (root + "/src/final.txt").c_str()) != 0){
@@ -177,7 +160,6 @@ main(void){
     }
     expect(&watch, root, "src/final.txt", "a file moved in");
 
-    // A file that is too large is left out.
     write_file(root + "/big.txt", std::string(3*1024*1024, 'x'));
     expect(&watch, root, "", "a file over 2 MB is left out");
 

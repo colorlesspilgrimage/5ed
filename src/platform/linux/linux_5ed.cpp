@@ -1,8 +1,5 @@
-// Linux platform layer. Credits: Andrew Chronister (chr) and Alex Baines (inso).
-
 #include <stdio.h>
 
-// 1 when wayland-protocols has xdg-toplevel-icon-v1 (CMake sets it).
 #ifndef FIVEED_WAYLAND_ICON
 #define FIVEED_WAYLAND_ICON 0
 #endif
@@ -42,7 +39,6 @@
 #define internal static
 
 #define EGL_NO_X11 1
-// The listener structs of the Wayland headers have a member named global.
 #pragma push_macro("global")
 #undef global
 #include <wayland-client.h>
@@ -69,7 +65,6 @@
 fprintf(stderr, "%s: " fmt "\n", __func__, ##__VA_ARGS__);\
 } while (0)
 
-// Print the assert text, then stop.
 #undef AssertBreak
 #define AssertBreak(m) ({\
 fprintf(stderr, "\n** ASSERTION FAILURE: %s:%d: %s\n\n", __FILE__, __LINE__, #m);\
@@ -78,7 +73,6 @@ fprintf(stderr, "\n** ASSERTION FAILURE: %s:%d: %s\n\n", __FILE__, __LINE__, #m)
 #else
 #define LINUX_FN_DEBUG(...)
 #endif
-
 
 struct Linux_Input_Chunk_Transient {
     Input_List event_list;
@@ -116,27 +110,27 @@ struct Linux_Memory_Tracker_Node {
 struct Linux_Vars {
     Thread_Context tctx;
     Arena frame_arena;
-    
+
     Linux_Input_Chunk input;
     Key_Mode key_mode;
-    
+
     int epoll;
     int step_timer_fd;
     u64 last_step_time;
-    
+
     Application_Mouse_Cursor cursor;
     i32 cursor_show;
     i32 prev_cursor_show;
-    
+
     Node free_linux_objects;
     Node timer_objects;
-    
+
     System_Mutex global_frame_mutex;
     pthread_mutex_t memory_tracker_mutex;
     Linux_Memory_Tracker_Node* memory_tracker_head;
     Linux_Memory_Tracker_Node* memory_tracker_tail;
     int memory_tracker_count;
-    
+
     Arena clipboard_arena;
     String_Const_u8 clipboard_contents;
     b32 received_new_clipboard;
@@ -146,8 +140,6 @@ struct Linux_Vars {
 global Linux_Vars linuxvars;
 global Render_Target render_target;
 
-// An epoll_event data.ptr is one of these event types.
-
 typedef i32 Epoll_Kind;
 enum {
     EPOLL_STEP_TIMER,
@@ -155,9 +147,6 @@ enum {
     EPOLL_CLI_PIPE,
     EPOLL_USER_TIMER,
 };
-
-// Static tags are for events with no extra data.
-// Use container_of when the event needs more fields.
 
 internal Epoll_Kind epoll_tag_step_timer = EPOLL_STEP_TIMER;
 internal Epoll_Kind epoll_tag_window = EPOLL_WINDOW;
@@ -207,19 +196,19 @@ object_to_handle(Linux_Object* obj) {
 internal Linux_Object*
 linux_alloc_object(Linux_Object_Kind kind){
     Linux_Object* result = NULL;
-    
+
     if (linuxvars.free_linux_objects.next != &linuxvars.free_linux_objects) {
         result = CastFromMember(Linux_Object, node, linuxvars.free_linux_objects.next);
     }
-    
+
     if (result == NULL) {
         i32 count = 512;
-        
+
         Linux_Object* objects = (Linux_Object*)system_memory_allocate(
                                                                       sizeof(Linux_Object) * count,
                                                                       file_name_line_number_lit_u8
                                                                       );
-        
+
         objects[0].node.prev = &linuxvars.free_linux_objects;
         linuxvars.free_linux_objects.next = &objects[0].node;
         for (i32 i = 1; i < count; ++i) {
@@ -228,10 +217,10 @@ linux_alloc_object(Linux_Object_Kind kind){
         }
         objects[count - 1].node.next = &linuxvars.free_linux_objects;
         linuxvars.free_linux_objects.prev = &objects[count - 1].node;
-        
+
         result = CastFromMember(Linux_Object, node, linuxvars.free_linux_objects.next);
     }
-    
+
     Assert(result != 0);
     dll_remove(&result->node);
     block_zero_struct(result);
@@ -243,13 +232,11 @@ internal int
 linux_compare_file_infos(File_Info** a, File_Info** b) {
     b32 a_hidden = (*a)->file_name.str[0] == '.';
     b32 b_hidden = (*b)->file_name.str[0] == '.';
-    
-    // hidden files lower in list
+
     if(a_hidden != b_hidden) {
         return a_hidden - b_hidden;
     }
-    
-    // push_stringf seems to null terminate
+
     return strcoll((char*)(*a)->file_name.str, (char*)(*b)->file_name.str);
 }
 
@@ -288,9 +275,6 @@ system_fatal_error(const char *msg){
     exit(1);
 }
 
-// The window system. The Wayland backend (linux_5ed_wayland.cpp) defines these
-// through the wayland_window_* functions. Everything else in the platform layer
-// calls them and no Wayland function.
 internal void window_init(int argc, char** argv, Plat_Settings* settings);
 internal void window_set_clipboard_owner(void);
 internal int window_event_fd(void);
@@ -328,30 +312,26 @@ graphics_fill_texture(Texture_Kind texture_kind, u32 texture, Vec3_i32 p, Vec3_i
 
 Face*
 font_make_face(Arena* arena, Face_Description* description, f32 scale_factor) {
-    
+
     Face_Description local_description = *description;
     String_Const_u8* name = &local_description.font.file_name;
-    
-    // if description->font.file_name is a relative path, prepend the font directory.
+
     if(string_get_character(*name, 0) != '/') {
         String_Const_u8 binary = system_get_path(arena, SystemPath_Binary);
         *name = push_u8_stringf(arena, "%.*sfonts/%.*s", string_expand(binary), string_expand(*name));
     }
-    
+
     Face* result = ft__font_make_face(arena, &local_description, scale_factor);
-    
+
     if(!result) {
         char msg[4096];
         snprintf(msg, sizeof(msg), "Unable to load font: %.*s", string_expand(*name));
         system_fatal_error(msg);
     }
-    
+
     return(result);
 }
 
-// The window backend can add file descriptors of its own (the pipes of the
-// clipboard). A ready descriptor calls window_handle_events.
-// events is EPOLLIN or EPOLLOUT; the descriptor is level triggered.
 internal void
 linux_window_watch_fd(int fd, u32 events){
     struct epoll_event e = {};
@@ -365,7 +345,6 @@ linux_window_unwatch_fd(int fd){
     epoll_ctl(linuxvars.epoll, EPOLL_CTL_DEL, fd, 0);
 }
 
-// The window system.
 #include "platform/linux/linux_5ed_wayland.cpp"
 
 internal void window_init(int argc, char** argv, Plat_Settings* settings){
@@ -387,10 +366,6 @@ internal f32 window_get_scale(void){ return(wayland_window_get_scale()); }
 internal b32 window_set_fullscreen(b32 full_screen){ return(wayland_window_set_fullscreen(full_screen)); }
 internal b32 window_is_fullscreen(void){ return(wayland_window_is_fullscreen()); }
 
-// FIVEED_BENCH=<file> records one row per frame and writes them when 5ed ends:
-// the wall clock time of the frame (microseconds), the time of app_step and the
-// time of the draw calls and the swap. scripts/bench.sh reads the file. Without the
-// variable nothing is recorded and the cost is one test per frame.
 #define BENCH_MAX_FRAMES 262144
 struct Bench_Frame {
     u64 wall_us;
@@ -441,7 +416,6 @@ bench_frame(u64 step_us, u64 render_us){
     f->render_us = (u32)render_us;
 }
 
-// The peak resident size of the process in kilobytes (VmHWM).
 internal i64
 bench_peak_rss_kb(void){
     i64 result = 0;
@@ -481,26 +455,24 @@ internal void
 linux_epoll_init(void) {
     struct epoll_event e = {};
     e.events = EPOLLIN | EPOLLET;
-    
+
     linuxvars.step_timer_fd = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK);
     linuxvars.epoll = epoll_create(16);
-    
+
     e.data.ptr = &epoll_tag_window;
     epoll_ctl(linuxvars.epoll, EPOLL_CTL_ADD, window_event_fd(), &e);
-    
+
     e.data.ptr = &epoll_tag_step_timer;
     epoll_ctl(linuxvars.epoll, EPOLL_CTL_ADD, linuxvars.step_timer_fd, &e);
 }
 
 String_Const_u8
-system_get_clipboard(Arena* arena, i32 /*index*/){
-    // TODO(inso): index?
+system_get_clipboard(Arena* arena, i32 ){
     return(push_string_copy(arena, linuxvars.clipboard_contents));
 }
 
 void
-system_post_clipboard(String_Const_u8 str, i32 /*index*/){
-    // TODO(inso): index?
+system_post_clipboard(String_Const_u8 str, i32 ){
     linalloc_clear(&linuxvars.clipboard_arena);
     linuxvars.clipboard_contents = push_u8_stringf(&linuxvars.clipboard_arena, "%.*s", string_expand(str));
     window_set_clipboard_owner();
@@ -515,16 +487,16 @@ system_set_clipboard_catch_all(b32 enabled){
 internal b32
 linux_epoll_process(struct epoll_event* events, int num_events) {
     b32 do_step = false;
-    
+
     for (int i = 0; i < num_events; ++i){
         struct epoll_event* ev = events + i;
         Epoll_Kind* tag = (Epoll_Kind*)ev->data.ptr;
-        
+
         switch (*tag){
             case EPOLL_WINDOW: {
                 window_handle_events();
             } break;
-            
+
             case EPOLL_STEP_TIMER: {
                 u64 count;
                 int ret;
@@ -533,11 +505,11 @@ linux_epoll_process(struct epoll_event* events, int num_events) {
                 } while (ret != -1 || errno != EAGAIN);
                 do_step = true;
             } break;
-            
+
             case EPOLL_CLI_PIPE: {
                 linux_schedule_step();
             } break;
-            
+
             case EPOLL_USER_TIMER: {
                 Linux_Object* obj = CastFromMember(Linux_Object, timer.epoll_tag, tag);
                 close(obj->timer.fd);
@@ -546,111 +518,109 @@ linux_epoll_process(struct epoll_event* events, int num_events) {
             } break;
         }
     }
-    
+
     return do_step;
 }
 
 int
 main(int argc, char **argv){
-    
+
     bench_init();
-    
+
     pthread_mutexattr_t attr;
     pthread_mutexattr_init(&attr);
     pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
     pthread_mutex_init(&linuxvars.memory_tracker_mutex, &attr);
-    
+
     {
         Base_Allocator* alloc = get_base_allocator_system();
         thread_ctx_init(&linuxvars.tctx, ThreadKind_Main, alloc);
     }
-    
+
     linuxvars.frame_arena = make_arena_system();
     linuxvars.clipboard_arena = make_arena_system();
     render_target.arena = make_arena_system(KB(256));
-    
+
     linuxvars.cursor_show = MouseCursorShow_Always;
     linuxvars.prev_cursor_show = MouseCursorShow_Always;
-    
+
     dll_init_sentinel(&linuxvars.free_linux_objects);
     dll_init_sentinel(&linuxvars.timer_objects);
-    
+
     linuxvars.clipboard_catch_all = false;
-    
+
     Plat_Settings plat_settings = {};
     void *base_ptr = 0;
     {
         Scratch_Block scratch(&linuxvars.tctx);
         String_Const_u8 curdir = system_get_path(scratch, SystemPath_CurrentDirectory);
-        
+
         char **files = 0;
         i32 *file_count = 0;
         base_ptr = app_read_command_line(&linuxvars.tctx, curdir, &plat_settings, &files, &file_count, argc, argv);
     }
-    
-    // -U replaces the config directory only.
+
     if (plat_settings.user_directory != 0){
         lnx_override_user_directory = plat_settings.user_directory;
     }
-    
+
     window_init(argc, argv, &plat_settings);
     linux_epoll_init();
-    
+
     {
         Scratch_Block scratch(&linuxvars.tctx);
         String_Const_u8 curdir = system_get_path(scratch, SystemPath_CurrentDirectory);
         app_init(&linuxvars.tctx, &render_target, base_ptr, curdir);
     }
-    
+
     linuxvars.global_frame_mutex = system_mutex_make();
     system_mutex_acquire(linuxvars.global_frame_mutex);
-    
+
     linux_schedule_step();
     b32 first_step = true;
-    
+
     for (;;) {
-        
+
         if (window_has_pending_events()){
             window_handle_events();
         }
-        
+
         system_mutex_release(linuxvars.global_frame_mutex);
-        
+
         struct epoll_event events[16];
         int num_events = epoll_wait(linuxvars.epoll, events, ArrayCount(events), -1);
-        
+
         system_mutex_acquire(linuxvars.global_frame_mutex);
-        
+
         if (num_events == -1){
             if (errno != EINTR){
                 perror("epoll_wait");
             }
             continue;
         }
-        
+
         if(!linux_epoll_process(events, num_events)) {
             continue;
         }
-        
+
         linuxvars.last_step_time = system_now_time();
-        
-        // Ask the window system for the clipboard on the first step, or each step without XFixes.
+
         if (first_step || (window_clipboard_needs_poll() && linuxvars.clipboard_catch_all)){
             window_request_clipboard();
         }
-        
+
         Application_Step_Input input = {};
-        
+
         if (linuxvars.received_new_clipboard && linuxvars.clipboard_catch_all){
             input.clipboard = linuxvars.clipboard_contents;
         }
         linuxvars.received_new_clipboard = false;
-        
+
         input.first_step = first_step;
-        input.dt = frame_useconds/1000000.f; // variable?
+        input.dt = frame_useconds/1000000.f;
         input.events = linuxvars.input.trans.event_list;
         input.trying_to_kill = linuxvars.input.trans.trying_to_kill;
-        
+
         input.mouse.out_of_window = linuxvars.input.pers.mouse_out_of_window;
         input.mouse.p = linuxvars.input.pers.mouse;
         input.mouse.l = linuxvars.input.pers.mouse_l;
@@ -663,43 +633,38 @@ main(int argc, char **argv){
         input.mouse.press_m = linuxvars.input.trans.mouse_m_press;
         input.mouse.release_m = linuxvars.input.trans.mouse_m_release;
         input.mouse.wheel = linuxvars.input.trans.mouse_wheel;
-        
+
         u64 bench_step_start = system_now_time();
         Application_Step_Result result = app_step(&linuxvars.tctx, &render_target, base_ptr, &input);
         u64 bench_step_end = system_now_time();
-        
+
         if (result.perform_kill){
             break;
         }
-        
+
         if (result.has_new_title){
             window_set_title(result.title_string);
         }
-        
+
         if (result.mouse_cursor_type != linuxvars.cursor && !linuxvars.input.pers.mouse_l){
             window_set_cursor(result.mouse_cursor_type);
             linuxvars.cursor = result.mouse_cursor_type;
         }
-        
+
         gl_render(&render_target);
         window_swap_buffers();
         bench_frame(bench_step_end - bench_step_start, system_now_time() - bench_step_end);
-        
-        // TODO(allen): don't let the screen size change until HERE after the render
-        
+
         if (result.animating){
             linux_schedule_step();
         }
-        
+
         first_step = false;
-        
+
         linalloc_clear(&linuxvars.frame_arena);
         block_zero_struct(&linuxvars.input.trans);
     }
-    
+
     bench_write();
     return 0;
 }
-
-// Keep this indent style.
-// vim: et:ts=4:sts=4:sw=4

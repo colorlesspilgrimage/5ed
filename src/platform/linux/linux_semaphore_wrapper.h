@@ -1,5 +1,3 @@
-// Linux semaphore wrapper.
-
 union Semaphore{
     sem_t s;
     FixSize(SEMAPHORE_TYPE_SIZE);

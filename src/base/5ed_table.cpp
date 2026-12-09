@@ -1,5 +1,3 @@
-// Instantiates the hash tables.
-
 u64
 table_hash(String_Const_u8 key){
     return(table_hash_u8((u8*)key.str, key.size) | bit_64);
@@ -14,9 +12,6 @@ extern const u64 table_erased_key = max_u64;
 extern const u32 table_empty_u32_key = 0;
 extern const u32 table_erased_u32_key = max_u32;
 
-// Key traits: the hash of a key, the erased mark, and where a slot keeps its
-// mark (keys for integer keys, hashes for string keys).
-
 function u64
 table_key_hash(u64 key){
     return(key);
@@ -28,17 +23,17 @@ table_key_hash(String_Const_u8 key){
 }
 
 function u64
-table_erased_mark(u64 */*keys*/){
+table_erased_mark(u64 *){
     return(table_erased_key);
 }
 
 function u64
-table_erased_mark(u32 */*keys*/){
+table_erased_mark(u32 *){
     return(table_erased_u32_key);
 }
 
 function u64
-table_erased_mark(String_Const_u8 */*keys*/){
+table_erased_mark(String_Const_u8 *){
     return(table_erased_slot);
 }
 
@@ -56,7 +51,7 @@ table_mark(Table<String_Const_u8, V> *table, u32 index){
 
 template <typename K, typename V>
 function b32
-table_key_match(Table<K, V> */*table*/, u32 /*index*/, K /*key*/){
+table_key_match(Table<K, V> *, u32 , K ){
     return(true);
 }
 
@@ -68,7 +63,7 @@ table_key_match(Table<String_Const_u8, V> *table, u32 index, String_Const_u8 key
 
 template <typename K, typename V>
 function void
-table_set_slot(Table<K, V> *table, u32 index, u64 mark, K /*key*/){
+table_set_slot(Table<K, V> *table, u32 index, u64 mark, K ){
     table->keys[index] = (K)mark;
 }
 
@@ -79,9 +74,6 @@ table_set_slot(Table<String_Const_u8, V> *table, u32 index, u64 mark, String_Con
     table->keys[index] = key;
 }
 
-// Upstream differences, kept: the string table refuses only a null key, and
-// Table_u64_Data refuses only key 0 and marks an erased slot empty.
-
 template <typename K, typename V>
 function b32
 table_key_insertable(Table<K, V> *table, K key){
@@ -90,12 +82,12 @@ table_key_insertable(Table<K, V> *table, K key){
 
 template <typename V>
 function b32
-table_key_insertable(Table<String_Const_u8, V> */*table*/, String_Const_u8 key){
+table_key_insertable(Table<String_Const_u8, V> *, String_Const_u8 key){
     return(key.str != 0);
 }
 
 function b32
-table_key_insertable(Table_u64_Data */*table*/, u64 key){
+table_key_insertable(Table_u64_Data *, u64 key){
     return(key != table_empty_key);
 }
 
@@ -106,7 +98,7 @@ table_erase_mark(Table<K, V> *table){
 }
 
 function u64
-table_erase_mark(Table_u64_Data */*table*/){
+table_erase_mark(Table_u64_Data *){
     return(table_empty_key);
 }
 
@@ -116,7 +108,6 @@ make_table__inner(Base_Allocator *allocator, u32 slot_count, String_Const_u8 loc
     Table<K, V> table = {};
     table.allocator = allocator;
     slot_count = clamp_bot(8, slot_count);
-    // Only string keys keep hashes.
     u64 hash_size = (table_erased_mark((K*)0) == table_erased_slot)?sizeof(u64):0;
     String_Const_u8 mem = base_allocate__inner(allocator, slot_count*(hash_size + sizeof(*table.keys) + sizeof(*table.vals)), location);
     block_zero(mem.str, mem.size);
@@ -286,7 +277,6 @@ table_clear(Table<K, V> *table){
     block_zero_dynamic_array(table->keys, table->slot_count);
     block_zero_dynamic_array(table->vals, table->slot_count);
     if (table->hashes != 0){
-        // Upstream: only the string table resets its counts.
         block_zero_dynamic_array(table->hashes, table->slot_count);
         table->used_count = 0;
         table->dirty_count = 0;

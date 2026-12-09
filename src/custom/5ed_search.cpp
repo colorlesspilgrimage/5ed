@@ -1,5 +1,3 @@
-// Commands that search accross buffers including word complete, and list all locations.
-
 global String_Const_u8 search_name = string_u8_litexpr("*search*");
 
 internal void
@@ -9,11 +7,11 @@ print_string_match_list_to_buffer(Application_Links *app, Buffer_ID out_buffer_i
     Buffer_Insertion out = begin_buffer_insertion_at_buffered(app, out_buffer_id, 0, scratch, KB(64));
     buffer_set_setting(app, out_buffer_id, BufferSetting_ReadOnly, true);
     buffer_set_setting(app, out_buffer_id, BufferSetting_RecordsHistory, false);
-    
+
     Temp_Memory buffer_name_restore_point = begin_temp(scratch);
     String_Const_u8 current_file_name = {};
     Buffer_ID current_buffer = 0;
-    
+
     if (matches.first != 0){
         for (String_Match *node = matches.first;
              node != 0;
@@ -30,7 +28,7 @@ print_string_match_list_to_buffer(Application_Links *app, Buffer_ID out_buffer_i
                         current_file_name = push_buffer_unique_name(app, scratch, current_buffer);
                     }
                 }
-                
+
                 Buffer_Cursor cursor = buffer_compute_cursor(app, current_buffer, seek_pos(node->range.first));
                 Temp_Memory line_temp = begin_temp(scratch);
                 String_Const_u8 full_line_str = push_buffer_line(app, scratch, current_buffer, cursor.line);
@@ -45,7 +43,7 @@ print_string_match_list_to_buffer(Application_Links *app, Buffer_ID out_buffer_i
     else{
         insertf(&out, "no matches");
     }
-    
+
     end_buffer_insertion(&out);
 }
 
@@ -59,7 +57,7 @@ print_all_matches_all_buffers(Application_Links *app, String_Const_u8_Array matc
 }
 
 internal String_Const_u8_Array
-user_list_definition_array(Application_Links */*app*/, Arena *arena, String_Const_u8 base_needle){
+user_list_definition_array(Application_Links *, Arena *arena, String_Const_u8 base_needle){
     String_Const_u8_Array result = {};
     if (base_needle.size > 0){
         result.count = 12;
@@ -130,7 +128,6 @@ list_all_locations__generic_view_range(Application_Links *app, List_All_Location
     list_all_locations__generic(app, needle, flags);
 }
 
-// NOTE: Lists the locations of a needle; func says where the needle comes from.
 #define LIST_ALL_LOCATIONS_COMMAND(name, func, flags) \
 CUSTOM_COMMAND_SIG(name){ \
     func(app, (flags)); \
@@ -193,7 +190,7 @@ get_complete_list_raw(Application_Links *app, Arena *arena, Buffer_ID buffer,
                       Range_i64 needle_range, String_Const_u8 needle){
     local_persist Character_Predicate *pred =
         &character_predicate_alpha_numeric_underscore_utf8;
-    
+
     String_Match_List result = {};
     i64 size = buffer_get_size(app, buffer);
     if (range_size(needle_range) > 0){
@@ -212,7 +209,7 @@ get_complete_list_raw(Application_Links *app, Arena *arena, Buffer_ID buffer,
                                          Ii64(0, size), needle, pred, Scan_Forward);
         string_match_list_filter_flags(&result, complete_must, complete_must_not);
     }
-    
+
     string_match_list_enclose_all(app, result,
                                   right_enclose_alpha_numeric_underscore_utf8);
     return(result);
@@ -238,28 +235,28 @@ function void
 word_complete_iter_init__inner(Buffer_ID buffer, String_Const_u8 needle, Range_i64 range, Word_Complete_Iterator *iter){
     Application_Links *app = iter->app;
     Arena *arena = iter->arena;
-    
+
     Base_Allocator *allocator = get_base_allocator_system();
     if (iter->already_used_table.allocator != 0){
         end_temp(iter->arena_restore);
         table_clear(&iter->already_used_table);
     }
-    
+
     block_zero_struct(iter);
     iter->app = app;
     iter->arena = arena;
-    
+
     iter->arena_restore = begin_temp(arena);
     iter->needle = push_string_copy(arena, needle);
     iter->first_buffer = buffer;
     iter->current_buffer = buffer;
-    
+
     Scratch_Block scratch(app, arena);
     String_Match_List list = get_complete_list_raw(app, scratch, buffer, range, needle);
-    
+
     iter->already_used_table = make_table_Data_u64(allocator, 100);
     word_complete_list_extend_from_raw(app, arena, &list, &iter->list, &iter->already_used_table);
-    
+
     iter->scan_all_buffers = true;
 }
 
@@ -270,7 +267,7 @@ word_complete_iter_init(Buffer_ID buffer, Range_i64 range, Word_Complete_Iterato
         Arena *arena = iter->arena;
         Scratch_Block scratch(app, arena);
         String_Const_u8 needle = push_buffer_range(app, scratch, buffer, range);
-        word_complete_iter_init__inner(buffer, needle, range, iter); 
+        word_complete_iter_init__inner(buffer, needle, range, iter);
     }
 }
 
@@ -283,21 +280,21 @@ word_complete_iter_next(Word_Complete_Iterator *it){
         else{
             it->node = it->node->next;
         }
-        
+
         if (it->node != 0){
             break;
         }
-        
+
         if (!it->scan_all_buffers){
             break;
         }
-        
+
         Application_Links *app = it->app;
         Buffer_ID next = get_buffer_next_looped(app, it->current_buffer, Access_Read);
         if (next == it->first_buffer){
             break;
         }
-        
+
         it->node = it->list.last;
         it->current_buffer = next;
         Scratch_Block scratch(app);
@@ -341,24 +338,24 @@ word_complete_get_shared_iter(Application_Links *app){
 
 CUSTOM_COMMAND_SIG(word_complete)
 {
-    
+
     View_ID view = get_active_view(app, Access_ReadWriteVisible);
     Buffer_ID buffer = view_get_buffer(app, view, Access_ReadWriteVisible);
     if (buffer != 0){
         Managed_Scope scope = view_get_managed_scope(app, view);
-        
+
         b32 first_completion = false;
         Rewrite_Type *rewrite = scope_attachment(app, scope, view_rewrite_loc, Rewrite_Type);
         if (*rewrite != Rewrite_WordComplete){
             first_completion = true;
         }
-        
+
         set_next_rewrite(app, view, Rewrite_WordComplete);
-        
+
         Word_Complete_Iterator *it = word_complete_get_shared_iter(app);
         local_persist b32 initialized = false;
         local_persist Range_i64 range = {};
-        
+
         if (first_completion || !initialized){
             initialized = false;
             i64 pos = view_get_cursor_pos(app, view);
@@ -369,14 +366,14 @@ CUSTOM_COMMAND_SIG(word_complete)
                 word_complete_iter_init(buffer, needle_range, it);
             }
         }
-        
+
         if (initialized){
-            
+
             word_complete_iter_next(it);
             String_Const_u8 str = word_complete_iter_read(it);
-            
+
             buffer_replace_range(app, buffer, range, str);
-            
+
             range.max = range.min + str.size;
             view_set_cursor_and_preferred_x(app, view, seek_pos(range.max));
         }
@@ -412,15 +409,15 @@ word_complete_menu_render(Application_Links *app, Frame_Info frame_info, View_ID
     Managed_Scope scope = view_get_managed_scope(app, view);
     Word_Complete_Menu **menu_ptr = scope_attachment(app, scope, view_word_complete_menu, Word_Complete_Menu*);
     Word_Complete_Menu *menu = *menu_ptr;
-    
+
     if (menu != 0){
         menu->prev_render_caller(app, frame_info, view);
-        
+
         Buffer_ID buffer = view_get_buffer(app, view, Access_Always);
         Face_ID face = get_face_id(app, buffer);
-        
+
         Scratch_Block scratch(app);
-        
+
         Fancy_Block block = {};
         for (i32 i = 0; i < menu->count; i += 1){
             if (menu->options[i].size > 0){
@@ -429,20 +426,20 @@ word_complete_menu_render(Application_Links *app, Frame_Info frame_info, View_ID
                 push_fancy_string(scratch, line, fcolor_id(defcolor_text_default), menu->options[i]);
             }
         }
-        
+
         Rect_f32 region = view_get_buffer_region(app, view);
-        
+
         Buffer_Scroll scroll = view_get_buffer_scroll(app, view);
         Buffer_Point buffer_point = scroll.position;
         i64 pos = view_get_cursor_pos(app, view);
         Vec2_f32 cursor_p = view_relative_xy_of_pos(app, view, buffer_point.line_number, pos);
         cursor_p -= buffer_point.pixel_shift;
         cursor_p += region.p0;
-        
+
         Face_Metrics metrics = get_face_metrics(app, face);
         f32 x_padding = metrics.normal_advance;
         f32 x_half_padding = x_padding*0.5f;
-        
+
         draw_drop_down(app, face, &block, cursor_p, region, x_padding, x_half_padding,
                        fcolor_id(defcolor_margin_hover), fcolor_id(defcolor_back));
     }
@@ -453,11 +450,11 @@ get_word_complete_from_user_drop_down(Application_Links *app){
     View_ID view = get_this_ctx_view(app, Access_Always);
     View_Context ctx = view_current_context(app, view);
     Render_Caller_Function *prev_render_caller = ctx.render_caller;
-    
+
     Edit result = {};
-    
+
     Word_Complete_Iterator *it = word_complete_get_shared_iter(app);
-    
+
     i64 pos = view_get_cursor_pos(app, view);
     Buffer_ID buffer = view_get_buffer(app, view, Access_ReadWriteVisible);
     Range_i64 range = get_word_complete_needle_range(app, buffer, pos);
@@ -465,14 +462,14 @@ get_word_complete_from_user_drop_down(Application_Links *app){
         word_complete_iter_init(buffer, range, it);
         Word_Complete_Menu menu = make_word_complete_menu(prev_render_caller, it);
         word_complete_menu_next(&menu);
-        
+
         ctx.render_caller = word_complete_menu_render;
         View_Context_Block ctx_block(app, view, &ctx);
-        
+
         Managed_Scope scope = view_get_managed_scope(app, view);
         Word_Complete_Menu **menu_ptr = scope_attachment(app, scope, view_word_complete_menu, Word_Complete_Menu*);
         *menu_ptr = &menu;
-        
+
         b32 keep_looping_menu = true;
         for (;keep_looping_menu;){
             User_Input in = get_next_input(app, EventPropertyGroup_Any,
@@ -480,7 +477,7 @@ get_word_complete_from_user_drop_down(Application_Links *app){
             if (in.abort){
                 break;
             }
-            
+
             b32 handled = true;
             switch (in.event.kind){
                 case InputEventKind_TextInsert:
@@ -500,7 +497,7 @@ get_word_complete_from_user_drop_down(Application_Links *app){
                         }
                     }
                 }break;
-                
+
                 case InputEventKind_KeyStroke:
                 {
                     switch (in.event.key.code){
@@ -510,12 +507,12 @@ get_word_complete_from_user_drop_down(Application_Links *app){
                             result.range = range;
                             keep_looping_menu = false;
                         }break;
-                        
+
                         case KeyCode_Tab:
                         {
                             word_complete_menu_next(&menu);
                         }break;
-                        
+
                         case KeyCode_F1:
                         case KeyCode_F2:
                         case KeyCode_F3:
@@ -530,7 +527,7 @@ get_word_complete_from_user_drop_down(Application_Links *app){
                             result.range = range;
                             keep_looping_menu = false;
                         }break;
-                        
+
                         case KeyCode_Backspace:
                         {
                             backspace_char(app);
@@ -548,36 +545,36 @@ get_word_complete_from_user_drop_down(Application_Links *app){
                                 }
                             }
                         }break;
-                        
+
                         default:
                         {
                             leave_current_input_unhandled(app);
                         }break;
                     }
                 }break;
-                
+
                 case InputEventKind_MouseButton:
                 {
                     leave_current_input_unhandled(app);
                     keep_looping_menu = false;
                 }break;
-                
+
                 default:
                 {
                     handled = false;
                 }break;
             }
-            
+
             if (!handled){
                 leave_current_input_unhandled(app);
             }
         }
-        
+
         scope = view_get_managed_scope(app, view);
         menu_ptr = scope_attachment(app, scope, view_word_complete_menu, Word_Complete_Menu*);
         *menu_ptr = 0;
     }
-    
+
     return(result);
 }
 

@@ -1,5 +1,3 @@
-// Token types.
-
 #if !defined(FIVEED_TOKEN_H)
 #define FIVEED_TOKEN_H
 
@@ -21,7 +19,7 @@ enum{
     TokenBaseKind_ParentheticalOpen = 13,
     TokenBaseKind_ParentheticalClose = 14,
     TokenBaseKind_StatementClose = 15,
-    
+
     TokenBaseKind_COUNT = 16,
 };
 

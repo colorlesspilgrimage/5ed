@@ -1,12 +1,4 @@
 #!/bin/bash
-# Checks the user documentation in docs/ against the sources.
-#   1. docs/keys.md and docs/commands.md equal what scripts/gen-docs.sh writes.
-#   2. Every key of ship_files/config.5ed is described in docs/config.md.
-#   3. Every name in `code quotes` that looks like a command or setting
-#      (lower case with an underscore) in the hand-written pages is a command,
-#      a config key, a color of a theme, or a name of the project file format.
-#   4. Every relative link in docs/*.md and README.md points to a file.
-# Usage: scripts/check-docs.sh <source-root>
 set -eu
 export LC_ALL=C
 
@@ -32,7 +24,6 @@ fail_check() {
     fail=1
 }
 
-# 1. generated pages
 "$ROOT/scripts/gen-docs.sh" "$ROOT" "$TMP/gen" > /dev/null
 for page in keys.md commands.md; do
     if [ ! -f "$ROOT/docs/$page" ]; then
@@ -45,7 +36,6 @@ for page in keys.md commands.md; do
     fi
 done
 
-# 2. config keys
 sed -n 's/^\([a-z_0-9]*\) *=.*/\1/p' "$ROOT/ship_files/config.5ed" | sort -u > "$TMP/config-keys"
 missing=0
 while IFS= read -r key; do
@@ -58,11 +48,8 @@ if [ "$missing" -eq 0 ]; then
     pass "config-keys"
 fi
 
-# 3. names in the hand-written pages
 sed -n 's/^COMMAND(\([a-z_0-9]*\),.*/\1/p' "$ROOT/src/custom/5ed_command_list.h" > "$TMP/known"
 cat "$TMP/config-keys" >> "$TMP/known"
-# Settings the code reads that the shipped config.5ed does not have, names in
-# the project file format and in bindings.5ed, and the names of maps.
 cat >> "$TMP/known" <<'LIST'
 use_comment_keyword
 use_comment_keywords
@@ -81,9 +68,7 @@ keys_code
 keys_agent
 keys_git
 LIST
-# The color names of a theme.
 sed -n 's/^\(defcolor_[a-z_0-9]*\) *=.*/\1/p' "$ROOT/ship_files/themes/theme-5ed.5ed" >> "$TMP/known"
-# The style names of a theme.
 sed -n 's/^X(colors, \(style_[a-z_0-9]*\)).*/\1/p' "$ROOT/src/custom/5ed_managed_ids.h" >> "$TMP/known"
 sort -u "$TMP/known" -o "$TMP/known"
 bad=0
@@ -105,7 +90,6 @@ if [ "$bad" -eq 0 ]; then
     pass "names"
 fi
 
-# 4. links
 badlinks=0
 for file in "$ROOT"/docs/*.md "$ROOT/README.md"; do
     dir=$(dirname "$file")

@@ -1,5 +1,3 @@
-// Dynamic variable system types.
-
 #if !defined(FRED_DYNAMIC_VARIABLES_H)
 #define FRED_DYNAMIC_VARIABLES_H
 

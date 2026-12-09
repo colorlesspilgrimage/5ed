@@ -1,12 +1,10 @@
-// Application layer: command line settings and app startup.
-
 internal void
 init_command_line_settings(App_Settings *settings, Plat_Settings *plat_settings, i32 argc, char **argv){
     char *arg = 0;
     char empty_arg[1] = {0};
     Command_Line_Mode mode = CLMode_App;
     Command_Line_Action action = CLAct_Nothing;
-    
+
     settings->init_files_max = ArrayCount(settings->init_files);
     for (i32 i = 1; i <= argc; ++i){
         if (i == argc){
@@ -15,7 +13,7 @@ init_command_line_settings(App_Settings *settings, Plat_Settings *plat_settings,
         else{
             arg = argv[i];
         }
-        
+
         if (arg[0] == '-' && arg[1] == '-'){
             char *long_arg_name = arg+2;
             if (string_match(SCu8(long_arg_name), string_u8_litexpr("custom"))){
@@ -23,7 +21,7 @@ init_command_line_settings(App_Settings *settings, Plat_Settings *plat_settings,
                 continue;
             }
         }
-        
+
         switch (mode){
             case CLMode_App:
             {
@@ -35,22 +33,18 @@ init_command_line_settings(App_Settings *settings, Plat_Settings *plat_settings,
                         if (arg[0] == '-'){
                             action = CLAct_Ignore;
                             switch (arg[1]){
-                                
+
                                 case 'w': action = CLAct_WindowSize; break;
                                 case 'W': action = CLAct_WindowMaximize; break;
                                 case 'p': action = CLAct_WindowPosition; break;
                                 case 'F': action = CLAct_WindowFullscreen; break;
-                                
+
                                 case 'f': action = CLAct_FontSize; break;
                                 case 'h': action = CLAct_FontUseHinting; --i; break;
-                                // -U <dir> replaces the config directory only.
                                 case 'U': action = CLAct_UserDirectory; break;
-                                
-                                // The removed options -d and -D took a library path.
-                                // Skip that path. Do not open it as a file.
+
                                 case 'd': case 'D': action = CLAct_SkipArgument; break;
-                                
-                                // -L is a removed option that took no value. Accept and ignore it.
+
                                 case 'L': action = CLAct_Nothing; break;
                             }
                         }
@@ -61,12 +55,12 @@ init_command_line_settings(App_Settings *settings, Plat_Settings *plat_settings,
                             }
                         }
                     }break;
-                    
+
                     case CLAct_WindowSize:
                     {
                         if (i + 1 < argc){
                             plat_settings->set_window_size = true;
-                            
+
                             i32 w = (i32)string_to_integer(SCu8(argv[i]), 10);
                             i32 h = (i32)string_to_integer(SCu8(argv[i + 1]), 10);
                             if (w > 0){
@@ -75,24 +69,24 @@ init_command_line_settings(App_Settings *settings, Plat_Settings *plat_settings,
                             if (h > 0){
                                 plat_settings->window_h = h;
                             }
-                            
+
                             ++i;
                         }
                         action = CLAct_Nothing;
                     }break;
-                    
+
                     case CLAct_WindowMaximize:
                     {
                         --i;
                         plat_settings->maximize_window = true;
                         action = CLAct_Nothing;
                     }break;
-                    
+
                     case CLAct_WindowPosition:
                     {
                         if (i + 1 < argc){
                             plat_settings->set_window_pos = true;
-                            
+
                             i32 x = (i32)string_to_integer(SCu8(argv[i]), 10);
                             i32 y = (i32)string_to_integer(SCu8(argv[i + 1]), 10);
                             if (x > 0){
@@ -101,19 +95,19 @@ init_command_line_settings(App_Settings *settings, Plat_Settings *plat_settings,
                             if (y > 0){
                                 plat_settings->window_y = y;
                             }
-                            
+
                             ++i;
                         }
                         action = CLAct_Nothing;
                     }break;
-                    
+
                     case CLAct_WindowFullscreen:
                     {
                         --i;
                         plat_settings->fullscreen_window = true;
                         action = CLAct_Nothing;
                     }break;
-                    
+
                     case CLAct_FontSize:
                     {
                         if (i < argc){
@@ -121,19 +115,19 @@ init_command_line_settings(App_Settings *settings, Plat_Settings *plat_settings,
                         }
                         action = CLAct_Nothing;
                     }break;
-                    
+
                     case CLAct_FontUseHinting:
                     {
                         plat_settings->use_hinting = true;
                         settings->use_hinting = plat_settings->use_hinting;
                         action = CLAct_Nothing;
                     }break;
-                    
+
                     case CLAct_SkipArgument:
                     {
                         action = CLAct_Nothing;
                     }break;
-                    
+
                     case CLAct_UserDirectory:
                     {
                         if (i < argc){
@@ -143,7 +137,7 @@ init_command_line_settings(App_Settings *settings, Plat_Settings *plat_settings,
                     }break;
                 }
             }break;
-            
+
             case CLMode_Custom:
             {
                 settings->custom_flags = argv + i;
@@ -166,7 +160,7 @@ models_init(void){
 }
 
 void*
-app_read_command_line(Thread_Context */*tctx*/, String_Const_u8 /*current_directory*/, Plat_Settings *plat_settings, char ***files, i32 **file_count, i32 argc, char **argv){
+app_read_command_line(Thread_Context *, String_Const_u8 , Plat_Settings *plat_settings, char ***files, i32 **file_count, i32 argc, char **argv){
     log_init();
     Models *models = models_init();
     App_Settings *settings = &models->settings;
@@ -180,28 +174,28 @@ app_read_command_line(Thread_Context */*tctx*/, String_Const_u8 /*current_direct
 }
 
 void
-app_init(Thread_Context *tctx, Render_Target */*target*/, void *base_ptr, String_Const_u8 current_directory){
+app_init(Thread_Context *tctx, Render_Target *, void *base_ptr, String_Const_u8 current_directory){
     Models *models = (Models*)base_ptr;
     models->keep_playing = true;
     models->hard_exit = false;
-    
+
     models->virtual_event_arena = make_arena_system();
-    
+
     managed_ids_init(tctx->allocator, &models->managed_id_set);
-    
+
     coroutine_system_init(&models->coroutines);
-    
+
     font_set_init(&models->font_set);
-    
+
     Arena *arena = models->arena;
     {
         models->view_set.count = 0;
         models->view_set.max = MAX_VIEWS;
         models->view_set.views = push_array(arena, View, models->view_set.max);
-        
+
         models->view_set.free_sentinel.next = &models->view_set.free_sentinel;
         models->view_set.free_sentinel.prev = &models->view_set.free_sentinel;
-        
+
         i32 max = models->view_set.max;
         View *view = models->view_set.views;
         for (i32 i = 0; i < max; ++i, ++view){
@@ -211,22 +205,22 @@ app_init(Thread_Context *tctx, Render_Target */*target*/, void *base_ptr, String
             view->next->prev = view;
         }
     }
-    
+
     lifetime_allocator_init(tctx->allocator, &models->lifetime_allocator);
     dynamic_workspace_init(&models->lifetime_allocator, DynamicWorkspace_Global, 0, &models->dynamic_workspace);
-    
+
     working_set_init(models, &models->working_set);
     Mutex_Lock file_order_lock(models->working_set.mutex);
-    
+
     global_history_init(&models->global_history);
     text_layout_init(tctx, &models->text_layouts);
-    
+
     {
         Scratch_Block scratch(tctx, arena);
-        
+
         String8 binary_path = system_get_path(scratch, SystemPath_Binary);
         String8 full_path = push_u8_stringf(arena, "%.*sfonts/liberation-mono.ttf", string_expand(binary_path));
-        
+
         Face_Description description = {};
         description.font.file_name = full_path;
         description.parameters.pt_size = 12;
@@ -236,52 +230,52 @@ app_init(Thread_Context *tctx, Render_Target */*target*/, void *base_ptr, String
         }
         models->global_face_id = new_face->id;
     }
-    
+
     models->has_new_title = true;
     models->title_capacity = KB(4);
     models->title_space = push_array(arena, char, models->title_capacity);
     block_copy(models->title_space, WINDOW_NAME, sizeof(WINDOW_NAME));
-    
+
     hot_directory_init(arena, &models->hot_directory, current_directory);
     child_process_container_init(tctx->allocator, &models->child_processes);
     models->period_wakeup_timer = system_wake_up_timer_create();
-    
+
     Application_Links app = {};
     app.tctx = tctx;
     app.cmd_context = models;
     custom_layer_init(&app);
-    
+
     File_Init init_files[] = {
         { str8_lit("*messages*"), &models->message_buffer , true , },
         { str8_lit("*scratch*") , &models->scratch_buffer , false, },
         { str8_lit("*log*")     , &models->log_buffer     , true , },
         { str8_lit("*keyboard*"), &models->keyboard_buffer, true , },
     };
-    
+
     Buffer_Hook_Function *begin_buffer_func = models->begin_buffer;
     models->begin_buffer = 0;
-    
+
     for (i32 i = 0; i < ArrayCount(init_files); ++i){
         Editing_File *file = working_set_allocate_file(&models->working_set, &models->lifetime_allocator);
         buffer_bind_name(tctx, models, arena, &models->working_set, file, init_files[i].name);
-        
+
         if (init_files[i].ptr != 0){
             *init_files[i].ptr = file;
         }
-        
+
         File_Attributes attributes = {};
         file_create_from_string(tctx, models, file, SCu8(), attributes);
         if (init_files[i].read_only){
             file->settings.read_only = true;
             history_free(tctx, &file->state.history);
         }
-        
+
         file->settings.never_kill = true;
         file_set_unimportant(file, true);
     }
-    
+
     models->begin_buffer = begin_buffer_func;
-    
+
     {
         Panel *panel = layout_initialize(arena, &models->layout);
         View *new_view = live_set_alloc_view(&models->lifetime_allocator, &models->view_set, panel);
@@ -292,49 +286,46 @@ app_init(Thread_Context *tctx, Render_Target */*target*/, void *base_ptr, String
 Application_Step_Result
 app_step(Thread_Context *tctx, Render_Target *target, void *base_ptr, Application_Step_Input *input){
     Models *models = (Models*)base_ptr;
-    
+
     Mutex_Lock file_order_lock(models->working_set.mutex);
     Scratch_Block scratch(tctx);
-    
+
     models->next_animate_delay = max_u32;
     models->animate_next_frame = false;
-    
-    // The scale can change while the program runs (the window moves to another screen).
+
     font_set_set_scale_factor(&models->font_set, system_get_screen_scale_factor());
-    
+
     begin_frame(target, &models->font_set);
     models->target = target;
     models->input = input;
-    
+
     if (input->clipboard.str != 0){
         co_send_core_event(tctx, models, CoreCode_NewClipboardContents, input->clipboard);
     }
-    
+
     Vec2_i32 prev_dim = models->layout.full_dim;
     Vec2_i32 current_dim = V2i32(target->width, target->height);
     layout_set_root_size(&models->layout, current_dim);
-    
+
     f32 dt = input->dt;
     if (dt > 0){
         Temp_Memory_Block temp(scratch);
-        
+
         Child_Process_Container *child_processes = &models->child_processes;
         Child_Process **processes_to_free = push_array(scratch, Child_Process*, child_processes->active_child_process_count);
         i32 processes_to_free_count = 0;
-        
+
         u32 max = KB(128);
         char *dest = push_array(scratch, char, max);
-        
+
         for (Node *node = child_processes->child_process_active_list.next;
              node != &child_processes->child_process_active_list;
              node = node->next){
             Child_Process *child_process = CastFromMember(Child_Process, node, node);
-            
+
             Editing_File *file = child_process->out_file;
             CLI_Handles *cli = &child_process->cli;
-            
-            // TODO(allen): Call a hook so the custom layer can fill this buffer.
-            
+
             u32 amount = 0;
             system_cli_begin_update(cli);
             if (system_cli_update_step(cli, dest, max, &amount)){
@@ -342,7 +333,7 @@ app_step(Thread_Context *tctx, Render_Target *target, void *base_ptr, Applicatio
                     output_file_append(tctx, models, file, SCu8(dest, amount));
                 }
             }
-            
+
             if (system_cli_end_update(cli)){
                 if (file != 0){
                     String_Const_u8 str = push_u8_stringf(scratch, "exited with code %d", cli->exit);
@@ -351,17 +342,17 @@ app_step(Thread_Context *tctx, Render_Target *target, void *base_ptr, Applicatio
                 processes_to_free[processes_to_free_count++] = child_process;
                 table_insert(&child_processes->id_to_return_code_table, child_process->id, cli->exit);
             }
-            
+
             if (child_process->cursor_at_end && file != 0){
                 file_cursor_to_end(tctx, models, file);
             }
         }
-        
+
         for (i32 i = 0; i < processes_to_free_count; ++i){
             child_process_free(child_processes, processes_to_free[i]->id);
         }
     }
-    
+
     Input_List input_list = input->events;
     Input_Modifier_Set modifiers = system_get_keyboard_modifiers(scratch);
     if (input->mouse.press_l){
@@ -437,9 +428,9 @@ app_step(Thread_Context *tctx, Render_Target *target, void *base_ptr, Applicatio
         event.core.code = CoreCode_Animate;
         push_input_event(scratch, &input_list, &event);
     }
-    
+
     Layout *layout = &models->layout;
-    
+
     Panel *mouse_panel = 0;
     Panel *divider_panel = 0;
     b32 mouse_in_margin = false;
@@ -466,32 +457,31 @@ app_step(Thread_Context *tctx, Render_Target *target, void *base_ptr, Applicatio
             }
         }
     }
-    
+
     if (input->first_step){
         Temp_Memory_Block temp(scratch);
-        
+
         String_Const_u8_Array file_names = {};
         file_names.count = models->settings.init_files_count;
         file_names.vals = push_array(scratch, String_Const_u8, file_names.count);
         for (i32 i = 0; i < file_names.count; i += 1){
             file_names.vals[i] = SCu8(models->settings.init_files[i]);
         }
-        
+
         String_Const_u8_Array flags = {};
         flags.count = models->settings.custom_flags_count;
         flags.vals = push_array(scratch, String_Const_u8, flags.count);
         for (i32 i = 0; i < flags.count; i += 1){
             flags.vals[i] = SCu8(models->settings.custom_flags[i]);
         }
-        
+
         Input_Event event = {};
         event.kind = InputEventKind_Core;
         event.core.code = CoreCode_Startup;
         event.core.flag_strings = flags;
         event.core.file_names = file_names;
         co_send_event(tctx, models, &event);
-        
-        // Built-in buffers skip begin_buffer until startup.
+
         Buffer_Hook_Function *begin_buffer_func = models->begin_buffer;
         if (begin_buffer_func != 0){
             Application_Links app = {};
@@ -503,11 +493,10 @@ app_step(Thread_Context *tctx, Render_Target *target, void *base_ptr, Applicatio
             begin_buffer_func(&app, models->keyboard_buffer->id);
         }
     }
-    
+
     Input_Event_Node *input_node = input_list.first;
     Input_Event_Node *input_node_next = 0;
     for (;; input_node = input_node_next){
-        // Handle queued view commands before the next input event.
         Model_View_Command_Function cmd_func = models_pop_view_command_function(models);
         if (cmd_func.custom_func != 0){
             View *view = imp_get_view(models, cmd_func.view_id);
@@ -520,7 +509,7 @@ app_step(Thread_Context *tctx, Render_Target *target, void *base_ptr, Applicatio
                 continue;
             }
         }
-        
+
         Temp_Memory_Block temp(scratch);
         Input_Event *simulated_input = 0;
         Input_Event virtual_event = models_pop_virtual_event(scratch, models);
@@ -534,11 +523,11 @@ app_step(Thread_Context *tctx, Render_Target *target, void *base_ptr, Applicatio
             }
             input_node_next = input_node->next;
             simulated_input = &input_node->event;
-            
+
             if (simulated_input->kind == InputEventKind_TextInsert && simulated_input->text.blocked){
                 continue;
             }
-            
+
             if (simulated_input->kind == InputEventKind_KeyStroke ||
                 simulated_input->kind == InputEventKind_KeyRelease ||
                 simulated_input->kind == InputEventKind_TextInsert){
@@ -547,14 +536,14 @@ app_step(Thread_Context *tctx, Render_Target *target, void *base_ptr, Applicatio
                 output_file_append(tctx, models, models->keyboard_buffer, key_line);
             }
         }
-        
+
         b32 event_was_handled = false;
         Input_Event *event = simulated_input;
-        
+
         Panel *active_panel = layout_get_active_panel(layout);
         View *view = active_panel->view;
         Assert(view != 0);
-        
+
         switch (models->state){
             case APP_STATE_COUNT: break;
             case APP_STATE_EDIT:
@@ -566,7 +555,7 @@ app_step(Thread_Context *tctx, Render_Target *target, void *base_ptr, Applicatio
                     EventConsume_ClickChangeView,
                     EventConsume_CustomCommand,
                 };
-                
+
                 Event_Consume_Rule consume_rule = EventConsume_CustomCommand;
                 if (match_mouse_code(event, MouseCode_Left) && (divider_panel != 0)){
                     consume_rule = EventConsume_BeginResize;
@@ -575,7 +564,7 @@ app_step(Thread_Context *tctx, Render_Target *target, void *base_ptr, Applicatio
                          mouse_panel != 0 && mouse_panel != active_panel){
                     consume_rule = EventConsume_ClickChangeView;
                 }
-                
+
                 switch (consume_rule){
                     case EventConsume_BeginResize:
                     {
@@ -583,28 +572,28 @@ app_step(Thread_Context *tctx, Render_Target *target, void *base_ptr, Applicatio
                         models->resizing_intermediate_panel = divider_panel;
                         event_was_handled = true;
                     }break;
-                    
+
                     case EventConsume_ClickChangeView:
                     {
                         co_send_core_event(tctx, models, view, CoreCode_ClickDeactivateView);
-                        
+
                         layout->active_panel = mouse_panel;
                         models->animate_next_frame = true;
                         active_panel = mouse_panel;
                         view = active_panel->view;
-                        
+
                         co_send_core_event(tctx, models, view, CoreCode_ClickActivateView);
-                        
+
                         event_was_handled = true;
                     }break;
-                    
+
                     case EventConsume_CustomCommand:
                     {
                         event_was_handled = co_send_event(tctx, models, view, event);
                     }break;
                 }
             }break;
-            
+
             case APP_STATE_RESIZING:
             {
                 Event_Property event_flags = get_event_properties(event);
@@ -626,7 +615,7 @@ app_step(Thread_Context *tctx, Render_Target *target, void *base_ptr, Applicatio
                 }
             }break;
         }
-        
+
         if (event_was_handled && event->kind == InputEventKind_KeyStroke){
             for (Input_Event *dependent_text = event->key.first_dependent_text;
                  dependent_text != 0;
@@ -636,12 +625,12 @@ app_step(Thread_Context *tctx, Render_Target *target, void *base_ptr, Applicatio
             }
         }
     }
-    
+
     linalloc_clear(&models->virtual_event_arena);
     models->free_virtual_event = 0;
     models->first_virtual_event = 0;
     models->last_virtual_event = 0;
-    
+
     if (models->layout.panel_state_dirty){
         models->layout.panel_state_dirty = false;
         if (models->buffer_viewer_update != 0){
@@ -651,7 +640,7 @@ app_step(Thread_Context *tctx, Render_Target *target, void *base_ptr, Applicatio
             models->buffer_viewer_update(&app);
         }
     }
-    
+
     f32 literal_dt = 0.f;
     u64 now_usecond_stamp = system_now_time();
     if (!input->first_step){
@@ -663,8 +652,7 @@ app_step(Thread_Context *tctx, Render_Target *target, void *base_ptr, Applicatio
     if (models->animated_last_frame){
         animation_dt = literal_dt;
     }
-    
-    // NOTE(allen): on the first frame there should be no scrolling
+
     if (input->first_step){
         for (Panel *panel = layout_get_first_open_panel(layout);
              panel != 0;
@@ -676,7 +664,7 @@ app_step(Thread_Context *tctx, Render_Target *target, void *base_ptr, Applicatio
             view_set_edit_pos(view, edit_pos);
         }
     }
-    
+
     {
         Working_Set *working_set = &models->working_set;
         Assert(working_set->has_external_mod_sentinel.next != 0);
@@ -692,31 +680,31 @@ app_step(Thread_Context *tctx, Render_Target *target, void *base_ptr, Applicatio
             }
         }
     }
-    
+
     if (!models->keep_playing || input->trying_to_kill){
         co_send_core_event(tctx, models, CoreCode_TryExit);
         models->keep_playing = true;
     }
-    
+
     {
         Frame_Info frame = {};
         frame.index = models->frame_counter;
         frame.literal_dt = literal_dt;
         frame.animation_dt = animation_dt;
-        
+
         Application_Links app = {};
         app.tctx = tctx;
         app.cmd_context = models;
-        
+
         if (models->tick != 0){
             models->tick(&app, frame);
         }
-        
+
         target->frame_index = models->frame_counter;
         target->literal_dt = literal_dt;
         target->animation_dt = animation_dt;
         models->in_render_mode = true;
-        
+
         Live_Views *live_views = &models->view_set;
         for (Node *node = layout->open_panels.next;
              node != &layout->open_panels;
@@ -731,15 +719,14 @@ app_step(Thread_Context *tctx, Render_Target *target, void *base_ptr, Applicatio
                 }
             }
         }
-        
+
         if (models->whole_screen_render_caller != 0){
             models->whole_screen_render_caller(&app, frame);
         }
-        
+
         models->in_render_mode = false;
     }
-    
-    // TODO(allen): Change the view cleanup path.
+
     for (;;){
         Model_Wind_Down_Co *node = models->wind_down_stack;
         if (node == 0){
@@ -747,7 +734,7 @@ app_step(Thread_Context *tctx, Render_Target *target, void *base_ptr, Applicatio
         }
         sll_stack_pop(models->wind_down_stack);
         Coroutine *co = node->co;
-        
+
         for (i32 j = 0; co != 0; j += 1){
             Co_In in = {};
             in.user_input.abort = true;
@@ -763,22 +750,22 @@ app_step(Thread_Context *tctx, Render_Target *target, void *base_ptr, Applicatio
                 break;
             }
         }
-        
+
         sll_stack_push(models->free_wind_downs, node);
     }
-    
+
     log_flush(tctx, models);
-    
+
     Application_Step_Result app_result = {};
     app_result.mouse_cursor_type = APP_MOUSE_CURSOR_DEFAULT;
     app_result.lctrl_lalt_is_altgr = models->settings.lctrl_lalt_is_altgr;
-    
+
     if (models->has_new_title){
         models->has_new_title = false;
         app_result.has_new_title = true;
         app_result.title_string = models->title_space;
     }
-    
+
     if (mouse_panel != 0 && !mouse_in_margin){
         app_result.mouse_cursor_type = APP_MOUSE_CURSOR_ARROW;
     }
@@ -793,23 +780,21 @@ app_step(Thread_Context *tctx, Render_Target *target, void *base_ptr, Applicatio
     else{
         app_result.mouse_cursor_type = APP_MOUSE_CURSOR_ARROW;
     }
-    
+
     models->prev_mouse_panel = mouse_panel;
     app_result.lctrl_lalt_is_altgr = models->settings.lctrl_lalt_is_altgr;
     app_result.perform_kill = models->hard_exit;
     app_result.animating = models->animate_next_frame;
     if (models->animate_next_frame){
-        // The next frame is already scheduled. Do not wake on the timer.
         system_wake_up_timer_set(models->period_wakeup_timer, max_u32);
     }
     else{
-        // Wake on the timer. max_u32 keeps the timer silent.
         system_wake_up_timer_set(models->period_wakeup_timer, models->next_animate_delay);
     }
-    
+
     models->prev_p = input->mouse.p;
     models->animated_last_frame = app_result.animating;
     models->frame_counter += 1;
-    
+
     return(app_result);
 }

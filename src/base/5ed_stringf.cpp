@@ -1,5 +1,3 @@
-// Printf style operations for strings and what-not.
-
 #include <stdarg.h>
 #include <stdio.h>
 
@@ -51,7 +49,6 @@ string_list_pushf(Arena *arena, List_String_Const_u8 *list, const char *format, 
     va_end(args);
 }
 
-// "month day yyyy h:mimi ampm", for example "January 1st 2024 3:07 pm".
 String_Const_u8
 date_time_format(Arena *arena, Date_Time *date_time){
     return(push_u8_stringf(arena, "%.*s %.*s %u %u:%02u %s",

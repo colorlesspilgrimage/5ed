@@ -1,14 +1,3 @@
-/*
-5ed_lexer_test.cpp - Headless checks of the C++ lexer.
-*/
-
-// TOP
-
-// Usage: test_lexer [-v]
-// Lexes sample sources with lex_full_input_cpp and checks the token kinds, the
-// lexemes, the token ranges, the resumable lexer and a fixed set of hostile
-// inputs. -v prints every token. It needs no display and no files.
-
 #include "base/5ed_base.cpp"
 #include "custom/tests/5ed_project_file_stubs.cpp"
 
@@ -55,7 +44,6 @@ lexeme(Lexed *lexed, Token *token){
     return(lexed->source.substr((size_t)token->pos, (size_t)token->size));
 }
 
-// Tokens are contiguous, cover the whole input and end with one EOF.
 function void
 check_invariants(Lexed *lexed, const char *what){
     i64 pos = 0;
@@ -81,7 +69,6 @@ struct Expect{
     const char *text;
 };
 
-// Checks the tokens that are not whitespace against a list.
 function void
 check_tokens(const char *what, const std::string &source, Expect *expected, i32 count){
     Lexed lexed = {};
@@ -162,7 +149,6 @@ test_basic_tokens(void){
 
 function void
 test_sub_kinds(void){
-    // The sub kind names the exact token.
     Lexed lexed = {};
     lex(&lexed, "if (a) return;");
     i32 saw_if = 0;
@@ -220,7 +206,6 @@ test_edge_inputs(void){
         check_invariants(&lexed, name);
         linalloc_clear(&lexed.arena);
     }
-    // A nul byte inside the text.
     Lexed lexed = {};
     lex(&lexed, std::string("int a\0b;", 8));
     check_invariants(&lexed, "nul byte");
@@ -229,7 +214,6 @@ test_edge_inputs(void){
 
 function void
 test_resumable(void){
-    // Lexing in small steps gives the same tokens as one call.
     std::string source =
         "#include <x.h>\n"
         "struct A{ int a; float b = 1.0f; };\n"
@@ -281,7 +265,6 @@ test_token_lookup(void){
     array.tokens = &lexed.tokens[0];
     array.count = (i64)lexed.tokens.size();
     array.max = array.count;
-    // "abc" starts at 4 and has size 3.
     Token *token = token_from_pos(&array, 5);
     CHECK(token != 0 && lexeme(&lexed, token) == "abc", "token at position 5 is abc");
     token = token_from_pos(&array, 0);
@@ -294,7 +277,6 @@ test_token_lookup(void){
 
 function void
 test_random_input(u64 seed, i32 rounds){
-    // Random text from a small alphabet must always lex into contiguous tokens.
     const char alphabet[] = "abz09_ \t\n\r#<>(){}[];,.+-*/%&|^!~=?:\"'\\@$`xX.eE";
     u64 state = seed;
     for (i32 round = 0; round < rounds; round += 1){
@@ -338,5 +320,3 @@ main(int argc, char **argv){
     printf("FAIL: %d of %d checks failed\n", fail_count, check_count);
     return(1);
 }
-
-// BOTTOM

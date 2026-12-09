@@ -1,5 +1,3 @@
-// Core logging structures.
-
 #if !defined(FRED_LOG_H)
 #define FRED_LOG_H
 

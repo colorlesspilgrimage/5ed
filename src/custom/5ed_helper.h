@@ -1,5 +1,3 @@
-// Miscellaneous helper types.
-
 #if !defined(FIVEED_HELPER_H)
 #define FIVEED_HELPER_H
 
@@ -11,7 +9,7 @@ struct File_Name_Data{
 struct View_Context_Block{
     Application_Links *app;
     View_ID view;
-    
+
     View_Context_Block(Application_Links *app, View_ID view, View_Context *ctx);
     ~View_Context_Block();
 };
@@ -24,45 +22,45 @@ enum{
 };
 
 global Character_Predicate character_predicate_alpha_numeric = { {
-        0,   0,   0,   0,   0,   0, 255,   3, 
-        254, 255, 255,   7, 254, 255, 255,   7, 
-        0,   0,   0,   0,   0,   0,   0,   0, 
-        0,   0,   0,   0,   0,   0,   0,   0, 
+        0,   0,   0,   0,   0,   0, 255,   3,
+        254, 255, 255,   7, 254, 255, 255,   7,
+        0,   0,   0,   0,   0,   0,   0,   0,
+        0,   0,   0,   0,   0,   0,   0,   0,
     } };
 
 global Character_Predicate character_predicate_alpha_numeric_underscore = { {
-        0,   0,   0,   0,   0,   0, 255,   3, 
-        254, 255, 255, 135, 254, 255, 255,   7, 
-        0,   0,   0,   0,   0,   0,   0,   0, 
-        0,   0,   0,   0,   0,   0,   0,   0, 
+        0,   0,   0,   0,   0,   0, 255,   3,
+        254, 255, 255, 135, 254, 255, 255,   7,
+        0,   0,   0,   0,   0,   0,   0,   0,
+        0,   0,   0,   0,   0,   0,   0,   0,
     } };
 
 global Character_Predicate character_predicate_uppercase = { {
-        0,   0,   0,   0,   0,   0,   0,   0, 
-        254, 255, 255,   7,   0,   0,   0,   0, 
-        0,   0,   0,   0,   0,   0,   0,   0, 
-        0,   0,   0,   0,   0,   0,   0,   0, 
+        0,   0,   0,   0,   0,   0,   0,   0,
+        254, 255, 255,   7,   0,   0,   0,   0,
+        0,   0,   0,   0,   0,   0,   0,   0,
+        0,   0,   0,   0,   0,   0,   0,   0,
     } };
 
 global Character_Predicate character_predicate_non_whitespace = { {
-        255, 193, 255, 255, 254, 255, 255, 255, 
-        255, 255, 255, 255, 255, 255, 255, 255, 
-        255, 255, 255, 255, 255, 255, 255, 255, 
-        255, 255, 255, 255, 255, 255, 255, 255, 
+        255, 193, 255, 255, 254, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255,
     } };
 
 global Character_Predicate character_predicate_alpha_numeric_utf8 = { {
-        0,   0,   0,   0,   0,   0, 255,   3, 
-        254, 255, 255,   7, 254, 255, 255,   7, 
-        255, 255, 255, 255, 255, 255, 255, 255, 
-        255, 255, 255, 255, 255, 255, 255, 255, 
+        0,   0,   0,   0,   0,   0, 255,   3,
+        254, 255, 255,   7, 254, 255, 255,   7,
+        255, 255, 255, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255,
     } };
 
 global Character_Predicate character_predicate_alpha_numeric_underscore_utf8 = { {
-        0,   0,   0,   0,   0,   0, 255,   3, 
-        254, 255, 255, 135, 254, 255, 255,   7, 
-        255, 255, 255, 255, 255, 255, 255, 255, 
-        255, 255, 255, 255, 255, 255, 255, 255, 
+        0,   0,   0,   0,   0,   0, 255,   3,
+        254, 255, 255, 135, 254, 255, 255,   7,
+        255, 255, 255, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255,
     } };
 
 typedef i64 Boundary_Function(Application_Links *app, Buffer_ID buffer, Side side, Scan_Direction direction, i64 pos);
@@ -118,9 +116,6 @@ enum{
     FindNest_Balanced = 8,
 };
 
-// NOTE: Command families used in more than one file.
-
-// Flips a boolean config variable.
 #define TOGGLE_CONFIG_COMMAND(name, variable) \
 CUSTOM_COMMAND_SIG(name){ \
     String_ID key = vars_save_string_lit(variable); \
@@ -128,7 +123,6 @@ CUSTOM_COMMAND_SIG(name){ \
     def_set_config_b32(key, !val); \
 }
 
-// Puts begin and end on their own lines around the view range.
 #define BEGIN_END_LINES_COMMAND(name, begin, end) \
 CUSTOM_COMMAND_SIG(name){ \
     place_begin_and_end_on_own_lines(app, (begin), (end)); \

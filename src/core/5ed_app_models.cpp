@@ -1,5 +1,3 @@
-// Implementation of the root models features.
-
 function void
 models_push_view_command_function(Models *models, View_ID view_id, Custom_Command_Function *custom_func){
     Model_View_Command_Function *node = models->free_view_cmd_funcs;

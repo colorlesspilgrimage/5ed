@@ -1,5 +1,3 @@
-// Serial inserts helpers.
-
 function Buffer_Insertion
 begin_buffer_insertion_at(Application_Links *app, Buffer_ID buffer_id, i64 at){
     Buffer_Insertion result = {};

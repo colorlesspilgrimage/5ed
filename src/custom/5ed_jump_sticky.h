@@ -1,5 +1,3 @@
-// Types for persistant jump positions.
-
 #if !defined(FIVEED_JUMP_STICKY_H)
 #define FIVEED_JUMP_STICKY_H
 

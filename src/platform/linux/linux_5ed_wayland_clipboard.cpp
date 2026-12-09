@@ -1,15 +1,4 @@
-// Linux platform layer: the Wayland clipboard (wl_data_device).
-//
-// Included by linux_5ed_wayland.cpp. Reading: when another client sets the clipboard,
-// the compositor sends an offer. The text is read from a pipe that is watched in the
-// epoll loop, so a slow client never blocks the editor. Writing: when 5ed has the
-// clipboard, another client asks for the text through a pipe; the text is written as the
-// pipe takes it. Both pipes call window_handle_events when ready.
-
 #define WAYLAND_CLIPBOARD_LIMIT (Million(64))
-
-////////////////////////////////
-// Reading
 
 internal void
 wayland_clipboard_abort_read(void){
@@ -24,8 +13,6 @@ wayland_clipboard_abort_read(void){
     wlvars.read_cap = 0;
 }
 
-// The data of the read is complete: it is the new clipboard contents, unless it is the
-// text 5ed already has (our own offer coming back, or a copy of the same text).
 internal void
 wayland_clipboard_finish_read(void){
     String_Const_u8 text = SCu8((u8*)wlvars.read_buf, wlvars.read_size);
@@ -77,7 +64,6 @@ wayland_clipboard_service_read(void){
     }
 }
 
-// Asks the owner of the offer for its text. The reply arrives through the pipe.
 internal void
 wayland_clipboard_begin_read(Wayland_Offer* offer){
     wayland_clipboard_abort_read();
@@ -101,7 +87,6 @@ wayland_clipboard_begin_read(Wayland_Offer* offer){
     if (pipe2(fds, O_CLOEXEC) != 0){
         return;
     }
-    // Only our end is non-blocking. The other client writes to the other end.
     fcntl(fds[0], F_SETFL, fcntl(fds[0], F_GETFL) | O_NONBLOCK);
     wl_data_offer_receive(offer->offer, mime, fds[1]);
     close(fds[1]);
@@ -119,7 +104,7 @@ wayland_offer_destroy(Wayland_Offer* offer){
 }
 
 internal void
-wayland_offer_mime(void* data, struct wl_data_offer* /*offer*/, const char* mime){
+wayland_offer_mime(void* data, struct wl_data_offer* , const char* mime){
     Wayland_Offer* offer = (Wayland_Offer*)data;
     if (strcmp(mime, "text/plain;charset=utf-8") == 0){
         offer->utf8 = true;
@@ -136,7 +121,7 @@ internal void wayland_offer_source_actions(void*, struct wl_data_offer*, u32){}
 internal void wayland_offer_action(void*, struct wl_data_offer*, u32){}
 
 internal void
-wayland_data_device_data_offer(void* /*data*/, struct wl_data_device* /*device*/, struct wl_data_offer* offer){
+wayland_data_device_data_offer(void* , struct wl_data_device* , struct wl_data_offer* offer){
     Wayland_Offer* record = (Wayland_Offer*)calloc(1, sizeof(Wayland_Offer));
     if (record == 0){
         wl_data_offer_destroy(offer);
@@ -150,9 +135,8 @@ wayland_data_device_data_offer(void* /*data*/, struct wl_data_device* /*device*/
     wl_data_offer_add_listener(offer, &listener, record);
 }
 
-// A drag of something over the window brings an offer 5ed does not take.
 internal void
-wayland_data_device_enter(void* /*data*/, struct wl_data_device* /*device*/, u32 /*serial*/, struct wl_surface* /*surface*/, wl_fixed_t /*x*/, wl_fixed_t /*y*/, struct wl_data_offer* offer){
+wayland_data_device_enter(void* , struct wl_data_device* , u32 , struct wl_surface* , wl_fixed_t , wl_fixed_t , struct wl_data_offer* offer){
     if (offer != 0){
         wayland_offer_destroy((Wayland_Offer*)wl_data_offer_get_user_data(offer));
     }
@@ -162,9 +146,8 @@ internal void wayland_data_device_leave(void*, struct wl_data_device*){}
 internal void wayland_data_device_motion(void*, struct wl_data_device*, u32, wl_fixed_t, wl_fixed_t){}
 internal void wayland_data_device_drop(void*, struct wl_data_device*){}
 
-// The clipboard has a new owner (or none, when offer is 0).
 internal void
-wayland_data_device_selection(void* /*data*/, struct wl_data_device* /*device*/, struct wl_data_offer* offer){
+wayland_data_device_selection(void* , struct wl_data_device* , struct wl_data_offer* offer){
     wayland_offer_destroy(wlvars.selection_offer);
     wlvars.selection_offer = 0;
     wayland_clipboard_abort_read();
@@ -194,9 +177,6 @@ wayland_clipboard_init(void){
     wl_data_device_add_listener(wlvars.data_device, &listener, 0);
 }
 
-////////////////////////////////
-// Writing
-
 internal void
 wayland_send_finish(Wayland_Send* send){
     if (send->watched){
@@ -208,10 +188,8 @@ wayland_send_finish(Wayland_Send* send){
     send->fd = -1;
 }
 
-// Writes what the pipes take now. A pipe that is full is watched until it can take more.
 internal void
 wayland_clipboard_service_sends(void){
-    // A reader that went away would raise SIGPIPE.
     struct sigaction ignore_pipe = {};
     struct sigaction old_pipe = {};
     ignore_pipe.sa_handler = SIG_IGN;
@@ -231,7 +209,6 @@ wayland_clipboard_service_sends(void){
                 continue;
             }
             else{
-                // EAGAIN: wait. Any other error: the reader is gone.
                 finished = !(n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK));
                 break;
             }
@@ -254,7 +231,7 @@ internal void
 wayland_source_target(void*, struct wl_data_source*, const char*){}
 
 internal void
-wayland_source_send(void* /*data*/, struct wl_data_source* /*source*/, const char* /*mime*/, int32_t fd){
+wayland_source_send(void* , struct wl_data_source* , const char* , int32_t fd){
     String_Const_u8 text = linuxvars.clipboard_contents;
     Wayland_Send* slot = 0;
     for (i32 i = 0; i < WAYLAND_MAX_SENDS; i += 1){
@@ -280,9 +257,8 @@ wayland_source_send(void* /*data*/, struct wl_data_source* /*source*/, const cha
     wayland_clipboard_service_sends();
 }
 
-// Another client took the clipboard.
 internal void
-wayland_source_cancelled(void* /*data*/, struct wl_data_source* source){
+wayland_source_cancelled(void* , struct wl_data_source* source){
     wl_data_source_destroy(source);
     if (wlvars.data_source == source){
         wlvars.data_source = 0;
@@ -295,7 +271,6 @@ internal void wayland_source_dnd_drop_performed(void*, struct wl_data_source*){}
 internal void wayland_source_dnd_finished(void*, struct wl_data_source*){}
 internal void wayland_source_action(void*, struct wl_data_source*, u32){}
 
-// 5ed has new clipboard text (linuxvars.clipboard_contents): take the clipboard.
 internal void
 wayland_window_set_clipboard_owner(void){
     if (wlvars.data_manager == 0 || wlvars.data_device == 0){
@@ -318,20 +293,16 @@ wayland_window_set_clipboard_owner(void){
     wl_data_source_offer(source, "TEXT");
     wlvars.data_source = source;
     wl_data_device_set_selection(wlvars.data_device, source, wlvars.input_serial);
-    // The old source is replaced by the new one. It is destroyed, so it sends no
-    // cancelled event.
     if (old_source != 0){
         wl_data_source_destroy(old_source);
     }
 }
 
-// The compositor sends clipboard changes as offers. Nothing is polled.
 internal b32
 wayland_window_clipboard_needs_poll(void){
     return false;
 }
 
-// 5ed asks on its first step. The current offer, if any, is read again.
 internal void
 wayland_window_request_clipboard(void){
     if (wlvars.selection_offer != 0 && wlvars.read_fd < 0){

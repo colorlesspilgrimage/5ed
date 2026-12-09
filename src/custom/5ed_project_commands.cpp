@@ -1,7 +1,3 @@
-// Commands for loading and using a project.
-
-// NOTE(allen): File Pattern Operators
-
 function Prj_Pattern_List
 prj_pattern_list_from_extension_array(Arena *arena, String8Array list){
     Prj_Pattern_List result = {};
@@ -11,7 +7,7 @@ prj_pattern_list_from_extension_array(Arena *arena, String8Array list){
         Prj_Pattern_Node *node = push_array(arena, Prj_Pattern_Node, 1);
         sll_queue_push(result.first, result.last, node);
         result.count += 1;
-        
+
         String8 str = push_stringf(arena, "*.%.*s", string_expand(list.vals[i]));
         node->pattern.absolutes = string_split_wildcards(arena, str);
     }
@@ -25,7 +21,7 @@ prj_pattern_list_from_var(Arena *arena, Variable_Handle var){
         Prj_Pattern_Node *node = push_array(arena, Prj_Pattern_Node, 1);
         sll_queue_push(result.first, result.last, node);
         result.count += 1;
-        
+
         String8 str = vars_string_from_var(arena, child_var);
         node->pattern.absolutes = string_split_wildcards(arena, str);
     }
@@ -58,20 +54,20 @@ prj_match_in_pattern_list(String8 string, Prj_Pattern_List list){
 function void
 prj_close_files_with_ext(Application_Links *app, String8Array extension_array){
     Scratch_Block scratch(app);
-    
+
     i32 buffers_to_close_max = Thousand(100);
     Buffer_ID *buffers_to_close = push_array(scratch, Buffer_ID, buffers_to_close_max);
-    
+
     b32 do_repeat = false;
     do{
         i32 buffers_to_close_count = 0;
         do_repeat = false;
-        
+
         for (Buffer_ID buffer = get_buffer_next(app, 0, Access_Always);
              buffer != 0;
              buffer = get_buffer_next(app, buffer, Access_Always)){
             b32 is_match = true;
-            
+
             if (extension_array.count > 0){
                 Temp_Memory name_temp = begin_temp(scratch);
                 String8 file_name = push_buffer_file_name(app, scratch, buffer);
@@ -87,7 +83,7 @@ prj_close_files_with_ext(Application_Links *app, String8Array extension_array){
                 }
                 end_temp(name_temp);
             }
-            
+
             if (is_match){
                 if (buffers_to_close_count >= buffers_to_close_max){
                     do_repeat = true;
@@ -96,7 +92,7 @@ prj_close_files_with_ext(Application_Links *app, String8Array extension_array){
                 buffers_to_close[buffers_to_close_count++] = buffer;
             }
         }
-        
+
         for (i32 i = 0; i < buffers_to_close_count; ++i){
             buffer_kill(app, buffers_to_close[i], BufferKill_AlwaysKill);
         }
@@ -106,9 +102,9 @@ prj_close_files_with_ext(Application_Links *app, String8Array extension_array){
 function void
 prj_open_files_pattern_filter__rec(Application_Links *app, String8 path, Prj_Pattern_List whitelist, Prj_Pattern_List blacklist, Prj_Open_File_Flags flags){
     Scratch_Block scratch(app);
-    
+
     File_List list = system_get_file_list(scratch, path);
-    
+
     File_Info **info = list.infos;
     for (u32 i = 0; i < list.count; ++i, ++info){
         String8 file_name = (**info).file_name;
@@ -158,8 +154,6 @@ prj_open_all_files_with_ext_in_hot(Application_Links *app, String8Array array, P
     prj_open_files_pattern_filter(app, hot, whitelist, blacklist, flags);
 }
 
-// NOTE(allen): Project Files
-
 function void
 prj_stringize_key_string(Arena *arena, String8List *out, Arena *scratch, String8 key, String8 value){
     String8 escaped = prj_escape_string(scratch, value);
@@ -183,57 +177,57 @@ prj_stringize__string_list(Application_Links *app, Arena *arena, String8 name, V
 function void
 prj_stringize_project(Application_Links *app, Arena *arena, Variable_Handle project, String8List *out){
     Scratch_Block scratch(app, arena);
-    
+
     String_ID version_id = vars_save_string_lit("version");
     String_ID project_name_id = vars_save_string_lit("project_name");
     String_ID patterns_id = vars_save_string_lit("patterns");
     String_ID blacklist_patterns_id = vars_save_string_lit("blacklist_patterns");
-    
+
     String_ID load_paths_id = vars_save_string_lit("load_paths");
     String_ID path_id = vars_save_string_lit("path");
     String_ID relative_id = vars_save_string_lit("relative");
     String_ID recursive_id = vars_save_string_lit("recursive");
-    
+
     String_ID commands_id = vars_save_string_lit("commands");
     String_ID out_id = vars_save_string_lit("out");
     String_ID footer_panel_id = vars_save_string_lit("footer_panel");
     String_ID save_dirty_files_id = vars_save_string_lit("save_dirty_files");
     String_ID cursor_at_end_id = vars_save_string_lit("cursor_at_end");
-    
+
     String_ID fkey_command_id = vars_save_string_lit("fkey_command");
     String_ID fkey_command_override_id = vars_save_string_lit("fkey_command_override");
-    
+
     String8 os_strings[] = { str8_lit(PRJ_OS_KEY), };
     local_const i32 os_string_count = ArrayCount(os_strings);
     String_ID os_string_ids[os_string_count];
     for (i32 i = 0; i < os_string_count; i += 1){
         os_string_ids[i] = vars_save_string(os_strings[i]);
     }
-    
+
     u64 version = vars_u64_from_var(app, vars_read_key(project, version_id));
     version = clamp_bot(2, version);
     string_list_pushf(arena, out, "version(%llu);\n", version);
-    
+
     String8 project_name = vars_string_from_var(scratch, vars_read_key(project, project_name_id));
     if (project_name.size > 0){
         String8 escaped_name = prj_escape_string(scratch, project_name);
         string_list_pushf(arena, out, "project_name = \"%.*s\";\n", string_expand(escaped_name));
     }
-    
+
     string_list_push(arena, out, str8_lit("\n"));
-    
+
     Variable_Handle patterns = vars_read_key(project, patterns_id);
     if (!vars_is_nil(patterns)){
         prj_stringize__string_list(app, arena, str8_lit("patterns"), patterns, out);
     }
-    
+
     Variable_Handle blacklist_patterns = vars_read_key(project, blacklist_patterns_id);
     if (!vars_is_nil(blacklist_patterns)){
         prj_stringize__string_list(app, arena, str8_lit("blacklist_patterns"), blacklist_patterns, out);
     }
-    
+
     string_list_push(arena, out, str8_lit("\n"));
-    
+
     Variable_Handle load_paths = vars_read_key(project, load_paths_id);
     if (!vars_is_nil(load_paths)){
         string_list_push(arena, out, str8_lit("load_paths = {\n"));
@@ -246,12 +240,12 @@ prj_stringize_project(Application_Links *app, Arena *arena, Variable_Handle proj
                     Variable_Handle path_var = vars_read_key(child, path_id);
                     Variable_Handle recursive_var = vars_read_key(child, recursive_id);
                     Variable_Handle relative_var = vars_read_key(child, relative_id);
-                    
+
                     String8 path_string = vars_string_from_var(scratch, path_var);
                     String8 escaped_path = prj_escape_string(scratch, path_string);
                     b32 recursive = vars_b32_from_var(recursive_var);
                     b32 relative = vars_b32_from_var(relative_var);
-                    
+
                     string_list_push(arena, out, str8_lit("{ "));
                     string_list_pushf(arena, out, ".path = \"%.*s\", ", string_expand(escaped_path));
                     string_list_pushf(arena, out, ".recursive = %s, ", (recursive?"true":"false"));
@@ -263,14 +257,14 @@ prj_stringize_project(Application_Links *app, Arena *arena, Variable_Handle proj
         }
         string_list_push(arena, out, str8_lit("};\n\n"));
     }
-    
+
     Variable_Handle commands = vars_read_key(project, commands_id);
     if (!vars_is_nil(commands)){
         string_list_push(arena, out, str8_lit("commands = {\n"));
         for (Vars_Children(command, commands)){
             String8 command_name = vars_key_from_var(scratch, command);
             string_list_pushf(arena, out, ".%.*s = {\n", string_expand(command_name));
-            
+
             for (i32 i = 0; i < os_string_count; i += 1){
                 Variable_Handle os_cmd_var = vars_read_key(command, os_string_ids[i]);
                 if (!vars_is_nil(os_cmd_var)){
@@ -278,18 +272,18 @@ prj_stringize_project(Application_Links *app, Arena *arena, Variable_Handle proj
                     prj_stringize_key_string(arena, out, scratch, os_strings[i], os_cmd_string);
                 }
             }
-            
+
             Variable_Handle out_var = vars_read_key(command, out_id);
             Variable_Handle footer_panel_var = vars_read_key(command, footer_panel_id);
             Variable_Handle save_dirty_files_var = vars_read_key(command, save_dirty_files_id);
             Variable_Handle cursor_at_end_var = vars_read_key(command, cursor_at_end_id);
-            
+
             String8 out_string = vars_string_from_var(scratch, out_var);
             String8 escaped_out = prj_escape_string(scratch, out_string);
             b32 footer_panel = vars_b32_from_var(footer_panel_var);
             b32 save_dirty_files = vars_b32_from_var(save_dirty_files_var);
             b32 cursor_at_end = vars_b32_from_var(cursor_at_end_var);
-            
+
             string_list_pushf(arena, out, ".out = \"%.*s\",\n", string_expand(escaped_out));
             string_list_pushf(arena, out, ".footer_panel = %s,\n", (footer_panel?"true":"false"));
             string_list_pushf(arena, out, ".save_dirty_files = %s,\n", (save_dirty_files?"true":"false"));
@@ -298,7 +292,7 @@ prj_stringize_project(Application_Links *app, Arena *arena, Variable_Handle proj
         }
         string_list_push(arena, out, str8_lit("};\n\n"));
     }
-    
+
     Variable_Handle fkey_commands = vars_read_key(project, fkey_command_id);
     if (!vars_is_nil(fkey_commands)){
         string_list_push(arena, out, str8_lit("fkey_command = {\n"));
@@ -309,7 +303,7 @@ prj_stringize_project(Application_Links *app, Arena *arena, Variable_Handle proj
         }
         string_list_push(arena, out, str8_lit("};\n\n"));
     }
-    
+
     Variable_Handle fkey_commands_overide = vars_read_key(project, fkey_command_override_id);
     if (!vars_is_nil(fkey_commands_overide)){
         string_list_push(arena, out, str8_lit("fkey_command_override = {\n"));
@@ -359,7 +353,6 @@ prj_shell_quote(Arena *arena, String8 text){
     return(SCu8(out, j));
 }
 
-// Match the parser escapes. A raw newline would end the literal.
 function u8
 prj_escape_code(u8 c){
     u8 result = 0;
@@ -400,39 +393,37 @@ prj_escape_string(Arena *arena, String8 text){
     return(SCu8(out, j));
 }
 
-// NOTE(allen): Project Operations
-
 function void
 prj_exec_command(Application_Links *app, Variable_Handle cmd_var){
     Scratch_Block scratch(app);
-    
+
     String_ID os_id = vars_save_string_lit(PRJ_OS_KEY);
-    
+
     String8 cmd = vars_string_from_var(scratch, vars_read_key(cmd_var, os_id));
     if (cmd.size > 0){
         String_ID out_id = vars_save_string_lit("out");
         String_ID footer_panel_id = vars_save_string_lit("footer_panel");
         String_ID save_dirty_files_id = vars_save_string_lit("save_dirty_files");
         String_ID cursor_at_end_id = vars_save_string_lit("cursor_at_end");
-        
+
         b32 save_dirty_files = vars_b32_from_var(vars_read_key(cmd_var, save_dirty_files_id));
         if (save_dirty_files){
             save_all_dirty_buffers(app);
         }
-        
+
         u32 flags = CLI_OverlapWithConflict|CLI_SendEndSignal;
         b32 cursor_at_end = vars_b32_from_var(vars_read_key(cmd_var, cursor_at_end_id));
         if (cursor_at_end){
             flags |= CLI_CursorAtEnd;
         }
-        
+
         View_ID view = 0;
         Buffer_Identifier buffer_id = {};
         b32 set_fancy_font = false;
         String8 out = vars_string_from_var(scratch, vars_read_key(cmd_var, out_id));
         if (out.size > 0){
             buffer_id = buffer_identifier(out);
-            
+
             b32 footer_panel = vars_b32_from_var(vars_read_key(cmd_var, footer_panel_id));
             if (footer_panel){
                 view = get_or_open_build_panel(app);
@@ -447,15 +438,14 @@ prj_exec_command(Application_Links *app, Variable_Handle cmd_var){
                     view = get_active_view(app, Access_Always);
                 }
             }
-            
+
             block_zero_struct(&prev_location);
             lock_jump_buffer(app, out);
         }
         else{
-            // TODO(allen): fix the exec_system_command call so it can take a null buffer_id.
             buffer_id = buffer_identifier(string_u8_litexpr("*dump*"));
         }
-        
+
         Variable_Handle command_list_var = vars_parent(cmd_var);
         Variable_Handle prj_var = vars_parent(command_list_var);
         String8 prj_dir = prj_path_from_project(scratch, prj_var);
@@ -469,7 +459,6 @@ prj_exec_command(Application_Links *app, Variable_Handle cmd_var){
 function Variable_Handle
 prj_command_from_name(Application_Links *app, String8 cmd_name){
     Scratch_Block scratch(app);
-    // TODO(allen): fallback for multiple stages of reading
     Variable_Handle cmd_list = def_get_config_var(vars_save_string_lit("commands"));
     Variable_Handle cmd = vars_read_key(cmd_list, vars_save_string(cmd_name));
     return(cmd);
@@ -484,17 +473,14 @@ prj_exec_command_name(Application_Links *app, String8 cmd_name){
 
 function void
 prj_exec_command_fkey_index(Application_Links *app, i32 fkey_index){
-    // setup fkey string
     Scratch_Block scratch(app);
     String8 fkey_index_str = push_stringf(scratch, "F%d", fkey_index + 1);
     String_ID fkey_index_id = vars_save_string(fkey_index_str);
-    
-    // get command variable
+
     Variable_Handle cmd_name_var = vars_get_nil();
-    
-    // try user override
+
     {
-        Variable_Handle fkey_override = 
+        Variable_Handle fkey_override =
             def_get_config_var(vars_save_string_lit("fkey_command_override"));
         if (!vars_is_nil(fkey_override)){
             String_Const_u8 name = def_get_config_string(scratch, vars_save_string_lit("user_name"));
@@ -503,13 +489,12 @@ prj_exec_command_fkey_index(Application_Links *app, i32 fkey_index){
             cmd_name_var = vars_read_key(user_var, fkey_index_id);
         }
     }
-    
-    // try defaults
+
     if (vars_is_nil(cmd_name_var)){
         Variable_Handle fkeys = def_get_config_var(vars_save_string_lit("fkey_command"));
         cmd_name_var = vars_read_key(fkeys, fkey_index_id);
     }
-    
+
     String8 cmd_name = vars_string_from_var(scratch, cmd_name_var);
     prj_exec_command_name(app, cmd_name);
 }
@@ -533,10 +518,10 @@ prj_cmd_from_user(Application_Links *app, Variable_Handle prj_var, String8 query
     Lister_Block lister(app, scratch);
     lister_set_query(lister, query);
     lister_set_default_handlers(lister);
-    
+
     Variable_Handle cmd_list_var = vars_read_key(prj_var, vars_save_string_lit("commands"));
     String_ID os_id = vars_save_string_lit(PRJ_OS_KEY);
-    
+
     for (Variable_Handle cmd = vars_first_child(cmd_list_var);
          !vars_is_nil(cmd);
          cmd = vars_next_sibling(cmd)){
@@ -547,7 +532,7 @@ prj_cmd_from_user(Application_Links *app, Variable_Handle prj_var, String8 query
             lister_add_item(lister, cmd_name, os_cmd_str, cmd.ptr, 0);
         }
     }
-    
+
     Variable_Handle result = vars_get_nil();
     Lister_Result l_result = run_lister(app, lister);
     if (!l_result.canceled){
@@ -555,11 +540,9 @@ prj_cmd_from_user(Application_Links *app, Variable_Handle prj_var, String8 query
             result.ptr = (Variable*)l_result.user_data;
         }
     }
-    
+
     return(result);
 }
-
-// NOTE(allen): Commands
 
 CUSTOM_COMMAND_SIG(close_all_code)
 {
@@ -587,18 +570,17 @@ CUSTOM_COMMAND_SIG(open_all_code_recursive)
 
 CUSTOM_COMMAND_SIG(load_project)
 {
-    // TODO(allen): compress this _thoughtfully_
-    
+
     save_all_dirty_buffers(app);
     Scratch_Block scratch(app);
-    
+
     String8 project_path = push_hot_directory(app, scratch);
     File_Name_Data dump = dump_file_search_up_path(app, scratch, project_path, string_u8_litexpr("project.5ed"));
-    
+
     if (dump.data.str == 0){
         print_message(app, string_u8_litexpr("Did not find project.5ed.\n"));
     }
-    
+
     Config *config_parse = 0;
     Variable_Handle prj_var = vars_get_nil();
     if (dump.data.str != 0){
@@ -613,12 +595,12 @@ CUSTOM_COMMAND_SIG(load_project)
             }
         }
     }
-    
+
     if (!vars_is_nil(prj_var)){
         vars_print(app, prj_var);
         print_message(app, string_u8_litexpr("\n"));
     }
-    
+
     if (config_parse != 0){
         String8 error_text = config_stringize_errors(app, scratch, config_parse);
         if (error_text.size > 0){
@@ -627,50 +609,50 @@ CUSTOM_COMMAND_SIG(load_project)
             print_message(app, string_u8_litexpr("\n"));
         }
     }
-    
+
     Variable_Handle load_paths_var = vars_read_key(prj_var, vars_save_string_lit("load_paths"));
     Variable_Handle load_paths_os_var = vars_read_key(load_paths_var, vars_save_string_lit(PRJ_OS_KEY));
-    
+
     String_ID path_id = vars_save_string_lit("path");
     String_ID recursive_id = vars_save_string_lit("recursive");
     String_ID relative_id = vars_save_string_lit("relative");
-    
+
     Variable_Handle whitelist_var = vars_read_key(prj_var, vars_save_string_lit("patterns"));
     Variable_Handle blacklist_var = vars_read_key(prj_var, vars_save_string_lit("blacklist_patterns"));
-    
+
     Prj_Pattern_List whitelist = prj_pattern_list_from_var(scratch, whitelist_var);
     Prj_Pattern_List blacklist = prj_pattern_list_from_var(scratch, blacklist_var);
-    
+
     for (Variable_Handle load_path_var = vars_first_child(load_paths_os_var);
          !vars_is_nil(load_path_var);
          load_path_var = vars_next_sibling(load_path_var)){
         Variable_Handle path_var = vars_read_key(load_path_var, path_id);
         Variable_Handle recursive_var = vars_read_key(load_path_var, recursive_id);
         Variable_Handle relative_var = vars_read_key(load_path_var, relative_id);
-        
+
         String8 path = vars_string_from_var(scratch, path_var);
         b32 recursive = vars_b32_from_var(recursive_var);
         b32 relative = vars_b32_from_var(relative_var);
-        
+
         u32 flags = 0;
         if (recursive){
             flags |= PrjOpenFileFlag_Recursive;
         }
-        
+
         String8 file_dir = path;
         if (relative){
             String8 prj_dir = prj_path_from_project(scratch, prj_var);
-            
+
             String8List file_dir_list = {};
             string_list_push(scratch, &file_dir_list, prj_dir);
             string_list_push_overlap(scratch, &file_dir_list, '/', path);
             string_list_push_overlap(scratch, &file_dir_list, '/', SCu8());
             file_dir = string_list_flatten(scratch, file_dir_list, StringFill_NullTerminate);
         }
-        
+
         prj_open_files_pattern_filter(app, file_dir, whitelist, blacklist, flags);
     }
-    
+
     Variable_Handle proj_name_var = vars_read_key(prj_var, vars_save_string_lit("project_name"));
     String_ID proj_name_id = vars_string_id_from_var(proj_name_var);
     if (proj_name_id != 0){
@@ -732,10 +714,10 @@ CUSTOM_COMMAND_SIG(project_reprint)
         prj_full_path = push_string_copy(scratch, prj_full_path);
         String8 message = push_stringf(scratch, "Reprinting project file: %.*s\n", string_expand(prj_full_path));
         print_message(app, message);
-        
+
         String8List prj_string = {};
         prj_stringize_project(app, scratch, prj_var, &prj_string);
-        
+
         FILE *file = fopen((char*)prj_full_path.str, "wb");
         if (file == 0){
             print_message(app, str8_lit("Could not open project file\n"));
@@ -748,7 +730,7 @@ CUSTOM_COMMAND_SIG(project_reprint)
             }
             fclose(file);
             print_message(app, str8_lit("Reloading project buffer\n"));
-            
+
             Buffer_ID buffer = get_buffer_by_file_name(app, prj_full_path, Access_Always);
             if (buffer != 0){
                 buffer_reopen(app, buffer, 0);
@@ -760,7 +742,6 @@ CUSTOM_COMMAND_SIG(project_reprint)
     }
 }
 
-// NOTE: Runs the project command bound to an F key, by its index from 0.
 #define PROJECT_FKEY_COMMAND(name, index) \
 CUSTOM_COMMAND_SIG(name){ \
     prj_exec_command_fkey_index(app, (index)); \

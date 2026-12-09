@@ -1,29 +1,3 @@
-/*
-5ed_lexer_golden_test.cpp - Golden test of the C++ lexer.
-*/
-
-// TOP
-
-// Usage: test_lexer_golden [-v] [-write] <data-dir> <golden-file>
-// Lexes a fixed corpus with the C++ lexer in 5ed_base and compares digests
-// with <golden-file> (src/base/tests/lexer_golden.txt). Each digest covers
-// every token field (pos, size, kind, flags, sub_kind, sub_flags) and every
-// return value of lex_full_input_cpp_breaks. The corpus:
-//   - every file in <data-dir> (src/base/tests/lexer_data/), whole and in
-//     4 seeded chunk schedules (a random max for each call),
-//   - fixed edge inputs in 8 chunk schedules,
-//   - GOLDEN_FUZZ_COUNT inputs from each of 5 seeded fuzz generators:
-//     random bytes, lexer-relevant ASCII, C++ token soup, slices of the data
-//     files, mutated slices of the data files.
-// The digests come from the old generated lexer, which this lexer replaced
-// (differential test: 12M fuzz inputs and every file in src/ and ship_files/,
-// whole and in chunks, no mismatch). The fuzz digests were regenerated once,
-// when the lexer stopped carrying literal flags across chunk breaks; the file
-// and edge digests did not change. Changing the corpus, the generators or
-// the schedules changes the digests. -write rewrites the file from the current
-// lexer: use it only for an intended change of the lexer's behaviour.
-// The test also fails when lexing in chunks gives other tokens than one call.
-
 #include "base/5ed_base.cpp"
 #include "custom/tests/5ed_project_file_stubs.cpp"
 
@@ -37,15 +11,12 @@
 
 global b32 verbose = false;
 
-////////////////////////////////
-
 struct Rng{
     u64 state;
 };
 
 function u64
 rng_next(Rng *rng){
-    // splitmix64
     rng->state += 0x9E3779B97F4A7C15ull;
     u64 z = rng->state;
     z = (z ^ (z >> 30))*0xBF58476D1CE4E5B9ull;
@@ -58,15 +29,11 @@ rng_below(Rng *rng, u64 n){
     return(n == 0 ? 0 : rng_next(rng) % n);
 }
 
-////////////////////////////////
-
 struct Run{
     std::vector<Token> tokens;
     std::vector<u8> results;
 };
 
-// A chunk schedule. seed 0 lexes the whole input with lex_full_input_cpp.
-// Any other seed picks a max for each call of lex_full_input_cpp_breaks.
 function u64
 schedule_max(Rng *rng){
     switch (rng_below(rng, 6)){
@@ -115,8 +82,6 @@ run_lexer(Arena *arena, String_Const_u8 input, u64 schedule_seed, Run *out){
 
 global Arena arena;
 
-////////////////////////////////
-
 struct Corpus_File{
     std::string name;
     std::string text;
@@ -145,7 +110,7 @@ read_file(const char *name, std::string *out){
 }
 
 function int
-walk_callback(const char *path, const struct stat */*info*/, int type, struct FTW */*ftw*/){
+walk_callback(const char *path, const struct stat *, int type, struct FTW *){
     if (type == FTW_F){
         Corpus_File file = {};
         file.name = path;
@@ -161,9 +126,6 @@ load_path(const char *path, std::vector<Corpus_File> *target){
     walk_target = target;
     nftw(path, walk_callback, 16, FTW_PHYS);
 }
-
-////////////////////////////////
-// Fuzz inputs.
 
 global const char *soup_fragments[] = {
     " ", "  ", "\t", "\n", "\r\n", "\r", "\v", "\f", "\\", "\\\n", "\\\r\n", "\\\r",
@@ -197,7 +159,6 @@ fuzz_random_bytes(Rng *rng){
 
 function std::string
 fuzz_ascii(Rng *rng){
-    // Bytes that matter to the lexer, with more weight on punctuation.
     static const char alphabet[] = "abxzLRUuel09_$ \t\n\r\v\f#<>(){}[];,.+-*/%&|^!~=?:\"'\\@`xXeEfF";
     std::string text;
     u64 length = rng_below(rng, 64);
@@ -284,8 +245,6 @@ global const char *edge_inputs[] = {
     "'a' \"b\"", "0x1 1u", "L1 \"x\"", "#if defined", "/**", "/* *", "#include <a.h> <b.h>",
 };
 
-////////////////////////////////
-// FNV-1a over every token field and every return value.
 function u64
 digest_bytes(u64 h, void *data, u64 size){
     for (u64 i = 0; i < size; i += 1){
@@ -309,7 +268,6 @@ digest_run(u64 h, Run *run){
     return(h);
 }
 
-// Lexing in chunks must give the tokens of one call. Counted over the corpus.
 global i64 chunk_mismatches = 0;
 
 function b32
@@ -328,7 +286,6 @@ same_tokens(const Run &a, const Run &b){
     return(true);
 }
 
-// The input whole, then in chunks.
 function u64
 digest_input(u64 h, const std::string &text, u64 schedule_seed){
     String_Const_u8 input = SCu8((u8*)text.data(), text.size());
@@ -439,8 +396,6 @@ golden_main(const char *golden_name, b32 write){
     return(bad == 0 ? 0 : 1);
 }
 
-////////////////////////////////
-
 function b32
 corpus_file_less(const Corpus_File &a, const Corpus_File &b){
     return(a.name < b.name);
@@ -475,5 +430,3 @@ main(int argc, char **argv){
     }
     return(golden_main(paths[1], write));
 }
-
-// BOTTOM

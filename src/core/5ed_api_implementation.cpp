@@ -1,5 +1,3 @@
-// Implementation of the API functions.
-
 function void
 output_file_append(Thread_Context *tctx, Models *models, Editing_File *file, String_Const_u8 value){
     i64 end = buffer_size(&file->state.buffer);
@@ -35,7 +33,6 @@ api_models(Application_Links *app){
     return((Models*)app->cmd_context);
 }
 
-// The objects behind the ids that custom passes in, or 0 for an invalid id.
 function Editing_File*
 api_file(Application_Links *app, Buffer_ID buffer_id){
     return(imp_get_file(api_models(app), buffer_id));
@@ -65,7 +62,6 @@ api_check_view(View *view, Access_Flag access){
     return(view != 0 && view->in_use && access_test(view_get_access_flags(view), access));
 }
 
-// view_layout_args for an API call.
 #define api_view_layout(app, view) view_layout_args((app)->tctx, api_models(app), (view))
 
 Thread_Context*
@@ -233,12 +229,8 @@ buffer_seek_character_class(Application_Links *app, Buffer_ID buffer, Character_
         Scratch_Block scratch(app);
         Gap_Buffer *gap_buffer = &file->state.buffer;
         List_String_Const_u8 chunks_list = buffer_get_chunks(scratch, gap_buffer);
-        
+
         if (chunks_list.node_count > 0){
-            // TODO(allen): buffer_seek_character_class still uses the chunk indexer helper
-            // Buffer_Chunk_Position, written when chunks were an array and not a linked list.
-            // A direct nested iteration would avoid the extra calls and branches, but the
-            // off by one cases make it easy to get wrong.
             String_Const_u8 chunk_mem[3] = {};
             String_Const_u8_Array chunks = {};
             chunks.vals = chunk_mem;
@@ -248,7 +240,7 @@ buffer_seek_character_class(Application_Links *app, Buffer_ID buffer, Character_
                 chunks.vals[chunks.count] = node->string;
                 chunks.count += 1;
             }
-            
+
             i64 size = buffer_size(gap_buffer);
             start_pos = clamp(-1, start_pos, size);
             Buffer_Chunk_Position pos = buffer_get_chunk_position(chunks, size, start_pos);
@@ -409,17 +401,17 @@ buffer_set_setting(Application_Links *app, Buffer_ID buffer_id, Buffer_Setting_I
             {
                 file_set_unimportant(file, (value != 0));
             }break;
-            
+
             case BufferSetting_Unkillable:
             {
                 file->settings.unkillable = (value != 0);
             }break;
-            
+
             case BufferSetting_ReadOnly:
             {
                 file->settings.read_only = (value != 0);
             }break;
-            
+
             case BufferSetting_RecordsHistory:
             {
                 if (value){
@@ -433,14 +425,14 @@ buffer_set_setting(Application_Links *app, Buffer_ID buffer_id, Buffer_Setting_I
                     }
                 }
             }break;
-            
+
             default:
             {
                 result = 0;
             }break;
         }
     }
-    
+
     return(result);
 }
 
@@ -473,7 +465,7 @@ buffer_save(Application_Links *app, Buffer_ID buffer_id, String_Const_u8 file_na
 {
     Models *models = api_models(app);
     Editing_File *file = api_file(app, buffer_id);
-    
+
     b32 result = false;
     if (file != 0){
         b32 skip_save = false;
@@ -482,7 +474,7 @@ buffer_save(Application_Links *app, Buffer_ID buffer_id, String_Const_u8 file_na
                 skip_save = true;
             }
         }
-        
+
         if (!skip_save){
             Thread_Context *tctx = app->tctx;
             Scratch_Block scratch(tctx);
@@ -491,7 +483,7 @@ buffer_save(Application_Links *app, Buffer_ID buffer_id, String_Const_u8 file_na
             result = true;
         }
     }
-    
+
     return(result);
 }
 
@@ -510,16 +502,16 @@ buffer_kill(Application_Links *app, Buffer_ID buffer_id, Buffer_Kill_Flag flags)
                 if (models->end_buffer != 0){
                     models->end_buffer(app, file->id);
                 }
-                
+
                 buffer_unbind_name_low_level(working_set, file);
                 if (file->canon.name_size != 0){
                     buffer_unbind_file(working_set, file);
                 }
                 file_free(tctx, models, file);
                 working_set_free_file(&models->heap, working_set, file);
-                
+
                 Layout *layout = &models->layout;
-                
+
                 Node *order = &working_set->touch_order_sentinel;
                 Node *file_node = order->next;
                 for (Panel *panel = layout_get_first_open_panel(layout);
@@ -538,7 +530,7 @@ buffer_kill(Application_Links *app, Buffer_ID buffer_id, Buffer_Kill_Flag flags)
                         Assert(file_node != order);
                     }
                 }
-                
+
                 Child_Process_Container *child_processes = &models->child_processes;
                 for (Node *node = child_processes->child_process_active_list.next;
                      node != &child_processes->child_process_active_list;
@@ -548,7 +540,7 @@ buffer_kill(Application_Links *app, Buffer_ID buffer_id, Buffer_Kill_Flag flags)
                         child_process->out_file = 0;
                     }
                 }
-                
+
                 result = BufferKillResult_Killed;
             }
             else{
@@ -563,7 +555,7 @@ buffer_kill(Application_Links *app, Buffer_ID buffer_id, Buffer_Kill_Flag flags)
 }
 
 Buffer_Reopen_Result
-buffer_reopen(Application_Links *app, Buffer_ID buffer_id, Buffer_Reopen_Flag /*flags*/)
+buffer_reopen(Application_Links *app, Buffer_ID buffer_id, Buffer_Reopen_Flag )
 {
     Models *models = api_models(app);
     Thread_Context *tctx = app->tctx;
@@ -575,20 +567,18 @@ buffer_reopen(Application_Links *app, Buffer_ID buffer_id, Buffer_Reopen_Flag /*
             Plat_Handle handle = {};
             if (system_load_handle(scratch, (char*)file->canon.name_space, &handle)){
                 File_Attributes attributes = system_load_attributes(handle);
-                
+
                 char *file_memory = push_array(scratch, char, (i32)attributes.size);
-                
+
                 if (file_memory != 0){
                     if (system_load_file(handle, file_memory, (i32)attributes.size)){
                         system_load_close(handle);
-                        
-                        // TODO(allen): try(perform a diff maybe apply edits in reopen)
-                        
+
                         i32 line_numbers[16];
                         i32 column_numbers[16];
                         View *vptrs[16];
                         i32 vptr_count = 0;
-                        
+
                         Layout *layout = &models->layout;
                         for (Panel *panel = layout_get_first_open_panel(layout);
                              panel != 0;
@@ -604,15 +594,15 @@ buffer_reopen(Application_Links *app, Buffer_ID buffer_id, Buffer_Reopen_Flag /*
                                 ++vptr_count;
                             }
                         }
-                        
+
                         Working_Set *working_set = &models->working_set;
                         file_free(tctx, models, file);
                         working_set_file_default_settings(working_set, file);
                         file_create_from_string(tctx, models, file, SCu8(file_memory, attributes.size), attributes);
-                        
+
                         for (i32 i = 0; i < vptr_count; ++i){
                             view_set_file(tctx, models, vptrs[i], file);
-                            
+
                             vptrs[i]->file = file;
                             i64 line = line_numbers[i];
                             i64 col = column_numbers[i];
@@ -634,11 +624,6 @@ buffer_reopen(Application_Links *app, Buffer_ID buffer_id, Buffer_Reopen_Flag /*
     return(result);
 }
 
-// Makes the text of the buffer the text of its file, as one edit. The edit covers only what lies
-// between the start and the end that the two texts share, so cursors outside it stay where they
-// are, and undo brings the old text back. The buffer then counts as unchanged since the load.
-// The caller decides whether to do this when the buffer has unsaved edits: this function does it
-// either way. *changed is the range of the new text that the old text did not have.
 Buffer_Reload_Result
 buffer_reload_from_disk(Application_Links *app, Buffer_ID buffer_id, Range_i64 *changed)
 {
@@ -660,7 +645,7 @@ buffer_reload_from_disk(Application_Links *app, Buffer_ID buffer_id, Range_i64 *
                 i64 old_size = buffer_size(&file->state.buffer);
                 String_Const_u8 old_text = buffer_stringify(scratch, &file->state.buffer, Ii64(0, old_size));
                 u8 *old = old_text.str;
-                
+
                 i64 start = 0;
                 while (start < old_size && start < new_size && old[start] == text[start]){
                     start += 1;
@@ -670,9 +655,7 @@ buffer_reload_from_disk(Application_Links *app, Buffer_ID buffer_id, Range_i64 *
                        old[old_size - 1 - end_shared] == text[new_size - 1 - end_shared]){
                     end_shared += 1;
                 }
-                
-                // Do not cut a UTF-8 character: the edit starts and ends where a character does.
-                // A continuation byte is 10xxxxxx.
+
                 while (start > 0 &&
                        ((start < old_size && (old[start] & 0xc0) == 0x80) ||
                         (start < new_size && (text[start] & 0xc0) == 0x80))){
@@ -683,7 +666,7 @@ buffer_reload_from_disk(Application_Links *app, Buffer_ID buffer_id, Range_i64 *
                         (new_size - end_shared < new_size && (text[new_size - end_shared] & 0xc0) == 0x80))){
                     end_shared -= 1;
                 }
-                
+
                 if (start == old_size && start == new_size){
                     result = BufferReloadResult_Unchanged;
                 }
@@ -703,8 +686,6 @@ buffer_reload_from_disk(Application_Links *app, Buffer_ID buffer_id, Range_i64 *
     return(result);
 }
 
-// The view after (or before) view_id in panel order whose access flags
-// include access. An invalid view_id starts at the first (or last) panel.
 function View_ID
 get_view_next_or_prev(Application_Links *app, View_ID view_id, Access_Flag access, b32 backward){
     Models *models = api_models(app);
@@ -733,7 +714,7 @@ get_view_next(Application_Links *app, View_ID view_id, Access_Flag access){
 }
 
 View_ID
-get_this_ctx_view(Application_Links *app, Access_Flag /*access*/)
+get_this_ctx_view(Application_Links *app, Access_Flag )
 {
     Thread_Context_Extra_Info *tctx_info = (Thread_Context_Extra_Info*)app->tctx->user_data;
     View_ID result = 0;
@@ -848,13 +829,13 @@ panel_set_split(Application_Links *app, Panel_ID panel_id, Panel_Split_Kind kind
                 {
                     panel->split.v_f32 = clamp(0.f, t, 1.f);
                 }break;
-                
+
                 case PanelSplitKind_FixedPixels_Max:
                 case PanelSplitKind_FixedPixels_Min:
                 {
                     panel->split.v_i32 = i32_round32(t);
                 }break;
-                
+
                 default:
                 {
                     print_message(app, string_u8_litexpr("Invalid split kind passed to panel_set_split, no change made to view layout"));
@@ -958,7 +939,7 @@ b32
 view_get_setting(Application_Links *app, View_ID view_id, View_Setting_ID setting, i64 *value_out)
 {
     View *view = api_view(app, view_id);
-    
+
     b32 result = false;
     if (view != 0){
         result = true;
@@ -967,17 +948,17 @@ view_get_setting(Application_Links *app, View_ID view_id, View_Setting_ID settin
             {
                 *value_out = view->show_whitespace;
             }break;
-            
+
             case ViewSetting_ShowScrollbar:
             {
                 *value_out = !view->hide_scrollbar;
             }break;
-            
+
             case ViewSetting_ShowFileBar:
             {
                 *value_out = !view->hide_file_bar;
             }break;
-            
+
             default:
             {
                 result = false;
@@ -991,7 +972,7 @@ b32
 view_set_setting(Application_Links *app, View_ID view_id, View_Setting_ID setting, i64 value)
 {
     View *view = api_view(app, view_id);
-    
+
     b32 result = false;
     if (view != 0){
         result = true;
@@ -1000,17 +981,17 @@ view_set_setting(Application_Links *app, View_ID view_id, View_Setting_ID settin
             {
                 view->show_whitespace = (b8)value;
             }break;
-            
+
             case ViewSetting_ShowScrollbar:
             {
                 view->hide_scrollbar = (b8)!value;
             }break;
-            
+
             case ViewSetting_ShowFileBar:
             {
                 view->hide_file_bar = (b8)!value;
             }break;
-            
+
             default:
             {
                 result = false;
@@ -1124,7 +1105,7 @@ b32
 view_set_mark(Application_Links *app, View_ID view_id, Buffer_Seek seek)
 {
     View *view = api_view(app, view_id);
-    
+
     b32 result = false;
     if (view != 0){
         Editing_File *file = view->file;
@@ -1260,19 +1241,18 @@ get_managed_scope_with_multiple_dependencies(Application_Links *app, Managed_Sco
 {
     Models *models = api_models(app);
     Lifetime_Allocator *lifetime_allocator = &models->lifetime_allocator;
-    
+
     Scratch_Block scratch(app);
-    
-    // TODO(allen): revisit this
+
     struct Node_Ptr{
         Node_Ptr *next;
         Lifetime_Object *object_ptr;
     };
-    
+
     Node_Ptr *first = 0;
     Node_Ptr *last = 0;
     i32 member_count = 0;
-    
+
     b32 filled_array = true;
     for (i32 i = 0; i < count; i += 1){
         Dynamic_Workspace *workspace = get_dynamic_workspace(models, scopes[i]);
@@ -1280,13 +1260,12 @@ get_managed_scope_with_multiple_dependencies(Application_Links *app, Managed_Sco
             filled_array = false;
             break;
         }
-        
+
         switch (workspace->user_type){
             case DynamicWorkspace_Global:
             {
-                // NOTE(allen): (global_scope INTERSECT X) == X for all X, therefore we emit nothing when a global group is in the key list.
             }break;
-            
+
             case DynamicWorkspace_Unassociated:
             case DynamicWorkspace_Buffer:
             case DynamicWorkspace_View:
@@ -1298,7 +1277,7 @@ get_managed_scope_with_multiple_dependencies(Application_Links *app, Managed_Sco
                 new_node->object_ptr = object;
                 member_count += 1;
             }break;
-            
+
             case DynamicWorkspace_Intersected:
             {
                 Lifetime_Key *key = (Lifetime_Key*)workspace->user_back_ptr;
@@ -1313,17 +1292,16 @@ get_managed_scope_with_multiple_dependencies(Application_Links *app, Managed_Sco
                     }
                 }
             }break;
-            
+
             default:
             {
                 InvalidPath;
             }break;
         }
     }
-    
+
     Managed_Scope result = 0;
     if (filled_array && member_count == 0){
-        // No scopes, or only the global scope: the intersection is the global scope.
         result = (Managed_Scope)models->dynamic_workspace.scope_id;
     }
     else if (filled_array){
@@ -1339,7 +1317,7 @@ get_managed_scope_with_multiple_dependencies(Application_Links *app, Managed_Sco
         Lifetime_Key *key = lifetime_get_or_create_intersection_key(lifetime_allocator, object_ptr_array, member_count);
         result = (Managed_Scope)key->dynamic_workspace.scope_id;
     }
-    
+
     return(result);
 }
 
@@ -1465,7 +1443,6 @@ managed_object_free(Application_Links *app, Managed_Object object)
     return((workspace != 0)?(managed_object_free(workspace, object)):(false));
 }
 
-// TODO(allen): ELIMINATE STORE & LOAD
 b32
 managed_object_store_data(Application_Links *app, Managed_Object object, u32 first_index, u32 count, void *mem)
 {
@@ -1567,7 +1544,7 @@ get_active_query_bars(Application_Links *app, View_ID view_id, i32 max_result_co
 }
 
 b32
-start_query_bar(Application_Links *app, Query_Bar *bar, u32 /*flags*/)
+start_query_bar(Application_Links *app, Query_Bar *bar, u32 )
 {
     View *active_view = layout_get_active_panel(&api_models(app)->layout)->view;
     Query_Slot *slot = alloc_query_slot(&active_view->query_set);
@@ -1578,7 +1555,7 @@ start_query_bar(Application_Links *app, Query_Bar *bar, u32 /*flags*/)
 }
 
 void
-end_query_bar(Application_Links *app, Query_Bar *bar, u32 /*flags*/)
+end_query_bar(Application_Links *app, Query_Bar *bar, u32 )
 {
     View *active_view = layout_get_active_panel(&api_models(app)->layout)->view;
     free_query_slot(&active_view->query_set, bar);
@@ -1636,8 +1613,6 @@ buffer_history__fill_record_info(Record *record, Record_Info *out){
     }
 }
 
-// The record at index or, with is_sub_record, the sub record of the group
-// record at index.
 function Record_Info
 api_history_record_info(Application_Links *app, Buffer_ID buffer_id, History_Record_Index index, b32 is_sub_record, i32 sub_index){
     Editing_File *file = api_file(app, buffer_id);
@@ -1789,7 +1764,6 @@ try_create_new_face(Application_Links *app, Face_Description *description)
         result = in->face_id;
     }
     else if (tctx_info != 0){
-        // This API does nothing when called from an async thread.
     }
     else{
         Face *new_face = font_set_new_face(&models->font_set, description);
@@ -1819,7 +1793,6 @@ try_modify_face(Application_Links *app, Face_ID id, Face_Description *descriptio
         result = in->success;
     }
     else if (tctx_info != 0){
-        // This API does nothing when called from an async thread.
     }
     else{
         result = font_set_modify_face(&models->font_set, id, description);
@@ -1846,8 +1819,6 @@ set_window_title(Application_Links *app, String_Const_u8 title)
     models->title_space[copy_size] = 0;
 }
 
-// From a view's coroutine the request goes to the main loop. Elsewhere the
-// mutex is taken or released here.
 function void
 api_global_frame_mutex(Application_Links *app, b32 acquire){
     Thread_Context *tctx = app->tctx;
@@ -1918,13 +1889,13 @@ text_layout_create(Application_Links *app, Buffer_ID buffer_id, Rect_f32 rect, B
     if (file != 0){
         Thread_Context *tctx = app->tctx;
         Face *face = file_get_face(models, file);
-        
+
         Gap_Buffer *buffer = &file->state.buffer;
-        
+
         Layout_Function *layout_func = file_get_layout_func(file);
-        
+
         Vec2_f32 dim = rect_dim(rect);
-        
+
         i64 line_count = buffer_line_count(buffer);
         i64 line_number = buffer_point.line_number;
         f32 y = -buffer_point.pixel_shift.y;
@@ -1939,13 +1910,13 @@ text_layout_create(Application_Links *app, Buffer_ID buffer_id, Rect_f32 rect, B
             }
             y = next_y;
         }
-        
+
         Range_i64 visible_line_number_range = Ii64(buffer_point.line_number, line_number);
         Range_i64 visible_range = Ii64(buffer_get_first_pos_from_line_number(buffer, visible_line_number_range.min),
                                        buffer_get_last_pos_from_line_number(buffer, visible_line_number_range.max));
-        
+
         i64 item_count = range_size_inclusive(visible_range);
-        
+
         Arena arena = make_arena_system();
         Arena *arena_ptr = push_array_zero(&arena, Arena, 1);
         *arena_ptr = arena;
@@ -1977,16 +1948,16 @@ text_layout_line_on_screen(Application_Links *app, Text_Layout_ID layout_id, i64
     if (layout == 0){
         return(result);
     }
-    
+
     Layout_Function *layout_func = layout->layout_func;
-    
+
     Rect_f32 rect = layout->rect;
     if (range_contains_inclusive(layout->visible_line_number_range, line_number)){
         Editing_File *file = api_file(app, layout->buffer_id);
         if (file != 0){
             f32 width = rect_width(rect);
             Face *face = file_get_face(models, file);
-            
+
             for (i64 line_number_it = layout->visible_line_number_range.first;;
                  line_number_it += 1){
                 Layout_Item_List line = file_get_line_layout(app->tctx, models, file,
@@ -1998,7 +1969,7 @@ text_layout_line_on_screen(Application_Links *app, Text_Layout_ID layout_id, i64
                 }
                 result.min = result.max;
             }
-            
+
             result += rect.y0 - layout->point.pixel_shift.y;
         }
     }
@@ -2008,7 +1979,7 @@ text_layout_line_on_screen(Application_Links *app, Text_Layout_ID layout_id, i64
     else if (line_number > layout->visible_line_number_range.max){
         result = If32(rect.y1, rect.y1);
     }
-    
+
     return(result);
 }
 
@@ -2022,14 +1993,14 @@ text_layout_character_on_screen(Application_Links *app, Text_Layout_ID layout_id
         if (file != 0){
             Gap_Buffer *buffer = &file->state.buffer;
             i64 line_number = buffer_get_line_index(buffer, pos) + 1;
-            
+
             if (range_contains_inclusive(layout->visible_line_number_range, line_number)){
                 Rect_f32 rect = layout->rect;
                 f32 width = rect_width(rect);
                 Face *face = file_get_face(models, file);
-                
+
                 Layout_Function *layout_func = layout->layout_func;
-                
+
                 f32 y = 0.f;
                 Layout_Item_List line = {};
                 for (i64 line_number_it = layout->visible_line_number_range.first;;
@@ -2042,10 +2013,7 @@ text_layout_character_on_screen(Application_Links *app, Text_Layout_ID layout_id
                     }
                     y += line.height;
                 }
-                
-                // TODO(allen): optimization: This is some fairly heavy computation.  We really
-                // need to accelerate the (pos -> item) lookup within a single
-                // Buffer_Layout_Item_List.
+
                 result = Rf32_negative_infinity;
                 for (Layout_Item_Block *block = line.first;
                      block != 0;
@@ -2065,7 +2033,7 @@ text_layout_character_on_screen(Application_Links *app, Text_Layout_ID layout_id
                         }
                     }
                 }
-                
+
                 Vec2_f32 shift = V2f32(rect.x0, rect.y0 + y) - layout->point.pixel_shift;
                 result.p0 += shift;
                 result.p1 += shift;

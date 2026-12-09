@@ -1,5 +1,3 @@
-// Search list helper.
-
 function void
 def_search_list_add_system_path(Arena *arena, List_String_Const_u8 *list, System_Path_Code path){
     String_Const_u8 path_string = system_get_path(arena, path);
@@ -11,11 +9,11 @@ def_search_list_add_system_path(Arena *arena, List_String_Const_u8 *list, System
 function String_Const_u8
 def_search_get_full_path(Arena *arena, List_String_Const_u8 *list, String_Const_u8 relative){
     String_Const_u8 result = {};
-    
+
     Temp_Memory temp = begin_temp(arena);
-    
+
     u8 slash = '/';
-    
+
     for (Node_String_Const_u8 *node = list->first;
          node != 0;
          node = node->next){
@@ -26,16 +24,16 @@ def_search_get_full_path(Arena *arena, List_String_Const_u8 *list, String_Const_
         full_name.str[node->string.size] = slash;
         block_copy(full_name.str + node->string.size + 1, relative.str, relative.size);
         full_name.str[full_name.size] = 0;
-        
+
         File_Attributes attribs = system_quick_file_attributes(arena, full_name);
         if (attribs.last_write_time > 0){
             result = full_name;
             break;
         }
-        
+
         end_temp(temp);
     }
-    
+
     return(result);
 }
 

@@ -1,10 +1,5 @@
-// Generic code indexing system for layout, definition jumps, etc.
-
 global Code_Index global_code_index = {};
 
-// NOTE(allen): Lookups
-
-// The positions of a nest are the stored ones plus the sub_shift of every nest above it.
 function i64
 code_index_nest_shift_above(Code_Index_Nest *nest){
 i64 shift = 0;
@@ -20,7 +15,6 @@ i64 shift = code_index_nest_shift_above(nest);
 return(Ii64(nest->open.min + shift, nest->open.max + shift));
 }
 
-// A nest that is not closed has no close position, it stays at max_i64.
 function Range_i64
 code_index_nest_close(Code_Index_Nest *nest){
 Range_i64 result = nest->close;
@@ -31,7 +25,6 @@ result = Ii64(nest->close.min + shift, nest->close.max + shift);
 return(result);
 }
 
-// The summary of a block: the least open.max and the greatest close.min of its nests, as stored.
 function void
 code_index_summary_start(Code_Index_Block_Summary *block){
 block->min_open_max = max_i64;
@@ -60,8 +53,6 @@ i64 close_min = (nest->is_closed)?(nest->close.min + shift):nest->close.min;
 return(nest->open.max + shift <= pos && pos <= close_min);
 }
 
-// The first nest of the array, in order, with open.max <= pos <= close.min.
-// shift is the sum of the sub_shift of the nests above the array.
 function Code_Index_Nest*
 code_index_get_nest_(Code_Index_Nest_Ptr_Array *array, i64 shift, i64 pos){
 Code_Index_Nest *result = 0;
@@ -104,8 +95,6 @@ u64 hash = table_hash_u8(string.str, string.size);
 Code_Index_Note_List *result = &global_code_index.name_hash[hash % ArrayCount(global_code_index.name_hash)];
 return(result);
 }
-
-// NOTE(allen): Global Code Index
 
 function void
 code_index_init(void){
@@ -275,11 +264,6 @@ else if (old_range.max <= i){
 }
 }
 
-// An edit moves what is after it by one amount. A nest that is wholly after the edit moves
-// by that amount with everything below it: its own positions change and its sub_shift takes
-// the amount, so the nests below are not visited. A nest wholly before the edit stays. The
-// others (the ones around the edit) change their positions one at a time and their children
-// are looked at. shift is the sum of the sub_shift of the nests above the array.
 function void
 code_index_shift(Code_Index_Nest_Ptr_Array *array, i64 shift,
                  Range_i64 old_range, u64 new_size){
@@ -289,7 +273,6 @@ Code_Index_Nest **nest_ptr = array->ptrs;
 for (i32 i = 0; i < count; i += 1, nest_ptr += 1){
 Code_Index_Nest *nest = *nest_ptr;
 if (nest->is_closed && nest->close.max + shift < old_range.min){
-// Wholly before the edit: nothing changes.
 }
 else if (nest->open.min + shift >= old_range.max){
 nest->open.min += moved;
@@ -323,8 +306,6 @@ function void
 code_index_shift(Code_Index_File *file, Range_i64 old_range, u64 new_size){
 code_index_shift(&file->nest_array, 0, old_range, new_size);
 }
-
-// NOTE(allen): Parser Helpers
 
 function void
 generic_parse_inc(Generic_Parse_State *state){
@@ -372,8 +353,6 @@ state->it = token_iterator(0, tokens);
 state->handle_comment = handle_comment;
 state->prev_line_start = contents.str;
 }
-
-// NOTE(allen): Parser
 
 function Code_Index_Note*
 index_new_note(Code_Index_File *index, Generic_Parse_State *state, Range_i64 range, Code_Index_Note_Kind kind, Code_Index_Nest *parent){
@@ -629,7 +608,6 @@ state->in_preprocessor = false;
 return(result);
 }
 
-// A scope ({...}) or, with paren, a parenthetical group ((...)).
 function Code_Index_Nest*
 generic_parse_nest(Code_Index_File *index, Generic_Parse_State *state, b32 paren){
 Token *token = token_it_read(&state->it);
@@ -673,7 +651,6 @@ generic_parse_inc(state);
 break;
 }
 
-// NOTE: a stray '}' ends a parenthetical group. A stray ')' in a scope is skipped.
 if (token->kind == other_close_kind){
 if (paren){
 break;
@@ -688,8 +665,6 @@ Code_Index_Nest *nest = generic_parse_nest(index, state, (token->kind == TokenBa
 nest->parent = result;
 code_index_push_nest(&result->nest_list, nest);
 
-// NOTE(allen): in a scope, after a parenthetical group we consider ourselves
-// immediately transitioning into a statement
 if (!paren && nest->kind == CodeIndexNest_Paren){
 nest = generic_parse_statement(index, state);
 nest->parent = result;
@@ -780,10 +755,8 @@ index->note_array = code_index_note_ptr_array_from_list(state->arena, &index->no
 return(result);
 }
 
-// NOTE(allen): Not sure
-
 function void
-default_comment_index(Application_Links */*app*/, Arena */*arena*/, Code_Index_File */*index*/, Token */*token*/, String_Const_u8 /*contents*/){
+default_comment_index(Application_Links *, Arena *, Code_Index_File *, Token *, String_Const_u8 ){
 
 }
 
@@ -791,8 +764,6 @@ function void
 generic_parse_init(Application_Links *app, Arena *arena, String_Const_u8 contents, Token_Array *tokens, Generic_Parse_State *state){
 generic_parse_init(app, arena, contents, tokens, default_comment_index, state);
 }
-
-// NOTE(allen): Virtual Whitespace Layout
 
 function Token_Pair
 layout_token_pair(Token_Array *tokens, i64 pos){
@@ -997,7 +968,6 @@ break;
 }
 }
 
-// NOTE(allen): measure this word
 newline_layout_consume_default(&newline_vars);
 String_Const_u8 word = SCu8(word_ptr, ptr);
 u8 *word_end = ptr;
@@ -1055,8 +1025,6 @@ new_wrap_paren_nest_count += 1;
 
 Token_Pair new_wrap_token_pair = layout_token_pair(tokens_ptr, index);
 
-// TODO(allen): pull out the token scoring part and make it replacable for other
-// language's token based wrap scoring needs.
 i32 token_score = 0;
 if (new_wrap_token_pair.a.kind == TokenBaseKind_Keyword){
 if (new_wrap_token_pair.b.kind == TokenBaseKind_ParentheticalOpen ||

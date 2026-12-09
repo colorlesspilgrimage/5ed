@@ -1,5 +1,3 @@
-// Commands for writing text specialized for particular contexts.
-
 function void
 write_string(Application_Links *app, View_ID view, Buffer_ID buffer, String_Const_u8 string){
     i64 pos = view_get_cursor_pos(app, view);
@@ -39,7 +37,6 @@ long_braces(Application_Links *app, char *text, i32 size){
     move_past_lead_whitespace(app, view, buffer);
 }
 
-// NOTE: Writes text, a pair of braces with an empty line between them.
 #define LONG_BRACES_COMMAND(name, literal) \
 CUSTOM_COMMAND_SIG(name){ \
     char text[] = literal; \
@@ -53,7 +50,6 @@ LONG_BRACES_COMMAND(open_long_braces_break, "{\n\n}break;")
 
 BEGIN_END_LINES_COMMAND(if0_off, "#if 0", "#endif")
 
-// NOTE: Writes a comment that starts with a name such as TODO.
 #define NAMED_COMMENT_COMMAND(name, comment_name) \
 CUSTOM_COMMAND_SIG(name){ \
     write_named_comment_string(app, (comment_name)); \
@@ -126,7 +122,6 @@ CUSTOM_COMMAND_SIG(comment_line_toggle)
 }
 
 static Snippet default_snippets[] = {
-    // general (for Allen's style)
     {"if",     "if (){\n\n}\n", 4, 7},
     {"ifelse", "if (){\n\n}\nelse{\n\n}", 4, 7},
     {"forn",   "for (node = ;\nnode != 0;\nnode = node->next){\n\n}\n", 5, 38},
@@ -136,7 +131,7 @@ static Snippet default_snippets[] = {
     {"for",    "for (;;){\n\n}\n", 5, 10},
     {"///",    "////////////////////////////////", 32, 32},
     {"#guard", "#if !defined(Z)\n#define Z\n#endif\n", 0, 26},
-    
+
     {"op+",  "Z\noperator+(Z a, Z b){\n,\n}\n", 0, 23},
     {"op-",  "Z\noperator-(Z a, Z b){\n,\n}\n", 0, 23},
     {"op*",  "Z\noperator*(Z a, Z b){\n,\n}\n", 0, 23},
@@ -145,11 +140,10 @@ static Snippet default_snippets[] = {
     {"op-=", "Z&\noperator-=(Z &a, Z b){\n,\n}\n", 0, 26},
     {"op*=", "Z&\noperator*=(Z &a, Z b){\n,\n}\n", 0, 26},
     {"op/=", "Z&\noperator/=(Z &a, Z b){\n,\n}\n", 0, 26},
-    
-    // for 5ed development
+
     {"4command", "CUSTOM_COMMAND_SIG()\n{\n\n}\n", 19, 19},
     {"4app", "Application_Links *app", 22, 22},
-    
+
 #if defined(SNIPPET_EXPANSION)
 #include SNIPPET_EXPANSION
 #endif
@@ -176,7 +170,7 @@ get_snippet_from_user(Application_Links *app, Snippet *snippets, i32 snippet_cou
     Lister_Block lister(app, scratch);
     lister_set_query(lister, query);
     lister_set_default_handlers(lister);
-    
+
     Snippet *snippet = snippets;
     for (i32 i = 0; i < snippet_count; i += 1, snippet += 1){
         lister_add_item(lister, SCu8(snippet->name), SCu8(snippet->text), snippet, 0);
@@ -202,7 +196,7 @@ CUSTOM_UI_COMMAND_SIG(snippet_lister)
         Snippet *snippet = get_snippet_from_user(app, default_snippets,
                                                  ArrayCount(default_snippets),
                                                  "Snippet:");
-        
+
         Buffer_ID buffer = view_get_buffer(app, view, Access_ReadWriteVisible);
         i64 pos = view_get_cursor_pos(app, view);
         write_snippet(app, view, buffer, pos, snippet);

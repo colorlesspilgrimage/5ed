@@ -1,5 +1,3 @@
-// Search list types.
-
 #if !defined(FRED_SEARCH_LIST_H)
 #define FRED_SEARCH_LIST_H
 

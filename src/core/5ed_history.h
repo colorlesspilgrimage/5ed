@@ -1,5 +1,3 @@
-// Undo history types.
-
 #if !defined(FRED_HISTORY_H)
 #define FRED_HISTORY_H
 

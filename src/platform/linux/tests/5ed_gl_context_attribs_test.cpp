@@ -1,15 +1,8 @@
-/*
- * 5ed_gl_context_attribs_test.cpp - Checks the EGL context attribute list.
- * The test does not need a display.
- */
-
 #include "platform/opengl/5ed_opengl_context.h"
 #include <EGL/eglext.h>
 
 #include <stdio.h>
 
-// Join the token in the preprocessor.
-// The source check looks for one full name.
 #define fiveed_egl_bit(suffix) EGL_CONTEXT_OPENGL_##suffix
 
 static int
@@ -75,7 +68,7 @@ main(void){
     if (fail_null(list) != 0){
         return 1;
     }
-    
+
     EGLint values[16];
     int count = 0;
     if (read_list(list, values, &count) != 0){
@@ -84,7 +77,7 @@ main(void){
     if (values[count - 1] != EGL_NONE){
         return 1;
     }
-    
+
     int end = count - 1;
     if (reject_bad_tokens(values, end) != 0){
         return 1;
@@ -99,7 +92,7 @@ main(void){
                  EGL_CONTEXT_OPENGL_CORE_PROFILE_BIT) == 0){
         return 1;
     }
-    
+
     printf("PASS: major version is 3\n");
     printf("PASS: minor version is 3\n");
     printf("PASS: profile is core\n");

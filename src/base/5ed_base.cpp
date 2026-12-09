@@ -1,8 +1,3 @@
-/*
- * The base layer as one piece of a translation unit: its headers, then its
- * definitions in an order that needs no prototypes. Include it first.
- */
-
 #if !defined(FIVEED_5ED_BASE_CPP)
 #define FIVEED_5ED_BASE_CPP
 

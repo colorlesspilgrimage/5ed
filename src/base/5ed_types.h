@@ -168,9 +168,9 @@ enum{
 
 typedef u32 Buffer_Reload_Result;
 enum{
-    BufferReloadResult_Reloaded = 0,  // the text changed to what the file holds
-    BufferReloadResult_Unchanged = 1, // the file holds the text the buffer has
-    BufferReloadResult_Failed = 2,    // the buffer has no file, or the file cannot be read
+    BufferReloadResult_Reloaded = 0,
+    BufferReloadResult_Unchanged = 1,
+    BufferReloadResult_Failed = 2,
 };
 
 typedef u32 Buffer_Reopen_Result;
@@ -349,7 +349,7 @@ enum{
     ManagedObjectType_Error = 0,
     ManagedObjectType_Memory = 1,
     ManagedObjectType_Markers = 2,
-    
+
     ManagedObjectType_COUNT = 4,
 };
 
@@ -377,7 +377,7 @@ struct Query_Bar_Ptr_Array{
 struct Query_Bar_Group{
     Application_Links *app;
     View_ID view;
-    
+
     Query_Bar_Group(Application_Links *app);
     ~Query_Bar_Group();
 };
@@ -412,10 +412,10 @@ struct Face_Metrics{
     f32 ascent;
     f32 descent;
     f32 line_skip;
-    
+
     f32 underline_yoff1;
     f32 underline_yoff2;
-    
+
     f32 max_advance;
     f32 space_advance;
     f32 decimal_digit_advance;
@@ -497,7 +497,6 @@ struct Record_Info{
 #error Please do not define CUSTOM_COMMAND_SIG, CUSTOM_UI_COMMAND_SIG, or CUSTOM_COMMAND
 #endif
 
-// A command that does not use app is no warning.
 #define CUSTOM_COMMAND_SIG(name) void name(struct Application_Links *app __attribute__((unused)))
 #define CUSTOM_UI_COMMAND_SIG(name) void name(struct Application_Links *app)
 

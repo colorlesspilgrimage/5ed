@@ -1,7 +1,3 @@
-// The git panel: drawing and keys. See 5ed_git.h and ROADMAP item 12. The pane is a buffer
-// named *git* with no text; default_render_caller draws the boxes in its place and
-// default_view_input_handler sends the keys here.
-
 global char *git_box_names[GIT_BOX_COUNT] = { (char*)"Status", (char*)"Files", (char*)"Branches", (char*)"Commits", (char*)"Stash" };
 function void git_set_filter(Git_Panel *panel, i32 box);
 function void git_submodule_enter(Git_Panel *panel);
@@ -13,8 +9,6 @@ function void git_draw_menu(Application_Links *app, Git_Panel *panel, Face_ID fa
 
 global char *git_tab_names[GIT_TAB_COUNT] = { (char*)"Branches", (char*)"Remotes", (char*)"Tags", (char*)"Worktrees" };
 
-// The command that runs on a thread (fetch, pull, push). It is not in the panel because closing
-// the panel clears the panel while the thread still writes to the job.
 enum{
     GitJob_Other = 0,
     GitJob_Push,
@@ -23,7 +17,6 @@ enum{
 global Git_Job git_panel_job;
 global i32 git_panel_job_kind;
 
-// The branches, remote branches or tags: what the third box lists.
 function Git_Branch*
 git_branch_list(Git_Panel *panel, i32 *count){
     Git_State *git = &panel->git;
@@ -35,9 +28,6 @@ git_branch_list(Git_Panel *panel, i32 *count){
     *count = git->branch_count;
     return(git->branches);
 }
-
-////////////////////////////////
-// Panel
 
 function Git_Panel*
 git_panel_from_buffer(Buffer_ID buffer){
@@ -104,7 +94,6 @@ git_clamp_cursors(Git_Panel *panel){
     }
 }
 
-// The config keys git_panel_commit_count and git_panel_graph, read when the panel opens.
 global i32 git_config_commit_limit = 300;
 global b32 git_config_graph = false;
 
@@ -112,13 +101,10 @@ function void
 git_read_config(Application_Links *app){
     u64 count = def_get_config_u64(app, vars_save_string_lit("git_panel_commit_count"));
     git_config_commit_limit = (count > 0) ? (i32)Min(count, (u64)5000) : 300;
-    // A config.5ed from before the key existed has none: the graph is on, as the shipped file says.
     String_ID graph_key = vars_save_string_lit("git_panel_graph");
     git_config_graph = vars_is_nil(def_get_config_var(graph_key)) ? true : def_get_config_b32(graph_key);
 }
 
-// Keeps the lines of the main box and the cursor of each box where they were after a refresh:
-// a file is found again by its path.
 function void
 git_panel_refresh(Git_Panel *panel){
     String_Const_u8 file_path = {};
@@ -168,9 +154,6 @@ git_panel_refresh(Git_Panel *panel){
     }
 }
 
-////////////////////////////////
-// The command log
-
 function void
 git_log_add(Git_Panel *panel, b32 ok, char *command, char *message){
     if (panel->log_count >= GIT_LOG_MAX){
@@ -183,7 +166,6 @@ git_log_add(Git_Panel *panel, b32 ok, char *command, char *message){
     panel->log_count += 1;
     entry->ok = ok;
     if (!ok && message != 0 && message[0] != 0){
-        // The first line of the reason follows the command.
         i32 n = 0;
         while (message[n] != 0 && message[n] != '\n' && n < 200){
             n += 1;
@@ -214,7 +196,6 @@ git_op_name(i32 op){
     return((char*)"");
 }
 
-// Notes the result of a command in the log and in the bar, and reads the repository again.
 function void
 git_after_op(Git_Panel *panel, Git_Result *result){
     git_log_add(panel, result->ok != 0, result->command, result->message);
@@ -225,14 +206,12 @@ git_after_op(Git_Panel *panel, Git_Result *result){
     }
     git_panel_refresh(panel);
     if (!result->ok && panel->git.op != GitOp_None){
-        // A conflict is not a failure to hide: the user resolves it and goes on.
         char text[300];
         snprintf(text, sizeof(text), "The %s stopped. Fix the conflicts in the files, stage them, then press m", git_op_name(panel->git.op));
         git_say(panel, text);
     }
 }
 
-// Runs a command on a thread. The result comes back in git_tick.
 function void
 git_start_job(Git_Panel *panel, Git_Command *c, i32 kind){
     if (git_panel_job.active){
@@ -246,7 +225,6 @@ git_start_job(Git_Panel *panel, Git_Command *c, i32 kind){
     git_panel_job_kind = kind;
 }
 
-// A command that ran on a thread has ended.
 function void
 git_job_finished(Git_Panel *panel, Git_Result *result, i32 kind){
     if (kind == GitJob_Push && !result->ok &&
@@ -260,9 +238,6 @@ git_job_finished(Git_Panel *panel, Git_Result *result, i32 kind){
     }
     git_after_op(panel, result);
 }
-
-////////////////////////////////
-// The main box text
 
 function void
 git_help_text(Arena *arena, String_Const_u8 *out){
@@ -332,8 +307,6 @@ git_help_text(Arena *arena, String_Const_u8 *out){
         "The panel reads the repository again each time you come back to it.\n");
 }
 
-// Cuts text into lines: tabs become spaces (stops of 4), carriage returns go, other control
-// characters show as '?', so a line is drawn one column per character.
 function void
 git_set_main_text(Git_Panel *panel, String_Const_u8 text){
     if (!panel->text_ready){
@@ -357,7 +330,7 @@ git_set_main_text(Git_Panel *panel, String_Const_u8 text){
     for (u64 i = 0; i <= text.size; i += 1){
         if (i == text.size || text.str[i] == '\n'){
             if (i == text.size && used == line_start){
-                break; // no line after the last new line
+                break;
             }
             panel->main_lines[panel->main_line_count] = SCu8(buffer + line_start, used - line_start);
             panel->main_line_count += 1;
@@ -392,7 +365,6 @@ git_set_main_text(Git_Panel *panel, String_Const_u8 text){
     panel->main_scroll = 0;
 }
 
-// Reads the text for the selected line of the focused box.
 function void
 git_update_main(Git_Panel *panel){
     panel->main_dirty = false;
@@ -501,23 +473,17 @@ git_tick(Application_Links *app){
             animate_in_n_milliseconds(app, 0);
         }
         else{
-            // Look again soon; the bar says the command runs.
             animate_in_n_milliseconds(app, 100);
         }
     }
 }
 
-////////////////////////////////
-// Layout
-
-// The boxes in cells. Wide panels have a column of boxes on the left and the main box on the
-// right. A narrow panel has the selected box on top and the main box under it.
 function void
 git_layout(Git_Panel *panel, i32 cols, i32 rows, Git_Cells *boxes){
     for (i32 b = 0; b <= GIT_BOX_LOG; b += 1){
         boxes[b] = {0, 0, 0, 0};
     }
-    i32 body = Max(1, rows - 1); // the last row is the key bar
+    i32 body = Max(1, rows - 1);
     i32 focus = panel->focus;
     if (cols < 80){
         i32 top = Max(3, body*55/100);
@@ -529,13 +495,11 @@ git_layout(Git_Panel *panel, i32 cols, i32 rows, Git_Cells *boxes){
     i32 left = clamp(28, cols/3, 64);
     left = Min(left, cols - 20);
     boxes[GIT_BOX_MAIN] = {left, 0, cols, body};
-    // The command log is under the main box when there is room.
     if (body >= 18){
         i32 log_rows = clamp(4, body/5, 8);
         boxes[GIT_BOX_LOG] = {left, body - log_rows, cols, body};
         boxes[GIT_BOX_MAIN].y1 = body - log_rows;
     }
-    // Status is one line. The four lists share the rest, the selected one gets twice a share.
     i32 y = 0;
     boxes[0] = {0, 0, left, Min(2, body)};
     y = boxes[0].y1;
@@ -556,7 +520,6 @@ git_layout(Git_Panel *panel, i32 cols, i32 rows, Git_Cells *boxes){
             heights[b] = Max(1, avail/4);
         }
     }
-    // The rest of the division goes to the last box, so the column is filled.
     i32 sum = 0;
     for (i32 b = 1; b < GIT_BOX_COUNT; b += 1){
         sum += heights[b];
@@ -567,9 +530,6 @@ git_layout(Git_Panel *panel, i32 cols, i32 rows, Git_Cells *boxes){
         y = boxes[b].y1;
     }
 }
-
-////////////////////////////////
-// Colors
 
 function ARGB_Color
 git_color_staged(void){ return(fcolor_resolve(fcolor_id(defcolor_comment_pop, 0))); }
@@ -586,11 +546,6 @@ git_color_title(void){ return(fcolor_resolve(fcolor_id(defcolor_pop1))); }
 function ARGB_Color
 git_color_header(void){ return(fcolor_resolve(fcolor_id(defcolor_preproc))); }
 
-////////////////////////////////
-// Drawing
-
-// Draws as much of `text` as fits in max_cols columns, one column per character. Returns the
-// columns used.
 function i32
 git_draw_text(Application_Links *app, Face_ID face, f32 x, f32 y, f32 cell_w, i32 max_cols,
               String_Const_u8 text, ARGB_Color color){
@@ -616,8 +571,6 @@ git_cells_rect(Rect_f32 region, f32 cell_w, f32 cell_h, Git_Cells c){
     return(Rf32(region.x0 + c.x0*cell_w, region.y0 + c.y0*cell_h, region.x0 + c.x1*cell_w, region.y0 + c.y1*cell_h));
 }
 
-// The frame of a box: four thin rectangles (the outline primitive draws only the corners of a
-// large rectangle), as thick as the theme says.
 function void
 git_draw_frame(Application_Links *app, Rect_f32 frame, ARGB_Color color){
     f32 w = theme_style_f32(style_frame_width, 1, 4);
@@ -633,7 +586,6 @@ git_draw_row_background(Application_Links *app, Rect_f32 rect, b32 focused_box){
     draw_rectangle(app, rect, 0.f, color);
 }
 
-// The text of one row of a box, drawn in pieces of different colors.
 struct Git_Piece{
     String_Const_u8 text;
     ARGB_Color color;
@@ -648,8 +600,6 @@ git_draw_pieces(Application_Links *app, Face_ID face, f32 x, f32 y, f32 cell_w, 
     }
 }
 
-// One file: the two status letters and the path. In the files of a commit the first letter is
-// the change of that commit and the second is blank.
 function void
 git_draw_file_row(Application_Links *app, Face_ID face, Git_File *file, b32 in_commit,
                   f32 x, f32 y, f32 cell_w, i32 cols){
@@ -740,7 +690,6 @@ git_draw_box_row(Application_Links *app, Git_Panel *panel, Face_ID face, i32 box
             Git_Branch *branch = &list[index];
             Git_Piece pieces[3];
             i32 n = 0;
-            // A worktree is named by its folder; the whole path is in the box on the right.
             String_Const_u8 shown = (panel->branch_tab == GitTab_Worktrees) ? string_front_of_path(branch->name) : branch->name;
             pieces[n++] = {shown, branch->is_head ? git_color_staged() : text};
             if (panel->branch_tab == GitTab_Local && branch->track.size > 0){
@@ -805,7 +754,6 @@ git_draw_box(Application_Links *app, Git_Panel *panel, Face_ID face, Face_Metric
     }
     Rect_f32 clip_prev = draw_set_clip(app, rect);
 
-    // The frame, with the title on its top line.
     Rect_f32 frame = Rf32(rect.x0 + 1.f, rect.y0 + cell_h*0.5f, rect.x1 - 1.f, rect.y1 - 1.f);
     if (rows > 1){
         git_draw_frame(app, frame, line_color);
@@ -860,7 +808,6 @@ git_draw_box(Application_Links *app, Git_Panel *panel, Face_ID face, Face_Metric
                       focused ? git_color_title() : git_color_dim());
     }
 
-    // The lines, below the title.
     i32 content_rows = rows - 1;
     if (content_rows <= 0){
         draw_set_clip(app, clip_prev);
@@ -957,7 +904,6 @@ git_draw_box(Application_Links *app, Git_Panel *panel, Face_ID face, Face_Metric
     }
 
     if (box == GIT_BOX_LOG){
-        // The newest entries, the last one at the bottom.
         i32 first = Max(0, panel->log_count - content_rows);
         for (i32 i = first; i < panel->log_count; i += 1){
             Git_Panel::Log_Entry *entry = &panel->log[i];
@@ -1005,10 +951,6 @@ git_draw_box(Application_Links *app, Git_Panel *panel, Face_ID face, Face_Metric
     draw_set_clip(app, clip_prev);
 }
 
-////////////////////////////////
-// Prompt and question: drawing
-
-// The number of characters (not bytes) in text[0..bytes).
 function i32
 git_utf8_count(char *text, i32 bytes){
     i32 n = 0;
@@ -1020,7 +962,6 @@ git_utf8_count(char *text, i32 bytes){
     return(n);
 }
 
-// The byte offset of character number `col` of the line that starts at text[start].
 function i32
 git_utf8_offset(char *text, i32 len, i32 start, i32 col){
     i32 i = start;
@@ -1034,12 +975,9 @@ git_utf8_offset(char *text, i32 len, i32 start, i32 col){
     return(i);
 }
 
-// Draws a text field of rows lines and w columns at cell position (cx, cy). The text can have
-// new lines when rows > 1. The cursor is a block when the field is active.
 function void
 git_draw_field(Application_Links *app, Face_ID face, Rect_f32 region, f32 cell_w, f32 cell_h,
                i32 cx, i32 cy, i32 w, i32 rows, char *text, i32 len, i32 cursor, b32 active){
-    // The line and column of the cursor.
     i32 cursor_line = 0;
     i32 line_start = 0;
     for (i32 i = 0; i < cursor && i < len; i += 1){
@@ -1051,7 +989,6 @@ git_draw_field(Application_Links *app, Face_ID face, Rect_f32 region, f32 cell_w
     i32 cursor_col = git_utf8_count(text + line_start, cursor - line_start);
     i32 first_line = Max(0, cursor_line - rows + 1);
     i32 first_col = Max(0, cursor_col - (w - 1));
-    // Walk the lines.
     i32 line = 0;
     i32 start = 0;
     for (i32 i = 0; i <= len; i += 1){
@@ -1071,7 +1008,6 @@ git_draw_field(Application_Links *app, Face_ID face, Rect_f32 region, f32 cell_w
         f32 x = region.x0 + (cx + cursor_col - first_col)*cell_w;
         f32 y = region.y0 + (cy + cursor_line - first_line)*cell_h;
         draw_rectangle(app, Rf32(x, y, x + cell_w, y + cell_h), 0.f, fcolor_resolve(fcolor_id(defcolor_cursor, 0)));
-        // The character under the cursor, in the cursor text color.
         if (cursor < len && text[cursor] != '\n'){
             i32 end = cursor + 1;
             while (end < len && (((u8)text[end]) & 0xc0) == 0x80){
@@ -1083,7 +1019,6 @@ git_draw_field(Application_Links *app, Face_ID face, Rect_f32 region, f32 cell_w
     }
 }
 
-// A box in the middle of the panel with a title: returns its cell rectangle.
 function Git_Cells
 git_draw_modal_frame(Application_Links *app, Face_ID face, Rect_f32 region, f32 cell_w, f32 cell_h,
                      i32 cols, i32 rows, i32 w, i32 h, char *title){
@@ -1175,7 +1110,6 @@ git_render(Application_Links *app, Git_Panel *panel, View_ID view_id, Face_ID fa
     panel->cell_w = cell_w;
     panel->cell_h = cell_h;
 
-    // Coming back to the panel: the repository may have changed while the user was elsewhere.
     if (is_active_view && !panel->was_active){
         git_panel_refresh(panel);
     }
@@ -1193,7 +1127,6 @@ git_render(Application_Links *app, Git_Panel *panel, View_ID view_id, Face_ID fa
 
     git_draw_modals(app, panel, face_id, region, cell_w, cell_h, cols, rows);
 
-    // The bar at the bottom: the keys, or the message.
     {
         Rect_f32 bar = Rf32(region.x0, region.y0 + (rows - 1)*cell_h, region.x1, region.y0 + rows*cell_h);
         draw_rectangle_fcolor(app, bar, 0.f, fcolor_id(defcolor_bar));
@@ -1248,9 +1181,6 @@ git_render(Application_Links *app, Git_Panel *panel, View_ID view_id, Face_ID fa
     draw_set_clip(app, prev_clip);
 }
 
-////////////////////////////////
-// Input
-
 function void
 git_focus(Git_Panel *panel, i32 box){
     box = clamp(0, box, GIT_BOX_COUNT - 1);
@@ -1264,7 +1194,6 @@ git_focus(Git_Panel *panel, i32 box){
     }
 }
 
-// The branches box shows another list: the cursors of the lists are kept apart.
 function void
 git_set_tab(Git_Panel *panel, i32 tab){
     tab = (tab + GIT_TAB_COUNT) % GIT_TAB_COUNT;
@@ -1284,7 +1213,6 @@ git_set_tab(Git_Panel *panel, i32 tab){
     }
 }
 
-// The files box shows the changed files or the submodules.
 function void
 git_set_files_tab(Git_Panel *panel, i32 tab){
     tab = clamp(0, tab, 1);
@@ -1341,7 +1269,6 @@ git_open_selected_file(Application_Links *app, Git_Panel *panel, View_ID panel_v
     if (view_open_file(app, target, path, true)){
         view_set_active(app, target);
         if (file->kind == GitFile_Conflict){
-            // The first conflict marker.
             Buffer_ID buffer = view_get_buffer(app, target, Access_Always);
             String_Match match = buffer_seek_string(app, buffer, string_u8_litexpr("<<<<<<<"), Scan_Forward, 0);
             if (match.buffer == buffer && match.range.first >= 0 && match.range.first < buffer_get_size(app, buffer)){
@@ -1370,7 +1297,7 @@ git_box_at(Git_Panel *panel, Vec2_i32 p, i32 *row){
         Git_Cells c = panel->boxes[box];
         if (c.x1 > c.x0 && c.y1 > c.y0 && cx >= c.x0 && cx < c.x1 && cy >= c.y0 && cy < c.y1){
             if (row != 0){
-                *row = cy - c.y0 - 1; // the title is row -1
+                *row = cy - c.y0 - 1;
             }
             return(box);
         }
@@ -1382,9 +1309,6 @@ function void
 git_scroll_main(Git_Panel *panel, i32 lines){
     panel->main_scroll = clamp(0, panel->main_scroll + lines, Max(0, panel->main_line_count - 1));
 }
-
-////////////////////////////////
-// Changes: keys of the files and commits boxes
 
 function Git_File*
 git_selected_file(Git_Panel *panel){
@@ -1408,7 +1332,6 @@ git_find_file_by_path(Git_Panel *panel, char *path){
 
 function b32
 git_any_staged(Git_Panel *panel){
-    // Whether a file is staged, also one that the filter hides.
     return(panel->all_staged);
 }
 
@@ -1475,7 +1398,6 @@ git_ask_amend(Git_Panel *panel){
 
 function void git_do_operation(Git_Panel *panel, i32 action);
 
-// The text of a name for the commands: a copy that does not move when the lists are read again.
 function void
 git_copy_name(String_Const_u8 name, char *out, i32 max){
     i32 n = (i32)Min(name.size, (u64)(max - 1));
@@ -1491,7 +1413,6 @@ git_selected_branch(Git_Panel *panel){
     return((at >= 0 && at < n) ? &list[at] : 0);
 }
 
-// What is left of a remote branch name once the remote's name is gone: "origin/main" is "main".
 function char*
 git_after_remote(char *name){
     char *slash = strchr(name, '/');
@@ -1516,7 +1437,6 @@ git_run_and_report(Git_Panel *panel, Git_Command *c){
     return(ok);
 }
 
-// The checked out branch is the first of the list: the cursor follows it.
 function void
 git_cursor_to_head(Git_Panel *panel){
     if (panel->branch_tab == GitTab_Local){
@@ -1552,7 +1472,7 @@ git_checkout_selected(Git_Panel *panel){
         }
     }
     else{
-        git_cmd_checkout(&c, name); // a tag: the head is detached
+        git_cmd_checkout(&c, name);
     }
     if (git_run_and_report(panel, &c)){
         git_cursor_to_head(panel);
@@ -1704,10 +1624,6 @@ git_do_operation(Git_Panel *panel, i32 action){
     git_run_and_report(panel, &c);
 }
 
-
-////////////////////////////////
-// History: the commits box and the stash box
-
 function void git_prompt_clear(Git_Panel *panel);
 function void git_prompt_insert(Git_Panel *panel, String_Const_u8 text);
 
@@ -1729,7 +1645,6 @@ git_find_commit(Git_Panel *panel, char *hash){
     return(0);
 }
 
-// A question about a commit: the text of the line shows, the hash is kept for the answer.
 function void
 git_ask_commit(Git_Panel *panel, i32 kind, const char *text, Git_Commit *commit){
     char shown[300];
@@ -1738,8 +1653,6 @@ git_ask_commit(Git_Panel *panel, i32 kind, const char *text, Git_Commit *commit)
     git_copy_name(commit->hash, panel->confirm_arg, sizeof(panel->confirm_arg));
 }
 
-// Changing the commits of a branch is an interactive rebase. It needs a branch with no unfinished
-// operation, and no merge commit on the way (a rebase would flatten it).
 function b32
 git_history_guard(Git_Panel *panel, Git_Commit *commit){
     Git_State *git = &panel->git;
@@ -1810,7 +1723,6 @@ git_move_commit(Git_Panel *panel, b32 newer){
         return;
     }
     git_edit_commit(panel, commit, newer ? GitEdit_MoveNewer : GitEdit_MoveOlder, 0);
-    // The commit moved; the cursor goes with it.
     if (panel->git.op == GitOp_None){
         panel->cursor[3] = clamp(0, index + (newer ? -1 : 1), Max(0, panel->git.commit_count - 1));
         panel->main_dirty = true;
@@ -1911,7 +1823,6 @@ git_paste_commits(Git_Panel *panel){
         git_say(panel, (char*)"No commit is marked. Mark commits with C");
         return;
     }
-    // Oldest first: the order of the list, bottom up; commits that are not in the list go first.
     char *order[GIT_COPY_MAX];
     i32 count = 0;
     for (i32 i = 0; i < panel->copied_count; i += 1){
@@ -1948,7 +1859,6 @@ git_do_reset(Git_Panel *panel, i32 mode){
     char hash[64];
     snprintf(hash, sizeof(hash), "%s", panel->confirm_arg);
     if (mode == GitReset_Hard){
-        // Uncommitted work is lost with a hard reset: ask again.
         Git_Commit *commit = git_find_commit(panel, hash);
         if (commit != 0){
             git_ask_commit(panel, GitConfirm_ResetHard, "HARD reset. Uncommitted changes are lost. Reset to:", commit);
@@ -2035,7 +1945,7 @@ function void
 git_confirm_yes(Git_Panel *panel){
     i32 kind = panel->confirm_kind;
     if (kind == GitConfirm_Operation || kind == GitConfirm_Reset){
-        return; // c, a and s (s, m and h) answer these
+        return;
     }
     char path[sizeof(panel->confirm_path)];
     snprintf(path, sizeof(path), "%s", panel->confirm_path);
@@ -2087,7 +1997,6 @@ git_confirm_yes(Git_Panel *panel){
         }break;
         case GitConfirm_DeleteRemoteBranch:
         {
-            // "origin/feature": the remote, then the branch.
             char *slash = strchr(path, '/');
             if (slash == 0){
                 return;
@@ -2108,7 +2017,6 @@ git_confirm_yes(Git_Panel *panel){
         }break;
         case GitConfirm_PushNew:
         {
-            // "origin feature": the remote, then the branch.
             char *space = strchr(path, ' ');
             if (space == 0){
                 return;
@@ -2181,7 +2089,6 @@ git_open_commit_prompt(Git_Panel *panel){
     panel->prompt_field = 0;
 }
 
-// Fields of the prompt: edit at the cursor. Offsets are bytes; the steps keep UTF-8 whole.
 function void
 git_prompt_insert(Git_Panel *panel, String_Const_u8 text){
     i32 f = panel->prompt_field;
@@ -2191,7 +2098,7 @@ git_prompt_insert(Git_Panel *panel, String_Const_u8 text){
             continue;
         }
         if (c == '\n' && f == 0){
-            continue; // the summary is one line
+            continue;
         }
         if (c < 0x20 && c != '\n'){
             continue;
@@ -2329,7 +2236,6 @@ git_prompt_submit(Git_Panel *panel){
         i32 n = Min(panel->prompt_len[0], (i32)sizeof(name) - 1);
         block_copy(name, panel->prompt_text[0], n);
         name[n] = 0;
-        // Spaces around the name are not part of it.
         i32 first = 0;
         while (name[first] == ' '){
             first += 1;
@@ -2349,7 +2255,6 @@ git_prompt_submit(Git_Panel *panel){
         else{
             git_cmd_rename_branch(&c, panel->prompt_arg, name + first);
         }
-        // On failure (the name is not valid, or is taken) the text stays to be fixed.
         b32 ok = git_run_command(&panel->git, &c, &result);
         if (ok){
             git_prompt_clear(panel);
@@ -2390,7 +2295,6 @@ git_prompt_submit(Git_Panel *panel){
     if (git_op_commit(&panel->git, summary, description, &result)){
         git_prompt_clear(panel);
     }
-    // On failure (a hook said no, no user name) the text stays so it is not lost.
     git_after_op(panel, &result);
 }
 
@@ -2403,7 +2307,6 @@ git_paste_into_prompt(Application_Links *app, Git_Panel *panel){
     }
 }
 
-// Every key goes to the prompt or the question while one is open.
 function b32
 git_modal_input(Application_Links *app, Git_Panel *panel, User_Input *input){
     Input_Event *event = &input->event;
@@ -2500,7 +2403,6 @@ git_modal_input(Application_Links *app, Git_Panel *panel, User_Input *input){
                 case KeyCode_Down: git_prompt_vertical(panel, 1); break;
                 default:
                 {
-                    // A printable key: the text comes next, as a text event.
                     leave_current_input_unhandled(app);
                 }break;
             }
@@ -2545,7 +2447,6 @@ git_modal_input(Application_Links *app, Git_Panel *panel, User_Input *input){
     return(true);
 }
 
-// Enter on a commit: its files take the place of the commits.
 function void
 git_enter_commit(Git_Panel *panel){
     Git_State *git = &panel->git;
@@ -2589,10 +2490,6 @@ git_leave_commit(Git_Panel *panel){
 
 function void git_close(Application_Links *app, Git_Panel *panel);
 
-
-////////////////////////////////
-// The staging view: stage and unstage by hunk and by line
-
 function void
 git_staging_close(Git_Panel *panel){
     git_diff_free(&panel->sdiff);
@@ -2602,7 +2499,6 @@ git_staging_close(Git_Panel *panel){
     panel->main_dirty = true;
 }
 
-// Reads the diff of the file again (after a change, or when the other side is shown).
 function b32
 git_staging_load(Git_Panel *panel, b32 staged){
     Git_File *file = git_find_file_by_path(panel, panel->s_path);
@@ -2617,7 +2513,6 @@ git_staging_load(Git_Panel *panel, b32 staged){
     return(true);
 }
 
-// The first line of the diff that can be chosen: the first changed line.
 function i32
 git_staging_first_change(Git_Diff *diff, i32 from){
     for (i32 i = from; i < diff->line_count; i += 1){
@@ -2647,7 +2542,6 @@ git_staging_reload(Git_Panel *panel){
         return;
     }
     if (!git_staging_load(panel, staged)){
-        // This side has no changes left: the other side, or the panel goes back to the file list.
         b32 other_has = staged ? git_file_has_unstaged(file) : git_file_has_staged(file);
         if (!other_has || !git_staging_load(panel, !staged)){
             git_staging_close(panel);
@@ -2694,8 +2588,6 @@ git_staging_open(Git_Panel *panel){
     panel->main_dirty = true;
 }
 
-// The lines that a stage would act on: the hunk (in hunk mode), the range from the anchor to the
-// cursor, or the cursor line.
 function void
 git_staging_select(Git_Panel *panel){
     Git_Diff *diff = &panel->sdiff;
@@ -2751,7 +2643,6 @@ git_staging_apply(Git_Panel *panel){
     git_staging_select(panel);
     Git_Result result;
     git_diff_apply(&panel->git, &panel->sdiff, panel->s_sel, &result);
-    // git_after_op reads the repository again, which reads the diff again.
     git_after_op(panel, &result);
     if (panel->staging){
         panel->s_anchor = -1;
@@ -2777,7 +2668,6 @@ git_staging_switch_side(Git_Panel *panel){
     }
 }
 
-// Keys that are not text. Returns true when the key was used.
 function b32
 git_staging_key(Git_Panel *panel, i32 code, b32 shift){
     i32 page = Max(1, panel->s_page_rows - 1);
@@ -2829,10 +2719,6 @@ git_staging_text(Git_Panel *panel, u8 key){
     }
 }
 
-////////////////////////////////
-// Search (/) and the menu (x)
-
-// The text of a line of a box, for the filter.
 function void
 git_branch_text(Git_Branch *branch, char *out, i32 max){
     snprintf(out, (size_t)max, "%.*s %.*s", string_expand(branch->name), string_expand(branch->subject));
@@ -2844,7 +2730,6 @@ git_commit_text(Git_Commit *commit, char *out, i32 max){
              string_expand(commit->refs), string_expand(commit->author));
 }
 
-// Does the text have the filter? The case does not matter.
 function b32
 git_filter_has(char *filter, char *text){
     char needle[128];
@@ -2861,8 +2746,6 @@ git_filter_has(char *filter, char *text){
     return(strstr(lowered, needle) != 0);
 }
 
-// Takes the lines out of the lists that do not have the filter of their box. The lists are read
-// again (git_panel_refresh) whenever a filter changes, so a line comes back when the filter does.
 function void
 git_apply_filters(Git_Panel *panel){
     Git_State *git = &panel->git;
@@ -2914,7 +2797,6 @@ git_apply_filters(Git_Panel *panel){
             }
         }
         git->commit_count = w;
-        // The graph does not fit a list with lines missing.
         for (i32 i = 0; i < w; i += 1){
             git->commits[i].graph = {};
         }
@@ -2957,7 +2839,7 @@ git_open_filter_prompt(Git_Panel *panel){
 }
 
 struct Git_Menu_Item{
-    u8 key;               // what the key does in the box; '\r' is Enter
+    u8 key;
     const char *label;
 };
 
@@ -3082,10 +2964,6 @@ git_draw_menu(Application_Links *app, Git_Panel *panel, Face_ID face, Rect_f32 r
     draw_set_clip(app, clip);
 }
 
-////////////////////////////////
-// Worktrees and submodules
-
-// The panel works in another directory: a worktree, a submodule, or the repository above one.
 function void
 git_switch_directory(Git_Panel *panel, char *path){
     if (panel->staging){
@@ -3150,11 +3028,9 @@ git_worktree_ask_remove(Git_Panel *panel, b32 force){
 
 function void
 git_worktree_new_prompt(Git_Panel *panel){
-    // A path that starts with ../ is next to the repository. The new branch has the name of the folder.
     git_open_name_prompt(panel, GitPrompt_NewWorktree, "New worktree: the folder (a new branch gets its name)", "", "../");
 }
 
-// Keys in the Worktrees list that are not the keys of the other lists. True if the key is used up.
 function b32
 git_worktree_key(Git_Panel *panel, u8 key){
     switch (key){
@@ -3162,12 +3038,11 @@ git_worktree_key(Git_Panel *panel, u8 key){
         case 'n': git_worktree_new_prompt(panel); return(true);
         case 'd': git_worktree_ask_remove(panel, false); return(true);
         case 'D': git_worktree_ask_remove(panel, true); return(true);
-        case 'M': case 'r': case 'R': return(true); // for branches
+        case 'M': case 'r': case 'R': return(true);
     }
     return(false);
 }
 
-// Enter on a submodule: the panel goes into it.
 function void
 git_submodule_enter(Git_Panel *panel){
     Git_State *git = &panel->git;
@@ -3183,7 +3058,6 @@ git_submodule_enter(Git_Panel *panel){
     char path[1100];
     snprintf(path, sizeof(path), "%.*s/%.*s", string_expand(git->root), string_expand(module->name));
     git_switch_directory(panel, path);
-    // The panel starts on the files of the submodule.
     panel->files_tab = 0;
     git_panel_refresh(panel);
 }
@@ -3202,7 +3076,6 @@ git_submodule_update(Git_Panel *panel){
     git_start_job(panel, &c, GitJob_Other);
 }
 
-// Back to the repository that has this one as a submodule.
 function void
 git_to_superproject(Git_Panel *panel){
     char path[1024];
@@ -3214,13 +3087,12 @@ git_to_superproject(Git_Panel *panel){
     git_say(panel, (char*)"Back in the repository above");
 }
 
-// Keys of the Submodules list.
 function b32
 git_submodule_key(Git_Panel *panel, u8 key){
     switch (key){
         case ' ': case '\r': git_submodule_enter(panel); return(true);
         case 'u': git_submodule_update(panel); return(true);
-        case 'd': case 'e': case 'i': return(true); // for files
+        case 'd': case 'e': case 'i': return(true);
     }
     return(false);
 }
@@ -3337,7 +3209,6 @@ git_text_key(Application_Links *app, View_ID view, Git_Panel *panel, u8 key){
     }
 }
 
-// Every key goes to the menu while it is open.
 function b32
 git_menu_input(Application_Links *app, View_ID view, Git_Panel *panel, User_Input *input){
     Input_Event *event = &input->event;
@@ -3409,7 +3280,6 @@ git_handle_input(Application_Links *app, View_ID view, Git_Panel *panel, User_In
     switch (event->kind){
         case InputEventKind_KeyStroke:
         {
-            // The chords of the git map are for 5ed.
             Command_Map *map = mapping_get_map(&framework_mapping, vars_save_string_lit("keys_git"));
             if (map != 0){
                 Command_Binding binding = map_get_binding_non_recursive(map, event);
@@ -3477,7 +3347,6 @@ git_handle_input(Application_Links *app, View_ID view, Git_Panel *panel, User_In
                     return(true);
                 }break;
             }
-            // A printable key: the text comes next, as a text event.
             leave_current_input_unhandled(app);
             return(true);
         }break;
@@ -3513,7 +3382,6 @@ git_handle_input(Application_Links *app, View_ID view, Git_Panel *panel, User_In
                 git_scroll_main(panel, lines);
             }
             else if (panel->staging){
-                // The wheel moves in the lines being staged.
             }
             else if (box >= 1){
                 if (box != panel->focus){
@@ -3556,9 +3424,6 @@ git_handle_input(Application_Links *app, View_ID view, Git_Panel *panel, User_In
     return(false);
 }
 
-////////////////////////////////
-// Commands
-
 function void
 git_close(Application_Links *app, Git_Panel *panel){
     Buffer_ID buffer = panel->buffer;
@@ -3584,8 +3449,6 @@ git_directory_for_panel(Application_Links *app, Arena *arena){
     return((char*)push_string_copy(arena, dir).str);
 }
 
-// The panel needs room for its boxes: each split from the panel up to the window gives it most
-// of the space.
 function void
 git_give_room(Application_Links *app, View_ID view){
     u64 percent = def_get_config_u64(app, vars_save_string_lit("git_panel_width_percent"));
@@ -3605,7 +3468,6 @@ git_give_room(Application_Links *app, View_ID view){
 CUSTOM_UI_COMMAND_SIG(git_open)
 {
     Git_Panel *panel = &git_panel;
-    // Active already: close it. Alt+G opens and closes the panel.
     View_ID active = get_active_view(app, Access_Always);
     if (git_panel_from_view(app, active) != 0){
         git_close(app, panel);
@@ -3635,7 +3497,7 @@ CUSTOM_UI_COMMAND_SIG(git_open)
     git_read_config(app);
     git_panel_refresh(panel);
     panel->was_active = true;
-    
+
     View_ID view = get_first_view_with_buffer(app, panel->buffer);
     if (view == 0){
         View_ID from = get_active_view(app, Access_Always);

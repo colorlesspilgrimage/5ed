@@ -1,5 +1,3 @@
-// Implementation of basic lookup routines on line layout data.
-
 i64
 layout_nearest_pos_to_xy(Layout_Item_List list, Vec2_f32 p){
     i64 closest_match = 0;
@@ -10,8 +8,6 @@ layout_nearest_pos_to_xy(Layout_Item_List list, Vec2_f32 p){
         closest_match = list.manifested_index_range.max;
     }
     else{
-        // NOTE(allen): x inside the line: the item under x, else the nearest item on the line.
-        // x at max_f32: the last item at or above y. Any other x: the first item on the line.
         b32 x_inside = (0.f < p.x && p.x < max_f32);
         Layout_Item *closest_item = 0;
         f32 closest_x = -max_f32;
@@ -24,7 +20,6 @@ layout_nearest_pos_to_xy(Layout_Item_List list, Vec2_f32 p){
                 if (HasFlag(item->flags, LayoutItemFlag_Ghost_Character)){
                     continue;
                 }
-                // NOTE(allen): This only works if we build layouts in y-sorted order.
                 if (p.y < item->rect.y0){
                     goto double_break;
                 }
@@ -41,9 +36,6 @@ layout_nearest_pos_to_xy(Layout_Item_List list, Vec2_f32 p){
                     closest_item = item;
                     goto double_break;
                 }
-                // NOTE(allen): One of dist0 and dist1 are negative, but certainly not both.
-                // 1. Take the negative one.
-                // 2. If the negative distance is larger than closest_x, then this is closer.
                 f32 neg_dist = Min(dist0, dist1);
                 if (closest_x < neg_dist){
                     closest_x = neg_dist;
@@ -138,11 +130,11 @@ layout_get_pos_at_character(Layout_Item_List list, i64 character){
             if (character >= next_counter){
                 continue;
             }
-            
+
             i64 count = node->item_count;
             i64 relative_character = character - counter;
             i64 relative_character_counter = 0;
-            
+
             Layout_Item *item = node->items;
             for (i64 i = 0; i < count; i += 1, item += 1){
                 if (HasFlag(item->flags, LayoutItemFlag_Ghost_Character)){
@@ -154,7 +146,7 @@ layout_get_pos_at_character(Layout_Item_List list, i64 character){
                 }
                 relative_character_counter += 1;
             }
-            
+
             break;
         }
     }

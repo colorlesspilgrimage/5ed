@@ -1,12 +1,3 @@
-// Programs on a pseudo terminal, for the agent panes. The program thinks it has a terminal;
-// the custom layer feeds what it writes to the terminal emulator (base/5ed_term.cpp).
-// The master side is non-blocking and is in the main epoll set, so output wakes a step.
-// So does the program's exit, through a pidfd where the kernel has them.
-
-// Starts argv[0] (looked up in PATH) in directory cwd, with the environment of this process
-// plus extra_env, a null terminated list of "NAME=value". Returns false and sets nothing if it
-// cannot make the terminal. If the program cannot be run, the child writes why on the terminal and
-// exits with 127, so the user sees it in the pane.
 b32
 system_pty_open(char *cwd, char **argv, char **extra_env, i32 cols, i32 rows, Pty_Handles *out){
     LINUX_FN_DEBUG("%s %s", cwd, argv[0]);
@@ -30,7 +21,7 @@ system_pty_open(char *cwd, char **argv, char **extra_env, i32 cols, i32 rows, Pt
     size.ws_col = (unsigned short)cols;
     size.ws_row = (unsigned short)rows;
     ioctl(master, TIOCSWINSZ, &size);
-    
+
     pid_t pid = fork();
     if (pid == -1){
         perror("system_pty_open: fork");
@@ -50,7 +41,6 @@ system_pty_open(char *cwd, char **argv, char **extra_env, i32 cols, i32 rows, Pt
         if (slave > STDERR_FILENO){
             close(slave);
         }
-        // Everything else we hold, the X connection and the pipes of other programs, is not the child's.
         for (int fd = STDERR_FILENO + 1; fd < 1024; fd += 1){
             close(fd);
         }
@@ -72,16 +62,16 @@ system_pty_open(char *cwd, char **argv, char **extra_env, i32 cols, i32 rows, Pt
         fprintf(stderr, "5ed: cannot run %s: %s\r\n", argv[0], strerror(errno));
         _exit(127);
     }
-    
+
     int flags = fcntl(master, F_GETFL);
     fcntl(master, F_SETFL, flags | O_NONBLOCK);
-    
+
     out->master = master;
     out->pid = pid;
     out->exit_code = 0;
     out->exited = false;
     out->pidfd = (int)syscall(SYS_pidfd_open, pid, 0);
-    
+
     struct epoll_event e = {};
     e.events = EPOLLIN | EPOLLET;
     e.data.ptr = &epoll_tag_cli_pipe;
@@ -93,8 +83,6 @@ system_pty_open(char *cwd, char **argv, char **extra_env, i32 cols, i32 rows, Pt
     return(true);
 }
 
-// Reads what the program has written, at most max bytes, without waiting.
-// When this returns max, there may be more: the epoll event is edge triggered.
 u32
 system_pty_read(Pty_Handles *pty, u8 *dest, u32 max){
     if (pty->master == -1){
@@ -113,15 +101,12 @@ system_pty_read(Pty_Handles *pty, u8 *dest, u32 max){
             continue;
         }
         else{
-            // EAGAIN: nothing more. EIO: the program and everything it started closed the terminal.
             break;
         }
     }
     return(total);
 }
 
-// Writes without waiting. Returns how many bytes it took, which is less than n when the
-// terminal is full, so the caller keeps the rest and tries again.
 u32
 system_pty_write(Pty_Handles *pty, u8 *data, u32 n){
     if (pty->master == -1){
@@ -154,7 +139,6 @@ system_pty_resize(Pty_Handles *pty, i32 cols, i32 rows){
     ioctl(pty->master, TIOCSWINSZ, &size);
 }
 
-// True once the program has exited, and then exit_code is set: its code, or 128 plus the signal.
 b32
 system_pty_poll_exit(Pty_Handles *pty){
     if (pty->exited){
@@ -176,8 +160,6 @@ system_pty_poll_exit(Pty_Handles *pty){
     return(pty->exited);
 }
 
-// Hangs up the terminal, which asks the program to quit, and waits a moment for it.
-// A program that ignores that is killed. Nothing is left running or as a zombie.
 void
 system_pty_close(Pty_Handles *pty){
     if (pty->master != -1){

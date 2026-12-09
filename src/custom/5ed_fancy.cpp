@@ -1,5 +1,3 @@
-// Fancy string - immediate mode renderer for colored strings.
-
 function FColor
 fcolor_argb(ARGB_Color color){
     FColor result = {};
@@ -191,7 +189,7 @@ draw_fancy_string__inner(Application_Links *app, Face_ID face, FColor fore, Fanc
             base_line = Max(base_line, metrics.ascent);
         }
     }
-    
+
     Vec2_f32 down_delta = V2f32(-delta.y, delta.x);
     for (Fancy_String *string = first_string;
          string != 0;
@@ -211,7 +209,7 @@ draw_fancy_string__inner(Application_Links *app, Face_ID face, FColor fore, Fanc
             down_shift = clamp_bot(0.f, down_shift);
             Vec2_f32 p_shift = down_shift*down_delta;
             Vec2_f32 p_shifted = p + p_shift;
-            
+
             if (fcolor_is_valid(use_fore)){
                 Vec2_f32 margin_delta = delta*metrics.normal_advance;
                 p_shifted += margin_delta*string->pre_margin;
@@ -224,7 +222,7 @@ draw_fancy_string__inner(Application_Links *app, Face_ID face, FColor fore, Fanc
                 adv += get_string_advance(app, use_face, string->value);
                 p_shifted += adv*delta;
             }
-            
+
             p = p_shifted - p_shift;
         }
     }
@@ -323,7 +321,6 @@ draw_fancy_block(Application_Links *app, Face_ID face, FColor fore,
     }
 }
 
-// TODO(allen): beta: color palette
 global FColor f_white      = fcolor_argb(1.0f, 1.0f, 1.0f, 1.0f);
 global FColor f_black      = fcolor_argb(0.0f, 0.0f, 0.0f, 1.0f);
 global FColor f_green      = fcolor_argb(0.0f, 1.0f, 0.0f, 1.0f);

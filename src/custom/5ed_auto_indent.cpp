@@ -1,18 +1,16 @@
-// Commands for automatic indentation.
-
 internal Batch_Edit*
 make_batch_from_indentations(Application_Links *app, Arena *arena, Buffer_ID buffer, Range_i64 lines, i64 *indentations, Indent_Flag flags, i32 tab_width){
     i64 *shifted_indentations = indentations - lines.first;
-    
+
     Batch_Edit *batch_first = 0;
     Batch_Edit *batch_last = 0;
-    
+
     for (i64 line_number = lines.first;
          line_number <= lines.max;
          ++line_number){
         i64 line_start_pos = get_line_start_pos(app, buffer, line_number);
         Indent_Info indent_info = get_indent_info_line_number_and_start(app, buffer, line_number, line_start_pos, tab_width);
-        
+
         i64 correct_indentation = shifted_indentations[line_number];
         if (indent_info.is_blank && HasFlag(flags, Indent_ClearLine)){
             correct_indentation = 0;
@@ -20,7 +18,7 @@ make_batch_from_indentations(Application_Links *app, Arena *arena, Buffer_ID buf
         if (correct_indentation <= -1){
             correct_indentation = indent_info.indent_pos;
         }
-        
+
         if (correct_indentation != indent_info.indent_pos){
             u64 str_size = 0;
             u8 *str = 0;
@@ -38,21 +36,21 @@ make_batch_from_indentations(Application_Links *app, Arena *arena, Buffer_ID buf
                 str = push_array(arena, u8, str_size);
                 block_fill_u8(str, str_size, ' ');
             }
-            
+
             Batch_Edit *batch = push_array(arena, Batch_Edit, 1);
             sll_queue_push(batch_first, batch_last, batch);
             batch->edit.text = SCu8(str, str_size);
             batch->edit.range = Ii64(line_start_pos, indent_info.first_char_pos);
         }
     }
-    
+
     return(batch_first);
 }
 
 internal Token*
 find_anchor_token(Application_Links *app, Buffer_ID buffer, Token_Array *tokens, i64 invalid_line){
     Token *result = 0;
-    
+
     if (tokens != 0 && tokens->tokens != 0){
         result = tokens->tokens;
         i64 invalid_pos = get_line_start_pos(app, buffer, invalid_line);
@@ -93,7 +91,7 @@ find_anchor_token(Application_Links *app, Buffer_ID buffer, Token_Array *tokens,
             }
         }
     }
-    
+
     return(result);
 }
 
@@ -145,15 +143,15 @@ line_indent_cache_update(Application_Links *app, Buffer_ID buffer, i32 tab_width
 }
 
 internal i64*
-get_indentation_array(Application_Links *app, Arena *arena, Buffer_ID buffer, Range_i64 lines, Indent_Flag /*flags*/, i32 tab_width, i32 indent_width){
+get_indentation_array(Application_Links *app, Arena *arena, Buffer_ID buffer, Range_i64 lines, Indent_Flag , i32 tab_width, i32 indent_width){
     i64 count = lines.max - lines.min + 1;
     i64 *indentations = push_array(arena, i64, count);
     i64 *shifted_indentations = indentations - lines.first;
     block_fill_u64(indentations, sizeof(*indentations)*count, (u64)(-1));
-    
+
     Token_Array token_array = get_token_array_from_buffer(app, buffer);
     Token_Array *tokens = &token_array;
-    
+
     i64 anchor_line = clamp_bot(1, lines.first - 1);
     Token *anchor_token = find_anchor_token(app, buffer, tokens, anchor_line);
     if (anchor_token != 0 &&
@@ -161,36 +159,36 @@ get_indentation_array(Application_Links *app, Arena *arena, Buffer_ID buffer, Ra
         anchor_token < tokens->tokens + tokens->count){
         i64 line = get_line_number_from_pos(app, buffer, anchor_token->pos);
         line = clamp_top(line, lines.first);
-        
+
         Token_Iterator_Array token_it = token_iterator(0, tokens, anchor_token);
-        
+
         Scratch_Block scratch(app, arena);
         Nest *nest = 0;
         Nest_Alloc nest_alloc = {};
-        
+
         i64 line_last_indented = line - 1;
         i64 last_indent = 0;
         i64 actual_indent = 0;
         b32 in_unfinished_statement = false;
-        
+
         Indent_Line_Cache line_cache = {};
-        
+
         for (;;){
             Token *token = token_it_read(&token_it);
-            
+
             if (line_cache.where_token_starts == 0 ||
                 token->pos >= line_cache.one_past_last_pos){
                 line_cache.where_token_starts = get_line_number_from_pos(app, buffer, token->pos);
                 line_cache.one_past_last_pos = get_line_end_pos(app, buffer, line_cache.where_token_starts);
             }
-            
+
             i64 current_indent = 0;
             if (nest != 0){
                 current_indent = nest->indent;
             }
             i64 this_indent = current_indent;
             i64 following_indent = current_indent;
-            
+
             b32 shift_by_actual_indent = false;
             b32 ignore_unfinished_statement = false;
             if (HasFlag(token->flags, TokenBaseFlag_PreprocessorBody)){
@@ -207,7 +205,7 @@ get_indentation_array(Application_Links *app, Arena *arena, Buffer_ID buffer, Ra
                         following_indent = nest->indent;
                         ignore_unfinished_statement = true;
                     }break;
-                    
+
                     case TokenBaseKind_ScopeClose:
                     {
                         for (;nest != 0 && nest->kind != TokenBaseKind_ScopeOpen;){
@@ -227,7 +225,7 @@ get_indentation_array(Application_Links *app, Arena *arena, Buffer_ID buffer, Ra
                         following_indent = this_indent;
                         ignore_unfinished_statement = true;
                     }break;
-                    
+
                     case TokenBaseKind_ParentheticalOpen:
                     {
                         Nest *new_nest = indent__new_nest(arena, &nest_alloc);
@@ -239,7 +237,7 @@ get_indentation_array(Application_Links *app, Arena *arena, Buffer_ID buffer, Ra
                         shift_by_actual_indent = true;
                         ignore_unfinished_statement = true;
                     }break;
-                    
+
                     case TokenBaseKind_ParentheticalClose:
                     {
                         if (nest != 0 && nest->kind == TokenBaseKind_ParentheticalOpen){
@@ -253,22 +251,22 @@ get_indentation_array(Application_Links *app, Arena *arena, Buffer_ID buffer, Ra
                         }
                     }break;
                 }
-                
+
                 if (token->sub_kind == TokenCppKind_BlockComment ||
                     token->sub_kind == TokenCppKind_LiteralStringRaw){
                     ignore_unfinished_statement = true;
                 }
-                
+
                 if (in_unfinished_statement && !ignore_unfinished_statement){
                     this_indent += indent_width;
                 }
             }
-            
+
 #define EMIT(N) \
 Stmnt(if (lines.first <= line_it){shifted_indentations[line_it]=N;} \
 if (line_it == lines.end){goto finished;} \
 actual_indent = N; )
-            
+
             i64 line_it = line_last_indented;
             if (lines.first <= line_cache.where_token_starts){
                 for (;line_it < line_cache.where_token_starts;){
@@ -285,7 +283,7 @@ actual_indent = N; )
                 actual_indent = this_indent;
                 line_it = line_cache.where_token_starts;
             }
-            
+
             i64 line_where_token_ends = get_line_number_from_pos(app, buffer, token->pos + token->size);
             if (lines.first <= line_where_token_ends){
                 line_indent_cache_update(app, buffer, tab_width, &line_cache);
@@ -303,28 +301,28 @@ actual_indent = N; )
                 line_it = line_where_token_ends;
             }
 #undef EMIT
-            
+
             if (shift_by_actual_indent){
                 nest->indent += actual_indent;
                 following_indent += actual_indent;
             }
-            
+
             if (token->kind != TokenBaseKind_Comment){
                 in_unfinished_statement = indent__unfinished_statement(token, nest);
                 if (in_unfinished_statement){
                     following_indent += indent_width;
                 }
             }
-            
+
             last_indent = following_indent;
             line_last_indented = line_it;
-            
+
             if (!token_it_inc_non_whitespace(&token_it)){
                 break;
             }
         }
     }
-    
+
     finished:;
     return(indentations);
 }
@@ -333,11 +331,11 @@ internal b32
 auto_indent_buffer(Application_Links *app, Buffer_ID buffer, Range_i64 pos, Indent_Flag flags, i32 tab_width, i32 indent_width){
     Token_Array token_array = get_token_array_from_buffer(app, buffer);
     Token_Array *tokens = &token_array;
-    
+
     b32 result = false;
     if (tokens->tokens != 0){
         result = true;
-        
+
         Scratch_Block scratch(app);
         Range_i64 line_numbers = {};
         if (HasFlag(flags, Indent_FullTokens)){
@@ -357,14 +355,14 @@ auto_indent_buffer(Application_Links *app, Buffer_ID buffer, Range_i64 pos, Inde
             }
         }
         line_numbers = get_line_range_from_pos_range(app, buffer, pos);
-        
+
         i64 *indentations = get_indentation_array(app, scratch, buffer, line_numbers, flags, tab_width, indent_width);
         Batch_Edit *batch = make_batch_from_indentations(app, scratch, buffer, line_numbers, indentations, flags, tab_width);
         if (batch != 0){
             buffer_batch_edit(app, buffer, batch);
         }
     }
-    
+
     return(result);
 }
 
@@ -429,7 +427,7 @@ CUSTOM_COMMAND_SIG(write_text_and_auto_indent)
         if (do_auto_indent){
             View_ID view = get_active_view(app, Access_ReadWriteVisible);
             Buffer_ID buffer = view_get_buffer(app, view, Access_ReadWriteVisible);
-            
+
             Range_i64 pos = {};
             if (view_has_highlighted_range(app, view)){
                 pos = get_view_range(app, view);
@@ -437,13 +435,13 @@ CUSTOM_COMMAND_SIG(write_text_and_auto_indent)
             else{
                 pos.min = pos.max = view_get_cursor_pos(app, view);
             }
-            
+
             write_text_input(app);
-            
+
             i64 end_pos = view_get_cursor_pos(app, view);
             pos.min = Min(pos.min, end_pos);
             pos.max = Max(pos.max, end_pos);
-            
+
             auto_indent_buffer(app, buffer, pos, 0);
             move_past_lead_whitespace(app, view, buffer);
         }

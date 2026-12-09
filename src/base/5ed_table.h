@@ -1,5 +1,3 @@
-// Hash table template.
-
 #if !defined(FIVEED_TABLES_H)
 #define FIVEED_TABLES_H
 
@@ -11,10 +9,6 @@ struct Table_Lookup{
     b8 found_erased_slot;
 };
 
-// Open addressing with linear probing. An integer key is its own hash and
-// marks its slot in keys: 0 is empty, the largest value is erased. A string
-// key keeps table_hash(key) (bit 63 set) in hashes: 0 is empty, 1 is erased.
-// 5ed_table.cpp instantiates the four tables below.
 template <typename K, typename V>
 struct Table{
     typedef K Key;

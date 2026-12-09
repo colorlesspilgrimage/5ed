@@ -1,5 +1,3 @@
-// The Editing_File functions.
-
 internal String_Const_u8
 string_from_file_name(Editing_File_Name *name){
     return(SCu8(name->name_space, name->name_size));
@@ -83,18 +81,17 @@ file_name_terminate(Editing_File_Name *name){
     name->name_size = size;
 }
 
-// TODO(allen): file_name should be String_Const_u8
 internal b32
 save_file_to_name(Thread_Context *tctx, Models *models, Editing_File *file, u8 *file_name){
     b32 result = false;
     b32 using_actual_file_name = false;
-    
+
     if (file_name == 0){
         file_name_terminate(&file->canon);
         file_name = file->canon.name_space;
         using_actual_file_name = true;
     }
-    
+
     if (file_name != 0){
         if (models->save_file != 0){
             Application_Links app = {};
@@ -102,11 +99,11 @@ save_file_to_name(Thread_Context *tctx, Models *models, Editing_File *file, u8 *
             app.cmd_context = models;
             models->save_file(&app, file->id);
         }
-        
+
         Gap_Buffer *buffer = &file->state.buffer;
-        
+
         Scratch_Block scratch(tctx);
-        
+
         if (!using_actual_file_name){
             String_Const_u8 s_file_name = SCu8(file_name);
             String_Const_u8 canonical_file_name = system_get_canonical(scratch, s_file_name);
@@ -114,9 +111,9 @@ save_file_to_name(Thread_Context *tctx, Models *models, Editing_File *file, u8 *
                 using_actual_file_name = true;
             }
         }
-        
+
         String_Const_u8 saveable_string = buffer_stringify(scratch, buffer, Ii64(0, buffer_size(buffer)));
-        
+
         File_Attributes new_attributes = system_save_file(scratch, (char*)file_name, saveable_string);
         if (new_attributes.last_write_time > 0 &&
             using_actual_file_name){
@@ -126,7 +123,7 @@ save_file_to_name(Thread_Context *tctx, Models *models, Editing_File *file, u8 *
         LogEventF(log_string(M), scratch, file->id, 0, system_thread_get_id(),
                   "save file [last_write_time=0x%llx]", new_attributes.last_write_time);
     }
-    
+
     return(result);
 }
 
@@ -154,30 +151,30 @@ file_get_layout_func(Editing_File *file){
 internal void
 file_create_from_string(Thread_Context *tctx, Models *models, Editing_File *file, String_Const_u8 val, File_Attributes attributes){
     Scratch_Block scratch(tctx);
-    
+
     Base_Allocator *allocator = tctx->allocator;
     block_zero_struct(&file->state);
     buffer_init(&file->state.buffer, val.str, val.size, allocator);
-    
+
     if (buffer_size(&file->state.buffer) < (i64)val.size){
         file->settings.dos_write_mode = true;
     }
     file_clear_dirty_flags(file);
     file->attributes = attributes;
-    
+
     file->settings.layout_func = models->layout_func;
     file->settings.face_id = models->global_face_id;
-    
+
     buffer_measure_starts(scratch, &file->state.buffer);
-    
+
     file->lifetime_object = lifetime_alloc_object(&models->lifetime_allocator, DynamicWorkspace_Buffer, file);
     history_init(tctx, models, &file->state.history);
-    
+
     file->state.cached_layouts_arena = make_arena(allocator);
     file->state.line_layout_table = make_table_Data_u64(allocator, 500);
-    
+
     file->settings.is_initialized = true;
-    
+
     {
         Temp_Memory temp = begin_temp(scratch);
         String_Const_u8 name = SCu8(file->unique_name.name_space, file->unique_name.name_size);
@@ -187,7 +184,7 @@ file_create_from_string(Thread_Context *tctx, Models *models, Editing_File *file
                   attributes.last_write_time, string_expand(name));
         end_temp(temp);
     }
-    
+
     if (models->begin_buffer != 0){
         Application_Links app = {};
         app.tctx = tctx;
@@ -199,17 +196,17 @@ file_create_from_string(Thread_Context *tctx, Models *models, Editing_File *file
 internal void
 file_free(Thread_Context *tctx, Models *models, Editing_File *file){
     Lifetime_Allocator *lifetime_allocator = &models->lifetime_allocator;
-    
+
     lifetime_free_object(lifetime_allocator, file->lifetime_object);
-    
+
     Gap_Buffer *buffer = &file->state.buffer;
     if (buffer->data){
         base_free(buffer->allocator, buffer->data);
         base_free(buffer->allocator, buffer->line_starts);
     }
-    
+
     history_free(tctx, &file->state.history);
-    
+
     linalloc_clear(&file->state.cached_layouts_arena);
     table_free(&file->state.line_layout_table);
 }
@@ -228,7 +225,7 @@ internal Layout_Item_List
 file_get_line_layout(Thread_Context *tctx, Models *models, Editing_File *file,
                      Layout_Function *layout_func, f32 width, Face *face, i64 line_number){
     Layout_Item_List result = {};
-    
+
     i64 line_count = buffer_line_count(&file->state.buffer);
     if (1 <= line_number && line_number <= line_count){
         Line_Layout_Key key = {};
@@ -236,11 +233,11 @@ file_get_line_layout(Thread_Context *tctx, Models *models, Editing_File *file,
         key.face_version_number = face->version_number;
         key.width = width;
         key.line_number = line_number;
-        
+
         String_Const_u8 key_data = make_data_struct(&key);
-        
+
         Layout_Item_List *list = 0;
-        
+
         Table_Lookup lookup = table_lookup(&file->state.line_layout_table, key_data);
         if (lookup.found_match){
             u64 val = 0;
@@ -250,7 +247,7 @@ file_get_line_layout(Thread_Context *tctx, Models *models, Editing_File *file,
         else{
             list = push_array(&file->state.cached_layouts_arena, Layout_Item_List, 1);
             Range_i64 line_range = buffer_get_pos_range_from_line_number(&file->state.buffer, line_number);
-            
+
             Application_Links app = {};
             app.tctx = tctx;
             app.cmd_context = models;
@@ -261,7 +258,7 @@ file_get_line_layout(Thread_Context *tctx, Models *models, Editing_File *file,
         }
         block_copy_struct(&result, list);
     }
-    
+
     return(result);
 }
 
@@ -276,11 +273,10 @@ file_line_shift_y(Thread_Context *tctx, Models *models, Editing_File *file,
                   Layout_Function *layout_func, f32 width, Face *face,
                   i64 line_number, f32 y_delta){
     Line_Shift_Vertical result = {};
-    
+
     f32 line_y = 0.f;
-    
+
     if (y_delta < 0.f){
-        // NOTE(allen): Iterating upward
         b32 has_result = false;
         for (;;){
             if (line_y <= y_delta){
@@ -304,7 +300,6 @@ file_line_shift_y(Thread_Context *tctx, Models *models, Editing_File *file,
         }
     }
     else{
-        // NOTE(allen): Iterating downward
         b32 has_result = false;
         i64 line_count = buffer_line_count(&file->state.buffer);
         for (;;line_number += 1){
@@ -327,7 +322,7 @@ file_line_shift_y(Thread_Context *tctx, Models *models, Editing_File *file,
             result.y_delta = line_y;
         }
     }
-    
+
     return(result);
 }
 
@@ -366,11 +361,11 @@ file_relative_box_of_pos(Thread_Context *tctx, Models *models, Editing_File *fil
     i64 line_number = buffer_get_line_index(&file->state.buffer, pos) + 1;
     Layout_Item_List line = file_get_line_layout(tctx, models, file, layout_func, width, face, line_number);
     Rect_f32 result = layout_box_of_pos(line, pos);
-    
+
     f32 y_difference = file_line_y_difference(tctx, models, file, layout_func, width, face, line_number, base_line);
     result.y0 += y_difference;
     result.y1 += y_difference;
-    
+
     return(result);
 }
 
@@ -389,11 +384,11 @@ file_padded_box_of_pos(Thread_Context *tctx, Models *models, Editing_File *file,
     i64 line_number = buffer_get_line_index(&file->state.buffer, pos) + 1;
     Layout_Item_List line = file_get_line_layout(tctx, models, file, layout_func, width, face, line_number);
     Rect_f32 result = layout_padded_box_of_pos(line, pos);
-    
+
     f32 y_difference = file_line_y_difference(tctx, models, file, layout_func, width, face, line_number, base_line);
     result.y0 += y_difference;
     result.y1 += y_difference;
-    
+
     return(result);
 }
 
@@ -412,11 +407,10 @@ file_normalize_buffer_point(Thread_Context *tctx, Models *models, Editing_File *
 internal Line_Shift_Character
 file_line_shift_characters(Thread_Context *tctx, Models *models, Editing_File *file, Layout_Function *layout_func, f32 width, Face *face, i64 line_number, i64 character_delta){
     Line_Shift_Character result = {};
-    
+
     i64 line_character = 0;
-    
+
     if (character_delta < 0){
-        // NOTE(allen): Iterating upward
         b32 has_result = false;
         for (;;){
             if (line_character <= character_delta){
@@ -439,7 +433,6 @@ file_line_shift_characters(Thread_Context *tctx, Models *models, Editing_File *f
         }
     }
     else{
-        // NOTE(allen): Iterating downward
         b32 has_result = false;
         i64 line_count = buffer_line_count(&file->state.buffer);
         for (;;line_number += 1){
@@ -461,7 +454,7 @@ file_line_shift_characters(Thread_Context *tctx, Models *models, Editing_File *f
             result.character_delta = line_character;
         }
     }
-    
+
     return(result);
 }
 

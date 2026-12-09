@@ -1,5 +1,3 @@
-// Text layout functions.
-
 internal void
 text_layout_init(Thread_Context *tctx, Text_Layout_Container *container){
     block_zero_struct(container);
@@ -51,7 +49,7 @@ text_layout_get(Text_Layout_Container *container, Text_Layout_ID id){
 }
 
 internal b32
-text_layout_erase(Thread_Context */*tctx*/, Models */*models*/, Text_Layout_Container *container, Text_Layout_ID id){
+text_layout_erase(Thread_Context *, Models *, Text_Layout_Container *container, Text_Layout_ID id){
     b32 result = false;
     Table_Lookup lookup = table_lookup(&container->table, id);
     if (lookup.found_match){
@@ -75,9 +73,9 @@ text_layout_render(Thread_Context *tctx, Models *models, Text_Layout *layout,
         Render_Target *target = models->target;
         Face *face = file_get_face(models, file);
         f32 width = rect_width(layout->rect);
-        
+
         Vec2_f32 delta = V2f32(1.f, 0.f);
-        
+
         Vec2_f32 shift_p = layout->rect.p0 - layout->point.pixel_shift;
         i64 first_index = layout->visible_range.first;
         i64 line_number = layout->visible_line_number_range.min;

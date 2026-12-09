@@ -1,7 +1,3 @@
-// The list of all commands.
-// Each command definition CUSTOM_COMMAND_SIG(name) or CUSTOM_UI_COMMAND_SIG(name) needs one line here.
-// scripts/check-commands.sh checks this.
-// This file has no include guard. Include it more than once.
 COMMAND(agent_close, false, "Closes the agent pane that is active: ends its program and closes its panel and buffer.")
 COMMAND(agent_copy_screen, false, "In an agent pane, copies the text you selected with the mouse to the clipboard. With no selection it copies the text on the screen: the lines you see, which is the history if you scrolled back.")
 COMMAND(agent_follow_toggle, false, "Turns follow mode on or off. With follow on, the editor panel shows the file an agent changed last, at the change, until you press a key or click in an editor panel.")

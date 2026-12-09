@@ -1,5 +1,3 @@
-// Default set of commands and setup used in 5ed.
-
 #if !defined(FIVEED_DEFAULT_INCLUDE_CPP)
 #define FIVEED_DEFAULT_INCLUDE_CPP
 

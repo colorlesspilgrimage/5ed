@@ -1,16 +1,14 @@
-// Routines for string matching within chunked streams.
-
 internal u64_Array
 string_compute_prefix_table(Arena *arena, String_Const_u8 string, Scan_Direction direction){
     u64_Array array = {};
     array.count = (i32)(string.size);
     array.vals = push_array(arena, u64, array.count);
-    
+
     u8 *str = string.str;
     if (direction == Scan_Backward){
         str = string.str + string.size - 1;
     }
-    
+
     array.vals[0] = 0;
     for (u64 i = 1; i < string.size; i += 1){
         u64 previous_longest_prefix = array.vals[i - 1];
@@ -32,7 +30,7 @@ string_compute_prefix_table(Arena *arena, String_Const_u8 string, Scan_Direction
             previous_longest_prefix = array.vals[previous_longest_prefix - 1];
         }
     }
-    
+
     return(array);
 }
 
@@ -62,24 +60,24 @@ find_all_matches_forward(Arena *arena, i32 maximum_output_count,
                          u64_Array jump_table, Character_Predicate *predicate,
                          u64 base_index, Buffer_ID buffer, i32 string_id){
     String_Match_List list = {};
-    
+
     if (chunks.node_count > 0){
         u64 i = 0;
         u64 j = 0;
         b8 current_l = false;
         i64 last_insensitive = -1;
         i64 last_boundary = -1;
-        
+
         Node_String_Const_u8 *node = chunks.first;
         i64 chunk_pos = 0;
-        
+
         i32 jump_back_code = 0;
-        
+
         u8 c = 0;
         u64 n = 0;
         u8 needle_c = 0;
         u64 jump = 0;
-        
+
         if (false){
             iterate_forward:
             i += 1;
@@ -89,7 +87,7 @@ find_all_matches_forward(Arena *arena, i32 maximum_output_count,
                 chunk_pos = 0;
                 node = node->next;
             }
-            
+
             switch (jump_back_code){
                 case 0:
                 {
@@ -101,7 +99,7 @@ find_all_matches_forward(Arena *arena, i32 maximum_output_count,
                 }break;
             }
         }
-        
+
         for (;node != 0;){
             c = node->string.str[chunk_pos];
             n = i - j;
@@ -110,11 +108,11 @@ find_all_matches_forward(Arena *arena, i32 maximum_output_count,
                 if (c != needle_c){
                     last_insensitive = i;
                 }
-                
+
                 jump_back_code = 0;
                 goto iterate_forward;
                 jump_back_0:
-                
+
                 if (n + 1 == needle.size){
                     String_Match_Flag flags = 0;
                     if (!(last_insensitive >= 0 &&
@@ -145,17 +143,17 @@ find_all_matches_forward(Arena *arena, i32 maximum_output_count,
                     current_l = character_predicate_check_character(*predicate, needle.str[jump - 1]);
                     j += jump;
                 }
-                
+
             }
             else{
                 jump = jump_table.vals[n];
                 if (jump == 0){
                     current_l = character_predicate_check_character(*predicate, c);
-                    
+
                     jump_back_code = 1;
                     goto iterate_forward;
                     jump_back_1:
-                    
+
                     j += 1;
                 }
                 else{
@@ -166,7 +164,7 @@ find_all_matches_forward(Arena *arena, i32 maximum_output_count,
             }
         }
     }
-    
+
     return(list);
 }
 
@@ -176,28 +174,28 @@ find_all_matches_backward(Arena *arena, i32 maximum_output_count,
                           u64_Array jump_table, Character_Predicate *predicate,
                           u64 base_index, Buffer_ID buffer, i32 string_id){
     String_Match_List list = {};
-    
+
     string_list_reverse(&chunks);
-    
+
     if (chunks.node_count > 0){
         i64 size = (i64)chunks.total_size;
-        
+
         i64 i = size - 1;
         i64 j = size - 1;
         b8 current_r = false;
         i64 last_insensitive = size;
         i64 last_boundary = size;
-        
+
         Node_String_Const_u8 *node = chunks.first;
         i64 chunk_pos = node->string.size - 1;
-        
+
         i32 jump_back_code = 0;
-        
+
         u8 c = 0;
         u64 n = 0;
         u8 needle_c = 0;
         u64 jump = 0;
-        
+
         if (false){
             iterate_backward:
             i -= 1;
@@ -209,7 +207,7 @@ find_all_matches_backward(Arena *arena, i32 maximum_output_count,
                     chunk_pos = node->string.size - 1;
                 }
             }
-            
+
             switch (jump_back_code){
                 case 0:
                 {
@@ -221,7 +219,7 @@ find_all_matches_backward(Arena *arena, i32 maximum_output_count,
                 }break;
             }
         }
-        
+
         for (;node != 0;){
             c = node->string.str[chunk_pos];
             n = j - i;
@@ -230,11 +228,11 @@ find_all_matches_backward(Arena *arena, i32 maximum_output_count,
                 if (c != needle_c){
                     last_insensitive = i;
                 }
-                
+
                 jump_back_code = 0;
                 goto iterate_backward;
                 jump_back_0:
-                
+
                 if (n + 1 == needle.size){
                     String_Match_Flag flags = 0;
                     if (!(last_insensitive < size &&
@@ -267,17 +265,17 @@ find_all_matches_backward(Arena *arena, i32 maximum_output_count,
                     current_r = character_predicate_check_character(*predicate, needle_m);
                     j -= jump;
                 }
-                
+
             }
             else{
                 jump = jump_table.vals[n];
                 if (jump == 0){
                     current_r = character_predicate_check_character(*predicate, c);
-                    
+
                     jump_back_code = 1;
                     goto iterate_backward;
                     jump_back_1:
-                    
+
                     j -= 1;
                 }
                 else{
@@ -289,9 +287,9 @@ find_all_matches_backward(Arena *arena, i32 maximum_output_count,
             }
         }
     }
-    
+
     string_list_reverse(&chunks);
-    
+
     return(list);
 }
 
@@ -309,7 +307,7 @@ find_all_matches(Arena *arena, i32 maximum_output_count,
                                             chunks, needle, jump_table, predicate,
                                             base_index, buffer, string_id);
         }break;
-        
+
         case Scan_Backward:
         {
             list = find_all_matches_backward(arena, maximum_output_count,

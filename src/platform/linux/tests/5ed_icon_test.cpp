@@ -1,15 +1,3 @@
-/*
-5ed_icon_test.cpp - The icon array that CMake generates from packaging/5ed.png.
-*/
-
-// TOP
-
-// Usage: test_icon
-// src/platform/linux/linux_icon.h was a checked-in array. CMakeLists.txt now
-// writes it from packaging/5ed.png. The array must be the same: 2306 values
-// (width, height, 48*48 ARGB pixels) with the FNV-1a 64 hash below, taken from
-// the old header over the values as 8-byte little-endian numbers.
-
 #include "platform/linux/linux_icon.h"
 
 #include <stdio.h>
@@ -33,5 +21,3 @@ main(void){
     printf("%s: icon %lu values, hash 0x%016llx\n", ok?"PASS":"FAIL", count, hash);
     return(ok?0:1);
 }
-
-// BOTTOM

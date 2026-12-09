@@ -1,22 +1,8 @@
-/*
-5ed_code_index_shift_test.cpp - Differential test of code_index_shift (test_code_index_shift).
-*/
-
-// TOP
-
-// Usage: test_code_index_shift <input-file>...
-// Each input is parsed twice. One index takes seeded random edits with code_index_shift,
-// which moves a whole subtree with one sub_shift. The other takes the same edits with the
-// reference below, which changes every nest. After each edit both must hold the same
-// positions (read with code_index_nest_open and code_index_nest_close) and
-// code_index_get_nest must find the same nest at 64 random positions.
-
 #include "core/tests/5ed_golden_core.cpp"
 #include "custom/5ed_default_include.cpp"
 
-// 5ed_default_bindings.cpp defines this for the real custom layer.
 void
-custom_layer_init(Application_Links */*app*/){
+custom_layer_init(Application_Links *){
     (void)&set_all_default_hooks;
 }
 
@@ -24,7 +10,6 @@ custom_layer_init(Application_Links */*app*/){
 #include <string>
 #include <vector>
 
-// The shift as it was before sub_shift: every nest is visited.
 function void
 reference_index_shift(i64 *ptr, Range_i64 old_range, u64 new_size){
     i64 i = *ptr;
@@ -50,7 +35,6 @@ reference_shift(Code_Index_Nest_Ptr_Array *array, Range_i64 old_range, u64 new_s
     }
 }
 
-// The lookup as it was before the binary search: the first nest of the array that holds pos.
 function Code_Index_Nest*
 reference_get_nest(Code_Index_Nest_Ptr_Array *array, i64 pos){
     for (i32 i = 0; i < array->count; i += 1){
@@ -130,7 +114,6 @@ main(int argc, char **argv){
         }
         i64 size = (i64)text.size();
         for (i32 round = 0; round < 300; round += 1){
-            // Short edits are the common ones, a few are long.
             i64 first = (i64)(rng()%(u64)(size + 1));
             i64 old_size = (rng()%4 == 0)?(i64)(rng()%200):(i64)(rng()%3);
             if (first + old_size > size){
@@ -180,5 +163,3 @@ main(int argc, char **argv){
     printf("PASS: %d inputs, %lld edits, positions and lookups equal the reference\n", argc - 1, (long long)edits);
     return(0);
 }
-
-// BOTTOM

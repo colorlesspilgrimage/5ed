@@ -1,33 +1,8 @@
-/*
-5ed_golden_test.cpp - Golden dumps of the shipped bindings, config, themes and project file.
-*/
-
-// TOP
-
-// Usage: test_golden <source-root> <out-dir>
-// The test loads the shipped *.5ed files with the real loaders of the custom
-// layer and writes one text dump per area into <out-dir>:
-//   bindings.txt          ship_files/bindings.5ed through dynamic_binding_load_from_file
-//                         and setup_essential_mapping (the startup path).
-//   bindings-builtin.txt  setup_default_mapping and setup_essential_mapping
-//                         (used when bindings.5ed is missing).
-//   config.txt            ship_files/config.5ed through load_config_and_apply.
-//   themes.txt            the built-in colors and every ship_files/themes/*.5ed
-//                         through load_theme_file_into_live_set.
-//   project.txt           this repo's project.5ed through the load_project steps.
-// scripts/test-golden.sh compares the dumps with src/custom/tests/golden/.
-// The test itself fails when a file has a parse error or a binding names an
-// unknown command or key.
-// It also checks the hooks: after set_all_default_hooks, get_custom_hook and
-// the fields the core calls hold each default function.
-
 #include "core/tests/5ed_golden_core.cpp"
 #include "custom/5ed_default_include.cpp"
 
-// 5ed_default_bindings.cpp defines this for the real custom layer.
 void
-custom_layer_init(Application_Links */*app*/){
-    // Not called by the test.
+custom_layer_init(Application_Links *){
 }
 
 #include <dirent.h>
@@ -37,9 +12,6 @@ custom_layer_init(Application_Links */*app*/){
 global b32 golden_ok = true;
 
 #define GOLDEN_FAIL(...) do{ golden_ok = false; printf("FAIL: "); printf(__VA_ARGS__); printf("\n"); }while(0)
-
-////////////////////////////////
-// Output helpers
 
 function FILE*
 golden_open_out(Arena *arena, char *out_dir, const char *name){
@@ -83,7 +55,6 @@ golden_indent(FILE *out, i32 indent){
     }
 }
 
-// The message text with the search folder replaced by "<search>/".
 function void
 golden_put_messages_text(FILE *out, String_Const_u8 text){
     String_Const_u8 dir = SCu8(golden_search_dir);
@@ -114,9 +85,6 @@ function void
 golden_put_messages(FILE *out, Arena *arena){
     golden_put_messages_text(out, golden_messages_take(arena));
 }
-
-////////////////////////////////
-// Raw parse dump: every assignment as the parser stored it.
 
 function void
 golden_put_rvalue(FILE *out, Config_RValue *r, i32 indent){
@@ -180,7 +148,6 @@ golden_put_rvalue(FILE *out, Config_RValue *r, i32 indent){
     }
 }
 
-// Parses the text with the real parser and dumps errors and assignments.
 function Config*
 golden_put_parse(FILE *out, Application_Links *app, Arena *arena, String_Const_u8 label, String_Const_u8 data){
     Config *config = def_config_from_text(app, arena, label, data);
@@ -232,9 +199,6 @@ golden_read_file(Arena *arena, String_Const_u8 path){
     return(data);
 }
 
-////////////////////////////////
-// Variables dump
-
 function void
 golden_put_var(FILE *out, Arena *arena, Variable_Handle var, i32 indent){
     Temp_Memory_Block temp(arena);
@@ -248,9 +212,6 @@ golden_put_var(FILE *out, Arena *arena, Variable_Handle var, i32 indent){
         golden_put_var(out, arena, child, indent + 1);
     }
 }
-
-////////////////////////////////
-// Mappings
 
 function const char*
 golden_command_name(Command_Binding binding){
@@ -301,10 +262,6 @@ golden_cstring_compare(const void *a, const void *b){
     return(strcmp(*(const char**)a, *(const char**)b));
 }
 
-// For every map: the parent, the text input command, and every binding list in
-// key order. A list keeps its order: the first match wins. Then the binding
-// that the real lookup (map_get_binding_recursive) returns for each trigger,
-// and the triggers that the command lister shows for each command.
 function i32
 golden_put_mapping(FILE *out, Arena *arena, Mapping *mapping){
     i32 keystroke_count = 0;
@@ -350,7 +307,6 @@ golden_put_mapping(FILE *out, Arena *arena, Mapping *mapping){
         }
     }
 
-    // Triggers by command, as get_command_triggers gives them to the lister.
     fputs("triggers\n", out);
     const char **names = push_array(arena, const char*, command_table_count);
     for (i32 i = 0; i < command_table_count; i += 1){
@@ -377,7 +333,6 @@ golden_put_mapping(FILE *out, Arena *arena, Mapping *mapping){
     return(keystroke_count);
 }
 
-// Every binding in the file must name a real command and a real key.
 function i32
 golden_check_binding_names(Application_Links *app, Arena *arena, String_Const_u8 data){
     i32 count = 0;
@@ -428,8 +383,6 @@ golden_messages_have(String_Const_u8 text, const char *needle){
     return(string_find_first(text, SCu8(needle), StringMatch_Exact) < text.size);
 }
 
-////////////////////////////////
-
 function void
 golden_bindings(Application_Links *app, Arena *arena, char *root, char *out_dir){
     FILE *out = golden_open_out(arena, out_dir, "bindings.txt");
@@ -438,7 +391,6 @@ golden_bindings(Application_Links *app, Arena *arena, char *root, char *out_dir)
     golden_put_parse(out, app, arena, str8_lit("bindings.5ed"), data);
     i32 file_count = golden_check_binding_names(app, arena, data);
 
-    // The startup path (default_5ed_initialize): the file, then the essentials.
     Thread_Context *tctx = get_thread_context(app);
     String_ID global_map_id = vars_save_string_lit("keys_global");
     String_ID file_map_id = vars_save_string_lit("keys_file");
@@ -455,7 +407,7 @@ golden_bindings(Application_Links *app, Arena *arena, char *root, char *out_dir)
         GOLDEN_FAIL("the bindings loader reported errors:\n%.*s", string_expand(messages));
     }
     golden_put_messages_text(out, messages);
-    
+
     i32 keystroke_count = golden_put_mapping(out, arena, &framework_mapping);
     fprintf(out, "file bindings %d, keystroke bindings in the mapping %d\n", file_count, keystroke_count);
     if (file_count != keystroke_count){
@@ -466,7 +418,6 @@ golden_bindings(Application_Links *app, Arena *arena, char *root, char *out_dir)
     }
     fclose(out);
 
-    // The built-in mapping, used when there is no bindings.5ed.
     out = golden_open_out(arena, out_dir, "bindings-builtin.txt");
     Mapping builtin = {};
     mapping_init(tctx, &builtin);
@@ -476,8 +427,6 @@ golden_bindings(Application_Links *app, Arena *arena, char *root, char *out_dir)
     fclose(out);
 }
 
-// Style properties: a theme that does not set one has today's value, one that sets it has its
-// value (kept in range), and the properties with no default say so.
 function void
 golden_theme_style(Application_Links *app, Arena *arena){
     struct Case{ const char *label; const char *text; i32 border; i32 list_round; i32 cursor_round; i32 shape; f32 fade; f32 paste; f32 reload; };
@@ -523,8 +472,6 @@ golden_theme_style(Application_Links *app, Arena *arena){
         }
         linalloc_clear(&color_arena);
     }
-    // The animation properties: off by default, kept in range, and the curve is 0 at 0, 1 at 1
-    // and never goes back for any of the three kinds.
     struct Anim{ const char *text; i32 ms; i32 curve; };
     Anim anims[] = {
         {"", 0, 0},
@@ -543,7 +490,6 @@ golden_theme_style(Application_Links *app, Arena *arena){
         i32 ms = theme_style(style_anim_cursor_ms, 0, 1000, -1);
         i32 curve = theme_style(style_anim_curve, 0, 2, -1);
         for (i32 kind = 0; kind < 3; kind += 1){
-            // Make the curve of this kind the active one, then walk it.
             Color_Table with_kind = table;
             with_kind.arrays[style_anim_curve % table.count] = make_colors(&color_arena, kind);
             active_color_table = with_kind;
@@ -568,7 +514,6 @@ golden_theme_style(Application_Links *app, Arena *arena){
     }
 }
 
-// Parsing a theme from text: the version header, unknown names and bad values.
 function void
 golden_theme_notes(Application_Links *app, Arena *arena){
     struct Case{ const char *label; const char *text; b32 errors; b32 too_new; i32 names; i32 values; b32 applied; };
@@ -620,7 +565,6 @@ function void
 golden_themes(Application_Links *app, Arena *arena, char *root, char *out_dir){
     FILE *out = golden_open_out(arena, out_dir, "themes.txt");
 
-    // Names of the color ids.
     Managed_ID highest = managed_ids_group_highest_id(&api_models(app)->managed_id_set, str8_lit("colors"));
     const char **color_names = push_array_zero(arena, const char*, highest + 1);
 #define GOLDEN_COLOR_NAME(group, name) if (string_match(str8_lit(#group), str8_lit("colors")) && name <= highest){ color_names[name] = #name; }
@@ -691,7 +635,6 @@ golden_config(Application_Links *app, Arena *arena, char *root, char *out_dir){
     String_Const_u8 path = push_u8_stringf(arena, "%s/ship_files/config.5ed", root);
     golden_put_parse(out, app, arena, str8_lit("config.5ed"), golden_read_file(arena, path));
 
-    // The real startup step. It finds config.5ed in the search folder.
     golden_messages_take(arena);
     load_config_and_apply(app, &global_config_arena, 0, false);
     golden_put_messages(out, arena);
@@ -703,7 +646,6 @@ golden_config(Application_Links *app, Arena *arena, char *root, char *out_dir){
     fputs("def_config\n", out);
     golden_put_var(out, arena, def_config, 1);
 
-    // Every value as the getters read it.
     fputs("getters\n", out);
     for (Variable_Handle var = vars_first_child(def_config); !vars_is_nil(var); var = vars_next_sibling(var)){
         Temp_Memory_Block temp(arena);
@@ -716,7 +658,6 @@ golden_config(Application_Links *app, Arena *arena, char *root, char *out_dir){
         fputs("\n", out);
     }
 
-    // The settings load_config_and_apply writes outside the variables.
     fputs("applied\n", out);
     fprintf(out, "  fcoder_mode %d\n", (i32)fcoder_mode);
     fprintf(out, "  lalt_lctrl_is_altgr %d\n", golden_lalt_lctrl_is_altgr() != 0);
@@ -740,7 +681,6 @@ golden_project(Application_Links *app, Arena *arena, char *root, char *out_dir){
     String_Const_u8 data = golden_read_file(arena, path);
     golden_put_parse(out, app, arena, str8_lit("project.5ed"), data);
 
-    // The steps of load_project after the file is found.
     golden_messages_take(arena);
     Config *config = def_config_from_text(app, arena, str8_lit("project.5ed"), data);
     Variable_Handle prj_var = vars_get_nil();
@@ -754,7 +694,6 @@ golden_project(Application_Links *app, Arena *arena, char *root, char *out_dir){
     fputs("prj_config\n", out);
     golden_put_var(out, arena, prj_var, 1);
 
-    // The text that a project write-out (prj_stringize_project) makes.
     String8List list = {};
     prj_stringize_project(app, arena, prj_var, &list);
     String_Const_u8 text = string_list_flatten(arena, list);
@@ -764,13 +703,10 @@ golden_project(Application_Links *app, Arena *arena, char *root, char *out_dir){
     fclose(out);
 }
 
-////////////////////////////////
-// Hooks
-
 #define GOLDEN_HOOK_COUNT 15
 
 function void
-golden_check_hooks(Application_Links */*app*/, const char *when, Void_Func **expect, u64 expect_memory_size){
+golden_check_hooks(Application_Links *, const char *when, Void_Func **expect, u64 expect_memory_size){
     Void_Func *core[GOLDEN_HOOK_COUNT] = {};
     u64 memory_size = 0;
     golden_core_hooks(core, &memory_size);
@@ -803,19 +739,17 @@ golden_hooks(Application_Links *app){
     expect[HookID_Layout] = (Void_Func*)layout_unwrapped;
     expect[HookID_ViewChangeBuffer] = (Void_Func*)default_view_change_buffer;
     u64 memory_size = delta_ctx_size(fixed_time_cubic_delta_memory_size);
-    
+
     Void_Func *none[GOLDEN_HOOK_COUNT] = {};
     golden_check_hooks(app, "at start", none, 0);
-    
+
     set_all_default_hooks(app);
     golden_check_hooks(app, "after set_all_default_hooks", expect, memory_size);
-    
-    // An id outside Hook_ID changes nothing.
+
     set_custom_hook(app, -1, (Void_Func*)default_tick);
     set_custom_hook(app, GOLDEN_HOOK_COUNT, (Void_Func*)default_tick);
     golden_check_hooks(app, "after ids outside Hook_ID", expect, memory_size);
-    
-    // Each hook can be set to null and back, without touching the others.
+
     for (i32 id = 0; id < GOLDEN_HOOK_COUNT; id += 1){
         Void_Func *saved = expect[id];
         set_custom_hook(app, id, 0);
@@ -862,5 +796,3 @@ main(int argc, char **argv){
     }
     return(golden_ok?0:1);
 }
-
-// BOTTOM

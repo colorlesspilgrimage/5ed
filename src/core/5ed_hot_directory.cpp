@@ -1,5 +1,3 @@
-// Hot_Directory functions.
-
 internal void
 hot_directory_clean_end(Hot_Directory *hot_directory){
     String_Const_u8 str = hot_directory->string;

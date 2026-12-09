@@ -1,18 +1,8 @@
-/*
-5ed_xkb_test.cpp - Test of the key tables from an xkbcommon keymap (src/platform/linux/linux_5ed_xkb.cpp).
-*/
-
-// Usage: test_xkb
-// Builds keymaps from rule names (us, de, fr) with no compositor and checks the two tables: the physical
-// table by key position and the language table by key label. Needs the xkb data files
-// (xkb-data, normally /usr/share/X11/xkb). The test is skipped, and passes, when they are missing.
-
 #include "base/5ed_base.cpp"
 #include <stdio.h>
 #include <string.h>
 #include <xkbcommon/xkbcommon.h>
 
-// The base wants these from the platform. Nothing in this test calls them.
 void system_mutex_acquire(Plat_Handle){}
 void system_mutex_release(Plat_Handle){}
 void* system_memory_allocate(u64, String_Const_u8){ return(0); }
@@ -33,7 +23,6 @@ printf(__VA_ARGS__); \
 printf("\n"); \
 } } while(0)
 
-// Linux evdev key codes (input-event-codes.h). The xkb key code is the evdev code plus 8.
 #define EV_KEY_Q 16
 #define EV_KEY_W 17
 #define EV_KEY_A 30
@@ -69,17 +58,14 @@ test_layout(xkb_context* context, const char* layout, Key_Code expect_physical_z
     if (!ok){
         return;
     }
-    // Keys that are the same on every layout.
     CHECK(physical[EV_KEY_SPACE + 8] == KeyCode_Space, "%s space", layout);
     CHECK(language[EV_KEY_SPACE + 8] == KeyCode_Space, "%s space", layout);
     CHECK(physical[EV_KEY_ENTER + 8] == KeyCode_Return, "%s return", layout);
     CHECK(physical[EV_KEY_ESC + 8] == KeyCode_Escape, "%s escape", layout);
     CHECK(language[EV_KEY_F1 + 8] == KeyCode_F1, "%s F1", layout);
     CHECK(language[EV_KEY_LEFT + 8] == KeyCode_Left, "%s left", layout);
-    // The key at the US position of Z, and the key that has the label Q.
     CHECK(physical[EV_KEY_Z + 8] == expect_physical_z, "%s physical z: %d", layout, (i32)physical[EV_KEY_Z + 8]);
     CHECK(language[EV_KEY_Q + 8] == expect_language_q, "%s language q: %d", layout, (i32)language[EV_KEY_Q + 8]);
-    // Nothing is mapped past the last hardware key code.
     CHECK(physical[0] == 0 && language[0] == 0, "%s key 0", layout);
 }
 
@@ -97,15 +83,12 @@ main(void){
         xkb_context_unref(context);
         return(0);
     }
-    
-    // us: the labels are the positions.
+
     CHECK(probe_a[EV_KEY_A + 8] == KeyCode_A, "us physical a");
     CHECK(probe_b[EV_KEY_A + 8] == KeyCode_A, "us language a");
     CHECK(probe_a[EV_KEY_Q + 8] == KeyCode_Q, "us physical q");
     CHECK(probe_b[EV_KEY_W + 8] == KeyCode_W, "us language w");
     test_layout(context, "us", KeyCode_Z, KeyCode_Q);
-    // de: the key at the position of US Y has the label Z, and the position of US Z has the label Y.
-    // The physical table keeps the position, the language table follows the label.
     test_layout(context, "de", KeyCode_Z, KeyCode_Q);
     Key_Code physical[XKB_KEY_TABLE_SIZE];
     Key_Code language[XKB_KEY_TABLE_SIZE];
@@ -114,13 +97,12 @@ main(void){
         CHECK(language[EV_KEY_Y_US + 8] == KeyCode_Z, "de language label z at the US y position");
         CHECK(language[EV_KEY_Z + 8] == KeyCode_Y, "de language label y at the US z position");
     }
-    // fr: the keys A and Q (and Z and W) swap places the same way.
     if (make_tables(context, "fr", physical, language)){
         CHECK(physical[EV_KEY_A + 8] == KeyCode_A, "fr physical a position");
         CHECK(language[EV_KEY_A + 8] == KeyCode_Q, "fr language label q at the US a position");
         CHECK(language[EV_KEY_Q + 8] == KeyCode_A, "fr language label a at the US q position");
     }
-    
+
     xkb_context_unref(context);
     if (failures == 0){
         printf("PASS: xkb tables (%d checks)\n", checks);

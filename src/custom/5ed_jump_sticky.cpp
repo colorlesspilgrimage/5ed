@@ -1,5 +1,3 @@
-// Commands and helpers for parsing jump locations from compiler errors, sticking markers on jump locations, and jumping to them.
-
 global Marker_List_Node *marker_list_first = 0;
 global Marker_List_Node *marker_list_last = 0;
 
@@ -19,7 +17,7 @@ binary_search(i64 *array, i32 stride, i32 count, i64 x){
             else if (k > x){
                 last = i;
             }
-            else{ // NOTE(allen): array[i] == x
+            else{
                 break;
             }
             if (first + 1 >= last){
@@ -36,14 +34,14 @@ parse_buffer_to_jump_array(Application_Links *app, Arena *arena, Buffer_ID buffe
     Sticky_Jump_Node *jump_first = 0;;
     Sticky_Jump_Node *jump_last = 0;
     i32 jump_count = 0;
-    
+
     for (i32 line = 1;; line += 1){
         b32 output_jump = false;
         i32 colon_index = 0;
         b32 is_sub_error = false;
         Buffer_ID out_buffer_id = 0;
         i64 out_pos = 0;
-        
+
         {
             Temp_Memory_Block line_auto_closer(arena);
             if (is_valid_line(app, buffer, line)){
@@ -67,7 +65,7 @@ parse_buffer_to_jump_array(Application_Links *app, Arena *arena, Buffer_ID buffe
                 break;
             }
         }
-        
+
         if (output_jump){
             Sticky_Jump_Node *jump = push_array(arena, Sticky_Jump_Node, 1);
             sll_queue_push(jump_first, jump_last, jump);
@@ -79,7 +77,7 @@ parse_buffer_to_jump_array(Application_Links *app, Arena *arena, Buffer_ID buffe
             jump->jump.jump_pos = out_pos;
         }
     }
-    
+
     Sticky_Jump_Array result = {};
     result.count = jump_count;
     result.jumps = push_array(arena, Sticky_Jump, result.count);
@@ -90,14 +88,14 @@ parse_buffer_to_jump_array(Application_Links *app, Arena *arena, Buffer_ID buffe
         result.jumps[index] = node->jump;
         index += 1;
     }
-    
+
     return(result);
 }
 
 internal void
-init_marker_list(Application_Links *app, Heap */*heap*/, Buffer_ID buffer, Marker_List *list){
+init_marker_list(Application_Links *app, Heap *, Buffer_ID buffer, Marker_List *list){
     Scratch_Block scratch(app);
-    
+
     Sticky_Jump_Array jumps = parse_buffer_to_jump_array(app, scratch, buffer);
     Range_i32_Array buffer_ranges = get_ranges_of_duplicate_keys(scratch, &jumps.jumps->jump_buffer_id, sizeof(*jumps.jumps), jumps.count);
     Sort_Pair_i32 *range_index_buffer_id_pairs = push_array(scratch, Sort_Pair_i32, buffer_ranges.count);
@@ -110,15 +108,15 @@ init_marker_list(Application_Links *app, Heap */*heap*/, Buffer_ID buffer, Marke
                                                                         &range_index_buffer_id_pairs->key,
                                                                         sizeof(*range_index_buffer_id_pairs),
                                                                         buffer_ranges.count);
-    
+
     Sticky_Jump_Stored *stored = push_array(scratch, Sticky_Jump_Stored, jumps.count);
-    
+
     Managed_Scope scope_array[2] = {};
     scope_array[0] = buffer_get_managed_scope(app, buffer);
-    
+
     for (i32 i = 0; i < scoped_buffer_ranges.count; i += 1){
         Range_i32 buffer_range_indices = scoped_buffer_ranges.ranges[i];
-        
+
         u32 total_jump_count = 0;
         for (i32 j = buffer_range_indices.first;
              j < buffer_range_indices.one_past_last;
@@ -127,7 +125,7 @@ init_marker_list(Application_Links *app, Heap */*heap*/, Buffer_ID buffer, Marke
             Range_i32 range = buffer_ranges.ranges[range_index];
             total_jump_count += range_size(range);
         }
-        
+
         Temp_Memory marker_temp = begin_temp(scratch);
         Marker *markers = push_array(scratch, Marker, total_jump_count);
         Buffer_ID target_buffer_id = 0;
@@ -151,27 +149,27 @@ init_marker_list(Application_Links *app, Heap */*heap*/, Buffer_ID buffer, Marke
                 marker_index += 1;
             }
         }
-        
+
         scope_array[1] = buffer_get_managed_scope(app, target_buffer_id);
         Managed_Scope scope = get_managed_scope_with_multiple_dependencies(app, scope_array, ArrayCount(scope_array));
         Managed_Object marker_handle = alloc_buffer_markers_on_buffer(app, target_buffer_id, total_jump_count, &scope);
         managed_object_store_data(app, marker_handle, 0, total_jump_count, markers);
-        
+
         end_temp(marker_temp);
-        
+
         Assert(managed_object_get_item_size(app, marker_handle) == sizeof(Marker));
         Assert(managed_object_get_item_count(app, marker_handle) == total_jump_count);
         Assert(managed_object_get_type(app, marker_handle) == ManagedObjectType_Markers);
-        
+
         Managed_Object *marker_handle_ptr = scope_attachment(app, scope, sticky_jump_marker_handle, Managed_Object);
         if (marker_handle_ptr != 0){
             *marker_handle_ptr = marker_handle;
         }
     }
-    
+
     Managed_Object stored_jump_array = alloc_managed_memory_in_scope(app, scope_array[0], sizeof(Sticky_Jump_Stored), jumps.count);
     managed_object_store_data(app, stored_jump_array, 0, jumps.count, stored);
-    
+
     list->jump_array = stored_jump_array;
     list->jump_count = jumps.count;
     list->previous_size = (i32)buffer_get_size(app, buffer);
@@ -215,7 +213,6 @@ get_or_make_list_for_buffer(Application_Links *app, Heap *heap, Buffer_ID buffer
     Marker_List *result = get_marker_list_for_buffer(buffer_id);
     if (result != 0){
         i32 buffer_size = (i32)buffer_get_size(app, buffer_id);
-        // TODO(allen): When buffers get an "edit sequence number" use that instead.
         if (result->previous_size != buffer_size){
             delete_marker_list(result);
             result = 0;
@@ -267,12 +264,12 @@ get_jump_from_list(Application_Links *app, Marker_List *list, i32 index, ID_Pos_
     Sticky_Jump_Stored stored = {};
     if (get_stored_jump_from_list(app, list, index, &stored)){
         Buffer_ID target_buffer_id = stored.jump_buffer_id;
-        
+
         Managed_Scope scope_array[2] = {};
         scope_array[0] = buffer_get_managed_scope(app, list->buffer_id);
         scope_array[1] = buffer_get_managed_scope(app, target_buffer_id);
         Managed_Scope scope = get_managed_scope_with_multiple_dependencies(app, scope_array, ArrayCount(scope_array));
-        
+
         Managed_Object *marker_array = scope_attachment(app, scope, sticky_jump_marker_handle, Managed_Object);
         if (marker_array != 0 && *marker_array != 0){
             Marker marker = {};
@@ -341,16 +338,16 @@ get_index_exact_from_list(Application_Links *app, Marker_List *list, i64 line){
 CUSTOM_COMMAND_SIG(goto_jump_at_cursor)
 {
     Heap *heap = &global_heap;
-    
+
     View_ID view = get_active_view(app, Access_ReadVisible);
     Buffer_ID buffer = view_get_buffer(app, view, Access_ReadVisible);
     Marker_List *list = get_or_make_list_for_buffer(app, heap, buffer);
-    
+
     i64 pos = view_get_cursor_pos(app, view);
     Buffer_Cursor cursor = buffer_compute_cursor(app, buffer, seek_pos(pos));
-    
+
     i32 list_index = get_index_exact_from_list(app, list, cursor.line);
-    
+
     if (list_index >= 0){
         ID_Pos_Jump_Location location = {};
         if (get_jump_from_list(app, list, list_index, &location)){
@@ -367,17 +364,17 @@ CUSTOM_COMMAND_SIG(goto_jump_at_cursor)
 CUSTOM_COMMAND_SIG(goto_jump_at_cursor_same_panel)
 {
     Heap *heap = &global_heap;
-    
+
     View_ID view = get_active_view(app, Access_ReadVisible);
     Buffer_ID buffer = view_get_buffer(app, view, Access_ReadVisible);
-    
+
     Marker_List *list = get_or_make_list_for_buffer(app, heap, buffer);
-    
+
     i64 pos = view_get_cursor_pos(app, view);
     Buffer_Cursor cursor = buffer_compute_cursor(app, buffer, seek_pos(pos));
-    
+
     i32 list_index = get_index_exact_from_list(app, list, cursor.line);
-    
+
     if (list_index >= 0){
         ID_Pos_Jump_Location location = {};
         if (get_jump_from_list(app, list, list_index, &location)){
@@ -389,7 +386,7 @@ CUSTOM_COMMAND_SIG(goto_jump_at_cursor_same_panel)
 }
 
 internal void
-goto_jump_in_order(Application_Links *app, Marker_List */*list*/, View_ID jump_view, ID_Pos_Jump_Location location){
+goto_jump_in_order(Application_Links *app, Marker_List *, View_ID jump_view, ID_Pos_Jump_Location location){
     Buffer_ID buffer = {};
     if (get_jump_buffer(app, &buffer, &location)){
         View_ID target_view = get_active_view(app, Access_Always);
@@ -406,7 +403,7 @@ goto_jump_in_order(Application_Links *app, Marker_List */*list*/, View_ID jump_v
 internal void
 goto_next_filtered_jump(Application_Links *app, Marker_List *list, View_ID jump_view, i32 list_index, i32 direction, b32 skip_repeats, b32 skip_sub_errors){
     Assert(direction == 1 || direction == -1);
-    
+
     if (list != 0){
         for (;list_index >= 0 && list_index < list->jump_count;){
             ID_Pos_Jump_Location location = {};
@@ -418,7 +415,7 @@ goto_next_filtered_jump(Application_Links *app, Marker_List *list, View_ID jump_
                 else if (skip_sub_errors && get_is_sub_error_from_list(app, list, list_index)){
                     skip_this = true;
                 }
-                
+
                 if (!skip_this){
                     goto_jump_in_order(app, list, jump_view, location);
                     i64 updated_line = get_line_from_list(app, list, list_index);
@@ -426,7 +423,7 @@ goto_next_filtered_jump(Application_Links *app, Marker_List *list, View_ID jump_
                     break;
                 }
             }
-            
+
             list_index += direction;
         }
     }
@@ -439,7 +436,7 @@ get_locked_jump_state(Application_Links *app, Heap *heap){
     if (result.view != 0){
         Buffer_ID buffer = view_get_buffer(app, result.view, Access_Always);
         result.list = get_or_make_list_for_buffer(app, heap, buffer);
-        
+
         i64 cursor_position = view_get_cursor_pos(app, result.view);
         Buffer_Cursor cursor = buffer_compute_cursor(app, buffer, seek_pos(cursor_position));
         result.list_index = get_index_nearest_from_list(app, result.list, cursor.line);
@@ -447,12 +444,10 @@ get_locked_jump_state(Application_Links *app, Heap *heap){
     return(result);
 }
 
-// From the cursor in the locked jump buffer to the next (prev) jump. Repeats
-// are skipped. skip_sub_errors also skips sub errors.
 internal void
 goto_next_or_prev_jump(Application_Links *app, b32 prev, b32 skip_sub_errors){
     Heap *heap = &global_heap;
-    
+
     Locked_Jump_State jump_state = get_locked_jump_state(app, heap);
     if (jump_state.view != 0){
         if (prev){
@@ -472,7 +467,6 @@ goto_next_or_prev_jump(Application_Links *app, b32 prev, b32 skip_sub_errors){
     }
 }
 
-// NOTE: The goto next/prev jump commands: prev, then skip_sub_errors.
 #define GOTO_JUMP_COMMAND(name, prev, skip_sub_errors) \
 CUSTOM_COMMAND_SIG(name){ \
     goto_next_or_prev_jump(app, (prev), (skip_sub_errors)); \
@@ -486,7 +480,7 @@ GOTO_JUMP_COMMAND(goto_prev_jump_no_skips, true, false)
 CUSTOM_COMMAND_SIG(goto_first_jump)
 {
     Heap *heap = &global_heap;
-    
+
     Locked_Jump_State jump_state = get_locked_jump_state(app, heap);
     if (jump_state.view != 0){
         i32 list_index = 0;
@@ -502,7 +496,7 @@ CUSTOM_COMMAND_SIG(goto_first_jump)
 CUSTOM_COMMAND_SIG(goto_first_jump_same_panel_sticky)
 {
     Heap *heap = &global_heap;
-    
+
     Locked_Jump_State jump_state = get_locked_jump_state(app, heap);
     if (jump_state.view != 0){
         i32 list_index = 0;
@@ -515,8 +509,6 @@ CUSTOM_COMMAND_SIG(goto_first_jump_same_panel_sticky)
         }
     }
 }
-
-// Insert Newline or Trigger Jump on Read Only Buffer
 
 CUSTOM_COMMAND_SIG(if_read_only_goto_position)
 {
@@ -549,8 +541,6 @@ CUSTOM_COMMAND_SIG(if_read_only_goto_position_same_panel)
         leave_current_input_unhandled(app);
     }
 }
-
-// End File Hook
 
 BUFFER_HOOK_SIG(default_end_buffer);
 BUFFER_HOOK_SIG(end_buffer_close_jump_list){

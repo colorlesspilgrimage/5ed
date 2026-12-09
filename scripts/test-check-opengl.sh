@@ -1,6 +1,4 @@
 #!/bin/bash
-# Edge tests for the OpenGL check scripts.
-# Usage: scripts/test-check-opengl.sh <source-root>
 set -eu
 
 if [ "$#" -ne 1 ]; then
@@ -34,7 +32,6 @@ run_capture() {
     set -e
 }
 
-# A clean copy has the two strings the source check requires.
 make_clean_tree() {
     tree=$1
     mkdir -p "$tree/src/platform/opengl"
@@ -42,8 +39,6 @@ make_clean_tree() {
     : > "$tree/src/platform/opengl/5ed_opengl_render.cpp"
     printf '%s\n' 'set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE ON)' > "$tree/CMakeLists.txt"
 }
-
-# --- check-opengl.sh arguments ---
 
 run_capture "$ROOT/scripts/check-opengl.sh"
 if [ "$run_status" -eq 1 ] && printf '%s\n' "$run_out" | grep -q '^FAIL: usage '; then
@@ -69,8 +64,6 @@ else
     printf '%s\n' "$run_out"
 fi
 
-# --- A real forbidden string still fails. ---
-
 bad_tree=$WORK/bad-gl-func
 make_clean_tree "$bad_tree"
 printf '%s\n' 'GL_FUNC' > "$bad_tree/src/bad.h"
@@ -93,8 +86,6 @@ else
     printf '%s\n' "$run_out"
 fi
 
-# --- Do not follow a symbolic link out of the tree. CWE-59. ---
-
 link_tree=$WORK/link-tree
 make_clean_tree "$link_tree"
 outside=$WORK/outside
@@ -108,8 +99,6 @@ else
     fail_test "opengl check does not follow a directory link"
     printf '%s\n' "$run_out"
 fi
-
-# --- check-release-link.sh arguments ---
 
 run_capture "$ROOT/scripts/check-release-link.sh"
 if [ "$run_status" -eq 1 ] && printf '%s\n' "$run_out" | grep -q '^FAIL: usage$'; then
@@ -143,7 +132,6 @@ else
     printf '%s\n' "$run_out"
 fi
 
-# A stub cmake keeps this test off the network and off a real build.
 stub=$WORK/stub
 mkdir -p "$stub"
 cat > "$stub/cmake" << 'EOF'
@@ -154,8 +142,6 @@ fi
 exit 0
 EOF
 chmod +x "$stub/cmake"
-
-# --- A build directory that is a symbolic link. CWE-59. ---
 
 real_build=$WORK/real-build
 mkdir -p "$real_build"
@@ -174,8 +160,6 @@ if [ -e "$real_build/CMakeCache.txt" ] || [ -e "$real_build/release-link.log" ];
 else
     pass "release check did not write through a build dir symlink"
 fi
-
-# --- The log path must not follow a symbolic link. CWE-61. ---
 
 secret=$WORK/secret.txt
 printf '%s\n' "SECRET" > "$secret"
@@ -196,8 +180,6 @@ else
     fail_test "release check rejects a log symlink"
     printf '%s\n' "$run_out"
 fi
-
-# --- Failure cleanup is present in the Wayland platform file. CWE-459. ---
 
 platform="$ROOT/src/platform/linux/linux_5ed_wayland.cpp"
 if grep -q "linux_gl_clear_procs" "$platform"; then

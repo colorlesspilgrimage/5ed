@@ -1,5 +1,3 @@
-// Routines for operating on the String_Match and String_Match_List types.
-
 void
 string_match_list_push(Arena *arena, String_Match_List *list,
                        Buffer_ID buffer, i32 string_id, String_Match_Flag flags, Range_i64 range){
@@ -107,7 +105,6 @@ string_match_list_merge_nearest(String_Match_List *a, String_Match_List *b, Rang
         }
     }
     Assert(node_a == 0 || node_b == 0);
-    // TODO(allen): this is dumb O(n) work that could be O(1)
     String_Match *node = 0;
     if (node_a != 0){
         node = node_a;

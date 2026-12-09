@@ -1,7 +1,3 @@
-// Parsing *.5ed files.
-
-// NOTE(allen): Config Search List
-
 function void
 def_search_normal_load_list(Arena *arena, String8List *list){
     Variable_Handle prj_var = vars_read_key(vars_get_root(), vars_save_string_lit("prj_config"));
@@ -31,21 +27,19 @@ def_search_normal_fopen(Arena *arena, const char *file_name, const char *opt){
     return(file);
 }
 
-// NOTE(allen): Extension List
-
 function String_Const_u8_Array
-parse_extension_line_to_extension_list(Application_Links */*app*/, Arena *arena, String_Const_u8 str){
+parse_extension_line_to_extension_list(Application_Links *, Arena *arena, String_Const_u8 str){
     i32 count = 0;
     for (u64 i = 0; i < str.size; i += 1){
         if (str.str[i] == '.'){
             count += 1;
         }
     }
-    
+
     String_Const_u8_Array array = {};
     array.count = count;
     array.strings = push_array(arena, String_Const_u8, count);
-    
+
     push_align(arena, 1);
     str = string_skip(str, string_find_first(str, '.') + 1);
     for (i32 i = 0; i < count; i += 1){
@@ -55,19 +49,15 @@ parse_extension_line_to_extension_list(Application_Links */*app*/, Arena *arena,
         array.strings[i] = push_string_copy(arena, extension);
     }
     push_align(arena, 8);
-    
+
     return(array);
 }
 
-// NOTE(allen): Token Array
-
 function Token_Array
-token_array_from_text(Application_Links */*app*/, Arena *arena, String_Const_u8 data){
+token_array_from_text(Application_Links *, Arena *arena, String_Const_u8 data){
     Token_List list = lex_full_input_cpp(arena, data);
     return(token_array_from_list(arena, &list));
 }
-
-// NOTE(allen): Built in Mapping
 
 function void
 setup_built_in_mapping(Application_Links *app, String_Const_u8 name, Mapping *mapping, i64 global_id, i64 file_id, i64 code_id){
@@ -80,10 +70,8 @@ setup_built_in_mapping(Application_Links *app, String_Const_u8 name, Mapping *ma
     }
 }
 
-// NOTE(allen): Errors
-
 function Error_Location
-get_error_location(Application_Links */*app*/, u8 *base, u8 *pos){
+get_error_location(Application_Links *, u8 *base, u8 *pos){
     Error_Location location = {};
     location.line_number = 1;
     location.column_number = 1;
@@ -117,8 +105,6 @@ config_stringize_errors(Application_Links *app, Arena *arena, Config *parsed){
     }
     return(result);
 }
-
-// NOTE(allen): Parser
 
 function Config_Parser
 def_config_parser_init(Arena *arena, String_Const_u8 file_name, String_Const_u8 data, Token_Array array){
@@ -248,7 +234,7 @@ def_config_parser_get_boolean(Config_Parser *ctx){
 function Config*
 def_config_parser_top(Config_Parser *ctx){
     i32 *version = def_config_parser_version(ctx);
-    
+
     Config_Assignment *first = 0;
     Config_Assignment *last = 0;
     i32 count = 0;
@@ -259,7 +245,7 @@ def_config_parser_top(Config_Parser *ctx){
             count += 1;
         }
     }
-    
+
     Config *config = push_array(ctx->arena, Config, 1);
     block_zero_struct(config);
     config->version = version;
@@ -275,34 +261,34 @@ def_config_parser_top(Config_Parser *ctx){
 function i32*
 def_config_parser_version(Config_Parser *ctx){
     require(def_config_parser_match_text(ctx, str8_lit("version")));
-    
+
     if (!def_config_parser_match_cpp_kind(ctx, TokenCppKind_ParenOp)){
         def_config_parser_push_error_here(ctx, "expected token '(' for version specifier: 'version(#)'");
         def_config_parser_recover(ctx);
         return(0);
     }
-    
+
     if (!def_config_parser_recognize_base_kind(ctx, TokenBaseKind_LiteralInteger)){
         def_config_parser_push_error_here(ctx, "expected an integer constant for version specifier: 'version(#)'");
         def_config_parser_recover(ctx);
         return(0);
     }
-    
+
     Config_Integer value = def_config_parser_get_int(ctx);
     def_config_parser_inc(ctx);
-    
+
     if (!def_config_parser_match_cpp_kind(ctx, TokenCppKind_ParenCl)){
         def_config_parser_push_error_here(ctx, "expected token ')' for version specifier: 'version(#)'");
         def_config_parser_recover(ctx);
         return(0);
     }
-    
+
     if (!def_config_parser_match_cpp_kind(ctx, TokenCppKind_Semicolon)){
         def_config_parser_push_error_here(ctx, "expected token ';' for version specifier: 'version(#)'");
         def_config_parser_recover(ctx);
         return(0);
     }
-    
+
     i32 *ptr = push_array(ctx->arena, i32, 1);
     *ptr = value.integer;
     return(ptr);
@@ -311,20 +297,20 @@ def_config_parser_version(Config_Parser *ctx){
 function Config_Assignment*
 def_config_parser_assignment(Config_Parser *ctx){
     u8 *pos = def_config_parser_get_pos(ctx);
-    
+
     Config_LValue *l = def_config_parser_lvalue(ctx);
     if (l == 0){
         def_config_parser_push_error_here(ctx, "expected an l-value; l-value formats: 'identifier', 'identifier[#]'");
         def_config_parser_recover(ctx);
         return(0);
     }
-    
+
     if (!def_config_parser_match_cpp_kind(ctx, TokenCppKind_Eq)){
         def_config_parser_push_error_here(ctx, "expected token '=' for assignment: 'l-value = r-value;'");
         def_config_parser_recover(ctx);
         return(0);
     }
-    
+
     Config_RValue *r = def_config_parser_rvalue(ctx);
     if (r == 0){
         def_config_parser_push_error_here(ctx, "expected an r-value; r-value formats:\n"
@@ -336,13 +322,13 @@ def_config_parser_assignment(Config_Parser *ctx){
         def_config_parser_recover(ctx);
         return(0);
     }
-    
+
     if (!def_config_parser_match_cpp_kind(ctx, TokenCppKind_Semicolon)){
         def_config_parser_push_error_here(ctx, "expected token ';' for assignment: 'l-value = r-value;'");
         def_config_parser_recover(ctx);
         return(0);
     }
-    
+
     Config_Assignment *assignment = push_array_zero(ctx->arena, Config_Assignment, 1);
     assignment->pos = pos;
     assignment->l = l;
@@ -355,7 +341,7 @@ def_config_parser_lvalue(Config_Parser *ctx){
     require(def_config_parser_recognize_cpp_kind(ctx, TokenCppKind_Identifier));
     String_Const_u8 identifier = def_config_parser_get_lexeme(ctx);
     def_config_parser_inc(ctx);
-    
+
     i32 index = 0;
     if (def_config_parser_match_cpp_kind(ctx, TokenCppKind_BrackOp)){
         require(def_config_parser_recognize_base_kind(ctx, TokenBaseKind_LiteralInteger));
@@ -364,7 +350,7 @@ def_config_parser_lvalue(Config_Parser *ctx){
         def_config_parser_inc(ctx);
         require(def_config_parser_match_cpp_kind(ctx, TokenCppKind_BrackCl));
     }
-    
+
     Config_LValue *lvalue = push_array_zero(ctx->arena, Config_LValue, 1);
     lvalue->identifier = identifier;
     lvalue->index = index;
@@ -447,12 +433,12 @@ def_config_parser_compound(Config_Parser *ctx){
     Config_Compound_Element *first = 0;
     Config_Compound_Element *last = 0;
     i32 count = 0;
-    
+
     Config_Compound_Element *element = def_config_parser_element(ctx);
     require(element != 0);
     zdll_push_back(first, last, element);
     count += 1;
-    
+
     for (;def_config_parser_match_cpp_kind(ctx, TokenCppKind_Comma);){
         if (def_config_parser_recognize_cpp_kind(ctx, TokenCppKind_BraceCl)){
             break;
@@ -462,9 +448,9 @@ def_config_parser_compound(Config_Parser *ctx){
         zdll_push_back(first, last, element);
         count += 1;
     }
-    
+
     require(def_config_parser_match_cpp_kind(ctx, TokenCppKind_BraceCl));
-    
+
     Config_Compound *compound = push_array(ctx->arena, Config_Compound, 1);
     block_zero_struct(compound);
     compound->first = first;
@@ -558,12 +544,9 @@ def_config_parser_recover(Config_Parser *ctx){
     }
 }
 
-// NOTE(allen): Dump Config to Variables
-
 function Config_Get_Result
 config_var(Config *config, String_Const_u8 var_name, i32 subscript);
 
-// A compound can name itself. Stop at the depth and count limits.
 function b32
 def_var_dump_rvalue(Arena *scratch, Config *config, Variable_Handle dst, String_ID l_value, Config_RValue *r, i32 depth, i32 *count){
     if (depth > config_parser_max_depth || *count >= config_dump_max_count){
@@ -572,14 +555,14 @@ def_var_dump_rvalue(Arena *scratch, Config *config, Variable_Handle dst, String_
     *count += 1;
     Temp_Memory_Block temp(scratch);
     b32 result = true;
-    
+
     b32 *boolean = 0;
     i32 *integer = 0;
     String_Const_u8 *string = 0;
     Config_Compound *compound = 0;
-    
+
     Config_Get_Result get_result = {};
-    
+
     switch (r->type){
         case ConfigRValueType_LValue:
         {
@@ -592,17 +575,17 @@ def_var_dump_rvalue(Arena *scratch, Config *config, Variable_Handle dst, String_
                         {
                             boolean = &get_result.boolean;
                         }break;
-                        
+
                         case ConfigRValueType_Integer:
                         {
                             integer = &get_result.integer;
                         }break;
-                        
+
                         case ConfigRValueType_String:
                         {
                             string = &get_result.string;
                         }break;
-                        
+
                         case ConfigRValueType_Compound:
                         {
                             compound = get_result.compound;
@@ -611,28 +594,28 @@ def_var_dump_rvalue(Arena *scratch, Config *config, Variable_Handle dst, String_
                 }
             }
         }break;
-        
+
         case ConfigRValueType_Boolean:
         {
             boolean = &r->boolean;
         }break;
-        
+
         case ConfigRValueType_Integer:
         {
             integer = &r->integer;
         }break;
-        
+
         case ConfigRValueType_String:
         {
             string = &r->string;
         }break;
-        
+
         case ConfigRValueType_Compound:
         {
             compound = r->compound;
         }break;
     }
-    
+
     if (boolean != 0){
         String_ID val = 0;
         if (*boolean){
@@ -644,7 +627,6 @@ def_var_dump_rvalue(Arena *scratch, Config *config, Variable_Handle dst, String_
         vars_new_variable(dst, l_value, val);
     }
     else if (integer != 0){
-        // TODO(allen): signed/unsigned problem
         String_ID val = vars_save_string(push_stringf(scratch, "%d", *integer));
         vars_new_variable(dst, l_value, val);
     }
@@ -654,10 +636,10 @@ def_var_dump_rvalue(Arena *scratch, Config *config, Variable_Handle dst, String_
     }
     else if (compound != 0){
         Variable_Handle sub_var = vars_new_variable(dst, l_value);
-        
+
         i32 implicit_index = 0;
         b32 implicit_allowed = true;
-        
+
         Config_Compound_Element *node = 0;
         if (compound != 0){
             node = compound->first;
@@ -665,7 +647,7 @@ def_var_dump_rvalue(Arena *scratch, Config *config, Variable_Handle dst, String_
         for (; node != 0;
              node = node->next, implicit_index += 1){
             String_ID sub_l_value = 0;
-            
+
             switch (node->l.type){
                 case ConfigLayoutType_Unset:
                 {
@@ -673,20 +655,20 @@ def_var_dump_rvalue(Arena *scratch, Config *config, Variable_Handle dst, String_
                         sub_l_value = vars_save_string(push_stringf(scratch, "%d", implicit_index));
                     }
                 }break;
-                
+
                 case ConfigLayoutType_Identifier:
                 {
                     implicit_allowed = false;
                     sub_l_value = vars_save_string(node->l.identifier);
                 }break;
-                
+
                 case ConfigLayoutType_Integer:
                 {
                     implicit_allowed = false;
                     sub_l_value = vars_save_string(push_stringf(scratch, "%d", node->l.integer));
                 }break;
             }
-            
+
             if (sub_l_value != 0){
                 Config_RValue *r = node->r;
                 if (r != 0){
@@ -701,27 +683,26 @@ def_var_dump_rvalue(Arena *scratch, Config *config, Variable_Handle dst, String_
     return(result);
 }
 
-// Set *complete to false when a dump limit stops the write.
 function Variable_Handle
 def_fill_var_from_config(Arena *scratch, Variable_Handle parent, String_ID key, Config *config, b32 *complete){
     Variable_Handle result = vars_get_nil();
     *complete = true;
-    
+
     if (key != 0){
         String_ID file_name_id = vars_save_string(config->file_name);
         result = vars_new_variable(parent, key, file_name_id);
-        
+
         Variable_Handle var = result;
-        
+
         Temp_Memory_Block temp(scratch);
         i32 count = 0;
-        
+
         if (config->version != 0){
             String_ID version_key = vars_save_string(string_u8_litexpr("version"));
             String_ID version_value = vars_save_string(push_stringf(scratch, "%d", *config->version));
             vars_new_variable(parent, version_key, version_value);
         }
-        
+
         for (Config_Assignment *node = config->first;
              node != 0;
              node = node->next){
@@ -734,7 +715,7 @@ def_fill_var_from_config(Arena *scratch, Variable_Handle parent, String_ID key, 
                 }
                 l_value = vars_save_string(string);
             }
-            
+
             if (l_value != 0){
                 Config_RValue *r = node->r;
                 if (r != 0){
@@ -746,7 +727,7 @@ def_fill_var_from_config(Arena *scratch, Variable_Handle parent, String_ID key, 
             }
         }
     }
-    
+
     return(result);
 }
 
@@ -761,8 +742,6 @@ def_fill_var_from_config(Application_Links *app, Variable_Handle parent, String_
     }
     return(result);
 }
-
-// NOTE(allen): Config Variables Read
 
 global const u64 def_config_lookup_count = 4;
 global String_ID def_config_lookup_table[def_config_lookup_count] = {};
@@ -780,7 +759,7 @@ _def_config_table_init(void){
 function Variable_Handle
 def_get_config_var(String_ID key){
     _def_config_table_init();
-    
+
     Variable_Handle result = vars_get_nil();
     Variable_Handle root = vars_get_root();
     for (u64 i = 0; i < def_config_lookup_count; i += 1){
@@ -792,7 +771,7 @@ def_get_config_var(String_ID key){
             break;
         }
     }
-    
+
     return(result);
 }
 
@@ -841,8 +820,6 @@ def_get_config_u64(Application_Links *app, String_ID key){
     return(result);
 }
 
-// NOTE(allen): Eval
-
 function Config_Assignment*
 config_lookup_assignment(Config *config, String_Const_u8 var_name, i32 subscript){
     Config_Assignment *assignment = 0;
@@ -876,17 +853,17 @@ config_evaluate_rvalue(Config *config, Config_Assignment *assignment, Config_RVa
                 {
                     result.boolean = r->boolean;
                 }break;
-                
+
                 case ConfigRValueType_Integer:
                 {
                     result.integer = r->integer;
                 }break;
-                
+
                 case ConfigRValueType_String:
                 {
                     result.string = r->string;
                 }break;
-                
+
                 case ConfigRValueType_Compound:
                 {
                     result.compound = r->compound;
@@ -907,8 +884,6 @@ config_var(Config *config, String_Const_u8 var_name, i32 subscript){
     return(result);
 }
 
-// NOTE(allen): Nonsense from the old system
-
 function Config_Get_Result
 config_compound_member(Config *config, Config_Compound *compound, String_Const_u8 var_name, i32 index){
     Config_Get_Result result = {};
@@ -925,7 +900,7 @@ config_compound_member(Config *config, Config_Compound *compound, String_Const_u
                     element_matches_query = true;
                 }
             }break;
-            
+
             case ConfigLayoutType_Identifier:
             {
                 implicit_index_is_valid = false;
@@ -933,7 +908,7 @@ config_compound_member(Config *config, Config_Compound *compound, String_Const_u
                     element_matches_query = true;
                 }
             }break;
-            
+
             case ConfigLayoutType_Integer:
             {
                 implicit_index_is_valid = false;
@@ -963,8 +938,6 @@ config_compound_string_member(Config *config, Config_Compound *compound,
     return(success);
 }
 
-// Element i of an array compound: the element with implicit index i or
-// layout .i. A missing element ends the array.
 function Config_Get_Result
 config_compound_item(Config *config, Config_Compound *compound, i32 index){
     return(config_compound_member(config, compound, string_u8_litexpr("~"), index));
@@ -984,12 +957,9 @@ change_mode(Application_Links *app, String_Const_u8 mode){
     }
 }
 
-// TODO(allen): cleanup this mess some more
-
-// What the last theme parse skipped, for the tests (the text itself goes to *messages*).
 struct Theme_Parse_Notes{
-    i32 skipped_names;  // names that this 5ed has no color for
-    i32 skipped_values; // names of colors with a value that is not a color
+    i32 skipped_names;
+    i32 skipped_values;
 };
 global Theme_Parse_Notes theme_last_notes = {};
 
@@ -1011,11 +981,8 @@ function Config*
 theme_parse__data(Application_Links *app, Arena *arena, String_Const_u8 file_name, String_Const_u8 data, Arena *color_arena, Color_Table *color_table){
     Config *parsed = def_config_from_text(app, arena, file_name, data);
     block_zero_struct(&theme_last_notes);
-    // The style properties a theme does not set keep today's look.
     theme_style_defaults(color_table, color_arena);
     if (theme_is_too_new(parsed)){
-        // A theme for a newer 5ed: it can mean things this one would get wrong. Nothing is
-        // applied (the error stops the callers).
         String_Const_u8 text = push_u8_stringf(arena, "this theme is version %d and this 5ed reads themes up to version %d",
                                                *parsed->version, THEME_VERSION);
         def_config_push_error(arena, &parsed->errors, parsed->file_name, parsed->data.str, (const char*)text.str);
@@ -1033,7 +1000,6 @@ theme_parse__data(Application_Links *app, Arena *arena, String_Const_u8 file_nam
                 color_table->arrays[id%color_table->count] = make_colors(color_arena, value.uinteger);
             }
             else if (id != 0 && value.success && value.type == ConfigRValueType_Compound){
-                // Up to 256 integers. Other element types are skipped.
                 local_persist u32 color_array[256];
                 i32 counter = 0;
                 for (i32 i = 0; counter < 256; i += 1){
@@ -1092,13 +1058,12 @@ theme_parse__file_name(Application_Links *app, Arena *arena, char *file_name, Ar
     return(parsed);
 }
 
-// TODO(allen): review this function
 function void
 load_config_and_apply(Application_Links *app, Arena *out_arena, i32 override_font_size, b32 override_hinting){
     Scratch_Block scratch(app, out_arena);
-    
+
     linalloc_clear(out_arena);
-    
+
     Config *parsed = 0;
     FILE *file = def_search_normal_fopen(scratch, "config.5ed", "rb");
     if (file != 0){
@@ -1107,19 +1072,16 @@ load_config_and_apply(Application_Links *app, Arena *out_arena, i32 override_fon
         if (data.str != 0){
             parsed = def_config_from_text(app, scratch, str8_lit("config.5ed"), data);
         }
-    } 
-    
+    }
+
     if (parsed != 0){
-        // Errors
         String_Const_u8 error_text = config_stringize_errors(app, scratch, parsed);
         if (error_text.str != 0){
             print_message(app, string_u8_litexpr("trying to load config file:\n"));
             print_message(app, error_text);
         }
-        
-        // NOTE(allen): Save As Variables
+
         if (error_text.str == 0){
-            // TODO(allen): this always applies to "def_config" need to get "usr_config" working too
             Variable_Handle config_var = def_fill_var_from_config(app, vars_get_root(),
                                                                   vars_save_string_lit("def_config"),
                                                                   parsed);
@@ -1134,27 +1096,22 @@ load_config_and_apply(Application_Links *app, Arena *out_arena, i32 override_fon
             def_set_config_string(vars_save_string_lit("default_font_name"), description.font.file_name);
         }
     }
-    
+
     String_Const_u8 default_font_name = def_get_config_string(scratch, vars_save_string_lit("default_font_name"));
     if (default_font_name.size == 0){
         default_font_name = string_u8_litexpr("liberation-mono.ttf");
     }
-    
-    // TODO(allen): this part seems especially weird now.
-    // We want these to be effected by evals of the config system,
-    // not by a state that gets evaled and saved *now*!!
-    
-    // Apply config
+
     String_Const_u8 mode = def_get_config_string(scratch, vars_save_string_lit("mode"));
     change_mode(app, mode);
-    
+
     b32 lalt_lctrl_is_altgr = def_get_config_b32(vars_save_string_lit("lalt_lctrl_is_altgr"));
     api_models(app)->settings.lctrl_lalt_is_altgr = (b32)(lalt_lctrl_is_altgr != 0);
-    
+
     String_Const_u8 default_theme_name = def_get_config_string(scratch, vars_save_string_lit("default_theme_name"));
     Color_Table *colors = get_color_table_by_name(default_theme_name);
     set_active_color(colors);
-    
+
     Face_Description description = {};
     if (override_font_size != 0){
         description.parameters.pt_size = override_font_size;
@@ -1165,10 +1122,10 @@ load_config_and_apply(Application_Links *app, Arena *out_arena, i32 override_fon
     if (description.parameters.pt_size == 0){
         description.parameters.pt_size = 12;
     }
-    
+
     b32 default_font_hinting = def_get_config_b32(vars_save_string_lit("default_font_hinting"));
     description.parameters.hinting = default_font_hinting || override_hinting;
-    
+
     Face_Antialiasing_Mode aa_mode = FaceAntialiasingMode_8BitMono;
     String8 aa_mode_string = def_get_config_string(scratch, vars_save_string_lit("default_font_aa_mode"));
     if (string_match(aa_mode_string, str8_lit("8bit"))){
@@ -1178,14 +1135,14 @@ load_config_and_apply(Application_Links *app, Arena *out_arena, i32 override_fon
         aa_mode = FaceAntialiasingMode_1BitMono;
     }
     description.parameters.aa_mode = aa_mode;
-    
+
     description.font.file_name = default_font_name;
     if (!modify_global_face_by_description(app, description)){
         String8 name_in_fonts_folder = push_u8_stringf(scratch, "fonts/%.*s", string_expand(default_font_name));
         description.font.file_name = def_search_normal_full_path(scratch, name_in_fonts_folder);
         modify_global_face_by_description(app, description);
     }
-    
+
     b32 bind_by_physical_key = def_get_config_b32(vars_save_string_lit("bind_by_physical_key"));
     if (bind_by_physical_key){
         system_set_key_mode(KeyMode_Physical);
@@ -1210,7 +1167,7 @@ load_theme_file_into_live_set(Application_Links *app, char *file_name){
         print_message(app, push_u8_stringf(scratch, "%s: theme not loaded\n", file_name));
         return;
     }
-    
+
     String_Const_u8 name = SCu8(file_name);
     name = string_front_of_path(name);
     if (string_match(string_postfix(name, 4), string_u8_litexpr(".5ed"))){
@@ -1220,11 +1177,6 @@ load_theme_file_into_live_set(Application_Links *app, char *file_name){
     theme_node_set_path(global_theme_list.last, SCu8(file_name));
 }
 
-// Live reload. The directory of the active theme file is watched (inotify, in the main epoll
-// set, so nothing runs while the file does not change). When the file is written it is parsed
-// again, and if that gives no error the new colors replace the old ones in every entry of the
-// list with that file, the active one included. A file with an error changes nothing, and the
-// errors go to *messages*.
 global Dir_Watch theme_watch = {};
 global char theme_watch_dir[4096] = {};
 
@@ -1263,7 +1215,6 @@ theme_reload_file(Application_Links *app, Color_Table_Node *first_node){
         }
     }
     print_message(app, push_u8_stringf(scratch, "%s: reloaded\n", path));
-    // The shaders are read again with the colors.
     theme_shaders_tick(app, first_node, true);
     animate_in_n_milliseconds(app, 0);
 }
@@ -1292,9 +1243,6 @@ theme_tick(Application_Links *app){
         }
         snprintf(theme_watch_dir, sizeof(theme_watch_dir), "%s", dir);
     }
-    // A write gives one event or a few: the file is read once for all of them. The folder of
-    // the shaders of the theme (the name of the theme file without .5ed, next to it) is watched
-    // too.
     char shader_dir[8192];
     snprintf(shader_dir, sizeof(shader_dir), "%s/%.*s", dir, (int)(strlen(base) > 4?strlen(base) - 4:strlen(base)), base);
     b32 changed = false;
@@ -1325,7 +1273,7 @@ theme_tick(Application_Links *app){
 function void
 load_folder_of_themes_into_live_set(Application_Links *app, String_Const_u8 path){
     Scratch_Block scratch(app);
-    
+
     File_List list = system_get_file_list(scratch, path);
     for (File_Info **ptr = list.infos, **end = list.infos + list.count;
          ptr < end;
@@ -1344,13 +1292,11 @@ load_folder_of_themes_into_live_set(Application_Links *app, String_Const_u8 path
     }
 }
 
-// NOTE(allen): Commands
-
 CUSTOM_COMMAND_SIG(load_theme_current_buffer)
 {
     View_ID view = get_active_view(app, Access_ReadVisible);
     Buffer_ID buffer = view_get_buffer(app, view, Access_ReadVisible);
-    
+
     Scratch_Block scratch(app);
     String_Const_u8 file_name = push_buffer_file_name(app, scratch, buffer);
     if (file_name.size > 0){
@@ -1359,7 +1305,7 @@ CUSTOM_COMMAND_SIG(load_theme_current_buffer)
         Config *config = theme_parse__buffer(app, scratch, buffer, arena, &color_table);
         String_Const_u8 error_text = config_stringize_errors(app, scratch, config);
         print_message(app, error_text);
-        
+
         u64 problem_score = 0;
         if ((u64)color_table.count < defcolor_line_numbers_text){
             problem_score = defcolor_line_numbers_text - color_table.count;
@@ -1369,7 +1315,7 @@ CUSTOM_COMMAND_SIG(load_theme_current_buffer)
                 problem_score += 1;
             }
         }
-        
+
         if (error_text.size > 0 || problem_score >= 10){
             String_Const_u8 string = push_u8_stringf(scratch, "There appears to be a problem parsing %.*s; no theme change applied\n", string_expand(file_name));
             print_message(app, string);
@@ -1381,7 +1327,7 @@ CUSTOM_COMMAND_SIG(load_theme_current_buffer)
             }
             save_theme(color_table, name);
             theme_node_set_path(global_theme_list.last, file_name);
-            
+
             Color_Table_Node *node = global_theme_list.last;
             if (node != 0 && string_match(node->name, name)){
                 active_color_table = node->table;

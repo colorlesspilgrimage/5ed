@@ -1,26 +1,6 @@
 #!/bin/bash
-# Golden screens: runs two 5ed builds through the same fixed scenes in a headless sway,
-# takes a screenshot of each scene and compares the pixels exactly.
-# Usage: scripts/compare-screens.sh <old-build-dir> <new-build-dir> [out-dir]
-# Each build dir must hold 5ed and its ship_files (a normal build does). Each
-# run copies them to one fixed folder first, so paths on screen match. The keys are sent with
-# wl_keys from <new-build-dir> (or <old-build-dir>); build it with
-# cmake --build <dir> --target build-tests.
-# The screenshots go to <out-dir> (default ${TMPDIR:-/tmp}/5ed-screens):
-# <scene>-old.png, <scene>-new.png and <scene>-diff.png for a scene that differs.
-# Needs sway, grim and ImageMagick (compare).
-# A local tool: pixels differ between machines (Mesa, FreeType), so CI does not
-# run it. Compare a baseline build with a candidate build on one machine.
-# Running it with the same build twice must print PASS for every scene.
-# Scenes: th-NAME for each shipped theme (ship_files/themes/theme-NAME.5ed, with its shaders and
-# styles; the theme lister picks it by name), cpp, lister, split, theme, build, open and opennew (Ctrl+O), new
-# (Ctrl+N and interactive_open), wrap and unwrap (line wrap and
-# toggle_line_wrap), jump, jumpns and jumpfirst (list_all_locations and the
-# goto_*_jump commands), undoall and redoall (undo_all_buffers and
-# redo_all_buffers after edits in two buffers).
 set -u
 
-# FIVEED_SCENES="a b" runs only those scenes.
 THEME_SCENES=
 for theme_file in "$(dirname -- "$0")"/../ship_files/themes/theme-*.5ed; do
     theme_name=$(basename -- "$theme_file" .5ed)
@@ -28,17 +8,12 @@ for theme_file in "$(dirname -- "$0")"/../ship_files/themes/theme-*.5ed; do
 done
 SCENES=${FIVEED_SCENES:-"cpp lister split theme build open opennew new wrap unwrap jump jumpns jumpfirst undoall redoall$THEME_SCENES"}
 SCREEN=1600x1000
-# The window is 800x600 at 0,0. The pointer is moved to 1000,700, outside the
-# window, so no hover effect is drawn.
 WIN_W=800
 WIN_H=600
 
 SELF=$(cd -- "$(dirname -- "$0")" && pwd)/$(basename -- "$0")
 ROOT=$(cd -- "$(dirname -- "$SELF")/.." && pwd)
 
-# ---------------------------------------------------------------------------
-# Inner mode: one scene of one build, in a sway of its own.
-# compare-screens.sh --inner <build-dir> <wl_keys> <scene> <png> <work-dir>
 if [ "${1:-}" = "--inner" ]; then
     BUILD=$2
     KEYS=$3
@@ -65,13 +40,11 @@ if [ "${1:-}" = "--inner" ]; then
         exit 1
     }
 
-    # The same absolute paths for every build, so file bars and listers match.
     rm -rf "$WORK"
     mkdir -p "$WORK/config" "$WORK/data" "$WORK/files"
     cp "$ROOT/scripts/screens/sample.cpp" "$ROOT/scripts/screens/sample.h" "$WORK/files/"
     printf '#!/bin/sh\necho build output line one\necho build output line two\n' > "$WORK/files/build.sh"
     chmod +x "$WORK/files/build.sh"
-    # Long lines for the wrap scene: words, a long run without spaces, tabs.
     {
         for n in 1 2 3; do
             printf 'line %s: the quick brown fox jumps over the lazy dog and keeps running past the right edge of the panel until it wraps more than once %s\n' "$n" "$n"
@@ -89,7 +62,6 @@ if [ "${1:-}" = "--inner" ]; then
     export HOME=$WORK
     export ASAN_OPTIONS=${ASAN_OPTIONS:-detect_leaks=0}
 
-    # A headless sway with no decorations (see smoke-gui.sh).
     mkdir "$WORK/run"
     chmod 700 "$WORK/run"
     export XDG_RUNTIME_DIR="$WORK/run"
@@ -117,7 +89,6 @@ CONF
     cpu_ticks() {
         awk '{ print $14 + $15 }' "/proc/$pid/stat" 2> /dev/null
     }
-    # Waits until 5ed used almost no CPU for 2 s in a row (see smoke-gui.sh).
     wait_idle() {
         quiet=0
         for _ in $(seq 1 90); do
@@ -143,8 +114,6 @@ CONF
         wait_idle
     }
 
-    # Run a copy of the build from one fixed folder: 5ed prints the path of its
-    # bindings.5ed (beside the binary) in *messages*, which is on screen.
     mkdir -p "$WORK/bin"
     cp "$BUILD/5ed" "$WORK/bin/5ed" || fail "cannot copy $BUILD/5ed"
     for entry in "$ROOT"/ship_files/*; do
@@ -170,60 +139,45 @@ CONF
 
     case "$SCENE" in
         cpp)
-            # The C++ sample with syntax highlighting, cursor at the start.
             ;;
         lister)
-            # The command lister (Alt+x) with its full list.
             keys alt+x
             ;;
         split)
-            # A vertical split. The new panel shows sample.h.
             keys alt+x type:open_panel_vsplit Return
             keys ctrl+o type:sample.h Return
             ;;
         theme)
-            # Switch the theme with the theme lister.
             keys alt+x type:theme_lister Return
             keys type:twilight Return
             ;;
         th-*)
-            # A shipped theme, picked in the theme lister by its full name (theme-NAME).
             keys alt+x type:theme_lister Return
             keys "type:theme-${SCENE#th-}" Return
             ;;
         build)
-            # Alt+m: build_in_build_panel runs build.sh into the footer panel.
             keys alt+m
             ;;
         open)
-            # Ctrl+O: interactive_open_or_new with a typed partial path.
             keys ctrl+o type:sam
             ;;
         opennew)
-            # Ctrl+O with a name that does not exist makes a new buffer.
             keys ctrl+o type:made.txt Return
             keys "type:new text"
             ;;
         new)
-            # Ctrl+N: interactive_new, then interactive_open (Alt+x).
             keys ctrl+n type:other.txt Return
             keys alt+x type:interactive_open Return
             keys type:sample.h Return
             ;;
         wrap)
-            # A text file with long lines wraps by default. A code file in a
-            # new panel wraps with virtual indentation.
             keys alt+x type:open_panel_vsplit Return
             keys ctrl+o type:long.cpp Return
             ;;
         unwrap)
-            # toggle_line_wrap on the wrapped text file.
             keys alt+x type:toggle_line_wrap Return
             ;;
         jump)
-            # list_all_locations (Ctrl+Shift+F). Return jumps to the result at
-            # the cursor and locks the jump buffer. Then goto_next_jump (Alt+N)
-            # three times and goto_prev_jump (Alt+Shift+N) once.
             keys ctrl+shift+f type:int Return
             keys Return
             keys alt+n
@@ -232,7 +186,6 @@ CONF
             keys alt+shift+n
             ;;
         jumpns)
-            # The same with goto_next_jump_no_skips and goto_prev_jump_no_skips.
             keys ctrl+shift+f type:int Return
             keys Return
             keys alt+x type:goto_next_jump_no_skips Return
@@ -241,7 +194,6 @@ CONF
             keys alt+x type:goto_prev_jump_no_skips Return
             ;;
         jumpfirst)
-            # goto_first_jump (Alt+Shift+M) after two goto_next_jump.
             keys ctrl+shift+f type:int Return
             keys Return
             keys alt+n
@@ -249,8 +201,6 @@ CONF
             keys alt+shift+m
             ;;
         undoall)
-            # Edits in sample.cpp and in sample.h (new panel), then
-            # undo_all_buffers twice and redo_all_buffers once.
             keys type:aa
             keys alt+x type:open_panel_vsplit Return
             keys ctrl+o type:sample.h Return
@@ -260,8 +210,6 @@ CONF
             keys alt+x type:redo_all_buffers Return
             ;;
         redoall)
-            # The same edits, undo_all_buffers four times, then
-            # redo_all_buffers three times.
             keys type:aa
             keys alt+x type:open_panel_vsplit Return
             keys ctrl+o type:sample.h Return
@@ -278,10 +226,6 @@ CONF
             ;;
     esac
 
-    # 5ed draws a frame only after an event. The lexer and the code-file
-    # settings finish on another thread after the frame that shows a newly
-    # opened file, so that frame can be stale. A Shift press has no binding and
-    # changes nothing, but makes 5ed draw the finished state.
     keys Shift_L
     if ! kill -0 "$pid" 2> /dev/null; then
         fail "5ed ended during the scene"
@@ -290,8 +234,6 @@ CONF
     exit 0
 fi
 
-# ---------------------------------------------------------------------------
-# Outer mode.
 if [ "$#" -lt 2 ] || [ "$#" -gt 3 ]; then
     echo "FAIL: usage scripts/compare-screens.sh <old-build-dir> <new-build-dir> [out-dir]"
     exit 1
@@ -337,7 +279,6 @@ for scene in $SCENES; do
         fi
     done
     if [ "$ok" -eq 1 ]; then
-        # compare prints the number of different pixels on stderr.
         pixels=$(compare -metric AE "$OUT/$scene-old.png" "$OUT/$scene-new.png" "$OUT/$scene-diff.png" 2>&1)
         status=$?
         if [ "$status" -eq 0 ]; then

@@ -1,5 +1,3 @@
-// Default framework types.
-
 #if !defined(FIVEED_DEFAULT_FRAMEWORK_H)
 #define FIVEED_DEFAULT_FRAMEWORK_H
 
@@ -92,7 +90,7 @@ struct Fade_Range{
     ARGB_Color color;
     b32 negate_fade_direction;
     Range_i64 range;
-    
+
     void (*finish_call)(Application_Links *app, struct Fade_Range *range);
     void *opaque[4];
 };

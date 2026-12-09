@@ -1,16 +1,3 @@
-/*
-5ed_escapes_test.cpp - string_interpret_escapes against the old char version.
-*/
-
-// TOP
-
-// Usage: test_escapes
-// string_interpret_escapes used to work on the char string width
-// (String_Const_char) and was rewritten for u8. This test keeps the old code
-// (namespace old, below) and checks that both give the same bytes, the same
-// size, a null terminator and the same arena use, on fixed cases and on
-// seeded random strings made mostly of backslashes and escape letters.
-
 #include "base/5ed_base.cpp"
 #include "custom/tests/5ed_project_file_stubs.cpp"
 
@@ -18,8 +5,6 @@
 #include <string.h>
 #include <string>
 
-// The char string width and the escape code from 5ed_base_types.h and
-// 5ed_base_types.cpp before the change, verbatim apart from the namespace.
 namespace old{
 
 struct String_Const_char{
@@ -38,7 +23,6 @@ struct String_char{
   u64 cap;
 };
 
-// The u8 overloads of SCu8 stay visible next to the old char one.
 using ::SCu8;
 
 String_char
@@ -124,27 +108,27 @@ string_interpret_escapes(Arena *arena, String_Const_char string){
             {
                 string_append_character(&result, '\\');
             }break;
-            
+
             case 'n':
             {
                 string_append_character(&result, '\n');
             }break;
-            
+
             case 't':
             {
                 string_append_character(&result, '\t');
             }break;
-            
+
             case '"':
             {
                 string_append_character(&result, '\"');
             }break;
-            
+
             case '0':
             {
                 string_append_character(&result, '\0');
             }break;
-            
+
             default:
             {
                 char c[2] = {'\\'};
@@ -178,7 +162,6 @@ function void
 check_one(const std::string &input){
     Arena a = make_arena_malloc();
     Arena b = make_arena_malloc();
-    // The same arena state before the call.
     push_array(&a, u8, 1);
     push_array(&b, u8, 1);
     String_Const_u8 s = SCu8((u8*)input.data(), input.size());
@@ -213,11 +196,9 @@ main(void){
     for (i32 i = 0; i < ArrayCount(fixed); i += 1){
         check_one(std::string(fixed[i]));
     }
-    // A NUL byte and high bytes in the input.
     check_one(std::string("a\0b\\n", 5));
     check_one(std::string("\\\xff\xfe\\\x80", 6));
 
-    // Seeded random strings (xorshift64*).
     const char alphabet[] = "\\\\\\\\nt\"0xa \xff";
     u64 s = 0xE5CA9E5u;
     for (i32 i = 0; i < 300000; i += 1){
@@ -240,5 +221,3 @@ main(void){
     printf("%s: %lld inputs, %d differ\n", fail_count == 0?"PASS":"FAIL", (long long)check_count, fail_count);
     return(fail_count == 0?0:1);
 }
-
-// BOTTOM

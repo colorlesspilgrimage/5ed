@@ -1,6 +1,3 @@
-// Implementation of the custom layer asynchronous task system.
-
-// TODO(allen): put atomic wrappers in base type layer
 #define atomic_write_b32(p,v) (*(p)=(v))
 #define atomic_read_b32(p) (*(p))
 
@@ -24,7 +21,7 @@ function Async_Node*
 async_push_node__inner(Async_System *async_system, Async_Task_Function_Type *func, String_Const_u8 data){
     Async_Task result = async_system->task_id_counter;
     async_system->task_id_counter += 1;
-    
+
     Async_Node *node = async_system->free_nodes;
     if (node == 0){
         node = push_array(&async_system->node_arena, Async_Node, 1);
@@ -41,7 +38,7 @@ async_push_node__inner(Async_System *async_system, Async_Task_Function_Type *fun
     dll_insert_back(&async_system->task_sent, &node->node);
     async_system->task_count += 1;
     system_condition_variable_signal(async_system->cv);
-    
+
     return(node);
 }
 
@@ -54,20 +51,20 @@ async_free_node(Async_System *async_system, Async_Node *node){
 function void
 async_task_thread(void *thread_ptr){
     Base_Allocator *allocator = get_base_allocator_system();
-    
+
     Thread_Context tctx_ = {};
     Thread_Context *tctx = &tctx_;
     thread_ctx_init(tctx, ThreadKind_AsyncTasks, allocator);
-    
+
     Async_Thread *thread = (Async_Thread*)thread_ptr;
     Async_System *async_system = thread->async_system;
-    
+
     Application_Links app = {};
     app.tctx = tctx;
     app.cmd_context = async_system->cmd_context;
-    
+
     Async_Context ctx = {&app, thread};
-    
+
     for (;;){
         system_mutex_acquire(async_system->mutex);
         Async_Node *node = async_pop_node(async_system);
@@ -76,9 +73,9 @@ async_task_thread(void *thread_ptr){
         thread->task = node->task;
         thread->cancel_signal = false;
         system_mutex_release(async_system->mutex);
-        
+
         node->func(&ctx, node->data);
-        
+
         system_mutex_acquire(async_system->mutex);
         node->thread = 0;
         thread->node = 0;

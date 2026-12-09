@@ -1,5 +1,3 @@
-// Types for context specific write commands.
-
 struct Snippet{
     const char *name;
     const char *text;

@@ -1,5 +1,3 @@
-// Function list types.
-
 #if !defined(FIVEED_FUNCTION_LIST_H)
 #define FIVEED_FUNCTION_LIST_H
 

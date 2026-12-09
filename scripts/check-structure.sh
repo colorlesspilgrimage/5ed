@@ -6,8 +6,6 @@ if [ "$#" -ne 2 ]; then
     exit 1
 fi
 
-# Make the paths absolute before the cd. A relative build dir is relative to
-# the directory of the caller, not to the source root.
 if ! ROOT=$(cd "$1" 2>/dev/null && pwd); then
     echo "FAIL: source root $1 does not exist"
     exit 1
@@ -19,13 +17,9 @@ esac
 cd "$ROOT"
 fail=0
 
-# Each run uses its own scratch folder. Parallel runs do not share files.
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/5ed-check.XXXXXX")
 trap 'rm -rf "$TMP"' EXIT
 
-# count_sym <file> <types> <symbol>
-# Print the number of defined symbols with exactly this demangled name.
-# Compiler clones (for example "[clone .constprop.0]") do not count.
 count_sym() {
     nm -C --defined-only "$1" | awk -v types="$2" -v sym="$3" '
         /^[0-9a-fA-F]+ [A-Za-z] / {
@@ -59,13 +53,10 @@ require_no_grep() {
     fi
 }
 
-# 1. no-removed-macros
 require_no_grep no-removed-macros -rnE "\b(OS_WINDOWS|OS_MAC|OS_LINUX|OS_NAME|ARCH_X86|ARCH_X64|ARCH_ARM(32|64)|ARCH_(32|64)BIT|ARCH_NAME|COMPILER_(CL|GCC|CLANG|NAME)|CALL_CONVENTION|JUST_GUESS_INTS|FTECH_64_BIT|FCODER_TRANSITION_TO)\b" src CMakeLists.txt ship_files
 
-# 2. no-bat-or-other-os
 require_no_grep no-bat-or-other-os -rniE "default_(compiler|flags)_bat|setup_build_bat|prj_generate_bat|\.bat\b|(^|[^A-Za-z0-9_])\.(win|mac) *=" src ship_files CMakeLists.txt
 
-# 3. no-ctm
 ctm_hit=0
 if grep -n "ctm" .gitignore CMakeLists.txt > "$TMP/check-3a.txt"; then
     ctm_hit=1
@@ -80,7 +71,6 @@ else
     cat "$TMP/check-3a.txt" "$TMP/check-3b.txt" 2>/dev/null || true
 fi
 
-# 4. layout
 layout_ok=1
 for name in custom generated platform_linux platform_unix opengl; do
     if [ -e "$name" ]; then
@@ -104,9 +94,6 @@ else
     fail=1
 fi
 
-# 5. include-style
-# src/base/tests/lexer_data/ holds frozen copies of sources as lexer test
-# input. Their includes are data, so checks 5 to 7 skip that folder.
 inc_bad=0
 while IFS= read -r line; do
     file=${line%%:*}
@@ -133,7 +120,6 @@ else
     fail=1
 fi
 
-# 6. layer-direction
 layer_bad=0
 while IFS= read -r line; do
     file=${line%%:*}
@@ -142,8 +128,6 @@ while IFS= read -r line; do
     [ -n "$inc" ] || continue
     rel=${file#src/}
     layer=${rel%%/*}
-    # src/5ed.cpp puts the layers in order. The test programs build their own
-    # translation unit from several layers. Neither is a layer.
     case "$rel" in
         base/generated/*|5ed.cpp|*/tests/*) continue ;;
     esac
@@ -166,12 +150,6 @@ else
     fail=1
 fi
 
-# 7. cpp-included-once
-# The 5ed executable is one translation unit: src/5ed.cpp includes every layer.
-# Each other .cpp file is included by exactly one file of the product (a test
-# program builds its own translation unit and is not counted). A file that is
-# included twice defines its functions twice. A file that nobody includes is
-# dead code.
 cpp_bad=0
 while IFS= read -r cpp; do
     rel=${cpp#src/}
@@ -187,12 +165,6 @@ else
     fail=1
 fi
 
-# 8. define-once
-# One translation unit gives one object file. A function that is defined in two
-# places does not compile, so this check looks at the build: only the object
-# of src/5ed.cpp is there, and a few functions of each layer are defined at
-# most once in the binary. A Release build uses IPO. IPO inlines a small
-# function and removes its symbol. Zero copies is fine. More than one is not.
 if [ ! -f "$BUILD/5ed" ]; then
     fail_check "define-once missing $BUILD/5ed"
 else
@@ -230,15 +202,12 @@ else
     fi
 fi
 
-# 9. ship-files
 if [ -f ship_files/config.5ed ] && [ -f ship_files/bindings.5ed ]; then
     pass "ship-files"
 else
     fail_check "ship-files"
 fi
 
-# 10. no-shared-objects
-# The editor is one executable. It does not load a core library or a custom library.
 so_bad=0
 if [ -e src/base/per_target ]; then
     echo "FAIL: no-shared-objects src/base/per_target exists"
@@ -271,9 +240,7 @@ else
     fail=1
 fi
 
-# 11. no-generators
 require_no_grep no-generators -rnE "META_PASS|CUSTOM_DOC|CUSTOM_ID\\(|STATIC_LINK_API|DYNAMIC_LINK_API|API_VTable|api_read_vtable|api_fill_vtable|\\bapi\\((custom|system|font|graphics)\\)" src CMakeLists.txt
-# 5ed_event_codes.h is checked in. No tool generates it.
 gen_bad=0
 if [ -e src/core/tools ]; then
     echo "FAIL: no-generators src/core/tools exists"

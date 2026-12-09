@@ -1,13 +1,3 @@
-/*
-5ed_pty_test.cpp - Test of the pseudo terminal functions (src/platform/linux/linux_5ed_pty.cpp).
-*/
-
-// Usage: test_pty
-// Runs small shell programs on a pty: output, input, the working directory and environment, the
-// window size and a resize, exit codes, a command that does not exist, a program that is closed
-// while it runs, and a large burst of output. The platform layer needs X11 and GL, so the
-// test provides the two globals the pty file uses, and includes only that file.
-
 #include "base/5ed_base.cpp"
 #include <stdio.h>
 #include <string.h>
@@ -24,7 +14,6 @@
 #include <signal.h>
 #include <stdlib.h>
 
-// The base wants these from the platform. Nothing in this test calls them.
 void system_mutex_acquire(Plat_Handle){}
 void system_mutex_release(Plat_Handle){}
 void* system_memory_allocate(u64, String_Const_u8){ return(0); }
@@ -47,8 +36,6 @@ now_seconds(void){
     return(ts.tv_sec + ts.tv_nsec*1e-9);
 }
 
-// Reads until `until` appears in the output (if not empty), the program has exited and the
-// output ended, or the time is up.
 function std::string
 collect(Pty_Handles *pty, const char *until, double seconds){
     std::string out;
@@ -62,7 +49,6 @@ collect(Pty_Handles *pty, const char *until, double seconds){
         }
         if (got == 0){
             if (system_pty_poll_exit(pty)){
-                // One more read, for what was written just before the exit.
                 got = system_pty_read(pty, buffer, sizeof(buffer));
                 out.append((char*)buffer, got);
                 if (got == 0){
@@ -103,8 +89,8 @@ int
 main(void){
     linuxvars.epoll = epoll_create1(0);
     signal(SIGPIPE, SIG_IGN);
-    
-    {   // Output, a size, the environment and the working directory.
+
+    {
         Pty_Handles pty = {};
         char *extra[] = { (char*)"FIVEED_PTY_TEST=yes", 0 };
         if (!run("echo out:$FIVEED_PTY_TEST:$TERM:$COLORTERM; pwd; stty size; exit 7", (char*)"/tmp", extra, 100, 30, &pty)){
@@ -120,7 +106,7 @@ main(void){
         }
         system_pty_close(&pty);
     }
-    {   // Input, with the terminal echoing it and a program reading it, and a resize.
+    {
         Pty_Handles pty = {};
         run("stty size; read line; echo got:$line; trap 'stty size' WINCH; read line2; exit 0", 0, 0, 80, 24, &pty);
         std::string out = collect(&pty, "24 80", 5);
@@ -142,7 +128,7 @@ main(void){
         }
         system_pty_close(&pty);
     }
-    {   // A program that does not exist, and a directory that does not exist.
+    {
         Pty_Handles pty = {};
         char *argv[] = { (char*)"5ed-no-such-program", 0 };
         system_pty_open(0, argv, 0, 80, 24, &pty);
@@ -152,14 +138,14 @@ main(void){
             FAIL("missing program exit code %d, expected 127", pty.exit_code);
         }
         system_pty_close(&pty);
-        
+
         Pty_Handles pty2 = {};
         run("true", (char*)"/5ed-no-such-directory", 0, 80, 24, &pty2);
         out = collect(&pty2, 0, 5);
         expect(out, "cannot change to /5ed-no-such-directory", "missing directory");
         system_pty_close(&pty2);
     }
-    {   // Closing a program that is running, and one that ignores the hangup.
+    {
         double start = now_seconds();
         Pty_Handles pty = {};
         run("sleep 100", 0, 0, 80, 24, &pty);
@@ -181,7 +167,7 @@ main(void){
             FAIL("a child process is left");
         }
     }
-    {   // A large burst of output: all of it arrives, in order.
+    {
         Pty_Handles pty = {};
         run("i=0; while [ $i -lt 3000 ]; do echo line-$i-0123456789012345678901234567890123456789; i=$((i+1)); done; echo end-of-burst", 0, 0, 80, 24, &pty);
         std::string out = collect(&pty, "end-of-burst", 10);
@@ -200,7 +186,7 @@ main(void){
         }
         system_pty_close(&pty);
     }
-    {   // The epoll set gets an event for output, and one for the exit.
+    {
         Pty_Handles pty = {};
         run("sleep 0.2; echo late; exit 0", 0, 0, 80, 24, &pty);
         int woke = 0;
@@ -217,7 +203,7 @@ main(void){
         }
         system_pty_close(&pty);
     }
-    
+
     if (failures == 0){
         printf("PASS: pty: spawn, io, size, resize, exit codes, close, burst, epoll\n");
         return(0);

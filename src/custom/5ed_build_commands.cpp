@@ -1,5 +1,3 @@
-// Commands for building.
-
 static String_Const_u8
 push_build_directory_at_file(Application_Links *app, Arena *arena, Buffer_ID buffer){
     String_Const_u8 result = {};
@@ -37,8 +35,7 @@ standard_build_exec_command(Application_Links *app, View_ID view, String_Const_u
 function b32
 standard_search_and_build_from_dir(Application_Links *app, View_ID view, String_Const_u8 start_dir){
     Scratch_Block scratch(app);
-    
-    // NOTE(allen): Search
+
     String_Const_u8 full_file_path = {};
     String_Const_u8 cmd_string  = {};
     for (i32 i = 0; i < ArrayCount(standard_build_file_name_array); i += 1){
@@ -48,10 +45,9 @@ standard_search_and_build_from_dir(Application_Links *app, View_ID view, String_
             break;
         }
     }
-    
+
     b32 result = (full_file_path.size > 0);
     if (result){
-        // NOTE(allen): Build
         String_Const_u8 path = string_remove_last_folder(full_file_path);
         String_Const_u8 command = push_u8_stringf(scratch, "\"%.*s/%.*s\"",
                                                   string_expand(path),
@@ -64,12 +60,10 @@ standard_search_and_build_from_dir(Application_Links *app, View_ID view, String_
         print_message(app, push_u8_stringf(scratch, "Building with: %.*s\n",
                                            string_expand(full_file_path)));
     }
-    
+
     return(result);
 }
 
-// NOTE(allen): This searches first using the active file's directory,
-// then if no build script is found, it searches from 5eds hot directory.
 static void
 standard_search_and_build(Application_Links *app, View_ID view, Buffer_ID active_buffer){
     Scratch_Block scratch(app);
@@ -132,12 +126,12 @@ CUSTOM_COMMAND_SIG(build_in_build_panel)
 {
     View_ID view = get_active_view(app, Access_Always);
     Buffer_ID buffer = view_get_buffer(app, view, Access_Always);
-    
+
     View_ID build_view = get_or_open_build_panel(app);
-    
+
     standard_search_and_build(app, build_view, buffer);
     set_fancy_compilation_buffer_font(app);
-    
+
     block_zero_struct(&prev_location);
     lock_jump_buffer(app, string_u8_litexpr("*compilation*"));
 }

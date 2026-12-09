@@ -1,5 +1,3 @@
-// Mouse cursor codes.
-
 #if !defined(FRED_CURSOR_CODES_H)
 #define FRED_CURSOR_CODES_H
 
@@ -10,7 +8,6 @@ enum{
     APP_MOUSE_CURSOR_IBEAM,
     APP_MOUSE_CURSOR_LEFTRIGHT,
     APP_MOUSE_CURSOR_UPDOWN,
-    // never below this
     APP_MOUSE_CURSOR_COUNT
 };
 
