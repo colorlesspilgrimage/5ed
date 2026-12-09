@@ -467,7 +467,7 @@ test_changes(void){
     git_refresh(&git, (char*)dir.c_str());
     check_file(&git, "a.txt", '.', 'M', GitFile_Tracked);
     if (!git_op_stage(&git, find_file(&git, "a.txt"), &r)){ FAIL("stage: %s", r.message); }
-    check_eq("stage command", r.command, "git add -- a.txt");
+    check_eq("stage command", r.command, "git --literal-pathspecs add -- a.txt");
     git_refresh(&git, (char*)dir.c_str());
     check_file(&git, "a.txt", 'M', '.', GitFile_Tracked);
     if (!git_op_unstage(&git, find_file(&git, "a.txt"), &r)){ FAIL("unstage: %s", r.message); }
@@ -506,6 +506,36 @@ test_changes(void){
     if (exists(dir + "/with space.txt")){ FAIL("discard of a staged new file left it"); }
     git_refresh(&git, (char*)dir.c_str());
     check_int("clean after the discards", git.file_count, 0);
+
+    sh("cd ops && touch '*.txt' unrelated.txt");
+    git_refresh(&git, (char*)dir.c_str());
+    Git_File *wildcard = find_file(&git, "*.txt");
+    if (wildcard == 0){
+        FAIL("the filename containing a literal wildcard is missing from status");
+    }
+    else{
+        if (!git_op_stage(&git, wildcard, &r)){
+            FAIL("stage of the filename containing a literal wildcard: %s", r.message);
+        }
+        git_refresh(&git, (char*)dir.c_str());
+        check_file(&git, "*.txt", 'A', '.', GitFile_Tracked);
+        check_file(&git, "unrelated.txt", '?', '?', GitFile_Untracked);
+
+        wildcard = find_file(&git, "*.txt");
+        if (wildcard == 0 || !git_op_unstage(&git, wildcard, &r)){
+            FAIL("unstage of the filename containing a literal wildcard: %s", r.message);
+        }
+        git_refresh(&git, (char*)dir.c_str());
+        check_file(&git, "*.txt", '?', '?', GitFile_Untracked);
+
+        wildcard = find_file(&git, "*.txt");
+        if (wildcard == 0 || !git_op_discard(&git, wildcard, &r)){
+            FAIL("discard of the filename containing a literal wildcard: %s", r.message);
+        }
+    }
+    if (exists(dir + "/*.txt")){ FAIL("discard left the selected file"); }
+    if (!exists(dir + "/unrelated.txt")){ FAIL("discard deleted the unrelated file"); }
+    unlink((dir + "/unrelated.txt").c_str());
 
     sh("cd ops && printf 'x\\n' >> b.txt && git add b.txt && printf 'y\\n' >> b.txt");
     git_refresh(&git, (char*)dir.c_str());
