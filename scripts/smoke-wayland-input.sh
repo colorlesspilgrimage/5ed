@@ -213,10 +213,16 @@ fi
 # not where the test clicks.
 place_window() {
     for _ in $(seq 1 30); do
-        swaymsg '[app_id="5ed"] floating enable, move position 100 100' > /dev/null 2>&1
-        swaymsg -t get_tree 2> /dev/null | tr -d ' \n' | grep -q '"rect":{"x":100,"y":100,"width":712,"height":540}' && return 0
+        swaymsg '[app_id="5ed"] floating enable, resize set width 712 px height 540 px, move position 100 100' > /dev/null 2>&1
+        # The window may keep another width (a maximize request leaves the client at the size the
+        # compositor configured): win_width is what the tree says.
+        win_width=$(swaymsg -t get_tree 2> /dev/null | tr -d ' \n' | grep -o '"rect":{"x":100,"y":100,"width":[0-9]*,' | tail -n 1 | grep -o '[0-9]*,$' | tr -d ,)
+        [ -n "$win_width" ] && return 0
         sleep 1
     done
+    # What sway has, for the log of a failure.
+    swaymsg -t get_tree 2> /dev/null | tr -d ' \n' | grep -o '"app_id":"5ed".\{0,400\}' | head -n 3
+    swaymsg -t get_tree 2> /dev/null | tr -d ' \n' | grep -o '"rect":{[^}]*}' | tail -n 4
     return 1
 }
 
@@ -261,7 +267,7 @@ if [ -x "$BUILD/wlpointer" ]; then
     # Try the click a few times: a slow window may not have the pointer yet (the first press can
     # only enter it).
     for attempt in 1 2 3 4 5; do
-        printf 'move 770 117\nsleep 700\nmove 772 118\nsleep 300\nclick\nsleep 500\n' >&7
+        printf 'move %d 117\nsleep 700\nmove %d 118\nsleep 300\nclick\nsleep 500\n' $((100 + win_width - 42)) $((102 + win_width - 42)) >&7
         for _ in $(seq 1 100); do
             kill -0 "$app_pid" 2> /dev/null || break
             sleep 0.1

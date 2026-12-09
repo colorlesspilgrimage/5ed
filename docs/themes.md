@@ -46,6 +46,9 @@ A theme can also set the size of things. Each entry is a whole number (pixels, u
 | `style_fade_undo_ms` | How long the text that undo or redo changed stays marked, in milliseconds (0 turns it off) | 330 | 0 to 5000 |
 | `style_fade_paste_ms` | The same for pasted text | 667 | 0 to 5000 |
 | `style_fade_reload_ms` | The same for the lines that a reload of a changed file brought in | 1500 | 0 to 5000 |
+| `style_anim_cursor_ms` | How long the cursor of the active panel takes to move to a new place, in milliseconds (0 moves it at once) | 0 | 0 to 1000 |
+| `style_anim_curve` | How that move goes: 0 slows at the end, 1 is even, 2 slows at both ends | 0 | 0 to 2 |
+| `style_shader_fps` | Frames a second while the theme has a shader, so a shader that uses `time` moves (0 draws only when something changes) | 0 | 0 to 120 |
 
 The three rows whose default is a config key (`style_list_roundness`, `style_cursor_roundness`, `style_mark_thickness`) have no value of their own. A theme that sets one replaces the config value; a theme that does not leaves the config in use. The cursor shape is for the 5ed mode; the notepad mode keeps its thin bar.
 
@@ -64,13 +67,15 @@ A `post.frag` gets these:
 | --- | --- |
 | `uniform sampler2D frame` | The finished frame |
 | `uniform vec2 size` | The size of the frame in pixels |
-| `uniform float time` | Seconds since 5ed started |
+| `uniform float time` | Seconds of drawing since 5ed started (it counts the frames that were drawn: with `style_shader_fps` at 0 it stands still while nothing changes) |
 | `in vec2 uv` | The place in the frame: 0,0 is the bottom left and 1,1 is the top right |
 | `out vec4 out_color` | The color to draw there |
 
-A shader sees nothing else: it cannot read files or the state of the editor. The inputs of a `ui.frag` are the ones in `shaders/ui.frag`.
+A shader sees nothing else: it cannot read files or the state of the editor. The inputs of a `ui.frag` are the ones in `shaders/ui.frag`; it can also declare `uniform float time`.
 
-The shaders are read when the theme is loaded, and again each time the theme file is saved. Saving only a shader file does not reload it. A shader that does not compile is dropped and the plain look is used; `*messages*` gets the file name and the message of the driver. Without a `post.frag` nothing is drawn into a texture, so a theme with no shaders costs nothing.
+5ed draws a frame only when something changes, so an idle editor costs no CPU. A theme with a moving shader sets `style_shader_fps` (20 to 30 is enough for most effects): while the theme has a shader, 5ed draws that many frames a second, and none with the property at 0. The cursor move and the fades ask for frames only while they run.
+
+The shaders are read when the theme is loaded, and again each time the theme file or one of the two shader files is saved, so you can write a shader and watch the result. A shader file that is new (or in a new folder) is seen the same way. A file that is removed is noticed with the next save of the theme file. A shader that does not compile is dropped and the plain look is used; `*messages*` gets the file name and the message of the driver. Without a `post.frag` nothing is drawn into a texture, so a theme with no shaders costs nothing.
 
 ## Version
 

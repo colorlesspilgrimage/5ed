@@ -100,7 +100,8 @@ X(vertex_ht)
 #define UniformList(X) \
 X(view_t) \
 X(view_m) \
-X(sampler)
+X(sampler) \
+X(time)
 
 struct GL_Program{
     GLuint program;

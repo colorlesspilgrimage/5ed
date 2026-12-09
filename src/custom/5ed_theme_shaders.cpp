@@ -107,6 +107,12 @@ theme_shaders_tick(Application_Links *app, Color_Table_Node *active, b32 force){
     if (force || (!same && !(active == 0 && theme_shader_key.size == 0 && target->ui_shader.size == 0 && target->post_shader.size == 0))){
         theme_shaders_load(app, active);
     }
+    // A shader that uses time needs frames while nothing else changes. The theme says how many a
+    // second (style_shader_fps); with 0, the default, 5ed draws only when something changes.
+    i32 fps = theme_style(style_shader_fps, 0, 120, 0);
+    if (fps > 0 && (target->ui_shader.size > 0 || target->post_shader.size > 0)){
+        animate_in_n_milliseconds(app, 1000/fps);
+    }
     struct Slot{ Render_Shader *shader; String_Const_u8 *path; u32 *reported; const char *what; };
     Slot slots[] = {
         {&target->ui_shader, &theme_ui_path, &theme_ui_reported, "ui shader"},

@@ -523,6 +523,49 @@ golden_theme_style(Application_Links *app, Arena *arena){
         }
         linalloc_clear(&color_arena);
     }
+    // The animation properties: off by default, kept in range, and the curve is 0 at 0, 1 at 1
+    // and never goes back for any of the three kinds.
+    struct Anim{ const char *text; i32 ms; i32 curve; };
+    Anim anims[] = {
+        {"", 0, 0},
+        {"style_anim_cursor_ms = 120;\nstyle_anim_curve = 2;\n", 120, 2},
+        {"style_anim_cursor_ms = 90000;\nstyle_anim_curve = 9;\n", 1000, 2},
+    };
+    for (i32 i = 0; i < (i32)(sizeof(anims)/sizeof(anims[0])); i += 1){
+        Scratch_Block scratch(app, arena);
+        Arena color_arena = make_arena_system();
+        Color_Table table = make_color_table(app, &color_arena);
+        golden_messages_take(scratch);
+        theme_parse__data(app, scratch, str8_lit("anim.5ed"), SCu8((u8*)anims[i].text), &color_arena, &table);
+        golden_messages_take(scratch);
+        Color_Table saved = active_color_table;
+        active_color_table = table;
+        i32 ms = theme_style(style_anim_cursor_ms, 0, 1000, -1);
+        i32 curve = theme_style(style_anim_curve, 0, 2, -1);
+        for (i32 kind = 0; kind < 3; kind += 1){
+            // Make the curve of this kind the active one, then walk it.
+            Color_Table with_kind = table;
+            with_kind.arrays[style_anim_curve % table.count] = make_colors(&color_arena, kind);
+            active_color_table = with_kind;
+            f32 prev = theme_ease(0.f);
+            if (prev != 0.f || theme_ease(1.f) != 1.f){
+                GOLDEN_FAIL("anim curve %d: the ends are %.3f and %.3f", kind, prev, theme_ease(1.f));
+            }
+            for (i32 step = 1; step <= 100; step += 1){
+                f32 e = theme_ease(step/100.f);
+                if (e < prev || e < 0.f || e > 1.f){
+                    GOLDEN_FAIL("anim curve %d: goes from %.3f to %.3f at %d", kind, prev, e, step);
+                    break;
+                }
+                prev = e;
+            }
+        }
+        active_color_table = saved;
+        if (ms != anims[i].ms || curve != anims[i].curve){
+            GOLDEN_FAIL("anim case %d: got %d %d, expected %d %d", i, ms, curve, anims[i].ms, anims[i].curve);
+        }
+        linalloc_clear(&color_arena);
+    }
 }
 
 // Parsing a theme from text: the version header, unknown names and bad values.

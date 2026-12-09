@@ -348,13 +348,14 @@ system_wake_up_timer_create(void){
     
     // NOTE(inso): timers created on-demand to avoid file-descriptor exhaustion.
     object->timer.fd = -1;
+    // The tag says what a wake of this timer is (the event loop reads it back).
+    object->timer.epoll_tag = EPOLL_USER_TIMER;
     return object_to_handle(object);
 }
 
 void
 system_wake_up_timer_set(Plat_Handle handle, u32 time_milliseconds){
     Linux_Object* object = handle_to_object(handle);
-    
     if (object->kind == LinuxObjectKind_Timer){
         if(object->timer.fd == -1) {
             object->timer.fd = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);

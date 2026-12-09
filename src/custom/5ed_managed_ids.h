@@ -56,6 +56,9 @@ X(colors, style_cursor_width) \
 X(colors, style_fade_undo_ms) \
 X(colors, style_fade_paste_ms) \
 X(colors, style_fade_reload_ms) \
+X(colors, style_shader_fps) \
+X(colors, style_anim_cursor_ms) \
+X(colors, style_anim_curve) \
 X(attachment, view_rewrite_loc) \
 X(attachment, view_next_rewrite_loc) \
 X(attachment, view_paste_index_loc) \

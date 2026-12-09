@@ -1287,24 +1287,38 @@ theme_tick(Application_Links *app){
             system_dirwatch_close(&theme_watch);
         }
         theme_watch_dir[0] = 0;
-        if (!system_dirwatch_open_depth(dir, 0, &theme_watch)){
+        if (!system_dirwatch_open_depth(dir, 1, &theme_watch)){
             return;
         }
         snprintf(theme_watch_dir, sizeof(theme_watch_dir), "%s", dir);
     }
-    // A write gives one event or a few: the file is read once for all of them.
+    // A write gives one event or a few: the file is read once for all of them. The folder of
+    // the shaders of the theme (the name of the theme file without .5ed, next to it) is watched
+    // too.
+    char shader_dir[8192];
+    snprintf(shader_dir, sizeof(shader_dir), "%s/%.*s", dir, (int)(strlen(base) > 4?strlen(base) - 4:strlen(base)), base);
     b32 changed = false;
+    b32 shaders_changed = false;
     char path[4096];
     char event_dir[4096];
     char event_base[1024];
     while (system_dirwatch_next(&theme_watch, path, sizeof(path))){
         theme_path_split(SCu8((u8*)path), event_dir, sizeof(event_dir), event_base, sizeof(event_base));
-        if (strcmp(event_base, base) == 0){
+        if (strcmp(event_dir, dir) == 0 && strcmp(event_base, base) == 0){
             changed = true;
+        }
+        else if (strcmp(event_dir, shader_dir) == 0 &&
+                 (strcmp(event_base, "ui.frag") == 0 || strcmp(event_base, "post.frag") == 0)){
+            shaders_changed = true;
         }
     }
     if (changed){
         theme_reload_file(app, active);
+    }
+    else if (shaders_changed){
+        Scratch_Block scratch(app);
+        theme_shaders_tick(app, active, true);
+        print_message(app, push_u8_stringf(scratch, "%s: shaders read again\n", shader_dir));
     }
 }
 

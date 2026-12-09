@@ -137,6 +137,9 @@ theme_style_defaults(Color_Table *table, Arena *arena){
         {&style_fade_undo_ms, 330},
         {&style_fade_paste_ms, 667},
         {&style_fade_reload_ms, 1500},
+        {&style_shader_fps, 0},
+        {&style_anim_cursor_ms, 0},
+        {&style_anim_curve, 0},
     };
     for (i32 i = 0; i < (i32)(sizeof(defaults)/sizeof(defaults[0])); i += 1){
         u64 id = *defaults[i].id;
