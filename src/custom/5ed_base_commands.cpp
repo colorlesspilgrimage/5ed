@@ -1,17 +1,14 @@
-// Base commands such as inserting characters, and moving the cursor, which work even without the default 5ed framework.
-
 function void
 write_text(Application_Links *app, String_Const_u8 insert){
     if (insert.str != 0 && insert.size > 0){
         View_ID view = get_active_view(app, Access_ReadWriteVisible);
         if_view_has_highlighted_range_delete_range(app, view);
-        
+
         i64 pos = view_get_cursor_pos(app, view);
         pos = view_get_character_legal_pos_from_pos(app, view, pos);
-        
+
         Buffer_ID buffer = view_get_buffer(app, view, Access_ReadWriteVisible);
-        
-        // NOTE(allen): consecutive inserts merge logic
+
         History_Record_Index first_index = buffer_history_get_current_state_index(app, buffer);
         b32 do_merge = false;
         if (insert.str[0] != '\n'){
@@ -33,17 +30,14 @@ write_text(Application_Links *app, String_Const_u8 insert){
                 }
             }
         }
-        
-        // NOTE(allen): perform the edit
+
         b32 edit_success = buffer_replace_range(app, buffer, Ii64(pos), insert);
-        
-        // NOTE(allen): finish merging records if necessary
+
         if (do_merge){
             History_Record_Index last_index = buffer_history_get_current_state_index(app, buffer);
             buffer_history_merge_record_range(app, buffer, first_index, last_index, RecordMergeFlag_StateInRange_MoveStateForward);
         }
-        
-        // NOTE(allen): finish updating the cursor
+
         if (edit_success){
             view_set_cursor_and_preferred_x(app, view, seek_pos(pos + insert.size));
         }
@@ -137,8 +131,6 @@ current_view_boundary_delete(Application_Links *app, Scan_Direction direction, B
     buffer_replace_range(app, buffer, range, string_u8_empty);
 }
 
-// NOTE: A command that calls func with a scan direction and a boundary list
-// made of the remaining arguments.
 #define BOUNDARY_COMMAND(name, func, direction, ...) \
 CUSTOM_COMMAND_SIG(name){ \
     Scratch_Block scratch(app); \
@@ -264,7 +256,7 @@ move_vertical_pixels(Application_Links *app, f32 pixels){
 }
 
 internal void
-move_vertical_lines(Application_Links *app, View_ID /*view*/, i64 lines){
+move_vertical_lines(Application_Links *app, View_ID , i64 lines){
     if (lines > 0){
         for (i64 i = 0; i < lines; i += 1){
             move_vertical_pixels(app, 1.f);
@@ -289,7 +281,6 @@ get_page_jump(Application_Links *app, View_ID view){
     return(rect_height(region)*.9f);
 }
 
-// NOTE: Moves the cursor of the active view by a number of lines.
 #define MOVE_LINES_COMMAND(name, lines) \
 CUSTOM_COMMAND_SIG(name){ \
     move_vertical_lines(app, (lines)); \
@@ -344,7 +335,6 @@ seek_blank_line(Application_Links *app, Scan_Direction direction, Position_Withi
     no_mark_snap_to_cursor_if_shift(app, view);
 }
 
-// NOTE: Moves the cursor to the next blank line in a direction.
 #define SEEK_BLANK_LINE_COMMAND(name, direction, position) \
 CUSTOM_COMMAND_SIG(name){ \
     seek_blank_line(app, (direction), (position)); \
@@ -357,7 +347,6 @@ SEEK_BLANK_LINE_COMMAND(move_down_to_blank_line_skip_whitespace, Scan_Forward, P
 SEEK_BLANK_LINE_COMMAND(move_up_to_blank_line_end, Scan_Backward, PositionWithinLine_End)
 SEEK_BLANK_LINE_COMMAND(move_down_to_blank_line_end, Scan_Forward, PositionWithinLine_End)
 
-// NOTE: Moves the cursor of the active view by a number of characters.
 #define MOVE_CHARACTER_COMMAND(name, delta) \
 CUSTOM_COMMAND_SIG(name){ \
     View_ID view = get_active_view(app, Access_ReadVisible); \
@@ -434,7 +423,7 @@ clean_all_lines_buffer(Application_Links *app, Buffer_ID buffer, Clean_All_Lines
     Scratch_Block scratch(app);
     Batch_Edit *batch_first = 0;
     Batch_Edit *batch_last = 0;
-    
+
     i64 line_count = buffer_get_line_count(app, buffer);
     for (i64 line_number = 1; line_number <= line_count; line_number += 1){
         i64 line_start = get_line_side_pos(app, buffer, line_number, Side_Min);
@@ -469,11 +458,11 @@ clean_all_lines_buffer(Application_Links *app, Buffer_ID buffer, Clean_All_Lines
                         break;
                     }
                 }
-                
+
                 if (mode == CleanAllLinesMode_RemoveBlankLines || start_offset > 0){
                     i64 start = start_offset + line_start;
                     i64 end   = end_offset   + line_start;
-                    
+
                     Batch_Edit *batch = push_array(scratch, Batch_Edit, 1);
                     sll_queue_push(batch_first, batch_last, batch);
                     batch->edit.text = SCu8();
@@ -482,13 +471,12 @@ clean_all_lines_buffer(Application_Links *app, Buffer_ID buffer, Clean_All_Lines
             }
         }
     }
-    
+
     if (batch_first != 0){
         buffer_batch_edit(app, buffer, batch_first);
     }
 }
 
-// NOTE: Cleans the lines of the active buffer in a clean mode.
 #define CLEAN_LINES_COMMAND(name, mode) \
 CUSTOM_COMMAND_SIG(name){ \
     View_ID view = get_active_view(app, Access_ReadWriteVisible); \
@@ -512,7 +500,6 @@ CUSTOM_COMMAND_SIG(close_panel)
     view_close(app, view);
 }
 
-// NOTE: Sets a setting of the active view.
 #define VIEW_SETTING_COMMAND(name, setting, value) \
 CUSTOM_COMMAND_SIG(name){ \
     View_ID view = get_active_view(app, Access_Always); \
@@ -543,7 +530,7 @@ CUSTOM_COMMAND_SIG(set_face_size)
     Buffer_ID buffer = view_get_buffer(app, view, Access_Always);
     Face_ID face_id = get_face_id(app, buffer);
     Face_Description description = get_face_description(app, face_id);
-    
+
     Query_Bar_Group group(app);
     u8 string_space[256];
     Query_Bar bar = {};
@@ -581,7 +568,7 @@ CUSTOM_COMMAND_SIG(set_face_size_this_buffer)
     View_ID view = get_active_view(app, Access_Always);
     Buffer_ID buffer = view_get_buffer(app, view, Access_Always);
     Face_ID face_id = get_face_id(app, buffer);
-    
+
     b32 is_shared = false;
     for (Buffer_ID buf_it = get_buffer_next(app, 0, Access_Always);
          buf_it != 0;
@@ -594,7 +581,7 @@ CUSTOM_COMMAND_SIG(set_face_size_this_buffer)
             is_shared = true;
         }
     }
-    
+
     if (is_shared){
         Face_Description description = get_face_description(app, face_id);
         face_id = try_create_new_face(app, &description);
@@ -602,7 +589,7 @@ CUSTOM_COMMAND_SIG(set_face_size_this_buffer)
             buffer_set_face(app, buffer, face_id);
         }
     }
-    
+
     set_face_size(app);
 }
 
@@ -681,35 +668,35 @@ isearch(Application_Links *app, Scan_Direction start_scan, i64 first_pos,
     if (!api_file(app, buffer)){
         return;
     }
-    
+
     i64 buffer_size = buffer_get_size(app, buffer);
-    
+
     Query_Bar_Group group(app);
     Query_Bar bar = {};
     if (start_query_bar(app, &bar, 0) == 0){
         return;
     }
-    
+
     Vec2_f32 old_margin = {};
     Vec2_f32 old_push_in = {};
     view_get_camera_bounds(app, view, &old_margin, &old_push_in);
-    
+
     Vec2_f32 margin = old_margin;
     margin.y = clamp_bot(200.f, margin.y);
     view_set_camera_bounds(app, view, margin, old_push_in);
-    
+
     Scan_Direction scan = start_scan;
     i64 pos = first_pos;
-    
+
     u8 bar_string_space[256];
     bar.string = SCu8(bar_string_space, query_init.size);
     block_copy(bar.string.str, query_init.str, query_init.size);
-    
+
     String_Const_u8 isearch_str = string_u8_litexpr("I-Search: ");
     String_Const_u8 rsearch_str = string_u8_litexpr("Reverse-I-Search: ");
-    
+
     u64 match_size = bar.string.size;
-    
+
     User_Input in = {};
     for (;;){
         switch (scan){
@@ -723,14 +710,14 @@ isearch(Application_Links *app, Scan_Direction start_scan, i64 first_pos,
             }break;
         }
         isearch__update_highlight(app, view, Ii64_size(pos, match_size));
-        
+
         in = get_next_input(app, EventPropertyGroup_Any, EventProperty_Escape);
         if (in.abort){
             break;
         }
-        
+
         String_Const_u8 string = to_writable(&in);
-        
+
         b32 string_change = false;
         if (match_key_code(&in, KeyCode_Return) ||
             match_key_code(&in, KeyCode_Tab)){
@@ -766,7 +753,7 @@ isearch(Application_Links *app, Scan_Direction start_scan, i64 first_pos,
                 }
             }
         }
-        
+
         b32 do_scan_action = false;
         b32 do_scroll_wheel = false;
         Scan_Direction change_scan = scan;
@@ -782,7 +769,6 @@ isearch(Application_Links *app, Scan_Direction start_scan, i64 first_pos,
                 do_scan_action = true;
             }
             else{
-                // NOTE(allen): is the user trying to execute another command?
                 View_Context ctx = view_current_context(app, view);
                 Mapping *mapping = ctx.mapping;
                 Command_Map *map = mapping_get_map(mapping, ctx.map_id);
@@ -812,7 +798,7 @@ isearch(Application_Links *app, Scan_Direction start_scan, i64 first_pos,
                 }
             }
         }
-        
+
         if (string_change){
             switch (scan){
                 case Scan_Forward:
@@ -824,7 +810,7 @@ isearch(Application_Links *app, Scan_Direction start_scan, i64 first_pos,
                         match_size = bar.string.size;
                     }
                 }break;
-                
+
                 case Scan_Backward:
                 {
                     i64 new_pos = 0;
@@ -848,7 +834,7 @@ isearch(Application_Links *app, Scan_Direction start_scan, i64 first_pos,
                         match_size = bar.string.size;
                     }
                 }break;
-                
+
                 case Scan_Backward:
                 {
                     i64 new_pos = 0;
@@ -864,9 +850,9 @@ isearch(Application_Links *app, Scan_Direction start_scan, i64 first_pos,
             mouse_wheel_scroll(app);
         }
     }
-    
+
     view_disable_highlight_range(app, view);
-    
+
     if (in.abort){
         u64 size = bar.string.size;
         size = clamp_top(size, sizeof(previous_isearch_query) - 1);
@@ -874,7 +860,7 @@ isearch(Application_Links *app, Scan_Direction start_scan, i64 first_pos,
         previous_isearch_query[size] = 0;
         view_set_cursor_and_preferred_x(app, view, seek_pos(first_pos));
     }
-    
+
     view_set_camera_bounds(app, view, old_margin, old_push_in);
 }
 
@@ -896,7 +882,6 @@ isearch_identifier(Application_Links *app, Scan_Direction scan){
     isearch(app, scan, range.first, query);
 }
 
-// NOTE: An incremental search command: func is isearch or isearch_identifier.
 #define SEARCH_COMMAND(name, func, direction) \
 CUSTOM_COMMAND_SIG(name){ \
     func(app, (direction)); \
@@ -920,13 +905,13 @@ query_user_replace_pair(Application_Links *app, Arena *arena){
     replace->prompt = string_u8_litexpr("Replace: ");
     replace->string = SCu8(replace_space, (u64)0);
     replace->string_capacity = KB(1);
-    
+
     Query_Bar *with = push_array(arena, Query_Bar, 1);
     u8 *with_space = push_array(arena, u8, KB(1));
     with->prompt = string_u8_litexpr("With: ");
     with->string = SCu8(with_space, (u64)0);
     with->string_capacity = KB(1);
-    
+
     String_Pair result = {};
     if (query_user_string(app, replace) && replace->string.size != 0 && query_user_string(app, with)){
         result.valid = true;
@@ -936,8 +921,6 @@ query_user_replace_pair(Application_Links *app, Arena *arena){
     return(result);
 }
 
-// NOTE(allen): This is a bit of a hacky setup because of Query_Bar lifetimes.  This must be
-// called as the last operation of a command.
 internal void
 replace_in_range_query_user(Application_Links *app, Buffer_ID buffer, Range_i64 range){
     Scratch_Block scratch(app);
@@ -967,7 +950,7 @@ CUSTOM_COMMAND_SIG(replace_in_buffer)
 CUSTOM_COMMAND_SIG(replace_in_all_buffers)
 {
     global_history_adjust_edit_grouping_counter(&api_models(app)->global_history, 1);
-    
+
     Scratch_Block scratch(app);
     Query_Bar_Group group(app);
     String_Pair pair = query_user_replace_pair(app, scratch);
@@ -977,7 +960,7 @@ CUSTOM_COMMAND_SIG(replace_in_all_buffers)
         Range_i64 range = buffer_range(app, buffer);
         replace_in_range(app, buffer, range, pair.a, pair.b);
     }
-    
+
     global_history_adjust_edit_grouping_counter(&api_models(app)->global_history, -1);
 }
 
@@ -985,17 +968,17 @@ function void
 query_replace_base(Application_Links *app, View_ID view, Buffer_ID buffer_id, i64 pos, String_Const_u8 r, String_Const_u8 w){
     i64 new_pos = 0;
     seek_string_forward(app, buffer_id, pos - 1, 0, r, &new_pos);
-    
+
     User_Input in = {};
     for (;;){
         Range_i64 match = Ii64(new_pos, new_pos + r.size);
         isearch__update_highlight(app, view, match);
-        
+
         in = get_next_input(app, EventProperty_AnyKey, EventProperty_MouseButton);
         if (in.abort || match_key_code(&in, KeyCode_Escape) || !is_unmodified_key(&in.event)){
             break;
         }
-        
+
         i64 size = buffer_get_size(app, buffer_id);
         if (match.max <= size &&
             (match_key_code(&in, KeyCode_Y) ||
@@ -1007,16 +990,16 @@ query_replace_base(Application_Links *app, View_ID view, Buffer_ID buffer_id, i6
         else{
             pos = match.max;
         }
-        
+
         seek_string_forward(app, buffer_id, pos, 0, r, &new_pos);
     }
-    
+
     view_disable_highlight_range(app, view);
-    
+
     if (in.abort){
         return;
     }
-    
+
     view_set_cursor_and_preferred_x(app, view, seek_pos(pos));
 }
 
@@ -1026,29 +1009,29 @@ query_replace_parameter(Application_Links *app, String_Const_u8 replace_str, i64
     Query_Bar replace = {};
     replace.prompt = string_u8_litexpr("Replace: ");
     replace.string = replace_str;
-    
+
     if (add_replace_query_bar){
         start_query_bar(app, &replace, 0);
     }
-    
+
     Query_Bar with = {};
     u8 with_space[1024];
     with.prompt = string_u8_litexpr("With: ");
     with.string = SCu8(with_space, (u64)0);
     with.string_capacity = sizeof(with_space);
-    
+
     if (query_user_string(app, &with)){
         String_Const_u8 r = replace.string;
         String_Const_u8 w = with.string;
-        
+
         View_ID view = get_active_view(app, Access_ReadVisible);
         Buffer_ID buffer = view_get_buffer(app, view, Access_ReadVisible);
         i64 pos = start_pos;
-        
+
         Query_Bar bar = {};
         bar.prompt = string_u8_litexpr("Replace? (y)es, (n)ext, (esc)\n");
         start_query_bar(app, &bar, 0);
-        
+
         query_replace_base(app, view, buffer, pos, r, w);
     }
 }
@@ -1108,7 +1091,7 @@ CUSTOM_COMMAND_SIG(jump_to_last_point)
     if (view != 0){
         Buffer_ID buffer = view_get_buffer(app, view, Access_Always);
         i64 pos = view_get_cursor_pos(app, view);
-        
+
         for (;;){
             Buffer_ID stack_buffer = 0;
             i64 stack_pos = 0;
@@ -1164,14 +1147,14 @@ CUSTOM_COMMAND_SIG(delete_file_query)
                             delete_file_base(app, file_name, buffer);
                             cancelled = true;
                         }break;
-                        
+
                         case KeyCode_Shift:
                         case KeyCode_Control:
                         case KeyCode_Alt:
                         case KeyCode_Command:
                         case KeyCode_CapsLock:
                         {}break;
-                        
+
                         default:
                         {
                             cancelled = true;
@@ -1187,12 +1170,11 @@ CUSTOM_COMMAND_SIG(save_to_query)
 {
     View_ID view = get_active_view(app, Access_Always);
     Buffer_ID buffer = view_get_buffer(app, view, Access_Always);
-    
+
     Scratch_Block scratch(app);
     Query_Bar_Group group(app);
     String_Const_u8 buffer_name = push_buffer_unique_name(app, scratch, buffer);
-    
-    // Query the user
+
     u8 name_space[4096];
     Query_Bar bar = {};
     bar.prompt = push_u8_stringf(scratch, "Save '%.*s' to: ", string_expand(buffer_name));
@@ -1219,12 +1201,11 @@ CUSTOM_COMMAND_SIG(rename_file_query)
 {
     View_ID view = get_active_view(app, Access_Always);
     Buffer_ID buffer = view_get_buffer(app, view, Access_Always);
-    
+
     Scratch_Block scratch(app);
-    
+
     String_Const_u8 file_name = push_buffer_file_name(app, scratch, buffer);
     if (file_name.size > 0){
-        // Query the user
         Query_Bar_Group group(app);
         String_Const_u8 front = string_front_of_path(file_name);
         u8 name_space[4096];
@@ -1233,7 +1214,6 @@ CUSTOM_COMMAND_SIG(rename_file_query)
         bar.string = SCu8(name_space, (u64)0);
         bar.string_capacity = sizeof(name_space);
         if (query_user_string(app, &bar) && bar.string.size != 0){
-            // TODO(allen): There should be a way to say, "detach a buffer's file" and "attach this file to a buffer"
             List_String_Const_u8 new_file_name_list = {};
             string_list_push(scratch, &new_file_name_list, string_remove_front_of_path(file_name));
             string_list_push(scratch, &new_file_name_list, bar.string);
@@ -1252,20 +1232,19 @@ CUSTOM_COMMAND_SIG(rename_file_query)
 CUSTOM_COMMAND_SIG(make_directory_query)
 {
     Scratch_Block scratch(app);
-    
+
     String_Const_u8 hot = push_hot_directory(app, scratch);
-    
-    // Query the user
+
     Query_Bar_Group group(app);
     u8 name_space[4096];
     Query_Bar bar = {};
     bar.prompt = push_u8_stringf(scratch, "Make directory at '%.*s': ", string_expand(hot));
     bar.string = SCu8(name_space, (u64)0);
     bar.string_capacity = sizeof(name_space);
-    
+
     if (!query_user_string(app, &bar)) return;
     if (bar.string.size == 0) return;
-    
+
     String_Const_u8 cmd = push_u8_stringf(scratch, "mkdir %.*s", string_expand(bar.string));
     exec_system_command(app, 0, buffer_identifier(0), hot, cmd, 0);
 }
@@ -1280,7 +1259,6 @@ current_view_move_line(Application_Links *app, Scan_Direction direction){
     view_set_cursor_and_preferred_x(app, view, seek_pos(pos));
 }
 
-// NOTE: Swaps the cursor line with the line above or below it.
 #define MOVE_LINE_COMMAND(name, direction) \
 CUSTOM_COMMAND_SIG(name){ \
     current_view_move_line(app, (direction)); \
@@ -1326,22 +1304,22 @@ CUSTOM_COMMAND_SIG(open_file_in_quotes)
     Buffer_ID buffer = view_get_buffer(app, view, Access_ReadVisible);
     if (api_file(app, buffer)){
         Scratch_Block scratch(app);
-        
+
         i64 pos = view_get_cursor_pos(app, view);
-        
+
         Range_i64 range = enclose_boundary(app, buffer, Ii64(pos), boundary_inside_quotes);
-        
+
         String_Const_u8 quoted_name = push_buffer_range(app, scratch, buffer, range);
-        
+
         String_Const_u8 file_name = push_buffer_file_name(app, scratch, buffer);
         String_Const_u8 path = string_remove_last_folder(file_name);
-        
+
         if (character_is_slash(string_get_character(path, path.size - 1))){
             path = string_chop(path, 1);
         }
-        
+
         String_Const_u8 new_file_name = push_u8_stringf(scratch, "%.*s/%.*s", string_expand(path), string_expand(quoted_name));
-        
+
         view = get_next_view_looped_primary_panels(app, view, Access_Always);
         if (view != 0){
             if (view_open_file(app, view, new_file_name, true)){
@@ -1378,7 +1356,7 @@ get_cpp_matching_file(Application_Links *app, Buffer_ID buffer, Buffer_ID *buffe
             new_extensions[0] = string_u8_litexpr("cpp");
             new_extensions_count = 1;
         }
-        
+
         String_Const_u8 file_without_extension = string_file_without_extension(file_name);
         for (i32 i = 0; i < new_extensions_count; i += 1){
             Temp_Memory temp = begin_temp(scratch);
@@ -1390,7 +1368,7 @@ get_cpp_matching_file(Application_Links *app, Buffer_ID buffer, Buffer_ID *buffe
             }
             end_temp(temp);
         }
-        
+
         if (!result && new_extensions_count > 0){
             String_Const_u8 new_file_name = push_u8_stringf(scratch, "%.*s.%.*s", string_expand(file_without_extension), string_expand(new_extensions[0]));
             if (open_file(app, buffer_out, new_file_name, false, false)){
@@ -1398,7 +1376,7 @@ get_cpp_matching_file(Application_Links *app, Buffer_ID buffer, Buffer_ID *buffe
             }
         }
     }
-    
+
     return(result);
 }
 
@@ -1433,15 +1411,15 @@ CUSTOM_COMMAND_SIG(swap_panels)
     for (;parent != 0;){
         Panel_ID child_1 = panel_get_child(app, parent, Side_Min);
         Panel_ID child_2 = panel_get_child(app, parent, Side_Max);
-        
+
         View_ID view_1 = panel_get_view(app, child_1, Access_Always);
         View_ID view_2 = panel_get_view(app, child_2, Access_Always);
-        
+
         if (!view_get_is_passive(app, view_1) && !view_get_is_passive(app, view_2)){
             panel_swap_children(app, parent);
             break;
         }
-        
+
         parent = panel_get_parent(app, parent);
     }
 }
@@ -1487,7 +1465,7 @@ CUSTOM_COMMAND_SIG(reopen)
 }
 
 internal i64
-record_get_new_cursor_position_undo(Application_Links */*app*/, Buffer_ID /*buffer_id*/, History_Record_Index /*index*/, Record_Info record){
+record_get_new_cursor_position_undo(Application_Links *, Buffer_ID , History_Record_Index , Record_Info record){
     i64 new_edit_position = record.pos_before_edit;
     return(new_edit_position);
 }
@@ -1545,12 +1523,12 @@ CUSTOM_COMMAND_SIG(undo)
     View_ID view = get_active_view(app, Access_ReadWriteVisible);
     Buffer_ID buffer = view_get_buffer(app, view, Access_ReadWriteVisible);
     undo__flush_fades(app, buffer);
-    
+
     History_Record_Index current = buffer_history_get_current_state_index(app, buffer);
     if (current > 0){
         Record_Info record = buffer_history_get_record_info(app, buffer, current);
         i64 new_position = record_get_new_cursor_position_undo(app, buffer, current, record);
-        
+
         b32 do_immedite_undo = true;
         f32 undo_fade_time = theme_fade_seconds(style_fade_undo_ms);
         b32 enable_undo_fade_out = def_get_config_b32(vars_save_string_lit("enable_undo_fade_out"));
@@ -1577,7 +1555,7 @@ CUSTOM_COMMAND_SIG(undo)
                 }
             }
         }
-        
+
         if (do_immedite_undo){
             buffer_history_set_current_state_index(app, buffer, current - 1);
             if (record.single_string_backward.size > 0){
@@ -1588,7 +1566,7 @@ CUSTOM_COMMAND_SIG(undo)
                 }
             }
         }
-        
+
         view_set_cursor_and_preferred_x(app, view, seek_pos(new_position));
     }
 }
@@ -1598,15 +1576,15 @@ CUSTOM_COMMAND_SIG(redo)
     View_ID view = get_active_view(app, Access_ReadWriteVisible);
     Buffer_ID buffer = view_get_buffer(app, view, Access_ReadWriteVisible);
     undo__flush_fades(app, buffer);
-    
+
     History_Record_Index current = buffer_history_get_current_state_index(app, buffer);
     History_Record_Index max_index = buffer_history_get_max_record_index(app, buffer);
     if (current < max_index){
         Record_Info record = buffer_history_get_record_info(app, buffer, current);
         i64 new_position = record_get_new_cursor_position_redo(app, buffer, current + 1, record);
-        
+
         buffer_history_set_current_state_index(app, buffer, current + 1);
-        
+
         if (record.single_string_forward.size > 0){
             Range_i64 range = Ii64_size(record.single_first, record.single_string_forward.size);
             ARGB_Color color = fcolor_resolve(fcolor_id(defcolor_undo));
@@ -1615,13 +1593,11 @@ CUSTOM_COMMAND_SIG(redo)
                 buffer_post_fade(app, buffer, undo_fade_time, range, color);
             }
         }
-        
+
         view_set_cursor_and_preferred_x(app, view, seek_pos(new_position));
     }
 }
 
-// The index of the record that the next undo (redo) step of buffer applies,
-// or 0 when there is none.
 function History_Record_Index
 undo_redo_record_index(Application_Links *app, Buffer_ID buffer, b32 redo){
     History_Record_Index index = buffer_history_get_current_state_index(app, buffer);
@@ -1631,7 +1607,6 @@ undo_redo_record_index(Application_Links *app, Buffer_ID buffer, b32 redo){
     return(index);
 }
 
-// Undo (redo) the most recent (oldest) edit number in every buffer that has it.
 function void
 undo_redo_all_buffers(Application_Links *app, b32 redo){
     Scratch_Block scratch(app);
@@ -1639,7 +1614,7 @@ undo_redo_all_buffers(Application_Links *app, b32 redo){
     Buffer_ID first_buffer_match = 0;
     Buffer_ID last_buffer_match = 0;
     i32 match_count = 0;
-    
+
     for (Buffer_ID buffer = get_buffer_next(app, 0, Access_Always);
          buffer != 0;
          buffer = get_buffer_next(app, buffer, Access_Always)){
@@ -1658,11 +1633,11 @@ undo_redo_all_buffers(Application_Links *app, b32 redo){
             }
         }
     }
-    
+
     Buffer_ID *match_buffers = push_array(scratch, Buffer_ID, match_count);
     i64 *new_positions = push_array(scratch, i64, match_count);
     match_count = 0;
-    
+
     for (Buffer_ID buffer = first_buffer_match;
          buffer != 0;
          buffer = get_buffer_next(app, buffer, Access_Always)){
@@ -1696,11 +1671,10 @@ undo_redo_all_buffers(Application_Links *app, b32 redo){
             break;
         }
     }
-    
+
     view_buffer_set(app, match_buffers, new_positions, match_count);
 }
 
-// NOTE: Undo or redo across all buffers.
 #define UNDO_REDO_ALL_COMMAND(name, redo) \
 CUSTOM_COMMAND_SIG(name){ \
     undo_redo_all_buffers(app, (redo)); \
@@ -1714,7 +1688,6 @@ CUSTOM_COMMAND_SIG(open_in_other)
     change_active_panel_send_command(app, interactive_open_or_new);
 }
 
-// Shows the lines that a reload changed, for a short time.
 function void
 reload_mark_changed(Application_Links *app, Buffer_ID buffer, Range_i64 changed){
     if (changed.max > changed.min){
@@ -1739,7 +1712,6 @@ CUSTOM_COMMAND_SIG(default_file_externally_modified)
             print_message(app, push_u8_stringf(scratch, "Modified externally: %.*s\n", string_expand(name)));
         }
         else if (HasFlag(dirty, DirtyState_UnsavedChanges)){
-            // Never overwrite edits that are not saved. The buffer keeps its text and the "!" mark.
             print_message(app, push_u8_stringf(scratch,
                                                "Modified externally, and it has unsaved changes, so it was not reloaded: %.*s. "
                                                "reload_from_disk takes the file on disk, and undo brings your text back.\n",

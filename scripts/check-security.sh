@@ -1,7 +1,4 @@
 #!/bin/bash
-# Security checks for the check scripts and the 5ed start sequence.
-# Usage: check-security.sh <source root> <build dir>
-# The build dir must hold the 5ed executable.
 set -eu
 
 if [ "$#" -ne 2 ]; then
@@ -33,9 +30,6 @@ for need in 5ed; do
     fi
 done
 
-# 1. no-fixed-tmp-names
-# A fixed name in /tmp can be a symlink from another user.
-# Skip this file. Its text holds the pattern that this check finds.
 : > "$work/tmp.txt"
 for script in "$ROOT"/scripts/*.sh; do
     [ "$(basename "$script")" = "check-security.sh" ] && continue
@@ -48,11 +42,6 @@ else
     pass "no-fixed-tmp-names"
 fi
 
-# 2. no-user-library-load
-# 5ed must not load a library from $HOME/.5ed or from -d or -D.
-# That folder is not a config path. A file there can be untrusted.
-# No Wayland display is set, so 5ed stops at the window step.
-# The message shows that 5ed passed the library load.
 lib_src="$work/evil.cpp"
 cat > "$lib_src" <<'EOF'
 #include <fcntl.h>
@@ -81,8 +70,6 @@ else
     for args in "" "-d other.so" "-D other.so"; do
         case_no=$((case_no + 1))
         marker="$work/marker-$case_no"
-        # Word splitting of $args is intended.
-        # shellcheck disable=SC2086
         (cd "$lib_home" && env -i PATH="$PATH" HOME="$lib_home" EVIL_MARKER="$marker" \
             timeout 20 "$BUILD/5ed" $args > "$work/run-$case_no.txt" 2>&1) || true
         if [ -e "$marker" ]; then

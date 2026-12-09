@@ -1,7 +1,4 @@
 #!/bin/bash
-# Regression tests for scripts/check-security.sh.
-# Usage: scripts/test-check-security.sh <source-root> <build-dir>
-# The build dir must hold a finished build.
 set -u
 
 if [ "$#" -ne 2 ]; then
@@ -24,7 +21,6 @@ fail_test() {
     fail=1
 }
 
-# Split the path so this file has no fixed scratch name.
 fixed_name="/tm""p/5ed-fixed-name.txt"
 
 "$ROOT/scripts/check-security.sh" "$ROOT" "$BUILD" > "$WORK/out.txt" 2>&1 || true
@@ -35,7 +31,6 @@ else
     cat "$WORK/out.txt"
 fi
 
-# A fixed scratch name in a script must give a FAIL line.
 for script in check-structure.sh check-commands.sh test-check-structure.sh test-check-security.sh; do
     copy=$WORK/copy
     rm -rf "$copy"

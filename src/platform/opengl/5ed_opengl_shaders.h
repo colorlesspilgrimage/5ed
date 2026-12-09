@@ -1,16 +1,3 @@
-/*
- * The shaders of 5ed and the code that builds a program from sources.
- *
- * The renderer (5ed_opengl_render.cpp) and the shader check (tests/5ed_shader_test.cpp) include
- * this file, so both build programs the same way. Include it after GL/gl.h and after
- * platform/opengl/5ed_opengl_load.h. It needs nothing from the base layer.
- *
- * A theme can replace the fragment shader of the pass that draws rectangles and text (ui) and
- * can add a pass over the finished frame (post). A theme shader is a whole GLSL 3.30 core source
- * with its own #version line, so the line numbers of the driver's messages are the lines of the
- * file. docs/themes.md lists what a shader gets.
- */
-
 #ifndef FIVEED_OPENGL_SHADERS_H
 #define FIVEED_OPENGL_SHADERS_H
 
@@ -79,8 +66,6 @@ static const char *gl__fragment = R"foo(
         }
         )foo";
 
-// The vertex shader of the pass over the finished frame: one triangle that covers the window.
-// uv is 0,0 at the bottom left and 1,1 at the top right.
 static const char *gl__post_vertex = R"foo(#version 330 core
         out vec2 uv;
         void main(void)
@@ -113,7 +98,6 @@ struct GL_Program{
 #undef GetUniformLocation
 };
 
-// The uniforms of a post shader.
 struct GL_Post_Program{
     GLuint program;
     GLint frame;
@@ -121,9 +105,6 @@ struct GL_Post_Program{
     GLint time;
 };
 
-// Compiles and links the sources. On success it returns true and the program. On failure it
-// returns false, the log of the driver is in log (at most log_size bytes, with a final 0) and
-// nothing is left allocated.
 static bool
 gl_build_program(const char *const *vertex_sources, int vertex_count,
                  const char *const *fragment_sources, int fragment_count,
@@ -134,20 +115,19 @@ gl_build_program(const char *const *vertex_sources, int vertex_count,
     GLuint vertex_shader = glCreateShader(GL_VERTEX_SHADER);
     glShaderSource(vertex_shader, vertex_count, vertex_sources, 0);
     glCompileShader(vertex_shader);
-    
+
     GLuint fragment_shader = glCreateShader(GL_FRAGMENT_SHADER);
     glShaderSource(fragment_shader, fragment_count, fragment_sources, 0);
     glCompileShader(fragment_shader);
-    
+
     GLuint program = glCreateProgram();
     glAttachShader(program, vertex_shader);
     glAttachShader(program, fragment_shader);
     glLinkProgram(program);
-    
+
     GLint success = 0;
     glGetProgramiv(program, GL_LINK_STATUS, &success);
     if (!success && log_size > 0){
-        // The messages of the three steps, one after the other.
         GLsizei used = 0;
         GLsizei got = 0;
         glGetShaderInfoLog(vertex_shader, log_size - 1, &got, log);

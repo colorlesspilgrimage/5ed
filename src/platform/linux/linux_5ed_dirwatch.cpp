@@ -1,14 +1,3 @@
-// A recursive watch for the agent panes: which text files under a directory were written, so the
-// editor can open the ones the agent made. It uses inotify. The inotify descriptor is in the main
-// epoll set, so a write wakes a step.
-//
-// Not watched: directories whose names start with '.', node_modules and __pycache__, and
-// directories below 32 levels. At most DIRWATCH_MAX_DIRS directories are watched; then
-// `truncated` is set. Reported: regular text files (no NUL in the first 8 KB, at most 2 MB) whose
-// names do not start with '.' and do not end with '~', when a program closes them after writing
-// or moves them into a watched directory. A directory that appears is scanned, since the program
-// can write into it before the watch is on.
-
 #include <sys/inotify.h>
 #include <dirent.h>
 #include <sys/stat.h>
@@ -60,7 +49,6 @@ dirwatch_push_pending(Dir_Watch *watch, char *path){
     watch->pending_count += 1;
 }
 
-// Watches path and the directories below it. With report_files, the text files found are queued.
 function void
 dirwatch_add(Dir_Watch *watch, char *path, i32 depth, b32 report_files){
     if (watch->count >= DIRWATCH_MAX_DIRS){
@@ -77,7 +65,6 @@ dirwatch_add(Dir_Watch *watch, char *path, i32 depth, b32 report_files){
         watch->dirs = (char**)realloc(watch->dirs, sizeof(char*)*(size_t)cap);
         watch->cap = cap;
     }
-    // inotify gives the same descriptor for a directory that is already watched.
     for (i32 i = 0; i < watch->count; i += 1){
         if (watch->wds[i] == wd){
             free(watch->dirs[i]);
@@ -131,8 +118,6 @@ system_dirwatch_free_lists(Dir_Watch *watch){
     free(watch->pending);
 }
 
-// Starts watching root and the directories below it, down to max_depth levels (0 is the root
-// alone). Returns false when inotify is not available or root cannot be watched.
 b32
 system_dirwatch_open_depth(char *root, i32 max_depth, Dir_Watch *out){
     block_zero_struct(out);
@@ -162,8 +147,6 @@ system_dirwatch_open(char *root, Dir_Watch *out){
     return(system_dirwatch_open_depth(root, DIRWATCH_MAX_DEPTH, out));
 }
 
-// Gives the path of the next text file that was written, without waiting. Returns false when
-// there is none now. Call it until it returns false: the epoll event is edge triggered.
 b32
 system_dirwatch_next(Dir_Watch *watch, char *path, u32 max){
     if (!watch->active){

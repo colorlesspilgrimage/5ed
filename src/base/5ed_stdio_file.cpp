@@ -1,5 +1,3 @@
-// Basic helpers for C std file handling.
-
 #include <stdio.h>
 
 String_Const_u8

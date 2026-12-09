@@ -1,5 +1,3 @@
-// Abstract model for the describing the characters of a buffer.
-
 #if !defined(FRED_BUFFER_MODEL_H)
 #define FRED_BUFFER_MODEL_H
 

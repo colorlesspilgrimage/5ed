@@ -1,5 +1,3 @@
-// Dynamic variable system.
-
 internal void
 managed_ids_init(Base_Allocator *allocator, Managed_ID_Set *set){
     set->arena = make_arena(allocator, KB(4), 8);
@@ -162,18 +160,16 @@ lifetime__key_as_data(Lifetime_Key *key){
 
 internal void
 lifetime__free_key(Lifetime_Allocator *lifetime_allocator, Lifetime_Key *key, Lifetime_Object *skip_object){
-    // Deinit
     dynamic_workspace_free(lifetime_allocator, &key->dynamic_workspace);
-    
-    // Remove From Objects
+
     i32 count = key->count;
     Lifetime_Object **object_ptr = key->members;
     for (i32 i = 0; i < count; i += 1, object_ptr += 1){
         if (*object_ptr == skip_object) continue;
-        
+
         Lifetime_Key_Ref_Node *delete_point_node = 0;
         i32 delete_point_i = 0;
-        
+
         i32 key_i = 0;
         Lifetime_Object *object = *object_ptr;
         for (Lifetime_Key_Ref_Node *node = object->key_node_first;
@@ -190,21 +186,20 @@ lifetime__free_key(Lifetime_Allocator *lifetime_allocator, Lifetime_Key *key, Li
             key_i += one_past_last;
         }
         double_break:;
-        
+
         Assert(delete_point_node != 0);
         Lifetime_Key_Ref_Node *last_node = object->key_node_last;
         Lifetime_Key *last_key = last_node->keys[(object->key_count - 1) % ArrayCount(last_node->keys)];
         Assert(last_key != 0);
         delete_point_node->keys[delete_point_i] = last_key;
         object->key_count -= 1;
-        
+
         if ((object->key_count % lifetime_key_reference_per_node) == 0){
             zdll_remove(object->key_node_first, object->key_node_last, last_node);
             sll_stack_push(lifetime_allocator->free_key_references, last_node);
         }
     }
-    
-    // Free
+
     String_Const_u8 key_data = lifetime__key_as_data(key);
     table_erase(&lifetime_allocator->key_table, key_data);
     table_erase(&lifetime_allocator->key_check_table, (u64)PtrAsInt(key));
@@ -277,7 +272,7 @@ lifetime__object_free_all_keys(Lifetime_Allocator *lifetime_allocator, Lifetime_
         }
         key_i += one_past_last;
     }
-    
+
     if (lifetime_object->key_count > 0){
         lifetime_object->key_node_last->next = lifetime_allocator->free_key_references;
         lifetime_allocator->free_key_references = lifetime_object->key_node_first;
@@ -341,8 +336,7 @@ lifetime_get_or_create_intersection_key(Lifetime_Allocator *lifetime_allocator, 
             return((Lifetime_Key*)IntAsPtr(val));
         }
     }
-    
-    // Allocate
+
     Lifetime_Key *new_key = lifetime_allocator->free_keys;
     if (new_key == 0){
         new_key = push_array(&lifetime_allocator->node_arena, Lifetime_Key, 1);
@@ -351,15 +345,13 @@ lifetime_get_or_create_intersection_key(Lifetime_Allocator *lifetime_allocator, 
         sll_stack_pop(lifetime_allocator->free_keys);
     }
     block_zero_struct(new_key);
-    
-    // Add to Objects
+
     Lifetime_Object **object_ptr = object_ptr_array;
     for (i32 i = 0; i < count; i += 1, object_ptr += 1){
         Lifetime_Object *object = *object_ptr;
         lifetime__object_add_key(lifetime_allocator, object, new_key);
     }
-    
-    // Initialize
+
     u64 new_memory_size = sizeof(Lifetime_Object*)*count;
     String_Const_u8 new_memory = base_allocate(lifetime_allocator->allocator, new_memory_size);
     new_key->members = (Lifetime_Object**)new_memory.str;
@@ -368,18 +360,17 @@ lifetime_get_or_create_intersection_key(Lifetime_Allocator *lifetime_allocator, 
     dynamic_workspace_init(lifetime_allocator,
                            DynamicWorkspace_Intersected, new_key,
                            &new_key->dynamic_workspace);
-    
+
     {
         String_Const_u8 key_data = lifetime__key_as_data(new_key);
         u64 new_key_val = (u64)PtrAsInt(new_key);
         table_insert(&lifetime_allocator->key_table, key_data, new_key_val);
         table_insert(&lifetime_allocator->key_check_table, new_key_val, new_key_val);
     }
-    
+
     return(new_key);
 }
 
-// TODO(allen): move this shit somewhere real, clean up all object creation functions to be more cleanly layered.
 internal u8*
 get_dynamic_object_memory_ptr(Managed_Object_Standard_Header *header){
     u8 *ptr = 0;

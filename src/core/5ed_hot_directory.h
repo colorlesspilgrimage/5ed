@@ -1,5 +1,3 @@
-// Hot_Directory data structure.
-
 #if !defined(FRED_HOT_DIRECTORY_H)
 #define FRED_HOT_DIRECTORY_H
 

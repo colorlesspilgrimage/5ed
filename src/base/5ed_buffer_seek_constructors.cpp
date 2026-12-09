@@ -1,5 +1,3 @@
-// Buffer seek descriptor constructors.
-
 Buffer_Seek
 seek_pos(i64 pos){
     Buffer_Seek result;

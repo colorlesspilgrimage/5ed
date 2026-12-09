@@ -1,31 +1,4 @@
 #!/bin/bash
-# Benchmarks: runs the real 5ed through fixed scenes in a headless sway and writes one table.
-# Usage: scripts/bench.sh <build-dir> [result-file]
-#        scripts/bench.sh --compare <old-result-file> <new-result-file>
-# The build dir must hold 5ed and wl_keys (cmake --build <dir> --target build-tests). Use a
-# Release build for numbers you compare. It needs sway, swaymsg and git (git only for the
-# git panel scene). The table goes to standard output and to the result file (default
-# ${TMPDIR:-/tmp}/5ed-bench.txt). A line is: scene, metric, value, unit.
-#
-# How it measures: 5ed writes one row per frame when FIVEED_BENCH=<file> is set (the wall
-# clock time, the time of app_step and the time of the draw calls and the swap), and its peak
-# resident size at the end. The script cuts the rows by the wall clock time of each action.
-# The step and draw times are milliseconds of the main thread. The window is software
-# rendered (Mesa llvmpipe), so the draw time is the time the program spends in the draw
-# calls and not the time of a GPU. A key press is 150 ms apart in wl_keys, so the time of a
-# scene is not a measure; read the frame times.
-#
-# The numbers depend on the machine. Compare two runs on one machine, one after the other,
-# and run each twice: a change under 10 percent is noise. --compare prints both values and
-# the ratio of two result files.
-#
-# Scenes: startup (an empty editor), open_large (a 200k line C++ file), scroll (page keys
-# and the wheel), reload (the file changes on disk), search (incremental search), lister (the
-# command lister filter), type, undo, idle_files (50 open files, nothing happening),
-# code_tree (open_all_code_recursive on a tree), agent_output (an agent pane under 20 MB of
-# output), git_panel (the git panel on a repository with 3000 files and 1500 commits).
-# FIVEED_BENCH_SCENES="startup scroll" runs only those (open_large is needed by scroll, reload,
-# search, lister, type and undo, and runs for them).
 set -u
 
 if [ "${1:-}" = "--compare" ]; then
@@ -93,8 +66,6 @@ fail() {
     exit 1
 }
 
-# ---------------------------------------------------------------------------
-# A headless sway with no decorations (see smoke-gui.sh).
 mkdir "$WORK/run" "$WORK/config" "$WORK/data" "$WORK/files"
 chmod 700 "$WORK/run"
 export XDG_RUNTIME_DIR="$WORK/run"
@@ -122,8 +93,6 @@ for sock in "$XDG_RUNTIME_DIR"/wayland-*; do
 done
 [ -n "${WAYLAND_DISPLAY:-}" ] && [ -n "$SWAYSOCK" ] || fail "sway did not start"
 
-# ---------------------------------------------------------------------------
-# Helpers.
 : > "$RESULT"
 now_ms() { echo $(( $(date +%s%N) / 1000000 )); }
 now_us() { echo $(( $(date +%s%N) / 1000 )); }
@@ -153,11 +122,6 @@ wait_for() {
 
 cpu_ticks() { awk '{ print $14 + $15 }' "/proc/$pid/stat" 2> /dev/null; }
 
-# settle <ref-ms> <ticks>: waits until the program has used no CPU for 1 s, polling each
-# 100 ms (a CPU tick is 10 ms). SETTLE_MS is the time from ref-ms (a wall clock time in
-# milliseconds) to the last CPU use, at most 120 s. ticks is the CPU time at ref-ms: 0 for the
-# launch of the program, else the value of cpu_ticks taken at ref-ms. The window has to be
-# mapped too.
 settle() {
     ref=$1
     last=$2
@@ -179,11 +143,9 @@ settle() {
     done
     SETTLE_MS=$((last_change - ref))
 }
-# settle_launch: after start_5ed. settle_now: after an action (the time is from now).
 settle_launch() { settle $((LAUNCH_US / 1000)) 0; }
 settle_now() { settle "$(now_ms)" "$(cpu_ticks)"; }
 
-# start_5ed <dir> [argument...]: runs 5ed there. LAUNCH_US is the wall clock time of the launch.
 start_5ed() {
     dir=$1
     shift
@@ -194,8 +156,6 @@ start_5ed() {
 }
 
 quit_5ed() {
-    # A busy machine can make the first key press arrive before the window takes keys, so
-    # the key is sent a second time before the run is given up.
     for attempt in 1 2; do
         "$KEYS" alt+F4 || fail "wl_keys"
         for _ in $(seq 1 150); do
@@ -213,19 +173,15 @@ quit_5ed() {
     wait_for 10 window_gone
 }
 
-# The frame file is written when 5ed ends, so a window is noted with note_stats while the
-# editor runs and read with flush_stats after quit_5ed.
 NOTES=()
 note_stats() { NOTES+=("$1 $2 $3 $4"); }
 flush_stats() {
     for note in "${NOTES[@]+"${NOTES[@]}"}"; do
-        # shellcheck disable=SC2086
         frame_stats $note
     done
     NOTES=()
 }
 
-# frame_stats <scene> <label> <from-us> <to-us>: step and draw time of the frames in the window.
 frame_stats() {
     scene=$1
     label=$2
@@ -258,9 +214,6 @@ peak_rss_mb() {
     [ -n "$kb" ] && echo $(( kb / 1024 ))
 }
 
-# ---------------------------------------------------------------------------
-# Data.
-# A C++ file of about 200,000 lines: the sources of this repository, repeated.
 make_big() {
     : > "$WORK/files/big.cpp"
     sources=$(cd "$ROOT" && find src -name '*.cpp' -not -path '*/lexer_data/*' | sort)
@@ -272,8 +225,6 @@ make_big() {
     done
 }
 
-# ---------------------------------------------------------------------------
-# startup
 if want startup; then
     mkdir -p "$WORK/empty"
     start_5ed "$WORK/empty"
@@ -286,8 +237,6 @@ if want startup; then
     echo "done: startup" >&2
 fi
 
-# ---------------------------------------------------------------------------
-# The scenes that use the large file run in one editor, in order.
 big_scenes=
 for s in open_large scroll reload search lister type undo; do
     want "$s" && big_scenes=1
@@ -302,7 +251,6 @@ if [ -n "$big_scenes" ]; then
     open_end=$(now_us)
     echo "done: open_large (load)" >&2
 
-    # scroll: Control+PageUp goes to the start, then 40 PageDown keys and 30 wheel steps.
     if want scroll; then
         args=(ctrl+Page_Up)
         for _ in $(seq 1 40); do args+=(Page_Down); done
@@ -315,7 +263,6 @@ if [ -n "$big_scenes" ]; then
         echo "done: scroll" >&2
     fi
 
-    # reload: the file changes on disk (a line added at the end). The buffer has no changes.
     if want reload; then
         mark; t0=$MARK_US
         echo "// bench reload" >> "$WORK/files/big.cpp"
@@ -325,7 +272,6 @@ if [ -n "$big_scenes" ]; then
         echo "done: reload" >&2
     fi
 
-    # search: Control+F, a word that is common, then Escape.
     if want search; then
         mark; t0=$MARK_US
         "$KEYS" ctrl+Page_Up ctrl+f type:static Return Return Return Escape || fail "wl_keys"
@@ -334,7 +280,6 @@ if [ -n "$big_scenes" ]; then
         echo "done: search" >&2
     fi
 
-    # lister: the command lister, a filter, Escape.
     if want lister; then
         mark; t0=$MARK_US
         "$KEYS" alt+x type:line BackSpace BackSpace type:ne Escape || fail "wl_keys"
@@ -343,7 +288,6 @@ if [ -n "$big_scenes" ]; then
         echo "done: lister" >&2
     fi
 
-    # type: 120 characters in the large file, one at a time.
     if want type || want undo; then
         mark; t0=$MARK_US
         args=()
@@ -354,7 +298,6 @@ if [ -n "$big_scenes" ]; then
         echo "done: type" >&2
     fi
 
-    # undo: 40 undo keys.
     if want undo; then
         args=()
         for _ in $(seq 1 40); do args+=(ctrl+z); done
@@ -365,7 +308,6 @@ if [ -n "$big_scenes" ]; then
         echo "done: undo" >&2
     fi
 
-    # The typing left unsaved changes: save, so that Alt+F4 ends the program.
     "$KEYS" ctrl+s || fail "wl_keys"
     settle_now
     quit_5ed
@@ -376,8 +318,6 @@ if [ -n "$big_scenes" ]; then
     emit open_large peak_rss "$(peak_rss_mb)" MB
 fi
 
-# ---------------------------------------------------------------------------
-# idle_files: 50 files open, nothing happens. The CPU time of the process over 8 s.
 if want idle_files; then
     mkdir -p "$WORK/many"
     for i in $(seq 1 50); do
@@ -395,8 +335,6 @@ if want idle_files; then
     echo "done: idle_files" >&2
 fi
 
-# ---------------------------------------------------------------------------
-# code_tree: open_all_code_recursive on a tree of 600 C++ files (the repository sources, copied).
 if want code_tree; then
     mkdir -p "$WORK/tree"
     n=0
@@ -422,9 +360,6 @@ if want code_tree; then
     echo "done: code_tree" >&2
 fi
 
-# ---------------------------------------------------------------------------
-# agent_output: an agent pane under 20 MB of output. The agent prints the file, writes a
-# marker file and waits.
 if want agent_output; then
     mkdir -p "$WORK/agent" "$WORK/config/5ed"
     awk 'BEGIN { for (i = 1; i <= 250000; i++) printf "line %d the quick brown fox jumps over the lazy dog and keeps running 0123456789\n", i }' > "$WORK/agent/output.txt"
@@ -454,8 +389,6 @@ CONF
     echo "done: agent_output" >&2
 fi
 
-# ---------------------------------------------------------------------------
-# git_panel: a repository with 3000 files and 1500 commits, then Alt+G.
 if want git_panel; then
     if command -v git > /dev/null 2>&1; then
         mkdir -p "$WORK/repo"
@@ -500,7 +433,6 @@ if want git_panel; then
     fi
 fi
 
-# ---------------------------------------------------------------------------
 echo
 printf '%-14s %-26s %12s  %s\n' scene metric value unit
 awk -F'\t' '{ printf "%-14s %-26s %12s  %s\n", $1, $2, $3, $4 }' "$RESULT"

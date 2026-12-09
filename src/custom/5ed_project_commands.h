@@ -1,9 +1,5 @@
-// Project types.
-
 #if !defined(FIVEED_PROJECT_COMMANDS_H)
 #define FIVEED_PROJECT_COMMANDS_H
-
-// NOTE(allen): Match Pattern Types
 
 struct Prj_Pattern{
     String8List absolutes;
@@ -25,15 +21,10 @@ enum{
     PrjOpenFileFlag_Recursive = 1,
 };
 
-// NOTE(allen): Project Files
-
-// The project file key for this OS. Project files use the key .linux.
 #define PRJ_OS_KEY "linux"
 
 function String8 prj_shell_quote(Arena *arena, String8 text);
 function String8 prj_escape_string(Arena *arena, String8 text);
-
-// NOTE(allen): Project Operations
 
 function String8         prj_path_from_project(Arena *arena, Variable_Handle project);
 

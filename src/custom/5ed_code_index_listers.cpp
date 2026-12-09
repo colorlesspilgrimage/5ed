@@ -1,5 +1,3 @@
-// Listers for exploring the contents of the code index.
-
 struct Tiny_Jump{
     Buffer_ID buffer;
     i64 pos;
@@ -8,12 +6,12 @@ struct Tiny_Jump{
 CUSTOM_UI_COMMAND_SIG(jump_to_definition)
 {
     const char *query = "Definition:";
-    
+
     Scratch_Block scratch(app);
     Lister_Block lister(app, scratch);
     lister_set_query(lister, query);
     lister_set_default_handlers(lister);
-    
+
     code_index_lock();
     for (Buffer_ID buffer = get_buffer_next(app, 0, Access_Always);
          buffer != 0;
@@ -25,7 +23,7 @@ CUSTOM_UI_COMMAND_SIG(jump_to_definition)
                 Tiny_Jump *jump = push_array(scratch, Tiny_Jump, 1);
                 jump->buffer = buffer;
                 jump->pos = note->pos.first;
-                
+
                 String_Const_u8 sort = {};
                 switch (note->note_kind){
                     case CodeIndexNote_Type:
@@ -46,13 +44,13 @@ CUSTOM_UI_COMMAND_SIG(jump_to_definition)
         }
     }
     code_index_unlock();
-    
+
     Lister_Result l_result = run_lister(app, lister);
     Tiny_Jump result = {};
     if (!l_result.canceled && l_result.user_data != 0){
         block_copy_struct(&result, (Tiny_Jump*)l_result.user_data);
     }
-    
+
     if (result.buffer != 0){
         View_ID view = get_this_ctx_view(app, Access_Always);
         point_stack_push_view_cursor(app, view);
@@ -63,11 +61,11 @@ CUSTOM_UI_COMMAND_SIG(jump_to_definition)
 CUSTOM_UI_COMMAND_SIG(jump_to_definition_at_cursor)
 {
     View_ID view = get_active_view(app, Access_Visible);
-    
+
     if (view != 0){
         Scratch_Block scratch(app);
         String_Const_u8 query = push_token_or_word_under_active_cursor(app, scratch);
-        
+
         code_index_lock();
         for (Buffer_ID buffer = get_buffer_next(app, 0, Access_Always);
              buffer != 0;

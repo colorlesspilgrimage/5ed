@@ -1,13 +1,11 @@
-// Commands and routines for controling the end-of-line encoding of files.
-
 function void
 rewrite_lines_to_crlf(Application_Links *app, Buffer_ID buffer){
     Scratch_Block scratch(app);
     i64 size = buffer_get_size(app, buffer);
-    
+
     Batch_Edit *first = 0;
     Batch_Edit *last = 0;
-    
+
     i64 pos = -1;
     Character_Predicate pred_cr = character_predicate_from_character('\r');
     Character_Predicate pred_lf = character_predicate_from_character('\n');
@@ -19,7 +17,7 @@ rewrite_lines_to_crlf(Application_Links *app, Buffer_ID buffer){
             break;
         }
         pos = match.range.min;
-        
+
         u8 c1 = buffer_get_char(app, buffer, pos);
         u8 c2 = buffer_get_char(app, buffer, pos + 1);
         if (c1 == '\r'){
@@ -40,17 +38,17 @@ rewrite_lines_to_crlf(Application_Links *app, Buffer_ID buffer){
             edit->edit.range = Ii64(pos);
         }
     }
-    
+
     buffer_batch_edit(app, buffer, first);
 }
 
 function void
 rewrite_lines_to_lf(Application_Links *app, Buffer_ID buffer){
     Scratch_Block scratch(app);
-    
+
     Batch_Edit *first = 0;
     Batch_Edit *last = 0;
-    
+
     i64 pos = -1;
     Character_Predicate pred = character_predicate_from_character('\r');
     for (;;){
@@ -60,13 +58,13 @@ rewrite_lines_to_lf(Application_Links *app, Buffer_ID buffer){
             break;
         }
         pos = match.range.min;
-        
+
         Batch_Edit *edit = push_array(scratch, Batch_Edit, 1);
         sll_queue_push(first, last, edit);
         edit->edit.text = string_u8_litexpr("");
         edit->edit.range = match.range;
     }
-    
+
 	buffer_batch_edit(app, buffer, first);
 }
 

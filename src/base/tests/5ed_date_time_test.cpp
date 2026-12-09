@@ -1,24 +1,9 @@
-/*
-5ed_date_time_test.cpp - The fixed date formatter against the old format interpreter.
-*/
-
-// TOP
-
-// Usage: test_date_time
-// date_time_format used to interpret a format string. Its one caller used the
-// constant format "month day yyyy h:mimi ampm", so it became a fixed formatter.
-// This test keeps the old interpreter (namespace old, below) and checks that
-// the new formatter gives the same bytes for every valid date and time in
-// several years, and for seeded random values outside the valid ranges.
-
 #include "base/5ed_base.cpp"
 #include "custom/tests/5ed_project_file_stubs.cpp"
 
 #include <stdio.h>
 #include <string.h>
 
-// 5ed_stringf.cpp before the change (date part), kept verbatim apart from the
-// namespace. month_abrev_name was in 5ed_base_types.h.
 namespace old{
 
 global String_Const_u8 month_abrev_name[] = {
@@ -36,75 +21,61 @@ global String_Const_u8 month_abrev_name[] = {
   str8_lit("Dec"),
 };
 
-// yyyy
 void
 push_year_full(Arena *arena, List_String_Const_u8 *list, u32 year){
     string_list_pushf(arena, list, "%u", year);
 }
-// yy
 void
 push_year_abrev(Arena *arena, List_String_Const_u8 *list, u32 year){
     string_list_pushf(arena, list, "%u", year % 100);
 }
 
-// m
 void
 push_month_num(Arena *arena, List_String_Const_u8 *list, u8 mon){
     string_list_pushf(arena, list, "%u", mon + 1);
 }
-// mm
 void
 push_month_num_zeros(Arena *arena, List_String_Const_u8 *list, u8 mon){
     string_list_pushf(arena, list, "%02u", mon + 1);
 }
-// month
 void
 push_month_name(Arena *arena, List_String_Const_u8 *list, u8 mon){
     string_list_push(arena, list, month_full_name[mon%12]);
 }
-// mon
 void
 push_month_abrev(Arena *arena, List_String_Const_u8 *list, u8 mon){
     string_list_push(arena, list, month_abrev_name[mon%12]);
 }
 
-// d
 void
 push_day_num(Arena *arena, List_String_Const_u8 *list, u8 day){
     string_list_pushf(arena, list, "%u", day + 1);
 }
-// dd
 void
 push_day_num_zeroes(Arena *arena, List_String_Const_u8 *list, u8 day){
     string_list_pushf(arena, list, "%02u", day + 1);
 }
-// day
 void
 push_day_ord(Arena *arena, List_String_Const_u8 *list, u8 day){
     string_list_push(arena, list, ordinal_numeric_name[day%100]);
 }
 
-// h24
 void
 push_hour_24(Arena *arena, List_String_Const_u8 *list, u8 hour){
     string_list_pushf(arena, list, "%u", hour);
 }
-// hh24
 void
 push_hour_24_zeroes(Arena *arena, List_String_Const_u8 *list, u8 hour){
     string_list_pushf(arena, list, "%02u", hour);
 }
-// h
 void
 push_hour_12(Arena *arena, List_String_Const_u8 *list, u8 hour){
     string_list_pushf(arena, list, "%u", hour%12);
 }
-// hh
 void
 push_hour_12_zeroes(Arena *arena, List_String_Const_u8 *list, u8 hour){
     string_list_pushf(arena, list, "%02u", hour%12);
 }
-// ampm
 void
 push_hour_am_pm(Arena *arena, List_String_Const_u8 *list, u8 hour){
     if (hour >= 12){
@@ -115,29 +86,24 @@ push_hour_am_pm(Arena *arena, List_String_Const_u8 *list, u8 hour){
     }
 }
 
-// mi
 void
 push_minute(Arena *arena, List_String_Const_u8 *list, u8 min){
     string_list_pushf(arena, list, "%u", min);
 }
-// mimi
 void
 push_minute_zeroes(Arena *arena, List_String_Const_u8 *list, u8 min){
     string_list_pushf(arena, list, "%02u", min);
 }
 
-// s
 void
 push_second(Arena *arena, List_String_Const_u8 *list, u8 sec){
     string_list_pushf(arena, list, "%u", sec);
 }
-// ss
 void
 push_second_zeroes(Arena *arena, List_String_Const_u8 *list, u8 sec){
     string_list_pushf(arena, list, "%02u", sec);
 }
 
-// ms
 void
 push_millisecond_zeroes(Arena *arena, List_String_Const_u8 *list, u16 msec){
     string_list_pushf(arena, list, "%03u", msec);
@@ -155,14 +121,14 @@ date_time_format(Arena *arena, List_String_Const_u8 *list, String_Const_u8 forma
                     break;
                 }
             }
-            
+
             String_Const_u8 field = SCu8(start, ptr);
             for (; field.size > 0;){
                 if (string_match(string_prefix(field, 5), string_u8_litexpr("month"))){
                     field = string_skip(field, 5);
                     push_month_name(arena, list, date_time->mon);
                 }
-                
+
                 else if (string_match(string_prefix(field, 4), string_u8_litexpr("yyyy"))){
                     field = string_skip(field, 4);
                     push_year_full(arena, list, date_time->year);
@@ -179,7 +145,7 @@ date_time_format(Arena *arena, List_String_Const_u8 *list, String_Const_u8 forma
                     field = string_skip(field, 4);
                     push_minute_zeroes(arena, list, date_time->min);
                 }
-                
+
                 else if (string_match(string_prefix(field, 3), string_u8_litexpr("mon"))){
                     field = string_skip(field, 3);
                     push_month_abrev(arena, list, date_time->mon);
@@ -192,7 +158,7 @@ date_time_format(Arena *arena, List_String_Const_u8 *list, String_Const_u8 forma
                     field = string_skip(field, 3);
                     push_hour_24(arena, list, date_time->hour);
                 }
-                
+
                 else if (string_match(string_prefix(field, 2), string_u8_litexpr("yy"))){
                     field = string_skip(field, 2);
                     push_year_abrev(arena, list, date_time->year);
@@ -221,7 +187,7 @@ date_time_format(Arena *arena, List_String_Const_u8 *list, String_Const_u8 forma
                     field = string_skip(field, 2);
                     push_millisecond_zeroes(arena, list, date_time->msec);
                 }
-                
+
                 else if (string_match(string_prefix(field, 1), string_u8_litexpr("m"))){
                     field = string_skip(field, 1);
                     push_month_num(arena, list, date_time->mon);
@@ -238,7 +204,7 @@ date_time_format(Arena *arena, List_String_Const_u8 *list, String_Const_u8 forma
                     field = string_skip(field, 1);
                     push_second(arena, list, date_time->sec);
                 }
-                
+
                 else{
                     string_list_push(arena, list, SCu8(start, ptr));
                     break;
@@ -312,7 +278,6 @@ main(void){
             }
         }
     }
-    // Every byte value of each field, the others random (xorshift64*).
     u64 s = 0x5ED0DA7Eu;
     for (i32 i = 0; i < 200000; i += 1){
         s ^= s >> 12;
@@ -338,5 +303,3 @@ main(void){
     printf("%s: %lld dates, %d differ\n", fail_count == 0?"PASS":"FAIL", (long long)check_count, fail_count);
     return(fail_count == 0?0:1);
 }
-
-// BOTTOM

@@ -1,8 +1,3 @@
-// Runs a program to its end and returns what it wrote: for the git panel, which runs `git`
-// and reads its output. The program has no terminal: its standard input is a pipe holding
-// `input` (or /dev/null), its output and error are pipes. A program that does not end within
-// the time limit is killed, so a command can never block the editor for long.
-
 function double
 run_now_seconds(void){
     struct timespec ts;
@@ -18,13 +13,6 @@ run_set_nonblocking(int fd){
     }
 }
 
-// Runs argv[0] (looked up in PATH) in directory cwd, with the environment of this process plus
-// extra_env, a null terminated list of "NAME=value" (it can be null). Writes at most out_max
-// bytes of its output to out and at most err_max bytes of its error output to err (either can be
-// null); more is read and dropped, so the program never blocks on a full pipe. *out_size and
-// *err_size get the sizes. *exit_code gets its exit status, or 128 plus the signal. Returns
-// RUN_OK, RUN_CANNOT_START (no pipe, no fork, or the program or directory does not exist: then
-// *exit_code is 127) or RUN_TIMEOUT (the program was killed after timeout_ms).
 i32
 system_run_capture(char *cwd, char **argv, char **extra_env,
                    u8 *input, u64 input_size,
@@ -38,11 +26,11 @@ system_run_capture(char *cwd, char **argv, char **extra_env,
         *err_size = 0;
     }
     *exit_code = 127;
-    
+
     int in_pipe[2] = {-1, -1};
     int out_pipe[2] = {-1, -1};
     int err_pipe[2] = {-1, -1};
-    int report[2] = {-1, -1}; // the child writes errno here when exec fails; it closes on exec
+    int report[2] = {-1, -1};
     if (pipe2(out_pipe, O_CLOEXEC) == -1 || pipe2(err_pipe, O_CLOEXEC) == -1 ||
         pipe2(report, O_CLOEXEC) == -1 || (input_size > 0 && pipe2(in_pipe, O_CLOEXEC) == -1)){
         int fds[8] = {in_pipe[0], in_pipe[1], out_pipe[0], out_pipe[1], err_pipe[0], err_pipe[1], report[0], report[1]};
@@ -53,7 +41,7 @@ system_run_capture(char *cwd, char **argv, char **extra_env,
         }
         return(RUN_CANNOT_START);
     }
-    
+
     pid_t pid = fork();
     if (pid == -1){
         int fds[8] = {in_pipe[0], in_pipe[1], out_pipe[0], out_pipe[1], err_pipe[0], err_pipe[1], report[0], report[1]};
@@ -65,7 +53,7 @@ system_run_capture(char *cwd, char **argv, char **extra_env,
         return(RUN_CANNOT_START);
     }
     if (pid == 0){
-        setpgid(0, 0); // its own group, so a timeout can end the program and what it started
+        setpgid(0, 0);
         int devnull = -1;
         if (input_size > 0){
             dup2(in_pipe[0], STDIN_FILENO);
@@ -78,8 +66,6 @@ system_run_capture(char *cwd, char **argv, char **extra_env,
         }
         dup2(out_pipe[1], STDOUT_FILENO);
         dup2(err_pipe[1], STDERR_FILENO);
-        // The pipes are close on exec, and the dup2 copies are not. Close what else we hold
-        // (the X connection, pipes of other programs) from the descriptor after the report.
         for (int fd = STDERR_FILENO + 1; fd < 1024; fd += 1){
             if (fd != report[1]){
                 close(fd);
@@ -113,21 +99,20 @@ system_run_capture(char *cwd, char **argv, char **extra_env,
     }
     run_set_nonblocking(out_pipe[0]);
     run_set_nonblocking(err_pipe[0]);
-    
-    // A write to a program that does not read its input must not end the editor.
+
     struct sigaction ignore_pipe = {};
     struct sigaction old_pipe = {};
     ignore_pipe.sa_handler = SIG_IGN;
     sigemptyset(&ignore_pipe.sa_mask);
     sigaction(SIGPIPE, &ignore_pipe, &old_pipe);
-    
+
     u64 input_sent = 0;
     int in_fd = (input_size > 0) ? in_pipe[1] : -1;
     int out_fd = out_pipe[0];
     int err_fd = err_pipe[0];
     double end = run_now_seconds() + (double)timeout_ms*0.001;
     b32 timed_out = false;
-    
+
     while (out_fd != -1 || err_fd != -1 || in_fd != -1){
         double left = end - run_now_seconds();
         if (left <= 0.0){
@@ -206,7 +191,7 @@ system_run_capture(char *cwd, char **argv, char **extra_env,
                 input_sent += (u64)put;
             }
             else if (put < 0 && errno != EAGAIN && errno != EINTR){
-                input_sent = input_size; // the program does not read it: stop
+                input_sent = input_size;
             }
             if (input_sent >= input_size){
                 close(in_fd);
@@ -227,9 +212,9 @@ system_run_capture(char *cwd, char **argv, char **extra_env,
     if (err_fd != -1){
         close(err_fd);
     }
-    
+
     sigaction(SIGPIPE, &old_pipe, 0);
-    
+
     int status = 0;
     for (;;){
         pid_t r = waitpid(pid, &status, 0);
@@ -241,7 +226,7 @@ system_run_capture(char *cwd, char **argv, char **extra_env,
     int child_errno = 0;
     ssize_t report_got = read(report[0], &child_errno, sizeof(child_errno));
     close(report[0]);
-    
+
     *out_size = out_got;
     if (err_size != 0){
         *err_size = err_got;
@@ -263,12 +248,6 @@ system_run_capture(char *cwd, char **argv, char **extra_env,
     return(RUN_OK);
 }
 
-////////////////////////////////
-// A program run on a thread of its own, for the commands that can take long (git push, git
-// fetch): the editor goes on while it runs and asks if it is done. The caller fills the first
-// part, calls system_run_start, and polls system_run_done each frame. When it is done the result
-// part is valid and the caller frees `out` with free() (system_run_free).
-
 function void*
 run_job_thread(void *arg){
     Run_Job *job = (Run_Job*)arg;
@@ -284,7 +263,6 @@ run_job_thread(void *arg){
     return(0);
 }
 
-// Starts the job on a detached thread. Returns false if the thread cannot be made.
 b32
 system_run_start(Run_Job *job){
     job->out = 0;

@@ -1,21 +1,3 @@
-/*
-5ed_buffer_undo_test.cpp - Headless checks of the gap buffer, the edit path and undo.
-*/
-
-// TOP
-
-// Usage: test_buffer_undo
-// The test includes the whole core translation unit so that it can call the
-// internal functions. It makes a Models value with the parts that file
-// creation, edit_single and history need. It needs no display and no files.
-// A random sequence of edits is applied to a file and to a std::string.
-// The file must match the string after every edit, after undo to each state
-// and after redo to each state. A second environment has one view with a fake
-// face and layout: the cursor, the mark and the scroll lines must follow single
-// edits and batches as the reference says, and every pair of ordered edits on
-// a small text must leave the right line starts.
-
-// The custom layer calls some core functions. This test does not include it.
 #pragma GCC diagnostic ignored "-Wunused-function"
 #include "base/5ed_base.cpp"
 #include "custom/tests/5ed_project_file_stubs.cpp"
@@ -26,10 +8,8 @@
 #include <string>
 #include <vector>
 
-// The core layer calls this function of the custom layer.
-// The test does not start the custom layer.
 void
-custom_layer_init(Application_Links */*app*/){}
+custom_layer_init(Application_Links *){}
 
 global i32 fail_count = 0;
 global i32 check_count = 0;
@@ -69,7 +49,6 @@ ref_line_count(std::string &text){
     return(count);
 }
 
-// Compares the buffer with the reference: text, size, lines and cursors.
 function void
 check_matches(Test_Env *env, std::string &ref, const char *what){
     Gap_Buffer *buffer = &env->file->state.buffer;
@@ -79,7 +58,6 @@ check_matches(Test_Env *env, std::string &ref, const char *what){
     if (got != ref){
         return;
     }
-    // Every position must map to the same line and column as the reference.
     i64 line = 1;
     i64 col = 1;
     i64 bad = 0;
@@ -106,7 +84,6 @@ check_matches(Test_Env *env, std::string &ref, const char *what){
     CHECK(bad == 0, "%s: %lld positions map to the wrong line or column", what, (long long)bad);
     CHECK(buffer_line_count(buffer) == ref_line_count(ref), "%s: line count got %lld want %lld",
           what, (long long)buffer_line_count(buffer), (long long)ref_line_count(ref));
-    // Line number to position.
     i64 lines = ref_line_count(ref);
     i64 start = 0;
     for (i64 ln = 1; ln <= lines; ln += 1){
@@ -124,14 +101,11 @@ check_matches(Test_Env *env, std::string &ref, const char *what){
     }
 }
 
-// A fixed-width layout with no wrapping: every character is 10 by 16 pixels, one
-// item per character, a blank item for an empty line. It stands in for the
-// layout of the custom layer, which this test does not include.
 #define TEST_CHAR_W 10.f
 #define TEST_LINE_H 16.f
 
 function Layout_Item_List
-test_layout(Application_Links */*app*/, Arena *arena, Buffer_ID /*buffer*/, Range_i64 range, Face_ID face, f32 /*width*/){
+test_layout(Application_Links *, Arena *arena, Buffer_ID , Range_i64 range, Face_ID face, f32 ){
     Layout_Item_List list = {};
     list.input_index_range = range;
     list.manifested_index_range = Ii64_neg_inf;
@@ -158,7 +132,6 @@ test_layout(Application_Links */*app*/, Arena *arena, Buffer_ID /*buffer*/, Rang
     return(list);
 }
 
-// Adds a face with ASCII advances and no glyph images to the font set.
 function Face_ID
 env_make_face(Models *models){
     Font_Set *set = &models->font_set;
@@ -199,9 +172,6 @@ env_init(Test_Env *env, const char *initial, b32 with_view = false){
     env->models = models;
     models->keep_playing = true;
     managed_ids_init(allocator, &models->managed_id_set);
-    // Without a view the list of open panels is empty, so the edit path fixes no
-    // cursors. The count stays 1 so that edit_fix_markers allocates its arrays.
-    // With a view the one panel stays open and holds the view.
     Panel *root = layout_initialize(models->arena, &models->layout);
     if (!with_view){
         dll_remove(&root->node);
@@ -251,8 +221,6 @@ env_edit(Test_Env *env, i64 first, i64 one_past_last, const std::string &text){
                 SCu8((u8*)text.data(), text.size()), behaviors);
 }
 
-////////////////////////////////
-
 function void
 test_gap_buffer_basics(void){
     Test_Env env = {};
@@ -260,7 +228,6 @@ test_gap_buffer_basics(void){
     std::string ref = "hello\nworld\n";
     check_matches(&env, ref, "initial");
 
-    // Insert in the middle, at the start, at the end, in the gap.
     env_edit(&env, 5, 5, " there");
     ref.insert(5, " there");
     check_matches(&env, ref, "insert middle");
@@ -273,7 +240,6 @@ test_gap_buffer_basics(void){
     env_edit(&env, 4, 4, "\n\n");
     ref.insert(4, "\n\n");
     check_matches(&env, ref, "insert newlines");
-    // Delete across a line break, then everything.
     env_edit(&env, 2, 9, "");
     ref.erase(2, 7);
     check_matches(&env, ref, "delete across newline");
@@ -320,7 +286,6 @@ test_undo_redo_sequence(void){
     CHECK(history_get_record_count(history) == ArrayCount(steps), "record count %d", history_get_record_count(history));
     CHECK(env.file->state.current_record_index == ArrayCount(steps), "current index at end");
 
-    // Undo to every earlier state, then redo to every later state.
     for (i32 target = ArrayCount(steps) - 1; target >= 0; target -= 1){
         edit_change_current_history_state(&env.tctx, env.models, env.file, target);
         check_matches(&env, states[(size_t)target], "undo");
@@ -330,13 +295,11 @@ test_undo_redo_sequence(void){
         edit_change_current_history_state(&env.tctx, env.models, env.file, target);
         check_matches(&env, states[(size_t)target], "redo");
     }
-    // Jump straight back to the start and to the end.
     edit_change_current_history_state(&env.tctx, env.models, env.file, 0);
     check_matches(&env, states[0], "jump to start");
     edit_change_current_history_state(&env.tctx, env.models, env.file, ArrayCount(steps));
     check_matches(&env, states.back(), "jump to end");
 
-    // A new edit after an undo drops the redo records.
     edit_change_current_history_state(&env.tctx, env.models, env.file, 2);
     ref = states[2];
     env_edit(&env, 0, 0, "new ");
@@ -391,7 +354,6 @@ test_undo_random(u64 seed, i32 edit_count){
     }
     check_matches(&env, states[0], "random undo to start");
 
-    // Random jumps in the history.
     for (i32 i = 0; i < 40; i += 1){
         i32 target = (i32)next((u64)edit_count + 1);
         edit_change_current_history_state(&env.tctx, env.models, env.file, target);
@@ -401,7 +363,6 @@ test_undo_random(u64 seed, i32 edit_count){
 
 function void
 test_history_merge(void){
-    // Merging a range of records keeps the text at both ends of the range.
     Test_Env env = {};
     env_init(&env, "abc");
     std::vector<std::string> states;
@@ -418,7 +379,6 @@ test_history_merge(void){
     edit_merge_history_range(&env.tctx, env.models, env.file, 2, 5, RecordMergeFlag_StateInRange_MoveStateForward);
     CHECK(history_get_record_count(history) == 3, "records after merge: %d", history_get_record_count(history));
     check_matches(&env, ref, "merge keeps text");
-    // The merged records undo as one step: 6 records became 3.
     edit_change_current_history_state(&env.tctx, env.models, env.file, 0);
     check_matches(&env, states[0], "merge undo to start");
     edit_change_current_history_state(&env.tctx, env.models, env.file, history_get_record_count(history));
@@ -427,8 +387,6 @@ test_history_merge(void){
 
 function void
 test_history_merge_tail(void){
-    // Merging the last records runs the group optimizer. Adjacent appends
-    // fold into one single record.
     Test_Env env = {};
     env_init(&env, "abc");
     std::vector<std::string> states;
@@ -452,8 +410,6 @@ test_history_merge_tail(void){
     check_matches(&env, ref, "tail merge redo to end");
 }
 
-// The cursor update rules as they were before they were merged into one
-// function: the reference for test_cursor_lean.
 function void
 ref_update_cursors(Cursor_With_Index *pos, i32 count, Batch_Edit *batch, b32 lean_r){
     Cursor_With_Index *end_pos = pos + count;
@@ -483,8 +439,6 @@ ref_update_cursors(Cursor_With_Index *pos, i32 count, Batch_Edit *batch, b32 lea
     }
 }
 
-// Random sorted cursors through random batches of edits, both lean rules,
-// against the reference.
 function void
 test_cursor_lean(u64 seed){
     u64 state = seed;
@@ -529,20 +483,12 @@ test_cursor_lean(u64 seed){
     }
 }
 
-
-////////////////////////////////
-// Cursor, mark and scroll tracking with a view
-
 struct Edit_Ref{
     i64 first;
     i64 end;
     std::string text;
 };
 
-// Where a position goes through sorted, non-overlapping edits in old
-// coordinates. A position inside or at the end of a replaced range moves to the
-// start of it; a position after it shifts. This is the rule of the cursors that
-// do not lean right.
 function i64
 ref_fix_pos(i64 pos, const std::vector<Edit_Ref> &edits){
     i64 shift = 0;
@@ -624,7 +570,6 @@ env_view_place(Test_Env *env){
     return(place);
 }
 
-// What the view must hold after the edits, from the old text and the old place.
 function View_Place
 ref_view_place(const std::string &old_text, View_Place old_place, const std::vector<Edit_Ref> &edits){
     std::string new_text = old_text;
@@ -649,8 +594,6 @@ check_view_place(Test_Env *env, View_Place want, const char *what){
     CHECK(got.target_line == want.target_line, "%s: target line got %lld want %lld", what, (long long)got.target_line, (long long)want.target_line);
 }
 
-// Runs the edits through edit_single (one edit) or edit_batch (more), then checks
-// the text, the line starts and the place of the view.
 function void
 env_apply_edits(Test_Env *env, std::string &ref, const std::vector<Edit_Ref> &edits, const char *what){
     View_Place old_place = env_view_place(env);
@@ -691,37 +634,28 @@ test_view_tracking(void){
     env_init(&env, "alpha\nbeta\ngamma\ndelta\n", true);
     std::string ref = file_text(&env);
     {
-        // The view starts at the top.
         View_Place place = env_view_place(&env);
         CHECK(place.cursor == 0 && place.scroll_line == 1, "view starts at the top");
     }
-    // Cursor in "gamma" (line 3), mark in "beta", scroll at line 2, target line 3.
     env_place_view(&env, View_Place{13, 8, 2, 3});
     check_view_place(&env, View_Place{13, 8, 2, 3}, "placed");
 
     std::vector<Edit_Ref> edits;
-    // Insert before everything: positions shift by the length.
     edits = {{0, 0, "XX"}};
     env_apply_edits(&env, ref, edits, "insert at start");
     check_view_place(&env, View_Place{15, 10, 2, 3}, "insert at start, literal");
-    // Insert a line before the scroll line: the scroll lines move down.
     edits = {{0, 0, "new\n"}};
     env_apply_edits(&env, ref, edits, "insert line at start");
     check_view_place(&env, View_Place{19, 14, 3, 4}, "insert line at start, literal");
-    // Insert exactly at the cursor: the cursor stays before the new text.
     edits = {{19, 19, "ins"}};
     env_apply_edits(&env, ref, edits, "insert at cursor");
     check_view_place(&env, View_Place{19, 14, 3, 4}, "insert at cursor, literal");
-    // Delete a range that holds the cursor: it moves to the start of the range.
-    // It also holds the start of the target line, so the target moves up a line.
     edits = {{15, 25, ""}};
     env_apply_edits(&env, ref, edits, "delete over cursor");
     check_view_place(&env, View_Place{15, 14, 3, 3}, "delete over cursor, literal");
-    // Delete the lines above the scroll: the scroll lines move up.
     edits = {{0, 4, ""}};
     env_apply_edits(&env, ref, edits, "delete first line");
     check_view_place(&env, View_Place{11, 10, 2, 2}, "delete first line, literal");
-    // A batch of three: one before, one over the mark, one after the cursor.
     edits = {{0, 1, "AAA"}, {9, 11, "\n\n"}, {16, 16, "tail"}};
     env_apply_edits(&env, ref, edits, "batch of three");
 }
@@ -758,14 +692,12 @@ test_edit_random(u64 seed, b32 with_view){
             edits.push_back(e);
             at = e.end + (i64)next(8);
             if (e.end == e.first && e.text.empty()){
-                // An empty edit at one place must not touch the next one.
                 at += 1;
             }
         }
         if (edits.empty()){
             continue;
         }
-        // Keep the text from emptying: the next round needs at least one character.
         i64 new_size = size;
         for (size_t i = 0; i < edits.size(); i += 1){
             new_size += (i64)edits[i].text.size() - (edits[i].end - edits[i].first);
@@ -777,9 +709,6 @@ test_edit_random(u64 seed, b32 with_view){
     }
 }
 
-
-// Every pair of ordered, non-touching edits on a small text, applied as one
-// batch: the text and the line starts must match the reference.
 function void
 test_batch_exhaustive(void){
     const char *initial = "ab\ncd\n\ne";
@@ -796,7 +725,6 @@ test_batch_exhaustive(void){
     for (i64 e2 = f2; e2 <= size; e2 += 1){
     for (i32 t1 = 0; t1 < ArrayCount(texts); t1 += 1){
     for (i32 t2 = 0; t2 < ArrayCount(texts); t2 += 1){
-        // Reset the text with one edit.
         std::string now = file_text(&env);
         env_edit(&env, 0, (i64)now.size(), initial);
         ref = initial;
@@ -847,5 +775,3 @@ main(void){
     printf("FAIL: %d of %d checks failed\n", fail_count, check_count);
     return(1);
 }
-
-// BOTTOM

@@ -20,7 +20,6 @@ fail() {
     exit 1
 }
 
-# -r does not follow a symbolic link inside the tree.
 if grep -r -q -F -- "GL_FUNC" "$ROOT/src" "$ROOT/CMakeLists.txt"; then
     fail "GL_FUNC"
 fi
@@ -33,7 +32,6 @@ if grep -r -q -F -- "EGL_CONTEXT_OPENGL_COMPATIBILITY_PROFILE_BIT" "$ROOT/src" "
     fail "EGL_CONTEXT_OPENGL_COMPATIBILITY_PROFILE_BIT"
 fi
 
-# 5ed uses EGL on Wayland only: no GLX call and no Xlib call.
 if grep -r -q -E --exclude-dir=lexer_data -- "glX[A-Z]|GL/glx\.h|X11/Xlib\.h" "$ROOT/src"; then
     fail "GLX or Xlib in src"
 fi

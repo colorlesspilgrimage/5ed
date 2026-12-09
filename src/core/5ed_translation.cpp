@@ -1,11 +1,3 @@
-// Translation system for turning byte streams into a stream of buffer model steps.
-
-// TODO(allen): This system takes the text of non-contiguous chunks one byte at a time
-// and emits codepoints once it has enough bytes, without backtracking. It is hard to
-// optimize and hard to read, on both the implementation and the calling side. The
-// idea: translate a whole linked list of chunks in one loop, with optional stop
-// conditions.
-
 #define ERROR_BYTE (max_u8-1)
 #define CONTINUATION_BYTE max_u8
 
@@ -30,14 +22,14 @@ translating_consume_byte(Translation_State *tran, u8 ch, u32 i, u32 size, Transl
     else{
         desc_out->byte_class = ERROR_BYTE;
     }
-    
+
     desc_out->prelim_emit_type = BufferModelUnit_None;
     desc_out->last_byte_handler = TranLBH_None;
     if (tran->fill_expected == 0){
         tran->fill_buffer[0] = ch;
         tran->fill_start_i = i;
         tran->fill_i = 1;
-        
+
         if (desc_out->byte_class == 1){
             desc_out->prelim_emit_type = BufferModelUnit_Codepoint;
         }
@@ -52,7 +44,7 @@ translating_consume_byte(Translation_State *tran, u8 ch, u32 i, u32 size, Transl
         if (desc_out->byte_class == CONTINUATION_BYTE){
             tran->fill_buffer[tran->fill_i] = ch;
             ++tran->fill_i;
-            
+
             if (tran->fill_i == tran->fill_expected){
                 desc_out->prelim_emit_type = BufferModelUnit_Codepoint;
             }
@@ -71,7 +63,7 @@ translating_consume_byte(Translation_State *tran, u8 ch, u32 i, u32 size, Transl
             desc_out->prelim_emit_type = BufferModelUnit_Numbers;
         }
     }
-    
+
     if (desc_out->prelim_emit_type == BufferModelUnit_None && i+1 == size){
         desc_out->prelim_emit_type = BufferModelUnit_Numbers;
     }
@@ -82,7 +74,7 @@ translating_select_emit_rule_UTF8(Translation_State *tran, Translation_Byte_Desc
     type_out->byte_class = desc.byte_class;
     type_out->last_byte_handler = desc.last_byte_handler;
     type_out->emit_type = desc.prelim_emit_type;
-    
+
     type_out->codepoint = 0;
     type_out->codepoint_length = 0;
     if (desc.prelim_emit_type == BufferModelUnit_Codepoint){
@@ -114,7 +106,7 @@ translating_generate_emits(Translation_State *tran, Translation_Emit_Rule emit_r
     emits_out->step_count = 0;
     switch (emit_rule.emit_type){
         default: goto skip_all;
-        
+
         case BufferModelUnit_Codepoint:
         {
             emits_out->steps[0].type = 1;
@@ -123,7 +115,7 @@ translating_generate_emits(Translation_State *tran, Translation_Emit_Rule emit_r
             emits_out->steps[0].byte_length = emit_rule.codepoint_length;
             emits_out->step_count = 1;
         }break;
-        
+
         case BufferModelUnit_Numbers:
         {
             for (u32 j = 0; j < tran->fill_i; ++j){
@@ -135,11 +127,11 @@ translating_generate_emits(Translation_State *tran, Translation_Emit_Rule emit_r
             emits_out->step_count = tran->fill_i;
         }break;
     }
-    
+
     tran->fill_start_i = 0;
     tran->fill_i = 0;
     tran->fill_expected = 0;
-    
+
     switch (emit_rule.last_byte_handler){
         case TranLBH_Rebuffer:
         {
@@ -148,7 +140,7 @@ translating_generate_emits(Translation_State *tran, Translation_Emit_Rule emit_r
             tran->fill_i = 1;
             tran->fill_expected = emit_rule.byte_class;
         }break;
-        
+
         case TranLBH_EmitAsCP:
         {
             emits_out->steps[emits_out->step_count].type = 1;
@@ -158,7 +150,7 @@ translating_generate_emits(Translation_State *tran, Translation_Emit_Rule emit_r
             ++emits_out->step_count;
         }break;
     }
-    
+
     skip_all:;
 }
 

@@ -1,10 +1,3 @@
-// Git panel model. See 5ed_git.h.
-
-////////////////////////////////
-// Running git
-
-// The environment of every git command: no prompt can wait for input, and the messages are
-// in C so the parsers and the user see the same text everywhere.
 global char *git_env_common[] = {
     (char*)"LC_ALL=C",
     (char*)"GIT_TERMINAL_PROMPT=0",
@@ -14,7 +7,6 @@ global char *git_env_common[] = {
     (char*)"GIT_MERGE_AUTOEDIT=no",
     0,
 };
-// Read commands do not take the index lock, so the panel does not fight a build or another git.
 global char *git_env_read[] = {
     (char*)"LC_ALL=C",
     (char*)"GIT_TERMINAL_PROMPT=0",
@@ -25,9 +17,9 @@ global char *git_env_read[] = {
 };
 
 struct Git_Output{
-    u8 *data;     // malloc'd, null terminated; the caller frees it with git_output_free
+    u8 *data;
     u64 size;
-    u8 err[1024]; // the first part of what git wrote on its error output, null terminated
+    u8 err[1024];
     u64 err_size;
 };
 
@@ -46,7 +38,6 @@ git_output_text(Git_Output *output){
 function String_Const_u8
 git_output_error(Git_Output *output){
     String_Const_u8 error = SCu8(output->err, output->err_size);
-    // The first line says what is wrong ("fatal: not a git repository ...").
     u64 line = string_find_first(error, '\n');
     if (line < error.size){
         error = string_prefix(error, line);
@@ -54,10 +45,6 @@ git_output_error(Git_Output *output){
     return(error);
 }
 
-// Runs `git` with the null terminated arguments in dir. `env` is git_env_read or git_env_common.
-// Returns true if git ran and exited with
-// 0 or `ok_code`. The output buffer is malloc'd at its full size, which costs only the pages
-// git writes to.
 function b32
 git_run_env(char *dir, char **args, char **env, u8 *input, u64 input_size,
             i32 timeout_ms, u64 max_output, i32 ok_code, Git_Output *output){
@@ -98,10 +85,6 @@ git_run(char *dir, char **args, i32 timeout_ms, u64 max_output, i32 ok_code, Git
     return(git_run_env(dir, args, git_env_read, 0, 0, timeout_ms, max_output, ok_code, output));
 }
 
-////////////////////////////////
-// Parsing helpers
-
-// Takes the text up to the next `sep` (or the end) off the front of *rest.
 function String_Const_u8
 git_take(String_Const_u8 *rest, u8 sep){
     u64 i = string_find_first(*rest, sep);
@@ -137,9 +120,6 @@ git_starts_with(String_Const_u8 string, const char *prefix){
     return(string.size >= n && block_match(string.str, (void*)prefix, n));
 }
 
-////////////////////////////////
-// Files
-
 function b32
 git_file_has_staged(Git_File *file){
     return(file->kind == GitFile_Tracked && file->x != '.');
@@ -154,7 +134,6 @@ function int
 git_file_compare(const void *a, const void *b){
     Git_File *fa = (Git_File*)a;
     Git_File *fb = (Git_File*)b;
-    // Conflicts first, then tracked changes, then untracked, each by path.
     i32 ra = (fa->kind == GitFile_Conflict) ? 0 : (fa->kind == GitFile_Tracked) ? 1 : 2;
     i32 rb = (fb->kind == GitFile_Conflict) ? 0 : (fb->kind == GitFile_Tracked) ? 1 : 2;
     if (ra != rb){
@@ -168,9 +147,6 @@ git_file_compare(const void *a, const void *b){
     return(fa->path.size < fb->path.size ? -1 : (fa->path.size > fb->path.size ? 1 : 0));
 }
 
-// `git status --porcelain=v2 --branch -z`: records end in NUL. A header starts with "# ". A
-// record "1" is an ordinary change, "2" a rename or copy (the old path is the next record), "u"
-// a conflict, "?" an untracked file.
 function void
 git_parse_status(Git_State *git, String_Const_u8 text){
     Arena *arena = &git->arena;
@@ -181,8 +157,7 @@ git_parse_status(Git_State *git, String_Const_u8 text){
     git->ahead = 0;
     git->behind = 0;
     git->no_commits = false;
-    
-    // First count the records, so the array has its size.
+
     i32 cap = 0;
     for (u64 i = 0; i < text.size; i += 1){
         if (text.str[i] == 0){
@@ -192,7 +167,7 @@ git_parse_status(Git_State *git, String_Const_u8 text){
     cap += 1;
     git->files = push_array_zero(arena, Git_File, cap);
     git->file_count = 0;
-    
+
     String_Const_u8 rest = text;
     while (rest.size > 0){
         String_Const_u8 record = git_take(&rest, 0);
@@ -229,9 +204,9 @@ git_parse_status(Git_State *git, String_Const_u8 text){
             }
             continue;
         }
-        
+
         Git_File file = {};
-        i32 skip_fields = 0; // the space separated fields between XY and the path
+        i32 skip_fields = 0;
         if (type == '1'){
             skip_fields = 6;
         }
@@ -251,10 +226,9 @@ git_parse_status(Git_State *git, String_Const_u8 text){
             continue;
         }
         else{
-            // '!' (ignored) or something newer than this parser: not shown.
             continue;
         }
-        String_Const_u8 fields = string_skip(record, 2); // after "T "
+        String_Const_u8 fields = string_skip(record, 2);
         String_Const_u8 xy = git_take(&fields, ' ');
         if (xy.size < 2){
             continue;
@@ -277,12 +251,6 @@ git_parse_status(Git_State *git, String_Const_u8 text){
     }
 }
 
-////////////////////////////////
-// Branches, commits, stashes
-
-// `for-each-ref` with fields separated by NUL and records by a new line. The same format reads
-// local branches, remote branches and tags. With require_slash, names with no '/' are dropped
-// (git shortens refs/remotes/origin/HEAD to "origin").
 function Git_Branch*
 git_parse_ref_list(Git_State *git, String_Const_u8 text, i32 *count, b32 require_slash, b32 head_first){
     Arena *arena = &git->arena;
@@ -305,7 +273,7 @@ git_parse_ref_list(Git_State *git, String_Const_u8 text, i32 *count, b32 require
         branch.is_head = (head.size > 0 && head.str[0] == '*');
         branch.name = push_string_copy(arena, git_take(&line, 0));
         branch.upstream = push_string_copy(arena, git_take(&line, 0));
-        String_Const_u8 track = git_take(&line, 0); // "[ahead 1, behind 2]", "[gone]" or ""
+        String_Const_u8 track = git_take(&line, 0);
         if (track.size >= 2 && track.str[0] == '['){
             track = string_skip(string_chop(track, 1), 1);
         }
@@ -314,7 +282,7 @@ git_parse_ref_list(Git_State *git, String_Const_u8 text, i32 *count, b32 require
         branch.date = push_string_copy(arena, git_take(&line, 0));
         branch.subject = push_string_copy(arena, line);
         if (branch.name.size == 0 || git_starts_with(branch.name, "(")){
-            continue; // "(HEAD detached at ...)"
+            continue;
         }
         if (require_slash && string_find_first(branch.name, '/') >= branch.name.size){
             continue;
@@ -322,8 +290,6 @@ git_parse_ref_list(Git_State *git, String_Const_u8 text, i32 *count, b32 require
         list[*count] = branch;
         *count += 1;
     }
-    // The branch that is checked out first, then the most recent: the order of for-each-ref
-    // with --sort=-committerdate is kept for the rest.
     if (head_first){
         for (i32 i = 1; i < *count; i += 1){
             if (list[i].is_head){
@@ -354,8 +320,6 @@ git_parse_tags(Git_State *git, String_Const_u8 text){
     git->tags = git_parse_ref_list(git, text, &git->tag_count, false, false);
 }
 
-// `git worktree list --porcelain`: blocks of "worktree <path>", "HEAD <hash>", "branch <ref>" (or
-// "detached", "bare"), "locked", "prunable", separated by an empty line.
 function void
 git_parse_worktrees(Git_State *git, String_Const_u8 text){
     Arena *arena = &git->arena;
@@ -416,8 +380,6 @@ git_parse_worktrees(Git_State *git, String_Const_u8 text){
     }
 }
 
-// `git submodule status`: "<state><hash> <path> (<description>)", where the state is a space, "-"
-// (not initialized), "+" (another commit than the one that the repository records) or "U" (a conflict).
 function void
 git_parse_submodules(Git_State *git, String_Const_u8 text){
     Arena *arena = &git->arena;
@@ -466,9 +428,6 @@ git_parse_submodules(Git_State *git, String_Const_u8 text){
     }
 }
 
-// `git log [--graph] --format=%x1f...`: one record per line, the fields separated by 0x1f. A graph
-// puts its columns in front of the first 0x1f, and lines with no 0x1f are only the lines that join
-// the columns (they are dropped).
 function void
 git_parse_log(Git_State *git, String_Const_u8 text){
     Arena *arena = &git->arena;
@@ -513,7 +472,6 @@ git_parse_log(Git_State *git, String_Const_u8 text){
     }
 }
 
-// `git stash list -z --format=%gd 0x1f %ar 0x1f %s`.
 function void
 git_parse_stash(Git_State *git, String_Const_u8 text){
     Arena *arena = &git->arena;
@@ -542,9 +500,6 @@ git_parse_stash(Git_State *git, String_Const_u8 text){
         git->stash_count += 1;
     }
 }
-
-////////////////////////////////
-// Refresh
 
 function void
 git_free(Git_State *git){
@@ -582,8 +537,6 @@ git_reset_lists(Git_State *git){
     git->no_commits = false;
 }
 
-// Reads the whole state of the repository that holds `dir`. After it, is_repo says if there is
-// one; the lists are rebuilt from git every time, so the panel never shows state it made up.
 function void
 git_refresh(Git_State *git, char *dir){
     if (!git->arena_ready){
@@ -596,7 +549,7 @@ git_refresh(Git_State *git, char *dir){
     git->error = string_u8_litexpr("");
     git->root = string_u8_litexpr("");
     git_reset_lists(git);
-    
+
     Git_Output output = {};
     {
         char *args[] = {(char*)"rev-parse", (char*)"--show-toplevel", 0};
@@ -611,8 +564,7 @@ git_refresh(Git_State *git, char *dir){
     }
     git->is_repo = true;
     char *root = (char*)git->root.str;
-    
-    // Status: the head, the upstream and the files.
+
     {
         char *args[] = {(char*)"status", (char*)"--porcelain=v2", (char*)"--branch", (char*)"-z",
                         (char*)"--untracked-files=all", 0};
@@ -624,7 +576,6 @@ git_refresh(Git_State *git, char *dir){
         }
         git_output_free(&output);
     }
-    // Branches.
     {
         char *args[] = {(char*)"for-each-ref", (char*)"--sort=-committerdate",
                         (char*)"--format=%(HEAD)%00%(refname:short)%00%(upstream:short)%00%(upstream:track)%00%(objectname:short)%00%(committerdate:relative)%00%(contents:subject)",
@@ -634,7 +585,6 @@ git_refresh(Git_State *git, char *dir){
         }
         git_output_free(&output);
     }
-    // Commits. A repository with no commit has none: git log fails then.
     if (!git->no_commits){
         char limit[24];
         snprintf(limit, sizeof(limit), "-n%d", (git->commit_limit > 0) ? git->commit_limit : 300);
@@ -645,7 +595,6 @@ git_refresh(Git_State *git, char *dir){
         }
         git_output_free(&output);
     }
-    // Stashes.
     {
         char *args[] = {(char*)"stash", (char*)"list", (char*)"-z", (char*)"--format=%gd%x1f%ar%x1f%gs", 0};
         if (git_run(root, args, GIT_READ_TIMEOUT_MS, GIT_MAX_OUTPUT, 0, &output)){
@@ -653,7 +602,6 @@ git_refresh(Git_State *git, char *dir){
         }
         git_output_free(&output);
     }
-    // Remote branches and tags.
     {
         char *args[] = {(char*)"for-each-ref", (char*)"--sort=-committerdate",
                         (char*)"--format=%(HEAD)%00%(refname:short)%00%(upstream:short)%00%(upstream:track)%00%(objectname:short)%00%(committerdate:relative)%00%(contents:subject)",
@@ -686,8 +634,6 @@ git_refresh(Git_State *git, char *dir){
         }
         git_output_free(&output);
     }
-    // The remote that push and fetch use: the one of the upstream ("origin/main" is on "origin"),
-    // else the first one that `git remote` lists.
     if (git->upstream.size > 0){
         u64 slash = string_find_first(git->upstream, '/');
         if (slash < git->upstream.size){
@@ -702,7 +648,6 @@ git_refresh(Git_State *git, char *dir){
         }
         git_output_free(&output);
     }
-    // An unfinished merge, rebase, cherry-pick or revert.
     {
         char *args[] = {(char*)"rev-parse", (char*)"--absolute-git-dir", 0};
         if (git_run(root, args, GIT_READ_TIMEOUT_MS, KB(8), 0, &output)){
@@ -730,10 +675,6 @@ git_refresh(Git_State *git, char *dir){
     }
 }
 
-////////////////////////////////
-// Text for the main box
-
-// Runs a read command and returns its output copied into `arena`, or the error text if it failed.
 function String_Const_u8
 git_text_run(Arena *arena, Git_State *git, char **args, i32 ok_code){
     Git_Output output = {};
@@ -754,14 +695,11 @@ git_text_join(Arena *arena, String_Const_u8 a, const char *middle, String_Const_
     return(push_u8_stringf(arena, "%.*s%s%.*s", string_expand(a), middle, string_expand(b)));
 }
 
-// The changes of a file: the work tree changes, then the staged ones. A new file is shown as
-// all added.
 function String_Const_u8
 git_text_file(Arena *arena, Git_State *git, Git_File *file){
     String_Const_u8 path = push_string_copy(arena, file->path);
     char *path_c = (char*)path.str;
     if (file->kind == GitFile_Untracked){
-        // git diff --no-index exits with 1 when the files differ.
         char *args[] = {(char*)"diff", (char*)"--no-index", (char*)"--no-ext-diff", (char*)"--no-color",
                         (char*)"--", (char*)"/dev/null", path_c, 0};
         return(git_text_run(arena, git, args, 1));
@@ -801,7 +739,7 @@ git_text_branch(Arena *arena, Git_State *git, Git_Branch *branch){
 }
 
 function String_Const_u8
-git_text_worktree(Arena *arena, Git_State */*git*/, Git_Branch *worktree){
+git_text_worktree(Arena *arena, Git_State *, Git_Branch *worktree){
     String_Const_u8 head = push_u8_stringf(arena, "%.*s\n%.*s  %.*s%s%.*s\n\n", string_expand(worktree->name), string_expand(worktree->subject),
                                            string_expand(worktree->oid), (worktree->track.size > 0) ? "  (" : "", string_expand(worktree->track));
     char *path = (char*)push_string_copy(arena, worktree->name).str;
@@ -864,9 +802,6 @@ git_text_stash(Arena *arena, Git_State *git, Git_Stash *stash){
     return(git_text_run(arena, git, args, 0));
 }
 
-////////////////////////////////
-// Changes
-
 #define GIT_WRITE_TIMEOUT_MS 60000
 
 function void
@@ -888,8 +823,6 @@ git_result_command(Git_Result *result, char **args){
     result->command[used] = 0;
 }
 
-// Runs a command that changes the repository. The message is what git wrote: output on success,
-// the error text on failure.
 function b32
 git_write_env(Git_State *git, char **args, char **env, u8 *input, u64 input_size, Git_Result *result){
     block_zero_struct(result);
@@ -915,7 +848,6 @@ git_write(Git_State *git, char **args, u8 *input, u64 input_size, Git_Result *re
     return(git_write_env(git, args, git_env_common, input, input_size, result));
 }
 
-// The paths in the lists are null terminated copies, so they can go to git as they are.
 function char*
 git_path_arg(Git_File *file){
     return((char*)file->path.str);
@@ -930,13 +862,11 @@ git_op_stage(Git_State *git, Git_File *file, Git_Result *result){
 function b32
 git_op_unstage(Git_State *git, Git_File *file, Git_Result *result){
     if (git->no_commits){
-        // No HEAD to restore from: take the path out of the index.
         char *args[] = {(char*)"rm", (char*)"--cached", (char*)"-q", (char*)"--", git_path_arg(file), 0};
         return(git_write(git, args, 0, 0, result));
     }
     char *args[] = {(char*)"restore", (char*)"--staged", (char*)"--", git_path_arg(file), 0};
     if (file->orig.size > 0){
-        // A rename is two paths in the index.
         char *both[] = {(char*)"restore", (char*)"--staged", (char*)"--", (char*)file->orig.str, git_path_arg(file), 0};
         return(git_write(git, both, 0, 0, result));
     }
@@ -966,18 +896,14 @@ git_op_discard(Git_State *git, Git_File *file, Git_Result *result){
         return(git_write(git, args, 0, 0, result));
     }
     if (git->no_commits){
-        // Nothing to go back to: the staged new file is removed.
         char *args[] = {(char*)"rm", (char*)"-f", (char*)"-q", (char*)"--", git_path_arg(file), 0};
         return(git_write(git, args, 0, 0, result));
     }
     if (file->kind == GitFile_Conflict){
-        // Take the version of HEAD, as `git checkout HEAD -- path`.
         char *args[] = {(char*)"checkout", (char*)"HEAD", (char*)"--", git_path_arg(file), 0};
         return(git_write(git, args, 0, 0, result));
     }
     if (file->x == 'A' || file->x == 'C' || (file->x == 'R' && file->orig.size > 0)){
-        // A file that is new in the index (or a rename target): HEAD has no such path. Remove the new
-        // one, and put a renamed one back at its old path.
         char *rm[] = {(char*)"rm", (char*)"-f", (char*)"-q", (char*)"--", git_path_arg(file), 0};
         b32 ok = git_write(git, rm, 0, 0, result);
         if (ok && file->orig.size > 0){
@@ -1000,7 +926,6 @@ git_op_ignore(Git_State *git, Git_File *file, Git_Result *result){
     }
     char path[4096];
     snprintf(path, sizeof(path), "%.*s/.gitignore", (int)git->root.size, git->root.str);
-    // Does the file end with a new line? If not, start with one.
     b32 needs_newline = false;
     FILE *existing = fopen(path, "rb");
     if (existing != 0){
@@ -1015,8 +940,6 @@ git_op_ignore(Git_State *git, Git_File *file, Git_Result *result){
         snprintf(result->message, sizeof(result->message), "cannot write .gitignore at the top of the repository");
         return(false);
     }
-    // A leading slash anchors the pattern to the top of the repository. Characters that mean
-    // something in a pattern are escaped.
     if (needs_newline){
         fputc('\n', out);
     }
@@ -1045,7 +968,6 @@ git_op_commit(Git_State *git, String_Const_u8 summary, String_Const_u8 descripti
         snprintf(result->message, sizeof(result->message), "A commit needs a summary line.");
         return(false);
     }
-    // The message goes in on standard input, so no character of it is special to a shell or to git.
     u64 size = summary.size + description.size + 4;
     u8 *message = (u8*)malloc(size);
     u64 used = 0;
@@ -1070,7 +992,6 @@ git_op_amend(Git_State *git, Git_Result *result){
     return(git_write(git, args, 0, 0, result));
 }
 
-// `git diff-tree -z` prints "M\0path\0" and, for a rename or copy, "R100\0old\0new\0".
 function Git_File*
 git_commit_files(Arena *arena, Git_State *git, Git_Commit *commit, i32 *count){
     *count = 0;
@@ -1125,9 +1046,6 @@ git_text_commit_file(Arena *arena, Git_State *git, Git_Commit *commit, Git_File 
                     (char*)"--first-parent", (char*)hash.str, (char*)"--", (char*)path.str, 0};
     return(git_text_run(arena, git, args, 0));
 }
-
-////////////////////////////////
-// Commands of the branches box
 
 function void
 git_cmd_begin(Git_Command *c){
@@ -1292,7 +1210,7 @@ git_cmd_op(Git_Command *c, i32 op, i32 action){
     }
     char *flag = (action == 0) ? (char*)"--continue" : (action == 1) ? (char*)"--abort" : (char*)"--skip";
     if (action == 2 && (op == GitOp_Merge || op == GitOp_Revert)){
-        return(false); // no skip for these
+        return(false);
     }
     git_cmd_begin(c);
     git_cmd_add(c, name);
@@ -1305,7 +1223,6 @@ git_run_command(Git_State *git, Git_Command *c, Git_Result *result){
     return(git_write(git, c->argv, 0, 0, result));
 }
 
-// The result of a finished run, in the form of git_write.
 function void
 git_result_from_run(Git_Result *result, Run_Job *run){
     b32 ok = (run->status == RUN_OK && run->exit_code == 0);
@@ -1350,7 +1267,6 @@ git_job_start(Git_Job *job, Git_State *git, Git_Command *c){
     return(job->active);
 }
 
-// True when the command has ended: *result has what git_write would give. Call it each frame.
 function b32
 git_job_poll(Git_Job *job, Git_Result *result){
     if (!job->active || !system_run_done(&job->run)){
@@ -1366,9 +1282,6 @@ git_job_poll(Git_Job *job, Git_Result *result){
     job->active = false;
     return(true);
 }
-
-////////////////////////////////
-// History
 
 function void
 git_cmd_reset(Git_Command *c, i32 mode, char *ref){
@@ -1454,7 +1367,6 @@ git_undo_command(Git_State *git, Git_Command *c, char *what, i32 what_max, char 
     const char *prefix = "checkout: moving from ";
     u64 prefix_length = cstring_length((char*)prefix);
     if (strncmp(what, prefix, prefix_length) == 0){
-        // "checkout: moving from main to topic": back to main.
         char *from = what + prefix_length;
         char *space = strstr(from, " to ");
         i32 length = (space != 0) ? (i32)(space - from) : (i32)cstring_length(from);
@@ -1466,8 +1378,6 @@ git_undo_command(Git_State *git, Git_Command *c, char *what, i32 what_max, char 
         git_cmd_add(c, (char*)"--");
     }
     else{
-        // A commit goes back to staged changes. Other moves of the branch go back with --keep, which stops
-        // instead of losing changes.
         git_cmd_add(c, (char*)"reset");
         git_cmd_add(c, (strncmp(what, "commit", 6) == 0) ? (char*)"--soft" : (char*)"--keep");
         git_cmd_add(c, (char*)"HEAD@{1}");
@@ -1492,8 +1402,6 @@ git_commit_message(Arena *arena, Git_State *git, Git_Commit *commit){
     return(result);
 }
 
-// The rebase todo is edited by a command that git runs with the path of the todo file: sed for
-// one line, awk for a swap. "pick" and the first seven characters of the hash find the line.
 function b32
 git_history_edit(Git_State *git, Git_Commit *commit, i32 action, char *message, Git_Result *result){
     block_zero_struct(result);
@@ -1521,7 +1429,6 @@ git_history_edit(Git_State *git, Git_Commit *commit, i32 action, char *message, 
         snprintf(sequence_editor, sizeof(sequence_editor), "GIT_SEQUENCE_EDITOR=sed -i -e 's/^pick %s/%s %s/'", short_hash, name, short_hash);
     }
     else{
-        // Swap the line with the one after it (newer: the todo is oldest first) or before it.
         if (action == GitEdit_MoveNewer){
             snprintf(sequence_editor, sizeof(sequence_editor),
                      "GIT_SEQUENCE_EDITOR=sed -i -e '/^pick %s/{N;s/^\\(pick [^\\n]*\\)\\n\\(pick [^\\n]*\\)$/\\2\\n\\1/}'", short_hash);
@@ -1548,8 +1455,6 @@ git_history_edit(Git_State *git, Git_Commit *commit, i32 action, char *message, 
     }
     env[env_count] = 0;
 
-    // Everything from the commit's parent, or for a squash, a fixup and a move to an older place,
-    // from the parent's parent: the todo needs the older commit as a line. No such commit: --root.
     b32 needs_older = (action == GitEdit_Squash || action == GitEdit_Fixup || action == GitEdit_MoveOlder);
     if (needs_older && commit->parent_count == 0){
         snprintf(result->message, sizeof(result->message), "There is no older commit");
@@ -1574,9 +1479,6 @@ git_history_edit(Git_State *git, Git_Commit *commit, i32 action, char *message, 
                     from_root ? (char*)"--root" : base, 0};
     return(git_write_env(git, args, env, 0, 0, result));
 }
-
-////////////////////////////////
-// Staging by hunk and by line
 
 function void
 git_diff_free(Git_Diff *diff){
@@ -1704,8 +1606,6 @@ git_diff_apply(Git_State *git, Git_Diff *diff, b32 *selected, Git_Result *result
                     last_kept = true;
                 }
                 else if ((c == '-') != (diff->staged != 0)){
-                    // Not chosen, and it is in the old side (a removed line when staging, an added line when
-                    // unstaging): it stays, as context.
                     GIT_PATCH_LINE(' ', rest);
                     last_kept = true;
                 }

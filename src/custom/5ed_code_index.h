@@ -1,5 +1,3 @@
-// Generic code indexing system for layout, definition jumps, etc.
-
 #if !defined(FIVEED_CODE_INDEX_H)
 #define FIVEED_CODE_INDEX_H
 
@@ -9,10 +7,6 @@ struct Code_Index_Nest_List{
     i32 count;
 };
 
-// A long array has a summary of each block of CODE_INDEX_BLOCK nests, so that a lookup
-// skips the blocks that cannot hold the position without reading their nests (the nests
-// are scattered in memory). The summary is of the stored positions, not shifted by the
-// sub_shift of the nests above. It is made with the array and kept by code_index_shift.
 #define CODE_INDEX_BLOCK 16
 struct Code_Index_Block_Summary{
     i64 min_open_max;
@@ -36,19 +30,16 @@ enum{
 
 struct Code_Index_Nest{
     Code_Index_Nest *next;
-    
+
     Code_Index_Nest_Kind kind;
     b32 is_closed;
     Range_i64 open;
     Range_i64 close;
-    // Added to the positions of everything below this nest. An edit before a whole subtree
-    // moves the subtree's top nest and records the move here, instead of visiting each nest.
-    // Read positions with code_index_nest_open, code_index_nest_close.
     i64 sub_shift;
-    
+
     struct Code_Index_File *file;
     Code_Index_Nest *parent;
-    
+
     Code_Index_Nest_List nest_list;
     Code_Index_Nest_Ptr_Array nest_array;
 };
@@ -68,7 +59,7 @@ struct Code_Index_Note{
     String_Const_u8 text;
     struct Code_Index_File *file;
     Code_Index_Nest *parent;
-    
+
     Code_Index_Note *prev_in_hash;
     Code_Index_Note *next_in_hash;
 };
@@ -107,7 +98,7 @@ struct Code_Index{
     Code_Index_File_Storage *storage_first;
     Code_Index_File_Storage *storage_last;
     i32 storage_count;
-    
+
     Code_Index_Note_List name_hash[4099];
 };
 
@@ -122,12 +113,12 @@ struct Generic_Parse_State{
     Generic_Parse_Comment_Function *handle_comment;
     u8 *prev_line_start;
     b32 finished;
-    
+
     i32 scope_counter;
     i32 paren_counter;
     b32 in_preprocessor;
     b32 in_statement;
-    
+
     b32 do_cpp_parse;
 };
 

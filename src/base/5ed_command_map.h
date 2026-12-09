@@ -1,5 +1,3 @@
-// Command management types.
-
 #if !defined(FIVEED_CODEPOINT_MAP_H)
 #define FIVEED_CODEPOINT_MAP_H
 
@@ -23,7 +21,7 @@ struct Command_Binding{
         Custom_Command_Function *custom;
         char *name;
     };
-    
+
     Command_Binding();
     Command_Binding(Custom_Command_Function *c);
 };
@@ -55,7 +53,7 @@ struct Command_Map{
     Command_Modified_Binding *binding_last;
     Command_Binding_List *list_first;
     Command_Binding_List *list_last;
-    
+
     struct Binding_Unit *real_beginning;
 };
 

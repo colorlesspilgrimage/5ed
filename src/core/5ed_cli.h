@@ -1,5 +1,3 @@
-// CLI process types.
-
 #if !defined(FRED_CLI_H)
 #define FRED_CLI_H
 

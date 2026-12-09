@@ -1,5 +1,3 @@
-// Base types, macros and helpers.
-
 #if !defined(FIVEED_BASE_TYPES)
 #define FIVEED_BASE_TYPES
 
@@ -45,7 +43,6 @@ typedef void Void_Func(void);
 
 #define internal static
 #define local_persist static
-// Tables in headers are unused in some translation units.
 #define global static __attribute__((unused))
 #define local_const static const
 #define global_const static const
@@ -63,13 +60,6 @@ typedef void Void_Func(void);
 #define IntAsPtr(a) (void*)(((u8*)0) + a)
 
 #define Stmnt(s) do{ s }while(0)
-
-// AssertBreak stops the program. Replace it to change assert behavior.
-// AssertAlways stays active in SHIP_MODE. Use it rarely.
-// AssertMessage always stops and keeps a message.
-// InvalidPath and NotImplemented use AssertMessage.
-// Static asserts use compile-time constants and fail the build.
-// Disambiguate avoids a name clash in static asserts.
 
 #define AssertBreak(m) (*((i32*)0) = 0xA11E)
 #define AssertAlways(c) Stmnt( if (!(c)) { AssertBreak(c); } )
@@ -474,13 +464,13 @@ enum{
 };
 
 struct Date_Time{
-  u32 year; // Real year, no adjustment
-  u8 mon;   // [0,11]
-  u8 day;   // [0,30]
-  u8 hour;  // [0,23]
-  u8 min;   // [0,59]
-  u8 sec;   // [0,60]
-  u16 msec; // [0,999]
+  u32 year;
+  u8 mon;
+  u8 day;
+  u8 hour;
+  u8 min;
+  u8 sec;
+  u16 msec;
 };
 
 global String_Const_u8 month_full_name[] = {
@@ -676,7 +666,7 @@ struct Thread_Context{
   Arena_Node *used_first;
   Arena_Node *used_last;
   Arena_Node *free_arenas;
-  
+
   void *user_data;
 };
 
@@ -684,7 +674,7 @@ struct Scratch_Block{
   Thread_Context *tctx;
   Arena *arena;
   Temp_Memory temp;
-  
+
   Scratch_Block(struct Thread_Context *tctx);
   Scratch_Block(struct Thread_Context *tctx, Arena *a1);
   Scratch_Block(struct Application_Links *app);

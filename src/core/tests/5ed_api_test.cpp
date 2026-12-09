@@ -1,19 +1,3 @@
-/*
-5ed_api_test.cpp - Characterization test of the core API (test_api).
-*/
-
-// TOP
-
-// Usage: test_api <golden-file>
-// The test includes the core translation unit. It makes a Models value with a
-// working set, the four start buffers, a buffer of its own and two views in a
-// split layout. The views have no coroutine and no face, so the test calls
-// only API functions that need neither. It calls every such API function with
-// invalid buffer, view, panel, scope, object and text layout IDs, and many of
-// them with valid IDs. Each result is one line of text. The lines must equal
-// the golden file. FIVEED_GOLDEN_UPDATE=1 writes the golden file instead.
-
-// The custom layer calls some core functions. This test does not include it.
 #pragma GCC diagnostic ignored "-Wunused-function"
 #include "base/5ed_base.cpp"
 #include "custom/tests/5ed_project_file_stubs.cpp"
@@ -25,10 +9,8 @@
 #include <string>
 #include <algorithm>
 
-// The core layer calls this function of the custom layer.
-// The test does not start the custom layer.
 void
-custom_layer_init(Application_Links */*app*/){}
+custom_layer_init(Application_Links *){}
 
 global std::string out;
 
@@ -43,7 +25,6 @@ emit(const char *fmt, ...){
     out += "\n";
 }
 
-// Quoted, with newlines written as \n.
 function std::string
 str(String_Const_u8 s){
     std::string r = "\"";
@@ -141,7 +122,6 @@ make_view(Models *models, Panel *panel, Editing_File *file){
     return(view);
 }
 
-// The parts of app_init that need no fonts, no threads and no custom layer.
 function Models*
 setup(void){
     Base_Allocator *allocator = get_base_allocator_system();
@@ -192,7 +172,6 @@ setup(void){
     return(models);
 }
 
-// Matches the letter 'w' only.
 global Character_Predicate predicate_w = {};
 
 global Buffer_ID bad_buffers[] = { 0, 99, -1 };
@@ -202,7 +181,6 @@ global u64 bad_scopes[] = { 0, 12345, ((u64)99 << 32) | 1 };
 
 #define FOR_BAD(T, list) for (i32 _i = 0; _i < ArrayCount(list); _i += 1) for (T id = list[_i], _once = 1; _once; _once = 0)
 
-// The buffer functions with a given buffer id.
 function void
 buffer_calls(Application_Links *app, Buffer_ID id){
     Scratch_Block scratch(app);
@@ -243,7 +221,6 @@ buffer_calls(Application_Links *app, Buffer_ID id){
     emit("  buffer_find_all_matches(empty) %s", match_list(buffer_find_all_matches(app, scratch, id, 3, Ii64(0, 100), string_u8_litexpr(""), 0, Scan_Forward)).c_str());
 }
 
-// The buffer functions that change state, with an invalid buffer id.
 function void
 bad_buffer_writes(Application_Links *app, Buffer_ID id){
     emit("bad buffer writes %d", id);
@@ -264,8 +241,6 @@ bad_buffer_writes(Application_Links *app, Buffer_ID id){
     emit("  text_layout_create %llu", (unsigned long long)text_layout_create(app, id, Rf32(0, 0, 100, 100), Buffer_Point{1, {}}));
 }
 
-// The view functions with a given view id. Only those that need no layout
-// when the view is valid.
 function void
 view_calls(Application_Links *app, View_ID id){
     emit("view %d", id);
@@ -303,7 +278,6 @@ view_calls(Application_Links *app, View_ID id){
     emit("  get_active_query_bars %d %d", r, array.count);
 }
 
-// The view functions that change state, with an invalid view id.
 function void
 bad_view_writes(Application_Links *app, View_ID id){
     emit("bad view writes %d", id);
@@ -414,7 +388,6 @@ run(Models *models){
     app->tctx = &tctx;
     app->cmd_context = models;
 
-    // Layout: the root panel split in two, a view in each half.
     Panel *root = layout_initialize(models->arena, &models->layout);
     View *view1 = make_view(models, root, models->scratch_buffer);
     Panel *new_panel = 0;
@@ -423,7 +396,6 @@ run(Models *models){
     emit("setup split %d views %d %d", split,
          view_get_id(&models->view_set, view1), view_get_id(&models->view_set, view2));
 
-    // Calls without ids.
     emit("get_active_view(any) %d", get_active_view(app, Access_Always));
     emit("get_active_view(write) %d", get_active_view(app, Access_Write));
     emit("get_this_ctx_view %d", get_this_ctx_view(app, Access_Always));
@@ -470,7 +442,6 @@ run(Models *models){
     Managed_Scope scopes[2] = {12345, 0};
     emit("get_managed_scope_with_multiple_dependencies(bad) %llu", (unsigned long long)get_managed_scope_with_multiple_dependencies(app, scopes, 1));
 
-    // Invalid ids.
     FOR_BAD(Buffer_ID, bad_buffers){
         buffer_calls(app, id);
         bad_buffer_writes(app, id);
@@ -489,7 +460,6 @@ run(Models *models){
         text_layout_calls(app, id);
     }
 
-    // Valid ids. A buffer of the test's own, with history.
     Buffer_ID buffer = create_buffer(app, string_u8_litexpr("*api*"), BufferCreate_NeverAttachToFile|BufferCreate_AlwaysNew);
     emit("create_buffer %d", buffer);
     emit("create_buffer(empty name) %d", create_buffer(app, SCu8(), 0));
@@ -545,7 +515,6 @@ run(Models *models){
     Managed_Scope global_scope = (Managed_Scope)models->dynamic_workspace.scope_id;
     Managed_Scope with_global[2] = {buffer_scope, global_scope};
     emit("get_managed_scope_with_multiple_dependencies(global) %d", get_managed_scope_with_multiple_dependencies(app, with_global, 2) == buffer_scope);
-    // No scopes, or only the global scope, give the global scope.
     Managed_Scope only_global[1] = {global_scope};
     emit("get_managed_scope_with_multiple_dependencies(none) %d", get_managed_scope_with_multiple_dependencies(app, with_global, 0) == global_scope);
     emit("get_managed_scope_with_multiple_dependencies(only global) %d", get_managed_scope_with_multiple_dependencies(app, only_global, 1) == global_scope);
@@ -554,7 +523,6 @@ run(Models *models){
     scope_calls(app, both, attachment);
     object_calls(app, markers);
 
-    // Valid views and panels.
     for (View_ID id = 1; id <= 2; id += 1){
         view_calls(app, id);
     }
@@ -617,7 +585,6 @@ run(Models *models){
     emit("get_active_view %d", get_active_view(app, Access_Always));
     emit("get_view_next(0) %d get_view_prev(0) %d", get_view_next(app, 0, Access_Always), get_view_next_or_prev(app, 0, Access_Always, true));
 
-    // Kill the test buffer last.
     emit("buffer_send_end_signal %d", buffer_send_end_signal(app, buffer));
     emit("buffer_kill %d", buffer_kill(app, buffer, 0));
     emit("buffer_exists after kill %d", api_file(app, buffer) != 0);
@@ -672,7 +639,6 @@ main(int argc, char **argv){
         printf("PASS: %zu lines equal the golden file\n", (size_t)std::count(out.begin(), out.end(), '\n'));
         return(0);
     }
-    // Print the first differing line.
     size_t line = 1;
     size_t i = 0;
     size_t start = 0;
@@ -688,5 +654,3 @@ main(int argc, char **argv){
            golden.substr(start, g_end - start).c_str(), out.substr(start, o_end - start).c_str());
     return(1);
 }
-
-// BOTTOM

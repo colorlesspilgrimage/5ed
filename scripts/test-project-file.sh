@@ -1,6 +1,4 @@
 #!/bin/bash
-# Runs test_project_file in a fresh scratch folder.
-# Usage: scripts/test-project-file.sh <source-root> <build-dir>
 set -eu
 
 if [ "$#" -ne 2 ]; then

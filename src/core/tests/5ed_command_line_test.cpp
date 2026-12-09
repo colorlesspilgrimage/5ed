@@ -1,14 +1,3 @@
-/*
-5ed_command_line_test.cpp - Checks the command line parser of the core layer.
-*/
-
-// TOP
-
-// Usage: test_command_line
-// The test calls app_read_command_line.
-// It uses the stubs of the project-file test. It does not need a display.
-
-// The custom layer calls some core functions. This test does not include it.
 #pragma GCC diagnostic ignored "-Wunused-function"
 #include "base/5ed_base.cpp"
 #include "custom/tests/5ed_project_file_stubs.cpp"
@@ -17,10 +6,8 @@
 #include <stdio.h>
 #include <string.h>
 
-// The core layer calls these functions of the custom layer.
-// The test does not start the core, so they do nothing.
 void
-custom_layer_init(Application_Links */*app*/){}
+custom_layer_init(Application_Links *){}
 
 struct Parse_Result{
     Plat_Settings plat;
@@ -96,5 +83,3 @@ main(void){
     }
     return(fail_count == 0 ? 0 : 1);
 }
-
-// BOTTOM

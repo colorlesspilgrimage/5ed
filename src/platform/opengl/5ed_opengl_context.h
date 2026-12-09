@@ -1,10 +1,3 @@
-/*
- * OpenGL context attributes for 5ed.
- *
- * The context is OpenGL 3.3 core, made with EGL (EGL_KHR_create_context, which
- * is part of EGL 1.5). The caller does not free this static list.
- */
-
 #ifndef FIVEED_OPENGL_CONTEXT_H
 #define FIVEED_OPENGL_CONTEXT_H
 

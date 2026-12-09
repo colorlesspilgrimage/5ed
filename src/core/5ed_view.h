@@ -1,5 +1,3 @@
-// File editing view for 5ed.
-
 #if !defined(FRED_VIEW_H)
 #define FRED_VIEW_H
 
@@ -53,27 +51,27 @@ struct View{
     View *prev;
     struct Panel *panel;
     b32 in_use;
-    
+
     Editing_File *file;
     Lifetime_Object *lifetime_object;
-    
+
     File_Edit_Positions edit_pos_;
     i64 mark;
     f32 preferred_x;
     Vec2_f32 cursor_margin;
     Vec2_f32 cursor_push_in_multiplier;
-    
+
     b8 new_scroll_target;
     b8 hide_scrollbar;
     b8 hide_file_bar;
     b8 show_whitespace;
-    
+
     Coroutine *co;
     Co_Out co_out;
-    
+
     Arena node_arena;
     View_Context_Node *ctx;
-    
+
     Query_Set query_set;
 };
 

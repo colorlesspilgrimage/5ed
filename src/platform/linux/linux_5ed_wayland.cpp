@@ -1,15 +1,9 @@
-// Linux platform layer: the Wayland and EGL window backend.
-//
-// This file is included by linux_5ed.cpp. It defines the wayland_window_*
-// functions that the window_* functions in linux_5ed.cpp call (see
-// WAYLAND_PLAN.md). Wayland is the only window system of 5ed.
-
 #include "platform/linux/linux_5ed_keysym.cpp"
 #include "platform/linux/linux_5ed_xkb.cpp"
 
-#define CSD_BORDER 6        // logical pixels of the border that resizes
-#define CSD_TITLE 34        // logical height of the title bar
-#define CSD_BUTTON_W 42     // logical width of a button
+#define CSD_BORDER 6
+#define CSD_TITLE 34
+#define CSD_BUTTON_W 42
 
 typedef i32 Csd_Hit;
 enum{
@@ -28,7 +22,6 @@ enum{
     CsdHit_BottomRight,
 };
 
-
 enum{
     CsdPart_Top,
     CsdPart_Left,
@@ -37,7 +30,6 @@ enum{
     CsdPart_Count
 };
 
-// The mouse buttons of the kernel (linux/input-event-codes.h).
 #define WAYLAND_BTN_LEFT 0x110
 #define WAYLAND_BTN_RIGHT 0x111
 #define WAYLAND_BTN_MIDDLE 0x112
@@ -47,19 +39,17 @@ enum{
 
 struct Wayland_Output {
     struct wl_output* output;
-    i32 scale;      // whole-number scale the compositor reports
-    b32 entered;    // the window is on this output
+    i32 scale;
+    b32 entered;
 };
 
-// A clipboard offer from another client, with the text types it has.
 struct Wayland_Offer {
     struct wl_data_offer* offer;
-    b32 utf8;           // text/plain;charset=utf-8
-    b32 utf8_string;    // UTF8_STRING (X11 clients through XWayland)
-    b32 plain;          // text/plain
+    b32 utf8;
+    b32 utf8_string;
+    b32 plain;
 };
 
-// A clipboard write to a pipe of another client, finished when the pipe can take it.
 struct Wayland_Send {
     int fd;
     char* data;
@@ -68,25 +58,23 @@ struct Wayland_Send {
     b32 watched;
 };
 
-// One of the four rectangles around the window that make its decorations.
 struct Wayland_Csd_Part {
     struct wl_surface* surface;
     struct wl_subsurface* subsurface;
-    i32 x, y, w, h;     // logical rectangle, relative to the window; w is 0 when hidden
+    i32 x, y, w, h;
 };
 
-// The decorations the window draws itself (see linux_5ed_wayland_csd.cpp).
 struct Wayland_Csd {
     Wayland_Csd_Part parts[CsdPart_Count];
-    b32 wanted;         // the compositor wants the window to decorate itself (or has no say)
-    b32 forced;         // 1: FIVEED_DECORATIONS=client, 2: =server
-    b32 active;         // the decorations are drawn
-    b32 activated;      // the window has the focus
+    b32 wanted;
+    b32 forced;
+    b32 active;
+    b32 activated;
     b32 maximized;
     b32 tiled;
     Csd_Hit hover;
     Csd_Hit pressed;
-    i32 pointer_part;   // the part the pointer is in, or -1
+    i32 pointer_part;
     i32 pointer_x;
     i32 pointer_y;
     Csd_Hit last_click_hit;
@@ -104,18 +92,17 @@ struct Wayland_Vars {
     struct xdg_wm_base* wm_base;
     struct wl_shm* shm;
     u32 compositor_version;
-    
+
     struct wl_surface* surface;
     struct xdg_surface* xdg_surface;
     struct xdg_toplevel* toplevel;
     struct wl_egl_window* egl_window;
-    
+
     EGLDisplay egl_display;
     EGLConfig egl_config;
     EGLContext egl_context;
     EGLSurface egl_surface;
-    
-    // The size the compositor asked for, applied when the xdg_surface configure arrives.
+
     i32 pending_w;
     i32 pending_h;
     b32 pending_fullscreen;
@@ -123,14 +110,10 @@ struct Wayland_Vars {
     b32 pending_tiled;
     b32 pending_activated;
     b32 got_configure;
-    
+
     b32 fullscreen;
     b32 should_step;
-    
-    // Scale. The window size in the compositor's units is logical_w by logical_h;
-    // render_target is in pixels: logical times scale. A fractional scale (the
-    // wp_fractional_scale protocol) is shown with a viewport. Without it the scale is a
-    // whole number the compositor reports and the buffer scale is set to it.
+
     f32 scale;
     i32 integer_scale;
     b32 fractional;
@@ -141,8 +124,7 @@ struct Wayland_Vars {
     struct wp_fractional_scale_manager_v1* fractional_manager;
     struct wp_fractional_scale_v1* fractional_scale;
     Wayland_Output outputs[WAYLAND_MAX_OUTPUTS];
-    
-    // Decoration.
+
     struct wl_subcompositor* subcompositor;
     struct zxdg_decoration_manager_v1* decoration_manager;
     struct zxdg_toplevel_decoration_v1* toplevel_decoration;
@@ -150,8 +132,7 @@ struct Wayland_Vars {
 #if FIVEED_WAYLAND_ICON
     struct xdg_toplevel_icon_manager_v1* icon_manager;
 #endif
-    
-    // Input.
+
     struct wl_seat* seat;
     u32 seat_version;
     struct wl_keyboard* keyboard;
@@ -162,20 +143,16 @@ struct Wayland_Vars {
     xkb_layout_index_t xkb_layout;
     Key_Code key_physical[XKB_KEY_TABLE_SIZE];
     Key_Code key_language[XKB_KEY_TABLE_SIZE];
-    
-    // The key that repeats while it is held. The compositor sends no repeat events.
+
     xkb_keycode_t repeat_key;
-    u64 repeat_next_time;  // microseconds, as system_now_time
+    u64 repeat_next_time;
     u64 repeat_interval;
     u64 repeat_delay;
     b32 repeat_enabled;
-    // Dead keys and compose sequences.
     struct xkb_compose_state* compose_state;
-    
-    // The serial of the last keyboard or button event: the clipboard needs it.
+
     u32 input_serial;
-    
-    // Pointer and cursor.
+
     u32 pointer_serial;
     struct wl_surface* pointer_surface;
     struct wp_cursor_shape_manager_v1* cursor_shape_manager;
@@ -185,8 +162,7 @@ struct Wayland_Vars {
     struct wl_surface* cursor_surface;
     Application_Mouse_Cursor cursor;
     b32 cursor_hidden;
-    
-    // Clipboard.
+
     struct wl_data_device_manager* data_manager;
     struct wl_data_device* data_device;
     struct wl_data_source* data_source;
@@ -196,8 +172,7 @@ struct Wayland_Vars {
     size_t read_size;
     size_t read_cap;
     Wayland_Send sends[WAYLAND_MAX_SENDS];
-    
-    // Text input (input methods).
+
     struct zwp_text_input_manager_v3* text_input_manager;
     struct zwp_text_input_v3* text_input;
     char* text_input_commit;
@@ -212,9 +187,6 @@ global Wayland_Vars wlvars;
 internal void wayland_seat_capabilities(void* data, struct wl_seat* seat, u32 caps);
 internal void wayland_seat_name(void* data, struct wl_seat* seat, const char* name);
 
-////////////////////////////////
-// Scale
-
 internal void wayland_apply_geometry(void);
 
 internal void wayland_output_geometry(void*, struct wl_output*, i32, i32, i32, i32, i32, const char*, const char*, i32){}
@@ -224,7 +196,7 @@ internal void wayland_output_description(void*, struct wl_output*, const char*){
 internal void wayland_output_done(void*, struct wl_output*){}
 
 internal void
-wayland_output_scale(void* /*data*/, struct wl_output* output, i32 factor){
+wayland_output_scale(void* , struct wl_output* output, i32 factor){
     for (i32 i = 0; i < WAYLAND_MAX_OUTPUTS; i += 1){
         if (wlvars.outputs[i].output == output){
             wlvars.outputs[i].scale = factor;
@@ -232,7 +204,6 @@ wayland_output_scale(void* /*data*/, struct wl_output* output, i32 factor){
     }
 }
 
-// Without the version 6 event, the scale is the largest of the outputs the window is on.
 internal i32
 wayland_integer_scale_from_outputs(void){
     i32 scale = 0;
@@ -259,7 +230,7 @@ wayland_set_integer_scale(i32 scale){
 }
 
 internal void
-wayland_surface_enter(void* /*data*/, struct wl_surface* /*surface*/, struct wl_output* output){
+wayland_surface_enter(void* , struct wl_surface* , struct wl_output* output){
     for (i32 i = 0; i < WAYLAND_MAX_OUTPUTS; i += 1){
         if (wlvars.outputs[i].output == output){
             wlvars.outputs[i].entered = true;
@@ -271,7 +242,7 @@ wayland_surface_enter(void* /*data*/, struct wl_surface* /*surface*/, struct wl_
 }
 
 internal void
-wayland_surface_leave(void* /*data*/, struct wl_surface* /*surface*/, struct wl_output* output){
+wayland_surface_leave(void* , struct wl_surface* , struct wl_output* output){
     for (i32 i = 0; i < WAYLAND_MAX_OUTPUTS; i += 1){
         if (wlvars.outputs[i].output == output){
             wlvars.outputs[i].entered = false;
@@ -283,23 +254,19 @@ wayland_surface_leave(void* /*data*/, struct wl_surface* /*surface*/, struct wl_
 }
 
 internal void
-wayland_surface_preferred_buffer_scale(void* /*data*/, struct wl_surface* /*surface*/, i32 factor){
+wayland_surface_preferred_buffer_scale(void* , struct wl_surface* , i32 factor){
     wayland_set_integer_scale(factor);
 }
 
 internal void wayland_surface_preferred_buffer_transform(void*, struct wl_surface*, u32){}
 
-// The scale in 120ths: 180 is 1.5.
 internal void
-wayland_fractional_preferred_scale(void* /*data*/, struct wp_fractional_scale_v1* /*fractional*/, u32 scale){
+wayland_fractional_preferred_scale(void* , struct wp_fractional_scale_v1* , u32 scale){
     wlvars.fractional = true;
     wlvars.scale = (f32)scale/120.0f;
     wayland_apply_geometry();
 }
 
-// The pixel size of the window follows the logical size and the scale. With a
-// viewport the buffer is in pixels and the surface is shown at the logical size;
-// without it the buffer scale does the same for a whole-number scale.
 internal void
 wayland_apply_geometry(void){
     i32 w = (i32)(wlvars.logical_w*wlvars.scale + 0.5f);
@@ -325,13 +292,9 @@ wayland_apply_geometry(void){
     }
 }
 
-////////////////////////////////
-// Listeners
-
 internal void
-wayland_registry_global(void* /*data*/, struct wl_registry* registry, u32 name, const char* interface, u32 version){
+wayland_registry_global(void* , struct wl_registry* registry, u32 name, const char* interface, u32 version){
     if (strcmp(interface, "wl_compositor") == 0){
-        // Version 6 sends the preferred whole-number scale.
         u32 v = (version < 6)?version:6;
         wlvars.compositor_version = v;
         wlvars.compositor = (struct wl_compositor*)wl_registry_bind(registry, name, &wl_compositor_interface, v);
@@ -400,16 +363,16 @@ wayland_registry_global(void* /*data*/, struct wl_registry* registry, u32 name, 
 }
 
 internal void
-wayland_registry_global_remove(void* /*data*/, struct wl_registry* /*registry*/, u32 /*name*/){
+wayland_registry_global_remove(void* , struct wl_registry* , u32 ){
 }
 
 internal void
-wayland_wm_base_ping(void* /*data*/, struct xdg_wm_base* wm_base, u32 serial){
+wayland_wm_base_ping(void* , struct xdg_wm_base* wm_base, u32 serial){
     xdg_wm_base_pong(wm_base, serial);
 }
 
 internal void
-wayland_toplevel_configure(void* /*data*/, struct xdg_toplevel* /*toplevel*/, i32 width, i32 height, struct wl_array* states){
+wayland_toplevel_configure(void* , struct xdg_toplevel* , i32 width, i32 height, struct wl_array* states){
     wlvars.pending_w = width;
     wlvars.pending_h = height;
     wlvars.pending_fullscreen = false;
@@ -432,25 +395,21 @@ wayland_toplevel_configure(void* /*data*/, struct xdg_toplevel* /*toplevel*/, i3
 }
 
 internal void
-wayland_toplevel_close(void* /*data*/, struct xdg_toplevel* /*toplevel*/){
+wayland_toplevel_close(void* , struct xdg_toplevel* ){
     wlvars.should_step = true;
     linuxvars.input.trans.trying_to_kill = true;
 }
 
-// The size and the state are final after the xdg_surface configure. Width and
-// height 0 mean the window picks its own size.
 internal void
-wayland_surface_configure(void* /*data*/, struct xdg_surface* xdg_surface, u32 serial){
+wayland_surface_configure(void* , struct xdg_surface* xdg_surface, u32 serial){
     xdg_surface_ack_configure(xdg_surface, serial);
     wlvars.got_configure = true;
     wlvars.fullscreen = wlvars.pending_fullscreen;
-    
+
     wlvars.csd.maximized = wlvars.pending_maximized;
     wlvars.csd.tiled = wlvars.pending_tiled;
     wlvars.csd.activated = wlvars.pending_activated;
     wayland_csd_apply_choice();
-    // The size is in the compositor's units and is the size of the window with its
-    // decorations. 0 keeps the size the window has.
     i32 left, top, right, bottom;
     csd_insets(&left, &top, &right, &bottom);
     if (wlvars.pending_w > 0){
@@ -464,9 +423,6 @@ wayland_surface_configure(void* /*data*/, struct xdg_surface* xdg_surface, u32 s
     wayland_csd_update();
     wlvars.should_step = true;
 }
-
-////////////////////////////////
-// EGL
 
 internal void*
 wayland_gl_proc(const char* name){
@@ -493,7 +449,7 @@ wayland_egl_init(void){
     if (!eglBindAPI(EGL_OPENGL_API)){
         return false;
     }
-    
+
     static const EGLint config_attrs[] = {
         EGL_SURFACE_TYPE, EGL_WINDOW_BIT,
         EGL_RENDERABLE_TYPE, EGL_OPENGL_BIT,
@@ -509,7 +465,7 @@ wayland_egl_init(void){
     if (!eglChooseConfig(wlvars.egl_display, config_attrs, &wlvars.egl_config, 1, &config_count) || config_count < 1){
         return false;
     }
-    
+
     wlvars.egl_context = eglCreateContext(wlvars.egl_display, wlvars.egl_config, EGL_NO_CONTEXT, opengl_context_attrib_list());
     if (wlvars.egl_context == EGL_NO_CONTEXT){
         return false;
@@ -530,8 +486,6 @@ wayland_egl_make_current(void){
     if (!eglMakeCurrent(wlvars.egl_display, wlvars.egl_surface, wlvars.egl_surface, wlvars.egl_context)){
         return false;
     }
-    // Never block in eglSwapBuffers: a hidden window gets no frame callbacks. The
-    // step timer paces the frames.
     eglSwapInterval(wlvars.egl_display, 0);
     if (!linux_gl_load_procs(wayland_gl_proc)){
         linux_gl_clear_procs();
@@ -541,30 +495,24 @@ wayland_egl_make_current(void){
     return true;
 }
 
-////////////////////////////////
-// Text and key helpers
-
-// Keeps the characters that go into a buffer: printable ASCII, tab, newline (from
-// a carriage return) and every byte of UTF-8.
 internal String_Const_u8
 linux_filter_text(Arena* arena, u8* buf, int len) {
     u8* const result = push_array(arena, u8, len);
     u8* outp = result;
-    
+
     for(int i = 0; i < len; ++i) {
         u8 c = buf[i];
-        
+
         if(c == '\r') {
             *outp++ = '\n';
         } else if(c > 127 || (' ' <= c && c <= '~') || c == '\t') {
             *outp++ = c;
         }
     }
-    
+
     return SCu8(result, outp - result);
 }
 
-// With Num Lock off the keypad keys are the navigation keys.
 internal Key_Code
 linux_numlock_convert(Key_Code in){
     static const Key_Code lookup[] = {
@@ -581,19 +529,16 @@ linux_numlock_convert(Key_Code in){
         0, 0, 0,
         KeyCode_Delete,
     };
-    
+
     if(in >= KeyCode_NumPad0 && in <= KeyCode_NumPadDot) {
         Key_Code ret = lookup[in - KeyCode_NumPad0];
         if(ret != 0) {
             return ret;
         }
     }
-    
+
     return in;
 }
-
-////////////////////////////////
-// Keyboard
 
 internal void
 wayland_clear_buttons_and_modifiers(void){
@@ -624,7 +569,6 @@ wayland_key_code(xkb_keycode_t key){
             result = wlvars.key_language[key];
         }
     }
-    // num lock off -> convert KP keys to Insert, Home, End etc.
     if (wlvars.xkb_state != 0 && xkb_state_mod_name_is_active(wlvars.xkb_state, XKB_MOD_NAME_NUM, XKB_STATE_MODS_EFFECTIVE) <= 0){
         result = linux_numlock_convert(result);
     }
@@ -636,21 +580,16 @@ wayland_key_press(xkb_keycode_t key){
     wlvars.should_step = true;
     Input_Modifier_Set_Fixed* mods = &linuxvars.input.pers.modifiers;
     wayland_set_modifiers_from_state();
-    
-    // The text is the symbol of the key with no modifier but Shift: Control and
-    // Alt do not change it.
+
     xkb_keysym_t sym = xkb_state_key_get_one_sym(wlvars.xkb_state, key);
     u8 buf[64] = {};
     i32 len = xkb_keysym_to_utf8(sym, (char*)buf, sizeof(buf));
     len = (len > 0)?(len - 1):0;
-    
+
     if (sym == XKB_KEY_ISO_Left_Tab){
         add_modifier(mods, KeyCode_Shift);
     }
-    
-    // Dead keys and the compose key: the compose table turns a sequence such as
-    // dead acute then a into one character. A key in the middle of a sequence has no
-    // text. Control and Alt are shortcuts, which never compose.
+
     b32 composing = false;
     b32 shortcut = has_modifier(mods, KeyCode_Control) || has_modifier(mods, KeyCode_Alt);
     if (wlvars.compose_state != 0 && !shortcut){
@@ -666,7 +605,6 @@ wayland_key_press(xkb_keycode_t key){
                 xkb_compose_state_reset(wlvars.compose_state);
             }break;
             case XKB_COMPOSE_CANCELLED:{
-                // The key that does not fit the sequence ends it and is dropped.
                 len = 0;
                 xkb_compose_state_reset(wlvars.compose_state);
             }break;
@@ -676,14 +614,13 @@ wayland_key_press(xkb_keycode_t key){
     else if (wlvars.compose_state != 0){
         xkb_compose_state_reset(wlvars.compose_state);
     }
-    // A held key that started a sequence does not repeat.
     if (composing && wlvars.repeat_key == key){
         wlvars.repeat_key = 0;
     }
-    
+
     Key_Code code = wayland_key_code(key);
     b32 is_dead = composing || (sym >= XKB_KEY_dead_grave && sym <= XKB_KEY_dead_greek && len == 0);
-    
+
     Input_Event* key_event = 0;
     if (code != 0){
         add_modifier(mods, code);
@@ -696,7 +633,7 @@ wayland_key_press(xkb_keycode_t key){
             key_event->key.flags |= KeyFlag_IsDeadKey;
         }
     }
-    
+
     Input_Event* text_event = 0;
     if (len > 0){
         String_Const_u8 str = linux_filter_text(&linuxvars.frame_arena, buf, len);
@@ -727,7 +664,7 @@ wayland_key_release(xkb_keycode_t key){
 }
 
 internal void
-wayland_keyboard_keymap(void* /*data*/, struct wl_keyboard* /*keyboard*/, u32 format, i32 fd, u32 size){
+wayland_keyboard_keymap(void* , struct wl_keyboard* , u32 format, i32 fd, u32 size){
     if (format != WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1){
         close(fd);
         return;
@@ -760,21 +697,21 @@ wayland_keyboard_keymap(void* /*data*/, struct wl_keyboard* /*keyboard*/, u32 fo
 }
 
 internal void
-wayland_keyboard_enter(void* /*data*/, struct wl_keyboard* /*keyboard*/, u32 serial, struct wl_surface* /*surface*/, struct wl_array* /*keys*/){
+wayland_keyboard_enter(void* , struct wl_keyboard* , u32 serial, struct wl_surface* , struct wl_array* ){
     wlvars.input_serial = serial;
     wayland_clear_buttons_and_modifiers();
     wlvars.should_step = true;
 }
 
 internal void
-wayland_keyboard_leave(void* /*data*/, struct wl_keyboard* /*keyboard*/, u32 /*serial*/, struct wl_surface* /*surface*/){
+wayland_keyboard_leave(void* , struct wl_keyboard* , u32 , struct wl_surface* ){
     wayland_clear_buttons_and_modifiers();
     wlvars.repeat_key = 0;
     wlvars.should_step = true;
 }
 
 internal void
-wayland_keyboard_key(void* /*data*/, struct wl_keyboard* /*keyboard*/, u32 serial, u32 /*time*/, u32 evdev_key, u32 state){
+wayland_keyboard_key(void* , struct wl_keyboard* , u32 serial, u32 , u32 evdev_key, u32 state){
     wlvars.input_serial = serial;
     if (wlvars.xkb_state == 0){
         return;
@@ -796,12 +733,11 @@ wayland_keyboard_key(void* /*data*/, struct wl_keyboard* /*keyboard*/, u32 seria
 }
 
 internal void
-wayland_keyboard_modifiers(void* /*data*/, struct wl_keyboard* /*keyboard*/, u32 /*serial*/, u32 depressed, u32 latched, u32 locked, u32 group){
+wayland_keyboard_modifiers(void* , struct wl_keyboard* , u32 , u32 depressed, u32 latched, u32 locked, u32 group){
     if (wlvars.xkb_state == 0){
         return;
     }
     xkb_state_update_mask(wlvars.xkb_state, depressed, latched, locked, 0, 0, group);
-    // A new layout (group) changes what the keys mean.
     xkb_layout_index_t layout = xkb_state_serialize_layout(wlvars.xkb_state, XKB_STATE_LAYOUT_EFFECTIVE);
     if (layout != wlvars.xkb_layout){
         wlvars.xkb_layout = layout;
@@ -810,20 +746,18 @@ wayland_keyboard_modifiers(void* /*data*/, struct wl_keyboard* /*keyboard*/, u32
 }
 
 internal void
-wayland_keyboard_repeat_info(void* /*data*/, struct wl_keyboard* /*keyboard*/, i32 rate, i32 delay){
+wayland_keyboard_repeat_info(void* , struct wl_keyboard* , i32 rate, i32 delay){
     wlvars.repeat_enabled = (rate > 0);
     wlvars.repeat_interval = (rate > 0)?(Million(1)/(u64)rate):0;
     wlvars.repeat_delay = (u64)delay*Thousand(1);
 }
 
-// Sends the repeats of the held key that are due, and asks for the next step.
 internal void
 wayland_do_key_repeat(void){
     if (wlvars.repeat_key == 0 || wlvars.xkb_state == 0){
         return;
     }
     u64 now = system_now_time();
-    // A stall must not send a burst: skip to the present after a few repeats.
     for (i32 count = 0; count < 8 && now >= wlvars.repeat_next_time; count += 1){
         wayland_key_press(wlvars.repeat_key);
         wlvars.repeat_next_time += wlvars.repeat_interval;
@@ -833,14 +767,6 @@ wayland_do_key_repeat(void){
     }
     linux_schedule_step();
 }
-
-////////////////////////////////
-// Text input (input methods)
-//
-// The compositor sends the text an input method (IME) composed as a commit. It is
-// the same as typed text. Preedit text is not shown: the input method shows its own
-// candidate window. The window does not tell where the text cursor is, so the
-// candidate window is placed at the pointer.
 
 internal void
 wayland_text_input_update_rectangle(void){
@@ -854,7 +780,7 @@ wayland_text_input_update_rectangle(void){
 }
 
 internal void
-wayland_text_input_enter(void* /*data*/, struct zwp_text_input_v3* text_input, struct wl_surface* /*surface*/){
+wayland_text_input_enter(void* , struct zwp_text_input_v3* text_input, struct wl_surface* ){
     zwp_text_input_v3_enable(text_input);
     zwp_text_input_v3_set_content_type(text_input, ZWP_TEXT_INPUT_V3_CONTENT_HINT_NONE, ZWP_TEXT_INPUT_V3_CONTENT_PURPOSE_NORMAL);
     wayland_text_input_update_rectangle();
@@ -862,7 +788,7 @@ wayland_text_input_enter(void* /*data*/, struct zwp_text_input_v3* text_input, s
 }
 
 internal void
-wayland_text_input_leave(void* /*data*/, struct zwp_text_input_v3* text_input, struct wl_surface* /*surface*/){
+wayland_text_input_leave(void* , struct zwp_text_input_v3* text_input, struct wl_surface* ){
     zwp_text_input_v3_disable(text_input);
     zwp_text_input_v3_commit(text_input);
 }
@@ -871,14 +797,13 @@ internal void wayland_text_input_preedit_string(void*, struct zwp_text_input_v3*
 internal void wayland_text_input_delete_surrounding_text(void*, struct zwp_text_input_v3*, u32, u32){}
 
 internal void
-wayland_text_input_commit_string(void* /*data*/, struct zwp_text_input_v3* /*text_input*/, const char* text){
+wayland_text_input_commit_string(void* , struct zwp_text_input_v3* , const char* text){
     free(wlvars.text_input_commit);
     wlvars.text_input_commit = (text != 0)?strdup(text):0;
 }
 
-// All the events since the last done are one change.
 internal void
-wayland_text_input_done(void* /*data*/, struct zwp_text_input_v3* /*text_input*/, u32 /*serial*/){
+wayland_text_input_done(void* , struct zwp_text_input_v3* , u32 ){
     if (wlvars.text_input_commit != 0){
         i32 len = (i32)strlen(wlvars.text_input_commit);
         if (len > 0){
@@ -930,10 +855,6 @@ wayland_compose_init(void){
     }
 }
 
-////////////////////////////////
-// Pointer
-
-// A pointer position of the compositor is in logical units, the window is in pixels.
 internal Vec2_i32
 wayland_pointer_position(wl_fixed_t x, wl_fixed_t y){
     i32 px = (i32)(wl_fixed_to_double(x)*wlvars.scale);
@@ -943,12 +864,11 @@ wayland_pointer_position(wl_fixed_t x, wl_fixed_t y){
 }
 
 internal void
-wayland_pointer_enter(void* /*data*/, struct wl_pointer* /*pointer*/, u32 serial, struct wl_surface* surface, wl_fixed_t x, wl_fixed_t y){
+wayland_pointer_enter(void* , struct wl_pointer* , u32 serial, struct wl_surface* surface, wl_fixed_t x, wl_fixed_t y){
     wlvars.pointer_serial = serial;
     wlvars.pointer_surface = surface;
     i32 part = wayland_csd_part_of(surface);
     if (part >= 0){
-        // On a decoration the pointer is out of the editor.
         linuxvars.input.pers.mouse_out_of_window = 1;
         wlvars.should_step = true;
         wayland_csd_pointer_at(part, x, y);
@@ -958,12 +878,11 @@ wayland_pointer_enter(void* /*data*/, struct wl_pointer* /*pointer*/, u32 serial
     linuxvars.input.pers.mouse_out_of_window = 0;
     linuxvars.input.pers.mouse = wayland_pointer_position(x, y);
     wlvars.should_step = true;
-    // The cursor of the window is forgotten each time the pointer leaves it.
     wayland_cursor_apply();
 }
 
 internal void
-wayland_pointer_leave(void* /*data*/, struct wl_pointer* /*pointer*/, u32 /*serial*/, struct wl_surface* surface){
+wayland_pointer_leave(void* , struct wl_pointer* , u32 , struct wl_surface* surface){
     if (wayland_csd_part_of(surface) >= 0){
         wayland_csd_pointer_leave();
     }
@@ -973,7 +892,7 @@ wayland_pointer_leave(void* /*data*/, struct wl_pointer* /*pointer*/, u32 /*seri
 }
 
 internal void
-wayland_pointer_motion(void* /*data*/, struct wl_pointer* /*pointer*/, u32 /*time*/, wl_fixed_t x, wl_fixed_t y){
+wayland_pointer_motion(void* , struct wl_pointer* , u32 , wl_fixed_t x, wl_fixed_t y){
     i32 part = wayland_csd_part_of(wlvars.pointer_surface);
     if (part >= 0){
         wayland_csd_pointer_at(part, x, y);
@@ -984,7 +903,7 @@ wayland_pointer_motion(void* /*data*/, struct wl_pointer* /*pointer*/, u32 /*tim
 }
 
 internal void
-wayland_pointer_button(void* /*data*/, struct wl_pointer* /*pointer*/, u32 serial, u32 time, u32 button, u32 state){
+wayland_pointer_button(void* , struct wl_pointer* , u32 serial, u32 time, u32 button, u32 state){
     wlvars.input_serial = serial;
     wlvars.should_step = true;
     if (wayland_csd_part_of(wlvars.pointer_surface) >= 0){
@@ -993,8 +912,6 @@ wayland_pointer_button(void* /*data*/, struct wl_pointer* /*pointer*/, u32 seria
     }
     wayland_text_input_update_rectangle();
     b32 pressed = (state == WL_POINTER_BUTTON_STATE_PRESSED);
-    // The compositor gives an implicit grab while a button is down, so drags
-    // outside the window still arrive.
     switch (button){
         case WAYLAND_BTN_LEFT:{
             if (pressed){ linuxvars.input.trans.mouse_l_press = true; } else{ linuxvars.input.trans.mouse_l_release = true; }
@@ -1011,9 +928,8 @@ wayland_pointer_button(void* /*data*/, struct wl_pointer* /*pointer*/, u32 seria
     }
 }
 
-// One wheel notch is 10 units of value on the vertical axis and a step of 100 in 5ed.
 internal void
-wayland_pointer_axis(void* /*data*/, struct wl_pointer* /*pointer*/, u32 /*time*/, u32 axis, wl_fixed_t value){
+wayland_pointer_axis(void* , struct wl_pointer* , u32 , u32 axis, wl_fixed_t value){
     if (axis == WL_POINTER_AXIS_VERTICAL_SCROLL){
         i32 step = (i32)(wl_fixed_to_double(value)*10.0);
         i32 wheel = (i32)linuxvars.input.trans.mouse_wheel + step;
@@ -1027,14 +943,8 @@ internal void wayland_pointer_axis_source(void*, struct wl_pointer*, u32){}
 internal void wayland_pointer_axis_stop(void*, struct wl_pointer*, u32, u32){}
 internal void wayland_pointer_axis_discrete(void*, struct wl_pointer*, u32, i32){}
 
-////////////////////////////////
-// Seat
-
-// A keyboard or mouse can come and go (a USB keyboard, a virtual keyboard of a
-// remote desktop). Each time the capability comes back there is a new device that
-// sends its own keymap.
 internal void
-wayland_seat_capabilities(void* /*data*/, struct wl_seat* seat, u32 caps){
+wayland_seat_capabilities(void* , struct wl_seat* seat, u32 caps){
     if ((caps & WL_SEAT_CAPABILITY_KEYBOARD) && wlvars.keyboard == 0){
         wlvars.keyboard = wl_seat_get_keyboard(seat);
         static struct wl_keyboard_listener listener = {};
@@ -1094,31 +1004,23 @@ wayland_seat_capabilities(void* /*data*/, struct wl_seat* seat, u32 caps){
 }
 
 internal void
-wayland_seat_name(void* /*data*/, struct wl_seat* /*seat*/, const char* /*name*/){
+wayland_seat_name(void* , struct wl_seat* , const char* ){
 }
 
-////////////////////////////////
-// The window_* functions of the Wayland backend.
-
-// Connects to the compositor and opens the window. Returns false, with nothing
-// left open, when there is no compositor to connect to. Any later failure is fatal.
 internal b32
-wayland_window_init(int /*argc*/, char** /*argv*/, Plat_Settings* settings){
+wayland_window_init(int , char** , Plat_Settings* settings){
     wlvars.display = wl_display_connect(0);
     if (wlvars.display == 0){
         return false;
     }
-    // Text, dates and numbers follow the locale.
     setlocale(LC_ALL, "");
     wlvars.scale = 1.0f;
     wlvars.integer_scale = 1;
-    
+
     wlvars.registry = wl_display_get_registry(wlvars.display);
-    // The first member is named global, which the base layer has as a macro.
     static struct wl_registry_listener registry_listener = { wayland_registry_global, wayland_registry_global_remove };
     wl_registry_add_listener(wlvars.registry, &registry_listener, 0);
     wl_display_roundtrip(wlvars.display);
-    // The seat announces its devices, then the keyboard sends its keymap.
     wlvars.xkb_context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
     if (wlvars.xkb_context == 0){
         system_fatal_error("Unable to create an xkbcommon context.");
@@ -1128,18 +1030,17 @@ wayland_window_init(int /*argc*/, char** /*argv*/, Plat_Settings* settings){
     wayland_text_input_init();
     wl_display_roundtrip(wlvars.display);
     wl_display_roundtrip(wlvars.display);
-    
+
     if (wlvars.compositor == 0 || wlvars.wm_base == 0){
         system_fatal_error("The Wayland compositor has no wl_compositor or xdg_wm_base.");
     }
-    
+
     static struct xdg_wm_base_listener wm_base_listener = {};
     wm_base_listener.ping = wayland_wm_base_ping;
     xdg_wm_base_add_listener(wlvars.wm_base, &wm_base_listener, 0);
-    
+
     int w = 800;
     int h = 600;
-    // -w WIDTH HEIGHT
     if (settings->set_window_size){
         if (settings->window_w >= 50 && settings->window_w <= 16384){
             w = settings->window_w;
@@ -1148,16 +1049,15 @@ wayland_window_init(int /*argc*/, char** /*argv*/, Plat_Settings* settings){
             h = settings->window_h;
         }
     }
-    // The size from the command line is in the units of the compositor.
     wlvars.logical_w = w;
     wlvars.logical_h = h;
     render_target.width = w;
     render_target.height = h;
-    
+
     if (!wayland_egl_init()){
         system_fatal_error("Unable to create an EGL context. OpenGL 3.3 core is required.");
     }
-    
+
     wlvars.surface = wl_compositor_create_surface(wlvars.compositor);
     static struct wl_surface_listener surface_events = {};
     surface_events.enter = wayland_surface_enter;
@@ -1176,7 +1076,7 @@ wayland_window_init(int /*argc*/, char** /*argv*/, Plat_Settings* settings){
     static struct xdg_surface_listener surface_listener = {};
     surface_listener.configure = wayland_surface_configure;
     xdg_surface_add_listener(wlvars.xdg_surface, &surface_listener, 0);
-    
+
     wlvars.toplevel = xdg_surface_get_toplevel(wlvars.xdg_surface);
     static struct xdg_toplevel_listener toplevel_listener = {};
     toplevel_listener.configure = wayland_toplevel_configure;
@@ -1194,18 +1094,15 @@ wayland_window_init(int /*argc*/, char** /*argv*/, Plat_Settings* settings){
     else if (settings->fullscreen_window){
         xdg_toplevel_set_fullscreen(wlvars.toplevel, 0);
     }
-    // The first commit has no buffer. The compositor answers with a configure.
     wl_surface_commit(wlvars.surface);
     while (!wlvars.got_configure){
         if (wl_display_dispatch(wlvars.display) == -1){
             system_fatal_error("The Wayland connection closed before the window was configured.");
         }
     }
-    // The scale of the window is announced about when it is configured. The fonts are
-    // made for the scale at start, so it has to be known now.
     wl_display_roundtrip(wlvars.display);
     wayland_apply_geometry();
-    
+
     if (!wayland_egl_make_current()){
         system_fatal_error("Unable to make the EGL context current.");
     }
@@ -1217,8 +1114,6 @@ wayland_window_event_fd(void){
     return(wl_display_get_fd(wlvars.display));
 }
 
-// The loop calls this each pass, so it flushes the requests of the last step
-// before the loop blocks in epoll_wait.
 internal b32
 wayland_window_has_pending_events(void){
     return true;
@@ -1226,13 +1121,12 @@ wayland_window_has_pending_events(void){
 
 internal void
 wayland_window_handle_events(void){
-    // The epoll registration is edge-triggered: read until nothing is left.
     for (i32 pass = 0; pass < 64; pass += 1){
         while (wl_display_prepare_read(wlvars.display) != 0){
             wl_display_dispatch_pending(wlvars.display);
         }
         wl_display_flush(wlvars.display);
-        
+
         struct pollfd pfd = {};
         pfd.fd = wl_display_get_fd(wlvars.display);
         pfd.events = POLLIN;

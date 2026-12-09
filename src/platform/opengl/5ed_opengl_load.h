@@ -1,15 +1,3 @@
-/*
- * OpenGL entry points for 5ed.
- *
- * A global gl* data symbol makes ld warn under IPO.
- * The warning text contains type of symbol.
- * ld reports the type change from 2 to 1.
- *
- * Include this file from one translation unit.
- * Include it after GL/gl.h.
- * Include it after platform/opengl/5ed_opengl_defines.h.
- */
-
 #ifndef FIVEED_OPENGL_LOAD_H
 #define FIVEED_OPENGL_LOAD_H
 
@@ -62,8 +50,6 @@ FIVEED_GL_OPTIONAL(FIVEED_GL_PTR)
 FIVEED_GL_REQUIRED(FIVEED_GL_PTR)
 #undef FIVEED_GL_PTR
 
-// Returns the address of an OpenGL function by name, or null. The window backend
-// supplies it: eglGetProcAddress.
 typedef void *Gl_Proc_Getter(const char *name);
 
 #define FIVEED_LOAD_REQUIRED(name, ret, args) \
@@ -73,8 +59,6 @@ typedef void *Gl_Proc_Getter(const char *name);
 #define FIVEED_LOAD_OPTIONAL(name, ret, args) \
     fiveed_##name = (fiveed_##name##_Function *)get_proc(#name)
 
-// Call this only after the context is current (eglMakeCurrent).
-// A null optional pointer is valid.
 internal b32
 linux_gl_load_procs(Gl_Proc_Getter *get_proc){
     FIVEED_GL_REQUIRED(FIVEED_LOAD_REQUIRED);
@@ -85,7 +69,6 @@ linux_gl_load_procs(Gl_Proc_Getter *get_proc){
 #undef FIVEED_LOAD_REQUIRED
 #undef FIVEED_LOAD_OPTIONAL
 
-// A later draw must not call a pointer for a destroyed context.
 #define FIVEED_CLEAR(name, ret, args) fiveed_##name = 0
 
 internal void

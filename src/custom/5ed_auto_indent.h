@@ -1,5 +1,3 @@
-// Auto-indentation types.
-
 #if !defined(FIVEED_AUTO_INDENT_H)
 #define FIVEED_AUTO_INDENT_H
 

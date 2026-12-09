@@ -1,17 +1,3 @@
-// C++ lexer. Also lexes the .5ed config files.
-
-// This lexer replaced a generated state machine and gives the same tokens,
-// quirks included (src/base/tests/5ed_lexer_golden_test.cpp checks it):
-// - A literal prefix (L, u, U, u8, R) is a string prefix only before '"'.
-//   L'x' is the identifier L and then a character literal.
-// - "#include" turns '<' and '"' into include file names until the end of the
-//   line. "#error" turns the rest of the line into one message token.
-// - A line comment that ends in '\' (and any '\r') at the end of the input is
-//   not emitted. The call returns true without a token. A later call gives an
-//   EOF token that covers the comment.
-// - A token that ends because the input ends does not count against max.
-
-// literal_flags
 enum{
     LexCpp_Hex = 0x1,
     LexCpp_Oct = 0x2,
@@ -22,13 +8,11 @@ enum{
     LexCpp_Char = 0x40,
 };
 
-// line_flags: set by a directive, cleared at the next newline.
 enum{
     LexCpp_IncludeBody = 0x1,
     LexCpp_ErrorBody = 0x2,
 };
 
-// Sorted for the binary search in lex_cpp_keyword.
 struct Lex_Cpp_Keyword{
     const char *text;
     Token_Cpp_Kind kind;
@@ -127,7 +111,6 @@ global Token_Base_Kind lex_cpp_base_kinds[] = {
 #undef X
 };
 
-// Byte order, shorter string first on a tie. The keyword table is sorted this way.
 function i32
 lex_cpp_compare(String_Const_u8 a, String_Const_u8 b){
     for (u64 i = 0; i < a.size || i < b.size; i += 1){
@@ -180,20 +163,16 @@ lex_cpp_is_hex(u8 c){
     return(lex_cpp_is_digit(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'));
 }
 
-// The characters of a directive name: letters, digits and '_'.
 function b32
 lex_cpp_is_directive(u8 c){
     return(lex_cpp_is_digit(c) || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_');
 }
 
-// Identifiers also take '$' and every byte of a UTF-8 sequence.
 function b32
 lex_cpp_is_identifier(u8 c){
     return(lex_cpp_is_directive(c) || c == '$' || c >= 0x80);
 }
 
-// String and integer kinds come in rows: the plain kind, then one kind for each
-// prefix or suffix. These pick the column from the literal flags.
 function Token_Cpp_Kind
 lex_cpp_prefixed(u32 flags, Token_Cpp_Kind plain){
     if (HasFlag(flags, LexCpp_Wide)){
@@ -211,7 +190,6 @@ lex_cpp_prefixed(u32 flags, Token_Cpp_Kind plain){
     return(plain);
 }
 
-// suffix: 1 U, 2 L, 3 UL, 4 LL, 5 ULL.
 function Token_Cpp_Kind
 lex_cpp_integer(u32 flags, i32 suffix){
     if (HasFlag(flags, LexCpp_Hex)){
@@ -223,9 +201,6 @@ lex_cpp_integer(u32 flags, i32 suffix){
     return(TokenCppKind_LiteralInteger + suffix);
 }
 
-// Lexes the token at state->ptr and moves state->ptr past it. Sets *at_end when
-// the token ended because the input ended. Returns -1 for the line comment
-// case in the header: no token, stop.
 function i32
 lex_cpp_token(Lex_State_Cpp *state, b32 *at_end){
     u8 *p = state->ptr;
@@ -240,11 +215,8 @@ lex_cpp_token(Lex_State_Cpp *state, b32 *at_end){
     p += 1;
 
 #define NEXT_IS(ch) (p < end && *p == (ch))
-    // The token ends before the next character.
 #define END(k) do{ kind = (k); goto done; }while(0)
-    // The token ends with the next character.
 #define EAT(k) do{ p += 1; kind = (k); peeked = false; goto done; }while(0)
-    // c is the last character of the token.
 #define ONE(k) do{ kind = (k); peeked = false; goto done; }while(0)
 #define PAIR(ch, k2, k1) do{ if (NEXT_IS(ch)){ EAT(k2); } END(k1); }while(0)
 
@@ -492,7 +464,6 @@ lex_cpp_token(Lex_State_Cpp *state, b32 *at_end){
     }
     END(lex_cpp_keyword(SCu8(word, p)));
 
-    // An escape skips the next character. A newline ends the literal with an error.
     string:
     for (;;){
         if (p == end){
@@ -517,7 +488,6 @@ lex_cpp_token(Lex_State_Cpp *state, b32 *at_end){
         }
     }
 
-    // R"delim( ... )delim"
     raw_string:
     delim = p;
     for (;;){
@@ -555,7 +525,6 @@ lex_cpp_token(Lex_State_Cpp *state, b32 *at_end){
         }
     }
 
-    // A newline in a block comment ends a directive, except right after a '*'.
     block_comment:
     for (;;){
         if (p == end){
@@ -584,7 +553,6 @@ lex_cpp_token(Lex_State_Cpp *state, b32 *at_end){
         }
     }
 
-    // A '\' (and any '\r') joins the next character to the comment.
     line_comment:
     for (;;){
         if (p == end){
@@ -627,7 +595,6 @@ lex_cpp_token(Lex_State_Cpp *state, b32 *at_end){
     kind = TokenCppKind_LiteralInteger;
     goto integer_suffix;
 
-    // U, L, l, UL, LU, LL, ll, ULL, LLU and the other spellings. LL and ll do not mix.
     integer_suffix:
     if (NEXT_IS('u') || NEXT_IS('U')){
         p += 1;

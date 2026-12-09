@@ -1,5 +1,3 @@
-// Codepoint map to index.
-
 b32
 codepoint_index_map_read(Codepoint_Index_Map *map, u32 codepoint, u16 *index_out){
     b32 success = true;

@@ -1,15 +1,3 @@
-/*
-5ed_layout_lookup_test.cpp - Headless checks of the layout lookup routines.
-*/
-
-// TOP
-
-// Usage: test_layout_lookup
-// Builds random layout item lists (lines of items in y order, some ghost
-// items, several blocks) and checks layout_nearest_pos_to_xy against a
-// reference copy of its earlier three-loop form for points inside, around
-// and outside the items, including x at 0, below 0, max_f32, infinity and NaN.
-
 #include "base/5ed_base.cpp"
 #include "custom/tests/5ed_project_file_stubs.cpp"
 
@@ -32,7 +20,6 @@ random_f32(u64 *state, f32 lo, f32 hi){
     return(lo + (hi - lo)*t);
 }
 
-// NOTE: The layout_nearest_pos_to_xy of before the merge of its three loops.
 function i64
 ref_nearest_pos_to_xy(Layout_Item_List list, Vec2_f32 p){
     i64 closest_match = 0;
@@ -160,7 +147,6 @@ make_layout(Test_Layout *layout, u64 *state){
     list.input_index_range = list.manifested_index_range;
     list.item_count = (i64)layout->items.size();
 
-    // NOTE: Split the items into blocks of random sizes.
     size_t at = 0;
     while (at < layout->items.size()){
         size_t size = 1 + (size_t)(next_random(state) % 4);
@@ -234,5 +220,3 @@ main(void){
     }
     return(fail_count == 0?0:1);
 }
-
-// BOTTOM

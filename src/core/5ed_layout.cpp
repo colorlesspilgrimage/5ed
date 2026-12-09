@@ -1,5 +1,3 @@
-// Panel layout functions.
-
 internal Panel_Split
 make_panel_split(Panel_Split_Kind kind, f32 v){
     Panel_Split split = {};
@@ -63,10 +61,10 @@ layout_propogate_sizes_down_from_node(Layout *layout, Panel *panel){
     if (panel->kind == PanelKind_Intermediate){
         Panel *tl_panel = panel->tl_panel;
         Panel *br_panel = panel->br_panel;
-        
+
         Rect_i32 r1 = panel->rect_full;
         Rect_i32 r2 = panel->rect_full;
-        
+
         if (panel->vertical_split){
             i32 x_pos = layout__evaluate_split(panel->split, r1.x0, r1.x1);
             r1.x1 = x_pos;
@@ -77,10 +75,10 @@ layout_propogate_sizes_down_from_node(Layout *layout, Panel *panel){
             r1.y1 = y_pos;
             r2.y0 = y_pos;
         }
-        
+
         layout__set_panel_rectangle(layout, tl_panel, r1);
         layout__set_panel_rectangle(layout, br_panel, r2);
-        
+
         layout_propogate_sizes_down_from_node(layout, tl_panel);
         layout_propogate_sizes_down_from_node(layout, br_panel);
     }
@@ -117,23 +115,21 @@ layout_split_panel(Layout *layout, Panel *panel, b32 vertical_split, Panel **new
     if (layout->open_panel_count < layout->open_panel_max_count){
         Panel *min_panel = layout__alloc_panel(layout);
         Panel *max_panel = layout__alloc_panel(layout);
-        
+
         if (panel->kind == PanelKind_Final){
             dll_remove(&panel->node);
             dll_insert(&layout->intermediate_panels, &panel->node);
-            
-            // init min_panel
+
             dll_insert(&layout->open_panels, &min_panel->node);
-            
+
             panel->view->panel = min_panel;
             min_panel->parent = panel;
             min_panel->kind = PanelKind_Final;
             min_panel->view = panel->view;
         }
         else{
-            // init min_panel
             dll_insert(&layout->intermediate_panels, &min_panel->node);
-            
+
             panel->tl_panel->parent = min_panel;
             panel->br_panel->parent = min_panel;
             min_panel->parent = panel;
@@ -143,31 +139,26 @@ layout_split_panel(Layout *layout, Panel *panel, b32 vertical_split, Panel **new
             min_panel->vertical_split = panel->vertical_split;
             min_panel->split = panel->split;
         }
-        
-        // init max_panel
+
         dll_insert(&layout->open_panels, &max_panel->node);
-        
+
         *new_panel_out = max_panel;
         max_panel->parent = panel;
         max_panel->kind = PanelKind_Final;
         max_panel->view = 0;
-        
-        // modify panel
+
         panel->kind = PanelKind_Intermediate;
         panel->tl_panel = min_panel;
         panel->br_panel = max_panel;
         panel->vertical_split = vertical_split;
         panel->split = make_panel_split(PanelSplitKind_Ratio_Min, 0.5f);
-        
-        // propogate rectangle sizes down from the new intermediate to
-        // resize the panel and the new panel.
+
         layout_propogate_sizes_down_from_node(layout, panel);
-        
-        // update layout state
+
         layout->open_panel_count += 1;
         layout->active_panel = max_panel;
         layout->panel_state_dirty = true;
-        
+
         result = true;
     }
     return(result);
@@ -179,8 +170,7 @@ layout_close_panel(Layout *layout, Panel *panel){
     if (layout->open_panel_count > 1){
         Panel *parent = panel->parent;
         Assert(parent != 0);
-        
-        // find sibling
+
         Panel *sibling = 0;
         if (parent->tl_panel == panel){
             sibling = parent->br_panel;
@@ -189,8 +179,7 @@ layout_close_panel(Layout *layout, Panel *panel){
             Assert(parent->br_panel == panel);
             sibling = parent->tl_panel;
         }
-        
-        // update layout state
+
         if (layout->active_panel == panel){
             Panel *new_active = sibling;
             for (;new_active->kind == PanelKind_Intermediate;){
@@ -200,8 +189,7 @@ layout_close_panel(Layout *layout, Panel *panel){
         }
         layout->panel_state_dirty = true;
         layout->open_panel_count -= 1;
-        
-        // link grand parent and sibling
+
         Panel *g_parent = parent->parent;
         sibling->parent = g_parent;
         if (g_parent != 0){
@@ -217,17 +205,14 @@ layout_close_panel(Layout *layout, Panel *panel){
             Assert(parent == layout->root);
             layout->root = sibling;
         }
-        
-        // set sibling's size
+
         sibling->screen_region = parent->screen_region;
-        
-        // set the sizes down stream of sibling
+
         layout_propogate_sizes_down_from_node(layout, sibling);
-        
-        // free panel and parent
+
         layout__free_panel(layout, panel);
         layout__free_panel(layout, parent);
-        
+
         result = true;
     }
     return(result);
@@ -238,17 +223,17 @@ layout_initialize(Arena *arena, Layout *layout){
     i32 panel_alloc_count = MAX_VIEWS*2 - 1;
     Panel *panels = push_array(arena, Panel, panel_alloc_count);
     block_zero(panels, sizeof(*panels)*panel_alloc_count);
-    
+
     layout->panel_first = panels;
     layout->panel_one_past_last = panels + panel_alloc_count;
-    
+
     layout->margin = 3;
     layout->open_panel_count = 0;
     layout->open_panel_max_count = MAX_VIEWS;
-    
+
     dll_init_sentinel(&layout->open_panels);
     dll_init_sentinel(&layout->intermediate_panels);
-    
+
     Panel *panel = panels;
     layout->free_panels.next = &panel->node;
     panel->node.prev = &layout->free_panels;
@@ -258,19 +243,19 @@ layout_initialize(Arena *arena, Layout *layout){
     }
     panel->node.next = &layout->free_panels;
     layout->free_panels.prev = &panel->node;
-    
+
     panel = layout__alloc_panel(layout);
     panel->parent = 0;
     panel->kind = PanelKind_Final;
     panel->view = 0;
     block_zero_struct(&panel->screen_region);
-    
+
     dll_insert(&layout->open_panels, &panel->node);
     layout->open_panel_count += 1;
     layout->root = panel;
     layout->active_panel = panel;
     layout->panel_state_dirty = true;
-    
+
     return(panel);
 }
 
@@ -316,7 +301,6 @@ layout__get_limiting_range_on_split_children(i32 mid, b32 vertical_split, Panel 
 
 internal Range_i32
 layout_get_limiting_range_on_split(Layout *layout, Panel *panel){
-    // root level min max
     Range_i32 range = {};
     if (panel->vertical_split){
         range.max = layout->full_dim.x;
@@ -324,11 +308,9 @@ layout_get_limiting_range_on_split(Layout *layout, Panel *panel){
     else{
         range.max = layout->full_dim.y;
     }
-    
-    // get mid
+
     i32 mid = layout_get_absolute_position_of_split(panel);
-    
-    // parents min max
+
     for (Panel *panel_it = panel;
          panel_it != 0;
          panel_it = panel_it->parent){
@@ -342,13 +324,12 @@ layout_get_limiting_range_on_split(Layout *layout, Panel *panel){
             }
         }
     }
-    
-    // children min max
+
     if (panel->kind == PanelKind_Intermediate){
         range = layout__get_limiting_range_on_split_children(mid, panel->vertical_split, panel->tl_panel, range);
         range = layout__get_limiting_range_on_split_children(mid, panel->vertical_split, panel->br_panel, range);
     }
-    
+
     return(range);
 }
 

@@ -1,16 +1,3 @@
-/*
-5ed_table_test.cpp - Seeded random operations on the four hash tables.
-*/
-
-// TOP
-
-// Usage: test_table [seed-count]
-// Runs the same random operations on each table type of 5ed_table.h and on a
-// copy of the implementation before the template (namespace old, below). After
-// every operation the results and the whole table state (counts, and every
-// slot of every array) must be equal, so hashing, probing, growth and slot
-// order are the same. Lookups are also checked against a std::map.
-
 #include "base/5ed_base.cpp"
 #include "custom/tests/5ed_project_file_stubs.cpp"
 
@@ -34,9 +21,6 @@ printf(__VA_ARGS__); \
 printf("\n"); \
 } } } while(0)
 
-// The table implementation before the template (5ed_table.cpp at d10b023),
-// kept verbatim apart from the namespace and the growth call, which calls
-// old::make_table_*__inner directly.
 namespace old{
 
 struct Table_u64_u64{
@@ -80,8 +64,6 @@ struct Table_u64_Data{
     u32 dirty_count;
 };
 
-////////////////////////////////
-
 Table_u64_u64
 make_table_u64_u64__inner(Base_Allocator *allocator, u32 slot_count, String_Const_u8 location){
     Table_u64_u64 table = {};
@@ -97,7 +79,6 @@ make_table_u64_u64__inner(Base_Allocator *allocator, u32 slot_count, String_Cons
     table.dirty_count = 0;
     return(table);
 }
-
 
 void
 table_free(Table_u64_u64 *table){
@@ -246,8 +227,6 @@ table_clear(Table_u64_u64 *table){
     block_zero_dynamic_array(table->vals, table->slot_count);
 }
 
-////////////////////////////////
-
 Table_u32_u16
 make_table_u32_u16__inner(Base_Allocator *allocator, u32 slot_count, String_Const_u8 location){
     Table_u32_u16 table = {};
@@ -263,7 +242,6 @@ make_table_u32_u16__inner(Base_Allocator *allocator, u32 slot_count, String_Cons
     table.dirty_count = 0;
     return(table);
 }
-
 
 void
 table_free(Table_u32_u16 *table){
@@ -341,8 +319,6 @@ table_insert(Table_u32_u16 *table, u32 key, u16 val){
     return(result);
 }
 
-////////////////////////////////
-
 Table_Data_u64
 make_table_Data_u64__inner(Base_Allocator *allocator, u32 slot_count, String_Const_u8 location){
     Table_Data_u64 table = {};
@@ -360,7 +336,6 @@ make_table_Data_u64__inner(Base_Allocator *allocator, u32 slot_count, String_Con
     return(table);
 }
 
-
 void
 table_free(Table_Data_u64 *table){
     base_free(table->allocator, table->memory);
@@ -370,11 +345,11 @@ table_free(Table_Data_u64 *table){
 Table_Lookup
 table_lookup(Table_Data_u64 *table, String_Const_u8 key){
     Table_Lookup result = {};
-    
+
     if (table->slot_count > 0){
         u64 *hashes = table->hashes;
         u32 slot_count = table->slot_count;
-        
+
         u64 hash = table_hash(key);
         u32 first_index = hash % slot_count;
         u32 index = first_index;
@@ -411,7 +386,7 @@ table_lookup(Table_Data_u64 *table, String_Const_u8 key){
             }
         }
     }
-    
+
     return(result);
 }
 
@@ -509,8 +484,6 @@ table_clear(Table_Data_u64 *table){
     table->dirty_count = 0;
 }
 
-////////////////////////////////
-
 Table_u64_Data
 make_table_u64_Data__inner(Base_Allocator *allocator, u32 slot_count, String_Const_u8 location){
     Table_u64_Data table = {};
@@ -526,7 +499,6 @@ make_table_u64_Data__inner(Base_Allocator *allocator, u32 slot_count, String_Con
     table.dirty_count = 0;
     return(table);
 }
-
 
 void
 table_free(Table_u64_Data *table){
@@ -624,9 +596,6 @@ table_erase(Table_u64_Data *table, u64 key){
 
 }
 
-////////////////////////////////
-
-// xorshift64*, seeded per run.
 struct Rng{
     u64 s;
 };
@@ -673,8 +642,6 @@ outcome_equal(Outcome *a, Outcome *b){
            memcmp(a->val, b->val, sizeof(a->val)) == 0);
 }
 
-// Key pools. String keys are inserted from pool_a and looked up from pool_a or
-// from pool_b, which holds copies at other addresses.
 global std::vector<std::string> string_pool;
 global std::vector<String_Const_u8> pool_a;
 global std::vector<String_Const_u8> pool_b;
@@ -695,7 +662,6 @@ make_pools(void){
         std::string s;
         u32 len = rng_below(&r, 24);
         if (i < 64){
-            // Short similar keys.
             s = std::string("k") + std::to_string(i);
             len = 0;
         }
@@ -713,7 +679,6 @@ make_pools(void){
         }
         string_pool.push_back(s);
     }
-    // The empty string is a valid key.
     string_pool.push_back(std::string());
     for (const std::string &s : string_pool){
         pool_a.push_back(pool_string(s));
@@ -738,7 +703,6 @@ gen_u64_key(Rng *r, b32 allow_max){
         result = 1 + rng_below(r, 64);
     }
     else if (kind < 80){
-        // Multiples collide in small tables.
         result = 8*(1 + (u64)rng_below(r, 64));
     }
     else{
@@ -777,7 +741,6 @@ gen_data_key(Rng *r, b32 for_insert){
     String_Const_u8 result = {};
     u32 kind = rng_below(r, 100);
     if (kind < 2){
-        // Null key: refused by insert.
     }
     else{
         u32 i = rng_below(r, (u32)pool_a.size());
@@ -816,12 +779,6 @@ val_equal(String_Const_u8 a, String_Const_u8 b){
     return(a.str == b.str && a.size == b.size);
 }
 
-////////////////////////////////
-
-// One Spec per table type: types, key and value generators, the reference
-// rules for a valid key, and wrappers for the operations that type has.
-// A wrapper for an operation the type does not have is never called.
-
 #define SPEC_OPS \
 template <typename T> static b32 insert(T *t, K k, V v){ return(table_insert(t, k, v)); } \
 template <typename T> static Table_Lookup lookup(T *t, K k){ return(table_lookup(t, k)); }
@@ -834,10 +791,10 @@ struct Spec_u64_u64{
     static const char *name(){ return("Table_u64_u64"); }
     static New make_new(u32 n){ return(make_table_u64_u64(get_allocator_malloc(), n)); }
     static Old make_old(u32 n){ return(old::make_table_u64_u64__inner(get_allocator_malloc(), n, string_u8_litexpr("old"))); }
-    static K gen_key(Rng *r, b32 /*for_insert*/){ return(gen_u64_key(r, true)); }
+    static K gen_key(Rng *r, b32 ){ return(gen_u64_key(r, true)); }
     static V gen_val(Rng *r){ return(rng_next(r)); }
     static b32 valid_key(K k){ return(k != 0 && k != max_u64); }
-    static b32 has(Op /*op*/){ return(true); }
+    static b32 has(Op ){ return(true); }
     enum{ erase_breaks_chains = 0 };
     SPEC_OPS
     template <typename T> static b32 read_key(T *t, K k, V *v){ return(table_read(t, k, v)); }
@@ -845,7 +802,7 @@ struct Spec_u64_u64{
     template <typename T> static b32 erase_key(T *t, K k){ return(table_erase(t, k)); }
     template <typename T> static b32 erase_lookup(T *t, Table_Lookup l){ return(table_erase(t, l)); }
     template <typename T> static void clear(T *t){ table_clear(t); }
-    template <typename A, typename B> static b32 same_hashes(A */*a*/, B */*b*/, u32 /*i*/){ return(true); }
+    template <typename A, typename B> static b32 same_hashes(A *, B *, u32 ){ return(true); }
 };
 
 struct Spec_u32_u16{
@@ -856,18 +813,18 @@ struct Spec_u32_u16{
     static const char *name(){ return("Table_u32_u16"); }
     static New make_new(u32 n){ return(make_table_u32_u16(get_allocator_malloc(), n)); }
     static Old make_old(u32 n){ return(old::make_table_u32_u16__inner(get_allocator_malloc(), n, string_u8_litexpr("old"))); }
-    static K gen_key(Rng *r, b32 /*for_insert*/){ return(gen_u32_key(r)); }
+    static K gen_key(Rng *r, b32 ){ return(gen_u32_key(r)); }
     static V gen_val(Rng *r){ return((u16)rng_next(r)); }
     static b32 valid_key(K k){ return(k != 0 && k != max_u32); }
     static b32 has(Op op){ return(op == Op_Insert || op == Op_ReadKey || op == Op_Lookup || op == Op_Remake); }
     enum{ erase_breaks_chains = 0 };
     SPEC_OPS
     template <typename T> static b32 read_key(T *t, K k, V *v){ return(table_read(t, k, v)); }
-    template <typename T> static b32 read_lookup(T */*t*/, Table_Lookup /*l*/, V */*v*/){ return(false); }
-    template <typename T> static b32 erase_key(T */*t*/, K /*k*/){ return(false); }
-    template <typename T> static b32 erase_lookup(T */*t*/, Table_Lookup /*l*/){ return(false); }
-    template <typename T> static void clear(T */*t*/){}
-    template <typename A, typename B> static b32 same_hashes(A */*a*/, B */*b*/, u32 /*i*/){ return(true); }
+    template <typename T> static b32 read_lookup(T *, Table_Lookup , V *){ return(false); }
+    template <typename T> static b32 erase_key(T *, K ){ return(false); }
+    template <typename T> static b32 erase_lookup(T *, Table_Lookup ){ return(false); }
+    template <typename T> static void clear(T *){}
+    template <typename A, typename B> static b32 same_hashes(A *, B *, u32 ){ return(true); }
 };
 
 struct Spec_Data_u64{
@@ -887,17 +844,11 @@ struct Spec_Data_u64{
     template <typename T> static b32 read_key(T *t, K k, V *v){ return(table_read(t, k, v)); }
     template <typename T> static b32 read_lookup(T *t, Table_Lookup l, V *v){ return(table_read(t, l, v)); }
     template <typename T> static b32 erase_key(T *t, K k){ return(table_erase(t, k)); }
-    template <typename T> static b32 erase_lookup(T */*t*/, Table_Lookup /*l*/){ return(false); }
+    template <typename T> static b32 erase_lookup(T *, Table_Lookup ){ return(false); }
     template <typename T> static void clear(T *t){ table_clear(t); }
     template <typename A, typename B> static b32 same_hashes(A *a, B *b, u32 i){ return(a->hashes[i] == b->hashes[i]); }
 };
 
-// Upstream quirks of this table, kept: insert refuses key 0 but not max_u64
-// (a max_u64 insert fails an Assert, so the test never makes one), and erase
-// marks the slot empty, not erased, so a later key in the same probe chain can
-// get lost. Inserting a lost key again makes a second copy, and the next
-// growth then fails an Assert, so the test never inserts a key twice into this
-// table. The std::map check stops after the first erase.
 struct Spec_u64_Data{
     typedef Table_u64_Data New;
     typedef old::Table_u64_Data Old;
@@ -906,21 +857,19 @@ struct Spec_u64_Data{
     static const char *name(){ return("Table_u64_Data"); }
     static New make_new(u32 n){ return(make_table_u64_Data(get_allocator_malloc(), n)); }
     static Old make_old(u32 n){ return(old::make_table_u64_Data__inner(get_allocator_malloc(), n, string_u8_litexpr("old"))); }
-    static K gen_key(Rng *r, b32 /*for_insert*/){ return(gen_u64_key(r, false)); }
+    static K gen_key(Rng *r, b32 ){ return(gen_u64_key(r, false)); }
     static V gen_val(Rng *r){ return(val_pool[rng_below(r, (u32)val_pool.size())]); }
     static b32 valid_key(K k){ return(k != 0); }
     static b32 has(Op op){ return(op != Op_ReadKey && op != Op_Clear); }
     enum{ erase_breaks_chains = 1 };
     SPEC_OPS
-    template <typename T> static b32 read_key(T */*t*/, K /*k*/, V */*v*/){ return(false); }
+    template <typename T> static b32 read_key(T *, K , V *){ return(false); }
     template <typename T> static b32 read_lookup(T *t, Table_Lookup l, V *v){ return(table_read(t, l, v)); }
     template <typename T> static b32 erase_key(T *t, K k){ return(table_erase(t, k)); }
     template <typename T> static b32 erase_lookup(T *t, Table_Lookup l){ return(table_erase(t, l)); }
-    template <typename T> static void clear(T */*t*/){}
-    template <typename A, typename B> static b32 same_hashes(A */*a*/, B */*b*/, u32 /*i*/){ return(true); }
+    template <typename T> static void clear(T *){}
+    template <typename A, typename B> static b32 same_hashes(A *, B *, u32 ){ return(true); }
 };
-
-////////////////////////////////
 
 template <typename S, typename T>
 function Outcome
@@ -966,7 +915,6 @@ run_spec(u64 seed, i32 op_count){
     std::map<std::string, typename S::V> ref;
     b32 ref_valid = true;
     std::set<std::string> ever_inserted;
-    // Phases of mostly inserts, then mostly erases, so tables grow and shrink.
     for (i32 step = 0; step < op_count; step += 1){
         b32 insert_phase = ((step/2000) % 2) == 0;
         Op op = Op_COUNT;
@@ -1012,10 +960,8 @@ run_spec(u64 seed, i32 op_count){
             break;
         }
 
-        // Reference model.
         std::string k = key_repr(key);
         typename std::map<std::string, typename S::V>::iterator it = ref.find(k);
-        // A null string key matches the empty string, as in the table.
         b32 present = (it != ref.end());
         typename S::V got = {};
         memcpy(&got, on.val, sizeof(got));
@@ -1078,5 +1024,3 @@ main(int argc, char **argv){
     printf("%s: %lld checks, %d failures\n", fail_count == 0?"PASS":"FAIL", (long long)check_count, fail_count);
     return(fail_count == 0?0:1);
 }
-
-// BOTTOM

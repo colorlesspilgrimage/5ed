@@ -1,5 +1,3 @@
-// Coroutines built from a thread, a mutex and a condition variable.
-
 #if !defined(FRED_COROUTINE_H)
 #define FRED_COROUTINE_H
 

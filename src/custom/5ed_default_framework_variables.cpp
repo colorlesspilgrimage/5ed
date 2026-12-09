@@ -1,5 +1,3 @@
-// Global variables of the default framework.
-
 global b32 allow_immediate_close_without_checking_for_changes = false;
 
 #if !defined(AUTO_CENTER_AFTER_JUMPS)
@@ -19,7 +17,6 @@ global b32 suppressing_mouse = false;
 
 global b32 show_fps_hud = false;
 
-// TODO(allen): REMOVE THIS!
 global Heap global_heap;
 
 enum{

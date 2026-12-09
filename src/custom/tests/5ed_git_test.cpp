@@ -1,25 +1,13 @@
-/*
-5ed_git_test.cpp - Test of the git panel model (src/custom/5ed_git.cpp).
-*/
-
-// Usage: test_git
-// Feeds the parsers canned git output (paths with spaces, renames, conflicts, no upstream), then
-// builds real repositories in a temporary directory with the `git` program and reads them back
-// through git_refresh: files in every state, branches with upstream counts, commits, stashes,
-// a merge conflict, an empty repository, and a directory that is no repository. Then the text
-// for the main box. The test is skipped (and passes) when `git` is not installed.
-
 #define FIVEED_TEST_REAL_RUN
 #define FIVEED_TEST_FILE_SYSTEM
 #include "base/5ed_base.cpp"
 #include "custom/tests/5ed_project_file_stubs.cpp"
 #include <sys/stat.h>
 
-// The unfinished operation of a repository is found by the files in .git: this is the real thing.
-String_Const_u8 system_get_path(Arena* /*arena*/, System_Path_Code /*path_code*/)
+String_Const_u8 system_get_path(Arena* , System_Path_Code )
 { return {}; }
 
-File_Attributes system_quick_file_attributes(Arena* /*scratch*/, String_Const_u8 file_name){
+File_Attributes system_quick_file_attributes(Arena* , String_Const_u8 file_name){
     File_Attributes attributes = {};
     char path[4400];
     u64 n = Min(file_name.size, sizeof(path) - 1);
@@ -96,17 +84,12 @@ check_file(Git_State *git, const char *path, char x, char y, u8 kind){
     }
 }
 
-////////////////////////////////
-// Canned output
-
 function void
 test_parsers(void){
     Git_State git = {};
     git.arena = make_arena_system(KB(64));
     git.arena_ready = true;
 
-    // Status. Note the path with spaces, the rename (old path in the next record), the conflict
-    // and the untracked file.
     const char status[] =
         "# branch.oid 0123456789abcdef0123456789abcdef01234567\0"
         "# branch.head feature/x\0"
@@ -135,7 +118,6 @@ test_parsers(void){
     if (renamed != 0){
         check_eq("rename source", str(renamed->orig), "old name.txt");
     }
-    // The order: conflicts, then tracked, then untracked.
     if (git.file_count == 5){
         check_eq("first is the conflict", str(git.files[0].path), "both.txt");
         check_eq("last is untracked", str(git.files[4].path), "zzz untracked.txt");
@@ -149,7 +131,6 @@ test_parsers(void){
         check_int("not staged", git_file_has_staged(f), 0);
     }
 
-    // No commits, no upstream.
     const char initial[] =
         "# branch.oid (initial)\0"
         "# branch.head main\0"
@@ -160,11 +141,9 @@ test_parsers(void){
     check_eq("no oid", str(git.head_oid), "");
     check_eq("no upstream", str(git.upstream), "");
 
-    // A truncated or odd record does not crash.
     const char odd[] = "1 .M\0u\0?\0# branch.ab\0# branch.ab +x\0 \0";
     git_parse_status(&git, SCu8((u8*)odd, sizeof(odd) - 1));
 
-    // Branches.
     const char branches[] =
         " \0topic\0\0\0abc1234\0 2 days ago\0Fix a bug\n"
         "*\0main\0origin/main\0[ahead 1, behind 2]\0def5678\0" "3 weeks ago\0Initial\n"
@@ -182,7 +161,6 @@ test_parsers(void){
         check_eq("gone", str(git.branches[2].track), "gone");
     }
 
-    // Log.
     const char log[] =
         "*   \x1f" "1111111111111111111111111111111111111111\x1f" "1111111\x1f" "Ann\x1f" "2 hours ago\x1f" "HEAD -> main, origin/main\x1f" "2222222222222222222222222222222222222222 3333333333333333333333333333333333333333\x1f" "Merge: with \x1f in it\n"
         "|\\  \n"
@@ -200,7 +178,6 @@ test_parsers(void){
         check_eq("graph of the side commit", str(git.commits[1].graph), "| * ");
     }
 
-    // Stash.
     const char stash[] = "stash@{0}\x1f" "5 minutes ago\x1f" "WIP on main: abc subject\0stash@{1}\x1f" "1 day ago\x1f" "On topic: saved\0";
     git_parse_stash(&git, SCu8((u8*)stash, sizeof(stash) - 1));
     check_int("stash count", git.stash_count, 2);
@@ -216,14 +193,10 @@ test_parsers(void){
     git_free(&git);
 }
 
-////////////////////////////////
-// Real repositories
-
 global std::string root_dir;
 
 function void
 sh(const std::string &script){
-    // A clean environment for git: no user config, fixed identity and dates.
     std::string command =
         "cd '" + root_dir + "' && "
         "export HOME='" + root_dir + "/home' GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null "
@@ -247,7 +220,6 @@ test_not_a_repo(void){
     }
     check_int("no files", git.file_count, 0);
     git_free(&git);
-    // A directory that does not exist: no crash, no repo.
     git_refresh(&git, (char*)"/fiveed/no/such/dir");
     check_int("missing dir is no repo", git.is_repo, 0);
     git_free(&git);
@@ -281,17 +253,16 @@ test_empty_repo(void){
 
 function void
 test_states(void){
-    // A remote, a clone with local commits (ahead), a behind count, every file state, a stash.
     sh("git init -q -b main origin_src && cd origin_src && printf 'one\\n' > one.txt && printf 'two\\n' > two.txt && "
        "printf 'three\\n' > 'with space.txt' && git add . && git commit -q -m 'first commit' && "
        "cd .. && git clone -q --bare origin_src origin.git && git clone -q origin.git work && git clone -q origin.git other");
     sh("cd other && printf 'upstream\\n' > up.txt && git add up.txt && git commit -q -m 'upstream commit' && git push -q origin main");
     sh("cd work && git fetch -q && printf 'local\\n' > local.txt && git add local.txt && git commit -q -m 'local commit' && git branch topic");
-    sh("cd work && printf 'changed\\n' >> one.txt && git add one.txt && printf 'more\\n' >> one.txt && "   // MM
-       "git mv two.txt moved.txt && "                                                                      // R.
-       "printf 'edit\\n' >> 'with space.txt' && "                                                          // .M
-       "printf 'new\\n' > brand_new.txt && git add brand_new.txt && "                                      // A.
-       "printf 'free\\n' > untracked.txt && mkdir -p deep/er && printf 'd\\n' > deep/er/file.txt");        // ??
+    sh("cd work && printf 'changed\\n' >> one.txt && git add one.txt && printf 'more\\n' >> one.txt && "
+       "git mv two.txt moved.txt && "
+       "printf 'edit\\n' >> 'with space.txt' && "
+       "printf 'new\\n' > brand_new.txt && git add brand_new.txt && "
+       "printf 'free\\n' > untracked.txt && mkdir -p deep/er && printf 'd\\n' > deep/er/file.txt");
     Git_State git = {};
     std::string dir = root_dir + "/work";
     git_refresh(&git, (char*)dir.c_str());
@@ -301,7 +272,7 @@ test_states(void){
     check_eq("upstream", str(git.upstream), "origin/main");
     check_int("has ab", git.has_ab, 1);
     check_int("ahead", git.ahead, 1);
-    check_int("behind", git.behind, 1); // fetched the upstream commit, not merged
+    check_int("behind", git.behind, 1);
     check_file(&git, "one.txt", 'M', 'M', GitFile_Tracked);
     check_file(&git, "moved.txt", 'R', '.', GitFile_Tracked);
     check_file(&git, "with space.txt", '.', 'M', GitFile_Tracked);
@@ -333,7 +304,6 @@ test_states(void){
         check_eq("topic has no upstream", str(git.branches[1].upstream), "");
     }
 
-    // The text for the main box.
     Arena scratch = make_arena_system(KB(64));
     Git_File *one = find_file(&git, "one.txt");
     if (one != 0){
@@ -342,7 +312,6 @@ test_states(void){
             text.find("+changed") == std::string::npos){
             FAIL("diff of MM file: '%s'", text.c_str());
         }
-        // The work tree part comes before the staged part.
         if (text.find("+more") > text.find("Staged changes:")){
             FAIL("work tree changes come first");
         }
@@ -370,7 +339,6 @@ test_states(void){
     linalloc_clear(&scratch);
     git_free(&git);
 
-    // A stash, and the files go away from the status.
     sh("cd work && git stash push -q -u -m 'saved work'");
     git_refresh(&git, (char*)dir.c_str());
     check_int("clean after stash", git.file_count, 0);
@@ -395,7 +363,6 @@ test_conflict(void){
     sh("git init -q -b main conflict && cd conflict && printf 'base\\n' > f.txt && git add f.txt && git commit -q -m base && "
        "git checkout -q -b side && printf 'side\\n' > f.txt && git commit -q -am side && "
        "git checkout -q main && printf 'main\\n' > f.txt && git commit -q -am mainline");
-    // The merge fails with a conflict, which makes the script fail: ignore that.
     std::string command = "cd '" + root_dir + "/conflict' && GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=T GIT_AUTHOR_EMAIL=t@e GIT_COMMITTER_NAME=T GIT_COMMITTER_EMAIL=t@e git merge side >/dev/null 2>&1";
     (void)!system(command.c_str());
     Git_State git = {};
@@ -417,7 +384,6 @@ test_conflict(void){
 
 function void
 test_odd_names(void){
-    // A path with a newline, a quote and non ASCII text comes back whole (the -z format).
     sh("git init -q -b main odd && cd odd && printf 'a\\n' > \"quote\\\"d.txt\" && printf 'b\\n' > 'caf\xc3\xa9.txt' && printf 'c\\n' > \"new\nline.txt\"");
     Git_State git = {};
     std::string dir = root_dir + "/odd";
@@ -428,10 +394,6 @@ test_odd_names(void){
     check_file(&git, "new\nline.txt", '?', '?', GitFile_Untracked);
     git_free(&git);
 }
-
-
-////////////////////////////////
-// Changes
 
 function std::string
 read_text(const std::string &path){
@@ -501,7 +463,6 @@ test_changes(void){
     Git_State git = {};
     Git_Result r;
 
-    // Stage and unstage a modified file.
     sh("cd ops && printf 'more\\n' >> a.txt");
     git_refresh(&git, (char*)dir.c_str());
     check_file(&git, "a.txt", '.', 'M', GitFile_Tracked);
@@ -513,7 +474,6 @@ test_changes(void){
     git_refresh(&git, (char*)dir.c_str());
     check_file(&git, "a.txt", '.', 'M', GitFile_Tracked);
 
-    // A new file, and a file with a space.
     sh("cd ops && printf 'n\\n' > n.txt && printf 's\\n' > 'with space.txt'");
     git_refresh(&git, (char*)dir.c_str());
     check_int("files", git.file_count, 3);
@@ -526,7 +486,6 @@ test_changes(void){
     git_refresh(&git, (char*)dir.c_str());
     check_file(&git, "n.txt", '?', '?', GitFile_Untracked);
 
-    // Everything.
     if (!git_op_stage_all(&git, &r)){ FAIL("stage all: %s", r.message); }
     git_refresh(&git, (char*)dir.c_str());
     check_file(&git, "a.txt", 'M', '.', GitFile_Tracked);
@@ -536,7 +495,6 @@ test_changes(void){
     check_file(&git, "a.txt", '.', 'M', GitFile_Tracked);
     check_file(&git, "n.txt", '?', '?', GitFile_Untracked);
 
-    // Discard: a modified file goes back, a new file goes away, a staged new file goes away.
     git_op_discard(&git, find_file(&git, "a.txt"), &r);
     check_eq("discarded a.txt", read_text(dir + "/a.txt"), "one\n");
     git_op_discard(&git, find_file(&git, "n.txt"), &r);
@@ -549,7 +507,6 @@ test_changes(void){
     git_refresh(&git, (char*)dir.c_str());
     check_int("clean after the discards", git.file_count, 0);
 
-    // A file with staged and work tree changes: discard takes both.
     sh("cd ops && printf 'x\\n' >> b.txt && git add b.txt && printf 'y\\n' >> b.txt");
     git_refresh(&git, (char*)dir.c_str());
     check_file(&git, "b.txt", 'M', 'M', GitFile_Tracked);
@@ -558,7 +515,6 @@ test_changes(void){
     git_refresh(&git, (char*)dir.c_str());
     check_int("clean after MM", git.file_count, 0);
 
-    // A staged rename: discard puts the old file back.
     sh("cd ops && git mv c.txt renamed.txt");
     git_refresh(&git, (char*)dir.c_str());
     Git_File *renamed = find_file(&git, "renamed.txt");
@@ -571,7 +527,6 @@ test_changes(void){
     git_refresh(&git, (char*)dir.c_str());
     check_int("clean after the rename", git.file_count, 0);
 
-    // Unstage of a rename restores both paths in the index.
     sh("cd ops && git mv c.txt renamed.txt");
     git_refresh(&git, (char*)dir.c_str());
     renamed = find_file(&git, "renamed.txt");
@@ -583,7 +538,6 @@ test_changes(void){
     }
     sh("cd ops && mv renamed.txt c.txt");
 
-    // Commit: a summary and a description, with characters that a shell would eat.
     sh("cd ops && printf 'more\\n' >> a.txt");
     git_refresh(&git, (char*)dir.c_str());
     git_op_stage(&git, find_file(&git, "a.txt"), &r);
@@ -597,15 +551,12 @@ test_changes(void){
     }
     check_eq("full message", git_out("log -1 --format=%B"), std::string(summary) + "\n\n" + description + "\n\n");
     check_int("clean after the commit", git.file_count, 0);
-    // An empty summary does not commit.
     sh("cd ops && printf 'again\\n' >> a.txt");
     git_refresh(&git, (char*)dir.c_str());
     git_op_stage(&git, find_file(&git, "a.txt"), &r);
     if (git_op_commit(&git, SCu8((u8*)"  "), SCu8(), &r)){ FAIL("an empty summary committed"); }
-    // Nothing staged: git says so.
     git_op_unstage(&git, find_file(&git, "a.txt") ? find_file(&git, "a.txt") : 0, &r);
 
-    // Amend keeps the message and takes the staged change.
     git_refresh(&git, (char*)dir.c_str());
     git_op_stage(&git, find_file(&git, "a.txt"), &r);
     std::string before = git_out("rev-parse HEAD");
@@ -615,7 +566,6 @@ test_changes(void){
     check_eq("amend keeps the message", git_out("log -1 --format=%s"), std::string(summary) + "\n");
     check_eq("amended content", read_text(dir + "/a.txt"), "one\nmore\nagain\n");
 
-    // Ignore.
     sh("cd ops && mkdir -p build && printf 'o\\n' > build/out.o && printf 'k\\n' > 'star*.txt'");
     git_refresh(&git, (char*)dir.c_str());
     Git_File *out = find_file(&git, "build/out.o");
@@ -631,12 +581,10 @@ test_changes(void){
     git_refresh(&git, (char*)dir.c_str());
     if (find_file(&git, "build/out.o") != 0 || find_file(&git, "star*.txt") != 0){ FAIL("ignored files are still listed"); }
     check_file(&git, ".gitignore", '?', '?', GitFile_Untracked);
-    // A tracked file is refused.
     sh("cd ops && printf 'z\\n' >> a.txt");
     git_refresh(&git, (char*)dir.c_str());
     if (git_op_ignore(&git, find_file(&git, "a.txt"), &r)){ FAIL("ignore of a tracked file succeeded"); }
 
-    // The files of a commit.
     git_refresh(&git, (char*)dir.c_str());
     Arena scratch = make_arena_system(KB(64));
     if (git.commit_count == 2){
@@ -656,7 +604,6 @@ test_changes(void){
             if (text.find("+more") == std::string::npos || text.find("+again") == std::string::npos){ FAIL("commit file diff: '%s'", text.c_str()); }
         }
     }
-    // A rename in a commit.
     sh("cd ops && git add -A && git commit -q -m x && git mv b.txt moved.txt && git commit -q -m 'rename it'");
     git_refresh(&git, (char*)dir.c_str());
     {
@@ -696,7 +643,6 @@ test_changes_without_commits(void){
     git_refresh(&git, (char*)dir.c_str());
     if (!git_op_discard(&git, find_file(&git, "b.txt"), &r)){ FAIL("discard in a fresh repo: %s", r.message); }
     if (exists(dir + "/b.txt")){ FAIL("discard in a fresh repo left the file"); }
-    // The first commit.
     git_refresh(&git, (char*)dir.c_str());
     git_op_stage(&git, find_file(&git, "a.txt"), &r);
     if (!git_op_commit(&git, SCu8((u8*)"first"), SCu8(), &r)){ FAIL("first commit: %s", r.message); }
@@ -705,9 +651,6 @@ test_changes_without_commits(void){
     check_int("and the flag is gone", git.no_commits, 0);
     git_free(&git);
 }
-
-////////////////////////////////
-// Branches, remotes, tags, unfinished operations
 
 function bool
 run_cmd(Git_State *git, Git_Command *c, Git_Result *r){
@@ -729,7 +672,6 @@ test_ref_parsers(void){
     Git_State git = {};
     git.arena = make_arena_system(KB(64));
     git.arena_ready = true;
-    // The remote HEAD shows as "origin": it is not a branch.
     const char remotes[] =
         " \0origin\0\0\0abc1234\0now\0x\n"
         " \0origin/main\0\0\0abc1234\0 2 days ago\0Fix it\n"
@@ -815,7 +757,6 @@ test_worktrees(void){
         String_Const_u8 text = git_text_worktree(&git.arena, &git, &git.worktrees[1]);
         if (str(text).find("## wt-side") == std::string::npos){ FAIL("the text of a worktree shows its status: %s", str(text).c_str()); }
     }
-    // The new worktree sees the same repository: refresh in it, then find the main one.
     Git_State side = {};
     side.want_worktrees = true;
     git_refresh(&side, (char*)(root_dir + "/wt-side").c_str());
@@ -824,7 +765,6 @@ test_worktrees(void){
         check_int("and is the current one", side.worktrees[1].is_head, 1);
     }
     git_free(&side);
-    // A dirty worktree is not removed without force.
     sh("echo x > wt-side/dirty.txt");
     git_cmd_worktree_remove(&c, (char*)"../wt-side", false);
     if (git_run_command(&git, &c, &r)){ FAIL("a dirty worktree was removed"); }
@@ -851,7 +791,6 @@ test_submodules(void){
         String_Const_u8 text = git_text_submodule(&git.arena, &git, &git.submodules[0]);
         if (str(text).find("libs/inner") == std::string::npos){ FAIL("text of a submodule: %s", str(text).c_str()); }
     }
-    // Not initialized: a fresh clone has the entry and no work tree.
     sh("git -c protocol.file.allow=always clone -q subouter subclone");
     std::string clone = root_dir + "/subclone";
     Git_State other = {};
@@ -860,7 +799,6 @@ test_submodules(void){
     check_int("the clone lists the submodule", other.submodule_count, 1);
     if (other.submodule_count == 1){
         check_eq("not initialized", str(other.submodules[0].track), "not initialized");
-        // The update needs the file protocol, which git denies for submodules by default.
         setenv("GIT_CONFIG_COUNT", "1", 1);
         setenv("GIT_CONFIG_KEY_0", "protocol.file.allow", 1);
         setenv("GIT_CONFIG_VALUE_0", "always", 1);
@@ -874,7 +812,6 @@ test_submodules(void){
         git_refresh(&other, (char*)clone.c_str());
         check_eq("initialized", str(other.submodules[0].track), "");
     }
-    // From inside the submodule, the repository above it.
     Git_State inner = {};
     git_refresh(&inner, (char*)(clone + "/libs/inner").c_str());
     char up[1024];
@@ -904,7 +841,6 @@ test_branches(void){
         check_eq("the remote branch", str(git.remote_branches[0].name), "origin/main");
     }
 
-    // New branch, checkout, rename.
     git_cmd_new_branch(&c, (char*)"topic", (char*)"");
     if (!run_cmd(&git, &c, &r)){ FAIL("new branch: %s", r.message); }
     check_eq("command text", r.command, "git checkout -b topic");
@@ -919,18 +855,15 @@ test_branches(void){
     if (!run_cmd(&git, &c, &r)){ FAIL("rename: %s", r.message); }
     git_refresh(&git, (char*)dir.c_str());
     if (find_branch(git.branches, git.branch_count, "topic2") == 0 || find_branch(git.branches, git.branch_count, "topic") != 0){ FAIL("rename did not take"); }
-    // A branch that is not merged does not go with -d. It goes with -D.
     git_cmd_delete_branch(&c, (char*)"topic2", false);
     if (run_cmd(&git, &c, &r)){ FAIL("delete of an unmerged branch worked without force"); }
     if (std::string(r.message).find("not fully merged") == std::string::npos){ FAIL("message: '%s'", r.message); }
-    // Merge it (fast forward), then it is merged and -d works.
     git_cmd_merge(&c, (char*)"topic2");
     if (!run_cmd(&git, &c, &r)){ FAIL("merge: %s", r.message); }
     check_eq("merged file", read_text(dir + "/b.txt"), "b\n");
     git_cmd_delete_branch(&c, (char*)"topic2", false);
     if (!run_cmd(&git, &c, &r)){ FAIL("delete merged: %s", r.message); }
 
-    // Push: no upstream branch needs the set upstream form.
     git_cmd_new_branch(&c, (char*)"feature", (char*)"");
     run_cmd(&git, &c, &r);
     sh("cd br && printf 'f\\n' > f.txt && git add f.txt && git commit -q -m 'feature work'");
@@ -943,7 +876,6 @@ test_branches(void){
     check_eq("upstream after push", str(git.upstream), "origin/feature");
     check_int("remote branches", git.remote_branch_count, 2);
 
-    // A second clone pushes work, then fetch (on a job) and pull bring it in.
     sh("git clone -q remote.git other2 && cd other2 && git checkout -q feature && printf 'g\\n' > g.txt && git add g.txt && git commit -q -m 'from other' && git push -q origin feature");
     git_cmd_fetch(&c);
     Git_Job job;
@@ -961,20 +893,16 @@ test_branches(void){
     git_cmd_pull(&c);
     if (!run_cmd(&git, &c, &r)){ FAIL("pull: %s", r.message); }
     check_eq("pulled file", read_text(dir + "/g.txt"), "g\n");
-    // The push is rejected when the remote has more, and a force push with lease goes through
-    // when we have looked at the remote's state.
     sh("cd other2 && printf 'h\\n' > h.txt && git add h.txt && git commit -q -m 'more from other' && git push -q origin feature");
     sh("cd br && printf 'i\\n' > i.txt && git add i.txt && git commit -q -m 'mine'");
     git_cmd_push(&c, false, (char*)"", (char*)"");
     if (run_cmd(&git, &c, &r)){ FAIL("a push of a diverged branch went through"); }
     if (std::string(r.message).find("rejected") == std::string::npos){ FAIL("rejected message: '%s'", r.message); }
-    // Reset our tracking ref by fetching, then force with lease is allowed.
     git_cmd_fetch(&c);
     run_cmd(&git, &c, &r);
     git_cmd_push(&c, true, (char*)"", (char*)"");
     if (!run_cmd(&git, &c, &r)){ FAIL("force push with lease: %s", r.message); }
 
-    // Remote branches: check one out as a tracking branch. Tags.
     git_cmd_checkout(&c, (char*)"main");
     run_cmd(&git, &c, &r);
     git_cmd_delete_branch(&c, (char*)"feature", true);
@@ -989,7 +917,6 @@ test_branches(void){
     git_refresh(&git, (char*)dir.c_str());
     check_int("tags", git.tag_count, 2);
     if (find_branch(git.tags, git.tag_count, "v1") == 0 || find_branch(git.tags, git.tag_count, "light") == 0){ FAIL("tags are not listed"); }
-    // Delete the branch on the remote.
     git_cmd_delete_remote_branch(&c, (char*)"origin", (char*)"feature");
     if (!run_cmd(&git, &c, &r)){ FAIL("delete remote branch: %s", r.message); }
     git_refresh(&git, (char*)dir.c_str());
@@ -1003,7 +930,6 @@ test_branches(void){
 
 function void
 test_operations(void){
-    // Two branches change the same line.
     sh("git init -q -b main ops2 && cd ops2 && printf 'base\\n' > f.txt && git add . && git commit -q -m base && "
        "git checkout -q -b side && printf 'side\\n' > f.txt && git commit -q -am side && "
        "git checkout -q main && printf 'main\\n' > f.txt && git commit -q -am mainline");
@@ -1012,7 +938,6 @@ test_operations(void){
     Git_Result r;
     Git_Command c;
     git_refresh(&git, (char*)dir.c_str());
-    // A merge that stops on a conflict: the operation shows, and abort ends it.
     git_cmd_merge(&c, (char*)"side");
     if (run_cmd(&git, &c, &r)){ FAIL("a conflicting merge succeeded"); }
     git_refresh(&git, (char*)dir.c_str());
@@ -1022,7 +947,6 @@ test_operations(void){
     git_refresh(&git, (char*)dir.c_str());
     check_int("no operation after abort", git.op, GitOp_None);
     check_int("clean after abort", git.file_count, 0);
-    // The same merge, resolved by hand and continued.
     git_cmd_merge(&c, (char*)"side");
     run_cmd(&git, &c, &r);
     sh("cd ops2 && printf 'resolved\\n' > f.txt && git add f.txt");
@@ -1030,10 +954,8 @@ test_operations(void){
     git_refresh(&git, (char*)dir.c_str());
     check_int("no operation after continue", git.op, GitOp_None);
     check_int("the merge made a commit", git.commits[0].parent_count, 2);
-    // Skip is not for a merge.
     if (git_cmd_op(&c, GitOp_Merge, 2)){ FAIL("skip is offered for a merge"); }
 
-    // A rebase that stops, then abort.
     sh("cd ops2 && git checkout -q -b r1 HEAD~1 && printf 'rebase me\\n' > f.txt && git commit -q -am r1");
     git_cmd_rebase(&c, (char*)"side");
     if (run_cmd(&git, &c, &r)){ FAIL("a conflicting rebase succeeded"); }
@@ -1043,11 +965,9 @@ test_operations(void){
     git_refresh(&git, (char*)dir.c_str());
     check_int("no operation after the rebase abort", git.op, GitOp_None);
     check_eq("still on r1", str(git.head), "r1");
-    // A rebase that works.
     sh("cd ops2 && git checkout -q -b r2 main && printf 'r2\\n' > other.txt && git add other.txt && git commit -q -m r2 && git checkout -q side");
     git_cmd_rebase(&c, (char*)"r2");
     if (!run_cmd(&git, &c, &r)){ FAIL("rebase: %s", r.message); }
-    // A cherry-pick that stops, and the skip.
     sh("cd ops2 && git checkout -q main");
     git_refresh(&git, (char*)dir.c_str());
     check_int("clean before the cherry-pick", git.file_count, 0);
@@ -1061,9 +981,6 @@ test_operations(void){
     check_int("no operation after the skip", git.op, GitOp_None);
     git_free(&git);
 }
-
-////////////////////////////////
-// History: reset, revert, cherry-pick, rewriting commits, stash, undo
 
 function std::string
 subjects_at(const std::string &dir){
@@ -1097,7 +1014,6 @@ test_history(void){
     check_int("five commits", git.commit_count, 5);
     check_eq("order", subjects_at(dir), "c5,c4,c3,c2,c1");
     check_eq("no graph by default", str(git.commits[0].graph), "");
-    // The limit and the graph.
     git.commit_limit = 3;
     git.graph = true;
     git_refresh(&git, (char*)dir.c_str());
@@ -1108,7 +1024,6 @@ test_history(void){
     git.graph = false;
     git_refresh(&git, (char*)dir.c_str());
 
-    // Reword: the new message, with a description.
     Git_Commit *commit = commit_named(&git, "c3");
     if (commit == 0 || !git_history_edit(&git, commit, GitEdit_Reword, (char*)"c3 new\n\nwith a body", &r)){ FAIL("reword: %s", r.message); }
     check_eq("after the reword", subjects_at(dir), "c5,c4,c3 new,c2,c1");
@@ -1122,12 +1037,10 @@ test_history(void){
         linalloc_clear(&arena);
     }
     check_eq("no operation after the reword", std::to_string(git.op), std::to_string(GitOp_None));
-    // Drop.
     commit = commit_named(&git, "c2");
     if (commit == 0 || !git_history_edit(&git, commit, GitEdit_Drop, 0, &r)){ FAIL("drop: %s", r.message); }
     check_eq("after the drop", subjects_at(dir), "c5,c4,c3 new,c1");
     check_eq("the dropped file is gone", std::to_string(access((dir + "/f2.txt").c_str(), F_OK) == 0), "0");
-    // Move: c4 above c5, then back.
     git_refresh(&git, (char*)dir.c_str());
     commit = commit_named(&git, "c4");
     if (commit == 0 || !git_history_edit(&git, commit, GitEdit_MoveNewer, 0, &r)){ FAIL("move newer: %s", r.message); }
@@ -1136,7 +1049,6 @@ test_history(void){
     commit = commit_named(&git, "c4");
     if (commit == 0 || !git_history_edit(&git, commit, GitEdit_MoveOlder, 0, &r)){ FAIL("move older: %s", r.message); }
     check_eq("after moving c4 down", subjects_at(dir), "c5,c4,c3 new,c1");
-    // Squash c3 into c1, fixup c4 into what is below it.
     git_refresh(&git, (char*)dir.c_str());
     commit = commit_named(&git, "c3 new");
     if (commit == 0 || !git_history_edit(&git, commit, GitEdit_Squash, 0, &r)){ FAIL("squash: %s", r.message); }
@@ -1147,7 +1059,6 @@ test_history(void){
     if (commit == 0 || !git_history_edit(&git, commit, GitEdit_Fixup, 0, &r)){ FAIL("fixup: %s", r.message); }
     check_eq("after the fixup", subjects_at(dir), "c5,c1");
     check_eq("all the files are there", read_text(dir + "/f4.txt"), "4\n");
-    // Edit stops the rebase at the commit; continue ends it.
     git_refresh(&git, (char*)dir.c_str());
     commit = commit_named(&git, "c1");
     if (commit == 0 || !git_history_edit(&git, commit, GitEdit_Edit, 0, &r)){ FAIL("edit: %s", r.message); }
@@ -1157,12 +1068,10 @@ test_history(void){
     git_refresh(&git, (char*)dir.c_str());
     check_int("the rebase is done", git.op, GitOp_None);
     check_eq("the history is whole", subjects_at(dir), "c5,c1");
-    // A root commit can be rewritten.
     commit = commit_named(&git, "c1");
     if (commit == 0 || !git_history_edit(&git, commit, GitEdit_Reword, (char*)"first", &r)){ FAIL("reword the root: %s", r.message); }
     check_eq("the root is reworded", subjects_at(dir), "c5,first");
 
-    // Reset: soft keeps the changes staged, mixed keeps them unstaged, hard drops them.
     git_refresh(&git, (char*)dir.c_str());
     git_cmd_reset(&c, GitReset_Soft, (char*)"HEAD~1");
     if (!run_cmd(&git, &c, &r)){ FAIL("soft reset: %s", r.message); }
@@ -1176,7 +1085,6 @@ test_history(void){
     check_eq("hard: gone", subjects_at(dir), "first");
     check_eq("hard: clean", git_out_at(dir, "status --porcelain"), "");
 
-    // Revert, and cherry-pick from another branch (two commits, oldest first).
     sh("cd hist && printf 'a\\n' > a.txt && git add . && git commit -q -m add-a");
     git_refresh(&git, (char*)dir.c_str());
     std::string head_hash = str(git.commits[0].hash);
@@ -1191,7 +1099,6 @@ test_history(void){
     if (!run_cmd(&git, &c, &r)){ FAIL("cherry-pick: %s", r.message); }
     check_eq("picked", git_out_at(dir, "log -n2 --format=%s"), "pick-y\npick-x");
 
-    // Stash: push (new files too), apply, pop, drop.
     sh("cd hist && printf 'changed\\n' >> f1.txt && printf 'new\\n' > new.txt");
     git_cmd_stash_push(&c, (char*)"work in progress");
     if (!run_cmd(&git, &c, &r)){ FAIL("stash push: %s", r.message); }
@@ -1214,14 +1121,12 @@ test_history(void){
     if (!run_cmd(&git, &c, &r)){ FAIL("stash drop: %s", r.message); }
     check_eq("the stash list is empty", git_out_at(dir, "stash list"), "");
 
-    // Fixup commit: a commit that names the older one.
     sh("cd hist && printf 'fix\\n' >> a.txt && git add a.txt");
     std::string older = git_out_at(dir, "rev-parse main~3");
     git_cmd_fixup_commit(&c, (char*)older.c_str());
     if (!run_cmd(&git, &c, &r)){ FAIL("fixup commit: %s", r.message); }
     if (git_out_at(dir, "log -n1 --format=%s").rfind("fixup! ", 0) != 0){ FAIL("fixup message: %s", git_out_at(dir, "log -n1 --format=%s").c_str()); }
 
-    // Undo: a commit goes back to staged changes, a checkout goes back to its branch.
     sh("cd hist && git reset -q --hard HEAD~1 && printf 'u\\n' > u.txt && git add u.txt && git commit -q -m undo-me");
     char what[256], from[256];
     if (!git_undo_command(&git, &c, what, sizeof(what), from, sizeof(from))){ FAIL("undo of a commit"); }
@@ -1240,9 +1145,6 @@ test_history(void){
     git_free(&git);
 }
 
-////////////////////////////////
-// Staging by hunk and by line
-
 function void
 test_hunks(void){
     sh("git init -q -b main hunks && cd hunks && for i in $(seq 1 30); do echo line$i; done > big.txt && git add . && git commit -q -m base && "
@@ -1257,10 +1159,9 @@ test_hunks(void){
     check_int("three hunks", diff.hunk_count, 3);
     check_int("header lines", diff.header_count, 4);
     check_int("the first hunk is at 4", diff.hunks[0].first, 4);
-    if (!git_diff_is_change(&diff, diff.hunks[0].first + 1)){ /* the first line of a hunk is context */ }
+    if (!git_diff_is_change(&diff, diff.hunks[0].first + 1)){  }
     b32 *selected = (b32*)calloc((size_t)diff.line_count, sizeof(b32));
 
-    // The second hunk: line 15.
     for (i32 i = diff.hunks[1].first + 1; i < diff.hunks[1].first + diff.hunks[1].count; i += 1){
         selected[i] = true;
     }
@@ -1272,7 +1173,6 @@ test_hunks(void){
     git_diff_load(&git, &git.files[0], false, &diff);
     check_int("two hunks are left", diff.hunk_count, 2);
 
-    // One line of the first hunk: "-line2" and "+TWO" but not the line 3 change.
     free(selected);
     selected = (b32*)calloc((size_t)diff.line_count, sizeof(b32));
     for (i32 i = diff.hunks[0].first + 1; i < diff.hunks[0].first + diff.hunks[0].count; i += 1){
@@ -1281,12 +1181,10 @@ test_hunks(void){
         }
     }
     if (!git_diff_apply(&git, &diff, selected, &r)){ FAIL("stage lines: %s", r.message); }
-    // The removed line 3 is not chosen: it stays as context, so the added line comes after it.
     check_eq("the index has line 2 gone, line 3 kept, TWO added", git_out_at(dir, "show :big.txt | sed -n 2,3p"), "line3\nTWO");
     check_eq("the index has line 15", git_out_at(dir, "show :big.txt | sed -n 15p"), "FIFTEEN");
     check_eq("the work tree has all of it", git_out_at(dir, "show :big.txt | sed -n 28p"), "line28");
 
-    // Unstage one line: the staged diff, reversed.
     git_refresh(&git, (char*)dir.c_str());
     git_diff_load(&git, &git.files[0], true, &diff);
     check_int("two staged hunks", diff.hunk_count, 2);
@@ -1298,7 +1196,6 @@ test_hunks(void){
     if (!git_diff_apply(&git, &diff, selected, &r)){ FAIL("unstage a hunk: %s", r.message); }
     check_eq("line 15 is not staged any more", git_out_at(dir, "show :big.txt | sed -n 15p"), "line15");
     check_eq("the lines of the first hunk are still staged", git_out_at(dir, "show :big.txt | sed -n 2,3p"), "line3\nTWO");
-    // Unstage a single line of a hunk with an added and a removed line (an untouched side stays).
     git_refresh(&git, (char*)dir.c_str());
     git_diff_load(&git, &git.files[0], true, &diff);
     free(selected);
@@ -1309,13 +1206,11 @@ test_hunks(void){
         }
     }
     if (git_diff_apply(&git, &diff, selected, &r)){
-        // Taking out only the added line leaves the old line gone: the index has line 2 missing.
         check_eq("only the added line left the index", git_out_at(dir, "show :big.txt | sed -n 2,3p"), "line3\nline4");
     }
     else{
         FAIL("unstage a line: %s", r.message);
     }
-    // Nothing selected is an error and runs nothing.
     free(selected);
     selected = (b32*)calloc((size_t)diff.line_count, sizeof(b32));
     if (git_diff_apply(&git, &diff, selected, &r)){ FAIL("nothing selected worked"); }
@@ -1328,8 +1223,6 @@ test_hunks(void){
 int
 main(void){
     setvbuf(stdout, 0, _IONBF, 0);
-    // The panel's own commands (commit, merge, rebase) run in this process: they need a name to
-    // commit with, and no configuration of the user's.
     setenv("GIT_AUTHOR_NAME", "Test", 1);
     setenv("GIT_AUTHOR_EMAIL", "test@example.com", 1);
     setenv("GIT_COMMITTER_NAME", "Test", 1);

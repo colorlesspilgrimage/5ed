@@ -1,5 +1,3 @@
-// Input event helpers.
-
 b32
 has_modifier(Key_Code *mods, i32 count, Key_Code modifier){
     b32 result = false;
@@ -151,13 +149,13 @@ match_core_code(Input_Event *event, Core_Code code){
 Event_Property
 get_event_properties(Input_Event *event){
     Event_Property flags = 0;
-    
+
     switch (event->kind){
         case InputEventKind_TextInsert:
         {
             flags |= EventProperty_TextInsert;
         }break;
-        
+
         case InputEventKind_KeyStroke:
         {
             if (event->key.code == KeyCode_Escape){
@@ -165,32 +163,32 @@ get_event_properties(Input_Event *event){
             }
             flags |= EventProperty_AnyKey;
         }break;
-        
+
         case InputEventKind_KeyRelease:
         {
             flags |= EventProperty_AnyKeyRelease;
         }break;
-        
+
         case InputEventKind_MouseButton:
         {
             flags |= EventProperty_MouseButton;
         }break;
-        
+
         case InputEventKind_MouseButtonRelease:
         {
             flags |= EventProperty_MouseRelease;
         }break;
-        
+
         case InputEventKind_MouseWheel:
         {
             flags |= EventProperty_MouseWheel;
         }break;
-        
+
         case InputEventKind_MouseMove:
         {
             flags |= EventProperty_MouseMove;
         }break;
-        
+
         case InputEventKind_Core:
         {
             switch (event->core.code){
@@ -198,41 +196,41 @@ get_event_properties(Input_Event *event){
                 {
                     flags |= EventProperty_Animate;
                 }break;
-                
+
                 case CoreCode_ClickActivateView:
                 case CoreCode_ClickDeactivateView:
                 {
                     flags |= EventProperty_ViewActivation;
                 }break;
-                
+
                 case CoreCode_FileExternallyModified:
                 {
                     flags |= EventProperty_AnyFile;
                 }break;
-                
+
                 case CoreCode_Startup:
                 {
                     flags |= EventProperty_Startup;
                 }break;
-                
+
                 case CoreCode_TryExit:
                 {
                     flags |= EventProperty_Exit;
                 }break;
-                
+
                 case CoreCode_NewClipboardContents:
                 {
                     flags |= EventProperty_Clipboard;
                 }break;
             }
         }break;
-        
+
         case InputEventKind_CustomFunction:
         {
             flags |= EventProperty_CustomFunction;
         }break;
     }
-    
+
     return(flags);
 }
 
@@ -261,29 +259,29 @@ copy_input_event(Arena *arena, Input_Event *event){
         {
             result.text.string = push_string_copy(arena, event->text.string);
         }break;
-        
+
         case InputEventKind_KeyStroke:
         case InputEventKind_KeyRelease:
         {
             result.key.modifiers = copy_modifier_set(arena, &event->key.modifiers);
         }break;
-        
+
         case InputEventKind_MouseButton:
         case InputEventKind_MouseButtonRelease:
         {
             result.mouse.modifiers = copy_modifier_set(arena, &event->mouse.modifiers);
         }break;
-        
+
         case InputEventKind_MouseWheel:
         {
             result.mouse_wheel.modifiers = copy_modifier_set(arena, &event->mouse_wheel.modifiers);
         }break;
-        
+
         case InputEventKind_MouseMove:
         {
             result.mouse_move.modifiers = copy_modifier_set(arena, &event->mouse_move.modifiers);
         }break;
-        
+
         case InputEventKind_Core:
         {
             switch (result.core.code){
@@ -292,7 +290,7 @@ copy_input_event(Arena *arena, Input_Event *event){
                     result.core.flag_strings = push_string_array_copy(arena, event->core.flag_strings);
                     result.core.file_names = push_string_array_copy(arena, event->core.file_names);
                 }break;
-                
+
                 case CoreCode_FileExternallyModified:
                 case CoreCode_NewClipboardContents:
                 {
@@ -307,7 +305,7 @@ copy_input_event(Arena *arena, Input_Event *event){
 String_Const_u8
 stringize_keyboard_event(Arena *arena, Input_Event *event){
     List_String_Const_u8 list = {};
-    
+
     switch (event->kind){
         case InputEventKind_TextInsert:
         {
@@ -319,7 +317,7 @@ stringize_keyboard_event(Arena *arena, Input_Event *event){
             }
             string_list_push(arena, &list, string_u8_litexpr("\n"));
         }break;
-        
+
         case InputEventKind_KeyStroke:
         case InputEventKind_KeyRelease:
         {
@@ -339,7 +337,7 @@ stringize_keyboard_event(Arena *arena, Input_Event *event){
             string_list_push(arena, &list, string_u8_litexpr("\n"));
         }break;
     }
-    
+
     return(string_list_flatten(arena, list));
 }
 
@@ -348,11 +346,11 @@ parse_keyboard_event(Arena *arena, String_Const_u8 text){
     Input_Event result = {};
     u64 pos = 0;
     Range_i64 range = {};
-    
+
     if (pos < text.size && text.str[pos] == 't'){
         pos += 1;
         result.kind = InputEventKind_TextInsert;
-        
+
         u64 max_size = text.size/2;
         result.text.string.str = push_array(arena, u8, max_size);
         for (; pos + 1 < text.size; pos += 2){
@@ -367,52 +365,52 @@ parse_keyboard_event(Arena *arena, String_Const_u8 text){
     else if (pos < text.size && text.str[pos] == 'k'){
         pos += 1;
         result.kind = InputEventKind_KeyStroke;
-        
+
         range.first = pos;
         for (;pos < text.size && character_is_base16(text.str[pos]); pos += 1);
         range.one_past_last = pos;
-        
+
         if (range.first == range.one_past_last){
             result.kind = InputEventKind_None;
         }
         else{
             String_Const_u8 code_str = string_substring(text, range);
             result.key.code = (u32)string_to_integer(code_str, 16);
-            
+
             for (;pos < text.size && character_is_whitespace(text.str[pos]); pos += 1);
-            
+
             if (pos < text.size && text.str[pos] == '^'){
                 result.kind = InputEventKind_KeyRelease;
                 pos += 1;
                 for (;pos < text.size && character_is_whitespace(text.str[pos]); pos += 1);
             }
-            
+
             if (pos < text.size && text.str[pos] == 'm'){
                 pos += 1;
                 if (pos < text.size && text.str[pos] == '{'){
                     pos += 1;
-                    
+
                     Input_Modifier_Set_Fixed mods = {};
                     for (;mods.count < ArrayCount(mods.mods);){
                         for (;pos < text.size && character_is_whitespace(text.str[pos]); pos += 1);
                         range.first = pos;
                         for (;pos < text.size && character_is_base16(text.str[pos]); pos += 1);
                         range.one_past_last = pos;
-                        
+
                         if (range.first == range.one_past_last){
                             break;
                         }
-                        
+
                         code_str = string_substring(text, range);
                         mods.mods[mods.count] = (u32)string_to_integer(code_str, 16);
                         mods.count += 1;
                     }
-                    
+
                     result.key.modifiers = copy_modifier_set(arena, &mods);
                 }
             }
         }
     }
-    
+
     return(result);
 }

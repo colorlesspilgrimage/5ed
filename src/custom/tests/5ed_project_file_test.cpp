@@ -1,14 +1,3 @@
-/*
-5ed_project_file_test.cpp - Checks that the config parser accepts project and config files.
-*/
-
-// TOP
-
-// Usage: project_file_test <empty-dir> [file.5ed ...]
-// The test writes a few small config files into <empty-dir>, then parses them.
-// A parse error fails the test.
-// The test calls no host API.
-
 #include "base/5ed_base.cpp"
 #include "custom/tests/5ed_project_file_stubs.cpp"
 #include "core/5ed_app_target.cpp"
@@ -119,12 +108,10 @@ test_nested_assign(u8 *dst, i32 depth, b32 put_one){
     return(SCu8(dst, n));
 }
 
-// A hostile project.5ed must not use all the stack or memory.
 function b32
 test_config_limits(Arena *arena){
     b32 ok = true;
-    
-    // Deep compound nesting is a parse error, not a stack overflow.
+
     i32 depth = 200000;
     u8 *deep = push_array(arena, u8, depth*2 + 16);
     Config *config = test_parse_text(arena, test_nested_assign(deep, depth, false));
@@ -135,7 +122,7 @@ test_config_limits(Arena *arena){
     else{
         printf("PASS: deep nesting is a parse error\n");
     }
-    
+
     config = test_parse_text(arena, test_nested_assign(deep, config_parser_max_depth, true));
     if (config == 0 || config->errors.count != 0){
         printf("FAIL: nesting at the limit gave a parse error\n");
@@ -144,8 +131,7 @@ test_config_limits(Arena *arena){
     else{
         printf("PASS: nesting at the limit parses\n");
     }
-    
-    // A compound that refers to itself must not recurse without end.
+
     const char *cycles[] = {
         "version(2);\na = { a };\n",
         "version(2);\na = { b, b };\nb = { a, a };\n",
@@ -167,7 +153,7 @@ test_config_limits(Arena *arena){
             printf("PASS: cycle %d dump is stopped\n", i);
         }
     }
-    
+
     config = test_parse_text(arena, str8_lit("version(2);\nb = 1;\na = { b, { .c = \"x\" } };\n"));
     b32 complete = false;
     if (config != 0){
@@ -183,8 +169,6 @@ test_config_limits(Arena *arena){
     return(ok);
 }
 
-// A loaded value can hold a newline, a tab or NUL.
-// The escaped text must parse back to the same bytes.
 function b32
 test_escape_round_trip(Arena *arena, String8 dir){
     b32 ok = true;
@@ -217,7 +201,6 @@ test_escape_round_trip(Arena *arena, String8 dir){
     return(ok);
 }
 
-// The result is wrapped in single quotes. A single quote becomes '\''.
 function b32
 test_shell_quote(Arena *arena){
     b32 ok = true;
@@ -321,7 +304,7 @@ main(int argc, char **argv){
     }
     Arena arena = make_arena_malloc();
     b32 ok = test_command_table();
-    
+
     String8 dir = SCu8(argv[1]);
     ok = test_version1_file(&arena, dir) && ok;
     ok = test_shell_quote(&arena) && ok;
@@ -332,5 +315,3 @@ main(int argc, char **argv){
     }
     return(ok?0:1);
 }
-
-// BOTTOM

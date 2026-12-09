@@ -1,7 +1,6 @@
 #if !defined(FIVEED_MANAGED_IDS_H)
 #define FIVEED_MANAGED_IDS_H
 
-// The list of managed IDs. The same list declares the globals and fills them.
 #define MANAGED_ID_LIST(X) \
 X(colors, defcolor_bar) \
 X(colors, defcolor_base) \

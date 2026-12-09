@@ -1,14 +1,9 @@
-// Default color slots.
-
-// The newest theme file format this 5ed reads. A theme says which one it is written for with
-// version(N); at the top, and a theme with no such line is version 1.
 #define THEME_VERSION 1
 
 struct Color_Table_Node{
     Color_Table_Node *next;
     String_Const_u8 name;
     Color_Table table;
-    // The file the theme was loaded from, watched for changes ("" for the built-in colors).
     String_Const_u8 path;
 };
 
@@ -108,10 +103,6 @@ make_color_table(Application_Links *app, Arena *arena){
     return(result);
 }
 
-// The non-color look of a theme. A style property is an entry of the color table whose value is
-// one integer, in pixels at scale 1 (the roundness values are percents), so a theme sets it with
-// style_name = 3; and it loads, reloads and switches with the colors. THEME_STYLE_UNSET means the
-// theme does not say, and the config value stays in use.
 #define THEME_STYLE_UNSET 0xFFFFFFFFu
 
 struct Theme_Style_Default{
@@ -147,8 +138,6 @@ theme_style_defaults(Color_Table *table, Arena *arena){
     }
 }
 
-// The value of a style property of the active theme, kept in min..max. With no value in the
-// theme, it is fallback.
 function i32
 theme_style(Managed_ID id, i32 min, i32 max, i32 fallback){
     u32 value = finalize_color(id, 0);
@@ -158,7 +147,6 @@ theme_style(Managed_ID id, i32 min, i32 max, i32 fallback){
     return(clamp(min, (i32)Min(value, (u32)max), max));
 }
 
-// The time of a fade, from a style property in milliseconds. 0 means no fade.
 function f32
 theme_fade_seconds(Managed_ID id){
     return((f32)theme_style(id, 0, 5000, 0)*0.001f);
@@ -174,11 +162,11 @@ set_default_color_scheme(Application_Links *app){
     if (global_theme_arena.base_allocator == 0){
         global_theme_arena = make_arena_system();
     }
-    
+
     Arena *arena = &global_theme_arena;
-    
+
     default_color_table = make_color_table(app, arena);
-    
+
     default_color_table.arrays[0] = make_colors(arena, 0xFF90B080);
     default_color_table.arrays[defcolor_bar] = make_colors(arena, 0xFF888888);
     default_color_table.arrays[defcolor_base] = make_colors(arena, 0xFF000000);
@@ -218,9 +206,9 @@ set_default_color_scheme(Application_Links *app){
     default_color_table.arrays[defcolor_text_cycle] = make_colors(arena, 0xFFA00000, 0xFF00A000, 0xFF0030B0, 0xFFA0A000);
     default_color_table.arrays[defcolor_line_numbers_back] = make_colors(arena, 0xFF101010);
     default_color_table.arrays[defcolor_line_numbers_text] = make_colors(arena, 0xFF404040);
-    
+
     theme_style_defaults(&default_color_table, arena);
-    
+
     active_color_table = default_color_table;
 }
 
@@ -245,7 +233,6 @@ theme_node_set_path(Color_Table_Node *node, String_Const_u8 path){
     node->path = push_string_copy(&global_theme_arena, path);
 }
 
-// A theme file theme-NAME.5ed is saved as "theme-NAME". The name NAME finds it too.
 function Color_Table*
 get_color_table_by_name(String_Const_u8 name){
     Color_Table *result = 0;

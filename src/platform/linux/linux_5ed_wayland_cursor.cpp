@@ -1,10 +1,3 @@
-// Linux platform layer: the Wayland mouse cursor.
-//
-// Included by linux_5ed_wayland.cpp. A compositor with the cursor-shape protocol draws
-// the cursor from a name (the shape follows the desktop theme). Without it, 5ed loads the
-// cursor theme itself (wayland-cursor) and attaches the image to a surface.
-
-// The cursor names of the theme, best first, for each cursor 5ed uses.
 internal const char* const*
 wayland_cursor_names(Application_Mouse_Cursor cursor){
     static const char* const arrow[] = { "left_ptr", "default", 0 };
@@ -19,7 +12,6 @@ wayland_cursor_names(Application_Mouse_Cursor cursor){
     return(arrow);
 }
 
-// The shape for an edge or corner of the decorations the pointer is over, or 0 for none.
 internal u32
 wayland_cursor_edge_shape(void){
     if (wlvars.csd.pointer_part < 0){
@@ -71,8 +63,6 @@ wayland_cursor_shape(Application_Mouse_Cursor cursor){
     return(WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT);
 }
 
-// Sets the cursor of the pointer. The compositor forgets it each time the pointer
-// enters the window, so this runs again then (with the serial of the enter).
 internal void
 wayland_cursor_apply(void){
     if (wlvars.pointer == 0 || wlvars.pointer_serial == 0){
@@ -82,7 +72,6 @@ wayland_cursor_apply(void){
         wl_pointer_set_cursor(wlvars.pointer, wlvars.pointer_serial, 0, 0, 0);
         return;
     }
-    // On the decorations the cursor is the arrow, or the resize cursor of an edge.
     u32 edge = wayland_cursor_edge_shape();
     b32 on_decoration = (wlvars.csd.pointer_part >= 0);
     if (wlvars.cursor_shape_device != 0){
@@ -93,7 +82,6 @@ wayland_cursor_apply(void){
     if (wlvars.shm == 0 || wlvars.compositor == 0){
         return;
     }
-    // The theme has to match the scale. A theme size of 24 is the usual arrow.
     i32 scale = (wlvars.integer_scale > 0)?wlvars.integer_scale:1;
     if (wlvars.cursor_theme == 0 || wlvars.cursor_theme_scale != scale){
         if (wlvars.cursor_theme != 0){

@@ -1,8 +1,3 @@
-// Agent panes. See 5ed_agent.h.
-
-////////////////////////////////
-// Sessions
-
 function Agent_Session*
 agent_session_from_buffer(Buffer_ID buffer){
     Agent_Session *result = 0;
@@ -82,7 +77,6 @@ agent_release_session(Agent_Session *session){
     block_zero_struct(session);
 }
 
-// Called when a buffer is killed.
 function void
 agent_buffer_ended(Buffer_ID buffer){
     Agent_Session *session = agent_session_from_buffer(buffer);
@@ -90,10 +84,6 @@ agent_buffer_ended(Buffer_ID buffer){
         agent_release_session(session);
     }
 }
-
-////////////////////////////////
-// Config: agents = { .name = { .command = "...", .args = { "..." }, .cwd = "...", .env = { .NAME = "value" } } }
-// Only the user's config.5ed counts. A project file must not be able to start programs.
 
 function Variable_Handle
 agent_config_list(void){
@@ -146,8 +136,6 @@ agent_config_string(Arena *arena, Variable_Handle agent, const char *key){
     return(result);
 }
 
-// The directory to run in: the cwd of the agent (relative to the project directory), or the
-// project directory, or the hot directory.
 function String_Const_u8
 agent_working_directory(Application_Links *app, Arena *arena, String_Const_u8 cwd){
     String_Const_u8 base = {};
@@ -170,7 +158,6 @@ agent_working_directory(Application_Links *app, Arena *arena, String_Const_u8 cw
     return(result);
 }
 
-// Fills the session's command, args, env and cwd from the config of the agent.
 function b32
 agent_fill_from_config(Application_Links *app, Agent_Session *session, Variable_Handle agent){
     Scratch_Block scratch(app);
@@ -213,11 +200,6 @@ agent_fill_from_config(Application_Links *app, Agent_Session *session, Variable_
     return(true);
 }
 
-////////////////////////////////
-// Follow mode. When it is on and a file changes on disk (the agent wrote it), the editor panel
-// shows that file at the change. Any key or click in an editor panel turns it off, because
-// then the user is reading or editing something and must not be moved.
-
 global b32 agent_follow = false;
 global b32 agent_follow_ready = false;
 global View_ID agent_editor_view = 0;
@@ -232,14 +214,12 @@ agent_any_running(void){
     return(false);
 }
 
-// A panel that shows an agent or the git panel is not an editor panel.
 function b32
 agent_is_special_pane(Application_Links *app, View_ID view){
     Buffer_ID buffer = view_get_buffer(app, view, Access_Always);
     return(agent_session_from_buffer(buffer) != 0 || (git_panel.in_use && git_panel.buffer == buffer));
 }
 
-// Remembers the editor panel the user was last in.
 function void
 agent_track_editor_view(Application_Links *app){
     if (!agent_follow_ready){
@@ -282,11 +262,8 @@ agent_follow_to(Application_Links *app, Buffer_ID buffer, Range_i64 changed){
     }
 }
 
-// Called for the input of every panel that is not an agent pane.
 function void
 agent_editor_input(Application_Links *app, User_Input *input){
-    // With no agent running there is nothing to follow, and the key that opens an agent is not a
-    // reason to stop.
     if (agent_follow && agent_any_running()){
         Input_Event_Kind kind = input->event.kind;
         if (kind == InputEventKind_KeyStroke || kind == InputEventKind_TextInsert ||
@@ -308,9 +285,6 @@ CUSTOM_COMMAND_SIG(agent_follow_toggle)
         print_message(app, string_u8_litexpr("agent: follow is off.\n"));
     }
 }
-
-////////////////////////////////
-// Program
 
 function void
 agent_send(Agent_Session *session, u8 *data, u64 size){
@@ -349,7 +323,6 @@ agent_flush_queue(Agent_Session *session){
     }
 }
 
-// Shows a message in the terminal, as if the program had written it.
 function void
 agent_note(Agent_Session *session, const char *text){
     term_feed(&session->term, (u8*)text, cstring_length(text));
@@ -380,10 +353,6 @@ agent_start_program(Agent_Session *session, i32 cols, i32 rows){
     }
 }
 
-// Opens the text files the program writes, when agent_open_touched_files is true. The watch starts
-// with the program and covers its working directory. A file that is open is reloaded by the
-// reload code, so only the ones that are not open come here. A file that the pane opened once
-// is not opened again after the user closes it.
 function void
 agent_open_touched(Application_Links *app, Agent_Session *session){
     if (!session->watch.active){
@@ -452,7 +421,6 @@ agent_pump(Application_Links *app, Agent_Session *session){
     if (got > 0){
         term_feed(&session->term, buffer, got);
     }
-    // Read on while data comes. When the time is up with data still coming, ask for a new frame.
     b32 more_to_read = false;
     if (got > 0){
         u64 start = system_now_time();
@@ -477,13 +445,11 @@ agent_pump(Application_Links *app, Agent_Session *session){
     agent_flush_queue(session);
 
     if (!session->exited && system_pty_poll_exit(&session->pty)){
-        // What it wrote just before it exited.
         u32 rest = system_pty_read(&session->pty, buffer, AGENT_READ_PER_TICK);
         if (rest > 0){
             term_feed(&session->term, buffer, rest);
         }
         session->exited = true;
-        // What it wrote just before it exited.
         agent_open_touched(app, session);
         system_dirwatch_close(&session->watch);
         char message[160];
@@ -498,7 +464,6 @@ agent_pump(Application_Links *app, Agent_Session *session){
     }
 
     if (got == AGENT_READ_PER_TICK || more_to_read){
-        // The epoll event is edge triggered: there may be more and nothing will say so.
         animate_in_n_milliseconds(app, 0);
     }
     if (session->queue_size > 0){
@@ -515,9 +480,6 @@ agent_tick(Application_Links *app){
         }
     }
 }
-
-////////////////////////////////
-// Drawing
 
 function ARGB_Color
 agent_palette_color(u32 index, b32 bold){
@@ -587,7 +549,6 @@ agent_utf8_from_code(u32 code, u8 *out){
     return(4);
 }
 
-// The ends of the selection in order.
 function void
 agent_selection_ends(Agent_Session *session, i64 *lo_id, i32 *lo_col, i64 *hi_id, i32 *hi_col){
     b32 a_first = (session->sel_a_id < session->sel_b_id ||
@@ -608,7 +569,6 @@ agent_render(Application_Links *app, Agent_Session *session, View_ID view_id, Fa
         return;
     }
 
-    // The size of the program's screen is what fits in the panel.
     i32 cols = Max(2, (i32)(rect_width(region)/cell_w));
     i32 rows = Max(1, (i32)(rect_height(region)/cell_h));
 
@@ -621,7 +581,6 @@ agent_render(Application_Links *app, Agent_Session *session, View_ID view_id, Fa
             agent_start_program(session, cols, rows);
         }
         else if (session->term.cols != cols || session->term.rows != rows){
-            // A new width lays the lines out again, so the lines that the selection names are not the same.
             if (session->term.cols != cols){
                 session->sel_active = false;
                 session->sel_dragging = false;
@@ -644,7 +603,6 @@ agent_render(Application_Links *app, Agent_Session *session, View_ID view_id, Fa
         session->cell_w = cell_w;
         session->cell_h = cell_h;
     }
-    // A selection made on the other screen is not shown. The program switched screens.
     if (session->sel_active && session->sel_alt != (term->using_alt != 0)){
         session->sel_active = false;
         session->sel_dragging = false;
@@ -675,7 +633,6 @@ agent_render(Application_Links *app, Agent_Session *session, View_ID view_id, Fa
         width = Min(width, draw_cols);
         f32 y = region.y0 + r*cell_h;
 
-        // The selected columns of this row, or none.
         i32 sel_first = 0;
         i32 sel_last = -1;
         if (session->sel_active){
@@ -694,7 +651,6 @@ agent_render(Application_Links *app, Agent_Session *session, View_ID view_id, Fa
             }
         }
 
-        // Backgrounds, in runs.
         for (i32 c = 0; c < width; ){
             Term_Cell *cell = &cells[c];
             b32 inverse = (cell->attr & TermAttr_Inverse) != 0;
@@ -721,7 +677,6 @@ agent_render(Application_Links *app, Agent_Session *session, View_ID view_id, Fa
             draw_rectangle(app, Rf32(region.x0 + sel_first*cell_w, y, region.x0 + (sel_last + 1)*cell_w, y + cell_h), 0.f, select_bg);
         }
 
-        // Characters.
         for (i32 c = 0; c < width; c += 1){
             Term_Cell *cell = &cells[c];
             if ((cell->attr & TermAttr_WideTail) != 0 || cell->ch == 0 || cell->ch == ' ' ||
@@ -758,7 +713,6 @@ agent_render(Application_Links *app, Agent_Session *session, View_ID view_id, Fa
         }
     }
 
-    // The cursor: a block in the active pane, an outline in another.
     if (session->scroll == 0 && term->cursor_visible && !session->exited &&
         term->cur_x < draw_cols && term->cur_y < draw_rows){
         f32 x = region.x0 + term->cur_x*cell_w;
@@ -786,7 +740,6 @@ agent_render(Application_Links *app, Agent_Session *session, View_ID view_id, Fa
         }
     }
 
-    // When scrolled back, say how far, at the top right.
     if (session->scroll > 0){
         Scratch_Block scratch(app);
         String_Const_u8 label = push_u8_stringf(scratch, " %d lines back ", session->scroll);
@@ -799,9 +752,6 @@ agent_render(Application_Links *app, Agent_Session *session, View_ID view_id, Fa
 
     draw_set_clip(app, prev_clip);
 }
-
-////////////////////////////////
-// Input
 
 function u32
 agent_mods_from_event(Input_Event *event){
@@ -839,7 +789,6 @@ agent_restart(Application_Links *app, Agent_Session *session){
     if (session->started){
         agent_stop_program(session);
     }
-    // The next frame starts it, at the size of the panel.
     if (session->term_ready){
         term_free(&session->term);
         session->term_ready = false;
@@ -848,8 +797,6 @@ agent_restart(Application_Links *app, Agent_Session *session){
     animate_in_n_milliseconds(app, 0);
 }
 
-// The cell of the program's screen under a point of the window. Returns false when the point is
-// outside the screen. With clamp_inside, a point outside gives the nearest cell and true.
 function b32
 agent_cell_at(Agent_Session *session, Vec2_i32 p, b32 clamp_inside, i32 *col, i32 *row){
     if (session->draw_view == 0 || session->cell_w < 1.f || session->cell_h < 1.f || !session->term_ready){
@@ -893,8 +840,6 @@ agent_select_clear(Agent_Session *session){
     session->sel_dragging = false;
 }
 
-// A press of the left button that the program does not get: starts a selection by characters, or
-// by words with a second click quickly after the first, or by lines with a third.
 function void
 agent_select_start(Agent_Session *session, i32 col, i32 row){
     Term *term = &session->term;
@@ -943,7 +888,6 @@ agent_select_start(Agent_Session *session, i32 col, i32 row){
     }
 }
 
-// The mouse moved to a cell while the left button is down.
 function void
 agent_select_extend(Agent_Session *session, i32 col, i32 row){
     Term *term = &session->term;
@@ -986,8 +930,6 @@ agent_select_extend(Agent_Session *session, i32 col, i32 row){
     }
 }
 
-// Handles an input event of a view that shows an agent. Returns false when the event is not for
-// the program: then the caller treats it as it would in any panel.
 function b32
 agent_handle_input(Application_Links *app, View_ID view, Agent_Session *session, User_Input *input){
     Input_Event *event = &input->event;
@@ -995,7 +937,6 @@ agent_handle_input(Application_Links *app, View_ID view, Agent_Session *session,
     switch (event->kind){
         case InputEventKind_KeyStroke:
         {
-            // The chords of the agent map are for 5ed. Everything else is for the program.
             Command_Map *map = mapping_get_map(&framework_mapping, vars_save_string_lit("keys_agent"));
             if (map != 0){
                 Command_Binding binding = map_get_binding_non_recursive(map, event);
@@ -1021,7 +962,6 @@ agent_handle_input(Application_Links *app, View_ID view, Agent_Session *session,
                 agent_send(session, out, n);
             }
             else{
-                // A printable key: the text comes next, as a text event.
                 leave_current_input_unhandled(app);
             }
             return(true);
@@ -1044,12 +984,10 @@ agent_handle_input(Application_Links *app, View_ID view, Agent_Session *session,
                 if (mouse.wheel != 0){
                     b32 control = has_modifier(&event->mouse_wheel.modifiers, KeyCode_Control);
                     if (control){
-                        // Control and the wheel change the size of the text everywhere.
                         return(false);
                     }
                     u32 mods = agent_mods_from_event(event);
                     if (agent_mouse_reporting(session, mods)){
-                        // The program asked for the mouse: it gets the wheel too, as buttons 4 and 5.
                         i32 col = 0;
                         i32 row = 0;
                         if (view == session->size_view &&
@@ -1061,7 +999,6 @@ agent_handle_input(Application_Links *app, View_ID view, Agent_Session *session,
                     }
                     i32 lines = (mouse.wheel > 0) ? -3 : 3;
                     if (session->term.using_alt){
-                        // No scrollback on the alternate screen: the wheel moves with the arrow keys, as terminals do.
                         u8 out[32];
                         u32 n = term_encode_key(&session->term, (lines < 0) ? KeyCode_Down : KeyCode_Up, 0, out, sizeof(out));
                         for (i32 i = 0; i < 3; i += 1){
@@ -1092,7 +1029,6 @@ agent_handle_input(Application_Links *app, View_ID view, Agent_Session *session,
             }
             u32 mods = agent_mods_from_event(event);
             if (agent_mouse_reporting(session, mods)){
-                // The program asked for the mouse. Hold Shift to select text instead.
                 agent_select_clear(session);
                 session->mouse_button = button + 1;
                 session->last_cell_x = col;
@@ -1124,7 +1060,6 @@ agent_handle_input(Application_Links *app, View_ID view, Agent_Session *session,
             }
             else if (button == 0 && session->sel_dragging){
                 session->sel_dragging = false;
-                // A click with no drag is not a selection.
                 if (session->sel_mode == 0 && session->sel_a_id == session->sel_b_id &&
                     session->sel_a_col == session->sel_b_col){
                     session->sel_active = false;
@@ -1141,7 +1076,6 @@ agent_handle_input(Application_Links *app, View_ID view, Agent_Session *session,
             u32 mods = agent_mods_from_event(event);
             Vec2_i32 p = event->mouse_move.p;
             if (session->mouse_button != 0){
-                // A button that the program was told is down: report the drag.
                 i32 col = 0;
                 i32 row = 0;
                 if (agent_cell_at(session, p, true, &col, &row) &&
@@ -1152,7 +1086,6 @@ agent_handle_input(Application_Links *app, View_ID view, Agent_Session *session,
                 }
             }
             else if (session->sel_dragging){
-                // Above or below the screen, the picture scrolls to follow the mouse.
                 if ((f32)p.y < session->draw_region.y0){
                     agent_scroll_by(session, 1);
                 }
@@ -1183,16 +1116,12 @@ agent_handle_input(Application_Links *app, View_ID view, Agent_Session *session,
     return(false);
 }
 
-////////////////////////////////
-// Commands
-
 function Agent_Session*
 agent_active_session(Application_Links *app){
     View_ID view = get_active_view(app, Access_Always);
     return(agent_session_from_view(app, view));
 }
 
-// Opens the pane of the agent `name`, starting it if it is not running.
 function void
 agent_open_named(Application_Links *app, String_Const_u8 name){
     Scratch_Block scratch(app);
@@ -1335,8 +1264,6 @@ CUSTOM_COMMAND_SIG(agent_paste)
                 u32 n = term_paste_begin(&session->term, marker, sizeof(marker));
                 b32 bracketed = (n > 0);
                 agent_send(session, marker, n);
-                // In a bracketed paste the program knows where the text ends: keep the text from ending it.
-                // Without brackets, a new line is the Enter key.
                 u8 *clean = push_array(scratch, u8, text.size);
                 u64 size = 0;
                 for (u64 i = 0; i < text.size; i += 1){
@@ -1383,7 +1310,6 @@ CUSTOM_COMMAND_SIG(agent_copy_screen)
     Agent_Session *session = agent_active_session(app);
     if (session != 0 && session->term_ready && session->sel_active &&
         session->sel_alt == (session->term.using_alt != 0)){
-        // The selection.
         Scratch_Block scratch(app);
         i64 lo_id = 0;
         i64 hi_id = 0;
@@ -1419,7 +1345,6 @@ CUSTOM_COMMAND_SIG(agent_copy_screen)
                 size += 1;
             }
         }
-        // The empty lines at the end of the screen are not wanted.
         while (size > 1 && text[size - 1] == '\n' && text[size - 2] == '\n'){
             size -= 1;
         }

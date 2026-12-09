@@ -1,5 +1,3 @@
-// Clipboard types.
-
 #ifndef FIVEED_CLIPBOARD_H
 #define FIVEED_CLIPBOARD_H
 
@@ -11,4 +9,4 @@ struct Clipboard{
     u32 clip_capacity;
 };
 
-#endif //5ED_CLIPBOARD_H
+#endif

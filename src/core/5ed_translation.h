@@ -1,5 +1,3 @@
-// Translation system types.
-
 #if !defined(FRED_TRANSLATION_H)
 #define FRED_TRANSLATION_H
 
@@ -25,7 +23,7 @@ struct Translation_Emit_Rule{
     u8 byte_class;
     u8 last_byte_handler;
     u8 emit_type;
-    
+
     u32 codepoint;
     u32 codepoint_length;
 };

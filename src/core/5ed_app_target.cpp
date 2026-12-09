@@ -1,5 +1,3 @@
-// Application layer: includes the core files in order.
-
 #include "core/5ed_font_interface.h"
 #include "core/5ed_render_target.h"
 #include "core/5ed.h"
@@ -25,7 +23,6 @@
 #include "core/5ed_log.h"
 #include "core/5ed_app_models.h"
 
-// Defined in 5ed_api_implementation.cpp, which comes after the files that call them.
 Thread_Context* get_thread_context(Application_Links* app);
 void print_message(Application_Links* app, String_Const_u8 message);
 

@@ -1,35 +1,9 @@
-/*
-5ed_layout_view_test.cpp - The layout rules of the custom layer and the scrolling of a view.
-*/
-
-// TOP
-
-// Usage: test_layout_view
-// The test includes the core and the custom layer. It makes a Models value with a working set,
-// a font set with one face of fixed advances (10 by 16 pixels, no glyph images), and a view in
-// a panel of 800 by 160 pixels. No display and no files.
-//
-// Layout (layout_basic, layout_virt_indent_literal): the items of short texts, written out
-// by hand: unwrapped lines, words that wrap, a word longer than the line, tabs, CRLF, bytes
-// that are not UTF-8, empty lines and the virtual indent. Then properties over a mixed text
-// at several widths, for both kinds: every character has one item (or the newline item), the
-// items of a line do not overlap and do not leave the line width unless one item is wider than
-// the line, the lines go down, and the position of an item gives the item back.
-//
-// View: view_move_view_to_cursor and view_move_cursor_to_view through view_set_cursor and
-// view_set_scroll: a cursor that is on screen does not scroll, one below or above scrolls by
-// the push-in, a long unwrapped line scrolls sideways, a wrapped line puts the cursor on its
-// row, and a scroll puts the cursor back on screen.
-
-// The test calls a part of the custom layer.
 #pragma GCC diagnostic ignored "-Wunused-function"
 #include "core/tests/5ed_golden_core.cpp"
 #include "custom/5ed_default_include.cpp"
 
-// 5ed_default_bindings.cpp defines this for the real custom layer.
 void
-custom_layer_init(Application_Links */*app*/){
-    // Not called by the test.
+custom_layer_init(Application_Links *){
 }
 
 #include <stdio.h>
@@ -64,7 +38,6 @@ struct Env{
     Face_ID face;
 };
 
-// A face with ASCII advances of CHAR_W and no glyph images.
 function Face_ID
 env_make_face(Models *models){
     Font_Set *set = &models->font_set;
@@ -83,7 +56,6 @@ env_make_face(Models *models){
     face->metrics.normal_lowercase_advance = CHAR_W;
     face->metrics.normal_uppercase_advance = CHAR_W;
     face->metrics.normal_advance = CHAR_W;
-    // A byte that is not text is a backslash and two hex digits: the three advances add up to the byte's.
     face->metrics.byte_sub_advances[0] = 4.f;
     face->metrics.byte_sub_advances[1] = 3.f;
     face->metrics.byte_sub_advances[2] = 3.f;
@@ -104,8 +76,6 @@ env_make_face(Models *models){
     return(face->id);
 }
 
-// wrap: the lines of the buffer wrap (word wrap); indent: the leading white space of a line is
-// not drawn (the literal virtual indent).
 global b32 env_virtual_indent = false;
 
 function Layout_Item_List
@@ -177,10 +147,6 @@ env_init(Env *env, const char *text, b32 wrap, b32 virtual_indent){
     env->view = view;
 }
 
-////////////////////////////////
-// The items of a line, as text: index:character@x,y, with S after a special character and G
-// after a ghost one; a blank item has a space for its character.
-
 function std::string
 dump_items(const Layout_Item_List &list){
     std::string out;
@@ -211,15 +177,12 @@ struct Layout_Case{
     f32 width;
     b32 wrap;
     b32 indent;
-    // Expected: the items of the first line, and the height of its list.
     const char *items;
     f32 height;
 };
 
 function void
 test_layout_cases(void){
-    // Width 100 is ten characters. A tab is four. A blank item for the newline is at the x
-    // where the line ends; it is drawn as a space.
     Layout_Case cases[] = {
         {"short line",     "abc\n",            100.f, false, false, "0:a@0,0 1:b@10,0 2:c@20,0 3:_@30,0", 16.f},
         {"empty line",     "\n",               100.f, false, false, "0:_@0,0", 16.f},
@@ -229,18 +192,14 @@ test_layout_cases(void){
         {"tab",            "\tx\n",            100.f, false, false, "0:_@0,0 1:x@40,0 2:_@50,0", 16.f},
         {"wrapped words",  "hello world foo\n", 100.f, true, false,
             "0:h@0,0 1:e@10,0 2:l@20,0 3:l@30,0 4:o@40,0 5:_@50,0 6:w@0,16 7:o@10,16 8:r@20,16 9:l@30,16 10:d@40,16 11:_@50,16 12:f@60,16 13:o@70,16 14:o@80,16 15:_@90,16", 32.f},
-        // A word that is longer than the line does not break: the layout wraps at white space
-        // only, so the word runs past the width (the view scrolls sideways to it).
         {"word too long",  "abcdefghijklmno\n", 100.f, true, false,
             "0:a@0,0 1:b@10,0 2:c@20,0 3:d@30,0 4:e@40,0 5:f@50,0 6:g@60,0 7:h@70,0 8:i@80,0 9:j@90,0 10:k@100,0 11:l@110,0 12:m@120,0 13:n@130,0 14:o@140,0 15:_@150,0", 16.f},
-        // The same word after another one starts a new row, and still does not break.
         {"long word second", "ab abcdefghijklmn\n", 100.f, true, false,
             "0:a@0,0 1:b@10,0 2:_@20,0 3:a@0,16 4:b@10,16 5:c@20,16 6:d@30,16 7:e@40,16 8:f@50,16 9:g@60,16 10:h@70,16 11:i@80,16 12:j@90,16 13:k@100,16 14:l@110,16 15:m@120,16 16:n@130,16 17:_@140,16", 32.f},
         {"wrapped fits",   "ab cd\n",          100.f, true, false, "0:a@0,0 1:b@10,0 2:_@20,0 3:c@30,0 4:d@40,0 5:_@50,0", 16.f},
         {"crlf",           "ab\r\n",           100.f, false, false, "0:a@0,0 1:b@10,0 2:_@20,0", 16.f},
         {"bad utf-8",      "a\xFF" "b\n",      100.f, false, false, "0:a@0,0 1:\\@10,0S 1:F@14,0G 1:F@17,0G 2:b@20,0 3:_@30,0", 16.f},
         {"virtual indent", "    foo\n",        100.f, false, true, "4:f@40,0 5:o@50,0 6:o@60,0 7:_@70,0", 16.f},
-        // The white space after the first word of an indented line is drawn at its place too.
         {"indent, inner space", "    foo bar\n", 100.f, false, true, "4:f@40,0 5:o@50,0 6:o@60,0 7:_@70,0 8:b@80,0 9:a@90,0 10:r@100,0 11:_@110,0", 16.f},
         {"no indent",      "    foo\n",        100.f, false, false,
             "0:_@0,0 1:_@10,0 2:_@20,0 3:_@30,0 4:f@40,0 5:o@50,0 6:o@60,0 7:_@70,0", 16.f},
@@ -256,11 +215,6 @@ test_layout_cases(void){
     }
 }
 
-////////////////////////////////
-// Properties.
-
-// A mixed text: short and empty lines, words, a word longer than the widest width, tabs, CRLF,
-// a byte that is not UTF-8 and a long line of words.
 global const char *mixed_text =
 "int main(void){\n"
 "\n"
@@ -282,8 +236,6 @@ check_layout_properties(const char *what, b32 wrap, b32 indent, f32 width){
         Range_i64 range = buffer_get_pos_range_from_line_number(buffer, line);
         Layout_Item_List list = layout_line(&env, line, width);
 
-        // The items: indexes do not go back, items of one line go right, rows go down, an item
-        // that is not alone on its row ends inside the width.
         i64 prev_index = -1;
         f32 prev_x1 = 0.f;
         f32 prev_y = 0.f;
@@ -305,9 +257,6 @@ check_layout_properties(const char *what, b32 wrap, b32 indent, f32 width){
                           (long long)line, (long long)item->index, item->rect.x0, prev_x1);
                 }
                 if (wrap){
-                    // A row ends inside the width, unless it holds one word that is longer than the
-                    // width (the layout wraps at white space only), or it ends in the blank item of
-                    // the newline.
                     b32 last = (block->next == 0 && i == block->item_count - 1);
                     if (item->rect.y0 != row_y){
                         row_y = item->rect.y0;
@@ -335,8 +284,6 @@ check_layout_properties(const char *what, b32 wrap, b32 indent, f32 width){
         CHECK(count == list.item_count, "%s line %lld: %lld items, list says %lld", what, (long long)line,
               (long long)count, (long long)list.item_count);
 
-        // Every character of the line has an item (the CR of a CRLF has none, and neither has
-        // the white space that the virtual indent skips; the newline is the blank item).
         Scratch_Block scratch(&env.app);
         String_Const_u8 text = push_buffer_range(&env.app, scratch, env.file->id, range);
         for (i64 p = range.first; p < range.one_past_last; p += 1){
@@ -345,7 +292,6 @@ check_layout_properties(const char *what, b32 wrap, b32 indent, f32 width){
                 continue;
             }
             if (indent && (ch == ' ' || ch == '\t')){
-                // Leading only: look back to the start of the line.
                 b32 leading = true;
                 for (i64 q = range.first; q < p; q += 1){
                     u8 pc = text.str[q - range.first];
@@ -358,7 +304,6 @@ check_layout_properties(const char *what, b32 wrap, b32 indent, f32 width){
                 }
             }
             if (ch == '\n'){
-                // The newline is drawn by a blank item at its index (or at the index of the CR before it).
                 continue;
             }
             b32 found = false;
@@ -371,14 +316,12 @@ check_layout_properties(const char *what, b32 wrap, b32 indent, f32 width){
             CHECK(found, "%s line %lld: the character at %lld has no item", what, (long long)line, (long long)p);
         }
 
-        // The list is tall enough for its rows.
         f32 rows = 1.f;
         if (list.item_count > 0){
             rows = list.last->items[list.last->item_count - 1].rect.y0/LINE_H + 1.f;
         }
         CHECK(list.height >= rows*LINE_H - 0.001f, "%s line %lld: height %g for %g rows", what, (long long)line, list.height, rows);
 
-        // The width of a layout does not change what an unwrapped line is.
         if (!wrap){
             Layout_Item_List other = layout_line(&env, line, width*3.f);
             CHECK(dump_items(other) == dump_items(list), "%s line %lld: an unwrapped line depends on the width", what, (long long)line);
@@ -386,8 +329,6 @@ check_layout_properties(const char *what, b32 wrap, b32 indent, f32 width){
         y_base += list.height;
     }
 
-    // The position of a character gives the character back (the file functions that the view
-    // uses: position to point and point to position), for every position that has an item.
     Models *models = env.models;
     Face *face = font_set_face_from_id(&models->font_set, env.face);
     i64 size = buffer_size(buffer);
@@ -396,13 +337,10 @@ check_layout_properties(const char *what, b32 wrap, b32 indent, f32 width){
     for (i64 pos = 0; pos <= size; pos += 1){
         Buffer_Cursor cursor = buffer_cursor_from_pos(buffer, pos);
         Vec2_f32 p = file_relative_xy_of_pos(&env.tctx, models, env.file, env_layout, width, face, 1, pos);
-        // The middle of the character cell, so the point is inside the item.
         Vec2_f32 mid = p + V2f32(CHAR_W*0.5f, LINE_H*0.5f);
         i64 back = file_pos_at_relative_xy(&env.tctx, models, env.file, env_layout, width, face, 1, mid);
         (void)cursor;
         if (back != pos){
-            // A position that has no item of its own (a CR, white space the virtual indent
-            // skips) maps to a neighbor: allow positions inside the same line then.
             Buffer_Cursor a = buffer_cursor_from_pos(buffer, back);
             if (a.line != cursor.line){
                 bad += 1;
@@ -430,9 +368,6 @@ test_layout_properties(void){
     }
 }
 
-////////////////////////////////
-// The view.
-
 function std::string
 long_text(i32 lines){
     std::string text;
@@ -454,7 +389,6 @@ line_start(Env *env, i64 line){
     return(buffer_cursor_from_line_col(&env->file->state.buffer, line, 1).pos);
 }
 
-// The y of the cursor line inside the view.
 function f32
 cursor_y_in_view(Env *env){
     File_Edit_Positions ep = view_pos(env);
@@ -471,11 +405,9 @@ test_view_scroll(void){
     env_init(&env, text.c_str(), false, false);
     Models *models = env.models;
 
-    // At the start nothing is scrolled.
     CHECK(view_pos(&env).scroll.target.line_number == 1, "start: line %lld", (long long)view_pos(&env).scroll.target.line_number);
     CHECK(view_pos(&env).scroll.target.pixel_shift.y == 0.f, "start: shift %g", view_pos(&env).scroll.target.pixel_shift.y);
 
-    // A cursor that is on screen does not scroll the view (10 lines fit in 160 pixels).
     view_set_cursor(&env.tctx, models, env.view, line_start(&env, 5));
     CHECK(view_pos(&env).scroll.target.line_number == 1 && view_pos(&env).scroll.target.pixel_shift.y == 0.f,
           "line 5: scrolled to %lld + %g", (long long)view_pos(&env).scroll.target.line_number, view_pos(&env).scroll.target.pixel_shift.y);
@@ -483,10 +415,6 @@ test_view_scroll(void){
     CHECK(view_pos(&env).scroll.target.line_number == 1, "line 10 is the last on screen, but the view scrolled to line %lld",
           (long long)view_pos(&env).scroll.target.line_number);
 
-    // A cursor far below. The view works from the middle of the character cell (the item is 10 by
-    // 14 pixels in a line of 16, so the middle is 5 right and 7 down): line 50 is at
-    // 49*16 + 7 = 791 pixels from line 1. Past the bottom edge by the push-in (1.5 lines = 24
-    // pixels): the shift is 791 + 24 - 160 = 655, which is line 41 and 15 pixels.
     view_set_cursor(&env.tctx, models, env.view, line_start(&env, 50));
     {
         File_Edit_Positions ep = view_pos(&env);
@@ -495,8 +423,6 @@ test_view_scroll(void){
         CHECK(cursor_y_in_view(&env) == 136.f, "line 50: the cursor is at y %g, want 136", cursor_y_in_view(&env));
     }
 
-    // Back up: line 3 is above the view. The push-in puts the middle of its cell 24 pixels from
-    // the top (the shift goes from 15 + 640 down to 15).
     view_set_cursor(&env.tctx, models, env.view, line_start(&env, 3));
     {
         File_Edit_Positions ep = view_pos(&env);
@@ -505,7 +431,6 @@ test_view_scroll(void){
         CHECK(cursor_y_in_view(&env) == 24.f, "line 3: the cursor is at y %g, want 24", cursor_y_in_view(&env));
     }
 
-    // A cursor that is on screen leaves the scroll as it is, whatever it was.
     {
         Buffer_Scroll before = view_pos(&env).scroll;
         view_set_cursor(&env.tctx, models, env.view, line_start(&env, 5));
@@ -514,14 +439,12 @@ test_view_scroll(void){
               "a cursor on screen scrolled the view");
     }
 
-    // The end of the text: the last line comes into view.
     view_set_cursor(&env.tctx, models, env.view, buffer_size(&env.file->state.buffer));
     {
         f32 y = cursor_y_in_view(&env);
         CHECK(y >= 0.f && y + LINE_H <= (f32)VIEW_H + 0.001f, "end of text: the cursor is at y %g, not on screen", y);
     }
 
-    // view_move_view_to_cursor says whether it scrolled.
     {
         File_Edit_Positions ep = view_pos(&env);
         Buffer_Scroll scroll = ep.scroll;
@@ -533,8 +456,6 @@ test_view_scroll(void){
         CHECK(moved && scroll.target.line_number > 1, "view_move_view_to_cursor did not scroll to the end of the text");
     }
 
-    // A scroll puts the cursor back on screen (view_move_cursor_to_view): scroll to line 60 with
-    // the cursor on line 5; the cursor goes to 1.5 lines from the top.
     view_set_cursor(&env.tctx, models, env.view, line_start(&env, 5));
     {
         Buffer_Scroll scroll = view_pos(&env).scroll;
@@ -546,7 +467,6 @@ test_view_scroll(void){
         Buffer_Cursor cursor = buffer_cursor_from_pos(&env.file->state.buffer, ep.cursor_pos);
         CHECK(cursor.line == 61 || cursor.line == 62, "the cursor is on line %lld after a scroll to line 60, want 61 or 62", (long long)cursor.line);
     }
-    // Scrolled to a place that holds the cursor: it stays.
     {
         File_Edit_Positions ep = view_pos(&env);
         Buffer_Scroll scroll = ep.scroll;
@@ -558,9 +478,6 @@ test_view_scroll(void){
 
 function void
 test_view_wrapped(void){
-    // Line 1 is 200 characters. With words and a width of 800 it takes three rows (80 characters
-    // each). The cursor on a character of the third row is at y 32 + 7 (the middle of the cell)
-    // and does not scroll.
     std::string text;
     for (i32 i = 0; i < 40; i += 1){
         text += "word ";
@@ -578,9 +495,6 @@ test_view_wrapped(void){
 
 function void
 test_view_sideways(void){
-    // An unwrapped line of 150 characters. A cursor at character 150 is at x 1500 + 5 (the middle
-    // of the cell) in a view of 800: the shift is 1505 + 15 - 800 = 720 and the cursor is 15
-    // pixels from the right edge.
     std::string text(150, 'x');
     text += "\nshort\n";
     Env env = {};
@@ -592,7 +506,6 @@ test_view_sideways(void){
         CHECK(ep.scroll.target.pixel_shift.x == 720.f, "sideways: x shift %g, want 720", ep.scroll.target.pixel_shift.x);
         CHECK(ep.scroll.target.pixel_shift.y == 0.f, "sideways: y shift %g, want 0", ep.scroll.target.pixel_shift.y);
     }
-    // Back to the start of the line: the view comes back, leaving the cursor 15 pixels from the left.
     view_set_cursor(&env.tctx, models, env.view, 0);
     {
         File_Edit_Positions ep = view_pos(&env);
@@ -615,5 +528,3 @@ main(void){
     printf("PASS: layout and view (%d checks)\n", check_count);
     return(0);
 }
-
-// BOTTOM

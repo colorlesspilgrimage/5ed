@@ -1,5 +1,3 @@
-// Jump lister types.
-
 #if !defined(FIVEED_JUMP_LISTER_H)
 #define FIVEED_JUMP_LISTER_H
 

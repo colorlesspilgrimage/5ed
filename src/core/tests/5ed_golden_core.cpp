@@ -1,22 +1,8 @@
-/*
-5ed_golden_core.cpp - The base, platform and core half of the golden and code index tests.
-*/
-
-// TOP
-
-// This file includes base, a stub platform layer and core. It makes a Models value with
-// the parts that the custom layer's loaders need: managed ids, a
-// *messages* buffer and an empty layout. The tests include this file, then
-// the custom layer, and call the loaders through the real core API.
-// It also gives the two file system functions that the config search needs.
-
 #include "base/5ed_base.cpp"
 #include "custom/tests/5ed_project_file_stubs.cpp"
 
 #include <sys/stat.h>
 
-// The config search list holds this folder (SystemPath_Binary).
-// It ends with a slash, like the real platform layer path.
 char golden_search_dir[4096] = {};
 
 String_Const_u8
@@ -36,7 +22,6 @@ system_quick_file_attributes(Arena *scratch, String_Const_u8 file_name){
     struct stat st = {};
     if (stat((char*)z.str, &st) == 0){
         result.size = (u64)st.st_size;
-        // Only "found" matters to the search. Keep it constant.
         result.last_write_time = 1;
         if (S_ISDIR(st.st_mode)){
             result.flags |= FileAttribute_IsDirectory;
@@ -53,8 +38,6 @@ global Thread_Context_Extra_Info golden_tctx_info = {};
 global Models *golden_models = 0;
 global i64 golden_messages_read_pos = 0;
 
-// Makes the core state. try_modify_face sees a thread context with extra info
-// and no coroutine, so a font change does nothing (there is no font system).
 Application_Links
 golden_app_make(void){
     Base_Allocator *allocator = get_base_allocator_system();
@@ -83,7 +66,6 @@ golden_app_make(void){
     return(app);
 }
 
-// Returns the *messages* text written since the last call.
 String_Const_u8
 golden_messages_take(Arena *arena){
     Gap_Buffer *buffer = &golden_models->message_buffer->state.buffer;
@@ -93,14 +75,11 @@ golden_messages_take(Arena *arena){
     return(result);
 }
 
-// The core setting that load_config_and_apply writes.
 b32
 golden_lalt_lctrl_is_altgr(void){
     return(golden_models->settings.lctrl_lalt_is_altgr);
 }
 
-// The hook fields that the core calls, in Hook_ID order, and the delta rule
-// memory size.
 void
 golden_core_hooks(Void_Func **out, u64 *delta_rule_memory_size){
     Models *m = golden_models;
@@ -126,5 +105,3 @@ golden_core_hooks(Void_Func **out, u64 *delta_rule_memory_size){
     }
     *delta_rule_memory_size = m->delta_rule_memory_size;
 }
-
-// BOTTOM

@@ -1,5 +1,3 @@
-// Types that are used in the search accross all buffers procedures.
-
 #if !defined(FIVEED_SEARCH_H)
 #define FIVEED_SEARCH_H
 
@@ -12,13 +10,13 @@ enum{
 struct Word_Complete_Iterator{
     Application_Links *app;
     Arena *arena;
-    
+
     Temp_Memory arena_restore;
     Buffer_ID first_buffer;
     Buffer_ID current_buffer;
     b32 scan_all_buffers;
     String_Const_u8 needle;
-    
+
     List_String_Const_u8 list;
     Node_String_Const_u8 *node;
     Table_Data_u64 already_used_table;

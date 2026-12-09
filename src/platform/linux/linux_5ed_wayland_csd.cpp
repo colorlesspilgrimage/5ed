@@ -1,16 +1,3 @@
-// Linux platform layer: the window decorations of the Wayland backend.
-//
-// Included by linux_5ed_wayland.cpp. The window gets its title bar and borders from the
-// compositor when it has the xdg-decoration protocol (KDE, wlroots, ...). GNOME has no
-// server-side decorations, so 5ed draws its own: a title bar with the window title and
-// the minimize, maximize and close buttons, and an invisible border to resize by.
-// They are four subsurfaces around the window, drawn in software into shared memory.
-// The window geometry (xdg_surface.set_window_geometry) is the window with them.
-//
-// FIVEED_DECORATIONS=client always draws them, =server never does (a compositor with
-// no decorations of its own then shows a window with no title bar).
-
-// A buffer lives until the compositor is done with it.
 struct Wayland_Shm_Buffer{
     struct wl_buffer* buffer;
     void* memory;
@@ -25,9 +12,6 @@ wayland_shm_buffer_release(void* data, struct wl_buffer* buffer){
     free(record);
 }
 
-// Makes a w by h ARGB buffer (alpha premultiplied) in shared memory. pixels is where to
-// draw. With release the buffer is freed when the compositor is done with it; without,
-// the caller keeps it.
 internal struct wl_buffer*
 wayland_shm_buffer_make(i32 w, i32 h, u32** pixels, b32 release){
     if (wlvars.shm == 0 || w <= 0 || h <= 0){
@@ -70,9 +54,6 @@ wayland_shm_buffer_make(i32 w, i32 h, u32** pixels, b32 release){
     return(buffer);
 }
 
-////////////////////////////////
-// Drawing
-
 #define CSD_COLOR_BAR 0xFF2B2B2B
 #define CSD_COLOR_BAR_INACTIVE 0xFF1E1E1E
 #define CSD_COLOR_LINE 0xFF4A4A4A
@@ -94,7 +75,6 @@ csd_fill(u32* pixels, i32 pw, i32 ph, i32 x0, i32 y0, i32 x1, i32 y1, u32 color)
     }
 }
 
-// A line of the thickness of one logical pixel at the buffer scale. Not smoothed.
 internal void
 csd_line(u32* pixels, i32 pw, i32 ph, i32 x0, i32 y0, i32 x1, i32 y1, i32 thick, u32 color){
     i32 steps = (x1 > x0)?(x1 - x0):(x0 - x1);
@@ -125,7 +105,6 @@ csd_blend(u32* pixels, i32 pw, i32 ph, i32 x, i32 y, u8 alpha, u32 color){
     pixels[y*pw + x] = out;
 }
 
-// The face of the title: the font of the editor, made at the size of the screen.
 internal b32
 csd_font_ready(void){
     if (wlvars.csd.face != 0){
@@ -149,7 +128,6 @@ csd_font_ready(void){
     return(true);
 }
 
-// The next code point of a UTF-8 string, and its length in bytes.
 internal u32
 csd_next_codepoint(const char* text, i32* length){
     const u8* p = (const u8*)text;
@@ -174,7 +152,6 @@ csd_next_codepoint(const char* text, i32* length){
     return(code);
 }
 
-// Draws the title with its left edge at x. Stops at max_x.
 internal void
 csd_draw_title(u32* pixels, i32 pw, i32 ph, i32 scale, i32 x, i32 max_x, u32 color){
     if (wlvars.csd.title[0] == 0 || !csd_font_ready()){
@@ -206,8 +183,6 @@ csd_draw_title(u32* pixels, i32 pw, i32 ph, i32 scale, i32 x, i32 max_x, u32 col
     }
 }
 
-// The insets of the decorations around the window, in logical pixels. There are none
-// in fullscreen, and no border where the window is maximized or tiled.
 internal void
 csd_insets(i32* left, i32* top, i32* right, i32* bottom){
     *left = 0;
@@ -224,7 +199,6 @@ csd_insets(i32* left, i32* top, i32* right, i32* bottom){
     }
 }
 
-// The button at x (logical, in the title bar of width w), or CsdHit_Title.
 internal Csd_Hit
 csd_button_at(i32 x, i32 w){
     i32 right = w - (wlvars.csd.maximized?0:CSD_BORDER);
@@ -257,7 +231,6 @@ csd_draw_buttons(u32* pixels, i32 pw, i32 ph, i32 scale, i32 w){
             }break;
             case CsdHit_Maximize:{
                 if (wlvars.csd.maximized){
-                    // The restore symbol: a square in front of the corner of another.
                     i32 d = 2*scale;
                     csd_fill(pixels, pw, ph, cx - half + d, cy - half, cx + half, cy - half + scale, color);
                     csd_fill(pixels, pw, ph, cx + half - scale, cy - half, cx + half, cy + half - d, color);
@@ -282,12 +255,10 @@ csd_draw_buttons(u32* pixels, i32 pw, i32 ph, i32 scale, i32 w){
     }
 }
 
-// Draws one of the four parts. w and h are its logical size.
 internal void
 csd_draw_part(i32 part, u32* pixels, i32 w, i32 h, i32 scale){
     i32 pw = w*scale;
     i32 ph = h*scale;
-    // The borders are invisible apart from a line at the outer edge.
     csd_fill(pixels, pw, ph, 0, 0, pw, ph, 0x00000000);
     u32 bar = wlvars.csd.activated?CSD_COLOR_BAR:CSD_COLOR_BAR_INACTIVE;
     b32 bordered = !(wlvars.csd.maximized || wlvars.csd.tiled);
@@ -319,9 +290,6 @@ csd_draw_part(i32 part, u32* pixels, i32 w, i32 h, i32 scale){
     }
 }
 
-////////////////////////////////
-// The parts
-
 internal i32
 csd_buffer_scale(void){
     i32 scale = (i32)(wlvars.scale + 0.999f);
@@ -348,7 +316,6 @@ csd_part_show(i32 index, i32 x, i32 y, i32 w, i32 h){
     if (part->surface == 0){
         part->surface = wl_compositor_create_surface(wlvars.compositor);
         part->subsurface = wl_subcompositor_get_subsurface(wlvars.subcompositor, part->surface, wlvars.surface);
-        // Updates of the bar (a hovered button) show at once, not with the next frame.
         wl_subsurface_set_desync(part->subsurface);
     }
     i32 scale = csd_buffer_scale();
@@ -369,8 +336,6 @@ csd_part_show(i32 index, i32 x, i32 y, i32 w, i32 h){
     wl_surface_commit(part->surface);
 }
 
-// Draws all the parts again (the size, the title, the focus, a hovered button). When the
-// decorations are off the parts are hidden.
 internal void
 wayland_csd_update(void){
     if (wlvars.subcompositor == 0 || wlvars.shm == 0 || wlvars.compositor == 0){
@@ -392,7 +357,6 @@ wayland_csd_update(void){
     csd_part_show(CsdPart_Bottom, -left, lh, lw + left + right, bottom);
 }
 
-// Tells the compositor which rectangle is the window: the content with the decorations.
 internal void
 wayland_csd_set_geometry(void){
     i32 left, top, right, bottom;
@@ -413,10 +377,6 @@ wayland_csd_part_of(struct wl_surface* surface){
     return(-1);
 }
 
-////////////////////////////////
-// Pointer
-
-// What is at (x, y) logical pixels in a part.
 internal Csd_Hit
 csd_hit(i32 part, i32 x, i32 y){
     Wayland_Csd_Part* p = &wlvars.csd.parts[part];
@@ -465,7 +425,6 @@ csd_resize_edge(Csd_Hit hit){
     return(XDG_TOPLEVEL_RESIZE_EDGE_NONE);
 }
 
-// The pointer is at (x, y) in a part (compositor units).
 internal void
 wayland_csd_pointer_at(i32 part, wl_fixed_t fx, wl_fixed_t fy){
     wlvars.csd.pointer_part = part;
@@ -505,8 +464,6 @@ wayland_csd_toggle_maximized(void){
     }
 }
 
-// A button of the mouse on a decoration. A press on the bar moves the window, on a
-// border resizes it, and a click on a button does what the button says on release.
 internal void
 wayland_csd_pointer_button(u32 serial, u32 time, u32 button, u32 state){
     if (wlvars.csd.pointer_part < 0){
@@ -525,7 +482,6 @@ wayland_csd_pointer_button(u32 serial, u32 time, u32 button, u32 state){
     if (pressed){
         wlvars.csd.pressed = hit;
         if (hit == CsdHit_Title){
-            // A second click on the bar soon after the first maximizes or restores.
             if (wlvars.csd.last_click_hit == CsdHit_Title && time - wlvars.csd.last_click_time < 400){
                 wlvars.csd.last_click_hit = CsdHit_None;
                 wayland_csd_toggle_maximized();
@@ -559,16 +515,11 @@ wayland_csd_pointer_button(u32 serial, u32 time, u32 button, u32 state){
     }
 }
 
-////////////////////////////////
-// The decoration protocol
-
 internal void
-wayland_decoration_configure(void* /*data*/, struct zxdg_toplevel_decoration_v1* /*decoration*/, u32 mode){
+wayland_decoration_configure(void* , struct zxdg_toplevel_decoration_v1* , u32 mode){
     wlvars.csd.wanted = (mode == ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE);
 }
 
-// Asks the compositor to decorate the window. A compositor with no such protocol leaves
-// the decorations to the window. FIVEED_DECORATIONS overrides what the compositor says.
 internal void wayland_csd_apply_choice(void);
 
 internal void
@@ -580,7 +531,6 @@ wayland_csd_init(void){
         listener.configure = wayland_decoration_configure;
         zxdg_toplevel_decoration_v1_add_listener(wlvars.toplevel_decoration, &listener, 0);
         zxdg_toplevel_decoration_v1_set_mode(wlvars.toplevel_decoration, ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
-        // Until it answers the window is not drawn with its own.
         wlvars.csd.wanted = false;
     }
     const char* choice = getenv("FIVEED_DECORATIONS");
@@ -593,8 +543,6 @@ wayland_csd_init(void){
     wayland_csd_apply_choice();
 }
 
-// The decorations are drawn by the window when the compositor wants that, when it has
-// no say, or when the user forced it.
 internal void
 wayland_csd_apply_choice(void){
     b32 active = wlvars.csd.wanted;
@@ -615,12 +563,6 @@ wayland_csd_set_title(const char* title){
     }
 }
 
-////////////////////////////////
-// The window icon
-
-// With the xdg-toplevel-icon protocol the compositor shows the icon of the window in
-// its bar and task switcher. Without it the icon comes from the desktop entry
-// (the app id is 5ed).
 #if FIVEED_WAYLAND_ICON
 #include "platform/linux/linux_icon.h"
 internal void
@@ -635,7 +577,6 @@ wayland_set_icon(void){
     if (buffer == 0){
         return;
     }
-    // The array is not premultiplied, the buffer is.
     for (i32 i = 0; i < w*h; i += 1){
         u32 argb = (u32)linux_icon[2 + i];
         u32 a = argb >> 24;

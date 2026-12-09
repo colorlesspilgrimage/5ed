@@ -1,5 +1,3 @@
-// A set of commands and helpers relevant for scope level navigation and editing.
-
 function void
 select_next_scope_after_pos(Application_Links *app, View_ID view, Buffer_ID buffer,
                             i64 pos){
@@ -99,7 +97,7 @@ CUSTOM_COMMAND_SIG(delete_current_scope)
 {
     View_ID view = get_active_view(app, Access_ReadWriteVisible);
     Buffer_ID buffer = view_get_buffer(app, view, Access_ReadWriteVisible);
-    
+
     Range_i64 range = get_view_range(app, view);
     if (range_is_scope_selection(app, buffer, range)){
         i32 top_len = 1;
@@ -110,16 +108,16 @@ CUSTOM_COMMAND_SIG(delete_current_scope)
         if (buffer_get_char(app, buffer, range.max + 1) == '\n'){
             bot_len = 2;
         }
-        
+
         Batch_Edit batch_first = {};
         Batch_Edit batch_last = {};
-        
+
         batch_first.edit.text = SCu8();
         batch_first.edit.range = Ii64(range.min + 1 - top_len, range.min + 1);
         batch_first.next = &batch_last;
         batch_last.edit.text = SCu8();
         batch_last.edit.range = Ii64((i32)(range.max - 1), (i32)(range.max - 1 + bot_len));
-        
+
         buffer_batch_edit(app, buffer, &batch_first);
     }
 }

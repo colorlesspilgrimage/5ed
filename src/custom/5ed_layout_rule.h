@@ -1,5 +1,3 @@
-// Built in layout rule types.
-
 #if !defined(FIVEED_LAYOUT_RULE_H)
 #define FIVEED_LAYOUT_RULE_H
 
@@ -14,9 +12,9 @@ struct LefRig_TopBot_Layout_Vars{
     Face_Metrics *metrics;
     f32 tab_width;
     f32 line_to_text_shift;
-    
+
     Vec2_f32 blank_dim;
-    
+
     Vec2_f32 p;
     f32 line_y;
     f32 text_y;

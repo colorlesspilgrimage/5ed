@@ -1,5 +1,3 @@
-// Built in layout rules and layout rule helpers.
-
 function Layout_Reflex
 get_layout_reflex(Layout_Item_List *list, Buffer_ID buffer, f32 width, Face_ID face){
 Layout_Reflex reflex = {};
@@ -156,7 +154,7 @@ return(vars->p.x + advance > vars->width);
 }
 
 function f32
-lr_tb_advance(LefRig_TopBot_Layout_Vars *vars, Face_ID /*face*/, u32 codepoint){
+lr_tb_advance(LefRig_TopBot_Layout_Vars *vars, Face_ID , u32 codepoint){
 return(font_get_glyph_advance(vars->advance_map, vars->metrics, codepoint, vars->tab_width));
 }
 

@@ -1,9 +1,6 @@
-// C++ lexer: token sub kinds and the lexer API. The lexer is 5ed_lexer_cpp.cpp.
-
 #if !defined(FIVEED_LEXER_CPP_H)
 #define FIVEED_LEXER_CPP_H
 
-// X(name, base kind). The order gives the TokenCppKind_ values. Do not reorder.
 #define TOKEN_CPP_KIND_LIST(X) \
 X(EOF, EOF) X(Whitespace, Whitespace) X(LexError, LexError) \
 X(BlockComment, Comment) X(LineComment, Comment) X(Backslash, Whitespace) \
@@ -69,8 +66,6 @@ static __attribute__((unused)) const char *token_cpp_kind_names[] = {
 #undef X
 };
 
-// The lexer stops only between tokens. The state keeps the flags that carry
-// over from one token to the next.
 struct Lex_State_Cpp{
     u32 literal_flags;
     u32 line_flags;
@@ -80,7 +75,5 @@ struct Lex_State_Cpp{
     u8 *ptr;
     u8 *opl_ptr;
 };
-
-// Lexes at most max tokens (0: no limit) and returns true at the end of the input.
 
 #endif

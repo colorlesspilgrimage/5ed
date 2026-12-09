@@ -1,11 +1,4 @@
 #!/bin/bash
-# Writes the two generated documents of the user documentation:
-#   docs/keys.md      the default key bindings, from ship_files/bindings.5ed
-#   docs/commands.md  every command with its description and default keys, from
-#                     src/custom/5ed_command_list.h and ship_files/bindings.5ed
-# Usage: scripts/gen-docs.sh <source-root> [out-dir]
-# out-dir defaults to <source-root>/docs. scripts/check-docs.sh runs this into
-# a temporary directory and compares, so a stale list fails the check.
 set -eu
 export LC_ALL=C
 
@@ -31,7 +24,6 @@ mkdir -p "$OUT"
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/5ed-gendocs.XXXXXX")
 trap 'rm -rf "$TMP"' EXIT
 
-# name<TAB>description, one line for each COMMAND(...) line.
 awk '
 /^COMMAND\(/ {
     line = $0
@@ -47,7 +39,6 @@ awk '
     printf "%s\t%s\n", name, desc
 }' "$LIST" > "$TMP/commands.tsv"
 
-# map<TAB>command<TAB>Mod+Mod+Key, one line for each binding.
 awk '
 /^[a-z_]+ = \{/ { map = $1; next }
 /^\};/ { map = ""; next }

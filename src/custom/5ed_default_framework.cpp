@@ -1,12 +1,10 @@
-// Sets up the basics of the framework that is used for default 5ed behaviour.
-
 function void
 point_stack_push(Application_Links *app, Buffer_ID buffer, i64 pos){
     Managed_Object object = alloc_buffer_markers_on_buffer(app, buffer, 1, 0);
     Marker *marker = (Marker*)managed_object_get_pointer(app, object);
     marker->pos = pos;
     marker->lean_right = false;
-    
+
     i32 next_top = (point_stack.top + 1)%ArrayCount(point_stack.markers);
     if (next_top == point_stack.bot){
         Point_Stack_Slot *slot = &point_stack.markers[point_stack.bot];
@@ -14,7 +12,7 @@ point_stack_push(Application_Links *app, Buffer_ID buffer, i64 pos){
         block_zero_struct(slot);
         point_stack.bot = (point_stack.bot + 1)%ArrayCount(point_stack.markers);
     }
-    
+
     Point_Stack_Slot *slot = &point_stack.markers[point_stack.top];
     slot->buffer = buffer;
     slot->object = object;
@@ -114,7 +112,6 @@ get_view_for_locked_jump_buffer(Application_Links *app){
     return(result);
 }
 
-// TODO(allen): re-evaluate the setup of this.
 function void
 new_view_settings(Application_Links *app, View_ID view){
     b32 use_file_bars = def_get_config_b32(vars_save_string_lit("use_file_bars"));
@@ -232,24 +229,24 @@ function void
 view_buffer_set(Application_Links *app, Buffer_ID *buffers, i64 *positions, i32 count){
     if (count > 0){
         Scratch_Block scratch(app);
-        
+
         struct View_Node{
             View_Node *next;
             View_ID view_id;
         };
-        
+
         View_ID active_view_id = get_active_view(app, Access_Always);
         View_ID first_view_id = active_view_id;
         if (view_get_is_passive(app, active_view_id)){
             first_view_id = get_next_view_looped_primary_panels(app, active_view_id, Access_Always);
         }
-        
+
         View_ID view_id = first_view_id;
-        
+
         View_Node *primary_view_first = 0;
         View_Node *primary_view_last = 0;
         i32 available_view_count = 0;
-        
+
         primary_view_first = primary_view_last = push_array(scratch, View_Node, 1);
         primary_view_last->next = 0;
         primary_view_last->view_id = view_id;
@@ -266,7 +263,7 @@ view_buffer_set(Application_Links *app, Buffer_ID *buffers, i64 *positions, i32 
             primary_view_last = node;
             available_view_count += 1;
         }
-        
+
         i32 buffer_set_count = clamp_top(count, available_view_count);
         View_Node *node = primary_view_first;
         for (i32 i = 0; i < buffer_set_count; i += 1, node = node->next){
@@ -303,7 +300,6 @@ CUSTOM_COMMAND_SIG(change_active_panel_backwards)
     }
 }
 
-// NOTE: Splits the active panel and shows its buffer in the new panel.
 #define OPEN_PANEL_COMMAND(name, split) \
 CUSTOM_COMMAND_SIG(name){ \
     View_ID view = get_active_view(app, Access_Always); \
@@ -316,27 +312,23 @@ CUSTOM_COMMAND_SIG(name){ \
 OPEN_PANEL_COMMAND(open_panel_vsplit, ViewSplit_Right)
 OPEN_PANEL_COMMAND(open_panel_hsplit, ViewSplit_Bottom)
 
-// NOTE(allen): Credits to nj/FlyingSolomon for authoring the original version of this helper.
-
 function Buffer_ID
 create_or_switch_to_buffer_and_clear_by_name(Application_Links *app, String_Const_u8 name_string, View_ID default_target_view){
     Buffer_ID search_buffer = get_buffer_by_name(app, name_string, Access_Always);
     if (search_buffer != 0){
         buffer_set_setting(app, search_buffer, BufferSetting_ReadOnly, true);
-        
+
         View_ID target_view = default_target_view;
-        
+
         View_ID view_with_buffer_already_open = get_first_view_with_buffer(app, search_buffer);
         if (view_with_buffer_already_open != 0){
             target_view = view_with_buffer_already_open;
-            // TODO(allen): there needs to be something like
-            // view_exit_to_base_context(app, target_view);
         }
         else{
             view_set_buffer(app, target_view, search_buffer, 0);
         }
         view_set_active(app, target_view);
-        
+
         clear_buffer(app, search_buffer);
         buffer_send_end_signal(app, search_buffer);
     }
@@ -347,7 +339,7 @@ create_or_switch_to_buffer_and_clear_by_name(Application_Links *app, String_Cons
         view_set_buffer(app, default_target_view, search_buffer, 0);
         view_set_active(app, default_target_view);
     }
-    
+
     return(search_buffer);
 }
 
@@ -387,7 +379,6 @@ set_mouse_suppression(b32 suppress){
     }
 }
 
-// NOTE: Sets whether the mouse is suppressed.
 #define MOUSE_SUPPRESSION_COMMAND(name, suppress) \
 CUSTOM_COMMAND_SIG(name){ \
     set_mouse_suppression(suppress); \
@@ -420,11 +411,11 @@ CUSTOM_COMMAND_SIG(load_themes_default_folder)
 {
     String_Const_u8 fcoder_extension = string_u8_litexpr(".5ed");
     save_all_dirty_buffers_with_postfix(app, fcoder_extension);
-    
+
     Scratch_Block scratch(app);
     String8List list = {};
     def_search_normal_load_list(scratch, &list);
-    
+
     for (String8Node *node = list.first;
          node != 0;
          node = node->next){
@@ -438,7 +429,7 @@ CUSTOM_COMMAND_SIG(load_themes_hot_directory)
 {
     String_Const_u8 fcoder_extension = string_u8_litexpr(".5ed");
     save_all_dirty_buffers_with_postfix(app, fcoder_extension);
-    
+
     Scratch_Block scratch(app);
     String_Const_u8 path = push_hot_directory(app, scratch);
     load_folder_of_themes_into_live_set(app, path);
@@ -452,7 +443,7 @@ CUSTOM_COMMAND_SIG(clear_all_themes)
     else{
         linalloc_clear(&global_theme_arena);
     }
-    
+
     block_zero_struct(&global_theme_list);
     set_default_color_scheme(app);
 }
@@ -461,7 +452,7 @@ function void
 setup_essential_mapping(Mapping *mapping, i64 global_id, i64 file_id, i64 code_id){
     MappingScope();
     SelectMapping(mapping);
-    
+
     SelectMap(global_id);
     BindCore(default_startup, CoreCode_Startup);
     BindCore(default_try_exit, CoreCode_TryExit);
@@ -469,7 +460,7 @@ setup_essential_mapping(Mapping *mapping, i64 global_id, i64 file_id, i64 code_i
     BindCore(default_file_externally_modified, CoreCode_FileExternallyModified);
     BindMouseWheel(mouse_wheel_scroll);
     BindMouseWheel(mouse_wheel_change_face_size, KeyCode_Control);
-    
+
     SelectMap(file_id);
     ParentMap(global_id);
     BindTextInput(write_text_input);
@@ -477,17 +468,14 @@ setup_essential_mapping(Mapping *mapping, i64 global_id, i64 file_id, i64 code_i
     BindMouseRelease(click_set_cursor, MouseCode_Left);
     BindCore(click_set_cursor_and_mark, CoreCode_ClickActivateView);
     BindMouseMove(click_set_cursor_if_lbutton);
-    
+
     SelectMap(code_id);
     ParentMap(file_id);
     BindTextInput(write_text_and_auto_indent);
-    
-    // An agent pane takes its key chords from its own map, and the other events, such as the
-    // exit request, from the global map.
+
     SelectMap(vars_save_string_lit("keys_agent"));
     ParentMap(global_id);
-    
-    // The git panel is the same.
+
     SelectMap(vars_save_string_lit("keys_git"));
     ParentMap(global_id);
 }
@@ -499,27 +487,25 @@ default_5ed_initialize(Application_Links *app, String_Const_u8_Array file_names,
 "\n"
     print_message(app, string_u8_litexpr(M));
 #undef M
-    
+
     Scratch_Block scratch(app);
-    
+
     load_config_and_apply(app, &global_config_arena, override_font_size, override_hinting);
-    
+
     String_Const_u8 bindings_file_name = string_u8_litexpr("bindings.5ed");
     String_Const_u8 mapping = def_get_config_string(scratch, vars_save_string_lit("mapping"));
-    
-    // TODO(allen): cleanup
+
     String_ID global_map_id = vars_save_string_lit("keys_global");
     String_ID file_map_id = vars_save_string_lit("keys_file");
     String_ID code_map_id = vars_save_string_lit("keys_code");
-    
+
     if (dynamic_binding_load_from_file(app, &framework_mapping, bindings_file_name)){
         setup_essential_mapping(&framework_mapping, global_map_id, file_map_id, code_map_id);
     }
     else{
         setup_built_in_mapping(app, mapping, &framework_mapping, global_map_id, file_map_id, code_map_id);
     }
-    
-    // open command line files
+
     String_Const_u8 hot_directory = push_hot_directory(app, scratch);
     for (i32 i = 0; i < file_names.count; i += 1){
         Temp_Memory_Block temp(scratch);
@@ -547,18 +533,15 @@ default_5ed_side_by_side_panels(Application_Links *app,
                                    Buffer_Identifier left, Buffer_Identifier right){
     Buffer_ID left_id = buffer_identifier_to_id(app, left);
     Buffer_ID right_id = buffer_identifier_to_id(app, right);
-    
-    // Left Panel
+
     View_ID view = get_active_view(app, Access_Always);
     new_view_settings(app, view);
     view_set_buffer(app, view, left_id, 0);
-    
-    // Right Panel
+
     open_panel_vsplit(app);
     View_ID right_view = get_active_view(app, Access_Always);
     view_set_buffer(app, right_view, right_id, 0);
-    
-    // Restore Active to Left
+
     view_set_active(app, view);
 }
 
@@ -585,7 +568,7 @@ default_5ed_side_by_side_panels(Application_Links *app, String_Const_u8_Array fi
 function void
 buffer_modified_set_init(void){
     Buffer_Modified_Set *set = &global_buffer_modified_set;
-    
+
     block_zero_struct(set);
     Base_Allocator *allocator = get_base_allocator_system();
     set->arena = make_arena(allocator);
@@ -607,7 +590,7 @@ buffer_modified_set__alloc_node(Buffer_Modified_Set *set){
 function void
 buffer_mark_as_modified(Buffer_ID buffer){
     Buffer_Modified_Set *set = &global_buffer_modified_set;
-    
+
     Table_Lookup lookup = table_lookup(&set->id_to_node, (u64)buffer);
     if (!lookup.found_match){
         Buffer_Modified_Node *node = buffer_modified_set__alloc_node(set);
@@ -620,7 +603,7 @@ buffer_mark_as_modified(Buffer_ID buffer){
 function void
 buffer_unmark_as_modified(Buffer_ID buffer){
     Buffer_Modified_Set *set = &global_buffer_modified_set;
-    
+
     Table_Lookup lookup = table_lookup(&set->id_to_node, (u64)buffer);
     if (lookup.found_match){
         u64 val = 0;
@@ -635,7 +618,7 @@ buffer_unmark_as_modified(Buffer_ID buffer){
 function void
 buffer_modified_set_clear(void){
     Buffer_Modified_Set *set = &global_buffer_modified_set;
-    
+
     table_clear(&set->id_to_node);
     if (set->last != 0){
         set->last->next = set->free;
@@ -664,7 +647,7 @@ free_fade_range(Fade_Range *range){
 }
 
 function Fade_Range*
-buffer_post_fade(Application_Links */*app*/, Buffer_ID buffer_id, f32 seconds, Range_i64 range, ARGB_Color color){
+buffer_post_fade(Application_Links *, Buffer_ID buffer_id, f32 seconds, Range_i64 range, ARGB_Color color){
     Fade_Range *fade_range = alloc_fade_range();
     sll_queue_push(buffer_fade_ranges.first, buffer_fade_ranges.last, fade_range);
     buffer_fade_ranges.count += 1;
@@ -725,7 +708,7 @@ paint_fade_ranges(Application_Links *app, Text_Layout_ID layout, Buffer_ID buffe
         if (node->buffer_id == buffer){
             f32 blend = node->t/node->full_t;
             if (node->negate_fade_direction){
-                blend = 1.f - blend; 
+                blend = 1.f - blend;
             }
             paint_text_color_blend(app, layout, node->range, node->color, blend);
         }
@@ -804,22 +787,22 @@ push_clipboard_index(Arena *arena, Clipboard *clipboard, i32 item_index){
 }
 
 function void
-clipboard_clear(i32 /*clipboard_id*/){
+clipboard_clear(i32 ){
     clipboard_clear(&clipboard0);
 }
 
 function String_Const_u8
-clipboard_post_internal_only(i32 /*clipboard_id*/, String_Const_u8 string){
+clipboard_post_internal_only(i32 , String_Const_u8 string){
     return(clipboard_post_internal_only(&clipboard0, string));
 }
 
 function i32
-clipboard_count(i32 /*clipboard_id*/){
+clipboard_count(i32 ){
     return(clipboard_count(&clipboard0));
 }
 
 function String_Const_u8
-push_clipboard_index(Arena *arena, i32 /*clipboard_id*/, i32 item_index){
+push_clipboard_index(Arena *arena, i32 , i32 item_index){
     return(push_clipboard_index(arena, &clipboard0, item_index));
 }
 
@@ -827,7 +810,7 @@ function void
 default_framework_init(Application_Links *app){
     Thread_Context *tctx = get_thread_context(app);
     async_task_handler_init(app, &global_async_system);
-    clipboard_init(get_base_allocator_system(), /*history_depth*/ 64, &clipboard0);
+    clipboard_init(get_base_allocator_system(),  64, &clipboard0);
     code_index_init();
     buffer_modified_set_init();
     initialize_managed_ids(app);
@@ -841,7 +824,7 @@ default_framework_init(Application_Links *app){
 function void
 default_input_handler_init(Application_Links *app){
     View_ID view = get_this_ctx_view(app, Access_Always);
-    
+
     View_Context ctx = view_current_context(app, view);
     ctx.mapping = &framework_mapping;
     ctx.map_id = vars_save_string_lit("keys_global");

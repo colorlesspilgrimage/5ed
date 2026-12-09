@@ -1,20 +1,3 @@
-/*
-5ed_wlpointer.c - A virtual pointer for the Wayland smoke tests.
-*/
-
-// Usage: wlpointer
-// Reads commands from standard input, one per line, and stays connected until the end of
-// the input, so the compositor keeps one pointer (the pointer of wlrctl is gone after each
-// command, so a window has no time to see it). Needs a compositor with the wlroots virtual
-// pointer protocol (sway). The commands:
-//   move X Y     move the pointer to the position X, Y in the output (pixels)
-//   press        press the left button
-//   release      release it
-//   click        press and release
-//   rpress       press the right button, and rrelease releases it
-//   sleep MS     wait
-// The extent of the output is the first argument, WIDTH HEIGHT (default 1280 800).
-
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -65,7 +48,7 @@ main(int argc, char** argv){
     }
     struct zwlr_virtual_pointer_v1* pointer = zwlr_virtual_pointer_manager_v1_create_virtual_pointer(manager, seat);
     wl_display_roundtrip(display);
-    
+
     char line[256];
     while (fgets(line, sizeof(line), stdin) != 0){
         unsigned x = 0, y = 0, ms = 0;

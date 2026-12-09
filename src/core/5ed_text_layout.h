@@ -1,5 +1,3 @@
-// Text layout representation.
-
 #if !defined(FRED_TEXT_LAYOUT_H)
 #define FRED_TEXT_LAYOUT_H
 

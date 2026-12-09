@@ -1,5 +1,3 @@
-// Types used for edit operations.
-
 #if !defined(FRED_EDIT_H)
 #define FRED_EDIT_H
 

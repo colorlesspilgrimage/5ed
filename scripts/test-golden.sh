@@ -1,11 +1,4 @@
 #!/bin/bash
-# Golden test of the shipped bindings, config, themes and project file.
-# test_golden loads them with the real loaders and writes text dumps. Each dump
-# must equal its frozen copy in src/custom/tests/golden/.
-# Usage: scripts/test-golden.sh <source-root> <build-dir>
-# After a wanted change, refresh the frozen copies with
-#   FIVEED_GOLDEN_UPDATE=1 scripts/test-golden.sh <source-root> <build-dir>
-# and review the diff before you commit it.
 set -u
 
 if [ "$#" -ne 2 ]; then
@@ -51,9 +44,6 @@ if [ -n "${FIVEED_GOLDEN_UPDATE:-}" ]; then
     exit "$fail"
 fi
 
-# The test must see a change. Each case copies the input files, changes one
-# value and expects a FAIL line that contains the given text.
-# mutant <label> <file> <sed expression> <expected text>
 mutant() {
     rm -rf "$WORK/m" "$WORK/m-out"
     mkdir -p "$WORK/m" "$WORK/m-out"

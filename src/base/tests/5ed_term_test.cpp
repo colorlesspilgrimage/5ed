@@ -1,17 +1,3 @@
-/*
-5ed_term_test.cpp - Test of the terminal emulator (src/base/5ed_term.cpp).
-*/
-
-// Usage: test_term [-v] [-write] <golden-file>
-// Feeds byte streams to the emulator and compares a text dump of the screen with
-// <golden-file> (src/base/tests/term_golden.txt). The dump has the size, the cursor, the modes,
-// the text of every row, the runs of colored or styled cells, the scrollback and the reply bytes.
-// Every stream is fed twice, whole and one byte at a time, and the dumps must be equal.
-// Then the test encodes keys, and feeds seeded random and mutated streams, with random resizes,
-// and checks the invariants of the grid (cursor in range, wide characters in pairs) and that
-// chunked feeding gives the same screen as whole feeding. -write rewrites the golden file from
-// the current emulator: use it only for an intended change of its behaviour.
-
 #include "base/5ed_base.cpp"
 #include "custom/tests/5ed_project_file_stubs.cpp"
 
@@ -26,15 +12,11 @@ global i32 failures = 0;
 
 #define FAIL(...) do{ printf("FAIL: "); printf(__VA_ARGS__); printf("\n"); failures += 1; }while(0)
 
-////////////////////////////////
-
 struct Case{
     const char *name;
     i32 cols;
     i32 rows;
     i32 scrollback;
-    // Each string is fed, then the screen is dumped, then the next one.
-    // "<R:CxR>" at the start of a string resizes instead of feeding.
     std::vector<std::string> steps;
 };
 
@@ -125,7 +107,6 @@ dump_term(Term *term){
         snprintf(buf, sizeof(buf), "scrollback %d\n", count);
         out += buf;
         for (i32 i = 0; i < count; i += 1){
-            // The line i from the top of the scrollback is the first row seen at offset count - i.
             i32 width = 0;
             Term_Cell *cells = term_view_line(term, 0, count - i, &width);
             u32 n = term_line_to_utf8(cells, width, line, sizeof(line));
@@ -151,7 +132,6 @@ is_resize(const std::string &step, i32 *cols, i32 *rows){
     return(false);
 }
 
-// Runs the steps. Chunked feeds the bytes one at a time.
 function std::string
 run_case(const Case &c, b32 chunked){
     Term term;
@@ -181,8 +161,6 @@ run_case(const Case &c, b32 chunked){
     term_free(&term);
     return(out);
 }
-
-////////////////////////////////
 
 function std::vector<Case>
 make_cases(void){
@@ -277,8 +255,6 @@ make_cases(void){
     return(v);
 }
 
-////////////////////////////////
-
 function void
 check_key(Term *term, Key_Code code, u32 mods, const char *expected, const char *what){
     u8 out[32];
@@ -337,7 +313,6 @@ test_keys(void){
     check_key(&term, KeyCode_1, A, "\\e1", "alt 1");
     check_key(&term, KeyCode_Period, A, "\\e.", "alt period");
     check_key(&term, KeyCode_X, C | A, "\\e\\x18", "ctrl alt x");
-    // No encoding: the typed text goes to the program.
     check_key(&term, KeyCode_A, 0, "", "plain a");
     check_key(&term, KeyCode_A, S, "", "shift a");
     check_key(&term, KeyCode_Shift, 0, "", "shift key");
@@ -385,10 +360,8 @@ function void
 test_mouse(void){
     Term term;
     term_init(&term, 80, 24, 100);
-    // Nothing is reported until the program asks.
     check_mouse(&term, TermMouse_Press, 0, 0, 0, 0, "", "off");
 
-    // The classic encoding: ESC [ M, then button, column and row, each plus 32 (and 1 for the position).
     feed_text(&term, "\x1b[?1000h");
     if (term.mouse_mode != 1000 || !term.mouse_tracking){
         FAIL("mouse mode 1000 not set");
@@ -402,14 +375,12 @@ test_mouse(void){
     check_mouse(&term, TermMouse_Motion, 0, 0, 3, 3, "", "1000 reports no motion");
     check_mouse(&term, TermMouse_Press, 0, 0, 300, 2, "", "classic position out of range");
 
-    // Button motion (1002) reports motion with a button down. All motion (1003) reports every motion.
     feed_text(&term, "\x1b[?1002h");
     check_mouse(&term, TermMouse_Motion, 0, 0, 3, 3, "\\e[M@$$", "1002 drag");
     check_mouse(&term, TermMouse_Motion, -1, 0, 3, 3, "", "1002 no button");
     feed_text(&term, "\x1b[?1003h");
     check_mouse(&term, TermMouse_Motion, -1, 0, 3, 3, "\\e[MC$$", "1003 motion, no button");
 
-    // SGR (1006): decimal numbers, and the release has the final m and keeps the button.
     feed_text(&term, "\x1b[?1006h");
     check_mouse(&term, TermMouse_Press, 0, 0, 0, 0, "\\e[<0;1;1M", "sgr left press");
     check_mouse(&term, TermMouse_Release, 0, 0, 0, 0, "\\e[<0;1;1m", "sgr left release");
@@ -418,13 +389,11 @@ test_mouse(void){
     check_mouse(&term, TermMouse_WheelUp, -1, 0, 5, 6, "\\e[<64;6;7M", "sgr wheel up");
     check_mouse(&term, TermMouse_WheelDown, -1, TermMod_Control, 5, 6, "\\e[<81;6;7M", "sgr wheel down with control");
 
-    // urxvt (1015) and UTF-8 (1005).
     feed_text(&term, "\x1b[?1006l\x1b[?1015h");
     check_mouse(&term, TermMouse_Press, 0, 0, 0, 0, "\\e[32;1;1M", "urxvt press");
     feed_text(&term, "\x1b[?1015l\x1b[?1005h");
     check_mouse(&term, TermMouse_Press, 0, 0, 200, 0, "\\e[M \\xc3\\xa9!", "utf8 press, column 200");
 
-    // Turning the mode off, and the mode query.
     feed_text(&term, "\x1b[?1003l");
     if (term.mouse_mode != 0 || term.mouse_tracking){
         FAIL("mouse mode 1003 off");
@@ -442,12 +411,10 @@ function void
 test_select(void){
     Term term;
     term_init(&term, 10, 3, 5);
-    // Six lines on a screen of three: the first three are in the scrollback.
     feed_text(&term, "one\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix");
     if (term.sb_pushed != 3 || term.sb_count != 3){
         FAIL("scrollback of the select test: pushed %lld, count %d", (long long)term.sb_pushed, term.sb_count);
     }
-    // The id of a row is stable when the picture scrolls.
     i64 id_live0 = term_line_id(&term, 0, 0);
     i64 id_back1 = term_line_id(&term, 1, 1);
     if (id_live0 != 3 || id_back1 != 3){
@@ -466,22 +433,18 @@ test_select(void){
     if (std::string((char*)out, n) != "wo\nthree\nfour\nfi"){
         FAIL("selected text: got '%s'", dump_escaped(out, n).c_str());
     }
-    // The ends in either order.
     n = term_select_text(&term, 4, 1, 1, 1, out, sizeof(out));
     if (std::string((char*)out, n) != "wo\nthree\nfour\nfi"){
         FAIL("selected text, reverse order");
     }
-    // The text is bounded.
     n = term_select_text(&term, 0, 0, 5, 9, out, 8);
     if (n >= 8){
         FAIL("selected text overflows a small buffer: %u", n);
     }
-    // The scrollback is a ring: the oldest lines go and their ids are gone.
     feed_text(&term, "\r\nseven\r\neight\r\nnine\r\nten\r\neleven");
     if (term_line_by_id(&term, 0, &width) != 0){
         FAIL("a line that left the scrollback is still found");
     }
-    // The alternate screen has its own ids, the rows.
     feed_text(&term, "\x1b[?1049h\x1b[Halt");
     if (term_line_id(&term, 2, 0) != 2){
         FAIL("alternate screen line id");
@@ -492,7 +455,6 @@ test_select(void){
     }
     term_free(&term);
 
-    // A line that wrapped is one line: no line break at the wrap, and its spaces stay.
     term_init(&term, 6, 4, 0);
     feed_text(&term, "ab cdef  ghij\r\nnext");
     n = term_select_text(&term, 0, 0, 3, 3, out, sizeof(out));
@@ -505,7 +467,6 @@ test_select(void){
     }
     term_free(&term);
 
-    // A wide character is taken whole, and a word is found.
     term_init(&term, 12, 2, 0);
     feed_text(&term, "ab \xe4\xb8\xad cd/ef g");
     n = term_select_text(&term, 0, 4, 0, 4, out, sizeof(out));
@@ -540,7 +501,6 @@ test_replies(void){
     if (dump_escaped(out, n) != "n" || term.reply_size != 0){
         FAIL("rest of a reply");
     }
-    // The reply buffer is bounded.
     for (i32 i = 0; i < 400; i += 1){
         term_feed(&term, (u8*)"\x1b[6n", 4);
     }
@@ -549,8 +509,6 @@ test_replies(void){
     }
     term_free(&term);
 }
-
-////////////////////////////////
 
 struct Rng{
     u64 state;
@@ -673,7 +631,6 @@ test_fuzz(void){
                 FAIL("fuzz %d/%d: chunked feeding differs from whole feeding", kind, i);
                 return;
             }
-            // Invariants on the final state.
             Term term;
             term_init(&term, cols, rows, sb);
             for (size_t k = 0; k < c.steps.size(); k += 1){
@@ -703,8 +660,6 @@ test_fuzz(void){
     }
 }
 
-////////////////////////////////
-
 function b32
 read_file(const char *name, std::string *out){
     FILE *file = fopen(name, "rb");
@@ -724,8 +679,6 @@ read_file(const char *name, std::string *out){
     return(true);
 }
 
-// The rows of the screen after the stream, without trailing spaces, then the cursor as "x y".
-// This is the format of the expected files in term_streams, which come from tmux.
 function std::string
 dump_stream(i32 cols, i32 rows, const std::string &stream, b32 byte_by_byte){
     Term term;
@@ -754,7 +707,6 @@ dump_stream(i32 cols, i32 rows, const std::string &stream, b32 byte_by_byte){
     return(out);
 }
 
-// test_term -dump <cols> <rows> <stream-file>: prints dump_stream, for comparing with another emulator.
 function int
 dump_main(i32 cols, i32 rows, const char *stream_name){
     std::string stream;
@@ -767,7 +719,6 @@ dump_main(i32 cols, i32 rows, const char *stream_name){
     return(0);
 }
 
-// Recorded output of real programs, with what tmux shows for it (see term_streams/README.txt).
 function void
 test_streams(const char *dir){
     std::string manifest;
@@ -884,7 +835,6 @@ main(int argc, char **argv){
         return(1);
     }
     if (golden != all){
-        // Report the first case that differs.
         size_t at = 0;
         while (at < golden.size() && at < all.size() && golden[at] == all[at]){
             at += 1;

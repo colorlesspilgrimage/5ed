@@ -1,5 +1,3 @@
-// The set of all loaded font faces.
-
 #if !defined(FRED_FONT_SET_H)
 #define FRED_FONT_SET_H
 

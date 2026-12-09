@@ -1,27 +1,5 @@
-/*
-5ed_config.h - Configuration structs.
-
-Grammar for .5ed files.
-config.5ed, bindings.5ed, themes and project.5ed all use this grammar.
-Only project.5ed requires version(2);.
-Strings accept the escapes \\, \", \n, \t and \0.
-
-sconfig := [version] {assignment}
-version := "version" "(" INTEGER ")" ";"
-assignment := lvalue "=" rvalue ";"
-lvalue := IDENTIFIER [ "[" INTEGER "]" ]
-rvalue := lvalue | BOOLEAN | INTEGER | STRING | CHARACTER | "{" compound_body
-compound_body := compound_element {"," compound_element} [","] "}"
-compound_element := ["." (IDENTIFIER | INTEGER) "="] rvalue
-
-A compound can contain a compound to a depth of config_parser_max_depth.
-A deeper compound is a parse error.
-*/
-
 #if !defined(FIVEED_CONFIG_H)
 #define FIVEED_CONFIG_H
-
-// NOTE(allen): Config Parser Types
 
 struct Error_Location{
     i32 line_number;
@@ -45,18 +23,17 @@ struct Config_Error_List{
 struct Config_Parser{
     Token *token;
     Token *opl;
-    
+
     String_Const_u8 file_name;
     String_Const_u8 data;
-    
+
     Arena *arena;
-    
+
     i32 depth;
-    
+
     Config_Error_List errors;
 };
 
-// A hostile project.5ed from an untrusted checkout must not use all memory.
 global const i32 config_parser_max_depth = 64;
 global const i32 config_dump_max_count = 65536;
 
@@ -122,7 +99,7 @@ struct Config_Layout{
 struct Config_Compound_Element{
     Config_Compound_Element *next;
     Config_Compound_Element *prev;
-    
+
     Config_Layout l;
     Config_RValue *r;
 };
@@ -130,11 +107,11 @@ struct Config_Compound_Element{
 struct Config_Assignment{
     Config_Assignment *next;
     Config_Assignment *prev;
-    
+
     u8 *pos;
     Config_LValue *l;
     Config_RValue *r;
-    
+
     b32 visited;
 };
 
@@ -143,14 +120,12 @@ struct Config{
     Config_Assignment *first;
     Config_Assignment *last;
     i32 count;
-    
+
     Config_Error_List errors;
-    
+
     String_Const_u8 file_name;
     String_Const_u8 data;
 };
-
-// NOTE(allen): Config Iteration
 
 struct Config_Get_Result{
     b32 success;
@@ -165,8 +140,6 @@ struct Config_Get_Result{
         Config_Compound *compound;
     };
 };
-
-// NOTE(allen): Config Parser Functions
 
 function void def_config_parser_inc(Config_Parser *ctx);
 
@@ -183,8 +156,6 @@ function void def_config_parser_push_error(Config_Parser *ctx, u8 *pos, const ch
 function void def_config_parser_push_error_here(Config_Parser *ctx, const char *error_text);
 
 function void def_config_parser_recover(Config_Parser *ctx);
-
-// NOTE(allen): Config Variables Read
 
 function b32  def_get_config_b32(String_ID key);
 function void def_set_config_b32(String_ID key, b32 val);

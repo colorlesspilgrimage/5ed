@@ -1,5 +1,3 @@
-// Procedures for font setting operations.
-
 internal Face_Description
 get_buffer_face_description(Application_Links *app, Buffer_ID buffer){
     Face_ID current_id = get_face_id(app, buffer);

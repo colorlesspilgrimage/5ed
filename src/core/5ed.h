@@ -1,5 +1,3 @@
-// Application layer types.
-
 #if !defined(FRED_H)
 #define FRED_H
 
@@ -7,7 +5,7 @@
 
 struct Plat_Settings{
     b8 fullscreen_window;
-    
+
     i32 window_w;
     i32 window_h;
     i32 window_x;
@@ -15,10 +13,9 @@ struct Plat_Settings{
     b8 set_window_pos;
     b8 set_window_size;
     b8 maximize_window;
-    
+
     b8 use_hinting;
-    
-    // -U replaces the config directory only.
+
     char *user_directory;
 };
 
@@ -42,7 +39,6 @@ struct Application_Step_Input{
     b32 trying_to_kill;
 };
 
-// The platform layer calls these three functions.
 void *app_read_command_line(Thread_Context *tctx, String_Const_u8 current_directory, Plat_Settings *plat_settings, char ***files, i32 **file_count, i32 argc, char **argv);
 void app_init(Thread_Context *tctx, Render_Target *target, void *base_ptr, String_Const_u8 current_directory);
 Application_Step_Result app_step(Thread_Context *tctx, Render_Target *target, void *base_ptr, Application_Step_Input *input);

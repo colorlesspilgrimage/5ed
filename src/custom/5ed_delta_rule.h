@@ -1,5 +1,3 @@
-// Types for built in delta rules and delta rule helpers.
-
 #if !defined(FIVEED_DELTA_RULE_H)
 #define FIVEED_DELTA_RULE_H
 

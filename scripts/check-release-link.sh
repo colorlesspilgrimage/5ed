@@ -19,7 +19,6 @@ case "$2" in
         ;;
 esac
 
-# A symbolic link can point at a file outside this directory.
 if [ -L "$2" ]; then
     echo "FAIL: build dir symlink"
     exit 1
@@ -56,7 +55,6 @@ if [ -e "$log" ] && [ ! -f "$log" ]; then
     exit 1
 fi
 
-# Create a new file. Do not open a symbolic link.
 if ! tmp=$(mktemp "$2/release-link.XXXXXX"); then
     echo "FAIL: log create"
     exit 1

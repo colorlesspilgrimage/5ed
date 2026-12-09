@@ -1,8 +1,4 @@
 #!/bin/bash
-# Regression tests for scripts/check-docs.sh.
-# Usage: scripts/test-check-docs.sh <source-root>
-# Each test copies docs/, ship_files/, src/custom/5ed_command_list.h and the
-# scripts to a scratch folder, changes the copy, and runs the check.
 set -u
 
 if [ "$#" -ne 1 ]; then
@@ -32,7 +28,6 @@ new_tree() {
     cp "$ROOT/src/custom/5ed_managed_ids.h" "$WORK/tree/src/custom/"
 }
 
-# expect_fail <name> <text>: the check must exit 1 and print <text> in a FAIL line.
 expect_fail() {
     if "$WORK/tree/scripts/check-docs.sh" "$WORK/tree" > "$WORK/out.txt" 2>&1; then
         fail_test "$1 (check passed)"

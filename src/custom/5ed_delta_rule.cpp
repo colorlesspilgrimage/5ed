@@ -1,5 +1,3 @@
-// Built in delta rules and delta rule helpers.
-
 function u64
 delta_ctx_size(u64 base_size){
     return(base_size + sizeof(Delta_Context_Header));
@@ -35,14 +33,12 @@ delta_apply(Application_Links *app, View_ID view,
         }
         void *rule_data = delta_ctx_get_user_data(delta_ctx);
         Vec2_f32 partial = func(pending, is_new_target, dt, rule_data);
-        
-        // NOTE(allen): clamp partial into the box from the origin
-        // to the pending delta.
+
         Range_f32 x = If32(pending.x, 0.f);
         Range_f32 y = If32(pending.y, 0.f);
         partial.x = clamp_range(x, partial.x);
         partial.y = clamp_range(y, partial.y);
-        
+
         result.point = view_move_buffer_point(app, view, position, partial);
         result.still_animating = true;
     }
@@ -71,14 +67,12 @@ delta_apply(Application_Links *app, View_ID view,
         }
         void *rule_data = delta_ctx_get_user_data(delta_ctx);
         Vec2_f32 partial = func(pending, is_new_target, dt, rule_data);
-        
-        // NOTE(allen): clamp partial into the box from the origin
-        // to the pending delta.
+
         Range_f32 x = If32(pending.x, 0.f);
         Range_f32 y = If32(pending.y, 0.f);
         partial.x = clamp_range(x, partial.x);
         partial.y = clamp_range(y, partial.y);
-        
+
         result.p = position + partial;
         result.still_animating = true;
     }

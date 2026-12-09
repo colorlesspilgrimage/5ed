@@ -1,25 +1,3 @@
-/*
-5ed_wl_keys.c - Sends keys and pointer events to a Wayland compositor for the GUI smoke test.
-*/
-
-// Usage: wl_keys [-o WIDTHxHEIGHT] <action>...
-// An action is a key name, or modifiers joined to a name with '+'. Examples:
-//   Z   ctrl+s   alt+F4   Return   ctrl+shift+s
-// "type:text" types the characters of text (letters, digits, space, _ . / -).
-// "mouse:move:X,Y" moves the pointer to the position X,Y of the output. "mouse:down:N",
-// "mouse:up:N" and "mouse:click:N" press, release and click button N (1 left, 2 middle,
-// 3 right). "mouse:wheel:up" and "mouse:wheel:down" turn the wheel one step.
-// "mouse:double:N" and "mouse:triple:N" click quickly two and three times.
-// "hold:shift" (or ctrl, alt) presses a modifier and keeps it down, until "release:shift".
-// "sleep:MS" waits.
-// The name is an xkb key symbol name. The modifiers are ctrl, alt, shift and super. The tool
-// waits 150 ms between actions. The keys go to the window that has the keyboard focus, so the
-// caller waits until the window is up. The size of the output (default 1280x800) is the extent
-// of the pointer positions.
-// It makes one virtual keyboard (the keymap of the default xkb rules, as XKB_DEFAULT_* set
-// them) and one virtual pointer, so it needs the protocols of wlroots: sway has them.
-// Exit status: 0, 1 on an error, 77 when the compositor lacks the protocols.
-
 #define _GNU_SOURCE
 #include <stdio.h>
 #include <stdlib.h>
@@ -72,7 +50,6 @@ flush(void){
     wl_display_roundtrip(display);
 }
 
-// Sends the modifier state that the local xkb state has after a key.
 static void
 send_modifiers(void){
     zwp_virtual_keyboard_v1_modifiers(keyboard,
@@ -82,7 +59,6 @@ send_modifiers(void){
         xkb_state_serialize_layout(state, XKB_STATE_LAYOUT_EFFECTIVE));
 }
 
-// Presses or releases a key (an xkb key code, the evdev code plus 8).
 static void
 press(xkb_keycode_t code, int down){
     zwp_virtual_keyboard_v1_key(keyboard, now_ms(), code - 8,
@@ -92,7 +68,6 @@ press(xkb_keycode_t code, int down){
     flush();
 }
 
-// Finds the key that makes the symbol. level is 0 (no Shift) or 1 (Shift).
 static xkb_keycode_t
 find_key(xkb_keysym_t sym, int* level){
     xkb_keycode_t min = xkb_keymap_min_keycode(keymap);
@@ -131,7 +106,6 @@ modifier_key(const char* name){
 
 static int send_action(char* spec);
 
-// Types a string, one key per character.
 static int
 send_text(const char* text){
     for (const char* c = text; *c != 0; c += 1){
@@ -175,7 +149,6 @@ send_mouse(char* spec){
         return(0);
     }
     if (strncmp(what, "wheel:", 6) == 0){
-        // One notch: 15 units of scroll and one discrete step. Up is negative.
         int up = (strcmp(what + 6, "up") == 0);
         zwlr_virtual_pointer_v1_axis_source(pointer, WL_POINTER_AXIS_SOURCE_WHEEL);
         zwlr_virtual_pointer_v1_axis_discrete(pointer, now_ms(), WL_POINTER_AXIS_VERTICAL_SCROLL,
@@ -197,7 +170,6 @@ send_mouse(char* spec){
         fprintf(stderr, "wl_keys: bad mouse action '%s'\n", spec);
         return(1);
     }
-    // Linux button codes: BTN_LEFT 0x110, BTN_RIGHT 0x111, BTN_MIDDLE 0x112.
     static const uint32_t buttons[3] = {0x110, 0x112, 0x111};
     uint32_t button = buttons[atoi(number) - 1];
     if (down){ pointer_button(button, 1); }
@@ -269,7 +241,6 @@ send_action(char* spec){
         fprintf(stderr, "wl_keys: key '%s' has no key code\n", name);
         return(1);
     }
-    // A symbol on the shifted level of its key (for example Z or underscore) needs Shift.
     int level_one = (level == 1);
     int level_one_shift = 0;
     xkb_keycode_t shift = 0;
@@ -342,7 +313,6 @@ main(int argc, char** argv){
     close(fd);
     pointer = zwlr_virtual_pointer_manager_v1_create_virtual_pointer(pointer_manager, seat);
     flush();
-    // The window sees the new keyboard in the seat. Give it a moment to ask for the keymap.
     usleep(200*1000);
     flush();
     for (int i = first; i < argc; i += 1){
@@ -352,7 +322,6 @@ main(int argc, char** argv){
         usleep(150*1000);
     }
     flush();
-    // Let the compositor deliver the last events before the keyboard goes away.
     usleep(100*1000);
     zwp_virtual_keyboard_v1_destroy(keyboard);
     zwlr_virtual_pointer_v1_destroy(pointer);
@@ -360,5 +329,3 @@ main(int argc, char** argv){
     wl_display_disconnect(display);
     return(0);
 }
-
-// BOTTOM

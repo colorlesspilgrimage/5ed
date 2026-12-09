@@ -1,5 +1,3 @@
-// Keyboard macro recording and replaying commands.
-
 function Buffer_ID
 get_keyboard_log_buffer(Application_Links *app){
     return(get_buffer_by_name(app, string_u8_litexpr("*keyboard*"), Access_Always));
@@ -38,7 +36,7 @@ CUSTOM_COMMAND_SIG(keyboard_macro_start_recording)
         get_current_input_is_virtual(app)){
         return;
     }
-    
+
     Buffer_ID buffer = get_keyboard_log_buffer(app);
     global_keyboard_macro_is_recording = true;
     global_keyboard_macro_range.first = buffer_get_size(app, buffer);
@@ -50,14 +48,14 @@ CUSTOM_COMMAND_SIG(keyboard_macro_finish_recording)
         get_current_input_is_virtual(app)){
         return;
     }
-    
+
     Buffer_ID buffer = get_keyboard_log_buffer(app);
     global_keyboard_macro_is_recording = false;
     i64 end = buffer_get_size(app, buffer);
     Buffer_Cursor cursor = buffer_compute_cursor(app, buffer, seek_pos(end));
     Buffer_Cursor back_cursor = buffer_compute_cursor(app, buffer, seek_line_col(cursor.line - 1, 1));
     global_keyboard_macro_range.one_past_last = back_cursor.pos;
-    
+
 }
 
 CUSTOM_COMMAND_SIG(keyboard_macro_replay)
@@ -66,7 +64,7 @@ CUSTOM_COMMAND_SIG(keyboard_macro_replay)
         get_current_input_is_virtual(app)){
         return;
     }
-    
+
     Buffer_ID buffer = get_keyboard_log_buffer(app);
     Scratch_Block scratch(app);
     String_Const_u8 macro = push_buffer_range(app, scratch, buffer, global_keyboard_macro_range);

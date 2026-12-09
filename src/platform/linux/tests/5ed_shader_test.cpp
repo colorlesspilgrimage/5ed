@@ -1,15 +1,7 @@
-/*
- * 5ed_shader_test.cpp - Compiles the shaders of 5ed and the shaders in ship_files/shaders
- * with the real driver, in a context with no window (EGL, surfaceless). A shader that is broken
- * on purpose must fail with a message. Without such a context the test is skipped (status 77).
- * Usage: test_shaders <source-root>
- */
-
 #include "platform/opengl/5ed_opengl_context.h"
 #include <EGL/eglext.h>
 #include <GL/gl.h>
 
-// The loader is written for the executable: it uses these two names of the base layer.
 #define internal static
 typedef int b32;
 #include "platform/opengl/5ed_opengl_defines.h"
@@ -46,7 +38,6 @@ read_file(const char *path){
     return(text);
 }
 
-// The text without blank space and without the lines that start with // or #version.
 static char*
 code_only(const char *text){
     char *out = (char*)malloc(strlen(text) + 1);
@@ -131,8 +122,6 @@ make_context(void){
     return(linux_gl_load_procs(get_proc));
 }
 
-// Builds each .frag file of a folder. In the folder of the plain shaders, ui.frag has to be the plain
-// fragment shader too. Returns the number of files, or -1 when the folder cannot be opened.
 static int
 check_shader_dir(const char *dir_path, bool plain_folder, char *log, size_t log_size){
     DIR *dir = opendir(dir_path);
@@ -163,7 +152,6 @@ check_shader_dir(const char *dir_path, bool plain_folder, char *log, size_t log_
         }
         count += 1;
         if (plain_folder && strcmp(name, "ui.frag") == 0){
-            // The shipped copy is the plain shader, up to comments and blank space.
             char *shipped = code_only(text);
             char *plain = code_only(gl__fragment);
             if (strcmp(shipped, plain) != 0){
@@ -192,9 +180,7 @@ main(int argc, char **argv){
         return 77;
     }
     char log[4096];
-    
-    // The shaders of 5ed itself. The plain fragment shader has no #version line of its own: it
-    // takes the header.
+
     {
         const char *vertex_sources[] = { gl__header, gl__vertex };
         const char *fragment_sources[] = { gl__header, gl__fragment };
@@ -207,8 +193,7 @@ main(int argc, char **argv){
             printf("PASS: the plain shaders build\n");
         }
     }
-    
-    // A shader that is broken on purpose fails and says why, with a line number.
+
     {
         const char *broken = "#version 330 core\nout vec4 out_color;\nvoid main(void){\n    out_color = nope;\n}\n";
         if (build_post(broken, log, sizeof(log))){
@@ -220,7 +205,6 @@ main(int argc, char **argv){
         else{
             printf("PASS: a broken shader fails with a message\n");
         }
-        // A shader with no main function fails to link.
         if (build_ui("#version 330 core\nout vec4 out_color;\n", log, sizeof(log))){
             CHECK_FAIL("a shader with no main function built");
         }
@@ -228,8 +212,7 @@ main(int argc, char **argv){
             printf("PASS: a shader with no main function fails\n");
         }
     }
-    
-    // The shaders that 5ed ships, and the ones in the folders of the shipped themes.
+
     char dir_path[4096];
     snprintf(dir_path, sizeof(dir_path), "%s/ship_files/shaders", argv[1]);
     int count = check_shader_dir(dir_path, true, log, sizeof(log));
