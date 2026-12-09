@@ -577,10 +577,9 @@ create_file(Thread_Context *tctx, Models *models, String_Const_u8 file_name, Buf
         }
         else{
             result = file;
-        }
-
-        if (file != 0 && HasFlag(flags, BufferCreate_JustChangedFile)){
-            file->state.save_state = FileSaveState_SavedWaitingForNotification;
+            if (HasFlag(flags, BufferCreate_JustChangedFile)){
+                file->state.save_state = FileSaveState_SavedWaitingForNotification;
+            }
         }
 
         if (file != 0 && HasFlag(flags, BufferCreate_AlwaysNew)){
