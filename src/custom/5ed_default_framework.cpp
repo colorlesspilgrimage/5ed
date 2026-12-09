@@ -348,7 +348,7 @@ save_all_dirty_buffers_with_postfix(Application_Links *app, String_Const_u8 post
          buffer != 0;
          buffer = get_buffer_next(app, buffer, Access_ReadWriteVisible)){
         Dirty_State dirty = buffer_get_dirty_state(app, buffer);
-        if (dirty == DirtyState_UnsavedChanges){
+        if (HasFlag(dirty, DirtyState_UnsavedChanges)){
             Temp_Memory temp = begin_temp(scratch);
             String_Const_u8 file_name = push_buffer_file_name(app, scratch, buffer);
             if (string_match(string_postfix(file_name, postfix.size), postfix)){

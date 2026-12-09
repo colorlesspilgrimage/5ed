@@ -239,11 +239,30 @@ scenario_keep_unsaved(void){
 
 internal void
 scenario_quit(void){
-    write_text(work + "/quit.txt", "abc\n");
+    std::string file = work + "/quit.txt";
+    write_text(file, "abc\n");
     start(work, "quit.txt");
+    keys({"Z"});
+    CHECK(buffer_text(file) == "Zabc\n", "the buffer edit did not take");
+    CHECK(chmod(file.c_str(), 0444) == 0, "could not make the file read-only");
+
+    keys({"ctrl+shift+k", "s"});
+    CHECK(some_view_shows(file), "Save closed the buffer after the write failed");
+    CHECK(buffer_text(file) == "Zabc\n", "closing the buffer lost the edit");
+
     headless_request_close();
     headless_settle();
-    CHECK(headless_closed, "the close request did not end the app");
+    keys({"s"});
+    CHECK(!headless_closed, "Save all and close exited after the write failed");
+    CHECK(read_text(file) == "abc\n", "the read-only file changed");
+    CHECK(buffer_text(file) == "Zabc\n", "quitting lost the edit");
+
+    CHECK(chmod(file.c_str(), 0644) == 0, "could not restore write permissions");
+    headless_request_close();
+    headless_settle();
+    keys({"s"});
+    CHECK(headless_closed, "Save all and close did not exit after a successful save");
+    CHECK(read_text(file) == "Zabc\n", "the edit was not written before exit");
 }
 
 internal void
@@ -641,7 +660,15 @@ scenario_save_to_query(void){
 internal void
 scenario_rename_file_query(void){
     write_text(work + "/r.txt", "abc\n");
+    write_text(work + "/readonly.txt", "keep\n");
+    CHECK(chmod((work + "/readonly.txt").c_str(), 0444) == 0, "could not make the destination read-only");
     start(work, "r.txt");
+    keys({"alt+x", "type:rename_file_query", "Return", "type:readonly.txt", "Return"});
+    CHECK(buffer_gets("*messages*", "Could not save"), "no save failure was reported");
+    CHECK(read_text(work + "/r.txt") == "abc\n", "the failed rename deleted the source");
+    CHECK(read_text(work + "/readonly.txt") == "keep\n", "the failed rename changed the destination");
+    CHECK(some_view_shows(work + "/r.txt"), "the failed rename closed the source buffer");
+
     keys({"alt+x", "type:rename_file_query", "Return", "type:s.txt", "Return"});
     CHECK(file_becomes(work + "/s.txt", "abc\n"), "s.txt holds '%s'", read_text(work + "/s.txt").c_str());
     CHECK(headless_wait_until([&](){ return(access((work + "/r.txt").c_str(), F_OK) != 0); }, 5000), "r.txt is still on disk");

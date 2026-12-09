@@ -421,6 +421,18 @@ do_buffer_kill_user_check(Application_Links *app, Buffer_ID buffer, View_ID ){
 }
 
 function b32
+has_unsaved_buffers(Application_Links *app){
+    for (Buffer_ID buffer = get_buffer_next(app, 0, Access_Always);
+         buffer != 0;
+         buffer = get_buffer_next(app, buffer, Access_Always)){
+        if (HasFlag(buffer_get_dirty_state(app, buffer), DirtyState_UnsavedChanges)){
+            return(true);
+        }
+    }
+    return(false);
+}
+
+function b32
 do_5ed_close_user_check(Application_Links *app, View_ID ){
     Scratch_Block scratch(app);
     Lister_Choice_List list = {};
@@ -448,8 +460,13 @@ do_5ed_close_user_check(Application_Links *app, View_ID ){
             case SureToKill_Save:
             {
                 save_all_dirty_buffers(app);
-                allow_immediate_close_without_checking_for_changes = true;
-                do_exit = true;
+                if (has_unsaved_buffers(app)){
+                    print_message(app, string_u8_litexpr("Could not close 5ed because some buffers still have unsaved changes.\n"));
+                }
+                else{
+                    allow_immediate_close_without_checking_for_changes = true;
+                    do_exit = true;
+                }
             }break;
         }
     }
