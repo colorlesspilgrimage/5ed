@@ -1,6 +1,13 @@
 # Themes
 
-A theme is a `.5ed` file that sets colors. 5ed ships these in `ship_files/themes/`: `theme-5ed`, `theme-fleury`, `theme-handmade-hero`, `theme-hjortshoej`, `theme-midnight`, `theme-stb`, `theme-stb-dark`, `theme-strange`, `theme-sunlight`, `theme-twilight` and `theme-wombat`.
+A theme is a `.5ed` file that sets colors and the size and motion of things, with an optional folder of shaders next to it. 5ed ships these in `ship_files/themes/`: `theme-5ed`, `theme-crt`, `theme-fleury`, `theme-handmade-hero`, `theme-hjortshoej`, `theme-midnight`, `theme-soft`, `theme-stb`, `theme-stb-dark`, `theme-strange`, `theme-sunlight`, `theme-twilight` and `theme-wombat`.
+
+Two of them use the newer parts, and are the examples to copy from:
+
+- `theme-crt` has a `post.frag` (scanlines, a color fringe, dark corners) in the folder `theme-crt/`.
+- `theme-soft` uses the style entries: rounded list items and cursor, a bar cursor that glides (`style_anim_cursor_ms`) and wider panel borders.
+
+The rest of this page is the reference: the colors, the style entries, the shader inputs, the version line and how a running 5ed reads a changed theme.
 
 ## Choosing a theme
 
@@ -23,7 +30,48 @@ Copy a shipped theme to the `themes/` folder of your config directory and edit i
 - Some entries take a list of colors: `defcolor_comment_pop` has two (one for `NOTE`, one for `TODO`), and `defcolor_back_cycle` and `defcolor_text_cycle` have four (they cycle with the nesting depth of scopes and parentheses).
 - `theme-5ed.5ed` sets every color, so it is the list of names.
 
-To try a theme file without restarting, open it in 5ed and run `load_theme_current_buffer`. It adds the theme to the list and switches to it. If the file has errors, they are printed to `*messages*` and nothing changes. `load_themes_hot_directory` loads all themes of the current directory. `clear_all_themes` empties the list.
+The theme file can also have a [version line](#version), the [style entries](#style) and a folder of [shaders](#shaders). To try a theme file without restarting, open it in 5ed and run `load_theme_current_buffer`. It adds the theme to the list and switches to it. If the file has errors, they are printed to `*messages*` and nothing changes. `load_themes_hot_directory` loads all themes of the current directory. `clear_all_themes` empties the list.
+
+## Colors
+
+Every color name, what it colors, and the value in 5ed's built-in colors (what you see with no theme, or when a theme leaves a name out). A theme that sets all of them is `theme-5ed.5ed`. A name with two or four colors takes a list.
+
+| Name | What it colors | Built-in |
+| --- | --- | --- |
+| `defcolor_back` | The background of text | `0xFF0C0C0C` |
+| `defcolor_margin` | The border of a panel | `0xFF181818` |
+| `defcolor_margin_hover` | The border of a panel or box under the pointer | `0xFF252525` |
+| `defcolor_margin_active` | The border of the active panel or the focused box | `0xFF323232` |
+| `defcolor_list_item` | A list item: the first color is its background, the second the background of the next kind | `{0xFF181818, 0xFF0C0C0C}` |
+| `defcolor_list_item_hover` | The same, under the pointer | `{0xFF252525, 0xFF181818}` |
+| `defcolor_list_item_active` | The same, for the selected item | `{0xFF323232, 0xFF323232}` |
+| `defcolor_cursor` | The cursor; the second color is used while a keyboard macro records | `{0xFF00EE00, 0xFFEE7700}` |
+| `defcolor_at_cursor` | The text under a block cursor | `0xFF0C0C0C` |
+| `defcolor_highlight_cursor_line` | The line of the cursor | `0xFF1E1E1E` |
+| `defcolor_highlight` | The selection and search matches | `0xFFDDEE00` |
+| `defcolor_at_highlight` | The text on a highlight | `0xFFFF44DD` |
+| `defcolor_mark` | The mark, and the cursor of a panel that is not active | `0xFF494949` |
+| `defcolor_text_default` | Text with no other color | `0xFF90B080` |
+| `defcolor_comment` | Comments | `0xFF2090F0` |
+| `defcolor_comment_pop` | `NOTE` and `TODO` in a comment, one color each | `{0xFF00A000, 0xFFA00000}` |
+| `defcolor_keyword` | Keywords | `0xFFD08F20` |
+| `defcolor_str_constant`, `defcolor_char_constant`, `defcolor_int_constant`, `defcolor_float_constant`, `defcolor_bool_constant` | Constants of those kinds | `0xFF50FF30` each |
+| `defcolor_include` | The file name of an `#include` | `0xFF50FF30` |
+| `defcolor_preproc` | Preprocessor lines | `0xFFA0B8A0` |
+| `defcolor_special_character` | Special characters, the ones 5ed draws as a code instead of the glyph (for example a byte that is not text) | `0xFFFF0000` |
+| `defcolor_ghost_character` | Faint text: ghost characters, and the dim text in the git panel | `0xFF4E5E46` |
+| `defcolor_highlight_junk` | The lines that the compile output names (errors) | `0xFF3A0000` |
+| `defcolor_highlight_white` | The lines that the locked jump list names (search results) | `0xFF003A3A` |
+| `defcolor_paste` | The fade over pasted text | `0xFFDDEE00` |
+| `defcolor_undo` | The fade over text that undo or redo changed | `0xFF00DDEE` |
+| `defcolor_back_cycle` | The background of nested scopes, four colors that repeat | `{0xFF130707, 0xFF071307, 0xFF070713, 0xFF131307}` |
+| `defcolor_text_cycle` | The color of nested brackets, four colors that repeat | `{0xFFA00000, 0xFF00A000, 0xFF0030B0, 0xFFA0A000}` |
+| `defcolor_line_numbers_back` | The line number margin | `0xFF101010` |
+| `defcolor_line_numbers_text` | The line numbers | `0xFF404040` |
+| `defcolor_bar` | The file bar and the boxes of the agent pane | `0xFF888888` |
+| `defcolor_base` | Text on those bars | `0xFF000000` |
+| `defcolor_pop1` | Accent text: the prompt of a query bar | `0xFF3C57DC` |
+| `defcolor_pop2` | Accent text: the line ending in the file bar | `0xFFFF0000` |
 
 ## Style
 

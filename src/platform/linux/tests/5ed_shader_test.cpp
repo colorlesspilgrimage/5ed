@@ -131,6 +131,56 @@ make_context(void){
     return(linux_gl_load_procs(get_proc));
 }
 
+// Builds each .frag file of a folder. In the folder of the plain shaders, ui.frag has to be the plain
+// fragment shader too. Returns the number of files, or -1 when the folder cannot be opened.
+static int
+check_shader_dir(const char *dir_path, bool plain_folder, char *log, size_t log_size){
+    DIR *dir = opendir(dir_path);
+    if (dir == 0){
+        return(-1);
+    }
+    int count = 0;
+    for (struct dirent *entry = readdir(dir); entry != 0; entry = readdir(dir)){
+        const char *name = entry->d_name;
+        size_t length = strlen(name);
+        if (length < 6 || strcmp(name + length - 5, ".frag") != 0){
+            continue;
+        }
+        char path[8192];
+        snprintf(path, sizeof(path), "%s/%s", dir_path, name);
+        char *text = read_file(path);
+        if (text == 0){
+            CHECK_FAIL("cannot read %s", path);
+            continue;
+        }
+        bool is_ui = (strncmp(name, "ui", 2) == 0);
+        bool ok = is_ui?build_ui(text, log, log_size):build_post(text, log, log_size);
+        if (!ok){
+            CHECK_FAIL("%s does not build: %s", path, log);
+        }
+        else{
+            printf("PASS: %s builds\n", path);
+        }
+        count += 1;
+        if (plain_folder && strcmp(name, "ui.frag") == 0){
+            // The shipped copy is the plain shader, up to comments and blank space.
+            char *shipped = code_only(text);
+            char *plain = code_only(gl__fragment);
+            if (strcmp(shipped, plain) != 0){
+                CHECK_FAIL("ship_files/shaders/ui.frag is not the plain fragment shader");
+            }
+            else{
+                printf("PASS: ui.frag is the plain fragment shader\n");
+            }
+            free(shipped);
+            free(plain);
+        }
+        free(text);
+    }
+    closedir(dir);
+    return(count);
+}
+
 int
 main(int argc, char **argv){
     if (argc != 2){
@@ -179,55 +229,38 @@ main(int argc, char **argv){
         }
     }
     
-    // The shaders that 5ed ships.
+    // The shaders that 5ed ships, and the ones in the folders of the shipped themes.
     char dir_path[4096];
     snprintf(dir_path, sizeof(dir_path), "%s/ship_files/shaders", argv[1]);
-    DIR *dir = opendir(dir_path);
-    if (dir == 0){
+    int count = check_shader_dir(dir_path, true, log, sizeof(log));
+    if (count < 0){
         CHECK_FAIL("cannot open %s", dir_path);
         return(1);
     }
-    int count = 0;
-    for (struct dirent *entry = readdir(dir); entry != 0; entry = readdir(dir)){
-        const char *name = entry->d_name;
-        size_t length = strlen(name);
-        if (length < 6 || strcmp(name + length - 5, ".frag") != 0){
-            continue;
-        }
-        char path[8192];
-        snprintf(path, sizeof(path), "%s/%s", dir_path, name);
-        char *text = read_file(path);
-        if (text == 0){
-            CHECK_FAIL("cannot read %s", path);
-            continue;
-        }
-        bool is_ui = (strncmp(name, "ui", 2) == 0);
-        bool ok = is_ui?build_ui(text, log, sizeof(log)):build_post(text, log, sizeof(log));
-        if (!ok){
-            CHECK_FAIL("%s does not build: %s", name, log);
-        }
-        else{
-            printf("PASS: %s builds\n", name);
-        }
-        count += 1;
-        if (strcmp(name, "ui.frag") == 0){
-            // The shipped copy is the plain shader, up to comments and blank space.
-            char *shipped = code_only(text);
-            char *plain = code_only(gl__fragment);
-            if (strcmp(shipped, plain) != 0){
-                CHECK_FAIL("ship_files/shaders/ui.frag is not the plain fragment shader");
-            }
-            else{
-                printf("PASS: ui.frag is the plain fragment shader\n");
-            }
-            free(shipped);
-            free(plain);
-        }
-        free(text);
-    }
-    closedir(dir);
     if (count < 3){
         CHECK_FAIL("only %d shaders in %s", count, dir_path);
+    }
+    snprintf(dir_path, sizeof(dir_path), "%s/ship_files/themes", argv[1]);
+    DIR *themes = opendir(dir_path);
+    if (themes == 0){
+        CHECK_FAIL("cannot open %s", dir_path);
+        return(1);
+    }
+    int theme_shaders = 0;
+    for (struct dirent *entry = readdir(themes); entry != 0; entry = readdir(themes)){
+        if (entry->d_name[0] == '.' || strstr(entry->d_name, ".5ed") != 0){
+            continue;
+        }
+        char sub[8192];
+        snprintf(sub, sizeof(sub), "%s/%s", dir_path, entry->d_name);
+        int n = check_shader_dir(sub, false, log, sizeof(log));
+        if (n > 0){
+            theme_shaders += n;
+        }
+    }
+    closedir(themes);
+    if (theme_shaders < 1){
+        CHECK_FAIL("no shaders in the theme folders of %s", dir_path);
     }
     linux_gl_clear_procs();
     return(failed);
