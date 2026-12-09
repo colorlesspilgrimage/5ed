@@ -1,3 +1,5 @@
+#include <sys/resource.h>
+
 #pragma GCC diagnostic ignored "-Wunused-function"
 #define FIVEED_HEADLESS 1
 #include "base/5ed_base.cpp"
@@ -197,6 +199,33 @@ scenario_save(void){
     keys({"Z", "ctrl+s"});
     CHECK(file_becomes(work + "/hello.txt", "Zabc\n"), "hello.txt holds '%s'", read_text(work + "/hello.txt").c_str());
     CHECK(!headless_closed, "the app ended after the keys");
+
+    std::string path = work + "/hello.txt";
+    CHECK(chmod(path.c_str(), 0750) == 0, "could not set file permissions");
+    keys({"Y"});
+    struct rlimit before = {};
+    if (getrlimit(RLIMIT_FSIZE, &before) != 0){
+        CHECK(false, "could not get the file size limit");
+        return;
+    }
+    struct rlimit limited = before;
+    limited.rlim_cur = 4;
+    if (setrlimit(RLIMIT_FSIZE, &limited) != 0){
+        CHECK(false, "could not set the file size limit");
+        return;
+    }
+    auto old_handler = signal(SIGXFSZ, SIG_IGN);
+    keys({"ctrl+s"});
+    CHECK(setrlimit(RLIMIT_FSIZE, &before) == 0, "could not restore the file size limit");
+    signal(SIGXFSZ, old_handler);
+    CHECK(read_text(path) == "Zabc\n", "a failed save changed the file to '%s'", read_text(path).c_str());
+    CHECK(buffer_text(path) == "ZYabc\n", "a failed save lost the local edit");
+
+    keys({"ctrl+s"});
+    CHECK(file_becomes(path, "ZYabc\n"), "retry did not save the edit");
+    struct stat attributes = {};
+    CHECK(stat(path.c_str(), &attributes) == 0 && (attributes.st_mode & 0777) == 0750,
+          "the replacement lost the existing file permissions");
 }
 
 internal void
