@@ -49,6 +49,29 @@ A theme can also set the size of things. Each entry is a whole number (pixels, u
 
 The three rows whose default is a config key (`style_list_roundness`, `style_cursor_roundness`, `style_mark_thickness`) have no value of their own. A theme that sets one replaces the config value; a theme that does not leaves the config in use. The cursor shape is for the 5ed mode; the notepad mode keeps its thin bar.
 
+## Shaders
+
+A theme can change how the frame is drawn with GLSL shaders. Put them in a folder with the name of the theme file, next to the theme file: for `themes/night.5ed` the folder is `themes/night/`. There are two files, and each is optional:
+
+- `post.frag` is a pass over the finished frame. 5ed draws the frame into a texture and your shader draws that texture to the window, so it can tint, blur, darken the corners and so on.
+- `ui.frag` replaces the fragment shader that draws rectangles and text. Start from the copy of the plain one in the `shaders` folder of the 5ed files (see [Getting started](getting-started.md#where-files-live)) and change it.
+
+Each file is a whole GLSL 3.30 core source with its own `#version 330 core` line, so the line numbers in an error message are the lines of the file. `shaders/post-grayscale.frag` and `shaders/post-vignette.frag` are examples of `post.frag`.
+
+A `post.frag` gets these:
+
+| Name | What it is |
+| --- | --- |
+| `uniform sampler2D frame` | The finished frame |
+| `uniform vec2 size` | The size of the frame in pixels |
+| `uniform float time` | Seconds since 5ed started |
+| `in vec2 uv` | The place in the frame: 0,0 is the bottom left and 1,1 is the top right |
+| `out vec4 out_color` | The color to draw there |
+
+A shader sees nothing else: it cannot read files or the state of the editor. The inputs of a `ui.frag` are the ones in `shaders/ui.frag`.
+
+The shaders are read when the theme is loaded, and again each time the theme file is saved. Saving only a shader file does not reload it. A shader that does not compile is dropped and the plain look is used; `*messages*` gets the file name and the message of the driver. Without a `post.frag` nothing is drawn into a texture, so a theme with no shaders costs nothing.
+
 ## Version
 
 A theme can start with `version(1);`. A theme with no version line is version 1. A theme with a higher number than this 5ed reads is not loaded: `*messages*` says which version the theme is and which this 5ed reads.

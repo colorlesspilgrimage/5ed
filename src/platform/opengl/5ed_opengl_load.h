@@ -48,7 +48,15 @@
     M(glVertexAttribIPointer, void, (GLuint index, GLint size, GLenum type, GLsizei stride, const void *pointer)); \
     M(glUniform2f, void, (GLint location, GLfloat v0, GLfloat v1)); \
     M(glUniformMatrix2fv, void, (GLint location, GLsizei count, GLboolean transpose, const GLfloat *value)); \
-    M(glUniform1i, void, (GLint location, GLint v0));
+    M(glUniform1i, void, (GLint location, GLint v0)); \
+    M(glUniform1f, void, (GLint location, GLfloat v0)); \
+    M(glDeleteProgram, void, (GLuint program)); \
+    M(glDetachShader, void, (GLuint program, GLuint shader)); \
+    M(glGenFramebuffers, void, (GLsizei n, GLuint *framebuffers)); \
+    M(glBindFramebuffer, void, (GLenum target, GLuint framebuffer)); \
+    M(glDeleteFramebuffers, void, (GLsizei n, const GLuint *framebuffers)); \
+    M(glFramebufferTexture2D, void, (GLenum target, GLenum attachment, GLenum textarget, GLuint texture, GLint level)); \
+    M(glCheckFramebufferStatus, GLenum, (GLenum target));
 
 FIVEED_GL_OPTIONAL(FIVEED_GL_PTR)
 FIVEED_GL_REQUIRED(FIVEED_GL_PTR)
@@ -117,5 +125,13 @@ linux_gl_clear_procs(void){
 #define glUniform2f fiveed_glUniform2f
 #define glUniformMatrix2fv fiveed_glUniformMatrix2fv
 #define glUniform1i fiveed_glUniform1i
+#define glUniform1f fiveed_glUniform1f
+#define glDeleteProgram fiveed_glDeleteProgram
+#define glDetachShader fiveed_glDetachShader
+#define glGenFramebuffers fiveed_glGenFramebuffers
+#define glBindFramebuffer fiveed_glBindFramebuffer
+#define glDeleteFramebuffers fiveed_glDeleteFramebuffers
+#define glFramebufferTexture2D fiveed_glFramebufferTexture2D
+#define glCheckFramebufferStatus fiveed_glCheckFramebufferStatus
 
 #endif

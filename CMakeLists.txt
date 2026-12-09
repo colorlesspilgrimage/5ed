@@ -380,6 +380,10 @@ add_executable(test_opengl_context EXCLUDE_FROM_ALL
     src/platform/linux/tests/5ed_gl_context_attribs_test.cpp)
 target_link_libraries(test_opengl_context PRIVATE 5ed_common PkgConfig::FIVEED_WL)
 
+# Compiles the shaders of 5ed and the shipped ones with the driver, with no window.
+add_executable(test_shaders EXCLUDE_FROM_ALL src/platform/linux/tests/5ed_shader_test.cpp)
+target_link_libraries(test_shaders PRIVATE 5ed_common PkgConfig::FIVEED_WL OpenGL::OpenGL)
+
 # Checks the generated icon array against the checked-in header it replaced.
 add_executable(test_icon EXCLUDE_FROM_ALL src/platform/linux/tests/5ed_icon_test.cpp)
 target_include_directories(test_icon PRIVATE ${CMAKE_BINARY_DIR}/generated)
@@ -448,7 +452,7 @@ if(FIVEED_SANITIZE)
 endif()
 
 if(FIVEED_GUI)
-    add_dependencies(build-tests 5ed test_opengl_context test_icon test_keysym test_xkb wlpointer wl_keys)
+    add_dependencies(build-tests 5ed test_opengl_context test_shaders test_icon test_keysym test_xkb wlpointer wl_keys)
     # GUI smoke tests: they start 5ed in a headless Wayland compositor (sway, or weston for the
     # first one) and send keys and pointer events with the virtual keyboard and pointer protocols
     # (wl_keys, wlpointer). Each is skipped (status 77) when the compositor is not installed.
@@ -469,6 +473,8 @@ if(FIVEED_GUI)
     add_test(NAME test-check-opengl
         COMMAND ${PROJECT_SOURCE_DIR}/scripts/test-check-opengl.sh ${PROJECT_SOURCE_DIR})
     add_test(NAME opengl-context COMMAND test_opengl_context)
+    add_test(NAME shaders COMMAND test_shaders ${PROJECT_SOURCE_DIR})
+    set_tests_properties(shaders PROPERTIES SKIP_RETURN_CODE 77)
     add_test(NAME icon COMMAND test_icon)
     add_test(NAME pty COMMAND test_pty)
     add_test(NAME keysym COMMAND test_keysym)

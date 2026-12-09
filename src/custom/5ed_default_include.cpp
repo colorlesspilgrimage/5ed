@@ -42,6 +42,7 @@
 #include "custom/5ed_default_framework_variables.cpp"
 #include "custom/5ed_default_colors.cpp"
 #include "custom/5ed_helper.cpp"
+#include "custom/5ed_theme_shaders.cpp"
 #include "custom/5ed_delta_rule.cpp"
 #include "custom/5ed_layout_rule.cpp"
 #include "custom/5ed_code_index.cpp"

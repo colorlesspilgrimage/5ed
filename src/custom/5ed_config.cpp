@@ -1263,18 +1263,15 @@ theme_reload_file(Application_Links *app, Color_Table_Node *first_node){
         }
     }
     print_message(app, push_u8_stringf(scratch, "%s: reloaded\n", path));
+    // The shaders are read again with the colors.
+    theme_shaders_tick(app, first_node, true);
     animate_in_n_milliseconds(app, 0);
 }
 
 function void
 theme_tick(Application_Links *app){
-    Color_Table_Node *active = 0;
-    for (Color_Table_Node *node = global_theme_list.first; node != 0; node = node->next){
-        if (node->path.size > 0 && node->table.arrays == active_color_table.arrays){
-            active = node;
-            break;
-        }
-    }
+    Color_Table_Node *active = theme_active_node();
+    theme_shaders_tick(app, active, false);
     if (active == 0){
         if (theme_watch.active){
             system_dirwatch_close(&theme_watch);
