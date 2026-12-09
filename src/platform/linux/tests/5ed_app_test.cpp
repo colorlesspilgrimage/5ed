@@ -633,6 +633,9 @@ scenario_save_to_query(void){
     CHECK(read_text(work + "/a.txt") == "abc\n", "a.txt changed");
     CHECK(buffer_becomes(work + "/b.txt", "abc\n"), "the editor shows '%s' for b.txt", buffer_text(work + "/b.txt").c_str());
     CHECK(buffer_text(work + "/a.txt").empty(), "the buffer of a.txt is still open");
+
+    write_text(work + "/b.txt", "first external change\n");
+    CHECK(buffer_becomes(work + "/b.txt", "first external change\n"), "the first external change after Save As was not reloaded");
 }
 
 internal void
