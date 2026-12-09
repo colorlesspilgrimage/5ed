@@ -423,13 +423,17 @@ buffer_get_pos_range_from_line_number(Gap_Buffer *buffer, i64 line_number){
 }
 
 internal i64
-buffer_get_first_pos_from_line_number(Gap_Buffer *buffer, i64 line_number){
+buffer_get_pos_from_line_number(Gap_Buffer *buffer, i64 line_number, b32 last){
     i64 result = 0;
+    i64 limit = buffer->line_start_count - (last ? 1 : 0);
     if (line_number < 1){
         result = 0;
     }
-    else if (line_number >= buffer->line_start_count){
+    else if (line_number >= limit){
         result = buffer_size(buffer);
+    }
+    else if (last){
+        result = buffer->line_starts[line_number] - 1;
     }
     else{
         result = buffer->line_starts[line_number - 1];
@@ -438,18 +442,13 @@ buffer_get_first_pos_from_line_number(Gap_Buffer *buffer, i64 line_number){
 }
 
 internal i64
+buffer_get_first_pos_from_line_number(Gap_Buffer *buffer, i64 line_number){
+    return(buffer_get_pos_from_line_number(buffer, line_number, false));
+}
+
+internal i64
 buffer_get_last_pos_from_line_number(Gap_Buffer *buffer, i64 line_number){
-    i64 result = 0;
-    if (line_number < 1){
-        result = 0;
-    }
-    else if (line_number >= buffer->line_start_count - 1){
-        result = buffer_size(buffer);
-    }
-    else{
-        result = buffer->line_starts[line_number] - 1;
-    }
-    return(result);
+    return(buffer_get_pos_from_line_number(buffer, line_number, true));
 }
 
 internal Buffer_Cursor

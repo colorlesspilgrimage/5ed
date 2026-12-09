@@ -624,6 +624,63 @@ scenario_theme_reload(void){
     CHECK(headless_wait_until([&](){ return(theme_style(style_panel_border, 0, 16, 3) == 12); }, 5000), "style_panel_border is %d", theme_style(style_panel_border, 0, 16, 3));
 }
 
+internal void
+scenario_save_to_query(void){
+    write_text(work + "/a.txt", "abc\n");
+    start(work, "a.txt");
+    keys({"alt+x", "type:save_to_query", "Return", "type:b.txt", "Return"});
+    CHECK(file_becomes(work + "/b.txt", "abc\n"), "b.txt holds '%s'", read_text(work + "/b.txt").c_str());
+    CHECK(read_text(work + "/a.txt") == "abc\n", "a.txt changed");
+    CHECK(buffer_becomes(work + "/b.txt", "abc\n"), "the editor shows '%s' for b.txt", buffer_text(work + "/b.txt").c_str());
+    CHECK(buffer_text(work + "/a.txt").empty(), "the buffer of a.txt is still open");
+}
+
+internal void
+scenario_rename_file_query(void){
+    write_text(work + "/r.txt", "abc\n");
+    start(work, "r.txt");
+    keys({"alt+x", "type:rename_file_query", "Return", "type:s.txt", "Return"});
+    CHECK(file_becomes(work + "/s.txt", "abc\n"), "s.txt holds '%s'", read_text(work + "/s.txt").c_str());
+    CHECK(headless_wait_until([&](){ return(access((work + "/r.txt").c_str(), F_OK) != 0); }, 5000), "r.txt is still on disk");
+    CHECK(buffer_becomes(work + "/s.txt", "abc\n"), "the editor shows '%s' for s.txt", buffer_text(work + "/s.txt").c_str());
+}
+
+internal std::vector<View_ID>
+views_in_order(void){
+    Application_Links app = test_app_links();
+    std::vector<View_ID> result;
+    for (View_ID view = get_view_next(&app, 0, Access_Always); view != 0; view = get_view_next(&app, view, Access_Always)){
+        if (!view_get_is_passive(&app, view)){
+            result.push_back(view);
+        }
+    }
+    return(result);
+}
+
+internal void
+scenario_panels(void){
+    write_text(work + "/a.txt", "abc\n");
+    start(work, "a.txt");
+    keys({"alt+x", "type:open_panel_vsplit", "Return", "alt+x", "type:open_panel_vsplit", "Return"});
+    Application_Links app = test_app_links();
+    std::vector<View_ID> views = views_in_order();
+    CHECK(views.size() >= 3, "there are %zu primary views, expected at least 3", views.size());
+    if (views.size() >= 3){
+        size_t n = views.size();
+        view_set_active(&app, views[0]);
+        keys({"alt+x", "type:change_active_panel", "Return"});
+        CHECK(get_active_view(&app, Access_Always) == views[1], "change_active_panel did not go to the next panel");
+        for (size_t i = 1; i < n; i += 1){
+            keys({"alt+x", "type:change_active_panel", "Return"});
+        }
+        CHECK(get_active_view(&app, Access_Always) == views[0], "change_active_panel did not loop to the first panel");
+        keys({"alt+x", "type:change_active_panel_backwards", "Return"});
+        CHECK(get_active_view(&app, Access_Always) == views[n - 1], "change_active_panel_backwards did not loop to the last panel");
+        keys({"alt+x", "type:change_active_panel_backwards", "Return"});
+        CHECK(get_active_view(&app, Access_Always) == views[n - 2], "change_active_panel_backwards did not go to the previous panel");
+    }
+}
+
 struct Scenario{
     const char *name;
     void (*run)(void);
@@ -651,6 +708,9 @@ global Scenario scenarios[] = {
     {"agent_mouse", scenario_agent_mouse},
     {"agent_select", scenario_agent_select},
     {"theme_reload", scenario_theme_reload},
+    {"save_to_query", scenario_save_to_query},
+    {"rename_file_query", scenario_rename_file_query},
+    {"panels", scenario_panels},
 };
 
 int

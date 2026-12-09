@@ -176,62 +176,39 @@ token_it_dec_all(Token_Iterator_Array *it){
     return(result);
 }
 
-b32
-token_it_inc_non_whitespace(Token_Iterator_Array *it){
+function b32
+token_it_move(Token_Iterator_Array *it, Scan_Direction direction, b32 skip_comments){
     b32 result = false;
     repeat:
-    if (token_it_inc_all(it)){
+    if (direction == Scan_Backward ? token_it_dec_all(it) : token_it_inc_all(it)){
         Token *token = token_it_read(it);
-        if (token != 0 && token->kind == TokenBaseKind_Whitespace){
+        if (token != 0 && (token->kind == TokenBaseKind_Whitespace ||
+                           (skip_comments && token->kind == TokenBaseKind_Comment))){
             goto repeat;
         }
         result = true;
     }
     return(result);
+}
+
+b32
+token_it_inc_non_whitespace(Token_Iterator_Array *it){
+    return(token_it_move(it, Scan_Forward, false));
 }
 
 b32
 token_it_dec_non_whitespace(Token_Iterator_Array *it){
-    b32 result = false;
-    repeat:
-    if (token_it_dec_all(it)){
-        Token *token = token_it_read(it);
-        if (token != 0 && token->kind == TokenBaseKind_Whitespace){
-            goto repeat;
-        }
-        result = true;
-    }
-    return(result);
+    return(token_it_move(it, Scan_Backward, false));
 }
 
 b32
 token_it_inc(Token_Iterator_Array *it){
-    b32 result = false;
-    repeat:
-    if (token_it_inc_all(it)){
-        Token *token = token_it_read(it);
-        if (token != 0 && (token->kind == TokenBaseKind_Whitespace ||
-                           token->kind == TokenBaseKind_Comment)){
-            goto repeat;
-        }
-        result = true;
-    }
-    return(result);
+    return(token_it_move(it, Scan_Forward, true));
 }
 
 b32
 token_it_dec(Token_Iterator_Array *it){
-    b32 result = false;
-    repeat:
-    if (token_it_dec_all(it)){
-        Token *token = token_it_read(it);
-        if (token != 0 && (token->kind == TokenBaseKind_Whitespace ||
-                           token->kind == TokenBaseKind_Comment)){
-            goto repeat;
-        }
-        result = true;
-    }
-    return(result);
+    return(token_it_move(it, Scan_Backward, true));
 }
 
 Token_Iterator_List

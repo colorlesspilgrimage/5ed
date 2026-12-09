@@ -354,19 +354,26 @@ file_pos_at_relative_xy(Thread_Context *tctx, Models *models, Editing_File *file
     return(layout_nearest_pos_to_xy(line, relative_xy));
 }
 
-internal Rect_f32
-file_relative_box_of_pos(Thread_Context *tctx, Models *models, Editing_File *file,
-                         Layout_Function *layout_func, f32 width, Face *face,
-                         i64 base_line, i64 pos){
+function Rect_f32
+file_box_of_pos(Thread_Context *tctx, Models *models, Editing_File *file,
+                Layout_Function *layout_func, f32 width, Face *face,
+                i64 base_line, i64 pos, b32 padded){
     i64 line_number = buffer_get_line_index(&file->state.buffer, pos) + 1;
     Layout_Item_List line = file_get_line_layout(tctx, models, file, layout_func, width, face, line_number);
-    Rect_f32 result = layout_box_of_pos(line, pos);
+    Rect_f32 result = padded ? layout_padded_box_of_pos(line, pos) : layout_box_of_pos(line, pos);
 
     f32 y_difference = file_line_y_difference(tctx, models, file, layout_func, width, face, line_number, base_line);
     result.y0 += y_difference;
     result.y1 += y_difference;
 
     return(result);
+}
+
+internal Rect_f32
+file_relative_box_of_pos(Thread_Context *tctx, Models *models, Editing_File *file,
+                         Layout_Function *layout_func, f32 width, Face *face,
+                         i64 base_line, i64 pos){
+    return(file_box_of_pos(tctx, models, file, layout_func, width, face, base_line, pos, false));
 }
 
 function Vec2_f32
@@ -381,15 +388,7 @@ function Rect_f32
 file_padded_box_of_pos(Thread_Context *tctx, Models *models, Editing_File *file,
                        Layout_Function *layout_func, f32 width, Face *face,
                        i64 base_line, i64 pos){
-    i64 line_number = buffer_get_line_index(&file->state.buffer, pos) + 1;
-    Layout_Item_List line = file_get_line_layout(tctx, models, file, layout_func, width, face, line_number);
-    Rect_f32 result = layout_padded_box_of_pos(line, pos);
-
-    f32 y_difference = file_line_y_difference(tctx, models, file, layout_func, width, face, line_number, base_line);
-    result.y0 += y_difference;
-    result.y1 += y_difference;
-
-    return(result);
+    return(file_box_of_pos(tctx, models, file, layout_func, width, face, base_line, pos, true));
 }
 
 internal Buffer_Point

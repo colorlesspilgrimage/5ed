@@ -1164,67 +1164,61 @@ CUSTOM_COMMAND_SIG(delete_file_query)
     }
 }
 
-CUSTOM_COMMAND_SIG(save_to_query)
-{
+function void
+save_under_new_name(Application_Links *app, b32 rename){
     View_ID view = get_active_view(app, Access_Always);
     Buffer_ID buffer = view_get_buffer(app, view, Access_Always);
 
     Scratch_Block scratch(app);
-    Query_Bar_Group group(app);
-    String_Const_u8 buffer_name = push_buffer_unique_name(app, scratch, buffer);
 
+    String_Const_u8 file_name = {};
+    if (rename){
+        file_name = push_buffer_file_name(app, scratch, buffer);
+        if (file_name.size == 0){
+            return;
+        }
+    }
+
+    Query_Bar_Group group(app);
     u8 name_space[4096];
     Query_Bar bar = {};
-    bar.prompt = push_u8_stringf(scratch, "Save '%.*s' to: ", string_expand(buffer_name));
+    if (rename){
+        bar.prompt = push_u8_stringf(scratch, "Rename '%.*s' to: ", string_expand(string_front_of_path(file_name)));
+    }
+    else{
+        String_Const_u8 buffer_name = push_buffer_unique_name(app, scratch, buffer);
+        bar.prompt = push_u8_stringf(scratch, "Save '%.*s' to: ", string_expand(buffer_name));
+    }
     bar.string = SCu8(name_space, (u64)0);
     bar.string_capacity = sizeof(name_space);
-    if (query_user_string(app, &bar)){
-        if (bar.string.size != 0){
-            List_String_Const_u8 new_file_name_list = {};
-            string_list_push(scratch, &new_file_name_list, push_hot_directory(app, scratch));
-            string_list_push(scratch, &new_file_name_list, bar.string);
-            String_Const_u8 new_file_name = string_list_flatten(scratch, new_file_name_list);
-            if (buffer_save(app, buffer, new_file_name, BufferSave_IgnoreDirtyFlag)){
-                Buffer_ID new_buffer = create_buffer(app, new_file_name, BufferCreate_NeverNew|BufferCreate_JustChangedFile);
-                if (new_buffer != 0 && new_buffer != buffer){
-                    buffer_kill(app, buffer, BufferKill_AlwaysKill);
-                    view_set_buffer(app, view, new_buffer, 0);
+    if (query_user_string(app, &bar) && bar.string.size != 0){
+        List_String_Const_u8 new_file_name_list = {};
+        string_list_push(scratch, &new_file_name_list, rename ? string_remove_front_of_path(file_name) : push_hot_directory(app, scratch));
+        string_list_push(scratch, &new_file_name_list, bar.string);
+        String_Const_u8 new_file_name = string_list_flatten(scratch, new_file_name_list, rename ? StringFill_NullTerminate : StringFill_NoTerminate);
+        if (buffer_save(app, buffer, new_file_name, BufferSave_IgnoreDirtyFlag)){
+            Buffer_ID new_buffer = create_buffer(app, new_file_name, BufferCreate_NeverNew|BufferCreate_JustChangedFile);
+            if (new_buffer != 0 && new_buffer != buffer){
+                if (rename){
+                    delete_file_base(app, file_name, buffer);
                 }
+                else{
+                    buffer_kill(app, buffer, BufferKill_AlwaysKill);
+                }
+                view_set_buffer(app, view, new_buffer, 0);
             }
         }
     }
 }
 
+CUSTOM_COMMAND_SIG(save_to_query)
+{
+    save_under_new_name(app, false);
+}
+
 CUSTOM_COMMAND_SIG(rename_file_query)
 {
-    View_ID view = get_active_view(app, Access_Always);
-    Buffer_ID buffer = view_get_buffer(app, view, Access_Always);
-
-    Scratch_Block scratch(app);
-
-    String_Const_u8 file_name = push_buffer_file_name(app, scratch, buffer);
-    if (file_name.size > 0){
-        Query_Bar_Group group(app);
-        String_Const_u8 front = string_front_of_path(file_name);
-        u8 name_space[4096];
-        Query_Bar bar = {};
-        bar.prompt = push_u8_stringf(scratch, "Rename '%.*s' to: ", string_expand(front));
-        bar.string = SCu8(name_space, (u64)0);
-        bar.string_capacity = sizeof(name_space);
-        if (query_user_string(app, &bar) && bar.string.size != 0){
-            List_String_Const_u8 new_file_name_list = {};
-            string_list_push(scratch, &new_file_name_list, string_remove_front_of_path(file_name));
-            string_list_push(scratch, &new_file_name_list, bar.string);
-            String_Const_u8 new_file_name = string_list_flatten(scratch, new_file_name_list, StringFill_NullTerminate);
-            if (buffer_save(app, buffer, new_file_name, BufferSave_IgnoreDirtyFlag)){
-                Buffer_ID new_buffer = create_buffer(app, new_file_name, BufferCreate_NeverNew|BufferCreate_JustChangedFile);
-                if (new_buffer != 0 && new_buffer != buffer){
-                    delete_file_base(app, file_name, buffer);
-                    view_set_buffer(app, view, new_buffer, 0);
-                }
-            }
-        }
-    }
+    save_under_new_name(app, true);
 }
 
 CUSTOM_COMMAND_SIG(make_directory_query)

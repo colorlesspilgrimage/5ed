@@ -266,6 +266,38 @@ test_token_lookup(void){
     linalloc_clear(&lexed.arena);
 }
 
+function std::string
+walk_tokens(Lexed *lexed, b32 (*move)(Token_Iterator_Array*), b32 from_end){
+    Token_Array array = {};
+    array.tokens = &lexed->tokens[0];
+    array.count = (i64)lexed->tokens.size();
+    array.max = array.count;
+    Token_Iterator_Array it = token_iterator_index(0, &array, from_end ? array.count - 1 : 0);
+    std::string result;
+    for (;;){
+        Token *token = token_it_read(&it);
+        result += "[" + lexeme(lexed, token) + "]";
+        if (!move(&it)){
+            break;
+        }
+    }
+    result += "@" + std::to_string(token_it_index(&it));
+    return(result);
+}
+
+function void
+test_token_iterators(void){
+    Lexed lexed = {};
+    lex(&lexed, "a /*c*/ b // d\nc");
+    CHECK(walk_tokens(&lexed, token_it_inc_all, false) == "[a][ ][/*c*/][ ][b][ ][// d][\n][c][]@9", "inc_all: %s", walk_tokens(&lexed, token_it_inc_all, false).c_str());
+    CHECK(walk_tokens(&lexed, token_it_inc, false) == "[a][b][c][]@9", "inc: %s", walk_tokens(&lexed, token_it_inc, false).c_str());
+    CHECK(walk_tokens(&lexed, token_it_inc_non_whitespace, false) == "[a][/*c*/][b][// d][c][]@9", "inc_non_whitespace: %s", walk_tokens(&lexed, token_it_inc_non_whitespace, false).c_str());
+    CHECK(walk_tokens(&lexed, token_it_dec_all, true) == "[][c][\n][// d][ ][b][ ][/*c*/][ ][a]@0", "dec_all: %s", walk_tokens(&lexed, token_it_dec_all, true).c_str());
+    CHECK(walk_tokens(&lexed, token_it_dec, true) == "[][c][b][a]@0", "dec: %s", walk_tokens(&lexed, token_it_dec, true).c_str());
+    CHECK(walk_tokens(&lexed, token_it_dec_non_whitespace, true) == "[][c][// d][b][/*c*/][a]@0", "dec_non_whitespace: %s", walk_tokens(&lexed, token_it_dec_non_whitespace, true).c_str());
+    linalloc_clear(&lexed.arena);
+}
+
 function void
 test_random_input(u64 seed, i32 rounds){
     const char alphabet[] = "abz09_ \t\n\r#<>(){}[];,.+-*/%&|^!~=?:\"'\\@$`xX.eE";
@@ -302,6 +334,7 @@ main(int argc, char **argv){
     test_edge_inputs();
     test_resumable();
     test_token_lookup();
+    test_token_iterators();
     test_random_input(1, 300);
     test_random_input(7, 300);
     if (fail_count == 0){

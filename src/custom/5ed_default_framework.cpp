@@ -161,10 +161,10 @@ open_build_footer_panel(Application_Links *app){
 }
 
 function View_ID
-get_next_view_looped_primary_panels(Application_Links *app, View_ID start_view_id, Access_Flag access){
+get_view_looped_primary_panels(Application_Links *app, View_ID start_view_id, Access_Flag access, Scan_Direction direction){
     View_ID view_id = start_view_id;
     do{
-        view_id = get_next_view_looped_all_panels(app, view_id, access);
+        view_id = get_view_looped_all_panels(app, view_id, access, direction);
         if (!view_get_is_passive(app, view_id)){
             break;
         }
@@ -173,15 +173,13 @@ get_next_view_looped_primary_panels(Application_Links *app, View_ID start_view_i
 }
 
 function View_ID
+get_next_view_looped_primary_panels(Application_Links *app, View_ID start_view_id, Access_Flag access){
+    return(get_view_looped_primary_panels(app, start_view_id, access, Scan_Forward));
+}
+
+function View_ID
 get_prev_view_looped_primary_panels(Application_Links *app, View_ID start_view_id, Access_Flag access){
-    View_ID view_id = start_view_id;
-    do{
-        view_id = get_prev_view_looped_all_panels(app, view_id, access);
-        if (!view_get_is_passive(app, view_id)){
-            break;
-        }
-    }while(view_id != start_view_id);
-    return(view_id);
+    return(get_view_looped_primary_panels(app, start_view_id, access, Scan_Backward));
 }
 
 function View_ID

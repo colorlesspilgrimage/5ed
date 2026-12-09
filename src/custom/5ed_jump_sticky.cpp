@@ -307,32 +307,29 @@ get_is_sub_error_from_list(Application_Links *app, Marker_List *list, i32 index)
 }
 
 internal i32
-get_index_nearest_from_list(Application_Links *app, Marker_List *list, i64 line){
-    i32 result = -1;
-    if (list != 0){
-        Scratch_Block scratch(app);
-        Sticky_Jump_Stored *stored = get_all_stored_jumps_from_list(app, scratch, list);
-        if (stored != 0){
-            result = binary_search((i64*)&stored->list_line, sizeof(*stored), list->jump_count, line);
-        }
-    }
-    return(result);
-}
-
-internal i32
-get_index_exact_from_list(Application_Links *app, Marker_List *list, i64 line){
+get_index_from_list(Application_Links *app, Marker_List *list, i64 line, b32 exact){
     i32 result = -1;
     if (list != 0){
         Scratch_Block scratch(app);
         Sticky_Jump_Stored *stored = get_all_stored_jumps_from_list(app, scratch, list);
         if (stored != 0){
             i32 index = binary_search((i64*)&stored->list_line, sizeof(*stored), list->jump_count, line);
-            if (stored[index].list_line == line){
+            if (!exact || stored[index].list_line == line){
                 result = index;
             }
         }
     }
     return(result);
+}
+
+internal i32
+get_index_nearest_from_list(Application_Links *app, Marker_List *list, i64 line){
+    return(get_index_from_list(app, list, line, false));
+}
+
+internal i32
+get_index_exact_from_list(Application_Links *app, Marker_List *list, i64 line){
+    return(get_index_from_list(app, list, line, true));
 }
 
 internal void
