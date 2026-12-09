@@ -31,26 +31,63 @@ result = Ii64(nest->close.min + shift, nest->close.max + shift);
 return(result);
 }
 
-// TODO(allen): accelerator for these nest lookups?
-// Looks like the only one I ever actually use is the file one, not the array one.
+// The summary of a block: the least open.max and the greatest close.min of its nests, as stored.
+function void
+code_index_summary_start(Code_Index_Block_Summary *block){
+block->min_open_max = max_i64;
+block->max_close_min = min_i64;
+block->has_unclosed = false;
+}
+
+function void
+code_index_summary_add(Code_Index_Block_Summary *block, Code_Index_Nest *nest){
+if (nest->open.max < block->min_open_max){
+block->min_open_max = nest->open.max;
+}
+if (nest->is_closed){
+if (nest->close.min > block->max_close_min){
+block->max_close_min = nest->close.min;
+}
+}
+else{
+block->has_unclosed = true;
+}
+}
+
+function b32
+code_index_nest_holds(Code_Index_Nest *nest, i64 shift, i64 pos){
+i64 close_min = (nest->is_closed)?(nest->close.min + shift):nest->close.min;
+return(nest->open.max + shift <= pos && pos <= close_min);
+}
+
+// The first nest of the array, in order, with open.max <= pos <= close.min.
 // shift is the sum of the sub_shift of the nests above the array.
 function Code_Index_Nest*
 code_index_get_nest_(Code_Index_Nest_Ptr_Array *array, i64 shift, i64 pos){
 Code_Index_Nest *result = 0;
 i32 count = array->count;
 Code_Index_Nest **nest_ptrs = array->ptrs;
-for (i32 i = 0; i < count; i += 1){
+for (i32 first = 0; first < count && result == 0; first += CODE_INDEX_BLOCK){
+if (array->blocks != 0){
+Code_Index_Block_Summary *block = &array->blocks[first/CODE_INDEX_BLOCK];
+if (block->min_open_max + shift > pos){
+continue;
+}
+if (!block->has_unclosed && block->max_close_min + shift < pos){
+continue;
+}
+}
+i32 end = first + CODE_INDEX_BLOCK;
+if (end > count){
+end = count;
+}
+for (i32 i = first; i < end; i += 1){
 Code_Index_Nest *nest = nest_ptrs[i];
-i64 close_min = (nest->is_closed)?(nest->close.min + shift):nest->close.min;
-if (nest->open.max + shift <= pos && pos <= close_min){
+if (code_index_nest_holds(nest, shift, pos)){
 Code_Index_Nest *sub_nest = code_index_get_nest_(&nest->nest_array, shift + nest->sub_shift, pos);
-if (sub_nest != 0){
-result = sub_nest;
-}
-else{
-result = nest;
-}
+result = (sub_nest != 0)?sub_nest:nest;
 break;
+}
 }
 }
 return(result);
@@ -115,6 +152,17 @@ for (Code_Index_Nest *node = list->first;
      node = node->next){
 array.ptrs[counter] = node;
 counter += 1;
+}
+if (array.count >= 2*CODE_INDEX_BLOCK){
+i32 block_count = (array.count + CODE_INDEX_BLOCK - 1)/CODE_INDEX_BLOCK;
+array.blocks = push_array_zero(arena, Code_Index_Block_Summary, block_count);
+for (i32 i = 0; i < array.count; i += 1){
+Code_Index_Block_Summary *block = &array.blocks[i/CODE_INDEX_BLOCK];
+if (i%CODE_INDEX_BLOCK == 0){
+code_index_summary_start(block);
+}
+code_index_summary_add(block, array.ptrs[i]);
+}
 }
 return(array);
 }
@@ -241,9 +289,9 @@ Code_Index_Nest **nest_ptr = array->ptrs;
 for (i32 i = 0; i < count; i += 1, nest_ptr += 1){
 Code_Index_Nest *nest = *nest_ptr;
 if (nest->is_closed && nest->close.max + shift < old_range.min){
-continue;
+// Wholly before the edit: nothing changes.
 }
-if (nest->open.min + shift >= old_range.max){
+else if (nest->open.min + shift >= old_range.max){
 nest->open.min += moved;
 nest->open.max += moved;
 if (nest->is_closed){
@@ -251,8 +299,8 @@ nest->close.min += moved;
 nest->close.max += moved;
 }
 nest->sub_shift += moved;
-continue;
 }
+else{
 index_shift(&nest->open.min, shift, old_range, new_size);
 index_shift(&nest->open.max, shift, old_range, new_size);
 if (nest->is_closed){
@@ -260,6 +308,14 @@ index_shift(&nest->close.min, shift, old_range, new_size);
 index_shift(&nest->close.max, shift, old_range, new_size);
 }
 code_index_shift(&nest->nest_array, shift + nest->sub_shift, old_range, new_size);
+}
+if (array->blocks != 0){
+Code_Index_Block_Summary *block = &array->blocks[i/CODE_INDEX_BLOCK];
+if (i%CODE_INDEX_BLOCK == 0){
+code_index_summary_start(block);
+}
+code_index_summary_add(block, nest);
+}
 }
 }
 

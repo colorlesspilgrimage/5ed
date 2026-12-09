@@ -9,9 +9,21 @@ struct Code_Index_Nest_List{
     i32 count;
 };
 
+// A long array has a summary of each block of CODE_INDEX_BLOCK nests, so that a lookup
+// skips the blocks that cannot hold the position without reading their nests (the nests
+// are scattered in memory). The summary is of the stored positions, not shifted by the
+// sub_shift of the nests above. It is made with the array and kept by code_index_shift.
+#define CODE_INDEX_BLOCK 16
+struct Code_Index_Block_Summary{
+    i64 min_open_max;
+    i64 max_close_min;
+    b32 has_unclosed;
+};
+
 struct Code_Index_Nest_Ptr_Array{
     struct Code_Index_Nest **ptrs;
     i32 count;
+    Code_Index_Block_Summary *blocks;
 };
 
 typedef i32 Code_Index_Nest_Kind;
