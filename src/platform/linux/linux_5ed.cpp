@@ -469,8 +469,8 @@ linux_epoll_init(void) {
     struct epoll_event e = {};
     e.events = EPOLLIN | EPOLLET;
 
-    linuxvars.step_timer_fd = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK);
-    linuxvars.epoll = epoll_create(16);
+    linuxvars.step_timer_fd = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
+    linuxvars.epoll = epoll_create1(EPOLL_CLOEXEC);
 
     e.data.ptr = &epoll_tag_window;
     epoll_ctl(linuxvars.epoll, EPOLL_CTL_ADD, window_event_fd(), &e);

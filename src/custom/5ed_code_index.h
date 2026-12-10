@@ -105,6 +105,8 @@ struct Code_Index{
 typedef void Generic_Parse_Comment_Function(Application_Links *app, Arena *arena, Code_Index_File *index,
                                             Token *token, String_Const_u8 contents);
 
+global const i32 generic_parse_max_nest_depth = 256;
+
 struct Generic_Parse_State{
     Application_Links *app;
     Arena *arena;

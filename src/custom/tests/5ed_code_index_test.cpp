@@ -38,6 +38,54 @@ fnv1a(std::string &s){
     return(h);
 }
 
+function i32
+max_nest_depth(Code_Index_Nest_List *list){
+    i32 result = 0;
+    Code_Index_Nest *nest = list->first;
+    i32 depth = (nest != 0)?1:0;
+    for (;nest != 0;){
+        result = Max(result, depth);
+        if (nest->nest_list.first != 0){
+            nest = nest->nest_list.first;
+            depth += 1;
+            continue;
+        }
+        for (;nest != 0 && nest->next == 0;){
+            nest = nest->parent;
+            depth -= 1;
+        }
+        if (nest != 0){
+            nest = nest->next;
+        }
+    }
+    return(result);
+}
+
+function b32
+deep_nesting_is_bounded(Application_Links *app, const char *prefix, const char *unit, i32 count){
+    std::string text = prefix;
+    for (i32 i = 0; i < count; i += 1){
+        text += unit;
+    }
+    Arena arena = make_arena_system(KB(16));
+    String_Const_u8 contents = SCu8((u8*)text.data(), (u64)text.size());
+    Token_List list = lex_full_input_cpp(&arena, contents);
+    Token_Array tokens = token_array_from_list(&arena, &list);
+    Code_Index_File *index = push_array_zero(&arena, Code_Index_File, 1);
+    Generic_Parse_State state = {};
+    generic_parse_init(app, &arena, contents, &tokens, &state);
+    state.do_cpp_parse = true;
+    generic_parse_full_input_breaks(index, &state, max_i32);
+    i32 depth = max_nest_depth(&index->nest_list);
+    b32 result = (depth > 0 && depth <= generic_parse_max_nest_depth + 1 &&
+                  state.scope_counter == 0 && state.paren_counter == 0);
+    if (!result){
+        printf("FAIL: %d x '%s' after '%s' nests %d deep\n", count, unit, prefix, depth);
+    }
+    linalloc_clear(&arena);
+    return(result);
+}
+
 int
 main(int argc, char **argv){
     if (argc < 3){
@@ -47,6 +95,15 @@ main(int argc, char **argv){
     Application_Links app_value = golden_app_make();
     Application_Links *app = &app_value;
     default_framework_init(app);
+    b32 bounded = true;
+    bounded = deep_nesting_is_bounded(app, "", "{", 1000000) && bounded;
+    bounded = deep_nesting_is_bounded(app, "", "(", 1000000) && bounded;
+    bounded = deep_nesting_is_bounded(app, "", "{(", 500000) && bounded;
+    bounded = deep_nesting_is_bounded(app, "", "f(){", 250000) && bounded;
+    bounded = deep_nesting_is_bounded(app, "#define X ", "{(\\\n", 250000) && bounded;
+    if (!bounded){
+        return(1);
+    }
     std::string summary;
     std::string full;
     for (i32 i = 2; i < argc; i += 1){

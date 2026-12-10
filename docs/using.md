@@ -38,7 +38,7 @@ The window is split into **panels**. Each shows one **view** of a buffer. `Contr
 
 ## The build panel and jumps
 
-`Alt+M` (`build_in_build_panel`) looks for a `build.sh` or a `Makefile` in the directory of the current buffer and its parents, runs the first one it finds, and prints the output to `*compilation*` in a panel at the bottom. If the loaded [project](projects.md) defines commands, `F1` to `F16` run them instead of this search.
+`Alt+M` (`build_in_build_panel`) looks for a `build.sh` or a `Makefile` in the directory of the current buffer and its parents, runs the first one it finds, and prints the output to `*compilation*` in a panel at the bottom. It does not run a script that another user owns or can change; see [Projects](projects.md). If the loaded [project](projects.md) defines commands, `F1` to `F16` run them instead of this search.
 
 Lines of compiler output that look like `file:line` are **jumps**. `Alt+N` goes to the next one and `Alt+Shift+N` to the previous one. `Alt+Shift+M` goes to the first. The buffer gets highlights on the lines with errors (`use_error_highlight`). `Alt+.` makes the build panel active and `Alt+,` closes it. In a result list, or the build panel, `Return` goes to the jump under the cursor.
 

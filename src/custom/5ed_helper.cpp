@@ -1,3 +1,7 @@
+#include <limits.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
 #define scope_attachment(app,S,I,T) ((T*)managed_scope_get_attachment((app), (S), (I), sizeof(T)))
 #define set_custom_hook(app,ID,F) set_custom_hook((app),(ID),(Void_Func*)(F))
 
@@ -1515,6 +1519,58 @@ dump_file_handle(Arena *arena, FILE *file){
     return(result);
 }
 
+function b32
+file_search_owner_is_trusted(struct stat *info){
+    return(info->st_uid == geteuid() || info->st_uid == 0);
+}
+
+function b32
+file_search_writers_are_trusted(struct stat *info){
+    if (HasFlag(info->st_mode, S_IWOTH)){
+        return(false);
+    }
+    return(!HasFlag(info->st_mode, S_IWGRP) || info->st_gid == getegid());
+}
+
+function String_Const_u8
+file_search_untrusted_reason(String_Const_u8 full_path){
+    struct stat link_info = {};
+    if (lstat((char*)full_path.str, &link_info) != 0){
+        return(string_u8_litexpr("it cannot be read"));
+    }
+    if (S_ISLNK(link_info.st_mode) && !file_search_owner_is_trusted(&link_info)){
+        return(string_u8_litexpr("it is a link owned by another user"));
+    }
+    struct stat file_info = {};
+    if (stat((char*)full_path.str, &file_info) != 0){
+        return(string_u8_litexpr("it cannot be read"));
+    }
+    if (!file_search_owner_is_trusted(&file_info)){
+        return(string_u8_litexpr("it is owned by another user"));
+    }
+    if (!file_search_writers_are_trusted(&file_info)){
+        return(string_u8_litexpr("other users can change it"));
+    }
+    char dir[PATH_MAX];
+    String_Const_u8 dir_path = string_remove_last_folder(full_path);
+    if (dir_path.size == 0 || dir_path.size >= sizeof(dir)){
+        return(string_u8_litexpr("its folder cannot be checked"));
+    }
+    block_copy(dir, dir_path.str, dir_path.size);
+    dir[dir_path.size] = 0;
+    struct stat dir_info = {};
+    if (stat(dir, &dir_info) != 0){
+        return(string_u8_litexpr("its folder cannot be read"));
+    }
+    if (!file_search_owner_is_trusted(&dir_info)){
+        return(string_u8_litexpr("its folder is owned by another user"));
+    }
+    if (!HasFlag(dir_info.st_mode, S_ISVTX) && !file_search_writers_are_trusted(&dir_info)){
+        return(string_u8_litexpr("other users can replace it"));
+    }
+    return(SCu8());
+}
+
 function String_Const_u8
 push_file_search_up_path(Application_Links *app, Arena *arena, String_Const_u8 start_path, String_Const_u8 file_name){
     String_Const_u8 result = {};
@@ -1528,6 +1584,13 @@ push_file_search_up_path(Application_Links *app, Arena *arena, String_Const_u8 s
                                                     string_expand(path),
                                                     string_expand(file_name));
         if (file_exists(app, full_path)){
+            String_Const_u8 reason = file_search_untrusted_reason(full_path);
+            if (reason.size > 0){
+                print_message(app, push_u8_stringf(arena, "Ignoring %.*s: %.*s.\n",
+                                                   string_expand(full_path), string_expand(reason)));
+                end_temp(temp);
+                break;
+            }
             result = full_path;
             break;
         }
