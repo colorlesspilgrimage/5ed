@@ -1,5 +1,5 @@
-#define MAJOR 0
-#define MINOR 1
+#define MAJOR 1
+#define MINOR 0
 #define PATCH 0
 
 #define VN__(a,b,c) #a "." #b "." #c
@@ -9,3 +9,5 @@
 #define VERSION "5ed " VERSION_NUMBER
 
 #define WINDOW_NAME VERSION
+
+#define APP_ID "io.github.colorlesspilgrimage.FiveEd"

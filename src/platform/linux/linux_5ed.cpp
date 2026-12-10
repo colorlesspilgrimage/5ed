@@ -691,6 +691,10 @@ linux_run_step(void){
 #ifndef FIVEED_HEADLESS
 int
 main(int argc, char **argv){
+    if (argc == 2 && strcmp(argv[1], "--version") == 0){
+        printf("%s\n", VERSION);
+        return(0);
+    }
     linux_platform_init(argc, argv);
 
     for (;;) {

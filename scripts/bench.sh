@@ -77,7 +77,7 @@ unset WAYLAND_DISPLAY DISPLAY SWAYSOCK
 cat > "$WORK/sway.conf" << 'CONF'
 default_border none
 output HEADLESS-1 resolution 1280x800
-for_window [app_id="5ed"] floating enable, move position 0 0
+for_window [app_id="io.github.colorlesspilgrimage.FiveEd"] floating enable, move position 0 0
 CONF
 WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman \
     sway -c "$WORK/sway.conf" > "$WORK/sway.log" 2>&1 &
@@ -108,7 +108,7 @@ want() {
     return 1
 }
 
-window_mapped() { swaymsg -t get_tree 2> /dev/null | grep -q '"app_id": "5ed"'; }
+window_mapped() { swaymsg -t get_tree 2> /dev/null | grep -q '"app_id": "io.github.colorlesspilgrimage.FiveEd"'; }
 window_gone() { ! window_mapped; }
 wait_for() {
     limit=$1

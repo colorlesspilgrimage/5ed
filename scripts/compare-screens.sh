@@ -69,7 +69,7 @@ if [ "${1:-}" = "--inner" ]; then
     cat > "$WORK/sway.conf" << CONF
 default_border none
 output HEADLESS-1 resolution $SCREEN
-for_window [app_id="5ed"] floating enable, move position 0 0
+for_window [app_id="io.github.colorlesspilgrimage.FiveEd"] floating enable, move position 0 0
 CONF
     WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman \
         sway -c "$WORK/sway.conf" > "$WORK/sway.log" 2>&1 &
@@ -130,10 +130,10 @@ CONF
     (cd "$WORK/files" && exec "$WORK/bin/5ed" -w "$WIN_W" "$WIN_H" "$start_file") > "$WORK/5ed.log" 2>&1 &
     pid=$!
     for _ in $(seq 1 600); do
-        swaymsg -t get_tree 2> /dev/null | grep -q '"app_id": "5ed"' && break
+        swaymsg -t get_tree 2> /dev/null | grep -q '"app_id": "io.github.colorlesspilgrimage.FiveEd"' && break
         sleep 0.1
     done
-    swaymsg -t get_tree 2> /dev/null | grep -q '"app_id": "5ed"' || fail "the 5ed window did not appear"
+    swaymsg -t get_tree 2> /dev/null | grep -q '"app_id": "io.github.colorlesspilgrimage.FiveEd"' || fail "the 5ed window did not appear"
     wait_idle
     $KEYS mouse:move:1000,700 || fail "wl_keys mouse"
 

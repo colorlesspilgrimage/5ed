@@ -1,5 +1,16 @@
 cmake_minimum_required(VERSION 3.20)
-project(5ed LANGUAGES CXX)
+file(STRINGS ${CMAKE_CURRENT_SOURCE_DIR}/src/base/5ed_version.h fiveed_version_lines
+     REGEX "^#define (MAJOR|MINOR|PATCH) [0-9]+$")
+foreach(line ${fiveed_version_lines})
+    string(REGEX MATCH "^#define ([A-Z]+) ([0-9]+)$" unused "${line}")
+    set(fiveed_version_${CMAKE_MATCH_1} ${CMAKE_MATCH_2})
+endforeach()
+project(5ed VERSION ${fiveed_version_MAJOR}.${fiveed_version_MINOR}.${fiveed_version_PATCH} LANGUAGES CXX)
+file(STRINGS ${CMAKE_CURRENT_SOURCE_DIR}/src/base/5ed_version.h fiveed_app_id_line REGEX "^#define APP_ID \"[A-Za-z0-9.]+\"$")
+string(REGEX REPLACE "^#define APP_ID \"([A-Za-z0-9.]+)\"$" "\\1" FIVEED_APP_ID "${fiveed_app_id_line}")
+if(NOT FIVEED_APP_ID MATCHES "^[A-Za-z][A-Za-z0-9]*(\\.[A-Za-z][A-Za-z0-9]*)+$")
+    message(FATAL_ERROR "src/base/5ed_version.h has no valid APP_ID")
+endif()
 
 if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$")
     message(FATAL_ERROR "5ed supports x86-64 Linux only")
@@ -41,11 +52,7 @@ if(FIVEED_GUI)
     find_package(Freetype REQUIRED)
     find_package(OpenGL REQUIRED COMPONENTS OpenGL)
     pkg_check_modules(FIVEED_WL REQUIRED IMPORTED_TARGET wayland-client wayland-cursor wayland-egl egl xkbcommon)
-    pkg_get_variable(FIVEED_WL_PROTOCOLS_DIR wayland-protocols pkgdatadir)
     find_program(FIVEED_WAYLAND_SCANNER wayland-scanner REQUIRED)
-    if(NOT FIVEED_WL_PROTOCOLS_DIR)
-        message(FATAL_ERROR "5ed needs the wayland-protocols package")
-    endif()
 endif()
 
 add_library(5ed_common INTERFACE)
@@ -91,19 +98,17 @@ file(CONFIGURE OUTPUT ${CMAKE_BINARY_DIR}/generated/platform/linux/linux_icon.h
 
 set(FIVEED_WL_GEN ${CMAKE_BINARY_DIR}/wayland)
 file(MAKE_DIRECTORY ${FIVEED_WL_GEN})
+set(FIVEED_WL_PROTOCOLS_DIR ${PROJECT_SOURCE_DIR}/src/platform/linux/protocol)
 set(FIVEED_WL_XMLS
-    stable/xdg-shell/xdg-shell.xml
-    stable/viewporter/viewporter.xml
-    stable/tablet/tablet-v2.xml
-    staging/cursor-shape/cursor-shape-v1.xml
-    staging/fractional-scale/fractional-scale-v1.xml
-    unstable/text-input/text-input-unstable-v3.xml
-    unstable/xdg-decoration/xdg-decoration-unstable-v1.xml)
-set(FIVEED_WL_HAVE_ICON 0)
-if(EXISTS ${FIVEED_WL_PROTOCOLS_DIR}/staging/xdg-toplevel-icon/xdg-toplevel-icon-v1.xml)
-    list(APPEND FIVEED_WL_XMLS staging/xdg-toplevel-icon/xdg-toplevel-icon-v1.xml)
-    set(FIVEED_WL_HAVE_ICON 1)
-endif()
+    xdg-shell.xml
+    viewporter.xml
+    tablet-v2.xml
+    cursor-shape-v1.xml
+    fractional-scale-v1.xml
+    text-input-unstable-v3.xml
+    xdg-decoration-unstable-v1.xml
+    xdg-toplevel-icon-v1.xml)
+set(FIVEED_WL_HAVE_ICON 1)
 set(FIVEED_WL_SOURCES)
 foreach(xml ${FIVEED_WL_XMLS})
     get_filename_component(proto ${xml} NAME_WE)
@@ -151,8 +156,12 @@ target_link_libraries(5ed PRIVATE 5ed_common 5ed_wayland_protocols
 endif()
 
 if(FIVEED_GUI)
+set(fiveed_copy_directory copy_directory_if_different)
+if(CMAKE_VERSION VERSION_LESS 3.26)
+    set(fiveed_copy_directory copy_directory)
+endif()
 add_custom_target(5ed_runtime_files ALL
-    COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
+    COMMAND ${CMAKE_COMMAND} -E ${fiveed_copy_directory}
             ${PROJECT_SOURCE_DIR}/ship_files ${CMAKE_BINARY_DIR}
     COMMENT "Copying ship_files"
     VERBATIM)
@@ -161,17 +170,59 @@ endif()
 
 if(FIVEED_GUI)
     include(GNUInstallDirs)
-    install(TARGETS 5ed RUNTIME DESTINATION ${CMAKE_INSTALL_LIBDIR}/5ed)
-    install(DIRECTORY ${PROJECT_SOURCE_DIR}/ship_files/ DESTINATION ${CMAKE_INSTALL_LIBDIR}/5ed)
+    set(FIVEED_INSTALL_PKGDIR ${CMAKE_INSTALL_LIBDIR}/5ed)
+    install(TARGETS 5ed RUNTIME DESTINATION ${FIVEED_INSTALL_PKGDIR})
+    install(DIRECTORY ${PROJECT_SOURCE_DIR}/ship_files/ DESTINATION ${FIVEED_INSTALL_PKGDIR})
     install(CODE "
         file(MAKE_DIRECTORY \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}\")
-        file(CREATE_LINK \"../${CMAKE_INSTALL_LIBDIR}/5ed/5ed\"
+        file(CREATE_LINK \"../${FIVEED_INSTALL_PKGDIR}/5ed\"
              \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}/5ed\" SYMBOLIC)
     ")
-    install(FILES ${PROJECT_SOURCE_DIR}/packaging/5ed.desktop
+    install(FILES ${PROJECT_SOURCE_DIR}/packaging/${FIVEED_APP_ID}.desktop
             DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+    install(FILES ${PROJECT_SOURCE_DIR}/packaging/${FIVEED_APP_ID}.metainfo.xml
+            DESTINATION ${CMAKE_INSTALL_DATADIR}/metainfo)
     install(FILES ${fiveed_icon}
-            DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/48x48/apps)
+            DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/48x48/apps RENAME ${FIVEED_APP_ID}.png)
+    foreach(size 128 256)
+        install(FILES ${PROJECT_SOURCE_DIR}/packaging/icon-${size}.png
+                DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/${size}x${size}/apps RENAME ${FIVEED_APP_ID}.png)
+    endforeach()
+    install(FILES ${PROJECT_SOURCE_DIR}/LICENSE ${PROJECT_SOURCE_DIR}/README.md
+            DESTINATION ${CMAKE_INSTALL_DOCDIR})
+    install(FILES ${PROJECT_SOURCE_DIR}/LICENSE DESTINATION ${CMAKE_INSTALL_DOCDIR} RENAME copyright)
+    install(DIRECTORY ${PROJECT_SOURCE_DIR}/src/platform/linux/protocol/
+            DESTINATION ${CMAKE_INSTALL_DOCDIR}/wayland-protocols)
+
+    set(CPACK_PACKAGE_NAME 5ed)
+    set(CPACK_PACKAGE_VENDOR "5ed contributors")
+    set(CPACK_PACKAGE_CONTACT "Sam Hood <samjdhood@gmail.com>")
+    set(CPACK_PACKAGE_HOMEPAGE_URL "https://github.com/colorlesspilgrimage/5ed")
+    set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Fast, keyboard-driven code editor for Wayland")
+    set(CPACK_PACKAGE_DESCRIPTION "5ed is a code editor for Linux on Wayland, derived from 4coder. It has a code index, build and jump to errors, project commands, a git panel, terminal and agent panes, and themes.")
+    set(CPACK_RESOURCE_FILE_LICENSE ${PROJECT_SOURCE_DIR}/LICENSE)
+    set(CPACK_PACKAGING_INSTALL_PREFIX /usr)
+    set(CPACK_STRIP_FILES ON)
+    set(CPACK_SOURCE_GENERATOR "")
+    set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)
+    set(CPACK_DEBIAN_PACKAGE_SECTION editors)
+    set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
+    set(CPACK_RPM_FILE_NAME RPM-DEFAULT)
+    set(CPACK_RPM_PACKAGE_RELEASE 1)
+    set(CPACK_RPM_PACKAGE_LICENSE "MIT AND OFL-1.1 AND GPL-2.0-only WITH Font-exception-2.0")
+    set(CPACK_RPM_PACKAGE_GROUP "Applications/Editors")
+    set(CPACK_RPM_PACKAGE_URL "${CPACK_PACKAGE_HOMEPAGE_URL}")
+    set(CPACK_RPM_PACKAGE_DESCRIPTION "${CPACK_PACKAGE_DESCRIPTION}")
+    set(CPACK_RPM_PACKAGE_AUTOREQ yes)
+    set(CPACK_RPM_PACKAGE_AUTOPROV no)
+    set(CPACK_RPM_SPEC_MORE_DEFINE "%define _build_id_links none")
+    set(CPACK_RPM_EXCLUDE_FROM_AUTO_FILELIST_ADDITION
+        /usr/share/applications /usr/share/metainfo /usr/share/doc
+        /usr/share/icons /usr/share/icons/hicolor
+        /usr/share/icons/hicolor/48x48 /usr/share/icons/hicolor/48x48/apps
+        /usr/share/icons/hicolor/128x128 /usr/share/icons/hicolor/128x128/apps
+        /usr/share/icons/hicolor/256x256 /usr/share/icons/hicolor/256x256/apps)
+    include(CPack)
 endif()
 
 add_custom_target(check-commands
