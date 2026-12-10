@@ -6,7 +6,7 @@ A project is a `project.5ed` file at the top of a source tree. It says which fil
 
 `load_project` (no default key; use the command lister, or set `automatically_load_project = true;` in [config](config.md)) searches for `project.5ed` in the current directory and then in each parent directory. It saves all changed buffers, opens the project's files, and sets the window title to `5ed project: <project_name>`. `Control+H` (`project_go_to_root_directory`) goes to the directory of the loaded project. Errors are printed to `*messages*`. A project file must start with `version(2);`; without it no project is loaded.
 
-A project file is read only when you run `load_project`. The hot directory can be any checkout, so the project's commands do not run until you press a key for them.
+When you first run a command from a loaded project, 5ed asks whether to allow shell commands from that project file. Approval lasts until you reload the project, load another project, or exit 5ed.
 
 ## Format
 
