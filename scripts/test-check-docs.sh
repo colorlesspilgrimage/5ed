@@ -23,7 +23,8 @@ fail_test() {
 new_tree() {
     rm -rf "$WORK/tree"
     mkdir -p "$WORK/tree/src/custom"
-    cp -r "$ROOT/docs" "$ROOT/ship_files" "$ROOT/scripts" "$ROOT/README.md" "$WORK/tree/"
+    cp -r "$ROOT/docs" "$ROOT/ship_files" "$ROOT/scripts" "$WORK/tree/"
+    cp "$ROOT/README.md" "$ROOT/LICENSE" "$WORK/tree/"
     cp "$ROOT/src/custom/5ed_command_list.h" "$WORK/tree/src/custom/"
     cp "$ROOT/src/custom/5ed_managed_ids.h" "$WORK/tree/src/custom/"
 }
