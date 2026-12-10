@@ -348,11 +348,20 @@ scenario_quit(void){
 internal void
 scenario_load_project(void){
     mkdir((work + "/repo").c_str(), 0700);
-    write_text(work + "/repo/project.5ed", read_text(FIVEED_SOURCE_DIR "/project.5ed"));
+    write_text(work + "/repo/project.5ed",
+               "version(2);\nproject_name = \"5ed\";\n"
+               "commands = { .report = { .linux = \"printf approved\", .out = \"*approval*\" } };\n"
+               "fkey_command = { .F1 = \"report\" };\n");
     start(work + "/repo", 0);
     keys({"alt+x", "type:load_project", "Return"});
     CHECK(strcmp(headless_title, "5ed project: 5ed") == 0, "the window title is '%s'", headless_title);
     CHECK(!headless_closed, "the app ended during load_project");
+    keys({"F1", "n"});
+    CHECK(buffer_text("*approval*").empty(), "the declined project command ran");
+    keys({"F1", "y"});
+    CHECK(buffer_gets("*approval*", "approved"), "the approved project command did not run");
+    keys({"alt+x", "type:load_project", "Return", "F1", "n"});
+    CHECK(!headless_closed, "the app ended when reloading the project");
 }
 
 internal void

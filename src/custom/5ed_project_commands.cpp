@@ -393,6 +393,23 @@ prj_escape_string(Arena *arena, String8 text){
     return(SCu8(out, j));
 }
 
+global b32 project_commands_trusted = false;
+
+function b32
+prj_confirm_command_trust(Application_Links *app, Arena *scratch, String_Const_u8 project_path){
+    if (project_commands_trusted){
+        return(true);
+    }
+    Lister_Choice_List choices = {};
+    lister_choice(scratch, &choices, "(N)o", "", KeyCode_N, 0);
+    lister_choice(scratch, &choices, "(Y)es, for this session", "", KeyCode_Y, 1);
+    String_Const_u8 prompt = push_u8_stringf(scratch, "Allow shell commands from %.*s?",
+                                              string_expand(project_path));
+    Lister_Choice *choice = get_choice_from_user(app, prompt, choices);
+    project_commands_trusted = (choice != 0 && choice->user_data == 1);
+    return(project_commands_trusted);
+}
+
 function void
 prj_exec_command(Application_Links *app, Variable_Handle cmd_var){
     Scratch_Block scratch(app);
@@ -401,6 +418,15 @@ prj_exec_command(Application_Links *app, Variable_Handle cmd_var){
 
     String8 cmd = vars_string_from_var(scratch, vars_read_key(cmd_var, os_id));
     if (cmd.size > 0){
+        Variable_Handle command_list_var = vars_parent(cmd_var);
+        Variable_Handle prj_var = vars_parent(command_list_var);
+        Variable_Handle loaded_project = vars_read_key(vars_get_root(), vars_save_string_lit("prj_config"));
+        if (prj_var.ptr == loaded_project.ptr){
+            String8 project_path = vars_string_from_var(scratch, prj_var);
+            if (!prj_confirm_command_trust(app, scratch, project_path)){
+                return;
+            }
+        }
         String_ID out_id = vars_save_string_lit("out");
         String_ID footer_panel_id = vars_save_string_lit("footer_panel");
         String_ID save_dirty_files_id = vars_save_string_lit("save_dirty_files");
@@ -446,8 +472,6 @@ prj_exec_command(Application_Links *app, Variable_Handle cmd_var){
             buffer_id = buffer_identifier(string_u8_litexpr("*dump*"));
         }
 
-        Variable_Handle command_list_var = vars_parent(cmd_var);
-        Variable_Handle prj_var = vars_parent(command_list_var);
         String8 prj_dir = prj_path_from_project(scratch, prj_var);
         exec_system_command(app, view, buffer_id, prj_dir, cmd, flags);
         if (set_fancy_font){
@@ -592,6 +616,7 @@ CUSTOM_COMMAND_SIG(load_project)
             }
             else{
                 prj_var = def_fill_var_from_config(app, vars_get_root(), vars_save_string_lit("prj_config"), config_parse);
+                project_commands_trusted = false;
             }
         }
     }
