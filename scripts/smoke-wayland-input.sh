@@ -177,12 +177,12 @@ fi
 
 place_window() {
     for _ in $(seq 1 30); do
-        swaymsg '[app_id="5ed"] floating enable, resize set width 712 px height 540 px, move position 100 100' > /dev/null 2>&1
+        swaymsg '[app_id="io.github.colorlesspilgrimage.FiveEd"] floating enable, resize set width 712 px height 540 px, move position 100 100' > /dev/null 2>&1
         win_width=$(swaymsg -t get_tree 2> /dev/null | tr -d ' \n' | grep -o '"rect":{"x":100,"y":100,"width":[0-9]*,' | tail -n 1 | grep -o '[0-9]*,$' | tr -d ,)
         [ -n "$win_width" ] && return 0
         sleep 1
     done
-    swaymsg -t get_tree 2> /dev/null | tr -d ' \n' | grep -o '"app_id":"5ed".\{0,400\}' | head -n 3
+    swaymsg -t get_tree 2> /dev/null | tr -d ' \n' | grep -o '"app_id":"io.github.colorlesspilgrimage.FiveEd".\{0,400\}' | head -n 3
     swaymsg -t get_tree 2> /dev/null | tr -d ' \n' | grep -o '"rect":{[^}]*}' | tail -n 4
     return 1
 }
@@ -193,7 +193,7 @@ if [ -x "$BUILD/wlpointer" ]; then
     wait "$app_pid" 2> /dev/null
     app_pid=
     swaymsg output HEADLESS-1 scale 1 > /dev/null
-    wait_for bash -c '! swaymsg -t get_tree | grep -q "\"app_id\": \"5ed\""' || fail "the first window did not go away"
+    wait_for bash -c '! swaymsg -t get_tree | grep -q "\"app_id\": \"io.github.colorlesspilgrimage.FiveEd\""' || fail "the first window did not go away"
     FIVEED_DECORATIONS=client WAYLAND_DEBUG=1 "$BUILD/5ed" -w 700 500 test.txt > "$WORK/app2.log" 2>&1 &
     app_pid=$!
     for _ in $(seq 1 300); do
@@ -202,7 +202,7 @@ if [ -x "$BUILD/wlpointer" ]; then
         sleep 0.1
     done
     [ "$(grep -c 'wl_subcompositor@[0-9]*.get_subsurface' "$WORK/app2.log")" = 4 ] || fail "no four decoration subsurfaces"
-    wait_for bash -c 'swaymsg -t get_tree | grep -q "\"app_id\": \"5ed\""' || fail "the window did not appear in sway"
+    wait_for bash -c 'swaymsg -t get_tree | grep -q "\"app_id\": \"io.github.colorlesspilgrimage.FiveEd\""' || fail "the window did not appear in sway"
     place_window || fail "sway did not float the window at 100, 100"
     wait_quiet "$app_pid"
     seen() { grep -q "$1" "$WORK/app2.log"; }

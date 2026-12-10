@@ -253,12 +253,14 @@ wayland_surface_leave(void* , struct wl_surface* , struct wl_output* output){
     }
 }
 
+#ifdef WL_SURFACE_PREFERRED_BUFFER_SCALE_SINCE_VERSION
 internal void
 wayland_surface_preferred_buffer_scale(void* , struct wl_surface* , i32 factor){
     wayland_set_integer_scale(factor);
 }
 
 internal void wayland_surface_preferred_buffer_transform(void*, struct wl_surface*, u32){}
+#endif
 
 internal void
 wayland_fractional_preferred_scale(void* , struct wp_fractional_scale_v1* , u32 scale){
@@ -296,6 +298,11 @@ internal void
 wayland_registry_global(void* , struct wl_registry* registry, u32 name, const char* interface, u32 version){
     if (strcmp(interface, "wl_compositor") == 0){
         u32 v = (version < 6)?version:6;
+        u32 known = (u32)wl_compositor_interface.version;
+#ifndef WL_SURFACE_PREFERRED_BUFFER_SCALE_SINCE_VERSION
+        known = (known < 5)?known:5;
+#endif
+        v = (v < known)?v:known;
         wlvars.compositor_version = v;
         wlvars.compositor = (struct wl_compositor*)wl_registry_bind(registry, name, &wl_compositor_interface, v);
     }
@@ -1062,8 +1069,10 @@ wayland_window_init(int , char** , Plat_Settings* settings){
     static struct wl_surface_listener surface_events = {};
     surface_events.enter = wayland_surface_enter;
     surface_events.leave = wayland_surface_leave;
+#ifdef WL_SURFACE_PREFERRED_BUFFER_SCALE_SINCE_VERSION
     surface_events.preferred_buffer_scale = wayland_surface_preferred_buffer_scale;
     surface_events.preferred_buffer_transform = wayland_surface_preferred_buffer_transform;
+#endif
     wl_surface_add_listener(wlvars.surface, &surface_events, 0);
     if (wlvars.fractional_manager != 0 && wlvars.viewporter != 0){
         wlvars.viewport = wp_viewporter_get_viewport(wlvars.viewporter, wlvars.surface);
@@ -1084,7 +1093,7 @@ wayland_window_init(int , char** , Plat_Settings* settings){
     xdg_toplevel_add_listener(wlvars.toplevel, &toplevel_listener, 0);
     xdg_toplevel_set_title(wlvars.toplevel, WINDOW_NAME);
     wayland_csd_set_title(WINDOW_NAME);
-    xdg_toplevel_set_app_id(wlvars.toplevel, "5ed");
+    xdg_toplevel_set_app_id(wlvars.toplevel, APP_ID);
     wayland_csd_init();
     wayland_set_icon();
     xdg_toplevel_set_min_size(wlvars.toplevel, 50, 50);

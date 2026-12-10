@@ -1,10 +1,20 @@
 # Getting started
 
+## Install a package
+
+Each release on the [releases page](https://github.com/colorlesspilgrimage/5ed/releases) has these downloads for x86-64:
+
+- `5ed_<version>_amd64.deb` for Debian 12 or newer and Ubuntu 22.04 or newer: `sudo apt install ./5ed_<version>_amd64.deb`
+- `5ed-<version>-1.x86_64.rpm` for Fedora, RHEL/AlmaLinux/Rocky 9 or newer and openSUSE Tumbleweed: `sudo dnf install ./5ed-<version>-1.x86_64.rpm` (or `zypper install`)
+- `5ed-<version>-linux-x86_64.tar.gz`, which runs from any folder: extract it and start `bin/5ed`. It needs glibc 2.34 or newer and the system's Wayland, EGL, OpenGL, xkbcommon and FreeType libraries.
+
+`5ed --version` prints the version. The packages put the program and its runtime files in `/usr/lib/5ed/` (or the distribution's library folder), with `/usr/bin/5ed` as a link to it.
+
 ## Build
 
 You need GCC (`g++`), CMake 3.20 or newer, and the development packages for Wayland, EGL, OpenGL, xkbcommon and FreeType. On Debian or Ubuntu:
 
-    sudo apt-get install -y g++ cmake pkg-config libfreetype-dev libwayland-dev wayland-protocols libxkbcommon-dev libegl-dev libopengl-dev
+    sudo apt-get install -y g++ cmake pkg-config libfreetype-dev libwayland-dev libxkbcommon-dev libegl-dev libopengl-dev
 
 Then, from the source directory:
 
@@ -16,13 +26,13 @@ Without `-DCMAKE_BUILD_TYPE` you get a Debug build. The build copies `ship_files
 
 5ed runs on Wayland only; there is no X11 backend. It needs a Wayland compositor (`WAYLAND_DISPLAY` set) and OpenGL 3.3 core through EGL. When it cannot start (no compositor, no OpenGL 3.3 core, no fallback font) it prints `Fatal Error: <text>` to standard error and exits with status 1. There is no error dialog.
 
-The Wayland backend has the window, keyboard (with dead keys and the compose key), mouse, clipboard, cursor shapes, fractional scaling and input methods (text-input v3). Window decorations come from the compositor when it has them, and 5ed draws its own title bar and resize border when it does not (GNOME); `FIVEED_DECORATIONS=client` or `server` forces one. The window icon comes from the desktop entry, and also from the compositor protocol when the build has it (wayland-protocols 1.36 or newer).
+The Wayland backend has the window, keyboard (with dead keys and the compose key), mouse, clipboard, cursor shapes, fractional scaling and input methods (text-input v3). Window decorations come from the compositor when it has them, and 5ed draws its own title bar and resize border when it does not (GNOME); `FIVEED_DECORATIONS=client` or `server` forces one. The window icon comes from the desktop entry, and also from the compositor through the `xdg-toplevel-icon` protocol where the compositor has it. The window's Wayland app ID is `io.github.colorlesspilgrimage.FiveEd`, the name of the desktop entry.
 
 ## Install
 
     cmake --install build --prefix ~/.local
 
-This writes `lib/5ed/` (the executable and its runtime files), `bin/5ed` (a link to it), a desktop entry and an icon under the prefix.
+This writes `lib/5ed/` (the executable and its runtime files), `bin/5ed` (a link to it), the desktop entry, the AppStream metadata, icons and the license under the prefix.
 
 ## First launch
 

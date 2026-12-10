@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.colorlesspilgrimage.FiveEd</id>
+  <name>5ed</name>
+  <summary>Fast, keyboard-driven code editor</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT AND OFL-1.1 AND GPL-2.0-only WITH Font-exception-2.0</project_license>
+  <developer id="io.github.colorlesspilgrimage">
+    <name>5ed contributors</name>
+  </developer>
+  <description>
+    <p>
+      5ed is a code editor for Linux on Wayland, derived from 4coder. It draws its own
+      interface with OpenGL and is driven from the keyboard.
+    </p>
+    <ul>
+      <li>A code index with jump to definition, a function list and scope commands</li>
+      <li>Build and jump to errors, project files with per-project commands</li>
+      <li>A git panel for staging, committing, branches, rebasing and stashes</li>
+      <li>Terminal and agent panes, panels and splits</li>
+      <li>Themes with live reload, and an optional notepad-like mode</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">io.github.colorlesspilgrimage.FiveEd.desktop</launchable>
+  <provides>
+    <binary>5ed</binary>
+  </provides>
+  <url type="homepage">https://github.com/colorlesspilgrimage/5ed</url>
+  <url type="bugtracker">https://github.com/colorlesspilgrimage/5ed/issues</url>
+  <url type="vcs-browser">https://github.com/colorlesspilgrimage/5ed</url>
+  <screenshots>
+    <screenshot type="default">
+      <caption>Editing C++ in three panels</caption>
+      <image>https://raw.githubusercontent.com/colorlesspilgrimage/5ed/master/packaging/screenshots/editor.png</image>
+    </screenshot>
+  </screenshots>
+  <categories>
+    <category>Development</category>
+    <category>TextEditor</category>
+  </categories>
+  <requires>
+    <control>keyboard</control>
+  </requires>
+  <supports>
+    <control>pointing</control>
+  </supports>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="1.0.0" date="2026-12-10">
+      <description>
+        <p>First release with deb, rpm, Flatpak and tarball packages.</p>
+      </description>
+    </release>
+  </releases>
+</component>
