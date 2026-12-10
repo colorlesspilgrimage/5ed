@@ -45,7 +45,7 @@ system_pty_open(char *cwd, char **argv, char **extra_env, i32 cols, i32 rows, Pt
 
     Linux_Spawn spawn = {};
     char *term_sets[] = {(char*)"TERM=xterm-256color", (char*)"COLORTERM=truecolor", (char*)"TERM_PROGRAM", 0};
-    if (!linux_spawn_prepare(&spawn, cwd, argv, term_sets, extra_env)){
+    if (!linux_spawn_prepare(&spawn, cwd, argv, term_sets, extra_env, true)){
         close(master);
         return(false);
     }
@@ -59,11 +59,13 @@ system_pty_open(char *cwd, char **argv, char **extra_env, i32 cols, i32 rows, Pt
     }
     if (pid == 0){
         setsid();
-        int slave = open(slave_name, O_RDWR);
+        int slave = open(slave_name, spawn.host ? (O_RDWR | O_NOCTTY) : O_RDWR);
         if (slave == -1){
             _exit(127);
         }
-        ioctl(slave, TIOCSCTTY, 0);
+        if (!spawn.host){
+            ioctl(slave, TIOCSCTTY, 0);
+        }
         dup2(slave, STDIN_FILENO);
         dup2(slave, STDOUT_FILENO);
         dup2(slave, STDERR_FILENO);
@@ -75,11 +77,11 @@ system_pty_open(char *cwd, char **argv, char **extra_env, i32 cols, i32 rows, Pt
         sigset_t none;
         sigemptyset(&none);
         sigprocmask(SIG_SETMASK, &none, 0);
-        if (cwd != 0 && cwd[0] != 0 && chdir(cwd) == -1){
+        if (spawn.chdir_to != 0 && spawn.chdir_to[0] != 0 && chdir(spawn.chdir_to) == -1){
             linux_child_write_error(&spawn, STDERR_FILENO, spawn.cwd_prefix, errno);
             _exit(127);
         }
-        int code = linux_child_exec(&spawn, argv);
+        int code = linux_child_exec(&spawn);
         linux_child_write_error(&spawn, STDERR_FILENO, spawn.run_prefix, code);
         _exit(127);
     }

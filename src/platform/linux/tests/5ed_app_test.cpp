@@ -10,6 +10,7 @@
 #include "core/5ed_app_target.cpp"
 #include "custom/5ed_default_bindings.cpp"
 #include "platform/linux/tests/5ed_app_harness.h"
+#include "platform/linux/tests/5ed_fake_flatpak_spawn.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -500,6 +501,24 @@ scenario_build_untrusted(void){
 }
 
 internal void
+scenario_host_build(void){
+    std::string proj = work + "/proj";
+    std::string log = work + "/flatpak.log";
+    mkdir(proj.c_str(), 0700);
+    mkdir((work + "/bin").c_str(), 0700);
+    write_text(proj + "/main.txt", "main\n");
+    write_text(proj + "/build.sh", "#!/bin/sh\necho \"built in $(basename \"$(pwd)\")\"\n");
+    chmod((proj + "/build.sh").c_str(), 0755);
+    CHECK(fake_flatpak_spawn_install(work + "/bin", log), "could not install the fake flatpak-spawn");
+    start(proj, "main.txt");
+    keys({"alt+m"});
+    CHECK(buffer_gets("*compilation*", "built in proj"), "the build output is '%s', messages '%s'", buffer_text("*compilation*").c_str(), buffer_text("*messages*").c_str());
+    std::string args = read_text(log);
+    CHECK(args.find("--host\n--watch-bus\n--directory=" + proj) == 0, "flatpak-spawn arguments:\n%s", args.c_str());
+    fake_flatpak_spawn_remove();
+}
+
+internal void
 git_environment(void){
     if (system("command -v git > /dev/null 2>&1") != 0){
         printf("SKIP: git is not installed\n");
@@ -938,6 +957,7 @@ global Scenario scenarios[] = {
     {"notepad_like", scenario_notepad_like},
     {"build_jump", scenario_build_jump},
     {"build_untrusted", scenario_build_untrusted},
+    {"host_build", scenario_host_build},
     {"git_open_and_close", scenario_git_open_and_close},
     {"git_commit", scenario_git_commit},
     {"git_branches", scenario_git_branches},

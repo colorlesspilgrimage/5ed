@@ -18,6 +18,9 @@ struct Linux_Spawn_Block{
 struct Linux_Spawn{
     Linux_Spawn_Block *blocks;
     b32 failed;
+    b32 host;
+    char **argv;
+    char *chdir_to;
     char **envp;
     char *path;
     char **sh_argv;
@@ -186,7 +189,53 @@ linux_spawn_release(Linux_Spawn *spawn){
 }
 
 function b32
-linux_spawn_prepare(Linux_Spawn *spawn, char *cwd, char **argv, char **base_sets, char **extra_env){
+linux_spawn_on_host(void){
+    const char *flag = getenv("FIVEED_HOST_COMMANDS");
+    if (flag != 0 && flag[0] != 0){
+        return(strcmp(flag, "0") != 0);
+    }
+    return(getenv("FLATPAK_ID") != 0 || access("/.flatpak-info", F_OK) == 0);
+}
+
+function char**
+linux_spawn_host_argv(Linux_Spawn *spawn, char *cwd, char **argv, char **sets, i32 set_count, b32 terminal){
+    i32 argc = 0;
+    for (; argv[argc] != 0; argc += 1);
+    char **result = (char**)linux_spawn_alloc(spawn, sizeof(char*)*(argc + set_count + 9));
+    if (result == 0){
+        return(0);
+    }
+    i32 n = 0;
+    result[n++] = (char*)"flatpak-spawn";
+    result[n++] = (char*)"--host";
+    result[n++] = (char*)"--watch-bus";
+    if (cwd != 0 && cwd[0] != 0){
+        result[n++] = linux_spawn_concat(spawn, "--directory=", cwd, "");
+    }
+    for (i32 i = 0; i < set_count; i += 1){
+        b32 superseded = false;
+        for (i32 j = i + 1; j < set_count && !superseded; j += 1){
+            superseded = linux_spawn_same_name(sets[i], sets[j]);
+        }
+        if (!superseded){
+            b32 assign = (strchr(sets[i], '=') != 0);
+            result[n++] = linux_spawn_concat(spawn, assign?"--env=":"--unset-env=", sets[i], "");
+        }
+    }
+    if (terminal){
+        result[n++] = (char*)"setsid";
+        result[n++] = (char*)"--ctty";
+        result[n++] = (char*)"--wait";
+    }
+    for (i32 i = 0; i < argc; i += 1){
+        result[n++] = argv[i];
+    }
+    result[n] = 0;
+    return(result);
+}
+
+function b32
+linux_spawn_prepare(Linux_Spawn *spawn, char *cwd, char **argv, char **base_sets, char **extra_env, b32 terminal){
     block_zero_struct(spawn);
 
     i32 set_count = 0;
@@ -199,6 +248,19 @@ linux_spawn_prepare(Linux_Spawn *spawn, char *cwd, char **argv, char **base_sets
         for (char **e = extra_env; e != 0 && *e != 0; e += 1){ sets[at++] = *e; }
         spawn->envp = linux_spawn_build_env(spawn, sets, set_count);
     }
+    spawn->argv = argv;
+    spawn->chdir_to = cwd;
+    spawn->host = linux_spawn_on_host();
+    if (spawn->host && sets != 0){
+        spawn->argv = linux_spawn_host_argv(spawn, cwd, argv, sets, set_count, terminal);
+        spawn->chdir_to = 0;
+        spawn->envp = linux_spawn_build_env(spawn, 0, 0);
+    }
+    if (spawn->argv == 0){
+        linux_spawn_release(spawn);
+        return(false);
+    }
+    argv = spawn->argv;
     i32 argc = 0;
     for (; argv[argc] != 0; argc += 1);
     spawn->sh_argv = (char**)linux_spawn_alloc(spawn, sizeof(char*)*(argc + 2));
@@ -206,7 +268,7 @@ linux_spawn_prepare(Linux_Spawn *spawn, char *cwd, char **argv, char **base_sets
         linux_spawn_release(spawn);
         return(false);
     }
-    linux_spawn_resolve(spawn, cwd, argv);
+    linux_spawn_resolve(spawn, spawn->chdir_to, argv);
     spawn->sh_argv[0] = (char*)"/bin/sh";
     spawn->sh_argv[1] = (spawn->path != 0)?spawn->path:argv[0];
     for (i32 i = 1; i <= argc; i += 1){
@@ -244,11 +306,11 @@ linux_child_close_from(Linux_Spawn *spawn, int first){
 }
 
 function int
-linux_child_exec(Linux_Spawn *spawn, char **argv){
+linux_child_exec(Linux_Spawn *spawn){
     if (spawn->path == 0){
         return(spawn->path_error);
     }
-    execve(spawn->path, argv, spawn->envp);
+    execve(spawn->path, spawn->argv, spawn->envp);
     int code = errno;
     if (code == ENOEXEC){
         execve("/bin/sh", spawn->sh_argv, spawn->envp);

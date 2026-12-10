@@ -504,11 +504,25 @@ system_cli_call(Arena*, char *path, char **argv, CLI_Handles *cli_out){
         return(false);
     }
 
+    Linux_Spawn host = {};
+    b32 on_host = linux_spawn_on_host();
+    if (on_host){
+        char *no_sets[] = {0};
+        if (!linux_spawn_prepare(&host, path, argv, no_sets, 0, false)){
+            close(fds[0]);
+            close(fds[1]);
+            return(false);
+        }
+        argv = host.argv;
+    }
+
     posix_spawn_file_actions_t actions;
     int error = posix_spawn_file_actions_init(&actions);
     pid_t pid = 0;
     if (error == 0){
-        error = posix_spawn_file_actions_addchdir_np(&actions, path);
+        if (!on_host){
+            error = posix_spawn_file_actions_addchdir_np(&actions, path);
+        }
         if (error == 0){
             error = posix_spawn_file_actions_adddup2(&actions, fds[1], STDOUT_FILENO);
         }
@@ -524,6 +538,9 @@ system_cli_call(Arena*, char *path, char **argv, CLI_Handles *cli_out){
             error = posix_spawnp(&pid, argv[0], &actions, 0, argv, environ);
         }
         posix_spawn_file_actions_destroy(&actions);
+    }
+    if (on_host){
+        linux_spawn_release(&host);
     }
     close(fds[1]);
     if (error != 0){
