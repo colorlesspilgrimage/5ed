@@ -21,8 +21,12 @@ dirwatch_is_text_file(char *path, char *name){
     if (lstat(path, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size > DIRWATCH_MAX_FILE_SIZE){
         return(false);
     }
-    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
     if (fd == -1){
+        return(false);
+    }
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size > DIRWATCH_MAX_FILE_SIZE){
+        close(fd);
         return(false);
     }
     char head[8192];

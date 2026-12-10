@@ -196,12 +196,17 @@ system_quick_file_attributes(Arena* scratch, String_Const_u8 file_name){
 b32
 system_load_handle(Arena* , char* file_name, Plat_Handle* out){
     LINUX_FN_DEBUG("%s", file_name);
-    int fd = open(file_name, O_RDONLY);
-    if (fd != -1) {
-        *(int*)out = fd;
-        return true;
+    int fd = open(file_name, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (fd == -1){
+        return(false);
     }
-    return false;
+    struct stat attributes = {};
+    if (fstat(fd, &attributes) != 0 || !S_ISREG(attributes.st_mode)){
+        close(fd);
+        return(false);
+    }
+    *(int*)out = fd;
+    return(true);
 }
 
 File_Attributes
