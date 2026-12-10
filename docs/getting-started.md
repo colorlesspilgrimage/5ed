@@ -7,8 +7,15 @@ Each release on the [releases page](https://github.com/colorlesspilgrimage/5ed/r
 - `5ed_<version>_amd64.deb` for Debian 12 or newer and Ubuntu 22.04 or newer: `sudo apt install ./5ed_<version>_amd64.deb`
 - `5ed-<version>-1.x86_64.rpm` for Fedora, RHEL/AlmaLinux/Rocky 9 or newer and openSUSE Tumbleweed: `sudo dnf install ./5ed-<version>-1.x86_64.rpm` (or `zypper install`)
 - `5ed-<version>-linux-x86_64.tar.gz`, which runs from any folder: extract it and start `bin/5ed`. It needs glibc 2.34 or newer and the system's Wayland, EGL, OpenGL, xkbcommon and FreeType libraries.
+- `5ed-<version>-x86_64.flatpak`, a Flatpak bundle: `flatpak install --user 5ed-<version>-x86_64.flatpak`, then `flatpak run io.github.colorlesspilgrimage.FiveEd` or the desktop menu. It needs the Freedesktop 25.08 runtime from Flathub, which `flatpak install` fetches.
 
 `5ed --version` prints the version. The packages put the program and its runtime files in `/usr/lib/5ed/` (or the distribution's library folder), with `/usr/bin/5ed` as a link to it.
+
+### The Flatpak
+
+The Flatpak can read and write all your files and runs the programs that 5ed starts on the host, outside the sandbox: the build command, project commands, shell commands, terminal and agent panes and the git panel run through `flatpak-spawn --host`, so they see the host's compilers, shells, `git` and `PATH`. A terminal pane gets a controlling terminal through the host's `setsid --ctty` (util-linux). Set `FIVEED_HOST_COMMANDS=0` (for example `flatpak run --env=FIVEED_HOST_COMMANDS=0 io.github.colorlesspilgrimage.FiveEd`) to run them inside the sandbox instead, where only the runtime's tools exist.
+
+Inside the Flatpak the config directory is `~/.var/app/io.github.colorlesspilgrimage.FiveEd/config/5ed`, not `~/.config/5ed`. To share one config with an installed 5ed, start it with `-U ~/.config/5ed`.
 
 ## Build
 

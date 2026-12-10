@@ -43,7 +43,7 @@ system_run_capture(char *cwd, char **argv, char **extra_env,
     }
 
     Linux_Spawn spawn = {};
-    b32 prepared = linux_spawn_prepare(&spawn, cwd, argv, 0, extra_env);
+    b32 prepared = linux_spawn_prepare(&spawn, cwd, argv, 0, extra_env, false);
 
     pid_t pid = prepared ? fork() : -1;
     if (pid == -1){
@@ -79,13 +79,13 @@ system_run_capture(char *cwd, char **argv, char **extra_env,
         sigset_t none;
         sigemptyset(&none);
         sigprocmask(SIG_SETMASK, &none, 0);
-        if (cwd != 0 && cwd[0] != 0 && chdir(cwd) == -1){
+        if (spawn.chdir_to != 0 && spawn.chdir_to[0] != 0 && chdir(spawn.chdir_to) == -1){
             int e = errno;
             ssize_t ignored = write(report_fd, &e, sizeof(e));
             (void)ignored;
             _exit(127);
         }
-        int e = linux_child_exec(&spawn, argv);
+        int e = linux_child_exec(&spawn);
         ssize_t ignored = write(report_fd, &e, sizeof(e));
         (void)ignored;
         _exit(127);

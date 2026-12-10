@@ -10,6 +10,7 @@
 #include <poll.h>
 #include <signal.h>
 #include <stdlib.h>
+#include <limits.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <pthread.h>
@@ -20,6 +21,7 @@ void* system_memory_allocate(u64, String_Const_u8){ return(0); }
 void system_memory_free(void*, u64){}
 
 #include "platform/linux/linux_5ed_spawn.cpp"
+#include "platform/linux/tests/5ed_fake_flatpak_spawn.h"
 #include "platform/linux/linux_5ed_run.cpp"
 
 global i32 failures = 0;
@@ -238,6 +240,39 @@ main(void){
             if (r.status == RUN_OK){ FAIL("a missing program ran"); }
             unlink(mine.c_str());
             unlink(plain.c_str());
+            rmdir(dir);
+        }
+    }
+    {
+        char dir[] = "/tmp/5ed-host-test.XXXXXX";
+        if (mkdtemp(dir) == 0){
+            FAIL("mkdtemp");
+        }
+        else{
+            std::string log = std::string(dir) + "/log";
+            std::string saved_path = getenv("PATH") ? getenv("PATH") : "";
+            if (!fake_flatpak_spawn_install(dir, log)){
+                FAIL("could not install the fake flatpak-spawn");
+            }
+            char *env[] = { (char*)"FIVEED_A=1", (char*)"HOME", 0 };
+            Result r = go("echo \"$FIVEED_A:${HOME-unset}:$(pwd -P)\"", dir, env);
+            char real[PATH_MAX];
+            std::string want = std::string("1:unset:") + (realpath(dir, real) ? real : dir) + "\n";
+            if (r.status != RUN_OK || r.out != want){ FAIL("host command: status %d '%s' err '%s'", r.status, r.out.c_str(), r.err.c_str()); }
+            FILE *f = fopen(log.c_str(), "rb");
+            std::string args;
+            if (f != 0){
+                char chunk[4096];
+                for (size_t n = 0; (n = fread(chunk, 1, sizeof(chunk), f)) > 0;){ args.append(chunk, n); }
+                fclose(f);
+            }
+            std::string want_args = std::string("--host\n--watch-bus\n--directory=") + dir +
+                "\n--env=FIVEED_A=1\n--unset-env=HOME\nsh\n-c\n";
+            if (args.compare(0, want_args.size(), want_args) != 0){ FAIL("flatpak-spawn arguments:\n%s", args.c_str()); }
+            fake_flatpak_spawn_remove();
+            setenv("PATH", saved_path.c_str(), 1);
+            unlink(log.c_str());
+            unlink((std::string(dir) + "/flatpak-spawn").c_str());
             rmdir(dir);
         }
     }

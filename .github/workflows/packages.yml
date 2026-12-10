@@ -71,6 +71,35 @@ jobs:
           path: dist/*.rpm
           if-no-files-found: error
 
+  flatpak:
+    name: Build Flatpak bundle
+    runs-on: ubuntu-24.04
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-25.08
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v4
+      - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+        with:
+          bundle: io.github.colorlesspilgrimage.FiveEd.flatpak
+          manifest-path: packaging/flatpak/io.github.colorlesspilgrimage.FiveEd.yml
+          cache-key: flatpak-builder-${{ github.sha }}
+          upload-artifact: false
+      - name: Install and run
+        run: |
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user -y --noninteractive io.github.colorlesspilgrimage.FiveEd.flatpak
+          version=$(awk '/^#define (MAJOR|MINOR|PATCH) /{ v = v (v == "" ? "" : ".") $3 } END { print v }' src/base/5ed_version.h)
+          shown=$(flatpak run --user io.github.colorlesspilgrimage.FiveEd --version)
+          echo "$shown"
+          test "$shown" = "5ed $version"
+          flatpak info --user --show-permissions io.github.colorlesspilgrimage.FiveEd
+      - uses: actions/upload-artifact@v4
+        with:
+          name: flatpak
+          path: io.github.colorlesspilgrimage.FiveEd.flatpak
+          if-no-files-found: error
+
   install-deb:
     name: Install deb (${{ matrix.image }})
     needs: deb-tar

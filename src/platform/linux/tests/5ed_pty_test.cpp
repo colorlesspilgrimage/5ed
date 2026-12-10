@@ -27,6 +27,7 @@ global i32 epoll_tag_cli_pipe = 3;
 
 #include "platform/linux/linux_5ed_spawn.cpp"
 #include "platform/linux/linux_5ed_pty.cpp"
+#include "platform/linux/tests/5ed_fake_flatpak_spawn.h"
 
 global i32 failures = 0;
 #define FAIL(...) do{ printf("FAIL: "); printf(__VA_ARGS__); printf("\n"); failures += 1; }while(0)
@@ -233,6 +234,41 @@ main(void){
             unsetenv("FIVEED_GONE");
             system_pty_close(&pty);
             close(high);
+        }
+    }
+
+    {
+        char dir[] = "/tmp/5ed-host-pty.XXXXXX";
+        if (mkdtemp(dir) == 0){
+            FAIL("mkdtemp");
+        }
+        else{
+            std::string log = std::string(dir) + "/log";
+            std::string saved_path = getenv("PATH") ? getenv("PATH") : "";
+            if (!fake_flatpak_spawn_install(dir, log)){
+                FAIL("could not install the fake flatpak-spawn");
+            }
+            Pty_Handles pty = {};
+            run("echo host:$(awk '{ print ($7 != 0) }' /proc/$$/stat):$TERM:$(basename \"$(pwd)\"):end", dir, 0, 80, 24, &pty);
+            std::string out = collect(&pty, ":end", 5);
+            std::string base = std::string(dir).substr(5);
+            expect(out, ("host:1:xterm-256color:" + base + ":end").c_str(), "host terminal with a controlling terminal");
+            system_pty_close(&pty);
+            FILE *f = fopen(log.c_str(), "rb");
+            std::string args;
+            if (f != 0){
+                char chunk[4096];
+                for (size_t n = 0; (n = fread(chunk, 1, sizeof(chunk), f)) > 0;){ args.append(chunk, n); }
+                fclose(f);
+            }
+            if (args.find("--env=TERM=xterm-256color\n--env=COLORTERM=truecolor\n--unset-env=TERM_PROGRAM\nsetsid\n--ctty\n--wait\nsh\n") == std::string::npos){
+                FAIL("flatpak-spawn arguments for a terminal:\n%s", args.c_str());
+            }
+            fake_flatpak_spawn_remove();
+            setenv("PATH", saved_path.c_str(), 1);
+            unlink(log.c_str());
+            unlink((std::string(dir) + "/flatpak-spawn").c_str());
+            rmdir(dir);
         }
     }
 
