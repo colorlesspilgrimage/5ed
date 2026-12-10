@@ -196,7 +196,7 @@ function b32 git_run_command(Git_State *git, Git_Command *c, Git_Result *result)
 
 struct Git_Job{
     Run_Job run;
-    char *argv[42];
+    char *argv[44];
     char *cwd;
     Git_Result result;
     b32 active;

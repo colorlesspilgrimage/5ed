@@ -42,8 +42,12 @@ system_run_capture(char *cwd, char **argv, char **extra_env,
         return(RUN_CANNOT_START);
     }
 
-    pid_t pid = fork();
+    Linux_Spawn spawn = {};
+    b32 prepared = linux_spawn_prepare(&spawn, cwd, argv, 0, extra_env);
+
+    pid_t pid = prepared ? fork() : -1;
     if (pid == -1){
+        linux_spawn_release(&spawn);
         int fds[8] = {in_pipe[0], in_pipe[1], out_pipe[0], out_pipe[1], err_pipe[0], err_pipe[1], report[0], report[1]};
         for (int i = 0; i < 8; i += 1){
             if (fds[i] != -1){
@@ -66,30 +70,27 @@ system_run_capture(char *cwd, char **argv, char **extra_env,
         }
         dup2(out_pipe[1], STDOUT_FILENO);
         dup2(err_pipe[1], STDERR_FILENO);
-        for (int fd = STDERR_FILENO + 1; fd < 1024; fd += 1){
-            if (fd != report[1]){
-                close(fd);
-            }
+        int report_fd = STDERR_FILENO + 1;
+        if (report[1] != report_fd && dup3(report[1], report_fd, O_CLOEXEC) == -1){
+            _exit(127);
         }
+        linux_child_close_from(&spawn, report_fd + 1);
         signal(SIGPIPE, SIG_DFL);
         sigset_t none;
         sigemptyset(&none);
         sigprocmask(SIG_SETMASK, &none, 0);
-        for (int i = 0; extra_env != 0 && extra_env[i] != 0; i += 1){
-            putenv(extra_env[i]);
-        }
         if (cwd != 0 && cwd[0] != 0 && chdir(cwd) == -1){
             int e = errno;
-            ssize_t ignored = write(report[1], &e, sizeof(e));
+            ssize_t ignored = write(report_fd, &e, sizeof(e));
             (void)ignored;
             _exit(127);
         }
-        execvp(argv[0], argv);
-        int e = errno;
-        ssize_t ignored = write(report[1], &e, sizeof(e));
+        int e = linux_child_exec(&spawn, argv);
+        ssize_t ignored = write(report_fd, &e, sizeof(e));
         (void)ignored;
         _exit(127);
     }
+    linux_spawn_release(&spawn);
     close(out_pipe[1]);
     close(err_pipe[1]);
     close(report[1]);

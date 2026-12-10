@@ -515,6 +515,11 @@ system_cli_call(Arena*, char *path, char **argv, CLI_Handles *cli_out){
         if (error == 0){
             error = posix_spawn_file_actions_adddup2(&actions, fds[1], STDERR_FILENO);
         }
+#if defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 34))
+        if (error == 0){
+            error = posix_spawn_file_actions_addclosefrom_np(&actions, STDERR_FILENO + 1);
+        }
+#endif
         if (error == 0){
             error = posix_spawnp(&pid, argv[0], &actions, 0, argv, environ);
         }

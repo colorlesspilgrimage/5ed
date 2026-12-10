@@ -36,6 +36,7 @@ File_Attributes system_quick_file_attributes(Arena* , String_Const_u8 file_name)
 #include <string>
 #include <pthread.h>
 
+#include "platform/linux/linux_5ed_spawn.cpp"
 #include "platform/linux/linux_5ed_run.cpp"
 #include "custom/5ed_git.h"
 #include "custom/5ed_git.cpp"
@@ -249,6 +250,42 @@ test_empty_repo(void){
         linalloc_clear(&scratch);
     }
     git_free(&git);
+}
+
+function void
+test_repo_config_commands(void){
+    sh("git init -q -b main hostile && cd hostile && printf 'one\\n' > a.txt && git add a.txt && git commit -q -m first && "
+       "printf '#!/bin/sh\\ntouch \"%s\"\\n' \"$PWD/../fsmonitor-ran\" > ../monitor.sh && "
+       "printf '#!/bin/sh\\ntouch \"%s\"\\necho CONVERTED\\n' \"$PWD/../textconv-ran\" > ../textconv.sh && "
+       "chmod +x ../monitor.sh ../textconv.sh && "
+       "git config core.fsmonitor \"$PWD/../monitor.sh\" && git config diff.evil.textconv \"$PWD/../textconv.sh\" && "
+       "printf '*.txt diff=evil\\n' > .gitattributes && git add .gitattributes && git commit -q -m attrs && "
+       "printf 'two\\n' >> a.txt && rm -f ../fsmonitor-ran ../textconv-ran");
+    Git_State git = {};
+    std::string dir = root_dir + "/hostile";
+    git_refresh(&git, (char*)dir.c_str());
+    check_file(&git, "a.txt", '.', 'M', GitFile_Tracked);
+    if (find_file(&git, "a.txt") != 0){
+        Arena scratch = make_arena_system(KB(64));
+        String_Const_u8 text = git_text_file(&scratch, &git, find_file(&git, "a.txt"));
+        if (str(text).find("+two") == std::string::npos || str(text).find("CONVERTED") != std::string::npos){
+            FAIL("diff with a textconv driver: '%s'", str(text).c_str());
+        }
+        if (git.commit_count > 0){
+            text = git_text_commit(&scratch, &git, &git.commits[0]);
+            if (str(text).find("CONVERTED") != std::string::npos){
+                FAIL("commit view used the textconv driver");
+            }
+        }
+        linalloc_clear(&scratch);
+    }
+    git_free(&git);
+    if (access((root_dir + "/fsmonitor-ran").c_str(), F_OK) == 0){
+        FAIL("the repository's core.fsmonitor command ran");
+    }
+    if (access((root_dir + "/textconv-ran").c_str(), F_OK) == 0){
+        FAIL("the repository's textconv command ran");
+    }
 }
 
 function void
@@ -1283,6 +1320,7 @@ main(void){
     sh("mkdir -p home");
     test_not_a_repo();
     test_empty_repo();
+    test_repo_config_commands();
     test_states();
     test_conflict();
     test_odd_names();

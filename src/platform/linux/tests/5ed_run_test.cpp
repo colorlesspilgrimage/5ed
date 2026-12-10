@@ -10,6 +10,8 @@
 #include <poll.h>
 #include <signal.h>
 #include <stdlib.h>
+#include <sys/resource.h>
+#include <sys/stat.h>
 #include <pthread.h>
 
 void system_mutex_acquire(Plat_Handle){}
@@ -17,6 +19,7 @@ void system_mutex_release(Plat_Handle){}
 void* system_memory_allocate(u64, String_Const_u8){ return(0); }
 void system_memory_free(void*, u64){}
 
+#include "platform/linux/linux_5ed_spawn.cpp"
 #include "platform/linux/linux_5ed_run.cpp"
 
 global i32 failures = 0;
@@ -43,6 +46,35 @@ go(const char *script, const char *cwd = 0, char **env = 0, const char *input = 
                                   out, Min(out_max, (u64)sizeof(out)), &out_size,
                                   err, sizeof(err), &err_size, &r.code, timeout_ms);
     r.seconds = run_now_seconds() - start;
+    r.out.assign((char*)out, out_size);
+    r.err.assign((char*)err, err_size);
+    return(r);
+}
+
+function int
+open_high_descriptor(void){
+    struct rlimit limit = {};
+    if (getrlimit(RLIMIT_NOFILE, &limit) == 0 && limit.rlim_cur < 1600 && limit.rlim_max >= 1600){
+        limit.rlim_cur = 1600;
+        setrlimit(RLIMIT_NOFILE, &limit);
+    }
+    int fd = open("/dev/null", O_RDONLY);
+    int high = (fd != -1) ? dup2(fd, 1500) : -1;
+    if (fd != -1 && fd != high){
+        close(fd);
+    }
+    return(high);
+}
+
+function Result
+go_argv(char **argv, const char *cwd, char **env){
+    static u8 out[1 << 16];
+    static u8 err[1 << 16];
+    u64 out_size = 0;
+    u64 err_size = 0;
+    Result r = {};
+    r.status = system_run_capture((char*)cwd, argv, env, 0, 0, out, sizeof(out), &out_size,
+                                  err, sizeof(err), &err_size, &r.code, 5000);
     r.out.assign((char*)out, out_size);
     r.err.assign((char*)err, err_size);
     return(r);
@@ -158,6 +190,56 @@ main(void){
         }
         if (!system_run_done(&job2) || job2.status != RUN_TIMEOUT){ FAIL("job timeout: done %d status %d", system_run_done(&job2), job2.status); }
         system_run_free(&job2);
+    }
+    {
+        int high = open_high_descriptor();
+        if (high == -1){
+            printf("SKIP: cannot open descriptor 1500\n");
+        }
+        else{
+            Result r = go("ls /proc/self/fd");
+            if (r.status != RUN_OK || r.out.find("1500") != std::string::npos){ FAIL("descriptor 1500 leaked: '%s'", r.out.c_str()); }
+            close(high);
+        }
+    }
+    {
+        char *env[] = { (char*)"FIVEED_A=1", (char*)"FIVEED_B=old", (char*)"FIVEED_B=new", (char*)"HOME", 0 };
+        Result r = go("echo \"$FIVEED_A:$FIVEED_B:${HOME-unset}\"", 0, env);
+        if (r.out != "1:new:unset\n"){ FAIL("environment: '%s'", r.out.c_str()); }
+        if (getenv("FIVEED_A") != 0){ FAIL("the parent environment changed"); }
+    }
+    {
+        char dir[] = "/tmp/5ed-run-test.XXXXXX";
+        if (mkdtemp(dir) == 0){
+            FAIL("mkdtemp");
+        }
+        else{
+            std::string mine = std::string(dir) + "/mine";
+            std::string plain = std::string(dir) + "/plain";
+            FILE *f = fopen(mine.c_str(), "wb");
+            if (f != 0){ fputs("#!/bin/sh\necho mine\n", f); fclose(f); }
+            f = fopen(plain.c_str(), "wb");
+            if (f != 0){ fputs("echo plain $1\n", f); fclose(f); }
+            chmod(mine.c_str(), 0755);
+            chmod(plain.c_str(), 0755);
+            std::string path_entry = std::string("PATH=") + dir;
+            char *env[] = { (char*)path_entry.c_str(), 0 };
+            char *mine_argv[] = { (char*)"mine", 0 };
+            Result r = go_argv(mine_argv, 0, env);
+            if (r.status != RUN_OK || r.out != "mine\n"){ FAIL("PATH from the extra environment: status %d '%s'", r.status, r.out.c_str()); }
+            char *plain_argv[] = { (char*)"plain", (char*)"arg", 0 };
+            r = go_argv(plain_argv, 0, env);
+            if (r.status != RUN_OK || r.out != "plain arg\n"){ FAIL("script without #!: status %d '%s'", r.status, r.out.c_str()); }
+            char *dot_env[] = { (char*)"PATH=.", 0 };
+            r = go_argv(mine_argv, dir, dot_env);
+            if (r.status != RUN_OK || r.out != "mine\n"){ FAIL("relative PATH entry: status %d '%s'", r.status, r.out.c_str()); }
+            char *missing_argv[] = { (char*)"5ed-no-such-program", 0 };
+            r = go_argv(missing_argv, 0, env);
+            if (r.status == RUN_OK){ FAIL("a missing program ran"); }
+            unlink(mine.c_str());
+            unlink(plain.c_str());
+            rmdir(dir);
+        }
     }
     if (failures == 0){
         printf("run: all tests passed\n");

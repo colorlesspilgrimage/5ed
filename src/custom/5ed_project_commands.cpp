@@ -743,26 +743,29 @@ CUSTOM_COMMAND_SIG(project_reprint)
         String8List prj_string = {};
         prj_stringize_project(app, scratch, prj_var, &prj_string);
 
-        FILE *file = fopen((char*)prj_full_path.str, "wb");
-        if (file == 0){
-            print_message(app, str8_lit("Could not open project file\n"));
+        if (file_exists(app, prj_full_path)){
+            String8 reason = file_search_untrusted_reason(prj_full_path);
+            if (reason.size > 0){
+                print_message(app, push_u8_stringf(scratch, "Not rewriting %.*s: %.*s.\n",
+                                                   string_expand(prj_full_path), string_expand(reason)));
+                return;
+            }
         }
-        else{
-            for (String8Node *node = prj_string.first;
-                 node != 0;
-                 node = node->next){
-                fwrite(node->string.str, 1, (size_t)node->string.size, file);
-            }
-            fclose(file);
-            print_message(app, str8_lit("Reloading project buffer\n"));
 
-            Buffer_ID buffer = get_buffer_by_file_name(app, prj_full_path, Access_Always);
-            if (buffer != 0){
-                buffer_reopen(app, buffer, 0);
+        String8 text = string_list_flatten(scratch, prj_string);
+        Buffer_ID buffer = get_buffer_by_file_name(app, prj_full_path, Access_Always);
+        if (buffer == 0){
+            buffer = create_buffer(app, prj_full_path, 0);
+        }
+        b32 saved = false;
+        if (buffer != 0){
+            i64 size = buffer_get_size(app, buffer);
+            if (buffer_replace_range(app, buffer, Ii64(0, size), text)){
+                saved = buffer_save(app, buffer, prj_full_path, 0);
             }
-            else{
-                create_buffer(app, prj_full_path, 0);
-            }
+        }
+        if (!saved){
+            print_message(app, str8_lit("Could not save the project file\n"));
         }
     }
 }
