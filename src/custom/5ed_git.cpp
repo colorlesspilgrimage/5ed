@@ -1,3 +1,8 @@
+#include <errno.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
 global char *git_env_common[] = {
     (char*)"LC_ALL=C",
     (char*)"GIT_TERMINAL_PROMPT=0",
