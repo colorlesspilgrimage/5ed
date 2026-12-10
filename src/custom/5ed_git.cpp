@@ -1,3 +1,8 @@
+#include <errno.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
 global char *git_env_common[] = {
     (char*)"LC_ALL=C",
     (char*)"GIT_TERMINAL_PROMPT=0",
@@ -923,36 +928,66 @@ git_op_ignore(Git_State *git, Git_File *file, Git_Result *result){
         snprintf(result->message, sizeof(result->message), "%s is tracked. Remove it from git first.", git_path_arg(file));
         return(false);
     }
-    char path[4096];
-    snprintf(path, sizeof(path), "%.*s/.gitignore", (int)git->root.size, git->root.str);
-    b32 needs_newline = false;
-    FILE *existing = fopen(path, "rb");
-    if (existing != 0){
-        if (fseek(existing, -1, SEEK_END) == 0){
-            int last = fgetc(existing);
-            needs_newline = (last != '\n' && last != EOF);
-        }
-        fclose(existing);
-    }
-    FILE *out = fopen(path, "ab");
-    if (out == 0){
-        snprintf(result->message, sizeof(result->message), "cannot write .gitignore at the top of the repository");
+    if (memchr(file->path.str, '\n', file->path.size) != 0 ||
+        memchr(file->path.str, '\r', file->path.size) != 0){
+        snprintf(result->message, sizeof(result->message), "cannot put a filename with a line break in .gitignore");
         return(false);
     }
-    if (needs_newline){
-        fputc('\n', out);
+
+    int dir = open((char*)git->root.str, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (dir == -1){
+        snprintf(result->message, sizeof(result->message), "cannot open the repository directory");
+        return(false);
     }
-    fputc('/', out);
+    int fd = openat(dir, ".gitignore", O_RDWR | O_APPEND | O_CREAT | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0666);
+    close(dir);
+
+    struct stat attributes = {};
+    if (fd == -1 || fstat(fd, &attributes) != 0 || !S_ISREG(attributes.st_mode)){
+        if (fd != -1){
+            close(fd);
+        }
+        snprintf(result->message, sizeof(result->message), "cannot open .gitignore as a regular file");
+        return(false);
+    }
+
+    char last = '\n';
+    if (attributes.st_size > 0 && pread(fd, &last, 1, attributes.st_size - 1) != 1){
+        close(fd);
+        snprintf(result->message, sizeof(result->message), "cannot read the end of .gitignore");
+        return(false);
+    }
+
+    Temp_Memory_Block temp(&git->arena);
+    u8 *line = push_array(&git->arena, u8, 2*file->path.size + 3);
+    if (line == 0){
+        close(fd);
+        snprintf(result->message, sizeof(result->message), "cannot allocate the .gitignore entry");
+        return(false);
+    }
+    u64 size = 0;
+    if (last != '\n'){
+        line[size++] = '\n';
+    }
+    line[size++] = '/';
     for (u64 i = 0; i < file->path.size; i += 1){
         u8 c = file->path.str[i];
         if (c == '*' || c == '?' || c == '[' || c == '\\' || c == '#' || c == '!' ||
             (c == ' ' && i + 1 == file->path.size)){
-            fputc('\\', out);
+            line[size++] = '\\';
         }
-        fputc(c, out);
+        line[size++] = c;
     }
-    fputc('\n', out);
-    fclose(out);
+    line[size++] = '\n';
+    ssize_t written = 0;
+    do{
+        written = write(fd, line, size);
+    }while (written == -1 && errno == EINTR);
+    int closed = close(fd);
+    if (written < 0 || (u64)written != size || closed != 0){
+        snprintf(result->message, sizeof(result->message), "cannot append to .gitignore");
+        return(false);
+    }
     result->ok = true;
     return(true);
 }

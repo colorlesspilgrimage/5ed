@@ -615,6 +615,14 @@ test_changes(void){
     git_refresh(&git, (char*)dir.c_str());
     if (git_op_ignore(&git, find_file(&git, "a.txt"), &r)){ FAIL("ignore of a tracked file succeeded"); }
 
+    // An ignore file must be a regular file in the worktree.
+    sh("cd ops && mv .gitignore saved-ignore && ln -s saved-ignore .gitignore && touch untouched.txt");
+    git_refresh(&git, (char*)dir.c_str());
+    Git_File *untouched = find_file(&git, "untouched.txt");
+    if (untouched == 0 || git_op_ignore(&git, untouched, &r)){ FAIL("ignore accepted a symlink"); }
+    check_eq("symlink target", read_text(dir + "/saved-ignore"), "/build/out.o\n/star\\*.txt\n");
+    sh("cd ops && rm .gitignore untouched.txt && mv saved-ignore .gitignore");
+
     git_refresh(&git, (char*)dir.c_str());
     Arena scratch = make_arena_system(KB(64));
     if (git.commit_count == 2){
