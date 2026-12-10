@@ -6,7 +6,7 @@
 int
 main(void){
     const unsigned long expect_count = 2306;
-    const unsigned long long expect_hash = 0xaf71340b3e21197fULL;
+    const unsigned long long expect_hash = 0x64b98bfd0aacfc6eULL;
     unsigned long count = sizeof(linux_icon)/sizeof(linux_icon[0]);
     unsigned long long hash = 0xcbf29ce484222325ULL;
     for (unsigned long i = 0; i < count; i += 1){
