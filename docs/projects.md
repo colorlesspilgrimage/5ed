@@ -87,4 +87,4 @@ A project (or `config.5ed`) can set a command per user with `fkey_command_overri
 
 ## Rewriting a project file
 
-`project_reprint` overwrites the loaded `project.5ed` with the project as 5ed read it, in the current format. Comments and formatting of the old file are lost. `ctest` includes `project-file`, which parses this repository's `project.5ed`.
+`project_reprint` overwrites the loaded `project.5ed` with the project as 5ed read it, in the current format. It saves the way buffers are saved: the new file replaces the old one only once it is complete, and a link that you own is followed. It does not write a file that fails the ownership rule above. Comments and formatting of the old file are lost. `ctest` includes `project-file`, which parses this repository's `project.5ed`.

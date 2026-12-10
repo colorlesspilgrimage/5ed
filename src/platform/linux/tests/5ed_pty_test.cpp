@@ -13,6 +13,7 @@
 #include <poll.h>
 #include <signal.h>
 #include <stdlib.h>
+#include <sys/resource.h>
 
 void system_mutex_acquire(Plat_Handle){}
 void system_mutex_release(Plat_Handle){}
@@ -24,6 +25,7 @@ struct Test_Linux_Vars{ int epoll; };
 global Test_Linux_Vars linuxvars;
 global i32 epoll_tag_cli_pipe = 3;
 
+#include "platform/linux/linux_5ed_spawn.cpp"
 #include "platform/linux/linux_5ed_pty.cpp"
 
 global i32 failures = 0;
@@ -202,6 +204,36 @@ main(void){
             FAIL("expected an epoll event for the output and one for the exit, got %d", woke);
         }
         system_pty_close(&pty);
+    }
+
+    {
+        struct rlimit limit = {};
+        if (getrlimit(RLIMIT_NOFILE, &limit) == 0 && limit.rlim_cur < 1600 && limit.rlim_max >= 1600){
+            limit.rlim_cur = 1600;
+            setrlimit(RLIMIT_NOFILE, &limit);
+        }
+        int fd = open("/dev/null", O_RDONLY);
+        int high = (fd != -1) ? dup2(fd, 1500) : -1;
+        if (fd != -1 && fd != high){
+            close(fd);
+        }
+        if (high == -1){
+            printf("SKIP: cannot open descriptor 1500\n");
+        }
+        else{
+            Pty_Handles pty = {};
+            char *extra[] = { (char*)"TERM=dumb", (char*)"FIVEED_GONE", 0 };
+            setenv("FIVEED_GONE", "here", 1);
+            run("echo fds:$(ls /proc/self/fd | tr '\\n' ,); echo env:$TERM:${FIVEED_GONE-unset}:end", 0, extra, 80, 24, &pty);
+            std::string out = collect(&pty, ":end", 5);
+            expect(out, "env:dumb:unset:end", "environment overrides");
+            if (out.find("fds:") == std::string::npos || out.find(",1500,") != std::string::npos){
+                FAIL("descriptor 1500 leaked into the terminal program: '%s'", out.c_str());
+            }
+            unsetenv("FIVEED_GONE");
+            system_pty_close(&pty);
+            close(high);
+        }
     }
 
     if (failures == 0){

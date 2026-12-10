@@ -366,6 +366,41 @@ scenario_load_project(void){
 }
 
 internal void
+scenario_project_reprint(void){
+    std::string repo = work + "/repo";
+    std::string project = repo + "/project.5ed";
+    std::string victim = work + "/victim.txt";
+    mkdir(repo.c_str(), 0700);
+    write_text(project, "version(2);\n// a comment that reprint drops\nproject_name = \"reprint\";\n");
+    write_text(victim, "keep\n");
+    start(repo, 0);
+    keys({"alt+x", "type:load_project", "Return"});
+    CHECK(strcmp(headless_title, "5ed project: reprint") == 0, "the window title is '%s'", headless_title);
+
+    keys({"alt+x", "type:project_reprint", "Return"});
+    CHECK(headless_wait_until([&](){ return(read_text(project).find("comment") == std::string::npos); }, 5000), "project.5ed was not rewritten: '%s'", read_text(project).c_str());
+    std::string text = read_text(project);
+    CHECK(text.find("version(2)") != std::string::npos && text.find("reprint") != std::string::npos, "the rewritten project is '%s'", text.c_str());
+    struct stat info = {};
+    CHECK(lstat(project.c_str(), &info) == 0 && S_ISREG(info.st_mode), "project.5ed is no longer a regular file");
+
+    std::string kept = repo + "/kept.5ed";
+    CHECK(rename(project.c_str(), kept.c_str()) == 0 && symlink(kept.c_str(), project.c_str()) == 0, "could not link the project file");
+    write_text(kept, "version(2);\n// linked\nproject_name = \"reprint\";\n");
+    keys({"alt+x", "type:project_reprint", "Return"});
+    CHECK(headless_wait_until([&](){ return(read_text(kept).find("linked") == std::string::npos); }, 5000), "the linked project file was not rewritten");
+    CHECK(lstat(project.c_str(), &info) == 0 && S_ISLNK(info.st_mode), "rewriting replaced your own link");
+
+    if (geteuid() == 0){
+        CHECK(unlink(project.c_str()) == 0 && symlink(victim.c_str(), project.c_str()) == 0 &&
+              lchown(project.c_str(), 4242, 4242) == 0, "could not make another user's link");
+        keys({"alt+x", "type:project_reprint", "Return"});
+        CHECK(buffer_gets("*messages*", "Not rewriting " + project + ": it is a link owned by another user."), "no refusal for another user's link");
+        CHECK(read_text(victim) == "keep\n", "reprint wrote through another user's link: '%s'", read_text(victim).c_str());
+    }
+}
+
+internal void
 scenario_notepad_like(void){
     write_text(work + "/n.txt", "hello\n");
     write_config({{"mode", "\"notepad-like\""}}, "");
@@ -412,8 +447,22 @@ scenario_build_untrusted(void){
     CHECK(line_count(runs) == 0, "the world-writable script ran");
 
     chmod(script.c_str(), 0755);
+    struct rlimit limit = {};
+    if (getrlimit(RLIMIT_NOFILE, &limit) == 0 && limit.rlim_cur < 1600 && limit.rlim_max >= 1600){
+        limit.rlim_cur = 1600;
+        setrlimit(RLIMIT_NOFILE, &limit);
+    }
+    int null_fd = open("/dev/null", O_RDONLY);
+    int high = (null_fd != -1)?dup2(null_fd, 1500):-1;
+    if (null_fd != -1 && null_fd != high){
+        close(null_fd);
+    }
     keys({"alt+m"});
     CHECK(headless_wait_until([&](){ return(line_count(runs) == 1); }, 5000), "the script did not run once its mode was fixed");
+    if (high != -1){
+        CHECK(read_text(up + "/fds.txt").find(" 1500 -> ") == std::string::npos, "the build inherited descriptor 1500");
+        close(high);
+    }
     std::string fds = read_text(up + "/fds.txt");
     CHECK(fds.find("eventpoll") == std::string::npos && fds.find("timerfd") == std::string::npos &&
           fds.find("eventfd") == std::string::npos && fds.find("inotify") == std::string::npos,
@@ -885,6 +934,7 @@ global Scenario scenarios[] = {
     {"keep_unsaved", scenario_keep_unsaved},
     {"quit", scenario_quit},
     {"load_project", scenario_load_project},
+    {"project_reprint", scenario_project_reprint},
     {"notepad_like", scenario_notepad_like},
     {"build_jump", scenario_build_jump},
     {"build_untrusted", scenario_build_untrusted},

@@ -1,3 +1,24 @@
+function void
+linux_child_write(int fd, const char *text){
+    size_t size = 0;
+    for (; text[size] != 0; size += 1);
+    ssize_t ignored = write(fd, text, size);
+    (void)ignored;
+}
+
+function void
+linux_child_write_error(Linux_Spawn *spawn, int fd, const char *prefix, int code){
+    linux_child_write(fd, prefix);
+    const char *text = "unknown error";
+    for (i32 i = 0; i < spawn->error_count; i += 1){
+        if (spawn->errors[i].code == code){
+            text = spawn->errors[i].text;
+        }
+    }
+    linux_child_write(fd, text);
+    linux_child_write(fd, "\r\n");
+}
+
 b32
 system_pty_open(char *cwd, char **argv, char **extra_env, i32 cols, i32 rows, Pty_Handles *out){
     LINUX_FN_DEBUG("%s %s", cwd, argv[0]);
@@ -22,9 +43,17 @@ system_pty_open(char *cwd, char **argv, char **extra_env, i32 cols, i32 rows, Pt
     size.ws_row = (unsigned short)rows;
     ioctl(master, TIOCSWINSZ, &size);
 
+    Linux_Spawn spawn = {};
+    char *term_sets[] = {(char*)"TERM=xterm-256color", (char*)"COLORTERM=truecolor", (char*)"TERM_PROGRAM", 0};
+    if (!linux_spawn_prepare(&spawn, cwd, argv, term_sets, extra_env)){
+        close(master);
+        return(false);
+    }
+
     pid_t pid = fork();
     if (pid == -1){
         perror("system_pty_open: fork");
+        linux_spawn_release(&spawn);
         close(master);
         return(false);
     }
@@ -41,27 +70,20 @@ system_pty_open(char *cwd, char **argv, char **extra_env, i32 cols, i32 rows, Pt
         if (slave > STDERR_FILENO){
             close(slave);
         }
-        for (int fd = STDERR_FILENO + 1; fd < 1024; fd += 1){
-            close(fd);
-        }
+        linux_child_close_from(&spawn, STDERR_FILENO + 1);
         signal(SIGPIPE, SIG_DFL);
         sigset_t none;
         sigemptyset(&none);
         sigprocmask(SIG_SETMASK, &none, 0);
-        setenv("TERM", "xterm-256color", 1);
-        setenv("COLORTERM", "truecolor", 1);
-        unsetenv("TERM_PROGRAM");
-        for (int i = 0; extra_env != 0 && extra_env[i] != 0; i += 1){
-            putenv(extra_env[i]);
-        }
         if (cwd != 0 && cwd[0] != 0 && chdir(cwd) == -1){
-            fprintf(stderr, "5ed: cannot change to %s: %s\r\n", cwd, strerror(errno));
+            linux_child_write_error(&spawn, STDERR_FILENO, spawn.cwd_prefix, errno);
             _exit(127);
         }
-        execvp(argv[0], argv);
-        fprintf(stderr, "5ed: cannot run %s: %s\r\n", argv[0], strerror(errno));
+        int code = linux_child_exec(&spawn, argv);
+        linux_child_write_error(&spawn, STDERR_FILENO, spawn.run_prefix, code);
         _exit(127);
     }
+    linux_spawn_release(&spawn);
 
     int flags = fcntl(master, F_GETFL);
     fcntl(master, F_SETFL, flags | O_NONBLOCK);

@@ -21,6 +21,12 @@ global char *git_env_read[] = {
     0,
 };
 
+global char *git_argv_prefix[] = {
+    (char*)"git",
+    (char*)"-c",
+    (char*)"core.fsmonitor=false",
+};
+
 struct Git_Output{
     u8 *data;
     u64 size;
@@ -58,12 +64,15 @@ git_run_env(char *dir, char **args, char **env, u8 *input, u64 input_size,
     while (args[count] != 0){
         count += 1;
     }
-    char **argv = (char**)malloc(sizeof(char*)*(count + 2));
-    argv[0] = (char*)"git";
-    for (i32 i = 0; i < count; i += 1){
-        argv[i + 1] = args[i];
+    i32 prefix = ArrayCount(git_argv_prefix);
+    char **argv = (char**)malloc(sizeof(char*)*(prefix + count + 1));
+    for (i32 i = 0; i < prefix; i += 1){
+        argv[i] = git_argv_prefix[i];
     }
-    argv[count + 1] = 0;
+    for (i32 i = 0; i < count; i += 1){
+        argv[prefix + i] = args[i];
+    }
+    argv[prefix + count] = 0;
     output->data = (u8*)malloc(max_output + 1);
     u64 err_size = 0;
     i32 code = 0;
@@ -705,17 +714,17 @@ git_text_file(Arena *arena, Git_State *git, Git_File *file){
     String_Const_u8 path = push_string_copy(arena, file->path);
     char *path_c = (char*)path.str;
     if (file->kind == GitFile_Untracked){
-        char *args[] = {(char*)"diff", (char*)"--no-index", (char*)"--no-ext-diff", (char*)"--no-color",
+        char *args[] = {(char*)"diff", (char*)"--no-index", (char*)"--no-ext-diff", (char*)"--no-textconv", (char*)"--no-color",
                         (char*)"--", (char*)"/dev/null", path_c, 0};
         return(git_text_run(arena, git, args, 1));
     }
     String_Const_u8 result = {};
     if (file->kind == GitFile_Conflict || file->y != '.'){
-        char *args[] = {(char*)"diff", (char*)"--no-ext-diff", (char*)"--no-color", (char*)"--", path_c, 0};
+        char *args[] = {(char*)"diff", (char*)"--no-ext-diff", (char*)"--no-textconv", (char*)"--no-color", (char*)"--", path_c, 0};
         result = git_text_run(arena, git, args, 0);
     }
     if (git_file_has_staged(file)){
-        char *args[] = {(char*)"diff", (char*)"--cached", (char*)"--no-ext-diff", (char*)"--no-color", (char*)"--", path_c, 0};
+        char *args[] = {(char*)"diff", (char*)"--cached", (char*)"--no-ext-diff", (char*)"--no-textconv", (char*)"--no-color", (char*)"--", path_c, 0};
         String_Const_u8 staged = git_text_run(arena, git, args, 0);
         if (result.size == 0){
             result = staged;
@@ -730,7 +739,7 @@ git_text_file(Arena *arena, Git_State *git, Git_File *file){
 function String_Const_u8
 git_text_commit(Arena *arena, Git_State *git, Git_Commit *commit){
     String_Const_u8 hash = push_string_copy(arena, commit->hash);
-    char *args[] = {(char*)"show", (char*)"--stat", (char*)"--patch", (char*)"--no-ext-diff", (char*)"--no-color",
+    char *args[] = {(char*)"show", (char*)"--stat", (char*)"--patch", (char*)"--no-ext-diff", (char*)"--no-textconv", (char*)"--no-color",
                     (char*)hash.str, (char*)"--", 0};
     return(git_text_run(arena, git, args, 0));
 }
@@ -801,7 +810,7 @@ git_superproject(Git_State *git, char *out, i32 max){
 function String_Const_u8
 git_text_stash(Arena *arena, Git_State *git, Git_Stash *stash){
     String_Const_u8 name = push_string_copy(arena, stash->name);
-    char *args[] = {(char*)"stash", (char*)"show", (char*)"--patch", (char*)"--stat", (char*)"--no-ext-diff",
+    char *args[] = {(char*)"stash", (char*)"show", (char*)"--patch", (char*)"--stat", (char*)"--no-ext-diff", (char*)"--no-textconv",
                     (char*)"--no-color", (char*)name.str, 0};
     return(git_text_run(arena, git, args, 0));
 }
@@ -1076,7 +1085,7 @@ function String_Const_u8
 git_text_commit_file(Arena *arena, Git_State *git, Git_Commit *commit, Git_File *file){
     String_Const_u8 hash = push_string_copy(arena, commit->hash);
     String_Const_u8 path = push_string_copy(arena, file->path);
-    char *args[] = {(char*)"show", (char*)"--no-ext-diff", (char*)"--no-color", (char*)"--format=", (char*)"-m",
+    char *args[] = {(char*)"show", (char*)"--no-ext-diff", (char*)"--no-textconv", (char*)"--no-color", (char*)"--format=", (char*)"-m",
                     (char*)"--first-parent", (char*)hash.str, (char*)"--", (char*)path.str, 0};
     return(git_text_run(arena, git, args, 0));
 }
@@ -1281,9 +1290,12 @@ function b32
 git_job_start(Git_Job *job, Git_State *git, Git_Command *c){
     block_zero_struct(job);
     git_result_command(&job->result, c->argv);
-    job->argv[0] = strdup("git");
+    i32 prefix = ArrayCount(git_argv_prefix);
+    for (i32 i = 0; i < prefix; i += 1){
+        job->argv[i] = strdup(git_argv_prefix[i]);
+    }
     for (i32 i = 0; i < c->count; i += 1){
-        job->argv[i + 1] = strdup(c->argv[i]);
+        job->argv[prefix + i] = strdup(c->argv[i]);
     }
     job->cwd = strdup((char*)git->root.str);
     job->run.cwd = job->cwd;
@@ -1529,9 +1541,9 @@ git_diff_load(Git_State *git, Git_File *file, b32 staged, Git_Diff *diff){
     diff->ready = true;
     diff->staged = staged;
     String_Const_u8 path = push_string_copy(&diff->arena, file->path);
-    char *args_cached[] = {(char*)"diff", (char*)"--cached", (char*)"-U3", (char*)"--no-renames", (char*)"--no-ext-diff",
+    char *args_cached[] = {(char*)"diff", (char*)"--cached", (char*)"-U3", (char*)"--no-renames", (char*)"--no-ext-diff", (char*)"--no-textconv",
                            (char*)"--no-color", (char*)"--", (char*)path.str, 0};
-    char *args_tree[] = {(char*)"diff", (char*)"-U3", (char*)"--no-renames", (char*)"--no-ext-diff",
+    char *args_tree[] = {(char*)"diff", (char*)"-U3", (char*)"--no-renames", (char*)"--no-ext-diff", (char*)"--no-textconv",
                          (char*)"--no-color", (char*)"--", (char*)path.str, 0};
     Git_Output output = {};
     b32 ok = git_run((char*)git->root.str, staged ? args_cached : args_tree, GIT_READ_TIMEOUT_MS, GIT_DIFF_MAX_OUTPUT, 0, &output);

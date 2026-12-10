@@ -293,6 +293,7 @@ internal f32 window_get_scale(void);
 internal b32 window_set_fullscreen(b32 full_screen);
 internal b32 window_is_fullscreen(void);
 
+#include "platform/linux/linux_5ed_spawn.cpp"
 #include "platform/linux/linux_5ed_functions.cpp"
 #include "platform/linux/linux_5ed_pty.cpp"
 #include "platform/linux/linux_5ed_dirwatch.cpp"
