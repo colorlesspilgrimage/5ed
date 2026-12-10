@@ -1,5 +1,3 @@
-#include <spawn.h>
-
 global char *lnx_override_user_directory = 0;
 
 function String_Const_u8
