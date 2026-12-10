@@ -1,0 +1,93 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - .github/workflows/packages.yml
+      - packaging/**
+      - src/base/5ed_version.h
+
+permissions:
+  contents: write
+
+jobs:
+  version:
+    name: Check the tag
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compare the tag with the version
+        id: check
+        run: |
+          version=$(awk '/^#define (MAJOR|MINOR|PATCH) /{ v = v (v == "" ? "" : ".") $3 } END { print v }' src/base/5ed_version.h)
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::The tag $GITHUB_REF_NAME does not match the version $version in src/base/5ed_version.h"
+            exit 1
+          fi
+          if ! grep -q "<release version=\"$version\" date=\"[0-9-]*\"" packaging/io.github.colorlesspilgrimage.FiveEd.metainfo.xml; then
+            echo "::error::packaging/io.github.colorlesspilgrimage.FiveEd.metainfo.xml has no <release> entry for $version"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  packages:
+    name: Packages
+    needs: version
+    uses: ./.github/workflows/packages.yml
+
+  release:
+    name: Draft release
+    needs: [version, packages]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Collect files
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          mkdir dist
+          cp "artifacts/5ed_${VERSION}_amd64.deb" "artifacts/5ed-${VERSION}-1.x86_64.rpm" \
+             "artifacts/5ed-${VERSION}-linux-x86_64.tar.gz" dist/
+          cp artifacts/io.github.colorlesspilgrimage.FiveEd.flatpak "dist/5ed-${VERSION}-x86_64.flatpak"
+          (cd dist && sha256sum * > SHA256SUMS)
+          cat dist/SHA256SUMS
+          {
+            echo "## Downloads (x86-64)"
+            echo
+            echo "| File | For |"
+            echo "| --- | --- |"
+            echo "| \`5ed_${VERSION}_amd64.deb\` | Debian 12+, Ubuntu 22.04+: \`sudo apt install ./5ed_${VERSION}_amd64.deb\` |"
+            echo "| \`5ed-${VERSION}-1.x86_64.rpm\` | Fedora, RHEL/AlmaLinux/Rocky 9+, openSUSE Tumbleweed: \`sudo dnf install ./5ed-${VERSION}-1.x86_64.rpm\` |"
+            echo "| \`5ed-${VERSION}-x86_64.flatpak\` | Any distribution with Flatpak: \`flatpak install --user 5ed-${VERSION}-x86_64.flatpak\` |"
+            echo "| \`5ed-${VERSION}-linux-x86_64.tar.gz\` | Any distribution with glibc 2.34+: extract and run \`bin/5ed\` |"
+            echo
+            echo "\`SHA256SUMS\` lists the checksums. See [Getting started](https://github.com/colorlesspilgrimage/5ed/blob/v${VERSION}/docs/getting-started.md) for details."
+          } > notes.md
+      - uses: actions/upload-artifact@v4
+        if: github.event_name != 'push'
+        with:
+          name: release-preview
+          path: |
+            dist/*
+            notes.md
+      - name: Create or update the draft release
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" dist/* --draft --verify-tag \
+              --title "5ed $VERSION" --notes-file notes.md
+          fi

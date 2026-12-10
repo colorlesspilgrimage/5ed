@@ -52,6 +52,8 @@ The version (`MAJOR`, `MINOR`, `PATCH`) and the application ID (`APP_ID`) are in
 
 `.github/workflows/packages.yml` runs on every push: it validates the desktop entry and the AppStream file, builds the deb and the tarball in Ubuntu 22.04 and the rpm in AlmaLinux 9, installs the deb on Ubuntu 22.04 and 24.04 and Debian 12 and 13, the rpm on AlmaLinux 9, Fedora and openSUSE Tumbleweed, runs the tarball on Ubuntu 22.04, Fedora and Arch, opens a window from the installed deb and tarball, and builds the Flatpak bundle with `flatpak-builder`, installs it and runs `5ed --version` in it.
 
+To make a release: set the version in `src/base/5ed_version.h`, add a `<release version="X.Y.Z" date="YYYY-MM-DD">` entry at the top of `<releases>` in `packaging/io.github.colorlesspilgrimage.FiveEd.metainfo.xml`, merge that, then tag the merge commit `vX.Y.Z` and push the tag. `.github/workflows/release.yml` checks that the tag matches the version and that the metainfo has the entry, runs the packages workflow, renames the Flatpak bundle to `5ed-X.Y.Z-x86_64.flatpak`, writes `SHA256SUMS`, and creates a draft GitHub release with the five files and install notes (or replaces the files of the existing draft for that tag). Review the draft and publish it by hand. On a pull request that changes the packaging or the version, the same workflow runs as a dry run and uploads the files it would release as the `release-preview` artifact.
+
 
 # License
 
