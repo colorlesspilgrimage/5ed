@@ -486,7 +486,6 @@ create_file(Thread_Context *tctx, Models *models, String_Const_u8 file_name, Buf
 
     if (file_name.size > 0){
         Working_Set *working_set = &models->working_set;
-        Heap *heap = &models->heap;
 
         Scratch_Block scratch(tctx);
 
@@ -545,33 +544,17 @@ create_file(Thread_Context *tctx, Models *models, String_Const_u8 file_name, Buf
                 }
             }
             else{
-                File_Attributes attributes = system_load_attributes(handle);
-                b32 in_heap_mem = false;
-                char *buffer = push_array(scratch, char, (i32)attributes.size);
-
-                if (buffer == 0){
-                    buffer = heap_array(heap, char, (i32)attributes.size);
-                    Assert(buffer != 0);
-                    in_heap_mem = true;
-                }
-
-                if (system_load_file(handle, buffer, (i32)attributes.size)){
-                    system_load_close(handle);
+                File_Attributes attributes = {};
+                String_Const_u8 contents = file_load_contents(scratch, handle, &attributes);
+                if (contents.str != 0){
                     file = working_set_allocate_file(working_set, &models->lifetime_allocator);
                     if (file != 0){
                         file_bind_file_name(working_set, file, string_from_file_name(&canon));
                         String_Const_u8 front = string_front_of_path(file_name);
                         buffer_bind_name(tctx, models, scratch, working_set, file, front);
-                        file_create_from_string(tctx, models, file, SCu8(buffer, (i32)attributes.size), attributes);
+                        file_create_from_string(tctx, models, file, contents, attributes);
                         result = file;
                     }
-                }
-                else{
-                    system_load_close(handle);
-                }
-
-                if (in_heap_mem){
-                    heap_free(heap, buffer);
                 }
             }
         }

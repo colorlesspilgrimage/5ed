@@ -127,6 +127,23 @@ save_file_to_name(Thread_Context *tctx, Models *models, Editing_File *file, u8 *
     return(result);
 }
 
+internal String_Const_u8
+file_load_contents(Arena *arena, Plat_Handle handle, File_Attributes *attributes){
+    *attributes = system_load_attributes(handle);
+    String_Const_u8 result = {};
+    // Linux limits a single read to 0x7ffff000 bytes, even on x86-64.
+    if (attributes->size <= 0x7ffff000){
+        u32 size = (u32)attributes->size;
+        u8 *data = push_array(arena, u8, (u64)size + 1);
+        if (data != 0 && system_load_file(handle, (char*)data, size)){
+            data[size] = 0;
+            result = SCu8(data, size);
+        }
+    }
+    system_load_close(handle);
+    return(result);
+}
+
 internal Buffer_Cursor
 file_compute_cursor(Editing_File *file, Buffer_Seek seek){
     Buffer_Cursor result = {};

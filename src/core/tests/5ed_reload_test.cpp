@@ -21,12 +21,14 @@ system_load_handle(Arena* , char* file_name, Plat_Handle* out){
     return(false);
 }
 
+global u64 test_file_size = 0;
+
 File_Attributes
 system_load_attributes(Plat_Handle handle){
     File_Attributes result = {};
     struct stat st;
     if (fstat(*(int*)&handle, &st) == 0){
-        result.size = st.st_size;
+        result.size = test_file_size != 0 ? test_file_size : (u64)st.st_size;
         result.last_write_time = (u64)st.st_mtim.tv_nsec/1000 + 1000000*(u64)st.st_mtim.tv_sec;
     }
     return(result);
@@ -219,6 +221,14 @@ main(void){
     write_file("a.txt", "one\ntwo\nthree\n");
     Buffer_ID id = open_file_buffer("a.txt");
     CHECK(buffer_text(id) == "one\ntwo\nthree\n", "the buffer starts with the text of the file");
+
+    test_file_size = 0x80000000ull;
+    Range_i64 oversize_change = {};
+    CHECK(buffer_reopen(&app, id, 0) == BufferReopenResult_Failed, "reopen accepted a size above the read limit");
+    CHECK(buffer_reload_from_disk(&app, id, &oversize_change) == BufferReloadResult_Failed,
+          "reload accepted a size above the read limit");
+    test_file_size = 0;
+    CHECK(buffer_text(id) == "one\ntwo\nthree\n", "a rejected read changed the buffer");
 
     check_reload(id, "a.txt", "one\ntwo\nthree\n", "equal");
     check_reload(id, "a.txt", "one\nTWO\nthree\n", "middle line");
