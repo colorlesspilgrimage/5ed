@@ -15,7 +15,7 @@ window_init(int, char**, Plat_Settings *settings){
     }
     render_target.width = w;
     render_target.height = h;
-    headless_event_fd = eventfd(0, EFD_NONBLOCK);
+    headless_event_fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
 }
 
 internal int window_event_fd(void){ return(headless_event_fd); }

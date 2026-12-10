@@ -478,6 +478,11 @@ index_new_note(index, state, Ii64(token), CodeIndexNote_Function, parent);
 state->it = token_iterator(state->it.user_id, state->it.tokens, state->it.count, reset_point);
 }
 
+function b32
+generic_parse_at_max_depth(Generic_Parse_State *state){
+return(state->scope_counter + state->paren_counter >= generic_parse_max_nest_depth);
+}
+
 function Code_Index_Nest*
 generic_parse_statement(Code_Index_File *index, Generic_Parse_State *state);
 
@@ -584,6 +589,13 @@ index_new_note(index, state, Ii64(token), CodeIndexNote_Macro, result);
 potential_macro = false;
 }
 
+if ((token->kind == TokenBaseKind_ScopeOpen ||
+     token->kind == TokenBaseKind_ParentheticalOpen) &&
+    generic_parse_at_max_depth(state)){
+generic_parse_inc(state);
+continue;
+}
+
 if (token->kind == TokenBaseKind_ScopeOpen){
 Code_Index_Nest *nest = generic_parse_nest(index, state, false);
 nest->parent = result;
@@ -655,6 +667,13 @@ if (token->kind == other_close_kind){
 if (paren){
 break;
 }
+generic_parse_inc(state);
+continue;
+}
+
+if ((token->kind == TokenBaseKind_ScopeOpen ||
+     token->kind == TokenBaseKind_ParentheticalOpen) &&
+    generic_parse_at_max_depth(state)){
 generic_parse_inc(state);
 continue;
 }

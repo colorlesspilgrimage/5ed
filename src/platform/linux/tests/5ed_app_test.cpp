@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <linux/posix_acl.h>
 #include <linux/posix_acl_xattr.h>
 #include <sys/resource.h>
@@ -385,6 +386,68 @@ scenario_build_jump(void){
     CHECK(buffer_gets("*compilation*", "target.txt:2:1: error: example"), "the build output is '%s'", buffer_text("*compilation*").c_str());
     keys({"alt+shift+m", "Z", "ctrl+s"});
     CHECK(file_becomes(work + "/proj \"quoted\"/target.txt", "one\nZtwo\nthree\n"), "target.txt holds '%s'", read_text(work + "/proj \"quoted\"/target.txt").c_str());
+}
+
+internal i32
+line_count(const std::string &path){
+    std::string text = read_text(path);
+    return((i32)std::count(text.begin(), text.end(), '\n'));
+}
+
+internal void
+scenario_build_untrusted(void){
+    std::string up = work + "/up";
+    std::string script = up + "/build.sh";
+    std::string runs = up + "/runs.txt";
+    mkdir(up.c_str(), 0700);
+    mkdir((up + "/proj").c_str(), 0700);
+    write_text(up + "/proj/main.txt", "main\n");
+    write_text(script, "#!/bin/sh\necho run >> runs.txt\nls -l /proc/$$/fd > fds.txt 2>&1\n");
+    chmod(script.c_str(), 0777);
+    start(up + "/proj", "main.txt");
+
+    keys({"alt+m"});
+    CHECK(buffer_gets("*messages*", "Ignoring " + script + ": other users can change it."), "no refusal for a world-writable script: '%s'", buffer_text("*messages*").c_str());
+    CHECK(buffer_gets("*compilation*", "could not find build.sh or Makefile"), "the build output is '%s'", buffer_text("*compilation*").c_str());
+    CHECK(line_count(runs) == 0, "the world-writable script ran");
+
+    chmod(script.c_str(), 0755);
+    keys({"alt+m"});
+    CHECK(headless_wait_until([&](){ return(line_count(runs) == 1); }, 5000), "the script did not run once its mode was fixed");
+    std::string fds = read_text(up + "/fds.txt");
+    CHECK(fds.find("eventpoll") == std::string::npos && fds.find("timerfd") == std::string::npos &&
+          fds.find("eventfd") == std::string::npos && fds.find("inotify") == std::string::npos,
+          "the build inherited editor descriptors:\n%s", fds.c_str());
+
+    chmod(up.c_str(), 0777);
+    keys({"alt+m"});
+    CHECK(buffer_gets("*messages*", "Ignoring " + script + ": other users can replace it."), "no refusal for a script in a world-writable folder");
+    chmod(up.c_str(), 01777);
+    keys({"alt+m"});
+    CHECK(headless_wait_until([&](){ return(line_count(runs) == 2); }, 5000), "the script in a sticky folder did not run");
+    chmod(up.c_str(), 0700);
+
+    if (geteuid() == 0){
+        CHECK(chown(script.c_str(), 4242, 4242) == 0, "could not give the script to another user");
+        keys({"alt+m"});
+        CHECK(buffer_gets("*messages*", "Ignoring " + script + ": it is owned by another user."), "no refusal for another user's script");
+        CHECK(chown(script.c_str(), 0, 0) == 0, "could not take the script back");
+        CHECK(chown(up.c_str(), 4242, 4242) == 0, "could not give the folder to another user");
+        keys({"alt+m"});
+        CHECK(buffer_gets("*messages*", "Ignoring " + script + ": its folder is owned by another user."), "no refusal for a script in another user's folder");
+        CHECK(chown(up.c_str(), 0, 0) == 0, "could not take the folder back");
+        std::string real = work + "/real.sh";
+        write_text(real, "#!/bin/sh\necho link >> runs.txt\n");
+        chmod(real.c_str(), 0755);
+        CHECK(rename(script.c_str(), (up + "/kept.sh").c_str()) == 0 && symlink(real.c_str(), script.c_str()) == 0 &&
+              lchown(script.c_str(), 4242, 4242) == 0, "could not make another user's link");
+        keys({"alt+m"});
+        CHECK(buffer_gets("*messages*", "Ignoring " + script + ": it is a link owned by another user."), "no refusal for another user's link");
+        CHECK(unlink(script.c_str()) == 0 && rename((up + "/kept.sh").c_str(), script.c_str()) == 0, "could not restore the script");
+        keys({"alt+m"});
+        CHECK(headless_wait_until([&](){ return(line_count(runs) == 3); }, 5000), "the script did not run once it was owned again");
+    }
+    CHECK(line_count(runs) == ((geteuid() == 0)?3:2), "a refused script ran: %d runs", line_count(runs));
 }
 
 internal void
@@ -824,6 +887,7 @@ global Scenario scenarios[] = {
     {"load_project", scenario_load_project},
     {"notepad_like", scenario_notepad_like},
     {"build_jump", scenario_build_jump},
+    {"build_untrusted", scenario_build_untrusted},
     {"git_open_and_close", scenario_git_open_and_close},
     {"git_commit", scenario_git_commit},
     {"git_branches", scenario_git_branches},

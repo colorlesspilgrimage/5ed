@@ -4,7 +4,7 @@ A project is a `project.5ed` file at the top of a source tree. It says which fil
 
 ## Loading a project
 
-`load_project` (no default key; use the command lister, or set `automatically_load_project = true;` in [config](config.md)) searches for `project.5ed` in the current directory and then in each parent directory. It saves all changed buffers, opens the project's files, and sets the window title to `5ed project: <project_name>`. `Control+H` (`project_go_to_root_directory`) goes to the directory of the loaded project. Errors are printed to `*messages*`. A project file must start with `version(2);`; without it no project is loaded.
+`load_project` (no default key; use the command lister, or set `automatically_load_project = true;` in [config](config.md)) searches for `project.5ed` in the current directory and then in each parent directory. The search stops at the first match, and 5ed does not use that file if another user owns the file or its folder, if a group other than your own or any other user can change it, or if it is a link that another user owns. A folder with the sticky bit, such as `/tmp`, is allowed when you own the file. The reason is printed to `*messages*`. It saves all changed buffers, opens the project's files, and sets the window title to `5ed project: <project_name>`. `Control+H` (`project_go_to_root_directory`) goes to the directory of the loaded project. Errors are printed to `*messages*`. A project file must start with `version(2);`; without it no project is loaded.
 
 When you first run a command from a loaded project, 5ed asks whether to allow shell commands from that project file. Approval lasts until you reload the project, load another project, or exit 5ed.
 
@@ -83,7 +83,7 @@ A project (or `config.5ed`) can set a command per user with `fkey_command_overri
 
 ## Without a project
 
-`Alt+M` (`build_in_build_panel`) looks for a `build.sh` or a `makefile` in the directory of the current buffer and its parents, and runs the first one it finds. It needs no project.
+`Alt+M` (`build_in_build_panel`) looks for a `build.sh` or a `makefile` in the directory of the current buffer and its parents, and runs the first one it finds. It needs no project. The same ownership rule as for `project.5ed` applies.
 
 ## Rewriting a project file
 
