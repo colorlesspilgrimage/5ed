@@ -1109,16 +1109,17 @@ CUSTOM_COMMAND_SIG(jump_to_last_point)
     }
 }
 
-function void
+function b32
 delete_file_base(Application_Links *app, String_Const_u8 file_name, Buffer_ID buffer_id){
-    String_Const_u8 path = string_remove_last_folder(file_name);
     Scratch_Block scratch(app);
-    List_String_Const_u8 list = {};
-    string_list_push_u8_lit(scratch, &list, "rm ");
-    string_list_pushf(scratch, &list, "\"%.*s\"", string_expand(file_name));
-    String_Const_u8 cmd = string_list_flatten(scratch, list, StringFill_NullTerminate);
-    exec_system_command(app, 0, buffer_identifier(0), path, cmd, 0);
+    String_Const_u8 path = push_string_copy(scratch, file_name);
+    if (unlink((char*)path.str) != 0){
+        print_message(app, push_u8_stringf(scratch, "Could not delete '%.*s': %s\n",
+                                           string_expand(file_name), strerror(errno)));
+        return(false);
+    }
     buffer_kill(app, buffer_id, BufferKill_AlwaysKill);
+    return(true);
 }
 
 CUSTOM_COMMAND_SIG(delete_file_query)
@@ -1200,7 +1201,9 @@ save_under_new_name(Application_Links *app, b32 rename){
             Buffer_ID new_buffer = create_buffer(app, new_file_name, BufferCreate_NeverNew|BufferCreate_JustChangedFile);
             if (new_buffer != 0 && new_buffer != buffer){
                 if (rename){
-                    delete_file_base(app, file_name, buffer);
+                    if (!delete_file_base(app, file_name, buffer)){
+                        return;
+                    }
                 }
                 else{
                     buffer_kill(app, buffer, BufferKill_AlwaysKill);
@@ -1221,6 +1224,22 @@ CUSTOM_COMMAND_SIG(rename_file_query)
     save_under_new_name(app, true);
 }
 
+function b32
+make_directory_at(Application_Links *app, String_Const_u8 directory, String_Const_u8 name){
+    Scratch_Block scratch(app);
+    if (name.size == 0 || memchr(name.str, 0, name.size) != 0){
+        return(false);
+    }
+    String_Const_u8 path = (name.str[0] == '/' ? push_string_copy(scratch, name) :
+                           push_u8_stringf(scratch, "%.*s/%.*s", string_expand(directory), string_expand(name)));
+    if (mkdir((char*)path.str, 0777) != 0){
+        print_message(app, push_u8_stringf(scratch, "Could not create '%.*s': %s\n",
+                                           string_expand(path), strerror(errno)));
+        return(false);
+    }
+    return(true);
+}
+
 CUSTOM_COMMAND_SIG(make_directory_query)
 {
     Scratch_Block scratch(app);
@@ -1237,8 +1256,7 @@ CUSTOM_COMMAND_SIG(make_directory_query)
     if (!query_user_string(app, &bar)) return;
     if (bar.string.size == 0) return;
 
-    String_Const_u8 cmd = push_u8_stringf(scratch, "mkdir %.*s", string_expand(bar.string));
-    exec_system_command(app, 0, buffer_identifier(0), hot, cmd, 0);
+    make_directory_at(app, hot, bar.string);
 }
 
 internal void

@@ -323,16 +323,16 @@ scenario_notepad_like(void){
 
 internal void
 scenario_build_jump(void){
-    mkdir((work + "/proj").c_str(), 0700);
-    write_text(work + "/proj/target.txt", "one\ntwo\nthree\n");
-    write_text(work + "/proj/main.txt", "main\n");
-    write_text(work + "/proj/build.sh", "#!/bin/sh\necho \"target.txt:2:1: error: example\"\n");
-    chmod((work + "/proj/build.sh").c_str(), 0755);
-    start(work + "/proj", "main.txt");
+    mkdir((work + "/proj \"quoted\"").c_str(), 0700);
+    write_text(work + "/proj \"quoted\"/target.txt", "one\ntwo\nthree\n");
+    write_text(work + "/proj \"quoted\"/main.txt", "main\n");
+    write_text(work + "/proj \"quoted\"/build.sh", "#!/bin/sh\necho \"target.txt:2:1: error: example\"\n");
+    chmod((work + "/proj \"quoted\"/build.sh").c_str(), 0755);
+    start(work + "/proj \"quoted\"", "main.txt");
     keys({"alt+m"});
     CHECK(buffer_gets("*compilation*", "target.txt:2:1: error: example"), "the build output is '%s'", buffer_text("*compilation*").c_str());
     keys({"alt+shift+m", "Z", "ctrl+s"});
-    CHECK(file_becomes(work + "/proj/target.txt", "one\nZtwo\nthree\n"), "target.txt holds '%s'", read_text(work + "/proj/target.txt").c_str());
+    CHECK(file_becomes(work + "/proj \"quoted\"/target.txt", "one\nZtwo\nthree\n"), "target.txt holds '%s'", read_text(work + "/proj \"quoted\"/target.txt").c_str());
 }
 
 internal void
@@ -710,6 +710,15 @@ scenario_rename_file_query(void){
     CHECK(file_becomes(work + "/s.txt", "abc\n"), "s.txt holds '%s'", read_text(work + "/s.txt").c_str());
     CHECK(headless_wait_until([&](){ return(access((work + "/r.txt").c_str(), F_OK) != 0); }, 5000), "r.txt is still on disk");
     CHECK(buffer_becomes(work + "/s.txt", "abc\n"), "the editor shows '%s' for s.txt", buffer_text(work + "/s.txt").c_str());
+
+    keys({"alt+x", "type:make_directory_query", "Return", "type:folder with spaces", "Return"});
+    struct stat folder = {};
+    CHECK(stat((work + "/folder with spaces").c_str(), &folder) == 0 && S_ISDIR(folder.st_mode),
+          "the folder name was not treated literally");
+    keys({"alt+x", "type:rename_file_query", "Return", "type:note \"quoted\".txt", "Return"});
+    CHECK(buffer_becomes(work + "/note \"quoted\".txt", "abc\n"), "the quoted filename did not open");
+    keys({"alt+x", "type:delete_file_query", "Return", "y"});
+    CHECK(access((work + "/note \"quoted\".txt").c_str(), F_OK) != 0, "the quoted filename was not deleted");
 }
 
 internal std::vector<View_ID>

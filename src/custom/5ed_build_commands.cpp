@@ -16,20 +16,14 @@ global String_Const_u8 standard_build_file_name_array[] = {
     str8_lit("build.sh"),
     str8_lit("Makefile"),
 };
-global String_Const_u8 standard_build_cmd_string_array[] = {
-    str8_lit("build.sh"),
-    str8_lit("make"),
-};
 
 global_const Buffer_Identifier standard_build_build_buffer_identifier = buffer_identifier(string_u8_litexpr("*compilation*"));
 
 global_const u32 standard_build_exec_flags = CLI_OverlapWithConflict|CLI_SendEndSignal;
 
-static void
-standard_build_exec_command(Application_Links *app, View_ID view, String_Const_u8 dir, String_Const_u8 cmd){
-    exec_system_command(app, view, standard_build_build_buffer_identifier,
-                        dir, cmd,
-                        standard_build_exec_flags);
+static b32
+standard_build_exec_command(Application_Links *app, View_ID view, String_Const_u8 dir, char **argv){
+    return(exec_system_argv(app, view, standard_build_build_buffer_identifier, dir, argv, standard_build_exec_flags));
 }
 
 function b32
@@ -37,11 +31,11 @@ standard_search_and_build_from_dir(Application_Links *app, View_ID view, String_
     Scratch_Block scratch(app);
 
     String_Const_u8 full_file_path = {};
-    String_Const_u8 cmd_string  = {};
+    i32 build_kind = 0;
     for (i32 i = 0; i < ArrayCount(standard_build_file_name_array); i += 1){
         full_file_path = push_file_search_up_path(app, scratch, start_dir, standard_build_file_name_array[i]);
         if (full_file_path.size > 0){
-            cmd_string = standard_build_cmd_string_array[i];
+            build_kind = i;
             break;
         }
     }
@@ -49,16 +43,20 @@ standard_search_and_build_from_dir(Application_Links *app, View_ID view, String_
     b32 result = (full_file_path.size > 0);
     if (result){
         String_Const_u8 path = string_remove_last_folder(full_file_path);
-        String_Const_u8 command = push_u8_stringf(scratch, "\"%.*s/%.*s\"",
-                                                  string_expand(path),
-                                                  string_expand(cmd_string));
+        char *script_argv[] = {(char*)full_file_path.str, 0};
+        char *make_argv[] = {(char*)"make", (char*)"-f", (char*)"Makefile", 0};
         b32 auto_save = def_get_config_b32(vars_save_string_lit("automatically_save_changes_on_build"));
         if (auto_save){
             save_all_dirty_buffers(app);
         }
-        standard_build_exec_command(app, view, path, command);
-        print_message(app, push_u8_stringf(scratch, "Building with: %.*s\n",
-                                           string_expand(full_file_path)));
+        if (standard_build_exec_command(app, view, path, build_kind == 0 ? script_argv : make_argv)){
+            print_message(app, push_u8_stringf(scratch, "Building with: %.*s\n",
+                                               string_expand(full_file_path)));
+        }
+        else{
+            print_message(app, push_u8_stringf(scratch, "Could not start build for %.*s\n",
+                                               string_expand(full_file_path)));
+        }
     }
 
     return(result);
@@ -79,10 +77,8 @@ standard_search_and_build(Application_Links *app, View_ID view, Buffer_ID active
         }
     }
     if (!did_build){
-        standard_build_exec_command(app, view,
-                                    push_hot_directory(app, scratch),
-                                    push_u8_stringf(scratch, "echo could not find %.*s",
-                                                    string_expand(standard_build_file_name_array[0])));
+        char *argv[] = {(char*)"/bin/echo", (char*)"could not find build.sh or Makefile", 0};
+        standard_build_exec_command(app, view, push_hot_directory(app, scratch), argv);
     }
 }
 
