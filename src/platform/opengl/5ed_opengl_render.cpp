@@ -267,6 +267,11 @@ gl_render(Render_Target *t){
     t->free_texture_first = 0;
     t->free_texture_last = 0;
 
+    if (gpu_program.background_color >= 0){
+        Vec4_f32 background = unpack_color(t->shader_background_color);
+        glUniform3f(gpu_program.background_color, background.r, background.g, background.b);
+    }
+
     for (Render_Group *group = t->group_first;
          group != 0;
          group = group->next){

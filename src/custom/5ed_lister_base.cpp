@@ -1,16 +1,34 @@
 function f32
 lister_get_text_field_height(f32 line_height){
-    return(line_height);
+    return(line_height + (workspace_chrome_enabled() ? 22.f : 0.f));
 }
 
 function f32
 lister_get_block_height(f32 line_height){
-    return(line_height*2);
+    return(line_height*2 + (workspace_chrome_enabled() ? 8.f : 0.f));
 }
 
 function Rect_f32_Pair
-lister_get_top_level_layout(Rect_f32 rect, f32 text_field_height){
+lister_get_top_level_layout(Rect_f32 rect, f32 text_field_height, f32 rows_height){
+    if (workspace_chrome_enabled()){
+        f32 inset = Min(16.f, rect_width(rect)*0.05f);
+        f32 extra = Max(0.f, rect_width(rect) - 640.f)*0.5f;
+        rect.x0 += Max(inset, extra);
+        rect.x1 -= Max(inset, extra);
+        rect.y0 += Min(48.f, rect_height(rect)*0.1f);
+        rect.y1 = Min(rect.y1, rect.y0 + text_field_height + Min(440.f, rows_height));
+    }
     return(rect_split_top_bottom(rect, text_field_height));
+}
+
+function void
+default_render_view(Application_Links *app, Frame_Info frame_info, View_ID view, b32 hide_file_bar);
+
+function b32
+lister_shows_file_bar(Application_Links *app, View_ID view){
+    b64 showing_file_bar = false;
+    return(view_get_setting(app, view, ViewSetting_ShowFileBar, &showing_file_bar) &&
+           showing_file_bar && !def_get_config_b32(vars_save_string_lit("hide_file_bar_in_ui")));
 }
 
 function Lister*
@@ -124,7 +142,18 @@ lister_render(Application_Links *app, Frame_Info frame_info, View_ID view){
         return;
     }
 
-    Rect_f32 region = draw_background_and_margin(app, view);
+    b32 workspace = workspace_chrome_enabled();
+    b32 showing_file_bar = lister_shows_file_bar(app, view);
+    Rect_f32 region = {};
+    if (workspace){
+        default_render_view(app, frame_info, view, !showing_file_bar);
+        region = rect_inner(view_get_screen_rect(app, view), theme_style_f32(style_panel_border, 0, 16));
+        ARGB_Color scrim = (finalize_color(defcolor_back, 0) & 0x00FFFFFFu) | 0xD0000000u;
+        draw_rectangle(app, region, 0.f, scrim);
+    }
+    else{
+        region = draw_background_and_margin(app, view);
+    }
     Rect_f32 prev_clip = draw_set_clip(app, region);
 
     Face_ID face_id = get_face_id(app, 0);
@@ -133,32 +162,43 @@ lister_render(Application_Links *app, Frame_Info frame_info, View_ID view){
     f32 block_height = lister_get_block_height(line_height);
     f32 text_field_height = lister_get_text_field_height(line_height);
 
-    b64 showing_file_bar = false;
-    b32 hide_file_bar_in_ui = def_get_config_b32(vars_save_string_lit("hide_file_bar_in_ui"));
-    if (view_get_setting(app, view, ViewSetting_ShowFileBar, &showing_file_bar) &&
-        showing_file_bar && !hide_file_bar_in_ui){
+    if (showing_file_bar){
         Rect_f32_Pair pair = layout_file_bar_on_top(region, line_height);
-        Buffer_ID buffer = view_get_buffer(app, view, Access_Always);
-        draw_file_bar(app, view, buffer, face_id, pair.min);
+        if (!workspace){
+            Buffer_ID buffer = view_get_buffer(app, view, Access_Always);
+            draw_file_bar(app, view, buffer, face_id, pair.min);
+        }
         region = pair.max;
     }
 
     Mouse_State mouse = get_mouse_state(app);
     Vec2_f32 m_p = V2f32(mouse.p);
 
-    lister->visible_count = (i32)((rect_height(region)/block_height)) - 3;
-    lister->visible_count = clamp_bot(1, lister->visible_count);
-
     Rect_f32 text_field_rect = {};
     Rect_f32 list_rect = {};
     {
-        Rect_f32_Pair pair = lister_get_top_level_layout(region, text_field_height);
+        f32 rows_height = Max(1, lister->filtered.count)*block_height;
+        Rect_f32_Pair pair = lister_get_top_level_layout(region, text_field_height, rows_height);
         text_field_rect = pair.min;
         list_rect = pair.max;
     }
+    lister->visible_count = Max(1, (i32)(rect_height(list_rect)/block_height));
 
+    if (workspace){
+        Rect_f32 card = Rf32(text_field_rect.p0, list_rect.p1);
+        draw_rectangle_fcolor(app, card, 9.f, get_panel_margin_color(UIHighlight_None));
+        draw_rectangle_fcolor(app, rect_inner(card, 1.f), 8.f, fcolor_id(defcolor_bar));
+    }
     {
-        Vec2_f32 p = V2f32(text_field_rect.x0 + 3.f, text_field_rect.y0);
+        f32 inset = workspace ? 12.f : 3.f;
+        f32 y = text_field_rect.y0 + (text_field_height - line_height)*0.5f;
+        Vec2_f32 p = V2f32(text_field_rect.x0 + inset, y);
+        if (workspace){
+            draw_rectangle_fcolor(app, Rf32(text_field_rect.x0 + 1.f, text_field_rect.y1 - 1.f,
+                                           text_field_rect.x1 - 1.f, text_field_rect.y1), 0.f,
+                                  get_panel_margin_color(UIHighlight_None));
+        }
+        Rect_f32 field_clip = draw_set_clip(app, text_field_rect);
         Fancy_Line text_field = {};
         push_fancy_string(scratch, &text_field, fcolor_id(defcolor_pop1),
                           lister->query.string);
@@ -169,16 +209,17 @@ lister_render(Application_Links *app, Frame_Info frame_info, View_ID view){
         push_fancy_string(scratch, &text_field, fcolor_id(defcolor_text_default),
                           lister->text_field.string);
         f32 width = get_fancy_line_width(app, face_id, &text_field);
-        f32 cap_width = text_field_rect.x1 - p.x - 6.f;
-        if (cap_width < width){
+        f32 cap_width = Max(0.f, text_field_rect.x1 - p.x - inset);
+        if (cap_width > 0.f && cap_width < width){
             Rect_f32 prect = draw_set_clip(app, Rf32(p.x, text_field_rect.y0, p.x + cap_width, text_field_rect.y1));
             p.x += cap_width - width;
             draw_fancy_line(app, face_id, fcolor_zero(), &text_field, p);
             draw_set_clip(app, prect);
         }
-        else{
+        else if (cap_width > 0.f){
             draw_fancy_line(app, face_id, fcolor_zero(), &text_field, p);
         }
+        draw_set_clip(app, field_clip);
     }
 
     Range_f32 x = rect_range_x(list_rect);
@@ -227,7 +268,13 @@ lister_render(Application_Links *app, Frame_Info frame_info, View_ID view){
     i32 first_index = (i32)(scroll_y/block_height);
     y_pos += first_index*block_height;
 
-    for (i32 i = first_index; i < count; i += 1){
+    if (workspace && count == 0){
+        Fancy_Line text = {};
+        push_fancy_string(scratch, &text, fcolor_id(defcolor_base), string_u8_litexpr("No matches"));
+        draw_fancy_line(app, face_id, fcolor_zero(), &text, list_rect.p0 + V2f32(12.f, 10.f));
+    }
+
+    for (i32 i = first_index; i < count && y_pos < list_rect.y1; i += 1){
         Lister_Node *node = lister->filtered.node_ptrs[i];
 
         Range_f32 y = If32(y_pos, y_pos + block_height);
@@ -255,6 +302,56 @@ lister_render(Application_Links *app, Frame_Info frame_info, View_ID view){
 
         u64 lister_roundness_100 = theme_style(style_list_roundness, 0, 100, (i32)def_get_config_u64(app, vars_save_string_lit("lister_roundness")));
         f32 roundness = block_height*lister_roundness_100*0.01f;
+        if (workspace){
+            Rect_f32 row = Rf32(item_rect.x0 + 6.f, item_rect.y0 + 2.f,
+                                item_rect.x1 - 6.f, item_rect.y1 - 2.f);
+            f32 border = theme_style_f32(style_list_border, 0, 16);
+            if (highlight != UIHighlight_None){
+                if (border > 0.f){
+                    draw_rectangle_fcolor(app, row, roundness, get_item_margin_color(highlight));
+                }
+                draw_rectangle_fcolor(app, rect_inner(row, border), Max(0.f, roundness - border),
+                                      get_item_margin_color(highlight, 1));
+            }
+            f32 x_text = row.x0 + border + theme_style_f32(style_list_text_inset, 0, 16);
+            f32 y_text = row.y0 + (rect_height(row) - line_height)*0.5f;
+            if (node->status.size > 0){
+                y_text -= line_height*0.5f;
+            }
+            if (highlight == UIHighlight_Active){
+                draw_selection_chevron(app, V2f32(x_text + 3.f, y_text + line_height*0.5f),
+                                       fcolor_id(defcolor_pop1));
+            }
+            x_text += 12.f;
+            if (lister->show_theme_swatches){
+                Color_Table table = *(Color_Table*)node->user_data;
+                Managed_ID colors[] = {defcolor_back, defcolor_bar, defcolor_text_default, defcolor_pop1};
+                for (i32 c = 0; c < ArrayCount(colors); c += 1){
+                    Rect_f32 swatch = Rf32(x_text, y_text + 3.f, x_text + 11.f, y_text + 14.f);
+                    draw_rectangle_fcolor(app, swatch, 2.f, get_panel_margin_color(UIHighlight_Hover));
+                    draw_rectangle(app, rect_inner(swatch, 1.f), 1.f, finalize_color(table, colors[c], 0));
+                    x_text += 14.f;
+                }
+                x_text += 10.f;
+                if (table.arrays == active_color_table.arrays){
+                    Fancy_Line current = {};
+                    push_fancy_string(scratch, &current, fcolor_id(defcolor_pop1), string_u8_litexpr("Current"));
+                    f32 label_x = row.x1 - 10.f - get_fancy_line_width(app, face_id, &current);
+                    if (label_x > x_text + 150.f){
+                        draw_fancy_line(app, face_id, fcolor_zero(), &current, V2f32(label_x, y_text));
+                    }
+                }
+            }
+            Fancy_Line line = {};
+            push_fancy_string(scratch, &line, fcolor_id(defcolor_text_default), node->string);
+            draw_fancy_line(app, face_id, fcolor_zero(), &line, V2f32(x_text, y_text));
+            if (node->status.size > 0){
+                Fancy_Line detail = {};
+                push_fancy_string(scratch, &detail, fcolor_id(defcolor_base), node->status);
+                draw_fancy_line(app, face_id, fcolor_zero(), &detail, V2f32(x_text, y_text + line_height));
+            }
+            continue;
+        }
         draw_rectangle_fcolor(app, item_rect, roundness, get_item_margin_color(highlight));
         draw_rectangle_fcolor(app, item_inner, roundness, get_item_margin_color(highlight, 1));
 
@@ -404,7 +501,7 @@ lister_activate(Application_Links *, Lister *lister, void *user_data, b32 mouse)
 function void*
 lister_user_data_at_p(Application_Links *app, View_ID view, Lister *lister, Vec2_f32 m_p){
     Rect_f32 region = view_get_screen_rect(app, view);
-    region = rect_inner(region, 3.f);
+    region = rect_inner(region, theme_style_f32(style_panel_border, 0, 16));
 
     Face_ID face_id = get_face_id(app, 0);
     Face_Metrics metrics = get_face_metrics(app, face_id);
@@ -412,15 +509,13 @@ lister_user_data_at_p(Application_Links *app, View_ID view, Lister *lister, Vec2
     f32 block_height = lister_get_block_height(line_height);
     f32 text_field_height = lister_get_text_field_height(line_height);
 
-    b64 showing_file_bar = false;
-    b32 hide_file_bar_in_ui = def_get_config_b32(vars_save_string_lit("hide_file_bar_in_ui"));
-    if (view_get_setting(app, view, ViewSetting_ShowFileBar, &showing_file_bar) &&
-        showing_file_bar && hide_file_bar_in_ui){
+    if (lister_shows_file_bar(app, view)){
         Rect_f32_Pair pair = layout_file_bar_on_top(region, line_height);
         region = pair.max;
     }
 
-    Rect_f32_Pair pair = lister_get_top_level_layout(region, text_field_height);
+    f32 rows_height = Max(1, lister->filtered.count)*block_height;
+    Rect_f32_Pair pair = lister_get_top_level_layout(region, text_field_height, rows_height);
     Rect_f32 list_rect = pair.max;
 
     void *result = 0;

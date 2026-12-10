@@ -412,6 +412,83 @@ parse theme-midnight.5ed
   }
   defcolor_line_numbers_back[0] = int -13092808 (0xFF383838)
   defcolor_line_numbers_text[0] = int -9934752 (0xFF686860)
+parse theme-navy.5ed
+  version none
+  errors 0
+  assignments 48
+  defcolor_back[0] = int -16052187 (0xFF0B1025)
+  defcolor_bar[0] = int -15461068 (0xFF141534)
+  defcolor_margin[0] = int -14078642 (0xFF292D4E)
+  defcolor_margin_hover[0] = int -12236192 (0xFF454A60)
+  defcolor_margin_active[0] = int -8026625 (0xFF8585FF)
+  defcolor_base[0] = int -5393970 (0xFFADB1CE)
+  defcolor_pop1[0] = int -6644993 (0xFF9A9AFF)
+  defcolor_pop2[0] = int -867792 (0xFFF2C230)
+  defcolor_list_item[0] = compound 2 {
+    ref defcolor_bar[0]
+    ref defcolor_bar[0]
+  }
+  defcolor_list_item_hover[0] = compound 2 {
+    ref defcolor_margin[0]
+    int -14671042 (0xFF20233E)
+  }
+  defcolor_list_item_active[0] = compound 2 {
+    ref defcolor_margin_active[0]
+    int -14277029 (0xFF26265B)
+  }
+  defcolor_cursor[0] = compound 2 {
+    int -6644993 (0xFF9A9AFF)
+    int -867792 (0xFFF2C230)
+  }
+  defcolor_at_cursor[0] = ref defcolor_back[0]
+  defcolor_highlight_cursor_line[0] = int -15131591 (0xFF191C39)
+  defcolor_highlight[0] = int -13223052 (0xFF363B74)
+  defcolor_at_highlight[0] = int -855310 (0xFFF2F2F2)
+  defcolor_mark[0] = int -10262123 (0xFF636995)
+  defcolor_text_default[0] = int -1513232 (0xFFE8E8F0)
+  defcolor_comment[0] = int -7430983 (0xFF8E9CB9)
+  defcolor_comment_pop[0] = compound 2 {
+    int -7152956 (0xFF92DAC4)
+    int -23379 (0xFFFFA4AD)
+  }
+  defcolor_keyword[0] = int -4739329 (0xFFB7AEFF)
+  defcolor_str_constant[0] = int -6105658 (0xFFA2D5C6)
+  defcolor_char_constant[0] = ref defcolor_str_constant[0]
+  defcolor_int_constant[0] = int -13670 (0xFFFFCA9A)
+  defcolor_float_constant[0] = ref defcolor_int_constant[0]
+  defcolor_bool_constant[0] = ref defcolor_int_constant[0]
+  defcolor_include[0] = ref defcolor_str_constant[0]
+  defcolor_preproc[0] = int -6305818 (0xFF9FC7E6)
+  defcolor_special_character[0] = int -23379 (0xFFFFA4AD)
+  defcolor_ghost_character[0] = int -8616538 (0xFF7C85A6)
+  defcolor_paste[0] = int -13026187 (0xFF393C75)
+  defcolor_undo[0] = int -14071459 (0xFF29495D)
+  defcolor_highlight_junk[0] = int -11786434 (0xFF4C273E)
+  defcolor_highlight_white[0] = int -14537650 (0xFF222C4E)
+  defcolor_back_cycle[0] = compound 4 {
+    int -15722965 (0xFF10162B)
+    int -15459533 (0xFF141B33)
+    int -15196615 (0xFF181E39)
+    int -14933442 (0xFF1C223E)
+  }
+  defcolor_text_cycle[0] = compound 4 {
+    int -4739329 (0xFFB7AEFF)
+    int -6105658 (0xFFA2D5C6)
+    int -13670 (0xFFFFCA9A)
+    int -6305818 (0xFF9FC7E6)
+  }
+  defcolor_line_numbers_back[0] = int -15920342 (0xFF0D132A)
+  defcolor_line_numbers_text[0] = int -7827023 (0xFF8891B1)
+  style_workspace_chrome[0] = int 1 (0x00000001)
+  style_panel_border[0] = int 1 (0x00000001)
+  style_bar_padding[0] = int 14 (0x0000000E)
+  style_bar_text_inset[0] = int 12 (0x0000000C)
+  style_line_number_padding[0] = int 16 (0x00000010)
+  style_list_border[0] = int 0 (0x00000000)
+  style_list_text_inset[0] = int 10 (0x0000000A)
+  style_cursor_shape[0] = int 2 (0x00000002)
+  style_cursor_width[0] = int 2 (0x00000002)
+  style_shader_fps[0] = int 24 (0x00000018)
 parse theme-soft.5ed
   version none
   errors 0
@@ -889,10 +966,10 @@ parse theme-wombat.5ed
   }
   defcolor_line_numbers_back[0] = int -14671840 (0xFF202020)
   defcolor_line_numbers_text[0] = int -9211801 (0xFF737067)
-color ids 56
-themes 13
+color ids 57
+themes 14
 theme (built-in default)
-  count 57
+  count 58
   0 <unnamed> = 0xFF90B080
   1 defcolor_bar = 0xFF888888
   2 defcolor_base = 0xFF000000
@@ -950,8 +1027,9 @@ theme (built-in default)
   54 style_shader_fps = 0x00000000
   55 style_anim_cursor_ms = 0x00000000
   56 style_anim_curve = 0x00000000
+  57 style_workspace_chrome = 0x00000000
 theme theme-5ed
-  count 57
+  count 58
   0 <unnamed> = 0xFF990099
   1 defcolor_bar = 0xFF888888
   2 defcolor_base = 0xFF000000
@@ -1009,8 +1087,9 @@ theme theme-5ed
   54 style_shader_fps = 0x00000000
   55 style_anim_cursor_ms = 0x00000000
   56 style_anim_curve = 0x00000000
+  57 style_workspace_chrome = 0x00000000
 theme theme-crt
-  count 57
+  count 58
   0 <unnamed> = 0xFF990099
   1 defcolor_bar = 0xFF1C5A2E
   2 defcolor_base = 0xFF000000
@@ -1068,8 +1147,9 @@ theme theme-crt
   54 style_shader_fps = 0x00000000
   55 style_anim_cursor_ms = 0x00000000
   56 style_anim_curve = 0x00000000
+  57 style_workspace_chrome = 0x00000000
 theme theme-fleury
-  count 57
+  count 58
   0 <unnamed> = 0xFF990099
   1 defcolor_bar = 0xFF000000
   2 defcolor_base = 0xFFFCAA05
@@ -1127,8 +1207,9 @@ theme theme-fleury
   54 style_shader_fps = 0x00000000
   55 style_anim_cursor_ms = 0x00000000
   56 style_anim_curve = 0x00000000
+  57 style_workspace_chrome = 0x00000000
 theme theme-handmade-hero
-  count 57
+  count 58
   0 <unnamed> = 0xFF990099
   1 defcolor_bar = 0xFFCACACA
   2 defcolor_base = 0xFF000000
@@ -1186,8 +1267,9 @@ theme theme-handmade-hero
   54 style_shader_fps = 0x00000000
   55 style_anim_cursor_ms = 0x00000000
   56 style_anim_curve = 0x00000000
+  57 style_workspace_chrome = 0x00000000
 theme theme-hjortshoej
-  count 57
+  count 58
   0 <unnamed> = 0xFF990099
   1 defcolor_bar = 0xFF606060
   2 defcolor_base = 0xFFFFFFFF
@@ -1245,8 +1327,9 @@ theme theme-hjortshoej
   54 style_shader_fps = 0x00000000
   55 style_anim_cursor_ms = 0x00000000
   56 style_anim_curve = 0x00000000
+  57 style_workspace_chrome = 0x00000000
 theme theme-midnight
-  count 57
+  count 58
   0 <unnamed> = 0xFF990099
   1 defcolor_bar = 0xFF606060
   2 defcolor_base = 0xFF000000
@@ -1304,8 +1387,69 @@ theme theme-midnight
   54 style_shader_fps = 0x00000000
   55 style_anim_cursor_ms = 0x00000000
   56 style_anim_curve = 0x00000000
+  57 style_workspace_chrome = 0x00000000
+theme theme-navy
+  count 58
+  0 <unnamed> = 0xFF990099
+  1 defcolor_bar = 0xFF141534
+  2 defcolor_base = 0xFFADB1CE
+  3 defcolor_pop1 = 0xFF9A9AFF
+  4 defcolor_pop2 = 0xFFF2C230
+  5 defcolor_back = 0xFF0B1025
+  6 defcolor_margin = 0xFF292D4E
+  7 defcolor_margin_hover = 0xFF454A60
+  8 defcolor_margin_active = 0xFF8585FF
+  9 defcolor_list_item = 0xFF141534 0xFF141534
+  10 defcolor_list_item_hover = 0xFF292D4E 0xFF20233E
+  11 defcolor_list_item_active = 0xFF8585FF 0xFF26265B
+  12 defcolor_cursor = 0xFF9A9AFF 0xFFF2C230
+  13 defcolor_at_cursor = 0xFF0B1025
+  14 defcolor_highlight_cursor_line = 0xFF191C39
+  15 defcolor_highlight = 0xFF363B74
+  16 defcolor_at_highlight = 0xFFF2F2F2
+  17 defcolor_mark = 0xFF636995
+  18 defcolor_text_default = 0xFFE8E8F0
+  19 defcolor_comment = 0xFF8E9CB9
+  20 defcolor_comment_pop = 0xFF92DAC4 0xFFFFA4AD
+  21 defcolor_keyword = 0xFFB7AEFF
+  22 defcolor_str_constant = 0xFFA2D5C6
+  23 defcolor_char_constant = 0xFFA2D5C6
+  24 defcolor_int_constant = 0xFFFFCA9A
+  25 defcolor_float_constant = 0xFFFFCA9A
+  26 defcolor_bool_constant = 0xFFFFCA9A
+  27 defcolor_preproc = 0xFF9FC7E6
+  28 defcolor_include = 0xFFA2D5C6
+  29 defcolor_special_character = 0xFFFFA4AD
+  30 defcolor_ghost_character = 0xFF7C85A6
+  31 defcolor_highlight_junk = 0xFF4C273E
+  32 defcolor_highlight_white = 0xFF222C4E
+  33 defcolor_paste = 0xFF393C75
+  34 defcolor_undo = 0xFF29495D
+  35 defcolor_back_cycle = 0xFF10162B 0xFF141B33 0xFF181E39 0xFF1C223E
+  36 defcolor_text_cycle = 0xFFB7AEFF 0xFFA2D5C6 0xFFFFCA9A 0xFF9FC7E6
+  37 defcolor_line_numbers_back = 0xFF0D132A
+  38 defcolor_line_numbers_text = 0xFF8891B1
+  39 style_panel_border = 0x00000001
+  40 style_bar_padding = 0x0000000E
+  41 style_bar_text_inset = 0x0000000C
+  42 style_line_number_padding = 0x00000010
+  43 style_list_border = 0x00000000
+  44 style_list_text_inset = 0x0000000A
+  45 style_frame_width = 0x00000001
+  46 style_list_roundness = 0xFFFFFFFF
+  47 style_cursor_roundness = 0xFFFFFFFF
+  48 style_mark_thickness = 0xFFFFFFFF
+  49 style_cursor_shape = 0x00000002
+  50 style_cursor_width = 0x00000002
+  51 style_fade_undo_ms = 0x0000014A
+  52 style_fade_paste_ms = 0x0000029B
+  53 style_fade_reload_ms = 0x000005DC
+  54 style_shader_fps = 0x00000018
+  55 style_anim_cursor_ms = 0x00000000
+  56 style_anim_curve = 0x00000000
+  57 style_workspace_chrome = 0x00000001
 theme theme-soft
-  count 57
+  count 58
   0 <unnamed> = 0xFF990099
   1 defcolor_bar = 0xFF3B3F63
   2 defcolor_base = 0xFF000000
@@ -1363,8 +1507,9 @@ theme theme-soft
   54 style_shader_fps = 0x00000000
   55 style_anim_cursor_ms = 0x0000005A
   56 style_anim_curve = 0x00000000
+  57 style_workspace_chrome = 0x00000000
 theme theme-stb-dark
-  count 57
+  count 58
   0 <unnamed> = 0xFF990099
   1 defcolor_bar = 0xFF606060
   2 defcolor_base = 0xFF000000
@@ -1422,8 +1567,9 @@ theme theme-stb-dark
   54 style_shader_fps = 0x00000000
   55 style_anim_cursor_ms = 0x00000000
   56 style_anim_curve = 0x00000000
+  57 style_workspace_chrome = 0x00000000
 theme theme-stb
-  count 57
+  count 58
   0 <unnamed> = 0xFF990099
   1 defcolor_bar = 0xFF606060
   2 defcolor_base = 0xFF000000
@@ -1481,8 +1627,9 @@ theme theme-stb
   54 style_shader_fps = 0x00000000
   55 style_anim_cursor_ms = 0x00000000
   56 style_anim_curve = 0x00000000
+  57 style_workspace_chrome = 0x00000000
 theme theme-strange
-  count 57
+  count 58
   0 <unnamed> = 0xFF990099
   1 defcolor_bar = 0xFF9A99E7
   2 defcolor_base = 0xFF000000
@@ -1540,8 +1687,9 @@ theme theme-strange
   54 style_shader_fps = 0x00000000
   55 style_anim_cursor_ms = 0x00000000
   56 style_anim_curve = 0x00000000
+  57 style_workspace_chrome = 0x00000000
 theme theme-sunlight
-  count 57
+  count 58
   0 <unnamed> = 0xFF990099
   1 defcolor_bar = 0xFF909090
   2 defcolor_base = 0xFFFFFFFF
@@ -1599,8 +1747,9 @@ theme theme-sunlight
   54 style_shader_fps = 0x00000000
   55 style_anim_cursor_ms = 0x00000000
   56 style_anim_curve = 0x00000000
+  57 style_workspace_chrome = 0x00000000
 theme theme-twilight
-  count 57
+  count 58
   0 <unnamed> = 0xFF990099
   1 defcolor_bar = 0xFF315E68
   2 defcolor_base = 0xFF000000
@@ -1658,8 +1807,9 @@ theme theme-twilight
   54 style_shader_fps = 0x00000000
   55 style_anim_cursor_ms = 0x00000000
   56 style_anim_curve = 0x00000000
+  57 style_workspace_chrome = 0x00000000
 theme theme-wombat
-  count 57
+  count 58
   0 <unnamed> = 0xFF990099
   1 defcolor_bar = 0xFF888888
   2 defcolor_base = 0xFF000000
@@ -1717,3 +1867,4 @@ theme theme-wombat
   54 style_shader_fps = 0x00000000
   55 style_anim_cursor_ms = 0x00000000
   56 style_anim_curve = 0x00000000
+  57 style_workspace_chrome = 0x00000000

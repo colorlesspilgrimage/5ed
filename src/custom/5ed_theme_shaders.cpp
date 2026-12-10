@@ -94,6 +94,7 @@ theme_shaders_tick(Application_Links *app, Color_Table_Node *active, b32 force){
     if (force || (!same && !(active == 0 && theme_shader_key.size == 0 && target->ui_shader.size == 0 && target->post_shader.size == 0))){
         theme_shaders_load(app, active);
     }
+    target->shader_background_color = finalize_color(defcolor_back, 0);
     i32 fps = theme_style(style_shader_fps, 0, 120, 0);
     if (fps > 0 && (target->ui_shader.size > 0 || target->post_shader.size > 0)){
         animate_in_n_milliseconds(app, 1000/fps);

@@ -61,6 +61,7 @@ struct Lister{
     Lister_Handlers handlers;
 
     Mapping *mapping;
+    b32 show_theme_swatches;
     Command_Map *map;
 
     u8 query_space[256];

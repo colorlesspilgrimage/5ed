@@ -156,6 +156,10 @@ quit_5ed() {
     echo "PASS: $1: Alt+F4 quits with status 0"
 }
 
+# The input checks wait for an idle editor. Keep Navy's shader active with idle animation disabled.
+mkdir -p "$WORK/config/5ed/themes"
+sed 's/^style_shader_fps = .*/style_shader_fps = 0;/' "$BUILD/themes/theme-navy.5ed" > "$WORK/config/5ed/themes/theme-navy.5ed"
+cp -r "$BUILD/themes/theme-navy" "$WORK/config/5ed/themes/"
 start_5ed "$WORK/files" "$WORK/files/hello.txt"
 echo "PASS: open file: 5ed started and stays running"
 
@@ -248,7 +252,10 @@ echo "PASS: agent pane: the program ended with 5ed"
 if command -v grim > /dev/null 2>&1; then
     mkdir -p "$WORK/config/5ed/themes" "$WORK/theme"
     cp "$BUILD/config.5ed" "$WORK/config/5ed/config.5ed"
-    sed -i 's/^default_theme_name = .*/default_theme_name = "live";/' "$WORK/config/5ed/config.5ed"
+    # These pixel checks use the classic theme geometry and a fixed font size.
+    sed -i -e 's/^default_theme_name = .*/default_theme_name = "live";/' \
+        -e 's/^show_line_number_margins = .*/show_line_number_margins = false;/' \
+        -e 's/^default_font_size = .*/default_font_size = 16;/' "$WORK/config/5ed/config.5ed"
     grep -q '^default_theme_name = "live";' "$WORK/config/5ed/config.5ed" || fail "could not set default_theme_name"
     theme_file=$WORK/config/5ed/themes/live.5ed
     sed 's/^defcolor_back *=.*/defcolor_back = 0xFF102030;/' "$BUILD/themes/theme-5ed.5ed" > "$theme_file"

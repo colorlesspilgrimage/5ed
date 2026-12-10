@@ -35,6 +35,7 @@
     M(glVertexAttribPointer, void, (GLuint index, GLint size, GLenum type, GLboolean normalized, GLsizei stride, const void *pointer)); \
     M(glVertexAttribIPointer, void, (GLuint index, GLint size, GLenum type, GLsizei stride, const void *pointer)); \
     M(glUniform2f, void, (GLint location, GLfloat v0, GLfloat v1)); \
+    M(glUniform3f, void, (GLint location, GLfloat v0, GLfloat v1, GLfloat v2)); \
     M(glUniformMatrix2fv, void, (GLint location, GLsizei count, GLboolean transpose, const GLfloat *value)); \
     M(glUniform1i, void, (GLint location, GLint v0)); \
     M(glUniform1f, void, (GLint location, GLfloat v0)); \
@@ -106,6 +107,7 @@ linux_gl_clear_procs(void){
 #define glVertexAttribPointer fiveed_glVertexAttribPointer
 #define glVertexAttribIPointer fiveed_glVertexAttribIPointer
 #define glUniform2f fiveed_glUniform2f
+#define glUniform3f fiveed_glUniform3f
 #define glUniformMatrix2fv fiveed_glUniformMatrix2fv
 #define glUniform1i fiveed_glUniform1i
 #define glUniform1f fiveed_glUniform1f

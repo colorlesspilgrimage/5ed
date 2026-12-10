@@ -1,0 +1,53 @@
+defcolor_back = 0xFF0B1025;
+defcolor_bar = 0xFF141534;
+defcolor_margin = 0xFF292D4E;
+defcolor_margin_hover = 0xFF454A60;
+defcolor_margin_active = 0xFF8585FF;
+defcolor_base = 0xFFADB1CE;
+defcolor_pop1 = 0xFF9A9AFF;
+defcolor_pop2 = 0xFFF2C230;
+
+defcolor_list_item = {defcolor_bar, defcolor_bar};
+defcolor_list_item_hover = {defcolor_margin, 0xFF20233E};
+defcolor_list_item_active = {defcolor_margin_active, 0xFF26265B};
+
+defcolor_cursor = {0xFF9A9AFF, 0xFFF2C230};
+defcolor_at_cursor = defcolor_back;
+defcolor_highlight_cursor_line = 0xFF191C39;
+defcolor_highlight = 0xFF363B74;
+defcolor_at_highlight = 0xFFF2F2F2;
+defcolor_mark = 0xFF636995;
+defcolor_text_default = 0xFFE8E8F0;
+defcolor_comment = 0xFF8E9CB9;
+defcolor_comment_pop = {0xFF92DAC4, 0xFFFFA4AD};
+defcolor_keyword = 0xFFB7AEFF;
+defcolor_str_constant = 0xFFA2D5C6;
+defcolor_char_constant = defcolor_str_constant;
+defcolor_int_constant = 0xFFFFCA9A;
+defcolor_float_constant = defcolor_int_constant;
+defcolor_bool_constant = defcolor_int_constant;
+defcolor_include = defcolor_str_constant;
+defcolor_preproc = 0xFF9FC7E6;
+defcolor_special_character = 0xFFFFA4AD;
+defcolor_ghost_character = 0xFF7C85A6;
+
+defcolor_paste = 0xFF393C75;
+defcolor_undo = 0xFF29495D;
+defcolor_highlight_junk = 0xFF4C273E;
+defcolor_highlight_white = 0xFF222C4E;
+
+defcolor_back_cycle = {0xFF10162B, 0xFF141B33, 0xFF181E39, 0xFF1C223E};
+defcolor_text_cycle = {0xFFB7AEFF, 0xFFA2D5C6, 0xFFFFCA9A, 0xFF9FC7E6};
+defcolor_line_numbers_back = 0xFF0D132A;
+defcolor_line_numbers_text = 0xFF8891B1;
+
+style_workspace_chrome = 1;
+style_panel_border = 1;
+style_bar_padding = 14;
+style_bar_text_inset = 12;
+style_line_number_padding = 16;
+style_list_border = 0;
+style_list_text_inset = 10;
+style_cursor_shape = 2;
+style_cursor_width = 2;
+style_shader_fps = 24;

@@ -19,7 +19,7 @@ use_scope_highlight = true;
 use_paren_helper = true;
 use_comment_keywords = true;
 lister_whole_word_backspace_when_modified = true;
-show_line_number_margins = false;
+show_line_number_margins = true;
 enable_output_wrapping = false;
 
 enable_undo_fade_out = true;
@@ -34,7 +34,7 @@ mark_thickness = 2;
 
 // lister_roundness is 0 to 50.
 // It is the corner radius as a percent of height.
-lister_roundness = 20;
+lister_roundness = 12;
 
 // Code Wrapping
 treat_as_code = ".cpp.c.hpp.h.cc.cs.java.rs.glsl.m.mm";
@@ -63,11 +63,11 @@ indent_width = 4;
 default_tab_width = 4;
 
 // Theme
-default_theme_name = "5ed";
+default_theme_name = "navy";
 
 // Font
 default_font_name = "liberation-mono.ttf";
-default_font_size = 16;
+default_font_size = 13;
 default_font_hinting = false;
 
 // aa modes:

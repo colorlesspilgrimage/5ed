@@ -582,8 +582,9 @@ git_draw_frame(Application_Links *app, Rect_f32 frame, ARGB_Color color){
 
 function void
 git_draw_row_background(Application_Links *app, Rect_f32 rect, b32 focused_box){
-    ARGB_Color color = fcolor_resolve(fcolor_id(focused_box ? defcolor_list_item_active : defcolor_list_item_hover));
-    draw_rectangle(app, rect, 0.f, color);
+    b32 workspace = workspace_chrome_enabled();
+    FColor color = fcolor_id(focused_box ? defcolor_list_item_active : defcolor_list_item_hover, workspace ? 1 : 0);
+    draw_rectangle_fcolor(app, rect, workspace ? 2.f : 0.f, color);
 }
 
 struct Git_Piece{
@@ -754,8 +755,15 @@ git_draw_box(Application_Links *app, Git_Panel *panel, Face_ID face, Face_Metric
     }
     Rect_f32 clip_prev = draw_set_clip(app, rect);
 
+    b32 workspace = workspace_chrome_enabled();
     Rect_f32 frame = Rf32(rect.x0 + 1.f, rect.y0 + cell_h*0.5f, rect.x1 - 1.f, rect.y1 - 1.f);
-    if (rows > 1){
+    if (workspace){
+        Rect_f32 header = Rf32(rect.x0 + 1.f, rect.y0 + 1.f, rect.x1 - 1.f, rect.y0 + cell_h);
+        draw_rectangle_fcolor(app, header, 2.f, fcolor_id(defcolor_bar));
+        draw_rectangle_fcolor(app, Rf32(header.x0, header.y1 - 1.f, header.x1, header.y1), 0.f,
+                              fcolor_id(focused ? defcolor_pop1 : defcolor_margin));
+    }
+    else if (rows > 1){
         git_draw_frame(app, frame, line_color);
     }
     Scratch_Block scratch(app);
@@ -803,9 +811,11 @@ git_draw_box(Application_Links *app, Git_Panel *panel, Face_ID face, Face_Metric
         i32 label_cols = (i32)label.size;
         label_cols = Min(label_cols, cols - 2);
         Rect_f32 label_rect = Rf32(rect.x0 + cell_w, rect.y0, rect.x0 + cell_w*(1 + label_cols), rect.y0 + cell_h);
-        draw_rectangle(app, label_rect, 0.f, fcolor_resolve(fcolor_id(defcolor_back)));
+        if (!workspace){
+            draw_rectangle_fcolor(app, label_rect, 0.f, fcolor_id(defcolor_back));
+        }
         git_draw_text(app, face, label_rect.x0, rect.y0, cell_w, label_cols, label,
-                      focused ? git_color_title() : git_color_dim());
+                      focused ? git_color_title() : workspace ? finalize_color(defcolor_base, 0) : git_color_dim());
     }
 
     i32 content_rows = rows - 1;
@@ -840,6 +850,9 @@ git_draw_box(Application_Links *app, Git_Panel *panel, Face_ID face, Face_Metric
             Rect_f32 row = Rf32(rect.x0 + 2.f, y, rect.x1 - 2.f, y + cell_h);
             if (i == panel->s_cursor){
                 git_draw_row_background(app, row, true);
+                if (workspace){
+                    draw_selection_chevron(app, V2f32(x + cell_w*0.5f, y + cell_h*0.5f), fcolor_id(defcolor_pop1));
+                }
             }
             else if (panel->s_sel != 0 && panel->s_sel[i]){
                 git_draw_row_background(app, row, false);
@@ -856,7 +869,8 @@ git_draw_box(Application_Links *app, Git_Panel *panel, Face_ID face, Face_Metric
                 else if (ch == '@'){ color = git_color_title(); }
                 else if (i < diff->header_count){ color = git_color_header(); }
             }
-            git_draw_text(app, face, x, y, cell_w, text_cols, line, color);
+            i32 gutter = workspace ? 1 : 0;
+            git_draw_text(app, face, x + gutter*cell_w, y, cell_w, text_cols - gutter, line, color);
         }
         draw_set_clip(app, clip_prev);
         return;
@@ -937,6 +951,7 @@ git_draw_box(Application_Links *app, Git_Panel *panel, Face_ID face, Face_Metric
     }
     scroll = clamp(0, scroll, Max(0, count - content_rows));
     panel->scroll[box] = scroll;
+    i32 gutter = workspace ? 1 : 0;
     for (i32 r = 0; r < content_rows; r += 1){
         i32 index = scroll + r;
         if (index >= count){
@@ -945,8 +960,12 @@ git_draw_box(Application_Links *app, Git_Panel *panel, Face_ID face, Face_Metric
         f32 y = y0 + r*cell_h;
         if (index == cursor){
             git_draw_row_background(app, Rf32(rect.x0 + 2.f, y, rect.x1 - 2.f, y + cell_h), focused);
+            if (workspace){
+                draw_selection_chevron(app, V2f32(x + cell_w*0.5f, y + cell_h*0.5f),
+                                       fcolor_id(focused ? defcolor_pop1 : defcolor_base));
+            }
         }
-        git_draw_box_row(app, panel, face, box, index, x, y, cell_w, text_cols);
+        git_draw_box_row(app, panel, face, box, index, x + gutter*cell_w, y, cell_w, text_cols - gutter);
     }
     draw_set_clip(app, clip_prev);
 }
@@ -2944,19 +2963,24 @@ git_draw_menu(Application_Links *app, Git_Panel *panel, Face_ID face, Rect_f32 r
     i32 count = git_menu_items(panel, items);
     Git_Cells c = git_draw_modal_frame(app, face, region, cell_w, cell_h, cols, rows, 64, count + 3, (char*)"Commands");
     i32 w = c.x1 - c.x0 - 2;
+    i32 gutter = workspace_chrome_enabled() ? 1 : 0;
     Rect_f32 clip = draw_set_clip(app, git_cells_rect(region, cell_w, cell_h, c));
     for (i32 i = 0; i < count && c.y0 + 1 + i < c.y1 - 1; i += 1){
         f32 y = region.y0 + (c.y0 + 1 + i)*cell_h;
         f32 x = region.x0 + (c.x0 + 1)*cell_w;
         if (i == panel->menu_cursor){
             git_draw_row_background(app, Rf32(x - cell_w*0.5f, y, x + cell_w*(w + 0.5f), y + cell_h), true);
+            if (gutter > 0){
+                draw_selection_chevron(app, V2f32(x + cell_w*0.5f, y + cell_h*0.5f), fcolor_id(defcolor_pop1));
+            }
         }
+        x += gutter*cell_w;
         char key[8];
         if (items[i].key == ' '){ snprintf(key, sizeof(key), "space"); }
         else if (items[i].key == '\r'){ snprintf(key, sizeof(key), "Enter"); }
         else{ snprintf(key, sizeof(key), "%c", items[i].key); }
         git_draw_text(app, face, x, y, cell_w, 6, SCu8((u8*)key, cstring_length(key)), git_color_hash());
-        git_draw_text(app, face, x + cell_w*6, y, cell_w, w - 6, SCu8((u8*)items[i].label, cstring_length((char*)items[i].label)), git_color_text());
+        git_draw_text(app, face, x + cell_w*6, y, cell_w, w - 6 - gutter, SCu8((u8*)items[i].label, cstring_length((char*)items[i].label)), git_color_text());
     }
     char *hint = (char*)"j k: move  Enter: do it  Esc: close";
     git_draw_text(app, face, region.x0 + (c.x0 + 1)*cell_w, region.y0 + (c.y1 - 1)*cell_h, cell_w, w,

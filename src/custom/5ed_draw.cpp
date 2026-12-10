@@ -53,6 +53,20 @@ draw_rectangle_fcolor(Application_Links *app, Rect_f32 rect, f32 roundness, FCol
 }
 
 function void
+draw_selection_chevron(Application_Links *app, Vec2_f32 center, FColor color){
+    f32 x = f32_floor32(center.x) - 2.f;
+    f32 y = f32_floor32(center.y);
+    for (i32 step = 0; step < 4; step += 1){
+        f32 offset = (f32)(3 - step);
+        draw_rectangle_fcolor(app, Rf32(x, y - offset - 1.f, x + 1.f, y - offset + 1.f), 0.f, color);
+        if (offset > 0.f){
+            draw_rectangle_fcolor(app, Rf32(x, y + offset - 1.f, x + 1.f, y + offset + 1.f), 0.f, color);
+        }
+        x += 1.f;
+    }
+}
+
+function void
 draw_rectangle_outline_fcolor(Application_Links *app, Rect_f32 rect, f32 roundness, f32 thickness, FColor color){
     ARGB_Color argb = fcolor_resolve(color);
     draw_rectangle_outline(app, rect, roundness, thickness, argb);
@@ -277,6 +291,17 @@ layout_file_bar_on_top(Rect_f32 rect, f32 line_height){
     return(rect_split_top_bottom(rect, line_height + theme_style_f32(style_bar_padding, 0, 16)));
 }
 
+function b32
+workspace_chrome_enabled(){
+    return(theme_style(style_workspace_chrome, 0, 1, 0) != 0);
+}
+
+function Rect_f32_Pair
+layout_workspace_status(Rect_f32 region, f32 line_height){
+    f32 height = line_height + theme_style_f32(style_bar_padding, 0, 16)*0.5f;
+    return(rect_split_top_bottom_neg(region, Min(height, rect_height(region))));
+}
+
 function Rect_f32_Pair
 layout_query_bar_on_top(Rect_f32 rect, f32 line_height, i32 bar_count){
     return(rect_split_top_bottom(rect, (line_height + theme_style_f32(style_bar_padding, 0, 16))*bar_count));
@@ -316,7 +341,7 @@ draw_background_and_margin(Application_Links *app, View_ID view, FColor margin, 
 
 function Rect_f32
 draw_background_and_margin(Application_Links *app, View_ID view, b32 is_active_view){
-    FColor margin_color = get_panel_margin_color(is_active_view?UIHighlight_Active:UIHighlight_None);
+    FColor margin_color = get_panel_margin_color(is_active_view && !workspace_chrome_enabled()?UIHighlight_Active:UIHighlight_None);
     return(draw_background_and_margin(app, view, margin_color, fcolor_id(defcolor_back), theme_style_f32(style_panel_border, 0, 16)));
 }
 
@@ -335,6 +360,32 @@ draw_file_bar(Application_Links *app, View_ID view_id, Buffer_ID buffer, Face_ID
 
     FColor base_color = fcolor_id(defcolor_base);
     FColor pop2_color = fcolor_id(defcolor_pop2);
+
+    if (workspace_chrome_enabled()){
+        b32 active = view_id == get_active_view(app, Access_Always);
+        FColor accent = fcolor_id(defcolor_pop1);
+        FColor edge = get_panel_margin_color(UIHighlight_None);
+        draw_rectangle_fcolor(app, Rf32(bar.x0, bar.y1 - 1.f, bar.x1, bar.y1), 0.f, edge);
+        f32 inset = theme_style_f32(style_bar_text_inset, 0, 16);
+        f32 mid_y = (bar.y0 + bar.y1)*0.5f;
+        f32 x = bar.x0 + inset;
+        draw_rectangle_fcolor(app, Rf32(x, mid_y - 3.f, x + 6.f, mid_y + 3.f), 3.f,
+                              active ? accent : fcolor_id(defcolor_line_numbers_text));
+
+        Fancy_Line title = {};
+        push_fancy_string(scratch, &title, active ? fcolor_id(defcolor_text_default) : base_color,
+                          push_buffer_unique_name(app, scratch, buffer));
+        Dirty_State dirty = buffer_get_dirty_state(app, buffer);
+        if (HasFlag(dirty, DirtyState_UnsavedChanges)){
+            push_fancy_string(scratch, &title, pop2_color, string_u8_litexpr(" *"));
+        }
+        if (HasFlag(dirty, DirtyState_UnloadedChanges)){
+            push_fancy_string(scratch, &title, pop2_color, string_u8_litexpr(" !"));
+        }
+        f32 line_height = get_face_metrics(app, face_id).line_height;
+        draw_fancy_line(app, face_id, fcolor_zero(), &title, V2f32(x + 15.f, mid_y - line_height*0.5f));
+        return;
+    }
 
     i64 cursor_position = view_get_cursor_pos(app, view_id);
     Buffer_Cursor cursor = view_compute_cursor(app, view_id, seek_pos(cursor_position));
@@ -385,8 +436,66 @@ draw_file_bar(Application_Links *app, View_ID view_id, Buffer_ID buffer, Face_ID
 }
 
 function void
+draw_workspace_status(Application_Links *app, View_ID view, Buffer_ID buffer, Face_ID face,
+                      Rect_f32 bar, b32 show_cursor_position){
+    Scratch_Block scratch(app);
+    draw_rectangle_fcolor(app, bar, 0.f, fcolor_id(defcolor_bar));
+    draw_rectangle_fcolor(app, Rf32(bar.x0, bar.y0, bar.x1, bar.y0 + 1.f), 0.f,
+                          get_panel_margin_color(UIHighlight_None));
+    Face_Metrics metrics = get_face_metrics(app, face);
+    f32 inset = theme_style_f32(style_bar_text_inset, 0, 16);
+    f32 y = bar.y0 + (rect_height(bar) - metrics.line_height)*0.5f;
+    FColor base = fcolor_id(defcolor_base);
+    Fancy_Line status = {};
+    if (show_cursor_position){
+        Managed_Scope scope = buffer_get_managed_scope(app, buffer);
+        Line_Ending_Kind *eol = scope_attachment(app, scope, buffer_eol_setting, Line_Ending_Kind);
+        String_Const_u8 ending = (*eol == LineEndingKind_Binary ? string_u8_litexpr("BIN") :
+                                  *eol == LineEndingKind_CRLF ? string_u8_litexpr("CRLF") :
+                                  string_u8_litexpr("LF"));
+        Buffer_Cursor cursor = view_compute_cursor(app, view, seek_pos(view_get_cursor_pos(app, view)));
+        push_fancy_string(scratch, &status, base, ending);
+        push_fancy_stringf(scratch, &status, base, "   Ln %lld, Col %lld", cursor.line, cursor.col);
+    }
+    f32 status_x = Max(bar.x0 + inset, bar.x1 - inset - get_fancy_line_width(app, face, &status));
+    draw_fancy_line(app, face, fcolor_zero(), &status, V2f32(status_x, y));
+
+    if (view == get_active_view(app, Access_Always)){
+        Managed_Scope scope = buffer_get_managed_scope(app, buffer);
+        Command_Map_ID *map_id = scope_attachment(app, scope, buffer_map_id, Command_Map_ID);
+        if (map_id == 0){
+            return;
+        }
+        Command_Trigger_List triggers = map_get_triggers_recursive(scratch, &framework_mapping,
+                                                                   *map_id, command_lister);
+        Command_Trigger *trigger = triggers.first;
+        for (; trigger != 0 && trigger->kind != InputEventKind_KeyStroke; trigger = trigger->next){}
+        if (trigger == 0){
+            return;
+        }
+        List_String_Const_u8 keys = {};
+        for (i32 i = 0; i < trigger->mods.count; i += 1){
+            string_list_pushf(scratch, &keys, "%s+", ArraySafe(key_code_name, trigger->mods.mods[i]));
+        }
+        string_list_push(scratch, &keys, SCu8(ArraySafe(key_code_name, trigger->sub_code)));
+        Fancy_Line commands = {};
+        push_fancy_string(scratch, &commands, base, string_u8_litexpr("Commands  "));
+        push_fancy_string(scratch, &commands, fcolor_id(defcolor_pop1), string_list_flatten(scratch, keys));
+        f32 width = get_fancy_line_width(app, face, &commands);
+        if (bar.x0 + inset + width + inset < status_x){
+            draw_fancy_line(app, face, fcolor_zero(), &commands, V2f32(bar.x0 + inset, y));
+        }
+    }
+}
+
+function void
 draw_query_bar(Application_Links *app, Query_Bar *query_bar, Face_ID face_id, Rect_f32 bar){
     Scratch_Block scratch(app);
+    if (workspace_chrome_enabled()){
+        draw_rectangle_fcolor(app, bar, 0.f, fcolor_id(defcolor_bar));
+        draw_rectangle_fcolor(app, Rf32(bar.x0, bar.y1 - 1.f, bar.x1, bar.y1), 0.f,
+                              get_panel_margin_color(UIHighlight_None));
+    }
     Fancy_Line list = {};
     push_fancy_string(scratch, &list, fcolor_id(defcolor_pop1)        , query_bar->prompt);
     push_fancy_string(scratch, &list, fcolor_id(defcolor_text_default), query_bar->string);
@@ -437,7 +546,8 @@ draw_line_number_margin(Application_Links *app, View_ID view_id, Buffer_ID buffe
     for (;line_number < one_past_last_line_number &&
          line_number < line_count;){
         Range_f32 line_y = text_layout_line_on_screen(app, text_layout_id, line_number);
-        Vec2_f32 p = V2f32(margin.x0, line_y.min);
+        f32 inset = workspace_chrome_enabled() ? theme_style_f32(style_line_number_padding, 0, 16)*0.5f : 0.f;
+        Vec2_f32 p = V2f32(margin.x0 + inset, line_y.min);
 
         fill_fancy_string(&fstring, 0, line_color, 0, 0, digit_string);
         draw_fancy_string(app, face_id, fcolor_zero(), &fstring, p);

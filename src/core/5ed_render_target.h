@@ -68,6 +68,7 @@ struct Render_Target{
 
     Render_Shader ui_shader;
     Render_Shader post_shader;
+    u32 shader_background_color;
 };
 
 #endif

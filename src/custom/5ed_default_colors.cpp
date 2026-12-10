@@ -131,6 +131,7 @@ theme_style_defaults(Color_Table *table, Arena *arena){
         {&style_shader_fps, 0},
         {&style_anim_cursor_ms, 0},
         {&style_anim_curve, 0},
+        {&style_workspace_chrome, 0},
     };
     for (i32 i = 0; i < (i32)(sizeof(defaults)/sizeof(defaults[0])); i += 1){
         u64 id = *defaults[i].id;

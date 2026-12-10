@@ -1,9 +1,10 @@
 # Themes
 
-A theme is a `.5ed` file that sets colors and the size and motion of things, with an optional folder of shaders next to it. 5ed ships these in `ship_files/themes/`: `theme-5ed`, `theme-crt`, `theme-fleury`, `theme-handmade-hero`, `theme-hjortshoej`, `theme-midnight`, `theme-soft`, `theme-stb`, `theme-stb-dark`, `theme-strange`, `theme-sunlight`, `theme-twilight` and `theme-wombat`.
+A theme is a `.5ed` file that sets colors and the size and motion of things, with an optional folder of shaders next to it. 5ed ships these in `ship_files/themes/`: `theme-5ed`, `theme-crt`, `theme-fleury`, `theme-handmade-hero`, `theme-hjortshoej`, `theme-midnight`, `theme-navy`, `theme-soft`, `theme-stb`, `theme-stb-dark`, `theme-strange`, `theme-sunlight`, `theme-twilight` and `theme-wombat`.
 
-Two of them use the newer parts, and are the examples to copy from:
+These themes show different parts of the theme format.
 
+- `theme-navy` is the shipped default and uses the workspace chrome with a flowing pixel background. Set `style_workspace_chrome = 1;` in another theme to use the same layout with its colors. Set `style_shader_fps = 0;` in a copy of Navy to stop the background from animating while idle.
 - `theme-crt` has a `post.frag` (scanlines, a color fringe, dark corners) in the folder `theme-crt/`.
 - `theme-soft` uses the style entries: rounded list items and cursor, a bar cursor that glides (`style_anim_cursor_ms`) and wider panel borders.
 
@@ -12,7 +13,7 @@ The rest of this page is the reference: the colors, the style entries, the shade
 ## Choosing a theme
 
 - At startup, `default_theme_name` in [config](config.md) names the theme. It is the file name without `.5ed`, so `"wombat"` and `"theme-wombat"` both load `theme-wombat.5ed`.
-- While 5ed runs, `theme_lister` shows the loaded themes. Pick one to switch to it.
+- While 5ed runs, use `Alt+X` to run `theme_lister` and choose a loaded theme. With workspace chrome enabled, the picker shows palette swatches and marks the current theme.
 
 At startup 5ed loads every `*.5ed` file in the `themes/` folder of each place in [Getting started](getting-started.md#where-files-live). The name of a theme is the file name without `.5ed`. If two files have the same name, the lookup finds the first one that was loaded.
 
@@ -80,6 +81,7 @@ A theme can also set the size of things. Each entry is a whole number (pixels, u
 | Name | What it is | Default | Range |
 | --- | --- | --- | --- |
 | `style_panel_border` | The border around each panel | 3 | 0 to 16 |
+| `style_workspace_chrome` | Split the file bar into a pane header and status strip, and use compact listers | 0 | 0 or 1 |
 | `style_bar_padding` | Extra height of the file bar and query bars, on top of the text | 2 | 0 to 16 |
 | `style_bar_text_inset` | Distance of the bar text from the left and top of the bar | 2 | 0 to 16 |
 | `style_line_number_padding` | Extra width of the line number margin | 2 | 0 to 16 |
@@ -119,7 +121,7 @@ A `post.frag` gets these:
 | `in vec2 uv` | The place in the frame: 0,0 is the bottom left and 1,1 is the top right |
 | `out vec4 out_color` | The color to draw there |
 
-A shader sees nothing else: it cannot read files or the state of the editor. The inputs of a `ui.frag` are the ones in `shaders/ui.frag`; it can also declare `uniform float time`.
+A shader cannot read files or the state of the editor. The inputs of a `ui.frag` are the ones in `shaders/ui.frag`. It can also declare `uniform float time` and `uniform vec3 background_color`, the normalized RGB value of the active theme's `defcolor_back`.
 
 5ed draws a frame only when something changes, so an idle editor costs no CPU. A theme with a moving shader sets `style_shader_fps` (20 to 30 is enough for most effects): while the theme has a shader, 5ed draws that many frames a second, and none with the property at 0. The cursor move and the fades ask for frames only while they run.
 

@@ -145,6 +145,9 @@ get_command_from_user(Application_Links *app, String_Const_u8 query, i32 *comman
                 }
 
                 status = string_list_flatten(scratch, list);
+                if (status.size == 0 && workspace_chrome_enabled()){
+                    status = SCu8(fcoder_metacmd_table[j].description);
+                }
             }break;
         }
 
@@ -167,7 +170,7 @@ get_command_from_user(Application_Links *app, const char *query, Command_Lister_
 }
 
 function Color_Table*
-get_color_table_from_user(Application_Links *app, String_Const_u8 query = string_u8_litexpr("Theme:"), Color_Table_List *color_table_list = 0){
+get_color_table_from_user(Application_Links *app, String_Const_u8 query = string_u8_litexpr("Appearance:"), Color_Table_List *color_table_list = 0){
     if (color_table_list == 0){
         color_table_list = &global_theme_list;
     }
@@ -176,8 +179,10 @@ get_color_table_from_user(Application_Links *app, String_Const_u8 query = string
     Lister_Block lister(app, scratch);
     lister_set_query(lister, query);
     lister_set_default_handlers(lister);
+    Lister *picker = lister;
+    picker->show_theme_swatches = true;
 
-    lister_add_item(lister, string_u8_litexpr("5ed"), string_u8_litexpr(""),
+    lister_add_item(lister, string_u8_litexpr("5ed (built-in)"), string_u8_litexpr(""),
                     (void*)&default_color_table, 0);
 
     for (Color_Table_Node *node = color_table_list->first;
@@ -185,6 +190,10 @@ get_color_table_from_user(Application_Links *app, String_Const_u8 query = string
          node = node->next){
         lister_add_item(lister, node->name, string_u8_litexpr(""),
                         (void*)&node->table, 0);
+        if (workspace_chrome_enabled() && node->table.arrays == active_color_table.arrays){
+            picker->item_index = picker->options.count - 1;
+            picker->set_vertical_focus_to_item = true;
+        }
     }
 
     Lister_Result l_result = run_lister(app, lister);
@@ -620,5 +629,6 @@ CUSTOM_UI_COMMAND_SIG(theme_lister)
     Color_Table *color_table = get_color_table_from_user(app);
     if (color_table != 0){
         active_color_table = *color_table;
+        clear_all_layouts(app);
     }
 }

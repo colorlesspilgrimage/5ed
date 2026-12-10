@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Taste · Deep navy workspace</title>
+<style>
+@font-face { font-family: Oswald; src: url("fonts/oswald.woff2") format("woff2"); font-weight: 200 700; font-display: swap; }
+@font-face { font-family: "Mona Sans"; src: url("fonts/mona-sans.woff2") format("woff2"); font-weight: 200 900; font-display: swap; }
+@font-face { font-family: "JetBrains Mono"; src: url("fonts/jetbrains-mono.woff2") format("woff2"); font-weight: 100 800; font-display: swap; }
+:root {
+  --canvas: #141414;
+  --canvas-ink: #a0a0a9;
+  --canvas-ink-strong: #ededed;
+  --canvas-panel: rgba(28,28,28,.92);
+  --canvas-line: rgba(255,255,255,.1);
+  --taste-ground: #010120;
+  --taste-stage: #0b1025;
+  --taste-panel: #141534;
+  --taste-ink: #f2f2f2;
+  --taste-soft: #adb1ce;
+  --taste-line: rgba(242,242,242,.12);
+  --taste-accent: #0000f2;
+  --taste-accent-ink: #8585ff;
+  --taste-display: Oswald, "Liberation Sans Narrow", "Arial Narrow", sans-serif;
+  --taste-sans: "Mona Sans", "Liberation Sans", sans-serif;
+  --taste-mono: "JetBrains Mono", "Liberation Mono", monospace;
+  --taste-radius: 9px;
+}
+</style>
+<script src="canvas.js"></script>
+</head>
+<body>
+<!--
+TASTE · Deep navy workspace
+Source: Hermes Agent Desktop, official conversation and settings captures and UI tokens at 4c6662f.
+Feels: A quiet technical workspace with layers of near-black navy, narrow headings and a sharp electric accent.
+Rules:
+  - Stage #010120, panel #141534 and ink #f2f2f2. Keep #0000f2 for action and #8585ff for accent text.
+  - Condensed display at 400, 30/36 and −1px tracking. Body at 500, 14/20 and .01em tracking.
+  - Metadata at 12/16 in mono. Use .06em tracking for uppercase section labels.
+  - Lay out narrow context beside a wide workspace, about 27:73. Use 6–9px corners and 1px separators.
+  - Group rows by 28–45px height. Change fill by 7–10% on hover or selection, keeping the geometry fixed.
+Swaps: Fonts in the canvas are the OFL releases from Fontsource. The editor uses its configured mono face.
+Avoid: Persistent bright strokes, boxed rows, and artwork underneath editor text.
+source.png is the reference: not committed, remove it before sharing.
+-->
+<template id="source" data-name="Source · official desktop conversation capture" data-w="680">
+  <style>
+    :host { display:block; background:var(--taste-stage); color:var(--taste-soft); font:12px/18px var(--taste-mono); }
+    figure { margin:0; padding:12px; } img { display:block; width:100%; } img[hidden] { display:none; }
+    figcaption { margin-top:8px; } a { color:var(--taste-ink); }
+  </style>
+  <figure><img src="source.png" alt="Hermes Agent Desktop conversation interface" onerror="this.hidden = true"><figcaption><a href="https://github.com/NousResearch/hermes-agent/blob/4c6662f74a760d05691beb7841f7ef631c93a397/apps/desktop/docs/images/redesign-conversation.png">Official desktop capture</a> · 1280 × 880 · 4c6662f</figcaption></figure>
+</template>
+
+<template id="palette" data-name="Palette · navy layers and electric blue" data-w="630">
+  <style>
+    :host { display:block; background:var(--taste-stage); color:var(--taste-ink); font:12px/18px var(--taste-mono); }
+    .wrap { padding:20px; } .strip { display:flex; height:75px; border-radius:6px; overflow:hidden; outline:1px solid var(--taste-line); }
+    .key { display:grid; grid-template-columns:repeat(3,1fr); gap:8px 12px; margin-top:16px; } span { color:var(--taste-soft); }
+  </style>
+  <div class="wrap">
+    <div class="strip" aria-label="Measured dominant pixel colors">
+      <i style="flex:56;background:var(--taste-ground)"></i><i style="flex:17.1;background:var(--taste-panel)"></i><i style="flex:12.4;background:var(--taste-stage)"></i><i style="flex:6.2;background:#02010e"></i><i style="flex:4.8;background:#454a60"></i><i style="flex:2;background:#7fa4c0"></i><i style="flex:1.4;background:#1314a6"></i>
+    </div>
+    <div class="key">
+      <div>#010120 <span>workspace</span></div><div>#141534 <span>sidebar, field</span></div><div>#0b1025 <span>raised areas</span></div>
+      <div>#02010e <span>recesses</span></div><div>#454a60 <span>edges</span></div><div>#7fa4c0 <span>image light</span></div>
+      <div>#1314a6 <span>selected fill</span></div><div>#0000f2 <span>control token</span></div><div>#f2f2f2 <span>bright ink</span></div>
+    </div>
+  </div>
+</template>
+
+<template id="fonts" data-name="Fonts · condensed display, sans and mono" data-w="610">
+  <style>
+    :host { display:block; background:var(--taste-ground); color:var(--taste-ink); } .specimens { padding:16px 22px; }
+    article { display:grid; grid-template-columns:90px 1fr; align-items:center; gap:16px; padding:10px 0; }
+    article + article { border-top:1px solid var(--taste-line); } .sample { font-size:42px; line-height:1; }
+    p { margin:3px 0; font-size:13px; } small { color:var(--taste-soft); font:11px/16px var(--taste-mono); }
+  </style>
+  <div class="specimens">
+    <article style="font-family:var(--taste-display)"><span class="sample">Aa</span><div>Oswald<p>ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz 0123456789</p><small>400 · display titles</small></div></article>
+    <article style="font-family:var(--taste-sans)"><span class="sample">Aa</span><div>Mona Sans<p>ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz 0123456789</p><small>500 body · 600 controls</small></div></article>
+    <article style="font-family:var(--taste-mono)"><span class="sample">Aa</span><div>JetBrains Mono<p>ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz 0123456789</p><small>400 · keys, paths and status</small></div></article>
+  </div>
+</template>
+
+<template id="type-scale" data-name="Type scale · workspace title to keycap" data-w="625">
+  <style>
+    :host { display:block; background:var(--taste-stage); color:var(--taste-ink); font:14px/20px var(--taste-sans); }
+    .scale { padding:12px 22px; } .row { display:grid; grid-template-columns:1fr 210px; align-items:baseline; padding:6px 0; border-bottom:1px solid var(--taste-line); } .row:last-child { border:0; }
+    small { color:var(--taste-soft); font:11px/16px var(--taste-mono); }
+  </style>
+  <div class="scale">
+    <div class="row"><span style="font:300 40px/48px var(--taste-sans);letter-spacing:-1px">Workspace overview</span><small>overview · 300 · 40/48 · −1px</small></div>
+    <div class="row"><span style="font:400 30px/36px var(--taste-display);letter-spacing:-1px">Reading and display</span><small>panel · 400 · 30/36 · −1px</small></div>
+    <div class="row"><span style="font:400 20px/24px var(--taste-display);letter-spacing:-.01em">Fieldwork</span><small>brand · 400 · 20/24 · −.01em</small></div>
+    <div class="row"><span style="font:500 15px/22px var(--taste-sans)">Leave a short note</span><small>composer · 500 · 15/22</small></div>
+    <div class="row"><span style="font:600 14px/20px var(--taste-sans);letter-spacing:.01em">Open the project</span><small>control · 600 · 14/20 · .01em</small></div>
+    <div class="row"><span style="font:400 12px/16px var(--taste-mono);letter-spacing:.06em">LOCAL WORKSPACE</span><small>caption · 400 · 12/16 · .06em</small></div>
+    <div class="row"><span style="font:400 11px/16px var(--taste-mono)">ALT  K</span><small>keycap · 400 · 11/16</small></div>
+  </div>
+</template>
+
+<template id="signature" data-name="Signature · low-lit composer and spectrum edge" data-w="730">
+  <style>
+    :host { display:block; padding:24px; box-sizing:border-box; background:radial-gradient(ellipse at 62% 0%,#20264b 0, var(--taste-ground) 62%); color:var(--taste-ink); }
+    form { padding:14px 18px 12px; background:var(--taste-panel); border-radius:12px 12px 0 0; border-bottom:2px solid transparent; border-image:linear-gradient(90deg,#1314a6,#692ed0,#a23b57,#b9982b) 1; }
+    .row { display:flex; align-items:center; justify-content:space-between; }
+    .meta { color:var(--taste-soft); font:12px/16px var(--taste-mono); }
+    input { display:block; width:100%; background:transparent; padding:13px 0; border:0; color:inherit; font:500 15px/22px var(--taste-sans); }
+    input::placeholder { color:var(--taste-soft); } button { border:0; background:transparent; padding:6px; color:var(--taste-soft); font:13px var(--taste-sans); }
+    button:hover { background:rgba(242,242,242,.07); color:var(--taste-ink); }
+    input:focus-visible, button:focus-visible { outline:1px solid var(--taste-accent-ink); outline-offset:2px; }
+  </style>
+  <form onsubmit="return false">
+    <div class="row meta"><span>fieldwork / notes</span><span>Local</span></div>
+    <input type="text" aria-label="Working note" placeholder="What are you working on?">
+    <div class="row"><button type="button" aria-label="Add context">＋</button><button type="submit">Send ↵</button></div>
+  </form>
+</template>
+
+<template id="actions" data-name="Button · primary, secondary and disabled" data-w="485">
+  <style>
+    :host { display:flex; gap:10px; flex-wrap:wrap; background:var(--taste-stage); padding:20px; box-sizing:border-box; }
+    button { border:1px solid var(--taste-line); border-radius:3px; padding:6px 12px; color:var(--taste-ink); background:rgba(242,242,242,.05); font:600 14px/20px var(--taste-sans); cursor:pointer; }
+    .primary { background:var(--taste-accent); } button:hover:not(:disabled) { filter:brightness(1.22); }
+    button:active:not(:disabled) { filter:brightness(.85); } button:disabled { opacity:.38; cursor:default; }
+    button:focus-visible { outline:1px solid var(--taste-accent-ink); outline-offset:3px; }
+  </style>
+  <button class="primary" type="button">Apply changes</button><button type="button">Rename</button><button type="button" disabled>Unavailable</button>
+</template>
+
+<template id="row" data-name="List row · workspaces and selection" data-w="425">
+  <style>
+    :host { display:block; background:var(--taste-panel); padding:16px; box-sizing:border-box; }
+    button { display:flex; justify-content:space-between; align-items:center; border:0; border-radius:6px; padding:0 10px; height:36px; width:100%; background:transparent; color:var(--taste-ink); font:500 14px/20px var(--taste-sans); }
+    button + button { margin-top:4px; } button:hover { background:rgba(242,242,242,.07); } button:active { background:rgba(242,242,242,.1); }
+    button[aria-current] { background:rgba(242,242,242,.1); } button:focus-visible { outline:1px solid var(--taste-accent-ink); }
+    span { color:var(--taste-soft); font:12px/16px var(--taste-mono); }
+  </style>
+  <button type="button" aria-current="page">Parser rewrite <span>LOCAL</span></button>
+  <button type="button">Build notes <span>2D</span></button>
+</template>
+
+<template id="appearance" data-name="Application · editor appearance picker" data-w="560">
+  <style>
+    :host { display:block; padding:20px; box-sizing:border-box; background:var(--taste-ground); color:var(--taste-ink); }
+    section { background:var(--taste-panel); border:1px solid var(--taste-line); border-radius:var(--taste-radius); overflow:hidden; }
+    header { padding:12px 14px; border-bottom:1px solid var(--taste-line); font:14px/20px var(--taste-mono); color:var(--taste-accent-ink); }
+    button { box-sizing:border-box; display:flex; align-items:center; gap:14px; width:calc(100% - 12px); height:38px; margin:4px 6px; padding:0 10px; border:0; background:transparent; color:var(--taste-ink); font:14px/20px var(--taste-mono); border-radius:4px; }
+    button[aria-pressed="true"] { background:#26265b; box-shadow:inset 2px 0 var(--taste-accent-ink); }
+    button:hover { background:rgba(242,242,242,.1); } button:active { background:rgba(242,242,242,.17); } button:focus-visible { outline:1px solid var(--taste-accent-ink); }
+    .swatches { display:flex; gap:3px; } i { width:11px; height:11px; border-radius:2px; border:1px solid var(--taste-line); background:var(--color); }
+  </style>
+  <section aria-label="Appearance theme picker">
+    <header>Appearance</header>
+    <button type="button" aria-pressed="true"><span class="swatches"><i style="--color:#0b1025"></i><i style="--color:#141534"></i><i style="--color:#e8e8f0"></i><i style="--color:#9a9aff"></i></span>Navy</button>
+    <button type="button" aria-pressed="false"><span class="swatches"><i style="--color:#151513"></i><i style="--color:#393429"></i><i style="--color:#e7d7bc"></i><i style="--color:#c99358"></i></span>Sandstone</button>
+    <button type="button" aria-pressed="false"><span class="swatches"><i style="--color:#eceaf0"></i><i style="--color:#dbd9e4"></i><i style="--color:#252638"></i><i style="--color:#5a4d9f"></i></span>Mist</button>
+  </section>
+</template>
+<script>
+taste.setup('appearance', root => {
+  const buttons = Array.from(root.querySelectorAll('button'));
+  const select = event => buttons.forEach(button => {
+    button.setAttribute('aria-pressed', String(button === event.currentTarget));
+  });
+  buttons.forEach(button => button.addEventListener('click', select));
+  return () => buttons.forEach(button => button.removeEventListener('click', select));
+});
+</script>
+</body>
+</html>

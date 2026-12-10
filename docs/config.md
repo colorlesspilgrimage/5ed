@@ -28,12 +28,12 @@ The state of a few settings can also be toggled while 5ed runs with the commands
 | `use_comment_keywords` | `true` | Highlights `NOTE` and `TODO` in comments. The old spelling `use_comment_keyword` still works. | |
 | `highlight_line_at_cursor` | not set | Highlights the line of the cursor. | `toggle_highlight_line_at_cursor` |
 | `lister_whole_word_backspace_when_modified` | `true` | In a lister, `Backspace` deletes a whole word when `Control` or `Alt` is held. | |
-| `show_line_number_margins` | `false` | Shows line numbers in the left margin. | `toggle_line_numbers` |
+| `show_line_number_margins` | `true` | Shows line numbers in the left margin. | `toggle_line_numbers` |
 | `enable_output_wrapping` | `false` | Wraps long lines in `*compilation*` and other output buffers. | `toggle_line_wrap` (current buffer) |
 | `enable_undo_fade_out` | `true` | Shows undone text in a short fade. | |
 | `cursor_roundness` | `45` | Corner radius of the cursor, 0 to 50, in percent of its width. 50 makes each side a half circle. | |
 | `mark_thickness` | `2` | Width of the mark box, in pixels. | |
-| `lister_roundness` | `20` | Corner radius of listers, 0 to 50, in percent of their height. | |
+| `lister_roundness` | `12` | Corner radius of listers, 0 to 50, in percent of their height. | |
 
 ## Code
 
@@ -61,9 +61,9 @@ The state of a few settings can also be toggled while 5ed runs with the commands
 
 | Key | Shipped value | Meaning |
 | --- | --- | --- |
-| `default_theme_name` | `"5ed"` | The theme to start with. It is the file name of a theme in a `themes/` folder, without `.5ed`. `"5ed"` and `"theme-5ed"` both find `themes/theme-5ed.5ed`. See [Themes](themes.md). When no theme has that name, 5ed keeps its built-in colors. |
+| `default_theme_name` | `"navy"` | The theme to start with. It is the file name of a theme in a `themes/` folder, without `.5ed`. `"navy"` and `"theme-navy"` both find `themes/theme-navy.5ed`. See [Themes](themes.md). When no theme has that name, 5ed keeps its built-in colors. |
 | `default_font_name` | `"liberation-mono.ttf"` | The font file. 5ed looks for it as a path, then in the `fonts/` folder of the places in [Getting started](getting-started.md#where-files-live). The shipped fonts are in `ship_files/fonts`. |
-| `default_font_size` | `16` | Size in points. `-f` on the command line overrides it. |
+| `default_font_size` | `13` | Size in points. `-f` on the command line overrides it. |
 | `default_font_hinting` | `false` | Use font hinting. `-h` on the command line forces it. |
 | `default_font_aa_mode` | `"8bit"` | `"8bit"` draws glyphs with 256 opacity levels. `"1bit"` draws them with on or off pixels. |
 

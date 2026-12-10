@@ -86,7 +86,8 @@ X(vertex_ht)
 X(view_t) \
 X(view_m) \
 X(sampler) \
-X(time)
+X(time) \
+X(background_color)
 
 struct GL_Program{
     GLuint program;

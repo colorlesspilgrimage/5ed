@@ -160,13 +160,16 @@ default_buffer_region(Application_Links *app, View_ID view_id, Rect_f32 region){
     f32 line_height = metrics.line_height;
     f32 digit_advance = metrics.decimal_digit_advance;
 
-    region = rect_inner(region, 3.f);
+    region = rect_inner(region, theme_style_f32(style_panel_border, 0, 16));
 
     b64 showing_file_bar = false;
     if (view_get_setting(app, view_id, ViewSetting_ShowFileBar, &showing_file_bar) &&
         showing_file_bar){
         Rect_f32_Pair pair = layout_file_bar_on_top(region, line_height);
         region = pair.max;
+        if (workspace_chrome_enabled()){
+            region = layout_workspace_status(region, line_height).min;
+        }
     }
 
     {
@@ -316,7 +319,7 @@ default_draw_query_bars(Application_Links *app, Rect_f32 region, View_ID view_id
 }
 
 function void
-default_render_caller(Application_Links *app, Frame_Info frame_info, View_ID view_id){
+default_render_view(Application_Links *app, Frame_Info frame_info, View_ID view_id, b32 hide_file_bar){
     View_ID active_view = get_active_view(app, Access_Always);
     b32 is_active_view = (active_view == view_id);
 
@@ -330,10 +333,16 @@ default_render_caller(Application_Links *app, Frame_Info frame_info, View_ID vie
     f32 digit_advance = face_metrics.decimal_digit_advance;
 
     b64 showing_file_bar = false;
-    if (view_get_setting(app, view_id, ViewSetting_ShowFileBar, &showing_file_bar) && showing_file_bar){
+    if (!hide_file_bar && view_get_setting(app, view_id, ViewSetting_ShowFileBar, &showing_file_bar) && showing_file_bar){
         Rect_f32_Pair pair = layout_file_bar_on_top(region, line_height);
         draw_file_bar(app, view_id, buffer, face_id, pair.min);
         region = pair.max;
+        if (workspace_chrome_enabled()){
+            pair = layout_workspace_status(region, line_height);
+            b32 text_buffer = agent_session_from_buffer(buffer) == 0 && git_panel_from_buffer(buffer) == 0;
+            draw_workspace_status(app, view_id, buffer, face_id, pair.max, text_buffer);
+            region = pair.min;
+        }
     }
 
     Buffer_Scroll scroll = view_get_buffer_scroll(app, view_id);
@@ -390,6 +399,11 @@ default_render_caller(Application_Links *app, Frame_Info frame_info, View_ID vie
 
     text_layout_erase(app->tctx, api_models(app), &api_models(app)->text_layouts, text_layout_id);
     draw_set_clip(app, prev_clip);
+}
+
+function void
+default_render_caller(Application_Links *app, Frame_Info frame_info, View_ID view_id){
+    default_render_view(app, frame_info, view_id, false);
 }
 
 function void
