@@ -1,3 +1,5 @@
+#include <sys/xattr.h>
+
 global char *lnx_override_user_directory = 0;
 
 function String_Const_u8
@@ -244,6 +246,9 @@ system_save_file(Arena *scratch, char *file_name, String_Const_u8 data){
     char resolved[PATH_MAX];
     char *target = file_name;
     struct stat original = {};
+    const char *acl_name = "system.posix_acl_access";
+    u8 *acl = 0;
+    ssize_t acl_size = 0;
     b32 exists = (realpath(file_name, resolved) != 0);
     if (exists){
         target = resolved;
@@ -261,11 +266,37 @@ system_save_file(Arena *scratch, char *file_name, String_Const_u8 data){
             perror("save");
             return(File_Attributes{});
         }
-        b32 regular = (fstat(fd, &original) == 0 && S_ISREG(original.st_mode));
-        close(fd);
-        if (!regular){
+        if (fstat(fd, &original) != 0 || !S_ISREG(original.st_mode)){
+            close(fd);
             return(File_Attributes{});
         }
+
+        acl_size = fgetxattr(fd, acl_name, 0, 0);
+        if (acl_size == -1 && (errno == ENODATA || errno == EOPNOTSUPP)){
+            acl_size = 0;
+        }
+        else if (acl_size > 0){
+            acl = push_array(scratch, u8, (u64)acl_size);
+            if (acl == 0){
+                errno = ENOMEM;
+                acl_size = -1;
+            }
+            else{
+                ssize_t read_size = fgetxattr(fd, acl_name, acl, (size_t)acl_size);
+                if (read_size != acl_size){
+                    if (read_size >= 0){
+                        errno = EAGAIN;
+                    }
+                    acl_size = -1;
+                }
+            }
+        }
+        if (acl_size == -1){
+            perror("save: read access ACL");
+            close(fd);
+            return(File_Attributes{});
+        }
+        close(fd);
     }
     else if (errno != ENOENT || lstat(file_name, &original) == 0){
         perror("save");
@@ -309,6 +340,13 @@ system_save_file(Arena *scratch, char *file_name, String_Const_u8 data){
             }
             if (ok){
                 ok = (fchmod(fd, original.st_mode & 0777) == 0);
+            }
+            if (ok && acl_size > 0){
+                ok = (fsetxattr(fd, acl_name, acl, (size_t)acl_size, 0) == 0);
+            }
+            else if (ok){
+                // A directory default ACL may have been inherited by the temporary file.
+                ok = (fremovexattr(fd, acl_name) == 0 || errno == ENODATA || errno == EOPNOTSUPP);
             }
         }
         if (ok){

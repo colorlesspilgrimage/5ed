@@ -1,3 +1,5 @@
+#include <linux/posix_acl.h>
+#include <linux/posix_acl_xattr.h>
 #include <sys/resource.h>
 
 #pragma GCC diagnostic ignored "-Wunused-function"
@@ -226,6 +228,30 @@ scenario_save(void){
     struct stat attributes = {};
     CHECK(stat(path.c_str(), &attributes) == 0 && (attributes.st_mode & 0777) == 0750,
           "the replacement lost the existing file permissions");
+
+    // x86-64 uses the little-endian Linux xattr ACL representation.
+    struct {
+        posix_acl_xattr_header header;
+        posix_acl_xattr_entry entries[5];
+    } acl = {
+        {POSIX_ACL_XATTR_VERSION},
+        {{ACL_USER_OBJ, 6, (u32)ACL_UNDEFINED_ID},
+         {ACL_USER, 4, (u32)geteuid() + 1},
+         {ACL_GROUP_OBJ, 0, (u32)ACL_UNDEFINED_ID},
+         {ACL_MASK, 4, (u32)ACL_UNDEFINED_ID},
+         {ACL_OTHER, 0, (u32)ACL_UNDEFINED_ID}},
+    };
+    const char *acl_name = "system.posix_acl_access";
+    if (setxattr(path.c_str(), acl_name, &acl, sizeof(acl), 0) == 0){
+        keys({"X", "ctrl+s"});
+        CHECK(file_becomes(path, "ZYXabc\n"), "the edit to the ACL-protected file did not save");
+        u8 actual[sizeof(acl)] = {};
+        CHECK(getxattr(path.c_str(), acl_name, actual, sizeof(actual)) == (ssize_t)sizeof(acl) &&
+              memcmp(actual, &acl, sizeof(acl)) == 0, "the replacement lost its access ACL");
+    }
+    else{
+        CHECK(errno == EOPNOTSUPP, "could not set the test ACL: %s", strerror(errno));
+    }
 }
 
 internal void
