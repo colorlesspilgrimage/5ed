@@ -1924,11 +1924,11 @@ set_buffer_system_command(Application_Links *app, Child_Process_ID process, Buff
 }
 
 function b32
-exec_system_command(Application_Links *app, View_ID view, Buffer_Identifier buffer_id,
-                    String_Const_u8 path, String_Const_u8 command, Command_Line_Interface_Flag flags){
+exec_system_argv(Application_Links *app, View_ID view, Buffer_Identifier buffer_id,
+                 String_Const_u8 path, char **argv, Command_Line_Interface_Flag flags){
     b32 result = false;
     Child_Process_ID child_process_id = 0;
-    if (!child_process_call(app->tctx, api_models(app), path, command, &child_process_id)){
+    if (!child_process_call(app->tctx, api_models(app), path, argv, &child_process_id)){
         child_process_id = 0;
     }
     if (child_process_id != 0){
@@ -1944,6 +1944,15 @@ exec_system_command(Application_Links *app, View_ID view, Buffer_Identifier buff
         }
     }
     return(result);
+}
+
+function b32
+exec_system_command(Application_Links *app, View_ID view, Buffer_Identifier buffer_id,
+                    String_Const_u8 path, String_Const_u8 command, Command_Line_Interface_Flag flags){
+    Scratch_Block scratch(app);
+    String_Const_u8 command_n = push_string_copy(scratch, command);
+    char *argv[] = {(char*)"/bin/sh", (char*)"-c", (char*)command_n.str, 0};
+    return(exec_system_argv(app, view, buffer_id, path, argv, flags));
 }
 
 function void

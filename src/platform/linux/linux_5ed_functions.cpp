@@ -491,52 +491,46 @@ system_sleep(u64 microseconds){
 }
 
 b32
-system_cli_call(Arena* , char* path, char* script, CLI_Handles* cli_out){
-    LINUX_FN_DEBUG("%s / %s", path, script);
-    int pipe_fds[2];
-    if (pipe(pipe_fds) == -1){
+system_cli_call(Arena*, char *path, char **argv, CLI_Handles *cli_out){
+    LINUX_FN_DEBUG("%s / %s", path, argv[0]);
+    int fds[2];
+    if (pipe2(fds, O_CLOEXEC) != 0){
         perror("system_cli_call: pipe");
-        return 0;
+        return(false);
     }
 
-    pid_t child_pid = vfork();
-    if (child_pid == -1){
-        perror("system_cli_call: fork");
-        return 0;
-    }
-
-    enum { PIPE_FD_READ, PIPE_FD_WRITE };
-
-    if (child_pid == 0){
-        close(pipe_fds[PIPE_FD_READ]);
-        dup2(pipe_fds[PIPE_FD_WRITE], STDOUT_FILENO);
-        dup2(pipe_fds[PIPE_FD_WRITE], STDERR_FILENO);
-
-        if (chdir(path) == -1){
-            perror("system_cli_call: chdir");
-            exit(1);
+    posix_spawn_file_actions_t actions;
+    int error = posix_spawn_file_actions_init(&actions);
+    pid_t pid = 0;
+    if (error == 0){
+        error = posix_spawn_file_actions_addchdir_np(&actions, path);
+        if (error == 0){
+            error = posix_spawn_file_actions_adddup2(&actions, fds[1], STDOUT_FILENO);
         }
-
-        const char* argv[] = { "sh", "-c", script, NULL };
-
-        if (execv("/bin/sh", (char*const*)argv) == -1){
-            perror("system_cli_call: execv");
+        if (error == 0){
+            error = posix_spawn_file_actions_adddup2(&actions, fds[1], STDERR_FILENO);
         }
-        exit(1);
+        if (error == 0){
+            error = posix_spawnp(&pid, argv[0], &actions, 0, argv, environ);
+        }
+        posix_spawn_file_actions_destroy(&actions);
     }
-    else{
-        close(pipe_fds[PIPE_FD_WRITE]);
-
-        *(pid_t*)&cli_out->proc = child_pid;
-        *(int*)&cli_out->out_read = pipe_fds[PIPE_FD_READ];
-        *(int*)&cli_out->out_write = pipe_fds[PIPE_FD_WRITE];
-
-        struct epoll_event e = {};
-        e.events = EPOLLIN | EPOLLET;
-        e.data.ptr = &epoll_tag_cli_pipe;
-        epoll_ctl(linuxvars.epoll, EPOLL_CTL_ADD, pipe_fds[PIPE_FD_READ], &e);
+    close(fds[1]);
+    if (error != 0){
+        close(fds[0]);
+        errno = error;
+        perror("system_cli_call: spawn");
+        return(false);
     }
 
+    *(pid_t*)&cli_out->proc = pid;
+    *(int*)&cli_out->out_read = fds[0];
+    *(int*)&cli_out->out_write = -1;
+
+    struct epoll_event event = {};
+    event.events = EPOLLIN | EPOLLET;
+    event.data.ptr = &epoll_tag_cli_pipe;
+    epoll_ctl(linuxvars.epoll, EPOLL_CTL_ADD, fds[0], &event);
     return(true);
 }
 

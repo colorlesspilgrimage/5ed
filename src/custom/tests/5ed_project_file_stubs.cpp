@@ -66,7 +66,7 @@ void system_post_clipboard(String_Const_u8 , i32 )
 void system_set_clipboard_catch_all(b32 )
 {}
 
-b32 system_cli_call(Arena* , char* , char* , CLI_Handles* )
+b32 system_cli_call(Arena* , char* , char** , CLI_Handles* )
 { return {}; }
 
 void system_cli_begin_update(CLI_Handles* )

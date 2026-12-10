@@ -61,13 +61,12 @@ child_process_free(Child_Process_Container *container, Child_Process_ID id){
 }
 
 internal b32
-child_process_call(Thread_Context *tctx, Models *models, String_Const_u8 path, String_Const_u8 command, Child_Process_ID *id_out){
+child_process_call(Thread_Context *tctx, Models *models, String_Const_u8 path, char **argv, Child_Process_ID *id_out){
     b32 result = false;
     Scratch_Block scratch(tctx);
     String_Const_u8 path_n = push_string_copy(scratch, path);
-    String_Const_u8 command_n = push_string_copy(scratch, command);
     CLI_Handles cli_handles = {};
-    if (system_cli_call(scratch, (char*)path_n.str, (char*)command_n.str, &cli_handles)){
+    if (system_cli_call(scratch, (char*)path_n.str, argv, &cli_handles)){
         Child_Process_And_ID new_process = child_process_alloc_new(models, &models->child_processes);
         *id_out = new_process.id;
         new_process.process->cli = cli_handles;

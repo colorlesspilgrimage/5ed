@@ -523,9 +523,7 @@ query_create_folder(Application_Links *app, String_Const_u8 folder_name){
                     fixed_folder_name = string_chop(fixed_folder_name, 1);
                 }
                 if (fixed_folder_name.size > 0){
-                    String_Const_u8 cmd = push_u8_stringf(scratch, "mkdir %.*s", string_expand(fixed_folder_name));
-                    exec_system_command(app, 0, buffer_identifier(0), hot, cmd, 0);
-                    did_create_folder = true;
+                    did_create_folder = make_directory_at(app, hot, fixed_folder_name);
                 }
             }break;
         }
