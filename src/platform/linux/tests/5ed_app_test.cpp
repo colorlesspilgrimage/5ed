@@ -272,6 +272,23 @@ scenario_keep_unsaved(void){
     headless_wait_ms(2500);
     keys({"ctrl+s"});
     CHECK(file_becomes(work + "/keep.txt", "Zabc\n"), "keep.txt holds '%s'", read_text(work + "/keep.txt").c_str());
+
+    std::string fifo = work + "/pipe";
+    CHECK(mkfifo(fifo.c_str(), 0600) == 0, "could not create a test pipe");
+    // Keep both ends open so this check stays bounded even if the guard regresses.
+    int peer = open(fifo.c_str(), O_RDWR | O_NONBLOCK | O_CLOEXEC);
+    if (peer != -1){
+        Plat_Handle handle = {};
+        b32 loaded = system_load_handle(0, &fifo[0], &handle);
+        CHECK(!loaded, "the regular-file loader accepted a pipe");
+        if (loaded){
+            system_load_close(handle);
+        }
+        close(peer);
+    }
+    else{
+        CHECK(false, "could not open the test pipe");
+    }
 }
 
 internal void
