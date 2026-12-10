@@ -568,57 +568,45 @@ buffer_reopen(Application_Links *app, Buffer_ID buffer_id, Buffer_Reopen_Flag )
         if (file->canon.name_size > 0){
             Plat_Handle handle = {};
             if (system_load_handle(scratch, (char*)file->canon.name_space, &handle)){
-                File_Attributes attributes = system_load_attributes(handle);
+                File_Attributes attributes = {};
+                String_Const_u8 contents = file_load_contents(scratch, handle, &attributes);
+                if (contents.str != 0){
+                    i32 line_numbers[16];
+                    i32 column_numbers[16];
+                    View *vptrs[16];
+                    i32 vptr_count = 0;
 
-                char *file_memory = push_array(scratch, char, (i32)attributes.size);
-
-                if (file_memory != 0){
-                    if (system_load_file(handle, file_memory, (i32)attributes.size)){
-                        system_load_close(handle);
-
-                        i32 line_numbers[16];
-                        i32 column_numbers[16];
-                        View *vptrs[16];
-                        i32 vptr_count = 0;
-
-                        Layout *layout = &models->layout;
-                        for (Panel *panel = layout_get_first_open_panel(layout);
-                             panel != 0;
-                             panel = layout_get_next_open_panel(layout, panel)){
-                            View *view_it = panel->view;
-                            if (view_it->file == file){
-                                vptrs[vptr_count] = view_it;
-                                File_Edit_Positions edit_pos = view_get_edit_pos(view_it);
-                                Buffer_Cursor cursor = file_compute_cursor(view_it->file, seek_pos(edit_pos.cursor_pos));
-                                line_numbers[vptr_count]   = (i32)cursor.line;
-                                column_numbers[vptr_count] = (i32)cursor.col;
-                                view_it->file = models->scratch_buffer;
-                                ++vptr_count;
-                            }
+                    Layout *layout = &models->layout;
+                    for (Panel *panel = layout_get_first_open_panel(layout);
+                         panel != 0;
+                         panel = layout_get_next_open_panel(layout, panel)){
+                        View *view_it = panel->view;
+                        if (view_it->file == file){
+                            vptrs[vptr_count] = view_it;
+                            File_Edit_Positions edit_pos = view_get_edit_pos(view_it);
+                            Buffer_Cursor cursor = file_compute_cursor(view_it->file, seek_pos(edit_pos.cursor_pos));
+                            line_numbers[vptr_count]   = (i32)cursor.line;
+                            column_numbers[vptr_count] = (i32)cursor.col;
+                            view_it->file = models->scratch_buffer;
+                            ++vptr_count;
                         }
-
-                        Working_Set *working_set = &models->working_set;
-                        file_free(tctx, models, file);
-                        working_set_file_default_settings(working_set, file);
-                        file_create_from_string(tctx, models, file, SCu8(file_memory, attributes.size), attributes);
-
-                        for (i32 i = 0; i < vptr_count; ++i){
-                            view_set_file(tctx, models, vptrs[i], file);
-
-                            vptrs[i]->file = file;
-                            i64 line = line_numbers[i];
-                            i64 col = column_numbers[i];
-                            Buffer_Cursor cursor = file_compute_cursor(file, seek_line_col(line, col));
-                            view_set_cursor(tctx, models, vptrs[i], cursor.pos);
-                        }
-                        result = BufferReopenResult_Reopened;
                     }
-                    else{
-                        system_load_close(handle);
+
+                    Working_Set *working_set = &models->working_set;
+                    file_free(tctx, models, file);
+                    working_set_file_default_settings(working_set, file);
+                    file_create_from_string(tctx, models, file, contents, attributes);
+
+                    for (i32 i = 0; i < vptr_count; ++i){
+                        view_set_file(tctx, models, vptrs[i], file);
+
+                        vptrs[i]->file = file;
+                        i64 line = line_numbers[i];
+                        i64 col = column_numbers[i];
+                        Buffer_Cursor cursor = file_compute_cursor(file, seek_line_col(line, col));
+                        view_set_cursor(tctx, models, vptrs[i], cursor.pos);
                     }
-                }
-                else{
-                    system_load_close(handle);
+                    result = BufferReopenResult_Reopened;
                 }
             }
         }
@@ -638,12 +626,11 @@ buffer_reload_from_disk(Application_Links *app, Buffer_ID buffer_id, Range_i64 *
     if (file != 0 && file->canon.name_size > 0){
         Plat_Handle handle = {};
         if (system_load_handle(scratch, (char*)file->canon.name_space, &handle)){
-            File_Attributes attributes = system_load_attributes(handle);
-            u8 *text = push_array(scratch, u8, attributes.size + 1);
-            b32 loaded = system_load_file(handle, (char*)text, (u32)attributes.size);
-            system_load_close(handle);
-            if (loaded){
-                i64 new_size = (i64)attributes.size;
+            File_Attributes attributes = {};
+            String_Const_u8 contents = file_load_contents(scratch, handle, &attributes);
+            if (contents.str != 0){
+                u8 *text = contents.str;
+                i64 new_size = (i64)contents.size;
                 i64 old_size = buffer_size(&file->state.buffer);
                 String_Const_u8 old_text = buffer_stringify(scratch, &file->state.buffer, Ii64(0, old_size));
                 u8 *old = old_text.str;
