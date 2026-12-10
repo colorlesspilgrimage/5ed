@@ -5,7 +5,7 @@ if [ $# -ne 1 ] || [ ! -x "$1" ]; then
     echo "FAIL: usage scripts/smoke-package.sh <installed 5ed executable>"
     exit 2
 fi
-RUN=$1
+RUN=$(cd -- "$(dirname -- "$1")" && pwd)/$(basename -- "$1")
 ROOT=$(cd -- "$(dirname -- "$0")/.." && pwd)
 APP_ID=$(sed -n 's/^#define APP_ID "\(.*\)"$/\1/p' "$ROOT/src/base/5ed_version.h")
 for tool in sway swaymsg; do
