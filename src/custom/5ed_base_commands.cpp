@@ -1,3 +1,8 @@
+#include <errno.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
 function void
 write_text(Application_Links *app, String_Const_u8 insert){
     if (insert.str != 0 && insert.size > 0){
