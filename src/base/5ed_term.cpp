@@ -840,12 +840,18 @@ term_osc(Term *term){
     char *s = term->string_buf;
     i32 code = 0;
     while (*s >= '0' && *s <= '9'){
+        // Only OSC 0 and 2 are supported. Stop before any further arithmetic
+        // once the identifier is outside that range.
         code = code*10 + (*s - '0');
+        if (code > 2){
+            return;
+        }
         s += 1;
     }
-    if (*s == ';'){
-        s += 1;
+    if (*s != ';'){
+        return;
     }
+    s += 1;
     if (code == 0 || code == 2){
         i32 n = 0;
         for (; *s != 0 && n < TERM_TITLE_MAX - 1; s += 1){

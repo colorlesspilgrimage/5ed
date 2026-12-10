@@ -222,7 +222,8 @@ make_cases(void){
     add("scrollback", 6, 3, 4, {"1\r\n2\r\n3\r\n4\r\n5\r\n6\r\n7\r\n8"});
     add("scrollback limit", 4, 2, 2, {"1\r\n2\r\n3\r\n4\r\n5\r\n6"});
     add("clear scrollback", 4, 2, 5, {"1\r\n2\r\n3\r\n4\x1b[3J"});
-    add("title", 8, 2, 0, {"\x1b]0;my title\x07x\x1b]2;second\x1b\\y"});
+    add("title", 8, 2, 0, {"\x1b]0;my title\x07x\x1b]02;second\x1b\\y"
+                              "\x1b]12345678901234567890;ignored\x07\x1b]2ignored\x07"});
     add("osc is not drawn", 12, 2, 0, {"a\x1b]8;;http://x\x1b\\link\x1b]8;;\x1b\\b\x1b]52;c;aGk=\x07z"});
     add("dcs and apc are skipped", 8, 2, 0, {"a\x1bP+q544e\x1b\\b\x1b_Gi=1;x\x1b\\c"});
     add("cursor visibility", 8, 2, 0, {"\x1b[?25lx\x1b[?25h"});
