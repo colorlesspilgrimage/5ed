@@ -59,11 +59,13 @@ system_pty_open(char *cwd, char **argv, char **extra_env, i32 cols, i32 rows, Pt
     }
     if (pid == 0){
         setsid();
-        int slave = open(slave_name, O_RDWR);
+        int slave = open(slave_name, spawn.host ? (O_RDWR | O_NOCTTY) : O_RDWR);
         if (slave == -1){
             _exit(127);
         }
-        ioctl(slave, TIOCSCTTY, 0);
+        if (!spawn.host){
+            ioctl(slave, TIOCSCTTY, 0);
+        }
         dup2(slave, STDIN_FILENO);
         dup2(slave, STDOUT_FILENO);
         dup2(slave, STDERR_FILENO);
