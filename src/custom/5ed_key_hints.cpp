@@ -24,6 +24,8 @@ struct Key_Hint_List{
     i32 count;
     // Text with no keys, such as a message or "Reading the repository ...". It goes on the left, before any hints.
     String_Const_u8 note;
+    // How many hints the left side may show: 8, or every one that fits for the git panel, whose footer lists them all.
+    i32 left_max;
 };
 
 function b32
@@ -163,6 +165,7 @@ key_hints_from_git_footer(Arena *arena, Key_Hint_List *list, Git_Footer footer){
         list->note = text;
         return;
     }
+    list->left_max = KEY_HINT_MAX;
     u64 i = 0;
     for (;;){
         for (; i < text.size && text.str[i] == ' '; i += 1){}
@@ -187,6 +190,10 @@ key_hints_from_git_footer(Arena *arena, Key_Hint_List *list, Git_Footer footer){
             if (k > token_start){
                 key_hint_git_key(arena, &caps, SCu8(key.str + token_start, k - token_start));
             }
+        }
+        // "f p P" has no label in the panel's footer: fetch, pull and push.
+        if (label.size == 0 && string_match(key, string_u8_litexpr("f p P"))){
+            label = string_u8_litexpr("fetch pull push");
         }
         b32 right = (string_match(key, string_u8_litexpr("?")) || string_match(key, string_u8_litexpr("q")));
         key_hint_push(list, string_list_flatten(arena, caps, 0, string_u8_litexpr(" "), 0, StringFill_NoTerminate),
@@ -407,8 +414,9 @@ draw_key_hint_row(Application_Links *app){
         draw_set_clip(app, clip);
         x += width + gap;
     }
+    i32 left_max = (list.left_max > 0) ? list.left_max : KEY_HINT_LEFT_MAX;
     i32 shown = 0;
-    for (i32 i = 0; i < list.count && shown < KEY_HINT_LEFT_MAX; i += 1){
+    for (i32 i = 0; i < list.count && shown < left_max; i += 1){
         Key_Hint *hint = &list.hints[i];
         if (hint->right){
             continue;
