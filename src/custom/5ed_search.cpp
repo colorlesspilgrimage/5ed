@@ -479,23 +479,12 @@ get_word_complete_from_user_drop_down(Application_Links *app){
             }
 
             b32 handled = true;
+            b32 needle_changed = false;
             switch (in.event.kind){
                 case InputEventKind_TextInsert:
                 {
                     write_text_input(app);
-                    pos = view_get_cursor_pos(app, view);
-                    range = get_word_complete_needle_range(app, buffer, pos);
-                    if (range_size(range) == 0){
-                        keep_looping_menu = false;
-                    }
-                    else{
-                        word_complete_iter_init(buffer, range, it);
-                        menu = make_word_complete_menu(prev_render_caller, it);
-                        word_complete_menu_next(&menu);
-                        if (menu.count == 0){
-                            keep_looping_menu = false;
-                        }
-                    }
+                    needle_changed = true;
                 }break;
 
                 case InputEventKind_KeyStroke:
@@ -531,19 +520,7 @@ get_word_complete_from_user_drop_down(Application_Links *app){
                         case KeyCode_Backspace:
                         {
                             backspace_char(app);
-                            pos = view_get_cursor_pos(app, view);
-                            range = get_word_complete_needle_range(app, buffer, pos);
-                            if (range_size(range) == 0){
-                                keep_looping_menu = false;
-                            }
-                            else{
-                                word_complete_iter_init(buffer, range, it);
-                                menu = make_word_complete_menu(prev_render_caller, it);
-                                word_complete_menu_next(&menu);
-                                if (menu.count == 0){
-                                    keep_looping_menu = false;
-                                }
-                            }
+                            needle_changed = true;
                         }break;
 
                         default:
@@ -567,6 +544,23 @@ get_word_complete_from_user_drop_down(Application_Links *app){
 
             if (!handled){
                 leave_current_input_unhandled(app);
+            }
+
+            // Typing or deleting changed the word being completed: start the menu again, or close it.
+            if (needle_changed){
+                pos = view_get_cursor_pos(app, view);
+                range = get_word_complete_needle_range(app, buffer, pos);
+                if (range_size(range) == 0){
+                    keep_looping_menu = false;
+                }
+                else{
+                    word_complete_iter_init(buffer, range, it);
+                    menu = make_word_complete_menu(prev_render_caller, it);
+                    word_complete_menu_next(&menu);
+                    if (menu.count == 0){
+                        keep_looping_menu = false;
+                    }
+                }
             }
         }
 

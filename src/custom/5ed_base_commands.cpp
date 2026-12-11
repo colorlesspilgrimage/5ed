@@ -786,14 +786,9 @@ isearch(Application_Links *app, Scan_Direction start_scan, i64 first_pos,
                         do_scan_action = true;
                     }
                     else{
-                        Command_Metadata *metadata = get_command_metadata(binding.custom);
-                        if (metadata != 0){
-                            if (metadata->is_ui){
-                                view_enqueue_command_function(app, view, binding.custom);
-                                break;
-                            }
+                        if (run_command_or_enqueue_ui(app, view, binding.custom)){
+                            break;
                         }
-                        binding.custom(app);
                     }
                 }
                 else{

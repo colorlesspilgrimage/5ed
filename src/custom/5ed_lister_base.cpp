@@ -907,50 +907,15 @@ run_lister(Application_Links *app, Lister *lister){
                     }break;
 
                     case KeyCode_Up:
-                    {
-                        if (lister->handlers.navigate != 0){
-                            lister->handlers.navigate(app, view, lister, -1);
-                        }
-                        else if (lister->handlers.key_stroke != 0){
-                            result = lister->handlers.key_stroke(app);
-                        }
-                        else{
-                            handled = false;
-                        }
-                    }break;
-
                     case KeyCode_Down:
-                    {
-                        if (lister->handlers.navigate != 0){
-                            lister->handlers.navigate(app, view, lister, 1);
-                        }
-                        else if (lister->handlers.key_stroke != 0){
-                            result = lister->handlers.key_stroke(app);
-                        }
-                        else{
-                            handled = false;
-                        }
-                    }break;
-
                     case KeyCode_PageUp:
-                    {
-                        if (lister->handlers.navigate != 0){
-                            lister->handlers.navigate(app, view, lister,
-                                                      -lister->visible_count);
-                        }
-                        else if (lister->handlers.key_stroke != 0){
-                            result = lister->handlers.key_stroke(app);
-                        }
-                        else{
-                            handled = false;
-                        }
-                    }break;
-
                     case KeyCode_PageDown:
                     {
                         if (lister->handlers.navigate != 0){
-                            lister->handlers.navigate(app, view, lister,
-                                                      lister->visible_count);
+                            Key_Code code = in.event.key.code;
+                            i32 step = (code == KeyCode_Up || code == KeyCode_Down) ? 1 : lister->visible_count;
+                            i32 delta = (code == KeyCode_Up || code == KeyCode_PageUp) ? -step : step;
+                            lister->handlers.navigate(app, view, lister, delta);
                         }
                         else if (lister->handlers.key_stroke != 0){
                             result = lister->handlers.key_stroke(app);

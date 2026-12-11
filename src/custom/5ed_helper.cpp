@@ -1044,6 +1044,19 @@ Query_Bar_Group::~Query_Bar_Group(){
     clear_all_query_bars(this->app, this->view);
 }
 
+// Runs a command bound to a key pressed while a query waits for input. A UI command (one that waits for input itself)
+// is queued on the view instead, and the result is true: the caller then stops waiting.
+function b32
+run_command_or_enqueue_ui(Application_Links *app, View_ID view, Custom_Command_Function *func){
+    Command_Metadata *metadata = get_command_metadata(func);
+    if (metadata != 0 && metadata->is_ui){
+        view_enqueue_command_function(app, view, func);
+        return(true);
+    }
+    func(app);
+    return(false);
+}
+
 function b32
 query_user_general(Application_Links *app, Query_Bar *bar, b32 force_number, String_Const_u8 init_string){
     if (start_query_bar(app, bar, 0) == 0){
@@ -1105,14 +1118,9 @@ query_user_general(Application_Links *app, Query_Bar *bar, b32 force_number, Str
             Command_Map *map = mapping_get_map(mapping, ctx.map_id);
             Command_Binding binding = map_get_binding_recursive(mapping, map, &in.event);
             if (binding.custom != 0){
-                Command_Metadata *metadata = get_command_metadata(binding.custom);
-                if (metadata != 0){
-                    if (metadata->is_ui){
-                        view_enqueue_command_function(app, view, binding.custom);
-                        break;
-                    }
+                if (run_command_or_enqueue_ui(app, view, binding.custom)){
+                    break;
                 }
-                binding.custom(app);
             }
             else{
                 leave_current_input_unhandled(app);
