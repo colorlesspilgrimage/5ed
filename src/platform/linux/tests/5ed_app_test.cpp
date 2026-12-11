@@ -764,6 +764,60 @@ scenario_agent_follow_cursor(void){
           "the cursor is on line %lld after three lines were added at the end", (long long)cursor_of_view_showing(work + "/agent/big.txt").line);
 }
 
+global const char *agent_delete_sh =
+"#!/bin/sh\n"
+"printf 'ready: '\n"
+"read line\n"
+"sed -i '5,34d' \"$AGENT_OUT/big.txt\"\n"
+"echo deleted > \"$AGENT_OUT/step1.txt\"\n"
+"sleep 300\n";
+
+internal void
+scenario_agent_follow_delete(void){
+    write_agent_script("agent.sh", agent_delete_sh);
+    std::string text;
+    for (int i = 1; i <= 40; i += 1){
+        text += "line " + std::to_string(i) + "\n";
+    }
+    write_text(work + "/agent/big.txt", text);
+    write_config({{"agent_follow_edits", "true"}},
+                 "agents = {\n    .claude = { .command = \"" + work + "/agent/agent.sh\", .env = { .AGENT_OUT = \"" + work + "/agent\" } },\n};\n");
+    start(work + "/agent", "big.txt");
+    keys({"alt+a", "Return"});
+    keys({"type:go", "Return"});
+    std::string expected_gone;
+    for (int i = 5; i <= 34; i += 1){
+        expected_gone += "line " + std::to_string(i) + "\n";
+    }
+    CHECK(headless_wait_until([&](){ return(agent_typing.active && agent_typing.erasing); }, 5000),
+          "follow mode did not play the deletion");
+    CHECK(agent_typing.deleted_len == (i64)expected_gone.size() &&
+          std::string(agent_typing.deleted, (size_t)agent_typing.deleted_len) == expected_gone,
+          "the deletion shows '%.*s'", (int)agent_typing.deleted_len, agent_typing.deleted ? agent_typing.deleted : "");
+    CHECK(agent_typing.kind == AgentCursor_Claude, "the cursor is kind %d, not the Claude cursor", agent_typing.kind);
+    CHECK(std::string(agent_typing.agent_name) == "claude", "the tag names '%s'", agent_typing.agent_name);
+    CHECK(buffer_gets(work + "/agent/big.txt", "line 35"), "the editor lost the text after the deletion");
+    CHECK(headless_wait_until([&](){ return(!agent_typing.active); }, 5000), "the deletion never finished");
+    CHECK(cursor_of_view_showing(work + "/agent/big.txt").line == 5,
+          "the cursor is on line %lld after lines 5 to 34 were deleted", (long long)cursor_of_view_showing(work + "/agent/big.txt").line);
+
+    // New text comes in at 80 characters a second, or within 3 seconds when it
+    // is long, and each character fades in over a fifth of a second or so.
+    CHECK(agent_typing_speed(40) == 80.f && agent_typing_speed(600) == 200.f,
+          "typing speeds %f and %f", agent_typing_speed(40), agent_typing_speed(600));
+    Agent_Typing saved = agent_typing;
+    agent_typing.speed = 80.f;
+    agent_typing.elapsed = 0.1f;
+    f32 first = agent_typing_alpha(0);
+    f32 newest = agent_typing_alpha(8);
+    agent_typing.elapsed = 1.f;
+    f32 settled = agent_typing_alpha(0);
+    agent_typing = saved;
+    CHECK(first > 0.f && first < 1.f, "the first character is at %f a tenth of a second after it appeared", first);
+    CHECK(newest == 0.f, "a character that is just appearing is at %f", newest);
+    CHECK(settled == 1.f, "a character a second old is at %f", settled);
+}
+
 internal void
 scenario_agent_touched(void){
     write_agent_script("agent.sh", agent_sh);
@@ -1070,6 +1124,7 @@ global Scenario scenarios[] = {
     {"agent_commands", scenario_agent_commands},
     {"agent_follow", scenario_agent_follow},
     {"agent_follow_cursor", scenario_agent_follow_cursor},
+    {"agent_follow_delete", scenario_agent_follow_delete},
     {"agent_touched", scenario_agent_touched},
     {"agent_mouse", scenario_agent_mouse},
     {"agent_select", scenario_agent_select},

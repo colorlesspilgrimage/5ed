@@ -439,6 +439,18 @@ draw_file_bar(Application_Links *app, View_ID view_id, Buffer_ID buffer, Face_ID
     draw_fancy_line(app, face_id, fcolor_zero(), &list, p);
 }
 
+function ARGB_Color
+agent_cursor_color(i32 kind){
+    ARGB_Color color = 0xFF8AA4D6;
+    if (kind == AgentCursor_Claude){
+        color = 0xFFD97757;
+    }
+    else if (kind == AgentCursor_Codex){
+        color = 0xFFE6E8F2;
+    }
+    return(color);
+}
+
 function void
 draw_workspace_status(Application_Links *app, View_ID view, Buffer_ID buffer, Face_ID face,
                       Rect_f32 bar, b32 show_cursor_position){
@@ -476,6 +488,35 @@ draw_workspace_status(Application_Links *app, View_ID view, Buffer_ID buffer, Fa
             draw_fancy_line(app, face, fcolor_zero(), &follow, V2f32(left_x + 12.f, y));
             left_x += 12.f + width + inset*2.f;
         }
+    }
+
+    // Each running agent: a dot in its color, lit while it is working, and its name.
+    for (i32 i = 0; i < AGENT_MAX_SESSIONS; i += 1){
+        Agent_Session *session = &agent_sessions[i];
+        if (!session->in_use || !session->started){
+            continue;
+        }
+        b32 working = agent_session_is_working(session);
+        ARGB_Color dot = agent_cursor_color(agent_session_cursor_kind(session));
+        FColor text_color = base;
+        if (!working){
+            dot = (dot & 0x00FFFFFF) | 0x60000000;
+            text_color = fcolor_id(defcolor_ghost_character);
+        }
+        Fancy_Line agent = {};
+        push_fancy_string(scratch, &agent, text_color,
+                          SCu8((u8*)session->name, cstring_length(session->name)));
+        if (working){
+            push_fancy_string(scratch, &agent, text_color, string_u8_litexpr(" working"));
+        }
+        f32 width = get_fancy_line_width(app, face, &agent);
+        f32 mid_y = bar.y0 + rect_height(bar)*0.5f;
+        if (left_x + 12.f + width + inset >= status_x){
+            break;
+        }
+        draw_rectangle(app, Rf32(left_x, mid_y - 3.f, left_x + 6.f, mid_y + 3.f), 3.f, dot);
+        draw_fancy_line(app, face, fcolor_zero(), &agent, V2f32(left_x + 12.f, y));
+        left_x += 12.f + width + inset*2.f;
     }
 
     if (view == get_active_view(app, Access_Always)){
@@ -984,8 +1025,7 @@ default_cursor_sub_id(void){
 }
 
 function void
-draw_agent_cursor_sprite(Application_Links *app, Text_Layout_ID layout, i64 pos, i32 kind){
-    Rect_f32 cell = text_layout_character_on_screen(app, layout, pos);
+draw_agent_cursor_sprite(Application_Links *app, Rect_f32 cell, i32 kind){
     f32 line_h = cell.y1 - cell.y0;
     f32 p = (f32)Max(1, (i32)(line_h/5.f));
     f32 x = cell.x0;
@@ -1029,6 +1069,105 @@ draw_agent_cursor_sprite(Application_Links *app, Text_Layout_ID layout, i64 pos,
     }
 }
 
+// While follow mode plays an agent's edit: the text it deleted, shrinking from
+// the end, then the agent's cursor and a tag with its name.
+function void
+draw_agent_typing_overlay(Application_Links *app, View_ID view, Buffer_ID buffer,
+                          Text_Layout_ID layout, Face_ID face){
+    if (!agent_typing.active || agent_typing.view != view || agent_typing.buffer != buffer){
+        return;
+    }
+    Scratch_Block scratch(app);
+    Face_Metrics metrics = get_face_metrics(app, face);
+    f32 line_h = metrics.line_height;
+    Rect_f32 region = text_layout_region(app, layout);
+    i64 cursor_pos = view_get_cursor_pos(app, view);
+    Rect_f32 cell = text_layout_character_on_screen(app, layout, cursor_pos);
+    b32 cell_visible = (rect_height(cell) > 0.f);
+
+    String_Const_u8 ghost = {};
+    i64 ghost_pos = 0;
+    if (agent_typing_ghost(buffer, &ghost, &ghost_pos)){
+        Rect_f32 at = text_layout_character_on_screen(app, layout, ghost_pos);
+        if (rect_height(at) > 0.f){
+            ARGB_Color back = finalize_color(defcolor_back, 0) | 0xFF000000;
+            ARGB_Color tint = 0x40E05A5A;
+            ARGB_Color ink = 0xFFE88A8A;
+            f32 x = at.x0;
+            f32 y = at.y0;
+            String_Const_u8 rest = ghost;
+            for (;;){
+                u64 newline = string_find_first(rest, '\n');
+                String_Const_u8 line = string_prefix(rest, newline);
+                List_String_Const_u8 parts = {};
+                for (u64 i = 0; i < line.size; i += 1){
+                    if (line.str[i] == '\t'){
+                        string_list_push(scratch, &parts, string_u8_litexpr("    "));
+                    }
+                    else if (line.str[i] != '\r'){
+                        string_list_push(scratch, &parts, SCu8(line.str + i, 1));
+                    }
+                }
+                String_Const_u8 shown = string_list_flatten(scratch, parts);
+                f32 width = get_string_advance(app, face, shown);
+                // Each row of the deleted text covers the whole row: the text that
+                // takes its place shows once the agent has erased it.
+                Rect_f32 row = Rf32(x, y, region.x1, y + line_h);
+                Rect_f32 box = Rf32(x, y, x + Max(width, 2.f), y + line_h);
+                draw_rectangle(app, row, 0.f, back);
+                draw_rectangle(app, box, 0.f, tint);
+                if (shown.size > 0){
+                    draw_string_oriented(app, face, ink, shown, V2f32(x, y), 0, V2f32(1.f, 0.f));
+                    f32 mid = y + line_h*0.55f;
+                    draw_rectangle(app, Rf32(x, mid, x + width, mid + 1.f), 0.f, ink);
+                }
+                if (newline >= rest.size){
+                    cell = Rf32(x + width, y, x + width + rect_width(at), y + line_h);
+                    cell_visible = true;
+                    break;
+                }
+                rest = string_skip(rest, newline + 1);
+                x = region.x0;
+                y += line_h;
+                if (y >= region.y1){
+                    break;
+                }
+            }
+        }
+    }
+
+    if (!cell_visible){
+        return;
+    }
+    f32 cursor_right = cell.x1;
+    if (agent_typing.kind == AgentCursor_Claude || agent_typing.kind == AgentCursor_Codex){
+        draw_agent_cursor_sprite(app, cell, agent_typing.kind);
+        f32 p = (f32)Max(1, (i32)(line_h/5.f));
+        cursor_right = cell.x0 + 9.f*p;
+    }
+
+    // The tag goes on the cursor's line, right of the cursor, where the text has
+    // not appeared yet, so it does not cover what the agent just typed.
+    String_Const_u8 name = SCu8((u8*)agent_typing.agent_name, cstring_length(agent_typing.agent_name));
+    if (name.size > 0){
+        f32 pad = 4.f;
+        f32 width = get_string_advance(app, face, name) + pad*2.f;
+        f32 x = cursor_right + 6.f;
+        f32 y = cell.y0;
+        if (x + width > region.x1){
+            // No room on the right: put it on the line above.
+            x = Max(region.x0, region.x1 - width);
+            y = cell.y0 - line_h - 2.f;
+            if (y < region.y0){
+                y = cell.y1 + 2.f;
+            }
+        }
+        Rect_f32 tag = Rf32(x, y, x + width, y + line_h);
+        draw_rectangle(app, tag, line_h*0.3f, agent_cursor_color(agent_typing.kind));
+        draw_string_oriented(app, face, 0xFF1B1D2B, name, V2f32(x + pad, y), 0, V2f32(1.f, 0.f));
+    }
+}
+
 function void
 draw_original_5ed_style_cursor_mark_highlight(Application_Links *app, View_ID view_id, b32 is_active_view,
                                                  Buffer_ID buffer, Text_Layout_ID text_layout_id,
@@ -1043,8 +1182,9 @@ draw_original_5ed_style_cursor_mark_highlight(Application_Links *app, View_ID vi
         b32 agent_typing_here = (agent_typing.active && agent_typing.view == view_id &&
                                  agent_typing.buffer == buffer &&
                                  (agent_typing.kind == AgentCursor_Claude || agent_typing.kind == AgentCursor_Codex));
-        if (is_active_view && agent_typing_here){
-            draw_agent_cursor_sprite(app, text_layout_id, cursor_pos, agent_typing.kind);
+        if (agent_typing_here){
+            // draw_agent_typing_overlay draws the agent's cursor over the text,
+            // in the panel it types in whether or not that panel has the focus.
         }
         else if (is_active_view){
             draw_character_cursor(app, view_id, text_layout_id, cursor_pos, roundness,

@@ -296,14 +296,11 @@ default_render_buffer(Application_Links *app, View_ID view_id, Face_ID face_id,
 
     paint_fade_ranges(app, text_layout_id, buffer);
 
-    {
-        Range_i64 hidden = {};
-        if (agent_typing_hides(buffer, &hidden)){
-            paint_text_color(app, text_layout_id, hidden, 0x00000000);
-        }
-    }
+    agent_typing_paint(app, text_layout_id, buffer);
 
     draw_text_layout_default(app, text_layout_id);
+
+    draw_agent_typing_overlay(app, view_id, buffer, text_layout_id, face_id);
 
     draw_set_clip(app, prev_clip);
 }

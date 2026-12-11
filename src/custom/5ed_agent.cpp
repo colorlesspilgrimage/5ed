@@ -259,33 +259,92 @@ agent_find_editor_view(Application_Links *app){
 }
 
 function i32
-agent_typing_kind(void){
-    i32 kind = AgentCursor_None;
+agent_cursor_kind_of(String_Const_u8 text){
+    i32 kind = AgentCursor_Other;
+    if (string_find_first(text, string_u8_litexpr("claude"), StringMatch_CaseInsensitive) < text.size){
+        kind = AgentCursor_Claude;
+    }
+    else if (string_find_first(text, string_u8_litexpr("codex"), StringMatch_CaseInsensitive) < text.size){
+        kind = AgentCursor_Codex;
+    }
+    return(kind);
+}
+
+// The name of the agent decides; its command only when the name says nothing.
+function i32
+agent_session_cursor_kind(Agent_Session *session){
+    i32 kind = agent_cursor_kind_of(SCu8((u8*)session->name, cstring_length(session->name)));
+    if (kind == AgentCursor_Other && session->command != 0){
+        kind = agent_cursor_kind_of(SCu8((u8*)session->command, cstring_length(session->command)));
+    }
+    return(kind);
+}
+
+// An agent is working while its pane has printed something in the last 1.5 seconds.
+function b32
+agent_session_is_working(Agent_Session *session){
+    return(session->in_use && session->started &&
+           system_now_time() - session->last_output_us < AGENT_WORKING_US);
+}
+
+// Whether the screen of the pane shows name, as Claude Code's "Update(demo.c)"
+// or a patch from Codex does when the agent edits a file.
+function b32
+agent_session_mentions(Agent_Session *session, String_Const_u8 name){
+    if (!session->term_ready || name.size == 0){
+        return(false);
+    }
+    Term *term = &session->term;
+    Term_Screen *screen = term->using_alt ? &term->alt_screen : &term->main_screen;
+    if (screen->rows == 0 || term->cols <= 0){
+        return(false);
+    }
+    u8 line[1024];
+    i32 cols = Min(term->cols, (i32)sizeof(line));
+    for (i32 y = 0; y < term->rows; y += 1){
+        Term_Cell *row = screen->rows[y];
+        if (row == 0){
+            continue;
+        }
+        for (i32 x = 0; x < cols; x += 1){
+            u32 ch = row[x].ch;
+            line[x] = (ch >= 32 && ch < 127) ? (u8)ch : (u8)' ';
+        }
+        if (string_find_first(SCu8(line, cols), name) < (u64)cols){
+            return(true);
+        }
+    }
+    return(false);
+}
+
+// Which agent made an edit to file_name: one whose pane shows the name of the
+// file, then one whose directory holds the file, then the one that printed last.
+function Agent_Session*
+agent_typing_pick(String_Const_u8 file_name){
+    String_Const_u8 base = string_front_of_path(file_name);
+    Agent_Session *best = 0;
+    i32 best_score = -1;
     for (i32 i = 0; i < AGENT_MAX_SESSIONS; i += 1){
         Agent_Session *session = &agent_sessions[i];
         if (!session->in_use || !session->started){
             continue;
         }
-        String_Const_u8 name = SCu8((u8*)session->name, cstring_length(session->name));
-        String_Const_u8 command = SCu8((u8*)(session->command ? session->command : ""),
-                                       session->command ? cstring_length(session->command) : 0);
-        i32 found = AgentCursor_Other;
-        if (string_find_first(name, string_u8_litexpr("claude"), StringMatch_CaseInsensitive) < name.size ||
-            string_find_first(command, string_u8_litexpr("claude"), StringMatch_CaseInsensitive) < command.size){
-            found = AgentCursor_Claude;
+        i32 score = 0;
+        if (agent_session_mentions(session, base)){
+            score += 2;
         }
-        else if (string_find_first(name, string_u8_litexpr("codex"), StringMatch_CaseInsensitive) < name.size ||
-                 string_find_first(command, string_u8_litexpr("codex"), StringMatch_CaseInsensitive) < command.size){
-            found = AgentCursor_Codex;
+        if (session->cwd != 0 && file_name.size > 0){
+            String_Const_u8 cwd = SCu8((u8*)session->cwd, cstring_length(session->cwd));
+            if (cwd.size > 0 && string_match(string_prefix(file_name, cwd.size), cwd)){
+                score += 1;
+            }
         }
-        if (kind == AgentCursor_None || found != AgentCursor_Other){
-            kind = found;
-        }
-        if (found != AgentCursor_Other){
-            break;
+        if (score > best_score || (score == best_score && session->last_output_us > best->last_output_us)){
+            best = session;
+            best_score = score;
         }
     }
-    return(kind);
+    return(best);
 }
 
 function void
@@ -304,6 +363,10 @@ function void
 agent_typing_finish(Application_Links *app){
     if (agent_typing.active){
         agent_typing.active = false;
+        agent_typing.erasing = false;
+        free(agent_typing.deleted);
+        agent_typing.deleted = 0;
+        agent_typing.deleted_len = 0;
         agent_typing_move_cursor(app, agent_typing.end);
     }
 }
@@ -311,7 +374,7 @@ agent_typing_finish(Application_Links *app){
 function b32
 agent_typing_hides(Buffer_ID buffer, Range_i64 *range_out){
     if (agent_typing.active && agent_typing.buffer == buffer){
-        i64 at = (i64)agent_typing.reveal;
+        i64 at = agent_typing.erasing ? agent_typing.start : (i64)agent_typing.reveal;
         if (at < agent_typing.end){
             *range_out = Ii64(at, agent_typing.end);
             return(true);
@@ -320,25 +383,174 @@ agent_typing_hides(Buffer_ID buffer, Range_i64 *range_out){
     return(false);
 }
 
+function b32
+agent_typing_ghost(Buffer_ID buffer, String_Const_u8 *text_out, i64 *pos_out){
+    if (agent_typing.active && agent_typing.erasing && agent_typing.buffer == buffer){
+        i64 left = agent_typing.deleted_len - (i64)agent_typing.erase;
+        left = clamp(0, left, agent_typing.deleted_len);
+        // Do not cut a UTF-8 character in half.
+        while (left > 0 && left < agent_typing.deleted_len &&
+               (((u8)agent_typing.deleted[left]) & 0xc0) == 0x80){
+            left -= 1;
+        }
+        *text_out = SCu8((u8*)agent_typing.deleted, left);
+        *pos_out = agent_typing.start;
+        return(true);
+    }
+    return(false);
+}
+
+// Follow mode plays an edit at a pace you can read: new text at 80 characters
+// a second, removed text at 120, faster for a long edit so that new text never
+// takes more than 3 seconds and removed text never more than 2.
+#define AGENT_TYPE_CPS 80.f
+#define AGENT_TYPE_MAX_S 3.f
+#define AGENT_ERASE_CPS 120.f
+#define AGENT_ERASE_MAX_S 2.f
+// Each new character fades in over this many seconds.
+#define AGENT_TYPE_FADE_S 0.15f
+
+function f32
+agent_typing_speed(i64 len){
+    return(Max(AGENT_TYPE_CPS, (f32)len/AGENT_TYPE_MAX_S));
+}
+
+function f32
+agent_erase_speed(i64 len){
+    return(Max(AGENT_ERASE_CPS, (f32)len/AGENT_ERASE_MAX_S));
+}
+
+// How far character offset in the new text has faded in, from 0 to 1.
+function f32
+agent_typing_alpha(i64 offset){
+    f32 shown_at = (f32)offset/agent_typing.speed;
+    f32 t = (agent_typing.elapsed - shown_at)/AGENT_TYPE_FADE_S;
+    t = clamp(0.f, t, 1.f);
+    return(t*t*(3.f - 2.f*t));
+}
+
+function void
+agent_typing_paint(Application_Links *app, Text_Layout_ID layout, Buffer_ID buffer){
+    Range_i64 hidden = {};
+    if (agent_typing_hides(buffer, &hidden)){
+        paint_text_color(app, layout, hidden, 0x00000000);
+    }
+    if (!agent_typing.active || agent_typing.erasing || agent_typing.buffer != buffer){
+        return;
+    }
+    ARGB_Color clear = finalize_color(defcolor_back, 0) & 0x00FFFFFF;
+    i64 reveal = Min((i64)agent_typing.reveal, agent_typing.end);
+    f32 fading_from = (agent_typing.elapsed - AGENT_TYPE_FADE_S)*agent_typing.speed;
+    i64 first = Max(agent_typing.start, agent_typing.start + (i64)fading_from);
+    Range_i64 visible = text_layout_get_visible_range(app, layout);
+    first = Max(first, visible.min);
+    i64 last = Min(reveal, visible.max);
+    for (i64 pos = first; pos < last; pos += 1){
+        f32 alpha = agent_typing_alpha(pos - agent_typing.start);
+        if (alpha < 1.f){
+            paint_text_color_blend(app, layout, Ii64(pos, pos + 1), clear, 1.f - alpha);
+        }
+    }
+}
+
 function void
 agent_typing_step(Application_Links *app, f32 dt){
     if (!agent_typing.active){
         return;
     }
+    if (agent_typing.erasing){
+        agent_typing.erase += agent_erase_speed(agent_typing.deleted_len)*dt;
+        if ((i64)agent_typing.erase >= agent_typing.deleted_len){
+            agent_typing.erasing = false;
+            if (agent_typing.end <= agent_typing.start){
+                agent_typing_finish(app);
+            }
+        }
+        if (agent_typing.active){
+            agent_typing_move_cursor(app, agent_typing.start);
+            animate_in_n_milliseconds(app, 0);
+        }
+        return;
+    }
+    if (agent_typing.speed <= 0.f){
+        agent_typing.speed = agent_typing_speed(agent_typing.end - agent_typing.start);
+    }
+    agent_typing.elapsed += dt;
     f32 len = (f32)(agent_typing.end - agent_typing.start);
-    f32 speed = Max(150.f, len/1.2f);
-    agent_typing.reveal += speed*dt;
-    if ((i64)agent_typing.reveal >= agent_typing.end){
+    agent_typing.reveal = Min((f32)agent_typing.start + agent_typing.elapsed*agent_typing.speed,
+                              (f32)agent_typing.end);
+    // Keep going until the last character has faded in.
+    if (agent_typing.elapsed >= len/agent_typing.speed + AGENT_TYPE_FADE_S){
         agent_typing_finish(app);
     }
     else{
         agent_typing_move_cursor(app, (i64)agent_typing.reveal);
+        animate_in_n_milliseconds(app, 0);
     }
-    animate_in_n_milliseconds(app, 0);
+}
+
+#define AGENT_SNAPSHOT_MAX KB(4096)
+global u8 *agent_snapshot = 0;
+global i64 agent_snapshot_size = 0;
+global Buffer_ID agent_snapshot_buffer = 0;
+
+// Called before a reload, so that follow mode can show the text the reload removes.
+function void
+agent_follow_snapshot(Application_Links *app, Buffer_ID buffer){
+    free(agent_snapshot);
+    agent_snapshot = 0;
+    agent_snapshot_size = 0;
+    agent_snapshot_buffer = 0;
+    agent_follow_init();
+    if (agent_follow && agent_any_running()){
+        i64 size = buffer_get_size(app, buffer);
+        if (size > 0 && size <= AGENT_SNAPSHOT_MAX){
+            agent_snapshot = (u8*)malloc((size_t)size);
+            if (agent_snapshot != 0 && buffer_read_range(app, buffer, Ii64(0, size), agent_snapshot)){
+                agent_snapshot_size = size;
+                agent_snapshot_buffer = buffer;
+            }
+            else{
+                free(agent_snapshot);
+                agent_snapshot = 0;
+            }
+        }
+    }
+}
+
+// A pure insertion or deletion of len bytes at pos in text can slide while the
+// byte it gives up equals the byte it takes on, and the result is the same text.
+// Slide it to start a line when that is in reach, so the edit plays line by line
+// rather than from the middle of a word.
+function i64
+agent_align_edit(u8 *text, i64 size, i64 pos, i64 len){
+    if (len <= 0 || (pos == 0 || text[pos - 1] == '\n')){
+        return(pos);
+    }
+    i64 best = pos;
+    i64 best_distance = max_i64;
+    for (i64 p = pos; p > 0 && text[p - 1] == text[p + len - 1]; p -= 1){
+        i64 q = p - 1;
+        if ((q == 0 || text[q - 1] == '\n') && pos - q < best_distance){
+            best = q;
+            best_distance = pos - q;
+            break;
+        }
+    }
+    for (i64 p = pos; p + len < size && text[p] == text[p + len]; p += 1){
+        i64 q = p + 1;
+        if (text[q - 1] == '\n' && q - pos < best_distance){
+            best = q;
+            best_distance = q - pos;
+            break;
+        }
+    }
+    return(best);
 }
 
 function void
 agent_follow_to(Application_Links *app, Buffer_ID buffer, Range_i64 changed){
+    b32 have_snapshot = (agent_snapshot != 0 && agent_snapshot_buffer == buffer);
     if (agent_follow && agent_any_running()){
         agent_typing_finish(app);
         View_ID view = agent_find_editor_view(app);
@@ -349,16 +561,52 @@ agent_follow_to(Application_Links *app, Buffer_ID buffer, Range_i64 changed){
             i64 size = buffer_get_size(app, buffer);
             i64 lo = clamp(0, Min(changed.min, changed.max), size);
             i64 hi = clamp(0, Max(changed.min, changed.max), size);
-            i32 kind = agent_typing_kind();
-            if (hi > lo && kind != AgentCursor_None){
+            // The reload kept everything before lo and after hi, so the old text it
+            // replaced runs from lo for (hi - lo) + (old size - new size) bytes.
+            i64 deleted_len = 0;
+            if (have_snapshot){
+                deleted_len = (hi - lo) + (agent_snapshot_size - size);
+                if (deleted_len < 0 || lo + deleted_len > agent_snapshot_size){
+                    deleted_len = 0;
+                }
+            }
+            if (deleted_len > 0 && hi == lo){
+                lo = agent_align_edit(agent_snapshot, agent_snapshot_size, lo, deleted_len);
+                hi = lo;
+            }
+            else if (deleted_len == 0 && hi > lo && size <= AGENT_SNAPSHOT_MAX){
+                Scratch_Block scratch(app);
+                u8 *text = push_array(scratch, u8, size);
+                if (buffer_read_range(app, buffer, Ii64(0, size), text)){
+                    i64 len = hi - lo;
+                    lo = agent_align_edit(text, size, lo, len);
+                    hi = lo + len;
+                }
+            }
+            Scratch_Block scratch(app);
+            Agent_Session *who = agent_typing_pick(push_buffer_file_name(app, scratch, buffer));
+            if ((hi > lo || deleted_len > 0) && who != 0){
+                block_zero_struct(&agent_typing);
                 agent_typing.active = true;
                 agent_typing.buffer = buffer;
                 agent_typing.view = view;
                 agent_typing.start = lo;
                 agent_typing.end = hi;
                 agent_typing.reveal = (f32)lo;
-                agent_typing.kind = kind;
-                agent_typing_move_cursor(app, lo);
+                agent_typing.kind = agent_session_cursor_kind(who);
+                snprintf(agent_typing.agent_name, sizeof(agent_typing.agent_name), "%s", who->name);
+                if (deleted_len > 0){
+                    agent_typing.deleted = (char*)malloc((size_t)deleted_len);
+                    if (agent_typing.deleted != 0){
+                        block_copy(agent_typing.deleted, agent_snapshot + lo, deleted_len);
+                        agent_typing.deleted_len = deleted_len;
+                        agent_typing.erasing = true;
+                    }
+                }
+                if (!agent_typing.erasing && hi <= lo){
+                    agent_typing.active = false;
+                }
+                agent_typing_move_cursor(app, agent_typing.active ? lo : hi);
                 animate_in_n_milliseconds(app, 0);
             }
             else{
@@ -367,6 +615,12 @@ agent_follow_to(Application_Links *app, Buffer_ID buffer, Range_i64 changed){
                 view_set_buffer_scroll(app, view, scroll, SetBufferScroll_SnapCursorIntoView);
             }
         }
+    }
+    if (have_snapshot){
+        free(agent_snapshot);
+        agent_snapshot = 0;
+        agent_snapshot_size = 0;
+        agent_snapshot_buffer = 0;
     }
 }
 
@@ -529,6 +783,7 @@ agent_pump(Application_Links *app, Agent_Session *session){
     u32 got = system_pty_read(&session->pty, buffer, AGENT_READ_PER_TICK);
     if (got > 0){
         term_feed(&session->term, buffer, got);
+        session->last_output_us = system_now_time();
     }
     b32 more_to_read = false;
     if (got > 0){
@@ -586,6 +841,18 @@ agent_tick(Application_Links *app){
     for (i32 i = 0; i < AGENT_MAX_SESSIONS; i += 1){
         if (agent_sessions[i].in_use){
             agent_pump(app, &agent_sessions[i]);
+        }
+    }
+    // The status bar shows an agent as working until it has been quiet for
+    // AGENT_WORKING_US. Ask for a frame then, so the dot dims even when nothing
+    // else draws. The core forgets a delay after each frame, so ask every tick.
+    u64 now = system_now_time();
+    for (i32 i = 0; i < AGENT_MAX_SESSIONS; i += 1){
+        Agent_Session *session = &agent_sessions[i];
+        if (agent_session_is_working(session)){
+            u64 quiet = now - session->last_output_us;
+            u32 ms = (u32)((AGENT_WORKING_US - quiet)/1000) + 20;
+            animate_in_n_milliseconds(app, ms);
         }
     }
 }
