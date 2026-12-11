@@ -276,6 +276,20 @@ main(void){
             rmdir(dir);
         }
     }
+    {
+        // SIGPIPE stays ignored after a run (restoring it raced between threads) and children get the
+        // default action back. Big input to a child that never reads it makes the write hit EPIPE.
+        signal(SIGPIPE, SIG_DFL);
+        std::string big(1 << 20, 'x');
+        Result r = go("exit 0", 0, 0, big.c_str());
+        if (r.status != RUN_OK || r.code != 0){ FAIL("input to a child that exits: status %d code %d", r.status, r.code); }
+        struct sigaction now = {};
+        sigaction(SIGPIPE, 0, &now);
+        if (now.sa_handler != SIG_IGN){ FAIL("SIGPIPE is no longer ignored after a run"); }
+        Result c = go("sed -n 's/^SigIgn:[[:space:]]*//p' /proc/self/status");
+        unsigned long long ignored = strtoull(c.out.c_str(), 0, 16);
+        if (c.out.empty() || (ignored & (1ull << (SIGPIPE - 1))) != 0){ FAIL("the child inherited an ignored SIGPIPE: '%s'", c.out.c_str()); }
+    }
     if (failures == 0){
         printf("run: all tests passed\n");
     }

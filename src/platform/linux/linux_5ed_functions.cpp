@@ -519,8 +519,24 @@ system_cli_call(Arena*, char *path, char **argv, CLI_Handles *cli_out){
         argv = host.argv;
     }
 
+    // 5ed ignores SIGPIPE (see linux_ignore_sigpipe) and an ignored signal stays ignored across exec,
+    // so give the command the default SIGPIPE action and an empty signal mask.
+    posix_spawnattr_t attr;
+    int error = posix_spawnattr_init(&attr);
+    if (error == 0){
+        sigset_t defaults;
+        sigemptyset(&defaults);
+        sigaddset(&defaults, SIGPIPE);
+        sigset_t none;
+        sigemptyset(&none);
+        posix_spawnattr_setsigdefault(&attr, &defaults);
+        posix_spawnattr_setsigmask(&attr, &none);
+        error = posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK);
+    }
     posix_spawn_file_actions_t actions;
-    int error = posix_spawn_file_actions_init(&actions);
+    if (error == 0){
+        error = posix_spawn_file_actions_init(&actions);
+    }
     pid_t pid = 0;
     if (error == 0){
         if (!on_host){
@@ -538,10 +554,11 @@ system_cli_call(Arena*, char *path, char **argv, CLI_Handles *cli_out){
         }
 #endif
         if (error == 0){
-            error = posix_spawnp(&pid, argv[0], &actions, 0, argv, environ);
+            error = posix_spawnp(&pid, argv[0], &actions, &attr, argv, environ);
         }
         posix_spawn_file_actions_destroy(&actions);
     }
+    posix_spawnattr_destroy(&attr);
     if (on_host){
         linux_spawn_release(&host);
     }
@@ -573,19 +590,22 @@ system_cli_update_step(CLI_Handles* cli, char* dest, u32 max, u32* amount){
     LINUX_FN_DEBUG();
     int pipe_read_fd = *(int*)&cli->out_read;
 
-    fd_set fds;
-    FD_ZERO(&fds);
-    FD_SET(pipe_read_fd, &fds);
-
-    struct timeval tv = {};
+    // poll, not select: FD_SET on a descriptor at or above FD_SETSIZE (1024) writes past the fd_set.
+    struct pollfd fds = {};
+    fds.fd = pipe_read_fd;
+    fds.events = POLLIN;
 
     size_t space_left = max;
     char* ptr = dest;
 
-    while (space_left > 0 && select(pipe_read_fd + 1, &fds, NULL, NULL, &tv) == 1){
+    while (space_left > 0 && poll(&fds, 1, 0) == 1){
         ssize_t num = read(pipe_read_fd, ptr, space_left);
         if (num == -1){
+            if (errno == EINTR){
+                continue;
+            }
             perror("system_cli_update_step: read");
+            break;
         } else if (num == 0){
             break;
         } else {

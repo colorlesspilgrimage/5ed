@@ -190,10 +190,7 @@ wayland_send_finish(Wayland_Send* send){
 
 internal void
 wayland_clipboard_service_sends(void){
-    struct sigaction ignore_pipe = {};
-    struct sigaction old_pipe = {};
-    ignore_pipe.sa_handler = SIG_IGN;
-    sigaction(SIGPIPE, &ignore_pipe, &old_pipe);
+    linux_ignore_sigpipe();
     for (i32 i = 0; i < WAYLAND_MAX_SENDS; i += 1){
         Wayland_Send* send = &wlvars.sends[i];
         if (send->fd < 0){
@@ -224,7 +221,6 @@ wayland_clipboard_service_sends(void){
             linux_window_watch_fd(send->fd, EPOLLOUT);
         }
     }
-    sigaction(SIGPIPE, &old_pipe, 0);
 }
 
 internal void
