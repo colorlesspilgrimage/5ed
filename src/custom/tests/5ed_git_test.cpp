@@ -289,6 +289,48 @@ test_repo_config_commands(void){
 }
 
 function void
+test_threaded_refresh(void){
+    sh("git init -q -b main threaded && cd threaded && printf 'one\\n' > a.txt && git add a.txt && git commit -q -m first && "
+       "git branch side && git tag v1 && printf 'two\\n' >> a.txt && printf 'new\\n' > b.txt");
+    std::string dir = root_dir + "/threaded";
+    Git_State want = {};
+    want.commit_limit = 50;
+    git_refresh(&want, (char*)dir.c_str());
+
+    Git_State git = {};
+    git.commit_limit = 50;
+    git_refresh(&git, (char*)(root_dir + "/plain").c_str());
+    Git_Refresh *refresh = git_refresh_start(&git, (char*)dir.c_str());
+    check_int("the state is kept while git runs", git.is_repo, 0);
+    git_refresh_take(refresh, &git);
+    check_int("threaded repo", git.is_repo, 1);
+    check_eq("threaded root", str(git.root), str(want.root));
+    check_eq("threaded head", str(git.head), str(want.head));
+    check_int("threaded files", git.file_count, want.file_count);
+    check_int("threaded branches", git.branch_count, want.branch_count);
+    check_int("threaded tags", git.tag_count, want.tag_count);
+    check_int("threaded commits", git.commit_count, want.commit_count);
+    check_int("threaded limit", git.commit_limit, 50);
+    check_file(&git, "a.txt", '.', 'M', GitFile_Tracked);
+    check_file(&git, "b.txt", '?', '?', GitFile_Untracked);
+
+    for (i32 i = 0; i < 8; i += 1){
+        git_refresh_abandon(git_refresh_start(&git, (char*)dir.c_str()));
+    }
+    refresh = git_refresh_start(&git, (char*)dir.c_str());
+    while (!git_refresh_done(refresh)){
+        usleep(1000);
+    }
+    git_refresh_abandon(refresh);
+    refresh = git_refresh_start(&git, (char*)"/fiveed/no/such/dir");
+    git_refresh_take(refresh, &git);
+    check_int("threaded missing dir", git.is_repo, 0);
+    git_free(&git);
+    git_free(&want);
+    usleep(300*1000);
+}
+
+function void
 test_states(void){
     sh("git init -q -b main origin_src && cd origin_src && printf 'one\\n' > one.txt && printf 'two\\n' > two.txt && "
        "printf 'three\\n' > 'with space.txt' && git add . && git commit -q -m 'first commit' && "
@@ -1321,6 +1363,7 @@ main(void){
     test_not_a_repo();
     test_empty_repo();
     test_repo_config_commands();
+    test_threaded_refresh();
     test_states();
     test_conflict();
     test_odd_names();
