@@ -95,6 +95,7 @@ struct Agent_Typing{
 global Agent_Typing agent_typing;
 
 function void agent_follow_to(Application_Links *app, Buffer_ID buffer, Range_i64 changed);
+function Agent_Session *agent_session_from_buffer(Buffer_ID buffer);
 function b32 agent_follow_is_on(void);
 function i32 agent_session_cursor_kind(Agent_Session *session);
 function b32 agent_session_is_working(Agent_Session *session);

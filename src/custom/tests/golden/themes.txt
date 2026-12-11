@@ -132,7 +132,7 @@ parse theme-command-deck.5ed
   }
   defcolor_line_numbers_back[0] = ref defcolor_back[0]
   defcolor_line_numbers_text[0] = int -8764411 (0xFF7A4405)
-  style_workspace_chrome[0] = int 1 (0x00000001)
+  style_workspace_chrome[0] = int 2 (0x00000002)
   style_panel_border[0] = int 2 (0x00000002)
   style_bar_padding[0] = int 10 (0x0000000A)
   style_bar_text_inset[0] = int 8 (0x00000008)
@@ -1228,7 +1228,7 @@ theme theme-command-deck
   54 style_shader_fps = 0x00000000
   55 style_anim_cursor_ms = 0x00000000
   56 style_anim_curve = 0x00000000
-  57 style_workspace_chrome = 0x00000001
+  57 style_workspace_chrome = 0x00000002
 theme theme-crt
   count 58
   0 <unnamed> = 0xFF990099
