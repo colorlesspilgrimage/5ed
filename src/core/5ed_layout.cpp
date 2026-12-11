@@ -259,13 +259,37 @@ layout_initialize(Arena *arena, Layout *layout){
     return(panel);
 }
 
+internal Rect_i32
+layout_root_rect(Layout *layout){
+    Vec2_i32 dim = layout->full_dim;
+    i32 top = clamp(0, layout->inset_top, dim.y);
+    i32 bottom = clamp(top, dim.y - layout->inset_bottom, dim.y);
+    return(Ri32(0, top, dim.x, bottom));
+}
+
+internal void
+layout__resize_root(Layout *layout){
+    layout__set_panel_rectangle(layout, layout->root, layout_root_rect(layout));
+    layout_propogate_sizes_down_from_node(layout, layout->root);
+    layout->panel_state_dirty = true;
+}
+
 internal void
 layout_set_root_size(Layout *layout, Vec2_i32 dim){
     if (layout->full_dim != dim){
         layout->full_dim = dim;
-        layout__set_panel_rectangle(layout, layout->root, Ri32(0, 0, dim.x, dim.y));
-        layout_propogate_sizes_down_from_node(layout, layout->root);
-        layout->panel_state_dirty = true;
+        layout__resize_root(layout);
+    }
+}
+
+internal void
+layout_set_root_insets(Layout *layout, i32 top, i32 bottom){
+    top = Max(top, 0);
+    bottom = Max(bottom, 0);
+    if (layout->inset_top != top || layout->inset_bottom != bottom){
+        layout->inset_top = top;
+        layout->inset_bottom = bottom;
+        layout__resize_root(layout);
     }
 }
 
@@ -302,11 +326,13 @@ layout__get_limiting_range_on_split_children(i32 mid, b32 vertical_split, Panel 
 internal Range_i32
 layout_get_limiting_range_on_split(Layout *layout, Panel *panel){
     Range_i32 range = {};
+    Rect_i32 root = layout_root_rect(layout);
     if (panel->vertical_split){
-        range.max = layout->full_dim.x;
+        range.max = root.x1;
     }
     else{
-        range.max = layout->full_dim.y;
+        range.min = root.y0;
+        range.max = root.y1;
     }
 
     i32 mid = layout_get_absolute_position_of_split(panel);

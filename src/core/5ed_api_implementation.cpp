@@ -1822,6 +1822,14 @@ set_window_title(Application_Links *app, String_Const_u8 title)
     models->title_space[copy_size] = 0;
 }
 
+// Room kept clear of the panels at the top and bottom of the window, for chrome the custom layer draws in the whole
+// screen render caller (the command deck's title strip and key-hint row).
+void
+set_screen_insets(Application_Links *app, i32 top, i32 bottom)
+{
+    layout_set_root_insets(&api_models(app)->layout, top, bottom);
+}
+
 function void
 api_global_frame_mutex(Application_Links *app, b32 acquire){
     Thread_Context *tctx = app->tctx;

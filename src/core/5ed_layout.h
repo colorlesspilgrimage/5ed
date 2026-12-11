@@ -57,6 +57,8 @@ struct Layout{
     i32 open_panel_count;
     i32 open_panel_max_count;
     Vec2_i32 full_dim;
+    i32 inset_top;
+    i32 inset_bottom;
     b32 panel_state_dirty;
 };
 
