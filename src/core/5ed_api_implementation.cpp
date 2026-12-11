@@ -471,6 +471,12 @@ buffer_save(Application_Links *app, Buffer_ID buffer_id, String_Const_u8 file_na
         b32 skip_save = false;
         if (!HasFlag(flags, BufferSave_IgnoreDirtyFlag)){
             b32 missing_on_disk = (file->canon.name_size > 0 && file->attributes.last_write_time == 0);
+            if (!missing_on_disk && file->canon.name_size > 0 && file->state.dirty == DirtyState_UpToDate){
+                Scratch_Block scratch(app->tctx);
+                String_Const_u8 canon = SCu8(file->canon.name_space, file->canon.name_size);
+                File_Attributes on_disk = system_quick_file_attributes(scratch, canon);
+                missing_on_disk = (on_disk.last_write_time == 0);
+            }
             if (file->state.dirty == DirtyState_UpToDate && !missing_on_disk){
                 skip_save = true;
             }
