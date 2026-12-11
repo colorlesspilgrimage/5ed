@@ -17,7 +17,7 @@ jobs:
 
       - name: Install dependencies
         run: |
-          sudo apt-get update
+          scripts/ci-apt-update.sh
           sudo apt-get install -y --no-install-recommends \
             g++ cmake make binutils pkg-config \
             libfreetype-dev libwayland-dev wayland-protocols libxkbcommon-dev \
@@ -52,7 +52,7 @@ jobs:
 
       - name: Install dependencies
         run: |
-          sudo apt-get update
+          scripts/ci-apt-update.sh
           sudo apt-get install -y --no-install-recommends \
             g++ cmake make binutils pkg-config \
             libfreetype-dev libwayland-dev wayland-protocols libxkbcommon-dev \
