@@ -5,6 +5,7 @@ function void git_apply_filters(Git_Panel *panel);
 function void git_staging_close(Git_Panel *panel);
 function void git_staging_reload(Git_Panel *panel);
 function void git_staging_select(Git_Panel *panel);
+function void git_panel_refresh_cancel(void);
 function void git_draw_menu(Application_Links *app, Git_Panel *panel, Face_ID face, Rect_f32 region, f32 cell_w, f32 cell_h, i32 cols, i32 rows);
 
 global char *git_tab_names[GIT_TAB_COUNT] = { (char*)"Branches", (char*)"Remotes", (char*)"Tags", (char*)"Worktrees" };
@@ -46,6 +47,7 @@ git_panel_from_view(Application_Links *app, View_ID view){
 
 function void
 git_panel_release(Git_Panel *panel){
+    git_panel_refresh_cancel();
     git_staging_close(panel);
     git_free(&panel->git);
     if (panel->text_ready){
@@ -105,8 +107,60 @@ git_read_config(Application_Links *app){
     git_config_graph = vars_is_nil(def_get_config_var(graph_key)) ? true : def_get_config_b32(graph_key);
 }
 
+// Reading the repository runs git many times, so it happens on a thread (git_refresh_start) and the
+// result is put in the panel by git_panel_refresh_apply: from git_tick when it is done, or at once when
+// input comes, so keys always act on what the repository looked like after the last change.
+global Git_Refresh *git_panel_refreshing;
+global b32 git_panel_refresh_again;
+
+enum{
+    GitAfter_OpStopped = 1,
+    GitAfter_HeadWorktree = 2,
+    GitAfter_Filter = 4,
+};
+global u32 git_panel_after;
+global i32 git_panel_after_filter_box;
+
+// True while the panel has no repository to show yet because the first read is still running.
+function b32
+git_panel_loading(Git_Panel *panel){
+    return(git_panel_refreshing != 0 && !panel->git.is_repo);
+}
+
+function void
+git_panel_refresh_begin(Git_Panel *panel){
+    panel->git.commit_limit = git_config_commit_limit;
+    panel->git.graph = git_config_graph;
+    panel->git.want_worktrees = (panel->branch_tab == GitTab_Worktrees);
+    panel->git.want_submodules = (panel->files_tab != 0);
+    git_panel_refreshing = git_refresh_start(&panel->git, panel->dir);
+}
+
 function void
 git_panel_refresh(Git_Panel *panel){
+    if (git_panel_refreshing != 0){
+        git_panel_refresh_again = true;
+        return;
+    }
+    if (!panel->git.is_repo && panel->git.error.size == 0){
+        panel->git.error = string_u8_litexpr("Reading the repository ...");
+        panel->main_dirty = true;
+    }
+    git_panel_refresh_begin(panel);
+}
+
+function void
+git_panel_refresh_cancel(void){
+    if (git_panel_refreshing != 0){
+        git_refresh_abandon(git_panel_refreshing);
+        git_panel_refreshing = 0;
+    }
+    git_panel_refresh_again = false;
+    git_panel_after = 0;
+}
+
+function void
+git_panel_refresh_apply(Git_Panel *panel){
     String_Const_u8 file_path = {};
     char *kept_path = 0;
     if (panel->files_tab == 0 && panel->git.file_count > 0 && panel->cursor[1] < panel->git.file_count){
@@ -121,11 +175,8 @@ git_panel_refresh(Git_Panel *panel){
             kept_branch = strdup((char*)list[panel->cursor[2]].name.str);
         }
     }
-    panel->git.commit_limit = git_config_commit_limit;
-    panel->git.graph = git_config_graph;
-    panel->git.want_worktrees = (panel->branch_tab == GitTab_Worktrees);
-    panel->git.want_submodules = (panel->files_tab != 0);
-    git_refresh(&panel->git, panel->dir);
+    git_refresh_take(git_panel_refreshing, &panel->git);
+    git_panel_refreshing = 0;
     git_apply_filters(panel);
     if (kept_path != 0){
         for (i32 i = 0; i < panel->git.file_count; i += 1){
@@ -151,6 +202,26 @@ git_panel_refresh(Git_Panel *panel){
     panel->main_dirty = true;
     if (panel->staging){
         git_staging_reload(panel);
+    }
+}
+
+function void git_panel_after_refresh(Git_Panel *panel, u32 after, i32 filter_box);
+
+// Puts a finished refresh in the panel; with wait, first waits for the one running (and any asked for
+// while it ran). A refresh asked for while one ran starts again, since what it read may be out of date.
+function void
+git_panel_refresh_finish(Git_Panel *panel, b32 wait){
+    while (git_panel_refreshing != 0 && (wait || git_refresh_done(git_panel_refreshing))){
+        if (git_panel_refresh_again){
+            git_panel_refresh_again = false;
+            git_refresh_abandon(git_panel_refreshing);
+            git_panel_refresh_begin(panel);
+            continue;
+        }
+        git_panel_refresh_apply(panel);
+        u32 after = git_panel_after;
+        git_panel_after = 0;
+        git_panel_after_refresh(panel, after, git_panel_after_filter_box);
     }
 }
 
@@ -205,10 +276,8 @@ git_after_op(Git_Panel *panel, Git_Result *result){
         git_say(panel, text);
     }
     git_panel_refresh(panel);
-    if (!result->ok && panel->git.op != GitOp_None){
-        char text[300];
-        snprintf(text, sizeof(text), "The %s stopped. Fix the conflicts in the files, stage them, then press m", git_op_name(panel->git.op));
-        git_say(panel, text);
+    if (!result->ok){
+        git_panel_after |= GitAfter_OpStopped;
     }
 }
 
@@ -460,6 +529,14 @@ git_update_main(Git_Panel *panel){
 
 function void
 git_tick(Application_Links *app){
+    if (git_panel_refreshing != 0){
+        if (git_panel.in_use){
+            git_panel_refresh_finish(&git_panel, false);
+        }
+        if (git_panel_refreshing != 0){
+            animate_in_n_milliseconds(app, 15);
+        }
+    }
     if (git_panel.in_use && git_panel.main_dirty){
         git_update_main(&git_panel);
         animate_in_n_milliseconds(app, 0);
@@ -935,6 +1012,9 @@ git_draw_box(Application_Links *app, Git_Panel *panel, Face_ID face, Face_Metric
         if (panel->git.is_repo){
             git_draw_box_row(app, panel, face, 0, 0, x, y0, cell_w, text_cols);
         }
+        else if (git_panel_loading(panel)){
+            git_draw_text(app, face, x, y0, cell_w, text_cols, string_u8_litexpr("reading ..."), git_color_dim());
+        }
         else{
             git_draw_text(app, face, x, y0, cell_w, text_cols, string_u8_litexpr("not a repository"), git_color_unstaged());
         }
@@ -1126,6 +1206,10 @@ git_panel_footer(Arena *arena, Git_Panel *panel){
     Git_Footer footer = {};
     if (panel->message.size > 0){
         footer.text = panel->message;
+        footer.is_message = true;
+    }
+    else if (git_panel_loading(panel)){
+        footer.text = string_u8_litexpr("Reading the repository ...");
         footer.is_message = true;
     }
     else if (!panel->git.is_repo){
@@ -2856,10 +2940,16 @@ git_apply_filters(Git_Panel *panel){
 function void
 git_set_filter(Git_Panel *panel, i32 box){
     git_panel_refresh(panel);
+    panel->show_help = false;
+    git_panel_after |= GitAfter_Filter;
+    git_panel_after_filter_box = box;
+}
+
+function void
+git_set_filter_done(Git_Panel *panel, i32 box){
     panel->cursor[box] = 0;
     panel->scroll[box] = 0;
     panel->main_dirty = true;
-    panel->show_help = false;
     git_clamp_cursors(panel);
     if (panel->filter[box][0] != 0 && git_box_count(panel, box) == 0){
         git_say(panel, (char*)"No line has the text. Escape clears the filter");
@@ -3030,12 +3120,25 @@ git_switch_directory(Git_Panel *panel, char *path){
     panel->show_help = false;
     panel->main_dirty = true;
     git_panel_refresh(panel);
-    if (panel->branch_tab == GitTab_Worktrees){
+    git_panel_after |= GitAfter_HeadWorktree;
+}
+
+function void
+git_panel_after_refresh(Git_Panel *panel, u32 after, i32 filter_box){
+    if ((after & GitAfter_Filter) != 0){
+        git_set_filter_done(panel, filter_box);
+    }
+    if ((after & GitAfter_HeadWorktree) != 0 && panel->branch_tab == GitTab_Worktrees){
         for (i32 i = 0; i < panel->git.worktree_count; i += 1){
             if (panel->git.worktrees[i].is_head){
                 panel->cursor[2] = i;
             }
         }
+    }
+    if ((after & GitAfter_OpStopped) != 0 && panel->git.op != GitOp_None){
+        char text[300];
+        snprintf(text, sizeof(text), "The %s stopped. Fix the conflicts in the files, stage them, then press m", git_op_name(panel->git.op));
+        git_say(panel, text);
     }
 }
 
@@ -3312,6 +3415,10 @@ git_menu_input(Application_Links *app, View_ID view, Git_Panel *panel, User_Inpu
 function b32
 git_handle_input(Application_Links *app, View_ID view, Git_Panel *panel, User_Input *input){
     Input_Event *event = &input->event;
+    if (event->kind == InputEventKind_KeyStroke || event->kind == InputEventKind_TextInsert ||
+        event->kind == InputEventKind_MouseButton){
+        git_panel_refresh_finish(panel, true);
+    }
     if (panel->prompt_kind != GitPrompt_None || panel->confirm_kind != GitConfirm_None){
         if (git_modal_input(app, panel, input)){
             return(true);
