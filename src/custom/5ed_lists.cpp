@@ -125,6 +125,7 @@ get_command_from_user(Application_Links *app, String_Const_u8 query, i32 *comman
 
         Custom_Command_Function *proc = fcoder_metacmd_table[j].proc;
         String_Const_u8 status = {};
+        String_Const_u8 key = {};
         switch (status_rule->mode){
             case CommandLister_Descriptions:
             {
@@ -145,7 +146,12 @@ get_command_from_user(Application_Links *app, String_Const_u8 query, i32 *comman
                 }
 
                 status = string_list_flatten(scratch, list);
-                if (status.size == 0 && workspace_chrome_enabled()){
+                if (command_deck_chrome()){
+                    // The command deck shows the description under the name and the key as a keycap.
+                    key = lister_keycap_text(scratch, triggers);
+                    status = SCu8(fcoder_metacmd_table[j].description);
+                }
+                else if (status.size == 0 && workspace_chrome_enabled()){
                     status = SCu8(fcoder_metacmd_table[j].description);
                 }
             }break;
@@ -153,6 +159,10 @@ get_command_from_user(Application_Links *app, String_Const_u8 query, i32 *comman
 
         lister_add_item(lister, SCu8(fcoder_metacmd_table[j].name), status,
                         (void*)proc, 0);
+        if (key.size > 0){
+            Lister *l = lister;
+            l->options.last->key = push_string_copy(l->arena, key);
+        }
     }
 
     Lister_Result l_result = run_lister(app, lister);

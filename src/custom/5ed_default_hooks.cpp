@@ -177,6 +177,10 @@ default_buffer_region(Application_Links *app, View_ID view_id, Rect_f32 region){
         }
     }
 
+    if (build_verdict_shows(app, buffer)){
+        region = rect_split_top_bottom(region, build_verdict_bar_height(app, ui_face(face_id))).max;
+    }
+
     {
         Query_Bar *space[32];
         Query_Bar_Ptr_Array query_bars = {};
@@ -250,7 +254,10 @@ default_render_buffer(Application_Links *app, View_ID view_id, Face_ID face_id,
     if (use_error_highlight || use_jump_highlight){
         String_Const_u8 name = string_u8_litexpr("*compilation*");
         Buffer_ID compilation_buffer = get_buffer_by_name(app, name, Access_Always);
-        if (use_error_highlight){
+        if (use_error_highlight && command_deck_chrome()){
+            draw_build_line_bands(app, buffer, text_layout_id);
+        }
+        else if (use_error_highlight){
             draw_jump_highlights(app, buffer, text_layout_id, compilation_buffer,
                                  fcolor_id(defcolor_highlight_junk));
         }
@@ -274,6 +281,13 @@ default_render_buffer(Application_Links *app, View_ID view_id, Face_ID face_id,
     if (highlight_line_at_cursor && is_active_view){
         i64 line_number = get_line_number_from_pos(app, buffer, cursor_pos);
         draw_line_highlight(app, text_layout_id, line_number, fcolor_id(defcolor_highlight_cursor_line));
+    }
+
+    if (command_deck_chrome()){
+        Build_Verdict *verdict = build_verdict(app);
+        if (verdict != 0 && verdict->buffer == buffer){
+            draw_build_output_colors(app, view_id, buffer, text_layout_id);
+        }
     }
 
     b64 show_whitespace = false;
@@ -354,6 +368,12 @@ default_render_view(Application_Links *app, Frame_Info frame_info, View_ID view_
             draw_workspace_status(app, view_id, buffer, bar_face_id, pair.max, text_buffer);
             region = pair.min;
         }
+    }
+
+    if (build_verdict_shows(app, buffer)){
+        Rect_f32_Pair pair = rect_split_top_bottom(region, build_verdict_bar_height(app, bar_face_id));
+        draw_build_verdict(app, buffer, bar_face_id, pair.min);
+        region = pair.max;
     }
 
     Buffer_Scroll scroll = view_get_buffer_scroll(app, view_id);
