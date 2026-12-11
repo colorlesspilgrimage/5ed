@@ -232,12 +232,23 @@ if [ -x "$BUILD/wlpointer" ]; then
     echo "PASS: pointer and cursor"
 fi
 
+# After the double click asks for a maximize, sway can send the window back to
+# 1280x800 after it was resized, so a rect at 100, 100 is not enough: wait
+# until the window is at 100, 100 with the asked width and stays there.
+window_placed() {
+    swaymsg -t get_tree 2> /dev/null | tr -d ' \n' | grep -q '"rect":{"x":100,"y":100,"width":712,'
+}
+
 place_window() {
+    win_width=712
     for _ in $(seq 1 30); do
         swaymsg '[app_id="io.github.colorlesspilgrimage.FiveEd"] floating enable, resize set width 712 px height 540 px, move position 100 100' > /dev/null 2>&1
-        win_width=$(swaymsg -t get_tree 2> /dev/null | tr -d ' \n' | grep -o '"rect":{"x":100,"y":100,"width":[0-9]*,' | tail -n 1 | grep -o '[0-9]*,$' | tr -d ,)
-        [ -n "$win_width" ] && return 0
-        sleep 1
+        sleep 0.5
+        if window_placed; then
+            sleep 1
+            window_placed && return 0
+        fi
+        sleep 0.5
     done
     swaymsg -t get_tree 2> /dev/null | tr -d ' \n' | grep -o '"app_id":"io.github.colorlesspilgrimage.FiveEd".\{0,400\}' | head -n 3
     swaymsg -t get_tree 2> /dev/null | tr -d ' \n' | grep -o '"rect":{[^}]*}' | tail -n 4
@@ -271,9 +282,9 @@ if [ -x "$BUILD/wlpointer" ]; then
     printf 'move 300 117\nsleep 700\nclick\nclick\nsleep 500\n' >&7
     wait_for seen "xdg_toplevel@[0-9]*.set_maximized" || fail "double click: no maximize request"
     echo "PASS: decorations"
-    place_window || fail "sway did not keep the window at 100, 100"
-    wait_quiet "$app_pid"
     for attempt in 1 2 3 4 5; do
+        place_window || fail "sway did not keep the window at 100, 100"
+        wait_quiet "$app_pid"
         printf 'move %d 117\nsleep 700\nmove %d 118\nsleep 300\nclick\nsleep 500\n' $((100 + win_width - 42)) $((102 + win_width - 42)) >&7
         for _ in $(seq 1 100); do
             kill -0 "$app_pid" 2> /dev/null || break
