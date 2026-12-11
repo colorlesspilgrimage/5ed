@@ -133,6 +133,297 @@ lister_zero_scroll(Lister *lister){
     block_zero_struct(&lister->scroll);
 }
 
+function Rect_f32
+deck_rect_clip(Rect_f32 a, Rect_f32 b){
+    Rect_f32 r = Rf32(Max(a.x0, b.x0), Max(a.y0, b.y0), Min(a.x1, b.x1), Min(a.y1, b.y1));
+    r.x1 = Max(r.x0, r.x1);
+    r.y1 = Max(r.y0, r.y1);
+    return(r);
+}
+
+// A frame as a filled shape with another colour inside it, as draw_tag draws its frame: the renderer's thin outlines
+// lose their straight edges to antialiasing.
+function void
+draw_deck_frame(Application_Links *app, Rect_f32 rect, f32 roundness, f32 border, ARGB_Color color, ARGB_Color inside){
+    draw_rectangle(app, rect, roundness, color);
+    draw_rectangle(app, rect_inner(rect, border), Max(0.f, roundness - border), inside);
+}
+
+// A keycap: a thin tag in amber, or ground-coloured on a chosen row filled with the colour behind it.
+function Rect_f32
+draw_deck_keycap(Application_Links *app, Face_ID face, Vec2_f32 p, String_Const_u8 text, ARGB_Color color,
+                 ARGB_Color inside){
+    Rect_f32 rect = Rf32_xy_wh(p, tag_size(app, face, text, Tag_Thin));
+    if (inside == 0){
+        return(draw_tag(app, face, p, text, color, Tag_Thin));
+    }
+    Tag_Layout layout = tag_layout(app, face, text, Tag_Thin);
+    draw_deck_frame(app, rect, layout.roundness, layout.border, color, inside);
+    draw_string_oriented(app, face, color, text, p + V2f32(layout.border + layout.pad.x, layout.border + layout.pad.y),
+                         0, V2f32(1.f, 0.f));
+    return(rect);
+}
+
+// The command deck lister fills its panel: the file bar names the list, a green framed query field sits under it,
+// and each row has the name in the code face over its description in the interface face, with the item's key as a
+// keycap on the right. The status bar says where the choice is in the list. Layout and mouse lookup share this.
+struct Lister_Deck_Layout{
+    Rect_f32 file_bar;
+    Rect_f32 status_bar;
+    Rect_f32 field;
+    Rect_f32 list;
+    f32 block_height;
+};
+
+function Lister_Deck_Layout
+lister_deck_layout(Application_Links *app, View_ID view){
+    Lister_Deck_Layout result = {};
+    Rect_f32 region = rect_inner(view_get_screen_rect(app, view), theme_style_f32(style_panel_border, 0, 16));
+    Face_ID face_id = get_face_id(app, 0);
+    f32 code_height = get_face_metrics(app, face_id).line_height;
+    f32 ui_height = ui_line_height(app, face_id);
+    if (lister_shows_file_bar(app, view)){
+        Rect_f32_Pair pair = layout_file_bar_on_top(region, ui_height);
+        result.file_bar = pair.min;
+        region = pair.max;
+        pair = layout_workspace_status(region, ui_height);
+        result.status_bar = pair.max;
+        region = pair.min;
+    }
+    // The field: 10px above the frame and 8px below it, a 2px frame, and 4px between the frame and the text.
+    f32 field_height = code_height + 30.f;
+    Rect_f32_Pair pair = rect_split_top_bottom(region, Min(field_height, rect_height(region)));
+    result.field = pair.min;
+    result.list = Rf32(pair.max.x0 + 6.f, pair.max.y0 + 4.f, pair.max.x1 - 6.f, Max(pair.max.y0 + 4.f, pair.max.y1));
+    result.block_height = code_height + ui_height + 10.f;
+    return(result);
+}
+
+// The first key that runs a command, as a keycap reads: "ALT X", "CTRL SHIFT N".
+function String_Const_u8
+lister_keycap_text(Arena *arena, Command_Trigger_List triggers){
+    Command_Trigger *trigger = triggers.first;
+    for (; trigger != 0 && trigger->kind != InputEventKind_KeyStroke; trigger = trigger->next){}
+    if (trigger == 0){
+        return(SCu8());
+    }
+    List_String_Const_u8 parts = {};
+    for (i32 i = 0; i < trigger->mods.count; i += 1){
+        string_list_push(arena, &parts, SCu8(ArraySafe(key_code_name, trigger->mods.mods[i])));
+    }
+    String_Const_u8 key = SCu8(ArraySafe(key_code_name, trigger->sub_code));
+    struct Short_Name{ const char *name; const char *text; };
+    local_const Short_Name short_names[] = {
+        {"Comma", ","}, {"Period", "."}, {"ForwardSlash", "/"}, {"BackwardSlash", "\\"}, {"Semicolon", ";"},
+        {"Quote", "'"}, {"LeftBracket", "["}, {"RightBracket", "]"}, {"Minus", "-"}, {"Equal", "="}, {"Tick", "`"},
+        {"Escape", "Esc"}, {"PageUp", "PgUp"}, {"PageDown", "PgDn"},
+    };
+    for (i32 i = 0; i < ArrayCount(short_names); i += 1){
+        if (string_match(key, SCu8(short_names[i].name))){
+            key = SCu8(short_names[i].text);
+            break;
+        }
+    }
+    string_list_push(arena, &parts, key);
+    String_Const_u8 text = string_list_flatten(arena, parts, 0, string_u8_litexpr(" "), 0, StringFill_NullTerminate);
+    return(string_mod_upper(text));
+}
+
+// The item's text with the parts the query matched in the match colour, in the order the filter finds them.
+function void
+lister_push_matched_text(Arena *arena, Fancy_Line *line, String_Const_u8 text, String_Const_u8 key,
+                         ARGB_Color ink, ARGB_Color match_ink){
+    u64 at = 0;
+    u64 start = 0;
+    while (start < key.size){
+        u64 end = start;
+        for (; end < key.size && key.str[end] != '*' && key.str[end] != '_' && key.str[end] != ' '; end += 1){}
+        String_Const_u8 part = SCu8(key.str + start, end - start);
+        start = end + 1;
+        if (part.size == 0){
+            continue;
+        }
+        u64 found = at + string_find_first(string_skip(text, at), part, StringMatch_CaseInsensitive);
+        if (found >= text.size){
+            break;
+        }
+        if (found > at){
+            push_fancy_string(arena, line, fcolor_argb(ink), SCu8(text.str + at, found - at));
+        }
+        push_fancy_string(arena, line, fcolor_argb(match_ink), SCu8(text.str + found, part.size));
+        at = found + part.size;
+    }
+    if (at < text.size){
+        push_fancy_string(arena, line, fcolor_argb(ink), string_skip(text, at));
+    }
+}
+
+function String_Const_u8
+lister_deck_title(Arena *arena, Lister *lister){
+    String_Const_u8 title = string_skip_chop_whitespace(lister->query.string);
+    while (title.size > 0 && (title.str[title.size - 1] == ':' || character_is_whitespace(title.str[title.size - 1]))){
+        title.size -= 1;
+    }
+    if (title.size == 0){
+        title = string_u8_litexpr("List");
+    }
+    return(string_mod_upper(push_string_copy(arena, title)));
+}
+
+function void
+lister_deck_draw_chrome(Application_Links *app, Lister *lister, Face_ID code_face, Lister_Deck_Layout *layout){
+    Scratch_Block scratch(app);
+    Face_ID face = ui_face(code_face);
+    f32 ui_height = get_face_metrics(app, face).line_height;
+    ARGB_Color amber = fcolor_resolve(fcolor_id(defcolor_base));
+    ARGB_Color orange = fcolor_resolve(fcolor_id(defcolor_pop2));
+    ARGB_Color green = fcolor_resolve(fcolor_id(defcolor_text_default));
+    ARGB_Color ground = fcolor_resolve(fcolor_id(defcolor_back));
+    ARGB_Color hair = argb_with_alpha(amber, 0.3f);
+    f32 inset = theme_style_f32(style_bar_text_inset, 0, 16);
+    String_Const_u8 title = lister_deck_title(scratch, lister);
+    b32 has_bar = rect_height(layout->file_bar) > 0.f;
+
+    if (has_bar){
+        Rect_f32 bar = layout->file_bar;
+        draw_rectangle_fcolor(app, bar, 0.f, fcolor_id(defcolor_bar));
+        draw_rectangle(app, Rf32(bar.x0, bar.y1 - 1.f, bar.x1, bar.y1), 0.f, hair);
+        Rect_f32 prev_clip = draw_set_clip(app, bar);
+        f32 text_y = f32_round32(bar.y0 + (rect_height(bar) - ui_height)*0.5f);
+        String_Const_u8 matches = push_u8_stringf(scratch, "%d MATCH%s", lister->filtered.count,
+                                                  lister->filtered.count == 1 ? "" : "ES");
+        f32 right = bar.x1 - inset - get_string_advance(app, face, matches);
+        draw_string_oriented(app, face, green, matches, V2f32(right, text_y), 0, V2f32(1.f, 0.f));
+        Rect_f32 tag = draw_tag_in_bar(app, face, bar, bar.x0 + inset, title, amber, Tag_Filled);
+        String_Const_u8 label = push_u8_stringf(scratch, "%d ITEM%s \xC2\xB7 TYPE TO FILTER", lister->options.count,
+                                                lister->options.count == 1 ? "" : "S");
+        f32 x = tag.x1 + inset;
+        if (x + get_string_advance(app, face, label) + inset <= right){
+            draw_string_oriented(app, face, orange, label, V2f32(x, text_y), 0, V2f32(1.f, 0.f));
+        }
+        draw_set_clip(app, prev_clip);
+
+        bar = layout->status_bar;
+        draw_rectangle_fcolor(app, bar, 0.f, fcolor_id(defcolor_bar));
+        draw_rectangle(app, Rf32(bar.x0, bar.y0, bar.x1, bar.y0 + 1.f), 0.f, hair);
+        prev_clip = draw_set_clip(app, bar);
+        f32 next = draw_status_segment(app, face, bar, bar.x0, bar.x1, string_u8_litexpr("LISTER"), ground, green, 0,
+                                       hair);
+        if (next > 0.f && lister->filtered.count > 0){
+            String_Const_u8 where = push_u8_stringf(scratch, "%d OF %d", lister->item_index + 1,
+                                                    lister->filtered.count);
+            draw_status_segment(app, face, bar, next, bar.x1, where, green, 0, 0, hair);
+        }
+        draw_set_clip(app, prev_clip);
+    }
+
+    // The query field: a green 2px frame with a faint halo, the typed text in the code face and a block caret.
+    Rect_f32 field = layout->field;
+    draw_rectangle(app, Rf32(field.x0, field.y1 - 1.f, field.x1, field.y1), 0.f, hair);
+    f32 x0 = field.x0 + 10.f;
+    Rect_f32 prev_clip = draw_set_clip(app, field);
+    Face_Metrics code_metrics = get_face_metrics(app, code_face);
+    if (!has_bar){
+        String_Const_u8 label = push_u8_stringf(scratch, "%.*s :", string_expand(title));
+        f32 y = f32_round32(field.y0 + 10.f + (rect_height(field) - 18.f - ui_height)*0.5f);
+        draw_string_oriented(app, face, amber, label, V2f32(x0, y), 0, V2f32(1.f, 0.f));
+        x0 += get_string_advance(app, face, label) + 10.f;
+    }
+    Rect_f32 frame = Rf32(x0, field.y0 + 10.f, Max(x0 + 40.f, field.x1 - 10.f), field.y1 - 8.f);
+    draw_deck_frame(app, rect_inner(frame, -2.f), 6.f, 2.f, argb_with_alpha(green, 0.15f), ground);
+    draw_deck_frame(app, frame, 4.f, 2.f, green, ground);
+    draw_rectangle(app, rect_inner(frame, 2.f), 2.f, argb_with_alpha(green, 0.05f));
+
+    Rect_f32 text_rect = rect_inner(frame, 6.f);
+    draw_set_clip(app, deck_rect_clip(text_rect, field));
+    String_Const_u8 typed = lister->text_field.string;
+    f32 caret_w = Max(2.f, code_metrics.normal_advance);
+    f32 width = get_string_advance(app, code_face, typed) + caret_w;
+    f32 text_x = text_rect.x0;
+    if (width > rect_width(text_rect)){
+        text_x -= width - rect_width(text_rect);
+    }
+    f32 text_y = f32_round32((frame.y0 + frame.y1)*0.5f - code_metrics.line_height*0.5f);
+    f32 caret_x = draw_string_oriented(app, code_face, green, typed, V2f32(text_x, text_y), 0, V2f32(1.f, 0.f)).x;
+    draw_rectangle(app, Rf32(caret_x + 1.f, text_y, caret_x + 1.f + caret_w, text_y + code_metrics.line_height), 0.f,
+                   amber);
+    draw_set_clip(app, prev_clip);
+}
+
+function void
+lister_deck_draw_row(Application_Links *app, Lister *lister, Lister_Node *node, Face_ID code_face, Rect_f32 row,
+                     b32 first_row, UI_Highlight_Level highlight){
+    Scratch_Block scratch(app);
+    Face_ID face = ui_face(code_face);
+    f32 code_height = get_face_metrics(app, code_face).line_height;
+    f32 ui_height = get_face_metrics(app, face).line_height;
+    ARGB_Color amber = fcolor_resolve(fcolor_id(defcolor_base));
+    ARGB_Color green = fcolor_resolve(fcolor_id(defcolor_text_default));
+    ARGB_Color dim = fcolor_resolve(fcolor_id(defcolor_comment));
+    ARGB_Color red = fcolor_resolve(fcolor_id(defcolor_special_character));
+    ARGB_Color ground = fcolor_resolve(fcolor_id(defcolor_back));
+
+    b32 chosen = (highlight == UIHighlight_Active);
+    if (chosen){
+        draw_rectangle(app, row, 0.f, green);
+    }
+    else if (highlight == UIHighlight_Hover){
+        draw_rectangle_fcolor(app, row, 0.f, fcolor_id(defcolor_list_item_hover));
+    }
+    if (!first_row && !chosen){
+        draw_rectangle(app, Rf32(row.x0, row.y0, row.x1, row.y0 + 1.f), 0.f, argb_with_alpha(red, 0.3f));
+    }
+
+    f32 pad = theme_style_f32(style_list_text_inset, 0, 16);
+    f32 x = row.x0 + pad;
+    f32 right = row.x1 - pad;
+    b32 has_status = node->status.size > 0;
+    f32 y = has_status ? row.y0 + 5.f : f32_round32(row.y0 + (rect_height(row) - code_height)*0.5f);
+
+    if (node->key.size > 0){
+        Vec2_f32 size = tag_size(app, face, node->key, Tag_Thin);
+        right -= size.x;
+        draw_deck_keycap(app, face, V2f32(right, f32_round32(row.y0 + (rect_height(row) - size.y)*0.5f)), node->key,
+                         chosen ? ground : amber, chosen ? green : 0);
+        right -= pad;
+    }
+
+    if (lister->show_theme_swatches){
+        Color_Table table = *(Color_Table*)node->user_data;
+        Managed_ID colors[] = {defcolor_back, defcolor_bar, defcolor_text_default, defcolor_pop1};
+        f32 sy = f32_round32(y + (code_height - 11.f)*0.5f);
+        for (i32 c = 0; c < ArrayCount(colors); c += 1){
+            Rect_f32 swatch = Rf32(x, sy, x + 11.f, sy + 11.f);
+            draw_rectangle(app, swatch, 0.f, chosen ? ground : argb_with_alpha(amber, 0.5f));
+            draw_rectangle(app, rect_inner(swatch, 1.f), 0.f, finalize_color(table, colors[c], 0));
+            x += 14.f;
+        }
+        x += 8.f;
+        if (table.arrays == active_color_table.arrays){
+            String_Const_u8 current = string_u8_litexpr("CURRENT");
+            right -= tag_size(app, face, current, Tag_Thin).x;
+            draw_deck_keycap(app, face, V2f32(right, f32_round32(row.y0 + (rect_height(row) -
+                                                                          tag_size(app, face, current, Tag_Thin).y)*0.5f)),
+                             current, chosen ? ground : amber, chosen ? green : 0);
+            right -= pad;
+        }
+    }
+
+    Rect_f32 text_clip = Rf32(row.x0, row.y0, Max(x, right), row.y1);
+    Rect_f32 prev_clip = draw_set_clip(app, text_clip);
+    draw_set_clip(app, deck_rect_clip(text_clip, prev_clip));
+    Fancy_Line line = {};
+    lister_push_matched_text(scratch, &line, node->string, lister->key_string.string, chosen ? ground : green,
+                             chosen ? ground : amber);
+    draw_fancy_line(app, code_face, fcolor_zero(), &line, V2f32(x, y));
+    if (has_status){
+        draw_string_oriented(app, face, chosen ? ground : dim, node->status, V2f32(x, y + code_height + 1.f), 0,
+                             V2f32(1.f, 0.f));
+    }
+    (void)ui_height;
+    draw_set_clip(app, prev_clip);
+}
+
 function void
 lister_render(Application_Links *app, Frame_Info frame_info, View_ID view){
     Scratch_Block scratch(app);
@@ -142,84 +433,98 @@ lister_render(Application_Links *app, Frame_Info frame_info, View_ID view){
         return;
     }
 
+    b32 deck = command_deck_chrome();
     b32 workspace = workspace_chrome_enabled();
-    b32 showing_file_bar = lister_shows_file_bar(app, view);
-    Rect_f32 region = {};
-    if (workspace){
-        default_render_view(app, frame_info, view, !showing_file_bar);
-        region = rect_inner(view_get_screen_rect(app, view), theme_style_f32(style_panel_border, 0, 16));
-        ARGB_Color scrim = (finalize_color(defcolor_back, 0) & 0x00FFFFFFu) | 0xD0000000u;
-        draw_rectangle(app, region, 0.f, scrim);
-    }
-    else{
-        region = draw_background_and_margin(app, view);
-    }
-    Rect_f32 prev_clip = draw_set_clip(app, region);
-
     Face_ID face_id = get_face_id(app, 0);
     Face_Metrics metrics = get_face_metrics(app, face_id);
     f32 line_height = metrics.line_height;
-    f32 block_height = lister_get_block_height(line_height);
-    f32 text_field_height = lister_get_text_field_height(line_height);
-
-    if (showing_file_bar){
-        Rect_f32_Pair pair = layout_file_bar_on_top(region, ui_line_height(app, face_id));
-        if (!workspace){
-            Buffer_ID buffer = view_get_buffer(app, view, Access_Always);
-            draw_file_bar(app, view, buffer, ui_face(face_id), pair.min);
-        }
-        region = pair.max;
-    }
-
+    f32 block_height = 0.f;
     Mouse_State mouse = get_mouse_state(app);
     Vec2_f32 m_p = V2f32(mouse.p);
-
-    Rect_f32 text_field_rect = {};
+    Rect_f32 prev_clip = {};
     Rect_f32 list_rect = {};
-    {
-        f32 rows_height = Max(1, lister->filtered.count)*block_height;
-        Rect_f32_Pair pair = lister_get_top_level_layout(region, text_field_height, rows_height);
-        text_field_rect = pair.min;
-        list_rect = pair.max;
+    if (deck){
+        Rect_f32 region = draw_background_and_margin(app, view);
+        prev_clip = draw_set_clip(app, region);
+        draw_rectangle_fcolor(app, region, 0.f, fcolor_id(defcolor_back));
+        Lister_Deck_Layout layout = lister_deck_layout(app, view);
+        block_height = layout.block_height;
+        list_rect = layout.list;
+        lister->visible_count = Max(1, (i32)(rect_height(list_rect)/block_height));
+        lister_deck_draw_chrome(app, lister, face_id, &layout);
     }
-    lister->visible_count = Max(1, (i32)(rect_height(list_rect)/block_height));
-
-    if (workspace){
-        Rect_f32 card = Rf32(text_field_rect.p0, list_rect.p1);
-        draw_rectangle_fcolor(app, card, 9.f, get_panel_margin_color(UIHighlight_None));
-        draw_rectangle_fcolor(app, rect_inner(card, 1.f), 8.f, fcolor_id(defcolor_bar));
-    }
-    {
-        f32 inset = workspace ? 12.f : 3.f;
-        f32 y = text_field_rect.y0 + (text_field_height - line_height)*0.5f;
-        Vec2_f32 p = V2f32(text_field_rect.x0 + inset, y);
+    else{
+        b32 showing_file_bar = lister_shows_file_bar(app, view);
+        Rect_f32 region = {};
         if (workspace){
-            draw_rectangle_fcolor(app, Rf32(text_field_rect.x0 + 1.f, text_field_rect.y1 - 1.f,
-                                           text_field_rect.x1 - 1.f, text_field_rect.y1), 0.f,
-                                  get_panel_margin_color(UIHighlight_None));
+            default_render_view(app, frame_info, view, !showing_file_bar);
+            region = rect_inner(view_get_screen_rect(app, view), theme_style_f32(style_panel_border, 0, 16));
+            ARGB_Color scrim = (finalize_color(defcolor_back, 0) & 0x00FFFFFFu) | 0xD0000000u;
+            draw_rectangle(app, region, 0.f, scrim);
         }
-        Rect_f32 field_clip = draw_set_clip(app, text_field_rect);
-        Fancy_Line text_field = {};
-        push_fancy_string(scratch, &text_field, fcolor_id(defcolor_pop1),
-                          lister->query.string);
-        push_fancy_stringf(scratch, &text_field, " ");
-        p = draw_fancy_line(app, face_id, fcolor_zero(), &text_field, p);
+        else{
+            region = draw_background_and_margin(app, view);
+        }
+        prev_clip = draw_set_clip(app, region);
 
-        block_zero_struct(&text_field);
-        push_fancy_string(scratch, &text_field, fcolor_id(defcolor_text_default),
-                          lister->text_field.string);
-        f32 width = get_fancy_line_width(app, face_id, &text_field);
-        f32 cap_width = Max(0.f, text_field_rect.x1 - p.x - inset);
-        if (cap_width > 0.f && cap_width < width){
-            Rect_f32 prect = draw_set_clip(app, Rf32(p.x, text_field_rect.y0, p.x + cap_width, text_field_rect.y1));
-            p.x += cap_width - width;
-            draw_fancy_line(app, face_id, fcolor_zero(), &text_field, p);
-            draw_set_clip(app, prect);
+        block_height = lister_get_block_height(line_height);
+        f32 text_field_height = lister_get_text_field_height(line_height);
+
+        if (showing_file_bar){
+            Rect_f32_Pair pair = layout_file_bar_on_top(region, ui_line_height(app, face_id));
+            if (!workspace){
+                Buffer_ID buffer = view_get_buffer(app, view, Access_Always);
+                draw_file_bar(app, view, buffer, ui_face(face_id), pair.min);
+            }
+            region = pair.max;
         }
-        else if (cap_width > 0.f){
-            draw_fancy_line(app, face_id, fcolor_zero(), &text_field, p);
+
+        Rect_f32 text_field_rect = {};
+        {
+            f32 rows_height = Max(1, lister->filtered.count)*block_height;
+            Rect_f32_Pair pair = lister_get_top_level_layout(region, text_field_height, rows_height);
+            text_field_rect = pair.min;
+            list_rect = pair.max;
         }
-        draw_set_clip(app, field_clip);
+        lister->visible_count = Max(1, (i32)(rect_height(list_rect)/block_height));
+
+        if (workspace){
+            Rect_f32 card = Rf32(text_field_rect.p0, list_rect.p1);
+            draw_rectangle_fcolor(app, card, 9.f, get_panel_margin_color(UIHighlight_None));
+            draw_rectangle_fcolor(app, rect_inner(card, 1.f), 8.f, fcolor_id(defcolor_bar));
+        }
+        {
+            f32 inset = workspace ? 12.f : 3.f;
+            f32 y = text_field_rect.y0 + (text_field_height - line_height)*0.5f;
+            Vec2_f32 p = V2f32(text_field_rect.x0 + inset, y);
+            if (workspace){
+                draw_rectangle_fcolor(app, Rf32(text_field_rect.x0 + 1.f, text_field_rect.y1 - 1.f,
+                                               text_field_rect.x1 - 1.f, text_field_rect.y1), 0.f,
+                                      get_panel_margin_color(UIHighlight_None));
+            }
+            Rect_f32 field_clip = draw_set_clip(app, text_field_rect);
+            Fancy_Line text_field = {};
+            push_fancy_string(scratch, &text_field, fcolor_id(defcolor_pop1),
+                              lister->query.string);
+            push_fancy_stringf(scratch, &text_field, " ");
+            p = draw_fancy_line(app, face_id, fcolor_zero(), &text_field, p);
+
+            block_zero_struct(&text_field);
+            push_fancy_string(scratch, &text_field, fcolor_id(defcolor_text_default),
+                              lister->text_field.string);
+            f32 width = get_fancy_line_width(app, face_id, &text_field);
+            f32 cap_width = Max(0.f, text_field_rect.x1 - p.x - inset);
+            if (cap_width > 0.f && cap_width < width){
+                Rect_f32 prect = draw_set_clip(app, Rf32(p.x, text_field_rect.y0, p.x + cap_width, text_field_rect.y1));
+                p.x += cap_width - width;
+                draw_fancy_line(app, face_id, fcolor_zero(), &text_field, p);
+                draw_set_clip(app, prect);
+            }
+            else if (cap_width > 0.f){
+                draw_fancy_line(app, face_id, fcolor_zero(), &text_field, p);
+            }
+            draw_set_clip(app, field_clip);
+        }
     }
 
     Range_f32 x = rect_range_x(list_rect);
@@ -298,6 +603,11 @@ lister_render(Application_Links *app, Frame_Info frame_info, View_ID view){
         }
         else if (hovered){
             highlight = UIHighlight_Hover;
+        }
+
+        if (deck){
+            lister_deck_draw_row(app, lister, node, face_id, item_rect, i == 0, highlight);
+            continue;
         }
 
         u64 lister_roundness_100 = theme_style(style_list_roundness, 0, 100, (i32)def_get_config_u64(app, vars_save_string_lit("lister_roundness")));
@@ -508,15 +818,23 @@ lister_user_data_at_p(Application_Links *app, View_ID view, Lister *lister, Vec2
     f32 line_height = metrics.line_height;
     f32 block_height = lister_get_block_height(line_height);
     f32 text_field_height = lister_get_text_field_height(line_height);
+    Rect_f32 list_rect = {};
 
-    if (lister_shows_file_bar(app, view)){
-        Rect_f32_Pair pair = layout_file_bar_on_top(region, ui_line_height(app, face_id));
-        region = pair.max;
+    if (command_deck_chrome()){
+        Lister_Deck_Layout layout = lister_deck_layout(app, view);
+        block_height = layout.block_height;
+        list_rect = layout.list;
     }
+    else{
+        if (lister_shows_file_bar(app, view)){
+            Rect_f32_Pair pair = layout_file_bar_on_top(region, ui_line_height(app, face_id));
+            region = pair.max;
+        }
 
-    f32 rows_height = Max(1, lister->filtered.count)*block_height;
-    Rect_f32_Pair pair = lister_get_top_level_layout(region, text_field_height, rows_height);
-    Rect_f32 list_rect = pair.max;
+        f32 rows_height = Max(1, lister->filtered.count)*block_height;
+        Rect_f32_Pair pair = lister_get_top_level_layout(region, text_field_height, rows_height);
+        list_rect = pair.max;
+    }
 
     void *result = 0;
     if (rect_contains_point(list_rect, m_p)){
@@ -775,6 +1093,7 @@ lister_add_item(Lister *lister, Lister_Prealloced_String string, Lister_Prealloc
     node->status = status.string;
     node->user_data = user_data;
     node->raw_index = lister->options.count;
+    node->key = SCu8();
     zdll_push_back(lister->options.first, lister->options.last, node);
     lister->options.count += 1;
     void *result = (node + 1);

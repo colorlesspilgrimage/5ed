@@ -546,11 +546,54 @@ git_color_title(void){ return(fcolor_resolve(fcolor_id(defcolor_pop1))); }
 function ARGB_Color
 git_color_header(void){ return(fcolor_resolve(fcolor_id(defcolor_preproc))); }
 
+// While set, every git_draw_text draws in this colour: the command deck draws the chosen row's text in the ground
+// colour on its green fill.
+global ARGB_Color git_ink_override;
+
+// The command deck's diff colours: headers orange, hunk lines blue, added green, removed red, context dim green.
+function ARGB_Color
+git_deck_diff_color(String_Const_u8 line, b32 header, b32 in_diff, ARGB_Color fallback){
+    ARGB_Color color = fallback;
+    if (line.size == 0){
+        return(color);
+    }
+    u8 c = line.str[0];
+    if (header || git_starts_with(line, "diff ") || git_starts_with(line, "index ") || git_starts_with(line, "+++") ||
+        git_starts_with(line, "---") || git_starts_with(line, "new file") || git_starts_with(line, "deleted file") ||
+        git_starts_with(line, "similarity") || git_starts_with(line, "rename ")){
+        color = fcolor_resolve(fcolor_id(defcolor_pop2));
+    }
+    else if (c == '@' && git_starts_with(line, "@@")){
+        color = fcolor_resolve(fcolor_id(defcolor_text_cycle, 2));
+    }
+    else if (c == '+'){
+        color = fcolor_resolve(fcolor_id(defcolor_text_default));
+    }
+    else if (c == '-'){
+        color = fcolor_resolve(fcolor_id(defcolor_special_character));
+    }
+    else if (in_diff && c == ' '){
+        color = fcolor_resolve(fcolor_id(defcolor_comment));
+    }
+    return(color);
+}
+
+// A faint green band behind an added line.
+function void
+git_deck_diff_band(Application_Links *app, String_Const_u8 line, Rect_f32 row){
+    if (line.size > 0 && line.str[0] == '+' && !git_starts_with(line, "+++")){
+        draw_rectangle(app, row, 0.f, argb_with_alpha(fcolor_resolve(fcolor_id(defcolor_text_default)), 0.07f));
+    }
+}
+
 function i32
 git_draw_text(Application_Links *app, Face_ID face, f32 x, f32 y, f32 cell_w, i32 max_cols,
               String_Const_u8 text, ARGB_Color color){
     if (max_cols <= 0 || text.size == 0){
         return(0);
+    }
+    if (git_ink_override != 0){
+        color = git_ink_override;
     }
     i32 cols = 0;
     u64 end = 0;
@@ -737,6 +780,76 @@ git_draw_box_row(Application_Links *app, Git_Panel *panel, Face_ID face, i32 box
     }
 }
 
+// The command deck box title: the number and name as a thin tag on the top border (filled while the box has the
+// focus), and the position and filter as a label on the right of the border.
+function void
+git_deck_draw_title(Application_Links *app, Git_Panel *panel, Face_ID code_face, Rect_f32 rect, f32 border_y,
+                    f32 cell_w, i32 box, b32 focused){
+    Scratch_Block scratch(app);
+    Face_ID face = ui_face(code_face);
+    ARGB_Color amber = fcolor_resolve(fcolor_id(defcolor_base));
+    ARGB_Color ground = fcolor_resolve(fcolor_id(defcolor_back));
+    String_Const_u8 name = {};
+    String_Const_u8 count = {};
+    if (box == GIT_BOX_MAIN){
+        if (panel->staging){
+            name = string_u8_litexpr("STAGE LINES");
+            count = push_u8_stringf(scratch, "%s \xC2\xB7 %s", panel->sdiff.staged ? "STAGED" : "UNSTAGED", panel->s_path);
+        }
+        else if (panel->show_help){
+            name = string_u8_litexpr("KEYS");
+        }
+        else{
+            local_const char *main_names[] = {"STATUS", "DIFF", "LOG", "COMMIT", "STASH"};
+            name = SCu8(main_names[clamp(0, panel->focus, 4)]);
+        }
+    }
+    else if (box == GIT_BOX_LOG){
+        name = string_u8_litexpr("COMMAND LOG");
+    }
+    else{
+        char *box_name = (box == 3 && panel->in_commit) ? (char*)"Commit files" : git_box_names[box];
+        if (box == 2){
+            box_name = git_tab_names[panel->branch_tab];
+        }
+        else if (box == 1 && panel->files_tab != 0){
+            box_name = (char*)"Submodules";
+        }
+        name = string_mod_upper(push_u8_stringf(scratch, "%d \xC2\xB7 %s", box + 1, box_name));
+        i32 n = git_box_count(panel, box);
+        if (box >= 1 && n > 0){
+            count = push_u8_stringf(scratch, "%d OF %d", panel->cursor[box] + 1, n);
+        }
+        if (panel->filter[box][0] != 0 && !(box == 3 && panel->in_commit)){
+            count = push_u8_stringf(scratch, "/%s  %.*s", panel->filter[box], string_expand(count));
+        }
+    }
+
+    // The tag is as tall as the title row, so it covers no row of the box: a thin frame around the name.
+    f32 h = get_face_metrics(app, face).line_height;
+    f32 cell_h = (border_y - rect.y0)*2.f;
+    f32 pad = 4.f;
+    Rect_f32 tag = Rf32(rect.x0 + cell_w, rect.y0, rect.x0 + cell_w + get_string_advance(app, face, name) + pad*2.f + 2.f,
+                        rect.y0 + cell_h);
+    f32 ty = f32_round32(rect.y0 + (cell_h - h)*0.5f);
+    if (focused){
+        draw_rectangle(app, tag, 2.f, amber);
+    }
+    else{
+        draw_deck_frame(app, tag, 2.f, 1.f, amber, ground);
+    }
+    draw_string_oriented(app, face, focused ? ground : amber, name, V2f32(tag.x0 + 1.f + pad, ty), 0, V2f32(1.f, 0.f));
+    if (count.size > 0){
+        f32 w = get_string_advance(app, face, count);
+        f32 x = rect.x1 - cell_w - w;
+        if (x > tag.x1 + cell_w){
+            draw_rectangle(app, Rf32(x - 4.f, ty, x + w + 4.f, ty + h), 0.f, ground);
+            draw_string_oriented(app, face, focused ? amber : argb_with_alpha(amber, 0.7f), count, V2f32(x, ty), 0,
+                                 V2f32(1.f, 0.f));
+        }
+    }
+}
+
 function void
 git_draw_box(Application_Links *app, Git_Panel *panel, Face_ID face, Face_Metrics metrics,
              Rect_f32 region, i32 box, b32 focused){
@@ -755,9 +868,20 @@ git_draw_box(Application_Links *app, Git_Panel *panel, Face_ID face, Face_Metric
     }
     Rect_f32 clip_prev = draw_set_clip(app, rect);
 
-    b32 workspace = workspace_chrome_enabled();
+    // The command deck: 1px amber frames at 30% (the focused box 2px at full amber), the box's name as a tag on the
+    // top border and its counts as a label on the right of the border. The selection is filled green.
+    b32 deck = command_deck_chrome();
+    b32 workspace = workspace_chrome_enabled() && !deck;
+    ARGB_Color ground = fcolor_resolve(fcolor_id(defcolor_back));
+    ARGB_Color green = fcolor_resolve(fcolor_id(defcolor_text_default));
     Rect_f32 frame = Rf32(rect.x0 + 1.f, rect.y0 + cell_h*0.5f, rect.x1 - 1.f, rect.y1 - 1.f);
-    if (workspace){
+    if (deck){
+        if (rows > 1){
+            ARGB_Color amber = fcolor_resolve(fcolor_id(defcolor_base));
+            draw_deck_frame(app, frame, 2.f, focused ? 2.f : 1.f, focused ? amber : argb_with_alpha(amber, 0.3f), ground);
+        }
+    }
+    else if (workspace){
         Rect_f32 header = Rf32(rect.x0 + 1.f, rect.y0 + 1.f, rect.x1 - 1.f, rect.y0 + cell_h);
         draw_rectangle_fcolor(app, header, 2.f, fcolor_id(defcolor_bar));
         draw_rectangle_fcolor(app, Rf32(header.x0, header.y1 - 1.f, header.x1, header.y1), 0.f,
@@ -806,7 +930,10 @@ git_draw_box(Application_Links *app, Git_Panel *panel, Face_ID face, Face_Metric
         }
 
     }
-    {
+    if (deck){
+        git_deck_draw_title(app, panel, face, rect, frame.y0, cell_w, box, focused);
+    }
+    else{
         String_Const_u8 label = push_u8_stringf(scratch, " %.*s ", string_expand(title));
         i32 label_cols = (i32)label.size;
         label_cols = Min(label_cols, cols - 2);
@@ -848,8 +975,18 @@ git_draw_box(Application_Links *app, Git_Panel *panel, Face_ID face, Face_Metric
             }
             f32 y = y0 + r*cell_h;
             Rect_f32 row = Rf32(rect.x0 + 2.f, y, rect.x1 - 2.f, y + cell_h);
+            String_Const_u8 line = diff->lines[i];
+            if (deck && i == panel->s_cursor){
+                draw_rectangle(app, row, 0.f, green);
+                git_ink_override = ground;
+            }
+            else if (deck){
+                git_deck_diff_band(app, line, row);
+            }
             if (i == panel->s_cursor){
-                git_draw_row_background(app, row, true);
+                if (!deck){
+                    git_draw_row_background(app, row, true);
+                }
                 if (workspace){
                     draw_selection_chevron(app, V2f32(x + cell_w*0.5f, y + cell_h*0.5f), fcolor_id(defcolor_pop1));
                 }
@@ -860,9 +997,11 @@ git_draw_box(Application_Links *app, Git_Panel *panel, Face_ID face, Face_Metric
             else if (panel->s_hunk_mode && cursor_hunk >= 0 && git_diff_hunk_of(diff, i) == cursor_hunk){
                 git_draw_row_background(app, row, false);
             }
-            String_Const_u8 line = diff->lines[i];
             ARGB_Color color = git_color_text();
-            if (line.size > 0){
+            if (deck){
+                color = git_deck_diff_color(line, i < diff->header_count, true, color);
+            }
+            else if (line.size > 0){
                 u8 ch = line.str[0];
                 if (ch == '+' && !git_starts_with(line, "+++")){ color = git_color_staged(); }
                 else if (ch == '-' && !git_starts_with(line, "---")){ color = git_color_unstaged(); }
@@ -871,6 +1010,7 @@ git_draw_box(Application_Links *app, Git_Panel *panel, Face_ID face, Face_Metric
             }
             i32 gutter = workspace ? 1 : 0;
             git_draw_text(app, face, x + gutter*cell_w, y, cell_w, text_cols - gutter, line, color);
+            git_ink_override = 0;
         }
         draw_set_clip(app, clip_prev);
         return;
@@ -911,6 +1051,10 @@ git_draw_box(Application_Links *app, Git_Panel *panel, Face_ID face, Face_Metric
                     color = git_color_hash();
                 }
             }
+            if (deck && !git_starts_with(line, "Staged changes:") && !git_starts_with(line, "commit ")){
+                color = git_deck_diff_color(line, false, panel->focus == 1 && !panel->show_help, git_color_text());
+                git_deck_diff_band(app, line, Rf32(rect.x0 + 2.f, y0 + r*cell_h, rect.x1 - 2.f, y0 + (r + 1)*cell_h));
+            }
             git_draw_text(app, face, x, y0 + r*cell_h, cell_w, text_cols, line, color);
         }
         draw_set_clip(app, clip_prev);
@@ -922,8 +1066,9 @@ git_draw_box(Application_Links *app, Git_Panel *panel, Face_ID face, Face_Metric
         for (i32 i = first; i < panel->log_count; i += 1){
             Git_Panel::Log_Entry *entry = &panel->log[i];
             String_Const_u8 line = SCu8((u8*)entry->text, cstring_length(entry->text));
+            ARGB_Color ok_color = deck ? fcolor_resolve(fcolor_id(defcolor_comment)) : git_color_text();
             git_draw_text(app, face, x, y0 + (i - first)*cell_h, cell_w, text_cols, line,
-                          entry->ok ? git_color_text() : git_color_unstaged());
+                          entry->ok ? ok_color : git_color_unstaged());
         }
         draw_set_clip(app, clip_prev);
         return;
@@ -958,7 +1103,21 @@ git_draw_box(Application_Links *app, Git_Panel *panel, Face_ID face, Face_Metric
             break;
         }
         f32 y = y0 + r*cell_h;
-        if (index == cursor){
+        if (deck){
+            Rect_f32 row = Rf32(rect.x0 + 3.f, y, rect.x1 - 3.f, y + cell_h);
+            if (index == cursor && focused){
+                draw_rectangle(app, row, 0.f, green);
+                git_ink_override = ground;
+            }
+            else if (index == cursor){
+                draw_rectangle_fcolor(app, row, 0.f, fcolor_id(defcolor_list_item_hover));
+            }
+            if (r > 0 && index != cursor && index - 1 != cursor){
+                draw_rectangle(app, Rf32(row.x0, y, row.x1, y + 1.f), 0.f,
+                               argb_with_alpha(fcolor_resolve(fcolor_id(defcolor_special_character)), 0.25f));
+            }
+        }
+        else if (index == cursor){
             git_draw_row_background(app, Rf32(rect.x0 + 2.f, y, rect.x1 - 2.f, y + cell_h), focused);
             if (workspace){
                 draw_selection_chevron(app, V2f32(x + cell_w*0.5f, y + cell_h*0.5f),
@@ -966,6 +1125,7 @@ git_draw_box(Application_Links *app, Git_Panel *panel, Face_ID face, Face_Metric
             }
         }
         git_draw_box_row(app, panel, face, box, index, x + gutter*cell_w, y, cell_w, text_cols - gutter);
+        git_ink_override = 0;
     }
     draw_set_clip(app, clip_prev);
 }
