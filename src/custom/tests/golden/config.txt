@@ -37,6 +37,7 @@ parse config.5ed
   default_font_hinting[0] = bool false
   ui_font_name[0] = string ""
   ui_font_size[0] = int 0 (0x00000000)
+  show_key_hints[0] = bool true
   default_font_aa_mode[0] = string "8bit"
   user_name[0] = string "not-set"
   lalt_lctrl_is_altgr[0] = bool false
@@ -90,6 +91,7 @@ messages:
   |  default_font_hinting: "false"
   |  ui_font_name: ""
   |  ui_font_size: "0"
+  |  show_key_hints: "true"
   |  default_font_aa_mode: "8bit"
   |  user_name: "not-set"
   |  lalt_lctrl_is_altgr: "false"
@@ -141,6 +143,7 @@ def_config
     default_font_hinting = "false"
     ui_font_name = ""
     ui_font_size = "0"
+    show_key_hints = "true"
     default_font_aa_mode = "8bit"
     user_name = "not-set"
     lalt_lctrl_is_altgr = "false"
@@ -190,6 +193,7 @@ getters
   default_font_hinting: b32 0, u64 0, string "false"
   ui_font_name: b32 1, u64 0, string ""
   ui_font_size: b32 1, u64 0, string "0"
+  show_key_hints: b32 1, u64 0, string "true"
   default_font_aa_mode: b32 1, u64 0, string "8bit"
   user_name: b32 1, u64 0, string "not-set"
   lalt_lctrl_is_altgr: b32 0, u64 0, string "false"
