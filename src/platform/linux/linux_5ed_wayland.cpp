@@ -83,6 +83,7 @@ struct Wayland_Csd {
     FT_Face face;
     b32 font_failed;
     char title[256];
+    Window_Chrome_Style style;
 };
 
 struct Wayland_Vars {

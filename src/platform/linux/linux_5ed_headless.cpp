@@ -36,6 +36,7 @@ window_set_title(char *title){
     headless_title_count += 1;
 }
 
+internal void window_set_chrome(Window_Chrome_Style*){}
 internal void window_set_cursor(Application_Mouse_Cursor cursor){ headless_cursor = cursor; }
 internal void window_show_cursor(i32){}
 internal f32 window_get_scale(void){ return(1.0f); }
