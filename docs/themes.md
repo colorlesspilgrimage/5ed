@@ -1,10 +1,11 @@
 # Themes
 
-A theme is a `.5ed` file that sets colors and the size and motion of things, with an optional folder of shaders next to it. 5ed ships these in `ship_files/themes/`: `theme-5ed`, `theme-crt`, `theme-fleury`, `theme-handmade-hero`, `theme-hjortshoej`, `theme-midnight`, `theme-navy`, `theme-soft`, `theme-stb`, `theme-stb-dark`, `theme-strange`, `theme-sunlight`, `theme-twilight` and `theme-wombat`.
+A theme is a `.5ed` file that sets colors and the size and motion of things, with an optional folder of shaders next to it. 5ed ships these in `ship_files/themes/`: `theme-5ed`, `theme-command-deck`, `theme-crt`, `theme-fleury`, `theme-handmade-hero`, `theme-hjortshoej`, `theme-midnight`, `theme-navy`, `theme-soft`, `theme-stb`, `theme-stb-dark`, `theme-strange`, `theme-sunlight`, `theme-twilight` and `theme-wombat`.
 
 These themes show different parts of the theme format.
 
 - `theme-navy` is the shipped default and uses the workspace chrome with a flowing pixel background. Set `style_workspace_chrome = 1;` in another theme to use the same layout with its colors. Set `style_shader_fps = 0;` in a copy of Navy to stop the background from animating while idle.
+- `theme-command-deck` is light on black: amber labels and frames, green code and data, red errors, square corners and a block cursor that jumps instead of gliding.
 - `theme-crt` has a `post.frag` (scanlines, a color fringe, dark corners) in the folder `theme-crt/`.
 - `theme-soft` uses the style entries: rounded list items and cursor, a bar cursor that glides (`style_anim_cursor_ms`) and wider panel borders.
 

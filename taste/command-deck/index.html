@@ -1,0 +1,467 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Taste · Command deck</title>
+<style>
+@font-face { font-family: "Barlow Condensed"; src: url("fonts/barlow-condensed-400.woff2") format("woff2"); font-weight: 400; font-display: block; }
+@font-face { font-family: "Barlow Condensed"; src: url("fonts/barlow-condensed-500.woff2") format("woff2"); font-weight: 500; font-display: block; }
+@font-face { font-family: "Barlow Condensed"; src: url("fonts/barlow-condensed-600.woff2") format("woff2"); font-weight: 600; font-display: block; }
+@font-face { font-family: "Barlow Condensed"; src: url("fonts/barlow-condensed-700.woff2") format("woff2"); font-weight: 700; font-display: block; }
+@font-face { font-family: "Barlow Condensed"; src: url("fonts/barlow-condensed-800.woff2") format("woff2"); font-weight: 800; font-display: block; }
+@font-face { font-family: "Martian Mono"; src: url("fonts/martian-mono.woff2") format("woff2"); font-weight: 100 800; font-stretch: 75% 112.5%; font-display: block; }
+:root {
+  --canvas: #141414;
+  --canvas-ink: #8a8a8a;
+  --canvas-ink-strong: #ededed;
+  --canvas-panel: rgba(28,28,28,.92);
+  --canvas-line: rgba(255,255,255,.1);
+}
+:root {
+  --taste-ground: #010101;
+  --taste-field: #340001;
+  --taste-red: #e01a06;
+  --taste-red-ink: #300000;
+  --taste-amber: #f68c09;
+  --taste-orange: #ea6109;
+  --taste-green: #4ee894;
+  --taste-green-dim: #2c6a32;
+  --taste-blue: #40a5ec;
+  --taste-sans: "Barlow Condensed", "Arial Narrow", sans-serif;
+  --taste-mono: "Martian Mono", "DejaVu Sans Mono", monospace;
+  --taste-glow: 0 0 2px currentColor, 0 0 10px color-mix(in srgb, currentColor 55%, transparent);
+}
+</style>
+<script src="canvas.js"></script>
+</head>
+<body>
+<!--
+TASTE · Command deck
+Source:   Imgur album "Evangelion user interfaces" (imgur.com/a/mvW7g), 272 stills at 704×480, read 2026-12-11.
+          source.jpg is the reference: not committed, remove it before sharing.
+Feels:    an operations room at red alert: light on black, condensed capitals in frames, dense ruled readouts, hard cuts
+Rules:    - Ground #010101; light is the ink: amber #f68c09 labels, green #4ee894 data, red #e01a06 alarms; never white or grey text
+          - Every lit mark glows: text-shadow 0 0 2px currentColor + 0 0 10px at 55%; hairlines 1px at 50% of their own hue
+          - Labels: Barlow Condensed 600 caps, line-height 1, in a 2px frame of their own colour, radius 4, padding .12em .3em
+          - Alarms are slabs: red field, ink #300000, the word ≈ 70% of its frame's height and ≈ 90% of its width; hazard bars at 45°
+          - Density over air: readouts 17/20, rows ruled, gaps ≤ 1 line; panels butt together on 2px rules instead of margins
+          - Motion is cuts, never eases: blink 250ms on/off, rows appear 40ms apart, digits tick; nothing slides or fades
+Swaps:    Helvetica Condensed (licensed) → Barlow Condensed. Martian Mono at 75% width added for code: the source has no monospace.
+Scale:    measured on 704×480 frames at 1:1 CSS px; Signature drawn at 1.36×. Colours ≈ from blurred broadcast frames.
+Avoid:    rounded cards, gradients, drop shadows, sentence-case labels, grey chrome, white text, easing curves, empty space as decoration
+-->
+
+<template id="source" data-name="Source · twelve stills from the album" data-w="720">
+  <style>
+    :host { display: block; background: var(--taste-ground); color: var(--taste-amber); font: 600 14px/16px var(--taste-sans); text-transform: uppercase; }
+    .wrap { padding: 16px; }
+    img { display: block; width: 100%; height: auto; }
+    p { margin: 10px 0 0; text-shadow: var(--taste-glow); letter-spacing: .02em; }
+  </style>
+  <div class="wrap">
+    <img src="source.jpg" alt="A grid of twelve stills: red warning slabs, amber countdown digits, green readout lists, phase bars, hex fields">
+    <p>Source · 12 of 272 stills · 704×480 each · imgur.com/a/mvW7g</p>
+  </div>
+</template>
+
+<template id="palette" data-name="Palette · black, three lights and a red field" data-w="640">
+  <style>
+    :host { display: block; background: var(--taste-ground); color: var(--taste-amber); font: 500 15px/18px var(--taste-sans); }
+    .wrap { padding: 24px; }
+    .strip { display: flex; height: 120px; outline: 2px solid rgb(246 140 9 / .5); }
+    .keys { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px 18px; margin-top: 20px; }
+    .keys i { display: block; height: 22px; margin-bottom: 6px; outline: 1px solid rgb(246 140 9 / .35); }
+    .hex { font-weight: 600; text-shadow: var(--taste-glow); }
+    .role { color: var(--taste-green); text-transform: uppercase; letter-spacing: .02em; }
+  </style>
+  <div class="wrap">
+    <div class="strip">
+      <div style="flex:42;background:#010101"></div><div style="flex:20;background:#340001"></div><div style="flex:14;background:#e01a06"></div><div style="flex:8;background:#f68c09"></div><div style="flex:4;background:#ea6109"></div><div style="flex:7;background:#4ee894"></div><div style="flex:3;background:#2c6a32"></div><div style="flex:2;background:#40a5ec"></div>
+    </div>
+    <div class="keys">
+      <div><i style="background:#010101"></i><span class="hex">#010101</span><div class="role">ground · 42%</div></div>
+      <div><i style="background:#340001"></i><span class="hex">#340001</span><div class="role">red field · behind alarms, hex grids</div></div>
+      <div><i style="background:#e01a06"></i><span class="hex">#e01a06</span><div class="role">alarm slab, fail bars</div></div>
+      <div><i style="background:#300000"></i><span class="hex">#300000</span><div class="role">ink on the red slab</div></div>
+      <div><i style="background:#f68c09"></i><span class="hex">#f68c09</span><div class="role">labels, frames, digits</div></div>
+      <div><i style="background:#ea6109"></i><span class="hex">#ea6109</span><div class="role">emergency words, values</div></div>
+      <div><i style="background:#4ee894"></i><span class="hex">#4ee894</span><div class="role">data, pass bars, maps</div></div>
+      <div><i style="background:#2c6a32"></i><span class="hex">#2c6a32</span><div class="role">dim data, secondary rows</div></div>
+      <div><i style="background:#40a5ec"></i><span class="hex">#40a5ec</span><div class="role">rare cool panel · 2%</div></div>
+    </div>
+  </div>
+</template>
+
+<template id="fonts" data-name="Fonts · condensed caps and a narrow mono" data-w="620">
+  <style>
+    :host { display: block; background: var(--taste-ground); color: var(--taste-amber); font-family: var(--taste-sans); }
+    .card { padding: 24px; display: grid; grid-template-columns: auto 1fr; gap: 4px 24px; align-items: end; }
+    .aa { font: 800 128px/.8 var(--taste-sans); text-shadow: var(--taste-glow); }
+    .set { font: 500 18px/21px var(--taste-sans); color: var(--taste-green); text-shadow: var(--taste-glow); word-break: break-all; }
+    .weights { grid-column: 1 / -1; margin-top: 18px; border-top: 2px solid rgb(246 140 9 / .5); }
+    .weights div { display: flex; justify-content: space-between; align-items: baseline; padding: 6px 0; border-bottom: 1px solid rgb(246 140 9 / .3); font-size: 26px; line-height: 1; text-transform: uppercase; text-shadow: var(--taste-glow); }
+    .weights span { font: 500 13px/1 var(--taste-sans); color: var(--taste-green); text-shadow: none; letter-spacing: .04em; }
+    .mono { grid-column: 1 / -1; margin-top: 20px; font: 400 15px/20px var(--taste-mono); font-stretch: 75%; color: var(--taste-green); text-shadow: var(--taste-glow); }
+    .mono b { font-weight: 700; color: var(--taste-amber); }
+    .name { grid-column: 1 / -1; margin-top: 14px; font: 600 13px/16px var(--taste-sans); letter-spacing: .04em; text-transform: uppercase; color: var(--taste-orange); }
+  </style>
+  <div class="card">
+    <div class="aa">Aa</div>
+    <div class="set">ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz 0123456789 +−±:/</div>
+    <div class="weights">
+      <div style="font-weight:800">Blocked <span>800 · alarm words on slabs</span></div>
+      <div style="font-weight:700">Notice <span>700 · banners, panel titles</span></div>
+      <div style="font-weight:600">Index rebuild <span>600 · framed labels, tags</span></div>
+      <div style="font-weight:500">Buffer 0126 <span>500 · readouts, captions</span></div>
+    </div>
+    <div class="mono"><b>for</b> (i32 i = 0; i &lt; count; i += 1) { tick(i); }  // 0O 1lI {}[]</div>
+    <div class="name">Helvetica Condensed → Barlow Condensed · code: Martian Mono 75% width, 400/700</div>
+  </div>
+</template>
+
+<template id="type-scale" data-name="Type scale · alarm word to micro label" data-w="720">
+  <style>
+    :host { display: block; background: var(--taste-ground); color: var(--taste-amber); font-family: var(--taste-sans); }
+    .row { display: grid; grid-template-columns: 1fr 200px; align-items: baseline; gap: 20px; padding: 10px 24px; border-top: 1px solid rgb(246 140 9 / .3); }
+    .row:first-child { border-top: 0; padding-top: 20px; }
+    .row:last-child { padding-bottom: 20px; }
+    .row > span:first-child { text-transform: uppercase; text-shadow: var(--taste-glow); white-space: nowrap; overflow: hidden; }
+    .label { font: 500 13px/16px var(--taste-sans); letter-spacing: .04em; color: var(--taste-green); text-transform: uppercase; }
+  </style>
+  <div class="row"><span style="font: 800 132px/.86 var(--taste-sans); color: var(--taste-red)">Halted</span><span class="label">alarm · 800 · 132/114 · 0</span></div>
+  <div class="row"><span style="font: 700 56px/56px var(--taste-sans); letter-spacing: .04em">Notice</span><span class="label">banner · 700 · 56/56 · +0.04em</span></div>
+  <div class="row"><span style="font: 600 30px/30px var(--taste-sans)">Index rebuild pulse : 2</span><span class="label">frame title · 600 · 30/30 · 0</span></div>
+  <div class="row"><span style="font: 500 17px/20px var(--taste-sans); color: var(--taste-green)">Buffer 0126 &nbsp; line 0363 &nbsp; src/app/draw.cpp</span><span class="label">readout · 500 · 17/20 · 0</span></div>
+  <div class="row"><span style="font: 600 16px/16px var(--taste-sans); letter-spacing: .02em">Pass 08 &nbsp; pass 09 &nbsp; pass 10</span><span class="label">tag · 600 · 16/16 · +0.02em</span></div>
+  <div class="row"><span style="font: 500 11px/12px var(--taste-sans); letter-spacing: .06em; color: var(--taste-orange)">Time to build complete:</span><span class="label">micro · 500 · 11/12 · +0.06em</span></div>
+  <div class="row"><span style="font: 400 14px/20px var(--taste-mono); font-stretch: 75%; color: var(--taste-green); text-transform: none">static void draw_frame(Render *r);</span><span class="label">code · mono 400 · 14/20 · 75% wide</span></div>
+</template>
+
+<template id="signature" data-name="Signature · the alarm slab, blocked merge" data-w="960" data-h="655">
+  <style>
+    :host { display: block; position: relative; height: 100%; background: var(--taste-ground); overflow: hidden; font-family: var(--taste-sans); }
+    .slab { position: absolute; left: 0; right: 0; top: 61px; height: 532px; background: var(--taste-red); color: var(--taste-red-ink); }
+    .slab.off { background: var(--taste-field); color: #5a0503; }
+    .banner { position: absolute; top: 40px; left: 0; right: 0; height: 60px; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 22px; }
+    .bar { height: 44px; background: currentColor; }
+    .banner span { font: 700 86px/60px var(--taste-sans); letter-spacing: .04em; padding-top: 4px; }
+    .frame { position: absolute; left: 136px; right: 121px; top: 136px; height: 211px; border: 3px solid currentColor; display: grid; place-items: center; }
+    .word { font: 800 186px/.74 var(--taste-sans); letter-spacing: .01em; transform: scaleY(1.14); padding-top: 6px; }
+    .chev { position: absolute; top: 136px; width: 70px; height: 211px; }
+    .chev.l { left: 34px; } .chev.r { right: 26px; transform: scaleX(-1); }
+    .rule { position: absolute; left: 0; right: 0; top: 372px; height: 16px; background: currentColor; }
+    .sub { position: absolute; left: 0; right: 0; top: 400px; text-align: center; font: 700 70px/62px var(--taste-sans); letter-spacing: .06em; }
+    .sub2 { position: absolute; left: 0; right: 0; top: 464px; height: 60px; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 22px; }
+    .sub2 span { font: 700 66px/60px var(--taste-sans); letter-spacing: .1em; }
+    .sub2 .bar { height: 26px; }
+    .pause { position: absolute; right: 12px; bottom: 14px; font: 600 14px/1 var(--taste-sans); letter-spacing: .06em; text-transform: uppercase; color: var(--taste-amber); background: none; border: 2px solid currentColor; border-radius: 4px; padding: 3px 6px; cursor: pointer; text-shadow: var(--taste-glow); }
+    .pause:hover { background: var(--taste-amber); color: var(--taste-ground); text-shadow: none; }
+    .pause:focus-visible { outline: 2px solid var(--taste-amber); outline-offset: 3px; }
+  </style>
+  <div class="slab" role="img" aria-label="A red warning slab: WARNING, BLOCKED, MERGE REQUEST, BRANCH-07">
+    <div class="banner"><i class="bar"></i><span>WARNING</span><i class="bar"></i></div>
+    <svg class="chev l" viewBox="0 0 70 211" aria-hidden="true"><polygon points="70,0 70,62 26,105 70,148 70,211 0,105" fill="currentColor"/></svg>
+    <div class="frame"><span class="word">BLOCKED</span></div>
+    <svg class="chev r" viewBox="0 0 70 211" aria-hidden="true"><polygon points="70,0 70,62 26,105 70,148 70,211 0,105" fill="currentColor"/></svg>
+    <i class="rule"></i>
+    <div class="sub">MERGE REQUEST</div>
+    <div class="sub2"><i class="bar"></i><span>BRANCH-07</span><i class="bar"></i></div>
+  </div>
+  <button class="pause" type="button">Pause</button>
+</template>
+<script>
+  taste.setup('signature', (root) => {
+    const slab = root.querySelector('.slab'), btn = root.querySelector('.pause')
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) { btn.hidden = true; return }
+    let paused = false, step = 6
+    // six hard cuts at 250ms (three blinks), then hold lit for 2.5s
+    const id = setInterval(() => {
+      if (paused) return
+      step = (step + 1) % 16
+      slab.classList.toggle('off', step < 6 && step % 2 === 1)
+    }, 250)
+    btn.addEventListener('click', () => { paused = !paused; btn.textContent = paused ? 'Play' : 'Pause'; slab.classList.remove('off') })
+    return () => clearInterval(id)
+  })
+</script>
+
+<template id="tag" data-name="Tag · framed label button, every state" data-w="600">
+  <style>
+    :host { display: block; background: var(--taste-ground); font-family: var(--taste-sans); }
+    .grid { display: grid; grid-template-columns: 70px repeat(5, auto); justify-content: start; justify-items: start; gap: 14px 16px; padding: 24px; align-items: center; }
+    .label { font: 500 12px/12px var(--taste-sans); letter-spacing: .06em; text-transform: uppercase; color: var(--taste-orange); }
+    button { font: 600 20px/1 var(--taste-sans); text-transform: uppercase; letter-spacing: .02em; background: none; color: var(--c); border: 2px solid var(--c); border-radius: 4px; padding: .14em .3em .1em; cursor: pointer; text-shadow: var(--taste-glow); box-shadow: 0 0 8px color-mix(in srgb, var(--c) 40%, transparent), inset 0 0 6px color-mix(in srgb, var(--c) 25%, transparent); }
+    .amber { --c: var(--taste-amber); } .green { --c: var(--taste-green); } .red { --c: var(--taste-red); }
+    button:hover, button.is-hover { background: var(--c); color: var(--taste-ground); text-shadow: none; }
+    button:active, button.is-press { background: var(--taste-red); border-color: var(--taste-red); color: var(--taste-red-ink); text-shadow: none; }
+    button:focus-visible, button.is-focus { outline: 2px solid var(--c); outline-offset: 3px; }
+    button:disabled { --c: #5a2e08; text-shadow: none; box-shadow: none; cursor: default; }
+    .green:disabled { --c: #173a1c; }
+    .red:disabled { --c: #4a0804; }
+  </style>
+  <div class="grid">
+    <span></span><span class="label">rest</span><span class="label">hover</span><span class="label">press</span><span class="label">focus</span><span class="label">off</span>
+    <span class="label">command</span>
+    <button class="amber" type="button">Build</button><button class="amber is-hover" type="button">Build</button><button class="amber is-press" type="button">Build</button><button class="amber is-focus" type="button">Build</button><button class="amber" type="button" disabled>Build</button>
+    <span class="label">data</span>
+    <button class="green" type="button">Stage</button><button class="green is-hover" type="button">Stage</button><button class="green is-press" type="button">Stage</button><button class="green is-focus" type="button">Stage</button><button class="green" type="button" disabled>Stage</button>
+    <span class="label">alarm</span>
+    <button class="red" type="button">Discard</button><button class="red is-hover" type="button">Discard</button><button class="red is-press" type="button">Discard</button><button class="red is-focus" type="button">Discard</button><button class="red" type="button" disabled>Discard</button>
+  </div>
+</template>
+
+<template id="readout" data-name="List · readout rows, selected and modified" data-w="520">
+  <style>
+    :host { display: block; background: var(--taste-ground); font-family: var(--taste-sans); color: var(--taste-green); }
+    .wrap { padding: 22px; display: grid; grid-template-columns: 74px 1fr; gap: 0 10px; }
+    .title { grid-column: 1 / -1; justify-self: start; margin-bottom: 8px; font: 600 26px/1 var(--taste-sans); text-transform: uppercase; color: var(--taste-amber); border: 2px solid currentColor; border-radius: 4px; padding: .12em .3em .08em; text-shadow: var(--taste-glow); }
+    .sub { grid-column: 1 / -1; margin-bottom: 10px; font: 500 15px/17px var(--taste-sans); text-transform: uppercase; color: var(--taste-orange); text-shadow: var(--taste-glow); }
+    .side { text-align: right; font: 600 17px/20px var(--taste-sans); text-transform: uppercase; color: var(--taste-orange); text-shadow: var(--taste-glow); padding-top: 2px; }
+    .list { border: 1px solid rgb(224 26 6 / .7); border-width: 1px 1px; }
+    .r { display: grid; grid-template-columns: 96px 1fr 54px 40px; font: 500 17px/20px var(--taste-sans); text-transform: uppercase; padding: 0 6px; text-shadow: var(--taste-glow); cursor: default; }
+    .r + .r { border-top: 1px solid rgb(224 26 6 / .35); }
+    .r span:nth-child(3) { text-align: right; }
+    .r:hover { background: rgb(78 232 148 / .12); }
+    .dim { color: var(--taste-green-dim); text-shadow: none; }
+    .sel { background: var(--taste-green); color: var(--taste-ground); text-shadow: none; }
+    .sel:hover { background: var(--taste-green); }
+    .mod { justify-self: end; align-self: center; font: 600 13px/1 var(--taste-sans); color: var(--taste-red); border: 1px solid currentColor; border-radius: 3px; padding: 1px 3px 0; text-shadow: var(--taste-glow); }
+    .sel .mod { color: var(--taste-red-ink); }
+  </style>
+  <div class="wrap">
+    <div class="title">Open buffers</div>
+    <div class="sub">Workspace : 5ed / src · 9 buffers · 2 modified</div>
+    <div class="side">Active<br>panes</div>
+    <div class="list">
+      <div class="r"><span>Buffer 0120</span><span>app/view.cpp</span><span>1 204</span><span></span></div>
+      <div class="r"><span>Buffer 0121</span><span>app/view.h</span><span>188</span><span></span></div>
+      <div class="r sel"><span>Buffer 0126</span><span>app/draw.cpp</span><span>2 391</span><span class="mod">Mod</span></div>
+      <div class="r"><span>Buffer 0128</span><span>platform/wayland.cpp</span><span>3 017</span><span class="mod">Mod</span></div>
+      <div class="r"><span>Buffer 0129</span><span>base/arena.h</span><span>412</span><span></span></div>
+      <div class="r dim"><span>Buffer 0133</span><span>*messages*</span><span>64</span><span></span></div>
+      <div class="r dim"><span>Buffer 0135</span><span>*scratch*</span><span>0</span><span></span></div>
+    </div>
+  </div>
+</template>
+
+<template id="counter" data-name="Counter · seven-segment timer and mode strip" data-w="620">
+  <style>
+    :host { display: block; background: var(--taste-ground); font-family: var(--taste-sans); color: var(--taste-amber); }
+    .wrap { padding: 22px 24px; }
+    .head { display: flex; align-items: flex-start; justify-content: space-between; }
+    .micro { font: 500 13px/14px var(--taste-sans); letter-spacing: .06em; text-transform: uppercase; color: var(--taste-orange); text-shadow: var(--taste-glow); }
+    .stamp { display: flex; align-items: stretch; border: 2px solid currentColor; border-radius: 4px; text-shadow: var(--taste-glow); }
+    .stamp b { font: 700 30px/1 var(--taste-sans); padding: 4px 8px 2px; text-transform: uppercase; }
+    .stamp i { width: 44px; background: repeating-linear-gradient(-45deg, var(--taste-red) 0 8px, transparent 8px 16px); border-left: 2px solid currentColor; }
+    .digits { display: flex; align-items: flex-end; gap: 6px; margin: 8px 0 18px; filter: drop-shadow(0 0 2px var(--taste-amber)) drop-shadow(0 0 8px rgb(246 140 9 / .5)); }
+    .digits svg { height: 120px; width: auto; }
+    .strip { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; padding: 8px; border: 2px solid rgb(78 232 148 / .6); }
+    .strip span { font: 700 18px/1 var(--taste-sans); text-transform: uppercase; text-align: center; padding: 5px 0 3px; color: var(--taste-green); border: 1px solid rgb(78 232 148 / .5); text-shadow: var(--taste-glow); }
+    .strip .on { background: var(--taste-red); border-color: var(--taste-red); color: var(--taste-red-ink); text-shadow: none; }
+    .pause { float: right; margin-top: 10px; font: 600 13px/1 var(--taste-sans); letter-spacing: .06em; text-transform: uppercase; color: var(--taste-amber); background: none; border: 2px solid currentColor; border-radius: 4px; padding: 3px 6px; cursor: pointer; }
+    .pause:hover { background: var(--taste-amber); color: var(--taste-ground); }
+    .pause:focus-visible { outline: 2px solid var(--taste-amber); outline-offset: 3px; }
+  </style>
+  <div class="wrap">
+    <div class="head"><div class="micro">Build time remaining:<br>full rebuild, release</div><div class="stamp"><b>Local</b><i></i></div></div>
+    <div class="digits" aria-label="Time remaining"></div>
+    <div class="strip"><span>Idle</span><span>Build</span><span class="on">Test</span><span>Ship</span></div>
+    <button class="pause" type="button">Pause</button>
+  </div>
+</template>
+<script>
+  taste.setup('counter', (root) => {
+    const box = root.querySelector('.digits'), btn = root.querySelector('.pause')
+    const SEG = { 0:'abcdef',1:'bc',2:'abged',3:'abgcd',4:'fgbc',5:'afgcd',6:'afgedc',7:'abc',8:'abcdefg',9:'abcdfg' }
+    const P = { a:'9,2 47,2 41,9 15,9', b:'49,4 49,38 43,34 43,11', c:'49,42 49,76 43,69 43,46', d:'9,78 47,78 41,71 15,71',
+                e:'7,42 13,46 13,69 7,76', f:'7,4 13,11 13,34 7,38', g:'9,40 15,36 41,36 47,40 41,44 15,44' }
+    const digit = (n) => `<svg viewBox="0 0 56 80" aria-hidden="true"><g transform="skewX(-8) translate(6 0)">${
+      Object.keys(P).map(k => `<polygon points="${P[k]}" fill="${SEG[n].includes(k) ? '#f68c09' : 'rgba(246,140,9,.07)'}"/>`).join('')}</g></svg>`
+    const colon = `<svg viewBox="0 0 16 80" aria-hidden="true" style="height:120px"><rect x="6" y="24" width="6" height="6" fill="#f68c09"/><rect x="3" y="52" width="6" height="6" fill="#f68c09"/></svg>`
+    let t = 4 * 6000 + 59 * 100 + 87 // m:ss:cc in centiseconds
+    const draw = () => {
+      const m = Math.floor(t / 6000), s = Math.floor(t / 100) % 60, c = t % 100
+      box.innerHTML = digit(m) + colon + digit(Math.floor(s / 10)) + digit(s % 10) + colon + digit(Math.floor(c / 10)) + digit(c % 10)
+    }
+    draw()
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) { btn.hidden = true; return }
+    let paused = false
+    const id = setInterval(() => { if (paused) return; t = t > 0 ? t - 7 : 4 * 6000 + 59 * 100 + 87; draw() }, 70)
+    btn.addEventListener('click', () => { paused = !paused; btn.textContent = paused ? 'Play' : 'Pause' })
+    return () => clearInterval(id)
+  })
+</script>
+
+<template id="meter" data-name="Meter · pass bars, green to red" data-w="460">
+  <style>
+    :host { display: block; background: var(--taste-ground); font-family: var(--taste-sans); }
+    .wrap { position: relative; padding: 20px 24px; display: grid; grid-template-columns: 64px 1fr; row-gap: 0; }
+    .spine { position: absolute; top: 0; bottom: 0; left: 172px; width: 4px; background: var(--taste-orange); box-shadow: 0 0 3px var(--taste-orange), 0 0 12px rgb(234 97 9 / .6); }
+    .l { font: 600 16px/34px var(--taste-sans); letter-spacing: .02em; text-transform: uppercase; color: var(--taste-orange); text-shadow: var(--taste-glow); }
+    .b { position: relative; align-self: center; height: 18px; border-radius: 3px; }
+    .pass { background: var(--taste-green); box-shadow: 0 0 6px rgb(78 232 148 / .6); }
+    .fail { background: var(--taste-red); box-shadow: 0 0 8px rgb(224 26 6 / .7); }
+  </style>
+  <div class="wrap">
+    <i class="spine"></i>
+    <span class="l">Pass 08</span><i class="b pass" style="width:96%"></i>
+    <span class="l">Pass 09</span><i class="b pass" style="width:96%"></i>
+    <span class="l">Pass 10</span><i class="b pass" style="width:96%"></i>
+    <span class="l">Pass 11</span><i class="b pass" style="width:96%"></i>
+    <span class="l">Pass 12</span><i class="b pass" style="width:96%"></i>
+    <span class="l">Pass 13</span><i class="b fail" style="width:96%"></i>
+    <span class="l">Pass 14</span><i class="b fail" style="width:96%"></i>
+  </div>
+</template>
+
+<template id="hex-field" data-name="Field · hex grid with lit cells" data-w="520" data-h="300">
+  <style>
+    :host { display: block; position: relative; height: 100%; background: var(--taste-field); overflow: hidden; font-family: var(--taste-sans); }
+    canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+    .tag { position: absolute; font: 600 18px/1 var(--taste-sans); text-transform: uppercase; color: var(--taste-orange); border: 2px solid currentColor; border-radius: 4px; padding: 3px 6px 1px; background: rgb(52 0 1 / .8); text-shadow: var(--taste-glow); }
+    .t1 { left: 22px; top: 20px; } .t2 { right: 22px; bottom: 20px; font-size: 26px; text-align: right; }
+    .t2 small { display: block; font: 500 12px/14px var(--taste-sans); letter-spacing: .06em; }
+  </style>
+  <canvas></canvas>
+  <div class="tag t1">Sector D-17 · symbol index</div>
+  <div class="tag t2">Stale entries<small>Indexer : 3 of 4 threads</small></div>
+</template>
+<script>
+  taste.setup('hex-field', (root) => {
+    const cv = root.querySelector('canvas'), cx = cv.getContext('2d')
+    const draw = () => {
+      const w = cv.clientWidth, h = cv.clientHeight, d = devicePixelRatio || 1
+      cv.width = w * d; cv.height = h * d; cx.setTransform(d, 0, 0, d, 0, 0)
+      const r = 9, hw = Math.sqrt(3) * r
+      let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647
+      for (let row = 0, y = 0; y < h + r; row++, y = row * r * 1.5) {
+        for (let x = (row % 2) * hw / 2; x < w + hw; x += hw) {
+          cx.beginPath()
+          for (let k = 0; k < 6; k++) { const a = Math.PI / 3 * k + Math.PI / 6; cx.lineTo(x + r * Math.cos(a), y + r * Math.sin(a)) }
+          cx.closePath()
+          const dx = (x - w * .45) / w, dy = (y - h * .55) / h, inBlob = dx * dx * 1.6 + dy * dy < .07
+          if (inBlob && rnd() < .85) { cx.fillStyle = rnd() < .8 ? '#e01a06' : '#ea6109'; cx.fill() }
+          else if (rnd() < .03) { cx.fillStyle = '#4ee894'; cx.fill() }
+          cx.strokeStyle = 'rgba(234,97,9,.45)'; cx.lineWidth = 1; cx.stroke()
+        }
+      }
+    }
+    const ro = new ResizeObserver(draw); ro.observe(cv)
+    return () => ro.disconnect()
+  })
+</script>
+
+<template id="marks" data-name="Corners · frames, rules, hazard bands and glow" data-w="600">
+  <style>
+    :host { display: block; background: var(--taste-ground); font-family: var(--taste-sans); }
+    .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; padding: 22px; }
+    .tile { height: 104px; position: relative; display: grid; place-items: center; color: var(--taste-amber); }
+    .cap { position: absolute; left: 0; bottom: -2px; font: 500 12px/12px var(--taste-sans); letter-spacing: .06em; text-transform: uppercase; color: var(--taste-green); }
+    .f1 { width: 80%; height: 54px; border: 2px solid currentColor; border-radius: 4px; box-shadow: 0 0 8px rgb(246 140 9 / .4), inset 0 0 6px rgb(246 140 9 / .25); margin-bottom: 14px; }
+    .f2 { width: 80%; height: 54px; border: 2px solid currentColor; border-radius: 4px; outline: 1px solid currentColor; outline-offset: 3px; margin-bottom: 14px; }
+    .haz { width: 100%; height: 40px; background: repeating-linear-gradient(-45deg, var(--taste-red) 0 12px, var(--taste-ground) 12px 24px); margin-bottom: 14px; }
+    .hazy { width: 100%; height: 40px; background: repeating-linear-gradient(-45deg, var(--taste-amber) 0 12px, var(--taste-ground) 12px 24px); margin-bottom: 14px; }
+    .ruler { width: 100%; height: 50px; margin-bottom: 14px; position: relative; border-bottom: 2px solid currentColor; background: repeating-linear-gradient(90deg, currentColor 0 1px, transparent 1px 10px) bottom / 100% 8px no-repeat; }
+    .ruler span { position: absolute; bottom: 12px; font: 500 12px/1 var(--taste-sans); transform: translateX(-50%); text-shadow: var(--taste-glow); }
+    .cross { width: 100%; height: 70px; margin-bottom: 14px; }
+    .cross svg { width: 100%; height: 100%; filter: drop-shadow(0 0 3px #4ee894); }
+  </style>
+  <div class="grid">
+    <div class="tile"><i class="f1"></i><span class="cap">frame · 2px · r4 · glow</span></div>
+    <div class="tile"><i class="f2"></i><span class="cap">double frame · focus</span></div>
+    <div class="tile"><i class="haz"></i><span class="cap">hazard · 45° · 1:1 · red</span></div>
+    <div class="tile"><div class="ruler"><span style="left:10%">−2</span><span style="left:30%">−1</span><span style="left:50%">±0</span><span style="left:70%">+1</span><span style="left:90%">+2</span></div><span class="cap">tick ruler · 10px</span></div>
+    <div class="tile"><div class="cross"><svg viewBox="0 0 160 70" aria-hidden="true"><g stroke="#4ee894" stroke-width="2"><path d="M20 20h12M26 14v12M80 20h12M86 14v12M140 20h12M146 14v12M20 52h12M26 46v12M80 52h12M86 46v12M140 52h12M146 46v12"/></g></svg></div><span class="cap">plus marks · grid of 60</span></div>
+    <div class="tile"><i class="hazy"></i><span class="cap">hazard · amber · caution</span></div>
+  </div>
+</template>
+
+<template id="motion" data-name="Motion · rows cut in, tag blinks" data-w="460" data-h="260">
+  <style>
+    :host { display: block; position: relative; height: 100%; background: var(--taste-ground); font-family: var(--taste-sans); color: var(--taste-green); }
+    .wrap { padding: 20px 22px; }
+    .tag { display: inline-block; font: 600 20px/1 var(--taste-sans); text-transform: uppercase; color: var(--taste-red); border: 2px solid currentColor; border-radius: 4px; padding: 3px 6px 1px; text-shadow: var(--taste-glow); margin-bottom: 10px; }
+    .tag.off { visibility: hidden; }
+    .r { font: 500 17px/20px var(--taste-sans); text-transform: uppercase; text-shadow: var(--taste-glow); visibility: hidden; border-top: 1px solid rgb(224 26 6 / .35); }
+    .r.on { visibility: visible; }
+    .pause { position: absolute; right: 12px; bottom: 12px; font: 600 13px/1 var(--taste-sans); letter-spacing: .06em; text-transform: uppercase; color: var(--taste-amber); background: none; border: 2px solid currentColor; border-radius: 4px; padding: 3px 6px; cursor: pointer; }
+    .pause:hover { background: var(--taste-amber); color: var(--taste-ground); }
+    .pause:focus-visible { outline: 2px solid var(--taste-amber); outline-offset: 3px; }
+  </style>
+  <div class="wrap">
+    <div class="tag">Compiler error</div>
+    <div class="r">draw.cpp 0412 : expected ';' before '}'</div>
+    <div class="r">draw.cpp 0418 : 'pane' was not declared</div>
+    <div class="r">view.cpp 1022 : unused variable 'w'</div>
+    <div class="r">view.cpp 1180 : narrowing conversion</div>
+    <div class="r">arena.h 0090 : comparison of signed</div>
+    <div class="r">4 errors · 1 warning · 3.81 sec</div>
+  </div>
+  <button class="pause" type="button">Pause</button>
+</template>
+<script>
+  taste.setup('motion', (root) => {
+    const rows = [...root.querySelectorAll('.r')], tag = root.querySelector('.tag'), btn = root.querySelector('.pause')
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) { rows.forEach(r => r.classList.add('on')); btn.hidden = true; return }
+    let paused = false, t = 0
+    // 40ms ticks: rows cut in one per tick, tag blinks every 250ms (≈6 ticks), hold, cut out
+    const id = setInterval(() => {
+      if (paused) return
+      t = (t + 1) % 120
+      rows.forEach((r, i) => r.classList.toggle('on', t > 4 + i && t < 100))
+      tag.classList.toggle('off', Math.floor(t / 6) % 2 === 1 && t < 48)
+    }, 40)
+    btn.addEventListener('click', () => { paused = !paused; btn.textContent = paused ? 'Play' : 'Pause' })
+    return () => clearInterval(id)
+  })
+</script>
+
+<template id="application" data-name="Application · 5ed editor pane with status line" data-w="640">
+  <style>
+    :host { display: block; background: var(--taste-ground); font-family: var(--taste-sans); color: var(--taste-green); }
+    .pane { border: 2px solid rgb(246 140 9 / .6); margin: 18px; }
+    .tabs { display: flex; gap: 6px; align-items: center; padding: 6px 8px; border-bottom: 2px solid rgb(246 140 9 / .6); }
+    .tab { font: 600 16px/1 var(--taste-sans); text-transform: uppercase; color: var(--taste-amber); border: 2px solid currentColor; border-radius: 4px; padding: 3px 6px 1px; text-shadow: var(--taste-glow); }
+    .tab.on { background: var(--taste-amber); color: var(--taste-ground); text-shadow: none; }
+    .tab.dim { color: #7a4405; text-shadow: none; }
+    .tabs .live { margin-left: auto; font: 500 12px/1 var(--taste-sans); letter-spacing: .06em; text-transform: uppercase; color: var(--taste-orange); }
+    .code { display: grid; grid-template-columns: 44px 1fr; font: 400 14px/20px var(--taste-mono); font-stretch: 75%; padding: 8px 0; }
+    .ln { text-align: right; padding-right: 8px; color: #7a4405; border-right: 1px solid rgb(224 26 6 / .5); white-space: pre; }
+    .ln b { color: var(--taste-amber); font-weight: 400; text-shadow: var(--taste-glow); }
+    pre { margin: 0; padding-left: 10px; white-space: pre; text-shadow: var(--taste-glow); overflow: hidden; }
+    .cur { background: rgb(78 232 148 / .1); display: inline-block; width: 100%; }
+    .k { color: var(--taste-amber); font-weight: 700; } .ty { color: var(--taste-blue); } .s { color: var(--taste-orange); }
+    .c { color: var(--taste-green-dim); text-shadow: none; } .n { color: var(--taste-red); }
+    .caret { background: var(--taste-amber); color: var(--taste-ground); text-shadow: none; }
+    .err { text-decoration: underline wavy var(--taste-red); text-underline-offset: 3px; }
+    .status { display: flex; align-items: stretch; border-top: 2px solid rgb(246 140 9 / .6); }
+    .status span { font: 600 15px/1 var(--taste-sans); text-transform: uppercase; padding: 6px 8px 4px; color: var(--taste-amber); border-right: 1px solid rgb(246 140 9 / .4); text-shadow: var(--taste-glow); }
+    .status .mode { background: var(--taste-green); color: var(--taste-ground); text-shadow: none; }
+    .status .grow { flex: 1; color: var(--taste-green); font-weight: 500; }
+    .status .alarm { background: var(--taste-red); color: var(--taste-red-ink); text-shadow: none; border: 0; font-weight: 800; }
+  </style>
+  <div class="pane">
+    <div class="tabs"><span class="tab on">draw.cpp</span><span class="tab">view.h</span><span class="tab dim">arena.h</span><span class="live">Disk watch : live</span></div>
+    <div class="code">
+      <div class="ln">408
+409
+410
+411
+<b>412</b>
+413
+414</div>
+<pre><span class="c">// Draws one pane: frame, then lines, then the caret.</span>
+<span class="k">static</span> <span class="ty">void</span> draw_pane(<span class="ty">Render</span> *r, <span class="ty">Pane</span> *p) {
+    <span class="ty">i32</span> top = p-&gt;scroll_line;
+    draw_frame(r, p-&gt;rect, <span class="n">2</span>);
+<span class="cur">    draw_lines(r, p, top, <span class="s">"src"</span>)<span class="caret err">}</span></span>
+    <span class="k">if</span> (p-&gt;has_focus) draw_caret(r, p);
+}</pre>
+    </div>
+    <div class="status"><span class="mode">Normal</span><span>main ↑2</span><span class="grow">Ln 412 : 37 · C++ · UTF-8</span><span class="alarm">1 Error</span></div>
+  </div>
+</template>
+
+</body>
+</html>

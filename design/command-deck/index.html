@@ -1,0 +1,387 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>5ed · Command deck mockups</title>
+<style>
+@font-face { font-family: "Barlow Condensed"; src: url("../../taste/command-deck/fonts/barlow-condensed-500.woff2") format("woff2"); font-weight: 500; font-display: block; }
+@font-face { font-family: "Barlow Condensed"; src: url("../../taste/command-deck/fonts/barlow-condensed-600.woff2") format("woff2"); font-weight: 600; font-display: block; }
+@font-face { font-family: "Barlow Condensed"; src: url("../../taste/command-deck/fonts/barlow-condensed-700.woff2") format("woff2"); font-weight: 700; font-display: block; }
+@font-face { font-family: "Barlow Condensed"; src: url("../../taste/command-deck/fonts/barlow-condensed-800.woff2") format("woff2"); font-weight: 800; font-display: block; }
+@font-face { font-family: "Martian Mono"; src: url("../../taste/command-deck/fonts/martian-mono.woff2") format("woff2"); font-weight: 100 800; font-stretch: 75% 112.5%; font-display: block; }
+:root { --canvas: #141414; --canvas-ink: #8a8a8a; --canvas-ink-strong: #ededed; --canvas-panel: rgba(28,28,28,.92); --canvas-line: rgba(255,255,255,.1); }
+</style>
+<script src="canvas.js"></script>
+<script>
+// A small C++ highlighter for the mockups. Markers in the source:
+// «x» caret on x · ‹…› error underline · ⟨…⟩ text fading in · ⁅…⁆ text being erased
+window.deck = (() => {
+  const KW = new Set('for if else return break continue while do switch case constexpr static_cast const static struct class namespace template typename auto true false nullptr'.split(' '))
+  const TY = new Set('void int unsigned char bool float double size_t string string_view Example i32'.split(' '))
+  const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  const line = (src) => {
+    if (/^\s*#/.test(src)) {
+      const m = src.match(/^(\s*#\w+)(.*)$/)
+      return `<span class="pp">${esc(m[1])}</span><span class="s">${esc(m[2])}</span>`
+    }
+    let out = '', i = 0
+    while (i < src.length) {
+      const r = src.slice(i)
+      let m
+      if (r.startsWith('//')) { out += `<span class="c">${esc(r)}</span>`; break }
+      if ((m = r.match(/^"(\\.|[^"\\])*"|^'(\\.|[^'\\])*'/))) { out += `<span class="s">${esc(m[0])}</span>`; i += m[0].length; continue }
+      if ((m = r.match(/^\d+(\.\d+)?/))) { out += `<span class="n">${m[0]}</span>`; i += m[0].length; continue }
+      if ((m = r.match(/^[A-Za-z_]\w*/))) {
+        const w = m[0]
+        out += KW.has(w) ? `<span class="k">${w}</span>` : TY.has(w) ? `<span class="ty">${w}</span>` : w
+        i += w.length; continue
+      }
+      out += esc(r[0]); i += 1
+    }
+    return out
+  }
+  const marks = (h) => h.replace(/«(.)»/g, '<span class="caret">$1</span>').replace(/‹/g, '<span class="err">').replace(/›/g, '</span>')
+                        .replace(/⟨/g, '<span class="fade">').replace(/⟩/g, '</span>').replace(/⁅/g, '<span class="gone">').replace(/⁆/g, '</span>')
+  // fill(root, '.code', src, { start: 1, cur: 6, flag: { 13: 'i' }, plain: false })
+  const fill = (root, sel, src, o = {}) => {
+    const box = root.querySelector(sel), start = o.start || 1
+    const lines = src.replace(/^\n/, '').split('\n')
+    box.querySelector('.ln').innerHTML = lines.map((_, k) => {
+      const n = start + k, f = o.flag && o.flag[n]
+      return f === 'i' ? `<i>!${n}</i>` : n === o.cur ? `<b>${n}</b>` : String(n)
+    }).join('\n')
+    box.querySelector('pre').innerHTML = lines.map((l, k) => {
+      const body = marks(o.plain ? esc(l) : line(l)) || ' '
+      return `<span class="cl${start + k === o.cur ? ' cur' : ''}">${body}</span>`
+    }).join('')
+  }
+  const slug = `
+#include "slug.hpp"
+
+#include <cctype>
+
+std::string make_slug(std::string_view title)
+«{»
+    std::string result;
+    constexpr std::size_t max_length = 64;
+    result.reserve(max_length);
+
+    for (unsigned char ch : title) {
+        if (result.size() == max_length) {
+            break;
+        }
+
+        if (std::isalnum(ch)) {
+            result.push_back(
+                static_cast<char>(std::tolower(ch)));
+        } else if (!result.empty() && result.back() != '-') {
+            result.push_back('-');
+        }
+    }
+
+    if (!result.empty() && result.back() == '-') {
+        result.pop_back();
+    }
+
+    return result;
+}`
+  const test = `
+#include "slug.hpp"
+
+#include <cassert>
+#include <iostream>
+#include <string_view>
+
+struct Example {
+    std::string_view title;
+    std::string_view expected;
+};
+
+int main()
+{
+    constexpr Example cases[] = {
+        {"Hello World", "hello-world"},
+        {"5ed Release Notes", "5ed-release-notes"},
+        {"  Split panes  ", "split-panes"},
+        {"One / Two", "one-two"},
+        {"...", ""},
+        {"", ""},
+    };
+
+    for (const auto& example : cases) {
+        assert(make_slug(example.title) == example.expected);
+        std::cout << "PASS  \\"" << example.title
+            << "\\" -> \\"" << example.expected << "\\"\\n";
+    }
+}`
+  return { fill, slug, test }
+})()
+</script>
+</head>
+<body>
+<!--
+5ed · Command deck mockups
+Built from taste/command-deck (values, rules and pieces). Five screens at 1280×800, the window as 5ed draws it.
+Interface text is Barlow Condensed caps; anything the user owns (file names, branches, commits, code) keeps its case.
+Code ink: full green #4ee894 (the softer ink was tried and dropped).
+Key hints: the bottom row always shows the keys of whatever has the focus (editor, git panel, agent pane, lister,
+  build panel) and changes the moment the focus moves; at most 8 on the left, help and close on the right.
+Failed builds: no red slab (too loud for something that happens many times a day); an outlined red tag and a thin red rule.
+Needs in 5ed: a second face for the chrome (today one mono face draws everything) and a glow pass for lit text.
+-->
+
+<template id="editor" data-name="Screen 1 · editor, two panels" data-w="1280" data-h="800">
+  <link rel="stylesheet" href="screens.css">
+  <div class="win">
+    <div class="title">
+      <span class="tag fill">5ed</span><span class="tag green" style="text-transform:none">slugkit</span><span class="micro">~/code/slugkit · 2 panels · 4 buffers</span>
+      <span class="grow"></span><span class="micro g">Disk watch : live</span><span class="wbtn">–</span><span class="wbtn">□</span><span class="wbtn x">×</span>
+    </div>
+    <div class="panels">
+      <div class="panel active">
+        <div class="fbar"><span class="tag fill" style="text-transform:none">slug.cpp</span><span class="micro">C++ · LF · UTF-8</span><span class="grow"></span><span class="tag red sm">Mod</span></div>
+        <div class="code a"><div class="ln"></div><pre></pre></div>
+        <div class="sbar"><span class="mode">Normal</span><span style="text-transform:none">slug-limit ↑1</span><span class="grow">Row 6 : Col 1 · 29 lines</span></div>
+      </div>
+      <div class="panel">
+        <div class="fbar"><span class="tag fill" style="text-transform:none">slug_test.cpp</span><span class="micro">C++ · LF · UTF-8</span><span class="grow"></span></div>
+        <div class="code b"><div class="ln"></div><pre></pre></div>
+        <div class="sbar"><span style="text-transform:none">slug-limit ↑1</span><span class="grow">Row 1 : Col 1 · 28 lines</span></div>
+      </div>
+    </div>
+    <div class="keys"><span><kbd>Alt X</kbd>Commands</span><span><kbd>Ctrl O</kbd>Open</span><span><kbd>Ctrl I</kbd>Buffers</span><span><kbd>Ctrl ,</kbd>Next panel</span><span><kbd>Alt G</kbd>Git</span><span><kbd>F5</kbd>Build</span><span class="grow"></span><span class="micro">Theme : command deck</span></div>
+  </div>
+</template>
+<script>
+  taste.setup('editor', (root) => {
+    deck.fill(root, '.code.a', deck.slug, { cur: 6 })
+    deck.fill(root, '.code.b', deck.test.replace('#include "slug.hpp"', '#include "slug.hpp"'), {})
+  })
+</script>
+
+<template id="git" data-name="Screen 2 · git panel, files and diff" data-w="1280" data-h="800">
+  <link rel="stylesheet" href="screens.css">
+  <style>
+    .gitgrid { display: grid; grid-template-columns: 420px 1fr; min-height: 0; }
+    .left { display: grid; grid-template-rows: auto 1fr auto auto auto; padding-bottom: 8px; min-height: 0; }
+    .right { display: grid; grid-template-rows: 1fr 140px; border-left: 2px solid var(--rule); padding-bottom: 8px; min-height: 0; }
+    .diff { overflow: hidden; font: 400 14px/20px var(--mono); font-stretch: 75%; white-space: pre; text-shadow: var(--glow-soft); }
+    .diff .h { color: var(--orange); } .diff .at { color: var(--blue); } .diff .add { color: var(--green); background: rgb(78 232 148 / .07); display: block; }
+    .diff .ctx { color: var(--green-dim); text-shadow: none; } .diff .del { color: var(--red); display: block; }
+    .log { font: 500 15px/19px var(--sans); color: var(--green-dim); }
+    .log b { color: var(--amber); font-weight: 600; }
+    .conf { display: flex; gap: 8px; align-items: center; margin-top: 4px; }
+  </style>
+  <div class="win">
+    <div class="title">
+      <span class="tag fill">5ed</span><span class="tag green" style="text-transform:none">slugkit</span><span class="micro">Git · slug-limit · 2 changed</span>
+      <span class="grow"></span><span class="wbtn">–</span><span class="wbtn">□</span><span class="wbtn x">×</span>
+    </div>
+    <div class="gitgrid">
+      <div class="left">
+        <div class="box"><span class="tag sm">1 · Status</span>
+          <div class="rows"><div><span>slugkit</span><span class="a">→</span><b>slug-limit</b><span class="o">↑1 ↓0</span></div></div>
+        </div>
+        <div class="box on"><span class="tag sm fill">2 · Files</span><span class="micro count">2 of 2</span>
+          <div class="rows">
+            <div><b>M&nbsp;</b><span>README.md</span><span class="micro g" style="margin-left:auto">Staged</span></div>
+            <div class="sel"><b class="r">&nbsp;M</b><span>slug.cpp</span></div>
+          </div>
+        </div>
+        <div class="box"><span class="tag sm">3 · Branches</span><span class="micro count">1 of 3</span>
+          <div class="rows"><div><b>slug-limit</b><span class="micro g">Head</span></div><div class="dimr">docs/examples</div><div class="dimr">main</div></div>
+        </div>
+        <div class="box"><span class="tag sm">4 · Commits</span><span class="micro count">1 of 4</span>
+          <div class="rows">
+            <div><span class="bl">38078fb</span><span class="a">head</span><span>Document the slug limit</span></div>
+            <div><span class="bl">e0968f9</span><span class="dimr">main</span><span>Add a one-line example</span></div>
+            <div><span class="bl">5626373</span><span>Cover punctuation and empty input</span></div>
+            <div><span class="bl">77be912</span><span>Add title-to-slug conversion</span></div>
+          </div>
+        </div>
+        <div class="box"><span class="tag sm">5 · Stash</span><div class="rows"><div class="dimr">No stashes</div></div></div>
+      </div>
+      <div class="right">
+        <div class="box"><span class="tag sm">Diff · unstaged · slug.cpp</span><span class="micro count">+6 −0</span>
+<div class="diff"><span class="h">diff --git a/slug.cpp b/slug.cpp
+index 9cc6cd2..e5693bc 100644
+--- a/slug.cpp
++++ b/slug.cpp</span>
+<span class="at">@@ -5,8 +5,14 @@</span>
+<span class="ctx"> std::string make_slug(std::string_view title)
+ {
+     std::string result;</span>
+<span class="add">+    constexpr std::size_t max_length = 64;</span><span class="add">+    result.reserve(max_length);</span>
+<span class="ctx">     for (unsigned char ch : title) {</span>
+<span class="add">+        if (result.size() == max_length) {</span><span class="add">+            break;</span><span class="add">+        }</span><span class="add">+</span><span class="ctx">         if (std::isalnum(ch)) {
+             result.push_back(
+                 static_cast&lt;char&gt;(std::tolower(ch)));</span></div>
+        </div>
+        <div class="box"><span class="tag sm">Command log</span>
+          <div class="log"><b>13:42:07</b> &nbsp;git status --porcelain=v2 --branch<br><b>13:42:07</b> &nbsp;git diff -- slug.cpp<br><b>13:41:55</b> &nbsp;git add -- README.md</div>
+        </div>
+      </div>
+    </div>
+    <div class="keys"><span><kbd>Space</kbd>Stage</span><span><kbd>A</kbd>All</span><span><kbd>C</kbd>Commit</span><span><kbd>Shift A</kbd>Amend</span><span><kbd>D</kbd>Discard</span><span><kbd>I</kbd>Ignore</span><span><kbd>Enter</kbd>Lines</span><span><kbd>Tab</kbd>Next box</span><span class="grow"></span><span><kbd>?</kbd>Keys</span><span><kbd>Q</kbd>Close</span></div>
+  </div>
+</template>
+
+<template id="agent" data-name="Screen 3 · agent pane, follow on" data-w="1280" data-h="800">
+  <link rel="stylesheet" href="screens.css">
+  <style>
+    .term { font: 400 14px/20px var(--mono); font-stretch: 75%; padding: 6px 10px; white-space: pre; color: var(--green); text-shadow: var(--glow-soft); overflow: hidden; }
+    .term .p { color: var(--amber); } .term .d { color: var(--green-dim); text-shadow: none; } .term .o { color: var(--orange); } .term .cur { background: var(--amber); color: var(--ground); }
+    .follow { color: var(--green); }
+  </style>
+  <div class="win">
+    <div class="title">
+      <span class="tag fill">5ed</span><span class="tag green" style="text-transform:none">slugkit</span><span class="micro">~/code/slugkit · 1 agent working</span>
+      <span class="grow"></span><span class="wbtn">–</span><span class="wbtn">□</span><span class="wbtn x">×</span>
+    </div>
+    <div class="panels">
+      <div class="panel">
+        <div class="fbar"><span class="tag fill" style="text-transform:none">slug.cpp</span><span class="micro">Following claude · 80 char/s</span><span class="grow"></span><span class="tag red sm">Mod</span></div>
+        <div class="code a"><div class="ln"></div><pre></pre></div>
+        <div class="sbar"><span class="follow"><i class="dot"></i>Follow</span><span class="claude"><i class="dot"></i>Claude working</span><span class="other"><i class="dot idle"></i>Shell</span><span class="grow">Row 21 : Col 40</span></div>
+      </div>
+      <div class="panel active">
+        <div class="fbar"><span class="tag fill" style="text-transform:none">*agent: claude*</span><span class="micro">cwd ~/code/slugkit</span><span class="grow"></span><span class="tag green sm">Live</span></div>
+<div class="term"><span class="p">slugkit $</span> claude
+<span class="o">&gt;</span> Collapse runs of dashes and cap slugs at 64 chars.
+
+<span class="d">  Read slug.cpp · 29 lines</span>
+<span class="d">  Read slug_test.cpp · 28 lines</span>
+
+<span class="o">●</span> The loop already stops at max_length. Runs of
+  punctuation each push a dash, so "a -- b" gives
+  "a---b". I'll only push a dash when the last
+  character isn't one.
+
+<span class="o">●</span> Edit slug.cpp
+<span class="d">    19 -        } else if (!result.empty()) {</span>
+    19 +        } else if (!result.empty() &amp;&amp;
+    20 +                   result.back() != '-') {
+
+<span class="o">●</span> Bash ./build.sh
+<span class="d">    Building slug tests...</span>
+    PASS  "Hello World" -&gt; "hello-world"
+    PASS  "One / Two" -&gt; "one-two"
+<span class="d">    … 4 more</span>
+
+<span class="cur"> </span></div>
+        <div class="sbar"><span class="follow"><i class="dot"></i>Follow</span><span class="claude"><i class="dot"></i>Claude working</span><span class="grow">Scrollback 214 lines</span></div>
+      </div>
+    </div>
+    <div class="keys"><span><kbd>Ctrl Shift F</kbd>Follow off</span><span><kbd>Alt X</kbd>Commands</span><span><kbd>Ctrl ,</kbd>Next panel</span><span><kbd>Shift PgUp</kbd>Scrollback</span><span class="grow"></span><span class="micro">Keys go to the agent</span></div>
+  </div>
+</template>
+<script>
+  taste.setup('agent', (root) => {
+    const src = deck.slug.replace('«{»', '{').replace(
+      "        } else if (!result.empty() && result.back() != '-') {",
+      "        } else if (!result.empty()⁅) {⁆⟨ &&⟩«\u00a0»")
+    deck.fill(root, '.code.a', src, { cur: 19 })
+  })
+</script>
+
+<template id="lister" data-name="Screen 4 · command lister" data-w="1280" data-h="800">
+  <link rel="stylesheet" href="screens.css">
+  <style>
+    .lister { display: grid; grid-template-rows: auto auto 1fr; min-height: 0; }
+    .query { display: flex; align-items: center; gap: 10px; padding: 12px 10px 10px; border-bottom: 1px solid var(--hair); }
+    .input { flex: 1; display: flex; align-items: center; height: 30px; border: 2px solid var(--green); border-radius: 4px; padding: 0 8px; font: 400 15px/1 var(--mono); font-stretch: 75%; color: var(--green); text-shadow: var(--glow-soft); box-shadow: 0 0 8px rgb(78 232 148 / .3), inset 0 0 6px rgb(78 232 148 / .15); }
+    .input .caret { width: 9px; height: 18px; display: inline-block; margin-left: 1px; }
+    .head { display: grid; grid-template-columns: 1fr 110px; padding: 6px 14px 4px; }
+    .list { overflow: hidden; padding: 0 6px; }
+    .it { display: grid; grid-template-columns: 1fr 110px; align-items: center; padding: 5px 8px 4px; border-top: 1px solid rgb(224 26 6 / .3); }
+    .it .nm { font: 400 14px/18px var(--mono); font-stretch: 75%; color: var(--green); text-shadow: var(--glow-soft); }
+    .it .nm u { text-decoration: none; color: var(--amber); font-weight: 700; }
+    .it .ds { grid-column: 1; font: 500 14px/17px var(--sans); color: var(--green-dim); }
+    .it kbd { grid-row: 1 / 3; grid-column: 2; justify-self: end; font: 600 13px/1 var(--sans); text-transform: uppercase; color: var(--amber); border: 1px solid currentColor; border-radius: 3px; padding: 2px 4px 1px; text-shadow: var(--glow); }
+    .it.sel { background: var(--green); }
+    .it.sel .nm, .it.sel .nm u, .it.sel .ds { color: var(--ground); text-shadow: none; }
+    .it.sel kbd { color: var(--ground); text-shadow: none; }
+  </style>
+  <div class="win">
+    <div class="title">
+      <span class="tag fill">5ed</span><span class="tag green" style="text-transform:none">slugkit</span><span class="micro">~/code/slugkit</span>
+      <span class="grow"></span><span class="wbtn">–</span><span class="wbtn">□</span><span class="wbtn x">×</span>
+    </div>
+    <div class="panels">
+      <div class="panel active">
+        <div class="fbar"><span class="tag fill">Commands</span><span class="micro">312 commands · type to filter</span><span class="grow"></span><span class="micro g">6 match</span></div>
+        <div class="lister">
+          <div class="query"><span class="micro">Run :</span><div class="input">build<span class="caret"></span></div></div>
+          <div class="head"><span class="micro">Command</span><span class="micro" style="text-align:right">Key</span></div>
+          <div class="list">
+            <div class="it sel"><span class="nm"><u>build</u>_in_build_panel</span><kbd>F5</kbd><span class="ds">Runs the project build and shows the output in the build panel.</span></div>
+            <div class="it"><span class="nm"><u>build</u>_search</span><kbd>—</kbd><span class="ds">Looks upward from the current directory for build.sh and runs it.</span></div>
+            <div class="it"><span class="nm">close_<u>build</u>_panel</span><kbd>Alt ,</kbd><span class="ds">Closes the build panel.</span></div>
+            <div class="it"><span class="nm">change_to_<u>build</u>_panel</span><kbd>Alt .</kbd><span class="ds">Moves the focus to the build panel.</span></div>
+            <div class="it"><span class="nm">goto_next_jump</span><kbd>Alt N</kbd><span class="ds">Jumps to the next error in the <u style="text-decoration:none">build</u> output.</span></div>
+            <div class="it"><span class="nm">goto_prev_jump</span><kbd>Alt Shift N</kbd><span class="ds">Jumps to the previous error in the build output.</span></div>
+          </div>
+        </div>
+        <div class="sbar"><span class="mode">Lister</span><span class="grow">Up / down to choose · Enter runs · Escape closes</span></div>
+      </div>
+      <div class="panel">
+        <div class="fbar"><span class="tag fill" style="text-transform:none">slug_test.cpp</span><span class="micro">C++ · LF · UTF-8</span><span class="grow"></span></div>
+        <div class="code b"><div class="ln"></div><pre></pre></div>
+        <div class="sbar"><span style="text-transform:none">slug-limit ↑1</span><span class="grow">Row 1 : Col 1</span></div>
+      </div>
+    </div>
+    <div class="keys"><span><kbd>Enter</kbd>Run</span><span><kbd>Esc</kbd>Close</span><span><kbd>↑ ↓</kbd>Choose</span><span><kbd>PgUp PgDn</kbd>Page</span><span class="grow"></span><span class="micro">Alt Shift X : project commands</span></div>
+  </div>
+</template>
+<script>
+  taste.setup('lister', (root) => { deck.fill(root, '.code.b', deck.test, {}) })
+</script>
+
+<template id="build" data-name="Screen 5 · build failed, jump to error" data-w="1280" data-h="800">
+  <link rel="stylesheet" href="screens.css">
+  <style>
+    .comp { display: grid; grid-template-rows: auto 1fr; min-height: 0; }
+    .out { font: 400 14px/20px var(--mono); font-stretch: 75%; padding: 8px 0; white-space: pre; overflow: hidden; }
+    .out div { padding: 0 10px; color: var(--green-dim); }
+    .out .e { color: var(--green); text-shadow: var(--glow-soft); }
+    .out .e b { color: var(--red); font-weight: 700; } .out .w b { color: var(--orange); font-weight: 700; }
+    .out .w { color: var(--green); text-shadow: var(--glow-soft); }
+    .out .sel { background: var(--green); color: var(--ground); text-shadow: none; }
+    .out .sel b { color: var(--red-ink); }
+  </style>
+  <div class="win">
+    <div class="title">
+      <span class="tag fill">5ed</span><span class="tag green" style="text-transform:none">slugkit</span><span class="micro">~/code/slugkit · build failed 13:44:12</span>
+      <span class="grow"></span><span class="wbtn">–</span><span class="wbtn">□</span><span class="wbtn x">×</span>
+    </div>
+    <div class="panels">
+      <div class="panel active">
+        <div class="fbar"><span class="tag fill" style="text-transform:none">slug.cpp</span><span class="micro">Jump 1 of 3</span><span class="grow"></span><span class="tag red sm">Mod</span></div>
+        <div class="code a"><div class="ln"></div><pre></pre></div>
+        <div class="sbar"><span class="mode">Normal</span><span style="text-transform:none">slug-limit ↑1</span><span class="grow">Row 12 : Col 46</span><span class="fail">2 errors</span></div>
+      </div>
+      <div class="panel">
+        <div class="fbar"><span class="tag fill" style="text-transform:none">*compilation*</span><span class="micro">./build.sh · exit 1 · 3.81 s</span><span class="grow"></span></div>
+        <div class="comp">
+          <div class="verdict"><span class="tag red">Failed</span><span class="micro">2 errors · 1 warning</span><span class="grow"></span><span class="micro g">F5 builds again</span></div>
+<div class="out"><div>Building slug tests...</div><div class="e sel">slug.cpp:12:46: <b>error:</b> expected ')' before '{' token</div><div>   12 |         if (result.size() == max_length {</div><div>      |                                         ^</div><div class="e">slug.cpp:13:13: <b>error:</b> break statement not within loop</div><div>   13 |             break;</div><div class="w">slug_test.cpp:23:20: <b>warning:</b> unused variable 'count'</div><div>   23 |     std::size_t count = 0;</div><div>&nbsp;</div><div>make: *** [build/slug_test] Error 1</div></div>
+        </div>
+        <div class="sbar"><span>Build panel</span><span class="grow">Alt N next · Alt Shift N previous</span><span class="fail">Exit 1</span></div>
+      </div>
+    </div>
+    <div class="keys"><span><kbd>Alt N</kbd>Next error</span><span><kbd>Alt Shift N</kbd>Previous</span><span><kbd>F5</kbd>Build again</span><span><kbd>Alt ,</kbd>Close panel</span><span class="grow"></span><span class="micro">2 errors · 1 warning</span></div>
+  </div>
+</template>
+<script>
+  taste.setup('build', (root) => {
+    const src = deck.slug.replace('«{»', '{')
+      .replace('        if (result.size() == max_length) {', '        if (result.size() == max_length‹ ›«{»')
+      .replace('            break;', '            ‹break›;')
+    deck.fill(root, '.code.a', src, { cur: 12, flag: { 12: 'i', 13: 'i' } })
+  })
+</script>
+
+
+</body>
+</html>
