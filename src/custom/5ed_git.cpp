@@ -67,6 +67,16 @@ git_run_env(char *dir, char **args, char **env, u8 *input, u64 input_size,
     }
     i32 prefix = ArrayCount(git_argv_prefix);
     char **argv = (char**)malloc(sizeof(char*)*(prefix + count + 1));
+    output->data = (u8*)malloc(max_output + 1);
+    if (argv == 0 || output->data == 0){
+        free(argv);
+        free(output->data);
+        output->data = 0;
+        char *message = (char*)"out of memory for git";
+        output->err_size = cstring_length(message);
+        block_copy(output->err, message, output->err_size + 1);
+        return(false);
+    }
     for (i32 i = 0; i < prefix; i += 1){
         argv[i] = git_argv_prefix[i];
     }
@@ -74,7 +84,6 @@ git_run_env(char *dir, char **args, char **env, u8 *input, u64 input_size,
         argv[prefix + i] = args[i];
     }
     argv[prefix + count] = 0;
-    output->data = (u8*)malloc(max_output + 1);
     u64 err_size = 0;
     i32 code = 0;
     i32 status = system_run_capture(dir, argv, env, input, input_size, output->data, max_output, &output->size,
@@ -1111,6 +1120,11 @@ git_op_commit(Git_State *git, String_Const_u8 summary, String_Const_u8 descripti
     }
     u64 size = summary.size + description.size + 4;
     u8 *message = (u8*)malloc(size);
+    if (message == 0){
+        snprintf(result->command, sizeof(result->command), "git commit");
+        snprintf(result->message, sizeof(result->message), "Out of memory for the commit message.");
+        return(false);
+    }
     u64 used = 0;
     block_copy(message, summary.str, summary.size);
     used += summary.size;
@@ -1739,6 +1753,12 @@ git_diff_apply(Git_State *git, Git_Diff *diff, b32 *selected, Git_Result *result
         total += diff->lines[i].size + 2;
     }
     char *patch = (char*)malloc(total);
+    if (patch == 0){
+        block_zero_struct(result);
+        snprintf(result->command, sizeof(result->command), "git apply");
+        snprintf(result->message, sizeof(result->message), "Out of memory for the patch.");
+        return(false);
+    }
     u64 n = 0;
     #define GIT_PATCH_LINE(prefix, text) do{ \
         if ((prefix) != 0){ patch[n++] = (prefix); } \

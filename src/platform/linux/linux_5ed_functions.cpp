@@ -528,6 +528,11 @@ system_cli_call(Arena*, char *path, char **argv, CLI_Handles *cli_out){
         if (!on_host){
             error = posix_spawn_file_actions_addchdir_np(&actions, path);
         }
+        // The command reads /dev/null, not the terminal 5ed was started from: a command that reads stdin
+        // would otherwise wait on (or steal input from) that terminal.
+        if (error == 0){
+            error = posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
+        }
         if (error == 0){
             error = posix_spawn_file_actions_adddup2(&actions, fds[1], STDOUT_FILENO);
         }

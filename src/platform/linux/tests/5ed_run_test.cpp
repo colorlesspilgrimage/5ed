@@ -290,6 +290,28 @@ main(void){
         unsigned long long ignored = strtoull(c.out.c_str(), 0, 16);
         if (c.out.empty() || (ignored & (1ull << (SIGPIPE - 1))) != 0){ FAIL("the child inherited an ignored SIGPIPE: '%s'", c.out.c_str()); }
     }
+#if !defined(__SANITIZE_ADDRESS__)
+    {
+        // An output buffer that cannot be allocated fails the job instead of writing through a null pointer.
+        Run_Job job = {};
+        char *argv[] = { (char*)"true", 0 };
+        job.argv = argv;
+        job.out_max = (u64)1 << 62;
+        job.timeout_ms = 5000;
+        if (!system_run_start(&job)){ FAIL("job with a huge buffer did not start"); }
+        else{
+            for (i32 i = 0; i < 500 && !system_run_done(&job); i += 1){
+                struct timespec ts = {0, 10000000};
+                nanosleep(&ts, 0);
+            }
+            if (!system_run_done(&job)){ FAIL("job with a huge buffer did not finish"); }
+            else if (job.status != RUN_CANNOT_START || job.out != 0 || job.out_size != 0){
+                FAIL("job with a huge buffer: status %d out %p size %llu", job.status, (void*)job.out, (unsigned long long)job.out_size);
+            }
+            system_run_free(&job);
+        }
+    }
+#endif
     if (failures == 0){
         printf("run: all tests passed\n");
     }
