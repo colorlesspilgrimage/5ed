@@ -63,19 +63,6 @@
 #include "platform/opengl/5ed_opengl_context.h"
 #endif
 
-#ifdef INSO_DEBUG
-#define LINUX_FN_DEBUG(fmt, ...) do { \
-fprintf(stderr, "%s: " fmt "\n", __func__, ##__VA_ARGS__);\
-} while (0)
-
-#undef AssertBreak
-#define AssertBreak(m) ({\
-fprintf(stderr, "\n** ASSERTION FAILURE: %s:%d: %s\n\n", __FILE__, __LINE__, #m);\
-*((volatile u64*)0) = 0xba771e70ad5;\
-})
-#else
-#define LINUX_FN_DEBUG(...)
-#endif
 
 struct Linux_Input_Chunk_Transient {
     Input_List event_list;
@@ -103,13 +90,6 @@ struct Linux_Input_Chunk {
     Linux_Input_Chunk_Persistent pers;
 };
 
-struct Linux_Memory_Tracker_Node {
-    Linux_Memory_Tracker_Node* prev;
-    Linux_Memory_Tracker_Node* next;
-    String_Const_u8 location;
-    u64 size;
-};
-
 struct Linux_Vars {
     Thread_Context tctx;
     Arena frame_arena;
@@ -129,10 +109,6 @@ struct Linux_Vars {
     Node timer_objects;
 
     System_Mutex global_frame_mutex;
-    pthread_mutex_t memory_tracker_mutex;
-    Linux_Memory_Tracker_Node* memory_tracker_head;
-    Linux_Memory_Tracker_Node* memory_tracker_tail;
-    int memory_tracker_count;
 
     Arena clipboard_arena;
     String_Const_u8 clipboard_contents;
@@ -498,7 +474,6 @@ system_post_clipboard(String_Const_u8 str, i32 ){
 
 void
 system_set_clipboard_catch_all(b32 enabled){
-    LINUX_FN_DEBUG("%d", enabled);
     linuxvars.clipboard_catch_all = !!enabled;
 }
 
@@ -547,11 +522,6 @@ internal void
 linux_platform_init(int argc, char **argv){
 
     bench_init();
-
-    pthread_mutexattr_t attr;
-    pthread_mutexattr_init(&attr);
-    pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
-    pthread_mutex_init(&linuxvars.memory_tracker_mutex, &attr);
 
     {
         Base_Allocator* alloc = get_base_allocator_system();

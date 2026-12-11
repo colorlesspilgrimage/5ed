@@ -112,12 +112,6 @@ system_get_canonical(Arena* arena, String_Const_u8 name){
         }
     }
 
-#ifdef INSO_DEBUG
-    if(name.size != q - output) {
-        LINUX_FN_DEBUG("[%.*s] -> [%.*s]", (int)name.size, name.str, (int)(q - output), output);
-    }
-#endif
-
     return SCu8(output, q - output);
 }
 
@@ -198,7 +192,6 @@ system_quick_file_attributes(Arena* scratch, String_Const_u8 file_name){
 
 b32
 system_load_handle(Arena* , char* file_name, Plat_Handle* out){
-    LINUX_FN_DEBUG("%s", file_name);
     int fd = open(file_name, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
     if (fd == -1){
         return(false);
@@ -214,7 +207,6 @@ system_load_handle(Arena* , char* file_name, Plat_Handle* out){
 
 File_Attributes
 system_load_attributes(Plat_Handle handle){
-    LINUX_FN_DEBUG();
     File_Attributes result = {};
     struct stat file_stat;
     if (fstat(*(int*)&handle, &file_stat) == 0){
@@ -225,7 +217,6 @@ system_load_attributes(Plat_Handle handle){
 
 b32
 system_load_file(Plat_Handle handle, char* buffer, u32 size){
-    LINUX_FN_DEBUG("%.*s", size, buffer);
     int fd = *(int*)&handle;
     int bytes_read = read(fd, buffer, size);
     if (bytes_read >= 0 && (u32)bytes_read == size) {
@@ -236,14 +227,12 @@ system_load_file(Plat_Handle handle, char* buffer, u32 size){
 
 b32
 system_load_close(Plat_Handle handle){
-    LINUX_FN_DEBUG();
     int fd = *(int*)&handle;
     return close(fd) == 0;
 }
 
 File_Attributes
 system_save_file(Arena *scratch, char *file_name, String_Const_u8 data){
-    LINUX_FN_DEBUG("%s", file_name);
     if (file_name[0] == 0 || file_name[strlen(file_name) - 1] == '/'){
         errno = EINVAL;
         perror("save");
@@ -452,7 +441,6 @@ system_local_date_time_from_universal(Date_Time* date_time){
 
 Plat_Handle
 system_wake_up_timer_create(void){
-    LINUX_FN_DEBUG();
     Linux_Object* object = linux_alloc_object(LinuxObjectKind_Timer);
     dll_insert(&linuxvars.timer_objects, &object->node);
 
@@ -484,7 +472,6 @@ system_wake_up_timer_set(Plat_Handle handle, u32 time_milliseconds){
 
 void
 system_signal_step(u32 ){
-    LINUX_FN_DEBUG("%d", code);
     linux_schedule_step();
 }
 
@@ -500,7 +487,6 @@ system_sleep(u64 microseconds){
 
 b32
 system_cli_call(Arena*, char *path, char **argv, CLI_Handles *cli_out){
-    LINUX_FN_DEBUG("%s / %s", path, argv[0]);
     int fds[2];
     if (pipe2(fds, O_CLOEXEC) != 0){
         perror("system_cli_call: pipe");
@@ -570,7 +556,6 @@ system_cli_begin_update(CLI_Handles* ){
 
 b32
 system_cli_update_step(CLI_Handles* cli, char* dest, u32 max, u32* amount){
-    LINUX_FN_DEBUG();
     int pipe_read_fd = *(int*)&cli->out_read;
 
     fd_set fds;
@@ -600,7 +585,6 @@ system_cli_update_step(CLI_Handles* cli, char* dest, u32 max, u32* amount){
 
 b32
 system_cli_end_update(CLI_Handles* cli){
-    LINUX_FN_DEBUG();
     pid_t pid = *(pid_t*)&cli->proc;
     b32 close_me = false;
 
@@ -618,13 +602,11 @@ system_cli_end_update(CLI_Handles* cli){
 
 f32
 system_get_screen_scale_factor(void){
-    LINUX_FN_DEBUG();
     return(window_get_scale());
 }
 
 System_Thread
 system_thread_launch(Thread_Function* proc, void* ptr){
-    LINUX_FN_DEBUG();
     System_Thread result = {};
 
     Linux_Object* thread_info = linux_alloc_object(LinuxObjectKind_Thread);
@@ -723,82 +705,26 @@ system_condition_variable_signal(System_Condition_Variable cv){
     pthread_cond_signal(&object->condition_variable);
 }
 
-#define MEMORY_PREFIX_SIZE 64
-
+// Each allocation is its own anonymous mapping. A size of 0 maps one byte, so it still gets a unique pointer.
 void*
-system_memory_allocate(u64 size, String_Const_u8 location){
-
-    static_assert(MEMORY_PREFIX_SIZE >= sizeof(Memory_Annotation_Node), "MEMORY_PREFIX_SIZE is not enough to contain Memory_Annotation_Node");
-    u64 adjusted_size = size + MEMORY_PREFIX_SIZE;
-
-    Assert(adjusted_size > size);
-
-    const int prot  = PROT_READ | PROT_WRITE;
-    const int flags = MAP_PRIVATE | MAP_ANONYMOUS;
-
-    void* result = mmap(NULL, adjusted_size, prot, flags, -1, 0);
-
+system_memory_allocate(u64 size, String_Const_u8 ){
+    void* result = mmap(NULL, Max(size, 1), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if(result == MAP_FAILED) {
         perror("mmap");
         return NULL;
     }
-
-    Linux_Memory_Tracker_Node* node = (Linux_Memory_Tracker_Node*)result;
-    node->location = location;
-    node->size = size;
-
-    pthread_mutex_lock(&linuxvars.memory_tracker_mutex);
-    zdll_push_back(linuxvars.memory_tracker_head, linuxvars.memory_tracker_tail, node);
-    linuxvars.memory_tracker_count++;
-    pthread_mutex_unlock(&linuxvars.memory_tracker_mutex);
-
-    return (u8*)result + MEMORY_PREFIX_SIZE;
-}
-
-void
-system_memory_free(void* ptr, u64 size){
-    u64 adjusted_size = size + MEMORY_PREFIX_SIZE;
-    Linux_Memory_Tracker_Node* node = (Linux_Memory_Tracker_Node*)((u8*)ptr - MEMORY_PREFIX_SIZE);
-
-    pthread_mutex_lock(&linuxvars.memory_tracker_mutex);
-    zdll_remove(linuxvars.memory_tracker_head, linuxvars.memory_tracker_tail, node);
-    linuxvars.memory_tracker_count--;
-    pthread_mutex_unlock(&linuxvars.memory_tracker_mutex);
-
-    if(munmap(node, adjusted_size) == -1) {
-        perror("munmap");
-    }
-}
-
-Memory_Annotation
-system_memory_annotation(Arena* arena){
-    LINUX_FN_DEBUG();
-
-    Memory_Annotation result;
-    Memory_Annotation_Node** ptr = &result.first;
-
-    pthread_mutex_lock(&linuxvars.memory_tracker_mutex);
-
-    for(Linux_Memory_Tracker_Node* node = linuxvars.memory_tracker_head; node; node = node->next) {
-        *ptr = push_array(arena, Memory_Annotation_Node, 1);
-        (*ptr)->location = node->location;
-        (*ptr)->size = node->size;
-        (*ptr)->address = (u8*)node + MEMORY_PREFIX_SIZE;
-        ptr = &(*ptr)->next;
-        result.count++;
-    }
-
-    pthread_mutex_unlock(&linuxvars.memory_tracker_mutex);
-
-    *ptr = NULL;
-    result.last = CastFromMember(Memory_Annotation_Node, next, ptr);
-
     return result;
 }
 
 void
+system_memory_free(void* ptr, u64 size){
+    if(munmap(ptr, Max(size, 1)) == -1) {
+        perror("munmap");
+    }
+}
+
+void
 system_show_mouse_cursor(i32 show){
-    LINUX_FN_DEBUG("%d", show);
 
     linuxvars.cursor_show = show;
 

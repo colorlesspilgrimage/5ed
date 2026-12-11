@@ -162,9 +162,6 @@ void* system_memory_allocate(u64 size, String_Const_u8 )
 void system_memory_free(void* ptr, u64 )
 { free(ptr); }
 
-Memory_Annotation system_memory_annotation(Arena* )
-{ return {}; }
-
 void system_show_mouse_cursor(i32 )
 {}
 
