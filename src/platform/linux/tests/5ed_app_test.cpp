@@ -312,6 +312,22 @@ scenario_duplicate_line(void){
     CHECK(file_becomes(work + "/lines.txt", "one\none\ntwo\n"), "lines.txt holds '%s'", read_text(work + "/lines.txt").c_str());
 }
 
+// Keys inside the loops that wait for input: the word-complete menu (typing and Backspace start it again), the
+// lister's Up, Down, PageUp and PageDown, and a UI command bound to a key while a search waits.
+internal void
+scenario_query_inputs(void){
+    write_text(work + "/q.txt", "one\nalpha alphabet\nal");
+    start(work, "q.txt");
+    keys({"ctrl+f", "type:alpha", "alt+x", "type:duplicate_line", "Return", "ctrl+s"});
+    CHECK(file_becomes(work + "/q.txt", "one\nalpha alphabet\nalpha alphabet\nal"), "q.txt holds '%s'", read_text(work + "/q.txt").c_str());
+
+    keys({"Down", "Down", "End", "alt+x", "type:word_complete_drop_down", "Return", "BackSpace", "type:lphab", "Return", "ctrl+s"});
+    CHECK(file_becomes(work + "/q.txt", "one\nalpha alphabet\nalpha alphabet\nalphabet"), "q.txt holds '%s'", read_text(work + "/q.txt").c_str());
+
+    keys({"alt+x", "type:duplicate_line", "Down", "Up", "Page_Down", "Page_Up", "Return", "ctrl+s"});
+    CHECK(file_becomes(work + "/q.txt", "one\nalpha alphabet\nalpha alphabet\nalphabet\nalphabet"), "q.txt holds '%s'", read_text(work + "/q.txt").c_str());
+}
+
 internal void
 scenario_keys(void){
     write_text(work + "/keys.cpp", "abc\ndef\n");
@@ -1161,6 +1177,7 @@ global Scenario scenarios[] = {
     {"mark_visible", scenario_mark_visible},
     {"duplicate_line", scenario_duplicate_line},
     {"keys", scenario_keys},
+    {"query_inputs", scenario_query_inputs},
     {"reload", scenario_reload},
     {"keep_unsaved", scenario_keep_unsaved},
     {"quit", scenario_quit},

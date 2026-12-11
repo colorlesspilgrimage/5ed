@@ -431,7 +431,7 @@ endif()
 if(FIVEED_GUI)
     add_dependencies(build-tests test_app)
     set(fiveed_app_scenarios
-        save save_new_file mark_visible duplicate_line keys reload keep_unsaved quit load_project project_reprint notepad_like build_jump build_untrusted host_build
+        save save_new_file mark_visible duplicate_line keys query_inputs reload keep_unsaved quit load_project project_reprint notepad_like build_jump build_untrusted host_build
         git_open_and_close git_commit git_branches git_drop_commit git_stage_hunk git_worktrees
         agent_pane agent_commands agent_follow agent_follow_cursor agent_follow_delete agent_follow_interrupt agent_touched agent_mouse agent_select theme_reload save_to_query rename_file_query panels)
     foreach(scenario ${fiveed_app_scenarios})
