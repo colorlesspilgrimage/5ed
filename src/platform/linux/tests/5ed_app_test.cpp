@@ -479,11 +479,28 @@ scenario_build_jump(void){
     mkdir((work + "/proj \"quoted\"").c_str(), 0700);
     write_text(work + "/proj \"quoted\"/target.txt", "one\ntwo\nthree\n");
     write_text(work + "/proj \"quoted\"/main.txt", "main\n");
-    write_text(work + "/proj \"quoted\"/build.sh", "#!/bin/sh\necho \"target.txt:2:1: error: example\"\n");
+    write_text(work + "/proj \"quoted\"/build.sh", "#!/bin/sh\necho \"target.txt:2:1: error: example\"\n"
+               "echo \"stdin is $(readlink /proc/self/fd/0)\"\n"
+               "echo \"ignored $(sed -n 's/^SigIgn:[[:space:]]*//p' /proc/self/status) end\"\n");
     chmod((work + "/proj \"quoted\"/build.sh").c_str(), 0755);
+    // Give this process a stdin that is not /dev/null, so the check below sees what the build command gets.
+    int stdin_pipe[2];
+    if (pipe(stdin_pipe) == 0){
+        dup2(stdin_pipe[0], STDIN_FILENO);
+        close(stdin_pipe[0]);
+    }
     start(work + "/proj \"quoted\"", "main.txt");
     keys({"alt+m"});
     CHECK(buffer_gets("*compilation*", "target.txt:2:1: error: example"), "the build output is '%s'", buffer_text("*compilation*").c_str());
+    // Build commands read /dev/null, not the terminal 5ed came from, and get SIGPIPE back (5ed ignores it).
+    CHECK(buffer_gets("*compilation*", "stdin is /dev/null"), "the build output is '%s'", buffer_text("*compilation*").c_str());
+    CHECK(buffer_gets("*compilation*", " end"), "the build output is '%s'", buffer_text("*compilation*").c_str());
+    {
+        std::string out = buffer_text("*compilation*");
+        size_t at = out.find("ignored ");
+        unsigned long long mask = (at != std::string::npos) ? strtoull(out.c_str() + at + 8, 0, 16) : ~0ull;
+        CHECK((mask & (1ull << (SIGPIPE - 1))) == 0, "the build command inherited an ignored SIGPIPE: '%s'", out.c_str());
+    }
     keys({"alt+shift+m", "Z", "ctrl+s"});
     CHECK(file_becomes(work + "/proj \"quoted\"/target.txt", "one\nZtwo\nthree\n"), "target.txt holds '%s'", read_text(work + "/proj \"quoted\"/target.txt").c_str());
 }

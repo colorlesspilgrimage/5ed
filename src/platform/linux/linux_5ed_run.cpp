@@ -261,10 +261,17 @@ run_job_thread(void *arg){
     Run_Job *job = (Run_Job*)arg;
     u64 err_got = 0;
     job->out = (u8*)malloc(job->out_max + 1);
-    job->status = system_run_capture(job->cwd, job->argv, job->env, job->input, job->input_size,
-                                     job->out, job->out_max, &job->out_size,
-                                     job->err, sizeof(job->err) - 1, &err_got, &job->exit_code, job->timeout_ms);
-    job->out[job->out_size] = 0;
+    if (job->out == 0){
+        job->out_size = 0;
+        job->status = RUN_CANNOT_START;
+        job->exit_code = 127;
+    }
+    else{
+        job->status = system_run_capture(job->cwd, job->argv, job->env, job->input, job->input_size,
+                                         job->out, job->out_max, &job->out_size,
+                                         job->err, sizeof(job->err) - 1, &err_got, &job->exit_code, job->timeout_ms);
+        job->out[job->out_size] = 0;
+    }
     job->err_size = err_got;
     job->err[err_got] = 0;
     __atomic_store_n(&job->state, 2, __ATOMIC_RELEASE);
