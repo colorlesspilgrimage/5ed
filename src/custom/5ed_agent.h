@@ -23,6 +23,7 @@ struct Agent_Session{
     Pty_Handles pty;
     b32 started;
     b32 exited;
+    u64 last_output_us;
 
     View_ID size_view;
     i32 scroll;
@@ -74,6 +75,12 @@ enum{
 
 struct Agent_Typing{
     b32 active;
+    char agent_name[64];
+    // Text an edit removed. It is drawn as a ghost that shrinks from the end.
+    char *deleted;
+    i64 deleted_len;
+    f32 erase;
+    b32 erasing;
     Buffer_ID buffer;
     View_ID view;
     i64 start;
@@ -85,8 +92,12 @@ global Agent_Typing agent_typing;
 
 function void agent_follow_to(Application_Links *app, Buffer_ID buffer, Range_i64 changed);
 function b32 agent_follow_is_on(void);
+function i32 agent_session_cursor_kind(Agent_Session *session);
+function b32 agent_session_is_working(Agent_Session *session);
+function void agent_follow_snapshot(Application_Links *app, Buffer_ID buffer);
 function void agent_typing_step(Application_Links *app, f32 dt);
 function void agent_typing_finish(Application_Links *app);
+function b32 agent_typing_ghost(Buffer_ID buffer, String_Const_u8 *text_out, i64 *pos_out);
 function b32 agent_typing_hides(Buffer_ID buffer, Range_i64 *range_out);
 
 #endif

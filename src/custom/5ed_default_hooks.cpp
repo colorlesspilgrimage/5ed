@@ -305,6 +305,8 @@ default_render_buffer(Application_Links *app, View_ID view_id, Face_ID face_id,
 
     draw_text_layout_default(app, text_layout_id);
 
+    draw_agent_typing_overlay(app, view_id, buffer, text_layout_id, face_id);
+
     draw_set_clip(app, prev_clip);
 }
 
