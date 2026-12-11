@@ -1356,6 +1356,72 @@ git_draw_modals(Application_Links *app, Git_Panel *panel, Face_ID face, Rect_f32
     }
 }
 
+// The footer: what the keys do in the panel's current state as `key: label` pairs split by two spaces, or a message
+// (is_message). The panel draws it on its last row; with the command deck's key-hint row on, the row draws it as
+// keycaps instead (key_hints_from_git_footer) and the panel keeps the line for its boxes.
+struct Git_Footer{
+    String_Const_u8 text;
+    b32 is_message;
+};
+
+function Git_Footer
+git_panel_footer(Arena *arena, Git_Panel *panel){
+    Git_Footer footer = {};
+    if (panel->message.size > 0){
+        footer.text = panel->message;
+        footer.is_message = true;
+    }
+    else if (git_panel_loading(panel)){
+        footer.text = string_u8_litexpr("Reading the repository ...");
+        footer.is_message = true;
+    }
+    else if (!panel->git.is_repo){
+        footer.text = string_u8_litexpr("q: close  R: read again");
+    }
+    else if (panel->prompt_kind != GitPrompt_None || panel->confirm_kind != GitConfirm_None){
+        footer.text = string_u8_litexpr("Esc: cancel");
+    }
+    else if (git_panel_job.active){
+        footer.text = push_u8_stringf(arena, "Running: %s ...", git_panel_job.result.command);
+        footer.is_message = true;
+    }
+    else if (panel->staging){
+        footer.text = string_u8_litexpr("j k: line  [ ]: hunk  a: whole hunk  v: range  space: stage or unstage  Tab: staged or unstaged  Esc: back");
+    }
+    else if (panel->menu_open){
+        footer.text = string_u8_litexpr("j k: move  Enter: do it  Esc: close");
+    }
+    else if (panel->focus == 1 && panel->files_tab != 0){
+        footer.text = string_u8_litexpr("space: go into it  u: init and update  -: back up  [: files  /: filter  ?: keys  q: close");
+    }
+    else if (panel->focus == 2 && panel->branch_tab == GitTab_Worktrees){
+        footer.text = string_u8_litexpr("space: go into it  n: new  d: remove  D: force  [ ]: list  /: filter  ?: keys  q: close");
+    }
+    else if (panel->focus == 1){
+        footer.text = string_u8_litexpr("space: stage  a: all  c: commit  A: amend  d: discard  i: ignore  Enter: lines  ]: submodules  f p P  ?: keys  q: close");
+    }
+    else if (panel->focus == 2){
+        footer.text = (panel->branch_tab == GitTab_Local) ?
+            string_u8_litexpr("space: checkout  n: new  R: rename  d: delete  M: merge  r: rebase  [ ]: list  f p P  ?: keys") :
+            (panel->branch_tab == GitTab_Remote) ?
+            string_u8_litexpr("space: checkout  n: new from it  d: delete  M: merge  r: rebase  [ ]: list  f p P  ?: keys") :
+            string_u8_litexpr("space: checkout  n: new from it  d: delete  [ ]: list  f p P  ?: keys");
+    }
+    else if (panel->focus == 3){
+        footer.text = panel->in_commit ? string_u8_litexpr("j k: move  Esc: back to the commits  Tab: next box  ?: keys  q: close")
+                                : string_u8_litexpr("space: checkout  r: reword  d: drop  s: squash  f: fixup  e: edit  g: reset  t: revert  C V: copy paste  Enter: files  ?: keys");
+    }
+    else if (panel->focus == 4){
+        footer.text = string_u8_litexpr("space: apply  g: pop  d: drop  s in Files: stash changes  z: undo  ?: keys  q: close");
+    }
+    else{
+        footer.text = string_u8_litexpr("j k: move  Tab: next box  1-5: go to box  PgUp PgDn: scroll  R: refresh  ?: keys  q: close");
+    }
+    return(footer);
+}
+
+function b32 key_hints_shown(void);
+
 function void
 git_render(Application_Links *app, Git_Panel *panel, View_ID view_id, Face_ID face_id,
            Rect_f32 region, b32 is_active_view){
@@ -1380,68 +1446,24 @@ git_render(Application_Links *app, Git_Panel *panel, View_ID view_id, Face_ID fa
     Rect_f32 prev_clip = draw_set_clip(app, region);
     draw_rectangle(app, region, 0.f, fcolor_resolve(fcolor_id(defcolor_back)));
 
-    git_layout(panel, cols, rows, panel->boxes);
+    // The last row is the footer, unless the key-hint row shows it; then the boxes get that row too.
+    b32 footer_in_panel = !key_hints_shown();
+    i32 layout_rows = footer_in_panel ? rows : rows + 1;
+    git_layout(panel, cols, layout_rows, panel->boxes);
     for (i32 box = 0; box < GIT_BOX_COUNT; box += 1){
         git_draw_box(app, panel, face_id, metrics, region, box, box == panel->focus && is_active_view);
     }
     git_draw_box(app, panel, face_id, metrics, region, GIT_BOX_MAIN, false);
     git_draw_box(app, panel, face_id, metrics, region, GIT_BOX_LOG, false);
 
-    git_draw_modals(app, panel, face_id, region, cell_w, cell_h, cols, rows);
+    git_draw_modals(app, panel, face_id, region, cell_w, cell_h, cols, layout_rows);
 
-    {
+    if (footer_in_panel){
         Rect_f32 bar = Rf32(region.x0, region.y0 + (rows - 1)*cell_h, region.x1, region.y0 + rows*cell_h);
         draw_rectangle_fcolor(app, bar, 0.f, fcolor_id(defcolor_bar));
         Scratch_Block scratch(app);
-        String_Const_u8 text;
-        if (panel->message.size > 0){
-            text = panel->message;
-        }
-        else if (git_panel_loading(panel)){
-            text = string_u8_litexpr("Reading the repository ...");
-        }
-        else if (!panel->git.is_repo){
-            text = string_u8_litexpr("q: close  R: read again");
-        }
-        else if (panel->prompt_kind != GitPrompt_None || panel->confirm_kind != GitConfirm_None){
-            text = string_u8_litexpr("Esc: cancel");
-        }
-        else if (git_panel_job.active){
-            text = push_u8_stringf(scratch, "Running: %s ...", git_panel_job.result.command);
-        }
-        else if (panel->staging){
-            text = string_u8_litexpr("j k: line  [ ]: hunk  a: whole hunk  v: range  space: stage or unstage  Tab: staged or unstaged  Esc: back");
-        }
-        else if (panel->menu_open){
-            text = string_u8_litexpr("j k: move  Enter: do it  Esc: close");
-        }
-        else if (panel->focus == 1 && panel->files_tab != 0){
-            text = string_u8_litexpr("space: go into it  u: init and update  -: back up  [: files  /: filter  ?: keys  q: close");
-        }
-        else if (panel->focus == 2 && panel->branch_tab == GitTab_Worktrees){
-            text = string_u8_litexpr("space: go into it  n: new  d: remove  D: force  [ ]: list  /: filter  ?: keys  q: close");
-        }
-        else if (panel->focus == 1){
-            text = string_u8_litexpr("space: stage  a: all  c: commit  A: amend  d: discard  i: ignore  Enter: lines  ]: submodules  f p P  ?: keys  q: close");
-        }
-        else if (panel->focus == 2){
-            text = (panel->branch_tab == GitTab_Local) ?
-                string_u8_litexpr("space: checkout  n: new  R: rename  d: delete  M: merge  r: rebase  [ ]: list  f p P  ?: keys") :
-                (panel->branch_tab == GitTab_Remote) ?
-                string_u8_litexpr("space: checkout  n: new from it  d: delete  M: merge  r: rebase  [ ]: list  f p P  ?: keys") :
-                string_u8_litexpr("space: checkout  n: new from it  d: delete  [ ]: list  f p P  ?: keys");
-        }
-        else if (panel->focus == 3){
-            text = panel->in_commit ? string_u8_litexpr("j k: move  Esc: back to the commits  Tab: next box  ?: keys  q: close")
-                                    : string_u8_litexpr("space: checkout  r: reword  d: drop  s: squash  f: fixup  e: edit  g: reset  t: revert  C V: copy paste  Enter: files  ?: keys");
-        }
-        else if (panel->focus == 4){
-            text = string_u8_litexpr("space: apply  g: pop  d: drop  s in Files: stash changes  z: undo  ?: keys  q: close");
-        }
-        else{
-            text = string_u8_litexpr("j k: move  Tab: next box  1-5: go to box  PgUp PgDn: scroll  R: refresh  ?: keys  q: close");
-        }
-        git_draw_text(app, face_id, bar.x0 + cell_w*0.5f, bar.y0, cell_w, cols - 1, text, fcolor_resolve(fcolor_id(defcolor_base)));
+        Git_Footer footer = git_panel_footer(scratch, panel);
+        git_draw_text(app, face_id, bar.x0 + cell_w*0.5f, bar.y0, cell_w, cols - 1, footer.text, fcolor_resolve(fcolor_id(defcolor_base)));
     }
     draw_set_clip(app, prev_clip);
 }
