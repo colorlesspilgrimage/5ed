@@ -286,6 +286,20 @@ paint_text_color_pos(Application_Links *app, Text_Layout_ID layout, i64 pos, FCo
     paint_text_color_pos(app, layout, pos, argb);
 }
 
+// The interface face draws the chrome: the file bar, the status bar and the query bars. It comes from
+// `ui_font_name` and `ui_font_size` in config.5ed; 0 means no separate face, and the chrome uses the code face.
+global Face_ID ui_face_id = 0;
+
+function Face_ID
+ui_face(Face_ID code_face){
+    return(ui_face_id != 0 ? ui_face_id : code_face);
+}
+
+function f32
+ui_line_height(Application_Links *app, Face_ID code_face){
+    return(get_face_metrics(app, ui_face(code_face)).line_height);
+}
+
 function Rect_f32_Pair
 layout_file_bar_on_top(Rect_f32 rect, f32 line_height){
     return(rect_split_top_bottom(rect, line_height + theme_style_f32(style_bar_padding, 0, 16)));
@@ -293,7 +307,89 @@ layout_file_bar_on_top(Rect_f32 rect, f32 line_height){
 
 function b32
 workspace_chrome_enabled(){
-    return(theme_style(style_workspace_chrome, 0, 1, 0) != 0);
+    return(theme_style(style_workspace_chrome, 0, 2, 0) != 0);
+}
+
+// `style_workspace_chrome = 2` is the workspace layout drawn as the command deck: framed labels, segmented status
+// bars and hairlines. Every theme that leaves it at 0 or 1 draws as before.
+function b32
+command_deck_chrome(){
+    return(theme_style(style_workspace_chrome, 0, 2, 0) == 2);
+}
+
+function ARGB_Color
+argb_with_alpha(ARGB_Color color, f32 alpha){
+    u32 a = (u32)(clamp(0.f, alpha, 1.f)*255.f + 0.5f);
+    return((color & 0x00FFFFFF) | (a << 24));
+}
+
+// A framed label: a 2px outline at radius 4 around text in the outline's colour, or a filled block with the text in
+// the ground colour. The inside of an outlined tag is filled with the ground colour. Tag_Thin is the small variant (1px at radius 3), for keycaps and flags such as MOD. The caller
+// chooses the case: interface labels are passed in capitals, user data (file names, branches) as it is.
+typedef u32 Tag_Flags;
+enum{
+    Tag_Filled = 1,
+    Tag_Thin = 2,
+};
+
+struct Tag_Layout{
+    f32 border;
+    f32 roundness;
+    Vec2_f32 pad;
+    Vec2_f32 size;
+};
+
+function Tag_Layout
+tag_layout(Application_Links *app, Face_ID face, String_Const_u8 text, Tag_Flags flags){
+    Face_Metrics metrics = get_face_metrics(app, face);
+    // The text inset is .12em by .3em; the face's text height stands in for the em.
+    f32 em = metrics.text_height;
+    Tag_Layout result = {};
+    result.border = HasFlag(flags, Tag_Thin) ? 1.f : 2.f;
+    result.roundness = HasFlag(flags, Tag_Thin) ? 3.f : 4.f;
+    result.pad = V2f32(f32_round32(em*0.3f), f32_round32(em*0.12f));
+    if (HasFlag(flags, Tag_Thin)){
+        result.pad = V2f32(f32_round32(em*0.2f), f32_round32(em*0.06f));
+    }
+    result.size.x = get_string_advance(app, face, text) + (result.pad.x + result.border)*2.f;
+    result.size.y = metrics.line_height + (result.pad.y + result.border)*2.f;
+    return(result);
+}
+
+function Vec2_f32
+tag_size(Application_Links *app, Face_ID face, String_Const_u8 text, Tag_Flags flags){
+    return(tag_layout(app, face, text, flags).size);
+}
+
+// Draws the tag with its top left corner at p and returns the rectangle it covers.
+function Rect_f32
+draw_tag(Application_Links *app, Face_ID face, Vec2_f32 p, String_Const_u8 text, ARGB_Color color, Tag_Flags flags){
+    Tag_Layout layout = tag_layout(app, face, text, flags);
+    Rect_f32 rect = Rf32_xy_wh(p, layout.size);
+    ARGB_Color ink = color;
+    if (HasFlag(flags, Tag_Filled)){
+        draw_rectangle(app, rect, layout.roundness, color);
+        ink = fcolor_resolve(fcolor_id(defcolor_back));
+    }
+    else{
+        // The frame is a filled shape with the ground drawn inside it: a 1px outline of the renderer loses its
+        // straight edges to antialiasing and only the corners show.
+        draw_rectangle(app, rect, layout.roundness, color);
+        draw_rectangle(app, rect_inner(rect, layout.border), Max(0.f, layout.roundness - layout.border),
+                       fcolor_resolve(fcolor_id(defcolor_back)));
+    }
+    Vec2_f32 text_p = p + V2f32(layout.border + layout.pad.x, layout.border + layout.pad.y);
+    draw_string_oriented(app, face, ink, text, text_p, 0, V2f32(1.f, 0.f));
+    return(rect);
+}
+
+// The same, centred on the middle of a bar's height.
+function Rect_f32
+draw_tag_in_bar(Application_Links *app, Face_ID face, Rect_f32 bar, f32 x, String_Const_u8 text, ARGB_Color color,
+                Tag_Flags flags){
+    Vec2_f32 size = tag_size(app, face, text, flags);
+    f32 y = f32_round32(bar.y0 + (rect_height(bar) - size.y)*0.5f);
+    return(draw_tag(app, face, V2f32(x, y), text, color, flags));
 }
 
 function Rect_f32_Pair
@@ -309,7 +405,12 @@ layout_query_bar_on_top(Rect_f32 rect, f32 line_height, i32 bar_count){
 
 function Rect_f32_Pair
 layout_line_number_margin(Rect_f32 rect, f32 digit_advance, i64 digit_count){
-    f32 margin_width = (f32)digit_count*digit_advance + theme_style_f32(style_line_number_padding, 0, 16);
+    f32 padding = theme_style_f32(style_line_number_padding, 0, 16);
+    f32 margin_width = (f32)digit_count*digit_advance + padding;
+    if (command_deck_chrome()){
+        // Half the padding before the digits, half after them, then the hairline and the same gap before the code.
+        margin_width += f32_round32(padding*0.5f) + 1.f;
+    }
     return(rect_split_left_right(rect, margin_width));
 }
 
@@ -352,9 +453,127 @@ draw_background_and_margin(Application_Links *app, View_ID view){
     return(draw_background_and_margin(app, view, is_active_view));
 }
 
+// The file's kind for the file bar, from its extension: a short name in capitals, or none.
+function String_Const_u8
+file_kind_label(Arena *arena, String_Const_u8 file_name){
+    if (file_name.size == 0){
+        return(SCu8());
+    }
+    String_Const_u8 ext = string_file_extension(file_name);
+    struct Kind{ const char *ext; const char *label; };
+    local_const Kind kinds[] = {
+        {"cpp", "C++"}, {"cc", "C++"}, {"cxx", "C++"}, {"hpp", "C++"}, {"hh", "C++"}, {"hxx", "C++"}, {"h", "C/C++"},
+        {"c", "C"}, {"py", "Python"}, {"rs", "Rust"}, {"go", "Go"}, {"js", "JavaScript"}, {"ts", "TypeScript"},
+        {"java", "Java"}, {"cs", "C#"}, {"sh", "Shell"}, {"md", "Markdown"}, {"txt", "Text"}, {"json", "JSON"},
+        {"toml", "TOML"}, {"yml", "YAML"}, {"yaml", "YAML"}, {"html", "HTML"}, {"css", "CSS"}, {"glsl", "GLSL"},
+        {"frag", "GLSL"}, {"vert", "GLSL"}, {"5ed", "5ed config"}, {"cmake", "CMake"},
+    };
+    String_Const_u8 label = {};
+    for (i32 i = 0; i < ArrayCount(kinds); i += 1){
+        if (string_match_insensitive(ext, SCu8((u8*)kinds[i].ext, cstring_length(kinds[i].ext)))){
+            label = push_string_copy(arena, SCu8((u8*)kinds[i].label, cstring_length(kinds[i].label)));
+            break;
+        }
+    }
+    if (label.size == 0){
+        String_Const_u8 name = string_front_of_path(file_name);
+        if (string_match(name, string_u8_litexpr("CMakeLists.txt"))){
+            label = push_string_copy(arena, string_u8_litexpr("CMake"));
+        }
+        else if (string_match(name, string_u8_litexpr("Makefile"))){
+            label = push_string_copy(arena, string_u8_litexpr("Make"));
+        }
+        else if (ext.size > 0 && ext.size <= 8 && ext.size < name.size){
+            label = push_string_copy(arena, ext);
+        }
+    }
+    return(string_mod_upper(label));
+}
+
+function String_Const_u8
+line_ending_label(Application_Links *app, Buffer_ID buffer){
+    Managed_Scope scope = buffer_get_managed_scope(app, buffer);
+    Line_Ending_Kind *eol = scope_attachment(app, scope, buffer_eol_setting, Line_Ending_Kind);
+    if (eol == 0){
+        return(SCu8());
+    }
+    return(*eol == LineEndingKind_Binary ? string_u8_litexpr("BIN") :
+           *eol == LineEndingKind_CRLF ? string_u8_litexpr("CRLF") :
+           string_u8_litexpr("LF"));
+}
+
+// The command deck file bar: the buffer name as a tag (filled while the panel is active), the file's kind and line
+// ending as a small label, and red MOD and DISK tags on the right while it has unsaved or unloaded changes.
+function void
+draw_command_deck_file_bar(Application_Links *app, View_ID view_id, Buffer_ID buffer, Face_ID face, Rect_f32 bar){
+    Scratch_Block scratch(app);
+    draw_rectangle_fcolor(app, bar, 0.f, fcolor_id(defcolor_bar));
+    ARGB_Color amber = fcolor_resolve(fcolor_id(defcolor_base));
+    ARGB_Color orange = fcolor_resolve(fcolor_id(defcolor_pop2));
+    ARGB_Color red = fcolor_resolve(fcolor_id(defcolor_special_character));
+    draw_rectangle(app, Rf32(bar.x0, bar.y1 - 1.f, bar.x1, bar.y1), 0.f, argb_with_alpha(amber, 0.3f));
+
+    b32 active = view_id == get_active_view(app, Access_Always);
+    f32 inset = theme_style_f32(style_bar_text_inset, 0, 16);
+    f32 gap = inset;
+    Rect_f32 prev_clip = draw_set_clip(app, bar);
+
+    // The flags on the right first, so the name and the label know how far they can go.
+    f32 right = bar.x1 - inset;
+    Dirty_State dirty = buffer_get_dirty_state(app, buffer);
+    if (HasFlag(dirty, DirtyState_UnloadedChanges)){
+        String_Const_u8 text = string_u8_litexpr("DISK");
+        right -= tag_size(app, face, text, Tag_Thin).x;
+        draw_tag_in_bar(app, face, bar, right, text, red, Tag_Thin);
+        right -= gap;
+    }
+    if (HasFlag(dirty, DirtyState_UnsavedChanges)){
+        String_Const_u8 text = string_u8_litexpr("MOD");
+        right -= tag_size(app, face, text, Tag_Thin).x;
+        draw_tag_in_bar(app, face, bar, right, text, red, Tag_Thin);
+        right -= gap;
+    }
+
+    f32 x = bar.x0 + inset;
+    String_Const_u8 name = push_buffer_unique_name(app, scratch, buffer);
+    Rect_f32 name_rect = draw_tag_in_bar(app, face, bar, x, name, amber, active ? Tag_Filled : 0);
+    x = name_rect.x1 + gap;
+
+    List_String_Const_u8 parts = {};
+    String_Const_u8 kind = file_kind_label(scratch, push_buffer_file_name(app, scratch, buffer));
+    if (kind.size > 0){
+        string_list_push(scratch, &parts, kind);
+    }
+    b32 git_pane = git_panel.in_use && git_panel.buffer == buffer;
+    if (agent_session_from_buffer(buffer) == 0 && !git_pane){
+        String_Const_u8 ending = line_ending_label(app, buffer);
+        if (ending.size > 0){
+            string_list_push(scratch, &parts, ending);
+        }
+    }
+    if (agent_follow_is_on() && active){
+        string_list_push(scratch, &parts, string_u8_litexpr("FOLLOWING"));
+    }
+    if (parts.node_count > 0){
+        String_Const_u8 label = string_list_flatten(scratch, parts, 0, string_u8_litexpr(" \xC2\xB7 "), 0,
+                                                    StringFill_NoTerminate);
+        f32 width = get_string_advance(app, face, label);
+        if (x + width <= right){
+            f32 y = f32_round32(bar.y0 + (rect_height(bar) - get_face_metrics(app, face).line_height)*0.5f);
+            draw_string_oriented(app, face, orange, label, V2f32(x, y), 0, V2f32(1.f, 0.f));
+        }
+    }
+    draw_set_clip(app, prev_clip);
+}
+
 function void
 draw_file_bar(Application_Links *app, View_ID view_id, Buffer_ID buffer, Face_ID face_id, Rect_f32 bar){
     Scratch_Block scratch(app);
+
+    if (command_deck_chrome()){
+        draw_command_deck_file_bar(app, view_id, buffer, face_id, bar);
+        return;
+    }
 
     draw_rectangle_fcolor(app, bar, 0.f, fcolor_id(defcolor_bar));
 
@@ -451,9 +670,374 @@ agent_cursor_color(i32 kind){
     return(color);
 }
 
+// The branch of the repository that holds a folder, for the status bar. It reads .git/HEAD (or the gitdir a .git
+// file names, in a worktree) and runs no git command. Results are kept for two seconds per folder, so drawing a
+// frame reads no file most of the time.
+struct Status_Branch_Entry{
+    u8 dir[512];
+    u64 dir_size;
+    u8 branch[128];
+    u64 branch_size;
+    u64 checked_us;
+};
+global Status_Branch_Entry status_branch_cache[8];
+global i32 status_branch_next;
+
+function String_Const_u8
+status_branch_read(Arena *arena, String_Const_u8 dir){
+    String_Const_u8 result = {};
+    String_Const_u8 path = dir;
+    for (i32 depth = 0; path.size > 0 && depth < 64; depth += 1){
+        if (character_is_slash(string_get_character(path, path.size - 1))){
+            path = string_chop(path, 1);
+        }
+        Temp_Memory temp = begin_temp(arena);
+        String_Const_u8 head = dump_file(arena, push_u8_stringf(arena, "%.*s/.git/HEAD", string_expand(path))).data;
+        if (head.size == 0){
+            String_Const_u8 link = dump_file(arena, push_u8_stringf(arena, "%.*s/.git", string_expand(path))).data;
+            String_Const_u8 prefix = string_u8_litexpr("gitdir:");
+            if (string_match(string_prefix(link, prefix.size), prefix)){
+                String_Const_u8 git_dir = string_skip_chop_whitespace(string_skip(link, prefix.size));
+                if (git_dir.size > 0 && !character_is_slash(git_dir.str[0])){
+                    git_dir = push_u8_stringf(arena, "%.*s/%.*s", string_expand(path), string_expand(git_dir));
+                }
+                head = dump_file(arena, push_u8_stringf(arena, "%.*s/HEAD", string_expand(git_dir))).data;
+            }
+        }
+        if (head.size > 0){
+            head = string_skip_chop_whitespace(head);
+            String_Const_u8 ref = string_u8_litexpr("ref: refs/heads/");
+            if (string_match(string_prefix(head, ref.size), ref)){
+                result = string_skip(head, ref.size);
+            }
+            else{
+                result = string_prefix(head, 7);
+            }
+            break;
+        }
+        end_temp(temp);
+        String_Const_u8 parent = string_remove_last_folder(path);
+        if (parent.size >= path.size){
+            break;
+        }
+        path = parent;
+    }
+    return(result);
+}
+
+function String_Const_u8
+status_branch_for_dir(Arena *arena, String_Const_u8 dir){
+    if (dir.size == 0 || dir.size > sizeof(status_branch_cache[0].dir)){
+        return(SCu8());
+    }
+    u64 now = system_now_time();
+    Status_Branch_Entry *entry = 0;
+    for (i32 i = 0; i < ArrayCount(status_branch_cache); i += 1){
+        Status_Branch_Entry *e = &status_branch_cache[i];
+        if (e->checked_us != 0 && string_match(SCu8(e->dir, e->dir_size), dir)){
+            entry = e;
+            break;
+        }
+    }
+    if (entry == 0 || now - entry->checked_us > Million(2)){
+        if (entry == 0){
+            entry = &status_branch_cache[status_branch_next];
+            status_branch_next = (status_branch_next + 1) % ArrayCount(status_branch_cache);
+            block_copy(entry->dir, dir.str, dir.size);
+            entry->dir_size = dir.size;
+        }
+        Temp_Memory temp = begin_temp(arena);
+        String_Const_u8 branch = status_branch_read(arena, dir);
+        entry->branch_size = Min(branch.size, sizeof(entry->branch));
+        block_copy(entry->branch, branch.str, entry->branch_size);
+        end_temp(temp);
+        entry->checked_us = Max(now, 1);
+    }
+    return(push_string_copy(arena, SCu8(entry->branch, entry->branch_size)));
+}
+
+function String_Const_u8
+status_branch_for_buffer(Application_Links *app, Arena *arena, Buffer_ID buffer){
+    String_Const_u8 file_name = push_buffer_file_name(app, arena, buffer);
+    String_Const_u8 dir = {};
+    if (file_name.size > 0){
+        dir = string_remove_last_folder(file_name);
+    }
+    else{
+        dir = push_hot_directory(app, arena);
+    }
+    return(status_branch_for_dir(arena, dir));
+}
+
+// One segment of the command deck status bar: text in its colour, an optional square in front of it, split from the
+// next segment by a hairline. Returns the x after the hairline.
+function f32
+draw_status_segment(Application_Links *app, Face_ID face, Rect_f32 bar, f32 x, f32 max_x, String_Const_u8 text,
+                    ARGB_Color ink, ARGB_Color fill, ARGB_Color square, ARGB_Color hair){
+    f32 pad = theme_style_f32(style_bar_text_inset, 0, 16);
+    f32 square_size = 8.f;
+    f32 square_w = (square != 0) ? square_size + 6.f : 0.f;
+    f32 width = pad*2.f + square_w + get_string_advance(app, face, text);
+    if (x + width > max_x){
+        return(-1.f);
+    }
+    Rect_f32 seg = Rf32(x, bar.y0 + 1.f, x + width, bar.y1);
+    if (fill != 0){
+        draw_rectangle(app, seg, 0.f, fill);
+    }
+    f32 mid_y = (seg.y0 + seg.y1)*0.5f;
+    f32 tx = x + pad;
+    if (square != 0){
+        f32 sy = f32_round32(mid_y - square_size*0.5f);
+        draw_rectangle(app, Rf32(tx, sy, tx + square_size, sy + square_size), 0.f, square);
+        tx += square_w;
+    }
+    f32 ty = f32_round32(mid_y - get_face_metrics(app, face).line_height*0.5f);
+    draw_string_oriented(app, face, ink, text, V2f32(tx, ty), 0, V2f32(1.f, 0.f));
+    draw_rectangle(app, Rf32(seg.x1, seg.y0, seg.x1 + 1.f, seg.y1), 0.f, hair);
+    return(seg.x1 + 1.f);
+}
+
+// The command deck status bar: segments split by hairlines. The mode (filled green, on the active panel), the
+// branch, follow mode and the agents as squares in their colours (dim while idle), then the row, column and line
+// count in green.
+function void
+draw_command_deck_status(Application_Links *app, View_ID view, Buffer_ID buffer, Face_ID face,
+                         Rect_f32 bar, b32 show_cursor_position){
+    Scratch_Block scratch(app);
+    draw_rectangle_fcolor(app, bar, 0.f, fcolor_id(defcolor_bar));
+    ARGB_Color amber = fcolor_resolve(fcolor_id(defcolor_base));
+    ARGB_Color green = fcolor_resolve(fcolor_id(defcolor_text_default));
+    ARGB_Color ground = fcolor_resolve(fcolor_id(defcolor_back));
+    ARGB_Color hair = argb_with_alpha(amber, 0.3f);
+    draw_rectangle(app, Rf32(bar.x0, bar.y0, bar.x1, bar.y0 + 1.f), 0.f, hair);
+    Rect_f32 prev_clip = draw_set_clip(app, bar);
+
+    b32 active = view == get_active_view(app, Access_Always);
+    f32 x = bar.x0;
+    f32 max_x = bar.x1;
+
+    if (active && show_cursor_position){
+        String_Const_u8 mode = (fcoder_mode == FCoderMode_NotepadLike ? string_u8_litexpr("NOTEPAD") :
+                                string_u8_litexpr("5ED"));
+        f32 next = draw_status_segment(app, face, bar, x, max_x, mode, ground, green, 0, hair);
+        x = (next < 0.f) ? x : next;
+    }
+
+    if (show_cursor_position){
+        String_Const_u8 branch = status_branch_for_buffer(app, scratch, buffer);
+        if (branch.size > 0){
+            f32 next = draw_status_segment(app, face, bar, x, max_x, branch, amber, 0, 0, hair);
+            x = (next < 0.f) ? x : next;
+        }
+    }
+
+    if (agent_follow_is_on()){
+        f32 next = draw_status_segment(app, face, bar, x, max_x, string_u8_litexpr("FOLLOW"), green, 0, green, hair);
+        x = (next < 0.f) ? x : next;
+    }
+
+    for (i32 i = 0; i < AGENT_MAX_SESSIONS; i += 1){
+        Agent_Session *session = &agent_sessions[i];
+        if (!session->in_use || !session->started){
+            continue;
+        }
+        b32 working = agent_session_is_working(session);
+        ARGB_Color color = agent_cursor_color(agent_session_cursor_kind(session));
+        String_Const_u8 name = string_mod_upper(push_string_copy(scratch, SCu8((u8*)session->name,
+                                                                                cstring_length(session->name))));
+        if (working){
+            name = push_u8_stringf(scratch, "%.*s WORKING", string_expand(name));
+        }
+        ARGB_Color ink = working ? color : argb_with_alpha(color, 0.5f);
+        ARGB_Color square = working ? color : argb_with_alpha(color, 0.35f);
+        f32 next = draw_status_segment(app, face, bar, x, max_x, name, ink, 0, square, hair);
+        if (next < 0.f){
+            break;
+        }
+        x = next;
+    }
+
+    if (show_cursor_position){
+        Buffer_Cursor cursor = view_compute_cursor(app, view, seek_pos(view_get_cursor_pos(app, view)));
+        i64 line_count = buffer_get_line_count(app, buffer);
+        String_Const_u8 where = push_u8_stringf(scratch, "ROW %lld : COL %lld \xC2\xB7 %lld LINE%s", cursor.line,
+                                                cursor.col, line_count, line_count == 1 ? "" : "S");
+        f32 pad = theme_style_f32(style_bar_text_inset, 0, 16);
+        f32 ty = f32_round32((bar.y0 + 1.f + bar.y1)*0.5f - get_face_metrics(app, face).line_height*0.5f);
+        if (x + pad + get_string_advance(app, face, where) <= max_x){
+            draw_string_oriented(app, face, green, where, V2f32(x + pad, ty), 0, V2f32(1.f, 0.f));
+        }
+    }
+    draw_set_clip(app, prev_clip);
+}
+
+// The command deck title strip: a row across the top of the window, above the panels, on every desktop. It shows
+// a filled 5ED tag, the project's name as a green tag, the project folder with the panel and file counts as an
+// orange label, and on the right whether the files on disk are watched (or how many changed under an open buffer).
+// The panels start below it: `title_strip_height` is the room default_tick asks the layout to keep clear.
+// The 2px amber rule under the strip. Panels drawn with a border of their own already have one along their top
+// edge, so the strip leaves its rule out rather than draw two.
+function f32
+title_strip_rule(void){
+    return(theme_style(style_panel_border, 0, 16, 0) > 0 ? 0.f : 2.f);
+}
+
+function f32
+title_strip_height(Application_Links *app){
+    if (!command_deck_chrome()){
+        return(0.f);
+    }
+    Face_ID face = ui_face(get_face_id(app, 0));
+    f32 tag_h = tag_size(app, face, string_u8_litexpr("5ED"), 0).y;
+    return(f32_ceil32(tag_h + theme_style_f32(style_bar_padding, 0, 16) + title_strip_rule()));
+}
+
+// The window's own title bar (GNOME and other desktops without server-side decorations) follows the theme: the
+// command deck's is the ground colour with an amber rule and framed buttons, and every other theme keeps the plain
+// bar.
+function Window_Chrome_Style
+window_chrome_style_from_theme(void){
+    Window_Chrome_Style style = {};
+    if (command_deck_chrome()){
+        ARGB_Color amber = fcolor_resolve(fcolor_id(defcolor_base));
+        style.framed = true;
+        style.ground = fcolor_resolve(fcolor_id(defcolor_back));
+        style.rule = argb_with_alpha(amber, 0.6f);
+        style.ink = amber;
+        style.close = fcolor_resolve(fcolor_id(defcolor_special_character));
+    }
+    return(style);
+}
+
+function String_Const_u8
+title_strip_project_dir(Application_Links *app, Arena *arena, String_Const_u8 *name_out){
+    String_Const_u8 dir = {};
+    String_Const_u8 name = {};
+    Variable_Handle prj_var = vars_read_key(vars_get_root(), vars_save_string_lit("prj_config"));
+    if (!vars_is_nil(prj_var)){
+        dir = prj_path_from_project(arena, prj_var);
+        Variable_Handle name_var = vars_read_key(prj_var, vars_save_string_lit("project_name"));
+        String_ID name_id = vars_string_id_from_var(name_var);
+        if (name_id != 0){
+            name = vars_read_string(arena, name_id);
+        }
+    }
+    if (dir.size == 0){
+        dir = push_hot_directory(app, arena);
+    }
+    while (dir.size > 1 && character_is_slash(string_get_character(dir, dir.size - 1))){
+        dir = string_chop(dir, 1);
+    }
+    if (name.size == 0){
+        name = string_front_of_path(dir);
+    }
+    *name_out = name;
+    return(dir);
+}
+
+function void
+draw_title_strip(Application_Links *app){
+    f32 height = title_strip_height(app);
+    if (height <= 0.f){
+        return;
+    }
+    Scratch_Block scratch(app);
+    Vec2_i32 dim = api_models(app)->layout.full_dim;
+    Rect_f32 strip = Rf32(0.f, 0.f, (f32)dim.x, Min(height, (f32)dim.y));
+    Rect_f32 prev_clip = draw_set_clip(app, strip);
+
+    Face_ID face = ui_face(get_face_id(app, 0));
+    ARGB_Color amber = fcolor_resolve(fcolor_id(defcolor_base));
+    ARGB_Color green = fcolor_resolve(fcolor_id(defcolor_text_default));
+    ARGB_Color orange = fcolor_resolve(fcolor_id(defcolor_str_constant));
+    ARGB_Color red = fcolor_resolve(fcolor_id(defcolor_special_character));
+    draw_rectangle_fcolor(app, strip, 0.f, fcolor_id(defcolor_bar));
+    f32 rule = title_strip_rule();
+    if (rule > 0.f){
+        draw_rectangle(app, Rf32(strip.x0, strip.y1 - rule, strip.x1, strip.y1), 0.f, argb_with_alpha(amber, 0.6f));
+    }
+
+    Rect_f32 bar = Rf32(strip.x0, strip.y0, strip.x1, strip.y1 - rule);
+    f32 pad = 8.f;
+    f32 gap = 8.f;
+    f32 line_h = get_face_metrics(app, face).line_height;
+    f32 text_y = f32_round32((bar.y0 + bar.y1 - line_h)*0.5f);
+
+    // The right side first, so the left side can stop short of it.
+    i32 changed = 0;
+    i32 file_count = 0;
+    for (Buffer_ID buffer = get_buffer_next(app, 0, Access_Always); buffer != 0;
+         buffer = get_buffer_next(app, buffer, Access_Always)){
+        Temp_Memory temp = begin_temp(scratch);
+        if (push_buffer_file_name(app, scratch, buffer).size > 0){
+            file_count += 1;
+            if (HasFlag(buffer_get_dirty_state(app, buffer), DirtyState_UnloadedChanges)){
+                changed += 1;
+            }
+        }
+        end_temp(temp);
+    }
+    String_Const_u8 disk = string_u8_litexpr("DISK WATCH : LIVE");
+    ARGB_Color disk_color = green;
+    if (changed > 0){
+        disk = push_u8_stringf(scratch, "DISK : %d CHANGED", changed);
+        disk_color = red;
+    }
+    f32 disk_x = bar.x1 - pad - get_string_advance(app, face, disk);
+    f32 max_x = bar.x1 - pad;
+    if (disk_x > bar.x0 + pad){
+        draw_string_oriented(app, face, disk_color, disk, V2f32(disk_x, text_y), 0, V2f32(1.f, 0.f));
+        max_x = disk_x - gap*2.f;
+    }
+
+    f32 x = bar.x0 + pad;
+    String_Const_u8 logo = string_u8_litexpr("5ED");
+    if (x + tag_size(app, face, logo, Tag_Filled).x <= max_x){
+        x = draw_tag_in_bar(app, face, bar, x, logo, amber, Tag_Filled).x1 + gap;
+    }
+
+    String_Const_u8 name = {};
+    String_Const_u8 dir = title_strip_project_dir(app, scratch, &name);
+    if (name.size > 0 && x + tag_size(app, face, name, 0).x <= max_x){
+        x = draw_tag_in_bar(app, face, bar, x, name, green, 0).x1 + gap;
+    }
+
+    char *home = getenv("HOME");
+    String_Const_u8 home_dir = (home != 0) ? SCu8(home) : SCu8();
+    while (home_dir.size > 1 && character_is_slash(string_get_character(home_dir, home_dir.size - 1))){
+        home_dir = string_chop(home_dir, 1);
+    }
+    if (home_dir.size > 1 && string_match(string_prefix(dir, home_dir.size), home_dir) &&
+        (dir.size == home_dir.size || character_is_slash(dir.str[home_dir.size]))){
+        dir = push_u8_stringf(scratch, "~%.*s", string_expand(string_skip(dir, home_dir.size)));
+    }
+    i32 panel_count = 0;
+    for (View_ID view = get_view_next(app, 0, Access_Always); view != 0;
+         view = get_view_next(app, view, Access_Always)){
+        panel_count += 1;
+    }
+    String_Const_u8 counts = push_u8_stringf(scratch, "%d PANEL%s \xC2\xB7 %d FILE%s", panel_count,
+                                             panel_count == 1 ? "" : "S", file_count, file_count == 1 ? "" : "S");
+    String_Const_u8 label = (dir.size > 0 ?
+                             push_u8_stringf(scratch, "%.*s \xC2\xB7 %.*s", string_expand(dir), string_expand(counts)) :
+                             counts);
+    if (x + get_string_advance(app, face, label) > max_x){
+        label = counts;
+    }
+    if (x + get_string_advance(app, face, label) <= max_x){
+        draw_string_oriented(app, face, orange, label, V2f32(x, text_y), 0, V2f32(1.f, 0.f));
+    }
+    draw_set_clip(app, prev_clip);
+}
+
 function void
 draw_workspace_status(Application_Links *app, View_ID view, Buffer_ID buffer, Face_ID face,
                       Rect_f32 bar, b32 show_cursor_position){
+    if (command_deck_chrome()){
+        draw_command_deck_status(app, view, buffer, face, bar, show_cursor_position);
+        return;
+    }
     Scratch_Block scratch(app);
     draw_rectangle_fcolor(app, bar, 0.f, fcolor_id(defcolor_bar));
     draw_rectangle_fcolor(app, Rf32(bar.x0, bar.y0, bar.x1, bar.y0 + 1.f), 0.f,
@@ -571,6 +1155,19 @@ draw_line_number_margin(Application_Links *app, View_ID view_id, Buffer_ID buffe
     Rect_f32 prev_clip = draw_set_clip(app, margin);
     draw_rectangle_fcolor(app, margin, 0.f, fcolor_id(defcolor_line_numbers_back));
 
+    // The command deck: dim amber numbers with the cursor's line bright, and a red hairline on the right edge.
+    b32 deck = command_deck_chrome();
+    i64 cursor_line = 0;
+    FColor current_color = line_color;
+    if (deck){
+        ARGB_Color red = fcolor_resolve(fcolor_id(defcolor_special_character));
+        f32 gap = f32_round32(theme_style_f32(style_line_number_padding, 0, 16)*0.5f);
+        draw_rectangle(app, Rf32(margin.x1 - gap - 1.f, margin.y0, margin.x1 - gap, margin.y1), 0.f,
+                       argb_with_alpha(red, 0.5f));
+        cursor_line = get_line_number_from_pos(app, buffer, view_get_cursor_pos(app, view_id));
+        current_color = fcolor_id(defcolor_base);
+    }
+
     Range_i64 visible_range = text_layout_get_visible_range(app, text_layout_id);
     i64 line_count = buffer_get_line_count(app, buffer);
     i64 line_count_digit_count = digit_count_from_integer(line_count, 10);
@@ -608,7 +1205,8 @@ draw_line_number_margin(Application_Links *app, View_ID view_id, Buffer_ID buffe
         f32 inset = workspace_chrome_enabled() ? theme_style_f32(style_line_number_padding, 0, 16)*0.5f : 0.f;
         Vec2_f32 p = V2f32(margin.x0 + inset, line_y.min);
 
-        fill_fancy_string(&fstring, 0, line_color, 0, 0, digit_string);
+        fill_fancy_string(&fstring, 0, (deck && line_number == cursor_line) ? current_color : line_color, 0, 0,
+                          digit_string);
         draw_fancy_string(app, face_id, fcolor_zero(), &fstring, p);
 
         line_number += 1;

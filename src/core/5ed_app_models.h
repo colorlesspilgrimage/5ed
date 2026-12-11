@@ -108,6 +108,8 @@ struct Models{
     b8 hard_exit;
 
     b8 has_new_title;
+    b8 has_new_window_chrome;
+    Window_Chrome_Style window_chrome;
     i32 title_capacity;
     char *title_space;
 

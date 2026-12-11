@@ -1058,6 +1058,58 @@ theme_parse__file_name(Application_Links *app, Arena *arena, char *file_name, Ar
     return(parsed);
 }
 
+// A face for a font file: one that is loaded already, else a new face from `name` as a path, else from
+// `fonts/<name>` in the search list. A file that is not found gives 0, since a face that cannot load is fatal.
+function Face_ID
+face_from_font_name(Application_Links *app, Arena *arena, Face_Description description, String_Const_u8 name){
+    description.font.file_name = name;
+    Face_ID result = face_id_from_description(app, &description);
+    if (result == 0){
+        String8 path = {};
+        if (string_get_character(name, 0) == '/' &&
+            system_quick_file_attributes(arena, name).last_write_time > 0){
+            path = name;
+        }
+        else{
+            path = def_search_normal_full_path(arena, push_u8_stringf(arena, "fonts/%.*s", string_expand(name)));
+        }
+        if (path.size > 0){
+            description.font.file_name = path;
+            result = face_id_from_description(app, &description);
+            if (result == 0){
+                result = try_create_new_face(app, &description);
+            }
+        }
+    }
+    return(result);
+}
+
+// The interface face: `ui_font_name` (empty uses the code font) at `ui_font_size` (0 uses the code size,
+// and `-f` wins over both). With neither key set there is no separate face and the chrome uses the code face.
+function void
+load_ui_face(Application_Links *app, Face_Description code_description, i32 override_font_size){
+    Scratch_Block scratch(app);
+    ui_face_id = 0;
+    String_Const_u8 name = def_get_config_string(scratch, vars_save_string_lit("ui_font_name"));
+    i32 size = (i32)def_get_config_u64(app, vars_save_string_lit("ui_font_size"));
+    if (name.size == 0 && size == 0){
+        return;
+    }
+    Face_Description description = get_face_description(app, 0);
+    description.parameters = code_description.parameters;
+    if (override_font_size == 0 && size > 0){
+        description.parameters.pt_size = size;
+    }
+    if (name.size == 0){
+        name = description.font.file_name;
+    }
+    ui_face_id = face_from_font_name(app, scratch, description, name);
+    if (ui_face_id == 0){
+        print_message(app, push_u8_stringf(scratch, "ui_font_name: could not load %.*s, the interface uses the code font\n",
+                                           string_expand(name)));
+    }
+}
+
 function void
 load_config_and_apply(Application_Links *app, Arena *out_arena, i32 override_font_size, b32 override_hinting){
     Scratch_Block scratch(app, out_arena);
@@ -1142,6 +1194,8 @@ load_config_and_apply(Application_Links *app, Arena *out_arena, i32 override_fon
         description.font.file_name = def_search_normal_full_path(scratch, name_in_fonts_folder);
         modify_global_face_by_description(app, description);
     }
+
+    load_ui_face(app, description, override_font_size);
 
     b32 bind_by_physical_key = def_get_config_b32(vars_save_string_lit("bind_by_physical_key"));
     if (bind_by_physical_key){

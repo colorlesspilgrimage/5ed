@@ -5,7 +5,7 @@ A theme is a `.5ed` file that sets colors and the size and motion of things, wit
 These themes show different parts of the theme format.
 
 - `theme-navy` is the shipped default and uses the workspace chrome with a flowing pixel background. Set `style_workspace_chrome = 1;` in another theme to use the same layout with its colors. The background moves only while 5ed has the focus, and stops after two minutes with no input (`animation_idle_timeout` in [config](config.md)). Set `style_shader_fps = 0;` in a copy of Navy to keep it still.
-- `theme-command-deck` is light on black: amber labels and frames, green code and data, red errors, square corners and a block cursor that jumps instead of gliding. Its `post.frag` (in `theme-command-deck/`) makes everything bright glow in its own color.
+- `theme-command-deck` is light on black: amber labels and frames, green code and data, red errors, square corners and a block cursor that jumps instead of gliding. It sets `style_workspace_chrome = 2;`, the workspace chrome drawn as framed labels: the file name as a tag in the file bar, a status bar split into segments by hairlines, and line numbers with the current one lit and a red rule beside them. Its `post.frag` (in `theme-command-deck/`) makes everything bright glow in its own color.
 - `theme-crt` has a `post.frag` (scanlines, a color fringe, dark corners) in the folder `theme-crt/`.
 - `theme-soft` uses the style entries: rounded list items and cursor, a bar cursor that glides (`style_anim_cursor_ms`) and wider panel borders.
 
@@ -82,7 +82,7 @@ A theme can also set the size of things. Each entry is a whole number (pixels, u
 | Name | What it is | Default | Range |
 | --- | --- | --- | --- |
 | `style_panel_border` | The border around each panel | 3 | 0 to 16 |
-| `style_workspace_chrome` | Split the file bar into a pane header and status strip, and use compact listers | 0 | 0 or 1 |
+| `style_workspace_chrome` | Split the file bar into a pane header and status strip, and use compact listers; 2 also draws them as command deck framed labels and segments | 0 | 0, 1 or 2 |
 | `style_bar_padding` | Extra height of the file bar and query bars, on top of the text | 2 | 0 to 16 |
 | `style_bar_text_inset` | Distance of the bar text from the left and top of the bar | 2 | 0 to 16 |
 | `style_line_number_padding` | Extra width of the line number margin | 2 | 0 to 16 |

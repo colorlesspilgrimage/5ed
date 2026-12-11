@@ -163,10 +163,10 @@ lister_render(Application_Links *app, Frame_Info frame_info, View_ID view){
     f32 text_field_height = lister_get_text_field_height(line_height);
 
     if (showing_file_bar){
-        Rect_f32_Pair pair = layout_file_bar_on_top(region, line_height);
+        Rect_f32_Pair pair = layout_file_bar_on_top(region, ui_line_height(app, face_id));
         if (!workspace){
             Buffer_ID buffer = view_get_buffer(app, view, Access_Always);
-            draw_file_bar(app, view, buffer, face_id, pair.min);
+            draw_file_bar(app, view, buffer, ui_face(face_id), pair.min);
         }
         region = pair.max;
     }
@@ -510,7 +510,7 @@ lister_user_data_at_p(Application_Links *app, View_ID view, Lister *lister, Vec2
     f32 text_field_height = lister_get_text_field_height(line_height);
 
     if (lister_shows_file_bar(app, view)){
-        Rect_f32_Pair pair = layout_file_bar_on_top(region, line_height);
+        Rect_f32_Pair pair = layout_file_bar_on_top(region, ui_line_height(app, face_id));
         region = pair.max;
     }
 

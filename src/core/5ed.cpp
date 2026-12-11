@@ -786,6 +786,12 @@ app_step(Thread_Context *tctx, Render_Target *target, void *base_ptr, Applicatio
         app_result.title_string = models->title_space;
     }
 
+    if (models->has_new_window_chrome){
+        models->has_new_window_chrome = false;
+        app_result.has_new_window_chrome = true;
+        app_result.window_chrome = models->window_chrome;
+    }
+
     if (mouse_panel != 0 && !mouse_in_margin){
         app_result.mouse_cursor_type = APP_MOUSE_CURSOR_ARROW;
     }

@@ -120,6 +120,17 @@ struct Character_Predicate{
     u8 b[32];
 };
 
+// How the platform draws the window's own title bar, where it draws one (client-side decorations, as on GNOME).
+// framed = 0 is the plain bar. framed = 1 is the command deck's: the ground colour, a 2px rule under it in `rule`,
+// the title in `ink`, and the buttons as framed squares in `ink`, with close in `close`.
+struct Window_Chrome_Style{
+    b32 framed;
+    ARGB_Color ground;
+    ARGB_Color rule;
+    ARGB_Color ink;
+    ARGB_Color close;
+};
+
 struct Frame_Info{
     i32 index;
     f32 literal_dt;

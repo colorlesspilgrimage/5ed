@@ -286,6 +286,7 @@ internal void window_handle_events(void);
 internal b32 window_clipboard_needs_poll(void);
 internal void window_request_clipboard(void);
 internal void window_set_title(char* title);
+internal void window_set_chrome(Window_Chrome_Style* style);
 internal void window_set_cursor(Application_Mouse_Cursor cursor);
 internal void window_show_cursor(i32 show);
 internal void window_swap_buffers(void);
@@ -369,6 +370,7 @@ internal b32 window_clipboard_needs_poll(void){ return(wayland_window_clipboard_
 internal void window_request_clipboard(void){ wayland_window_request_clipboard(); }
 internal void window_set_clipboard_owner(void){ wayland_window_set_clipboard_owner(); }
 internal void window_set_title(char* title){ wayland_window_set_title(title); }
+internal void window_set_chrome(Window_Chrome_Style* style){ wayland_csd_set_style(style); }
 internal void window_set_cursor(Application_Mouse_Cursor cursor){ wayland_window_set_cursor(cursor); }
 internal void window_show_cursor(i32 show){ wayland_window_show_cursor(show); }
 internal void window_swap_buffers(void){ wayland_window_swap_buffers(); }
@@ -670,6 +672,9 @@ linux_run_step(void){
 
     if (result.has_new_title){
         window_set_title(result.title_string);
+    }
+    if (result.has_new_window_chrome){
+        window_set_chrome(&result.window_chrome);
     }
 
     if (result.mouse_cursor_type != linuxvars.cursor && !linuxvars.input.pers.mouse_l){
