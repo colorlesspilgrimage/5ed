@@ -1,5 +1,6 @@
 #include <errno.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -686,6 +687,103 @@ git_refresh(Git_State *git, char *dir){
             }
         }
         git_output_free(&output);
+    }
+}
+
+// A refresh on its own thread. git_refresh only touches the Git_State it is given and runs git through
+// system_run_capture, so the worker reads into a fresh Git_State and the main thread swaps it in when done.
+struct Git_Refresh{
+    pthread_mutex_t mutex;
+    pthread_cond_t cond;
+    b32 done;
+    b32 abandoned;
+    char *dir;
+    Git_State state;
+};
+
+function void
+git_refresh_destroy(Git_Refresh *refresh){
+    git_free(&refresh->state);
+    free(refresh->dir);
+    pthread_cond_destroy(&refresh->cond);
+    pthread_mutex_destroy(&refresh->mutex);
+    free(refresh);
+}
+
+function void
+git_refresh_finish(Git_Refresh *refresh){
+    pthread_mutex_lock(&refresh->mutex);
+    refresh->done = true;
+    b32 abandoned = refresh->abandoned;
+    pthread_cond_broadcast(&refresh->cond);
+    pthread_mutex_unlock(&refresh->mutex);
+    if (abandoned){
+        git_refresh_destroy(refresh);
+    }
+}
+
+function void*
+git_refresh_thread(void *arg){
+    Git_Refresh *refresh = (Git_Refresh*)arg;
+    git_refresh(&refresh->state, refresh->dir);
+    git_refresh_finish(refresh);
+    return(0);
+}
+
+function Git_Refresh*
+git_refresh_start(Git_State *options, char *dir){
+    Git_Refresh *refresh = (Git_Refresh*)calloc(1, sizeof(Git_Refresh));
+    pthread_mutex_init(&refresh->mutex, 0);
+    pthread_cond_init(&refresh->cond, 0);
+    refresh->dir = strdup(dir != 0 ? dir : "");
+    refresh->state.commit_limit = options->commit_limit;
+    refresh->state.graph = options->graph;
+    refresh->state.want_worktrees = options->want_worktrees;
+    refresh->state.want_submodules = options->want_submodules;
+    pthread_t thread;
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+    int r = pthread_create(&thread, &attr, git_refresh_thread, refresh);
+    pthread_attr_destroy(&attr);
+    if (r != 0){
+        git_refresh(&refresh->state, refresh->dir);
+        git_refresh_finish(refresh);
+    }
+    return(refresh);
+}
+
+function b32
+git_refresh_done(Git_Refresh *refresh){
+    pthread_mutex_lock(&refresh->mutex);
+    b32 done = refresh->done;
+    pthread_mutex_unlock(&refresh->mutex);
+    return(done);
+}
+
+// Waits for the refresh if it is still running, puts its result in git (freeing what git held) and frees the refresh.
+function void
+git_refresh_take(Git_Refresh *refresh, Git_State *git){
+    pthread_mutex_lock(&refresh->mutex);
+    while (!refresh->done){
+        pthread_cond_wait(&refresh->cond, &refresh->mutex);
+    }
+    pthread_mutex_unlock(&refresh->mutex);
+    git_free(git);
+    *git = refresh->state;
+    block_zero_struct(&refresh->state);
+    git_refresh_destroy(refresh);
+}
+
+// Drops a refresh without waiting: a running one frees itself when git returns.
+function void
+git_refresh_abandon(Git_Refresh *refresh){
+    pthread_mutex_lock(&refresh->mutex);
+    b32 done = refresh->done;
+    refresh->abandoned = true;
+    pthread_mutex_unlock(&refresh->mutex);
+    if (done){
+        git_refresh_destroy(refresh);
     }
 }
 
