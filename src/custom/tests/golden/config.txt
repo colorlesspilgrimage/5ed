@@ -1,7 +1,7 @@
 parse config.5ed
   version none
   errors 0
-  assignments 44
+  assignments 45
   mapping[0] = string ""
   mode[0] = string "5ed"
   bind_by_physical_key[0] = bool false
