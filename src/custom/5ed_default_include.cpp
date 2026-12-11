@@ -74,6 +74,7 @@
 #include "custom/5ed_git.cpp"
 #include "custom/5ed_agent.cpp"
 #include "custom/5ed_git_ui.cpp"
+#include "custom/5ed_key_hints.cpp"
 
 #include "custom/5ed_default_hooks.cpp"
 

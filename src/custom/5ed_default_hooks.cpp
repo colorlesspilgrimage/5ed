@@ -139,6 +139,7 @@ default_tick(Application_Links *app, Frame_Info frame_info){
     agent_typing_step(app, frame_info.animation_dt);
     git_tick(app);
     theme_tick(app);
+    set_screen_insets(app, 0, (i32)key_hint_row_height(app));
 
     if (tick_all_fade_ranges(app, frame_info.animation_dt)){
         animate_in_n_milliseconds(app, 0);
@@ -415,7 +416,8 @@ default_render_caller(Application_Links *app, Frame_Info frame_info, View_ID vie
 }
 
 function void
-default_whole_screen_render_caller(Application_Links *, Frame_Info ){
+default_whole_screen_render_caller(Application_Links *app, Frame_Info ){
+    draw_key_hint_row(app);
 }
 
 HOOK_SIG(default_view_adjust){
