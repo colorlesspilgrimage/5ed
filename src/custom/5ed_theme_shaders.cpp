@@ -4,6 +4,10 @@ global String_Const_u8 theme_ui_path = {};
 global String_Const_u8 theme_post_path = {};
 global u32 theme_ui_reported = 0;
 global u32 theme_post_reported = 0;
+// False while the window is out of focus or nobody has used it for
+// animation_idle_timeout seconds: a theme's shader then stops moving and 5ed
+// draws nothing until the next input.
+global b32 theme_animation_awake = true;
 
 function Color_Table_Node*
 theme_active_node(void){
@@ -96,7 +100,7 @@ theme_shaders_tick(Application_Links *app, Color_Table_Node *active, b32 force){
     }
     target->shader_background_color = finalize_color(defcolor_back, 0);
     i32 fps = theme_style(style_shader_fps, 0, 120, 0);
-    if (fps > 0 && (target->ui_shader.size > 0 || target->post_shader.size > 0)){
+    if (fps > 0 && theme_animation_awake && (target->ui_shader.size > 0 || target->post_shader.size > 0)){
         animate_in_n_milliseconds(app, 1000/fps);
     }
     struct Slot{ Render_Shader *shader; String_Const_u8 *path; u32 *reported; const char *what; };

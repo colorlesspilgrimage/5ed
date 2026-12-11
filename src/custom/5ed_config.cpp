@@ -1273,6 +1273,27 @@ theme_reload_file(Application_Links *app, Color_Table_Node *first_node){
     animate_in_n_milliseconds(app, 0);
 }
 
+function f32
+theme_animation_idle_timeout(Application_Links *app){
+    Variable_Handle var = def_get_config_var(vars_save_string_lit("animation_idle_timeout"));
+    if (vars_is_nil(var)){
+        return(120.f);
+    }
+    Scratch_Block scratch(app);
+    String_Const_u8 text = vars_string_from_var(scratch, var);
+    if (string_match(text, str8_lit("never"))){
+        return(0.f);
+    }
+    return((f32)vars_u64_from_var(app, var));
+}
+
+function void
+theme_animation_update(Application_Links *app, Frame_Info frame_info){
+    f32 timeout = theme_animation_idle_timeout(app);
+    theme_animation_awake = (frame_info.window_focused &&
+                             (timeout <= 0.f || frame_info.idle_seconds < timeout));
+}
+
 function void
 theme_tick(Application_Links *app){
     Color_Table_Node *active = theme_active_node();

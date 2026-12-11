@@ -69,6 +69,7 @@ The state of a few settings can also be toggled while 5ed runs with the commands
 | `ui_font_size` | `0` | Size of the interface font in points. `0` uses the size of the code font. `-f` on the command line sets this size too. |
 | `show_key_hints` | `true` | With the command deck theme, a row along the bottom of the window shows the keys of whatever has the focus: an editor panel, a query bar, a lister, the git panel, an agent pane or the build panel. The keys come from the active bindings, so a rebinding shows at once. The git panel's key line moves into this row. `false` hides it, and the git panel draws its key line itself again. Other themes do not draw the row. |
 | `default_font_aa_mode` | `"8bit"` | `"8bit"` draws glyphs with 256 opacity levels. `"1bit"` draws them with on or off pixels. |
+| `animation_idle_timeout` | `120` | Seconds with no input before a theme that animates (such as Navy's moving background) stops. A key, a click, the wheel or a mouse move over the window starts it again. `"never"` or `0` keeps it moving for as long as the window has focus. Whatever the value, the animation stops while another window has the focus, so an idle 5ed costs no CPU. A config without the key uses 120. |
 
 ## Git panel
 

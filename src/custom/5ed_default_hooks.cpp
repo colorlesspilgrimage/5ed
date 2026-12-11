@@ -138,6 +138,7 @@ default_tick(Application_Links *app, Frame_Info frame_info){
     agent_tick(app);
     agent_typing_step(app, frame_info.animation_dt);
     git_tick(app);
+    theme_animation_update(app, frame_info);
     theme_tick(app);
     set_screen_insets(app, (i32)title_strip_height(app), (i32)key_hint_row_height(app));
     set_window_chrome_style(app, window_chrome_style_from_theme());

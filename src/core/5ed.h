@@ -39,6 +39,7 @@ struct Application_Step_Input{
     Input_List events;
     String_Const_u8 clipboard;
     b32 trying_to_kill;
+    b32 window_focused;
 };
 
 void *app_read_command_line(Thread_Context *tctx, String_Const_u8 current_directory, Plat_Settings *plat_settings, char ***files, i32 **file_count, i32 argc, char **argv);

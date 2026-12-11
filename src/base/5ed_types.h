@@ -135,6 +135,10 @@ struct Frame_Info{
     i32 index;
     f32 literal_dt;
     f32 animation_dt;
+    // Whether the window has keyboard focus, and seconds since the last key,
+    // mouse button, wheel turn or mouse move (or since the focus came back).
+    b32 window_focused;
+    f32 idle_seconds;
 };
 
 typedef i32 View_Setting_ID;

@@ -1,7 +1,7 @@
 parse config.5ed
   version none
   errors 0
-  assignments 44
+  assignments 45
   mapping[0] = string ""
   mode[0] = string "5ed"
   bind_by_physical_key[0] = bool false
@@ -31,6 +31,7 @@ parse config.5ed
   indent_width[0] = int 4 (0x00000004)
   default_tab_width[0] = int 4 (0x00000004)
   default_theme_name[0] = string "navy"
+  animation_idle_timeout[0] = int 120 (0x00000078)
   default_font_name[0] = string "adwaita-mono.ttf"
   default_font_size[0] = int 13 (0x0000000D)
   default_font_hinting[0] = bool false
@@ -84,6 +85,7 @@ messages:
   |  indent_width: "4"
   |  default_tab_width: "4"
   |  default_theme_name: "navy"
+  |  animation_idle_timeout: "120"
   |  default_font_name: "adwaita-mono.ttf"
   |  default_font_size: "13"
   |  default_font_hinting: "false"
@@ -135,6 +137,7 @@ def_config
     indent_width = "4"
     default_tab_width = "4"
     default_theme_name = "navy"
+    animation_idle_timeout = "120"
     default_font_name = "adwaita-mono.ttf"
     default_font_size = "13"
     default_font_hinting = "false"
@@ -184,6 +187,7 @@ getters
   indent_width: b32 1, u64 4, string "4"
   default_tab_width: b32 1, u64 4, string "4"
   default_theme_name: b32 1, u64 0, string "navy"
+  animation_idle_timeout: b32 1, u64 120, string "120"
   default_font_name: b32 1, u64 0, string "adwaita-mono.ttf"
   default_font_size: b32 1, u64 13, string "13"
   default_font_hinting: b32 0, u64 0, string "false"

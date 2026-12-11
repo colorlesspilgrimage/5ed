@@ -353,6 +353,24 @@ app_step(Thread_Context *tctx, Render_Target *target, void *base_ptr, Applicatio
         }
     }
 
+    {
+        // A key, a mouse button, the wheel, a mouse move or the focus coming
+        // back counts as input. Hooks get the time since then in Frame_Info,
+        // so a theme can stop animating while nobody uses the editor.
+        b32 got_input = (input->events.count > 0 ||
+                         input->mouse.press_l || input->mouse.release_l ||
+                         input->mouse.press_r || input->mouse.release_r ||
+                         input->mouse.press_m || input->mouse.release_m ||
+                         input->mouse.wheel != 0 || input->mouse.p != models->prev_p);
+        if (input->window_focused && !models->window_focused){
+            got_input = true;
+        }
+        if (got_input || input->first_step){
+            models->last_input_usecond_stamp = system_now_time();
+        }
+        models->window_focused = input->window_focused;
+    }
+
     Input_List input_list = input->events;
     Input_Modifier_Set modifiers = system_get_keyboard_modifiers(scratch);
     if (input->mouse.press_l){
@@ -691,6 +709,8 @@ app_step(Thread_Context *tctx, Render_Target *target, void *base_ptr, Applicatio
         frame.index = models->frame_counter;
         frame.literal_dt = literal_dt;
         frame.animation_dt = animation_dt;
+        frame.window_focused = models->window_focused;
+        frame.idle_seconds = (f32)((f64)(now_usecond_stamp - models->last_input_usecond_stamp)/1000000.0);
 
         Application_Links app = {};
         app.tctx = tctx;
