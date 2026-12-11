@@ -324,7 +324,7 @@ argb_with_alpha(ARGB_Color color, f32 alpha){
 }
 
 // A framed label: a 2px outline at radius 4 around text in the outline's colour, or a filled block with the text in
-// the ground colour. Tag_Thin is the small variant (1px at radius 3), for keycaps and flags such as MOD. The caller
+// the ground colour. The inside of an outlined tag is filled with the ground colour. Tag_Thin is the small variant (1px at radius 3), for keycaps and flags such as MOD. The caller
 // chooses the case: interface labels are passed in capitals, user data (file names, branches) as it is.
 typedef u32 Tag_Flags;
 enum{
@@ -372,7 +372,11 @@ draw_tag(Application_Links *app, Face_ID face, Vec2_f32 p, String_Const_u8 text,
         ink = fcolor_resolve(fcolor_id(defcolor_back));
     }
     else{
-        draw_rectangle_outline(app, rect, layout.roundness, layout.border, color);
+        // The frame is a filled shape with the ground drawn inside it: a 1px outline of the renderer loses its
+        // straight edges to antialiasing and only the corners show.
+        draw_rectangle(app, rect, layout.roundness, color);
+        draw_rectangle(app, rect_inner(rect, layout.border), Max(0.f, layout.roundness - layout.border),
+                       fcolor_resolve(fcolor_id(defcolor_back)));
     }
     Vec2_f32 text_p = p + V2f32(layout.border + layout.pad.x, layout.border + layout.pad.y);
     draw_string_oriented(app, face, ink, text, text_p, 0, V2f32(1.f, 0.f));
