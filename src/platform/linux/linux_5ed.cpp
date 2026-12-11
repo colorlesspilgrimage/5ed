@@ -673,6 +673,7 @@ main(int argc, char **argv){
         printf("%s\n", VERSION);
         return(0);
     }
+    linux_ignore_sigpipe();
     linux_platform_init(argc, argv);
 
     for (;;) {

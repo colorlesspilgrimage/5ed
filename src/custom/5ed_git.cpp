@@ -846,7 +846,7 @@ function String_Const_u8
 git_text_branch(Arena *arena, Git_State *git, Git_Branch *branch){
     String_Const_u8 name = push_string_copy(arena, branch->name);
     char *args[] = {(char*)"log", (char*)"--graph", (char*)"--oneline", (char*)"--decorate", (char*)"--no-color",
-                    (char*)"-n200", (char*)name.str, (char*)"--", 0};
+                    (char*)"-n200", (char*)"--end-of-options", (char*)name.str, (char*)"--", 0};
     return(git_text_run(arena, git, args, 0));
 }
 
@@ -1202,11 +1202,25 @@ git_cmd_add(Git_Command *c, char *arg){
     }
 }
 
+// Branch, tag, remote and worktree names come from the repository, and a cloned repository can hold a
+// tag named "--output=FILE". Git reads an argument that starts with '-' as an option, and `git checkout`
+// does not honour --end-of-options, so a command with such a name is refused instead of run.
+function void
+git_cmd_add_name(Git_Command *c, char *name){
+    if (name == 0 || name[0] == '-'){
+        c->refused = true;
+        return;
+    }
+    git_cmd_add(c, name);
+}
+
+#define GIT_REFUSED_MESSAGE "5ed does not pass git a name that starts with '-'"
+
 function void
 git_cmd_checkout(Git_Command *c, char *ref){
     git_cmd_begin(c);
     git_cmd_add(c, (char*)"checkout");
-    git_cmd_add(c, ref);
+    git_cmd_add_name(c, ref);
     git_cmd_add(c, (char*)"--");
 }
 
@@ -1215,7 +1229,7 @@ git_cmd_checkout_remote(Git_Command *c, char *remote_branch){
     git_cmd_begin(c);
     git_cmd_add(c, (char*)"checkout");
     git_cmd_add(c, (char*)"--track");
-    git_cmd_add(c, remote_branch);
+    git_cmd_add_name(c, remote_branch);
 }
 
 function void
@@ -1223,9 +1237,9 @@ git_cmd_new_branch(Git_Command *c, char *name, char *start){
     git_cmd_begin(c);
     git_cmd_add(c, (char*)"checkout");
     git_cmd_add(c, (char*)"-b");
-    git_cmd_add(c, name);
+    git_cmd_add_name(c, name);
     if (start != 0 && start[0] != 0){
-        git_cmd_add(c, start);
+        git_cmd_add_name(c, start);
     }
 }
 
@@ -1234,8 +1248,8 @@ git_cmd_rename_branch(Git_Command *c, char *old_name, char *new_name){
     git_cmd_begin(c);
     git_cmd_add(c, (char*)"branch");
     git_cmd_add(c, (char*)"-m");
-    git_cmd_add(c, old_name);
-    git_cmd_add(c, new_name);
+    git_cmd_add_name(c, old_name);
+    git_cmd_add_name(c, new_name);
 }
 
 function void
@@ -1243,16 +1257,16 @@ git_cmd_delete_branch(Git_Command *c, char *name, b32 force){
     git_cmd_begin(c);
     git_cmd_add(c, (char*)"branch");
     git_cmd_add(c, force ? (char*)"-D" : (char*)"-d");
-    git_cmd_add(c, name);
+    git_cmd_add_name(c, name);
 }
 
 function void
 git_cmd_delete_remote_branch(Git_Command *c, char *remote, char *branch){
     git_cmd_begin(c);
     git_cmd_add(c, (char*)"push");
-    git_cmd_add(c, remote);
+    git_cmd_add_name(c, remote);
     git_cmd_add(c, (char*)"--delete");
-    git_cmd_add(c, branch);
+    git_cmd_add_name(c, branch);
 }
 
 function void
@@ -1260,7 +1274,7 @@ git_cmd_worktree_add(Git_Command *c, char *path){
     git_cmd_begin(c);
     git_cmd_add(c, (char*)"worktree");
     git_cmd_add(c, (char*)"add");
-    git_cmd_add(c, path);
+    git_cmd_add_name(c, path);
 }
 
 function void
@@ -1290,7 +1304,7 @@ git_cmd_delete_tag(Git_Command *c, char *name){
     git_cmd_begin(c);
     git_cmd_add(c, (char*)"tag");
     git_cmd_add(c, (char*)"-d");
-    git_cmd_add(c, name);
+    git_cmd_add_name(c, name);
 }
 
 function void
@@ -1298,14 +1312,14 @@ git_cmd_merge(Git_Command *c, char *name){
     git_cmd_begin(c);
     git_cmd_add(c, (char*)"merge");
     git_cmd_add(c, (char*)"--no-edit");
-    git_cmd_add(c, name);
+    git_cmd_add_name(c, name);
 }
 
 function void
 git_cmd_rebase(Git_Command *c, char *onto){
     git_cmd_begin(c);
     git_cmd_add(c, (char*)"rebase");
-    git_cmd_add(c, onto);
+    git_cmd_add_name(c, onto);
 }
 
 function void
@@ -1332,8 +1346,8 @@ git_cmd_push(Git_Command *c, b32 force, char *set_upstream_remote, char *branch)
     }
     if (set_upstream_remote != 0 && set_upstream_remote[0] != 0){
         git_cmd_add(c, (char*)"--set-upstream");
-        git_cmd_add(c, set_upstream_remote);
-        git_cmd_add(c, branch);
+        git_cmd_add_name(c, set_upstream_remote);
+        git_cmd_add_name(c, branch);
     }
 }
 
@@ -1361,6 +1375,12 @@ git_cmd_op(Git_Command *c, i32 op, i32 action){
 
 function b32
 git_run_command(Git_State *git, Git_Command *c, Git_Result *result){
+    if (c->refused){
+        block_zero_struct(result);
+        git_result_command(result, c->argv);
+        block_copy(result->message, GIT_REFUSED_MESSAGE, sizeof(GIT_REFUSED_MESSAGE));
+        return(false);
+    }
     return(git_write(git, c->argv, 0, 0, result));
 }
 
@@ -1387,6 +1407,9 @@ git_result_from_run(Git_Result *result, Run_Job *run){
 function b32
 git_job_start(Git_Job *job, Git_State *git, Git_Command *c){
     block_zero_struct(job);
+    if (c->refused){
+        return(false);
+    }
     git_result_command(&job->result, c->argv);
     i32 prefix = ArrayCount(git_argv_prefix);
     for (i32 i = 0; i < prefix; i += 1){
@@ -1518,7 +1541,7 @@ git_undo_command(Git_State *git, Git_Command *c, char *what, i32 what_max, char 
         memcpy(from_branch, from, (size_t)length);
         from_branch[length] = 0;
         git_cmd_add(c, (char*)"checkout");
-        git_cmd_add(c, from_branch);
+        git_cmd_add_name(c, from_branch);
         git_cmd_add(c, (char*)"--");
     }
     else{

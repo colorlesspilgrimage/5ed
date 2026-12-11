@@ -135,6 +135,8 @@ function String_Const_u8 git_text_commit_file(Arena *arena, Git_State *git, Git_
 struct Git_Command{
     char *argv[40];
     i32 count;
+    // Set when a name argument starts with '-'. Such a command is never run.
+    b32 refused;
 };
 
 function void git_cmd_checkout(Git_Command *c, char *ref);

@@ -942,6 +942,63 @@ test_submodules(void){
     git_free(&git);
 }
 
+// A cloned repository can carry a tag named "--output=FILE" (and remote branches whose short name starts
+// with '-'). Showing that tag must not make `git log` write FILE, and commands with such names are refused.
+function void
+test_option_names(void){
+    std::string written = root_dir + "/written-by-git";
+    std::string tag_name = "--output=" + written;
+    sh("git init -q -b main optsrc && cd optsrc && printf 'a\\n' > a.txt && git add . && git commit -q -m 'first commit' && "
+       "git update-ref 'refs/tags/" + tag_name + "' HEAD && git update-ref 'refs/heads/-x' HEAD && "
+       "cd .. && git clone -q optsrc opts");
+    std::string dir = root_dir + "/opts";
+    Git_State git = {};
+    git_refresh(&git, (char*)dir.c_str());
+    Git_Branch *tag = find_branch(git.tags, git.tag_count, tag_name.c_str());
+    if (tag == 0){
+        FAIL("the tag named like an option is not listed (%d tags)", git.tag_count);
+    }
+    else{
+        Arena scratch = make_arena_system(KB(64));
+        std::string text = str(git_text_branch(&scratch, &git, tag));
+        if (exists(written)){
+            FAIL("showing a tag named --output=FILE made git write FILE");
+        }
+        if (text.find("first commit") == std::string::npos){
+            FAIL("log of a tag named like an option: '%s'", text.c_str());
+        }
+        linalloc_clear(&scratch);
+    }
+
+    Git_Command c;
+    Git_Result r;
+    git_cmd_delete_tag(&c, (char*)tag_name.c_str());
+    check_int("delete tag refused", c.refused, 1);
+    if (run_cmd(&git, &c, &r)){ FAIL("a command with a name like an option ran"); }
+    if (std::string(r.message).find("starts with '-'") == std::string::npos){ FAIL("refusal message: '%s'", r.message); }
+    Git_Job job;
+    if (git_job_start(&job, &git, &c)){ FAIL("a job with a name like an option started"); }
+    git_cmd_checkout(&c, (char*)"-x");
+    check_int("checkout refused", c.refused, 1);
+    git_cmd_merge(&c, (char*)"--upload-pack=x");
+    check_int("merge refused", c.refused, 1);
+    git_cmd_rebase(&c, (char*)"-i");
+    check_int("rebase refused", c.refused, 1);
+    git_cmd_new_branch(&c, (char*)"ok", (char*)"--orphan");
+    check_int("start point refused", c.refused, 1);
+    git_cmd_push(&c, false, (char*)"origin", (char*)"--mirror");
+    check_int("push branch refused", c.refused, 1);
+    git_cmd_delete_remote_branch(&c, (char*)"origin", (char*)"-x");
+    check_int("remote delete refused", c.refused, 1);
+    git_cmd_checkout(&c, (char*)"main");
+    check_int("a plain name is not refused", c.refused, 0);
+    if (!run_cmd(&git, &c, &r)){ FAIL("checkout main: %s", r.message); }
+    if (exists(written)){
+        FAIL("a git command wrote the file named by the tag");
+    }
+    git_free(&git);
+}
+
 function void
 test_branches(void){
     sh("git init -q -b main --bare remote.git && git clone -q remote.git br 2>/dev/null && cd br && printf 'a\\n' > a.txt && git add . && git commit -q -m base && "
@@ -1370,6 +1427,7 @@ main(void){
     test_changes();
     test_changes_without_commits();
     test_branches();
+    test_option_names();
     test_operations();
     test_history();
     test_hunks();

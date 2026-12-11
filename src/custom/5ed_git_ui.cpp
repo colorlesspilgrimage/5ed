@@ -287,6 +287,10 @@ git_start_job(Git_Panel *panel, Git_Command *c, i32 kind){
         git_say(panel, "Another git command is still running");
         return;
     }
+    if (c->refused){
+        git_say(panel, GIT_REFUSED_MESSAGE);
+        return;
+    }
     if (!git_job_start(&git_panel_job, &panel->git, c)){
         git_say(panel, "Could not start git");
         return;

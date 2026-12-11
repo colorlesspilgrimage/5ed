@@ -1,3 +1,15 @@
+// 5ed writes to pipes whose reader can go away (a git child, a clipboard client). SIGPIPE is ignored for
+// the whole process and never restored: saving and restoring the handler around each write raced between
+// the Git refresh worker thread and the main thread, and could leave SIGPIPE at its default (fatal) action
+// while the other thread wrote. Children put SIGPIPE back to its default before exec.
+function void
+linux_ignore_sigpipe(void){
+    struct sigaction ignore_pipe = {};
+    ignore_pipe.sa_handler = SIG_IGN;
+    sigemptyset(&ignore_pipe.sa_mask);
+    sigaction(SIGPIPE, &ignore_pipe, 0);
+}
+
 function double
 run_now_seconds(void){
     struct timespec ts;
@@ -101,11 +113,7 @@ system_run_capture(char *cwd, char **argv, char **extra_env,
     run_set_nonblocking(out_pipe[0]);
     run_set_nonblocking(err_pipe[0]);
 
-    struct sigaction ignore_pipe = {};
-    struct sigaction old_pipe = {};
-    ignore_pipe.sa_handler = SIG_IGN;
-    sigemptyset(&ignore_pipe.sa_mask);
-    sigaction(SIGPIPE, &ignore_pipe, &old_pipe);
+    linux_ignore_sigpipe();
 
     u64 input_sent = 0;
     int in_fd = (input_size > 0) ? in_pipe[1] : -1;
@@ -214,7 +222,6 @@ system_run_capture(char *cwd, char **argv, char **extra_env,
         close(err_fd);
     }
 
-    sigaction(SIGPIPE, &old_pipe, 0);
 
     int status = 0;
     for (;;){
