@@ -20,6 +20,8 @@ struct Lister_Node{
     };
     void *user_data;
     i32 raw_index;
+    // A key that runs the item, shown as a keycap by the command deck lister (empty for most listers).
+    String_Const_u8 key;
 };
 
 struct Lister_Node_List{

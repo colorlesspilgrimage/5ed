@@ -409,7 +409,8 @@ layout_line_number_margin(Rect_f32 rect, f32 digit_advance, i64 digit_count){
     f32 margin_width = (f32)digit_count*digit_advance + padding;
     if (command_deck_chrome()){
         // Half the padding before the digits, half after them, then the hairline and the same gap before the code.
-        margin_width += f32_round32(padding*0.5f) + 1.f;
+        // One digit's width more in front holds the "!" of a line the last build named.
+        margin_width += f32_round32(padding*0.5f) + 1.f + digit_advance;
     }
     return(rect_split_left_right(rect, margin_width));
 }
@@ -769,6 +770,279 @@ status_branch_for_buffer(Application_Links *app, Arena *arena, Buffer_ID buffer)
     return(status_branch_for_dir(arena, dir));
 }
 
+// The last build, read from *compilation* for the command deck: whether it has ended, its exit code, and the
+// lines that name a file, line and column before "error:" or "warning:". It is read again only when the buffer's
+// size changes, so a frame usually reads nothing.
+struct Build_Jump_Mark{
+    u8 path[256];
+    u64 path_size;
+    i64 line;
+    b32 is_error;
+};
+
+struct Build_Verdict{
+    Buffer_ID buffer;
+    u64 size;
+    b32 done;
+    i32 exit_code;
+    i32 errors;
+    i32 warnings;
+    i32 mark_count;
+    Build_Jump_Mark marks[64];
+};
+global Build_Verdict build_verdict_cache;
+
+// The kind of a line of build output: 0 none, 1 error, 2 warning. kind_pos is where "error" or "warning" starts.
+function i32
+build_line_kind(String_Const_u8 line, u64 *kind_pos){
+    String_Const_u8 needles[] = {string_u8_litexpr("error:"), string_u8_litexpr("warning:")};
+    for (i32 k = 0; k < 2; k += 1){
+        u64 at = string_find_first(line, needles[k]);
+        if (at < line.size && at > 0 && (line.str[at - 1] == ' ' || line.str[at - 1] == ':')){
+            if (kind_pos != 0){
+                *kind_pos = at;
+            }
+            return(k + 1);
+        }
+    }
+    return(0);
+}
+
+function Build_Verdict*
+build_verdict(Application_Links *app){
+    Build_Verdict *v = &build_verdict_cache;
+    Buffer_ID buffer = get_buffer_by_name(app, string_u8_litexpr("*compilation*"), Access_Always);
+    if (buffer == 0){
+        v->buffer = 0;
+        return(0);
+    }
+    u64 size = (u64)buffer_get_size(app, buffer);
+    if (v->buffer == buffer && v->size == size){
+        return(v);
+    }
+    Scratch_Block scratch(app);
+    block_zero_struct(v);
+    v->buffer = buffer;
+    v->size = size;
+    String_Const_u8 text = push_whole_buffer(app, scratch, buffer);
+    String_Const_u8 tail = string_postfix(text, 64);
+    String_Const_u8 exited = string_u8_litexpr("exited with code ");
+    u64 at = string_find_first(tail, exited);
+    if (at < tail.size){
+        v->done = true;
+        String_Const_u8 code = string_skip_chop_whitespace(string_skip(tail, at + exited.size));
+        b32 negative = (code.size > 0 && code.str[0] == '-');
+        code = string_skip(code, negative ? 1 : 0);
+        u64 digits = 0;
+        for (; digits < code.size && ('0' <= code.str[digits] && code.str[digits] <= '9'); digits += 1){}
+        v->exit_code = (i32)string_to_integer(string_prefix(code, digits), 10)*(negative ? -1 : 1);
+    }
+    List_String_Const_u8 lines = string_split(scratch, text, (u8*)"\n", 1);
+    for (Node_String_Const_u8 *node = lines.first; node != 0; node = node->next){
+        String_Const_u8 line = node->string;
+        u64 kind_pos = 0;
+        i32 kind = build_line_kind(line, &kind_pos);
+        if (kind == 0){
+            continue;
+        }
+        if (kind == 1){
+            v->errors += 1;
+        }
+        else{
+            v->warnings += 1;
+        }
+        // path:line:col: before the kind.
+        String_Const_u8 head = string_prefix(line, kind_pos);
+        u64 colon = string_find_first(head, ':');
+        if (colon == 0 || colon >= head.size || v->mark_count >= ArrayCount(v->marks)){
+            continue;
+        }
+        String_Const_u8 path = string_skip_chop_whitespace(string_prefix(head, colon));
+        String_Const_u8 rest = string_skip(head, colon + 1);
+        u64 colon2 = string_find_first(rest, ':');
+        String_Const_u8 number = string_prefix(rest, colon2);
+        if (number.size == 0 || !string_is_integer(number, 10) || path.size == 0 || path.size > 255){
+            continue;
+        }
+        if (string_match(string_prefix(path, 2), string_u8_litexpr("./"))){
+            path = string_skip(path, 2);
+        }
+        Build_Jump_Mark *mark = &v->marks[v->mark_count++];
+        block_copy(mark->path, path.str, path.size);
+        mark->path_size = path.size;
+        mark->line = (i64)string_to_integer(number, 10);
+        mark->is_error = (kind == 1);
+    }
+    return(v);
+}
+
+// The mark of a buffer's line, if the last build named it: 0 none, 1 error, 2 warning.
+function i32
+build_mark_for_line(Build_Verdict *v, String_Const_u8 file_name, i64 line){
+    i32 result = 0;
+    if (v == 0 || file_name.size == 0){
+        return(0);
+    }
+    for (i32 i = 0; i < v->mark_count; i += 1){
+        Build_Jump_Mark *mark = &v->marks[i];
+        if (mark->line != line){
+            continue;
+        }
+        String_Const_u8 path = SCu8(mark->path, mark->path_size);
+        b32 match = string_match(file_name, path);
+        if (!match && file_name.size > path.size){
+            match = (string_match(string_postfix(file_name, path.size), path) &&
+                     character_is_slash(file_name.str[file_name.size - path.size - 1]));
+        }
+        if (match){
+            if (mark->is_error){
+                return(1);
+            }
+            result = 2;
+        }
+    }
+    return(result);
+}
+
+function f32
+build_verdict_bar_height(Application_Links *app, Face_ID face){
+    return(tag_size(app, face, string_u8_litexpr("FAILED"), 0).y + 14.f);
+}
+
+function b32
+build_verdict_shows(Application_Links *app, Buffer_ID buffer){
+    if (!command_deck_chrome()){
+        return(false);
+    }
+    Build_Verdict *v = build_verdict(app);
+    return(v != 0 && v->buffer == buffer && v->size > 0);
+}
+
+function String_Const_u8 lister_keycap_text(Arena *arena, Command_Trigger_List triggers);
+
+// The command deck's band behind each line the last build named: red for an error, a fainter amber for a warning.
+// It stands in for the error highlight, which draws every jump the same.
+function void
+draw_build_line_bands(Application_Links *app, Buffer_ID buffer, Text_Layout_ID layout){
+    Build_Verdict *v = build_verdict(app);
+    if (v == 0 || v->buffer == buffer || v->mark_count == 0){
+        return;
+    }
+    Scratch_Block scratch(app);
+    String_Const_u8 file_name = push_buffer_file_name(app, scratch, buffer);
+    if (file_name.size == 0){
+        return;
+    }
+    ARGB_Color red = argb_with_alpha(fcolor_resolve(fcolor_id(defcolor_special_character)), 0.18f);
+    ARGB_Color amber = argb_with_alpha(fcolor_resolve(fcolor_id(defcolor_base)), 0.10f);
+    Range_i64 visible = text_layout_get_visible_range(app, layout);
+    i64 first = get_line_number_from_pos(app, buffer, visible.min);
+    i64 last = get_line_number_from_pos(app, buffer, visible.max);
+    for (i32 i = 0; i < v->mark_count; i += 1){
+        i64 line = v->marks[i].line;
+        if (line < first || line > last){
+            continue;
+        }
+        i32 mark = build_mark_for_line(v, file_name, line);
+        if (mark != 0){
+            draw_line_highlight(app, layout, Ii64(line), mark == 1 ? red : amber);
+        }
+    }
+}
+
+// The verdict line at the top of *compilation*: an outlined FAILED (red) or PASSED (green) tag, or RUNNING in amber
+// while the build runs, the counts, and the key that builds again, over a 2px rule in the tag's colour.
+function void
+draw_build_verdict(Application_Links *app, Buffer_ID buffer, Face_ID face, Rect_f32 bar){
+    Build_Verdict *v = build_verdict(app);
+    if (v == 0){
+        return;
+    }
+    Scratch_Block scratch(app);
+    ARGB_Color amber = fcolor_resolve(fcolor_id(defcolor_base));
+    ARGB_Color orange = fcolor_resolve(fcolor_id(defcolor_pop2));
+    ARGB_Color green = fcolor_resolve(fcolor_id(defcolor_text_default));
+    ARGB_Color red = fcolor_resolve(fcolor_id(defcolor_special_character));
+    draw_rectangle_fcolor(app, bar, 0.f, fcolor_id(defcolor_back));
+    Rect_f32 prev_clip = draw_set_clip(app, bar);
+
+    String_Const_u8 verdict = string_u8_litexpr("RUNNING");
+    ARGB_Color color = amber;
+    if (v->done){
+        b32 passed = (v->exit_code == 0);
+        verdict = passed ? string_u8_litexpr("PASSED") : string_u8_litexpr("FAILED");
+        color = passed ? green : red;
+    }
+    Rect_f32 body = Rf32(bar.x0, bar.y0, bar.x1, bar.y1 - 2.f);
+    draw_rectangle(app, Rf32(bar.x0, bar.y1 - 2.f, bar.x1, bar.y1), 0.f, color);
+    f32 inset = theme_style_f32(style_bar_text_inset, 0, 16) + 2.f;
+    Rect_f32 tag = draw_tag_in_bar(app, face, body, bar.x0 + inset, verdict, color, 0);
+    f32 text_y = f32_round32(body.y0 + (rect_height(body) - get_face_metrics(app, face).line_height)*0.5f);
+
+    f32 right = bar.x1 - inset;
+    Managed_Scope scope = buffer_get_managed_scope(app, buffer);
+    Command_Map_ID *map_id = scope_attachment(app, scope, buffer_map_id, Command_Map_ID);
+    if (v->done && map_id != 0){
+        Command_Trigger_List triggers = map_get_triggers_recursive(scratch, &framework_mapping, *map_id,
+                                                                   build_in_build_panel);
+        String_Const_u8 key = lister_keycap_text(scratch, triggers);
+        if (key.size > 0){
+            String_Const_u8 again = push_u8_stringf(scratch, "%.*s BUILDS AGAIN", string_expand(key));
+            f32 w = get_string_advance(app, face, again);
+            if (right - w > tag.x1 + inset){
+                right -= w;
+                draw_string_oriented(app, face, green, again, V2f32(right, text_y), 0, V2f32(1.f, 0.f));
+                right -= inset;
+            }
+        }
+    }
+
+    String_Const_u8 counts = push_u8_stringf(scratch, "%d ERROR%s \xC2\xB7 %d WARNING%s", v->errors,
+                                              v->errors == 1 ? "" : "S", v->warnings, v->warnings == 1 ? "" : "S");
+    if (v->done && v->exit_code != 0){
+        counts = push_u8_stringf(scratch, "%.*s \xC2\xB7 EXIT %d", string_expand(counts), v->exit_code);
+    }
+    f32 x = tag.x1 + inset;
+    if (x + get_string_advance(app, face, counts) <= right){
+        draw_string_oriented(app, face, orange, counts, V2f32(x, text_y), 0, V2f32(1.f, 0.f));
+    }
+    draw_set_clip(app, prev_clip);
+}
+
+// In *compilation*, the command deck dims the plain output, lights the lines that name a place, colours their
+// "error:" red and "warning:" orange, and fills the line the cursor is on (the jump you are on) green.
+function void
+draw_build_output_colors(Application_Links *app, View_ID view, Buffer_ID buffer, Text_Layout_ID layout){
+    Scratch_Block scratch(app);
+    ARGB_Color green = fcolor_resolve(fcolor_id(defcolor_text_default));
+    ARGB_Color dim = fcolor_resolve(fcolor_id(defcolor_comment));
+    ARGB_Color red = fcolor_resolve(fcolor_id(defcolor_special_character));
+    ARGB_Color orange = fcolor_resolve(fcolor_id(defcolor_pop2));
+    ARGB_Color ground = fcolor_resolve(fcolor_id(defcolor_back));
+    Range_i64 visible = text_layout_get_visible_range(app, layout);
+    paint_text_color(app, layout, visible, dim);
+    i64 cursor_line = get_line_number_from_pos(app, buffer, view_get_cursor_pos(app, view));
+    i64 first = get_line_number_from_pos(app, buffer, visible.min);
+    i64 last = get_line_number_from_pos(app, buffer, visible.max);
+    for (i64 line = first; line <= last; line += 1){
+        Range_i64 range = get_line_pos_range(app, buffer, line);
+        String_Const_u8 text = push_buffer_range(app, scratch, buffer, range);
+        u64 kind_pos = 0;
+        i32 kind = build_line_kind(text, &kind_pos);
+        if (kind == 0){
+            continue;
+        }
+        b32 on = (line == cursor_line);
+        if (on){
+            draw_line_highlight(app, layout, Ii64(line), green);
+        }
+        paint_text_color(app, layout, range, on ? ground : green);
+        u64 word = (kind == 1) ? 6 : 8;
+        paint_text_color(app, layout, Ii64(range.min + (i64)kind_pos, range.min + (i64)(kind_pos + word)),
+                         on ? ground : (kind == 1 ? red : orange));
+    }
+}
+
 // One segment of the command deck status bar: text in its colour, an optional square in front of it, split from the
 // next segment by a hairline. Returns the x after the hairline.
 function f32
@@ -856,6 +1130,28 @@ draw_command_deck_status(Application_Links *app, View_ID view, Buffer_ID buffer,
             break;
         }
         x = next;
+    }
+
+    // While the last build has errors, the right end shows their count in red; *compilation* shows its exit code.
+    {
+        Build_Verdict *verdict = build_verdict(app);
+        String_Const_u8 fail = {};
+        if (verdict != 0 && verdict->buffer == buffer && verdict->done && verdict->exit_code != 0){
+            fail = push_u8_stringf(scratch, "EXIT %d", verdict->exit_code);
+        }
+        else if (verdict != 0 && verdict->errors > 0){
+            fail = push_u8_stringf(scratch, "%d ERROR%s", verdict->errors, verdict->errors == 1 ? "" : "S");
+        }
+        if (fail.size > 0){
+            f32 pad = theme_style_f32(style_bar_text_inset, 0, 16);
+            f32 w = get_string_advance(app, face, fail);
+            if (max_x - pad - w > x + pad){
+                f32 ty = f32_round32((bar.y0 + 1.f + bar.y1)*0.5f - get_face_metrics(app, face).line_height*0.5f);
+                draw_string_oriented(app, face, fcolor_resolve(fcolor_id(defcolor_special_character)), fail,
+                                     V2f32(max_x - pad - w, ty), 0, V2f32(1.f, 0.f));
+                max_x -= pad*2.f + w;
+            }
+        }
     }
 
     if (show_cursor_position){
@@ -1167,6 +1463,13 @@ draw_line_number_margin(Application_Links *app, View_ID view_id, Buffer_ID buffe
         cursor_line = get_line_number_from_pos(app, buffer, view_get_cursor_pos(app, view_id));
         current_color = fcolor_id(defcolor_base);
     }
+    // Lines the last build named get a "!" before the number, red for an error and orange for a warning.
+    Build_Verdict *verdict = deck ? build_verdict(app) : 0;
+    String_Const_u8 file_name = {};
+    if (verdict != 0 && verdict->mark_count > 0 && verdict->buffer != buffer){
+        file_name = push_buffer_file_name(app, scratch, buffer);
+    }
+    f32 digit_advance = get_face_metrics(app, face_id).decimal_digit_advance;
 
     Range_i64 visible_range = text_layout_get_visible_range(app, text_layout_id);
     i64 line_count = buffer_get_line_count(app, buffer);
@@ -1203,10 +1506,22 @@ draw_line_number_margin(Application_Links *app, View_ID view_id, Buffer_ID buffe
          line_number <= line_count;){
         Range_f32 line_y = text_layout_line_on_screen(app, text_layout_id, line_number);
         f32 inset = workspace_chrome_enabled() ? theme_style_f32(style_line_number_padding, 0, 16)*0.5f : 0.f;
+        if (deck){
+            inset += digit_advance;
+        }
         Vec2_f32 p = V2f32(margin.x0 + inset, line_y.min);
 
-        fill_fancy_string(&fstring, 0, (deck && line_number == cursor_line) ? current_color : line_color, 0, 0,
-                          digit_string);
+        FColor number_color = (deck && line_number == cursor_line) ? current_color : line_color;
+        i32 mark = (file_name.size > 0) ? build_mark_for_line(verdict, file_name, line_number) : 0;
+        if (mark != 0){
+            number_color = fcolor_id(mark == 1 ? defcolor_special_character : defcolor_base);
+            i32 first_digit = 0;
+            for (; first_digit < line_count_digit_count && digit_buffer[first_digit] == ' '; first_digit += 1){}
+            f32 bang_x = p.x + (first_digit - 1)*digit_advance;
+            draw_string_oriented(app, face_id, fcolor_resolve(number_color), string_u8_litexpr("!"),
+                                 V2f32(bang_x, p.y), 0, V2f32(1.f, 0.f));
+        }
+        fill_fancy_string(&fstring, 0, number_color, 0, 0, digit_string);
         draw_fancy_string(app, face_id, fcolor_zero(), &fstring, p);
 
         line_number += 1;
