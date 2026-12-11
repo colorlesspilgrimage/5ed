@@ -1830,6 +1830,16 @@ set_screen_insets(Application_Links *app, i32 top, i32 bottom)
     layout_set_root_insets(&api_models(app)->layout, top, bottom);
 }
 
+void
+set_window_chrome_style(Application_Links *app, Window_Chrome_Style style)
+{
+    Models *models = api_models(app);
+    if (!block_match_struct(&models->window_chrome, &style)){
+        models->window_chrome = style;
+        models->has_new_window_chrome = true;
+    }
+}
+
 function void
 api_global_frame_mutex(Application_Links *app, b32 acquire){
     Thread_Context *tctx = app->tctx;
