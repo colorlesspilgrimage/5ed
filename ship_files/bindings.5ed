@@ -152,6 +152,10 @@ keys_agent = {
     { "agent_close",                   "W", "Control", "Shift" },
     { "agent_open",                    "A", "Alt" },
     { "git_open",                      "G", "Alt" },
+    { "command_lister",                "X", "Alt" },
+    { "project_command_lister",        "X", "Alt", "Shift" },
+    { "open_in_other",                 "O", "Alt" },
+    { "quick_swap_buffer",             "BackwardSlash", "Alt" },
     { "exit_5ed",                      "F4", "Alt" },
 };
 
@@ -160,5 +164,9 @@ keys_git = {
     { "change_active_panel_backwards", "Comma", "Control", "Shift" },
     { "agent_open",                    "A", "Alt" },
     { "git_open",                      "G", "Alt" },
+    { "command_lister",                "X", "Alt" },
+    { "project_command_lister",        "X", "Alt", "Shift" },
+    { "open_in_other",                 "O", "Alt" },
+    { "quick_swap_buffer",             "BackwardSlash", "Alt" },
     { "exit_5ed",                      "F4", "Alt" },
 };

@@ -46,7 +46,7 @@ Every command can be run by name from the command lister (`Alt+X`). The third co
 | `close_all_code` |  | Closes any buffer with a filename ending with an extension configured to be recognized as a code file type. |
 | `close_build_panel` | `Alt+Comma` | If the special build panel is open, closes it. |
 | `close_panel` |  | Closes the currently active panel if it is not the only panel open. |
-| `command_lister` | `Alt+X` | Opens an interactive list of all registered commands. |
+| `command_lister` | `Alt+X`, `Alt+X`, `Alt+X` | Opens an interactive list of all registered commands. |
 | `comment_line` |  | Insert '//' at the beginning of the line after leading whitespace. |
 | `comment_line_toggle` | `Control+Semicolon` | Turns uncommented lines into commented lines and vice versa for comments starting with '//'. |
 | `copy` | `Control+C` | Copy the text in the range from the cursor to the mark onto the clipboard. |
@@ -151,7 +151,7 @@ Every command can be run by name from the command lister (`Alt+X`). The third co
 | `open_all_code` |  | Opens all code files in the hot directory. A file is code when its extension is listed in treat_as_code in config.5ed. |
 | `open_all_code_recursive` |  | Works as open_all_code but also runs in all subdirectories. |
 | `open_file_in_quotes` | `Alt+1` | Reads a filename from surrounding '"' characters and attempts to open the corresponding file. |
-| `open_in_other` | `Alt+O` | Interactively opens a file in the other panel. |
+| `open_in_other` | `Alt+O`, `Alt+O`, `Alt+O` | Interactively opens a file in the other panel. |
 | `open_long_braces` | `Control+LeftBracket` | At the cursor, insert a '{' and '}' separated by a blank line. |
 | `open_long_braces_break` | `Control+Shift+RightBracket` | At the cursor, insert a '{' and '}break;' separated by a blank line. |
 | `open_long_braces_semicolon` | `Control+Shift+LeftBracket` | At the cursor, insert a '{' and '};' separated by a blank line. |
@@ -181,14 +181,14 @@ Every command can be run by name from the command lister (`Alt+X`). The third co
 | `project_command_F7` |  | Runs the command that fkey_command names for F7, in the project file or in config.5ed. An fkey_command_override for your user_name wins. |
 | `project_command_F8` |  | Runs the command that fkey_command names for F8, in the project file or in config.5ed. An fkey_command_override for your user_name wins. |
 | `project_command_F9` |  | Runs the command that fkey_command names for F9, in the project file or in config.5ed. An fkey_command_override for your user_name wins. |
-| `project_command_lister` | `Alt+Shift+X` | Open a lister of all commands in the currently loaded project. |
+| `project_command_lister` | `Alt+Shift+X`, `Alt+Shift+X`, `Alt+Shift+X` | Open a lister of all commands in the currently loaded project. |
 | `project_fkey_command` | `F1`, `F2`, `F3`, `F4`, `F5`, `F6`, `F7`, `F8`, `F9`, `F10`, `F11`, `F12`, `F13`, `F14`, `F15`, `F16` | Run an 'fkey command' configured in a project.5ed file.  Determines the index of the 'fkey command' by which function key or numeric key was pressed to trigger the command. |
 | `project_go_to_root_directory` | `Control+H` | Changes 5ed's hot directory to the root directory of the currently loaded project. With no loaded project nothing happens. |
 | `project_reprint` |  | Prints the current project to the file it was loaded from; prints in the most recent project file version |
 | `query_replace` | `Control+Q` | Queries the user for two strings, and incrementally replaces every occurrence of the first string with the second string. |
 | `query_replace_identifier` | `Control+Shift+Q` | Queries the user for a string, and incrementally replace every occurrence of the word or token found at the cursor with the specified string. |
 | `query_replace_selection` | `Alt+Q` | Queries the user for a string, and incrementally replace every occurrence of the string found in the selected range with the specified string. |
-| `quick_swap_buffer` | `Alt+BackwardSlash` | Change to the most recently used buffer in this view - or to the top of the buffer stack if the most recent doesn't exist anymore |
+| `quick_swap_buffer` | `Alt+BackwardSlash`, `Alt+BackwardSlash`, `Alt+BackwardSlash` | Change to the most recently used buffer in this view - or to the top of the buffer stack if the most recent doesn't exist anymore |
 | `redo` | `Control+Y` | Advances forwards through the undo history of the current buffer. |
 | `redo_all_buffers` |  | Advances forward through the undo history in the buffer containing the most recent regular edit. |
 | `rename_file_query` |  | Queries the user for a new name and renames the file of the current buffer, altering the buffer's name too. |

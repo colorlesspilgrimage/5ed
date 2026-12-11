@@ -66,5 +66,6 @@ struct Agent_Session{
 global Agent_Session agent_sessions[AGENT_MAX_SESSIONS];
 
 function void agent_follow_to(Application_Links *app, Buffer_ID buffer, Range_i64 changed);
+function b32 agent_follow_is_on(void);
 
 #endif

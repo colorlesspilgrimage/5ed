@@ -415,6 +415,10 @@ draw_file_bar(Application_Links *app, View_ID view_id, Buffer_ID buffer, Face_ID
         }break;
     }
 
+    if (agent_follow_is_on()){
+        push_fancy_string(scratch, &list, fcolor_id(defcolor_pop1), string_u8_litexpr(" follow"));
+    }
+
     u8 space[3];
     {
         Dirty_State dirty = buffer_get_dirty_state(app, buffer);
@@ -460,6 +464,20 @@ draw_workspace_status(Application_Links *app, View_ID view, Buffer_ID buffer, Fa
     f32 status_x = Max(bar.x0 + inset, bar.x1 - inset - get_fancy_line_width(app, face, &status));
     draw_fancy_line(app, face, fcolor_zero(), &status, V2f32(status_x, y));
 
+    f32 left_x = bar.x0 + inset;
+    if (agent_follow_is_on()){
+        FColor follow_color = fcolor_id(defcolor_pop1);
+        Fancy_Line follow = {};
+        push_fancy_string(scratch, &follow, follow_color, string_u8_litexpr("Follow"));
+        f32 width = get_fancy_line_width(app, face, &follow);
+        f32 mid_y = bar.y0 + rect_height(bar)*0.5f;
+        if (left_x + 12.f + width + inset < status_x){
+            draw_rectangle_fcolor(app, Rf32(left_x, mid_y - 3.f, left_x + 6.f, mid_y + 3.f), 3.f, follow_color);
+            draw_fancy_line(app, face, fcolor_zero(), &follow, V2f32(left_x + 12.f, y));
+            left_x += 12.f + width + inset*2.f;
+        }
+    }
+
     if (view == get_active_view(app, Access_Always)){
         Managed_Scope scope = buffer_get_managed_scope(app, buffer);
         Command_Map_ID *map_id = scope_attachment(app, scope, buffer_map_id, Command_Map_ID);
@@ -482,8 +500,8 @@ draw_workspace_status(Application_Links *app, View_ID view, Buffer_ID buffer, Fa
         push_fancy_string(scratch, &commands, base, string_u8_litexpr("Commands  "));
         push_fancy_string(scratch, &commands, fcolor_id(defcolor_pop1), string_list_flatten(scratch, keys));
         f32 width = get_fancy_line_width(app, face, &commands);
-        if (bar.x0 + inset + width + inset < status_x){
-            draw_fancy_line(app, face, fcolor_zero(), &commands, V2f32(bar.x0 + inset, y));
+        if (left_x + width + inset < status_x){
+            draw_fancy_line(app, face, fcolor_zero(), &commands, V2f32(left_x, y));
         }
     }
 }
@@ -544,7 +562,7 @@ draw_line_number_margin(Application_Links *app, View_ID view_id, Buffer_ID buffe
     }
 
     for (;line_number < one_past_last_line_number &&
-         line_number < line_count;){
+         line_number <= line_count;){
         Range_f32 line_y = text_layout_line_on_screen(app, text_layout_id, line_number);
         f32 inset = workspace_chrome_enabled() ? theme_style_f32(style_line_number_padding, 0, 16)*0.5f : 0.f;
         Vec2_f32 p = V2f32(margin.x0 + inset, line_y.min);

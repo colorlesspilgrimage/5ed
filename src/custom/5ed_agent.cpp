@@ -221,11 +221,22 @@ agent_is_special_pane(Application_Links *app, View_ID view){
 }
 
 function void
-agent_track_editor_view(Application_Links *app){
+agent_follow_init(void){
     if (!agent_follow_ready){
         agent_follow = def_get_config_b32(vars_save_string_lit("agent_follow_edits"));
         agent_follow_ready = true;
     }
+}
+
+function b32
+agent_follow_is_on(void){
+    agent_follow_init();
+    return(agent_follow != 0);
+}
+
+function void
+agent_track_editor_view(Application_Links *app){
+    agent_follow_init();
     View_ID active = get_active_view(app, Access_Always);
     if (active != 0 && !view_get_is_passive(app, active) && !agent_is_special_pane(app, active)){
         agent_editor_view = active;
@@ -255,7 +266,9 @@ agent_follow_to(Application_Links *app, Buffer_ID buffer, Range_i64 changed){
             if (view_get_buffer(app, view, Access_Always) != buffer){
                 view_set_buffer(app, view, buffer, 0);
             }
-            view_set_cursor_and_preferred_x(app, view, seek_pos(changed.min));
+            i64 size = buffer_get_size(app, buffer);
+            i64 pos = clamp(0, Max(changed.min, changed.max), size);
+            view_set_cursor_and_preferred_x(app, view, seek_pos(pos));
             Buffer_Scroll scroll = view_get_buffer_scroll(app, view);
             view_set_buffer_scroll(app, view, scroll, SetBufferScroll_SnapCursorIntoView);
         }
