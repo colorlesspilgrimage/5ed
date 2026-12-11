@@ -69,6 +69,34 @@ wait_quiet() {
     return 0
 }
 
+# wtype makes a new virtual keyboard each run and drops it when it ends. The
+# seat gains a keyboard, 5ed binds it, and only then can 5ed get keys. Under
+# ASan a frame with the 300 KB line takes about half a second, longer than
+# wtype's first delay, so keys sent before 5ed bound the keyboard were lost
+# (the "300 KB copy out differs" failure: the Control+C never arrived). Hold wtype on an empty stdin
+# until 5ed has the new keyboard, then let it type.
+keys() {
+    local enters
+    enters=$(grep -ac 'wl_keyboard@[0-9]*\.enter(' "$WORK/app.log")
+    rm -f "$WORK/keys.fifo"
+    mkfifo "$WORK/keys.fifo"
+    wtype - "$@" < "$WORK/keys.fifo" &
+    local keys_pid=$!
+    exec 8> "$WORK/keys.fifo"
+    local bound=0
+    for _ in $(seq 1 300); do
+        if [ "$(grep -ac 'wl_keyboard@[0-9]*\.enter(' "$WORK/app.log")" -gt "$enters" ]; then
+            bound=1
+            break
+        fi
+        sleep 0.1
+    done
+    exec 8>&-
+    wait "$keys_pid"
+    rm -f "$WORK/keys.fifo"
+    [ "$bound" = 1 ] || fail "5ed did not get wtype's keyboard"
+}
+
 mkdir "$WORK/run" "$WORK/home" "$WORK/files"
 chmod 700 "$WORK/run"
 export XDG_RUNTIME_DIR="$WORK/run"
@@ -76,6 +104,16 @@ export HOME="$WORK/home"
 unset WAYLAND_DISPLAY DISPLAY SWAYSOCK
 export ASAN_OPTIONS=${ASAN_OPTIONS:-detect_leaks=0}
 export UBSAN_OPTIONS=${UBSAN_OPTIONS:-print_stacktrace=1}
+
+# The default theme (Navy) animates its background at 24 frames a second, so
+# 5ed never goes idle and each wait_quiet below would run its full 90 seconds,
+# which pushes the test past ctest's 300 second limit under ASan. Keep Navy's
+# shader but turn the idle animation off, as gui-smoke does.
+export XDG_CONFIG_HOME="$WORK/config"
+mkdir -p "$XDG_CONFIG_HOME/5ed/themes"
+sed 's/^style_shader_fps = .*/style_shader_fps = 0;/' "$BUILD/themes/theme-navy.5ed" > "$XDG_CONFIG_HOME/5ed/themes/theme-navy.5ed"
+cp -r "$BUILD/themes/theme-navy" "$XDG_CONFIG_HOME/5ed/themes/"
+grep -q '^style_shader_fps = 0;' "$XDG_CONFIG_HOME/5ed/themes/theme-navy.5ed" || fail "could not turn off Navy's animation"
 
 cat > "$WORK/sway.conf" << 'CONF'
 default_border none
@@ -104,32 +142,32 @@ sleep 1
 
 save_and_read() {
     rm -f test.txt
-    wtype -s 300 -M ctrl s -m ctrl
+    keys -s 300 -M ctrl s -m ctrl
     wait_for test -f test.txt || return 1
     sleep 0.5
     cat test.txt
 }
 
-wtype -s 300 "hello wayland"
+keys -s 300 "hello wayland"
 got=$(save_and_read) || fail "Control+S did not save"
 [ "$got" = "hello wayland" ] || fail "typed text: got '$got'"
 echo "PASS: keyboard"
 
-wtype -s 300 -k dead_acute -s 200 -k a -s 200 -k Multi_key -s 200 -k o -s 200 -k c
+keys -s 300 -k dead_acute -s 200 -k a -s 200 -k Multi_key -s 200 -k o -s 200 -k c
 got=$(save_and_read) || fail "Control+S did not save"
 [ "$got" = "hello waylandá©" ] || fail "compose: got '$got'"
 echo "PASS: compose"
 
 echo -n "from-outside" | wl-copy
 sleep 1
-wtype -s 300 -M ctrl v -m ctrl
+keys -s 300 -M ctrl v -m ctrl
 got=$(save_and_read) || fail "Control+S did not save"
 [ "$got" = "hello waylandá©from-outside" ] || fail "paste: got '$got'"
 echo "PASS: clipboard in"
 
 pkill -f wl-copy
 sleep 0.5
-wtype -s 300 -M ctrl -k Prior -m ctrl -s 300 -M ctrl -k space -m ctrl -s 300 -M ctrl -k Next -m ctrl -s 300 -M ctrl c -m ctrl
+keys -s 300 -M ctrl -k Prior -m ctrl -s 300 -M ctrl -k space -m ctrl -s 300 -M ctrl -k Next -m ctrl -s 300 -M ctrl c -m ctrl
 wait_for bash -c '[ "$(wl-paste -n 2>/dev/null)" = "hello waylandá©from-outside" ]' || fail "copy: wl-paste got '$(wl-paste -n 2>&1)'"
 echo "PASS: clipboard out"
 
@@ -139,7 +177,7 @@ random.seed(1)
 print(''.join(random.choice('abcdefgh ') for _ in range(300000)), end='')" > big.txt
 wl-copy < big.txt
 sleep 1
-wtype -s 300 -M ctrl -k Next -m ctrl -s 300 -M ctrl -k space -m ctrl -s 300 -M ctrl v -m ctrl
+keys -s 300 -M ctrl -k Next -m ctrl -s 300 -M ctrl -k space -m ctrl -s 300 -M ctrl v -m ctrl
 # The paste reads from wl-copy while it runs, and a slow build (ASan) can take
 # longer than a fixed wait. Keep wl-copy alive until the saved buffer holds it.
 pasted=0
@@ -154,7 +192,7 @@ done
 [ "$pasted" = 1 ] || fail "300 KB paste: the buffer holds $size bytes"
 pkill -f wl-copy
 sleep 0.5
-wtype -s 300 -M ctrl c -m ctrl
+keys -s 300 -M ctrl c -m ctrl
 copied=0
 for _ in $(seq 1 30); do
     if wl-paste -n 2>/dev/null | cmp -s - big.txt; then
