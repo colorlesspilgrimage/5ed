@@ -105,6 +105,12 @@ function b32 git_file_has_unstaged(Git_File *file);
 function void git_refresh(Git_State *git, char *dir);
 function void git_free(Git_State *git);
 
+struct Git_Refresh;
+function Git_Refresh* git_refresh_start(Git_State *options, char *dir);
+function b32 git_refresh_done(Git_Refresh *refresh);
+function void git_refresh_take(Git_Refresh *refresh, Git_State *git);
+function void git_refresh_abandon(Git_Refresh *refresh);
+
 function String_Const_u8 git_text_file(Arena *arena, Git_State *git, Git_File *file);
 function String_Const_u8 git_text_commit(Arena *arena, Git_State *git, Git_Commit *commit);
 function String_Const_u8 git_text_branch(Arena *arena, Git_State *git, Git_Branch *branch);
