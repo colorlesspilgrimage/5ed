@@ -124,19 +124,6 @@ block_fill_u64(void *a, u64 size, u64 val){
     }
 }
 
-void
-block_copy_array_shift__bounds(void *dst, void *src, u64 it_size, i64 first, i64 one_past_last, i64 shift){
-    u8 *dptr = (u8*)dst;
-    u8 *sptr = (u8*)src;
-    dptr += it_size*(first + shift);
-    sptr += it_size*first;
-    block_copy(dptr, sptr, (u64)(it_size*(one_past_last - first)));
-}
-void
-block_copy_array_shift__inner(void *dst, void *src, u64 it_size, Range_i64 range, i64 shift){
-    block_copy_array_shift__bounds(dst, src, it_size, range.first, range.one_past_last, shift);
-}
-
 Vec2_i32
 V2i32(i32 x, i32 y){
     Vec2_i32 v = {x, y};
@@ -271,20 +258,6 @@ unlerp(f32 a, f32 x, f32 b){
     f32 r = x;
     if (b != a){
         r = (x - a)/(b - a);
-    }
-    return(r);
-}
-
-f32
-unlerp(u64 a, u64 x, u64 b){
-    f32 r = 0.f;
-    if (b <= x){
-        r = 1.f;
-    }
-    else if (a < x){
-        u64 n = x - a;
-        u64 d = b - a;
-        r = (f32)(((f64)n)/((f64)d));
     }
     return(r);
 }
@@ -493,12 +466,6 @@ Ri32(Rect_f32 o){
 Rect_f32
 Rf32(Rect_i32 o){
     Rect_f32 rect = {(f32)(o.x0), (f32)(o.y0), (f32)(o.x1), (f32)(o.y1)};
-    return(rect);
-}
-
-Rect_f32
-Rf32_xy_wh(f32 x0, f32 y0, f32 w, f32 h){
-    Rect_f32 rect = {x0, y0, x0 + w, y0 + h};
     return(rect);
 }
 
@@ -1231,11 +1198,6 @@ push_data_copy(Arena *arena, String_Const_u8 data){
 b32
 data_match(String_Const_u8 a, String_Const_u8 b){
     return(a.size == b.size && block_match(a.str, b.str, a.size));
-}
-
-b32
-character_is_basic_ascii(u16 c){
-    return(' ' <= c && c <= '~');
 }
 
 b32

@@ -85,7 +85,6 @@ typedef void Void_Func(void);
 
 #define  B(x)  (x)
 #define KB(x) ((x) << 10)
-#define TB(x) (((u64)x) << 40)
 
 #define Thousand(x) ((x)*1000)
 #define Million(x)  ((x)*1000000)
@@ -179,7 +178,6 @@ union SNode{
 :       (dll_remove_NP_(n,n,next,prev)))
 
 #define zdll_push_back(f,l,n) zdll_push_back_NP_((f),(l),(n),next,prev)
-#define zdll_push_front(f,l,n) zdll_push_back_NP_((l),(f),(n),prev,next)
 #define zdll_remove(f,l,n) zdll_remove_NP_((f),(l),(n),next,prev)
 
 union Vec2_i32{
@@ -270,20 +268,6 @@ union Range_i64{
   struct{
     i64 first;
     i64 one_past_last;
-  };
-};
-union Range_u64{
-  struct{
-    u64 min;
-    u64 max;
-  };
-  struct{
-    u64 start;
-    u64 end;
-  };
-  struct{
-    u64 first;
-    u64 one_past_last;
   };
 };
 union Range_f32{
@@ -723,7 +707,6 @@ struct Heap{
 #define block_copy_struct(d,s) block_copy((d), (s), sizeof(*(d)))
 #define block_copy_dynamic_array(d,s,c) block_copy((d), (s), sizeof(*(d))*(c))
 #define block_match_struct(a,b) block_match((a), (b), sizeof(*(a)))
-#define block_copy_array_shift(d,s,r,h) block_copy_array_shift__inner((d),(s),sizeof(*(d)),(r),(h))
 #define string_u8_litexpr(s) SCu8((u8*)(s), (u64)(sizeof(s) - 1))
 #define string_expand(s) (i32)(s).size, (char*)(s).str
 #define file_name_line_number_lit_u8 string_u8_litexpr(file_name_line_number)
@@ -743,7 +726,6 @@ struct Heap{
 #define heap_assert_good(heap) ((void)(heap))
 #endif
 #define heap_array(heap, T, c) (T*)(heap_allocate((heap), sizeof(T)*(c)))
-#define string_list_push_u8_lit(a,l,s) string_list_push((a), (l), string_u8_litexpr(s))
 
 typedef String_Const_u8 String_u8_Mod_Function_Type(String_Const_u8 string);
 #endif

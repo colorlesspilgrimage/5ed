@@ -6,7 +6,6 @@
 #define GIT_NETWORK_TIMEOUT_MS 120000
 #define GIT_MAX_OUTPUT KB(16384)
 #define GIT_DIFF_MAX_OUTPUT KB(2048)
-#define GIT_LOG_COUNT 300
 
 enum{
     GitFile_Tracked = 0,

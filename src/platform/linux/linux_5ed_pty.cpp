@@ -21,7 +21,6 @@ linux_child_write_error(Linux_Spawn *spawn, int fd, const char *prefix, int code
 
 b32
 system_pty_open(char *cwd, char **argv, char **extra_env, i32 cols, i32 rows, Pty_Handles *out){
-    LINUX_FN_DEBUG("%s %s", cwd, argv[0]);
     int master = posix_openpt(O_RDWR | O_NOCTTY | O_CLOEXEC);
     if (master == -1){
         perror("system_pty_open: posix_openpt");

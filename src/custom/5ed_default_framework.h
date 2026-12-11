@@ -9,12 +9,6 @@ enum{
     Rewrite_WordComplete
 };
 
-struct ID_Line_Column_Jump_Location{
-    Buffer_ID buffer_id;
-    i32 line;
-    i32 column;
-};
-
 struct ID_Pos_Jump_Location{
     Buffer_ID buffer_id;
     i64 pos;

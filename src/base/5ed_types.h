@@ -101,12 +101,6 @@ enum{
     ChildProcessSet_CursorAtEnd = 4,
 };
 
-typedef i32 Global_Setting_ID;
-enum{
-    GlobalSetting_Null,
-    GlobalSetting_LAltLCtrlIsAltGr,
-};
-
 typedef i32 Buffer_Setting_ID;
 enum{
     BufferSetting_Null,

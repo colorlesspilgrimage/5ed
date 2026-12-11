@@ -20,7 +20,6 @@ void system_mutex_release(Plat_Handle){}
 void* system_memory_allocate(u64, String_Const_u8){ return(0); }
 void system_memory_free(void*, u64){}
 
-#define LINUX_FN_DEBUG(...)
 struct Test_Linux_Vars{ int epoll; };
 global Test_Linux_Vars linuxvars;
 global i32 epoll_tag_cli_pipe = 3;
