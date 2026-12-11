@@ -76,6 +76,9 @@ default_font_hinting = false;
 ui_font_name = "";
 ui_font_size = 0;
 
+// The command deck theme's key-hint row along the bottom of the window: the keys of whatever has the focus.
+show_key_hints = true;
+
 // aa modes:
 //  8bit - mono-chrome 0-255 opacity channel per pixel
 //  1bit - mono-chrome 0/1 opacity channel per pixel
