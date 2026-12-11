@@ -1,6 +1,6 @@
 # Roadmap
 
-Status: 5ed 1.0.0 builds and runs on x86-64 Linux (Wayland/EGL, GCC, CMake). Done: items 1 to 5 and 7 to 16; item 6 is marked partly done. The command deck (16) is the shipped default. See `git log`. `SHRINK_PLAN.md` has the numbers and the history of the code size cut.
+Status: 5ed 1.1.0 builds and runs on x86-64 Linux (Wayland/EGL, GCC, CMake). Done: items 1 to 5 and 7 to 16. Item 6 is marked partly done. The command deck (16) is the shipped default. See `git log`. `SHRINK_PLAN.md` has the numbers and the history of the code size cut.
 
 Items are roughly in the order intended. Each should leave the tree building and the editor launching.
 

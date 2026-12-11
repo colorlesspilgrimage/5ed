@@ -46,6 +46,17 @@
   </supports>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.1.0" date="2026-12-11">
+      <description>
+        <p>Command Deck is the new default theme, with contextual key hints and separate fonts for code and controls.</p>
+        <ul>
+          <li>Watch agent edits and deletions in follow mode.</li>
+          <li>Keep editing while the Git panel refreshes in the background.</li>
+          <li>Recreate a missing file by saving its open buffer.</li>
+          <li>Pause animated themes when the window loses focus or sits idle.</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.0.0" date="2026-12-10">
       <description>
         <p>First release with deb, rpm, Flatpak and tarball packages.</p>
