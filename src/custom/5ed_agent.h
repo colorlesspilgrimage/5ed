@@ -7,6 +7,7 @@
 #define AGENT_READ_BUDGET_US 4000
 #define AGENT_MAX_TOUCHED_FILES 32
 #define AGENT_DOUBLE_CLICK_US 400000
+#define AGENT_WORKING_US 1500000
 
 struct Agent_Session{
     b32 in_use;

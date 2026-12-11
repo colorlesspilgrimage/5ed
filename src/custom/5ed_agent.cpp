@@ -284,7 +284,7 @@ agent_session_cursor_kind(Agent_Session *session){
 function b32
 agent_session_is_working(Agent_Session *session){
     return(session->in_use && session->started &&
-           system_now_time() - session->last_output_us < (u64)1500000);
+           system_now_time() - session->last_output_us < AGENT_WORKING_US);
 }
 
 // Whether the screen of the pane shows name, as Claude Code's "Update(demo.c)"
@@ -729,8 +729,6 @@ agent_pump(Application_Links *app, Agent_Session *session){
     if (got > 0){
         term_feed(&session->term, buffer, got);
         session->last_output_us = system_now_time();
-        // One more frame after the agent goes quiet, so the status bar shows it idle.
-        animate_in_n_milliseconds(app, 1600);
     }
     b32 more_to_read = false;
     if (got > 0){
@@ -788,6 +786,18 @@ agent_tick(Application_Links *app){
     for (i32 i = 0; i < AGENT_MAX_SESSIONS; i += 1){
         if (agent_sessions[i].in_use){
             agent_pump(app, &agent_sessions[i]);
+        }
+    }
+    // The status bar shows an agent as working until it has been quiet for
+    // AGENT_WORKING_US. Ask for a frame then, so the dot dims even when nothing
+    // else draws. The core forgets a delay after each frame, so ask every tick.
+    u64 now = system_now_time();
+    for (i32 i = 0; i < AGENT_MAX_SESSIONS; i += 1){
+        Agent_Session *session = &agent_sessions[i];
+        if (agent_session_is_working(session)){
+            u64 quiet = now - session->last_output_us;
+            u32 ms = (u32)((AGENT_WORKING_US - quiet)/1000) + 20;
+            animate_in_n_milliseconds(app, ms);
         }
     }
 }
