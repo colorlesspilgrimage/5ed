@@ -22,6 +22,7 @@ internal int window_event_fd(void){ return(headless_event_fd); }
 internal b32 window_has_pending_events(void){ return(false); }
 internal void window_handle_events(void){}
 internal b32 window_clipboard_needs_poll(void){ return(false); }
+internal b32 window_has_focus(void){ return(true); }
 internal void window_request_clipboard(void){}
 internal void window_set_clipboard_owner(void){}
 

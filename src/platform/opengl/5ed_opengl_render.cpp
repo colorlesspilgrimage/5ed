@@ -239,7 +239,10 @@ gl_render(Render_Target *t){
         }
         t->post_shader.handled = post_seen;
     }
-    time_seconds += t->literal_dt;
+    // A frame after a pause (an idle editor, an animation stopped by
+    // animation_idle_timeout) moves time on by at most a quarter second, so a
+    // shader goes on where it stopped instead of jumping.
+    time_seconds += Min(t->literal_dt, 0.25f);
 
     b32 use_post = (post_program.program != 0);
     if (use_post && !gl__frame_ready(&frame, width, height)){

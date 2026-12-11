@@ -138,6 +138,7 @@ default_tick(Application_Links *app, Frame_Info frame_info){
     agent_tick(app);
     agent_typing_step(app, frame_info.animation_dt);
     git_tick(app);
+    theme_animation_update(app, frame_info);
     theme_tick(app);
 
     if (tick_all_fade_ranges(app, frame_info.animation_dt)){

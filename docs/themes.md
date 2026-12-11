@@ -4,7 +4,7 @@ A theme is a `.5ed` file that sets colors and the size and motion of things, wit
 
 These themes show different parts of the theme format.
 
-- `theme-navy` is the shipped default and uses the workspace chrome with a flowing pixel background. Set `style_workspace_chrome = 1;` in another theme to use the same layout with its colors. Set `style_shader_fps = 0;` in a copy of Navy to stop the background from animating while idle.
+- `theme-navy` is the shipped default and uses the workspace chrome with a flowing pixel background. Set `style_workspace_chrome = 1;` in another theme to use the same layout with its colors. The background moves only while 5ed has the focus, and stops after two minutes with no input (`animation_idle_timeout` in [config](config.md)). Set `style_shader_fps = 0;` in a copy of Navy to keep it still.
 - `theme-command-deck` is light on black: amber labels and frames, green code and data, red errors, square corners and a block cursor that jumps instead of gliding. Its `post.frag` (in `theme-command-deck/`) makes everything bright glow in its own color.
 - `theme-crt` has a `post.frag` (scanlines, a color fringe, dark corners) in the folder `theme-crt/`.
 - `theme-soft` uses the style entries: rounded list items and cursor, a bar cursor that glides (`style_anim_cursor_ms`) and wider panel borders.
@@ -118,13 +118,13 @@ A `post.frag` gets these:
 | --- | --- |
 | `uniform sampler2D frame` | The finished frame |
 | `uniform vec2 size` | The size of the frame in pixels |
-| `uniform float time` | Seconds of drawing since 5ed started (it counts the frames that were drawn: with `style_shader_fps` at 0 it stands still while nothing changes) |
+| `uniform float time` | Seconds of drawing since 5ed started (it counts the frames that were drawn: with `style_shader_fps` at 0 it stands still while nothing changes). A frame after a pause adds at most a quarter second, so a shader that was paused goes on where it stopped |
 | `in vec2 uv` | The place in the frame: 0,0 is the bottom left and 1,1 is the top right |
 | `out vec4 out_color` | The color to draw there |
 
 A shader cannot read files or the state of the editor. The inputs of a `ui.frag` are the ones in `shaders/ui.frag`. It can also declare `uniform float time` and `uniform vec3 background_color`, the normalized RGB value of the active theme's `defcolor_back`.
 
-5ed draws a frame only when something changes, so an idle editor costs no CPU. A theme with a moving shader sets `style_shader_fps` (20 to 30 is enough for most effects): while the theme has a shader, 5ed draws that many frames a second, and none with the property at 0. The cursor move and the fades ask for frames only while they run.
+5ed draws a frame only when something changes, so an idle editor costs no CPU. A theme with a moving shader sets `style_shader_fps` (20 to 30 is enough for most effects): while the theme has a shader, 5ed draws that many frames a second, and none with the property at 0. Those frames are drawn only while the window has the focus and someone used it in the last `animation_idle_timeout` seconds (120 unless the [config](config.md) says otherwise), so a shader pauses when you look away and goes on at the next key or mouse move. The cursor move and the fades ask for frames only while they run.
 
 The shaders are read when the theme is loaded, and again each time the theme file or one of the two shader files is saved, so you can write a shader and watch the result. A shader file that is new (or in a new folder) is seen the same way. A file that is removed is noticed with the next save of the theme file. A shader that does not compile is dropped and the plain look is used; `*messages*` gets the file name and the message of the driver. Without a `post.frag` nothing is drawn into a texture, so a theme with no shaders costs nothing.
 

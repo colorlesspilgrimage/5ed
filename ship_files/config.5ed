@@ -65,6 +65,12 @@ default_tab_width = 4;
 // Theme
 default_theme_name = "navy";
 
+// A theme that animates (Navy's background) moves only while the window has
+// focus, and stops after this many seconds with no key, click, scroll or
+// mouse move. Any input starts it again. "never" (or 0) keeps it moving
+// while the window has focus.
+animation_idle_timeout = 120;
+
 // Font
 default_font_name = "adwaita-mono.ttf";
 default_font_size = 13;

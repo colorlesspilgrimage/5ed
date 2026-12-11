@@ -109,6 +109,7 @@ struct Wayland_Vars {
     b32 pending_maximized;
     b32 pending_tiled;
     b32 pending_activated;
+    b32 keyboard_focus;
     b32 got_configure;
 
     b32 fullscreen;
@@ -707,6 +708,7 @@ internal void
 wayland_keyboard_enter(void* , struct wl_keyboard* , u32 serial, struct wl_surface* , struct wl_array* ){
     wlvars.input_serial = serial;
     wayland_clear_buttons_and_modifiers();
+    wlvars.keyboard_focus = true;
     wlvars.should_step = true;
 }
 
@@ -714,6 +716,7 @@ internal void
 wayland_keyboard_leave(void* , struct wl_keyboard* , u32 , struct wl_surface* ){
     wayland_clear_buttons_and_modifiers();
     wlvars.repeat_key = 0;
+    wlvars.keyboard_focus = false;
     wlvars.should_step = true;
 }
 

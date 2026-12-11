@@ -255,7 +255,9 @@ if command -v grim > /dev/null 2>&1; then
     # These pixel checks use the classic theme geometry and a fixed font size.
     sed -i -e 's/^default_theme_name = .*/default_theme_name = "live";/' \
         -e 's/^show_line_number_margins = .*/show_line_number_margins = false;/' \
-        -e 's/^default_font_size = .*/default_font_size = 16;/' "$WORK/config/5ed/config.5ed"
+        -e 's/^default_font_size = .*/default_font_size = 16;/' \
+        -e 's/^animation_idle_timeout = .*/animation_idle_timeout = 4;/' "$WORK/config/5ed/config.5ed"
+    grep -q '^animation_idle_timeout = 4;' "$WORK/config/5ed/config.5ed" || fail "could not set animation_idle_timeout"
     grep -q '^default_theme_name = "live";' "$WORK/config/5ed/config.5ed" || fail "could not set default_theme_name"
     theme_file=$WORK/config/5ed/themes/live.5ed
     sed 's/^defcolor_back *=.*/defcolor_back = 0xFF102030;/' "$BUILD/themes/theme-5ed.5ed" > "$theme_file"
@@ -378,9 +380,18 @@ if command -v grim > /dev/null 2>&1; then
     [ "$(count_colors)" = 1 ] || fail "time: the picture changed with style_shader_fps off"
     echo "PASS: shaders: with style_shader_fps off the picture stays"
     echo 'style_shader_fps = 20;' >> "$theme_file"
+    "$BUILD/wl_keys" Shift_L || fail "wl_keys"
     wait_for 20 colors_vary
     [ "$(count_colors)" -gt 1 ] || fail "time: the picture did not change with style_shader_fps = 20"
     echo "PASS: shaders: with style_shader_fps = 20 the time uniform runs"
+    colors_still() { [ "$(count_colors)" = 1 ]; }
+    wait_for 20 colors_still
+    [ "$(count_colors)" = 1 ] || fail "idle timeout: the picture still moves 4 seconds after the last input"
+    echo "PASS: idle timeout: the shader stops after animation_idle_timeout with no input"
+    "$BUILD/wl_keys" Shift_L || fail "wl_keys"
+    wait_for 20 colors_vary
+    [ "$(count_colors)" -gt 1 ] || fail "idle timeout: a key did not start the shader again"
+    echo "PASS: idle timeout: a key starts the shader again"
     sed -i '/^style_shader_fps/d' "$theme_file"
     rm "$shader_dir/post.frag"
     reread_theme

@@ -66,6 +66,7 @@ The state of a few settings can also be toggled while 5ed runs with the commands
 | `default_font_size` | `13` | Size in points. `-f` on the command line overrides it. |
 | `default_font_hinting` | `false` | Use font hinting. `-h` on the command line forces it. |
 | `default_font_aa_mode` | `"8bit"` | `"8bit"` draws glyphs with 256 opacity levels. `"1bit"` draws them with on or off pixels. |
+| `animation_idle_timeout` | `120` | Seconds with no input before a theme that animates (such as Navy's moving background) stops. A key, a click, the wheel or a mouse move over the window starts it again. `"never"` or `0` keeps it moving for as long as the window has focus. Whatever the value, the animation stops while another window has the focus, so an idle 5ed costs no CPU. A config without the key uses 120. |
 
 ## Git panel
 

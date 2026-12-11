@@ -122,6 +122,8 @@ struct Models{
     Panel *prev_mouse_panel;
     b32 animated_last_frame;
     u64 last_render_usecond_stamp;
+    u64 last_input_usecond_stamp;
+    b32 window_focused;
 
     Application_Step_Input *input;
     i64 current_input_sequence_number;

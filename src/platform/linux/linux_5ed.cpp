@@ -292,6 +292,7 @@ internal void window_swap_buffers(void);
 internal f32 window_get_scale(void);
 internal b32 window_set_fullscreen(b32 full_screen);
 internal b32 window_is_fullscreen(void);
+internal b32 window_has_focus(void);
 
 #include "platform/linux/linux_5ed_spawn.cpp"
 #include "platform/linux/linux_5ed_functions.cpp"
@@ -373,6 +374,7 @@ internal void window_show_cursor(i32 show){ wayland_window_show_cursor(show); }
 internal void window_swap_buffers(void){ wayland_window_swap_buffers(); }
 internal f32 window_get_scale(void){ return(wayland_window_get_scale()); }
 internal b32 window_set_fullscreen(b32 full_screen){ return(wayland_window_set_fullscreen(full_screen)); }
+internal b32 window_has_focus(void){ return(wlvars.csd.activated || wlvars.keyboard_focus); }
 internal b32 window_is_fullscreen(void){ return(wayland_window_is_fullscreen()); }
 internal void window_render_frame(void){
     gl_render(&render_target);
@@ -643,6 +645,7 @@ linux_run_step(void){
     input.dt = frame_useconds/1000000.f;
     input.events = linuxvars.input.trans.event_list;
     input.trying_to_kill = linuxvars.input.trans.trying_to_kill;
+    input.window_focused = window_has_focus();
 
     input.mouse.out_of_window = linuxvars.input.pers.mouse_out_of_window;
     input.mouse.p = linuxvars.input.pers.mouse;
