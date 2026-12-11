@@ -160,16 +160,17 @@ default_buffer_region(Application_Links *app, View_ID view_id, Rect_f32 region){
     Face_Metrics metrics = get_face_metrics(app, face_id);
     f32 line_height = metrics.line_height;
     f32 digit_advance = metrics.decimal_digit_advance;
+    f32 bar_line_height = ui_line_height(app, face_id);
 
     region = rect_inner(region, theme_style_f32(style_panel_border, 0, 16));
 
     b64 showing_file_bar = false;
     if (view_get_setting(app, view_id, ViewSetting_ShowFileBar, &showing_file_bar) &&
         showing_file_bar){
-        Rect_f32_Pair pair = layout_file_bar_on_top(region, line_height);
+        Rect_f32_Pair pair = layout_file_bar_on_top(region, bar_line_height);
         region = pair.max;
         if (workspace_chrome_enabled()){
-            region = layout_workspace_status(region, line_height).min;
+            region = layout_workspace_status(region, bar_line_height).min;
         }
     }
 
@@ -178,7 +179,7 @@ default_buffer_region(Application_Links *app, View_ID view_id, Rect_f32 region){
         Query_Bar_Ptr_Array query_bars = {};
         query_bars.ptrs = space;
         if (get_active_query_bars(app, view_id, ArrayCount(space), &query_bars)){
-            Rect_f32_Pair pair = layout_query_bar_on_top(region, line_height, query_bars.count);
+            Rect_f32_Pair pair = layout_query_bar_on_top(region, bar_line_height, query_bars.count);
             region = pair.max;
         }
     }
@@ -336,16 +337,18 @@ default_render_view(Application_Links *app, Frame_Info frame_info, View_ID view_
     Face_Metrics face_metrics = get_face_metrics(app, face_id);
     f32 line_height = face_metrics.line_height;
     f32 digit_advance = face_metrics.decimal_digit_advance;
+    Face_ID bar_face_id = ui_face(face_id);
+    f32 bar_line_height = ui_line_height(app, face_id);
 
     b64 showing_file_bar = false;
     if (!hide_file_bar && view_get_setting(app, view_id, ViewSetting_ShowFileBar, &showing_file_bar) && showing_file_bar){
-        Rect_f32_Pair pair = layout_file_bar_on_top(region, line_height);
-        draw_file_bar(app, view_id, buffer, face_id, pair.min);
+        Rect_f32_Pair pair = layout_file_bar_on_top(region, bar_line_height);
+        draw_file_bar(app, view_id, buffer, bar_face_id, pair.min);
         region = pair.max;
         if (workspace_chrome_enabled()){
-            pair = layout_workspace_status(region, line_height);
+            pair = layout_workspace_status(region, bar_line_height);
             b32 text_buffer = agent_session_from_buffer(buffer) == 0 && git_panel_from_buffer(buffer) == 0;
-            draw_workspace_status(app, view_id, buffer, face_id, pair.max, text_buffer);
+            draw_workspace_status(app, view_id, buffer, bar_face_id, pair.max, text_buffer);
             region = pair.min;
         }
     }
@@ -362,7 +365,7 @@ default_render_view(Application_Links *app, Frame_Info frame_info, View_ID view_
         animate_in_n_milliseconds(app, 0);
     }
 
-    region = default_draw_query_bars(app, region, view_id, face_id);
+    region = default_draw_query_bars(app, region, view_id, bar_face_id);
 
     if (show_fps_hud){
         Rect_f32_Pair pair = layout_fps_hud_on_bottom(region, line_height);

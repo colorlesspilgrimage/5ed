@@ -65,6 +65,8 @@ The state of a few settings can also be toggled while 5ed runs with the commands
 | `default_font_name` | `"adwaita-mono.ttf"` | The font file. 5ed looks for it as a path, then in the `fonts/` folder of the places in [Getting started](getting-started.md#where-files-live). The shipped fonts are in `ship_files/fonts`. |
 | `default_font_size` | `13` | Size in points. `-f` on the command line overrides it. |
 | `default_font_hinting` | `false` | Use font hinting. `-h` on the command line forces it. |
+| `ui_font_name` | `""` | The font file for the interface: the file bar, the status bar and the query bars. 5ed looks for it as `default_font_name` does. Empty uses the code font. The shipped interface fonts are `BarlowCondensed-Medium.ttf`, `BarlowCondensed-SemiBold.ttf` and `BarlowCondensed-Bold.ttf`, and `MartianMono-Condensed.ttf` is a narrow code font. When the file is not found, 5ed prints a message and the interface uses the code font. |
+| `ui_font_size` | `0` | Size of the interface font in points. `0` uses the size of the code font. `-f` on the command line sets this size too. |
 | `default_font_aa_mode` | `"8bit"` | `"8bit"` draws glyphs with 256 opacity levels. `"1bit"` draws them with on or off pixels. |
 
 ## Git panel
