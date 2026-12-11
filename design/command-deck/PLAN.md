@@ -141,10 +141,12 @@ redrawn chrome. Each step below is one pull request that builds, passes `ctest`,
   the mockups. It is slow under software rendering; a real machine is faster.
 - Other themes look the same as before: the new drawing is behind the theme, never the default for every theme.
 
-## Open questions
+## Settled questions
 
-1. **Title bar on GNOME.** The software-drawn title bar has no interface face. Either teach it to draw with
-   FreeType and Barlow (more code in the platform layer), or keep it minimal and put the project tags in an in-app
-   strip under it (two bars on GNOME, one elsewhere). Recommendation: the in-app strip, everywhere, and hide the
-   compositor title where 5ed can ask for no decorations.
-2. **Default theme.** Step 10 replaces Navy as the default. Confirm before that step.
+1. **Title bar on GNOME:** the project tags go in an in-app strip on every desktop; the GNOME title bar stays plain
+   (restyled colours and framed buttons only), and 5ed asks for no compositor title where it can.
+2. **Default theme:** command deck replaces Navy as the shipped default in step 10.
+
+## Workflow
+
+Each step is its own pull request. Auto-merge is set on each one, so it merges when CI is green.
