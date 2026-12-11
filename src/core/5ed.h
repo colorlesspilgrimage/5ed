@@ -28,6 +28,8 @@ struct Application_Step_Result{
     b32 animating;
     b32 has_new_title;
     char *title_string;
+    b32 has_new_window_chrome;
+    Window_Chrome_Style window_chrome;
 };
 
 struct Application_Step_Input{

@@ -255,8 +255,150 @@ csd_draw_buttons(u32* pixels, i32 pw, i32 ph, i32 scale, i32 w){
     }
 }
 
+internal u32
+csd_mix(u32 color, u32 ground, f32 amount){
+    u32 out = 0xFF000000;
+    for (i32 shift = 0; shift <= 16; shift += 8){
+        f32 c = (f32)((color >> shift) & 0xFF);
+        f32 g = (f32)((ground >> shift) & 0xFF);
+        out |= ((u32)(g + (c - g)*amount + 0.5f) & 0xFF) << shift;
+    }
+    return(out);
+}
+
+// A colour of the style over the ground, with its alpha as the amount.
+internal u32
+csd_over_ground(u32 color){
+    return(csd_mix(color, wlvars.csd.style.ground, (f32)(color >> 24)/255.f));
+}
+
+// Coverage of a pixel by a rounded rectangle, from its signed distance: 1 inside, 0 outside, smooth over one pixel.
+internal f32
+csd_round_rect_cover(f32 px, f32 py, f32 x0, f32 y0, f32 x1, f32 y1, f32 r){
+    f32 cx = (x0 + x1)*0.5f;
+    f32 cy = (y0 + y1)*0.5f;
+    f32 qx = fabsf(px - cx) - ((x1 - x0)*0.5f - r);
+    f32 qy = fabsf(py - cy) - ((y1 - y0)*0.5f - r);
+    f32 ox = (qx > 0.f)?qx:0.f;
+    f32 oy = (qy > 0.f)?qy:0.f;
+    f32 inside = (qx > qy)?qx:qy;
+    inside = (inside < 0.f)?inside:0.f;
+    f32 d = sqrtf(ox*ox + oy*oy) + inside - r;
+    f32 cover = 0.5f - d;
+    return((cover < 0.f)?0.f:((cover > 1.f)?1.f:cover));
+}
+
+// A framed square in the command deck's style: an outline of `thick` pixels at radius `r`, or filled.
+internal void
+csd_round_rect(u32* pixels, i32 pw, i32 ph, i32 x0, i32 y0, i32 x1, i32 y1, i32 r, i32 thick, b32 filled, u32 color){
+    for (i32 y = y0; y < y1; y += 1){
+        for (i32 x = x0; x < x1; x += 1){
+            f32 px = (f32)x + 0.5f;
+            f32 py = (f32)y + 0.5f;
+            f32 cover = csd_round_rect_cover(px, py, (f32)x0, (f32)y0, (f32)x1, (f32)y1, (f32)r);
+            if (!filled){
+                f32 r_in = (f32)((r > thick)?(r - thick):0);
+                cover -= csd_round_rect_cover(px, py, (f32)(x0 + thick), (f32)(y0 + thick), (f32)(x1 - thick),
+                                              (f32)(y1 - thick), r_in);
+            }
+            if (cover > 0.f){
+                csd_blend(pixels, pw, ph, x, y, (u8)(cover*255.f + 0.5f), color);
+            }
+        }
+    }
+}
+
+// The command deck's buttons: 24 by 20 framed squares, 2px at radius 4, centred in the button cells. A hovered
+// button is filled and its glyph drawn in the ground colour.
+internal void
+csd_draw_framed_buttons(u32* pixels, i32 pw, i32 ph, i32 scale, i32 w, u32 ink){
+    Window_Chrome_Style* style = &wlvars.csd.style;
+    i32 right = w - (wlvars.csd.maximized?0:CSD_BORDER);
+    i32 first = right - 3*CSD_BUTTON_W;
+    i32 bw = 24*scale;
+    i32 bh = 20*scale;
+    i32 line = 2*scale;
+    i32 cy = (ph - line)/2;
+    for (i32 i = 0; i < 3; i += 1){
+        Csd_Hit kind = CsdHit_Minimize + i;
+        u32 color = (kind == CsdHit_Close)?csd_over_ground(style->close):ink;
+        if (!wlvars.csd.activated){
+            color = csd_mix(color, style->ground, 0.5f);
+        }
+        i32 cx = (first + i*CSD_BUTTON_W)*scale + (CSD_BUTTON_W*scale)/2;
+        i32 x0 = cx - bw/2;
+        i32 y0 = cy - bh/2;
+        b32 hover = (wlvars.csd.hover == kind);
+        csd_round_rect(pixels, pw, ph, x0, y0, x0 + bw, y0 + bh, 4*scale, line, hover, color);
+        u32 glyph = hover?(style->ground | 0xFF000000):color;
+        i32 half = 4*scale;
+        switch (kind){
+            case CsdHit_Minimize:{
+                csd_fill(pixels, pw, ph, cx - half, cy + half - line, cx + half, cy + half, glyph);
+            }break;
+            case CsdHit_Maximize:{
+                csd_fill(pixels, pw, ph, cx - half, cy - half, cx + half, cy - half + line, glyph);
+                csd_fill(pixels, pw, ph, cx - half, cy + half - scale, cx + half, cy + half, glyph);
+                csd_fill(pixels, pw, ph, cx - half, cy - half, cx - half + scale, cy + half, glyph);
+                csd_fill(pixels, pw, ph, cx + half - scale, cy - half, cx + half, cy + half, glyph);
+            }break;
+            case CsdHit_Close:{
+                csd_line(pixels, pw, ph, cx - half, cy - half, cx + half, cy + half, line, glyph);
+                csd_line(pixels, pw, ph, cx - half, cy + half, cx + half, cy - half, line, glyph);
+            }break;
+        }
+    }
+}
+
+// The title bar in the command deck's style: the ground colour, hairline edges, a 2px rule along the bottom, the
+// title in the ink colour and framed buttons.
+internal void
+csd_draw_part_framed(i32 part, u32* pixels, i32 w, i32 h, i32 scale){
+    Window_Chrome_Style* style = &wlvars.csd.style;
+    i32 pw = w*scale;
+    i32 ph = h*scale;
+    u32 ground = style->ground | 0xFF000000;
+    u32 ink = csd_over_ground(style->ink | 0xFF000000);
+    if (!wlvars.csd.activated){
+        ink = csd_mix(ink, ground, 0.5f);
+    }
+    u32 hair = csd_mix(ink, ground, 0.3f);
+    u32 rule = csd_over_ground(style->rule);
+    b32 bordered = !(wlvars.csd.maximized || wlvars.csd.tiled);
+    csd_fill(pixels, pw, ph, 0, 0, pw, ph, 0x00000000);
+    switch (part){
+        case CsdPart_Top:{
+            csd_fill(pixels, pw, ph, 0, 0, pw, ph, ground);
+            if (bordered){
+                csd_fill(pixels, pw, ph, 0, 0, pw, scale, hair);
+                csd_fill(pixels, pw, ph, 0, 0, scale, ph, hair);
+                csd_fill(pixels, pw, ph, pw - scale, 0, pw, ph, hair);
+            }
+            csd_fill(pixels, pw, ph, 0, ph - 2*scale, pw, ph, rule);
+            i32 buttons_x = w - (bordered?CSD_BORDER:0) - 3*CSD_BUTTON_W;
+            csd_draw_title(pixels, pw, ph - 2*scale, scale, (CSD_BORDER + 8)*scale, (buttons_x - 8)*scale, ink);
+            csd_draw_framed_buttons(pixels, pw, ph, scale, w, ink);
+        }break;
+        case CsdPart_Left:{
+            csd_fill(pixels, pw, ph, 0, 0, scale, ph, hair);
+        }break;
+        case CsdPart_Right:{
+            csd_fill(pixels, pw, ph, pw - scale, 0, pw, ph, hair);
+        }break;
+        case CsdPart_Bottom:{
+            csd_fill(pixels, pw, ph, 0, ph - scale, pw, ph, hair);
+            csd_fill(pixels, pw, ph, 0, 0, scale, ph, hair);
+            csd_fill(pixels, pw, ph, pw - scale, 0, pw, ph, hair);
+        }break;
+    }
+}
+
 internal void
 csd_draw_part(i32 part, u32* pixels, i32 w, i32 h, i32 scale){
+    if (wlvars.csd.style.framed){
+        csd_draw_part_framed(part, pixels, w, h, scale);
+        return;
+    }
     i32 pw = w*scale;
     i32 ph = h*scale;
     csd_fill(pixels, pw, ph, 0, 0, pw, ph, 0x00000000);
@@ -558,6 +700,17 @@ wayland_csd_apply_choice(void){
 internal void
 wayland_csd_set_title(const char* title){
     snprintf(wlvars.csd.title, sizeof(wlvars.csd.title), "%s", title);
+    if (wlvars.csd.active){
+        wayland_csd_update();
+    }
+}
+
+internal void
+wayland_csd_set_style(Window_Chrome_Style* style){
+    if (block_match_struct(&wlvars.csd.style, style)){
+        return;
+    }
+    wlvars.csd.style = *style;
     if (wlvars.csd.active){
         wayland_csd_update();
     }

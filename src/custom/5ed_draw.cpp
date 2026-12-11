@@ -872,6 +872,165 @@ draw_command_deck_status(Application_Links *app, View_ID view, Buffer_ID buffer,
     draw_set_clip(app, prev_clip);
 }
 
+// The command deck title strip: a row across the top of the window, above the panels, on every desktop. It shows
+// a filled 5ED tag, the project's name as a green tag, the project folder with the panel and file counts as an
+// orange label, and on the right whether the files on disk are watched (or how many changed under an open buffer).
+// The panels start below it: `title_strip_height` is the room default_tick asks the layout to keep clear.
+// The 2px amber rule under the strip. Panels drawn with a border of their own already have one along their top
+// edge, so the strip leaves its rule out rather than draw two.
+function f32
+title_strip_rule(void){
+    return(theme_style(style_panel_border, 0, 16, 0) > 0 ? 0.f : 2.f);
+}
+
+function f32
+title_strip_height(Application_Links *app){
+    if (!command_deck_chrome()){
+        return(0.f);
+    }
+    Face_ID face = ui_face(get_face_id(app, 0));
+    f32 tag_h = tag_size(app, face, string_u8_litexpr("5ED"), 0).y;
+    return(f32_ceil32(tag_h + theme_style_f32(style_bar_padding, 0, 16) + title_strip_rule()));
+}
+
+// The window's own title bar (GNOME and other desktops without server-side decorations) follows the theme: the
+// command deck's is the ground colour with an amber rule and framed buttons, and every other theme keeps the plain
+// bar.
+function Window_Chrome_Style
+window_chrome_style_from_theme(void){
+    Window_Chrome_Style style = {};
+    if (command_deck_chrome()){
+        ARGB_Color amber = fcolor_resolve(fcolor_id(defcolor_base));
+        style.framed = true;
+        style.ground = fcolor_resolve(fcolor_id(defcolor_back));
+        style.rule = argb_with_alpha(amber, 0.6f);
+        style.ink = amber;
+        style.close = fcolor_resolve(fcolor_id(defcolor_special_character));
+    }
+    return(style);
+}
+
+function String_Const_u8
+title_strip_project_dir(Application_Links *app, Arena *arena, String_Const_u8 *name_out){
+    String_Const_u8 dir = {};
+    String_Const_u8 name = {};
+    Variable_Handle prj_var = vars_read_key(vars_get_root(), vars_save_string_lit("prj_config"));
+    if (!vars_is_nil(prj_var)){
+        dir = prj_path_from_project(arena, prj_var);
+        Variable_Handle name_var = vars_read_key(prj_var, vars_save_string_lit("project_name"));
+        String_ID name_id = vars_string_id_from_var(name_var);
+        if (name_id != 0){
+            name = vars_read_string(arena, name_id);
+        }
+    }
+    if (dir.size == 0){
+        dir = push_hot_directory(app, arena);
+    }
+    while (dir.size > 1 && character_is_slash(string_get_character(dir, dir.size - 1))){
+        dir = string_chop(dir, 1);
+    }
+    if (name.size == 0){
+        name = string_front_of_path(dir);
+    }
+    *name_out = name;
+    return(dir);
+}
+
+function void
+draw_title_strip(Application_Links *app){
+    f32 height = title_strip_height(app);
+    if (height <= 0.f){
+        return;
+    }
+    Scratch_Block scratch(app);
+    Vec2_i32 dim = api_models(app)->layout.full_dim;
+    Rect_f32 strip = Rf32(0.f, 0.f, (f32)dim.x, Min(height, (f32)dim.y));
+    Rect_f32 prev_clip = draw_set_clip(app, strip);
+
+    Face_ID face = ui_face(get_face_id(app, 0));
+    ARGB_Color amber = fcolor_resolve(fcolor_id(defcolor_base));
+    ARGB_Color green = fcolor_resolve(fcolor_id(defcolor_text_default));
+    ARGB_Color orange = fcolor_resolve(fcolor_id(defcolor_str_constant));
+    ARGB_Color red = fcolor_resolve(fcolor_id(defcolor_special_character));
+    draw_rectangle_fcolor(app, strip, 0.f, fcolor_id(defcolor_bar));
+    f32 rule = title_strip_rule();
+    if (rule > 0.f){
+        draw_rectangle(app, Rf32(strip.x0, strip.y1 - rule, strip.x1, strip.y1), 0.f, argb_with_alpha(amber, 0.6f));
+    }
+
+    Rect_f32 bar = Rf32(strip.x0, strip.y0, strip.x1, strip.y1 - rule);
+    f32 pad = 8.f;
+    f32 gap = 8.f;
+    f32 line_h = get_face_metrics(app, face).line_height;
+    f32 text_y = f32_round32((bar.y0 + bar.y1 - line_h)*0.5f);
+
+    // The right side first, so the left side can stop short of it.
+    i32 changed = 0;
+    i32 file_count = 0;
+    for (Buffer_ID buffer = get_buffer_next(app, 0, Access_Always); buffer != 0;
+         buffer = get_buffer_next(app, buffer, Access_Always)){
+        Temp_Memory temp = begin_temp(scratch);
+        if (push_buffer_file_name(app, scratch, buffer).size > 0){
+            file_count += 1;
+            if (HasFlag(buffer_get_dirty_state(app, buffer), DirtyState_UnloadedChanges)){
+                changed += 1;
+            }
+        }
+        end_temp(temp);
+    }
+    String_Const_u8 disk = string_u8_litexpr("DISK WATCH : LIVE");
+    ARGB_Color disk_color = green;
+    if (changed > 0){
+        disk = push_u8_stringf(scratch, "DISK : %d CHANGED", changed);
+        disk_color = red;
+    }
+    f32 disk_x = bar.x1 - pad - get_string_advance(app, face, disk);
+    f32 max_x = bar.x1 - pad;
+    if (disk_x > bar.x0 + pad){
+        draw_string_oriented(app, face, disk_color, disk, V2f32(disk_x, text_y), 0, V2f32(1.f, 0.f));
+        max_x = disk_x - gap*2.f;
+    }
+
+    f32 x = bar.x0 + pad;
+    String_Const_u8 logo = string_u8_litexpr("5ED");
+    if (x + tag_size(app, face, logo, Tag_Filled).x <= max_x){
+        x = draw_tag_in_bar(app, face, bar, x, logo, amber, Tag_Filled).x1 + gap;
+    }
+
+    String_Const_u8 name = {};
+    String_Const_u8 dir = title_strip_project_dir(app, scratch, &name);
+    if (name.size > 0 && x + tag_size(app, face, name, 0).x <= max_x){
+        x = draw_tag_in_bar(app, face, bar, x, name, green, 0).x1 + gap;
+    }
+
+    char *home = getenv("HOME");
+    String_Const_u8 home_dir = (home != 0) ? SCu8(home) : SCu8();
+    while (home_dir.size > 1 && character_is_slash(string_get_character(home_dir, home_dir.size - 1))){
+        home_dir = string_chop(home_dir, 1);
+    }
+    if (home_dir.size > 1 && string_match(string_prefix(dir, home_dir.size), home_dir) &&
+        (dir.size == home_dir.size || character_is_slash(dir.str[home_dir.size]))){
+        dir = push_u8_stringf(scratch, "~%.*s", string_expand(string_skip(dir, home_dir.size)));
+    }
+    i32 panel_count = 0;
+    for (View_ID view = get_view_next(app, 0, Access_Always); view != 0;
+         view = get_view_next(app, view, Access_Always)){
+        panel_count += 1;
+    }
+    String_Const_u8 counts = push_u8_stringf(scratch, "%d PANEL%s \xC2\xB7 %d FILE%s", panel_count,
+                                             panel_count == 1 ? "" : "S", file_count, file_count == 1 ? "" : "S");
+    String_Const_u8 label = (dir.size > 0 ?
+                             push_u8_stringf(scratch, "%.*s \xC2\xB7 %.*s", string_expand(dir), string_expand(counts)) :
+                             counts);
+    if (x + get_string_advance(app, face, label) > max_x){
+        label = counts;
+    }
+    if (x + get_string_advance(app, face, label) <= max_x){
+        draw_string_oriented(app, face, orange, label, V2f32(x, text_y), 0, V2f32(1.f, 0.f));
+    }
+    draw_set_clip(app, prev_clip);
+}
+
 function void
 draw_workspace_status(Application_Links *app, View_ID view, Buffer_ID buffer, Face_ID face,
                       Rect_f32 bar, b32 show_cursor_position){
