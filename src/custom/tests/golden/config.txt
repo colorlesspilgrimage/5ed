@@ -30,13 +30,13 @@ parse config.5ed
   indent_with_tabs[0] = bool false
   indent_width[0] = int 4 (0x00000004)
   default_tab_width[0] = int 4 (0x00000004)
-  default_theme_name[0] = string "navy"
+  default_theme_name[0] = string "command-deck"
   animation_idle_timeout[0] = int 120 (0x00000078)
-  default_font_name[0] = string "adwaita-mono.ttf"
+  default_font_name[0] = string "MartianMono-Condensed.ttf"
   default_font_size[0] = int 13 (0x0000000D)
   default_font_hinting[0] = bool false
-  ui_font_name[0] = string ""
-  ui_font_size[0] = int 0 (0x00000000)
+  ui_font_name[0] = string "BarlowCondensed-SemiBold.ttf"
+  ui_font_size[0] = int 15 (0x0000000F)
   show_key_hints[0] = bool true
   default_font_aa_mode[0] = string "8bit"
   user_name[0] = string "not-set"
@@ -84,13 +84,13 @@ messages:
   |  indent_with_tabs: "false"
   |  indent_width: "4"
   |  default_tab_width: "4"
-  |  default_theme_name: "navy"
+  |  default_theme_name: "command-deck"
   |  animation_idle_timeout: "120"
-  |  default_font_name: "adwaita-mono.ttf"
+  |  default_font_name: "MartianMono-Condensed.ttf"
   |  default_font_size: "13"
   |  default_font_hinting: "false"
-  |  ui_font_name: ""
-  |  ui_font_size: "0"
+  |  ui_font_name: "BarlowCondensed-SemiBold.ttf"
+  |  ui_font_size: "15"
   |  show_key_hints: "true"
   |  default_font_aa_mode: "8bit"
   |  user_name: "not-set"
@@ -106,6 +106,7 @@ messages:
   |   codex: ""
   |    command: "codex"
   | 
+  | ui_font_name: could not load BarlowCondensed-SemiBold.ttf, the interface uses the code font
 def_config
   def_config = "config.5ed"
     mapping = ""
@@ -136,13 +137,13 @@ def_config
     indent_with_tabs = "false"
     indent_width = "4"
     default_tab_width = "4"
-    default_theme_name = "navy"
+    default_theme_name = "command-deck"
     animation_idle_timeout = "120"
-    default_font_name = "adwaita-mono.ttf"
+    default_font_name = "MartianMono-Condensed.ttf"
     default_font_size = "13"
     default_font_hinting = "false"
-    ui_font_name = ""
-    ui_font_size = "0"
+    ui_font_name = "BarlowCondensed-SemiBold.ttf"
+    ui_font_size = "15"
     show_key_hints = "true"
     default_font_aa_mode = "8bit"
     user_name = "not-set"
@@ -186,13 +187,13 @@ getters
   indent_with_tabs: b32 0, u64 0, string "false"
   indent_width: b32 1, u64 4, string "4"
   default_tab_width: b32 1, u64 4, string "4"
-  default_theme_name: b32 1, u64 0, string "navy"
+  default_theme_name: b32 1, u64 0, string "command-deck"
   animation_idle_timeout: b32 1, u64 120, string "120"
-  default_font_name: b32 1, u64 0, string "adwaita-mono.ttf"
+  default_font_name: b32 1, u64 0, string "MartianMono-Condensed.ttf"
   default_font_size: b32 1, u64 13, string "13"
   default_font_hinting: b32 0, u64 0, string "false"
-  ui_font_name: b32 1, u64 0, string ""
-  ui_font_size: b32 1, u64 0, string "0"
+  ui_font_name: b32 1, u64 0, string "BarlowCondensed-SemiBold.ttf"
+  ui_font_size: b32 1, u64 15, string "15"
   show_key_hints: b32 1, u64 0, string "true"
   default_font_aa_mode: b32 1, u64 0, string "8bit"
   user_name: b32 1, u64 0, string "not-set"
@@ -206,4 +207,4 @@ getters
 applied
   fcoder_mode 0
   lalt_lctrl_is_altgr 0
-  active theme theme-navy
+  active theme theme-command-deck

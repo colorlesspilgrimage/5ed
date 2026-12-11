@@ -105,10 +105,11 @@ unset WAYLAND_DISPLAY DISPLAY SWAYSOCK
 export ASAN_OPTIONS=${ASAN_OPTIONS:-detect_leaks=0}
 export UBSAN_OPTIONS=${UBSAN_OPTIONS:-print_stacktrace=1}
 
-# The default theme (Navy) animates its background at 24 frames a second, so
-# 5ed never goes idle and each wait_quiet below would run its full 90 seconds,
-# which pushes the test past ctest's 300 second limit under ASan. Keep Navy's
-# shader but turn the idle animation off, as gui-smoke does.
+# Navy animates its background at 24 frames a second, so with it 5ed never goes
+# idle and each wait_quiet below would run its full 90 seconds, which pushes the
+# test past ctest's 300 second limit under ASan. The shipped default (command
+# deck) does not animate; keep a still copy of Navy anyway, as gui-smoke does,
+# so a config that picks Navy cannot bring the timeout back.
 export XDG_CONFIG_HOME="$WORK/config"
 mkdir -p "$XDG_CONFIG_HOME/5ed/themes"
 sed 's/^style_shader_fps = .*/style_shader_fps = 0;/' "$BUILD/themes/theme-navy.5ed" > "$XDG_CONFIG_HOME/5ed/themes/theme-navy.5ed"

@@ -4,7 +4,7 @@ A keyboard-driven code editor for Linux with split panes, built-in Git, and term
 
 [Download 5ed](https://github.com/colorlesspilgrimage/5ed/releases/latest) · [Getting started](docs/getting-started.md) · [Documentation](docs/README.md)
 
-![5ed editing two C++ files side by side in the Soft theme](docs/screenshots/split-editor.png)
+![5ed editing two C++ files side by side in the command deck theme](docs/screenshots/split-editor.png)
 
 ## Features
 
@@ -16,13 +16,17 @@ A keyboard-driven code editor for Linux with split panes, built-in Git, and term
 
 ## Screenshots
 
-![The Git panel showing changed files, branches, recent commits, and a diff](docs/screenshots/git-panel.png)
+![The Git panel showing changed files, branches, recent commits, and a diff beside the source](docs/screenshots/git-panel.png)
 
 *Review a diff and see recent commits with the Git panel.*
 
 ![A terminal pane showing a sample project's build and tests beside its source code](docs/screenshots/terminal-pane.png)
 
 *Run a build or an agent while keeping the source in view.*
+
+![A failed build: the verdict line over the compiler output, and the lines it names marked in the code](docs/screenshots/command-deck.png)
+
+*Jump from a failed build to the lines it names.*
 
 ## Install
 
