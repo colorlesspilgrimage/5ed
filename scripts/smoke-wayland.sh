@@ -59,9 +59,9 @@ for _ in $(seq 1 100); do
     if ! kill -0 "$app_pid" 2> /dev/null; then
         fail "5ed ended before it showed a window"
     fi
-    if grep -q "xdg_surface@[0-9]*.ack_configure" "$WORK/app.log" \
-        && grep -q "wl_surface@[0-9]*.attach(wl_buffer" "$WORK/app.log" \
-        && grep -q "wl_surface@[0-9]*.commit" "$WORK/app.log"; then
+    if grep -q "xdg_surface[@#][0-9]*\.ack_configure" "$WORK/app.log" \
+        && grep -q "wl_surface[@#][0-9]*\.attach(wl_buffer" "$WORK/app.log" \
+        && grep -q "wl_surface[@#][0-9]*\.commit" "$WORK/app.log"; then
         ok=1
         break
     fi
@@ -69,7 +69,7 @@ for _ in $(seq 1 100); do
 done
 [ -n "$ok" ] || fail "no configure, buffer attach and commit within 10 seconds"
 
-decor=$(grep -c "wl_subcompositor@[0-9]*.get_subsurface" "$WORK/app.log")
+decor=$(grep -c "wl_subcompositor[@#][0-9]*\.get_subsurface" "$WORK/app.log")
 [ "$decor" = 4 ] || fail "weston: expected 4 decoration subsurfaces, got $decor"
 
 sleep 1

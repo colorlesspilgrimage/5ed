@@ -30,6 +30,12 @@ CUSTOM_COMMAND_SIG(default_try_exit)
             }
         }
         if (do_exit){
+            agent_typing_finish(app);
+            for (Agent_Session &session : agent_sessions){
+                if (session.in_use){
+                    agent_release_session(&session);
+                }
+            }
             api_models(app)->hard_exit = true;
         }
     }

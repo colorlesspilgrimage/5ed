@@ -1734,14 +1734,11 @@ CUSTOM_COMMAND_SIG(default_file_externally_modified)
         }
         else{
             Range_i64 changed = {};
-            agent_follow_snapshot(app, buffer_id);
+            String_Const_u8 snapshot = agent_follow_snapshot(app, scratch, buffer_id);
             Buffer_Reload_Result result = buffer_reload_from_disk(app, buffer_id, &changed);
-            if (result != BufferReloadResult_Reloaded){
-                agent_follow_snapshot(app, 0);
-            }
             if (result == BufferReloadResult_Reloaded){
                 reload_mark_changed(app, buffer_id, changed);
-                agent_follow_to(app, buffer_id, changed);
+                agent_follow_to(app, buffer_id, changed, snapshot);
             }
             else if (result == BufferReloadResult_Failed){
                 print_message(app, push_u8_stringf(scratch, "Modified externally, and the file cannot be read: %.*s\n",

@@ -265,7 +265,8 @@ if command -v grim > /dev/null 2>&1; then
     theme_file=$WORK/config/5ed/themes/live.5ed
     sed 's/^defcolor_back *=.*/defcolor_back = 0xFF102030;/' "$BUILD/themes/theme-5ed.5ed" > "$theme_file"
     grep -q '^defcolor_back = 0xFF102030;' "$theme_file" || fail "could not make the theme"
-    printf 'abc\n' > "$WORK/theme/t.txt"
+    # Keep the cursor samples clear of antialiased glyphs.
+    printf '  abc\n' > "$WORK/theme/t.txt"
     start_5ed "$WORK/theme" t.txt
     pixel() {
         grim -g "300,500 1x1" -t ppm - 2> /dev/null | tail -c 3 | od -An -tx1 | tr -d ' \n'
@@ -313,13 +314,18 @@ if command -v grim > /dev/null 2>&1; then
     }
     wait_for 20 pixel_at_is 17 36 00ee00
     [ "$(pixel_at 17 36)" = 00ee00 ] || fail "cursor shape: the block does not cover (17,36): $(pixel_at 17 36)"
+    # The font's line height varies with FreeType. Find the bottom of the
+    # block before checking that the underline occupies that same edge.
+    cursor_bottom=$(grim -g "17,36 1x32" -t ppm - | tail -c 96 | od -An -v -tx1 -w3 |
+        awk '$1 == "00" && $2 == "ee" && $3 == "00" { y = 35 + NR } END { print y }')
+    [ -n "$cursor_bottom" ] || fail "cursor shape: could not locate the bottom of the block"
     set_cursor_shape 2
-    wait_for 20 pixel_at_is 17 49 00ee00
-    [ "$(pixel_at 17 49)" = 00ee00 ] || fail "cursor shape: the underline is not at (17,49): $(pixel_at 17 49)"
+    wait_for 20 pixel_at_is 17 36 304050
+    [ "$(pixel_at 17 "$cursor_bottom")" = 00ee00 ] || fail "cursor shape: missing underline at y=$cursor_bottom"
     [ "$(pixel_at 17 36)" = 304050 ] || fail "cursor shape: the underline covers (17,36): $(pixel_at 17 36)"
     set_cursor_shape 1
-    wait_for 20 pixel_at_is 17 49 304050
-    [ "$(pixel_at 17 49)" = 304050 ] || fail "cursor shape: the bar covers (17,49): $(pixel_at 17 49)"
+    wait_for 20 pixel_at_is 17 "$cursor_bottom" 304050
+    [ "$(pixel_at 17 "$cursor_bottom")" = 304050 ] || fail "cursor shape: the bar covers the underline at x=17"
     [ "$(pixel_at 17 36)" = 304050 ] || fail "cursor shape: the bar covers (17,36): $(pixel_at 17 36)"
     [ "$(pixel_at 13 36)" != 304050 ] || fail "cursor shape: the bar is not at (13,36)"
     echo "PASS: theme style: style_cursor_shape gives a block, a line under, a bar"

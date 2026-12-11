@@ -165,7 +165,8 @@ In a narrow panel (under 80 columns) the panel shows the selected box on top and
 
 ## Limits
 
-- The reads (status, log, diff) and the quick commands (checkout, merge, commit) run in the editor's main loop with a time limit (10 s for the status, 5 s for the other reads, 60 s for a command that changes things), so a very large repository can make the editor wait for a moment. Fetch, pull and push run in the background.
+- The panel refreshes the repository in the background. You can switch panels or close the Git panel while it loads. Commands that use the selection wait for the refresh to finish.
+- Showing a diff, checking out a branch, merging, or committing can briefly pause the editor. The time limits are 10 seconds for status, 5 seconds for other reads, and 60 seconds for local changes. Fetch, pull, and push run in the background.
 - The files box is a flat list; LazyGit's default is a tree.
 - `git` is never given a terminal, a password prompt or an editor (`GIT_EDITOR` is `true`). A command that needs one fails and says so; 5ed never stores a credential.
 - The commits box shows 300 commits (`git_panel_commit_count` changes it, up to 5000) and the diff box 2 MB of text.

@@ -335,7 +335,9 @@ agent_typing_pick(String_Const_u8 file_name){
         }
         if (session->cwd != 0 && file_name.size > 0){
             String_Const_u8 cwd = SCu8((u8*)session->cwd, cstring_length(session->cwd));
-            if (cwd.size > 0 && string_match(string_prefix(file_name, cwd.size), cwd)){
+            if (cwd.size > 0 && cwd.size < file_name.size &&
+                (cwd.str[cwd.size - 1] == '/' || file_name.str[cwd.size] == '/') &&
+                string_match(string_prefix(file_name, cwd.size), cwd)){
                 score += 1;
             }
         }
@@ -349,7 +351,7 @@ agent_typing_pick(String_Const_u8 file_name){
 
 function void
 agent_typing_move_cursor(Application_Links *app, i64 pos){
-    if (api_view(app, agent_typing.view) == 0){
+    if (view_get_buffer(app, agent_typing.view, Access_Always) != agent_typing.buffer){
         return;
     }
     i64 size = buffer_get_size(app, agent_typing.buffer);
@@ -458,6 +460,10 @@ agent_typing_step(Application_Links *app, f32 dt){
     if (!agent_typing.active){
         return;
     }
+    if (view_get_buffer(app, agent_typing.view, Access_Always) != agent_typing.buffer){
+        agent_typing_finish(app);
+        return;
+    }
     if (agent_typing.erasing){
         agent_typing.erase += agent_erase_speed(agent_typing.deleted_len)*dt;
         if ((i64)agent_typing.erase >= agent_typing.deleted_len){
@@ -490,32 +496,14 @@ agent_typing_step(Application_Links *app, f32 dt){
 }
 
 #define AGENT_SNAPSHOT_MAX KB(4096)
-global u8 *agent_snapshot = 0;
-global i64 agent_snapshot_size = 0;
-global Buffer_ID agent_snapshot_buffer = 0;
 
-// Called before a reload, so that follow mode can show the text the reload removes.
-function void
-agent_follow_snapshot(Application_Links *app, Buffer_ID buffer){
-    free(agent_snapshot);
-    agent_snapshot = 0;
-    agent_snapshot_size = 0;
-    agent_snapshot_buffer = 0;
-    agent_follow_init();
-    if (agent_follow && agent_any_running()){
-        i64 size = buffer_get_size(app, buffer);
-        if (size > 0 && size <= AGENT_SNAPSHOT_MAX){
-            agent_snapshot = (u8*)malloc((size_t)size);
-            if (agent_snapshot != 0 && buffer_read_range(app, buffer, Ii64(0, size), agent_snapshot)){
-                agent_snapshot_size = size;
-                agent_snapshot_buffer = buffer;
-            }
-            else{
-                free(agent_snapshot);
-                agent_snapshot = 0;
-            }
-        }
+// Keep the old text only for this reload. The animation copies any deleted span it needs.
+function String_Const_u8
+agent_follow_snapshot(Application_Links *app, Arena *arena, Buffer_ID buffer){
+    if (agent_follow_is_on() && agent_any_running() && buffer_get_size(app, buffer) <= AGENT_SNAPSHOT_MAX){
+        return(push_whole_buffer(app, arena, buffer));
     }
+    return(SCu8());
 }
 
 // A pure insertion or deletion of len bytes at pos in text can slide while the
@@ -549,8 +537,7 @@ agent_align_edit(u8 *text, i64 size, i64 pos, i64 len){
 }
 
 function void
-agent_follow_to(Application_Links *app, Buffer_ID buffer, Range_i64 changed){
-    b32 have_snapshot = (agent_snapshot != 0 && agent_snapshot_buffer == buffer);
+agent_follow_to(Application_Links *app, Buffer_ID buffer, Range_i64 changed, String_Const_u8 snapshot){
     if (agent_follow && agent_any_running()){
         agent_typing_finish(app);
         View_ID view = agent_find_editor_view(app);
@@ -564,22 +551,22 @@ agent_follow_to(Application_Links *app, Buffer_ID buffer, Range_i64 changed){
             // The reload kept everything before lo and after hi, so the old text it
             // replaced runs from lo for (hi - lo) + (old size - new size) bytes.
             i64 deleted_len = 0;
-            if (have_snapshot){
-                deleted_len = (hi - lo) + (agent_snapshot_size - size);
-                if (deleted_len < 0 || lo + deleted_len > agent_snapshot_size){
+            if (snapshot.size > 0){
+                deleted_len = (hi - lo) + ((i64)snapshot.size - size);
+                if (deleted_len < 0 || lo + deleted_len > (i64)snapshot.size){
                     deleted_len = 0;
                 }
             }
             if (deleted_len > 0 && hi == lo){
-                lo = agent_align_edit(agent_snapshot, agent_snapshot_size, lo, deleted_len);
+                lo = agent_align_edit(snapshot.str, (i64)snapshot.size, lo, deleted_len);
                 hi = lo;
             }
             else if (deleted_len == 0 && hi > lo && size <= AGENT_SNAPSHOT_MAX){
                 Scratch_Block scratch(app);
-                u8 *text = push_array(scratch, u8, size);
-                if (buffer_read_range(app, buffer, Ii64(0, size), text)){
+                String_Const_u8 text = push_whole_buffer(app, scratch, buffer);
+                if (text.size > 0){
                     i64 len = hi - lo;
-                    lo = agent_align_edit(text, size, lo, len);
+                    lo = agent_align_edit(text.str, size, lo, len);
                     hi = lo + len;
                 }
             }
@@ -598,7 +585,7 @@ agent_follow_to(Application_Links *app, Buffer_ID buffer, Range_i64 changed){
                 if (deleted_len > 0){
                     agent_typing.deleted = (char*)malloc((size_t)deleted_len);
                     if (agent_typing.deleted != 0){
-                        block_copy(agent_typing.deleted, agent_snapshot + lo, deleted_len);
+                        block_copy(agent_typing.deleted, snapshot.str + lo, deleted_len);
                         agent_typing.deleted_len = deleted_len;
                         agent_typing.erasing = true;
                     }
@@ -616,20 +603,14 @@ agent_follow_to(Application_Links *app, Buffer_ID buffer, Range_i64 changed){
             }
         }
     }
-    if (have_snapshot){
-        free(agent_snapshot);
-        agent_snapshot = 0;
-        agent_snapshot_size = 0;
-        agent_snapshot_buffer = 0;
-    }
 }
 
 function void
 agent_editor_input(Application_Links *app, User_Input *input){
-    if (agent_follow && agent_any_running()){
+    if (agent_follow && (agent_typing.active || agent_any_running())){
         Input_Event_Kind kind = input->event.kind;
         if (kind == InputEventKind_KeyStroke || kind == InputEventKind_TextInsert ||
-            kind == InputEventKind_MouseButton){
+            kind == InputEventKind_MouseButton || match_core_code(input, CoreCode_ClickActivateView)){
             agent_typing_finish(app);
             agent_follow = false;
             print_message(app, str8_lit("agent: follow is off because you used the editor panel. agent_follow_toggle turns it on again.\n"));
@@ -645,6 +626,7 @@ CUSTOM_COMMAND_SIG(agent_follow_toggle)
         print_message(app, string_u8_litexpr("agent: follow is on. The editor panel shows the file the agent changed last.\n"));
     }
     else{
+        agent_typing_finish(app);
         print_message(app, string_u8_litexpr("agent: follow is off.\n"));
     }
 }

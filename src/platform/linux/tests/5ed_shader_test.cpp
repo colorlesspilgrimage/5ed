@@ -93,26 +93,46 @@ build_post(const char *fragment, char *log, int log_size){
     return(ok);
 }
 
-static bool
-make_context(void){
+struct Shader_Test_Context{
+    EGLDisplay display = EGL_NO_DISPLAY;
+    EGLContext context = EGL_NO_CONTEXT;
+
+    ~Shader_Test_Context(){
+        linux_gl_clear_procs();
+        if (context != EGL_NO_CONTEXT){
+            eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+            eglDestroyContext(display, context);
+        }
+        if (display != EGL_NO_DISPLAY){
+            eglTerminate(display);
+        }
+    }
+
+    bool init();
+};
+
+bool
+Shader_Test_Context::init(){
     PFNEGLGETPLATFORMDISPLAYEXTPROC get_platform_display = (PFNEGLGETPLATFORMDISPLAYEXTPROC)eglGetProcAddress("eglGetPlatformDisplayEXT");
     if (get_platform_display == 0){
         return(false);
     }
-    EGLDisplay display = get_platform_display(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY, 0);
+    display = get_platform_display(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY, 0);
     EGLint major = 0;
     EGLint minor = 0;
     if (display == EGL_NO_DISPLAY || !eglInitialize(display, &major, &minor)){
         return(false);
     }
-    eglBindAPI(EGL_OPENGL_API);
+    if (!eglBindAPI(EGL_OPENGL_API)){
+        return(false);
+    }
     const EGLint config_attribs[] = { EGL_RENDERABLE_TYPE, EGL_OPENGL_BIT, EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_NONE };
     EGLConfig config = 0;
     EGLint count = 0;
     if (!eglChooseConfig(display, config_attribs, &config, 1, &count) || count == 0){
         return(false);
     }
-    EGLContext context = eglCreateContext(display, config, EGL_NO_CONTEXT, opengl_context_attrib_list());
+    context = eglCreateContext(display, config, EGL_NO_CONTEXT, opengl_context_attrib_list());
     if (context == EGL_NO_CONTEXT){
         return(false);
     }
@@ -175,7 +195,8 @@ main(int argc, char **argv){
         printf("FAIL: usage test_shaders <source-root>\n");
         return 1;
     }
-    if (!make_context()){
+    Shader_Test_Context context;
+    if (!context.init()){
         printf("SKIP: no OpenGL 3.3 context without a window\n");
         return 77;
     }
@@ -245,6 +266,5 @@ main(int argc, char **argv){
     if (theme_shaders < 1){
         CHECK_FAIL("no shaders in the theme folders of %s", dir_path);
     }
-    linux_gl_clear_procs();
     return(failed);
 }

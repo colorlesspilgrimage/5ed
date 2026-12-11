@@ -94,12 +94,12 @@ struct Agent_Typing{
 };
 global Agent_Typing agent_typing;
 
-function void agent_follow_to(Application_Links *app, Buffer_ID buffer, Range_i64 changed);
+function void agent_follow_to(Application_Links *app, Buffer_ID buffer, Range_i64 changed, String_Const_u8 snapshot = {});
 function Agent_Session *agent_session_from_buffer(Buffer_ID buffer);
 function b32 agent_follow_is_on(void);
 function i32 agent_session_cursor_kind(Agent_Session *session);
 function b32 agent_session_is_working(Agent_Session *session);
-function void agent_follow_snapshot(Application_Links *app, Buffer_ID buffer);
+function String_Const_u8 agent_follow_snapshot(Application_Links *app, Arena *arena, Buffer_ID buffer);
 function void agent_typing_step(Application_Links *app, f32 dt);
 function void agent_typing_finish(Application_Links *app);
 function b32 agent_typing_ghost(Buffer_ID buffer, String_Const_u8 *text_out, i64 *pos_out);

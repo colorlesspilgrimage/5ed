@@ -126,13 +126,16 @@ system_get_file_list(Arena* arena, String_Const_u8 directory){
     File_List result = {};
 
     char* path = strndupa((char*)directory.str, directory.size);
-    int fd = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    if(fd == -1) {
-        perror("open");
+    DIR* dir = opendir(path);
+    if (dir == 0){
+        // The user configuration and data directories are optional.
+        if (errno != ENOENT){
+            perror(path);
+        }
         return result;
     }
 
-    DIR* dir = fdopendir(fd);
+    int fd = dirfd(dir);
     struct dirent* d;
 
     File_Info* head = NULL;

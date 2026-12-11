@@ -24,11 +24,20 @@ chmod 700 "$WORK"
 sway_pid=
 app_pid=
 pointer_pid=
+clipboard_pid=
+stop_clipboard() {
+    if [ -n "$clipboard_pid" ]; then
+        kill "$clipboard_pid" 2> /dev/null
+        wait "$clipboard_pid" 2> /dev/null
+        clipboard_pid=
+    fi
+}
+
 cleanup() {
     exec 7>&- 2> /dev/null
     [ -n "$pointer_pid" ] && kill "$pointer_pid" 2> /dev/null
     [ -n "$app_pid" ] && kill -9 "$app_pid" 2> /dev/null
-    pkill -f "wl-copy" 2> /dev/null
+    stop_clipboard
     [ -n "$sway_pid" ] && kill "$sway_pid" 2> /dev/null
     wait 2> /dev/null
     rm -rf "$WORK"
@@ -77,7 +86,7 @@ wait_quiet() {
 # until 5ed has the new keyboard, then let it type.
 keys() {
     local enters
-    enters=$(grep -ac 'wl_keyboard@[0-9]*\.enter(' "$WORK/app.log")
+    enters=$(grep -ac 'wl_keyboard[@#][0-9]*\.enter(' "$WORK/app.log")
     rm -f "$WORK/keys.fifo"
     mkfifo "$WORK/keys.fifo"
     wtype - "$@" < "$WORK/keys.fifo" &
@@ -85,7 +94,7 @@ keys() {
     exec 8> "$WORK/keys.fifo"
     local bound=0
     for _ in $(seq 1 300); do
-        if [ "$(grep -ac 'wl_keyboard@[0-9]*\.enter(' "$WORK/app.log")" -gt "$enters" ]; then
+        if [ "$(grep -ac 'wl_keyboard[@#][0-9]*\.enter(' "$WORK/app.log")" -gt "$enters" ]; then
             bound=1
             break
         fi
@@ -134,11 +143,11 @@ cd "$WORK/files" || exit 1
 WAYLAND_DEBUG=1 "$BUILD/5ed" test.txt > "$WORK/app.log" 2>&1 &
 app_pid=$!
 for _ in $(seq 1 300); do
-    grep -q "wl_surface@[0-9]*.attach(wl_buffer" "$WORK/app.log" && break
+    grep -q "wl_surface[@#][0-9]*\.attach(wl_buffer" "$WORK/app.log" && break
     kill -0 "$app_pid" 2> /dev/null || fail "5ed ended before it showed a window"
     sleep 0.1
 done
-grep -q "wl_surface@[0-9]*.attach(wl_buffer" "$WORK/app.log" || fail "5ed showed no window"
+grep -q "wl_surface[@#][0-9]*\.attach(wl_buffer" "$WORK/app.log" || fail "5ed showed no window"
 sleep 1
 
 save_and_read() {
@@ -159,14 +168,15 @@ got=$(save_and_read) || fail "Control+S did not save"
 [ "$got" = "hello waylandá©" ] || fail "compose: got '$got'"
 echo "PASS: compose"
 
-echo -n "from-outside" | wl-copy
+printf 'from-outside' | wl-copy --foreground &
+clipboard_pid=$!
 sleep 1
 keys -s 300 -M ctrl v -m ctrl
 got=$(save_and_read) || fail "Control+S did not save"
 [ "$got" = "hello waylandá©from-outside" ] || fail "paste: got '$got'"
 echo "PASS: clipboard in"
 
-pkill -f wl-copy
+stop_clipboard
 sleep 0.5
 keys -s 300 -M ctrl -k Prior -m ctrl -s 300 -M ctrl -k space -m ctrl -s 300 -M ctrl -k Next -m ctrl -s 300 -M ctrl c -m ctrl
 wait_for bash -c '[ "$(wl-paste -n 2>/dev/null)" = "hello waylandá©from-outside" ]' || fail "copy: wl-paste got '$(wl-paste -n 2>&1)'"
@@ -176,7 +186,8 @@ python3 -c "
 import random
 random.seed(1)
 print(''.join(random.choice('abcdefgh ') for _ in range(300000)), end='')" > big.txt
-wl-copy < big.txt
+wl-copy --foreground < big.txt &
+clipboard_pid=$!
 sleep 1
 keys -s 300 -M ctrl -k Next -m ctrl -s 300 -M ctrl -k space -m ctrl -s 300 -M ctrl v -m ctrl
 # The paste reads from wl-copy while it runs, and a slow build (ASan) can take
@@ -191,7 +202,7 @@ for _ in $(seq 1 30); do
     fi
 done
 [ "$pasted" = 1 ] || fail "300 KB paste: the buffer holds $size bytes"
-pkill -f wl-copy
+stop_clipboard
 sleep 0.5
 keys -s 300 -M ctrl c -m ctrl
 copied=0
@@ -209,7 +220,7 @@ echo "PASS: large clipboard"
 before=$(wc -l < "$WORK/app.log")
 swaymsg output HEADLESS-1 scale 1.5 > /dev/null || fail "swaymsg"
 wait_for bash -c "tail -n +$before '$WORK/app.log' | grep -q 'preferred_scale(180)'" || fail "no preferred_scale 180"
-wait_for bash -c "tail -n +$before '$WORK/app.log' | grep -q 'wp_viewport@[0-9]*.set_destination(853, 533)'" || fail "no viewport destination 853x533"
+wait_for bash -c "tail -n +$before '$WORK/app.log' | grep -q 'wp_viewport[@#][0-9]*\.set_destination(853, 533)'" || fail "no viewport destination 853x533"
 kill -0 "$app_pid" 2> /dev/null || fail "5ed ended on the scale change"
 echo "PASS: scale"
 
@@ -225,11 +236,11 @@ if [ -x "$BUILD/wlpointer" ]; then
     for _ in $(seq 1 30); do
         printf 'move %d 200\nsleep 300\n' "$x" >&7
         x=$((x + 3))
-        tail -n +$before "$WORK/app.log" | grep -q 'wl_pointer@[0-9]*.enter' && break
+        tail -n +$before "$WORK/app.log" | grep -q 'wl_pointer[@#][0-9]*\.enter' && break
         sleep 1
     done
-    wait_for bash -c "tail -n +$before '$WORK/app.log' | grep -q 'wl_pointer@[0-9]*.enter'" || fail "no pointer enter"
-    wait_for bash -c "tail -n +$before '$WORK/app.log' | grep -q 'wp_cursor_shape_device_v1@[0-9]*.set_shape'" || fail "no cursor shape"
+    wait_for bash -c "tail -n +$before '$WORK/app.log' | grep -q 'wl_pointer[@#][0-9]*\.enter'" || fail "no pointer enter"
+    wait_for bash -c "tail -n +$before '$WORK/app.log' | grep -q 'wp_cursor_shape_device_v1[@#][0-9]*\.set_shape'" || fail "no cursor shape"
     echo "PASS: pointer and cursor"
 fi
 
@@ -256,7 +267,7 @@ place_window() {
     return 1
 }
 
-grep -q "wl_subcompositor@[0-9]*.get_subsurface" "$WORK/app.log" && fail "server decorations: the window drew its own"
+grep -q "wl_subcompositor[@#][0-9]*\.get_subsurface" "$WORK/app.log" && fail "server decorations: the window drew its own"
 if [ -x "$BUILD/wlpointer" ]; then
     kill "$app_pid"
     wait "$app_pid" 2> /dev/null
@@ -266,22 +277,22 @@ if [ -x "$BUILD/wlpointer" ]; then
     FIVEED_DECORATIONS=client WAYLAND_DEBUG=1 "$BUILD/5ed" -w 700 500 test.txt > "$WORK/app2.log" 2>&1 &
     app_pid=$!
     for _ in $(seq 1 300); do
-        [ "$(grep -c 'wl_subcompositor@[0-9]*.get_subsurface' "$WORK/app2.log")" = 4 ] && break
+        [ "$(grep -c 'wl_subcompositor[@#][0-9]*\.get_subsurface' "$WORK/app2.log")" = 4 ] && break
         kill -0 "$app_pid" 2> /dev/null || fail "5ed ended before it showed its decorations"
         sleep 0.1
     done
-    [ "$(grep -c 'wl_subcompositor@[0-9]*.get_subsurface' "$WORK/app2.log")" = 4 ] || fail "no four decoration subsurfaces"
+    [ "$(grep -c 'wl_subcompositor[@#][0-9]*\.get_subsurface' "$WORK/app2.log")" = 4 ] || fail "no four decoration subsurfaces"
     wait_for bash -c 'swaymsg -t get_tree | grep -q "\"app_id\": \"io.github.colorlesspilgrimage.FiveEd\""' || fail "the window did not appear in sway"
     place_window || fail "sway did not float the window at 100, 100"
     wait_quiet "$app_pid"
     seen() { grep -q "$1" "$WORK/app2.log"; }
     printf 'move 400 117\nsleep 500\npress\nsleep 500\nrelease\nsleep 500\n' >&7
-    wait_for seen "xdg_toplevel@[0-9]*.move" || fail "title bar: no move request"
+    wait_for seen "xdg_toplevel[@#][0-9]*\.move" || fail "title bar: no move request"
     printf 'move 103 400\nsleep 500\npress\nsleep 500\nrelease\nsleep 500\n' >&7
-    wait_for seen "xdg_toplevel@[0-9]*.resize(wl_seat@[0-9]*, [0-9]*, 4)" || fail "left border: no resize request"
+    wait_for seen "xdg_toplevel[@#][0-9]*\.resize(wl_seat[@#][0-9]*, [0-9]*, 4)" || fail "left border: no resize request"
     wait_for seen "set_shape([0-9]*, 25)" || fail "left border: no resize cursor"
     printf 'move 300 117\nsleep 700\nclick\nclick\nsleep 500\n' >&7
-    wait_for seen "xdg_toplevel@[0-9]*.set_maximized" || fail "double click: no maximize request"
+    wait_for seen "xdg_toplevel[@#][0-9]*\.set_maximized" || fail "double click: no maximize request"
     echo "PASS: decorations"
     for attempt in 1 2 3 4 5; do
         place_window || fail "sway did not keep the window at 100, 100"
@@ -295,7 +306,7 @@ if [ -x "$BUILD/wlpointer" ]; then
     done
     if kill -0 "$app_pid" 2> /dev/null; then
         swaymsg -t get_tree | grep -E '"(x|y|width|height)"' | tr -d ' \n'; echo
-        grep -aE "wl_pointer@[0-9]*\.(enter|button)|xdg_toplevel@[0-9]*\.(configure|set_)" "$WORK/app2.log" | cut -c1-170 | tail -n 20
+        grep -aE "wl_pointer[@#][0-9]*\.(enter|button)|xdg_toplevel[@#][0-9]*\.(configure|set_)" "$WORK/app2.log" | cut -c1-170 | tail -n 20
         fail "the close button did not end 5ed"
     fi
     app_pid=

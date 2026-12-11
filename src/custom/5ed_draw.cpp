@@ -1943,21 +1943,21 @@ draw_agent_cursor_sprite(Application_Links *app, Rect_f32 cell, i32 kind){
     f32 p = (f32)Max(1, (i32)(line_h/5.f));
     f32 x = cell.x0;
     f32 y = cell.y0 + (line_h - 5.f*p)*0.5f;
-    local_persist char *claude_rows[5] = {
+    local_persist const char *const claude_rows[5] = {
         ".#######.",
         ".#o###o#.",
         "#########",
         ".#######.",
         ".#.#.#.#.",
     };
-    local_persist char *codex_rows[5] = {
+    local_persist const char *const codex_rows[5] = {
         ".........",
         "..#......",
         "...#.....",
         "..#..###.",
         ".........",
     };
-    char **rows = claude_rows;
+    const char *const *rows = claude_rows;
     ARGB_Color body = 0xFFD97757;
     ARGB_Color dark = 0xFF2B1A14;
     if (kind == AgentCursor_Codex){

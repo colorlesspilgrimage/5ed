@@ -69,7 +69,7 @@ git_buffer_ended(Buffer_ID buffer){
 }
 
 function void
-git_say(Git_Panel *panel, char *text){
+git_say(Git_Panel *panel, const char *text){
     i32 n = (i32)Min(cstring_length(text), sizeof(panel->message_data) - 1);
     block_copy(panel->message_data, text, n);
     panel->message_data[n] = 0;
@@ -284,11 +284,11 @@ git_after_op(Git_Panel *panel, Git_Result *result){
 function void
 git_start_job(Git_Panel *panel, Git_Command *c, i32 kind){
     if (git_panel_job.active){
-        git_say(panel, (char*)"Another git command is still running");
+        git_say(panel, "Another git command is still running");
         return;
     }
     if (!git_job_start(&git_panel_job, &panel->git, c)){
-        git_say(panel, (char*)"Could not start git");
+        git_say(panel, "Could not start git");
         return;
     }
     git_panel_job_kind = kind;
@@ -1543,7 +1543,7 @@ git_open_selected_file(Application_Links *app, Git_Panel *panel, View_ID panel_v
     Scratch_Block scratch(app);
     String_Const_u8 path = push_u8_stringf(scratch, "%.*s/%.*s", string_expand(git->root), string_expand(file->path));
     if (file->x == 'D' || file->y == 'D'){
-        git_say(panel, (char*)"That file is deleted");
+        git_say(panel, "That file is deleted");
         return;
     }
     View_ID target = agent_find_editor_view(app);
@@ -1564,7 +1564,7 @@ git_open_selected_file(Application_Links *app, Git_Panel *panel, View_ID panel_v
         }
     }
     else{
-        git_say(panel, (char*)"Cannot open that file");
+        git_say(panel, "Cannot open that file");
     }
 }
 
@@ -1641,7 +1641,7 @@ git_toggle_stage(Git_Panel *panel){
 function void
 git_toggle_stage_all(Git_Panel *panel){
     if (panel->filter[1][0] != 0){
-        git_say(panel, (char*)"The filter hides files. Clear it first (Escape)");
+        git_say(panel, "The filter hides files. Clear it first (Escape)");
         return;
     }
     if (panel->git.file_count == 0){
@@ -1672,11 +1672,11 @@ git_ask_discard(Git_Panel *panel){
 function void
 git_ask_amend(Git_Panel *panel){
     if (panel->git.no_commits){
-        git_say(panel, (char*)"There is no commit to amend");
+        git_say(panel, "There is no commit to amend");
         return;
     }
     if (!git_any_staged(panel)){
-        git_say(panel, (char*)"Nothing is staged. Stage the changes first (space, a)");
+        git_say(panel, "Nothing is staged. Stage the changes first (space, a)");
         return;
     }
     git_ask(panel, GitConfirm_Amend, "Amend the last commit with the staged changes?",
@@ -1744,7 +1744,7 @@ git_checkout_selected(Git_Panel *panel){
     Git_Command c;
     if (panel->branch_tab == GitTab_Local){
         if (branch->is_head){
-            git_say(panel, (char*)"That branch is checked out already");
+            git_say(panel, "That branch is checked out already");
             return;
         }
         git_cmd_checkout(&c, name);
@@ -1776,7 +1776,7 @@ git_ask_delete_branch(Git_Panel *panel){
     git_copy_name(branch->name, name, sizeof(name));
     if (panel->branch_tab == GitTab_Local){
         if (branch->is_head){
-            git_say(panel, (char*)"The checked out branch cannot be deleted. Check out another branch first");
+            git_say(panel, "The checked out branch cannot be deleted. Check out another branch first");
             return;
         }
         git_ask(panel, GitConfirm_DeleteBranch, "Delete the branch?", name);
@@ -1799,11 +1799,11 @@ git_ask_merge_or_rebase(Git_Panel *panel, b32 rebase){
         return;
     }
     if (panel->branch_tab == GitTab_Local && branch->is_head){
-        git_say(panel, (char*)(rebase ? "Select another branch to rebase onto" : "Select another branch to merge in"));
+        git_say(panel, (rebase ? "Select another branch to rebase onto" : "Select another branch to merge in"));
         return;
     }
     if (panel->git.no_commits || panel->git.head.size == 0 || string_match(panel->git.head, string_u8_litexpr("(detached)"))){
-        git_say(panel, (char*)"Check out a branch first");
+        git_say(panel, "Check out a branch first");
         return;
     }
     char name[256];
@@ -1837,7 +1837,7 @@ function void
 git_rename_branch_prompt(Git_Panel *panel){
     Git_Branch *branch = git_selected_branch(panel);
     if (branch == 0 || panel->branch_tab != GitTab_Local){
-        git_say(panel, (char*)"Only a local branch can be renamed");
+        git_say(panel, "Only a local branch can be renamed");
         return;
     }
     char name[256];
@@ -1857,7 +1857,7 @@ git_fetch(Git_Panel *panel){
 function void
 git_pull(Git_Panel *panel){
     if (panel->git.upstream.size == 0){
-        git_say(panel, (char*)"This branch has no upstream branch to pull from. Push it first (P)");
+        git_say(panel, "This branch has no upstream branch to pull from. Push it first (P)");
         return;
     }
     Git_Command c;
@@ -1869,12 +1869,12 @@ function void
 git_push(Git_Panel *panel){
     Git_State *git = &panel->git;
     if (git->head.size == 0 || string_match(git->head, string_u8_litexpr("(detached)"))){
-        git_say(panel, (char*)"Check out a branch to push");
+        git_say(panel, "Check out a branch to push");
         return;
     }
     if (git->upstream.size == 0){
         if (git->remote.size == 0){
-            git_say(panel, (char*)"There is no remote to push to");
+            git_say(panel, "There is no remote to push to");
             return;
         }
         char text[300];
@@ -1892,7 +1892,7 @@ git_push(Git_Panel *panel){
 function void
 git_ask_operation(Git_Panel *panel){
     if (panel->git.op == GitOp_None){
-        git_say(panel, (char*)"No merge, rebase, cherry-pick or revert is in progress");
+        git_say(panel, "No merge, rebase, cherry-pick or revert is in progress");
         return;
     }
     char text[128];
@@ -1904,7 +1904,7 @@ function void
 git_do_operation(Git_Panel *panel, i32 action){
     Git_Command c;
     if (!git_cmd_op(&c, panel->git.op, action)){
-        git_say(panel, (char*)"A merge cannot be skipped");
+        git_say(panel, "A merge cannot be skipped");
         return;
     }
     panel->confirm_kind = GitConfirm_None;
@@ -1947,13 +1947,13 @@ git_history_guard(Git_Panel *panel, Git_Commit *commit){
         return(false);
     }
     if (git->op != GitOp_None){
-        git_say(panel, (char*)"Finish the unfinished operation first (m)");
+        git_say(panel, "Finish the unfinished operation first (m)");
         return(false);
     }
     i32 index = (i32)(commit - git->commits);
     for (i32 i = 0; i <= index; i += 1){
         if (git->commits[i].parent_count > 1){
-            git_say(panel, (char*)"There is a merge commit in the way: a rebase would flatten it. Use the shell for this");
+            git_say(panel, "There is a merge commit in the way: a rebase would flatten it. Use the shell for this");
             return(false);
         }
     }
@@ -1989,7 +1989,7 @@ git_edit_selected(Git_Panel *panel){
     if (commit != 0){
         git_edit_commit(panel, commit, GitEdit_Edit, 0);
         if (panel->git.op == GitOp_Rebase){
-            git_say(panel, (char*)"The rebase stopped at the commit. Change it, then press m and c to continue");
+            git_say(panel, "The rebase stopped at the commit. Change it, then press m and c to continue");
         }
     }
 }
@@ -2002,11 +2002,11 @@ git_move_commit(Git_Panel *panel, b32 newer){
     }
     i32 index = panel->cursor[3];
     if (panel->filter[3][0] != 0){
-        git_say(panel, (char*)"The filter hides commits. Clear it first (Escape)");
+        git_say(panel, "The filter hides commits. Clear it first (Escape)");
         return;
     }
     if (newer ? (index == 0) : (index + 1 >= panel->git.commit_count)){
-        git_say(panel, (char*)(newer ? "That is the newest commit" : "That is the oldest commit that is shown"));
+        git_say(panel, (newer ? "That is the newest commit" : "That is the oldest commit that is shown"));
         return;
     }
     git_edit_commit(panel, commit, newer ? GitEdit_MoveNewer : GitEdit_MoveOlder, 0);
@@ -2090,7 +2090,7 @@ git_toggle_copy(Git_Panel *panel){
         }
     }
     if (panel->copied_count >= GIT_COPY_MAX){
-        git_say(panel, (char*)"Too many commits are marked");
+        git_say(panel, "Too many commits are marked");
         return;
     }
     memcpy(panel->copied[panel->copied_count], hash, sizeof(panel->copied[0]));
@@ -2103,11 +2103,11 @@ git_toggle_copy(Git_Panel *panel){
 function void
 git_paste_commits(Git_Panel *panel){
     if (panel->filter[3][0] != 0){
-        git_say(panel, (char*)"The filter hides commits. Clear it first (Escape)");
+        git_say(panel, "The filter hides commits. Clear it first (Escape)");
         return;
     }
     if (panel->copied_count == 0){
-        git_say(panel, (char*)"No commit is marked. Mark commits with C");
+        git_say(panel, "No commit is marked. Mark commits with C");
         return;
     }
     char *order[GIT_COPY_MAX];
@@ -2163,7 +2163,7 @@ git_ask_undo(Git_Panel *panel){
     Git_Command c;
     char what[256], from[256];
     if (!git_undo_command(&panel->git, &c, what, sizeof(what), from, sizeof(from))){
-        git_say(panel, (char*)"Nothing to undo: the reflog is empty");
+        git_say(panel, "Nothing to undo: the reflog is empty");
         return;
     }
     char text[300];
@@ -2205,7 +2205,7 @@ git_ask_stash_drop(Git_Panel *panel){
 function void
 git_open_stash_prompt(Git_Panel *panel){
     if (panel->git.file_count == 0){
-        git_say(panel, (char*)"There are no changes to stash");
+        git_say(panel, "There are no changes to stash");
         return;
     }
     git_open_name_prompt(panel, GitPrompt_Stash, "Stash all changes (message, optional)", "", "");
@@ -2218,7 +2218,7 @@ git_fixup_commit_prompt(Git_Panel *panel){
         return;
     }
     if (!git_any_staged(panel)){
-        git_say(panel, (char*)"Nothing is staged. Stage the changes first, then press F");
+        git_say(panel, "Nothing is staged. Stage the changes first, then press F");
         return;
     }
     char hash[64];
@@ -2244,7 +2244,7 @@ git_confirm_yes(Git_Panel *panel){
         {
             Git_File *file = git_find_file_by_path(panel, path);
             if (file == 0){
-                git_say(panel, (char*)"That file has changed. Nothing was discarded");
+                git_say(panel, "That file has changed. Nothing was discarded");
                 return;
             }
             git_op_discard(&panel->git, file, &result);
@@ -2329,7 +2329,7 @@ git_confirm_yes(Git_Panel *panel){
         {
             Git_Commit *commit = git_find_commit(panel, panel->confirm_arg);
             if (commit == 0){
-                git_say(panel, (char*)"The history changed. Nothing was done");
+                git_say(panel, "The history changed. Nothing was done");
                 return;
             }
             git_edit_commit(panel, commit, (kind == GitConfirm_Drop) ? GitEdit_Drop : (kind == GitConfirm_Squash) ? GitEdit_Squash : GitEdit_Fixup, 0);
@@ -2366,7 +2366,7 @@ git_prompt_clear(Git_Panel *panel){
 function void
 git_open_commit_prompt(Git_Panel *panel){
     if (!git_any_staged(panel)){
-        git_say(panel, (char*)"Nothing is staged. Stage the changes first (space, a)");
+        git_say(panel, "Nothing is staged. Stage the changes first (space, a)");
         return;
     }
     git_prompt_clear(panel);
@@ -2554,13 +2554,13 @@ git_prompt_submit(Git_Panel *panel){
     }
     if (panel->prompt_kind == GitPrompt_Reword){
         if (panel->prompt_len[0] == 0){
-            git_say(panel, (char*)"The summary is empty");
+            git_say(panel, "The summary is empty");
             return;
         }
         Git_Commit *commit = git_find_commit(panel, panel->prompt_arg);
         if (commit == 0){
             git_prompt_clear(panel);
-            git_say(panel, (char*)"The history changed. Nothing was done");
+            git_say(panel, "The history changed. Nothing was done");
             return;
         }
         static char message[2*GIT_PROMPT_MAX + 8];
@@ -2601,14 +2601,6 @@ git_modal_input(Application_Links *app, Git_Panel *panel, User_Input *input){
     switch (event->kind){
         case InputEventKind_KeyStroke:
         {
-            Command_Map *map = mapping_get_map(&framework_mapping, vars_save_string_lit("keys_git"));
-            if (map != 0){
-                Command_Binding binding = map_get_binding_non_recursive(map, event);
-                if (binding.custom != 0){
-                    binding.custom(app);
-                    return(true);
-                }
-            }
             b32 control = has_modifier(&event->key.modifiers, KeyCode_Control);
             b32 alt = has_modifier(&event->key.modifiers, KeyCode_Alt);
             i32 code = event->key.code;
@@ -2749,7 +2741,7 @@ git_enter_commit(Git_Panel *panel){
     Git_Commit *commit = &git->commits[index];
     panel->sub_files = git_commit_files(&panel->sub_arena, git, commit, &panel->sub_count);
     if (panel->sub_count == 0){
-        git_say(panel, (char*)"That commit has no files to list");
+        git_say(panel, "That commit has no files to list");
         return;
     }
     i32 n = (i32)Min(commit->hash.size, sizeof(panel->sub_hash) - 1);
@@ -2851,18 +2843,18 @@ git_staging_open(Git_Panel *panel){
         return;
     }
     if (file->kind == GitFile_Untracked){
-        git_say(panel, (char*)"A new file has no hunks. Stage the whole file with space");
+        git_say(panel, "A new file has no hunks. Stage the whole file with space");
         return;
     }
     if (file->kind == GitFile_Conflict){
-        git_say(panel, (char*)"Resolve the conflict in the editor (e), then stage the file");
+        git_say(panel, "Resolve the conflict in the editor (e), then stage the file");
         return;
     }
     snprintf(panel->s_path, sizeof(panel->s_path), "%s", (char*)file->path.str);
     b32 staged = !git_file_has_unstaged(file);
     if (!git_staging_load(panel, staged)){
         if (staged || !git_file_has_staged(file) || !git_staging_load(panel, true)){
-            git_say(panel, (char*)"There is nothing to stage by hunk in this file (a mode change or a binary file?)");
+            git_say(panel, "There is nothing to stage by hunk in this file (a mode change or a binary file?)");
             git_diff_free(&panel->sdiff);
             return;
         }
@@ -2941,7 +2933,7 @@ git_staging_switch_side(Git_Panel *panel){
     Git_File *file = git_find_file_by_path(panel, panel->s_path);
     b32 staged = panel->sdiff.staged;
     if (file == 0 || !(staged ? git_file_has_unstaged(file) : git_file_has_staged(file))){
-        git_say(panel, (char*)(staged ? "Nothing unstaged in this file" : "Nothing staged in this file"));
+        git_say(panel, (staged ? "Nothing unstaged in this file" : "Nothing staged in this file"));
         return;
     }
     i32 cursor = panel->s_cursor;
@@ -3115,7 +3107,7 @@ git_set_filter_done(Git_Panel *panel, i32 box){
     panel->main_dirty = true;
     git_clamp_cursors(panel);
     if (panel->filter[box][0] != 0 && git_box_count(panel, box) == 0){
-        git_say(panel, (char*)"No line has the text. Escape clears the filter");
+        git_say(panel, "No line has the text. Escape clears the filter");
     }
 }
 
@@ -3125,7 +3117,7 @@ git_open_filter_prompt(Git_Panel *panel){
         return;
     }
     if (panel->in_commit){
-        git_say(panel, (char*)"Leave the files of the commit first (Escape)");
+        git_say(panel, "Leave the files of the commit first (Escape)");
         return;
     }
     git_open_name_prompt(panel, GitPrompt_Filter, "Filter this box (empty: show all lines)", "", panel->filter[panel->focus]);
@@ -3312,13 +3304,13 @@ git_worktree_switch(Git_Panel *panel){
         return;
     }
     if (worktree->is_head){
-        git_say(panel, (char*)"The panel is in that worktree already");
+        git_say(panel, "The panel is in that worktree already");
         return;
     }
     char path[1024];
     git_copy_name(worktree->name, path, sizeof(path));
     git_switch_directory(panel, path);
-    git_say(panel, (char*)"Switched to the worktree");
+    git_say(panel, "Switched to the worktree");
 }
 
 function void
@@ -3328,7 +3320,7 @@ git_worktree_ask_remove(Git_Panel *panel, b32 force){
         return;
     }
     if (worktree->is_head){
-        git_say(panel, (char*)"The panel is in that worktree. Switch to another one first");
+        git_say(panel, "The panel is in that worktree. Switch to another one first");
         return;
     }
     char path[1024];
@@ -3363,7 +3355,7 @@ git_submodule_enter(Git_Panel *panel){
     }
     Git_Branch *module = &git->submodules[index];
     if (module->track.size > 0 && string_match(module->track, string_u8_litexpr("not initialized"))){
-        git_say(panel, (char*)"Not initialized. Press u to fetch and check it out");
+        git_say(panel, "Not initialized. Press u to fetch and check it out");
         return;
     }
     char path[1100];
@@ -3391,11 +3383,11 @@ function void
 git_to_superproject(Git_Panel *panel){
     char path[1024];
     if (!panel->git.is_repo || !git_superproject(&panel->git, path, sizeof(path))){
-        git_say(panel, (char*)"This repository is not a submodule");
+        git_say(panel, "This repository is not a submodule");
         return;
     }
     git_switch_directory(panel, path);
-    git_say(panel, (char*)"Back in the repository above");
+    git_say(panel, "Back in the repository above");
 }
 
 function b32
@@ -3420,6 +3412,7 @@ git_text_key(Application_Links *app, View_ID view, Git_Panel *panel, u8 key){
     }
     switch (key){
         case '-': git_to_superproject(panel); break;
+        case 'q': git_close(app, panel); break;
         case 'j': git_move_cursor(panel, 1); break;
         case 'k': git_move_cursor(panel, -1); break;
         case 'h': git_focus(panel, panel->focus - 1); break;
@@ -3508,7 +3501,7 @@ git_text_key(Application_Links *app, View_ID view, Git_Panel *panel, u8 key){
             }
             else{
                 git_panel_refresh(panel);
-                git_say(panel, (char*)"Read the repository again");
+                git_say(panel, "Read the repository again");
             }
         }break;
         case '?':
@@ -3516,7 +3509,6 @@ git_text_key(Application_Links *app, View_ID view, Git_Panel *panel, u8 key){
             panel->show_help = !panel->show_help;
             panel->main_dirty = true;
         }break;
-        case 'q': git_close(app, panel); break;
     }
 }
 
@@ -3528,14 +3520,6 @@ git_menu_input(Application_Links *app, View_ID view, Git_Panel *panel, User_Inpu
     switch (event->kind){
         case InputEventKind_KeyStroke:
         {
-            Command_Map *map = mapping_get_map(&framework_mapping, vars_save_string_lit("keys_git"));
-            if (map != 0){
-                Command_Binding binding = map_get_binding_non_recursive(map, event);
-                if (binding.custom != 0){
-                    binding.custom(app);
-                    return(true);
-                }
-            }
             if (has_modifier(&event->key.modifiers, KeyCode_Control) || has_modifier(&event->key.modifiers, KeyCode_Alt)){
                 return(true);
             }
@@ -3578,9 +3562,34 @@ git_menu_input(Application_Links *app, View_ID view, Git_Panel *panel, User_Inpu
 function b32
 git_handle_input(Application_Links *app, View_ID view, Git_Panel *panel, User_Input *input){
     Input_Event *event = &input->event;
+    // Editor shortcuts work in every Git view, even while the repository is loading.
+    if (event->kind == InputEventKind_KeyStroke){
+        Command_Map *map = mapping_get_map(&framework_mapping, vars_save_string_lit("keys_git"));
+        if (map != 0){
+            Command_Binding binding = map_get_binding_non_recursive(map, event);
+            if (binding.custom != 0){
+                binding.custom(app);
+                return(true);
+            }
+        }
+        Key_Code code = event->key.code;
+        if (code == KeyCode_Control || code == KeyCode_Alt || code == KeyCode_Shift || code == KeyCode_Command){
+            return(true);
+        }
+    }
+
+    // Both the keystroke and its text arrive before q closes the panel.
+    // Closing can abandon a pending read. Repository actions need fresh data.
     if (event->kind == InputEventKind_KeyStroke || event->kind == InputEventKind_TextInsert ||
         event->kind == InputEventKind_MouseButton){
-        git_panel_refresh_finish(panel, true);
+        Input_Event *text = (event->kind == InputEventKind_KeyStroke) ? event->key.first_dependent_text : event;
+        b32 closing = (text != 0 && text->kind == InputEventKind_TextInsert &&
+                       string_match(text->text.string, string_u8_litexpr("q")) &&
+                       panel->prompt_kind == GitPrompt_None && panel->confirm_kind == GitConfirm_None &&
+                       !panel->menu_open && !panel->staging);
+        if (!closing){
+            git_panel_refresh_finish(panel, true);
+        }
     }
     if (panel->prompt_kind != GitPrompt_None || panel->confirm_kind != GitConfirm_None){
         if (git_modal_input(app, panel, input)){
@@ -3595,21 +3604,13 @@ git_handle_input(Application_Links *app, View_ID view, Git_Panel *panel, User_In
     switch (event->kind){
         case InputEventKind_KeyStroke:
         {
-            Command_Map *map = mapping_get_map(&framework_mapping, vars_save_string_lit("keys_git"));
-            if (map != 0){
-                Command_Binding binding = map_get_binding_non_recursive(map, event);
-                if (binding.custom != 0){
-                    binding.custom(app);
-                    return(true);
-                }
-            }
             panel->message = SCu8();
             b32 control = has_modifier(&event->key.modifiers, KeyCode_Control);
             b32 alt = has_modifier(&event->key.modifiers, KeyCode_Alt);
             b32 shift = has_modifier(&event->key.modifiers, KeyCode_Shift);
             if (control && !alt && event->key.code == KeyCode_R){
                 git_panel_refresh(panel);
-                git_say(panel, (char*)"Read the repository again");
+                git_say(panel, "Read the repository again");
                 return(true);
             }
             if (control && !alt && panel->focus == 3 && !panel->in_commit &&

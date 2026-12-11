@@ -594,7 +594,9 @@ scenario_git_open_and_close(void){
     CHECK(file_becomes(work + "/r/b.txt", "Zbbb\n"), "b.txt holds '%s'", read_text(work + "/r/b.txt").c_str());
     CHECK(read_text(work + "/r/a.txt") == "one\ntwo\n", "a.txt changed");
     CHECK(read_text(work + "/r/c.txt") == "ccc\n", "c.txt changed");
-    keys({"alt+g", "q", "Y", "ctrl+s"});
+    keys({"alt+g", "x", "q"});
+    CHECK(git_panel.in_use && !git_panel.menu_open, "q should dismiss just the Git menu");
+    keys({"q", "Y", "ctrl+s"});
     CHECK(file_becomes(work + "/r/b.txt", "ZYbbb\n"), "after q the editor did not get the key: b.txt holds '%s'", read_text(work + "/r/b.txt").c_str());
 }
 
@@ -692,6 +694,7 @@ scenario_agent_pane(void){
     headless_request_close();
     headless_settle();
     CHECK(headless_closed, "the app did not end");
+    CHECK(!agent_any_running(), "the agent was still running after closing the editor");
 }
 
 internal std::vector<View_ID> views_in_order(void);
@@ -831,6 +834,44 @@ scenario_agent_follow_delete(void){
     CHECK(first > 0.f && first < 1.f, "the first character is at %f a tenth of a second after it appeared", first);
     CHECK(newest == 0.f, "a character that is just appearing is at %f", newest);
     CHECK(settled == 1.f, "a character a second old is at %f", settled);
+}
+
+internal void
+scenario_agent_follow_interrupt(void){
+    write_agent_script("agent.sh", agent_sh);
+    write_text(work + "/agent/a.txt", std::string(300, 'a'));
+    write_text(work + "/agent/b.txt", "another buffer");
+    write_config({{"agent_follow_edits", "true"}}, agents_block(""));
+    start(work + "/agent", "a.txt", "b.txt");
+    Application_Links app = test_app_links();
+    View_ID editor = get_active_view(&app, Access_Always);
+    Buffer_ID a = view_get_buffer(&app, editor, Access_Always);
+    Buffer_ID b = get_buffer_by_name(&app, string_u8_litexpr("b.txt"), Access_Always);
+    keys({"alt+a", "Return"});
+
+    agent_follow_to(&app, a, Ii64(0, 300));
+    CHECK(agent_typing.active, "the edit did not start playing");
+    keys_no_settle({"ctrl+shift+f"});
+    headless_step();
+    CHECK(!agent_follow_is_on() && !agent_typing.active, "turning off follow left an edit playing");
+    CHECK(view_get_cursor_pos(&app, editor) == 300, "follow did not settle at the end of the edit");
+
+    keys({"ctrl+shift+f"});
+    agent_follow_to(&app, a, Ii64(0, 300));
+    CHECK(agent_typing.active, "the second edit did not start playing");
+    CHECK(view_set_buffer(&app, editor, b, 0), "could not switch to b.txt");
+    view_set_cursor_and_preferred_x(&app, editor, seek_pos(2));
+    agent_typing_step(&app, 0.1f);
+    CHECK(!agent_typing.active, "animation continued in a different buffer");
+    CHECK(view_get_cursor_pos(&app, editor) == 2, "animation moved the cursor in b.txt");
+
+    agent_follow_to(&app, a, Ii64(0, 300));
+    Rect_f32 rect = view_get_screen_rect(&app, editor);
+    headless_mouse_move((i32)(rect.x0 + 40), (i32)(rect.y0 + 80));
+    headless_mouse_button(true);
+    headless_mouse_button(false);
+    CHECK(get_active_view(&app, Access_Always) == editor, "click did not activate the editor");
+    CHECK(!agent_follow_is_on() && !agent_typing.active, "clicking into the editor left follow active");
 }
 
 internal void
@@ -1140,6 +1181,7 @@ global Scenario scenarios[] = {
     {"agent_follow", scenario_agent_follow},
     {"agent_follow_cursor", scenario_agent_follow_cursor},
     {"agent_follow_delete", scenario_agent_follow_delete},
+    {"agent_follow_interrupt", scenario_agent_follow_interrupt},
     {"agent_touched", scenario_agent_touched},
     {"agent_mouse", scenario_agent_mouse},
     {"agent_select", scenario_agent_select},

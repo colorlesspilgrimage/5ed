@@ -6,12 +6,17 @@ on:
   pull_request:
   workflow_call:
 
+permissions:
+  contents: read
+
 jobs:
   metadata:
     name: Desktop and AppStream files
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Install validators
         run: |
           scripts/ci-apt-update.sh
@@ -34,6 +39,8 @@ jobs:
           apt-get install -y --no-install-recommends ca-certificates git g++ cmake make pkg-config file dpkg-dev \
             libfreetype-dev libwayland-dev libxkbcommon-dev libegl-dev libopengl-dev
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Build
         run: |
           scripts/package.sh deb dist build-deb
@@ -62,6 +69,8 @@ jobs:
           dnf install -y git gawk gcc-c++ cmake make pkgconf-pkg-config rpm-build file \
             freetype-devel wayland-devel libxkbcommon-devel mesa-libEGL-devel mesa-libGL-devel libglvnd-devel
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Build
         run: scripts/package.sh rpm dist build-rpm
       - name: Check
@@ -80,6 +89,8 @@ jobs:
       options: --privileged
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
         with:
           bundle: io.github.colorlesspilgrimage.FiveEd.flatpak
@@ -112,6 +123,8 @@ jobs:
         image: [ubuntu:22.04, ubuntu:24.04, debian:12, debian:13]
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           name: deb-tar
@@ -141,6 +154,8 @@ jobs:
             dnf install -y tar gzip findutils gawk
           fi
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           name: rpm
@@ -171,6 +186,8 @@ jobs:
             pacman -Syu --noconfirm wayland libxkbcommon freetype2 libglvnd tar gzip
           fi
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           name: deb-tar
@@ -184,6 +201,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           name: deb-tar
