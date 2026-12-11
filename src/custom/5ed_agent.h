@@ -87,6 +87,9 @@ struct Agent_Typing{
     i64 start;
     i64 end;
     f32 reveal;
+    // Characters per second, and seconds since the new text began to appear.
+    f32 speed;
+    f32 elapsed;
     i32 kind;
 };
 global Agent_Typing agent_typing;
@@ -99,6 +102,7 @@ function void agent_follow_snapshot(Application_Links *app, Buffer_ID buffer);
 function void agent_typing_step(Application_Links *app, f32 dt);
 function void agent_typing_finish(Application_Links *app);
 function b32 agent_typing_ghost(Buffer_ID buffer, String_Const_u8 *text_out, i64 *pos_out);
+function void agent_typing_paint(Application_Links *app, Text_Layout_ID layout, Buffer_ID buffer);
 function b32 agent_typing_hides(Buffer_ID buffer, Range_i64 *range_out);
 
 #endif

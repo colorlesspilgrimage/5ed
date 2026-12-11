@@ -800,6 +800,22 @@ scenario_agent_follow_delete(void){
     CHECK(headless_wait_until([&](){ return(!agent_typing.active); }, 5000), "the deletion never finished");
     CHECK(cursor_of_view_showing(work + "/agent/big.txt").line == 5,
           "the cursor is on line %lld after lines 5 to 34 were deleted", (long long)cursor_of_view_showing(work + "/agent/big.txt").line);
+
+    // New text comes in at 80 characters a second, or within 3 seconds when it
+    // is long, and each character fades in over a fifth of a second or so.
+    CHECK(agent_typing_speed(40) == 80.f && agent_typing_speed(600) == 200.f,
+          "typing speeds %f and %f", agent_typing_speed(40), agent_typing_speed(600));
+    Agent_Typing saved = agent_typing;
+    agent_typing.speed = 80.f;
+    agent_typing.elapsed = 0.1f;
+    f32 first = agent_typing_alpha(0);
+    f32 newest = agent_typing_alpha(8);
+    agent_typing.elapsed = 1.f;
+    f32 settled = agent_typing_alpha(0);
+    agent_typing = saved;
+    CHECK(first > 0.f && first < 1.f, "the first character is at %f a tenth of a second after it appeared", first);
+    CHECK(newest == 0.f, "a character that is just appearing is at %f", newest);
+    CHECK(settled == 1.f, "a character a second old is at %f", settled);
 }
 
 internal void

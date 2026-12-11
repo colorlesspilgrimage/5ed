@@ -400,9 +400,57 @@ agent_typing_ghost(Buffer_ID buffer, String_Const_u8 *text_out, i64 *pos_out){
     return(false);
 }
 
+// Follow mode plays an edit at a pace you can read: new text at 80 characters
+// a second, removed text at 120, faster for a long edit so that new text never
+// takes more than 3 seconds and removed text never more than 2.
+#define AGENT_TYPE_CPS 80.f
+#define AGENT_TYPE_MAX_S 3.f
+#define AGENT_ERASE_CPS 120.f
+#define AGENT_ERASE_MAX_S 2.f
+// Each new character fades in over this many seconds.
+#define AGENT_TYPE_FADE_S 0.15f
+
 function f32
 agent_typing_speed(i64 len){
-    return(Max(150.f, (f32)len/1.2f));
+    return(Max(AGENT_TYPE_CPS, (f32)len/AGENT_TYPE_MAX_S));
+}
+
+function f32
+agent_erase_speed(i64 len){
+    return(Max(AGENT_ERASE_CPS, (f32)len/AGENT_ERASE_MAX_S));
+}
+
+// How far character offset in the new text has faded in, from 0 to 1.
+function f32
+agent_typing_alpha(i64 offset){
+    f32 shown_at = (f32)offset/agent_typing.speed;
+    f32 t = (agent_typing.elapsed - shown_at)/AGENT_TYPE_FADE_S;
+    t = clamp(0.f, t, 1.f);
+    return(t*t*(3.f - 2.f*t));
+}
+
+function void
+agent_typing_paint(Application_Links *app, Text_Layout_ID layout, Buffer_ID buffer){
+    Range_i64 hidden = {};
+    if (agent_typing_hides(buffer, &hidden)){
+        paint_text_color(app, layout, hidden, 0x00000000);
+    }
+    if (!agent_typing.active || agent_typing.erasing || agent_typing.buffer != buffer){
+        return;
+    }
+    ARGB_Color clear = finalize_color(defcolor_back, 0) & 0x00FFFFFF;
+    i64 reveal = Min((i64)agent_typing.reveal, agent_typing.end);
+    f32 fading_from = (agent_typing.elapsed - AGENT_TYPE_FADE_S)*agent_typing.speed;
+    i64 first = Max(agent_typing.start, agent_typing.start + (i64)fading_from);
+    Range_i64 visible = text_layout_get_visible_range(app, layout);
+    first = Max(first, visible.min);
+    i64 last = Min(reveal, visible.max);
+    for (i64 pos = first; pos < last; pos += 1){
+        f32 alpha = agent_typing_alpha(pos - agent_typing.start);
+        if (alpha < 1.f){
+            paint_text_color_blend(app, layout, Ii64(pos, pos + 1), clear, 1.f - alpha);
+        }
+    }
 }
 
 function void
@@ -411,7 +459,7 @@ agent_typing_step(Application_Links *app, f32 dt){
         return;
     }
     if (agent_typing.erasing){
-        agent_typing.erase += agent_typing_speed(agent_typing.deleted_len)*dt;
+        agent_typing.erase += agent_erase_speed(agent_typing.deleted_len)*dt;
         if ((i64)agent_typing.erase >= agent_typing.deleted_len){
             agent_typing.erasing = false;
             if (agent_typing.end <= agent_typing.start){
@@ -424,14 +472,21 @@ agent_typing_step(Application_Links *app, f32 dt){
         }
         return;
     }
-    agent_typing.reveal += agent_typing_speed(agent_typing.end - agent_typing.start)*dt;
-    if ((i64)agent_typing.reveal >= agent_typing.end){
+    if (agent_typing.speed <= 0.f){
+        agent_typing.speed = agent_typing_speed(agent_typing.end - agent_typing.start);
+    }
+    agent_typing.elapsed += dt;
+    f32 len = (f32)(agent_typing.end - agent_typing.start);
+    agent_typing.reveal = Min((f32)agent_typing.start + agent_typing.elapsed*agent_typing.speed,
+                              (f32)agent_typing.end);
+    // Keep going until the last character has faded in.
+    if (agent_typing.elapsed >= len/agent_typing.speed + AGENT_TYPE_FADE_S){
         agent_typing_finish(app);
     }
     else{
         agent_typing_move_cursor(app, (i64)agent_typing.reveal);
+        animate_in_n_milliseconds(app, 0);
     }
-    animate_in_n_milliseconds(app, 0);
 }
 
 #define AGENT_SNAPSHOT_MAX KB(4096)

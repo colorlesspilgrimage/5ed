@@ -1139,21 +1139,28 @@ draw_agent_typing_overlay(Application_Links *app, View_ID view, Buffer_ID buffer
     if (!cell_visible){
         return;
     }
+    f32 cursor_right = cell.x1;
     if (agent_typing.kind == AgentCursor_Claude || agent_typing.kind == AgentCursor_Codex){
         draw_agent_cursor_sprite(app, cell, agent_typing.kind);
+        f32 p = (f32)Max(1, (i32)(line_h/5.f));
+        cursor_right = cell.x0 + 9.f*p;
     }
 
+    // The tag goes on the cursor's line, right of the cursor, where the text has
+    // not appeared yet, so it does not cover what the agent just typed.
     String_Const_u8 name = SCu8((u8*)agent_typing.agent_name, cstring_length(agent_typing.agent_name));
     if (name.size > 0){
         f32 pad = 4.f;
         f32 width = get_string_advance(app, face, name) + pad*2.f;
-        f32 x = cell.x0 + line_h*2.f;
-        f32 y = cell.y0 - line_h - 2.f;
-        if (y < region.y0){
-            y = cell.y1 + 2.f;
-        }
+        f32 x = cursor_right + 6.f;
+        f32 y = cell.y0;
         if (x + width > region.x1){
+            // No room on the right: put it on the line above.
             x = Max(region.x0, region.x1 - width);
+            y = cell.y0 - line_h - 2.f;
+            if (y < region.y0){
+                y = cell.y1 + 2.f;
+            }
         }
         Rect_f32 tag = Rf32(x, y, x + width, y + line_h);
         draw_rectangle(app, tag, line_h*0.3f, agent_cursor_color(agent_typing.kind));
