@@ -11,7 +11,6 @@
   --glow-soft: 0 0 1px currentColor, 0 0 6px color-mix(in srgb, currentColor 35%, transparent);
   display: block; height: 100%; background: var(--ground);
 }
-:host(.soft) { --code-ink: #c6f6da; }
 * { box-sizing: border-box; }
 
 .win { width: 100%; height: 100%; display: grid; grid-template-rows: 34px minmax(0, 1fr) 28px; color: var(--green); font-family: var(--sans); overflow: hidden; position: relative; }

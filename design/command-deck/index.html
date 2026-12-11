@@ -122,8 +122,11 @@ int main()
 <body>
 <!--
 5ed · Command deck mockups
-Built from taste/command-deck (values, rules and pieces). Six screens at 1280×800, the window as 5ed draws it.
+Built from taste/command-deck (values, rules and pieces). Five screens at 1280×800, the window as 5ed draws it.
 Interface text is Barlow Condensed caps; anything the user owns (file names, branches, commits, code) keeps its case.
+Code ink: full green #4ee894 (the softer ink was tried and dropped).
+Key hints: the bottom row always shows the keys of whatever has the focus (editor, git panel, agent pane, lister,
+  build panel) and changes the moment the focus moves; at most 8 on the left, help and close on the right.
 Failed builds: no red slab (too loud for something that happens many times a day); an outlined red tag and a thin red rule.
 Needs in 5ed: a second face for the chrome (today one mono face draws everything) and a glow pass for lit text.
 -->
@@ -379,35 +382,6 @@ index 9cc6cd2..e5693bc 100644
   })
 </script>
 
-<template id="soft" data-name="Screen 6 · editor with softer code ink" data-w="1280" data-h="800">
-  <link rel="stylesheet" href="screens.css">
-  <div class="win">
-    <div class="title">
-      <span class="tag fill">5ed</span><span class="tag green" style="text-transform:none">slugkit</span><span class="micro">~/code/slugkit · 2 panels · 4 buffers</span>
-      <span class="grow"></span><span class="micro g">Disk watch : live</span><span class="wbtn">–</span><span class="wbtn">□</span><span class="wbtn x">×</span>
-    </div>
-    <div class="panels">
-      <div class="panel active">
-        <div class="fbar"><span class="tag fill" style="text-transform:none">slug.cpp</span><span class="micro">C++ · LF · UTF-8</span><span class="grow"></span><span class="tag red sm">Mod</span></div>
-        <div class="code a"><div class="ln"></div><pre></pre></div>
-        <div class="sbar"><span class="mode">Normal</span><span style="text-transform:none">slug-limit ↑1</span><span class="grow">Row 6 : Col 1 · 29 lines</span></div>
-      </div>
-      <div class="panel">
-        <div class="fbar"><span class="tag fill" style="text-transform:none">slug_test.cpp</span><span class="micro">C++ · LF · UTF-8</span><span class="grow"></span></div>
-        <div class="code b"><div class="ln"></div><pre></pre></div>
-        <div class="sbar"><span style="text-transform:none">slug-limit ↑1</span><span class="grow">Row 1 : Col 1 · 28 lines</span></div>
-      </div>
-    </div>
-    <div class="keys"><span><kbd>Alt X</kbd>Commands</span><span><kbd>Ctrl O</kbd>Open</span><span><kbd>Ctrl I</kbd>Buffers</span><span><kbd>Ctrl ,</kbd>Next panel</span><span><kbd>Alt G</kbd>Git</span><span><kbd>F5</kbd>Build</span><span class="grow"></span><span class="micro">Theme : command deck soft</span></div>
-  </div>
-</template>
-<script>
-  taste.setup('soft', (root) => {
-    root.host.classList.add('soft')
-    deck.fill(root, '.code.a', deck.slug, { cur: 6 })
-    deck.fill(root, '.code.b', deck.test, {})
-  })
-</script>
 
 </body>
 </html>
