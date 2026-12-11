@@ -140,11 +140,30 @@ print(''.join(random.choice('abcdefgh ') for _ in range(300000)), end='')" > big
 wl-copy < big.txt
 sleep 1
 wtype -s 300 -M ctrl -k Next -m ctrl -s 300 -M ctrl -k space -m ctrl -s 300 -M ctrl v -m ctrl
-sleep 3
+# The paste reads from wl-copy while it runs, and a slow build (ASan) can take
+# longer than a fixed wait. Keep wl-copy alive until the saved buffer holds it.
+pasted=0
+for _ in $(seq 1 30); do
+    sleep 1
+    size=$(save_and_read | wc -c)
+    if [ "$size" -ge 300000 ]; then
+        pasted=1
+        break
+    fi
+done
+[ "$pasted" = 1 ] || fail "300 KB paste: the buffer holds $size bytes"
 pkill -f wl-copy
 sleep 0.5
 wtype -s 300 -M ctrl c -m ctrl
-wait_for bash -c 'wl-paste -n 2>/dev/null | cmp -s - big.txt' || fail "300 KB copy out differs"
+copied=0
+for _ in $(seq 1 30); do
+    if wl-paste -n 2>/dev/null | cmp -s - big.txt; then
+        copied=1
+        break
+    fi
+    sleep 1
+done
+[ "$copied" = 1 ] || fail "300 KB copy out differs"
 echo "PASS: large clipboard"
 
 : > "$WORK/mark"
