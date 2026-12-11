@@ -180,7 +180,9 @@ function i64
 view_correct_mark(Application_Links *app, View_ID view){
     i64 pos = view_get_mark_pos(app, view);
     i64 new_pos = view_set_pos_by_character_delta(app, view, pos, 0);
-    view_set_mark(app, view, seek_pos(new_pos));
+    if (new_pos != pos){
+        view_set_mark(app, view, seek_pos(new_pos));
+    }
     return(new_pos);
 }
 

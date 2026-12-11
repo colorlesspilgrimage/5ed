@@ -12,6 +12,8 @@ A **lister** is a list you filter by typing. 5ed uses one for commands, buffers 
 
 The default mode, `5ed`, works with a cursor and a mark. The range between them is the selection that `copy`, `cut` and `delete_range` act on.
 
+The mark is drawn as an outline box only after you set it. A buffer you just opened shows the cursor alone.
+
 - `Control+Space` (`set_mark`) puts the mark where the cursor is.
 - `Control+C` copies the range. `Control+X` cuts it. `Control+D` deletes it. `Control+V` pastes.
 - `Control+M` (`cursor_mark_swap`) swaps the cursor and the mark.
@@ -28,7 +30,7 @@ The other mode, `notepad-like` (`mode` in [config](config.md)), has one thin cur
 
 The window is split into **panels**. Each shows one **view** of a buffer. `Control+Comma` makes the next panel active. `Control+1` shows the current buffer in the other panel, `Control+2` swaps the two, and `Alt+O` opens a file in the other panel. `close_panel` closes the active panel and has no default key; run it from the command lister. `Alt+\` returns to the previously used buffer in the same panel.
 
-`Control+N` creates a file, `Control+O` opens or creates one, `Control+K` closes a buffer, `Control+Shift+O` reloads it from disk, `Control+S` saves it and `Control+Shift+S` saves all changed buffers.
+`Control+N` creates a file, `Control+O` opens or creates one, `Control+K` closes a buffer, `Control+Shift+O` reloads it from disk, `Control+S` saves it (and creates the file when it does not exist yet) and `Control+Shift+S` saves all changed buffers.
 
 ## Search and replace
 

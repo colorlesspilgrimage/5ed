@@ -294,6 +294,7 @@ view_set_file(Thread_Context *tctx, Models *models, View *view, Editing_File *fi
     File_Edit_Positions edit_pos = file_edit_positions_pop(file);
     view_set_edit_pos(view, edit_pos);
     view->mark = edit_pos.cursor_pos;
+    view->mark_set = false;
     Buffer_Cursor cursor = view_compute_cursor(view, seek_pos(edit_pos.cursor_pos));
     Vec2_f32 p = file_relative_xy_of_pos(view_layout_args(tctx, models, view), cursor.line, edit_pos.cursor_pos);
     view->preferred_x = p.x;

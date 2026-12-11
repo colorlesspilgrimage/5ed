@@ -257,6 +257,41 @@ scenario_save(void){
 }
 
 internal void
+scenario_save_new_file(void){
+    std::string path = work + "/fresh.txt";
+    start(work, "fresh.txt");
+    CHECK(access(path.c_str(), F_OK) != 0, "the file exists before the first save");
+    keys({"ctrl+s"});
+    CHECK(headless_wait_until([&](){ return(access(path.c_str(), F_OK) == 0); }, 5000),
+          "saving an unedited buffer for a missing file did not create it");
+    CHECK(read_text(path).empty(), "the new file holds '%s'", read_text(path).c_str());
+
+    keys({"Q", "ctrl+s"});
+    CHECK(file_becomes(path, "Q"), "the edit to the new file did not save: '%s'", read_text(path).c_str());
+
+    CHECK(unlink(path.c_str()) == 0, "could not remove the new file");
+    keys({"ctrl+s"});
+    CHECK(headless_wait_until([&](){ return(access(path.c_str(), F_OK) == 0); }, 5000),
+          "saving after the file was deleted did not create it again");
+}
+
+internal void
+scenario_mark_visible(void){
+    write_text(work + "/m.txt", "abc\ndef\n");
+    start(work, "m.txt");
+    Application_Links app = test_app_links();
+    View_ID view = get_active_view(&app, Access_Always);
+    CHECK(!view_mark_is_set(&app, view), "a fresh view reports a mark");
+    keys({"Right", "Right", "Down"});
+    CHECK(!view_mark_is_set(&app, view), "moving the cursor set the mark");
+    CHECK(view_get_mark_pos(&app, view) == 0, "moving the cursor moved the mark");
+    keys({"alt+x", "type:set_mark", "Return"});
+    CHECK(view_mark_is_set(&app, view), "set_mark did not set the mark");
+    keys({"Right"});
+    CHECK(view_mark_is_set(&app, view), "moving the cursor cleared the mark");
+}
+
+internal void
 scenario_duplicate_line(void){
     write_text(work + "/lines.txt", "one\ntwo\n");
     start(work, "lines.txt");
@@ -947,6 +982,8 @@ struct Scenario{
 
 global Scenario scenarios[] = {
     {"save", scenario_save},
+    {"save_new_file", scenario_save_new_file},
+    {"mark_visible", scenario_mark_visible},
     {"duplicate_line", scenario_duplicate_line},
     {"keys", scenario_keys},
     {"reload", scenario_reload},

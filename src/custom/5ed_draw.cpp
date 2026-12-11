@@ -975,6 +975,7 @@ draw_original_5ed_style_cursor_mark_highlight(Application_Links *app, View_ID vi
 
         i64 cursor_pos = view_get_cursor_pos(app, view_id);
         i64 mark_pos = view_get_mark_pos(app, view_id);
+        b32 show_mark = view_mark_is_set(app, view_id);
         if (is_active_view){
             draw_character_cursor(app, view_id, text_layout_id, cursor_pos, roundness,
                                   fcolor_id(defcolor_cursor, cursor_sub_id));
@@ -982,14 +983,18 @@ draw_original_5ed_style_cursor_mark_highlight(Application_Links *app, View_ID vi
                 paint_text_color_pos(app, text_layout_id, cursor_pos,
                                      fcolor_id(defcolor_at_cursor));
             }
-            draw_character_wire_frame(app, text_layout_id, mark_pos,
-                                      roundness, outline_thickness,
-                                      fcolor_id(defcolor_mark));
+            if (show_mark){
+                draw_character_wire_frame(app, text_layout_id, mark_pos,
+                                          roundness, outline_thickness,
+                                          fcolor_id(defcolor_mark));
+            }
         }
         else{
-            draw_character_wire_frame(app, text_layout_id, mark_pos,
-                                      roundness, outline_thickness,
-                                      fcolor_id(defcolor_mark));
+            if (show_mark){
+                draw_character_wire_frame(app, text_layout_id, mark_pos,
+                                          roundness, outline_thickness,
+                                          fcolor_id(defcolor_mark));
+            }
             draw_character_wire_frame(app, text_layout_id, cursor_pos,
                                       roundness, outline_thickness,
                                       fcolor_id(defcolor_cursor, cursor_sub_id));
