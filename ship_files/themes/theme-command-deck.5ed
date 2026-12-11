@@ -41,7 +41,7 @@ defcolor_text_cycle = {0xFFF68C09, 0xFF4EE894, 0xFF40A5EC, 0xFFEA6109};
 defcolor_line_numbers_back = defcolor_back;
 defcolor_line_numbers_text = 0xFF7A4405;
 
-style_workspace_chrome = 1;
+style_workspace_chrome = 2;
 style_panel_border = 2;
 style_bar_padding = 10;
 style_bar_text_inset = 8;
