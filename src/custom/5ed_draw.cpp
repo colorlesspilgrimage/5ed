@@ -984,6 +984,52 @@ default_cursor_sub_id(void){
 }
 
 function void
+draw_agent_cursor_sprite(Application_Links *app, Text_Layout_ID layout, i64 pos, i32 kind){
+    Rect_f32 cell = text_layout_character_on_screen(app, layout, pos);
+    f32 line_h = cell.y1 - cell.y0;
+    f32 p = (f32)Max(1, (i32)(line_h/5.f));
+    f32 x = cell.x0;
+    f32 y = cell.y0 + (line_h - 5.f*p)*0.5f;
+    local_persist char *claude_rows[5] = {
+        ".#######.",
+        ".#o###o#.",
+        "#########",
+        ".#######.",
+        ".#.#.#.#.",
+    };
+    local_persist char *codex_rows[5] = {
+        ".........",
+        "..#......",
+        "...#.....",
+        "..#..###.",
+        ".........",
+    };
+    char **rows = claude_rows;
+    ARGB_Color body = 0xFFD97757;
+    ARGB_Color dark = 0xFF2B1A14;
+    if (kind == AgentCursor_Codex){
+        rows = codex_rows;
+        body = 0xFFE6E8F2;
+        dark = 0xFF1B1D2B;
+        Rect_f32 blob = Rf32(x, y - p*0.5f, x + 9.f*p, y + 5.5f*p);
+        draw_rectangle(app, blob, 2.f*p, body);
+    }
+    for (i32 r = 0; r < 5; r += 1){
+        for (i32 c = 0; c < 9; c += 1){
+            char ch = rows[r][c];
+            if (ch == '.'){
+                continue;
+            }
+            ARGB_Color color = body;
+            if (ch == 'o' || kind == AgentCursor_Codex){
+                color = dark;
+            }
+            draw_rectangle(app, Rf32(x + c*p, y + r*p, x + (c + 1)*p, y + (r + 1)*p), 0.f, color);
+        }
+    }
+}
+
+function void
 draw_original_5ed_style_cursor_mark_highlight(Application_Links *app, View_ID view_id, b32 is_active_view,
                                                  Buffer_ID buffer, Text_Layout_ID text_layout_id,
                                                  f32 roundness, f32 outline_thickness){
@@ -994,7 +1040,13 @@ draw_original_5ed_style_cursor_mark_highlight(Application_Links *app, View_ID vi
         i64 cursor_pos = view_get_cursor_pos(app, view_id);
         i64 mark_pos = view_get_mark_pos(app, view_id);
         b32 show_mark = view_mark_is_set(app, view_id);
-        if (is_active_view){
+        b32 agent_typing_here = (agent_typing.active && agent_typing.view == view_id &&
+                                 agent_typing.buffer == buffer &&
+                                 (agent_typing.kind == AgentCursor_Claude || agent_typing.kind == AgentCursor_Codex));
+        if (is_active_view && agent_typing_here){
+            draw_agent_cursor_sprite(app, text_layout_id, cursor_pos, agent_typing.kind);
+        }
+        else if (is_active_view){
             draw_character_cursor(app, view_id, text_layout_id, cursor_pos, roundness,
                                   fcolor_id(defcolor_cursor, cursor_sub_id));
             if (theme_style(style_cursor_shape, 0, 2, 0) == 0){

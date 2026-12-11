@@ -65,7 +65,28 @@ struct Agent_Session{
 
 global Agent_Session agent_sessions[AGENT_MAX_SESSIONS];
 
+enum{
+    AgentCursor_None = 0,
+    AgentCursor_Claude,
+    AgentCursor_Codex,
+    AgentCursor_Other,
+};
+
+struct Agent_Typing{
+    b32 active;
+    Buffer_ID buffer;
+    View_ID view;
+    i64 start;
+    i64 end;
+    f32 reveal;
+    i32 kind;
+};
+global Agent_Typing agent_typing;
+
 function void agent_follow_to(Application_Links *app, Buffer_ID buffer, Range_i64 changed);
 function b32 agent_follow_is_on(void);
+function void agent_typing_step(Application_Links *app, f32 dt);
+function void agent_typing_finish(Application_Links *app);
+function b32 agent_typing_hides(Buffer_ID buffer, Range_i64 *range_out);
 
 #endif

@@ -258,19 +258,114 @@ agent_find_editor_view(Application_Links *app){
     return(view);
 }
 
+function i32
+agent_typing_kind(void){
+    i32 kind = AgentCursor_None;
+    for (i32 i = 0; i < AGENT_MAX_SESSIONS; i += 1){
+        Agent_Session *session = &agent_sessions[i];
+        if (!session->in_use || !session->started){
+            continue;
+        }
+        String_Const_u8 name = SCu8((u8*)session->name, cstring_length(session->name));
+        String_Const_u8 command = SCu8((u8*)(session->command ? session->command : ""),
+                                       session->command ? cstring_length(session->command) : 0);
+        i32 found = AgentCursor_Other;
+        if (string_find_first(name, string_u8_litexpr("claude"), StringMatch_CaseInsensitive) < name.size ||
+            string_find_first(command, string_u8_litexpr("claude"), StringMatch_CaseInsensitive) < command.size){
+            found = AgentCursor_Claude;
+        }
+        else if (string_find_first(name, string_u8_litexpr("codex"), StringMatch_CaseInsensitive) < name.size ||
+                 string_find_first(command, string_u8_litexpr("codex"), StringMatch_CaseInsensitive) < command.size){
+            found = AgentCursor_Codex;
+        }
+        if (kind == AgentCursor_None || found != AgentCursor_Other){
+            kind = found;
+        }
+        if (found != AgentCursor_Other){
+            break;
+        }
+    }
+    return(kind);
+}
+
+function void
+agent_typing_move_cursor(Application_Links *app, i64 pos){
+    if (api_view(app, agent_typing.view) == 0){
+        return;
+    }
+    i64 size = buffer_get_size(app, agent_typing.buffer);
+    pos = clamp(0, pos, size);
+    view_set_cursor_and_preferred_x(app, agent_typing.view, seek_pos(pos));
+    Buffer_Scroll scroll = view_get_buffer_scroll(app, agent_typing.view);
+    view_set_buffer_scroll(app, agent_typing.view, scroll, SetBufferScroll_SnapCursorIntoView);
+}
+
+function void
+agent_typing_finish(Application_Links *app){
+    if (agent_typing.active){
+        agent_typing.active = false;
+        agent_typing_move_cursor(app, agent_typing.end);
+    }
+}
+
+function b32
+agent_typing_hides(Buffer_ID buffer, Range_i64 *range_out){
+    if (agent_typing.active && agent_typing.buffer == buffer){
+        i64 at = (i64)agent_typing.reveal;
+        if (at < agent_typing.end){
+            *range_out = Ii64(at, agent_typing.end);
+            return(true);
+        }
+    }
+    return(false);
+}
+
+function void
+agent_typing_step(Application_Links *app, f32 dt){
+    if (!agent_typing.active){
+        return;
+    }
+    f32 len = (f32)(agent_typing.end - agent_typing.start);
+    f32 speed = Max(150.f, len/1.2f);
+    agent_typing.reveal += speed*dt;
+    if ((i64)agent_typing.reveal >= agent_typing.end){
+        agent_typing_finish(app);
+    }
+    else{
+        agent_typing_move_cursor(app, (i64)agent_typing.reveal);
+    }
+    animate_in_n_milliseconds(app, 0);
+}
+
 function void
 agent_follow_to(Application_Links *app, Buffer_ID buffer, Range_i64 changed){
     if (agent_follow && agent_any_running()){
+        agent_typing_finish(app);
         View_ID view = agent_find_editor_view(app);
         if (view != 0){
             if (view_get_buffer(app, view, Access_Always) != buffer){
                 view_set_buffer(app, view, buffer, 0);
             }
             i64 size = buffer_get_size(app, buffer);
-            i64 pos = clamp(0, Max(changed.min, changed.max), size);
-            view_set_cursor_and_preferred_x(app, view, seek_pos(pos));
-            Buffer_Scroll scroll = view_get_buffer_scroll(app, view);
-            view_set_buffer_scroll(app, view, scroll, SetBufferScroll_SnapCursorIntoView);
+            i64 lo = clamp(0, Min(changed.min, changed.max), size);
+            i64 hi = clamp(0, Max(changed.min, changed.max), size);
+            i32 kind = agent_typing_kind();
+            if (hi > lo && kind != AgentCursor_None){
+                agent_typing.active = true;
+                agent_typing.buffer = buffer;
+                agent_typing.view = view;
+                agent_typing.start = lo;
+                agent_typing.end = hi;
+                agent_typing.reveal = (f32)lo;
+                agent_typing.kind = kind;
+                agent_typing_move_cursor(app, lo);
+                animate_in_n_milliseconds(app, 0);
+            }
+            else{
+                view_set_cursor_and_preferred_x(app, view, seek_pos(hi));
+                Buffer_Scroll scroll = view_get_buffer_scroll(app, view);
+                view_set_buffer_scroll(app, view, scroll, SetBufferScroll_SnapCursorIntoView);
+            }
         }
     }
 }
@@ -281,6 +376,7 @@ agent_editor_input(Application_Links *app, User_Input *input){
         Input_Event_Kind kind = input->event.kind;
         if (kind == InputEventKind_KeyStroke || kind == InputEventKind_TextInsert ||
             kind == InputEventKind_MouseButton){
+            agent_typing_finish(app);
             agent_follow = false;
             print_message(app, str8_lit("agent: follow is off because you used the editor panel. agent_follow_toggle turns it on again.\n"));
         }

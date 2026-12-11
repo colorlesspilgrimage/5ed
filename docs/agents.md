@@ -113,7 +113,7 @@ Set `agent_open_touched_files = true;` in `config.5ed` and 5ed opens a text file
 
 ### Follow mode
 
-With follow on, the editor panel jumps to the file the agent changed last. The cursor goes to the end of the changed text, as if the agent were typing there, and the panel scrolls to keep it in view. So you watch the edits as they come. It is off by default. `Control+Shift+F` (`agent_follow_toggle`) turns it on, and `agent_follow_edits = true;` in `config.5ed` starts 5ed with it on.
+With follow on, the editor panel jumps to the file the agent changed last. The new text appears as if the agent were typing it: the cursor starts at the beginning of the change and moves to the end, about 150 characters a second (faster for a long change, never longer than about a second). The panel scrolls to keep the cursor in view. While it types, the cursor is a small pixel figure for the agent: the orange Claude mascot when the agent's name or command contains `claude`, a light blob with a `>_` when it contains `codex`. Other agents keep the normal cursor. A change that only deletes text just moves the cursor, and a file that the agent newly created is not animated. If another change arrives, or you press a key or click, the typing finishes at once. It is off by default. `Control+Shift+F` (`agent_follow_toggle`) turns it on, and `agent_follow_edits = true;` in `config.5ed` starts 5ed with it on.
 
 While follow is on, the status bar of every panel shows a dot and the word `Follow` at its left end, so you can tell it is on. (Themes without the workspace look show ` follow` in the file bar instead.)
 
