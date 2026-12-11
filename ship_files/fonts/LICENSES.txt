@@ -7,6 +7,18 @@ liberation-mono.ttf
   Liberation Fonts license (GPLv2 with font exception):
   https://fedoraproject.org/wiki/Licensing/LiberationFontLicense
 
+BarlowCondensed-Medium.ttf, BarlowCondensed-SemiBold.ttf, BarlowCondensed-Bold.ttf
+  Copyright 2017 The Barlow Project Authors (https://github.com/jpt/barlow)
+  SIL Open Font License 1.1, no Reserved Font Name. The license text is the
+  one copied below. From google/fonts, ofl/barlowcondensed.
+
+MartianMono-Condensed.ttf
+  Copyright 2021 The Martian Mono Project Authors (https://github.com/evilmartians/mono)
+  SIL Open Font License 1.1, no Reserved Font Name. The license text is the
+  one copied below. A static instance (wdth=75, wght=400) of
+  MartianMono[wdth,wght].ttf from google/fonts, ofl/martianmono, made with
+  fontTools.varLib.instancer and renamed "Martian Mono Condensed".
+
 adwaita-mono.ttf (Adwaita Mono Regular, from the Adwaita Fonts project)
   SIL Open Font License 1.1. The copyright notices and the license text follow.
   It is the default font. It has the box, block and symbol characters that

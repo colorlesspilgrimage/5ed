@@ -286,6 +286,20 @@ paint_text_color_pos(Application_Links *app, Text_Layout_ID layout, i64 pos, FCo
     paint_text_color_pos(app, layout, pos, argb);
 }
 
+// The interface face draws the chrome: the file bar, the status bar and the query bars. It comes from
+// `ui_font_name` and `ui_font_size` in config.5ed; 0 means no separate face, and the chrome uses the code face.
+global Face_ID ui_face_id = 0;
+
+function Face_ID
+ui_face(Face_ID code_face){
+    return(ui_face_id != 0 ? ui_face_id : code_face);
+}
+
+function f32
+ui_line_height(Application_Links *app, Face_ID code_face){
+    return(get_face_metrics(app, ui_face(code_face)).line_height);
+}
+
 function Rect_f32_Pair
 layout_file_bar_on_top(Rect_f32 rect, f32 line_height){
     return(rect_split_top_bottom(rect, line_height + theme_style_f32(style_bar_padding, 0, 16)));

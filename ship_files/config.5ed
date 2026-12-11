@@ -70,6 +70,12 @@ default_font_name = "adwaita-mono.ttf";
 default_font_size = 13;
 default_font_hinting = false;
 
+// Interface font, for the file bar, the status bar and the query bars.
+// "" uses default_font_name; 0 uses the code font size. -f sets both sizes.
+// The shipped interface fonts are BarlowCondensed-{Medium,SemiBold,Bold}.ttf.
+ui_font_name = "";
+ui_font_size = 0;
+
 // aa modes:
 //  8bit - mono-chrome 0-255 opacity channel per pixel
 //  1bit - mono-chrome 0/1 opacity channel per pixel
