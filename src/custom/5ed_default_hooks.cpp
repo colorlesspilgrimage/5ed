@@ -251,7 +251,10 @@ default_render_buffer(Application_Links *app, View_ID view_id, Face_ID face_id,
     if (use_error_highlight || use_jump_highlight){
         String_Const_u8 name = string_u8_litexpr("*compilation*");
         Buffer_ID compilation_buffer = get_buffer_by_name(app, name, Access_Always);
-        if (use_error_highlight){
+        if (use_error_highlight && command_deck_chrome()){
+            draw_build_line_bands(app, buffer, text_layout_id);
+        }
+        else if (use_error_highlight){
             draw_jump_highlights(app, buffer, text_layout_id, compilation_buffer,
                                  fcolor_id(defcolor_highlight_junk));
         }

@@ -501,7 +501,9 @@ git_layout(Git_Panel *panel, i32 cols, i32 rows, Git_Cells *boxes){
         boxes[GIT_BOX_MAIN].y1 = body - log_rows;
     }
     i32 y = 0;
-    boxes[0] = {0, 0, left, Min(2, body)};
+    // The command deck's box frames need a row under the status line, or the text sits on the bottom border.
+    i32 status_rows = (command_deck_chrome() && body >= 18) ? 3 : 2;
+    boxes[0] = {0, 0, left, Min(status_rows, body)};
     y = boxes[0].y1;
     i32 avail = body - y;
     i32 heights[GIT_BOX_COUNT] = {};
@@ -818,7 +820,8 @@ git_deck_draw_title(Application_Links *app, Git_Panel *panel, Face_ID code_face,
         name = string_mod_upper(push_u8_stringf(scratch, "%d \xC2\xB7 %s", box + 1, box_name));
         i32 n = git_box_count(panel, box);
         if (box >= 1 && n > 0){
-            count = push_u8_stringf(scratch, "%d OF %d", panel->cursor[box] + 1, n);
+            // Two spaces: one of the interface face is too thin to part the words.
+            count = push_u8_stringf(scratch, "%d  OF  %d", panel->cursor[box] + 1, n);
         }
         if (panel->filter[box][0] != 0 && !(box == 3 && panel->in_commit)){
             count = push_u8_stringf(scratch, "/%s  %.*s", panel->filter[box], string_expand(count));
@@ -841,7 +844,7 @@ git_deck_draw_title(Application_Links *app, Git_Panel *panel, Face_ID code_face,
     draw_string_oriented(app, face, focused ? ground : amber, name, V2f32(tag.x0 + 1.f + pad, ty), 0, V2f32(1.f, 0.f));
     if (count.size > 0){
         f32 w = get_string_advance(app, face, count);
-        f32 x = rect.x1 - cell_w - w;
+        f32 x = rect.x1 - cell_w*2.f - w;
         if (x > tag.x1 + cell_w){
             draw_rectangle(app, Rf32(x - 4.f, ty, x + w + 4.f, ty + h), 0.f, ground);
             draw_string_oriented(app, face, focused ? amber : argb_with_alpha(amber, 0.7f), count, V2f32(x, ty), 0,

@@ -409,7 +409,7 @@ lister_deck_draw_row(Application_Links *app, Lister *lister, Lister_Node *node, 
         }
     }
 
-    Rect_f32 text_clip = Rf32(row.x0, row.y0, Max(x, right), row.y1);
+    Rect_f32 text_clip = Rf32(row.x0, row.y0, Max(x, right - pad), row.y1);
     Rect_f32 prev_clip = draw_set_clip(app, text_clip);
     draw_set_clip(app, deck_rect_clip(text_clip, prev_clip));
     Fancy_Line line = {};

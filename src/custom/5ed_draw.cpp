@@ -920,6 +920,36 @@ build_verdict_shows(Application_Links *app, Buffer_ID buffer){
 
 function String_Const_u8 lister_keycap_text(Arena *arena, Command_Trigger_List triggers);
 
+// The command deck's band behind each line the last build named: red for an error, a fainter amber for a warning.
+// It stands in for the error highlight, which draws every jump the same.
+function void
+draw_build_line_bands(Application_Links *app, Buffer_ID buffer, Text_Layout_ID layout){
+    Build_Verdict *v = build_verdict(app);
+    if (v == 0 || v->buffer == buffer || v->mark_count == 0){
+        return;
+    }
+    Scratch_Block scratch(app);
+    String_Const_u8 file_name = push_buffer_file_name(app, scratch, buffer);
+    if (file_name.size == 0){
+        return;
+    }
+    ARGB_Color red = argb_with_alpha(fcolor_resolve(fcolor_id(defcolor_special_character)), 0.18f);
+    ARGB_Color amber = argb_with_alpha(fcolor_resolve(fcolor_id(defcolor_base)), 0.10f);
+    Range_i64 visible = text_layout_get_visible_range(app, layout);
+    i64 first = get_line_number_from_pos(app, buffer, visible.min);
+    i64 last = get_line_number_from_pos(app, buffer, visible.max);
+    for (i32 i = 0; i < v->mark_count; i += 1){
+        i64 line = v->marks[i].line;
+        if (line < first || line > last){
+            continue;
+        }
+        i32 mark = build_mark_for_line(v, file_name, line);
+        if (mark != 0){
+            draw_line_highlight(app, layout, Ii64(line), mark == 1 ? red : amber);
+        }
+    }
+}
+
 // The verdict line at the top of *compilation*: an outlined FAILED (red) or PASSED (green) tag, or RUNNING in amber
 // while the build runs, the counts, and the key that builds again, over a 2px rule in the tag's colour.
 function void
@@ -1325,7 +1355,7 @@ draw_line_number_margin(Application_Links *app, View_ID view_id, Buffer_ID buffe
         FColor number_color = (deck && line_number == cursor_line) ? current_color : line_color;
         i32 mark = (file_name.size > 0) ? build_mark_for_line(verdict, file_name, line_number) : 0;
         if (mark != 0){
-            number_color = fcolor_id(mark == 1 ? defcolor_special_character : defcolor_pop2);
+            number_color = fcolor_id(mark == 1 ? defcolor_special_character : defcolor_base);
             i32 first_digit = 0;
             for (; first_digit < line_count_digit_count && digit_buffer[first_digit] == ' '; first_digit += 1){}
             f32 bang_x = p.x + (first_digit - 1)*digit_advance;
