@@ -14,7 +14,7 @@ jobs:
     name: Desktop and AppStream files
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
       - name: Install validators
@@ -38,7 +38,7 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends ca-certificates git g++ cmake make pkg-config file dpkg-dev \
             libfreetype-dev libwayland-dev libxkbcommon-dev libegl-dev libopengl-dev
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
       - name: Build
@@ -49,7 +49,7 @@ jobs:
         run: |
           scripts/check-package.sh dist/*.deb
           scripts/check-package.sh dist/*.tar.gz
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: deb-tar
           path: |
@@ -68,14 +68,14 @@ jobs:
           dnf config-manager --set-enabled crb
           dnf install -y git gawk gcc-c++ cmake make pkgconf-pkg-config rpm-build file \
             freetype-devel wayland-devel libxkbcommon-devel mesa-libEGL-devel mesa-libGL-devel libglvnd-devel
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
       - name: Build
         run: scripts/package.sh rpm dist build-rpm
       - name: Check
         run: scripts/check-package.sh dist/*.rpm
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: rpm
           path: dist/*.rpm
@@ -88,7 +88,7 @@ jobs:
       image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-25.08
       options: --privileged
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
       - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
@@ -106,7 +106,7 @@ jobs:
           echo "$shown"
           test "$shown" = "5ed $version"
           flatpak info --user --show-permissions io.github.colorlesspilgrimage.FiveEd
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: flatpak
           path: io.github.colorlesspilgrimage.FiveEd.flatpak
@@ -122,10 +122,10 @@ jobs:
       matrix:
         image: [ubuntu:22.04, ubuntu:24.04, debian:12, debian:13]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: deb-tar
           path: dist
@@ -153,10 +153,10 @@ jobs:
           else
             dnf install -y tar gzip findutils gawk
           fi
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: rpm
           path: dist
@@ -185,10 +185,10 @@ jobs:
           else
             pacman -Syu --noconfirm wayland libxkbcommon freetype2 libglvnd tar gzip
           fi
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: deb-tar
           path: dist
@@ -200,10 +200,10 @@ jobs:
     needs: deb-tar
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: deb-tar
           path: dist
