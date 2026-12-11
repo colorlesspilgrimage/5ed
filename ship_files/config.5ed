@@ -63,7 +63,7 @@ indent_width = 4;
 default_tab_width = 4;
 
 // Theme
-default_theme_name = "navy";
+default_theme_name = "command-deck";
 
 // A theme that animates (Navy's background) moves only while the window has
 // focus, and stops after this many seconds with no key, click, scroll or
@@ -72,15 +72,16 @@ default_theme_name = "navy";
 animation_idle_timeout = 120;
 
 // Font
-default_font_name = "adwaita-mono.ttf";
+default_font_name = "MartianMono-Condensed.ttf";
 default_font_size = 13;
 default_font_hinting = false;
 
 // Interface font, for the file bar, the status bar and the query bars.
 // "" uses default_font_name; 0 uses the code font size. -f sets both sizes.
 // The shipped interface fonts are BarlowCondensed-{Medium,SemiBold,Bold}.ttf.
-ui_font_name = "";
-ui_font_size = 0;
+// Barlow Condensed is narrow and short, so it is set a little larger than the code.
+ui_font_name = "BarlowCondensed-SemiBold.ttf";
+ui_font_size = 15;
 
 // The command deck theme's key-hint row along the bottom of the window: the keys of whatever has the focus.
 show_key_hints = true;
