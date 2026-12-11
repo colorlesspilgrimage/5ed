@@ -666,7 +666,7 @@ parse bindings.5ed
       string "Control"
     }
   }
-  keys_agent[0] = compound 12 {
+  keys_agent[0] = compound 16 {
     compound 3 {
       string "change_active_panel"
       string "Comma"
@@ -728,12 +728,33 @@ parse bindings.5ed
       string "Alt"
     }
     compound 3 {
+      string "command_lister"
+      string "X"
+      string "Alt"
+    }
+    compound 4 {
+      string "project_command_lister"
+      string "X"
+      string "Alt"
+      string "Shift"
+    }
+    compound 3 {
+      string "open_in_other"
+      string "O"
+      string "Alt"
+    }
+    compound 3 {
+      string "quick_swap_buffer"
+      string "BackwardSlash"
+      string "Alt"
+    }
+    compound 3 {
       string "exit_5ed"
       string "F4"
       string "Alt"
     }
   }
-  keys_git[0] = compound 5 {
+  keys_git[0] = compound 9 {
     compound 3 {
       string "change_active_panel"
       string "Comma"
@@ -753,6 +774,27 @@ parse bindings.5ed
     compound 3 {
       string "git_open"
       string "G"
+      string "Alt"
+    }
+    compound 3 {
+      string "command_lister"
+      string "X"
+      string "Alt"
+    }
+    compound 4 {
+      string "project_command_lister"
+      string "X"
+      string "Alt"
+      string "Shift"
+    }
+    compound 3 {
+      string "open_in_other"
+      string "O"
+      string "Alt"
+    }
+    compound 3 {
+      string "quick_swap_buffer"
+      string "BackwardSlash"
       string "Alt"
     }
     compound 3 {
@@ -920,10 +962,14 @@ map keys_agent
   <C holding: Control Shift> -> agent_copy_screen (lookup agent_copy_screen)
   <F holding: Control Shift> -> agent_follow_toggle (lookup agent_follow_toggle)
   <G holding: Alt> -> git_open (lookup git_open)
+  <O holding: Alt> -> open_in_other (lookup open_in_other)
   <V holding: Control Shift> -> agent_paste (lookup agent_paste)
   <W holding: Control Shift> -> agent_close (lookup agent_close)
+  <X holding: Alt Shift> -> project_command_lister (lookup project_command_lister)
+  <X holding: Alt> -> command_lister (lookup command_lister)
   <Comma holding: Control Shift> -> change_active_panel_backwards (lookup change_active_panel_backwards)
   <Comma holding: Control> -> change_active_panel (lookup change_active_panel)
+  <BackwardSlash holding: Alt> -> quick_swap_buffer (lookup quick_swap_buffer)
   <Insert holding: Shift> -> agent_paste (lookup agent_paste)
   <PageUp holding: Shift> -> agent_scroll_page_up (lookup agent_scroll_page_up)
   <PageDown holding: Shift> -> agent_scroll_page_down (lookup agent_scroll_page_down)
@@ -933,8 +979,12 @@ map keys_git
   text_input -> <none>
   <A holding: Alt> -> agent_open (lookup agent_open)
   <G holding: Alt> -> git_open (lookup git_open)
+  <O holding: Alt> -> open_in_other (lookup open_in_other)
+  <X holding: Alt Shift> -> project_command_lister (lookup project_command_lister)
+  <X holding: Alt> -> command_lister (lookup command_lister)
   <Comma holding: Control Shift> -> change_active_panel_backwards (lookup change_active_panel_backwards)
   <Comma holding: Control> -> change_active_panel (lookup change_active_panel)
+  <BackwardSlash holding: Alt> -> quick_swap_buffer (lookup quick_swap_buffer)
   <F4 holding: Alt> -> exit_5ed (lookup exit_5ed)
 triggers
   agent_close in keys_agent: <W holding: Control Shift>
@@ -964,6 +1014,8 @@ triggers
   clipboard_record_clip in keys_global: <Core NewClipboardContents>
   close_build_panel in keys_global: <Comma holding: Alt>
   command_lister in keys_global: <X holding: Alt>
+  command_lister in keys_agent: <X holding: Alt>
+  command_lister in keys_git: <X holding: Alt>
   comment_line_toggle in keys_code: <Semicolon holding: Control>
   copy in keys_file: <C holding: Control>
   cursor_mark_swap in keys_file: <M holding: Control>
@@ -1030,6 +1082,8 @@ triggers
   move_up_to_blank_line_end in keys_file: <Up holding: Control>
   open_file_in_quotes in keys_code: <1 holding: Alt>
   open_in_other in keys_global: <O holding: Alt>
+  open_in_other in keys_agent: <O holding: Alt>
+  open_in_other in keys_git: <O holding: Alt>
   open_long_braces in keys_code: <LeftBracket holding: Control>
   open_long_braces_break in keys_code: <RightBracket holding: Control Shift>
   open_long_braces_semicolon in keys_code: <LeftBracket holding: Control Shift>
@@ -1040,12 +1094,16 @@ triggers
   paste_next_and_indent in keys_file: <V holding: Control Shift>
   place_in_scope in keys_code: <ForwardSlash holding: Alt>
   project_command_lister in keys_global: <X holding: Alt Shift>
+  project_command_lister in keys_agent: <X holding: Alt Shift>
+  project_command_lister in keys_git: <X holding: Alt Shift>
   project_fkey_command in keys_global: <F1> <F2> <F3> <F4> <F5> <F6> <F7> <F8> <F9> <F10> <F11> <F12> <F13> <F14> <F15> <F16>
   project_go_to_root_directory in keys_global: <H holding: Control>
   query_replace in keys_file: <Q holding: Control>
   query_replace_identifier in keys_file: <Q holding: Control Shift>
   query_replace_selection in keys_file: <Q holding: Alt>
   quick_swap_buffer in keys_global: <BackwardSlash holding: Alt>
+  quick_swap_buffer in keys_agent: <BackwardSlash holding: Alt>
+  quick_swap_buffer in keys_git: <BackwardSlash holding: Alt>
   redo in keys_file: <Y holding: Control>
   reopen in keys_file: <O holding: Control Shift>
   replace_in_range in keys_file: <A holding: Control>
@@ -1080,4 +1138,4 @@ triggers
   write_text_input in keys_file: <TextInsert>
   write_todo in keys_code: <T holding: Alt>
   write_zero_struct in keys_code: <0 holding: Control>
-file bindings 149, keystroke bindings in the mapping 149
+file bindings 157, keystroke bindings in the mapping 157

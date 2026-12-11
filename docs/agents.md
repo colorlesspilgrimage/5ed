@@ -54,9 +54,14 @@ The pane sends every key to the program: letters, `Control` and `Alt` combinatio
 | `Shift+PageUp`, `Shift+PageDown` | `agent_scroll_page_up`, `agent_scroll_page_down` | Scroll through the output the program already wrote. |
 | `Control+Shift+W` | `agent_close` | Closes the pane. |
 | `Alt+A` | `agent_open` | Opens an agent. |
+| `Alt+G` | `git_open` | Opens the git panel. |
+| `Alt+X` | `command_lister` | Lists every command, so any command works while the pane has the focus. |
+| `Alt+Shift+X` | `project_command_lister` | Lists the commands of the project. |
+| `Alt+O` | `open_in_other` | Opens a file in another panel. |
+| `Alt+\` | `quick_swap_buffer` | Swaps to the last buffer. |
 | `Alt+F4` | `exit_5ed` | Quits 5ed. |
 
-The map has no other keys. In particular, `Control+K`, `Control+U`, `Control+R` and the other keys that a shell or an agent uses go to the program. Use `Control+,` to get back to your files, and the usual keys work there.
+The map has no other keys. In particular, `Control+K`, `Control+U`, `Control+R` and the other keys that a shell or an agent uses go to the program. The `Alt` chords above are the ones a shell or an agent does not use. Use `Alt+X` to run any other command from the pane, or `Control+,` to get back to your files, and the usual keys work there. A command that acts on the active buffer acts on the pane's buffer, so run it from an editor panel. To give a chord to 5ed or to the program, edit `keys_agent` in `bindings.5ed`.
 
 The mouse wheel scrolls the output back. A line shows how many lines back you are. Typing a key takes you to the end. When the program draws a full screen of its own (an editor, a pager), there is no history to scroll, and the wheel sends the arrow keys to the program instead. A program that asked for the mouse gets the wheel instead (see below).
 
@@ -108,7 +113,9 @@ Set `agent_open_touched_files = true;` in `config.5ed` and 5ed opens a text file
 
 ### Follow mode
 
-With follow on, the editor panel jumps to the file the agent changed last, at the first changed line, so you watch the edits as they come. It is off by default. `Control+Shift+F` (`agent_follow_toggle`) turns it on, and `agent_follow_edits = true;` in `config.5ed` starts 5ed with it on.
+With follow on, the editor panel jumps to the file the agent changed last. The new text appears as if the agent were typing it: the cursor starts at the beginning of the change and moves to the end, about 150 characters a second (faster for a long change, never longer than about a second). The panel scrolls to keep the cursor in view. While it types, the cursor is a small pixel figure for the agent: the orange Claude mascot when the agent's name or command contains `claude`, a light blob with a `>_` when it contains `codex`. Other agents keep the normal cursor. A change that only deletes text just moves the cursor, and a file that the agent newly created is not animated. If another change arrives, or you press a key or click, the typing finishes at once. It is off by default. `Control+Shift+F` (`agent_follow_toggle`) turns it on, and `agent_follow_edits = true;` in `config.5ed` starts 5ed with it on.
+
+While follow is on, the status bar of every panel shows a dot and the word `Follow` at its left end, so you can tell it is on. (Themes without the workspace look show ` follow` in the file bar instead.)
 
 Follow is for watching. When you press a key or click in an editor panel, follow turns itself off and 5ed prints a message, so it never moves the file you are working in. Keys in the agent pane do not turn it off. The editor panel it moves is the one you used last.
 

@@ -257,6 +257,41 @@ scenario_save(void){
 }
 
 internal void
+scenario_save_new_file(void){
+    std::string path = work + "/fresh.txt";
+    start(work, "fresh.txt");
+    CHECK(access(path.c_str(), F_OK) != 0, "the file exists before the first save");
+    keys({"ctrl+s"});
+    CHECK(headless_wait_until([&](){ return(access(path.c_str(), F_OK) == 0); }, 5000),
+          "saving an unedited buffer for a missing file did not create it");
+    CHECK(read_text(path).empty(), "the new file holds '%s'", read_text(path).c_str());
+
+    keys({"Q", "ctrl+s"});
+    CHECK(file_becomes(path, "Q"), "the edit to the new file did not save: '%s'", read_text(path).c_str());
+
+    CHECK(unlink(path.c_str()) == 0, "could not remove the new file");
+    keys({"ctrl+s"});
+    CHECK(headless_wait_until([&](){ return(access(path.c_str(), F_OK) == 0); }, 5000),
+          "saving after the file was deleted did not create it again");
+}
+
+internal void
+scenario_mark_visible(void){
+    write_text(work + "/m.txt", "abc\ndef\n");
+    start(work, "m.txt");
+    Application_Links app = test_app_links();
+    View_ID view = get_active_view(&app, Access_Always);
+    CHECK(!view_mark_is_set(&app, view), "a fresh view reports a mark");
+    keys({"Right", "Right", "Down"});
+    CHECK(!view_mark_is_set(&app, view), "moving the cursor set the mark");
+    CHECK(view_get_mark_pos(&app, view) == 0, "moving the cursor moved the mark");
+    keys({"alt+x", "type:set_mark", "Return"});
+    CHECK(view_mark_is_set(&app, view), "set_mark did not set the mark");
+    keys({"Right"});
+    CHECK(view_mark_is_set(&app, view), "moving the cursor cleared the mark");
+}
+
+internal void
 scenario_duplicate_line(void){
     write_text(work + "/lines.txt", "one\ntwo\n");
     start(work, "lines.txt");
@@ -646,6 +681,26 @@ scenario_agent_pane(void){
     CHECK(headless_closed, "the app did not end");
 }
 
+internal std::vector<View_ID> views_in_order(void);
+
+internal void
+scenario_agent_commands(void){
+    write_agent_script("agent.sh", agent_sh);
+    write_text(work + "/agent/notes.txt", "original\n");
+    write_config({}, agents_block(""));
+    start(work + "/agent", "notes.txt");
+    keys({"alt+a", "Return"});
+    CHECK(headless_wait_until([&](){ return(!read_text(work + "/agent/size.txt").empty()); }, 10000), "the program did not start");
+    Application_Links app = test_app_links();
+    View_ID agent_view = get_active_view(&app, Access_Always);
+    size_t before = views_in_order().size();
+    keys({"alt+x", "type:open_panel_vsplit", "Return"});
+    CHECK(views_in_order().size() == before + 1, "Alt+X in the agent pane did not run a command (%zu panels, expected %zu)", views_in_order().size(), before + 1);
+    view_set_active(&app, agent_view);
+    keys({"type:hello", "Return"});
+    CHECK(file_becomes(work + "/agent/line.txt", "hello\n"), "the program read '%s' after the command ran", read_text(work + "/agent/line.txt").c_str());
+}
+
 internal void
 scenario_agent_follow(void){
     write_agent_script("agent.sh", agent_sh);
@@ -660,8 +715,53 @@ scenario_agent_follow(void){
     CHECK(buffer_becomes(work + "/agent/b.txt", "edited by the agent\n"), "b.txt in the editor is '%s'", buffer_text(work + "/agent/b.txt").c_str());
     CHECK(headless_wait_until([&](){ return(some_view_shows(work + "/agent/b.txt")); }, 5000), "no panel shows b.txt");
     keys({"ctrl+comma", "Z", "ctrl+s"});
-    CHECK(file_becomes(work + "/agent/b.txt", "Zedited by the agent\n"), "b.txt holds '%s' and a.txt holds '%s'", read_text(work + "/agent/b.txt").c_str(), read_text(work + "/agent/a.txt").c_str());
+    CHECK(file_becomes(work + "/agent/b.txt", "edited by the agentZ\n"), "b.txt holds '%s' and a.txt holds '%s'", read_text(work + "/agent/b.txt").c_str(), read_text(work + "/agent/a.txt").c_str());
     CHECK(read_text(work + "/agent/a.txt") == "aaa\n", "a.txt changed");
+}
+
+internal Buffer_Cursor
+cursor_of_view_showing(const std::string &name){
+    Application_Links app = test_app_links();
+    Buffer_ID buffer = get_buffer_by_file_name(&app, SCu8((u8*)name.c_str(), name.size()), Access_Always);
+    for (View_ID view = get_view_next(&app, 0, Access_Always); view != 0; view = get_view_next(&app, view, Access_Always)){
+        if (buffer != 0 && view_get_buffer(&app, view, Access_Always) == buffer){
+            return(view_compute_cursor(&app, view, seek_pos(view_get_cursor_pos(&app, view))));
+        }
+    }
+    return(Buffer_Cursor{});
+}
+
+global const char *agent_edit_sh =
+"#!/bin/sh\n"
+"echo \"$$\" > \"$AGENT_OUT/pid.txt\"\n"
+"printf 'ready: '\n"
+"read line\n"
+"sed -i '20s/.*/changed twenty/' \"$AGENT_OUT/big.txt\"\n"
+"echo started > \"$AGENT_OUT/step1.txt\"\n"
+"read line\n"
+"printf 'tail one\\ntail two\\ntail three\\n' >> \"$AGENT_OUT/big.txt\"\n"
+"echo started > \"$AGENT_OUT/step2.txt\"\n"
+"sleep 300\n";
+
+internal void
+scenario_agent_follow_cursor(void){
+    write_agent_script("agent.sh", agent_edit_sh);
+    std::string text;
+    for (int i = 1; i <= 40; i += 1){
+        text += "line " + std::to_string(i) + "\n";
+    }
+    write_text(work + "/agent/big.txt", text);
+    write_config({{"agent_follow_edits", "true"}}, agents_block(""));
+    start(work + "/agent", "big.txt");
+    keys({"alt+a", "Return"});
+    keys({"type:go", "Return"});
+    CHECK(buffer_gets(work + "/agent/big.txt", "changed twenty"), "the editor did not show the first edit");
+    CHECK(headless_wait_until([&](){ return(cursor_of_view_showing(work + "/agent/big.txt").line == 20); }, 5000),
+          "the cursor is on line %lld after an edit of line 20", (long long)cursor_of_view_showing(work + "/agent/big.txt").line);
+    keys({"type:go", "Return"});
+    CHECK(buffer_gets(work + "/agent/big.txt", "tail three"), "the editor did not show the second edit");
+    CHECK(headless_wait_until([&](){ return(cursor_of_view_showing(work + "/agent/big.txt").line >= 43); }, 5000),
+          "the cursor is on line %lld after three lines were added at the end", (long long)cursor_of_view_showing(work + "/agent/big.txt").line);
 }
 
 internal void
@@ -947,6 +1047,8 @@ struct Scenario{
 
 global Scenario scenarios[] = {
     {"save", scenario_save},
+    {"save_new_file", scenario_save_new_file},
+    {"mark_visible", scenario_mark_visible},
     {"duplicate_line", scenario_duplicate_line},
     {"keys", scenario_keys},
     {"reload", scenario_reload},
@@ -965,7 +1067,9 @@ global Scenario scenarios[] = {
     {"git_stage_hunk", scenario_git_stage_hunk},
     {"git_worktrees", scenario_git_worktrees},
     {"agent_pane", scenario_agent_pane},
+    {"agent_commands", scenario_agent_commands},
     {"agent_follow", scenario_agent_follow},
+    {"agent_follow_cursor", scenario_agent_follow_cursor},
     {"agent_touched", scenario_agent_touched},
     {"agent_mouse", scenario_agent_mouse},
     {"agent_select", scenario_agent_select},

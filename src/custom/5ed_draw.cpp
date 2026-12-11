@@ -415,6 +415,10 @@ draw_file_bar(Application_Links *app, View_ID view_id, Buffer_ID buffer, Face_ID
         }break;
     }
 
+    if (agent_follow_is_on()){
+        push_fancy_string(scratch, &list, fcolor_id(defcolor_pop1), string_u8_litexpr(" follow"));
+    }
+
     u8 space[3];
     {
         Dirty_State dirty = buffer_get_dirty_state(app, buffer);
@@ -460,6 +464,20 @@ draw_workspace_status(Application_Links *app, View_ID view, Buffer_ID buffer, Fa
     f32 status_x = Max(bar.x0 + inset, bar.x1 - inset - get_fancy_line_width(app, face, &status));
     draw_fancy_line(app, face, fcolor_zero(), &status, V2f32(status_x, y));
 
+    f32 left_x = bar.x0 + inset;
+    if (agent_follow_is_on()){
+        FColor follow_color = fcolor_id(defcolor_pop1);
+        Fancy_Line follow = {};
+        push_fancy_string(scratch, &follow, follow_color, string_u8_litexpr("Follow"));
+        f32 width = get_fancy_line_width(app, face, &follow);
+        f32 mid_y = bar.y0 + rect_height(bar)*0.5f;
+        if (left_x + 12.f + width + inset < status_x){
+            draw_rectangle_fcolor(app, Rf32(left_x, mid_y - 3.f, left_x + 6.f, mid_y + 3.f), 3.f, follow_color);
+            draw_fancy_line(app, face, fcolor_zero(), &follow, V2f32(left_x + 12.f, y));
+            left_x += 12.f + width + inset*2.f;
+        }
+    }
+
     if (view == get_active_view(app, Access_Always)){
         Managed_Scope scope = buffer_get_managed_scope(app, buffer);
         Command_Map_ID *map_id = scope_attachment(app, scope, buffer_map_id, Command_Map_ID);
@@ -482,8 +500,8 @@ draw_workspace_status(Application_Links *app, View_ID view, Buffer_ID buffer, Fa
         push_fancy_string(scratch, &commands, base, string_u8_litexpr("Commands  "));
         push_fancy_string(scratch, &commands, fcolor_id(defcolor_pop1), string_list_flatten(scratch, keys));
         f32 width = get_fancy_line_width(app, face, &commands);
-        if (bar.x0 + inset + width + inset < status_x){
-            draw_fancy_line(app, face, fcolor_zero(), &commands, V2f32(bar.x0 + inset, y));
+        if (left_x + width + inset < status_x){
+            draw_fancy_line(app, face, fcolor_zero(), &commands, V2f32(left_x, y));
         }
     }
 }
@@ -544,7 +562,7 @@ draw_line_number_margin(Application_Links *app, View_ID view_id, Buffer_ID buffe
     }
 
     for (;line_number < one_past_last_line_number &&
-         line_number < line_count;){
+         line_number <= line_count;){
         Range_f32 line_y = text_layout_line_on_screen(app, text_layout_id, line_number);
         f32 inset = workspace_chrome_enabled() ? theme_style_f32(style_line_number_padding, 0, 16)*0.5f : 0.f;
         Vec2_f32 p = V2f32(margin.x0 + inset, line_y.min);
@@ -966,6 +984,52 @@ default_cursor_sub_id(void){
 }
 
 function void
+draw_agent_cursor_sprite(Application_Links *app, Text_Layout_ID layout, i64 pos, i32 kind){
+    Rect_f32 cell = text_layout_character_on_screen(app, layout, pos);
+    f32 line_h = cell.y1 - cell.y0;
+    f32 p = (f32)Max(1, (i32)(line_h/5.f));
+    f32 x = cell.x0;
+    f32 y = cell.y0 + (line_h - 5.f*p)*0.5f;
+    local_persist char *claude_rows[5] = {
+        ".#######.",
+        ".#o###o#.",
+        "#########",
+        ".#######.",
+        ".#.#.#.#.",
+    };
+    local_persist char *codex_rows[5] = {
+        ".........",
+        "..#......",
+        "...#.....",
+        "..#..###.",
+        ".........",
+    };
+    char **rows = claude_rows;
+    ARGB_Color body = 0xFFD97757;
+    ARGB_Color dark = 0xFF2B1A14;
+    if (kind == AgentCursor_Codex){
+        rows = codex_rows;
+        body = 0xFFE6E8F2;
+        dark = 0xFF1B1D2B;
+        Rect_f32 blob = Rf32(x, y - p*0.5f, x + 9.f*p, y + 5.5f*p);
+        draw_rectangle(app, blob, 2.f*p, body);
+    }
+    for (i32 r = 0; r < 5; r += 1){
+        for (i32 c = 0; c < 9; c += 1){
+            char ch = rows[r][c];
+            if (ch == '.'){
+                continue;
+            }
+            ARGB_Color color = body;
+            if (ch == 'o' || kind == AgentCursor_Codex){
+                color = dark;
+            }
+            draw_rectangle(app, Rf32(x + c*p, y + r*p, x + (c + 1)*p, y + (r + 1)*p), 0.f, color);
+        }
+    }
+}
+
+function void
 draw_original_5ed_style_cursor_mark_highlight(Application_Links *app, View_ID view_id, b32 is_active_view,
                                                  Buffer_ID buffer, Text_Layout_ID text_layout_id,
                                                  f32 roundness, f32 outline_thickness){
@@ -975,21 +1039,32 @@ draw_original_5ed_style_cursor_mark_highlight(Application_Links *app, View_ID vi
 
         i64 cursor_pos = view_get_cursor_pos(app, view_id);
         i64 mark_pos = view_get_mark_pos(app, view_id);
-        if (is_active_view){
+        b32 show_mark = view_mark_is_set(app, view_id);
+        b32 agent_typing_here = (agent_typing.active && agent_typing.view == view_id &&
+                                 agent_typing.buffer == buffer &&
+                                 (agent_typing.kind == AgentCursor_Claude || agent_typing.kind == AgentCursor_Codex));
+        if (is_active_view && agent_typing_here){
+            draw_agent_cursor_sprite(app, text_layout_id, cursor_pos, agent_typing.kind);
+        }
+        else if (is_active_view){
             draw_character_cursor(app, view_id, text_layout_id, cursor_pos, roundness,
                                   fcolor_id(defcolor_cursor, cursor_sub_id));
             if (theme_style(style_cursor_shape, 0, 2, 0) == 0){
                 paint_text_color_pos(app, text_layout_id, cursor_pos,
                                      fcolor_id(defcolor_at_cursor));
             }
-            draw_character_wire_frame(app, text_layout_id, mark_pos,
-                                      roundness, outline_thickness,
-                                      fcolor_id(defcolor_mark));
+            if (show_mark){
+                draw_character_wire_frame(app, text_layout_id, mark_pos,
+                                          roundness, outline_thickness,
+                                          fcolor_id(defcolor_mark));
+            }
         }
         else{
-            draw_character_wire_frame(app, text_layout_id, mark_pos,
-                                      roundness, outline_thickness,
-                                      fcolor_id(defcolor_mark));
+            if (show_mark){
+                draw_character_wire_frame(app, text_layout_id, mark_pos,
+                                          roundness, outline_thickness,
+                                          fcolor_id(defcolor_mark));
+            }
             draw_character_wire_frame(app, text_layout_id, cursor_pos,
                                       roundness, outline_thickness,
                                       fcolor_id(defcolor_cursor, cursor_sub_id));

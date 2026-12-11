@@ -57,6 +57,7 @@ struct View{
 
     File_Edit_Positions edit_pos_;
     i64 mark;
+    b8 mark_set;
     f32 preferred_x;
     Vec2_f32 cursor_margin;
     Vec2_f32 cursor_push_in_multiplier;

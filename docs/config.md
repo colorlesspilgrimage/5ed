@@ -62,7 +62,7 @@ The state of a few settings can also be toggled while 5ed runs with the commands
 | Key | Shipped value | Meaning |
 | --- | --- | --- |
 | `default_theme_name` | `"navy"` | The theme to start with. It is the file name of a theme in a `themes/` folder, without `.5ed`. `"navy"` and `"theme-navy"` both find `themes/theme-navy.5ed`. See [Themes](themes.md). When no theme has that name, 5ed keeps its built-in colors. |
-| `default_font_name` | `"liberation-mono.ttf"` | The font file. 5ed looks for it as a path, then in the `fonts/` folder of the places in [Getting started](getting-started.md#where-files-live). The shipped fonts are in `ship_files/fonts`. |
+| `default_font_name` | `"adwaita-mono.ttf"` | The font file. 5ed looks for it as a path, then in the `fonts/` folder of the places in [Getting started](getting-started.md#where-files-live). The shipped fonts are in `ship_files/fonts`. |
 | `default_font_size` | `13` | Size in points. `-f` on the command line overrides it. |
 | `default_font_hinting` | `false` | Use font hinting. `-h` on the command line forces it. |
 | `default_font_aa_mode` | `"8bit"` | `"8bit"` draws glyphs with 256 opacity levels. `"1bit"` draws them with on or off pixels. |

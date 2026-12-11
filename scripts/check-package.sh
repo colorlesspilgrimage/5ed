@@ -66,7 +66,7 @@ expect() {
 }
 prefix='(/usr)?'
 expect "$prefix/bin/5ed"
-for f in 5ed config.5ed bindings.5ed fonts/LICENSES.txt fonts/liberation-mono.ttf fonts/Inconsolata-Regular.ttf \
+for f in 5ed config.5ed bindings.5ed fonts/LICENSES.txt fonts/liberation-mono.ttf fonts/adwaita-mono.ttf fonts/Inconsolata-Regular.ttf \
          themes/theme-5ed.5ed shaders/ui.frag; do
     expect "$prefix/lib(64|/x86_64-linux-gnu)?/5ed/$f"
 done

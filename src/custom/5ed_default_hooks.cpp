@@ -136,6 +136,7 @@ default_tick(Application_Links *app, Frame_Info frame_info){
     code_index_update_tick(app);
 
     agent_tick(app);
+    agent_typing_step(app, frame_info.animation_dt);
     git_tick(app);
     theme_tick(app);
 
@@ -294,6 +295,13 @@ default_render_buffer(Application_Links *app, View_ID view_id, Face_ID face_id,
     }
 
     paint_fade_ranges(app, text_layout_id, buffer);
+
+    {
+        Range_i64 hidden = {};
+        if (agent_typing_hides(buffer, &hidden)){
+            paint_text_color(app, text_layout_id, hidden, 0x00000000);
+        }
+    }
 
     draw_text_layout_default(app, text_layout_id);
 
