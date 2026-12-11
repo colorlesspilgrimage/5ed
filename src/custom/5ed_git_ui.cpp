@@ -121,6 +121,12 @@ enum{
 global u32 git_panel_after;
 global i32 git_panel_after_filter_box;
 
+// True while the panel has no repository to show yet because the first read is still running.
+function b32
+git_panel_loading(Git_Panel *panel){
+    return(git_panel_refreshing != 0 && !panel->git.is_repo);
+}
+
 function void
 git_panel_refresh_begin(Git_Panel *panel){
     panel->git.commit_limit = git_config_commit_limit;
@@ -1006,6 +1012,9 @@ git_draw_box(Application_Links *app, Git_Panel *panel, Face_ID face, Face_Metric
         if (panel->git.is_repo){
             git_draw_box_row(app, panel, face, 0, 0, x, y0, cell_w, text_cols);
         }
+        else if (git_panel_loading(panel)){
+            git_draw_text(app, face, x, y0, cell_w, text_cols, string_u8_litexpr("reading ..."), git_color_dim());
+        }
         else{
             git_draw_text(app, face, x, y0, cell_w, text_cols, string_u8_litexpr("not a repository"), git_color_unstaged());
         }
@@ -1224,6 +1233,9 @@ git_render(Application_Links *app, Git_Panel *panel, View_ID view_id, Face_ID fa
         String_Const_u8 text;
         if (panel->message.size > 0){
             text = panel->message;
+        }
+        else if (git_panel_loading(panel)){
+            text = string_u8_litexpr("Reading the repository ...");
         }
         else if (!panel->git.is_repo){
             text = string_u8_litexpr("q: close  R: read again");
