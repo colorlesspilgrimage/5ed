@@ -56,6 +56,19 @@ keys(std::initializer_list<const char*> specs){
     headless_settle();
 }
 
+// Sends keys without waiting for the app to go quiet. keys() settles, and the
+// app stays busy while it plays an animation, so a check for a short-lived state
+// that the keys set off (such as follow mode playing an edit) would only run
+// after it ended.
+internal void
+keys_no_settle(std::initializer_list<const char*> specs){
+    for (const char *spec : specs){
+        if (!headless_send(spec)){
+            CHECK(false, "unknown key spec '%s'", spec);
+        }
+    }
+}
+
 internal b32
 file_becomes(const std::string &path, const std::string &text, i32 timeout_ms = 5000){
     return(headless_wait_until([&](){ return(read_text(path) == text); }, timeout_ms));
@@ -784,7 +797,9 @@ scenario_agent_follow_delete(void){
                  "agents = {\n    .claude = { .command = \"" + work + "/agent/agent.sh\", .env = { .AGENT_OUT = \"" + work + "/agent\" } },\n};\n");
     start(work + "/agent", "big.txt");
     keys({"alt+a", "Return"});
-    keys({"type:go", "Return"});
+    // The deletion plays for 2 seconds, and keys() would settle through all of
+    // it when the reload lands before the app goes quiet.
+    keys_no_settle({"type:go", "Return"});
     std::string expected_gone;
     for (int i = 5; i <= 34; i += 1){
         expected_gone += "line " + std::to_string(i) + "\n";
