@@ -1,0 +1,50 @@
+# 5ed Rust migration
+
+[Tracking issue #94](https://github.com/colorlesspilgrimage/5ed/issues/94) tracks the move from the C++ editor at `dfd2c38` to a native Rust executable. The CMake build and release packages remain the supported editor. Build the experimental executable separately and use copies of your files while testing. Keep new feature development on hold and add a matching Rust regression test for each C++ maintenance fix.
+
+## Run the development build
+
+Install rustup and the Linux build dependencies in [Getting started](docs/getting-started.md). Rustup uses the pinned toolchain in this checkout. Run these commands in a Wayland session from the repository root.
+
+```sh
+cargo build --locked
+target/debug/5ed-rs scripts/screens/sample.cpp scripts/screens/sample.h
+```
+
+The development binary reads the shipped assets from the checkout when they are absent beside the executable. Use `-U <directory>` for an isolated user configuration. No settings migration is required.
+
+## Compatibility checklist
+
+| Area | Implemented | Still required before cutover |
+| --- | --- | --- |
+| Baseline | Frozen C++ revision, reference screenshots, fixtures and benchmark workload | Paired results from the final Rust build |
+| Core | Byte gap buffer, incremental line starts, grouped edits, two views, undo, redo, reload, atomic replacement and save conflicts | Complete layout, history and file behavior scenarios |
+| Configuration | Parse trees for shipped settings, project, bindings and themes, command metadata and keymaps | Complete diagnostics, fallback settings, bindings and command behavior |
+| Platform | Native Wayland, EGL, OpenGL 3.3, text input, mouse positioning, FreeType glyph atlas | Full desktop protocol coverage, clipboard, scaling, decorations and shader interface |
+| UI | Two panes, Command Deck colors, file and status bars, prompts, command list and basic editing | Dynamic splits, wrapping, menus, themes, animation, macros and remaining commands |
+| Syntax | C/C++ lexer with all 15 reference digests, asynchronous highlighting and basic jump navigation | Full code index, indentation and navigation parity |
+| Projects | Project syntax | Trust, process management, builds, diagnostics, Flatpak host execution |
+| Terminal | C++ fixtures retained | Terminal emulation, PTYs, agent sessions, follow mode and shutdown |
+| Git | C++ scenarios retained | All read, write, confirmation and cancellation paths |
+| Hardening | Rust lint and dependency checks | Review all unsafe boundaries, long sessions, file safety and performance |
+| Packaging | C++ release path unchanged | Test DEB, RPM, Flatpak and tarball before switching the installed executable |
+
+The command list shares the existing metadata during migration. A listed command can still be unavailable. Unported actions display an explicit message. Tracking a command and implementing its behavior are separate checks.
+
+## Verification
+
+```sh
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+cargo build --release --locked
+cmake -S . -B build
+cmake --build build --target wl_keys
+scripts/smoke-rust.sh target/release/5ed-rs build/wl_keys
+```
+
+The smoke test needs Sway and a working software OpenGL driver. It runs under a private home directory. The config tests compare parse trees with the existing golden files. The lexer test reproduces the C++ test's chunk schedule, edge inputs and 150,000 seeded inputs. Review intentional changes to shared fixtures against both implementations.
+
+Run `scripts/bench-reference.sh <release-build-dir> <output.tsv>` in a full Git checkout. The script extracts the original input files from the revision in `tests/reference/revision` into a temporary directory. The harness expects a binary named `5ed`, a `wl_keys` helper and the frame log format selected by `FIVEED_BENCH`. The included C++ measurement is a development reference on software GL. For cutover, use five fresh paired runs on identical hardware. Compare median startup, large-file open, p95 editing and scrolling latency, search, replacement, peak RSS and Git latency within 10%. Require at least 90% terminal throughput and no sustained idle CPU or memory growth.
+
+Keep the legacy executable available until all application, input, screenshot, safety, performance and package checks pass. Switch directly to the Rust build once verified. Retain the last C++ release for rollback and keep the fixtures and attribution after removing the old implementation.
