@@ -1180,6 +1180,9 @@ scenario_panels(void){
         CHECK(get_active_view(&app, Access_Always) == views[n - 1], "change_active_panel_backwards did not loop to the last panel");
         keys({"alt+x", "type:change_active_panel_backwards", "Return"});
         CHECK(get_active_view(&app, Access_Always) == views[n - 2], "change_active_panel_backwards did not go to the previous panel");
+        // "close_build_panel" also matches the wildcard, but the literal name should win.
+        keys({"alt+x", "type:close_panel", "Return"});
+        CHECK(views_in_order().size() == n - 1, "close_panel did not close exactly one panel");
     }
 }
 

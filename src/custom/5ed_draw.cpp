@@ -310,7 +310,7 @@ workspace_chrome_enabled(){
     return(theme_style(style_workspace_chrome, 0, 2, 0) != 0);
 }
 
-// `style_workspace_chrome = 2` is the workspace layout drawn as the command deck: framed labels, segmented status
+// `style_workspace_chrome = 2` is the workspace layout drawn as the command deck: file headers, segmented status
 // bars and hairlines. Every theme that leaves it at 0 or 1 draws as before.
 function b32
 command_deck_chrome(){
@@ -503,66 +503,119 @@ line_ending_label(Application_Links *app, Buffer_ID buffer){
            string_u8_litexpr("LF"));
 }
 
-// The command deck file bar: the buffer name as a tag (filled while the panel is active), the file's kind and line
-// ending as a small label, and red MOD and DISK tags on the right while it has unsaved or unloaded changes.
+// The small symbols use the same pixel grid as the selection marker. Scale in whole
+// pixels with the interface font and draw each horizontal run in one rectangle.
+function f32
+deck_symbol_unit(Application_Links *app, Face_ID face){
+    return(Max(1.f, f32_round32(get_face_metrics(app, face).line_height/10.f)));
+}
+
+function f32
+deck_symbol(Application_Links *app, Face_ID face, Rect_f32 bar, f32 x, const char *const (&rows)[7], ARGB_Color ink){
+    f32 unit = deck_symbol_unit(app, face);
+    f32 top = f32_round32((bar.y0 + bar.y1 - 7.f*unit)*0.5f);
+    for (i32 i = 0; i < 7; i += 1){
+        f32 y = top + i*unit;
+        for (i32 j = 0; rows[i][j];){
+            if (rows[i][j] != '#'){
+                j += 1;
+                continue;
+            }
+            i32 first = j;
+            for (; rows[i][j] == '#'; j += 1){}
+            draw_rectangle(app, Rf32(x + first*unit, y, x + j*unit, y + unit), 0.f, ink);
+        }
+    }
+    return(x + cstring_length(rows[0])*unit);
+}
+
+function f32
+deck_text(Application_Links *app, Face_ID face, Rect_f32 bar, f32 x, String_Const_u8 text, ARGB_Color ink){
+    f32 y = f32_round32((bar.y0 + bar.y1 - get_face_metrics(app, face).line_height)*0.5f);
+    return(draw_string_oriented(app, face, ink, text, V2f32(x, y), 0, V2f32(1.f, 0.f)).x);
+}
+
+static const char *const deck_branch_icon[] = {"##    ", "##  ##", "#   ##", "#   # ", "####  ", "##    ", "##    "};
+
+// Keep the file name and dirty flags ahead of secondary metadata when a panel shrinks.
 function void
 draw_command_deck_file_bar(Application_Links *app, View_ID view_id, Buffer_ID buffer, Face_ID face, Rect_f32 bar){
     Scratch_Block scratch(app);
-    draw_rectangle_fcolor(app, bar, 0.f, fcolor_id(defcolor_bar));
-    ARGB_Color amber = fcolor_resolve(fcolor_id(defcolor_base));
-    ARGB_Color orange = fcolor_resolve(fcolor_id(defcolor_pop2));
-    ARGB_Color red = fcolor_resolve(fcolor_id(defcolor_special_character));
-    draw_rectangle(app, Rf32(bar.x0, bar.y1 - 1.f, bar.x1, bar.y1), 0.f, argb_with_alpha(amber, 0.3f));
-
     b32 active = view_id == get_active_view(app, Access_Always);
-    f32 inset = theme_style_f32(style_bar_text_inset, 0, 16);
-    f32 gap = inset;
+    ARGB_Color amber = finalize_color(defcolor_base, 0);
+    ARGB_Color mute = finalize_color(defcolor_comment, 0);
+    ARGB_Color ink = finalize_color(active ? defcolor_text_default : defcolor_pop2, 0);
+    draw_rectangle_fcolor(app, bar, 0.f, fcolor_id(defcolor_bar));
+    draw_rectangle_fcolor(app, Rf32(bar.x0, bar.y1 - 1.f, bar.x1, bar.y1), 0.f, fcolor_id(defcolor_margin));
     Rect_f32 prev_clip = draw_set_clip(app, bar);
-
-    // The flags on the right first, so the name and the label know how far they can go.
-    f32 right = bar.x1 - inset;
+    f32 gap = theme_style_f32(style_bar_text_inset, 0, 16);
+    f32 right = bar.x1 - gap;
     Dirty_State dirty = buffer_get_dirty_state(app, buffer);
     if (HasFlag(dirty, DirtyState_UnloadedChanges)){
         String_Const_u8 text = string_u8_litexpr("DISK");
         right -= tag_size(app, face, text, Tag_Thin).x;
-        draw_tag_in_bar(app, face, bar, right, text, red, Tag_Thin);
+        draw_tag_in_bar(app, face, bar, right, text, finalize_color(defcolor_special_character, 0), Tag_Thin);
         right -= gap;
     }
     if (HasFlag(dirty, DirtyState_UnsavedChanges)){
         String_Const_u8 text = string_u8_litexpr("MOD");
         right -= tag_size(app, face, text, Tag_Thin).x;
-        draw_tag_in_bar(app, face, bar, right, text, red, Tag_Thin);
+        draw_tag_in_bar(app, face, bar, right, text, amber, Tag_Thin);
         right -= gap;
     }
-
-    f32 x = bar.x0 + inset;
+    draw_set_clip(app, Rf32(bar.x0, bar.y0, Max(bar.x0, right), bar.y1));
+    f32 x = bar.x0 + gap;
+    String_Const_u8 path = push_buffer_file_name(app, scratch, buffer);
     String_Const_u8 name = push_buffer_unique_name(app, scratch, buffer);
-    Rect_f32 name_rect = draw_tag_in_bar(app, face, bar, x, name, amber, active ? Tag_Filled : 0);
-    x = name_rect.x1 + gap;
+    b32 git_pane = git_panel.in_use && git_panel.buffer == buffer;
+    Agent_Session *agent = agent_session_from_buffer(buffer);
+    if (git_pane){
+        name = string_u8_litexpr("GIT");
+    }
+    else if (agent){
+        name = SCu8(agent->name);
+    }
+    if (right - x > 100.f){
+        const char *file[] = {"####  ", "#  ## ", "#  ###", "#    #", "#    #", "#    #", "######"};
+        const char *terminal[] = {"#      ", " #     ", "  #    ", "   #   ", "  #    ", " #     ", "#  ####"};
+        auto &icon = git_pane ? deck_branch_icon : agent ? terminal : file;
+        x = deck_symbol(app, face, bar, x, icon, active ? amber : mute) + 8.f;
+    }
+    x = deck_text(app, face, bar, x, name, ink) + gap;
+    if (active){
+        draw_rectangle(app, Rf32(bar.x0, bar.y1 - 2.f, Min(bar.x1, x), bar.y1), 0.f, amber);
+    }
 
     List_String_Const_u8 parts = {};
-    String_Const_u8 kind = file_kind_label(scratch, push_buffer_file_name(app, scratch, buffer));
+    if (agent_follow_is_on() && active){
+        string_list_push(scratch, &parts, string_u8_litexpr("FOLLOWING"));
+    }
+    String_Const_u8 kind = file_kind_label(scratch, path);
     if (kind.size > 0){
         string_list_push(scratch, &parts, kind);
     }
-    b32 git_pane = git_panel.in_use && git_panel.buffer == buffer;
-    if (agent_session_from_buffer(buffer) == 0 && !git_pane){
+    if (git_pane && git_panel.git.is_repo){
+        string_list_push(scratch, &parts, git_panel.git.head);
+    }
+    if (!agent && !git_pane){
         String_Const_u8 ending = line_ending_label(app, buffer);
         if (ending.size > 0){
             string_list_push(scratch, &parts, ending);
         }
     }
-    if (agent_follow_is_on() && active){
-        string_list_push(scratch, &parts, string_u8_litexpr("FOLLOWING"));
-    }
     if (parts.node_count > 0){
-        String_Const_u8 label = string_list_flatten(scratch, parts, 0, string_u8_litexpr(" \xC2\xB7 "), 0,
-                                                    StringFill_NoTerminate);
-        f32 width = get_string_advance(app, face, label);
-        if (x + width <= right){
-            f32 y = f32_round32(bar.y0 + (rect_height(bar) - get_face_metrics(app, face).line_height)*0.5f);
-            draw_string_oriented(app, face, orange, label, V2f32(x, y), 0, V2f32(1.f, 0.f));
+        String_Const_u8 label = string_list_flatten(scratch, parts, 0, string_u8_litexpr("   ·   "), 0, StringFill_NoTerminate);
+        f32 start = right - get_string_advance(app, face, label);
+        if (start >= x){
+            deck_text(app, face, bar, start, label, finalize_color(defcolor_pop2, 0));
+            right = start - gap;
         }
+    }
+    String_Const_u8 parent = git_pane ? string_front_of_path(git_panel.git.root) :
+                             string_front_of_path(string_chop(string_remove_last_folder(path), 1));
+    if (parent.size && (git_pane || string_match(name, string_front_of_path(path))) &&
+        x + get_string_advance(app, face, parent) < right){
+        deck_text(app, face, bar, x, parent, mute);
     }
     draw_set_clip(app, prev_clip);
 }
@@ -918,7 +971,7 @@ build_verdict_shows(Application_Links *app, Buffer_ID buffer){
     return(v != 0 && v->buffer == buffer && v->size > 0);
 }
 
-function String_Const_u8 lister_keycap_text(Arena *arena, Command_Trigger_List triggers);
+function String_Const_u8 keycap_from_triggers(Arena *arena, Command_Trigger_List triggers);
 
 // The command deck's band behind each line the last build named: red for an error, a fainter amber for a warning.
 // It stands in for the error highlight, which draws every jump the same.
@@ -961,7 +1014,7 @@ draw_build_verdict(Application_Links *app, Buffer_ID buffer, Face_ID face, Rect_
     Scratch_Block scratch(app);
     ARGB_Color amber = fcolor_resolve(fcolor_id(defcolor_base));
     ARGB_Color orange = fcolor_resolve(fcolor_id(defcolor_pop2));
-    ARGB_Color green = fcolor_resolve(fcolor_id(defcolor_text_default));
+    ARGB_Color green = finalize_color(defcolor_pop1, 0);
     ARGB_Color red = fcolor_resolve(fcolor_id(defcolor_special_character));
     draw_rectangle_fcolor(app, bar, 0.f, fcolor_id(defcolor_back));
     Rect_f32 prev_clip = draw_set_clip(app, bar);
@@ -985,7 +1038,7 @@ draw_build_verdict(Application_Links *app, Buffer_ID buffer, Face_ID face, Rect_
     if (v->done && map_id != 0){
         Command_Trigger_List triggers = map_get_triggers_recursive(scratch, &framework_mapping, *map_id,
                                                                    build_in_build_panel);
-        String_Const_u8 key = lister_keycap_text(scratch, triggers);
+        String_Const_u8 key = keycap_from_triggers(scratch, triggers);
         if (key.size > 0){
             String_Const_u8 again = push_u8_stringf(scratch, "%.*s BUILDS AGAIN", string_expand(key));
             f32 w = get_string_advance(app, face, again);
@@ -1010,15 +1063,15 @@ draw_build_verdict(Application_Links *app, Buffer_ID buffer, Face_ID face, Rect_
 }
 
 // In *compilation*, the command deck dims the plain output, lights the lines that name a place, colours their
-// "error:" red and "warning:" orange, and fills the line the cursor is on (the jump you are on) green.
+// "error:" red and "warning:" orange, and highlights the selected jump.
 function void
 draw_build_output_colors(Application_Links *app, View_ID view, Buffer_ID buffer, Text_Layout_ID layout){
     Scratch_Block scratch(app);
-    ARGB_Color green = fcolor_resolve(fcolor_id(defcolor_text_default));
+    ARGB_Color text_ink = finalize_color(defcolor_text_default, 0);
     ARGB_Color dim = fcolor_resolve(fcolor_id(defcolor_comment));
     ARGB_Color red = fcolor_resolve(fcolor_id(defcolor_special_character));
-    ARGB_Color orange = fcolor_resolve(fcolor_id(defcolor_pop2));
-    ARGB_Color ground = fcolor_resolve(fcolor_id(defcolor_back));
+    ARGB_Color amber = finalize_color(defcolor_base, 0);
+    ARGB_Color selection = finalize_color(defcolor_list_item_active, 1);
     Range_i64 visible = text_layout_get_visible_range(app, layout);
     paint_text_color(app, layout, visible, dim);
     i64 cursor_line = get_line_number_from_pos(app, buffer, view_get_cursor_pos(app, view));
@@ -1034,12 +1087,12 @@ draw_build_output_colors(Application_Links *app, View_ID view, Buffer_ID buffer,
         }
         b32 on = (line == cursor_line);
         if (on){
-            draw_line_highlight(app, layout, Ii64(line), green);
+            draw_line_highlight(app, layout, Ii64(line), selection);
         }
-        paint_text_color(app, layout, range, on ? ground : green);
+        paint_text_color(app, layout, range, text_ink);
         u64 word = (kind == 1) ? 6 : 8;
         paint_text_color(app, layout, Ii64(range.min + (i64)kind_pos, range.min + (i64)(kind_pos + word)),
-                         on ? ground : (kind == 1 ? red : orange));
+                         kind == 1 ? red : amber);
     }
 }
 
@@ -1081,28 +1134,38 @@ draw_command_deck_status(Application_Links *app, View_ID view, Buffer_ID buffer,
     Scratch_Block scratch(app);
     draw_rectangle_fcolor(app, bar, 0.f, fcolor_id(defcolor_bar));
     ARGB_Color amber = fcolor_resolve(fcolor_id(defcolor_base));
-    ARGB_Color green = fcolor_resolve(fcolor_id(defcolor_text_default));
-    ARGB_Color ground = fcolor_resolve(fcolor_id(defcolor_back));
-    ARGB_Color hair = argb_with_alpha(amber, 0.3f);
+    ARGB_Color green = finalize_color(defcolor_pop1, 0);
+    ARGB_Color ground = finalize_color(defcolor_back, 0);
+    ARGB_Color hair = finalize_color(defcolor_margin, 0);
     draw_rectangle(app, Rf32(bar.x0, bar.y0, bar.x1, bar.y0 + 1.f), 0.f, hair);
     Rect_f32 prev_clip = draw_set_clip(app, bar);
-
     b32 active = view == get_active_view(app, Access_Always);
     f32 x = bar.x0;
     f32 max_x = bar.x1;
-
+    f32 pad = theme_style_f32(style_bar_text_inset, 0, 16);
+    if (git_panel.in_use && git_panel.buffer == buffer && git_panel.git.is_repo){
+        Git_State *git = &git_panel.git;
+        String_Const_u8 summary = push_u8_stringf(scratch, "%d %sFILE%s    ·    %d BRANCH%s    ·    %d STASH%s",
+            git->file_count, git_panel.filter[1][0] ? "MATCHING " : "CHANGED ", git->file_count == 1 ? "" : "S",
+            git->branch_count, git->branch_count == 1 ? "" : "ES", git->stash_count, git->stash_count == 1 ? "" : "ES");
+        f32 next = draw_status_segment(app, face, bar, x, max_x, summary, finalize_color(defcolor_pop2, 0), 0, 0, hair);
+        if (next > 0.f){
+            x = next;
+        }
+    }
     if (active && show_cursor_position){
         String_Const_u8 mode = (fcoder_mode == FCoderMode_NotepadLike ? string_u8_litexpr("NOTEPAD") :
                                 string_u8_litexpr("5ED"));
         f32 next = draw_status_segment(app, face, bar, x, max_x, mode, ground, green, 0, hair);
         x = (next < 0.f) ? x : next;
     }
-
     if (show_cursor_position){
-        String_Const_u8 branch = status_branch_for_buffer(app, scratch, buffer);
-        if (branch.size > 0){
-            f32 next = draw_status_segment(app, face, bar, x, max_x, branch, amber, 0, 0, hair);
-            x = (next < 0.f) ? x : next;
+        Buffer_Cursor cursor = view_compute_cursor(app, view, seek_pos(view_get_cursor_pos(app, view)));
+        String_Const_u8 pos = push_u8_stringf(scratch, "LN %lld    COL %lld", cursor.line, cursor.col);
+        f32 left = max_x - pad - get_string_advance(app, face, pos);
+        if (left > x + pad){
+            deck_text(app, face, bar, left, pos, finalize_color(active ? defcolor_text_default : defcolor_pop2, 0));
+            max_x = left - pad;
         }
     }
 
@@ -1143,7 +1206,6 @@ draw_command_deck_status(Application_Links *app, View_ID view, Buffer_ID buffer,
             fail = push_u8_stringf(scratch, "%d ERROR%s", verdict->errors, verdict->errors == 1 ? "" : "S");
         }
         if (fail.size > 0){
-            f32 pad = theme_style_f32(style_bar_text_inset, 0, 16);
             f32 w = get_string_advance(app, face, fail);
             if (max_x - pad - w > x + pad){
                 f32 ty = f32_round32((bar.y0 + 1.f + bar.y1)*0.5f - get_face_metrics(app, face).line_height*0.5f);
@@ -1155,23 +1217,23 @@ draw_command_deck_status(Application_Links *app, View_ID view, Buffer_ID buffer,
     }
 
     if (show_cursor_position){
-        Buffer_Cursor cursor = view_compute_cursor(app, view, seek_pos(view_get_cursor_pos(app, view)));
-        i64 line_count = buffer_get_line_count(app, buffer);
-        String_Const_u8 where = push_u8_stringf(scratch, "ROW %lld : COL %lld \xC2\xB7 %lld LINE%s", cursor.line,
-                                                cursor.col, line_count, line_count == 1 ? "" : "S");
-        f32 pad = theme_style_f32(style_bar_text_inset, 0, 16);
-        f32 ty = f32_round32((bar.y0 + 1.f + bar.y1)*0.5f - get_face_metrics(app, face).line_height*0.5f);
-        if (x + pad + get_string_advance(app, face, where) <= max_x){
-            draw_string_oriented(app, face, green, where, V2f32(x + pad, ty), 0, V2f32(1.f, 0.f));
+        String_Const_u8 branch = status_branch_for_buffer(app, scratch, buffer);
+        if (branch.size && x + pad*2 + 7.f + 6.f*deck_symbol_unit(app, face) + get_string_advance(app, face, branch) <= max_x){
+            ARGB_Color ink = active ? amber : finalize_color(defcolor_pop2, 0);
+            x = deck_symbol(app, face, bar, x + pad, deck_branch_icon, ink) + 7.f;
+            x = deck_text(app, face, bar, x, branch, ink) + pad;
+        }
+        i64 n = buffer_get_line_count(app, buffer);
+        String_Const_u8 count = push_u8_stringf(scratch, "%lld LINE%s", n, n == 1 ? "" : "S");
+        f32 left = max_x - pad - get_string_advance(app, face, count);
+        if (left >= x + pad){
+            deck_text(app, face, bar, left, count, finalize_color(defcolor_comment, 0));
         }
     }
     draw_set_clip(app, prev_clip);
 }
 
-// The command deck title strip: a row across the top of the window, above the panels, on every desktop. It shows
-// a filled 5ED tag, the project's name as a green tag, the project folder with the panel and file counts as an
-// orange label, and on the right whether the files on disk are watched (or how many changed under an open buffer).
-// The panels start below it: `title_strip_height` is the room default_tick asks the layout to keep clear.
+// The title strip separates the project path from live workspace counts.
 // The 2px amber rule under the strip. Panels drawn with a border of their own already have one along their top
 // edge, so the strip leaves its rule out rather than draw two.
 function f32
@@ -1245,8 +1307,8 @@ draw_title_strip(Application_Links *app){
 
     Face_ID face = ui_face(get_face_id(app, 0));
     ARGB_Color amber = fcolor_resolve(fcolor_id(defcolor_base));
-    ARGB_Color green = fcolor_resolve(fcolor_id(defcolor_text_default));
-    ARGB_Color orange = fcolor_resolve(fcolor_id(defcolor_str_constant));
+    ARGB_Color green = finalize_color(defcolor_pop1, 0);
+    ARGB_Color muted = finalize_color(defcolor_pop2, 0);
     ARGB_Color red = fcolor_resolve(fcolor_id(defcolor_special_character));
     draw_rectangle_fcolor(app, strip, 0.f, fcolor_id(defcolor_bar));
     f32 rule = title_strip_rule();
@@ -1255,8 +1317,8 @@ draw_title_strip(Application_Links *app){
     }
 
     Rect_f32 bar = Rf32(strip.x0, strip.y0, strip.x1, strip.y1 - rule);
-    f32 pad = 8.f;
-    f32 gap = 8.f;
+    f32 pad = theme_style_f32(style_bar_text_inset, 0, 16);
+    f32 gap = 12.f;
     f32 line_h = get_face_metrics(app, face).line_height;
     f32 text_y = f32_round32((bar.y0 + bar.y1 - line_h)*0.5f);
 
@@ -1274,31 +1336,35 @@ draw_title_strip(Application_Links *app){
         }
         end_temp(temp);
     }
-    String_Const_u8 disk = string_u8_litexpr("DISK WATCH : LIVE");
+    String_Const_u8 disk = string_u8_litexpr("DISK WATCH");
     ARGB_Color disk_color = green;
     if (changed > 0){
-        disk = push_u8_stringf(scratch, "DISK : %d CHANGED", changed);
+        disk = push_u8_stringf(scratch, "%d CHANGED ON DISK", changed);
         disk_color = red;
     }
-    f32 disk_x = bar.x1 - pad - get_string_advance(app, face, disk);
     f32 max_x = bar.x1 - pad;
-    if (disk_x > bar.x0 + pad){
-        draw_string_oriented(app, face, disk_color, disk, V2f32(disk_x, text_y), 0, V2f32(1.f, 0.f));
-        max_x = disk_x - gap*2.f;
+    f32 disk_x = max_x - get_string_advance(app, face, disk);
+    if (disk_x > bar.x0 + pad + 92.f){
+        f32 cy = f32_round32((bar.y0 + bar.y1)*0.5f);
+        draw_rectangle(app, Rf32(disk_x - 15.f, cy - 4.f, disk_x - 7.f, cy + 4.f), 4.f, disk_color);
+        deck_text(app, face, bar, disk_x, disk, disk_color);
+        max_x = disk_x - 15.f - gap*2;
     }
 
-    f32 x = bar.x0 + pad;
-    String_Const_u8 logo = string_u8_litexpr("5ED");
-    if (x + tag_size(app, face, logo, Tag_Filled).x <= max_x){
-        x = draw_tag_in_bar(app, face, bar, x, logo, amber, Tag_Filled).x1 + gap;
-    }
-
+    const char *logo[] = {
+        "##### ##### #### ",
+        "#     #     #   #",
+        "#     #     #   #",
+        "##### ####  #   #",
+        "    # #     #   #",
+        "    # #     #   #",
+        "##### ##### #### ",
+    };
+    f32 x = deck_symbol(app, face, bar, bar.x0 + pad, logo, amber) + gap;
+    draw_rectangle_fcolor(app, Rf32(x, text_y, x + 1.f, text_y + line_h), 0.f, fcolor_id(defcolor_margin_hover));
+    x += gap;
     String_Const_u8 name = {};
     String_Const_u8 dir = title_strip_project_dir(app, scratch, &name);
-    if (name.size > 0 && x + tag_size(app, face, name, 0).x <= max_x){
-        x = draw_tag_in_bar(app, face, bar, x, name, green, 0).x1 + gap;
-    }
-
     char *home = getenv("HOME");
     String_Const_u8 home_dir = (home != 0) ? SCu8(home) : SCu8();
     while (home_dir.size > 1 && character_is_slash(string_get_character(home_dir, home_dir.size - 1))){
@@ -1315,14 +1381,21 @@ draw_title_strip(Application_Links *app){
     }
     String_Const_u8 counts = push_u8_stringf(scratch, "%d PANEL%s \xC2\xB7 %d FILE%s", panel_count,
                                              panel_count == 1 ? "" : "S", file_count, file_count == 1 ? "" : "S");
-    String_Const_u8 label = (dir.size > 0 ?
-                             push_u8_stringf(scratch, "%.*s \xC2\xB7 %.*s", string_expand(dir), string_expand(counts)) :
-                             counts);
-    if (x + get_string_advance(app, face, label) > max_x){
-        label = counts;
+    f32 counts_x = max_x - get_string_advance(app, face, counts);
+    if (counts_x > x + Min(160.f, get_string_advance(app, face, name)) + gap){
+        deck_text(app, face, bar, counts_x, counts, muted);
+        max_x = counts_x - gap;
     }
-    if (x + get_string_advance(app, face, label) <= max_x){
-        draw_string_oriented(app, face, orange, label, V2f32(x, text_y), 0, V2f32(1.f, 0.f));
+    // Keep the project name when its full path does not fit. Avoid repeating a directory basename.
+    b32 same = string_match(string_front_of_path(dir), name);
+    String_Const_u8 prefix = same ? string_chop(dir, name.size) : dir;
+    f32 name_width = get_string_advance(app, face, name);
+    f32 extra = same ? 0.f : gap;
+    if (prefix.size && x + get_string_advance(app, face, prefix) + extra + name_width <= max_x){
+        x = deck_text(app, face, bar, x, prefix, finalize_color(defcolor_comment, 0)) + extra;
+    }
+    if (name.size && x + name_width <= max_x){
+        deck_text(app, face, bar, x, name, finalize_color(defcolor_text_default, 0));
     }
     draw_set_clip(app, prev_clip);
 }
@@ -1451,17 +1524,17 @@ draw_line_number_margin(Application_Links *app, View_ID view_id, Buffer_ID buffe
     Rect_f32 prev_clip = draw_set_clip(app, margin);
     draw_rectangle_fcolor(app, margin, 0.f, fcolor_id(defcolor_line_numbers_back));
 
-    // The command deck: dim amber numbers with the cursor's line bright, and a red hairline on the right edge.
+    // The command deck: quiet numbers with the cursor line bright and a hairline on the right edge.
     b32 deck = command_deck_chrome();
     i64 cursor_line = 0;
+    b32 active = deck && view_id == get_active_view(app, Access_Always);
     FColor current_color = line_color;
     if (deck){
-        ARGB_Color red = fcolor_resolve(fcolor_id(defcolor_special_character));
         f32 gap = f32_round32(theme_style_f32(style_line_number_padding, 0, 16)*0.5f);
-        draw_rectangle(app, Rf32(margin.x1 - gap - 1.f, margin.y0, margin.x1 - gap, margin.y1), 0.f,
-                       argb_with_alpha(red, 0.5f));
+        draw_rectangle_fcolor(app, Rf32(margin.x1 - gap - 1.f, margin.y0, margin.x1 - gap, margin.y1), 0.f,
+                              fcolor_id(defcolor_margin));
         cursor_line = get_line_number_from_pos(app, buffer, view_get_cursor_pos(app, view_id));
-        current_color = fcolor_id(defcolor_base);
+        current_color = fcolor_id(active ? defcolor_base : defcolor_pop2);
     }
     // Lines the last build named get a "!" before the number, red for an error and orange for a warning.
     Build_Verdict *verdict = deck ? build_verdict(app) : 0;
@@ -1512,7 +1585,14 @@ draw_line_number_margin(Application_Links *app, View_ID view_id, Buffer_ID buffe
         Vec2_f32 p = V2f32(margin.x0 + inset, line_y.min);
 
         FColor number_color = (deck && line_number == cursor_line) ? current_color : line_color;
+        if (active && line_number == cursor_line){
+            f32 edge = margin.x1 - f32_round32(theme_style_f32(style_line_number_padding, 0, 16)*0.5f);
+            draw_rectangle_fcolor(app, Rf32(edge - 2.f, line_y.min, edge, line_y.max), 0.f, current_color);
+        }
         i32 mark = (file_name.size > 0) ? build_mark_for_line(verdict, file_name, line_number) : 0;
+        if (line_number == cursor_line && !mark && verdict && verdict->buffer == buffer){
+            draw_selection_chevron(app, V2f32(p.x - digit_advance*0.5f, (line_y.min + line_y.max)*0.5f), current_color);
+        }
         if (mark != 0){
             number_color = fcolor_id(mark == 1 ? defcolor_special_character : defcolor_base);
             i32 first_digit = 0;
@@ -1660,6 +1740,7 @@ get_token_color_cpp(Token token){
 function void
 draw_cpp_token_colors(Application_Links *app, Text_Layout_ID text_layout_id, Token_Array *array){
     Range_i64 visible_range = text_layout_get_visible_range(app, text_layout_id);
+    b32 deck = command_deck_chrome();
     i64 first_index = token_index_from_pos(array, visible_range.first);
     Token_Iterator_Array it = token_iterator_index(0, array, first_index);
     for (;;){
@@ -1668,6 +1749,20 @@ draw_cpp_token_colors(Application_Links *app, Text_Layout_ID text_layout_id, Tok
             break;
         }
         FColor color = get_token_color_cpp(*token);
+        if (deck){
+            if (token->sub_kind >= TokenCppKind_Void && token->sub_kind <= TokenCppKind_Signed){
+                color = fcolor_id(defcolor_text_cycle, 2);
+            }
+            else if (token->kind == TokenBaseKind_Identifier && token + 1 < array->tokens + array->count &&
+                     token[1].sub_kind == TokenCppKind_ParenOp){
+                color = fcolor_id(defcolor_pop1);
+            }
+            else if (token->kind == TokenBaseKind_Operator || token->kind == TokenBaseKind_StatementClose ||
+                     token->kind == TokenBaseKind_ScopeOpen || token->kind == TokenBaseKind_ScopeClose ||
+                     token->kind == TokenBaseKind_ParentheticalOpen || token->kind == TokenBaseKind_ParentheticalClose){
+                color = fcolor_id(defcolor_pop2);
+            }
+        }
         ARGB_Color argb = fcolor_resolve(color);
         paint_text_color(app, text_layout_id, Ii64_size(token->pos, token->size), argb);
         if (!token_it_inc_all(&it)){

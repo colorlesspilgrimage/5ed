@@ -578,11 +578,14 @@ git_layout(Git_Panel *panel, i32 cols, i32 rows, Git_Cells *boxes){
     boxes[GIT_BOX_MAIN] = {left, 0, cols, body};
     if (body >= 18){
         i32 log_rows = clamp(4, body/5, 8);
+        if (command_deck_chrome()){
+            log_rows = Min(log_rows, 1 + panel->log_count);
+        }
         boxes[GIT_BOX_LOG] = {left, body - log_rows, cols, body};
         boxes[GIT_BOX_MAIN].y1 = body - log_rows;
     }
     i32 y = 0;
-    // The command deck's box frames need a row under the status line, or the text sits on the bottom border.
+    // Leave breathing room below the repository name in tall panels.
     i32 status_rows = (command_deck_chrome() && body >= 18) ? 3 : 2;
     boxes[0] = {0, 0, left, Min(status_rows, body)};
     y = boxes[0].y1;
@@ -608,6 +611,17 @@ git_layout(Git_Panel *panel, i32 cols, i32 rows, Git_Cells *boxes){
         sum += heights[b];
     }
     heights[GIT_BOX_COUNT - 1] += Max(0, avail - sum);
+    // Give unused rows from the short lists to history. Keep every section reachable.
+    if (enough && command_deck_chrome()){
+        i32 lists[] = {1, 2, 4};
+        for (i32 b : lists){
+            i32 needed = Max(2, git_box_count(panel, b) + 2);
+            if (heights[b] > needed){
+                heights[3] += heights[b] - needed;
+                heights[b] = needed;
+            }
+        }
+    }
     for (i32 b = 1; b < GIT_BOX_COUNT; b += 1){
         boxes[b] = {0, y, left, Min(body, y + heights[b])};
         y = boxes[b].y1;
@@ -629,11 +643,7 @@ git_color_title(void){ return(fcolor_resolve(fcolor_id(defcolor_pop1))); }
 function ARGB_Color
 git_color_header(void){ return(fcolor_resolve(fcolor_id(defcolor_preproc))); }
 
-// While set, every git_draw_text draws in this colour: the command deck draws the chosen row's text in the ground
-// colour on its green fill.
-global ARGB_Color git_ink_override;
-
-// The command deck's diff colours: headers orange, hunk lines blue, added green, removed red, context dim green.
+// Quieter context keeps the hunk headers and changes easy to scan.
 function ARGB_Color
 git_deck_diff_color(String_Const_u8 line, b32 header, b32 in_diff, ARGB_Color fallback){
     ARGB_Color color = fallback;
@@ -650,7 +660,7 @@ git_deck_diff_color(String_Const_u8 line, b32 header, b32 in_diff, ARGB_Color fa
         color = fcolor_resolve(fcolor_id(defcolor_text_cycle, 2));
     }
     else if (c == '+'){
-        color = fcolor_resolve(fcolor_id(defcolor_text_default));
+        color = git_color_staged();
     }
     else if (c == '-'){
         color = fcolor_resolve(fcolor_id(defcolor_special_character));
@@ -661,11 +671,13 @@ git_deck_diff_color(String_Const_u8 line, b32 header, b32 in_diff, ARGB_Color fa
     return(color);
 }
 
-// A faint green band behind an added line.
+// Tint both sides of a diff without tinting the file headers.
 function void
 git_deck_diff_band(Application_Links *app, String_Const_u8 line, Rect_f32 row){
-    if (line.size > 0 && line.str[0] == '+' && !git_starts_with(line, "+++")){
-        draw_rectangle(app, row, 0.f, argb_with_alpha(fcolor_resolve(fcolor_id(defcolor_text_default)), 0.07f));
+    if (line.size > 0 && (line.str[0] == '+' || line.str[0] == '-') &&
+        !git_starts_with(line, "+++") && !git_starts_with(line, "---")){
+        ARGB_Color ink = line.str[0] == '+' ? git_color_staged() : git_color_unstaged();
+        draw_rectangle(app, row, 0.f, argb_with_alpha(ink, 0.09f));
     }
 }
 
@@ -674,9 +686,6 @@ git_draw_text(Application_Links *app, Face_ID face, f32 x, f32 y, f32 cell_w, i3
               String_Const_u8 text, ARGB_Color color){
     if (max_cols <= 0 || text.size == 0){
         return(0);
-    }
-    if (git_ink_override != 0){
-        color = git_ink_override;
     }
     i32 cols = 0;
     u64 end = 0;
@@ -745,6 +754,19 @@ git_draw_file_row(Application_Links *app, Face_ID face, Git_File *file, b32 in_c
     String_Const_u8 path = file->path;
     if (file->orig.size > 0){
         path = push_u8_stringf(scratch, "%.*s -> %.*s", string_expand(file->orig), string_expand(file->path));
+    }
+    // Keep the file name at the trailing end of a long path, counting UTF-8 columns as git_draw_text does.
+    if (command_deck_chrome() && cols > 8 && path.size > (u64)(cols - 3)){
+        u64 start = path.size;
+        for (i32 left = cols - 6; left > 0 && start > 0; left -= 1){
+            start -= 1;
+            while (start > 0 && (path.str[start] & 0xc0) == 0x80){
+                start -= 1;
+            }
+        }
+        if (start > 3){
+            path = push_u8_stringf(scratch, "...%.*s", string_expand(string_skip(path, start)));
+        }
     }
     ARGB_Color path_color = text;
     if (!in_commit){
@@ -844,7 +866,8 @@ git_draw_box_row(Application_Links *app, Git_Panel *panel, Face_ID face, i32 box
             }
             pieces[n++] = {commit->short_hash, git_is_copied(panel, commit) ? git_color_title() : (commit->parent_count > 1) ? git_color_unstaged() : git_color_hash()};
             pieces[n++] = {string_u8_litexpr(" "), text};
-            if (commit->refs.size > 0){
+            if (commit->refs.size > 0 && (!command_deck_chrome() ||
+                (i32)(commit->graph.size + commit->short_hash.size + commit->refs.size) + 16 < cols)){
                 pieces[n++] = {push_u8_stringf(scratch, "(%.*s) ", string_expand(commit->refs)), git_color_staged()};
             }
             pieces[n++] = {commit->subject, text};
@@ -863,15 +886,13 @@ git_draw_box_row(Application_Links *app, Git_Panel *panel, Face_ID face, i32 box
     }
 }
 
-// The command deck box title: the number and name as a thin tag on the top border (filled while the box has the
-// focus), and the position and filter as a label on the right of the border.
+// The section shortcut, title and position share a single header row.
 function void
-git_deck_draw_title(Application_Links *app, Git_Panel *panel, Face_ID code_face, Rect_f32 rect, f32 border_y,
+git_deck_draw_title(Application_Links *app, Git_Panel *panel, Face_ID code_face, Rect_f32 bar,
                     f32 cell_w, i32 box, b32 focused){
     Scratch_Block scratch(app);
     Face_ID face = ui_face(code_face);
-    ARGB_Color amber = fcolor_resolve(fcolor_id(defcolor_base));
-    ARGB_Color ground = fcolor_resolve(fcolor_id(defcolor_back));
+    ARGB_Color ink = finalize_color(focused ? defcolor_base : defcolor_pop2, 0);
     String_Const_u8 name = {};
     String_Const_u8 count = {};
     if (box == GIT_BOX_MAIN){
@@ -885,6 +906,9 @@ git_deck_draw_title(Application_Links *app, Git_Panel *panel, Face_ID code_face,
         else{
             local_const char *main_names[] = {"STATUS", "DIFF", "LOG", "COMMIT", "STASH"};
             name = SCu8(main_names[clamp(0, panel->focus, 4)]);
+            if (panel->focus == 1 && !panel->files_tab && panel->cursor[1] < panel->git.file_count){
+                count = panel->git.files[panel->cursor[1]].path;
+            }
         }
     }
     else if (box == GIT_BOX_LOG){
@@ -898,39 +922,25 @@ git_deck_draw_title(Application_Links *app, Git_Panel *panel, Face_ID code_face,
         else if (box == 1 && panel->files_tab != 0){
             box_name = (char*)"Submodules";
         }
-        name = string_mod_upper(push_u8_stringf(scratch, "%d \xC2\xB7 %s", box + 1, box_name));
+        name = string_mod_upper(push_u8_stringf(scratch, "%d    %s", box + 1, box_name));
         i32 n = git_box_count(panel, box);
-        if (box >= 1 && n > 0){
-            // Two spaces: one of the interface face is too thin to part the words.
-            count = push_u8_stringf(scratch, "%d  OF  %d", panel->cursor[box] + 1, n);
+        if (box >= 1){
+            count = n ? push_u8_stringf(scratch, "%d / %d", panel->cursor[box] + 1, n) : string_u8_litexpr("0");
         }
         if (panel->filter[box][0] != 0 && !(box == 3 && panel->in_commit)){
             count = push_u8_stringf(scratch, "/%s  %.*s", panel->filter[box], string_expand(count));
         }
     }
 
-    // The tag is as tall as the title row, so it covers no row of the box: a thin frame around the name.
-    f32 h = get_face_metrics(app, face).line_height;
-    f32 cell_h = (border_y - rect.y0)*2.f;
-    f32 pad = 4.f;
-    Rect_f32 tag = Rf32(rect.x0 + cell_w, rect.y0, rect.x0 + cell_w + get_string_advance(app, face, name) + pad*2.f + 2.f,
-                        rect.y0 + cell_h);
-    f32 ty = f32_round32(rect.y0 + (cell_h - h)*0.5f);
+    draw_rectangle_fcolor(app, bar, 0.f, fcolor_id(defcolor_bar));
     if (focused){
-        draw_rectangle(app, tag, 2.f, amber);
+        draw_rectangle(app, bar, 0.f, argb_with_alpha(ink, 0.09f));
+        draw_rectangle(app, Rf32(bar.x0, bar.y0, bar.x0 + 3.f, bar.y1), 0.f, ink);
     }
-    else{
-        draw_deck_frame(app, tag, 2.f, 1.f, amber, ground);
-    }
-    draw_string_oriented(app, face, focused ? ground : amber, name, V2f32(tag.x0 + 1.f + pad, ty), 0, V2f32(1.f, 0.f));
-    if (count.size > 0){
-        f32 w = get_string_advance(app, face, count);
-        f32 x = rect.x1 - cell_w*2.f - w;
-        if (x > tag.x1 + cell_w){
-            draw_rectangle(app, Rf32(x - 4.f, ty, x + w + 4.f, ty + h), 0.f, ground);
-            draw_string_oriented(app, face, focused ? amber : argb_with_alpha(amber, 0.7f), count, V2f32(x, ty), 0,
-                                 V2f32(1.f, 0.f));
-        }
+    f32 x = deck_text(app, face, bar, bar.x0 + cell_w + 2.f, name, ink);
+    f32 right = bar.x1 - cell_w - get_string_advance(app, face, count);
+    if (count.size && right > x + cell_w){
+        deck_text(app, face, bar, right, count, focused ? ink : finalize_color(defcolor_comment, 0));
     }
 }
 
@@ -952,18 +962,13 @@ git_draw_box(Application_Links *app, Git_Panel *panel, Face_ID face, Face_Metric
     }
     Rect_f32 clip_prev = draw_set_clip(app, rect);
 
-    // The command deck: 1px amber frames at 30% (the focused box 2px at full amber), the box's name as a tag on the
-    // top border and its counts as a label on the right of the border. The selection is filled green.
     b32 deck = command_deck_chrome();
-    b32 workspace = workspace_chrome_enabled() && !deck;
-    ARGB_Color ground = fcolor_resolve(fcolor_id(defcolor_back));
-    ARGB_Color green = fcolor_resolve(fcolor_id(defcolor_text_default));
+    b32 workspace = workspace_chrome_enabled();
     Rect_f32 frame = Rf32(rect.x0 + 1.f, rect.y0 + cell_h*0.5f, rect.x1 - 1.f, rect.y1 - 1.f);
     if (deck){
-        if (rows > 1){
-            ARGB_Color amber = fcolor_resolve(fcolor_id(defcolor_base));
-            draw_deck_frame(app, frame, 2.f, focused ? 2.f : 1.f, focused ? amber : argb_with_alpha(amber, 0.3f), ground);
-        }
+        Rect_f32 header = Rf32(rect.x0, rect.y0, rect.x1, rect.y0 + cell_h);
+        git_deck_draw_title(app, panel, face, header, cell_w, box, focused);
+        draw_rectangle_fcolor(app, Rf32(rect.x1 - 1.f, rect.y0, rect.x1, rect.y1), 0.f, fcolor_id(defcolor_margin));
     }
     else if (workspace){
         Rect_f32 header = Rf32(rect.x0 + 1.f, rect.y0 + 1.f, rect.x1 - 1.f, rect.y0 + cell_h);
@@ -974,50 +979,47 @@ git_draw_box(Application_Links *app, Git_Panel *panel, Face_ID face, Face_Metric
     else if (rows > 1){
         git_draw_frame(app, frame, line_color);
     }
-    Scratch_Block scratch(app);
-    String_Const_u8 title;
-    if (box == GIT_BOX_MAIN){
-        title = panel->show_help ? string_u8_litexpr("Help") : string_u8_litexpr("Main");
-        if (panel->staging){
-            title = push_u8_stringf(scratch, "Stage lines: %s (%s)", panel->s_path, panel->sdiff.staged ? "staged, space unstages" : "unstaged, space stages");
-        }
-        else if (!panel->show_help){
-            switch (panel->focus){
-                case 0: title = string_u8_litexpr("Status"); break;
-                case 1: title = string_u8_litexpr("Diff"); break;
-                case 2: title = string_u8_litexpr("Log"); break;
-                case 3: title = string_u8_litexpr("Commit"); break;
-                case 4: title = string_u8_litexpr("Stash"); break;
+    if (!deck){
+        Scratch_Block scratch(app);
+        String_Const_u8 title;
+        if (box == GIT_BOX_MAIN){
+            title = panel->show_help ? string_u8_litexpr("Help") : string_u8_litexpr("Main");
+            if (panel->staging){
+                title = push_u8_stringf(scratch, "Stage lines: %s (%s)", panel->s_path, panel->sdiff.staged ? "staged, space unstages" : "unstaged, space stages");
+            }
+            else if (!panel->show_help){
+                switch (panel->focus){
+                    case 0: title = string_u8_litexpr("Status"); break;
+                    case 1: title = string_u8_litexpr("Diff"); break;
+                    case 2: title = string_u8_litexpr("Log"); break;
+                    case 3: title = string_u8_litexpr("Commit"); break;
+                    case 4: title = string_u8_litexpr("Stash"); break;
+                }
             }
         }
-    }
-    else if (box == GIT_BOX_LOG){
-        title = string_u8_litexpr("Command log");
-    }
-    else{
-        i32 count = git_box_count(panel, box);
-        if (box >= 1 && count > 0){
-            char *name = (box == 3 && panel->in_commit) ? (char*)"Commit files" : git_box_names[box];
-            if (box == 2){
-                name = git_tab_names[panel->branch_tab];
-            }
-            else if (box == 1 && panel->files_tab != 0){
-                name = (char*)"Submodules";
-            }
-            title = push_u8_stringf(scratch, "[%d]-%s %d of %d", box + 1, name, panel->cursor[box] + 1, count);
+        else if (box == GIT_BOX_LOG){
+            title = string_u8_litexpr("Command log");
         }
         else{
-            title = push_u8_stringf(scratch, "[%d]-%s", box + 1, (box == 2) ? git_tab_names[panel->branch_tab] : (box == 1 && panel->files_tab != 0) ? (char*)"Submodules" : git_box_names[box]);
-        }
-        if (panel->filter[box][0] != 0 && !(box == 3 && panel->in_commit)){
-            title = push_u8_stringf(scratch, "%.*s  /%s", string_expand(title), panel->filter[box]);
-        }
+            i32 count = git_box_count(panel, box);
+            if (box >= 1 && count > 0){
+                char *name = (box == 3 && panel->in_commit) ? (char*)"Commit files" : git_box_names[box];
+                if (box == 2){
+                    name = git_tab_names[panel->branch_tab];
+                }
+                else if (box == 1 && panel->files_tab != 0){
+                    name = (char*)"Submodules";
+                }
+                title = push_u8_stringf(scratch, "[%d]-%s %d of %d", box + 1, name, panel->cursor[box] + 1, count);
+            }
+            else{
+                title = push_u8_stringf(scratch, "[%d]-%s", box + 1, (box == 2) ? git_tab_names[panel->branch_tab] : (box == 1 && panel->files_tab != 0) ? (char*)"Submodules" : git_box_names[box]);
+            }
+            if (panel->filter[box][0] != 0 && !(box == 3 && panel->in_commit)){
+                title = push_u8_stringf(scratch, "%.*s  /%s", string_expand(title), panel->filter[box]);
+            }
 
-    }
-    if (deck){
-        git_deck_draw_title(app, panel, face, rect, frame.y0, cell_w, box, focused);
-    }
-    else{
+        }
         String_Const_u8 label = push_u8_stringf(scratch, " %.*s ", string_expand(title));
         i32 label_cols = (i32)label.size;
         label_cols = Min(label_cols, cols - 2);
@@ -1034,9 +1036,9 @@ git_draw_box(Application_Links *app, Git_Panel *panel, Face_ID face, Face_Metric
         draw_set_clip(app, clip_prev);
         return;
     }
-    f32 x = rect.x0 + cell_w*0.5f;
+    f32 x = rect.x0 + cell_w*(deck ? 1.f : 0.5f);
     f32 y0 = rect.y0 + cell_h;
-    i32 text_cols = Max(0, cols - 1);
+    i32 text_cols = Max(0, cols - (deck ? 2 : 1));
     Rect_f32 content = Rf32(rect.x0 + 2.f, y0, rect.x1 - 2.f, rect.y1);
     draw_set_clip(app, content);
 
@@ -1060,17 +1062,11 @@ git_draw_box(Application_Links *app, Git_Panel *panel, Face_ID face, Face_Metric
             f32 y = y0 + r*cell_h;
             Rect_f32 row = Rf32(rect.x0 + 2.f, y, rect.x1 - 2.f, y + cell_h);
             String_Const_u8 line = diff->lines[i];
-            if (deck && i == panel->s_cursor){
-                draw_rectangle(app, row, 0.f, green);
-                git_ink_override = ground;
-            }
-            else if (deck){
+            if (deck){
                 git_deck_diff_band(app, line, row);
             }
             if (i == panel->s_cursor){
-                if (!deck){
-                    git_draw_row_background(app, row, true);
-                }
+                git_draw_row_background(app, row, true);
                 if (workspace){
                     draw_selection_chevron(app, V2f32(x + cell_w*0.5f, y + cell_h*0.5f), fcolor_id(defcolor_pop1));
                 }
@@ -1094,7 +1090,6 @@ git_draw_box(Application_Links *app, Git_Panel *panel, Face_ID face, Face_Metric
             }
             i32 gutter = workspace ? 1 : 0;
             git_draw_text(app, face, x + gutter*cell_w, y, cell_w, text_cols - gutter, line, color);
-            git_ink_override = 0;
         }
         draw_set_clip(app, clip_prev);
         return;
@@ -1190,21 +1185,7 @@ git_draw_box(Application_Links *app, Git_Panel *panel, Face_ID face, Face_Metric
             break;
         }
         f32 y = y0 + r*cell_h;
-        if (deck){
-            Rect_f32 row = Rf32(rect.x0 + 3.f, y, rect.x1 - 3.f, y + cell_h);
-            if (index == cursor && focused){
-                draw_rectangle(app, row, 0.f, green);
-                git_ink_override = ground;
-            }
-            else if (index == cursor){
-                draw_rectangle_fcolor(app, row, 0.f, fcolor_id(defcolor_list_item_hover));
-            }
-            if (r > 0 && index != cursor && index - 1 != cursor){
-                draw_rectangle(app, Rf32(row.x0, y, row.x1, y + 1.f), 0.f,
-                               argb_with_alpha(fcolor_resolve(fcolor_id(defcolor_special_character)), 0.25f));
-            }
-        }
-        else if (index == cursor){
+        if (index == cursor){
             git_draw_row_background(app, Rf32(rect.x0 + 2.f, y, rect.x1 - 2.f, y + cell_h), focused);
             if (workspace){
                 draw_selection_chevron(app, V2f32(x + cell_w*0.5f, y + cell_h*0.5f),
@@ -1212,7 +1193,6 @@ git_draw_box(Application_Links *app, Git_Panel *panel, Face_ID face, Face_Metric
             }
         }
         git_draw_box_row(app, panel, face, box, index, x + gutter*cell_w, y, cell_w, text_cols - gutter);
-        git_ink_override = 0;
     }
     draw_set_clip(app, clip_prev);
 }
@@ -1430,6 +1410,9 @@ function void
 git_render(Application_Links *app, Git_Panel *panel, View_ID view_id, Face_ID face_id,
            Rect_f32 region, b32 is_active_view){
     Face_Metrics metrics = get_face_metrics(app, face_id);
+    if (command_deck_chrome()){
+        metrics.line_height = Max(metrics.line_height, ui_line_height(app, face_id)) + 3.f;
+    }
     f32 cell_w = metrics.space_advance;
     f32 cell_h = metrics.line_height;
     if (cell_w < 1.f || cell_h < 1.f){

@@ -162,6 +162,15 @@ default_tick(Application_Links *app, Frame_Info frame_info){
     }
 }
 
+// Use the same inset for drawing and mapping mouse positions into the text.
+function Rect_f32
+inset_editor_content(Rect_f32 region, f32 line_height){
+    if (command_deck_chrome()){
+        region.y0 += Min(Max(0.f, rect_height(region) - line_height), theme_style_f32(style_bar_padding, 0, 16)*0.5f);
+    }
+    return(region);
+}
+
 function Rect_f32
 default_buffer_region(Application_Links *app, View_ID view_id, Rect_f32 region){
     Buffer_ID buffer = view_get_buffer(app, view_id, Access_Always);
@@ -202,6 +211,7 @@ default_buffer_region(Application_Links *app, View_ID view_id, Rect_f32 region){
         region = pair.min;
     }
 
+    region = inset_editor_content(region, line_height);
     b32 show_line_number_margins = def_get_config_b32(vars_save_string_lit("show_line_number_margins"));
     if (show_line_number_margins){
         Rect_f32_Pair pair = layout_line_number_margin(app, buffer, region, digit_advance);
@@ -405,6 +415,12 @@ default_render_view(Application_Links *app, Frame_Info frame_info, View_ID view_
 
     Agent_Session *agent = agent_session_from_buffer(buffer);
     if (agent != 0){
+        if (command_deck_chrome()){
+            f32 pad = theme_style_f32(style_bar_padding, 0, 16)*0.5f;
+            if (rect_width(region) > 2.f*(pad + face_metrics.space_advance) && rect_height(region) > 2.f*pad + line_height){
+                region = rect_inner(region, pad);
+            }
+        }
         agent_render(app, agent, view_id, face_id, region, is_active_view);
         draw_set_clip(app, prev_clip);
         return;
@@ -417,6 +433,7 @@ default_render_view(Application_Links *app, Frame_Info frame_info, View_ID view_
         return;
     }
 
+    region = inset_editor_content(region, line_height);
     b32 show_line_number_margins = def_get_config_b32(vars_save_string_lit("show_line_number_margins"));
     Rect_f32 line_number_rect = {};
     if (show_line_number_margins){
