@@ -1,0 +1,263 @@
+use super::{Panel, Question, TITLES};
+use fiveed_config::Config;
+use fiveed_render::{Rect, Renderer};
+
+const HELP: &str = "GIT   /   KEYS
+1–5  Select a list     Tab  Next list
+j k  Move              /  Filter
+R    Refresh           q  Close
+f    Fetch    p  Pull    P  Push
+
+FILES
+Space  Stage or unstage    a  All
+Enter  Choose lines    v  Range
+[ ]    Next or previous hunk
+a      Hunk mode       Tab  Switch side
+c      Commit          A  Amend
+s      Stash           e  Edit
+
+BRANCHES
+Space  Switch          n  New
+R      Rename          d  Delete
+
+COMMITS
+n      Branch here     t  Revert
+
+STASH
+Space  Apply     g  Pop     d  Drop";
+
+#[derive(Default)]
+pub(super) struct Geometry {
+    boxes: Vec<(usize, Rect, usize)>,
+    preview: Option<Rect>,
+    step: i32,
+}
+fn inside(r: Rect, x: i32, y: i32) -> bool {
+    x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h
+}
+impl Panel {
+    pub(crate) fn pointer(&mut self, x: i32, y: i32, wheel: Option<isize>) {
+        if self.prompt.is_some() || self.writing.is_some() || self.stage.is_some() {
+            return;
+        }
+        if self.geometry.preview.is_some_and(|r| inside(r, x, y)) {
+            self.scroll = self
+                .scroll
+                .saturating_add_signed(-wheel.unwrap_or(0))
+                .min(self.lines.len().saturating_sub(1));
+            return;
+        }
+        for &(tab, rect, first) in &self.geometry.boxes {
+            if inside(rect, x, y) {
+                self.tab = tab;
+                if let Some(delta) = wheel {
+                    self.move_by(-delta)
+                } else {
+                    let row = (y - rect.y) / self.geometry.step;
+                    let list = &mut self.lists[tab];
+                    if row > 0 && first + row as usize <= list.rows.len() {
+                        list.cursor = first + row as usize - 1
+                    }
+                    self.select()
+                }
+                break;
+            }
+        }
+    }
+    pub(crate) fn draw(&mut self, r: &mut Renderer, w: i32, h: i32, theme: &Config) {
+        let bg = theme.number("defcolor_back").unwrap_or(0xff0d1215);
+        let bar = theme.number("defcolor_bar").unwrap_or(0xff151d21);
+        let ink = theme.number("defcolor_text_default").unwrap_or(0xffd6e8e3);
+        let accent = theme.number("defcolor_base").unwrap_or(0xffffb454);
+        let pop = theme.number("defcolor_pop1").unwrap_or(0xff62e5b2);
+        let select = theme.number("defcolor_highlight").unwrap_or(0xff245447);
+        let red = 0xffff827a;
+        let step = r.height + 3;
+        let width = w * self.width / 100;
+        let x = w - width;
+        let y = 43;
+        let top = y + step + 12;
+        let foot = h - 2 * step - 14;
+        let height = (foot - top).max(1);
+        let narrow = width < 80 * r.cell || height < 10 * step;
+        let left = if narrow { width } else { width * 37 / 100 };
+        let clip = r.clip;
+        r.clip = Rect::new(x, y, width, h - y);
+        r.rect(r.clip, bg);
+        r.rect(Rect::new(x, y, 2, h - y), accent);
+        r.rect(Rect::new(x + 2, y, width - 2, step + 10), bar);
+        r.text(x + 12, y + 5, "GIT", accent, false);
+        r.text(
+            x + 12 + 5 * r.cell,
+            y + 5,
+            &self.dir.display().to_string(),
+            ink,
+            false,
+        );
+        self.geometry = Geometry {
+            step,
+            ..Default::default()
+        };
+        let mut row_y = top;
+        let extra = (height / step - 10).max(0);
+        for (i, title) in TITLES.iter().enumerate() {
+            let active = i == self.tab;
+            if narrow && !active {
+                continue;
+            }
+            let list = &self.lists[i];
+            let rows = if narrow {
+                (height / step / 3).max(2)
+            } else if active {
+                2 + extra - extra / 3
+            } else if i == 3 || (self.tab == 3 && i == 1) {
+                2 + extra / 3
+            } else {
+                2
+            };
+            let rect = Rect::new(x + 3, row_y, left - 5, rows * step);
+            let first = (list.cursor + 1).saturating_sub(rows as usize - 1);
+            self.geometry.boxes.push((i, rect, first));
+            r.clip = rect;
+            r.rect(
+                Rect::new(x + 3, row_y, left - 5, step),
+                if active { select } else { bar },
+            );
+            let label = format!("{}  {}  {}  {}", i + 1, title, list.rows.len(), list.filter);
+            r.text(
+                x + 11,
+                row_y,
+                &label,
+                if active { accent } else { pop },
+                false,
+            );
+            if let Some(state) = &self.state {
+                for (n, &index) in list
+                    .rows
+                    .iter()
+                    .enumerate()
+                    .skip(first)
+                    .take(rows as usize - 1)
+                {
+                    let row = &state.lists[i][index];
+                    let yy = row_y + step * (1 + (n - first) as i32);
+                    if active && list.cursor == n {
+                        r.rect(Rect::new(x + 3, yy, left - 5, step), bar);
+                        r.rect(Rect::new(x + 3, yy, 3, step), accent)
+                    }
+                    let color = match &row.item {
+                        fiveed_git::Item::File(c) if c.status.contains(&b'U') => accent,
+                        fiveed_git::Item::File(c) if !c.fully_staged() => red,
+                        fiveed_git::Item::File(_) => pop,
+                        fiveed_git::Item::Branch(_) if row.label.starts_with('*') => pop,
+                        _ => ink,
+                    };
+                    r.text(x + 11, yy, &row.label, color, false);
+                }
+            }
+            row_y += rows * step;
+        }
+        let pane = if narrow {
+            Rect::new(x + 4, row_y, width - 4, (foot - row_y).max(1))
+        } else {
+            Rect::new(x + left, top, width - left, height)
+        };
+        self.geometry.preview = Some(pane);
+        r.clip = pane;
+        let visible = (pane.h / step).max(1) as usize;
+        if let Some(s) = &self.stage {
+            self.scroll = self
+                .scroll
+                .min(s.line)
+                .max((s.line + 1).saturating_sub(visible))
+        }
+        if self.help {
+            for (i, line) in HELP.lines().enumerate() {
+                r.text(pane.x + 9, pane.y + i as i32 * step, line, ink, false);
+            }
+        } else {
+            for (i, line) in self
+                .lines
+                .iter()
+                .enumerate()
+                .skip(self.scroll)
+                .take(visible)
+            {
+                let yy = pane.y + step * (i - self.scroll) as i32;
+                if self
+                    .stage
+                    .as_ref()
+                    .is_some_and(|s| s.selection().contains(&i))
+                {
+                    r.rect(Rect::new(pane.x, yy, pane.w, step), select)
+                }
+                let color = match line.as_bytes().first() {
+                    Some(b'+') => pop,
+                    Some(b'-') => red,
+                    Some(b'@') => accent,
+                    _ => ink,
+                };
+                r.text(pane.x + 9, yy, line, color, false);
+            }
+        }
+        r.clip = Rect::new(x + 3, y, width - 3, h - y);
+        r.rect(Rect::new(x + 3, foot, width - 3, h - foot), bar);
+        let status = if self.writing.is_some() {
+            "Running Git command…"
+        } else if self.reading.is_some() {
+            "Reading repository…"
+        } else if self.loading.is_some() {
+            "Reading selection…"
+        } else {
+            self.log.lines().next().unwrap_or("")
+        };
+        r.text(x + 12, foot + 5, status, accent, false);
+        let hint = if let Some(s) = &self.stage {
+            if s.staged {
+                "UNSTAGE   Space apply   a hunk   v range   Tab side   Esc back"
+            } else {
+                "STAGE   Space apply   a hunk   v range   Tab side   Esc back"
+            }
+        } else {
+            "Tab lists   / filter   R refresh   ? keys   q close"
+        };
+        r.text(x + 12, foot + 5 + step, hint, pop, false);
+        if let Some(q) = &self.prompt {
+            let title = match &q.kind {
+                Question::Commit => "Commit   /   Tab description    Ctrl+Enter commit",
+                Question::Branch(_) => "New branch",
+                Question::Rename(_) => "Rename branch",
+                Question::Filter => "Filter",
+                Question::Stash => "Stash message",
+                Question::Confirm(msg, _) => msg,
+            };
+            let rows = if matches!(q.kind, Question::Commit) {
+                7
+            } else {
+                2
+            };
+            let yy = foot - step * rows - 20;
+            r.rect(Rect::new(x, yy, width, step * rows + 18), bar);
+            r.rect(Rect::new(x, yy, width, 2), accent);
+            r.text(x + 12, yy + 7, title, accent, false);
+            if matches!(q.kind, Question::Confirm(..)) {
+                r.text(x + 12, yy + 7 + step, "Y confirm    N cancel", ink, false);
+            } else {
+                let end = r.text(x + 12, yy + 7 + step, &q.text, ink, false);
+                if q.multiline {
+                    let lines = q.description.split('\n').collect::<Vec<_>>();
+                    for (i, line) in lines.iter().skip(lines.len().saturating_sub(4)).enumerate() {
+                        let y = yy + 7 + step * (3 + i as i32);
+                        let end = r.text(x + 12, y, line, ink, false);
+                        if i + 1 == lines.len().min(4) {
+                            r.rect(Rect::new(end, y, 2, step), accent)
+                        }
+                    }
+                } else {
+                    r.rect(Rect::new(end, yy + 7 + step, 2, step), accent)
+                }
+            }
+        }
+        r.clip = clip;
+    }
+}

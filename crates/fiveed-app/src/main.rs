@@ -88,16 +88,17 @@ impl ApplicationHandler for App {
             }
             self.poll_at = Instant::now() + Duration::from_millis(250);
         }
-        if (self.editor.poll_build() | self.editor.poll_agents())
+        if (self.editor.poll_build() | self.editor.poll_agents() | self.editor.poll_git())
             && let Some(f) = &self.frame
         {
             f.display.window().request_redraw()
         }
-        let deadline = if self.editor.building() || self.editor.running_agent() {
-            self.poll_at.min(Instant::now() + Duration::from_millis(16))
-        } else {
-            self.poll_at
-        };
+        let deadline =
+            if self.editor.building() || self.editor.running_agent() || self.editor.git_busy() {
+                self.poll_at.min(Instant::now() + Duration::from_millis(16))
+            } else {
+                self.poll_at
+            };
         events.set_control_flow(ControlFlow::WaitUntil(deadline))
     }
     fn window_event(&mut self, events: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
@@ -130,6 +131,13 @@ impl ApplicationHandler for App {
                         p.y as f32 / f.renderer.height as f32
                     }
                 };
+                if self
+                    .editor
+                    .scroll_git(self.mouse.0, self.mouse.1, lines.round() as isize)
+                {
+                    f.display.window().request_redraw();
+                    return;
+                }
                 self.editor.scroll_agent(
                     self.mouse.0 >= size.width as i32 / 2,
                     lines.round() as isize,

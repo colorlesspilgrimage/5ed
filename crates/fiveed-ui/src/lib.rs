@@ -3,6 +3,7 @@ mod agents;
 mod build;
 mod draw;
 mod follow;
+mod git;
 use Command::*;
 use fiveed_config::{Bindings, COMMANDS, Command, Config, SHIFT};
 use fiveed_core::{Buffer, Document, Edit, View};
@@ -74,6 +75,7 @@ impl Prompt {
     }
 }
 pub struct Editor {
+    git: Option<git::Panel>,
     agents: agents::Agents,
     replay: Option<follow::Replay>,
     build: build::Builds,
@@ -103,6 +105,7 @@ impl Editor {
         messages.buffer = Buffer::new(log.as_bytes().to_vec());
         Self {
             build: build::Builds::new(cfg),
+            git: None,
             agents: agents::Agents::new(cfg),
             replay: None,
             worker: Worker::spawn(),
@@ -260,6 +263,9 @@ impl Editor {
         }
     }
     pub fn close(&mut self) {
+        if let Some(g) = &mut self.git {
+            g.focus = false;
+        }
         if self.files.iter().any(|f| f.doc.buffer.is_dirty()) {
             self.ask(Exit5ed)
         } else {
@@ -284,6 +290,9 @@ impl Editor {
     }
 
     pub fn input(&mut self, key: &str, mods: u8, text: Option<&str>) {
+        if self.prompt.is_none() && self.git_input(key, mods, text) {
+            return;
+        }
         self.message.clear();
         if let Some(mut q) = self.prompt.take() {
             if q.cmd == ProjectFkeyCommand {
@@ -481,6 +490,10 @@ impl Editor {
 
     pub fn run(&mut self, cmd: Command) -> io::Result<()> {
         match cmd {
+            GitOpen => {
+                self.open_git();
+                return Ok(());
+            }
             AgentOpen1 => return self.open_agent(0),
             AgentOpen2 => return self.open_agent(1),
             AgentOpen3 => return self.open_agent(2),
@@ -679,6 +692,10 @@ impl Editor {
         Ok(())
     }
     pub fn click(&mut self, x: i32, y: i32, width: i32, cell: i32, height: i32) {
+        if let Some(g) = self.git.as_mut().filter(|g| g.focus) {
+            g.pointer(x, y, None);
+            return;
+        }
         if self.prompt.is_some() {
             return;
         }

@@ -133,3 +133,34 @@ quit
 printf 'editedx' | cmp - "$work/right.txt"
 test ! -d "/proc/$(cat "$work/session.pid")"
 echo "PASS: agent PTY, input, follow external edit, close and reap"
+
+git -C "$work" init -q -b main
+git -C "$work" config user.name "5ed tests"
+git -C "$work" config user.email tests@example.invalid
+git -C "$work" config commit.gpgsign false
+git -C "$work" config core.hooksPath /dev/null
+printf '*\n' > "$work/.git/info/exclude"
+git -C "$work" add -f -- left.txt
+git -C "$work" commit -qm before
+printf 'working tree\n' >> "$work/left.txt"
+start
+"$keys" alt+g
+sleep 0.8
+if [ -n "${FIVEED_GIT_SCREENSHOT:-}" ]; then grim "$FIVEED_GIT_SCREENSHOT"; fi
+"$keys" space
+for _ in {1..60}; do
+    if ! git -C "$work" diff --cached --quiet; then break; fi
+    sleep 0.1
+done
+git -C "$work" diff --cached --name-only | grep -qx left.txt
+sleep 0.5
+"$keys" c type:after Tab type:description ctrl+Return
+for _ in {1..60}; do
+    if [ "$(git -C "$work" log -1 --format=%s)" = after ]; then break; fi
+    sleep 0.1
+done
+test "$(git -C "$work" log -1 --format=%B)" = $'after\n\ndescription'
+git -C "$work" diff --exit-code HEAD
+"$keys" q
+quit
+echo "PASS: Git panel, stage, commit summary and body"
