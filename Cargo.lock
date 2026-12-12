@@ -325,12 +325,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "fiveed-syntax"
+version = "2.0.0-dev"
+
+[[package]]
 name = "fiveed-ui"
 version = "2.0.0-dev"
 dependencies = [
  "fiveed-config",
  "fiveed-core",
  "fiveed-render",
+ "fiveed-syntax",
 ]
 
 [[package]]

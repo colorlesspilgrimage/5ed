@@ -10,3 +10,4 @@ publish.workspace = true
 fiveed-core = { path = "../fiveed-core" }
 fiveed-config = { path = "../fiveed-config" }
 fiveed-render = { path = "../fiveed-render" }
+fiveed-syntax = {path="../fiveed-syntax"}

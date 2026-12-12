@@ -3,6 +3,7 @@ mod draw;
 use Command::*;
 use fiveed_config::{Bindings, COMMANDS, Command, Config, SHIFT};
 use fiveed_core::{Buffer, Document, Edit, View};
+use fiveed_syntax::index::{Index, Snapshot, Worker};
 use std::{io, ops::Range, path::Path};
 
 struct File {
@@ -11,6 +12,9 @@ struct File {
     label: String,
     readonly: bool,
     code: bool,
+    syntax: Index,
+    indexed: Option<u64>,
+    pending: bool,
 }
 impl File {
     fn new(doc: Document, label: &str, readonly: bool) -> Self {
@@ -20,6 +24,9 @@ impl File {
             label: label.to_string(),
             readonly,
             code: false,
+            syntax: Index::default(),
+            indexed: None,
+            pending: false,
         };
         file.refresh_name();
         file
@@ -65,6 +72,9 @@ impl Prompt {
 }
 pub struct Editor {
     files: Vec<File>,
+    worker: Worker,
+    jumps: Vec<(usize, usize)>,
+    extensions: String,
     panes: [Pane; 2],
     active: usize,
     prompt: Option<Prompt>,
@@ -86,6 +96,12 @@ impl Editor {
         let mut messages = Document::scratch();
         messages.buffer = Buffer::new(log.as_bytes().to_vec());
         Self {
+            worker: Worker::spawn(),
+            jumps: vec![],
+            extensions: cfg
+                .string("treat_as_code")
+                .unwrap_or(".cpp.c.h.hpp.cc")
+                .into(),
             files: vec![
                 File::new(Document::scratch(), "*scratch*", false),
                 File::new(messages, "*messages*", true),
@@ -122,7 +138,12 @@ impl Editor {
             i
         } else {
             let doc = Document::open(&path)?;
-            self.files.push(File::new(doc, "", false));
+            let mut file = File::new(doc, "", false);
+            file.code &= path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| self.extensions.split('.').any(|ext| e == ext));
+            self.files.push(file);
             self.files.len() - 1
         };
         if let Some(p) = pane {
@@ -151,7 +172,64 @@ impl Editor {
                 }
             }
         }
+        for (id, index) in self.worker.ready() {
+            let f = &mut self.files[id.file];
+            f.pending = false;
+            if f.doc.buffer.revision() == id.revision {
+                f.indexed = Some(id.revision);
+                f.syntax = index;
+                changed = true;
+            }
+        }
+        for (file, f) in self.files.iter_mut().enumerate() {
+            let revision = f.doc.buffer.revision();
+            if f.code && !f.pending && f.indexed != Some(revision) {
+                f.pending = self.worker.submit(
+                    Snapshot { file, revision },
+                    f.doc.buffer.bytes().into_owned(),
+                );
+                if !f.pending {
+                    break;
+                }
+            }
+        }
         changed
+    }
+
+    fn jump(&mut self, back: bool) {
+        let pane = self.active;
+        let id = self.panes[pane].file;
+        let f = &self.files[id];
+        let pos = f.views[pane].cursor;
+        let target = if back {
+            self.jumps.pop()
+        } else {
+            if f.indexed != Some(f.doc.buffer.revision()) {
+                return;
+            }
+            let Some(token) = f.syntax.at(pos) else {
+                return;
+            };
+            let name = f.doc.buffer.slice(token.at..token.end);
+            self.files.iter().enumerate().find_map(|(i, candidate)| {
+                if candidate.indexed != Some(candidate.doc.buffer.revision()) {
+                    return None;
+                }
+                candidate
+                    .syntax
+                    .symbols
+                    .iter()
+                    .find(|s| s.name == name.as_ref())
+                    .map(|s| (i, s.offset))
+            })
+        };
+        if let Some((file, at)) = target {
+            if !back {
+                self.jumps.push((id, pos))
+            }
+            self.show(pane, file);
+            self.files[file].views[pane].cursor = at.min(self.files[file].doc.buffer.len());
+        }
     }
     pub fn close(&mut self) {
         if self.files.iter().any(|f| f.doc.buffer.is_dirty()) {
@@ -300,6 +378,7 @@ impl Editor {
         let row = b.row(pos);
         let line = b.line(row);
         match cmd {
+            JumpToDefinitionAtCursor | JumpToLastPoint => self.jump(cmd == JumpToLastPoint),
             Exit5ed => self.close(),
             ChangeActivePanel | ChangeActivePanelBackwards => self.active = 1 - p,
             SwapPanels => {

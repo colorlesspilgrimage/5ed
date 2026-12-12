@@ -1,5 +1,6 @@
 use super::*;
 use fiveed_render::{Rect, Renderer};
+use fiveed_syntax::Category;
 pub(super) const CONTENT_Y: i32 = 86;
 pub(super) fn gutter(numbers: bool, b: &Buffer, cell: i32) -> i32 {
     if numbers {
@@ -50,6 +51,15 @@ impl Editor {
         };
         let bottom = footer - 28;
         self.rows = ((bottom - CONTENT_Y) / r.height).max(1) as usize;
+        let colors = [
+            (Category::Comment, "defcolor_comment"),
+            (Category::LiteralString, "defcolor_str_constant"),
+            (Category::Keyword, "defcolor_keyword"),
+            (Category::LiteralInteger, "defcolor_int_constant"),
+            (Category::LiteralFloat, "defcolor_float_constant"),
+            (Category::Preprocessor, "defcolor_preproc"),
+        ]
+        .map(|(kind, key)| (kind, self.theme.number(key).unwrap_or(ink)));
         for (i, pane) in self.panes.iter_mut().enumerate() {
             let active = i == self.active;
             let f = &self.files[pane.file];
@@ -115,6 +125,7 @@ impl Editor {
                     );
                 }
                 let line = b.line(n);
+                let mut token = f.syntax.tokens.partition_point(|t| t.end <= line.start);
                 let mut pos = position(b, n, pane.left, self.tab);
                 let mut at = column(b, line.start, pos, self.tab);
                 while at < pane.left + cols {
@@ -135,13 +146,25 @@ impl Editor {
                     if b.byte(pos) == Some(b'\t') {
                         at += self.tab - at % self.tab
                     } else {
+                        let mut foreground = ink;
+                        if f.indexed == Some(b.revision()) {
+                            while f.syntax.tokens.get(token).is_some_and(|t| t.end <= pos) {
+                                token += 1
+                            }
+                            if let Some(t) = f.syntax.tokens.get(token)
+                                && let Some((_, color)) =
+                                    colors.iter().find(|(k, _)| *k == t.kind.category())
+                            {
+                                foreground = *color
+                            }
+                        }
                         let bytes = b.slice(pos..next);
                         let glyph = std::str::from_utf8(&bytes).unwrap_or("�");
                         r.text(
                             left,
                             y,
                             glyph,
-                            if active && cursor { back } else { ink },
+                            if active && cursor { back } else { foreground },
                             false,
                         );
                         at += 1;
