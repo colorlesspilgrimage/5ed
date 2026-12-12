@@ -178,6 +178,10 @@ impl Editor {
                 let mut token = f.syntax.tokens.partition_point(|t| t.end <= line.start);
                 let mut pos = position(b, n, pane.left, self.tab);
                 let mut at = column(b, line.start, pos, self.tab);
+                // A shorter adjacent row can end before the horizontal viewport.
+                if at < pane.left {
+                    continue;
+                }
                 while at < pane.left + cols {
                     let left = x + offset + (at - pane.left) as i32 * r.cell;
                     let cursor = pos == v.cursor;
@@ -279,19 +283,32 @@ impl Editor {
                 r.flush();
                 return;
             }
-            let label = match q.cmd {
-                Exit5ed => "Unsaved changes. Type yes to discard all",
-                SaveToQuery => "Save as new file",
-                CommandLister => "Run command",
-                ProjectCommandLister => "Project command",
-                AgentOpen => "Run agent",
-                ExecuteAnyCli if self.build.shell_out.is_some() => "Shell command",
-                ExecuteAnyCli => "Output buffer",
-                Search => "Search",
-                ReverseSearch => "Search backwards",
-                GotoLine => "Go to line",
-                InteractiveSwitchBuffer => "Switch buffer",
-                _ => "Open file",
+            let replace_label;
+            let label = if let Some(state) = &self.replace {
+                let needle = String::from_utf8_lossy(&state.query);
+                replace_label = if let Some(text) = &state.replacement {
+                    format!("Y replace   N skip   Esc stop   {needle} → {text}")
+                } else if needle.is_empty() {
+                    "Replace".into()
+                } else {
+                    format!("Replace {needle} with")
+                };
+                &replace_label
+            } else {
+                match q.cmd {
+                    Exit5ed => "Unsaved changes. Type yes to discard all",
+                    SaveToQuery => "Save as new file",
+                    CommandLister => "Run command",
+                    ProjectCommandLister => "Project command",
+                    AgentOpen => "Run agent",
+                    ExecuteAnyCli if self.build.shell_out.is_some() => "Shell command",
+                    ExecuteAnyCli => "Output buffer",
+                    Search => "Search",
+                    ReverseSearch => "Search backwards",
+                    GotoLine => "Go to line",
+                    InteractiveSwitchBuffer => "Switch buffer",
+                    _ => "Open file",
+                }
             };
             r.text(
                 10,

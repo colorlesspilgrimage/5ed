@@ -1,0 +1,172 @@
+use super::*;
+
+pub(super) struct Replace {
+    file: usize,
+    revision: u64,
+    range: Range<usize>,
+    pub query: Vec<u8>,
+    pub replacement: Option<String>,
+}
+
+impl File {
+    pub(super) fn identifier(&self, p: usize) -> Range<usize> {
+        let b = &self.doc.buffer;
+        let pos = self.views[p].cursor;
+        let is_word = |i| {
+            b.byte(i)
+                .is_some_and(|c| c.is_ascii_alphanumeric() || c == b'_' || c >= 128)
+        };
+        let mut range = pos..pos;
+        while range.start > 0 && is_word(range.start - 1) {
+            range.start = b.prev(range.start)
+        }
+        while is_word(range.end) {
+            range.end = b.next(range.end)
+        }
+        range
+    }
+    fn replace_all(&mut self, range: Range<usize>, needle: &[u8], replacement: &[u8]) -> usize {
+        if self.readonly || needle.is_empty() {
+            return 0;
+        }
+        let mut edits = vec![];
+        let data = self.doc.buffer.slice(range.clone());
+        let mut offset = 0;
+        while let Some(found) = data[offset..]
+            .windows(needle.len())
+            .position(|s| s == needle)
+        {
+            let start = range.start + offset + found;
+            edits.push(Edit {
+                range: start..start + needle.len(),
+                text: replacement,
+            });
+            offset += found + needle.len()
+        }
+        let count = edits.len();
+        self.doc
+            .buffer
+            .edit(&edits, &mut self.views)
+            .expect("disjoint matches");
+        count
+    }
+}
+impl Editor {
+    pub(super) fn start_replace(&mut self, cmd: Command) -> io::Result<()> {
+        let p = self.active;
+        let f = self.file();
+        if f.readonly && cmd != ReplaceInAllBuffers {
+            return Err(io::Error::other("Read-only buffer"));
+        }
+        let b = &f.doc.buffer;
+        let v = f.views[p];
+        let selected = || {
+            v.selection()
+                .filter(|r| !r.is_empty())
+                .ok_or_else(|| io::Error::other("Select some text first"))
+        };
+        let range = match cmd {
+            QueryReplaceSelection | ReplaceInRange => selected()?,
+            QueryReplaceIdentifier => f.identifier(p),
+            QueryReplace => v.cursor..b.len(),
+            _ => 0..b.len(),
+        };
+        let query = if matches!(cmd, QueryReplaceSelection | QueryReplaceIdentifier) {
+            if range.is_empty() {
+                return Err(io::Error::other("No identifier here"));
+            }
+            b.slice(range.clone()).into_owned()
+        } else {
+            vec![]
+        };
+        self.replace = Some(Replace {
+            file: self.panes[p].file,
+            revision: b.revision(),
+            range,
+            query,
+            replacement: None,
+        });
+        self.ask(cmd);
+        Ok(())
+    }
+    pub(super) fn replace_input(&mut self, mut q: Prompt, key: &str, mods: u8, text: Option<&str>) {
+        let mut state = self.replace.take().unwrap();
+        let p = self.active;
+        if self.panes[p].file != state.file || self.buffer().revision() != state.revision {
+            self.message = "File changed. Replacement cancelled".into();
+            return;
+        }
+        if key == "Escape" {
+            return;
+        }
+        let mut from = state.range.start;
+        if let Some(replacement) = &state.replacement {
+            if mods != 0 {
+                return;
+            }
+            let f = &mut self.files[state.file];
+            if matches!(key, "Y" | "Return" | "Tab") {
+                f.change(p, state.range.clone(), replacement.as_bytes());
+                state.revision = f.doc.buffer.revision();
+                from += replacement.len();
+            } else {
+                from = state.range.end
+            }
+            f.views[p] = View {
+                cursor: from,
+                mark: None,
+            }
+        } else {
+            match key {
+                "Return" if state.query.is_empty() => {
+                    if q.input.is_empty() {
+                        return;
+                    }
+                    state.query = std::mem::take(&mut q.input).into_bytes();
+                }
+                "Return"
+                    if matches!(
+                        q.cmd,
+                        ReplaceInAllBuffers | ReplaceInBuffer | ReplaceInRange
+                    ) =>
+                {
+                    let mut count = 0;
+                    for (i, f) in self.files.iter_mut().enumerate() {
+                        let range = if q.cmd == ReplaceInAllBuffers {
+                            0..f.doc.buffer.len()
+                        } else if i == state.file {
+                            state.range.clone()
+                        } else {
+                            continue;
+                        };
+                        count += f.replace_all(range, &state.query, q.input.as_bytes())
+                    }
+                    self.message = format!("{count} replacements");
+                    return;
+                }
+                "Return" => state.replacement = Some(std::mem::take(&mut q.input)),
+                "Backspace" => {
+                    q.input.pop();
+                }
+                "V" if mods == fiveed_config::CONTROL => {
+                    q.input.push_str(&String::from_utf8_lossy(&self.clipboard))
+                }
+                _ if mods & !SHIFT == 0 => q.input.push_str(text.unwrap_or("")),
+                _ => (),
+            }
+        }
+        if state.replacement.is_some() {
+            let Some(at) = self.buffer().find(&state.query, from, false) else {
+                self.message = "No more matches".into();
+                return;
+            };
+            state.range = at..at + state.query.len();
+            self.files[state.file].views[p] = View {
+                cursor: at,
+                mark: Some(state.range.end),
+            };
+        }
+        self.prompt = Some(q);
+        self.replace = Some(state)
+    }
+}
