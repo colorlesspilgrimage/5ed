@@ -4,6 +4,7 @@ use fiveed_terminal::{Agent, Color, Terminal};
 use std::time::{Duration, Instant};
 
 pub(super) struct Agents {
+    pub pane: usize,
     pub definitions: Vec<Agent>,
     sessions: Vec<Terminal>,
     pub follow: bool,
@@ -11,8 +12,12 @@ pub(super) struct Agents {
     pub activity: Option<(String, Instant)>,
 }
 impl Agents {
+    pub fn destination(&self) -> usize {
+        usize::from(self.pane == 0)
+    }
     pub fn new(cfg: &Config) -> Self {
         Self {
+            pane: 1,
             definitions: Agent::configured(cfg),
             sessions: vec![],
             follow: cfg.flag("agent_follow_edits", false),
@@ -44,11 +49,11 @@ impl Editor {
     pub fn poll_agents(&mut self) -> bool {
         let mut changed = false;
         if let Some(r) = &mut self.replay {
-            if self.panes[0].file != r.file
+            if self.panes[self.agents.destination()].file != r.file
                 || self.files[r.file].doc.buffer.revision() != r.revision
                 || !self.agents.follow
                 || !self.agents.shown
-                || self.active != 1
+                || self.active != self.agents.pane
                 || !r.advance()
             {
                 self.replay = None
@@ -72,8 +77,8 @@ impl Editor {
         }
         changed
     }
-    pub fn scroll_agent(&mut self, right: bool, lines: isize) {
-        if right && let Some(term) = self.agents.current_mut() {
+    pub(super) fn scroll_agent(&mut self, lines: isize) {
+        if let Some(term) = self.agents.current_mut() {
             if term.screen().alternate_screen() {
                 for _ in 0..lines.unsigned_abs().min(12) {
                     let _ = term.input(if lines > 0 { "Up" } else { "Down" }, 0, None);
@@ -84,7 +89,7 @@ impl Editor {
         }
     }
     pub(super) fn agent_focused(&self) -> bool {
-        self.active == 1 && self.agents.current().is_some()
+        self.active == self.agents.pane && self.agents.current().is_some()
     }
     pub(super) fn open_agent(&mut self, index: usize) -> io::Result<()> {
         let spec = self
@@ -107,8 +112,11 @@ impl Editor {
                 .map_or(&self.build.directory, |p| &p.root);
             sessions.push(spec.spawn(cwd, self.rows as u16, self.cols as u16)?)
         }
+        if !self.agents.shown {
+            self.agents.pane = self.other()?;
+        }
         self.agents.shown = true;
-        self.active = 1;
+        self.active = self.agents.pane;
         Ok(())
     }
     pub(super) fn agent_command(&mut self, cmd: Command) -> io::Result<()> {
@@ -121,7 +129,7 @@ impl Editor {
                 self.agents.sessions.pop();
                 self.agents.shown = !self.agents.sessions.is_empty();
                 if !self.agents.shown {
-                    self.active = 0
+                    self.active = self.agents.destination()
                 }
             }
             AgentFollowToggle => self.agents.follow = !self.agents.follow,
@@ -177,7 +185,7 @@ pub(super) fn draw(
     let screen = t.screen();
     r.text(
         rect.x,
-        52,
+        rect.y - 34,
         &format!("*agent: {}*", t.name),
         if active { accent } else { ink },
         true,

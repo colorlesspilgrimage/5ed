@@ -124,6 +124,14 @@ impl ApplicationHandler for App {
             }
             WindowEvent::CursorMoved { position, .. } => {
                 self.mouse = (position.x as i32, position.y as i32);
+                if self.editor.drag(
+                    self.mouse.0,
+                    self.mouse.1,
+                    f.renderer.cell,
+                    f.renderer.height,
+                ) {
+                    window.request_redraw()
+                }
                 return;
             }
             WindowEvent::MouseWheel { delta, .. } => {
@@ -133,17 +141,8 @@ impl ApplicationHandler for App {
                         p.y as f32 / f.renderer.height as f32
                     }
                 };
-                if self
-                    .editor
-                    .scroll_git(self.mouse.0, self.mouse.1, lines.round() as isize)
-                {
-                    f.display.window().request_redraw();
-                    return;
-                }
-                self.editor.scroll_agent(
-                    self.mouse.0 >= size.width as i32 / 2,
-                    lines.round() as isize,
-                );
+                self.editor
+                    .wheel(self.mouse.0, self.mouse.1, lines.round() as isize);
             }
             WindowEvent::MouseInput {
                 state: ElementState::Pressed,
@@ -152,15 +151,20 @@ impl ApplicationHandler for App {
             } => self.editor.click(
                 self.mouse.0,
                 self.mouse.1,
-                size.width as i32,
                 f.renderer.cell,
                 f.renderer.height,
             ),
+            WindowEvent::MouseInput {
+                state: ElementState::Released,
+                button: MouseButton::Left,
+                ..
+            } => self.editor.end_drag(),
             WindowEvent::ModifiersChanged(m) => {
                 self.mods = m.state();
                 return;
             }
             WindowEvent::Focused(false) => {
+                self.editor.end_drag();
                 self.mods = ModifiersState::empty();
                 return;
             }
@@ -210,6 +214,14 @@ impl ApplicationHandler for App {
             }
             WindowEvent::Ime(Ime::Commit(s)) => self.editor.input("", 0, Some(&s)),
             _ => return,
+        }
+        if std::mem::take(&mut self.editor.toggle_fullscreen) {
+            window.set_fullscreen(
+                window
+                    .fullscreen()
+                    .is_none()
+                    .then_some(Fullscreen::Borderless(None)),
+            )
         }
         if self.editor.quit {
             events.exit()
@@ -304,6 +316,12 @@ fn run() -> Result<()> {
         size.or(cfg.number("ui_font_size")).unwrap_or(15),
     );
     let mut log = format!("Welcome to 5ed {}\n\n", env!("CARGO_PKG_VERSION"));
+    if cfg
+        .string("mode")
+        .is_some_and(|m| !matches!(m, "notepad-like" | "5ed"))
+    {
+        log.push_str("Unknown mode.\n")
+    }
     for e in errors {
         log.push_str(&format!("{e}\n"))
     }

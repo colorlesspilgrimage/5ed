@@ -1,7 +1,6 @@
 use super::*;
 use fiveed_render::{Rect, Renderer};
 use fiveed_syntax::Category;
-pub(super) const CONTENT_Y: i32 = 86;
 pub(super) fn gutter(numbers: bool, b: &Buffer, cell: i32) -> i32 {
     if numbers {
         (b.line_count().ilog10() as i32 + 1).max(2) * cell + 34
@@ -27,6 +26,7 @@ impl Editor {
             .theme
             .number("defcolor_line_numbers_text")
             .unwrap_or(0xff71868c);
+        let selected_ink = self.theme.number("defcolor_at_highlight").unwrap_or(ink);
         let accent = self.theme.number("defcolor_base").unwrap_or(0xffffb454);
         let pop = self.theme.number("defcolor_pop1").unwrap_or(0xff62e5b2);
         let select = self
@@ -46,7 +46,8 @@ impl Editor {
             w - 152,
             12,
             &format!(
-                "2 PANELS   ·   {} FILES",
+                "{} PANELS   ·   {} FILES",
+                self.panes.len(),
                 self.files.iter().filter(|f| f.doc.path().is_some()).count()
             ),
             pop,
@@ -62,8 +63,10 @@ impl Editor {
         } else {
             0
         };
-        let bottom = footer - build_height - 28;
-        self.rows = ((bottom - CONTENT_Y) / r.height).max(1) as usize;
+        let area = Rect::new(0, 43, w, (footer - build_height - 43).max(0));
+        self.layout.arrange(&mut self.panes, area);
+        r.rect(area, margin);
+        let follow = self.agents.destination();
         let colors = [
             (Category::Comment, "defcolor_comment"),
             (Category::LiteralString, "defcolor_str_constant"),
@@ -74,12 +77,21 @@ impl Editor {
         ]
         .map(|(kind, key)| (kind, self.theme.number(key).unwrap_or(ink)));
         for (i, pane) in self.panes.iter_mut().enumerate() {
+            let area = pane.rect.unwrap();
             let active = i == self.active;
+            let x = area.x;
+            let width = area.w;
+            let top = area.y;
+            let bottom = top + area.h - 28;
+            let content_y = top + pane.inset();
+            let rows = ((bottom - content_y) / r.height).max(1) as usize;
+            if width < 4 || bottom <= content_y {
+                continue;
+            }
             let f = &self.files[pane.file];
-            let replay = self
-                .replay
-                .as_ref()
-                .filter(|r| i == 0 && r.file == pane.file && r.revision == f.doc.buffer.revision());
+            let replay = self.replay.as_ref().filter(|r| {
+                i == follow && r.file == pane.file && r.revision == f.doc.buffer.revision()
+            });
             let b = replay.map_or(&f.doc.buffer, |r| &r.image);
             let v = replay.map_or(f.views[i], |r| View {
                 cursor: r.cursor,
@@ -87,46 +99,56 @@ impl Editor {
             });
             let row = b.row(v.cursor);
             let col = column(b, b.start(row), v.cursor, self.tab);
-            let x = i as i32 * (w / 2);
-            let width = w / 2;
             let offset = gutter(self.numbers, b, r.cell);
             let cols = ((width - offset) / r.cell).max(1) as usize;
-            self.cols = cols;
-            keep_visible(&mut pane.top, row, self.rows);
+            if active {
+                self.cols = cols;
+                self.rows = rows;
+            }
+            if !pane.scrolled {
+                keep_visible(&mut pane.top, row, rows);
+            } else {
+                pane.top = pane.top.min(b.line_count() - 1)
+            }
             keep_visible(&mut pane.left, col, cols);
-            r.clip = Rect::new(x, 43, width - 1, bottom + 28 - 43);
-            r.rect(Rect::new(x, 43, width, 36), margin);
-            r.rect(Rect::new(x, 44, width, 34), bar);
-            if i == 1 && self.agents.current().is_some() {
+            r.clip = Rect::new(x, top, width - 1, area.h - 1);
+            r.rect(r.clip, back);
+            if !pane.hide_bar {
+                r.rect(Rect::new(x, top, width, 36), margin);
+                r.rect(Rect::new(x, top + 1, width, 34), bar);
+            }
+            if i == self.agents.pane && self.agents.current().is_some() {
                 r.rect(Rect::new(x, bottom, width, 28), bar);
                 agents::draw(
                     &mut self.agents,
                     r,
-                    Rect::new(x + 8, CONTENT_Y, width - 16, bottom - CONTENT_Y),
+                    Rect::new(x + 8, content_y, width - 16, bottom - content_y),
                     active,
                     [back, ink, accent, pop],
                 );
                 continue;
             }
-            let end = r.text(
-                x + 12,
-                52,
-                &format!("{}{}", f.label, if b.is_dirty() { " *" } else { "" }),
-                if active { ink } else { dim },
-                true,
-            );
-            if active {
-                r.rect(Rect::new(x, 77, end - x + 12, 2), accent)
-            }
-            if f.code {
-                r.text(x + width - 44, 52, "C++", dim, true);
+            if !pane.hide_bar {
+                let end = r.text(
+                    x + 12,
+                    top + 9,
+                    &format!("{}{}", f.label, if b.is_dirty() { " *" } else { "" }),
+                    if active { ink } else { dim },
+                    true,
+                );
+                if active {
+                    r.rect(Rect::new(x, top + 34, end - x + 12, 2), accent)
+                }
+                if f.code {
+                    r.text(x + width - 44, top + 9, "C++", dim, true);
+                }
             }
             r.rect(Rect::new(x, bottom, width, 28), bar);
             if active {
                 r.rect(Rect::new(x, bottom, 46, 28), pop);
                 r.text(x + 10, bottom + 5, "5ED", back, true);
             }
-            if i == 0
+            if i == follow
                 && let Some((name, _)) = &self.agents.activity
             {
                 r.text(x + 85, bottom + 5, name, pop, true);
@@ -143,9 +165,9 @@ impl Editor {
                 ink,
                 true,
             );
-            r.clip = Rect::new(x, CONTENT_Y, width - 1, bottom - CONTENT_Y);
-            for (visible, n) in (pane.top..b.line_count()).take(self.rows).enumerate() {
-                let y = CONTENT_Y + visible as i32 * r.height;
+            r.clip = Rect::new(x, content_y, width - 1, bottom - content_y);
+            for (visible, n) in (pane.top..b.line_count()).take(rows).enumerate() {
+                let y = content_y + visible as i32 * r.height;
                 if self.numbers {
                     let number = (n + 1).to_string();
                     r.text(
@@ -185,12 +207,20 @@ impl Editor {
                 while at < pane.left + cols {
                     let left = x + offset + (at - pane.left) as i32 * r.cell;
                     let cursor = pos == v.cursor;
-                    if cursor || v.mark == Some(pos) {
+                    let selected = v.selection().is_some_and(|s| s.contains(&pos));
+                    if self.notepad {
+                        if selected {
+                            r.rect(Rect::new(left, y, r.cell, r.height), select)
+                        }
+                        if cursor && active {
+                            r.rect(Rect::new(left, y, 2, r.height), accent)
+                        }
+                    } else if cursor || v.mark == Some(pos) {
                         r.rect(Rect::new(left, y, r.cell, r.height), accent);
                         if !active || !cursor {
                             r.rect(Rect::new(left + 1, y + 1, r.cell - 2, r.height - 2), back)
                         }
-                    } else if v.selection().is_some_and(|s| s.contains(&pos)) {
+                    } else if selected {
                         r.rect(Rect::new(left, y, r.cell, r.height), select)
                     }
                     if cursor && let Some(rp) = replay {
@@ -221,7 +251,13 @@ impl Editor {
                             left,
                             y,
                             glyph,
-                            if active && cursor { back } else { foreground },
+                            if self.notepad && selected {
+                                selected_ink
+                            } else if active && cursor && !self.notepad {
+                                back
+                            } else {
+                                foreground
+                            },
                             false,
                         );
                         at += 1;
@@ -234,7 +270,7 @@ impl Editor {
             }
         }
         r.clip = screen;
-        r.rect(Rect::new(w / 2 - 1, 43, 2, footer - 43), margin);
+
         if self.build.visible
             && let Some(id) = self.build.output
         {

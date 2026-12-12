@@ -7,6 +7,7 @@ mod draw;
 mod editing;
 mod follow;
 mod git;
+mod layout;
 mod macros;
 mod replace;
 use Command::*;
@@ -17,7 +18,7 @@ use std::{io, ops::Range, path::Path};
 
 struct File {
     doc: Document,
-    views: [View; 2],
+    views: [View; layout::LIMIT],
     label: String,
     readonly: bool,
     code: bool,
@@ -29,7 +30,7 @@ impl File {
     fn new(doc: Document, label: &str, readonly: bool) -> Self {
         let mut file = Self {
             doc,
-            views: [View::default(); 2],
+            views: [View::default(); layout::LIMIT],
             label: label.to_string(),
             readonly,
             code: false,
@@ -64,6 +65,9 @@ impl File {
 }
 #[derive(Clone, Copy, Default)]
 struct Pane {
+    rect: Option<fiveed_render::Rect>,
+    hide_bar: bool,
+    scrolled: bool,
     previous: Option<usize>,
     file: usize,
     top: usize,
@@ -91,7 +95,8 @@ pub struct Editor {
     next_job: usize,
     jumps: Vec<(usize, usize)>,
     extensions: String,
-    panes: [Pane; 2],
+    layout: layout::Layout,
+    panes: Vec<Pane>,
     active: usize,
     prompt: Option<Prompt>,
     replace: Option<replace::Replace>,
@@ -100,6 +105,10 @@ pub struct Editor {
     message: String,
     pub quit: bool,
     numbers: bool,
+    notepad: bool,
+    mouse_enabled: bool,
+    drag_anchor: Option<(usize, usize)>,
+    pub toggle_fullscreen: bool,
     hints: bool,
     rows: usize,
     cols: usize,
@@ -129,9 +138,14 @@ impl Editor {
                 File::new(Document::scratch(), "*scratch*", false),
                 File::new(messages, "*messages*", true),
             ],
-            panes: [
-                Pane::default(),
+            layout: layout::Layout::pair(true),
+            panes: vec![
                 Pane {
+                    hide_bar: !cfg.flag("use_file_bars", true),
+                    ..Default::default()
+                },
+                Pane {
+                    hide_bar: !cfg.flag("use_file_bars", true),
                     file: 1,
                     ..Pane::default()
                 },
@@ -143,6 +157,10 @@ impl Editor {
             theme,
             message: String::new(),
             quit: false,
+            notepad: cfg.string("mode") == Some("notepad-like"),
+            mouse_enabled: true,
+            drag_anchor: None,
+            toggle_fullscreen: false,
             numbers: cfg.flag("show_line_number_margins", true),
             hints: cfg.flag("show_key_hints", true),
             rows: 20,
@@ -176,13 +194,14 @@ impl Editor {
         Ok(())
     }
     fn show(&mut self, pane: usize, file: usize) {
-        if pane == 1 {
+        if pane == self.agents.pane {
             self.agents.shown = false;
         }
         if self.panes[pane].file == file {
             return;
         }
         self.panes[pane] = Pane {
+            hide_bar: self.panes[pane].hide_bar,
             previous: Some(self.panes[pane].file),
             file,
             ..Pane::default()
@@ -202,14 +221,15 @@ impl Editor {
                 if let Ok(true) = f.doc.reload(false, &mut f.views) {
                     changed = true;
                     if f.doc.buffer.revision() != before
-                        && self.active == 1
+                        && self.active == self.agents.pane
                         && self.agents.shown
                         && let Some(path) = f.doc.path()
                         && let Some(name) = self.agents.source(path)
                         && let Some(pos) = f.doc.buffer.last_change()
                     {
-                        f.views[0].cursor = pos;
-                        self.panes[0] = Pane {
+                        let dest = self.agents.destination();
+                        f.views[dest].cursor = pos;
+                        self.panes[dest] = Pane {
                             file,
                             ..Pane::default()
                         };
@@ -318,7 +338,11 @@ impl Editor {
             return;
         }
         let pos = f.views[p].cursor;
-        f.change(p, pos..pos, text);
+        let selection = f.views[p].selection().filter(|_| self.notepad);
+        f.change(p, selection.unwrap_or(pos..pos), text);
+        if self.notepad {
+            f.views[p].mark = None
+        }
     }
 
     fn dispatch(&mut self, key: &str, mods: u8, text: Option<&str>) {
@@ -331,6 +355,8 @@ impl Editor {
         if self.prompt.is_none() && self.git_input(key, mods, text) {
             return;
         }
+        self.drag_anchor = None;
+        self.panes[self.active].scrolled = false;
         self.message.clear();
         if let Some(mut q) = self.prompt.take() {
             if self.replace.is_some() {
@@ -361,8 +387,12 @@ impl Editor {
                 }
                 "Escape" => return,
                 "Return" => {
+                    let reset = q.cmd != CommandLister;
                     if let Err(e) = self.answer(q) {
                         self.message = e.to_string();
+                    }
+                    if reset && self.notepad && self.prompt.is_none() {
+                        self.snap_mark()
                     }
                     return;
                 }
@@ -413,7 +443,20 @@ impl Editor {
         }
         self.replay = None;
         self.agents.activity = None;
-        if let Some(cmd) = self.key_command(key, mods) {
+        let mut command = self.key_command(key, mods);
+        let mut extend = false;
+        if self.notepad
+            && mods & SHIFT != 0
+            && command.is_none()
+            && matches!(
+                key,
+                "Up" | "Down" | "Right" | "Left" | "Home" | "End" | "PageUp" | "PageDown"
+            )
+        {
+            command = self.key_command(key, mods & !SHIFT);
+            extend = true;
+        }
+        if let Some(cmd) = command {
             let result = if cmd == ProjectFkeyCommand {
                 let fkey = match key {
                     "0" => "F10".into(),
@@ -421,6 +464,16 @@ impl Editor {
                     _ => key.into(),
                 };
                 self.project_key(&fkey)
+            } else if extend {
+                let p = self.active;
+                let file = self.panes[p].file;
+                let v = self.files[file].views[p];
+                let result = self.run(cmd);
+                if self.panes.get(p).is_some_and(|pane| pane.file == file) {
+                    let f = &mut self.files[file];
+                    f.views[p].mark = Some(v.mark.unwrap_or(v.cursor).min(f.doc.buffer.len()))
+                }
+                result
             } else {
                 self.run(cmd)
             };
@@ -510,10 +563,12 @@ impl Editor {
                 if q.cmd == InteractiveNew && path.try_exists()? {
                     return Err(io::Error::other("File already exists"));
                 }
-                self.open(
-                    &self.build.directory.join(&q.input),
-                    Some(if q.cmd == OpenInOther { 1 - p } else { p }),
-                )?;
+                let dst = if q.cmd == OpenInOther {
+                    self.other()?
+                } else {
+                    p
+                };
+                self.open(&path, Some(dst))?;
             }
             InteractiveSwitchBuffer | InteractiveKillBuffer => {
                 let &(id, _) = self
@@ -554,7 +609,36 @@ impl Editor {
     }
 
     pub fn run(&mut self, cmd: Command) -> io::Result<()> {
+        let result = self.execute(cmd);
+        if self.notepad && self.prompt.is_none() && !matches!(cmd, KeyboardMacroReplay | SelectAll)
+        {
+            self.snap_mark()
+        }
+        result
+    }
+    fn snap_mark(&mut self) {
+        self.files[self.panes[self.active].file].views[self.active].mark = None
+    }
+    fn execute(&mut self, cmd: Command) -> io::Result<()> {
         match cmd {
+            SetModeToNotepadLike | SetModeToOriginal => {
+                self.notepad = cmd == SetModeToNotepadLike;
+                for file in &mut self.files {
+                    for v in &mut file.views {
+                        v.mark = None
+                    }
+                }
+                return Ok(());
+            }
+            ToggleFullscreen => {
+                self.toggle_fullscreen = !self.toggle_fullscreen;
+                return Ok(());
+            }
+            AllowMouse | SuppressMouse | ToggleMouse => {
+                self.mouse_enabled =
+                    cmd == AllowMouse || (cmd == ToggleMouse && !self.mouse_enabled);
+                return Ok(());
+            }
             KeyboardMacroStartRecording | KeyboardMacroFinishRecording | KeyboardMacroReplay => {
                 self.macro_command(cmd);
                 return Ok(());
@@ -579,6 +663,8 @@ impl Editor {
                     cmd,
                     Exit5ed
                         | ChangeActivePanel
+                        | ClosePanel
+                        | SwapPanels
                         | ChangeActivePanelBackwards
                         | CommandLister
                         | ProjectCommandLister
@@ -594,6 +680,7 @@ impl Editor {
             _ => (),
         }
         let p = self.active;
+        self.panes[p].scrolled = false;
         let id = self.panes[p].file;
         let f = &mut self.files[id];
         let view = f.views[p];
@@ -605,18 +692,19 @@ impl Editor {
             JumpToDefinitionAtCursor | JumpToLastPoint => self.jump(cmd == JumpToLastPoint),
             Exit5ed => self.close(),
             BasicChangeActivePanel | ChangeActivePanel | ChangeActivePanelBackwards => {
-                self.active = 1 - p
+                self.active = self.neighbor(cmd == ChangeActivePanelBackwards)
             }
-            SwapPanels => {
-                self.panes.swap(0, 1);
-                for f in &mut self.files {
-                    f.views.swap(0, 1)
-                }
-                self.active = 1 - p
+            SwapPanels => self.swap_panels(),
+            ClosePanel => self.close_panel(),
+            OpenPanelHsplit | OpenPanelVsplit => self.split(cmd == OpenPanelVsplit)?,
+            ToggleFilebar | HideFilebar | ShowFilebar => {
+                self.panes[p].hide_bar =
+                    cmd == HideFilebar || (cmd == ToggleFilebar && !self.panes[p].hide_bar)
             }
             ViewBufferOtherPanel => {
-                f.views[1 - p] = view;
-                self.show(1 - p, id)
+                let other = self.other()?;
+                self.files[id].views[other] = view;
+                self.show(other, id)
             }
             ToggleLineNumbers => self.numbers = !self.numbers,
             KillBuffer => self.kill(id, false)?,
@@ -786,7 +874,11 @@ impl Editor {
                 b.redo(&mut f.views);
             }
             BackspaceChar | DeleteChar => {
-                let range = if cmd == BackspaceChar {
+                let range = if self.notepad
+                    && let Some(selected) = view.selection().filter(|s| !s.is_empty())
+                {
+                    selected
+                } else if cmd == BackspaceChar {
                     b.prev(pos)..pos
                 } else {
                     pos..b.next(pos)
@@ -842,15 +934,22 @@ impl Editor {
                     f.change(p, range, b"")
                 }
             }
-            Paste | PasteAndIndent | PasteNext | PasteNextAndIndent => {
-                self.clipboard
-                    .paste(id, f, p, matches!(cmd, PasteNext | PasteNextAndIndent))
-            }
+            Paste | PasteAndIndent | PasteNext | PasteNextAndIndent => self.clipboard.paste(
+                id,
+                f,
+                p,
+                matches!(cmd, PasteNext | PasteNextAndIndent),
+                self.notepad,
+            ),
             _ => self.message = format!("{cmd:?} is not available in the Rust build yet"),
         }
         Ok(())
     }
-    pub fn click(&mut self, x: i32, y: i32, width: i32, cell: i32, height: i32) {
+    pub fn click(&mut self, x: i32, y: i32, cell: i32, height: i32) {
+        self.drag_anchor = None;
+        if !self.mouse_enabled {
+            return;
+        }
         if let Some(g) = self.git.as_mut().filter(|g| g.focus) {
             g.pointer(x, y, None);
             return;
@@ -858,7 +957,8 @@ impl Editor {
         if self.prompt.is_some() {
             return;
         }
-        self.active = usize::from(x >= width / 2);
+        let Some(i) = self.panel_at(x, y) else { return };
+        self.active = i;
         if self.agent_focused() {
             return;
         }
@@ -867,13 +967,36 @@ impl Editor {
         let pane = self.panes[self.active];
         let f = &mut self.files[pane.file];
         let b = &f.doc.buffer;
-        if y < draw::CONTENT_Y {
+        let rect = pane.rect.unwrap();
+        let top = rect.y + pane.inset();
+        if y < top || y >= rect.y + rect.h - 28 {
             return;
         }
-        let row = (pane.top + ((y - draw::CONTENT_Y) / height) as usize).min(b.line_count() - 1);
-        let left = self.active as i32 * (width / 2) + draw::gutter(self.numbers, b, cell);
+        let row = (pane.top + ((y - top) / height) as usize).min(b.line_count() - 1);
+        let left = rect.x + draw::gutter(self.numbers, b, cell);
         let col = pane.left + ((x - left).max(0) / cell) as usize;
-        f.views[self.active].cursor = position(b, row, col, self.tab)
+        let pos = position(b, row, col, self.tab);
+        f.views[self.active].cursor = pos;
+        if self.notepad {
+            f.views[self.active].mark = None
+        }
+        self.drag_anchor = Some((self.active, pos))
+    }
+    pub fn end_drag(&mut self) {
+        self.drag_anchor = None
+    }
+    pub fn drag(&mut self, x: i32, y: i32, cell: i32, height: i32) -> bool {
+        let Some((i, start)) = self.drag_anchor else {
+            return false;
+        };
+        if self.panel_at(x, y) != Some(i) || self.prompt.is_some() || self.active != i {
+            return false;
+        }
+        self.click(x, y, cell, height);
+        self.drag_anchor = Some((i, start));
+        let file = &mut self.files[self.panes[i].file];
+        file.views[i].mark = Some(start.min(file.doc.buffer.len()));
+        true
     }
 }
 fn column(b: &Buffer, mut at: usize, end: usize, tab: usize) -> usize {
