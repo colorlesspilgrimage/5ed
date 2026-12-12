@@ -98,6 +98,15 @@ impl Buffer {
     pub fn is_dirty(&self) -> bool {
         self.saved != self.state
     }
+    /// End of the last replacement, used to focus an external edit after reload.
+    pub fn replacement(&self) -> Option<(usize, &[u8], &[u8])> {
+        let change = self.undo.last()?.changes.last()?;
+        Some((change.at, &change.old, &change.new))
+    }
+    pub fn last_change(&self) -> Option<usize> {
+        let change = self.undo.last()?.changes.last()?;
+        Some(change.at + change.new.len())
+    }
     pub fn revision(&self) -> u64 {
         self.state
     }

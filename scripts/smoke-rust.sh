@@ -97,3 +97,39 @@ quit
 printf 'abcline\r\nhxello\r\n' | cmp - "$work/left.txt"
 printf 'run\n' | cmp - "$work/built"
 echo "PASS: load project, deny, approve, run, navigate a build diagnostic"
+
+mkdir -p "$work/config/5ed"
+cat >"$work/config/5ed/config.5ed" <<'CONFIG'
+agents = {
+    .shell = { .command = "/bin/sh", .args = {"session.sh"} },
+};
+CONFIG
+cat >"$work/session.sh" <<'SHELL'
+test -t 0 && test -t 1 || exit 2
+echo $$ > session.pid
+echo "Ready for input"
+read -r value
+printf '%s' "$value" > right.txt
+printf '\033[32mSaved %s\033[0m\n' "$value"
+read -r again
+SHELL
+start
+"$keys" alt+a Return
+for _ in {1..60}; do
+    if [ -s "$work/session.pid" ]; then break; fi
+    sleep 0.1
+done
+test -s "$work/session.pid"
+"$keys" ctrl+shift+f type:edited Return
+for _ in {1..60}; do
+    if grep -qx edited "$work/right.txt"; then break; fi
+    sleep 0.1
+done
+printf 'edited' | cmp - "$work/right.txt"
+sleep 0.6
+if [ -n "${FIVEED_AGENT_SCREENSHOT:-}" ]; then grim "$FIVEED_AGENT_SCREENSHOT"; fi
+"$keys" ctrl+shift+w type:x ctrl+s
+quit
+printf 'editedx' | cmp - "$work/right.txt"
+test ! -d "/proc/$(cat "$work/session.pid")"
+echo "PASS: agent PTY, input, follow external edit, close and reap"

@@ -76,8 +76,15 @@ impl Editor {
         for (i, pane) in self.panes.iter_mut().enumerate() {
             let active = i == self.active;
             let f = &self.files[pane.file];
-            let b = &f.doc.buffer;
-            let v = f.views[i];
+            let replay = self
+                .replay
+                .as_ref()
+                .filter(|r| i == 0 && r.file == pane.file && r.revision == f.doc.buffer.revision());
+            let b = replay.map_or(&f.doc.buffer, |r| &r.image);
+            let v = replay.map_or(f.views[i], |r| View {
+                cursor: r.cursor,
+                mark: None,
+            });
             let row = b.row(v.cursor);
             let col = column(b, b.start(row), v.cursor, self.tab);
             let x = i as i32 * (w / 2);
@@ -90,6 +97,17 @@ impl Editor {
             r.clip = Rect::new(x, 43, width - 1, bottom + 28 - 43);
             r.rect(Rect::new(x, 43, width, 36), margin);
             r.rect(Rect::new(x, 44, width, 34), bar);
+            if i == 1 && self.agents.current().is_some() {
+                r.rect(Rect::new(x, bottom, width, 28), bar);
+                agents::draw(
+                    &mut self.agents,
+                    r,
+                    Rect::new(x + 8, CONTENT_Y, width - 16, bottom - CONTENT_Y),
+                    active,
+                    [back, ink, accent, pop],
+                );
+                continue;
+            }
             let end = r.text(
                 x + 12,
                 52,
@@ -107,6 +125,11 @@ impl Editor {
             if active {
                 r.rect(Rect::new(x, bottom, 46, 28), pop);
                 r.text(x + 10, bottom + 5, "5ED", back, true);
+            }
+            if i == 0
+                && let Some((name, _)) = &self.agents.activity
+            {
+                r.text(x + 85, bottom + 5, name, pop, true);
             }
             r.text(
                 x + width - 175,
@@ -166,6 +189,9 @@ impl Editor {
                     } else if v.selection().is_some_and(|s| s.contains(&pos)) {
                         r.rect(Rect::new(left, y, r.cell, r.height), select)
                     }
+                    if cursor && let Some(rp) = replay {
+                        r.text(left + 12, y, &rp.name, pop, true);
+                    }
                     if pos >= line.end {
                         break;
                     }
@@ -174,7 +200,7 @@ impl Editor {
                         at += self.tab - at % self.tab
                     } else {
                         let mut foreground = ink;
-                        if f.indexed == Some(b.revision()) {
+                        if replay.is_none() && f.indexed == Some(b.revision()) {
                             while f.syntax.tokens.get(token).is_some_and(|t| t.end <= pos) {
                                 token += 1
                             }
@@ -195,6 +221,9 @@ impl Editor {
                             false,
                         );
                         at += 1;
+                    }
+                    if replay.is_some_and(|r| r.deleting(pos)) {
+                        r.rect(Rect::new(left, y + r.height / 2, r.cell, 1), 0xffff7c78)
                     }
                     pos = next;
                 }
@@ -255,6 +284,7 @@ impl Editor {
                 SaveToQuery => "Save as new file",
                 CommandLister => "Run command",
                 ProjectCommandLister => "Project command",
+                AgentOpen => "Run agent",
                 ExecuteAnyCli if self.build.shell_out.is_some() => "Shell command",
                 ExecuteAnyCli => "Output buffer",
                 Search => "Search",
@@ -270,13 +300,22 @@ impl Editor {
                 accent,
                 false,
             );
-            if q.cmd == ProjectCommandLister {
+            if matches!(q.cmd, ProjectCommandLister | AgentOpen) {
                 let height = (h / 2).clamp(1, 300);
                 let visible = (height / 28).max(1) as usize;
                 let start = (q.selected + 1).saturating_sub(visible);
                 r.rect(Rect::new(0, footer - height, w, height), bar);
-                for (i, name) in self
-                    .project_commands()
+                let items: Vec<_> = if q.cmd == AgentOpen {
+                    self.agents
+                        .definitions
+                        .iter()
+                        .map(|a| a.name.as_str())
+                        .collect()
+                } else {
+                    self.project_commands().collect()
+                };
+                for (i, name) in items
+                    .into_iter()
                     .filter(|name| name.contains(&q.input))
                     .enumerate()
                     .skip(start)
@@ -311,13 +350,24 @@ impl Editor {
             r.text(10, footer + 10, &self.message, accent, false);
         } else if self.hints {
             let mut x = 10;
-            for (keys, label) in [
-                ("CTRL O", "OPEN"),
-                ("CTRL I", "BUFFERS"),
-                ("CTRL S", "SAVE"),
-                ("CTRL F", "SEARCH"),
-                ("ALT X", "COMMANDS"),
-            ] {
+            let hints = if self.agent_focused() {
+                [
+                    ("CTRL ,", "EDITOR"),
+                    ("CTRL SHIFT F", "FOLLOW"),
+                    ("ALT A", "AGENTS"),
+                    ("CTRL SHIFT W", "CLOSE"),
+                    ("ALT X", "COMMANDS"),
+                ]
+            } else {
+                [
+                    ("CTRL O", "OPEN"),
+                    ("CTRL I", "BUFFERS"),
+                    ("CTRL S", "SAVE"),
+                    ("CTRL F", "SEARCH"),
+                    ("ALT X", "COMMANDS"),
+                ]
+            };
+            for (keys, label) in hints {
                 let end = r.text(x + 6, footer + 10, keys, accent, true);
                 r.rect(Rect::new(x, footer + 31, end - x + 6, 1), dim);
                 x = r.text(end + 12, footer + 10, label, ink, true) + 20;
