@@ -373,6 +373,9 @@ impl Editor {
                 x = r.text(end + 12, footer + 10, label, ink, true) + 20;
             }
         }
+        if let Some(g) = self.git.as_mut().filter(|g| g.focus) {
+            g.draw(r, w, h, &self.theme)
+        }
         r.flush();
     }
 }
