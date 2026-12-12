@@ -125,8 +125,10 @@ impl Editor {
                 }
             }
             AgentFollowToggle => self.agents.follow = !self.agents.follow,
-            AgentCopyScreen => self.clipboard = term.screen().contents().into_bytes(),
-            AgentPaste => term.paste(&self.clipboard)?,
+            AgentCopyScreen => self
+                .clipboard
+                .record(term.screen().contents().into_bytes(), true),
+            AgentPaste => term.paste(self.clipboard.top())?,
             AgentScrollPageUp => term.scroll(self.rows as isize),
             AgentScrollPageDown => term.scroll(-(self.rows as isize)),
             _ => (),

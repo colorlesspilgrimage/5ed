@@ -507,7 +507,7 @@ impl Editor {
             }
             return true;
         }
-        if let Some(path) = g.input(key, mods, text, &self.clipboard) {
+        if let Some(path) = g.input(key, mods, text, self.clipboard.top()) {
             g.focus = false;
             if let Err(e) = self.open(&path, Some(self.active)) {
                 self.message = e.to_string()

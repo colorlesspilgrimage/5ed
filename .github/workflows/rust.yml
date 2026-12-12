@@ -15,7 +15,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             g++ cmake make pkg-config libfreetype-dev libwayland-dev wayland-protocols \
             libxkbcommon-dev libegl-dev libopengl-dev libgl1-mesa-dri libegl1 \
-            libegl1-mesa-dev libgles2 xkb-data sway
+            libegl1-mesa-dev libgles2 xkb-data sway wl-clipboard
       - name: Check the pinned toolchain, style and lints
         run: |
           rustc --version

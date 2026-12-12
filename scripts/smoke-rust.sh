@@ -174,3 +174,17 @@ sleep 0.15
 quit
 printf 'xyzline\r\nhxello\r\nworking tree\nendend' | cmp - "$work/left.txt"
 echo "PASS: interactive replacement and keyboard macro replay"
+
+printf 'shared\n' > "$work/left.txt"
+printf 'other\n' > "$work/right.txt"
+start
+"$keys" ctrl+space End ctrl+c
+test "$(timeout 5 wl-paste --no-newline)" = shared
+printf 'desktop' | wl-copy --paste-once
+sleep 0.3
+"$keys" ctrl+i type:right Return ctrl+v ctrl+s
+"$keys" ctrl+shift+k type:x ctrl+shift+k n ctrl+z
+quit
+printf 'desktopother\n' | cmp - "$work/right.txt"
+printf 'shared\n' | cmp - "$work/left.txt"
+echo "PASS: Wayland clipboard in both directions, switch buffer and cancel discard"

@@ -148,9 +148,9 @@ impl Editor {
                 "Backspace" => {
                     q.input.pop();
                 }
-                "V" if mods == fiveed_config::CONTROL => {
-                    q.input.push_str(&String::from_utf8_lossy(&self.clipboard))
-                }
+                "V" if mods == fiveed_config::CONTROL => q
+                    .input
+                    .push_str(&String::from_utf8_lossy(self.clipboard.top())),
                 _ if mods & !SHIFT == 0 => q.input.push_str(text.unwrap_or("")),
                 _ => (),
             }

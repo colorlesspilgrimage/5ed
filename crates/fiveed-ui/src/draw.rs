@@ -283,6 +283,22 @@ impl Editor {
                 r.flush();
                 return;
             }
+            if q.cmd == KillBuffer {
+                let file = &self.files[q.selected];
+                let name = file
+                    .doc
+                    .path()
+                    .map_or_else(|| file.label.clone(), |p| p.display().to_string());
+                r.text(
+                    10,
+                    footer + 10,
+                    &format!("Discard changes to {name}?   Y discard   N cancel"),
+                    accent,
+                    false,
+                );
+                r.flush();
+                return;
+            }
             let replace_label;
             let label = if let Some(state) = &self.replace {
                 let needle = String::from_utf8_lossy(&state.query);
@@ -307,6 +323,7 @@ impl Editor {
                     ReverseSearch => "Search backwards",
                     GotoLine => "Go to line",
                     InteractiveSwitchBuffer => "Switch buffer",
+                    InteractiveKillBuffer => "Close buffer",
                     _ => "Open file",
                 }
             };
@@ -317,23 +334,34 @@ impl Editor {
                 accent,
                 false,
             );
-            if matches!(q.cmd, ProjectCommandLister | AgentOpen) {
+            if matches!(
+                q.cmd,
+                ProjectCommandLister | AgentOpen | InteractiveKillBuffer | InteractiveSwitchBuffer
+            ) {
                 let height = (h / 2).clamp(1, 300);
                 let visible = (height / 28).max(1) as usize;
                 let start = (q.selected + 1).saturating_sub(visible);
                 r.rect(Rect::new(0, footer - height, w, height), bar);
-                let items: Vec<_> = if q.cmd == AgentOpen {
-                    self.agents
-                        .definitions
-                        .iter()
-                        .map(|a| a.name.as_str())
-                        .collect()
-                } else {
-                    self.project_commands().collect()
-                };
+                let buffers;
+                let items: Vec<_> =
+                    if matches!(q.cmd, InteractiveKillBuffer | InteractiveSwitchBuffer) {
+                        buffers = self.buffer_choices(q);
+                        buffers.iter().map(|(_, label)| label.as_str()).collect()
+                    } else if q.cmd == AgentOpen {
+                        self.agents
+                            .definitions
+                            .iter()
+                            .map(|a| a.name.as_str())
+                            .collect()
+                    } else {
+                        self.project_commands().collect()
+                    };
                 for (i, name) in items
                     .into_iter()
-                    .filter(|name| name.contains(&q.input))
+                    .filter(|name| {
+                        matches!(q.cmd, InteractiveKillBuffer | InteractiveSwitchBuffer)
+                            || name.contains(&q.input)
+                    })
                     .enumerate()
                     .skip(start)
                     .take(visible)

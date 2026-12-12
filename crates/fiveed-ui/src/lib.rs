@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
 mod agents;
+mod buffers;
 mod build;
+mod clipboard;
 mod draw;
 mod editing;
 mod follow;
@@ -21,7 +23,7 @@ struct File {
     code: bool,
     syntax: Index,
     indexed: Option<u64>,
-    pending: bool,
+    pending: Option<usize>,
 }
 impl File {
     fn new(doc: Document, label: &str, readonly: bool) -> Self {
@@ -33,7 +35,7 @@ impl File {
             code: false,
             syntax: Index::default(),
             indexed: None,
-            pending: false,
+            pending: None,
         };
         file.refresh_name();
         file
@@ -62,6 +64,7 @@ impl File {
 }
 #[derive(Clone, Copy, Default)]
 struct Pane {
+    previous: Option<usize>,
     file: usize,
     top: usize,
     left: usize,
@@ -85,6 +88,7 @@ pub struct Editor {
     build: build::Builds,
     files: Vec<File>,
     worker: Worker,
+    next_job: usize,
     jumps: Vec<(usize, usize)>,
     extensions: String,
     panes: [Pane; 2],
@@ -100,7 +104,7 @@ pub struct Editor {
     rows: usize,
     cols: usize,
     tab: usize,
-    clipboard: Vec<u8>,
+    clipboard: clipboard::Clipboard,
     reload: bool,
 }
 
@@ -115,6 +119,7 @@ impl Editor {
             agents: agents::Agents::new(cfg),
             replay: None,
             worker: Worker::spawn(),
+            next_job: 0,
             jumps: vec![],
             extensions: cfg
                 .string("treat_as_code")
@@ -143,7 +148,7 @@ impl Editor {
             rows: 20,
             cols: 40,
             tab: cfg.number("default_tab_width").unwrap_or(4).clamp(1, 64) as usize,
-            clipboard: vec![],
+            clipboard: Default::default(),
             reload: cfg.flag("reload_changed_files", true),
         }
     }
@@ -174,7 +179,11 @@ impl Editor {
         if pane == 1 {
             self.agents.shown = false;
         }
+        if self.panes[pane].file == file {
+            return;
+        }
         self.panes[pane] = Pane {
+            previous: Some(self.panes[pane].file),
             file,
             ..Pane::default()
         };
@@ -211,24 +220,29 @@ impl Editor {
             }
         }
         for (id, index) in self.worker.ready() {
-            let f = &mut self.files[id.file];
-            f.pending = false;
+            // A buffer may disappear or move while its lexer task is running.
+            let Some(f) = self.files.iter_mut().find(|f| f.pending == Some(id.ticket)) else {
+                continue;
+            };
+            f.pending = None;
             if f.doc.buffer.revision() == id.revision {
                 f.indexed = Some(id.revision);
                 f.syntax = index;
                 changed = true;
             }
         }
-        for (file, f) in self.files.iter_mut().enumerate() {
+        for f in &mut self.files {
             let revision = f.doc.buffer.revision();
-            if f.code && !f.pending && f.indexed != Some(revision) {
-                f.pending = self.worker.submit(
-                    Snapshot { file, revision },
+            if f.code && f.pending.is_none() && f.indexed != Some(revision) {
+                let ticket = self.next_job;
+                if !self.worker.submit(
+                    Snapshot { ticket, revision },
                     f.doc.buffer.bytes().into_owned(),
-                );
-                if !f.pending {
+                ) {
                     break;
                 }
+                f.pending = Some(ticket);
+                self.next_job += 1;
             }
         }
         changed
@@ -308,6 +322,12 @@ impl Editor {
     }
 
     fn dispatch(&mut self, key: &str, mods: u8, text: Option<&str>) {
+        if !matches!(
+            self.key_command(key, mods),
+            Some(PasteNext | PasteNextAndIndent)
+        ) {
+            self.clipboard.reset()
+        }
         if self.prompt.is_none() && self.git_input(key, mods, text) {
             return;
         }
@@ -315,6 +335,15 @@ impl Editor {
         if let Some(mut q) = self.prompt.take() {
             if self.replace.is_some() {
                 self.replace_input(q, key, mods, text);
+                return;
+            }
+            if q.cmd == KillBuffer {
+                if key == "Y"
+                    && mods & !SHIFT == 0
+                    && let Err(e) = self.kill(q.selected, true)
+                {
+                    self.message = e.to_string()
+                }
                 return;
             }
             if q.cmd == ProjectFkeyCommand {
@@ -325,6 +354,11 @@ impl Editor {
                 return;
             }
             match key {
+                "V" if mods == fiveed_config::CONTROL => {
+                    q.input
+                        .push_str(&String::from_utf8_lossy(self.clipboard.top()));
+                    q.selected = 0;
+                }
                 "Escape" => return,
                 "Return" => {
                     if let Err(e) = self.answer(q) {
@@ -337,7 +371,10 @@ impl Editor {
                     q.selected = 0
                 }
                 "Down" => {
-                    let count = if q.cmd == AgentOpen {
+                    let count = if matches!(q.cmd, InteractiveSwitchBuffer | InteractiveKillBuffer)
+                    {
+                        self.buffer_choices(&q).len()
+                    } else if q.cmd == AgentOpen {
                         self.agents
                             .definitions
                             .iter()
@@ -465,17 +502,28 @@ impl Editor {
                 f.doc.save_new(&self.build.directory.join(&q.input))?;
                 f.refresh_name();
             }
-            InteractiveOpenOrNew | OpenInOther | InteractiveNew => {
+            InteractiveOpen | InteractiveOpenOrNew | OpenInOther | InteractiveNew => {
+                let path = self.build.directory.join(&q.input);
+                if q.cmd == InteractiveOpen && !path.is_file() {
+                    return Err(io::Error::other("File does not exist"));
+                }
+                if q.cmd == InteractiveNew && path.try_exists()? {
+                    return Err(io::Error::other("File already exists"));
+                }
                 self.open(
                     &self.build.directory.join(&q.input),
                     Some(if q.cmd == OpenInOther { 1 - p } else { p }),
                 )?;
             }
-            InteractiveSwitchBuffer => {
-                if let Some(i) = self.files.iter().position(|f| f.label.contains(&q.input)) {
-                    self.show(p, i)
+            InteractiveSwitchBuffer | InteractiveKillBuffer => {
+                let &(id, _) = self
+                    .buffer_choices(&q)
+                    .get(q.selected)
+                    .ok_or_else(|| io::Error::other("No matching buffer"))?;
+                if q.cmd == InteractiveKillBuffer {
+                    self.kill(id, false)?
                 } else {
-                    self.message = "No matching buffer".into()
+                    self.show(p, id)
                 }
             }
             GotoLine => {
@@ -571,7 +619,12 @@ impl Editor {
                 self.show(1 - p, id)
             }
             ToggleLineNumbers => self.numbers = !self.numbers,
-            InteractiveOpenOrNew
+            KillBuffer => self.kill(id, false)?,
+            QuickSwapBuffer => self.quick_swap(),
+            OpenFileInQuotes | OpenMatchingFileCpp => self.related_file(cmd)?,
+            InteractiveOpen
+            | InteractiveKillBuffer
+            | InteractiveOpenOrNew
             | InteractiveNew
             | OpenInOther
             | InteractiveSwitchBuffer
@@ -717,9 +770,11 @@ impl Editor {
                     }
                 }
             }
+            ClearClipboard => self.clipboard = Default::default(),
+            ClipboardRecordClip => (),
             Copy => {
                 if let Some(range) = view.selection() {
-                    self.clipboard = b.slice(range).into_owned()
+                    self.clipboard.record(b.slice(range).into_owned(), true)
                 }
             }
             _ if f.readonly => self.message = "Read-only buffer".into(),
@@ -781,12 +836,16 @@ impl Editor {
             Cut | DeleteRange => {
                 if let Some(range) = view.selection() {
                     if cmd == Cut {
-                        self.clipboard = b.slice(range.clone()).into_owned()
+                        self.clipboard
+                            .record(b.slice(range.clone()).into_owned(), true)
                     }
                     f.change(p, range, b"")
                 }
             }
-            Paste | PasteAndIndent => f.change(p, pos..pos, &self.clipboard),
+            Paste | PasteAndIndent | PasteNext | PasteNextAndIndent => {
+                self.clipboard
+                    .paste(id, f, p, matches!(cmd, PasteNext | PasteNextAndIndent))
+            }
             _ => self.message = format!("{cmd:?} is not available in the Rust build yet"),
         }
         Ok(())

@@ -20,11 +20,11 @@ The development binary reads the shipped assets from the checkout when they are 
 | Baseline | Frozen C++ revision, reference screenshots, fixtures and benchmark workload | Paired results from the final Rust build |
 | Core | Byte gap buffer, incremental line starts, grouped edits, two views, undo, redo, reload, atomic replacement and save conflicts | Complete layout, history and file behavior scenarios |
 | Configuration | Parse trees for shipped settings, project, bindings and themes, command metadata and keymaps | Complete diagnostics, fallback settings, bindings and command behavior |
-| Platform | Native Wayland, EGL, OpenGL 3.3, text input, mouse positioning, FreeType glyph atlas | Full desktop protocol coverage, clipboard, scaling, decorations and shader interface |
+| Platform | Native Wayland, EGL, OpenGL 3.3, text input, mouse positioning, FreeType glyph atlas, Wayland text clipboard | Clipboard timeouts and collection mode, scaling, decorations and shader interface |
 | UI | Two panes, Command Deck colors, file and status bars, prompts, command list, word and line editing, query replace and keyboard macros | Dynamic splits, wrapping, menus, themes, animation and remaining commands |
 | Syntax | C/C++ lexer with all 15 reference digests, asynchronous highlighting and basic jump navigation | Full code index, indentation and navigation parity |
 | Projects | Project discovery, matching, command approval, F keys, builds, command output and compiler jumps | Project rewriting, sticky jumps, deeper host execution and process lifecycle checks |
-| Terminal | Linux PTYs, session selection, VT screen, scrollback, key routing, follow replay and shutdown | Terminal fixture parity, mouse reporting, desktop clipboard, tracking newly created files and multi-session layout |
+| Terminal | Linux PTYs, session selection, VT screen, scrollback, key routing, follow replay and shutdown | Terminal fixture parity, mouse reporting, tracking newly created files and multi-session layout |
 | Git | Background status, diffs, staging, commits, local branches, stashes and basic remote commands | History editing, graph, conflicts, advanced remote operations, submodules, worktrees and remaining confirmation and cancellation paths |
 | Hardening | Rust lint and dependency checks | Review all unsafe boundaries, long sessions, file safety and performance |
 | Packaging | C++ release path unchanged | Test DEB, RPM, Flatpak and tarball before switching the installed executable |
@@ -35,6 +35,10 @@ Use the shipped bindings for word and line navigation, line shifts, comments and
 
 Use Ctrl+U to record editor input, Ctrl+Shift+U to finish and Alt+U to replay. Replay stops at a project approval prompt, an exit prompt, Git or an agent session.
 
+Use Ctrl+I to filter open buffers and Alt+\ to return to the previous buffer in the current pane. Ctrl+K selects a buffer to close. Ctrl+Shift+K closes the current file. A dirty buffer needs confirmation before its edits are discarded.
+
+The desktop clipboard is read on paste. Ctrl+Shift+V in the editor cycles the previous paste through recent clipboard text. The history keeps up to 64 entries and 16 MiB, always retaining the latest entry. A clipboard owner that never supplies data can still stall a paste. Collection mode and paste indentation remain to be ported.
+
 ## Projects and builds
 
 Use `Alt+X` and `load_project` to discover a version-2 project. The first project command prompts for approval. Press Y to allow commands from that project until it is reloaded. Use `Alt+Shift+X` to select a command or use the project's F keys. Use `Alt+M` for an independent build script or Makefile search. `Alt+Shift+M` jumps to the first diagnostic, and `Alt+N` and `Alt+Shift+N` step through diagnostics. The development build stops a runaway command after 64 MiB of captured output or roughly one million lines.
@@ -43,7 +47,7 @@ The command list shares the existing metadata during migration. A listed command
 
 ## Terminal and agent panes
 
-Use `Alt+A` to run a configured agent. The Rust build reads agent definitions from the startup configuration. The active session occupies the right pane and other sessions remain available in the picker. `Ctrl+,` switches focus, `Ctrl+Shift+F` toggles follow mode, and `Ctrl+Shift+W` ends the current session. Terminal copy and paste currently use the editor’s internal clipboard.
+Use `Alt+A` to run a configured agent. The Rust build reads agent definitions from the startup configuration. The active session occupies the right pane and other sessions remain available in the picker. `Ctrl+,` switches focus, `Ctrl+Shift+F` toggles follow mode, and `Ctrl+Shift+W` ends the current session. Ctrl+Shift+C copies the screen to the Wayland clipboard and Ctrl+Shift+V pastes text into the terminal.
 
 The PTY feeds the Rust `vt100` parser. Follow mode tracks already open files under a running agent’s working directory. Attribution uses the most recent output and is approximate. The real buffer reloads in one undoable edit. A disposable copy replays changes of up to 64 KiB in buffers of up to 1 MiB when the changed bytes are UTF-8. Other reloads skip playback.
 
@@ -65,7 +69,7 @@ cmake --build build --target wl_keys
 scripts/smoke-rust.sh target/release/5ed-rs build/wl_keys
 ```
 
-The smoke test needs Sway and a working software OpenGL driver. It runs under a private home directory. The config tests compare parse trees with the existing golden files. The lexer test reproduces the C++ test's chunk schedule, edge inputs and 150,000 seeded inputs. Review intentional changes to shared fixtures against both implementations.
+The smoke test needs Sway, wl-clipboard and a working software OpenGL driver. It runs under a private home directory. The config tests compare parse trees with the existing golden files. The lexer test reproduces the C++ test's chunk schedule, edge inputs and 150,000 seeded inputs. Review intentional changes to shared fixtures against both implementations.
 
 Run `scripts/bench-reference.sh <release-build-dir> <output.tsv>` in a full Git checkout. The script extracts the original input files from the revision in `tests/reference/revision` into a temporary directory. The harness expects a binary named `5ed`, a `wl_keys` helper and the frame log format selected by `FIVEED_BENCH`. The included C++ measurements are the medians of five development runs on software GL. Recompute them with `scripts/bench-median.py run{1..5}.tsv`. The code-tree workload never reached idle in the 120-second window on this machine, so its settle time is excluded. Revisit that measurement on the release host. For cutover, use five fresh paired runs on identical hardware. Compare median startup, large-file open, p95 editing and scrolling latency, search, replacement, peak RSS and Git latency within 10%. Require at least 90% terminal throughput and no sustained idle CPU or memory growth.
 

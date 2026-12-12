@@ -11,11 +11,12 @@ use std::{error::Error, ffi::CString};
 use winit::{
     event_loop::ActiveEventLoop,
     platform::wayland::WindowAttributesExtWayland,
-    raw_window_handle::HasWindowHandle,
+    raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle},
     window::{Window, WindowAttributes},
 };
 
 pub struct Display {
+    clipboard: smithay_clipboard::Clipboard,
     // Drop the context and the native surface before dropping the window.
     context: PossiblyCurrentContext,
     surface: Surface<WindowSurface>,
@@ -59,14 +60,27 @@ impl Display {
                 egl.get_proc_address(&CString::new(name).unwrap())
             })
         };
+        let RawDisplayHandle::Wayland(handle) = window.display_handle()?.as_raw() else {
+            return Err("A Wayland display is required".into());
+        };
+        // SAFETY: winit owns this wl_display. The clipboard is private and
+        // joins its worker before the window and its connection are dropped.
+        let clipboard = unsafe { smithay_clipboard::Clipboard::new(handle.display.as_ptr()) };
         Ok((
             Self {
+                clipboard,
                 context,
                 surface,
                 window,
             },
             gl,
         ))
+    }
+    pub fn selection(&self) -> std::io::Result<String> {
+        self.clipboard.load()
+    }
+    pub fn publish(&self, text: String) {
+        self.clipboard.store(text)
     }
     pub fn window(&self) -> &Window {
         &self.window
