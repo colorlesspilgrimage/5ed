@@ -149,34 +149,32 @@ draw_deck_frame(Application_Links *app, Rect_f32 rect, f32 roundness, f32 border
     draw_rectangle(app, rect_inner(rect, border), Max(0.f, roundness - border), inside);
 }
 
-// A keycap: a thin tag in amber, or ground-coloured on a chosen row filled with the colour behind it.
-function Rect_f32
-draw_deck_keycap(Application_Links *app, Face_ID face, Vec2_f32 p, String_Const_u8 text, ARGB_Color color,
-                 ARGB_Color inside){
-    Rect_f32 rect = Rf32_xy_wh(p, tag_size(app, face, text, Tag_Thin));
-    if (inside == 0){
-        return(draw_tag(app, face, p, text, color, Tag_Thin));
-    }
+// Use the same low-contrast keycaps here and in the window's shortcut strip.
+function void
+draw_deck_keycap(Application_Links *app, Face_ID face, Rect_f32 row, f32 x, String_Const_u8 text, ARGB_Color ink){
     Tag_Layout layout = tag_layout(app, face, text, Tag_Thin);
-    draw_deck_frame(app, rect, layout.roundness, layout.border, color, inside);
-    draw_string_oriented(app, face, color, text, p + V2f32(layout.border + layout.pad.x, layout.border + layout.pad.y),
-                         0, V2f32(1.f, 0.f));
-    return(rect);
+    f32 y = f32_round32((row.y0 + row.y1 - layout.size.y)*0.5f);
+    Rect_f32 rect = Rf32_xy_wh(V2f32(x, y), layout.size);
+    draw_deck_frame(app, rect, layout.roundness, layout.border, finalize_color(defcolor_margin_hover, 0),
+                    finalize_color(defcolor_bar, 0));
+    deck_text(app, face, rect, x + layout.border + layout.pad.x, text, ink);
 }
 
-// The command deck lister fills its panel: the file bar names the list, a green framed query field sits under it,
-// and each row has the name in the code face over its description in the interface face, with the item's key as a
-// keycap on the right. The status bar says where the choice is in the list. Layout and mouse lookup share this.
+// Layout and mouse lookup share the same row height and bounds, including the command help area.
 struct Lister_Deck_Layout{
     Rect_f32 file_bar;
     Rect_f32 status_bar;
     Rect_f32 field;
+    Rect_f32 help;
+    String_Const_u8 help_lines[8];
+    i32 help_count;
+    b32 more_help;
     Rect_f32 list;
     f32 block_height;
 };
 
 function Lister_Deck_Layout
-lister_deck_layout(Application_Links *app, View_ID view){
+lister_deck_layout(Application_Links *app, View_ID view, Lister *lister){
     Lister_Deck_Layout result = {};
     Rect_f32 region = rect_inner(view_get_screen_rect(app, view), theme_style_f32(style_panel_border, 0, 16));
     Face_ID face_id = get_face_id(app, 0);
@@ -190,43 +188,43 @@ lister_deck_layout(Application_Links *app, View_ID view){
         result.status_bar = pair.max;
         region = pair.min;
     }
-    // The field: 10px above the frame and 8px below it, a 2px frame, and 4px between the frame and the text.
-    f32 field_height = code_height + 30.f;
+    f32 field_height = Max(code_height, ui_height) + 34.f;
     Rect_f32_Pair pair = rect_split_top_bottom(region, Min(field_height, rect_height(region)));
     result.field = pair.min;
-    result.list = Rf32(pair.max.x0 + 6.f, pair.max.y0 + 4.f, pair.max.x1 - 6.f, Max(pair.max.y0 + 4.f, pair.max.y1));
+    region = pair.max;
     result.block_height = code_height + ui_height + 10.f;
-    return(result);
-}
-
-// The first key that runs a command, as a keycap reads: "ALT X", "CTRL SHIFT N".
-function String_Const_u8
-lister_keycap_text(Arena *arena, Command_Trigger_List triggers){
-    Command_Trigger *trigger = triggers.first;
-    for (; trigger != 0 && trigger->kind != InputEventKind_KeyStroke; trigger = trigger->next){}
-    if (trigger == 0){
-        return(SCu8());
+    if (lister->show_theme_swatches || lister->show_command_help){
+        result.block_height = Max(code_height, ui_height) + 14.f;
     }
-    List_String_Const_u8 parts = {};
-    for (i32 i = 0; i < trigger->mods.count; i += 1){
-        string_list_push(arena, &parts, SCu8(ArraySafe(key_code_name, trigger->mods.mods[i])));
-    }
-    String_Const_u8 key = SCu8(ArraySafe(key_code_name, trigger->sub_code));
-    struct Short_Name{ const char *name; const char *text; };
-    local_const Short_Name short_names[] = {
-        {"Comma", ","}, {"Period", "."}, {"ForwardSlash", "/"}, {"BackwardSlash", "\\"}, {"Semicolon", ";"},
-        {"Quote", "'"}, {"LeftBracket", "["}, {"RightBracket", "]"}, {"Minus", "-"}, {"Equal", "="}, {"Tick", "`"},
-        {"Escape", "Esc"}, {"PageUp", "PgUp"}, {"PageDown", "PgDn"},
-    };
-    for (i32 i = 0; i < ArrayCount(short_names); i += 1){
-        if (string_match(key, SCu8(short_names[i].name))){
-            key = SCu8(short_names[i].text);
-            break;
+    if (lister->show_command_help && rect_height(region) >= result.block_height*5.f + ui_height*3.f + 20.f){
+        // Wrap the selected command at word boundaries. Always keep at least four results in view.
+        f32 width = rect_width(region) - 2.f*theme_style_f32(style_bar_text_inset, 0, 16);
+        f32 limit = rect_height(region) - 4.f*result.block_height - 32.f;
+        String_Const_u8 rest = lister->highlighted_node ? lister->highlighted_node->status : SCu8();
+        while (rest.size && result.help_count < ArrayCount(result.help_lines) &&
+               (result.help_count + 2)*ui_height <= limit){
+            u64 end = 0;
+            for (u64 i = 1; i <= rest.size; i += 1){
+                if (i == rest.size || rest.str[i] == ' '){
+                    if (end && get_string_advance(app, ui_face(face_id), string_prefix(rest, i)) > width){
+                        break;
+                    }
+                    end = i;
+                }
+            }
+            result.help_lines[result.help_count++] = string_prefix(rest, end);
+            rest = string_skip_chop_whitespace(string_skip(rest, end));
         }
+        result.more_help = rest.size > 0;
+        pair = rect_split_top_bottom_neg(region, ui_height*(1 + Max(2, result.help_count)) + 20.f);
+        result.help = pair.max;
+        region = pair.min;
     }
-    string_list_push(arena, &parts, key);
-    String_Const_u8 text = string_list_flatten(arena, parts, 0, string_u8_litexpr(" "), 0, StringFill_NullTerminate);
-    return(string_mod_upper(text));
+    else if (lister->show_command_help){
+        result.block_height = code_height + ui_height + 10.f;
+    }
+    result.list = rect_inner(region, clamp(0.f, Min(rect_width(region), rect_height(region))*0.5f, 6.f));
+    return(result);
 }
 
 // The item's text with the parts the query matched in the match colour, in the order the filter finds them.
@@ -317,24 +315,32 @@ lister_deck_draw_chrome(Application_Links *app, Lister *lister, Face_ID code_fac
         draw_set_clip(app, prev_clip);
     }
 
-    // The query field: a green 2px frame with a faint halo, the typed text in the code face and a block caret.
     Rect_f32 field = layout->field;
-    draw_rectangle(app, Rf32(field.x0, field.y1 - 1.f, field.x1, field.y1), 0.f, hair);
-    f32 x0 = field.x0 + 10.f;
     Rect_f32 prev_clip = draw_set_clip(app, field);
+    draw_rectangle_fcolor(app, field, 0.f, fcolor_id(defcolor_bar));
+    f32 x0 = field.x0 + inset;
+    f32 x1 = field.x1 - inset;
     Face_Metrics code_metrics = get_face_metrics(app, code_face);
+    ARGB_Color mint = finalize_color(defcolor_pop1, 0);
     if (!has_bar){
-        String_Const_u8 label = push_u8_stringf(scratch, "%.*s :", string_expand(title));
-        f32 y = f32_round32(field.y0 + 10.f + (rect_height(field) - 18.f - ui_height)*0.5f);
-        draw_string_oriented(app, face, amber, label, V2f32(x0, y), 0, V2f32(1.f, 0.f));
-        x0 += get_string_advance(app, face, label) + 10.f;
+        f32 width = get_string_advance(app, face, title);
+        if (x0 + width + 60.f < x1){
+            x0 = deck_text(app, face, field, x0, title, amber) + 12.f;
+        }
+        String_Const_u8 count = push_u8_stringf(scratch, "%d / %d", lister->filtered.count, lister->options.count);
+        f32 start = x1 - get_string_advance(app, face, count);
+        if (start > x0 + 144.f){
+            deck_text(app, face, field, start, count, orange);
+            x1 = start - 12.f;
+        }
     }
-    Rect_f32 frame = Rf32(x0, field.y0 + 10.f, Max(x0 + 40.f, field.x1 - 10.f), field.y1 - 8.f);
-    draw_deck_frame(app, rect_inner(frame, -2.f), 6.f, 2.f, argb_with_alpha(green, 0.15f), ground);
-    draw_deck_frame(app, frame, 4.f, 2.f, green, ground);
-    draw_rectangle(app, rect_inner(frame, 2.f), 2.f, argb_with_alpha(green, 0.05f));
-
+    Rect_f32 frame = Rf32(x0, field.y0 + 10.f, Max(x0 + 20.f, x1), Max(field.y0 + 12.f, field.y1 - 10.f));
+    draw_deck_frame(app, frame, 4.f, 1.f, mint, ground);
     Rect_f32 text_rect = rect_inner(frame, 6.f);
+    if (rect_width(frame) > 80.f){
+        const char *search[] = {" ###   ", "#   #  ", "#   #  ", "#   #  ", " ###   ", "    #  ", "     # "};
+        text_rect.x0 = deck_symbol(app, face, frame, frame.x0 + 10.f, search, mint) + 8.f;
+    }
     draw_set_clip(app, deck_rect_clip(text_rect, field));
     String_Const_u8 typed = lister->text_field.string;
     f32 caret_w = Max(2.f, code_metrics.normal_advance);
@@ -348,79 +354,89 @@ lister_deck_draw_chrome(Application_Links *app, Lister *lister, Face_ID code_fac
     draw_rectangle(app, Rf32(caret_x + 1.f, text_y, caret_x + 1.f + caret_w, text_y + code_metrics.line_height), 0.f,
                    amber);
     draw_set_clip(app, prev_clip);
+
+    // The help area stays outside the scrolling results and the clickable rows.
+    Rect_f32 help = layout->help;
+    if (rect_height(help) > 0.f && lister->highlighted_node){
+        prev_clip = draw_set_clip(app, help);
+        draw_rectangle_fcolor(app, help, 0.f, fcolor_id(defcolor_bar));
+        draw_rectangle_fcolor(app, Rf32(help.x0, help.y0, help.x1, help.y0 + 1.f), 0.f, fcolor_id(defcolor_margin));
+        String_Const_u8 name = lister->highlighted_node->string;
+        f32 y = help.y0 + 10.f;
+        draw_string_oriented(app, face, mint, name, V2f32(help.x0 + inset, y), 0, V2f32(1.f, 0.f));
+        for (i32 i = 0; i < layout->help_count; i += 1){
+            String_Const_u8 line = layout->help_lines[i];
+            if (layout->more_help && i + 1 == layout->help_count){
+                line = push_u8_stringf(scratch, "%.*s...", string_expand(line));
+            }
+            y += ui_height;
+            draw_string_oriented(app, face, orange, line, V2f32(help.x0 + inset, y), 0, V2f32(1.f, 0.f));
+        }
+        draw_set_clip(app, prev_clip);
+    }
 }
 
 function void
 lister_deck_draw_row(Application_Links *app, Lister *lister, Lister_Node *node, Face_ID code_face, Rect_f32 row,
-                     b32 first_row, UI_Highlight_Level highlight){
+                     b32 inline_status, UI_Highlight_Level highlight){
     Scratch_Block scratch(app);
     Face_ID face = ui_face(code_face);
     f32 code_height = get_face_metrics(app, code_face).line_height;
-    f32 ui_height = get_face_metrics(app, face).line_height;
-    ARGB_Color amber = fcolor_resolve(fcolor_id(defcolor_base));
-    ARGB_Color green = fcolor_resolve(fcolor_id(defcolor_text_default));
-    ARGB_Color dim = fcolor_resolve(fcolor_id(defcolor_comment));
-    ARGB_Color red = fcolor_resolve(fcolor_id(defcolor_special_character));
-    ARGB_Color ground = fcolor_resolve(fcolor_id(defcolor_back));
-
+    ARGB_Color amber = finalize_color(defcolor_base, 0);
+    ARGB_Color mint = finalize_color(defcolor_pop1, 0);
     b32 chosen = (highlight == UIHighlight_Active);
-    if (chosen){
-        draw_rectangle(app, row, 0.f, green);
+    if (highlight != UIHighlight_None){
+        f32 radius = rect_height(row)*theme_style(style_list_roundness, 0, 50, 0)*0.01f;
+        draw_rectangle_fcolor(app, row, radius, get_item_margin_color(highlight, 1));
     }
-    else if (highlight == UIHighlight_Hover){
-        draw_rectangle_fcolor(app, row, 0.f, fcolor_id(defcolor_list_item_hover));
-    }
-    if (!first_row && !chosen){
-        draw_rectangle(app, Rf32(row.x0, row.y0, row.x1, row.y0 + 1.f), 0.f, argb_with_alpha(red, 0.3f));
-    }
-
     f32 pad = theme_style_f32(style_list_text_inset, 0, 16);
     f32 x = row.x0 + pad;
     f32 right = row.x1 - pad;
-    b32 has_status = node->status.size > 0;
+    b32 has_status = inline_status && node->status.size > 0;
     f32 y = has_status ? row.y0 + 5.f : f32_round32(row.y0 + (rect_height(row) - code_height)*0.5f);
-
-    if (node->key.size > 0){
-        Vec2_f32 size = tag_size(app, face, node->key, Tag_Thin);
-        right -= size.x;
-        draw_deck_keycap(app, face, V2f32(right, f32_round32(row.y0 + (rect_height(row) - size.y)*0.5f)), node->key,
-                         chosen ? ground : amber, chosen ? green : 0);
-        right -= pad;
+    if (chosen){
+        draw_selection_chevron(app, V2f32(x + 2.f, y + code_height*0.5f), fcolor_id(defcolor_pop1));
     }
-
+    x += 16.f;
+    String_Const_u8 badge = node->key;
     if (lister->show_theme_swatches){
         Color_Table table = *(Color_Table*)node->user_data;
-        Managed_ID colors[] = {defcolor_back, defcolor_bar, defcolor_text_default, defcolor_pop1};
-        f32 sy = f32_round32(y + (code_height - 11.f)*0.5f);
-        for (i32 c = 0; c < ArrayCount(colors); c += 1){
-            Rect_f32 swatch = Rf32(x, sy, x + 11.f, sy + 11.f);
-            draw_rectangle(app, swatch, 0.f, chosen ? ground : argb_with_alpha(amber, 0.5f));
-            draw_rectangle(app, rect_inner(swatch, 1.f), 0.f, finalize_color(table, colors[c], 0));
+        Managed_ID colors[] = {defcolor_back, defcolor_bar, defcolor_text_default, defcolor_keyword,
+                               defcolor_str_constant, defcolor_int_constant};
+        if (right - x > 235.f){
+            f32 sy = f32_round32(y + (code_height - 12.f)*0.5f);
+            draw_rectangle_fcolor(app, Rf32(x - 1.f, sy - 1.f, x + 12.f*ArrayCount(colors) + 1.f, sy + 13.f),
+                                  0.f, fcolor_id(defcolor_margin_hover));
+            for (i32 c = 0; c < ArrayCount(colors); c += 1){
+                draw_rectangle(app, Rf32(x, sy, x + 12.f, sy + 12.f), 0.f, finalize_color(table, colors[c], 0));
+                x += 12.f;
+            }
             x += 14.f;
         }
-        x += 8.f;
         if (table.arrays == active_color_table.arrays){
-            String_Const_u8 current = string_u8_litexpr("CURRENT");
-            right -= tag_size(app, face, current, Tag_Thin).x;
-            draw_deck_keycap(app, face, V2f32(right, f32_round32(row.y0 + (rect_height(row) -
-                                                                          tag_size(app, face, current, Tag_Thin).y)*0.5f)),
-                             current, chosen ? ground : amber, chosen ? green : 0);
+            badge = string_u8_litexpr("CURRENT");
+        }
+    }
+    if (badge.size){
+        f32 width = tag_size(app, face, badge, Tag_Thin).x;
+        if (right - width > x + 80.f){
+            right -= width;
+            draw_deck_keycap(app, face, row, right, badge, lister->show_theme_swatches ? mint : amber);
             right -= pad;
         }
     }
 
-    Rect_f32 text_clip = Rf32(row.x0, row.y0, Max(x, right - pad), row.y1);
+    Rect_f32 text_clip = Rf32(row.x0, row.y0, Max(row.x0, right), row.y1);
     Rect_f32 prev_clip = draw_set_clip(app, text_clip);
     draw_set_clip(app, deck_rect_clip(text_clip, prev_clip));
     Fancy_Line line = {};
-    lister_push_matched_text(scratch, &line, node->string, lister->key_string.string, chosen ? ground : green,
-                             chosen ? ground : amber);
+    lister_push_matched_text(scratch, &line, node->string, lister->key_string.string,
+                             chosen ? mint : finalize_color(defcolor_text_default, 0), amber);
     draw_fancy_line(app, code_face, fcolor_zero(), &line, V2f32(x, y));
     if (has_status){
-        draw_string_oriented(app, face, chosen ? ground : dim, node->status, V2f32(x, y + code_height + 1.f), 0,
-                             V2f32(1.f, 0.f));
+        draw_string_oriented(app, face, finalize_color(defcolor_comment, 0), node->status,
+                             V2f32(x, y + code_height + 1.f), 0, V2f32(1.f, 0.f));
     }
-    (void)ui_height;
     draw_set_clip(app, prev_clip);
 }
 
@@ -434,6 +450,7 @@ lister_render(Application_Links *app, Frame_Info frame_info, View_ID view){
     }
 
     b32 deck = command_deck_chrome();
+    b32 inline_status = true;
     b32 workspace = workspace_chrome_enabled();
     Face_ID face_id = get_face_id(app, 0);
     Face_Metrics metrics = get_face_metrics(app, face_id);
@@ -447,7 +464,8 @@ lister_render(Application_Links *app, Frame_Info frame_info, View_ID view){
         Rect_f32 region = draw_background_and_margin(app, view);
         prev_clip = draw_set_clip(app, region);
         draw_rectangle_fcolor(app, region, 0.f, fcolor_id(defcolor_back));
-        Lister_Deck_Layout layout = lister_deck_layout(app, view);
+        Lister_Deck_Layout layout = lister_deck_layout(app, view, lister);
+        inline_status = rect_height(layout.help) == 0.f;
         block_height = layout.block_height;
         list_rect = layout.list;
         lister->visible_count = Max(1, (i32)(rect_height(list_rect)/block_height));
@@ -553,7 +571,8 @@ lister_render(Application_Links *app, Frame_Info frame_info, View_ID view){
     }
 
     i32 count = lister->filtered.count;
-    Range_f32 scroll_range = If32(0.f, clamp_bot(0.f, count*block_height - block_height));
+    f32 page = deck ? Max(block_height, rect_height(list_rect)) : block_height;
+    Range_f32 scroll_range = If32(0.f, clamp_bot(0.f, count*block_height - page));
     lister->scroll.target.y = clamp_range(scroll_range, lister->scroll.target.y);
     lister->scroll.target.x = 0.f;
 
@@ -577,6 +596,15 @@ lister_render(Application_Links *app, Frame_Info frame_info, View_ID view){
         Fancy_Line text = {};
         push_fancy_string(scratch, &text, fcolor_id(defcolor_base), string_u8_litexpr("No matches"));
         draw_fancy_line(app, face_id, fcolor_zero(), &text, list_rect.p0 + V2f32(12.f, 10.f));
+    }
+
+    if (deck && count*block_height > rect_height(list_rect) && rect_height(list_rect) > 24.f){
+        f32 h = rect_height(list_rect);
+        f32 length = Max(20.f, h*h/(count*block_height));
+        f32 top = list_rect.y0 + (h - length)*scroll_y/Max(1.f, count*block_height - h);
+        draw_rectangle_fcolor(app, Rf32(list_rect.x1 - 3.f, top, list_rect.x1, top + length), 1.f,
+                              fcolor_id(defcolor_margin_hover));
+        x.max -= 6.f;
     }
 
     for (i32 i = first_index; i < count && y_pos < list_rect.y1; i += 1){
@@ -606,7 +634,7 @@ lister_render(Application_Links *app, Frame_Info frame_info, View_ID view){
         }
 
         if (deck){
-            lister_deck_draw_row(app, lister, node, face_id, item_rect, i == 0, highlight);
+            lister_deck_draw_row(app, lister, node, face_id, item_rect, inline_status, highlight);
             continue;
         }
 
@@ -705,8 +733,9 @@ lister_get_filtered(Arena *arena, Lister *lister){
 
     Temp_Memory_Block temp(arena);
 
-    String_Const_u8 key = lister->key_string.string;
-    key = push_string_copy(arena, key);
+    // Rank literal names before interpreting spaces and underscores as wildcards.
+    String_Const_u8 literal = lister->key_string.string;
+    String_Const_u8 key = push_string_copy(arena, literal);
     string_mod_replace_character(key, '_', '*');
     string_mod_replace_character(key, ' ', '*');
 
@@ -722,7 +751,7 @@ lister_get_filtered(Arena *arena, Lister *lister){
          node = node->next){
         String_Const_u8 node_string = node->string;
         if (key.size == 0 || string_wildcard_match_insensitive(absolutes, node_string)){
-            if (string_match_insensitive(node_string, key) && filtered.exact_matches.count == 0){
+            if (string_match_insensitive(node_string, literal) && filtered.exact_matches.count == 0){
                 filtered.exact_matches.node_ptrs[filtered.exact_matches.count++] = node;
             }
             else if (key.size > 0 &&
@@ -821,7 +850,7 @@ lister_user_data_at_p(Application_Links *app, View_ID view, Lister *lister, Vec2
     Rect_f32 list_rect = {};
 
     if (command_deck_chrome()){
-        Lister_Deck_Layout layout = lister_deck_layout(app, view);
+        Lister_Deck_Layout layout = lister_deck_layout(app, view, lister);
         block_height = layout.block_height;
         list_rect = layout.list;
     }

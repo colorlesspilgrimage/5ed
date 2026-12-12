@@ -116,6 +116,8 @@ get_command_from_user(Application_Links *app, String_Const_u8 query, i32 *comman
     lister_set_query(lister, query);
     lister_set_default_handlers(lister);
 
+    Lister *picker = lister;
+    picker->show_command_help = true;
     for (i32 i = 0; i < command_id_count; i += 1){
         i32 j = i;
         if (command_ids != 0){
@@ -147,8 +149,8 @@ get_command_from_user(Application_Links *app, String_Const_u8 query, i32 *comman
 
                 status = string_list_flatten(scratch, list);
                 if (command_deck_chrome()){
-                    // The command deck shows the description under the name and the key as a keycap.
-                    key = lister_keycap_text(scratch, triggers);
+                    // The command deck shows the selected description below the list and the key as a keycap.
+                    key = keycap_from_triggers(scratch, triggers);
                     status = SCu8(fcoder_metacmd_table[j].description);
                 }
                 else if (status.size == 0 && workspace_chrome_enabled()){

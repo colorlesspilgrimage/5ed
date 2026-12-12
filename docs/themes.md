@@ -4,9 +4,11 @@ A theme is a `.5ed` file that sets colors and the size and motion of things, wit
 
 These themes show different parts of the theme format.
 
-- `theme-command-deck` is the shipped default, with `MartianMono-Condensed.ttf` for code and `BarlowCondensed-SemiBold.ttf` for the interface (see `default_font_name` and `ui_font_name` in [config](config.md)). It is light on black: amber labels and frames, green code and data, red errors, square corners and a block cursor that jumps instead of gliding. It sets `style_workspace_chrome = 2;`, the workspace chrome drawn as framed labels: the file name as a tag in the file bar, a status bar split into segments by hairlines, and line numbers with the current one lit and a red rule beside them. Listers fill their panel with a green framed query field and rows with the description under the name and the key as a keycap; Git panel boxes get thin frames with their names as tags; and a build gets a verdict line (`FAILED`, `PASSED` or `RUNNING`) at the top of `*compilation*`, a `!` before the line numbers it names, and its error count in the status bars. Its `post.frag` (in `theme-command-deck/`) makes everything bright glow in its own color. The glow does not animate (`style_shader_fps = 0;`), so an idle 5ed draws nothing and uses no CPU.
+- `theme-command-deck` is the shipped default. It pairs Martian Mono Condensed for code with Barlow Condensed SemiBold for controls (see [config](config.md)). An amber underline identifies the active file. The status strip keeps the line and column on the right, with the branch on the left when space permits. The block cursor moves without animation. The shader in `theme-command-deck/post.frag` gives saturated accents a faint glow and leaves neutral text sharp. It needs no idle frames.
 
-![The command deck theme: two code panels with the title strip, framed file tags and the key-hint row](screenshots/command-deck.png)
+  Set `style_workspace_chrome = 2;` to use this layout in a custom theme. The command picker shows shortcuts and wraps the selected description below the list. Short panels show descriptions inline. Chevrons mark selections in pickers and Git. Git uses the two `defcolor_comment_pop` colors for added and removed line bands. Build results appear above `*compilation*`, with a `!` in the source gutter for each reported line and an error count in the status strip.
+
+![Command Deck showing build errors in the source gutter and the compiler output below](screenshots/command-deck.png)
 
 - `theme-navy` uses the workspace chrome with a flowing pixel background. Set `style_workspace_chrome = 1;` in another theme to use the same layout with its colors. The background moves only while 5ed has the focus, and stops after two minutes with no input (`animation_idle_timeout` in [config](config.md)). Set `style_shader_fps = 0;` in a copy of Navy to keep it still. To go back to it, set `default_theme_name = "navy";`, and `default_font_name = "adwaita-mono.ttf";` and `ui_font_name = "";` for its fonts.
 - `theme-crt` has a `post.frag` (scanlines, a color fringe, dark corners) in the folder `theme-crt/`.
@@ -85,7 +87,7 @@ A theme can also set the size of things. Each entry is a whole number (pixels, u
 | Name | What it is | Default | Range |
 | --- | --- | --- | --- |
 | `style_panel_border` | The border around each panel | 3 | 0 to 16 |
-| `style_workspace_chrome` | Split the file bar into a pane header and status strip, and use compact listers; 2 also draws them as command deck framed labels and segments | 0 | 0, 1 or 2 |
+| `style_workspace_chrome` | Split the file bar into a pane header and status strip, and use compact listers; 2 adds Command Deck headers, key hints and full-panel listers | 0 | 0, 1 or 2 |
 | `style_bar_padding` | Extra height of the file bar and query bars, on top of the text | 2 | 0 to 16 |
 | `style_bar_text_inset` | Distance of the bar text from the left and top of the bar | 2 | 0 to 16 |
 | `style_line_number_padding` | Extra width of the line number margin | 2 | 0 to 16 |

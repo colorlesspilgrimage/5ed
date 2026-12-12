@@ -93,9 +93,8 @@ key_hint_key_name(u32 code){
 // "CTRL SHIFT F" for the first key stroke bound to the command in the map (or the maps it inherits), or an empty
 // string when no key runs it.
 function String_Const_u8
-key_hint_for_command(Arena *arena, Command_Map_ID map_id, Custom_Command_Function *proc){
+keycap_from_triggers(Arena *arena, Command_Trigger_List triggers){
     String_Const_u8 result = {};
-    Command_Trigger_List triggers = map_get_triggers_recursive(arena, &framework_mapping, map_id, proc);
     Command_Trigger *trigger = triggers.first;
     for (; trigger != 0 && trigger->kind != InputEventKind_KeyStroke; trigger = trigger->next){}
     if (trigger != 0){
@@ -125,7 +124,8 @@ function void
 key_hints_from_commands(Arena *arena, Key_Hint_List *list, Command_Map_ID map_id,
                         Key_Hint_Command *commands, i32 count, b32 right){
     for (i32 i = 0; i < count; i += 1){
-        String_Const_u8 key = key_hint_for_command(arena, map_id, commands[i].proc);
+        Command_Trigger_List triggers = map_get_triggers_recursive(arena, &framework_mapping, map_id, commands[i].proc);
+        String_Const_u8 key = keycap_from_triggers(arena, triggers);
         if (key.size > 0){
             String_Const_u8 label = string_mod_upper(push_string_copy(arena, SCu8((u8*)commands[i].label, cstring_length(commands[i].label))));
             key_hint_push(list, key, label, right);
@@ -334,10 +334,10 @@ key_hint_width(Application_Links *app, Face_ID face, Key_Hint *hint){
 function void
 key_hint_draw(Application_Links *app, Face_ID face, Rect_f32 row, f32 x, Key_Hint *hint,
               ARGB_Color amber, ARGB_Color green){
-    Rect_f32 cap = draw_tag_in_bar(app, face, row, x, hint->key, amber, Tag_Thin);
+    draw_deck_keycap(app, face, row, x, hint->key, amber);
     if (hint->label.size > 0){
         f32 y = f32_round32((row.y0 + row.y1)*0.5f - get_face_metrics(app, face).line_height*0.5f);
-        draw_string_oriented(app, face, green, hint->label, V2f32(cap.x1 + 5.f, y), 0, V2f32(1.f, 0.f));
+        draw_string_oriented(app, face, green, hint->label, V2f32(x + tag_size(app, face, hint->key, Tag_Thin).x + 5.f, y), 0, V2f32(1.f, 0.f));
     }
 }
 
@@ -381,13 +381,13 @@ draw_key_hint_row(Application_Links *app){
 
     Rect_f32 prev_clip = draw_set_clip(app, row);
     draw_rectangle_fcolor(app, row, 0.f, fcolor_id(defcolor_back));
-    draw_rectangle(app, Rf32(row.x0, row.y0, row.x1, row.y0 + 2.f), 0.f, argb_with_alpha(amber, 0.6f));
+
     Rect_f32 inner = Rf32(row.x0 + 10.f, row.y0 + 2.f, row.x1 - 10.f, row.y1);
 
     Key_Hint_List list = {};
     key_hints_for_focus(app, scratch, &list);
 
-    f32 gap = 14.f;
+    f32 gap = 18.f;
     // The right side first: help and close stay visible however narrow the window is.
     f32 right_x = inner.x1;
     for (i32 i = list.count - 1; i >= 0; i -= 1){
