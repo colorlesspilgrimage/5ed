@@ -1,0 +1,13 @@
+[package]
+name = "fiveed-ui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+fiveed-core = { path = "../fiveed-core" }
+fiveed-config = { path = "../fiveed-config" }
+fiveed-render = { path = "../fiveed-render" }
+fiveed-syntax = {path="../fiveed-syntax"}

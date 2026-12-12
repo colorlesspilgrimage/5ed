@@ -31,6 +31,7 @@ BUILD=$(cd -- "$1" && pwd)
 RESULT=${2:-${TMPDIR:-/tmp}/5ed-bench.txt}
 SELF=$(cd -- "$(dirname -- "$0")" && pwd)/$(basename -- "$0")
 ROOT=$(cd -- "$(dirname -- "$SELF")/.." && pwd)
+ROOT=${FIVEED_BENCH_ROOT:-$ROOT}
 SCENES=${FIVEED_BENCH_SCENES:-"startup open_large scroll reload search lister type undo idle_files code_tree agent_output git_panel"}
 
 for tool in sway swaymsg; do
@@ -215,6 +216,7 @@ peak_rss_mb() {
 }
 
 make_big() {
+    [ -s "$ROOT/src/custom/5ed_helper.cpp" ] || fail "missing benchmark corpus" 
     : > "$WORK/files/big.cpp"
     sources=$(cd "$ROOT" && find src -name '*.cpp' -not -path '*/lexer_data/*' | sort)
     while [ "$(wc -l < "$WORK/files/big.cpp")" -lt 200000 ]; do

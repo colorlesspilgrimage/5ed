@@ -1,0 +1,232 @@
+use super::*;
+use fiveed_render::{Rect, Renderer};
+use fiveed_syntax::Category;
+pub(super) const CONTENT_Y: i32 = 86;
+pub(super) fn gutter(numbers: bool, b: &Buffer, cell: i32) -> i32 {
+    if numbers {
+        (b.line_count().ilog10() as i32 + 1).max(2) * cell + 34
+    } else {
+        10
+    }
+}
+fn keep_visible(top: &mut usize, pos: usize, size: usize) {
+    *top = (*top).min(pos).max((pos + 1).saturating_sub(size));
+}
+impl Editor {
+    pub fn draw(&mut self, r: &mut Renderer, w: i32, h: i32) {
+        r.begin(w, h);
+        let screen = r.clip;
+        let back = self.theme.number("defcolor_back").unwrap_or(0xff0d1215);
+        let bar = self.theme.number("defcolor_bar").unwrap_or(0xff151d21);
+        let margin = self.theme.number("defcolor_margin").unwrap_or(0xff2a373c);
+        let ink = self
+            .theme
+            .number("defcolor_text_default")
+            .unwrap_or(0xffd6e8e3);
+        let dim = self
+            .theme
+            .number("defcolor_line_numbers_text")
+            .unwrap_or(0xff71868c);
+        let accent = self.theme.number("defcolor_base").unwrap_or(0xffffb454);
+        let pop = self.theme.number("defcolor_pop1").unwrap_or(0xff62e5b2);
+        let select = self
+            .theme
+            .number("defcolor_highlight")
+            .unwrap_or(0xff245447);
+        r.rect(screen, back);
+        r.rect(Rect::new(0, 0, w, 43), bar);
+        r.text(12, 12, "5ED", accent, false);
+        r.text(58, 12, "|   RUST   /   WORKSPACE", ink, true);
+        r.text(
+            w - 152,
+            12,
+            &format!("2 PANELS   ·   {} FILES", self.files.len() - 2),
+            pop,
+            true,
+        );
+        let footer = h - if self.hints || self.prompt.is_some() || !self.message.is_empty() {
+            40
+        } else {
+            0
+        };
+        let bottom = footer - 28;
+        self.rows = ((bottom - CONTENT_Y) / r.height).max(1) as usize;
+        let colors = [
+            (Category::Comment, "defcolor_comment"),
+            (Category::LiteralString, "defcolor_str_constant"),
+            (Category::Keyword, "defcolor_keyword"),
+            (Category::LiteralInteger, "defcolor_int_constant"),
+            (Category::LiteralFloat, "defcolor_float_constant"),
+            (Category::Preprocessor, "defcolor_preproc"),
+        ]
+        .map(|(kind, key)| (kind, self.theme.number(key).unwrap_or(ink)));
+        for (i, pane) in self.panes.iter_mut().enumerate() {
+            let active = i == self.active;
+            let f = &self.files[pane.file];
+            let b = &f.doc.buffer;
+            let v = f.views[i];
+            let row = b.row(v.cursor);
+            let col = column(b, b.start(row), v.cursor, self.tab);
+            let x = i as i32 * (w / 2);
+            let width = w / 2;
+            let offset = gutter(self.numbers, b, r.cell);
+            let cols = ((width - offset) / r.cell).max(1) as usize;
+            self.cols = cols;
+            keep_visible(&mut pane.top, row, self.rows);
+            keep_visible(&mut pane.left, col, cols);
+            r.clip = Rect::new(x, 43, width - 1, footer - 43);
+            r.rect(Rect::new(x, 43, width, 36), margin);
+            r.rect(Rect::new(x, 44, width, 34), bar);
+            let end = r.text(
+                x + 12,
+                52,
+                &format!("{}{}", f.label, if b.is_dirty() { " *" } else { "" }),
+                if active { ink } else { dim },
+                true,
+            );
+            if active {
+                r.rect(Rect::new(x, 77, end - x + 12, 2), accent)
+            }
+            if f.code {
+                r.text(x + width - 44, 52, "C++", dim, true);
+            }
+            r.rect(Rect::new(x, bottom, width, 28), bar);
+            if active {
+                r.rect(Rect::new(x, bottom, 46, 28), pop);
+                r.text(x + 10, bottom + 5, "5ED", back, true);
+            }
+            r.text(
+                x + width - 175,
+                bottom + 5,
+                &format!(
+                    "{} LINES     LN {}    COL {}",
+                    b.line_count(),
+                    row + 1,
+                    col + 1
+                ),
+                ink,
+                true,
+            );
+            r.clip = Rect::new(x, CONTENT_Y, width - 1, bottom - CONTENT_Y);
+            for (visible, n) in (pane.top..b.line_count()).take(self.rows).enumerate() {
+                let y = CONTENT_Y + visible as i32 * r.height;
+                if self.numbers {
+                    let number = (n + 1).to_string();
+                    r.text(
+                        x + offset - 17 - number.len() as i32 * r.cell,
+                        y,
+                        &number,
+                        if n == row && active { accent } else { dim },
+                        false,
+                    );
+                    r.rect(
+                        Rect::new(x + offset - 10, y, 1, r.height),
+                        if n == row && active { accent } else { margin },
+                    );
+                }
+                let line = b.line(n);
+                let mut token = f.syntax.tokens.partition_point(|t| t.end <= line.start);
+                let mut pos = position(b, n, pane.left, self.tab);
+                let mut at = column(b, line.start, pos, self.tab);
+                while at < pane.left + cols {
+                    let left = x + offset + (at - pane.left) as i32 * r.cell;
+                    let cursor = pos == v.cursor;
+                    if cursor || v.mark == Some(pos) {
+                        r.rect(Rect::new(left, y, r.cell, r.height), accent);
+                        if !active || !cursor {
+                            r.rect(Rect::new(left + 1, y + 1, r.cell - 2, r.height - 2), back)
+                        }
+                    } else if v.selection().is_some_and(|s| s.contains(&pos)) {
+                        r.rect(Rect::new(left, y, r.cell, r.height), select)
+                    }
+                    if pos >= line.end {
+                        break;
+                    }
+                    let next = b.next(pos);
+                    if b.byte(pos) == Some(b'\t') {
+                        at += self.tab - at % self.tab
+                    } else {
+                        let mut foreground = ink;
+                        if f.indexed == Some(b.revision()) {
+                            while f.syntax.tokens.get(token).is_some_and(|t| t.end <= pos) {
+                                token += 1
+                            }
+                            if let Some(t) = f.syntax.tokens.get(token)
+                                && let Some((_, color)) =
+                                    colors.iter().find(|(k, _)| *k == t.kind.category())
+                            {
+                                foreground = *color
+                            }
+                        }
+                        let bytes = b.slice(pos..next);
+                        let glyph = std::str::from_utf8(&bytes).unwrap_or("�");
+                        r.text(
+                            left,
+                            y,
+                            glyph,
+                            if active && cursor { back } else { foreground },
+                            false,
+                        );
+                        at += 1;
+                    }
+                    pos = next;
+                }
+            }
+        }
+        r.clip = screen;
+        r.rect(Rect::new(w / 2 - 1, 43, 2, footer - 43), margin);
+        if let Some(q) = &self.prompt {
+            let label = match q.cmd {
+                Exit5ed => "Unsaved changes. Type yes to discard all",
+                SaveToQuery => "Save as new file",
+                CommandLister => "Run command",
+                Search => "Search",
+                ReverseSearch => "Search backwards",
+                GotoLine => "Go to line",
+                InteractiveSwitchBuffer => "Switch buffer",
+                _ => "Open file",
+            };
+            r.text(
+                10,
+                footer + 10,
+                &format!("{label}  ›  {}_", q.input),
+                accent,
+                false,
+            );
+            if q.cmd == CommandLister {
+                let height = (h / 2).clamp(1, 300);
+                let start = (q.selected + 1).saturating_sub((height / 28).max(1) as usize);
+                r.rect(Rect::new(0, footer - height, w, height), bar);
+                for (i, e) in q
+                    .matches()
+                    .enumerate()
+                    .skip(start)
+                    .take((height / 28) as usize)
+                {
+                    let y = footer - height + (i - start) as i32 * 28;
+                    if q.selected == i {
+                        r.rect(Rect::new(0, y, w, 28), select);
+                    }
+                    r.text(12, y + 5, e.name, pop, false);
+                    r.text(360, y + 5, e.description, ink, true);
+                }
+            }
+        } else if !self.message.is_empty() {
+            r.text(10, footer + 10, &self.message, accent, false);
+        } else if self.hints {
+            let mut x = 10;
+            for (keys, label) in [
+                ("CTRL O", "OPEN"),
+                ("CTRL I", "BUFFERS"),
+                ("CTRL S", "SAVE"),
+                ("CTRL F", "SEARCH"),
+                ("ALT X", "COMMANDS"),
+            ] {
+                let end = r.text(x + 6, footer + 10, keys, accent, true);
+                r.rect(Rect::new(x, footer + 31, end - x + 6, 1), dim);
+                x = r.text(end + 12, footer + 10, label, ink, true) + 20;
+            }
+        }
+        r.flush();
+    }
+}

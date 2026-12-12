@@ -123,6 +123,11 @@ CONF
         fi
     done
 
+    # Compare the same static frame and let animated themes reach idle.
+    if [ -d "$WORK/bin/themes" ]; then
+        sed -i -E "s/^style_shader_fps = [0-9]+;/style_shader_fps = 0;/" "$WORK"/bin/themes/*.5ed
+    fi
+
     start_file=sample.cpp
     if [ "$SCENE" = wrap ] || [ "$SCENE" = unwrap ]; then
         start_file=long.txt
