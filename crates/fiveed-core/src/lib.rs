@@ -1,0 +1,313 @@
+//! Editing positions are byte offsets. File contents need not be valid UTF-8.
+#![forbid(unsafe_code)]
+
+mod file;
+pub use file::Document;
+use std::{borrow::Cow, ops::Range};
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct View {
+    pub cursor: usize,
+    pub mark: Option<usize>,
+}
+
+impl View {
+    pub fn selection(&self) -> Option<Range<usize>> {
+        self.mark.map(|m| m.min(self.cursor)..m.max(self.cursor))
+    }
+    fn adjust(&mut self, range: Range<usize>, inserted: usize) {
+        let shift = |pos: usize| {
+            if pos < range.start {
+                pos
+            } else if pos <= range.end {
+                range.start
+            } else {
+                pos - range.len() + inserted
+            }
+        };
+        self.mark = self.mark.map(shift);
+        self.cursor = shift(self.cursor);
+    }
+}
+
+/// One transaction may span multiple disjoint original ranges.
+pub struct Edit<'a> {
+    pub range: Range<usize>,
+    pub text: &'a [u8],
+}
+
+struct Change {
+    at: usize,
+    old: Vec<u8>,
+    new: Vec<u8>,
+}
+
+struct Transaction {
+    before: u64,
+    after: u64,
+    changes: Vec<Change>,
+}
+
+pub struct Buffer {
+    storage: Vec<u8>,
+    gap: Range<usize>,
+    starts: Vec<usize>,
+    undo: Vec<Transaction>,
+    redo: Vec<Transaction>,
+    next: u64,
+    state: u64,
+    saved: u64,
+}
+
+fn line_starts(bytes: &[u8]) -> impl Iterator<Item = usize> + '_ {
+    bytes
+        .iter()
+        .enumerate()
+        .filter_map(|(i, b)| (*b == b'\n').then_some(i + 1))
+}
+
+impl Buffer {
+    pub fn new(storage: Vec<u8>) -> Self {
+        let starts = std::iter::once(0).chain(line_starts(&storage)).collect();
+        let end = storage.len();
+        Self {
+            storage,
+            gap: end..end,
+            starts,
+            undo: vec![],
+            redo: vec![],
+            next: 1,
+            state: 0,
+            saved: 0,
+        }
+    }
+    pub fn len(&self) -> usize {
+        self.storage.len() - self.gap.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+    pub fn is_dirty(&self) -> bool {
+        self.saved != self.state
+    }
+    pub fn revision(&self) -> u64 {
+        self.state
+    }
+    pub fn line_count(&self) -> usize {
+        self.starts.len()
+    }
+    pub fn row(&self, pos: usize) -> usize {
+        self.starts.partition_point(|&s| s <= pos) - 1
+    }
+    pub fn start(&self, row: usize) -> usize {
+        self.starts.get(row).copied().unwrap_or(self.len())
+    }
+    pub fn line(&self, row: usize) -> Range<usize> {
+        let start = self.start(row);
+        let end = if row + 1 < self.line_count() {
+            self.prev(self.start(row + 1))
+        } else {
+            self.len()
+        };
+        start..end
+    }
+    pub fn byte(&self, pos: usize) -> Option<u8> {
+        if pos >= self.len() {
+            return None;
+        }
+        Some(
+            self.storage[if pos < self.gap.start {
+                pos
+            } else {
+                pos + self.gap.len()
+            }],
+        )
+    }
+    pub fn slice(&self, r: Range<usize>) -> Cow<'_, [u8]> {
+        let n = self.gap.len();
+        if r.end <= self.gap.start {
+            Cow::Borrowed(&self.storage[r])
+        } else if r.start >= self.gap.start {
+            Cow::Borrowed(&self.storage[r.start + n..r.end + n])
+        } else {
+            Cow::Owned(
+                [
+                    &self.storage[r.start..self.gap.start],
+                    &self.storage[self.gap.end..r.end + n],
+                ]
+                .concat(),
+            )
+        }
+    }
+    pub fn bytes(&self) -> Cow<'_, [u8]> {
+        self.slice(0..self.len())
+    }
+    /// Invalid bytes remain individually editable. CRLF moves as one unit.
+    pub fn next(&self, pos: usize) -> usize {
+        let Some(first) = self.byte(pos) else {
+            return self.len();
+        };
+        if first == b'\r' && self.byte(pos + 1) == Some(b'\n') {
+            return pos + 2;
+        }
+        let width = match first {
+            0xc2..=0xdf => 2,
+            0xe0..=0xef => 3,
+            0xf0..=0xf4 => 4,
+            _ => 1,
+        };
+        if width > 1
+            && pos + width <= self.len()
+            && std::str::from_utf8(&self.slice(pos..pos + width)).is_ok()
+        {
+            pos + width
+        } else {
+            pos + 1
+        }
+    }
+    pub fn prev(&self, pos: usize) -> usize {
+        let end = pos.min(self.len());
+        (end.saturating_sub(4)..end)
+            .find(|&i| self.next(i) == end)
+            .unwrap_or(end)
+    }
+    pub fn find(&self, query: &[u8], from: usize, reverse: bool) -> Option<usize> {
+        if query.is_empty() || from > self.len() {
+            return None;
+        }
+        let data = self.bytes();
+        let windows = data.windows(query.len());
+        if reverse {
+            windows.take(from).rposition(|w| w == query)
+        } else {
+            windows
+                .skip(from)
+                .position(|w| w == query)
+                .map(|i| i + from)
+        }
+    }
+    fn move_gap(&mut self, at: usize) {
+        let n = self.gap.len();
+        if at < self.gap.start {
+            self.storage.copy_within(at..self.gap.start, at + n)
+        } else if at > self.gap.start {
+            self.storage
+                .copy_within(self.gap.end..at + n, self.gap.start);
+        }
+        self.gap = at..at + n;
+    }
+    fn apply(&mut self, at: usize, removed: usize, text: &[u8], views: &mut [View]) {
+        let end = at + removed;
+        self.move_gap(at);
+        self.gap.end += removed;
+        if self.gap.len() < text.len() {
+            let extra = (text.len() - self.gap.len()).max(4096);
+            let len = self.storage.len();
+            self.storage.resize(len + extra, 0);
+            self.storage
+                .copy_within(self.gap.end..len, self.gap.end + extra);
+            self.gap.end += extra;
+        }
+        self.storage[at..at + text.len()].copy_from_slice(text);
+        self.gap.start += text.len();
+
+        let first = self.row(at) + 1;
+        let after = self.row(end) + 1;
+        if text.len() != removed {
+            for p in &mut self.starts[after..] {
+                *p = *p - removed + text.len();
+            }
+        }
+        self.starts
+            .splice(first..after, line_starts(text).map(|p| p + at));
+        for view in views {
+            view.adjust(at..end, text.len());
+        }
+    }
+
+    /// Validate the entire batch before changing any bytes. Apply from the end
+    /// so all edit offsets refer to the same pre-edit snapshot.
+    pub fn edit(&mut self, edits: &[Edit<'_>], views: &mut [View]) -> Result<(), &'static str> {
+        let mut end = 0;
+        for e in edits {
+            if e.range.start < end || e.range.start > e.range.end || e.range.end > self.len() {
+                return Err("overlapping or invalid edit");
+            }
+            end = e.range.end;
+        }
+        let mut changes = vec![];
+        for e in edits.iter().rev() {
+            let at = e.range.start;
+            let old = self.slice(e.range.clone());
+            if old.as_ref() == e.text {
+                continue;
+            }
+            let old = old.into_owned();
+            self.apply(at, old.len(), e.text, views);
+            changes.push(Change {
+                at,
+                old,
+                new: e.text.to_vec(),
+            });
+        }
+        if !changes.is_empty() {
+            self.undo.push(Transaction {
+                before: self.state,
+                after: self.next,
+                changes,
+            });
+            self.redo.clear();
+            self.state = self.next;
+            self.next += 1;
+        }
+        Ok(())
+    }
+    pub fn undo(&mut self, views: &mut [View]) -> bool {
+        let Some(t) = self.undo.pop() else {
+            return false;
+        };
+        for c in t.changes.iter().rev() {
+            self.apply(c.at, c.new.len(), &c.old, views);
+        }
+        self.state = t.before;
+        self.redo.push(t);
+        true
+    }
+    pub fn redo(&mut self, views: &mut [View]) -> bool {
+        let Some(t) = self.redo.pop() else {
+            return false;
+        };
+        for c in &t.changes {
+            self.apply(c.at, c.old.len(), &c.new, views);
+        }
+        self.state = t.after;
+        self.undo.push(t);
+        true
+    }
+    /// External changes form a single undoable edit, preserving anchors in the
+    /// common prefix and suffix. Automatic reload must never discard edits.
+    pub fn reload(&mut self, data: &[u8], force: bool, views: &mut [View]) -> bool {
+        if self.is_dirty() && !force {
+            return false;
+        }
+        let old = self.bytes();
+        let prefix = old.iter().zip(data).take_while(|(a, b)| a == b).count();
+        let suffix = old[prefix..]
+            .iter()
+            .rev()
+            .zip(data[prefix..].iter().rev())
+            .take_while(|(a, b)| a == b)
+            .count();
+        let range = prefix..old.len() - suffix;
+        self.edit(
+            &[Edit {
+                range,
+                text: &data[prefix..data.len() - suffix],
+            }],
+            views,
+        )
+        .expect("valid diff");
+        self.saved = self.state;
+        true
+    }
+}

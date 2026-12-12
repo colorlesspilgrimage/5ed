@@ -1,0 +1,328 @@
+#![forbid(unsafe_code)]
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+pub struct Entry {
+    pub id: Command,
+    pub name: &'static str,
+    pub interactive: bool,
+    pub description: &'static str,
+}
+include!(concat!(env!("OUT_DIR"), "/commands.rs"));
+
+pub fn command(name: &str) -> Option<Command> {
+    COMMANDS.iter().find(|c| c.name == name).map(|c| c.id)
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Value {
+    String(String),
+    Int(u32),
+    Bool(bool),
+    Reference(String, u32),
+    List(Vec<(Option<String>, Value)>),
+}
+impl Value {
+    pub fn string(&self) -> Option<&str> {
+        if let Self::String(s) = self {
+            Some(s)
+        } else {
+            None
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct Config {
+    pub version: Option<u32>,
+    pub assignments: Vec<(String, u32, Value)>,
+}
+
+impl Config {
+    pub fn parse(src: &str) -> Result<Self, String> {
+        let mut p = Parser { src, rest: src };
+        let mut config = Self::default();
+        if p.eat("version") {
+            p.require("(")?;
+            config.version = Some(p.number()?);
+            p.require(")")?;
+            p.require(";")?;
+        }
+        while !p.skip().is_empty() {
+            let key = p.word()?;
+            let index = p.index()?;
+            p.require("=")?;
+            let value = p.value(0)?;
+            p.require(";")?;
+            config.assignments.push((key, index, value));
+        }
+        Ok(config)
+    }
+    fn lookup(&self, key: &str, index: u32) -> Option<&Value> {
+        self.assignments
+            .iter()
+            .rev()
+            .find(|(k, i, _)| k == key && *i == index)
+            .map(|(_, _, v)| v)
+    }
+    pub fn get(&self, key: &str) -> Option<&Value> {
+        let mut value = self.lookup(key, 0)?;
+        for _ in 0..=self.assignments.len() {
+            if let Value::Reference(k, i) = value {
+                value = self.lookup(k, *i)?;
+            } else {
+                return Some(value);
+            }
+        }
+        None
+    }
+    pub fn string(&self, key: &str) -> Option<&str> {
+        self.get(key)?.string()
+    }
+    pub fn number(&self, key: &str) -> Option<u32> {
+        match self.get(key)? {
+            Value::Int(n) => Some(*n),
+            _ => None,
+        }
+    }
+    pub fn flag(&self, key: &str, default: bool) -> bool {
+        match self.get(key) {
+            Some(Value::Bool(b)) => *b,
+            _ => default,
+        }
+    }
+}
+
+struct Parser<'a> {
+    src: &'a str,
+    rest: &'a str,
+}
+impl<'a> Parser<'a> {
+    fn error(&self, msg: &str) -> String {
+        let before = &self.src[..self.src.len() - self.rest.len()];
+        format!(
+            "line {}: {}",
+            before.bytes().filter(|&c| c == b'\n').count() + 1,
+            msg
+        )
+    }
+    fn skip(&mut self) -> &'a str {
+        loop {
+            self.rest = self.rest.trim_start();
+            if self.rest.starts_with("//") {
+                self.rest = self.rest.split_once('\n').map_or("", |(_, rest)| rest);
+            } else {
+                return self.rest;
+            }
+        }
+    }
+    fn eat(&mut self, token: &str) -> bool {
+        if let Some(rest) = self.skip().strip_prefix(token) {
+            self.rest = rest;
+            true
+        } else {
+            false
+        }
+    }
+    fn require(&mut self, s: &str) -> Result<(), String> {
+        if self.eat(s) {
+            Ok(())
+        } else {
+            Err(self.error(&format!("expected {s}")))
+        }
+    }
+    fn word(&mut self) -> Result<String, String> {
+        let rest = self.skip();
+        let n = rest
+            .bytes()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == b'_')
+            .count();
+        if n == 0 {
+            return Err(self.error("expected identifier"));
+        }
+        self.rest = &rest[n..];
+        Ok(rest[..n].to_owned())
+    }
+    fn number(&mut self) -> Result<u32, String> {
+        let neg = self.eat("-");
+        let word = self.word()?;
+        let value =
+            if let Some(hex) = word.strip_prefix("0x").or_else(|| word.strip_prefix("0X")) {
+                u32::from_str_radix(hex, 16)
+            } else {
+                word.parse()
+            }
+            .map_err(|_| self.error("invalid integer"))?;
+        Ok(if neg { value.wrapping_neg() } else { value })
+    }
+    fn index(&mut self) -> Result<u32, String> {
+        if !self.eat("[") {
+            return Ok(0);
+        }
+        let index = self.number()?;
+        self.require("]")?;
+        Ok(index)
+    }
+    fn char(&mut self) -> Result<char, String> {
+        let c = self
+            .rest
+            .chars()
+            .next()
+            .ok_or_else(|| self.error("unterminated string"))?;
+        self.rest = &self.rest[c.len_utf8()..];
+        Ok(c)
+    }
+    fn value(&mut self, depth: u32) -> Result<Value, String> {
+        if depth > 64 {
+            return Err(self.error("nesting limit exceeded"));
+        }
+        if self.eat("{") {
+            let mut fields = vec![];
+            while !self.eat("}") {
+                let name = if self.eat(".") {
+                    let name = self.word()?;
+                    self.require("=")?;
+                    Some(name)
+                } else {
+                    None
+                };
+                fields.push((name, self.value(depth + 1)?));
+                if !self.eat(",") {
+                    self.require("}")?;
+                    break;
+                }
+            }
+            return Ok(Value::List(fields));
+        }
+        if self.eat("\"") {
+            let mut s = String::new();
+            loop {
+                match self.char()? {
+                    '"' => break,
+                    '\\' => s.push(match self.char()? {
+                        'n' => '\n',
+                        't' => '\t',
+                        'r' => '\r',
+                        '0' => '\0',
+                        '"' => '"',
+                        '\\' => '\\',
+                        _ => return Err(self.error("unknown escape")),
+                    }),
+                    c => s.push(c),
+                }
+            }
+            return Ok(Value::String(s));
+        }
+        if matches!(self.skip().as_bytes().first(), Some(b'-' | b'0'..=b'9')) {
+            return self.number().map(Value::Int);
+        }
+        match self.word()?.as_str() {
+            "true" => Ok(Value::Bool(true)),
+            "false" => Ok(Value::Bool(false)),
+            name => Ok(Value::Reference(name.into(), self.index()?)),
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct Bindings(HashMap<String, HashMap<(String, u8), Command>>);
+pub const CONTROL: u8 = 1;
+pub const ALT: u8 = 2;
+pub const SHIFT: u8 = 4;
+pub const SUPER: u8 = 8;
+impl Bindings {
+    pub fn load(cfg: &Config) -> (Self, Vec<String>) {
+        let mut bindings = Self::default();
+        let mut errors = vec![];
+        for name in [
+            "keys_global",
+            "keys_file",
+            "keys_code",
+            "keys_agent",
+            "keys_git",
+        ] {
+            let Some(Value::List(list)) = cfg.get(name) else {
+                continue;
+            };
+            let map = bindings.0.entry(name.into()).or_default();
+            for (_, value) in list {
+                let Value::List(fields) = value else {
+                    errors.push(format!("{name}: expected key binding"));
+                    continue;
+                };
+                let mut values = fields.iter().map(|(_, v)| v.string());
+                let Some(id) = values.next().flatten().and_then(command) else {
+                    errors.push(format!("{name}: invalid command"));
+                    continue;
+                };
+                let Some(key) = values.next().flatten() else {
+                    errors.push(format!("{name}: missing key"));
+                    continue;
+                };
+                let mods = values.try_fold(0, |bits, v| {
+                    Some(
+                        bits | match v? {
+                            "Control" => CONTROL,
+                            "Alt" => ALT,
+                            "Shift" => SHIFT,
+                            "Command" => SUPER,
+                            _ => return None,
+                        },
+                    )
+                });
+                if let Some(mods) = mods {
+                    map.insert((key.into(), mods), id);
+                } else {
+                    errors.push(format!("{name}: invalid modifier"))
+                }
+            }
+        }
+        (bindings, errors)
+    }
+    pub fn resolve(&self, map: &str, key: &str, mods: u8) -> Option<Command> {
+        let chord = (key.to_owned(), mods);
+        let lookup = |m: &str| self.0.get(m)?.get(&chord).copied();
+        lookup(map).or_else(|| match map {
+            "keys_code" => lookup("keys_file").or_else(|| lookup("keys_global")),
+            "keys_file" => lookup("keys_global"),
+            _ => None,
+        })
+    }
+    pub fn count(&self) -> usize {
+        self.0.values().map(HashMap::len).sum()
+    }
+}
+
+/// These directories also supply fonts and themes. Project settings must
+/// never be used to populate the list of executable agents.
+pub struct Paths(pub Vec<PathBuf>);
+impl Paths {
+    pub fn discover(user: Option<PathBuf>, shipped: PathBuf) -> Self {
+        let xdg = |key: &str, fallback: &str| {
+            std::env::var_os(key)
+                .map(PathBuf::from)
+                .filter(|p| p.is_absolute())
+                .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(fallback)))
+                .map(|p| p.join("5ed"))
+        };
+        Self(
+            [
+                user.or_else(|| xdg("XDG_CONFIG_HOME", ".config")),
+                xdg("XDG_DATA_HOME", ".local/share"),
+                Some(shipped),
+            ]
+            .into_iter()
+            .flatten()
+            .collect(),
+        )
+    }
+    pub fn find(&self, name: impl AsRef<Path>) -> Option<PathBuf> {
+        self.0.iter().map(|d| d.join(&name)).find(|p| p.is_file())
+    }
+    pub fn load(&self, name: &str) -> Result<Config, String> {
+        let path = self.find(name).ok_or_else(|| format!("missing {name}"))?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        Config::parse(&text).map_err(|e| format!("{}: {e}", path.display()))
+    }
+}

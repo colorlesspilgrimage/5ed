@@ -1,0 +1,43 @@
+name: Rust
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  editor:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Install Wayland and graphics dependencies
+        run: |
+          scripts/ci-apt-update.sh
+          sudo apt-get install -y --no-install-recommends \
+            g++ cmake make pkg-config libfreetype-dev libwayland-dev wayland-protocols \
+            libxkbcommon-dev libegl-dev libopengl-dev libgl1-mesa-dri libegl1 \
+            libegl1-mesa-dev libgles2 xkb-data sway
+      - name: Check the pinned toolchain, style and lints
+        run: |
+          rustc --version
+          cargo fmt --all --check
+          cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Test the workspace and compare C++ fixtures
+        run: cargo test --workspace --locked
+      - name: Build and exercise both profiles under Sway
+        run: |
+          cmake -S . -B build
+          cmake --build build --target wl_keys
+          cargo build --workspace --locked
+          scripts/smoke-rust.sh target/debug/5ed-rs build/wl_keys
+          cargo build --workspace --release --locked
+          scripts/smoke-rust.sh target/release/5ed-rs build/wl_keys
+  dependencies:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2
+        with:
+          arguments: --locked --target x86_64-unknown-linux-gnu
+          command: check advisories licenses sources
