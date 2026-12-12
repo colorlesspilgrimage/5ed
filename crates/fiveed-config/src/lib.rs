@@ -14,7 +14,7 @@ pub fn command(name: &str) -> Option<Command> {
     COMMANDS.iter().find(|c| c.name == name).map(|c| c.id)
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Value {
     String(String),
     Int(u32),
@@ -32,7 +32,7 @@ impl Value {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Config {
     pub version: Option<u32>,
     pub assignments: Vec<(String, u32, Value)>,

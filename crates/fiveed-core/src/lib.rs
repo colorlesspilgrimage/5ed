@@ -67,6 +67,14 @@ fn line_starts(bytes: &[u8]) -> impl Iterator<Item = usize> + '_ {
 }
 
 impl Buffer {
+    /// Append to a read-only process buffer without storing a second copy in undo.
+    pub fn append_output(&mut self, bytes: &[u8]) {
+        assert!(self.undo.is_empty() && self.redo.is_empty());
+        self.apply(self.len(), 0, bytes, &mut []);
+        self.state = self.next;
+        self.next += 1;
+        self.saved = self.state;
+    }
     pub fn new(storage: Vec<u8>) -> Self {
         let starts = std::iter::once(0).chain(line_starts(&storage)).collect();
         let end = storage.len();
