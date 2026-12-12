@@ -88,7 +88,17 @@ impl ApplicationHandler for App {
             }
             self.poll_at = Instant::now() + Duration::from_millis(250);
         }
-        events.set_control_flow(ControlFlow::WaitUntil(self.poll_at))
+        if self.editor.poll_build()
+            && let Some(f) = &self.frame
+        {
+            f.display.window().request_redraw()
+        }
+        let deadline = if self.editor.building() {
+            self.poll_at.min(Instant::now() + Duration::from_millis(16))
+        } else {
+            self.poll_at
+        };
+        events.set_control_flow(ControlFlow::WaitUntil(deadline))
     }
     fn window_event(&mut self, events: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         let Some(f) = &mut self.frame else { return };
@@ -266,6 +276,11 @@ fn run() -> Result<()> {
     let mut editor = Editor::new(&cfg, bindings, theme, &log);
     for (i, path) in files.iter().enumerate() {
         editor.open(path, (i < 2).then_some(i))?;
+    }
+    if cfg.flag("automatically_load_project", false)
+        && let Err(e) = editor.load_project(&env::current_dir()?)
+    {
+        eprintln!("{e}")
     }
     let events = EventLoop::builder().with_wayland().build()?;
     let mut app = App {

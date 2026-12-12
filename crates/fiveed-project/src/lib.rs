@@ -1,0 +1,226 @@
+//! Linux project files, local builds and compiler navigation.
+#![forbid(unsafe_code)]
+mod diagnostics;
+mod jobs;
+pub use diagnostics::{Diagnostic, Severity};
+use fiveed_config::{Config, Value};
+pub use jobs::{Build, Job};
+use rustix::process::{getegid, geteuid};
+use std::{
+    collections::HashMap,
+    fs::{self, Metadata},
+    io::{self, Error, ErrorKind},
+    os::unix::fs::MetadataExt,
+    path::{Path, PathBuf},
+};
+
+fn trusted_owner(m: &Metadata) -> bool {
+    m.uid() == 0 || m.uid() == geteuid().as_raw()
+}
+fn trusted_writers(m: &Metadata) -> bool {
+    m.mode() & 0o002 == 0 && (m.mode() & 0o020 == 0 || m.gid() == getegid().as_raw())
+}
+fn trusted(path: &Path) -> io::Result<()> {
+    let link = fs::symlink_metadata(path)?;
+    let file = fs::metadata(path)?;
+    let parent = fs::metadata(
+        path.parent()
+            .ok_or_else(|| Error::other("missing directory"))?,
+    )?;
+    if !file.is_file()
+        || !trusted_owner(&link)
+        || !trusted_owner(&file)
+        || !trusted_owner(&parent)
+        || !trusted_writers(&file)
+        || (parent.mode() & 0o1000 == 0 && !trusted_writers(&parent))
+    {
+        return Err(Error::new(
+            ErrorKind::PermissionDenied,
+            format!("Ignoring untrusted file {}", path.display()),
+        ));
+    }
+    Ok(())
+}
+
+fn discover(from: &Path, name: &str) -> io::Result<Option<PathBuf>> {
+    for dir in std::path::absolute(from)?.ancestors() {
+        let path = dir.join(name);
+        match fs::symlink_metadata(&path) {
+            Err(e) if e.kind() == ErrorKind::NotFound => continue,
+            Err(e) => return Err(e),
+            Ok(_) => {
+                trusted(&path)?;
+                return Ok(Some(path));
+            }
+        }
+    }
+    Ok(None)
+}
+
+fn members(value: Option<&Value>) -> impl Iterator<Item = (Option<&str>, &Value)> {
+    let fields = match value {
+        Some(Value::List(fields)) => fields.as_slice(),
+        _ => &[],
+    };
+    fields.iter().map(|(key, val)| (key.as_deref(), val))
+}
+fn field<'a>(value: Option<&'a Value>, key: &str) -> Option<&'a Value> {
+    members(value)
+        .find(|(name, _)| *name == Some(key))
+        .map(|(_, v)| v)
+}
+fn string<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
+    field(Some(value), key)?.string()
+}
+fn enabled(value: &Value, key: &str) -> bool {
+    matches!(field(Some(value), key), Some(Value::Bool(true)))
+}
+
+fn matches(name: &[u8], pattern: &str) -> bool {
+    let p = pattern.as_bytes();
+    let (mut i, mut j) = (0, 0);
+    let mut star = None;
+    while i < name.len() {
+        if p.get(j) == Some(&b'*') {
+            j += 1;
+            star = Some((i, j))
+        } else if p.get(j) == Some(&name[i]) {
+            i += 1;
+            j += 1
+        } else if let Some((start, next)) = star {
+            i = start + 1;
+            j = next;
+            star = Some((i, j))
+        } else {
+            return false;
+        }
+    }
+    p[j..].iter().all(|c| *c == b'*')
+}
+
+pub struct Project {
+    pub root: PathBuf,
+    pub name: String,
+    pub files: Vec<PathBuf>,
+    commands: Vec<(String, Build)>,
+    keys: HashMap<String, String>,
+    approved: bool,
+    source: String,
+}
+impl Project {
+    pub fn load(from: &Path, settings: &Config) -> io::Result<Self> {
+        let path = discover(from, "project.5ed")?
+            .ok_or_else(|| Error::new(ErrorKind::NotFound, "No project.5ed found"))?;
+        let root = path.parent().unwrap().to_path_buf();
+        let source = fs::read_to_string(&path)?;
+        let config = Config::parse(&source).map_err(Error::other)?;
+        if config.version != Some(2) {
+            return Err(Error::other("project.5ed requires version(2)"));
+        }
+        let name = config.string("project_name").unwrap_or("5ed").to_owned();
+        let mut files = vec![];
+        let include = |key: &str, name: &std::ffi::OsStr| {
+            members(config.get(key))
+                .filter_map(|(_, v)| v.string())
+                .any(|p| matches(name.as_encoded_bytes(), p))
+        };
+        for (_, entry) in members(field(config.get("load_paths"), "linux")) {
+            let Some(dir) = string(entry, "path") else {
+                continue;
+            };
+            let dir = if enabled(entry, "relative") {
+                root.join(dir)
+            } else {
+                PathBuf::from(dir)
+            };
+            if !dir.is_absolute() {
+                return Err(Error::other("absolute load path required"));
+            }
+            let mut stack = vec![dir];
+            while let Some(folder) = stack.pop() {
+                for item in fs::read_dir(folder)? {
+                    let item = item?;
+                    if include("blacklist_patterns", &item.file_name()) {
+                        continue;
+                    }
+                    let kind = item.file_type()?;
+                    if kind.is_file() && include("patterns", &item.file_name()) {
+                        files.push(item.path())
+                    } else if kind.is_dir() && enabled(entry, "recursive") {
+                        stack.push(item.path())
+                    }
+                }
+            }
+        }
+        files.sort();
+        files.dedup();
+        let mut commands = vec![];
+        for (key, value) in members(config.get("commands")) {
+            if let (Some(key), Some(script)) = (key, string(value, "linux"))
+                && !script.is_empty()
+            {
+                let out = string(value, "out")
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("*dump*");
+                let mut spec = Build::shell(&root, script, out);
+                spec.save = enabled(value, "save_dirty_files");
+                spec.footer = enabled(value, "footer_panel");
+                spec.follow = enabled(value, "cursor_at_end");
+                commands.push((key.to_owned(), spec));
+            }
+        }
+        let user = settings.string("user_name").unwrap_or("not-set");
+        let mut keys = HashMap::new();
+        for tab in [
+            config.get("fkey_command"),
+            field(config.get("fkey_command_override"), user),
+            field(settings.get("fkey_command_override"), user),
+        ] {
+            for (key, val) in members(tab) {
+                if let (Some(k), Some(v)) = (key, val.string()) {
+                    keys.insert(k.to_owned(), v.to_owned());
+                }
+            }
+        }
+        Ok(Self {
+            root,
+            name,
+            files,
+            commands,
+            keys,
+            approved: false,
+            source,
+        })
+    }
+
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.commands.iter().map(|(k, _)| k.as_str())
+    }
+    pub fn binding(&self, key: &str) -> Option<&str> {
+        self.keys.get(key).map(String::as_str)
+    }
+    pub fn approved(&self) -> bool {
+        self.approved
+    }
+    pub fn approve(&mut self) {
+        self.approved = true
+    }
+    pub fn command(&self, name: &str) -> io::Result<Build> {
+        if !self.approved {
+            return Err(Error::new(
+                ErrorKind::PermissionDenied,
+                "Project commands need approval",
+            ));
+        }
+        let path = self.root.join("project.5ed");
+        trusted(&path)?;
+        if fs::read_to_string(path)? != self.source {
+            return Err(Error::other("Project file changed. Reload the project."));
+        }
+        self.commands
+            .iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, c)| c.clone())
+            .ok_or_else(|| Error::other("No matching command"))
+    }
+}

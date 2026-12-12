@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+mod build;
 mod draw;
 use Command::*;
 use fiveed_config::{Bindings, COMMANDS, Command, Config, SHIFT};
@@ -71,6 +72,7 @@ impl Prompt {
     }
 }
 pub struct Editor {
+    build: build::Builds,
     files: Vec<File>,
     worker: Worker,
     jumps: Vec<(usize, usize)>,
@@ -96,6 +98,7 @@ impl Editor {
         let mut messages = Document::scratch();
         messages.buffer = Buffer::new(log.as_bytes().to_vec());
         Self {
+            build: build::Builds::new(cfg),
             worker: Worker::spawn(),
             jumps: vec![],
             extensions: cfg
@@ -258,6 +261,13 @@ impl Editor {
     pub fn input(&mut self, key: &str, mods: u8, text: Option<&str>) {
         self.message.clear();
         if let Some(mut q) = self.prompt.take() {
+            if q.cmd == ProjectFkeyCommand {
+                let allow = key == "Y" && mods & !SHIFT == 0;
+                if let Err(e) = self.confirm(allow) {
+                    self.message = e.to_string();
+                }
+                return;
+            }
             match key {
                 "Escape" => return,
                 "Return" => {
@@ -270,7 +280,16 @@ impl Editor {
                     q.input.pop();
                     q.selected = 0
                 }
-                "Down" => q.selected = (q.selected + 1).min(q.matches().count().saturating_sub(1)),
+                "Down" => {
+                    let count = if q.cmd == ProjectCommandLister {
+                        self.project_commands()
+                            .filter(|name| name.contains(&q.input))
+                            .count()
+                    } else {
+                        q.matches().count()
+                    };
+                    q.selected = (q.selected + 1).min(count.saturating_sub(1))
+                }
                 "Up" => q.selected = q.selected.saturating_sub(1),
                 _ => {
                     if let Some(s) = text {
@@ -288,7 +307,17 @@ impl Editor {
             "keys_file"
         };
         if let Some(cmd) = self.bindings.resolve(map, key, mods) {
-            if let Err(e) = self.run(cmd) {
+            let result = if cmd == ProjectFkeyCommand {
+                let fkey = match key {
+                    "0" => "F10".into(),
+                    "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" => format!("F{key}"),
+                    _ => key.into(),
+                };
+                self.project_key(&fkey)
+            } else {
+                self.run(cmd)
+            };
+            if let Err(e) = result {
                 self.message = e.to_string()
             }
         } else if mods & !SHIFT == 0 {
@@ -317,6 +346,32 @@ impl Editor {
         let id = self.panes[p].file;
         let f = &mut self.files[id];
         match q.cmd {
+            ExecuteAnyCli => {
+                if let Some(out) = self.build.shell_out.take() {
+                    if !q.input.is_empty() {
+                        let spec =
+                            fiveed_project::Build::shell(&self.build.directory, &q.input, &out);
+                        self.start(spec.clone())?;
+                        self.build.previous_shell = Some(spec);
+                    }
+                } else {
+                    self.build.shell_out = Some(if q.input.is_empty() {
+                        "*dump*".into()
+                    } else {
+                        q.input
+                    });
+                    self.ask(ExecuteAnyCli)
+                }
+            }
+            ProjectCommandLister => {
+                let name = self
+                    .project_commands()
+                    .filter(|name| name.contains(&q.input))
+                    .nth(q.selected)
+                    .map(str::to_owned);
+                return self
+                    .project_command(name.ok_or_else(|| io::Error::other("No matching command"))?);
+            }
             Exit5ed => self.quit = q.input.eq_ignore_ascii_case("yes"),
             CommandLister => {
                 if let Some(entry) = q.matches().nth(q.selected) {
@@ -324,13 +379,14 @@ impl Editor {
                 }
                 self.message = "No matching command".into();
             }
+            SaveToQuery if f.readonly => return Err(io::Error::other("Read-only buffer")),
             SaveToQuery => {
-                f.doc.save_new(Path::new(&q.input))?;
+                f.doc.save_new(&self.build.directory.join(&q.input))?;
                 f.refresh_name();
             }
             InteractiveOpenOrNew | OpenInOther | InteractiveNew => {
                 self.open(
-                    Path::new(&q.input),
+                    &self.build.directory.join(&q.input),
                     Some(if q.cmd == OpenInOther { 1 - p } else { p }),
                 )?;
             }
@@ -410,13 +466,54 @@ impl Editor {
                     self.message = "Saved".into()
                 }
             }
-            SaveAllDirtyBuffers => {
-                for f in &mut self.files {
-                    if f.doc.buffer.is_dirty() {
-                        f.doc.save()?
-                    }
+            SaveAllDirtyBuffers => self.save_all()?,
+            LoadProject => self.load_project(&self.build.directory.clone())?,
+            ProjectGoToRootDirectory => {
+                if let Some(project) = &self.build.project {
+                    self.build.directory = project.root.clone();
+                    self.message = self.build.directory.display().to_string()
                 }
             }
+            ExecuteAnyCli => {
+                self.build.shell_out = None;
+                self.ask(ExecuteAnyCli)
+            }
+            ExecutePreviousCli => {
+                if let Some(spec) = self.build.previous_shell.clone() {
+                    self.start(spec)?
+                }
+            }
+            ProjectCommandLister => self.ask(ProjectCommandLister),
+            BuildInBuildPanel | BuildSearch => self.automatic_build(cmd == BuildInBuildPanel)?,
+            CloseBuildPanel => self.build.visible = false,
+            ChangeToBuildPanel => {
+                if let Some(id) = self.build.output {
+                    self.show(self.active, id);
+                    self.build.visible = false
+                }
+            }
+            GotoNextJump
+            | GotoNextJumpNoSkips
+            | GotoPrevJump
+            | GotoPrevJumpNoSkips
+            | GotoFirstJump
+            | GotoFirstJumpSamePanelSticky => self.diagnostic_jump(cmd)?,
+            ProjectCommandF1 => self.project_key("F1")?,
+            ProjectCommandF2 => self.project_key("F2")?,
+            ProjectCommandF3 => self.project_key("F3")?,
+            ProjectCommandF4 => self.project_key("F4")?,
+            ProjectCommandF5 => self.project_key("F5")?,
+            ProjectCommandF6 => self.project_key("F6")?,
+            ProjectCommandF7 => self.project_key("F7")?,
+            ProjectCommandF8 => self.project_key("F8")?,
+            ProjectCommandF9 => self.project_key("F9")?,
+            ProjectCommandF10 => self.project_key("F10")?,
+            ProjectCommandF11 => self.project_key("F11")?,
+            ProjectCommandF12 => self.project_key("F12")?,
+            ProjectCommandF13 => self.project_key("F13")?,
+            ProjectCommandF14 => self.project_key("F14")?,
+            ProjectCommandF15 => self.project_key("F15")?,
+            ProjectCommandF16 => self.project_key("F16")?,
             Reopen | ReloadFromDisk => {
                 f.doc.reload(true, &mut f.views)?;
             }

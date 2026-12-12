@@ -36,11 +36,19 @@ impl Editor {
         r.rect(screen, back);
         r.rect(Rect::new(0, 0, w, 43), bar);
         r.text(12, 12, "5ED", accent, false);
-        r.text(58, 12, "|   RUST   /   WORKSPACE", ink, true);
+        let heading = self
+            .build
+            .project
+            .as_ref()
+            .map_or("WORKSPACE", |p| p.name.as_str());
+        r.text(58, 12, &format!("|   RUST   /   {heading}"), ink, true);
         r.text(
             w - 152,
             12,
-            &format!("2 PANELS   ·   {} FILES", self.files.len() - 2),
+            &format!(
+                "2 PANELS   ·   {} FILES",
+                self.files.iter().filter(|f| f.doc.path().is_some()).count()
+            ),
             pop,
             true,
         );
@@ -49,7 +57,12 @@ impl Editor {
         } else {
             0
         };
-        let bottom = footer - 28;
+        let build_height = if self.build.visible {
+            (h / 3).min(260)
+        } else {
+            0
+        };
+        let bottom = footer - build_height - 28;
         self.rows = ((bottom - CONTENT_Y) / r.height).max(1) as usize;
         let colors = [
             (Category::Comment, "defcolor_comment"),
@@ -74,7 +87,7 @@ impl Editor {
             self.cols = cols;
             keep_visible(&mut pane.top, row, self.rows);
             keep_visible(&mut pane.left, col, cols);
-            r.clip = Rect::new(x, 43, width - 1, footer - 43);
+            r.clip = Rect::new(x, 43, width - 1, bottom + 28 - 43);
             r.rect(Rect::new(x, 43, width, 36), margin);
             r.rect(Rect::new(x, 44, width, 34), bar);
             let end = r.text(
@@ -123,6 +136,20 @@ impl Editor {
                         Rect::new(x + offset - 10, y, 1, r.height),
                         if n == row && active { accent } else { margin },
                     );
+                }
+                if let Some(path) = f.doc.path()
+                    && let Some(d) = self
+                        .build
+                        .diagnostics
+                        .iter()
+                        .find(|d| d.path == path && d.line == n + 1)
+                {
+                    let color = match d.severity {
+                        fiveed_project::Severity::Error => 0xffff7c78,
+                        fiveed_project::Severity::Warning => accent,
+                        _ => dim,
+                    };
+                    r.rect(Rect::new(x + 2, y, 4, r.height), color);
                 }
                 let line = b.line(n);
                 let mut token = f.syntax.tokens.partition_point(|t| t.end <= line.start);
@@ -175,11 +202,61 @@ impl Editor {
         }
         r.clip = screen;
         r.rect(Rect::new(w / 2 - 1, 43, 2, footer - 43), margin);
+        if self.build.visible
+            && let Some(id) = self.build.output
+        {
+            let file = &self.files[id];
+            let b = &file.doc.buffer;
+            let top = footer - build_height;
+            r.clip = Rect::new(0, top, w, build_height);
+            r.rect(r.clip, back);
+            r.rect(Rect::new(0, top, w, 28), bar);
+            let color = match self.build.status.as_str() {
+                "PASSED" => pop,
+                "RUNNING" => accent,
+                _ => 0xffff7c78,
+            };
+            r.text(
+                12,
+                top + 5,
+                &format!("{}    {}", file.label, self.build.status),
+                color,
+                true,
+            );
+            let rows = ((build_height - 30) / r.height).max(1) as usize;
+            let end =
+                b.line_count() - usize::from(b.byte(b.len().saturating_sub(1)) == Some(b'\n'));
+            for (i, row) in (end.saturating_sub(rows)..end).enumerate() {
+                let bytes = b.slice(b.line(row));
+                r.text(
+                    12,
+                    top + 30 + i as i32 * r.height,
+                    &String::from_utf8_lossy(&bytes),
+                    ink,
+                    false,
+                );
+            }
+            r.clip = screen;
+        }
         if let Some(q) = &self.prompt {
+            if q.cmd == ProjectFkeyCommand
+                && let Some(project) = &self.build.project
+            {
+                let msg = format!(
+                    "Y/N   Allow shell commands this session?  {}",
+                    project.root.join("project.5ed").display()
+                );
+                r.text(10, footer + 10, &msg, accent, false);
+                r.flush();
+                return;
+            }
             let label = match q.cmd {
                 Exit5ed => "Unsaved changes. Type yes to discard all",
                 SaveToQuery => "Save as new file",
                 CommandLister => "Run command",
+                ProjectCommandLister => "Project command",
+                ExecuteAnyCli if self.build.shell_out.is_some() => "Shell command",
+                ExecuteAnyCli => "Output buffer",
                 Search => "Search",
                 ReverseSearch => "Search backwards",
                 GotoLine => "Go to line",
@@ -193,6 +270,25 @@ impl Editor {
                 accent,
                 false,
             );
+            if q.cmd == ProjectCommandLister {
+                let height = (h / 2).clamp(1, 300);
+                let visible = (height / 28).max(1) as usize;
+                let start = (q.selected + 1).saturating_sub(visible);
+                r.rect(Rect::new(0, footer - height, w, height), bar);
+                for (i, name) in self
+                    .project_commands()
+                    .filter(|name| name.contains(&q.input))
+                    .enumerate()
+                    .skip(start)
+                    .take(visible)
+                {
+                    let y = footer - height + (i - start) as i32 * 28;
+                    if q.selected == i {
+                        r.rect(Rect::new(0, y, w, 28), select);
+                    }
+                    r.text(12, y + 5, name, pop, false);
+                }
+            }
             if q.cmd == CommandLister {
                 let height = (h / 2).clamp(1, 300);
                 let start = (q.selected + 1).saturating_sub((height / 28).max(1) as usize);

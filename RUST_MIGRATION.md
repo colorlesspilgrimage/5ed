@@ -23,11 +23,15 @@ The development binary reads the shipped assets from the checkout when they are 
 | Platform | Native Wayland, EGL, OpenGL 3.3, text input, mouse positioning, FreeType glyph atlas | Full desktop protocol coverage, clipboard, scaling, decorations and shader interface |
 | UI | Two panes, Command Deck colors, file and status bars, prompts, command list and basic editing | Dynamic splits, wrapping, menus, themes, animation, macros and remaining commands |
 | Syntax | C/C++ lexer with all 15 reference digests, asynchronous highlighting and basic jump navigation | Full code index, indentation and navigation parity |
-| Projects | Project syntax | Trust, process management, builds, diagnostics, Flatpak host execution |
+| Projects | Project discovery, matching, command approval, F keys, builds, command output and compiler jumps | Project rewriting, sticky jumps, deeper host execution and process lifecycle checks |
 | Terminal | C++ fixtures retained | Terminal emulation, PTYs, agent sessions, follow mode and shutdown |
 | Git | C++ scenarios retained | All read, write, confirmation and cancellation paths |
 | Hardening | Rust lint and dependency checks | Review all unsafe boundaries, long sessions, file safety and performance |
 | Packaging | C++ release path unchanged | Test DEB, RPM, Flatpak and tarball before switching the installed executable |
+
+## Projects and builds
+
+Use `Alt+X` and `load_project` to discover a version-2 project. The first project command prompts for approval. Press Y to allow commands from that project until it is reloaded. Use `Alt+Shift+X` to select a command or use the project's F keys. Use `Alt+M` for an independent build script or Makefile search. `Alt+Shift+M` jumps to the first diagnostic, and `Alt+N` and `Alt+Shift+N` step through diagnostics. The development build stops a runaway command after 64 MiB of captured output or roughly one million lines.
 
 The command list shares the existing metadata during migration. A listed command can still be unavailable. Unported actions display an explicit message. Tracking a command and implementing its behavior are separate checks.
 

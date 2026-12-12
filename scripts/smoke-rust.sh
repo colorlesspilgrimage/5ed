@@ -36,7 +36,7 @@ done
 export SWAYSOCK="${sockets[0]}" WAYLAND_DISPLAY="${displays[0]##*/}"
 printf 'line\r\n' > "$work/left.txt"
 start() {
-    "$exe" "$work/left.txt" "$work/right.txt" > "$work/editor.log" 2>&1 &
+    (cd "$work" && exec "$exe" "$work/left.txt" "$work/right.txt") > "$work/editor.log" 2>&1 &
     editor=$!
     for _ in {1..100}; do
         kill -0 "$editor"
@@ -67,3 +67,33 @@ start
 quit
 printf 'abcline\r\nhello\r\n' | cmp - "$work/left.txt"
 echo "PASS: edit, undo, redo, switch panes, save, reopen, CRLF, quit"
+
+cat > "$work/project.5ed" <<'PROJECT'
+version(2);
+project_name = "build test";
+commands = {
+    .build = {
+        .linux = "echo 'left.txt:2:2: error: demo' >&2 && echo run >> built && exit 1",
+        .out = "*compilation*",
+        .footer_panel = true,
+    },
+};
+fkey_command = { .F1 = "build" };
+PROJECT
+start
+"$keys" alt+x type:load_project Return F1 n
+sleep 0.2
+test ! -e "$work/built"
+"$keys" F1 y
+for _ in {1..50}; do
+    if [ -s "$work/built" ]; then break; fi
+    sleep 0.1
+done
+test -s "$work/built"
+sleep 0.3
+if [ -n "${FIVEED_BUILD_SCREENSHOT:-}" ]; then grim "$FIVEED_BUILD_SCREENSHOT"; fi
+"$keys" alt+shift+m type:x ctrl+s
+quit
+printf 'abcline\r\nhxello\r\n' | cmp - "$work/left.txt"
+printf 'run\n' | cmp - "$work/built"
+echo "PASS: load project, deny, approve, run, navigate a build diagnostic"
