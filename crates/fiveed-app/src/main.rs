@@ -258,7 +258,10 @@ fn run() -> Result<()> {
         log.push_str(&format!("{e}\n"))
     }
     for (name, _, value) in &cfg.assignments {
-        log.push_str(&format!("  {name}: {value:?}\n"))
+        // Agent definitions may contain private arguments and environment values.
+        if name != "agents" {
+            log.push_str(&format!("  {name}: {value:?}\n"))
+        }
     }
     let mut editor = Editor::new(&cfg, bindings, theme, &log);
     for (i, path) in files.iter().enumerate() {
