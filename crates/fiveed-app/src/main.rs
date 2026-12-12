@@ -15,7 +15,9 @@ use winit::{
     event::{ElementState, Ime, MouseButton, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
     keyboard::{Key, ModifiersState, NamedKey},
-    platform::wayland::EventLoopBuilderExtWayland,
+    platform::{
+        modifier_supplement::KeyEventExtModifierSupplement, wayland::EventLoopBuilderExtWayland,
+    },
     window::{Fullscreen, Window, WindowAttributes, WindowId},
 };
 
@@ -178,7 +180,13 @@ impl ApplicationHandler for App {
                         mods |= mask
                     }
                 }
-                let key = chord(&event.logical_key);
+                // Shift changes the symbol on punctuation keys. Shortcuts use
+                // the unshifted key while text insertion keeps the typed symbol.
+                let key = if mods & (CONTROL | ALT | SUPER) != 0 {
+                    chord(&event.key_without_modifiers())
+                } else {
+                    chord(&event.logical_key)
+                };
                 if matches!(key.as_str(), "Shift" | "Control" | "Alt" | "Super") {
                     return;
                 }

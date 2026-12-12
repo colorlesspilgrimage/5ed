@@ -164,3 +164,13 @@ git -C "$work" diff --exit-code HEAD
 "$keys" q
 quit
 echo "PASS: Git panel, stage, commit summary and body"
+
+printf '%0200d\nshort\n' 1 > "$work/right.txt"
+start
+"$keys" ctrl+comma End
+sleep 0.15
+"$keys" ctrl+comma ctrl+q type:abc Return type:xyz Return y
+"$keys" ctrl+Page_Down ctrl+u type:end ctrl+shift+u alt+u ctrl+s
+quit
+printf 'xyzline\r\nhxello\r\nworking tree\nendend' | cmp - "$work/left.txt"
+echo "PASS: interactive replacement and keyboard macro replay"

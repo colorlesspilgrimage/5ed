@@ -2,8 +2,11 @@
 mod agents;
 mod build;
 mod draw;
+mod editing;
 mod follow;
 mod git;
+mod macros;
+mod replace;
 use Command::*;
 use fiveed_config::{Bindings, COMMANDS, Command, Config, SHIFT};
 use fiveed_core::{Buffer, Document, Edit, View};
@@ -75,6 +78,7 @@ impl Prompt {
     }
 }
 pub struct Editor {
+    recording: macros::Recording,
     git: Option<git::Panel>,
     agents: agents::Agents,
     replay: Option<follow::Replay>,
@@ -86,6 +90,7 @@ pub struct Editor {
     panes: [Pane; 2],
     active: usize,
     prompt: Option<Prompt>,
+    replace: Option<replace::Replace>,
     bindings: Bindings,
     theme: Config,
     message: String,
@@ -106,6 +111,7 @@ impl Editor {
         Self {
             build: build::Builds::new(cfg),
             git: None,
+            recording: Default::default(),
             agents: agents::Agents::new(cfg),
             replay: None,
             worker: Worker::spawn(),
@@ -127,6 +133,7 @@ impl Editor {
             ],
             active: 0,
             prompt: None,
+            replace: None,
             bindings,
             theme,
             message: String::new(),
@@ -273,6 +280,17 @@ impl Editor {
         }
     }
     fn ask(&mut self, cmd: Command) {
+        if !matches!(
+            cmd,
+            QueryReplace
+                | QueryReplaceSelection
+                | QueryReplaceIdentifier
+                | ReplaceInBuffer
+                | ReplaceInAllBuffers
+                | ReplaceInRange
+        ) {
+            self.replace = None;
+        }
         self.prompt = Some(Prompt {
             cmd,
             input: String::new(),
@@ -289,12 +307,16 @@ impl Editor {
         f.change(p, pos..pos, text);
     }
 
-    pub fn input(&mut self, key: &str, mods: u8, text: Option<&str>) {
+    fn dispatch(&mut self, key: &str, mods: u8, text: Option<&str>) {
         if self.prompt.is_none() && self.git_input(key, mods, text) {
             return;
         }
         self.message.clear();
         if let Some(mut q) = self.prompt.take() {
+            if self.replace.is_some() {
+                self.replace_input(q, key, mods, text);
+                return;
+            }
             if q.cmd == ProjectFkeyCommand {
                 let allow = key == "Y" && mods & !SHIFT == 0;
                 if let Err(e) = self.confirm(allow) {
@@ -342,7 +364,7 @@ impl Editor {
             return;
         }
         if self.agent_focused() {
-            let result = if let Some(cmd) = self.bindings.resolve("keys_agent", key, mods) {
+            let result = if let Some(cmd) = self.key_command(key, mods) {
                 self.run(cmd)
             } else {
                 self.agents.current_mut().unwrap().input(key, mods, text)
@@ -354,12 +376,7 @@ impl Editor {
         }
         self.replay = None;
         self.agents.activity = None;
-        let map = if self.file().code {
-            "keys_code"
-        } else {
-            "keys_file"
-        };
-        if let Some(cmd) = self.bindings.resolve(map, key, mods) {
+        if let Some(cmd) = self.key_command(key, mods) {
             let result = if cmd == ProjectFkeyCommand {
                 let fkey = match key {
                     "0" => "F10".into(),
@@ -490,6 +507,10 @@ impl Editor {
 
     pub fn run(&mut self, cmd: Command) -> io::Result<()> {
         match cmd {
+            KeyboardMacroStartRecording | KeyboardMacroFinishRecording | KeyboardMacroReplay => {
+                self.macro_command(cmd);
+                return Ok(());
+            }
             GitOpen => {
                 self.open_git();
                 return Ok(());
@@ -535,7 +556,9 @@ impl Editor {
         match cmd {
             JumpToDefinitionAtCursor | JumpToLastPoint => self.jump(cmd == JumpToLastPoint),
             Exit5ed => self.close(),
-            ChangeActivePanel | ChangeActivePanelBackwards => self.active = 1 - p,
+            BasicChangeActivePanel | ChangeActivePanel | ChangeActivePanelBackwards => {
+                self.active = 1 - p
+            }
             SwapPanels => {
                 self.panes.swap(0, 1);
                 for f in &mut self.files {
@@ -557,6 +580,27 @@ impl Editor {
             | ReverseSearch
             | GotoLine
             | SaveToQuery => self.ask(cmd),
+            QueryReplace
+            | QueryReplaceIdentifier
+            | QueryReplaceSelection
+            | ReplaceInRange
+            | ReplaceInBuffer
+            | ReplaceInAllBuffers => self.start_replace(cmd)?,
+            SearchIdentifier | ReverseSearchIdentifier => {
+                let range = f.identifier(p);
+                let b = &f.doc.buffer;
+                let needle = b.slice(range.clone());
+                let rev = cmd == ReverseSearchIdentifier;
+                let start = if rev { range.start } else { range.end };
+                if let Some(at) = b
+                    .find(&needle, start, rev)
+                    .or_else(|| b.find(&needle, if rev { b.len() } else { 0 }, rev))
+                {
+                    f.views[p].cursor = at;
+                } else {
+                    self.message = "No match".into()
+                }
+            }
             Save if !f.readonly => {
                 if f.doc.path().is_none() {
                     self.ask(SaveToQuery)
@@ -618,13 +662,15 @@ impl Editor {
             }
             MoveLeft => f.views[p].cursor = b.prev(pos),
             MoveRight => f.views[p].cursor = b.next(pos),
-            MoveUp | MoveDown | PageUp | PageDown => {
+            MoveUp | MoveDown | MoveUp10 | MoveDown10 | MoveDownTextual | PageUp | PageDown => {
                 let n = if matches!(cmd, PageUp | PageDown) {
                     self.rows.max(1)
+                } else if matches!(cmd, MoveUp10 | MoveDown10) {
+                    10
                 } else {
                     1
                 };
-                let to = if matches!(cmd, MoveUp | PageUp) {
+                let to = if matches!(cmd, MoveUp | MoveUp10 | PageUp) {
                     row.saturating_sub(n)
                 } else {
                     (row + n).min(b.line_count() - 1)
@@ -634,8 +680,34 @@ impl Editor {
             }
             GotoBeginningOfFile => f.views[p].cursor = 0,
             GotoEndOfFile => f.views[p].cursor = b.len(),
-            SeekBeginningOfLine => f.views[p].cursor = line.start,
-            SeekEndOfLine => f.views[p].cursor = line.end,
+            SeekBeginningOfLine | SeekBeginningOfTextualLine => f.views[p].cursor = line.start,
+            SeekEndOfLine | SeekEndOfTextualLine => f.views[p].cursor = line.end,
+            MoveLeftAlphaNumericBoundary
+            | MoveRightAlphaNumericBoundary
+            | MoveLeftAlphaNumericOrCamelBoundary
+            | MoveRightAlphaNumericOrCamelBoundary
+            | MoveLeftWhitespaceBoundary
+            | MoveRightWhitespaceBoundary
+            | MoveLeftTokenBoundary
+            | MoveRightTokenBoundary
+            | MoveLeftWhitespaceOrTokenBoundary
+            | MoveRightWhitespaceOrTokenBoundary => f.views[p].cursor = f.seek(cmd, pos),
+            MoveUpToBlankLine
+            | MoveUpToBlankLineEnd
+            | MoveUpToBlankLineSkipWhitespace
+            | MoveDownToBlankLine
+            | MoveDownToBlankLineEnd
+            | MoveDownToBlankLineSkipWhitespace => f.seek_blank(p, cmd),
+            CenterView => self.panes[p].top = row.saturating_sub(self.rows / 2),
+            LeftAdjustView => {
+                self.panes[p].left = column(b, line.start, pos, self.tab).saturating_sub(1)
+            }
+            SelectAll => {
+                f.views[p] = View {
+                    mark: Some(0),
+                    cursor: b.len(),
+                }
+            }
             SetMark => f.views[p].mark = Some(pos),
             CursorMarkSwap => {
                 if let Some(mark) = view.mark {
@@ -666,17 +738,45 @@ impl Editor {
                 };
                 f.change(p, range, b"")
             }
-            DeleteLine => {
-                let end = b.start(row + 1);
-                f.change(p, line.start..end, b"")
+            DeleteLine
+            | DuplicateLine
+            | MoveLineUp
+            | MoveLineDown
+            | CommentLine
+            | CommentLineToggle
+            | UncommentLine
+            | CleanAllLines
+            | CleanTrailingWhitespace => f.line_edit(p, cmd),
+            WriteSpace
+            | WriteUnderscore
+            | WriteZeroStruct
+            | WriteNote
+            | WriteTodo
+            | WriteHack
+            | WriteBlock
+            | If0Off
+            | PlaceInScope
+            | OpenLongBraces
+            | OpenLongBracesSemicolon
+            | OpenLongBracesBreak => f.write_code(p, cmd, &self.build.settings),
+            DeleteAlphaNumericBoundary
+            | BackspaceAlphaNumericBoundary
+            | SnipeBackwardWhitespaceOrTokenBoundary
+            | SnipeForwardWhitespaceOrTokenBoundary => {
+                let to = f.seek(cmd, pos);
+                f.change(p, to.min(pos)..to.max(pos), b"")
             }
-            DuplicateLine => {
-                let end = b.start(row + 1);
-                let mut data = b.slice(line.start..end).into_owned();
-                if end == line.end {
-                    data.insert(0, b'\n');
+            ToUppercase | ToLowercase => {
+                if let Some(range) = view.selection() {
+                    let mut text = b.slice(range.clone()).into_owned();
+                    if cmd == ToUppercase {
+                        text.make_ascii_uppercase()
+                    } else {
+                        text.make_ascii_lowercase()
+                    }
+                    f.change(p, range, &text);
+                    f.views[p] = view;
                 }
-                f.change(p, end..end, &data);
             }
             Cut | DeleteRange => {
                 if let Some(range) = view.selection() {
@@ -686,7 +786,7 @@ impl Editor {
                     f.change(p, range, b"")
                 }
             }
-            PasteAndIndent => f.change(p, pos..pos, &self.clipboard),
+            Paste | PasteAndIndent => f.change(p, pos..pos, &self.clipboard),
             _ => self.message = format!("{cmd:?} is not available in the Rust build yet"),
         }
         Ok(())
@@ -743,3 +843,6 @@ fn position(b: &Buffer, row: usize, col: usize, tab: usize) -> usize {
     }
     at
 }
+
+#[cfg(test)]
+mod tests;

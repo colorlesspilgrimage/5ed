@@ -21,13 +21,19 @@ The development binary reads the shipped assets from the checkout when they are 
 | Core | Byte gap buffer, incremental line starts, grouped edits, two views, undo, redo, reload, atomic replacement and save conflicts | Complete layout, history and file behavior scenarios |
 | Configuration | Parse trees for shipped settings, project, bindings and themes, command metadata and keymaps | Complete diagnostics, fallback settings, bindings and command behavior |
 | Platform | Native Wayland, EGL, OpenGL 3.3, text input, mouse positioning, FreeType glyph atlas | Full desktop protocol coverage, clipboard, scaling, decorations and shader interface |
-| UI | Two panes, Command Deck colors, file and status bars, prompts, command list and basic editing | Dynamic splits, wrapping, menus, themes, animation, macros and remaining commands |
+| UI | Two panes, Command Deck colors, file and status bars, prompts, command list, word and line editing, query replace and keyboard macros | Dynamic splits, wrapping, menus, themes, animation and remaining commands |
 | Syntax | C/C++ lexer with all 15 reference digests, asynchronous highlighting and basic jump navigation | Full code index, indentation and navigation parity |
 | Projects | Project discovery, matching, command approval, F keys, builds, command output and compiler jumps | Project rewriting, sticky jumps, deeper host execution and process lifecycle checks |
 | Terminal | Linux PTYs, session selection, VT screen, scrollback, key routing, follow replay and shutdown | Terminal fixture parity, mouse reporting, desktop clipboard, tracking newly created files and multi-session layout |
 | Git | Background status, diffs, staging, commits, local branches, stashes and basic remote commands | History editing, graph, conflicts, advanced remote operations, submodules, worktrees and remaining confirmation and cancellation paths |
 | Hardening | Rust lint and dependency checks | Review all unsafe boundaries, long sessions, file safety and performance |
 | Packaging | C++ release path unchanged | Test DEB, RPM, Flatpak and tarball before switching the installed executable |
+
+## Editing
+
+Use the shipped bindings for word and line navigation, line shifts, comments and brace insertion. Ctrl+Q starts a replacement, Ctrl+Shift+Q uses the current identifier and Alt+Q uses the selected bytes. Press Y to replace, N to skip and Escape to finish. Ctrl+A replaces within the selection in one undo step. The command list also exposes `replace_in_buffer` and `replace_in_all_buffers`. Read-only output is excluded.
+
+Use Ctrl+U to record editor input, Ctrl+Shift+U to finish and Alt+U to replay. Replay stops at a project approval prompt, an exit prompt, Git or an agent session.
 
 ## Projects and builds
 
