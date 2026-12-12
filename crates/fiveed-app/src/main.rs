@@ -88,12 +88,12 @@ impl ApplicationHandler for App {
             }
             self.poll_at = Instant::now() + Duration::from_millis(250);
         }
-        if self.editor.poll_build()
+        if (self.editor.poll_build() | self.editor.poll_agents())
             && let Some(f) = &self.frame
         {
             f.display.window().request_redraw()
         }
-        let deadline = if self.editor.building() {
+        let deadline = if self.editor.building() || self.editor.running_agent() {
             self.poll_at.min(Instant::now() + Duration::from_millis(16))
         } else {
             self.poll_at
@@ -122,6 +122,18 @@ impl ApplicationHandler for App {
             WindowEvent::CursorMoved { position, .. } => {
                 self.mouse = (position.x as i32, position.y as i32);
                 return;
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
+                let lines = match delta {
+                    winit::event::MouseScrollDelta::LineDelta(_, y) => y * 3.,
+                    winit::event::MouseScrollDelta::PixelDelta(p) => {
+                        p.y as f32 / f.renderer.height as f32
+                    }
+                };
+                self.editor.scroll_agent(
+                    self.mouse.0 >= size.width as i32 / 2,
+                    lines.round() as isize,
+                );
             }
             WindowEvent::MouseInput {
                 state: ElementState::Pressed,

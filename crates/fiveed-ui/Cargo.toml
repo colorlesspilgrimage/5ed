@@ -12,3 +12,4 @@ fiveed-config = { path = "../fiveed-config" }
 fiveed-render = { path = "../fiveed-render" }
 fiveed-syntax = {path="../fiveed-syntax"}
 fiveed-project = { path = "../fiveed-project" }
+fiveed-terminal = { path = "../fiveed-terminal" }

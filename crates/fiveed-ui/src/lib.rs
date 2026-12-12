@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
+mod agents;
 mod build;
 mod draw;
+mod follow;
 use Command::*;
 use fiveed_config::{Bindings, COMMANDS, Command, Config, SHIFT};
 use fiveed_core::{Buffer, Document, Edit, View};
@@ -72,6 +74,8 @@ impl Prompt {
     }
 }
 pub struct Editor {
+    agents: agents::Agents,
+    replay: Option<follow::Replay>,
     build: build::Builds,
     files: Vec<File>,
     worker: Worker,
@@ -99,6 +103,8 @@ impl Editor {
         messages.buffer = Buffer::new(log.as_bytes().to_vec());
         Self {
             build: build::Builds::new(cfg),
+            agents: agents::Agents::new(cfg),
+            replay: None,
             worker: Worker::spawn(),
             jumps: vec![],
             extensions: cfg
@@ -155,6 +161,9 @@ impl Editor {
         Ok(())
     }
     fn show(&mut self, pane: usize, file: usize) {
+        if pane == 1 {
+            self.agents.shown = false;
+        }
         self.panes[pane] = Pane {
             file,
             ..Pane::default()
@@ -169,9 +178,25 @@ impl Editor {
     pub fn poll(&mut self) -> bool {
         let mut changed = false;
         if self.reload {
-            for f in &mut self.files {
+            for (file, f) in self.files.iter_mut().enumerate() {
+                let before = f.doc.buffer.revision();
                 if let Ok(true) = f.doc.reload(false, &mut f.views) {
-                    changed = true
+                    changed = true;
+                    if f.doc.buffer.revision() != before
+                        && self.active == 1
+                        && self.agents.shown
+                        && let Some(path) = f.doc.path()
+                        && let Some(name) = self.agents.source(path)
+                        && let Some(pos) = f.doc.buffer.last_change()
+                    {
+                        f.views[0].cursor = pos;
+                        self.panes[0] = Pane {
+                            file,
+                            ..Pane::default()
+                        };
+                        self.replay = follow::Replay::new(file, &f.doc.buffer, name.clone());
+                        self.agents.activity = Some((name, std::time::Instant::now()));
+                    }
                 }
             }
         }
@@ -281,7 +306,13 @@ impl Editor {
                     q.selected = 0
                 }
                 "Down" => {
-                    let count = if q.cmd == ProjectCommandLister {
+                    let count = if q.cmd == AgentOpen {
+                        self.agents
+                            .definitions
+                            .iter()
+                            .filter(|a| a.name.contains(&q.input))
+                            .count()
+                    } else if q.cmd == ProjectCommandLister {
                         self.project_commands()
                             .filter(|name| name.contains(&q.input))
                             .count()
@@ -301,6 +332,19 @@ impl Editor {
             self.prompt = Some(q);
             return;
         }
+        if self.agent_focused() {
+            let result = if let Some(cmd) = self.bindings.resolve("keys_agent", key, mods) {
+                self.run(cmd)
+            } else {
+                self.agents.current_mut().unwrap().input(key, mods, text)
+            };
+            if let Err(e) = result {
+                self.message = e.to_string()
+            }
+            return;
+        }
+        self.replay = None;
+        self.agents.activity = None;
         let map = if self.file().code {
             "keys_code"
         } else {
@@ -346,6 +390,17 @@ impl Editor {
         let id = self.panes[p].file;
         let f = &mut self.files[id];
         match q.cmd {
+            AgentOpen => {
+                let (idx, _) = self
+                    .agents
+                    .definitions
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, a)| a.name.contains(&q.input))
+                    .nth(q.selected)
+                    .ok_or_else(|| io::Error::other("No matching agent"))?;
+                return self.open_agent(idx);
+            }
             ExecuteAnyCli => {
                 if let Some(out) = self.build.shell_out.take() {
                     if !q.input.is_empty() {
@@ -425,6 +480,37 @@ impl Editor {
     }
 
     pub fn run(&mut self, cmd: Command) -> io::Result<()> {
+        match cmd {
+            AgentOpen1 => return self.open_agent(0),
+            AgentOpen2 => return self.open_agent(1),
+            AgentOpen3 => return self.open_agent(2),
+            AgentOpen4 => return self.open_agent(3),
+            AgentOpen => {
+                self.ask(cmd);
+                return Ok(());
+            }
+            AgentClose | AgentScrollPageUp | AgentScrollPageDown | AgentFollowToggle
+            | AgentCopyScreen | AgentPaste => return self.agent_command(cmd),
+            KillBuffer if self.agent_focused() => return self.agent_command(cmd),
+            _ if self.agent_focused()
+                && !matches!(
+                    cmd,
+                    Exit5ed
+                        | ChangeActivePanel
+                        | ChangeActivePanelBackwards
+                        | CommandLister
+                        | ProjectCommandLister
+                        | OpenInOther
+                        | InteractiveSwitchBuffer
+                        | QuickSwapBuffer
+                        | BuildInBuildPanel
+                        | GitOpen
+                ) =>
+            {
+                return Err(io::Error::other("Switch to an editor pane first"));
+            }
+            _ => (),
+        }
         let p = self.active;
         let id = self.panes[p].file;
         let f = &mut self.files[id];
@@ -597,6 +683,11 @@ impl Editor {
             return;
         }
         self.active = usize::from(x >= width / 2);
+        if self.agent_focused() {
+            return;
+        }
+        self.replay = None;
+        self.agents.activity = None;
         let pane = self.panes[self.active];
         let f = &mut self.files[pane.file];
         let b = &f.doc.buffer;
