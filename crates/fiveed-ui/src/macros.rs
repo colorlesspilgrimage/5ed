@@ -31,10 +31,9 @@ impl Editor {
                     if self.quit
                         || self.agent_focused()
                         || self.git.is_some()
-                        || self
-                            .prompt
-                            .as_ref()
-                            .is_some_and(|q| matches!(q.cmd, ProjectFkeyCommand | Exit5ed))
+                        || self.prompt.as_ref().is_some_and(|q| {
+                            matches!(q.cmd, ProjectFkeyCommand | Exit5ed | KillBuffer)
+                        })
                     {
                         break;
                     }
@@ -65,7 +64,7 @@ impl Editor {
             && !self
                 .prompt
                 .as_ref()
-                .is_some_and(|q| matches!(q.cmd, ProjectFkeyCommand | Exit5ed))
+                .is_some_and(|q| matches!(q.cmd, ProjectFkeyCommand | Exit5ed | KillBuffer))
             && (self.prompt.is_some()
                 || !matches!(
                     self.key_command(key, mods),

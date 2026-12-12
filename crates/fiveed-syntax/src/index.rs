@@ -63,7 +63,7 @@ impl Index {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Snapshot {
-    pub file: usize,
+    pub ticket: usize,
     pub revision: u64,
 }
 

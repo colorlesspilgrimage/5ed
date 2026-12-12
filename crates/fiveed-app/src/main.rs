@@ -194,7 +194,19 @@ impl ApplicationHandler for App {
                     .text
                     .as_deref()
                     .filter(|s| !s.chars().any(char::is_control));
+                if self.editor.needs_selection(&key, mods) {
+                    match f.display.selection() {
+                        Ok(s) => self.editor.accept_selection(s),
+                        Err(e) => {
+                            eprintln!("Clipboard unavailable: {e}");
+                            return;
+                        }
+                    }
+                }
                 self.editor.input(&key, mods, text);
+                if let Some(s) = self.editor.take_selection() {
+                    f.display.publish(s)
+                }
             }
             WindowEvent::Ime(Ime::Commit(s)) => self.editor.input("", 0, Some(&s)),
             _ => return,
