@@ -1,0 +1,290 @@
+#![forbid(unsafe_code)]
+use fiveed_config::{ALT, Bindings, CONTROL, Paths, SHIFT, SUPER};
+use fiveed_platform::Display;
+use fiveed_render::Renderer;
+use fiveed_ui::Editor;
+use std::{
+    env,
+    error::Error,
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
+use winit::{
+    application::ApplicationHandler,
+    dpi::PhysicalSize,
+    event::{ElementState, Ime, MouseButton, WindowEvent},
+    event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
+    keyboard::{Key, ModifiersState, NamedKey},
+    platform::wayland::EventLoopBuilderExtWayland,
+    window::{Fullscreen, Window, WindowAttributes, WindowId},
+};
+
+type Result<T> = std::result::Result<T, Box<dyn Error>>;
+struct Frame {
+    renderer: Renderer,
+    display: Display,
+}
+struct App {
+    frame: Option<Frame>,
+    attrs: WindowAttributes,
+    code: (PathBuf, u32),
+    ui: (PathBuf, u32),
+    editor: Editor,
+    mods: ModifiersState,
+    mouse: (i32, i32),
+    poll_at: Instant,
+    error: Option<String>,
+}
+
+fn chord(key: &Key) -> String {
+    match key {
+        Key::Character(s) => match s.as_str() {
+            "," => "Comma".into(),
+            "." => "Period".into(),
+            ";" => "Semicolon".into(),
+            "\\" => "BackwardSlash".into(),
+            "/" => "ForwardSlash".into(),
+            "[" => "LeftBracket".into(),
+            "]" => "RightBracket".into(),
+            "-" => "Minus".into(),
+            "=" => "Equal".into(),
+            "'" => "Quote".into(),
+            _ => s.to_ascii_uppercase(),
+        },
+        Key::Named(NamedKey::Enter) => "Return".into(),
+        Key::Named(k) => format!("{k:?}").trim_start_matches("Arrow").into(),
+        _ => String::new(),
+    }
+}
+impl App {
+    fn create(&self, events: &ActiveEventLoop) -> Result<Frame> {
+        let (display, gl) = Display::open(events, self.attrs.clone())?;
+        display.window().set_ime_allowed(true);
+        let renderer = Renderer::new(gl, (&self.code.0, self.code.1), (&self.ui.0, self.ui.1))?;
+        Ok(Frame { renderer, display })
+    }
+}
+impl ApplicationHandler for App {
+    fn resumed(&mut self, events: &ActiveEventLoop) {
+        if self.frame.is_none() {
+            match self.create(events) {
+                Ok(f) => {
+                    f.display.window().request_redraw();
+                    self.frame = Some(f)
+                }
+                Err(e) => {
+                    self.error = Some(e.to_string());
+                    events.exit()
+                }
+            }
+        }
+    }
+    fn about_to_wait(&mut self, events: &ActiveEventLoop) {
+        if Instant::now() >= self.poll_at {
+            if self.editor.poll()
+                && let Some(f) = &self.frame
+            {
+                f.display.window().request_redraw()
+            }
+            self.poll_at = Instant::now() + Duration::from_millis(250);
+        }
+        events.set_control_flow(ControlFlow::WaitUntil(self.poll_at))
+    }
+    fn window_event(&mut self, events: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+        let Some(f) = &mut self.frame else { return };
+        let window = f.display.window();
+        let size = window.inner_size();
+        match event {
+            WindowEvent::CloseRequested => self.editor.close(),
+            WindowEvent::Resized(_) => f.display.resize(),
+            WindowEvent::RedrawRequested => {
+                if size.width == 0 || size.height == 0 {
+                    return;
+                }
+                self.editor
+                    .draw(&mut f.renderer, size.width as i32, size.height as i32);
+                if let Err(e) = f.display.present() {
+                    self.error = Some(e.to_string());
+                    events.exit()
+                }
+                return;
+            }
+            WindowEvent::CursorMoved { position, .. } => {
+                self.mouse = (position.x as i32, position.y as i32);
+                return;
+            }
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: MouseButton::Left,
+                ..
+            } => self.editor.click(
+                self.mouse.0,
+                self.mouse.1,
+                size.width as i32,
+                f.renderer.cell,
+                f.renderer.height,
+            ),
+            WindowEvent::ModifiersChanged(m) => {
+                self.mods = m.state();
+                return;
+            }
+            WindowEvent::Focused(false) => {
+                self.mods = ModifiersState::empty();
+                return;
+            }
+            WindowEvent::KeyboardInput {
+                event,
+                is_synthetic: false,
+                ..
+            } if event.state.is_pressed() => {
+                let mut mods = 0;
+                for (active, mask) in [
+                    (self.mods.control_key(), CONTROL),
+                    (self.mods.alt_key(), ALT),
+                    (self.mods.shift_key(), SHIFT),
+                    (self.mods.super_key(), SUPER),
+                ] {
+                    if active {
+                        mods |= mask
+                    }
+                }
+                let key = chord(&event.logical_key);
+                if matches!(key.as_str(), "Shift" | "Control" | "Alt" | "Super") {
+                    return;
+                }
+                let text = event
+                    .text
+                    .as_deref()
+                    .filter(|s| !s.chars().any(char::is_control));
+                self.editor.input(&key, mods, text);
+            }
+            WindowEvent::Ime(Ime::Commit(s)) => self.editor.input("", 0, Some(&s)),
+            _ => return,
+        }
+        if self.editor.quit {
+            events.exit()
+        } else {
+            window.request_redraw()
+        }
+    }
+}
+
+fn run() -> Result<()> {
+    let mut files = Vec::new();
+    let mut args = env::args_os().skip(1);
+    let mut attrs = Window::default_attributes().with_inner_size(PhysicalSize::new(1100, 720));
+    let mut user = None;
+    let mut size = None;
+    while let Some(arg) = args.next() {
+        match arg.to_str() {
+            Some("--version") => {
+                println!("5ed {}", env!("CARGO_PKG_VERSION"));
+                return Ok(());
+            }
+            Some("-U") => {
+                user = Some(PathBuf::from(
+                    args.next().ok_or("missing configuration directory")?,
+                ))
+            }
+            Some("-w") => {
+                let w = args
+                    .next()
+                    .ok_or("missing width")?
+                    .to_string_lossy()
+                    .parse::<u32>()?;
+                let h = args
+                    .next()
+                    .ok_or("missing height")?
+                    .to_string_lossy()
+                    .parse::<u32>()?;
+                attrs = attrs.with_inner_size(PhysicalSize::new(w.max(1), h.max(1)));
+            }
+            Some("-W") => attrs = attrs.with_maximized(true),
+            Some("-F") => attrs = attrs.with_fullscreen(Some(Fullscreen::Borderless(None))),
+            Some("-f") => {
+                size = Some(
+                    args.next()
+                        .ok_or("missing size")?
+                        .to_string_lossy()
+                        .parse::<u32>()?,
+                )
+            }
+            Some("-L" | "-h") => (),
+            Some("-d" | "-D") => {
+                args.next();
+            }
+            Some("-p") => {
+                args.next();
+                args.next();
+            }
+            Some(s) if s.starts_with('-') => break,
+            _ => files.push(PathBuf::from(arg)),
+        }
+    }
+    let mut shipped = env::current_exe()?
+        .parent()
+        .ok_or("missing binary directory")?
+        .to_owned();
+    if !shipped.join("config.5ed").is_file() {
+        shipped = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ship_files")
+    }
+    let paths = Paths::discover(user, shipped);
+    let cfg = paths.load("config.5ed")?;
+    let (bindings, errors) = Bindings::load(&paths.load("bindings.5ed")?);
+    let theme = cfg
+        .string("default_theme_name")
+        .unwrap_or("command-deck")
+        .trim_start_matches("theme-");
+    let theme = paths
+        .load(&format!("themes/theme-{theme}.5ed"))
+        .unwrap_or_default();
+    let font = |key: &str, default: &str| -> Result<PathBuf> {
+        let name = cfg.string(key).filter(|n| !n.is_empty()).unwrap_or(default);
+        paths
+            .find(Path::new("fonts").join(name))
+            .or_else(|| paths.find(Path::new("fonts").join(default)))
+            .ok_or_else(|| format!("missing font {name}").into())
+    };
+    let code = (
+        font("default_font_name", "MartianMono-Condensed.ttf")?,
+        size.or(cfg.number("default_font_size")).unwrap_or(13),
+    );
+    let ui = (
+        font("ui_font_name", "BarlowCondensed-SemiBold.ttf")?,
+        size.or(cfg.number("ui_font_size")).unwrap_or(15),
+    );
+    let mut log = format!("Welcome to 5ed {}\n\n", env!("CARGO_PKG_VERSION"));
+    for e in errors {
+        log.push_str(&format!("{e}\n"))
+    }
+    for (name, _, value) in &cfg.assignments {
+        log.push_str(&format!("  {name}: {value:?}\n"))
+    }
+    let mut editor = Editor::new(&cfg, bindings, theme, &log);
+    for (i, path) in files.iter().enumerate() {
+        editor.open(path, (i < 2).then_some(i))?;
+    }
+    let events = EventLoop::builder().with_wayland().build()?;
+    let mut app = App {
+        frame: None,
+        attrs,
+        code,
+        ui,
+        editor,
+        mods: ModifiersState::empty(),
+        mouse: (0, 0),
+        poll_at: Instant::now(),
+        error: None,
+    };
+    events.run_app(&mut app)?;
+    if let Some(e) = app.error {
+        return Err(e.into());
+    }
+    Ok(())
+}
+fn main() {
+    if let Err(e) = run() {
+        eprintln!("Fatal Error: {e}");
+        std::process::exit(1)
+    }
+}

@@ -1,0 +1,69 @@
+#!/bin/bash
+# Exercise the real EGL window and virtual keyboard in a private compositor.
+set -euo pipefail
+exe=$(realpath "${1:?path to 5ed-rs}")
+keys=$(realpath "${2:?path to wl_keys}")
+work=$(mktemp -d)
+editor=
+compositor=
+cleanup() {
+    if [ -n "$editor" ]; then
+        kill "$editor" 2>/dev/null || true
+        wait "$editor" 2>/dev/null || true
+    fi
+    if [ -n "$compositor" ]; then
+        kill "$compositor" 2>/dev/null || true
+        wait "$compositor" 2>/dev/null || true
+    fi
+    rm -rf -- "$work"
+}
+trap cleanup EXIT
+trap 'cat "$work/editor.log" "$work/sway.log" 2>/dev/null | tail -30' ERR
+export XDG_RUNTIME_DIR="$work" XDG_CONFIG_HOME="$work/config" XDG_DATA_HOME="$work/data"
+unset WAYLAND_DISPLAY SWAYSOCK DISPLAY
+export HOME="$work" LIBGL_ALWAYS_SOFTWARE=1
+echo 'default_border none' > "$work/sway.conf"
+WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman \
+    sway -c "$work/sway.conf" > "$work/sway.log" 2>&1 &
+compositor=$!
+shopt -s nullglob
+for _ in {1..100}; do
+    sockets=("$work"/sway-ipc.*.sock)
+    displays=("$work"/wayland-*)
+    if (( ${#sockets[@]} && ${#displays[@]} )); then break; fi
+    sleep 0.1
+done
+export SWAYSOCK="${sockets[0]}" WAYLAND_DISPLAY="${displays[0]##*/}"
+printf 'line\r\n' > "$work/left.txt"
+start() {
+    "$exe" "$work/left.txt" "$work/right.txt" > "$work/editor.log" 2>&1 &
+    editor=$!
+    for _ in {1..100}; do
+        kill -0 "$editor"
+        if swaymsg -t get_tree | grep -q '"app_id": "io.github.colorlesspilgrimage.FiveEd"'; then
+            sleep 0.3
+            return 0
+        fi
+        sleep 0.1
+    done
+    return 1
+}
+quit() {
+    "$keys" alt+F4
+    for _ in {1..50}; do
+        if ! kill -0 "$editor" 2>/dev/null; then wait "$editor"; editor=; return 0; fi
+        sleep 0.1
+    done
+    return 1
+}
+start
+if [ -n "${FIVEED_SCREENSHOT:-}" ]; then grim "$FIVEED_SCREENSHOT"; fi
+"$keys" type:abc ctrl+z ctrl+y ctrl+s ctrl+comma type:xyz ctrl+s
+quit
+printf 'abcline\r\n' | cmp - "$work/left.txt"
+printf 'xyz' | cmp - "$work/right.txt"
+start
+"$keys" End Return type:hello ctrl+s
+quit
+printf 'abcline\r\nhello\r\n' | cmp - "$work/left.txt"
+echo "PASS: edit, undo, redo, switch panes, save, reopen, CRLF, quit"

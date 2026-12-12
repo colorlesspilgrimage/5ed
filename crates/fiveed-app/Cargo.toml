@@ -1,0 +1,19 @@
+[package]
+name = "fiveed-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+fiveed-ui = { path = "../fiveed-ui" }
+fiveed-core = { path = "../fiveed-core" }
+fiveed-config = { path = "../fiveed-config" }
+fiveed-platform = { path = "../fiveed-platform" }
+fiveed-render = { path = "../fiveed-render" }
+winit.workspace = true
+
+[[bin]]
+name = "5ed-rs"
+path = "src/main.rs"
