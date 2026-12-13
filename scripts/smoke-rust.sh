@@ -206,3 +206,38 @@ start
 quit
 printf 'xllo\n' | cmp - "$work/left.txt"
 echo "PASS: notepad-like mode replaces Shift selection"
+
+# Sample a pixel in the text area to distinguish the post pass from the
+# underlying theme. Check the same location again after a failed hot reload.
+mkdir -p "$work/config/5ed/themes/theme-test"
+printf 'defcolor_back = 0xff002244;\n' > "$work/config/5ed/themes/theme-test.5ed"
+post="$work/config/5ed/themes/theme-test/post.frag"
+cat > "$post" <<'GLSL'
+#version 330 core
+out vec4 out_color;
+void main() { out_color = vec4(1.0, 0.0, 0.0, 1.0); }
+GLSL
+pixel() {
+    grim -g '240,240 1x1' -t ppm - | tail -c3 | od -An -tx1 | tr -d ' \n'
+}
+await_pixel() {
+    for _ in {1..40}; do
+        if [ "$(pixel)" = "$1" ]; then return 0; fi
+        sleep 0.1
+    done
+    echo "Expected $1, got $(pixel)" >&2
+    return 1
+}
+start
+"$keys" alt+x type:theme_lister Return type:navy Return
+sleep 0.4
+"$keys" alt+x type:theme_lister Return type:test Return
+await_pixel ff0000
+if grep -q '5ed theme:' "$work/editor.log"; then exit 1; fi
+echo 'invalid shader' > "$post"
+await_pixel 002244
+grep -q 'theme-test / post.frag:' "$work/editor.log"
+printf 'defcolor_back = 0xff115577;\n' > "$work/config/5ed/themes/theme-test.5ed"
+await_pixel 115577
+quit
+echo "PASS: theme switching, post-processing, shader fallback and live reload"

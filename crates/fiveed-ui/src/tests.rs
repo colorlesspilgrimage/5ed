@@ -339,3 +339,52 @@ fn mouse_drag_selects_until_release() {
     e.input("X", 0, Some("x"));
     check(&e, b"abcdxe");
 }
+
+#[test]
+fn shipped_theme_switch_and_animation_idle() {
+    use std::time::Duration;
+    let mut e = editor(b"");
+    e.load_themes(&fiveed_config::Paths(vec![
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ship_files"),
+    ]));
+    assert_eq!(e.themes.entries.len(), 15);
+    assert_eq!(e.themes.current, "theme-command-deck");
+    assert_eq!(e.animation_period(Duration::ZERO), None);
+    e.run(ThemeLister).unwrap();
+    answer(&mut e, "NaVy");
+    assert_eq!(e.themes.current, "theme-navy");
+    assert!(e.animation_period(Duration::ZERO).is_some());
+    assert!(e.animation_period(Duration::from_secs(120)).is_none());
+    e.run(ClearAllThemes).unwrap();
+    assert!(e.themes.entries.is_empty());
+    e.run(LoadThemesDefaultFolder).unwrap();
+    assert_eq!(e.themes.entries.len(), 15);
+}
+
+#[test]
+fn custom_theme_wins_and_failed_reload_keeps_colors_and_clean_messages() {
+    use std::fs;
+    let temp = tempfile::tempdir().unwrap();
+    let folder = temp.path().join("themes");
+    fs::create_dir(&folder).unwrap();
+    let file = folder.join("theme-command-deck.5ed");
+    fs::write(&file, "defcolor_back = 0xFF123456;").unwrap();
+    let mut e = editor(b"");
+    e.load_themes(&fiveed_config::Paths(vec![
+        temp.path().to_owned(),
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ship_files"),
+    ]));
+    assert_eq!(e.theme.number("defcolor_back"), Some(0xff123456));
+    fs::write(&file, "version(2); defcolor_back = 0xff112233;").unwrap();
+    assert!(e.poll());
+    assert!(!e.poll());
+    assert_eq!(e.theme.number("defcolor_back"), Some(0xff123456));
+    let messages = &e.files[1].doc.buffer;
+    assert!(!messages.is_dirty());
+    assert!(messages.find(b"version 2", 0, false).is_some());
+    fs::write(&file, "defcolor_back = 0xFFAABBCC;").unwrap();
+    assert!(e.poll());
+    assert_eq!(e.theme.number("defcolor_back"), Some(0xffaabbcc));
+    e.close();
+    assert!(e.quit)
+}

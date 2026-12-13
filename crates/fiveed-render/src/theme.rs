@@ -1,0 +1,178 @@
+//! Theme programs and the optional second pass over the finished frame.
+use super::*;
+
+const POST_VERTEX: &str = r#"#version 330 core
+out vec2 uv;
+void main(){
+    uv = vec2(float((gl_VertexID<<1)&2), float(gl_VertexID&2));
+    gl_Position = vec4(uv*2.0-1.0,0.0,1.0);
+}"#;
+
+pub(super) fn link(gl: &gl::Context, vertex: &str, fragment: &str) -> Result<gl::Program, String> {
+    if fragment.contains('\0') {
+        return Err("NUL in shader".into());
+    }
+    // SAFETY: sources live until shader_source copies them. The context
+    // remains current for creation, linking and cleanup on all error paths.
+    unsafe {
+        let program = gl.create_program()?;
+        let compile = || {
+            for (ty, src) in [(gl::VERTEX_SHADER, vertex), (gl::FRAGMENT_SHADER, fragment)] {
+                let shader = gl.create_shader(ty)?;
+                gl.shader_source(shader, src);
+                gl.compile_shader(shader);
+                if !gl.get_shader_compile_status(shader) {
+                    let msg = gl.get_shader_info_log(shader);
+                    gl.delete_shader(shader);
+                    return Err(msg);
+                }
+                gl.attach_shader(program, shader);
+                gl.delete_shader(shader);
+            }
+            gl.link_program(program);
+            if !gl.get_program_link_status(program) {
+                return Err(gl.get_program_info_log(program));
+            }
+            Ok(program)
+        };
+        let result = compile();
+        if result.is_err() {
+            gl.delete_program(program)
+        }
+        result
+    }
+}
+
+pub(super) struct Post {
+    program: gl::Program,
+    target: gl::Framebuffer,
+    frame: gl::Texture,
+    size: (i32, i32),
+}
+impl Post {
+    fn create(gl: &gl::Context, src: &str) -> Result<Self, String> {
+        let program = link(gl, POST_VERTEX, src)?;
+        // SAFETY: both resources are allocated in the live renderer's context.
+        unsafe {
+            let target = gl
+                .create_framebuffer()
+                .inspect_err(|_| gl.delete_program(program))?;
+            let frame = gl.create_texture().inspect_err(|_| {
+                gl.delete_framebuffer(target);
+                gl.delete_program(program)
+            })?;
+            gl.bind_texture(gl::TEXTURE_2D, Some(frame));
+            for (attr, value) in [
+                (gl::TEXTURE_MIN_FILTER, gl::LINEAR),
+                (gl::TEXTURE_MAG_FILTER, gl::LINEAR),
+                (gl::TEXTURE_WRAP_S, gl::CLAMP_TO_EDGE),
+                (gl::TEXTURE_WRAP_T, gl::CLAMP_TO_EDGE),
+            ] {
+                gl.tex_parameter_i32(gl::TEXTURE_2D, attr, value as i32)
+            }
+            gl.bind_texture(gl::TEXTURE_2D, None);
+            Ok(Self {
+                program,
+                target,
+                frame,
+                size: (0, 0),
+            })
+        }
+    }
+    pub(super) fn bind(&mut self, gl: &gl::Context, w: i32, h: i32) -> bool {
+        // SAFETY: the attachment is allocated without client memory. Only a
+        // complete framebuffer can be used to draw the first pass.
+        unsafe {
+            gl.bind_framebuffer(gl::FRAMEBUFFER, Some(self.target));
+            if self.size != (w, h) {
+                gl.bind_texture(gl::TEXTURE_2D, Some(self.frame));
+                gl.tex_image_2d(
+                    gl::TEXTURE_2D,
+                    0,
+                    gl::RGBA8 as i32,
+                    w,
+                    h,
+                    0,
+                    gl::RGBA,
+                    gl::UNSIGNED_BYTE,
+                    gl::PixelUnpackData::Slice(None),
+                );
+                gl.framebuffer_texture_2d(
+                    gl::FRAMEBUFFER,
+                    gl::COLOR_ATTACHMENT0,
+                    gl::TEXTURE_2D,
+                    Some(self.frame),
+                    0,
+                );
+                gl.bind_texture(gl::TEXTURE_2D, None);
+                if gl.check_framebuffer_status(gl::FRAMEBUFFER) != gl::FRAMEBUFFER_COMPLETE {
+                    gl.bind_framebuffer(gl::FRAMEBUFFER, None);
+                    return false;
+                }
+                self.size = (w, h);
+            }
+        }
+        true
+    }
+    fn present(&self, gl: &gl::Context, seconds: f32) {
+        // SAFETY: the fullscreen triangle uses only gl_VertexID and a live
+        // texture. Detach the framebuffer before sampling that texture.
+        unsafe {
+            gl.bind_framebuffer(gl::FRAMEBUFFER, None);
+            gl.disable(gl::BLEND);
+            gl.use_program(Some(self.program));
+            gl.bind_texture(gl::TEXTURE_2D, Some(self.frame));
+            let uniform = |name| gl.get_uniform_location(self.program, name);
+            gl.uniform_1_i32(uniform("frame").as_ref(), 0);
+            gl.uniform_1_f32(uniform("time").as_ref(), seconds);
+            gl.uniform_2_f32(
+                uniform("size").as_ref(),
+                self.size.0 as f32,
+                self.size.1 as f32,
+            );
+            gl.draw_arrays(gl::TRIANGLES, 0, 3);
+            gl.bind_texture(gl::TEXTURE_2D, None);
+            gl.enable(gl::BLEND)
+        }
+    }
+    pub(super) fn destroy(self, gl: &gl::Context) {
+        // SAFETY: the post pass exclusively owns all three objects.
+        unsafe {
+            gl.delete_framebuffer(self.target);
+            gl.delete_texture(self.frame);
+            gl.delete_program(self.program)
+        }
+    }
+}
+
+impl Renderer {
+    pub fn set_shaders(&mut self, ui: Option<&str>, post: Option<&str>) -> Vec<String> {
+        let mut errors = Vec::new();
+        if let Some(old) = self.post.take() {
+            old.destroy(&self.gl)
+        }
+        if let Some(old) = self.custom.take() {
+            // SAFETY: this program is owned by this renderer.
+            unsafe { self.gl.delete_program(old) }
+        }
+        if let Some(src) = ui {
+            match link(&self.gl, VERTEX, src) {
+                Ok(p) => self.custom = Some(p),
+                Err(e) => errors.push(format!("ui.frag: {e}")),
+            }
+        }
+        if let Some(src) = post {
+            match Post::create(&self.gl, src) {
+                Ok(p) => self.post = Some(p),
+                Err(e) => errors.push(format!("post.frag: {e}")),
+            }
+        }
+        errors
+    }
+    pub fn finish(&mut self) {
+        self.flush();
+        if let Some(post) = &self.post {
+            post.present(&self.gl, self.seconds)
+        }
+    }
+}

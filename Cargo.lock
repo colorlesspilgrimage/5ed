@@ -373,6 +373,7 @@ dependencies = [
  "fiveed-render",
  "fiveed-syntax",
  "fiveed-terminal",
+ "tempfile",
 ]
 
 [[package]]

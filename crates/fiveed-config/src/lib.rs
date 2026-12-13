@@ -85,6 +85,19 @@ impl Config {
             _ => None,
         }
     }
+    /// Theme colors may be scalars, named references or cycling palettes.
+    pub fn color(&self, key: &str, slot: usize) -> Option<u32> {
+        let mut value = self.get(key)?;
+        for _ in 0..=self.assignments.len() + 1 {
+            value = match value {
+                Value::Int(n) => return Some(*n),
+                Value::List(entries) if !entries.is_empty() => &entries[slot % entries.len()].1,
+                Value::Reference(name, i) => self.lookup(name, *i)?,
+                _ => return None,
+            }
+        }
+        None
+    }
     pub fn flag(&self, key: &str, default: bool) -> bool {
         match self.get(key) {
             Some(Value::Bool(b)) => *b,

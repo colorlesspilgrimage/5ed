@@ -35,6 +35,9 @@ struct App {
     mods: ModifiersState,
     mouse: (i32, i32),
     poll_at: Instant,
+    animate_at: Instant,
+    last_input: Instant,
+    focused: bool,
     error: Option<String>,
 }
 
@@ -95,19 +98,42 @@ impl ApplicationHandler for App {
         {
             f.display.window().request_redraw()
         }
-        let deadline =
+        let mut deadline =
             if self.editor.building() || self.editor.running_agent() || self.editor.git_busy() {
                 self.poll_at.min(Instant::now() + Duration::from_millis(16))
             } else {
                 self.poll_at
             };
+        if self.focused
+            && let Some(period) = self.editor.animation_period(self.last_input.elapsed())
+            && let Some(f) = &self.frame
+        {
+            let now = Instant::now();
+            if now >= self.animate_at {
+                f.display.window().request_redraw();
+                self.animate_at = now + period
+            }
+            deadline = deadline.min(self.animate_at)
+        }
         events.set_control_flow(ControlFlow::WaitUntil(deadline))
     }
     fn window_event(&mut self, events: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         let Some(f) = &mut self.frame else { return };
         let window = f.display.window();
         let size = window.inner_size();
+        if matches!(
+            event,
+            WindowEvent::KeyboardInput { .. }
+                | WindowEvent::MouseInput { .. }
+                | WindowEvent::MouseWheel { .. }
+                | WindowEvent::CursorMoved { .. }
+                | WindowEvent::Ime(_)
+                | WindowEvent::Focused(true)
+        ) {
+            self.last_input = Instant::now()
+        }
         match event {
+            WindowEvent::Focused(true) => self.focused = true,
             WindowEvent::CloseRequested => self.editor.close(),
             WindowEvent::Resized(_) => f.display.resize(),
             WindowEvent::RedrawRequested => {
@@ -164,6 +190,7 @@ impl ApplicationHandler for App {
                 return;
             }
             WindowEvent::Focused(false) => {
+                self.focused = false;
                 self.editor.end_drag();
                 self.mods = ModifiersState::empty();
                 return;
@@ -293,13 +320,6 @@ fn run() -> Result<()> {
     let paths = Paths::discover(user, shipped);
     let cfg = paths.load("config.5ed")?;
     let (bindings, errors) = Bindings::load(&paths.load("bindings.5ed")?);
-    let theme = cfg
-        .string("default_theme_name")
-        .unwrap_or("command-deck")
-        .trim_start_matches("theme-");
-    let theme = paths
-        .load(&format!("themes/theme-{theme}.5ed"))
-        .unwrap_or_default();
     let font = |key: &str, default: &str| -> Result<PathBuf> {
         let name = cfg.string(key).filter(|n| !n.is_empty()).unwrap_or(default);
         paths
@@ -331,7 +351,8 @@ fn run() -> Result<()> {
             log.push_str(&format!("  {name}: {value:?}\n"))
         }
     }
-    let mut editor = Editor::new(&cfg, bindings, theme, &log);
+    let mut editor = Editor::new(&cfg, bindings, Default::default(), &log);
+    editor.load_themes(&paths);
     for (i, path) in files.iter().enumerate() {
         editor.open(path, (i < 2).then_some(i))?;
     }
@@ -350,6 +371,9 @@ fn run() -> Result<()> {
         mods: ModifiersState::empty(),
         mouse: (0, 0),
         poll_at: Instant::now(),
+        animate_at: Instant::now(),
+        last_input: Instant::now(),
+        focused: true,
         error: None,
     };
     events.run_app(&mut app)?;
