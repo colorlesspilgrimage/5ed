@@ -281,6 +281,22 @@ impl Renderer {
     pub fn rounded(&mut self, r: Rect, color: u32, radius: i32) {
         self.quad(r, None, color, radius.min(r.w.min(r.h) / 2).max(0) as f32)
     }
+    /// Width of `text` in pixels, matching the advance `text` returns.
+    pub fn measure(&mut self, text: &str, ui: bool) -> i32 {
+        if !ui {
+            return text.chars().count() as i32 * self.cell;
+        }
+        text.chars()
+            .filter_map(|c| self.glyph(1, c))
+            .map(|g| g.advance)
+            .sum()
+    }
+    /// Line height of the interface font.
+    pub fn ui_height(&self) -> i32 {
+        self.fonts[1]
+            .size_metrics()
+            .map_or(self.height, |m| (m.height as i32 / 64).max(1))
+    }
     pub fn text(&mut self, mut x: i32, y: i32, text: &str, color: u32, ui: bool) -> i32 {
         let index = usize::from(ui);
         let baseline = y + self.fonts[index].size_metrics().unwrap().ascender as i32 / 64;

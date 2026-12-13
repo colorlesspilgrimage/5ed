@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 mod agents;
 mod buffers;
+mod chrome;
 mod build;
 mod clipboard;
 mod code;
