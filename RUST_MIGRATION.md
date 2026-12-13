@@ -18,7 +18,7 @@ The development binary reads the shipped assets from the checkout when they are 
 | Area | Implemented | Still required before cutover |
 | --- | --- | --- |
 | Baseline | Frozen C++ revision, reference screenshots, fixtures and benchmark workload | Paired results from the final Rust build |
-| Core | Byte gap buffer, incremental line starts, grouped edits, independent views, undo, redo, reload, atomic replacement and save conflicts | Complete layout, history and file behavior scenarios |
+| Core | Byte gap buffer, incremental line starts, cross-buffer undo groups, independent views, undo, redo, reload, atomic replacement and save conflicts | Complete layout, history and file behavior scenarios |
 | Configuration | Parse trees for shipped settings, project, bindings and themes, command metadata and keymaps | Complete diagnostics, fallback settings, bindings and command behavior |
 | Platform | Native Wayland, EGL, OpenGL 3.3, text input, mouse positioning, FreeType glyph atlas, Wayland text clipboard | Clipboard timeouts and collection mode, scaling, decorations and full shader compatibility checks |
 | UI | Nested panes, notepad-like mode, theme selection, live reload, UI and post shaders, file and status bars, prompts, command list, word and line editing, query replace and keyboard macros | Resizing split boundaries, wrapping, menus, remaining theme styles, cursor animation and remaining commands |
@@ -38,6 +38,10 @@ Use the shipped bindings for word and line navigation, line shifts, comments and
 Use Ctrl+U to record editor input, Ctrl+Shift+U to finish and Alt+U to replay. Replay stops at a project approval prompt, an exit prompt, Git or an agent session.
 
 Use Ctrl+I to filter open buffers and Alt+\ to return to the previous buffer in the current pane. Ctrl+K selects a buffer to close. Ctrl+Shift+K closes the current file. A dirty buffer needs confirmation before its edits are discarded.
+
+Use `undo_all_buffers` or `redo_all_buffers` to follow the order of edits across files. A replacement across several files counts as one group.
+
+Run `open_all_code` or `open_all_code_recursive` to open files matching `treat_as_code` in the working directory. Hidden entries and symlinks are skipped. `close_all_code` keeps unsaved buffers open. Use `go_to_user_directory` for the configuration folder and `make_directory_query` for a new directory. `rename_file_query` moves a file on the same filesystem without overwriting another file, then saves pending edits. `delete_file_query` needs a manual Y to remove the file and discard edits. Both actions check the file metadata again before modifying the directory entry and reject symbolic links.
 
 The desktop clipboard is read on paste. Ctrl+Shift+V in the editor cycles the previous paste through recent clipboard text. The history keeps up to 64 entries and 16 MiB, always retaining the latest entry. A clipboard owner that never supplies data can still stall a paste. Collection mode and paste indentation remain to be ported.
 

@@ -259,3 +259,13 @@ start "$work/sample.cpp"
 quit
 printf 'void f(){\n    int alpha;\n    int alpha\n}\n' | cmp - "$work/sample.cpp"
 echo "PASS: C++ keymap, range indentation and word completion"
+
+printf 'keep\n' > "$work/original.txt"
+start "$work/original.txt"
+"$keys" alt+x type:make_directory_query Return type:renamed Return
+"$keys" type:edit alt+x type:rename_file_query Return type:renamed/file.txt Return
+"$keys" alt+x type:delete_file_query Return n
+quit
+test ! -e "$work/original.txt"
+printf 'editkeep\n' | cmp - "$work/renamed/file.txt"
+echo "PASS: make directory, rename with edits and cancel deletion"

@@ -66,7 +66,7 @@ impl Editor {
         }
         if !confirmed && self.files[id].doc.buffer.is_dirty() {
             self.ask(KillBuffer);
-            self.prompt.as_mut().unwrap().selected = id;
+            self.prompt.as_mut().unwrap().target = id;
             return Ok(());
         }
         self.replay = None;

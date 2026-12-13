@@ -310,18 +310,21 @@ impl Bindings {
 /// never be used to populate the list of executable agents.
 pub struct Paths(pub Vec<PathBuf>);
 impl Paths {
+    pub fn user_directory(user: Option<PathBuf>) -> Option<PathBuf> {
+        user.or_else(|| Self::xdg("XDG_CONFIG_HOME", ".config"))
+    }
+    fn xdg(key: &str, fallback: &str) -> Option<PathBuf> {
+        std::env::var_os(key)
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(fallback)))
+            .map(|p| p.join("5ed"))
+    }
     pub fn discover(user: Option<PathBuf>, shipped: PathBuf) -> Self {
-        let xdg = |key: &str, fallback: &str| {
-            std::env::var_os(key)
-                .map(PathBuf::from)
-                .filter(|p| p.is_absolute())
-                .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(fallback)))
-                .map(|p| p.join("5ed"))
-        };
         Self(
             [
-                user.or_else(|| xdg("XDG_CONFIG_HOME", ".config")),
-                xdg("XDG_DATA_HOME", ".local/share"),
+                Self::user_directory(user),
+                Self::xdg("XDG_DATA_HOME", ".local/share"),
                 Some(shipped),
             ]
             .into_iter()
