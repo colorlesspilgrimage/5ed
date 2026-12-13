@@ -1,15 +1,53 @@
 //! Keyboard and pointer state for the Git panel. Only the worker touches Git.
+//! Keys that belong to one list live in the list's module; each module also
+//! exports its section of the help text.
+mod branches;
+mod commits;
 mod draw;
+mod files;
+mod menu;
+mod stash;
 use super::Editor;
 use fiveed_config::{ALT, CONTROL, SHIFT};
-use fiveed_git::{Action, Item, Preview, Snapshot, Task, refresh};
+use fiveed_git::{
+    Action, Item, LISTS, Preview, Snapshot, TABS, Task, ops::OpAction, refresh_graph,
+};
 use std::{
+    collections::VecDeque,
     ffi::OsString,
     path::{Path, PathBuf},
     sync::Arc,
 };
 
 const TITLES: [&str; 5] = ["Status", "Files", "Branches", "Commits", "Stash"];
+/// Command results kept for the command log (C++ GIT_LOG_MAX).
+const LOG_MAX: usize = 40;
+
+/// One finished command in the command log.
+struct Entry {
+    ok: bool,
+    /// The summary, or for an error the command and Git's whole message.
+    text: String,
+}
+
+/// What a list's key handler did with a key.
+pub(super) enum Key {
+    /// Not a key of this list; the general keys get it.
+    Unhandled,
+    Done,
+    /// Open this file in the editor and leave the panel.
+    Open(PathBuf),
+}
+
+/// One answer of a `Question::Choice`: the key to press, its label and the
+/// action it runs.
+pub(super) struct Choice {
+    pub key: &'static str,
+    pub label: &'static str,
+    pub action: Action,
+}
+
+#[allow(dead_code)] // SCAFFOLD: remove once Text is used
 enum Question {
     Filter,
     Commit,
@@ -17,6 +55,14 @@ enum Question {
     Branch(OsString),
     Rename(OsString),
     Confirm(String, Action),
+    /// Pick one action by its key; Escape cancels.
+    Choice(String, Vec<Choice>),
+    /// One line of text, turned into an action on Return.
+    Text(String, Box<dyn Fn(String) -> Action>),
+    /// A summary and description (Tab switches), like a commit message.
+    Message(String, Box<dyn Fn(String) -> Action>),
+    /// The commands of the list (x): pressing an item's key runs the key.
+    Menu(Vec<(&'static str, &'static str)>),
 }
 struct Prompt {
     kind: Question,
@@ -33,14 +79,20 @@ impl Prompt {
             multiline: false,
         }
     }
+    fn message(&self) -> String {
+        if self.description.is_empty() {
+            self.text.clone()
+        } else {
+            format!("{}\n\n{}", self.text, self.description)
+        }
+    }
     fn submit(&self) -> Option<Action> {
         Some(match &self.kind {
             Question::Filter => return None,
-            Question::Commit => Action::Commit(if self.description.is_empty() {
-                self.text.clone()
-            } else {
-                format!("{}\n\n{}", self.text, self.description)
-            }),
+            Question::Commit => Action::Commit(self.message()),
+            Question::Message(_, f) => f(self.message()),
+            Question::Text(_, f) => f(self.text.clone()),
+            Question::Choice(..) | Question::Menu(_) => return None,
             Question::Stash => Action::Stash(self.text.clone()),
             Question::Branch(base) => Action::CreateBranch(self.text.clone(), base.clone()),
             Question::Rename(old) => Action::Rename(old.clone(), self.text.clone()),
@@ -116,39 +168,59 @@ pub(super) struct Panel {
     reading: Option<Task<Snapshot>>,
     loading: Option<Task<Preview>>,
     writing: Option<Task<String>>,
-    lists: [List; 5],
+    /// The action `writing` runs, for a follow-up question when it fails.
+    running: Option<Action>,
+    lists: [List; LISTS],
     tab: usize,
+    /// Which of `TABS[tab]` each box shows.
+    sub: [usize; 5],
     preview: Preview,
     lines: Vec<String>,
     scroll: usize,
     stage: Option<Stage>,
     prompt: Option<Prompt>,
     log: String,
+    /// The last `LOG_MAX` command results, oldest first.
+    results: VecDeque<Entry>,
+    /// The preview pane shows the command log.
+    show_log: bool,
+    /// Escape asked the running write to stop.
+    cancelling: bool,
+    /// A write failed: say how to go on if it left an operation stopped.
+    stopped: bool,
     help: bool,
     pub(super) focus: bool,
     geometry: draw::Geometry,
+    history: commits::History,
 }
 impl Panel {
-    fn new(dir: PathBuf, count: usize, width: i32) -> Self {
+    fn new(dir: PathBuf, count: usize, width: i32, graph: bool) -> Self {
         Self {
-            reading: Some(refresh(&dir, count)),
+            reading: Some(refresh_graph(&dir, count, graph)),
             dir,
             count,
             width,
             state: None,
             loading: None,
             writing: None,
+            running: None,
             lists: Default::default(),
             tab: 1,
+            sub: [0; 5],
             preview: Preview::default(),
             lines: vec![],
             scroll: 0,
             stage: None,
             prompt: None,
             log: String::new(),
+            results: VecDeque::new(),
+            show_log: false,
+            cancelling: false,
+            stopped: false,
             help: false,
             focus: true,
             geometry: Default::default(),
+            history: commits::History::new(graph),
         }
     }
     fn reindex(&mut self) {
@@ -166,11 +238,23 @@ impl Panel {
         }
         self.select();
     }
+    /// The list index (into `Snapshot::lists`) a box shows.
+    fn list_of(&self, tab: usize) -> usize {
+        TABS[tab][self.sub[tab]]
+    }
+    fn list(&self) -> usize {
+        self.list_of(self.tab)
+    }
+    fn row(&self) -> Option<&fiveed_git::Row> {
+        let n = self.list();
+        let list = &self.lists[n];
+        self.state.as_ref()?.lists[n].get(*list.rows.get(list.cursor)?)
+    }
     fn item(&self) -> Option<&Item> {
-        let list = &self.lists[self.tab];
-        Some(&self.state.as_ref()?.lists[self.tab][*list.rows.get(list.cursor)?].item)
+        Some(&self.row()?.item)
     }
     fn select(&mut self) {
+        self.history.drill = None;
         self.help = false;
         self.stage = None;
         self.scroll = 0;
@@ -206,24 +290,65 @@ impl Panel {
     fn reload(&mut self) {
         self.loading = None;
         self.stage = None;
-        self.reading = Some(refresh(&self.dir, self.count));
+        self.reading = Some(refresh_graph(&self.dir, self.count, self.history.graph));
     }
     fn apply(&mut self, action: Action) {
         if let Some(state) = &self.state {
+            self.running = Some(action.clone());
             self.writing = Some(state.execute(action));
+            self.cancelling = false;
             self.loading = None;
+        }
+    }
+    /// Add a result to the command log, dropping the oldest past `LOG_MAX`.
+    fn record(&mut self, ok: bool, text: String) {
+        if self.results.len() >= LOG_MAX {
+            self.results.pop_front();
+        }
+        self.results.push_back(Entry { ok, text });
+    }
+    /// Stop the running write if it is a network command (Escape, Ctrl+G).
+    fn cancel(&mut self) {
+        let Some(task) = &self.writing else { return };
+        if self.cancelling {
+            return;
+        }
+        if task.cancel() {
+            self.cancelling = true;
+        } else {
+            let command = task.running().map_or("This command".into(), |r| r.command);
+            self.log = format!("{command} changes the repository and cannot be cancelled");
         }
     }
     fn poll(&mut self) -> bool {
         if let Some(result) = self.writing.as_ref().and_then(Task::poll) {
-            self.writing = None;
+            let command = self.writing.take().and_then(|t| t.running());
+            self.cancelling = false;
             match result {
                 Ok(log) => {
+                    self.record(true, log.clone());
                     self.log = log;
                     self.prompt = None;
                 }
-                Err(e) => self.log = e.to_string(),
+                Err(e) => {
+                    let e = e.to_string();
+                    let text = match command {
+                        Some(r) => format!("{}: {e}", r.command),
+                        None => e.clone(),
+                    };
+                    self.stopped = true;
+                    self.log = if e == "Cancelled" {
+                        text.clone()
+                    } else {
+                        format!("git failed: {e}")
+                    };
+                    self.record(false, text);
+                    if let Some(action) = self.running.take() {
+                        self.failed(action)
+                    }
+                }
             }
+            self.running = None;
             self.reload();
             return true;
         }
@@ -231,6 +356,14 @@ impl Panel {
             self.reading = None;
             match result {
                 Ok(state) => {
+                    if std::mem::take(&mut self.stopped)
+                        && let Some(op) = state.op.op
+                    {
+                        self.log = format!(
+                            "The {} stopped. Fix the conflicts in the files, stage them, then press m",
+                            op.name()
+                        )
+                    }
                     self.dir = state.root.clone();
                     self.state = Some(Arc::new(state));
                     self.reindex()
@@ -255,30 +388,51 @@ impl Panel {
             }
             return true;
         }
-        false
+        self.poll_history()
     }
-    fn answer(&mut self, key: &str, mods: u8, text: Option<&str>, clip: &[u8]) {
+    fn answer(&mut self, key: &str, mods: u8, text: Option<&str>, clip: &[u8]) -> Option<PathBuf> {
         let mut q = self.prompt.take().unwrap();
         if key == "Escape" {
-            return;
+            return None;
+        }
+        if let Question::Menu(items) = &q.kind {
+            let pressed = menu::pressed(key, mods, text);
+            if let Some(&(name, _)) = items.iter().find(|(name, _)| *name == pressed) {
+                let (key, mods, text) = menu::replay(name);
+                return self.input(&key, mods, text.as_deref(), clip);
+            }
+            if !matches!(pressed.as_str(), "x" | "q") {
+                self.prompt = Some(q)
+            }
+            return None;
         }
         if matches!(q.kind, Question::Confirm(..)) {
             if key == "Y" && mods & !SHIFT == 0 {
                 self.apply(q.submit().unwrap())
             }
-            return;
+            return None;
+        }
+        if let Question::Choice(_, choices) = q.kind {
+            let pressed = text.unwrap_or(key);
+            if let Some(c) = choices.into_iter().find(|c| c.key == pressed)
+                && !self.follow_up(&c.action)
+            {
+                self.apply(c.action)
+            }
+            return None;
         }
         if key == "Return" && (!q.multiline || mods & CONTROL != 0) {
             if let Some(action) = q.submit() {
                 self.apply(action);
                 self.prompt = Some(q);
             } else {
-                let list = &mut self.lists[self.tab];
+                let n = self.list();
+                let list = &mut self.lists[n];
                 list.filter = q.text;
                 list.cursor = 0;
                 self.reindex()
             }
-            return;
+            return None;
         }
         let field = if q.multiline {
             &mut q.description
@@ -286,7 +440,9 @@ impl Panel {
             &mut q.text
         };
         match key {
-            "Tab" if matches!(q.kind, Question::Commit) => q.multiline = !q.multiline,
+            "Tab" if matches!(q.kind, Question::Commit | Question::Message(..)) => {
+                q.multiline = !q.multiline
+            }
             "Backspace" => {
                 field.pop();
             }
@@ -302,7 +458,8 @@ impl Panel {
             _ if mods & !SHIFT == 0 => field.push_str(text.unwrap_or("")),
             _ => (),
         }
-        self.prompt = Some(q)
+        self.prompt = Some(q);
+        None
     }
     fn stage_key(&mut self, key: &str) {
         let stage = self.stage.as_mut().unwrap();
@@ -345,18 +502,15 @@ impl Panel {
         self.prompt = Some(Prompt::new(q))
     }
     fn confirm(&mut self, verb: &str, a: Action) {
-        let list = &self.lists[self.tab];
-        let label = self
-            .state
-            .as_ref()
-            .and_then(|s| Some(&s.lists[self.tab][*list.rows.get(list.cursor)?].label));
-        self.ask(Question::Confirm(
-            format!("{verb} {}?", label.map_or("", String::as_str)),
-            a,
-        ))
+        let label = self.row().map_or("", |r| r.label.as_str());
+        self.ask(Question::Confirm(format!("{verb} {label}?"), a))
+    }
+    fn choose(&mut self, title: impl Into<String>, choices: Vec<Choice>) {
+        self.ask(Question::Choice(title.into(), choices))
     }
     fn move_by(&mut self, delta: isize) {
-        let list = &mut self.lists[self.tab];
+        let n = self.list();
+        let list = &mut self.lists[n];
         list.cursor = list
             .cursor
             .saturating_add_signed(delta)
@@ -365,87 +519,113 @@ impl Panel {
     }
 
     fn input(&mut self, key: &str, mods: u8, text: Option<&str>, clip: &[u8]) -> Option<PathBuf> {
+        if self.writing.is_some()
+            && ((key == "Escape" && mods == 0) || (key == "G" && mods == CONTROL))
+        {
+            self.cancel();
+            return None;
+        }
         if self.writing.is_some() || self.reading.is_some() {
             return None;
         }
         if self.prompt.is_some() {
-            self.answer(key, mods, text, clip);
-            return None;
+            return self.answer(key, mods, text, clip);
         }
         if self.stage.is_some() {
             self.stage_key(key);
             return None;
         }
         let shift = mods & SHIFT != 0;
+        if key == "R" && mods == CONTROL {
+            self.reload();
+            return None;
+        }
+        // Any other key leaves the command log; L toggles it.
+        let log = std::mem::take(&mut self.show_log);
         let item = self.item().cloned();
-        match (key, self.tab, item) {
-            ("R", _, _) if mods == CONTROL => self.reload(),
+        let handled = match self.list() {
+            fiveed_git::FILES | fiveed_git::SUBMODULES => self.files_key(key, mods, item),
+            fiveed_git::BRANCHES
+            | fiveed_git::REMOTES
+            | fiveed_git::TAGS
+            | fiveed_git::WORKTREES => self.branches_key(key, mods, item),
+            fiveed_git::COMMITS => self.commits_key(key, mods, item),
+            fiveed_git::STASH => self.stash_key(key, mods, item),
+            _ => Key::Unhandled,
+        };
+        match handled {
+            Key::Done => return None,
+            Key::Open(path) => return Some(path),
+            Key::Unhandled => (),
+        }
+        let subs = TABS[self.tab].len();
+        match key {
             _ if mods & !SHIFT != 0 => (),
-            ("?", _, _) => self.help = !self.help,
-            ("Escape", _, _) if self.help => self.help = false,
-            ("Escape", _, _) => {
-                self.lists[self.tab].filter.clear();
+            "?" => self.help = !self.help,
+            "L" if shift => {
+                self.help = false;
+                self.show_log = !log
+            }
+            "X" if !shift => self.ask(Question::Menu(menu::items(self.list()))),
+            "M" if !shift => match self.state.as_ref().and_then(|s| s.op.op) {
+                Some(op) => {
+                    let mut choices = vec![
+                        Choice {
+                            key: "c",
+                            label: "continue",
+                            action: Action::Op(OpAction::Continue),
+                        },
+                        Choice {
+                            key: "a",
+                            label: "abort",
+                            action: Action::Op(OpAction::Abort),
+                        },
+                    ];
+                    if op.skips() {
+                        choices.push(Choice {
+                            key: "s",
+                            label: "skip",
+                            action: Action::Op(OpAction::Skip),
+                        })
+                    }
+                    self.choose(format!("A {} is in progress.", op.name()), choices)
+                }
+                None => self.log = "No merge, rebase, cherry-pick or revert is in progress".into(),
+            },
+            "Escape" if self.help => self.help = false,
+            "Escape" => {
+                let n = self.list();
+                self.lists[n].filter.clear();
                 self.reindex()
             }
-            ("ForwardSlash", _, _) => self.ask(Question::Filter),
-            ("J" | "Down", _, _) => self.move_by(1),
-            ("K" | "Up", _, _) => self.move_by(-1),
-            ("Home" | "<", _, _) => self.move_by(isize::MIN),
-            ("End" | ">", _, _) => self.move_by(isize::MAX),
-            ("PageDown", _, _) => {
-                self.scroll = (self.scroll + 15).min(self.lines.len().saturating_sub(1))
+            "ForwardSlash" => self.ask(Question::Filter),
+            "J" | "Down" => self.move_by(1),
+            "K" | "Up" => self.move_by(-1),
+            "Home" | "<" => self.move_by(isize::MIN),
+            "End" | ">" => self.move_by(isize::MAX),
+            "PageDown" => self.scroll = (self.scroll + 15).min(self.lines.len().saturating_sub(1)),
+            "PageUp" => self.scroll = self.scroll.saturating_sub(15),
+            "LeftBracket" | "RightBracket" if subs > 1 => {
+                let back = key == "LeftBracket";
+                let sub = &mut self.sub[self.tab];
+                *sub = (*sub + if back { subs - 1 } else { 1 }) % subs;
+                self.select()
             }
-            ("PageUp", _, _) => self.scroll = self.scroll.saturating_sub(15),
-            ("Tab" | "H" | "L" | "Left" | "Right" | "LeftBracket" | "RightBracket", _, _) => {
+            "Tab" | "H" | "L" | "Left" | "Right" | "LeftBracket" | "RightBracket" => {
                 let prev = matches!(key, "H" | "Left" | "LeftBracket") || (key == "Tab" && shift);
                 self.tab = (self.tab + if prev { 4 } else { 1 }) % 5;
                 self.select()
             }
-            ("1" | "2" | "3" | "4" | "5", _, _) => {
+            "1" | "2" | "3" | "4" | "5" => {
                 self.tab = (key.as_bytes()[0] - b'1') as usize;
                 self.select()
             }
-            ("R", 2, Some(Item::Branch(b))) if shift => self.ask(Question::Rename(b)),
-            ("R", _, _) if shift => self.reload(),
-            ("F", t, _) if t != 3 && !shift => self.apply(Action::Fetch),
-            ("P", _, _) if shift => self.ask(Question::Confirm(
-                "Push to the configured remote?".into(),
-                Action::Push,
-            )),
-            ("P", _, _) => self.apply(Action::Pull),
-            _ if shift && key != "A" => (),
-            ("Space" | " ", _, Some(Item::File(f))) => self.apply(Action::Toggle(f)),
-            ("E", _, Some(Item::File(f))) => return Some(self.dir.join(f.path)),
-            ("Return", _, Some(Item::File(f))) => {
-                if f.status == *b"??"
-                    || f.status.contains(&b'U')
-                    || matches!(&f.status, b"AA" | b"DD")
-                {
-                    self.log = "Resolve conflicts or stage new files from the file list".into()
-                } else {
-                    self.stage = Stage::new(&self.preview, false)
-                        .or_else(|| Stage::new(&self.preview, true));
-                    self.update_lines()
-                }
-            }
-            ("C", 1, _) => self.ask(Question::Commit),
-            ("S", 1, _) => self.ask(Question::Stash),
-            ("A", 1, _) if shift => self.ask(Question::Confirm(
-                "Amend the last commit?".into(),
-                Action::Amend,
-            )),
-            ("A", 1, _) if !self.lists[1].filter.is_empty() => {
-                self.log = "Clear the filter first".into()
-            }
-            ("A", 1, _) => self.apply(Action::All),
-            ("Space" | " ", _, Some(Item::Branch(b))) => self.apply(Action::Switch(b)),
-            ("N", _, Some(Item::Branch(b))) => self.ask(Question::Branch(b)),
-            ("N", _, Some(Item::Commit(c))) => self.ask(Question::Branch(c.into())),
-            ("D", _, Some(Item::Branch(b))) => self.confirm("Delete branch", Action::Delete(b)),
-            ("T", _, Some(Item::Commit(c))) => self.confirm("Revert", Action::Revert(c)),
-            ("Space" | " ", _, Some(Item::Stash(s))) => self.apply(Action::ApplyStash(s)),
-            ("G", _, Some(Item::Stash(s))) => self.apply(Action::PopStash(s)),
-            ("D", _, Some(Item::Stash(s))) => self.confirm("Drop", Action::DropStash(s)),
+            "R" if shift => self.reload(),
+            "Z" if !shift => self.ask_undo(),
+            "F" if !shift => self.apply(Action::Fetch),
+            "P" if shift => self.push(),
+            "Minus" => self.superproject(),
+            "P" => self.apply(Action::Pull),
             _ => self.log = "Press ? for supported keys".into(),
         }
         None
@@ -453,12 +633,22 @@ impl Panel {
 }
 impl Editor {
     pub fn poll_git(&mut self) -> bool {
-        self.git.as_mut().is_some_and(Panel::poll)
+        let Some(g) = self.git.as_mut() else {
+            return false;
+        };
+        let writing = g.writing.is_some();
+        let changed = g.poll();
+        // Report a command that finished while the panel was closed; the
+        // panel keeps it in its status line and log for when it comes back.
+        if writing && g.writing.is_none() && !g.focus {
+            self.message = format!("Git: {}", g.log.lines().next().unwrap_or(""))
+        }
+        changed
     }
     pub fn git_busy(&self) -> bool {
-        self.git
-            .as_ref()
-            .is_some_and(|g| g.reading.is_some() || g.writing.is_some() || g.loading.is_some())
+        self.git.as_ref().is_some_and(|g| {
+            g.reading.is_some() || g.writing.is_some() || g.loading.is_some() || g.history.busy()
+        })
     }
     pub(super) fn open_git(&mut self) {
         if let Some(g) = &mut self.git {
@@ -479,6 +669,7 @@ impl Editor {
             cfg.number("git_panel_width_percent")
                 .unwrap_or(85)
                 .clamp(30, 95) as i32,
+            cfg.flag("git_panel_graph", true),
         ));
     }
     pub(super) fn git_input(&mut self, key: &str, mods: u8, text: Option<&str>) -> bool {
