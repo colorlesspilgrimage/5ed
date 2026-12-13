@@ -24,7 +24,7 @@ The development binary reads the shipped assets from the checkout when they are 
 | UI | Resizable nested panes, per-buffer zoom, scrollbars, FPS display, notepad-like mode, theme selection, live reload, UI and post shaders, file and status bars, prompts, command list, word and line editing, query replace and keyboard macros | Wrapping, menus, remaining theme styles, cursor animation and remaining commands |
 | Syntax | C/C++ lexer with all 15 reference digests, asynchronous highlighting, definition and declaration lists, cross-buffer search and sticky jumps | Full code index, complex indentation and navigation parity |
 | Projects | Project discovery, matching, command approval, F keys, builds, command output and compiler jumps | Project rewriting, deeper host execution and process lifecycle checks |
-| Terminal | Linux PTYs, session selection, VT screen, scrollback, key routing, follow replay and shutdown | Terminal fixture parity, mouse reporting, tracking newly created files and multi-session layout |
+| Terminal | Linux PTYs, session selection, VT screen, scrollback, key routing, follow replay, opening newly created files and shutdown | Terminal fixture parity, mouse reporting and multi-session layout |
 | Git | Background status, diffs, staging, commits, local branches, stashes and basic remote commands | History editing, graph, conflicts, advanced remote operations, submodules, worktrees and remaining confirmation and cancellation paths |
 | Hardening | Rust lint and dependency checks | Review all unsafe boundaries, long sessions, file safety and performance |
 | Packaging | C++ release path unchanged | Test DEB, RPM, Flatpak and tarball before switching the installed executable |
@@ -76,6 +76,8 @@ The command list shares the existing metadata during migration. A listed command
 Use `Alt+A` to run a configured agent. The Rust build reads agent definitions from the startup configuration. The active session occupies the next pane and other sessions remain available in the picker. `Ctrl+,` switches focus, `Ctrl+Shift+F` toggles follow mode, and `Ctrl+Shift+W` ends the current session. Ctrl+Shift+C copies the screen to the Wayland clipboard and Ctrl+Shift+V pastes text into the terminal.
 
 The PTY feeds the Rust `vt100` parser. Follow mode tracks already open files under a running agent’s working directory. Attribution uses the most recent output and is approximate. The real buffer reloads in one undoable edit. A disposable copy replays changes of up to 64 KiB in buffers of up to 1 MiB when the changed bytes are UTF-8. Other reloads skip playback.
+
+Set `agent_open_touched_files = true` to open text files that an agent finishes writing or moves into place under its working directory. Dot directories, `node_modules` and `__pycache__` are not watched, and at most 4096 directories are. Only regular files up to 2 MiB with no NUL byte in the first 8 KiB open, and names starting with `.` or ending with `~` are skipped. A file opens as a buffer without taking a pane, and `*messages*` names it. Each session opens at most 32 files and never reopens one it opened before. With follow mode on, the editor pane shows the new file at its start without playback.
 
 ## Git panel
 

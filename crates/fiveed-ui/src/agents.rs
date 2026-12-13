@@ -1,7 +1,10 @@
 use super::*;
 use fiveed_render::{Rect, Renderer};
-use fiveed_terminal::{Agent, Color, Terminal};
-use std::time::{Duration, Instant};
+use fiveed_terminal::{Agent, Color, DirWatch, Terminal};
+use std::{
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 
 pub(super) struct Agents {
     pub pane: usize,
@@ -10,7 +13,19 @@ pub(super) struct Agents {
     pub follow: bool,
     pub shown: bool,
     pub activity: Option<(String, Instant)>,
+    /// `agent_open_touched_files`: watchers keyed by session name.
+    open_touched: bool,
+    touched: Vec<Touched>,
 }
+
+/// The files one session wrote that were opened for it.
+struct Touched {
+    name: String,
+    watch: Option<DirWatch>,
+    opened: Vec<PathBuf>,
+    told: bool,
+}
+const MAX_TOUCHED: usize = 32;
 impl Agents {
     pub fn destination(&self) -> usize {
         usize::from(self.pane == 0)
@@ -23,6 +38,8 @@ impl Agents {
             follow: cfg.flag("agent_follow_edits", false),
             shown: false,
             activity: None,
+            open_touched: cfg.flag("agent_open_touched_files", false),
+            touched: vec![],
         }
     }
     pub fn current(&self) -> Option<&Terminal> {
@@ -74,6 +91,7 @@ impl Editor {
                 Err(e) => self.message = e.to_string(),
             }
         }
+        changed |= self.open_touched();
         if self
             .agents
             .activity
@@ -82,6 +100,92 @@ impl Editor {
         {
             self.agents.activity = None;
             changed = true
+        }
+        changed
+    }
+    fn agent_log(&mut self, msg: &str) {
+        let log = &mut self.files[1].doc.buffer;
+        if log.len() < 4 << 20 {
+            log.append_output(format!("{msg}\n").as_bytes())
+        }
+    }
+    /// Open text files that an agent finished writing under its directory,
+    /// without taking a pane. With follow on, the destination pane shows
+    /// them. A newly created file is not replayed.
+    fn open_touched(&mut self) -> bool {
+        if !self.agents.open_touched {
+            return false;
+        }
+        let sessions = &self.agents.sessions;
+        self.agents
+            .touched
+            .retain(|t| sessions.iter().any(|s| s.name == t.name));
+        let mut found = vec![];
+        let mut notes = vec![];
+        for s in sessions {
+            let i = match self.agents.touched.iter().position(|t| t.name == s.name) {
+                Some(i) => i,
+                None => {
+                    let watch = DirWatch::open(&s.cwd).ok();
+                    self.agents.touched.push(Touched {
+                        name: s.name.clone(),
+                        watch,
+                        opened: vec![],
+                        told: false,
+                    });
+                    self.agents.touched.len() - 1
+                }
+            };
+            let t = &mut self.agents.touched[i];
+            let Some(watch) = &mut t.watch else { continue };
+            for path in std::iter::from_fn(|| watch.next_file()).take(MAX_TOUCHED) {
+                if t.opened.contains(&path)
+                    || self.files.iter().any(|f| f.doc.path() == Some(&path))
+                {
+                    continue;
+                }
+                if t.opened.len() >= MAX_TOUCHED {
+                    if !t.told {
+                        t.told = true;
+                        notes.push(format!("agent: it wrote more files than the pane opens ({MAX_TOUCHED}). The rest are not opened."));
+                    }
+                    continue;
+                }
+                t.opened.push(path.clone());
+                found.push((t.name.clone(), path));
+            }
+            if watch.truncated && !t.told {
+                t.told = true;
+                notes.push("agent: there are too many directories to watch. Files in some of them are not opened.".into());
+            }
+            // The final writes of a finished program are already queued.
+            if s.status.is_some() {
+                t.watch = None
+            }
+        }
+        let changed = !found.is_empty() || !notes.is_empty();
+        for note in notes {
+            self.agent_log(&note)
+        }
+        for (name, path) in found {
+            if let Err(e) = self.open(&path, None) {
+                self.agent_log(&format!(
+                    "agent {name}: cannot open {}: {e}",
+                    path.display()
+                ));
+                continue;
+            }
+            self.agent_log(&format!("agent {name}: opened {}", path.display()));
+            if self.agents.follow && self.agents.shown && self.active == self.agents.pane {
+                let Some(id) = self.files.iter().position(|f| f.doc.path() == Some(&path)) else {
+                    continue;
+                };
+                let dest = self.agents.destination();
+                self.replay = None;
+                self.show(dest, id);
+                self.files[id].views[dest].cursor = 0;
+                self.agents.activity = Some((name, Instant::now()));
+            }
         }
         changed
     }

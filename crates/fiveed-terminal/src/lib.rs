@@ -16,6 +16,8 @@ use std::{
     time::{Duration, Instant},
 };
 pub use vt100::{Color, Screen};
+mod watch;
+pub use watch::{DirWatch, is_text_file};
 
 #[derive(Debug)]
 pub struct Agent {
