@@ -320,7 +320,11 @@ dependencies = [
  "glow",
  "glutin",
  "glutin-winit",
+ "rustix 1.1.6",
+ "smithay-client-toolkit",
  "smithay-clipboard",
+ "wayland-backend",
+ "wayland-client",
  "winit",
 ]
 

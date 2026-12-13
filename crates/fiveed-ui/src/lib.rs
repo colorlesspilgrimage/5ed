@@ -2,25 +2,32 @@
 mod agents;
 mod buffers;
 mod build;
+mod chrome;
 mod clipboard;
 mod code;
 mod completion;
+mod cursor;
+mod deck;
 mod draw;
 mod editing;
 mod files;
 mod follow;
 mod git;
+mod hints;
 mod layout;
 mod macros;
+mod menus;
 mod navigation;
 mod replace;
 mod themes;
+mod window_chrome;
 mod wrap;
 use Command::*;
 use fiveed_config::{Bindings, COMMANDS, Command, Config, SHIFT};
 use fiveed_core::{Buffer, Document, Edit, Endings, View};
 use fiveed_syntax::index::{Index, Snapshot, Worker};
 use std::{io, ops::Range, path::Path};
+pub use window_chrome::WindowChrome;
 
 struct File {
     font_size: Option<u32>,
@@ -164,6 +171,7 @@ pub struct Editor {
     divider_drag: Option<layout::Divider>,
     scroll_drag: Option<i32>,
     fps: Option<draw::Meter>,
+    cursors: cursor::Cursors,
     pub font_size: u32,
     pub toggle_fullscreen: bool,
     hints: bool,
@@ -230,6 +238,7 @@ impl Editor {
             divider_drag: None,
             scroll_drag: None,
             fps: None,
+            cursors: Default::default(),
             font_size: cfg.number("default_font_size").unwrap_or(13).clamp(6, 128),
             toggle_fullscreen: false,
             highlight_line: false,
@@ -460,7 +469,7 @@ impl Editor {
     fn dispatch(&mut self, key: &str, mods: u8, text: Option<&str>) {
         if !matches!(
             self.key_command(key, mods),
-            Some(PasteNext | PasteNextAndIndent)
+            Some(PasteNext | PasteNextAndIndent | MultiPaste)
         ) {
             self.clipboard.reset()
         }
@@ -481,6 +490,10 @@ impl Editor {
         if let Some(mut q) = self.prompt.take() {
             if self.replace.is_some() {
                 self.replace_input(q, key, mods, text);
+                return;
+            }
+            if matches!(q.cmd, MultiPasteInteractive | BeginClipboardCollectionMode) {
+                self.clipboard_prompt_input(q, key, mods);
                 return;
             }
             if matches!(q.cmd, KillBuffer | DeleteFileQuery) {
@@ -695,6 +708,7 @@ impl Editor {
                     .project_command(name.ok_or_else(|| io::Error::other("No matching command"))?);
             }
             Exit5ed => self.quit = q.input.eq_ignore_ascii_case("yes"),
+            MultiPasteInteractiveQuick => self.answer_multi_paste_count(&q.input),
             CommandLister => {
                 if let Some(entry) = q.matches().nth(q.selected) {
                     return self.run(entry.id);
@@ -860,6 +874,15 @@ impl Editor {
             {
                 return Err(io::Error::other("Switch to an editor pane first"));
             }
+            ClearClipboard
+            | BeginClipboardCollectionMode
+            | Paste
+            | PasteAndIndent
+            | PasteNext
+            | PasteNextAndIndent
+            | MultiPaste
+            | MultiPasteInteractive
+            | MultiPasteInteractiveQuick => return self.clipboard_command(cmd),
             _ => (),
         }
         let p = self.active;
@@ -1124,7 +1147,6 @@ impl Editor {
                     }
                 }
             }
-            ClearClipboard => self.clipboard = Default::default(),
             ClipboardRecordClip => (),
             Copy => {
                 if let Some(range) = view.selection() {
@@ -1238,13 +1260,6 @@ impl Editor {
                     f.change(p, range, b"")
                 }
             }
-            Paste | PasteAndIndent | PasteNext | PasteNextAndIndent => self.clipboard.paste(
-                id,
-                f,
-                p,
-                matches!(cmd, PasteNext | PasteNextAndIndent),
-                self.notepad,
-            ),
             _ => self.message = format!("{cmd:?} is not available in the Rust build yet"),
         }
         Ok(())
