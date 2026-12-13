@@ -66,7 +66,7 @@ impl Editor {
             .iter()
             .filter(|t| t.status.is_none())
             .count();
-        let budget = Duration::from_millis(12) / running.max(1) as u32;
+        let budget = Duration::from_millis(6) / running.max(1) as u32;
         let active = self.agents.sessions.len().checked_sub(1);
         for (i, term) in self.agents.sessions.iter_mut().enumerate() {
             match term.poll_for(budget) {

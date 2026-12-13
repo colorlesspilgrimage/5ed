@@ -101,6 +101,35 @@ fn line_starts(bytes: &[u8]) -> impl Iterator<Item = usize> + '_ {
         .filter_map(|(i, b)| (*b == b'\n').then_some(i + 1))
 }
 
+/// Compare in 256-byte blocks, which the compiler turns into memcmp, before
+/// finishing byte by byte. A 7 MB reload otherwise stalls a frame.
+fn common_prefix(a: &[u8], b: &[u8]) -> usize {
+    let n = a.len().min(b.len());
+    let mut i = 0;
+    while i + 256 <= n && a[i..i + 256] == b[i..i + 256] {
+        i += 256
+    }
+    i + a[i..n]
+        .iter()
+        .zip(&b[i..n])
+        .take_while(|(x, y)| x == y)
+        .count()
+}
+fn common_suffix(a: &[u8], b: &[u8]) -> usize {
+    let n = a.len().min(b.len());
+    let (a, b) = (&a[a.len() - n..], &b[b.len() - n..]);
+    let mut i = 0;
+    while i + 256 <= n && a[n - i - 256..n - i] == b[n - i - 256..n - i] {
+        i += 256
+    }
+    i + a[..n - i]
+        .iter()
+        .rev()
+        .zip(b[..n - i].iter().rev())
+        .take_while(|(x, y)| x == y)
+        .count()
+}
+
 impl Buffer {
     /// Append to a read-only process buffer without storing a second copy in undo.
     pub fn append_output(&mut self, bytes: &[u8]) {
@@ -199,6 +228,11 @@ impl Buffer {
                 .concat(),
             )
         }
+    }
+    /// Append the whole text to `out` with one copy per side of the gap.
+    pub fn copy_to(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(&self.storage[..self.gap.start]);
+        out.extend_from_slice(&self.storage[self.gap.end..]);
     }
     pub fn bytes(&self) -> Cow<'_, [u8]> {
         self.slice(0..self.len())
@@ -396,13 +430,8 @@ impl Buffer {
             return false;
         }
         let old = self.bytes();
-        let prefix = old.iter().zip(data).take_while(|(a, b)| a == b).count();
-        let suffix = old[prefix..]
-            .iter()
-            .rev()
-            .zip(data[prefix..].iter().rev())
-            .take_while(|(a, b)| a == b)
-            .count();
+        let prefix = common_prefix(&old, data);
+        let suffix = common_suffix(&old[prefix..], &data[prefix..]);
         let range = prefix..old.len() - suffix;
         self.edit(
             &[Edit {
@@ -414,5 +443,26 @@ impl Buffer {
         .expect("valid diff");
         self.saved = self.state;
         true
+    }
+}
+
+#[cfg(test)]
+mod diff_tests {
+    use super::{common_prefix, common_suffix};
+    #[test]
+    fn block_comparison_matches_bytewise() {
+        let base: Vec<u8> = (0..2000u32).map(|i| (i * 7 % 251) as u8).collect();
+        for at in [0, 1, 255, 256, 257, 700, 1999] {
+            let mut other = base.clone();
+            other[at] ^= 1;
+            let p = common_prefix(&base, &other);
+            assert_eq!(p, at);
+            let s = common_suffix(&base, &other);
+            assert_eq!(s, base.len() - at - 1);
+        }
+        assert_eq!(common_prefix(&base, &base[..300]), 300);
+        assert_eq!(common_suffix(&base, &base[1700..]), 300);
+        assert_eq!(common_prefix(&base, &base), base.len());
+        assert_eq!(common_suffix(b"", b"abc"), 0);
     }
 }
