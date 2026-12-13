@@ -3,33 +3,72 @@ use fiveed_render::{Rect, Renderer};
 use fiveed_terminal::{Agent, Color, Terminal};
 use std::time::{Duration, Instant};
 
+/// Each session is shown in at most one pane, as in the C++ editor where
+/// every agent buffer has its own view. `panes[i]` is the pane slot that
+/// shows `sessions[i]`, or `None` while the session runs out of sight.
 pub(super) struct Agents {
-    pub pane: usize,
     pub definitions: Vec<Agent>,
     sessions: Vec<Terminal>,
+    panes: Vec<Option<usize>>,
     pub follow: bool,
-    pub shown: bool,
     pub activity: Option<(String, Instant)>,
 }
 impl Agents {
-    pub fn destination(&self) -> usize {
-        usize::from(self.pane == 0)
-    }
     pub fn new(cfg: &Config) -> Self {
         Self {
-            pane: 1,
             definitions: Agent::configured(cfg),
             sessions: vec![],
+            panes: vec![],
             follow: cfg.flag("agent_follow_edits", false),
-            shown: false,
             activity: None,
         }
     }
-    pub fn current(&self) -> Option<&Terminal> {
-        self.sessions.last().filter(|_| self.shown)
+    fn index(&self, pane: usize) -> Option<usize> {
+        self.panes.iter().position(|&p| p == Some(pane))
     }
-    pub fn current_mut(&mut self) -> Option<&mut Terminal> {
-        self.sessions.last_mut().filter(|_| self.shown)
+    /// The session drawn in `pane`, if any.
+    pub fn session(&self, pane: usize) -> Option<&Terminal> {
+        self.index(pane).map(|i| &self.sessions[i])
+    }
+    pub fn session_mut(&mut self, pane: usize) -> Option<&mut Terminal> {
+        self.index(pane).map(|i| &mut self.sessions[i])
+    }
+    /// The editor pane that follow mode moves: the first pane that does not
+    /// show an agent.
+    pub fn destination(&self, panes: usize) -> Option<usize> {
+        (0..panes).find(|&p| self.index(p).is_none())
+    }
+    /// The pane now shows a file instead of its session.
+    pub fn hide(&mut self, pane: usize) {
+        if let Some(i) = self.index(pane) {
+            self.panes[i] = None
+        }
+    }
+    /// Keep pane slots in step with the layout: `pane` was inserted.
+    pub fn inserted(&mut self, pane: usize) {
+        for p in self.panes.iter_mut().flatten() {
+            if *p >= pane {
+                *p += 1
+            }
+        }
+    }
+    /// `pane` was removed; a session shown there keeps running unseen.
+    pub fn removed(&mut self, pane: usize) {
+        self.hide(pane);
+        for p in self.panes.iter_mut().flatten() {
+            if *p > pane {
+                *p -= 1
+            }
+        }
+    }
+    pub fn swapped(&mut self, a: usize, b: usize) {
+        for p in self.panes.iter_mut().flatten() {
+            if *p == a {
+                *p = b
+            } else if *p == b {
+                *p = a
+            }
+        }
     }
     pub fn source(&self, path: &Path) -> Option<String> {
         if !self.follow {
@@ -49,11 +88,11 @@ impl Editor {
     pub fn poll_agents(&mut self) -> bool {
         let mut changed = false;
         if let Some(r) = &mut self.replay {
-            if self.panes[self.agents.destination()].file != r.file
+            let dest = self.agents.destination(self.panes.len());
+            if dest.is_none_or(|d| self.panes[d].file != r.file)
                 || self.files[r.file].doc.buffer.revision() != r.revision
                 || !self.agents.follow
-                || !self.agents.shown
-                || self.active != self.agents.pane
+                || self.agents.session(self.active).is_none()
                 || !r.advance()
             {
                 self.replay = None
@@ -67,10 +106,9 @@ impl Editor {
             .filter(|t| t.status.is_none())
             .count();
         let budget = Duration::from_millis(12) / running.max(1) as u32;
-        let active = self.agents.sessions.len().checked_sub(1);
-        for (i, term) in self.agents.sessions.iter_mut().enumerate() {
+        for (term, pane) in self.agents.sessions.iter_mut().zip(&self.agents.panes) {
             match term.poll_for(budget) {
-                Ok(dirty) => changed |= dirty && self.agents.shown && Some(i) == active,
+                Ok(dirty) => changed |= dirty && pane.is_some(),
                 Err(e) => self.message = e.to_string(),
             }
         }
@@ -85,8 +123,8 @@ impl Editor {
         }
         changed
     }
-    pub(super) fn scroll_agent(&mut self, lines: isize) {
-        if let Some(term) = self.agents.current_mut() {
+    pub(super) fn scroll_agent(&mut self, pane: usize, lines: isize) {
+        if let Some(term) = self.agents.session_mut(pane) {
             if term.screen().alternate_screen() {
                 for _ in 0..lines.unsigned_abs().min(12) {
                     let _ = term.input(if lines > 0 { "Up" } else { "Down" }, 0, None);
@@ -97,47 +135,62 @@ impl Editor {
         }
     }
     pub(super) fn agent_focused(&self) -> bool {
-        self.active == self.agents.pane && self.agents.current().is_some()
+        self.agents.session(self.active).is_some()
     }
+    /// Show an agent in a new pane right of the active one, starting it
+    /// unless it already runs. A session that is already shown gets focus.
     pub(super) fn open_agent(&mut self, index: usize) -> io::Result<()> {
         let spec = self
             .agents
             .definitions
             .get(index)
             .ok_or_else(|| io::Error::other("No matching agent"))?;
-        let sessions = &mut self.agents.sessions;
-        if let Some(i) = sessions.iter().position(|t| t.name == spec.name) {
-            let term = sessions.remove(i);
-            sessions.push(term)
-        } else {
-            if sessions.len() >= 8 {
+        let existing = self
+            .agents
+            .sessions
+            .iter()
+            .position(|t| t.name == spec.name);
+        if let Some(pane) = existing.and_then(|i| self.agents.panes[i]) {
+            self.active = pane;
+            return Ok(());
+        }
+        let started = match existing {
+            Some(_) => None,
+            None if self.agents.sessions.len() >= 8 => {
                 return Err(io::Error::other("Eight agents already open"));
             }
-            let cwd = self
-                .build
-                .project
-                .as_ref()
-                .map_or(&self.build.directory, |p| &p.root);
-            sessions.push(spec.spawn(cwd, self.rows as u16, self.cols as u16)?)
-        }
-        if !self.agents.shown {
-            self.agents.pane = self.other()?;
-        }
-        self.agents.shown = true;
-        self.active = self.agents.pane;
+            None => {
+                let cwd = self
+                    .build
+                    .project
+                    .as_ref()
+                    .map_or(&self.build.directory, |p| &p.root);
+                Some(spec.spawn(cwd, self.rows as u16, self.cols as u16)?)
+            }
+        };
+        // A failed split drops a new session, which reaps its process.
+        self.split(true)?;
+        let i = existing.unwrap_or_else(|| {
+            self.agents.sessions.extend(started);
+            self.agents.panes.push(None);
+            self.agents.sessions.len() - 1
+        });
+        self.active += 1;
+        self.agents.panes[i] = Some(self.active);
         Ok(())
     }
     pub(super) fn agent_command(&mut self, cmd: Command) -> io::Result<()> {
-        if !self.agent_focused() {
+        let Some(i) = self.agents.index(self.active) else {
             return Ok(());
-        }
-        let term = self.agents.current_mut().unwrap();
+        };
+        let term = &mut self.agents.sessions[i];
         match cmd {
             AgentClose | KillBuffer => {
-                self.agents.sessions.pop();
-                self.agents.shown = !self.agents.sessions.is_empty();
-                if !self.agents.shown {
-                    self.active = self.agents.destination()
+                self.agents.sessions.remove(i);
+                self.agents.panes.remove(i);
+                self.close_panel();
+                if self.agent_focused() {
+                    self.active = self.agents.destination(self.panes.len()).unwrap_or(0)
                 }
             }
             AgentFollowToggle => self.agents.follow = !self.agents.follow,
@@ -174,6 +227,7 @@ fn color(c: Color, default: u32) -> u32 {
 
 pub(super) fn draw(
     agents: &mut Agents,
+    pane: usize,
     r: &mut Renderer,
     rect: Rect,
     active: bool,
@@ -181,7 +235,7 @@ pub(super) fn draw(
 ) {
     let [back, ink, accent, pop] = colors;
     let follow = agents.follow;
-    let Some(t) = agents.current_mut() else {
+    let Some(t) = agents.session_mut(pane) else {
         return;
     };
     let rows = (rect.h / r.height).max(2) as u16;
