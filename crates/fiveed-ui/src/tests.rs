@@ -478,3 +478,61 @@ fn compiler_jump_follows_inserted_text_and_ignores_notes() {
     e.run(GotoPrevJumpNoSkips).unwrap();
     assert_eq!(cursor(&e), 9);
 }
+
+#[test]
+fn scope_selection_uses_the_lexer_and_deletes_only_matched_braces() {
+    let initial = br#"void f(){ if(a){x();} /* } */ const char* s="{"; }"#;
+    let mut e = editor(initial);
+    e.files[0].code = true;
+    e.files[0].views[0].cursor = initial.iter().position(|&c| c == b'x').unwrap();
+    e.input("LeftBracket", ALT, None);
+    let range = e.file().views[0].selection().unwrap();
+    assert_eq!(&initial[range], b"{x();}");
+    e.input("Minus", ALT, None);
+    check(&e, br#"void f(){ if(a)x(); /* } */ const char* s="{"; }"#);
+    e.input("Z", CONTROL, None);
+    check(&e, initial);
+    e.input("LeftBracket", ALT | SHIFT, None);
+    assert_eq!(e.file().views[0].selection(), Some(8..initial.len()))
+}
+#[test]
+fn indentation_ignores_literal_and_comment_delimiters() {
+    let original = b"int f(){\r\n// }\r\nif(x){\r\nputs(\"}\");\r\n}\r\n}\r\n";
+    let mut e = editor(original);
+    e.files[0].code = true;
+    e.run(SelectAll).unwrap();
+    e.input("Tab", CONTROL, None);
+    check(
+        &e,
+        b"int f(){\r\n    // }\r\n    if(x){\r\n        puts(\"}\");\r\n    }\r\n}\r\n",
+    );
+    e.run(Undo).unwrap();
+    check(&e, original)
+}
+#[test]
+fn completion_cycles_nearest_first_before_visiting_other_buffers() {
+    let mut e = editor(b"alpha alpine al");
+    e.files[0].code = true;
+    let mut extra = File::new(Document::scratch(), "test", false);
+    extra.doc.buffer = Buffer::new(b"alpha algebra".to_vec());
+    e.files.push(extra);
+    e.run(GotoEndOfFile).unwrap();
+    for word in ["alpine", "alpha", "algebra", "al"] {
+        e.input("Tab", 0, None);
+        check(&e, format!("alpha alpine {word}").as_bytes())
+    }
+    e.input("Tab", CONTROL | SHIFT, None);
+    answer(&mut e, "geb");
+    check(&e, b"alpha alpine algebra")
+}
+#[test]
+fn snippets_obey_the_buffers_line_endings_and_undo_as_one_edit() {
+    let mut e = editor(b"\r\n");
+    e.input("J", CONTROL, None);
+    answer(&mut e, "if");
+    check(&e, b"if (){\r\n    \r\n}\r\n\r\n");
+    assert_eq!(cursor(&e), 4);
+    assert_eq!(e.file().views[0].mark, Some(12));
+    e.input("Z", CONTROL, None);
+    check(&e, b"\r\n")
+}

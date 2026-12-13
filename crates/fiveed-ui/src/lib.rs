@@ -3,6 +3,8 @@ mod agents;
 mod buffers;
 mod build;
 mod clipboard;
+mod code;
+mod completion;
 mod draw;
 mod editing;
 mod follow;
@@ -25,6 +27,7 @@ struct File {
     label: String,
     readonly: bool,
     code: bool,
+    whitespace: bool,
     syntax: Index,
     indexed: Option<u64>,
     pending: Option<usize>,
@@ -38,6 +41,7 @@ impl File {
             label: label.to_string(),
             readonly,
             code: false,
+            whitespace: false,
             syntax: Index::default(),
             indexed: None,
             pending: None,
@@ -90,6 +94,7 @@ impl Prompt {
 }
 pub struct Editor {
     recording: macros::Recording,
+    completion: Option<completion::Completion>,
     git: Option<git::Panel>,
     agents: agents::Agents,
     replay: Option<follow::Replay>,
@@ -111,6 +116,9 @@ pub struct Editor {
     message: String,
     pub quit: bool,
     numbers: bool,
+    highlight_line: bool,
+    highlight_scopes: bool,
+    highlight_parens: bool,
     notepad: bool,
     mouse_enabled: bool,
     drag_anchor: Option<(usize, usize)>,
@@ -131,6 +139,7 @@ impl Editor {
             build: build::Builds::new(cfg),
             git: None,
             recording: Default::default(),
+            completion: None,
             agents: agents::Agents::new(cfg),
             replay: None,
             worker: Worker::spawn(),
@@ -169,6 +178,9 @@ impl Editor {
             mouse_enabled: true,
             drag_anchor: None,
             toggle_fullscreen: false,
+            highlight_line: false,
+            highlight_scopes: cfg.flag("use_scope_highlight", true),
+            highlight_parens: cfg.flag("use_paren_helper", true),
             numbers: cfg.flag("show_line_number_margins", true),
             hints: cfg.flag("show_key_hints", true),
             rows: 20,
@@ -363,6 +375,14 @@ impl Editor {
         if self.prompt.is_none() && self.git_input(key, mods, text) {
             return;
         }
+        if self.prompt.is_none()
+            && !matches!(
+                self.key_command(key, mods),
+                Some(WordComplete | WordCompleteDropDown)
+            )
+        {
+            self.completion = None
+        }
         self.drag_anchor = None;
         self.panes[self.active].scrolled = false;
         self.message.clear();
@@ -409,8 +429,11 @@ impl Editor {
                     q.selected = 0
                 }
                 "Down" => {
-                    let count = if q.cmd == ViewJumpListWithLister {
-                        self.jump_choices(&q.input).len()
+                    let count = if matches!(
+                        q.cmd,
+                        ViewJumpListWithLister | WordCompleteDropDown | SnippetLister
+                    ) {
+                        self.choices(&q).len()
                     } else if q.cmd == ThemeLister {
                         self.themes.choices(&q.input).count()
                     } else if matches!(q.cmd, InteractiveSwitchBuffer | InteractiveKillBuffer) {
@@ -504,12 +527,26 @@ impl Editor {
         }
     }
     fn newline(&mut self) {
-        let first = self.buffer().line(0);
-        if self.buffer().byte(first.end) == Some(b'\r') {
-            self.insert(b"\r\n")
-        } else {
-            self.insert(b"\n")
+        let b = self.buffer();
+        let mut text = editing::eol(b).to_vec();
+        if self.file().code {
+            let pos = self.file().views[self.active].cursor;
+            let line = b.line(b.row(pos));
+            let prefix = b.slice(line.start..pos);
+            text.extend(prefix.iter().take_while(|&&c| matches!(c, b' ' | b'\t')));
+            if prefix.trim_ascii_end().ends_with(b"{") {
+                let cfg = &self.build.settings;
+                if cfg.flag("indent_with_tabs", false) {
+                    text.push(b'\t')
+                } else {
+                    text.extend(std::iter::repeat_n(
+                        b' ',
+                        cfg.number("indent_width").unwrap_or(4).clamp(1, 64) as usize,
+                    ));
+                }
+            }
         }
+        self.insert(&text)
     }
 
     fn answer(&mut self, q: Prompt) -> io::Result<()> {
@@ -517,6 +554,7 @@ impl Editor {
         let id = self.panes[p].file;
         let f = &mut self.files[id];
         match q.cmd {
+            SnippetLister | WordCompleteDropDown => return self.expand(&q),
             ViewJumpListWithLister => return self.pick_jump(&q),
             ListAllLocations
             | ListAllLocationsCaseInsensitive
@@ -630,7 +668,20 @@ impl Editor {
 
     pub fn run(&mut self, cmd: Command) -> io::Result<()> {
         let result = self.execute(cmd);
-        if self.notepad && self.prompt.is_none() && !matches!(cmd, KeyboardMacroReplay | SelectAll)
+        if self.notepad
+            && self.prompt.is_none()
+            && !matches!(
+                cmd,
+                KeyboardMacroReplay
+                    | SelectAll
+                    | SelectPrevScopeAbsolute
+                    | SelectPrevTopMostScope
+                    | SelectNextScopeAbsolute
+                    | SelectNextScopeAfterCurrent
+                    | SelectSurroundingScope
+                    | SelectSurroundingScopeMaximal
+                    | SnippetLister
+            )
         {
             self.snap_mark()
         }
@@ -754,6 +805,10 @@ impl Editor {
                 self.show(other, id)
             }
             ToggleLineNumbers => self.numbers = !self.numbers,
+            ToggleShowWhitespace => f.whitespace = !f.whitespace,
+            ToggleHighlightLineAtCursor => self.highlight_line = !self.highlight_line,
+            ToggleHighlightEnclosingScopes => self.highlight_scopes = !self.highlight_scopes,
+            ToggleParenMatchingHelper => self.highlight_parens = !self.highlight_parens,
             KillBuffer => self.kill(id, false)?,
             QuickSwapBuffer => self.quick_swap(),
             OpenFileInQuotes | OpenMatchingFileCpp => self.related_file(cmd)?,
@@ -912,7 +967,19 @@ impl Editor {
                     self.clipboard.record(b.slice(range).into_owned(), true)
                 }
             }
+            SelectSurroundingScope
+            | SelectSurroundingScopeMaximal
+            | SelectNextScopeAbsolute
+            | SelectNextScopeAfterCurrent
+            | SelectPrevScopeAbsolute
+            | SelectPrevTopMostScope => f.scope(p, cmd),
             _ if f.readonly => self.message = "Read-only buffer".into(),
+            DeleteCurrentScope => f.scope(p, cmd),
+            AutoIndentLineAtCursor | AutoIndentRange | AutoIndentWholeFile => {
+                f.indent(p, cmd, &self.build.settings, self.tab)
+            }
+            WordComplete | WordCompleteDropDown => self.complete(cmd == WordCompleteDropDown),
+            SnippetLister => self.ask(cmd),
             IfReadOnlyGotoPosition | IfReadOnlyGotoPositionSamePanel => self.newline(),
             Undo => {
                 b.undo(&mut f.views);
@@ -958,7 +1025,18 @@ impl Editor {
             | SnipeBackwardWhitespaceOrTokenBoundary
             | SnipeForwardWhitespaceOrTokenBoundary => {
                 let to = f.seek(cmd, pos);
-                f.change(p, to.min(pos)..to.max(pos), b"")
+                let range = match cmd {
+                    SnipeBackwardWhitespaceOrTokenBoundary => {
+                        to..pos.min(f.seek(SnipeForwardWhitespaceOrTokenBoundary, to))
+                    }
+                    SnipeForwardWhitespaceOrTokenBoundary => {
+                        pos.max(f.seek(SnipeBackwardWhitespaceOrTokenBoundary, to))..to
+                    }
+                    _ => to.min(pos)..to.max(pos),
+                };
+                if !range.is_empty() {
+                    f.change(p, range, b"")
+                }
             }
             ToUppercase | ToLowercase => {
                 if let Some(range) = view.selection() {

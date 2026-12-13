@@ -22,7 +22,7 @@ The development binary reads the shipped assets from the checkout when they are 
 | Configuration | Parse trees for shipped settings, project, bindings and themes, command metadata and keymaps | Complete diagnostics, fallback settings, bindings and command behavior |
 | Platform | Native Wayland, EGL, OpenGL 3.3, text input, mouse positioning, FreeType glyph atlas, Wayland text clipboard | Clipboard timeouts and collection mode, scaling, decorations and full shader compatibility checks |
 | UI | Nested panes, notepad-like mode, theme selection, live reload, UI and post shaders, file and status bars, prompts, command list, word and line editing, query replace and keyboard macros | Resizing split boundaries, wrapping, menus, remaining theme styles, cursor animation and remaining commands |
-| Syntax | C/C++ lexer with all 15 reference digests, asynchronous highlighting, definition and declaration lists, cross-buffer search and sticky jumps | Full code index, indentation and navigation parity |
+| Syntax | C/C++ lexer with all 15 reference digests, asynchronous highlighting, definition and declaration lists, cross-buffer search and sticky jumps | Full code index, complex indentation and navigation parity |
 | Projects | Project discovery, matching, command approval, F keys, builds, command output and compiler jumps | Project rewriting, deeper host execution and process lifecycle checks |
 | Terminal | Linux PTYs, session selection, VT screen, scrollback, key routing, follow replay and shutdown | Terminal fixture parity, mouse reporting, tracking newly created files and multi-session layout |
 | Git | Background status, diffs, staging, commits, local branches, stashes and basic remote commands | History editing, graph, conflicts, advanced remote operations, submodules, worktrees and remaining confirmation and cancellation paths |
@@ -40,6 +40,12 @@ Use Ctrl+U to record editor input, Ctrl+Shift+U to finish and Alt+U to replay. R
 Use Ctrl+I to filter open buffers and Alt+\ to return to the previous buffer in the current pane. Ctrl+K selects a buffer to close. Ctrl+Shift+K closes the current file. A dirty buffer needs confirmation before its edits are discarded.
 
 The desktop clipboard is read on paste. Ctrl+Shift+V in the editor cycles the previous paste through recent clipboard text. The history keeps up to 64 entries and 16 MiB, always retaining the latest entry. A clipboard owner that never supplies data can still stall a paste. Collection mode and paste indentation remain to be ported.
+
+## Code commands
+
+Tab cycles matching words from the current file and other open buffers. Ctrl+Shift+Tab filters the candidates in a menu. Ctrl+J opens the 19 built-in snippets. Shift+Tab indents the current line, Ctrl+Tab indents the selected lines and `auto_indent_whole_file` handles a buffer. The current rules use braces, parentheses, brackets and preprocessor tokens. Complex C++ continuations still need comparison with the reference editor.
+
+Alt+LeftBracket selects the surrounding scope. Add Shift to choose the outermost scope. Alt+Minus removes the selected brace pair. Strings and comments do not participate in delimiter matching. Commands for scope, parenthesis, cursor-line and whitespace highlighting are available from Alt+X.
 
 ## Search and navigation
 
