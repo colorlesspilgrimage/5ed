@@ -1006,6 +1006,7 @@ impl Editor {
             }
             SaveAllDirtyBuffers => self.save_all()?,
             LoadProject => self.load_project(&self.build.directory.clone())?,
+            ProjectReprint => self.reprint_project()?,
             ProjectGoToRootDirectory => {
                 if let Some(project) = &self.build.project {
                     self.build.directory = project.root.clone();
