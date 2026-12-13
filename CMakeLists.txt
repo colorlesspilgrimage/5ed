@@ -44,6 +44,11 @@ foreach(old_library 5ed_app custom_5ed)
 endforeach()
 
 option(FIVEED_GUI "Build the 5ed executable (needs Wayland, EGL, xkbcommon, FreeType)" ON)
+set(FIVEED_EDITOR cpp CACHE STRING "Editor to install and package: cpp (default) or rust")
+set_property(CACHE FIVEED_EDITOR PROPERTY STRINGS cpp rust)
+if(NOT FIVEED_EDITOR STREQUAL cpp AND NOT FIVEED_EDITOR STREQUAL rust)
+    message(FATAL_ERROR "FIVEED_EDITOR must be cpp or rust, not '${FIVEED_EDITOR}'")
+endif()
 
 find_package(Threads REQUIRED)
 if(FIVEED_GUI)
@@ -153,6 +158,10 @@ target_include_directories(5ed PRIVATE ${CMAKE_BINARY_DIR}/generated ${FIVEED_WL
 target_compile_definitions(5ed PRIVATE FIVEED_WAYLAND_ICON=${FIVEED_WL_HAVE_ICON})
 target_link_libraries(5ed PRIVATE 5ed_common 5ed_wayland_protocols
     PkgConfig::FIVEED_WL OpenGL::OpenGL Freetype::Freetype m)
+if(FIVEED_EDITOR STREQUAL rust)
+    # The Rust editor is packaged instead, so a package build does not compile this one.
+    set_target_properties(5ed PROPERTIES EXCLUDE_FROM_ALL ON)
+endif()
 endif()
 
 if(FIVEED_GUI)
@@ -168,10 +177,41 @@ add_custom_target(5ed_runtime_files ALL
 add_dependencies(5ed 5ed_runtime_files)
 endif()
 
+if(FIVEED_GUI AND FIVEED_EDITOR STREQUAL rust)
+    # CARGO names the cargo to run. Otherwise the first cargo on PATH or in ~/.cargo/bin is used.
+    if(DEFINED ENV{CARGO} AND NOT "$ENV{CARGO}" STREQUAL "")
+        set(FIVEED_CARGO "$ENV{CARGO}" CACHE FILEPATH "cargo used to build the Rust editor")
+    endif()
+    find_program(FIVEED_CARGO cargo HINTS "$ENV{CARGO_HOME}/bin" "$ENV{HOME}/.cargo/bin" REQUIRED)
+    file(STRINGS ${PROJECT_SOURCE_DIR}/Cargo.toml fiveed_cargo_version_line LIMIT_COUNT 1
+         REGEX "^version = \"[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.]+)?\"$")
+    string(REGEX REPLACE "^version = \"(.*)\"$" "\\1" FIVEED_RUST_VERSION "${fiveed_cargo_version_line}")
+    if(FIVEED_RUST_VERSION STREQUAL "")
+        message(FATAL_ERROR "Cargo.toml has no workspace version")
+    endif()
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/Cargo.toml)
+    # Keep the cargo output in the build directory. Run from the source tree so that
+    # rustup finds rust-toolchain.toml and cargo finds the workspace.
+    set(FIVEED_RUST_TARGET_DIR ${CMAKE_BINARY_DIR}/cargo-target)
+    set(FIVEED_RUST_BINARY ${FIVEED_RUST_TARGET_DIR}/release/5ed-rs)
+    add_custom_target(5ed_rust ALL
+        COMMAND ${CMAKE_COMMAND} -E env CARGO_TARGET_DIR=${FIVEED_RUST_TARGET_DIR}
+                CARGO_PROFILE_RELEASE_STRIP=symbols
+                ${FIVEED_CARGO} build --release --locked -p fiveed-app
+        BYPRODUCTS ${FIVEED_RUST_BINARY}
+        WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}
+        COMMENT "Building the Rust editor with cargo"
+        VERBATIM)
+endif()
+
 if(FIVEED_GUI)
     include(GNUInstallDirs)
     set(FIVEED_INSTALL_PKGDIR ${CMAKE_INSTALL_LIBDIR}/5ed)
-    install(TARGETS 5ed RUNTIME DESTINATION ${FIVEED_INSTALL_PKGDIR})
+    if(FIVEED_EDITOR STREQUAL rust)
+        install(PROGRAMS ${FIVEED_RUST_BINARY} DESTINATION ${FIVEED_INSTALL_PKGDIR} RENAME 5ed)
+    else()
+        install(TARGETS 5ed RUNTIME DESTINATION ${FIVEED_INSTALL_PKGDIR})
+    endif()
     install(DIRECTORY ${PROJECT_SOURCE_DIR}/ship_files/ DESTINATION ${FIVEED_INSTALL_PKGDIR})
     install(CODE "
         file(MAKE_DIRECTORY \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}\")
@@ -215,6 +255,15 @@ if(FIVEED_GUI)
     set(CPACK_RPM_PACKAGE_DESCRIPTION "${CPACK_PACKAGE_DESCRIPTION}")
     set(CPACK_RPM_PACKAGE_AUTOREQ yes)
     set(CPACK_RPM_PACKAGE_AUTOPROV no)
+    if(FIVEED_EDITOR STREQUAL rust)
+        # Debian and RPM sort 2.0.0~dev before 2.0.0, so a dev version keeps its meaning.
+        string(REPLACE "-" "~" CPACK_PACKAGE_VERSION "${FIVEED_RUST_VERSION}")
+        # The Rust editor opens these with dlopen, so shlibdeps and rpm cannot see them.
+        # It needs no libwayland-cursor or libOpenGL: it reads cursor themes itself and loads GL through EGL.
+        set(CPACK_DEBIAN_PACKAGE_DEPENDS "libwayland-client0, libwayland-egl1, libxkbcommon0, libegl1")
+        set(CPACK_RPM_PACKAGE_REQUIRES
+            "libwayland-client.so.0()(64bit), libwayland-egl.so.1()(64bit), libxkbcommon.so.0()(64bit), libEGL.so.1()(64bit)")
+    endif()
     set(CPACK_RPM_SPEC_MORE_DEFINE "%define _build_id_links none")
     set(CPACK_RPM_EXCLUDE_FROM_AUTO_FILELIST_ADDITION
         /usr/share/applications /usr/share/metainfo /usr/share/doc
