@@ -72,7 +72,6 @@ impl Editor {
         };
         let roundness = style("cursor_roundness", 0).min(100) as i32;
         let stroke = (style("mark_thickness", 1).min(16) as i32).min(r.cell / 2);
-        let list_radius = 28 * style("list_roundness", 0).min(100) as i32 / 100;
         let pop = self.theme.number("defcolor_pop1").unwrap_or(0xff62e5b2);
         let select = self
             .theme
@@ -124,6 +123,7 @@ impl Editor {
             (Category::Preprocessor, "defcolor_preproc"),
         ]
         .map(|(kind, key)| (kind, self.theme.number(key).unwrap_or(ink)));
+        let query_height = self.query_bar_height(r);
         for (i, pane) in self.panes.iter_mut().enumerate() {
             let size = self.files[pane.file].font_size.unwrap_or(self.font_size);
             if let Err(e) = r.code_size(size) {
@@ -137,7 +137,7 @@ impl Editor {
             let width = area.w;
             let top = area.y;
             let bottom = top + area.h - 28;
-            let content_y = top + pane.inset();
+            let content_y = top + pane.inset() + if active { query_height } else { 0 };
             let rows = ((bottom - content_y) / r.height).max(1) as usize;
             if width < 4 || bottom <= content_y {
                 continue;
@@ -463,198 +463,8 @@ impl Editor {
             }
             r.clip = screen;
         }
-        if let Some(q) = &self.prompt {
-            if q.cmd == ProjectFkeyCommand
-                && let Some(project) = &self.build.project
-            {
-                let msg = format!(
-                    "Y/N   Allow shell commands this session?  {}",
-                    project.root.join("project.5ed").display()
-                );
-                r.text(10, footer + 10, &msg, accent, false);
-                return;
-            }
-            if matches!(q.cmd, KillBuffer | DeleteFileQuery) {
-                let file = &self.files[q.target];
-                let name = file
-                    .doc
-                    .path()
-                    .map_or_else(|| file.label.clone(), |p| p.display().to_string());
-                let action = if q.cmd == DeleteFileQuery {
-                    "Delete file and discard edits to"
-                } else {
-                    "Discard changes to"
-                };
-                r.text(
-                    10,
-                    footer + 10,
-                    &format!("Y confirm   N cancel   {action} {name}?"),
-                    accent,
-                    false,
-                );
-                return;
-            }
-            let replace_label;
-            let label = if let Some(state) = &self.replace {
-                let needle = String::from_utf8_lossy(&state.query);
-                replace_label = if let Some(text) = &state.replacement {
-                    format!("Y replace   N skip   Esc stop   {needle} → {text}")
-                } else if needle.is_empty() {
-                    "Replace".into()
-                } else {
-                    format!("Replace {needle} with")
-                };
-                &replace_label
-            } else {
-                match q.cmd {
-                    Exit5ed => "Unsaved changes. Type yes to discard all",
-                    SetFaceSize => "Font size (6–128)",
-                    SetFaceSizeThisBuffer => "Buffer font size (6–128)",
-                    RenameFileQuery => "Rename to",
-                    MakeDirectoryQuery => "Make directory",
-                    SaveToQuery => "Save as new file",
-                    CommandLister => "Run command",
-                    ProjectCommandLister => "Project command",
-                    ThemeLister => "Switch theme",
-                    SnippetLister => "Snippet",
-                    WordCompleteDropDown => "Complete word",
-                    ViewJumpListWithLister => "Jump to",
-                    ListAllLocationsOfTypeDefinition => "Find type",
-                    ListAllLocations
-                    | ListAllLocationsCaseInsensitive
-                    | ListAllSubstringLocations
-                    | ListAllSubstringLocationsCaseInsensitive => "Search open buffers",
-                    AgentOpen => "Run agent",
-                    ExecuteAnyCli if self.build.shell_out.is_some() => "Shell command",
-                    ExecuteAnyCli => "Output buffer",
-                    Search => "Search",
-                    ReverseSearch => "Search backwards",
-                    GotoLine => "Go to line",
-                    InteractiveSwitchBuffer => "Switch buffer",
-                    InteractiveKillBuffer => "Close buffer",
-                    _ => "Open file",
-                }
-            };
-            r.text(
-                10,
-                footer + 10,
-                &format!("{label}  ›  {}_", q.input),
-                accent,
-                false,
-            );
-            if matches!(
-                q.cmd,
-                ProjectCommandLister | AgentOpen | InteractiveKillBuffer | InteractiveSwitchBuffer
-            ) {
-                let height = (h / 2).clamp(1, 300);
-                let visible = (height / 28).max(1) as usize;
-                let start = (q.selected + 1).saturating_sub(visible);
-                r.rect(Rect::new(0, footer - height, w, height), bar);
-                let buffers;
-                let items: Vec<_> =
-                    if matches!(q.cmd, InteractiveKillBuffer | InteractiveSwitchBuffer) {
-                        buffers = self.buffer_choices(q);
-                        buffers.iter().map(|(_, label)| label.as_str()).collect()
-                    } else if q.cmd == AgentOpen {
-                        self.agents
-                            .definitions
-                            .iter()
-                            .map(|a| a.name.as_str())
-                            .collect()
-                    } else {
-                        self.project_commands().collect()
-                    };
-                for (i, name) in items
-                    .into_iter()
-                    .filter(|name| {
-                        matches!(q.cmd, InteractiveKillBuffer | InteractiveSwitchBuffer)
-                            || name.contains(&q.input)
-                    })
-                    .enumerate()
-                    .skip(start)
-                    .take(visible)
-                {
-                    let y = footer - height + (i - start) as i32 * 28;
-                    if q.selected == i {
-                        r.rounded(Rect::new(0, y, w, 28), select, list_radius);
-                    }
-                    r.text(12, y + 5, name, pop, false);
-                }
-            }
-            if matches!(
-                q.cmd,
-                ViewJumpListWithLister | WordCompleteDropDown | SnippetLister
-            ) {
-                let height = (h / 2).clamp(1, 420);
-                let visible = (height / 28).max(1) as usize;
-                let start = (q.selected + 1).saturating_sub(visible);
-                r.rect(Rect::new(0, footer - height, w, height), bar);
-                for (i, (_, line)) in self.choices(q).iter().enumerate().skip(start).take(visible) {
-                    let y = footer - height + (i - start) as i32 * 28;
-                    if q.selected == i {
-                        r.rounded(Rect::new(0, y, w, 28), select, list_radius);
-                    }
-                    r.text(12, y + 5, line, ink, false);
-                }
-            }
-            if q.cmd == ThemeLister {
-                let height = (h / 2).clamp(1, 420);
-                let visible = (height / 28).max(1) as usize;
-                let start = (q.selected + 1).saturating_sub(visible);
-                r.rect(Rect::new(0, footer - height, w, height), bar);
-                for (i, (name, (_, theme))) in self
-                    .themes
-                    .choices(&q.input)
-                    .enumerate()
-                    .skip(start)
-                    .take(visible)
-                {
-                    let y = footer - height + (i - start) as i32 * 28;
-                    if q.selected == i {
-                        r.rounded(Rect::new(0, y, w, 28), select, list_radius);
-                        r.text(9, y + 5, ">", accent, false);
-                    }
-                    r.text(30, y + 5, name, ink, false);
-                    if *name == self.themes.current {
-                        r.text(300, y + 5, "ACTIVE", pop, true);
-                    }
-                    for (j, key) in [
-                        "defcolor_back",
-                        "defcolor_text_default",
-                        "defcolor_base",
-                        "defcolor_pop1",
-                        "defcolor_keyword",
-                        "defcolor_str_constant",
-                        "defcolor_comment",
-                    ]
-                    .iter()
-                    .enumerate()
-                    {
-                        r.rect(
-                            Rect::new(w - 215 + j as i32 * 28, y + 5, 24, 18),
-                            theme.number(key).unwrap_or(ink),
-                        );
-                    }
-                }
-            }
-            if q.cmd == CommandLister {
-                let height = (h / 2).clamp(1, 300);
-                let start = (q.selected + 1).saturating_sub((height / 28).max(1) as usize);
-                r.rect(Rect::new(0, footer - height, w, height), bar);
-                for (i, e) in q
-                    .matches()
-                    .enumerate()
-                    .skip(start)
-                    .take((height / 28) as usize)
-                {
-                    let y = footer - height + (i - start) as i32 * 28;
-                    if q.selected == i {
-                        r.rounded(Rect::new(0, y, w, 28), select, list_radius);
-                    }
-                    r.text(12, y + 5, e.name, pop, false);
-                    r.text(360, y + 5, e.description, ink, true);
-                }
-            }
+        if self.prompt.is_some() {
+            self.draw_menus(r);
         } else if !self.message.is_empty() {
             r.text(10, footer + 10, &self.message, accent, false);
         } else if self.hints {

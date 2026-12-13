@@ -301,6 +301,33 @@ impl Bindings {
             _ => None,
         })
     }
+    /// The chords that run `cmd` from `map`, the map's own before those of the maps it falls back
+    /// to; within a map the fewest modifiers first, then by key name.
+    pub fn chords(&self, map: &str, cmd: Command) -> Vec<(&str, u8)> {
+        let chain: &[&str] = match map {
+            "keys_code" => &["keys_code", "keys_file", "keys_global"],
+            "keys_file" => &["keys_file", "keys_global"],
+            _ => std::slice::from_ref(&map),
+        };
+        let mut result = vec![];
+        for m in chain {
+            let mut found: Vec<_> = self
+                .0
+                .get(*m)
+                .into_iter()
+                .flatten()
+                .filter(|(_, c)| **c == cmd)
+                .map(|((key, mods), _)| (key.as_str(), *mods))
+                .collect();
+            found.sort_by_key(|&(key, mods)| (mods.count_ones(), mods, key));
+            for chord in found {
+                if !result.contains(&chord) && self.resolve(map, chord.0, chord.1) == Some(cmd) {
+                    result.push(chord)
+                }
+            }
+        }
+        result
+    }
     pub fn count(&self) -> usize {
         self.0.values().map(HashMap::len).sum()
     }

@@ -61,7 +61,13 @@ pub(super) fn tag(
         );
         color
     };
-    r.text(x + l.border + l.pad.0, y + l.border + l.pad.1, text, ink, true);
+    r.text(
+        x + l.border + l.pad.0,
+        y + l.border + l.pad.1,
+        text,
+        ink,
+        true,
+    );
     rect
 }
 
@@ -83,6 +89,29 @@ pub(super) fn tag_in_bar(
 pub(super) fn text_in_bar(r: &mut Renderer, bar: Rect, x: i32, text: &str, color: u32) -> i32 {
     let y = bar.y + (bar.h - r.ui_height()) / 2;
     r.text(x, y, text, color, true)
+}
+
+/// A thin keycap centred on `bar`'s height: a `frame` outline filled with `inside`, the text in `ink`.
+pub(super) fn keycap(
+    r: &mut Renderer,
+    bar: Rect,
+    x: i32,
+    text: &str,
+    frame: u32,
+    inside: u32,
+    ink: u32,
+) -> Rect {
+    let l = layout(r, text, THIN);
+    let rect = Rect::new(x, bar.y + (bar.h - l.size.1) / 2, l.size.0, l.size.1);
+    let b = l.border;
+    r.rounded(rect, frame, l.radius);
+    r.rounded(
+        Rect::new(rect.x + b, rect.y + b, rect.w - 2 * b, rect.h - 2 * b),
+        inside,
+        (l.radius - b).max(0),
+    );
+    r.text(rect.x + b + l.pad.0, rect.y + b + l.pad.1, text, ink, true);
+    rect
 }
 
 /// `color` at `alpha` (0 to 1) opacity.
