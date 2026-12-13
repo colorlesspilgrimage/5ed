@@ -1484,3 +1484,340 @@ fn project_reprint_rewrites_through_the_open_buffer_and_keeps_links() {
     assert_eq!(err.to_string(), "Project file changed. Reload the project.");
     assert_eq!(fs::read_to_string(&real).unwrap(), "version(2);\n// mine\n");
 }
+
+/// A directory with folders `alpha` (holding `inner.txt`) and `beta`, `.hidden`, and files.
+fn lister_dir() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path();
+    for folder in ["beta", "alpha", ".hidden"] {
+        std::fs::create_dir(p.join(folder)).unwrap();
+    }
+    std::fs::write(p.join("alpha/inner.txt"), "in").unwrap();
+    for file in [
+        "b.txt",
+        "a.txt",
+        ".dot",
+        "main",
+        "Main.cpp",
+        "domain.txt",
+        "my_main.c",
+    ] {
+        std::fs::write(p.join(file), file).unwrap();
+    }
+    dir
+}
+fn lister(dir: &Path, cmd: Command) -> Editor {
+    let mut e = editor(b"");
+    e.build.directory = dir.into();
+    e.run(cmd).unwrap();
+    e
+}
+/// The input, the names of the rows and the statuses that are not empty.
+fn rows(e: &Editor) -> Vec<String> {
+    let q = e.prompt.as_ref().unwrap();
+    let menu = e.menu(q).unwrap();
+    menu.rows
+        .iter()
+        .map(|r| {
+            if r.status.is_empty() {
+                r.text.clone()
+            } else {
+                format!("{} [{}]", r.text, r.status)
+            }
+        })
+        .collect()
+}
+fn field(e: &Editor) -> &str {
+    &e.prompt.as_ref().unwrap().input
+}
+fn typed(e: &mut Editor, text: &str) {
+    for c in text.chars() {
+        e.input("", 0, Some(&c.to_string()));
+    }
+}
+fn slashed(path: &Path) -> String {
+    format!("{}/", path.display())
+}
+
+#[test]
+fn open_lister_lists_folders_first_and_hidden_last_with_loaded_status() {
+    let dir = lister_dir();
+    let mut e = editor(b"");
+    e.build.directory = dir.path().into();
+    e.open(&dir.path().join("a.txt"), Some(0)).unwrap();
+    e.run(InteractiveOpenOrNew).unwrap();
+    assert_eq!(field(&e), slashed(dir.path()));
+    assert_eq!(
+        rows(&e),
+        [
+            "alpha/",
+            "beta/",
+            ".hidden/",
+            "Main.cpp",
+            "a.txt [LOADED]",
+            "b.txt",
+            "domain.txt",
+            "main",
+            "my_main.c",
+            ".dot"
+        ]
+    );
+    let menu = e.menu(e.prompt.as_ref().unwrap()).unwrap();
+    assert_eq!((menu.title, menu.total), ("Open", Some(10)));
+    e.input("Escape", 0, None);
+    e.insert(b"x");
+    e.run(InteractiveNew).unwrap();
+    assert!(rows(&e).contains(&"a.txt [LOADED *]".to_string()));
+    assert_eq!(e.menu(e.prompt.as_ref().unwrap()).unwrap().title, "New");
+}
+
+#[test]
+fn open_lister_ranks_exact_then_before_extension_then_the_rest() {
+    let dir = lister_dir();
+    let mut e = lister(dir.path(), InteractiveOpenOrNew);
+    typed(&mut e, "main");
+    assert_eq!(
+        rows(&e),
+        ["main", "Main.cpp", "domain.txt", "my_main.c"],
+        "exact, then before the extension, then anywhere"
+    );
+    for _ in 0..4 {
+        e.input("Backspace", 0, None);
+    }
+    typed(&mut e, "m c");
+    assert_eq!(rows(&e), ["Main.cpp", "my_main.c"], "a space is a wildcard");
+    for _ in 0..3 {
+        e.input("Backspace", 0, None);
+    }
+    typed(&mut e, "MY_M");
+    assert_eq!(rows(&e), ["my_main.c"], "underscore too, ignoring case");
+    e.input("Backspace", 0, None);
+    e.input("Backspace", 0, None);
+    e.input("Backspace", 0, None);
+    e.input("Backspace", 0, None);
+    typed(&mut e, "qq");
+    assert!(rows(&e).is_empty());
+}
+
+#[test]
+fn open_lister_selection_stays_inside_the_filtered_rows() {
+    let dir = lister_dir();
+    let mut e = lister(dir.path(), InteractiveOpenOrNew);
+    typed(&mut e, "txt");
+    assert_eq!(rows(&e), ["a.txt", "b.txt", "domain.txt"]);
+    for _ in 0..5 {
+        e.input("Down", 0, None);
+    }
+    assert_eq!(e.prompt.as_ref().unwrap().selected, 2);
+    e.input("Up", 0, None);
+    assert_eq!(e.prompt.as_ref().unwrap().selected, 1);
+    typed(&mut e, "z");
+    assert_eq!(e.prompt.as_ref().unwrap().selected, 0);
+}
+
+#[test]
+fn open_lister_slash_enters_the_named_folder_and_dot_dot_goes_up() {
+    let dir = lister_dir();
+    let root = dir.path();
+    let mut e = lister(root, InteractiveOpenOrNew);
+    e.input("", 0, Some("/"));
+    assert_eq!(field(&e), slashed(root), "a slash after a slash is ignored");
+    typed(&mut e, "alpha/");
+    assert_eq!(field(&e), slashed(&root.join("alpha")));
+    assert_eq!(e.build.directory, root.join("alpha"));
+    assert_eq!(rows(&e), ["inner.txt"]);
+    typed(&mut e, "../");
+    assert_eq!(field(&e), slashed(root));
+    assert_eq!(e.build.directory, root);
+    assert_eq!(rows(&e).len(), 10);
+    typed(&mut e, "./");
+    assert_eq!(field(&e), slashed(root));
+}
+
+#[test]
+fn open_lister_follows_symlinks_to_folders() {
+    let dir = lister_dir();
+    let root = dir.path();
+    std::os::unix::fs::symlink(root.join("alpha"), root.join("link")).unwrap();
+    std::os::unix::fs::symlink(root.join("gone"), root.join("broken")).unwrap();
+    let mut e = lister(root, InteractiveOpenOrNew);
+    let names = rows(&e);
+    assert!(names.contains(&"link/".to_string()));
+    assert!(names.contains(&"broken".to_string()));
+    typed(&mut e, "link/");
+    assert_eq!(rows(&e), ["inner.txt"]);
+}
+
+#[test]
+fn open_lister_return_and_tab_enter_a_selected_folder() {
+    let dir = lister_dir();
+    let root = dir.path();
+    let mut e = lister(root, InteractiveOpenOrNew);
+    e.input("Return", 0, None);
+    assert_eq!(field(&e), slashed(&root.join("alpha")), "alpha/ is first");
+    assert_eq!(rows(&e), ["inner.txt"]);
+    e.input("Backspace", CONTROL, None);
+    assert_eq!(field(&e), slashed(root));
+    e.input("Down", 0, None);
+    e.input("Tab", 0, None);
+    assert_eq!(field(&e), slashed(&root.join("beta")));
+    assert_eq!(e.build.directory, root.join("beta"));
+    assert!(rows(&e).is_empty());
+}
+
+#[test]
+fn open_lister_backspace_over_a_slash_lists_the_parent() {
+    let dir = lister_dir();
+    let root = dir.path();
+    let mut e = lister(root, InteractiveOpenOrNew);
+    typed(&mut e, "alpha/");
+    e.input("Backspace", 0, None);
+    assert_eq!(field(&e), root.join("alpha").display().to_string());
+    assert_eq!(e.build.directory, root);
+    assert_eq!(rows(&e), ["alpha/"], "the parent filtered by what is left");
+    typed(&mut e, "/");
+    assert_eq!(field(&e), slashed(&root.join("alpha")));
+    e.input("Backspace", CONTROL, None);
+    assert_eq!(field(&e), slashed(root), "Ctrl cuts back to the parent");
+    assert_eq!(e.build.directory, root);
+    assert_eq!(rows(&e).len(), 10);
+    // With the setting off the keys swap roles.
+    e.build.settings = Config::parse("lister_whole_word_backspace_when_modified = false;").unwrap();
+    typed(&mut e, "alpha/");
+    e.input("Backspace", CONTROL, None);
+    assert_eq!(field(&e), root.join("alpha").display().to_string());
+    typed(&mut e, "/");
+    e.input("Backspace", 0, None);
+    assert_eq!(field(&e), slashed(root));
+}
+
+#[test]
+fn open_lister_never_goes_above_the_root() {
+    let mut e = lister(Path::new("/"), InteractiveOpenOrNew);
+    assert_eq!(field(&e), "/");
+    e.input("Backspace", 0, None);
+    e.input("Backspace", CONTROL, None);
+    assert_eq!(field(&e), "/");
+    assert_eq!(e.build.directory, Path::new("/"));
+    typed(&mut e, "../../");
+    assert_eq!(field(&e), "/");
+}
+
+#[test]
+fn open_lister_paste_follows_the_field() {
+    let dir = lister_dir();
+    let root = dir.path();
+    let mut e = lister(root, InteractiveOpenOrNew);
+    typed(&mut e, "zz");
+    e.clipboard
+        .record(format!("{}/alpha/in", root.display()).into_bytes(), false);
+    e.input("V", CONTROL, None);
+    assert_eq!(field(&e), format!("{}/alpha/in", root.display()));
+    assert_eq!(rows(&e), ["inner.txt"]);
+    assert_eq!(e.build.directory, root.join("alpha"));
+    e.clipboard.record(b"/no/such/folder/x".to_vec(), false);
+    e.input("V", CONTROL, None);
+    assert_eq!(field(&e), "/no/such/folder/x");
+    assert!(rows(&e).is_empty());
+    e.clipboard.record(b"inn".to_vec(), false);
+    e.input("V", CONTROL, None);
+    assert_eq!(field(&e), "/no/such/folder/xinn");
+}
+
+#[test]
+fn open_lister_return_opens_the_selected_file_or_the_typed_name() {
+    let dir = lister_dir();
+    let root = dir.path();
+    let mut e = lister(root, InteractiveOpenOrNew);
+    typed(&mut e, "a.t");
+    e.input("Return", 0, None);
+    assert!(e.prompt.is_none());
+    assert_eq!(e.file().doc.path(), Some(root.join("a.txt").as_path()));
+    // Tab opens too, and a name nothing matches is a new file.
+    e.run(InteractiveOpenOrNew).unwrap();
+    typed(&mut e, "b.t");
+    e.input("Tab", 0, None);
+    assert_eq!(e.file().doc.path(), Some(root.join("b.txt").as_path()));
+    e.run(InteractiveOpenOrNew).unwrap();
+    typed(&mut e, "fresh.rs");
+    e.input("Return", 0, None);
+    assert_eq!(e.file().doc.path(), Some(root.join("fresh.rs").as_path()));
+    assert!(!root.join("fresh.rs").exists());
+    // The loaded files are marked when the lister opens again.
+    e.run(InteractiveOpenOrNew).unwrap();
+    assert!(rows(&e).contains(&"a.txt [LOADED]".to_string()));
+}
+
+#[test]
+fn open_lister_open_requires_an_existing_file_and_new_takes_the_typed_name() {
+    let dir = lister_dir();
+    let root = dir.path();
+    let mut e = lister(root, InteractiveOpen);
+    typed(&mut e, "nothing");
+    e.input("Return", 0, None);
+    assert!(e.prompt.is_none());
+    assert_eq!(e.message, "File does not exist");
+    e.run(InteractiveOpen).unwrap();
+    typed(&mut e, "b.");
+    e.input("Return", 0, None);
+    assert_eq!(e.file().doc.path(), Some(root.join("b.txt").as_path()));
+
+    // New ignores a selected file and complains when the typed name exists.
+    e.run(InteractiveNew).unwrap();
+    typed(&mut e, "a.t");
+    assert_eq!(rows(&e)[0], "a.txt");
+    e.input("Return", 0, None);
+    assert_eq!(e.file().doc.path(), Some(root.join("a.t").as_path()));
+    e.run(InteractiveNew).unwrap();
+    typed(&mut e, "b.txt");
+    e.input("Return", 0, None);
+    assert_eq!(e.message, "File already exists");
+    e.run(InteractiveNew).unwrap();
+    typed(&mut e, "brand-new");
+    e.input("Return", 0, None);
+    assert_eq!(e.file().doc.path(), Some(root.join("brand-new").as_path()));
+    // A selected folder is entered instead.
+    e.run(InteractiveNew).unwrap();
+    e.input("Return", 0, None);
+    assert_eq!(field(&e), slashed(&root.join("alpha")));
+    assert!(e.prompt.is_some());
+}
+
+#[test]
+fn open_lister_open_in_other_uses_the_other_panel() {
+    let dir = lister_dir();
+    let root = dir.path();
+    let mut e = lister(root, OpenInOther);
+    typed(&mut e, "a.t");
+    e.input("Return", 0, None);
+    let other = e.neighbor(false);
+    assert_ne!(other, e.active);
+    assert_eq!(
+        e.files[e.panes[other].file].doc.path(),
+        Some(root.join("a.txt").as_path())
+    );
+}
+
+#[test]
+fn open_lister_offers_to_create_a_missing_folder() {
+    let dir = lister_dir();
+    let root = dir.path();
+    let mut e = lister(root, InteractiveOpenOrNew);
+    typed(&mut e, "made/");
+    let q = e.prompt.as_ref().unwrap();
+    assert!(e.menu(q).is_none(), "the question is a query bar");
+    assert_eq!(e.query_text(q).0, "Create the folder made?");
+    assert!(!root.join("made").exists());
+    // Anything but Y goes back to the lister as it was.
+    e.input("N", 0, None);
+    assert_eq!(field(&e), format!("{}/made", root.display()));
+    assert!(e.menu(e.prompt.as_ref().unwrap()).is_some());
+    assert!(!root.join("made").exists());
+    typed(&mut e, "/");
+    e.input("Y", SHIFT, Some("Y"));
+    assert!(root.join("made").is_dir());
+    assert_eq!(field(&e), slashed(&root.join("made")));
+    assert_eq!(e.build.directory, root.join("made"));
+    assert!(rows(&e).is_empty());
+    assert!(e.menu(e.prompt.as_ref().unwrap()).is_some());
+}
