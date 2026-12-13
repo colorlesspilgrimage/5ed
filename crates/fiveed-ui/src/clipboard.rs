@@ -38,7 +38,14 @@ impl Clipboard {
     pub(super) fn reset(&mut self) {
         self.last = None
     }
-    pub(super) fn paste(&mut self, file: usize, f: &mut File, pane: usize, next: bool) {
+    pub(super) fn paste(
+        &mut self,
+        file: usize,
+        f: &mut File,
+        pane: usize,
+        next: bool,
+        notepad: bool,
+    ) {
         if self.history.is_empty() {
             return;
         }
@@ -52,7 +59,13 @@ impl Clipboard {
         {
             (last.range.clone(), (last.index + 1) % self.history.len())
         } else {
-            (pos..pos, 0)
+            (
+                f.views[pane]
+                    .selection()
+                    .filter(|_| notepad)
+                    .unwrap_or(pos..pos),
+                0,
+            )
         };
         let text = &self.history[index];
         let start = range.start;

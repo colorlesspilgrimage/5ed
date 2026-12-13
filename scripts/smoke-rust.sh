@@ -188,3 +188,21 @@ quit
 printf 'desktopother\n' | cmp - "$work/right.txt"
 printf 'shared\n' | cmp - "$work/left.txt"
 echo "PASS: Wayland clipboard in both directions, switch buffer and cancel discard"
+
+printf 'upper\nlower\n' > "$work/left.txt"
+start
+"$keys" alt+x type:open_panel_hsplit Return ctrl+comma Down End
+"$keys" alt+x type:open_panel_vsplit Return ctrl+comma type:z ctrl+s
+if [ -n "${FIVEED_PANE_SCREENSHOT:-}" ]; then grim "$FIVEED_PANE_SCREENSHOT"; fi
+"$keys" alt+x type:close_panel Return ctrl+comma type:x ctrl+s
+quit
+printf 'xupper\nlowerz\n' | cmp - "$work/left.txt"
+echo "PASS: nested splits, independent cursors, close and cycle"
+
+printf 'mode = "notepad-like";\n' >> "$work/config/5ed/config.5ed"
+printf 'hello\n' > "$work/left.txt"
+start
+"$keys" shift+Right shift+Right type:x ctrl+s
+quit
+printf 'xllo\n' | cmp - "$work/left.txt"
+echo "PASS: notepad-like mode replaces Shift selection"

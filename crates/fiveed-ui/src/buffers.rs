@@ -142,6 +142,7 @@ impl Editor {
         if !path.is_file() {
             return Err(io::Error::other("File not found"));
         }
-        self.open(&path, Some(1 - p))
+        let other = self.other()?;
+        self.open(&path, Some(other))
     }
 }

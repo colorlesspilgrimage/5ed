@@ -219,3 +219,123 @@ fn closing_pending_syntax_job_does_not_retarget_it() {
     }
     assert_eq!(e.files[2].syntax.symbols[0].name, b"b")
 }
+
+#[test]
+fn splits_keep_independent_views_and_fill_the_parent() {
+    use fiveed_render::Rect;
+    let mut e = editor(b"one\ntwo\nthree");
+    e.run(SeekEndOfLine).unwrap();
+    e.run(OpenPanelHsplit).unwrap();
+    e.run(ChangeActivePanel).unwrap();
+    e.run(GotoEndOfFile).unwrap();
+    e.run(OpenPanelVsplit).unwrap();
+    let area = Rect::new(0, 43, 1001, 603);
+    e.layout.arrange(&mut e.panes, area);
+    assert_eq!(e.panel_at(1, 42), None);
+    assert_eq!(e.panel_at(2, 43), Some(0));
+    assert_eq!(e.panel_at(249, 344), Some(1));
+    assert_eq!(e.panel_at(250, 344), Some(2));
+    assert_eq!(e.panel_at(1000, 645), Some(3));
+    assert_eq!(
+        e.panes
+            .iter()
+            .map(|p| {
+                let r = p.rect.unwrap();
+                r.w * r.h
+            })
+            .sum::<i32>(),
+        area.w * area.h
+    );
+    e.run(ChangeActivePanelBackwards).unwrap();
+    assert_eq!(cursor(&e), 3);
+    e.run(ClosePanel).unwrap();
+    assert_eq!(cursor(&e), 13);
+    assert_eq!(e.panes.len(), 3);
+    e.layout.arrange(&mut e.panes, area);
+    assert_eq!(e.panel_at(250, 43), Some(1));
+    e.run(SwapPanels).unwrap();
+    assert_eq!(cursor(&e), 13);
+    assert_eq!(e.active, 1);
+    e.run(ChangeActivePanel).unwrap();
+    assert_eq!(e.file().label, "*messages*");
+}
+#[test]
+fn split_limit_and_last_panel_are_stable() {
+    let mut e = editor(b"a");
+    for i in 2..layout::LIMIT {
+        e.run(if i % 2 == 0 {
+            OpenPanelHsplit
+        } else {
+            OpenPanelVsplit
+        })
+        .unwrap()
+    }
+    assert!(e.run(OpenPanelHsplit).is_err());
+    for _ in 0..layout::LIMIT {
+        e.run(ClosePanel).unwrap()
+    }
+    assert_eq!(e.panes.len(), 1);
+    e.run(ViewBufferOtherPanel).unwrap();
+    assert_eq!(e.panes.len(), 2);
+    assert_eq!(e.panes[1].file, e.panes[0].file);
+}
+#[test]
+fn pointer_scroll_and_click_target_the_nested_pane() {
+    let mut e = editor(b"one\ntwo\nthree");
+    e.run(OpenPanelHsplit).unwrap();
+    e.layout
+        .arrange(&mut e.panes, fiveed_render::Rect::new(0, 43, 1024, 640));
+    e.wheel(150, 450, -1);
+    assert_eq!(e.panes[0].top, 0);
+    assert_eq!(e.panes[1].top, 1);
+    e.click(60, 407, 10, 20);
+    assert_eq!(e.active, 1);
+    assert_eq!(cursor(&e), 4);
+    e.input("B", ALT, None);
+    assert!(e.panes[1].hide_bar);
+    assert!(!e.panes[0].hide_bar)
+}
+
+#[test]
+fn notepad_selection_replacement_and_deletion_are_single_edits() {
+    let mut e = editor(b"hello");
+    e.run(SetModeToNotepadLike).unwrap();
+    e.input("Right", SHIFT, None);
+    e.input("Right", SHIFT, None);
+    assert_eq!(e.file().views[0].selection(), Some(0..2));
+    e.input("X", SHIFT, Some("X"));
+    check(&e, b"Xllo");
+    e.input("Z", CONTROL, None);
+    check(&e, b"hello");
+    e.input("Home", 0, None);
+    e.input("End", SHIFT, None);
+    e.input("Backspace", 0, None);
+    check(&e, b"");
+    e.input("Z", CONTROL, None);
+    check(&e, b"hello");
+    e.input("End", 0, None);
+    e.input("Home", SHIFT, None);
+    e.accept_selection("paste".into());
+    e.input("V", CONTROL, None);
+    check(&e, b"paste");
+    e.input("Left", 0, None);
+    assert!(e.file().views[0].selection().is_none())
+}
+#[test]
+fn mouse_drag_selects_until_release() {
+    let mut e = editor(b"abcde");
+    e.run(SetModeToNotepadLike).unwrap();
+    e.layout
+        .arrange(&mut e.panes, fiveed_render::Rect::new(0, 43, 1024, 640));
+    e.click(55, 90, 10, 20);
+    assert!(e.drag(85, 90, 10, 20));
+    e.end_drag();
+    assert!(!e.drag(95, 90, 10, 20));
+    e.input("C", CONTROL, None);
+    assert_eq!(e.take_selection().unwrap(), "abc");
+    e.run(SetModeToOriginal).unwrap();
+    e.input("Space", CONTROL, None);
+    e.input("Right", 0, None);
+    e.input("X", 0, Some("x"));
+    check(&e, b"abcdxe");
+}
