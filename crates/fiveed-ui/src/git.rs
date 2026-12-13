@@ -250,6 +250,14 @@ impl Panel {
         let list = &self.lists[n];
         self.state.as_ref()?.lists[n].get(*list.rows.get(list.cursor)?)
     }
+    /// Whether `path` (absolute) is a file with unresolved conflicts.
+    fn is_conflicted(&self, path: &Path) -> bool {
+        self.state.as_ref().is_some_and(|s| {
+            s.lists[fiveed_git::FILES].iter().any(|r| {
+                matches!(&r.item, Item::File(c) if c.conflicted() && self.dir.join(&c.path) == path)
+            })
+        })
+    }
     fn item(&self) -> Option<&Item> {
         Some(&self.row()?.item)
     }
@@ -631,7 +639,37 @@ impl Panel {
         None
     }
 }
+/// Offset of the first line starting with `<<<<<<<` (a conflict marker).
+pub(super) fn first_conflict(text: &[u8]) -> Option<usize> {
+    let mut at = 0;
+    for line in text.split_inclusive(|&b| b == b'\n') {
+        if line.starts_with(b"<<<<<<<") {
+            return Some(at);
+        }
+        at += line.len()
+    }
+    None
+}
 impl Editor {
+    /// Put the cursor of the active pane on the first conflict marker.
+    fn show_first_conflict(&mut self, path: &Path) {
+        let path = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
+        let Some(file) = self
+            .files
+            .iter()
+            .position(|f| f.doc.path() == Some(path.as_path()))
+        else {
+            return;
+        };
+        let text = self.files[file]
+            .doc
+            .buffer
+            .slice(0..self.files[file].doc.buffer.len());
+        if let Some(at) = first_conflict(&text) {
+            self.files[file].views[self.active].cursor = at;
+            self.panes[self.active].scrolled = false;
+        }
+    }
     pub fn poll_git(&mut self) -> bool {
         let Some(g) = self.git.as_mut() else {
             return false;
@@ -700,8 +738,11 @@ impl Editor {
         }
         if let Some(path) = g.input(key, mods, text, self.clipboard.top()) {
             g.focus = false;
+            let conflicted = g.is_conflicted(&path);
             if let Err(e) = self.open(&path, Some(self.active)) {
                 self.message = e.to_string()
+            } else if conflicted {
+                self.show_first_conflict(&path)
             }
         }
         true
@@ -712,5 +753,18 @@ impl Editor {
             return true;
         }
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::first_conflict;
+
+    #[test]
+    fn finds_first_conflict_marker_at_line_start() {
+        let text = b"a\n  <<<<<<< indented\nb\n<<<<<<< HEAD\nx\n=======\ny\n>>>>>>> t\n";
+        assert_eq!(first_conflict(text), Some(23));
+        assert_eq!(first_conflict(b"<<<<<<< HEAD\n"), Some(0));
+        assert_eq!(first_conflict(b"plain\n"), None);
     }
 }
