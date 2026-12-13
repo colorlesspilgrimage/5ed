@@ -114,7 +114,7 @@ impl Editor {
         let area = Rect::new(0, 43, w, (footer - build_height - 43).max(0));
         self.layout.arrange(&mut self.panes, area);
         r.rect(area, margin);
-        let follow = self.agents.destination();
+        let follow = self.agents.destination(self.panes.len());
         let colors = [
             (Category::Comment, "defcolor_comment"),
             (Category::LiteralString, "defcolor_str_constant"),
@@ -146,7 +146,7 @@ impl Editor {
             }
             let f = &self.files[pane.file];
             let replay = self.replay.as_ref().filter(|r| {
-                i == follow && r.file == pane.file && r.revision == f.doc.buffer.revision()
+                Some(i) == follow && r.file == pane.file && r.revision == f.doc.buffer.revision()
             });
             let b = replay.map_or(&f.doc.buffer, |r| &r.image);
             let v = replay.map_or(f.views[i], |r| View {
@@ -211,10 +211,11 @@ impl Editor {
                 r.rect(Rect::new(x, top, width, 36), margin);
                 r.rect(Rect::new(x, top + 1, width, 34), bar);
             }
-            if i == self.agents.pane && self.agents.current().is_some() {
+            if self.agents.session(i).is_some() {
                 r.rect(Rect::new(x, bottom, width, 28), bar);
                 agents::draw(
                     &mut self.agents,
+                    i,
                     r,
                     Rect::new(x + 8, content_y, width - 16, bottom - content_y),
                     active,
@@ -242,7 +243,7 @@ impl Editor {
                 r.rect(Rect::new(x, bottom, 46, 28), pop);
                 r.text(x + 10, bottom + 5, "5ED", back, true);
             }
-            if i == follow
+            if Some(i) == follow
                 && let Some((name, _)) = &self.agents.activity
             {
                 r.text(x + 85, bottom + 5, name, pop, true);
