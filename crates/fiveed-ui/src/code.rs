@@ -200,6 +200,15 @@ pub(super) fn indent_columns(
     }
     out
 }
+/// Indentation columns of each line, for the index worker, which has only the
+/// text and its tokens.
+pub(super) fn indents_of(bytes: &[u8], tokens: &[Token], width: usize, tab: usize) -> Vec<usize> {
+    let b = Buffer::new(bytes.to_vec());
+    indent_columns(&b, tokens, b.line_count() - 1, width, tab)
+        .into_iter()
+        .map(|(cols, _)| cols)
+        .collect()
+}
 fn indent_bytes(cols: usize, tabs: bool, tab: usize) -> Vec<u8> {
     let count = if tabs { cols / tab } else { 0 };
     let mut prefix = vec![b'\t'; count];

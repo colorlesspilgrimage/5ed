@@ -49,6 +49,8 @@ struct File {
     wrap: Option<bool>,
     /// Virtual indentation columns and the revision they describe.
     indents: Option<(u64, Vec<usize>)>,
+    /// Regular indent and tab width that `indents` were computed with.
+    indents_for: (usize, usize),
 }
 impl File {
     fn new(doc: Document, label: &str, readonly: bool) -> Self {
@@ -68,6 +70,7 @@ impl File {
             reading: None,
             wrap: None,
             indents: None,
+            indents_for: (0, 0),
         }
     }
     fn newline(&self) -> &'static [u8] {
@@ -203,7 +206,7 @@ impl Editor {
             completion: None,
             agents: agents::Agents::new(cfg),
             replay: None,
-            worker: Worker::spawn(),
+            worker: Worker::spawn(code::indents_of),
             reader: reader::Reader::spawn(),
             next_job: 0,
             indexing: false,
@@ -389,7 +392,7 @@ impl Editor {
     pub fn poll_index(&mut self) -> bool {
         let fresh = self.poll_reads();
         let mut changed = !fresh.is_empty();
-        for (id, index) in self.worker.ready() {
+        for (id, index, indents) in self.worker.ready() {
             // A buffer may disappear or move while its lexer task is running.
             let Some((file, f)) = self
                 .files
@@ -402,6 +405,14 @@ impl Editor {
             f.pending = None;
             if f.doc.buffer.revision() == id.revision {
                 f.indexed = Some(id.revision);
+                if let Some(cols) = indents
+                    && let Some(key) = id.indents
+                    && self.virtual_whitespace
+                    && f.code
+                {
+                    f.indents = Some((id.revision, cols));
+                    f.indents_for = key;
+                }
                 let old = std::mem::replace(&mut f.syntax, index);
                 self.worker.retire(old);
                 changed |= self.panes.iter().any(|p| p.file == file);
@@ -411,12 +422,16 @@ impl Editor {
         }
         self.indexing = false;
         let active = self.panes[self.active].file;
+        let want = (self.regular_indent.max(1), self.tab);
         for slot in std::iter::once(active).chain((0..self.files.len()).filter(|&s| s != active)) {
             let f = &mut self.files[slot];
             let revision = f.doc.buffer.revision();
             if f.pending.is_some() {
                 self.indexing = true;
-            } else if f.code && f.indexed != Some(revision) {
+            } else if f.code
+                && (f.indexed != Some(revision)
+                    || (self.virtual_whitespace && f.indents_stale(want)))
+            {
                 self.indexing = true;
                 if fresh.contains(&slot) {
                     continue;
@@ -424,7 +439,14 @@ impl Editor {
                 let ticket = self.next_job;
                 let mut bytes = self.worker.spare();
                 f.doc.buffer.copy_to(&mut bytes);
-                if !self.worker.submit(Snapshot { ticket, revision }, bytes) {
+                if !self.worker.submit(
+                    Snapshot {
+                        ticket,
+                        revision,
+                        indents: (self.virtual_whitespace && f.large()).then_some(want),
+                    },
+                    bytes,
+                ) {
                     break;
                 }
                 f.pending = Some(ticket);

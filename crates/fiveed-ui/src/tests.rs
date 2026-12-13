@@ -1193,6 +1193,67 @@ fn virtual_whitespace_indents_code_on_save() {
     assert!(e.file().indents.is_none());
 }
 #[test]
+fn large_files_get_indents_from_the_worker_not_the_event_thread() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("big.cpp");
+    let text = "void f() {\nif (x) {\nint y;\n}\n}\n".repeat(6000);
+    assert!(text.len() > 128 << 10);
+    std::fs::write(&path, &text).unwrap();
+    let cfg =
+        Config::parse("enable_virtual_whitespace = true;\ntreat_as_code = \".cpp\";").unwrap();
+    let bindings = Config::parse(include_str!("../../../ship_files/bindings.5ed")).unwrap();
+    let mut e = Editor::new(&cfg, Bindings::load(&bindings).0, Config::default(), "");
+    e.open(&path, Some(0)).unwrap();
+    let id = e.panes[0].file;
+    let exact = |e: &Editor| {
+        let f = &e.files[id];
+        let b = &f.doc.buffer;
+        let tokens = fiveed_syntax::Lexer::new(&b.bytes()).collect::<Vec<_>>();
+        code::indent_columns(
+            b,
+            &tokens,
+            b.line_count() - 1,
+            e.regular_indent.max(1),
+            e.tab,
+        )
+        .into_iter()
+        .map(|(cols, _)| cols)
+        .collect::<Vec<_>>()
+    };
+    let wait = |e: &mut Editor| {
+        for _ in 0..5000 {
+            e.refresh_indents();
+            e.poll_index();
+            if !e.files[id].indents_stale((e.regular_indent.max(1), e.tab)) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        panic!("no indents from the worker");
+    };
+    // The first drawing leaves the columns to the worker.
+    e.refresh_indents();
+    assert!(e.files[id].indents.is_none() && e.indexing());
+    wait(&mut e);
+    assert_eq!(e.files[id].indents.as_ref().unwrap().1, exact(&e));
+    // An edit keeps the old columns until the worker catches up.
+    e.insert(b"// new line\n");
+    let old = e.files[id].indents.as_ref().unwrap().0;
+    e.refresh_indents();
+    assert_eq!(e.files[id].indents.as_ref().unwrap().0, old);
+    assert!(e.indexing());
+    wait(&mut e);
+    assert_eq!(e.files[id].indents.as_ref().unwrap().1, exact(&e));
+    // New settings are computed with the new width.
+    e.regular_indent = 2;
+    e.refresh_indents();
+    assert!(e.indexing());
+    wait(&mut e);
+    assert_eq!(e.files[id].indents_for.0, 2);
+    assert_eq!(e.files[id].indents.as_ref().unwrap().1, exact(&e));
+    assert!(e.files[id].indents.as_ref().unwrap().1.contains(&2));
+}
+#[test]
 fn project_reprint_rewrites_through_the_open_buffer_and_keeps_links() {
     use std::fs;
     let dir = tempfile::tempdir().unwrap();
