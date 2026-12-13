@@ -26,7 +26,7 @@ The development binary reads the shipped assets from the checkout when they are 
 | Projects | Project discovery, matching, command approval, F keys, builds, command output and compiler jumps | Project rewriting, deeper host execution and process lifecycle checks |
 | Terminal | Linux PTYs, session selection, VT screen, scrollback, key routing, follow replay and shutdown | Terminal fixture parity, mouse reporting, tracking newly created files and multi-session layout |
 | Git | Background status, diffs, staging, commits, local branches, stashes and basic remote commands | History editing, graph, conflicts, advanced remote operations, submodules, worktrees and remaining confirmation and cancellation paths |
-| Hardening | Rust lint and dependency checks | Review all unsafe boundaries, long sessions, file safety and performance |
+| Hardening | Rust lint and dependency checks, paired benchmark run against C++ with stalls in large-file editing, reload and terminal polling fixed | Review all unsafe boundaries, long sessions, file safety, external reload read off the event thread and a final paired run on the release host |
 | Packaging | C++ release path unchanged | Test DEB, RPM, Flatpak and tarball before switching the installed executable |
 
 ## Editing
