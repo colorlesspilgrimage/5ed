@@ -4,7 +4,7 @@ mod diagnostics;
 mod jobs;
 pub use diagnostics::{Diagnostic, Severity};
 use fiveed_config::{Config, Value};
-pub use jobs::{Build, Job};
+pub use jobs::{Build, Job, STOP_GRACE, host_mode};
 use rustix::process::{getegid, geteuid};
 use std::{
     collections::HashMap,
