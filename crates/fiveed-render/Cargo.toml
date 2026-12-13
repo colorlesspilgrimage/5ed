@@ -10,3 +10,8 @@ publish.workspace = true
 glow.workspace = true
 freetype-rs = "0.38"
 bytemuck = "1"
+
+[features]
+# Build FreeType from source and link it statically, for packages that must run on
+# distributions older than freetype-sys's minimum system FreeType (2.13.2).
+bundled-freetype = ["freetype-rs/bundled"]

@@ -190,6 +190,8 @@ if(FIVEED_GUI AND FIVEED_EDITOR STREQUAL rust)
         message(FATAL_ERROR "Cargo.toml has no workspace version")
     endif()
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/Cargo.toml)
+    # Packages link FreeType statically: freetype-sys needs FreeType 2.13.2 or newer,
+    # which Ubuntu 22.04, Debian 12 and AlmaLinux 9 do not have.
     # Keep the cargo output in the build directory. Run from the source tree so that
     # rustup finds rust-toolchain.toml and cargo finds the workspace.
     set(FIVEED_RUST_TARGET_DIR ${CMAKE_BINARY_DIR}/cargo-target)
@@ -197,7 +199,7 @@ if(FIVEED_GUI AND FIVEED_EDITOR STREQUAL rust)
     add_custom_target(5ed_rust ALL
         COMMAND ${CMAKE_COMMAND} -E env CARGO_TARGET_DIR=${FIVEED_RUST_TARGET_DIR}
                 CARGO_PROFILE_RELEASE_STRIP=symbols
-                ${FIVEED_CARGO} build --release --locked -p fiveed-app
+                ${FIVEED_CARGO} build --release --locked -p fiveed-app --features bundled-freetype
         BYPRODUCTS ${FIVEED_RUST_BINARY}
         WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}
         COMMENT "Building the Rust editor with cargo"

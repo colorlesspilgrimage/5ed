@@ -54,8 +54,8 @@ deb_libs="libc6 libwayland-client0 libwayland-egl1 libwayland-cursor0 libxkbcomm
 rpm_libs="libwayland-client.so.0 libwayland-egl.so.1 libwayland-cursor.so.0 libxkbcommon.so.0 libfreetype.so.6 libEGL.so.1 libOpenGL.so.0"
 dlopened_libs=
 if [ "$editor" = rust ]; then
-    deb_libs="libc6 libwayland-client0 libwayland-egl1 libxkbcommon0 libfreetype6 libegl1"
-    rpm_libs="libwayland-client.so.0 libwayland-egl.so.1 libxkbcommon.so.0 libfreetype.so.6 libEGL.so.1"
+    deb_libs="libc6 libwayland-client0 libwayland-egl1 libxkbcommon0 libegl1"
+    rpm_libs="libwayland-client.so.0 libwayland-egl.so.1 libxkbcommon.so.0 libEGL.so.1"
     dlopened_libs="libwayland-client.so.0 libwayland-egl.so.1 libxkbcommon.so.0 libEGL.so.1"
 fi
 failures=0
