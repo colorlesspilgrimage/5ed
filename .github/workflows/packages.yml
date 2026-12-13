@@ -279,7 +279,7 @@ jobs:
         run: |
           dnf install -y dnf-plugins-core
           dnf config-manager --set-enabled crb
-          dnf install -y git gawk tar gzip curl gcc-c++ cmake make pkgconf-pkg-config rpm-build file \
+          dnf install -y git gawk tar gzip gcc-c++ cmake make pkgconf-pkg-config rpm-build file \
             freetype-devel wayland-devel libxkbcommon-devel mesa-libEGL-devel mesa-libGL-devel libglvnd-devel
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
