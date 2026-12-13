@@ -1,4 +1,6 @@
 #![forbid(unsafe_code)]
+mod bench;
+use bench::Bench;
 use fiveed_config::{ALT, Bindings, CONTROL, Paths, SHIFT, SUPER};
 use fiveed_platform::Display;
 use fiveed_render::Renderer;
@@ -27,6 +29,7 @@ struct Frame {
     display: Display,
 }
 struct App {
+    bench: Option<Bench>,
     frame: Option<Frame>,
     attrs: WindowAttributes,
     code: (PathBuf, u32),
@@ -35,6 +38,7 @@ struct App {
     mods: ModifiersState,
     mouse: (i32, i32),
     poll_at: Instant,
+    index_at: Instant,
     animate_at: Instant,
     last_input: Instant,
     focused: bool,
@@ -85,15 +89,19 @@ impl ApplicationHandler for App {
         }
     }
     fn about_to_wait(&mut self, events: &ActiveEventLoop) {
-        if Instant::now() >= self.poll_at {
-            if self.editor.poll()
-                && let Some(f) = &self.frame
-            {
-                f.display.window().request_redraw()
-            }
-            self.poll_at = Instant::now() + Duration::from_millis(250);
-        }
-        if (self.editor.poll_build() | self.editor.poll_agents() | self.editor.poll_git())
+        let start = self.bench.as_ref().map(|_| Instant::now());
+        let now = Instant::now();
+        let changed = if now >= self.poll_at {
+            self.poll_at = now + Duration::from_millis(250);
+            self.index_at = now + Duration::from_millis(8);
+            self.editor.poll()
+        } else if self.editor.indexing() && now >= self.index_at {
+            self.index_at = now + Duration::from_millis(8);
+            self.editor.poll_index()
+        } else {
+            false
+        };
+        if (changed | self.editor.poll_build() | self.editor.poll_agents() | self.editor.poll_git())
             && let Some(f) = &self.frame
         {
             f.display.window().request_redraw()
@@ -104,6 +112,9 @@ impl ApplicationHandler for App {
             } else {
                 self.poll_at
             };
+        if self.editor.indexing() {
+            deadline = deadline.min(self.index_at);
+        }
         if self.focused
             && let Some(period) = self.editor.animation_period(self.last_input.elapsed())
             && let Some(f) = &self.frame
@@ -115,12 +126,44 @@ impl ApplicationHandler for App {
             }
             deadline = deadline.min(self.animate_at)
         }
-        events.set_control_flow(ControlFlow::WaitUntil(deadline))
+        events.set_control_flow(ControlFlow::WaitUntil(deadline));
+        if let (Some(log), Some(start)) = (&mut self.bench, start) {
+            log.step(start);
+        }
     }
     fn window_event(&mut self, events: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+        let start = self.bench.as_ref().map(|_| Instant::now());
+        if matches!(event, WindowEvent::RedrawRequested) {
+            let Some(f) = &mut self.frame else { return };
+            let size = f.display.window().inner_size();
+            if size.width == 0 || size.height == 0 {
+                return;
+            }
+            self.editor
+                .draw(&mut f.renderer, size.width as i32, size.height as i32);
+            if let (Some(log), Some(start)) = (&mut self.bench, start) {
+                log.step(start);
+            }
+            let render = self.bench.as_ref().map(|_| Instant::now());
+            f.renderer.finish();
+            if let Err(e) = f.display.present() {
+                self.error = Some(e.to_string());
+                events.exit()
+            } else if let (Some(log), Some(render)) = (&mut self.bench, render) {
+                log.presented(render);
+            }
+        } else {
+            self.handle_event(events, event);
+            if let (Some(log), Some(start)) = (&mut self.bench, start) {
+                log.step(start);
+            }
+        }
+    }
+}
+impl App {
+    fn handle_event(&mut self, events: &ActiveEventLoop, event: WindowEvent) {
         let Some(f) = &mut self.frame else { return };
         let window = f.display.window();
-        let size = window.inner_size();
         if matches!(
             event,
             WindowEvent::KeyboardInput { .. }
@@ -136,18 +179,6 @@ impl ApplicationHandler for App {
             WindowEvent::Focused(true) => self.focused = true,
             WindowEvent::CloseRequested => self.editor.close(),
             WindowEvent::Resized(_) => f.display.resize(),
-            WindowEvent::RedrawRequested => {
-                if size.width == 0 || size.height == 0 {
-                    return;
-                }
-                self.editor
-                    .draw(&mut f.renderer, size.width as i32, size.height as i32);
-                if let Err(e) = f.display.present() {
-                    self.error = Some(e.to_string());
-                    events.exit()
-                }
-                return;
-            }
             WindowEvent::CursorMoved { position, .. } => {
                 self.mouse = (position.x as i32, position.y as i32);
                 if self.editor.drag(
@@ -259,6 +290,7 @@ impl ApplicationHandler for App {
 }
 
 fn run() -> Result<()> {
+    let bench = Bench::from_env();
     let mut files = Vec::new();
     let mut args = env::args_os().skip(1);
     let mut attrs = Window::default_attributes().with_inner_size(PhysicalSize::new(1100, 720));
@@ -364,6 +396,7 @@ fn run() -> Result<()> {
     }
     let events = EventLoop::builder().with_wayland().build()?;
     let mut app = App {
+        bench,
         frame: None,
         attrs,
         code,
@@ -372,12 +405,16 @@ fn run() -> Result<()> {
         mods: ModifiersState::empty(),
         mouse: (0, 0),
         poll_at: Instant::now(),
+        index_at: Instant::now(),
         animate_at: Instant::now(),
         last_input: Instant::now(),
         focused: true,
         error: None,
     };
     events.run_app(&mut app)?;
+    if let Some(log) = app.bench {
+        log.save()?;
+    }
     if let Some(e) = app.error {
         return Err(e.into());
     }

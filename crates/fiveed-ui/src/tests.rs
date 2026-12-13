@@ -672,3 +672,30 @@ fn ending_commands_apply_on_save_and_control_newlines() {
     e.run(SaveAllDirtyBuffers).unwrap();
     assert_eq!(std::fs::read(&path).unwrap(), b"\nfirst\nsecond\n");
 }
+
+#[test]
+fn background_index_drains_without_waiting_for_file_checks_or_redrawing() {
+    let mut e = editor(b"");
+    for i in 0..24 {
+        let mut f = File::new(Document::scratch(), "code", false);
+        f.doc.buffer = Buffer::new(format!("struct Item{i} {{}};").into_bytes());
+        f.code = true;
+        e.files.push(f);
+    }
+    assert!(!e.poll());
+    assert!(e.indexing());
+    for _ in 0..500 {
+        if !e.indexing() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        assert!(!e.poll_index());
+    }
+    assert!(!e.indexing());
+    assert!(
+        e.files[2..]
+            .iter()
+            .all(|f| f.indexed == Some(f.doc.buffer.revision()))
+    );
+    assert_eq!(e.files[25].syntax.symbols[0].name, b"Item23");
+}
