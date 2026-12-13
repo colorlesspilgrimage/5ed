@@ -769,3 +769,44 @@ fn file_zoom_is_independent_and_pointer_hits_use_pane_metrics() {
     e.run(ToggleFpsMeter).unwrap();
     assert!(e.animation_period(std::time::Duration::ZERO).is_none());
 }
+#[test]
+fn project_reprint_rewrites_through_the_open_buffer_and_keeps_links() {
+    use std::fs;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let real = root.join("kept.5ed");
+    let path = root.join("project.5ed");
+    fs::write(
+        &real,
+        "version(2);\n// dropped\nproject_name = \"r\";\npatterns = { \"*.5ed\" };\n\
+         load_paths = { .linux = { { .path = \".\", .relative = true } } };\n\
+         commands = { .hi = { .linux = \"printf hi\", .out = \"*hi*\" } };\n",
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(&real, &path).unwrap();
+    let mut e = editor(b"");
+    let err = e.run(ProjectReprint).unwrap_err();
+    assert_eq!(err.to_string(), "Load a project first");
+    e.load_project(root).unwrap();
+    e.run(ProjectReprint).unwrap();
+    let text = fs::read_to_string(&real).unwrap();
+    assert!(text.starts_with("version(2);\nproject_name = \"r\";\n") && !text.contains("dropped"));
+    assert!(fs::symlink_metadata(&path).unwrap().is_symlink());
+    let open = e
+        .files
+        .iter()
+        .find(|f| f.doc.path() == Some(&path))
+        .unwrap();
+    assert_eq!(open.doc.buffer.bytes().as_ref(), text.as_bytes());
+    // Commands still run after the rewrite without a reload.
+    let project = e.build.project.as_mut().unwrap();
+    project.approve();
+    assert!(project.command("hi").is_ok());
+    // A second rewrite is a no-op and an external edit is never overwritten.
+    e.run(ProjectReprint).unwrap();
+    assert_eq!(fs::read_to_string(&real).unwrap(), text);
+    fs::write(&real, "version(2);\n// mine\n").unwrap();
+    let err = e.run(ProjectReprint).unwrap_err();
+    assert_eq!(err.to_string(), "Project file changed. Reload the project.");
+    assert_eq!(fs::read_to_string(&real).unwrap(), "version(2);\n// mine\n");
+}

@@ -23,7 +23,7 @@ The development binary reads the shipped assets from the checkout when they are 
 | Platform | Native Wayland, EGL, OpenGL 3.3, text input, mouse positioning, FreeType glyph atlas, Wayland text clipboard | Clipboard timeouts and collection mode, scaling, decorations and full shader compatibility checks |
 | UI | Resizable nested panes, per-buffer zoom, scrollbars, FPS display, notepad-like mode, theme selection, live reload, UI and post shaders, file and status bars, prompts, command list, word and line editing, query replace and keyboard macros | Wrapping, menus, remaining theme styles, cursor animation and remaining commands |
 | Syntax | C/C++ lexer with all 15 reference digests, asynchronous highlighting, definition and declaration lists, cross-buffer search and sticky jumps | Full code index, complex indentation and navigation parity |
-| Projects | Project discovery, matching, command approval, F keys, builds, command output and compiler jumps | Project rewriting, deeper host execution and process lifecycle checks |
+| Projects | Project discovery, matching, command approval, F keys, builds, command output, compiler jumps and project rewriting | Deeper host execution and process lifecycle checks |
 | Terminal | Linux PTYs, session selection, VT screen, scrollback, key routing, follow replay and shutdown | Terminal fixture parity, mouse reporting, tracking newly created files and multi-session layout |
 | Git | Background status, diffs, staging, commits, local branches, stashes and basic remote commands | History editing, graph, conflicts, advanced remote operations, submodules, worktrees and remaining confirmation and cancellation paths |
 | Hardening | Rust lint and dependency checks | Review all unsafe boundaries, long sessions, file safety and performance |
@@ -68,6 +68,8 @@ Use `Alt+X` and `theme_lister` to filter loaded themes and inspect color swatche
 ## Projects and builds
 
 Use `Alt+X` and `load_project` to discover a version-2 project. The first project command prompts for approval. Press Y to allow commands from that project until it is reloaded. Use `Alt+Shift+X` to select a command or use the project's F keys. Use `Alt+M` for an independent build script or Makefile search. `Alt+Shift+M` jumps to the first diagnostic, and `Alt+N` and `Alt+Shift+N` step through diagnostics. The development build stops a runaway command after 64 MiB of captured output or roughly one million lines.
+
+Run `project_reprint` to rewrite the loaded `project.5ed` in the latest project-file version through its buffer, so the change can be undone. Comments, unknown keys and other platforms' entries are dropped. The rewrite follows your own link to the real file and refuses a file that changed since it was loaded, a link owned by another user and a file or folder that other users can change.
 
 The command list shares the existing metadata during migration. A listed command can still be unavailable. Unported actions display an explicit message. Tracking a command and implementing its behavior are separate checks.
 

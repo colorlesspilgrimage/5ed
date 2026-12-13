@@ -2,9 +2,11 @@
 #![forbid(unsafe_code)]
 mod diagnostics;
 mod jobs;
+mod reprint;
 pub use diagnostics::{Diagnostic, Severity};
 use fiveed_config::{Config, Value};
 pub use jobs::{Build, Job};
+pub use reprint::VERSION;
 use rustix::process::{getegid, geteuid};
 use std::{
     collections::HashMap,
@@ -20,26 +22,47 @@ fn trusted_owner(m: &Metadata) -> bool {
 fn trusted_writers(m: &Metadata) -> bool {
     m.mode() & 0o002 == 0 && (m.mode() & 0o020 == 0 || m.gid() == getegid().as_raw())
 }
-fn trusted(path: &Path) -> io::Result<()> {
-    let link = fs::symlink_metadata(path)?;
-    let file = fs::metadata(path)?;
-    let parent = fs::metadata(
-        path.parent()
-            .ok_or_else(|| Error::other("missing directory"))?,
-    )?;
-    if !file.is_file()
-        || !trusted_owner(&link)
-        || !trusted_owner(&file)
-        || !trusted_owner(&parent)
-        || !trusted_writers(&file)
-        || (parent.mode() & 0o1000 == 0 && !trusted_writers(&parent))
-    {
-        return Err(Error::new(
-            ErrorKind::PermissionDenied,
-            format!("Ignoring untrusted file {}", path.display()),
-        ));
+/// Why a project file or build script must not be used, matching the
+/// reference editor's wording. A link may point elsewhere, but the link,
+/// its target and the target's folder must belong to you or root.
+fn untrusted_reason(path: &Path) -> Option<&'static str> {
+    let Ok(link) = fs::symlink_metadata(path) else {
+        return Some("it cannot be read");
+    };
+    if link.is_symlink() && !trusted_owner(&link) {
+        return Some("it is a link owned by another user");
     }
-    Ok(())
+    let Ok(file) = fs::metadata(path) else {
+        return Some("it cannot be read");
+    };
+    if !file.is_file() {
+        return Some("it is not a regular file");
+    }
+    if !trusted_owner(&file) {
+        return Some("it is owned by another user");
+    }
+    if !trusted_writers(&file) {
+        return Some("other users can change it");
+    }
+    let Some(Ok(parent)) = path.parent().map(fs::metadata) else {
+        return Some("its folder cannot be read");
+    };
+    if !trusted_owner(&parent) {
+        return Some("its folder is owned by another user");
+    }
+    if parent.mode() & 0o1000 == 0 && !trusted_writers(&parent) {
+        return Some("other users can replace it");
+    }
+    None
+}
+fn trusted(path: &Path) -> io::Result<()> {
+    match untrusted_reason(path) {
+        None => Ok(()),
+        Some(reason) => Err(Error::new(
+            ErrorKind::PermissionDenied,
+            format!("Ignoring untrusted file {}: {reason}", path.display()),
+        )),
+    }
 }
 
 fn discover(from: &Path, name: &str) -> io::Result<Option<PathBuf>> {
@@ -205,6 +228,31 @@ impl Project {
     pub fn approve(&mut self) {
         self.approved = true
     }
+    pub fn path(&self) -> PathBuf {
+        self.root.join("project.5ed")
+    }
+    /// The loaded project in the latest project-file version. Refuses when
+    /// the file is no longer trusted or no longer matches what was loaded,
+    /// so external edits are never overwritten.
+    pub fn reprint(&self) -> io::Result<String> {
+        let path = self.path();
+        if let Some(reason) = untrusted_reason(&path) {
+            return Err(Error::new(
+                ErrorKind::PermissionDenied,
+                format!("Not rewriting {}: {reason}.", path.display()),
+            ));
+        }
+        if fs::read_to_string(&path)? != self.source {
+            return Err(Error::other("Project file changed. Reload the project."));
+        }
+        let config = Config::parse(&self.source).map_err(Error::other)?;
+        Ok(reprint::print(&config))
+    }
+    /// Record that the project file now holds `text`, the output of
+    /// [`Project::reprint`]. The commands and keys it describes are unchanged.
+    pub fn rewritten(&mut self, text: String) {
+        self.source = text
+    }
     pub fn command(&self, name: &str) -> io::Result<Build> {
         if !self.approved {
             return Err(Error::new(
@@ -212,7 +260,7 @@ impl Project {
                 "Project commands need approval",
             ));
         }
-        let path = self.root.join("project.5ed");
+        let path = self.path();
         trusted(&path)?;
         if fs::read_to_string(path)? != self.source {
             return Err(Error::other("Project file changed. Reload the project."));

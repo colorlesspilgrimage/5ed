@@ -52,6 +52,43 @@ impl Editor {
         self.build.project = Some(project);
         Ok(())
     }
+    /// Rewrite project.5ed in the latest project-file version through its
+    /// buffer, so an open copy stays in sync and the change can be undone.
+    /// Saving follows your own link to the real file.
+    pub(super) fn reprint_project(&mut self) -> io::Result<()> {
+        let project = self
+            .build
+            .project
+            .as_ref()
+            .ok_or_else(|| io::Error::other("Load a project first"))?;
+        let (path, text) = (project.path(), project.reprint()?);
+        self.open(&path, None)?;
+        let path = std::path::absolute(&path)?;
+        let f = self
+            .files
+            .iter_mut()
+            .find(|f| f.doc.path() == Some(&path))
+            .ok_or_else(|| io::Error::other("Could not open the project file"))?;
+        if f.doc.buffer.bytes() != text.as_bytes() {
+            let range = 0..f.doc.buffer.len();
+            f.doc
+                .buffer
+                .edit(
+                    &[Edit {
+                        range,
+                        text: text.as_bytes(),
+                    }],
+                    &mut f.views,
+                )
+                .map_err(io::Error::other)?;
+            f.doc.save()?;
+        }
+        self.message = format!("Reprinted {}", path.display());
+        if let Some(project) = self.build.project.as_mut() {
+            project.rewritten(text)
+        }
+        Ok(())
+    }
     pub(super) fn save_all(&mut self) -> io::Result<()> {
         for f in &mut self.files {
             if !f.readonly && f.doc.buffer.is_dirty() && f.doc.path().is_some() {
