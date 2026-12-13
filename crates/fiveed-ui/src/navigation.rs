@@ -243,6 +243,7 @@ impl Editor {
             let other = self.other()?;
             self.show(other, slot);
             self.panes[other].top = 0;
+            self.panes[other].sub = 0;
             self.panes[other].left = 0
         }
         Ok(())

@@ -59,7 +59,7 @@ impl Editor {
         let mark_color = self.theme.color("defcolor_mark", 0).unwrap_or(accent);
         let at_cursor = self.theme.color("defcolor_at_cursor", 0).unwrap_or(back);
         let cursor_style = cursor::Style::new(&self.theme);
-        let shape = cursor_style.shape;
+        let cursor_shape = cursor_style.shape;
         let style = |name: &str, default: u32| {
             self.theme
                 .number(&format!("style_{name}"))
@@ -114,7 +114,7 @@ impl Editor {
         let area = Rect::new(0, 43, w, (footer - build_height - 43).max(0));
         self.layout.arrange(&mut self.panes, area);
         r.rect(area, margin);
-        let follow = self.agents.destination();
+        let follow = self.agents.destination(self.panes.len());
         let colors = [
             (Category::Comment, "defcolor_comment"),
             (Category::LiteralString, "defcolor_str_constant"),
@@ -128,6 +128,8 @@ impl Editor {
         let mut bars = vec![];
         self.cursors.frame(self.panes.len());
         let query_height = self.query_bar_height(r);
+        let ghost = self.theme.number("defcolor_ghost_character").unwrap_or(dim);
+        self.refresh_indents();
         for (i, pane) in self.panes.iter_mut().enumerate() {
             let size = self.files[pane.file].font_size.unwrap_or(self.font_size);
             if let Err(e) = r.code_size(size) {
@@ -148,15 +150,13 @@ impl Editor {
             }
             let f = &self.files[pane.file];
             let replay = self.replay.as_ref().filter(|r| {
-                i == follow && r.file == pane.file && r.revision == f.doc.buffer.revision()
+                Some(i) == follow && r.file == pane.file && r.revision == f.doc.buffer.revision()
             });
             let b = replay.map_or(&f.doc.buffer, |r| &r.image);
             let v = replay.map_or(f.views[i], |r| View {
                 cursor: r.cursor,
                 mark: None,
             });
-            let row = b.row(v.cursor);
-            let col = column(b, b.start(row), v.cursor, self.tab);
             let offset = gutter(self.numbers, b, r.cell);
             let track = if pane.show_scrollbar {
                 layout::TRACK
@@ -168,25 +168,61 @@ impl Editor {
                 self.cols = cols;
                 self.rows = rows;
             }
-            if !pane.scrolled {
-                keep_visible(&mut pane.top, row, rows);
+            pane.cols = cols;
+            let wrapping = f.wraps(self.wrap_code, self.wrap_output);
+            let shape = if replay.is_some() {
+                wrap::Shape {
+                    b,
+                    tab: self.tab,
+                    width: wrapping.then_some(cols.max(2)),
+                    indents: None,
+                    tokens: &[],
+                    regular: self.regular_indent,
+                }
             } else {
-                pane.top = pane.top.min(b.line_count() - 1)
+                f.shape(wrapping, cols, self.tab, self.regular_indent)
+            };
+            let (row, sub, visual_col) = shape.locate(v.cursor);
+            let col = column(b, b.start(row), v.cursor, self.tab);
+            let mut first = (pane.top.min(b.line_count() - 1), 0);
+            first.1 = pane.sub.min(shape.rows(first.0).len() - 1);
+            if !pane.scrolled {
+                shape.keep_visible(&mut first, row, sub, rows);
             }
-            keep_visible(&mut pane.left, col, cols);
+            (pane.top, pane.sub) = first;
+            if wrapping {
+                pane.left = 0
+            } else {
+                keep_visible(&mut pane.left, visual_col, cols);
+            }
+            let mut visual = Vec::with_capacity(rows);
+            let (mut n, mut skip) = first;
+            while visual.len() < rows && n < b.line_count() {
+                let line_rows = shape.rows(n);
+                for (k, row) in line_rows.into_iter().enumerate().skip(skip) {
+                    if visual.len() == rows {
+                        break;
+                    }
+                    visual.push((n, k, row));
+                }
+                n += 1;
+                skip = 0;
+            }
+            let index_of = |line: usize| visual.partition_point(|(l, _, _)| *l < line);
             r.clip = Rect::new(x, top, width - 1, area.h - 1);
             r.rect(r.clip, back);
             if !pane.hide_bar {
                 r.rect(Rect::new(x, top, width, 36), margin);
                 r.rect(Rect::new(x, top + 1, width, 34), bar);
             }
-            if i == self.agents.pane && self.agents.current().is_some() {
+            if self.agents.session(i).is_some() {
                 r.rect(Rect::new(x, bottom, width, 28), bar);
                 if deck {
                     bars.push((i, area, pane.hide_bar, None));
                 }
                 agents::draw(
                     &mut self.agents,
+                    i,
                     r,
                     Rect::new(x + 8, content_y, width - 16, bottom - content_y),
                     active,
@@ -218,7 +254,7 @@ impl Editor {
                     r.text(x + 10, bottom + 5, "5ED", back, true);
                 }
 
-                if i == follow
+                if Some(i) == follow
                     && let Some((name, _)) = &self.agents.activity
                 {
                     r.text(x + 85, bottom + 5, name, pop, true);
@@ -255,8 +291,8 @@ impl Editor {
                         && self.highlight_scopes
                         && let Some(color) = self.theme.color("defcolor_back_cycle", depth)
                     {
-                        let first = b.row(nest.open).saturating_sub(pane.top).min(rows);
-                        let after = (b.row(end) + 1).saturating_sub(pane.top).min(rows);
+                        let first = index_of(b.row(nest.open));
+                        let after = index_of(b.row(end) + 1);
                         r.rect(
                             Rect::new(
                                 x + offset,
@@ -288,8 +324,9 @@ impl Editor {
                 for hit in &self.files[slot].list.hits {
                     if hit.target == Some(pane.file)
                         && let Some(anchor) = &hit.anchor
-                        && let Some(n) = b.row(anchor.offset()).checked_sub(pane.top)
-                        && n < rows
+                        && let line = b.row(anchor.offset())
+                        && let n = index_of(line)
+                        && visual.get(n).is_some_and(|(l, _, _)| *l == line)
                     {
                         markers[n].get_or_insert(hit.severity);
                     }
@@ -297,26 +334,36 @@ impl Editor {
             }
             // The cursor line and the active cursor go under all text, so a moving cursor never
             // hides a character.
-            if let Some(n) = row.checked_sub(pane.top).filter(|&n| n < rows) {
-                let y = content_y + n as i32 * r.height;
-                if active && self.highlight_line {
-                    r.rect(
-                        Rect::new(x + offset, y, width - offset, r.height),
-                        self.theme
-                            .number("defcolor_highlight_cursor_line")
-                            .unwrap_or(bar),
-                    )
-                }
-                if active && !self.notepad && (pane.left..pane.left + cols).contains(&col) {
-                    let left = x + offset + (col - pane.left) as i32 * r.cell;
-                    let cell = Rect::new(left, y, r.cell, r.height);
-                    let place = (i, v.cursor);
-                    (self.cursors).draw(r, cursor_style, place, cell, (cursor_color, rounding));
+            if active && self.highlight_line {
+                for (visible, &(n, _, _)) in visual.iter().enumerate() {
+                    if n == row {
+                        r.rect(
+                            Rect::new(
+                                x + offset,
+                                content_y + visible as i32 * r.height,
+                                width - offset,
+                                r.height,
+                            ),
+                            self.theme
+                                .number("defcolor_highlight_cursor_line")
+                                .unwrap_or(bar),
+                        )
+                    }
                 }
             }
-            for (visible, n) in (pane.top..b.line_count()).take(rows).enumerate() {
+            if active
+                && !self.notepad
+                && let Some(n) = visual.iter().position(|&(l, k, _)| l == row && k == sub)
+                && (pane.left..pane.left + cols).contains(&visual_col)
+            {
+                let left = x + offset + (visual_col - pane.left) as i32 * r.cell;
+                let cell = Rect::new(left, content_y + n as i32 * r.height, r.cell, r.height);
+                let place = (i, v.cursor);
+                (self.cursors).draw(r, cursor_style, place, cell, (cursor_color, rounding));
+            }
+            for (visible, &(n, k, vrow)) in visual.iter().enumerate() {
                 let y = content_y + visible as i32 * r.height;
-                if self.numbers {
+                if self.numbers && k == 0 {
                     let number = (n + 1).to_string();
                     r.text(
                         x + offset - 17 - number.len() as i32 * r.cell,
@@ -338,17 +385,37 @@ impl Editor {
                     };
                     r.rect(Rect::new(x + 2, y, 4, r.height), color);
                 }
-                let line = b.line(n);
-                let mut token = f.syntax.tokens.partition_point(|t| t.end <= line.start);
-                let mut pos = position(b, n, pane.left, self.tab);
-                let mut at = column(b, line.start, pos, self.tab);
-                // A shorter adjacent row can end before the horizontal viewport.
-                if at < pane.left {
-                    continue;
+                if self.numbers && k > 0 {
+                    r.rect(Rect::new(x + offset - 10, y, 1, r.height), margin);
                 }
-                while at < pane.left + cols {
+                if vrow.wrapped && cols > 1 {
+                    r.text(
+                        x + offset + (cols - 1) as i32 * r.cell,
+                        y,
+                        "\\",
+                        ghost,
+                        false,
+                    );
+                }
+                let mut token = f.syntax.tokens.partition_point(|t| t.end <= vrow.skip);
+                // Blanks hidden by virtual indentation draw at the first cell.
+                let hidden = vrow.start..vrow.skip;
+                for (pos, at) in shape.cells(&vrow) {
+                    if pos == vrow.end && vrow.wrapped {
+                        break;
+                    }
+                    if at < pane.left {
+                        continue;
+                    }
+                    if at >= pane.left + cols {
+                        break;
+                    }
                     let left = x + offset + (at - pane.left) as i32 * r.cell;
-                    let cursor = pos == v.cursor;
+                    let at_first = pos == vrow.skip;
+                    let cursor = pos == v.cursor || (at_first && hidden.contains(&v.cursor));
+                    let marked = v
+                        .mark
+                        .is_some_and(|m| m == pos || (at_first && hidden.contains(&m)));
                     let selected = v.selection().is_some_and(|s| s.contains(&pos));
                     if self.notepad {
                         if selected {
@@ -361,7 +428,7 @@ impl Editor {
                         // As 5ed: the mark and an inactive cursor are outlines and the range
                         // between cursor and mark is not filled.
                         let cell = Rect::new(left, y, r.cell, r.height);
-                        if v.mark == Some(pos) {
+                        if marked {
                             r.outline(cell, mark_color, rounding, stroke)
                         }
                         if cursor && !active {
@@ -371,16 +438,14 @@ impl Editor {
                     if cursor && let Some(rp) = replay {
                         r.text(left + 12, y, &rp.name, pop, true);
                     }
-                    if pos >= line.end {
+                    if pos >= vrow.end {
                         break;
                     }
                     let next = b.next(pos);
                     if b.byte(pos) == Some(b'\t') {
-                        let span = self.tab - at % self.tab;
                         if f.whitespace {
                             r.text(left, y, "→", dim, false);
                         }
-                        at += span
                     } else {
                         let mut foreground = ink;
                         if replay.is_none() && f.indexed == Some(b.revision()) {
@@ -408,19 +473,17 @@ impl Editor {
                             glyph,
                             if self.notepad && selected {
                                 selected_ink
-                            } else if active && cursor && !self.notepad && shape == 0 {
+                            } else if active && cursor && !self.notepad && cursor_shape == 0 {
                                 at_cursor
                             } else {
                                 foreground
                             },
                             false,
                         );
-                        at += 1;
                     }
                     if replay.is_some_and(|r| r.deleting(pos)) {
                         r.rect(Rect::new(left, y + r.height / 2, r.cell, 1), 0xffff7c78)
                     }
-                    pos = next;
                 }
             }
         }
@@ -434,7 +497,7 @@ impl Editor {
                 self.draw_file_bar(r, i, Rect::new(area.x, area.y, area.w, 36), active);
             }
             if let Some(position) = position {
-                let activity = self.agents.activity.as_ref().filter(|_| i == follow);
+                let activity = self.agents.activity.as_ref().filter(|_| Some(i) == follow);
                 self.draw_status_bar(
                     r,
                     Rect::new(area.x, area.y + area.h - 28, area.w, 28),

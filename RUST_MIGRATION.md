@@ -24,7 +24,7 @@ The development binary reads the shipped assets from the checkout when they are 
 | UI | Resizable nested panes, per-buffer zoom, scrollbars, FPS display, notepad-like mode, theme selection, live reload, UI and post shaders, cursor and mark styles, cursor animation, Command Deck title strip, file and status bars and key hints, prompts, Command Deck listers and query bars in the active panel, command list, word and line editing, query replace and keyboard macros | Wrapping, the file lister's directory listing, remaining theme styles and remaining commands |
 | Syntax | C/C++ lexer with all 15 reference digests, asynchronous highlighting, definition and declaration lists, cross-buffer search and sticky jumps | Full code index, complex indentation and navigation parity |
 | Projects | Project discovery, matching, command approval, F keys, builds, command output and compiler jumps | Project rewriting, deeper host execution and process lifecycle checks |
-| Terminal | Linux PTYs, session selection, VT screen, scrollback, key routing, follow replay and shutdown | Terminal fixture parity, mouse reporting, tracking newly created files and multi-session layout |
+| Terminal | Linux PTYs, one pane per session, VT screen, scrollback, key routing, mouse reporting, follow replay, opening newly created files and shutdown | Mouse text selection and the remaining C++ fixture (fuzz) cases |
 | Git | Background status, diffs, staging, commits, local branches, stashes and basic remote commands | History editing, graph, conflicts, advanced remote operations, submodules, worktrees and remaining confirmation and cancellation paths |
 | Hardening | Rust lint and dependency checks | Review all unsafe boundaries, long sessions, file safety and performance |
 | Packaging | C++ release path unchanged | Test DEB, RPM, Flatpak and tarball before switching the installed executable |
@@ -48,6 +48,10 @@ Run `open_all_code` or `open_all_code_recursive` to open files matching `treat_a
 Use `set_eol_mode_to_lf` or `set_eol_mode_to_crlf` to choose how Return and snippets insert newlines. Saving then normalizes all line endings in one undoable step, including removal of lone carriage returns. `set_eol_mode_to_binary` keeps bytes unchanged. `set_eol_mode_from_contents` uses the reference editor’s 8 KiB sample and treats NUL and lone carriage returns as binary. Until a mode is selected, the development build keeps existing line endings on disk and detects how to insert new lines.
 
 The desktop clipboard is read on paste. Ctrl+Shift+V in the editor cycles the previous paste through recent clipboard text. The history keeps up to 64 entries and 16 MiB, always retaining the latest entry. A clipboard owner that never supplies data can still stall a paste. Collection mode and paste indentation remain to be ported.
+
+## Wrapping and virtual whitespace
+
+Code wraps by default (`enable_code_wrapping`), other text always wraps, and `*output*` buffers follow `enable_output_wrapping`. `toggle_line_wrap` changes the current buffer. A broken row ends in a ghost `\` and prefers a break after assignments, commas, logical operators and statement ends. With `enable_virtual_whitespace` (`toggle_virtual_whitespace` flips it for all files), a code line's leading blanks take no space and the text starts at the column the auto-indenter would choose. Saving a code file with `automatically_indent_text_on_save` reindents it. Typing layout punctuation or Return in code reindents the touched lines. The break scoring does not yet use nesting depth, so continuation rows of long calls can differ from the reference editor.
 
 ## Code commands
 
@@ -73,9 +77,11 @@ The command list shares the existing metadata during migration. A listed command
 
 ## Terminal and agent panes
 
-Use `Alt+A` to run a configured agent. The Rust build reads agent definitions from the startup configuration. The active session occupies the next pane and other sessions remain available in the picker. `Ctrl+,` switches focus, `Ctrl+Shift+F` toggles follow mode, and `Ctrl+Shift+W` ends the current session. Ctrl+Shift+C copies the screen to the Wayland clipboard and Ctrl+Shift+V pastes text into the terminal.
+Use `Alt+A` to run a configured agent. The Rust build reads agent definitions from the startup configuration. Each session gets its own pane, split to the right of the active pane, so several agents are visible at once. Opening a session that is already shown focuses its pane. A session whose pane was closed keeps running and returns in a new pane when opened again. At most eight sessions run at once. `Ctrl+,` switches focus, `Ctrl+Shift+F` toggles follow mode, and `Ctrl+Shift+W` ends the focused session and closes its pane. Ctrl+Shift+C copies the screen to the Wayland clipboard and Ctrl+Shift+V pastes text into the terminal.
 
-The PTY feeds the Rust `vt100` parser. Follow mode tracks already open files under a running agent’s working directory. Attribution uses the most recent output and is approximate. The real buffer reloads in one undoable edit. A disposable copy replays changes of up to 64 KiB in buffers of up to 1 MiB when the changed bytes are UTF-8. Other reloads skip playback.
+The PTY feeds a Rust port of the C++ terminal emulator. It runs the C++ test cases and recorded program streams from `src/base/tests`, so both implementations share one golden file and the tmux-checked streams. A program that asks for the mouse gets clicks, drags, releases and wheel steps in the classic, UTF-8, urxvt and SGR encodings; hold Shift to bypass it. Mouse text selection is not ported yet. Follow mode tracks already open files under a running agent’s working directory. Attribution uses the most recent output and is approximate. The real buffer reloads in one undoable edit. A disposable copy replays changes of up to 64 KiB in buffers of up to 1 MiB when the changed bytes are UTF-8. Other reloads skip playback.
+
+Set `agent_open_touched_files = true` to open text files that an agent finishes writing or moves into place under its working directory. Dot directories, `node_modules` and `__pycache__` are not watched, and at most 4096 directories are. Only regular files up to 2 MiB with no NUL byte in the first 8 KiB open, and names starting with `.` or ending with `~` are skipped. A file opens as a buffer without taking a pane, and `*messages*` names it. Each session opens at most 32 files and never reopens one it opened before. With follow mode on, the editor pane shows the new file at its start without playback.
 
 ## Git panel
 

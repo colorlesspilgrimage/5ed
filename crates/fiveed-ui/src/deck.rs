@@ -235,7 +235,7 @@ impl Editor {
             right -= gap;
         }
         r.clip = Rect::new(bar.x, bar.y, (right - bar.x).max(0), bar.h).intersect(saved);
-        let terminal = self.agents.current().filter(|_| pane == self.agents.pane);
+        let terminal = self.agents.session(pane);
         let agent = terminal.is_some();
         let name = terminal.map_or(file.label.as_str(), |t| t.name.as_str());
         let mut x = bar.x + gap;
