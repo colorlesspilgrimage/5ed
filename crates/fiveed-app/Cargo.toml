@@ -17,3 +17,6 @@ winit.workspace = true
 [[bin]]
 name = "5ed-rs"
 path = "src/main.rs"
+
+[features]
+bundled-freetype = ["fiveed-render/bundled-freetype"]

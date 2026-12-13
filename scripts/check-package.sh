@@ -2,21 +2,62 @@
 set -uo pipefail
 
 usage() {
-    echo "usage: scripts/check-package.sh [--install] <5ed .deb, .rpm or .tar.gz>" >&2
+    echo "usage: scripts/check-package.sh [--editor cpp|rust] [--install] <5ed .deb, .rpm or .tar.gz>" >&2
+    echo "       FIVEED_EDITOR=rust selects the Rust editor too. The default is cpp." >&2
     exit 2
 }
+editor=${FIVEED_EDITOR:-cpp}
 install=0
-if [ "${1:-}" = --install ]; then
-    install=1
-    shift
-fi
+while [ $# -gt 0 ]; do
+    case $1 in
+        --install)
+            install=1
+            shift
+            ;;
+        --editor)
+            [ $# -ge 2 ] || usage
+            editor=$2
+            shift 2
+            ;;
+        --editor=*)
+            editor=${1#--editor=}
+            shift
+            ;;
+        *)
+            break
+            ;;
+    esac
+done
+[ "$editor" = cpp ] || [ "$editor" = rust ] || usage
 [ $# -eq 1 ] || usage
 package=$(cd -- "$(dirname -- "$1")" && pwd)/$(basename -- "$1")
 [ -f "$package" ] || usage
 
 root=$(cd -- "$(dirname -- "$0")/.." && pwd)
 app_id=$(sed -n 's/^#define APP_ID "\(.*\)"$/\1/p' "$root/src/base/5ed_version.h")
-version=$(awk '/^#define (MAJOR|MINOR|PATCH) /{ v = v (v == "" ? "" : ".") $3 } END { print v }' "$root/src/base/5ed_version.h")
+# $version is what --version prints and what the tarball directory uses. $pkg_version is the
+# deb and rpm metadata form: the Rust workspace version 2.0.0-dev becomes 2.0.0~dev there.
+if [ "$editor" = rust ]; then
+    version=$(sed -n 's/^version = "\([0-9][0-9.]*\(-[0-9A-Za-z.]*\)\{0,1\}\)"$/\1/p' "$root/Cargo.toml" | head -n 1)
+else
+    version=$(awk '/^#define (MAJOR|MINOR|PATCH) /{ v = v (v == "" ? "" : ".") $3 } END { print v }' "$root/src/base/5ed_version.h")
+fi
+if [ -z "$version" ]; then
+    echo "FAIL: cannot read the expected version" >&2
+    exit 2
+fi
+pkg_version=${version//-/\~}
+# Libraries the packages must name. The Rust editor opens the Wayland, xkbcommon and EGL libraries
+# with dlopen, so neither shlibdeps nor rpm sees them and the packages list them by hand. It loads
+# OpenGL through EGL and reads cursor themes itself, so it needs no libOpenGL or libwayland-cursor.
+deb_libs="libc6 libwayland-client0 libwayland-egl1 libwayland-cursor0 libxkbcommon0 libfreetype6 libegl1 libopengl0"
+rpm_libs="libwayland-client.so.0 libwayland-egl.so.1 libwayland-cursor.so.0 libxkbcommon.so.0 libfreetype.so.6 libEGL.so.1 libOpenGL.so.0"
+dlopened_libs=
+if [ "$editor" = rust ]; then
+    deb_libs="libc6 libwayland-client0 libwayland-egl1 libxkbcommon0 libegl1"
+    rpm_libs="libwayland-client.so.0 libwayland-egl.so.1 libxkbcommon.so.0 libEGL.so.1"
+    dlopened_libs="libwayland-client.so.0 libwayland-egl.so.1 libxkbcommon.so.0 libEGL.so.1"
+fi
 failures=0
 fail() {
     echo "FAIL: $*"
@@ -31,9 +72,9 @@ case $package in
         kind=deb
         dpkg-deb -c "$package" | awk '{ sub(/^\./, "", $6); print $6 }' > "$work/files"
         [ "$(dpkg-deb -f "$package" Package)" = 5ed ] || fail "the package name is not 5ed"
-        [ "$(dpkg-deb -f "$package" Version)" = "$version" ] || fail "the package version is not $version"
+        [ "$(dpkg-deb -f "$package" Version)" = "$pkg_version" ] || fail "the package version is not $pkg_version"
         depends=$(dpkg-deb -f "$package" Depends)
-        for lib in libc6 libwayland-client0 libwayland-egl1 libwayland-cursor0 libxkbcommon0 libfreetype6 libegl1 libopengl0; do
+        for lib in $deb_libs; do
             case ", $depends," in
                 *", $lib "*|*", $lib,"*) ;;
                 *) fail "Depends lacks $lib: $depends" ;;
@@ -43,9 +84,9 @@ case $package in
     *.rpm)
         kind=rpm
         rpm -qpl "$package" > "$work/files"
-        [ "$(rpm -qp --qf '%{NAME} %{VERSION}' "$package")" = "5ed $version" ] || fail "the package is not 5ed $version"
+        [ "$(rpm -qp --qf '%{NAME} %{VERSION}' "$package")" = "5ed $pkg_version" ] || fail "the package is not 5ed $pkg_version"
         requires=$(rpm -qp --requires "$package")
-        for lib in libwayland-client.so.0 libwayland-egl.so.1 libwayland-cursor.so.0 libxkbcommon.so.0 libfreetype.so.6 libEGL.so.1 libOpenGL.so.0; do
+        for lib in $rpm_libs; do
             grep -q "^$lib()" <<< "$requires" || fail "Requires lacks $lib"
         done
         ;;
@@ -104,6 +145,18 @@ if [ "$install" = 1 ]; then
     if command -v ldd > /dev/null; then
         missing=$(ldd "$(readlink -f "$run")" 2>&1 | grep "not found")
         [ -z "$missing" ] || fail "missing libraries: $missing"
+    fi
+    # ldd cannot see libraries that are opened at run time, so look them up in the loader cache.
+    if [ -n "$dlopened_libs" ]; then
+        ldconfig_bin=$(command -v ldconfig || ls /sbin/ldconfig /usr/sbin/ldconfig 2> /dev/null | head -n 1)
+        if [ -z "$ldconfig_bin" ]; then
+            fail "ldconfig is not available to look up the libraries opened at run time"
+        else
+            cache=$("$ldconfig_bin" -p 2> /dev/null)
+            for lib in $dlopened_libs; do
+                grep -Eq "^[[:space:]]*${lib//./\\.} \\(.*x86-64" <<< "$cache" || fail "the loader cannot find $lib, which 5ed opens at run time"
+            done
+        fi
     fi
 fi
 
