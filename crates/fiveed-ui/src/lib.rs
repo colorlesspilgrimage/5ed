@@ -18,6 +18,7 @@ mod layout;
 mod macros;
 mod menus;
 mod navigation;
+mod open;
 mod reader;
 mod replace;
 mod themes;
@@ -137,6 +138,8 @@ struct Prompt {
     cmd: Command,
     input: String,
     selected: usize,
+    /// The listing of an open prompt.
+    open: Option<open::Open>,
 }
 impl Prompt {
     fn matches(&self) -> impl Iterator<Item = &'static fiveed_config::Entry> + '_ {
@@ -513,11 +516,13 @@ impl Editor {
         ) {
             self.replace = None;
         }
+        let (input, open) = self.open_start(cmd);
         self.prompt = Some(Prompt {
             target: self.panes[self.active].file,
             cmd,
-            input: String::new(),
+            input,
             selected: 0,
+            open,
         })
     }
     fn insert(&mut self, text: &[u8]) {
@@ -578,6 +583,10 @@ impl Editor {
                 {
                     self.message = e.to_string()
                 }
+                return;
+            }
+            if q.open.is_some() {
+                self.open_input(q, key, mods, text);
                 return;
             }
             if q.cmd == ProjectFkeyCommand {
@@ -808,21 +817,6 @@ impl Editor {
                 if !q.input.is_empty() {
                     std::fs::create_dir(self.build.directory.join(&q.input))?;
                 }
-            }
-            InteractiveOpen | InteractiveOpenOrNew | OpenInOther | InteractiveNew => {
-                let path = self.build.directory.join(&q.input);
-                if q.cmd == InteractiveOpen && !path.is_file() {
-                    return Err(io::Error::other("File does not exist"));
-                }
-                if q.cmd == InteractiveNew && path.try_exists()? {
-                    return Err(io::Error::other("File already exists"));
-                }
-                let dst = if q.cmd == OpenInOther {
-                    self.other()?
-                } else {
-                    p
-                };
-                self.open(&path, Some(dst))?;
             }
             InteractiveSwitchBuffer | InteractiveKillBuffer => {
                 let &(id, _) = self
@@ -1392,6 +1386,9 @@ impl Editor {
         self.drag_anchor = None;
         self.divider_drag = None;
         self.scroll_drag = None;
+        for t in self.agents.sessions_mut() {
+            t.select_finish()
+        }
     }
     pub fn drag(&mut self, x: i32, y: i32, cell: i32, height: i32) -> bool {
         if self.resize_divider(x, y) || self.drag_scrollbar(y) {

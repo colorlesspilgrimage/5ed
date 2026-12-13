@@ -226,7 +226,7 @@ impl Editor {
                     r,
                     Rect::new(x + 8, content_y, width - 16, bottom - content_y),
                     active,
-                    [back, ink, accent, pop],
+                    [back, ink, accent, pop, select, selected_ink],
                 );
                 continue;
             }

@@ -25,6 +25,8 @@ pub(super) struct Menu {
     pub total: Option<usize>,
     pub help: bool,
     pub swatches: bool,
+    /// The text to highlight in the rows, when it is not the whole field.
+    pub filter: Option<String>,
 }
 
 /// Whether a prompt is drawn as a lister rather than a query bar.
@@ -197,7 +199,7 @@ impl Editor {
     }
     /// The lister for a prompt, or None when the prompt is a query bar.
     pub(super) fn menu(&self, q: &Prompt) -> Option<Menu> {
-        if !is_lister(q.cmd) {
+        if !q.lister() {
             return None;
         }
         let all = Prompt {
@@ -205,6 +207,7 @@ impl Editor {
             cmd: q.cmd,
             input: String::new(),
             selected: 0,
+            open: None,
         };
         let text = |text: &str| Row {
             text: text.into(),
@@ -224,6 +227,7 @@ impl Editor {
             total: Some(total),
             help: false,
             swatches: false,
+            filter: None,
         };
         Some(match q.cmd {
             CommandLister => Menu {
@@ -315,23 +319,14 @@ impl Editor {
                     self.themes.choices("").count(),
                 )
             },
-            InteractiveOpen | InteractiveOpenOrNew | InteractiveNew | OpenInOther => Menu {
-                total: None,
-                ..menu(
-                    if q.cmd == InteractiveNew {
-                        "New"
-                    } else {
-                        "Open"
-                    },
-                    vec![],
-                    0,
-                )
-            },
+            InteractiveOpen | InteractiveOpenOrNew | InteractiveNew | OpenInOther => {
+                self.open_menu(q)
+            }
             _ => return None,
         })
     }
     /// The prompt text of a query bar and the text after it.
-    fn query_text(&self, q: &Prompt) -> (String, String) {
+    pub(super) fn query_text(&self, q: &Prompt) -> (String, String) {
         if let Some(msg) = self.clipboard_bar(q) {
             return (msg, String::new());
         }
@@ -344,6 +339,12 @@ impl Editor {
                     project.root.join("project.5ed").display()
                 ),
                 "  Y / N".into(),
+            );
+        }
+        if let Some(name) = q.folder_query() {
+            return (
+                format!("Create the folder {name}?"),
+                "  Y confirm   N cancel".into(),
             );
         }
         if matches!(q.cmd, KillBuffer | DeleteFileQuery) {
@@ -422,7 +423,7 @@ impl Editor {
     /// How far a query bar pushes the active panel's text down.
     pub(super) fn query_bar_height(&self, r: &Renderer) -> i32 {
         match &self.prompt {
-            Some(q) if !is_lister(q.cmd) => r.ui_height() + self.menu_style("bar_padding", 16, 16),
+            Some(q) if !q.lister() => r.ui_height() + self.menu_style("bar_padding", 16, 16),
             _ => 0,
         }
     }
@@ -695,7 +696,9 @@ impl Editor {
             );
             let ink = if chosen { c.mint } else { c.ink };
             let mut tx = x;
-            for (part, matched) in matched_runs(&row.text, &q.input) {
+            for (part, matched) in
+                matched_runs(&row.text, menu.filter.as_deref().unwrap_or(&q.input))
+            {
                 tx = r.text(tx, ty, part, if matched { c.amber } else { ink }, false);
             }
             if has_status {
