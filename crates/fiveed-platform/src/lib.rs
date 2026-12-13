@@ -1,4 +1,5 @@
 //! Native Wayland window and EGL surface. The UI stays on the event thread.
+#![deny(clippy::undocumented_unsafe_blocks)]
 use glutin::{
     config::ConfigTemplateBuilder,
     context::{ContextApi, ContextAttributesBuilder, GlProfile, PossiblyCurrentContext, Version},
@@ -55,6 +56,7 @@ impl Display {
         };
         let context = context.make_current(&surface)?;
         // SAFETY: resolve GL functions from the current context's own display.
+        // GL symbol names never contain NUL, so the CString cannot fail.
         let gl = unsafe {
             glow::Context::from_loader_function(|name| {
                 egl.get_proc_address(&CString::new(name).unwrap())
@@ -63,8 +65,11 @@ impl Display {
         let RawDisplayHandle::Wayland(handle) = window.display_handle()?.as_raw() else {
             return Err("A Wayland display is required".into());
         };
-        // SAFETY: winit owns this wl_display. The clipboard is private and
-        // joins its worker before the window and its connection are dropped.
+        // SAFETY: winit owns this wl_display. The clipboard is private, is the
+        // first field dropped, and its Drop joins the worker thread. The window
+        // keeps a clone of winit's Connection in its state, so the wl_display
+        // stays connected until the window drops, even after run_app returns
+        // and the event loop itself is gone.
         let clipboard = unsafe { smithay_clipboard::Clipboard::new(handle.display.as_ptr()) };
         Ok((
             Self {
