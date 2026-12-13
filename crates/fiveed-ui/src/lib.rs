@@ -22,6 +22,7 @@ use fiveed_syntax::index::{Index, Snapshot, Worker};
 use std::{io, ops::Range, path::Path};
 
 struct File {
+    font_size: Option<u32>,
     endings: Option<Endings>,
     list: navigation::List,
     doc: Document,
@@ -37,6 +38,7 @@ struct File {
 impl File {
     fn new(doc: Document, label: &str, readonly: bool) -> Self {
         Self {
+            font_size: None,
             endings: None,
             list: Default::default(),
             doc,
@@ -94,8 +96,10 @@ impl File {
 }
 #[derive(Clone, Copy, Default)]
 struct Pane {
+    metrics: Option<(i32, i32)>,
     rect: Option<fiveed_render::Rect>,
     hide_bar: bool,
+    show_scrollbar: bool,
     scrolled: bool,
     previous: Option<usize>,
     file: usize,
@@ -146,6 +150,10 @@ pub struct Editor {
     notepad: bool,
     mouse_enabled: bool,
     drag_anchor: Option<(usize, usize)>,
+    divider_drag: Option<layout::Divider>,
+    scroll_drag: Option<i32>,
+    fps: Option<draw::Meter>,
+    pub font_size: u32,
     pub toggle_fullscreen: bool,
     hints: bool,
     rows: usize,
@@ -203,6 +211,10 @@ impl Editor {
             notepad: cfg.string("mode") == Some("notepad-like"),
             mouse_enabled: true,
             drag_anchor: None,
+            divider_drag: None,
+            scroll_drag: None,
+            fps: None,
+            font_size: cfg.number("default_font_size").unwrap_or(13).clamp(6, 128),
             toggle_fullscreen: false,
             highlight_line: false,
             highlight_scopes: cfg.flag("use_scope_highlight", true),
@@ -245,6 +257,7 @@ impl Editor {
         }
         self.panes[pane] = Pane {
             hide_bar: self.panes[pane].hide_bar,
+            show_scrollbar: self.panes[pane].show_scrollbar,
             previous: Some(self.panes[pane].file),
             file,
             ..Pane::default()
@@ -434,7 +447,7 @@ impl Editor {
         {
             self.completion = None
         }
-        self.drag_anchor = None;
+        self.end_drag();
         self.panes[self.active].scrolled = false;
         self.message.clear();
         if let Some(mut q) = self.prompt.take() {
@@ -659,6 +672,16 @@ impl Editor {
                 }
                 self.message = "No matching command".into();
             }
+            SetFaceSize | SetFaceSizeThisBuffer => {
+                let size = q
+                    .input
+                    .trim()
+                    .parse::<u32>()
+                    .ok()
+                    .filter(|n| (6..=128).contains(n))
+                    .ok_or_else(|| io::Error::other("Enter a font size from 6 to 128"))?;
+                self.resize_face(q.target, size, q.cmd == SetFaceSizeThisBuffer)
+            }
             SaveToQuery if f.readonly => return Err(io::Error::other("Read-only buffer")),
             RenameFileQuery | SaveToQuery => {
                 self.save_as(q.target, &q.input, q.cmd == RenameFileQuery)?
@@ -850,6 +873,8 @@ impl Editor {
             SwapPanels => self.swap_panels(),
             ClosePanel => self.close_panel(),
             OpenPanelHsplit | OpenPanelVsplit => self.split(cmd == OpenPanelVsplit)?,
+            ShowScrollbar | HideScrollbar => self.panes[p].show_scrollbar = cmd == ShowScrollbar,
+            ToggleFpsMeter => self.fps = self.fps.is_none().then(draw::Meter::new),
             ToggleFilebar | HideFilebar | ShowFilebar => {
                 self.panes[p].hide_bar =
                     cmd == HideFilebar || (cmd == ToggleFilebar && !self.panes[p].hide_bar)
@@ -859,6 +884,9 @@ impl Editor {
                 self.files[id].views[other] = view;
                 self.show(other, id)
             }
+            SetFaceSize | SetFaceSizeThisBuffer => self.ask(cmd),
+            IncreaseFaceSize => self.zoom(1),
+            DecreaseFaceSize => self.zoom(-1),
             ToggleLineNumbers => self.numbers = !self.numbers,
             ToggleShowWhitespace => f.whitespace = !f.whitespace,
             ToggleHighlightLineAtCursor => self.highlight_line = !self.highlight_line,
@@ -1155,7 +1183,7 @@ impl Editor {
         Ok(())
     }
     pub fn click(&mut self, x: i32, y: i32, cell: i32, height: i32) {
-        self.drag_anchor = None;
+        self.end_drag();
         if !self.mouse_enabled {
             return;
         }
@@ -1166,17 +1194,24 @@ impl Editor {
         if self.prompt.is_some() {
             return;
         }
-        let Some(i) = self.panel_at(x, y) else { return };
-        self.active = i;
-        if self.agent_focused() {
+        if self.grab_divider(x, y) {
             return;
         }
+        let Some(i) = self.panel_at(x, y) else { return };
+        self.active = i;
+        if self.agent_focused() || self.grab_scrollbar(x, y) {
+            return;
+        }
+        self.place_cursor(x, y, cell, height);
+    }
+    fn place_cursor(&mut self, x: i32, y: i32, cell: i32, height: i32) {
         self.replay = None;
         self.agents.activity = None;
         let pane = self.panes[self.active];
         let f = &mut self.files[pane.file];
         let b = &f.doc.buffer;
         let rect = pane.rect.unwrap();
+        let (cell, height) = pane.metrics.unwrap_or((cell, height));
         let top = rect.y + pane.inset();
         if y < top || y >= rect.y + rect.h - 28 {
             return;
@@ -1192,16 +1227,21 @@ impl Editor {
         self.drag_anchor = Some((self.active, pos))
     }
     pub fn end_drag(&mut self) {
-        self.drag_anchor = None
+        self.drag_anchor = None;
+        self.divider_drag = None;
+        self.scroll_drag = None;
     }
     pub fn drag(&mut self, x: i32, y: i32, cell: i32, height: i32) -> bool {
+        if self.resize_divider(x, y) || self.drag_scrollbar(y) {
+            return true;
+        }
         let Some((i, start)) = self.drag_anchor else {
             return false;
         };
         if self.panel_at(x, y) != Some(i) || self.prompt.is_some() || self.active != i {
             return false;
         }
-        self.click(x, y, cell, height);
+        self.place_cursor(x, y, cell, height);
         self.drag_anchor = Some((i, start));
         let file = &mut self.files[self.panes[i].file];
         file.views[i].mark = Some(start.min(file.doc.buffer.len()));

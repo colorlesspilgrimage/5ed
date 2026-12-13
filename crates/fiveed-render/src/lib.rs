@@ -56,7 +56,8 @@ pub struct Renderer {
     vao: gl::VertexArray,
     vbo: gl::Buffer,
     atlas: gl::Texture,
-    glyphs: HashMap<(usize, char), Glyph>,
+    glyphs: HashMap<(usize, u32, char), Glyph>,
+    code_size: u32,
     pen: [i32; 3],
     vertices: Vec<f32>,
     pub cell: i32,
@@ -131,6 +132,7 @@ impl Renderer {
                 vbo,
                 atlas,
                 glyphs: HashMap::new(),
+                code_size: code.1.clamp(6, 128),
                 pen: [1, 0, 1],
                 vertices: vec![],
                 cell,
@@ -165,8 +167,29 @@ impl Renderer {
             self.gl.clear(gl::COLOR_BUFFER_BIT);
         }
     }
+    pub fn current_size(&self) -> u32 {
+        self.code_size
+    }
+    pub fn code_size(&mut self, size: u32) -> Result<(), String> {
+        let size = size.clamp(6, 128);
+        if self.code_size == size {
+            return Ok(());
+        }
+        let font = &self.fonts[0];
+        font.set_pixel_sizes(0, size).map_err(|e| e.to_string())?;
+        if let Err(e) = font.load_char('M' as usize, LoadFlag::DEFAULT) {
+            let _ = font.set_pixel_sizes(0, self.code_size);
+            return Err(e.to_string());
+        }
+        self.cell = (font.glyph().advance().x as i32 / 64).max(1);
+        self.height =
+            (font.size_metrics().ok_or("missing font metrics")?.height as i32 / 64).max(1);
+        self.code_size = size;
+        Ok(())
+    }
     fn glyph(&mut self, index: usize, c: char) -> Option<Glyph> {
-        if let Some(g) = self.glyphs.get(&(index, c)) {
+        let key = (index, if index == 0 { self.code_size } else { 0 }, c);
+        if let Some(g) = self.glyphs.get(&key) {
             return Some(*g);
         }
         let font = &self.fonts[index];
@@ -216,7 +239,7 @@ impl Renderer {
             }
         }
         self.pen = [x + w + 1, y, row.max(h + 1)];
-        self.glyphs.insert((index, c), glyph);
+        self.glyphs.insert(key, glyph);
         Some(glyph)
     }
     fn quad(&mut self, r: Rect, uv: Option<[i32; 2]>, color: u32, radius: f32) {

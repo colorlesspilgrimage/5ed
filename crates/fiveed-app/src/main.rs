@@ -181,6 +181,14 @@ impl App {
             WindowEvent::Resized(_) => f.display.resize(),
             WindowEvent::CursorMoved { position, .. } => {
                 self.mouse = (position.x as i32, position.y as i32);
+                use winit::window::CursorIcon;
+                window.set_cursor(
+                    match self.editor.divider_direction(self.mouse.0, self.mouse.1) {
+                        Some(true) => CursorIcon::ColResize,
+                        Some(false) => CursorIcon::RowResize,
+                        None => CursorIcon::Default,
+                    },
+                );
                 if self.editor.drag(
                     self.mouse.0,
                     self.mouse.1,
@@ -198,8 +206,12 @@ impl App {
                         p.y as f32 / f.renderer.height as f32
                     }
                 };
-                self.editor
-                    .wheel(self.mouse.0, self.mouse.1, lines.round() as isize);
+                if self.mods.control_key() && lines != 0. {
+                    self.editor.wheel_zoom(if lines > 0. { 1 } else { -1 })
+                } else {
+                    self.editor
+                        .wheel(self.mouse.0, self.mouse.1, lines.round() as isize);
+                }
             }
             WindowEvent::MouseInput {
                 state: ElementState::Pressed,
@@ -384,6 +396,7 @@ fn run() -> Result<()> {
         }
     }
     let mut editor = Editor::new(&cfg, bindings, Default::default(), &log);
+    editor.font_size = code.1.clamp(6, 128);
     editor.user_directory = Paths::user_directory(user);
     editor.load_themes(&paths);
     for (i, path) in files.iter().enumerate() {

@@ -699,3 +699,73 @@ fn background_index_drains_without_waiting_for_file_checks_or_redrawing() {
     );
     assert_eq!(e.files[25].syntax.symbols[0].name, b"Item23");
 }
+
+#[test]
+fn drag_nested_dividers_without_changing_focus_or_text() {
+    let mut e = editor(b"abcdef");
+    e.run(OpenPanelHsplit).unwrap();
+    let rect = fiveed_render::Rect::new(0, 40, 1000, 600);
+    e.layout.arrange(&mut e.panes, rect);
+    assert_eq!(e.divider_direction(222, 339), Some(false));
+    e.click(222, 339, 10, 20);
+    assert!(e.drag(222, 189, 10, 20));
+    e.end_drag();
+    e.layout.arrange(&mut e.panes, rect);
+    assert_eq!(e.panes[1].rect.unwrap().y, 190);
+    assert_eq!(e.divider_direction(500, 350), Some(true));
+    e.click(500, 350, 10, 20);
+    e.drag(750, 350, 10, 20);
+    e.end_drag();
+    e.layout
+        .arrange(&mut e.panes, fiveed_render::Rect::new(0, 40, 800, 400));
+    assert_eq!(e.panes[0].rect.unwrap().w, 600);
+    assert_eq!(e.panes[1].rect.unwrap().h, 300);
+    assert_eq!(e.active, 0);
+    assert_eq!(cursor(&e), 0);
+    assert!(e.file().views[0].mark.is_none());
+    assert!(!e.drag(0, 0, 10, 20));
+    e.run(CommandLister).unwrap();
+    assert_eq!(e.divider_direction(600, 60), None);
+}
+
+#[test]
+fn scrollbar_tracks_the_visible_range_and_releases() {
+    let mut e = editor(&b"test\n".repeat(99));
+    e.layout
+        .arrange(&mut e.panes, fiveed_render::Rect::new(0, 0, 1000, 471));
+    e.panes[0].metrics = Some((10, 20));
+    e.run(ShowScrollbar).unwrap();
+    e.click(490, 50, 10, 20);
+    assert!(e.drag(490, 500, 10, 20));
+    assert_eq!(e.panes[0].top, 80);
+    assert_eq!(cursor(&e), 0);
+    e.end_drag();
+    assert!(!e.drag(490, 60, 10, 20));
+    e.run(HideScrollbar).unwrap();
+    assert!(e.panes[0].scrollbar(100).is_none());
+}
+#[test]
+fn file_zoom_is_independent_and_pointer_hits_use_pane_metrics() {
+    let mut e = editor(b"abcdef");
+    e.run(SetFaceSize).unwrap();
+    answer(&mut e, "16");
+    e.run(SetFaceSizeThisBuffer).unwrap();
+    answer(&mut e, "24");
+    e.run(IncreaseFaceSize).unwrap();
+    assert_eq!(e.file().font_size, Some(25));
+    assert_eq!(e.font_size, 16);
+    e.layout
+        .arrange(&mut e.panes, fiveed_render::Rect::new(0, 0, 800, 480));
+    e.panes[0].metrics = Some((16, 24));
+    e.click(98, 55, 8, 12);
+    assert_eq!(cursor(&e), 2);
+    e.end_drag();
+    e.run(ChangeActivePanel).unwrap();
+    e.run(DecreaseFaceSize).unwrap();
+    assert_eq!(e.font_size, 15);
+    assert_eq!(e.files[0].font_size, Some(25));
+    e.run(ToggleFpsMeter).unwrap();
+    assert!(e.animation_period(std::time::Duration::ZERO).is_some());
+    e.run(ToggleFpsMeter).unwrap();
+    assert!(e.animation_period(std::time::Duration::ZERO).is_none());
+}

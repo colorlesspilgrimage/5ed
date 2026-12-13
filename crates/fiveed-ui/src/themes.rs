@@ -168,6 +168,9 @@ impl Editor {
         }
     }
     pub fn animation_period(&self, idle: Duration) -> Option<Duration> {
+        if self.fps.is_some() {
+            return Some(Duration::from_millis(16));
+        }
         let cfg = &self.build.settings;
         let timeout = cfg.number("animation_idle_timeout").unwrap_or(120);
         if !self.themes.animated

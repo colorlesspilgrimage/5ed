@@ -11,6 +11,30 @@ pub(super) fn gutter(numbers: bool, b: &Buffer, cell: i32) -> i32 {
 fn keep_visible(top: &mut usize, pos: usize, size: usize) {
     *top = (*top).min(pos).max((pos + 1).saturating_sub(size));
 }
+pub(super) struct Meter {
+    start: std::time::Instant,
+    frames: u32,
+    fps: u32,
+}
+impl Meter {
+    pub fn new() -> Self {
+        Self {
+            start: std::time::Instant::now(),
+            frames: 0,
+            fps: 0,
+        }
+    }
+    fn update(&mut self) -> String {
+        self.frames += 1;
+        let elapsed = self.start.elapsed().as_secs_f32();
+        if elapsed >= 0.5 {
+            self.fps = (self.frames as f32 / elapsed).round() as u32;
+            self.frames = 0;
+            self.start = std::time::Instant::now()
+        }
+        format!("{} FPS", self.fps)
+    }
+}
 impl Editor {
     /// Queue geometry. The application calls Renderer::finish before presenting.
     pub fn draw(&mut self, r: &mut Renderer, w: i32, h: i32) {
@@ -18,6 +42,7 @@ impl Editor {
         let back = self.theme.number("defcolor_back").unwrap_or(0xff0d1215);
         r.begin(w, h, back);
         let screen = r.clip;
+        let base_size = r.current_size();
         let bar = self.theme.number("defcolor_bar").unwrap_or(0xff151d21);
         let margin = self.theme.number("defcolor_margin").unwrap_or(0xff2a373c);
         let ink = self
@@ -45,7 +70,7 @@ impl Editor {
                 .or_else(|| self.build.settings.number(name))
                 .unwrap_or(default)
         };
-        let rounding = r.cell * style("cursor_roundness", 0).min(100) as i32 / 100;
+        let roundness = style("cursor_roundness", 0).min(100) as i32;
         let stroke = (style("mark_thickness", 1).min(16) as i32).min(r.cell / 2);
         let list_radius = 28 * style("list_roundness", 0).min(100) as i32 / 100;
         let pop = self.theme.number("defcolor_pop1").unwrap_or(0xff62e5b2);
@@ -73,6 +98,9 @@ impl Editor {
             pop,
             true,
         );
+        if let Some(meter) = &mut self.fps {
+            r.text(w - 230, 12, &meter.update(), accent, true);
+        }
         let footer = h - if self.hints || self.prompt.is_some() || !self.message.is_empty() {
             40
         } else {
@@ -97,6 +125,12 @@ impl Editor {
         ]
         .map(|(kind, key)| (kind, self.theme.number(key).unwrap_or(ink)));
         for (i, pane) in self.panes.iter_mut().enumerate() {
+            let size = self.files[pane.file].font_size.unwrap_or(self.font_size);
+            if let Err(e) = r.code_size(size) {
+                self.message = e;
+            }
+            pane.metrics = Some((r.cell, r.height));
+            let rounding = r.cell * roundness / 100;
             let area = pane.rect.unwrap();
             let active = i == self.active;
             let x = area.x;
@@ -120,7 +154,12 @@ impl Editor {
             let row = b.row(v.cursor);
             let col = column(b, b.start(row), v.cursor, self.tab);
             let offset = gutter(self.numbers, b, r.cell);
-            let cols = ((width - offset) / r.cell).max(1) as usize;
+            let track = if pane.show_scrollbar {
+                layout::TRACK
+            } else {
+                0
+            };
+            let cols = ((width - track - offset) / r.cell).max(1) as usize;
             if active {
                 self.cols = cols;
                 self.rows = rows;
@@ -185,7 +224,11 @@ impl Editor {
                 ink,
                 true,
             );
-            r.clip = Rect::new(x, content_y, width - 1, bottom - content_y);
+            if let Some(scroll) = pane.scrollbar(b.line_count()) {
+                r.rect(scroll.track, bar);
+                r.rounded(scroll.thumb, if active { accent } else { dim }, 3);
+            }
+            r.clip = Rect::new(x, content_y, (width - track - 1).max(0), bottom - content_y);
             let mut markers = vec![None; rows];
             let mut matching = std::collections::HashMap::new();
             if replay.is_none()
@@ -379,6 +422,9 @@ impl Editor {
                 }
             }
         }
+        if let Err(e) = r.code_size(base_size) {
+            self.message = e;
+        }
         r.clip = screen;
 
         if self.build.visible
@@ -462,6 +508,8 @@ impl Editor {
             } else {
                 match q.cmd {
                     Exit5ed => "Unsaved changes. Type yes to discard all",
+                    SetFaceSize => "Font size (6–128)",
+                    SetFaceSizeThisBuffer => "Buffer font size (6–128)",
                     RenameFileQuery => "Rename to",
                     MakeDirectoryQuery => "Make directory",
                     SaveToQuery => "Save as new file",

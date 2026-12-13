@@ -21,7 +21,7 @@ The development binary reads the shipped assets from the checkout when they are 
 | Core | Byte gap buffer, incremental line starts, cross-buffer undo groups, independent views, undo, redo, reload, atomic replacement and save conflicts | Complete layout, history and file behavior scenarios |
 | Configuration | Parse trees for shipped settings, project, bindings and themes, command metadata and keymaps | Complete diagnostics, fallback settings, bindings and command behavior |
 | Platform | Native Wayland, EGL, OpenGL 3.3, text input, mouse positioning, FreeType glyph atlas, Wayland text clipboard | Clipboard timeouts and collection mode, scaling, decorations and full shader compatibility checks |
-| UI | Nested panes, notepad-like mode, theme selection, live reload, UI and post shaders, file and status bars, prompts, command list, word and line editing, query replace and keyboard macros | Resizing split boundaries, wrapping, menus, remaining theme styles, cursor animation and remaining commands |
+| UI | Resizable nested panes, per-buffer zoom, scrollbars, FPS display, notepad-like mode, theme selection, live reload, UI and post shaders, file and status bars, prompts, command list, word and line editing, query replace and keyboard macros | Wrapping, menus, remaining theme styles, cursor animation and remaining commands |
 | Syntax | C/C++ lexer with all 15 reference digests, asynchronous highlighting, definition and declaration lists, cross-buffer search and sticky jumps | Full code index, complex indentation and navigation parity |
 | Projects | Project discovery, matching, command approval, F keys, builds, command output and compiler jumps | Project rewriting, deeper host execution and process lifecycle checks |
 | Terminal | Linux PTYs, session selection, VT screen, scrollback, key routing, follow replay and shutdown | Terminal fixture parity, mouse reporting, tracking newly created files and multi-session layout |
@@ -32,6 +32,8 @@ The development binary reads the shipped assets from the checkout when they are 
 ## Editing
 
 Use `Alt+X` and run `open_panel_hsplit` to split a pane above and below, `open_panel_vsplit` to split it left and right or `close_panel` to remove a pane. Ctrl+Comma and Ctrl+Shift+Comma cycle through up to 16 panes. Use Alt+B to toggle the file bar. Set `mode = "notepad-like"` in the configuration or run `set_mode_to_notepad_like` to use Shift selection and typing over selected text.
+
+Drag a divider to resize adjacent panes. The split keeps its proportions when the window changes size. Use Ctrl+wheel to zoom, `set_face_size` for a shared font size, or `set_face_size_this_buffer` for an independent size. Once a buffer has a private size, zooming it only changes that buffer. Use `show_scrollbar` and `hide_scrollbar` per pane. `toggle_fps_meter` runs a continuous redraw while the meter is enabled and the editor has focus.
 
 Use the shipped bindings for word and line navigation, line shifts, comments and brace insertion. Ctrl+Q starts a replacement, Ctrl+Shift+Q uses the current identifier and Alt+Q uses the selected bytes. Press Y to replace, N to skip and Escape to finish. Ctrl+A replaces within the selection in one undo step. The command list also exposes `replace_in_buffer` and `replace_in_all_buffers`. Read-only output is excluded.
 
