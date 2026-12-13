@@ -5,7 +5,7 @@ mod jobs;
 mod reprint;
 pub use diagnostics::{Diagnostic, Severity};
 use fiveed_config::{Config, Value};
-pub use jobs::{Build, Job};
+pub use jobs::{Build, Job, STOP_GRACE, host_mode};
 pub use reprint::VERSION;
 use rustix::process::{getegid, geteuid};
 use std::{
