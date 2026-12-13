@@ -47,10 +47,20 @@ jobs:
     needs: [version, packages]
     runs-on: ubuntu-24.04
     steps:
+      # Download the C++ packages by name. The Rust package artifacts (deb-tar-rust, rpm-rust,
+      # flatpak-rust) stay out of the release until the cutover.
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
+          name: deb-tar
           path: artifacts
-          merge-multiple: true
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: rpm
+          path: artifacts
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: flatpak
+          path: artifacts
       - name: Collect files
         env:
           VERSION: ${{ needs.version.outputs.version }}
