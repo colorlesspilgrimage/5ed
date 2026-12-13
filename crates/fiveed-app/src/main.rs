@@ -52,6 +52,8 @@ struct App {
     /// Keyboard focus as the compositor reported it, for the title bar. Unlike `focused`
     /// it starts false, as the C++ backend's activated state does.
     activated: bool,
+    // Selection announcements already seen while collecting clipboard text.
+    collected_changes: Option<u64>,
     error: Option<String>,
 }
 
@@ -246,7 +248,23 @@ impl App {
         };
         let (w, h) = logical_size(window, scale);
         match event {
-            WindowEvent::Focused(true) => (self.focused, self.activated) = (true, true),
+            WindowEvent::Focused(true) => {
+                (self.focused, self.activated) = (true, true);
+                // Wayland announces the selection to the focused client, so
+                // collection mode records what other programs copied meanwhile.
+                if let Some(seen) = self.collected_changes
+                    && self.editor.collecting_clipboard()
+                    && let Ok(now) = f.display.selection_changes()
+                    && now != seen
+                {
+                    self.collected_changes = Some(now);
+                    match f.display.selection() {
+                        Ok(Some(s)) => self.editor.accept_selection(s),
+                        Ok(None) => (),
+                        Err(e) => self.editor.clipboard_error(&e),
+                    }
+                }
+            }
             WindowEvent::CloseRequested => self.editor.close(),
             WindowEvent::Resized(_) => f.display.resize(),
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
@@ -424,14 +442,25 @@ impl App {
                     .filter(|s| !s.chars().any(char::is_control));
                 if self.editor.needs_selection(&key, mods) {
                     match f.display.selection() {
-                        Ok(s) => self.editor.accept_selection(s),
+                        Ok(Some(s)) => self.editor.accept_selection(s),
+                        Ok(None) => (),
                         Err(e) => {
                             eprintln!("Clipboard unavailable: {e}");
+                            self.editor.clipboard_error(&e);
+                            window.request_redraw();
                             return;
                         }
                     }
                 }
                 self.editor.input(&key, mods, text);
+                if self.editor.collecting_clipboard() {
+                    // Start from the selection that existed before collection.
+                    self.collected_changes = self
+                        .collected_changes
+                        .or_else(|| f.display.selection_changes().ok());
+                } else {
+                    self.collected_changes = None;
+                }
                 if let Some(s) = self.editor.take_selection() {
                     f.display.publish(s)
                 }
@@ -613,6 +642,7 @@ fn run() -> Result<()> {
         last_input: Instant::now(),
         focused: true,
         activated: false,
+        collected_changes: None,
         error: None,
     };
     events.run_app(&mut app)?;

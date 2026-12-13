@@ -332,6 +332,9 @@ impl Editor {
     }
     /// The prompt text of a query bar and the text after it.
     fn query_text(&self, q: &Prompt) -> (String, String) {
+        if let Some(msg) = self.clipboard_bar(q) {
+            return (msg, String::new());
+        }
         if q.cmd == ProjectFkeyCommand
             && let Some(project) = &self.build.project
         {
@@ -386,6 +389,7 @@ impl Editor {
             Search => "Search",
             ReverseSearch => "Search backwards",
             GotoLine => "Go to line",
+            MultiPasteInteractiveQuick => "How many slots to paste",
             _ => "Open file",
         };
         (format!("{label}: "), q.input.clone())
@@ -434,6 +438,21 @@ impl Editor {
         let (prompt, text) = self.query_text(q);
         let x = chrome::text_in_bar(r, bar, bar.x + inset, &prompt, c.mint);
         chrome::text_in_bar(r, bar, x, &text, c.ink);
+        // Clipboard collection mode lists what it has gathered under the bar.
+        if self.clipboard_bar(q).is_some() {
+            let clips = self.collected_clips();
+            let row = r.ui_height() + 8;
+            let visible = ((region.h - h) / row).clamp(0, 12) as usize;
+            let shown = &clips[clips.len().saturating_sub(visible)..];
+            if !shown.is_empty() {
+                let list = Rect::new(bar.x, bar.y + h, bar.w, shown.len() as i32 * row + 4);
+                r.rect(list, c.bar);
+                for (i, clip) in shown.iter().enumerate() {
+                    let line = Rect::new(list.x, list.y + 2 + i as i32 * row, list.w, row);
+                    chrome::text_in_bar(r, line, line.x + inset, clip, c.ink);
+                }
+            }
+        }
     }
 
     fn draw_deck_lister(&self, r: &mut Renderer, region: Rect, q: &Prompt, menu: &Menu) {
