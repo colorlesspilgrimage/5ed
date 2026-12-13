@@ -49,6 +49,10 @@ Use `set_eol_mode_to_lf` or `set_eol_mode_to_crlf` to choose how Return and snip
 
 The desktop clipboard is read on paste. Ctrl+Shift+V in the editor cycles the previous paste through recent clipboard text. The history keeps up to 64 entries and 16 MiB, always retaining the latest entry. A clipboard owner that never supplies data can still stall a paste. Collection mode and paste indentation remain to be ported.
 
+## Wrapping and virtual whitespace
+
+Code wraps by default (`enable_code_wrapping`), other text always wraps, and `*output*` buffers follow `enable_output_wrapping`. `toggle_line_wrap` changes the current buffer. A broken row ends in a ghost `\` and prefers a break after assignments, commas, logical operators and statement ends. With `enable_virtual_whitespace` (`toggle_virtual_whitespace` flips it for all files), a code line's leading blanks take no space and the text starts at the column the auto-indenter would choose. Saving a code file with `automatically_indent_text_on_save` reindents it. Typing layout punctuation or Return in code reindents the touched lines. The break scoring does not yet use nesting depth, so continuation rows of long calls can differ from the reference editor.
+
 ## Code commands
 
 Tab cycles matching words from the current file and other open buffers. Ctrl+Shift+Tab filters the candidates in a menu. Ctrl+J opens the 19 built-in snippets. Shift+Tab indents the current line, Ctrl+Tab indents the selected lines and `auto_indent_whole_file` handles a buffer. The current rules use braces, parentheses, brackets and preprocessor tokens. Complex C++ continuations still need comparison with the reference editor.
