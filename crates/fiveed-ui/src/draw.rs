@@ -58,12 +58,8 @@ impl Editor {
         let cursor_color = self.theme.color("defcolor_cursor", 0).unwrap_or(accent);
         let mark_color = self.theme.color("defcolor_mark", 0).unwrap_or(accent);
         let at_cursor = self.theme.color("defcolor_at_cursor", 0).unwrap_or(back);
-        let shape = self.theme.number("style_cursor_shape").unwrap_or(0).min(2);
-        let thickness = self
-            .theme
-            .number("style_cursor_width")
-            .unwrap_or(2)
-            .clamp(1, 8) as i32;
+        let cursor_style = cursor::Style::new(&self.theme);
+        let shape = cursor_style.shape;
         let style = |name: &str, default: u32| {
             self.theme
                 .number(&format!("style_{name}"))
@@ -124,6 +120,7 @@ impl Editor {
             (Category::Preprocessor, "defcolor_preproc"),
         ]
         .map(|(kind, key)| (kind, self.theme.number(key).unwrap_or(ink)));
+        self.cursors.frame(self.panes.len());
         for (i, pane) in self.panes.iter_mut().enumerate() {
             let size = self.files[pane.file].font_size.unwrap_or(self.font_size);
             if let Err(e) = r.code_size(size) {
@@ -283,9 +280,11 @@ impl Editor {
                     }
                 }
             }
-            for (visible, n) in (pane.top..b.line_count()).take(rows).enumerate() {
-                let y = content_y + visible as i32 * r.height;
-                if active && n == row && self.highlight_line {
+            // The cursor line and the active cursor go under all text, so a moving cursor never
+            // hides a character.
+            if let Some(n) = row.checked_sub(pane.top).filter(|&n| n < rows) {
+                let y = content_y + n as i32 * r.height;
+                if active && self.highlight_line {
                     r.rect(
                         Rect::new(x + offset, y, width - offset, r.height),
                         self.theme
@@ -293,6 +292,15 @@ impl Editor {
                             .unwrap_or(bar),
                     )
                 }
+                if active && !self.notepad && (pane.left..pane.left + cols).contains(&col) {
+                    let left = x + offset + (col - pane.left) as i32 * r.cell;
+                    let cell = Rect::new(left, y, r.cell, r.height);
+                    let place = (i, v.cursor);
+                    (self.cursors).draw(r, cursor_style, place, cell, (cursor_color, rounding));
+                }
+            }
+            for (visible, n) in (pane.top..b.line_count()).take(rows).enumerate() {
+                let y = content_y + visible as i32 * r.height;
                 if self.numbers {
                     let number = (n + 1).to_string();
                     r.text(
@@ -331,40 +339,19 @@ impl Editor {
                         if selected {
                             r.rect(Rect::new(left, y, r.cell, r.height), select)
                         }
-                        if cursor && active {
-                            r.rect(Rect::new(left, y, 2, r.height), cursor_color)
+                        if cursor {
+                            r.rect(Rect::new(left, y, 1, r.height), cursor_color)
                         }
-                    } else if cursor && active {
-                        match shape {
-                            1 => r.rect(Rect::new(left, y, thickness, r.height), cursor_color),
-                            2 => r.rect(
-                                Rect::new(left, y + r.height - thickness, r.cell, thickness),
-                                cursor_color,
-                            ),
-                            _ => r.rounded(
-                                Rect::new(left, y, r.cell, r.height),
-                                cursor_color,
-                                rounding,
-                            ),
+                    } else {
+                        // As 5ed: the mark and an inactive cursor are outlines and the range
+                        // between cursor and mark is not filled.
+                        let cell = Rect::new(left, y, r.cell, r.height);
+                        if v.mark == Some(pos) {
+                            r.outline(cell, mark_color, rounding, stroke)
                         }
-                    } else if cursor || v.mark == Some(pos) {
-                        r.rounded(
-                            Rect::new(left, y, r.cell, r.height),
-                            if cursor { cursor_color } else { mark_color },
-                            rounding,
-                        );
-                        r.rounded(
-                            Rect::new(
-                                left + stroke,
-                                y + stroke,
-                                r.cell - 2 * stroke,
-                                r.height - 2 * stroke,
-                            ),
-                            back,
-                            rounding - stroke,
-                        );
-                    } else if selected {
-                        r.rect(Rect::new(left, y, r.cell, r.height), select)
+                        if cursor && !active {
+                            r.outline(cell, cursor_color, rounding, stroke)
+                        }
                     }
                     if cursor && let Some(rp) = replay {
                         r.text(left + 12, y, &rp.name, pop, true);

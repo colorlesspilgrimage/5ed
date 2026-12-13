@@ -115,8 +115,13 @@ impl ApplicationHandler for App {
         if self.editor.indexing() {
             deadline = deadline.min(self.index_at);
         }
-        if self.focused
-            && let Some(period) = self.editor.animation_period(self.last_input.elapsed())
+        // A theme shader animates only while focused and not idle. A moving cursor runs to its
+        // end (at most a second, as in 5ed), so neither keeps an idle 5ed drawing.
+        let shader = (self.focused)
+            .then(|| self.editor.animation_period(self.last_input.elapsed()))
+            .flatten();
+        let cursor = (self.editor.cursor_animating()).then_some(Duration::from_millis(8));
+        if let Some(period) = shader.into_iter().chain(cursor).min()
             && let Some(f) = &self.frame
         {
             let now = Instant::now();

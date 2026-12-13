@@ -1,11 +1,12 @@
 #![forbid(unsafe_code)]
 mod agents;
 mod buffers;
-mod chrome;
 mod build;
+mod chrome;
 mod clipboard;
 mod code;
 mod completion;
+mod cursor;
 mod draw;
 mod editing;
 mod files;
@@ -154,6 +155,7 @@ pub struct Editor {
     divider_drag: Option<layout::Divider>,
     scroll_drag: Option<i32>,
     fps: Option<draw::Meter>,
+    cursors: cursor::Cursors,
     pub font_size: u32,
     pub toggle_fullscreen: bool,
     hints: bool,
@@ -215,6 +217,7 @@ impl Editor {
             divider_drag: None,
             scroll_drag: None,
             fps: None,
+            cursors: Default::default(),
             font_size: cfg.number("default_font_size").unwrap_or(13).clamp(6, 128),
             toggle_fullscreen: false,
             highlight_line: false,
