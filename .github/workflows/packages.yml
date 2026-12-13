@@ -221,6 +221,8 @@ jobs:
   # The jobs below build and test packages of the Rust editor. They use their own artifact
   # names, so the release workflow keeps collecting only the C++ files until the cutover.
   deb-tar-rust:
+    # Until the cutover a Rust failure must not block a C++ release from a tag.
+    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
     name: Build Rust deb and tarball (Ubuntu 22.04)
     runs-on: ubuntu-24.04
     container: ubuntu:22.04
@@ -267,6 +269,8 @@ jobs:
           if-no-files-found: error
 
   rpm-rust:
+    # Until the cutover a Rust failure must not block a C++ release from a tag.
+    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
     name: Build Rust rpm (AlmaLinux 9)
     runs-on: ubuntu-24.04
     container: almalinux:9
@@ -305,6 +309,8 @@ jobs:
           if-no-files-found: error
 
   flatpak-rust:
+    # Until the cutover a Rust failure must not block a C++ release from a tag.
+    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
     name: Build Rust Flatpak bundle
     runs-on: ubuntu-24.04
     container:
