@@ -879,3 +879,21 @@ fn listers_show_keycaps_matches_and_counts() {
     e.run(Search).unwrap();
     assert!(e.menu(e.prompt.as_ref().unwrap()).is_none());
 }
+
+#[test]
+fn window_chrome_follows_the_theme() {
+    let mut e = editor(b"");
+    assert!(!e.window_chrome().framed);
+    e.load_themes(&fiveed_config::Paths(vec![
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ship_files"),
+    ]));
+    let deck = e.window_chrome();
+    assert!(deck.framed);
+    assert_eq!(deck.ground, 0xff0d1215);
+    assert_eq!(deck.ink, 0xffffb454);
+    assert_eq!(deck.rule, 0x99ffb454);
+    assert_eq!(deck.close, 0xffff8482);
+    e.run(ThemeLister).unwrap();
+    answer(&mut e, "navy");
+    assert!(!e.window_chrome().framed);
+}

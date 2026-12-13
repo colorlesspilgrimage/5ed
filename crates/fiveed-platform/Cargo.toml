@@ -12,3 +12,5 @@ glutin = { version = "0.32", default-features = false, features = ["egl", "wayla
 glutin-winit = { version = "0.5", default-features = false, features = ["egl", "wayland"] }
 glow.workspace = true
 smithay-clipboard = "=0.7.2"
+wayland-backend = { version = "0.3", default-features = false, features = ["client_system"] }
+wayland-client = { version = "0.31", default-features = false }

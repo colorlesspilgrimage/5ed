@@ -33,6 +33,14 @@ struct Glyph {
     size: [i32; 2],
     advance: i32,
 }
+struct Font {
+    face: Face,
+    /// Size in logical pixels.
+    size: u32,
+    /// Line height and the width of an M in logical pixels.
+    height: i32,
+    cell: i32,
+}
 #[derive(Clone, Copy)]
 pub struct Rect {
     pub x: i32,
@@ -56,7 +64,14 @@ impl Rect {
 
 pub struct Renderer {
     gl: gl::Context,
-    fonts: [Face; 2],
+    /// Code, interface, then any extra faces.
+    fonts: Vec<Font>,
+    /// Physical pixels per logical pixel. The UI lays out in logical pixels.
+    scale: f32,
+    /// Logical offset added to every rectangle and text position.
+    origin: (i32, i32),
+    /// Physical size of the surface, if the application set one.
+    target: (i32, i32),
     program: gl::Program,
     custom: Option<gl::Program>,
     post: Option<theme::Post>,
@@ -66,7 +81,6 @@ pub struct Renderer {
     vbo: gl::Buffer,
     atlas: gl::Texture,
     glyphs: HashMap<(usize, u32, char), Glyph>,
-    code_size: u32,
     pen: [i32; 3],
     vertices: Vec<f32>,
     pub cell: i32,
@@ -77,25 +91,14 @@ pub struct Renderer {
 impl Renderer {
     pub fn new(gl: gl::Context, code: (&Path, u32), ui: (&Path, u32)) -> Result<Self, String> {
         let library = Library::init().map_err(|e| e.to_string())?;
-        let face = |(path, size): (&Path, u32)| -> Result<Face, String> {
+        let face = |(path, size): (&Path, u32)| -> Result<Font, String> {
             let face = library
                 .new_face(path, 0)
                 .map_err(|e| format!("{}: {e}", path.display()))?;
-            face.set_pixel_sizes(0, size.clamp(6, 128))
-                .map_err(|e| e.to_string())?;
-            Ok(face)
+            Font::new(face, size.clamp(6, 128), 1.)
         };
-        let fonts = [face(code)?, face(ui)?];
-        fonts[0]
-            .load_char('M' as usize, LoadFlag::DEFAULT)
-            .map_err(|e| e.to_string())?;
-        let cell = (fonts[0].glyph().advance().x as i32 / 64).max(1);
-        let height = (fonts[0]
-            .size_metrics()
-            .ok_or("missing font metrics")?
-            .height as i32
-            / 64)
-            .max(1);
+        let fonts = vec![face(code)?, face(ui)?];
+        let (cell, height) = fonts[0].code_metrics()?;
         // SAFETY: the caller keeps the Wayland GL context current for this renderer.
         // Vertex attributes refer to interleaved f32 values in our bound VBO.
         unsafe {
@@ -132,6 +135,9 @@ impl Renderer {
             Ok(Self {
                 gl,
                 fonts,
+                scale: 1.,
+                origin: (0, 0),
+                target: (0, 0),
                 program,
                 custom: None,
                 post: None,
@@ -141,7 +147,6 @@ impl Renderer {
                 vbo,
                 atlas,
                 glyphs: HashMap::new(),
-                code_size: code.1.clamp(6, 128),
                 pen: [1, 0, 1],
                 vertices: vec![],
                 cell,
@@ -150,9 +155,11 @@ impl Renderer {
             })
         }
     }
+    /// Start a frame. `w` and `h` are the logical size of the area the UI draws in.
     pub fn begin(&mut self, w: i32, h: i32, background: u32) {
+        let (pw, ph) = self.surface(w, h);
         if let Some(post) = &mut self.post
-            && !post.bind(&self.gl, w, h)
+            && !post.bind(&self.gl, pw, ph)
         {
             self.post.take().unwrap().destroy(&self.gl)
         }
@@ -161,6 +168,7 @@ impl Renderer {
         self.last = now;
         let program = self.custom.unwrap_or(self.program);
         self.clip = Rect::new(0, 0, w, h);
+        let (w, h) = self.surface(w, h);
         // SAFETY: program and viewport belong to the active context.
         unsafe {
             self.gl.viewport(0, 0, w, h);
@@ -177,31 +185,91 @@ impl Renderer {
         }
     }
     pub fn current_size(&self) -> u32 {
-        self.code_size
+        self.fonts[0].size
     }
     pub fn code_size(&mut self, size: u32) -> Result<(), String> {
         let size = size.clamp(6, 128);
-        if self.code_size == size {
+        let old = self.fonts[0].size;
+        if old == size {
             return Ok(());
         }
-        let font = &self.fonts[0];
-        font.set_pixel_sizes(0, size).map_err(|e| e.to_string())?;
-        if let Err(e) = font.load_char('M' as usize, LoadFlag::DEFAULT) {
-            let _ = font.set_pixel_sizes(0, self.code_size);
-            return Err(e.to_string());
+        let metrics = self.fonts[0]
+            .resize(size, self.scale)
+            .and_then(|_| self.fonts[0].code_metrics());
+        match metrics {
+            Ok((cell, height)) => (self.cell, self.height) = (cell, height),
+            Err(e) => {
+                let _ = self.fonts[0].resize(old, self.scale);
+                return Err(e);
+            }
         }
-        self.cell = (font.glyph().advance().x as i32 / 64).max(1);
-        self.height =
-            (font.size_metrics().ok_or("missing font metrics")?.height as i32 / 64).max(1);
-        self.code_size = size;
         Ok(())
     }
+    /// Load another proportional face at `size` logical pixels. Returns the index that
+    /// `text_in` takes.
+    pub fn add_face(&mut self, path: &Path, size: u32) -> Result<usize, String> {
+        let library = Library::init().map_err(|e| e.to_string())?;
+        let face = library
+            .new_face(path, 0)
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        self.fonts.push(Font::new(face, size, self.scale)?);
+        Ok(self.fonts.len() - 1)
+    }
+    /// Physical pixels per logical pixel.
+    pub fn scale(&self) -> f32 {
+        self.scale
+    }
+    /// Rasterize the faces for a new output scale. Glyphs are drawn at physical pixels
+    /// so they stay crisp, and all metrics stay in logical pixels.
+    pub fn set_scale(&mut self, scale: f32) -> Result<(), String> {
+        let scale = if scale.is_finite() {
+            scale.clamp(0.25, 8.)
+        } else {
+            1.
+        };
+        if scale == self.scale {
+            return Ok(());
+        }
+        for font in &mut self.fonts {
+            font.resize(font.size, scale)?;
+        }
+        (self.cell, self.height) = self.fonts[0].code_metrics()?;
+        self.scale = scale;
+        self.flush();
+        self.glyphs.clear();
+        self.pen = [1, 0, 1];
+        Ok(())
+    }
+    /// The physical size of the surface. Without one, `begin` scales its logical size.
+    pub fn set_target(&mut self, w: i32, h: i32) {
+        self.target = (w, h)
+    }
+    /// Logical offset of the area the UI draws in, from the top left of the surface.
+    pub fn set_origin(&mut self, x: i32, y: i32) {
+        self.origin = (x, y)
+    }
+    fn surface(&self, w: i32, h: i32) -> (i32, i32) {
+        if self.target.0 > 0 && self.target.1 > 0 {
+            self.target
+        } else {
+            (self.px(w), self.px(h))
+        }
+    }
+    /// A logical coordinate in physical pixels.
+    fn px(&self, v: i32) -> i32 {
+        (v as f32 * self.scale).round() as i32
+    }
+    /// Edges of a logical rectangle in physical pixels, with the origin applied.
+    fn edges(&self, r: Rect) -> [i32; 4] {
+        let (x, y) = (r.x + self.origin.0, r.y + self.origin.1);
+        [self.px(x), self.px(y), self.px(x + r.w), self.px(y + r.h)]
+    }
     fn glyph(&mut self, index: usize, c: char) -> Option<Glyph> {
-        let key = (index, if index == 0 { self.code_size } else { 0 }, c);
+        let key = (index, if index == 0 { self.fonts[0].size } else { 0 }, c);
         if let Some(g) = self.glyphs.get(&key) {
             return Some(*g);
         }
-        let font = &self.fonts[index];
+        let font = &self.fonts[index].face;
         font.load_char(c as usize, LoadFlag::RENDER | LoadFlag::NO_HINTING)
             .ok()?;
         let slot = font.glyph();
@@ -251,6 +319,7 @@ impl Renderer {
         self.glyphs.insert(key, glyph);
         Some(glyph)
     }
+    /// Queue a rectangle given in physical pixels, clipped to the logical clip rectangle.
     fn quad(&mut self, r: Rect, uv: Option<[i32; 2]>, color: u32, radius: f32) {
         let fill = if uv.is_some() {
             0.
@@ -262,10 +331,11 @@ impl Renderer {
     /// Push one quad. `half` is half the width of the band inside the edge: 0 samples the atlas,
     /// half the larger side fills the rectangle and anything between draws an outline.
     fn band(&mut self, r: Rect, uv: Option<[i32; 2]>, color: u32, radius: f32, half: f32) {
-        let left = r.x.max(self.clip.x);
-        let top = r.y.max(self.clip.y);
-        let right = (r.x + r.w).min(self.clip.x + self.clip.w);
-        let bottom = (r.y + r.h).min(self.clip.y + self.clip.h);
+        let [cl, ct, cr, cb] = self.edges(self.clip);
+        let left = r.x.max(cl);
+        let top = r.y.max(ct);
+        let right = (r.x + r.w).min(cr);
+        let bottom = (r.y + r.h).min(cb);
         if left >= right || top >= bottom {
             return;
         }
@@ -294,44 +364,80 @@ impl Renderer {
                 .extend_from_slice(&[x as f32, y as f32, u, v, red, g, b, a, dx, dy, radius, half]);
         }
     }
+    fn shape(&mut self, r: Rect, color: u32, radius: f32) {
+        let [l, t, right, b] = self.edges(r);
+        self.quad(Rect::new(l, t, right - l, b - t), None, color, radius)
+    }
     pub fn rect(&mut self, r: Rect, color: u32) {
-        self.quad(r, None, color, 0.)
+        self.shape(r, color, 0.)
     }
     pub fn rounded(&mut self, r: Rect, color: u32, radius: i32) {
-        self.quad(r, None, color, radius.min(r.w.min(r.h) / 2).max(0) as f32)
+        let radius = radius.min(r.w.min(r.h) / 2).max(0) as f32 * self.scale;
+        self.shape(r, color, radius)
     }
     /// A `thickness` pixel band along the inside of `r`, at least one pixel wide.
     pub fn outline(&mut self, r: Rect, color: u32, radius: i32, thickness: i32) {
-        let radius = radius.min(r.w.min(r.h) / 2).max(0) as f32;
-        self.band(r, None, color, radius, thickness.max(1) as f32 * 0.5)
+        let radius = radius.min(r.w.min(r.h) / 2).max(0) as f32 * self.scale;
+        let [l, t, right, b] = self.edges(r);
+        let band = (thickness.max(1) as f32 * self.scale).round().max(1.);
+        self.band(
+            Rect::new(l, t, right - l, b - t),
+            None,
+            color,
+            radius,
+            band * 0.5,
+        )
     }
     /// Width of `text` in pixels, matching the advance `text` returns.
     pub fn measure(&mut self, text: &str, ui: bool) -> i32 {
-        if !ui {
+        self.measure_in(usize::from(ui), text)
+    }
+    /// Width of `text` in face `index`, in logical pixels.
+    pub fn measure_in(&mut self, index: usize, text: &str) -> i32 {
+        if index == 0 {
             return text.chars().count() as i32 * self.cell;
         }
-        text.chars()
-            .filter_map(|c| self.glyph(1, c))
+        let advance: i32 = text
+            .chars()
+            .filter_map(|c| self.glyph(index, c))
             .map(|g| g.advance)
-            .sum()
+            .sum();
+        (advance as f32 / self.scale).round() as i32
     }
     /// Line height of the interface font.
     pub fn ui_height(&self) -> i32 {
-        self.fonts[1]
-            .size_metrics()
-            .map_or(self.height, |m| (m.height as i32 / 64).max(1))
+        self.line_height(1)
     }
-    pub fn text(&mut self, mut x: i32, y: i32, text: &str, color: u32, ui: bool) -> i32 {
-        let index = usize::from(ui);
-        let baseline = y + self.fonts[index].size_metrics().unwrap().ascender as i32 / 64;
+    /// Line height of face `index` in logical pixels.
+    pub fn line_height(&self, index: usize) -> i32 {
+        self.fonts[index].height
+    }
+    pub fn text(&mut self, x: i32, y: i32, text: &str, color: u32, ui: bool) -> i32 {
+        self.text_in(usize::from(ui), x, y, text, color)
+    }
+    /// Draw `text` in face `index` with its top left at (x, y). Returns the logical x after it.
+    /// Glyphs sit on physical pixels; the code face keeps to the logical cell grid.
+    pub fn text_in(&mut self, index: usize, x: i32, y: i32, text: &str, color: u32) -> i32 {
+        let ascender = self.fonts[index].face.size_metrics().unwrap().ascender as i32 / 64;
+        let baseline = self.px(y + self.origin.1) + ascender;
+        let start = self.px(x + self.origin.0);
+        let right = self.edges(self.clip)[2];
+        // Proportional faces advance by whole physical pixels from the start.
+        let mut advance = 0;
+        let mut column = 0;
         for c in text.chars() {
-            if x >= self.clip.x + self.clip.w {
+            let pen = if index == 0 {
+                self.px(x + self.origin.0 + column * self.cell)
+            } else {
+                start + advance
+            };
+            if pen >= right {
                 break;
             }
             if let Some(g) = self.glyph(index, c) {
                 self.quad(
                     Rect::new(
-                        x + g.bearing[0],
+                        pen + g.bearing[0],
                         baseline - g.bearing[1],
                         g.size[0],
                         g.size[1],
@@ -340,10 +446,15 @@ impl Renderer {
                     color,
                     0.,
                 );
-                x += if ui { g.advance } else { self.cell };
+                advance += g.advance;
+                column += 1;
             }
         }
-        x
+        if index == 0 {
+            x + column * self.cell
+        } else {
+            x + (advance as f32 / self.scale).round() as i32
+        }
     }
     pub fn flush(&mut self) {
         // SAFETY: one vertex per 11 floats, no indices or client memory retained.
@@ -357,6 +468,44 @@ impl Renderer {
                 .draw_arrays(gl::TRIANGLES, 0, (self.vertices.len() / 12) as i32);
         }
         self.vertices.clear();
+    }
+}
+impl Font {
+    fn new(face: Face, size: u32, scale: f32) -> Result<Self, String> {
+        let mut font = Self {
+            face,
+            size,
+            height: 1,
+            cell: 1,
+        };
+        font.resize(size, scale)?;
+        Ok(font)
+    }
+    /// Take the metrics at `size` logical pixels, as at scale 1, then rasterize at the
+    /// physical size. The physical size keeps its fraction (26.6 fixed point at 72 dpi).
+    fn resize(&mut self, size: u32, scale: f32) -> Result<(), String> {
+        let set = |scale: f32| {
+            let size = ((size as f32 * scale * 64.).round() as isize).clamp(64, 512 * 64);
+            self.face
+                .set_char_size(0, size, 72, 72)
+                .map_err(|e| e.to_string())
+        };
+        set(1.)?;
+        let metrics = self.face.size_metrics().ok_or("missing font metrics")?;
+        self.height = (metrics.height as i32 / 64).max(1);
+        self.face
+            .load_char('M' as usize, LoadFlag::DEFAULT)
+            .map_err(|e| e.to_string())?;
+        self.cell = (self.face.glyph().advance().x as i32 / 64).max(1);
+        if scale != 1. {
+            set(scale)?;
+        }
+        self.size = size;
+        Ok(())
+    }
+    /// Logical cell width and line height of a monospace face.
+    fn code_metrics(&self) -> Result<(i32, i32), String> {
+        Ok((self.cell, self.height))
     }
 }
 impl Drop for Renderer {

@@ -20,11 +20,13 @@ mod menus;
 mod navigation;
 mod replace;
 mod themes;
+mod window_chrome;
 use Command::*;
 use fiveed_config::{Bindings, COMMANDS, Command, Config, SHIFT};
 use fiveed_core::{Buffer, Document, Edit, Endings, View};
 use fiveed_syntax::index::{Index, Snapshot, Worker};
 use std::{io, ops::Range, path::Path};
+pub use window_chrome::WindowChrome;
 
 struct File {
     font_size: Option<u32>,

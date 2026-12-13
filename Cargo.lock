@@ -327,6 +327,8 @@ dependencies = [
  "glutin",
  "glutin-winit",
  "smithay-clipboard",
+ "wayland-backend",
+ "wayland-client",
  "winit",
 ]
 
