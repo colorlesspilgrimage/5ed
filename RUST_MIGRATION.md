@@ -26,7 +26,7 @@ The development binary reads the shipped assets from the checkout when they are 
 | Projects | Project discovery, matching, command approval, F keys, builds, command output, compiler jumps, project rewriting, Flatpak host commands and graceful command shutdown | Paired project and build scenarios against the reference editor, including a Flatpak host run |
 | Terminal | Linux PTYs, one pane per session, VT screen, scrollback, key routing, mouse reporting, follow replay, opening newly created files and shutdown | Mouse text selection and the remaining C++ fixture (fuzz) cases |
 | Git | Background status, diffs, staging, commits, branches, stashes, remotes, tags, worktrees, submodules, history editing, graph, conflicts, merge and rebase handling, command log and cancellable network commands | Comparison against the C++ panel on real repositories |
-| Hardening | Rust lint and dependency checks, review of every unsafe block with a lint requiring SAFETY comments, long-session and file-safety tests, paired benchmark run against C++ with stalls in large-file editing, reload and terminal polling fixed | External reload read off the event thread and a final paired run on the release host |
+| Hardening | Rust lint and dependency checks, review of every unsafe block with a lint requiring SAFETY comments, long-session and file-safety tests, paired benchmark run against C++ with stalls in large-file editing, reload and terminal polling fixed, external reload read and large-file virtual indentation off the event thread | A final paired run on the release host |
 | Packaging | C++ release path unchanged | Test DEB, RPM, Flatpak and tarball before switching the installed executable |
 
 ## Editing
