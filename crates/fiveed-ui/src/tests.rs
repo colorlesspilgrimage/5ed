@@ -769,3 +769,229 @@ fn file_zoom_is_independent_and_pointer_hits_use_pane_metrics() {
     e.run(ToggleFpsMeter).unwrap();
     assert!(e.animation_period(std::time::Duration::ZERO).is_none());
 }
+
+fn agent_editor() -> Editor {
+    let keys = Config::parse(include_str!("../../../ship_files/bindings.5ed")).unwrap();
+    let (bindings, _) = Bindings::load(&keys);
+    let cfg = Config::parse(
+        r#"agents={.one={.command="/bin/sh",.args={"-c","echo one; exec cat"}},.two={.command="/bin/sh",.args={"-c","echo two; exec cat"}}};"#,
+    )
+    .unwrap();
+    Editor::new(&cfg, bindings, Config::default(), "")
+}
+fn wait_for(e: &mut Editor, pane: usize, text: &str) {
+    let start = std::time::Instant::now();
+    while !e
+        .agents
+        .session(pane)
+        .unwrap()
+        .screen()
+        .contents()
+        .contains(text)
+    {
+        e.poll_agents();
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(5),
+            "{text}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5))
+    }
+}
+#[test]
+fn each_agent_session_has_its_own_pane() {
+    let mut e = agent_editor();
+    let n = e.panes.len();
+    e.open_agent(0).unwrap();
+    assert_eq!((e.panes.len(), e.active), (n + 1, 1));
+    e.active = 0;
+    e.open_agent(1).unwrap();
+    // The second agent splits the editor pane and shows on its right.
+    assert_eq!((e.panes.len(), e.active), (n + 2, 1));
+    assert_eq!(e.agents.session(1).unwrap().name, "two");
+    assert_eq!(e.agents.session(2).unwrap().name, "one");
+    assert_eq!(e.agents.destination(e.panes.len()), Some(0));
+    wait_for(&mut e, 1, "two");
+    wait_for(&mut e, 2, "one");
+
+    // Keys go to the session of the focused pane.
+    e.input("A", 0, Some("typed"));
+    e.input("Return", 0, None);
+    wait_for(&mut e, 1, "typed");
+    assert!(
+        !e.agents
+            .session(2)
+            .unwrap()
+            .screen()
+            .contents()
+            .contains("typed")
+    );
+
+    // Reopening a shown session focuses its pane without another split.
+    e.open_agent(0).unwrap();
+    assert_eq!((e.panes.len(), e.active), (n + 2, 2));
+
+    // Closing one session closes its pane and leaves the other visible.
+    e.run(AgentClose).unwrap();
+    assert_eq!(e.panes.len(), n + 1);
+    assert_eq!(e.agents.session(1).unwrap().name, "two");
+    assert!(!e.agent_focused());
+}
+#[test]
+fn a_hidden_session_returns_in_a_new_pane() {
+    let mut e = agent_editor();
+    while e.panes.len() > 1 {
+        e.close_panel()
+    }
+    e.open_agent(0).unwrap();
+    e.run(ChangeActivePanel).unwrap();
+    assert!(!e.agent_focused());
+    // Closing the agent's pane keeps the session running out of sight.
+    e.active = 1;
+    e.close_panel();
+    assert_eq!(e.panes.len(), 1);
+    assert!(e.agents.session(0).is_none());
+    assert!(e.running_agent());
+    e.open_agent(0).unwrap();
+    assert_eq!((e.panes.len(), e.active), (2, 1));
+    wait_for(&mut e, 1, "one");
+    assert_eq!(e.agents.destination(2), Some(0));
+    // Swapping panes carries the session along.
+    e.swap_panels();
+    assert_eq!(e.agents.session(0).unwrap().name, "one");
+    assert_eq!(e.agents.destination(e.panes.len()), Some(1));
+}
+
+fn touched_editor(dir: &Path, follow: bool) -> Editor {
+    let cfg = Config::parse(&format!(
+        r#"agent_open_touched_files = true; agent_follow_edits = {follow};
+        agents = {{ .w = {{ .command = "/bin/sh", .args = {{ "-c", "exec sleep 30" }} }} }};"#
+    ))
+    .unwrap();
+    let bindings = Config::parse(include_str!("../../../ship_files/bindings.5ed")).unwrap();
+    let mut e = Editor::new(&cfg, Bindings::load(&bindings).0, Config::default(), "");
+    e.build.directory = dir.to_owned();
+    e.open_agent(0).unwrap();
+    e.poll_agents();
+    e
+}
+fn poll_until(e: &mut Editor, done: impl Fn(&Editor) -> bool) {
+    let start = std::time::Instant::now();
+    while !done(e) {
+        e.poll_agents();
+        assert!(start.elapsed() < std::time::Duration::from_secs(4));
+        std::thread::sleep(std::time::Duration::from_millis(5))
+    }
+}
+
+#[test]
+fn agent_files_open_without_taking_a_pane() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().canonicalize().unwrap();
+    std::fs::write(dir.join("old.txt"), "old").unwrap();
+    let mut e = touched_editor(&dir, false);
+    let panes: Vec<usize> = e.panes.iter().map(|p| p.file).collect();
+    std::fs::write(dir.join("made.txt"), "new file").unwrap();
+    std::fs::write(dir.join("data.bin"), b"\0\0").unwrap();
+    poll_until(&mut e, |e| e.files.len() == 3);
+    assert_eq!(e.files[2].doc.path(), Some(dir.join("made.txt").as_path()));
+    assert_eq!(e.panes.iter().map(|p| p.file).collect::<Vec<_>>(), panes);
+    assert!(e.files[1].doc.buffer.find(b"opened", 0, false).is_some());
+    // A closed file is not opened again, and at most 32 files open.
+    e.files.truncate(2);
+    std::fs::write(dir.join("made.txt"), "again").unwrap();
+    for i in 0..40 {
+        std::fs::write(dir.join(format!("f{i}.txt")), "x").unwrap();
+    }
+    poll_until(&mut e, |e| {
+        e.files[1]
+            .doc
+            .buffer
+            .find(b"more files", 0, false)
+            .is_some()
+    });
+    assert_eq!(e.files.len(), 2 + 31);
+    assert!(
+        e.files
+            .iter()
+            .all(|f| f.doc.path() != Some(dir.join("made.txt").as_path()))
+    );
+}
+
+#[test]
+fn follow_shows_a_file_the_agent_created() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().canonicalize().unwrap();
+    let mut e = touched_editor(&dir, true);
+    let dest = e.agents.destination(e.panes.len()).unwrap();
+    std::fs::write(dir.join("shown.rs"), "fn main() {}\n").unwrap();
+    poll_until(&mut e, |e| e.files.len() == 3);
+    assert_eq!(e.panes[dest].file, 2);
+    assert_eq!(e.files[2].views[dest].cursor, 0);
+    assert!(e.replay.is_none());
+    assert!(e.agents.session(e.active).is_some());
+}
+
+#[test]
+fn layout_punctuation_reindents_typed_code() {
+    let mut e = editor(b"int f() {\n        x");
+    e.files[0].code = true;
+    e.run(GotoEndOfFile).unwrap();
+    e.input("Semicolon", 0, Some(";"));
+    check(&e, b"int f() {\n    x;");
+    assert_eq!(cursor(&e), e.buffer().len());
+    e.input("Return", 0, None);
+    e.input("BraceRight", SHIFT, Some("}"));
+    check(&e, b"int f() {\n    x;\n}");
+    // Plain words leave the indentation alone.
+    let mut e = editor(b"{\n        x");
+    e.files[0].code = true;
+    e.run(GotoEndOfFile).unwrap();
+    e.input("Y", 0, Some("y"));
+    check(&e, b"{\n        xy");
+}
+
+#[test]
+fn toggled_wrap_moves_by_visual_rows() {
+    let mut e = editor(b"alpha beta gamma delta\nnext");
+    e.panes[0].cols = 12;
+    // *scratch* follows enable_output_wrapping, which is off by default.
+    e.input("Down", 0, None);
+    assert_eq!(cursor(&e), 23);
+    e.run(GotoBeginningOfFile).unwrap();
+    e.run(ToggleLineWrap).unwrap();
+    e.run(MoveRight).unwrap();
+    e.run(MoveRight).unwrap();
+    e.input("Down", 0, None);
+    assert_eq!(cursor(&e), 13);
+    e.input("Down", 0, None);
+    assert_eq!(cursor(&e), 25);
+    e.input("Up", 0, None);
+    e.input("Up", 0, None);
+    assert_eq!(cursor(&e), 2);
+    e.run(ToggleLineWrap).unwrap();
+    e.input("Down", 0, None);
+    assert_eq!(cursor(&e), 25);
+}
+
+#[test]
+fn virtual_whitespace_indents_code_on_save() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.cpp");
+    std::fs::write(&path, b"int f() {\nreturn 1;\n}\n").unwrap();
+    let cfg = Config::parse(
+        "enable_virtual_whitespace = true;\nautomatically_indent_text_on_save = true;\ntreat_as_code = \".cpp\";",
+    )
+    .unwrap();
+    let bindings = Config::parse(include_str!("../../../ship_files/bindings.5ed")).unwrap();
+    let mut e = Editor::new(&cfg, Bindings::load(&bindings).0, Config::default(), "");
+    e.open(&path, Some(0)).unwrap();
+    e.refresh_indents();
+    assert_eq!(e.file().indents.as_ref().unwrap().1, [0, 4, 0, 0]);
+    e.run(Save).unwrap();
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        b"int f() {\n    return 1;\n}\n"
+    );
+    e.run(ToggleVirtualWhitespace).unwrap();
+    assert!(e.file().indents.is_none());
+}

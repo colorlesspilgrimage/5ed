@@ -58,7 +58,7 @@ impl Editor {
         let cursor_color = self.theme.color("defcolor_cursor", 0).unwrap_or(accent);
         let mark_color = self.theme.color("defcolor_mark", 0).unwrap_or(accent);
         let at_cursor = self.theme.color("defcolor_at_cursor", 0).unwrap_or(back);
-        let shape = self.theme.number("style_cursor_shape").unwrap_or(0).min(2);
+        let cursor_shape = self.theme.number("style_cursor_shape").unwrap_or(0).min(2);
         let thickness = self
             .theme
             .number("style_cursor_width")
@@ -114,7 +114,7 @@ impl Editor {
         let area = Rect::new(0, 43, w, (footer - build_height - 43).max(0));
         self.layout.arrange(&mut self.panes, area);
         r.rect(area, margin);
-        let follow = self.agents.destination();
+        let follow = self.agents.destination(self.panes.len());
         let colors = [
             (Category::Comment, "defcolor_comment"),
             (Category::LiteralString, "defcolor_str_constant"),
@@ -124,6 +124,8 @@ impl Editor {
             (Category::Preprocessor, "defcolor_preproc"),
         ]
         .map(|(kind, key)| (kind, self.theme.number(key).unwrap_or(ink)));
+        let ghost = self.theme.number("defcolor_ghost_character").unwrap_or(dim);
+        self.refresh_indents();
         for (i, pane) in self.panes.iter_mut().enumerate() {
             let size = self.files[pane.file].font_size.unwrap_or(self.font_size);
             if let Err(e) = r.code_size(size) {
@@ -144,15 +146,13 @@ impl Editor {
             }
             let f = &self.files[pane.file];
             let replay = self.replay.as_ref().filter(|r| {
-                i == follow && r.file == pane.file && r.revision == f.doc.buffer.revision()
+                Some(i) == follow && r.file == pane.file && r.revision == f.doc.buffer.revision()
             });
             let b = replay.map_or(&f.doc.buffer, |r| &r.image);
             let v = replay.map_or(f.views[i], |r| View {
                 cursor: r.cursor,
                 mark: None,
             });
-            let row = b.row(v.cursor);
-            let col = column(b, b.start(row), v.cursor, self.tab);
             let offset = gutter(self.numbers, b, r.cell);
             let track = if pane.show_scrollbar {
                 layout::TRACK
@@ -164,22 +164,58 @@ impl Editor {
                 self.cols = cols;
                 self.rows = rows;
             }
-            if !pane.scrolled {
-                keep_visible(&mut pane.top, row, rows);
+            pane.cols = cols;
+            let wrapping = f.wraps(self.wrap_code, self.wrap_output);
+            let shape = if replay.is_some() {
+                wrap::Shape {
+                    b,
+                    tab: self.tab,
+                    width: wrapping.then_some(cols.max(2)),
+                    indents: None,
+                    tokens: &[],
+                    regular: self.regular_indent,
+                }
             } else {
-                pane.top = pane.top.min(b.line_count() - 1)
+                f.shape(wrapping, cols, self.tab, self.regular_indent)
+            };
+            let (row, sub, visual_col) = shape.locate(v.cursor);
+            let col = column(b, b.start(row), v.cursor, self.tab);
+            let mut first = (pane.top.min(b.line_count() - 1), 0);
+            first.1 = pane.sub.min(shape.rows(first.0).len() - 1);
+            if !pane.scrolled {
+                shape.keep_visible(&mut first, row, sub, rows);
             }
-            keep_visible(&mut pane.left, col, cols);
+            (pane.top, pane.sub) = first;
+            if wrapping {
+                pane.left = 0
+            } else {
+                keep_visible(&mut pane.left, visual_col, cols);
+            }
+            let mut visual = Vec::with_capacity(rows);
+            let (mut n, mut skip) = first;
+            while visual.len() < rows && n < b.line_count() {
+                let line_rows = shape.rows(n);
+                for (k, row) in line_rows.into_iter().enumerate().skip(skip) {
+                    if visual.len() == rows {
+                        break;
+                    }
+                    visual.push((n, k, row));
+                }
+                n += 1;
+                skip = 0;
+            }
+            let index_of = |line: usize| visual.partition_point(|(l, _, _)| *l < line);
             r.clip = Rect::new(x, top, width - 1, area.h - 1);
             r.rect(r.clip, back);
             if !pane.hide_bar {
                 r.rect(Rect::new(x, top, width, 36), margin);
                 r.rect(Rect::new(x, top + 1, width, 34), bar);
             }
-            if i == self.agents.pane && self.agents.current().is_some() {
+            if self.agents.session(i).is_some() {
                 r.rect(Rect::new(x, bottom, width, 28), bar);
                 agents::draw(
                     &mut self.agents,
+                    i,
                     r,
                     Rect::new(x + 8, content_y, width - 16, bottom - content_y),
                     active,
@@ -207,7 +243,7 @@ impl Editor {
                 r.rect(Rect::new(x, bottom, 46, 28), pop);
                 r.text(x + 10, bottom + 5, "5ED", back, true);
             }
-            if i == follow
+            if Some(i) == follow
                 && let Some((name, _)) = &self.agents.activity
             {
                 r.text(x + 85, bottom + 5, name, pop, true);
@@ -243,8 +279,8 @@ impl Editor {
                         && self.highlight_scopes
                         && let Some(color) = self.theme.color("defcolor_back_cycle", depth)
                     {
-                        let first = b.row(nest.open).saturating_sub(pane.top).min(rows);
-                        let after = (b.row(end) + 1).saturating_sub(pane.top).min(rows);
+                        let first = index_of(b.row(nest.open));
+                        let after = index_of(b.row(end) + 1);
                         r.rect(
                             Rect::new(
                                 x + offset,
@@ -276,14 +312,15 @@ impl Editor {
                 for hit in &self.files[slot].list.hits {
                     if hit.target == Some(pane.file)
                         && let Some(anchor) = &hit.anchor
-                        && let Some(n) = b.row(anchor.offset()).checked_sub(pane.top)
-                        && n < rows
+                        && let line = b.row(anchor.offset())
+                        && let n = index_of(line)
+                        && visual.get(n).is_some_and(|(l, _, _)| *l == line)
                     {
                         markers[n].get_or_insert(hit.severity);
                     }
                 }
             }
-            for (visible, n) in (pane.top..b.line_count()).take(rows).enumerate() {
+            for (visible, &(n, k, vrow)) in visual.iter().enumerate() {
                 let y = content_y + visible as i32 * r.height;
                 if active && n == row && self.highlight_line {
                     r.rect(
@@ -293,7 +330,7 @@ impl Editor {
                             .unwrap_or(bar),
                     )
                 }
-                if self.numbers {
+                if self.numbers && k == 0 {
                     let number = (n + 1).to_string();
                     r.text(
                         x + offset - 17 - number.len() as i32 * r.cell,
@@ -315,17 +352,37 @@ impl Editor {
                     };
                     r.rect(Rect::new(x + 2, y, 4, r.height), color);
                 }
-                let line = b.line(n);
-                let mut token = f.syntax.tokens.partition_point(|t| t.end <= line.start);
-                let mut pos = position(b, n, pane.left, self.tab);
-                let mut at = column(b, line.start, pos, self.tab);
-                // A shorter adjacent row can end before the horizontal viewport.
-                if at < pane.left {
-                    continue;
+                if self.numbers && k > 0 {
+                    r.rect(Rect::new(x + offset - 10, y, 1, r.height), margin);
                 }
-                while at < pane.left + cols {
+                if vrow.wrapped && cols > 1 {
+                    r.text(
+                        x + offset + (cols - 1) as i32 * r.cell,
+                        y,
+                        "\\",
+                        ghost,
+                        false,
+                    );
+                }
+                let mut token = f.syntax.tokens.partition_point(|t| t.end <= vrow.skip);
+                // Blanks hidden by virtual indentation draw at the first cell.
+                let hidden = vrow.start..vrow.skip;
+                for (pos, at) in shape.cells(&vrow) {
+                    if pos == vrow.end && vrow.wrapped {
+                        break;
+                    }
+                    if at < pane.left {
+                        continue;
+                    }
+                    if at >= pane.left + cols {
+                        break;
+                    }
                     let left = x + offset + (at - pane.left) as i32 * r.cell;
-                    let cursor = pos == v.cursor;
+                    let at_first = pos == vrow.skip;
+                    let cursor = pos == v.cursor || (at_first && hidden.contains(&v.cursor));
+                    let marked = v
+                        .mark
+                        .is_some_and(|m| m == pos || (at_first && hidden.contains(&m)));
                     let selected = v.selection().is_some_and(|s| s.contains(&pos));
                     if self.notepad {
                         if selected {
@@ -335,7 +392,7 @@ impl Editor {
                             r.rect(Rect::new(left, y, 2, r.height), cursor_color)
                         }
                     } else if cursor && active {
-                        match shape {
+                        match cursor_shape {
                             1 => r.rect(Rect::new(left, y, thickness, r.height), cursor_color),
                             2 => r.rect(
                                 Rect::new(left, y + r.height - thickness, r.cell, thickness),
@@ -347,7 +404,7 @@ impl Editor {
                                 rounding,
                             ),
                         }
-                    } else if cursor || v.mark == Some(pos) {
+                    } else if cursor || marked {
                         r.rounded(
                             Rect::new(left, y, r.cell, r.height),
                             if cursor { cursor_color } else { mark_color },
@@ -369,16 +426,14 @@ impl Editor {
                     if cursor && let Some(rp) = replay {
                         r.text(left + 12, y, &rp.name, pop, true);
                     }
-                    if pos >= line.end {
+                    if pos >= vrow.end {
                         break;
                     }
                     let next = b.next(pos);
                     if b.byte(pos) == Some(b'\t') {
-                        let span = self.tab - at % self.tab;
                         if f.whitespace {
                             r.text(left, y, "→", dim, false);
                         }
-                        at += span
                     } else {
                         let mut foreground = ink;
                         if replay.is_none() && f.indexed == Some(b.revision()) {
@@ -406,19 +461,17 @@ impl Editor {
                             glyph,
                             if self.notepad && selected {
                                 selected_ink
-                            } else if active && cursor && !self.notepad && shape == 0 {
+                            } else if active && cursor && !self.notepad && cursor_shape == 0 {
                                 at_cursor
                             } else {
                                 foreground
                             },
                             false,
                         );
-                        at += 1;
                     }
                     if replay.is_some_and(|r| r.deleting(pos)) {
                         r.rect(Rect::new(left, y + r.height / 2, r.cell, 1), 0xffff7c78)
                     }
-                    pos = next;
                 }
             }
         }
