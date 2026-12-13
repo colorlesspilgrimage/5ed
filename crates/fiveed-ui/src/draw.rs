@@ -79,25 +79,30 @@ impl Editor {
             .number("defcolor_highlight")
             .unwrap_or(0xff245447);
         r.rect(screen, back);
-        r.rect(Rect::new(0, 0, w, 43), bar);
-        r.text(12, 12, "5ED", accent, false);
-        let heading = self
-            .build
-            .project
-            .as_ref()
-            .map_or("WORKSPACE", |p| p.name.as_str());
-        r.text(58, 12, &format!("|   RUST   /   {heading}"), ink, true);
-        r.text(
-            w - 152,
-            12,
-            &format!(
-                "{} PANELS   ·   {} FILES",
-                self.panes.len(),
-                self.files.iter().filter(|f| f.doc.path().is_some()).count()
-            ),
-            pop,
-            true,
-        );
+        let deck = self.deck();
+        if deck {
+            self.draw_title_strip(r, Rect::new(0, 0, w, 43));
+        } else {
+            r.rect(Rect::new(0, 0, w, 43), bar);
+            r.text(12, 12, "5ED", accent, false);
+            let heading = self
+                .build
+                .project
+                .as_ref()
+                .map_or("WORKSPACE", |p| p.name.as_str());
+            r.text(58, 12, &format!("|   RUST   /   {heading}"), ink, true);
+            r.text(
+                w - 152,
+                12,
+                &format!(
+                    "{} PANELS   ·   {} FILES",
+                    self.panes.len(),
+                    self.files.iter().filter(|f| f.doc.path().is_some()).count()
+                ),
+                pop,
+                true,
+            );
+        }
         if let Some(meter) = &mut self.fps {
             r.text(w - 230, 12, &meter.update(), accent, true);
         }
@@ -124,6 +129,8 @@ impl Editor {
             (Category::Preprocessor, "defcolor_preproc"),
         ]
         .map(|(kind, key)| (kind, self.theme.number(key).unwrap_or(ink)));
+        // Command Deck bars, drawn once the panes no longer borrow the editor.
+        let mut bars = vec![];
         for (i, pane) in self.panes.iter_mut().enumerate() {
             let size = self.files[pane.file].font_size.unwrap_or(self.font_size);
             if let Err(e) = r.code_size(size) {
@@ -178,6 +185,9 @@ impl Editor {
             }
             if i == self.agents.pane && self.agents.current().is_some() {
                 r.rect(Rect::new(x, bottom, width, 28), bar);
+                if deck {
+                    bars.push((i, area, pane.hide_bar, None));
+                }
                 agents::draw(
                     &mut self.agents,
                     r,
@@ -187,43 +197,48 @@ impl Editor {
                 );
                 continue;
             }
-            if !pane.hide_bar {
-                let end = r.text(
-                    x + 12,
-                    top + 9,
-                    &format!("{}{}", f.label, if b.is_dirty() { " *" } else { "" }),
-                    if active { ink } else { dim },
+            if deck {
+                bars.push((i, area, pane.hide_bar, Some((b.line_count(), row, col))));
+            } else {
+                if !pane.hide_bar {
+                    let end = r.text(
+                        x + 12,
+                        top + 9,
+                        &format!("{}{}", f.label, if b.is_dirty() { " *" } else { "" }),
+                        if active { ink } else { dim },
+                        true,
+                    );
+                    if active {
+                        r.rect(Rect::new(x, top + 34, end - x + 12, 2), accent)
+                    }
+                    if f.code {
+                        r.text(x + width - 44, top + 9, "C++", dim, true);
+                    }
+                }
+                r.rect(Rect::new(x, bottom, width, 28), bar);
+                if active {
+                    r.rect(Rect::new(x, bottom, 46, 28), pop);
+                    r.text(x + 10, bottom + 5, "5ED", back, true);
+                }
+
+                if i == follow
+                    && let Some((name, _)) = &self.agents.activity
+                {
+                    r.text(x + 85, bottom + 5, name, pop, true);
+                }
+                r.text(
+                    x + width - 175,
+                    bottom + 5,
+                    &format!(
+                        "{} LINES     LN {}    COL {}",
+                        b.line_count(),
+                        row + 1,
+                        col + 1
+                    ),
+                    ink,
                     true,
                 );
-                if active {
-                    r.rect(Rect::new(x, top + 34, end - x + 12, 2), accent)
-                }
-                if f.code {
-                    r.text(x + width - 44, top + 9, "C++", dim, true);
-                }
             }
-            r.rect(Rect::new(x, bottom, width, 28), bar);
-            if active {
-                r.rect(Rect::new(x, bottom, 46, 28), pop);
-                r.text(x + 10, bottom + 5, "5ED", back, true);
-            }
-            if i == follow
-                && let Some((name, _)) = &self.agents.activity
-            {
-                r.text(x + 85, bottom + 5, name, pop, true);
-            }
-            r.text(
-                x + width - 175,
-                bottom + 5,
-                &format!(
-                    "{} LINES     LN {}    COL {}",
-                    b.line_count(),
-                    row + 1,
-                    col + 1
-                ),
-                ink,
-                true,
-            );
             if let Some(scroll) = pane.scrollbar(b.line_count()) {
                 r.rect(scroll.track, bar);
                 r.rounded(scroll.thumb, if active { accent } else { dim }, 3);
@@ -424,6 +439,23 @@ impl Editor {
         }
         if let Err(e) = r.code_size(base_size) {
             self.message = e;
+        }
+        for (i, area, hide_bar, position) in bars {
+            let active = i == self.active;
+            r.clip = Rect::new(area.x, area.y, area.w - 1, area.h - 1);
+            if !hide_bar {
+                self.draw_file_bar(r, i, Rect::new(area.x, area.y, area.w, 36), active);
+            }
+            if let Some(position) = position {
+                let activity = self.agents.activity.as_ref().filter(|_| i == follow);
+                self.draw_status_bar(
+                    r,
+                    Rect::new(area.x, area.y + area.h - 28, area.w, 28),
+                    active,
+                    activity.map(|(name, _)| name.as_str()),
+                    position,
+                );
+            }
         }
         r.clip = screen;
 
@@ -657,6 +689,8 @@ impl Editor {
             }
         } else if !self.message.is_empty() {
             r.text(10, footer + 10, &self.message, accent, false);
+        } else if self.hints && deck {
+            self.draw_key_hints(r, Rect::new(0, footer, w, h - footer));
         } else if self.hints {
             let mut x = 10;
             let hints = if self.agent_focused() {

@@ -769,3 +769,27 @@ fn file_zoom_is_independent_and_pointer_hits_use_pane_metrics() {
     e.run(ToggleFpsMeter).unwrap();
     assert!(e.animation_period(std::time::Duration::ZERO).is_none());
 }
+
+#[test]
+fn deck_labels() {
+    assert_eq!(super::deck::counts(1, 1), "1 PANEL · 1 FILE");
+    assert_eq!(super::deck::counts(2, 0), "2 PANELS · 0 FILES");
+    assert_eq!(super::deck::tilde("/home/a/x", Some("/home/a/")), "~/x");
+    assert_eq!(super::deck::tilde("/home/ab", Some("/home/a")), "/home/ab");
+    assert_eq!(
+        super::deck::file_kind(std::path::Path::new("a/b.cpp")).as_deref(),
+        Some("C++")
+    );
+    assert_eq!(
+        super::deck::file_kind(std::path::Path::new("Makefile")).as_deref(),
+        Some("Make")
+    );
+    assert_eq!(
+        super::hints::keycap("Comma", fiveed_config::CONTROL),
+        "CTRL ,"
+    );
+    assert_eq!(
+        super::hints::keycap("K", fiveed_config::CONTROL | fiveed_config::SHIFT),
+        "CTRL SHIFT K"
+    );
+}

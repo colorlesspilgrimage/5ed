@@ -61,7 +61,13 @@ pub(super) fn tag(
         );
         color
     };
-    r.text(x + l.border + l.pad.0, y + l.border + l.pad.1, text, ink, true);
+    r.text(
+        x + l.border + l.pad.0,
+        y + l.border + l.pad.1,
+        text,
+        ink,
+        true,
+    );
     rect
 }
 
@@ -77,6 +83,30 @@ pub(super) fn tag_in_bar(
 ) -> Rect {
     let (_, h) = tag_size(r, text, flags);
     tag(r, x, bar.y + (bar.h - h) / 2, text, color, ground, flags)
+}
+
+/// A thin keycap centred on `bar`: a `frame` outline around `inside`, with the text in `ink`.
+/// The key-hint row and the listers share it.
+pub(super) fn keycap(
+    r: &mut Renderer,
+    bar: Rect,
+    x: i32,
+    text: &str,
+    frame: u32,
+    inside: u32,
+    ink: u32,
+) -> Rect {
+    let l = layout(r, text, THIN);
+    let rect = Rect::new(x, bar.y + (bar.h - l.size.1) / 2, l.size.0, l.size.1);
+    r.rounded(rect, frame, l.radius);
+    let b = l.border;
+    r.rounded(
+        Rect::new(rect.x + b, rect.y + b, rect.w - 2 * b, rect.h - 2 * b),
+        inside,
+        l.radius - b,
+    );
+    r.text(rect.x + b + l.pad.0, rect.y + b + l.pad.1, text, ink, true);
+    rect
 }
 
 /// Interface text centred on the middle of `bar`'s height. Returns the x after it.

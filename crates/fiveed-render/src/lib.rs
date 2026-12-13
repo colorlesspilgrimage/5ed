@@ -21,7 +21,8 @@ void main(){
     fragment_color=color;
     uvw=vec3(tex,extent.z);
     xy=pos;
-    adjusted_half_dim=extent.xy-vec2(extent.z);
+    // As the C++ renderer: edge pixels are fully covered, not half.
+    adjusted_half_dim=extent.xy-vec2(extent.z)+vec2(0.5);
     half_thickness=max(extent.x,extent.y);
 }"#;
 const FRAGMENT: &str = include_str!("../../../ship_files/shaders/ui.frag");
@@ -42,6 +43,14 @@ pub struct Rect {
 impl Rect {
     pub fn new(x: i32, y: i32, w: i32, h: i32) -> Self {
         Self { x, y, w, h }
+    }
+    /// The overlap of both rectangles, empty when they do not meet.
+    pub fn intersect(self, o: Rect) -> Rect {
+        let x = self.x.max(o.x);
+        let y = self.y.max(o.y);
+        let w = (self.x + self.w).min(o.x + o.w) - x;
+        let h = (self.y + self.h).min(o.y + o.h) - y;
+        Rect::new(x, y, w.max(0), h.max(0))
     }
 }
 

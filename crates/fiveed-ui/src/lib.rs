@@ -1,16 +1,18 @@
 #![forbid(unsafe_code)]
 mod agents;
 mod buffers;
-mod chrome;
 mod build;
+mod chrome;
 mod clipboard;
 mod code;
 mod completion;
+mod deck;
 mod draw;
 mod editing;
 mod files;
 mod follow;
 mod git;
+mod hints;
 mod layout;
 mod macros;
 mod navigation;

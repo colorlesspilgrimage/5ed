@@ -237,8 +237,13 @@ impl<'a> Parser<'a> {
     }
 }
 
+type Chord = (String, u8);
 #[derive(Default)]
-pub struct Bindings(HashMap<String, HashMap<(String, u8), Command>>);
+pub struct Bindings(
+    HashMap<String, HashMap<(String, u8), Command>>,
+    // Each map's bindings in file order, for showing the first key of a command.
+    HashMap<String, Vec<(Command, Chord)>>,
+);
 pub const CONTROL: u8 = 1;
 pub const ALT: u8 = 2;
 pub const SHIFT: u8 = 4;
@@ -285,6 +290,8 @@ impl Bindings {
                 });
                 if let Some(mods) = mods {
                     map.insert((key.into(), mods), id);
+                    let order = bindings.1.entry(name.into()).or_default();
+                    order.push((id, (key.into(), mods)));
                 } else {
                     errors.push(format!("{name}: invalid modifier"))
                 }
@@ -299,6 +306,20 @@ impl Bindings {
             "keys_code" => lookup("keys_file").or_else(|| lookup("keys_global")),
             "keys_file" => lookup("keys_global"),
             _ => None,
+        })
+    }
+    /// The first chord in `map` (or a map it falls back to) that still runs `command`.
+    pub fn key_for(&self, map: &str, command: Command) -> Option<(String, u8)> {
+        let chain: &[&str] = match map {
+            "keys_code" => &["keys_code", "keys_file", "keys_global"],
+            "keys_file" => &["keys_file", "keys_global"],
+            _ => &[map],
+        };
+        chain.iter().find_map(|m| {
+            self.1.get(*m)?.iter().find_map(|(id, chord)| {
+                (*id == command && self.resolve(map, &chord.0, chord.1) == Some(command))
+                    .then(|| chord.clone())
+            })
         })
     }
     pub fn count(&self) -> usize {
