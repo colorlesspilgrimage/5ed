@@ -16,6 +16,7 @@ mod git;
 mod hints;
 mod layout;
 mod macros;
+mod menus;
 mod navigation;
 mod replace;
 mod themes;

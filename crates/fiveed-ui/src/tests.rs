@@ -849,3 +849,33 @@ fn cursor_glides_from_drawn_place_and_stops() {
     assert_eq!(x(cursor::shaped(cell, 1, 3)), (10, 20, 3, 18));
     assert_eq!(x(cursor::shaped(cell, 2, 3)), (10, 35, 9, 3));
 }
+
+#[test]
+fn listers_show_keycaps_matches_and_counts() {
+    use menus::{keycap_text, matched_runs};
+    assert_eq!(keycap_text("K", CONTROL | SHIFT), "CTRL SHIFT K");
+    assert_eq!(keycap_text("Comma", CONTROL), "CTRL ,");
+    assert_eq!(keycap_text("Backspace", 0), "BKSP");
+    assert_eq!(
+        matched_runs("list_all_buffers", "all*buf"),
+        [
+            ("list_", false),
+            ("all", true),
+            ("_", false),
+            ("buf", true),
+            ("fers", false)
+        ]
+    );
+    assert_eq!(matched_runs("Kill", "x"), [("Kill", false)]);
+    let mut e = editor(b"");
+    e.run(CommandLister).unwrap();
+    e.input("X", 0, Some("kill_buffer"));
+    let menu = e.menu(e.prompt.as_ref().unwrap()).unwrap();
+    assert_eq!(menu.total, Some(COMMANDS.len()));
+    let row = menu.rows.iter().find(|r| r.text == "kill_buffer").unwrap();
+    assert_eq!(row.key, "CTRL SHIFT K");
+    assert!(!row.status.is_empty());
+    e.input("Escape", 0, None);
+    e.run(Search).unwrap();
+    assert!(e.menu(e.prompt.as_ref().unwrap()).is_none());
+}
