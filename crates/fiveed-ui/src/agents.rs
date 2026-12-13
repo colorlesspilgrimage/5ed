@@ -24,6 +24,8 @@ pub(super) struct Agents {
     held: Option<(usize, u8)>,
     /// Shift, Alt and Control as the window last saw them.
     pub mods: u8,
+    /// The editor pane that had focus last.
+    pub editor: usize,
 }
 
 /// The files one session wrote that were opened for it.
@@ -47,6 +49,7 @@ impl Agents {
             grid: vec![],
             held: None,
             mods: 0,
+            editor: 0,
         }
     }
     fn index(&self, pane: usize) -> Option<usize> {
@@ -59,10 +62,12 @@ impl Agents {
     pub fn session_mut(&mut self, pane: usize) -> Option<&mut Terminal> {
         self.index(pane).map(|i| &mut self.sessions[i])
     }
-    /// The editor pane that follow mode moves: the first pane that does not
-    /// show an agent.
+    /// The editor pane that follow mode moves: the one used last, or else the
+    /// first pane that does not show an agent.
     pub fn destination(&self, panes: usize) -> Option<usize> {
-        (0..panes).find(|&p| self.index(p).is_none())
+        Some(self.editor)
+            .filter(|&p| p < panes && self.index(p).is_none())
+            .or_else(|| (0..panes).find(|&p| self.index(p).is_none()))
     }
     /// The pane now shows a file instead of its session.
     pub fn hide(&mut self, pane: usize) {
@@ -72,6 +77,9 @@ impl Agents {
     }
     /// Keep pane slots in step with the layout: `pane` was inserted.
     pub fn inserted(&mut self, pane: usize) {
+        if self.editor >= pane {
+            self.editor += 1
+        }
         for p in self.panes.iter_mut().flatten() {
             if *p >= pane {
                 *p += 1
@@ -81,6 +89,9 @@ impl Agents {
     /// `pane` was removed; a session shown there keeps running unseen.
     pub fn removed(&mut self, pane: usize) {
         self.hide(pane);
+        if self.editor > pane {
+            self.editor -= 1
+        }
         for p in self.panes.iter_mut().flatten() {
             if *p > pane {
                 *p -= 1
@@ -88,6 +99,11 @@ impl Agents {
         }
     }
     pub fn swapped(&mut self, a: usize, b: usize) {
+        if self.editor == a {
+            self.editor = b
+        } else if self.editor == b {
+            self.editor = a
+        }
         for p in self.panes.iter_mut().flatten() {
             if *p == a {
                 *p = b
@@ -112,6 +128,7 @@ impl Editor {
         self.replay.is_some() || self.agents.sessions.iter().any(|s| s.status.is_none())
     }
     pub fn poll_agents(&mut self) -> bool {
+        self.note_editor();
         let mut changed = false;
         if let Some(r) = &mut self.replay {
             let dest = self.agents.destination(self.panes.len());
@@ -149,6 +166,12 @@ impl Editor {
             changed = true
         }
         changed
+    }
+    /// Remember the editor pane in use, so follow mode moves that one.
+    fn note_editor(&mut self) {
+        if self.agents.session(self.active).is_none() {
+            self.agents.editor = self.active
+        }
     }
     fn agent_log(&mut self, msg: &str) {
         let log = &mut self.files[1].doc.buffer;
@@ -362,6 +385,7 @@ impl Editor {
     /// Show an agent in a new pane right of the active one, starting it
     /// unless it already runs. A session that is already shown gets focus.
     pub(super) fn open_agent(&mut self, index: usize) -> io::Result<()> {
+        self.note_editor();
         let spec = self
             .agents
             .definitions

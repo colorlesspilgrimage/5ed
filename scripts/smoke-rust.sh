@@ -122,7 +122,8 @@ printf '\033[32mSaved %s\033[0m\n' "$value"
 read -r again
 SHELL
 start
-"$keys" alt+a Return
+# The agent opens in a new pane right of the active one, as in C++.
+"$keys" ctrl+comma alt+a Return
 for _ in {1..60}; do
     if [ -s "$work/session.pid" ]; then break; fi
     sleep 0.1
