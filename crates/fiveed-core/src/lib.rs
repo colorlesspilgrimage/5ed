@@ -4,7 +4,7 @@
 mod endings;
 pub use endings::Endings;
 mod file;
-pub use file::Document;
+pub use file::{DiskRead, Document, read_disk};
 use std::{borrow::Cow, ops::Range};
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -101,13 +101,14 @@ fn line_starts(bytes: &[u8]) -> impl Iterator<Item = usize> + '_ {
         .filter_map(|(i, b)| (*b == b'\n').then_some(i + 1))
 }
 
-/// Compare in 256-byte blocks, which the compiler turns into memcmp, before
+/// Compare in 4 KiB blocks, which the compiler turns into memcmp, before
 /// finishing byte by byte. A 7 MB reload otherwise stalls a frame.
+const BLOCK: usize = 4096;
 fn common_prefix(a: &[u8], b: &[u8]) -> usize {
     let n = a.len().min(b.len());
     let mut i = 0;
-    while i + 256 <= n && a[i..i + 256] == b[i..i + 256] {
-        i += 256
+    while i + BLOCK <= n && a[i..i + BLOCK] == b[i..i + BLOCK] {
+        i += BLOCK
     }
     i + a[i..n]
         .iter()
@@ -119,8 +120,8 @@ fn common_suffix(a: &[u8], b: &[u8]) -> usize {
     let n = a.len().min(b.len());
     let (a, b) = (&a[a.len() - n..], &b[b.len() - n..]);
     let mut i = 0;
-    while i + 256 <= n && a[n - i - 256..n - i] == b[n - i - 256..n - i] {
-        i += 256
+    while i + BLOCK <= n && a[n - i - BLOCK..n - i] == b[n - i - BLOCK..n - i] {
+        i += BLOCK
     }
     i + a[..n - i]
         .iter()
@@ -128,6 +129,20 @@ fn common_suffix(a: &[u8], b: &[u8]) -> usize {
         .zip(b[..n - i].iter().rev())
         .take_while(|(x, y)| x == y)
         .count()
+}
+/// Common prefix and suffix of `left + right` and `data`, without
+/// overlapping, comparing both sides of a gap in place.
+fn common_ends(left: &[u8], right: &[u8], data: &[u8]) -> (usize, usize) {
+    let mut prefix = common_prefix(left, data);
+    if prefix == left.len() {
+        prefix += common_prefix(right, &data[prefix..]);
+    }
+    let limit = (left.len() + right.len()).min(data.len()) - prefix;
+    let mut suffix = common_suffix(right, data).min(limit);
+    if suffix == right.len() && suffix < limit {
+        suffix += common_suffix(left, &data[..data.len() - suffix]).min(limit - suffix);
+    }
+    (prefix, suffix)
 }
 
 impl Buffer {
@@ -429,10 +444,12 @@ impl Buffer {
         if self.is_dirty() && !force {
             return false;
         }
-        let old = self.bytes();
-        let prefix = common_prefix(&old, data);
-        let suffix = common_suffix(&old[prefix..], &data[prefix..]);
-        let range = prefix..old.len() - suffix;
+        let (prefix, suffix) = common_ends(
+            &self.storage[..self.gap.start],
+            &self.storage[self.gap.end..],
+            data,
+        );
+        let range = prefix..self.len() - suffix;
         self.edit(
             &[Edit {
                 range,
@@ -448,11 +465,11 @@ impl Buffer {
 
 #[cfg(test)]
 mod diff_tests {
-    use super::{common_prefix, common_suffix};
+    use super::{common_ends, common_prefix, common_suffix};
     #[test]
     fn block_comparison_matches_bytewise() {
-        let base: Vec<u8> = (0..2000u32).map(|i| (i * 7 % 251) as u8).collect();
-        for at in [0, 1, 255, 256, 257, 700, 1999] {
+        let base: Vec<u8> = (0..20000u32).map(|i| (i * 7 % 251) as u8).collect();
+        for at in [0, 1, 255, 256, 4095, 4096, 4097, 8192, 12000, 19999] {
             let mut other = base.clone();
             other[at] ^= 1;
             let p = common_prefix(&base, &other);
@@ -460,9 +477,34 @@ mod diff_tests {
             let s = common_suffix(&base, &other);
             assert_eq!(s, base.len() - at - 1);
         }
-        assert_eq!(common_prefix(&base, &base[..300]), 300);
-        assert_eq!(common_suffix(&base, &base[1700..]), 300);
+        assert_eq!(common_prefix(&base, &base[..5000]), 5000);
+        assert_eq!(common_suffix(&base, &base[15000..]), 5000);
         assert_eq!(common_prefix(&base, &base), base.len());
         assert_eq!(common_suffix(b"", b"abc"), 0);
+    }
+    #[test]
+    fn ends_across_a_gap_match_the_joined_text() {
+        let base: Vec<u8> = (0..9000u32).map(|i| (i * 13 % 7) as u8).collect();
+        let edits: [(usize, usize); 5] =
+            [(0, 0), (10, 10), (4096, 5000), (8000, 8300), (8999, 9000)];
+        for gap in [0, 1, 4096, 4500, 8999, 9000] {
+            let (left, right) = base.split_at(gap);
+            for (from, to) in edits {
+                for insert in [&b""[..], b"x", &[9u8; 5000]] {
+                    let data = [&base[..from], insert, &base[to..]].concat();
+                    let naive_prefix = common_prefix(&base, &data);
+                    let naive_suffix = common_suffix(&base[naive_prefix..], &data[naive_prefix..]);
+                    assert_eq!(
+                        common_ends(left, right, &data),
+                        (naive_prefix, naive_suffix),
+                        "gap {gap} edit {from}..{to} insert {}",
+                        insert.len()
+                    );
+                }
+            }
+        }
+        assert_eq!(common_ends(b"ab", b"cd", b"abcd"), (4, 0));
+        assert_eq!(common_ends(b"ab", b"cd", b""), (0, 0));
+        assert_eq!(common_ends(b"", b"", b"abc"), (0, 0));
     }
 }

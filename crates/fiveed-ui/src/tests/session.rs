@@ -136,7 +136,7 @@ fn session(seed: u64, steps: usize) {
                 let mut data = std::fs::read(&path).unwrap_or_default();
                 data.extend_from_slice(format!("// external {step}\n").as_bytes());
                 std::fs::write(&path, &data).unwrap();
-                e.poll();
+                settle(&mut e);
                 if let Some(f) = e.files.iter().find(|f| f.doc.path() == Some(&path))
                     && !f.doc.buffer.is_dirty()
                 {

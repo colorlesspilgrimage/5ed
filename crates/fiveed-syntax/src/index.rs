@@ -162,26 +162,35 @@ impl Index {
 pub struct Snapshot {
     pub ticket: usize,
     pub revision: u64,
+    /// Settings (regular indent, tab width) for the indentation columns that
+    /// the worker computes beside the index, if any.
+    pub indents: Option<(usize, usize)>,
 }
+
+/// Indentation columns of every line from its text, tokens and settings.
+pub type Indenter = fn(&[u8], &[Token], usize, usize) -> Vec<usize>;
 
 /// One worker with bounded in-flight snapshots. The event loop never waits
 /// for the lexer, even when an entire project opens in one frame.
 pub struct Worker {
     queue: SyncSender<(Snapshot, Vec<u8>)>,
-    finished: Receiver<(Snapshot, Index)>,
+    finished: Receiver<(Snapshot, Index, Option<Vec<usize>>)>,
     spare: Receiver<Vec<u8>>,
 }
 impl Worker {
-    pub fn spawn() -> Self {
+    pub fn spawn(indenter: Indenter) -> Self {
         let (queue, rx) = mpsc::sync_channel::<(Snapshot, Vec<u8>)>(2);
         let (tx, finished) = mpsc::sync_channel(2);
         let (recycle, spare) = mpsc::channel();
         std::thread::spawn(move || {
             for (id, bytes) in rx {
                 let index = Index::parse(&bytes);
+                let indents = id
+                    .indents
+                    .map(|(regular, tab)| indenter(&bytes, &index.tokens, regular, tab));
                 // Reusing the allocation avoids faulting in megabytes per edit.
                 let _ = recycle.send(bytes);
-                if tx.send((id, index)).is_err() {
+                if tx.send((id, index, indents)).is_err() {
                     break;
                 }
             }
@@ -208,7 +217,7 @@ impl Worker {
     pub fn submit(&self, id: Snapshot, bytes: Vec<u8>) -> bool {
         self.queue.try_send((id, bytes)).is_ok()
     }
-    pub fn ready(&self) -> impl Iterator<Item = (Snapshot, Index)> + '_ {
+    pub fn ready(&self) -> impl Iterator<Item = (Snapshot, Index, Option<Vec<usize>>)> + '_ {
         self.finished.try_iter()
     }
 }
@@ -233,4 +242,38 @@ fn nested_pairs_exclude_literals_macros_and_comments() {
         .collect::<Vec<_>>();
     assert_eq!(kinds, b"(({");
     assert_eq!(index.enclosing(src.len()).count(), 0);
+}
+
+#[test]
+fn worker_computes_requested_columns_beside_the_index() {
+    fn columns(bytes: &[u8], tokens: &[Token], regular: usize, tab: usize) -> Vec<usize> {
+        vec![bytes.len(), tokens.len(), regular, tab]
+    }
+    let worker = Worker::spawn(columns);
+    let src = b"int a;\nint b;".to_vec();
+    let id = |ticket, indents| Snapshot {
+        ticket,
+        revision: 7,
+        indents,
+    };
+    assert!(worker.submit(id(1, Some((4, 8))), src.clone()));
+    let mut done = vec![];
+    for _ in 0..1000 {
+        done.extend(worker.ready());
+        if done.len() == 1 {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    let (snapshot, index, columns) = done.pop().unwrap();
+    assert_eq!(snapshot.ticket, 1);
+    assert_eq!(columns, Some(vec![src.len(), index.tokens.len(), 4, 8]));
+    assert!(worker.submit(id(2, None), src));
+    loop {
+        if let Some((_, _, columns)) = worker.ready().next() {
+            assert_eq!(columns, None);
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
 }

@@ -18,6 +18,7 @@ mod layout;
 mod macros;
 mod menus;
 mod navigation;
+mod reader;
 mod replace;
 mod themes;
 mod window_chrome;
@@ -42,10 +43,14 @@ struct File {
     syntax: Index,
     indexed: Option<u64>,
     pending: Option<usize>,
+    /// Ticket of the disk read in flight for this file.
+    reading: Option<usize>,
     /// Line wrapping chosen with toggle_line_wrap, instead of the default.
     wrap: Option<bool>,
     /// Virtual indentation columns and the revision they describe.
     indents: Option<(u64, Vec<usize>)>,
+    /// Regular indent and tab width that `indents` were computed with.
+    indents_for: (usize, usize),
 }
 impl File {
     fn new(doc: Document, label: &str, readonly: bool) -> Self {
@@ -62,8 +67,10 @@ impl File {
             syntax: Index::default(),
             indexed: None,
             pending: None,
+            reading: None,
             wrap: None,
             indents: None,
+            indents_for: (0, 0),
         }
     }
     fn newline(&self) -> &'static [u8] {
@@ -145,6 +152,7 @@ pub struct Editor {
     build: build::Builds,
     files: Vec<File>,
     worker: Worker,
+    reader: reader::Reader,
     next_job: usize,
     indexing: bool,
     jumps: Vec<(usize, usize)>,
@@ -198,7 +206,8 @@ impl Editor {
             completion: None,
             agents: agents::Agents::new(cfg),
             replay: None,
-            worker: Worker::spawn(),
+            worker: Worker::spawn(code::indents_of),
+            reader: reader::Reader::spawn(),
             next_job: 0,
             indexing: false,
             jumps: vec![],
@@ -301,7 +310,7 @@ impl Editor {
         &self.file().doc.buffer
     }
     pub fn poll(&mut self) -> bool {
-        let mut changed = self.refresh_theme();
+        let changed = self.refresh_theme() | self.poll_index();
         if self.reload {
             for (file, f) in self.files.iter_mut().enumerate() {
                 if self.prompt.as_ref().is_some_and(|q| {
@@ -309,39 +318,81 @@ impl Editor {
                 }) {
                     continue;
                 }
-                let before = f.doc.buffer.revision();
-                if let Ok(true) = f.doc.reload(false, &mut f.views) {
-                    changed = true;
-                    if f.doc.buffer.revision() != before
-                        && self.agents.session(self.active).is_some()
-                        && let Some(path) = f.doc.path()
-                        && let Some(name) = self.agents.source(path)
-                        && let Some(pos) = f.doc.buffer.last_change()
-                        && let Some(dest) = self.agents.destination(self.panes.len())
-                    {
-                        f.views[dest].cursor = pos;
-                        self.panes[dest] = Pane {
-                            file,
-                            ..Pane::default()
-                        };
-                        self.replay = follow::Replay::new(file, &f.doc.buffer, name.clone());
-                        self.agents.activity = Some((name, std::time::Instant::now()));
-                    }
+                if f.reading.is_none()
+                    && let Ok(true) = f.doc.needs_reload()
+                    && let Some(path) = f.doc.path()
+                {
+                    self.reader.read(self.next_job, path.to_owned());
+                    f.reading = Some(self.next_job);
+                    self.next_job += 1;
                 }
             }
         }
-        self.poll_index() | changed
+        changed
     }
 
     pub fn indexing(&self) -> bool {
-        self.indexing
+        self.indexing || self.reading()
+    }
+    fn reading(&self) -> bool {
+        self.files.iter().any(|f| f.reading.is_some())
+    }
+
+    /// Apply finished disk reads. Returns the files that changed, which wait
+    /// for the next call to be indexed so a reload frame stays short.
+    fn poll_reads(&mut self) -> Vec<usize> {
+        let mut applied = vec![];
+        for (ticket, result) in self.reader.finished().collect::<Vec<_>>() {
+            let Some(file) = self.files.iter().position(|f| f.reading == Some(ticket)) else {
+                self.reader.free(result);
+                continue;
+            };
+            self.files[file].reading = None;
+            // A prompt for a file that changed on disk must not follow it.
+            let Ok(read) = result else { continue };
+            if self.prompt.as_ref().is_some_and(|q| {
+                q.target == file && matches!(q.cmd, DeleteFileQuery | RenameFileQuery)
+            }) {
+                self.reader.free(read);
+                continue;
+            }
+            let f = &mut self.files[file];
+            let before = f.doc.buffer.revision();
+            let (reloaded, data) = f.doc.apply_read(read, &mut f.views);
+            self.reader.free(data);
+            if reloaded {
+                self.follow_reload(file, before);
+                applied.push(file);
+            }
+        }
+        applied
+    }
+
+    fn follow_reload(&mut self, file: usize, before: u64) {
+        let f = &mut self.files[file];
+        if f.doc.buffer.revision() != before
+            && self.agents.session(self.active).is_some()
+            && let Some(path) = f.doc.path()
+            && let Some(name) = self.agents.source(path)
+            && let Some(pos) = f.doc.buffer.last_change()
+            && let Some(dest) = self.agents.destination(self.panes.len())
+        {
+            f.views[dest].cursor = pos;
+            self.panes[dest] = Pane {
+                file,
+                ..Pane::default()
+            };
+            self.replay = follow::Replay::new(file, &f.doc.buffer, name.clone());
+            self.agents.activity = Some((name, std::time::Instant::now()));
+        }
     }
 
     /// Drain bounded lexer queues independently from filesystem polling.
     /// Background files do not need a new frame when their index is ready.
     pub fn poll_index(&mut self) -> bool {
-        let mut changed = false;
-        for (id, index) in self.worker.ready() {
+        let fresh = self.poll_reads();
+        let mut changed = !fresh.is_empty();
+        for (id, index, indents) in self.worker.ready() {
             // A buffer may disappear or move while its lexer task is running.
             let Some((file, f)) = self
                 .files
@@ -354,6 +405,14 @@ impl Editor {
             f.pending = None;
             if f.doc.buffer.revision() == id.revision {
                 f.indexed = Some(id.revision);
+                if let Some(cols) = indents
+                    && let Some(key) = id.indents
+                    && self.virtual_whitespace
+                    && f.code
+                {
+                    f.indents = Some((id.revision, cols));
+                    f.indents_for = key;
+                }
                 let old = std::mem::replace(&mut f.syntax, index);
                 self.worker.retire(old);
                 changed |= self.panes.iter().any(|p| p.file == file);
@@ -363,17 +422,31 @@ impl Editor {
         }
         self.indexing = false;
         let active = self.panes[self.active].file;
+        let want = (self.regular_indent.max(1), self.tab);
         for slot in std::iter::once(active).chain((0..self.files.len()).filter(|&s| s != active)) {
             let f = &mut self.files[slot];
             let revision = f.doc.buffer.revision();
             if f.pending.is_some() {
                 self.indexing = true;
-            } else if f.code && f.indexed != Some(revision) {
+            } else if f.code
+                && (f.indexed != Some(revision)
+                    || (self.virtual_whitespace && f.indents_stale(want)))
+            {
                 self.indexing = true;
+                if fresh.contains(&slot) {
+                    continue;
+                }
                 let ticket = self.next_job;
                 let mut bytes = self.worker.spare();
                 f.doc.buffer.copy_to(&mut bytes);
-                if !self.worker.submit(Snapshot { ticket, revision }, bytes) {
+                if !self.worker.submit(
+                    Snapshot {
+                        ticket,
+                        revision,
+                        indents: (self.virtual_whitespace && f.large()).then_some(want),
+                    },
+                    bytes,
+                ) {
                     break;
                 }
                 f.pending = Some(ticket);
