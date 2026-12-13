@@ -95,6 +95,19 @@ scripts/smoke-rust.sh target/release/5ed-rs build/wl_keys
 
 The smoke test needs Sway, wl-clipboard, grim and a working software OpenGL driver. It runs under a private home directory. The config tests compare parse trees with the existing golden files. The lexer test reproduces the C++ test's chunk schedule, edge inputs and 150,000 seeded inputs. Review intentional changes to shared fixtures against both implementations.
 
+### Benchmarks
+
+Run both release binaries on the same machine with the same inputs. For example, these commands measure startup and the 50-file workload. Unset `FIVEED_BENCH_SCENES` for the full suite.
+
+```sh
+export FIVEED_BENCH_SCENES="startup idle_files"
+scripts/bench-reference.sh build cpp.tsv
+scripts/bench-rust.sh target/release/5ed-rs build/wl_keys rust.tsv
+scripts/bench.sh --compare cpp.tsv rust.tsv
+```
+
+The Rust wrapper stages the executable and assets in a temporary directory. The optional `FIVEED_BENCH` log needs a new path. It records up to 262,144 presented frames, then counts dropped records. Rust step time includes event handling, polling and UI preparation. Draw time includes the final renderer flush, post-processing and buffer swap. The editors schedule frames differently, so review frame counts alongside percentiles and elapsed times.
+
 Run `scripts/bench-reference.sh <release-build-dir> <output.tsv>` in a full Git checkout. The script extracts the original input files from the revision in `tests/reference/revision` into a temporary directory. The harness expects a binary named `5ed`, a `wl_keys` helper and the frame log format selected by `FIVEED_BENCH`. The included C++ measurements are the medians of five development runs on software GL. Recompute them with `scripts/bench-median.py run{1..5}.tsv`. The code-tree workload never reached idle in the 120-second window on this machine, so its settle time is excluded. Revisit that measurement on the release host. For cutover, use five fresh paired runs on identical hardware. Compare median startup, large-file open, p95 editing and scrolling latency, search, replacement, peak RSS and Git latency within 10%. Require at least 90% terminal throughput and no sustained idle CPU or memory growth.
 
 Keep the legacy executable available until all application, input, screenshot, safety, performance and package checks pass. Switch directly to the Rust build once verified. Retain the last C++ release for rollback and keep the fixtures and attribution after removing the old implementation.

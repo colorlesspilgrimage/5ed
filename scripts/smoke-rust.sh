@@ -56,10 +56,18 @@ quit() {
     done
     return 1
 }
+export FIVEED_BENCH="$work/frames.tsv"
 start
+unset FIVEED_BENCH
 if [ -n "${FIVEED_SCREENSHOT:-}" ]; then grim "$FIVEED_SCREENSHOT"; fi
 "$keys" type:abc ctrl+z ctrl+y ctrl+s ctrl+comma type:xyz ctrl+s
 quit
+awk '
+    /^# peak_rss_kb / { rss=$3 }
+    /^# frames / { frames=$3; dropped=$5 }
+    !/^#/ && NF==3 && $1>0 { n++ }
+    END { if (rss<=0 || n==0 || n!=frames || dropped!=0) exit 1 }
+' "$work/frames.tsv"
 printf 'abcline\r\n' | cmp - "$work/left.txt"
 printf 'xyz' | cmp - "$work/right.txt"
 start

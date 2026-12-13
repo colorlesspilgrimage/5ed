@@ -200,18 +200,25 @@ impl Terminal {
         }
     }
     pub fn poll(&mut self) -> io::Result<bool> {
+        self.poll_for(Duration::from_millis(12))
+    }
+
+    /// Limit work by time and bytes. Linux PTY reads can be much shorter
+    /// than the requested size, even when the child has plenty to write.
+    pub fn poll_for(&mut self, budget: Duration) -> io::Result<bool> {
         if self.status.is_some() {
             return Ok(false);
         }
         let mut bytes = [0u8; 8192];
-        let mut dirty = false;
-        for _ in 0..32 {
-            match self.master.read(&mut bytes) {
+        let mut count = 0;
+        let start = Instant::now();
+        while count < 1024 * 1024 && (count == 0 || start.elapsed() < budget) {
+            let request = bytes.len().min(1024 * 1024 - count);
+            match self.master.read(&mut bytes[..request]) {
                 Ok(0) => break,
                 Ok(n) => {
                     self.parser.process(&bytes[..n]);
-                    dirty = true;
-                    self.last_activity = Some(Instant::now())
+                    count += n;
                 }
                 // Linux returns EIO once all slave descriptors have closed.
                 Err(e) if e.raw_os_error() == Some(rustix::io::Errno::IO.raw_os_error()) => break,
@@ -221,13 +228,15 @@ impl Terminal {
             }
         }
         // Drain any final output before reaping the child.
-        if !dirty {
+        if count == 0 {
             self.status = self.child.try_wait()?;
+        } else {
+            self.last_activity = Some(Instant::now());
         }
         if self.status.is_none() {
             self.flush()?
         }
-        Ok(dirty || self.status.is_some())
+        Ok(count != 0 || self.status.is_some())
     }
 }
 impl Drop for Terminal {
@@ -382,4 +391,27 @@ fn dropping_live_session_reaps_it() {
     assert_eq!(t.screen().size(), (12, 24));
     drop(t);
     assert!(!PathBuf::from(format!("/proc/{pid}")).exists())
+}
+
+#[test]
+fn a_large_burst_reaches_the_final_line_before_exit() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut bytes = b"0123456789abcdef\n".repeat(70_000);
+    bytes.extend_from_slice(b"last line");
+    std::fs::write(dir.path().join("burst"), bytes).unwrap();
+    let c = Config::parse(r#"agents={.cat={.command="cat",.args={"burst"}}};"#).unwrap();
+    let mut term = Agent::configured(&c)[0].spawn(dir.path(), 8, 40).unwrap();
+    let start = Instant::now();
+    let mut chunks = 0;
+    while term.status.is_none() {
+        if term.poll_for(Duration::from_millis(5)).unwrap() && term.status.is_none() {
+            chunks += 1;
+        } else {
+            std::thread::sleep(Duration::from_millis(1))
+        }
+        assert!(start.elapsed() < Duration::from_secs(20));
+    }
+    assert!(term.status.unwrap().success());
+    assert!(chunks >= 2);
+    assert!(term.screen().contents().ends_with("last line"));
 }

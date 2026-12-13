@@ -60,9 +60,17 @@ impl Editor {
             }
             changed = true
         }
-        for term in &mut self.agents.sessions {
-            match term.poll() {
-                Ok(dirty) => changed |= dirty,
+        let running = self
+            .agents
+            .sessions
+            .iter()
+            .filter(|t| t.status.is_none())
+            .count();
+        let budget = Duration::from_millis(12) / running.max(1) as u32;
+        let active = self.agents.sessions.len().checked_sub(1);
+        for (i, term) in self.agents.sessions.iter_mut().enumerate() {
+            match term.poll_for(budget) {
+                Ok(dirty) => changed |= dirty && self.agents.shown && Some(i) == active,
                 Err(e) => self.message = e.to_string(),
             }
         }
