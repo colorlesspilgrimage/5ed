@@ -1,30 +1,30 @@
-use super::{Panel, Question, TITLES};
+use super::{Panel, Question};
 use fiveed_config::Config;
+use fiveed_git::LIST_TITLES;
 use fiveed_render::{Rect, Renderer};
 
-const HELP: &str = "GIT   /   KEYS
+const GENERAL: &str = "GIT   /   KEYS
 1–5  Select a list     Tab  Next list
 j k  Move              /  Filter
 R    Refresh           q  Close
 f    Fetch    p  Pull    P  Push
+m    Continue, abort or skip a merge, rebase,
+     cherry-pick or revert in progress
+x    Menu of the list's commands
+L    Command log (last 40 results)
+Esc  Cancel a running fetch, pull or push";
 
-FILES
-Space  Stage or unstage    a  All
-Enter  Choose lines    v  Range
-[ ]    Next or previous hunk
-a      Hunk mode       Tab  Switch side
-c      Commit          A  Amend
-s      Stash           e  Edit
-
-BRANCHES
-Space  Switch          n  New
-R      Rename          d  Delete
-
-COMMITS
-n      Branch here     t  Revert
-
-STASH
-Space  Apply     g  Pop     d  Drop";
+fn help() -> impl Iterator<Item = &'static str> {
+    [
+        GENERAL,
+        super::files::HELP,
+        super::branches::HELP,
+        super::commits::HELP,
+        super::stash::HELP,
+    ]
+    .into_iter()
+    .flat_map(|section| section.lines().chain([""]))
+}
 
 #[derive(Default)]
 pub(super) struct Geometry {
@@ -54,7 +54,8 @@ impl Panel {
                     self.move_by(-delta)
                 } else {
                     let row = (y - rect.y) / self.geometry.step;
-                    let list = &mut self.lists[tab];
+                    let n = self.list_of(tab);
+                    let list = &mut self.lists[n];
                     if row > 0 && first + row as usize <= list.rows.len() {
                         list.cursor = first + row as usize - 1
                     }
@@ -87,25 +88,40 @@ impl Panel {
         r.rect(Rect::new(x, y, 2, h - y), accent);
         r.rect(Rect::new(x + 2, y, width - 2, step + 10), bar);
         r.text(x + 12, y + 5, "GIT", accent, false);
-        r.text(
+        let end = r.text(
             x + 12 + 5 * r.cell,
             y + 5,
             &self.dir.display().to_string(),
             ink,
             false,
         );
+        if let Some(op) = self.state.as_ref().and_then(|s| s.op.op) {
+            let text = format!("IN PROGRESS: {}", op.name());
+            r.text(end + 2 * r.cell, y + 5, &text, red, false);
+        }
         self.geometry = Geometry {
             step,
             ..Default::default()
         };
         let mut row_y = top;
         let extra = (height / step - 10).max(0);
-        for (i, title) in TITLES.iter().enumerate() {
+        for i in 0..super::TITLES.len() {
             let active = i == self.tab;
             if narrow && !active {
                 continue;
             }
-            let list = &self.lists[i];
+            let n = self.list_of(i);
+            let drill = self
+                .history
+                .drill
+                .as_ref()
+                .filter(|_| n == fiveed_git::COMMITS);
+            let title = if drill.is_some() {
+                "Files of the commit"
+            } else {
+                LIST_TITLES[n]
+            };
+            let list = drill.map_or(&self.lists[n], |d| &d.list);
             let rows = if narrow {
                 (height / step / 3).max(2)
             } else if active {
@@ -123,7 +139,19 @@ impl Panel {
                 Rect::new(x + 3, row_y, left - 5, step),
                 if active { select } else { bar },
             );
-            let label = format!("{}  {}  {}  {}", i + 1, title, list.rows.len(), list.filter);
+            let more = if fiveed_git::TABS[i].len() > 1 {
+                "  [ ]"
+            } else {
+                ""
+            };
+            let label = format!(
+                "{}  {}  {}{}  {}",
+                i + 1,
+                title,
+                list.rows.len(),
+                more,
+                list.filter
+            );
             r.text(
                 x + 11,
                 row_y,
@@ -132,6 +160,7 @@ impl Panel {
                 false,
             );
             if let Some(state) = &self.state {
+                let source = drill.map_or(&state.lists[n], |d| &d.rows);
                 for (n, &index) in list
                     .rows
                     .iter()
@@ -139,17 +168,20 @@ impl Panel {
                     .skip(first)
                     .take(rows as usize - 1)
                 {
-                    let row = &state.lists[i][index];
+                    let row = &source[index];
                     let yy = row_y + step * (1 + (n - first) as i32);
                     if active && list.cursor == n {
                         r.rect(Rect::new(x + 3, yy, left - 5, step), bar);
                         r.rect(Rect::new(x + 3, yy, 3, step), accent)
                     }
                     let color = match &row.item {
-                        fiveed_git::Item::File(c) if c.status.contains(&b'U') => accent,
+                        fiveed_git::Item::File(c) if c.conflicted() => accent,
+                        fiveed_git::Item::Head if row.label.starts_with("IN PROGRESS") => red,
                         fiveed_git::Item::File(c) if !c.fully_staged() => red,
                         fiveed_git::Item::File(_) => pop,
                         fiveed_git::Item::Branch(_) if row.label.starts_with('*') => pop,
+                        fiveed_git::Item::Worktree(_) if row.label.starts_with('*') => pop,
+                        fiveed_git::Item::Commit(h) if self.history.marked.contains(h) => accent,
                         _ => ink,
                     };
                     r.text(x + 11, yy, &row.label, color, false);
@@ -172,8 +204,25 @@ impl Panel {
                 .max((s.line + 1).saturating_sub(visible))
         }
         if self.help {
-            for (i, line) in HELP.lines().enumerate() {
+            for (i, line) in help().enumerate() {
                 r.text(pane.x + 9, pane.y + i as i32 * step, line, ink, false);
+            }
+        } else if self.show_log {
+            // Newest at the bottom; an error keeps all of Git's lines.
+            let mut lines = vec![("COMMAND LOG", accent)];
+            for e in &self.results {
+                for (i, line) in e.text.lines().enumerate() {
+                    let color = if e.ok { ink } else { red };
+                    lines.push((if i == 0 { line } else { line.trim_start() }, color));
+                }
+            }
+            if self.results.is_empty() {
+                lines.push(("No commands yet", ink));
+            }
+            // The title, then as many of the newest lines as fit.
+            let skip = (lines.len() + 1).saturating_sub(visible).max(1);
+            for (i, (line, color)) in lines[..1].iter().chain(&lines[skip..]).enumerate() {
+                r.text(pane.x + 9, pane.y + i as i32 * step, line, *color, false);
             }
         } else {
             for (i, line) in self
@@ -202,16 +251,17 @@ impl Panel {
         }
         r.clip = Rect::new(x + 3, y, width - 3, h - y);
         r.rect(Rect::new(x + 3, foot, width - 3, h - foot), bar);
-        let status = if self.writing.is_some() {
-            "Running Git command…"
-        } else if self.reading.is_some() {
-            "Reading repository…"
-        } else if self.loading.is_some() {
-            "Reading selection…"
-        } else {
-            self.log.lines().next().unwrap_or("")
+        let running = self.writing.as_ref().map(|t| t.running());
+        let status = match running {
+            Some(Some(run)) if self.cancelling => format!("Cancelling {}…", run.command),
+            Some(Some(run)) if run.cancellable => format!("Running {}…   Esc cancel", run.command),
+            Some(Some(run)) => format!("Running {}…", run.command),
+            Some(None) => "Running Git command…".into(),
+            None if self.reading.is_some() => "Reading repository…".into(),
+            None if self.loading.is_some() => "Reading selection…".into(),
+            None => self.log.lines().next().unwrap_or("").into(),
         };
-        r.text(x + 12, foot + 5, status, accent, false);
+        r.text(x + 12, foot + 5, &status, accent, false);
         let hint = if let Some(s) = &self.stage {
             if s.staged {
                 "UNSTAGE   Space apply   a hunk   v range   Tab side   Esc back"
@@ -219,7 +269,7 @@ impl Panel {
                 "STAGE   Space apply   a hunk   v range   Tab side   Esc back"
             }
         } else {
-            "Tab lists   / filter   R refresh   ? keys   q close"
+            "Tab lists   / filter   x menu   L log   ? keys   q close"
         };
         r.text(x + 12, foot + 5 + step, hint, pop, false);
         if let Some(q) = &self.prompt {
@@ -229,18 +279,36 @@ impl Panel {
                 Question::Rename(_) => "Rename branch",
                 Question::Filter => "Filter",
                 Question::Stash => "Stash message",
-                Question::Confirm(msg, _) => msg,
+                Question::Confirm(msg, _)
+                | Question::Choice(msg, _)
+                | Question::Text(msg, _)
+                | Question::Message(msg, _) => msg,
+                Question::Menu(_) => "Commands   /   press a key    Esc close",
             };
-            let rows = if matches!(q.kind, Question::Commit) {
-                7
-            } else {
-                2
+            let rows = match &q.kind {
+                Question::Commit | Question::Message(..) => 7,
+                Question::Menu(items) => items.len() as i32 + 1,
+                _ => 2,
             };
             let yy = foot - step * rows - 20;
             r.rect(Rect::new(x, yy, width, step * rows + 18), bar);
             r.rect(Rect::new(x, yy, width, 2), accent);
             r.text(x + 12, yy + 7, title, accent, false);
-            if matches!(q.kind, Question::Confirm(..)) {
+            if let Question::Menu(items) = &q.kind {
+                for (i, (key, label)) in items.iter().enumerate() {
+                    let yy = yy + 7 + step * (1 + i as i32);
+                    r.text(x + 12, yy, key, pop, false);
+                    r.text(x + 12 + 7 * r.cell, yy, label, ink, false);
+                }
+            } else if let Question::Choice(_, choices) = &q.kind {
+                let line = choices
+                    .iter()
+                    .map(|c| format!("{} {}", c.key, c.label))
+                    .chain(["Esc cancel".into()])
+                    .collect::<Vec<_>>()
+                    .join("    ");
+                r.text(x + 12, yy + 7 + step, &line, ink, false);
+            } else if matches!(q.kind, Question::Confirm(..)) {
                 r.text(x + 12, yy + 7 + step, "Y confirm    N cancel", ink, false);
             } else {
                 let end = r.text(x + 12, yy + 7 + step, &q.text, ink, false);

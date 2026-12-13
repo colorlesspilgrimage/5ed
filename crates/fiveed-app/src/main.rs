@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
 mod bench;
+mod decorations;
 use bench::Bench;
+use decorations::{Action, Decorations, Hit};
 use fiveed_config::{ALT, Bindings, CONTROL, Paths, SHIFT, SUPER};
 use fiveed_platform::Display;
 use fiveed_render::Renderer;
@@ -13,7 +15,7 @@ use std::{
 };
 use winit::{
     application::ApplicationHandler,
-    dpi::PhysicalSize,
+    dpi::{LogicalSize, PhysicalPosition},
     event::{ElementState, Ime, MouseButton, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
     keyboard::{Key, ModifiersState, NamedKey},
@@ -34,16 +36,26 @@ struct App {
     bench: Option<Bench>,
     frame: Option<Frame>,
     attrs: WindowAttributes,
+    /// The editor area's logical size the window opens with.
+    size: (u32, u32),
+    decorations: Decorations,
+    title_font: Option<PathBuf>,
     code: (PathBuf, u32),
     ui: (PathBuf, u32),
     editor: Editor,
     mods: ModifiersState,
+    /// Pointer position in the editor area, in logical pixels.
     mouse: (i32, i32),
     poll_at: Instant,
     index_at: Instant,
     animate_at: Instant,
     last_input: Instant,
     focused: bool,
+    /// Keyboard focus as the compositor reported it, for the title bar. Unlike `focused`
+    /// it starts false, as the C++ backend's activated state does.
+    activated: bool,
+    // Selection announcements already seen while collecting clipboard text.
+    collected_changes: Option<u64>,
     error: Option<String>,
 }
 
@@ -68,12 +80,47 @@ fn chord(key: &Key) -> String {
     }
 }
 impl App {
-    fn create(&self, events: &ActiveEventLoop) -> Result<Frame> {
-        let (display, gl) = Display::open(events, self.attrs.clone())?;
+    fn create(&mut self, events: &ActiveEventLoop) -> Result<Frame> {
+        let choice = env::var("FIVEED_DECORATIONS").ok();
+        self.decorations.active = decorations::wanted(choice.as_deref(), || {
+            fiveed_platform::server_decorations(events)
+        });
+        let [l, t, r, b] = self.decorations.insets(Default::default());
+        let attrs = self
+            .attrs
+            .clone()
+            .with_decorations(!self.decorations.active)
+            .with_inner_size(LogicalSize::new(
+                self.size.0 as i32 + l + r,
+                self.size.1 as i32 + t + b,
+            ));
+        let (display, gl) = Display::open(events, attrs)?;
         display.window().set_ime_allowed(true);
-        let renderer = Renderer::new(gl, (&self.code.0, self.code.1), (&self.ui.0, self.ui.1))?;
+        let mut renderer = Renderer::new(gl, (&self.code.0, self.code.1), (&self.ui.0, self.ui.1))?;
+        renderer.set_scale(display.window().scale_factor() as f32)?;
+        if self.decorations.active
+            && let Some(path) = &self.title_font
+        {
+            match renderer.add_face(path, decorations::TITLE_SIZE) {
+                Ok(face) => self.decorations.face = Some(face),
+                Err(e) => eprintln!("Title font unavailable: {e}"),
+            }
+        }
         Ok(Frame { renderer, display })
     }
+    fn chrome_state(&self, window: &Window) -> decorations::State {
+        decorations::State {
+            maximized: window.is_maximized(),
+            fullscreen: window.fullscreen().is_some(),
+            focused: self.activated,
+        }
+    }
+}
+/// The window's size in logical pixels, covering every physical pixel.
+fn logical_size(window: &Window, scale: f32) -> (i32, i32) {
+    let size = window.inner_size();
+    let up = |v: u32| (v as f32 / scale).ceil() as i32;
+    (up(size.width), up(size.height))
 }
 impl ApplicationHandler for App {
     fn resumed(&mut self, events: &ActiveEventLoop) {
@@ -117,8 +164,13 @@ impl ApplicationHandler for App {
         if self.editor.indexing() {
             deadline = deadline.min(self.index_at);
         }
-        if self.focused
-            && let Some(period) = self.editor.animation_period(self.last_input.elapsed())
+        // A theme shader animates only while focused and not idle. A moving cursor runs to its
+        // end (at most a second, as in 5ed), so neither keeps an idle 5ed drawing.
+        let shader = (self.focused)
+            .then(|| self.editor.animation_period(self.last_input.elapsed()))
+            .flatten();
+        let cursor = (self.editor.cursor_animating()).then_some(Duration::from_millis(8));
+        if let Some(period) = shader.into_iter().chain(cursor).min()
             && let Some(f) = &self.frame
         {
             let now = Instant::now();
@@ -136,18 +188,31 @@ impl ApplicationHandler for App {
     fn window_event(&mut self, events: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         let start = self.bench.as_ref().map(|_| Instant::now());
         if matches!(event, WindowEvent::RedrawRequested) {
-            let Some(f) = &mut self.frame else { return };
+            let Some(f) = &self.frame else { return };
             let size = f.display.window().inner_size();
             if size.width == 0 || size.height == 0 {
                 return;
             }
-            self.editor
-                .draw(&mut f.renderer, size.width as i32, size.height as i32);
+            let state = self.chrome_state(f.display.window());
+            let title = self.decorations.active.then(|| f.display.window().title());
+            let Some(f) = &mut self.frame else { return };
+            let (w, h) = logical_size(f.display.window(), f.renderer.scale());
+            let area = self.decorations.content(w, h, state);
+            f.renderer.set_target(size.width as i32, size.height as i32);
+            f.renderer.set_origin(area.x, area.y);
+            self.editor.draw(&mut f.renderer, area.w, area.h);
             if let (Some(log), Some(start)) = (&mut self.bench, start) {
                 log.step(start);
             }
             let render = self.bench.as_ref().map(|_| Instant::now());
             f.renderer.finish();
+            if let Some(title) = title {
+                f.renderer.overlay(w, h);
+                let style = self.editor.window_chrome();
+                self.decorations
+                    .draw(&mut f.renderer, (w, h), state, style, &title);
+                f.renderer.flush();
+            }
             if let Err(e) = f.display.present() {
                 self.error = Some(e.to_string());
                 events.exit()
@@ -177,20 +242,70 @@ impl App {
         ) {
             self.last_input = Instant::now()
         }
+        let scale = f.renderer.scale();
+        let state = decorations::State {
+            maximized: window.is_maximized(),
+            fullscreen: window.fullscreen().is_some(),
+            focused: self.activated,
+        };
+        let (w, h) = logical_size(window, scale);
         match event {
-            WindowEvent::Focused(true) => self.focused = true,
+            WindowEvent::Focused(true) => {
+                (self.focused, self.activated) = (true, true);
+                // Wayland announces the selection to the focused client, so
+                // collection mode records what other programs copied meanwhile.
+                if let Some(seen) = self.collected_changes
+                    && self.editor.collecting_clipboard()
+                    && let Ok(now) = f.display.selection_changes()
+                    && now != seen
+                {
+                    self.collected_changes = Some(now);
+                    match f.display.selection() {
+                        Ok(Some(s)) => self.editor.accept_selection(s),
+                        Ok(None) => (),
+                        Err(e) => self.editor.clipboard_error(&e),
+                    }
+                }
+            }
             WindowEvent::CloseRequested => self.editor.close(),
             WindowEvent::Resized(_) => f.display.resize(),
+            WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
+                if let Err(e) = f.renderer.set_scale(scale_factor as f32) {
+                    eprintln!("Cannot scale the fonts: {e}")
+                }
+                f.display.resize()
+            }
+            WindowEvent::CursorLeft { .. } => {
+                if self.decorations.leave() {
+                    window.request_redraw()
+                }
+                return;
+            }
             WindowEvent::CursorMoved { position, .. } => {
-                self.mouse = (position.x as i32, position.y as i32);
+                let (x, y) = (
+                    (position.x as f32 / scale) as i32,
+                    (position.y as f32 / scale) as i32,
+                );
+                let area = self.decorations.content(w, h, state);
+                self.mouse = (x - area.x, y - area.y);
+                let hit = self.decorations.hit(x, y, w, h, state);
+                if self.decorations.hover(hit) {
+                    window.request_redraw()
+                }
                 use winit::window::CursorIcon;
-                window.set_cursor(
+                window.set_cursor(if hit != Hit::None {
+                    hit.cursor()
+                } else {
                     match self.editor.divider_direction(self.mouse.0, self.mouse.1) {
                         Some(true) => CursorIcon::ColResize,
                         Some(false) => CursorIcon::RowResize,
                         None => CursorIcon::Default,
-                    },
-                );
+                    }
+                });
+                if self.editor.agent_motion(self.mouse.0, self.mouse.1) {
+                    window.request_redraw();
+                    return;
+                }
                 if self.editor.drag(
                     self.mouse.0,
                     self.mouse.1,
@@ -205,7 +320,7 @@ impl App {
                 let lines = match delta {
                     winit::event::MouseScrollDelta::LineDelta(_, y) => y * 3.,
                     winit::event::MouseScrollDelta::PixelDelta(p) => {
-                        p.y as f32 / f.renderer.height as f32
+                        p.y as f32 / scale / f.renderer.height as f32
                     }
                 };
                 if self.mods.control_key() && lines != 0. {
@@ -214,6 +329,34 @@ impl App {
                     self.editor
                         .wheel(self.mouse.0, self.mouse.1, lines.round() as isize);
                 }
+            }
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button,
+                ..
+            } if self.decorations.hovered() => {
+                if button == MouseButton::Right && self.decorations.hit_title() {
+                    let (x, y) = (self.mouse.0 as f64, self.mouse.1 as f64);
+                    let area = self.decorations.content(w, h, state);
+                    let at = PhysicalPosition::new(
+                        (x + area.x as f64) * scale as f64,
+                        (y + area.y as f64) * scale as f64,
+                    );
+                    window.show_window_menu(at)
+                } else if button == MouseButton::Left {
+                    let action = self.decorations.press(Instant::now());
+                    self.decoration_action(events, action);
+                }
+                return;
+            }
+            WindowEvent::MouseInput {
+                state: ElementState::Released,
+                button: MouseButton::Left,
+                ..
+            } if self.decorations.pressing() => {
+                let action = self.decorations.release();
+                self.decoration_action(events, action);
+                return;
             }
             WindowEvent::MouseInput {
                 state: ElementState::Pressed,
@@ -229,15 +372,44 @@ impl App {
                 state: ElementState::Released,
                 button: MouseButton::Left,
                 ..
-            } => self.editor.end_drag(),
+            } => {
+                if !self
+                    .editor
+                    .agent_button(self.mouse.0, self.mouse.1, 0, false)
+                {
+                    self.editor.end_drag()
+                }
+            }
+            WindowEvent::MouseInput {
+                state,
+                button: button @ (MouseButton::Middle | MouseButton::Right),
+                ..
+            } => {
+                let number = if button == MouseButton::Middle { 1 } else { 2 };
+                self.editor.agent_button(
+                    self.mouse.0,
+                    self.mouse.1,
+                    number,
+                    state == ElementState::Pressed,
+                );
+            }
             WindowEvent::ModifiersChanged(m) => {
                 self.mods = m.state();
+                self.editor.set_modifiers(
+                    (u8::from(self.mods.shift_key()) * SHIFT)
+                        | (u8::from(self.mods.alt_key()) * ALT)
+                        | (u8::from(self.mods.control_key()) * CONTROL),
+                );
                 return;
             }
             WindowEvent::Focused(false) => {
                 self.focused = false;
+                self.activated = false;
                 self.editor.end_drag();
                 self.mods = ModifiersState::empty();
+                if self.decorations.active {
+                    window.request_redraw()
+                }
                 return;
             }
             WindowEvent::KeyboardInput {
@@ -272,14 +444,25 @@ impl App {
                     .filter(|s| !s.chars().any(char::is_control));
                 if self.editor.needs_selection(&key, mods) {
                     match f.display.selection() {
-                        Ok(s) => self.editor.accept_selection(s),
+                        Ok(Some(s)) => self.editor.accept_selection(s),
+                        Ok(None) => (),
                         Err(e) => {
                             eprintln!("Clipboard unavailable: {e}");
+                            self.editor.clipboard_error(&e);
+                            window.request_redraw();
                             return;
                         }
                     }
                 }
                 self.editor.input(&key, mods, text);
+                if self.editor.collecting_clipboard() {
+                    // Start from the selection that existed before collection.
+                    self.collected_changes = self
+                        .collected_changes
+                        .or_else(|| f.display.selection_changes().ok());
+                } else {
+                    self.collected_changes = None;
+                }
                 if let Some(s) = self.editor.take_selection() {
                     f.display.publish(s)
                 }
@@ -303,11 +486,43 @@ impl App {
     }
 }
 
+impl App {
+    fn decoration_action(&mut self, events: &ActiveEventLoop, action: Option<Action>) {
+        let Some(f) = &self.frame else { return };
+        let window = f.display.window();
+        let result = match action {
+            Some(Action::Move) => window.drag_window(),
+            Some(Action::Resize(d)) => window.drag_resize_window(d),
+            Some(Action::ToggleMaximized) => {
+                window.set_maximized(!window.is_maximized());
+                Ok(())
+            }
+            Some(Action::Minimize) => {
+                window.set_minimized(true);
+                Ok(())
+            }
+            Some(Action::Close) => {
+                self.editor.close();
+                if self.editor.quit {
+                    events.exit()
+                }
+                Ok(())
+            }
+            None => Ok(()),
+        };
+        if let Err(e) = result {
+            eprintln!("Window request failed: {e}")
+        }
+        window.request_redraw()
+    }
+}
+
 fn run() -> Result<()> {
     let bench = Bench::from_env();
     let mut files = Vec::new();
     let mut args = env::args_os().skip(1);
-    let mut attrs = Window::default_attributes().with_inner_size(PhysicalSize::new(1100, 720));
+    let mut attrs = Window::default_attributes();
+    let mut window_size = (1100, 720);
     let mut user = None;
     let mut size = None;
     while let Some(arg) = args.next() {
@@ -332,7 +547,7 @@ fn run() -> Result<()> {
                     .ok_or("missing height")?
                     .to_string_lossy()
                     .parse::<u32>()?;
-                attrs = attrs.with_inner_size(PhysicalSize::new(w.max(1), h.max(1)));
+                window_size = (w.max(1), h.max(1));
             }
             Some("-W") => attrs = attrs.with_maximized(true),
             Some("-F") => attrs = attrs.with_fullscreen(Some(Fullscreen::Borderless(None))),
@@ -381,6 +596,7 @@ fn run() -> Result<()> {
         font("ui_font_name", "BarlowCondensed-SemiBold.ttf")?,
         size.or(cfg.number("ui_font_size")).unwrap_or(15),
     );
+    let title_font = paths.find(Path::new("fonts").join("liberation-mono.ttf"));
     let mut log = format!("Welcome to 5ed {}\n\n", env!("CARGO_PKG_VERSION"));
     if cfg
         .string("mode")
@@ -414,6 +630,9 @@ fn run() -> Result<()> {
         bench,
         frame: None,
         attrs,
+        size: window_size,
+        decorations: Decorations::default(),
+        title_font,
         code,
         ui,
         editor,
@@ -424,6 +643,8 @@ fn run() -> Result<()> {
         animate_at: Instant::now(),
         last_input: Instant::now(),
         focused: true,
+        activated: false,
+        collected_changes: None,
         error: None,
     };
     events.run_app(&mut app)?;
