@@ -428,16 +428,21 @@ impl Editor {
                 r.finish();
                 return;
             }
-            if q.cmd == KillBuffer {
-                let file = &self.files[q.selected];
+            if matches!(q.cmd, KillBuffer | DeleteFileQuery) {
+                let file = &self.files[q.target];
                 let name = file
                     .doc
                     .path()
                     .map_or_else(|| file.label.clone(), |p| p.display().to_string());
+                let action = if q.cmd == DeleteFileQuery {
+                    "Delete file and discard edits to"
+                } else {
+                    "Discard changes to"
+                };
                 r.text(
                     10,
                     footer + 10,
-                    &format!("Discard changes to {name}?   Y discard   N cancel"),
+                    &format!("Y confirm   N cancel   {action} {name}?"),
                     accent,
                     false,
                 );
@@ -458,6 +463,8 @@ impl Editor {
             } else {
                 match q.cmd {
                     Exit5ed => "Unsaved changes. Type yes to discard all",
+                    RenameFileQuery => "Rename to",
+                    MakeDirectoryQuery => "Make directory",
                     SaveToQuery => "Save as new file",
                     CommandLister => "Run command",
                     ProjectCommandLister => "Project command",

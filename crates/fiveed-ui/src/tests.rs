@@ -536,3 +536,111 @@ fn snippets_obey_the_buffers_line_endings_and_undo_as_one_edit() {
     e.input("Z", CONTROL, None);
     check(&e, b"\r\n")
 }
+
+#[test]
+fn global_history_orders_independent_edits_and_groups_replacements() {
+    let mut e = editor(b"x");
+    e.files.push(File::new(Document::scratch(), "other", false));
+    e.files[2].change(0, 0..0, b"x");
+    e.files[0].change(0, 1..1, b"!");
+    e.run(ReplaceInAllBuffers).unwrap();
+    answer(&mut e, "x");
+    answer(&mut e, "new");
+    let pair = |e: &Editor, left: &[u8], right: &[u8]| {
+        assert_eq!(e.files[0].doc.buffer.bytes().as_ref(), left);
+        assert_eq!(e.files[2].doc.buffer.bytes().as_ref(), right);
+    };
+    pair(&e, b"new!", b"new");
+    e.run(UndoAllBuffers).unwrap();
+    pair(&e, b"x!", b"x");
+    e.run(UndoAllBuffers).unwrap();
+    pair(&e, b"x", b"x");
+    e.run(UndoAllBuffers).unwrap();
+    pair(&e, b"x", b"");
+    assert_eq!(e.file().label, "other");
+    for _ in 0..3 {
+        e.run(RedoAllBuffers).unwrap();
+    }
+    pair(&e, b"new!", b"new");
+}
+#[test]
+fn code_commands_obey_extensions_skip_directory_links_and_keep_dirty_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut e = editor(b"");
+    e.user_directory = Some(dir.path().join("cfg"));
+    e.run(GoToUserDirectory).unwrap();
+    e.run(MakeDirectoryQuery).unwrap();
+    answer(&mut e, "sub");
+    let root = dir.path().join("cfg");
+    for name in ["test.rs", "other.cpp", ".hidden.rs", "sub/more.rs"] {
+        std::fs::write(root.join(name), "x").unwrap();
+    }
+    std::os::unix::fs::symlink(&root, root.join("sub/link")).unwrap();
+    e.extensions = ".rs".into();
+    e.run(OpenAllCode).unwrap();
+    assert_eq!(e.files.len(), 3);
+    assert_eq!(e.files[2].label, "test.rs");
+    e.files[2].change(0, 0..1, b"mine");
+    e.run(OpenAllCodeRecursive).unwrap();
+    assert_eq!(e.files.len(), 4);
+    assert_eq!(e.files[3].label, "more.rs");
+    e.run(CloseAllCode).unwrap();
+    assert_eq!(e.files.len(), 3);
+    assert_eq!(e.files[2].doc.buffer.bytes().as_ref(), b"mine");
+}
+#[test]
+fn scratch_save_rename_and_delete_require_a_fresh_target() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut e = editor(b"data");
+    e.build.directory = root.into();
+    e.run(SaveToQuery).unwrap();
+    answer(&mut e, "one");
+    assert_eq!(e.panes[0].file, 2);
+    assert!(e.files[0].doc.path().is_none());
+    std::fs::write(root.join("taken"), "safe").unwrap();
+    e.run(RenameFileQuery).unwrap();
+    answer(&mut e, "taken");
+    assert_eq!(std::fs::read(root.join("taken")).unwrap(), b"safe");
+    assert_eq!(e.file().label, "one");
+    e.insert(b"new ");
+    e.run(RenameFileQuery).unwrap();
+    answer(&mut e, "two.cpp");
+    assert!(!root.join("one").exists());
+    assert!(e.file().code);
+    assert_eq!(std::fs::read(root.join("two.cpp")).unwrap(), b"new data");
+    e.run(DeleteFileQuery).unwrap();
+    e.input("Y", CONTROL, None);
+    assert!(root.join("two.cpp").is_file());
+    e.run(DeleteFileQuery).unwrap();
+    std::fs::write(root.join("two.cpp"), "external change").unwrap();
+    e.poll();
+    e.input("Y", 0, None);
+    assert_eq!(
+        std::fs::read(root.join("two.cpp")).unwrap(),
+        b"external change"
+    );
+    e.poll();
+    check(&e, b"external change");
+    e.run(DeleteFileQuery).unwrap();
+    e.input("Y", 0, None);
+    assert!(!root.join("two.cpp").exists());
+    assert_eq!(e.files.len(), 2);
+}
+#[test]
+fn macros_cannot_confirm_file_deletion() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("file");
+    std::fs::write(&path, b"abc").unwrap();
+    let mut e = editor(b"");
+    e.open(&path, Some(0)).unwrap();
+    e.run(KeyboardMacroStartRecording).unwrap();
+    e.input("X", ALT, None);
+    answer(&mut e, "delete_file_query");
+    e.input("N", 0, None);
+    e.input("Y", 0, Some("y"));
+    e.run(KeyboardMacroFinishRecording).unwrap();
+    e.run(KeyboardMacroReplay).unwrap();
+    assert_eq!(e.prompt.as_ref().unwrap().cmd, DeleteFileQuery);
+    assert!(path.exists());
+}

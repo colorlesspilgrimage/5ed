@@ -127,6 +127,37 @@ impl Document {
         self.disk = Some(s);
         Ok(true)
     }
+    // Use the directory entry itself. Never turn operations on a symlink
+    // into a destructive operation on the file it points to.
+    fn unchanged_entry(&self) -> io::Result<&Path> {
+        let path = self
+            .path()
+            .ok_or_else(|| io::Error::other("No file path"))?;
+        let entry = fs::symlink_metadata(path)?;
+        if !entry.is_file() || Some(Stamp::from(entry)) != self.disk {
+            return Err(io::Error::other("Expected an unchanged regular file"));
+        }
+        Ok(path)
+    }
+    pub fn rename(&mut self, target: &Path) -> io::Result<()> {
+        let target = std::path::absolute(target)?;
+        let source = self.unchanged_entry()?;
+        sys::renameat_with(
+            sys::CWD,
+            source,
+            sys::CWD,
+            &target,
+            sys::RenameFlags::NOREPLACE,
+        )?;
+        self.path = Some(target);
+        Ok(())
+    }
+    pub fn delete(&mut self) -> io::Result<()> {
+        fs::remove_file(self.unchanged_entry()?)?;
+        self.path = None;
+        self.disk = None;
+        Ok(())
+    }
     pub fn save(&mut self) -> io::Result<()> {
         let path = self
             .path()

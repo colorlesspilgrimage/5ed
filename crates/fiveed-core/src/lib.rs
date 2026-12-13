@@ -42,7 +42,18 @@ struct Change {
     new: Vec<u8>,
 }
 
+/// Share one ordered group across all buffers affected by a single command.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct EditGroup(u64);
+impl EditGroup {
+    pub fn next_group() -> Self {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        Self(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+}
 struct Transaction {
+    group: EditGroup,
     before: u64,
     after: u64,
     changes: Vec<Change>,
@@ -276,6 +287,24 @@ impl Buffer {
     /// Validate the entire batch before changing any bytes. Apply from the end
     /// so all edit offsets refer to the same pre-edit snapshot.
     pub fn edit(&mut self, edits: &[Edit<'_>], views: &mut [View]) -> Result<(), &'static str> {
+        self.edit_in_group(edits, views, EditGroup::next_group())
+    }
+    pub fn history_group(&self, redo: bool) -> Option<EditGroup> {
+        Some(
+            if redo {
+                self.redo.last()?
+            } else {
+                self.undo.last()?
+            }
+            .group,
+        )
+    }
+    pub fn edit_in_group(
+        &mut self,
+        edits: &[Edit<'_>],
+        views: &mut [View],
+        group: EditGroup,
+    ) -> Result<(), &'static str> {
         let mut end = 0;
         for e in edits {
             if e.range.start < end || e.range.start > e.range.end || e.range.end > self.len() {
@@ -300,6 +329,7 @@ impl Buffer {
         }
         if !changes.is_empty() {
             self.undo.push(Transaction {
+                group,
                 before: self.state,
                 after: self.next,
                 changes,

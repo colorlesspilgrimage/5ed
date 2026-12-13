@@ -15,7 +15,7 @@ pub(super) struct Hit {
     row: usize,
     pub target: Option<usize>,
     pub anchor: Option<Anchor>,
-    path: Option<PathBuf>,
+    pub(super) path: Option<PathBuf>,
     line: usize,
     col: usize,
     sub: bool,

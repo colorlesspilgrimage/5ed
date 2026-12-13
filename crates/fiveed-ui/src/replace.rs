@@ -1,4 +1,5 @@
 use super::*;
+use fiveed_core::EditGroup;
 
 pub(super) struct Replace {
     file: usize,
@@ -25,7 +26,13 @@ impl File {
         }
         range
     }
-    fn replace_all(&mut self, range: Range<usize>, needle: &[u8], replacement: &[u8]) -> usize {
+    fn replace_all(
+        &mut self,
+        range: Range<usize>,
+        needle: &[u8],
+        replacement: &[u8],
+        group: EditGroup,
+    ) -> usize {
         if self.readonly || needle.is_empty() {
             return 0;
         }
@@ -46,7 +53,7 @@ impl File {
         let count = edits.len();
         self.doc
             .buffer
-            .edit(&edits, &mut self.views)
+            .edit_in_group(&edits, &mut self.views, group)
             .expect("disjoint matches");
         count
     }
@@ -130,6 +137,7 @@ impl Editor {
                         ReplaceInAllBuffers | ReplaceInBuffer | ReplaceInRange
                     ) =>
                 {
+                    let group = EditGroup::next_group();
                     let mut count = 0;
                     for (i, f) in self.files.iter_mut().enumerate() {
                         let range = if q.cmd == ReplaceInAllBuffers {
@@ -139,7 +147,7 @@ impl Editor {
                         } else {
                             continue;
                         };
-                        count += f.replace_all(range, &state.query, q.input.as_bytes())
+                        count += f.replace_all(range, &state.query, q.input.as_bytes(), group)
                     }
                     self.message = format!("{count} replacements");
                     return;

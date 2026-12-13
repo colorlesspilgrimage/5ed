@@ -7,6 +7,7 @@ mod code;
 mod completion;
 mod draw;
 mod editing;
+mod files;
 mod follow;
 mod git;
 mod layout;
@@ -34,7 +35,7 @@ struct File {
 }
 impl File {
     fn new(doc: Document, label: &str, readonly: bool) -> Self {
-        let mut file = Self {
+        Self {
             list: Default::default(),
             doc,
             views: [View::default(); layout::LIMIT],
@@ -45,21 +46,25 @@ impl File {
             syntax: Index::default(),
             indexed: None,
             pending: None,
-        };
-        file.refresh_name();
-        file
+        }
     }
-    fn refresh_name(&mut self) {
+    fn refresh_name(&mut self, extensions: &str) {
         if let Some(path) = self.doc.path() {
             self.label = path
                 .file_name()
                 .unwrap_or_default()
                 .to_string_lossy()
                 .into_owned();
-            self.code = matches!(
-                path.extension().and_then(|e| e.to_str()),
-                Some("cpp" | "h" | "c" | "hpp" | "cc")
-            );
+            self.code = files::is_code(path, extensions)
+                && matches!(
+                    path.extension().and_then(|e| e.to_str()),
+                    Some("cpp" | "h" | "c" | "hpp" | "cc")
+                );
+            if !self.code {
+                self.indexed = None;
+                self.pending = None;
+                self.syntax = Index::default();
+            }
         }
     }
     fn change(&mut self, pane: usize, range: Range<usize>, text: &[u8]) {
@@ -83,6 +88,7 @@ struct Pane {
 }
 
 struct Prompt {
+    target: usize,
     cmd: Command,
     input: String,
     selected: usize,
@@ -104,6 +110,7 @@ pub struct Editor {
     next_job: usize,
     jumps: Vec<(usize, usize)>,
     jump_list: Option<usize>,
+    pub user_directory: Option<std::path::PathBuf>,
     extensions: String,
     layout: layout::Layout,
     panes: Vec<Pane>,
@@ -146,6 +153,7 @@ impl Editor {
             next_job: 0,
             jumps: vec![],
             jump_list: None,
+            user_directory: None,
             extensions: cfg
                 .string("treat_as_code")
                 .unwrap_or(".cpp.c.h.hpp.cc")
@@ -201,10 +209,7 @@ impl Editor {
         } else {
             let doc = Document::open(&path)?;
             let mut file = File::new(doc, "", false);
-            file.code &= path
-                .extension()
-                .and_then(|e| e.to_str())
-                .is_some_and(|e| self.extensions.split('.').any(|ext| e == ext));
+            file.refresh_name(&self.extensions);
             self.files.push(file);
             self.files.len() - 1
         };
@@ -237,6 +242,11 @@ impl Editor {
         let mut changed = self.refresh_theme();
         if self.reload {
             for (file, f) in self.files.iter_mut().enumerate() {
+                if self.prompt.as_ref().is_some_and(|q| {
+                    q.target == file && matches!(q.cmd, DeleteFileQuery | RenameFileQuery)
+                }) {
+                    continue;
+                }
                 let before = f.doc.buffer.revision();
                 if let Ok(true) = f.doc.reload(false, &mut f.views) {
                     changed = true;
@@ -346,6 +356,7 @@ impl Editor {
             self.replace = None;
         }
         self.prompt = Some(Prompt {
+            target: self.panes[self.active].file,
             cmd,
             input: String::new(),
             selected: 0,
@@ -391,10 +402,10 @@ impl Editor {
                 self.replace_input(q, key, mods, text);
                 return;
             }
-            if q.cmd == KillBuffer {
+            if matches!(q.cmd, KillBuffer | DeleteFileQuery) {
                 if key == "Y"
                     && mods & !SHIFT == 0
-                    && let Err(e) = self.kill(q.selected, true)
+                    && let Err(e) = self.confirm_close(q)
                 {
                     self.message = e.to_string()
                 }
@@ -609,9 +620,13 @@ impl Editor {
                 self.message = "No matching command".into();
             }
             SaveToQuery if f.readonly => return Err(io::Error::other("Read-only buffer")),
-            SaveToQuery => {
-                f.doc.save_new(&self.build.directory.join(&q.input))?;
-                f.refresh_name();
+            RenameFileQuery | SaveToQuery => {
+                self.save_as(q.target, &q.input, q.cmd == RenameFileQuery)?
+            }
+            MakeDirectoryQuery => {
+                if !q.input.is_empty() {
+                    std::fs::create_dir(self.build.directory.join(&q.input))?;
+                }
             }
             InteractiveOpen | InteractiveOpenOrNew | OpenInOther | InteractiveNew => {
                 let path = self.build.directory.join(&q.input);
@@ -810,6 +825,20 @@ impl Editor {
             ToggleHighlightEnclosingScopes => self.highlight_scopes = !self.highlight_scopes,
             ToggleParenMatchingHelper => self.highlight_parens = !self.highlight_parens,
             KillBuffer => self.kill(id, false)?,
+            DeleteFileQuery | RenameFileQuery => self.file_query(cmd)?,
+            MakeDirectoryQuery => self.ask(cmd),
+            GoToUserDirectory => {
+                let dir = self
+                    .user_directory
+                    .as_ref()
+                    .ok_or_else(|| io::Error::other("No user configuration directory"))?;
+                std::fs::create_dir_all(dir)?;
+                self.build.directory = std::path::absolute(dir)?;
+                self.message = self.build.directory.display().to_string();
+            }
+            OpenAllCode | OpenAllCodeRecursive => self.open_code(cmd == OpenAllCodeRecursive)?,
+            CloseAllCode => self.close_code()?,
+            UndoAllBuffers | RedoAllBuffers => self.global_history(cmd == RedoAllBuffers),
             QuickSwapBuffer => self.quick_swap(),
             OpenFileInQuotes | OpenMatchingFileCpp => self.related_file(cmd)?,
             InteractiveOpen

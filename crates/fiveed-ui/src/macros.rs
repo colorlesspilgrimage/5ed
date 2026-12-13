@@ -7,6 +7,15 @@ pub(super) struct Recording {
     playing: bool,
 }
 
+impl Prompt {
+    fn requires_manual_input(&self) -> bool {
+        matches!(
+            self.cmd,
+            ProjectFkeyCommand | Exit5ed | KillBuffer | DeleteFileQuery | RenameFileQuery
+        )
+    }
+}
+
 impl Editor {
     pub(super) fn macro_command(&mut self, cmd: Command) {
         if self.recording.playing {
@@ -31,9 +40,10 @@ impl Editor {
                     if self.quit
                         || self.agent_focused()
                         || self.git.is_some()
-                        || self.prompt.as_ref().is_some_and(|q| {
-                            matches!(q.cmd, ProjectFkeyCommand | Exit5ed | KillBuffer)
-                        })
+                        || self
+                            .prompt
+                            .as_ref()
+                            .is_some_and(Prompt::requires_manual_input)
                     {
                         break;
                     }
@@ -64,7 +74,7 @@ impl Editor {
             && !self
                 .prompt
                 .as_ref()
-                .is_some_and(|q| matches!(q.cmd, ProjectFkeyCommand | Exit5ed | KillBuffer))
+                .is_some_and(Prompt::requires_manual_input)
             && (self.prompt.is_some()
                 || !matches!(
                     self.key_command(key, mods),

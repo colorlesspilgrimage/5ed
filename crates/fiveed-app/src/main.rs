@@ -317,7 +317,7 @@ fn run() -> Result<()> {
     if !shipped.join("config.5ed").is_file() {
         shipped = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ship_files")
     }
-    let paths = Paths::discover(user, shipped);
+    let paths = Paths::discover(user.clone(), shipped);
     let cfg = paths.load("config.5ed")?;
     let (bindings, errors) = Bindings::load(&paths.load("bindings.5ed")?);
     let font = |key: &str, default: &str| -> Result<PathBuf> {
@@ -352,6 +352,7 @@ fn run() -> Result<()> {
         }
     }
     let mut editor = Editor::new(&cfg, bindings, Default::default(), &log);
+    editor.user_directory = Paths::user_directory(user);
     editor.load_themes(&paths);
     for (i, path) in files.iter().enumerate() {
         editor.open(path, (i < 2).then_some(i))?;
