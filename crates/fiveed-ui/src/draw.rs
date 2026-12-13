@@ -12,6 +12,7 @@ fn keep_visible(top: &mut usize, pos: usize, size: usize) {
     *top = (*top).min(pos).max((pos + 1).saturating_sub(size));
 }
 impl Editor {
+    /// Queue geometry. The application calls Renderer::finish before presenting.
     pub fn draw(&mut self, r: &mut Renderer, w: i32, h: i32) {
         self.prepare_theme(r);
         let back = self.theme.number("defcolor_back").unwrap_or(0xff0d1215);
@@ -425,7 +426,6 @@ impl Editor {
                     project.root.join("project.5ed").display()
                 );
                 r.text(10, footer + 10, &msg, accent, false);
-                r.finish();
                 return;
             }
             if matches!(q.cmd, KillBuffer | DeleteFileQuery) {
@@ -446,7 +446,6 @@ impl Editor {
                     accent,
                     false,
                 );
-                r.finish();
                 return;
             }
             let replace_label;
@@ -638,6 +637,5 @@ impl Editor {
         if let Some(g) = self.git.as_mut().filter(|g| g.focus) {
             g.draw(r, w, h, &self.theme)
         }
-        r.finish();
     }
 }
