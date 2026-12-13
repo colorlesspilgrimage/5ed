@@ -5,17 +5,28 @@ mod branches;
 mod commits;
 mod draw;
 mod files;
+mod menu;
 mod stash;
 use super::Editor;
 use fiveed_config::{ALT, CONTROL, SHIFT};
-use fiveed_git::{Action, Item, LISTS, Preview, Snapshot, TABS, Task, refresh};
+use fiveed_git::{Action, Item, LISTS, Preview, Snapshot, TABS, Task, ops::OpAction, refresh};
 use std::{
+    collections::VecDeque,
     ffi::OsString,
     path::{Path, PathBuf},
     sync::Arc,
 };
 
 const TITLES: [&str; 5] = ["Status", "Files", "Branches", "Commits", "Stash"];
+/// Command results kept for the command log (C++ GIT_LOG_MAX).
+const LOG_MAX: usize = 40;
+
+/// One finished command in the command log.
+struct Entry {
+    ok: bool,
+    /// The summary, or for an error the command and Git's whole message.
+    text: String,
+}
 
 /// What a list's key handler did with a key.
 pub(super) enum Key {
@@ -48,6 +59,8 @@ enum Question {
     Text(String, Box<dyn Fn(String) -> Action>),
     /// A summary and description (Tab switches), like a commit message.
     Message(String, Box<dyn Fn(String) -> Action>),
+    /// The commands of the list (x): pressing an item's key runs the key.
+    Menu(Vec<(&'static str, &'static str)>),
 }
 struct Prompt {
     kind: Question,
@@ -77,7 +90,7 @@ impl Prompt {
             Question::Commit => Action::Commit(self.message()),
             Question::Message(_, f) => f(self.message()),
             Question::Text(_, f) => f(self.text.clone()),
-            Question::Choice(..) => return None,
+            Question::Choice(..) | Question::Menu(_) => return None,
             Question::Stash => Action::Stash(self.text.clone()),
             Question::Branch(base) => Action::CreateBranch(self.text.clone(), base.clone()),
             Question::Rename(old) => Action::Rename(old.clone(), self.text.clone()),
@@ -165,6 +178,14 @@ pub(super) struct Panel {
     stage: Option<Stage>,
     prompt: Option<Prompt>,
     log: String,
+    /// The last `LOG_MAX` command results, oldest first.
+    history: VecDeque<Entry>,
+    /// The preview pane shows the command log.
+    show_log: bool,
+    /// Escape asked the running write to stop.
+    cancelling: bool,
+    /// A write failed: say how to go on if it left an operation stopped.
+    stopped: bool,
     help: bool,
     pub(super) focus: bool,
     geometry: draw::Geometry,
@@ -189,6 +210,10 @@ impl Panel {
             stage: None,
             prompt: None,
             log: String::new(),
+            history: VecDeque::new(),
+            show_log: false,
+            cancelling: false,
+            stopped: false,
             help: false,
             focus: true,
             geometry: Default::default(),
@@ -266,19 +291,53 @@ impl Panel {
         if let Some(state) = &self.state {
             self.running = Some(action.clone());
             self.writing = Some(state.execute(action));
+            self.cancelling = false;
             self.loading = None;
+        }
+    }
+    /// Add a result to the command log, dropping the oldest past `LOG_MAX`.
+    fn record(&mut self, ok: bool, text: String) {
+        if self.history.len() >= LOG_MAX {
+            self.history.pop_front();
+        }
+        self.history.push_back(Entry { ok, text });
+    }
+    /// Stop the running write if it is a network command (Escape, Ctrl+G).
+    fn cancel(&mut self) {
+        let Some(task) = &self.writing else { return };
+        if self.cancelling {
+            return;
+        }
+        if task.cancel() {
+            self.cancelling = true;
+        } else {
+            let command = task.running().map_or("This command".into(), |r| r.command);
+            self.log = format!("{command} changes the repository and cannot be cancelled");
         }
     }
     fn poll(&mut self) -> bool {
         if let Some(result) = self.writing.as_ref().and_then(Task::poll) {
-            self.writing = None;
+            let command = self.writing.take().and_then(|t| t.running());
+            self.cancelling = false;
             match result {
                 Ok(log) => {
+                    self.record(true, log.clone());
                     self.log = log;
                     self.prompt = None;
                 }
                 Err(e) => {
-                    self.log = e.to_string();
+                    let e = e.to_string();
+                    let text = match command {
+                        Some(r) => format!("{}: {e}", r.command),
+                        None => e.clone(),
+                    };
+                    self.stopped = true;
+                    self.log = if e == "Cancelled" {
+                        text.clone()
+                    } else {
+                        format!("git failed: {e}")
+                    };
+                    self.record(false, text);
                     if let Some(action) = self.running.take() {
                         self.failed(action)
                     }
@@ -292,6 +351,14 @@ impl Panel {
             self.reading = None;
             match result {
                 Ok(state) => {
+                    if std::mem::take(&mut self.stopped)
+                        && let Some(op) = state.op.op
+                    {
+                        self.log = format!(
+                            "The {} stopped. Fix the conflicts in the files, stage them, then press m",
+                            op.name()
+                        )
+                    }
                     self.dir = state.root.clone();
                     self.state = Some(Arc::new(state));
                     self.reindex()
@@ -318,23 +385,34 @@ impl Panel {
         }
         false
     }
-    fn answer(&mut self, key: &str, mods: u8, text: Option<&str>, clip: &[u8]) {
+    fn answer(&mut self, key: &str, mods: u8, text: Option<&str>, clip: &[u8]) -> Option<PathBuf> {
         let mut q = self.prompt.take().unwrap();
         if key == "Escape" {
-            return;
+            return None;
+        }
+        if let Question::Menu(items) = &q.kind {
+            let pressed = menu::pressed(key, mods, text);
+            if let Some(&(name, _)) = items.iter().find(|(name, _)| *name == pressed) {
+                let (key, mods, text) = menu::replay(name);
+                return self.input(&key, mods, text.as_deref(), clip);
+            }
+            if !matches!(pressed.as_str(), "x" | "q") {
+                self.prompt = Some(q)
+            }
+            return None;
         }
         if matches!(q.kind, Question::Confirm(..)) {
             if key == "Y" && mods & !SHIFT == 0 {
                 self.apply(q.submit().unwrap())
             }
-            return;
+            return None;
         }
         if let Question::Choice(_, choices) = q.kind {
             let pressed = text.unwrap_or(key);
             if let Some(c) = choices.into_iter().find(|c| c.key == pressed) {
                 self.apply(c.action)
             }
-            return;
+            return None;
         }
         if key == "Return" && (!q.multiline || mods & CONTROL != 0) {
             if let Some(action) = q.submit() {
@@ -347,7 +425,7 @@ impl Panel {
                 list.cursor = 0;
                 self.reindex()
             }
-            return;
+            return None;
         }
         let field = if q.multiline {
             &mut q.description
@@ -373,7 +451,8 @@ impl Panel {
             _ if mods & !SHIFT == 0 => field.push_str(text.unwrap_or("")),
             _ => (),
         }
-        self.prompt = Some(q)
+        self.prompt = Some(q);
+        None
     }
     fn stage_key(&mut self, key: &str) {
         let stage = self.stage.as_mut().unwrap();
@@ -419,7 +498,6 @@ impl Panel {
         let label = self.row().map_or("", |r| r.label.as_str());
         self.ask(Question::Confirm(format!("{verb} {label}?"), a))
     }
-    #[allow(dead_code)] // SCAFFOLD
     fn choose(&mut self, title: impl Into<String>, choices: Vec<Choice>) {
         self.ask(Question::Choice(title.into(), choices))
     }
@@ -434,12 +512,17 @@ impl Panel {
     }
 
     fn input(&mut self, key: &str, mods: u8, text: Option<&str>, clip: &[u8]) -> Option<PathBuf> {
+        if self.writing.is_some()
+            && ((key == "Escape" && mods == 0) || (key == "G" && mods == CONTROL))
+        {
+            self.cancel();
+            return None;
+        }
         if self.writing.is_some() || self.reading.is_some() {
             return None;
         }
         if self.prompt.is_some() {
-            self.answer(key, mods, text, clip);
-            return None;
+            return self.answer(key, mods, text, clip);
         }
         if self.stage.is_some() {
             self.stage_key(key);
@@ -450,6 +533,8 @@ impl Panel {
             self.reload();
             return None;
         }
+        // Any other key leaves the command log; L toggles it.
+        let log = std::mem::take(&mut self.show_log);
         let item = self.item().cloned();
         let handled = match self.list() {
             fiveed_git::FILES | fiveed_git::SUBMODULES => self.files_key(key, mods, item),
@@ -470,6 +555,36 @@ impl Panel {
         match key {
             _ if mods & !SHIFT != 0 => (),
             "?" => self.help = !self.help,
+            "L" if shift => {
+                self.help = false;
+                self.show_log = !log
+            }
+            "X" if !shift => self.ask(Question::Menu(menu::items(self.list()))),
+            "M" if !shift => match self.state.as_ref().and_then(|s| s.op.op) {
+                Some(op) => {
+                    let mut choices = vec![
+                        Choice {
+                            key: "c",
+                            label: "continue",
+                            action: Action::Op(OpAction::Continue),
+                        },
+                        Choice {
+                            key: "a",
+                            label: "abort",
+                            action: Action::Op(OpAction::Abort),
+                        },
+                    ];
+                    if op.skips() {
+                        choices.push(Choice {
+                            key: "s",
+                            label: "skip",
+                            action: Action::Op(OpAction::Skip),
+                        })
+                    }
+                    self.choose(format!("A {} is in progress.", op.name()), choices)
+                }
+                None => self.log = "No merge, rebase, cherry-pick or revert is in progress".into(),
+            },
             "Escape" if self.help => self.help = false,
             "Escape" => {
                 let n = self.list();
@@ -510,7 +625,17 @@ impl Panel {
 }
 impl Editor {
     pub fn poll_git(&mut self) -> bool {
-        self.git.as_mut().is_some_and(Panel::poll)
+        let Some(g) = self.git.as_mut() else {
+            return false;
+        };
+        let writing = g.writing.is_some();
+        let changed = g.poll();
+        // Report a command that finished while the panel was closed; the
+        // panel keeps it in its status line and log for when it comes back.
+        if writing && g.writing.is_none() && !g.focus {
+            self.message = format!("Git: {}", g.log.lines().next().unwrap_or(""))
+        }
+        changed
     }
     pub fn git_busy(&self) -> bool {
         self.git

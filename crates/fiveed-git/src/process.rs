@@ -1,4 +1,9 @@
 //! Bounded, cancellable Git CLI transport. No shell expansion or editor prompts.
+//!
+//! Reads stop as soon as their task is cancelled. Writes run to the end,
+//! except network writes (fetch, pull, push): those get SIGTERM on their
+//! process group, so Git can remove its lock files, and SIGKILL after a grace
+//! period. A local write is never interrupted half way.
 use rustix::{
     fs::{OFlags, fcntl_setfl},
     process::{Pid, Signal, kill_process_group},
@@ -10,14 +15,31 @@ use std::{
     path::Path,
     process::{Child, Command, Stdio},
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
     thread,
     time::{Duration, Instant},
 };
 
-pub(crate) struct Runner(pub Arc<AtomicBool>);
+pub(crate) struct Runner {
+    pub cancel: Arc<AtomicBool>,
+    /// The write running now (or last), for the panel's footer and log.
+    pub running: Arc<Mutex<Option<Running>>>,
+}
+/// A write command a task runs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Running {
+    /// "git fetch", "git commit", ...
+    pub command: String,
+    /// Escape may stop it (network commands only).
+    pub cancellable: bool,
+}
+pub(crate) const CANCELLED: &str = "Cancelled";
+/// Network writes, which may hang on a remote and are safe to stop.
+pub(crate) fn cancellable(name: &str) -> bool {
+    matches!(name, "fetch" | "pull" | "push")
+}
 pub(crate) struct Output {
     pub bytes: Vec<u8>,
     pub status: i32,
@@ -61,10 +83,17 @@ impl Runner {
         input: Option<&[u8]>,
         write: bool,
     ) -> io::Result<Output> {
-        if self.0.load(Ordering::Acquire) {
-            return Err(io::Error::other("cancelled"));
+        if self.cancel.load(Ordering::Acquire) {
+            return Err(io::Error::other(CANCELLED));
         }
         let name = args[0].to_str().unwrap_or_default();
+        let stoppable = !write || cancellable(name);
+        if write && let Ok(mut running) = self.running.lock() {
+            *running = Some(Running {
+                command: format!("git {name}"),
+                cancellable: cancellable(name),
+            });
+        }
         let timeout = match name {
             "push" | "pull" | "fetch" | "submodule" => 120,
             _ if write => 60,
@@ -122,11 +151,15 @@ impl Runner {
         let mut bytes = vec![];
         let mut error = vec![];
         let deadline = Instant::now() + Duration::from_secs(timeout);
+        let mut grace: Option<Instant> = None;
         loop {
             drain(&mut stdout, &mut bytes, limit)?;
             drain(&mut stderr, &mut error, 1 << 20)?;
             if let Some(status) = child.0.try_wait()? {
                 child.1 = true;
+                if grace.is_some() {
+                    return Err(io::Error::other(CANCELLED));
+                }
                 drain(&mut stdout, &mut bytes, limit)?;
                 drain(&mut stderr, &mut error, 1 << 20)?;
                 return Ok(Output {
@@ -138,8 +171,21 @@ impl Runner {
             if Instant::now() >= deadline {
                 return Err(io::Error::new(io::ErrorKind::TimedOut, "Git timed out"));
             }
-            if !write && self.0.load(Ordering::Acquire) {
-                return Err(io::Error::other("cancelled"));
+            if stoppable && self.cancel.load(Ordering::Acquire) {
+                if !write {
+                    return Err(io::Error::other(CANCELLED));
+                }
+                match grace {
+                    None => {
+                        if let Some(pid) = Pid::from_raw(child.0.id() as i32) {
+                            let _ = kill_process_group(pid, Signal::TERM);
+                        }
+                        grace = Some(Instant::now() + Duration::from_secs(3));
+                    }
+                    // The guard kills what is left.
+                    Some(t) if Instant::now() >= t => return Err(io::Error::other(CANCELLED)),
+                    Some(_) => (),
+                }
             }
             thread::sleep(Duration::from_millis(4));
         }
