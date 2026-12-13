@@ -25,7 +25,7 @@ jobs:
         run: cargo test --workspace --locked
       - name: Build and exercise both profiles under Sway
         run: |
-          cmake -S . -B build
+          cmake -S . -B build -DFIVEED_EDITOR=cpp
           cmake --build build --target wl_keys
           cargo build --workspace --locked
           scripts/smoke-rust.sh target/debug/5ed-rs build/wl_keys

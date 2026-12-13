@@ -3,10 +3,10 @@ set -euo pipefail
 
 usage() {
     echo "usage: scripts/package.sh [--editor cpp|rust] deb|rpm|tar <out-dir> [build-dir]" >&2
-    echo "       FIVEED_EDITOR=rust selects the Rust editor too. The default is cpp." >&2
+    echo "       FIVEED_EDITOR=cpp selects the legacy C++ editor too. The default is rust." >&2
     exit 2
 }
-editor=${FIVEED_EDITOR:-cpp}
+editor=${FIVEED_EDITOR:-rust}
 while [ $# -gt 0 ]; do
     case $1 in
         --editor)

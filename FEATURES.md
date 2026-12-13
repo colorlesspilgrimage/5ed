@@ -10,7 +10,7 @@ Use:
 
 1. Run the Debug setup. Install the packages. Configure with g++. Build the tree.
 
-        sudo apt-get update && sudo apt-get install -y g++ cmake pkg-config libfreetype-dev libwayland-dev wayland-protocols libxkbcommon-dev libegl-dev libopengl-dev && cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_COMPILER=g++ && cmake --build build -j
+        sudo apt-get update && sudo apt-get install -y g++ cmake pkg-config libfreetype-dev libwayland-dev wayland-protocols libxkbcommon-dev libegl-dev libopengl-dev && cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_COMPILER=g++ -DFIVEED_EDITOR=cpp && cmake --build build -j
 
 2. Run ./build/5ed from the build directory in a Wayland session (or start a headless compositor: WLR_BACKENDS=headless WLR_RENDERER=pixman sway). Use a private HOME.
 
