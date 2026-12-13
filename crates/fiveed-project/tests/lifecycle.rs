@@ -27,7 +27,7 @@ fn pids(job: &mut Job, out: &mut Vec<u8>, lines: usize) -> Vec<u32> {
 
 /// A process is gone once it no longer exists or only remains as a zombie of
 /// a parent other than the editor.
-fn dead(pid: u32) -> bool {
+fn gone(pid: u32) -> bool {
     match fs::read_to_string(format!("/proc/{pid}/stat")) {
         Err(_) => true,
         Ok(stat) => stat
@@ -37,6 +37,19 @@ fn dead(pid: u32) -> bool {
             .trim_start()
             .starts_with('Z'),
     }
+}
+
+/// A signal to the process group reaches every member, but a child may still
+/// be handling it when the shell's exit is seen. Allow it a moment to die.
+fn dead(pid: u32) -> bool {
+    let start = Instant::now();
+    while !gone(pid) {
+        if start.elapsed() > Duration::from_millis(500) {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    true
 }
 
 fn wait(job: &mut Job, limit: Duration) -> Option<std::process::ExitStatus> {
