@@ -8,7 +8,7 @@ on:
       - .github/workflows/release.yml
       - .github/workflows/packages.yml
       - packaging/**
-      - src/base/5ed_version.h
+      - Cargo.toml
 
 permissions:
   contents: read
@@ -26,9 +26,14 @@ jobs:
       - name: Compare the tag with the version
         id: check
         run: |
-          version=$(awk '/^#define (MAJOR|MINOR|PATCH) /{ v = v (v == "" ? "" : ".") $3 } END { print v }' src/base/5ed_version.h)
+          # The version lives in one place: version in [workspace.package] of Cargo.toml.
+          version=$(awk '/^\[/{ in_package = ($0 == "[workspace.package]") } in_package && /^version = "[0-9]+\.[0-9]+\.[0-9]+"$/ { gsub(/"/, "", $3); print $3; exit }' Cargo.toml)
+          if [ -z "$version" ]; then
+            echo "::error::Cargo.toml has no version = \"X.Y.Z\" line in [workspace.package]"
+            exit 1
+          fi
           if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
-            echo "::error::The tag $GITHUB_REF_NAME does not match the version $version in src/base/5ed_version.h"
+            echo "::error::The tag $GITHUB_REF_NAME does not match the version $version in Cargo.toml"
             exit 1
           fi
           if ! grep -q "<release version=\"$version\" date=\"[0-9-]*\"" packaging/io.github.colorlesspilgrimage.FiveEd.metainfo.xml; then
@@ -47,8 +52,8 @@ jobs:
     needs: [version, packages]
     runs-on: ubuntu-24.04
     steps:
-      # Download the C++ packages by name. The Rust package artifacts (deb-tar-rust, rpm-rust,
-      # flatpak-rust) stay out of the release until the cutover.
+      # Download the Rust packages by name. The legacy C++ package artifacts (deb-tar-cpp, rpm-cpp,
+      # flatpak-cpp) are not part of a release.
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: deb-tar

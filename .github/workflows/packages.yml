@@ -36,15 +36,30 @@ jobs:
           DEBIAN_FRONTEND: noninteractive
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends ca-certificates git g++ cmake make pkg-config file dpkg-dev \
+          apt-get install -y --no-install-recommends ca-certificates curl git g++ cmake make pkg-config file dpkg-dev \
             libfreetype-dev libwayland-dev libxkbcommon-dev libegl-dev libopengl-dev
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-deb-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-deb-
+      - name: Install the pinned Rust toolchain
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          # With no arguments rustup installs the toolchain that rust-toolchain.toml names.
+          "$HOME/.cargo/bin/rustup" toolchain install
+          "$HOME/.cargo/bin/cargo" --version
       - name: Build
         run: |
-          scripts/package.sh deb dist build-deb
-          scripts/package.sh tar dist build-tar
+          scripts/package.sh deb dist build-rust
+          scripts/package.sh tar dist build-rust
       - name: Check
         run: |
           scripts/check-package.sh dist/*.deb
@@ -66,13 +81,27 @@ jobs:
         run: |
           dnf install -y dnf-plugins-core
           dnf config-manager --set-enabled crb
-          dnf install -y git gawk gcc-c++ cmake make pkgconf-pkg-config rpm-build file \
+          dnf install -y git gawk tar gzip gcc-c++ cmake make pkgconf-pkg-config rpm-build file \
             freetype-devel wayland-devel libxkbcommon-devel mesa-libEGL-devel mesa-libGL-devel libglvnd-devel
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-rpm-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-rpm-
+      - name: Install the pinned Rust toolchain
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          "$HOME/.cargo/bin/rustup" toolchain install
+          "$HOME/.cargo/bin/cargo" --version
       - name: Build
-        run: scripts/package.sh rpm dist build-rpm
+        run: scripts/package.sh rpm dist build-rust
       - name: Check
         run: scripts/check-package.sh dist/*.rpm
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -101,7 +130,7 @@ jobs:
         run: |
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
           flatpak install --user -y --noninteractive io.github.colorlesspilgrimage.FiveEd.flatpak
-          version=$(awk '/^#define (MAJOR|MINOR|PATCH) /{ v = v (v == "" ? "" : ".") $3 } END { print v }' src/base/5ed_version.h)
+          version=$(sed -n 's/^version = "\([0-9][0-9.]*\(-[0-9A-Za-z.]*\)\{0,1\}\)"$/\1/p' Cargo.toml | head -n 1)
           shown=$(flatpak run --user io.github.colorlesspilgrimage.FiveEd --version)
           echo "$shown"
           test "$shown" = "5ed $version"
@@ -173,17 +202,18 @@ jobs:
       matrix:
         image: [ubuntu:22.04, fedora:latest, archlinux:latest]
     steps:
+      # The Rust editor opens these libraries at run time, so a tarball user must install them.
       - name: Install runtime libraries
         run: |
           if command -v apt-get > /dev/null; then
             apt-get update
             DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-              libwayland-client0 libwayland-cursor0 libwayland-egl1 libxkbcommon0 libfreetype6 libegl1 libopengl0
+              libwayland-client0 libwayland-egl1 libxkbcommon0 libegl1
           elif command -v dnf > /dev/null; then
-            dnf install -y tar gzip findutils gawk libwayland-client libwayland-cursor libwayland-egl \
-              libxkbcommon freetype libglvnd-egl libglvnd-opengl
+            dnf install -y tar gzip findutils gawk libwayland-client libwayland-egl \
+              libxkbcommon libglvnd-egl
           else
-            pacman -Syu --noconfirm wayland libxkbcommon freetype2 libglvnd tar gzip
+            pacman -Syu --noconfirm wayland libxkbcommon libglvnd tar gzip
           fi
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -218,12 +248,13 @@ jobs:
       - name: Run the tarball
         run: scripts/smoke-package.sh tarball/*/bin/5ed
 
-  # The jobs below build and test packages of the Rust editor. They use their own artifact
-  # names, so the release workflow keeps collecting only the C++ files until the cutover.
-  deb-tar-rust:
-    # Until the cutover a Rust failure must not block a C++ release from a tag.
+  # The jobs below build and test the packages of the legacy C++ editor. A release does not use
+  # them. The jobs that build them are skipped for tags, and the jobs that need those are skipped
+  # with them, so the legacy packages can never block a release.
+  deb-tar-cpp:
+    # The legacy C++ packages are not part of a release, so a failure here must not block a tag.
     if: ${{ !startsWith(github.ref, 'refs/tags/') }}
-    name: Build Rust deb and tarball (Ubuntu 22.04)
+    name: Build C++ deb and tarball (Ubuntu 22.04)
     runs-on: ubuntu-24.04
     container: ubuntu:22.04
     steps:
@@ -232,46 +263,31 @@ jobs:
           DEBIAN_FRONTEND: noninteractive
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends ca-certificates curl git g++ cmake make pkg-config file dpkg-dev \
+          apt-get install -y --no-install-recommends ca-certificates git g++ cmake make pkg-config file dpkg-dev \
             libfreetype-dev libwayland-dev libxkbcommon-dev libegl-dev libopengl-dev
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-          key: cargo-deb-${{ hashFiles('Cargo.lock') }}
-          restore-keys: cargo-deb-
-      - name: Install the pinned Rust toolchain
-        run: |
-          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-          # With no arguments rustup installs the toolchain that rust-toolchain.toml names.
-          "$HOME/.cargo/bin/rustup" toolchain install
-          "$HOME/.cargo/bin/cargo" --version
       - name: Build
         run: |
-          scripts/package.sh --editor rust deb dist build-rust
-          scripts/package.sh --editor rust tar dist build-rust
+          scripts/package.sh --editor cpp deb dist build-deb
+          scripts/package.sh --editor cpp tar dist build-tar
       - name: Check
         run: |
-          scripts/check-package.sh --editor rust dist/*.deb
-          scripts/check-package.sh --editor rust dist/*.tar.gz
+          scripts/check-package.sh --editor cpp dist/*.deb
+          scripts/check-package.sh --editor cpp dist/*.tar.gz
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: deb-tar-rust
+          name: deb-tar-cpp
           path: |
             dist/*.deb
             dist/*.tar.gz
           if-no-files-found: error
 
-  rpm-rust:
-    # Until the cutover a Rust failure must not block a C++ release from a tag.
+  rpm-cpp:
+    # The legacy C++ packages are not part of a release, so a failure here must not block a tag.
     if: ${{ !startsWith(github.ref, 'refs/tags/') }}
-    name: Build Rust rpm (AlmaLinux 9)
+    name: Build C++ rpm (AlmaLinux 9)
     runs-on: ubuntu-24.04
     container: almalinux:9
     steps:
@@ -279,39 +295,25 @@ jobs:
         run: |
           dnf install -y dnf-plugins-core
           dnf config-manager --set-enabled crb
-          dnf install -y git gawk tar gzip gcc-c++ cmake make pkgconf-pkg-config rpm-build file \
+          dnf install -y git gawk gcc-c++ cmake make pkgconf-pkg-config rpm-build file \
             freetype-devel wayland-devel libxkbcommon-devel mesa-libEGL-devel mesa-libGL-devel libglvnd-devel
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-          key: cargo-rpm-${{ hashFiles('Cargo.lock') }}
-          restore-keys: cargo-rpm-
-      - name: Install the pinned Rust toolchain
-        run: |
-          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-          "$HOME/.cargo/bin/rustup" toolchain install
-          "$HOME/.cargo/bin/cargo" --version
       - name: Build
-        run: scripts/package.sh --editor rust rpm dist build-rust
+        run: scripts/package.sh --editor cpp rpm dist build-rpm
       - name: Check
-        run: scripts/check-package.sh --editor rust dist/*.rpm
+        run: scripts/check-package.sh --editor cpp dist/*.rpm
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: rpm-rust
+          name: rpm-cpp
           path: dist/*.rpm
           if-no-files-found: error
 
-  flatpak-rust:
-    # Until the cutover a Rust failure must not block a C++ release from a tag.
+  flatpak-cpp:
+    # The legacy C++ packages are not part of a release, so a failure here must not block a tag.
     if: ${{ !startsWith(github.ref, 'refs/tags/') }}
-    name: Build Rust Flatpak bundle
+    name: Build C++ Flatpak bundle
     runs-on: ubuntu-24.04
     container:
       image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-25.08
@@ -322,28 +324,28 @@ jobs:
           persist-credentials: false
       - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
         with:
-          bundle: io.github.colorlesspilgrimage.FiveEd.rust.flatpak
-          manifest-path: packaging/flatpak/io.github.colorlesspilgrimage.FiveEd.rust.yml
-          cache-key: flatpak-builder-rust-${{ github.sha }}
+          bundle: io.github.colorlesspilgrimage.FiveEd.cpp.flatpak
+          manifest-path: packaging/flatpak/io.github.colorlesspilgrimage.FiveEd.cpp.yml
+          cache-key: flatpak-builder-cpp-${{ github.sha }}
           upload-artifact: false
       - name: Install and run
         run: |
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-          flatpak install --user -y --noninteractive io.github.colorlesspilgrimage.FiveEd.rust.flatpak
-          version=$(awk -F'"' '/^version = /{ print $2; exit }' Cargo.toml)
+          flatpak install --user -y --noninteractive io.github.colorlesspilgrimage.FiveEd.cpp.flatpak
+          version=$(awk '/^#define (MAJOR|MINOR|PATCH) /{ v = v (v == "" ? "" : ".") $3 } END { print v }' src/base/5ed_version.h)
           shown=$(flatpak run --user io.github.colorlesspilgrimage.FiveEd --version)
           echo "$shown"
           test "$shown" = "5ed $version"
           flatpak info --user --show-permissions io.github.colorlesspilgrimage.FiveEd
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: flatpak-rust
-          path: io.github.colorlesspilgrimage.FiveEd.rust.flatpak
+          name: flatpak-cpp
+          path: io.github.colorlesspilgrimage.FiveEd.cpp.flatpak
           if-no-files-found: error
 
-  install-deb-rust:
-    name: Install Rust deb (${{ matrix.image }})
-    needs: deb-tar-rust
+  install-deb-cpp:
+    name: Install C++ deb (${{ matrix.image }})
+    needs: deb-tar-cpp
     runs-on: ubuntu-24.04
     container: ${{ matrix.image }}
     strategy:
@@ -356,18 +358,18 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: deb-tar-rust
+          name: deb-tar-cpp
           path: dist
       - name: Install and run
         env:
           DEBIAN_FRONTEND: noninteractive
         run: |
           apt-get update
-          scripts/check-package.sh --editor rust --install dist/*.deb
+          scripts/check-package.sh --editor cpp --install dist/*.deb
 
-  install-rpm-rust:
-    name: Install Rust rpm (${{ matrix.image }})
-    needs: rpm-rust
+  install-rpm-cpp:
+    name: Install C++ rpm (${{ matrix.image }})
+    needs: rpm-cpp
     runs-on: ubuntu-24.04
     container: ${{ matrix.image }}
     strategy:
@@ -387,14 +389,14 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: rpm-rust
+          name: rpm-cpp
           path: dist
       - name: Install and run
-        run: scripts/check-package.sh --editor rust --install dist/*.rpm
+        run: scripts/check-package.sh --editor cpp --install dist/*.rpm
 
-  run-tar-rust:
-    name: Run Rust tarball (${{ matrix.image }})
-    needs: deb-tar-rust
+  run-tar-cpp:
+    name: Run C++ tarball (${{ matrix.image }})
+    needs: deb-tar-cpp
     runs-on: ubuntu-24.04
     container: ${{ matrix.image }}
     strategy:
@@ -402,32 +404,31 @@ jobs:
       matrix:
         image: [ubuntu:22.04, fedora:latest, archlinux:latest]
     steps:
-      # The Rust editor opens these libraries at run time, so a tarball user must install them.
       - name: Install runtime libraries
         run: |
           if command -v apt-get > /dev/null; then
             apt-get update
             DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-              libwayland-client0 libwayland-egl1 libxkbcommon0 libegl1
+              libwayland-client0 libwayland-cursor0 libwayland-egl1 libxkbcommon0 libfreetype6 libegl1 libopengl0
           elif command -v dnf > /dev/null; then
-            dnf install -y tar gzip findutils gawk libwayland-client libwayland-egl \
-              libxkbcommon libglvnd-egl
+            dnf install -y tar gzip findutils gawk libwayland-client libwayland-cursor libwayland-egl \
+              libxkbcommon freetype libglvnd-egl libglvnd-opengl
           else
-            pacman -Syu --noconfirm wayland libxkbcommon libglvnd tar gzip
+            pacman -Syu --noconfirm wayland libxkbcommon freetype2 libglvnd tar gzip
           fi
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: deb-tar-rust
+          name: deb-tar-cpp
           path: dist
       - name: Extract and run
-        run: scripts/check-package.sh --editor rust --install dist/*.tar.gz
+        run: scripts/check-package.sh --editor cpp --install dist/*.tar.gz
 
-  launch-rust:
-    name: Open a window from the installed Rust packages
-    needs: deb-tar-rust
+  launch-cpp:
+    name: Open a window from the installed C++ packages
+    needs: deb-tar-cpp
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -435,7 +436,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: deb-tar-rust
+          name: deb-tar-cpp
           path: dist
       - name: Install
         run: |
