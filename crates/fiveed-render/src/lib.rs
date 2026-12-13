@@ -9,7 +9,7 @@ const VERTEX: &str = r#"#version 330 core
 layout(location=0) in vec2 pos;
 layout(location=1) in vec2 tex;
 layout(location=2) in vec4 color;
-layout(location=3) in vec3 extent;
+layout(location=3) in vec4 extent;
 uniform vec2 screen;
 smooth out vec4 fragment_color;
 smooth out vec3 uvw;
@@ -23,7 +23,7 @@ void main(){
     xy=pos;
     // As the C++ renderer: edge pixels are fully covered, not half.
     adjusted_half_dim=extent.xy-vec2(extent.z)+vec2(0.5);
-    half_thickness=max(extent.x,extent.y);
+    half_thickness=extent.w;
 }"#;
 const FRAGMENT: &str = include_str!("../../../ship_files/shaders/ui.frag");
 #[derive(Clone, Copy)]
@@ -105,9 +105,9 @@ impl Renderer {
             let vbo = gl.create_buffer()?;
             gl.bind_vertex_array(Some(vao));
             gl.bind_buffer(gl::ARRAY_BUFFER, Some(vbo));
-            for (index, count, offset) in [(0, 2, 0), (1, 2, 8), (2, 4, 16), (3, 3, 32)] {
+            for (index, count, offset) in [(0, 2, 0), (1, 2, 8), (2, 4, 16), (3, 4, 32)] {
                 gl.enable_vertex_attrib_array(index);
-                gl.vertex_attrib_pointer_f32(index, count, gl::FLOAT, false, 44, offset);
+                gl.vertex_attrib_pointer_f32(index, count, gl::FLOAT, false, 48, offset);
             }
             let atlas = gl.create_texture()?;
             gl.bind_texture(gl::TEXTURE_2D_ARRAY, Some(atlas));
@@ -252,6 +252,16 @@ impl Renderer {
         Some(glyph)
     }
     fn quad(&mut self, r: Rect, uv: Option<[i32; 2]>, color: u32, radius: f32) {
+        let fill = if uv.is_some() {
+            0.
+        } else {
+            r.w.max(r.h) as f32 * 0.5
+        };
+        self.band(r, uv, color, radius, fill)
+    }
+    /// Push one quad. `half` is half the width of the band inside the edge: 0 samples the atlas,
+    /// half the larger side fills the rectangle and anything between draws an outline.
+    fn band(&mut self, r: Rect, uv: Option<[i32; 2]>, color: u32, radius: f32, half: f32) {
         let left = r.x.max(self.clip.x);
         let top = r.y.max(self.clip.y);
         let right = (r.x + r.w).min(self.clip.x + self.clip.w);
@@ -281,7 +291,7 @@ impl Renderer {
                 (r.x as f32 + dx, r.y as f32 + dy, dx, dy)
             };
             self.vertices
-                .extend_from_slice(&[x as f32, y as f32, u, v, red, g, b, a, dx, dy, radius]);
+                .extend_from_slice(&[x as f32, y as f32, u, v, red, g, b, a, dx, dy, radius, half]);
         }
     }
     pub fn rect(&mut self, r: Rect, color: u32) {
@@ -289,6 +299,11 @@ impl Renderer {
     }
     pub fn rounded(&mut self, r: Rect, color: u32, radius: i32) {
         self.quad(r, None, color, radius.min(r.w.min(r.h) / 2).max(0) as f32)
+    }
+    /// A `thickness` pixel band along the inside of `r`, at least one pixel wide.
+    pub fn outline(&mut self, r: Rect, color: u32, radius: i32, thickness: i32) {
+        let radius = radius.min(r.w.min(r.h) / 2).max(0) as f32;
+        self.band(r, None, color, radius, thickness.max(1) as f32 * 0.5)
     }
     /// Width of `text` in pixels, matching the advance `text` returns.
     pub fn measure(&mut self, text: &str, ui: bool) -> i32 {
@@ -339,7 +354,7 @@ impl Renderer {
                 gl::STREAM_DRAW,
             );
             self.gl
-                .draw_arrays(gl::TRIANGLES, 0, (self.vertices.len() / 11) as i32);
+                .draw_arrays(gl::TRIANGLES, 0, (self.vertices.len() / 12) as i32);
         }
         self.vertices.clear();
     }
