@@ -1,6 +1,6 @@
 use super::*;
 use fiveed_render::{Rect, Renderer};
-use fiveed_terminal::{Agent, Color, DirWatch, Mouse, Terminal};
+use fiveed_terminal::{Agent, Color, DirWatch, Mouse, Terminal, selection_span};
 use std::{
     path::PathBuf,
     time::{Duration, Instant},
@@ -19,7 +19,7 @@ pub(super) struct Agents {
     open_touched: bool,
     touched: Vec<Touched>,
     /// Where each shown session was drawn: pane, x, y, cell and row height.
-    grid: Vec<(usize, [i32; 4])>,
+    pub(super) grid: Vec<(usize, [i32; 4])>,
     /// The shown session and button that a mouse press went to.
     held: Option<(usize, u8)>,
     /// Shift, Alt and Control as the window last saw them.
@@ -61,6 +61,9 @@ impl Agents {
     }
     pub fn session_mut(&mut self, pane: usize) -> Option<&mut Terminal> {
         self.index(pane).map(|i| &mut self.sessions[i])
+    }
+    pub fn sessions_mut(&mut self) -> impl Iterator<Item = &mut Terminal> {
+        self.sessions.iter_mut()
     }
     /// The editor pane that follow mode moves: the one used last, or else the
     /// first pane that does not show an agent.
@@ -306,37 +309,84 @@ impl Editor {
         }
     }
     /// A button went down or up over the agent pane under the pointer. True
-    /// when the program took it. Shift keeps the event for the editor, as in
-    /// xterm. A release always goes to the pane that got the press.
+    /// when the program took it or it began or ended a selection. Shift
+    /// keeps the event for the editor, as in xterm, which selects text
+    /// instead. A release always goes to the pane that got the press.
     pub fn agent_button(&mut self, x: i32, y: i32, button: u8, pressed: bool) -> bool {
+        self.agent_button_at(x, y, button, pressed, Instant::now())
+    }
+    pub(super) fn agent_button_at(
+        &mut self,
+        x: i32,
+        y: i32,
+        button: u8,
+        pressed: bool,
+        now: Instant,
+    ) -> bool {
         if !pressed {
-            let Some((pane, held)) = self.agents.held else {
-                return false;
-            };
-            if held != button {
-                return false;
+            if let Some((pane, held)) = self.agents.held {
+                if held != button {
+                    return false;
+                }
+                self.agents.held = None;
+                self.agent_report(pane, Mouse::Release, Some(button), x, y, true);
+                return true;
             }
-            self.agents.held = None;
-            self.agent_report(pane, Mouse::Release, Some(button), x, y, true);
-            return true;
+            let term = self.agents.sessions.iter_mut().find(|t| t.selecting());
+            return button == 0 && term.map(Terminal::select_finish).is_some();
         }
         let Some(pane) = self.panel_at(x, y) else {
             return false;
         };
-        if self.agents.session(pane).is_none()
-            || self.agents.mods & fiveed_config::SHIFT != 0
-            || !self.agent_report(pane, Mouse::Press, Some(button), x, y, false)
-        {
+        if self.agents.session(pane).is_none() {
             return false;
         }
-        self.agents.held = Some((pane, button));
+        if self.agents.mods & fiveed_config::SHIFT == 0
+            && self.agent_report(pane, Mouse::Press, Some(button), x, y, false)
+        {
+            self.agents.held = Some((pane, button));
+            self.agents.session_mut(pane).unwrap().select_clear();
+            return true;
+        }
+        if button != 0 {
+            return false;
+        }
+        let Some((col, row)) = self.agent_cell(pane, x, y, false) else {
+            return false;
+        };
+        let term = self.agents.session_mut(pane).unwrap();
+        term.select_start(row as usize, col as usize, now);
         true
     }
+    /// The button that selects text is down: move the end of the selection
+    /// to the pointer. Above or below the pane it also scrolls a line.
+    fn agent_drag(&mut self, x: i32, y: i32) -> Option<bool> {
+        let i = self.agents.sessions.iter().position(Terminal::selecting)?;
+        let Some(pane) = self.agents.panes[i] else {
+            self.agents.sessions[i].select_finish();
+            return Some(false);
+        };
+        let &(_, [_, top, _, height]) = self.agents.grid.iter().find(|g| g.0 == pane)?;
+        let term = &mut self.agents.sessions[i];
+        let rows = i32::from(term.screen().size().0);
+        if y < top {
+            term.scroll(1)
+        } else if y >= top + rows * height {
+            term.scroll(-1)
+        }
+        if let Some((col, row)) = self.agent_cell(pane, x, y, true) {
+            self.agents.sessions[i].select_extend(row as usize, col as usize)
+        }
+        Some(true)
+    }
     /// The pointer moved. Drags go to the pane that got the press. All
-    /// motion reaches only the focused pane.
+    /// other motion reaches only the focused pane.
     pub fn agent_motion(&mut self, x: i32, y: i32) -> bool {
         if let Some((pane, button)) = self.agents.held {
             return self.agent_report(pane, Mouse::Motion, Some(button), x, y, true);
+        }
+        if let Some(moved) = self.agent_drag(x, y) {
+            return moved;
         }
         let focused = self.active;
         if self.agents.session(focused).is_none()
@@ -440,9 +490,13 @@ impl Editor {
                 }
             }
             AgentFollowToggle => self.agents.follow = !self.agents.follow,
-            AgentCopyScreen => self
-                .clipboard
-                .record(term.screen().contents().into_bytes(), true),
+            AgentCopyScreen => match term.selected_text() {
+                Some(text) if text.is_empty() => (),
+                Some(text) => self.clipboard.record(text.into_bytes(), true),
+                None => self
+                    .clipboard
+                    .record(term.screen().contents().into_bytes(), true),
+            },
             AgentPaste => term.paste(self.clipboard.top())?,
             AgentScrollPageUp => term.scroll(self.rows as isize),
             AgentScrollPageDown => term.scroll(-(self.rows as isize)),
@@ -477,9 +531,9 @@ pub(super) fn draw(
     r: &mut Renderer,
     rect: Rect,
     active: bool,
-    colors: [u32; 4],
+    colors: [u32; 6],
 ) {
-    let [back, ink, accent, pop] = colors;
+    let [back, ink, accent, pop, select, selected_ink] = colors;
     let follow = agents.follow;
     let Some(t) = agents.session_mut(pane) else {
         return;
@@ -517,14 +571,22 @@ pub(super) fn draw(
     r.clip = rect;
     let (rows, cols) = screen.size();
     let cursor = screen.cursor_position();
+    let selection = t.selection();
     for y in 0..rows {
         let line = screen.view_line(usize::from(y), back_lines);
+        let span = selection.and_then(|ends| {
+            selection_span(ends, screen.line_id(usize::from(y), back_lines), line)
+        });
         for x in 0..cols {
             let c = &line[usize::from(x)];
             let mut fg = color(c.fgcolor(), ink);
             let mut bg = color(c.bgcolor(), back);
             if c.inverse() {
                 std::mem::swap(&mut fg, &mut bg)
+            }
+            if span.is_some_and(|(first, last)| (first..=last).contains(&usize::from(x))) {
+                bg = select;
+                fg = selected_ink;
             }
             if active && screen.cursor_visible() && back_lines == 0 && cursor == (y, x) {
                 bg = accent;

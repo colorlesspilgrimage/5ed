@@ -17,6 +17,9 @@ use std::{
 };
 mod emulator;
 pub use emulator::{Cell, Color, Emulator, Mouse, char_width, line_text, word_range};
+mod select;
+use select::Selection;
+pub use select::{DOUBLE_CLICK, Pos, selection_span};
 mod watch;
 pub use watch::{DirWatch, is_text_file};
 
@@ -118,6 +121,7 @@ impl Agent {
             last_activity: None,
             name: self.name.clone(),
             cwd,
+            sel: Selection::default(),
         })
     }
 }
@@ -145,6 +149,7 @@ pub struct Terminal {
     pub last_activity: Option<Instant>,
     pub name: String,
     pub cwd: PathBuf,
+    sel: Selection,
 }
 impl Terminal {
     pub fn screen(&self) -> &Emulator {
@@ -158,6 +163,9 @@ impl Terminal {
         let (rows, cols) = dimensions(rows, cols);
         if self.parser.size() != (rows, cols) {
             tcsetwinsize(&self.master, winsize(rows, cols))?;
+            if self.parser.size().1 != cols {
+                self.sel.clear()
+            }
             self.parser.resize(rows, cols)
         }
         Ok(())
@@ -173,6 +181,7 @@ impl Terminal {
             return Err(io::Error::other("Terminal input queue full"));
         }
         self.offset = 0;
+        self.sel.clear();
         self.pending.extend(bytes);
         self.flush()
     }
@@ -207,6 +216,36 @@ impl Terminal {
         } else {
             self.send(&data)
         }
+    }
+    /// Start a selection at a cell of the visible picture.
+    pub fn select_start(&mut self, row: usize, col: usize, now: Instant) {
+        self.sel
+            .start(&self.parser, self.scrollback(), row, col, now)
+    }
+    /// Move the end of the selection to a cell of the visible picture.
+    pub fn select_extend(&mut self, row: usize, col: usize) {
+        if self.sel.ends(self.parser.alternate_screen()).is_none() {
+            self.sel.clear()
+        } else {
+            self.sel.extend(&self.parser, self.scrollback(), row, col)
+        }
+    }
+    pub fn select_finish(&mut self) {
+        self.sel.finish()
+    }
+    pub fn select_clear(&mut self) {
+        self.sel.clear()
+    }
+    /// A button is down that started a selection.
+    pub fn selecting(&self) -> bool {
+        self.sel.dragging()
+    }
+    /// The selected cells as first and last line id and column.
+    pub fn selection(&self) -> Option<(Pos, Pos)> {
+        self.sel.ends(self.parser.alternate_screen())
+    }
+    pub fn selected_text(&self) -> Option<String> {
+        self.sel.text(&self.parser)
     }
     /// Report a mouse event at a cell when the program asked for the mouse.
     /// Returns false when it did not, so the pane can use the event itself.
