@@ -1392,6 +1392,9 @@ impl Editor {
         self.drag_anchor = None;
         self.divider_drag = None;
         self.scroll_drag = None;
+        for t in self.agents.sessions_mut() {
+            t.select_finish()
+        }
     }
     pub fn drag(&mut self, x: i32, y: i32, cell: i32, height: i32) -> bool {
         if self.resize_divider(x, y) || self.drag_scrollbar(y) {
