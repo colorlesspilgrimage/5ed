@@ -269,3 +269,10 @@ quit
 test ! -e "$work/original.txt"
 printf 'editkeep\n' | cmp - "$work/renamed/file.txt"
 echo "PASS: make directory, rename with edits and cancel deletion"
+
+printf 'one\ntwo\n' > "$work/endings.txt"
+start "$work/endings.txt"
+"$keys" alt+x type:set_eol_mode_to_crlf Return ctrl+s
+quit
+printf 'one\r\ntwo\r\n' | cmp - "$work/endings.txt"
+echo "PASS: convert line endings on save"

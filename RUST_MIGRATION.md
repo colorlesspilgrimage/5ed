@@ -43,6 +43,8 @@ Use `undo_all_buffers` or `redo_all_buffers` to follow the order of edits across
 
 Run `open_all_code` or `open_all_code_recursive` to open files matching `treat_as_code` in the working directory. Hidden entries and symlinks are skipped. `close_all_code` keeps unsaved buffers open. Use `go_to_user_directory` for the configuration folder and `make_directory_query` for a new directory. `rename_file_query` moves a file on the same filesystem without overwriting another file, then saves pending edits. `delete_file_query` needs a manual Y to remove the file and discard edits. Both actions check the file metadata again before modifying the directory entry and reject symbolic links.
 
+Use `set_eol_mode_to_lf` or `set_eol_mode_to_crlf` to choose how Return and snippets insert newlines. Saving then normalizes all line endings in one undoable step, including removal of lone carriage returns. `set_eol_mode_to_binary` keeps bytes unchanged. `set_eol_mode_from_contents` uses the reference editor’s 8 KiB sample and treats NUL and lone carriage returns as binary. Until a mode is selected, the development build keeps existing line endings on disk and detects how to insert new lines.
+
 The desktop clipboard is read on paste. Ctrl+Shift+V in the editor cycles the previous paste through recent clipboard text. The history keeps up to 64 entries and 16 MiB, always retaining the latest entry. A clipboard owner that never supplies data can still stall a paste. Collection mode and paste indentation remain to be ported.
 
 ## Code commands

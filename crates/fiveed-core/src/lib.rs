@@ -1,6 +1,8 @@
 //! Editing positions are byte offsets. File contents need not be valid UTF-8.
 #![forbid(unsafe_code)]
 
+mod endings;
+pub use endings::Endings;
 mod file;
 pub use file::Document;
 use std::{borrow::Cow, ops::Range};
@@ -56,7 +58,19 @@ struct Transaction {
     group: EditGroup,
     before: u64,
     after: u64,
-    changes: Vec<Change>,
+    operation: Operation,
+}
+enum Operation {
+    Text(Vec<Change>),
+    Returns { old: Vec<usize>, new: Vec<usize> },
+}
+impl Transaction {
+    fn last_change(&self) -> Option<&Change> {
+        match &self.operation {
+            Operation::Text(changes) => changes.last(),
+            Operation::Returns { .. } => None,
+        }
+    }
 }
 
 /// A byte position attached to the text on its right. The buffer only
@@ -130,11 +144,11 @@ impl Buffer {
     }
     /// End of the last replacement, used to focus an external edit after reload.
     pub fn replacement(&self) -> Option<(usize, &[u8], &[u8])> {
-        let change = self.undo.last()?.changes.last()?;
+        let change = self.undo.last()?.last_change()?;
         Some((change.at, &change.old, &change.new))
     }
     pub fn last_change(&self) -> Option<usize> {
-        let change = self.undo.last()?.changes.last()?;
+        let change = self.undo.last()?.last_change()?;
         Some(change.at + change.new.len())
     }
     pub fn revision(&self) -> u64 {
@@ -328,24 +342,32 @@ impl Buffer {
             });
         }
         if !changes.is_empty() {
-            self.undo.push(Transaction {
-                group,
-                before: self.state,
-                after: self.next,
-                changes,
-            });
-            self.redo.clear();
-            self.state = self.next;
-            self.next += 1;
+            self.record(group, Operation::Text(changes));
         }
         Ok(())
+    }
+    fn record(&mut self, group: EditGroup, operation: Operation) {
+        self.undo.push(Transaction {
+            group,
+            before: self.state,
+            after: self.next,
+            operation,
+        });
+        self.redo.clear();
+        self.state = self.next;
+        self.next += 1;
     }
     pub fn undo(&mut self, views: &mut [View]) -> bool {
         let Some(t) = self.undo.pop() else {
             return false;
         };
-        for c in t.changes.iter().rev() {
-            self.apply(c.at, c.new.len(), &c.old, views);
+        match &t.operation {
+            Operation::Text(changes) => {
+                for c in changes.iter().rev() {
+                    self.apply(c.at, c.new.len(), &c.old, views);
+                }
+            }
+            Operation::Returns { old, new } => self.set_returns(new, old, views),
         }
         self.state = t.before;
         self.redo.push(t);
@@ -355,8 +377,13 @@ impl Buffer {
         let Some(t) = self.redo.pop() else {
             return false;
         };
-        for c in &t.changes {
-            self.apply(c.at, c.old.len(), &c.new, views);
+        match &t.operation {
+            Operation::Text(changes) => {
+                for c in changes {
+                    self.apply(c.at, c.old.len(), &c.new, views);
+                }
+            }
+            Operation::Returns { old, new } => self.set_returns(old, new, views),
         }
         self.state = t.after;
         self.undo.push(t);

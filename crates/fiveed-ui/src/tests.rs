@@ -644,3 +644,31 @@ fn macros_cannot_confirm_file_deletion() {
     assert_eq!(e.prompt.as_ref().unwrap().cmd, DeleteFileQuery);
     assert!(path.exists());
 }
+
+#[test]
+fn ending_commands_apply_on_save_and_control_newlines() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("mixed");
+    std::fs::write(&path, b"first\nsecond\r\n").unwrap();
+    let mut e = editor(b"");
+    e.open(&path, Some(0)).unwrap();
+    e.run(SetEolModeToCrlf).unwrap();
+    check(&e, b"first\nsecond\r\n");
+    e.run(Save).unwrap();
+    check(&e, b"first\r\nsecond\r\n");
+    assert_eq!(std::fs::read(&path).unwrap(), b"first\r\nsecond\r\n");
+    e.run(Undo).unwrap();
+    check(&e, b"first\nsecond\r\n");
+    e.run(SetEolModeToBinary).unwrap();
+    e.run(SaveAllDirtyBuffers).unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), b"first\nsecond\r\n");
+    e.run(SetEolModeFromContents).unwrap();
+    e.run(Save).unwrap();
+    check(&e, b"first\nsecond\n");
+    e.run(SetEolModeToCrlf).unwrap();
+    e.input("Return", 0, None);
+    check(&e, b"\r\nfirst\nsecond\n");
+    e.run(SetEolModeToLf).unwrap();
+    e.run(SaveAllDirtyBuffers).unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), b"\nfirst\nsecond\n");
+}

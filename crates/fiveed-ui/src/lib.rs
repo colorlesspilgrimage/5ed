@@ -17,11 +17,12 @@ mod replace;
 mod themes;
 use Command::*;
 use fiveed_config::{Bindings, COMMANDS, Command, Config, SHIFT};
-use fiveed_core::{Buffer, Document, Edit, View};
+use fiveed_core::{Buffer, Document, Edit, Endings, View};
 use fiveed_syntax::index::{Index, Snapshot, Worker};
 use std::{io, ops::Range, path::Path};
 
 struct File {
+    endings: Option<Endings>,
     list: navigation::List,
     doc: Document,
     views: [View; layout::LIMIT],
@@ -36,6 +37,7 @@ struct File {
 impl File {
     fn new(doc: Document, label: &str, readonly: bool) -> Self {
         Self {
+            endings: None,
             list: Default::default(),
             doc,
             views: [View::default(); layout::LIMIT],
@@ -47,6 +49,20 @@ impl File {
             indexed: None,
             pending: None,
         }
+    }
+    fn newline(&self) -> &'static [u8] {
+        self.endings
+            .unwrap_or_else(|| self.doc.buffer.detect_endings())
+            .newline()
+    }
+    fn prepare_save(&mut self) {
+        if let Some(mode) = self.endings {
+            self.doc.buffer.normalize_endings(mode, &mut self.views);
+        }
+    }
+    fn save(&mut self) -> io::Result<()> {
+        self.prepare_save();
+        self.doc.save()
     }
     fn refresh_name(&mut self, extensions: &str) {
         if let Some(path) = self.doc.path() {
@@ -539,7 +555,7 @@ impl Editor {
     }
     fn newline(&mut self) {
         let b = self.buffer();
-        let mut text = editing::eol(b).to_vec();
+        let mut text = self.file().newline().to_vec();
         if self.file().code {
             let pos = self.file().views[self.active].cursor;
             let line = b.line(b.row(pos));
@@ -877,7 +893,7 @@ impl Editor {
                 if f.doc.path().is_none() {
                     self.ask(SaveToQuery)
                 } else {
-                    f.doc.save()?;
+                    f.save()?;
                     self.message = "Saved".into()
                 }
             }
@@ -1003,6 +1019,21 @@ impl Editor {
             | SelectPrevScopeAbsolute
             | SelectPrevTopMostScope => f.scope(p, cmd),
             _ if f.readonly => self.message = "Read-only buffer".into(),
+            SetEolModeFromContents | SetEolModeToLf | SetEolModeToCrlf | SetEolModeToBinary => {
+                let mode = match cmd {
+                    SetEolModeToLf => Endings::Lf,
+                    SetEolModeToCrlf => Endings::Crlf,
+                    SetEolModeToBinary => Endings::Binary,
+                    _ => b.detect_endings(),
+                };
+                f.endings = Some(mode);
+                self.message = match mode {
+                    Endings::Lf => "Convert to LF on save",
+                    Endings::Crlf => "Convert to CRLF on save",
+                    Endings::Binary => "Binary mode, keep original line endings",
+                }
+                .into();
+            }
             DeleteCurrentScope => f.scope(p, cmd),
             AutoIndentLineAtCursor | AutoIndentRange | AutoIndentWholeFile => {
                 f.indent(p, cmd, &self.build.settings, self.tab)
