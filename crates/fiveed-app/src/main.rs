@@ -38,6 +38,7 @@ struct App {
     mods: ModifiersState,
     mouse: (i32, i32),
     poll_at: Instant,
+    index_at: Instant,
     animate_at: Instant,
     last_input: Instant,
     focused: bool,
@@ -89,15 +90,18 @@ impl ApplicationHandler for App {
     }
     fn about_to_wait(&mut self, events: &ActiveEventLoop) {
         let start = self.bench.as_ref().map(|_| Instant::now());
-        if Instant::now() >= self.poll_at {
-            if self.editor.poll()
-                && let Some(f) = &self.frame
-            {
-                f.display.window().request_redraw()
-            }
-            self.poll_at = Instant::now() + Duration::from_millis(250);
-        }
-        if (self.editor.poll_build() | self.editor.poll_agents() | self.editor.poll_git())
+        let now = Instant::now();
+        let changed = if now >= self.poll_at {
+            self.poll_at = now + Duration::from_millis(250);
+            self.index_at = now + Duration::from_millis(8);
+            self.editor.poll()
+        } else if self.editor.indexing() && now >= self.index_at {
+            self.index_at = now + Duration::from_millis(8);
+            self.editor.poll_index()
+        } else {
+            false
+        };
+        if (changed | self.editor.poll_build() | self.editor.poll_agents() | self.editor.poll_git())
             && let Some(f) = &self.frame
         {
             f.display.window().request_redraw()
@@ -108,6 +112,9 @@ impl ApplicationHandler for App {
             } else {
                 self.poll_at
             };
+        if self.editor.indexing() {
+            deadline = deadline.min(self.index_at);
+        }
         if self.focused
             && let Some(period) = self.editor.animation_period(self.last_input.elapsed())
             && let Some(f) = &self.frame
@@ -398,6 +405,7 @@ fn run() -> Result<()> {
         mods: ModifiersState::empty(),
         mouse: (0, 0),
         poll_at: Instant::now(),
+        index_at: Instant::now(),
         animate_at: Instant::now(),
         last_input: Instant::now(),
         focused: true,

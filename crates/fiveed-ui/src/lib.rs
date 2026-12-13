@@ -124,6 +124,7 @@ pub struct Editor {
     files: Vec<File>,
     worker: Worker,
     next_job: usize,
+    indexing: bool,
     jumps: Vec<(usize, usize)>,
     jump_list: Option<usize>,
     pub user_directory: Option<std::path::PathBuf>,
@@ -167,6 +168,7 @@ impl Editor {
             replay: None,
             worker: Worker::spawn(),
             next_job: 0,
+            indexing: false,
             jumps: vec![],
             jump_list: None,
             user_directory: None,
@@ -285,21 +287,43 @@ impl Editor {
                 }
             }
         }
+        self.poll_index() | changed
+    }
+
+    pub fn indexing(&self) -> bool {
+        self.indexing
+    }
+
+    /// Drain bounded lexer queues independently from filesystem polling.
+    /// Background files do not need a new frame when their index is ready.
+    pub fn poll_index(&mut self) -> bool {
+        let mut changed = false;
         for (id, index) in self.worker.ready() {
             // A buffer may disappear or move while its lexer task is running.
-            let Some(f) = self.files.iter_mut().find(|f| f.pending == Some(id.ticket)) else {
+            let Some((file, f)) = self
+                .files
+                .iter_mut()
+                .enumerate()
+                .find(|(_, f)| f.pending == Some(id.ticket))
+            else {
                 continue;
             };
             f.pending = None;
             if f.doc.buffer.revision() == id.revision {
                 f.indexed = Some(id.revision);
                 f.syntax = index;
-                changed = true;
+                changed |= self.panes.iter().any(|p| p.file == file);
             }
         }
-        for f in &mut self.files {
+        self.indexing = false;
+        let active = self.panes[self.active].file;
+        for slot in std::iter::once(active).chain((0..self.files.len()).filter(|&s| s != active)) {
+            let f = &mut self.files[slot];
             let revision = f.doc.buffer.revision();
-            if f.code && f.pending.is_none() && f.indexed != Some(revision) {
+            if f.pending.is_some() {
+                self.indexing = true;
+            } else if f.code && f.indexed != Some(revision) {
+                self.indexing = true;
                 let ticket = self.next_job;
                 if !self.worker.submit(
                     Snapshot { ticket, revision },
