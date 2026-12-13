@@ -249,9 +249,7 @@ impl Editor {
         Ok(())
     }
     fn show(&mut self, pane: usize, file: usize) {
-        if pane == self.agents.pane {
-            self.agents.shown = false;
-        }
+        self.agents.hide(pane);
         if self.panes[pane].file == file {
             return;
         }
@@ -282,13 +280,12 @@ impl Editor {
                 if let Ok(true) = f.doc.reload(false, &mut f.views) {
                     changed = true;
                     if f.doc.buffer.revision() != before
-                        && self.active == self.agents.pane
-                        && self.agents.shown
+                        && self.agents.session(self.active).is_some()
                         && let Some(path) = f.doc.path()
                         && let Some(name) = self.agents.source(path)
                         && let Some(pos) = f.doc.buffer.last_change()
+                        && let Some(dest) = self.agents.destination(self.panes.len())
                     {
-                        let dest = self.agents.destination();
                         f.views[dest].cursor = pos;
                         self.panes[dest] = Pane {
                             file,
@@ -532,7 +529,8 @@ impl Editor {
             let result = if let Some(cmd) = self.key_command(key, mods) {
                 self.run(cmd)
             } else {
-                self.agents.current_mut().unwrap().input(key, mods, text)
+                let term = self.agents.session_mut(self.active).unwrap();
+                term.input(key, mods, text)
             };
             if let Err(e) = result {
                 self.message = e.to_string()
