@@ -10,13 +10,11 @@ pub(super) struct Builds {
     pub output: Option<usize>,
     pub visible: bool,
     pub status: String,
-    pub diagnostics: Vec<Diagnostic>,
     pub directory: PathBuf,
     pub shell_out: Option<String>,
     pub previous_shell: Option<Build>,
     follow: bool,
     job: Option<Job>,
-    jump: Option<usize>,
     scanned: usize,
 }
 impl Builds {
@@ -29,13 +27,11 @@ impl Builds {
             output: None,
             visible: false,
             status: String::new(),
-            diagnostics: vec![],
             directory: std::env::current_dir().unwrap_or_default(),
             shell_out: None,
             previous_shell: None,
             follow: false,
             job: None,
-            jump: None,
             scanned: 0,
         }
     }
@@ -144,9 +140,8 @@ impl Editor {
         self.build.status = "RUNNING".into();
         self.build.visible = spec.footer;
         self.build.output = Some(id);
-        self.build.jump = None;
+        self.jump_list = Some(id);
         self.build.scanned = 0;
-        self.build.diagnostics.clear();
         if !spec.footer {
             self.show(self.active, id)
         }
@@ -190,48 +185,20 @@ impl Editor {
             }
         }
         let end = b.line_count() - usize::from(self.build.job.is_some());
+        let mut diagnostics = vec![];
         for row in self.build.scanned..end {
             let bytes = b.slice(b.line(row));
             if let Some(mut d) = Diagnostic::parse(&String::from_utf8_lossy(&bytes)) {
                 d.path = self.build.root.join(d.path);
-                self.build.diagnostics.push(d)
+                diagnostics.push((row, d))
             }
+        }
+        let id = self.build.output.unwrap();
+        for (row, diagnostic) in diagnostics {
+            let hit = navigation::Hit::diagnostic(row, diagnostic, &mut self.files, self.tab);
+            self.files[id].list.hits.push(hit);
         }
         self.build.scanned = end;
         true
-    }
-    pub(super) fn diagnostic_jump(&mut self, cmd: Command) -> io::Result<()> {
-        let previous = matches!(cmd, GotoPrevJump | GotoPrevJumpNoSkips);
-        let first = matches!(cmd, GotoFirstJump | GotoFirstJumpSamePanelSticky);
-        let include_notes = matches!(cmd, GotoNextJumpNoSkips | GotoPrevJumpNoSkips);
-        let valid = |i: &usize| include_notes || !self.build.diagnostics[*i].sub;
-        let n = self.build.diagnostics.len();
-        let next = if previous {
-            (0..self.build.jump.unwrap_or(n)).rev().find(valid)
-        } else {
-            let start = if first {
-                0
-            } else {
-                self.build.jump.map_or(0, |i| i + 1)
-            };
-            (start..n).find(valid)
-        };
-        let idx = next.ok_or_else(|| io::Error::other("No more diagnostics"))?;
-        let d = &self.build.diagnostics[idx];
-        let (path, row, col) = (d.path.clone(), d.line - 1, d.column - 1);
-        let old = (
-            self.panes[self.active].file,
-            self.file().views[self.active].cursor,
-        );
-        if !path.is_file() {
-            return Err(io::Error::other("Diagnostic file not found"));
-        }
-        self.open(&path, Some(self.active))?;
-        self.jumps.push(old);
-        let file = &mut self.files[self.panes[self.active].file];
-        let b = &file.doc.buffer;
-        file.views[self.active].cursor = position(b, row.min(b.line_count() - 1), col, self.tab);
-        self.build.jump = Some(idx);
-        Ok(())
     }
 }

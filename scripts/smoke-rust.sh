@@ -241,3 +241,13 @@ printf 'defcolor_back = 0xff115577;\n' > "$work/config/5ed/themes/theme-test.5ed
 await_pixel 115577
 quit
 echo "PASS: theme switching, post-processing, shader fallback and live reload"
+
+printf 'needle\nlast\n' > "$work/left.txt"
+printf 'another needle\n' > "$work/right.txt"
+start
+"$keys" ctrl+shift+f type:needle Return type:top Return alt+shift+m type:first ctrl+s
+"$keys" alt+n type:second ctrl+s
+quit
+printf 'top\nfirstneedle\nlast\n' | cmp - "$work/left.txt"
+printf 'another secondneedle\n' | cmp - "$work/right.txt"
+echo "PASS: search across buffers and follow jumps after an edit"

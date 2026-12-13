@@ -388,3 +388,93 @@ fn custom_theme_wins_and_failed_reload_keeps_colors_and_clean_messages() {
     e.close();
     assert!(e.quit)
 }
+
+#[test]
+fn search_list_uses_word_boundaries_and_tracks_edits() {
+    let mut e = editor(b"notfound found Found\nfound\n");
+    e.input("F", CONTROL | SHIFT, None);
+    answer(&mut e, "found");
+    let list = e.jump_list.unwrap();
+    assert_eq!(e.files[list].label, "*search*");
+    assert_eq!(e.files[list].list.hits.len(), 2);
+    e.input("", 0, Some("prefix\n"));
+    e.input("M", ALT | SHIFT, None);
+    assert_eq!(cursor(&e), 16);
+    e.input("N", ALT, None);
+    assert_eq!(cursor(&e), 28);
+    e.input("Z", CONTROL, None);
+    e.input("N", ALT | SHIFT, None);
+    assert_eq!(cursor(&e), 9);
+    e.input("F", ALT, None);
+    answer(&mut e, "Found");
+    assert_eq!(e.files[list].list.hits.len(), 4);
+    e.input("Comma", CONTROL, None);
+    e.input("Down", 0, None);
+    e.input("Return", 0, None);
+    assert_eq!(e.active, 0);
+    assert_eq!(cursor(&e), 9);
+    e.input("Comma", CONTROL, None);
+    e.input("Down", 0, None);
+    e.input("Return", SHIFT, None);
+    assert_eq!(e.active, 1);
+    assert_eq!(cursor(&e), 15)
+}
+#[test]
+fn definition_picker_distinguishes_declarations_and_types() {
+    let mut e = editor(b"typedef int Score;\nvoid proto();\nvoid run(){}\n");
+    e.files[0].code = true;
+    e.input("I", CONTROL | SHIFT, None);
+    assert_eq!(e.jump_choices("").len(), 2);
+    answer(&mut e, "declaration");
+    assert_eq!(cursor(&e), 24);
+    e.run(JumpToDefinition).unwrap();
+    assert_eq!(e.jump_choices("").len(), 2);
+    answer(&mut e, "Score");
+    assert_eq!(cursor(&e), 12);
+    e.run(JumpToLastPoint).unwrap();
+    assert_eq!(cursor(&e), 24)
+}
+#[test]
+fn search_opens_other_file_again_after_close() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("other.c");
+    std::fs::write(&path, b"int thing;").unwrap();
+    let mut e = editor(b"");
+    e.open(&path, None).unwrap();
+    e.run(ListAllLocations).unwrap();
+    answer(&mut e, "thing");
+    e.kill(2, false).unwrap();
+    e.run(GotoFirstJump).unwrap();
+    assert_eq!(e.file().doc.path(), Some(path.as_path()));
+    assert_eq!(cursor(&e), 4);
+    e.run(JumpToLastPoint).unwrap();
+    assert_eq!(e.file().label, "*scratch*")
+}
+#[test]
+fn compiler_jump_follows_inserted_text_and_ignores_notes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("other.c");
+    std::fs::write(&path, b"one\ntwo\nthree\n").unwrap();
+    let mut e = editor(b"");
+    e.open(&path, Some(0)).unwrap();
+    e.files
+        .push(File::new(Document::scratch(), "*build*", true));
+    e.jump_list = Some(3);
+    for (i, kind) in ["error", "note", "warning"].iter().enumerate() {
+        let d = fiveed_project::Diagnostic::parse(&format!(
+            "{}:{}:2: {kind}: example",
+            path.display(),
+            i + 1
+        ))
+        .unwrap();
+        let h = navigation::Hit::diagnostic(i, d, &mut e.files, 4);
+        e.files[3].list.hits.push(h);
+    }
+    e.input("", 0, Some("new\n"));
+    e.run(GotoFirstJump).unwrap();
+    assert_eq!(cursor(&e), 5);
+    e.run(GotoNextJump).unwrap();
+    assert_eq!(cursor(&e), 13);
+    e.run(GotoPrevJumpNoSkips).unwrap();
+    assert_eq!(cursor(&e), 9);
+}
