@@ -169,19 +169,41 @@ pub struct Snapshot {
 pub struct Worker {
     queue: SyncSender<(Snapshot, Vec<u8>)>,
     finished: Receiver<(Snapshot, Index)>,
+    spare: Receiver<Vec<u8>>,
 }
 impl Worker {
     pub fn spawn() -> Self {
         let (queue, rx) = mpsc::sync_channel::<(Snapshot, Vec<u8>)>(2);
         let (tx, finished) = mpsc::sync_channel(2);
+        let (recycle, spare) = mpsc::channel();
         std::thread::spawn(move || {
             for (id, bytes) in rx {
-                if tx.send((id, Index::parse(&bytes))).is_err() {
+                let index = Index::parse(&bytes);
+                // Reusing the allocation avoids faulting in megabytes per edit.
+                let _ = recycle.send(bytes);
+                if tx.send((id, index)).is_err() {
                     break;
                 }
             }
         });
-        Self { queue, finished }
+        Self {
+            queue,
+            finished,
+            spare,
+        }
+    }
+    /// Free a large index off the event thread. Millions of tokens and names
+    /// otherwise stall a frame for several milliseconds.
+    pub fn retire(&self, index: Index) {
+        if index.tokens.len() > 4096 {
+            std::thread::spawn(move || drop(index));
+        }
+    }
+    /// An empty buffer for the next snapshot, reusing a finished one if any.
+    pub fn spare(&self) -> Vec<u8> {
+        let mut bytes = self.spare.try_iter().last().unwrap_or_default();
+        bytes.clear();
+        bytes
     }
     pub fn submit(&self, id: Snapshot, bytes: Vec<u8>) -> bool {
         self.queue.try_send((id, bytes)).is_ok()
