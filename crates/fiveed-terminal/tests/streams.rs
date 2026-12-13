@@ -36,7 +36,9 @@ fn recorded_streams_match_tmux() {
         let want = fs::read_to_string(dir().join(format!("{name}.txt"))).unwrap();
         let whole = dump(cols, rows, &bytes, usize::MAX);
         if whole != want {
-            failures.push(format!("{name}: screen differs\n--- got\n{whole}--- want\n{want}"));
+            failures.push(format!(
+                "{name}: screen differs\n--- got\n{whole}--- want\n{want}"
+            ));
         }
         if dump(cols, rows, &bytes, 1) != whole {
             failures.push(format!("{name}: byte-by-byte differs"));

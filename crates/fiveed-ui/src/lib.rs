@@ -1197,7 +1197,7 @@ impl Editor {
         }
         let Some(i) = self.panel_at(x, y) else { return };
         self.active = i;
-        if self.agent_focused() || self.grab_scrollbar(x, y) {
+        if self.agent_button(x, y, 0, true) || self.agent_focused() || self.grab_scrollbar(x, y) {
             return;
         }
         self.place_cursor(x, y, cell, height);

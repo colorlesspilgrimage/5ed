@@ -143,7 +143,9 @@ impl Editor {
         }
         let Some(i) = self.panel_at(x, y) else { return };
         if self.agents.session(i).is_some() {
-            self.scroll_agent(i, lines);
+            if !self.agent_wheel(i, x, y, lines) {
+                self.scroll_agent(i, lines)
+            }
             return;
         }
         let pane = &mut self.panes[i];

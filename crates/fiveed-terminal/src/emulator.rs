@@ -538,11 +538,16 @@ impl Emulator {
         if reflowed {
             let saved = self.using_alt;
             let (mut x, mut y, pending) = if saved {
-                (self.saved_main.x, self.saved_main.y, self.saved_main.pending_wrap)
+                (
+                    self.saved_main.x,
+                    self.saved_main.y,
+                    self.saved_main.pending_wrap,
+                )
             } else {
                 (self.cur_x, self.cur_y, self.pending_wrap)
             };
-            let new_pending = self.reflow_main(old_cols, old_rows, cols, rows, &mut x, &mut y, pending);
+            let new_pending =
+                self.reflow_main(old_cols, old_rows, cols, rows, &mut x, &mut y, pending);
             if saved {
                 self.saved_main.x = x;
                 self.saved_main.y = y;
@@ -553,7 +558,11 @@ impl Emulator {
                 reflow_pending = new_pending;
             }
         } else if rows < old_rows {
-            let mut y = if self.using_alt { self.saved_main.y } else { self.cur_y };
+            let mut y = if self.using_alt {
+                self.saved_main.y
+            } else {
+                self.cur_y
+            };
             while y >= rows {
                 let line = self.main.remove(0);
                 self.main.push(vec![Cell::default(); old_cols as usize]);
@@ -591,7 +600,11 @@ impl Emulator {
     // ---- Internals.
 
     fn screen(&self) -> &Vec<Row> {
-        if self.using_alt { &self.alt } else { &self.main }
+        if self.using_alt {
+            &self.alt
+        } else {
+            &self.main
+        }
     }
     fn screen_mut(&mut self) -> &mut Vec<Row> {
         if self.using_alt {
@@ -798,7 +811,11 @@ impl Emulator {
         }
     }
     fn restore_cursor(&mut self) {
-        let s = if self.using_alt { self.saved_alt } else { self.saved_main };
+        let s = if self.using_alt {
+            self.saved_alt
+        } else {
+            self.saved_main
+        };
         self.cur_x = s.x.clamp(0, self.cols - 1);
         self.cur_y = s.y.clamp(0, self.rows - 1);
         self.cur_fg = s.fg;
@@ -1008,7 +1025,11 @@ impl Emulator {
         }
     }
     fn raw_param(&self) -> i32 {
-        if self.param_count > 0 { self.params[0] } else { 0 }
+        if self.param_count > 0 {
+            self.params[0]
+        } else {
+            0
+        }
     }
     fn tab_forward(&mut self) {
         let mut x = self.cur_x + 1;
@@ -1113,9 +1134,7 @@ impl Emulator {
                     self.put(self.last_printed)
                 }
             }
-            b'c' if self.private_marker == 0 && self.raw_param() == 0 => {
-                self.answer("\x1b[?62;c")
-            }
+            b'c' if self.private_marker == 0 && self.raw_param() == 0 => self.answer("\x1b[?62;c"),
             b'd' => self.move_row(n - 1),
             b'e' => self.move_to(x, y + n),
             b'g' => match self.raw_param() {
@@ -1437,7 +1456,8 @@ impl Emulator {
             loop {
                 let cells = &sources[i];
                 let width = cells.len();
-                let wrapped = i + 1 < src_count && width > 0 && cells[width - 1].attr & WRAPPED != 0;
+                let wrapped =
+                    i + 1 < src_count && width > 0 && cells[width - 1].attr & WRAPPED != 0;
                 let mut take = width;
                 if wrapped {
                     if cells[width - 1].ch == 0 && !cells[width - 1].wide_tail() {
@@ -1516,7 +1536,8 @@ impl Emulator {
         self.sb_pushed += kept.len() as i64 - sb_count as i64;
         self.scrollback = kept.into();
         self.main = out.take(rows as usize).collect();
-        self.main.resize(rows as usize, vec![Cell::default(); cols_u]);
+        self.main
+            .resize(rows as usize, vec![Cell::default(); cols_u]);
         *cy = (out_row - top) as i32;
         *cx = out_col;
         let _ = old_cols;
@@ -1764,7 +1785,11 @@ fn encode_key(key: &str, mods: u8, text: Option<&str>, application: bool) -> Vec
     let ch = match key {
         _ if key.len() == 1 && key.as_bytes()[0].is_ascii_uppercase() => {
             let lower = key.as_bytes()[0].to_ascii_lowercase();
-            Some(if shift { lower.to_ascii_uppercase() } else { lower })
+            Some(if shift {
+                lower.to_ascii_uppercase()
+            } else {
+                lower
+            })
         }
         _ if key.len() == 1 && key.as_bytes()[0].is_ascii_digit() => Some(key.as_bytes()[0]),
         "Space" => Some(b' '),

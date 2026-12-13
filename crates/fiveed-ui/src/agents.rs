@@ -1,7 +1,10 @@
 use super::*;
 use fiveed_render::{Rect, Renderer};
-use fiveed_terminal::{Agent, Color, Terminal};
-use std::time::{Duration, Instant};
+use fiveed_terminal::{Agent, Color, DirWatch, Mouse, Terminal};
+use std::{
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 
 /// Each session is shown in at most one pane, as in the C++ editor where
 /// every agent buffer has its own view. `panes[i]` is the pane slot that
@@ -12,7 +15,25 @@ pub(super) struct Agents {
     panes: Vec<Option<usize>>,
     pub follow: bool,
     pub activity: Option<(String, Instant)>,
+    /// `agent_open_touched_files`: watchers keyed by session name.
+    open_touched: bool,
+    touched: Vec<Touched>,
+    /// Where each shown session was drawn: pane, x, y, cell and row height.
+    grid: Vec<(usize, [i32; 4])>,
+    /// The shown session and button that a mouse press went to.
+    held: Option<(usize, u8)>,
+    /// Shift, Alt and Control as the window last saw them.
+    pub mods: u8,
 }
+
+/// The files one session wrote that were opened for it.
+struct Touched {
+    name: String,
+    watch: Option<DirWatch>,
+    opened: Vec<PathBuf>,
+    told: bool,
+}
+const MAX_TOUCHED: usize = 32;
 impl Agents {
     pub fn new(cfg: &Config) -> Self {
         Self {
@@ -21,6 +42,11 @@ impl Agents {
             panes: vec![],
             follow: cfg.flag("agent_follow_edits", false),
             activity: None,
+            open_touched: cfg.flag("agent_open_touched_files", false),
+            touched: vec![],
+            grid: vec![],
+            held: None,
+            mods: 0,
         }
     }
     fn index(&self, pane: usize) -> Option<usize> {
@@ -112,6 +138,7 @@ impl Editor {
                 Err(e) => self.message = e.to_string(),
             }
         }
+        changed |= self.open_touched();
         if self
             .agents
             .activity
@@ -122,6 +149,201 @@ impl Editor {
             changed = true
         }
         changed
+    }
+    fn agent_log(&mut self, msg: &str) {
+        let log = &mut self.files[1].doc.buffer;
+        if log.len() < 4 << 20 {
+            log.append_output(format!("{msg}\n").as_bytes())
+        }
+    }
+    /// Open text files that an agent finished writing under its directory,
+    /// without taking a pane. With follow on, the destination pane shows
+    /// them. A newly created file is not replayed.
+    fn open_touched(&mut self) -> bool {
+        if !self.agents.open_touched {
+            return false;
+        }
+        let sessions = &self.agents.sessions;
+        self.agents
+            .touched
+            .retain(|t| sessions.iter().any(|s| s.name == t.name));
+        let mut found = vec![];
+        let mut notes = vec![];
+        for s in sessions {
+            let i = match self.agents.touched.iter().position(|t| t.name == s.name) {
+                Some(i) => i,
+                None => {
+                    let watch = DirWatch::open(&s.cwd).ok();
+                    self.agents.touched.push(Touched {
+                        name: s.name.clone(),
+                        watch,
+                        opened: vec![],
+                        told: false,
+                    });
+                    self.agents.touched.len() - 1
+                }
+            };
+            let t = &mut self.agents.touched[i];
+            let Some(watch) = &mut t.watch else { continue };
+            for path in std::iter::from_fn(|| watch.next_file()).take(MAX_TOUCHED) {
+                if t.opened.contains(&path)
+                    || self.files.iter().any(|f| f.doc.path() == Some(&path))
+                {
+                    continue;
+                }
+                if t.opened.len() >= MAX_TOUCHED {
+                    if !t.told {
+                        t.told = true;
+                        notes.push(format!("agent: it wrote more files than the pane opens ({MAX_TOUCHED}). The rest are not opened."));
+                    }
+                    continue;
+                }
+                t.opened.push(path.clone());
+                found.push((t.name.clone(), path));
+            }
+            if watch.truncated && !t.told {
+                t.told = true;
+                notes.push("agent: there are too many directories to watch. Files in some of them are not opened.".into());
+            }
+            // The final writes of a finished program are already queued.
+            if s.status.is_some() {
+                t.watch = None
+            }
+        }
+        let changed = !found.is_empty() || !notes.is_empty();
+        for note in notes {
+            self.agent_log(&note)
+        }
+        for (name, path) in found {
+            if let Err(e) = self.open(&path, None) {
+                self.agent_log(&format!(
+                    "agent {name}: cannot open {}: {e}",
+                    path.display()
+                ));
+                continue;
+            }
+            self.agent_log(&format!("agent {name}: opened {}", path.display()));
+            if self.agents.follow && self.agents.session(self.active).is_some() {
+                let Some(id) = self.files.iter().position(|f| f.doc.path() == Some(&path)) else {
+                    continue;
+                };
+                let Some(dest) = self.agents.destination(self.panes.len()) else {
+                    continue;
+                };
+                self.replay = None;
+                self.show(dest, id);
+                self.files[id].views[dest].cursor = 0;
+                self.agents.activity = Some((name, Instant::now()));
+            }
+        }
+        changed
+    }
+    pub fn set_modifiers(&mut self, mods: u8) {
+        self.agents.mods = mods
+    }
+    /// The cell of the session shown in `pane` under a point.
+    fn agent_cell(&self, pane: usize, x: i32, y: i32, clamp: bool) -> Option<(i32, i32)> {
+        let &(_, [left, top, cell, height]) = self.agents.grid.iter().find(|g| g.0 == pane)?;
+        let (rows, cols) = self.agents.session(pane)?.screen().size();
+        let (col, row) = ((x - left).div_euclid(cell), (y - top).div_euclid(height));
+        let inside = (0..i32::from(cols)).contains(&col) && (0..i32::from(rows)).contains(&row);
+        if inside {
+            Some((col, row))
+        } else if clamp {
+            Some((
+                col.clamp(0, i32::from(cols) - 1),
+                row.clamp(0, i32::from(rows) - 1),
+            ))
+        } else {
+            None
+        }
+    }
+    fn agent_report(
+        &mut self,
+        pane: usize,
+        kind: Mouse,
+        button: Option<u8>,
+        x: i32,
+        y: i32,
+        clamp: bool,
+    ) -> bool {
+        let mods = self.agents.mods;
+        let Some((col, row)) = self.agent_cell(pane, x, y, clamp) else {
+            return false;
+        };
+        let Some(term) = self.agents.session_mut(pane) else {
+            return false;
+        };
+        match term.mouse(kind, button, mods, col, row) {
+            Ok(asked) => asked,
+            Err(e) => {
+                self.message = e.to_string();
+                true
+            }
+        }
+    }
+    /// A button went down or up over the agent pane under the pointer. True
+    /// when the program took it. Shift keeps the event for the editor, as in
+    /// xterm. A release always goes to the pane that got the press.
+    pub fn agent_button(&mut self, x: i32, y: i32, button: u8, pressed: bool) -> bool {
+        if !pressed {
+            let Some((pane, held)) = self.agents.held else {
+                return false;
+            };
+            if held != button {
+                return false;
+            }
+            self.agents.held = None;
+            self.agent_report(pane, Mouse::Release, Some(button), x, y, true);
+            return true;
+        }
+        let Some(pane) = self.panel_at(x, y) else {
+            return false;
+        };
+        if self.agents.session(pane).is_none()
+            || self.agents.mods & fiveed_config::SHIFT != 0
+            || !self.agent_report(pane, Mouse::Press, Some(button), x, y, false)
+        {
+            return false;
+        }
+        self.agents.held = Some((pane, button));
+        true
+    }
+    /// The pointer moved. Drags go to the pane that got the press. All
+    /// motion reaches only the focused pane.
+    pub fn agent_motion(&mut self, x: i32, y: i32) -> bool {
+        if let Some((pane, button)) = self.agents.held {
+            return self.agent_report(pane, Mouse::Motion, Some(button), x, y, true);
+        }
+        let focused = self.active;
+        if self.agents.session(focused).is_none()
+            || self.agents.mods & fiveed_config::SHIFT != 0
+            || self.panel_at(x, y) != Some(focused)
+        {
+            return false;
+        }
+        self.agent_report(focused, Mouse::Motion, None, x, y, false)
+    }
+    /// Wheel steps for a program that asked for the mouse.
+    pub(super) fn agent_wheel(&mut self, pane: usize, x: i32, y: i32, lines: isize) -> bool {
+        if self.agents.mods & fiveed_config::SHIFT != 0 {
+            return false;
+        }
+        let kind = if lines > 0 {
+            Mouse::WheelUp
+        } else {
+            Mouse::WheelDown
+        };
+        let asked = self
+            .agents
+            .session(pane)
+            .is_some_and(|t| t.screen().mouse_mode() != 0);
+        if asked {
+            for _ in 0..lines.unsigned_abs().min(12) {
+                self.agent_report(pane, kind, None, x, y, true);
+            }
+        }
+        asked
     }
     pub(super) fn scroll_agent(&mut self, pane: usize, lines: isize) {
         if let Some(term) = self.agents.session_mut(pane) {
@@ -244,39 +466,43 @@ pub(super) fn draw(
         r.text(rect.x, rect.y, &e.to_string(), accent, false);
         return;
     }
-    let screen = t.screen();
+    let (name, exit) = (t.name.clone(), t.status);
+    let back_lines = t.scrollback();
     r.text(
         rect.x,
         rect.y - 34,
-        &format!("*agent: {}*", t.name),
+        &format!("*agent: {name}*"),
         if active { accent } else { ink },
         true,
     );
-    let status = if let Some(exit) = t.status {
+    let status = if let Some(exit) = exit {
         exit.to_string()
-    } else if screen.scrollback() > 0 {
-        format!("{} lines back", screen.scrollback())
+    } else if back_lines > 0 {
+        format!("{back_lines} lines back")
     } else if follow {
         "FOLLOW".into()
     } else {
         "TERMINAL".into()
     };
     r.text(rect.x + 60, rect.y + rect.h + 5, &status, pop, true);
+    let (cell_w, cell_h) = (r.cell, r.height);
+    agents.grid.retain(|g| g.0 != pane);
+    agents.grid.push((pane, [rect.x, rect.y, cell_w, cell_h]));
+    let t = agents.session(pane).unwrap();
+    let screen = t.screen();
     r.clip = rect;
     let (rows, cols) = screen.size();
+    let cursor = screen.cursor_position();
     for y in 0..rows {
+        let line = screen.view_line(usize::from(y), back_lines);
         for x in 0..cols {
-            let Some(c) = screen.cell(y, x) else { continue };
+            let c = &line[usize::from(x)];
             let mut fg = color(c.fgcolor(), ink);
             let mut bg = color(c.bgcolor(), back);
             if c.inverse() {
                 std::mem::swap(&mut fg, &mut bg)
             }
-            if active
-                && !screen.hide_cursor()
-                && screen.scrollback() == 0
-                && screen.cursor_position() == (y, x)
-            {
+            if active && screen.cursor_visible() && back_lines == 0 && cursor == (y, x) {
                 bg = accent;
                 fg = back;
             }
@@ -285,11 +511,14 @@ pub(super) fn draw(
             if bg != back {
                 r.rect(Rect::new(left, top, r.cell, r.height), bg)
             }
-            if c.has_contents() {
-                r.text(left, top, c.contents(), fg, false);
+            if let Some(ch) = c.character() {
+                r.text(left, top, ch.encode_utf8(&mut [0; 4]), fg, false);
             }
             if c.underline() {
                 r.rect(Rect::new(left, top + r.height - 1, r.cell, 1), fg)
+            }
+            if c.strike() {
+                r.rect(Rect::new(left, top + r.height / 2, r.cell, 1), fg)
             }
         }
     }

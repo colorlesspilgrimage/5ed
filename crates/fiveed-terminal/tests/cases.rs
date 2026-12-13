@@ -111,7 +111,8 @@ fn run(case: &Case, step: usize) -> String {
 }
 
 fn golden() -> Vec<(String, String)> {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../src/base/tests/term_golden.txt");
+    let path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../src/base/tests/term_golden.txt");
     let text = fs::read_to_string(path).unwrap();
     format!("\n{text}")
         .split("\n==== ")
@@ -139,5 +140,10 @@ fn cases_match_the_cpp_golden_file() {
             failures.push(format!("{name}\n--- got\n{whole}--- want\n{want}\n"));
         }
     }
-    assert!(failures.is_empty(), "{} cases differ\n{}", failures.len(), failures.join("\n"));
+    assert!(
+        failures.is_empty(),
+        "{} cases differ\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
 }

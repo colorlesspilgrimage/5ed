@@ -860,3 +860,73 @@ fn a_hidden_session_returns_in_a_new_pane() {
     assert_eq!(e.agents.session(0).unwrap().name, "one");
     assert_eq!(e.agents.destination(e.panes.len()), Some(1));
 }
+
+fn touched_editor(dir: &Path, follow: bool) -> Editor {
+    let cfg = Config::parse(&format!(
+        r#"agent_open_touched_files = true; agent_follow_edits = {follow};
+        agents = {{ .w = {{ .command = "/bin/sh", .args = {{ "-c", "exec sleep 30" }} }} }};"#
+    ))
+    .unwrap();
+    let bindings = Config::parse(include_str!("../../../ship_files/bindings.5ed")).unwrap();
+    let mut e = Editor::new(&cfg, Bindings::load(&bindings).0, Config::default(), "");
+    e.build.directory = dir.to_owned();
+    e.open_agent(0).unwrap();
+    e.poll_agents();
+    e
+}
+fn poll_until(e: &mut Editor, done: impl Fn(&Editor) -> bool) {
+    let start = std::time::Instant::now();
+    while !done(e) {
+        e.poll_agents();
+        assert!(start.elapsed() < std::time::Duration::from_secs(4));
+        std::thread::sleep(std::time::Duration::from_millis(5))
+    }
+}
+
+#[test]
+fn agent_files_open_without_taking_a_pane() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().canonicalize().unwrap();
+    std::fs::write(dir.join("old.txt"), "old").unwrap();
+    let mut e = touched_editor(&dir, false);
+    let panes: Vec<usize> = e.panes.iter().map(|p| p.file).collect();
+    std::fs::write(dir.join("made.txt"), "new file").unwrap();
+    std::fs::write(dir.join("data.bin"), b"\0\0").unwrap();
+    poll_until(&mut e, |e| e.files.len() == 3);
+    assert_eq!(e.files[2].doc.path(), Some(dir.join("made.txt").as_path()));
+    assert_eq!(e.panes.iter().map(|p| p.file).collect::<Vec<_>>(), panes);
+    assert!(e.files[1].doc.buffer.find(b"opened", 0, false).is_some());
+    // A closed file is not opened again, and at most 32 files open.
+    e.files.truncate(2);
+    std::fs::write(dir.join("made.txt"), "again").unwrap();
+    for i in 0..40 {
+        std::fs::write(dir.join(format!("f{i}.txt")), "x").unwrap();
+    }
+    poll_until(&mut e, |e| {
+        e.files[1]
+            .doc
+            .buffer
+            .find(b"more files", 0, false)
+            .is_some()
+    });
+    assert_eq!(e.files.len(), 2 + 31);
+    assert!(
+        e.files
+            .iter()
+            .all(|f| f.doc.path() != Some(dir.join("made.txt").as_path()))
+    );
+}
+
+#[test]
+fn follow_shows_a_file_the_agent_created() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().canonicalize().unwrap();
+    let mut e = touched_editor(&dir, true);
+    let dest = e.agents.destination(e.panes.len()).unwrap();
+    std::fs::write(dir.join("shown.rs"), "fn main() {}\n").unwrap();
+    poll_until(&mut e, |e| e.files.len() == 3);
+    assert_eq!(e.panes[dest].file, 2);
+    assert_eq!(e.files[2].views[dest].cursor, 0);
+    assert!(e.replay.is_none());
+    assert!(e.agents.session(e.active).is_some());
+}

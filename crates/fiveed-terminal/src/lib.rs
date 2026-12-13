@@ -17,6 +17,8 @@ use std::{
 };
 mod emulator;
 pub use emulator::{Cell, Color, Emulator, Mouse, char_width, line_text, word_range};
+mod watch;
+pub use watch::{DirWatch, is_text_file};
 
 #[derive(Debug)]
 pub struct Agent {
@@ -208,7 +210,14 @@ impl Terminal {
     }
     /// Report a mouse event at a cell when the program asked for the mouse.
     /// Returns false when it did not, so the pane can use the event itself.
-    pub fn mouse(&mut self, kind: Mouse, button: Option<u8>, mods: u8, col: i32, row: i32) -> io::Result<bool> {
+    pub fn mouse(
+        &mut self,
+        kind: Mouse,
+        button: Option<u8>,
+        mods: u8,
+        col: i32,
+        row: i32,
+    ) -> io::Result<bool> {
         let data = self.parser.encode_mouse(kind, button, mods, col, row);
         if !data.is_empty() {
             if self.status.is_some() {
@@ -304,7 +313,10 @@ fn interactive_session_has_tty_size_env_and_color() {
     assert!(content.contains("xterm-256color:ok"), "{content}");
     assert!(content.ends_with("works"), "{content}");
     let row = term.screen().cursor_position().0;
-    assert_eq!(term.screen().view_line(row as usize, 0)[0].fgcolor(), Color::Idx(1));
+    assert_eq!(
+        term.screen().view_line(row as usize, 0)[0].fgcolor(),
+        Color::Idx(1)
+    );
 }
 
 #[test]
@@ -349,4 +361,31 @@ fn a_large_burst_reaches_the_final_line_before_exit() {
     assert!(term.status.unwrap().success());
     assert!(chunks >= 2);
     assert!(term.screen().contents().ends_with("last line"));
+}
+
+#[test]
+fn mouse_reports_reach_a_program_that_asked_for_them() {
+    let c = Config::parse(
+        r#"agents={.m={.command="/bin/sh",.args={"-c","printf '\\033[?1000h\\033[?1006h'; stty raw -echo; dd bs=1 count=18 2>/dev/null | od -An -c"}}};"#,
+    )
+    .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let mut term = Agent::configured(&c)[0].spawn(dir.path(), 24, 80).unwrap();
+    let start = Instant::now();
+    // The program has not asked yet: the pane keeps the event.
+    while term.screen().mouse_mode() == 0 {
+        term.poll().unwrap();
+        assert!(start.elapsed() < Duration::from_secs(4));
+        std::thread::sleep(Duration::from_millis(3))
+    }
+    assert!(term.mouse(Mouse::Press, Some(0), 0, 4, 2).unwrap());
+    assert!(term.mouse(Mouse::Release, Some(0), 0, 4, 2).unwrap());
+    while term.status.is_none() {
+        term.poll().unwrap();
+        assert!(start.elapsed() < Duration::from_secs(4));
+        std::thread::sleep(Duration::from_millis(3))
+    }
+    let text = term.screen().contents();
+    assert!(text.contains("033   [   <   0   ;   5   ;   3   M"), "{text}");
+    assert!(text.contains("m"), "{text}");
 }
