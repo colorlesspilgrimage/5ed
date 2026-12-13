@@ -386,6 +386,9 @@ fn mouse_reports_reach_a_program_that_asked_for_them() {
         std::thread::sleep(Duration::from_millis(3))
     }
     let text = term.screen().contents();
-    assert!(text.contains("033   [   <   0   ;   5   ;   3   M"), "{text}");
+    assert!(
+        text.contains("033   [   <   0   ;   5   ;   3   M"),
+        "{text}"
+    );
     assert!(text.contains("m"), "{text}");
 }
