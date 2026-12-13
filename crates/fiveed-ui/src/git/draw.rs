@@ -160,6 +160,7 @@ impl Panel {
                         fiveed_git::Item::File(c) if !c.fully_staged() => red,
                         fiveed_git::Item::File(_) => pop,
                         fiveed_git::Item::Branch(_) if row.label.starts_with('*') => pop,
+                        fiveed_git::Item::Worktree(_) if row.label.starts_with('*') => pop,
                         _ => ink,
                     };
                     r.text(x + 11, yy, &row.label, color, false);

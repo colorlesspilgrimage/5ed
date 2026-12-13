@@ -19,6 +19,10 @@ impl Panel {
         let shift = mods & SHIFT != 0;
         let files = self.list() == fiveed_git::FILES;
         match (key, item) {
+            ("Space" | " " | "Return", Some(Item::Submodule(p))) => self.enter_submodule(p),
+            ("U", Some(Item::Submodule(p))) if !shift => self.apply(Action::Refs(
+                fiveed_git::refs::RefAction::UpdateSubmodule(p),
+            )),
             ("Space" | " ", Some(Item::File(f))) => self.apply(Action::Toggle(f)),
             ("E", Some(Item::File(f))) if !shift => return Key::Open(self.dir.join(f.path)),
             ("Return", Some(Item::File(f))) => {

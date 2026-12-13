@@ -153,6 +153,8 @@ pub(super) struct Panel {
     reading: Option<Task<Snapshot>>,
     loading: Option<Task<Preview>>,
     writing: Option<Task<String>>,
+    /// The action `writing` runs, for a follow-up question when it fails.
+    running: Option<Action>,
     lists: [List; LISTS],
     tab: usize,
     /// Which of `TABS[tab]` each box shows.
@@ -177,6 +179,7 @@ impl Panel {
             state: None,
             loading: None,
             writing: None,
+            running: None,
             lists: Default::default(),
             tab: 1,
             sub: [0; 5],
@@ -261,6 +264,7 @@ impl Panel {
     }
     fn apply(&mut self, action: Action) {
         if let Some(state) = &self.state {
+            self.running = Some(action.clone());
             self.writing = Some(state.execute(action));
             self.loading = None;
         }
@@ -273,8 +277,14 @@ impl Panel {
                     self.log = log;
                     self.prompt = None;
                 }
-                Err(e) => self.log = e.to_string(),
+                Err(e) => {
+                    self.log = e.to_string();
+                    if let Some(action) = self.running.take() {
+                        self.failed(action)
+                    }
+                }
             }
+            self.running = None;
             self.reload();
             return true;
         }
@@ -490,10 +500,8 @@ impl Panel {
             }
             "R" if shift => self.reload(),
             "F" if !shift => self.apply(Action::Fetch),
-            "P" if shift => self.ask(Question::Confirm(
-                "Push to the configured remote?".into(),
-                Action::Push,
-            )),
+            "P" if shift => self.push(),
+            "Minus" => self.superproject(),
             "P" => self.apply(Action::Pull),
             _ => self.log = "Press ? for supported keys".into(),
         }
