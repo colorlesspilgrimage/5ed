@@ -158,12 +158,16 @@ impl Editor {
             self.scroll_agent(lines);
             return;
         }
+        let shape = self.shape(i);
+        let pane = &self.panes[i];
+        let first = (pane.top.min(shape.b.line_count() - 1), pane.sub);
+        let top = if lines < 0 {
+            shape.forward(first.0, first.1, lines.unsigned_abs())
+        } else {
+            shape.backward(first.0, first.1, lines as usize)
+        };
         let pane = &mut self.panes[i];
-        let b = &self.files[pane.file].doc.buffer;
-        pane.top = pane
-            .top
-            .saturating_add_signed(-lines)
-            .min(b.line_count() - 1);
+        (pane.top, pane.sub) = top;
         pane.scrolled = true
     }
 }
@@ -328,6 +332,7 @@ impl Editor {
         let travel = (bar.track.h - bar.thumb.h).max(1);
         let pos = (y - offset - bar.track.y).clamp(0, travel);
         pane.top = (bar.max as f64 * pos as f64 / travel as f64).round() as usize;
+        pane.sub = 0;
         pane.scrolled = true;
         true
     }
