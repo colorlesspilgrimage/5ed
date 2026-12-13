@@ -770,6 +770,134 @@ fn file_zoom_is_independent_and_pointer_hits_use_pane_metrics() {
     assert!(e.animation_period(std::time::Duration::ZERO).is_none());
 }
 
+#[test]
+fn deck_labels() {
+    assert_eq!(super::deck::counts(1, 1), "1 PANEL · 1 FILE");
+    assert_eq!(super::deck::counts(2, 0), "2 PANELS · 0 FILES");
+    assert_eq!(super::deck::tilde("/home/a/x", Some("/home/a/")), "~/x");
+    assert_eq!(super::deck::tilde("/home/ab", Some("/home/a")), "/home/ab");
+    assert_eq!(
+        super::deck::file_kind(std::path::Path::new("a/b.cpp")).as_deref(),
+        Some("C++")
+    );
+    assert_eq!(
+        super::deck::file_kind(std::path::Path::new("Makefile")).as_deref(),
+        Some("Make")
+    );
+    assert_eq!(
+        super::hints::keycap("Comma", fiveed_config::CONTROL),
+        "CTRL ,"
+    );
+    assert_eq!(
+        super::hints::keycap("K", fiveed_config::CONTROL | fiveed_config::SHIFT),
+        "CTRL SHIFT K"
+    );
+}
+
+#[test]
+fn cursor_animation_eases_like_5ed() {
+    use cursor::ease;
+    // Ease out (cubic), even, ease in and out (quadratic), as theme_ease in 5ed_draw.cpp.
+    for curve in 0..3 {
+        assert_eq!(ease(curve, -1.), 0.);
+        assert_eq!(ease(curve, 0.), 0.);
+        assert_eq!(ease(curve, 1.), 1.);
+        assert_eq!(ease(curve, 2.), 1.);
+    }
+    assert!((ease(0, 0.5) - 0.875).abs() < 1e-6);
+    assert!((ease(1, 0.25) - 0.25).abs() < 1e-6);
+    assert!((ease(2, 0.25) - 0.125).abs() < 1e-6);
+    assert!((ease(2, 0.75) - 0.875).abs() < 1e-6);
+    // Out of range curves fall back to ease out after the theme clamps them.
+    assert_eq!(ease(7, 0.5), ease(0, 0.5));
+}
+#[test]
+fn cursor_glides_from_drawn_place_and_stops() {
+    use fiveed_render::Rect;
+    use std::time::{Duration, Instant};
+    let ms = |n| Duration::from_millis(n);
+    let at = |x| Rect::new(x, 20, 10, 20);
+    let x = |r: Rect| (r.x, r.y, r.w, r.h);
+    let mut c = cursor::Cursors::default();
+    let t0 = Instant::now();
+    c.frame(1);
+    // The first frame and a still cursor rest at the target.
+    assert_eq!(x(c.place(0, 5, at(100), 100, 1, t0)), x(at(100)));
+    c.frame(1);
+    assert_eq!(x(c.place(0, 5, at(100), 100, 1, t0 + ms(10))), x(at(100)));
+    // A new position glides evenly over 100 ms and asks for more frames meanwhile.
+    c.frame(1);
+    assert_eq!(x(c.place(0, 9, at(200), 100, 1, t0 + ms(20))), x(at(100)));
+    c.frame(1);
+    assert_eq!(x(c.place(0, 9, at(200), 100, 1, t0 + ms(70))), x(at(150)));
+    assert!(c.running());
+    // A move mid-way starts again from where the cursor was drawn.
+    c.frame(1);
+    assert_eq!(x(c.place(0, 3, at(0), 100, 1, t0 + ms(70))), x(at(150)));
+    c.frame(1);
+    assert_eq!(x(c.place(0, 3, at(0), 100, 1, t0 + ms(120))), x(at(75)));
+    c.frame(1);
+    assert_eq!(x(c.place(0, 3, at(0), 100, 1, t0 + ms(170))), x(at(0)));
+    assert!(!c.running());
+    // 0 ms jumps.
+    c.frame(1);
+    assert_eq!(x(c.place(0, 4, at(300), 0, 0, t0 + ms(171))), x(at(300)));
+    assert!(!c.running());
+    // Shapes: bar at the left, line under the character.
+    let cell = Rect::new(10, 20, 9, 18);
+    assert_eq!(x(cursor::shaped(cell, 0, 3)), (10, 20, 9, 18));
+    assert_eq!(x(cursor::shaped(cell, 1, 3)), (10, 20, 3, 18));
+    assert_eq!(x(cursor::shaped(cell, 2, 3)), (10, 35, 9, 3));
+}
+
+#[test]
+fn listers_show_keycaps_matches_and_counts() {
+    use menus::{keycap_text, matched_runs};
+    assert_eq!(keycap_text("K", CONTROL | SHIFT), "CTRL SHIFT K");
+    assert_eq!(keycap_text("Comma", CONTROL), "CTRL ,");
+    assert_eq!(keycap_text("Backspace", 0), "BKSP");
+    assert_eq!(
+        matched_runs("list_all_buffers", "all*buf"),
+        [
+            ("list_", false),
+            ("all", true),
+            ("_", false),
+            ("buf", true),
+            ("fers", false)
+        ]
+    );
+    assert_eq!(matched_runs("Kill", "x"), [("Kill", false)]);
+    let mut e = editor(b"");
+    e.run(CommandLister).unwrap();
+    e.input("X", 0, Some("kill_buffer"));
+    let menu = e.menu(e.prompt.as_ref().unwrap()).unwrap();
+    assert_eq!(menu.total, Some(COMMANDS.len()));
+    let row = menu.rows.iter().find(|r| r.text == "kill_buffer").unwrap();
+    assert_eq!(row.key, "CTRL SHIFT K");
+    assert!(!row.status.is_empty());
+    e.input("Escape", 0, None);
+    e.run(Search).unwrap();
+    assert!(e.menu(e.prompt.as_ref().unwrap()).is_none());
+}
+
+#[test]
+fn window_chrome_follows_the_theme() {
+    let mut e = editor(b"");
+    assert!(!e.window_chrome().framed);
+    e.load_themes(&fiveed_config::Paths(vec![
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ship_files"),
+    ]));
+    let deck = e.window_chrome();
+    assert!(deck.framed);
+    assert_eq!(deck.ground, 0xff0d1215);
+    assert_eq!(deck.ink, 0xffffb454);
+    assert_eq!(deck.rule, 0x99ffb454);
+    assert_eq!(deck.close, 0xffff8482);
+    e.run(ThemeLister).unwrap();
+    answer(&mut e, "navy");
+    assert!(!e.window_chrome().framed);
+}
+
 fn agent_editor() -> Editor {
     let keys = Config::parse(include_str!("../../../ship_files/bindings.5ed")).unwrap();
     let (bindings, _) = Bindings::load(&keys);

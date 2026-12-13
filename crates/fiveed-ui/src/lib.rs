@@ -2,25 +2,32 @@
 mod agents;
 mod buffers;
 mod build;
+mod chrome;
 mod clipboard;
 mod code;
 mod completion;
+mod cursor;
+mod deck;
 mod draw;
 mod editing;
 mod files;
 mod follow;
 mod git;
+mod hints;
 mod layout;
 mod macros;
+mod menus;
 mod navigation;
 mod replace;
 mod themes;
+mod window_chrome;
 mod wrap;
 use Command::*;
 use fiveed_config::{Bindings, COMMANDS, Command, Config, SHIFT};
 use fiveed_core::{Buffer, Document, Edit, Endings, View};
 use fiveed_syntax::index::{Index, Snapshot, Worker};
 use std::{io, ops::Range, path::Path};
+pub use window_chrome::WindowChrome;
 
 struct File {
     font_size: Option<u32>,
@@ -164,6 +171,7 @@ pub struct Editor {
     divider_drag: Option<layout::Divider>,
     scroll_drag: Option<i32>,
     fps: Option<draw::Meter>,
+    cursors: cursor::Cursors,
     pub font_size: u32,
     pub toggle_fullscreen: bool,
     hints: bool,
@@ -230,6 +238,7 @@ impl Editor {
             divider_drag: None,
             scroll_drag: None,
             fps: None,
+            cursors: Default::default(),
             font_size: cfg.number("default_font_size").unwrap_or(13).clamp(6, 128),
             toggle_fullscreen: false,
             highlight_line: false,

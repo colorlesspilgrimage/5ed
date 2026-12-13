@@ -175,4 +175,19 @@ impl Renderer {
             post.present(&self.gl, self.seconds)
         }
     }
+    /// After `finish`, draw over the whole surface (`w` by `h` logical pixels) with the
+    /// base program and no origin, outside the theme's second pass. The window's own title
+    /// bar uses this. Call `flush` when done.
+    pub fn overlay(&mut self, w: i32, h: i32) {
+        self.origin = (0, 0);
+        self.clip = Rect::new(0, 0, w, h);
+        let (pw, ph) = self.surface(w, h);
+        // SAFETY: the base program and viewport belong to the active context.
+        unsafe {
+            self.gl.viewport(0, 0, pw, ph);
+            self.gl.use_program(Some(self.program));
+            let screen = self.gl.get_uniform_location(self.program, "screen");
+            self.gl.uniform_2_f32(screen.as_ref(), pw as f32, ph as f32);
+        }
+    }
 }

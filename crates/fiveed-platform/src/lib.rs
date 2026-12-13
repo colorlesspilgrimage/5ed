@@ -17,6 +17,44 @@ use winit::{
     window::{Window, WindowAttributes},
 };
 
+/// Whether the compositor offers server-side decorations (xdg-decoration), as the C++
+/// build asks for them. Without them the application draws its own title bar.
+pub fn server_decorations(events: &ActiveEventLoop) -> bool {
+    use wayland_client::{
+        Connection, Dispatch, QueueHandle,
+        globals::{GlobalListContents, registry_queue_init},
+        protocol::wl_registry::WlRegistry,
+    };
+    struct Globals;
+    impl Dispatch<WlRegistry, GlobalListContents> for Globals {
+        fn event(
+            _: &mut Self,
+            _: &WlRegistry,
+            _: <WlRegistry as wayland_client::Proxy>::Event,
+            _: &GlobalListContents,
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+        }
+    }
+    let Ok(RawDisplayHandle::Wayland(handle)) = events.display_handle().map(|h| h.as_raw()) else {
+        return false;
+    };
+    // SAFETY: winit owns this live wl_display. The connection only borrows it and
+    // is dropped, with its private queue, before this function returns.
+    let backend = unsafe {
+        wayland_backend::client::Backend::from_foreign_display(handle.display.as_ptr().cast())
+    };
+    let connection = Connection::from_backend(backend);
+    let Ok((globals, _queue)) = registry_queue_init::<Globals>(&connection) else {
+        return false;
+    };
+    globals.contents().with_list(|list| {
+        list.iter()
+            .any(|g| g.interface == "zxdg_decoration_manager_v1")
+    })
+}
+
 pub struct Display {
     // Publishes 5ed's own selection from a worker thread.
     clipboard: smithay_clipboard::Clipboard,
