@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 
-# Regenerates packaging/flatpak/cargo-sources.json from Cargo.lock for the Rust Flatpak manifest.
+# Regenerates packaging/flatpak/cargo-sources.json from Cargo.lock for the Flatpak manifest.
 # flatpak-cargo-generator.py comes from https://github.com/flatpak/flatpak-builder-tools (cargo/).
 # It needs Python with aiohttp, tomlkit and PyYAML. Set FLATPAK_CARGO_GENERATOR to its path.
 if [ -z "${FLATPAK_CARGO_GENERATOR:-}" ] || [ ! -f "$FLATPAK_CARGO_GENERATOR" ]; then
