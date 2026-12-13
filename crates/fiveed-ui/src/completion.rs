@@ -184,6 +184,7 @@ impl Editor {
             vec![b' '; cfg.number("indent_width").unwrap_or(4).clamp(1, 64) as usize]
         };
         let mut bytes = Vec::new();
+        let nl = f.newline();
         let mut offsets = vec![];
         let mut depth = 0usize;
         for (i, c) in text.bytes().enumerate() {
@@ -198,7 +199,7 @@ impl Editor {
             }
             offsets.push(pos + bytes.len());
             if c == b'\n' {
-                bytes.extend_from_slice(editing::eol(b))
+                bytes.extend_from_slice(nl)
             } else {
                 bytes.push(c)
             }

@@ -6,13 +6,6 @@ pub(super) fn leading(b: &Buffer, line: Range<usize>) -> usize {
         .find(|&i| !matches!(b.byte(i), Some(b' ' | b'\t')))
         .unwrap_or(line.end)
 }
-pub(super) fn eol(b: &Buffer) -> &'static [u8] {
-    if b.byte(b.line(0).end) == Some(b'\r') {
-        b"\r\n"
-    } else {
-        b"\n"
-    }
-}
 fn blank_row(b: &Buffer, mut row: usize, forward: bool) -> usize {
     let blank = |row| b.slice(b.line(row)).iter().all(u8::is_ascii_whitespace);
     let next = |row: usize| {
@@ -137,7 +130,7 @@ impl File {
                 if row + 1 < b.line_count() {
                     data.extend_from_slice(&b.slice(line.end..b.start(row + 1)))
                 } else {
-                    data.extend_from_slice(eol(b))
+                    data.extend_from_slice(self.newline())
                 }
                 self.change(p, line.start..line.start, &data);
                 self.views[p].cursor = pos + data.len();
@@ -218,7 +211,7 @@ impl File {
     pub(super) fn write_code(&mut self, p: usize, cmd: Command, cfg: &Config) {
         let b = &self.doc.buffer;
         let pos = self.views[p].cursor;
-        let nl = eol(b);
+        let nl = self.newline();
         match cmd {
             WriteZeroStruct => self.change(p, pos..pos, b" = {};"),
             WriteSpace => self.change(p, pos..pos, b" "),

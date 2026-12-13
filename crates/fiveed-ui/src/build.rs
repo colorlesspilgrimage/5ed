@@ -55,7 +55,7 @@ impl Editor {
     pub(super) fn save_all(&mut self) -> io::Result<()> {
         for f in &mut self.files {
             if !f.readonly && f.doc.buffer.is_dirty() && f.doc.path().is_some() {
-                f.doc.save()?
+                f.save()?
             }
         }
         Ok(())

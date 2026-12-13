@@ -122,6 +122,7 @@ impl Editor {
         if rename {
             f.doc.rename(&path)?;
         } else {
+            f.prepare_save();
             f.doc.save_new(&path)?;
         }
         f.refresh_name(&self.extensions);
@@ -156,7 +157,7 @@ impl Editor {
             }
         }
         if rename {
-            self.files[next].doc.save()?;
+            self.files[next].save()?;
         }
         Ok(())
     }

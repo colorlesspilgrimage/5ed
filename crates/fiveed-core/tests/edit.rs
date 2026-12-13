@@ -221,3 +221,85 @@ fn regular_files_only_and_symlink_preservation() {
     assert_eq!(fs::read(&real).unwrap(), b"\xff");
     assert_eq!(real.metadata().unwrap().permissions().mode() & 0o777, 0o750);
 }
+
+#[test]
+fn line_ending_detection_matches_the_reference_sample() {
+    assert_eq!(Endings::detect(b"x\nq\r\n"), Endings::Lf);
+    assert_eq!(Endings::detect(b"x\r\nq\nr\r\n"), Endings::Crlf);
+    assert_eq!(Endings::detect(b"\r"), Endings::Binary);
+    assert_eq!(Endings::detect(b"\0\n"), Endings::Binary);
+    let mut sampled = vec![b' '; 8192];
+    sampled.push(0);
+    assert_eq!(Endings::detect(&sampled), Endings::Lf);
+}
+#[test]
+fn line_conversion_keeps_views_marks_and_anchors_in_sync() {
+    let mut b = Buffer::new(b"0\n12\r\n3\n4".to_vec());
+    let mut views = [
+        View {
+            cursor: 2,
+            mark: Some(8),
+        },
+        View {
+            cursor: 6,
+            mark: None,
+        },
+    ];
+    let anchor = b.anchor(6);
+    b.normalize_endings(Endings::Crlf, &mut views);
+    assert_eq!(b.bytes().as_ref(), b"0\r\n12\r\n3\r\n4");
+    assert_eq!(
+        (
+            views[0].cursor,
+            views[0].mark,
+            views[1].cursor,
+            anchor.offset()
+        ),
+        (3, Some(10), 7, 7)
+    );
+    b.normalize_endings(Endings::Crlf, &mut views);
+    b.undo(&mut views);
+    assert_eq!(b.bytes().as_ref(), b"0\n12\r\n3\n4");
+    assert_eq!(
+        (views[0].cursor, views[0].mark, anchor.offset()),
+        (2, Some(8), 6)
+    );
+    assert!(!b.is_dirty());
+    b.redo(&mut views);
+    assert_eq!(anchor.offset(), 7);
+    b.normalize_endings(Endings::Lf, &mut views);
+    assert_eq!(b.bytes().as_ref(), b"0\n12\n3\n4");
+    assert_eq!(b.start(3), 7);
+    assert_eq!(anchor.offset(), 5);
+}
+#[test]
+fn conversions_round_trip_every_short_combination_of_newline_and_raw_bytes() {
+    for mut k in 0usize..4096 {
+        let input: Vec<_> = (0..6)
+            .map(|_| {
+                let c = b"\r\n\0\xff"[k % 4];
+                k /= 4;
+                c
+            })
+            .collect();
+        for mode in [Endings::Lf, Endings::Crlf, Endings::Binary] {
+            let mut expected = vec![];
+            for &c in &input {
+                if mode != Endings::Binary && c == b'\r' {
+                    continue;
+                }
+                if mode == Endings::Crlf && c == b'\n' {
+                    expected.push(b'\r')
+                }
+                expected.push(c);
+            }
+            let mut b = Buffer::new(input.clone());
+            b.normalize_endings(mode, &mut []);
+            assert_eq!(b.bytes().as_ref(), expected);
+            assert_eq!(b.undo(&mut []), input != expected);
+            assert_eq!(b.bytes().as_ref(), input);
+            b.redo(&mut []);
+            assert_eq!(b.bytes().as_ref(), expected);
+        }
+    }
+}
