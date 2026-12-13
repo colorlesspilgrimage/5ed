@@ -474,6 +474,20 @@ impl Editor {
                 r.text(10, footer + 10, &msg, accent, false);
                 return;
             }
+            if let Some(msg) = self.clipboard_bar(q) {
+                let clips = self.collected_clips();
+                if !clips.is_empty() {
+                    let visible = ((h / 2).clamp(1, 300) / 28).max(1) as usize;
+                    let shown = &clips[clips.len().saturating_sub(visible)..];
+                    let height = shown.len() as i32 * 28 + 8;
+                    r.rect(Rect::new(0, footer - height, w, height), bar);
+                    for (i, clip) in shown.iter().enumerate() {
+                        r.text(12, footer - height + 8 + i as i32 * 28, clip, ink, false);
+                    }
+                }
+                r.text(10, footer + 10, &msg, accent, false);
+                return;
+            }
             if matches!(q.cmd, KillBuffer | DeleteFileQuery) {
                 let file = &self.files[q.target];
                 let name = file
@@ -532,6 +546,7 @@ impl Editor {
                     GotoLine => "Go to line",
                     InteractiveSwitchBuffer => "Switch buffer",
                     InteractiveKillBuffer => "Close buffer",
+                    MultiPasteInteractiveQuick => "How many slots to paste",
                     _ => "Open file",
                 }
             };
