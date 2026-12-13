@@ -4,7 +4,7 @@ use fiveed_syntax::{Category, Kind::*, Token};
 use std::borrow::Cow;
 
 impl File {
-    fn tokens(&self) -> Cow<'_, [Token]> {
+    pub(super) fn tokens(&self) -> Cow<'_, [Token]> {
         if self.indexed == Some(self.doc.buffer.revision()) {
             Cow::Borrowed(&self.syntax.tokens)
         } else {
@@ -97,55 +97,34 @@ impl File {
             AutoIndentRange => v.selection().unwrap_or(v.cursor..v.cursor),
             _ => v.cursor..v.cursor,
         };
+        self.indent_span(p, span, cmd != AutoIndentWholeFile, cfg, tab)
+    }
+
+    /// Indent the lines that `span` touches. With `past_blanks`, a cursor in
+    /// the new leading blanks moves to the first character of its line.
+    pub(super) fn indent_span(
+        &mut self,
+        p: usize,
+        span: Range<usize>,
+        past_blanks: bool,
+        cfg: &Config,
+        tab: usize,
+    ) {
+        let b = &self.doc.buffer;
         let width = cfg.number("indent_width").unwrap_or(4).clamp(1, 64) as usize;
         let tabs = cfg.flag("indent_with_tabs", false);
-        let mut replacements = vec![];
-        let mut braces = 0usize;
-        let mut parens = Vec::new();
         let tokens = self.tokens();
-        let mut iter = tokens
-            .iter()
-            .filter(|t| !matches!(t.kind, Whitespace | Eof))
-            .peekable();
-        let mut skip_to = 0;
-        for row in 0..=b.row(span.end) {
+        let layout = indent_columns(b, &tokens, b.row(span.end), width, tab);
+        let mut replacements = vec![];
+        for (row, &(cols, inside)) in layout.iter().enumerate().skip(b.row(span.start)) {
+            if inside {
+                continue;
+            }
             let line = b.line(row);
             let begin = editing::leading(b, line.clone());
-            let first = iter.peek().filter(|t| t.at < line.end);
-            let outdent = first.is_some_and(|t| matches!(t.kind, BraceCl | Case | Default));
-            let pre = first
-                .is_some_and(|t| t.preprocessor || t.kind.category() == Category::Preprocessor);
-            let mut cols = if pre {
-                0
-            } else {
-                braces.saturating_sub(usize::from(outdent)) * width
-            };
-            if !pre && let Some(&align) = parens.last() {
-                cols = align
-            }
-            cols = cols.min(4096);
-            if row >= b.row(span.start) && row >= skip_to {
-                let prefix = indent_bytes(cols, tabs, tab);
-                if b.slice(line.start..begin).as_ref() != prefix {
-                    replacements.push((line.start..begin, prefix))
-                }
-            }
-            while let Some(t) = iter.next_if(|t| t.at < line.end) {
-                if t.end > line.end {
-                    skip_to = b.row(t.end) + 1
-                }
-                if t.preprocessor {
-                    continue;
-                }
-                match t.kind {
-                    BraceOp => braces += 1,
-                    BraceCl => braces = braces.saturating_sub(1),
-                    ParenOp | BrackOp => parens.push(cols + column(b, begin, t.end, tab)),
-                    ParenCl | BrackCl => {
-                        parens.pop();
-                    }
-                    _ => (),
-                }
+            let prefix = indent_bytes(cols, tabs, tab);
+            if b.slice(line.start..begin).as_ref() != prefix {
+                replacements.push((line.start..begin, prefix))
             }
         }
         drop(tokens);
@@ -160,12 +139,66 @@ impl File {
             .buffer
             .edit(&edits, &mut self.views)
             .expect("ordered indentation prefixes");
-        if cmd != AutoIndentWholeFile {
+        if past_blanks {
             let b = &self.doc.buffer;
             let at = self.views[p].cursor;
             self.views[p].cursor = at.max(editing::leading(b, b.line(b.row(at))))
         }
     }
+}
+/// The indentation column of each row up to `last`, and whether the row
+/// starts inside a token from an earlier row, such as a block comment.
+pub(super) fn indent_columns(
+    b: &Buffer,
+    tokens: &[Token],
+    last: usize,
+    width: usize,
+    tab: usize,
+) -> Vec<(usize, bool)> {
+    let mut out = Vec::with_capacity(last + 1);
+    let mut braces = 0usize;
+    let mut parens = Vec::new();
+    let mut iter = tokens
+        .iter()
+        .filter(|t| !matches!(t.kind, Whitespace | Eof))
+        .peekable();
+    let mut skip_to = 0;
+    for row in 0..=last.min(b.line_count() - 1) {
+        let line = b.line(row);
+        let begin = editing::leading(b, line.clone());
+        let first = iter.peek().filter(|t| t.at < line.end);
+        let outdent = first.is_some_and(|t| matches!(t.kind, BraceCl | Case | Default));
+        let pre =
+            first.is_some_and(|t| t.preprocessor || t.kind.category() == Category::Preprocessor);
+        let mut cols = if pre {
+            0
+        } else {
+            braces.saturating_sub(usize::from(outdent)) * width
+        };
+        if !pre && let Some(&align) = parens.last() {
+            cols = align
+        }
+        cols = cols.min(4096);
+        out.push((cols, row < skip_to));
+        while let Some(t) = iter.next_if(|t| t.at < line.end) {
+            if t.end > line.end {
+                skip_to = b.row(t.end) + 1
+            }
+            if t.preprocessor {
+                continue;
+            }
+            match t.kind {
+                BraceOp => braces += 1,
+                BraceCl => braces = braces.saturating_sub(1),
+                ParenOp | BrackOp => parens.push(cols + column(b, begin, t.end, tab)),
+                ParenCl | BrackCl => {
+                    parens.pop();
+                }
+                _ => (),
+            }
+        }
+    }
+    out
 }
 fn indent_bytes(cols: usize, tabs: bool, tab: usize) -> Vec<u8> {
     let count = if tabs { cols / tab } else { 0 };

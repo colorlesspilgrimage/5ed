@@ -94,9 +94,7 @@ impl Editor {
             f.views[p + 1..].rotate_right(1);
             f.views[p + 1] = f.views[p]
         }
-        if self.agents.pane > p {
-            self.agents.pane += 1
-        }
+        self.agents.inserted(p + 1);
         Ok(())
     }
     pub(super) fn close_panel(&mut self) {
@@ -112,13 +110,7 @@ impl Editor {
         }
         self.active = p.min(self.panes.len() - 1);
         self.replay = None;
-        if p == self.agents.pane || self.panes.len() == 1 {
-            self.agents.shown = false
-        }
-        if self.agents.pane > p {
-            self.agents.pane -= 1
-        }
-        self.agents.pane = self.agents.pane.min(self.panes.len() - 1);
+        self.agents.removed(p);
     }
     pub(super) fn neighbor(&self, back: bool) -> usize {
         (self.active + if back { self.panes.len() - 1 } else { 1 }) % self.panes.len()
@@ -136,11 +128,7 @@ impl Editor {
         for f in &mut self.files {
             f.views.swap(p, other)
         }
-        if self.agents.pane == p {
-            self.agents.pane = other
-        } else if self.agents.pane == other {
-            self.agents.pane = p
-        }
+        self.agents.swapped(p, other);
         self.active = other;
     }
     pub(super) fn panel_at(&self, x: i32, y: i32) -> Option<usize> {
@@ -154,16 +142,22 @@ impl Editor {
             return;
         }
         let Some(i) = self.panel_at(x, y) else { return };
-        if self.agents.shown && i == self.agents.pane {
-            self.scroll_agent(lines);
+        if self.agents.session(i).is_some() {
+            if !self.agent_wheel(i, x, y, lines) {
+                self.scroll_agent(i, lines)
+            }
             return;
         }
+        let shape = self.shape(i);
+        let pane = &self.panes[i];
+        let first = (pane.top.min(shape.b.line_count() - 1), pane.sub);
+        let top = if lines < 0 {
+            shape.forward(first.0, first.1, lines.unsigned_abs())
+        } else {
+            shape.backward(first.0, first.1, lines as usize)
+        };
         let pane = &mut self.panes[i];
-        let b = &self.files[pane.file].doc.buffer;
-        pane.top = pane
-            .top
-            .saturating_add_signed(-lines)
-            .min(b.line_count() - 1);
+        (pane.top, pane.sub) = top;
         pane.scrolled = true
     }
 }
@@ -328,6 +322,7 @@ impl Editor {
         let travel = (bar.track.h - bar.thumb.h).max(1);
         let pos = (y - offset - bar.track.y).clamp(0, travel);
         pane.top = (bar.max as f64 * pos as f64 / travel as f64).round() as usize;
+        pane.sub = 0;
         pane.scrolled = true;
         true
     }

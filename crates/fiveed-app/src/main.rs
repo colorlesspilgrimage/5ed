@@ -207,6 +207,10 @@ impl App {
                         None => CursorIcon::Default,
                     },
                 );
+                if self.editor.agent_motion(self.mouse.0, self.mouse.1) {
+                    window.request_redraw();
+                    return;
+                }
                 if self.editor.drag(
                     self.mouse.0,
                     self.mouse.1,
@@ -245,9 +249,34 @@ impl App {
                 state: ElementState::Released,
                 button: MouseButton::Left,
                 ..
-            } => self.editor.end_drag(),
+            } => {
+                if !self
+                    .editor
+                    .agent_button(self.mouse.0, self.mouse.1, 0, false)
+                {
+                    self.editor.end_drag()
+                }
+            }
+            WindowEvent::MouseInput {
+                state,
+                button: button @ (MouseButton::Middle | MouseButton::Right),
+                ..
+            } => {
+                let number = if button == MouseButton::Middle { 1 } else { 2 };
+                self.editor.agent_button(
+                    self.mouse.0,
+                    self.mouse.1,
+                    number,
+                    state == ElementState::Pressed,
+                );
+            }
             WindowEvent::ModifiersChanged(m) => {
                 self.mods = m.state();
+                self.editor.set_modifiers(
+                    (u8::from(self.mods.shift_key()) * SHIFT)
+                        | (u8::from(self.mods.alt_key()) * ALT)
+                        | (u8::from(self.mods.control_key()) * CONTROL),
+                );
                 return;
             }
             WindowEvent::Focused(false) => {

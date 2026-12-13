@@ -8,7 +8,6 @@ publish.workspace = true
 
 [dependencies]
 fiveed-config = { path = "../fiveed-config" }
-vt100 = "0.16"
 rustix = {version="1",features=["fs","process","pty","termios"]}
 
 [dev-dependencies]
