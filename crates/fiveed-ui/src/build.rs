@@ -101,9 +101,11 @@ impl Editor {
         Ok(())
     }
     pub(super) fn save_all(&mut self) -> io::Result<()> {
-        for f in &mut self.files {
+        for id in 0..self.files.len() {
+            let f = &self.files[id];
             if !f.readonly && f.doc.buffer.is_dirty() && f.doc.path().is_some() {
-                f.save()?
+                self.indent_before_save(id);
+                self.files[id].save()?
             }
         }
         Ok(())

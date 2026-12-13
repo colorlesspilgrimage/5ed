@@ -2,24 +2,32 @@
 mod agents;
 mod buffers;
 mod build;
+mod chrome;
 mod clipboard;
 mod code;
 mod completion;
+mod cursor;
+mod deck;
 mod draw;
 mod editing;
 mod files;
 mod follow;
 mod git;
+mod hints;
 mod layout;
 mod macros;
+mod menus;
 mod navigation;
 mod replace;
 mod themes;
+mod window_chrome;
+mod wrap;
 use Command::*;
 use fiveed_config::{Bindings, COMMANDS, Command, Config, SHIFT};
 use fiveed_core::{Buffer, Document, Edit, Endings, View};
 use fiveed_syntax::index::{Index, Snapshot, Worker};
 use std::{io, ops::Range, path::Path};
+pub use window_chrome::WindowChrome;
 
 struct File {
     font_size: Option<u32>,
@@ -34,6 +42,10 @@ struct File {
     syntax: Index,
     indexed: Option<u64>,
     pending: Option<usize>,
+    /// Line wrapping chosen with toggle_line_wrap, instead of the default.
+    wrap: Option<bool>,
+    /// Virtual indentation columns and the revision they describe.
+    indents: Option<(u64, Vec<usize>)>,
 }
 impl File {
     fn new(doc: Document, label: &str, readonly: bool) -> Self {
@@ -50,6 +62,8 @@ impl File {
             syntax: Index::default(),
             indexed: None,
             pending: None,
+            wrap: None,
+            indents: None,
         }
     }
     fn newline(&self) -> &'static [u8] {
@@ -104,7 +118,11 @@ struct Pane {
     previous: Option<usize>,
     file: usize,
     top: usize,
+    /// Wrapped row of the top line shown first.
+    sub: usize,
     left: usize,
+    /// Text columns at the last frame, the wrap width.
+    cols: usize,
 }
 
 struct Prompt {
@@ -153,6 +171,7 @@ pub struct Editor {
     divider_drag: Option<layout::Divider>,
     scroll_drag: Option<i32>,
     fps: Option<draw::Meter>,
+    cursors: cursor::Cursors,
     pub font_size: u32,
     pub toggle_fullscreen: bool,
     hints: bool,
@@ -161,6 +180,11 @@ pub struct Editor {
     tab: usize,
     clipboard: clipboard::Clipboard,
     reload: bool,
+    wrap_code: bool,
+    wrap_output: bool,
+    virtual_whitespace: bool,
+    regular_indent: usize,
+    indent_on_save: bool,
 }
 
 impl Editor {
@@ -214,6 +238,7 @@ impl Editor {
             divider_drag: None,
             scroll_drag: None,
             fps: None,
+            cursors: Default::default(),
             font_size: cfg.number("default_font_size").unwrap_or(13).clamp(6, 128),
             toggle_fullscreen: false,
             highlight_line: false,
@@ -226,6 +251,14 @@ impl Editor {
             tab: cfg.number("default_tab_width").unwrap_or(4).clamp(1, 64) as usize,
             clipboard: Default::default(),
             reload: cfg.flag("reload_changed_files", true),
+            wrap_code: cfg.flag("enable_code_wrapping", false),
+            wrap_output: cfg.flag("enable_output_wrapping", false),
+            virtual_whitespace: cfg.flag("enable_virtual_whitespace", false),
+            regular_indent: cfg
+                .number("virtual_whitespace_regular_indent")
+                .unwrap_or(4)
+                .clamp(0, 64) as usize,
+            indent_on_save: cfg.flag("automatically_indent_text_on_save", false),
         }
     }
     pub fn open(&mut self, path: &Path, pane: Option<usize>) -> io::Result<()> {
@@ -249,9 +282,7 @@ impl Editor {
         Ok(())
     }
     fn show(&mut self, pane: usize, file: usize) {
-        if pane == self.agents.pane {
-            self.agents.shown = false;
-        }
+        self.agents.hide(pane);
         if self.panes[pane].file == file {
             return;
         }
@@ -282,13 +313,12 @@ impl Editor {
                 if let Ok(true) = f.doc.reload(false, &mut f.views) {
                     changed = true;
                     if f.doc.buffer.revision() != before
-                        && self.active == self.agents.pane
-                        && self.agents.shown
+                        && self.agents.session(self.active).is_some()
                         && let Some(path) = f.doc.path()
                         && let Some(name) = self.agents.source(path)
                         && let Some(pos) = f.doc.buffer.last_change()
+                        && let Some(dest) = self.agents.destination(self.panes.len())
                     {
-                        let dest = self.agents.destination();
                         f.views[dest].cursor = pos;
                         self.panes[dest] = Pane {
                             file,
@@ -423,16 +453,23 @@ impl Editor {
         }
         let pos = f.views[p].cursor;
         let selection = f.views[p].selection().filter(|_| self.notepad);
-        f.change(p, selection.unwrap_or(pos..pos), text);
+        let before = selection.clone().unwrap_or(pos..pos);
+        f.change(p, before.clone(), text);
         if self.notepad {
             f.views[p].mark = None
+        }
+        // write_text_and_auto_indent: layout punctuation reindents the lines.
+        if f.code && text.iter().any(|c| b";:{}()[]#\n\t".contains(c)) {
+            let at = f.views[p].cursor;
+            let span = before.start.min(at)..before.end.max(at);
+            f.indent_span(p, span, true, &self.build.settings, self.tab)
         }
     }
 
     fn dispatch(&mut self, key: &str, mods: u8, text: Option<&str>) {
         if !matches!(
             self.key_command(key, mods),
-            Some(PasteNext | PasteNextAndIndent)
+            Some(PasteNext | PasteNextAndIndent | MultiPaste)
         ) {
             self.clipboard.reset()
         }
@@ -453,6 +490,10 @@ impl Editor {
         if let Some(mut q) = self.prompt.take() {
             if self.replace.is_some() {
                 self.replace_input(q, key, mods, text);
+                return;
+            }
+            if matches!(q.cmd, MultiPasteInteractive | BeginClipboardCollectionMode) {
+                self.clipboard_prompt_input(q, key, mods);
                 return;
             }
             if matches!(q.cmd, KillBuffer | DeleteFileQuery) {
@@ -532,7 +573,8 @@ impl Editor {
             let result = if let Some(cmd) = self.key_command(key, mods) {
                 self.run(cmd)
             } else {
-                self.agents.current_mut().unwrap().input(key, mods, text)
+                let term = self.agents.session_mut(self.active).unwrap();
+                term.input(key, mods, text)
             };
             if let Err(e) = result {
                 self.message = e.to_string()
@@ -666,6 +708,7 @@ impl Editor {
                     .project_command(name.ok_or_else(|| io::Error::other("No matching command"))?);
             }
             Exit5ed => self.quit = q.input.eq_ignore_ascii_case("yes"),
+            MultiPasteInteractiveQuick => self.answer_multi_paste_count(&q.input),
             CommandLister => {
                 if let Some(entry) = q.matches().nth(q.selected) {
                     return self.run(entry.id);
@@ -831,6 +874,15 @@ impl Editor {
             {
                 return Err(io::Error::other("Switch to an editor pane first"));
             }
+            ClearClipboard
+            | BeginClipboardCollectionMode
+            | Paste
+            | PasteAndIndent
+            | PasteNext
+            | PasteNextAndIndent
+            | MultiPaste
+            | MultiPasteInteractive
+            | MultiPasteInteractiveQuick => return self.clipboard_command(cmd),
             _ => (),
         }
         let p = self.active;
@@ -945,7 +997,8 @@ impl Editor {
                 if f.doc.path().is_none() {
                     self.ask(SaveToQuery)
                 } else {
-                    f.save()?;
+                    self.indent_before_save(id);
+                    self.files[id].save()?;
                     self.message = "Saved".into()
                 }
             }
@@ -1011,13 +1064,23 @@ impl Editor {
                 } else {
                     1
                 };
-                let to = if matches!(cmd, MoveUp | MoveUp10 | PageUp) {
-                    row.saturating_sub(n)
+                let up = matches!(cmd, MoveUp | MoveUp10 | PageUp);
+                let cols = self.panes[p].cols;
+                let wrapping = f.wraps(self.wrap_code, self.wrap_output) && cols > 0;
+                let to = if wrapping || f.indents.is_some() {
+                    let shape = f.shape(wrapping, cols, self.tab, self.regular_indent);
+                    let (_, _, col) = shape.locate(pos);
+                    shape.vertical(pos, n, !up, col)
                 } else {
-                    (row + n).min(b.line_count() - 1)
+                    let b = &f.doc.buffer;
+                    let to = if up {
+                        row.saturating_sub(n)
+                    } else {
+                        (row + n).min(b.line_count() - 1)
+                    };
+                    position(b, to, column(b, line.start, pos, self.tab), self.tab)
                 };
-                let col = column(b, line.start, pos, self.tab);
-                f.views[p].cursor = position(b, to, col, self.tab);
+                f.views[p].cursor = to;
             }
             GotoBeginningOfFile => f.views[p].cursor = 0,
             GotoEndOfFile => f.views[p].cursor = b.len(),
@@ -1039,7 +1102,34 @@ impl Editor {
             | MoveDownToBlankLine
             | MoveDownToBlankLineEnd
             | MoveDownToBlankLineSkipWhitespace => f.seek_blank(p, cmd),
-            CenterView => self.panes[p].top = row.saturating_sub(self.rows / 2),
+            CenterView => {
+                let shape = self.shape(p);
+                let (line, sub, _) = shape.locate(pos);
+                let top = shape.backward(line, sub, self.rows / 2);
+                (self.panes[p].top, self.panes[p].sub) = top;
+                self.panes[p].scrolled = true
+            }
+            ToggleLineWrap => {
+                let wrapping = f.wraps(self.wrap_code, self.wrap_output);
+                f.wrap = Some(!wrapping);
+                self.panes[p].left = 0;
+                self.message = if wrapping {
+                    "Line wrap off"
+                } else {
+                    "Line wrap on"
+                }
+                .into()
+            }
+            ToggleVirtualWhitespace => {
+                self.virtual_whitespace = !self.virtual_whitespace;
+                self.refresh_indents();
+                self.message = if self.virtual_whitespace {
+                    "Virtual whitespace on"
+                } else {
+                    "Virtual whitespace off"
+                }
+                .into()
+            }
             LeftAdjustView => {
                 self.panes[p].left = column(b, line.start, pos, self.tab).saturating_sub(1)
             }
@@ -1058,7 +1148,6 @@ impl Editor {
                     }
                 }
             }
-            ClearClipboard => self.clipboard = Default::default(),
             ClipboardRecordClip => (),
             Copy => {
                 if let Some(range) = view.selection() {
@@ -1172,13 +1261,6 @@ impl Editor {
                     f.change(p, range, b"")
                 }
             }
-            Paste | PasteAndIndent | PasteNext | PasteNextAndIndent => self.clipboard.paste(
-                id,
-                f,
-                p,
-                matches!(cmd, PasteNext | PasteNextAndIndent),
-                self.notepad,
-            ),
             _ => self.message = format!("{cmd:?} is not available in the Rust build yet"),
         }
         Ok(())
@@ -1200,7 +1282,7 @@ impl Editor {
         }
         let Some(i) = self.panel_at(x, y) else { return };
         self.active = i;
-        if self.agent_focused() || self.grab_scrollbar(x, y) {
+        if self.agent_button(x, y, 0, true) || self.agent_focused() || self.grab_scrollbar(x, y) {
             return;
         }
         self.place_cursor(x, y, cell, height);
@@ -1217,10 +1299,14 @@ impl Editor {
         if y < top || y >= rect.y + rect.h - 28 {
             return;
         }
-        let row = (pane.top + ((y - top) / height) as usize).min(b.line_count() - 1);
+        let wrapping = f.wraps(self.wrap_code, self.wrap_output) && pane.cols > 0;
+        let shape = f.shape(wrapping, pane.cols, self.tab, self.regular_indent);
+        let first = (pane.top.min(b.line_count() - 1), pane.sub);
+        let (line, sub) = shape.forward(first.0, first.1, ((y - top) / height) as usize);
         let left = rect.x + draw::gutter(self.numbers, b, cell);
         let col = pane.left + ((x - left).max(0) / cell) as usize;
-        let pos = position(b, row, col, self.tab);
+        let rows = shape.rows(line);
+        let pos = shape.position_in(&rows[sub.min(rows.len() - 1)], col);
         f.views[self.active].cursor = pos;
         if self.notepad {
             f.views[self.active].mark = None

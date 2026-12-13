@@ -58,12 +58,8 @@ impl Editor {
         let cursor_color = self.theme.color("defcolor_cursor", 0).unwrap_or(accent);
         let mark_color = self.theme.color("defcolor_mark", 0).unwrap_or(accent);
         let at_cursor = self.theme.color("defcolor_at_cursor", 0).unwrap_or(back);
-        let shape = self.theme.number("style_cursor_shape").unwrap_or(0).min(2);
-        let thickness = self
-            .theme
-            .number("style_cursor_width")
-            .unwrap_or(2)
-            .clamp(1, 8) as i32;
+        let cursor_style = cursor::Style::new(&self.theme);
+        let cursor_shape = cursor_style.shape;
         let style = |name: &str, default: u32| {
             self.theme
                 .number(&format!("style_{name}"))
@@ -72,32 +68,36 @@ impl Editor {
         };
         let roundness = style("cursor_roundness", 0).min(100) as i32;
         let stroke = (style("mark_thickness", 1).min(16) as i32).min(r.cell / 2);
-        let list_radius = 28 * style("list_roundness", 0).min(100) as i32 / 100;
         let pop = self.theme.number("defcolor_pop1").unwrap_or(0xff62e5b2);
         let select = self
             .theme
             .number("defcolor_highlight")
             .unwrap_or(0xff245447);
         r.rect(screen, back);
-        r.rect(Rect::new(0, 0, w, 43), bar);
-        r.text(12, 12, "5ED", accent, false);
-        let heading = self
-            .build
-            .project
-            .as_ref()
-            .map_or("WORKSPACE", |p| p.name.as_str());
-        r.text(58, 12, &format!("|   RUST   /   {heading}"), ink, true);
-        r.text(
-            w - 152,
-            12,
-            &format!(
-                "{} PANELS   ·   {} FILES",
-                self.panes.len(),
-                self.files.iter().filter(|f| f.doc.path().is_some()).count()
-            ),
-            pop,
-            true,
-        );
+        let deck = self.deck();
+        if deck {
+            self.draw_title_strip(r, Rect::new(0, 0, w, 43));
+        } else {
+            r.rect(Rect::new(0, 0, w, 43), bar);
+            r.text(12, 12, "5ED", accent, false);
+            let heading = self
+                .build
+                .project
+                .as_ref()
+                .map_or("WORKSPACE", |p| p.name.as_str());
+            r.text(58, 12, &format!("|   RUST   /   {heading}"), ink, true);
+            r.text(
+                w - 152,
+                12,
+                &format!(
+                    "{} PANELS   ·   {} FILES",
+                    self.panes.len(),
+                    self.files.iter().filter(|f| f.doc.path().is_some()).count()
+                ),
+                pop,
+                true,
+            );
+        }
         if let Some(meter) = &mut self.fps {
             r.text(w - 230, 12, &meter.update(), accent, true);
         }
@@ -114,7 +114,7 @@ impl Editor {
         let area = Rect::new(0, 43, w, (footer - build_height - 43).max(0));
         self.layout.arrange(&mut self.panes, area);
         r.rect(area, margin);
-        let follow = self.agents.destination();
+        let follow = self.agents.destination(self.panes.len());
         let colors = [
             (Category::Comment, "defcolor_comment"),
             (Category::LiteralString, "defcolor_str_constant"),
@@ -124,6 +124,12 @@ impl Editor {
             (Category::Preprocessor, "defcolor_preproc"),
         ]
         .map(|(kind, key)| (kind, self.theme.number(key).unwrap_or(ink)));
+        // Command Deck bars, drawn once the panes no longer borrow the editor.
+        let mut bars = vec![];
+        self.cursors.frame(self.panes.len());
+        let query_height = self.query_bar_height(r);
+        let ghost = self.theme.number("defcolor_ghost_character").unwrap_or(dim);
+        self.refresh_indents();
         for (i, pane) in self.panes.iter_mut().enumerate() {
             let size = self.files[pane.file].font_size.unwrap_or(self.font_size);
             if let Err(e) = r.code_size(size) {
@@ -137,22 +143,20 @@ impl Editor {
             let width = area.w;
             let top = area.y;
             let bottom = top + area.h - 28;
-            let content_y = top + pane.inset();
+            let content_y = top + pane.inset() + if active { query_height } else { 0 };
             let rows = ((bottom - content_y) / r.height).max(1) as usize;
             if width < 4 || bottom <= content_y {
                 continue;
             }
             let f = &self.files[pane.file];
             let replay = self.replay.as_ref().filter(|r| {
-                i == follow && r.file == pane.file && r.revision == f.doc.buffer.revision()
+                Some(i) == follow && r.file == pane.file && r.revision == f.doc.buffer.revision()
             });
             let b = replay.map_or(&f.doc.buffer, |r| &r.image);
             let v = replay.map_or(f.views[i], |r| View {
                 cursor: r.cursor,
                 mark: None,
             });
-            let row = b.row(v.cursor);
-            let col = column(b, b.start(row), v.cursor, self.tab);
             let offset = gutter(self.numbers, b, r.cell);
             let track = if pane.show_scrollbar {
                 layout::TRACK
@@ -164,22 +168,61 @@ impl Editor {
                 self.cols = cols;
                 self.rows = rows;
             }
-            if !pane.scrolled {
-                keep_visible(&mut pane.top, row, rows);
+            pane.cols = cols;
+            let wrapping = f.wraps(self.wrap_code, self.wrap_output);
+            let shape = if replay.is_some() {
+                wrap::Shape {
+                    b,
+                    tab: self.tab,
+                    width: wrapping.then_some(cols.max(2)),
+                    indents: None,
+                    tokens: &[],
+                    regular: self.regular_indent,
+                }
             } else {
-                pane.top = pane.top.min(b.line_count() - 1)
+                f.shape(wrapping, cols, self.tab, self.regular_indent)
+            };
+            let (row, sub, visual_col) = shape.locate(v.cursor);
+            let col = column(b, b.start(row), v.cursor, self.tab);
+            let mut first = (pane.top.min(b.line_count() - 1), 0);
+            first.1 = pane.sub.min(shape.rows(first.0).len() - 1);
+            if !pane.scrolled {
+                shape.keep_visible(&mut first, row, sub, rows);
             }
-            keep_visible(&mut pane.left, col, cols);
+            (pane.top, pane.sub) = first;
+            if wrapping {
+                pane.left = 0
+            } else {
+                keep_visible(&mut pane.left, visual_col, cols);
+            }
+            let mut visual = Vec::with_capacity(rows);
+            let (mut n, mut skip) = first;
+            while visual.len() < rows && n < b.line_count() {
+                let line_rows = shape.rows(n);
+                for (k, row) in line_rows.into_iter().enumerate().skip(skip) {
+                    if visual.len() == rows {
+                        break;
+                    }
+                    visual.push((n, k, row));
+                }
+                n += 1;
+                skip = 0;
+            }
+            let index_of = |line: usize| visual.partition_point(|(l, _, _)| *l < line);
             r.clip = Rect::new(x, top, width - 1, area.h - 1);
             r.rect(r.clip, back);
             if !pane.hide_bar {
                 r.rect(Rect::new(x, top, width, 36), margin);
                 r.rect(Rect::new(x, top + 1, width, 34), bar);
             }
-            if i == self.agents.pane && self.agents.current().is_some() {
+            if self.agents.session(i).is_some() {
                 r.rect(Rect::new(x, bottom, width, 28), bar);
+                if deck {
+                    bars.push((i, area, pane.hide_bar, None));
+                }
                 agents::draw(
                     &mut self.agents,
+                    i,
                     r,
                     Rect::new(x + 8, content_y, width - 16, bottom - content_y),
                     active,
@@ -187,43 +230,48 @@ impl Editor {
                 );
                 continue;
             }
-            if !pane.hide_bar {
-                let end = r.text(
-                    x + 12,
-                    top + 9,
-                    &format!("{}{}", f.label, if b.is_dirty() { " *" } else { "" }),
-                    if active { ink } else { dim },
+            if deck {
+                bars.push((i, area, pane.hide_bar, Some((b.line_count(), row, col))));
+            } else {
+                if !pane.hide_bar {
+                    let end = r.text(
+                        x + 12,
+                        top + 9,
+                        &format!("{}{}", f.label, if b.is_dirty() { " *" } else { "" }),
+                        if active { ink } else { dim },
+                        true,
+                    );
+                    if active {
+                        r.rect(Rect::new(x, top + 34, end - x + 12, 2), accent)
+                    }
+                    if f.code {
+                        r.text(x + width - 44, top + 9, "C++", dim, true);
+                    }
+                }
+                r.rect(Rect::new(x, bottom, width, 28), bar);
+                if active {
+                    r.rect(Rect::new(x, bottom, 46, 28), pop);
+                    r.text(x + 10, bottom + 5, "5ED", back, true);
+                }
+
+                if Some(i) == follow
+                    && let Some((name, _)) = &self.agents.activity
+                {
+                    r.text(x + 85, bottom + 5, name, pop, true);
+                }
+                r.text(
+                    x + width - 175,
+                    bottom + 5,
+                    &format!(
+                        "{} LINES     LN {}    COL {}",
+                        b.line_count(),
+                        row + 1,
+                        col + 1
+                    ),
+                    ink,
                     true,
                 );
-                if active {
-                    r.rect(Rect::new(x, top + 34, end - x + 12, 2), accent)
-                }
-                if f.code {
-                    r.text(x + width - 44, top + 9, "C++", dim, true);
-                }
             }
-            r.rect(Rect::new(x, bottom, width, 28), bar);
-            if active {
-                r.rect(Rect::new(x, bottom, 46, 28), pop);
-                r.text(x + 10, bottom + 5, "5ED", back, true);
-            }
-            if i == follow
-                && let Some((name, _)) = &self.agents.activity
-            {
-                r.text(x + 85, bottom + 5, name, pop, true);
-            }
-            r.text(
-                x + width - 175,
-                bottom + 5,
-                &format!(
-                    "{} LINES     LN {}    COL {}",
-                    b.line_count(),
-                    row + 1,
-                    col + 1
-                ),
-                ink,
-                true,
-            );
             if let Some(scroll) = pane.scrollbar(b.line_count()) {
                 r.rect(scroll.track, bar);
                 r.rounded(scroll.thumb, if active { accent } else { dim }, 3);
@@ -243,8 +291,8 @@ impl Editor {
                         && self.highlight_scopes
                         && let Some(color) = self.theme.color("defcolor_back_cycle", depth)
                     {
-                        let first = b.row(nest.open).saturating_sub(pane.top).min(rows);
-                        let after = (b.row(end) + 1).saturating_sub(pane.top).min(rows);
+                        let first = index_of(b.row(nest.open));
+                        let after = index_of(b.row(end) + 1);
                         r.rect(
                             Rect::new(
                                 x + offset,
@@ -276,24 +324,46 @@ impl Editor {
                 for hit in &self.files[slot].list.hits {
                     if hit.target == Some(pane.file)
                         && let Some(anchor) = &hit.anchor
-                        && let Some(n) = b.row(anchor.offset()).checked_sub(pane.top)
-                        && n < rows
+                        && let line = b.row(anchor.offset())
+                        && let n = index_of(line)
+                        && visual.get(n).is_some_and(|(l, _, _)| *l == line)
                     {
                         markers[n].get_or_insert(hit.severity);
                     }
                 }
             }
-            for (visible, n) in (pane.top..b.line_count()).take(rows).enumerate() {
-                let y = content_y + visible as i32 * r.height;
-                if active && n == row && self.highlight_line {
-                    r.rect(
-                        Rect::new(x + offset, y, width - offset, r.height),
-                        self.theme
-                            .number("defcolor_highlight_cursor_line")
-                            .unwrap_or(bar),
-                    )
+            // The cursor line and the active cursor go under all text, so a moving cursor never
+            // hides a character.
+            if active && self.highlight_line {
+                for (visible, &(n, _, _)) in visual.iter().enumerate() {
+                    if n == row {
+                        r.rect(
+                            Rect::new(
+                                x + offset,
+                                content_y + visible as i32 * r.height,
+                                width - offset,
+                                r.height,
+                            ),
+                            self.theme
+                                .number("defcolor_highlight_cursor_line")
+                                .unwrap_or(bar),
+                        )
+                    }
                 }
-                if self.numbers {
+            }
+            if active
+                && !self.notepad
+                && let Some(n) = visual.iter().position(|&(l, k, _)| l == row && k == sub)
+                && (pane.left..pane.left + cols).contains(&visual_col)
+            {
+                let left = x + offset + (visual_col - pane.left) as i32 * r.cell;
+                let cell = Rect::new(left, content_y + n as i32 * r.height, r.cell, r.height);
+                let place = (i, v.cursor);
+                (self.cursors).draw(r, cursor_style, place, cell, (cursor_color, rounding));
+            }
+            for (visible, &(n, k, vrow)) in visual.iter().enumerate() {
+                let y = content_y + visible as i32 * r.height;
+                if self.numbers && k == 0 {
                     let number = (n + 1).to_string();
                     r.text(
                         x + offset - 17 - number.len() as i32 * r.cell,
@@ -315,70 +385,67 @@ impl Editor {
                     };
                     r.rect(Rect::new(x + 2, y, 4, r.height), color);
                 }
-                let line = b.line(n);
-                let mut token = f.syntax.tokens.partition_point(|t| t.end <= line.start);
-                let mut pos = position(b, n, pane.left, self.tab);
-                let mut at = column(b, line.start, pos, self.tab);
-                // A shorter adjacent row can end before the horizontal viewport.
-                if at < pane.left {
-                    continue;
+                if self.numbers && k > 0 {
+                    r.rect(Rect::new(x + offset - 10, y, 1, r.height), margin);
                 }
-                while at < pane.left + cols {
+                if vrow.wrapped && cols > 1 {
+                    r.text(
+                        x + offset + (cols - 1) as i32 * r.cell,
+                        y,
+                        "\\",
+                        ghost,
+                        false,
+                    );
+                }
+                let mut token = f.syntax.tokens.partition_point(|t| t.end <= vrow.skip);
+                // Blanks hidden by virtual indentation draw at the first cell.
+                let hidden = vrow.start..vrow.skip;
+                for (pos, at) in shape.cells(&vrow) {
+                    if pos == vrow.end && vrow.wrapped {
+                        break;
+                    }
+                    if at < pane.left {
+                        continue;
+                    }
+                    if at >= pane.left + cols {
+                        break;
+                    }
                     let left = x + offset + (at - pane.left) as i32 * r.cell;
-                    let cursor = pos == v.cursor;
+                    let at_first = pos == vrow.skip;
+                    let cursor = pos == v.cursor || (at_first && hidden.contains(&v.cursor));
+                    let marked = v
+                        .mark
+                        .is_some_and(|m| m == pos || (at_first && hidden.contains(&m)));
                     let selected = v.selection().is_some_and(|s| s.contains(&pos));
                     if self.notepad {
                         if selected {
                             r.rect(Rect::new(left, y, r.cell, r.height), select)
                         }
-                        if cursor && active {
-                            r.rect(Rect::new(left, y, 2, r.height), cursor_color)
+                        if cursor {
+                            r.rect(Rect::new(left, y, 1, r.height), cursor_color)
                         }
-                    } else if cursor && active {
-                        match shape {
-                            1 => r.rect(Rect::new(left, y, thickness, r.height), cursor_color),
-                            2 => r.rect(
-                                Rect::new(left, y + r.height - thickness, r.cell, thickness),
-                                cursor_color,
-                            ),
-                            _ => r.rounded(
-                                Rect::new(left, y, r.cell, r.height),
-                                cursor_color,
-                                rounding,
-                            ),
+                    } else {
+                        // As 5ed: the mark and an inactive cursor are outlines and the range
+                        // between cursor and mark is not filled.
+                        let cell = Rect::new(left, y, r.cell, r.height);
+                        if marked {
+                            r.outline(cell, mark_color, rounding, stroke)
                         }
-                    } else if cursor || v.mark == Some(pos) {
-                        r.rounded(
-                            Rect::new(left, y, r.cell, r.height),
-                            if cursor { cursor_color } else { mark_color },
-                            rounding,
-                        );
-                        r.rounded(
-                            Rect::new(
-                                left + stroke,
-                                y + stroke,
-                                r.cell - 2 * stroke,
-                                r.height - 2 * stroke,
-                            ),
-                            back,
-                            rounding - stroke,
-                        );
-                    } else if selected {
-                        r.rect(Rect::new(left, y, r.cell, r.height), select)
+                        if cursor && !active {
+                            r.outline(cell, cursor_color, rounding, stroke)
+                        }
                     }
                     if cursor && let Some(rp) = replay {
                         r.text(left + 12, y, &rp.name, pop, true);
                     }
-                    if pos >= line.end {
+                    if pos >= vrow.end {
                         break;
                     }
                     let next = b.next(pos);
                     if b.byte(pos) == Some(b'\t') {
-                        let span = self.tab - at % self.tab;
                         if f.whitespace {
                             r.text(left, y, "→", dim, false);
                         }
-                        at += span
                     } else {
                         let mut foreground = ink;
                         if replay.is_none() && f.indexed == Some(b.revision()) {
@@ -406,24 +473,39 @@ impl Editor {
                             glyph,
                             if self.notepad && selected {
                                 selected_ink
-                            } else if active && cursor && !self.notepad && shape == 0 {
+                            } else if active && cursor && !self.notepad && cursor_shape == 0 {
                                 at_cursor
                             } else {
                                 foreground
                             },
                             false,
                         );
-                        at += 1;
                     }
                     if replay.is_some_and(|r| r.deleting(pos)) {
                         r.rect(Rect::new(left, y + r.height / 2, r.cell, 1), 0xffff7c78)
                     }
-                    pos = next;
                 }
             }
         }
         if let Err(e) = r.code_size(base_size) {
             self.message = e;
+        }
+        for (i, area, hide_bar, position) in bars {
+            let active = i == self.active;
+            r.clip = Rect::new(area.x, area.y, area.w - 1, area.h - 1);
+            if !hide_bar {
+                self.draw_file_bar(r, i, Rect::new(area.x, area.y, area.w, 36), active);
+            }
+            if let Some(position) = position {
+                let activity = self.agents.activity.as_ref().filter(|_| Some(i) == follow);
+                self.draw_status_bar(
+                    r,
+                    Rect::new(area.x, area.y + area.h - 28, area.w, 28),
+                    active,
+                    activity.map(|(name, _)| name.as_str()),
+                    position,
+                );
+            }
         }
         r.clip = screen;
 
@@ -463,200 +545,12 @@ impl Editor {
             }
             r.clip = screen;
         }
-        if let Some(q) = &self.prompt {
-            if q.cmd == ProjectFkeyCommand
-                && let Some(project) = &self.build.project
-            {
-                let msg = format!(
-                    "Y/N   Allow shell commands this session?  {}",
-                    project.root.join("project.5ed").display()
-                );
-                r.text(10, footer + 10, &msg, accent, false);
-                return;
-            }
-            if matches!(q.cmd, KillBuffer | DeleteFileQuery) {
-                let file = &self.files[q.target];
-                let name = file
-                    .doc
-                    .path()
-                    .map_or_else(|| file.label.clone(), |p| p.display().to_string());
-                let action = if q.cmd == DeleteFileQuery {
-                    "Delete file and discard edits to"
-                } else {
-                    "Discard changes to"
-                };
-                r.text(
-                    10,
-                    footer + 10,
-                    &format!("Y confirm   N cancel   {action} {name}?"),
-                    accent,
-                    false,
-                );
-                return;
-            }
-            let replace_label;
-            let label = if let Some(state) = &self.replace {
-                let needle = String::from_utf8_lossy(&state.query);
-                replace_label = if let Some(text) = &state.replacement {
-                    format!("Y replace   N skip   Esc stop   {needle} → {text}")
-                } else if needle.is_empty() {
-                    "Replace".into()
-                } else {
-                    format!("Replace {needle} with")
-                };
-                &replace_label
-            } else {
-                match q.cmd {
-                    Exit5ed => "Unsaved changes. Type yes to discard all",
-                    SetFaceSize => "Font size (6–128)",
-                    SetFaceSizeThisBuffer => "Buffer font size (6–128)",
-                    RenameFileQuery => "Rename to",
-                    MakeDirectoryQuery => "Make directory",
-                    SaveToQuery => "Save as new file",
-                    CommandLister => "Run command",
-                    ProjectCommandLister => "Project command",
-                    ThemeLister => "Switch theme",
-                    SnippetLister => "Snippet",
-                    WordCompleteDropDown => "Complete word",
-                    ViewJumpListWithLister => "Jump to",
-                    ListAllLocationsOfTypeDefinition => "Find type",
-                    ListAllLocations
-                    | ListAllLocationsCaseInsensitive
-                    | ListAllSubstringLocations
-                    | ListAllSubstringLocationsCaseInsensitive => "Search open buffers",
-                    AgentOpen => "Run agent",
-                    ExecuteAnyCli if self.build.shell_out.is_some() => "Shell command",
-                    ExecuteAnyCli => "Output buffer",
-                    Search => "Search",
-                    ReverseSearch => "Search backwards",
-                    GotoLine => "Go to line",
-                    InteractiveSwitchBuffer => "Switch buffer",
-                    InteractiveKillBuffer => "Close buffer",
-                    _ => "Open file",
-                }
-            };
-            r.text(
-                10,
-                footer + 10,
-                &format!("{label}  ›  {}_", q.input),
-                accent,
-                false,
-            );
-            if matches!(
-                q.cmd,
-                ProjectCommandLister | AgentOpen | InteractiveKillBuffer | InteractiveSwitchBuffer
-            ) {
-                let height = (h / 2).clamp(1, 300);
-                let visible = (height / 28).max(1) as usize;
-                let start = (q.selected + 1).saturating_sub(visible);
-                r.rect(Rect::new(0, footer - height, w, height), bar);
-                let buffers;
-                let items: Vec<_> =
-                    if matches!(q.cmd, InteractiveKillBuffer | InteractiveSwitchBuffer) {
-                        buffers = self.buffer_choices(q);
-                        buffers.iter().map(|(_, label)| label.as_str()).collect()
-                    } else if q.cmd == AgentOpen {
-                        self.agents
-                            .definitions
-                            .iter()
-                            .map(|a| a.name.as_str())
-                            .collect()
-                    } else {
-                        self.project_commands().collect()
-                    };
-                for (i, name) in items
-                    .into_iter()
-                    .filter(|name| {
-                        matches!(q.cmd, InteractiveKillBuffer | InteractiveSwitchBuffer)
-                            || name.contains(&q.input)
-                    })
-                    .enumerate()
-                    .skip(start)
-                    .take(visible)
-                {
-                    let y = footer - height + (i - start) as i32 * 28;
-                    if q.selected == i {
-                        r.rounded(Rect::new(0, y, w, 28), select, list_radius);
-                    }
-                    r.text(12, y + 5, name, pop, false);
-                }
-            }
-            if matches!(
-                q.cmd,
-                ViewJumpListWithLister | WordCompleteDropDown | SnippetLister
-            ) {
-                let height = (h / 2).clamp(1, 420);
-                let visible = (height / 28).max(1) as usize;
-                let start = (q.selected + 1).saturating_sub(visible);
-                r.rect(Rect::new(0, footer - height, w, height), bar);
-                for (i, (_, line)) in self.choices(q).iter().enumerate().skip(start).take(visible) {
-                    let y = footer - height + (i - start) as i32 * 28;
-                    if q.selected == i {
-                        r.rounded(Rect::new(0, y, w, 28), select, list_radius);
-                    }
-                    r.text(12, y + 5, line, ink, false);
-                }
-            }
-            if q.cmd == ThemeLister {
-                let height = (h / 2).clamp(1, 420);
-                let visible = (height / 28).max(1) as usize;
-                let start = (q.selected + 1).saturating_sub(visible);
-                r.rect(Rect::new(0, footer - height, w, height), bar);
-                for (i, (name, (_, theme))) in self
-                    .themes
-                    .choices(&q.input)
-                    .enumerate()
-                    .skip(start)
-                    .take(visible)
-                {
-                    let y = footer - height + (i - start) as i32 * 28;
-                    if q.selected == i {
-                        r.rounded(Rect::new(0, y, w, 28), select, list_radius);
-                        r.text(9, y + 5, ">", accent, false);
-                    }
-                    r.text(30, y + 5, name, ink, false);
-                    if *name == self.themes.current {
-                        r.text(300, y + 5, "ACTIVE", pop, true);
-                    }
-                    for (j, key) in [
-                        "defcolor_back",
-                        "defcolor_text_default",
-                        "defcolor_base",
-                        "defcolor_pop1",
-                        "defcolor_keyword",
-                        "defcolor_str_constant",
-                        "defcolor_comment",
-                    ]
-                    .iter()
-                    .enumerate()
-                    {
-                        r.rect(
-                            Rect::new(w - 215 + j as i32 * 28, y + 5, 24, 18),
-                            theme.number(key).unwrap_or(ink),
-                        );
-                    }
-                }
-            }
-            if q.cmd == CommandLister {
-                let height = (h / 2).clamp(1, 300);
-                let start = (q.selected + 1).saturating_sub((height / 28).max(1) as usize);
-                r.rect(Rect::new(0, footer - height, w, height), bar);
-                for (i, e) in q
-                    .matches()
-                    .enumerate()
-                    .skip(start)
-                    .take((height / 28) as usize)
-                {
-                    let y = footer - height + (i - start) as i32 * 28;
-                    if q.selected == i {
-                        r.rounded(Rect::new(0, y, w, 28), select, list_radius);
-                    }
-                    r.text(12, y + 5, e.name, pop, false);
-                    r.text(360, y + 5, e.description, ink, true);
-                }
-            }
+        if self.prompt.is_some() {
+            self.draw_menus(r);
         } else if !self.message.is_empty() {
             r.text(10, footer + 10, &self.message, accent, false);
+        } else if self.hints && deck {
+            self.draw_key_hints(r, Rect::new(0, footer, w, h - footer));
         } else if self.hints {
             let mut x = 10;
             let hints = if self.agent_focused() {

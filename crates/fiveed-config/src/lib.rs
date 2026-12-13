@@ -237,8 +237,13 @@ impl<'a> Parser<'a> {
     }
 }
 
+type Chord = (String, u8);
 #[derive(Default)]
-pub struct Bindings(HashMap<String, HashMap<(String, u8), Command>>);
+pub struct Bindings(
+    HashMap<String, HashMap<(String, u8), Command>>,
+    // Each map's bindings in file order, for showing the first key of a command.
+    HashMap<String, Vec<(Command, Chord)>>,
+);
 pub const CONTROL: u8 = 1;
 pub const ALT: u8 = 2;
 pub const SHIFT: u8 = 4;
@@ -285,6 +290,8 @@ impl Bindings {
                 });
                 if let Some(mods) = mods {
                     map.insert((key.into(), mods), id);
+                    let order = bindings.1.entry(name.into()).or_default();
+                    order.push((id, (key.into(), mods)));
                 } else {
                     errors.push(format!("{name}: invalid modifier"))
                 }
@@ -300,6 +307,47 @@ impl Bindings {
             "keys_file" => lookup("keys_global"),
             _ => None,
         })
+    }
+    /// The first chord in `map` (or a map it falls back to) that still runs `command`.
+    pub fn key_for(&self, map: &str, command: Command) -> Option<(String, u8)> {
+        let chain: &[&str] = match map {
+            "keys_code" => &["keys_code", "keys_file", "keys_global"],
+            "keys_file" => &["keys_file", "keys_global"],
+            _ => &[map],
+        };
+        chain.iter().find_map(|m| {
+            self.1.get(*m)?.iter().find_map(|(id, chord)| {
+                (*id == command && self.resolve(map, &chord.0, chord.1) == Some(command))
+                    .then(|| chord.clone())
+            })
+        })
+    }
+    /// The chords that run `cmd` from `map`, the map's own before those of the maps it falls back
+    /// to; within a map the fewest modifiers first, then by key name.
+    pub fn chords(&self, map: &str, cmd: Command) -> Vec<(&str, u8)> {
+        let chain: &[&str] = match map {
+            "keys_code" => &["keys_code", "keys_file", "keys_global"],
+            "keys_file" => &["keys_file", "keys_global"],
+            _ => std::slice::from_ref(&map),
+        };
+        let mut result = vec![];
+        for m in chain {
+            let mut found: Vec<_> = self
+                .0
+                .get(*m)
+                .into_iter()
+                .flatten()
+                .filter(|(_, c)| **c == cmd)
+                .map(|((key, mods), _)| (key.as_str(), *mods))
+                .collect();
+            found.sort_by_key(|&(key, mods)| (mods.count_ones(), mods, key));
+            for chord in found {
+                if !result.contains(&chord) && self.resolve(map, chord.0, chord.1) == Some(cmd) {
+                    result.push(chord)
+                }
+            }
+        }
+        result
     }
     pub fn count(&self) -> usize {
         self.0.values().map(HashMap::len).sum()
