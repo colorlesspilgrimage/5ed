@@ -1,6 +1,4 @@
 #![forbid(unsafe_code)]
-mod lines;
-mod process;
 use process::Runner;
 use std::{
     ffi::{OsStr, OsString},
@@ -15,10 +13,15 @@ use std::{
 };
 
 macro_rules! args {($($v:expr),+ $(,)?)=>{vec![$(OsString::from($v)),+]}}
-fn text(bytes: &[u8]) -> String {
+pub mod history;
+mod lines;
+pub mod ops;
+mod process;
+pub mod refs;
+pub(crate) fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
-fn clean_ref(reference: &OsStr) -> io::Result<&OsStr> {
+pub(crate) fn clean_ref(reference: &OsStr) -> io::Result<&OsStr> {
     let bytes = reference.as_bytes();
     if bytes.is_empty() || bytes.starts_with(b"-") || bytes.contains(&0) {
         Err(Error::other("Invalid Git reference"))
@@ -48,7 +51,42 @@ pub enum Item {
     Branch(OsString),
     Commit(String),
     Stash(String),
+    Submodule(PathBuf),
+    Remote(OsString),
+    Tag(OsString),
+    Worktree(PathBuf),
 }
+
+/// List indices in `Snapshot::lists`. A panel box (tab) shows one of the
+/// lists in `TABS[tab]` at a time; `[` and `]` switch between them.
+pub const STATUS: usize = 0;
+pub const FILES: usize = 1;
+pub const BRANCHES: usize = 2;
+pub const COMMITS: usize = 3;
+pub const STASH: usize = 4;
+pub const SUBMODULES: usize = 5;
+pub const REMOTES: usize = 6;
+pub const TAGS: usize = 7;
+pub const WORKTREES: usize = 8;
+pub const LISTS: usize = 9;
+pub const TABS: [&[usize]; 5] = [
+    &[STATUS],
+    &[FILES, SUBMODULES],
+    &[BRANCHES, REMOTES, TAGS, WORKTREES],
+    &[COMMITS],
+    &[STASH],
+];
+pub const LIST_TITLES: [&str; LISTS] = [
+    "Status",
+    "Files",
+    "Branches",
+    "Commits",
+    "Stash",
+    "Submodules",
+    "Remotes",
+    "Tags",
+    "Worktrees",
+];
 #[derive(Clone, Debug)]
 pub struct Row {
     pub label: String,
@@ -56,9 +94,12 @@ pub struct Row {
 }
 pub struct Snapshot {
     pub root: PathBuf,
-    pub lists: [Vec<Row>; 5],
-    unborn: bool,
+    pub lists: [Vec<Row>; LISTS],
+    pub unborn: bool,
     stash_ids: Vec<(String, String)>,
+    pub refs: refs::Info,
+    pub history: history::Info,
+    pub op: ops::Info,
 }
 fn changes(status: &[u8]) -> io::Result<(String, Vec<Row>)> {
     let mut parts = status.split(|b| *b == 0);
@@ -129,13 +170,16 @@ pub enum Action {
     Pull,
     Push,
     Patch(Vec<u8>, bool),
+    Refs(refs::RefAction),
+    History(history::Edit),
+    Op(ops::OpAction),
 }
 pub struct Repository {
     runner: Runner,
     root: PathBuf,
 }
 impl Repository {
-    fn read(&self, args: Vec<OsString>) -> io::Result<Vec<u8>> {
+    pub(crate) fn read(&self, args: Vec<OsString>) -> io::Result<Vec<u8>> {
         let result = self.runner.run(&self.root, &args, None, false)?;
         if result.status != 0 {
             return Err(Error::other(result.error));
@@ -165,7 +209,7 @@ impl Repository {
         let (head, files) = changes(&status)?;
         let unborn =
             head.starts_with("No commits yet on ") || head.starts_with("Initial commit on ");
-        let mut lists: [Vec<Row>; 5] = Default::default();
+        let mut lists: [Vec<Row>; LISTS] = Default::default();
         lists[0].push(Row {
             label: head,
             item: Item::Head,
@@ -219,12 +263,19 @@ impl Repository {
                 })
             }
         }
-        Ok(Snapshot {
+        let mut snapshot = Snapshot {
             root: self.root.clone(),
             lists,
             unborn,
             stash_ids,
-        })
+            refs: Default::default(),
+            history: Default::default(),
+            op: Default::default(),
+        };
+        refs::read(self, &mut snapshot)?;
+        history::read(self, &mut snapshot)?;
+        ops::read(self, &mut snapshot)?;
+        Ok(snapshot)
     }
     fn diff(&self, c: &Change, staged: bool) -> io::Result<Vec<u8>> {
         let mut args = args![
@@ -259,6 +310,9 @@ impl Repository {
     }
     fn preview(&self, item: &Item) -> io::Result<Preview> {
         let bytes = match item {
+            Item::Submodule(_) | Item::Remote(_) | Item::Tag(_) | Item::Worktree(_) => {
+                return refs::preview(self, item);
+            }
             Item::Head => self.read(args!["status", "--short", "--branch"])?,
             Item::File(c) => {
                 return Ok(Preview {
@@ -311,6 +365,9 @@ impl Repository {
         }
         let mut input = None;
         let args = match action {
+            Action::Refs(a) => return a.run(self, state),
+            Action::History(a) => return a.run(self, state),
+            Action::Op(a) => return a.run(self, state),
             Action::Toggle(c) => {
                 let mut cmd = if c.fully_staged() {
                     if state.unborn {
@@ -386,7 +443,11 @@ impl Repository {
                 args
             }
         };
-        let result = self.runner.run(&self.root, &args, input.as_deref(), true)?;
+        self.write(args, input.as_deref())
+    }
+    /// Run a command that may change the repository and summarize it for the log.
+    pub(crate) fn write(&self, args: Vec<OsString>, input: Option<&[u8]>) -> io::Result<String> {
+        let result = self.runner.run(&self.root, &args, input, true)?;
         if result.status != 0 {
             return Err(Error::other(result.error));
         }

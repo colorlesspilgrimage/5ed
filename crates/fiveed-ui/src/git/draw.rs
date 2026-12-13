@@ -1,30 +1,25 @@
-use super::{Panel, Question, TITLES};
+use super::{Panel, Question};
 use fiveed_config::Config;
+use fiveed_git::LIST_TITLES;
 use fiveed_render::{Rect, Renderer};
 
-const HELP: &str = "GIT   /   KEYS
+const GENERAL: &str = "GIT   /   KEYS
 1–5  Select a list     Tab  Next list
 j k  Move              /  Filter
 R    Refresh           q  Close
-f    Fetch    p  Pull    P  Push
+f    Fetch    p  Pull    P  Push";
 
-FILES
-Space  Stage or unstage    a  All
-Enter  Choose lines    v  Range
-[ ]    Next or previous hunk
-a      Hunk mode       Tab  Switch side
-c      Commit          A  Amend
-s      Stash           e  Edit
-
-BRANCHES
-Space  Switch          n  New
-R      Rename          d  Delete
-
-COMMITS
-n      Branch here     t  Revert
-
-STASH
-Space  Apply     g  Pop     d  Drop";
+fn help() -> impl Iterator<Item = &'static str> {
+    [
+        GENERAL,
+        super::files::HELP,
+        super::branches::HELP,
+        super::commits::HELP,
+        super::stash::HELP,
+    ]
+    .into_iter()
+    .flat_map(|section| section.lines().chain([""]))
+}
 
 #[derive(Default)]
 pub(super) struct Geometry {
@@ -54,7 +49,8 @@ impl Panel {
                     self.move_by(-delta)
                 } else {
                     let row = (y - rect.y) / self.geometry.step;
-                    let list = &mut self.lists[tab];
+                    let n = self.list_of(tab);
+                    let list = &mut self.lists[n];
                     if row > 0 && first + row as usize <= list.rows.len() {
                         list.cursor = first + row as usize - 1
                     }
@@ -100,12 +96,14 @@ impl Panel {
         };
         let mut row_y = top;
         let extra = (height / step - 10).max(0);
-        for (i, title) in TITLES.iter().enumerate() {
+        for i in 0..super::TITLES.len() {
             let active = i == self.tab;
             if narrow && !active {
                 continue;
             }
-            let list = &self.lists[i];
+            let n = self.list_of(i);
+            let title = LIST_TITLES[n];
+            let list = &self.lists[n];
             let rows = if narrow {
                 (height / step / 3).max(2)
             } else if active {
@@ -123,7 +121,19 @@ impl Panel {
                 Rect::new(x + 3, row_y, left - 5, step),
                 if active { select } else { bar },
             );
-            let label = format!("{}  {}  {}  {}", i + 1, title, list.rows.len(), list.filter);
+            let more = if fiveed_git::TABS[i].len() > 1 {
+                "  [ ]"
+            } else {
+                ""
+            };
+            let label = format!(
+                "{}  {}  {}{}  {}",
+                i + 1,
+                title,
+                list.rows.len(),
+                more,
+                list.filter
+            );
             r.text(
                 x + 11,
                 row_y,
@@ -139,7 +149,7 @@ impl Panel {
                     .skip(first)
                     .take(rows as usize - 1)
                 {
-                    let row = &state.lists[i][index];
+                    let row = &state.lists[n][index];
                     let yy = row_y + step * (1 + (n - first) as i32);
                     if active && list.cursor == n {
                         r.rect(Rect::new(x + 3, yy, left - 5, step), bar);
@@ -172,7 +182,7 @@ impl Panel {
                 .max((s.line + 1).saturating_sub(visible))
         }
         if self.help {
-            for (i, line) in HELP.lines().enumerate() {
+            for (i, line) in help().enumerate() {
                 r.text(pane.x + 9, pane.y + i as i32 * step, line, ink, false);
             }
         } else {
@@ -229,18 +239,28 @@ impl Panel {
                 Question::Rename(_) => "Rename branch",
                 Question::Filter => "Filter",
                 Question::Stash => "Stash message",
-                Question::Confirm(msg, _) => msg,
+                Question::Confirm(msg, _)
+                | Question::Choice(msg, _)
+                | Question::Text(msg, _)
+                | Question::Message(msg, _) => msg,
             };
-            let rows = if matches!(q.kind, Question::Commit) {
-                7
-            } else {
-                2
+            let rows = match &q.kind {
+                Question::Commit | Question::Message(..) => 7,
+                _ => 2,
             };
             let yy = foot - step * rows - 20;
             r.rect(Rect::new(x, yy, width, step * rows + 18), bar);
             r.rect(Rect::new(x, yy, width, 2), accent);
             r.text(x + 12, yy + 7, title, accent, false);
-            if matches!(q.kind, Question::Confirm(..)) {
+            if let Question::Choice(_, choices) = &q.kind {
+                let line = choices
+                    .iter()
+                    .map(|c| format!("{} {}", c.key, c.label))
+                    .chain(["Esc cancel".into()])
+                    .collect::<Vec<_>>()
+                    .join("    ");
+                r.text(x + 12, yy + 7 + step, &line, ink, false);
+            } else if matches!(q.kind, Question::Confirm(..)) {
                 r.text(x + 12, yy + 7 + step, "Y confirm    N cancel", ink, false);
             } else {
                 let end = r.text(x + 12, yy + 7 + step, &q.text, ink, false);
