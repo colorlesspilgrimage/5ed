@@ -10,6 +10,7 @@ pub(super) enum Layout {
     Leaf,
     Pair {
         vertical: bool,
+        ratio: f64,
         children: Box<[Layout; 2]>,
     },
 }
@@ -17,6 +18,7 @@ impl Layout {
     pub(super) fn pair(vertical: bool) -> Self {
         Self::Pair {
             vertical,
+            ratio: 0.5,
             children: Default::default(),
         }
     }
@@ -53,14 +55,18 @@ impl Layout {
     pub(super) fn arrange(&self, panes: &mut [Pane], rect: Rect) {
         match self {
             Self::Leaf => panes[0].rect = Some(rect),
-            Self::Pair { vertical, children } => {
+            Self::Pair {
+                vertical,
+                children,
+                ratio,
+            } => {
                 let (mut a, mut b) = (rect, rect);
                 if *vertical {
-                    a.w /= 2;
+                    a.w = (f64::from(a.w) * ratio).floor() as i32;
                     b.w -= a.w;
                     b.x += a.w
                 } else {
-                    a.h /= 2;
+                    a.h = (f64::from(a.h) * ratio).floor() as i32;
                     b.h -= a.h;
                     b.y += a.h
                 }
@@ -159,5 +165,170 @@ impl Editor {
             .saturating_add_signed(-lines)
             .min(b.line_count() - 1);
         pane.scrolled = true
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Divider {
+    boundary: usize,
+    vertical: bool,
+    start: i32,
+    length: i32,
+    offset: i32,
+}
+
+impl Layout {
+    fn divider(&self, panes: &[Pane], x: i32, y: i32, base: usize) -> Option<Divider> {
+        let Self::Pair {
+            vertical, children, ..
+        } = self
+        else {
+            return None;
+        };
+        let first = panes.first()?.rect?;
+        let last = panes.last()?.rect?;
+        if x < first.x || y < first.y || x >= last.x + last.w || y >= last.y + last.h {
+            return None;
+        }
+        let n = children[0].len();
+        let split = panes[n].rect?;
+        let (start, end, offset) = if *vertical {
+            (first.x, last.x + last.w, x - split.x)
+        } else {
+            (first.y, last.y + last.h, y - split.y)
+        };
+        if offset.abs() <= 4 && end > start {
+            return Some(Divider {
+                boundary: base + n,
+                vertical: *vertical,
+                start,
+                length: end - start,
+                offset,
+            });
+        }
+        children[0]
+            .divider(&panes[..n], x, y, base)
+            .or_else(|| children[1].divider(&panes[n..], x, y, base + n))
+    }
+    fn resize(&mut self, boundary: usize, share: f64) {
+        if let Self::Pair {
+            children, ratio, ..
+        } = self
+        {
+            let n = children[0].len();
+            match boundary.cmp(&n) {
+                std::cmp::Ordering::Less => children[0].resize(boundary, share),
+                std::cmp::Ordering::Greater => children[1].resize(boundary - n, share),
+                std::cmp::Ordering::Equal => *ratio = share,
+            }
+        }
+    }
+}
+
+impl Editor {
+    pub fn divider_direction(&self, x: i32, y: i32) -> Option<bool> {
+        if !self.mouse_enabled
+            || self.prompt.is_some()
+            || self.git.as_ref().is_some_and(|g| g.focus)
+        {
+            return None;
+        }
+        self.divider_drag
+            .or_else(|| self.layout.divider(&self.panes, x, y, 0))
+            .map(|d| d.vertical)
+    }
+    pub(super) fn grab_divider(&mut self, x: i32, y: i32) -> bool {
+        self.divider_drag = self.layout.divider(&self.panes, x, y, 0);
+        self.divider_drag.is_some()
+    }
+    pub(super) fn resize_divider(&mut self, x: i32, y: i32) -> bool {
+        let Some(d) = self.divider_drag else {
+            return false;
+        };
+        let point = if d.vertical { x } else { y };
+        let minimum = 96.min(d.length / 2);
+        let pos = (point - d.start - d.offset).clamp(minimum, d.length - minimum);
+        self.layout
+            .resize(d.boundary, f64::from(pos) / f64::from(d.length));
+        true
+    }
+    pub fn wheel_zoom(&mut self, steps: i32) {
+        if self.mouse_enabled {
+            self.zoom(steps)
+        }
+    }
+    pub(super) fn zoom(&mut self, steps: i32) {
+        if self.prompt.is_some() || self.git.as_ref().is_some_and(|g| g.focus) {
+            return;
+        }
+        let id = self.panes[self.active].file;
+        let size = self.files[id].font_size.unwrap_or(self.font_size);
+        self.resize_face(id, size.saturating_add_signed(steps).clamp(6, 128), false);
+    }
+    pub(super) fn resize_face(&mut self, id: usize, size: u32, private: bool) {
+        if private || self.files[id].font_size.is_some() {
+            self.files[id].font_size = Some(size)
+        } else {
+            self.font_size = size
+        }
+    }
+}
+
+pub(super) const TRACK: i32 = 14;
+#[derive(Clone, Copy)]
+pub(super) struct Scrollbar {
+    pub track: Rect,
+    pub thumb: Rect,
+    max: usize,
+}
+impl Pane {
+    pub(super) fn scrollbar(&self, lines: usize) -> Option<Scrollbar> {
+        let r = self.rect?;
+        let (_, height) = self.metrics?;
+        let h = r.h - self.inset() - 28;
+        if !self.show_scrollbar || h < 1 || r.w < TRACK {
+            return None;
+        }
+        let visible = (h / height).max(1) as usize;
+        let max = lines.saturating_sub(visible);
+        let track = Rect::new(r.x + r.w - TRACK, r.y + self.inset(), TRACK - 1, h);
+        let size = ((h as f64 * visible as f64 / lines.max(1) as f64) as i32).clamp(16.min(h), h);
+        let offset =
+            ((h - size) as f64 * self.top.min(max) as f64 / max.max(1) as f64).round() as i32;
+        let thumb = Rect::new(track.x + 2, track.y + offset, track.w - 5, size);
+        Some(Scrollbar { track, thumb, max })
+    }
+}
+impl Editor {
+    pub(super) fn grab_scrollbar(&mut self, x: i32, y: i32) -> bool {
+        let pane = &self.panes[self.active];
+        let Some(bar) = pane.scrollbar(self.buffer().line_count()) else {
+            return false;
+        };
+        if x < bar.track.x || y < bar.track.y || y >= bar.track.y + bar.track.h {
+            return false;
+        }
+        let offset = if (bar.thumb.y..bar.thumb.y + bar.thumb.h).contains(&y) {
+            y - bar.thumb.y
+        } else {
+            bar.thumb.h / 2
+        };
+        self.scroll_drag = Some(offset);
+        self.drag_scrollbar(y)
+    }
+    pub(super) fn drag_scrollbar(&mut self, y: i32) -> bool {
+        let Some(offset) = self.scroll_drag else {
+            return false;
+        };
+        let lines = self.buffer().line_count();
+        let pane = &mut self.panes[self.active];
+        let Some(bar) = pane.scrollbar(lines) else {
+            return false;
+        };
+        let travel = (bar.track.h - bar.thumb.h).max(1);
+        let pos = (y - offset - bar.track.y).clamp(0, travel);
+        pane.top = (bar.max as f64 * pos as f64 / travel as f64).round() as usize;
+        pane.scrolled = true;
+        true
     }
 }

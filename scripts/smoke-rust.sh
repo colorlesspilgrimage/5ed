@@ -284,3 +284,14 @@ start "$work/endings.txt"
 quit
 printf 'one\r\ntwo\r\n' | cmp - "$work/endings.txt"
 echo "PASS: convert line endings on save"
+
+printf 'left\n' > "$work/left.txt"
+printf 'right\n' > "$work/right.txt"
+start
+"$keys" alt+x type:set_face_size_this_buffer Return type:24 Return
+"$keys" mouse:move:640,300 sleep:120 mouse:down:1 mouse:move:850,300 sleep:200 mouse:up:1
+"$keys" mouse:move:720,110 sleep:120 mouse:click:1 Home type:changed ctrl+s
+quit
+printf 'changedleft\n' | cmp - "$work/left.txt"
+printf 'right\n' | cmp - "$work/right.txt"
+echo "PASS: resize split and edit in the enlarged pane"

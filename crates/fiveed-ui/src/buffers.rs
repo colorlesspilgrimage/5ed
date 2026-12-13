@@ -87,6 +87,8 @@ impl Editor {
             } else {
                 *pane = Pane {
                     file: pane.previous.unwrap_or(0),
+                    show_scrollbar: pane.show_scrollbar,
+                    hide_bar: pane.hide_bar,
                     ..Pane::default()
                 }
             }
