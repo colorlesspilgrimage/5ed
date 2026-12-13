@@ -930,3 +930,68 @@ fn follow_shows_a_file_the_agent_created() {
     assert!(e.replay.is_none());
     assert!(e.agents.session(e.active).is_some());
 }
+
+#[test]
+fn layout_punctuation_reindents_typed_code() {
+    let mut e = editor(b"int f() {\n        x");
+    e.files[0].code = true;
+    e.run(GotoEndOfFile).unwrap();
+    e.input("Semicolon", 0, Some(";"));
+    check(&e, b"int f() {\n    x;");
+    assert_eq!(cursor(&e), e.buffer().len());
+    e.input("Return", 0, None);
+    e.input("BraceRight", SHIFT, Some("}"));
+    check(&e, b"int f() {\n    x;\n}");
+    // Plain words leave the indentation alone.
+    let mut e = editor(b"{\n        x");
+    e.files[0].code = true;
+    e.run(GotoEndOfFile).unwrap();
+    e.input("Y", 0, Some("y"));
+    check(&e, b"{\n        xy");
+}
+
+#[test]
+fn toggled_wrap_moves_by_visual_rows() {
+    let mut e = editor(b"alpha beta gamma delta\nnext");
+    e.panes[0].cols = 12;
+    // *scratch* follows enable_output_wrapping, which is off by default.
+    e.input("Down", 0, None);
+    assert_eq!(cursor(&e), 23);
+    e.run(GotoBeginningOfFile).unwrap();
+    e.run(ToggleLineWrap).unwrap();
+    e.run(MoveRight).unwrap();
+    e.run(MoveRight).unwrap();
+    e.input("Down", 0, None);
+    assert_eq!(cursor(&e), 13);
+    e.input("Down", 0, None);
+    assert_eq!(cursor(&e), 25);
+    e.input("Up", 0, None);
+    e.input("Up", 0, None);
+    assert_eq!(cursor(&e), 2);
+    e.run(ToggleLineWrap).unwrap();
+    e.input("Down", 0, None);
+    assert_eq!(cursor(&e), 25);
+}
+
+#[test]
+fn virtual_whitespace_indents_code_on_save() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.cpp");
+    std::fs::write(&path, b"int f() {\nreturn 1;\n}\n").unwrap();
+    let cfg = Config::parse(
+        "enable_virtual_whitespace = true;\nautomatically_indent_text_on_save = true;\ntreat_as_code = \".cpp\";",
+    )
+    .unwrap();
+    let bindings = Config::parse(include_str!("../../../ship_files/bindings.5ed")).unwrap();
+    let mut e = Editor::new(&cfg, Bindings::load(&bindings).0, Config::default(), "");
+    e.open(&path, Some(0)).unwrap();
+    e.refresh_indents();
+    assert_eq!(e.file().indents.as_ref().unwrap().1, [0, 4, 0, 0]);
+    e.run(Save).unwrap();
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        b"int f() {\n    return 1;\n}\n"
+    );
+    e.run(ToggleVirtualWhitespace).unwrap();
+    assert!(e.file().indents.is_none());
+}
