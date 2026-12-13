@@ -25,7 +25,7 @@ The development binary reads the shipped assets from the checkout when they are 
 | Syntax | C/C++ lexer with all 15 reference digests, asynchronous highlighting, definition and declaration lists, cross-buffer search and sticky jumps | Full code index, complex indentation and navigation parity |
 | Projects | Project discovery, matching, command approval, F keys, builds, command output and compiler jumps | Project rewriting, deeper host execution and process lifecycle checks |
 | Terminal | Linux PTYs, session selection, VT screen, scrollback, key routing, follow replay and shutdown | Terminal fixture parity, mouse reporting, tracking newly created files and multi-session layout |
-| Git | Background status, diffs, staging, commits, local branches, stashes and basic remote commands | History editing, graph, conflicts, advanced remote operations, submodules, worktrees and remaining confirmation and cancellation paths |
+| Git | Background status, diffs, staging, commits, branches, stashes, remotes, tags, worktrees, submodules, history editing, graph, conflicts, merge and rebase handling, command log and cancellable network commands | Comparison against the C++ panel on real repositories |
 | Hardening | Rust lint and dependency checks | Review all unsafe boundaries, long sessions, file safety and performance |
 | Packaging | C++ release path unchanged | Test DEB, RPM, Flatpak and tarball before switching the installed executable |
 
@@ -80,6 +80,8 @@ The PTY feeds the Rust `vt100` parser. Follow mode tracks already open files und
 ## Git panel
 
 Open the current repository with `Alt+G`. Use `1` through `5` to choose a list, `/` to filter it and `?` for help. Press Space to toggle a file or Enter to stage lines and hunks. Press `c` to commit the index. Tab switches between the summary and description. Use Ctrl+Enter to submit. The draft stays open if Git rejects the commit. Use `Ctrl+,` to return to editing and `q` to close the panel.
+
+`[` and `]` switch a box between lists: Files and Submodules, and Branches, Remotes, Tags and Worktrees. In Commits, Space checks out a commit, `r` rewords, `d`, `s` and `f` drop, squash and fix up, `e` stops a rebase there, Ctrl+K and Ctrl+J move a commit, `F` fixes up from the index, `g` resets, `t` reverts, `C` and `V` cherry-pick, Enter lists the files of a commit and `z` undoes the last branch move. Set `git_panel_graph = false` to hide the graph. `m` continues, aborts or skips a merge, rebase, cherry-pick or revert, `d` discards a file, `i` ignores it, `x` opens a menu of the current list's commands and `L` shows the command log. Escape cancels a running fetch, pull or push. `-` goes up from a submodule to its superproject.
 
 The Rust build invokes the installed Git directly. Repository hooks and filters can run with your permissions. Only open trusted repositories. The panel disables terminal prompts, external diffs, text conversion and the filesystem monitor. It caps diff output at 2 MiB and cancels obsolete reads when the selection changes.
 

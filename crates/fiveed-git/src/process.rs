@@ -9,7 +9,7 @@ use rustix::{
     process::{Pid, Signal, kill_process_group},
 };
 use std::{
-    ffi::OsString,
+    ffi::{OsStr, OsString},
     io::{self, Read, Seek, Write},
     os::unix::process::CommandExt,
     path::Path,
@@ -83,6 +83,18 @@ impl Runner {
         input: Option<&[u8]>,
         write: bool,
     ) -> io::Result<Output> {
+        self.run_with(dir, args, input, write, &[])
+    }
+    /// `run` with extra environment variables, set after the defaults so
+    /// they can replace them (history editing sets the editors).
+    pub fn run_with(
+        &self,
+        dir: &Path,
+        args: &[OsString],
+        input: Option<&[u8]>,
+        write: bool,
+        env: &[(&str, &OsStr)],
+    ) -> io::Result<Output> {
         if self.cancel.load(Ordering::Acquire) {
             return Err(io::Error::other(CANCELLED));
         }
@@ -135,6 +147,7 @@ impl Runner {
         if !write {
             cmd.env("GIT_OPTIONAL_LOCKS", "0");
         }
+        cmd.envs(env.iter().copied());
         if let Some(data) = input {
             let mut file = tempfile::tempfile()?;
             file.write_all(data)?;

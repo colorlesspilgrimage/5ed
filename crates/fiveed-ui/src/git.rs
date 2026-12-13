@@ -9,7 +9,9 @@ mod menu;
 mod stash;
 use super::Editor;
 use fiveed_config::{ALT, CONTROL, SHIFT};
-use fiveed_git::{Action, Item, LISTS, Preview, Snapshot, TABS, Task, ops::OpAction, refresh};
+use fiveed_git::{
+    Action, Item, LISTS, Preview, Snapshot, TABS, Task, ops::OpAction, refresh_graph,
+};
 use std::{
     collections::VecDeque,
     ffi::OsString,
@@ -45,7 +47,7 @@ pub(super) struct Choice {
     pub action: Action,
 }
 
-#[allow(dead_code)] // SCAFFOLD: remove once Choice, Text and Message are used
+#[allow(dead_code)] // SCAFFOLD: remove once Text is used
 enum Question {
     Filter,
     Commit,
@@ -179,7 +181,7 @@ pub(super) struct Panel {
     prompt: Option<Prompt>,
     log: String,
     /// The last `LOG_MAX` command results, oldest first.
-    history: VecDeque<Entry>,
+    results: VecDeque<Entry>,
     /// The preview pane shows the command log.
     show_log: bool,
     /// Escape asked the running write to stop.
@@ -189,11 +191,12 @@ pub(super) struct Panel {
     help: bool,
     pub(super) focus: bool,
     geometry: draw::Geometry,
+    history: commits::History,
 }
 impl Panel {
-    fn new(dir: PathBuf, count: usize, width: i32) -> Self {
+    fn new(dir: PathBuf, count: usize, width: i32, graph: bool) -> Self {
         Self {
-            reading: Some(refresh(&dir, count)),
+            reading: Some(refresh_graph(&dir, count, graph)),
             dir,
             count,
             width,
@@ -210,13 +213,14 @@ impl Panel {
             stage: None,
             prompt: None,
             log: String::new(),
-            history: VecDeque::new(),
+            results: VecDeque::new(),
             show_log: false,
             cancelling: false,
             stopped: false,
             help: false,
             focus: true,
             geometry: Default::default(),
+            history: commits::History::new(graph),
         }
     }
     fn reindex(&mut self) {
@@ -250,6 +254,7 @@ impl Panel {
         Some(&self.row()?.item)
     }
     fn select(&mut self) {
+        self.history.drill = None;
         self.help = false;
         self.stage = None;
         self.scroll = 0;
@@ -285,7 +290,7 @@ impl Panel {
     fn reload(&mut self) {
         self.loading = None;
         self.stage = None;
-        self.reading = Some(refresh(&self.dir, self.count));
+        self.reading = Some(refresh_graph(&self.dir, self.count, self.history.graph));
     }
     fn apply(&mut self, action: Action) {
         if let Some(state) = &self.state {
@@ -297,10 +302,10 @@ impl Panel {
     }
     /// Add a result to the command log, dropping the oldest past `LOG_MAX`.
     fn record(&mut self, ok: bool, text: String) {
-        if self.history.len() >= LOG_MAX {
-            self.history.pop_front();
+        if self.results.len() >= LOG_MAX {
+            self.results.pop_front();
         }
-        self.history.push_back(Entry { ok, text });
+        self.results.push_back(Entry { ok, text });
     }
     /// Stop the running write if it is a network command (Escape, Ctrl+G).
     fn cancel(&mut self) {
@@ -383,7 +388,7 @@ impl Panel {
             }
             return true;
         }
-        false
+        self.poll_history()
     }
     fn answer(&mut self, key: &str, mods: u8, text: Option<&str>, clip: &[u8]) -> Option<PathBuf> {
         let mut q = self.prompt.take().unwrap();
@@ -409,7 +414,9 @@ impl Panel {
         }
         if let Question::Choice(_, choices) = q.kind {
             let pressed = text.unwrap_or(key);
-            if let Some(c) = choices.into_iter().find(|c| c.key == pressed) {
+            if let Some(c) = choices.into_iter().find(|c| c.key == pressed)
+                && !self.follow_up(&c.action)
+            {
                 self.apply(c.action)
             }
             return None;
@@ -614,6 +621,7 @@ impl Panel {
                 self.select()
             }
             "R" if shift => self.reload(),
+            "Z" if !shift => self.ask_undo(),
             "F" if !shift => self.apply(Action::Fetch),
             "P" if shift => self.push(),
             "Minus" => self.superproject(),
@@ -638,9 +646,9 @@ impl Editor {
         changed
     }
     pub fn git_busy(&self) -> bool {
-        self.git
-            .as_ref()
-            .is_some_and(|g| g.reading.is_some() || g.writing.is_some() || g.loading.is_some())
+        self.git.as_ref().is_some_and(|g| {
+            g.reading.is_some() || g.writing.is_some() || g.loading.is_some() || g.history.busy()
+        })
     }
     pub(super) fn open_git(&mut self) {
         if let Some(g) = &mut self.git {
@@ -661,6 +669,7 @@ impl Editor {
             cfg.number("git_panel_width_percent")
                 .unwrap_or(85)
                 .clamp(30, 95) as i32,
+            cfg.flag("git_panel_graph", true),
         ));
     }
     pub(super) fn git_input(&mut self, key: &str, mods: u8, text: Option<&str>) -> bool {
