@@ -295,3 +295,21 @@ quit
 printf 'changedleft\n' | cmp - "$work/left.txt"
 printf 'right\n' | cmp - "$work/right.txt"
 echo "PASS: resize split and edit in the enlarged pane"
+
+cat > "$work/config/5ed/config.5ed" <<'CONFIG'
+mode = "5ed";
+treat_as_code = ".cpp.h";
+enable_virtual_whitespace = true;
+enable_code_wrapping = true;
+automatically_indent_text_on_save = true;
+CONFIG
+printf 'int main() {\nreturn call(first_argument, second_argument, third_argument, fourth_argument, fifth_argument);\n}\n' > "$work/wrap.cpp"
+{ for _ in {1..40}; do printf 'word '; done; printf '\nnext\n'; } > "$work/right.txt"
+start "$work/wrap.cpp"
+if [ -n "${FIVEED_WRAP_SCREENSHOT:-}" ]; then grim "$FIVEED_WRAP_SCREENSHOT"; fi
+"$keys" ctrl+s ctrl+comma Down type:X ctrl+s
+quit
+head -2 "$work/wrap.cpp" | tail -1 | grep -q '^    return call('
+head -1 "$work/right.txt" | grep -q ' Xword '
+sed -n 2p "$work/right.txt" | grep -qx next
+echo "PASS: virtual whitespace, wrapped rows and indentation on save"

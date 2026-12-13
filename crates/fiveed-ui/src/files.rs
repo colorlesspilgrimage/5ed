@@ -157,6 +157,7 @@ impl Editor {
             }
         }
         if rename {
+            self.indent_before_save(next);
             self.files[next].save()?;
         }
         Ok(())
