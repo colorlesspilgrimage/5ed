@@ -8,7 +8,26 @@ use super::{Editor, File, code};
 use fiveed_core::Buffer;
 use fiveed_syntax::{Category, Kind, Token};
 
+/// Larger buffers get their indentation from the index worker, never from
+/// the event thread.
+const SYNC_INDENT_LIMIT: usize = 128 << 10;
+
 impl File {
+    pub(super) fn large(&self) -> bool {
+        self.doc.buffer.len() > SYNC_INDENT_LIMIT
+    }
+
+    /// Whether the worker still owes this large file indentation columns
+    /// for its current text and settings.
+    pub(super) fn indents_stale(&self, want: (usize, usize)) -> bool {
+        self.large()
+            && (self.indents_for != want
+                || self
+                    .indents
+                    .as_ref()
+                    .is_none_or(|(r, _)| *r != self.doc.buffer.revision()))
+    }
+
     /// Wrapping follows enable_code_wrapping for code, enable_output_wrapping
     /// for *output* buffers and is on for other text, until toggled.
     pub(super) fn wraps(&self, code: bool, output: bool) -> bool {
@@ -67,24 +86,25 @@ impl Editor {
                 f.indents = None;
                 continue;
             }
+            let want = (self.regular_indent.max(1), self.tab);
             let b = &f.doc.buffer;
             let revision = b.revision();
-            if f.indents.as_ref().is_some_and(|(r, _)| *r == revision) {
+            if f.indents_for == want && f.indents.as_ref().is_some_and(|(r, _)| *r == revision) {
+                continue;
+            }
+            if f.large() {
+                // Keep the old columns until the worker delivers new ones.
+                self.indexing = true;
                 continue;
             }
             let tokens = f.tokens();
-            let cols = code::indent_columns(
-                b,
-                &tokens,
-                b.line_count() - 1,
-                self.regular_indent.max(1),
-                self.tab,
-            )
-            .into_iter()
-            .map(|(cols, _)| cols)
-            .collect();
+            let cols = code::indent_columns(b, &tokens, b.line_count() - 1, want.0, want.1)
+                .into_iter()
+                .map(|(cols, _)| cols)
+                .collect();
             drop(tokens);
-            f.indents = Some((revision, cols))
+            f.indents = Some((revision, cols));
+            f.indents_for = want;
         }
     }
 

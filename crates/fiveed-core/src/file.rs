@@ -35,6 +35,29 @@ fn stamp(path: &Path) -> io::Result<Option<Stamp>> {
     }
 }
 
+/// Spare capacity, which becomes the gap, so the first edits after a read do
+/// not reallocate and fault in the whole storage again.
+fn slack(len: usize) -> usize {
+    (len / 8).clamp(4096, 1 << 20)
+}
+
+/// File contents read off the event thread, to be applied with
+/// `Document::apply_read`.
+pub struct DiskRead {
+    path: PathBuf,
+    data: Vec<u8>,
+    stamp: Stamp,
+}
+
+pub fn read_disk(path: &Path) -> io::Result<DiskRead> {
+    let (data, stamp) = read(path)?;
+    Ok(DiskRead {
+        path: path.to_owned(),
+        data,
+        stamp,
+    })
+}
+
 fn read(path: &Path) -> io::Result<(Vec<u8>, Stamp)> {
     let mut file = OpenOptions::new()
         .read(true)
@@ -46,7 +69,8 @@ fn read(path: &Path) -> io::Result<(Vec<u8>, Stamp)> {
     }
     let before = Stamp::from(meta);
     let mut data = Vec::new();
-    data.try_reserve_exact(usize::try_from(before.len).map_err(io::Error::other)?)
+    let len = usize::try_from(before.len).map_err(io::Error::other)?;
+    data.try_reserve_exact(len.saturating_add(slack(len)))
         .map_err(io::Error::other)?;
     file.read_to_end(&mut data)?;
     if before != file.metadata()?.into() || before.len != data.len() as u64 {
@@ -126,6 +150,25 @@ impl Document {
         self.buffer.reload(&data, force, views);
         self.disk = Some(s);
         Ok(true)
+    }
+    /// Whether an unforced `reload` would read the file.
+    pub fn needs_reload(&self) -> io::Result<bool> {
+        let Some(path) = self.path() else {
+            return Ok(false);
+        };
+        Ok(!self.buffer.is_dirty() && stamp(path)? != self.disk)
+    }
+    /// Apply a read made by `read_disk` like an unforced `reload`, unless the
+    /// document was renamed, edited or already reloaded in the meantime. The
+    /// data comes back to be freed elsewhere; the flag says it was applied.
+    pub fn apply_read(&mut self, read: DiskRead, views: &mut [View]) -> (bool, Vec<u8>) {
+        let DiskRead { path, data, stamp } = read;
+        if self.path() != Some(&path) || self.buffer.is_dirty() || self.disk == Some(stamp) {
+            return (false, data);
+        }
+        self.buffer.reload(&data, false, views);
+        self.disk = Some(stamp);
+        (true, data)
     }
     // Use the directory entry itself. Never turn operations on a symlink
     // into a destructive operation on the file it points to.
@@ -226,5 +269,31 @@ impl Document {
             let _ = dir.sync_all();
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Edit;
+
+    #[test]
+    fn reads_leave_room_for_the_first_edits() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("f");
+        fs::write(&path, vec![b'a'; 100_000]).unwrap();
+        let mut d = Document::open(&path).unwrap();
+        let capacity = d.buffer.storage.capacity();
+        assert!(capacity >= 100_000 + slack(100_000));
+        for at in [0, 500, 99_000] {
+            let edit = Edit {
+                range: at..at,
+                text: b"x",
+            };
+            d.buffer.edit(&[edit], &mut []).unwrap();
+        }
+        assert_eq!(d.buffer.storage.capacity(), capacity);
+        assert_eq!(slack(0), 4096);
+        assert_eq!(slack(usize::MAX), 1 << 20);
     }
 }
