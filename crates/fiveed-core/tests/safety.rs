@@ -287,3 +287,79 @@ fn large_files_save_and_reload_exactly() {
     assert!(fs::read(&p).unwrap() == data);
     assert!(leftovers(dir.path()).is_empty());
 }
+
+#[test]
+fn background_read_applies_like_reload() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path().join("f");
+    fs::write(&p, b"one\ntwo\n").unwrap();
+    let mut d = Document::open(&p).unwrap();
+    assert!(!d.needs_reload().unwrap());
+    let mut views = [View {
+        cursor: 4,
+        mark: None,
+    }];
+    fs::write(&p, b"one\nTWO\nthree\n").unwrap();
+    assert!(d.needs_reload().unwrap());
+    let read = std::thread::spawn({
+        let p = p.clone();
+        move || read_disk(&p)
+    })
+    .join()
+    .unwrap()
+    .unwrap();
+    let (applied, data) = d.apply_read(read, &mut views);
+    assert!(applied);
+    assert_eq!(data, b"one\nTWO\nthree\n");
+    assert_eq!(&*d.buffer.bytes(), b"one\nTWO\nthree\n");
+    assert!(!d.buffer.is_dirty() && !d.needs_reload().unwrap());
+    // A stale read of an already applied state changes nothing.
+    let again = read_disk(&p).unwrap();
+    assert!(!d.apply_read(again, &mut views).0);
+    // Missing files are an error, as for reload.
+    fs::remove_file(&p).unwrap();
+    assert!(d.needs_reload().unwrap());
+    assert!(read_disk(&p).is_err());
+    assert!(!Document::scratch().needs_reload().unwrap());
+    assert!(d.buffer.undo(&mut views));
+    assert_eq!(&*d.buffer.bytes(), b"one\ntwo\n");
+}
+
+#[test]
+fn background_read_is_discarded_after_edits_or_rename() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path().join("f");
+    fs::write(&p, b"abc").unwrap();
+    let mut d = Document::open(&p).unwrap();
+    fs::write(&p, b"abcdef").unwrap();
+    let read = read_disk(&p).unwrap();
+    insert(&mut d, 0, b"x");
+    assert!(!d.needs_reload().unwrap());
+    let (applied, data) = d.apply_read(read, &mut []);
+    assert!(!applied);
+    assert_eq!(data, b"abcdef");
+    assert_eq!(&*d.buffer.bytes(), b"xabc");
+    // The newer disk state stays detectable once the edit is saved over it.
+    assert!(d.save().is_err());
+
+    let q = dir.path().join("g");
+    fs::write(&p, b"abc").unwrap();
+    let mut d = Document::open(&p).unwrap();
+    fs::write(&p, b"changed").unwrap();
+    let read = read_disk(&p).unwrap();
+    // Another file with its own state never takes the read.
+    fs::write(&q, b"other").unwrap();
+    let mut d2 = Document::open(&q).unwrap();
+    let (applied, _) = d2.apply_read(read, &mut []);
+    assert!(!applied);
+    assert_eq!(&*d2.buffer.bytes(), b"other");
+    // Renamed while the read was in flight.
+    let read = read_disk(&p).unwrap();
+    d.reload(true, &mut []).unwrap();
+    d.rename(&dir.path().join("h")).unwrap();
+    fs::write(dir.path().join("h"), b"newer").unwrap();
+    let (applied, _) = d.apply_read(read, &mut []);
+    assert!(!applied);
+    assert_eq!(&*d.buffer.bytes(), b"changed");
+    assert!(d.needs_reload().unwrap());
+}

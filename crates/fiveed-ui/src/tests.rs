@@ -9,6 +9,18 @@ fn editor(bytes: &[u8]) -> Editor {
     e.files[0].doc.buffer = Buffer::new(bytes.to_vec());
     e
 }
+/// Poll, then wait for the reader thread and apply what it found.
+fn settle(e: &mut Editor) {
+    e.poll();
+    for _ in 0..5000 {
+        if !e.reading() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        e.poll_index();
+    }
+    panic!("disk read did not finish");
+}
 fn cursor(e: &Editor) -> usize {
     e.file().views[e.active].cursor
 }
@@ -198,6 +210,62 @@ fn quick_swap_is_per_pane_and_preserves_positions() {
     assert_eq!(cursor(&e), 9);
     e.input("BackwardSlash", ALT, None);
     assert_eq!(e.file().label, "test");
+}
+#[test]
+fn external_change_is_read_off_thread_and_applied_by_poll_index() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.cpp");
+    std::fs::write(&path, "struct A {};\n").unwrap();
+    let mut e = editor(b"");
+    e.build.directory = dir.path().into();
+    e.open(&path, Some(0)).unwrap();
+    settle(&mut e);
+    let id = e.panes[0].file;
+    assert!(e.indexing() || e.files[id].indexed.is_some());
+    for _ in 0..500 {
+        if e.files[id].indexed == Some(e.files[id].doc.buffer.revision()) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        e.poll_index();
+    }
+    assert!(!e.reading());
+    std::fs::write(&path, "struct BB {};\n").unwrap();
+    // The poll only starts the read; nothing is applied on this thread yet.
+    e.poll();
+    assert!(e.reading() && e.indexing());
+    let mut applied = false;
+    for _ in 0..5000 {
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        if e.poll_index() {
+            applied = true;
+            break;
+        }
+    }
+    assert!(applied);
+    assert_eq!(e.files[id].doc.buffer.bytes().as_ref(), b"struct BB {};\n");
+    assert!(!e.reading() && !e.files[id].doc.buffer.is_dirty());
+    // The reload frame leaves the index snapshot for the next call.
+    assert!(e.files[id].pending.is_none() && e.indexing());
+    for _ in 0..500 {
+        if !e.indexing() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        e.poll_index();
+    }
+    assert_eq!(e.files[id].syntax.symbols[0].name, b"BB");
+    // A read for a file closed meanwhile is dropped.
+    std::fs::write(&path, "struct CCC {};\n").unwrap();
+    e.poll();
+    assert!(e.reading());
+    e.kill(id, false).unwrap();
+    assert!(!e.reading());
+    for _ in 0..20 {
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        e.poll_index();
+    }
+    assert!(!e.indexing());
 }
 #[test]
 fn closing_pending_syntax_job_does_not_retarget_it() {
@@ -620,7 +688,7 @@ fn scratch_save_rename_and_delete_require_a_fresh_target() {
         std::fs::read(root.join("two.cpp")).unwrap(),
         b"external change"
     );
-    e.poll();
+    settle(&mut e);
     check(&e, b"external change");
     e.run(DeleteFileQuery).unwrap();
     e.input("Y", 0, None);
