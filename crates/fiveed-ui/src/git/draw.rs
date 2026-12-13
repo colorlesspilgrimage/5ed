@@ -102,8 +102,17 @@ impl Panel {
                 continue;
             }
             let n = self.list_of(i);
-            let title = LIST_TITLES[n];
-            let list = &self.lists[n];
+            let drill = self
+                .history
+                .drill
+                .as_ref()
+                .filter(|_| n == fiveed_git::COMMITS);
+            let title = if drill.is_some() {
+                "Files of the commit"
+            } else {
+                LIST_TITLES[n]
+            };
+            let list = drill.map_or(&self.lists[n], |d| &d.list);
             let rows = if narrow {
                 (height / step / 3).max(2)
             } else if active {
@@ -142,6 +151,7 @@ impl Panel {
                 false,
             );
             if let Some(state) = &self.state {
+                let source = drill.map_or(&state.lists[n], |d| &d.rows);
                 for (n, &index) in list
                     .rows
                     .iter()
@@ -149,7 +159,7 @@ impl Panel {
                     .skip(first)
                     .take(rows as usize - 1)
                 {
-                    let row = &state.lists[n][index];
+                    let row = &source[index];
                     let yy = row_y + step * (1 + (n - first) as i32);
                     if active && list.cursor == n {
                         r.rect(Rect::new(x + 3, yy, left - 5, step), bar);
@@ -160,6 +170,7 @@ impl Panel {
                         fiveed_git::Item::File(c) if !c.fully_staged() => red,
                         fiveed_git::Item::File(_) => pop,
                         fiveed_git::Item::Branch(_) if row.label.starts_with('*') => pop,
+                        fiveed_git::Item::Commit(h) if self.history.marked.contains(h) => accent,
                         _ => ink,
                     };
                     r.text(x + 11, yy, &row.label, color, false);

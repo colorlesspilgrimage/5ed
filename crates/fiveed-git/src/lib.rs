@@ -198,7 +198,7 @@ impl Repository {
         self.root = root;
         Ok(())
     }
-    fn snapshot(&self, count: usize) -> io::Result<Snapshot> {
+    fn snapshot(&self, count: usize, graph: bool) -> io::Result<Snapshot> {
         let status = self.read(args![
             "status",
             "--porcelain=v1",
@@ -232,24 +232,11 @@ impl Repository {
                 item: Item::Branch(OsStr::from_bytes(branch).to_owned()),
             });
         }
-        if !unborn {
-            let log = self.read(args![
-                "log",
-                "--no-show-signature",
-                format!("-{}", count.clamp(1, 5000)),
-                "--format=%H%x00%h %s",
-                "HEAD",
-                "--"
-            ])?;
-            for line in text(&log).lines() {
-                if let Some((hash, label)) = line.split_once('\0') {
-                    lists[3].push(Row {
-                        label: label.into(),
-                        item: Item::Commit(hash.into()),
-                    })
-                }
-            }
-        }
+        let history = if unborn {
+            Default::default()
+        } else {
+            history::log(self, count, graph, &mut lists[COMMITS])?
+        };
         let stash = self.read(args!["stash", "list", "--format=%gd%x00%H%x00%gs"])?;
         let mut stash_ids = vec![];
         for line in text(&stash).lines() {
@@ -269,7 +256,7 @@ impl Repository {
             unborn,
             stash_ids,
             refs: Default::default(),
-            history: Default::default(),
+            history,
             op: Default::default(),
         };
         refs::read(self, &mut snapshot)?;
@@ -524,9 +511,13 @@ impl<T> Drop for Task<T> {
     }
 }
 pub fn refresh(dir: &Path, count: usize) -> Task<Snapshot> {
+    refresh_graph(dir, count, false)
+}
+/// `refresh`, with `git log --graph` lanes in the commit labels if `graph`.
+pub fn refresh_graph(dir: &Path, count: usize, graph: bool) -> Task<Snapshot> {
     Task::start(dir.to_owned(), move |repo| {
         repo.discover()?;
-        repo.snapshot(count)
+        repo.snapshot(count, graph)
     })
 }
 impl Snapshot {
