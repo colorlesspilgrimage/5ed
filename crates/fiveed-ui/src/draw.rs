@@ -186,6 +186,39 @@ impl Editor {
             );
             r.clip = Rect::new(x, content_y, width - 1, bottom - content_y);
             let mut markers = vec![None; rows];
+            let mut matching = std::collections::HashMap::new();
+            if replay.is_none()
+                && f.indexed == Some(b.revision())
+                && (self.highlight_parens || self.highlight_scopes)
+            {
+                let mut nests = f.syntax.enclosing(v.cursor).collect::<Vec<_>>();
+                nests.reverse();
+                for (depth, nest) in nests.iter().enumerate() {
+                    let end = nest.close.unwrap();
+                    if nest.brace
+                        && self.highlight_scopes
+                        && let Some(color) = self.theme.color("defcolor_back_cycle", depth)
+                    {
+                        let first = b.row(nest.open).saturating_sub(pane.top).min(rows);
+                        let after = (b.row(end) + 1).saturating_sub(pane.top).min(rows);
+                        r.rect(
+                            Rect::new(
+                                x + offset,
+                                content_y + first as i32 * r.height,
+                                width - offset,
+                                (after - first) as i32 * r.height,
+                            ),
+                            color,
+                        )
+                    } else if !nest.brace
+                        && self.highlight_parens
+                        && let Some(color) = self.theme.color("defcolor_text_cycle", depth)
+                    {
+                        matching.insert(nest.open, color);
+                        matching.insert(end, color);
+                    }
+                }
+            }
             if let Some(slot) = self.jump_list
                 && self.build.settings.flag(
                     if self.build.output == Some(slot) {
@@ -208,6 +241,14 @@ impl Editor {
             }
             for (visible, n) in (pane.top..b.line_count()).take(rows).enumerate() {
                 let y = content_y + visible as i32 * r.height;
+                if active && n == row && self.highlight_line {
+                    r.rect(
+                        Rect::new(x + offset, y, width - offset, r.height),
+                        self.theme
+                            .number("defcolor_highlight_cursor_line")
+                            .unwrap_or(bar),
+                    )
+                }
                 if self.numbers {
                     let number = (n + 1).to_string();
                     r.text(
@@ -289,7 +330,11 @@ impl Editor {
                     }
                     let next = b.next(pos);
                     if b.byte(pos) == Some(b'\t') {
-                        at += self.tab - at % self.tab
+                        let span = self.tab - at % self.tab;
+                        if f.whitespace {
+                            r.text(left, y, "→", dim, false);
+                        }
+                        at += span
                     } else {
                         let mut foreground = ink;
                         if replay.is_none() && f.indexed == Some(b.revision()) {
@@ -302,6 +347,12 @@ impl Editor {
                             {
                                 foreground = *color
                             }
+                        }
+                        if let Some(c) = matching.get(&pos) {
+                            foreground = *c
+                        }
+                        if f.whitespace && b.byte(pos) == Some(b' ') {
+                            r.text(left, y, "·", dim, false);
                         }
                         let bytes = b.slice(pos..next);
                         let glyph = std::str::from_utf8(&bytes).unwrap_or("�");
@@ -411,6 +462,8 @@ impl Editor {
                     CommandLister => "Run command",
                     ProjectCommandLister => "Project command",
                     ThemeLister => "Switch theme",
+                    SnippetLister => "Snippet",
+                    WordCompleteDropDown => "Complete word",
                     ViewJumpListWithLister => "Jump to",
                     ListAllLocationsOfTypeDefinition => "Find type",
                     ListAllLocations
@@ -474,18 +527,15 @@ impl Editor {
                     r.text(12, y + 5, name, pop, false);
                 }
             }
-            if q.cmd == ViewJumpListWithLister {
+            if matches!(
+                q.cmd,
+                ViewJumpListWithLister | WordCompleteDropDown | SnippetLister
+            ) {
                 let height = (h / 2).clamp(1, 420);
                 let visible = (height / 28).max(1) as usize;
                 let start = (q.selected + 1).saturating_sub(visible);
                 r.rect(Rect::new(0, footer - height, w, height), bar);
-                for (i, (_, line)) in self
-                    .jump_choices(&q.input)
-                    .iter()
-                    .enumerate()
-                    .skip(start)
-                    .take(visible)
-                {
+                for (i, (_, line)) in self.choices(q).iter().enumerate().skip(start).take(visible) {
                     let y = footer - height + (i - start) as i32 * 28;
                     if q.selected == i {
                         r.rounded(Rect::new(0, y, w, 28), select, list_radius);

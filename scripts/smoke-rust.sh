@@ -36,7 +36,7 @@ done
 export SWAYSOCK="${sockets[0]}" WAYLAND_DISPLAY="${displays[0]##*/}"
 printf 'line\r\n' > "$work/left.txt"
 start() {
-    (cd "$work" && exec "$exe" "$work/left.txt" "$work/right.txt") > "$work/editor.log" 2>&1 &
+    (cd "$work" && exec "$exe" "${1:-$work/left.txt}" "$work/right.txt") > "$work/editor.log" 2>&1 &
     editor=$!
     for _ in {1..100}; do
         kill -0 "$editor"
@@ -251,3 +251,11 @@ quit
 printf 'top\nfirstneedle\nlast\n' | cmp - "$work/left.txt"
 printf 'another secondneedle\n' | cmp - "$work/right.txt"
 echo "PASS: search across buffers and follow jumps after an edit"
+
+printf 'mode = "5ed";\n' > "$work/config/5ed/config.5ed"
+printf 'void f(){\nint alpha;\nint al\n}\n' > "$work/sample.cpp"
+start "$work/sample.cpp"
+"$keys" ctrl+space ctrl+Page_Down ctrl+Tab ctrl+g type:3 Return End Tab ctrl+s
+quit
+printf 'void f(){\n    int alpha;\n    int alpha\n}\n' | cmp - "$work/sample.cpp"
+echo "PASS: C++ keymap, range indentation and word completion"

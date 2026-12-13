@@ -13,17 +13,28 @@ pub struct Symbol {
     pub name: Vec<u8>,
     pub offset: usize,
 }
+#[derive(Debug)]
+pub struct Nest {
+    pub open: usize,
+    pub close: Option<usize>,
+    pub brace: bool,
+    parent: Option<usize>,
+}
 #[derive(Default)]
 pub struct Index {
     pub tokens: Vec<Token>,
     pub symbols: Vec<Symbol>,
     pub declarations: Vec<Symbol>,
+    pub nests: Vec<Nest>,
 }
 
 impl Index {
     pub fn parse(src: &[u8]) -> Self {
         let tokens = Lexer::new(src).collect::<Vec<_>>();
         let mut symbols = vec![];
+        let mut nests = Vec::new();
+        let mut enclosing = None;
+        let mut pending = vec![];
         let mut declarations = vec![];
         let mut typedef = None;
         let mut braces = 0usize;
@@ -51,6 +62,33 @@ impl Index {
                 ));
             }
             if !t.preprocessor {
+                match t.kind {
+                    BraceOp | ParenOp | BrackOp => {
+                        let i = nests.len();
+                        nests.push(Nest {
+                            open: t.at,
+                            close: None,
+                            brace: t.kind == BraceOp,
+                            parent: enclosing,
+                        });
+                        enclosing = Some(i);
+                        pending.push(t.kind)
+                    }
+                    BraceCl | ParenCl | BrackCl
+                        if matches!(
+                            (pending.last(), t.kind),
+                            (Some(BraceOp), BraceCl)
+                                | (Some(ParenOp), ParenCl)
+                                | (Some(BrackOp), BrackCl)
+                        ) =>
+                    {
+                        let current = &mut nests[enclosing.unwrap()];
+                        current.close = Some(t.at);
+                        enclosing = current.parent;
+                        pending.pop();
+                    }
+                    _ => (),
+                }
                 match t.kind {
                     Typedef => typedef = Some(braces),
                     ParenOp => {
@@ -98,7 +136,21 @@ impl Index {
             tokens,
             symbols,
             declarations,
+            nests,
         }
+    }
+    pub fn enclosing(&self, pos: usize) -> impl Iterator<Item = &Nest> {
+        let mut i = self.nests.partition_point(|n| n.open <= pos).checked_sub(1);
+        std::iter::from_fn(move || {
+            while let Some(id) = i {
+                let nest = &self.nests[id];
+                i = nest.parent;
+                if nest.close.is_some_and(|end| end >= pos) {
+                    return Some(nest);
+                }
+            }
+            None
+        })
     }
     pub fn at(&self, pos: usize) -> Option<Token> {
         let i = self.tokens.partition_point(|t| t.end <= pos);
@@ -146,4 +198,17 @@ fn declarations_are_not_definitions() {
     let names: Vec<&[u8]> = index.symbols.iter().map(|s| s.name.as_slice()).collect();
     assert_eq!(names, [&b"A"[..], b"Point", b"h"]);
     assert_eq!(index.at(8).unwrap().kind, Identifier);
+}
+
+#[test]
+fn nested_pairs_exclude_literals_macros_and_comments() {
+    let src = b"#define OPEN {\nvoid g(){ outer(inner(\"(\"), /* ] */ 2); }";
+    let index = Index::parse(src);
+    let pos = src.iter().position(|c| *c == b'"').unwrap();
+    let kinds = index
+        .enclosing(pos)
+        .map(|n| src[n.open])
+        .collect::<Vec<_>>();
+    assert_eq!(kinds, b"(({");
+    assert_eq!(index.enclosing(src.len()).count(), 0);
 }
