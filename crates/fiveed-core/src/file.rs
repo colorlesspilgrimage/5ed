@@ -186,9 +186,15 @@ impl Document {
         let parent = target
             .parent()
             .ok_or_else(|| io::Error::other("missing parent"))?;
-        let mut tmp = tempfile::Builder::new()
-            .prefix(".5ed-save.")
-            .tempfile_in(parent)?;
+        let mut builder = tempfile::Builder::new();
+        builder.prefix(".5ed-save.");
+        if current.is_none() {
+            // A new file gets the mode that open(2) would give it under the
+            // umask, not the private mode of a temporary file. An existing
+            // file's owner, mode and access list are copied below.
+            builder.permissions(Permissions::from_mode(0o666));
+        }
+        let mut tmp = builder.tempfile_in(parent)?;
         tmp.write_all(&self.buffer.storage[..self.buffer.gap.start])?;
         tmp.write_all(&self.buffer.storage[self.buffer.gap.end..])?;
         if let Some(expected) = current {
@@ -213,6 +219,12 @@ impl Document {
         }
         self.disk = Some(new);
         self.buffer.saved = self.buffer.state;
+        // Make the new directory entry durable as well as the contents. The
+        // file is already replaced, so a failure here cannot be reported as
+        // a failed save.
+        if let Ok(dir) = File::open(parent) {
+            let _ = dir.sync_all();
+        }
         Ok(())
     }
 }
