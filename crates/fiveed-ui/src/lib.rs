@@ -10,6 +10,7 @@ mod git;
 mod layout;
 mod macros;
 mod replace;
+mod themes;
 use Command::*;
 use fiveed_config::{Bindings, COMMANDS, Command, Config, SHIFT};
 use fiveed_core::{Buffer, Document, Edit, View};
@@ -102,6 +103,7 @@ pub struct Editor {
     replace: Option<replace::Replace>,
     bindings: Bindings,
     theme: Config,
+    themes: themes::Themes,
     message: String,
     pub quit: bool,
     numbers: bool,
@@ -155,6 +157,7 @@ impl Editor {
             replace: None,
             bindings,
             theme,
+            themes: Default::default(),
             message: String::new(),
             quit: false,
             notepad: cfg.string("mode") == Some("notepad-like"),
@@ -214,7 +217,7 @@ impl Editor {
         &self.file().doc.buffer
     }
     pub fn poll(&mut self) -> bool {
-        let mut changed = false;
+        let mut changed = self.refresh_theme();
         if self.reload {
             for (file, f) in self.files.iter_mut().enumerate() {
                 let before = f.doc.buffer.revision();
@@ -401,8 +404,9 @@ impl Editor {
                     q.selected = 0
                 }
                 "Down" => {
-                    let count = if matches!(q.cmd, InteractiveSwitchBuffer | InteractiveKillBuffer)
-                    {
+                    let count = if q.cmd == ThemeLister {
+                        self.themes.choices(&q.input).count()
+                    } else if matches!(q.cmd, InteractiveSwitchBuffer | InteractiveKillBuffer) {
                         self.buffer_choices(&q).len()
                     } else if q.cmd == AgentOpen {
                         self.agents
@@ -506,6 +510,7 @@ impl Editor {
         let id = self.panes[p].file;
         let f = &mut self.files[id];
         match q.cmd {
+            ThemeLister => return self.choose_theme(&q),
             AgentOpen => {
                 let (idx, _) = self
                     .agents
@@ -621,6 +626,11 @@ impl Editor {
     }
     fn execute(&mut self, cmd: Command) -> io::Result<()> {
         match cmd {
+            ThemeLister
+            | ClearAllThemes
+            | LoadThemesDefaultFolder
+            | LoadThemesHotDirectory
+            | LoadThemeCurrentBuffer => return self.theme_action(cmd),
             SetModeToNotepadLike | SetModeToOriginal => {
                 self.notepad = cmd == SetModeToNotepadLike;
                 for file in &mut self.files {

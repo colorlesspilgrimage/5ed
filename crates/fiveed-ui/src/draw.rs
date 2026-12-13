@@ -13,9 +13,10 @@ fn keep_visible(top: &mut usize, pos: usize, size: usize) {
 }
 impl Editor {
     pub fn draw(&mut self, r: &mut Renderer, w: i32, h: i32) {
-        r.begin(w, h);
-        let screen = r.clip;
+        self.prepare_theme(r);
         let back = self.theme.number("defcolor_back").unwrap_or(0xff0d1215);
+        r.begin(w, h, back);
+        let screen = r.clip;
         let bar = self.theme.number("defcolor_bar").unwrap_or(0xff151d21);
         let margin = self.theme.number("defcolor_margin").unwrap_or(0xff2a373c);
         let ink = self
@@ -28,6 +29,24 @@ impl Editor {
             .unwrap_or(0xff71868c);
         let selected_ink = self.theme.number("defcolor_at_highlight").unwrap_or(ink);
         let accent = self.theme.number("defcolor_base").unwrap_or(0xffffb454);
+        let cursor_color = self.theme.color("defcolor_cursor", 0).unwrap_or(accent);
+        let mark_color = self.theme.color("defcolor_mark", 0).unwrap_or(accent);
+        let at_cursor = self.theme.color("defcolor_at_cursor", 0).unwrap_or(back);
+        let shape = self.theme.number("style_cursor_shape").unwrap_or(0).min(2);
+        let thickness = self
+            .theme
+            .number("style_cursor_width")
+            .unwrap_or(2)
+            .clamp(1, 8) as i32;
+        let style = |name: &str, default: u32| {
+            self.theme
+                .number(&format!("style_{name}"))
+                .or_else(|| self.build.settings.number(name))
+                .unwrap_or(default)
+        };
+        let rounding = r.cell * style("cursor_roundness", 0).min(100) as i32 / 100;
+        let stroke = (style("mark_thickness", 1).min(16) as i32).min(r.cell / 2);
+        let list_radius = 28 * style("list_roundness", 0).min(100) as i32 / 100;
         let pop = self.theme.number("defcolor_pop1").unwrap_or(0xff62e5b2);
         let select = self
             .theme
@@ -213,13 +232,37 @@ impl Editor {
                             r.rect(Rect::new(left, y, r.cell, r.height), select)
                         }
                         if cursor && active {
-                            r.rect(Rect::new(left, y, 2, r.height), accent)
+                            r.rect(Rect::new(left, y, 2, r.height), cursor_color)
+                        }
+                    } else if cursor && active {
+                        match shape {
+                            1 => r.rect(Rect::new(left, y, thickness, r.height), cursor_color),
+                            2 => r.rect(
+                                Rect::new(left, y + r.height - thickness, r.cell, thickness),
+                                cursor_color,
+                            ),
+                            _ => r.rounded(
+                                Rect::new(left, y, r.cell, r.height),
+                                cursor_color,
+                                rounding,
+                            ),
                         }
                     } else if cursor || v.mark == Some(pos) {
-                        r.rect(Rect::new(left, y, r.cell, r.height), accent);
-                        if !active || !cursor {
-                            r.rect(Rect::new(left + 1, y + 1, r.cell - 2, r.height - 2), back)
-                        }
+                        r.rounded(
+                            Rect::new(left, y, r.cell, r.height),
+                            if cursor { cursor_color } else { mark_color },
+                            rounding,
+                        );
+                        r.rounded(
+                            Rect::new(
+                                left + stroke,
+                                y + stroke,
+                                r.cell - 2 * stroke,
+                                r.height - 2 * stroke,
+                            ),
+                            back,
+                            rounding - stroke,
+                        );
                     } else if selected {
                         r.rect(Rect::new(left, y, r.cell, r.height), select)
                     }
@@ -253,8 +296,8 @@ impl Editor {
                             glyph,
                             if self.notepad && selected {
                                 selected_ink
-                            } else if active && cursor && !self.notepad {
-                                back
+                            } else if active && cursor && !self.notepad && shape == 0 {
+                                at_cursor
                             } else {
                                 foreground
                             },
@@ -316,7 +359,7 @@ impl Editor {
                     project.root.join("project.5ed").display()
                 );
                 r.text(10, footer + 10, &msg, accent, false);
-                r.flush();
+                r.finish();
                 return;
             }
             if q.cmd == KillBuffer {
@@ -332,7 +375,7 @@ impl Editor {
                     accent,
                     false,
                 );
-                r.flush();
+                r.finish();
                 return;
             }
             let replace_label;
@@ -352,6 +395,7 @@ impl Editor {
                     SaveToQuery => "Save as new file",
                     CommandLister => "Run command",
                     ProjectCommandLister => "Project command",
+                    ThemeLister => "Switch theme",
                     AgentOpen => "Run agent",
                     ExecuteAnyCli if self.build.shell_out.is_some() => "Shell command",
                     ExecuteAnyCli => "Output buffer",
@@ -404,9 +448,49 @@ impl Editor {
                 {
                     let y = footer - height + (i - start) as i32 * 28;
                     if q.selected == i {
-                        r.rect(Rect::new(0, y, w, 28), select);
+                        r.rounded(Rect::new(0, y, w, 28), select, list_radius);
                     }
                     r.text(12, y + 5, name, pop, false);
+                }
+            }
+            if q.cmd == ThemeLister {
+                let height = (h / 2).clamp(1, 420);
+                let visible = (height / 28).max(1) as usize;
+                let start = (q.selected + 1).saturating_sub(visible);
+                r.rect(Rect::new(0, footer - height, w, height), bar);
+                for (i, (name, (_, theme))) in self
+                    .themes
+                    .choices(&q.input)
+                    .enumerate()
+                    .skip(start)
+                    .take(visible)
+                {
+                    let y = footer - height + (i - start) as i32 * 28;
+                    if q.selected == i {
+                        r.rounded(Rect::new(0, y, w, 28), select, list_radius);
+                        r.text(9, y + 5, ">", accent, false);
+                    }
+                    r.text(30, y + 5, name, ink, false);
+                    if *name == self.themes.current {
+                        r.text(300, y + 5, "ACTIVE", pop, true);
+                    }
+                    for (j, key) in [
+                        "defcolor_back",
+                        "defcolor_text_default",
+                        "defcolor_base",
+                        "defcolor_pop1",
+                        "defcolor_keyword",
+                        "defcolor_str_constant",
+                        "defcolor_comment",
+                    ]
+                    .iter()
+                    .enumerate()
+                    {
+                        r.rect(
+                            Rect::new(w - 215 + j as i32 * 28, y + 5, 24, 18),
+                            theme.number(key).unwrap_or(ink),
+                        );
+                    }
                 }
             }
             if q.cmd == CommandLister {
@@ -421,7 +505,7 @@ impl Editor {
                 {
                     let y = footer - height + (i - start) as i32 * 28;
                     if q.selected == i {
-                        r.rect(Rect::new(0, y, w, 28), select);
+                        r.rounded(Rect::new(0, y, w, 28), select, list_radius);
                     }
                     r.text(12, y + 5, e.name, pop, false);
                     r.text(360, y + 5, e.description, ink, true);
@@ -457,6 +541,6 @@ impl Editor {
         if let Some(g) = self.git.as_mut().filter(|g| g.focus) {
             g.draw(r, w, h, &self.theme)
         }
-        r.flush();
+        r.finish();
     }
 }

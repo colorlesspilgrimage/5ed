@@ -20,8 +20,8 @@ The development binary reads the shipped assets from the checkout when they are 
 | Baseline | Frozen C++ revision, reference screenshots, fixtures and benchmark workload | Paired results from the final Rust build |
 | Core | Byte gap buffer, incremental line starts, grouped edits, independent views, undo, redo, reload, atomic replacement and save conflicts | Complete layout, history and file behavior scenarios |
 | Configuration | Parse trees for shipped settings, project, bindings and themes, command metadata and keymaps | Complete diagnostics, fallback settings, bindings and command behavior |
-| Platform | Native Wayland, EGL, OpenGL 3.3, text input, mouse positioning, FreeType glyph atlas, Wayland text clipboard | Clipboard timeouts and collection mode, scaling, decorations and shader interface |
-| UI | Nested panes, notepad-like mode, Command Deck colors, file and status bars, prompts, command list, word and line editing, query replace and keyboard macros | Resizing split boundaries, wrapping, menus, themes, animation and remaining commands |
+| Platform | Native Wayland, EGL, OpenGL 3.3, text input, mouse positioning, FreeType glyph atlas, Wayland text clipboard | Clipboard timeouts and collection mode, scaling, decorations and full shader compatibility checks |
+| UI | Nested panes, notepad-like mode, theme selection, live reload, UI and post shaders, file and status bars, prompts, command list, word and line editing, query replace and keyboard macros | Resizing split boundaries, wrapping, menus, remaining theme styles, cursor animation and remaining commands |
 | Syntax | C/C++ lexer with all 15 reference digests, asynchronous highlighting and basic jump navigation | Full code index, indentation and navigation parity |
 | Projects | Project discovery, matching, command approval, F keys, builds, command output and compiler jumps | Project rewriting, sticky jumps, deeper host execution and process lifecycle checks |
 | Terminal | Linux PTYs, session selection, VT screen, scrollback, key routing, follow replay and shutdown | Terminal fixture parity, mouse reporting, tracking newly created files and multi-session layout |
@@ -40,6 +40,10 @@ Use Ctrl+U to record editor input, Ctrl+Shift+U to finish and Alt+U to replay. R
 Use Ctrl+I to filter open buffers and Alt+\ to return to the previous buffer in the current pane. Ctrl+K selects a buffer to close. Ctrl+Shift+K closes the current file. A dirty buffer needs confirmation before its edits are discarded.
 
 The desktop clipboard is read on paste. Ctrl+Shift+V in the editor cycles the previous paste through recent clipboard text. The history keeps up to 64 entries and 16 MiB, always retaining the latest entry. A clipboard owner that never supplies data can still stall a paste. Collection mode and paste indentation remain to be ported.
+
+## Themes
+
+Use `Alt+X` and `theme_lister` to filter loaded themes and inspect color swatches. The first matching theme in the user, data and shipped directories wins. The active theme and its adjacent `ui.frag` and `post.frag` are watched for changes. An invalid theme keeps the previous colors. A shader that fails to compile falls back to the standard renderer for its pass. Diagnostics go to `*messages*`. The development build reads regular theme and shader files up to 4 MiB each. Only load trusted shader sources.
 
 ## Projects and builds
 
@@ -71,7 +75,7 @@ cmake --build build --target wl_keys
 scripts/smoke-rust.sh target/release/5ed-rs build/wl_keys
 ```
 
-The smoke test needs Sway, wl-clipboard and a working software OpenGL driver. It runs under a private home directory. The config tests compare parse trees with the existing golden files. The lexer test reproduces the C++ test's chunk schedule, edge inputs and 150,000 seeded inputs. Review intentional changes to shared fixtures against both implementations.
+The smoke test needs Sway, wl-clipboard, grim and a working software OpenGL driver. It runs under a private home directory. The config tests compare parse trees with the existing golden files. The lexer test reproduces the C++ test's chunk schedule, edge inputs and 150,000 seeded inputs. Review intentional changes to shared fixtures against both implementations.
 
 Run `scripts/bench-reference.sh <release-build-dir> <output.tsv>` in a full Git checkout. The script extracts the original input files from the revision in `tests/reference/revision` into a temporary directory. The harness expects a binary named `5ed`, a `wl_keys` helper and the frame log format selected by `FIVEED_BENCH`. The included C++ measurements are the medians of five development runs on software GL. Recompute them with `scripts/bench-median.py run{1..5}.tsv`. The code-tree workload never reached idle in the 120-second window on this machine, so its settle time is excluded. Revisit that measurement on the release host. For cutover, use five fresh paired runs on identical hardware. Compare median startup, large-file open, p95 editing and scrolling latency, search, replacement, peak RSS and Git latency within 10%. Require at least 90% terminal throughput and no sustained idle CPU or memory growth.
 

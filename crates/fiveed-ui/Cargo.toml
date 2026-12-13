@@ -14,3 +14,6 @@ fiveed-syntax = {path="../fiveed-syntax"}
 fiveed-project = { path = "../fiveed-project" }
 fiveed-terminal = { path = "../fiveed-terminal" }
 fiveed-git = { path = "../fiveed-git" }
+
+[dev-dependencies]
+tempfile = "3"

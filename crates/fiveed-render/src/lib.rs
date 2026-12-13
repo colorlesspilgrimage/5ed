@@ -1,4 +1,5 @@
 //! Batched solid rectangles and FreeType glyphs using one grayscale atlas.
+mod theme;
 use freetype::{Face, Library, face::LoadFlag};
 use glow::{self as gl, HasContext};
 use std::{collections::HashMap, path::Path};
@@ -6,25 +7,24 @@ use std::{collections::HashMap, path::Path};
 const SIZE: i32 = 2048;
 const VERTEX: &str = r#"#version 330 core
 layout(location=0) in vec2 pos;
-layout(location=1) in vec2 uv;
+layout(location=1) in vec2 tex;
 layout(location=2) in vec4 color;
+layout(location=3) in vec3 extent;
 uniform vec2 screen;
-out vec4 tint;
-out vec2 coord;
+smooth out vec4 fragment_color;
+smooth out vec3 uvw;
+smooth out vec2 xy;
+smooth out vec2 adjusted_half_dim;
+smooth out float half_thickness;
 void main(){
     gl_Position=vec4(pos/screen*vec2(2,-2)+vec2(-1,1),0,1);
-    tint=color;
-    coord=uv;
+    fragment_color=color;
+    uvw=vec3(tex,extent.z);
+    xy=pos;
+    adjusted_half_dim=extent.xy-vec2(extent.z);
+    half_thickness=max(extent.x,extent.y);
 }"#;
-const FRAGMENT: &str = r#"#version 330 core
-in vec4 tint;
-in vec2 coord;
-uniform sampler2D atlas;
-out vec4 result;
-void main(){
-    result=vec4(tint.rgb,tint.a*texture(atlas,coord).r);
-}"#;
-
+const FRAGMENT: &str = include_str!("../../../ship_files/shaders/ui.frag");
 #[derive(Clone, Copy)]
 struct Glyph {
     uv: [i32; 2],
@@ -49,6 +49,10 @@ pub struct Renderer {
     gl: gl::Context,
     fonts: [Face; 2],
     program: gl::Program,
+    custom: Option<gl::Program>,
+    post: Option<theme::Post>,
+    seconds: f32,
+    last: std::time::Instant,
     vao: gl::VertexArray,
     vbo: gl::Buffer,
     atlas: gl::Texture,
@@ -85,57 +89,33 @@ impl Renderer {
         // SAFETY: the caller keeps the Wayland GL context current for this renderer.
         // Vertex attributes refer to interleaved f32 values in our bound VBO.
         unsafe {
-            let program = gl.create_program()?;
-            for (ty, src) in [(gl::VERTEX_SHADER, VERTEX), (gl::FRAGMENT_SHADER, FRAGMENT)] {
-                let shader = gl.create_shader(ty)?;
-                gl.shader_source(shader, src);
-                gl.compile_shader(shader);
-                if !gl.get_shader_compile_status(shader) {
-                    return Err(gl.get_shader_info_log(shader));
-                }
-                gl.attach_shader(program, shader);
-                gl.delete_shader(shader);
-            }
-            gl.link_program(program);
-            if !gl.get_program_link_status(program) {
-                return Err(gl.get_program_info_log(program));
-            }
+            let program = theme::link(&gl, VERTEX, FRAGMENT)?;
             gl.use_program(Some(program));
             let vao = gl.create_vertex_array()?;
             let vbo = gl.create_buffer()?;
             gl.bind_vertex_array(Some(vao));
             gl.bind_buffer(gl::ARRAY_BUFFER, Some(vbo));
-            for (index, count, offset) in [(0, 2, 0), (1, 2, 8), (2, 4, 16)] {
+            for (index, count, offset) in [(0, 2, 0), (1, 2, 8), (2, 4, 16), (3, 3, 32)] {
                 gl.enable_vertex_attrib_array(index);
-                gl.vertex_attrib_pointer_f32(index, count, gl::FLOAT, false, 32, offset);
+                gl.vertex_attrib_pointer_f32(index, count, gl::FLOAT, false, 44, offset);
             }
             let atlas = gl.create_texture()?;
-            gl.bind_texture(gl::TEXTURE_2D, Some(atlas));
+            gl.bind_texture(gl::TEXTURE_2D_ARRAY, Some(atlas));
             for attr in [gl::TEXTURE_MIN_FILTER, gl::TEXTURE_MAG_FILTER] {
-                gl.tex_parameter_i32(gl::TEXTURE_2D, attr, gl::NEAREST as i32)
+                gl.tex_parameter_i32(gl::TEXTURE_2D_ARRAY, attr, gl::NEAREST as i32)
             }
             gl.pixel_store_i32(gl::UNPACK_ALIGNMENT, 1);
-            gl.tex_image_2d(
-                gl::TEXTURE_2D,
+            gl.tex_image_3d(
+                gl::TEXTURE_2D_ARRAY,
                 0,
                 gl::R8 as i32,
                 SIZE,
                 SIZE,
+                1,
                 0,
                 gl::RED,
                 gl::UNSIGNED_BYTE,
                 gl::PixelUnpackData::Slice(None),
-            );
-            gl.tex_sub_image_2d(
-                gl::TEXTURE_2D,
-                0,
-                0,
-                0,
-                1,
-                1,
-                gl::RED,
-                gl::UNSIGNED_BYTE,
-                gl::PixelUnpackData::Slice(Some(&[255])),
             );
             gl.enable(gl::BLEND);
             gl.blend_func(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA);
@@ -143,6 +123,10 @@ impl Renderer {
                 gl,
                 fonts,
                 program,
+                custom: None,
+                post: None,
+                seconds: 0.,
+                last: std::time::Instant::now(),
                 vao,
                 vbo,
                 atlas,
@@ -155,12 +139,28 @@ impl Renderer {
             })
         }
     }
-    pub fn begin(&mut self, w: i32, h: i32) {
+    pub fn begin(&mut self, w: i32, h: i32, background: u32) {
+        if let Some(post) = &mut self.post
+            && !post.bind(&self.gl, w, h)
+        {
+            self.post.take().unwrap().destroy(&self.gl)
+        }
+        let now = std::time::Instant::now();
+        self.seconds += (now - self.last).as_secs_f32().min(0.25);
+        self.last = now;
+        let program = self.custom.unwrap_or(self.program);
         self.clip = Rect::new(0, 0, w, h);
         // SAFETY: program and viewport belong to the active context.
         unsafe {
             self.gl.viewport(0, 0, w, h);
-            let screen = self.gl.get_uniform_location(self.program, "screen");
+            self.gl.use_program(Some(program));
+            let uniform = |name| self.gl.get_uniform_location(program, name);
+            self.gl
+                .uniform_1_f32(uniform("time").as_ref(), self.seconds);
+            let [_, r, g, b] = background.to_be_bytes().map(|v| v as f32 / 255.);
+            self.gl
+                .uniform_3_f32(uniform("background_color").as_ref(), r, g, b);
+            let screen = uniform("screen");
             self.gl.uniform_2_f32(screen.as_ref(), w as f32, h as f32);
             self.gl.clear(gl::COLOR_BUFFER_BIT);
         }
@@ -200,13 +200,15 @@ impl Renderer {
             // SAFETY: one byte per pixel, pitch equals width, and the rectangle
             // fits within the allocated atlas. GL copies before returning.
             unsafe {
-                self.gl.tex_sub_image_2d(
-                    gl::TEXTURE_2D,
+                self.gl.tex_sub_image_3d(
+                    gl::TEXTURE_2D_ARRAY,
                     0,
                     x,
                     y,
+                    0,
                     w,
                     h,
+                    1,
                     gl::RED,
                     gl::UNSIGNED_BYTE,
                     gl::PixelUnpackData::Slice(Some(bitmap.buffer())),
@@ -217,7 +219,7 @@ impl Renderer {
         self.glyphs.insert((index, c), glyph);
         Some(glyph)
     }
-    fn quad(&mut self, r: Rect, uv: Option<[i32; 2]>, color: u32) {
+    fn quad(&mut self, r: Rect, uv: Option<[i32; 2]>, color: u32, radius: f32) {
         let left = r.x.max(self.clip.x);
         let top = r.y.max(self.clip.y);
         let right = (r.x + r.w).min(self.clip.x + self.clip.w);
@@ -234,23 +236,27 @@ impl Renderer {
             (right, top),
             (right, bottom),
         ] {
-            let (u, v) = uv.map_or((0.5, 0.5), |[u, v]| {
-                ((x - r.x + u) as f32, (y - r.y + v) as f32)
-            });
-            self.vertices.extend_from_slice(&[
-                x as f32,
-                y as f32,
-                u / SIZE as f32,
-                v / SIZE as f32,
-                red,
-                g,
-                b,
-                a,
-            ]);
+            let (u, v, dx, dy) = if let Some([u, v]) = uv {
+                (
+                    (x - r.x + u) as f32 / SIZE as f32,
+                    (y - r.y + v) as f32 / SIZE as f32,
+                    0.,
+                    0.,
+                )
+            } else {
+                let dx = r.w as f32 * 0.5;
+                let dy = r.h as f32 * 0.5;
+                (r.x as f32 + dx, r.y as f32 + dy, dx, dy)
+            };
+            self.vertices
+                .extend_from_slice(&[x as f32, y as f32, u, v, red, g, b, a, dx, dy, radius]);
         }
     }
     pub fn rect(&mut self, r: Rect, color: u32) {
-        self.quad(r, None, color)
+        self.quad(r, None, color, 0.)
+    }
+    pub fn rounded(&mut self, r: Rect, color: u32, radius: i32) {
+        self.quad(r, None, color, radius.min(r.w.min(r.h) / 2).max(0) as f32)
     }
     pub fn text(&mut self, mut x: i32, y: i32, text: &str, color: u32, ui: bool) -> i32 {
         let index = usize::from(ui);
@@ -269,6 +275,7 @@ impl Renderer {
                     ),
                     Some(g.uv),
                     color,
+                    0.,
                 );
                 x += if ui { g.advance } else { self.cell };
             }
@@ -276,7 +283,7 @@ impl Renderer {
         x
     }
     pub fn flush(&mut self) {
-        // SAFETY: one vertex per 8 floats, no indices or client memory retained.
+        // SAFETY: one vertex per 11 floats, no indices or client memory retained.
         unsafe {
             self.gl.buffer_data_u8_slice(
                 gl::ARRAY_BUFFER,
@@ -284,7 +291,7 @@ impl Renderer {
                 gl::STREAM_DRAW,
             );
             self.gl
-                .draw_arrays(gl::TRIANGLES, 0, (self.vertices.len() / 8) as i32);
+                .draw_arrays(gl::TRIANGLES, 0, (self.vertices.len() / 11) as i32);
         }
         self.vertices.clear();
     }
@@ -293,6 +300,12 @@ impl Drop for Renderer {
     fn drop(&mut self) {
         // SAFETY: the app drops its renderer before dropping the display.
         unsafe {
+            if let Some(p) = self.post.take() {
+                p.destroy(&self.gl)
+            }
+            if let Some(p) = self.custom.take() {
+                self.gl.delete_program(p)
+            }
             self.gl.delete_texture(self.atlas);
             self.gl.delete_buffer(self.vbo);
             self.gl.delete_vertex_array(self.vao);
