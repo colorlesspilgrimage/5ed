@@ -1,12 +1,13 @@
 #![forbid(unsafe_code)]
 use process::Runner;
+pub use process::Running;
 use std::{
     ffi::{OsStr, OsString},
     io::{self, Error},
     os::unix::ffi::{OsStrExt, OsStringExt},
     path::{Path, PathBuf},
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, TryRecvError},
     },
@@ -42,6 +43,10 @@ impl Change {
     }
     pub fn fully_staged(&self) -> bool {
         self.staged() && self.status[1] == b' '
+    }
+    /// Unmerged: both sides changed it (U in either column, AA or DD).
+    pub fn conflicted(&self) -> bool {
+        self.status.contains(&b'U') || matches!(&self.status, b"AA" | b"DD")
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -496,6 +501,7 @@ impl Preview {
 pub struct Task<T> {
     rx: Receiver<io::Result<T>>,
     cancel: Arc<AtomicBool>,
+    running: Arc<Mutex<Option<Running>>>,
 }
 impl<T: Send + 'static> Task<T> {
     fn start(
@@ -504,11 +510,32 @@ impl<T: Send + 'static> Task<T> {
     ) -> Self {
         let (tx, rx) = mpsc::sync_channel(1);
         let cancel = Arc::new(AtomicBool::new(false));
-        let runner = Runner(cancel.clone());
+        let running = Arc::new(Mutex::new(None));
+        let runner = Runner {
+            cancel: cancel.clone(),
+            running: running.clone(),
+        };
         std::thread::spawn(move || {
             let _ = tx.send(f(&mut Repository { root, runner }));
         });
-        Self { rx, cancel }
+        Self {
+            rx,
+            cancel,
+            running,
+        }
+    }
+    /// The write command running now, or the last one the task ran.
+    pub fn running(&self) -> Option<Running> {
+        self.running.lock().ok()?.clone()
+    }
+    /// Stop the task if what runs now may be stopped (a read or a network
+    /// write); the result is then an error that says "Cancelled".
+    pub fn cancel(&self) -> bool {
+        let stoppable = self.running().is_none_or(|r| r.cancellable);
+        if stoppable {
+            self.cancel.store(true, Ordering::Release)
+        }
+        stoppable
     }
     pub fn poll(&self) -> Option<io::Result<T>> {
         match self.rx.try_recv() {
