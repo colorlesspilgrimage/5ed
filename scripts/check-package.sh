@@ -3,10 +3,10 @@ set -uo pipefail
 
 usage() {
     echo "usage: scripts/check-package.sh [--editor cpp|rust] [--install] <5ed .deb, .rpm or .tar.gz>" >&2
-    echo "       FIVEED_EDITOR=rust selects the Rust editor too. The default is cpp." >&2
+    echo "       FIVEED_EDITOR=cpp selects the legacy C++ editor too. The default is rust." >&2
     exit 2
 }
-editor=${FIVEED_EDITOR:-cpp}
+editor=${FIVEED_EDITOR:-rust}
 install=0
 while [ $# -gt 0 ]; do
     case $1 in
@@ -36,7 +36,7 @@ package=$(cd -- "$(dirname -- "$1")" && pwd)/$(basename -- "$1")
 root=$(cd -- "$(dirname -- "$0")/.." && pwd)
 app_id=$(sed -n 's/^#define APP_ID "\(.*\)"$/\1/p' "$root/src/base/5ed_version.h")
 # $version is what --version prints and what the tarball directory uses. $pkg_version is the
-# deb and rpm metadata form: the Rust workspace version 2.0.0-dev becomes 2.0.0~dev there.
+# deb and rpm metadata form: a Rust pre-release version such as 2.0.0-dev becomes 2.0.0~dev there.
 if [ "$editor" = rust ]; then
     version=$(sed -n 's/^version = "\([0-9][0-9.]*\(-[0-9A-Za-z.]*\)\{0,1\}\)"$/\1/p' "$root/Cargo.toml" | head -n 1)
 else

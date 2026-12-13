@@ -38,7 +38,7 @@ if ! ROOT=$(cd -- "$1" && pwd); then
     exit 1
 fi
 
-cmake -S "$ROOT" -B "$2" -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++
+cmake -S "$ROOT" -B "$2" -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++ -DFIVEED_EDITOR=cpp
 
 if [ -L "$2" ]; then
     echo "FAIL: build dir symlink"

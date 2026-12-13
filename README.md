@@ -30,6 +30,6 @@ A keyboard-driven code editor for Linux with split panes, built-in Git, and term
 
 ## Install
 
-5ed runs on Linux (x86-64) with Wayland. [GitHub Releases](https://github.com/colorlesspilgrimage/5ed/releases/latest) has DEB, RPM, Flatpak, and standalone tarball downloads. See [Getting started](docs/getting-started.md) for install instructions or [build from source](docs/getting-started.md#build).
+5ed runs on Linux (x86-64) with Wayland. [GitHub Releases](https://github.com/colorlesspilgrimage/5ed/releases/latest) has DEB, RPM, Flatpak, and standalone tarball downloads. See [Getting started](docs/getting-started.md) for install instructions or [build from source](docs/getting-started.md#build) with Cargo. 5ed 2.0 is written in Rust. The legacy C++ editor, whose last release is 1.1.0, still builds with CMake, as [Getting started](docs/getting-started.md#legacy-c-build) describes.
 
 5ed is an [MIT-licensed](LICENSE) fork of [4coder](https://github.com/4coder-archive/4coder) by Allen Webster, with contributions to 4coder from Casey Muratori, Alex “insofaras” Baines, Yuval Dolev, and Ryan Fleury.

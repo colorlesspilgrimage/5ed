@@ -44,8 +44,8 @@ foreach(old_library 5ed_app custom_5ed)
 endforeach()
 
 option(FIVEED_GUI "Build the 5ed executable (needs Wayland, EGL, xkbcommon, FreeType)" ON)
-set(FIVEED_EDITOR cpp CACHE STRING "Editor to install and package: cpp (default) or rust")
-set_property(CACHE FIVEED_EDITOR PROPERTY STRINGS cpp rust)
+set(FIVEED_EDITOR rust CACHE STRING "Editor to build, install and package: rust (default) or cpp (the legacy C++ editor)")
+set_property(CACHE FIVEED_EDITOR PROPERTY STRINGS rust cpp)
 if(NOT FIVEED_EDITOR STREQUAL cpp AND NOT FIVEED_EDITOR STREQUAL rust)
     message(FATAL_ERROR "FIVEED_EDITOR must be cpp or rust, not '${FIVEED_EDITOR}'")
 endif()
@@ -159,7 +159,7 @@ target_compile_definitions(5ed PRIVATE FIVEED_WAYLAND_ICON=${FIVEED_WL_HAVE_ICON
 target_link_libraries(5ed PRIVATE 5ed_common 5ed_wayland_protocols
     PkgConfig::FIVEED_WL OpenGL::OpenGL Freetype::Freetype m)
 if(FIVEED_EDITOR STREQUAL rust)
-    # The Rust editor is packaged instead, so a package build does not compile this one.
+    # The Rust editor is built and packaged instead, so the default build does not compile this one.
     set_target_properties(5ed PROPERTIES EXCLUDE_FROM_ALL ON)
 endif()
 endif()
@@ -258,7 +258,7 @@ if(FIVEED_GUI)
     set(CPACK_RPM_PACKAGE_AUTOREQ yes)
     set(CPACK_RPM_PACKAGE_AUTOPROV no)
     if(FIVEED_EDITOR STREQUAL rust)
-        # Debian and RPM sort 2.0.0~dev before 2.0.0, so a dev version keeps its meaning.
+        # Debian and RPM sort 2.0.0~dev before 2.0.0, so a pre-release version keeps its meaning.
         string(REPLACE "-" "~" CPACK_PACKAGE_VERSION "${FIVEED_RUST_VERSION}")
         # The Rust editor opens these with dlopen, so shlibdeps and rpm cannot see them.
         # It needs no libwayland-cursor or libOpenGL: it reads cursor themes itself and loads GL through EGL.

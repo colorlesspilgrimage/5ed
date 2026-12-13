@@ -1,22 +1,41 @@
+# The Flatpak of the Rust editor. The legacy C++ editor has the same application id in
+# io.github.colorlesspilgrimage.FiveEd.cpp.yml, so install one or the other.
+#
+# The build has no network. cargo-sources.json lists every crate in Cargo.lock
+# with its checksum, and flatpak-builder downloads them before the build.
+# After a change to Cargo.lock run scripts/update-flatpak-cargo-sources.sh.
 id: io.github.colorlesspilgrimage.FiveEd
 runtime: org.freedesktop.Platform
 runtime-version: '25.08'
 sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
 command: 5ed
 finish-args:
   - --socket=wayland
   - --device=dri
   - --filesystem=host
   - --talk-name=org.freedesktop.Flatpak
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin
 modules:
   - name: 5ed
     buildsystem: cmake-ninja
     config-opts:
       - -DCMAKE_BUILD_TYPE=Release
+      - -DFIVEED_EDITOR=rust
+    build-options:
+      env:
+        # Cargo reads cargo/config from here. It replaces crates.io with the
+        # vendored copy in cargo/vendor, both made from cargo-sources.json.
+        CARGO_HOME: /run/build/5ed/cargo
+        CARGO_NET_OFFLINE: 'true'
     sources:
       - type: dir
         path: ../..
         skip:
           - build
           - dist
+          - target
           - .flatpak-builder
+      - cargo-sources.json

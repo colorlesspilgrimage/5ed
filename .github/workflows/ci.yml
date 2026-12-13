@@ -33,7 +33,7 @@ jobs:
         run: g++ --version && cmake --version
 
       - name: Configure
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=${{ matrix.build_type }}
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} -DFIVEED_EDITOR=cpp
 
       - name: Build
         run: |
@@ -67,7 +67,7 @@ jobs:
             xkb-data weston sway wtype wl-clipboard python3
 
       - name: Configure
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DFIVEED_SANITIZE=ON
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DFIVEED_SANITIZE=ON -DFIVEED_EDITOR=cpp
 
       - name: Build
         run: |

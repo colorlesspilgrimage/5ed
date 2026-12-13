@@ -6,7 +6,7 @@ Items are roughly in the order intended. Each should leave the tree building and
 
 ## How to build and test
 
-    cmake -S . -B build                      # Debug by default; -DCMAKE_BUILD_TYPE=Release for -O3 with IPO
+    cmake -S . -B build -DFIVEED_EDITOR=cpp  # the C++ editor; Debug by default; -DCMAKE_BUILD_TYPE=Release for -O3 with IPO
     cmake --build build -j
     cmake --build build --target build-tests # the test programs are not built by default
     ctest --test-dir build --output-on-failure

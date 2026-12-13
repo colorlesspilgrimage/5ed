@@ -1,0 +1,26 @@
+# The Flatpak of the legacy C++ editor. The Rust editor has the same application id in
+# io.github.colorlesspilgrimage.FiveEd.yml, so install one or the other.
+id: io.github.colorlesspilgrimage.FiveEd
+runtime: org.freedesktop.Platform
+runtime-version: '25.08'
+sdk: org.freedesktop.Sdk
+command: 5ed
+finish-args:
+  - --socket=wayland
+  - --device=dri
+  - --filesystem=host
+  - --talk-name=org.freedesktop.Flatpak
+modules:
+  - name: 5ed
+    buildsystem: cmake-ninja
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DFIVEED_EDITOR=cpp
+    sources:
+      - type: dir
+        path: ../..
+        skip:
+          - build
+          - dist
+          - target
+          - .flatpak-builder
