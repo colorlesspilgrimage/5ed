@@ -769,6 +769,8 @@ fn file_zoom_is_independent_and_pointer_hits_use_pane_metrics() {
     e.run(ToggleFpsMeter).unwrap();
     assert!(e.animation_period(std::time::Duration::ZERO).is_none());
 }
+mod session;
+
 #[test]
 fn deck_labels() {
     assert_eq!(super::deck::counts(1, 1), "1 PANEL · 1 FILE");

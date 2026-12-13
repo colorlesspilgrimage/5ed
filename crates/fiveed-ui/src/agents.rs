@@ -148,7 +148,7 @@ impl Editor {
             .iter()
             .filter(|t| t.status.is_none())
             .count();
-        let budget = Duration::from_millis(12) / running.max(1) as u32;
+        let budget = Duration::from_millis(6) / running.max(1) as u32;
         for (term, pane) in self.agents.sessions.iter_mut().zip(&self.agents.panes) {
             match term.poll_for(budget) {
                 Ok(dirty) => changed |= dirty && pane.is_some(),

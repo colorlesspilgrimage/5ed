@@ -354,8 +354,11 @@ impl Editor {
             f.pending = None;
             if f.doc.buffer.revision() == id.revision {
                 f.indexed = Some(id.revision);
-                f.syntax = index;
+                let old = std::mem::replace(&mut f.syntax, index);
+                self.worker.retire(old);
                 changed |= self.panes.iter().any(|p| p.file == file);
+            } else {
+                self.worker.retire(index)
             }
         }
         self.indexing = false;
@@ -368,10 +371,9 @@ impl Editor {
             } else if f.code && f.indexed != Some(revision) {
                 self.indexing = true;
                 let ticket = self.next_job;
-                if !self.worker.submit(
-                    Snapshot { ticket, revision },
-                    f.doc.buffer.bytes().into_owned(),
-                ) {
+                let mut bytes = self.worker.spare();
+                f.doc.buffer.copy_to(&mut bytes);
+                if !self.worker.submit(Snapshot { ticket, revision }, bytes) {
                     break;
                 }
                 f.pending = Some(ticket);

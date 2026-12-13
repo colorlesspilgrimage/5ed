@@ -1,4 +1,5 @@
 //! Batched solid rectangles and FreeType glyphs using one grayscale atlas.
+#![deny(clippy::undocumented_unsafe_blocks)]
 mod theme;
 use freetype::{Face, Library, face::LoadFlag};
 use glow::{self as gl, HasContext};
@@ -275,7 +276,16 @@ impl Renderer {
         let slot = font.glyph();
         let bitmap = slot.bitmap();
         let (w, h) = (bitmap.width(), bitmap.rows());
-        if w >= SIZE || h >= SIZE || w < 0 || h < 0 || bitmap.pitch() != w {
+        // Only 8-bit coverage can be copied as R8. A one pixel wide mono or
+        // LCD bitmap could otherwise pass the pitch check with other data.
+        let gray = matches!(bitmap.pixel_mode(), Ok(freetype::bitmap::PixelMode::Gray));
+        if (w > 0 && h > 0 && !gray)
+            || w >= SIZE
+            || h >= SIZE
+            || w < 0
+            || h < 0
+            || bitmap.pitch() != w
+        {
             return None;
         }
         let [mut x, mut y, mut row] = self.pen;
@@ -297,9 +307,14 @@ impl Renderer {
             advance: ((slot.advance().x + 32) / 64) as i32,
         };
         if w * h > 0 {
-            // SAFETY: one byte per pixel, pitch equals width, and the rectangle
-            // fits within the allocated atlas. GL copies before returning.
+            // SAFETY: 8-bit gray, so one byte per pixel; the pitch equals the
+            // width, so the buffer holds exactly w * h bytes; and the rectangle
+            // fits within the allocated atlas. UNPACK_ALIGNMENT is 1 and no
+            // unpack buffer is bound, so GL copies from this slice before
+            // returning. Bind the atlas again so the upload never depends on
+            // what another pass left bound.
             unsafe {
+                self.gl.bind_texture(gl::TEXTURE_2D_ARRAY, Some(self.atlas));
                 self.gl.tex_sub_image_3d(
                     gl::TEXTURE_2D_ARRAY,
                     0,
@@ -457,15 +472,21 @@ impl Renderer {
         }
     }
     pub fn flush(&mut self) {
-        // SAFETY: one vertex per 11 floats, no indices or client memory retained.
+        if self.vertices.is_empty() {
+            return;
+        }
+        let count = i32::try_from(self.vertices.len() / 12).unwrap_or(i32::MAX);
+        // SAFETY: the bound VAO reads 12 floats per vertex from the VBO, which
+        // this call fills with exactly `count` vertices. GL copies the data, so
+        // no client memory is retained after the call.
         unsafe {
             self.gl.buffer_data_u8_slice(
                 gl::ARRAY_BUFFER,
                 bytemuck::cast_slice(&self.vertices),
                 gl::STREAM_DRAW,
             );
-            self.gl
-                .draw_arrays(gl::TRIANGLES, 0, (self.vertices.len() / 12) as i32);
+            self.gl.bind_vertex_array(Some(self.vao));
+            self.gl.draw_arrays(gl::TRIANGLES, 0, count);
         }
         self.vertices.clear();
     }
@@ -510,7 +531,9 @@ impl Font {
 }
 impl Drop for Renderer {
     fn drop(&mut self) {
-        // SAFETY: the app drops its renderer before dropping the display.
+        // SAFETY: `fiveed_app::Frame` declares the renderer before the display,
+        // so these objects are deleted while the context is still current and
+        // its window, surface and Wayland connection are alive.
         unsafe {
             if let Some(p) = self.post.take() {
                 p.destroy(&self.gl)

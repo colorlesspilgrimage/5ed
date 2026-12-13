@@ -45,6 +45,10 @@ pub(super) fn link(gl: &gl::Context, vertex: &str, fragment: &str) -> Result<gl:
 
 pub(super) struct Post {
     program: gl::Program,
+    // The fullscreen triangle uses gl_VertexID only. Drawing it with the
+    // renderer's VAO would leave attributes enabled over a VBO that may hold
+    // fewer than three vertices, which is an out of bounds fetch.
+    empty: gl::VertexArray,
     target: gl::Framebuffer,
     frame: gl::Texture,
     size: (i32, i32),
@@ -61,6 +65,11 @@ impl Post {
                 gl.delete_framebuffer(target);
                 gl.delete_program(program)
             })?;
+            let empty = gl.create_vertex_array().inspect_err(|_| {
+                gl.delete_texture(frame);
+                gl.delete_framebuffer(target);
+                gl.delete_program(program)
+            })?;
             gl.bind_texture(gl::TEXTURE_2D, Some(frame));
             for (attr, value) in [
                 (gl::TEXTURE_MIN_FILTER, gl::LINEAR),
@@ -73,6 +82,7 @@ impl Post {
             gl.bind_texture(gl::TEXTURE_2D, None);
             Ok(Self {
                 program,
+                empty,
                 target,
                 frame,
                 size: (0, 0),
@@ -80,6 +90,9 @@ impl Post {
         }
     }
     pub(super) fn bind(&mut self, gl: &gl::Context, w: i32, h: i32) -> bool {
+        // A zero sized attachment is incomplete. Keep the pass for the next
+        // real size instead of dropping it while the window is minimized.
+        let (w, h) = (w.max(1), h.max(1));
         // SAFETY: the attachment is allocated without client memory. Only a
         // complete framebuffer can be used to draw the first pass.
         unsafe {
@@ -114,11 +127,13 @@ impl Post {
         }
         true
     }
-    fn present(&self, gl: &gl::Context, seconds: f32) {
-        // SAFETY: the fullscreen triangle uses only gl_VertexID and a live
-        // texture. Detach the framebuffer before sampling that texture.
+    fn present(&self, gl: &gl::Context, seconds: f32, vao: gl::VertexArray) {
+        // SAFETY: the fullscreen triangle uses only gl_VertexID, drawn with a
+        // VAO that has no enabled attributes, and a live texture. Detach the
+        // framebuffer before sampling that texture.
         unsafe {
             gl.bind_framebuffer(gl::FRAMEBUFFER, None);
+            gl.bind_vertex_array(Some(self.empty));
             gl.disable(gl::BLEND);
             gl.use_program(Some(self.program));
             gl.bind_texture(gl::TEXTURE_2D, Some(self.frame));
@@ -132,12 +147,14 @@ impl Post {
             );
             gl.draw_arrays(gl::TRIANGLES, 0, 3);
             gl.bind_texture(gl::TEXTURE_2D, None);
+            gl.bind_vertex_array(Some(vao));
             gl.enable(gl::BLEND)
         }
     }
     pub(super) fn destroy(self, gl: &gl::Context) {
-        // SAFETY: the post pass exclusively owns all three objects.
+        // SAFETY: the post pass exclusively owns all four objects.
         unsafe {
+            gl.delete_vertex_array(self.empty);
             gl.delete_framebuffer(self.target);
             gl.delete_texture(self.frame);
             gl.delete_program(self.program)
@@ -172,7 +189,7 @@ impl Renderer {
     pub fn finish(&mut self) {
         self.flush();
         if let Some(post) = &self.post {
-            post.present(&self.gl, self.seconds)
+            post.present(&self.gl, self.seconds, self.vao)
         }
     }
     /// After `finish`, draw over the whole surface (`w` by `h` logical pixels) with the

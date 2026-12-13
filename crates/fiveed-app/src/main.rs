@@ -26,6 +26,8 @@ use winit::{
 };
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
+// Fields drop in order: the renderer deletes its GL objects while the
+// display's context, surface and window are still alive. Keep this order.
 struct Frame {
     renderer: Renderer,
     display: Display,
