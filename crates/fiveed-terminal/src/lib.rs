@@ -1,6 +1,6 @@
 //! A Linux pseudo-terminal with a bounded input queue and scrollback.
 #![forbid(unsafe_code)]
-use fiveed_config::{ALT, CONTROL, Config, SHIFT, Value};
+use fiveed_config::{Config, Value};
 use rustix::{
     fs::{OFlags, fcntl_setfl},
     process::{Pid, Signal, kill_process_group},
@@ -15,7 +15,8 @@ use std::{
     process::{Child, Command, ExitStatus},
     time::{Duration, Instant},
 };
-pub use vt100::{Color, Screen};
+mod emulator;
+pub use emulator::{Cell, Color, Emulator, Mouse, char_width, line_text, word_range};
 
 #[derive(Debug)]
 pub struct Agent {
@@ -108,7 +109,8 @@ impl Agent {
         Ok(Terminal {
             child,
             master: master.into(),
-            parser: vt100::Parser::new(rows, cols, 5000),
+            parser: Emulator::new(rows, cols, 5000),
+            offset: 0,
             pending: VecDeque::new(),
             status: None,
             last_activity: None,
@@ -133,7 +135,9 @@ fn winsize(rows: u16, cols: u16) -> Winsize {
 pub struct Terminal {
     child: Child,
     master: File,
-    parser: vt100::Parser,
+    parser: Emulator,
+    /// Lines scrolled back from the live screen.
+    offset: usize,
     pending: VecDeque<u8>,
     pub status: Option<ExitStatus>,
     pub last_activity: Option<Instant>,
@@ -141,20 +145,23 @@ pub struct Terminal {
     pub cwd: PathBuf,
 }
 impl Terminal {
-    pub fn screen(&self) -> &Screen {
-        self.parser.screen()
+    pub fn screen(&self) -> &Emulator {
+        &self.parser
+    }
+    /// Lines scrolled back from the live screen.
+    pub fn scrollback(&self) -> usize {
+        self.offset.min(self.parser.scrollback_count())
     }
     pub fn resize(&mut self, rows: u16, cols: u16) -> io::Result<()> {
         let (rows, cols) = dimensions(rows, cols);
-        if self.screen().size() != (rows, cols) {
+        if self.parser.size() != (rows, cols) {
             tcsetwinsize(&self.master, winsize(rows, cols))?;
-            self.parser.screen_mut().set_size(rows, cols)
+            self.parser.resize(rows, cols)
         }
         Ok(())
     }
     pub fn scroll(&mut self, lines: isize) {
-        let offset = self.screen().scrollback().saturating_add_signed(lines);
-        self.parser.screen_mut().set_scrollback(offset)
+        self.offset = self.scrollback().saturating_add_signed(lines)
     }
     fn send(&mut self, bytes: &[u8]) -> io::Result<()> {
         if self.status.is_some() {
@@ -163,7 +170,7 @@ impl Terminal {
         if self.pending.len() + bytes.len() > 1024 * 1024 {
             return Err(io::Error::other("Terminal input queue full"));
         }
-        self.parser.screen_mut().set_scrollback(0);
+        self.offset = 0;
         self.pending.extend(bytes);
         self.flush()
     }
@@ -182,22 +189,35 @@ impl Terminal {
         Ok(())
     }
     pub fn paste(&mut self, bytes: &[u8]) -> io::Result<()> {
-        if self.screen().bracketed_paste() {
-            let mut data = b"\x1b[200~".to_vec();
+        if let Some((begin, end)) = self.parser.paste_markers() {
+            let mut data = begin.to_vec();
             data.extend(bytes.iter().copied().filter(|&b| b != 27));
-            data.extend_from_slice(b"\x1b[201~");
+            data.extend_from_slice(end);
             self.send(&data)
         } else {
             self.send(bytes)
         }
     }
     pub fn input(&mut self, key: &str, mods: u8, text: Option<&str>) -> io::Result<()> {
-        let data = encode(key, mods, text, self.screen().application_cursor());
+        let data = self.parser.encode_key(key, mods, text);
         if data.is_empty() {
             Ok(())
         } else {
             self.send(&data)
         }
+    }
+    /// Report a mouse event at a cell when the program asked for the mouse.
+    /// Returns false when it did not, so the pane can use the event itself.
+    pub fn mouse(&mut self, kind: Mouse, button: Option<u8>, mods: u8, col: i32, row: i32) -> io::Result<bool> {
+        let data = self.parser.encode_mouse(kind, button, mods, col, row);
+        if !data.is_empty() {
+            if self.status.is_some() {
+                return Ok(true);
+            }
+            self.pending.extend(data);
+            self.flush()?
+        }
+        Ok(self.parser.mouse_mode() != 0)
     }
     pub fn poll(&mut self) -> io::Result<bool> {
         self.poll_for(Duration::from_millis(12))
@@ -218,6 +238,11 @@ impl Terminal {
                 Ok(0) => break,
                 Ok(n) => {
                     self.parser.process(&bytes[..n]);
+                    // Status replies queue behind the user's input.
+                    let reply = self.parser.take_reply();
+                    if self.pending.len() + reply.len() <= 1024 * 1024 {
+                        self.pending.extend(reply)
+                    }
                     count += n;
                 }
                 // Linux returns EIO once all slave descriptors have closed.
@@ -259,96 +284,6 @@ impl Drop for Terminal {
     }
 }
 
-fn encode(key: &str, mods: u8, text: Option<&str>, application: bool) -> Vec<u8> {
-    let selector = 1
-        + u8::from(mods & SHIFT != 0)
-        + 2 * u8::from(mods & ALT != 0)
-        + 4 * u8::from(mods & CONTROL != 0);
-    let suffix = match key {
-        "Up" => "A",
-        "Down" => "B",
-        "Right" => "C",
-        "Left" => "D",
-        "Home" => "H",
-        "End" => "F",
-        "F1" => "P",
-        "F2" => "Q",
-        "F3" => "R",
-        "F4" => "S",
-        _ => "",
-    };
-    if !suffix.is_empty() {
-        let prefix = if selector > 1 {
-            format!("\x1b[1;{selector}")
-        } else if application || key.starts_with('F') {
-            "\x1bO".into()
-        } else {
-            "\x1b[".into()
-        };
-        return format!("{prefix}{suffix}").into_bytes();
-    }
-    let code = match key {
-        "Insert" => 2,
-        "Delete" => 3,
-        "PageUp" => 5,
-        "PageDown" => 6,
-        "F5" => 15,
-        "F6" => 17,
-        "F7" => 18,
-        "F8" => 19,
-        "F9" => 20,
-        "F10" => 21,
-        "F11" => 23,
-        "F12" => 24,
-        "F13" => 25,
-        "F14" => 26,
-        "F15" => 28,
-        "F16" => 29,
-        "F17" => 31,
-        "F18" => 32,
-        "F19" => 33,
-        "F20" => 34,
-        _ => 0,
-    };
-    if code != 0 {
-        let param = if selector > 1 {
-            format!(";{selector}")
-        } else {
-            String::new()
-        };
-        return format!("\x1b[{code}{param}~").into_bytes();
-    }
-    let mut out = vec![];
-    if mods & ALT != 0 {
-        out.push(27)
-    }
-    match key {
-        "Return" => out.push(b'\r'),
-        "Escape" => out.push(27),
-        "Backspace" => out.push(127),
-        "Tab" if mods & SHIFT != 0 => out.extend_from_slice(b"\x1b[Z"),
-        "Tab" => out.push(b'\t'),
-        "Space" if mods & CONTROL != 0 => out.push(0),
-        _ if mods & CONTROL != 0 && key.len() == 1 && key.as_bytes()[0].is_ascii_uppercase() => {
-            out.push(key.as_bytes()[0] & 31)
-        }
-        _ => {
-            if let Some(text) = text {
-                out.extend_from_slice(text.as_bytes())
-            }
-        }
-    }
-    out
-}
-
-#[test]
-fn terminal_keys() {
-    assert_eq!(encode("C", CONTROL, None, false), [3]);
-    assert_eq!(encode("Left", 0, None, true), b"\x1bOD");
-    assert_eq!(encode("F6", ALT, None, false), b"\x1b[17;3~");
-    assert_eq!(encode("Down", SHIFT | CONTROL, None, false), b"\x1b[1;6B");
-}
-
 #[test]
 fn interactive_session_has_tty_size_env_and_color() {
     let conf=Config::parse(r#"agents={.shell={.command="/bin/sh",.args={"-c","test -t 0 && test -t 1 && stty size && echo $TERM:$HELLO && read response && printf '\\033[31m%s' \"$response\""},.env={.HELLO="ok"}}};"#).unwrap();
@@ -369,7 +304,7 @@ fn interactive_session_has_tty_size_env_and_color() {
     assert!(content.contains("xterm-256color:ok"), "{content}");
     assert!(content.ends_with("works"), "{content}");
     let row = term.screen().cursor_position().0;
-    assert_eq!(term.screen().cell(row, 0).unwrap().fgcolor(), Color::Idx(1));
+    assert_eq!(term.screen().view_line(row as usize, 0)[0].fgcolor(), Color::Idx(1));
 }
 
 #[test]
