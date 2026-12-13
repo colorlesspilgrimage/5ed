@@ -105,3 +105,50 @@ fn merged_output_exit_code_and_null_stdin() {
     fs::set_permissions(&script, fs::Permissions::from_mode(0o777)).unwrap();
     assert!(build.spawn().is_err());
 }
+
+#[test]
+fn reprint_refuses_untrusted_and_changed_files() {
+    use std::os::unix::fs::MetadataExt;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let path = root.join("project.5ed");
+    fs::write(&path, PROJECT).unwrap();
+    let mut p = Project::load(root, &Config::default()).unwrap();
+    let text = p.reprint().unwrap();
+    assert!(text.starts_with("version(2);\nproject_name = \"demo\";\n"));
+    assert!(text.contains(".sam = {\n.F1 = \"test\",\n},"));
+    fs::write(&path, &text).unwrap();
+    assert!(p.reprint().is_err());
+    p.rewritten(text.clone());
+    assert_eq!(p.reprint().unwrap(), text);
+    p.approve();
+    assert!(p.command("build").is_ok());
+
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o666)).unwrap();
+    let err = p.reprint().unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::PermissionDenied);
+    assert_eq!(
+        err.to_string(),
+        format!(
+            "Not rewriting {}: other users can change it.",
+            path.display()
+        )
+    );
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+
+    // Root can give a link to another user, as an attacker's link would be.
+    if fs::metadata(root).unwrap().uid() == 0 {
+        let victim = root.join("victim");
+        fs::write(&victim, &text).unwrap();
+        fs::remove_file(&path).unwrap();
+        symlink(&victim, &path).unwrap();
+        std::os::unix::fs::lchown(&path, Some(4242), Some(4242)).unwrap();
+        assert_eq!(
+            p.reprint().unwrap_err().to_string(),
+            format!(
+                "Not rewriting {}: it is a link owned by another user.",
+                path.display()
+            )
+        );
+    }
+}

@@ -15,6 +15,8 @@ pub(super) struct Builds {
     pub previous_shell: Option<Build>,
     follow: bool,
     job: Option<Job>,
+    /// Replaced or abandoned commands that are still ending.
+    stopping: Vec<Job>,
     scanned: usize,
 }
 impl Builds {
@@ -32,13 +34,22 @@ impl Builds {
             previous_shell: None,
             follow: false,
             job: None,
+            stopping: vec![],
             scanned: 0,
         }
     }
 }
 impl Editor {
     pub fn building(&self) -> bool {
-        self.build.job.is_some()
+        self.build.job.is_some() || !self.build.stopping.is_empty()
+    }
+    /// Stop the running command without blocking: SIGTERM now and SIGKILL
+    /// from `poll_build` if it outlives the grace period.
+    fn stop_build(&mut self) {
+        if let Some(mut job) = self.build.job.take() {
+            job.stop();
+            self.build.stopping.push(job);
+        }
     }
     pub fn load_project(&mut self, from: &Path) -> io::Result<()> {
         self.build.pending = None;
@@ -50,6 +61,43 @@ impl Editor {
         }
         self.message = format!("Loaded {}", project.name);
         self.build.project = Some(project);
+        Ok(())
+    }
+    /// Rewrite project.5ed in the latest project-file version through its
+    /// buffer, so an open copy stays in sync and the change can be undone.
+    /// Saving follows your own link to the real file.
+    pub(super) fn reprint_project(&mut self) -> io::Result<()> {
+        let project = self
+            .build
+            .project
+            .as_ref()
+            .ok_or_else(|| io::Error::other("Load a project first"))?;
+        let (path, text) = (project.path(), project.reprint()?);
+        self.open(&path, None)?;
+        let path = std::path::absolute(&path)?;
+        let f = self
+            .files
+            .iter_mut()
+            .find(|f| f.doc.path() == Some(&path))
+            .ok_or_else(|| io::Error::other("Could not open the project file"))?;
+        if f.doc.buffer.bytes() != text.as_bytes() {
+            let range = 0..f.doc.buffer.len();
+            f.doc
+                .buffer
+                .edit(
+                    &[Edit {
+                        range,
+                        text: text.as_bytes(),
+                    }],
+                    &mut f.views,
+                )
+                .map_err(io::Error::other)?;
+            f.doc.save()?;
+        }
+        self.message = format!("Reprinted {}", path.display());
+        if let Some(project) = self.build.project.as_mut() {
+            project.rewritten(text)
+        }
         Ok(())
     }
     pub(super) fn save_all(&mut self) -> io::Result<()> {
@@ -124,6 +172,10 @@ impl Editor {
             self.save_all()?
         }
         let job = spec.spawn()?;
+        if self.build.job.is_some() {
+            self.stop_build();
+            self.message = "Stopped the previous command".into();
+        }
         let id = self
             .files
             .iter()
@@ -151,6 +203,11 @@ impl Editor {
         Ok(())
     }
     pub fn poll_build(&mut self) -> bool {
+        let mut discard = vec![];
+        self.build.stopping.retain_mut(|job| {
+            discard.clear();
+            !matches!(job.poll(&mut discard), Ok(Some(_)) | Err(_))
+        });
         let Some(job) = self.build.job.as_mut() else {
             return false;
         };
@@ -176,8 +233,8 @@ impl Editor {
         // Bound the in-memory log and line index. A process may keep
         // producing output long after its build panel is hidden.
         if b.len() + text.len() > 64 * 1024 * 1024 || b.line_count() > 1_000_000 {
-            self.build.status = "Stopped at build log limit".into();
-            self.build.job = None;
+            self.build.status = "STOPPED at build log limit".into();
+            self.stop_build();
             return true;
         }
         b.append_output(&text);
@@ -202,5 +259,47 @@ impl Editor {
         }
         self.build.scanned = end;
         true
+    }
+}
+
+#[cfg(test)]
+mod lifecycle {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_new_command_stops_the_running_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut e = Editor::new(
+            &Config::default(),
+            Bindings::default(),
+            Config::default(),
+            "",
+        );
+        let marker = dir.path().join("first-ended");
+        let first = format!(
+            "trap 'touch {}; exit 143' TERM; echo ready; sleep 30 & wait",
+            marker.display()
+        );
+        e.start(Build::shell(dir.path(), &first, "*out*")).unwrap();
+        let start = Instant::now();
+        while e.files[e.build.output.unwrap()].doc.buffer.is_empty() {
+            e.poll_build();
+            assert!(start.elapsed() < Duration::from_secs(3));
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        e.start(Build::shell(dir.path(), "printf second", "*out*"))
+            .unwrap();
+        assert_eq!(e.message, "Stopped the previous command");
+        let start = Instant::now();
+        while e.building() {
+            e.poll_build();
+            assert!(start.elapsed() < Duration::from_secs(3));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(marker.exists(), "the first command never saw SIGTERM");
+        assert_eq!(e.build.status, "PASSED");
+        let out = &e.files[e.build.output.unwrap()];
+        assert_eq!(out.doc.buffer.bytes().as_ref(), b"second");
     }
 }
