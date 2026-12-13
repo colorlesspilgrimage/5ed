@@ -75,6 +75,15 @@ fn drain(stream: &mut impl Read, bytes: &mut Vec<u8>, limit: usize) -> io::Resul
         }
     }
 }
+/// The `flatpak-spawn --env=NAME=VALUE` argument for one variable.
+pub(crate) fn flatpak_env(name: &OsStr, value: &OsStr) -> OsString {
+    let mut arg = OsString::from("--env=");
+    arg.push(name);
+    arg.push("=");
+    arg.push(value);
+    arg
+}
+
 impl Runner {
     pub fn run(
         &self,
@@ -117,14 +126,35 @@ impl Runner {
         } else {
             16 << 20
         };
-        let mut cmd = if Path::new("/.flatpak-info").exists()
-            && std::env::var_os("FIVEED_HOST_COMMANDS").as_deref() != Some("0".as_ref())
-        {
+        let mut vars: Vec<(OsString, OsString)> = [
+            ("LC_ALL", "C"),
+            ("GIT_EDITOR", "true"),
+            ("GIT_SEQUENCE_EDITOR", "true"),
+            ("GIT_MERGE_AUTOEDIT", "no"),
+            ("GIT_PAGER", "cat"),
+            ("GIT_TERMINAL_PROMPT", "0"),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.into(), v.into()))
+        .collect();
+        if !write {
+            vars.push(("GIT_OPTIONAL_LOCKS".into(), "0".into()));
+        }
+        vars.extend(env.iter().map(|(k, v)| ((*k).into(), (*v).to_owned())));
+        let flatpak = Path::new("/.flatpak-info").exists()
+            && std::env::var_os("FIVEED_HOST_COMMANDS").as_deref() != Some("0".as_ref());
+        let mut cmd = if flatpak {
+            // The host command does not inherit this process's environment,
+            // so every variable travels as an `--env=` argument.
             let mut c = Command::new("flatpak-spawn");
-            c.args(["--host", "--watch-bus", "--", "git"]);
+            c.args(["--host", "--watch-bus"]);
+            c.args(vars.iter().map(|(k, v)| flatpak_env(k, v)));
+            c.args(["--", "git"]);
             c
         } else {
-            Command::new("git")
+            let mut c = Command::new("git");
+            c.envs(vars.iter().map(|(k, v)| (k, v)));
+            c
         };
         cmd.current_dir(dir)
             .process_group(0)
@@ -136,18 +166,8 @@ impl Runner {
                 "color.ui=false",
             ])
             .args(args)
-            .env("LC_ALL", "C")
-            .env("GIT_EDITOR", "true")
-            .env("GIT_SEQUENCE_EDITOR", "true")
-            .env("GIT_MERGE_AUTOEDIT", "no")
-            .env("GIT_PAGER", "cat")
-            .env("GIT_TERMINAL_PROMPT", "0")
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        if !write {
-            cmd.env("GIT_OPTIONAL_LOCKS", "0");
-        }
-        cmd.envs(env.iter().copied());
         if let Some(data) = input {
             let mut file = tempfile::tempfile()?;
             file.write_all(data)?;
@@ -202,5 +222,17 @@ impl Runner {
             }
             thread::sleep(Duration::from_millis(4));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::flatpak_env;
+    use std::ffi::OsStr;
+
+    #[test]
+    fn flatpak_env_is_one_argument() {
+        let arg = flatpak_env(OsStr::new("GIT_EDITOR"), OsStr::new("a b=c\n--host"));
+        assert_eq!(arg, OsStr::new("--env=GIT_EDITOR=a b=c\n--host"));
     }
 }
