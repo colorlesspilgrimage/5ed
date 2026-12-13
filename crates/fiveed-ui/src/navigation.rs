@@ -1,0 +1,357 @@
+use super::*;
+use fiveed_core::Anchor;
+use fiveed_project::{Diagnostic, Severity};
+use fiveed_syntax::index::SymbolKind;
+use std::path::PathBuf;
+
+const MAX_RESULTS: usize = 50_000;
+#[derive(Default)]
+pub(super) struct List {
+    pub hits: Vec<Hit>,
+    current: Option<usize>,
+}
+#[derive(Clone)]
+pub(super) struct Hit {
+    row: usize,
+    pub target: Option<usize>,
+    pub anchor: Option<Anchor>,
+    path: Option<PathBuf>,
+    line: usize,
+    col: usize,
+    sub: bool,
+    pub severity: Severity,
+}
+impl Hit {
+    fn attach(&mut self, files: &mut [File], tab: usize) {
+        if self.anchor.is_some() {
+            return;
+        }
+        let Some(path) = self.path.as_deref() else {
+            return;
+        };
+        if let Some((id, f)) = files
+            .iter_mut()
+            .enumerate()
+            .find(|(_, f)| f.doc.path() == Some(path))
+        {
+            let b = &mut f.doc.buffer;
+            let at = position(b, self.line.min(b.line_count() - 1), self.col, tab);
+            self.target = Some(id);
+            self.anchor = Some(b.anchor(at));
+        }
+    }
+    pub(super) fn diagnostic(row: usize, d: Diagnostic, files: &mut [File], tab: usize) -> Self {
+        let mut hit = Self {
+            row,
+            target: None,
+            anchor: None,
+            path: Some(d.path),
+            line: d.line - 1,
+            col: d.column - 1,
+            sub: d.sub,
+            severity: d.severity,
+        };
+        hit.attach(files, tab);
+        hit
+    }
+}
+
+fn word(c: u8) -> bool {
+    c.is_ascii_alphanumeric() || c == b'_' || c >= 128
+}
+
+fn locations(f: &File, cmd: Command, query: &[u8], limit: usize) -> Vec<(usize, &'static str)> {
+    let mut matches = Vec::new();
+    let functions = matches!(
+        cmd,
+        ListAllFunctionsAllBuffers
+            | ListAllFunctionsCurrentBuffer
+            | ListAllFunctionsCurrentBufferLister
+            | ListAllFunctionsAllBuffersLister
+    );
+    let types = matches!(
+        cmd,
+        ListAllLocationsOfTypeDefinition | ListAllLocationsOfTypeDefinitionOfIdentifier
+    );
+    let b = &f.doc.buffer;
+    if functions || types || cmd == JumpToDefinition {
+        if !f.code {
+            return matches;
+        }
+        let parsed;
+        let index = if f.indexed == Some(b.revision()) {
+            &f.syntax
+        } else {
+            parsed = Index::parse(&b.bytes());
+            &parsed
+        };
+        for symbol in index.symbols.iter().chain(&index.declarations) {
+            if matches.len() >= limit {
+                break;
+            }
+            let kind = match symbol.kind {
+                SymbolKind::Function if !types => "function",
+                SymbolKind::Declaration if functions => "declaration",
+                SymbolKind::Type if !functions && (!types || symbol.name == query) => "type",
+                SymbolKind::Macro if cmd == JumpToDefinition => "macro",
+                _ => continue,
+            };
+            matches.push((symbol.offset, kind))
+        }
+        matches.sort_by_key(|&(at, _)| at);
+    } else if !query.is_empty() {
+        let substring = matches!(
+            cmd,
+            ListAllSubstringLocations | ListAllSubstringLocationsCaseInsensitive
+        );
+        let folded = matches!(
+            cmd,
+            ListAllLocationsCaseInsensitive
+                | ListAllSubstringLocationsCaseInsensitive
+                | ListAllLocationsOfIdentifierCaseInsensitive
+                | ListAllLocationsOfSelectionCaseInsensitive
+        );
+        let data = b.bytes();
+        for (pos, slice) in data.windows(query.len()).enumerate() {
+            if matches.len() >= limit {
+                break;
+            }
+            if !(if folded {
+                slice.eq_ignore_ascii_case(query)
+            } else {
+                slice == query
+            }) {
+                continue;
+            }
+            if !substring
+                && ((pos > 0 && word(data[pos - 1]))
+                    || data.get(pos + query.len()).is_some_and(|&c| word(c)))
+            {
+                continue;
+            }
+            matches.push((pos, ""));
+        }
+    }
+    matches
+}
+
+impl Editor {
+    pub(super) fn collect_locations(
+        &mut self,
+        cmd: Command,
+        input: Option<&str>,
+    ) -> io::Result<()> {
+        let f = self.file();
+        let query = match cmd {
+            ListAllLocationsOfIdentifier
+            | ListAllLocationsOfIdentifierCaseInsensitive
+            | ListAllLocationsOfTypeDefinitionOfIdentifier => {
+                f.doc.buffer.slice(f.identifier(self.active)).into_owned()
+            }
+            ListAllLocationsOfSelection | ListAllLocationsOfSelectionCaseInsensitive => {
+                let range = f.views[self.active]
+                    .selection()
+                    .ok_or_else(|| io::Error::other("Select some text first"))?;
+                f.doc.buffer.slice(range).into_owned()
+            }
+            _ => input.unwrap_or("").as_bytes().to_vec(),
+        };
+        let local = matches!(
+            cmd,
+            ListAllFunctionsCurrentBuffer | ListAllFunctionsCurrentBufferLister
+        );
+        let defs = local
+            || matches!(
+                cmd,
+                ListAllFunctionsAllBuffers | ListAllFunctionsAllBuffersLister | JumpToDefinition
+            );
+        let picker = matches!(
+            cmd,
+            ListAllFunctionsCurrentBufferLister
+                | ListAllFunctionsAllBuffersLister
+                | JumpToDefinition
+        );
+        if query.is_empty() && !defs {
+            return Err(io::Error::other("No search text"));
+        }
+        let label = if defs { "*decls*" } else { "*search*" };
+        let mut output = File::new(Document::scratch(), label, true);
+        let mut data = vec![];
+        let active = self.panes[self.active].file;
+        'files: for (i, f) in self.files.iter_mut().enumerate() {
+            if f.readonly || (local && i != active) {
+                continue;
+            }
+            let hits = locations(f, cmd, &query, MAX_RESULTS - output.list.hits.len());
+            let path = f.doc.path().map(Path::to_owned);
+            let name = path
+                .as_ref()
+                .map_or_else(|| f.label.clone(), |p| p.display().to_string())
+                .replace('\n', "\\n");
+            let b = &mut f.doc.buffer;
+            for (at, kind) in hits {
+                if data.len() >= 32 << 20 || output.list.hits.len() >= MAX_RESULTS {
+                    break 'files;
+                }
+                let line = b.row(at);
+                let start = b.start(line);
+                let end = b.line(line).end;
+                let col = at - start;
+                let from = start.max(at.saturating_sub(160));
+                let sample = b.slice(from..end.min(from + 512));
+                let text = String::from_utf8_lossy(&sample);
+                let row = output.list.hits.len();
+                data.extend_from_slice(
+                    format!("{name}:{}:{}: {kind} {}\n", line + 1, col + 1, text.trim()).as_bytes(),
+                );
+                output.list.hits.push(Hit {
+                    row,
+                    target: Some(i),
+                    anchor: Some(b.anchor(at)),
+                    path: path.clone(),
+                    line,
+                    col,
+                    sub: false,
+                    severity: Severity::Other,
+                });
+            }
+        }
+        if output.list.hits.is_empty() {
+            return Err(io::Error::other("No matches"));
+        }
+        if data.len() >= 32 << 20 || output.list.hits.len() >= MAX_RESULTS {
+            self.message = "Result list truncated".into()
+        }
+        output.doc.buffer = Buffer::new(data);
+        let slot = self
+            .files
+            .iter()
+            .enumerate()
+            .skip(2)
+            .find(|(i, f)| Some(*i) != self.build.output && f.readonly && f.label == label)
+            .map(|(i, _)| i)
+            .unwrap_or(self.files.len());
+        if slot == self.files.len() {
+            self.files.push(output)
+        } else {
+            self.files[slot] = output
+        }
+        self.jump_list = Some(slot);
+        if picker {
+            self.ask(ViewJumpListWithLister)
+        } else {
+            let other = self.other()?;
+            self.show(other, slot);
+            self.panes[other].top = 0;
+            self.panes[other].left = 0
+        }
+        Ok(())
+    }
+    pub(super) fn jump_choices(&self, filter: &str) -> Vec<(usize, String)> {
+        let Some(slot) = self.jump_list else {
+            return vec![];
+        };
+        let out = &self.files[slot];
+        let b = &out.doc.buffer;
+        let filter = filter.to_lowercase();
+        out.list
+            .hits
+            .iter()
+            .enumerate()
+            .filter_map(|(i, h)| {
+                let line = String::from_utf8_lossy(&b.slice(b.line(h.row))).into_owned();
+                (filter.is_empty() || line.to_lowercase().contains(&filter)).then_some((i, line))
+            })
+            .collect()
+    }
+    pub(super) fn pick_jump(&mut self, q: &Prompt) -> io::Result<()> {
+        let slot = self
+            .jump_list
+            .ok_or_else(|| io::Error::other("No jump list"))?;
+        let i = self
+            .jump_choices(&q.input)
+            .get(q.selected)
+            .ok_or_else(|| io::Error::other("No matching jump"))?
+            .0;
+        self.follow_hit(slot, i, self.active)
+    }
+    fn follow_hit(&mut self, slot: usize, index: usize, dest: usize) -> io::Result<()> {
+        let mut hit = self.files[slot].list.hits[index].clone();
+        if hit.anchor.is_none() {
+            let path = hit
+                .path
+                .as_ref()
+                .filter(|p| p.is_file())
+                .ok_or_else(|| io::Error::other("Jump file not found"))?;
+            self.open(path, None)?;
+            hit.attach(&mut self.files, self.tab);
+        }
+        let target = hit
+            .target
+            .ok_or_else(|| io::Error::other("Jump target no longer exists"))?;
+        let offset = hit.anchor.as_ref().unwrap().offset();
+        let previous = self.panes[dest].file;
+        self.jumps
+            .push((previous, self.files[previous].views[dest].cursor));
+        let output = &mut self.files[slot];
+        let row = output.doc.buffer.start(hit.row);
+        for (i, pane) in self.panes.iter().enumerate() {
+            if pane.file == slot {
+                output.views[i].cursor = row
+            }
+        }
+        output.list.hits[index] = hit;
+        output.list.current = Some(index);
+        self.jump_list = Some(slot);
+        self.show(dest, target);
+        self.panes[dest].scrolled = false;
+        self.files[target].views[dest].cursor = offset;
+        self.active = dest;
+        Ok(())
+    }
+    pub(super) fn jump_at_cursor(&mut self, same: bool) -> io::Result<()> {
+        let slot = self.panes[self.active].file;
+        let row = self.buffer().row(self.file().views[self.active].cursor);
+        let index = if let Some(i) = self.files[slot].list.hits.iter().position(|h| h.row == row) {
+            i
+        } else {
+            let b = self.buffer();
+            let mut d = Diagnostic::parse(&String::from_utf8_lossy(&b.slice(b.line(row))))
+                .ok_or_else(|| io::Error::other("No jump on this line"))?;
+            d.path = self.build.directory.join(d.path);
+            let hit = Hit::diagnostic(row, d, &mut self.files, self.tab);
+            self.files[slot].list.hits.push(hit);
+            self.files[slot].list.hits.len() - 1
+        };
+        let dest = if same { self.active } else { self.other()? };
+        self.follow_hit(slot, index, dest)
+    }
+    pub(super) fn next_jump(&mut self, cmd: Command) -> io::Result<()> {
+        let slot = self
+            .jump_list
+            .ok_or_else(|| io::Error::other("No jump list"))?;
+        let list = &self.files[slot].list;
+        let previous = matches!(cmd, GotoPrevJump | GotoPrevJumpNoSkips);
+        let first = matches!(cmd, GotoFirstJump | GotoFirstJumpSamePanelSticky);
+        let all = matches!(cmd, GotoNextJumpNoSkips | GotoPrevJumpNoSkips);
+        let valid = |i: &usize| all || !list.hits[*i].sub;
+        let n = list.hits.len();
+        let i = if previous {
+            (0..list.current.unwrap_or(n)).rev().find(valid)
+        } else {
+            let start = if first {
+                0
+            } else {
+                list.current.map_or(0, |i| i + 1)
+            };
+            (start..n).find(valid)
+        };
+        let i = i.ok_or_else(|| io::Error::other("No more jumps"))?;
+        let dest = if self.panes[self.active].file == slot && cmd != GotoFirstJumpSamePanelSticky {
+            self.other()?
+        } else {
+            self.active
+        };
+        self.follow_hit(slot, i, dest)
+    }
+}

@@ -9,6 +9,7 @@ mod follow;
 mod git;
 mod layout;
 mod macros;
+mod navigation;
 mod replace;
 mod themes;
 use Command::*;
@@ -18,6 +19,7 @@ use fiveed_syntax::index::{Index, Snapshot, Worker};
 use std::{io, ops::Range, path::Path};
 
 struct File {
+    list: navigation::List,
     doc: Document,
     views: [View; layout::LIMIT],
     label: String,
@@ -30,6 +32,7 @@ struct File {
 impl File {
     fn new(doc: Document, label: &str, readonly: bool) -> Self {
         let mut file = Self {
+            list: Default::default(),
             doc,
             views: [View::default(); layout::LIMIT],
             label: label.to_string(),
@@ -95,6 +98,7 @@ pub struct Editor {
     worker: Worker,
     next_job: usize,
     jumps: Vec<(usize, usize)>,
+    jump_list: Option<usize>,
     extensions: String,
     layout: layout::Layout,
     panes: Vec<Pane>,
@@ -132,6 +136,7 @@ impl Editor {
             worker: Worker::spawn(),
             next_job: 0,
             jumps: vec![],
+            jump_list: None,
             extensions: cfg
                 .string("treat_as_code")
                 .unwrap_or(".cpp.c.h.hpp.cc")
@@ -404,7 +409,9 @@ impl Editor {
                     q.selected = 0
                 }
                 "Down" => {
-                    let count = if q.cmd == ThemeLister {
+                    let count = if q.cmd == ViewJumpListWithLister {
+                        self.jump_choices(&q.input).len()
+                    } else if q.cmd == ThemeLister {
                         self.themes.choices(&q.input).count()
                     } else if matches!(q.cmd, InteractiveSwitchBuffer | InteractiveKillBuffer) {
                         self.buffer_choices(&q).len()
@@ -510,6 +517,14 @@ impl Editor {
         let id = self.panes[p].file;
         let f = &mut self.files[id];
         match q.cmd {
+            ViewJumpListWithLister => return self.pick_jump(&q),
+            ListAllLocations
+            | ListAllLocationsCaseInsensitive
+            | ListAllSubstringLocations
+            | ListAllSubstringLocationsCaseInsensitive
+            | ListAllLocationsOfTypeDefinition => {
+                return self.collect_locations(q.cmd, Some(&q.input));
+            }
             ThemeLister => return self.choose_theme(&q),
             AgentOpen => {
                 let (idx, _) = self
@@ -699,6 +714,28 @@ impl Editor {
         let row = b.row(pos);
         let line = b.line(row);
         match cmd {
+            ViewJumpListWithLister
+            | ListAllLocations
+            | ListAllLocationsCaseInsensitive
+            | ListAllSubstringLocations
+            | ListAllSubstringLocationsCaseInsensitive
+            | ListAllLocationsOfTypeDefinition => self.ask(cmd),
+            ListAllLocationsOfIdentifier
+            | ListAllLocationsOfIdentifierCaseInsensitive
+            | ListAllLocationsOfSelection
+            | ListAllLocationsOfSelectionCaseInsensitive
+            | ListAllLocationsOfTypeDefinitionOfIdentifier
+            | ListAllFunctionsAllBuffers
+            | ListAllFunctionsAllBuffersLister
+            | ListAllFunctionsCurrentBuffer
+            | ListAllFunctionsCurrentBufferLister
+            | JumpToDefinition => self.collect_locations(cmd, None)?,
+            GotoJumpAtCursor | GotoJumpAtCursorSamePanel => {
+                self.jump_at_cursor(cmd == GotoJumpAtCursorSamePanel)?
+            }
+            IfReadOnlyGotoPosition | IfReadOnlyGotoPositionSamePanel if f.readonly => {
+                self.jump_at_cursor(cmd == IfReadOnlyGotoPositionSamePanel)?
+            }
             JumpToDefinitionAtCursor | JumpToLastPoint => self.jump(cmd == JumpToLastPoint),
             Exit5ed => self.close(),
             BasicChangeActivePanel | ChangeActivePanel | ChangeActivePanelBackwards => {
@@ -791,7 +828,7 @@ impl Editor {
             | GotoPrevJump
             | GotoPrevJumpNoSkips
             | GotoFirstJump
-            | GotoFirstJumpSamePanelSticky => self.diagnostic_jump(cmd)?,
+            | GotoFirstJumpSamePanelSticky => self.next_jump(cmd)?,
             ProjectCommandF1 => self.project_key("F1")?,
             ProjectCommandF2 => self.project_key("F2")?,
             ProjectCommandF3 => self.project_key("F3")?,

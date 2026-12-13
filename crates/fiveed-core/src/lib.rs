@@ -48,7 +48,17 @@ struct Transaction {
     changes: Vec<Change>,
 }
 
+/// A byte position attached to the text on its right. The buffer only
+/// holds weak references, so discarding a jump list releases its anchors.
+#[derive(Clone, Debug)]
+pub struct Anchor(std::rc::Rc<std::cell::Cell<usize>>);
+impl Anchor {
+    pub fn offset(&self) -> usize {
+        self.0.get()
+    }
+}
 pub struct Buffer {
+    anchors: Vec<std::rc::Weak<std::cell::Cell<usize>>>,
     storage: Vec<u8>,
     gap: Range<usize>,
     starts: Vec<usize>,
@@ -79,6 +89,7 @@ impl Buffer {
         let starts = std::iter::once(0).chain(line_starts(&storage)).collect();
         let end = storage.len();
         Self {
+            anchors: Vec::new(),
             storage,
             gap: end..end,
             starts,
@@ -88,6 +99,14 @@ impl Buffer {
             state: 0,
             saved: 0,
         }
+    }
+    pub fn anchor(&mut self, at: usize) -> Anchor {
+        if self.anchors.len() == self.anchors.capacity() {
+            self.anchors.retain(|a| a.strong_count() != 0)
+        }
+        let anchor = Anchor(std::rc::Rc::new(std::cell::Cell::new(at.min(self.len()))));
+        self.anchors.push(std::rc::Rc::downgrade(&anchor.0));
+        anchor
     }
     pub fn len(&self) -> usize {
         self.storage.len() - self.gap.len()
@@ -237,6 +256,18 @@ impl Buffer {
         }
         self.starts
             .splice(first..after, line_starts(text).map(|p| p + at));
+        self.anchors.retain(|weak| {
+            let Some(anchor) = weak.upgrade() else {
+                return false;
+            };
+            let pos = anchor.get();
+            if pos >= end {
+                anchor.set(pos - removed + text.len())
+            } else if pos >= at {
+                anchor.set(at)
+            }
+            true
+        });
         for view in views {
             view.adjust(at..end, text.len());
         }

@@ -1,7 +1,15 @@
 use super::{Category, Kind::*, Lexer, Token};
 use std::sync::mpsc::{self, Receiver, SyncSender};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SymbolKind {
+    Type,
+    Macro,
+    Function,
+    Declaration,
+}
 pub struct Symbol {
+    pub kind: SymbolKind,
     pub name: Vec<u8>,
     pub offset: usize,
 }
@@ -9,12 +17,16 @@ pub struct Symbol {
 pub struct Index {
     pub tokens: Vec<Token>,
     pub symbols: Vec<Symbol>,
+    pub declarations: Vec<Symbol>,
 }
 
 impl Index {
     pub fn parse(src: &[u8]) -> Self {
         let tokens = Lexer::new(src).collect::<Vec<_>>();
         let mut symbols = vec![];
+        let mut declarations = vec![];
+        let mut typedef = None;
+        let mut braces = 0usize;
         let mut prev = Eof;
         let mut potential = None;
         let mut function = None;
@@ -23,17 +35,24 @@ impl Index {
             if matches!(t.kind.category(), Category::Whitespace | Category::Comment) {
                 continue;
             }
-            let mut record = |name: Token| {
-                symbols.push(Symbol {
-                    name: src[name.at..name.end].to_vec(),
-                    offset: name.at,
-                })
+            let symbol = |name: Token, kind| Symbol {
+                kind,
+                name: src[name.at..name.end].to_vec(),
+                offset: name.at,
             };
             if t.kind == Identifier && matches!(prev, Struct | Class | Union | Enum | PPDefine) {
-                record(t);
+                symbols.push(symbol(
+                    t,
+                    if prev == PPDefine {
+                        SymbolKind::Macro
+                    } else {
+                        SymbolKind::Type
+                    },
+                ));
             }
             if !t.preprocessor {
                 match t.kind {
+                    Typedef => typedef = Some(braces),
                     ParenOp => {
                         if depth == 0 {
                             function = potential;
@@ -41,19 +60,45 @@ impl Index {
                         depth += 1;
                     }
                     ParenCl => depth = depth.saturating_sub(1),
-                    BraceOp if depth == 0 => {
-                        if let Some(name) = function.take() {
-                            record(name)
+                    BraceOp => {
+                        braces += 1;
+                        if depth == 0
+                            && let Some(name) = function.take()
+                        {
+                            symbols.push(symbol(name, SymbolKind::Function))
                         }
                     }
-                    Semicolon | BraceCl | Eq if depth == 0 => function = None,
+                    BraceCl => {
+                        braces = braces.saturating_sub(1);
+                        if depth == 0 {
+                            function = None
+                        }
+                    }
+                    Semicolon if depth == 0 => {
+                        if typedef == Some(braces) {
+                            if let Some(name) = potential {
+                                symbols.push(symbol(name, SymbolKind::Type))
+                            }
+                            typedef = None;
+                        } else if let Some(name) = function
+                            && braces == 0
+                        {
+                            declarations.push(symbol(name, SymbolKind::Declaration))
+                        }
+                        function = None;
+                    }
+                    Eq if depth == 0 => function = None,
                     _ => (),
                 }
                 potential = (t.kind == Identifier).then_some(t);
             }
             prev = t.kind;
         }
-        Self { tokens, symbols }
+        Self {
+            tokens,
+            symbols,
+            declarations,
+        }
     }
     pub fn at(&self, pos: usize) -> Option<Token> {
         let i = self.tokens.partition_point(|t| t.end <= pos);

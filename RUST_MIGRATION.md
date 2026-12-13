@@ -22,8 +22,8 @@ The development binary reads the shipped assets from the checkout when they are 
 | Configuration | Parse trees for shipped settings, project, bindings and themes, command metadata and keymaps | Complete diagnostics, fallback settings, bindings and command behavior |
 | Platform | Native Wayland, EGL, OpenGL 3.3, text input, mouse positioning, FreeType glyph atlas, Wayland text clipboard | Clipboard timeouts and collection mode, scaling, decorations and full shader compatibility checks |
 | UI | Nested panes, notepad-like mode, theme selection, live reload, UI and post shaders, file and status bars, prompts, command list, word and line editing, query replace and keyboard macros | Resizing split boundaries, wrapping, menus, remaining theme styles, cursor animation and remaining commands |
-| Syntax | C/C++ lexer with all 15 reference digests, asynchronous highlighting and basic jump navigation | Full code index, indentation and navigation parity |
-| Projects | Project discovery, matching, command approval, F keys, builds, command output and compiler jumps | Project rewriting, sticky jumps, deeper host execution and process lifecycle checks |
+| Syntax | C/C++ lexer with all 15 reference digests, asynchronous highlighting, definition and declaration lists, cross-buffer search and sticky jumps | Full code index, indentation and navigation parity |
+| Projects | Project discovery, matching, command approval, F keys, builds, command output and compiler jumps | Project rewriting, deeper host execution and process lifecycle checks |
 | Terminal | Linux PTYs, session selection, VT screen, scrollback, key routing, follow replay and shutdown | Terminal fixture parity, mouse reporting, tracking newly created files and multi-session layout |
 | Git | Background status, diffs, staging, commits, local branches, stashes and basic remote commands | History editing, graph, conflicts, advanced remote operations, submodules, worktrees and remaining confirmation and cancellation paths |
 | Hardening | Rust lint and dependency checks | Review all unsafe boundaries, long sessions, file safety and performance |
@@ -40,6 +40,12 @@ Use Ctrl+U to record editor input, Ctrl+Shift+U to finish and Alt+U to replay. R
 Use Ctrl+I to filter open buffers and Alt+\ to return to the previous buffer in the current pane. Ctrl+K selects a buffer to close. Ctrl+Shift+K closes the current file. A dirty buffer needs confirmation before its edits are discarded.
 
 The desktop clipboard is read on paste. Ctrl+Shift+V in the editor cycles the previous paste through recent clipboard text. The history keeps up to 64 entries and 16 MiB, always retaining the latest entry. A clipboard owner that never supplies data can still stall a paste. Collection mode and paste indentation remain to be ported.
+
+## Search and navigation
+
+Ctrl+Shift+F searches for a word in editable buffers. Alt+F searches for a substring with ASCII case folding. Ctrl+Shift+T uses the identifier at the cursor. Results appear in `*search*` in the next pane. Alt+Shift+M, Alt+N and Alt+Shift+N visit the first, next and previous results. The development build limits result lists to 50,000 matches or approximately 32 MiB of output.
+
+Use Ctrl+Shift+I for the current file’s functions and declarations. Run `jump_to_definition` to filter definitions across indexed files. Ctrl+Shift+Period filters the active jump list. Return on a read-only result opens its target in the next panel and Shift+Return uses the same panel. Search and compiler locations in open buffers follow edits, undo and redo.
 
 ## Themes
 

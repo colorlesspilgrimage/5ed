@@ -71,6 +71,15 @@ impl Editor {
         }
         self.replay = None;
         self.files.remove(id);
+        self.jump_list = self.jump_list.and_then(|slot| remap(slot, id));
+        for f in &mut self.files {
+            for hit in &mut f.list.hits {
+                if hit.target == Some(id) {
+                    hit.anchor = None
+                }
+                hit.target = hit.target.and_then(|slot| remap(slot, id));
+            }
+        }
         for pane in &mut self.panes {
             pane.previous = pane.previous.and_then(|i| remap(i, id));
             if let Some(file) = remap(pane.file, id) {

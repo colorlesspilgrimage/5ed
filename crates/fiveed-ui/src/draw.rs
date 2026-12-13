@@ -185,6 +185,27 @@ impl Editor {
                 true,
             );
             r.clip = Rect::new(x, content_y, width - 1, bottom - content_y);
+            let mut markers = vec![None; rows];
+            if let Some(slot) = self.jump_list
+                && self.build.settings.flag(
+                    if self.build.output == Some(slot) {
+                        "use_error_highlight"
+                    } else {
+                        "use_jump_highlight"
+                    },
+                    true,
+                )
+            {
+                for hit in &self.files[slot].list.hits {
+                    if hit.target == Some(pane.file)
+                        && let Some(anchor) = &hit.anchor
+                        && let Some(n) = b.row(anchor.offset()).checked_sub(pane.top)
+                        && n < rows
+                    {
+                        markers[n].get_or_insert(hit.severity);
+                    }
+                }
+            }
             for (visible, n) in (pane.top..b.line_count()).take(rows).enumerate() {
                 let y = content_y + visible as i32 * r.height;
                 if self.numbers {
@@ -201,14 +222,8 @@ impl Editor {
                         if n == row && active { accent } else { margin },
                     );
                 }
-                if let Some(path) = f.doc.path()
-                    && let Some(d) = self
-                        .build
-                        .diagnostics
-                        .iter()
-                        .find(|d| d.path == path && d.line == n + 1)
-                {
-                    let color = match d.severity {
+                if let Some(severity) = markers[visible] {
+                    let color = match severity {
                         fiveed_project::Severity::Error => 0xffff7c78,
                         fiveed_project::Severity::Warning => accent,
                         _ => dim,
@@ -396,6 +411,12 @@ impl Editor {
                     CommandLister => "Run command",
                     ProjectCommandLister => "Project command",
                     ThemeLister => "Switch theme",
+                    ViewJumpListWithLister => "Jump to",
+                    ListAllLocationsOfTypeDefinition => "Find type",
+                    ListAllLocations
+                    | ListAllLocationsCaseInsensitive
+                    | ListAllSubstringLocations
+                    | ListAllSubstringLocationsCaseInsensitive => "Search open buffers",
                     AgentOpen => "Run agent",
                     ExecuteAnyCli if self.build.shell_out.is_some() => "Shell command",
                     ExecuteAnyCli => "Output buffer",
@@ -451,6 +472,25 @@ impl Editor {
                         r.rounded(Rect::new(0, y, w, 28), select, list_radius);
                     }
                     r.text(12, y + 5, name, pop, false);
+                }
+            }
+            if q.cmd == ViewJumpListWithLister {
+                let height = (h / 2).clamp(1, 420);
+                let visible = (height / 28).max(1) as usize;
+                let start = (q.selected + 1).saturating_sub(visible);
+                r.rect(Rect::new(0, footer - height, w, height), bar);
+                for (i, (_, line)) in self
+                    .jump_choices(&q.input)
+                    .iter()
+                    .enumerate()
+                    .skip(start)
+                    .take(visible)
+                {
+                    let y = footer - height + (i - start) as i32 * 28;
+                    if q.selected == i {
+                        r.rounded(Rect::new(0, y, w, 28), select, list_radius);
+                    }
+                    r.text(12, y + 5, line, ink, false);
                 }
             }
             if q.cmd == ThemeLister {
