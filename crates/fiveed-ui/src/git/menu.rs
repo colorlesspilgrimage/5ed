@@ -2,7 +2,7 @@
 //! `git_menu_items`. Each item is a key and its label; choosing it runs the
 //! key, so a new command needs only a row here.
 use fiveed_config::SHIFT;
-use fiveed_git::{BRANCHES, COMMITS, FILES, LISTS, REMOTES, STASH, TAGS, WORKTREES};
+use fiveed_git::{BRANCHES, COMMITS, FILES, LISTS, REMOTES, STASH, SUBMODULES, TAGS, WORKTREES};
 
 type Items = &'static [(&'static str, &'static str)];
 
@@ -28,10 +28,52 @@ const LIST: [Items; LISTS] = {
         ("[", "Previous list (branches, remotes, tags, worktrees)"),
         ("]", "Next list"),
     ];
-    t[REMOTES] = &[("[", "Previous list"), ("]", "Next list")];
-    t[TAGS] = &[("[", "Previous list"), ("]", "Next list")];
-    t[WORKTREES] = &[("[", "Previous list"), ("]", "Next list")];
-    t[COMMITS] = &[("n", "New branch from the commit"), ("t", "Revert")];
+    t[REMOTES] = &[
+        ("space", "Check out as a local branch"),
+        ("n", "New branch"),
+        ("d", "Delete the branch on the remote"),
+        ("M", "Merge into the current branch"),
+        ("r", "Rebase the current branch onto it"),
+        ("[", "Previous list"),
+        ("]", "Next list"),
+    ];
+    t[TAGS] = &[
+        ("space", "Check out the tag"),
+        ("n", "New branch from the tag"),
+        ("d", "Delete the tag"),
+        ("[", "Previous list"),
+        ("]", "Next list"),
+    ];
+    t[WORKTREES] = &[
+        ("space", "Go into the worktree"),
+        ("n", "Add a worktree"),
+        ("d", "Remove the worktree"),
+        ("D", "Remove it with its changes"),
+        ("[", "Previous list"),
+        ("]", "Next list"),
+    ];
+    t[SUBMODULES] = &[
+        ("space", "Go into the submodule"),
+        ("u", "Initialize and update it"),
+        ("[", "Previous list"),
+        ("]", "Next list"),
+    ];
+    t[COMMITS] = &[
+        ("space", "Check out the commit"),
+        ("Enter", "Show the files of the commit"),
+        ("n", "New branch from the commit"),
+        ("r", "Reword"),
+        ("d", "Drop"),
+        ("s", "Squash into the commit before"),
+        ("f", "Fix up into the commit before"),
+        ("e", "Edit: stop the rebase here"),
+        ("F", "Fixup commit from the staged changes"),
+        ("g", "Reset the branch to the commit"),
+        ("t", "Revert"),
+        ("C", "Mark for cherry-pick"),
+        ("V", "Cherry-pick the marked commits"),
+        ("z", "Undo the last branch move"),
+    ];
     t[STASH] = &[
         ("space", "Apply the stash"),
         ("g", "Pop the stash"),
