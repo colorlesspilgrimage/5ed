@@ -6,21 +6,7 @@ if [ "${1:-}" = "--compare" ]; then
         echo "FAIL: usage scripts/bench.sh --compare <old-result-file> <new-result-file>"
         exit 1
     fi
-    awk -F'\t' '
-        NR == FNR { old[$1 "\t" $2] = $3; unit[$1 "\t" $2] = $4; next }
-        {
-            key = $1 "\t" $2
-            if (key in old && old[key] + 0 > 0) {
-                ratio = $3 / old[key]
-                note = ""
-                if (ratio > 1.10) note = "  slower"
-                if (ratio < 0.90) note = "  faster"
-                printf "%-14s %-26s %12s %12s %7.2fx %s%s\n", $1, $2, old[key], $3, ratio, unit[key], note
-            } else {
-                printf "%-14s %-26s %12s %12s %8s %s\n", $1, $2, (key in old) ? old[key] : "-", $3, "", $4
-            }
-        }' "$2" "$3"
-    exit 0
+    exec python3 "$(dirname "$0")/bench-median.py" --compare "$2" "$3"
 fi
 
 if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then
@@ -94,14 +80,14 @@ for sock in "$XDG_RUNTIME_DIR"/wayland-*; do
 done
 [ -n "${WAYLAND_DISPLAY:-}" ] && [ -n "$SWAYSOCK" ] || fail "sway did not start"
 
-: > "$RESULT"
+: > "$WORK/results.tsv" || fail "cannot start results"
 now_ms() { echo $(( $(date +%s%N) / 1000000 )); }
 now_us() { echo $(( $(date +%s%N) / 1000 )); }
 mark() { MARK_US=$(now_us); }
 KEYS=$BUILD/wl_keys
 
 emit() {
-    printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" >> "$RESULT"
+    printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" >> "$WORK/results.tsv" || fail "cannot record result"
 }
 
 want() {
@@ -132,7 +118,7 @@ settle() {
         sleep 0.1
         cur=$(cpu_ticks)
         t=$(now_ms)
-        [ -n "$cur" ] || break
+        [ -n "$cur" ] || fail "editor exited while waiting for idle"
         if [ "$cur" != "$last" ]; then
             last=$cur
             last_change=$t
@@ -140,7 +126,7 @@ settle() {
         if [ $((t - last_change)) -ge 1000 ] && window_mapped; then
             break
         fi
-        [ $((t - start)) -ge 120000 ] && break
+        [ $((t - start)) -lt 120000 ] || fail "idle timeout after 120 seconds"
     done
     SETTLE_MS=$((last_change - ref))
 }
@@ -169,9 +155,18 @@ quit_5ed() {
         [ -n "${FIVEED_BENCH_SHOT:-}" ] && command -v grim > /dev/null 2>&1 && grim "$FIVEED_BENCH_SHOT"
         fail "5ed did not end after Alt+F4"
     fi
-    wait "$pid" 2> /dev/null
+    wait "$pid" || fail "editor exited unsuccessfully"
     pid=
-    wait_for 10 window_gone
+    awk '
+        /^# frames [0-9]+ dropped 0$/ { count=$3 }
+        /^# peak_rss_kb [0-9]+$/ { rss=$3 }
+        !/^#/ {
+            if (NF != 3 || $1 !~ /^[0-9]+$/ || $2 !~ /^[0-9]+$/ || $3 !~ /^[0-9]+$/) bad=1
+            n++
+        }
+        END { exit !(!bad && n > 0 && n == count && rss > 0) }
+    ' "$WORK/frames.tsv" || fail "incomplete frame log"
+    wait_for 10 window_gone || fail "editor window still mapped"
 }
 
 NOTES=()
@@ -189,20 +184,19 @@ frame_stats() {
     awk -F'\t' -v a="$3" -v b="$4" '!/^#/ && $1 >= a && $1 <= b { printf "%.3f %.3f\n", $2/1000, $3/1000 }' "$WORK/frames.tsv" > "$WORK/win.txt"
     n=$(wc -l < "$WORK/win.txt")
     emit "$scene" "${label}_frames" "$n" frames
-    if [ "$n" -gt 0 ]; then
-        for col in 1 2; do
-            if [ "$col" = 1 ]; then what=step; else what=draw; fi
-            awk -v c=$col '{ print $c }' "$WORK/win.txt" | sort -n > "$WORK/col.txt"
-            p50=$(awk -v n="$n" 'NR == int((n + 1) / 2) { print; exit }' "$WORK/col.txt")
-            p95=$(awk -v n="$n" 'BEGIN { k = int(0.95 * n + 0.999) } NR == k { print; exit }' "$WORK/col.txt")
-            max=$(tail -n 1 "$WORK/col.txt")
-            total=$(awk '{ s += $1 } END { printf "%.1f", s }' "$WORK/col.txt")
-            emit "$scene" "${label}_${what}_p50" "$p50" ms
-            emit "$scene" "${label}_${what}_p95" "${p95:-$max}" ms
-            emit "$scene" "${label}_${what}_max" "$max" ms
-            emit "$scene" "${label}_${what}_total" "$total" ms
-        done
-    fi
+    [ "$n" -gt 0 ] || fail "no frames for $scene/$label"
+    for col in 1 2; do
+        if [ "$col" = 1 ]; then what=step; else what=draw; fi
+        awk -v c=$col '{ print $c }' "$WORK/win.txt" | sort -n > "$WORK/col.txt"
+        p50=$(awk -v n="$n" 'NR == int((n + 1) / 2) { print; exit }' "$WORK/col.txt")
+        p95=$(awk -v n="$n" 'BEGIN { k = int(0.95 * n + 0.999) } NR == k { print; exit }' "$WORK/col.txt")
+        max=$(tail -n 1 "$WORK/col.txt")
+        total=$(awk '{ s += $1 } END { printf "%.1f", s }' "$WORK/col.txt")
+        emit "$scene" "${label}_${what}_p50" "$p50" ms
+        emit "$scene" "${label}_${what}_p95" "${p95:-$max}" ms
+        emit "$scene" "${label}_${what}_max" "$max" ms
+        emit "$scene" "${label}_${what}_total" "$total" ms
+    done
 }
 
 first_frame_ms() {
@@ -328,10 +322,11 @@ if want idle_files; then
     start_5ed "$WORK/many" f1.cpp f2.cpp f3.cpp f4.cpp f5.cpp f6.cpp f7.cpp f8.cpp f9.cpp f10.cpp f11.cpp f12.cpp f13.cpp f14.cpp f15.cpp f16.cpp f17.cpp f18.cpp f19.cpp f20.cpp f21.cpp f22.cpp f23.cpp f24.cpp f25.cpp f26.cpp f27.cpp f28.cpp f29.cpp f30.cpp f31.cpp f32.cpp f33.cpp f34.cpp f35.cpp f36.cpp f37.cpp f38.cpp f39.cpp f40.cpp f41.cpp f42.cpp f43.cpp f44.cpp f45.cpp f46.cpp f47.cpp f48.cpp f49.cpp f50.cpp
     settle_launch
     emit idle_files settled "$SETTLE_MS" ms
-    a=$(cpu_ticks)
+    hz=$(getconf CLK_TCK) || fail "cannot determine CPU tick rate"
+    a=$(cpu_ticks) || fail "cannot read initial CPU usage"
     sleep 8
-    b=$(cpu_ticks)
-    emit idle_files cpu_per_second "$(( (b - a) * 10 / 8 ))" ms
+    b=$(cpu_ticks) || fail "cannot read final CPU usage"
+    emit idle_files cpu_per_second "$(( (b - a) * 1000 / (hz * 8) ))" ms
     quit_5ed
     emit idle_files peak_rss "$(peak_rss_mb)" MB
     echo "done: idle_files" >&2
@@ -377,7 +372,7 @@ CONF
     mark; t0=$MARK_US
     "$KEYS" alt+a Return || fail "wl_keys"
     agent_done() { [ -e "$WORK/agent/done" ]; }
-    wait_for 120 agent_done
+    wait_for 120 agent_done || fail "terminal output timed out"
     done_ms=$(( ($(now_us) - t0) / 1000 ))
     settle_now
     emit agent_output output_size "$(( $(wc -c < "$WORK/agent/output.txt") / 1024 / 1024 ))" MB
@@ -431,10 +426,12 @@ if want git_panel; then
         emit git_panel peak_rss "$(peak_rss_mb)" MB
         echo "done: git_panel" >&2
     else
-        echo "skip: git_panel (git is not installed)" >&2
+        fail "git_panel requires git"
     fi
 fi
 
+[ -s "$WORK/results.tsv" ] || fail "no measurements"
+cat "$WORK/results.tsv" > "$RESULT" || fail "cannot write results"
 echo
 printf '%-14s %-26s %12s  %s\n' scene metric value unit
 awk -F'\t' '{ printf "%-14s %-26s %12s  %s\n", $1, $2, $3, $4 }' "$RESULT"
