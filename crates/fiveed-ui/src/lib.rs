@@ -541,7 +541,8 @@ impl Editor {
         // write_text_and_auto_indent: layout punctuation reindents the lines.
         if f.code && text.iter().any(|c| b";:{}()[]#\n\t".contains(c)) {
             let at = f.views[p].cursor;
-            let span = before.start.min(at)..before.end.max(at);
+            // The old selection end is no longer a position in the edited text.
+            let span = before.start..at;
             f.indent_span(p, span, true, &self.build.settings, self.tab)
         }
     }
@@ -1407,8 +1408,10 @@ impl Editor {
         true
     }
 }
-fn column(b: &Buffer, mut at: usize, end: usize, tab: usize) -> usize {
-    let mut col = 0;
+fn column(b: &Buffer, at: usize, end: usize, tab: usize) -> usize {
+    advance_column(b, at, end, tab, 0)
+}
+fn advance_column(b: &Buffer, mut at: usize, end: usize, tab: usize, mut col: usize) -> usize {
     while at < end && at < b.len() {
         col += if b.byte(at) == Some(b'\t') {
             tab - col % tab

@@ -113,8 +113,15 @@ impl File {
         let b = &self.doc.buffer;
         let width = cfg.number("indent_width").unwrap_or(4).clamp(1, 64) as usize;
         let tabs = cfg.flag("indent_with_tabs", false);
-        let tokens = self.tokens();
-        let layout = indent_columns(b, &tokens, b.row(span.end), width, tab);
+        let last = b.row(span.end);
+        let layout = if self.indexed == Some(b.revision()) {
+            indent_columns(b, &self.syntax.tokens, last, width, tab)
+        } else {
+            // Keep lexical context from the start, including multiline comments,
+            // without copying or tokenizing the untouched tail after each edit.
+            let prefix = b.slice(0..b.start(last + 1));
+            layout_from_tokens(b, fiveed_syntax::Lexer::new(&prefix), last, width, tab)
+        };
         let mut replacements = vec![];
         for (row, &(cols, inside)) in layout.iter().enumerate().skip(b.row(span.start)) {
             if inside {
@@ -127,7 +134,6 @@ impl File {
                 replacements.push((line.start..begin, prefix))
             }
         }
-        drop(tokens);
         let edits: Vec<_> = replacements
             .iter()
             .map(|(range, text)| Edit {
@@ -155,11 +161,19 @@ pub(super) fn indent_columns(
     width: usize,
     tab: usize,
 ) -> Vec<(usize, bool)> {
+    layout_from_tokens(b, tokens.iter().copied(), last, width, tab)
+}
+fn layout_from_tokens(
+    b: &Buffer,
+    tokens: impl Iterator<Item = Token>,
+    last: usize,
+    width: usize,
+    tab: usize,
+) -> Vec<(usize, bool)> {
     let mut out = Vec::with_capacity(last + 1);
     let mut braces = 0usize;
     let mut parens = Vec::new();
     let mut iter = tokens
-        .iter()
         .filter(|t| !matches!(t.kind, Whitespace | Eof))
         .peekable();
     let mut skip_to = 0;
@@ -180,6 +194,8 @@ pub(super) fn indent_columns(
         }
         cols = cols.min(4096);
         out.push((cols, row < skip_to));
+        // Each opener continues the same column scan, including tab stops.
+        let (mut scanned, mut col) = (begin, 0);
         while let Some(t) = iter.next_if(|t| t.at < line.end) {
             if t.end > line.end {
                 skip_to = b.row(t.end) + 1
@@ -190,7 +206,11 @@ pub(super) fn indent_columns(
             match t.kind {
                 BraceOp => braces += 1,
                 BraceCl => braces = braces.saturating_sub(1),
-                ParenOp | BrackOp => parens.push(cols + column(b, begin, t.end, tab)),
+                ParenOp | BrackOp => {
+                    col = advance_column(b, scanned, t.end, tab, col);
+                    scanned = t.end;
+                    parens.push(cols + col);
+                }
                 ParenCl | BrackCl => {
                     parens.pop();
                 }
