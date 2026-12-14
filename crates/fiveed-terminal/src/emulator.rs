@@ -519,12 +519,61 @@ impl Emulator {
     // ---- Feeding output.
 
     pub fn process(&mut self, bytes: &[u8]) {
-        for &b in bytes {
-            self.byte(b)
+        let mut rest = bytes;
+        while let Some((&b, tail)) = rest.split_first() {
+            if (b' '..=b'~').contains(&b)
+                && self.state == State::Ground
+                && self.utf8_left == 0
+                && !self.pending_wrap
+                && !self.mode_insert
+                && self.charset[self.gl] != b'0'
+            {
+                let limit = rest.len().min((self.cols - self.cur_x) as usize);
+                let n = rest[..limit]
+                    .iter()
+                    .take_while(|&&c| (b' '..=b'~').contains(&c))
+                    .count();
+                self.print_ascii(&rest[..n]);
+                rest = &rest[n..];
+            } else {
+                self.byte(b);
+                rest = tail;
+            }
         }
         if !bytes.is_empty() {
             self.generation += 1
         }
+    }
+
+    // A printable run fits on one row. Only wide cells crossing either
+    // boundary can leave an orphan outside the overwritten range.
+    fn print_ascii(&mut self, bytes: &[u8]) {
+        let x = self.cur_x as usize;
+        let y = self.cur_y as usize;
+        let end = x + bytes.len();
+        let blank = self.blank();
+        let style = Cell {
+            ch: 0,
+            fg: self.cur_fg,
+            bg: self.cur_bg,
+            attr: self.cur_attr,
+        };
+        let row = &mut self.screen_mut()[y];
+        if x > 0 && row[x].wide_tail() {
+            row[x - 1] = blank;
+        }
+        if end < row.len() && row[end].wide_tail() {
+            row[end] = blank;
+        }
+        for (cell, &byte) in row[x..end].iter_mut().zip(bytes) {
+            *cell = Cell {
+                ch: u32::from(byte),
+                ..style
+            };
+        }
+        self.last_printed = u32::from(bytes[bytes.len() - 1]);
+        self.cur_x = (end as i32).min(self.cols - 1);
+        self.pending_wrap = end as i32 == self.cols && self.mode_wrap;
     }
 
     pub fn resize(&mut self, rows: u16, cols: u16) {
@@ -646,15 +695,18 @@ impl Emulator {
             *tab = i % 8 == 0
         }
     }
-    fn sb_push(&mut self, line: Row) {
+    fn sb_push(&mut self, line: Row) -> Option<Row> {
         self.sb_pushed += 1;
         if self.sb_max == 0 {
-            return;
+            return Some(line);
         }
-        if self.scrollback.len() == self.sb_max {
-            self.scrollback.pop_front();
-        }
-        self.scrollback.push_back(line)
+        let recycled = if self.scrollback.len() == self.sb_max {
+            self.scrollback.pop_front()
+        } else {
+            None
+        };
+        self.scrollback.push_back(line);
+        recycled
     }
     fn scroll_up(&mut self, top: i32, bot: i32, n: i32, save: bool) {
         let n = n.min(bot - top + 1);
@@ -663,8 +715,8 @@ impl Emulator {
         for _ in 0..n {
             let mut first = self.screen_mut().remove(top as usize);
             if save && !self.using_alt && top == 0 {
-                self.sb_push(first);
-                first = vec![Cell::default(); cols];
+                first = self.sb_push(first).unwrap_or_default();
+                first.resize(cols, blank);
             }
             clear_range(&mut first, 0, cols as i32, blank);
             self.screen_mut().insert(bot as usize, first);
@@ -1829,4 +1881,26 @@ fn encode_key(key: &str, mods: u8, text: Option<&str>, application: bool) -> Vec
         _ => return vec![],
     };
     alt_prefix(control)
+}
+
+#[test]
+fn ascii_runs_match_bytewise_output() {
+    let stream = "界界界\r\x1b[2GXabc\x1b[31mred\x1b[3b\x1b[0m\r\n0123456789\r\n\x1b(0qqq\x1b(Bhello!\x1b[4hinsert\x1b[4l\x1b[?7lno wrap here\x1b[?7h\r\nlast line";
+    for cols in [1, 2, 6, 12] {
+        for history in [0, 2, 100] {
+            let mut fast = Emulator::new(3, cols, history);
+            let mut slow = Emulator::new(3, cols, history);
+            for chunk in stream.as_bytes().chunks(11) {
+                fast.process(chunk);
+                for &b in chunk {
+                    slow.byte(b);
+                }
+                assert_eq!(fast.main, slow.main);
+                assert_eq!(fast.scrollback, slow.scrollback);
+                assert_eq!(fast.cursor_position(), slow.cursor_position());
+                assert_eq!(fast.pending_wrap, slow.pending_wrap);
+                assert_eq!(fast.last_printed, slow.last_printed);
+            }
+        }
+    }
 }
