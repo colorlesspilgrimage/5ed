@@ -128,6 +128,10 @@ The Rust editor opens `libwayland-client.so.0`, `libwayland-egl.so.1`, `libxkbco
 
 The Flatpak manifest `packaging/flatpak/io.github.colorlesspilgrimage.FiveEd.yml` builds the Rust editor. `io.github.colorlesspilgrimage.FiveEd.cpp.yml` builds the legacy C++ one with the same application id and permissions, so install one or the other. It builds with the `rust-stable` SDK extension and has no network access. `packaging/flatpak/cargo-sources.json` lists every crate in `Cargo.lock` for flatpak-builder to download. After a change to `Cargo.lock`, run `scripts/update-flatpak-cargo-sources.sh` with `FLATPAK_CARGO_GENERATOR` set to `flatpak-cargo-generator.py` from [flatpak-builder-tools](https://github.com/flatpak/flatpak-builder-tools) and commit the result. The `flatpak` CI job fails when the file is out of date.
 
+### Release
+
+The release workflow runs when a `v*` tag is pushed. It also has a manual "Run workflow" button for a place where tags cannot be pushed. Give it the tag (`v2.0.0`, which must equal `v` and the version in the workspace `Cargo.toml`) and the commit to release, as a full or short SHA. The workflow resolves the commit, builds the packages from it, creates the tag at that commit through the API (or accepts an existing tag only when it already points at that commit), and leaves a draft release for you to publish. It never publishes, and it fails when the release is already published. A tag created this way does not start a second run. The legacy `*-cpp` package jobs are skipped for a manual run, as they are for a tag.
+
 ### Benchmarks
 
 Run both release binaries on the same machine with the same inputs. For example, these commands measure startup and the 50-file workload. Unset `FIVEED_BENCH_SCENES` for the full suite.

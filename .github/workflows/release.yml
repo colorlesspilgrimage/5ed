@@ -3,6 +3,17 @@ name: Release
 on:
   push:
     tags: ['v*']
+  # A manual run releases a version without a pushed tag. It creates the tag through the API.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'The tag to release, such as v2.0.0. It must be v followed by the version in Cargo.toml.'
+        type: string
+        required: true
+      commit:
+        description: 'The commit to release, as a full or short SHA.'
+        type: string
+        required: true
   pull_request:
     paths:
       - .github/workflows/release.yml
@@ -19,12 +30,46 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.check.outputs.version }}
+      sha: ${{ steps.resolve.outputs.sha }}
+      tag: ${{ steps.resolve.outputs.tag }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          # A manual run needs the whole history to find the commit it was given by a short SHA.
+          fetch-depth: ${{ github.event_name == 'workflow_dispatch' && 0 || 1 }}
           persist-credentials: false
+      - name: Resolve the commit and the tag
+        id: resolve
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_COMMIT: ${{ inputs.commit }}
+        run: |
+          # The inputs reach this script only through the environment, never through the script text.
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            if ! printf '%s' "$INPUT_TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+              echo "::error::The tag must look like v2.0.0"
+              exit 1
+            fi
+            if ! printf '%s' "$INPUT_COMMIT" | grep -Eq '^[0-9a-fA-F]{7,40}$'; then
+              echo "::error::The commit must be a full or short SHA of 7 to 40 hexadecimal digits"
+              exit 1
+            fi
+            if ! sha=$(git rev-parse --verify --quiet "$INPUT_COMMIT^{commit}"); then
+              echo "::error::The commit $INPUT_COMMIT is not in this repository, or a short SHA of it is ambiguous"
+              exit 1
+            fi
+            git checkout --quiet --detach "$sha"
+            tag=$INPUT_TAG
+          else
+            sha=$GITHUB_SHA
+            tag=$GITHUB_REF_NAME
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
       - name: Compare the tag with the version
         id: check
+        env:
+          TAG: ${{ steps.resolve.outputs.tag }}
         run: |
           # The version lives in one place: version in [workspace.package] of Cargo.toml.
           version=$(awk '/^\[/{ in_package = ($0 == "[workspace.package]") } in_package && /^version = "[0-9]+\.[0-9]+\.[0-9]+"$/ { gsub(/"/, "", $3); print $3; exit }' Cargo.toml)
@@ -32,8 +77,8 @@ jobs:
             echo "::error::Cargo.toml has no version = \"X.Y.Z\" line in [workspace.package]"
             exit 1
           fi
-          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
-            echo "::error::The tag $GITHUB_REF_NAME does not match the version $version in Cargo.toml"
+          if [ "$GITHUB_EVENT_NAME" != pull_request ] && [ "$TAG" != "v$version" ]; then
+            echo "::error::The tag $TAG does not match the version $version in Cargo.toml"
             exit 1
           fi
           if ! grep -q "<release version=\"$version\" date=\"[0-9-]*\"" packaging/io.github.colorlesspilgrimage.FiveEd.metainfo.xml; then
@@ -46,6 +91,8 @@ jobs:
     name: Packages
     needs: version
     uses: ./.github/workflows/packages.yml
+    with:
+      ref: ${{ needs.version.outputs.sha }}
 
   collect:
     name: Prepare release files
@@ -90,15 +137,17 @@ jobs:
           } > notes.md
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: ${{ github.event_name == 'push' && 'release-files' || 'release-preview' }}
+          name: ${{ github.event_name != 'pull_request' && 'release-files' || 'release-preview' }}
           if-no-files-found: error
           path: |
             dist/*
             notes.md
 
+  # A release runs for a pushed tag and for a manual run. A manual run creates the tag itself. A tag
+  # that GITHUB_TOKEN creates does not start another workflow run, so this does not build twice.
   release:
     name: Draft release
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     needs: [version, collect]
     runs-on: ubuntu-24.04
     permissions:
@@ -107,19 +156,48 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: release-files
+      - name: Create the tag
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
+          SHA: ${{ needs.version.outputs.sha }}
+        run: |
+          if ref=$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq '.object.type + " " + .object.sha' 2> error.txt); then
+            type=${ref% *}
+            target=${ref#* }
+            if [ "$type" = tag ]; then
+              # An annotated tag points at a tag object, which points at the commit.
+              target=$(gh api "repos/$GH_REPO/git/tags/$target" --jq .object.sha)
+            fi
+            if [ "$target" != "$SHA" ]; then
+              echo "::error::The tag $TAG already points at $target, not at $SHA"
+              exit 1
+            fi
+            echo "The tag $TAG already points at $SHA"
+          elif grep -q 'HTTP 404' error.txt; then
+            gh api "repos/$GH_REPO/git/refs" -f ref="refs/tags/$TAG" -f sha="$SHA" --silent
+            echo "Created the tag $TAG at $SHA"
+          else
+            cat error.txt
+            echo "::error::Could not look up the tag $TAG"
+            exit 1
+          fi
       - name: Create or update the draft release
         env:
           GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.version.outputs.version }}
+          TAG: ${{ needs.version.outputs.tag }}
         run: |
-          if draft=$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft); then
+          if draft=$(gh release view "$TAG" --json isDraft --jq .isDraft); then
             if [ "$draft" != true ]; then
-              echo "::error::Release $GITHUB_REF_NAME is already published"
+              echo "::error::Release $TAG is already published"
               exit 1
             fi
-            gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+            gh release upload "$TAG" dist/* --clobber
           else
-            gh release create "$GITHUB_REF_NAME" dist/* --draft --verify-tag \
+            gh release create "$TAG" dist/* --draft --verify-tag \
               --title "5ed $VERSION" --notes-file notes.md
           fi
