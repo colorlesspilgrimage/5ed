@@ -1821,3 +1821,24 @@ fn open_lister_offers_to_create_a_missing_folder() {
     assert!(rows(&e).is_empty());
     assert!(e.menu(e.prompt.as_ref().unwrap()).is_some());
 }
+
+#[test]
+fn replacing_a_long_selection_does_not_reindent_unselected_lines() {
+    let mut e = editor(b"{\n    long_identifier\n        untouched();\n}");
+    e.notepad = true;
+    e.files[0].code = true;
+    e.files[0].views[0] = View {
+        cursor: 21,
+        mark: Some(6),
+    };
+    e.input("Semicolon", 0, Some(";"));
+    check(&e, b"{\n    ;\n        untouched();\n}");
+}
+
+#[test]
+fn nested_alignment_counts_tabs_and_utf8_from_the_same_origin() {
+    let mut e = editor("f(\tπ[\t(\nx".as_bytes());
+    e.files[0].code = true;
+    e.run(AutoIndentWholeFile).unwrap();
+    check(&e, "f(\tπ[\t(\n         x".as_bytes());
+}
