@@ -580,7 +580,7 @@ impl Editor {
             }
         }
         if let Some(g) = self.git.as_mut().filter(|g| g.focus) {
-            g.draw(r, w, h, &self.theme)
+            g.draw(r, w, footer, &self.theme)
         }
     }
 }

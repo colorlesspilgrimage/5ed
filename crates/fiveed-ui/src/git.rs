@@ -250,6 +250,33 @@ impl Panel {
         let list = &self.lists[n];
         self.state.as_ref()?.lists[n].get(*list.rows.get(list.cursor)?)
     }
+    /// The panel's own hint text for its current state (the key-hint row parses it).
+    pub(super) fn footer_hint(&self) -> &'static str {
+        match &self.stage {
+            Some(s) if s.staged => "UNSTAGE   Space apply   a hunk   v range   Tab side   Esc back",
+            Some(_) => "STAGE   Space apply   a hunk   v range   Tab side   Esc back",
+            None => "Tab lists   / filter   x menu   L log   ? keys   q close",
+        }
+    }
+    /// The title line of the open prompt, as the panel draws it.
+    pub(super) fn prompt_title(&self) -> Option<String> {
+        let q = self.prompt.as_ref()?;
+        Some(
+            match &q.kind {
+                Question::Commit => "Commit   /   Tab description    Ctrl+Enter commit",
+                Question::Branch(_) => "New branch",
+                Question::Rename(_) => "Rename branch",
+                Question::Filter => "Filter",
+                Question::Stash => "Stash message",
+                Question::Confirm(msg, _)
+                | Question::Choice(msg, _)
+                | Question::Text(msg, _)
+                | Question::Message(msg, _) => msg,
+                Question::Menu(_) => "Commands   /   press a key    Esc close",
+            }
+            .to_owned(),
+        )
+    }
     /// Whether `path` (absolute) is a file with unresolved conflicts.
     fn is_conflicted(&self, path: &Path) -> bool {
         self.state.as_ref().is_some_and(|s| {
@@ -508,6 +535,17 @@ impl Panel {
     }
     fn ask(&mut self, q: Question) {
         self.prompt = Some(Prompt::new(q))
+    }
+    #[cfg(test)]
+    pub(super) fn test_confirm_prompt(&mut self, title: &str) {
+        self.ask(Question::Confirm(title.to_owned(), Action::Fetch))
+    }
+    #[cfg(test)]
+    pub(super) fn test_stage(&mut self, staged: bool) {
+        self.stage = Some(Stage {
+            staged,
+            ..Default::default()
+        })
     }
     fn confirm(&mut self, verb: &str, a: Action) {
         let label = self.row().map_or("", |r| r.label.as_str());

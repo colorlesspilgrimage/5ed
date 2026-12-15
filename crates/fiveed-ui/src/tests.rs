@@ -979,6 +979,81 @@ fn key_hints_follow_the_open_prompt() {
 }
 
 #[test]
+fn key_hints_parse_the_git_footer() {
+    use super::hints::parse_git_footer;
+    let hint = |key: &str, label: &'static str, right: bool| (String::from(key), label, right);
+    assert_eq!(
+        parse_git_footer("Tab lists   / filter   x menu   L log   ? keys   q close"),
+        (
+            vec![
+                hint("TAB", "LISTS", false),
+                hint("/", "FILTER", false),
+                hint("X", "MENU", false),
+                hint("L", "LOG", false),
+                hint("?", "KEYS", true),
+                hint("Q", "CLOSE", true),
+            ],
+            None
+        )
+    );
+    assert_eq!(
+        parse_git_footer("STAGE   Space apply   a hunk   v range   Tab side   Esc back"),
+        (
+            vec![
+                hint("SPACE", "APPLY", false),
+                hint("A", "HUNK", false),
+                hint("V", "RANGE", false),
+                hint("TAB", "SIDE", false),
+                hint("ESC", "BACK", false),
+            ],
+            Some("STAGE".to_owned())
+        )
+    );
+    let (hints, note) =
+        parse_git_footer("UNSTAGE   Space apply   a hunk   v range   Tab side   Esc back");
+    assert_eq!(note.as_deref(), Some("UNSTAGE"));
+    assert_eq!(hints.len(), 5);
+}
+
+#[test]
+fn key_hints_follow_the_focused_git_panel() {
+    let mut e = editor(b"");
+    let dir = tempfile::tempdir().unwrap();
+    e.build.directory = dir.path().into();
+    e.run(GitOpen).unwrap();
+    let hint = |key: &str, label: &'static str, right: bool| (String::from(key), label, right);
+    assert_eq!(
+        e.key_hints(),
+        (
+            vec![
+                hint("TAB", "LISTS", false),
+                hint("/", "FILTER", false),
+                hint("X", "MENU", false),
+                hint("L", "LOG", false),
+                hint("?", "KEYS", true),
+                hint("Q", "CLOSE", true),
+            ],
+            None
+        )
+    );
+    e.git.as_mut().unwrap().test_stage(false);
+    assert_eq!(e.key_hints().1.as_deref(), Some("STAGE"));
+    e.git.as_mut().unwrap().test_stage(true);
+    assert_eq!(e.key_hints().1.as_deref(), Some("UNSTAGE"));
+    e.git
+        .as_mut()
+        .unwrap()
+        .test_confirm_prompt("Drop branch main?");
+    let (hints, note) = e.key_hints();
+    assert_eq!(note.as_deref(), Some("Drop branch main?"));
+    assert_eq!(hints, [hint("ALT G", "CLOSE", true)]);
+    let editor_hints = editor(b"").key_hints();
+    e.input("Comma", CONTROL, None);
+    assert!(!e.git.as_ref().unwrap().focus);
+    assert_eq!(e.key_hints(), editor_hints);
+}
+
+#[test]
 fn window_chrome_follows_the_theme() {
     let mut e = editor(b"");
     assert!(!e.window_chrome().framed);

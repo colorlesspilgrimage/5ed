@@ -262,29 +262,8 @@ impl Panel {
             None => self.log.lines().next().unwrap_or("").into(),
         };
         r.text(x + 12, foot + 5, &status, accent, false);
-        let hint = if let Some(s) = &self.stage {
-            if s.staged {
-                "UNSTAGE   Space apply   a hunk   v range   Tab side   Esc back"
-            } else {
-                "STAGE   Space apply   a hunk   v range   Tab side   Esc back"
-            }
-        } else {
-            "Tab lists   / filter   x menu   L log   ? keys   q close"
-        };
-        r.text(x + 12, foot + 5 + step, hint, pop, false);
         if let Some(q) = &self.prompt {
-            let title = match &q.kind {
-                Question::Commit => "Commit   /   Tab description    Ctrl+Enter commit",
-                Question::Branch(_) => "New branch",
-                Question::Rename(_) => "Rename branch",
-                Question::Filter => "Filter",
-                Question::Stash => "Stash message",
-                Question::Confirm(msg, _)
-                | Question::Choice(msg, _)
-                | Question::Text(msg, _)
-                | Question::Message(msg, _) => msg,
-                Question::Menu(_) => "Commands   /   press a key    Esc close",
-            };
+            let title = self.prompt_title().unwrap_or_default();
             let rows = match &q.kind {
                 Question::Commit | Question::Message(..) => 7,
                 Question::Menu(items) => items.len() as i32 + 1,
@@ -293,7 +272,7 @@ impl Panel {
             let yy = foot - step * rows - 20;
             r.rect(Rect::new(x, yy, width, step * rows + 18), bar);
             r.rect(Rect::new(x, yy, width, 2), accent);
-            r.text(x + 12, yy + 7, title, accent, false);
+            r.text(x + 12, yy + 7, &title, accent, false);
             if let Question::Menu(items) = &q.kind {
                 for (i, (key, label)) in items.iter().enumerate() {
                     let yy = yy + 7 + step * (1 + i as i32);

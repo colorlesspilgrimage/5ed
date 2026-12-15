@@ -44,10 +44,49 @@ pub(super) fn keycap(key: &str, mods: u8) -> String {
     parts.join(" ")
 }
 
+/// Split the git panel's footer text into key/label hints and an optional note.
+/// Parts are separated by two or more spaces; the first token of a part is its
+/// keycap and the rest is the label. `?` and `q` go on the right, and the lone
+/// `STAGE`/`UNSTAGE` word becomes the note.
+pub(super) fn parse_git_footer(text: &str) -> (Vec<(String, &'static str, bool)>, Option<String>) {
+    let label = |word: &str| match word {
+        "lists" => "LISTS",
+        "filter" => "FILTER",
+        "menu" => "MENU",
+        "log" => "LOG",
+        "keys" => "KEYS",
+        "close" => "CLOSE",
+        "apply" => "APPLY",
+        "hunk" => "HUNK",
+        "range" => "RANGE",
+        "side" => "SIDE",
+        "back" => "BACK",
+        _ => "",
+    };
+    let mut hints = vec![];
+    let mut note = None;
+    for part in text.split("  ").map(str::trim).filter(|s| !s.is_empty()) {
+        let (key, rest) = part.split_once(' ').unwrap_or((part, ""));
+        let rest = rest.trim();
+        if rest.is_empty() {
+            if matches!(key, "STAGE" | "UNSTAGE") {
+                note = Some(key.to_owned())
+            }
+            continue;
+        }
+        let right = matches!(key, "?" | "q");
+        hints.push((keycap(key, 0), label(rest), right));
+    }
+    (hints, note)
+}
+
 impl Editor {
     /// (keycap, label, right side) for the focused pane. Commands with no key are left out.
-    pub(super) fn key_hints(&self) -> (Vec<(String, &'static str, bool)>, Option<&'static str>) {
-        if let Some(prompt) = &self.prompt {
+    pub(super) fn key_hints(&self) -> (Vec<(String, &'static str, bool)>, Option<String>) {
+        let git = self.git.as_ref().filter(|g| g.focus);
+        if git.is_none()
+            && let Some(prompt) = &self.prompt
+        {
             let keys = |names: &[&str]| {
                 names
                     .iter()
@@ -71,6 +110,22 @@ impl Editor {
             };
             return (hints, None);
         }
+        if let Some(g) = git {
+            if let Some(title) = g.prompt_title() {
+                let mut hints = vec![];
+                let map = if self.file().code {
+                    "keys_code"
+                } else {
+                    "keys_file"
+                };
+                if let Some((key, mods)) = self.bindings.key_for(map, GitOpen) {
+                    hints.push((keycap(&key, mods), "CLOSE", true));
+                }
+                return (hints, Some(title));
+            }
+            let (hints, note) = parse_git_footer(g.footer_hint());
+            return (hints, note);
+        }
         let (map, left, right, note): (_, &[_], &[_], _) = if self.agent_focused() {
             (
                 "keys_agent",
@@ -90,7 +145,7 @@ impl Editor {
                     (AgentPaste, "PASTE"),
                 ],
                 &[(AgentClose, "CLOSE")],
-                Some("KEYS GO TO THE AGENT"),
+                Some("KEYS GO TO THE AGENT".to_owned()),
             )
         } else if self.notepad {
             (
@@ -190,7 +245,15 @@ impl Editor {
         }
         let mut x = inner.x;
         if let Some(note) = note {
-            let end = chrome::text_in_bar(r, inner, x, note, note_ink);
+            let saved = r.clip;
+            r.clip = r.clip.intersect(Rect::new(
+                inner.x,
+                inner.y,
+                (right_x - inner.x).max(0),
+                inner.h,
+            ));
+            let end = chrome::text_in_bar(r, inner, x, &note, note_ink);
+            r.clip = saved;
             x = end + gap;
         }
         for (key, label, _) in hints.iter().filter(|h| !h.2).take(8) {
