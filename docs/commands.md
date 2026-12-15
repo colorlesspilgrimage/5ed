@@ -1,6 +1,6 @@
 # Commands
 
-This file is generated from `src/custom/5ed_command_list.h` and `ship_files/bindings.5ed` by `scripts/gen-docs.sh`. Do not edit it.
+This file is generated from `crates/fiveed-config/data/commands.tsv` and `ship_files/bindings.5ed` by `scripts/gen-docs.sh`. Do not edit it.
 The test `check-docs` fails when it is out of date.
 
 Every command can be run by name from the command lister (`Alt+X`). The third column shows its keys in the shipped `bindings.5ed`.

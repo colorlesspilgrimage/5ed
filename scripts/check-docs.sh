@@ -48,7 +48,7 @@ if [ "$missing" -eq 0 ]; then
     pass "config-keys"
 fi
 
-sed -n 's/^COMMAND(\([a-z_0-9]*\),.*/\1/p' "$ROOT/src/custom/5ed_command_list.h" > "$TMP/known"
+cut -f1 "$ROOT/crates/fiveed-config/data/commands.tsv" > "$TMP/known"
 cat "$TMP/config-keys" >> "$TMP/known"
 cat >> "$TMP/known" <<'LIST'
 use_comment_keyword

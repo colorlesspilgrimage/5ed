@@ -12,7 +12,7 @@ if ! ROOT=$(cd "$1" 2>/dev/null && pwd); then
 fi
 OUT=${2:-$ROOT/docs}
 BINDINGS=$ROOT/ship_files/bindings.5ed
-LIST=$ROOT/src/custom/5ed_command_list.h
+LIST=$ROOT/crates/fiveed-config/data/commands.tsv
 for f in "$BINDINGS" "$LIST"; do
     if [ ! -f "$f" ]; then
         echo "FAIL: $f is missing"
@@ -24,19 +24,11 @@ mkdir -p "$OUT"
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/5ed-gendocs.XXXXXX")
 trap 'rm -rf "$TMP"' EXIT
 
-awk '
-/^COMMAND\(/ {
-    line = $0
-    sub(/^COMMAND\(/, "", line)
-    name = line
-    sub(/,.*/, "", name)
-    q = index(line, "\"")
-    desc = substr(line, q + 1)
-    sub(/"\)[ \t]*$/, "", desc)
-    gsub(/\\"/, "\"", desc)
-    gsub(/\\\\/, "\\", desc)
+awk -F '\t' '
+{
+    desc = $3
     gsub(/\|/, "\\|", desc)
-    printf "%s\t%s\n", name, desc
+    printf "%s\t%s\n", $1, desc
 }' "$LIST" > "$TMP/commands.tsv"
 
 awk '
@@ -91,7 +83,7 @@ map != "" && /^[ \t]*\{ *"/ {
 {
     echo "# Commands"
     echo
-    echo "This file is generated from \`src/custom/5ed_command_list.h\` and \`ship_files/bindings.5ed\` by \`scripts/gen-docs.sh\`. Do not edit it."
+    echo "This file is generated from \`crates/fiveed-config/data/commands.tsv\` and \`ship_files/bindings.5ed\` by \`scripts/gen-docs.sh\`. Do not edit it."
     echo "The test \`check-docs\` fails when it is out of date."
     echo
     echo "Every command can be run by name from the command lister (\`Alt+X\`). The third column shows its keys in the shipped \`bindings.5ed\`."

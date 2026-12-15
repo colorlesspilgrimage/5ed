@@ -22,10 +22,10 @@ fail_test() {
 
 new_tree() {
     rm -rf "$WORK/tree"
-    mkdir -p "$WORK/tree/src/custom"
+    mkdir -p "$WORK/tree/src/custom" "$WORK/tree/crates/fiveed-config/data"
     cp -r "$ROOT/docs" "$ROOT/ship_files" "$ROOT/scripts" "$WORK/tree/"
     cp "$ROOT/README.md" "$ROOT/LICENSE" "$WORK/tree/"
-    cp "$ROOT/src/custom/5ed_command_list.h" "$WORK/tree/src/custom/"
+    cp "$ROOT/crates/fiveed-config/data/commands.tsv" "$WORK/tree/crates/fiveed-config/data/"
     cp "$ROOT/src/custom/5ed_managed_ids.h" "$WORK/tree/src/custom/"
 }
 
@@ -54,7 +54,9 @@ sed -i 's/"Control"/"Alt"/' "$WORK/tree/ship_files/bindings.5ed"
 expect_fail "a changed binding makes docs/keys.md stale" "docs/keys.md is out of date"
 
 new_tree
-sed -i 's/^COMMAND(allow_mouse, false, ".*")/COMMAND(allow_mouse, false, "Another text.")/' "$WORK/tree/src/custom/5ed_command_list.h"
+awk -F '\t' -v OFS='\t' '$1 == "allow_mouse" { $3 = "Another text." } { print }' \
+    "$WORK/tree/crates/fiveed-config/data/commands.tsv" > "$WORK/tree/commands.new"
+mv "$WORK/tree/commands.new" "$WORK/tree/crates/fiveed-config/data/commands.tsv"
 expect_fail "a changed description makes docs/commands.md stale" "docs/commands.md is out of date"
 
 new_tree
