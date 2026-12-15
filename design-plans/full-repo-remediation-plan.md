@@ -101,3 +101,11 @@ Wave 3 acceptance overall: full workspace fmt/clippy/test/release + three render
 - A fresh thermo-nuclear-code-quality-review over the full repo returns **APPROVED** against the Approval
   Bar (or the residual findings are documented and accepted by the user).
 - Plan document updated with the final status per workstream (id → branch commit → closed).
+
+## 5. Final status (completed)
+
+- **Wave 1** (merged `68a12db`): W1-A terminal-split `1b2e517` · W1-B syntax-kinds `8380892` · W1-C render-font `f978e44` · W1-D command-source `6b17a3f` · W1-E ui-tests-split `e2a251a` — E2, F2, F4, D3, E3 closed.
+- **Wave 2** (merged `505739e`): W2-A palette-chrome-metrics `cc1c3d7` · W2-B file-id `9061ede` · W2-C git-typed-model `5d64046` — B3, D5, G1, G2, F1, D4, D1, D2, F3 closed (one `git/draw.rs` import conflict resolved by the merger).
+- **Wave 3** (merged `73a47f9`, fast-forward): W3-1 command-spec `dcad3fd` · W3-2 query-enum `3430d7a` · W3-3 focus-and-split `73a47f9` — B1, C1, C2, A1, A2, B2, E1, G3 closed. `lib.rs` 1,490 → 55 lines; `draw.rs` split; no Rust file over 1,000 lines.
+- **Final full-repo thermo review at `73a47f9`: APPROVE** (report: `thermo-review-5ed-final.md`). All six pass conditions verified in the tree; CI green (Rust + Packages).
+- Non-blocking residuals recorded R1–R7 in the final report — top item: handler arms still re-list spec-classified commands and `.expect()` the lookup (`editing.rs`, `code.rs`), the best remaining simplification; `command.rs` at 984 lines (split its tests before 1k); identifier predicate still triplicated. F5 and G3 remain deferred.
