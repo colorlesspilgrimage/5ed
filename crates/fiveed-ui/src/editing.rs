@@ -293,52 +293,10 @@ impl Editor {
         match cmd {
             MoveLeft => f.views[p].cursor = b.prev(pos),
             MoveRight => f.views[p].cursor = b.next(pos),
-            MoveUp | MoveDown | MoveUp10 | MoveDown10 | MoveDownTextual | PageUp | PageDown => {
-                let motion = command::vertical_move(cmd).expect("vertical move");
-                let n = motion.rows(self.rows.max(1));
-                let up = motion.up;
-                let cols = self.panes[p].cols;
-                let wrapping = f.wraps(self.wrap_code, self.wrap_output) && cols > 0;
-                let to = if wrapping || f.indents.is_some() {
-                    let shape = f.shape(wrapping, cols, self.tab, self.regular_indent);
-                    let (_, _, col) = shape.locate(pos);
-                    shape.vertical(pos, n, !up, col)
-                } else {
-                    let b = &f.doc.buffer;
-                    let to = if up {
-                        row.saturating_sub(n)
-                    } else {
-                        (row + n).min(b.line_count() - 1)
-                    };
-                    position(b, to, column(b, line.start, pos, self.tab), self.tab)
-                };
-                f.views[p].cursor = to;
-            }
             GotoBeginningOfFile => f.views[p].cursor = 0,
             GotoEndOfFile => f.views[p].cursor = b.len(),
             SeekBeginningOfLine | SeekBeginningOfTextualLine => f.views[p].cursor = line.start,
             SeekEndOfLine | SeekEndOfTextualLine => f.views[p].cursor = line.end,
-            MoveLeftAlphaNumericBoundary
-            | MoveRightAlphaNumericBoundary
-            | MoveLeftAlphaNumericOrCamelBoundary
-            | MoveRightAlphaNumericOrCamelBoundary
-            | MoveLeftWhitespaceBoundary
-            | MoveRightWhitespaceBoundary
-            | MoveLeftTokenBoundary
-            | MoveRightTokenBoundary
-            | MoveLeftWhitespaceOrTokenBoundary
-            | MoveRightWhitespaceOrTokenBoundary => {
-                let seek = command::boundary_seek(cmd).expect("boundary seek");
-                f.views[p].cursor = f.seek(seek, pos)
-            }
-            MoveUpToBlankLine
-            | MoveUpToBlankLineEnd
-            | MoveUpToBlankLineSkipWhitespace
-            | MoveDownToBlankLine
-            | MoveDownToBlankLineEnd
-            | MoveDownToBlankLineSkipWhitespace => {
-                f.seek_blank(p, command::blank_line_seek(cmd).expect("blank line seek"))
-            }
             ToggleLineWrap => {
                 let wrapping = f.wraps(self.wrap_code, self.wrap_output);
                 f.wrap = Some(!wrapping);
@@ -374,7 +332,36 @@ impl Editor {
                     self.clipboard.record(b.slice(range).into_owned(), true)
                 }
             }
-            _ => return false,
+            _ => {
+                if let Some(motion) = command::vertical_move(cmd) {
+                    let n = motion.rows(self.rows.max(1));
+                    let up = motion.up;
+                    let cols = self.panes[p].cols;
+                    let wrapping = f.wraps(self.wrap_code, self.wrap_output) && cols > 0;
+                    let to = if wrapping || f.indents.is_some() {
+                        let shape = f.shape(wrapping, cols, self.tab, self.regular_indent);
+                        let (_, _, col) = shape.locate(pos);
+                        shape.vertical(pos, n, !up, col)
+                    } else {
+                        let b = &f.doc.buffer;
+                        let to = if up {
+                            row.saturating_sub(n)
+                        } else {
+                            (row + n).min(b.line_count() - 1)
+                        };
+                        position(b, to, column(b, line.start, pos, self.tab), self.tab)
+                    };
+                    f.views[p].cursor = to;
+                } else if let Some(seek) = command::boundary_seek(cmd)
+                    && command::boundary_delete(cmd).is_none()
+                {
+                    f.views[p].cursor = f.seek(seek, pos)
+                } else if let Some(seek) = command::blank_line_seek(cmd) {
+                    f.seek_blank(p, seek)
+                } else {
+                    return false;
+                }
+            }
         }
         true
     }
@@ -414,54 +401,6 @@ impl Editor {
                 };
                 f.change(p, range, b"")
             }
-            DeleteLine
-            | DuplicateLine
-            | MoveLineUp
-            | MoveLineDown
-            | CommentLine
-            | CommentLineToggle
-            | UncommentLine
-            | CleanAllLines
-            | CleanTrailingWhitespace => {
-                f.line_edit(p, command::line_edit(cmd).expect("line edit"))
-            }
-            WriteSpace
-            | WriteUnderscore
-            | WriteZeroStruct
-            | WriteNote
-            | WriteTodo
-            | WriteHack
-            | WriteBlock
-            | If0Off
-            | PlaceInScope
-            | OpenLongBraces
-            | OpenLongBracesSemicolon
-            | OpenLongBracesBreak => f.write_code(
-                p,
-                command::write_code(cmd).expect("write code"),
-                &self.build.settings,
-            ),
-            DeleteAlphaNumericBoundary
-            | BackspaceAlphaNumericBoundary
-            | SnipeBackwardWhitespaceOrTokenBoundary
-            | SnipeForwardWhitespaceOrTokenBoundary => {
-                let to = f.seek(
-                    command::boundary_seek(cmd).expect("boundary delete seek"),
-                    pos,
-                );
-                let range = match command::boundary_delete(cmd).expect("boundary delete") {
-                    command::BoundaryDelete::SnipeBackward => {
-                        to..pos.min(f.seek(command::SNIPE_FORWARD, to))
-                    }
-                    command::BoundaryDelete::SnipeForward => {
-                        pos.max(f.seek(command::SNIPE_BACKWARD, to))..to
-                    }
-                    command::BoundaryDelete::Between => to.min(pos)..to.max(pos),
-                };
-                if !range.is_empty() {
-                    f.change(p, range, b"")
-                }
-            }
             ToUppercase | ToLowercase => {
                 if let Some(range) = view.selection() {
                     let mut text = b.slice(range.clone()).into_owned();
@@ -483,7 +422,31 @@ impl Editor {
                     f.change(p, range, b"")
                 }
             }
-            _ => return Ok(false),
+            _ => {
+                if let Some(edit) = command::line_edit(cmd) {
+                    f.line_edit(p, edit)
+                } else if let Some(code) = command::write_code(cmd) {
+                    f.write_code(p, code, &self.build.settings)
+                } else if let (Some(seek), Some(delete)) =
+                    (command::boundary_seek(cmd), command::boundary_delete(cmd))
+                {
+                    let to = f.seek(seek, pos);
+                    let range = match delete {
+                        command::BoundaryDelete::SnipeBackward => {
+                            to..pos.min(f.seek(command::SNIPE_FORWARD, to))
+                        }
+                        command::BoundaryDelete::SnipeForward => {
+                            pos.max(f.seek(command::SNIPE_BACKWARD, to))..to
+                        }
+                        command::BoundaryDelete::Between => to.min(pos)..to.max(pos),
+                    };
+                    if !range.is_empty() {
+                        f.change(p, range, b"")
+                    }
+                } else {
+                    return Ok(false);
+                }
+            }
         }
         Ok(true)
     }

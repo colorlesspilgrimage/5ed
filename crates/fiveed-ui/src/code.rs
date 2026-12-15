@@ -240,41 +240,29 @@ fn indent_bytes(cols: usize, tabs: bool, tab: usize) -> Vec<u8> {
 
 impl Editor {
     pub(super) fn code_select_command(&mut self, cmd: Command) -> bool {
-        match cmd {
-            SelectSurroundingScope
-            | SelectSurroundingScopeMaximal
-            | SelectNextScopeAbsolute
-            | SelectNextScopeAfterCurrent
-            | SelectPrevScopeAbsolute
-            | SelectPrevTopMostScope => {
-                let p = self.active;
-                let id = self.panes[p].file;
-                self.files[id].scope(p, command::scope(cmd).expect("scope selection"));
-            }
-            _ => return false,
-        }
+        let Some(action @ command::ScopeAction::Select(_)) = command::scope(cmd) else {
+            return false;
+        };
+        let p = self.active;
+        let id = self.panes[p].file;
+        self.files[id].scope(p, action);
         true
     }
 
     pub(super) fn code_command(&mut self, cmd: Command) -> io::Result<bool> {
         let p = self.active;
         let id = self.panes[p].file;
-        match cmd {
-            DeleteCurrentScope => {
-                self.files[id].scope(p, command::scope(cmd).expect("scope deletion"))
-            }
-            AutoIndentLineAtCursor | AutoIndentRange | AutoIndentWholeFile => {
-                let f = &mut self.files[id];
-                f.indent(
-                    p,
-                    command::indent_mode(cmd).expect("indent mode"),
-                    &self.build.settings,
-                    self.tab,
-                )
-            }
-            WordComplete | WordCompleteDropDown => self.complete(cmd == WordCompleteDropDown),
-            SnippetLister => self.ask(cmd),
-            _ => return Ok(false),
+        if let Some(action @ command::ScopeAction::Delete) = command::scope(cmd) {
+            self.files[id].scope(p, action);
+        } else if let Some(mode) = command::indent_mode(cmd) {
+            let f = &mut self.files[id];
+            f.indent(p, mode, &self.build.settings, self.tab);
+        } else if matches!(cmd, WordComplete | WordCompleteDropDown) {
+            self.complete(cmd == WordCompleteDropDown);
+        } else if cmd == SnippetLister {
+            self.ask(cmd);
+        } else {
+            return Ok(false);
         }
         Ok(true)
     }

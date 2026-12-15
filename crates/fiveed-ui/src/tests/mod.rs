@@ -3,6 +3,7 @@ use fiveed_config::{ALT, CONTROL};
 
 mod agents;
 mod buffers;
+mod command_spec;
 mod editing;
 mod files;
 mod hints;
