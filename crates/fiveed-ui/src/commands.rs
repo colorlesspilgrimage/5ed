@@ -95,7 +95,7 @@ impl Editor {
                 {
                     self.run(cmd)?;
                 } else {
-                    self.message = "No matching command".into();
+                    self.session.message = "No matching command".into();
                 }
                 Ok(None)
             }
@@ -162,7 +162,7 @@ impl Editor {
                 if let Some(i) = found {
                     f.views[p].cursor = i;
                 } else {
-                    self.message = "No match".into();
+                    self.session.message = "No match".into();
                 }
                 Ok(None)
             }
@@ -173,7 +173,7 @@ impl Editor {
     }
     pub fn run(&mut self, cmd: Command) -> io::Result<()> {
         let result = self.execute(cmd);
-        if self.notepad && self.query.is_none() && !command::notepad_keeps_mark(cmd) {
+        if self.session.notepad && self.query.is_none() && !command::notepad_keeps_mark(cmd) {
             self.snap_mark()
         }
         result
@@ -250,7 +250,7 @@ impl Editor {
             return Ok(());
         }
         if self.files[self.panes[self.active].file].readonly {
-            self.message = "Read-only buffer".into();
+            self.session.message = "Read-only buffer".into();
             return Ok(());
         }
         if self.editing_command(cmd)? {
@@ -259,7 +259,7 @@ impl Editor {
         if self.code_command(cmd)? {
             return Ok(());
         }
-        self.message = format!("{cmd:?} is not available in the Rust build yet");
+        self.session.message = format!("{cmd:?} is not available in the Rust build yet");
         Ok(())
     }
 }

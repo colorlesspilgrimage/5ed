@@ -162,9 +162,9 @@ impl Editor {
                 &mut self.files[id],
                 p,
                 intent,
-                self.notepad,
+                self.session.notepad,
                 &self.build.settings,
-                self.tab,
+                self.view.tab,
             ),
         }
         Ok(())
@@ -278,7 +278,7 @@ impl Editor {
     }
     /// Report a failed desktop clipboard read in the footer.
     pub fn clipboard_error(&mut self, e: &io::Error) {
-        self.message = format!("Clipboard: {e}")
+        self.session.message = format!("Clipboard: {e}")
     }
     /// Only request Wayland selection contents on a paste action.
     pub fn needs_selection(&self, key: &str, mods: u8) -> bool {

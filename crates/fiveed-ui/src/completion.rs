@@ -175,6 +175,7 @@ impl Editor {
                 .as_ref()
                 .map_or(0, |s| s.candidates.len().saturating_sub(1)),
             command::ChoiceLister::Jump => self
+                .session
                 .jump_list
                 .map_or(0, |slot| self.files[slot].list.hits.len()),
         }

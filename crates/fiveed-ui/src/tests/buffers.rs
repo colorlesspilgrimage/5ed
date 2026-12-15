@@ -36,7 +36,7 @@ fn dirty_close_requires_consent_and_updates_both_panes_and_jumps() {
     let b = e.files.push(File::new(Document::scratch(), "b", false));
     e.show(0, a);
     e.show(1, b);
-    e.jumps = vec![(a, 0), (b, 0)];
+    e.session.jumps = vec![(a, 0), (b, 0)];
     e.input("Z", 0, Some("z"));
     e.input("K", CONTROL | SHIFT, None);
     e.input("N", 0, None);
@@ -47,7 +47,7 @@ fn dirty_close_requires_consent_and_updates_both_panes_and_jumps() {
     assert_eq!(e.files.len(), 3);
     assert_eq!(e.file().label, "*scratch*");
     assert_eq!(e.files[e.panes[1].file].label, "b");
-    assert_eq!(e.jumps, [(b, 0)]);
+    assert_eq!(e.session.jumps, [(b, 0)]);
 }
 
 #[test]

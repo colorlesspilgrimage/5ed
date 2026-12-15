@@ -1,6 +1,61 @@
 //! The editor state and its construction: buffers, panes and the root struct.
 use super::*;
 
+/// Display and editing options, resolved from config and toggled by commands.
+pub(super) struct ViewOptions {
+    pub(super) numbers: bool,
+    pub(super) highlight_line: bool,
+    pub(super) highlight_scopes: bool,
+    pub(super) highlight_parens: bool,
+    pub(super) virtual_whitespace: bool,
+    pub(super) regular_indent: usize,
+    pub(super) wrap_code: bool,
+    pub(super) wrap_output: bool,
+    pub(super) indent_on_save: bool,
+    pub(super) tab: usize,
+    pub(super) hints: bool,
+}
+
+/// Pointer and drag gesture state for the current interaction.
+pub(super) struct PointerState {
+    pub(super) mouse_enabled: bool,
+    pub(super) drag_anchor: Option<(usize, usize)>,
+    pub(super) divider_drag: Option<layout::Divider>,
+    pub(super) scroll_drag: Option<i32>,
+}
+
+/// Loose session/runtime state not owned by a subsystem.
+pub(super) struct SessionState {
+    pub(super) notepad: bool,
+    pub(super) reload: bool,
+    pub(super) next_job: usize,
+    pub(super) indexing: bool,
+    pub(super) extensions: String,
+    pub(super) message: String,
+    pub(super) jumps: Vec<(FileId, usize)>,
+    pub(super) jump_list: Option<FileId>,
+    pub(super) fps: Option<draw::Meter>,
+    pub(super) rows: usize,
+    pub(super) cols: usize,
+}
+
+/// Narrow borrowed view of the state consulted while painting a frame.
+/// The draw modules take this instead of `&mut Editor`, so painting can only
+/// touch files, panes, view options, session state and the subsystems it draws.
+pub(crate) struct ViewContext<'a> {
+    pub(super) files: &'a Files,
+    pub(super) panes: &'a mut [Pane],
+    pub(super) active: usize,
+    pub(super) view: &'a ViewOptions,
+    pub(super) session: &'a mut SessionState,
+    pub(super) replay: &'a Option<follow::Replay>,
+    pub(super) font_size: u32,
+    pub(super) build: &'a build::Builds,
+    pub(super) agents: &'a mut agents::Agents,
+    pub(super) cursors: &'a mut cursor::Cursors,
+    pub(super) theme: &'a Config,
+}
+
 pub struct Editor {
     pub(super) recording: macros::Recording,
     pub(super) completion: Option<completion::Completion>,
@@ -15,12 +70,6 @@ pub struct Editor {
     pub(super) messages: FileId,
     pub(super) worker: Worker,
     pub(super) reader: reader::Reader,
-    pub(super) next_job: usize,
-    pub(super) indexing: bool,
-    pub(super) jumps: Vec<(FileId, usize)>,
-    pub(super) jump_list: Option<FileId>,
-    pub user_directory: Option<std::path::PathBuf>,
-    pub(super) extensions: String,
     pub(super) layout: layout::Layout,
     pub(super) panes: Vec<Pane>,
     pub(super) active: usize,
@@ -28,32 +77,15 @@ pub struct Editor {
     pub(super) bindings: Bindings,
     pub(super) theme: Config,
     pub(super) themes: themes::Themes,
-    pub(super) message: String,
-    pub quit: bool,
-    pub(super) numbers: bool,
-    pub(super) highlight_line: bool,
-    pub(super) highlight_scopes: bool,
-    pub(super) highlight_parens: bool,
-    pub(super) notepad: bool,
-    pub(super) mouse_enabled: bool,
-    pub(super) drag_anchor: Option<(usize, usize)>,
-    pub(super) divider_drag: Option<layout::Divider>,
-    pub(super) scroll_drag: Option<i32>,
-    pub(super) fps: Option<draw::Meter>,
+    pub(super) clipboard: clipboard::Clipboard,
     pub(super) cursors: cursor::Cursors,
+    pub(super) view: ViewOptions,
+    pub(super) pointer: PointerState,
+    pub(super) session: SessionState,
+    pub quit: bool,
     pub font_size: u32,
     pub toggle_fullscreen: bool,
-    pub(super) hints: bool,
-    pub(super) rows: usize,
-    pub(super) cols: usize,
-    pub(super) tab: usize,
-    pub(super) clipboard: clipboard::Clipboard,
-    pub(super) reload: bool,
-    pub(super) wrap_code: bool,
-    pub(super) wrap_output: bool,
-    pub(super) virtual_whitespace: bool,
-    pub(super) regular_indent: usize,
-    pub(super) indent_on_save: bool,
+    pub user_directory: Option<std::path::PathBuf>,
 }
 
 impl Editor {
@@ -72,15 +104,6 @@ impl Editor {
             replay: None,
             worker: Worker::spawn(code::indents_of),
             reader: reader::Reader::spawn(),
-            next_job: 0,
-            indexing: false,
-            jumps: vec![],
-            jump_list: None,
-            user_directory: None,
-            extensions: cfg
-                .string("treat_as_code")
-                .unwrap_or(".cpp.c.h.hpp.cc")
-                .into(),
             files,
             scratch,
             messages,
@@ -102,35 +125,50 @@ impl Editor {
             bindings,
             theme,
             themes: Default::default(),
-            message: String::new(),
-            quit: false,
-            notepad: cfg.string("mode") == Some("notepad-like"),
-            mouse_enabled: true,
-            drag_anchor: None,
-            divider_drag: None,
-            scroll_drag: None,
-            fps: None,
+            clipboard: Default::default(),
             cursors: Default::default(),
+            view: ViewOptions {
+                numbers: cfg.flag("show_line_number_margins", true),
+                highlight_line: false,
+                highlight_scopes: cfg.flag("use_scope_highlight", true),
+                highlight_parens: cfg.flag("use_paren_helper", true),
+                virtual_whitespace: cfg.flag("enable_virtual_whitespace", false),
+                regular_indent: cfg
+                    .number("virtual_whitespace_regular_indent")
+                    .unwrap_or(4)
+                    .clamp(0, 64) as usize,
+                wrap_code: cfg.flag("enable_code_wrapping", false),
+                wrap_output: cfg.flag("enable_output_wrapping", false),
+                indent_on_save: cfg.flag("automatically_indent_text_on_save", false),
+                tab: cfg.number("default_tab_width").unwrap_or(4).clamp(1, 64) as usize,
+                hints: cfg.flag("show_key_hints", true),
+            },
+            pointer: PointerState {
+                mouse_enabled: true,
+                drag_anchor: None,
+                divider_drag: None,
+                scroll_drag: None,
+            },
+            session: SessionState {
+                notepad: cfg.string("mode") == Some("notepad-like"),
+                reload: cfg.flag("reload_changed_files", true),
+                next_job: 0,
+                indexing: false,
+                extensions: cfg
+                    .string("treat_as_code")
+                    .unwrap_or(".cpp.c.h.hpp.cc")
+                    .into(),
+                message: String::new(),
+                jumps: vec![],
+                jump_list: None,
+                fps: None,
+                rows: 20,
+                cols: 40,
+            },
+            quit: false,
             font_size: cfg.number("default_font_size").unwrap_or(13).clamp(6, 128),
             toggle_fullscreen: false,
-            highlight_line: false,
-            highlight_scopes: cfg.flag("use_scope_highlight", true),
-            highlight_parens: cfg.flag("use_paren_helper", true),
-            numbers: cfg.flag("show_line_number_margins", true),
-            hints: cfg.flag("show_key_hints", true),
-            rows: 20,
-            cols: 40,
-            tab: cfg.number("default_tab_width").unwrap_or(4).clamp(1, 64) as usize,
-            clipboard: Default::default(),
-            reload: cfg.flag("reload_changed_files", true),
-            wrap_code: cfg.flag("enable_code_wrapping", false),
-            wrap_output: cfg.flag("enable_output_wrapping", false),
-            virtual_whitespace: cfg.flag("enable_virtual_whitespace", false),
-            regular_indent: cfg
-                .number("virtual_whitespace_regular_indent")
-                .unwrap_or(4)
-                .clamp(0, 64) as usize,
-            indent_on_save: cfg.flag("automatically_indent_text_on_save", false),
+            user_directory: None,
         }
     }
     pub fn open(&mut self, path: &Path, pane: Option<usize>) -> io::Result<()> {
@@ -145,7 +183,7 @@ impl Editor {
         } else {
             let doc = Document::open(&path)?;
             let mut file = File::new(doc, "", false);
-            file.refresh_name(&self.extensions);
+            file.refresh_name(&self.session.extensions);
             self.files.push(file)
         };
         if let Some(p) = pane {
@@ -194,7 +232,7 @@ impl Editor {
     pub(super) fn state_command(&mut self, cmd: Command) -> bool {
         match cmd {
             SetModeToNotepadLike | SetModeToOriginal => {
-                self.notepad = cmd == SetModeToNotepadLike;
+                self.session.notepad = cmd == SetModeToNotepadLike;
                 for file in self.files.iter_mut() {
                     for v in &mut file.views {
                         v.mark = None
@@ -203,28 +241,30 @@ impl Editor {
             }
             ToggleFullscreen => self.toggle_fullscreen = !self.toggle_fullscreen,
             AllowMouse | SuppressMouse | ToggleMouse => {
-                self.mouse_enabled =
-                    cmd == AllowMouse || (cmd == ToggleMouse && !self.mouse_enabled);
+                self.pointer.mouse_enabled =
+                    cmd == AllowMouse || (cmd == ToggleMouse && !self.pointer.mouse_enabled);
             }
-            ToggleLineNumbers => self.numbers = !self.numbers,
+            ToggleLineNumbers => self.view.numbers = !self.view.numbers,
             ToggleShowWhitespace => {
                 let id = self.panes[self.active].file;
                 self.files[id].whitespace = !self.files[id].whitespace
             }
-            ToggleHighlightLineAtCursor => self.highlight_line = !self.highlight_line,
-            ToggleHighlightEnclosingScopes => self.highlight_scopes = !self.highlight_scopes,
-            ToggleParenMatchingHelper => self.highlight_parens = !self.highlight_parens,
+            ToggleHighlightLineAtCursor => self.view.highlight_line = !self.view.highlight_line,
+            ToggleHighlightEnclosingScopes => {
+                self.view.highlight_scopes = !self.view.highlight_scopes
+            }
+            ToggleParenMatchingHelper => self.view.highlight_parens = !self.view.highlight_parens,
             ToggleVirtualWhitespace => {
-                self.virtual_whitespace = !self.virtual_whitespace;
+                self.view.virtual_whitespace = !self.view.virtual_whitespace;
                 self.refresh_indents();
-                self.message = if self.virtual_whitespace {
+                self.session.message = if self.view.virtual_whitespace {
                     "Virtual whitespace on"
                 } else {
                     "Virtual whitespace off"
                 }
                 .into();
             }
-            ToggleFpsMeter => self.fps = self.fps.is_none().then(draw::Meter::new),
+            ToggleFpsMeter => self.session.fps = self.session.fps.is_none().then(draw::Meter::new),
             _ => return false,
         }
         true

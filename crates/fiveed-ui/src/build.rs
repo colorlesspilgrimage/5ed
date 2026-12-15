@@ -37,22 +37,32 @@ impl Builds {
         }
     }
 }
+/// `Severity::Error` diagnostics in the last build's output.
+pub(super) fn error_count(build: &Builds, files: &Files) -> usize {
+    build.output.and_then(|id| files.get(id)).map_or(0, |file| {
+        file.list
+            .hits
+            .iter()
+            .filter(|hit| hit.severity == Severity::Error)
+            .count()
+    })
+}
+
+impl ViewContext<'_> {
+    /// `Severity::Error` diagnostics in the last build's output.
+    pub(super) fn build_errors(&self) -> usize {
+        error_count(self.build, self.files)
+    }
+}
+
 impl Editor {
     pub fn building(&self) -> bool {
         self.build.job.is_some() || !self.build.stopping.is_empty()
     }
     /// `Severity::Error` diagnostics in the last build's output.
+    #[cfg(test)]
     pub(super) fn build_errors(&self) -> usize {
-        self.build
-            .output
-            .and_then(|id| self.files.get(id))
-            .map_or(0, |file| {
-                file.list
-                    .hits
-                    .iter()
-                    .filter(|hit| hit.severity == Severity::Error)
-                    .count()
-            })
+        error_count(&self.build, &self.files)
     }
     /// Stop the running command without blocking: SIGTERM now and SIGKILL
     /// from `poll_build` if it outlives the grace period.
@@ -69,7 +79,7 @@ impl Editor {
         for path in std::mem::take(&mut project.files) {
             self.open(&path, None)?;
         }
-        self.message = format!("Loaded {}", project.name);
+        self.session.message = format!("Loaded {}", project.name);
         self.build.project = Some(project);
         Ok(())
     }
@@ -104,7 +114,7 @@ impl Editor {
                 .map_err(io::Error::other)?;
             f.doc.save()?;
         }
-        self.message = format!("Reprinted {}", path.display());
+        self.session.message = format!("Reprinted {}", path.display());
         if let Some(project) = self.build.project.as_mut() {
             project.rewritten(text)
         }
@@ -189,7 +199,7 @@ impl Editor {
         let job = spec.spawn()?;
         if self.build.job.is_some() {
             self.stop_build();
-            self.message = "Stopped the previous command".into();
+            self.session.message = "Stopped the previous command".into();
         }
         let (scratch, messages) = (self.scratch, self.messages);
         let existing = self
@@ -210,7 +220,7 @@ impl Editor {
         self.build.status = "RUNNING".into();
         self.build.visible = spec.footer;
         self.build.output = Some(id);
-        self.jump_list = Some(id);
+        self.session.jump_list = Some(id);
         self.build.scanned = 0;
         if !spec.footer {
             self.show(self.active, id)
@@ -270,7 +280,7 @@ impl Editor {
         }
         let id = self.build.output.unwrap();
         for (row, diagnostic) in diagnostics {
-            let hit = navigation::Hit::diagnostic(row, diagnostic, &mut self.files, self.tab);
+            let hit = navigation::Hit::diagnostic(row, diagnostic, &mut self.files, self.view.tab);
             self.files[id].list.hits.push(hit);
         }
         self.build.scanned = end;
@@ -283,7 +293,7 @@ impl Editor {
             ProjectGoToRootDirectory => {
                 if let Some(project) = &self.build.project {
                     self.build.directory = project.root.clone();
-                    self.message = self.build.directory.display().to_string()
+                    self.session.message = self.build.directory.display().to_string()
                 }
             }
             ExecuteAnyCli => {
@@ -392,7 +402,7 @@ mod lifecycle {
         }
         e.start(Build::shell(dir.path(), "printf second", "*out*"))
             .unwrap();
-        assert_eq!(e.message, "Stopped the previous command");
+        assert_eq!(e.session.message, "Stopped the previous command");
         wait_for_build(&mut e);
         assert!(marker.exists(), "the first command never saw SIGTERM");
         assert_eq!(e.build.status, "PASSED");

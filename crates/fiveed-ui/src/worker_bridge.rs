@@ -4,7 +4,7 @@ use super::*;
 impl Editor {
     pub fn poll(&mut self) -> bool {
         let changed = self.refresh_theme() | self.poll_index();
-        if self.reload {
+        if self.session.reload {
             for f in self.files.iter_mut() {
                 let file = f.id;
                 if self
@@ -18,9 +18,9 @@ impl Editor {
                     && let Ok(true) = f.doc.needs_reload()
                     && let Some(path) = f.doc.path()
                 {
-                    self.reader.read(self.next_job, path.to_owned());
-                    f.reading = Some(self.next_job);
-                    self.next_job += 1;
+                    self.reader.read(self.session.next_job, path.to_owned());
+                    f.reading = Some(self.session.next_job);
+                    self.session.next_job += 1;
                 }
             }
         }
@@ -28,7 +28,7 @@ impl Editor {
     }
 
     pub fn indexing(&self) -> bool {
-        self.indexing || self.reading()
+        self.session.indexing || self.reading()
     }
     pub(super) fn reading(&self) -> bool {
         self.files.iter().any(|f| f.reading.is_some())
@@ -106,7 +106,7 @@ impl Editor {
                 f.indexed = Some(id.revision);
                 if let Some(cols) = indents
                     && let Some(key) = id.indents
-                    && self.virtual_whitespace
+                    && self.view.virtual_whitespace
                     && f.code
                 {
                     f.indents = Some((id.revision, cols));
@@ -119,9 +119,9 @@ impl Editor {
                 self.worker.retire(index)
             }
         }
-        self.indexing = false;
+        self.session.indexing = false;
         let active = self.panes[self.active].file;
-        let want = (self.regular_indent.max(1), self.tab);
+        let want = (self.view.regular_indent.max(1), self.view.tab);
         let order = std::iter::once(active)
             .chain(self.files.iter().map(|f| f.id).filter(|&s| s != active))
             .collect::<Vec<_>>();
@@ -129,30 +129,30 @@ impl Editor {
             let f = &mut self.files[slot];
             let revision = f.doc.buffer.revision();
             if f.pending.is_some() {
-                self.indexing = true;
+                self.session.indexing = true;
             } else if f.code
                 && (f.indexed != Some(revision)
-                    || (self.virtual_whitespace && f.indents_stale(want)))
+                    || (self.view.virtual_whitespace && f.indents_stale(want)))
             {
-                self.indexing = true;
+                self.session.indexing = true;
                 if fresh.contains(&slot) {
                     continue;
                 }
-                let ticket = self.next_job;
+                let ticket = self.session.next_job;
                 let mut bytes = self.worker.spare();
                 f.doc.buffer.copy_to(&mut bytes);
                 if !self.worker.submit(
                     Snapshot {
                         ticket,
                         revision,
-                        indents: (self.virtual_whitespace && f.large()).then_some(want),
+                        indents: (self.view.virtual_whitespace && f.large()).then_some(want),
                     },
                     bytes,
                 ) {
                     break;
                 }
                 f.pending = Some(ticket);
-                self.next_job += 1;
+                self.session.next_job += 1;
             }
         }
         changed

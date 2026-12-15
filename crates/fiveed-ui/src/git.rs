@@ -774,7 +774,7 @@ impl Editor {
         // Report a command that finished while the panel was closed; the
         // panel keeps it in its status line and log for when it comes back.
         if writing && g.writing.is_none() && !g.focus {
-            self.message = format!("Git: {}", g.log.lines().next().unwrap_or(""))
+            self.session.message = format!("Git: {}", g.log.lines().next().unwrap_or(""))
         }
         changed
     }
@@ -844,7 +844,7 @@ impl Editor {
             g.focus = false;
             let conflicted = g.is_conflicted(&path);
             if let Err(e) = self.open(&path, Some(self.active)) {
-                self.message = e.to_string()
+                self.session.message = e.to_string()
             } else if conflicted {
                 self.show_first_conflict(&path)
             }

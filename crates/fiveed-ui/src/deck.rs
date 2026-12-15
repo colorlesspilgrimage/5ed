@@ -135,7 +135,7 @@ fn right_text(
     }
 }
 
-impl Editor {
+impl ViewContext<'_> {
     fn inset(&self) -> i32 {
         self.style(
             "bar_text_inset",
@@ -348,7 +348,11 @@ impl Editor {
             *x = seg.x + seg.w + 1;
         };
         if active {
-            let mode = if self.notepad { "NOTEPAD" } else { "5ED" };
+            let mode = if self.session.notepad {
+                "NOTEPAD"
+            } else {
+                "5ED"
+            };
             segment(r, &mut x, max_x, mode, ground, green, 0);
         }
         let position = format!("LN {}    COL {}", row + 1, col + 1);

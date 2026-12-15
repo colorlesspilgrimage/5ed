@@ -16,11 +16,11 @@ impl Editor {
             KeyboardMacroStartRecording if !self.recording.recording => {
                 self.recording.events.clear();
                 self.recording.recording = true;
-                self.message = "Recording macro".into();
+                self.session.message = "Recording macro".into();
             }
             KeyboardMacroFinishRecording if self.recording.recording => {
                 self.recording.recording = false;
-                self.message = format!("Recorded {} events", self.recording.events.len());
+                self.session.message = format!("Recorded {} events", self.recording.events.len());
             }
             KeyboardMacroReplay if !self.recording.recording => {
                 self.recording.playing = true;

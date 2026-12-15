@@ -87,7 +87,7 @@ impl Editor {
                 &[(AgentClose, "CLOSE")],
                 Some("KEYS GO TO THE AGENT"),
             )
-        } else if self.notepad {
+        } else if self.session.notepad {
             (
                 if self.file().code {
                     "keys_code"

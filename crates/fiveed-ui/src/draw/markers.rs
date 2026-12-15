@@ -63,7 +63,7 @@ pub(super) fn scopes(
 
 /// Severity marker per visible row from the open jump/build output list.
 pub(super) fn jump_markers(
-    editor: &Editor,
+    ctx: &ViewContext,
     target: FileId,
     b: &Buffer,
     visual: &[(usize, usize, wrap::Row)],
@@ -71,9 +71,9 @@ pub(super) fn jump_markers(
     index_of: &dyn Fn(usize) -> usize,
 ) -> Vec<Option<Severity>> {
     let mut markers = vec![None; rows];
-    if let Some(slot) = editor.jump_list
-        && editor.build.settings.flag(
-            if editor.build.output == Some(slot) {
+    if let Some(slot) = ctx.session.jump_list
+        && ctx.build.settings.flag(
+            if ctx.build.output == Some(slot) {
                 "use_error_highlight"
             } else {
                 "use_jump_highlight"
@@ -81,7 +81,7 @@ pub(super) fn jump_markers(
             true,
         )
     {
-        for hit in &editor.files[slot].list.hits {
+        for hit in &ctx.files[slot].list.hits {
             if hit.target == Some(target)
                 && let Some(anchor) = &hit.anchor
                 && let line = b.row(anchor.offset())

@@ -79,8 +79,8 @@ impl Editor {
         }
         self.replay = None;
         self.files.remove(id);
-        if self.jump_list == Some(id) {
-            self.jump_list = None
+        if self.session.jump_list == Some(id) {
+            self.session.jump_list = None
         }
         for f in self.files.iter_mut() {
             for hit in &mut f.list.hits {
@@ -104,7 +104,7 @@ impl Editor {
                 };
             }
         }
-        self.jumps.retain(|(file, _)| *file != id);
+        self.session.jumps.retain(|(file, _)| *file != id);
         if self.build.output == Some(id) {
             self.build.output = None
         }

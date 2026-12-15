@@ -22,10 +22,10 @@ fn invariants(e: &Editor) {
         assert!(e.files.get(p.file).is_some());
         assert!(p.previous.is_none_or(|f| e.files.get(f).is_some()));
     }
-    for (file, _) in &e.jumps {
+    for (file, _) in &e.session.jumps {
         assert!(e.files.get(*file).is_some());
     }
-    if let Some(list) = e.jump_list {
+    if let Some(list) = e.session.jump_list {
         assert!(e.files.get(list).is_some());
     }
     for f in e.files.iter() {
@@ -244,7 +244,7 @@ fn search_results_stop_at_the_documented_limit() {
     let mut e = editor(&b"hit ".repeat(60_000));
     e.input("F", CONTROL | SHIFT, None);
     answer(&mut e, "hit");
-    let list = e.jump_list.unwrap();
+    let list = e.session.jump_list.unwrap();
     assert_eq!(e.files[list].list.hits.len(), 50_000);
     assert!(e.files[list].doc.buffer.len() <= 32 << 20);
     // Visiting results past the end keeps positions in bounds.

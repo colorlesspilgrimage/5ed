@@ -72,9 +72,9 @@ impl Editor {
     /// virtual whitespace is on, as in the reference editor.
     pub(super) fn indent_before_save(&mut self, id: FileId) {
         let f = &mut self.files[id];
-        if self.indent_on_save && self.virtual_whitespace && f.code && !f.readonly {
+        if self.view.indent_on_save && self.view.virtual_whitespace && f.code && !f.readonly {
             let len = f.doc.buffer.len();
-            f.indent_span(0, 0..len, false, &self.build.settings, self.tab)
+            f.indent_span(0, 0..len, false, &self.build.settings, self.view.tab)
         }
     }
 
@@ -82,11 +82,11 @@ impl Editor {
     pub(super) fn refresh_indents(&mut self) {
         for pane in &self.panes {
             let f = &mut self.files[pane.file];
-            if !(self.virtual_whitespace && f.code) {
+            if !(self.view.virtual_whitespace && f.code) {
                 f.indents = None;
                 continue;
             }
-            let want = (self.regular_indent.max(1), self.tab);
+            let want = (self.view.regular_indent.max(1), self.view.tab);
             let b = &f.doc.buffer;
             let revision = b.revision();
             if f.indents_for == want && f.indents.as_ref().is_some_and(|(r, _)| *r == revision) {
@@ -94,7 +94,7 @@ impl Editor {
             }
             if f.large() {
                 // Keep the old columns until the worker delivers new ones.
-                self.indexing = true;
+                self.session.indexing = true;
                 continue;
             }
             let tokens = f.tokens();
@@ -113,10 +113,10 @@ impl Editor {
         let pane = &self.panes[p];
         let f = &self.files[pane.file];
         f.shape(
-            f.wraps(self.wrap_code, self.wrap_output) && pane.cols > 0,
+            f.wraps(self.view.wrap_code, self.view.wrap_output) && pane.cols > 0,
             pane.cols,
-            self.tab,
-            self.regular_indent,
+            self.view.tab,
+            self.view.regular_indent,
         )
     }
 }

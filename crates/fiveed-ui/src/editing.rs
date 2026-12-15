@@ -298,10 +298,10 @@ impl Editor {
             SeekBeginningOfLine | SeekBeginningOfTextualLine => f.views[p].cursor = line.start,
             SeekEndOfLine | SeekEndOfTextualLine => f.views[p].cursor = line.end,
             ToggleLineWrap => {
-                let wrapping = f.wraps(self.wrap_code, self.wrap_output);
+                let wrapping = f.wraps(self.view.wrap_code, self.view.wrap_output);
                 f.wrap = Some(!wrapping);
                 self.panes[p].left = 0;
-                self.message = if wrapping {
+                self.session.message = if wrapping {
                     "Line wrap off"
                 } else {
                     "Line wrap on"
@@ -309,7 +309,7 @@ impl Editor {
                 .into()
             }
             LeftAdjustView => {
-                self.panes[p].left = column(b, line.start, pos, self.tab).saturating_sub(1)
+                self.panes[p].left = column(b, line.start, pos, self.view.tab).saturating_sub(1)
             }
             SelectAll => {
                 f.views[p] = View {
@@ -334,12 +334,13 @@ impl Editor {
             }
             _ => {
                 if let Some(motion) = command::vertical_move(cmd) {
-                    let n = motion.rows(self.rows.max(1));
+                    let n = motion.rows(self.session.rows.max(1));
                     let up = motion.up;
                     let cols = self.panes[p].cols;
-                    let wrapping = f.wraps(self.wrap_code, self.wrap_output) && cols > 0;
+                    let wrapping = f.wraps(self.view.wrap_code, self.view.wrap_output) && cols > 0;
                     let to = if wrapping || f.indents.is_some() {
-                        let shape = f.shape(wrapping, cols, self.tab, self.regular_indent);
+                        let shape =
+                            f.shape(wrapping, cols, self.view.tab, self.view.regular_indent);
                         let (_, _, col) = shape.locate(pos);
                         shape.vertical(pos, n, !up, col)
                     } else {
@@ -349,7 +350,12 @@ impl Editor {
                         } else {
                             (row + n).min(b.line_count() - 1)
                         };
-                        position(b, to, column(b, line.start, pos, self.tab), self.tab)
+                        position(
+                            b,
+                            to,
+                            column(b, line.start, pos, self.view.tab),
+                            self.view.tab,
+                        )
                     };
                     f.views[p].cursor = to;
                 } else if let Some(seek) = command::boundary_seek(cmd)
@@ -390,7 +396,7 @@ impl Editor {
                 b.redo(&mut f.views);
             }
             BackspaceChar | DeleteChar => {
-                let range = if self.notepad
+                let range = if self.session.notepad
                     && let Some(selected) = view.selection().filter(|s| !s.is_empty())
                 {
                     selected

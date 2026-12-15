@@ -281,8 +281,8 @@ fn large_files_get_indents_from_the_worker_not_the_event_thread() {
             b,
             &tokens,
             b.line_count() - 1,
-            e.regular_indent.max(1),
-            e.tab,
+            e.view.regular_indent.max(1),
+            e.view.tab,
         )
         .into_iter()
         .map(|(cols, _)| cols)
@@ -292,7 +292,7 @@ fn large_files_get_indents_from_the_worker_not_the_event_thread() {
         for _ in 0..5000 {
             e.refresh_indents();
             e.poll_index();
-            if !e.files[id].indents_stale((e.regular_indent.max(1), e.tab)) {
+            if !e.files[id].indents_stale((e.view.regular_indent.max(1), e.view.tab)) {
                 return;
             }
             std::thread::sleep(std::time::Duration::from_millis(2));
@@ -313,7 +313,7 @@ fn large_files_get_indents_from_the_worker_not_the_event_thread() {
     wait(&mut e);
     assert_eq!(e.files[id].indents.as_ref().unwrap().1, exact(&e));
     // New settings are computed with the new width.
-    e.regular_indent = 2;
+    e.view.regular_indent = 2;
     e.refresh_indents();
     assert!(e.indexing());
     wait(&mut e);
@@ -325,7 +325,7 @@ fn large_files_get_indents_from_the_worker_not_the_event_thread() {
 #[test]
 fn replacing_a_long_selection_does_not_reindent_unselected_lines() {
     let mut e = editor(b"{\n    long_identifier\n        untouched();\n}");
-    e.notepad = true;
+    e.session.notepad = true;
     e.files[0].code = true;
     e.files[0].views[0] = View {
         cursor: 21,

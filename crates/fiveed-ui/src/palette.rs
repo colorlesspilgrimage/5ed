@@ -1,6 +1,6 @@
 //! The resolved theme palette: every draw path reads named fields instead of
 //! resolving `defcolor_*` keys (and their fallbacks) in place.
-use super::Editor;
+use super::{Editor, ViewContext};
 use fiveed_config::{Config, Value};
 
 const DEFAULT_BACK: u32 = 0xff0d1215;
@@ -130,6 +130,17 @@ impl Editor {
         Palette::resolve(&self.theme)
     }
 
+    /// A `style_*` setting, with the build config as fallback, clamped to `max`.
+    pub(super) fn style(&self, name: &str, default: u32, max: u32) -> u32 {
+        self.theme
+            .number(&format!("style_{name}"))
+            .or_else(|| self.build.settings.number(name))
+            .unwrap_or(default)
+            .min(max)
+    }
+}
+
+impl ViewContext<'_> {
     /// A `style_*` setting, with the build config as fallback, clamped to `max`.
     pub(super) fn style(&self, name: &str, default: u32, max: u32) -> u32 {
         self.theme

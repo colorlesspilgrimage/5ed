@@ -292,11 +292,11 @@ impl Query {
                 let next = match editor.answer(&mut q) {
                     Ok(next) => next,
                     Err(e) => {
-                        editor.message = e.to_string();
+                        editor.session.message = e.to_string();
                         None
                     }
                 };
-                if reset && editor.notepad && next.is_none() {
+                if reset && editor.session.notepad && next.is_none() {
                     editor.snap_mark();
                 }
                 Ok(next)

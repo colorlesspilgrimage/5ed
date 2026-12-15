@@ -37,6 +37,7 @@ mod wrap;
 use Command::*;
 use editing::{advance_column, column, position};
 pub use editor::Editor;
+pub(crate) use editor::ViewContext;
 use files::{File, FileId, Files};
 use fiveed_config::{Bindings, COMMANDS, Command, Config, SHIFT};
 use fiveed_core::{Buffer, Document, Edit, Endings, View};

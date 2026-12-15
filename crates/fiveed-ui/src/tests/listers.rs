@@ -5,7 +5,7 @@ fn search_list_uses_word_boundaries_and_tracks_edits() {
     let mut e = editor(b"notfound found Found\nfound\n");
     e.input("F", CONTROL | SHIFT, None);
     answer(&mut e, "found");
-    let list = e.jump_list.unwrap();
+    let list = e.session.jump_list.unwrap();
     assert_eq!(e.files[list].label, "*search*");
     assert_eq!(e.files[list].list.hits.len(), 2);
     e.input("", 0, Some("prefix\n"));
@@ -80,7 +80,7 @@ fn compiler_jump_follows_inserted_text_and_ignores_notes() {
     let build = e
         .files
         .push(File::new(Document::scratch(), "*build*", true));
-    e.jump_list = Some(build);
+    e.session.jump_list = Some(build);
     for (i, kind) in ["error", "note", "warning"].iter().enumerate() {
         let d = fiveed_project::Diagnostic::parse(&format!(
             "{}:{}:2: {kind}: example",
@@ -407,7 +407,7 @@ fn open_lister_open_requires_an_existing_file_and_new_takes_the_typed_name() {
     typed(&mut e, "nothing");
     e.input("Return", 0, None);
     assert!(e.query.is_none());
-    assert_eq!(e.message, "File does not exist");
+    assert_eq!(e.session.message, "File does not exist");
     e.run(InteractiveOpen).unwrap();
     typed(&mut e, "b.");
     e.input("Return", 0, None);
@@ -422,7 +422,7 @@ fn open_lister_open_requires_an_existing_file_and_new_takes_the_typed_name() {
     e.run(InteractiveNew).unwrap();
     typed(&mut e, "b.txt");
     e.input("Return", 0, None);
-    assert_eq!(e.message, "File already exists");
+    assert_eq!(e.session.message, "File already exists");
     e.run(InteractiveNew).unwrap();
     typed(&mut e, "brand-new");
     e.input("Return", 0, None);

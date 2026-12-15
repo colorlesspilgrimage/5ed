@@ -70,7 +70,7 @@ fn code_commands_obey_extensions_skip_directory_links_and_keep_dirty_files() {
         std::fs::write(root.join(name), "x").unwrap();
     }
     std::os::unix::fs::symlink(&root, root.join("sub/link")).unwrap();
-    e.extensions = ".rs".into();
+    e.session.extensions = ".rs".into();
     e.run(OpenAllCode).unwrap();
     assert_eq!(e.files.len(), 3);
     assert_eq!(e.files[2].label, "test.rs");

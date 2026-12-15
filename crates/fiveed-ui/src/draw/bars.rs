@@ -5,7 +5,7 @@ use crate::palette::Palette;
 use fiveed_render::{Rect, Renderer};
 
 pub(super) fn draw_title(
-    editor: &mut Editor,
+    ctx: &mut ViewContext,
     r: &mut Renderer,
     w: i32,
     palette: &Palette,
@@ -16,7 +16,7 @@ pub(super) fn draw_title(
     let accent = palette.accent;
     let pop = palette.pop;
     if deck {
-        editor.draw_title_strip(r, Rect::new(0, 0, w, metrics::TITLE_STRIP_H), palette);
+        ctx.draw_title_strip(r, Rect::new(0, 0, w, metrics::TITLE_STRIP_H), palette);
     } else {
         r.rect(Rect::new(0, 0, w, metrics::TITLE_STRIP_H), bar);
         r.text(
@@ -26,7 +26,7 @@ pub(super) fn draw_title(
             accent,
             false,
         );
-        let heading = editor
+        let heading = ctx
             .build
             .project
             .as_ref()
@@ -43,18 +43,14 @@ pub(super) fn draw_title(
             metrics::TITLE_TEXT_Y,
             &format!(
                 "{} PANELS   ·   {} FILES",
-                editor.panes.len(),
-                editor
-                    .files
-                    .iter()
-                    .filter(|f| f.doc.path().is_some())
-                    .count()
+                ctx.panes.len(),
+                ctx.files.iter().filter(|f| f.doc.path().is_some()).count()
             ),
             pop,
             true,
         );
     }
-    if let Some(meter) = &mut editor.fps {
+    if let Some(meter) = &mut ctx.session.fps {
         r.text(
             w - metrics::TITLE_FPS_OFFSET,
             metrics::TITLE_TEXT_Y,
@@ -66,17 +62,17 @@ pub(super) fn draw_title(
 }
 
 pub(super) fn draw_deck_bars(
-    editor: &mut Editor,
+    ctx: &ViewContext,
     r: &mut Renderer,
     bars: &[Bar],
     follow: Option<usize>,
     palette: &Palette,
 ) {
     for &(i, area, hide_bar, position) in bars {
-        let active = i == editor.active;
+        let active = i == ctx.active;
         r.clip = Rect::new(area.x, area.y, area.w - 1, area.h - 1);
         if !hide_bar {
-            editor.draw_file_bar(
+            ctx.draw_file_bar(
                 r,
                 i,
                 Rect::new(area.x, area.y, area.w, metrics::FILE_BAR_H),
@@ -85,12 +81,8 @@ pub(super) fn draw_deck_bars(
             );
         }
         if let Some(position) = position {
-            let activity = editor
-                .agents
-                .activity
-                .as_ref()
-                .filter(|_| Some(i) == follow);
-            editor.draw_status_bar(
+            let activity = ctx.agents.activity.as_ref().filter(|_| Some(i) == follow);
+            ctx.draw_status_bar(
                 r,
                 Rect::new(
                     area.x,
@@ -122,15 +114,15 @@ pub(super) fn draw_footer(
     let prompt = editor.query.is_some();
     if prompt {
         editor.draw_menus(r, palette);
-    } else if !editor.message.is_empty() {
+    } else if !editor.session.message.is_empty() {
         r.text(
             10,
             footer + metrics::HINT_TEXT_Y,
-            &editor.message,
+            &editor.session.message,
             accent,
             false,
         );
-    } else if editor.hints && !deck {
+    } else if editor.view.hints && !deck {
         let mut x = 10;
         let hints = if editor.agent_focused() {
             [
@@ -158,7 +150,7 @@ pub(super) fn draw_footer(
             x = r.text(end + 12, footer + metrics::HINT_TEXT_Y, label, ink, true) + 20;
         }
     }
-    if editor.hints && deck && (prompt || editor.message.is_empty()) {
+    if editor.view.hints && deck && (prompt || editor.session.message.is_empty()) {
         editor.draw_key_hints(r, Rect::new(0, footer, w, h - footer), palette);
     }
 }

@@ -4,7 +4,7 @@ use crate::palette::Palette;
 use fiveed_render::{Rect, Renderer};
 
 pub(super) fn draw(
-    editor: &mut Editor,
+    ctx: &ViewContext,
     r: &mut Renderer,
     w: i32,
     footer: i32,
@@ -17,16 +17,16 @@ pub(super) fn draw(
     let ink = palette.ink;
     let pop = palette.pop;
     let accent = palette.accent;
-    if editor.build.visible
-        && let Some(id) = editor.build.output
+    if ctx.build.visible
+        && let Some(id) = ctx.build.output
     {
-        let file = &editor.files[id];
+        let file = &ctx.files[id];
         let b = &file.doc.buffer;
         let top = footer - build_height;
         r.clip = Rect::new(0, top, w, build_height);
         r.rect(r.clip, back);
         r.rect(Rect::new(0, top, w, metrics::BUILD_BAR_H), bar);
-        let color = match editor.build.status.as_str() {
+        let color = match ctx.build.status.as_str() {
             "PASSED" => pop,
             "RUNNING" => accent,
             _ => 0xffff7c78,
@@ -34,7 +34,7 @@ pub(super) fn draw(
         r.text(
             metrics::BUILD_PAD_X,
             top + metrics::STATUS_TEXT_Y,
-            &format!("{}    {}", file.label, editor.build.status),
+            &format!("{}    {}", file.label, ctx.build.status),
             color,
             true,
         );

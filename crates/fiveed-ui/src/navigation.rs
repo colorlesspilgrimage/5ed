@@ -191,7 +191,7 @@ impl Editor {
             return Err(io::Error::other("No matches"));
         }
         if data.len() >= 32 << 20 || output.list.hits.len() >= MAX_RESULTS {
-            self.message = "Result list truncated".into()
+            self.session.message = "Result list truncated".into()
         }
         output.doc.buffer = Buffer::new(data);
         let (scratch, messages, build_output) = (self.scratch, self.messages, self.build.output);
@@ -213,7 +213,7 @@ impl Editor {
             }
             None => self.files.push(output),
         };
-        self.jump_list = Some(slot);
+        self.session.jump_list = Some(slot);
         if picker {
             self.ask(ViewJumpListWithLister)
         } else {
@@ -226,7 +226,7 @@ impl Editor {
         Ok(())
     }
     pub(super) fn jump_choices(&self, filter: &str) -> Vec<Choice> {
-        let Some(slot) = self.jump_list else {
+        let Some(slot) = self.session.jump_list else {
             return vec![];
         };
         let out = &self.files[slot];
@@ -248,6 +248,7 @@ impl Editor {
     }
     pub(super) fn pick_jump(&mut self, q: &CommandQuery) -> io::Result<()> {
         let slot = self
+            .session
             .jump_list
             .ok_or_else(|| io::Error::other("No jump list"))?;
         let choice = q
@@ -270,14 +271,15 @@ impl Editor {
                 .filter(|p| p.is_file())
                 .ok_or_else(|| io::Error::other("Jump file not found"))?;
             self.open(path, None)?;
-            hit.attach(&mut self.files, self.tab);
+            hit.attach(&mut self.files, self.view.tab);
         }
         let target = hit
             .target
             .ok_or_else(|| io::Error::other("Jump target no longer exists"))?;
         let offset = hit.anchor.as_ref().unwrap().offset();
         let previous = self.panes[dest].file;
-        self.jumps
+        self.session
+            .jumps
             .push((previous, self.files[previous].views[dest].cursor));
         let output = &mut self.files[slot];
         let row = output.doc.buffer.start(hit.row);
@@ -288,7 +290,7 @@ impl Editor {
         }
         output.list.hits[index] = hit;
         output.list.current = Some(index);
-        self.jump_list = Some(slot);
+        self.session.jump_list = Some(slot);
         self.show(dest, target);
         self.panes[dest].scrolled = false;
         self.files[target].views[dest].cursor = offset;
@@ -305,7 +307,7 @@ impl Editor {
             let mut d = Diagnostic::parse(&String::from_utf8_lossy(&b.slice(b.line(row))))
                 .ok_or_else(|| io::Error::other("No jump on this line"))?;
             d.path = self.build.directory.join(d.path);
-            let hit = Hit::diagnostic(row, d, &mut self.files, self.tab);
+            let hit = Hit::diagnostic(row, d, &mut self.files, self.view.tab);
             self.files[slot].list.hits.push(hit);
             self.files[slot].list.hits.len() - 1
         };
@@ -317,6 +319,7 @@ impl Editor {
             return Err(io::Error::other("Not a jump command"));
         };
         let slot = self
+            .session
             .jump_list
             .ok_or_else(|| io::Error::other("No jump list"))?;
         let list = &self.files[slot].list;
@@ -352,7 +355,7 @@ impl Editor {
         let f = &self.files[id];
         let pos = f.views[pane].cursor;
         let target = if back {
-            self.jumps.pop()
+            self.session.jumps.pop()
         } else {
             if f.indexed != Some(f.doc.buffer.revision()) {
                 return;
@@ -375,7 +378,7 @@ impl Editor {
         };
         if let Some((file, at)) = target {
             if !back {
-                self.jumps.push((id, pos))
+                self.session.jumps.push((id, pos))
             }
             self.show(pane, file);
             self.files[file].views[pane].cursor = at.min(self.files[file].doc.buffer.len());
@@ -420,7 +423,7 @@ impl Editor {
                 {
                     f.views[p].cursor = at;
                 } else {
-                    self.message = "No match".into()
+                    self.session.message = "No match".into()
                 }
             }
             GotoNextJump

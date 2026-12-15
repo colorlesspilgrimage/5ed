@@ -115,7 +115,7 @@ impl Editor {
     fn replace_valid(&mut self, r: &Replace) -> bool {
         let p = self.active;
         if self.panes[p].file != r.file || self.buffer().revision() != r.revision {
-            self.message = "File changed. Replacement cancelled".into();
+            self.session.message = "File changed. Replacement cancelled".into();
             false
         } else {
             true
@@ -126,7 +126,7 @@ impl Editor {
     /// false when the query must close.
     fn replace_seek(&mut self, r: &mut Replace, from: usize) -> bool {
         let Some(at) = self.buffer().find(&r.query, from, false) else {
-            self.message = "No more matches".into();
+            self.session.message = "No more matches".into();
             return false;
         };
         r.range = at..at + r.query.len();
@@ -231,7 +231,7 @@ impl Editor {
                 };
                 count += f.replace_all(range, &r.query, r.input.as_bytes(), group)
             }
-            self.message = format!("{count} replacements");
+            self.session.message = format!("{count} replacements");
             return Ok(false);
         }
         r.replacement = Some(std::mem::take(&mut r.input));

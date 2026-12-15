@@ -78,12 +78,12 @@ impl Editor {
         let base_size = r.current_size();
         r.rect(screen, back);
         let deck = self.chrome_style().is_framed();
-        bars::draw_title(self, r, w, &palette, deck);
-        let footer = h - if self.hints || self.query.is_some() || !self.message.is_empty() {
-            metrics::FOOTER_H
-        } else {
-            0
-        };
+        let footer =
+            h - if self.view.hints || self.query.is_some() || !self.session.message.is_empty() {
+                metrics::FOOTER_H
+            } else {
+                0
+            };
         let build_height = if self.build.visible {
             (h / metrics::BUILD_DIVISOR).min(metrics::BUILD_MAX_H)
         } else {
@@ -106,8 +106,6 @@ impl Editor {
             (Category::LiteralFloat, palette.float_constant),
             (Category::Preprocessor, palette.preproc),
         ];
-        // Command Deck bars, drawn once the panes no longer borrow the editor.
-        let mut bars = vec![];
         self.cursors.frame(self.panes.len());
         let query_height = self.query_bar_height(r);
         self.refresh_indents();
@@ -122,20 +120,35 @@ impl Editor {
             cursor_style,
             cursor_shape,
         };
-        for i in 0..self.panes.len() {
-            let mut pane = self.panes[i];
-            let drawn = panes::draw(self, i, &mut pane, r, &frame);
-            self.panes[i] = pane;
-            if let Some(bar) = drawn {
-                bars.push(bar);
+        // Command Deck bars, drawn once the panes no longer borrow the editor.
+        let mut bars = vec![];
+        {
+            let mut ctx = ViewContext {
+                files: &self.files,
+                panes: &mut self.panes,
+                active: self.active,
+                view: &self.view,
+                session: &mut self.session,
+                replay: &self.replay,
+                font_size: self.font_size,
+                build: &self.build,
+                agents: &mut self.agents,
+                cursors: &mut self.cursors,
+                theme: &self.theme,
+            };
+            bars::draw_title(&mut ctx, r, w, &palette, deck);
+            for i in 0..ctx.panes.len() {
+                if let Some(bar) = panes::draw(&mut ctx, i, r, &frame) {
+                    bars.push(bar);
+                }
             }
+            if let Err(e) = r.code_size(base_size) {
+                ctx.session.message = e;
+            }
+            bars::draw_deck_bars(&ctx, r, &bars, follow, &palette);
+            r.clip = screen;
+            build_panel::draw(&ctx, r, w, footer, build_height, screen, &palette);
         }
-        if let Err(e) = r.code_size(base_size) {
-            self.message = e;
-        }
-        bars::draw_deck_bars(self, r, &bars, follow, &palette);
-        r.clip = screen;
-        build_panel::draw(self, r, w, footer, build_height, screen, &palette);
         bars::draw_footer(self, r, w, h, footer, deck, &palette);
         if let Some(g) = self.git.as_mut().filter(|g| g.focus) {
             g.draw(r, w, footer, &palette)

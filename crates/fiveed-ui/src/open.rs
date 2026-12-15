@@ -229,7 +229,7 @@ impl Editor {
                 let path = self.listed(&o.input).join(name);
                 match fs::create_dir(&path) {
                     Ok(()) => self.enter(o, path),
-                    Err(e) => self.message = e.to_string(),
+                    Err(e) => self.session.message = e.to_string(),
                 }
             }
             return Ok(true);
@@ -272,7 +272,7 @@ impl Editor {
                 Ok(true)
             }
             None => {
-                if self.notepad {
+                if self.session.notepad {
                     self.snap_mark()
                 }
                 Ok(false)

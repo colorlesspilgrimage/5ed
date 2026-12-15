@@ -258,7 +258,7 @@ impl Editor {
                 let ty = entry.file_type()?;
                 if recursive && ty.is_dir() {
                     dirs.push(entry.path());
-                } else if ty.is_file() && is_code(&entry.path(), &self.extensions) {
+                } else if ty.is_file() && is_code(&entry.path(), &self.session.extensions) {
                     paths.push(entry.path());
                 }
             }
@@ -268,7 +268,7 @@ impl Editor {
         for path in paths {
             self.open(&path, None)?;
         }
-        self.message = format!("Opened {} files", self.files.len() - before);
+        self.session.message = format!("Opened {} files", self.files.len() - before);
         Ok(())
     }
 
@@ -283,7 +283,11 @@ impl Editor {
             .collect::<Vec<_>>();
         for id in ids {
             let f = &self.files[id];
-            if !f.readonly && f.doc.path().is_some_and(|p| is_code(p, &self.extensions)) {
+            if !f.readonly
+                && f.doc
+                    .path()
+                    .is_some_and(|p| is_code(p, &self.session.extensions))
+            {
                 if f.doc.buffer.is_dirty() {
                     kept += 1;
                 } else {
@@ -292,7 +296,7 @@ impl Editor {
             }
         }
         if kept > 0 {
-            self.message = format!("Kept {kept} unsaved buffers open");
+            self.session.message = format!("Kept {kept} unsaved buffers open");
         }
         Ok(())
     }
@@ -341,7 +345,7 @@ impl Editor {
             f.prepare_save();
             f.doc.save_new(&path)?;
         }
-        f.refresh_name(&self.extensions);
+        f.refresh_name(&self.session.extensions);
         // A freshly named scratch buffer takes over the old scratch handle;
         // a new empty scratch buffer goes back into the first slot. Other
         // holders keep their stable FileId, so no references need rewriting.
@@ -382,7 +386,7 @@ impl Editor {
                     .ok_or_else(|| io::Error::other("No user configuration directory"))?;
                 std::fs::create_dir_all(dir)?;
                 self.build.directory = std::path::absolute(dir)?;
-                self.message = self.build.directory.display().to_string();
+                self.session.message = self.build.directory.display().to_string();
             }
             OpenAllCode | OpenAllCodeRecursive => self.open_code(cmd == OpenAllCodeRecursive)?,
             CloseAllCode => self.close_code()?,
@@ -412,7 +416,7 @@ impl Editor {
                 } else {
                     self.indent_before_save(id);
                     self.files[id].save()?;
-                    self.message = "Saved".into()
+                    self.session.message = "Saved".into()
                 }
             }
             SaveAllDirtyBuffers => self.save_all()?,
@@ -433,7 +437,7 @@ impl Editor {
                     _ => b.detect_endings(),
                 };
                 f.endings = Some(mode);
-                self.message = match mode {
+                self.session.message = match mode {
                     Endings::Lf => "Convert to LF on save",
                     Endings::Crlf => "Convert to CRLF on save",
                     Endings::Binary => "Binary mode, keep original line endings",

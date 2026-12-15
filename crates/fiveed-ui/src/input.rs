@@ -52,7 +52,7 @@ impl Editor {
         }
         self.end_drag();
         self.panes[self.active].scrolled = false;
-        self.message.clear();
+        self.session.message.clear();
     }
 
     pub(super) fn dispatch(&mut self, key: &str, mods: u8, text: Option<&str>) {
@@ -98,7 +98,7 @@ impl Editor {
         match q.key(self, key, mods, text) {
             Ok(Some(next)) => self.query = Some(next),
             Ok(None) => {}
-            Err(e) => self.message = e.to_string(),
+            Err(e) => self.session.message = e.to_string(),
         }
     }
 
@@ -123,7 +123,7 @@ impl Editor {
             term.input(key, mods, text)
         };
         if let Err(e) = result {
-            self.message = e.to_string()
+            self.session.message = e.to_string()
         }
     }
 
@@ -132,7 +132,7 @@ impl Editor {
         self.agents.activity = None;
         let mut command = self.key_command(key, mods);
         let mut extend = false;
-        if self.notepad
+        if self.session.notepad
             && mods & SHIFT != 0
             && command.is_none()
             && matches!(
@@ -165,7 +165,7 @@ impl Editor {
                 self.run(cmd)
             };
             if let Err(e) = result {
-                self.message = e.to_string()
+                self.session.message = e.to_string()
             }
         } else if mods & !SHIFT == 0 {
             match key {
@@ -187,10 +187,10 @@ impl Editor {
             return;
         }
         let pos = f.views[p].cursor;
-        let selection = f.views[p].selection().filter(|_| self.notepad);
+        let selection = f.views[p].selection().filter(|_| self.session.notepad);
         let before = selection.clone().unwrap_or(pos..pos);
         f.change(p, before.clone(), text);
-        if self.notepad {
+        if self.session.notepad {
             f.views[p].mark = None
         }
         // write_text_and_auto_indent: layout punctuation reindents the lines.
@@ -198,7 +198,7 @@ impl Editor {
             let at = f.views[p].cursor;
             // The old selection end is no longer a position in the edited text.
             let span = before.start..at;
-            f.indent_span(p, span, true, &self.build.settings, self.tab)
+            f.indent_span(p, span, true, &self.build.settings, self.view.tab)
         }
     }
 

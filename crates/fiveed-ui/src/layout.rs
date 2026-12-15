@@ -170,7 +170,7 @@ impl Editor {
         })
     }
     pub fn wheel(&mut self, x: i32, y: i32, lines: isize) {
-        if !self.mouse_enabled || self.scroll_git(x, y, lines) {
+        if !self.pointer.mouse_enabled || self.scroll_git(x, y, lines) {
             return;
         }
         if matches!(self.focus(), Focus::Query) {
@@ -256,19 +256,20 @@ impl Layout {
 
 impl Editor {
     pub fn divider_direction(&self, x: i32, y: i32) -> Option<bool> {
-        if !self.mouse_enabled || matches!(self.focus(), Focus::Query | Focus::Git) {
+        if !self.pointer.mouse_enabled || matches!(self.focus(), Focus::Query | Focus::Git) {
             return None;
         }
-        self.divider_drag
+        self.pointer
+            .divider_drag
             .or_else(|| self.layout.divider(&self.panes, x, y, 0))
             .map(|d| d.vertical)
     }
     pub(super) fn grab_divider(&mut self, x: i32, y: i32) -> bool {
-        self.divider_drag = self.layout.divider(&self.panes, x, y, 0);
-        self.divider_drag.is_some()
+        self.pointer.divider_drag = self.layout.divider(&self.panes, x, y, 0);
+        self.pointer.divider_drag.is_some()
     }
     pub(super) fn resize_divider(&mut self, x: i32, y: i32) -> bool {
-        let Some(d) = self.divider_drag else {
+        let Some(d) = self.pointer.divider_drag else {
             return false;
         };
         let point = if d.vertical { x } else { y };
@@ -279,7 +280,7 @@ impl Editor {
         true
     }
     pub fn wheel_zoom(&mut self, steps: i32) {
-        if self.mouse_enabled {
+        if self.pointer.mouse_enabled {
             self.zoom(steps)
         }
     }
@@ -340,11 +341,11 @@ impl Editor {
         } else {
             bar.thumb.h / 2
         };
-        self.scroll_drag = Some(offset);
+        self.pointer.scroll_drag = Some(offset);
         self.drag_scrollbar(y)
     }
     pub(super) fn drag_scrollbar(&mut self, y: i32) -> bool {
-        let Some(offset) = self.scroll_drag else {
+        let Some(offset) = self.pointer.scroll_drag else {
             return false;
         };
         let lines = self.buffer().line_count();
@@ -391,7 +392,7 @@ impl Editor {
                 let pos = self.files[id].views[p].cursor;
                 let shape = self.shape(p);
                 let (line, sub, _) = shape.locate(pos);
-                let top = shape.backward(line, sub, self.rows / 2);
+                let top = shape.backward(line, sub, self.session.rows / 2);
                 (self.panes[p].top, self.panes[p].sub) = top;
                 self.panes[p].scrolled = true
             }

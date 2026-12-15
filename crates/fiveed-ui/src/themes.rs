@@ -165,7 +165,7 @@ impl Editor {
         }
     }
     pub fn animation_period(&self, idle: Duration) -> Option<Duration> {
-        if self.fps.is_some() {
+        if self.session.fps.is_some() {
             return Some(Duration::from_millis(16));
         }
         let cfg = &self.build.settings;

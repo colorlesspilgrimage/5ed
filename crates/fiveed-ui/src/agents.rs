@@ -155,7 +155,7 @@ impl Editor {
         for (term, pane) in self.agents.sessions.iter_mut().zip(&self.agents.panes) {
             match term.poll_for(budget) {
                 Ok(dirty) => changed |= dirty && pane.is_some(),
-                Err(e) => self.message = e.to_string(),
+                Err(e) => self.session.message = e.to_string(),
             }
         }
         changed |= self.open_touched();
@@ -302,7 +302,7 @@ impl Editor {
         match term.mouse(kind, button, mods, col, row) {
             Ok(asked) => asked,
             Err(e) => {
-                self.message = e.to_string();
+                self.session.message = e.to_string();
                 true
             }
         }
@@ -457,7 +457,7 @@ impl Editor {
                     .project
                     .as_ref()
                     .map_or(&self.build.directory, |p| &p.root);
-                Some(spec.spawn(cwd, self.rows as u16, self.cols as u16)?)
+                Some(spec.spawn(cwd, self.session.rows as u16, self.session.cols as u16)?)
             }
         };
         // A failed split drops a new session, which reaps its process.
@@ -494,8 +494,8 @@ impl Editor {
                     .record(term.screen().contents().into_bytes(), true),
             },
             AgentPaste => term.paste(self.clipboard.top())?,
-            AgentScrollPageUp => term.scroll(self.rows as isize),
-            AgentScrollPageDown => term.scroll(-(self.rows as isize)),
+            AgentScrollPageUp => term.scroll(self.session.rows as isize),
+            AgentScrollPageDown => term.scroll(-(self.session.rows as isize)),
             _ => (),
         }
         Ok(())

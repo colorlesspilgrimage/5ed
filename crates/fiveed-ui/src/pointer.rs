@@ -4,7 +4,7 @@ use super::*;
 impl Editor {
     pub fn click(&mut self, x: i32, y: i32, cell: i32, height: i32) {
         self.end_drag();
-        if !self.mouse_enabled {
+        if !self.pointer.mouse_enabled {
             return;
         }
         match self.focus() {
@@ -39,24 +39,24 @@ impl Editor {
         if y < top || y >= rect.y + rect.h - 28 {
             return;
         }
-        let wrapping = f.wraps(self.wrap_code, self.wrap_output) && pane.cols > 0;
-        let shape = f.shape(wrapping, pane.cols, self.tab, self.regular_indent);
+        let wrapping = f.wraps(self.view.wrap_code, self.view.wrap_output) && pane.cols > 0;
+        let shape = f.shape(wrapping, pane.cols, self.view.tab, self.view.regular_indent);
         let first = (pane.top.min(b.line_count() - 1), pane.sub);
         let (line, sub) = shape.forward(first.0, first.1, ((y - top) / height) as usize);
-        let left = rect.x + draw::gutter(self.numbers, b, cell);
+        let left = rect.x + draw::gutter(self.view.numbers, b, cell);
         let col = pane.left + ((x - left).max(0) / cell) as usize;
         let rows = shape.rows(line);
         let pos = shape.position_in(&rows[sub.min(rows.len() - 1)], col);
         f.views[self.active].cursor = pos;
-        if self.notepad {
+        if self.session.notepad {
             f.views[self.active].mark = None
         }
-        self.drag_anchor = Some((self.active, pos))
+        self.pointer.drag_anchor = Some((self.active, pos))
     }
     pub fn end_drag(&mut self) {
-        self.drag_anchor = None;
-        self.divider_drag = None;
-        self.scroll_drag = None;
+        self.pointer.drag_anchor = None;
+        self.pointer.divider_drag = None;
+        self.pointer.scroll_drag = None;
         for t in self.agents.sessions_mut() {
             t.select_finish()
         }
@@ -65,14 +65,14 @@ impl Editor {
         if self.resize_divider(x, y) || self.drag_scrollbar(y) {
             return true;
         }
-        let Some((i, start)) = self.drag_anchor else {
+        let Some((i, start)) = self.pointer.drag_anchor else {
             return false;
         };
         if self.panel_at(x, y) != Some(i) || self.focus() == Focus::Query || self.active != i {
             return false;
         }
         self.place_cursor(x, y, cell, height);
-        self.drag_anchor = Some((i, start));
+        self.pointer.drag_anchor = Some((i, start));
         let file = &mut self.files[self.panes[i].file];
         file.views[i].mark = Some(start.min(file.doc.buffer.len()));
         true

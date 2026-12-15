@@ -4,9 +4,8 @@ use super::{Bar, Frame, gutter, keep_visible, markers};
 use fiveed_render::{Rect, Renderer};
 
 pub(super) fn draw(
-    editor: &mut Editor,
+    ctx: &mut ViewContext<'_>,
     i: usize,
-    pane: &mut Pane,
     r: &mut Renderer,
     frame: &Frame,
 ) -> Option<Bar> {
@@ -32,16 +31,15 @@ pub(super) fn draw(
     let roundness = frame.roundness;
     let stroke = frame.stroke;
     let colors = &frame.colors;
-    let size = editor.files[pane.file]
-        .font_size
-        .unwrap_or(editor.font_size);
+    let mut pane = ctx.panes[i];
+    let size = ctx.files[pane.file].font_size.unwrap_or(ctx.font_size);
     if let Err(e) = r.code_size(size) {
-        editor.message = e;
+        ctx.session.message = e;
     }
     pane.metrics = Some((r.cell, r.height));
     let rounding = r.cell * roundness / 100;
     let area = pane.rect.unwrap();
-    let active = i == editor.active;
+    let active = i == ctx.active;
     let x = area.x;
     let width = area.w;
     let top = area.y;
@@ -49,10 +47,11 @@ pub(super) fn draw(
     let content_y = top + pane.inset() + if active { query_height } else { 0 };
     let rows = ((bottom - content_y) / r.height).max(1) as usize;
     if width < 4 || bottom <= content_y {
+        ctx.panes[i] = pane;
         return None;
     }
-    let f = &editor.files[pane.file];
-    let replay = editor.replay.as_ref().filter(|r| {
+    let f = &ctx.files[pane.file];
+    let replay = ctx.replay.as_ref().filter(|r| {
         Some(i) == follow && r.file == pane.file && r.revision == f.doc.buffer.revision()
     });
     let b = replay.map_or(&f.doc.buffer, |r| &r.image);
@@ -60,7 +59,7 @@ pub(super) fn draw(
         cursor: r.cursor,
         mark: None,
     });
-    let offset = gutter(editor.numbers, b, r.cell);
+    let offset = gutter(ctx.view.numbers, b, r.cell);
     let track = if pane.show_scrollbar {
         layout::TRACK
     } else {
@@ -68,25 +67,25 @@ pub(super) fn draw(
     };
     let cols = ((width - track - offset) / r.cell).max(1) as usize;
     if active {
-        editor.cols = cols;
-        editor.rows = rows;
+        ctx.session.cols = cols;
+        ctx.session.rows = rows;
     }
     pane.cols = cols;
-    let wrapping = f.wraps(editor.wrap_code, editor.wrap_output);
+    let wrapping = f.wraps(ctx.view.wrap_code, ctx.view.wrap_output);
     let shape = if replay.is_some() {
         wrap::Shape {
             b,
-            tab: editor.tab,
+            tab: ctx.view.tab,
             width: wrapping.then_some(cols.max(2)),
             indents: None,
             tokens: &[],
-            regular: editor.regular_indent,
+            regular: ctx.view.regular_indent,
         }
     } else {
-        f.shape(wrapping, cols, editor.tab, editor.regular_indent)
+        f.shape(wrapping, cols, ctx.view.tab, ctx.view.regular_indent)
     };
     let (row, sub, visual_col) = shape.locate(v.cursor);
-    let col = column(b, b.start(row), v.cursor, editor.tab);
+    let col = column(b, b.start(row), v.cursor, ctx.view.tab);
     let mut first = (pane.top.min(b.line_count() - 1), 0);
     first.1 = pane.sub.min(shape.rows(first.0).len() - 1);
     if !pane.scrolled {
@@ -118,16 +117,17 @@ pub(super) fn draw(
         r.rect(Rect::new(x, top, width, metrics::FILE_BAR_H), margin);
         r.rect(Rect::new(x, top + 1, width, metrics::FILE_BAR_H - 2), bar);
     }
-    if editor.agents.session(i).is_some() {
+    if ctx.agents.session(i).is_some() {
         r.rect(Rect::new(x, bottom, width, metrics::STATUS_BAR_H), bar);
         agents::draw(
-            &mut editor.agents,
+            ctx.agents,
             i,
             r,
             Rect::new(x + 8, content_y, width - 16, bottom - content_y),
             active,
             [back, ink, accent, pop, select, selected_ink],
         );
+        ctx.panes[i] = pane;
         return deck.then_some((i, area, pane.hide_bar, None));
     }
     let deck_bar = if deck {
@@ -178,7 +178,7 @@ pub(super) fn draw(
         }
 
         if Some(i) == follow
-            && let Some((name, _)) = &editor.agents.activity
+            && let Some((name, _)) = &ctx.agents.activity
         {
             r.text(
                 x + metrics::STATUS_FOLLOW_X,
@@ -207,7 +207,7 @@ pub(super) fn draw(
         r.rounded(scroll.thumb, if active { accent } else { dim }, 3);
     }
     r.clip = Rect::new(x, content_y, (width - track - 1).max(0), bottom - content_y);
-    let markers = markers::jump_markers(editor, pane.file, b, &visual, rows, &index_of);
+    let markers = markers::jump_markers(ctx, pane.file, b, &visual, rows, &index_of);
     let matching = markers::scopes(
         f,
         b,
@@ -220,14 +220,14 @@ pub(super) fn draw(
             content_y,
             width,
             live: replay.is_none(),
-            braces: editor.highlight_scopes,
-            parens: editor.highlight_parens,
+            braces: ctx.view.highlight_scopes,
+            parens: ctx.view.highlight_parens,
         },
         &index_of,
     );
     // The cursor line and the active cursor go under all text, so a moving cursor never
     // hides a character.
-    if active && editor.highlight_line {
+    if active && ctx.view.highlight_line {
         for (visible, &(n, _, _)) in visual.iter().enumerate() {
             if n == row {
                 r.rect(
@@ -243,18 +243,18 @@ pub(super) fn draw(
         }
     }
     if active
-        && !editor.notepad
+        && !ctx.session.notepad
         && let Some(n) = visual.iter().position(|&(l, k, _)| l == row && k == sub)
         && (pane.left..pane.left + cols).contains(&visual_col)
     {
         let left = x + offset + (visual_col - pane.left) as i32 * r.cell;
         let cell = Rect::new(left, content_y + n as i32 * r.height, r.cell, r.height);
         let place = (i, v.cursor);
-        (editor.cursors).draw(r, cursor_style, place, cell, (cursor_color, rounding));
+        (ctx.cursors).draw(r, cursor_style, place, cell, (cursor_color, rounding));
     }
     for (visible, &(n, k, vrow)) in visual.iter().enumerate() {
         let y = content_y + visible as i32 * r.height;
-        if editor.numbers && k == 0 {
+        if ctx.view.numbers && k == 0 {
             let number = (n + 1).to_string();
             r.text(
                 x + offset - 17 - number.len() as i32 * r.cell,
@@ -276,7 +276,7 @@ pub(super) fn draw(
             };
             r.rect(Rect::new(x + 2, y, 4, r.height), color);
         }
-        if editor.numbers && k > 0 {
+        if ctx.view.numbers && k > 0 {
             r.rect(Rect::new(x + offset - 10, y, 1, r.height), margin);
         }
         if vrow.wrapped && cols > 1 {
@@ -308,7 +308,7 @@ pub(super) fn draw(
                 .mark
                 .is_some_and(|m| m == pos || (at_first && hidden.contains(&m)));
             let selected = v.selection().is_some_and(|s| s.contains(&pos));
-            if editor.notepad {
+            if ctx.session.notepad {
                 if selected {
                     r.rect(Rect::new(left, y, r.cell, r.height), select)
                 }
@@ -362,9 +362,9 @@ pub(super) fn draw(
                     left,
                     y,
                     glyph,
-                    if editor.notepad && selected {
+                    if ctx.session.notepad && selected {
                         selected_ink
-                    } else if active && cursor && !editor.notepad && cursor_shape == 0 {
+                    } else if active && cursor && !ctx.session.notepad && cursor_shape == 0 {
                         at_cursor
                     } else {
                         foreground
@@ -377,5 +377,6 @@ pub(super) fn draw(
             }
         }
     }
+    ctx.panes[i] = pane;
     deck_bar
 }

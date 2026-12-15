@@ -256,7 +256,7 @@ impl Editor {
             self.files[id].scope(p, action);
         } else if let Some(mode) = command::indent_mode(cmd) {
             let f = &mut self.files[id];
-            f.indent(p, mode, &self.build.settings, self.tab);
+            f.indent(p, mode, &self.build.settings, self.view.tab);
         } else if matches!(cmd, WordComplete | WordCompleteDropDown) {
             self.complete(cmd == WordCompleteDropDown);
         } else if cmd == SnippetLister {
