@@ -283,7 +283,7 @@ checksum = "4bdf85a5bc8b49a7a104626cda0d7687a65acf630529b5486b88f92a0d1160c1"
 
 [[package]]
 name = "fiveed-app"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "fiveed-config",
  "fiveed-core",
@@ -295,11 +295,11 @@ dependencies = [
 
 [[package]]
 name = "fiveed-config"
-version = "2.0.0"
+version = "2.0.1"
 
 [[package]]
 name = "fiveed-core"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "rustix 1.1.6",
  "tempfile",
@@ -307,7 +307,7 @@ dependencies = [
 
 [[package]]
 name = "fiveed-git"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "rustix 1.1.6",
  "tempfile",
@@ -315,7 +315,7 @@ dependencies = [
 
 [[package]]
 name = "fiveed-platform"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "glow",
  "glutin",
@@ -330,7 +330,7 @@ dependencies = [
 
 [[package]]
 name = "fiveed-project"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "fiveed-config",
  "rustix 1.1.6",
@@ -339,7 +339,7 @@ dependencies = [
 
 [[package]]
 name = "fiveed-render"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "bytemuck",
  "freetype-rs",
@@ -348,11 +348,11 @@ dependencies = [
 
 [[package]]
 name = "fiveed-syntax"
-version = "2.0.0"
+version = "2.0.1"
 
 [[package]]
 name = "fiveed-terminal"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "fiveed-config",
  "rustix 1.1.6",
@@ -361,7 +361,7 @@ dependencies = [
 
 [[package]]
 name = "fiveed-ui"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "fiveed-config",
  "fiveed-core",

@@ -46,6 +46,16 @@
   </supports>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.0.1" date="2026-12-15">
+      <description>
+        <p>The Command Deck chrome follows the focus more closely.</p>
+        <ul>
+          <li>The key-hint row shows the open prompt's keys and the Git panel's keys; the Git panel no longer draws its own hint line.</li>
+          <li>A failed build shows its error count in both panels' status strips.</li>
+          <li>The legacy C++ editor sources are gone; the Rust editor is the only tree.</li>
+        </ul>
+      </description>
+    </release>
     <release version="2.0.0" date="2026-12-13">
       <description>
         <p>5ed is now written in Rust. It reads the same config files and has the same features as 1.1.0.</p>
