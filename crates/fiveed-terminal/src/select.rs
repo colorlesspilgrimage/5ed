@@ -1,5 +1,5 @@
 //! Mouse text selection over the screen and its scrollback, by line id.
-use crate::emulator::{Cell, Emulator, word_range};
+use crate::{Cell, Emulator, word_range};
 use std::time::{Duration, Instant};
 
 /// Clicks closer together than this, on the same line, make a double click.

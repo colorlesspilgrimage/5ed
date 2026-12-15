@@ -15,8 +15,14 @@ use std::{
     process::{Child, Command, ExitStatus},
     time::{Duration, Instant},
 };
+mod cell;
 mod emulator;
-pub use emulator::{Cell, Color, Emulator, Mouse, char_width, line_text, word_range};
+mod input;
+mod parser;
+mod screen;
+pub use cell::{Cell, Color, char_width, line_text, word_range};
+pub use emulator::Emulator;
+pub use input::Mouse;
 mod select;
 use select::Selection;
 pub use select::{DOUBLE_CLICK, Pos, selection_span};
