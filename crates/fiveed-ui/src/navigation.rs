@@ -1,4 +1,5 @@
 use super::*;
+use crate::ident::is_word;
 use fiveed_core::Anchor;
 use fiveed_project::{Diagnostic, Severity};
 use fiveed_syntax::index::SymbolKind;
@@ -53,10 +54,6 @@ impl Hit {
     }
 }
 
-fn word(c: u8) -> bool {
-    c.is_ascii_alphanumeric() || c == b'_' || c >= 128
-}
-
 fn locations(
     f: &File,
     spec: command::LocationSpec,
@@ -108,8 +105,8 @@ fn locations(
                 continue;
             }
             if !substring
-                && ((pos > 0 && word(data[pos - 1]))
-                    || data.get(pos + query.len()).is_some_and(|&c| word(c)))
+                && ((pos > 0 && is_word(data[pos - 1]))
+                    || data.get(pos + query.len()).is_some_and(|&c| is_word(c)))
             {
                 continue;
             }

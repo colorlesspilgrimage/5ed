@@ -1,4 +1,5 @@
 use super::*;
+use crate::ident::is_word;
 use fiveed_core::EditGroup;
 
 pub(super) struct Replace {
@@ -22,15 +23,11 @@ impl File {
     pub(super) fn identifier(&self, p: usize) -> Range<usize> {
         let b = &self.doc.buffer;
         let pos = self.views[p].cursor;
-        let is_word = |i| {
-            b.byte(i)
-                .is_some_and(|c| c.is_ascii_alphanumeric() || c == b'_' || c >= 128)
-        };
         let mut range = pos..pos;
-        while range.start > 0 && is_word(range.start - 1) {
+        while range.start > 0 && b.byte(range.start - 1).is_some_and(is_word) {
             range.start = b.prev(range.start)
         }
-        while is_word(range.end) {
+        while b.byte(range.end).is_some_and(is_word) {
             range.end = b.next(range.end)
         }
         range

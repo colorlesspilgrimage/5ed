@@ -238,6 +238,8 @@ impl Lists {
 pub struct Row {
     pub label: String,
     pub item: Item,
+    /// A branch or worktree row that is the repository's checked-out one.
+    pub current: bool,
 }
 pub struct Snapshot {
     pub root: PathBuf,
@@ -292,6 +294,7 @@ fn changes(status: &[u8]) -> io::Result<(String, Vec<Row>)> {
                 path,
                 original,
             }),
+            current: false,
         });
     }
     Ok((text(head), files))
@@ -361,6 +364,7 @@ impl Repository {
         lists[ListKind::Status].push(Row {
             label: head,
             item: Item::Head,
+            current: false,
         });
         lists[ListKind::Files] = files;
         let refs = self.read(args![
@@ -378,6 +382,7 @@ impl Repository {
             lists[ListKind::Branches].push(Row {
                 label: format!("{} {}", text(name), text(parts.next().unwrap_or_default())),
                 item: Item::Branch(OsStr::from_bytes(branch).to_owned()),
+                current: name.starts_with(b"*"),
             });
         }
         let history = if unborn {
@@ -395,6 +400,7 @@ impl Repository {
                 lists[ListKind::Stash].push(Row {
                     label: format!("{key} {label}"),
                     item: Item::Stash(key.into()),
+                    current: false,
                 })
             }
         }

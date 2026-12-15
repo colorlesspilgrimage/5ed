@@ -105,6 +105,7 @@ fn remotes_tags_and_upstream_header() {
             .label
             .starts_with("* main  -> origin/main")
     );
+    assert!(s.lists[ListKind::Branches][0].current);
     let mut remotes = names(&s, ListKind::Remotes);
     remotes.sort();
     assert_eq!(remotes, ["origin/feature", "origin/main"]);
@@ -115,6 +116,7 @@ fn remotes_tags_and_upstream_header() {
         [clone.display().to_string()]
     );
     assert!(s.lists[ListKind::Worktrees][0].label.starts_with('*'));
+    assert!(s.lists[ListKind::Worktrees][0].current);
     assert!(s.refs.superproject.is_none());
     let p = wait(s.preview(Item::Tag("v1".into()))).unwrap();
     assert!(String::from_utf8_lossy(&p.work).contains("one"));
@@ -238,6 +240,8 @@ fn worktrees_add_preview_and_remove() {
     // The worktree's own panel sees the main one as another worktree.
     let other = read(&wt);
     assert!(other.lists[ListKind::Worktrees][1].label.starts_with('*'));
+    assert!(other.lists[ListKind::Worktrees][1].current);
+    assert!(!other.lists[ListKind::Worktrees][0].current);
     assert!(run(&other, RefAction::RemoveWorktree(wt.clone(), false)).is_err());
 
     assert!(run(&s, RefAction::RemoveWorktree(clone.clone(), false)).is_err());

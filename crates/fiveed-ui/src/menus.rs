@@ -8,21 +8,9 @@ use crate::metrics;
 use crate::palette::Palette;
 use fiveed_render::{Rect, Renderer};
 
-/// One row of a lister.
-#[derive(Default)]
-pub(super) struct Row {
-    pub text: String,
-    /// Detail under the text, or the command's description in the help area.
-    pub status: String,
-    /// A keycap at the right of the row.
-    pub key: String,
-    pub swatches: Vec<u32>,
-    pub current: bool,
-}
-
 pub(super) struct Menu {
     pub title: &'static str,
-    pub rows: Vec<Row>,
+    pub rows: Vec<Choice>,
     /// Items before filtering, shown as "matches / total"; None for a lister that lists nothing.
     pub total: Option<usize>,
     pub help: bool,
@@ -102,17 +90,7 @@ impl Editor {
         if !q.is_lister() {
             return None;
         }
-        let rows = q
-            .choices(self)
-            .into_iter()
-            .map(|choice| Row {
-                text: choice.text,
-                status: choice.status,
-                key: choice.key,
-                swatches: choice.swatches,
-                current: choice.current,
-            })
-            .collect();
+        let rows = q.choices(self);
         let (title, help, swatches, filter) = match q {
             Query::Open(o) => (o.title(), false, false, Some(o.filter_key().to_owned())),
             Query::Command(cq) => match command::lister(cq.cmd)? {

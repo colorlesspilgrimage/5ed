@@ -78,6 +78,7 @@ pub(crate) fn read(repo: &Repository, state: &mut Snapshot) -> io::Result<()> {
         state.lists[ListKind::Status].push(Row {
             label: format!("IN PROGRESS: {}   m  continue, abort{skip}", op.name()),
             item: Item::Operation(op),
+            current: false,
         });
     }
     Ok(())

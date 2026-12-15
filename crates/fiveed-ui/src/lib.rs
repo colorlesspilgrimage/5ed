@@ -17,6 +17,7 @@ mod files;
 mod follow;
 mod git;
 mod hints;
+mod ident;
 mod input;
 mod layout;
 mod macros;
