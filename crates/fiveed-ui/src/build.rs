@@ -276,6 +276,54 @@ impl Editor {
         self.build.scanned = end;
         true
     }
+    pub(super) fn build_command(&mut self, cmd: Command) -> io::Result<bool> {
+        match cmd {
+            LoadProject => self.load_project(&self.build.directory.clone())?,
+            ProjectReprint => self.reprint_project()?,
+            ProjectGoToRootDirectory => {
+                if let Some(project) = &self.build.project {
+                    self.build.directory = project.root.clone();
+                    self.message = self.build.directory.display().to_string()
+                }
+            }
+            ExecuteAnyCli => {
+                self.build.shell_out = None;
+                self.ask(ExecuteAnyCli)
+            }
+            ExecutePreviousCli => {
+                if let Some(spec) = self.build.previous_shell.clone() {
+                    self.start(spec)?
+                }
+            }
+            ProjectCommandLister => self.ask(ProjectCommandLister),
+            BuildInBuildPanel | BuildSearch => self.automatic_build(cmd == BuildInBuildPanel)?,
+            CloseBuildPanel => self.build.visible = false,
+            ChangeToBuildPanel => {
+                if let Some(id) = self.build.output {
+                    self.show(self.active, id);
+                    self.build.visible = false
+                }
+            }
+            ProjectCommandF1 => self.project_key("F1")?,
+            ProjectCommandF2 => self.project_key("F2")?,
+            ProjectCommandF3 => self.project_key("F3")?,
+            ProjectCommandF4 => self.project_key("F4")?,
+            ProjectCommandF5 => self.project_key("F5")?,
+            ProjectCommandF6 => self.project_key("F6")?,
+            ProjectCommandF7 => self.project_key("F7")?,
+            ProjectCommandF8 => self.project_key("F8")?,
+            ProjectCommandF9 => self.project_key("F9")?,
+            ProjectCommandF10 => self.project_key("F10")?,
+            ProjectCommandF11 => self.project_key("F11")?,
+            ProjectCommandF12 => self.project_key("F12")?,
+            ProjectCommandF13 => self.project_key("F13")?,
+            ProjectCommandF14 => self.project_key("F14")?,
+            ProjectCommandF15 => self.project_key("F15")?,
+            ProjectCommandF16 => self.project_key("F16")?,
+            _ => return Ok(false),
+        }
+        Ok(true)
+    }
 }
 
 #[cfg(test)]

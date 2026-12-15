@@ -1,6 +1,210 @@
 use super::*;
 use std::fs;
 
+/// Stable handle for a buffer. Never reused; frames keep resolving to the
+/// same buffer even when other buffers are closed or moved in the file list.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, PartialOrd, Ord)]
+pub(super) struct FileId(pub(super) u64);
+
+pub(super) struct Files {
+    pub(super) entries: Vec<File>,
+    pub(super) slots: HashMap<FileId, usize>,
+    pub(super) next: u64,
+}
+impl Files {
+    pub(super) fn new() -> Self {
+        Self {
+            entries: vec![],
+            slots: HashMap::new(),
+            next: 0,
+        }
+    }
+    pub(super) fn alloc(&mut self) -> FileId {
+        let id = FileId(self.next);
+        self.next += 1;
+        id
+    }
+    /// Append `file`, giving it a fresh id.
+    pub(super) fn push(&mut self, mut file: File) -> FileId {
+        let id = self.alloc();
+        file.id = id;
+        let index = self.entries.len();
+        self.entries.push(file);
+        self.slots.insert(id, index);
+        id
+    }
+    /// Insert `file` at `index`, giving it a fresh id and shifting later
+    /// buffers down without changing their ids.
+    pub(super) fn insert(&mut self, index: usize, mut file: File) -> FileId {
+        let id = self.alloc();
+        file.id = id;
+        self.entries.insert(index, file);
+        for (i, f) in self.entries.iter().enumerate().skip(index) {
+            self.slots.insert(f.id, i);
+        }
+        id
+    }
+    /// Replace a buffer's contents while keeping its id and position.
+    pub(super) fn replace(&mut self, id: FileId, mut file: File) {
+        file.id = id;
+        let index = self.slot(id);
+        self.entries[index] = file;
+    }
+    /// Remove a buffer; every other buffer keeps its id.
+    pub(super) fn remove(&mut self, id: FileId) -> File {
+        let index = self.slots.remove(&id).expect("valid file id");
+        let file = self.entries.remove(index);
+        for (i, f) in self.entries.iter().enumerate().skip(index) {
+            self.slots.insert(f.id, i);
+        }
+        file
+    }
+    /// Move a buffer to the end of the list while keeping its id.
+    pub(super) fn move_to_end(&mut self, id: FileId) {
+        let index = self.slot(id);
+        if index + 1 == self.entries.len() {
+            return;
+        }
+        let file = self.entries.remove(index);
+        self.entries.push(file);
+        for (i, f) in self.entries.iter().enumerate().skip(index) {
+            self.slots.insert(f.id, i);
+        }
+    }
+    pub(super) fn slot(&self, id: FileId) -> usize {
+        *self.slots.get(&id).expect("valid file id")
+    }
+    pub(super) fn len(&self) -> usize {
+        self.entries.len()
+    }
+    pub(super) fn get(&self, id: FileId) -> Option<&File> {
+        self.slots.get(&id).map(|&i| &self.entries[i])
+    }
+    pub(super) fn get_mut(&mut self, id: FileId) -> Option<&mut File> {
+        self.slots.get(&id).map(|&i| &mut self.entries[i])
+    }
+    pub(super) fn iter(&self) -> std::slice::Iter<'_, File> {
+        self.entries.iter()
+    }
+    pub(super) fn iter_mut(&mut self) -> std::slice::IterMut<'_, File> {
+        self.entries.iter_mut()
+    }
+}
+impl IndexOps<FileId> for Files {
+    type Output = File;
+    fn index(&self, id: FileId) -> &File {
+        &self.entries[self.slot(id)]
+    }
+}
+impl IndexMut<FileId> for Files {
+    fn index_mut(&mut self, id: FileId) -> &mut File {
+        let index = self.slot(id);
+        &mut self.entries[index]
+    }
+}
+#[cfg(test)]
+impl IndexOps<usize> for Files {
+    type Output = File;
+    fn index(&self, index: usize) -> &File {
+        &self.entries[index]
+    }
+}
+#[cfg(test)]
+impl IndexMut<usize> for Files {
+    fn index_mut(&mut self, index: usize) -> &mut File {
+        &mut self.entries[index]
+    }
+}
+
+pub(super) struct File {
+    /// Assigned by `Files` when the buffer is added.
+    pub(super) id: FileId,
+    pub(super) font_size: Option<u32>,
+    pub(super) endings: Option<Endings>,
+    pub(super) list: navigation::List,
+    pub(super) doc: Document,
+    pub(super) views: [View; layout::LIMIT],
+    pub(super) label: String,
+    pub(super) readonly: bool,
+    pub(super) code: bool,
+    pub(super) whitespace: bool,
+    pub(super) syntax: Index,
+    pub(super) indexed: Option<u64>,
+    pub(super) pending: Option<usize>,
+    /// Ticket of the disk read in flight for this file.
+    pub(super) reading: Option<usize>,
+    /// Line wrapping chosen with toggle_line_wrap, instead of the default.
+    pub(super) wrap: Option<bool>,
+    /// Virtual indentation columns and the revision they describe.
+    pub(super) indents: Option<(u64, Vec<usize>)>,
+    /// Regular indent and tab width that `indents` were computed with.
+    pub(super) indents_for: (usize, usize),
+}
+impl File {
+    pub(super) fn new(doc: Document, label: &str, readonly: bool) -> Self {
+        Self {
+            id: FileId::default(),
+            font_size: None,
+            endings: None,
+            list: Default::default(),
+            doc,
+            views: [View::default(); layout::LIMIT],
+            label: label.to_string(),
+            readonly,
+            code: false,
+            whitespace: false,
+            syntax: Index::default(),
+            indexed: None,
+            pending: None,
+            reading: None,
+            wrap: None,
+            indents: None,
+            indents_for: (0, 0),
+        }
+    }
+    pub(super) fn newline(&self) -> &'static [u8] {
+        self.endings
+            .unwrap_or_else(|| self.doc.buffer.detect_endings())
+            .newline()
+    }
+    pub(super) fn prepare_save(&mut self) {
+        if let Some(mode) = self.endings {
+            self.doc.buffer.normalize_endings(mode, &mut self.views);
+        }
+    }
+    pub(super) fn save(&mut self) -> io::Result<()> {
+        self.prepare_save();
+        self.doc.save()
+    }
+    pub(super) fn refresh_name(&mut self, extensions: &str) {
+        if let Some(path) = self.doc.path() {
+            self.label = path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
+            self.code = files::is_code(path, extensions)
+                && matches!(
+                    path.extension().and_then(|e| e.to_str()),
+                    Some("cpp" | "h" | "c" | "hpp" | "cc")
+                );
+            if !self.code {
+                self.indexed = None;
+                self.pending = None;
+                self.syntax = Index::default();
+            }
+        }
+    }
+    pub(super) fn change(&mut self, pane: usize, range: Range<usize>, text: &[u8]) {
+        let next = range.start + text.len();
+        self.doc
+            .buffer
+            .edit(&[Edit { range, text }], &mut self.views)
+            .expect("view bounded by buffer");
+        self.views[pane].cursor = next;
+    }
+}
+
 pub(super) fn is_code(path: &Path, extensions: &str) -> bool {
     path.extension()
         .and_then(|ext| ext.to_str())
@@ -160,5 +364,84 @@ impl Editor {
             self.files[id].save()?;
         }
         Ok(())
+    }
+}
+
+impl Editor {
+    pub(super) fn files_command(&mut self, cmd: Command) -> io::Result<bool> {
+        let p = self.active;
+        let id = self.panes[p].file;
+        match cmd {
+            KillBuffer => self.kill(id, false)?,
+            DeleteFileQuery | RenameFileQuery => self.file_query(cmd)?,
+            MakeDirectoryQuery => self.ask(cmd),
+            GoToUserDirectory => {
+                let dir = self
+                    .user_directory
+                    .as_ref()
+                    .ok_or_else(|| io::Error::other("No user configuration directory"))?;
+                std::fs::create_dir_all(dir)?;
+                self.build.directory = std::path::absolute(dir)?;
+                self.message = self.build.directory.display().to_string();
+            }
+            OpenAllCode | OpenAllCodeRecursive => self.open_code(cmd == OpenAllCodeRecursive)?,
+            CloseAllCode => self.close_code()?,
+            UndoAllBuffers | RedoAllBuffers => self.global_history(cmd == RedoAllBuffers),
+            QuickSwapBuffer => self.quick_swap(),
+            OpenFileInQuotes | OpenMatchingFileCpp => self.related_file(cmd)?,
+            InteractiveOpen
+            | InteractiveKillBuffer
+            | InteractiveOpenOrNew
+            | InteractiveNew
+            | OpenInOther
+            | InteractiveSwitchBuffer
+            | CommandLister
+            | SaveToQuery => self.ask(cmd),
+            QueryReplace
+            | QueryReplaceIdentifier
+            | QueryReplaceSelection
+            | ReplaceInRange
+            | ReplaceInBuffer
+            | ReplaceInAllBuffers => self.start_replace(cmd)?,
+            Save => {
+                if self.files[id].readonly {
+                    return Ok(false);
+                }
+                if self.files[id].doc.path().is_none() {
+                    self.ask(SaveToQuery)
+                } else {
+                    self.indent_before_save(id);
+                    self.files[id].save()?;
+                    self.message = "Saved".into()
+                }
+            }
+            SaveAllDirtyBuffers => self.save_all()?,
+            Reopen | ReloadFromDisk => {
+                let f = &mut self.files[id];
+                f.doc.reload(true, &mut f.views)?;
+            }
+            SetEolModeFromContents | SetEolModeToLf | SetEolModeToCrlf | SetEolModeToBinary => {
+                if self.files[id].readonly {
+                    return Ok(false);
+                }
+                let f = &mut self.files[id];
+                let b = &f.doc.buffer;
+                let mode = match cmd {
+                    SetEolModeToLf => Endings::Lf,
+                    SetEolModeToCrlf => Endings::Crlf,
+                    SetEolModeToBinary => Endings::Binary,
+                    _ => b.detect_endings(),
+                };
+                f.endings = Some(mode);
+                self.message = match mode {
+                    Endings::Lf => "Convert to LF on save",
+                    Endings::Crlf => "Convert to CRLF on save",
+                    Endings::Binary => "Binary mode, keep original line endings",
+                }
+                .into();
+            }
+            _ => return Ok(false),
+        }
+        Ok(true)
     }
 }

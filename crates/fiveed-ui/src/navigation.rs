@@ -347,3 +347,93 @@ impl Editor {
         self.follow_hit(slot, i, dest)
     }
 }
+
+impl Editor {
+    pub(super) fn jump(&mut self, back: bool) {
+        let pane = self.active;
+        let id = self.panes[pane].file;
+        let f = &self.files[id];
+        let pos = f.views[pane].cursor;
+        let target = if back {
+            self.jumps.pop()
+        } else {
+            if f.indexed != Some(f.doc.buffer.revision()) {
+                return;
+            }
+            let Some(token) = f.syntax.at(pos) else {
+                return;
+            };
+            let name = f.doc.buffer.slice(token.at..token.end);
+            self.files.iter().find_map(|candidate| {
+                if candidate.indexed != Some(candidate.doc.buffer.revision()) {
+                    return None;
+                }
+                candidate
+                    .syntax
+                    .symbols
+                    .iter()
+                    .find(|s| s.name == name.as_ref())
+                    .map(|s| (candidate.id, s.offset))
+            })
+        };
+        if let Some((file, at)) = target {
+            if !back {
+                self.jumps.push((id, pos))
+            }
+            self.show(pane, file);
+            self.files[file].views[pane].cursor = at.min(self.files[file].doc.buffer.len());
+        }
+    }
+}
+
+impl Editor {
+    pub(super) fn navigation_command(&mut self, cmd: Command) -> io::Result<bool> {
+        if cmd == ViewJumpListWithLister || command::location(cmd).is_some_and(|spec| spec.prompt) {
+            self.ask(cmd);
+            return Ok(true);
+        }
+        if command::location(cmd).is_some() {
+            self.collect_locations(cmd, None)?;
+            return Ok(true);
+        }
+        let p = self.active;
+        match cmd {
+            GotoJumpAtCursor | GotoJumpAtCursorSamePanel => {
+                self.jump_at_cursor(cmd == GotoJumpAtCursorSamePanel)?
+            }
+            IfReadOnlyGotoPosition | IfReadOnlyGotoPositionSamePanel => {
+                if !self.files[self.panes[p].file].readonly {
+                    return Ok(false);
+                }
+                self.jump_at_cursor(cmd == IfReadOnlyGotoPositionSamePanel)?;
+            }
+            JumpToDefinitionAtCursor | JumpToLastPoint => self.jump(cmd == JumpToLastPoint),
+            Search | ReverseSearch | GotoLine => self.ask(cmd),
+            SearchIdentifier | ReverseSearchIdentifier => {
+                let id = self.panes[p].file;
+                let f = &mut self.files[id];
+                let range = f.identifier(p);
+                let b = &f.doc.buffer;
+                let needle = b.slice(range.clone());
+                let reverse = cmd == ReverseSearchIdentifier;
+                let start = if reverse { range.start } else { range.end };
+                if let Some(at) = b
+                    .find(&needle, start, reverse)
+                    .or_else(|| b.find(&needle, if reverse { b.len() } else { 0 }, reverse))
+                {
+                    f.views[p].cursor = at;
+                } else {
+                    self.message = "No match".into()
+                }
+            }
+            GotoNextJump
+            | GotoNextJumpNoSkips
+            | GotoPrevJump
+            | GotoPrevJumpNoSkips
+            | GotoFirstJump
+            | GotoFirstJumpSamePanelSticky => self.next_jump(cmd)?,
+            _ => return Ok(false),
+        }
+        Ok(true)
+    }
+}

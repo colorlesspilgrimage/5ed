@@ -11,12 +11,17 @@ type KeyHints<'a> = (Vec<(String, &'static str, bool)>, Option<&'a str>);
 impl Editor {
     /// (keycap, label, right side) for the focused pane. Commands with no key are left out.
     pub(super) fn key_hints(&self) -> KeyHints<'_> {
-        if let Some(g) = self.git.as_ref().filter(|g| g.focus) {
-            self.git_hints(g)
-        } else if let Some(query) = &self.query {
-            self.prompt_hints(query)
-        } else {
-            self.binding_hints()
+        match self.focus() {
+            Focus::Git => self
+                .git
+                .as_ref()
+                .filter(|g| g.focus)
+                .map_or_else(|| self.binding_hints(), |g| self.git_hints(g)),
+            Focus::Query => self
+                .query
+                .as_ref()
+                .map_or_else(|| self.binding_hints(), |q| self.prompt_hints(q)),
+            Focus::Agent(_) | Focus::Editor => self.binding_hints(),
         }
     }
 

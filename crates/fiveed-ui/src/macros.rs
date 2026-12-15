@@ -28,14 +28,7 @@ impl Editor {
                 for (key, mods, text) in &events {
                     // Never feed replayed input to an external program or a
                     // consent prompt that appeared during replay.
-                    if self.quit
-                        || self.agent_focused()
-                        || self.git.is_some()
-                        || self
-                            .query
-                            .as_ref()
-                            .is_some_and(Query::requires_manual_input)
-                    {
+                    if self.quit || self.input_guarded() {
                         break;
                     }
                     self.dispatch(key, *mods, text.as_deref());
@@ -60,12 +53,7 @@ impl Editor {
 
     pub fn input(&mut self, key: &str, mods: u8, text: Option<&str>) {
         if self.recording.recording
-            && !self.agent_focused()
-            && self.git.is_none()
-            && !self
-                .query
-                .as_ref()
-                .is_some_and(Query::requires_manual_input)
+            && !self.input_guarded()
             && (self.query.is_some()
                 || !self
                     .key_command(key, mods)

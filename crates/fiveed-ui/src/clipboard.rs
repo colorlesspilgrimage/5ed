@@ -282,16 +282,22 @@ impl Editor {
     }
     /// Only request Wayland selection contents on a paste action.
     pub fn needs_selection(&self, key: &str, mods: u8) -> bool {
-        let mut cmd = self.key_command(key, mods);
-        if let Some(q) = &self.query {
-            if key == "Return" && q.is_command_lister() {
-                cmd = q.selected_command(self)
-            } else {
-                return key == "V" && mods == fiveed_config::CONTROL;
+        let cmd = match self.focus() {
+            Focus::Query => {
+                if key == "V" && mods == fiveed_config::CONTROL {
+                    return true;
+                }
+                if key != "Return" {
+                    return false;
+                }
+                self.query
+                    .as_ref()
+                    .filter(|q| q.is_command_lister())
+                    .and_then(|q| q.selected_command(self))
             }
-        } else if self.git.as_ref().is_some_and(|g| g.focus) {
-            return key == "V" && mods == fiveed_config::CONTROL;
-        }
+            Focus::Git => return key == "V" && mods == fiveed_config::CONTROL,
+            _ => self.key_command(key, mods),
+        };
         match cmd.map(command::selection_need) {
             Some(command::SelectionNeed::Always) => true,
             // Extending a paste uses the history as it was, like the

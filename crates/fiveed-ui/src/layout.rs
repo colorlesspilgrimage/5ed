@@ -2,6 +2,23 @@ use super::*;
 use crate::metrics;
 use fiveed_render::Rect;
 
+#[derive(Clone, Copy, Default)]
+pub(super) struct Pane {
+    pub(super) metrics: Option<(i32, i32)>,
+    pub(super) rect: Option<fiveed_render::Rect>,
+    pub(super) hide_bar: bool,
+    pub(super) show_scrollbar: bool,
+    pub(super) scrolled: bool,
+    pub(super) previous: Option<FileId>,
+    pub(super) file: FileId,
+    pub(super) top: usize,
+    /// Wrapped row of the top line shown first.
+    pub(super) sub: usize,
+    pub(super) left: usize,
+    /// Text columns at the last frame, the wrap width.
+    pub(super) cols: usize,
+}
+
 // Match MAX_VIEWS in the original editor. Depth-first leaves correspond
 // to slots in Editor::panes and in each file's independent cursor array.
 pub(super) const LIMIT: usize = 16;
@@ -153,7 +170,10 @@ impl Editor {
         })
     }
     pub fn wheel(&mut self, x: i32, y: i32, lines: isize) {
-        if !self.mouse_enabled || self.scroll_git(x, y, lines) || self.query.is_some() {
+        if !self.mouse_enabled || self.scroll_git(x, y, lines) {
+            return;
+        }
+        if matches!(self.focus(), Focus::Query) {
             return;
         }
         let Some(i) = self.panel_at(x, y) else { return };
@@ -236,8 +256,7 @@ impl Layout {
 
 impl Editor {
     pub fn divider_direction(&self, x: i32, y: i32) -> Option<bool> {
-        if !self.mouse_enabled || self.query.is_some() || self.git.as_ref().is_some_and(|g| g.focus)
-        {
+        if !self.mouse_enabled || matches!(self.focus(), Focus::Query | Focus::Git) {
             return None;
         }
         self.divider_drag
@@ -265,7 +284,7 @@ impl Editor {
         }
     }
     pub(super) fn zoom(&mut self, steps: i32) {
-        if self.query.is_some() || self.git.as_ref().is_some_and(|g| g.focus) {
+        if matches!(self.focus(), Focus::Query | Focus::Git) {
             return;
         }
         let id = self.panes[self.active].file;
@@ -339,5 +358,45 @@ impl Editor {
         pane.sub = 0;
         pane.scrolled = true;
         true
+    }
+}
+
+impl Editor {
+    pub(super) fn layout_command(&mut self, cmd: Command) -> io::Result<bool> {
+        let p = self.active;
+        match cmd {
+            BasicChangeActivePanel | ChangeActivePanel | ChangeActivePanelBackwards => {
+                self.active = self.neighbor(cmd == ChangeActivePanelBackwards)
+            }
+            SwapPanels => self.swap_panels(),
+            ClosePanel => self.close_panel(),
+            OpenPanelHsplit | OpenPanelVsplit => self.split(cmd == OpenPanelVsplit)?,
+            ShowScrollbar | HideScrollbar => self.panes[p].show_scrollbar = cmd == ShowScrollbar,
+            ToggleFilebar | HideFilebar | ShowFilebar => {
+                self.panes[p].hide_bar =
+                    cmd == HideFilebar || (cmd == ToggleFilebar && !self.panes[p].hide_bar)
+            }
+            ViewBufferOtherPanel => {
+                let other = self.other()?;
+                let id = self.panes[p].file;
+                let view = self.files[id].views[p];
+                self.files[id].views[other] = view;
+                self.show(other, id)
+            }
+            SetFaceSize | SetFaceSizeThisBuffer => self.ask(cmd),
+            IncreaseFaceSize => self.zoom(1),
+            DecreaseFaceSize => self.zoom(-1),
+            CenterView => {
+                let id = self.panes[p].file;
+                let pos = self.files[id].views[p].cursor;
+                let shape = self.shape(p);
+                let (line, sub, _) = shape.locate(pos);
+                let top = shape.backward(line, sub, self.rows / 2);
+                (self.panes[p].top, self.panes[p].sub) = top;
+                self.panes[p].scrolled = true
+            }
+            _ => return Ok(false),
+        }
+        Ok(true)
     }
 }

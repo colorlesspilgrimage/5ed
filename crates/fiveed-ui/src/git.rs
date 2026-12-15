@@ -805,15 +805,24 @@ impl Editor {
             cfg.flag("git_panel_graph", true),
         ));
     }
-    pub(super) fn git_input(&mut self, key: &str, mods: u8, text: Option<&str>) -> bool {
+    pub(super) fn git_shortcut(&mut self, key: &str, mods: u8) -> bool {
+        if key != "Comma" || mods != CONTROL {
+            return false;
+        }
         let Some(g) = &mut self.git else { return false };
-        if key == "Comma" && mods == CONTROL {
-            g.focus = !g.focus;
-            if g.focus && g.writing.is_none() && g.prompt.is_none() {
-                g.reload()
-            }
+        g.focus = !g.focus;
+        if g.focus && g.writing.is_none() && g.prompt.is_none() {
+            g.reload()
+        }
+        true
+    }
+    /// Keys owned by the focused Git panel. `false` means the key cleared
+    /// focus and falls through to the next owner.
+    pub(super) fn git_key(&mut self, key: &str, mods: u8, text: Option<&str>) -> bool {
+        if self.git_shortcut(key, mods) {
             return true;
         }
+        let Some(g) = &mut self.git else { return false };
         if !g.focus {
             return false;
         }

@@ -428,9 +428,6 @@ impl Editor {
             }
         }
     }
-    pub(super) fn agent_focused(&self) -> bool {
-        self.agents.session(self.active).is_some()
-    }
     /// Show an agent in a new pane right of the active one, starting it
     /// unless it already runs. A session that is already shown gets focus.
     pub(super) fn open_agent(&mut self, index: usize) -> io::Result<()> {

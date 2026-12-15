@@ -237,3 +237,45 @@ fn indent_bytes(cols: usize, tabs: bool, tab: usize) -> Vec<u8> {
     prefix.extend(std::iter::repeat_n(b' ', cols - count * tab));
     prefix
 }
+
+impl Editor {
+    pub(super) fn code_select_command(&mut self, cmd: Command) -> bool {
+        match cmd {
+            SelectSurroundingScope
+            | SelectSurroundingScopeMaximal
+            | SelectNextScopeAbsolute
+            | SelectNextScopeAfterCurrent
+            | SelectPrevScopeAbsolute
+            | SelectPrevTopMostScope => {
+                let p = self.active;
+                let id = self.panes[p].file;
+                self.files[id].scope(p, command::scope(cmd).expect("scope selection"));
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    pub(super) fn code_command(&mut self, cmd: Command) -> io::Result<bool> {
+        let p = self.active;
+        let id = self.panes[p].file;
+        match cmd {
+            DeleteCurrentScope => {
+                self.files[id].scope(p, command::scope(cmd).expect("scope deletion"))
+            }
+            AutoIndentLineAtCursor | AutoIndentRange | AutoIndentWholeFile => {
+                let f = &mut self.files[id];
+                f.indent(
+                    p,
+                    command::indent_mode(cmd).expect("indent mode"),
+                    &self.build.settings,
+                    self.tab,
+                )
+            }
+            WordComplete | WordCompleteDropDown => self.complete(cmd == WordCompleteDropDown),
+            SnippetLister => self.ask(cmd),
+            _ => return Ok(false),
+        }
+        Ok(true)
+    }
+}
