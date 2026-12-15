@@ -2,6 +2,8 @@
 //! (`style_workspace_chrome = 2`), following the retired C++ `src/custom/5ed_draw.cpp`.
 use super::chrome::{self, text_in_bar};
 use super::*;
+use crate::metrics;
+use crate::palette::Palette;
 use fiveed_render::{Rect, Renderer};
 
 const LOGO: [&str; 7] = [
@@ -134,29 +136,24 @@ fn right_text(
 }
 
 impl Editor {
-    pub(super) fn deck(&self) -> bool {
-        self.theme.number("style_workspace_chrome") == Some(2)
-    }
-    fn ink(&self, key: &str, default: u32) -> u32 {
-        self.theme.number(key).unwrap_or(default)
-    }
     fn inset(&self) -> i32 {
-        self.theme
-            .number("style_bar_text_inset")
-            .unwrap_or(12)
-            .min(16) as i32
+        self.style(
+            "bar_text_inset",
+            metrics::BAR_TEXT_INSET_DEFAULT,
+            metrics::TEXT_INSET_MAX,
+        ) as i32
     }
 
-    pub(super) fn draw_title_strip(&self, r: &mut Renderer, strip: Rect) {
-        let amber = self.ink("defcolor_base", 0xffffb454);
-        let green = self.ink("defcolor_pop1", 0xff62e5b2);
-        let muted = self.ink("defcolor_pop2", 0xffb3c4c4);
-        r.rect(strip, self.ink("defcolor_bar", 0xff151d21));
+    pub(super) fn draw_title_strip(&self, r: &mut Renderer, strip: Rect, palette: &Palette) {
+        let amber = palette.accent;
+        let green = palette.pop;
+        let muted = palette.pop2;
+        r.rect(strip, palette.bar);
         // Panels with their own border already draw a rule along their top edge.
-        let rule = if self.theme.number("style_panel_border").unwrap_or(0) > 0 {
+        let rule = if self.style("panel_border", 0, 1) > 0 {
             0
         } else {
-            2
+            metrics::RULE_H
         };
         if rule > 0 {
             r.rect(
@@ -166,7 +163,7 @@ impl Editor {
         }
         let bar = Rect::new(strip.x, strip.y, strip.w, strip.h - rule);
         let pad = self.inset();
-        let gap = 12;
+        let gap = metrics::CHROME_GAP;
         let line = r.ui_height();
         let text_y = bar.y + (bar.h - line) / 2;
 
@@ -182,10 +179,7 @@ impl Editor {
         }
 
         let mut x = symbol(r, bar, bar.x + pad, &LOGO, amber) + gap;
-        r.rect(
-            Rect::new(x, text_y, 1, line),
-            self.ink("defcolor_margin_hover", 0xff43575b),
-        );
+        r.rect(Rect::new(x, text_y, 1, line), palette.hover);
         x += gap;
         let (dir, name) = match &self.build.project {
             Some(p) => (p.root.clone(), Some(p.name.clone())),
@@ -218,35 +212,37 @@ impl Editor {
         let name_width = r.measure(&name, true);
         let extra = if same { 0 } else { gap };
         if !prefix.is_empty() && x + r.measure(prefix, true) + extra + name_width <= max_x {
-            x = text_in_bar(r, bar, x, prefix, self.ink("defcolor_comment", 0xff839c9f)) + extra;
+            x = text_in_bar(r, bar, x, prefix, palette.comment) + extra;
         }
         if x + name_width <= max_x {
-            text_in_bar(
-                r,
-                bar,
-                x,
-                &name,
-                self.ink("defcolor_text_default", 0xffd6e8e3),
-            );
+            text_in_bar(r, bar, x, &name, palette.ink);
         }
     }
 
     /// The panel's header: icon, name, parent folder, MOD and DISK flags, kind and line endings.
-    pub(super) fn draw_file_bar(&self, r: &mut Renderer, pane: usize, bar: Rect, active: bool) {
+    pub(super) fn draw_file_bar(
+        &self,
+        r: &mut Renderer,
+        pane: usize,
+        bar: Rect,
+        active: bool,
+        palette: &Palette,
+    ) {
         let file = &self.files[self.panes[pane].file];
-        let amber = self.ink("defcolor_base", 0xffffb454);
-        let mute = self.ink("defcolor_comment", 0xff839c9f);
-        let pop2 = self.ink("defcolor_pop2", 0xffb3c4c4);
-        let ground = self.ink("defcolor_back", 0xff0d1215);
-        let ink = if active {
-            self.ink("defcolor_text_default", 0xffd6e8e3)
-        } else {
-            pop2
-        };
-        r.rect(bar, self.ink("defcolor_bar", 0xff151d21));
+        let amber = palette.accent;
+        let mute = palette.comment;
+        let pop2 = palette.pop2;
+        let ground = palette.back;
+        let ink = if active { palette.ink } else { pop2 };
+        r.rect(bar, palette.bar);
         r.rect(
-            Rect::new(bar.x, bar.y + bar.h - 1, bar.w, 1),
-            self.ink("defcolor_margin", 0xff2a373c),
+            Rect::new(
+                bar.x,
+                bar.y + bar.h - metrics::HAIRLINE_H,
+                bar.w,
+                metrics::HAIRLINE_H,
+            ),
+            palette.margin,
         );
         let saved = r.clip;
         let gap = self.inset();
@@ -318,13 +314,14 @@ impl Editor {
         active: bool,
         follow: Option<&str>,
         (lines, row, col): (usize, usize, usize),
+        palette: &Palette,
     ) {
-        let green = self.ink("defcolor_pop1", 0xff62e5b2);
-        let ground = self.ink("defcolor_back", 0xff0d1215);
-        let hair = self.ink("defcolor_margin", 0xff2a373c);
-        let pop2 = self.ink("defcolor_pop2", 0xffb3c4c4);
-        r.rect(bar, self.ink("defcolor_bar", 0xff151d21));
-        r.rect(Rect::new(bar.x, bar.y, bar.w, 1), hair);
+        let green = palette.pop;
+        let ground = palette.back;
+        let hair = palette.margin;
+        let pop2 = palette.pop2;
+        r.rect(bar, palette.bar);
+        r.rect(Rect::new(bar.x, bar.y, bar.w, metrics::HAIRLINE_H), hair);
         let saved = r.clip;
         r.clip = bar.intersect(saved);
         let pad = self.inset();
@@ -355,11 +352,7 @@ impl Editor {
             segment(r, &mut x, max_x, mode, ground, green, 0);
         }
         let position = format!("LN {}    COL {}", row + 1, col + 1);
-        let ink = if active {
-            self.ink("defcolor_text_default", 0xffd6e8e3)
-        } else {
-            pop2
-        };
+        let ink = if active { palette.ink } else { pop2 };
         max_x = right_text(r, bar, pad, x, max_x, &position, ink);
         let errors = self.build_errors();
         if errors > 0 {
@@ -370,7 +363,7 @@ impl Editor {
                 x,
                 max_x,
                 &plural("ERROR", errors),
-                self.ink("defcolor_special_character", 0xffff0000),
+                palette.special,
             );
         }
         if self.agents.follow {
@@ -386,7 +379,7 @@ impl Editor {
             x,
             max_x,
             &plural("LINE", lines),
-            self.ink("defcolor_comment", 0xff839c9f),
+            palette.comment,
         );
         r.clip = saved;
     }

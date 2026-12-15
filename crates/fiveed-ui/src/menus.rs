@@ -4,6 +4,8 @@
 //! other themes follow the list styles.
 use super::*;
 use crate::chrome;
+use crate::metrics;
+use crate::palette::Palette;
 use fiveed_render::{Rect, Renderer};
 
 /// One row of a lister.
@@ -47,45 +49,6 @@ pub(super) fn is_lister(cmd: Command) -> bool {
             | InteractiveNew
             | OpenInOther
     )
-}
-
-/// A chord as it is printed on a keycap: "CTRL SHIFT K", "CTRL ,", "BKSP".
-pub(super) fn keycap_text(key: &str, mods: u8) -> String {
-    use fiveed_config::{ALT, CONTROL, SUPER};
-    let mut parts = vec![];
-    for (bit, name) in [
-        (CONTROL, "Ctrl"),
-        (ALT, "Alt"),
-        (SUPER, "Command"),
-        (SHIFT, "Shift"),
-    ] {
-        if mods & bit != 0 {
-            parts.push(name)
-        }
-    }
-    parts.push(match key {
-        "Control" => "Ctrl",
-        "Comma" => ",",
-        "Period" => ".",
-        "Semicolon" => ";",
-        "Quote" => "'",
-        "Tick" => "`",
-        "Minus" => "-",
-        "Equal" => "=",
-        "LeftBracket" => "[",
-        "RightBracket" => "]",
-        "ForwardSlash" => "/",
-        "BackwardSlash" => "\\",
-        "Return" => "Enter",
-        "Escape" => "Esc",
-        "PageUp" => "PgUp",
-        "PageDown" => "PgDn",
-        "Delete" => "Del",
-        "Insert" => "Ins",
-        "Backspace" => "Bksp",
-        other => other,
-    });
-    parts.join(" ").to_uppercase()
 }
 
 /// Splits `text` into (part, matched) runs: each word of `key` (split at `*`, `_` and spaces) is
@@ -139,51 +102,7 @@ fn wrap(r: &mut Renderer, text: &str, width: i32, max: usize) -> (Vec<String>, b
     (lines, !rest.is_empty())
 }
 
-struct Colors {
-    back: u32,
-    bar: u32,
-    margin: u32,
-    hover: u32,
-    ink: u32,
-    amber: u32,
-    mint: u32,
-    pop2: u32,
-    comment: u32,
-    active: [u32; 2],
-}
-
 impl Editor {
-    fn menu_colors(&self) -> Colors {
-        let t = &self.theme;
-        let ink = t.number("defcolor_text_default").unwrap_or(0xffd6e8e3);
-        let margin = t.number("defcolor_margin").unwrap_or(0xff2a373c);
-        let select = t.number("defcolor_highlight").unwrap_or(0xff245447);
-        Colors {
-            back: t.number("defcolor_back").unwrap_or(0xff0d1215),
-            bar: t.number("defcolor_bar").unwrap_or(0xff151d21),
-            margin,
-            hover: t.color("defcolor_margin_hover", 0).unwrap_or(margin),
-            ink,
-            amber: t.number("defcolor_base").unwrap_or(0xffffb454),
-            mint: t.number("defcolor_pop1").unwrap_or(0xff62e5b2),
-            pop2: t.color("defcolor_pop2", 0).unwrap_or(ink),
-            comment: t.color("defcolor_comment", 0).unwrap_or(ink),
-            active: [
-                t.color("defcolor_list_item_active", 0).unwrap_or(select),
-                t.color("defcolor_list_item_active", 1).unwrap_or(select),
-            ],
-        }
-    }
-    fn menu_style(&self, name: &str, default: u32, max: u32) -> i32 {
-        self.theme
-            .number(&format!("style_{name}"))
-            .or_else(|| self.build.settings.number(name))
-            .unwrap_or(default)
-            .min(max) as i32
-    }
-    pub(super) fn deck_chrome(&self) -> bool {
-        self.theme.number("style_workspace_chrome") == Some(2)
-    }
     fn command_keycap(&self, cmd: Command) -> String {
         let map = if self.agent_focused() {
             "keys_agent"
@@ -195,7 +114,7 @@ impl Editor {
         self.bindings
             .chords(map, cmd)
             .first()
-            .map_or(String::new(), |&(key, mods)| keycap_text(key, mods))
+            .map_or(String::new(), |&(key, mods)| chrome::keycap(key, mods))
     }
     /// The lister for a prompt, or None when the prompt is a query bar.
     pub(super) fn menu(&self, q: &Prompt) -> Option<Menu> {
@@ -299,21 +218,21 @@ impl Editor {
                     "Appearance",
                     self.themes
                         .choices(&q.input)
-                        .map(|(name, (_, theme))| Row {
-                            text: name.clone(),
-                            swatches: [
-                                "defcolor_back",
-                                "defcolor_bar",
-                                "defcolor_text_default",
-                                "defcolor_keyword",
-                                "defcolor_str_constant",
-                                "defcolor_int_constant",
-                            ]
-                            .iter()
-                            .map(|key| theme.color(key, 0).unwrap_or(0xff808080))
-                            .collect(),
-                            current: *name == self.themes.current,
-                            ..Row::default()
+                        .map(|(name, (_, theme))| {
+                            let p = Palette::resolve(theme);
+                            Row {
+                                text: name.clone(),
+                                swatches: vec![
+                                    p.back,
+                                    p.bar,
+                                    p.ink,
+                                    p.keyword,
+                                    p.str_constant,
+                                    p.int_constant,
+                                ],
+                                current: *name == self.themes.current,
+                                ..Row::default()
+                            }
                         })
                         .collect(),
                     self.themes.choices("").count(),
@@ -397,7 +316,7 @@ impl Editor {
     }
 
     /// Draws the open prompt, if any, over the active panel.
-    pub(super) fn draw_menus(&self, r: &mut Renderer) {
+    pub(super) fn draw_menus(&self, r: &mut Renderer, palette: &Palette) {
         let Some(q) = &self.prompt else { return };
         let pane = &self.panes[self.active];
         let Some(area) = pane.rect else { return };
@@ -408,14 +327,14 @@ impl Editor {
         }
         r.clip = region;
         if let Some(menu) = self.menu(q) {
-            if self.deck_chrome() {
-                self.draw_deck_lister(r, region, q, &menu)
+            if self.chrome_style().is_framed() {
+                self.draw_deck_lister(r, region, q, &menu, palette)
             } else {
-                self.draw_plain_lister(r, region, q, &menu)
+                self.draw_plain_lister(r, region, q, &menu, palette)
             }
         } else {
             let top = (area.y + pane.inset() - 7).max(area.y);
-            self.draw_query_bar(r, Rect::new(region.x, top, region.w, region.h), q);
+            self.draw_query_bar(r, Rect::new(region.x, top, region.w, region.h), q, palette);
         }
         r.clip = screen;
     }
@@ -423,22 +342,36 @@ impl Editor {
     /// How far a query bar pushes the active panel's text down.
     pub(super) fn query_bar_height(&self, r: &Renderer) -> i32 {
         match &self.prompt {
-            Some(q) if !q.lister() => r.ui_height() + self.menu_style("bar_padding", 16, 16),
+            Some(q) if !q.lister() => {
+                r.ui_height()
+                    + self.style(
+                        "bar_padding",
+                        metrics::BAR_PADDING_DEFAULT,
+                        metrics::TEXT_INSET_MAX,
+                    ) as i32
+            }
             _ => 0,
         }
     }
 
-    fn draw_query_bar(&self, r: &mut Renderer, region: Rect, q: &Prompt) {
-        let c = self.menu_colors();
-        let inset = self.menu_style("bar_text_inset", 12, 16);
-        let padding = self.menu_style("bar_padding", 16, 16);
+    fn draw_query_bar(&self, r: &mut Renderer, region: Rect, q: &Prompt, palette: &Palette) {
+        let inset = self.style(
+            "bar_text_inset",
+            metrics::BAR_TEXT_INSET_DEFAULT,
+            metrics::TEXT_INSET_MAX,
+        ) as i32;
+        let padding = self.style(
+            "bar_padding",
+            metrics::BAR_PADDING_DEFAULT,
+            metrics::TEXT_INSET_MAX,
+        ) as i32;
         let h = (r.ui_height() + padding).min(region.h);
         let bar = Rect::new(region.x, region.y, region.w, h);
-        r.rect(bar, c.bar);
-        r.rect(Rect::new(bar.x, bar.y + h - 1, bar.w, 1), c.margin);
+        r.rect(bar, palette.bar);
+        r.rect(Rect::new(bar.x, bar.y + h - 1, bar.w, 1), palette.margin);
         let (prompt, text) = self.query_text(q);
-        let x = chrome::text_in_bar(r, bar, bar.x + inset, &prompt, c.mint);
-        chrome::text_in_bar(r, bar, x, &text, c.ink);
+        let x = chrome::text_in_bar(r, bar, bar.x + inset, &prompt, palette.pop);
+        chrome::text_in_bar(r, bar, x, &text, palette.ink);
         // Clipboard collection mode lists what it has gathered under the bar.
         if self.clipboard_bar(q).is_some() {
             let clips = self.collected_clips();
@@ -447,59 +380,73 @@ impl Editor {
             let shown = &clips[clips.len().saturating_sub(visible)..];
             if !shown.is_empty() {
                 let list = Rect::new(bar.x, bar.y + h, bar.w, shown.len() as i32 * row + 4);
-                r.rect(list, c.bar);
+                r.rect(list, palette.bar);
                 for (i, clip) in shown.iter().enumerate() {
                     let line = Rect::new(list.x, list.y + 2 + i as i32 * row, list.w, row);
-                    chrome::text_in_bar(r, line, line.x + inset, clip, c.ink);
+                    chrome::text_in_bar(r, line, line.x + inset, clip, palette.ink);
                 }
             }
         }
     }
 
-    fn draw_deck_lister(&self, r: &mut Renderer, region: Rect, q: &Prompt, menu: &Menu) {
-        let c = self.menu_colors();
+    fn draw_deck_lister(
+        &self,
+        r: &mut Renderer,
+        region: Rect,
+        q: &Prompt,
+        menu: &Menu,
+        palette: &Palette,
+    ) {
         let screen = r.clip;
         let ui_h = r.ui_height();
         let code_h = r.height;
         let line = code_h.max(ui_h);
-        let inset = self.menu_style("bar_text_inset", 12, 16);
-        r.rect(region, c.back);
+        let inset = self.style(
+            "bar_text_inset",
+            metrics::BAR_TEXT_INSET_DEFAULT,
+            metrics::TEXT_INSET_MAX,
+        ) as i32;
+        r.rect(region, palette.back);
         let mut region = region;
         let title = menu.title.to_uppercase();
         let has_bar = !self.panes[self.active].hide_bar
             && !self.build.settings.flag("hide_file_bar_in_ui", true);
         if has_bar {
             // The panel's file bar becomes the lister's: the title as a filled tag, the counts.
-            let hair = chrome::alpha(c.amber, 0.3);
-            let padding = self.menu_style("bar_padding", 16, 16);
+            let hair = chrome::alpha(palette.accent, 0.3);
+            let padding = self.style(
+                "bar_padding",
+                metrics::BAR_PADDING_DEFAULT,
+                metrics::TEXT_INSET_MAX,
+            ) as i32;
             let bar = Rect::new(region.x, region.y, region.w, ui_h + padding);
-            r.rect(bar, c.bar);
+            r.rect(bar, palette.bar);
             r.rect(Rect::new(bar.x, bar.y + bar.h - 1, bar.w, 1), hair);
             let s =
                 |n: usize, one: &'static str, many: &'static str| if n == 1 { one } else { many };
             let n = menu.rows.len();
             let matches = format!("{n} MATCH{}", s(n, "", "ES"));
             let right = bar.x + bar.w - inset - r.measure(&matches, true);
-            chrome::text_in_bar(r, bar, right, &matches, c.ink);
+            chrome::text_in_bar(r, bar, right, &matches, palette.ink);
             let tag = chrome::tag_in_bar(
                 r,
                 bar,
                 bar.x + inset,
                 &title,
-                c.amber,
-                c.back,
+                palette.accent,
+                palette.back,
                 chrome::FILLED,
             );
             if let Some(total) = menu.total {
                 let label = format!("{total} ITEM{} · TYPE TO FILTER", s(total, "", "S"));
                 let x = tag.x + tag.w + inset;
                 if x + r.measure(&label, true) + inset <= right {
-                    chrome::text_in_bar(r, bar, x, &label, c.pop2);
+                    chrome::text_in_bar(r, bar, x, &label, palette.pop2);
                 }
             }
             let h = (ui_h + padding / 2).min(region.h - bar.h);
             let status = Rect::new(region.x, region.y + region.h - h, region.w, h);
-            r.rect(status, c.bar);
+            r.rect(status, palette.bar);
             r.rect(Rect::new(status.x, status.y, status.w, 1), hair);
             let mut x = status.x;
             for (i, text) in ["LISTER".to_string(), format!("{} OF {n}", q.selected + 1)]
@@ -512,9 +459,15 @@ impl Editor {
                 let w = inset * 2 + r.measure(text, true);
                 let seg = Rect::new(x, status.y + 1, w, status.h - 1);
                 if i == 0 {
-                    r.rect(seg, c.ink);
+                    r.rect(seg, palette.ink);
                 }
-                chrome::text_in_bar(r, seg, x + inset, text, if i == 0 { c.back } else { c.ink });
+                chrome::text_in_bar(
+                    r,
+                    seg,
+                    x + inset,
+                    text,
+                    if i == 0 { palette.back } else { palette.ink },
+                );
                 r.rect(Rect::new(x + w, seg.y, 1, seg.h), hair);
                 x += w + 1;
             }
@@ -523,25 +476,25 @@ impl Editor {
 
         // The field: the title, the framed text with its search symbol and caret, the count.
         let field = Rect::new(region.x, region.y, region.w, (line + 34).min(region.h));
-        r.rect(field, c.bar);
+        r.rect(field, palette.bar);
         let mut x0 = field.x + inset;
         let mut x1 = field.x + field.w - inset;
         if !has_bar && x0 + r.measure(&title, true) + 60 < x1 {
-            x0 = chrome::text_in_bar(r, field, x0, &title, c.amber) + 12;
+            x0 = chrome::text_in_bar(r, field, x0, &title, palette.accent) + 12;
         }
         if let Some(total) = menu.total.filter(|_| !has_bar) {
             let count = format!("{} / {total}", menu.rows.len());
             let start = x1 - r.measure(&count, true);
             if start > x0 + 144 {
-                chrome::text_in_bar(r, field, start, &count, c.pop2);
+                chrome::text_in_bar(r, field, start, &count, palette.pop2);
                 x1 = start - 12;
             }
         }
         let frame = Rect::new(x0, field.y + 10, (x1 - x0).max(20), (field.h - 20).max(2));
-        r.rounded(frame, c.mint, 4);
+        r.rounded(frame, palette.pop, 4);
         r.rounded(
             Rect::new(frame.x + 1, frame.y + 1, frame.w - 2, frame.h - 2),
-            c.back,
+            palette.back,
             3,
         );
         let mut text_x = frame.x + 6;
@@ -560,7 +513,7 @@ impl Editor {
                             unit,
                             unit,
                         );
-                        r.rect(at, c.mint);
+                        r.rect(at, palette.pop);
                     }
                 }
             }
@@ -580,8 +533,8 @@ impl Editor {
             tx -= width - text_rect.w;
         }
         let ty = frame.y + frame.h / 2 - code_h / 2;
-        let end = r.text(tx, ty, &q.input, c.ink, false);
-        r.rect(Rect::new(end + 1, ty, caret_w, code_h), c.amber);
+        let end = r.text(tx, ty, &q.input, palette.ink, false);
+        r.rect(Rect::new(end + 1, ty, caret_w, code_h), palette.accent);
         r.clip = screen;
 
         // The rows below the field, and the help area at the bottom for commands.
@@ -603,10 +556,10 @@ impl Editor {
             let help = Rect::new(rest.x, rest.y + rest.h - h, rest.w, h);
             rest.h -= h;
             if let Some(row) = selected {
-                r.rect(help, c.bar);
-                r.rect(Rect::new(help.x, help.y, help.w, 1), c.margin);
+                r.rect(help, palette.bar);
+                r.rect(Rect::new(help.x, help.y, help.w, 1), palette.margin);
                 let mut y = help.y + 10;
-                r.text(help.x + inset, y, &row.text, c.mint, true);
+                r.text(help.x + inset, y, &row.text, palette.pop, true);
                 for (i, line) in lines.iter().enumerate() {
                     y += ui_h;
                     let line = if more && i + 1 == lines.len() {
@@ -614,13 +567,13 @@ impl Editor {
                     } else {
                         line.clone()
                     };
-                    r.text(help.x + inset, y, &line, c.pop2, true);
+                    r.text(help.x + inset, y, &line, palette.pop2, true);
                 }
             }
         } else if menu.help {
             block = code_h + ui_h + 10;
         }
-        let pad = (rest.w.min(rest.h) / 2).clamp(0, 6);
+        let pad = (rest.w.min(rest.h) / 2).clamp(0, metrics::LIST_PAD_MAX);
         let list = Rect::new(
             rest.x + pad,
             rest.y + pad,
@@ -639,11 +592,19 @@ impl Editor {
             let length = (list.h * list.h / (count * block)).max(20);
             let scroll = start as i32 * block;
             let top = list.y + (list.h - length) * scroll / (count * block - list.h).max(1);
-            r.rounded(Rect::new(list.x + list.w - 3, top, 3, length), c.hover, 1);
+            r.rounded(
+                Rect::new(list.x + list.w - 3, top, 3, length),
+                palette.hover,
+                1,
+            );
             row_w -= 6;
         }
-        let roundness = self.menu_style("list_roundness", 0, 50);
-        let text_pad = self.menu_style("list_text_inset", 10, 16);
+        let roundness = self.style("list_roundness", 0, 50) as i32;
+        let text_pad = self.style(
+            "list_text_inset",
+            metrics::LIST_TEXT_INSET_DEFAULT,
+            metrics::TEXT_INSET_MAX,
+        ) as i32;
         for (i, row) in menu.rows.iter().enumerate().skip(start) {
             let y = list.y + (i - start) as i32 * block;
             if y >= list.y + list.h {
@@ -652,7 +613,7 @@ impl Editor {
             let rect = Rect::new(list.x, y, row_w, block);
             let chosen = i == q.selected;
             if chosen {
-                r.rounded(rect, c.active[1], block * roundness / 100);
+                r.rounded(rect, palette.list_active[1], block * roundness / 100);
             }
             let mut x = rect.x + text_pad;
             let mut right = rect.x + rect.w - text_pad;
@@ -663,13 +624,13 @@ impl Editor {
                 y + (block - code_h) / 2
             };
             if chosen {
-                chevron(r, x + 2, ty + code_h / 2, c.mint);
+                chevron(r, x + 2, ty + code_h / 2, palette.pop);
             }
-            x += 16;
+            x += metrics::LIST_ROW_INDENT;
             if !row.swatches.is_empty() && right - x > 235 {
                 let n = row.swatches.len() as i32;
                 let sy = ty + (code_h - 12) / 2;
-                r.rect(Rect::new(x - 1, sy - 1, 12 * n + 2, 14), c.hover);
+                r.rect(Rect::new(x - 1, sy - 1, 12 * n + 2, 14), palette.hover);
                 for color in &row.swatches {
                     r.rect(Rect::new(x, sy, 12, 12), *color);
                     x += 12;
@@ -685,8 +646,12 @@ impl Editor {
                 let (w, _) = chrome::tag_size(r, badge, chrome::THIN);
                 if right - w > x + 80 {
                     right -= w;
-                    let ink = if menu.swatches { c.mint } else { c.amber };
-                    chrome::keycap(r, rect, right, badge, c.hover, c.bar, ink);
+                    let ink = if menu.swatches {
+                        palette.pop
+                    } else {
+                        palette.accent
+                    };
+                    chrome::keycap_box(r, rect, right, badge, palette.hover, palette.bar, ink);
                     right -= text_pad;
                 }
             }
@@ -694,15 +659,21 @@ impl Editor {
                 Rect::new(rect.x, rect.y, (right - rect.x).max(0), rect.h),
                 intersect(list, screen),
             );
-            let ink = if chosen { c.mint } else { c.ink };
+            let ink = if chosen { palette.pop } else { palette.ink };
             let mut tx = x;
             for (part, matched) in
                 matched_runs(&row.text, menu.filter.as_deref().unwrap_or(&q.input))
             {
-                tx = r.text(tx, ty, part, if matched { c.amber } else { ink }, false);
+                tx = r.text(
+                    tx,
+                    ty,
+                    part,
+                    if matched { palette.accent } else { ink },
+                    false,
+                );
             }
             if has_status {
-                r.text(x, ty + code_h + 1, &row.status, c.comment, true);
+                r.text(x, ty + code_h + 1, &row.status, palette.comment, true);
             }
             r.clip = intersect(list, screen);
         }
@@ -710,23 +681,35 @@ impl Editor {
     }
 
     /// The lister for other themes: the query and typed text on one line, rows in the list colours.
-    fn draw_plain_lister(&self, r: &mut Renderer, region: Rect, q: &Prompt, menu: &Menu) {
-        let c = self.menu_colors();
+    fn draw_plain_lister(
+        &self,
+        r: &mut Renderer,
+        region: Rect,
+        q: &Prompt,
+        menu: &Menu,
+        palette: &Palette,
+    ) {
         let screen = r.clip;
         let code_h = r.height;
-        let workspace = self.theme.number("style_workspace_chrome").unwrap_or(0) > 0;
+        let workspace = self.chrome_style().has_workspace();
         let extra = if workspace { 8 } else { 0 };
-        r.rect(region, c.back);
+        r.rect(region, palette.back);
         let field = Rect::new(region.x, region.y, region.w, code_h + extra + 14);
-        r.rect(field, c.bar);
+        r.rect(field, palette.bar);
         r.rect(
             Rect::new(field.x, field.y + field.h - 1, field.w, 1),
-            c.margin,
+            palette.margin,
         );
         let ty = field.y + (field.h - code_h) / 2;
-        let x = r.text(field.x + 8, ty, &format!("{}: ", menu.title), c.mint, false);
-        let end = r.text(x, ty, &q.input, c.ink, false);
-        r.rect(Rect::new(end + 1, ty, 2, code_h), c.amber);
+        let x = r.text(
+            field.x + 8,
+            ty,
+            &format!("{}: ", menu.title),
+            palette.pop,
+            false,
+        );
+        let end = r.text(x, ty, &q.input, palette.ink, false);
+        r.rect(Rect::new(end + 1, ty, 2, code_h), palette.accent);
 
         let list = Rect::new(region.x, field.y + field.h, region.w, region.h - field.h);
         if list.h <= 0 {
@@ -736,14 +719,10 @@ impl Editor {
         let block = code_h + 12 + extra;
         let visible = (list.h / block).max(1) as usize;
         let start = (q.selected + 1).saturating_sub(visible);
-        let border = self.menu_style("list_border", 0, 16);
-        let roundness = block * self.menu_style("list_roundness", 0, 100) / 100;
-        let text_pad = self.menu_style("list_text_inset", 0, 16);
-        let item = |slot| {
-            self.theme
-                .color("defcolor_list_item", slot)
-                .unwrap_or(c.back)
-        };
+        let border = self.style("list_border", 0, metrics::TEXT_INSET_MAX) as i32;
+        let roundness = block * self.style("list_roundness", 0, 100) as i32 / 100;
+        let text_pad = self.style("list_text_inset", 0, metrics::TEXT_INSET_MAX) as i32;
+        let item = |slot| palette.list_item[slot];
         for (i, row) in menu.rows.iter().enumerate().skip(start) {
             let y = list.y + (i - start) as i32 * block;
             if y >= list.y + list.h {
@@ -751,7 +730,7 @@ impl Editor {
             }
             let rect = Rect::new(list.x, y, list.w, block);
             let [outer, inner] = if i == q.selected {
-                c.active
+                palette.list_active
             } else {
                 [item(0), item(1)]
             };
@@ -772,7 +751,7 @@ impl Editor {
             if !row.swatches.is_empty() {
                 x += 8;
             }
-            x = r.text(x, ty, &row.text, c.ink, false);
+            x = r.text(x, ty, &row.text, palette.ink, false);
             // Commands show their key here, as the help area of the deck is not drawn.
             let detail = if row.current {
                 "current"
@@ -782,7 +761,7 @@ impl Editor {
                 row.status.as_str()
             };
             if !detail.is_empty() {
-                r.text(x + r.cell, ty, detail, c.pop2, false);
+                r.text(x + r.cell, ty, detail, palette.pop2, false);
             }
         }
         r.clip = screen;

@@ -3,9 +3,9 @@ use fiveed_render::{Rect, Renderer};
 use fiveed_syntax::Category;
 pub(super) fn gutter(numbers: bool, b: &Buffer, cell: i32) -> i32 {
     if numbers {
-        (b.line_count().ilog10() as i32 + 1).max(2) * cell + 34
+        (b.line_count().ilog10() as i32 + 1).max(2) * cell + metrics::GUTTER_RULE
     } else {
-        10
+        metrics::GUTTER_MIN
     }
 }
 fn keep_visible(top: &mut usize, pos: usize, size: usize) {
@@ -39,56 +39,56 @@ impl Editor {
     /// Queue geometry. The application calls Renderer::finish before presenting.
     pub fn draw(&mut self, r: &mut Renderer, w: i32, h: i32) {
         self.prepare_theme(r);
-        let back = self.theme.number("defcolor_back").unwrap_or(0xff0d1215);
+        let palette = self.palette();
+        let back = palette.back;
+        let bar = palette.bar;
+        let margin = palette.margin;
+        let ink = palette.ink;
+        let dim = palette.dim;
+        let selected_ink = palette.selected_ink;
+        let accent = palette.accent;
+        let cursor_color = palette.cursor;
+        let mark_color = palette.mark;
+        let at_cursor = palette.at_cursor;
+        let pop = palette.pop;
+        let select = palette.select;
+        let cursor_style = cursor::Style::new(&self.theme);
+        let cursor_shape = cursor_style.shape;
+        let roundness = self.style("cursor_roundness", 0, 100) as i32;
+        let stroke = self
+            .style("mark_thickness", 1, 16)
+            .min((r.cell / 2).max(0) as u32) as i32;
         r.begin(w, h, back);
         let screen = r.clip;
         let base_size = r.current_size();
-        let bar = self.theme.number("defcolor_bar").unwrap_or(0xff151d21);
-        let margin = self.theme.number("defcolor_margin").unwrap_or(0xff2a373c);
-        let ink = self
-            .theme
-            .number("defcolor_text_default")
-            .unwrap_or(0xffd6e8e3);
-        let dim = self
-            .theme
-            .number("defcolor_line_numbers_text")
-            .unwrap_or(0xff71868c);
-        let selected_ink = self.theme.number("defcolor_at_highlight").unwrap_or(ink);
-        let accent = self.theme.number("defcolor_base").unwrap_or(0xffffb454);
-        let cursor_color = self.theme.color("defcolor_cursor", 0).unwrap_or(accent);
-        let mark_color = self.theme.color("defcolor_mark", 0).unwrap_or(accent);
-        let at_cursor = self.theme.color("defcolor_at_cursor", 0).unwrap_or(back);
-        let cursor_style = cursor::Style::new(&self.theme);
-        let cursor_shape = cursor_style.shape;
-        let style = |name: &str, default: u32| {
-            self.theme
-                .number(&format!("style_{name}"))
-                .or_else(|| self.build.settings.number(name))
-                .unwrap_or(default)
-        };
-        let roundness = style("cursor_roundness", 0).min(100) as i32;
-        let stroke = (style("mark_thickness", 1).min(16) as i32).min(r.cell / 2);
-        let pop = self.theme.number("defcolor_pop1").unwrap_or(0xff62e5b2);
-        let select = self
-            .theme
-            .number("defcolor_highlight")
-            .unwrap_or(0xff245447);
         r.rect(screen, back);
-        let deck = self.deck();
+        let deck = self.chrome_style().is_framed();
         if deck {
-            self.draw_title_strip(r, Rect::new(0, 0, w, 43));
+            self.draw_title_strip(r, Rect::new(0, 0, w, metrics::TITLE_STRIP_H), &palette);
         } else {
-            r.rect(Rect::new(0, 0, w, 43), bar);
-            r.text(12, 12, "5ED", accent, false);
+            r.rect(Rect::new(0, 0, w, metrics::TITLE_STRIP_H), bar);
+            r.text(
+                metrics::TITLE_LOGO_X,
+                metrics::TITLE_TEXT_Y,
+                "5ED",
+                accent,
+                false,
+            );
             let heading = self
                 .build
                 .project
                 .as_ref()
                 .map_or("WORKSPACE", |p| p.name.as_str());
-            r.text(58, 12, &format!("|   RUST   /   {heading}"), ink, true);
             r.text(
-                w - 152,
-                12,
+                metrics::TITLE_HEADING_X,
+                metrics::TITLE_TEXT_Y,
+                &format!("|   RUST   /   {heading}"),
+                ink,
+                true,
+            );
+            r.text(
+                w - metrics::TITLE_COUNTS_OFFSET,
+                metrics::TITLE_TEXT_Y,
                 &format!(
                     "{} PANELS   ·   {} FILES",
                     self.panes.len(),
@@ -99,36 +99,46 @@ impl Editor {
             );
         }
         if let Some(meter) = &mut self.fps {
-            r.text(w - 230, 12, &meter.update(), accent, true);
+            r.text(
+                w - metrics::TITLE_FPS_OFFSET,
+                metrics::TITLE_TEXT_Y,
+                &meter.update(),
+                accent,
+                true,
+            );
         }
         let footer = h - if self.hints || self.prompt.is_some() || !self.message.is_empty() {
-            40
+            metrics::FOOTER_H
         } else {
             0
         };
         let build_height = if self.build.visible {
-            (h / 3).min(260)
+            (h / metrics::BUILD_DIVISOR).min(metrics::BUILD_MAX_H)
         } else {
             0
         };
-        let area = Rect::new(0, 43, w, (footer - build_height - 43).max(0));
+        let area = Rect::new(
+            0,
+            metrics::TITLE_STRIP_H,
+            w,
+            (footer - build_height - metrics::TITLE_STRIP_H).max(0),
+        );
         self.layout.arrange(&mut self.panes, area);
         r.rect(area, margin);
         let follow = self.agents.destination(self.panes.len());
         let colors = [
-            (Category::Comment, "defcolor_comment"),
-            (Category::LiteralString, "defcolor_str_constant"),
-            (Category::Keyword, "defcolor_keyword"),
-            (Category::LiteralInteger, "defcolor_int_constant"),
-            (Category::LiteralFloat, "defcolor_float_constant"),
-            (Category::Preprocessor, "defcolor_preproc"),
-        ]
-        .map(|(kind, key)| (kind, self.theme.number(key).unwrap_or(ink)));
+            (Category::Comment, palette.comment),
+            (Category::LiteralString, palette.str_constant),
+            (Category::Keyword, palette.keyword),
+            (Category::LiteralInteger, palette.int_constant),
+            (Category::LiteralFloat, palette.float_constant),
+            (Category::Preprocessor, palette.preproc),
+        ];
         // Command Deck bars, drawn once the panes no longer borrow the editor.
         let mut bars = vec![];
         self.cursors.frame(self.panes.len());
         let query_height = self.query_bar_height(r);
-        let ghost = self.theme.number("defcolor_ghost_character").unwrap_or(dim);
+        let ghost = palette.ghost;
         self.refresh_indents();
         for (i, pane) in self.panes.iter_mut().enumerate() {
             let size = self.files[pane.file].font_size.unwrap_or(self.font_size);
@@ -142,7 +152,7 @@ impl Editor {
             let x = area.x;
             let width = area.w;
             let top = area.y;
-            let bottom = top + area.h - 28;
+            let bottom = top + area.h - metrics::STATUS_BAR_H;
             let content_y = top + pane.inset() + if active { query_height } else { 0 };
             let rows = ((bottom - content_y) / r.height).max(1) as usize;
             if width < 4 || bottom <= content_y {
@@ -212,11 +222,11 @@ impl Editor {
             r.clip = Rect::new(x, top, width - 1, area.h - 1);
             r.rect(r.clip, back);
             if !pane.hide_bar {
-                r.rect(Rect::new(x, top, width, 36), margin);
-                r.rect(Rect::new(x, top + 1, width, 34), bar);
+                r.rect(Rect::new(x, top, width, metrics::FILE_BAR_H), margin);
+                r.rect(Rect::new(x, top + 1, width, metrics::FILE_BAR_H - 2), bar);
             }
             if self.agents.session(i).is_some() {
-                r.rect(Rect::new(x, bottom, width, 28), bar);
+                r.rect(Rect::new(x, bottom, width, metrics::STATUS_BAR_H), bar);
                 if deck {
                     bars.push((i, area, pane.hide_bar, None));
                 }
@@ -235,33 +245,62 @@ impl Editor {
             } else {
                 if !pane.hide_bar {
                     let end = r.text(
-                        x + 12,
-                        top + 9,
+                        x + metrics::FILE_BAR_PAD_X,
+                        top + metrics::FILE_BAR_TEXT_Y,
                         &format!("{}{}", f.label, if b.is_dirty() { " *" } else { "" }),
                         if active { ink } else { dim },
                         true,
                     );
                     if active {
-                        r.rect(Rect::new(x, top + 34, end - x + 12, 2), accent)
+                        r.rect(
+                            Rect::new(
+                                x,
+                                top + metrics::FILE_BAR_H - metrics::RULE_H,
+                                end - x + metrics::FILE_BAR_PAD_X,
+                                metrics::RULE_H,
+                            ),
+                            accent,
+                        )
                     }
                     if f.code {
-                        r.text(x + width - 44, top + 9, "C++", dim, true);
+                        r.text(
+                            x + width - metrics::FILE_BAR_KIND_OFFSET,
+                            top + metrics::FILE_BAR_TEXT_Y,
+                            "C++",
+                            dim,
+                            true,
+                        );
                     }
                 }
-                r.rect(Rect::new(x, bottom, width, 28), bar);
+                r.rect(Rect::new(x, bottom, width, metrics::STATUS_BAR_H), bar);
                 if active {
-                    r.rect(Rect::new(x, bottom, 46, 28), pop);
-                    r.text(x + 10, bottom + 5, "5ED", back, true);
+                    r.rect(
+                        Rect::new(x, bottom, metrics::STATUS_MODE_W, metrics::STATUS_BAR_H),
+                        pop,
+                    );
+                    r.text(
+                        x + metrics::STATUS_MODE_TEXT_X,
+                        bottom + metrics::STATUS_TEXT_Y,
+                        "5ED",
+                        back,
+                        true,
+                    );
                 }
 
                 if Some(i) == follow
                     && let Some((name, _)) = &self.agents.activity
                 {
-                    r.text(x + 85, bottom + 5, name, pop, true);
+                    r.text(
+                        x + metrics::STATUS_FOLLOW_X,
+                        bottom + metrics::STATUS_TEXT_Y,
+                        name,
+                        pop,
+                        true,
+                    );
                 }
                 r.text(
-                    x + width - 175,
-                    bottom + 5,
+                    x + width - metrics::STATUS_POSITION_OFFSET,
+                    bottom + metrics::STATUS_TEXT_Y,
                     &format!(
                         "{} LINES     LN {}    COL {}",
                         b.line_count(),
@@ -289,7 +328,7 @@ impl Editor {
                     let end = nest.close.unwrap();
                     if nest.brace
                         && self.highlight_scopes
-                        && let Some(color) = self.theme.color("defcolor_back_cycle", depth)
+                        && let Some(color) = palette.back_cycle(depth)
                     {
                         let first = index_of(b.row(nest.open));
                         let after = index_of(b.row(end) + 1);
@@ -304,7 +343,7 @@ impl Editor {
                         )
                     } else if !nest.brace
                         && self.highlight_parens
-                        && let Some(color) = self.theme.color("defcolor_text_cycle", depth)
+                        && let Some(color) = palette.text_cycle(depth)
                     {
                         matching.insert(nest.open, color);
                         matching.insert(end, color);
@@ -344,9 +383,7 @@ impl Editor {
                                 width - offset,
                                 r.height,
                             ),
-                            self.theme
-                                .number("defcolor_highlight_cursor_line")
-                                .unwrap_or(bar),
+                            palette.cursor_line,
                         )
                     }
                 }
@@ -494,16 +531,28 @@ impl Editor {
             let active = i == self.active;
             r.clip = Rect::new(area.x, area.y, area.w - 1, area.h - 1);
             if !hide_bar {
-                self.draw_file_bar(r, i, Rect::new(area.x, area.y, area.w, 36), active);
+                self.draw_file_bar(
+                    r,
+                    i,
+                    Rect::new(area.x, area.y, area.w, metrics::FILE_BAR_H),
+                    active,
+                    &palette,
+                );
             }
             if let Some(position) = position {
                 let activity = self.agents.activity.as_ref().filter(|_| Some(i) == follow);
                 self.draw_status_bar(
                     r,
-                    Rect::new(area.x, area.y + area.h - 28, area.w, 28),
+                    Rect::new(
+                        area.x,
+                        area.y + area.h - metrics::STATUS_BAR_H,
+                        area.w,
+                        metrics::STATUS_BAR_H,
+                    ),
                     active,
                     activity.map(|(name, _)| name.as_str()),
                     position,
+                    &palette,
                 );
             }
         }
@@ -517,27 +566,27 @@ impl Editor {
             let top = footer - build_height;
             r.clip = Rect::new(0, top, w, build_height);
             r.rect(r.clip, back);
-            r.rect(Rect::new(0, top, w, 28), bar);
+            r.rect(Rect::new(0, top, w, metrics::BUILD_BAR_H), bar);
             let color = match self.build.status.as_str() {
                 "PASSED" => pop,
                 "RUNNING" => accent,
                 _ => 0xffff7c78,
             };
             r.text(
-                12,
-                top + 5,
+                metrics::BUILD_PAD_X,
+                top + metrics::STATUS_TEXT_Y,
                 &format!("{}    {}", file.label, self.build.status),
                 color,
                 true,
             );
-            let rows = ((build_height - 30) / r.height).max(1) as usize;
+            let rows = ((build_height - metrics::BUILD_BODY_Y) / r.height).max(1) as usize;
             let end =
                 b.line_count() - usize::from(b.byte(b.len().saturating_sub(1)) == Some(b'\n'));
             for (i, row) in (end.saturating_sub(rows)..end).enumerate() {
                 let bytes = b.slice(b.line(row));
                 r.text(
-                    12,
-                    top + 30 + i as i32 * r.height,
+                    metrics::BUILD_PAD_X,
+                    top + metrics::BUILD_BODY_Y + i as i32 * r.height,
                     &String::from_utf8_lossy(&bytes),
                     ink,
                     false,
@@ -547,9 +596,15 @@ impl Editor {
         }
         let prompt = self.prompt.is_some();
         if prompt {
-            self.draw_menus(r);
+            self.draw_menus(r, &palette);
         } else if !self.message.is_empty() {
-            r.text(10, footer + 10, &self.message, accent, false);
+            r.text(
+                10,
+                footer + metrics::HINT_TEXT_Y,
+                &self.message,
+                accent,
+                false,
+            );
         } else if self.hints && !deck {
             let mut x = 10;
             let hints = if self.agent_focused() {
@@ -570,16 +625,19 @@ impl Editor {
                 ]
             };
             for (keys, label) in hints {
-                let end = r.text(x + 6, footer + 10, keys, accent, true);
-                r.rect(Rect::new(x, footer + 31, end - x + 6, 1), dim);
-                x = r.text(end + 12, footer + 10, label, ink, true) + 20;
+                let end = r.text(x + 6, footer + metrics::HINT_TEXT_Y, keys, accent, true);
+                r.rect(
+                    Rect::new(x, footer + metrics::HINT_UNDERLINE_Y, end - x + 6, 1),
+                    dim,
+                );
+                x = r.text(end + 12, footer + metrics::HINT_TEXT_Y, label, ink, true) + 20;
             }
         }
         if self.hints && deck && (prompt || self.message.is_empty()) {
-            self.draw_key_hints(r, Rect::new(0, footer, w, h - footer));
+            self.draw_key_hints(r, Rect::new(0, footer, w, h - footer), &palette);
         }
         if let Some(g) = self.git.as_mut().filter(|g| g.focus) {
-            g.draw(r, w, footer, &self.theme)
+            g.draw(r, w, footer, &palette)
         }
     }
 }

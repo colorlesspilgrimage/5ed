@@ -1,4 +1,5 @@
 use super::*;
+use crate::metrics;
 use fiveed_render::Rect;
 
 // Match MAX_VIEWS in the original editor. Depth-first leaves correspond
@@ -79,7 +80,21 @@ impl Layout {
 }
 impl Pane {
     pub(super) fn inset(&self) -> i32 {
-        if self.hide_bar { 3 } else { 43 }
+        if self.hide_bar {
+            metrics::PANE_INSET_NO_BAR
+        } else {
+            metrics::PANE_INSET_BAR
+        }
+    }
+    /// The text area below the file bar and above the status bar.
+    pub(super) fn content_rect(&self, rect: Rect) -> Rect {
+        let y = rect.y + self.inset();
+        Rect::new(
+            rect.x,
+            y,
+            rect.w,
+            (rect.y + rect.h - metrics::STATUS_BAR_H - y).max(0),
+        )
     }
 }
 impl Editor {
@@ -279,13 +294,14 @@ impl Pane {
     pub(super) fn scrollbar(&self, lines: usize) -> Option<Scrollbar> {
         let r = self.rect?;
         let (_, height) = self.metrics?;
-        let h = r.h - self.inset() - 28;
+        let content = self.content_rect(r);
+        let h = content.h;
         if !self.show_scrollbar || h < 1 || r.w < TRACK {
             return None;
         }
         let visible = (h / height).max(1) as usize;
         let max = lines.saturating_sub(visible);
-        let track = Rect::new(r.x + r.w - TRACK, r.y + self.inset(), TRACK - 1, h);
+        let track = Rect::new(r.x + r.w - TRACK, content.y, TRACK - 1, h);
         let size = ((h as f64 * visible as f64 / lines.max(1) as f64) as i32).clamp(16.min(h), h);
         let offset =
             ((h - size) as f64 * self.top.min(max) as f64 / max.max(1) as f64).round() as i32;

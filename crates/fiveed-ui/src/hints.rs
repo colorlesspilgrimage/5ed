@@ -2,47 +2,8 @@
 //! bindings so a rebinding shows at once (the retired C++ `src/custom/5ed_key_hints.cpp`).
 use super::chrome;
 use super::*;
-use fiveed_config::{ALT, CONTROL, SUPER};
+use crate::palette::Palette;
 use fiveed_render::{Rect, Renderer};
-
-/// A key as it is printed on a keycap: "CTRL SHIFT K", "CTRL ,".
-pub(super) fn keycap(key: &str, mods: u8) -> String {
-    let mut parts = vec![];
-    for (bit, name) in [
-        (CONTROL, "CTRL"),
-        (ALT, "ALT"),
-        (SUPER, "COMMAND"),
-        (SHIFT, "SHIFT"),
-    ] {
-        if mods & bit != 0 {
-            parts.push(name)
-        }
-    }
-    let key = match key {
-        "Comma" => ",",
-        "Period" => ".",
-        "Semicolon" => ";",
-        "Quote" => "'",
-        "Tick" => "`",
-        "Minus" => "-",
-        "Equal" => "=",
-        "LeftBracket" => "[",
-        "RightBracket" => "]",
-        "ForwardSlash" => "/",
-        "BackwardSlash" => "\\",
-        "Return" => "ENTER",
-        "Escape" => "ESC",
-        "PageUp" => "PGUP",
-        "PageDown" => "PGDN",
-        "Delete" => "DEL",
-        "Insert" => "INS",
-        "Backspace" => "BKSP",
-        other => other,
-    };
-    let key = key.to_uppercase();
-    parts.push(&key);
-    parts.join(" ")
-}
 
 /// (keycap, label, right side) for the focused pane and an optional left note.
 type KeyHints<'a> = (Vec<(String, &'static str, bool)>, Option<&'a str>);
@@ -68,7 +29,7 @@ impl Editor {
                 "keys_file"
             };
             if let Some((key, mods)) = self.bindings.key_for(map, GitOpen) {
-                footer.keys.push((keycap(&key, mods), label, true));
+                footer.keys.push((chrome::keycap(&key, mods), label, true));
             }
         }
         (footer.keys, footer.note)
@@ -78,7 +39,7 @@ impl Editor {
         let keys = |names: &[&str]| {
             names
                 .iter()
-                .map(|key| keycap(key, 0))
+                .map(|key| chrome::keycap(key, 0))
                 .collect::<Vec<_>>()
                 .join(" ")
         };
@@ -168,33 +129,21 @@ impl Editor {
             .chain(right.iter().map(|h| (h, true)))
             .filter_map(|(&(cmd, label), side)| {
                 let (key, mods) = self.bindings.key_for(map, cmd)?;
-                Some((keycap(&key, mods), label, side))
+                Some((chrome::keycap(&key, mods), label, side))
             })
             .collect();
         (hints, note)
     }
 
-    pub(super) fn draw_key_hints(&self, r: &mut Renderer, row: Rect) {
-        let amber = self.theme.number("defcolor_base").unwrap_or(0xffffb454);
-        let ink = self
-            .theme
-            .number("defcolor_text_default")
-            .unwrap_or(0xffd6e8e3);
-        let frame = self
-            .theme
-            .number("defcolor_margin_hover")
-            .unwrap_or(0xff43575b);
-        let bar = self.theme.number("defcolor_bar").unwrap_or(0xff151d21);
-        let note_ink = self
-            .theme
-            .number("defcolor_str_constant")
-            .unwrap_or(0xff9be5b1);
+    pub(super) fn draw_key_hints(&self, r: &mut Renderer, row: Rect, palette: &Palette) {
+        let amber = palette.accent;
+        let ink = palette.ink;
+        let frame = palette.hover;
+        let bar = palette.bar;
+        let note_ink = palette.str_constant;
         let row_clip = r.clip;
         r.clip = row.intersect(row_clip);
-        r.rect(
-            row,
-            self.theme.number("defcolor_back").unwrap_or(0xff0d1215),
-        );
+        r.rect(row, palette.back);
         let inner = Rect::new(row.x + 10, row.y + 2, row.w - 20, row.h - 2);
         let (hints, note) = self.key_hints();
         let gap = 18;
@@ -203,7 +152,7 @@ impl Editor {
         };
         // A low-contrast keycap: the frame in the hover margin colour around the bar colour.
         let draw = |r: &mut Renderer, x: i32, key: &str, label: &str| {
-            let rect = chrome::keycap(r, inner, x, key, frame, bar, amber);
+            let rect = chrome::keycap_box(r, inner, x, key, frame, bar, amber);
             chrome::text_in_bar(r, inner, rect.x + rect.w + 5, label, ink);
         };
         // The right side first: commands and close stay visible however narrow the window is.

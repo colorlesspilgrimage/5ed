@@ -1,10 +1,110 @@
 //! Command Deck chrome primitives shared by the bars, the key-hint row and the listers.
+use super::Editor;
 use fiveed_render::{Rect, Renderer};
 
 /// A tag drawn as a block of colour with the text in the ground colour.
 pub(super) const FILLED: u8 = 1;
 /// The small tag: a 1px outline at radius 3, for keycaps and flags.
 pub(super) const THIN: u8 = 2;
+
+/// The workspace chrome variant selected by `style_workspace_chrome`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum ChromeStyle {
+    /// No workspace chrome (`0` or unset).
+    #[default]
+    Plain,
+    /// Workspace chrome with roomier plain listers (`1`, and other non-deck values).
+    Workspace,
+    /// Command Deck chrome: title strip, file/status bars and deck listers (`2`).
+    Framed,
+}
+
+impl ChromeStyle {
+    pub(super) fn is_framed(self) -> bool {
+        matches!(self, Self::Framed)
+    }
+
+    /// Whether any workspace chrome is active (plain listers add the extra spacing).
+    pub(super) fn has_workspace(self) -> bool {
+        !matches!(self, Self::Plain)
+    }
+}
+
+impl Editor {
+    /// The workspace chrome style for the current theme, resolved in one place.
+    pub(super) fn chrome_style(&self) -> ChromeStyle {
+        match self.theme.number("style_workspace_chrome") {
+            Some(2) => ChromeStyle::Framed,
+            Some(n) if n > 0 => ChromeStyle::Workspace,
+            _ => ChromeStyle::Plain,
+        }
+    }
+}
+
+/// Punctuation key names as printed on a keycap: "Comma" -> ",", "ForwardSlash" -> "/".
+pub(super) const KEY_SYMBOLS: &[(&str, &str)] = &[
+    ("Comma", ","),
+    ("Period", "."),
+    ("Semicolon", ";"),
+    ("Quote", "'"),
+    ("Tick", "`"),
+    ("Minus", "-"),
+    ("Equal", "="),
+    ("LeftBracket", "["),
+    ("RightBracket", "]"),
+    ("ForwardSlash", "/"),
+    ("BackwardSlash", "\\"),
+];
+
+pub(super) fn key_symbol(key: &str) -> Option<&'static str> {
+    KEY_SYMBOLS
+        .iter()
+        .find(|&&(name, _)| name == key)
+        .map(|&(_, symbol)| symbol)
+}
+
+pub(super) fn key_name(symbol: &str) -> Option<&'static str> {
+    KEY_SYMBOLS
+        .iter()
+        .find(|&&(_, value)| value == symbol)
+        .map(|&(name, _)| name)
+}
+
+fn key_label(key: &str) -> &str {
+    if let Some(symbol) = key_symbol(key) {
+        return symbol;
+    }
+    match key {
+        "Control" => "CTRL",
+        "Return" => "ENTER",
+        "Escape" => "ESC",
+        "PageUp" => "PGUP",
+        "PageDown" => "PGDN",
+        "Delete" => "DEL",
+        "Insert" => "INS",
+        "Backspace" => "BKSP",
+        other => other,
+    }
+}
+
+/// A chord as it is printed on a keycap: "CTRL SHIFT K", "CTRL ,", "BKSP".
+pub(super) fn keycap(key: &str, mods: u8) -> String {
+    use fiveed_config::{ALT, CONTROL, SHIFT, SUPER};
+    let mut parts = vec![];
+    for (bit, name) in [
+        (CONTROL, "CTRL"),
+        (ALT, "ALT"),
+        (SUPER, "COMMAND"),
+        (SHIFT, "SHIFT"),
+    ] {
+        if mods & bit != 0 {
+            parts.push(name)
+        }
+    }
+    let key = key_label(key).to_uppercase();
+    parts.push(&key);
+    parts.join(" ")
+}
 
 struct Layout {
     border: i32,
@@ -87,7 +187,7 @@ pub(super) fn tag_in_bar(
 
 /// A thin keycap centred on `bar`: a `frame` outline around `inside`, with the text in `ink`.
 /// The key-hint row and the listers share it.
-pub(super) fn keycap(
+pub(super) fn keycap_box(
     r: &mut Renderer,
     bar: Rect,
     x: i32,

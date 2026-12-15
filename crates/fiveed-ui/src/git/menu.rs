@@ -1,6 +1,7 @@
 //! The x menu: the commands of the current list, as in the C++ panel's
 //! `git_menu_items`. Each item is a key and its label; choosing it runs the
 //! key, so a new command needs only a row here.
+use crate::chrome;
 use fiveed_config::SHIFT;
 use fiveed_git::{BRANCHES, COMMITS, FILES, LISTS, REMOTES, STASH, SUBMODULES, TAGS, WORKTREES};
 
@@ -101,10 +102,10 @@ pub(super) fn pressed(key: &str, mods: u8, text: Option<&str>) -> String {
     match key {
         "Space" | " " => return "space".into(),
         "Return" => return "Enter".into(),
-        "ForwardSlash" => return "/".into(),
-        "LeftBracket" => return "[".into(),
-        "RightBracket" => return "]".into(),
         _ => (),
+    }
+    if let Some(symbol) = chrome::key_symbol(key) {
+        return symbol.into();
     }
     if let Some(t) = text.filter(|t| t.chars().count() == 1) {
         return t.into();
@@ -121,10 +122,7 @@ pub(super) fn replay(name: &str) -> (String, u8, Option<String>) {
     let key = match name {
         "space" => return ("Space".into(), 0, Some(" ".into())),
         "Enter" => return ("Return".into(), 0, None),
-        "/" => "ForwardSlash",
-        "[" => "LeftBracket",
-        "]" => "RightBracket",
-        _ => name,
+        _ => chrome::key_name(name).unwrap_or(name),
     };
     let upper = name.chars().any(|c| c.is_ascii_uppercase());
     (

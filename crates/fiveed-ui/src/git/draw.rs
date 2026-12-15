@@ -1,9 +1,11 @@
 use super::{Panel, Question};
-use fiveed_config::Config;
+use crate::metrics;
+use crate::palette::Palette;
 use fiveed_git::LIST_TITLES;
 use fiveed_render::{Rect, Renderer};
 
-const GENERAL: &str = "GIT   /   KEYS
+/// The `?` help view: every list's keys in one template.
+const HELP: &str = "GIT   /   KEYS
 1–5  Select a list     Tab  Next list
 j k  Move              /  Filter
 R    Refresh           q  Close
@@ -12,19 +14,46 @@ m    Continue, abort or skip a merge, rebase,
      cherry-pick or revert in progress
 x    Menu of the list's commands
 L    Command log (last 40 results)
-Esc  Cancel a running fetch, pull or push";
+Esc  Cancel a running fetch, pull or push
 
-fn help() -> impl Iterator<Item = &'static str> {
-    [
-        GENERAL,
-        super::files::HELP,
-        super::branches::HELP,
-        super::commits::HELP,
-        super::stash::HELP,
-    ]
-    .into_iter()
-    .flat_map(|section| section.lines().chain([""]))
-}
+FILES
+Space  Stage or unstage    a  All
+Enter  Choose lines    v  Range
+[ ]    Next or previous hunk
+a      Hunk mode       Tab  Switch side
+c      Commit          A  Amend
+s      Stash           e  Edit
+d      Discard         i  Ignore (.gitignore)
+Conflicts (orange): Enter or e opens the file,
+       Space marks it resolved, then m continues
+
+BRANCHES   [ ] Remotes, Tags, Worktrees
+Space  Check out       n  New branch from it
+R      Rename          d  Delete (asks)
+M      Merge into the current branch
+r      Rebase the current branch onto it
+Remotes: Space makes a local branch, d deletes on the remote
+Tags: Space checks out (detached), d deletes
+Worktrees: Space/Enter go into it, n add, d remove, D force
+SUBMODULES   (Files box, [ ])
+Space/Enter  Go into it    u  Init and update
+-            Back up to the superproject
+
+COMMITS
+Space  Check out       n  Branch here
+r      Reword          d  Drop
+s f    Squash, fix up into the one before
+e      Edit (stop the rebase there)
+Ctrl+K Ctrl+J   Move newer, older
+F      Commit staged as fixup of it
+g      Reset to it     t  Revert
+C V    Mark, cherry-pick marked
+Enter  Files of the commit (Esc back)
+z      Undo the last branch move
+
+STASH
+Space  Apply     g  Pop     d  Drop
+";
 
 #[derive(Default)]
 pub(super) struct Geometry {
@@ -65,20 +94,20 @@ impl Panel {
             }
         }
     }
-    pub(crate) fn draw(&mut self, r: &mut Renderer, w: i32, h: i32, theme: &Config) {
-        let bg = theme.number("defcolor_back").unwrap_or(0xff0d1215);
-        let bar = theme.number("defcolor_bar").unwrap_or(0xff151d21);
-        let ink = theme.number("defcolor_text_default").unwrap_or(0xffd6e8e3);
-        let accent = theme.number("defcolor_base").unwrap_or(0xffffb454);
-        let pop = theme.number("defcolor_pop1").unwrap_or(0xff62e5b2);
-        let select = theme.number("defcolor_highlight").unwrap_or(0xff245447);
+    pub(crate) fn draw(&mut self, r: &mut Renderer, w: i32, h: i32, palette: &Palette) {
+        let bg = palette.back;
+        let bar = palette.bar;
+        let ink = palette.ink;
+        let accent = palette.accent;
+        let pop = palette.pop;
+        let select = palette.select;
         let red = 0xffff827a;
-        let step = r.height + 3;
+        let step = r.height + metrics::GIT_ROW_GAP;
         let width = w * self.width / 100;
         let x = w - width;
-        let y = 43;
-        let top = y + step + 12;
-        let foot = h - 2 * step - 14;
+        let y = metrics::TITLE_STRIP_H;
+        let top = y + step + metrics::GIT_HEADER_PAD;
+        let foot = h - 2 * step - metrics::GIT_FOOT_PAD;
         let height = (foot - top).max(1);
         let narrow = width < 80 * r.cell || height < 10 * step;
         let left = if narrow { width } else { width * 37 / 100 };
@@ -87,9 +116,9 @@ impl Panel {
         r.rect(r.clip, bg);
         r.rect(Rect::new(x, y, 2, h - y), accent);
         r.rect(Rect::new(x + 2, y, width - 2, step + 10), bar);
-        r.text(x + 12, y + 5, "GIT", accent, false);
+        r.text(x + metrics::GIT_HEADER_PAD, y + 5, "GIT", accent, false);
         let end = r.text(
-            x + 12 + 5 * r.cell,
+            x + metrics::GIT_HEADER_PAD + 5 * r.cell,
             y + 5,
             &self.dir.display().to_string(),
             ink,
@@ -204,8 +233,14 @@ impl Panel {
                 .max((s.line + 1).saturating_sub(visible))
         }
         if self.help {
-            for (i, line) in help().enumerate() {
-                r.text(pane.x + 9, pane.y + i as i32 * step, line, ink, false);
+            for (i, line) in HELP.lines().enumerate() {
+                r.text(
+                    pane.x + metrics::GIT_PANE_PAD,
+                    pane.y + i as i32 * step,
+                    line,
+                    ink,
+                    false,
+                );
             }
         } else if self.show_log {
             // Newest at the bottom; an error keeps all of Git's lines.
@@ -222,7 +257,13 @@ impl Panel {
             // The title, then as many of the newest lines as fit.
             let skip = (lines.len() + 1).saturating_sub(visible).max(1);
             for (i, (line, color)) in lines[..1].iter().chain(&lines[skip..]).enumerate() {
-                r.text(pane.x + 9, pane.y + i as i32 * step, line, *color, false);
+                r.text(
+                    pane.x + metrics::GIT_PANE_PAD,
+                    pane.y + i as i32 * step,
+                    line,
+                    *color,
+                    false,
+                );
             }
         } else {
             for (i, line) in self
@@ -246,7 +287,7 @@ impl Panel {
                     Some(b'@') => accent,
                     _ => ink,
                 };
-                r.text(pane.x + 9, yy, line, color, false);
+                r.text(pane.x + metrics::GIT_PANE_PAD, yy, line, color, false);
             }
         }
         r.clip = Rect::new(x + 3, y, width - 3, h - y);
@@ -261,7 +302,13 @@ impl Panel {
             None if self.loading.is_some() => "Reading selection…".into(),
             None => self.log.lines().next().unwrap_or("").into(),
         };
-        r.text(x + 12, foot + 5, &status, accent, false);
+        r.text(
+            x + metrics::GIT_HEADER_PAD,
+            foot + 5,
+            &status,
+            accent,
+            false,
+        );
         if let Some(q) = &self.prompt {
             let title = q.title();
             let rows = match &q.kind {

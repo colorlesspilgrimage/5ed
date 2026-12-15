@@ -7,18 +7,6 @@ use fiveed_git::{
     history::{Commit, Edit, Reset, Step, Undo, undo_plan},
 };
 
-pub(super) const HELP: &str = "COMMITS
-Space  Check out       n  Branch here
-r      Reword          d  Drop
-s f    Squash, fix up into the one before
-e      Edit (stop the rebase there)
-Ctrl+K Ctrl+J   Move newer, older
-F      Commit staged as fixup of it
-g      Reset to it     t  Revert
-C V    Mark, cherry-pick marked
-Enter  Files of the commit (Esc back)
-z      Undo the last branch move";
-
 /// The files of one commit, shown in the Commits box instead of the commits.
 pub(super) struct Drill {
     hash: String,

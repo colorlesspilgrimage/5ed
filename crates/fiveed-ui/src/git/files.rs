@@ -3,17 +3,6 @@ use super::{Key, Panel, Question, Stage};
 use fiveed_config::SHIFT;
 use fiveed_git::{Action, Item, ops::OpAction};
 
-pub(super) const HELP: &str = "FILES
-Space  Stage or unstage    a  All
-Enter  Choose lines    v  Range
-[ ]    Next or previous hunk
-a      Hunk mode       Tab  Switch side
-c      Commit          A  Amend
-s      Stash           e  Edit
-d      Discard         i  Ignore (.gitignore)
-Conflicts (orange): Enter or e opens the file,
-       Space marks it resolved, then m continues";
-
 impl Panel {
     pub(super) fn files_key(&mut self, key: &str, mods: u8, item: Option<Item>) -> Key {
         if mods & !SHIFT != 0 {

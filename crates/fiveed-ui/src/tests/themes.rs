@@ -64,11 +64,11 @@ fn deck_labels() {
         Some("Make")
     );
     assert_eq!(
-        crate::hints::keycap("Comma", fiveed_config::CONTROL),
+        crate::chrome::keycap("Comma", fiveed_config::CONTROL),
         "CTRL ,"
     );
     assert_eq!(
-        crate::hints::keycap("K", fiveed_config::CONTROL | fiveed_config::SHIFT),
+        crate::chrome::keycap("K", fiveed_config::CONTROL | fiveed_config::SHIFT),
         "CTRL SHIFT K"
     );
 }

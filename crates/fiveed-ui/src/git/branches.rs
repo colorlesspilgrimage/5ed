@@ -6,18 +6,6 @@ use fiveed_config::SHIFT;
 use fiveed_git::{Action, Item, refs::RefAction};
 use std::{ffi::OsString, path::PathBuf};
 
-pub(super) const HELP: &str = "BRANCHES   [ ] Remotes, Tags, Worktrees
-Space  Check out       n  New branch from it
-R      Rename          d  Delete (asks)
-M      Merge into the current branch
-r      Rebase the current branch onto it
-Remotes: Space makes a local branch, d deletes on the remote
-Tags: Space checks out (detached), d deletes
-Worktrees: Space/Enter go into it, n add, d remove, D force
-SUBMODULES   (Files box, [ ])
-Space/Enter  Go into it    u  Init and update
--            Back up to the superproject";
-
 fn refs(a: RefAction) -> Action {
     Action::Refs(a)
 }
