@@ -14,30 +14,6 @@ impl Rng {
     }
 }
 
-fn invariants(e: &Editor) {
-    assert!(!e.panes.is_empty() && e.panes.len() <= layout::LIMIT);
-    assert!(e.active < e.panes.len());
-    assert!(e.files.len() >= 2);
-    for p in &e.panes {
-        assert!(e.files.get(p.file).is_some());
-        assert!(p.previous.is_none_or(|f| e.files.get(f).is_some()));
-    }
-    for (file, _) in &e.session.jumps {
-        assert!(e.files.get(*file).is_some());
-    }
-    if let Some(list) = e.session.jump_list {
-        assert!(e.files.get(list).is_some());
-    }
-    for f in e.files.iter() {
-        let len = f.doc.buffer.len();
-        for v in &f.views {
-            assert!(v.cursor <= len, "{}: cursor {} > {len}", f.label, v.cursor);
-            assert!(v.mark.is_none_or(|m| m <= len));
-        }
-        assert!(f.list.hits.len() <= 50_000);
-    }
-}
-
 const KEYS: &[(&str, u8)] = &[
     ("Left", 0),
     ("Right", 0),
@@ -101,7 +77,7 @@ fn session(seed: u64, steps: usize) {
         std::fs::write(dir.path().join(name), body).unwrap();
     }
     let mut e = editor(b"scratch\n");
-    e.build.directory = dir.path().into();
+    set_directory(&mut e, dir.path());
     e.open(&dir.path().join(names[0]), Some(0)).unwrap();
     let mut rng = Rng(seed);
     for step in 0..steps {
@@ -119,15 +95,15 @@ fn session(seed: u64, steps: usize) {
             }
             80..=84 => {
                 let name = names[rng.below(names.len())];
-                let pane = rng.below(e.panes.len());
+                let pane = rng.below(pane_count(&e));
                 e.open(&dir.path().join(name), Some(pane)).unwrap();
             }
             85..=87 => {
                 // Close a clean file buffer; dirty ones need consent.
-                let count = e.files.len().saturating_sub(2).max(1);
-                let target = e.files.iter().skip(2).nth(rng.below(count)).map(|f| f.id);
+                let count = file_count(&e).saturating_sub(2).max(1);
+                let target = nth_extra_file_id(&e, rng.below(count));
                 if let Some(id) = target
-                    && !e.files[id].doc.buffer.is_dirty()
+                    && !file_dirty_of(&e, id)
                 {
                     e.kill(id, false).unwrap();
                 }
@@ -140,15 +116,13 @@ fn session(seed: u64, steps: usize) {
                 data.extend_from_slice(format!("// external {step}\n").as_bytes());
                 std::fs::write(&path, &data).unwrap();
                 settle(&mut e);
-                if let Some(f) = e.files.iter().find(|f| f.doc.path() == Some(&path))
-                    && !f.doc.buffer.is_dirty()
-                {
-                    assert_eq!(f.doc.buffer.bytes().as_ref(), data);
+                if let Some(bytes) = clean_file_bytes_at_path(&e, &path) {
+                    assert_eq!(bytes.as_ref(), data);
                 }
             }
             92..=94 => {
                 e.input("F", CONTROL | SHIFT, None);
-                if e.query.is_some() {
+                if query_open(&e) {
                     answer(&mut e, ["int", "f", "x", "return"][rng.below(4)]);
                 }
             }
@@ -157,21 +131,16 @@ fn session(seed: u64, steps: usize) {
             }
         }
         // Leave any prompt a random key opened, so the session keeps editing.
-        if e.query.is_some() && rng.below(3) != 0 {
+        if query_open(&e) && rng.below(3) != 0 {
             e.input("Escape", 0, None);
         }
-        invariants(&e);
+        session_invariants(&e);
     }
     // Every clean buffer with a file matches its file on disk.
     e.input("Escape", 0, None);
     let _ = e.run(SaveAllDirtyBuffers);
-    for f in e.files.iter() {
-        if let Some(path) = f.doc.path()
-            && !f.doc.buffer.is_dirty()
-            && path.exists()
-        {
-            assert_eq!(std::fs::read(path).unwrap(), f.doc.buffer.bytes().as_ref());
-        }
+    for (path, bytes) in clean_disk_backed_files(&e) {
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
     }
     let temporary = std::fs::read_dir(dir.path())
         .unwrap()
@@ -244,32 +213,32 @@ fn search_results_stop_at_the_documented_limit() {
     let mut e = editor(&b"hit ".repeat(60_000));
     e.input("F", CONTROL | SHIFT, None);
     answer(&mut e, "hit");
-    let list = e.session.jump_list.unwrap();
-    assert_eq!(e.files[list].list.hits.len(), 50_000);
-    assert!(e.files[list].doc.buffer.len() <= 32 << 20);
+    let list = jump_list(&e).unwrap();
+    assert_eq!(file_hits_len_of(&e, list), 50_000);
+    assert!(file_buffer_len_of(&e, list) <= 32 << 20);
     // Visiting results past the end keeps positions in bounds.
     e.input("M", ALT | SHIFT, None);
     for _ in 0..10 {
         e.input("N", ALT | SHIFT, None);
     }
-    invariants(&e);
+    session_invariants(&e);
 }
 
 #[test]
 fn many_open_close_cycles_release_buffers() {
     let dir = tempfile::tempdir().unwrap();
     let mut e = editor(b"");
-    e.build.directory = dir.path().into();
+    set_directory(&mut e, dir.path());
     for i in 0..300 {
         let path = dir.path().join(format!("f{}.c", i % 7));
         std::fs::write(&path, format!("int v{i};\n")).unwrap();
         e.open(&path, Some(0)).unwrap();
         e.poll();
-        if e.files.len() > 6 {
-            let id = e.files[2].id;
+        if file_count(&e) > 6 {
+            let id = file_id(&e, 2);
             e.kill(id, false).unwrap();
         }
-        invariants(&e);
+        session_invariants(&e);
     }
-    assert!(e.files.len() <= 6);
+    assert!(file_count(&e) <= 6);
 }
