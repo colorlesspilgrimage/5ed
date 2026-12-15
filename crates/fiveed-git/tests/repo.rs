@@ -1,4 +1,4 @@
-use fiveed_git::{Action, Change, Item, Snapshot, Task, refresh};
+use fiveed_git::{Action, Change, Item, ListKind, Snapshot, Task, refresh};
 use std::{
     fs, io,
     path::Path,
@@ -46,7 +46,7 @@ fn read(root: &Path) -> Arc<Snapshot> {
     Arc::new(wait(refresh(root, 100)).unwrap())
 }
 fn change(state: &Snapshot, index: usize) -> Change {
-    let Item::File(c) = &state.lists[1][index].item else {
+    let Item::File(c) = &state.lists[ListKind::Files][index].item else {
         panic!()
     };
     c.clone()
@@ -70,7 +70,7 @@ fn literal_file_operations_and_first_commit() {
     wait(s.execute(Action::Toggle(change(&s, 1)))).unwrap();
     let s = read(root);
     assert_eq!(
-        s.lists[1]
+        s.lists[ListKind::Files]
             .iter()
             .filter(|r| matches!(&r.item,Item::File(c) if c.staged()))
             .count(),
@@ -78,7 +78,7 @@ fn literal_file_operations_and_first_commit() {
     );
     wait(s.execute(Action::All)).unwrap();
     wait(s.execute(Action::Commit("first\n\nbody".into()))).unwrap();
-    assert!(read(root).lists[1].is_empty());
+    assert!(read(root).lists[ListKind::Files].is_empty());
     assert_eq!(
         git(root, &["log", "-1", "--format=%B"]).trim(),
         "first\n\nbody"
@@ -101,12 +101,12 @@ fn stage_and_unstage_the_second_hunk_only() {
     )
     .unwrap();
     let s = read(root);
-    let preview = wait(s.preview(s.lists[1][0].item.clone())).unwrap();
+    let preview = wait(s.preview(s.lists[ListKind::Files][0].item.clone())).unwrap();
     assert_eq!(preview.hunks(false).len(), 2);
     wait(s.execute(preview.hunk(false, 1).unwrap())).unwrap();
     let staged = git(root, &["diff", "--cached"]);
     assert!(staged.contains("+second") && !staged.contains("+first"));
-    let preview = wait(s.preview(s.lists[1][0].item.clone())).unwrap();
+    let preview = wait(s.preview(s.lists[ListKind::Files][0].item.clone())).unwrap();
     wait(s.execute(preview.hunk(true, 0).unwrap())).unwrap();
     assert!(git(root, &["diff", "--cached"]).is_empty())
 }
@@ -118,13 +118,13 @@ fn branches_stashes_and_history() {
     git(root, &["add", "."]);
     git(root, &["commit", "-m", "demo"]);
     let s = read(root);
-    assert_eq!(s.lists[3].len(), 1);
+    assert_eq!(s.lists[ListKind::Commits].len(), 1);
     wait(s.execute(Action::CreateBranch("topic".into(), "main".into()))).unwrap();
     assert_eq!(git(root, &["branch", "--show-current"]).trim(), "topic");
     fs::write(root.join("one"), "two").unwrap();
     wait(s.execute(Action::Stash("WIP".into()))).unwrap();
     let stashed = read(root);
-    assert_eq!(stashed.lists[4].len(), 1);
+    assert_eq!(stashed.lists[ListKind::Stash].len(), 1);
     wait(stashed.execute(Action::Switch("main".into()))).unwrap();
     assert_eq!(git(root, &["branch", "--show-current"]).trim(), "main");
     wait(stashed.execute(Action::PopStash("stash@{0}".into()))).unwrap();
@@ -142,7 +142,7 @@ fn add_one_line_of_a_replacement_then_unstage_it() {
     fs::write(root.join("a"), "first\nnew\nlast\n").unwrap();
     let s = read(root);
     for staged in [false, true] {
-        let preview = wait(s.preview(s.lists[1][0].item.clone())).unwrap();
+        let preview = wait(s.preview(s.lists[ListKind::Files][0].item.clone())).unwrap();
         let i = preview
             .patch(staged)
             .split(|&b| b == b'\n')
@@ -173,5 +173,5 @@ fn reject_stale_stash_positions() {
     fs::write(root.join("one"), "three").unwrap();
     git(root, &["stash", "push", "-m", "three"]);
     assert!(wait(old.execute(Action::DropStash("stash@{0}".into()))).is_err());
-    assert_eq!(read(root).lists[4].len(), 2);
+    assert_eq!(read(root).lists[ListKind::Stash].len(), 2);
 }

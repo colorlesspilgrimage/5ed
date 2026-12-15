@@ -1,7 +1,4 @@
-use fiveed_git::{
-    Action, BRANCHES, Item, REMOTES, STATUS, SUBMODULES, Snapshot, TAGS, Task, WORKTREES, refresh,
-    refs::RefAction,
-};
+use fiveed_git::{Action, Item, ListKind, Snapshot, Task, refresh, refs::RefAction};
 use std::{
     ffi::OsString,
     fs, io,
@@ -75,7 +72,7 @@ fn read(root: &Path) -> Arc<Snapshot> {
 fn run(s: &Arc<Snapshot>, a: RefAction) -> io::Result<String> {
     wait(s.execute(Action::Refs(a)))
 }
-fn names(s: &Snapshot, list: usize) -> Vec<String> {
+fn names(s: &Snapshot, list: ListKind) -> Vec<String> {
     s.lists[list]
         .iter()
         .map(|r| match &r.item {
@@ -101,20 +98,23 @@ fn remotes_tags_and_upstream_header() {
     assert_eq!(s.refs.upstream.as_deref(), Some("origin/main"));
     assert_eq!((s.refs.ahead, s.refs.behind), (1, 0));
     assert_eq!(s.refs.push_remote(), Some("origin".as_ref()));
-    assert!(s.lists[STATUS][0].label.contains("origin/main"));
-    assert!(s.lists[STATUS][0].label.contains("ahead 1"));
+    assert!(s.lists[ListKind::Status][0].label.contains("origin/main"));
+    assert!(s.lists[ListKind::Status][0].label.contains("ahead 1"));
     assert!(
-        s.lists[BRANCHES][0]
+        s.lists[ListKind::Branches][0]
             .label
             .starts_with("* main  -> origin/main")
     );
-    let mut remotes = names(&s, REMOTES);
+    let mut remotes = names(&s, ListKind::Remotes);
     remotes.sort();
     assert_eq!(remotes, ["origin/feature", "origin/main"]);
-    assert_eq!(names(&s, TAGS), ["v1"]);
-    assert!(s.lists[TAGS][0].label.contains("release"));
-    assert_eq!(names(&s, WORKTREES), [clone.display().to_string()]);
-    assert!(s.lists[WORKTREES][0].label.starts_with('*'));
+    assert_eq!(names(&s, ListKind::Tags), ["v1"]);
+    assert!(s.lists[ListKind::Tags][0].label.contains("release"));
+    assert_eq!(
+        names(&s, ListKind::Worktrees),
+        [clone.display().to_string()]
+    );
+    assert!(s.lists[ListKind::Worktrees][0].label.starts_with('*'));
     assert!(s.refs.superproject.is_none());
     let p = wait(s.preview(Item::Tag("v1".into()))).unwrap();
     assert!(String::from_utf8_lossy(&p.work).contains("one"));
@@ -172,7 +172,7 @@ fn checkout_remote_tag_merge_and_rebase() {
 
     let s = read(&clone);
     run(&s, RefAction::DeleteTag("v1".into())).unwrap();
-    assert!(read(&clone).lists[TAGS].is_empty());
+    assert!(read(&clone).lists[ListKind::Tags].is_empty());
 }
 
 #[test]
@@ -185,7 +185,7 @@ fn delete_unmerged_branch_needs_force() {
     let e = wait(s.execute(Action::Delete("side".into()))).unwrap_err();
     assert!(e.to_string().contains("not fully merged"), "{e}");
     run(&s, RefAction::ForceDelete("side".into())).unwrap();
-    assert_eq!(names(&read(&clone), BRANCHES), ["main"]);
+    assert_eq!(names(&read(&clone), ListKind::Branches), ["main"]);
 }
 
 #[test]
@@ -195,7 +195,7 @@ fn push_new_rejected_force_and_delete_on_remote() {
     commit(&clone, "topic", "1");
     let s = read(&clone);
     assert!(s.refs.upstream.is_none());
-    assert!(s.lists[STATUS][0].label.contains("no upstream"));
+    assert!(s.lists[ListKind::Status][0].label.contains("no upstream"));
     run(&s, RefAction::PushNew("origin".into(), "topic".into())).unwrap();
     let s = read(&clone);
     assert_eq!(s.refs.upstream.as_deref(), Some("origin/topic"));
@@ -227,9 +227,9 @@ fn worktrees_add_preview_and_remove() {
     run(&s, RefAction::AddWorktree(" ../wt ".into())).unwrap();
     let wt = clone.parent().unwrap().join("wt");
     let s = read(&clone);
-    assert_eq!(s.lists[WORKTREES].len(), 2);
-    assert!(names(&s, BRANCHES).contains(&"wt".to_string()));
-    let item = s.lists[WORKTREES][1].item.clone();
+    assert_eq!(s.lists[ListKind::Worktrees].len(), 2);
+    assert!(names(&s, ListKind::Branches).contains(&"wt".to_string()));
+    let item = s.lists[ListKind::Worktrees][1].item.clone();
     assert_eq!(item, Item::Worktree(wt.clone()));
     fs::write(wt.join("new"), "x").unwrap();
     let p = wait(s.preview(item)).unwrap();
@@ -237,7 +237,7 @@ fn worktrees_add_preview_and_remove() {
 
     // The worktree's own panel sees the main one as another worktree.
     let other = read(&wt);
-    assert!(other.lists[WORKTREES][1].label.starts_with('*'));
+    assert!(other.lists[ListKind::Worktrees][1].label.starts_with('*'));
     assert!(run(&other, RefAction::RemoveWorktree(wt.clone(), false)).is_err());
 
     assert!(run(&s, RefAction::RemoveWorktree(clone.clone(), false)).is_err());
@@ -270,8 +270,12 @@ fn submodules_update_enter_and_superproject() {
     git(&clone, &["submodule", "deinit", "-q", "-f", "sub mod"]);
     let fresh = clone;
     let s = read(&fresh);
-    assert_eq!(names(&s, SUBMODULES), ["sub mod"]);
-    assert!(s.lists[SUBMODULES][0].label.contains("not initialized"));
+    assert_eq!(names(&s, ListKind::Submodules), ["sub mod"]);
+    assert!(
+        s.lists[ListKind::Submodules][0]
+            .label
+            .contains("not initialized")
+    );
     assert_eq!(s.refs.uninitialized, [PathBuf::from("sub mod")]);
     let p = wait(s.preview(Item::Submodule("sub mod".into()))).unwrap();
     assert!(String::from_utf8_lossy(&p.work).contains("Not initialized"));
@@ -279,7 +283,11 @@ fn submodules_update_enter_and_superproject() {
     run(&s, RefAction::UpdateSubmodule("sub mod".into())).unwrap();
     let s = read(&fresh);
     assert!(s.refs.uninitialized.is_empty());
-    assert!(!s.lists[SUBMODULES][0].label.contains("not initialized"));
+    assert!(
+        !s.lists[ListKind::Submodules][0]
+            .label
+            .contains("not initialized")
+    );
     let p = wait(s.preview(Item::Submodule("sub mod".into()))).unwrap();
     assert!(String::from_utf8_lossy(&p.work).contains("Submodule sub mod"));
 
@@ -298,8 +306,8 @@ fn names_that_look_like_options_are_refused() {
         git(&clone, &["update-ref", r, "HEAD"]);
     }
     let s = read(&clone);
-    assert!(names(&s, TAGS).contains(&"--output=x".to_string()));
-    assert!(names(&s, BRANCHES).contains(&"-D".to_string()));
+    assert!(names(&s, ListKind::Tags).contains(&"--output=x".to_string()));
+    assert!(names(&s, ListKind::Branches).contains(&"-D".to_string()));
     let bad: OsString = "--output=x".into();
     for a in [
         RefAction::DeleteTag(bad.clone()),
@@ -327,5 +335,5 @@ fn names_that_look_like_options_are_refused() {
         );
     }
     assert!(!clone.join("--detach").exists());
-    assert_eq!(names(&read(&clone), WORKTREES).len(), 1);
+    assert_eq!(names(&read(&clone), ListKind::Worktrees).len(), 1);
 }

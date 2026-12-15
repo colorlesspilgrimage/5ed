@@ -1,7 +1,7 @@
 //! Keys of the Files and Submodules lists.
 use super::{Key, Panel, Question, Stage};
 use fiveed_config::SHIFT;
-use fiveed_git::{Action, Item, ops::OpAction};
+use fiveed_git::{Action, Item, ListKind, Status, ops::OpAction};
 
 impl Panel {
     pub(super) fn files_key(&mut self, key: &str, mods: u8, item: Option<Item>) -> Key {
@@ -9,7 +9,7 @@ impl Panel {
             return Key::Unhandled;
         }
         let shift = mods & SHIFT != 0;
-        let files = self.list() == fiveed_git::FILES;
+        let files = self.list() == ListKind::Files;
         match (key, item) {
             ("Space" | " " | "Return", Some(Item::Submodule(p))) => self.enter_submodule(p),
             ("U", Some(Item::Submodule(p))) if !shift => self.apply(Action::Refs(
@@ -21,7 +21,7 @@ impl Panel {
                 return Key::Open(self.dir.join(f.path));
             }
             ("Return", Some(Item::File(f))) => {
-                if f.status == *b"??" {
+                if f.status == Status::Untracked {
                     self.log = "A new file has no hunks. Stage the whole file with space".into()
                 } else {
                     self.stage = Stage::new(&self.preview, false)
@@ -30,7 +30,7 @@ impl Panel {
                 }
             }
             ("D", Some(Item::File(f))) if !shift => {
-                let question = if f.status == *b"??" {
+                let question = if f.status == Status::Untracked {
                     format!(
                         "Delete the new file {}? It cannot be undone.",
                         f.path.display()
@@ -53,7 +53,7 @@ impl Panel {
                 "Amend the last commit?".into(),
                 Action::Amend,
             )),
-            ("A", _) if files && !self.lists[fiveed_git::FILES].filter.is_empty() => {
+            ("A", _) if files && !self.lists[ListKind::Files].filter.is_empty() => {
                 self.log = "Clear the filter first".into()
             }
             ("A", _) if files => self.apply(Action::All),

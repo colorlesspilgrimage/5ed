@@ -1,9 +1,9 @@
 //! Keys of the Branches, Remotes, Tags and Worktrees lists, the push
 //! questions, and moving the panel between worktrees, submodules and the
 //! superproject.
-use super::{Key, Panel, Question};
+use super::{Key, Panel, Question, files_tab};
 use fiveed_config::SHIFT;
-use fiveed_git::{Action, Item, refs::RefAction};
+use fiveed_git::{Action, Item, ListKind, refs::RefAction};
 use std::{ffi::OsString, path::PathBuf};
 
 fn refs(a: RefAction) -> Action {
@@ -61,7 +61,7 @@ impl Panel {
             // Worktrees
             ("Return", Some(Item::Worktree(w))) => self.enter_worktree(w),
             (_, Some(Item::Worktree(w))) if space => self.enter_worktree(w),
-            ("N", _) if self.list() == fiveed_git::WORKTREES && !shift => {
+            ("N", _) if self.list() == ListKind::Worktrees && !shift => {
                 self.ask(Question::Text(
                     "New worktree: the folder (a new branch gets its name)".into(),
                     Box::new(|path| refs(RefAction::AddWorktree(path))),
@@ -156,7 +156,7 @@ impl Panel {
             return;
         }
         let dir = state.root.join(path);
-        self.sub[1] = 0;
+        self.sub[files_tab()] = 0;
         self.switch_dir(dir)
     }
 
