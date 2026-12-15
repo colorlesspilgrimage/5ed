@@ -19,4 +19,4 @@ Each skill is copied unchanged from its source, with its license kept in its fol
 - 5ed draws its own UI in Rust (winit on Wayland, custom renderer), not HTML. The CSS, ARIA, React and npm examples in these skills are illustrations: apply the principle through 5ed's theme, layout and render code instead.
 - `accessibility-audit/templates/accessibility-rules-file.md` suggests pasting a rules block into CLAUDE.md or AGENTS.md. Don't do that unless asked.
 - `design-elevation/SKILL.md` and its `design-exemplars.md` describe Shopify Polaris slightly differently from `references/polaris-design-system.md`. Trust the reference file.
-- Existing 5ed design work lives in `design/command-deck/` and `taste/`; read it before proposing a new direction.
+- Existing 5ed design work lives in `docs/design/command-deck/` and `docs/design/taste/`; read it before proposing a new direction.

@@ -4,7 +4,7 @@ Audited at master `ca584ba` (2026-12-15). Rendered evidence taken under headless
 
 ## Design language
 - **Audited surface:** The Command Deck workspace chrome of the 5ed Rust editor (default `command-deck` theme) — title strip, file bar, pane status bar, bottom key-hint row — in four states: plain editor, command lister open, Git panel focused, failed-build result.
-- **Design sources:** `taste/command-deck/index.html` (look rules), `design/command-deck/PLAN.md` (steps 4–9 decisions), `docs/themes.md` § theme-command-deck (current shipped docs), frozen migration baseline `dfd2c38` (`src/custom/5ed_key_hints.cpp`, `5ed_draw.cpp` — last C++ implementation of the same chrome).
+- **Design sources:** `docs/design/taste/command-deck/index.html` (look rules), `docs/design/command-deck/PLAN.md` (steps 4–9 decisions), `docs/themes.md` § theme-command-deck (current shipped docs), frozen migration baseline `dfd2c38` (`src/custom/5ed_key_hints.cpp`, `5ed_draw.cpp` — last C++ implementation of the same chrome).
 - **Documented decisions:**
   - "A key-hint row along the bottom of the window shows the keys of whatever has the focus and changes the moment the focus moves." (PLAN.md:19)
   - "What it shows comes from the focused thing: editor (5ed mode or notepad mode), lister, git panel, agent pane, build panel." (PLAN.md:86)

@@ -2,8 +2,8 @@
 
 Written against: `8e4f9ae` on `claude/brave-newton-2b7c2f`
 
-The look is settled in two files: the taste canvas `taste/command-deck/index.html` (values, rules, elements) and the
-mockups `design/command-deck/index.html` (five screens at 1280×800). This plan turns them into a shipped theme and
+The look is settled in two files: the taste canvas `docs/design/taste/command-deck/index.html` (values, rules, elements) and the
+mockups `docs/design/command-deck/index.html` (five screens at 1280×800). This plan turns them into a shipped theme and
 redrawn chrome. Each step below is one pull request that builds, passes `ctest`, and leaves 5ed usable.
 
 ## Decisions already made

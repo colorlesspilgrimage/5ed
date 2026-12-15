@@ -1,4 +1,4 @@
-/* Shared by every screen. Values come from taste/command-deck: keep them in step. */
+/* Shared by every screen. Values come from docs/design/taste/command-deck: keep them in step. */
 :host {
   --ground: #010101; --field: #340001; --red: #e01a06; --red-ink: #300000;
   --amber: #f68c09; --amber-dim: #7a4405; --orange: #ea6109;

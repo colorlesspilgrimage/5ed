@@ -6,7 +6,7 @@ Written against: `ca584ba` (branch `fix/command-deck-chrome`)
 
 - Surface: the Command Deck bottom key-hint row (`style_workspace_chrome = 2`, `show_key_hints = true`), in the command-lister state and in any query-bar prompt state (e.g. `Control+F` search).
 - Problem: with a prompt open (`self.prompt.is_some()`), `crates/fiveed-ui/src/draw.rs` at the footer branch (`if self.prompt.is_some() { self.draw_menus(r); } … else if self.hints && deck { self.draw_key_hints(r, …) }`, around line 548) draws the prompt and skips the hint row; `crates/fiveed-ui/src/hints.rs` `key_hints()` (lines 49–111) only knows the agent, notepad and editor contexts, so no prompt context exists. The row disappears whenever a lister opens.
-- Design evidence: `design/command-deck/PLAN.md:19` ("A key-hint row along the bottom of the window shows the keys of whatever has the focus and changes the moment the focus moves") and `PLAN.md:86` ("What it shows comes from the focused thing: editor (5ed mode or notepad mode), lister, git panel, agent pane, build panel"); the last C++ implementation at the frozen baseline `dfd2c38`, file `src/custom/5ed_key_hints.cpp` lines 234–244:
+- Design evidence: `docs/design/command-deck/PLAN.md:19` ("A key-hint row along the bottom of the window shows the keys of whatever has the focus and changes the moment the focus moves") and `PLAN.md:86` ("What it shows comes from the focused thing: editor (5ed mode or notepad mode), lister, git panel, agent pane, build panel"); the last C++ implementation at the frozen baseline `dfd2c38`, file `src/custom/5ed_key_hints.cpp` lines 234–244:
   - lister (`ctx.render_caller == lister_render`): `ENTER` → `CHOOSE`, `UP DOWN` → `MOVE`, `PGUP PGDN` → `PAGE`, `BKSP` → `DELETE` on the left; `ESC` → `CLOSE` on the right.
   - query bar (`get_active_query_bars` non-empty): `ENTER` → `OK` on the left; `ESC` → `CANCEL` on the right.
 - Owner: `crates/fiveed-ui/src/draw.rs` (footer gate at ~104 and ~548) and `crates/fiveed-ui/src/hints.rs` (`key_hints`).
@@ -66,4 +66,4 @@ These prompt hints are literal keycaps (no bindings lookup), like the frozen han
 
 ## Design documentation
 
-- After acceptance and validation: none — `design/command-deck/PLAN.md` and `docs/themes.md` already state the behaviour; no doc text changes.
+- After acceptance and validation: none — `docs/design/command-deck/PLAN.md` and `docs/themes.md` already state the behaviour; no doc text changes.
