@@ -23,11 +23,15 @@ jobs:
           cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Test benchmark validation
         run: python3 tests/test_bench.py
-      - name: Test the workspace and compare C++ fixtures
+      - name: Test the workspace and compare the frozen fixtures
         run: cargo test --workspace --locked
+      - name: Check the docs
+        run: |
+          scripts/check-docs.sh "$PWD"
+          scripts/test-check-docs.sh "$PWD"
       - name: Build and exercise both profiles under Sway
         run: |
-          cmake -S . -B build -DFIVEED_EDITOR=cpp
+          cmake -S . -B build
           cmake --build build --target wl_keys
           cargo build --workspace --locked
           scripts/smoke-rust.sh target/debug/5ed-rs build/wl_keys

@@ -159,7 +159,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [ubuntu:22.04, ubuntu:24.04, debian:12, debian:13]
+        image: ['ubuntu:22.04', 'ubuntu:24.04', 'debian:12', 'debian:13']
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -184,7 +184,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [almalinux:9, fedora:latest, opensuse/tumbleweed]
+        image: ['almalinux:9', 'fedora:latest', 'opensuse/tumbleweed']
     steps:
       - name: Install tools
         run: |
@@ -212,7 +212,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [ubuntu:22.04, fedora:latest, archlinux:latest]
+        image: ['ubuntu:22.04', 'fedora:latest', 'archlinux:latest']
     steps:
       # The Rust editor opens these libraries at run time, so a tarball user must install them.
       - name: Install runtime libraries
@@ -250,214 +250,6 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: deb-tar
-          path: dist
-      - name: Install
-        run: |
-          scripts/ci-apt-update.sh
-          sudo apt-get install -y --no-install-recommends sway libgl1-mesa-dri libegl1 xkb-data
-          sudo apt-get install -y ./dist/*.deb
-          mkdir tarball && tar -xzf dist/*.tar.gz -C tarball
-      - name: Run the deb
-        run: scripts/smoke-package.sh /usr/bin/5ed
-      - name: Run the tarball
-        run: scripts/smoke-package.sh tarball/*/bin/5ed
-
-  # The jobs below build and test the packages of the legacy C++ editor. A release does not use
-  # them. The jobs that build them are skipped for tags and for a manual release run, and the jobs that need those are skipped
-  # with them, so the legacy packages can never block a release.
-  deb-tar-cpp:
-    # The legacy C++ packages are not part of a release, so a failure here must not block a release.
-    if: ${{ !startsWith(github.ref, 'refs/tags/') && github.event_name != 'workflow_dispatch' }}
-    name: Build C++ deb and tarball (Ubuntu 22.04)
-    runs-on: ubuntu-24.04
-    container: ubuntu:22.04
-    steps:
-      - name: Install dependencies
-        env:
-          DEBIAN_FRONTEND: noninteractive
-        run: |
-          apt-get update
-          apt-get install -y --no-install-recommends ca-certificates git g++ cmake make pkg-config file dpkg-dev \
-            libfreetype-dev libwayland-dev libxkbcommon-dev libegl-dev libopengl-dev
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          ref: ${{ inputs.ref }}
-          persist-credentials: false
-      - name: Build
-        run: |
-          scripts/package.sh --editor cpp deb dist build-deb
-          scripts/package.sh --editor cpp tar dist build-tar
-      - name: Check
-        run: |
-          scripts/check-package.sh --editor cpp dist/*.deb
-          scripts/check-package.sh --editor cpp dist/*.tar.gz
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: deb-tar-cpp
-          path: |
-            dist/*.deb
-            dist/*.tar.gz
-          if-no-files-found: error
-
-  rpm-cpp:
-    # The legacy C++ packages are not part of a release, so a failure here must not block a release.
-    if: ${{ !startsWith(github.ref, 'refs/tags/') && github.event_name != 'workflow_dispatch' }}
-    name: Build C++ rpm (AlmaLinux 9)
-    runs-on: ubuntu-24.04
-    container: almalinux:9
-    steps:
-      - name: Install dependencies
-        run: |
-          dnf install -y dnf-plugins-core
-          dnf config-manager --set-enabled crb
-          dnf install -y git gawk gcc-c++ cmake make pkgconf-pkg-config rpm-build file \
-            freetype-devel wayland-devel libxkbcommon-devel mesa-libEGL-devel mesa-libGL-devel libglvnd-devel
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          ref: ${{ inputs.ref }}
-          persist-credentials: false
-      - name: Build
-        run: scripts/package.sh --editor cpp rpm dist build-rpm
-      - name: Check
-        run: scripts/check-package.sh --editor cpp dist/*.rpm
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: rpm-cpp
-          path: dist/*.rpm
-          if-no-files-found: error
-
-  flatpak-cpp:
-    # The legacy C++ packages are not part of a release, so a failure here must not block a release.
-    if: ${{ !startsWith(github.ref, 'refs/tags/') && github.event_name != 'workflow_dispatch' }}
-    name: Build C++ Flatpak bundle
-    runs-on: ubuntu-24.04
-    container:
-      image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-25.08
-      options: --privileged
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          ref: ${{ inputs.ref }}
-          persist-credentials: false
-      - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
-        with:
-          bundle: io.github.colorlesspilgrimage.FiveEd.cpp.flatpak
-          manifest-path: packaging/flatpak/io.github.colorlesspilgrimage.FiveEd.cpp.yml
-          cache-key: flatpak-builder-cpp-${{ github.sha }}
-          upload-artifact: false
-      - name: Install and run
-        run: |
-          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-          flatpak install --user -y --noninteractive io.github.colorlesspilgrimage.FiveEd.cpp.flatpak
-          version=$(awk '/^#define (MAJOR|MINOR|PATCH) /{ v = v (v == "" ? "" : ".") $3 } END { print v }' src/base/5ed_version.h)
-          shown=$(flatpak run --user io.github.colorlesspilgrimage.FiveEd --version)
-          echo "$shown"
-          test "$shown" = "5ed $version"
-          flatpak info --user --show-permissions io.github.colorlesspilgrimage.FiveEd
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: flatpak-cpp
-          path: io.github.colorlesspilgrimage.FiveEd.cpp.flatpak
-          if-no-files-found: error
-
-  install-deb-cpp:
-    name: Install C++ deb (${{ matrix.image }})
-    needs: deb-tar-cpp
-    runs-on: ubuntu-24.04
-    container: ${{ matrix.image }}
-    strategy:
-      fail-fast: false
-      matrix:
-        image: [ubuntu:22.04, ubuntu:24.04, debian:12, debian:13]
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          ref: ${{ inputs.ref }}
-          persist-credentials: false
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: deb-tar-cpp
-          path: dist
-      - name: Install and run
-        env:
-          DEBIAN_FRONTEND: noninteractive
-        run: |
-          apt-get update
-          scripts/check-package.sh --editor cpp --install dist/*.deb
-
-  install-rpm-cpp:
-    name: Install C++ rpm (${{ matrix.image }})
-    needs: rpm-cpp
-    runs-on: ubuntu-24.04
-    container: ${{ matrix.image }}
-    strategy:
-      fail-fast: false
-      matrix:
-        image: [almalinux:9, fedora:latest, opensuse/tumbleweed]
-    steps:
-      - name: Install tools
-        run: |
-          if command -v zypper > /dev/null; then
-            zypper --non-interactive install tar gzip findutils gawk
-          else
-            dnf install -y tar gzip findutils gawk
-          fi
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          ref: ${{ inputs.ref }}
-          persist-credentials: false
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: rpm-cpp
-          path: dist
-      - name: Install and run
-        run: scripts/check-package.sh --editor cpp --install dist/*.rpm
-
-  run-tar-cpp:
-    name: Run C++ tarball (${{ matrix.image }})
-    needs: deb-tar-cpp
-    runs-on: ubuntu-24.04
-    container: ${{ matrix.image }}
-    strategy:
-      fail-fast: false
-      matrix:
-        image: [ubuntu:22.04, fedora:latest, archlinux:latest]
-    steps:
-      - name: Install runtime libraries
-        run: |
-          if command -v apt-get > /dev/null; then
-            apt-get update
-            DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-              libwayland-client0 libwayland-cursor0 libwayland-egl1 libxkbcommon0 libfreetype6 libegl1 libopengl0
-          elif command -v dnf > /dev/null; then
-            dnf install -y tar gzip findutils gawk libwayland-client libwayland-cursor libwayland-egl \
-              libxkbcommon freetype libglvnd-egl libglvnd-opengl
-          else
-            pacman -Syu --noconfirm wayland libxkbcommon freetype2 libglvnd tar gzip
-          fi
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          ref: ${{ inputs.ref }}
-          persist-credentials: false
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: deb-tar-cpp
-          path: dist
-      - name: Extract and run
-        run: scripts/check-package.sh --editor cpp --install dist/*.tar.gz
-
-  launch-cpp:
-    name: Open a window from the installed C++ packages
-    needs: deb-tar-cpp
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          ref: ${{ inputs.ref }}
-          persist-credentials: false
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: deb-tar-cpp
           path: dist
       - name: Install
         run: |

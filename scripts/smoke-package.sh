@@ -7,7 +7,7 @@ if [ $# -ne 1 ] || [ ! -x "$1" ]; then
 fi
 RUN=$(cd -- "$(dirname -- "$1")" && pwd)/$(basename -- "$1")
 ROOT=$(cd -- "$(dirname -- "$0")/.." && pwd)
-APP_ID=$(sed -n 's/^#define APP_ID "\(.*\)"$/\1/p' "$ROOT/src/base/5ed_version.h")
+APP_ID=$(basename "$(ls "$ROOT"/packaging/*.metainfo.xml | head -n 1)" .metainfo.xml)
 for tool in sway swaymsg; do
     if ! command -v "$tool" > /dev/null; then
         echo "SKIP: $tool is not installed"

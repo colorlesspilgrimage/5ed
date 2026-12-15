@@ -1,5 +1,5 @@
 //! Command Deck window chrome: the title strip, file bars and status bars
-//! (`style_workspace_chrome = 2`), following src/custom/5ed_draw.cpp.
+//! (`style_workspace_chrome = 2`), following the retired C++ `src/custom/5ed_draw.cpp`.
 use super::chrome::{self, text_in_bar};
 use super::*;
 use fiveed_render::{Rect, Renderer};
