@@ -21,7 +21,8 @@ impl Editor {
         };
         let mut first = None;
         let mut visible = false;
-        for (id, f) in self.files.iter_mut().enumerate() {
+        for f in self.files.iter_mut() {
+            let id = f.id;
             if f.readonly {
                 continue;
             }
@@ -69,7 +70,14 @@ impl Editor {
 
     pub(super) fn close_code(&mut self) -> io::Result<()> {
         let mut kept = 0;
-        for id in (2..self.files.len()).rev() {
+        let ids = self
+            .files
+            .iter()
+            .rev()
+            .filter(|f| f.id != self.scratch && f.id != self.messages)
+            .map(|f| f.id)
+            .collect::<Vec<_>>();
+        for id in ids {
             let f = &self.files[id];
             if !f.readonly && f.doc.path().is_some_and(|p| is_code(p, &self.extensions)) {
                 if f.doc.buffer.is_dirty() {
@@ -101,7 +109,7 @@ impl Editor {
         self.kill(q.target, true)
     }
 
-    pub(super) fn save_as(&mut self, id: usize, name: &str, rename: bool) -> io::Result<()> {
+    pub(super) fn save_as(&mut self, id: FileId, name: &str, rename: bool) -> io::Result<()> {
         if name.is_empty() {
             return Ok(());
         }
@@ -126,39 +134,26 @@ impl Editor {
             f.doc.save_new(&path)?;
         }
         f.refresh_name(&self.extensions);
-        // Scratch always occupies slot zero. Move a newly named buffer out
-        // of that slot so that it can be closed like any other file.
-        let next = if id == 0 {
-            let file = std::mem::replace(f, File::new(Document::scratch(), "*scratch*", false));
-            self.files.push(file);
-            self.files.len() - 1
-        } else {
-            id
-        };
-        for p in &mut self.panes {
-            if p.file == id {
-                p.file = next;
-            }
-            if p.previous == Some(id) {
-                p.previous = Some(next);
-            }
+        // A freshly named scratch buffer takes over the old scratch handle;
+        // a new empty scratch buffer goes back into the first slot. Other
+        // holders keep their stable FileId, so no references need rewriting.
+        if id == self.scratch {
+            self.files.move_to_end(id);
+            let fresh = self
+                .files
+                .insert(0, File::new(Document::scratch(), "*scratch*", false));
+            self.scratch = fresh;
         }
-        for (file, _) in &mut self.jumps {
-            if *file == id {
-                *file = next;
-            }
-        }
-        for file in &mut self.files {
+        for file in self.files.iter_mut() {
             for hit in &mut file.list.hits {
                 if hit.target == Some(id) {
-                    hit.target = Some(next);
                     hit.path = Some(path.clone());
                 }
             }
         }
         if rename {
-            self.indent_before_save(next);
-            self.files[next].save()?;
+            self.indent_before_save(id);
+            self.files[id].save()?;
         }
         Ok(())
     }

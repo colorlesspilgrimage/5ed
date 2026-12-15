@@ -176,12 +176,6 @@ impl Editor {
             self.agents.editor = self.active
         }
     }
-    fn agent_log(&mut self, msg: &str) {
-        let log = &mut self.files[1].doc.buffer;
-        if log.len() < 4 << 20 {
-            log.append_output(format!("{msg}\n").as_bytes())
-        }
-    }
     /// Open text files that an agent finished writing under its directory,
     /// without taking a pane. With follow on, the destination pane shows
     /// them. A newly created file is not replayed.
@@ -238,19 +232,24 @@ impl Editor {
         }
         let changed = !found.is_empty() || !notes.is_empty();
         for note in notes {
-            self.agent_log(&note)
+            self.log_to_messages(&note)
         }
         for (name, path) in found {
             if let Err(e) = self.open(&path, None) {
-                self.agent_log(&format!(
+                self.log_to_messages(&format!(
                     "agent {name}: cannot open {}: {e}",
                     path.display()
                 ));
                 continue;
             }
-            self.agent_log(&format!("agent {name}: opened {}", path.display()));
+            self.log_to_messages(&format!("agent {name}: opened {}", path.display()));
             if self.agents.follow && self.agents.session(self.active).is_some() {
-                let Some(id) = self.files.iter().position(|f| f.doc.path() == Some(&path)) else {
+                let Some(id) = self
+                    .files
+                    .iter()
+                    .find(|f| f.doc.path() == Some(&path))
+                    .map(|f| f.id)
+                else {
                     continue;
                 };
                 let Some(dest) = self.agents.destination(self.panes.len()) else {

@@ -727,7 +727,8 @@ impl Editor {
         let Some(file) = self
             .files
             .iter()
-            .position(|f| f.doc.path() == Some(path.as_path()))
+            .find(|f| f.doc.path() == Some(path.as_path()))
+            .map(|f| f.id)
         else {
             return;
         };

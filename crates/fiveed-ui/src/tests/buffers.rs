@@ -32,11 +32,11 @@ fn invalid_bytes_survive_the_utf8_desktop_roundtrip() {
 #[test]
 fn dirty_close_requires_consent_and_updates_both_panes_and_jumps() {
     let mut e = editor(b"");
-    e.files.push(File::new(Document::scratch(), "a", false));
-    e.files.push(File::new(Document::scratch(), "b", false));
-    e.show(0, 2);
-    e.show(1, 3);
-    e.jumps = vec![(2, 0), (3, 0)];
+    let a = e.files.push(File::new(Document::scratch(), "a", false));
+    let b = e.files.push(File::new(Document::scratch(), "b", false));
+    e.show(0, a);
+    e.show(1, b);
+    e.jumps = vec![(a, 0), (b, 0)];
     e.input("Z", 0, Some("z"));
     e.input("K", CONTROL | SHIFT, None);
     e.input("N", 0, None);
@@ -47,7 +47,7 @@ fn dirty_close_requires_consent_and_updates_both_panes_and_jumps() {
     assert_eq!(e.files.len(), 3);
     assert_eq!(e.file().label, "*scratch*");
     assert_eq!(e.files[e.panes[1].file].label, "b");
-    assert_eq!(e.jumps, [(2, 0)]);
+    assert_eq!(e.jumps, [(b, 0)]);
 }
 
 #[test]
@@ -74,7 +74,8 @@ fn closing_pending_syntax_job_does_not_retarget_it() {
         e.files.push(f);
     }
     e.poll();
-    e.kill(2, false).unwrap();
+    let first = e.files[2].id;
+    e.kill(first, false).unwrap();
     for _ in 0..100 {
         e.poll();
         if e.files[2].indexed.is_some() {
@@ -105,8 +106,9 @@ fn background_index_drains_without_waiting_for_file_checks_or_redrawing() {
     }
     assert!(!e.indexing());
     assert!(
-        e.files[2..]
+        e.files
             .iter()
+            .skip(2)
             .all(|f| f.indexed == Some(f.doc.buffer.revision()))
     );
     assert_eq!(e.files[25].syntax.symbols[0].name, b"Item23");

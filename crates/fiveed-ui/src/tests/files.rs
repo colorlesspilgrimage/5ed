@@ -91,8 +91,8 @@ fn scratch_save_rename_and_delete_require_a_fresh_target() {
     e.build.directory = root.into();
     e.run(SaveToQuery).unwrap();
     answer(&mut e, "one");
-    assert_eq!(e.panes[0].file, 2);
-    assert!(e.files[0].doc.path().is_none());
+    assert_eq!(e.file().doc.path(), Some(root.join("one").as_path()));
+    assert!(e.files[e.scratch].doc.path().is_none());
     std::fs::write(root.join("taken"), "safe").unwrap();
     e.run(RenameFileQuery).unwrap();
     answer(&mut e, "taken");

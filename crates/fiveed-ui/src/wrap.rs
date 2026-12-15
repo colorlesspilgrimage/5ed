@@ -4,7 +4,7 @@
 //! line's leading blanks take no space and the text starts at the column the
 //! auto-indenter would choose. With wrapping, a line that is wider than the
 //! pane continues on the next row, and a ghost `\` marks the break.
-use super::{Editor, File, code};
+use super::{Editor, File, FileId, code};
 use fiveed_core::Buffer;
 use fiveed_syntax::{Category, Kind, Token};
 
@@ -70,7 +70,7 @@ impl File {
 impl Editor {
     /// automatically_indent_text_on_save applies to code files while
     /// virtual whitespace is on, as in the reference editor.
-    pub(super) fn indent_before_save(&mut self, id: usize) {
+    pub(super) fn indent_before_save(&mut self, id: FileId) {
         let f = &mut self.files[id];
         if self.indent_on_save && self.virtual_whitespace && f.code && !f.readonly {
             let len = f.doc.buffer.len();

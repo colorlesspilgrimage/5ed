@@ -7,7 +7,7 @@ pub(super) struct Builds {
     pub settings: Config,
     pub root: PathBuf,
     pub pending: Option<String>,
-    pub output: Option<usize>,
+    pub output: Option<FileId>,
     pub visible: bool,
     pub status: String,
     pub directory: PathBuf,
@@ -114,7 +114,8 @@ impl Editor {
         Ok(())
     }
     pub(super) fn save_all(&mut self) -> io::Result<()> {
-        for id in 0..self.files.len() {
+        let ids = self.files.iter().map(|f| f.id).collect::<Vec<_>>();
+        for id in ids {
             let f = &self.files[id];
             if !f.readonly && f.doc.buffer.is_dirty() && f.doc.path().is_some() {
                 self.indent_before_save(id);
@@ -189,19 +190,20 @@ impl Editor {
             self.stop_build();
             self.message = "Stopped the previous command".into();
         }
-        let id = self
+        let (scratch, messages) = (self.scratch, self.messages);
+        let existing = self
             .files
             .iter()
-            .enumerate()
-            .skip(2)
-            .find(|(_, f)| f.readonly && f.label == spec.out)
-            .map(|(i, _)| i)
-            .unwrap_or_else(|| {
-                self.files
-                    .push(File::new(Document::scratch(), &spec.out, true));
-                self.files.len() - 1
-            });
-        self.files[id] = File::new(Document::scratch(), &spec.out, true);
+            .find(|f| f.id != scratch && f.id != messages && f.readonly && f.label == spec.out)
+            .map(|f| f.id);
+        let output = File::new(Document::scratch(), &spec.out, true);
+        let id = match existing {
+            Some(id) => {
+                self.files.replace(id, output);
+                id
+            }
+            None => self.files.push(output),
+        };
         self.build.job = Some(job);
         self.build.root = spec.root.clone();
         self.build.status = "RUNNING".into();

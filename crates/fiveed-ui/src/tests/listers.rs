@@ -56,7 +56,13 @@ fn search_opens_other_file_again_after_close() {
     e.open(&path, None).unwrap();
     e.run(ListAllLocations).unwrap();
     answer(&mut e, "thing");
-    e.kill(2, false).unwrap();
+    let id = e
+        .files
+        .iter()
+        .find(|f| f.doc.path() == Some(path.as_path()))
+        .unwrap()
+        .id;
+    e.kill(id, false).unwrap();
     e.run(GotoFirstJump).unwrap();
     assert_eq!(e.file().doc.path(), Some(path.as_path()));
     assert_eq!(cursor(&e), 4);
@@ -71,9 +77,10 @@ fn compiler_jump_follows_inserted_text_and_ignores_notes() {
     std::fs::write(&path, b"one\ntwo\nthree\n").unwrap();
     let mut e = editor(b"");
     e.open(&path, Some(0)).unwrap();
-    e.files
+    let build = e
+        .files
         .push(File::new(Document::scratch(), "*build*", true));
-    e.jump_list = Some(3);
+    e.jump_list = Some(build);
     for (i, kind) in ["error", "note", "warning"].iter().enumerate() {
         let d = fiveed_project::Diagnostic::parse(&format!(
             "{}:{}:2: {kind}: example",
@@ -82,7 +89,7 @@ fn compiler_jump_follows_inserted_text_and_ignores_notes() {
         ))
         .unwrap();
         let h = navigation::Hit::diagnostic(i, d, &mut e.files, 4);
-        e.files[3].list.hits.push(h);
+        e.files[build].list.hits.push(h);
     }
     e.input("", 0, Some("new\n"));
     e.run(GotoFirstJump).unwrap();

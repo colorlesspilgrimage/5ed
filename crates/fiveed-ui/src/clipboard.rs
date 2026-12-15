@@ -11,7 +11,7 @@ pub(super) struct Clipboard {
 }
 /// An interactive multi-paste in progress.
 struct Multi {
-    file: usize,
+    file: FileId,
     pane: usize,
     revision: Option<u64>,
     range: Range<usize>,
@@ -19,7 +19,7 @@ struct Multi {
     old_to_new: bool,
 }
 struct PasteRange {
-    file: usize,
+    file: FileId,
     pane: usize,
     revision: u64,
     range: Range<usize>,
@@ -55,7 +55,7 @@ impl Clipboard {
         self.last = None
     }
     /// The previous paste, if the next command can extend it.
-    fn chained(&self, file: usize, f: &File, pane: usize) -> Option<&PasteRange> {
+    fn chained(&self, file: FileId, f: &File, pane: usize) -> Option<&PasteRange> {
         self.last.as_ref().filter(|last| {
             last.file == file
                 && last.pane == pane
@@ -65,7 +65,7 @@ impl Clipboard {
                 && f.views[pane].mark.is_none_or(|m| m == last.range.start)
         })
     }
-    fn remember(&mut self, file: usize, f: &File, pane: usize, index: usize) {
+    fn remember(&mut self, file: FileId, f: &File, pane: usize, index: usize) {
         let v = f.views[pane];
         self.last = Some(PasteRange {
             file,
@@ -78,7 +78,7 @@ impl Clipboard {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn paste(
         &mut self,
-        file: usize,
+        file: FileId,
         f: &mut File,
         pane: usize,
         cmd: Command,

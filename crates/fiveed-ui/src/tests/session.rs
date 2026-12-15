@@ -19,16 +19,16 @@ fn invariants(e: &Editor) {
     assert!(e.active < e.panes.len());
     assert!(e.files.len() >= 2);
     for p in &e.panes {
-        assert!(p.file < e.files.len());
-        assert!(p.previous.is_none_or(|f| f < e.files.len()));
+        assert!(e.files.get(p.file).is_some());
+        assert!(p.previous.is_none_or(|f| e.files.get(f).is_some()));
     }
     for (file, _) in &e.jumps {
-        assert!(*file < e.files.len());
+        assert!(e.files.get(*file).is_some());
     }
     if let Some(list) = e.jump_list {
-        assert!(list < e.files.len());
+        assert!(e.files.get(list).is_some());
     }
-    for f in &e.files {
+    for f in e.files.iter() {
         let len = f.doc.buffer.len();
         for v in &f.views {
             assert!(v.cursor <= len, "{}: cursor {} > {len}", f.label, v.cursor);
@@ -124,8 +124,11 @@ fn session(seed: u64, steps: usize) {
             }
             85..=87 => {
                 // Close a clean file buffer; dirty ones need consent.
-                let id = 2 + rng.below(e.files.len().saturating_sub(2).max(1));
-                if id < e.files.len() && !e.files[id].doc.buffer.is_dirty() {
+                let count = e.files.len().saturating_sub(2).max(1);
+                let target = e.files.iter().skip(2).nth(rng.below(count)).map(|f| f.id);
+                if let Some(id) = target
+                    && !e.files[id].doc.buffer.is_dirty()
+                {
                     e.kill(id, false).unwrap();
                 }
             }
@@ -162,7 +165,7 @@ fn session(seed: u64, steps: usize) {
     // Every clean buffer with a file matches its file on disk.
     e.input("Escape", 0, None);
     let _ = e.run(SaveAllDirtyBuffers);
-    for f in &e.files {
+    for f in e.files.iter() {
         if let Some(path) = f.doc.path()
             && !f.doc.buffer.is_dirty()
             && path.exists()
@@ -263,7 +266,8 @@ fn many_open_close_cycles_release_buffers() {
         e.open(&path, Some(0)).unwrap();
         e.poll();
         if e.files.len() > 6 {
-            e.kill(2, false).unwrap();
+            let id = e.files[2].id;
+            e.kill(id, false).unwrap();
         }
         invariants(&e);
     }

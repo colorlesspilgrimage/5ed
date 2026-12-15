@@ -90,7 +90,7 @@ impl Editor {
         let p = self.active;
         *self.layout.target(p) = Layout::pair(vertical);
         self.panes.insert(p + 1, self.panes[p]);
-        for f in &mut self.files {
+        for f in self.files.iter_mut() {
             f.views[p + 1..].rotate_right(1);
             f.views[p + 1] = f.views[p]
         }
@@ -104,7 +104,7 @@ impl Editor {
         let p = self.active;
         self.layout.remove(p);
         self.panes.remove(p);
-        for f in &mut self.files {
+        for f in self.files.iter_mut() {
             f.views[p..].rotate_left(1);
             f.views[LIMIT - 1] = View::default()
         }
@@ -125,7 +125,7 @@ impl Editor {
         let p = self.active;
         let other = self.neighbor(false);
         self.panes.swap(p, other);
-        for f in &mut self.files {
+        for f in self.files.iter_mut() {
             f.views.swap(p, other)
         }
         self.agents.swapped(p, other);
@@ -259,7 +259,7 @@ impl Editor {
         let size = self.files[id].font_size.unwrap_or(self.font_size);
         self.resize_face(id, size.saturating_add_signed(steps).clamp(6, 128), false);
     }
-    pub(super) fn resize_face(&mut self, id: usize, size: u32, private: bool) {
+    pub(super) fn resize_face(&mut self, id: FileId, size: u32, private: bool) {
         if private || self.files[id].font_size.is_some() {
             self.files[id].font_size = Some(size)
         } else {

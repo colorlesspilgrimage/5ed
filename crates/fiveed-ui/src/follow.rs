@@ -1,10 +1,11 @@
 //! Replay a reload on a disposable buffer. The file's real contents and undo
 //! history are already final, including when the user interrupts playback.
+use super::FileId;
 use fiveed_core::{Buffer, Edit};
 use std::time::Instant;
 
 pub(super) struct Replay {
-    pub file: usize,
+    pub file: FileId,
     pub revision: u64,
     pub image: Buffer,
     pub cursor: usize,
@@ -27,7 +28,7 @@ fn steps(bytes: &[u8]) -> Option<Vec<usize>> {
     Some(offsets)
 }
 impl Replay {
-    pub fn new(file: usize, buffer: &Buffer, name: String) -> Option<Self> {
+    pub fn new(file: FileId, buffer: &Buffer, name: String) -> Option<Self> {
         let (start, old, new) = buffer.replacement()?;
         if buffer.len() > 1024 * 1024 || old.len() + new.len() > 65536 {
             return None;
@@ -88,7 +89,7 @@ impl Replay {
 fn preview_is_separate_from_disk_and_history() {
     let mut b = Buffer::new(b"prefix abc suffix".to_vec());
     b.reload(b"prefix XYZ suffix", false, &mut []);
-    let mut preview = Replay::new(0, &b, "tool".into()).unwrap();
+    let mut preview = Replay::new(FileId(0), &b, "tool".into()).unwrap();
     assert!(preview.seek(0.009));
     assert_eq!(&*preview.image.bytes(), b"prefix ab suffix");
     assert!(preview.seek(0.04));

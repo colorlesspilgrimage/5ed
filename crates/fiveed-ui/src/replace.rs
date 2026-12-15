@@ -2,7 +2,7 @@ use super::*;
 use fiveed_core::EditGroup;
 
 pub(super) struct Replace {
-    file: usize,
+    file: FileId,
     revision: u64,
     range: Range<usize>,
     pub query: Vec<u8>,
@@ -139,10 +139,10 @@ impl Editor {
                 {
                     let group = EditGroup::next_group();
                     let mut count = 0;
-                    for (i, f) in self.files.iter_mut().enumerate() {
+                    for f in self.files.iter_mut() {
                         let range = if q.cmd == ReplaceInAllBuffers {
                             0..f.doc.buffer.len()
-                        } else if i == state.file {
+                        } else if f.id == state.file {
                             state.range.clone()
                         } else {
                             continue;

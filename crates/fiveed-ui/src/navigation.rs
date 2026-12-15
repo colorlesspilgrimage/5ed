@@ -13,7 +13,7 @@ pub(super) struct List {
 #[derive(Clone)]
 pub(super) struct Hit {
     row: usize,
-    pub target: Option<usize>,
+    pub target: Option<FileId>,
     pub anchor: Option<Anchor>,
     pub(super) path: Option<PathBuf>,
     line: usize,
@@ -22,25 +22,22 @@ pub(super) struct Hit {
     pub severity: Severity,
 }
 impl Hit {
-    fn attach(&mut self, files: &mut [File], tab: usize) {
+    fn attach(&mut self, files: &mut Files, tab: usize) {
         if self.anchor.is_some() {
             return;
         }
         let Some(path) = self.path.as_deref() else {
             return;
         };
-        if let Some((id, f)) = files
-            .iter_mut()
-            .enumerate()
-            .find(|(_, f)| f.doc.path() == Some(path))
-        {
+        if let Some(f) = files.iter_mut().find(|f| f.doc.path() == Some(path)) {
+            let id = f.id;
             let b = &mut f.doc.buffer;
             let at = position(b, self.line.min(b.line_count() - 1), self.col, tab);
             self.target = Some(id);
             self.anchor = Some(b.anchor(at));
         }
     }
-    pub(super) fn diagnostic(row: usize, d: Diagnostic, files: &mut [File], tab: usize) -> Self {
+    pub(super) fn diagnostic(row: usize, d: Diagnostic, files: &mut Files, tab: usize) -> Self {
         let mut hit = Self {
             row,
             target: None,
@@ -178,8 +175,8 @@ impl Editor {
         let mut output = File::new(Document::scratch(), label, true);
         let mut data = vec![];
         let active = self.panes[self.active].file;
-        'files: for (i, f) in self.files.iter_mut().enumerate() {
-            if f.readonly || (local && i != active) {
+        'files: for f in self.files.iter_mut() {
+            if f.readonly || (local && f.id != active) {
                 continue;
             }
             let hits = locations(f, cmd, &query, MAX_RESULTS - output.list.hits.len());
@@ -188,6 +185,7 @@ impl Editor {
                 .as_ref()
                 .map_or_else(|| f.label.clone(), |p| p.display().to_string())
                 .replace('\n', "\\n");
+            let id = f.id;
             let b = &mut f.doc.buffer;
             for (at, kind) in hits {
                 if data.len() >= 32 << 20 || output.list.hits.len() >= MAX_RESULTS {
@@ -206,7 +204,7 @@ impl Editor {
                 );
                 output.list.hits.push(Hit {
                     row,
-                    target: Some(i),
+                    target: Some(id),
                     anchor: Some(b.anchor(at)),
                     path: path.clone(),
                     line,
@@ -223,19 +221,25 @@ impl Editor {
             self.message = "Result list truncated".into()
         }
         output.doc.buffer = Buffer::new(data);
-        let slot = self
+        let (scratch, messages, build_output) = (self.scratch, self.messages, self.build.output);
+        let existing = self
             .files
             .iter()
-            .enumerate()
-            .skip(2)
-            .find(|(i, f)| Some(*i) != self.build.output && f.readonly && f.label == label)
-            .map(|(i, _)| i)
-            .unwrap_or(self.files.len());
-        if slot == self.files.len() {
-            self.files.push(output)
-        } else {
-            self.files[slot] = output
-        }
+            .find(|f| {
+                f.id != scratch
+                    && f.id != messages
+                    && Some(f.id) != build_output
+                    && f.readonly
+                    && f.label == label
+            })
+            .map(|f| f.id);
+        let slot = match existing {
+            Some(id) => {
+                self.files.replace(id, output);
+                id
+            }
+            None => self.files.push(output),
+        };
         self.jump_list = Some(slot);
         if picker {
             self.ask(ViewJumpListWithLister)
@@ -276,7 +280,7 @@ impl Editor {
             .0;
         self.follow_hit(slot, i, self.active)
     }
-    fn follow_hit(&mut self, slot: usize, index: usize, dest: usize) -> io::Result<()> {
+    fn follow_hit(&mut self, slot: FileId, index: usize, dest: usize) -> io::Result<()> {
         let mut hit = self.files[slot].list.hits[index].clone();
         if hit.anchor.is_none() {
             let path = hit

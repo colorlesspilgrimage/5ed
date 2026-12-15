@@ -28,10 +28,132 @@ use Command::*;
 use fiveed_config::{Bindings, COMMANDS, Command, Config, SHIFT};
 use fiveed_core::{Buffer, Document, Edit, Endings, View};
 use fiveed_syntax::index::{Index, Snapshot, Worker};
-use std::{io, ops::Range, path::Path};
+use std::{
+    collections::HashMap,
+    io,
+    ops::{Index as IndexOps, IndexMut, Range},
+    path::Path,
+};
 pub use window_chrome::WindowChrome;
 
+/// Stable handle for a buffer. Never reused; frames keep resolving to the
+/// same buffer even when other buffers are closed or moved in the file list.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, PartialOrd, Ord)]
+struct FileId(u64);
+
+struct Files {
+    entries: Vec<File>,
+    slots: HashMap<FileId, usize>,
+    next: u64,
+}
+impl Files {
+    fn new() -> Self {
+        Self {
+            entries: vec![],
+            slots: HashMap::new(),
+            next: 0,
+        }
+    }
+    fn alloc(&mut self) -> FileId {
+        let id = FileId(self.next);
+        self.next += 1;
+        id
+    }
+    /// Append `file`, giving it a fresh id.
+    fn push(&mut self, mut file: File) -> FileId {
+        let id = self.alloc();
+        file.id = id;
+        let index = self.entries.len();
+        self.entries.push(file);
+        self.slots.insert(id, index);
+        id
+    }
+    /// Insert `file` at `index`, giving it a fresh id and shifting later
+    /// buffers down without changing their ids.
+    fn insert(&mut self, index: usize, mut file: File) -> FileId {
+        let id = self.alloc();
+        file.id = id;
+        self.entries.insert(index, file);
+        for (i, f) in self.entries.iter().enumerate().skip(index) {
+            self.slots.insert(f.id, i);
+        }
+        id
+    }
+    /// Replace a buffer's contents while keeping its id and position.
+    fn replace(&mut self, id: FileId, mut file: File) {
+        file.id = id;
+        let index = self.slot(id);
+        self.entries[index] = file;
+    }
+    /// Remove a buffer; every other buffer keeps its id.
+    fn remove(&mut self, id: FileId) -> File {
+        let index = self.slots.remove(&id).expect("valid file id");
+        let file = self.entries.remove(index);
+        for (i, f) in self.entries.iter().enumerate().skip(index) {
+            self.slots.insert(f.id, i);
+        }
+        file
+    }
+    /// Move a buffer to the end of the list while keeping its id.
+    fn move_to_end(&mut self, id: FileId) {
+        let index = self.slot(id);
+        if index + 1 == self.entries.len() {
+            return;
+        }
+        let file = self.entries.remove(index);
+        self.entries.push(file);
+        for (i, f) in self.entries.iter().enumerate().skip(index) {
+            self.slots.insert(f.id, i);
+        }
+    }
+    fn slot(&self, id: FileId) -> usize {
+        *self.slots.get(&id).expect("valid file id")
+    }
+    fn len(&self) -> usize {
+        self.entries.len()
+    }
+    fn get(&self, id: FileId) -> Option<&File> {
+        self.slots.get(&id).map(|&i| &self.entries[i])
+    }
+    fn get_mut(&mut self, id: FileId) -> Option<&mut File> {
+        self.slots.get(&id).map(|&i| &mut self.entries[i])
+    }
+    fn iter(&self) -> std::slice::Iter<'_, File> {
+        self.entries.iter()
+    }
+    fn iter_mut(&mut self) -> std::slice::IterMut<'_, File> {
+        self.entries.iter_mut()
+    }
+}
+impl IndexOps<FileId> for Files {
+    type Output = File;
+    fn index(&self, id: FileId) -> &File {
+        &self.entries[self.slot(id)]
+    }
+}
+impl IndexMut<FileId> for Files {
+    fn index_mut(&mut self, id: FileId) -> &mut File {
+        let index = self.slot(id);
+        &mut self.entries[index]
+    }
+}
+#[cfg(test)]
+impl IndexOps<usize> for Files {
+    type Output = File;
+    fn index(&self, index: usize) -> &File {
+        &self.entries[index]
+    }
+}
+#[cfg(test)]
+impl IndexMut<usize> for Files {
+    fn index_mut(&mut self, index: usize) -> &mut File {
+        &mut self.entries[index]
+    }
+}
+
 struct File {
+    /// Assigned by `Files` when the buffer is added.
+    id: FileId,
     font_size: Option<u32>,
     endings: Option<Endings>,
     list: navigation::List,
@@ -56,6 +178,7 @@ struct File {
 impl File {
     fn new(doc: Document, label: &str, readonly: bool) -> Self {
         Self {
+            id: FileId::default(),
             font_size: None,
             endings: None,
             list: Default::default(),
@@ -123,8 +246,8 @@ struct Pane {
     hide_bar: bool,
     show_scrollbar: bool,
     scrolled: bool,
-    previous: Option<usize>,
-    file: usize,
+    previous: Option<FileId>,
+    file: FileId,
     top: usize,
     /// Wrapped row of the top line shown first.
     sub: usize,
@@ -134,7 +257,7 @@ struct Pane {
 }
 
 struct Prompt {
-    target: usize,
+    target: FileId,
     cmd: Command,
     input: String,
     selected: usize,
@@ -153,13 +276,17 @@ pub struct Editor {
     agents: agents::Agents,
     replay: Option<follow::Replay>,
     build: build::Builds,
-    files: Vec<File>,
+    files: Files,
+    /// Handle of the built-in `*scratch*` buffer.
+    scratch: FileId,
+    /// Handle of the built-in `*messages*` buffer.
+    messages: FileId,
     worker: Worker,
     reader: reader::Reader,
     next_job: usize,
     indexing: bool,
-    jumps: Vec<(usize, usize)>,
-    jump_list: Option<usize>,
+    jumps: Vec<(FileId, usize)>,
+    jump_list: Option<FileId>,
     pub user_directory: Option<std::path::PathBuf>,
     extensions: String,
     layout: layout::Layout,
@@ -200,8 +327,11 @@ pub struct Editor {
 
 impl Editor {
     pub fn new(cfg: &Config, bindings: Bindings, theme: Config, log: &str) -> Self {
-        let mut messages = Document::scratch();
-        messages.buffer = Buffer::new(log.as_bytes().to_vec());
+        let mut messages_doc = Document::scratch();
+        messages_doc.buffer = Buffer::new(log.as_bytes().to_vec());
+        let mut files = Files::new();
+        let scratch = files.push(File::new(Document::scratch(), "*scratch*", false));
+        let messages = files.push(File::new(messages_doc, "*messages*", true));
         Self {
             build: build::Builds::new(cfg),
             git: None,
@@ -220,19 +350,19 @@ impl Editor {
                 .string("treat_as_code")
                 .unwrap_or(".cpp.c.h.hpp.cc")
                 .into(),
-            files: vec![
-                File::new(Document::scratch(), "*scratch*", false),
-                File::new(messages, "*messages*", true),
-            ],
+            files,
+            scratch,
+            messages,
             layout: layout::Layout::pair(true),
             panes: vec![
                 Pane {
                     hide_bar: !cfg.flag("use_file_bars", true),
+                    file: scratch,
                     ..Default::default()
                 },
                 Pane {
                     hide_bar: !cfg.flag("use_file_bars", true),
-                    file: 1,
+                    file: messages,
                     ..Pane::default()
                 },
             ],
@@ -275,25 +405,25 @@ impl Editor {
     }
     pub fn open(&mut self, path: &Path, pane: Option<usize>) -> io::Result<()> {
         let path = std::path::absolute(path)?;
-        let id = if let Some(i) = self
+        let id = if let Some(id) = self
             .files
             .iter()
-            .position(|file| file.doc.path() == Some(&path))
+            .find(|file| file.doc.path() == Some(&path))
+            .map(|file| file.id)
         {
-            i
+            id
         } else {
             let doc = Document::open(&path)?;
             let mut file = File::new(doc, "", false);
             file.refresh_name(&self.extensions);
-            self.files.push(file);
-            self.files.len() - 1
+            self.files.push(file)
         };
         if let Some(p) = pane {
             self.show(p, id)
         }
         Ok(())
     }
-    fn show(&mut self, pane: usize, file: usize) {
+    fn show(&mut self, pane: usize, file: FileId) {
         self.agents.hide(pane);
         if self.panes[pane].file == file {
             return;
@@ -312,10 +442,18 @@ impl Editor {
     pub fn buffer(&self) -> &Buffer {
         &self.file().doc.buffer
     }
+    /// Append a line to the `*messages*` buffer, keeping the existing 4 MiB cap.
+    fn log_to_messages(&mut self, msg: &str) {
+        let log = &mut self.files[self.messages].doc.buffer;
+        if log.len() < 4 << 20 {
+            log.append_output(format!("{msg}\n").as_bytes())
+        }
+    }
     pub fn poll(&mut self) -> bool {
         let changed = self.refresh_theme() | self.poll_index();
         if self.reload {
-            for (file, f) in self.files.iter_mut().enumerate() {
+            for f in self.files.iter_mut() {
+                let file = f.id;
                 if self.prompt.as_ref().is_some_and(|q| {
                     q.target == file && matches!(q.cmd, DeleteFileQuery | RenameFileQuery)
                 }) {
@@ -343,10 +481,15 @@ impl Editor {
 
     /// Apply finished disk reads. Returns the files that changed, which wait
     /// for the next call to be indexed so a reload frame stays short.
-    fn poll_reads(&mut self) -> Vec<usize> {
+    fn poll_reads(&mut self) -> Vec<FileId> {
         let mut applied = vec![];
         for (ticket, result) in self.reader.finished().collect::<Vec<_>>() {
-            let Some(file) = self.files.iter().position(|f| f.reading == Some(ticket)) else {
+            let Some(file) = self
+                .files
+                .iter()
+                .find(|f| f.reading == Some(ticket))
+                .map(|f| f.id)
+            else {
                 self.reader.free(result);
                 continue;
             };
@@ -371,7 +514,7 @@ impl Editor {
         applied
     }
 
-    fn follow_reload(&mut self, file: usize, before: u64) {
+    fn follow_reload(&mut self, file: FileId, before: u64) {
         let f = &mut self.files[file];
         if f.doc.buffer.revision() != before
             && self.agents.session(self.active).is_some()
@@ -397,14 +540,10 @@ impl Editor {
         let mut changed = !fresh.is_empty();
         for (id, index, indents) in self.worker.ready() {
             // A buffer may disappear or move while its lexer task is running.
-            let Some((file, f)) = self
-                .files
-                .iter_mut()
-                .enumerate()
-                .find(|(_, f)| f.pending == Some(id.ticket))
-            else {
+            let Some(f) = self.files.iter_mut().find(|f| f.pending == Some(id.ticket)) else {
                 continue;
             };
+            let file = f.id;
             f.pending = None;
             if f.doc.buffer.revision() == id.revision {
                 f.indexed = Some(id.revision);
@@ -426,7 +565,10 @@ impl Editor {
         self.indexing = false;
         let active = self.panes[self.active].file;
         let want = (self.regular_indent.max(1), self.tab);
-        for slot in std::iter::once(active).chain((0..self.files.len()).filter(|&s| s != active)) {
+        let order = std::iter::once(active)
+            .chain(self.files.iter().map(|f| f.id).filter(|&s| s != active))
+            .collect::<Vec<_>>();
+        for slot in order {
             let f = &mut self.files[slot];
             let revision = f.doc.buffer.revision();
             if f.pending.is_some() {
@@ -474,7 +616,7 @@ impl Editor {
                 return;
             };
             let name = f.doc.buffer.slice(token.at..token.end);
-            self.files.iter().enumerate().find_map(|(i, candidate)| {
+            self.files.iter().find_map(|candidate| {
                 if candidate.indexed != Some(candidate.doc.buffer.revision()) {
                     return None;
                 }
@@ -483,7 +625,7 @@ impl Editor {
                     .symbols
                     .iter()
                     .find(|s| s.name == name.as_ref())
-                    .map(|s| (i, s.offset))
+                    .map(|s| (candidate.id, s.offset))
             })
         };
         if let Some((file, at)) = target {
@@ -890,7 +1032,7 @@ impl Editor {
             | LoadThemeCurrentBuffer => return self.theme_action(cmd),
             SetModeToNotepadLike | SetModeToOriginal => {
                 self.notepad = cmd == SetModeToNotepadLike;
-                for file in &mut self.files {
+                for file in self.files.iter_mut() {
                     for v in &mut file.views {
                         v.mark = None
                     }

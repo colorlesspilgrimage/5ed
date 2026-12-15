@@ -328,7 +328,7 @@ fn agent_files_open_without_taking_a_pane() {
     let dir = temp.path().canonicalize().unwrap();
     std::fs::write(dir.join("old.txt"), "old").unwrap();
     let mut e = touched_editor(&dir, false);
-    let panes: Vec<usize> = e.panes.iter().map(|p| p.file).collect();
+    let panes: Vec<FileId> = e.panes.iter().map(|p| p.file).collect();
     std::fs::write(dir.join("made.txt"), "new file").unwrap();
     std::fs::write(dir.join("data.bin"), b"\0\0").unwrap();
     poll_until(&mut e, |e| e.files.len() == 3);
@@ -336,7 +336,10 @@ fn agent_files_open_without_taking_a_pane() {
     assert_eq!(e.panes.iter().map(|p| p.file).collect::<Vec<_>>(), panes);
     assert!(e.files[1].doc.buffer.find(b"opened", 0, false).is_some());
     // A closed file is not opened again, and at most 32 files open.
-    e.files.truncate(2);
+    let stale = e.files.iter().skip(2).map(|f| f.id).collect::<Vec<_>>();
+    for id in stale {
+        e.kill(id, false).unwrap();
+    }
     std::fs::write(dir.join("made.txt"), "again").unwrap();
     for i in 0..40 {
         std::fs::write(dir.join(format!("f{i}.txt")), "x").unwrap();
@@ -364,8 +367,14 @@ fn follow_shows_a_file_the_agent_created() {
     let dest = e.agents.destination(e.panes.len()).unwrap();
     std::fs::write(dir.join("shown.rs"), "fn main() {}\n").unwrap();
     poll_until(&mut e, |e| e.files.len() == 3);
-    assert_eq!(e.panes[dest].file, 2);
-    assert_eq!(e.files[2].views[dest].cursor, 0);
+    let id = e
+        .files
+        .iter()
+        .find(|f| f.doc.path() == Some(dir.join("shown.rs").as_path()))
+        .unwrap()
+        .id;
+    assert_eq!(e.panes[dest].file, id);
+    assert_eq!(e.files[id].views[dest].cursor, 0);
     assert!(e.replay.is_none());
     assert!(e.agents.session(e.active).is_some());
 }

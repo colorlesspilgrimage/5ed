@@ -30,7 +30,7 @@ const SNIPPETS: &[(&str, &str, usize, usize)] = &[
 ];
 
 pub(super) struct Completion {
-    file: usize,
+    file: FileId,
     pane: usize,
     revision: u64,
     range: Range<usize>,
@@ -63,12 +63,13 @@ impl Completion {
         let prefix = b.slice(start..pos);
         let mut seen = HashSet::new();
         let mut words = Vec::new();
+        let active = e.files.slot(id);
         for (i, f) in e
             .files
             .iter()
             .enumerate()
             .cycle()
-            .skip(id)
+            .skip(active)
             .take(e.files.len())
         {
             if f.readonly {
@@ -82,12 +83,12 @@ impl Completion {
                 offset += word.len() + 1;
                 if word.len() > prefix.len()
                     && word.starts_with(&prefix)
-                    && (i != id || at != start)
+                    && (i != active || at != start)
                 {
                     hits.push((at.abs_diff(pos), word))
                 }
             }
-            if i == id {
+            if i == active {
                 hits.sort_by_key(|&(distance, _)| distance)
             }
             for (_, word) in hits {

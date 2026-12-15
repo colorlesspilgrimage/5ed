@@ -66,10 +66,7 @@ impl Themes {
 }
 impl Editor {
     fn theme_log(&mut self, msg: &str) {
-        let log = &mut self.files[1].doc.buffer;
-        if log.len() < 4 << 20 {
-            log.append_output(format!("{msg}\n").as_bytes())
-        }
+        self.log_to_messages(msg);
         eprintln!("5ed theme: {msg}")
     }
     pub fn load_themes(&mut self, paths: &fiveed_config::Paths) {

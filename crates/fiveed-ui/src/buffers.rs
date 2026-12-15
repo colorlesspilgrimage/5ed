@@ -1,19 +1,14 @@
 use super::*;
 use std::os::unix::ffi::OsStrExt;
 
-fn remap(slot: usize, removed: usize) -> Option<usize> {
-    (slot != removed).then(|| slot - usize::from(slot > removed))
-}
-
 impl Editor {
-    pub(super) fn buffer_choices(&self, q: &Prompt) -> Vec<(usize, String)> {
+    pub(super) fn buffer_choices(&self, q: &Prompt) -> Vec<(FileId, String)> {
         let needle = q.input.to_lowercase();
         let pane = self.panes[self.active];
         let mut items = self
             .files
             .iter()
-            .enumerate()
-            .filter_map(|(i, f)| {
+            .filter_map(|f| {
                 let path = f
                     .doc
                     .path()
@@ -28,7 +23,7 @@ impl Editor {
                 if !label.to_lowercase().contains(&needle) {
                     return None;
                 }
-                Some((i, label))
+                Some((f.id, label))
             })
             .collect::<Vec<_>>();
         items.sort_by_key(|(i, _)| {
@@ -49,16 +44,16 @@ impl Editor {
         let p = self.active;
         let pane = self.panes[p];
         let other = pane.previous.unwrap_or_else(|| {
-            if pane.file == 0 {
-                self.files.len() - 1
+            if pane.file == self.scratch {
+                self.files.iter().last().map_or(self.scratch, |f| f.id)
             } else {
-                0
+                self.scratch
             }
         });
         self.show(p, other)
     }
-    pub(super) fn kill(&mut self, id: usize, confirmed: bool) -> io::Result<()> {
-        if id < 2 {
+    pub(super) fn kill(&mut self, id: FileId, confirmed: bool) -> io::Result<()> {
+        if id == self.scratch || id == self.messages {
             return Err(io::Error::other("This is a built-in buffer"));
         }
         if self.build.output == Some(id) && self.building() {
@@ -71,37 +66,35 @@ impl Editor {
         }
         self.replay = None;
         self.files.remove(id);
-        self.jump_list = self.jump_list.and_then(|slot| remap(slot, id));
-        for f in &mut self.files {
+        if self.jump_list == Some(id) {
+            self.jump_list = None
+        }
+        for f in self.files.iter_mut() {
             for hit in &mut f.list.hits {
                 if hit.target == Some(id) {
-                    hit.anchor = None
+                    hit.anchor = None;
+                    hit.target = None;
                 }
-                hit.target = hit.target.and_then(|slot| remap(slot, id));
             }
         }
         for pane in &mut self.panes {
-            pane.previous = pane.previous.and_then(|i| remap(i, id));
-            if let Some(file) = remap(pane.file, id) {
-                pane.file = file
-            } else {
+            if pane.previous == Some(id) {
+                pane.previous = None;
+            }
+            if pane.file == id {
+                let file = pane.previous.unwrap_or(self.scratch);
                 *pane = Pane {
-                    file: pane.previous.unwrap_or(0),
+                    file,
                     show_scrollbar: pane.show_scrollbar,
                     hide_bar: pane.hide_bar,
                     ..Pane::default()
-                }
+                };
             }
         }
-        self.jumps.retain_mut(|(i, _)| {
-            if let Some(new) = remap(*i, id) {
-                *i = new;
-                true
-            } else {
-                false
-            }
-        });
-        self.build.output = self.build.output.and_then(|i| remap(i, id));
+        self.jumps.retain(|(file, _)| *file != id);
+        if self.build.output == Some(id) {
+            self.build.output = None
+        }
         if self.build.output.is_none() {
             self.build.visible = false
         }
