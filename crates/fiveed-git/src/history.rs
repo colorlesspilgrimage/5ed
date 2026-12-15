@@ -71,7 +71,7 @@ pub struct Commit {
 /// Extra state read with each refresh.
 #[derive(Clone, Debug, Default)]
 pub struct Info {
-    /// The same order as `lists[COMMITS]`: `commits[i]` is that list's row `i`.
+    /// The same order as `lists[ListKind::Commits]`: `commits[i]` is that list's row `i`.
     pub commits: Vec<Commit>,
     /// Subject of the last entry of the HEAD reflog.
     pub reflog: Option<String>,
@@ -258,7 +258,7 @@ fn files(repo: &Repository, commit: &str) -> io::Result<Vec<Row>> {
         rows.push(Row {
             label,
             item: Item::File(Change {
-                status: [x, b' '],
+                status: super::Status::from_porcelain(x, b' '),
                 path,
                 original,
             }),

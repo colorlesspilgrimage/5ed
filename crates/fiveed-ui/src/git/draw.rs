@@ -1,6 +1,6 @@
 use super::{Panel, Question};
 use fiveed_config::Config;
-use fiveed_git::LIST_TITLES;
+use fiveed_git::ListKind;
 use fiveed_render::{Rect, Renderer};
 
 const GENERAL: &str = "GIT   /   KEYS
@@ -95,7 +95,7 @@ impl Panel {
             ink,
             false,
         );
-        if let Some(op) = self.state.as_ref().and_then(|s| s.op.op) {
+        if let Some(op) = self.state.as_ref().and_then(|s| s.in_progress) {
             let text = format!("IN PROGRESS: {}", op.name());
             r.text(end + 2 * r.cell, y + 5, &text, red, false);
         }
@@ -105,7 +105,7 @@ impl Panel {
         };
         let mut row_y = top;
         let extra = (height / step - 10).max(0);
-        for i in 0..super::TITLES.len() {
+        for i in 0..fiveed_git::TABS.len() {
             let active = i == self.tab;
             if narrow && !active {
                 continue;
@@ -115,11 +115,11 @@ impl Panel {
                 .history
                 .drill
                 .as_ref()
-                .filter(|_| n == fiveed_git::COMMITS);
+                .filter(|_| n == ListKind::Commits);
             let title = if drill.is_some() {
                 "Files of the commit"
             } else {
-                LIST_TITLES[n]
+                n.title()
             };
             let list = drill.map_or(&self.lists[n], |d| &d.list);
             let rows = if narrow {
@@ -176,7 +176,7 @@ impl Panel {
                     }
                     let color = match &row.item {
                         fiveed_git::Item::File(c) if c.conflicted() => accent,
-                        fiveed_git::Item::Head if row.label.starts_with("IN PROGRESS") => red,
+                        fiveed_git::Item::Operation(_) => red,
                         fiveed_git::Item::File(c) if !c.fully_staged() => red,
                         fiveed_git::Item::File(_) => pop,
                         fiveed_git::Item::Branch(_) if row.label.starts_with('*') => pop,

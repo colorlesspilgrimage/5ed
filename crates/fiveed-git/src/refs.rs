@@ -5,8 +5,7 @@
 //! worktree, from the user). Names go through `clean_ref`, which refuses a
 //! leading '-', and sit after `--` or `--end-of-options` where the command
 //! honours it; paths always follow `--`.
-use super::{BRANCHES, Item, Preview, Repository, Row, STATUS, Snapshot, clean_ref, text};
-use super::{REMOTES, SUBMODULES, TAGS, WORKTREES};
+use super::{Item, ListKind, Preview, Repository, Row, Snapshot, clean_ref, text};
 use std::{
     ffi::{OsStr, OsString},
     io::{self, Error},
@@ -163,11 +162,11 @@ pub(crate) fn read(repo: &Repository, state: &mut Snapshot) -> io::Result<()> {
             item: Item::Branch(OsStr::from_bytes(name).to_owned()),
         });
     }
-    state.lists[BRANCHES] = branches;
+    state.lists[ListKind::Branches] = branches;
 
     if let Some(branch) = &info.branch
         && !state.unborn
-        && let Some(row) = state.lists[STATUS].first_mut()
+        && let Some(row) = state.lists[ListKind::Status].first_mut()
     {
         let name = branch.to_string_lossy();
         row.label = match &info.upstream {
@@ -193,7 +192,7 @@ pub(crate) fn read(repo: &Repository, state: &mut Snapshot) -> io::Result<()> {
         if name.is_empty() || !field(&f, 1).is_empty() || !name.contains(&b'/') {
             continue;
         }
-        state.lists[REMOTES].push(Row {
+        state.lists[ListKind::Remotes].push(Row {
             label: label(format!(
                 "{}  {}  {}  {}",
                 text(name),
@@ -216,7 +215,7 @@ pub(crate) fn read(repo: &Repository, state: &mut Snapshot) -> io::Result<()> {
         if name.is_empty() {
             continue;
         }
-        state.lists[TAGS].push(Row {
+        state.lists[ListKind::Tags].push(Row {
             label: label(format!(
                 "{}  {}  {}  {}",
                 text(name),
@@ -231,7 +230,7 @@ pub(crate) fn read(repo: &Repository, state: &mut Snapshot) -> io::Result<()> {
     // Worktrees, submodules and the superproject are optional extras: a
     // failure here leaves their list empty instead of failing the refresh.
     if let Ok(list) = repo.read(args!["worktree", "list", "--porcelain", "-z"]) {
-        state.lists[WORKTREES] = worktrees(&list, &state.root);
+        state.lists[ListKind::Worktrees] = worktrees(&list, &state.root);
     }
     if repo.root.join(".gitmodules").exists()
         && let Ok(status) = repo.read(args!["submodule", "status"])
@@ -242,7 +241,7 @@ pub(crate) fn read(repo: &Repository, state: &mut Snapshot) -> io::Result<()> {
                 if uninitialized && let Item::Submodule(p) = &row.item {
                     info.uninitialized.push(p.clone())
                 }
-                state.lists[SUBMODULES].push(row)
+                state.lists[ListKind::Submodules].push(row)
             }
         }
     }
@@ -344,7 +343,7 @@ impl RefAction {
                     .refs
                     .split_remote(&name)
                     .ok_or_else(|| Error::other("Not a remote branch"))?;
-                let local = state.lists[BRANCHES]
+                let local = state.lists[ListKind::Branches]
                     .iter()
                     .any(|r| matches!(&r.item, Item::Branch(b) if b == short));
                 if local {
@@ -401,7 +400,7 @@ impl RefAction {
                         "The panel is in that worktree. Switch to another one first",
                     ));
                 }
-                if !state.lists[WORKTREES]
+                if !state.lists[ListKind::Worktrees]
                     .iter()
                     .any(|r| matches!(&r.item, Item::Worktree(p) if *p == path))
                 {

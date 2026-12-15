@@ -4,6 +4,7 @@ pub use process::Running;
 use std::{
     ffi::{OsStr, OsString},
     io::{self, Error},
+    ops::{Index, IndexMut},
     os::unix::ffi::{OsStrExt, OsStringExt},
     path::{Path, PathBuf},
     sync::{
@@ -31,27 +32,124 @@ pub(crate) fn clean_ref(reference: &OsStr) -> io::Result<&OsStr> {
     }
 }
 
+/// One side (index or worktree) of a tracked file's status, from the
+/// `git status --porcelain` columns.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stage {
+    Unchanged,
+    Modified,
+    Added,
+    Deleted,
+    Renamed,
+    Copied,
+    Unmerged,
+    Other(u8),
+}
+impl Stage {
+    fn from_byte(byte: u8) -> Self {
+        match byte {
+            b' ' => Stage::Unchanged,
+            b'M' => Stage::Modified,
+            b'A' => Stage::Added,
+            b'D' => Stage::Deleted,
+            b'R' => Stage::Renamed,
+            b'C' => Stage::Copied,
+            b'U' => Stage::Unmerged,
+            other => Stage::Other(other),
+        }
+    }
+    pub fn code(self) -> u8 {
+        match self {
+            Stage::Unchanged => b' ',
+            Stage::Modified => b'M',
+            Stage::Added => b'A',
+            Stage::Deleted => b'D',
+            Stage::Renamed => b'R',
+            Stage::Copied => b'C',
+            Stage::Unmerged => b'U',
+            Stage::Other(byte) => byte,
+        }
+    }
+}
+
+/// The status of one file in `git status --porcelain`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Status {
+    /// `??`: a file Git does not track yet.
+    Untracked,
+    /// `!!`: ignored (not normally listed).
+    Ignored,
+    /// Index and worktree state of a tracked path.
+    Tracked { index: Stage, worktree: Stage },
+}
+impl Status {
+    pub fn from_porcelain(index: u8, worktree: u8) -> Self {
+        if index == b'?' && worktree == b'?' {
+            Status::Untracked
+        } else if index == b'!' && worktree == b'!' {
+            Status::Ignored
+        } else {
+            Status::Tracked {
+                index: Stage::from_byte(index),
+                worktree: Stage::from_byte(worktree),
+            }
+        }
+    }
+    pub fn staged(self) -> bool {
+        matches!(self, Status::Tracked { index, .. } if index != Stage::Unchanged)
+    }
+    pub fn fully_staged(self) -> bool {
+        matches!(self, Status::Tracked { index, worktree }
+            if index != Stage::Unchanged && worktree == Stage::Unchanged)
+    }
+    /// Unmerged: both sides changed it (U in either column, AA or DD).
+    pub fn conflicted(self) -> bool {
+        match self {
+            Status::Tracked { index, worktree } => {
+                index == Stage::Unmerged
+                    || worktree == Stage::Unmerged
+                    || (index == Stage::Added && worktree == Stage::Added)
+                    || (index == Stage::Deleted && worktree == Stage::Deleted)
+            }
+            _ => false,
+        }
+    }
+    pub fn index(self) -> Stage {
+        match self {
+            Status::Tracked { index, .. } => index,
+            _ => Stage::Unchanged,
+        }
+    }
+    pub fn worktree(self) -> Stage {
+        match self {
+            Status::Tracked { worktree, .. } => worktree,
+            _ => Stage::Unchanged,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Change {
-    pub status: [u8; 2],
+    pub status: Status,
     pub path: PathBuf,
     pub original: Option<PathBuf>,
 }
 impl Change {
     pub fn staged(&self) -> bool {
-        self.status[0] != b' ' && self.status[0] != b'?'
+        self.status.staged()
     }
     pub fn fully_staged(&self) -> bool {
-        self.staged() && self.status[1] == b' '
+        self.status.fully_staged()
     }
     /// Unmerged: both sides changed it (U in either column, AA or DD).
     pub fn conflicted(&self) -> bool {
-        self.status.contains(&b'U') || matches!(&self.status, b"AA" | b"DD")
+        self.status.conflicted()
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Item {
     Head,
+    Operation(ops::Op),
     File(Change),
     Branch(OsString),
     Commit(String),
@@ -62,36 +160,80 @@ pub enum Item {
     Worktree(PathBuf),
 }
 
-/// List indices in `Snapshot::lists`. A panel box (tab) shows one of the
-/// lists in `TABS[tab]` at a time; `[` and `]` switch between them.
-pub const STATUS: usize = 0;
-pub const FILES: usize = 1;
-pub const BRANCHES: usize = 2;
-pub const COMMITS: usize = 3;
-pub const STASH: usize = 4;
-pub const SUBMODULES: usize = 5;
-pub const REMOTES: usize = 6;
-pub const TAGS: usize = 7;
-pub const WORKTREES: usize = 8;
-pub const LISTS: usize = 9;
-pub const TABS: [&[usize]; 5] = [
-    &[STATUS],
-    &[FILES, SUBMODULES],
-    &[BRANCHES, REMOTES, TAGS, WORKTREES],
-    &[COMMITS],
-    &[STASH],
+/// A list of the Git panel. A panel box (tab) shows one of the lists in
+/// `TABS[tab]` at a time; `[` and `]` switch between them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ListKind {
+    Status,
+    Files,
+    Branches,
+    Commits,
+    Stash,
+    Submodules,
+    Remotes,
+    Tags,
+    Worktrees,
+}
+impl ListKind {
+    pub const ALL: [Self; 9] = [
+        Self::Status,
+        Self::Files,
+        Self::Branches,
+        Self::Commits,
+        Self::Stash,
+        Self::Submodules,
+        Self::Remotes,
+        Self::Tags,
+        Self::Worktrees,
+    ];
+    pub const COUNT: usize = Self::ALL.len();
+    pub const fn index(self) -> usize {
+        self as usize
+    }
+    pub const fn title(self) -> &'static str {
+        match self {
+            Self::Status => "Status",
+            Self::Files => "Files",
+            Self::Branches => "Branches",
+            Self::Commits => "Commits",
+            Self::Stash => "Stash",
+            Self::Submodules => "Submodules",
+            Self::Remotes => "Remotes",
+            Self::Tags => "Tags",
+            Self::Worktrees => "Worktrees",
+        }
+    }
+}
+pub const TABS: &[&[ListKind]] = &[
+    &[ListKind::Status],
+    &[ListKind::Files, ListKind::Submodules],
+    &[
+        ListKind::Branches,
+        ListKind::Remotes,
+        ListKind::Tags,
+        ListKind::Worktrees,
+    ],
+    &[ListKind::Commits],
+    &[ListKind::Stash],
 ];
-pub const LIST_TITLES: [&str; LISTS] = [
-    "Status",
-    "Files",
-    "Branches",
-    "Commits",
-    "Stash",
-    "Submodules",
-    "Remotes",
-    "Tags",
-    "Worktrees",
-];
+#[derive(Clone, Debug, Default)]
+pub struct Lists([Vec<Row>; ListKind::COUNT]);
+impl Index<ListKind> for Lists {
+    type Output = Vec<Row>;
+    fn index(&self, kind: ListKind) -> &Self::Output {
+        &self.0[kind.index()]
+    }
+}
+impl IndexMut<ListKind> for Lists {
+    fn index_mut(&mut self, kind: ListKind) -> &mut Self::Output {
+        &mut self.0[kind.index()]
+    }
+}
+impl Lists {
+    pub fn iter(&self) -> impl Iterator<Item = (ListKind, &Vec<Row>)> {
+        ListKind::ALL.into_iter().zip(&self.0)
+    }
+}
 #[derive(Clone, Debug)]
 pub struct Row {
     pub label: String,
@@ -99,12 +241,12 @@ pub struct Row {
 }
 pub struct Snapshot {
     pub root: PathBuf,
-    pub lists: [Vec<Row>; LISTS],
+    pub lists: Lists,
     pub unborn: bool,
     stash_ids: Vec<(String, String)>,
     pub refs: refs::Info,
     pub history: history::Info,
-    pub op: ops::Info,
+    pub in_progress: Option<ops::Op>,
 }
 fn changes(status: &[u8]) -> io::Result<(String, Vec<Row>)> {
     let mut parts = status.split(|b| *b == 0);
@@ -120,9 +262,9 @@ fn changes(status: &[u8]) -> io::Result<(String, Vec<Row>)> {
         if line.len() < 4 || line[2] != b' ' {
             return Err(Error::other("Invalid git status record"));
         }
-        let status = [line[0], line[1]];
+        let status = Status::from_porcelain(line[0], line[1]);
         let path = PathBuf::from(OsStr::from_bytes(&line[3..]));
-        let original = if matches!(status[0], b'R' | b'C') {
+        let original = if matches!(status.index(), Stage::Renamed | Stage::Copied) {
             let name = parts
                 .next()
                 .filter(|n| !n.is_empty())
@@ -134,8 +276,8 @@ fn changes(status: &[u8]) -> io::Result<(String, Vec<Row>)> {
         let label = if let Some(old) = &original {
             format!(
                 "{}{} {} -> {}",
-                status[0] as char,
-                status[1] as char,
+                status.index().code() as char,
+                status.worktree().code() as char,
                 old.display(),
                 path.display()
             )
@@ -212,14 +354,15 @@ impl Repository {
             "--untracked-files=all"
         ])?;
         let (head, files) = changes(&status)?;
-        let unborn =
-            head.starts_with("No commits yet on ") || head.starts_with("Initial commit on ");
-        let mut lists: [Vec<Row>; LISTS] = Default::default();
-        lists[0].push(Row {
+        let unborn = self
+            .read(args!["rev-parse", "--verify", "--quiet", "HEAD"])
+            .is_err();
+        let mut lists = Lists::default();
+        lists[ListKind::Status].push(Row {
             label: head,
             item: Item::Head,
         });
-        lists[1] = files;
+        lists[ListKind::Files] = files;
         let refs = self.read(args![
             "for-each-ref",
             "--sort=-HEAD",
@@ -232,7 +375,7 @@ impl Repository {
             let Some(branch) = name.get(2..) else {
                 continue;
             };
-            lists[2].push(Row {
+            lists[ListKind::Branches].push(Row {
                 label: format!("{} {}", text(name), text(parts.next().unwrap_or_default())),
                 item: Item::Branch(OsStr::from_bytes(branch).to_owned()),
             });
@@ -240,7 +383,7 @@ impl Repository {
         let history = if unborn {
             Default::default()
         } else {
-            history::log(self, count, graph, &mut lists[COMMITS])?
+            history::log(self, count, graph, &mut lists[ListKind::Commits])?
         };
         let stash = self.read(args!["stash", "list", "--format=%gd%x00%H%x00%gs"])?;
         let mut stash_ids = vec![];
@@ -249,7 +392,7 @@ impl Repository {
                 && let Some((hash, label)) = rest.split_once('\0')
             {
                 stash_ids.push((key.into(), hash.into()));
-                lists[4].push(Row {
+                lists[ListKind::Stash].push(Row {
                     label: format!("{key} {label}"),
                     item: Item::Stash(key.into()),
                 })
@@ -262,7 +405,7 @@ impl Repository {
             stash_ids,
             refs: Default::default(),
             history,
-            op: Default::default(),
+            in_progress: None,
         };
         refs::read(self, &mut snapshot)?;
         history::read(self, &mut snapshot)?;
@@ -282,7 +425,7 @@ impl Repository {
         if staged {
             args.push("--cached".into())
         }
-        if c.status == *b"??" {
+        if c.status == Status::Untracked {
             if staged {
                 return Ok(vec![]);
             }
@@ -305,7 +448,7 @@ impl Repository {
             Item::Submodule(_) | Item::Remote(_) | Item::Tag(_) | Item::Worktree(_) => {
                 return refs::preview(self, item);
             }
-            Item::Head => self.read(args!["status", "--short", "--branch"])?,
+            Item::Head | Item::Operation(_) => self.read(args!["status", "--short", "--branch"])?,
             Item::File(c) => {
                 return Ok(Preview {
                     work: self.diff(c, false)?,
@@ -371,7 +514,7 @@ impl Repository {
                     args!["add", "--"]
                 };
                 if c.fully_staged()
-                    && c.status[0] == b'R'
+                    && c.status.index() == Stage::Renamed
                     && let Some(original) = c.original
                 {
                     cmd.push(original.into_os_string())
@@ -380,10 +523,10 @@ impl Repository {
                 cmd
             }
             Action::All => {
-                if state.lists[1].is_empty() {
+                if state.lists[ListKind::Files].is_empty() {
                     return Ok("No changes".into());
                 }
-                if state.lists[1]
+                if state.lists[ListKind::Files]
                     .iter()
                     .all(|r| matches!(&r.item,Item::File(c) if c.fully_staged()))
                 {
@@ -554,5 +697,38 @@ impl Snapshot {
     pub fn execute(self: &Arc<Self>, action: Action) -> Task<String> {
         let state = self.clone();
         Task::start(self.root.clone(), move |repo| repo.execute(action, &state))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn porcelain_status_maps_to_typed_flags() {
+        assert_eq!(Status::from_porcelain(b'?', b'?'), Status::Untracked);
+        let added = Status::from_porcelain(b'A', b' ');
+        assert!(added.staged() && added.fully_staged() && !added.conflicted());
+        let mixed = Status::from_porcelain(b'M', b'M');
+        assert!(mixed.staged() && !mixed.fully_staged());
+        let unstaged = Status::from_porcelain(b' ', b'M');
+        assert!(!unstaged.staged());
+        assert!(Status::from_porcelain(b'U', b'U').conflicted());
+        assert!(Status::from_porcelain(b'A', b'A').conflicted());
+        assert!(Status::from_porcelain(b'D', b'D').conflicted());
+        assert_eq!(added.index(), Stage::Added);
+        assert_eq!(added.worktree(), Stage::Unchanged);
+        assert_eq!(added.index().code(), b'A');
+    }
+
+    #[test]
+    fn tabs_cover_every_list_once() {
+        let listed: Vec<ListKind> = TABS.iter().flat_map(|tab| tab.iter()).copied().collect();
+        for kind in ListKind::ALL {
+            let count = listed.iter().filter(|&&k| k == kind).count();
+            assert_eq!(count, 1, "{kind:?}");
+            assert!(!kind.title().is_empty());
+        }
+        assert_eq!(listed.len(), ListKind::COUNT);
     }
 }

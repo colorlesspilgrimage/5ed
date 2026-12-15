@@ -1,6 +1,6 @@
 //! Operations in progress, conflicts, discard, ignore and cancellation.
 use fiveed_git::{
-    Action, Change, FILES, Item, STATUS, Snapshot, Task,
+    Action, Change, Item, ListKind, Snapshot, Status, Task,
     ops::{Op, OpAction, ignore_line},
     refresh,
 };
@@ -59,7 +59,7 @@ fn read(root: &Path) -> Arc<Snapshot> {
     Arc::new(wait(refresh(root, 100)).unwrap())
 }
 fn file(state: &Snapshot, name: &str) -> Change {
-    state.lists[FILES]
+    state.lists[ListKind::Files]
         .iter()
         .find_map(|r| match &r.item {
             Item::File(c) if c.path == Path::new(name) => Some(c.clone()),
@@ -85,7 +85,7 @@ fn diverged() -> tempfile::TempDir {
     d
 }
 fn op(root: &Path) -> Option<Op> {
-    read(root).op.op
+    read(root).in_progress
 }
 
 #[test]
@@ -95,11 +95,12 @@ fn merge_conflict_resolve_and_continue_without_an_editor() {
     assert_eq!(op(root), None);
     conflict(root, &["merge", "topic"]);
     let s = read(root);
-    assert_eq!(s.op.op, Some(Op::Merge));
+    assert_eq!(s.in_progress, Some(Op::Merge));
     assert!(
-        s.lists[STATUS]
+        s.lists[ListKind::Status]
             .iter()
-            .any(|r| r.label.starts_with("IN PROGRESS: merge"))
+            .any(|r| r.label.starts_with("IN PROGRESS: merge")
+                && r.item == Item::Operation(Op::Merge))
     );
     let f = file(&s, "f");
     assert!(f.conflicted());
@@ -215,7 +216,7 @@ fn discard_changes_and_new_files() {
     assert_eq!(fs::read_to_string(root.join(":(glob)*")).unwrap(), "base\n");
     assert!(!root.join("--force").exists() && !root.join("added").exists());
     let s = read(root);
-    assert_eq!(s.lists[FILES].len(), 1);
+    assert_eq!(s.lists[ListKind::Files].len(), 1);
     file(&s, "keep");
 }
 
@@ -233,7 +234,7 @@ fn discard_a_conflicted_file_and_a_rename() {
     wait(s.execute(Action::Op(OpAction::Discard(file(&s, "moved"))))).unwrap();
     assert!(!root.join("moved").exists());
     assert_eq!(fs::read_to_string(root.join("f")).unwrap(), "main\n");
-    assert!(read(root).lists[FILES].is_empty());
+    assert!(read(root).lists[ListKind::Files].is_empty());
 }
 
 #[test]
@@ -261,7 +262,7 @@ fn ignore_escapes_globs_and_refuses_unsafe_cases() {
     assert!(gitignore.starts_with("build\n/\\*\n"), "{gitignore:?}");
     // Only the files that were ignored went away; `*` did not hide others.
     let s = read(root);
-    let left: Vec<_> = s.lists[FILES]
+    let left: Vec<_> = s.lists[ListKind::Files]
         .iter()
         .filter_map(|r| match &r.item {
             Item::File(c) => Some(c.path.to_str().unwrap().to_owned()),
@@ -270,13 +271,13 @@ fn ignore_escapes_globs_and_refuses_unsafe_cases() {
         .collect();
     assert_eq!(left, [".gitignore", "a", "sub/a"]);
     let tracked = Change {
-        status: *b" M",
+        status: Status::from_porcelain(b' ', b'M'),
         path: "tracked".into(),
         original: None,
     };
     assert!(wait(s.execute(Action::Op(OpAction::Ignore(tracked)))).is_err());
     let newline = Change {
-        status: *b"??",
+        status: Status::Untracked,
         path: "a\nb".into(),
         original: None,
     };

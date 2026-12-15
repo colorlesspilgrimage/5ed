@@ -10,16 +10,16 @@ mod stash;
 use super::Editor;
 use fiveed_config::{ALT, CONTROL, SHIFT};
 use fiveed_git::{
-    Action, Item, LISTS, Preview, Snapshot, TABS, Task, ops::OpAction, refresh_graph,
+    Action, Item, ListKind, Preview, Snapshot, TABS, Task, ops::OpAction, refresh_graph,
 };
 use std::{
     collections::VecDeque,
     ffi::OsString,
+    ops::{Index, IndexMut},
     path::{Path, PathBuf},
     sync::Arc,
 };
 
-const TITLES: [&str; 5] = ["Status", "Files", "Branches", "Commits", "Stash"];
 /// Command results kept for the command log (C++ GIT_LOG_MAX).
 const LOG_MAX: usize = 40;
 
@@ -47,7 +47,6 @@ pub(super) struct Choice {
     pub action: Action,
 }
 
-#[allow(dead_code)] // SCAFFOLD: remove once Text is used
 enum Question {
     Filter,
     Commit,
@@ -175,6 +174,25 @@ struct List {
     filter: String,
     rows: Vec<usize>,
 }
+#[derive(Default)]
+struct ListBank([List; ListKind::COUNT]);
+impl Index<ListKind> for ListBank {
+    type Output = List;
+    fn index(&self, kind: ListKind) -> &Self::Output {
+        &self.0[kind.index()]
+    }
+}
+impl IndexMut<ListKind> for ListBank {
+    fn index_mut(&mut self, kind: ListKind) -> &mut Self::Output {
+        &mut self.0[kind.index()]
+    }
+}
+/// The tab holding the Files list (and its Submodules sibling).
+pub(super) fn files_tab() -> usize {
+    TABS.iter()
+        .position(|lists| lists.contains(&ListKind::Files))
+        .unwrap_or(0)
+}
 pub(super) struct Panel {
     dir: PathBuf,
     count: usize,
@@ -185,10 +203,10 @@ pub(super) struct Panel {
     writing: Option<Task<String>>,
     /// The action `writing` runs, for a follow-up question when it fails.
     running: Option<Action>,
-    lists: [List; LISTS],
+    lists: ListBank,
     tab: usize,
     /// Which of `TABS[tab]` each box shows.
-    sub: [usize; 5],
+    sub: [usize; TABS.len()],
     preview: Preview,
     lines: Vec<String>,
     scroll: usize,
@@ -248,8 +266,8 @@ impl Panel {
             writing: None,
             running: None,
             lists: Default::default(),
-            tab: 1,
-            sub: [0; 5],
+            tab: files_tab(),
+            sub: [0; TABS.len()],
             preview: Preview::default(),
             lines: vec![],
             scroll: 0,
@@ -268,7 +286,8 @@ impl Panel {
     }
     fn reindex(&mut self) {
         if let Some(state) = &self.state {
-            for (list, rows) in self.lists.iter_mut().zip(&state.lists) {
+            for (kind, rows) in state.lists.iter() {
+                let list = &mut self.lists[kind];
                 let filter = list.filter.to_lowercase();
                 list.rows = rows
                     .iter()
@@ -281,17 +300,17 @@ impl Panel {
         }
         self.select();
     }
-    /// The list index (into `Snapshot::lists`) a box shows.
-    fn list_of(&self, tab: usize) -> usize {
+    /// The list a box shows.
+    fn list_of(&self, tab: usize) -> ListKind {
         TABS[tab][self.sub[tab]]
     }
-    fn list(&self) -> usize {
+    fn list(&self) -> ListKind {
         self.list_of(self.tab)
     }
     fn row(&self) -> Option<&fiveed_git::Row> {
-        let n = self.list();
-        let list = &self.lists[n];
-        self.state.as_ref()?.lists[n].get(*list.rows.get(list.cursor)?)
+        let kind = self.list();
+        let list = &self.lists[kind];
+        self.state.as_ref()?.lists[kind].get(*list.rows.get(list.cursor)?)
     }
     /// The panel's key-hint row content for its current state.
     pub(super) fn footer_hints(&self) -> GitHints<'_> {
@@ -323,7 +342,7 @@ impl Panel {
     /// Whether `path` (absolute) is a file with unresolved conflicts.
     fn is_conflicted(&self, path: &Path) -> bool {
         self.state.as_ref().is_some_and(|s| {
-            s.lists[fiveed_git::FILES].iter().any(|r| {
+            s.lists[ListKind::Files].iter().any(|r| {
                 matches!(&r.item, Item::File(c) if c.conflicted() && self.dir.join(&c.path) == path)
             })
         })
@@ -435,7 +454,7 @@ impl Panel {
             match result {
                 Ok(state) => {
                     if std::mem::take(&mut self.stopped)
-                        && let Some(op) = state.op.op
+                        && let Some(op) = state.in_progress
                     {
                         self.log = format!(
                             "The {} stopped. Fix the conflicts in the files, stage them, then press m",
@@ -504,8 +523,8 @@ impl Panel {
                 self.apply(action);
                 self.prompt = Some(q);
             } else {
-                let n = self.list();
-                let list = &mut self.lists[n];
+                let kind = self.list();
+                let list = &mut self.lists[kind];
                 list.filter = q.text;
                 list.cursor = 0;
                 self.reindex()
@@ -587,8 +606,8 @@ impl Panel {
         self.ask(Question::Choice(title.into(), choices))
     }
     fn move_by(&mut self, delta: isize) {
-        let n = self.list();
-        let list = &mut self.lists[n];
+        let kind = self.list();
+        let list = &mut self.lists[kind];
         list.cursor = list
             .cursor
             .saturating_add_signed(delta)
@@ -622,14 +641,13 @@ impl Panel {
         let log = std::mem::take(&mut self.show_log);
         let item = self.item().cloned();
         let handled = match self.list() {
-            fiveed_git::FILES | fiveed_git::SUBMODULES => self.files_key(key, mods, item),
-            fiveed_git::BRANCHES
-            | fiveed_git::REMOTES
-            | fiveed_git::TAGS
-            | fiveed_git::WORKTREES => self.branches_key(key, mods, item),
-            fiveed_git::COMMITS => self.commits_key(key, mods, item),
-            fiveed_git::STASH => self.stash_key(key, mods, item),
-            _ => Key::Unhandled,
+            ListKind::Files | ListKind::Submodules => self.files_key(key, mods, item),
+            ListKind::Branches | ListKind::Remotes | ListKind::Tags | ListKind::Worktrees => {
+                self.branches_key(key, mods, item)
+            }
+            ListKind::Commits => self.commits_key(key, mods, item),
+            ListKind::Stash => self.stash_key(key, mods, item),
+            ListKind::Status => Key::Unhandled,
         };
         match handled {
             Key::Done => return None,
@@ -645,7 +663,7 @@ impl Panel {
                 self.show_log = !log
             }
             "X" if !shift => self.ask(Question::Menu(menu::items(self.list()))),
-            "M" if !shift => match self.state.as_ref().and_then(|s| s.op.op) {
+            "M" if !shift => match self.state.as_ref().and_then(|s| s.in_progress) {
                 Some(op) => {
                     let mut choices = vec![
                         Choice {
@@ -672,8 +690,8 @@ impl Panel {
             },
             "Escape" if self.help => self.help = false,
             "Escape" => {
-                let n = self.list();
-                self.lists[n].filter.clear();
+                let kind = self.list();
+                self.lists[kind].filter.clear();
                 self.reindex()
             }
             "ForwardSlash" => self.ask(Question::Filter),
@@ -691,12 +709,17 @@ impl Panel {
             }
             "Tab" | "H" | "L" | "Left" | "Right" | "LeftBracket" | "RightBracket" => {
                 let prev = matches!(key, "H" | "Left" | "LeftBracket") || (key == "Tab" && shift);
-                self.tab = (self.tab + if prev { 4 } else { 1 }) % 5;
+                self.tab = (self.tab + if prev { TABS.len() - 1 } else { 1 }) % TABS.len();
                 self.select()
             }
-            "1" | "2" | "3" | "4" | "5" => {
-                self.tab = (key.as_bytes()[0] - b'1') as usize;
-                self.select()
+            key if key.len() == 1 && matches!(key.as_bytes()[0], b'1'..=b'9') => {
+                let tab = (key.as_bytes()[0] - b'1') as usize;
+                if tab < TABS.len() {
+                    self.tab = tab;
+                    self.select()
+                } else {
+                    self.log = "Press ? for supported keys".into()
+                }
             }
             "R" if shift => self.reload(),
             "Z" if !shift => self.ask_undo(),

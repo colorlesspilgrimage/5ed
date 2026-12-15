@@ -3,7 +3,7 @@
 use super::{Choice, Key, List, Panel, Prompt, Question};
 use fiveed_config::{CONTROL, SHIFT};
 use fiveed_git::{
-    Action, COMMITS, FILES, Item, Row, Task,
+    Action, Item, ListKind, Row, Task,
     history::{Commit, Edit, Reset, Step, Undo, undo_plan},
 };
 
@@ -53,7 +53,7 @@ impl History {
 impl Panel {
     /// The selected commit, its index in the unfiltered list, and its details.
     fn commit(&self) -> Option<(usize, &Commit)> {
-        let list = &self.lists[COMMITS];
+        let list = &self.lists[ListKind::Commits];
         let index = *list.rows.get(list.cursor)?;
         Some((index, self.state.as_ref()?.history.commits.get(index)?))
     }
@@ -84,14 +84,14 @@ impl Panel {
         }
     }
     fn move_commit(&mut self, newer: bool) {
-        if !self.lists[COMMITS].filter.is_empty() {
+        if !self.lists[ListKind::Commits].filter.is_empty() {
             self.log = "The filter hides commits. Clear it first (Escape)".into();
             return;
         }
         let Some((index, _)) = self.commit() else {
             return;
         };
-        let count = self.lists[COMMITS].rows.len();
+        let count = self.lists[ListKind::Commits].rows.len();
         if newer && index == 0 {
             self.log = "That is the newest commit".into();
             return;
@@ -103,7 +103,7 @@ impl Panel {
         if let Some(hash) = self.guard() {
             let step = if newer { Step::Newer } else { Step::Older };
             // The moved commit gets a new hash; follow it by position.
-            let list = &mut self.lists[COMMITS];
+            let list = &mut self.lists[ListKind::Commits];
             list.cursor = if newer { index - 1 } else { index + 1 };
             self.apply(Action::History(Edit::Rebase(hash, step)))
         }
@@ -121,7 +121,7 @@ impl Panel {
         );
     }
     fn paste(&mut self) {
-        if !self.lists[COMMITS].filter.is_empty() {
+        if !self.lists[ListKind::Commits].filter.is_empty() {
             self.log = "The filter hides commits. Clear it first (Escape)".into();
             return;
         }
@@ -197,7 +197,7 @@ impl Panel {
             (Loading::Files(hash, _), Ok(Ok(rows))) => {
                 if rows.is_empty() {
                     self.log = "That commit has no files to list".into()
-                } else if self.list() == COMMITS {
+                } else if self.list() == ListKind::Commits {
                     let list = List {
                         rows: (0..rows.len()).collect(),
                         ..Default::default()
@@ -308,7 +308,7 @@ impl Panel {
             ),
             "F" => {
                 let staged = self.state.as_ref().is_some_and(|s| {
-                    s.lists[FILES]
+                    s.lists[ListKind::Files]
                         .iter()
                         .any(|r| matches!(&r.item, Item::File(f) if f.staged()))
                 });

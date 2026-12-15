@@ -1,5 +1,5 @@
 use fiveed_git::{
-    Action, COMMITS, Item, Snapshot, Task,
+    Action, Item, ListKind, Snapshot, Task,
     history::{Edit, Reset, Step, Undo, undo_plan},
     refresh, refresh_graph,
 };
@@ -96,7 +96,7 @@ fn log_rows_align_with_commit_info_under_a_graph() {
     git(root, &["merge", "-q", "--no-edit", "side"]);
     git(root, &["tag", "v1"]);
     let s = Arc::new(wait(refresh_graph(root, 100, true)).unwrap());
-    let rows = &s.lists[COMMITS];
+    let rows = &s.lists[ListKind::Commits];
     assert_eq!(rows.len(), 4);
     assert_eq!(s.history.commits.len(), 4);
     for (row, c) in rows.iter().zip(&s.history.commits) {
@@ -110,7 +110,7 @@ fn log_rows_align_with_commit_info_under_a_graph() {
     assert_eq!(s.history.commits[3].parents, 0);
     let plain = read(root);
     assert!(
-        plain.lists[COMMITS][0]
+        plain.lists[ListKind::Commits][0]
             .label
             .starts_with(&plain.history.commits[0].short)
     );

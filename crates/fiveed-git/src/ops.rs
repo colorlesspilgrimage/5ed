@@ -1,6 +1,6 @@
 //! Merge, rebase, cherry-pick and revert in progress (continue, abort, skip),
 //! conflicts, discarding and ignoring files.
-use super::{Change, Item, Repository, Row, STATUS, Snapshot};
+use super::{Change, Item, ListKind, Repository, Row, Snapshot, Stage, Status};
 use rustix::fs::{Mode, OFlags, open, openat};
 use std::{
     ffi::{OsStr, OsString},
@@ -44,12 +44,6 @@ pub enum OpAction {
     Ignore(Change),
 }
 
-/// Extra state read with each refresh.
-#[derive(Clone, Debug, Default)]
-pub struct Info {
-    pub op: Option<Op>,
-}
-
 /// Marker files in the Git directory, in the order the C++ panel checks them.
 const MARKS: [(&str, Op); 5] = [
     ("rebase-merge", Op::Rebase),
@@ -76,14 +70,14 @@ fn detect(repo: &Repository) -> io::Result<Option<Op>> {
     Ok(None)
 }
 
-/// Called at the end of each refresh to add rows and fill `Info`.
+/// Called at the end of each refresh to add rows and record the operation.
 pub(crate) fn read(repo: &Repository, state: &mut Snapshot) -> io::Result<()> {
-    state.op.op = detect(repo)?;
-    if let Some(op) = state.op.op {
+    state.in_progress = detect(repo)?;
+    if let Some(op) = state.in_progress {
         let skip = if op.skips() { ", skip" } else { "" };
-        state.lists[STATUS].push(Row {
+        state.lists[ListKind::Status].push(Row {
             label: format!("IN PROGRESS: {}   m  continue, abort{skip}", op.name()),
-            item: Item::Head,
+            item: Item::Operation(op),
         });
     }
     Ok(())
@@ -122,7 +116,7 @@ impl OpAction {
 /// Port of `git_op_discard`. Paths always follow `--`, and the runner adds
 /// `--literal-pathspecs`.
 fn discard(repo: &Repository, state: &Snapshot, c: &Change) -> io::Result<String> {
-    if c.status == *b"??" {
+    if c.status == Status::Untracked {
         return repo.write(args!["clean", "-f", "-q", "--", path(c)], None);
     }
     if state.unborn {
@@ -144,8 +138,10 @@ fn discard(repo: &Repository, state: &Snapshot, c: &Change) -> io::Result<String
             None,
         )
     };
-    let x = c.status[0];
-    if x == b'A' || x == b'C' || (x == b'R' && c.original.is_some()) {
+    let index = c.status.index();
+    if matches!(index, Stage::Added | Stage::Copied)
+        || (index == Stage::Renamed && c.original.is_some())
+    {
         let log = repo.write(args!["rm", "-f", "-q", "--", path(c)], None)?;
         return match &c.original {
             Some(original) => restore(original.clone().into_os_string()),
@@ -176,7 +172,7 @@ pub fn ignore_line(path: &Path) -> Vec<u8> {
 /// symbolic link or into anything but a regular file.
 fn ignore(root: &Path, c: &Change) -> io::Result<String> {
     let shown = c.path.display();
-    if c.status != *b"??" {
+    if c.status != Status::Untracked {
         return Err(Error::other(format!(
             "{shown} is tracked. Remove it from git first."
         )));
