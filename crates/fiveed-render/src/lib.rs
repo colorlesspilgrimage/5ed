@@ -41,6 +41,8 @@ struct Font {
     /// Line height and the width of an M in logical pixels.
     height: i32,
     cell: i32,
+    /// Ascender in physical pixels at the current scale.
+    ascender: i32,
 }
 #[derive(Clone, Copy)]
 pub struct Rect {
@@ -433,7 +435,7 @@ impl Renderer {
     /// Draw `text` in face `index` with its top left at (x, y). Returns the logical x after it.
     /// Glyphs sit on physical pixels; the code face keeps to the logical cell grid.
     pub fn text_in(&mut self, index: usize, x: i32, y: i32, text: &str, color: u32) -> i32 {
-        let ascender = self.fonts[index].face.size_metrics().unwrap().ascender as i32 / 64;
+        let ascender = self.fonts[index].ascender;
         let baseline = self.px(y + self.origin.1) + ascender;
         let start = self.px(x + self.origin.0);
         let right = self.edges(self.clip)[2];
@@ -498,6 +500,7 @@ impl Font {
             size,
             height: 1,
             cell: 1,
+            ascender: 1,
         };
         font.resize(size, scale)?;
         Ok(font)
@@ -521,6 +524,10 @@ impl Font {
         if scale != 1. {
             set(scale)?;
         }
+        // The face now sits at the physical scale used for rasterization, so
+        // read its ascender there; `text_in` adds it to physical baselines.
+        let metrics = self.face.size_metrics().ok_or("missing font metrics")?;
+        self.ascender = metrics.ascender as i32 / 64;
         self.size = size;
         Ok(())
     }
