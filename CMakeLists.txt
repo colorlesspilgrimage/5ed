@@ -1,135 +1,50 @@
 cmake_minimum_required(VERSION 3.20)
-file(STRINGS ${CMAKE_CURRENT_SOURCE_DIR}/src/base/5ed_version.h fiveed_version_lines
-     REGEX "^#define (MAJOR|MINOR|PATCH) [0-9]+$")
-foreach(line ${fiveed_version_lines})
-    string(REGEX MATCH "^#define ([A-Z]+) ([0-9]+)$" unused "${line}")
-    set(fiveed_version_${CMAKE_MATCH_1} ${CMAKE_MATCH_2})
-endforeach()
-project(5ed VERSION ${fiveed_version_MAJOR}.${fiveed_version_MINOR}.${fiveed_version_PATCH} LANGUAGES CXX)
-file(STRINGS ${CMAKE_CURRENT_SOURCE_DIR}/src/base/5ed_version.h fiveed_app_id_line REGEX "^#define APP_ID \"[A-Za-z0-9.]+\"$")
-string(REGEX REPLACE "^#define APP_ID \"([A-Za-z0-9.]+)\"$" "\\1" FIVEED_APP_ID "${fiveed_app_id_line}")
+
+# The release version lives in one place: version in [workspace.package] of Cargo.toml.
+# Accept release and pre-release forms such as 2.0.0 and 2.0.0-dev.
+file(STRINGS ${CMAKE_CURRENT_SOURCE_DIR}/Cargo.toml fiveed_cargo_version_line LIMIT_COUNT 1
+     REGEX "^version = \"[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.]+)?\"$")
+string(REGEX REPLACE "^version = \"(.*)\"$" "\\1" fiveed_version "${fiveed_cargo_version_line}")
+if(fiveed_version STREQUAL "")
+    message(FATAL_ERROR "Cargo.toml has no version = \"X.Y.Z\" line in [workspace.package]")
+endif()
+string(REGEX MATCH "^[0-9]+\\.[0-9]+\\.[0-9]+" fiveed_version_core "${fiveed_version}")
+project(5ed VERSION ${fiveed_version_core} LANGUAGES C)
+
+# The application id is the name of the single AppStream metainfo file in packaging/.
+file(GLOB fiveed_metainfo "${CMAKE_CURRENT_SOURCE_DIR}/packaging/*.metainfo.xml")
+list(LENGTH fiveed_metainfo fiveed_metainfo_count)
+if(NOT fiveed_metainfo_count EQUAL 1)
+    message(FATAL_ERROR "packaging/ must contain exactly one metainfo file")
+endif()
+get_filename_component(fiveed_metainfo_name "${fiveed_metainfo}" NAME)
+string(REGEX REPLACE "\\.metainfo\\.xml$" "" FIVEED_APP_ID "${fiveed_metainfo_name}")
 if(NOT FIVEED_APP_ID MATCHES "^[A-Za-z][A-Za-z0-9]*(\\.[A-Za-z][A-Za-z0-9]*)+$")
-    message(FATAL_ERROR "src/base/5ed_version.h has no valid APP_ID")
+    message(FATAL_ERROR "packaging/ has no valid application id in its metainfo file name")
 endif()
 
 if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$")
     message(FATAL_ERROR "5ed supports x86-64 Linux only")
 endif()
-if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
-    message(FATAL_ERROR "5ed requires GCC (found ${CMAKE_CXX_COMPILER_ID})")
+if(NOT CMAKE_C_COMPILER_ID STREQUAL "GNU")
+    message(FATAL_ERROR "5ed requires GCC (found ${CMAKE_C_COMPILER_ID})")
 endif()
 
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Debug CACHE STRING "Debug (default) or Release" FORCE)
 endif()
-set(CMAKE_CXX_FLAGS_DEBUG "-g -O0")
-set(CMAKE_CXX_FLAGS_RELEASE "-O3 -g")
-
-set(CMAKE_CXX_STANDARD 11)
-set(CMAKE_CXX_STANDARD_REQUIRED ON)
-set(CMAKE_CXX_EXTENSIONS OFF)
-set(CMAKE_POSITION_INDEPENDENT_CODE ON)
-
-include(CheckIPOSupported)
-check_ipo_supported(RESULT fiveed_ipo_supported OUTPUT fiveed_ipo_error)
-if(fiveed_ipo_supported)
-    set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE ON)
-endif()
 
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
 
-foreach(old_library 5ed_app custom_5ed)
-    file(REMOVE ${CMAKE_BINARY_DIR}/${old_library}.so)
-    file(REMOVE_RECURSE ${CMAKE_BINARY_DIR}/CMakeFiles/${old_library}.dir)
-endforeach()
-
-option(FIVEED_GUI "Build the 5ed executable (needs Wayland, EGL, xkbcommon, FreeType)" ON)
-set(FIVEED_EDITOR rust CACHE STRING "Editor to build, install and package: rust (default) or cpp (the legacy C++ editor)")
-set_property(CACHE FIVEED_EDITOR PROPERTY STRINGS rust cpp)
-if(NOT FIVEED_EDITOR STREQUAL cpp AND NOT FIVEED_EDITOR STREQUAL rust)
-    message(FATAL_ERROR "FIVEED_EDITOR must be cpp or rust, not '${FIVEED_EDITOR}'")
-endif()
-
 find_package(Threads REQUIRED)
-if(FIVEED_GUI)
-    enable_language(C)
-    find_package(PkgConfig REQUIRED)
-    find_package(Freetype REQUIRED)
-    find_package(OpenGL REQUIRED COMPONENTS OpenGL)
-    pkg_check_modules(FIVEED_WL REQUIRED IMPORTED_TARGET wayland-client wayland-cursor wayland-egl egl xkbcommon)
-    find_program(FIVEED_WAYLAND_SCANNER wayland-scanner REQUIRED)
-endif()
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(FIVEED_WL REQUIRED IMPORTED_TARGET wayland-client wayland-cursor wayland-egl egl xkbcommon)
+find_program(FIVEED_WAYLAND_SCANNER wayland-scanner REQUIRED)
 
-add_library(5ed_common INTERFACE)
-target_include_directories(5ed_common INTERFACE ${PROJECT_SOURCE_DIR}/src)
-target_compile_definitions(5ed_common INTERFACE
-    _GNU_SOURCE
-    $<$<CONFIG:Debug>:FRED_INTERNAL>)
-target_compile_options(5ed_common INTERFACE
-    -Wall -Wextra)
-target_link_libraries(5ed_common INTERFACE Threads::Threads)
-
-option(FIVEED_SANITIZE "Build with -fsanitize=address,undefined" OFF)
-if(FIVEED_SANITIZE)
-    target_compile_options(5ed_common INTERFACE
-        -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer)
-    target_link_options(5ed_common INTERFACE -fsanitize=address,undefined)
-endif()
-
-if(FIVEED_GUI)
-set(fiveed_icon ${PROJECT_SOURCE_DIR}/packaging/5ed.png)
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${fiveed_icon})
-file(READ ${fiveed_icon} fiveed_icon_hex HEX)
-string(SUBSTRING "${fiveed_icon_hex}" 0 58 fiveed_icon_ihdr)
-string(SUBSTRING "${fiveed_icon_hex}" 66 30 fiveed_icon_idat)
-if(NOT fiveed_icon_ihdr STREQUAL "89504e470d0a1a0a0000000d4948445200000030000000300806000000" OR
-   NOT fiveed_icon_idat STREQUAL "0000243b494441547801013024cfdb")
-    message(FATAL_ERROR "${fiveed_icon} is not a 48x48 RGBA PNG with uncompressed pixels")
-endif()
-set(fiveed_icon_rows "")
-foreach(row RANGE 47)
-    math(EXPR offset "96 + ${row}*386")
-    string(SUBSTRING "${fiveed_icon_hex}" ${offset} 386 fiveed_icon_row)
-    if(NOT fiveed_icon_row MATCHES "^00")
-        message(FATAL_ERROR "${fiveed_icon} row ${row} has a filter")
-    endif()
-    string(SUBSTRING "${fiveed_icon_row}" 2 -1 fiveed_icon_row)
-    string(REGEX REPLACE "(..)(..)(..)(..)" " 0x\\4\\1\\2\\3," fiveed_icon_row "${fiveed_icon_row}")
-    string(APPEND fiveed_icon_rows "   ${fiveed_icon_row}\n")
-endforeach()
-file(CONFIGURE OUTPUT ${CMAKE_BINARY_DIR}/generated/platform/linux/linux_icon.h
-    CONTENT "/* Generated by CMakeLists.txt from packaging/5ed.png */\nstatic const unsigned long linux_icon[] = {\n    48, 48,\n${fiveed_icon_rows}};\n"
-    @ONLY)
-
+# The virtual-keyboard and virtual-pointer test protocols, and the wl_keys and wlpointer
+# helpers that drive them. The editor smoke tests and benchmarks use wl_keys for input.
 set(FIVEED_WL_GEN ${CMAKE_BINARY_DIR}/wayland)
 file(MAKE_DIRECTORY ${FIVEED_WL_GEN})
-set(FIVEED_WL_PROTOCOLS_DIR ${PROJECT_SOURCE_DIR}/src/platform/linux/protocol)
-set(FIVEED_WL_XMLS
-    xdg-shell.xml
-    viewporter.xml
-    tablet-v2.xml
-    cursor-shape-v1.xml
-    fractional-scale-v1.xml
-    text-input-unstable-v3.xml
-    xdg-decoration-unstable-v1.xml
-    xdg-toplevel-icon-v1.xml)
-set(FIVEED_WL_HAVE_ICON 1)
-set(FIVEED_WL_SOURCES)
-foreach(xml ${FIVEED_WL_XMLS})
-    get_filename_component(proto ${xml} NAME_WE)
-    set(xml_path ${FIVEED_WL_PROTOCOLS_DIR}/${xml})
-    add_custom_command(
-        OUTPUT ${FIVEED_WL_GEN}/${proto}-client-protocol.h ${FIVEED_WL_GEN}/${proto}-protocol.c
-        COMMAND ${FIVEED_WAYLAND_SCANNER} client-header ${xml_path} ${FIVEED_WL_GEN}/${proto}-client-protocol.h
-        COMMAND ${FIVEED_WAYLAND_SCANNER} private-code ${xml_path} ${FIVEED_WL_GEN}/${proto}-protocol.c
-        DEPENDS ${xml_path}
-        VERBATIM)
-    list(APPEND FIVEED_WL_SOURCES ${FIVEED_WL_GEN}/${proto}-protocol.c)
-endforeach()
-add_library(5ed_wayland_protocols STATIC ${FIVEED_WL_SOURCES})
-target_include_directories(5ed_wayland_protocols PRIVATE ${FIVEED_WL_GEN})
-target_link_libraries(5ed_wayland_protocols PRIVATE PkgConfig::FIVEED_WL)
-
 set(FIVEED_TEST_PROTOCOL_DIR ${PROJECT_SOURCE_DIR}/src/platform/linux/tests/protocol)
 set(FIVEED_TEST_PROTOCOL_SOURCES)
 foreach(proto wlr-virtual-pointer-unstable-v1 virtual-keyboard-unstable-v1)
@@ -153,381 +68,95 @@ foreach(tool wlpointer wl_keys)
     target_link_libraries(${tool} PRIVATE 5ed_test_protocols PkgConfig::FIVEED_WL)
 endforeach()
 
-add_executable(5ed src/5ed.cpp)
-target_include_directories(5ed PRIVATE ${CMAKE_BINARY_DIR}/generated ${FIVEED_WL_GEN})
-target_compile_definitions(5ed PRIVATE FIVEED_WAYLAND_ICON=${FIVEED_WL_HAVE_ICON})
-target_link_libraries(5ed PRIVATE 5ed_common 5ed_wayland_protocols
-    PkgConfig::FIVEED_WL OpenGL::OpenGL Freetype::Freetype m)
-if(FIVEED_EDITOR STREQUAL rust)
-    # The Rust editor is built and packaged instead, so the default build does not compile this one.
-    set_target_properties(5ed PROPERTIES EXCLUDE_FROM_ALL ON)
+# CARGO names the cargo to run. Otherwise the first cargo on PATH or in ~/.cargo/bin is used.
+if(DEFINED ENV{CARGO} AND NOT "$ENV{CARGO}" STREQUAL "")
+    set(FIVEED_CARGO "$ENV{CARGO}" CACHE FILEPATH "cargo used to build the Rust editor")
 endif()
-endif()
-
-if(FIVEED_GUI)
-set(fiveed_copy_directory copy_directory_if_different)
-if(CMAKE_VERSION VERSION_LESS 3.26)
-    set(fiveed_copy_directory copy_directory)
-endif()
-add_custom_target(5ed_runtime_files ALL
-    COMMAND ${CMAKE_COMMAND} -E ${fiveed_copy_directory}
-            ${PROJECT_SOURCE_DIR}/ship_files ${CMAKE_BINARY_DIR}
-    COMMENT "Copying ship_files"
+find_program(FIVEED_CARGO cargo HINTS "$ENV{CARGO_HOME}/bin" "$ENV{HOME}/.cargo/bin" REQUIRED)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/Cargo.toml)
+# Packages link FreeType statically: freetype-sys needs FreeType 2.13.2 or newer,
+# which Ubuntu 22.04, Debian 12 and AlmaLinux 9 do not have.
+# Keep the cargo output in the build directory. Run from the source tree so that
+# rustup finds rust-toolchain.toml and cargo finds the workspace.
+set(FIVEED_RUST_TARGET_DIR ${CMAKE_BINARY_DIR}/cargo-target)
+set(FIVEED_RUST_BINARY ${FIVEED_RUST_TARGET_DIR}/release/5ed-rs)
+add_custom_target(5ed_rust ALL
+    COMMAND ${CMAKE_COMMAND} -E env CARGO_TARGET_DIR=${FIVEED_RUST_TARGET_DIR}
+            CARGO_PROFILE_RELEASE_STRIP=symbols
+            ${FIVEED_CARGO} build --release --locked -p fiveed-app --features bundled-freetype
+    BYPRODUCTS ${FIVEED_RUST_BINARY}
+    WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}
+    COMMENT "Building the Rust editor with cargo"
     VERBATIM)
-add_dependencies(5ed 5ed_runtime_files)
-endif()
 
-if(FIVEED_GUI AND FIVEED_EDITOR STREQUAL rust)
-    # CARGO names the cargo to run. Otherwise the first cargo on PATH or in ~/.cargo/bin is used.
-    if(DEFINED ENV{CARGO} AND NOT "$ENV{CARGO}" STREQUAL "")
-        set(FIVEED_CARGO "$ENV{CARGO}" CACHE FILEPATH "cargo used to build the Rust editor")
-    endif()
-    find_program(FIVEED_CARGO cargo HINTS "$ENV{CARGO_HOME}/bin" "$ENV{HOME}/.cargo/bin" REQUIRED)
-    file(STRINGS ${PROJECT_SOURCE_DIR}/Cargo.toml fiveed_cargo_version_line LIMIT_COUNT 1
-         REGEX "^version = \"[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.]+)?\"$")
-    string(REGEX REPLACE "^version = \"(.*)\"$" "\\1" FIVEED_RUST_VERSION "${fiveed_cargo_version_line}")
-    if(FIVEED_RUST_VERSION STREQUAL "")
-        message(FATAL_ERROR "Cargo.toml has no workspace version")
-    endif()
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/Cargo.toml)
-    # Packages link FreeType statically: freetype-sys needs FreeType 2.13.2 or newer,
-    # which Ubuntu 22.04, Debian 12 and AlmaLinux 9 do not have.
-    # Keep the cargo output in the build directory. Run from the source tree so that
-    # rustup finds rust-toolchain.toml and cargo finds the workspace.
-    set(FIVEED_RUST_TARGET_DIR ${CMAKE_BINARY_DIR}/cargo-target)
-    set(FIVEED_RUST_BINARY ${FIVEED_RUST_TARGET_DIR}/release/5ed-rs)
-    add_custom_target(5ed_rust ALL
-        COMMAND ${CMAKE_COMMAND} -E env CARGO_TARGET_DIR=${FIVEED_RUST_TARGET_DIR}
-                CARGO_PROFILE_RELEASE_STRIP=symbols
-                ${FIVEED_CARGO} build --release --locked -p fiveed-app --features bundled-freetype
-        BYPRODUCTS ${FIVEED_RUST_BINARY}
-        WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}
-        COMMENT "Building the Rust editor with cargo"
-        VERBATIM)
-endif()
+include(GNUInstallDirs)
+set(FIVEED_INSTALL_PKGDIR ${CMAKE_INSTALL_LIBDIR}/5ed)
+install(PROGRAMS ${FIVEED_RUST_BINARY} DESTINATION ${FIVEED_INSTALL_PKGDIR} RENAME 5ed)
+install(DIRECTORY ${PROJECT_SOURCE_DIR}/ship_files/ DESTINATION ${FIVEED_INSTALL_PKGDIR})
+install(CODE "
+    file(MAKE_DIRECTORY \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}\")
+    file(CREATE_LINK \"../${FIVEED_INSTALL_PKGDIR}/5ed\"
+         \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}/5ed\" SYMBOLIC)
+")
+install(FILES ${PROJECT_SOURCE_DIR}/packaging/${FIVEED_APP_ID}.desktop
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+install(FILES ${PROJECT_SOURCE_DIR}/packaging/${FIVEED_APP_ID}.metainfo.xml
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/metainfo)
+set(fiveed_icon ${PROJECT_SOURCE_DIR}/packaging/5ed.png)
+install(FILES ${fiveed_icon}
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/48x48/apps RENAME ${FIVEED_APP_ID}.png)
+foreach(size 128 256)
+    install(FILES ${PROJECT_SOURCE_DIR}/packaging/icon-${size}.png
+            DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/${size}x${size}/apps RENAME ${FIVEED_APP_ID}.png)
+endforeach()
+install(FILES ${PROJECT_SOURCE_DIR}/LICENSE ${PROJECT_SOURCE_DIR}/README.md
+        DESTINATION ${CMAKE_INSTALL_DOCDIR})
+install(FILES ${PROJECT_SOURCE_DIR}/LICENSE DESTINATION ${CMAKE_INSTALL_DOCDIR} RENAME copyright)
 
-if(FIVEED_GUI)
-    include(GNUInstallDirs)
-    set(FIVEED_INSTALL_PKGDIR ${CMAKE_INSTALL_LIBDIR}/5ed)
-    if(FIVEED_EDITOR STREQUAL rust)
-        install(PROGRAMS ${FIVEED_RUST_BINARY} DESTINATION ${FIVEED_INSTALL_PKGDIR} RENAME 5ed)
-    else()
-        install(TARGETS 5ed RUNTIME DESTINATION ${FIVEED_INSTALL_PKGDIR})
-    endif()
-    install(DIRECTORY ${PROJECT_SOURCE_DIR}/ship_files/ DESTINATION ${FIVEED_INSTALL_PKGDIR})
-    install(CODE "
-        file(MAKE_DIRECTORY \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}\")
-        file(CREATE_LINK \"../${FIVEED_INSTALL_PKGDIR}/5ed\"
-             \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}/5ed\" SYMBOLIC)
-    ")
-    install(FILES ${PROJECT_SOURCE_DIR}/packaging/${FIVEED_APP_ID}.desktop
-            DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
-    install(FILES ${PROJECT_SOURCE_DIR}/packaging/${FIVEED_APP_ID}.metainfo.xml
-            DESTINATION ${CMAKE_INSTALL_DATADIR}/metainfo)
-    install(FILES ${fiveed_icon}
-            DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/48x48/apps RENAME ${FIVEED_APP_ID}.png)
-    foreach(size 128 256)
-        install(FILES ${PROJECT_SOURCE_DIR}/packaging/icon-${size}.png
-                DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/${size}x${size}/apps RENAME ${FIVEED_APP_ID}.png)
-    endforeach()
-    install(FILES ${PROJECT_SOURCE_DIR}/LICENSE ${PROJECT_SOURCE_DIR}/README.md
-            DESTINATION ${CMAKE_INSTALL_DOCDIR})
-    install(FILES ${PROJECT_SOURCE_DIR}/LICENSE DESTINATION ${CMAKE_INSTALL_DOCDIR} RENAME copyright)
-    install(DIRECTORY ${PROJECT_SOURCE_DIR}/src/platform/linux/protocol/
-            DESTINATION ${CMAKE_INSTALL_DOCDIR}/wayland-protocols)
-
-    set(CPACK_PACKAGE_NAME 5ed)
-    set(CPACK_PACKAGE_VENDOR "5ed contributors")
-    set(CPACK_PACKAGE_CONTACT "Sam Hood <samjdhood@gmail.com>")
-    set(CPACK_PACKAGE_HOMEPAGE_URL "https://github.com/colorlesspilgrimage/5ed")
-    set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Fast, keyboard-driven code editor for Wayland")
-    set(CPACK_PACKAGE_DESCRIPTION "5ed is a code editor for Linux on Wayland, derived from 4coder. It has a code index, build and jump to errors, project commands, a git panel, terminal and agent panes, and themes.")
-    set(CPACK_RESOURCE_FILE_LICENSE ${PROJECT_SOURCE_DIR}/LICENSE)
-    set(CPACK_PACKAGING_INSTALL_PREFIX /usr)
-    set(CPACK_STRIP_FILES ON)
-    set(CPACK_SOURCE_GENERATOR "")
-    set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)
-    set(CPACK_DEBIAN_PACKAGE_SECTION editors)
-    set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
-    set(CPACK_RPM_FILE_NAME RPM-DEFAULT)
-    set(CPACK_RPM_PACKAGE_RELEASE 1)
-    set(CPACK_RPM_PACKAGE_LICENSE "MIT AND OFL-1.1 AND GPL-2.0-only WITH Font-exception-2.0")
-    set(CPACK_RPM_PACKAGE_GROUP "Applications/Editors")
-    set(CPACK_RPM_PACKAGE_URL "${CPACK_PACKAGE_HOMEPAGE_URL}")
-    set(CPACK_RPM_PACKAGE_DESCRIPTION "${CPACK_PACKAGE_DESCRIPTION}")
-    set(CPACK_RPM_PACKAGE_AUTOREQ yes)
-    set(CPACK_RPM_PACKAGE_AUTOPROV no)
-    if(FIVEED_EDITOR STREQUAL rust)
-        # Debian and RPM sort 2.0.0~dev before 2.0.0, so a pre-release version keeps its meaning.
-        string(REPLACE "-" "~" CPACK_PACKAGE_VERSION "${FIVEED_RUST_VERSION}")
-        # The Rust editor opens these with dlopen, so shlibdeps and rpm cannot see them.
-        # It needs no libwayland-cursor or libOpenGL: it reads cursor themes itself and loads GL through EGL.
-        set(CPACK_DEBIAN_PACKAGE_DEPENDS "libwayland-client0, libwayland-egl1, libxkbcommon0, libegl1")
-        set(CPACK_RPM_PACKAGE_REQUIRES
-            "libwayland-client.so.0()(64bit), libwayland-egl.so.1()(64bit), libxkbcommon.so.0()(64bit), libEGL.so.1()(64bit)")
-    endif()
-    set(CPACK_RPM_SPEC_MORE_DEFINE "%define _build_id_links none")
-    set(CPACK_RPM_EXCLUDE_FROM_AUTO_FILELIST_ADDITION
-        /usr/share/applications /usr/share/metainfo /usr/share/doc
-        /usr/share/icons /usr/share/icons/hicolor
-        /usr/share/icons/hicolor/48x48 /usr/share/icons/hicolor/48x48/apps
-        /usr/share/icons/hicolor/128x128 /usr/share/icons/hicolor/128x128/apps
-        /usr/share/icons/hicolor/256x256 /usr/share/icons/hicolor/256x256/apps)
-    include(CPack)
-endif()
-
-add_custom_target(check-commands
-    COMMAND ${PROJECT_SOURCE_DIR}/scripts/check-commands.sh ${PROJECT_SOURCE_DIR}
-    COMMAND ${PROJECT_SOURCE_DIR}/scripts/test-check-commands.sh ${PROJECT_SOURCE_DIR}
-    VERBATIM)
+set(CPACK_PACKAGE_NAME 5ed)
+set(CPACK_PACKAGE_VENDOR "5ed contributors")
+set(CPACK_PACKAGE_CONTACT "Sam Hood <samjdhood@gmail.com>")
+set(CPACK_PACKAGE_HOMEPAGE_URL "https://github.com/colorlesspilgrimage/5ed")
+set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Fast, keyboard-driven code editor for Wayland")
+set(CPACK_PACKAGE_DESCRIPTION "5ed is a code editor for Linux on Wayland, derived from 4coder. It has a code index, build and jump to errors, project commands, a git panel, terminal and agent panes, and themes.")
+set(CPACK_RESOURCE_FILE_LICENSE ${PROJECT_SOURCE_DIR}/LICENSE)
+set(CPACK_PACKAGING_INSTALL_PREFIX /usr)
+set(CPACK_STRIP_FILES ON)
+set(CPACK_SOURCE_GENERATOR "")
+set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)
+set(CPACK_DEBIAN_PACKAGE_SECTION editors)
+set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
+set(CPACK_RPM_FILE_NAME RPM-DEFAULT)
+set(CPACK_RPM_PACKAGE_RELEASE 1)
+set(CPACK_RPM_PACKAGE_LICENSE "MIT AND OFL-1.1 AND GPL-2.0-only WITH Font-exception-2.0")
+set(CPACK_RPM_PACKAGE_GROUP "Applications/Editors")
+set(CPACK_RPM_PACKAGE_URL "${CPACK_PACKAGE_HOMEPAGE_URL}")
+set(CPACK_RPM_PACKAGE_DESCRIPTION "${CPACK_PACKAGE_DESCRIPTION}")
+set(CPACK_RPM_PACKAGE_AUTOREQ yes)
+set(CPACK_RPM_PACKAGE_AUTOPROV no)
+# Debian and RPM sort 2.0.0~dev before 2.0.0, so a pre-release version keeps its meaning.
+string(REPLACE "-" "~" CPACK_PACKAGE_VERSION "${fiveed_version}")
+# The Rust editor opens these with dlopen, so shlibdeps and rpm cannot see them.
+# It needs no libwayland-cursor or libOpenGL: it reads cursor themes itself and loads GL through EGL.
+set(CPACK_DEBIAN_PACKAGE_DEPENDS "libwayland-client0, libwayland-egl1, libxkbcommon0, libegl1")
+set(CPACK_RPM_PACKAGE_REQUIRES
+    "libwayland-client.so.0()(64bit), libwayland-egl.so.1()(64bit), libxkbcommon.so.0()(64bit), libEGL.so.1()(64bit)")
+set(CPACK_RPM_SPEC_MORE_DEFINE "%define _build_id_links none")
+set(CPACK_RPM_EXCLUDE_FROM_AUTO_FILELIST_ADDITION
+    /usr/share/applications /usr/share/metainfo /usr/share/doc
+    /usr/share/icons /usr/share/icons/hicolor
+    /usr/share/icons/hicolor/48x48 /usr/share/icons/hicolor/48x48/apps
+    /usr/share/icons/hicolor/128x128 /usr/share/icons/hicolor/128x128/apps
+    /usr/share/icons/hicolor/256x256 /usr/share/icons/hicolor/256x256/apps)
+include(CPack)
 
 add_custom_target(check-docs
     COMMAND ${PROJECT_SOURCE_DIR}/scripts/check-docs.sh ${PROJECT_SOURCE_DIR}
     COMMAND ${PROJECT_SOURCE_DIR}/scripts/test-check-docs.sh ${PROJECT_SOURCE_DIR}
     VERBATIM)
 
-if(FIVEED_GUI)
-add_custom_target(check-structure
-    COMMAND ${PROJECT_SOURCE_DIR}/scripts/check-structure.sh ${PROJECT_SOURCE_DIR} ${CMAKE_BINARY_DIR}
-    VERBATIM)
-add_dependencies(check-structure 5ed)
-endif()
-
-add_executable(test_project_file EXCLUDE_FROM_ALL
-    src/custom/tests/5ed_project_file_test.cpp)
-target_link_libraries(test_project_file PRIVATE 5ed_common)
-add_custom_target(check-project-file
-    COMMAND ${CMAKE_COMMAND} -E rm -rf ${CMAKE_BINARY_DIR}/test-project
-    COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/test-project
-    COMMAND test_project_file ${CMAKE_BINARY_DIR}/test-project
-            ${PROJECT_SOURCE_DIR}/project.5ed ${PROJECT_SOURCE_DIR}/ship_files/config.5ed
-    DEPENDS test_project_file
-    VERBATIM)
-
-add_executable(test_command_line EXCLUDE_FROM_ALL
-    src/core/tests/5ed_command_line_test.cpp)
-target_link_libraries(test_command_line PRIVATE 5ed_common)
-add_custom_target(check-command-line
-    COMMAND test_command_line
-    DEPENDS test_command_line
-    VERBATIM)
-
-add_executable(test_buffer_undo EXCLUDE_FROM_ALL
-    src/core/tests/5ed_buffer_undo_test.cpp)
-target_link_libraries(test_buffer_undo PRIVATE 5ed_common)
-add_custom_target(check-buffer-undo COMMAND test_buffer_undo DEPENDS test_buffer_undo VERBATIM)
-
-add_executable(test_reload EXCLUDE_FROM_ALL
-    src/core/tests/5ed_reload_test.cpp)
-target_link_libraries(test_reload PRIVATE 5ed_common)
-
-add_executable(test_api EXCLUDE_FROM_ALL
-    src/core/tests/5ed_api_test.cpp)
-target_link_libraries(test_api PRIVATE 5ed_common)
-
-add_executable(test_golden EXCLUDE_FROM_ALL
-    src/custom/tests/5ed_golden_test.cpp)
-target_compile_definitions(test_golden PRIVATE FIVEED_TEST_FILE_SYSTEM)
-target_link_libraries(test_golden PRIVATE 5ed_common)
-add_custom_target(check-golden
-    COMMAND ${PROJECT_SOURCE_DIR}/scripts/test-golden.sh ${PROJECT_SOURCE_DIR} ${CMAKE_BINARY_DIR}
-    DEPENDS test_golden
-    VERBATIM)
-
-add_executable(test_layout_view EXCLUDE_FROM_ALL
-    src/custom/tests/5ed_layout_view_test.cpp)
-target_compile_definitions(test_layout_view PRIVATE FIVEED_TEST_FILE_SYSTEM)
-target_link_libraries(test_layout_view PRIVATE 5ed_common)
-
-add_executable(test_code_index EXCLUDE_FROM_ALL
-    src/custom/tests/5ed_code_index_test.cpp)
-target_compile_definitions(test_code_index PRIVATE FIVEED_TEST_FILE_SYSTEM)
-target_link_libraries(test_code_index PRIVATE 5ed_common)
-
-add_executable(test_code_index_shift EXCLUDE_FROM_ALL
-    src/custom/tests/5ed_code_index_shift_test.cpp)
-target_compile_definitions(test_code_index_shift PRIVATE FIVEED_TEST_FILE_SYSTEM)
-target_link_libraries(test_code_index_shift PRIVATE 5ed_common)
-
-add_executable(test_lexer EXCLUDE_FROM_ALL
-    src/base/tests/5ed_lexer_test.cpp)
-target_link_libraries(test_lexer PRIVATE 5ed_common)
-add_custom_target(check-lexer COMMAND test_lexer DEPENDS test_lexer VERBATIM)
-
-add_executable(test_layout_lookup EXCLUDE_FROM_ALL
-    src/base/tests/5ed_layout_lookup_test.cpp)
-target_link_libraries(test_layout_lookup PRIVATE 5ed_common)
-
-add_executable(test_lexer_golden EXCLUDE_FROM_ALL
-    src/base/tests/5ed_lexer_golden_test.cpp)
-target_link_libraries(test_lexer_golden PRIVATE 5ed_common)
-
-add_executable(test_term EXCLUDE_FROM_ALL
-    src/base/tests/5ed_term_test.cpp)
-target_link_libraries(test_term PRIVATE 5ed_common)
-
-add_executable(test_pty EXCLUDE_FROM_ALL
-    src/platform/linux/tests/5ed_pty_test.cpp)
-target_link_libraries(test_pty PRIVATE 5ed_common)
-
-if(FIVEED_GUI)
-add_executable(test_app EXCLUDE_FROM_ALL
-    src/platform/linux/tests/5ed_app_test.cpp)
-target_compile_definitions(test_app PRIVATE FIVEED_HEADLESS=1 FIVEED_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
-target_link_libraries(test_app PRIVATE 5ed_common Freetype::Freetype m)
-add_dependencies(test_app 5ed_runtime_files)
-
-add_executable(test_keysym EXCLUDE_FROM_ALL
-    src/platform/linux/tests/5ed_keysym_test.cpp)
-target_link_libraries(test_keysym PRIVATE 5ed_common PkgConfig::FIVEED_WL)
-
-add_executable(test_xkb EXCLUDE_FROM_ALL
-    src/platform/linux/tests/5ed_xkb_test.cpp)
-target_link_libraries(test_xkb PRIVATE 5ed_common PkgConfig::FIVEED_WL)
-endif()
-
-add_executable(test_git EXCLUDE_FROM_ALL
-    src/custom/tests/5ed_git_test.cpp)
-target_link_libraries(test_git PRIVATE 5ed_common)
-
-add_executable(test_run EXCLUDE_FROM_ALL
-    src/platform/linux/tests/5ed_run_test.cpp)
-target_link_libraries(test_run PRIVATE 5ed_common)
-
-add_executable(test_dirwatch EXCLUDE_FROM_ALL
-    src/platform/linux/tests/5ed_dirwatch_test.cpp)
-target_link_libraries(test_dirwatch PRIVATE 5ed_common)
-
-foreach(unit table date_time escapes)
-    add_executable(test_${unit} EXCLUDE_FROM_ALL
-        src/base/tests/5ed_${unit}_test.cpp)
-    target_link_libraries(test_${unit} PRIVATE 5ed_common)
-endforeach()
-
-if(FIVEED_GUI)
-add_custom_target(check-security
-    COMMAND ${PROJECT_SOURCE_DIR}/scripts/check-security.sh ${PROJECT_SOURCE_DIR} ${CMAKE_BINARY_DIR}
-    DEPENDS 5ed
-    VERBATIM)
-
-add_executable(test_opengl_context EXCLUDE_FROM_ALL
-    src/platform/linux/tests/5ed_gl_context_attribs_test.cpp)
-target_link_libraries(test_opengl_context PRIVATE 5ed_common PkgConfig::FIVEED_WL)
-
-add_executable(test_shaders EXCLUDE_FROM_ALL src/platform/linux/tests/5ed_shader_test.cpp)
-target_link_libraries(test_shaders PRIVATE 5ed_common PkgConfig::FIVEED_WL OpenGL::OpenGL)
-
-add_executable(test_icon EXCLUDE_FROM_ALL src/platform/linux/tests/5ed_icon_test.cpp)
-target_include_directories(test_icon PRIVATE ${CMAKE_BINARY_DIR}/generated)
-add_custom_target(check-opengl
-    COMMAND ${PROJECT_SOURCE_DIR}/scripts/check-opengl.sh ${PROJECT_SOURCE_DIR}
-    COMMAND ${PROJECT_SOURCE_DIR}/scripts/test-check-opengl.sh ${PROJECT_SOURCE_DIR}
-    COMMAND test_opengl_context
-    DEPENDS test_opengl_context
-    VERBATIM)
-endif()
-
 enable_testing()
-add_custom_target(build-tests)
-add_dependencies(build-tests test_project_file test_command_line test_buffer_undo test_reload test_api test_code_index test_code_index_shift test_lexer test_layout_lookup test_layout_view test_golden test_lexer_golden test_term test_pty test_run test_git test_dirwatch test_table test_date_time test_escapes)
-
-add_test(NAME check-commands
-    COMMAND ${PROJECT_SOURCE_DIR}/scripts/check-commands.sh ${PROJECT_SOURCE_DIR})
-add_test(NAME test-check-commands
-    COMMAND ${PROJECT_SOURCE_DIR}/scripts/test-check-commands.sh ${PROJECT_SOURCE_DIR})
 add_test(NAME check-docs
     COMMAND ${PROJECT_SOURCE_DIR}/scripts/check-docs.sh ${PROJECT_SOURCE_DIR})
 add_test(NAME test-check-docs
     COMMAND ${PROJECT_SOURCE_DIR}/scripts/test-check-docs.sh ${PROJECT_SOURCE_DIR})
-add_test(NAME project-file
-    COMMAND ${PROJECT_SOURCE_DIR}/scripts/test-project-file.sh ${PROJECT_SOURCE_DIR} ${CMAKE_BINARY_DIR})
-add_test(NAME command-line COMMAND test_command_line)
-add_test(NAME buffer-undo COMMAND test_buffer_undo)
-add_test(NAME reload COMMAND test_reload)
-add_test(NAME api COMMAND test_api ${PROJECT_SOURCE_DIR}/src/core/tests/api_golden.txt)
-add_test(NAME code-index COMMAND test_code_index
-    ${PROJECT_SOURCE_DIR}/src/custom/tests/code_index_golden.txt
-    ${PROJECT_SOURCE_DIR}/src/base/tests/lexer_data/base_types.h.txt
-    ${PROJECT_SOURCE_DIR}/src/base/tests/lexer_data/code_index.cpp.txt
-    ${PROJECT_SOURCE_DIR}/src/base/tests/lexer_data/config.cpp.txt
-    ${PROJECT_SOURCE_DIR}/src/base/tests/lexer_data/linux_5ed.cpp.txt
-    ${PROJECT_SOURCE_DIR}/src/base/tests/lexer_data/torture.cpp.txt
-    ${PROJECT_SOURCE_DIR}/scripts/screens/sample.cpp
-    ${PROJECT_SOURCE_DIR}/scripts/screens/sample.h)
-add_test(NAME code-index-shift COMMAND test_code_index_shift
-    ${PROJECT_SOURCE_DIR}/src/base/tests/lexer_data/base_types.h.txt
-    ${PROJECT_SOURCE_DIR}/src/base/tests/lexer_data/code_index.cpp.txt
-    ${PROJECT_SOURCE_DIR}/src/base/tests/lexer_data/config.cpp.txt
-    ${PROJECT_SOURCE_DIR}/src/base/tests/lexer_data/linux_5ed.cpp.txt
-    ${PROJECT_SOURCE_DIR}/src/base/tests/lexer_data/torture.cpp.txt
-    ${PROJECT_SOURCE_DIR}/scripts/screens/sample.cpp
-    ${PROJECT_SOURCE_DIR}/scripts/screens/sample.h)
-add_test(NAME lexer COMMAND test_lexer)
-add_test(NAME term
-    COMMAND test_term -streams ${PROJECT_SOURCE_DIR}/src/base/tests/term_streams ${PROJECT_SOURCE_DIR}/src/base/tests/term_golden.txt)
-add_test(NAME layout-lookup COMMAND test_layout_lookup)
-add_test(NAME layout-view COMMAND test_layout_view)
-add_test(NAME golden
-    COMMAND ${PROJECT_SOURCE_DIR}/scripts/test-golden.sh ${PROJECT_SOURCE_DIR} ${CMAKE_BINARY_DIR})
-add_test(NAME lexer-golden COMMAND test_lexer_golden
-    ${PROJECT_SOURCE_DIR}/src/base/tests/lexer_data ${PROJECT_SOURCE_DIR}/src/base/tests/lexer_golden.txt)
-add_test(NAME table COMMAND test_table)
-add_test(NAME date-time COMMAND test_date_time)
-add_test(NAME escapes COMMAND test_escapes)
-if(FIVEED_SANITIZE)
-    set_tests_properties(project-file command-line buffer-undo api code-index code-index-shift lexer layout-lookup layout-view lexer-golden golden table date-time escapes PROPERTIES
-        ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0;UBSAN_OPTIONS=print_stacktrace=1")
-endif()
-
-if(FIVEED_GUI)
-    add_dependencies(build-tests test_app)
-    set(fiveed_app_scenarios
-        save save_new_file mark_visible duplicate_line keys query_inputs reload keep_unsaved quit load_project project_reprint notepad_like build_jump build_untrusted host_build
-        git_open_and_close git_commit git_branches git_drop_commit git_stage_hunk git_worktrees
-        agent_pane agent_commands agent_follow agent_follow_cursor agent_follow_delete agent_follow_interrupt agent_touched agent_mouse agent_select theme_reload save_to_query rename_file_query panels)
-    foreach(scenario ${fiveed_app_scenarios})
-        add_test(NAME app-${scenario} COMMAND test_app ${scenario})
-        set_tests_properties(app-${scenario} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
-        if(FIVEED_SANITIZE)
-            set_tests_properties(app-${scenario} PROPERTIES
-                ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0;UBSAN_OPTIONS=print_stacktrace=1")
-        endif()
-    endforeach()
-    add_dependencies(build-tests 5ed test_opengl_context test_shaders test_icon test_keysym test_xkb wlpointer wl_keys)
-    add_test(NAME gui-smoke
-        COMMAND ${PROJECT_SOURCE_DIR}/scripts/smoke-gui.sh ${CMAKE_BINARY_DIR})
-    set_tests_properties(gui-smoke PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 400)
-    add_test(NAME wayland-smoke
-        COMMAND ${PROJECT_SOURCE_DIR}/scripts/smoke-wayland.sh ${CMAKE_BINARY_DIR})
-    set_tests_properties(wayland-smoke PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
-    add_test(NAME wayland-input-smoke
-        COMMAND ${PROJECT_SOURCE_DIR}/scripts/smoke-wayland-input.sh ${CMAKE_BINARY_DIR})
-    set_tests_properties(wayland-input-smoke PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
-    add_test(NAME check-opengl
-        COMMAND ${PROJECT_SOURCE_DIR}/scripts/check-opengl.sh ${PROJECT_SOURCE_DIR})
-    add_test(NAME test-check-opengl
-        COMMAND ${PROJECT_SOURCE_DIR}/scripts/test-check-opengl.sh ${PROJECT_SOURCE_DIR})
-    add_test(NAME opengl-context COMMAND test_opengl_context)
-    add_test(NAME shaders COMMAND test_shaders ${PROJECT_SOURCE_DIR})
-    set_tests_properties(shaders PROPERTIES SKIP_RETURN_CODE 77)
-    add_test(NAME icon COMMAND test_icon)
-    add_test(NAME pty COMMAND test_pty)
-    add_test(NAME keysym COMMAND test_keysym)
-    add_test(NAME xkb COMMAND test_xkb)
-    add_test(NAME run COMMAND test_run)
-    add_test(NAME git COMMAND test_git)
-    add_test(NAME dirwatch COMMAND test_dirwatch)
-    add_test(NAME check-structure
-        COMMAND ${PROJECT_SOURCE_DIR}/scripts/check-structure.sh ${PROJECT_SOURCE_DIR} ${CMAKE_BINARY_DIR})
-    add_test(NAME test-check-structure
-        COMMAND ${PROJECT_SOURCE_DIR}/scripts/test-check-structure.sh ${PROJECT_SOURCE_DIR} ${CMAKE_BINARY_DIR})
-    add_test(NAME check-security
-        COMMAND ${PROJECT_SOURCE_DIR}/scripts/check-security.sh ${PROJECT_SOURCE_DIR} ${CMAKE_BINARY_DIR})
-    add_test(NAME test-check-security
-        COMMAND ${PROJECT_SOURCE_DIR}/scripts/test-check-security.sh ${PROJECT_SOURCE_DIR} ${CMAKE_BINARY_DIR})
-else()
-    add_test(NAME check-opengl
-        COMMAND ${PROJECT_SOURCE_DIR}/scripts/check-opengl.sh ${PROJECT_SOURCE_DIR})
-    add_test(NAME test-check-opengl
-        COMMAND ${PROJECT_SOURCE_DIR}/scripts/test-check-opengl.sh ${PROJECT_SOURCE_DIR})
-endif()

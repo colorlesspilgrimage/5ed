@@ -1,5 +1,5 @@
 //! The Command Deck key-hint row: the keys of whatever has the focus, read from the
-//! bindings so a rebinding shows at once (src/custom/5ed_key_hints.cpp).
+//! bindings so a rebinding shows at once (the retired C++ `src/custom/5ed_key_hints.cpp`).
 use super::chrome;
 use super::*;
 use fiveed_config::{ALT, CONTROL, SUPER};

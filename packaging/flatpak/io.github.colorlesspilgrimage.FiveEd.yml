@@ -23,7 +23,6 @@ modules:
     buildsystem: cmake-ninja
     config-opts:
       - -DCMAKE_BUILD_TYPE=Release
-      - -DFIVEED_EDITOR=rust
     build-options:
       env:
         # Cargo reads cargo/config from here. It replaces crates.io with the

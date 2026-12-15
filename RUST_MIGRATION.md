@@ -1,6 +1,6 @@
 # 5ed Rust migration
 
-[Tracking issue #94](https://github.com/colorlesspilgrimage/5ed/issues/94) tracks the move from the C++ editor at `dfd2c38` to a native Rust executable. The Rust editor is the released editor from 5ed 2.0.0 on, and the C++ editor is legacy. Keep new feature development on hold and add a matching Rust regression test for each C++ maintenance fix.
+[Tracking issue #94](https://github.com/colorlesspilgrimage/5ed/issues/94) tracked the move from the C++ editor at `dfd2c38` to a native Rust executable. The Rust editor is the released editor from 5ed 2.0.0 on. The migration is complete: the legacy C++ editor is retired, its sources are gone from the tree (the frozen baseline `dfd2c38` keeps them in the history), and release 1.1.0 stays the rollback.
 
 ## Run the development build
 
@@ -27,7 +27,7 @@ The development binary reads the shipped assets from the checkout when they are 
 | Terminal | Linux PTYs, one pane per session, VT screen, scrollback, key routing, mouse reporting, mouse text selection, follow replay, opening newly created files and shutdown | The remaining C++ fixture (fuzz) cases |
 | Git | Background status, diffs, staging, commits, branches, stashes, remotes, tags, worktrees, submodules, history editing, graph, conflicts, merge and rebase handling, command log and cancellable network commands | Comparison against the C++ panel on real repositories |
 | Hardening | Rust lint and dependency checks, review of every unsafe block with a lint requiring SAFETY comments, long-session and file-safety tests, paired benchmark run against C++ with stalls in large-file editing, reload and terminal polling fixed, external reload read and large-file virtual indentation off the event thread | A final paired run on the release host |
-| Packaging | The Rust packages are the released ones. CMake, `scripts/package.sh` and `scripts/check-package.sh` build and check Rust DEB, RPM and tarball packages by default, and the Flatpak manifest builds the Rust editor offline. Release 2.0.0 collects the `deb-tar`, `rpm` and `flatpak` CI artifacts. `scripts/package.sh --editor cpp` and `scripts/check-package.sh --editor cpp` build and check the legacy C++ packages, which CI builds as the `*-cpp` jobs on branches but never for a tag | CI install and version checks suffice for Flatpak. A physical device is optional. |
+| Packaging | CMake, `scripts/package.sh` and `scripts/check-package.sh` build and check the Rust DEB, RPM and tarball packages, and the Flatpak manifest builds the Rust editor offline. A release collects the `deb-tar`, `rpm` and `flatpak` CI artifacts. | CI install and version checks suffice for Flatpak. A physical device is optional. |
 
 ## Editing
 
@@ -102,7 +102,7 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 cargo build --release --locked
-cmake -S . -B build -DFIVEED_EDITOR=cpp
+cmake -S . -B build
 cmake --build build --target wl_keys
 scripts/smoke-rust.sh target/release/5ed-rs build/wl_keys
 ```
@@ -111,7 +111,7 @@ The smoke test needs Sway, wl-clipboard, grim and a working software OpenGL driv
 
 ### Build packages
 
-`FIVEED_EDITOR` selects the editor the CMake build installs and packages. The default is `rust`, and the release workflow collects the Rust packages. `FIVEED_EDITOR=cpp` or `--editor cpp` selects the legacy C++ editor. The Rust build needs the same development packages as the C++ one, because CMake still configures both, and a Rust toolchain. Run these commands from the repository. The rustup proxy picks the toolchain from `rust-toolchain.toml`.
+CMake builds, installs and packages the Rust editor. The build needs a Rust toolchain, and the `wl_keys` test helper needs the development packages from [Getting started](docs/getting-started.md). Run these commands from the repository. The rustup proxy picks the toolchain from `rust-toolchain.toml`.
 
 ```sh
 scripts/package.sh deb dist
@@ -126,7 +126,7 @@ CMake runs `cargo build --release --locked -p fiveed-app` into `cargo-target` in
 
 The Rust editor opens `libwayland-client.so.0`, `libwayland-egl.so.1`, `libxkbcommon.so.0` and `libEGL.so.1` at run time, so `ldd`, dpkg-shlibdeps and rpm cannot see them. The DEB lists `libwayland-client0`, `libwayland-egl1`, `libxkbcommon0` and `libegl1`, and the RPM requires the matching sonames. Packages build FreeType from source and link it statically (the `bundled-freetype` feature), because freetype-sys needs FreeType 2.13.2 and Ubuntu 22.04, Debian 12 and AlmaLinux 9 ship older versions. The C library and zlib are linked and found automatically. The editor does not need `libwayland-cursor` or `libOpenGL`: it reads cursor themes itself and loads OpenGL through EGL. For the Rust packages `scripts/check-package.sh --install` also checks that `ldconfig -p` lists the four opened libraries.
 
-The Flatpak manifest `packaging/flatpak/io.github.colorlesspilgrimage.FiveEd.yml` builds the Rust editor. `io.github.colorlesspilgrimage.FiveEd.cpp.yml` builds the legacy C++ one with the same application id and permissions, so install one or the other. It builds with the `rust-stable` SDK extension and has no network access. `packaging/flatpak/cargo-sources.json` lists every crate in `Cargo.lock` for flatpak-builder to download. After a change to `Cargo.lock`, run `scripts/update-flatpak-cargo-sources.sh` with `FLATPAK_CARGO_GENERATOR` set to `flatpak-cargo-generator.py` from [flatpak-builder-tools](https://github.com/flatpak/flatpak-builder-tools) and commit the result. The `flatpak` CI job fails when the file is out of date.
+The Flatpak manifest `packaging/flatpak/io.github.colorlesspilgrimage.FiveEd.yml` builds the Rust editor. It builds with the `rust-stable` SDK extension and has no network access. `packaging/flatpak/cargo-sources.json` lists every crate in `Cargo.lock` for flatpak-builder to download. After a change to `Cargo.lock`, run `scripts/update-flatpak-cargo-sources.sh` with `FLATPAK_CARGO_GENERATOR` set to `flatpak-cargo-generator.py` from [flatpak-builder-tools](https://github.com/flatpak/flatpak-builder-tools) and commit the result. The `flatpak` CI job fails when the file is out of date.
 
 ### Release
 
@@ -147,8 +147,8 @@ The Rust wrapper stages the executable and assets in a temporary directory. The 
 
 Run `scripts/bench-reference.sh <release-build-dir> <output.tsv>` in a full Git checkout. The script extracts the original input files from the revision in `tests/reference/revision` into a temporary directory. The harness expects a binary named `5ed`, a `wl_keys` helper and the frame log format selected by `FIVEED_BENCH`. The included C++ measurements are the medians of five development runs on software GL. Those historical results exclude the code-tree settle time because the scene timed out after 120 seconds. New runs must finish without timeouts. Use `scripts/bench-median.py run{1..5}.tsv` for each editor and `scripts/bench.sh --compare cpp.tsv rust.tsv` to compare the medians. Both steps require matching metrics, units and workload sizes. For cutover, use five fresh paired runs on identical hardware. Compare median startup, large-file open, p95 editing and scrolling latency, search, replacement, peak RSS and Git latency within 10%. Require at least 90% terminal throughput and no sustained idle CPU or memory growth.
 
-Keep the legacy executable available until all application, input, screenshot, safety, performance and package checks pass. Switch directly to the Rust build once verified. Retain the last C++ release for rollback and keep the fixtures and attribution after removing the old implementation.
+The application, input, screenshot, safety, performance and package checks passed, so the Rust build is the editor. The last C++ release is retained for rollback, and the fixtures and attribution stay after removing the old implementation.
 
 ## Rollback
 
-Release 1.1.0 is the last C++ release and stays the rollback: its packages remain on the releases page, and the C++ sources and `src/base/5ed_version.h` (still 1.1.0) stay in the tree. To build the legacy C++ editor from the current tree, configure CMake with `-DFIVEED_EDITOR=cpp`, or run `scripts/package.sh --editor cpp deb dist` and `scripts/check-package.sh --editor cpp dist/*.deb`. Both editors read the same configuration files, so a rollback needs no settings change.
+Release 1.1.0 is the last C++ release and stays the rollback: its packages remain on the releases page. The C++ sources are retired from the tree; the frozen migration baseline `dfd2c38` keeps them in the history, and `scripts/bench-reference.sh` still extracts its workload. Both editors read the same configuration files, so a rollback needs no settings change.

@@ -2,11 +2,9 @@
 set -uo pipefail
 
 usage() {
-    echo "usage: scripts/check-package.sh [--editor cpp|rust] [--install] <5ed .deb, .rpm or .tar.gz>" >&2
-    echo "       FIVEED_EDITOR=cpp selects the legacy C++ editor too. The default is rust." >&2
+    echo "usage: scripts/check-package.sh [--install] <5ed .deb, .rpm or .tar.gz>" >&2
     exit 2
 }
-editor=${FIVEED_EDITOR:-rust}
 install=0
 while [ $# -gt 0 ]; do
     case $1 in
@@ -14,50 +12,31 @@ while [ $# -gt 0 ]; do
             install=1
             shift
             ;;
-        --editor)
-            [ $# -ge 2 ] || usage
-            editor=$2
-            shift 2
-            ;;
-        --editor=*)
-            editor=${1#--editor=}
-            shift
-            ;;
         *)
             break
             ;;
     esac
 done
-[ "$editor" = cpp ] || [ "$editor" = rust ] || usage
 [ $# -eq 1 ] || usage
 package=$(cd -- "$(dirname -- "$1")" && pwd)/$(basename -- "$1")
 [ -f "$package" ] || usage
 
 root=$(cd -- "$(dirname -- "$0")/.." && pwd)
-app_id=$(sed -n 's/^#define APP_ID "\(.*\)"$/\1/p' "$root/src/base/5ed_version.h")
+app_id=$(basename "$(ls "$root"/packaging/*.metainfo.xml | head -n 1)" .metainfo.xml)
 # $version is what --version prints and what the tarball directory uses. $pkg_version is the
-# deb and rpm metadata form: a Rust pre-release version such as 2.0.0-dev becomes 2.0.0~dev there.
-if [ "$editor" = rust ]; then
-    version=$(sed -n 's/^version = "\([0-9][0-9.]*\(-[0-9A-Za-z.]*\)\{0,1\}\)"$/\1/p' "$root/Cargo.toml" | head -n 1)
-else
-    version=$(awk '/^#define (MAJOR|MINOR|PATCH) /{ v = v (v == "" ? "" : ".") $3 } END { print v }' "$root/src/base/5ed_version.h")
-fi
+# deb and rpm metadata form: a pre-release version such as 2.0.0-dev becomes 2.0.0~dev there.
+version=$(sed -n 's/^version = "\([0-9][0-9.]*\(-[0-9A-Za-z.]*\)\{0,1\}\)"$/\1/p' "$root/Cargo.toml" | head -n 1)
 if [ -z "$version" ]; then
     echo "FAIL: cannot read the expected version" >&2
     exit 2
 fi
 pkg_version=${version//-/\~}
-# Libraries the packages must name. The Rust editor opens the Wayland, xkbcommon and EGL libraries
-# with dlopen, so neither shlibdeps nor rpm sees them and the packages list them by hand. It loads
-# OpenGL through EGL and reads cursor themes itself, so it needs no libOpenGL or libwayland-cursor.
-deb_libs="libc6 libwayland-client0 libwayland-egl1 libwayland-cursor0 libxkbcommon0 libfreetype6 libegl1 libopengl0"
-rpm_libs="libwayland-client.so.0 libwayland-egl.so.1 libwayland-cursor.so.0 libxkbcommon.so.0 libfreetype.so.6 libEGL.so.1 libOpenGL.so.0"
-dlopened_libs=
-if [ "$editor" = rust ]; then
-    deb_libs="libc6 libwayland-client0 libwayland-egl1 libxkbcommon0 libegl1"
-    rpm_libs="libwayland-client.so.0 libwayland-egl.so.1 libxkbcommon.so.0 libEGL.so.1"
-    dlopened_libs="libwayland-client.so.0 libwayland-egl.so.1 libxkbcommon.so.0 libEGL.so.1"
-fi
+# The Rust editor opens the Wayland, xkbcommon and EGL libraries with dlopen, so neither
+# shlibdeps nor rpm sees them and the packages list them by hand. It loads OpenGL through EGL
+# and reads cursor themes itself, so it needs no libOpenGL or libwayland-cursor.
+deb_libs="libc6 libwayland-client0 libwayland-egl1 libxkbcommon0 libegl1"
+rpm_libs="libwayland-client.so.0 libwayland-egl.so.1 libxkbcommon.so.0 libEGL.so.1"
+dlopened_libs="libwayland-client.so.0 libwayland-egl.so.1 libxkbcommon.so.0 libEGL.so.1"
 failures=0
 fail() {
     echo "FAIL: $*"
@@ -118,7 +97,6 @@ for size in 48 128 256; do
     expect "$prefix/share/icons/hicolor/${size}x${size}/apps/$app_id.png"
 done
 expect "$prefix/share/doc/5ed/(LICENSE|copyright)"
-expect "$prefix/share/doc/5ed/wayland-protocols/xdg-shell.xml"
 
 if [ "$install" = 1 ]; then
     case $kind in

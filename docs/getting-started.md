@@ -19,7 +19,7 @@ Inside the Flatpak the config directory is `~/.var/app/io.github.colorlesspilgri
 
 ## Build
 
-5ed is written in Rust. You need a Rust toolchain from [rustup](https://rustup.rs), which installs the version that `rust-toolchain.toml` pins, and the development package for FreeType 2.13.2 or newer. The packages and the legacy C++ build below also need GCC (`g++`), CMake 3.20 or newer, and the development packages for Wayland, EGL, OpenGL and xkbcommon. On Debian or Ubuntu:
+5ed is written in Rust. You need a Rust toolchain from [rustup](https://rustup.rs), which installs the version that `rust-toolchain.toml` pins, and the development package for FreeType 2.13.2 or newer. The packages and the wl_keys test helper also need GCC (`g++`), CMake 3.20 or newer, and the development packages for Wayland, EGL, OpenGL and xkbcommon. On Debian or Ubuntu:
 
     sudo apt-get install -y g++ cmake pkg-config libfreetype-dev libwayland-dev libxkbcommon-dev libegl-dev libopengl-dev
 
@@ -34,23 +34,13 @@ The editor finds `ship_files/` (fonts, themes, `config.5ed`, `bindings.5ed`) in 
 
 The Wayland backend has the window, keyboard (with dead keys and the compose key), mouse, clipboard, cursor shapes, fractional scaling and input methods (text-input v3). Window decorations come from the compositor when it has them, and 5ed draws its own title bar and resize border when it does not (GNOME); `FIVEED_DECORATIONS=client` or `server` forces one. The window icon comes from the desktop entry, and also from the compositor through the `xdg-toplevel-icon` protocol where the compositor has it. The window's Wayland app ID is `io.github.colorlesspilgrimage.FiveEd`, the name of the desktop entry.
 
-### Legacy C++ build
-
-Release 1.1.0 is the last C++ release, and the C++ editor stays buildable. CMake builds the Rust editor by default, so ask it for the C++ one:
-
-    cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DFIVEED_EDITOR=cpp
-    cmake --build build -j
-    ./build/5ed
-
-Without `-DCMAKE_BUILD_TYPE` you get a Debug build. The build copies `ship_files/` beside the executable, so `./build/5ed` runs from the build folder.
-
 ## Install
 
     cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
     cmake --build build -j
     cmake --install build --prefix ~/.local
 
-This builds the Rust editor with cargo (add `-DFIVEED_EDITOR=cpp` for the legacy C++ editor) and writes `lib/5ed/` (the executable and its runtime files), `bin/5ed` (a link to it), the desktop entry, the AppStream metadata, icons and the license under the prefix.
+This builds the Rust editor with cargo and writes `lib/5ed/` (the executable and its runtime files), `bin/5ed` (a link to it), the desktop entry, the AppStream metadata, icons and the license under the prefix.
 
 ## First launch
 
