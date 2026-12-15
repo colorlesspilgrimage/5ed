@@ -136,23 +136,22 @@ impl Editor {
         }
     }
     pub(super) fn choices(&self, q: &Prompt) -> Vec<(usize, String)> {
-        if q.cmd == SnippetLister {
-            SNIPPETS
+        match command::lister(q.cmd) {
+            Some(command::Lister::Choices(command::ChoiceLister::Snippet)) => SNIPPETS
                 .iter()
                 .enumerate()
                 .filter(|(_, s)| s.0.contains(&q.input))
                 .map(|(i, s)| (i, format!("{:12} {}", s.0, s.1.replace('\n', " "))))
-                .collect()
-        } else if q.cmd == WordCompleteDropDown {
-            self.completion
+                .collect(),
+            Some(command::Lister::Choices(command::ChoiceLister::Complete)) => self
+                .completion
                 .iter()
                 .flat_map(|s| s.candidates.iter().take(s.candidates.len() - 1))
                 .enumerate()
                 .map(|(i, text)| (i, String::from_utf8_lossy(text).into_owned()))
                 .filter(|(_, word)| word.contains(&q.input))
-                .collect()
-        } else {
-            self.jump_choices(&q.input)
+                .collect(),
+            _ => self.jump_choices(&q.input),
         }
     }
     pub(super) fn expand(&mut self, q: &Prompt) -> io::Result<()> {
@@ -161,7 +160,8 @@ impl Editor {
             .get(q.selected)
             .ok_or_else(|| io::Error::other("No match"))?
             .0;
-        if q.cmd == WordCompleteDropDown {
+        if command::lister(q.cmd) == Some(command::Lister::Choices(command::ChoiceLister::Complete))
+        {
             let mut state = self
                 .completion
                 .take()

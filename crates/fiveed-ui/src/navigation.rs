@@ -57,21 +57,15 @@ fn word(c: u8) -> bool {
     c.is_ascii_alphanumeric() || c == b'_' || c >= 128
 }
 
-fn locations(f: &File, cmd: Command, query: &[u8], limit: usize) -> Vec<(usize, &'static str)> {
+fn locations(
+    f: &File,
+    spec: command::LocationSpec,
+    query: &[u8],
+    limit: usize,
+) -> Vec<(usize, &'static str)> {
     let mut matches = Vec::new();
-    let functions = matches!(
-        cmd,
-        ListAllFunctionsAllBuffers
-            | ListAllFunctionsCurrentBuffer
-            | ListAllFunctionsCurrentBufferLister
-            | ListAllFunctionsAllBuffersLister
-    );
-    let types = matches!(
-        cmd,
-        ListAllLocationsOfTypeDefinition | ListAllLocationsOfTypeDefinitionOfIdentifier
-    );
     let b = &f.doc.buffer;
-    if functions || types || cmd == JumpToDefinition {
+    if spec.functions || spec.types || spec.definition {
         if !f.code {
             return matches;
         }
@@ -87,27 +81,20 @@ fn locations(f: &File, cmd: Command, query: &[u8], limit: usize) -> Vec<(usize, 
                 break;
             }
             let kind = match symbol.kind {
-                SymbolKind::Function if !types => "function",
-                SymbolKind::Declaration if functions => "declaration",
-                SymbolKind::Type if !functions && (!types || symbol.name == query) => "type",
-                SymbolKind::Macro if cmd == JumpToDefinition => "macro",
+                SymbolKind::Function if !spec.types => "function",
+                SymbolKind::Declaration if spec.functions => "declaration",
+                SymbolKind::Type if !spec.functions && (!spec.types || symbol.name == query) => {
+                    "type"
+                }
+                SymbolKind::Macro if spec.definition => "macro",
                 _ => continue,
             };
             matches.push((symbol.offset, kind))
         }
         matches.sort_by_key(|&(at, _)| at);
     } else if !query.is_empty() {
-        let substring = matches!(
-            cmd,
-            ListAllSubstringLocations | ListAllSubstringLocationsCaseInsensitive
-        );
-        let folded = matches!(
-            cmd,
-            ListAllLocationsCaseInsensitive
-                | ListAllSubstringLocationsCaseInsensitive
-                | ListAllLocationsOfIdentifierCaseInsensitive
-                | ListAllLocationsOfSelectionCaseInsensitive
-        );
+        let substring = spec.substring;
+        let folded = spec.folded;
         let data = b.bytes();
         for (pos, slice) in data.windows(query.len()).enumerate() {
             if matches.len() >= limit {
@@ -138,36 +125,25 @@ impl Editor {
         cmd: Command,
         input: Option<&str>,
     ) -> io::Result<()> {
+        let Some(spec) = command::location(cmd) else {
+            return Err(io::Error::other("Not a location command"));
+        };
         let f = self.file();
-        let query = match cmd {
-            ListAllLocationsOfIdentifier
-            | ListAllLocationsOfIdentifierCaseInsensitive
-            | ListAllLocationsOfTypeDefinitionOfIdentifier => {
+        let query = match spec.query {
+            command::LocationQuery::Identifier => {
                 f.doc.buffer.slice(f.identifier(self.active)).into_owned()
             }
-            ListAllLocationsOfSelection | ListAllLocationsOfSelectionCaseInsensitive => {
+            command::LocationQuery::Selection => {
                 let range = f.views[self.active]
                     .selection()
                     .ok_or_else(|| io::Error::other("Select some text first"))?;
                 f.doc.buffer.slice(range).into_owned()
             }
-            _ => input.unwrap_or("").as_bytes().to_vec(),
+            command::LocationQuery::Input => input.unwrap_or("").as_bytes().to_vec(),
         };
-        let local = matches!(
-            cmd,
-            ListAllFunctionsCurrentBuffer | ListAllFunctionsCurrentBufferLister
-        );
-        let defs = local
-            || matches!(
-                cmd,
-                ListAllFunctionsAllBuffers | ListAllFunctionsAllBuffersLister | JumpToDefinition
-            );
-        let picker = matches!(
-            cmd,
-            ListAllFunctionsCurrentBufferLister
-                | ListAllFunctionsAllBuffersLister
-                | JumpToDefinition
-        );
+        let local = spec.local;
+        let defs = spec.defs;
+        let picker = spec.picker;
         if query.is_empty() && !defs {
             return Err(io::Error::other("No search text"));
         }
@@ -179,7 +155,7 @@ impl Editor {
             if f.readonly || (local && f.id != active) {
                 continue;
             }
-            let hits = locations(f, cmd, &query, MAX_RESULTS - output.list.hits.len());
+            let hits = locations(f, spec, &query, MAX_RESULTS - output.list.hits.len());
             let path = f.doc.path().map(Path::to_owned);
             let name = path
                 .as_ref()
@@ -332,13 +308,16 @@ impl Editor {
         self.follow_hit(slot, index, dest)
     }
     pub(super) fn next_jump(&mut self, cmd: Command) -> io::Result<()> {
+        let Some(jump) = command::jump_move(cmd) else {
+            return Err(io::Error::other("Not a jump command"));
+        };
         let slot = self
             .jump_list
             .ok_or_else(|| io::Error::other("No jump list"))?;
         let list = &self.files[slot].list;
-        let previous = matches!(cmd, GotoPrevJump | GotoPrevJumpNoSkips);
-        let first = matches!(cmd, GotoFirstJump | GotoFirstJumpSamePanelSticky);
-        let all = matches!(cmd, GotoNextJumpNoSkips | GotoPrevJumpNoSkips);
+        let previous = jump.previous();
+        let first = jump.first();
+        let all = jump.include_sub();
         let valid = |i: &usize| all || !list.hits[*i].sub;
         let n = list.hits.len();
         let i = if previous {
@@ -352,7 +331,7 @@ impl Editor {
             (start..n).find(valid)
         };
         let i = i.ok_or_else(|| io::Error::other("No more jumps"))?;
-        let dest = if self.panes[self.active].file == slot && cmd != GotoFirstJumpSamePanelSticky {
+        let dest = if self.panes[self.active].file == slot && !jump.sticky() {
             self.other()?
         } else {
             self.active

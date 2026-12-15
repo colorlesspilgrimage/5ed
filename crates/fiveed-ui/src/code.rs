@@ -12,7 +12,7 @@ impl File {
         }
     }
 
-    pub(super) fn scope(&mut self, p: usize, cmd: Command) {
+    pub(super) fn scope(&mut self, p: usize, action: command::ScopeAction) {
         let v = self.views[p];
         let pos = v.cursor;
         let mut stack = vec![];
@@ -30,56 +30,58 @@ impl File {
         }
         pairs.sort_unstable_by_key(|s| s.start);
         let selection = v.selection().filter(|r| pairs.contains(r));
-        if cmd == DeleteCurrentScope {
-            if let Some(range) = selection
-                && !self.readonly
-            {
-                let b = &self.doc.buffer;
-                let first = b.line(b.row(range.start));
-                let last = b.line(b.row(range.end));
-                let mut a = range.start..range.start + 1;
-                let mut z = range.end - 1..range.end;
-                if first.start != last.start {
-                    if b.slice(first.clone()).trim_ascii() == b"{" {
-                        a = first.start..b.start(b.row(range.start) + 1)
+        let which = match action {
+            command::ScopeAction::Delete => {
+                if let Some(range) = selection
+                    && !self.readonly
+                {
+                    let b = &self.doc.buffer;
+                    let first = b.line(b.row(range.start));
+                    let last = b.line(b.row(range.end));
+                    let mut a = range.start..range.start + 1;
+                    let mut z = range.end - 1..range.end;
+                    if first.start != last.start {
+                        if b.slice(first.clone()).trim_ascii() == b"{" {
+                            a = first.start..b.start(b.row(range.start) + 1)
+                        }
+                        if b.slice(last.clone()).trim_ascii() == b"}" {
+                            z = last.start..b.start(b.row(range.end) + 1)
+                        }
                     }
-                    if b.slice(last.clone()).trim_ascii() == b"}" {
-                        z = last.start..b.start(b.row(range.end) + 1)
-                    }
+                    self.doc
+                        .buffer
+                        .edit(
+                            &[
+                                Edit {
+                                    range: a,
+                                    text: b"",
+                                },
+                                Edit {
+                                    range: z,
+                                    text: b"",
+                                },
+                            ],
+                            &mut self.views,
+                        )
+                        .expect("disjoint delimiters");
                 }
-                self.doc
-                    .buffer
-                    .edit(
-                        &[
-                            Edit {
-                                range: a,
-                                text: b"",
-                            },
-                            Edit {
-                                range: z,
-                                text: b"",
-                            },
-                        ],
-                        &mut self.views,
-                    )
-                    .expect("disjoint delimiters");
+                return;
             }
-            return;
-        }
+            command::ScopeAction::Select(which) => which,
+        };
         let contains = |r: &&Range<usize>| r.start < pos && pos < r.end;
         let prev = || pairs.iter().rev().find(|r| r.start < pos);
-        let scope = match cmd {
-            SelectSurroundingScope => pairs.iter().rev().find(contains),
-            SelectSurroundingScopeMaximal => pairs.iter().find(contains),
-            SelectNextScopeAbsolute => pairs.iter().find(|r| r.start > pos),
-            SelectNextScopeAfterCurrent => pairs
+        let scope = match which {
+            command::ScopeSelect::Surrounding => pairs.iter().rev().find(contains),
+            command::ScopeSelect::SurroundingMaximal => pairs.iter().find(contains),
+            command::ScopeSelect::NextAbsolute => pairs.iter().find(|r| r.start > pos),
+            command::ScopeSelect::NextAfterCurrent => pairs
                 .iter()
                 .find(|r| r.start > selection.as_ref().map_or(pos, |s| s.end)),
-            SelectPrevScopeAbsolute => prev(),
-            SelectPrevTopMostScope => {
+            command::ScopeSelect::PrevAbsolute => prev(),
+            command::ScopeSelect::PrevTopMost => {
                 prev().and_then(|near| pairs.iter().find(|r| r.contains(&near.start)))
             }
-            _ => None,
         };
         if let Some(r) = scope {
             self.views[p] = View {
@@ -89,15 +91,15 @@ impl File {
         }
     }
 
-    pub(super) fn indent(&mut self, p: usize, cmd: Command, cfg: &Config, tab: usize) {
+    pub(super) fn indent(&mut self, p: usize, mode: command::IndentMode, cfg: &Config, tab: usize) {
         let b = &self.doc.buffer;
         let v = self.views[p];
-        let span = match cmd {
-            AutoIndentWholeFile => 0..b.len(),
-            AutoIndentRange => v.selection().unwrap_or(v.cursor..v.cursor),
-            _ => v.cursor..v.cursor,
+        let span = match mode {
+            command::IndentMode::WholeFile => 0..b.len(),
+            command::IndentMode::Range => v.selection().unwrap_or(v.cursor..v.cursor),
+            command::IndentMode::Line => v.cursor..v.cursor,
         };
-        self.indent_span(p, span, cmd != AutoIndentWholeFile, cfg, tab)
+        self.indent_span(p, span, mode != command::IndentMode::WholeFile, cfg, tab)
     }
 
     /// Indent the lines that `span` touches. With `past_blanks`, a cursor in

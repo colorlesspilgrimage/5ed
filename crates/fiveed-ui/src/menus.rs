@@ -31,26 +31,6 @@ pub(super) struct Menu {
     pub filter: Option<String>,
 }
 
-/// Whether a prompt is drawn as a lister rather than a query bar.
-pub(super) fn is_lister(cmd: Command) -> bool {
-    matches!(
-        cmd,
-        CommandLister
-            | ProjectCommandLister
-            | AgentOpen
-            | InteractiveSwitchBuffer
-            | InteractiveKillBuffer
-            | ViewJumpListWithLister
-            | WordCompleteDropDown
-            | SnippetLister
-            | ThemeLister
-            | InteractiveOpen
-            | InteractiveOpenOrNew
-            | InteractiveNew
-            | OpenInOther
-    )
-}
-
 /// Splits `text` into (part, matched) runs: each word of `key` (split at `*`, `_` and spaces) is
 /// found in order, ignoring case, as the C++ lister colours its matches.
 pub(super) fn matched_runs<'a>(text: &'a str, key: &str) -> Vec<(&'a str, bool)> {
@@ -148,8 +128,9 @@ impl Editor {
             swatches: false,
             filter: None,
         };
-        Some(match q.cmd {
-            CommandLister => Menu {
+        let kind = command::lister(q.cmd)?;
+        Some(match kind {
+            command::Lister::Command => Menu {
                 help: true,
                 ..menu(
                     "Command",
@@ -164,7 +145,7 @@ impl Editor {
                     COMMANDS.len(),
                 )
             },
-            ProjectCommandLister => menu(
+            command::Lister::ProjectCommand => menu(
                 "Command",
                 self.project_commands()
                     .filter(|name| name.contains(&q.input))
@@ -172,7 +153,7 @@ impl Editor {
                     .collect(),
                 self.project_commands().count(),
             ),
-            AgentOpen => menu(
+            command::Lister::Agent => menu(
                 "Agent",
                 self.agents
                     .definitions
@@ -182,11 +163,10 @@ impl Editor {
                     .collect(),
                 self.agents.definitions.len(),
             ),
-            InteractiveSwitchBuffer | InteractiveKillBuffer => menu(
-                if q.cmd == InteractiveKillBuffer {
-                    "Kill"
-                } else {
-                    "Switch"
+            command::Lister::Buffers(kind) => menu(
+                match kind {
+                    command::BufferLister::Kill => "Kill",
+                    command::BufferLister::Switch => "Switch",
                 },
                 self.buffer_choices(q)
                     .iter()
@@ -194,16 +174,16 @@ impl Editor {
                     .collect(),
                 self.buffer_choices(&all).len(),
             ),
-            ViewJumpListWithLister | WordCompleteDropDown | SnippetLister => menu(
-                match q.cmd {
-                    SnippetLister => "Snippet",
-                    WordCompleteDropDown => "Complete",
-                    _ => "Jump",
+            command::Lister::Choices(kind) => menu(
+                match kind {
+                    command::ChoiceLister::Snippet => "Snippet",
+                    command::ChoiceLister::Complete => "Complete",
+                    command::ChoiceLister::Jump => "Jump",
                 },
                 self.choices(q)
                     .iter()
                     .map(|(_, line)| {
-                        if q.cmd == SnippetLister {
+                        if kind == command::ChoiceLister::Snippet {
                             split(line, " ")
                         } else {
                             text(line)
@@ -212,7 +192,7 @@ impl Editor {
                     .collect(),
                 self.choices(&all).len(),
             ),
-            ThemeLister => Menu {
+            command::Lister::Themes => Menu {
                 swatches: true,
                 ..menu(
                     "Appearance",
@@ -238,10 +218,7 @@ impl Editor {
                     self.themes.choices("").count(),
                 )
             },
-            InteractiveOpen | InteractiveOpenOrNew | InteractiveNew | OpenInOther => {
-                self.open_menu(q)
-            }
-            _ => return None,
+            command::Lister::Open(_) => self.open_menu(q),
         })
     }
     /// The prompt text of a query bar and the text after it.
@@ -266,16 +243,15 @@ impl Editor {
                 "  Y confirm   N cancel".into(),
             );
         }
-        if matches!(q.cmd, KillBuffer | DeleteFileQuery) {
+        if let Some(confirm) = command::close_confirm(q.cmd) {
             let file = &self.files[q.target];
             let name = file
                 .doc
                 .path()
                 .map_or_else(|| file.label.clone(), |p| p.display().to_string());
-            let action = if q.cmd == DeleteFileQuery {
-                "Delete file and discard edits to"
-            } else {
-                "Discard changes to"
+            let action = match confirm {
+                command::CloseConfirm::Delete => "Delete file and discard edits to",
+                command::CloseConfirm::Discard => "Discard changes to",
             };
             return (format!("{action} {name}?"), "  Y confirm   N cancel".into());
         }
@@ -292,26 +268,7 @@ impl Editor {
                 (format!("Replace {needle} with: "), q.input.clone())
             };
         }
-        let label = match q.cmd {
-            Exit5ed => "Unsaved changes. Type yes to discard all",
-            SetFaceSize => "Font size (6–128)",
-            SetFaceSizeThisBuffer => "Buffer font size (6–128)",
-            RenameFileQuery => "Rename to",
-            MakeDirectoryQuery => "Make directory",
-            SaveToQuery => "Save as new file",
-            ListAllLocationsOfTypeDefinition => "Find type",
-            ListAllLocations
-            | ListAllLocationsCaseInsensitive
-            | ListAllSubstringLocations
-            | ListAllSubstringLocationsCaseInsensitive => "Search open buffers",
-            ExecuteAnyCli if self.build.shell_out.is_some() => "Shell command",
-            ExecuteAnyCli => "Output buffer",
-            Search => "Search",
-            ReverseSearch => "Search backwards",
-            GotoLine => "Go to line",
-            MultiPasteInteractiveQuick => "How many slots to paste",
-            _ => "Open file",
-        };
+        let label = command::prompt_label(q.cmd, self.build.shell_out.is_some());
         (format!("{label}: "), q.input.clone())
     }
 

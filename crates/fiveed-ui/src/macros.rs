@@ -9,10 +9,7 @@ pub(super) struct Recording {
 
 impl Prompt {
     fn requires_manual_input(&self) -> bool {
-        matches!(
-            self.cmd,
-            ProjectFkeyCommand | Exit5ed | KillBuffer | DeleteFileQuery | RenameFileQuery
-        )
+        command::requires_manual_input(self.cmd)
     }
 }
 
@@ -76,14 +73,9 @@ impl Editor {
                 .as_ref()
                 .is_some_and(Prompt::requires_manual_input)
             && (self.prompt.is_some()
-                || !matches!(
-                    self.key_command(key, mods),
-                    Some(
-                        KeyboardMacroStartRecording
-                            | KeyboardMacroFinishRecording
-                            | KeyboardMacroReplay
-                    )
-                ))
+                || !self
+                    .key_command(key, mods)
+                    .is_some_and(command::is_macro_command))
         {
             self.recording
                 .events

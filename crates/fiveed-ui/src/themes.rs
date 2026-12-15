@@ -201,15 +201,18 @@ impl Editor {
         Ok(())
     }
     pub(super) fn theme_action(&mut self, cmd: Command) -> io::Result<()> {
-        match cmd {
-            ThemeLister => self.ask(cmd),
-            LoadThemesDefaultFolder => self.default_themes(),
-            LoadThemesHotDirectory => self.folder(&self.build.directory.clone()),
-            ClearAllThemes => {
+        let Some(action) = command::theme_action(cmd) else {
+            return Ok(());
+        };
+        match action {
+            command::ThemeAction::Lister => self.ask(cmd),
+            command::ThemeAction::DefaultFolder => self.default_themes(),
+            command::ThemeAction::HotDirectory => self.folder(&self.build.directory.clone()),
+            command::ThemeAction::Clear => {
                 self.themes.entries.clear();
                 self.themes.watched = None
             }
-            LoadThemeCurrentBuffer => {
+            command::ThemeAction::CurrentBuffer => {
                 let f = self.file();
                 let path = f
                     .doc
@@ -226,7 +229,6 @@ impl Editor {
                     }
                 }
             }
-            _ => unreachable!(),
         }
         Ok(())
     }

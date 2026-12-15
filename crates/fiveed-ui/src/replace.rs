@@ -60,9 +60,12 @@ impl File {
 }
 impl Editor {
     pub(super) fn start_replace(&mut self, cmd: Command) -> io::Result<()> {
+        let Some(kind) = command::replace_kind(cmd) else {
+            return Err(io::Error::other("Not a replace command"));
+        };
         let p = self.active;
         let f = self.file();
-        if f.readonly && cmd != ReplaceInAllBuffers {
+        if f.readonly && kind != command::ReplaceKind::AllBuffers {
             return Err(io::Error::other("Read-only buffer"));
         }
         let b = &f.doc.buffer;
@@ -72,19 +75,23 @@ impl Editor {
                 .filter(|r| !r.is_empty())
                 .ok_or_else(|| io::Error::other("Select some text first"))
         };
-        let range = match cmd {
-            QueryReplaceSelection | ReplaceInRange => selected()?,
-            QueryReplaceIdentifier => f.identifier(p),
-            QueryReplace => v.cursor..b.len(),
-            _ => 0..b.len(),
+        let range = match kind {
+            command::ReplaceKind::Selection | command::ReplaceKind::Range => selected()?,
+            command::ReplaceKind::Identifier => f.identifier(p),
+            command::ReplaceKind::ToEnd => v.cursor..b.len(),
+            command::ReplaceKind::Buffer | command::ReplaceKind::AllBuffers => 0..b.len(),
         };
-        let query = if matches!(cmd, QueryReplaceSelection | QueryReplaceIdentifier) {
-            if range.is_empty() {
-                return Err(io::Error::other("No identifier here"));
+        let query = match kind {
+            command::ReplaceKind::Selection | command::ReplaceKind::Identifier => {
+                if range.is_empty() {
+                    return Err(io::Error::other("No identifier here"));
+                }
+                b.slice(range.clone()).into_owned()
             }
-            b.slice(range.clone()).into_owned()
-        } else {
-            vec![]
+            command::ReplaceKind::ToEnd
+            | command::ReplaceKind::Range
+            | command::ReplaceKind::Buffer
+            | command::ReplaceKind::AllBuffers => vec![],
         };
         self.replace = Some(Replace {
             file: self.panes[p].file,
@@ -107,6 +114,7 @@ impl Editor {
             return;
         }
         let mut from = state.range.start;
+        let kind = command::replace_kind(q.cmd);
         if let Some(replacement) = &state.replacement {
             if mods != 0 {
                 return;
@@ -131,28 +139,32 @@ impl Editor {
                     }
                     state.query = std::mem::take(&mut q.input).into_bytes();
                 }
-                "Return"
+                "Return" => {
                     if matches!(
-                        q.cmd,
-                        ReplaceInAllBuffers | ReplaceInBuffer | ReplaceInRange
-                    ) =>
-                {
-                    let group = EditGroup::next_group();
-                    let mut count = 0;
-                    for f in self.files.iter_mut() {
-                        let range = if q.cmd == ReplaceInAllBuffers {
-                            0..f.doc.buffer.len()
-                        } else if f.id == state.file {
-                            state.range.clone()
-                        } else {
-                            continue;
-                        };
-                        count += f.replace_all(range, &state.query, q.input.as_bytes(), group)
+                        kind,
+                        Some(
+                            command::ReplaceKind::AllBuffers
+                                | command::ReplaceKind::Buffer
+                                | command::ReplaceKind::Range
+                        )
+                    ) {
+                        let group = EditGroup::next_group();
+                        let mut count = 0;
+                        for f in self.files.iter_mut() {
+                            let range = if kind == Some(command::ReplaceKind::AllBuffers) {
+                                0..f.doc.buffer.len()
+                            } else if f.id == state.file {
+                                state.range.clone()
+                            } else {
+                                continue;
+                            };
+                            count += f.replace_all(range, &state.query, q.input.as_bytes(), group)
+                        }
+                        self.message = format!("{count} replacements");
+                        return;
                     }
-                    self.message = format!("{count} replacements");
-                    return;
+                    state.replacement = Some(std::mem::take(&mut q.input));
                 }
-                "Return" => state.replacement = Some(std::mem::take(&mut q.input)),
                 "Backspace" => {
                     q.input.pop();
                 }

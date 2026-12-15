@@ -103,7 +103,7 @@ impl Editor {
     }
 
     pub(super) fn confirm_close(&mut self, q: Prompt) -> io::Result<()> {
-        if q.cmd == DeleteFileQuery {
+        if command::close_confirm(q.cmd) == Some(command::CloseConfirm::Delete) {
             self.files[q.target].doc.delete()?;
         }
         self.kill(q.target, true)

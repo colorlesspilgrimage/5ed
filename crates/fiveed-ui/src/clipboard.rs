@@ -81,7 +81,7 @@ impl Clipboard {
         file: FileId,
         f: &mut File,
         pane: usize,
-        cmd: Command,
+        intent: command::PasteIntent,
         notepad: bool,
         cfg: &Config,
         tab: usize,
@@ -93,14 +93,14 @@ impl Clipboard {
         let chained = self
             .chained(file, f, pane)
             .map(|l| (l.range.clone(), l.index));
-        let index = match (cmd, chained) {
-            (PasteNext | PasteNextAndIndent, Some((range, index))) => {
+        let index = match (intent.kind, chained) {
+            (command::PasteKind::Next, Some((range, index))) => {
                 let index = (index + 1) % self.history.len();
                 f.change(pane, range.clone(), &self.history[index]);
                 f.views[pane].mark = Some(range.start);
                 index
             }
-            (MultiPaste, Some((range, index))) => {
+            (command::PasteKind::Multi, Some((range, index))) => {
                 // Append the next older clip on its own line and select it.
                 let index = (index + 1) % self.history.len();
                 let mut text = vec![b'\n'];
@@ -109,7 +109,8 @@ impl Clipboard {
                 f.views[pane].mark = Some(range.end + 1);
                 index
             }
-            _ => {
+            (command::PasteKind::New, _)
+            | (command::PasteKind::Next | command::PasteKind::Multi, None) => {
                 let range = f.views[pane]
                     .selection()
                     .filter(|_| notepad)
@@ -121,36 +122,47 @@ impl Clipboard {
             }
         };
         // Like the reference editor, only code buffers have indentation rules.
-        if matches!(cmd, PasteAndIndent | PasteNextAndIndent) && f.code {
-            f.indent(pane, AutoIndentRange, cfg, tab)
+        if intent.indents && f.code {
+            f.indent(pane, command::IndentMode::Range, cfg, tab)
         }
         self.remember(file, f, pane, index)
     }
 }
 impl Editor {
     pub(super) fn clipboard_command(&mut self, cmd: Command) -> io::Result<()> {
+        let Some(role) = command::clipboard_role(cmd) else {
+            return Ok(());
+        };
         let p = self.active;
         self.panes[p].scrolled = false;
         let id = self.panes[p].file;
-        match cmd {
-            ClearClipboard => {
+        match role {
+            command::ClipboardRole::Clear => {
                 self.clipboard = Default::default();
                 return Ok(());
             }
-            BeginClipboardCollectionMode => {
+            command::ClipboardRole::Collect => {
                 self.clipboard.collected.clear();
                 self.ask(cmd);
                 return Ok(());
             }
-            _ if self.files[id].readonly => return Err(io::Error::other("Read-only buffer")),
-            _ if self.clipboard.history.is_empty() => return Ok(()),
-            MultiPasteInteractive => self.start_multi_paste(1),
-            MultiPasteInteractiveQuick => self.ask(cmd),
-            _ => self.clipboard.paste(
+            _ => (),
+        }
+        if self.files[id].readonly {
+            return Err(io::Error::other("Read-only buffer"));
+        }
+        if self.clipboard.history.is_empty() {
+            return Ok(());
+        }
+        match role {
+            command::ClipboardRole::Clear | command::ClipboardRole::Collect => (),
+            command::ClipboardRole::MultiInteractive => self.start_multi_paste(1),
+            command::ClipboardRole::MultiInteractiveQuick => self.ask(cmd),
+            command::ClipboardRole::Paste(intent) => self.clipboard.paste(
                 id,
                 &mut self.files[id],
                 p,
-                cmd,
+                intent,
                 self.notepad,
                 &self.build.settings,
                 self.tab,
@@ -223,7 +235,7 @@ impl Editor {
     /// Down change how many clips are pasted, R reverses their order,
     /// Return keeps the text and Escape removes it.
     pub(super) fn clipboard_prompt_input(&mut self, q: Prompt, key: &str, mods: u8) {
-        if q.cmd == BeginClipboardCollectionMode {
+        if command::clipboard_prompt(q.cmd) == Some(command::ClipboardPrompt::Collect) {
             if key != "Escape" {
                 self.prompt = Some(q)
             } else {
@@ -264,15 +276,15 @@ impl Editor {
     }
     /// Footer text while a clipboard mode owns the keyboard.
     pub(super) fn clipboard_bar(&self, q: &Prompt) -> Option<String> {
-        match q.cmd {
-            BeginClipboardCollectionMode => Some(format!(
+        match command::clipboard_prompt(q.cmd) {
+            Some(command::ClipboardPrompt::Collect) => Some(format!(
                 "Collecting clipboard changes   Esc stop   {} collected",
                 self.clipboard.collected.len()
             )),
-            MultiPasteInteractive => Some(
+            Some(command::ClipboardPrompt::Interactive) => Some(
                 "Up/Down condense or expand   R reverse order   Return finish   Esc abort".into(),
             ),
-            _ => None,
+            None => None,
         }
     }
     /// Clips gathered by collection mode, oldest first, as one line each.
@@ -281,9 +293,9 @@ impl Editor {
     }
     /// True while clipboard collection mode records every new selection.
     pub fn collecting_clipboard(&self) -> bool {
-        self.prompt
-            .as_ref()
-            .is_some_and(|q| q.cmd == BeginClipboardCollectionMode)
+        self.prompt.as_ref().is_some_and(|q| {
+            command::clipboard_prompt(q.cmd) == Some(command::ClipboardPrompt::Collect)
+        })
     }
     /// Report a failed desktop clipboard read in the footer.
     pub fn clipboard_error(&mut self, e: &io::Error) {
@@ -301,19 +313,16 @@ impl Editor {
         } else if self.git.as_ref().is_some_and(|g| g.focus) {
             return key == "V" && mods == fiveed_config::CONTROL;
         }
-        match cmd {
-            Some(
-                Paste | PasteAndIndent | PasteNext | PasteNextAndIndent | AgentPaste
-                | ClipboardRecordClip,
-            ) => true,
+        match cmd.map(command::selection_need) {
+            Some(command::SelectionNeed::Always) => true,
             // Extending a paste uses the history as it was, like the
             // reference editor. A new paste reads the desktop first.
-            Some(MultiPaste) => {
+            Some(command::SelectionNeed::IfNotChained) => {
                 let p = self.active;
                 let id = self.panes[p].file;
                 self.clipboard.chained(id, &self.files[id], p).is_none()
             }
-            _ => false,
+            Some(command::SelectionNeed::Never) | None => false,
         }
     }
     pub fn accept_selection(&mut self, text: String) {

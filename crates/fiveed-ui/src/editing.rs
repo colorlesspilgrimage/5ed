@@ -64,27 +64,13 @@ impl File {
             tokens[..i].iter().rev().find(keep).map_or(0, |t| t.at)
         }
     }
-    pub(super) fn seek(&self, cmd: Command, pos: usize) -> usize {
+    pub(super) fn seek(&self, seek: command::BoundarySeek, pos: usize) -> usize {
         let b = &self.doc.buffer;
-        let right = matches!(
-            cmd,
-            MoveRightAlphaNumericBoundary
-                | MoveRightAlphaNumericOrCamelBoundary
-                | MoveRightWhitespaceBoundary
-                | MoveRightWhitespaceOrTokenBoundary
-                | MoveRightTokenBoundary
-                | DeleteAlphaNumericBoundary
-                | SnipeForwardWhitespaceOrTokenBoundary
-        );
-        match cmd {
-            MoveRightTokenBoundary | MoveLeftTokenBoundary => self.token_boundary(pos, right),
-            MoveLeftWhitespaceBoundary | MoveRightWhitespaceBoundary => {
-                boundary(b, pos, right, false, false)
-            }
-            MoveRightWhitespaceOrTokenBoundary
-            | MoveLeftWhitespaceOrTokenBoundary
-            | SnipeForwardWhitespaceOrTokenBoundary
-            | SnipeBackwardWhitespaceOrTokenBoundary => {
+        let right = seek.right;
+        match seek.kind {
+            command::BoundaryKind::Token => self.token_boundary(pos, right),
+            command::BoundaryKind::Whitespace => boundary(b, pos, right, false, false),
+            command::BoundaryKind::WhitespaceOrToken => {
                 let space = boundary(b, pos, right, false, false);
                 let token = self.token_boundary(pos, right);
                 if right {
@@ -93,39 +79,28 @@ impl File {
                     space.max(token)
                 }
             }
-            _ => boundary(
-                b,
-                pos,
-                right,
-                true,
-                matches!(
-                    cmd,
-                    MoveRightAlphaNumericOrCamelBoundary | MoveLeftAlphaNumericOrCamelBoundary
-                ),
-            ),
+            command::BoundaryKind::AlphaNumeric | command::BoundaryKind::AlphaNumericOrCamel => {
+                boundary(b, pos, right, true, seek.camel)
+            }
         }
     }
-    pub(super) fn seek_blank(&mut self, p: usize, cmd: Command) {
+    pub(super) fn seek_blank(&mut self, p: usize, seek: command::BlankLineSeek) {
         let b = &self.doc.buffer;
-        let forward = matches!(
-            cmd,
-            MoveDownToBlankLine | MoveDownToBlankLineEnd | MoveDownToBlankLineSkipWhitespace
-        );
-        let row = blank_row(b, b.row(self.views[p].cursor), forward);
+        let row = blank_row(b, b.row(self.views[p].cursor), seek.forward);
         let line = b.line(row);
-        self.views[p].cursor = match cmd {
-            MoveUpToBlankLine | MoveDownToBlankLine => line.start,
-            MoveUpToBlankLineEnd | MoveDownToBlankLineEnd => line.end,
-            _ => leading(b, line),
+        self.views[p].cursor = match seek.target {
+            command::BlankTarget::LineStart => line.start,
+            command::BlankTarget::LineEnd => line.end,
+            command::BlankTarget::Leading => leading(b, line),
         };
     }
-    pub(super) fn line_edit(&mut self, p: usize, cmd: Command) {
+    pub(super) fn line_edit(&mut self, p: usize, edit: command::LineEdit) {
         let b = &self.doc.buffer;
         let pos = self.views[p].cursor;
         let row = b.row(pos);
         let line = b.line(row);
-        match cmd {
-            DuplicateLine => {
+        match edit {
+            command::LineEdit::Duplicate => {
                 let mut data = b.slice(line.clone()).into_owned();
                 if row + 1 < b.line_count() {
                     data.extend_from_slice(&b.slice(line.end..b.start(row + 1)))
@@ -135,7 +110,7 @@ impl File {
                 self.change(p, line.start..line.start, &data);
                 self.views[p].cursor = pos + data.len();
             }
-            DeleteLine => {
+            command::LineEdit::Delete => {
                 let start = if row + 1 == b.line_count() {
                     b.prev(line.start)
                 } else {
@@ -143,12 +118,8 @@ impl File {
                 };
                 self.change(p, start..b.start(row + 1), b"");
             }
-            MoveLineUp | MoveLineDown => {
-                let Some(first) = (if cmd == MoveLineUp {
-                    row.checked_sub(1)
-                } else {
-                    Some(row)
-                }) else {
+            command::LineEdit::Move { up } => {
+                let Some(first) = (if up { row.checked_sub(1) } else { Some(row) }) else {
                     return;
                 };
                 if first + 1 >= b.line_count() {
@@ -161,17 +132,17 @@ impl File {
                 let between = a.start + bytes.len();
                 bytes.extend_from_slice(&b.slice(a.clone()));
                 self.change(p, a.start..z.end, &bytes);
-                self.views[p].cursor = if cmd == MoveLineUp { a.start } else { between }
+                self.views[p].cursor = if up { a.start } else { between }
             }
-            CommentLine | UncommentLine | CommentLineToggle => {
+            command::LineEdit::Comment { action } => {
                 let at = leading(b, line);
                 let present = b.byte(at) == Some(b'/') && b.byte(at + 1) == Some(b'/');
-                let edit = if present && cmd != CommentLine {
+                let edit = if present && action != command::CommentAction::Add {
                     Edit {
                         range: at..at + 2,
                         text: b"",
                     }
-                } else if !present && cmd != UncommentLine {
+                } else if !present && action != command::CommentAction::Remove {
                     Edit {
                         range: at..at,
                         text: b"//",
@@ -184,7 +155,7 @@ impl File {
                     .edit(&[edit], &mut self.views)
                     .expect("comment range");
             }
-            CleanAllLines | CleanTrailingWhitespace => {
+            command::LineEdit::Clean { all_lines } => {
                 let mut edits = vec![];
                 for row in 0..b.line_count() {
                     let line = b.line(row);
@@ -193,7 +164,7 @@ impl File {
                     {
                         at -= 1
                     }
-                    if at < line.end && (cmd == CleanAllLines || at > line.start) {
+                    if at < line.end && (all_lines || at > line.start) {
                         edits.push(Edit {
                             range: at..line.end,
                             text: b"",
@@ -205,22 +176,19 @@ impl File {
                     .edit(&edits, &mut self.views)
                     .expect("disjoint lines");
             }
-            _ => unreachable!(),
         }
     }
-    pub(super) fn write_code(&mut self, p: usize, cmd: Command, cfg: &Config) {
+    pub(super) fn write_code(&mut self, p: usize, code: command::WriteCode, cfg: &Config) {
         let b = &self.doc.buffer;
         let pos = self.views[p].cursor;
         let nl = self.newline();
-        match cmd {
-            WriteZeroStruct => self.change(p, pos..pos, b" = {};"),
-            WriteSpace => self.change(p, pos..pos, b" "),
-            WriteUnderscore => self.change(p, pos..pos, b"_"),
-            WriteNote | WriteTodo | WriteHack => {
-                let tag = match cmd {
-                    WriteNote => "NOTE",
-                    WriteHack => "HACK",
-                    _ => "TODO",
+        match code {
+            command::WriteCode::Insert(text) => self.change(p, pos..pos, text),
+            command::WriteCode::Tag(tag) => {
+                let tag = match tag {
+                    command::WriteTag::Note => "NOTE",
+                    command::WriteTag::Hack => "HACK",
+                    command::WriteTag::Todo => "TODO",
                 };
                 let name = cfg.string("user_name").unwrap_or("");
                 let label = if name.is_empty() {
@@ -230,7 +198,7 @@ impl File {
                 };
                 self.change(p, pos..pos, label.as_bytes())
             }
-            OpenLongBraces | OpenLongBracesSemicolon | OpenLongBracesBreak => {
+            command::WriteCode::OpenBraces { close } => {
                 let line = b.line(b.row(pos));
                 let prefix = b.slice(line.start..leading(b, line.clone()).min(pos));
                 let mut data = [b"{".as_slice(), nl, &prefix].concat();
@@ -245,21 +213,12 @@ impl File {
                 let cursor = pos + data.len();
                 data.extend_from_slice(nl);
                 data.extend_from_slice(&prefix);
-                data.extend_from_slice(match cmd {
-                    OpenLongBracesSemicolon => b"};",
-                    OpenLongBracesBreak => b"}break;",
-                    _ => b"}",
-                });
+                data.extend_from_slice(close);
                 self.change(p, pos..pos, &data);
                 self.views[p].cursor = cursor;
             }
-            WriteBlock | If0Off | PlaceInScope => {
+            command::WriteCode::Enclose { open, close } => {
                 let range = self.views[p].selection().unwrap_or(pos..pos);
-                let (open, close): (&[u8], &[u8]) = match cmd {
-                    If0Off => (b"#if 0", b"#endif"),
-                    PlaceInScope => (b"{", b"}"),
-                    _ => (b"/* ", b" */"),
-                };
                 let a = b.start(b.row(range.start));
                 let z = b.line(b.row(range.end)).end;
                 self.doc
@@ -280,7 +239,6 @@ impl File {
                     .expect("enclosing lines");
                 self.views[p].cursor = pos + open.len() + nl.len()
             }
-            _ => unreachable!(),
         }
     }
 }

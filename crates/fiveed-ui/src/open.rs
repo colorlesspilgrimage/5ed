@@ -147,7 +147,7 @@ fn slashed(dir: &Path) -> String {
 impl Prompt {
     /// Whether the prompt is drawn as a lister rather than a query bar.
     pub(super) fn lister(&self) -> bool {
-        menus::is_lister(self.cmd) && self.open.as_ref().is_none_or(|o| o.create.is_none())
+        command::lister(self.cmd).is_some() && self.open.as_ref().is_none_or(|o| o.create.is_none())
     }
     /// The folder the prompt asks to create, when it does.
     pub(super) fn folder_query(&self) -> Option<&str> {
@@ -159,10 +159,7 @@ impl Editor {
     /// The field text and listing a new prompt starts with: the working directory for the open
     /// commands, nothing for the others.
     pub(super) fn open_start(&self, cmd: Command) -> (String, Option<Open>) {
-        if !matches!(
-            cmd,
-            InteractiveOpen | InteractiveOpenOrNew | InteractiveNew | OpenInOther
-        ) {
+        if command::open_mode(cmd).is_none() {
             return (String::new(), None);
         }
         let dir = normalize(&self.build.directory);
@@ -176,7 +173,7 @@ impl Editor {
 
     /// The lister for an open prompt: the entries that match, with the loaded buffers marked.
     pub(super) fn open_menu(&self, q: &Prompt) -> Menu {
-        let title = if q.cmd == InteractiveNew {
+        let title = if command::open_mode(q.cmd) == Some(command::OpenMode::New) {
             "New"
         } else {
             "Open"
@@ -285,10 +282,11 @@ impl Editor {
             return Ok(None);
         };
         let key = split(&q.input).1;
+        let mode = command::open_mode(q.cmd);
         // New takes the typed name, unless a folder is selected.
         let chosen = filter(&open.entries, key)
             .get(q.selected)
-            .filter(|e| e.dir || q.cmd != InteractiveNew)
+            .filter(|e| e.dir || mode != Some(command::OpenMode::New))
             .map(|e| (e.name().to_owned(), e.dir));
         if let Some((name, true)) = &chosen {
             return Ok(Some(open.dir.join(name)));
@@ -301,13 +299,13 @@ impl Editor {
             return Ok(None);
         }
         let path = open.dir.join(name);
-        if q.cmd == InteractiveOpen && !path.is_file() {
+        if mode == Some(command::OpenMode::Open) && !path.is_file() {
             return Err(io::Error::other("File does not exist"));
         }
-        if q.cmd == InteractiveNew && path.try_exists()? {
+        if mode == Some(command::OpenMode::New) && path.try_exists()? {
             return Err(io::Error::other("File already exists"));
         }
-        let pane = if q.cmd == OpenInOther {
+        let pane = if mode == Some(command::OpenMode::Other) {
             self.other()?
         } else {
             self.active

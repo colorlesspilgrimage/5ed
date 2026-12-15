@@ -5,6 +5,7 @@ mod build;
 mod chrome;
 mod clipboard;
 mod code;
+mod command;
 mod completion;
 mod cursor;
 mod deck;
@@ -456,9 +457,11 @@ impl Editor {
         if self.reload {
             for f in self.files.iter_mut() {
                 let file = f.id;
-                if self.prompt.as_ref().is_some_and(|q| {
-                    q.target == file && matches!(q.cmd, DeleteFileQuery | RenameFileQuery)
-                }) {
+                if self
+                    .prompt
+                    .as_ref()
+                    .is_some_and(|q| q.target == file && command::file_identity_query(q.cmd))
+                {
                     continue;
                 }
                 if f.reading.is_none()
@@ -498,9 +501,11 @@ impl Editor {
             self.files[file].reading = None;
             // A prompt for a file that changed on disk must not follow it.
             let Ok(read) = result else { continue };
-            if self.prompt.as_ref().is_some_and(|q| {
-                q.target == file && matches!(q.cmd, DeleteFileQuery | RenameFileQuery)
-            }) {
+            if self
+                .prompt
+                .as_ref()
+                .is_some_and(|q| q.target == file && command::file_identity_query(q.cmd))
+            {
                 self.reader.free(read);
                 continue;
             }
@@ -649,15 +654,7 @@ impl Editor {
         }
     }
     fn ask(&mut self, cmd: Command) {
-        if !matches!(
-            cmd,
-            QueryReplace
-                | QueryReplaceSelection
-                | QueryReplaceIdentifier
-                | ReplaceInBuffer
-                | ReplaceInAllBuffers
-                | ReplaceInRange
-        ) {
+        if command::replace_kind(cmd).is_none() {
             self.replace = None;
         }
         let (input, open) = self.open_start(cmd);
@@ -692,20 +689,19 @@ impl Editor {
     }
 
     fn dispatch(&mut self, key: &str, mods: u8, text: Option<&str>) {
-        if !matches!(
-            self.key_command(key, mods),
-            Some(PasteNext | PasteNextAndIndent | MultiPaste)
-        ) {
+        if !self
+            .key_command(key, mods)
+            .is_some_and(command::extends_paste)
+        {
             self.clipboard.reset()
         }
         if self.prompt.is_none() && self.git_input(key, mods, text) {
             return;
         }
         if self.prompt.is_none()
-            && !matches!(
-                self.key_command(key, mods),
-                Some(WordComplete | WordCompleteDropDown)
-            )
+            && !self
+                .key_command(key, mods)
+                .is_some_and(command::keeps_completion)
         {
             self.completion = None
         }
@@ -717,11 +713,11 @@ impl Editor {
                 self.replace_input(q, key, mods, text);
                 return;
             }
-            if matches!(q.cmd, MultiPasteInteractive | BeginClipboardCollectionMode) {
+            if command::clipboard_prompt(q.cmd).is_some() {
                 self.clipboard_prompt_input(q, key, mods);
                 return;
             }
-            if matches!(q.cmd, KillBuffer | DeleteFileQuery) {
+            if command::close_confirm(q.cmd).is_some() {
                 if key == "Y"
                     && mods & !SHIFT == 0
                     && let Err(e) = self.confirm_close(q)
@@ -763,27 +759,21 @@ impl Editor {
                     q.selected = 0
                 }
                 "Down" => {
-                    let count = if matches!(
-                        q.cmd,
-                        ViewJumpListWithLister | WordCompleteDropDown | SnippetLister
-                    ) {
-                        self.choices(&q).len()
-                    } else if q.cmd == ThemeLister {
-                        self.themes.choices(&q.input).count()
-                    } else if matches!(q.cmd, InteractiveSwitchBuffer | InteractiveKillBuffer) {
-                        self.buffer_choices(&q).len()
-                    } else if q.cmd == AgentOpen {
-                        self.agents
+                    let count = match command::lister(q.cmd) {
+                        Some(command::Lister::Choices(_)) => self.choices(&q).len(),
+                        Some(command::Lister::Themes) => self.themes.choices(&q.input).count(),
+                        Some(command::Lister::Buffers(_)) => self.buffer_choices(&q).len(),
+                        Some(command::Lister::Agent) => self
+                            .agents
                             .definitions
                             .iter()
                             .filter(|a| a.name.contains(&q.input))
-                            .count()
-                    } else if q.cmd == ProjectCommandLister {
-                        self.project_commands()
+                            .count(),
+                        Some(command::Lister::ProjectCommand) => self
+                            .project_commands()
                             .filter(|name| name.contains(&q.input))
-                            .count()
-                    } else {
-                        q.matches().count()
+                            .count(),
+                        _ => q.matches().count(),
                     };
                     q.selected = (q.selected + 1).min(count.saturating_sub(1))
                 }
@@ -891,12 +881,8 @@ impl Editor {
         match q.cmd {
             SnippetLister | WordCompleteDropDown => return self.expand(&q),
             ViewJumpListWithLister => return self.pick_jump(&q),
-            ListAllLocations
-            | ListAllLocationsCaseInsensitive
-            | ListAllSubstringLocations
-            | ListAllSubstringLocationsCaseInsensitive
-            | ListAllLocationsOfTypeDefinition => {
-                return self.collect_locations(q.cmd, Some(&q.input));
+            cmd if command::location(cmd).is_some_and(|spec| spec.prompt) => {
+                return self.collect_locations(cmd, Some(&q.input));
             }
             ThemeLister => return self.choose_theme(&q),
             AgentOpen => {
@@ -996,28 +982,18 @@ impl Editor {
                     self.message = "No match".into()
                 }
             }
-            _ => unreachable!(),
+            _ => {
+                return Err(io::Error::other(
+                    "That command does not accept a prompt answer",
+                ));
+            }
         }
         Ok(())
     }
 
     pub fn run(&mut self, cmd: Command) -> io::Result<()> {
         let result = self.execute(cmd);
-        if self.notepad
-            && self.prompt.is_none()
-            && !matches!(
-                cmd,
-                KeyboardMacroReplay
-                    | SelectAll
-                    | SelectPrevScopeAbsolute
-                    | SelectPrevTopMostScope
-                    | SelectNextScopeAbsolute
-                    | SelectNextScopeAfterCurrent
-                    | SelectSurroundingScope
-                    | SelectSurroundingScopeMaximal
-                    | SnippetLister
-            )
-        {
+        if self.notepad && self.prompt.is_none() && !command::notepad_keeps_mark(cmd) {
             self.snap_mark()
         }
         result
@@ -1027,11 +1003,7 @@ impl Editor {
     }
     fn execute(&mut self, cmd: Command) -> io::Result<()> {
         match cmd {
-            ThemeLister
-            | ClearAllThemes
-            | LoadThemesDefaultFolder
-            | LoadThemesHotDirectory
-            | LoadThemeCurrentBuffer => return self.theme_action(cmd),
+            _ if command::theme_action(cmd).is_some() => return self.theme_action(cmd),
             SetModeToNotepadLike | SetModeToOriginal => {
                 self.notepad = cmd == SetModeToNotepadLike;
                 for file in self.files.iter_mut() {
@@ -1069,34 +1041,10 @@ impl Editor {
             AgentClose | AgentScrollPageUp | AgentScrollPageDown | AgentFollowToggle
             | AgentCopyScreen | AgentPaste => return self.agent_command(cmd),
             KillBuffer if self.agent_focused() => return self.agent_command(cmd),
-            _ if self.agent_focused()
-                && !matches!(
-                    cmd,
-                    Exit5ed
-                        | ChangeActivePanel
-                        | ClosePanel
-                        | SwapPanels
-                        | ChangeActivePanelBackwards
-                        | CommandLister
-                        | ProjectCommandLister
-                        | OpenInOther
-                        | InteractiveSwitchBuffer
-                        | QuickSwapBuffer
-                        | BuildInBuildPanel
-                        | GitOpen
-                ) =>
-            {
+            _ if self.agent_focused() && !command::agent_focus_allowed(cmd) => {
                 return Err(io::Error::other("Switch to an editor pane first"));
             }
-            ClearClipboard
-            | BeginClipboardCollectionMode
-            | Paste
-            | PasteAndIndent
-            | PasteNext
-            | PasteNextAndIndent
-            | MultiPaste
-            | MultiPasteInteractive
-            | MultiPasteInteractiveQuick => return self.clipboard_command(cmd),
+            _ if command::clipboard_role(cmd).is_some() => return self.clipboard_command(cmd),
             _ => (),
         }
         let p = self.active;
@@ -1109,22 +1057,12 @@ impl Editor {
         let row = b.row(pos);
         let line = b.line(row);
         match cmd {
-            ViewJumpListWithLister
-            | ListAllLocations
-            | ListAllLocationsCaseInsensitive
-            | ListAllSubstringLocations
-            | ListAllSubstringLocationsCaseInsensitive
-            | ListAllLocationsOfTypeDefinition => self.ask(cmd),
-            ListAllLocationsOfIdentifier
-            | ListAllLocationsOfIdentifierCaseInsensitive
-            | ListAllLocationsOfSelection
-            | ListAllLocationsOfSelectionCaseInsensitive
-            | ListAllLocationsOfTypeDefinitionOfIdentifier
-            | ListAllFunctionsAllBuffers
-            | ListAllFunctionsAllBuffersLister
-            | ListAllFunctionsCurrentBuffer
-            | ListAllFunctionsCurrentBufferLister
-            | JumpToDefinition => self.collect_locations(cmd, None)?,
+            cmd if cmd == ViewJumpListWithLister
+                || command::location(cmd).is_some_and(|spec| spec.prompt) =>
+            {
+                self.ask(cmd)
+            }
+            cmd if command::location(cmd).is_some() => self.collect_locations(cmd, None)?,
             GotoJumpAtCursor | GotoJumpAtCursorSamePanel => {
                 self.jump_at_cursor(cmd == GotoJumpAtCursorSamePanel)?
             }
@@ -1271,14 +1209,9 @@ impl Editor {
             MoveLeft => f.views[p].cursor = b.prev(pos),
             MoveRight => f.views[p].cursor = b.next(pos),
             MoveUp | MoveDown | MoveUp10 | MoveDown10 | MoveDownTextual | PageUp | PageDown => {
-                let n = if matches!(cmd, PageUp | PageDown) {
-                    self.rows.max(1)
-                } else if matches!(cmd, MoveUp10 | MoveDown10) {
-                    10
-                } else {
-                    1
-                };
-                let up = matches!(cmd, MoveUp | MoveUp10 | PageUp);
+                let motion = command::vertical_move(cmd).expect("vertical move");
+                let n = motion.rows(self.rows.max(1));
+                let up = motion.up;
                 let cols = self.panes[p].cols;
                 let wrapping = f.wraps(self.wrap_code, self.wrap_output) && cols > 0;
                 let to = if wrapping || f.indents.is_some() {
@@ -1309,13 +1242,18 @@ impl Editor {
             | MoveLeftTokenBoundary
             | MoveRightTokenBoundary
             | MoveLeftWhitespaceOrTokenBoundary
-            | MoveRightWhitespaceOrTokenBoundary => f.views[p].cursor = f.seek(cmd, pos),
+            | MoveRightWhitespaceOrTokenBoundary => {
+                let seek = command::boundary_seek(cmd).expect("boundary seek");
+                f.views[p].cursor = f.seek(seek, pos)
+            }
             MoveUpToBlankLine
             | MoveUpToBlankLineEnd
             | MoveUpToBlankLineSkipWhitespace
             | MoveDownToBlankLine
             | MoveDownToBlankLineEnd
-            | MoveDownToBlankLineSkipWhitespace => f.seek_blank(p, cmd),
+            | MoveDownToBlankLineSkipWhitespace => {
+                f.seek_blank(p, command::blank_line_seek(cmd).expect("blank line seek"))
+            }
             CenterView => {
                 let shape = self.shape(p);
                 let (line, sub, _) = shape.locate(pos);
@@ -1373,7 +1311,7 @@ impl Editor {
             | SelectNextScopeAbsolute
             | SelectNextScopeAfterCurrent
             | SelectPrevScopeAbsolute
-            | SelectPrevTopMostScope => f.scope(p, cmd),
+            | SelectPrevTopMostScope => f.scope(p, command::scope(cmd).expect("scope selection")),
             _ if f.readonly => self.message = "Read-only buffer".into(),
             SetEolModeFromContents | SetEolModeToLf | SetEolModeToCrlf | SetEolModeToBinary => {
                 let mode = match cmd {
@@ -1390,10 +1328,13 @@ impl Editor {
                 }
                 .into();
             }
-            DeleteCurrentScope => f.scope(p, cmd),
-            AutoIndentLineAtCursor | AutoIndentRange | AutoIndentWholeFile => {
-                f.indent(p, cmd, &self.build.settings, self.tab)
-            }
+            DeleteCurrentScope => f.scope(p, command::scope(cmd).expect("scope deletion")),
+            AutoIndentLineAtCursor | AutoIndentRange | AutoIndentWholeFile => f.indent(
+                p,
+                command::indent_mode(cmd).expect("indent mode"),
+                &self.build.settings,
+                self.tab,
+            ),
             WordComplete | WordCompleteDropDown => self.complete(cmd == WordCompleteDropDown),
             SnippetLister => self.ask(cmd),
             IfReadOnlyGotoPosition | IfReadOnlyGotoPositionSamePanel => self.newline(),
@@ -1423,7 +1364,9 @@ impl Editor {
             | CommentLineToggle
             | UncommentLine
             | CleanAllLines
-            | CleanTrailingWhitespace => f.line_edit(p, cmd),
+            | CleanTrailingWhitespace => {
+                f.line_edit(p, command::line_edit(cmd).expect("line edit"))
+            }
             WriteSpace
             | WriteUnderscore
             | WriteZeroStruct
@@ -1435,20 +1378,27 @@ impl Editor {
             | PlaceInScope
             | OpenLongBraces
             | OpenLongBracesSemicolon
-            | OpenLongBracesBreak => f.write_code(p, cmd, &self.build.settings),
+            | OpenLongBracesBreak => f.write_code(
+                p,
+                command::write_code(cmd).expect("write code"),
+                &self.build.settings,
+            ),
             DeleteAlphaNumericBoundary
             | BackspaceAlphaNumericBoundary
             | SnipeBackwardWhitespaceOrTokenBoundary
             | SnipeForwardWhitespaceOrTokenBoundary => {
-                let to = f.seek(cmd, pos);
-                let range = match cmd {
-                    SnipeBackwardWhitespaceOrTokenBoundary => {
-                        to..pos.min(f.seek(SnipeForwardWhitespaceOrTokenBoundary, to))
+                let to = f.seek(
+                    command::boundary_seek(cmd).expect("boundary delete seek"),
+                    pos,
+                );
+                let range = match command::boundary_delete(cmd).expect("boundary delete") {
+                    command::BoundaryDelete::SnipeBackward => {
+                        to..pos.min(f.seek(command::SNIPE_FORWARD, to))
                     }
-                    SnipeForwardWhitespaceOrTokenBoundary => {
-                        pos.max(f.seek(SnipeBackwardWhitespaceOrTokenBoundary, to))..to
+                    command::BoundaryDelete::SnipeForward => {
+                        pos.max(f.seek(command::SNIPE_BACKWARD, to))..to
                     }
-                    _ => to.min(pos)..to.max(pos),
+                    command::BoundaryDelete::Between => to.min(pos)..to.max(pos),
                 };
                 if !range.is_empty() {
                     f.change(p, range, b"")
