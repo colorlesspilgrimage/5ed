@@ -1,0 +1,110 @@
+startup        first_frame                         691          555    0.80x ms faster
+startup        settled                             764          666    0.87x ms faster
+startup        peak_rss                            120          125    1.04x MB 
+open_large     file_lines                       200780       200780    1.00x lines 
+open_large     file_size                          7033         7033    1.00x KB 
+reload         settled                            1694          428    0.25x ms faster
+open_large     first_frame                         256          151    0.59x ms faster
+open_large     settled                             432          426    0.99x ms 
+open_large     load_frames                           3            3    1.00x frames 
+open_large     load_step_p50                     0.954        3.963    4.15x ms slower
+open_large     load_step_p95                    39.647        4.328    0.11x ms faster
+open_large     load_step_max                    39.647        4.328    0.11x ms faster
+open_large     load_step_total                      42          9.2    0.22x ms faster
+open_large     load_draw_p50                    24.083        25.97    1.08x ms 
+open_large     load_draw_p95                   153.481       78.502    0.51x ms faster
+open_large     load_draw_max                   153.481       78.502    0.51x ms faster
+open_large     load_draw_total                   196.8        124.9    0.63x ms faster
+scroll         scroll_frames                       570           72    0.13x frames 
+scroll         scroll_step_p50                    0.79         0.67    0.85x ms faster
+scroll         scroll_step_p95                   1.611         1.42    0.88x ms faster
+scroll         scroll_step_max                  78.846        2.473    0.03x ms faster
+scroll         scroll_step_total                 599.7         54.6    0.09x ms faster
+scroll         scroll_draw_p50                  16.661       20.011    1.20x ms slower
+scroll         scroll_draw_p95                  22.425       28.591    1.27x ms slower
+scroll         scroll_draw_max                  46.426       33.754    0.73x ms faster
+scroll         scroll_draw_total                9823.9       1500.1    0.15x ms faster
+reload         reload_frames                        77            2    0.03x frames 
+reload         reload_step_p50                   0.744        2.294    3.08x ms slower
+reload         reload_step_p95                   1.442        2.823    1.96x ms slower
+reload         reload_step_max                 138.905        2.823    0.02x ms faster
+reload         reload_step_total                 197.7          5.1    0.03x ms faster
+reload         reload_draw_p50                  16.035        19.42    1.21x ms slower
+reload         reload_draw_p95                   21.84       20.946    0.96x ms 
+reload         reload_draw_max                  24.958       20.946    0.84x ms faster
+reload         reload_draw_total                1277.3         41.4    0.03x ms faster
+search         search_frames                        33           14    0.42x frames 
+search         search_step_p50                   1.088        0.533    0.49x ms faster
+search         search_step_p95                  99.256        3.059    0.03x ms faster
+search         search_step_max                 115.523        3.059    0.03x ms faster
+search         search_step_total                 287.5         14.3    0.05x ms faster
+search         search_draw_p50                   17.72       20.436    1.15x ms slower
+search         search_draw_p95                  22.736       27.487    1.21x ms slower
+search         search_draw_max                  23.456       27.487    1.17x ms slower
+search         search_draw_total                 607.1        290.3    0.48x ms faster
+lister         lister_frames                        25           11    0.44x frames 
+lister         lister_step_p50                   0.797        0.598    0.75x ms faster
+lister         lister_step_p95                   1.504        1.154    0.77x ms faster
+lister         lister_step_max                   2.049        1.154    0.56x ms faster
+lister         lister_step_total                  23.1          7.2    0.31x ms faster
+lister         lister_draw_p50                  19.114       18.579    0.97x ms 
+lister         lister_draw_p95                  26.495       24.746    0.93x ms 
+lister         lister_draw_max                  35.663       24.746    0.69x ms faster
+lister         lister_draw_total                 518.3        210.3    0.41x ms faster
+type           type_frames                          66          151    2.29x frames 
+type           type_step_p50                   118.121        0.768    0.01x ms faster
+type           type_step_p95                   136.373        2.454    0.02x ms faster
+type           type_step_max                   160.588        4.959    0.03x ms faster
+type           type_step_total                  5885.8        177.6    0.03x ms faster
+type           type_draw_p50                    19.059       22.119    1.16x ms slower
+type           type_draw_p95                    26.822       30.032    1.12x ms slower
+type           type_draw_max                        31       42.643    1.38x ms slower
+type           type_draw_total                  1311.3       3434.4    2.62x ms slower
+undo           undo_frames                         122           42    0.34x frames 
+undo           undo_step_p50                     0.876        2.237    2.55x ms slower
+undo           undo_step_p95                     2.509        4.584    1.83x ms slower
+undo           undo_step_max                   163.819        5.969    0.04x ms faster
+undo           undo_step_total                   501.7        103.8    0.21x ms faster
+undo           undo_draw_p50                    18.481       24.004    1.30x ms slower
+undo           undo_draw_p95                    25.134       31.198    1.24x ms slower
+undo           undo_draw_max                    29.955       36.547    1.22x ms slower
+undo           undo_draw_total                  2255.6       1045.8    0.46x ms faster
+open_large     peak_rss                            333          279    0.84x MB 
+idle_files     settled                             228          431    1.89x ms slower
+idle_files     cpu_per_second                        0            1      n/a ms 
+idle_files     peak_rss                            113          119    1.05x MB 
+agent_output   output_size                          20           20    1.00x MB 
+agent_output   time_to_print                      3638         3638    1.00x ms 
+agent_output   settled                             655          431    0.66x ms faster
+agent_output   output_frames                        97          113    1.16x frames 
+agent_output   output_step_p50                   7.548        2.499    0.33x ms faster
+agent_output   output_step_p95                  15.672        6.567    0.42x ms faster
+agent_output   output_step_max                  33.359        6.984    0.21x ms faster
+agent_output   output_step_total                 810.7        371.4    0.46x ms faster
+agent_output   output_draw_p50                  19.256       17.782    0.92x ms 
+agent_output   output_draw_p95                  28.293       21.815    0.77x ms faster
+agent_output   output_draw_max                  34.383       26.514    0.77x ms faster
+agent_output   output_draw_total                1985.1       2030.6    1.02x ms 
+agent_output   peak_rss                            114          118    1.04x MB 
+git_panel      commits                            1500         1500    1.00x commits 
+git_panel      files                              3000         3000    1.00x files 
+git_panel      settled                             111            0    0.00x ms faster
+git_panel      open_frames                           9            4    0.44x frames 
+git_panel      open_step_p50                     0.774        0.856    1.11x ms slower
+git_panel      open_step_p95                     8.055        1.253    0.16x ms faster
+git_panel      open_step_max                     8.055        1.253    0.16x ms faster
+git_panel      open_step_total                    16.6          3.3    0.20x ms faster
+git_panel      open_draw_p50                    22.096       21.556    0.98x ms 
+git_panel      open_draw_p95                    33.093       29.928    0.90x ms 
+git_panel      open_draw_max                    33.093       29.928    0.90x ms 
+git_panel      open_draw_total                   212.5         95.4    0.45x ms faster
+git_panel      browse_frames                        24           19    0.79x frames 
+git_panel      browse_step_p50                   0.905        0.533    0.59x ms faster
+git_panel      browse_step_p95                   9.248        1.033    0.11x ms faster
+git_panel      browse_step_max                  10.463        1.033    0.10x ms faster
+git_panel      browse_step_total                  82.6         10.9    0.13x ms faster
+git_panel      browse_draw_p50                  19.319        21.35    1.11x ms slower
+git_panel      browse_draw_p95                  25.179       32.602    1.29x ms slower
+git_panel      browse_draw_max                  26.266       32.602    1.24x ms slower
+git_panel      browse_draw_total                 463.9        417.4    0.90x ms faster
+git_panel      peak_rss                            113          117    1.04x MB 
