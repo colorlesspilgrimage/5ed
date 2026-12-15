@@ -27,12 +27,9 @@ fn macros_cannot_confirm_file_deletion() {
     e.input("Y", 0, Some("y"));
     e.run(KeyboardMacroFinishRecording).unwrap();
     e.run(KeyboardMacroReplay).unwrap();
-    assert!(matches!(
-        e.query,
-        Some(Query::Confirm {
-            action: command::CloseConfirm::Delete,
-            ..
-        })
-    ));
+    assert_eq!(
+        pending_close_confirm(&e),
+        Some(command::CloseConfirm::Delete)
+    );
     assert!(path.exists());
 }

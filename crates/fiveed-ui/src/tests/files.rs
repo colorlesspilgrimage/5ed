@@ -6,13 +6,13 @@ fn external_change_is_read_off_thread_and_applied_by_poll_index() {
     let path = dir.path().join("a.cpp");
     std::fs::write(&path, "struct A {};\n").unwrap();
     let mut e = editor(b"");
-    e.build.directory = dir.path().into();
+    set_directory(&mut e, dir.path());
     e.open(&path, Some(0)).unwrap();
     settle(&mut e);
-    let id = e.panes[0].file;
-    assert!(e.indexing() || e.files[id].indexed.is_some());
+    let id = pane_file(&e, 0);
+    assert!(e.indexing() || file_indexed_of(&e, id).is_some());
     for _ in 0..500 {
-        if e.files[id].indexed == Some(e.files[id].doc.buffer.revision()) {
+        if file_indexed_of(&e, id) == Some(file_revision_of(&e, id)) {
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(2));
@@ -32,10 +32,10 @@ fn external_change_is_read_off_thread_and_applied_by_poll_index() {
         }
     }
     assert!(applied);
-    assert_eq!(e.files[id].doc.buffer.bytes().as_ref(), b"struct BB {};\n");
-    assert!(!e.reading() && !e.files[id].doc.buffer.is_dirty());
+    assert_eq!(file_bytes_of(&e, id).as_ref(), b"struct BB {};\n");
+    assert!(!e.reading() && !file_dirty_of(&e, id));
     // The reload frame leaves the index snapshot for the next call.
-    assert!(e.files[id].pending.is_none() && e.indexing());
+    assert!(file_pending_of(&e, id).is_none() && e.indexing());
     for _ in 0..500 {
         if !e.indexing() {
             break;
@@ -43,7 +43,7 @@ fn external_change_is_read_off_thread_and_applied_by_poll_index() {
         std::thread::sleep(std::time::Duration::from_millis(2));
         e.poll_index();
     }
-    assert_eq!(e.files[id].syntax.symbols[0].name, b"BB");
+    assert_eq!(first_symbol_of(&e, id), b"BB");
     // A read for a file closed meanwhile is dropped.
     std::fs::write(&path, "struct CCC {};\n").unwrap();
     e.poll();
@@ -70,17 +70,17 @@ fn code_commands_obey_extensions_skip_directory_links_and_keep_dirty_files() {
         std::fs::write(root.join(name), "x").unwrap();
     }
     std::os::unix::fs::symlink(&root, root.join("sub/link")).unwrap();
-    e.session.extensions = ".rs".into();
+    set_extensions(&mut e, ".rs");
     e.run(OpenAllCode).unwrap();
-    assert_eq!(e.files.len(), 3);
-    assert_eq!(e.files[2].label, "test.rs");
-    e.files[2].change(0, 0..1, b"mine");
+    assert_eq!(file_count(&e), 3);
+    assert_eq!(file_label(&e, 2), "test.rs");
+    edit_file(&mut e, 2, 0, 0..1, b"mine");
     e.run(OpenAllCodeRecursive).unwrap();
-    assert_eq!(e.files.len(), 4);
-    assert_eq!(e.files[3].label, "more.rs");
+    assert_eq!(file_count(&e), 4);
+    assert_eq!(file_label(&e, 3), "more.rs");
     e.run(CloseAllCode).unwrap();
-    assert_eq!(e.files.len(), 3);
-    assert_eq!(e.files[2].doc.buffer.bytes().as_ref(), b"mine");
+    assert_eq!(file_count(&e), 3);
+    assert_eq!(file_bytes(&e, 2).as_ref(), b"mine");
 }
 
 #[test]
@@ -88,21 +88,21 @@ fn scratch_save_rename_and_delete_require_a_fresh_target() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let mut e = editor(b"data");
-    e.build.directory = root.into();
+    set_directory(&mut e, root);
     e.run(SaveToQuery).unwrap();
     answer(&mut e, "one");
-    assert_eq!(e.file().doc.path(), Some(root.join("one").as_path()));
-    assert!(e.files[e.scratch].doc.path().is_none());
+    assert_eq!(active_path(&e), Some(root.join("one").as_path()));
+    assert!(file_path_of(&e, scratch_id(&e)).is_none());
     std::fs::write(root.join("taken"), "safe").unwrap();
     e.run(RenameFileQuery).unwrap();
     answer(&mut e, "taken");
     assert_eq!(std::fs::read(root.join("taken")).unwrap(), b"safe");
-    assert_eq!(e.file().label, "one");
-    e.insert(b"new ");
+    assert_eq!(active_label(&e), "one");
+    e.input("", 0, Some("new "));
     e.run(RenameFileQuery).unwrap();
     answer(&mut e, "two.cpp");
     assert!(!root.join("one").exists());
-    assert!(e.file().code);
+    assert!(active_code(&e));
     assert_eq!(std::fs::read(root.join("two.cpp")).unwrap(), b"new data");
     e.run(DeleteFileQuery).unwrap();
     e.input("Y", CONTROL, None);
@@ -120,7 +120,7 @@ fn scratch_save_rename_and_delete_require_a_fresh_target() {
     e.run(DeleteFileQuery).unwrap();
     e.input("Y", 0, None);
     assert!(!root.join("two.cpp").exists());
-    assert_eq!(e.files.len(), 2);
+    assert_eq!(file_count(&e), 2);
 }
 
 #[test]
@@ -174,16 +174,12 @@ fn project_reprint_rewrites_through_the_open_buffer_and_keeps_links() {
     let text = fs::read_to_string(&real).unwrap();
     assert!(text.starts_with("version(2);\nproject_name = \"r\";\n") && !text.contains("dropped"));
     assert!(fs::symlink_metadata(&path).unwrap().is_symlink());
-    let open = e
-        .files
-        .iter()
-        .find(|f| f.doc.path() == Some(&path))
-        .unwrap();
-    assert_eq!(open.doc.buffer.bytes().as_ref(), text.as_bytes());
+    assert_eq!(
+        file_bytes_by_path(&e, &path).unwrap().as_ref(),
+        text.as_bytes()
+    );
     // Commands still run after the rewrite without a reload.
-    let project = e.build.project.as_mut().unwrap();
-    project.approve();
-    assert!(project.command("hi").is_ok());
+    assert!(project_allows_command(&mut e, "hi"));
     // A second rewrite is a no-op and an external edit is never overwritten.
     e.run(ProjectReprint).unwrap();
     assert_eq!(fs::read_to_string(&real).unwrap(), text);

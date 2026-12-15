@@ -28,7 +28,7 @@ fn key_hints_follow_the_open_prompt() {
     e.input("X", 0, Some("kill_buffer"));
     assert_eq!(key_hints(&e).0.len(), 5, "typing keeps the lister hints");
     e.input("Escape", 0, None);
-    assert!(e.query.is_none());
+    assert!(!query_open(&e));
     e.run(Search).unwrap();
     assert_eq!(
         key_hints(&e).0,
@@ -42,7 +42,7 @@ fn key_hints_follow_the_open_prompt() {
 fn key_hints_follow_the_focused_git_panel() {
     let mut e = editor(b"");
     let dir = tempfile::tempdir().unwrap();
-    e.build.directory = dir.path().into();
+    set_directory(&mut e, dir.path());
     e.run(GitOpen).unwrap();
     assert_eq!(
         key_hints(&e),
@@ -58,7 +58,7 @@ fn key_hints_follow_the_focused_git_panel() {
             None
         )
     );
-    stage(e.git.as_mut().unwrap(), false);
+    stage(git_panel_mut(&mut e), false);
     assert_eq!(
         key_hints(&e),
         (
@@ -72,14 +72,14 @@ fn key_hints_follow_the_focused_git_panel() {
             Some("STAGE".to_owned())
         )
     );
-    stage(e.git.as_mut().unwrap(), true);
+    stage(git_panel_mut(&mut e), true);
     assert_eq!(key_hints(&e).1.as_deref(), Some("UNSTAGE"));
-    confirm_prompt(e.git.as_mut().unwrap(), "Drop branch main?");
+    confirm_prompt(git_panel_mut(&mut e), "Drop branch main?");
     let (hints, note) = key_hints(&e);
     assert_eq!(note.as_deref(), Some("Drop branch main?"));
     assert_eq!(hints, [hint("ALT G", "CLOSE", true)]);
     let editor_hints = key_hints(&editor(b""));
     e.input("Comma", CONTROL, None);
-    assert!(!e.git.as_ref().unwrap().focus);
+    assert!(!git_focused(&e));
     assert_eq!(key_hints(&e), editor_hints);
 }

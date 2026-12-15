@@ -3,10 +3,7 @@ use super::*;
 #[test]
 fn replace_in_selection_skips_other_matches_and_undo_is_atomic() {
     let mut e = editor(b"a_a_a_a");
-    e.files[0].views[0] = View {
-        cursor: 1,
-        mark: Some(6),
-    };
+    set_view(&mut e, 1, Some(6));
     e.input("A", CONTROL, None);
     answer(&mut e, "a");
     answer(&mut e, "xy");
@@ -26,7 +23,7 @@ fn incremental_replace_can_skip_delete_adjacent_matches_and_cancel() {
     e.input("Return", 0, None);
     e.input("Escape", 0, None);
     check(&e, b"xx");
-    assert!(e.query.is_none());
+    assert!(!query_open(&e));
 }
 
 #[test]
@@ -34,19 +31,19 @@ fn changed_buffer_cancels_pending_replace() {
     let mut e = editor(b"old old");
     e.input("Q", CONTROL | SHIFT, None);
     answer(&mut e, "new");
-    e.files[0].change(0, 0..7, b"x");
+    edit_file(&mut e, 0, 0, 0..7, b"x");
     e.input("Y", 0, None);
     check(&e, b"x");
-    assert!(e.query.is_none());
+    assert!(!query_open(&e));
 }
 
 #[test]
 fn all_buffers_ignores_readonly_output() {
     let mut e = editor(b"abc abc");
-    e.files[1].doc.buffer = Buffer::new(b"abc".to_vec());
+    set_file_bytes(&mut e, 1, b"abc");
     e.run(ReplaceInAllBuffers).unwrap();
     answer(&mut e, "abc");
     answer(&mut e, "z");
     check(&e, b"z z");
-    assert_eq!(e.files[1].doc.buffer.bytes().as_ref(), b"abc")
+    assert_eq!(file_bytes(&e, 1).as_ref(), b"abc")
 }

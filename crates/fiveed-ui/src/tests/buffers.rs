@@ -32,11 +32,11 @@ fn invalid_bytes_survive_the_utf8_desktop_roundtrip() {
 #[test]
 fn dirty_close_requires_consent_and_updates_both_panes_and_jumps() {
     let mut e = editor(b"");
-    let a = e.files.push(File::new(Document::scratch(), "a", false));
-    let b = e.files.push(File::new(Document::scratch(), "b", false));
+    let a = add_file(&mut e, "a", b"");
+    let b = add_file(&mut e, "b", b"");
     e.show(0, a);
     e.show(1, b);
-    e.session.jumps = vec![(a, 0), (b, 0)];
+    set_jumps(&mut e, vec![(a, 0), (b, 0)]);
     e.input("Z", 0, Some("z"));
     e.input("K", CONTROL | SHIFT, None);
     e.input("N", 0, None);
@@ -44,56 +44,50 @@ fn dirty_close_requires_consent_and_updates_both_panes_and_jumps() {
     e.input("K", CONTROL, None);
     answer(&mut e, "a");
     e.input("Y", 0, None);
-    assert_eq!(e.files.len(), 3);
-    assert_eq!(e.file().label, "*scratch*");
-    assert_eq!(e.files[e.panes[1].file].label, "b");
-    assert_eq!(e.session.jumps, [(b, 0)]);
+    assert_eq!(file_count(&e), 3);
+    assert_eq!(active_label(&e), "*scratch*");
+    assert_eq!(file_label_of(&e, pane_file(&e, 1)), "b");
+    assert_eq!(jumps(&e), [(b, 0)]);
 }
 
 #[test]
 fn quick_swap_is_per_pane_and_preserves_positions() {
     let mut e = editor(b"some text");
     e.input("End", 0, None);
-    e.files.push(File::new(Document::scratch(), "test", false));
+    add_file(&mut e, "test", b"");
     e.input("I", CONTROL, None);
     answer(&mut e, "TEST");
-    assert_eq!(e.file().label, "test");
+    assert_eq!(active_label(&e), "test");
     e.input("BackwardSlash", ALT, None);
     assert_eq!(cursor(&e), 9);
     e.input("BackwardSlash", ALT, None);
-    assert_eq!(e.file().label, "test");
+    assert_eq!(active_label(&e), "test");
 }
 
 #[test]
 fn closing_pending_syntax_job_does_not_retarget_it() {
     let mut e = editor(b"");
     for name in ["a", "b"] {
-        let mut f = File::new(Document::scratch(), name, false);
-        f.code = true;
-        f.doc.buffer = Buffer::new(format!("struct {name} {{}};").into_bytes());
-        e.files.push(f);
+        add_code_file(&mut e, name, format!("struct {name} {{}};").as_bytes());
     }
     e.poll();
-    let first = e.files[2].id;
+    let first = file_id(&e, 2);
     e.kill(first, false).unwrap();
     for _ in 0..100 {
         e.poll();
-        if e.files[2].indexed.is_some() {
+        if file_indexed_of(&e, file_id(&e, 2)).is_some() {
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(2))
     }
-    assert_eq!(e.files[2].syntax.symbols[0].name, b"b")
+    assert_eq!(first_symbol_of(&e, file_id(&e, 2)), b"b")
 }
 
 #[test]
 fn background_index_drains_without_waiting_for_file_checks_or_redrawing() {
     let mut e = editor(b"");
     for i in 0..24 {
-        let mut f = File::new(Document::scratch(), "code", false);
-        f.doc.buffer = Buffer::new(format!("struct Item{i} {{}};").into_bytes());
-        f.code = true;
-        e.files.push(f);
+        add_code_file(&mut e, "code", format!("struct Item{i} {{}};").as_bytes());
     }
     assert!(!e.poll());
     assert!(e.indexing());
@@ -105,11 +99,6 @@ fn background_index_drains_without_waiting_for_file_checks_or_redrawing() {
         assert!(!e.poll_index());
     }
     assert!(!e.indexing());
-    assert!(
-        e.files
-            .iter()
-            .skip(2)
-            .all(|f| f.indexed == Some(f.doc.buffer.revision()))
-    );
-    assert_eq!(e.files[25].syntax.symbols[0].name, b"Item23");
+    assert!(all_extra_files_indexed(&e));
+    assert_eq!(first_symbol_of(&e, file_id(&e, 25)), b"Item23");
 }
