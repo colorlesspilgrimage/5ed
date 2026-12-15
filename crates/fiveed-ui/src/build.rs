@@ -1,5 +1,5 @@
 use super::*;
-use fiveed_project::{Build, Diagnostic, Job, Project};
+use fiveed_project::{Build, Diagnostic, Job, Project, Severity};
 use std::path::PathBuf;
 
 pub(super) struct Builds {
@@ -10,6 +10,8 @@ pub(super) struct Builds {
     pub output: Option<usize>,
     pub visible: bool,
     pub status: String,
+    /// `Severity::Error` diagnostics parsed from the current/last build.
+    pub errors: usize,
     pub directory: PathBuf,
     pub shell_out: Option<String>,
     pub previous_shell: Option<Build>,
@@ -29,6 +31,7 @@ impl Builds {
             output: None,
             visible: false,
             status: String::new(),
+            errors: 0,
             directory: std::env::current_dir().unwrap_or_default(),
             shell_out: None,
             previous_shell: None,
@@ -192,6 +195,7 @@ impl Editor {
         self.build.job = Some(job);
         self.build.root = spec.root.clone();
         self.build.status = "RUNNING".into();
+        self.build.errors = 0;
         self.build.visible = spec.footer;
         self.build.output = Some(id);
         self.jump_list = Some(id);
@@ -245,13 +249,18 @@ impl Editor {
         }
         let end = b.line_count() - usize::from(self.build.job.is_some());
         let mut diagnostics = vec![];
+        let mut errors = 0;
         for row in self.build.scanned..end {
             let bytes = b.slice(b.line(row));
             if let Some(mut d) = Diagnostic::parse(&String::from_utf8_lossy(&bytes)) {
+                if d.severity == Severity::Error {
+                    errors += 1
+                }
                 d.path = self.build.root.join(d.path);
                 diagnostics.push((row, d))
             }
         }
+        self.build.errors += errors;
         let id = self.build.output.unwrap();
         for (row, diagnostic) in diagnostics {
             let hit = navigation::Hit::diagnostic(row, diagnostic, &mut self.files, self.tab);
@@ -266,6 +275,50 @@ impl Editor {
 mod lifecycle {
     use super::*;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn build_errors_count_diagnostics_and_reset() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut e = Editor::new(
+            &Config::default(),
+            Bindings::default(),
+            Config::default(),
+            "",
+        );
+        let script = "printf 'a.c:1:1: error: one\\nb.c:2:3: warning: w\\nc.c:3:4: error: two\\n'";
+        e.start(Build::shell(dir.path(), script, "*out*")).unwrap();
+        assert_eq!(e.build.errors, 0);
+        let start = Instant::now();
+        while e.building() {
+            e.poll_build();
+            assert!(start.elapsed() < Duration::from_secs(3));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(e.build.errors, 2);
+        e.start(Build::shell(
+            dir.path(),
+            "printf 'a.c:1:1: error: one\\n'",
+            "*out*",
+        ))
+        .unwrap();
+        assert_eq!(e.build.errors, 0, "a new build resets the count");
+        let start = Instant::now();
+        while e.building() {
+            e.poll_build();
+            assert!(start.elapsed() < Duration::from_secs(3));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(e.build.errors, 1, "the count does not accumulate");
+        e.start(Build::shell(dir.path(), "printf clean", "*out*"))
+            .unwrap();
+        let start = Instant::now();
+        while e.building() {
+            e.poll_build();
+            assert!(start.elapsed() < Duration::from_secs(3));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(e.build.errors, 0);
+    }
 
     #[test]
     fn a_new_command_stops_the_running_one() {

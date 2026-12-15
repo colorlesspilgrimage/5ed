@@ -342,6 +342,21 @@ impl Editor {
             text_in_bar(r, bar, left, &position, ink);
             max_x = left - pad;
         }
+        if self.build.errors > 0 {
+            let n = self.build.errors;
+            let errors = format!("{} ERROR{}", n, if n == 1 { "" } else { "S" });
+            let left = max_x - pad - r.measure(&errors, true);
+            if left > x + pad {
+                text_in_bar(
+                    r,
+                    bar,
+                    left,
+                    &errors,
+                    self.ink("defcolor_special_character", 0xffff0000),
+                );
+                max_x = left - pad;
+            }
+        }
         if self.agents.follow {
             segment(r, &mut x, max_x, "FOLLOW", green, 0, green);
         }
