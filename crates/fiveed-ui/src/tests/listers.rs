@@ -95,10 +95,11 @@ fn compiler_jump_follows_inserted_text_and_ignores_notes() {
 
 #[test]
 fn listers_show_keycaps_matches_and_counts() {
-    use menus::{keycap_text, matched_runs};
-    assert_eq!(keycap_text("K", CONTROL | SHIFT), "CTRL SHIFT K");
-    assert_eq!(keycap_text("Comma", CONTROL), "CTRL ,");
-    assert_eq!(keycap_text("Backspace", 0), "BKSP");
+    use crate::chrome::keycap;
+    use menus::matched_runs;
+    assert_eq!(keycap("K", CONTROL | SHIFT), "CTRL SHIFT K");
+    assert_eq!(keycap("Comma", CONTROL), "CTRL ,");
+    assert_eq!(keycap("Backspace", 0), "BKSP");
     assert_eq!(
         matched_runs("list_all_buffers", "all*buf"),
         [

@@ -1,0 +1,141 @@
+//! The resolved theme palette: every draw path reads named fields instead of
+//! resolving `defcolor_*` keys (and their fallbacks) in place.
+use super::Editor;
+use fiveed_config::{Config, Value};
+
+const DEFAULT_BACK: u32 = 0xff0d1215;
+const DEFAULT_BAR: u32 = 0xff151d21;
+const DEFAULT_MARGIN: u32 = 0xff2a373c;
+const DEFAULT_HOVER: u32 = 0xff43575b;
+const DEFAULT_INK: u32 = 0xffd6e8e3;
+const DEFAULT_DIM: u32 = 0xff71868c;
+const DEFAULT_ACCENT: u32 = 0xffffb454;
+const DEFAULT_POP: u32 = 0xff62e5b2;
+const DEFAULT_POP2: u32 = 0xffb3c4c4;
+const DEFAULT_COMMENT: u32 = 0xff839c9f;
+const DEFAULT_STRING: u32 = 0xff9be5b1;
+const DEFAULT_SPECIAL: u32 = 0xffff8482;
+const DEFAULT_SELECT: u32 = 0xff245447;
+
+/// Every theme colour used by the interface, resolved once per frame.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Palette {
+    pub back: u32,
+    pub bar: u32,
+    pub margin: u32,
+    pub hover: u32,
+    pub ink: u32,
+    pub dim: u32,
+    pub selected_ink: u32,
+    pub accent: u32,
+    pub cursor: u32,
+    pub mark: u32,
+    pub at_cursor: u32,
+    pub pop: u32,
+    pub pop2: u32,
+    pub comment: u32,
+    pub str_constant: u32,
+    pub keyword: u32,
+    pub int_constant: u32,
+    pub float_constant: u32,
+    pub preproc: u32,
+    pub special: u32,
+    pub ghost: u32,
+    pub cursor_line: u32,
+    pub select: u32,
+    pub list_active: [u32; 2],
+    pub list_item: [u32; 2],
+    back_cycle: Vec<Option<u32>>,
+    text_cycle: Vec<Option<u32>>,
+}
+
+fn color(theme: &Config, key: &str, slot: usize, default: u32) -> u32 {
+    theme.color(key, slot).unwrap_or(default)
+}
+
+/// Resolve a cycling theme colour (a scalar, named reference or list) for every slot.
+fn cycle(theme: &Config, key: &str) -> Vec<Option<u32>> {
+    let len = match theme.get(key) {
+        Some(Value::List(entries)) => entries.len(),
+        Some(_) => 1,
+        None => 0,
+    };
+    (0..len).map(|slot| theme.color(key, slot)).collect()
+}
+
+fn cycle_at(cycle: &[Option<u32>], slot: usize) -> Option<u32> {
+    if cycle.is_empty() {
+        return None;
+    }
+    cycle.get(slot % cycle.len()).copied().flatten()
+}
+
+impl Palette {
+    pub(super) fn resolve(theme: &Config) -> Self {
+        let back = color(theme, "defcolor_back", 0, DEFAULT_BACK);
+        let bar = color(theme, "defcolor_bar", 0, DEFAULT_BAR);
+        let margin = color(theme, "defcolor_margin", 0, DEFAULT_MARGIN);
+        let ink = color(theme, "defcolor_text_default", 0, DEFAULT_INK);
+        let dim = color(theme, "defcolor_line_numbers_text", 0, DEFAULT_DIM);
+        let accent = color(theme, "defcolor_base", 0, DEFAULT_ACCENT);
+        let select = color(theme, "defcolor_highlight", 0, DEFAULT_SELECT);
+        Self {
+            back,
+            bar,
+            margin,
+            hover: color(theme, "defcolor_margin_hover", 0, DEFAULT_HOVER),
+            ink,
+            dim,
+            selected_ink: color(theme, "defcolor_at_highlight", 0, ink),
+            accent,
+            cursor: color(theme, "defcolor_cursor", 0, accent),
+            mark: color(theme, "defcolor_mark", 0, accent),
+            at_cursor: color(theme, "defcolor_at_cursor", 0, back),
+            pop: color(theme, "defcolor_pop1", 0, DEFAULT_POP),
+            pop2: color(theme, "defcolor_pop2", 0, DEFAULT_POP2),
+            comment: color(theme, "defcolor_comment", 0, DEFAULT_COMMENT),
+            str_constant: color(theme, "defcolor_str_constant", 0, DEFAULT_STRING),
+            keyword: color(theme, "defcolor_keyword", 0, ink),
+            int_constant: color(theme, "defcolor_int_constant", 0, ink),
+            float_constant: color(theme, "defcolor_float_constant", 0, ink),
+            preproc: color(theme, "defcolor_preproc", 0, ink),
+            special: color(theme, "defcolor_special_character", 0, DEFAULT_SPECIAL),
+            ghost: color(theme, "defcolor_ghost_character", 0, dim),
+            cursor_line: color(theme, "defcolor_highlight_cursor_line", 0, bar),
+            select,
+            list_active: [
+                color(theme, "defcolor_list_item_active", 0, select),
+                color(theme, "defcolor_list_item_active", 1, select),
+            ],
+            list_item: [
+                color(theme, "defcolor_list_item", 0, back),
+                color(theme, "defcolor_list_item", 1, back),
+            ],
+            back_cycle: cycle(theme, "defcolor_back_cycle"),
+            text_cycle: cycle(theme, "defcolor_text_cycle"),
+        }
+    }
+
+    pub(super) fn back_cycle(&self, slot: usize) -> Option<u32> {
+        cycle_at(&self.back_cycle, slot)
+    }
+
+    pub(super) fn text_cycle(&self, slot: usize) -> Option<u32> {
+        cycle_at(&self.text_cycle, slot)
+    }
+}
+
+impl Editor {
+    pub(super) fn palette(&self) -> Palette {
+        Palette::resolve(&self.theme)
+    }
+
+    /// A `style_*` setting, with the build config as fallback, clamped to `max`.
+    pub(super) fn style(&self, name: &str, default: u32, max: u32) -> u32 {
+        self.theme
+            .number(&format!("style_{name}"))
+            .or_else(|| self.build.settings.number(name))
+            .unwrap_or(default)
+            .min(max)
+    }
+}

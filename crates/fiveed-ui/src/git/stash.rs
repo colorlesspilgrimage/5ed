@@ -2,9 +2,6 @@
 use super::{Key, Panel};
 use fiveed_git::{Action, Item};
 
-pub(super) const HELP: &str = "STASH
-Space  Apply     g  Pop     d  Drop";
-
 impl Panel {
     pub(super) fn stash_key(&mut self, key: &str, mods: u8, item: Option<Item>) -> Key {
         if mods != 0 {

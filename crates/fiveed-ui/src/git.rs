@@ -8,6 +8,7 @@ mod files;
 mod menu;
 mod stash;
 use super::Editor;
+use crate::chrome;
 use fiveed_config::{ALT, CONTROL, SHIFT};
 use fiveed_git::{
     Action, Item, LISTS, Preview, Snapshot, TABS, Task, ops::OpAction, refresh_graph,
@@ -310,7 +311,7 @@ impl Panel {
         GitHints {
             keys: table
                 .iter()
-                .map(|&(key, label, right)| (super::hints::keycap(key, 0), label, right))
+                .map(|&(key, label, right)| (chrome::keycap(key, 0), label, right))
                 .collect(),
             note,
             close: None,
