@@ -102,11 +102,15 @@ impl Editor {
         Ok(())
     }
 
-    pub(super) fn confirm_close(&mut self, q: Prompt) -> io::Result<()> {
-        if command::close_confirm(q.cmd) == Some(command::CloseConfirm::Delete) {
-            self.files[q.target].doc.delete()?;
+    pub(super) fn confirm_close(
+        &mut self,
+        target: FileId,
+        action: command::CloseConfirm,
+    ) -> io::Result<()> {
+        if action == command::CloseConfirm::Delete {
+            self.files[target].doc.delete()?;
         }
-        self.kill(q.target, true)
+        self.kill(target, true)
     }
 
     pub(super) fn save_as(&mut self, id: FileId, name: &str, rename: bool) -> io::Result<()> {

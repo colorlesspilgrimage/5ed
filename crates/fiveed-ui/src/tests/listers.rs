@@ -121,14 +121,14 @@ fn listers_show_keycaps_matches_and_counts() {
     let mut e = editor(b"");
     e.run(CommandLister).unwrap();
     e.input("X", 0, Some("kill_buffer"));
-    let menu = e.menu(e.prompt.as_ref().unwrap()).unwrap();
+    let menu = e.menu(e.query.as_ref().unwrap()).unwrap();
     assert_eq!(menu.total, Some(COMMANDS.len()));
     let row = menu.rows.iter().find(|r| r.text == "kill_buffer").unwrap();
     assert_eq!(row.key, "CTRL SHIFT K");
     assert!(!row.status.is_empty());
     e.input("Escape", 0, None);
     e.run(Search).unwrap();
-    assert!(e.menu(e.prompt.as_ref().unwrap()).is_none());
+    assert!(e.menu(e.query.as_ref().unwrap()).is_none());
 }
 
 /// A directory with folders `alpha` (holding `inner.txt`) and `beta`, `.hidden`, and files.
@@ -162,7 +162,7 @@ fn lister(dir: &Path, cmd: Command) -> Editor {
 
 /// The input, the names of the rows and the statuses that are not empty.
 fn rows(e: &Editor) -> Vec<String> {
-    let q = e.prompt.as_ref().unwrap();
+    let q = e.query.as_ref().unwrap();
     let menu = e.menu(q).unwrap();
     menu.rows
         .iter()
@@ -177,7 +177,7 @@ fn rows(e: &Editor) -> Vec<String> {
 }
 
 fn field(e: &Editor) -> &str {
-    &e.prompt.as_ref().unwrap().input
+    e.query.as_ref().unwrap().text()
 }
 
 fn typed(e: &mut Editor, text: &str) {
@@ -213,13 +213,13 @@ fn open_lister_lists_folders_first_and_hidden_last_with_loaded_status() {
             ".dot"
         ]
     );
-    let menu = e.menu(e.prompt.as_ref().unwrap()).unwrap();
+    let menu = e.menu(e.query.as_ref().unwrap()).unwrap();
     assert_eq!((menu.title, menu.total), ("Open", Some(10)));
     e.input("Escape", 0, None);
     e.insert(b"x");
     e.run(InteractiveNew).unwrap();
     assert!(rows(&e).contains(&"a.txt [LOADED *]".to_string()));
-    assert_eq!(e.menu(e.prompt.as_ref().unwrap()).unwrap().title, "New");
+    assert_eq!(e.menu(e.query.as_ref().unwrap()).unwrap().title, "New");
 }
 
 #[test]
@@ -259,11 +259,11 @@ fn open_lister_selection_stays_inside_the_filtered_rows() {
     for _ in 0..5 {
         e.input("Down", 0, None);
     }
-    assert_eq!(e.prompt.as_ref().unwrap().selected, 2);
+    assert_eq!(e.query.as_ref().unwrap().selected(), 2);
     e.input("Up", 0, None);
-    assert_eq!(e.prompt.as_ref().unwrap().selected, 1);
+    assert_eq!(e.query.as_ref().unwrap().selected(), 1);
     typed(&mut e, "z");
-    assert_eq!(e.prompt.as_ref().unwrap().selected, 0);
+    assert_eq!(e.query.as_ref().unwrap().selected(), 0);
 }
 
 #[test]
@@ -382,7 +382,7 @@ fn open_lister_return_opens_the_selected_file_or_the_typed_name() {
     let mut e = lister(root, InteractiveOpenOrNew);
     typed(&mut e, "a.t");
     e.input("Return", 0, None);
-    assert!(e.prompt.is_none());
+    assert!(e.query.is_none());
     assert_eq!(e.file().doc.path(), Some(root.join("a.txt").as_path()));
     // Tab opens too, and a name nothing matches is a new file.
     e.run(InteractiveOpenOrNew).unwrap();
@@ -406,7 +406,7 @@ fn open_lister_open_requires_an_existing_file_and_new_takes_the_typed_name() {
     let mut e = lister(root, InteractiveOpen);
     typed(&mut e, "nothing");
     e.input("Return", 0, None);
-    assert!(e.prompt.is_none());
+    assert!(e.query.is_none());
     assert_eq!(e.message, "File does not exist");
     e.run(InteractiveOpen).unwrap();
     typed(&mut e, "b.");
@@ -431,7 +431,7 @@ fn open_lister_open_requires_an_existing_file_and_new_takes_the_typed_name() {
     e.run(InteractiveNew).unwrap();
     e.input("Return", 0, None);
     assert_eq!(field(&e), slashed(&root.join("alpha")));
-    assert!(e.prompt.is_some());
+    assert!(e.query.is_some());
 }
 
 #[test]
@@ -455,14 +455,14 @@ fn open_lister_offers_to_create_a_missing_folder() {
     let root = dir.path();
     let mut e = lister(root, InteractiveOpenOrNew);
     typed(&mut e, "made/");
-    let q = e.prompt.as_ref().unwrap();
+    let q = e.query.as_ref().unwrap();
     assert!(e.menu(q).is_none(), "the question is a query bar");
     assert_eq!(e.query_text(q).0, "Create the folder made?");
     assert!(!root.join("made").exists());
     // Anything but Y goes back to the lister as it was.
     e.input("N", 0, None);
     assert_eq!(field(&e), format!("{}/made", root.display()));
-    assert!(e.menu(e.prompt.as_ref().unwrap()).is_some());
+    assert!(e.menu(e.query.as_ref().unwrap()).is_some());
     assert!(!root.join("made").exists());
     typed(&mut e, "/");
     e.input("Y", SHIFT, Some("Y"));
@@ -470,5 +470,5 @@ fn open_lister_offers_to_create_a_missing_folder() {
     assert_eq!(field(&e), slashed(&root.join("made")));
     assert_eq!(e.build.directory, root.join("made"));
     assert!(rows(&e).is_empty());
-    assert!(e.menu(e.prompt.as_ref().unwrap()).is_some());
+    assert!(e.menu(e.query.as_ref().unwrap()).is_some());
 }

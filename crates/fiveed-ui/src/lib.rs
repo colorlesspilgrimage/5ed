@@ -22,6 +22,7 @@ mod metrics;
 mod navigation;
 mod open;
 mod palette;
+mod query;
 mod reader;
 mod replace;
 mod themes;
@@ -31,6 +32,7 @@ use Command::*;
 use fiveed_config::{Bindings, COMMANDS, Command, Config, SHIFT};
 use fiveed_core::{Buffer, Document, Edit, Endings, View};
 use fiveed_syntax::index::{Index, Snapshot, Worker};
+use query::{Choice, ChoiceAction, CommandQuery, Query};
 use std::{
     collections::HashMap,
     io,
@@ -259,19 +261,6 @@ struct Pane {
     cols: usize,
 }
 
-struct Prompt {
-    target: FileId,
-    cmd: Command,
-    input: String,
-    selected: usize,
-    /// The listing of an open prompt.
-    open: Option<open::Open>,
-}
-impl Prompt {
-    fn matches(&self) -> impl Iterator<Item = &'static fiveed_config::Entry> + '_ {
-        COMMANDS.iter().filter(|c| c.name.contains(&self.input))
-    }
-}
 pub struct Editor {
     recording: macros::Recording,
     completion: Option<completion::Completion>,
@@ -295,8 +284,7 @@ pub struct Editor {
     layout: layout::Layout,
     panes: Vec<Pane>,
     active: usize,
-    prompt: Option<Prompt>,
-    replace: Option<replace::Replace>,
+    query: Option<Query>,
     bindings: Bindings,
     theme: Config,
     themes: themes::Themes,
@@ -370,8 +358,7 @@ impl Editor {
                 },
             ],
             active: 0,
-            prompt: None,
-            replace: None,
+            query: None,
             bindings,
             theme,
             themes: Default::default(),
@@ -458,9 +445,9 @@ impl Editor {
             for f in self.files.iter_mut() {
                 let file = f.id;
                 if self
-                    .prompt
+                    .query
                     .as_ref()
-                    .is_some_and(|q| q.target == file && command::file_identity_query(q.cmd))
+                    .is_some_and(|q| q.file_identity_target() == Some(file))
                 {
                     continue;
                 }
@@ -502,9 +489,9 @@ impl Editor {
             // A prompt for a file that changed on disk must not follow it.
             let Ok(read) = result else { continue };
             if self
-                .prompt
+                .query
                 .as_ref()
-                .is_some_and(|q| q.target == file && command::file_identity_query(q.cmd))
+                .is_some_and(|q| q.file_identity_target() == Some(file))
             {
                 self.reader.free(read);
                 continue;
@@ -654,17 +641,17 @@ impl Editor {
         }
     }
     fn ask(&mut self, cmd: Command) {
-        if command::replace_kind(cmd).is_none() {
-            self.replace = None;
-        }
-        let (input, open) = self.open_start(cmd);
-        self.prompt = Some(Prompt {
-            target: self.panes[self.active].file,
-            cmd,
-            input,
-            selected: 0,
-            open,
-        })
+        let target = self.panes[self.active].file;
+        let query = if command::open_mode(cmd).is_some() {
+            Query::Open(open::Open::start(cmd, &self.build.directory))
+        } else if let Some(action) = command::close_confirm(cmd) {
+            Query::Confirm { target, action }
+        } else if command::clipboard_prompt(cmd) == Some(command::ClipboardPrompt::Collect) {
+            Query::CollectClips
+        } else {
+            Query::Command(CommandQuery::new(target, cmd))
+        };
+        self.query = Some(query);
     }
     fn insert(&mut self, text: &[u8]) {
         let p = self.active;
@@ -695,10 +682,10 @@ impl Editor {
         {
             self.clipboard.reset()
         }
-        if self.prompt.is_none() && self.git_input(key, mods, text) {
+        if self.query.is_none() && self.git_input(key, mods, text) {
             return;
         }
-        if self.prompt.is_none()
+        if self.query.is_none()
             && !self
                 .key_command(key, mods)
                 .is_some_and(command::keeps_completion)
@@ -708,84 +695,12 @@ impl Editor {
         self.end_drag();
         self.panes[self.active].scrolled = false;
         self.message.clear();
-        if let Some(mut q) = self.prompt.take() {
-            if self.replace.is_some() {
-                self.replace_input(q, key, mods, text);
-                return;
+        if let Some(q) = self.query.take() {
+            match q.key(self, key, mods, text) {
+                Ok(Some(next)) => self.query = Some(next),
+                Ok(None) => {}
+                Err(e) => self.message = e.to_string(),
             }
-            if command::clipboard_prompt(q.cmd).is_some() {
-                self.clipboard_prompt_input(q, key, mods);
-                return;
-            }
-            if command::close_confirm(q.cmd).is_some() {
-                if key == "Y"
-                    && mods & !SHIFT == 0
-                    && let Err(e) = self.confirm_close(q)
-                {
-                    self.message = e.to_string()
-                }
-                return;
-            }
-            if q.open.is_some() {
-                self.open_input(q, key, mods, text);
-                return;
-            }
-            if q.cmd == ProjectFkeyCommand {
-                let allow = key == "Y" && mods & !SHIFT == 0;
-                if let Err(e) = self.confirm(allow) {
-                    self.message = e.to_string();
-                }
-                return;
-            }
-            match key {
-                "V" if mods == fiveed_config::CONTROL => {
-                    q.input
-                        .push_str(&String::from_utf8_lossy(self.clipboard.top()));
-                    q.selected = 0;
-                }
-                "Escape" => return,
-                "Return" => {
-                    let reset = q.cmd != CommandLister;
-                    if let Err(e) = self.answer(q) {
-                        self.message = e.to_string();
-                    }
-                    if reset && self.notepad && self.prompt.is_none() {
-                        self.snap_mark()
-                    }
-                    return;
-                }
-                "Backspace" => {
-                    q.input.pop();
-                    q.selected = 0
-                }
-                "Down" => {
-                    let count = match command::lister(q.cmd) {
-                        Some(command::Lister::Choices(_)) => self.choices(&q).len(),
-                        Some(command::Lister::Themes) => self.themes.choices(&q.input).count(),
-                        Some(command::Lister::Buffers(_)) => self.buffer_choices(&q).len(),
-                        Some(command::Lister::Agent) => self
-                            .agents
-                            .definitions
-                            .iter()
-                            .filter(|a| a.name.contains(&q.input))
-                            .count(),
-                        Some(command::Lister::ProjectCommand) => self
-                            .project_commands()
-                            .filter(|name| name.contains(&q.input))
-                            .count(),
-                        _ => q.matches().count(),
-                    };
-                    q.selected = (q.selected + 1).min(count.saturating_sub(1))
-                }
-                "Up" => q.selected = q.selected.saturating_sub(1),
-                _ => {
-                    if let Some(s) = text {
-                        q.input.push_str(s);
-                        q.selected = 0
-                    }
-                }
-            }
-            self.prompt = Some(q);
             return;
         }
         if self.agent_focused() {
@@ -874,27 +789,38 @@ impl Editor {
         self.insert(&text)
     }
 
-    fn answer(&mut self, q: Prompt) -> io::Result<()> {
+    fn answer(&mut self, q: &mut CommandQuery) -> io::Result<Option<Query>> {
         let p = self.active;
         let id = self.panes[p].file;
-        let f = &mut self.files[id];
         match q.cmd {
-            SnippetLister | WordCompleteDropDown => return self.expand(&q),
-            ViewJumpListWithLister => return self.pick_jump(&q),
-            cmd if command::location(cmd).is_some_and(|spec| spec.prompt) => {
-                return self.collect_locations(cmd, Some(&q.input));
+            SnippetLister | WordCompleteDropDown => {
+                self.expand(q)?;
+                Ok(None)
             }
-            ThemeLister => return self.choose_theme(&q),
+            ViewJumpListWithLister => {
+                self.pick_jump(q)?;
+                Ok(None)
+            }
+            cmd if command::location(cmd).is_some_and(|spec| spec.prompt) => {
+                self.collect_locations(cmd, Some(&q.input))?;
+                Ok(None)
+            }
+            ThemeLister => {
+                self.choose_theme(q)?;
+                Ok(None)
+            }
             AgentOpen => {
-                let (idx, _) = self
-                    .agents
-                    .definitions
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, a)| a.name.contains(&q.input))
+                let choice = q
+                    .choices(self)
+                    .into_iter()
                     .nth(q.selected)
                     .ok_or_else(|| io::Error::other("No matching agent"))?;
-                return self.open_agent(idx);
+                let idx = match choice.action {
+                    ChoiceAction::Agent(idx) => idx,
+                    _ => return Err(io::Error::other("No matching agent")),
+                };
+                self.open_agent(idx)?;
+                Ok(None)
             }
             ExecuteAnyCli => {
                 if let Some(out) = self.build.shell_out.take() {
@@ -904,31 +830,48 @@ impl Editor {
                         self.start(spec.clone())?;
                         self.build.previous_shell = Some(spec);
                     }
+                    Ok(None)
                 } else {
                     self.build.shell_out = Some(if q.input.is_empty() {
                         "*dump*".into()
                     } else {
-                        q.input
+                        q.input.clone()
                     });
-                    self.ask(ExecuteAnyCli)
+                    Ok(Some(Query::Command(CommandQuery::new(
+                        self.panes[self.active].file,
+                        ExecuteAnyCli,
+                    ))))
                 }
             }
             ProjectCommandLister => {
-                let name = self
-                    .project_commands()
-                    .filter(|name| name.contains(&q.input))
+                let choice = q
+                    .choices(self)
+                    .into_iter()
                     .nth(q.selected)
-                    .map(str::to_owned);
-                return self
-                    .project_command(name.ok_or_else(|| io::Error::other("No matching command"))?);
+                    .ok_or_else(|| io::Error::other("No matching command"))?;
+                self.project_command(choice.text)?;
+                Ok(None)
             }
-            Exit5ed => self.quit = q.input.eq_ignore_ascii_case("yes"),
-            MultiPasteInteractiveQuick => self.answer_multi_paste_count(&q.input),
+            Exit5ed => {
+                self.quit = q.input.eq_ignore_ascii_case("yes");
+                Ok(None)
+            }
+            MultiPasteInteractiveQuick => Ok(self.answer_multi_paste_count(&q.input)),
             CommandLister => {
-                if let Some(entry) = q.matches().nth(q.selected) {
-                    return self.run(entry.id);
+                if let Some(cmd) = q
+                    .choices(self)
+                    .into_iter()
+                    .nth(q.selected)
+                    .and_then(|choice| match choice.action {
+                        ChoiceAction::Command(cmd) => Some(cmd),
+                        _ => None,
+                    })
+                {
+                    self.run(cmd)?;
+                } else {
+                    self.message = "No matching command".into();
                 }
-                self.message = "No matching command".into();
+                Ok(None)
             }
             SetFaceSize | SetFaceSizeThisBuffer => {
                 let size = q
@@ -938,33 +881,47 @@ impl Editor {
                     .ok()
                     .filter(|n| (6..=128).contains(n))
                     .ok_or_else(|| io::Error::other("Enter a font size from 6 to 128"))?;
-                self.resize_face(q.target, size, q.cmd == SetFaceSizeThisBuffer)
+                self.resize_face(q.target, size, q.cmd == SetFaceSizeThisBuffer);
+                Ok(None)
             }
-            SaveToQuery if f.readonly => return Err(io::Error::other("Read-only buffer")),
+            SaveToQuery if self.files[q.target].readonly => {
+                Err(io::Error::other("Read-only buffer"))
+            }
             RenameFileQuery | SaveToQuery => {
-                self.save_as(q.target, &q.input, q.cmd == RenameFileQuery)?
+                self.save_as(q.target, &q.input, q.cmd == RenameFileQuery)?;
+                Ok(None)
             }
             MakeDirectoryQuery => {
                 if !q.input.is_empty() {
                     std::fs::create_dir(self.build.directory.join(&q.input))?;
                 }
+                Ok(None)
             }
             InteractiveSwitchBuffer | InteractiveKillBuffer => {
-                let &(id, _) = self
-                    .buffer_choices(&q)
-                    .get(q.selected)
+                let choice = q
+                    .choices(self)
+                    .into_iter()
+                    .nth(q.selected)
                     .ok_or_else(|| io::Error::other("No matching buffer"))?;
+                let id = match choice.action {
+                    ChoiceAction::Buffer(id) => id,
+                    _ => return Err(io::Error::other("No matching buffer")),
+                };
                 if q.cmd == InteractiveKillBuffer {
-                    self.kill(id, false)?
+                    self.kill(id, false)?;
                 } else {
-                    self.show(p, id)
+                    self.show(p, id);
                 }
+                Ok(None)
             }
             GotoLine => {
                 let n = q.input.parse::<usize>().map_err(io::Error::other)?;
-                f.views[p].cursor = f.doc.buffer.start(n.saturating_sub(1))
+                let f = &mut self.files[id];
+                f.views[p].cursor = f.doc.buffer.start(n.saturating_sub(1));
+                Ok(None)
             }
             Search | ReverseSearch => {
+                let f = &mut self.files[id];
                 let b = &f.doc.buffer;
                 let reverse = q.cmd == ReverseSearch;
                 let found = b
@@ -977,23 +934,21 @@ impl Editor {
                         )
                     });
                 if let Some(i) = found {
-                    f.views[p].cursor = i
+                    f.views[p].cursor = i;
                 } else {
-                    self.message = "No match".into()
+                    self.message = "No match".into();
                 }
+                Ok(None)
             }
-            _ => {
-                return Err(io::Error::other(
-                    "That command does not accept a prompt answer",
-                ));
-            }
+            _ => Err(io::Error::other(
+                "That command does not accept a prompt answer",
+            )),
         }
-        Ok(())
     }
 
     pub fn run(&mut self, cmd: Command) -> io::Result<()> {
         let result = self.execute(cmd);
-        if self.notepad && self.prompt.is_none() && !command::notepad_keeps_mark(cmd) {
+        if self.notepad && self.query.is_none() && !command::notepad_keeps_mark(cmd) {
             self.snap_mark()
         }
         result
@@ -1438,7 +1393,7 @@ impl Editor {
             g.pointer(x, y, None);
             return;
         }
-        if self.prompt.is_some() {
+        if self.query.is_some() {
             return;
         }
         if self.grab_divider(x, y) {
@@ -1492,7 +1447,7 @@ impl Editor {
         let Some((i, start)) = self.drag_anchor else {
             return false;
         };
-        if self.panel_at(x, y) != Some(i) || self.prompt.is_some() || self.active != i {
+        if self.panel_at(x, y) != Some(i) || self.query.is_some() || self.active != i {
             return false;
         }
         self.place_cursor(x, y, cell, height);

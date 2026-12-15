@@ -83,7 +83,7 @@ fn wrap(r: &mut Renderer, text: &str, width: i32, max: usize) -> (Vec<String>, b
 }
 
 impl Editor {
-    fn command_keycap(&self, cmd: Command) -> String {
+    pub(super) fn command_keycap(&self, cmd: Command) -> String {
         let map = if self.agent_focused() {
             "keys_agent"
         } else if self.file().code {
@@ -96,185 +96,130 @@ impl Editor {
             .first()
             .map_or(String::new(), |&(key, mods)| chrome::keycap(key, mods))
     }
-    /// The lister for a prompt, or None when the prompt is a query bar.
-    pub(super) fn menu(&self, q: &Prompt) -> Option<Menu> {
-        if !q.lister() {
+    /// The lister for a query, or None when the query is a query bar. Every
+    /// row comes from the query's single `choices` provider.
+    pub(super) fn menu(&self, q: &Query) -> Option<Menu> {
+        if !q.is_lister() {
             return None;
         }
-        let all = Prompt {
-            target: q.target,
-            cmd: q.cmd,
-            input: String::new(),
-            selected: 0,
-            open: None,
+        let rows = q
+            .choices(self)
+            .into_iter()
+            .map(|choice| Row {
+                text: choice.text,
+                status: choice.status,
+                key: choice.key,
+                swatches: choice.swatches,
+                current: choice.current,
+            })
+            .collect();
+        let (title, help, swatches, filter) = match q {
+            Query::Open(o) => (o.title(), false, false, Some(o.filter_key().to_owned())),
+            Query::Command(cq) => match command::lister(cq.cmd)? {
+                command::Lister::Command => ("Command", true, false, None),
+                command::Lister::ProjectCommand => ("Command", false, false, None),
+                command::Lister::Agent => ("Agent", false, false, None),
+                command::Lister::Buffers(kind) => (
+                    match kind {
+                        command::BufferLister::Kill => "Kill",
+                        command::BufferLister::Switch => "Switch",
+                    },
+                    false,
+                    false,
+                    None,
+                ),
+                command::Lister::Choices(kind) => (
+                    match kind {
+                        command::ChoiceLister::Snippet => "Snippet",
+                        command::ChoiceLister::Complete => "Complete",
+                        command::ChoiceLister::Jump => "Jump",
+                    },
+                    false,
+                    false,
+                    None,
+                ),
+                command::Lister::Themes => ("Appearance", false, true, None),
+                command::Lister::Open(_) => return None,
+            },
+            _ => return None,
         };
-        let text = |text: &str| Row {
-            text: text.into(),
-            ..Row::default()
-        };
-        let split = |label: &str, at: &str| {
-            let (name, detail) = label.split_once(at).unwrap_or((label, ""));
-            Row {
-                text: name.trim_end().into(),
-                status: detail.trim().into(),
-                ..Row::default()
-            }
-        };
-        let menu = |title, rows, total| Menu {
+        Some(Menu {
             title,
             rows,
-            total: Some(total),
-            help: false,
-            swatches: false,
-            filter: None,
-        };
-        let kind = command::lister(q.cmd)?;
-        Some(match kind {
-            command::Lister::Command => Menu {
-                help: true,
-                ..menu(
-                    "Command",
-                    q.matches()
-                        .map(|e| Row {
-                            text: e.name.into(),
-                            status: e.description.into(),
-                            key: self.command_keycap(e.id),
-                            ..Row::default()
-                        })
-                        .collect(),
-                    COMMANDS.len(),
-                )
-            },
-            command::Lister::ProjectCommand => menu(
-                "Command",
-                self.project_commands()
-                    .filter(|name| name.contains(&q.input))
-                    .map(text)
-                    .collect(),
-                self.project_commands().count(),
-            ),
-            command::Lister::Agent => menu(
-                "Agent",
-                self.agents
-                    .definitions
-                    .iter()
-                    .filter(|a| a.name.contains(&q.input))
-                    .map(|a| text(&a.name))
-                    .collect(),
-                self.agents.definitions.len(),
-            ),
-            command::Lister::Buffers(kind) => menu(
-                match kind {
-                    command::BufferLister::Kill => "Kill",
-                    command::BufferLister::Switch => "Switch",
-                },
-                self.buffer_choices(q)
-                    .iter()
-                    .map(|(_, label)| split(label, "   "))
-                    .collect(),
-                self.buffer_choices(&all).len(),
-            ),
-            command::Lister::Choices(kind) => menu(
-                match kind {
-                    command::ChoiceLister::Snippet => "Snippet",
-                    command::ChoiceLister::Complete => "Complete",
-                    command::ChoiceLister::Jump => "Jump",
-                },
-                self.choices(q)
-                    .iter()
-                    .map(|(_, line)| {
-                        if kind == command::ChoiceLister::Snippet {
-                            split(line, " ")
-                        } else {
-                            text(line)
-                        }
-                    })
-                    .collect(),
-                self.choices(&all).len(),
-            ),
-            command::Lister::Themes => Menu {
-                swatches: true,
-                ..menu(
-                    "Appearance",
-                    self.themes
-                        .choices(&q.input)
-                        .map(|(name, (_, theme))| {
-                            let p = Palette::resolve(theme);
-                            Row {
-                                text: name.clone(),
-                                swatches: vec![
-                                    p.back,
-                                    p.bar,
-                                    p.ink,
-                                    p.keyword,
-                                    p.str_constant,
-                                    p.int_constant,
-                                ],
-                                current: *name == self.themes.current,
-                                ..Row::default()
-                            }
-                        })
-                        .collect(),
-                    self.themes.choices("").count(),
-                )
-            },
-            command::Lister::Open(_) => self.open_menu(q),
+            total: q.total(self),
+            help,
+            swatches,
+            filter,
         })
     }
     /// The prompt text of a query bar and the text after it.
-    pub(super) fn query_text(&self, q: &Prompt) -> (String, String) {
+    pub(super) fn query_text(&self, q: &Query) -> (String, String) {
         if let Some(msg) = self.clipboard_bar(q) {
             return (msg, String::new());
         }
-        if q.cmd == ProjectFkeyCommand
-            && let Some(project) = &self.build.project
-        {
-            return (
-                format!(
-                    "Allow shell commands this session? {}",
-                    project.root.join("project.5ed").display()
+        match q {
+            Query::ProjectApproval { .. } => match &self.build.project {
+                Some(project) => (
+                    format!(
+                        "Allow shell commands this session? {}",
+                        project.root.join("project.5ed").display()
+                    ),
+                    "  Y / N".into(),
                 ),
-                "  Y / N".into(),
-            );
+                None => (
+                    format!(
+                        "{}: ",
+                        command::prompt_label(ProjectFkeyCommand, self.build.shell_out.is_some())
+                    ),
+                    String::new(),
+                ),
+            },
+            Query::Open(o) => {
+                if let Some(name) = o.folder_query() {
+                    return (
+                        format!("Create the folder {name}?"),
+                        "  Y confirm   N cancel".into(),
+                    );
+                }
+                let label = command::prompt_label(o.cmd(), self.build.shell_out.is_some());
+                (format!("{label}: "), o.text().to_owned())
+            }
+            Query::Confirm { target, action } => {
+                let file = &self.files[*target];
+                let name = file
+                    .doc
+                    .path()
+                    .map_or_else(|| file.label.clone(), |p| p.display().to_string());
+                let action = match action {
+                    command::CloseConfirm::Delete => "Delete file and discard edits to",
+                    command::CloseConfirm::Discard => "Discard changes to",
+                };
+                (format!("{action} {name}?"), "  Y confirm   N cancel".into())
+            }
+            Query::Replace(state) => {
+                let needle = String::from_utf8_lossy(&state.query);
+                if let Some(text) = &state.replacement {
+                    (
+                        format!("Replace {needle} → {text}?"),
+                        "  Y replace   N skip   Esc stop".into(),
+                    )
+                } else if needle.is_empty() {
+                    ("Replace: ".into(), state.input.clone())
+                } else {
+                    (format!("Replace {needle} with: "), state.input.clone())
+                }
+            }
+            Query::Command(cq) => {
+                let label = command::prompt_label(cq.cmd, self.build.shell_out.is_some());
+                (format!("{label}: "), cq.input.clone())
+            }
+            Query::MultiPaste(_) | Query::CollectClips => (String::new(), String::new()),
         }
-        if let Some(name) = q.folder_query() {
-            return (
-                format!("Create the folder {name}?"),
-                "  Y confirm   N cancel".into(),
-            );
-        }
-        if let Some(confirm) = command::close_confirm(q.cmd) {
-            let file = &self.files[q.target];
-            let name = file
-                .doc
-                .path()
-                .map_or_else(|| file.label.clone(), |p| p.display().to_string());
-            let action = match confirm {
-                command::CloseConfirm::Delete => "Delete file and discard edits to",
-                command::CloseConfirm::Discard => "Discard changes to",
-            };
-            return (format!("{action} {name}?"), "  Y confirm   N cancel".into());
-        }
-        if let Some(state) = &self.replace {
-            let needle = String::from_utf8_lossy(&state.query);
-            return if let Some(text) = &state.replacement {
-                (
-                    format!("Replace {needle} → {text}?"),
-                    "  Y replace   N skip   Esc stop".into(),
-                )
-            } else if needle.is_empty() {
-                ("Replace: ".into(), q.input.clone())
-            } else {
-                (format!("Replace {needle} with: "), q.input.clone())
-            };
-        }
-        let label = command::prompt_label(q.cmd, self.build.shell_out.is_some());
-        (format!("{label}: "), q.input.clone())
     }
 
-    /// Draws the open prompt, if any, over the active panel.
+    /// Draws the open query, if any, over the active panel.
     pub(super) fn draw_menus(&self, r: &mut Renderer, palette: &Palette) {
-        let Some(q) = &self.prompt else { return };
+        let Some(q) = &self.query else { return };
         let pane = &self.panes[self.active];
         let Some(area) = pane.rect else { return };
         let screen = r.clip;
@@ -298,8 +243,8 @@ impl Editor {
 
     /// How far a query bar pushes the active panel's text down.
     pub(super) fn query_bar_height(&self, r: &Renderer) -> i32 {
-        match &self.prompt {
-            Some(q) if !q.lister() => {
+        match &self.query {
+            Some(q) if !q.is_lister() => {
                 r.ui_height()
                     + self.style(
                         "bar_padding",
@@ -311,7 +256,7 @@ impl Editor {
         }
     }
 
-    fn draw_query_bar(&self, r: &mut Renderer, region: Rect, q: &Prompt, palette: &Palette) {
+    fn draw_query_bar(&self, r: &mut Renderer, region: Rect, q: &Query, palette: &Palette) {
         let inset = self.style(
             "bar_text_inset",
             metrics::BAR_TEXT_INSET_DEFAULT,
@@ -350,7 +295,7 @@ impl Editor {
         &self,
         r: &mut Renderer,
         region: Rect,
-        q: &Prompt,
+        q: &Query,
         menu: &Menu,
         palette: &Palette,
     ) {
@@ -406,7 +351,7 @@ impl Editor {
             r.rect(status, palette.bar);
             r.rect(Rect::new(status.x, status.y, status.w, 1), hair);
             let mut x = status.x;
-            for (i, text) in ["LISTER".to_string(), format!("{} OF {n}", q.selected + 1)]
+            for (i, text) in ["LISTER".to_string(), format!("{} OF {n}", q.selected() + 1)]
                 .iter()
                 .enumerate()
             {
@@ -484,13 +429,13 @@ impl Editor {
         );
         r.clip = intersect(text_rect, screen);
         let caret_w = r.cell.max(2);
-        let width = r.measure(&q.input, false) + caret_w;
+        let width = r.measure(q.text(), false) + caret_w;
         let mut tx = text_rect.x;
         if width > text_rect.w {
             tx -= width - text_rect.w;
         }
         let ty = frame.y + frame.h / 2 - code_h / 2;
-        let end = r.text(tx, ty, &q.input, palette.ink, false);
+        let end = r.text(tx, ty, q.text(), palette.ink, false);
         r.rect(Rect::new(end + 1, ty, caret_w, code_h), palette.accent);
         r.clip = screen;
 
@@ -500,7 +445,7 @@ impl Editor {
         if menu.help || menu.swatches {
             block = line + 14;
         }
-        let selected = menu.rows.get(q.selected);
+        let selected = menu.rows.get(q.selected());
         let mut inline_status = true;
         if menu.help && rest.h >= block * 5 + ui_h * 3 + 20 {
             inline_status = false;
@@ -542,7 +487,7 @@ impl Editor {
         }
         r.clip = intersect(list, screen);
         let visible = (list.h / block).max(1) as usize;
-        let start = (q.selected + 1).saturating_sub(visible);
+        let start = (q.selected() + 1).saturating_sub(visible);
         let count = menu.rows.len() as i32;
         let mut row_w = list.w;
         if count * block > list.h && list.h > 24 {
@@ -568,7 +513,7 @@ impl Editor {
                 break;
             }
             let rect = Rect::new(list.x, y, row_w, block);
-            let chosen = i == q.selected;
+            let chosen = i == q.selected();
             if chosen {
                 r.rounded(rect, palette.list_active[1], block * roundness / 100);
             }
@@ -619,7 +564,7 @@ impl Editor {
             let ink = if chosen { palette.pop } else { palette.ink };
             let mut tx = x;
             for (part, matched) in
-                matched_runs(&row.text, menu.filter.as_deref().unwrap_or(&q.input))
+                matched_runs(&row.text, menu.filter.as_deref().unwrap_or(q.text()))
             {
                 tx = r.text(
                     tx,
@@ -642,7 +587,7 @@ impl Editor {
         &self,
         r: &mut Renderer,
         region: Rect,
-        q: &Prompt,
+        q: &Query,
         menu: &Menu,
         palette: &Palette,
     ) {
@@ -665,7 +610,7 @@ impl Editor {
             palette.pop,
             false,
         );
-        let end = r.text(x, ty, &q.input, palette.ink, false);
+        let end = r.text(x, ty, q.text(), palette.ink, false);
         r.rect(Rect::new(end + 1, ty, 2, code_h), palette.accent);
 
         let list = Rect::new(region.x, field.y + field.h, region.w, region.h - field.h);
@@ -675,7 +620,7 @@ impl Editor {
         r.clip = intersect(list, screen);
         let block = code_h + 12 + extra;
         let visible = (list.h / block).max(1) as usize;
-        let start = (q.selected + 1).saturating_sub(visible);
+        let start = (q.selected() + 1).saturating_sub(visible);
         let border = self.style("list_border", 0, metrics::TEXT_INSET_MAX) as i32;
         let roundness = block * self.style("list_roundness", 0, 100) as i32 / 100;
         let text_pad = self.style("list_text_inset", 0, metrics::TEXT_INSET_MAX) as i32;
@@ -686,7 +631,7 @@ impl Editor {
                 break;
             }
             let rect = Rect::new(list.x, y, list.w, block);
-            let [outer, inner] = if i == q.selected {
+            let [outer, inner] = if i == q.selected() {
                 palette.list_active
             } else {
                 [item(0), item(1)]

@@ -153,7 +153,7 @@ impl Editor {
         })
     }
     pub fn wheel(&mut self, x: i32, y: i32, lines: isize) {
-        if !self.mouse_enabled || self.scroll_git(x, y, lines) || self.prompt.is_some() {
+        if !self.mouse_enabled || self.scroll_git(x, y, lines) || self.query.is_some() {
             return;
         }
         let Some(i) = self.panel_at(x, y) else { return };
@@ -236,9 +236,7 @@ impl Layout {
 
 impl Editor {
     pub fn divider_direction(&self, x: i32, y: i32) -> Option<bool> {
-        if !self.mouse_enabled
-            || self.prompt.is_some()
-            || self.git.as_ref().is_some_and(|g| g.focus)
+        if !self.mouse_enabled || self.query.is_some() || self.git.as_ref().is_some_and(|g| g.focus)
         {
             return None;
         }
@@ -267,7 +265,7 @@ impl Editor {
         }
     }
     pub(super) fn zoom(&mut self, steps: i32) {
-        if self.prompt.is_some() || self.git.as_ref().is_some_and(|g| g.focus) {
+        if self.query.is_some() || self.git.as_ref().is_some_and(|g| g.focus) {
             return;
         }
         let id = self.panes[self.active].file;

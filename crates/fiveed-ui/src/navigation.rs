@@ -228,7 +228,7 @@ impl Editor {
         }
         Ok(())
     }
-    pub(super) fn jump_choices(&self, filter: &str) -> Vec<(usize, String)> {
+    pub(super) fn jump_choices(&self, filter: &str) -> Vec<Choice> {
         let Some(slot) = self.jump_list else {
             return vec![];
         };
@@ -241,19 +241,27 @@ impl Editor {
             .enumerate()
             .filter_map(|(i, h)| {
                 let line = String::from_utf8_lossy(&b.slice(b.line(h.row))).into_owned();
-                (filter.is_empty() || line.to_lowercase().contains(&filter)).then_some((i, line))
+                (filter.is_empty() || line.to_lowercase().contains(&filter)).then(|| Choice {
+                    text: line,
+                    action: ChoiceAction::Jump(i),
+                    ..Choice::default()
+                })
             })
             .collect()
     }
-    pub(super) fn pick_jump(&mut self, q: &Prompt) -> io::Result<()> {
+    pub(super) fn pick_jump(&mut self, q: &CommandQuery) -> io::Result<()> {
         let slot = self
             .jump_list
             .ok_or_else(|| io::Error::other("No jump list"))?;
-        let i = self
-            .jump_choices(&q.input)
-            .get(q.selected)
-            .ok_or_else(|| io::Error::other("No matching jump"))?
-            .0;
+        let choice = q
+            .choices(self)
+            .into_iter()
+            .nth(q.selected)
+            .ok_or_else(|| io::Error::other("No matching jump"))?;
+        let i = match choice.action {
+            ChoiceAction::Jump(i) => i,
+            _ => return Err(io::Error::other("No matching jump")),
+        };
         self.follow_hit(slot, i, self.active)
     }
     fn follow_hit(&mut self, slot: FileId, index: usize, dest: usize) -> io::Result<()> {

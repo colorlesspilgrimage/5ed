@@ -2,11 +2,20 @@ use super::*;
 use fiveed_core::EditGroup;
 
 pub(super) struct Replace {
+    pub cmd: Command,
+    pub input: String,
     file: FileId,
     revision: u64,
     range: Range<usize>,
     pub query: Vec<u8>,
     pub replacement: Option<String>,
+}
+
+/// What one replace key did with the query.
+pub(super) enum Step {
+    Keep,
+    Close,
+    Activate,
 }
 
 impl File {
@@ -93,100 +102,142 @@ impl Editor {
             | command::ReplaceKind::Buffer
             | command::ReplaceKind::AllBuffers => vec![],
         };
-        self.replace = Some(Replace {
+        let state = Replace {
+            cmd,
+            input: String::new(),
             file: self.panes[p].file,
             revision: b.revision(),
             range,
             query,
             replacement: None,
-        });
-        self.ask(cmd);
+        };
+        self.query = Some(Query::Replace(state));
         Ok(())
     }
-    pub(super) fn replace_input(&mut self, mut q: Prompt, key: &str, mods: u8, text: Option<&str>) {
-        let mut state = self.replace.take().unwrap();
+
+    fn replace_valid(&mut self, r: &Replace) -> bool {
         let p = self.active;
-        if self.panes[p].file != state.file || self.buffer().revision() != state.revision {
+        if self.panes[p].file != r.file || self.buffer().revision() != r.revision {
             self.message = "File changed. Replacement cancelled".into();
-            return;
+            false
+        } else {
+            true
+        }
+    }
+
+    /// The next replacement match at or after `from`, selecting it. Returns
+    /// false when the query must close.
+    fn replace_seek(&mut self, r: &mut Replace, from: usize) -> bool {
+        let Some(at) = self.buffer().find(&r.query, from, false) else {
+            self.message = "No more matches".into();
+            return false;
+        };
+        r.range = at..at + r.query.len();
+        let p = self.active;
+        self.files[r.file].views[p] = View {
+            cursor: at,
+            mark: Some(r.range.end),
+        };
+        true
+    }
+
+    /// A non-activation key for a replace query.
+    pub(super) fn replace_key(
+        &mut self,
+        r: &mut Replace,
+        key: &str,
+        mods: u8,
+        text: Option<&str>,
+    ) -> io::Result<Step> {
+        if !self.replace_valid(r) {
+            return Ok(Step::Close);
         }
         if key == "Escape" {
-            return;
+            return Ok(Step::Close);
         }
-        let mut from = state.range.start;
-        let kind = command::replace_kind(q.cmd);
-        if let Some(replacement) = &state.replacement {
+        if r.replacement.is_some() {
             if mods != 0 {
-                return;
+                return Ok(Step::Close);
             }
-            let f = &mut self.files[state.file];
             if matches!(key, "Y" | "Return" | "Tab") {
-                f.change(p, state.range.clone(), replacement.as_bytes());
-                state.revision = f.doc.buffer.revision();
-                from += replacement.len();
-            } else {
-                from = state.range.end
+                return Ok(Step::Activate);
             }
+            let p = self.active;
+            let from = r.range.end;
+            self.files[r.file].views[p] = View {
+                cursor: from,
+                mark: None,
+            };
+            return Ok(if self.replace_seek(r, from) {
+                Step::Keep
+            } else {
+                Step::Close
+            });
+        }
+        match key {
+            "Return" => return Ok(Step::Activate),
+            "Backspace" => {
+                r.input.pop();
+            }
+            "V" if mods == fiveed_config::CONTROL => r
+                .input
+                .push_str(&String::from_utf8_lossy(self.clipboard.top())),
+            _ if mods & !SHIFT == 0 => r.input.push_str(text.unwrap_or("")),
+            _ => (),
+        }
+        Ok(Step::Keep)
+    }
+
+    /// Resolve Return/confirmation for a replace query. Returns whether it stays open.
+    pub(super) fn replace_activate(&mut self, r: &mut Replace) -> io::Result<bool> {
+        if !self.replace_valid(r) {
+            return Ok(false);
+        }
+        let p = self.active;
+        if let Some(replacement) = r.replacement.as_deref() {
+            let len = replacement.len();
+            let f = &mut self.files[r.file];
+            f.change(p, r.range.clone(), replacement.as_bytes());
+            r.revision = f.doc.buffer.revision();
+            let from = r.range.start + len;
             f.views[p] = View {
                 cursor: from,
                 mark: None,
-            }
-        } else {
-            match key {
-                "Return" if state.query.is_empty() => {
-                    if q.input.is_empty() {
-                        return;
-                    }
-                    state.query = std::mem::take(&mut q.input).into_bytes();
-                }
-                "Return" => {
-                    if matches!(
-                        kind,
-                        Some(
-                            command::ReplaceKind::AllBuffers
-                                | command::ReplaceKind::Buffer
-                                | command::ReplaceKind::Range
-                        )
-                    ) {
-                        let group = EditGroup::next_group();
-                        let mut count = 0;
-                        for f in self.files.iter_mut() {
-                            let range = if kind == Some(command::ReplaceKind::AllBuffers) {
-                                0..f.doc.buffer.len()
-                            } else if f.id == state.file {
-                                state.range.clone()
-                            } else {
-                                continue;
-                            };
-                            count += f.replace_all(range, &state.query, q.input.as_bytes(), group)
-                        }
-                        self.message = format!("{count} replacements");
-                        return;
-                    }
-                    state.replacement = Some(std::mem::take(&mut q.input));
-                }
-                "Backspace" => {
-                    q.input.pop();
-                }
-                "V" if mods == fiveed_config::CONTROL => q
-                    .input
-                    .push_str(&String::from_utf8_lossy(self.clipboard.top())),
-                _ if mods & !SHIFT == 0 => q.input.push_str(text.unwrap_or("")),
-                _ => (),
-            }
-        }
-        if state.replacement.is_some() {
-            let Some(at) = self.buffer().find(&state.query, from, false) else {
-                self.message = "No more matches".into();
-                return;
             };
-            state.range = at..at + state.query.len();
-            self.files[state.file].views[p] = View {
-                cursor: at,
-                mark: Some(state.range.end),
-            };
+            return Ok(self.replace_seek(r, from));
         }
-        self.prompt = Some(q);
-        self.replace = Some(state)
+        if r.query.is_empty() {
+            if r.input.is_empty() {
+                return Ok(false);
+            }
+            r.query = std::mem::take(&mut r.input).into_bytes();
+            return Ok(true);
+        }
+        let kind = command::replace_kind(r.cmd);
+        if matches!(
+            kind,
+            Some(
+                command::ReplaceKind::AllBuffers
+                    | command::ReplaceKind::Buffer
+                    | command::ReplaceKind::Range
+            )
+        ) {
+            let group = EditGroup::next_group();
+            let mut count = 0;
+            for f in self.files.iter_mut() {
+                let range = if kind == Some(command::ReplaceKind::AllBuffers) {
+                    0..f.doc.buffer.len()
+                } else if f.id == r.file {
+                    r.range.clone()
+                } else {
+                    continue;
+                };
+                count += f.replace_all(range, &r.query, r.input.as_bytes(), group)
+            }
+            self.message = format!("{count} replacements");
+            return Ok(false);
+        }
+        r.replacement = Some(std::mem::take(&mut r.input));
+        Ok(self.replace_seek(r, r.range.start))
     }
 }

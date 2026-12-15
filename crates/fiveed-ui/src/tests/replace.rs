@@ -26,7 +26,7 @@ fn incremental_replace_can_skip_delete_adjacent_matches_and_cancel() {
     e.input("Return", 0, None);
     e.input("Escape", 0, None);
     check(&e, b"xx");
-    assert!(e.prompt.is_none() && e.replace.is_none());
+    assert!(e.query.is_none());
 }
 
 #[test]
@@ -37,7 +37,7 @@ fn changed_buffer_cancels_pending_replace() {
     e.files[0].change(0, 0..7, b"x");
     e.input("Y", 0, None);
     check(&e, b"x");
-    assert!(e.prompt.is_none() && e.replace.is_none());
+    assert!(e.query.is_none());
 }
 
 #[test]

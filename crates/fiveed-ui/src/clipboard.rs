@@ -6,11 +6,10 @@ pub(super) struct Clipboard {
     history: VecDeque<Vec<u8>>,
     publish: bool,
     last: Option<PasteRange>,
-    multi: Option<Multi>,
     collected: Vec<String>,
 }
-/// An interactive multi-paste in progress.
-struct Multi {
+/// An interactive multi-paste in progress, owned by `Query::MultiPaste`.
+pub(super) struct Multi {
     file: FileId,
     pane: usize,
     revision: Option<u64>,
@@ -156,7 +155,7 @@ impl Editor {
         }
         match role {
             command::ClipboardRole::Clear | command::ClipboardRole::Collect => (),
-            command::ClipboardRole::MultiInteractive => self.start_multi_paste(1),
+            command::ClipboardRole::MultiInteractive => self.query = self.start_multi_paste(1),
             command::ClipboardRole::MultiInteractiveQuick => self.ask(cmd),
             command::ClipboardRole::Paste(intent) => self.clipboard.paste(
                 id,
@@ -172,34 +171,31 @@ impl Editor {
     }
     /// Answer to "How many slots to paste". Like the reference editor,
     /// text that is not a number pastes one slot.
-    pub(super) fn answer_multi_paste_count(&mut self, input: &str) {
+    pub(super) fn answer_multi_paste_count(&mut self, input: &str) -> Option<Query> {
         let count = input.trim().parse::<usize>().unwrap_or(0);
         self.start_multi_paste(count.clamp(1, self.clipboard.history.len().max(1)))
     }
-    fn start_multi_paste(&mut self, count: usize) {
+    fn start_multi_paste(&mut self, count: usize) -> Option<Query> {
         let p = self.active;
         let id = self.panes[p].file;
         if self.files[id].readonly || self.clipboard.history.is_empty() {
-            return;
+            return None;
         }
         let pos = self.files[id].views[p].cursor;
-        self.clipboard.multi = Some(Multi {
+        let mut multi = Multi {
             file: id,
             pane: p,
             revision: None,
             range: pos..pos,
             count,
             old_to_new: true,
-        });
-        self.refresh_multi_paste();
-        self.ask(MultiPasteInteractive)
+        };
+        self.refresh_multi_paste(&mut multi);
+        Some(Query::MultiPaste(multi))
     }
     /// Replace the interactive paste range with the current selection of
     /// clips. Returns false once the buffer or pane no longer matches.
-    fn refresh_multi_paste(&mut self) -> bool {
-        let Some(mut m) = self.clipboard.multi.take() else {
-            return false;
-        };
+    fn refresh_multi_paste(&mut self, m: &mut Multi) -> bool {
         let Some(f) = self.files.get_mut(m.file) else {
             return false;
         };
@@ -228,63 +224,48 @@ impl Editor {
             m.range = start..start + text.len();
             m.revision = Some(f.doc.buffer.revision());
         }
-        self.clipboard.multi = Some(m);
         true
     }
-    /// Keys while a multi-paste or clipboard collection is running. Up and
-    /// Down change how many clips are pasted, R reverses their order,
-    /// Return keeps the text and Escape removes it.
-    pub(super) fn clipboard_prompt_input(&mut self, q: Prompt, key: &str, mods: u8) {
-        if command::clipboard_prompt(q.cmd) == Some(command::ClipboardPrompt::Collect) {
-            if key != "Escape" {
-                self.prompt = Some(q)
-            } else {
-                self.clipboard.collected.clear()
-            }
-            return;
-        }
+    /// Up and Down change how many clips are pasted and R reverses their
+    /// order. Any other key leaves the query open untouched.
+    pub(super) fn multi_paste_key(&mut self, m: &mut Multi, key: &str, mods: u8) -> bool {
         let plain = mods & !SHIFT == 0;
-        let Some(m) = self.clipboard.multi.as_mut() else {
-            return;
-        };
         match key {
             "Up" if plain => m.count = m.count.saturating_sub(1).max(1),
             "Down" if plain => m.count += 1,
             "R" if plain => m.old_to_new = !m.old_to_new,
-            "Return" if plain => {
-                self.clipboard.multi = None;
-                return;
-            }
-            "Escape" => {
-                let m = self.clipboard.multi.take().unwrap();
-                if let Some(f) = self.files.get_mut(m.file)
-                    && Some(f.doc.buffer.revision()) == m.revision
-                {
-                    f.change(m.pane, m.range.clone(), b"");
-                    f.views[m.pane].mark = None;
-                }
-                return;
-            }
-            _ => {
-                self.prompt = Some(q);
-                return;
-            }
+            _ => return true,
         }
-        if self.refresh_multi_paste() {
-            self.prompt = Some(q)
+        self.refresh_multi_paste(m)
+    }
+    /// Escape removes the interactive paste text and drops the query.
+    pub(super) fn multi_paste_abort(&mut self, m: &Multi) {
+        if let Some(f) = self.files.get_mut(m.file)
+            && Some(f.doc.buffer.revision()) == m.revision
+        {
+            f.change(m.pane, m.range.clone(), b"");
+            f.views[m.pane].mark = None;
         }
     }
+    /// Collection mode owns every key until Escape.
+    pub(super) fn collect_clips_key(&mut self, key: &str) -> bool {
+        if key != "Escape" {
+            return true;
+        }
+        self.clipboard.collected.clear();
+        false
+    }
     /// Footer text while a clipboard mode owns the keyboard.
-    pub(super) fn clipboard_bar(&self, q: &Prompt) -> Option<String> {
-        match command::clipboard_prompt(q.cmd) {
-            Some(command::ClipboardPrompt::Collect) => Some(format!(
+    pub(super) fn clipboard_bar(&self, q: &Query) -> Option<String> {
+        match q {
+            Query::CollectClips => Some(format!(
                 "Collecting clipboard changes   Esc stop   {} collected",
                 self.clipboard.collected.len()
             )),
-            Some(command::ClipboardPrompt::Interactive) => Some(
+            Query::MultiPaste(_) => Some(
                 "Up/Down condense or expand   R reverse order   Return finish   Esc abort".into(),
             ),
-            None => None,
+            _ => None,
         }
     }
     /// Clips gathered by collection mode, oldest first, as one line each.
@@ -293,9 +274,7 @@ impl Editor {
     }
     /// True while clipboard collection mode records every new selection.
     pub fn collecting_clipboard(&self) -> bool {
-        self.prompt.as_ref().is_some_and(|q| {
-            command::clipboard_prompt(q.cmd) == Some(command::ClipboardPrompt::Collect)
-        })
+        matches!(self.query, Some(Query::CollectClips))
     }
     /// Report a failed desktop clipboard read in the footer.
     pub fn clipboard_error(&mut self, e: &io::Error) {
@@ -304,9 +283,9 @@ impl Editor {
     /// Only request Wayland selection contents on a paste action.
     pub fn needs_selection(&self, key: &str, mods: u8) -> bool {
         let mut cmd = self.key_command(key, mods);
-        if let Some(q) = &self.prompt {
-            if key == "Return" && q.cmd == CommandLister {
-                cmd = q.matches().nth(q.selected).map(|e| e.id)
+        if let Some(q) = &self.query {
+            if key == "Return" && q.is_command_lister() {
+                cmd = q.selected_command(self)
             } else {
                 return key == "V" && mods == fiveed_config::CONTROL;
             }
@@ -425,13 +404,13 @@ mod tests {
         e.input("X", 0, Some("x"));
         assert_eq!(text(&e), "<three\ntwo>");
         e.input("Return", 0, None);
-        assert!(e.prompt.is_none());
+        assert!(e.query.is_none());
         assert_eq!(text(&e), "<three\ntwo>");
 
         e.run(MultiPasteInteractive).unwrap();
         e.input("Down", 0, None);
         e.input("Escape", 0, None);
-        assert!(e.prompt.is_none());
+        assert!(e.query.is_none());
         assert_eq!(text(&e), "<three\ntwo>");
     }
 
@@ -442,11 +421,7 @@ mod tests {
         e.input("2", 0, Some("2"));
         e.input("Return", 0, None);
         assert_eq!(text(&e), "two\nthree");
-        assert!(
-            e.prompt
-                .as_ref()
-                .is_some_and(|q| q.cmd == MultiPasteInteractive)
-        );
+        assert!(matches!(e.query, Some(Query::MultiPaste(_))));
         e.input("Return", 0, None);
         e.run(MultiPasteInteractiveQuick).unwrap();
         e.input("9", 0, Some("9"));

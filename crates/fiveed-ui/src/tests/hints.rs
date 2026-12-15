@@ -28,7 +28,7 @@ fn key_hints_follow_the_open_prompt() {
     e.input("X", 0, Some("kill_buffer"));
     assert_eq!(key_hints(&e).0.len(), 5, "typing keeps the lister hints");
     e.input("Escape", 0, None);
-    assert!(e.prompt.is_none());
+    assert!(e.query.is_none());
     e.run(Search).unwrap();
     assert_eq!(
         key_hints(&e).0,

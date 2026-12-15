@@ -6,7 +6,6 @@ pub(super) struct Builds {
     pub project: Option<Project>,
     pub settings: Config,
     pub root: PathBuf,
-    pub pending: Option<String>,
     pub output: Option<FileId>,
     pub visible: bool,
     pub status: String,
@@ -25,7 +24,6 @@ impl Builds {
             project: None,
             settings: cfg.clone(),
             root: PathBuf::new(),
-            pending: None,
             output: None,
             visible: false,
             status: String::new(),
@@ -65,7 +63,6 @@ impl Editor {
         }
     }
     pub fn load_project(&mut self, from: &Path) -> io::Result<()> {
-        self.build.pending = None;
         self.build.project = None;
         let mut project = Project::load(from, &self.build.settings)?;
         self.save_all()?;
@@ -138,25 +135,29 @@ impl Editor {
         self.project_command(name)
     }
     pub(super) fn project_command(&mut self, name: String) -> io::Result<()> {
-        let project = self
+        let approved = self
             .build
             .project
             .as_ref()
-            .ok_or_else(|| io::Error::other("Load a project first"))?;
-        if !project.approved() {
-            self.build.pending = Some(name);
-            self.ask(ProjectFkeyCommand);
+            .ok_or_else(|| io::Error::other("Load a project first"))?
+            .approved();
+        if !approved {
+            self.query = Some(Query::ProjectApproval { name });
             return Ok(());
         }
-        self.start(project.command(&name)?)
+        let spec = self.build.project.as_ref().unwrap().command(&name)?;
+        self.start(spec)
     }
-    pub(super) fn confirm(&mut self, yes: bool) -> io::Result<()> {
-        if let Some(name) = self.build.pending.take()
-            && yes
-            && let Some(project) = self.build.project.as_mut()
-        {
+    /// Confirm the pending project command after the approval query.
+    pub(super) fn approve_project(&mut self, name: &str) -> io::Result<()> {
+        let approve = if let Some(project) = self.build.project.as_mut() {
             project.approve();
-            self.project_command(name)?;
+            true
+        } else {
+            false
+        };
+        if approve {
+            self.project_command(name.to_owned())?;
         }
         Ok(())
     }

@@ -107,7 +107,7 @@ impl Editor {
                 true,
             );
         }
-        let footer = h - if self.hints || self.prompt.is_some() || !self.message.is_empty() {
+        let footer = h - if self.hints || self.query.is_some() || !self.message.is_empty() {
             metrics::FOOTER_H
         } else {
             0
@@ -594,7 +594,7 @@ impl Editor {
             }
             r.clip = screen;
         }
-        let prompt = self.prompt.is_some();
+        let prompt = self.query.is_some();
         if prompt {
             self.draw_menus(r, &palette);
         } else if !self.message.is_empty() {

@@ -2,8 +2,10 @@ use super::*;
 use std::os::unix::ffi::OsStrExt;
 
 impl Editor {
-    pub(super) fn buffer_choices(&self, q: &Prompt) -> Vec<(FileId, String)> {
-        let needle = q.input.to_lowercase();
+    /// The buffer lister choices, filtered by `filter` and ranked by the
+    /// lister kind. Wired through `Query::choices`; never consulted on its own.
+    pub(super) fn buffer_choices(&self, filter: &str, kind: command::BufferLister) -> Vec<Choice> {
+        let needle = filter.to_lowercase();
         let pane = self.panes[self.active];
         let mut items = self
             .files
@@ -23,11 +25,20 @@ impl Editor {
                 if !label.to_lowercase().contains(&needle) {
                     return None;
                 }
-                Some((f.id, label))
+                let (text, status) = label.split_once("   ").unwrap_or((&label, ""));
+                Some((
+                    f.id,
+                    Choice {
+                        text: text.trim_end().into(),
+                        status: status.trim().into(),
+                        action: ChoiceAction::Buffer(f.id),
+                        ..Choice::default()
+                    },
+                ))
             })
             .collect::<Vec<_>>();
         items.sort_by_key(|(i, _)| {
-            let preferred = if q.cmd == InteractiveKillBuffer {
+            let preferred = if kind == command::BufferLister::Kill {
                 Some(pane.file)
             } else {
                 pane.previous
@@ -38,7 +49,7 @@ impl Editor {
                 *i == pane.file,
             )
         });
-        items
+        items.into_iter().map(|(_, choice)| choice).collect()
     }
     pub(super) fn quick_swap(&mut self) {
         let p = self.active;
@@ -60,8 +71,10 @@ impl Editor {
             return Err(io::Error::other("Build still running"));
         }
         if !confirmed && self.files[id].doc.buffer.is_dirty() {
-            self.ask(KillBuffer);
-            self.prompt.as_mut().unwrap().target = id;
+            self.query = Some(Query::Confirm {
+                target: id,
+                action: command::CloseConfirm::Discard,
+            });
             return Ok(());
         }
         self.replay = None;

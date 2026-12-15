@@ -13,8 +13,8 @@ impl Editor {
     pub(super) fn key_hints(&self) -> KeyHints<'_> {
         if let Some(g) = self.git.as_ref().filter(|g| g.focus) {
             self.git_hints(g)
-        } else if let Some(prompt) = &self.prompt {
-            self.prompt_hints(prompt)
+        } else if let Some(query) = &self.query {
+            self.prompt_hints(query)
         } else {
             self.binding_hints()
         }
@@ -35,7 +35,7 @@ impl Editor {
         (footer.keys, footer.note)
     }
 
-    fn prompt_hints(&self, prompt: &Prompt) -> KeyHints<'_> {
+    fn prompt_hints(&self, prompt: &Query) -> KeyHints<'_> {
         let keys = |names: &[&str]| {
             names
                 .iter()

@@ -180,12 +180,40 @@ impl Editor {
         let fps = self.theme.number("style_shader_fps").unwrap_or(0).min(120);
         (fps > 0).then(|| Duration::from_secs_f64(1. / fps as f64))
     }
-    pub(super) fn choose_theme(&mut self, q: &Prompt) -> io::Result<()> {
+    /// Theme lister choices; the single provider used by `Query::choices`.
+    pub(super) fn theme_choices(&self, filter: &str) -> Vec<Choice> {
+        self.themes
+            .choices(filter)
+            .map(|(name, (_, theme))| {
+                let p = crate::palette::Palette::resolve(theme);
+                Choice {
+                    text: name.clone(),
+                    swatches: vec![
+                        p.back,
+                        p.bar,
+                        p.ink,
+                        p.keyword,
+                        p.str_constant,
+                        p.int_constant,
+                    ],
+                    current: *name == self.themes.current,
+                    action: ChoiceAction::Theme,
+                    ..Choice::default()
+                }
+            })
+            .collect()
+    }
+    pub(super) fn choose_theme(&mut self, q: &CommandQuery) -> io::Result<()> {
+        let choice = q
+            .choices(self)
+            .into_iter()
+            .nth(q.selected)
+            .ok_or_else(|| io::Error::other("No matching theme"))?;
         let (path, cfg) = self
             .themes
-            .choices(&q.input)
-            .nth(q.selected)
-            .map(|(_, item)| item.clone())
+            .entries
+            .get(&choice.text)
+            .cloned()
             .ok_or_else(|| io::Error::other("No matching theme"))?;
         let cfg = if self
             .themes

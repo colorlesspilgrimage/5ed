@@ -135,31 +135,64 @@ impl Editor {
             self.completion = Some(s)
         }
     }
-    pub(super) fn choices(&self, q: &Prompt) -> Vec<(usize, String)> {
-        match command::lister(q.cmd) {
-            Some(command::Lister::Choices(command::ChoiceLister::Snippet)) => SNIPPETS
+    /// Snippet, completion and jump listers all come through `Query::choices`.
+    pub(super) fn choice_list(&self, kind: command::ChoiceLister, filter: &str) -> Vec<Choice> {
+        match kind {
+            command::ChoiceLister::Snippet => SNIPPETS
                 .iter()
                 .enumerate()
-                .filter(|(_, s)| s.0.contains(&q.input))
-                .map(|(i, s)| (i, format!("{:12} {}", s.0, s.1.replace('\n', " "))))
+                .filter(|(_, s)| s.0.contains(filter))
+                .map(|(i, s)| {
+                    let label = format!("{:12} {}", s.0, s.1.replace('\n', " "));
+                    let (text, status) = label.split_once(' ').unwrap_or((&label, ""));
+                    Choice {
+                        text: text.trim_end().into(),
+                        status: status.trim().into(),
+                        action: ChoiceAction::Snippet(i),
+                        ..Choice::default()
+                    }
+                })
                 .collect(),
-            Some(command::Lister::Choices(command::ChoiceLister::Complete)) => self
+            command::ChoiceLister::Complete => self
                 .completion
                 .iter()
                 .flat_map(|s| s.candidates.iter().take(s.candidates.len() - 1))
                 .enumerate()
                 .map(|(i, text)| (i, String::from_utf8_lossy(text).into_owned()))
-                .filter(|(_, word)| word.contains(&q.input))
+                .filter(|(_, word)| word.contains(filter))
+                .map(|(i, text)| Choice {
+                    text,
+                    action: ChoiceAction::Complete(i),
+                    ..Choice::default()
+                })
                 .collect(),
-            _ => self.jump_choices(&q.input),
+            command::ChoiceLister::Jump => self.jump_choices(filter),
         }
     }
-    pub(super) fn expand(&mut self, q: &Prompt) -> io::Result<()> {
-        let i = self
-            .choices(q)
-            .get(q.selected)
-            .ok_or_else(|| io::Error::other("No match"))?
-            .0;
+    /// The unfiltered item count for the lister's "matches / total" label.
+    pub(super) fn choice_total(&self, kind: command::ChoiceLister) -> usize {
+        match kind {
+            command::ChoiceLister::Snippet => SNIPPETS.len(),
+            command::ChoiceLister::Complete => self
+                .completion
+                .as_ref()
+                .map_or(0, |s| s.candidates.len().saturating_sub(1)),
+            command::ChoiceLister::Jump => self
+                .jump_list
+                .map_or(0, |slot| self.files[slot].list.hits.len()),
+        }
+    }
+    pub(super) fn expand(&mut self, q: &CommandQuery) -> io::Result<()> {
+        let choice = q
+            .choices(self)
+            .into_iter()
+            .nth(q.selected)
+            .ok_or_else(|| io::Error::other("No match"))?;
+        let i = match choice.action {
+            ChoiceAction::Snippet(i) => i,
+            ChoiceAction::Complete(i) => i,
+            _ => return Err(io::Error::other("No match")),
+        };
         if command::lister(q.cmd) == Some(command::Lister::Choices(command::ChoiceLister::Complete))
         {
             let mut state = self

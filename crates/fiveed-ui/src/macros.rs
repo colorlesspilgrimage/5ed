@@ -7,12 +7,6 @@ pub(super) struct Recording {
     playing: bool,
 }
 
-impl Prompt {
-    fn requires_manual_input(&self) -> bool {
-        command::requires_manual_input(self.cmd)
-    }
-}
-
 impl Editor {
     pub(super) fn macro_command(&mut self, cmd: Command) {
         if self.recording.playing {
@@ -38,9 +32,9 @@ impl Editor {
                         || self.agent_focused()
                         || self.git.is_some()
                         || self
-                            .prompt
+                            .query
                             .as_ref()
-                            .is_some_and(Prompt::requires_manual_input)
+                            .is_some_and(Query::requires_manual_input)
                     {
                         break;
                     }
@@ -69,10 +63,10 @@ impl Editor {
             && !self.agent_focused()
             && self.git.is_none()
             && !self
-                .prompt
+                .query
                 .as_ref()
-                .is_some_and(Prompt::requires_manual_input)
-            && (self.prompt.is_some()
+                .is_some_and(Query::requires_manual_input)
+            && (self.query.is_some()
                 || !self
                     .key_command(key, mods)
                     .is_some_and(command::is_macro_command))

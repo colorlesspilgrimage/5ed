@@ -148,7 +148,7 @@ fn session(seed: u64, steps: usize) {
             }
             92..=94 => {
                 e.input("F", CONTROL | SHIFT, None);
-                if e.prompt.is_some() {
+                if e.query.is_some() {
                     answer(&mut e, ["int", "f", "x", "return"][rng.below(4)]);
                 }
             }
@@ -157,7 +157,7 @@ fn session(seed: u64, steps: usize) {
             }
         }
         // Leave any prompt a random key opened, so the session keeps editing.
-        if e.prompt.is_some() && rng.below(3) != 0 {
+        if e.query.is_some() && rng.below(3) != 0 {
             e.input("Escape", 0, None);
         }
         invariants(&e);
