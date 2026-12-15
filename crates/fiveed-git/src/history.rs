@@ -157,6 +157,7 @@ pub(crate) fn log(
         rows.push(Row {
             label: format!("{lanes}{short} {decorated}{subject}"),
             item: Item::Commit(full.into()),
+            current: false,
         });
         info.commits.push(Commit {
             hash: full.into(),
@@ -262,6 +263,7 @@ fn files(repo: &Repository, commit: &str) -> io::Result<Vec<Row>> {
                 path,
                 original,
             }),
+            current: false,
         });
     }
     Ok(rows)

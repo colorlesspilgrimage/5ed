@@ -1,4 +1,5 @@
 use super::*;
+use crate::ident::is_word;
 use std::collections::HashSet;
 
 // Name, expansion, cursor and mark from the built-in 5ed snippets.
@@ -37,10 +38,6 @@ pub(super) struct Completion {
     candidates: Vec<Vec<u8>>,
     index: usize,
 }
-fn is_word(c: u8) -> bool {
-    c.is_ascii_alphanumeric() || c == b'_' || c >= 128
-}
-
 impl Completion {
     fn valid(&self, editor: &Editor) -> bool {
         self.pane == editor.active

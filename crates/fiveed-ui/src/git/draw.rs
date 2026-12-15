@@ -208,8 +208,8 @@ impl Panel {
                         fiveed_git::Item::Operation(_) => red,
                         fiveed_git::Item::File(c) if !c.fully_staged() => red,
                         fiveed_git::Item::File(_) => pop,
-                        fiveed_git::Item::Branch(_) if row.label.starts_with('*') => pop,
-                        fiveed_git::Item::Worktree(_) if row.label.starts_with('*') => pop,
+                        fiveed_git::Item::Branch(_) if row.current => pop,
+                        fiveed_git::Item::Worktree(_) if row.current => pop,
                         fiveed_git::Item::Commit(h) if self.history.marked.contains(h) => accent,
                         _ => ink,
                     };

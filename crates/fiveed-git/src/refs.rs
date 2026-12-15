@@ -160,6 +160,7 @@ pub(crate) fn read(repo: &Repository, state: &mut Snapshot) -> io::Result<()> {
         branches.push(Row {
             label: label(s),
             item: Item::Branch(OsStr::from_bytes(name).to_owned()),
+            current: head,
         });
     }
     state.lists[ListKind::Branches] = branches;
@@ -201,6 +202,7 @@ pub(crate) fn read(repo: &Repository, state: &mut Snapshot) -> io::Result<()> {
                 text(field(&f, 4))
             )),
             item: Item::Remote(OsStr::from_bytes(name).to_owned()),
+            current: false,
         });
     }
 
@@ -224,6 +226,7 @@ pub(crate) fn read(repo: &Repository, state: &mut Snapshot) -> io::Result<()> {
                 text(field(&f, 3))
             )),
             item: Item::Tag(OsStr::from_bytes(name).to_owned()),
+            current: false,
         });
     }
 
@@ -261,7 +264,8 @@ fn worktrees(bytes: &[u8], root: &Path) -> Vec<Row> {
     let mut current: Option<(PathBuf, String, String, &str)> = None;
     let mut finish = |c: Option<(PathBuf, String, String, &str)>| {
         if let Some((path, hash, head, mark)) = c {
-            let star = if path == root { '*' } else { ' ' };
+            let current = path == root;
+            let star = if current { '*' } else { ' ' };
             let mut s = format!("{star} {}  {head}  {hash}", path.display());
             if !mark.is_empty() {
                 s += &format!("  {mark}")
@@ -269,6 +273,7 @@ fn worktrees(bytes: &[u8], root: &Path) -> Vec<Row> {
             rows.push(Row {
                 label: label(s),
                 item: Item::Worktree(path),
+                current,
             })
         }
     };
@@ -329,6 +334,7 @@ fn submodule(line: &[u8]) -> (Option<Row>, bool) {
     let row = Row {
         label: label(s),
         item: Item::Submodule(PathBuf::from(OsStr::from_bytes(path))),
+        current: false,
     };
     (Some(row), state == b'-')
 }
