@@ -263,7 +263,7 @@ impl Panel {
         };
         r.text(x + 12, foot + 5, &status, accent, false);
         if let Some(q) = &self.prompt {
-            let title = self.prompt_title().unwrap_or_default();
+            let title = q.title();
             let rows = match &q.kind {
                 Question::Commit | Question::Message(..) => 7,
                 Question::Menu(items) => items.len() as i32 + 1,
@@ -272,7 +272,7 @@ impl Panel {
             let yy = foot - step * rows - 20;
             r.rect(Rect::new(x, yy, width, step * rows + 18), bar);
             r.rect(Rect::new(x, yy, width, 2), accent);
-            r.text(x + 12, yy + 7, &title, accent, false);
+            r.text(x + 12, yy + 7, title, accent, false);
             if let Question::Menu(items) = &q.kind {
                 for (i, (key, label)) in items.iter().enumerate() {
                     let yy = yy + 7 + step * (1 + i as i32);

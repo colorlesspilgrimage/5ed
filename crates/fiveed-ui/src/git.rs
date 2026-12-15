@@ -79,6 +79,21 @@ impl Prompt {
             multiline: false,
         }
     }
+    /// The title line the panel draws above the prompt.
+    fn title(&self) -> &str {
+        match &self.kind {
+            Question::Commit => "Commit   /   Tab description    Ctrl+Enter commit",
+            Question::Branch(_) => "New branch",
+            Question::Rename(_) => "Rename branch",
+            Question::Filter => "Filter",
+            Question::Stash => "Stash message",
+            Question::Confirm(msg, _)
+            | Question::Choice(msg, _)
+            | Question::Text(msg, _)
+            | Question::Message(msg, _) => msg.as_str(),
+            Question::Menu(_) => "Commands   /   press a key    Esc close",
+        }
+    }
     fn message(&self) -> String {
         if self.description.is_empty() {
             self.text.clone()
@@ -193,6 +208,34 @@ pub(super) struct Panel {
     geometry: draw::Geometry,
     history: commits::History,
 }
+/// The panel's key-hint row content for its current state.
+pub(super) struct GitHints<'a> {
+    /// (keycap, label, right side).
+    pub keys: Vec<(String, &'static str, bool)>,
+    /// The note shown before the keys: the stage word or the prompt title.
+    pub note: Option<&'a str>,
+    /// The label of the bound Close hint while the prompt is open.
+    pub close: Option<&'static str>,
+}
+
+/// The panel's normal list hints: key, label, right side.
+const LIST_HINTS: &[(&str, &str, bool)] = &[
+    ("Tab", "LISTS", false),
+    ("/", "FILTER", false),
+    ("x", "MENU", false),
+    ("L", "LOG", false),
+    ("?", "KEYS", true),
+    ("q", "CLOSE", true),
+];
+/// The stage view's hints: key, label, right side.
+const STAGE_HINTS: &[(&str, &str, bool)] = &[
+    ("Space", "APPLY", false),
+    ("a", "HUNK", false),
+    ("v", "RANGE", false),
+    ("Tab", "SIDE", false),
+    ("Esc", "BACK", false),
+];
+
 impl Panel {
     fn new(dir: PathBuf, count: usize, width: i32, graph: bool) -> Self {
         Self {
@@ -250,32 +293,32 @@ impl Panel {
         let list = &self.lists[n];
         self.state.as_ref()?.lists[n].get(*list.rows.get(list.cursor)?)
     }
-    /// The panel's own hint text for its current state (the key-hint row parses it).
-    pub(super) fn footer_hint(&self) -> &'static str {
-        match &self.stage {
-            Some(s) if s.staged => "UNSTAGE   Space apply   a hunk   v range   Tab side   Esc back",
-            Some(_) => "STAGE   Space apply   a hunk   v range   Tab side   Esc back",
-            None => "Tab lists   / filter   x menu   L log   ? keys   q close",
+    /// The panel's key-hint row content for its current state.
+    pub(super) fn footer_hints(&self) -> GitHints<'_> {
+        if let Some(title) = self.prompt_title() {
+            return GitHints {
+                keys: vec![],
+                note: Some(title),
+                close: Some("CLOSE"),
+            };
+        }
+        let (table, note) = match &self.stage {
+            Some(s) if s.staged => (STAGE_HINTS, Some("UNSTAGE")),
+            Some(_) => (STAGE_HINTS, Some("STAGE")),
+            None => (LIST_HINTS, None),
+        };
+        GitHints {
+            keys: table
+                .iter()
+                .map(|&(key, label, right)| (super::hints::keycap(key, 0), label, right))
+                .collect(),
+            note,
+            close: None,
         }
     }
     /// The title line of the open prompt, as the panel draws it.
-    pub(super) fn prompt_title(&self) -> Option<String> {
-        let q = self.prompt.as_ref()?;
-        Some(
-            match &q.kind {
-                Question::Commit => "Commit   /   Tab description    Ctrl+Enter commit",
-                Question::Branch(_) => "New branch",
-                Question::Rename(_) => "Rename branch",
-                Question::Filter => "Filter",
-                Question::Stash => "Stash message",
-                Question::Confirm(msg, _)
-                | Question::Choice(msg, _)
-                | Question::Text(msg, _)
-                | Question::Message(msg, _) => msg,
-                Question::Menu(_) => "Commands   /   press a key    Esc close",
-            }
-            .to_owned(),
-        )
+    fn prompt_title(&self) -> Option<&str> {
+        Some(self.prompt.as_ref()?.title())
     }
     /// Whether `path` (absolute) is a file with unresolved conflicts.
     fn is_conflicted(&self, path: &Path) -> bool {
@@ -536,17 +579,6 @@ impl Panel {
     fn ask(&mut self, q: Question) {
         self.prompt = Some(Prompt::new(q))
     }
-    #[cfg(test)]
-    pub(super) fn test_confirm_prompt(&mut self, title: &str) {
-        self.ask(Question::Confirm(title.to_owned(), Action::Fetch))
-    }
-    #[cfg(test)]
-    pub(super) fn test_stage(&mut self, staged: bool) {
-        self.stage = Some(Stage {
-            staged,
-            ..Default::default()
-        })
-    }
     fn confirm(&mut self, verb: &str, a: Action) {
         let label = self.row().map_or("", |r| r.label.as_str());
         self.ask(Question::Confirm(format!("{verb} {label}?"), a))
@@ -791,6 +823,22 @@ impl Editor {
             return true;
         }
         false
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod test_support {
+    use super::{Action, Panel, Question, Stage};
+
+    pub(crate) fn confirm_prompt(panel: &mut Panel, title: &str) {
+        panel.ask(Question::Confirm(title.to_owned(), Action::Fetch))
+    }
+
+    pub(crate) fn stage(panel: &mut Panel, staged: bool) {
+        panel.stage = Some(Stage {
+            staged,
+            ..Default::default()
+        })
     }
 }
 

@@ -545,16 +545,12 @@ impl Editor {
             }
             r.clip = screen;
         }
-        if self.prompt.is_some() {
+        let prompt = self.prompt.is_some();
+        if prompt {
             self.draw_menus(r);
-            if self.hints && deck {
-                self.draw_key_hints(r, Rect::new(0, footer, w, h - footer));
-            }
         } else if !self.message.is_empty() {
             r.text(10, footer + 10, &self.message, accent, false);
-        } else if self.hints && deck {
-            self.draw_key_hints(r, Rect::new(0, footer, w, h - footer));
-        } else if self.hints {
+        } else if self.hints && !deck {
             let mut x = 10;
             let hints = if self.agent_focused() {
                 [
@@ -578,6 +574,9 @@ impl Editor {
                 r.rect(Rect::new(x, footer + 31, end - x + 6, 1), dim);
                 x = r.text(end + 12, footer + 10, label, ink, true) + 20;
             }
+        }
+        if self.hints && deck && (prompt || self.message.is_empty()) {
+            self.draw_key_hints(r, Rect::new(0, footer, w, h - footer));
         }
         if let Some(g) = self.git.as_mut().filter(|g| g.focus) {
             g.draw(r, w, footer, &self.theme)

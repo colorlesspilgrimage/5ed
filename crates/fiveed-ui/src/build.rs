@@ -10,8 +10,6 @@ pub(super) struct Builds {
     pub output: Option<usize>,
     pub visible: bool,
     pub status: String,
-    /// `Severity::Error` diagnostics parsed from the current/last build.
-    pub errors: usize,
     pub directory: PathBuf,
     pub shell_out: Option<String>,
     pub previous_shell: Option<Build>,
@@ -31,7 +29,6 @@ impl Builds {
             output: None,
             visible: false,
             status: String::new(),
-            errors: 0,
             directory: std::env::current_dir().unwrap_or_default(),
             shell_out: None,
             previous_shell: None,
@@ -45,6 +42,19 @@ impl Builds {
 impl Editor {
     pub fn building(&self) -> bool {
         self.build.job.is_some() || !self.build.stopping.is_empty()
+    }
+    /// `Severity::Error` diagnostics in the last build's output.
+    pub(super) fn build_errors(&self) -> usize {
+        self.build
+            .output
+            .and_then(|id| self.files.get(id))
+            .map_or(0, |file| {
+                file.list
+                    .hits
+                    .iter()
+                    .filter(|hit| hit.severity == Severity::Error)
+                    .count()
+            })
     }
     /// Stop the running command without blocking: SIGTERM now and SIGKILL
     /// from `poll_build` if it outlives the grace period.
@@ -195,7 +205,6 @@ impl Editor {
         self.build.job = Some(job);
         self.build.root = spec.root.clone();
         self.build.status = "RUNNING".into();
-        self.build.errors = 0;
         self.build.visible = spec.footer;
         self.build.output = Some(id);
         self.jump_list = Some(id);
@@ -249,18 +258,13 @@ impl Editor {
         }
         let end = b.line_count() - usize::from(self.build.job.is_some());
         let mut diagnostics = vec![];
-        let mut errors = 0;
         for row in self.build.scanned..end {
             let bytes = b.slice(b.line(row));
             if let Some(mut d) = Diagnostic::parse(&String::from_utf8_lossy(&bytes)) {
-                if d.severity == Severity::Error {
-                    errors += 1
-                }
                 d.path = self.build.root.join(d.path);
                 diagnostics.push((row, d))
             }
         }
-        self.build.errors += errors;
         let id = self.build.output.unwrap();
         for (row, diagnostic) in diagnostics {
             let hit = navigation::Hit::diagnostic(row, diagnostic, &mut self.files, self.tab);
@@ -276,6 +280,15 @@ mod lifecycle {
     use super::*;
     use std::time::{Duration, Instant};
 
+    fn wait_for_build(e: &mut Editor) {
+        let start = Instant::now();
+        while e.building() {
+            e.poll_build();
+            assert!(start.elapsed() < Duration::from_secs(3));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     #[test]
     fn build_errors_count_diagnostics_and_reset() {
         let dir = tempfile::tempdir().unwrap();
@@ -287,37 +300,22 @@ mod lifecycle {
         );
         let script = "printf 'a.c:1:1: error: one\\nb.c:2:3: warning: w\\nc.c:3:4: error: two\\n'";
         e.start(Build::shell(dir.path(), script, "*out*")).unwrap();
-        assert_eq!(e.build.errors, 0);
-        let start = Instant::now();
-        while e.building() {
-            e.poll_build();
-            assert!(start.elapsed() < Duration::from_secs(3));
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        assert_eq!(e.build.errors, 2);
+        assert_eq!(e.build_errors(), 0);
+        wait_for_build(&mut e);
+        assert_eq!(e.build_errors(), 2);
         e.start(Build::shell(
             dir.path(),
             "printf 'a.c:1:1: error: one\\n'",
             "*out*",
         ))
         .unwrap();
-        assert_eq!(e.build.errors, 0, "a new build resets the count");
-        let start = Instant::now();
-        while e.building() {
-            e.poll_build();
-            assert!(start.elapsed() < Duration::from_secs(3));
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        assert_eq!(e.build.errors, 1, "the count does not accumulate");
+        assert_eq!(e.build_errors(), 0, "a new build resets the count");
+        wait_for_build(&mut e);
+        assert_eq!(e.build_errors(), 1, "the count does not accumulate");
         e.start(Build::shell(dir.path(), "printf clean", "*out*"))
             .unwrap();
-        let start = Instant::now();
-        while e.building() {
-            e.poll_build();
-            assert!(start.elapsed() < Duration::from_secs(3));
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        assert_eq!(e.build.errors, 0);
+        wait_for_build(&mut e);
+        assert_eq!(e.build_errors(), 0);
     }
 
     #[test]
@@ -344,12 +342,7 @@ mod lifecycle {
         e.start(Build::shell(dir.path(), "printf second", "*out*"))
             .unwrap();
         assert_eq!(e.message, "Stopped the previous command");
-        let start = Instant::now();
-        while e.building() {
-            e.poll_build();
-            assert!(start.elapsed() < Duration::from_secs(3));
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        wait_for_build(&mut e);
         assert!(marker.exists(), "the first command never saw SIGTERM");
         assert_eq!(e.build.status, "PASSED");
         let out = &e.files[e.build.output.unwrap()];

@@ -104,10 +104,33 @@ pub(super) fn tilde(dir: &str, home: Option<&str>) -> String {
     dir.to_string()
 }
 
+/// `n` followed by `word`, pluralised with a trailing S.
+fn plural(word: &str, n: usize) -> String {
+    format!("{n} {word}{}", if n == 1 { "" } else { "S" })
+}
+
 /// "2 PANELS · 1 FILE".
 pub(super) fn counts(panels: usize, files: usize) -> String {
-    let s = |n| if n == 1 { "" } else { "S" };
-    format!("{panels} PANEL{} · {files} FILE{}", s(panels), s(files))
+    format!("{} · {}", plural("PANEL", panels), plural("FILE", files))
+}
+
+/// Draw `text` right-aligned at `max_x` inside `bar`; returns the new right bound if it fitted.
+fn right_text(
+    r: &mut Renderer,
+    bar: Rect,
+    pad: i32,
+    x: i32,
+    max_x: i32,
+    text: &str,
+    ink: u32,
+) -> i32 {
+    let left = max_x - pad - r.measure(text, true);
+    if left > x + pad {
+        text_in_bar(r, bar, left, text, ink);
+        left - pad
+    } else {
+        max_x
+    }
 }
 
 impl Editor {
@@ -332,30 +355,23 @@ impl Editor {
             segment(r, &mut x, max_x, mode, ground, green, 0);
         }
         let position = format!("LN {}    COL {}", row + 1, col + 1);
-        let left = max_x - pad - r.measure(&position, true);
-        if left > x + pad {
-            let ink = if active {
-                self.ink("defcolor_text_default", 0xffd6e8e3)
-            } else {
-                pop2
-            };
-            text_in_bar(r, bar, left, &position, ink);
-            max_x = left - pad;
-        }
-        if self.build.errors > 0 {
-            let n = self.build.errors;
-            let errors = format!("{} ERROR{}", n, if n == 1 { "" } else { "S" });
-            let left = max_x - pad - r.measure(&errors, true);
-            if left > x + pad {
-                text_in_bar(
-                    r,
-                    bar,
-                    left,
-                    &errors,
-                    self.ink("defcolor_special_character", 0xffff0000),
-                );
-                max_x = left - pad;
-            }
+        let ink = if active {
+            self.ink("defcolor_text_default", 0xffd6e8e3)
+        } else {
+            pop2
+        };
+        max_x = right_text(r, bar, pad, x, max_x, &position, ink);
+        let errors = self.build_errors();
+        if errors > 0 {
+            max_x = right_text(
+                r,
+                bar,
+                pad,
+                x,
+                max_x,
+                &plural("ERROR", errors),
+                self.ink("defcolor_special_character", 0xffff0000),
+            );
         }
         if self.agents.follow {
             segment(r, &mut x, max_x, "FOLLOW", green, 0, green);
@@ -363,17 +379,15 @@ impl Editor {
         if let Some(name) = follow {
             segment(r, &mut x, max_x, &name.to_uppercase(), green, 0, green);
         }
-        let count = format!("{lines} LINE{}", if lines == 1 { "" } else { "S" });
-        let left = max_x - pad - r.measure(&count, true);
-        if left >= x + pad {
-            text_in_bar(
-                r,
-                bar,
-                left,
-                &count,
-                self.ink("defcolor_comment", 0xff839c9f),
-            );
-        }
+        right_text(
+            r,
+            bar,
+            pad,
+            x,
+            max_x,
+            &plural("LINE", lines),
+            self.ink("defcolor_comment", 0xff839c9f),
+        );
         r.clip = saved;
     }
 }
