@@ -547,6 +547,9 @@ impl Editor {
         }
         if self.prompt.is_some() {
             self.draw_menus(r);
+            if self.hints && deck {
+                self.draw_key_hints(r, Rect::new(0, footer, w, h - footer));
+            }
         } else if !self.message.is_empty() {
             r.text(10, footer + 10, &self.message, accent, false);
         } else if self.hints && deck {

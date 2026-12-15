@@ -47,6 +47,30 @@ pub(super) fn keycap(key: &str, mods: u8) -> String {
 impl Editor {
     /// (keycap, label, right side) for the focused pane. Commands with no key are left out.
     pub(super) fn key_hints(&self) -> (Vec<(String, &'static str, bool)>, Option<&'static str>) {
+        if let Some(prompt) = &self.prompt {
+            let keys = |names: &[&str]| {
+                names
+                    .iter()
+                    .map(|key| keycap(key, 0))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            };
+            let hints = if self.menu(prompt).is_some() {
+                vec![
+                    (keys(&["Return"]), "CHOOSE", false),
+                    (keys(&["Up", "Down"]), "MOVE", false),
+                    (keys(&["PageUp", "PageDown"]), "PAGE", false),
+                    (keys(&["Backspace"]), "DELETE", false),
+                    (keys(&["Escape"]), "CLOSE", true),
+                ]
+            } else {
+                vec![
+                    (keys(&["Return"]), "OK", false),
+                    (keys(&["Escape"]), "CANCEL", true),
+                ]
+            };
+            return (hints, None);
+        }
         let (map, left, right, note): (_, &[_], &[_], _) = if self.agent_focused() {
             (
                 "keys_agent",

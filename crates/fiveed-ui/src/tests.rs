@@ -950,6 +950,35 @@ fn listers_show_keycaps_matches_and_counts() {
 }
 
 #[test]
+fn key_hints_follow_the_open_prompt() {
+    let mut e = editor(b"");
+    let editor_hints = e.key_hints();
+    e.run(CommandLister).unwrap();
+    let hint = |key: &str, label: &'static str, right: bool| (String::from(key), label, right);
+    assert_eq!(
+        e.key_hints().0,
+        [
+            hint("ENTER", "CHOOSE", false),
+            hint("UP DOWN", "MOVE", false),
+            hint("PGUP PGDN", "PAGE", false),
+            hint("BKSP", "DELETE", false),
+            hint("ESC", "CLOSE", true),
+        ]
+    );
+    e.input("X", 0, Some("kill_buffer"));
+    assert_eq!(e.key_hints().0.len(), 5, "typing keeps the lister hints");
+    e.input("Escape", 0, None);
+    assert!(e.prompt.is_none());
+    e.run(Search).unwrap();
+    assert_eq!(
+        e.key_hints().0,
+        [hint("ENTER", "OK", false), hint("ESC", "CANCEL", true)]
+    );
+    e.input("Escape", 0, None);
+    assert_eq!(e.key_hints(), editor_hints);
+}
+
+#[test]
 fn window_chrome_follows_the_theme() {
     let mut e = editor(b"");
     assert!(!e.window_chrome().framed);
