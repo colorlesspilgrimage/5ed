@@ -1,7 +1,8 @@
 use super::{Panel, Question};
+use crate::chrome;
 use crate::metrics;
 use crate::palette::Palette;
-use fiveed_git::ListKind;
+use fiveed_git::{Item, ListKind, Preview, Row, Status};
 use fiveed_render::{Rect, Renderer};
 
 /// The `?` help view: every list's keys in one template.
@@ -57,13 +58,206 @@ Space  Apply     g  Pop     d  Drop
 
 #[derive(Default)]
 pub(super) struct Geometry {
-    boxes: Vec<(usize, Rect, usize)>,
+    boxes: Vec<BoxGeom>,
     preview: Option<Rect>,
     step: i32,
 }
+
+struct BoxGeom {
+    tab: usize,
+    rect: Rect,
+    rows_y: i32,
+    rows: usize,
+    first: usize,
+}
+
 fn inside(r: Rect, x: i32, y: i32) -> bool {
     x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h
 }
+
+/// Blend `fg` over `bg` at `t` (0 = `bg`, 1 = `fg`), returning an opaque colour.
+fn mix(fg: u32, bg: u32, t: f32) -> u32 {
+    let t = t.clamp(0., 1.);
+    let channel = |shift: u32| {
+        let a = ((fg >> shift) & 0xff) as f32;
+        let b = ((bg >> shift) & 0xff) as f32;
+        (a * t + b * (1. - t)).round() as u32
+    };
+    (0xff << 24) | (channel(16) << 16) | (channel(8) << 8) | channel(0)
+}
+
+/// A rounded box with a 1 px border drawn as an outer and an inner fill.
+fn rounded_panel(r: &mut Renderer, rect: Rect, radius: i32, fill: u32, border: u32) {
+    chrome::round_rect(r, rect, radius, border);
+    if rect.w > 2 && rect.h > 2 {
+        chrome::round_rect(
+            r,
+            Rect::new(rect.x + 1, rect.y + 1, rect.w - 2, rect.h - 2),
+            (radius - 1).max(0),
+            fill,
+        );
+    }
+}
+
+/// A pill label using the `PILL` tag metrics, with a chosen fill, border and text colour.
+fn pill(
+    r: &mut Renderer,
+    x: i32,
+    y: i32,
+    text: &str,
+    text_color: u32,
+    fill: u32,
+    border: u32,
+) -> Rect {
+    let (w, h) = chrome::tag_size(r, text, chrome::PILL);
+    let rect = Rect::new(x, y, w, h);
+    rounded_panel(r, rect, h / 2, fill, border);
+    let em = r.ui_height() as f32;
+    let px = (em * 0.45).round() as i32;
+    let py = (em * 0.16).round() as i32;
+    r.text(x + 1 + px, y + 1 + py, text, text_color, true);
+    rect
+}
+
+/// Shorten `text` with an ellipsis so that it fits in `max_w` logical pixels.
+fn fit_text(r: &mut Renderer, text: &str, max_w: i32) -> String {
+    if r.measure(text, true) <= max_w {
+        return text.to_string();
+    }
+    let mut out = String::new();
+    for ch in text.chars() {
+        let mut candidate = out.clone();
+        candidate.push(ch);
+        candidate.push('…');
+        if r.measure(&candidate, true) > max_w {
+            break;
+        }
+        out.push(ch);
+    }
+    out.push('…');
+    out
+}
+
+/// The colour role of one line of a unified diff.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DiffKind {
+    Header,
+    Hunk,
+    Add,
+    Del,
+    Context,
+    Other,
+}
+
+/// Classify a diff line by its prefix, mirroring the frozen C++ panel scheme:
+/// metadata lines are peach headers, `@@` hunks are sky, additions mint,
+/// deletions red and leading-space context lines dimmed.
+fn diff_line_kind(line: &str) -> DiffKind {
+    const HEADERS: &[&str] = &[
+        "diff ",
+        "index ",
+        "---",
+        "+++",
+        "new file",
+        "deleted file",
+        "similarity",
+        "rename",
+    ];
+    if HEADERS.iter().any(|prefix| line.starts_with(prefix)) {
+        DiffKind::Header
+    } else if line.starts_with("@@") {
+        DiffKind::Hunk
+    } else if line.starts_with('+') {
+        DiffKind::Add
+    } else if line.starts_with('-') {
+        DiffKind::Del
+    } else if line.starts_with(' ') {
+        DiffKind::Context
+    } else {
+        DiffKind::Other
+    }
+}
+
+/// Count the added and removed lines in a patch, ignoring the `+++`/`---` metadata.
+fn patch_counts(patch: &[u8]) -> (usize, usize) {
+    let mut adds = 0;
+    let mut dels = 0;
+    for line in String::from_utf8_lossy(patch).lines() {
+        if line.starts_with("+++") || line.starts_with("---") {
+            continue;
+        }
+        if line.starts_with('+') {
+            adds += 1;
+        } else if line.starts_with('-') {
+            dels += 1;
+        }
+    }
+    (adds, dels)
+}
+
+struct DiffMeta {
+    side: &'static str,
+    subject: String,
+    adds: usize,
+    dels: usize,
+}
+
+/// The diff card header: which side, the file or row name, and the line counts.
+fn diff_meta(
+    row: Option<&Row>,
+    preview: &Preview,
+    staged: Option<bool>,
+    help: bool,
+    show_log: bool,
+) -> DiffMeta {
+    let side_flag = staged.unwrap_or(!preview.work.is_empty());
+    let side = if staged.is_some() {
+        if side_flag { "staged" } else { "unstaged" }
+    } else if !preview.work.is_empty() {
+        "unstaged"
+    } else if !preview.staged.is_empty() {
+        "staged"
+    } else {
+        "diff"
+    };
+    let subject = if help {
+        "keys".into()
+    } else if show_log {
+        "command log".into()
+    } else {
+        match row.map(|r| &r.item) {
+            Some(Item::File(c)) => c
+                .path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| c.path.display().to_string()),
+            Some(_) => row.map(|r| r.label.trim().to_string()).unwrap_or_default(),
+            None => String::new(),
+        }
+    };
+    let (adds, dels) = if staged.is_some() {
+        patch_counts(preview.patch(side_flag))
+    } else {
+        let mut adds = 0;
+        let mut dels = 0;
+        for patch in [preview.work.as_slice(), preview.staged.as_slice()] {
+            if patch.is_empty() {
+                continue;
+            }
+            let (a, d) = patch_counts(patch);
+            adds += a;
+            dels += d;
+        }
+        (adds, dels)
+    };
+    DiffMeta {
+        side,
+        subject,
+        adds,
+        dels,
+    }
+}
+
 impl Panel {
     pub(crate) fn pointer(&mut self, x: i32, y: i32, wheel: Option<isize>) {
         if self.prompt.is_some() || self.writing.is_some() || self.stage.is_some() {
@@ -76,17 +270,19 @@ impl Panel {
                 .min(self.lines.len().saturating_sub(1));
             return;
         }
-        for &(tab, rect, first) in &self.geometry.boxes {
-            if inside(rect, x, y) {
-                self.tab = tab;
+        for b in &self.geometry.boxes {
+            if inside(b.rect, x, y) {
+                self.tab = b.tab;
                 if let Some(delta) = wheel {
                     self.move_by(-delta)
                 } else {
-                    let row = (y - rect.y) / self.geometry.step;
-                    let n = self.list_of(tab);
+                    let n = self.list_of(b.tab);
                     let list = &mut self.lists[n];
-                    if row > 0 && first + row as usize <= list.rows.len() {
-                        list.cursor = first + row as usize - 1
+                    if y >= b.rows_y {
+                        let row = ((y - b.rows_y) / self.geometry.step.max(1)) as usize;
+                        if row < b.rows && b.first + row < list.rows.len() {
+                            list.cursor = b.first + row;
+                        }
                     }
                     self.select()
                 }
@@ -94,47 +290,170 @@ impl Panel {
             }
         }
     }
+
+    fn draw_row(r: &mut Renderer, palette: &Palette, row: &Row, x: i32, y: i32, marked: bool) {
+        let ink = palette.ink;
+        let mint = palette.pop;
+        let butter = palette.accent;
+        let red = palette.special;
+        let dim = palette.comment;
+        if let Item::File(c) = &row.item {
+            let mut chars = row.label.chars();
+            if let (Some(index), Some(worktree), Some(' ')) =
+                (chars.next(), chars.next(), chars.next())
+            {
+                let rest = chars.as_str();
+                let (index_color, worktree_color) = if c.conflicted() {
+                    (butter, butter)
+                } else if c.status == Status::Untracked {
+                    (butter, butter)
+                } else {
+                    let ic = if index == ' ' { dim } else { mint };
+                    let wc = match c.status.worktree() {
+                        fiveed_git::Stage::Unchanged => dim,
+                        fiveed_git::Stage::Deleted => red,
+                        _ => butter,
+                    };
+                    (ic, wc)
+                };
+                let mut a = [0u8; 4];
+                let mut b = [0u8; 4];
+                r.text(x, y, index.encode_utf8(&mut a), index_color, false);
+                r.text(
+                    x + r.cell,
+                    y,
+                    worktree.encode_utf8(&mut b),
+                    worktree_color,
+                    false,
+                );
+                r.text(x + 3 * r.cell, y, rest, ink, false);
+                return;
+            }
+        }
+        let color = match &row.item {
+            Item::Operation(_) => red,
+            Item::Branch(_) | Item::Worktree(_) if row.current => mint,
+            Item::Commit(_) if marked => butter,
+            _ => ink,
+        };
+        r.text(x, y, &row.label, color, false);
+    }
+
     pub(crate) fn draw(&mut self, r: &mut Renderer, w: i32, h: i32, palette: &Palette) {
         let bg = palette.back;
-        let bar = palette.bar;
+        let panel = palette.panel;
         let ink = palette.ink;
+        let ink2 = palette.ink2;
+        let muted = palette.comment;
         let accent = palette.accent;
-        let pop = palette.pop;
-        let select = palette.select;
-        let red = 0xffff827a;
+        let mint = palette.pop;
+        let peach = palette.pop2;
+        let sky = palette.preproc;
+        let red = palette.special;
+        let line = mix(0xffff_ffff, panel, 0.085);
+        let line2 = mix(0xffff_ffff, panel, 0.18);
         let step = r.height + metrics::GIT_ROW_GAP;
         let width = w * self.width / 100;
         let x = w - width;
         let y = metrics::TITLE_STRIP_H;
-        let top = y + step + metrics::GIT_HEADER_PAD;
+        let top = y + step + 8;
         let foot = h - 2 * step - metrics::GIT_FOOT_PAD;
         let height = (foot - top).max(1);
         let narrow = width < 80 * r.cell || height < 10 * step;
-        let left = if narrow { width } else { width * 37 / 100 };
+        let pad = metrics::PANE_GAP;
         let clip = r.clip;
         r.clip = Rect::new(x, y, width, h - y);
         r.rect(r.clip, bg);
-        r.rect(Rect::new(x, y, 2, h - y), accent);
-        r.rect(Rect::new(x + 2, y, width - 2, step + 10), bar);
-        r.text(x + metrics::GIT_HEADER_PAD, y + 5, "GIT", accent, false);
+
+        // The git panel's own header line, below the window title strip.
+        let head = r.text(x + metrics::GIT_HEADER_PAD, y + 5, "GIT", accent, false);
         let end = r.text(
-            x + metrics::GIT_HEADER_PAD + 5 * r.cell,
+            head + r.cell,
             y + 5,
             &self.dir.display().to_string(),
-            ink,
+            ink2,
             false,
         );
         if let Some(op) = self.state.as_ref().and_then(|s| s.in_progress) {
             let text = format!("IN PROGRESS: {}", op.name());
             r.text(end + 2 * r.cell, y + 5, &text, red, false);
         }
+
+        let pill_h = chrome::tag_size(r, "0 · Files", chrome::PILL).1;
+        let head_h = pill_h + 4;
+        let box_pad_x = 12;
+        let box_pad_y = 8;
+        let gap_y = 8;
+        let list_count = fiveed_git::TABS.len();
+        let list_count_i = list_count as i32;
+
+        let left_w = if narrow {
+            width - 2 * pad
+        } else {
+            width * 37 / 100
+        };
+        let col_x = x + pad;
+        let content_bottom = foot - 2;
+        let body_h = (content_bottom - top).max(1);
+
+        let desired: Vec<usize> = (0..list_count)
+            .map(|i| {
+                let n = self.list_of(i);
+                let drill = self
+                    .history
+                    .drill
+                    .as_ref()
+                    .filter(|_| n == ListKind::Commits);
+                let list = drill.map_or(&self.lists[n], |d| &d.list);
+                list.rows.len().max(1)
+            })
+            .collect();
+
+        let overhead = list_count_i * (head_h + 2 * box_pad_y) + (list_count_i - 1) * gap_y;
+        let fit_rows = ((body_h - overhead).max(0) / step.max(1)).max(1) as usize;
+        let rows_alloc: Vec<usize> = if narrow {
+            let active = self.tab.min(list_count - 1);
+            let mut rows = vec![1usize; list_count];
+            rows[active] = desired[active].clamp(1, 4);
+            rows
+        } else {
+            let total: usize = desired.iter().sum();
+            if total <= fit_rows {
+                desired.clone()
+            } else {
+                let mut rows = vec![1usize; list_count];
+                let mut remaining = fit_rows.saturating_sub(list_count);
+                let active = self.tab.min(list_count - 1);
+                let mut order = vec![active];
+                for offset in 1..list_count {
+                    order.push((active + offset) % list_count);
+                }
+                while remaining > 0 {
+                    let mut progressed = false;
+                    for &i in &order {
+                        if remaining == 0 {
+                            break;
+                        }
+                        if rows[i] < desired[i] {
+                            rows[i] += 1;
+                            remaining -= 1;
+                            progressed = true;
+                        }
+                    }
+                    if !progressed {
+                        break;
+                    }
+                }
+                rows
+            }
+        };
+
         self.geometry = Geometry {
             step,
             ..Default::default()
         };
         let mut row_y = top;
-        let extra = (height / step - 10).max(0);
-        for i in 0..fiveed_git::TABS.len() {
+        for i in 0..list_count {
             let active = i == self.tab;
             if narrow && !active {
                 continue;
@@ -151,93 +470,189 @@ impl Panel {
                 n.title()
             };
             let list = drill.map_or(&self.lists[n], |d| &d.list);
-            let rows = if narrow {
-                (height / step / 3).max(2)
-            } else if active {
-                2 + extra - extra / 3
-            } else if i == 3 || (self.tab == 3 && i == 1) {
-                2 + extra / 3
+            let rows_show = rows_alloc[i];
+            let card_h = 2 * box_pad_y + head_h + rows_show as i32 * step;
+            let card = Rect::new(col_x, row_y, left_w, card_h);
+            let border = if active {
+                mix(mint, panel, 0.45)
             } else {
-                2
+                mix(0xffff_ffff, panel, 0.10)
             };
-            let rect = Rect::new(x + 3, row_y, left - 5, rows * step);
-            let first = (list.cursor + 1).saturating_sub(rows as usize - 1);
-            self.geometry.boxes.push((i, rect, first));
-            r.clip = rect;
-            r.rect(
-                Rect::new(x + 3, row_y, left - 5, step),
-                if active { select } else { bar },
-            );
-            let more = if fiveed_git::TABS[i].len() > 1 {
-                "  [ ]"
+            r.clip = Rect::new(x, y, width, h - y);
+            rounded_panel(r, card, metrics::BOX_RADIUS, panel, border);
+            let header_y = card.y + box_pad_y;
+            let label = format!("{} · {}", i + 1, title);
+            let header = if active {
+                pill(r, card.x + box_pad_x, header_y, &label, panel, mint, mint)
             } else {
-                ""
+                pill(r, card.x + box_pad_x, header_y, &label, ink2, panel, line2)
             };
-            let label = format!(
-                "{}  {}  {}{}  {}",
-                i + 1,
-                title,
-                list.rows.len(),
-                more,
-                list.filter
-            );
+            let rows_y = header_y + head_h;
+            r.clip = Rect::new(card.x + 1, card.y + 1, card.w - 2, card.h - 2);
+            if fiveed_git::TABS[i].len() > 1 {
+                r.text(header.x + header.w + 8, header_y + 4, "[ ]", muted, true);
+            }
+            let micro = if list.rows.is_empty() {
+                "0".to_string()
+            } else {
+                format!(
+                    "{} of {}",
+                    list.cursor.min(list.rows.len() - 1) + 1,
+                    list.rows.len()
+                )
+            };
+            let micro_w = r.measure(&micro, true);
             r.text(
-                x + 11,
-                row_y,
-                &label,
-                if active { accent } else { pop },
-                false,
+                card.x + card.w - box_pad_x - micro_w,
+                header_y + (pill_h - r.ui_height()) / 2,
+                &micro,
+                muted,
+                true,
             );
-            if let Some(state) = &self.state {
+            let first = (list.cursor + 1).saturating_sub(rows_show);
+            self.geometry.boxes.push(BoxGeom {
+                tab: i,
+                rect: card,
+                rows_y,
+                rows: rows_show,
+                first,
+            });
+            if list.rows.is_empty() {
+                let empty = match n {
+                    ListKind::Stash => "No stashes",
+                    ListKind::Files => "No changes",
+                    ListKind::Commits => "No commits",
+                    ListKind::Branches => "No branches",
+                    ListKind::Remotes => "No remotes",
+                    ListKind::Tags => "No tags",
+                    ListKind::Worktrees => "No worktrees",
+                    ListKind::Submodules => "No submodules",
+                    _ => "",
+                };
+                if !empty.is_empty() {
+                    r.text(card.x + box_pad_x, rows_y, empty, muted, true);
+                }
+            } else if let Some(state) = &self.state {
                 let source = drill.map_or(&state.lists[n], |d| &d.rows);
-                for (n, &index) in list
-                    .rows
-                    .iter()
-                    .enumerate()
-                    .skip(first)
-                    .take(rows as usize - 1)
-                {
+                for (k, &index) in list.rows.iter().enumerate().skip(first).take(rows_show) {
                     let row = &source[index];
-                    let yy = row_y + step * (1 + (n - first) as i32);
-                    if active && list.cursor == n {
-                        r.rect(Rect::new(x + 3, yy, left - 5, step), bar);
-                        r.rect(Rect::new(x + 3, yy, 3, step), accent)
+                    let yy = rows_y + step * (k - first) as i32;
+                    if active && list.cursor == k {
+                        rounded_panel(
+                            r,
+                            Rect::new(card.x + 5, yy - 1, card.w - 10, step),
+                            9,
+                            mix(mint, panel, 0.10),
+                            mix(mint, panel, 0.35),
+                        );
                     }
-                    let color = match &row.item {
-                        fiveed_git::Item::File(c) if c.conflicted() => accent,
-                        fiveed_git::Item::Operation(_) => red,
-                        fiveed_git::Item::File(c) if !c.fully_staged() => red,
-                        fiveed_git::Item::File(_) => pop,
-                        fiveed_git::Item::Branch(_) if row.current => pop,
-                        fiveed_git::Item::Worktree(_) if row.current => pop,
-                        fiveed_git::Item::Commit(h) if self.history.marked.contains(h) => accent,
-                        _ => ink,
-                    };
-                    r.text(x + 11, yy, &row.label, color, false);
+                    let marked =
+                        matches!(&row.item, Item::Commit(h) if self.history.marked.contains(h));
+                    Self::draw_row(r, palette, row, card.x + box_pad_x, yy, marked);
                 }
             }
-            row_y += rows * step;
+            row_y += card_h + gap_y;
         }
-        let pane = if narrow {
-            Rect::new(x + 4, row_y, width - 4, (foot - row_y).max(1))
+
+        let (pane_x, pane_y, pane_w, pane_h) = if narrow {
+            (
+                x + pad,
+                row_y,
+                width - 2 * pad,
+                (content_bottom - row_y).max(1),
+            )
         } else {
-            Rect::new(x + left, top, width - left, height)
+            let rx = col_x + left_w + pad;
+            let rw = (x + width - pad - rx).max(1);
+            (rx, top, rw, body_h)
         };
+        let pane = Rect::new(pane_x, pane_y, pane_w, pane_h);
+        r.clip = Rect::new(x, y, width, h - y);
+        rounded_panel(
+            r,
+            pane,
+            metrics::BOX_RADIUS,
+            panel,
+            mix(0xffff_ffff, panel, 0.10),
+        );
         self.geometry.preview = Some(pane);
-        r.clip = pane;
-        let visible = (pane.h / step).max(1) as usize;
+
+        let meta = diff_meta(
+            self.row(),
+            &self.preview,
+            self.stage.as_ref().map(|s| s.staged),
+            self.help,
+            self.show_log,
+        );
+        let label = match (meta.subject.is_empty(), meta.side) {
+            (true, _) => "Diff".to_string(),
+            (false, "diff") => format!("Diff · {}", meta.subject),
+            (false, side) => format!("Diff · {side} · {}", meta.subject),
+        };
+        let diff_head_h = (pill_h + 12).max(34);
+        let right_pad = 12;
+        let gap_x = 6;
+        let plus = format!("+{}", meta.adds);
+        let minus = format!("−{}", meta.dels);
+        let (pw, ph) = chrome::tag_size(r, &plus, chrome::PILL);
+        let (mw, _) = chrome::tag_size(r, &minus, chrome::PILL);
+        let pills_w = pw + mw + gap_x;
+        let text_pad = 2 * (r.ui_height() as f32 * 0.45).round() as i32 + 2;
+        let max_label = (pane.w - 2 * right_pad - pills_w - gap_x - text_pad).max(0);
+        let label = fit_text(r, &label, max_label);
+        let pill_y = pane.y + (diff_head_h - ph) / 2;
+        r.clip = Rect::new(pane.x + 1, pane.y + 1, pane.w - 2, pane.h - 2);
+        pill(r, pane.x + right_pad, pill_y, &label, panel, mint, mint);
+        let minus_x = pane.x + pane.w - right_pad - mw;
+        let plus_x = minus_x - gap_x - pw;
+        pill(
+            r,
+            plus_x,
+            pill_y,
+            &plus,
+            mint,
+            mix(mint, panel, 0.10),
+            mix(mint, panel, 0.28),
+        );
+        pill(
+            r,
+            minus_x,
+            pill_y,
+            &minus,
+            red,
+            mix(red, panel, 0.10),
+            mix(red, panel, 0.28),
+        );
+        r.rect(
+            Rect::new(pane.x + 1, pane.y + diff_head_h - 1, pane.w - 2, 1),
+            line,
+        );
+
+        let body_x = pane.x + 1;
+        let body_y = pane.y + diff_head_h;
+        let body = Rect::new(
+            body_x,
+            body_y,
+            pane.w - 2,
+            (pane.h - diff_head_h - 1).max(1),
+        );
+        r.clip = body;
+        let pad_y = 8;
+        let visible = ((body.h - 2 * pad_y) / step.max(1)).max(1) as usize;
         if let Some(s) = &self.stage {
             self.scroll = self
                 .scroll
                 .min(s.line)
                 .max((s.line + 1).saturating_sub(visible))
         }
+        // The mockup's 12 px diff inset.
+        let text_x = pane.x + metrics::GIT_PANE_PAD + 3;
         if self.help {
-            for (i, line) in HELP.lines().enumerate() {
+            for (i, line_text) in HELP.lines().enumerate() {
                 r.text(
-                    pane.x + metrics::GIT_PANE_PAD,
-                    pane.y + i as i32 * step,
-                    line,
+                    text_x,
+                    body.y + pad_y + i as i32 * step,
+                    line_text,
                     ink,
                     false,
                 );
@@ -246,9 +661,16 @@ impl Panel {
             // Newest at the bottom; an error keeps all of Git's lines.
             let mut lines = vec![("COMMAND LOG", accent)];
             for e in &self.results {
-                for (i, line) in e.text.lines().enumerate() {
+                for (i, line_text) in e.text.lines().enumerate() {
                     let color = if e.ok { ink } else { red };
-                    lines.push((if i == 0 { line } else { line.trim_start() }, color));
+                    lines.push((
+                        if i == 0 {
+                            line_text
+                        } else {
+                            line_text.trim_start()
+                        },
+                        color,
+                    ));
                 }
             }
             if self.results.is_empty() {
@@ -256,42 +678,66 @@ impl Panel {
             }
             // The title, then as many of the newest lines as fit.
             let skip = (lines.len() + 1).saturating_sub(visible).max(1);
-            for (i, (line, color)) in lines[..1].iter().chain(&lines[skip..]).enumerate() {
+            for (i, (line_text, color)) in lines[..1].iter().chain(&lines[skip..]).enumerate() {
                 r.text(
-                    pane.x + metrics::GIT_PANE_PAD,
-                    pane.y + i as i32 * step,
-                    line,
+                    text_x,
+                    body.y + pad_y + i as i32 * step,
+                    line_text,
                     *color,
                     false,
                 );
             }
         } else {
-            for (i, line) in self
+            for (i, line_text) in self
                 .lines
                 .iter()
                 .enumerate()
                 .skip(self.scroll)
                 .take(visible)
             {
-                let yy = pane.y + step * (i - self.scroll) as i32;
+                let yy = body.y + pad_y + step * (i - self.scroll) as i32;
+                let kind = diff_line_kind(line_text);
+                match kind {
+                    DiffKind::Add => {
+                        r.rect(
+                            Rect::new(body.x, yy, body.w, step),
+                            chrome::alpha(mint, 0.08),
+                        );
+                    }
+                    DiffKind::Del => {
+                        r.rect(
+                            Rect::new(body.x, yy, body.w, step),
+                            chrome::alpha(red, 0.08),
+                        );
+                    }
+                    _ => {}
+                }
                 if self
                     .stage
                     .as_ref()
                     .is_some_and(|s| s.selection().contains(&i))
                 {
-                    r.rect(Rect::new(pane.x, yy, pane.w, step), select)
+                    r.rect(
+                        Rect::new(body.x, yy, body.w, step),
+                        chrome::alpha(mint, 0.16),
+                    );
                 }
-                let color = match line.as_bytes().first() {
-                    Some(b'+') => pop,
-                    Some(b'-') => red,
-                    Some(b'@') => accent,
-                    _ => ink,
+                let color = match kind {
+                    DiffKind::Header => peach,
+                    DiffKind::Hunk => sky,
+                    DiffKind::Add => mint,
+                    DiffKind::Del => red,
+                    DiffKind::Context => muted,
+                    DiffKind::Other => ink2,
                 };
-                r.text(pane.x + metrics::GIT_PANE_PAD, yy, line, color, false);
+                r.text(text_x, yy, line_text, color, false);
             }
         }
-        r.clip = Rect::new(x + 3, y, width - 3, h - y);
-        r.rect(Rect::new(x + 3, foot, width - 3, h - foot), bar);
+
+        r.clip = Rect::new(x, y, width, h - y);
+        let status_bar = Rect::new(x, foot, width, h - foot);
+        r.rect(status_bar, bg);
+        r.rect(Rect::new(x, foot, width, 1), line);
         let running = self.writing.as_ref().map(|t| t.running());
         let status = match running {
             Some(Some(run)) if self.cancelling => format!("Cancelling {}…", run.command),
@@ -317,41 +763,86 @@ impl Panel {
                 _ => 2,
             };
             let yy = foot - step * rows - 20;
-            r.rect(Rect::new(x, yy, width, step * rows + 18), bar);
-            r.rect(Rect::new(x, yy, width, 2), accent);
-            r.text(x + 12, yy + 7, title, accent, false);
+            let pr = Rect::new(x + pad, yy, width - 2 * pad, step * rows + 18);
+            r.clip = Rect::new(x, y, width, h - y);
+            rounded_panel(r, pr, 16, palette.card, line2);
+            r.rect(Rect::new(pr.x + 16, pr.y, pr.w - 32, 2), accent);
+            r.text(pr.x + 12, pr.y + 7, title, accent, false);
             if let Question::Menu(items) = &q.kind {
                 for (i, (key, label)) in items.iter().enumerate() {
-                    let yy = yy + 7 + step * (1 + i as i32);
-                    r.text(x + 12, yy, key, pop, false);
-                    r.text(x + 12 + 7 * r.cell, yy, label, ink, false);
+                    let yy = pr.y + 7 + step * (1 + i as i32);
+                    r.text(pr.x + 12, yy, key, mint, false);
+                    r.text(pr.x + 12 + 7 * r.cell, yy, label, ink, false);
                 }
             } else if let Question::Choice(_, choices) = &q.kind {
-                let line = choices
+                let line_text = choices
                     .iter()
                     .map(|c| format!("{} {}", c.key, c.label))
                     .chain(["Esc cancel".into()])
                     .collect::<Vec<_>>()
                     .join("    ");
-                r.text(x + 12, yy + 7 + step, &line, ink, false);
+                r.text(pr.x + 12, pr.y + 7 + step, &line_text, ink, false);
             } else if matches!(q.kind, Question::Confirm(..)) {
-                r.text(x + 12, yy + 7 + step, "Y confirm    N cancel", ink, false);
+                r.text(
+                    pr.x + 12,
+                    pr.y + 7 + step,
+                    "Y confirm    N cancel",
+                    ink,
+                    false,
+                );
             } else {
-                let end = r.text(x + 12, yy + 7 + step, &q.text, ink, false);
+                let end = r.text(pr.x + 12, pr.y + 7 + step, &q.text, ink, false);
                 if q.multiline {
                     let lines = q.description.split('\n').collect::<Vec<_>>();
-                    for (i, line) in lines.iter().skip(lines.len().saturating_sub(4)).enumerate() {
-                        let y = yy + 7 + step * (3 + i as i32);
-                        let end = r.text(x + 12, y, line, ink, false);
+                    for (i, line_text) in
+                        lines.iter().skip(lines.len().saturating_sub(4)).enumerate()
+                    {
+                        let y = pr.y + 7 + step * (3 + i as i32);
+                        let end = r.text(pr.x + 12, y, line_text, ink, false);
                         if i + 1 == lines.len().min(4) {
                             r.rect(Rect::new(end, y, 2, step), accent)
                         }
                     }
                 } else {
-                    r.rect(Rect::new(end, yy + 7 + step, 2, step), accent)
+                    r.rect(Rect::new(end, pr.y + 7 + step, 2, step), accent)
                 }
             }
         }
         r.clip = clip;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DiffKind, diff_line_kind, patch_counts};
+
+    #[test]
+    fn diff_lines_map_to_the_pastel_scheme() {
+        for header in [
+            "diff --git a/a.cpp b/a.cpp",
+            "index 1111111..2222222 100644",
+            "--- a/a.cpp",
+            "+++ b/a.cpp",
+            "new file mode 100644",
+            "deleted file mode 100644",
+            "similarity index 90%",
+            "rename from a.cpp",
+        ] {
+            assert_eq!(diff_line_kind(header), DiffKind::Header, "{header}");
+        }
+        assert_eq!(diff_line_kind("@@ -1,4 +1,5 @@ fn main()"), DiffKind::Hunk);
+        assert_eq!(diff_line_kind("+    let x = 1;"), DiffKind::Add);
+        assert_eq!(diff_line_kind("-    let x = 0;"), DiffKind::Del);
+        assert_eq!(diff_line_kind("     let y = 2;"), DiffKind::Context);
+        assert_eq!(
+            diff_line_kind("\\ No newline at end of file"),
+            DiffKind::Other
+        );
+    }
+
+    #[test]
+    fn patch_counts_ignore_file_headers() {
+        let patch = b"diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1 +1,2 @@\n-old\n+new\n+more\n";
+        assert_eq!(patch_counts(patch), (2, 1));
     }
 }
