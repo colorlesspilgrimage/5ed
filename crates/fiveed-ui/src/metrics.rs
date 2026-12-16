@@ -80,5 +80,4 @@ pub(super) const LIST_ROW_INDENT: i32 = 16;
 /// Git panel footer/header spacing.
 pub(super) const GIT_FOOT_PAD: i32 = 14;
 pub(super) const GIT_ROW_GAP: i32 = 3;
-pub(super) const GIT_HEADER_PAD: i32 = 12;
 pub(super) const GIT_PANE_PAD: i32 = 9;

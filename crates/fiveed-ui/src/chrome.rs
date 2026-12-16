@@ -10,6 +10,8 @@ pub(super) const FILLED: u8 = 1;
 pub(super) const THIN: u8 = 2;
 /// A pill tag: radius = height / 2, with a 1px border when outlined.
 pub(super) const PILL: u8 = 4;
+/// The ink colour on a mint-filled pill (the `5ED` / `GIT` pill).
+pub(super) const ON_MINT: u32 = 0xff06231a;
 
 /// The workspace chrome variant selected by `style_workspace_chrome`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
