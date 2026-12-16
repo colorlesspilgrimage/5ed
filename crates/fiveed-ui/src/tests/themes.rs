@@ -9,7 +9,11 @@ fn shipped_theme_switch_and_animation_idle() {
     ]));
     assert_eq!(theme_count(&e), 15);
     assert_eq!(theme_current(&e), "theme-command-deck");
-    assert_eq!(e.animation_period(Duration::ZERO), None);
+    assert_eq!(
+        e.animation_period(Duration::ZERO),
+        Some(Duration::from_secs_f64(1. / 24.))
+    );
+    assert!(e.animation_period(Duration::from_secs(120)).is_none());
     e.run(ThemeLister).unwrap();
     answer(&mut e, "NaVy");
     assert_eq!(theme_current(&e), "theme-navy");
@@ -71,6 +75,67 @@ fn deck_labels() {
         crate::chrome::keycap("K", fiveed_config::CONTROL | fiveed_config::SHIFT),
         "CTRL SHIFT K"
     );
+}
+
+#[test]
+fn rework_palette_metrics_and_faces() {
+    let mut e = editor(b"");
+    let p = crate::palette::Palette::resolve(&e.theme);
+    // Old themes keep their look: the new roles fall back to existing ones.
+    assert_eq!(p.panel, p.bar);
+    assert_eq!(p.card, p.bar);
+    assert_eq!(p.ink2, p.dim);
+    e.load_themes(&fiveed_config::Paths(vec![
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ship_files"),
+    ]));
+    let p = crate::palette::Palette::resolve(&e.theme);
+    assert_eq!(p.back, 0xff0a0b0d);
+    assert_eq!(p.panel, 0xff121419);
+    assert_eq!(p.bar, 0xff121419);
+    assert_eq!(p.card, 0xff1b1e24);
+    assert_eq!(p.ink, 0xffeaeef3);
+    assert_eq!(p.ink2, 0xffa2a8b3);
+    assert_eq!(p.accent, 0xffffd772);
+    assert_eq!(p.pop, 0xff7ff2c4);
+    assert_eq!(p.pop2, 0xffff9e7c);
+    assert_eq!(p.comment, 0xff666c77);
+    assert_eq!(p.keyword, 0xffc8a5ff);
+    assert_eq!(p.str_constant, 0xffffd772);
+    assert_eq!(p.int_constant, 0xffff9e7c);
+    assert_eq!(p.preproc, 0xff7fc8ff);
+    assert_eq!(p.special, 0xffff7d73);
+    assert_eq!(p.list_active, [0xff7ff2c4, 0xff223d36]);
+    assert_eq!(p.text_cycle(0), Some(0xffffd772));
+    assert_eq!(p.text_cycle(1), Some(0xff7ff2c4));
+    assert_eq!(p.text_cycle(2), Some(0xff7fc8ff));
+    assert_eq!(p.text_cycle(3), Some(0xffff9e7c));
+    assert_eq!(e.theme.number("style_shader_fps"), Some(24));
+
+    assert_eq!(crate::metrics::TITLE_H, 46);
+    assert_eq!(crate::metrics::FILEBAR_H, 38);
+    assert_eq!(crate::metrics::STATUS_H, 32);
+    assert_eq!(crate::metrics::HINT_BAR_H, 62);
+    assert_eq!(crate::metrics::HINT_WAVE_H, 20);
+    assert_eq!(crate::metrics::PANE_GAP, 10);
+    assert_eq!(crate::metrics::PANE_RADIUS, 18);
+    assert_eq!(crate::metrics::FOOTER_H, crate::metrics::HINT_BAR_H);
+
+    use crate::faces::Mood;
+    let moods = [
+        (Mood::Saved, "Saved"),
+        (Mood::Listening, "Listening"),
+        (Mood::Thinking, "Thinking"),
+        (Mood::Failed, "Failed"),
+        (Mood::Idle, "Idle"),
+    ];
+    for (mood, label) in moods {
+        assert_eq!(mood.label(), label);
+        for size in [crate::faces::SMALL_PX, crate::faces::NORMAL_PX] {
+            let rows = mood.bitmap(size);
+            assert_eq!(rows.len() as i32, size);
+            assert!(rows.iter().all(|row| row.len() as i32 == size));
+        }
+    }
 }
 
 #[test]
@@ -139,10 +204,10 @@ fn window_chrome_follows_the_theme() {
     ]));
     let deck = e.window_chrome();
     assert!(deck.framed);
-    assert_eq!(deck.ground, 0xff0d1215);
-    assert_eq!(deck.ink, 0xffffb454);
-    assert_eq!(deck.rule, 0x99ffb454);
-    assert_eq!(deck.close, 0xffff8482);
+    assert_eq!(deck.ground, 0xff0a0b0d);
+    assert_eq!(deck.ink, 0xffffd772);
+    assert_eq!(deck.rule, 0x99ffd772);
+    assert_eq!(deck.close, 0xffff7d73);
     e.run(ThemeLister).unwrap();
     answer(&mut e, "navy");
     assert!(!e.window_chrome().framed);

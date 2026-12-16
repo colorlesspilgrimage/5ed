@@ -1,7 +1,7 @@
 parse theme-5ed.5ed
   version none
   errors 0
-  assignments 38
+  assignments 41
   defcolor_back[0] = int -15987700 (0xFF0C0C0C)
   defcolor_margin[0] = int -15198184 (0xFF181818)
   defcolor_margin_hover[0] = int -14342875 (0xFF252525)
@@ -48,6 +48,9 @@ parse theme-5ed.5ed
   defcolor_highlight_junk[0] = int -12976128 (0xFF3A0000)
   defcolor_highlight_white[0] = int -16762310 (0xFF003A3A)
   defcolor_bar[0] = int -7829368 (0xFF888888)
+  defcolor_panel[0] = int -15198184 (0xFF181818)
+  defcolor_card[0] = int -14342875 (0xFF252525)
+  defcolor_ink2[0] = int -5197648 (0xFFB0B0B0)
   defcolor_base[0] = int -16777216 (0xFF000000)
   defcolor_pop1[0] = int -12822564 (0xFF3C57DC)
   defcolor_pop2[0] = int -65536 (0xFFFF0000)
@@ -68,56 +71,59 @@ parse theme-5ed.5ed
 parse theme-command-deck.5ed
   version none
   errors 0
-  assignments 52
-  defcolor_back[0] = int -15920619 (0xFF0D1215)
-  defcolor_bar[0] = int -15393503 (0xFF151D21)
-  defcolor_margin[0] = int -14010564 (0xFF2A373C)
-  defcolor_margin_hover[0] = int -12363941 (0xFF43575B)
-  defcolor_margin_active[0] = int -19372 (0xFFFFB454)
-  defcolor_base[0] = int -19372 (0xFFFFB454)
-  defcolor_pop1[0] = int -10295886 (0xFF62E5B2)
-  defcolor_pop2[0] = int -4995900 (0xFFB3C4C4)
+  assignments 55
+  defcolor_back[0] = int -16119027 (0xFF0A0B0D)
+  defcolor_panel[0] = int -15592423 (0xFF121419)
+  defcolor_bar[0] = int -15592423 (0xFF121419)
+  defcolor_card[0] = int -15000028 (0xFF1B1E24)
+  defcolor_ink2[0] = int -6117197 (0xFFA2A8B3)
+  defcolor_margin[0] = int 335544319 (0x13FFFFFF)
+  defcolor_margin_hover[0] = int 654311423 (0x26FFFFFF)
+  defcolor_margin_active[0] = int -10382 (0xFFFFD772)
+  defcolor_base[0] = int -10382 (0xFFFFD772)
+  defcolor_pop1[0] = int -8391996 (0xFF7FF2C4)
+  defcolor_pop2[0] = int -24964 (0xFFFF9E7C)
   defcolor_list_item[0] = compound 2 {
-    ref defcolor_back[0]
-    ref defcolor_back[0]
+    int -15592423 (0xFF121419)
+    int -15592423 (0xFF121419)
   }
   defcolor_list_item_hover[0] = compound 2 {
-    int -15063252 (0xFF1A272C)
-    int -15063252 (0xFF1A272C)
+    int -15000028 (0xFF1B1E24)
+    int -15000028 (0xFF1B1E24)
   }
   defcolor_list_item_active[0] = compound 2 {
     ref defcolor_pop1[0]
-    int -15385035 (0xFF153E35)
+    int -14533322 (0xFF223D36)
   }
   defcolor_cursor[0] = compound 2 {
     ref defcolor_base[0]
-    int -33672 (0xFFFF7C78)
+    int -33421 (0xFFFF7D73)
   }
   defcolor_at_cursor[0] = ref defcolor_back[0]
-  defcolor_highlight_cursor_line[0] = int -15063252 (0xFF1A272C)
-  defcolor_highlight[0] = int -14396345 (0xFF245447)
-  defcolor_at_highlight[0] = int -1 (0xFFFFFFFF)
-  defcolor_mark[0] = int -4288422 (0xFFBE905A)
-  defcolor_text_default[0] = int -2692893 (0xFFD6E8E3)
-  defcolor_comment[0] = int -8151905 (0xFF839C9F)
+  defcolor_highlight_cursor_line[0] = int -15328994 (0xFF16191E)
+  defcolor_highlight[0] = int -14399425 (0xFF24483F)
+  defcolor_at_highlight[0] = int -1380621 (0xFFEAEEF3)
+  defcolor_mark[0] = int -10382 (0xFFFFD772)
+  defcolor_text_default[0] = int -1380621 (0xFFEAEEF3)
+  defcolor_comment[0] = int -10064777 (0xFF666C77)
   defcolor_comment_pop[0] = compound 2 {
     ref defcolor_pop1[0]
-    int -31614 (0xFFFF8482)
+    int -33421 (0xFFFF7D73)
   }
-  defcolor_keyword[0] = ref defcolor_base[0]
-  defcolor_str_constant[0] = int -6560335 (0xFF9BE5B1)
+  defcolor_keyword[0] = int -3627521 (0xFFC8A5FF)
+  defcolor_str_constant[0] = int -10382 (0xFFFFD772)
   defcolor_char_constant[0] = ref defcolor_str_constant[0]
-  defcolor_int_constant[0] = int -26240 (0xFFFF9980)
+  defcolor_int_constant[0] = int -24964 (0xFFFF9E7C)
   defcolor_float_constant[0] = ref defcolor_int_constant[0]
   defcolor_bool_constant[0] = ref defcolor_int_constant[0]
   defcolor_include[0] = ref defcolor_str_constant[0]
-  defcolor_preproc[0] = int -7221249 (0xFF91CFFF)
-  defcolor_special_character[0] = int -31614 (0xFFFF8482)
-  defcolor_ghost_character[0] = int -8021859 (0xFF85989D)
-  defcolor_paste[0] = int -11387872 (0xFF523C20)
-  defcolor_undo[0] = int -14923462 (0xFF1C493A)
-  defcolor_highlight_junk[0] = int -12048854 (0xFF48262A)
-  defcolor_highlight_white[0] = int -15256503 (0xFF173449)
+  defcolor_preproc[0] = int -8402689 (0xFF7FC8FF)
+  defcolor_special_character[0] = int -33421 (0xFFFF7D73)
+  defcolor_ghost_character[0] = int -6117197 (0xFFA2A8B3)
+  defcolor_paste[0] = int -12962784 (0xFF3A3420)
+  defcolor_undo[0] = int -14795980 (0xFF1E3B34)
+  defcolor_highlight_junk[0] = int -12704477 (0xFF3E2523)
+  defcolor_highlight_white[0] = int -14929081 (0xFF1C3347)
   defcolor_back_cycle[0] = compound 4 {
     ref defcolor_back[0]
     ref defcolor_back[0]
@@ -125,13 +131,13 @@ parse theme-command-deck.5ed
     ref defcolor_back[0]
   }
   defcolor_text_cycle[0] = compound 4 {
-    ref defcolor_base[0]
-    ref defcolor_pop1[0]
-    ref defcolor_preproc[0]
-    ref defcolor_int_constant[0]
+    int -10382 (0xFFFFD772)
+    int -8391996 (0xFF7FF2C4)
+    int -8402689 (0xFF7FC8FF)
+    int -24964 (0xFFFF9E7C)
   }
   defcolor_line_numbers_back[0] = ref defcolor_back[0]
-  defcolor_line_numbers_text[0] = int -9337204 (0xFF71868C)
+  defcolor_line_numbers_text[0] = int -10854036 (0xFF5A616C)
   style_workspace_chrome[0] = int 2 (0x00000002)
   style_panel_border[0] = int 1 (0x00000001)
   style_bar_padding[0] = int 16 (0x00000010)
@@ -145,7 +151,7 @@ parse theme-command-deck.5ed
   style_mark_thickness[0] = int 2 (0x00000002)
   style_frame_width[0] = int 1 (0x00000001)
   style_anim_cursor_ms[0] = int 0 (0x00000000)
-  style_shader_fps[0] = int 0 (0x00000000)
+  style_shader_fps[0] = int 24 (0x00000018)
 parse theme-crt.5ed
   version none
   errors 0

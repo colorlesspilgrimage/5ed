@@ -13,6 +13,7 @@ mod deck;
 mod draw;
 mod editing;
 mod editor;
+mod faces;
 mod files;
 mod follow;
 mod git;

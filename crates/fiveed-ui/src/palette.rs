@@ -21,10 +21,16 @@ const DEFAULT_SELECT: u32 = 0xff245447;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Palette {
     pub back: u32,
+    /// Pane / box surface, distinct from the `back` ground.
+    pub panel: u32,
     pub bar: u32,
     pub margin: u32,
     pub hover: u32,
+    /// Raised card / hover surface.
+    pub card: u32,
     pub ink: u32,
+    /// Secondary ink for hint labels and supporting text.
+    pub ink2: u32,
     pub dim: u32,
     pub selected_ink: u32,
     pub accent: u32,
@@ -81,10 +87,13 @@ impl Palette {
         let select = color(theme, "defcolor_highlight", 0, DEFAULT_SELECT);
         Self {
             back,
+            panel: color(theme, "defcolor_panel", 0, bar),
             bar,
             margin,
             hover: color(theme, "defcolor_margin_hover", 0, DEFAULT_HOVER),
+            card: color(theme, "defcolor_card", 0, bar),
             ink,
+            ink2: color(theme, "defcolor_ink2", 0, dim),
             dim,
             selected_ink: color(theme, "defcolor_at_highlight", 0, ink),
             accent,

@@ -76,6 +76,9 @@ Every color name, what it colors, and the value in 5ed's built-in colors (what y
 | `defcolor_line_numbers_back` | The line number margin | `0xFF101010` |
 | `defcolor_line_numbers_text` | The line numbers | `0xFF404040` |
 | `defcolor_bar` | The file bar and the boxes of the agent pane | `0xFF888888` |
+| `defcolor_panel` | The surface of a pane or box (falls back to `defcolor_bar`) | `0xFF181818` |
+| `defcolor_card` | The raised card and hover surface (falls back to `defcolor_bar`) | `0xFF252525` |
+| `defcolor_ink2` | Secondary text, hint labels and supporting labels (falls back to `defcolor_line_numbers_text`) | `0xFFB0B0B0` |
 | `defcolor_base` | Text on those bars | `0xFF000000` |
 | `defcolor_pop1` | Accent text: the prompt of a query bar | `0xFF3C57DC` |
 | `defcolor_pop2` | Accent text: the line ending in the file bar | `0xFFFF0000` |

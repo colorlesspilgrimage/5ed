@@ -1,11 +1,15 @@
 //! Command Deck chrome primitives shared by the bars, the key-hint row and the listers.
 use super::Editor;
+use super::faces;
+pub(super) use super::faces::Mood;
 use fiveed_render::{Rect, Renderer};
 
 /// A tag drawn as a block of colour with the text in the ground colour.
 pub(super) const FILLED: u8 = 1;
 /// The small tag: a 1px outline at radius 3, for keycaps and flags.
 pub(super) const THIN: u8 = 2;
+/// A pill tag: radius = height / 2, with a 1px border when outlined.
+pub(super) const PILL: u8 = 4;
 
 /// The workspace chrome variant selected by `style_workspace_chrome`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -114,25 +118,72 @@ struct Layout {
 }
 
 fn layout(r: &mut Renderer, text: &str, flags: u8) -> Layout {
-    // The text inset is .3em by .12em (.2em by .06em when thin); the line height stands in for the em.
+    // The text inset is .3em by .12em (.2em by .06em when thin, .45em by .16em for
+    // pills); the line height stands in for the em.
     let em = r.ui_height() as f32;
     let thin = flags & THIN != 0;
-    let (px, py) = if thin { (0.2, 0.06) } else { (0.3, 0.12) };
-    let border = if thin { 1 } else { 2 };
+    let pill = flags & PILL != 0;
+    let (px, py, border, base_radius) = if pill {
+        (0.45, 0.16, 1, 0)
+    } else if thin {
+        (0.2, 0.06, 1, 3)
+    } else {
+        (0.3, 0.12, 2, 4)
+    };
     let pad = ((em * px).round() as i32, (em * py).round() as i32);
+    let size = (
+        r.measure(text, true) + (pad.0 + border) * 2,
+        r.ui_height() + (pad.1 + border) * 2,
+    );
     Layout {
         border,
-        radius: if thin { 3 } else { 4 },
+        radius: if pill { size.1 / 2 } else { base_radius },
         pad,
-        size: (
-            r.measure(text, true) + (pad.0 + border) * 2,
-            r.ui_height() + (pad.1 + border) * 2,
-        ),
+        size,
     }
 }
 
 pub(super) fn tag_size(r: &mut Renderer, text: &str, flags: u8) -> (i32, i32) {
     layout(r, text, flags).size
+}
+
+/// A rounded rectangle drawn with small horizontal rect runs (no renderer
+/// rounding call): four quarter-circle bands per corner topped by the middle
+/// and mirrored at the bottom. `radius` is clamped to half the short side, so
+/// passing `rect.h / 2` makes a pill. Returns nothing; the caller keeps `rect`.
+pub(super) fn round_rect(r: &mut Renderer, rect: Rect, radius: i32, color: u32) {
+    if rect.w <= 0 || rect.h <= 0 {
+        return;
+    }
+    let rad = radius.min(rect.w.min(rect.h) / 2).max(0);
+    if rad == 0 {
+        r.rect(rect, color);
+        return;
+    }
+    let steps = rad.min(4);
+    let step = ((rad + steps - 1) / steps).max(1);
+    let mut y = 0;
+    while y < rad {
+        let h = step.min(rad - y);
+        let mid = y as f32 + h as f32 * 0.5;
+        let dist = rad as f32 - mid;
+        let inside = (rad as f32 * rad as f32 - dist * dist).max(0.0).sqrt();
+        let inset = (rad as f32 - inside).round() as i32;
+        let inset = inset.clamp(0, rad);
+        let w = rect.w - 2 * inset;
+        if w > 0 {
+            r.rect(Rect::new(rect.x + inset, rect.y + y, w, h), color);
+            r.rect(
+                Rect::new(rect.x + inset, rect.y + rect.h - y - h, w, h),
+                color,
+            );
+        }
+        y += h;
+    }
+    let middle = rect.h - 2 * rad;
+    if middle > 0 {
+        r.rect(Rect::new(rect.x, rect.y + rad, rect.w, middle), color);
+    }
 }
 
 /// A framed label with its top left corner at (x, y). An outlined tag is filled with `ground`
@@ -148,17 +199,23 @@ pub(super) fn tag(
 ) -> Rect {
     let l = layout(r, text, flags);
     let rect = Rect::new(x, y, l.size.0, l.size.1);
-    r.rounded(rect, color, l.radius);
+    let pill = flags & PILL != 0;
+    if pill {
+        round_rect(r, rect, l.radius, color);
+    } else {
+        r.rounded(rect, color, l.radius);
+    }
     let ink = if flags & FILLED != 0 {
         ground
     } else {
         // A filled shape with the ground inside keeps straight 1px edges, unlike an outline.
         let b = l.border;
-        r.rounded(
-            Rect::new(x + b, y + b, rect.w - 2 * b, rect.h - 2 * b),
-            ground,
-            (l.radius - b).max(0),
-        );
+        let inner = Rect::new(x + b, y + b, rect.w - 2 * b, rect.h - 2 * b);
+        if pill {
+            round_rect(r, inner, (l.radius - b).max(0), ground);
+        } else {
+            r.rounded(inner, ground, (l.radius - b).max(0));
+        }
         color
     };
     r.text(
@@ -207,6 +264,99 @@ pub(super) fn keycap_box(
     );
     r.text(rect.x + b + l.pad.0, rect.y + b + l.pad.1, text, ink, true);
     rect
+}
+
+/// The pill keycap variant: same THIN metrics as `keycap_box`, rounded to a
+/// full pill (radius = height / 2) and rasterised with `round_rect`.
+#[allow(dead_code)]
+pub(super) fn pill_keycap_box(
+    r: &mut Renderer,
+    bar: Rect,
+    x: i32,
+    text: &str,
+    frame: u32,
+    inside: u32,
+    ink: u32,
+) -> Rect {
+    let l = layout(r, text, THIN);
+    let rect = Rect::new(x, bar.y + (bar.h - l.size.1) / 2, l.size.0, l.size.1);
+    let radius = rect.h / 2;
+    round_rect(r, rect, radius, frame);
+    let b = l.border;
+    round_rect(
+        r,
+        Rect::new(rect.x + b, rect.y + b, rect.w - 2 * b, rect.h - 2 * b),
+        (radius - b).max(0),
+        inside,
+    );
+    r.text(rect.x + b + l.pad.0, rect.y + b + l.pad.1, text, ink, true);
+    rect
+}
+
+/// The pastel colours of a mood pill: `(ink, fill base, fill alpha, border base,
+/// border alpha)` from the mockup CSS.
+fn mood_tint(kind: Mood) -> (u32, u32, f32, u32, f32) {
+    const MINT: u32 = 0xff7ff2c4;
+    const BUTTER: u32 = 0xffffd772;
+    const LAVENDER: u32 = 0xffc8a5ff;
+    const RED: u32 = 0xffff7d73;
+    const INK2: u32 = 0xffa2a8b3;
+    const WHITE: u32 = 0xffffffff;
+    match kind {
+        Mood::Saved => (MINT, MINT, 0.12, MINT, 0.28),
+        Mood::Listening => (LAVENDER, LAVENDER, 0.12, LAVENDER, 0.28),
+        Mood::Thinking => (BUTTER, BUTTER, 0.12, BUTTER, 0.28),
+        Mood::Failed => (RED, RED, 0.13, RED, 0.30),
+        Mood::Idle => (INK2, WHITE, 0.05, WHITE, 0.075),
+    }
+}
+
+/// A mood pill with a dashed-ring face, tinted fill and tinted 1px border.
+/// Top left is `(x, y)`; `small` selects the 14 px face / 22 px pill variant.
+/// The label is drawn uppercased; an empty label falls back to `kind.label()`.
+/// Returns the pill's width.
+#[allow(dead_code)]
+pub(super) fn mood_pill(
+    r: &mut Renderer,
+    x: i32,
+    y: i32,
+    label: &str,
+    kind: Mood,
+    small: bool,
+) -> i32 {
+    let (ink, fill_base, fill_alpha, border_base, border_alpha) = mood_tint(kind);
+    let text = if label.is_empty() {
+        kind.label()
+    } else {
+        label
+    }
+    .to_uppercase();
+    let (face, pad_left, pad_right, gap, base_h) = if small {
+        (faces::SMALL_PX, 5, 9, 5, 22)
+    } else {
+        (faces::NORMAL_PX, 7, 13, 7, 28)
+    };
+    let line = r.ui_height();
+    let h = base_h.max(line + if small { 4 } else { 8 });
+    let w = pad_left + face + gap + r.measure(&text, true) + pad_right;
+    let radius = h / 2;
+    let rect = Rect::new(x, y, w, h);
+    round_rect(r, rect, radius, alpha(border_base, border_alpha));
+    round_rect(
+        r,
+        Rect::new(x + 1, y + 1, w - 2, h - 2),
+        (radius - 1).max(0),
+        alpha(fill_base, fill_alpha),
+    );
+    faces::draw(r, x + pad_left, y + (h - face) / 2, face, kind, ink);
+    r.text(
+        x + pad_left + face + gap,
+        y + (h - line) / 2,
+        &text,
+        ink,
+        true,
+    );
+    w
 }
 
 /// Interface text centred on the middle of `bar`'s height. Returns the x after it.

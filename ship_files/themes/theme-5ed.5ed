@@ -34,6 +34,9 @@ defcolor_highlight_junk = 0xff3a0000;
 defcolor_highlight_white = 0xff003a3a;
 
 defcolor_bar = 0xFF888888;
+defcolor_panel = 0xFF181818;
+defcolor_card = 0xFF252525;
+defcolor_ink2 = 0xFFB0B0B0;
 defcolor_base = 0xFF000000;
 defcolor_pop1 = 0xFF3C57DC;
 defcolor_pop2 = 0xFFFF0000;
