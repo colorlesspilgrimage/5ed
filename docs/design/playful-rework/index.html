@@ -1,0 +1,858 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>5ed · playfully functional — UI rework mockups v1</title>
+<style>
+@font-face { font-family: "Martian Mono"; src: url("../taste/command-deck/fonts/martian-mono.woff2") format("woff2"); font-weight: 100 800; font-stretch: 75% 112.5%; font-display: block; }
+
+:root{
+  --ground:#0a0b0d;
+  --panel:#121419;
+  --panel2:#171a20;
+  --card:#1b1e25;
+  --input:#0d0f12;
+  --line:rgba(255,255,255,.075);
+  --line2:rgba(255,255,255,.15);
+  --ink:#eaeef3;
+  --ink2:#a2a8b3;
+  --muted:#666c77;
+  --mint:#7ff2c4;
+  --butter:#ffd772;
+  --peach:#ff9e7c;
+  --lavender:#c8a5ff;
+  --sky:#7fc8ff;
+  --pink:#ff87c2;
+  --red:#ff7d73;
+  --grad: linear-gradient(90deg,#57f2be,#5fc3ff,#a88cff,#ff7bc5);
+  --sans: "Adwaita Sans", "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "Martian Mono", "Adwaita Mono", "Noto Sans Mono", ui-monospace, monospace;
+}
+*{box-sizing:border-box}
+body{margin:0;background:#060708;color:var(--ink);font-family:var(--sans);-webkit-font-smoothing:antialiased}
+.page{max-width:1320px;margin:0 auto;padding:36px 24px 90px}
+.pagehead{margin-bottom:26px}
+.pagehead .kbd{display:inline-block;font-size:11px;font-weight:700;letter-spacing:.16em;text-transform:uppercase;color:var(--mint);margin-bottom:10px}
+.pagehead h1{font-size:31px;margin:0 0 8px;letter-spacing:-.015em;font-weight:650}
+.pagehead p{margin:0;color:var(--ink2);font-size:14px;line-height:1.55;max-width:860px}
+.pagehead p b{color:var(--ink);font-weight:600}
+.swatches{display:flex;gap:8px;flex-wrap:wrap;margin:16px 0 0}
+.sw{display:flex;align-items:center;gap:8px;padding:5px 11px 5px 6px;border:1px solid var(--line);border-radius:999px;font-size:11px;color:var(--ink2);background:#0d0f12}
+.sw i{width:16px;height:16px;border-radius:50%;display:block}
+.rules{margin:18px 0 0;display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px}
+.rules div{background:#0d0f12;border:1px solid var(--line);border-radius:14px;padding:11px 14px;font-size:12px;color:var(--ink2);line-height:1.5}
+.rules b{display:block;color:var(--ink);font-size:11px;letter-spacing:.1em;text-transform:uppercase;margin-bottom:4px}
+
+/* ---------- components demo strip ---------- */
+.compo{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:14px;margin:22px 0 8px}
+.compcard{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:16px 16px 14px}
+.compcard h3{margin:0 0 12px;font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);font-weight:700}
+.moodrow{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.segdemo{display:inline-flex;padding:4px;border-radius:999px;background:#191c22;gap:2px}
+.segdemo b{font-size:11px;font-weight:600;letter-spacing:.04em;padding:5px 12px;border-radius:999px;color:var(--ink2)}
+.segdemo b.on{background:#2a2e37;color:var(--ink)}
+
+/* ---------- mood pill ---------- */
+.mood{display:inline-flex;align-items:center;gap:7px;height:28px;padding:0 13px 0 7px;border-radius:999px;font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;border:1px solid transparent;white-space:nowrap}
+.mood .face{width:18px;height:18px;flex:none}
+.mood.sm{height:22px;padding:0 9px 0 5px;font-size:10px;gap:5px}
+.mood.sm .face{width:14px;height:14px}
+.mood.ok{background:rgba(127,242,196,.12);color:var(--mint);border-color:rgba(127,242,196,.28)}
+.mood.lav{background:rgba(200,165,255,.12);color:var(--lavender);border-color:rgba(200,165,255,.28)}
+.mood.butter{background:rgba(255,215,114,.12);color:var(--butter);border-color:rgba(255,215,114,.28)}
+.mood.bad{background:rgba(255,125,115,.13);color:var(--red);border-color:rgba(255,125,115,.3)}
+.mood.plain{background:rgba(255,255,255,.05);color:var(--ink2);border-color:var(--line)}
+.mood.sky{background:rgba(127,200,255,.12);color:var(--sky);border-color:rgba(127,200,255,.28)}
+.mood.pink{background:rgba(255,135,194,.12);color:var(--pink);border-color:rgba(255,135,194,.28)}
+.spin .face{animation:spin 3.2s linear infinite;transform-origin:50% 50%}
+@keyframes spin{to{transform:rotate(360deg)}}
+
+/* ---------- equalizer ---------- */
+.eq{display:flex;align-items:flex-end;gap:2px;height:54px}
+.eq .col{display:flex;flex-direction:column-reverse;gap:2px;flex:none}
+.eq .px{width:3px;height:3px;border-radius:1px;display:block;opacity:.1}
+.eq .px.on{opacity:1}
+.eq.mini{height:16px;gap:1.5px}
+.eq.mini .px{width:2px;height:2px;border-radius:.5px}
+.eq.mini .col{gap:1.5px}
+
+/* ---------- window chrome ---------- */
+.shot{margin:34px 0 0}
+.shothead{display:flex;align-items:baseline;gap:12px;margin-bottom:10px}
+.shothead .num{font-size:11px;font-weight:700;color:var(--mint);letter-spacing:.14em}
+.shothead h2{margin:0;font-size:16px;font-weight:600}
+.shothead p{margin:0;color:var(--muted);font-size:12px}
+.wrap{position:relative;width:100%;overflow:hidden;border-radius:26px}
+.screen{width:1280px;height:800px;position:absolute;top:0;left:0;transform-origin:top left;background:var(--ground);border-radius:26px;border:1px solid var(--line);overflow:hidden;display:flex;flex-direction:column;box-shadow:0 30px 80px rgba(0,0,0,.5)}
+.title{height:46px;flex:none;display:flex;align-items:center;gap:10px;padding:0 14px;border-bottom:1px solid var(--line)}
+.tag{display:inline-flex;align-items:center;height:26px;padding:0 12px;border-radius:999px;font-size:11px;font-weight:700;letter-spacing:.06em;white-space:nowrap}
+.tag.fill{background:var(--mint);color:#06231a}
+.tag.line{border:1px solid var(--line2);color:var(--ink)}
+.tag.g{color:var(--ink2)}
+.grow{flex:1}
+.micro{font-size:11px;color:var(--muted);letter-spacing:.02em;white-space:nowrap}
+.wbtn{width:24px;height:24px;border-radius:50%;border:1px solid var(--line2);display:grid;place-items:center;color:var(--ink2);font-size:10px;line-height:1;flex:none}
+.wbtn.x{color:#ff8a80;border-color:rgba(255,125,115,.35)}
+
+/* workspace */
+.work{flex:1;display:flex;gap:10px;padding:10px 10px 0;min-height:0}
+.pane{flex:1;min-width:0;display:flex;flex-direction:column;background:var(--panel);border:1px solid var(--line);border-radius:18px;overflow:hidden}
+.pane.active{border-color:transparent;background:linear-gradient(var(--panel),var(--panel)) padding-box, linear-gradient(140deg,#57f2be,#5fc3ff,#a88cff,#ff7bc5) border-box}
+.fbar{height:38px;flex:none;display:flex;align-items:center;gap:8px;padding:0 10px;border-bottom:1px solid var(--line)}
+.filetag{display:inline-flex;align-items:center;height:24px;padding:0 10px;border-radius:999px;font-size:12px;font-weight:600;white-space:nowrap}
+.filetag.on{background:rgba(127,242,196,.14);color:var(--mint)}
+.filetag.off{border:1px solid var(--line2);color:var(--ink2)}
+.trail{display:flex;align-items:center;gap:4px;font-size:11px;color:var(--muted);white-space:nowrap}
+.trail i{width:4px;height:4px;border-radius:50%;background:#58606b;display:block}
+.trail b{width:10px;border-top:1px dotted #464d57;display:block}
+
+.code{flex:1;display:flex;min-height:0;overflow:hidden;padding-top:10px}
+.nums{width:44px;flex:none;padding-right:11px;text-align:right;color:#434955;font-family:var(--mono);font-size:9.5px;line-height:21px;white-space:pre}
+.nums .cur{color:var(--mint)}
+.code pre{margin:0;flex:1;min-width:0;white-space:pre;overflow:hidden;font-family:var(--mono);font-size:12px;line-height:21px;color:#dfe3ea}
+.k{color:var(--lavender)} .t{color:var(--sky)} .s{color:var(--butter)} .n{color:var(--peach)} .c{color:#5a616c} .p{color:var(--pink)}
+.cur{background:var(--mint);color:#06231a;border-radius:2px}
+
+.sbar{height:32px;flex:none;display:flex;align-items:center;gap:8px;padding:0 10px;border-top:1px solid var(--line);font-size:11px;color:var(--ink2);white-space:nowrap;overflow:hidden}
+.spill{display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 9px;border-radius:999px;font-size:10.5px;font-weight:600;border:1px solid transparent}
+.spill.b{background:rgba(127,200,255,.1);color:var(--sky);border-color:rgba(127,200,255,.22)}
+.spill.p{background:rgba(200,165,255,.1);color:var(--lavender);border-color:rgba(200,165,255,.22)}
+.spill.m{background:rgba(127,242,196,.1);color:var(--mint);border-color:rgba(127,242,196,.22)}
+.spill.r{background:rgba(255,125,115,.12);color:var(--red);border-color:rgba(255,125,115,.26)}
+.spill.n{background:rgba(255,255,255,.04);color:var(--ink2);border-color:var(--line)}
+.spill i{width:5px;height:5px;border-radius:50%;background:currentColor;display:block}
+
+.keys{height:62px;flex:none;display:flex;align-items:center;gap:15px;padding:0 16px 18px;border-top:1px solid var(--line);font-size:12px;color:var(--ink2);white-space:nowrap;overflow:hidden;position:relative}
+.keys > .k, .keys > .grow, .keys > .micro, .keys > .spill{position:relative;z-index:2}
+
+/* persistent ambient equalizer shader along the bottom bar */
+.eq.persist{position:absolute;left:0;right:0;bottom:0;height:20px;justify-content:space-between;gap:1px;padding:0 8px;opacity:.9;pointer-events:none;z-index:1;
+  -webkit-mask-image:linear-gradient(to right, transparent 0, #000 6%, #000 94%, transparent 100%);
+  mask-image:linear-gradient(to right, transparent 0, #000 6%, #000 94%, transparent 100%)}
+.eq.persist .px{width:3px;height:3px;border-radius:1px}
+.eq.persist .col{gap:1px}
+.keys .k{display:inline-flex;align-items:center;gap:6px}
+kbd{font-family:var(--sans);font-size:10.5px;font-weight:600;letter-spacing:.03em;color:var(--ink);background:#181b21;border:1px solid var(--line2);border-radius:999px;padding:3px 9px;white-space:nowrap}
+
+/* unfold lister */
+.unfold{flex:1;min-width:0;display:flex;flex-direction:column;margin:10px 0 0 10px;position:relative;cursor:pointer}
+.ucard{flex:1;display:flex;flex-direction:column;background:linear-gradient(180deg,#1c2027 0%,#14171c 100%);border:1px solid var(--line2);border-radius:20px;overflow:hidden;position:relative;transition:transform .35s cubic-bezier(.2,.9,.3,1.2)}
+.flap{height:46px;flex:none;position:relative;background:
+  repeating-linear-gradient(90deg, rgba(255,255,255,.035) 0 2px, transparent 2px 6px),
+  linear-gradient(180deg,#22262e 0%,#1a1d23 100%);
+  border-bottom:1px solid rgba(255,255,255,.16);display:flex;align-items:center;justify-content:space-between;padding:0 16px}
+.flap .micro{letter-spacing:.1em;text-transform:uppercase;font-size:10px}
+.flap::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:1px;border-bottom:1px dashed rgba(255,255,255,.18)}
+.ubody{flex:1;min-height:0;display:grid;grid-template-columns:1fr 210px}
+.uleft{display:flex;flex-direction:column;min-width:0;padding:14px 14px 10px}
+.qbar{height:42px;flex:none;display:flex;align-items:center;gap:10px;padding:0 14px;border-radius:14px;background:var(--input);border:1px solid rgba(127,242,196,.45);box-shadow:0 0 0 3px rgba(127,242,196,.08)}
+.qbar .mag{width:16px;height:16px;flex:none;color:var(--mint)}
+.qbar .qtext{font-family:var(--mono);font-size:13px;color:var(--ink)}
+.qbar .qcaret{width:8px;height:16px;background:var(--mint);border-radius:1px;display:inline-block;vertical-align:middle;margin-left:1px}
+.qbar .micro{margin-left:auto}
+.rows{margin-top:12px;display:flex;flex-direction:column;overflow:hidden}
+.row{display:flex;align-items:center;gap:10px;height:40px;padding:0 12px;border-radius:12px;font-size:12.5px;white-space:nowrap}
+.row .pin{width:7px;height:7px;border-radius:50%;background:#4d545f;flex:none}
+.row .nm{font-family:var(--mono);font-size:12px;color:#dfe3ea}
+.row .nm b{color:var(--mint);font-weight:700}
+.row .desc{margin-left:8px;font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis}
+.row .rk{margin-left:auto}
+.row.sel{background:rgba(127,242,196,.1);border:1px solid rgba(127,242,196,.25)}
+.row.sel .pin{background:var(--mint);box-shadow:0 0 8px rgba(127,242,196,.7)}
+.row.sel .nm{color:var(--mint)}
+.udesc{margin-top:auto;border-top:1px solid var(--line);padding:10px 4px 4px;font-size:12px;color:var(--ink2)}
+.udesc b{font-family:var(--mono);font-size:11.5px;color:var(--mint);font-weight:600}
+.rightcol{display:flex;flex-direction:column;min-width:0;border-left:1px solid var(--line);padding:10px}
+.side{flex:1;min-width:0;display:flex;flex-direction:column;background:var(--panel);border:1px solid var(--line);border-radius:18px;overflow:hidden;opacity:.72}
+
+/* dotted map */
+.dmap{flex:1;min-height:0;position:relative;border-radius:14px;background:#0e1013;border:1px solid var(--line);overflow:hidden}
+.dgrid{position:absolute;inset:10px;display:grid;grid-auto-flow:column;gap:2px}
+.dgrid i{width:3px;height:3px;border-radius:50%;background:#39414c;display:block}
+.dgrid i.on{background:#e8ecf1;opacity:.85}
+.dmap .pin2{position:absolute;width:9px;height:9px;border-radius:50%}
+.dmap .p1{left:34%;top:38%;background:var(--mint);box-shadow:0 0 10px rgba(127,242,196,.8)}
+.dmap .p2{left:62%;top:66%;background:var(--pink);box-shadow:0 0 10px rgba(255,135,194,.8)}
+.dmap .tl{position:absolute;left:30%;top:28%;font-size:9.5px;color:var(--mint);background:#0b0d10;border:1px solid rgba(127,242,196,.3);border-radius:8px;padding:2px 6px;white-space:nowrap}
+.ucaption{text-align:center;font-size:12px;color:var(--muted);padding:8px 0 0}
+
+/* agent */
+.agentpane{position:relative}
+.aterm{flex:1;display:flex;flex-direction:column;padding:16px 18px 10px;min-height:0}
+.orow{display:flex;align-items:center;gap:10px}
+.apill{display:inline-flex;align-items:center;gap:8px;height:30px;padding:0 14px;border-radius:999px;background:#20242b;color:var(--ink);font-size:12px;font-weight:600;border:1px solid var(--line2)}
+.ibtn{width:34px;height:34px;border-radius:50%;border:1px solid var(--line2);display:grid;place-items:center;color:var(--ink2);background:#1a1d23;font-size:13px;flex:none}
+.ibtn.hot{background:rgba(200,165,255,.18);border-color:rgba(200,165,255,.5);color:var(--lavender);box-shadow:0 0 14px rgba(200,165,255,.25)}
+.biglisten{font-size:24px;color:#b9bfc9;margin:22px 0 8px;font-weight:500;letter-spacing:-.01em}
+.biglisten span{color:var(--ink)}
+.transcript{display:flex;flex-direction:column;gap:6px;font-family:var(--mono);font-size:11.5px;line-height:19px;color:var(--ink2);min-height:0;overflow:hidden}
+.transcript .cmd{color:var(--mint)}
+.transcript .ok{color:var(--mint)}
+.transcript .warn{color:var(--butter)}
+.controls{display:flex;align-items:center;gap:10px;padding-top:8px}
+.aq{position:absolute;left:0;right:0;bottom:0;height:86px;display:flex;justify-content:center;pointer-events:none;
+  -webkit-mask-image:linear-gradient(to right, transparent 0, #000 16%, #000 84%, transparent 100%);
+  mask-image:linear-gradient(to right, transparent 0, #000 16%, #000 84%, transparent 100%)}
+
+/* git */
+.gitwrap{flex:1;min-height:0;display:flex;gap:10px;padding:10px 10px 0}
+.gitcol{width:388px;flex:none;display:flex;flex-direction:column;gap:8px;min-height:0;overflow:hidden}
+.gbox{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:10px 12px;display:flex;flex-direction:column;gap:6px}
+.gbox.on{border-color:rgba(127,242,196,.45);background:linear-gradient(var(--panel),var(--panel)) padding-box, linear-gradient(140deg,rgba(87,242,190,.45),rgba(168,140,255,.45)) border-box;border-color:transparent}
+.ghead{display:flex;align-items:center;gap:8px}
+.gpill{display:inline-flex;align-items:center;height:22px;padding:0 10px;border-radius:999px;font-size:10.5px;font-weight:700;letter-spacing:.06em;border:1px solid var(--line2);color:var(--ink2)}
+.gpill.on{background:var(--mint);color:#06231a;border-color:transparent}
+.grow{margin-left:auto}
+.growrow{display:flex;align-items:center;gap:8px;height:26px;font-size:12px;color:var(--ink);white-space:nowrap}
+.growrow .st{font-family:var(--mono);font-size:10.5px;font-weight:700;width:16px}
+.growrow .st.m{color:var(--butter)} .growrow .st.g{color:var(--mint)} .growrow .st.r{color:var(--red)}
+.growrow.sel{background:rgba(127,242,196,.1);border-radius:9px;padding:0 7px;margin:0 -7px}
+.growrow .at{margin-left:auto;font-size:10px;color:var(--muted)}
+.gdiff{flex:1;min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:16px;display:flex;flex-direction:column;overflow:hidden}
+.gdiffhead{height:34px;display:flex;align-items:center;gap:8px;padding:0 12px;border-bottom:1px solid var(--line)}
+.gdiff pre{margin:0;padding:10px 12px;font-family:var(--mono);font-size:11.5px;line-height:19px;white-space:pre;overflow:hidden;color:var(--ink2)}
+.dh{color:var(--peach)} .dat{color:var(--sky)} .dadd{color:var(--mint);background:rgba(127,242,196,.08);display:block} .ddel{color:var(--red);background:rgba(255,125,115,.08);display:block} .dctx{color:#7b828d}
+
+/* build */
+.buildpanel{flex:1;min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:18px;display:flex;flex-direction:column;overflow:hidden}
+.verdict{height:44px;flex:none;display:flex;align-items:center;gap:12px;padding:0 14px;border-bottom:2px solid rgba(255,125,115,.55);background:rgba(255,125,115,.05)}
+.verdict .micro b{color:var(--ink);font-weight:600}
+.verdict .again{margin-left:auto}
+.bout{padding:10px 14px;font-family:var(--mono);font-size:11.5px;line-height:20px;color:var(--ink2);white-space:pre;overflow:hidden}
+.bout .eb{color:var(--red);font-weight:700}
+.bout .wb{color:var(--butter);font-weight:700}
+.bout .sel{background:rgba(127,242,196,.16);color:var(--ink);display:block;border-radius:4px}
+.bout .dim{color:#666d78}
+.flag{display:inline-block;width:14px;height:14px;border-radius:50%;font-size:9px;font-weight:800;text-align:center;line-height:14px;margin-right:6px;vertical-align:middle}
+.flag.e{background:rgba(255,125,115,.2);color:var(--red);border:1px solid rgba(255,125,115,.5)}
+.flag.w{background:rgba(255,215,114,.16);color:var(--butter);border:1px solid rgba(255,215,114,.4)}
+
+/* dotted minimap rail */
+.minirail{width:38px;flex:none;border-left:1px solid var(--line);position:relative;overflow:hidden;align-self:stretch}
+.minirail i.rdot{position:absolute;width:2px;height:2px;border-radius:50%;background:#2f3641;display:block}
+.minirail i.rdot.on{background:#8b94a1}
+.minirail .rpin{position:absolute;width:5px;height:5px;border-radius:50%;background:var(--mint);box-shadow:0 0 6px rgba(127,242,196,.8)}
+
+/* folded-map mini card in the component strip */
+.foldmini{display:flex;flex-direction:column;align-items:center;gap:8px;padding-top:2px}
+.fmcard{width:220px;height:126px;border-radius:14px;border:1px solid var(--line2);background:linear-gradient(180deg,#1f232a,#15181d);overflow:hidden;position:relative;transform:perspective(700px) rotateX(10deg);box-shadow:0 14px 30px rgba(0,0,0,.5)}
+.fmflap{height:14px;background:repeating-linear-gradient(90deg,rgba(255,255,255,.06) 0 2px,transparent 2px 5px),linear-gradient(180deg,#242933,#1a1e25);border-bottom:1px dashed rgba(255,255,255,.16)}
+.fmcard .dmap{position:absolute;left:0;right:0;top:14px;bottom:0;border:0;border-radius:0;background:transparent}
+.fmcard .dgrid{inset:6px}
+.fmcap{font-size:11px;color:var(--muted)}
+</style>
+</head>
+<body>
+<div class="page">
+
+<header class="pagehead">
+  <span class="kbd">Design language · v1</span>
+  <h1>5ed · playfully functional</h1>
+  <p>UI rework direction for the 5ed editor, sampled from four references: an <b>unfolding fabric map card</b> (dotted maps, pins, a folding affordance), a <b>3D CD collection</b> (pill segmented controls, stacked layers, iridescent edges), <b>moody status badges</b> (pill badges with dashed-ring faces) and a <b>voice UI library</b> (pixel equalizer waves, round controls, rounded panels). Same editor, same keys, warmer geometry, more feedback.</p>
+  <div class="swatches">
+    <span class="sw"><i style="background:#0a0b0d;border:1px solid #222"></i>#0a0b0d ground</span>
+    <span class="sw"><i style="background:#121419"></i>#121419 panel</span>
+    <span class="sw"><i style="background:#7ff2c4"></i>#7ff2c4 mint</span>
+    <span class="sw"><i style="background:#ffd772"></i>#ffd772 butter</span>
+    <span class="sw"><i style="background:#ff9e7c"></i>#ff9e7c peach</span>
+    <span class="sw"><i style="background:#c8a5ff"></i>#c8a5ff lavender</span>
+    <span class="sw"><i style="background:#7fc8ff"></i>#7fc8ff sky</span>
+    <span class="sw"><i style="background:#ff87c2"></i>#ff87c2 pink</span>
+  </div>
+  <div class="rules">
+    <div><b>Feels</b>friendly tool: dense readouts, soft corners, tiny expressive faces that tell you what the editor is doing.</div>
+    <div><b>Rules</b>radius 18 panels · 999 pills; hairlines rgba(255,255,255,.08); one pastel per meaning</div>
+    <div><b>Motion</b>persistent pixel equalizer shader along the bottom bar · big wave on agent/build activity · dashed rings spin · cards unfold</div>
+    <div><b>Avoid</b>hard square frames, grey chrome, emoji spam, corner-radius above 999, colour without meaning</div>
+  </div>
+</header>
+
+<!-- ============ component strip ============ -->
+<div class="compo">
+  <div class="compcard">
+    <h3>Mood pills · status badges</h3>
+    <div class="moodrow">
+      <span class="mood ok"><svg viewBox="0 0 24 24" class="face"><circle cx="12" cy="12" r="9.2" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="2.6 2.7" stroke-linecap="round"/><path d="M8.6 10.9c.7-.9 1.9-.9 2.6 0M12.8 10.9c.7-.9 1.9-.9 2.6 0M8.6 14.4c1 1.4 2.5 2.1 3.4 2.1s2.4-.7 3.4-2.1" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>Saved</span>
+      <span class="mood lav"><svg viewBox="0 0 24 24" class="face"><circle cx="12" cy="12" r="9.2" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="2.6 2.7" stroke-linecap="round"/><circle cx="9.2" cy="10.6" r="1.1" fill="currentColor"/><circle cx="14.8" cy="10.6" r="1.1" fill="currentColor"/><path d="M9.2 15h5.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>Listening</span>
+      <span class="mood butter spin"><svg viewBox="0 0 24 24" class="face"><circle cx="12" cy="12" r="9.2" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="2.6 2.7" stroke-linecap="round"/><circle cx="9.2" cy="10.6" r="1.1" fill="currentColor"/><circle cx="14.8" cy="10.6" r="1.1" fill="currentColor"/><path d="M9.4 14.6c.6.8 1.5 1.2 2.6 1.2s2-.4 2.6-1.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>Thinking</span>
+      <span class="mood bad"><svg viewBox="0 0 24 24" class="face"><circle cx="12" cy="12" r="9.2" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="2.6 2.7" stroke-linecap="round"/><path d="M8.6 10.9c.7-.9 1.9-.9 2.6 0M12.8 10.9c.7-.9 1.9-.9 2.6 0M8.6 16.6c1-1.3 2.5-2 3.4-2s2.4.7 3.4 2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>Failed</span>
+      <span class="mood plain"><svg viewBox="0 0 24 24" class="face"><circle cx="12" cy="12" r="9.2" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="2.6 2.7" stroke-linecap="round"/><path d="M8.6 11.2h2.6M12.8 11.2h2.6M9.6 15.2h4.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>Idle</span>
+    </div>
+  </div>
+  <div class="compcard">
+    <h3>Segmented pill · listers, panel switch</h3>
+    <div class="segdemo"><b>Files</b><b class="on">Commands</b><b>Buffers</b><b>Themes</b></div>
+    <div class="moodrow" style="margin-top:12px">
+      <span class="spill n"><i></i>2 panels</span>
+      <span class="spill m"><i></i>saved</span>
+      <span class="spill r"><i></i>2 errors</span>
+    </div>
+  </div>
+  <div class="compcard">
+    <h3>Equalizer · agent / build activity</h3>
+    <div class="eq" id="eqdemo" style="width:100%"></div>
+  </div>
+  <div class="compcard">
+    <h3>Fold card · folded state (map)</h3>
+    <div class="foldmini">
+      <div class="fmcard"><div class="fmflap"></div><div class="dmap"><div class="dgrid"></div></div></div>
+      <div class="fmcap">Click the map to unfold it</div>
+    </div>
+  </div>
+</div>
+
+<!-- ============ 01 editor ============ -->
+<section class="shot">
+  <div class="shothead"><span class="num">01</span><h2>Editor workspace</h2><p>Rounded panes with an iridescent rim on the focused pane · mood pills in the status strips · playful syntax pastels</p></div>
+  <div class="wrap"><div class="screen">
+    <div class="title">
+      <span class="tag fill">5ED</span><span class="tag line">slugkit</span><span class="micro">~/code/slugkit · main · 2 panels · 2 files</span>
+      <span class="grow"></span>
+      <span class="wbtn">–</span><span class="wbtn">□</span><span class="wbtn x">×</span>
+    </div>
+    <div class="work">
+      <div class="pane active">
+        <div class="fbar">
+          <span class="filetag on">slug.cpp</span>
+          <span class="trail"><i></i><b></b><i></i><b></b><span>slugkit / src</span></span>
+          <span class="grow"></span><span class="micro">C++ · LF</span>
+        </div>
+        <div class="code">
+          <div class="nums"> 1
+ 2
+ 3
+ 4
+ 5
+ 6
+ 7
+ 8
+ 9
+10
+11
+12
+13
+14
+15
+16
+17
+18</div>
+<pre><span class="p">#include</span> <span class="s">&lt;string&gt;</span>
+<span class="p">#include</span> <span class="s">&lt;string_view&gt;</span>
+
+<span class="c">// Turn a title into a url-safe slug.</span>
+<span class="t">std::string</span> <span class="t">make_slug</span>(<span class="t">std::string_view</span> title) {
+    <span class="t">std::string</span> result;
+    <span class="k">for</span> (<span class="k">unsigned char</span> ch : title) {
+        <span class="k">if</span> (<span class="t">std::isalnum</span>(ch)) {
+            result.<span class="t">push_back</span>(
+                <span class="k">static_cast</span>&lt;<span class="k">char</span>&gt;(<span class="t">std::tolower</span>(ch)));
+        } <span class="k">else if</span> (!result.<span class="t">empty</span>() &amp;&amp; result.<span class="t">back</span>() != <span class="s">'-'</span>) {
+            result.<span class="t">push_back</span>(<span class="s">'-'</span>);
+        }
+    }
+    <span class="k">while</span> (!result.<span class="t">empty</span>() &amp;&amp; result.<span class="t">back</span>() == <span class="s">'-'</span>) {
+        result.<span class="t">pop_back</span>();
+    }
+    <span class="k">return</span> result<span class="cur">;</span>
+}</pre>
+<div class="minirail" id="minirail1"></div>
+        </div>
+        <div class="sbar">
+          <span class="mood sm ok"><svg viewBox="0 0 24 24" class="face"><circle cx="12" cy="12" r="9.2" fill="none" stroke="currentColor" stroke-width="2.2" stroke-dasharray="2.6 2.7" stroke-linecap="round"/><path d="M8.6 10.9c.7-.9 1.9-.9 2.6 0M12.8 10.9c.7-.9 1.9-.9 2.6 0M8.6 14.4c1 1.4 2.5 2.1 3.4 2.1s2.4-.7 3.4-2.1" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>5ED</span>
+          <span class="spill b"><i></i>main ↑1</span>
+          <span class="grow"></span>
+          <span class="spill m">saved</span>
+          <span class="micro" style="color:var(--ink2)">Ln 12 · Col 46 · 18 lines</span>
+        </div>
+      </div>
+      <div class="pane">
+        <div class="fbar">
+          <span class="filetag off">slug_test.cpp</span>
+          <span class="trail"><i></i><b></b><i></i><b></b><span>slugkit / tests</span></span>
+          <span class="grow"></span><span class="micro">C++ · LF</span>
+        </div>
+        <div class="code">
+          <div class="nums"> 1
+ 2
+ 3
+ 4
+ 5
+ 6
+ 7
+ 8
+ 9</div>
+<pre><span class="p">#include</span> <span class="s">"slug.hpp"</span>
+<span class="p">#include</span> <span class="s">&lt;cassert&gt;</span>
+
+<span class="k">int</span> <span class="t">main</span>() {
+    <span class="t">assert</span>(<span class="t">make_slug</span>(<span class="s">"Hello, World!"</span>) == <span class="s">"hello-world"</span>);
+    <span class="t">assert</span>(<span class="t">make_slug</span>(<span class="s">"  --a  b-- "</span>) == <span class="s">"a-b"</span>);
+    <span class="k">return</span> <span class="n">0</span>;
+}</pre>
+        </div>
+        <div class="sbar">
+          <span class="mood sm plain"><svg viewBox="0 0 24 24" class="face"><circle cx="12" cy="12" r="9.2" fill="none" stroke="currentColor" stroke-width="2.2" stroke-dasharray="2.6 2.7" stroke-linecap="round"/><path d="M8.6 11.2h2.6M12.8 11.2h2.6M9.6 15.2h4.8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>test</span>
+          <span class="grow"></span>
+          <span class="micro" style="color:var(--ink2)">Ln 1 · Col 1 · 9 lines</span>
+        </div>
+      </div>
+    </div>
+    <div class="keys"><div class="eq persist"></div>
+      <span class="k"><kbd>Alt X</kbd>Commands</span>
+      <span class="k"><kbd>Ctrl O</kbd>Open</span>
+      <span class="k"><kbd>Ctrl I</kbd>Buffers</span>
+      <span class="k"><kbd>Ctrl ,</kbd>Next panel</span>
+      <span class="k"><kbd>Alt G</kbd>Git</span>
+      <span class="k"><kbd>Alt A</kbd>Agent</span>
+      <span class="k"><kbd>F5</kbd>Build</span>
+      <span class="grow"></span>
+      <span class="micro">theme · playfully functional</span>
+    </div>
+  </div></div>
+</section>
+
+<!-- ============ 02 lister ============ -->
+<section class="shot">
+  <div class="shothead"><span class="num">02</span><h2>Command lister · the unfolding card</h2><p>A folded card that unfolds (click the card to toggle) · dotted buffer map with route pins · segmented category pill</p></div>
+  <div class="wrap"><div class="screen">
+    <div class="title">
+      <span class="tag fill">5ED</span><span class="tag line">slugkit</span><span class="micro">~/code/slugkit · main · commands · 5 / 252</span>
+      <span class="grow"></span>
+      <span class="wbtn">–</span><span class="wbtn">□</span><span class="wbtn x">×</span>
+    </div>
+    <div class="work">
+      <div class="unfold" id="unfold1">
+        <div class="ucard">
+          <div class="flap"><span class="micro">unfolded · escape to fold</span><span class="micro">commands · 1 of 4</span></div>
+          <div class="ubody">
+            <div class="uleft">
+              <div class="qbar">
+                <svg class="mag" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21" stroke-linecap="round"/></svg>
+                <span class="qtext">theme<span class="qcaret"></span></span>
+                <span class="micro">5 / 252</span>
+              </div>
+              <div class="rows">
+                <div class="row sel"><span class="pin"></span><span class="nm"><b>theme</b>_lister</span><span class="desc">Opens an interactive list of all registered themes.</span><span class="rk"><kbd>Alt X</kbd></span></div>
+                <div class="row"><span class="pin"></span><span class="nm">clear_all_<b>theme</b>s</span><span class="desc">Removes every theme from the theme list.</span><span class="rk"></span></div>
+                <div class="row"><span class="pin"></span><span class="nm">load_<b>theme</b>_current_buffer</span><span class="desc">Parse the current buffer as a theme file.</span><span class="rk"></span></div>
+                <div class="row"><span class="pin"></span><span class="nm">load_<b>theme</b>s_default_folder</span><span class="desc">Loads all the theme files in the default folder.</span><span class="rk"></span></div>
+                <div class="row"><span class="pin"></span><span class="nm">load_<b>theme</b>s_hot_directory</span><span class="desc">Loads all the theme files in the hot directory.</span><span class="rk"></span></div>
+              </div>
+              <div class="udesc"><b>theme_lister</b> — Opens an interactive list of all registered themes, with swatches and the current mark.</div>
+            </div>
+            <div class="rightcol">
+              <div class="dmap" id="dmap1">
+                <div class="dgrid"></div>
+                <span class="pin2 p1"></span><span class="pin2 p2"></span>
+                <span class="tl">theme_lister</span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="ucaption" id="ucap1">Click the card to fold it</div>
+      </div>
+      <div class="side">
+        <div class="fbar"><span class="filetag off">slug_test.cpp</span><span class="grow"></span><span class="micro">C++ · LF</span></div>
+        <div class="code"><div class="nums"> 1
+ 2
+ 3
+ 4
+ 5
+ 6
+ 7
+ 8
+ 9</div>
+<pre><span class="p">#include</span> <span class="s">"slug.hpp"</span>
+<span class="p">#include</span> <span class="s">&lt;cassert&gt;</span>
+
+<span class="k">int</span> <span class="t">main</span>() {
+    <span class="t">assert</span>(<span class="t">make_slug</span>(<span class="s">"Hello, World!"</span>) == <span class="s">"hello-world"</span>);
+    <span class="t">assert</span>(<span class="t">make_slug</span>(<span class="s">"  --a  b-- "</span>) == <span class="s">"a-b"</span>);
+    <span class="k">return</span> <span class="n">0</span>;
+}</pre></div>
+        <div class="sbar"><span class="grow"></span><span class="micro" style="color:var(--ink2)">Ln 1 · Col 1 · 9 lines</span></div>
+      </div>
+    </div>
+    <div class="keys"><div class="eq persist"></div>
+      <span class="k"><kbd>↑ ↓</kbd>Move</span>
+      <span class="k"><kbd>Enter</kbd>Choose</span>
+      <span class="k"><kbd>PgUp PgDn</kbd>Page</span>
+      <span class="k"><kbd>Bksp</kbd>Delete</span>
+      <span class="grow"></span>
+      <span class="k"><kbd>Esc</kbd>Close</span>
+    </div>
+  </div></div>
+</section>
+
+<!-- ============ 03 agent ============ -->
+<section class="shot">
+  <div class="shothead"><span class="num">03</span><h2>Agent pane · the equalizer &amp; the mood</h2><p>Listening / thinking / idle states as pastel pills · dithered pixel equalizer wave · round pill controls</p></div>
+  <div class="wrap"><div class="screen">
+    <div class="title">
+      <span class="tag fill">5ED</span><span class="tag line">slugkit</span><span class="micro">~/code/slugkit · main · 1 agent working</span>
+      <span class="grow"></span>
+      <span class="wbtn">–</span><span class="wbtn">□</span><span class="wbtn x">×</span>
+    </div>
+    <div class="work">
+      <div class="pane" style="flex:.78">
+        <div class="fbar"><span class="filetag off">slug.cpp</span><span class="trail"><i></i><b></b><i></i><b></b><span>slugkit / src</span></span><span class="grow"></span><span class="micro">C++ · LF</span></div>
+        <div class="code">
+          <div class="nums"> 1
+ 2
+ 3
+ 4
+ 5
+ 6
+ 7
+ 8
+ 9
+10
+11
+12
+13
+14
+15
+16
+17
+18</div>
+<pre><span class="p">#include</span> <span class="s">&lt;string&gt;</span>
+<span class="p">#include</span> <span class="s">&lt;string_view&gt;</span>
+
+<span class="c">// Turn a title into a url-safe slug.</span>
+<span class="t">std::string</span> <span class="t">make_slug</span>(<span class="t">std::string_view</span> title) {
+    <span class="t">std::string</span> result;
+    <span class="k">for</span> (<span class="k">unsigned char</span> ch : title) {
+        <span class="k">if</span> (<span class="t">std::isalnum</span>(ch)) {
+            result.<span class="t">push_back</span>(
+                <span class="k">static_cast</span>&lt;<span class="k">char</span>&gt;(<span class="t">std::tolower</span>(ch)));
+        } <span class="k">else if</span> (!result.<span class="t">empty</span>() &amp;&amp; result.<span class="t">back</span>() != <span class="s">'-'</span>) {
+            result.<span class="t">push_back</span>(<span class="s">'-'</span>);
+        }
+    }
+    <span class="k">while</span> (!result.<span class="t">empty</span>() &amp;&amp; result.<span class="t">back</span>() == <span class="s">'-'</span>) {
+        result.<span class="t">pop_back</span>();
+    }
+    <span class="k">return</span> result;
+}</pre>
+        </div>
+        <div class="sbar">
+          <span class="mood sm ok"><svg viewBox="0 0 24 24" class="face"><circle cx="12" cy="12" r="9.2" fill="none" stroke="currentColor" stroke-width="2.2" stroke-dasharray="2.6 2.7" stroke-linecap="round"/><path d="M8.6 10.9c.7-.9 1.9-.9 2.6 0M12.8 10.9c.7-.9 1.9-.9 2.6 0M8.6 14.4c1 1.4 2.5 2.1 3.4 2.1s2.4-.7 3.4-2.1" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>5ED</span>
+          <span class="spill b"><i></i>main ↑1</span>
+          <span class="grow"></span><span class="micro" style="color:var(--ink2)">Ln 12 · Col 46 · 18 lines</span>
+        </div>
+      </div>
+      <div class="pane active agentpane">
+        <div class="fbar">
+          <span class="filetag on">agent · claude</span>
+          <span class="mood sm lav"><svg viewBox="0 0 24 24" class="face"><circle cx="12" cy="12" r="9.2" fill="none" stroke="currentColor" stroke-width="2.2" stroke-dasharray="2.6 2.7" stroke-linecap="round"/><circle cx="9.2" cy="10.6" r="1.1" fill="currentColor"/><circle cx="14.8" cy="10.6" r="1.1" fill="currentColor"/><path d="M9.2 15h5.6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>Listening</span>
+          <span class="grow"></span><span class="micro">session 128</span>
+        </div>
+        <div class="aterm">
+          <div class="orow">
+            <span class="apill">Agent <span style="font-size:9px;opacity:.7">▾</span></span>
+            <span class="grow"></span>
+            <span class="mood sm plain"><svg viewBox="0 0 24 24" class="face"><circle cx="12" cy="12" r="9.2" fill="none" stroke="currentColor" stroke-width="2.2" stroke-dasharray="2.6 2.7" stroke-linecap="round"/><path d="M8.6 11.2h2.6M12.8 11.2h2.6M9.6 15.2h4.8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>Idle</span>
+            <span class="mood sm butter spin"><svg viewBox="0 0 24 24" class="face"><circle cx="12" cy="12" r="9.2" fill="none" stroke="currentColor" stroke-width="2.2" stroke-dasharray="2.6 2.7" stroke-linecap="round"/><circle cx="9.2" cy="10.6" r="1.1" fill="currentColor"/><circle cx="14.8" cy="10.6" r="1.1" fill="currentColor"/><path d="M9.4 14.6c.6.8 1.5 1.2 2.6 1.2s2-.4 2.6-1.2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>Thinking</span>
+          </div>
+          <div class="biglisten"><span>Listening…</span></div>
+          <div class="transcript">
+            <div><span class="cmd">~/code/slugkit $</span> claude</div>
+            <div>&gt; rename make_slug's length limit to 64 and add a test</div>
+            <div class="ok">✓ edited src/slug.cpp (12 lines)</div>
+            <div class="warn">⚠ running tests… 2 passed · 1 failing</div>
+          </div>
+          <div class="controls">
+            <span class="ibtn">+</span>
+            <span class="apill">Agent <span style="font-size:9px;opacity:.7">▾</span></span>
+            <span class="grow"></span>
+            <span class="ibtn hot">●</span>
+            <span class="ibtn">×</span>
+          </div>
+        </div>
+        <div class="aq"><div class="eq" id="eqagent"></div></div>
+        <div class="sbar" style="position:relative;z-index:2;background:var(--panel)">
+          <span class="mood sm lav"><svg viewBox="0 0 24 24" class="face"><circle cx="12" cy="12" r="9.2" fill="none" stroke="currentColor" stroke-width="2.2" stroke-dasharray="2.6 2.7" stroke-linecap="round"/><circle cx="9.2" cy="10.6" r="1.1" fill="currentColor"/><circle cx="14.8" cy="10.6" r="1.1" fill="currentColor"/><path d="M9.2 15h5.6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>listening</span>
+          <span class="eq mini" id="eqmini"></span>
+          <span class="grow"></span><span class="micro">rows 1–20 · 80 cols</span>
+        </div>
+      </div>
+    </div>
+    <div class="keys"><div class="eq persist"></div>
+      <span class="k"><kbd>Keys</kbd>go to the agent</span>
+      <span class="k"><kbd>Ctrl Shift F</kbd>Follow</span>
+      <span class="k"><kbd>Alt X</kbd>Commands</span>
+      <span class="k"><kbd>Shift PgUp</kbd>Scrollback</span>
+      <span class="grow"></span>
+      <span class="k"><kbd>Ctrl Shift W</kbd>Close</span>
+    </div>
+  </div></div>
+</section>
+
+<!-- ============ 04 git ============ -->
+<section class="shot">
+  <div class="shothead"><span class="num">04</span><h2>Git panel</h2><p>Glass boxes with pill headers &amp; counts · diff with pastel scheme (header peach, hunk sky, add mint band, del red, context dim)</p></div>
+  <div class="wrap"><div class="screen">
+    <div class="title">
+      <span class="tag fill">5ED</span><span class="tag line">slugkit</span><span class="micro">~/code/slugkit · main · git · 2 changed</span>
+      <span class="grow"></span><span class="wbtn">–</span><span class="wbtn">□</span><span class="wbtn x">×</span>
+    </div>
+    <div class="gitwrap">
+      <div class="gitcol">
+        <div class="gbox">
+          <div class="ghead"><span class="gpill">1 · Status</span><span class="grow"></span><span class="micro">clean</span></div>
+          <div class="growrow"><span style="color:var(--mint)">●</span> slug-limit <span class="muted" style="margin-left:auto;font-size:10px;color:var(--muted)">↑1 ↓0</span></div>
+        </div>
+        <div class="gbox on">
+          <div class="ghead"><span class="gpill on">2 · Files</span><span class="grow"></span><span class="micro">2 of 2</span></div>
+          <div class="growrow"><span class="st g">M&nbsp;</span> README.md <span class="at">Staged</span></div>
+          <div class="growrow sel"><span class="st m">&nbsp;M</span> slug.cpp</div>
+        </div>
+        <div class="gbox">
+          <div class="ghead"><span class="gpill">3 · Branches</span><span class="grow"></span><span class="micro">1 of 3</span></div>
+          <div class="growrow">slug-limit <span class="at" style="color:var(--mint)">Head</span></div>
+          <div class="growrow" style="color:var(--muted)">docs/examples</div>
+          <div class="growrow" style="color:var(--muted)">main</div>
+        </div>
+        <div class="gbox">
+          <div class="ghead"><span class="gpill">4 · Commits</span><span class="grow"></span><span class="micro">1 of 4</span></div>
+          <div class="growrow"><span class="st g" style="width:58px;letter-spacing:-.03em">38078fb</span> Document the slug limit</div>
+          <div class="growrow" style="color:var(--ink2)"><span class="st" style="width:58px;letter-spacing:-.03em;color:var(--muted)">e0968f9</span> Add a one-line example</div>
+        </div>
+        <div class="gbox">
+          <div class="ghead"><span class="gpill">5 · Stash</span><span class="grow"></span><span class="micro">0</span></div>
+          <div class="growrow" style="color:var(--muted)">No stashes</div>
+        </div>
+      </div>
+      <div class="gdiff">
+        <div class="gdiffhead">
+          <span class="gpill on">Diff · unstaged · slug.cpp</span>
+          <span class="grow"></span>
+          <span class="spill m"><i></i>+6</span><span class="spill r"><i></i>−0</span>
+        </div>
+        <pre><span class="dh">diff --git a/slug.cpp b/slug.cpp
+index 9cc6cd2..e5693bc 100644
+--- a/slug.cpp
++++ b/slug.cpp</span>
+<span class="dat">@@ -5,8 +5,14 @@ std::string make_slug(std::string_view t)</span>
+<span class="dctx"> std::string result;
+ {
+     std::string result;</span>
+<span class="dadd">+    constexpr std::size_t max_length = 64;
++    result.reserve(max_length);</span>
+<span class="dctx">     for (unsigned char ch : title) {</span>
+<span class="dadd">+        if (result.size() == max_length) {
++            break;
++        }</span>
+<span class="dctx">         if (std::isalnum(ch)) {
+             result.push_back(
+                 static_cast&lt;char&gt;(std::tolower(ch)));</span></pre>
+      </div>
+    </div>
+    <div class="keys"><div class="eq persist"></div>
+      <span class="k"><kbd>Tab</kbd>Next box</span>
+      <span class="k"><kbd>Space</kbd>Stage</span>
+      <span class="k"><kbd>A</kbd>All</span>
+      <span class="k"><kbd>C</kbd>Commit</span>
+      <span class="k"><kbd>D</kbd>Discard</span>
+      <span class="grow"></span>
+      <span class="k"><kbd>?</kbd>Keys</span>
+      <span class="k"><kbd>Q</kbd>Close</span>
+    </div>
+  </div></div>
+</section>
+
+<!-- ============ 05 build ============ -->
+<section class="shot">
+  <div class="shothead"><span class="num">05</span><h2>Build result · the verdict pill</h2><p>Mood pill verdict (FAILED · sad ring) with counts and the build-again key, error pins in the gutter, red error pill in both status strips</p></div>
+  <div class="wrap"><div class="screen">
+    <div class="title">
+      <span class="tag fill">5ED</span><span class="tag line">slugkit</span><span class="micro">~/code/slugkit · main · build failed 13:44:12</span>
+      <span class="grow"></span><span class="wbtn">–</span><span class="wbtn">□</span><span class="wbtn x">×</span>
+    </div>
+    <div class="work">
+      <div class="pane active">
+        <div class="fbar"><span class="filetag on">slug.cpp</span><span class="trail"><i></i><b></b><i></i><b></b><span>slugkit / src</span></span><span class="grow"></span><span class="micro">Jump 1 of 3</span></div>
+        <div class="code">
+          <div class="nums"> 1
+ 2
+ 3
+ 4
+ 5
+ 6
+ 7
+ 8
+ 9
+<span class="cur">10</span>
+11
+12
+13
+14
+15
+16
+17
+18</div>
+<pre><span class="p">#include</span> <span class="s">&lt;string&gt;</span>
+<span class="p">#include</span> <span class="s">&lt;string_view&gt;</span>
+
+<span class="c">// Turn a title into a url-safe slug.</span>
+<span class="t">std::string</span> <span class="t">make_slug</span>(<span class="t">std::string_view</span> title) {
+    <span class="t">std::string</span> result;
+    <span class="k">for</span> (<span class="k">unsigned char</span> ch : title) {
+        <span class="k">if</span> (<span class="t">std::isalnum</span>(ch)) {
+            result.<span class="t">push_back</span>(
+                <span class="k">static_cast</span>&lt;<span class="k">char</span>&gt;(<span class="t">std::tolower</span>(ch)));
+        } <span class="k">else if</span> (!result.<span class="t">empty</span>() &amp;&amp; result.<span class="t">back</span>() != <span class="s">'-'</span>) {
+            result.<span class="t">push_back</span>(<span class="s">'-'</span>);
+        }
+    }
+    <span class="k">while</span> (!result.<span class="t">empty</span>() &amp;&amp; result.<span class="t">back</span>() == <span class="s">'-'</span>) {
+        result.<span class="t">pop_back</span>();
+    }
+    <span class="k">return</span> result<span class="cur">;</span>
+}</pre>
+        </div>
+        <div class="sbar">
+          <span class="mood sm ok"><svg viewBox="0 0 24 24" class="face"><circle cx="12" cy="12" r="9.2" fill="none" stroke="currentColor" stroke-width="2.2" stroke-dasharray="2.6 2.7" stroke-linecap="round"/><path d="M8.6 10.9c.7-.9 1.9-.9 2.6 0M12.8 10.9c.7-.9 1.9-.9 2.6 0M8.6 14.4c1 1.4 2.5 2.1 3.4 2.1s2.4-.7 3.4-2.1" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>5ED</span>
+          <span class="spill b"><i></i>main ↑1</span>
+          <span class="grow"></span>
+          <span class="spill r"><i></i>2 errors</span>
+          <span class="micro" style="color:var(--ink2)">Ln 12 · Col 46 · 18 lines</span>
+        </div>
+      </div>
+      <div class="pane">
+        <div class="fbar"><span class="filetag on">*compilation*</span><span class="grow"></span><span class="micro">./build.sh · exit 1 · 3.81 s</span></div>
+        <div class="verdict">
+          <span class="mood sm bad"><svg viewBox="0 0 24 24" class="face"><circle cx="12" cy="12" r="9.2" fill="none" stroke="currentColor" stroke-width="2.2" stroke-dasharray="2.6 2.7" stroke-linecap="round"/><path d="M8.6 10.9c.7-.9 1.9-.9 2.6 0M12.8 10.9c.7-.9 1.9-.9 2.6 0M8.6 16.6c1-1.3 2.5-2 3.4-2s2.4.7 3.4 2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>Failed</span>
+          <span class="micro"><b>2 errors · 1 warning</b> · exit 1</span>
+          <span class="again"><kbd>F5</kbd> <span class="micro" style="color:var(--mint)">builds again</span></span>
+        </div>
+        <div class="bout"><div class="dim">Building slug tests…</div><div class="sel"><span class="flag e">!</span>slug.cpp:12:46: <span class="eb">error:</span> expected ')' before '{' token</div><div class="dim">   12 |         if (result.size() == max_length {</div><div class="dim">      |                                         ^</div><div><span class="flag e">!</span>slug.cpp:13:13: <span class="eb">error:</span> break statement not within loop</div><div class="dim">   13 |             break;</div><div><span class="flag w">!</span>slug_test.cpp:23:20: <span class="wb">warning:</span> unused variable 'count'</div><div class="dim">   23 |     std::size_t count = 0;</div><div class="dim">make: *** [build/slug_test] Error 1</div></div>
+      </div>
+    </div>
+    <div class="keys"><div class="eq persist"></div>
+      <span class="k"><kbd>Alt N</kbd>Next error</span>
+      <span class="k"><kbd>Alt Shift N</kbd>Previous</span>
+      <span class="k"><kbd>F5</kbd>Build again</span>
+      <span class="k"><kbd>Alt ,</kbd>Close panel</span>
+      <span class="grow"></span>
+      <span class="spill r" style="height:24px"><i></i>2 errors · 1 warning</span>
+    </div>
+  </div></div>
+</section>
+
+</div>
+
+<script>
+(function(){
+  // ---- fit screens (1280x800) into their wrappers ----
+  function fit(){
+    document.querySelectorAll('.wrap').forEach(function(w){
+      var s = w.querySelector('.screen');
+      var k = Math.min(1, w.clientWidth / 1280);
+      s.style.transform = 'scale(' + k + ')';
+      w.style.height = (800 * k) + 'px';
+    });
+  }
+  window.addEventListener('resize', fit);
+  fit();
+
+  // ---- equalizer ----
+  var stops = [[87,242,190],[95,195,255],[168,140,255],[255,123,197]];
+  function lerpColor(t){
+    var s = t * (stops.length - 1), i = Math.min(stops.length - 2, Math.floor(s)), f = s - i;
+    var a = stops[i], b = stops[i+1];
+    return 'rgb(' + Math.round(a[0]+(b[0]-a[0])*f) + ',' + Math.round(a[1]+(b[1]-a[1])*f) + ',' + Math.round(a[2]+(b[2]-a[2])*f) + ')';
+  }
+  function buildEq(el, cols, rows, opts){
+    opts = opts || {};
+    el.classList.add('eq');
+    var grid = [];
+    for (var x = 0; x < cols; x++){
+      var col = document.createElement('div'); col.className = 'col';
+      var color = lerpColor(cols === 1 ? 0 : x / (cols - 1));
+      var pxs = [];
+      for (var y = 0; y < rows; y++){
+        var px = document.createElement('i'); px.className = 'px';
+        px.style.background = color;
+        col.appendChild(px); pxs.push(px);
+      }
+      el.appendChild(col); grid.push(pxs);
+    }
+    var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    var t0 = performance.now();
+    function draw(t){
+      for (var x = 0; x < cols; x++){
+        var u = cols === 1 ? .5 : x / (cols - 1);
+        var env = Math.pow(Math.sin(Math.PI * Math.min(1, Math.max(0, u))), .9);
+        var wave = .55 + .45 * Math.sin(t * 2.0 + u * 9.0) * Math.sin(t * .85 + u * 2.6 + (opts.phase || 0));
+        var h = Math.round((opts.min != null ? opts.min : .08) + env * (opts.gain || .86) * wave * rows);
+        for (var y = 0; y < rows; y++){
+          var on = y < h && h > 0;
+          grid[x][y].classList.toggle('on', on);
+          grid[x][y].style.opacity = on ? 1 : .1;
+          grid[x][y].style.boxShadow = on ? '0 0 5px ' + grid[x][y].style.background : 'none';
+        }
+      }
+    }
+    if (reduce){ draw(1.1); return; }
+    (function frame(now){ draw((now - t0) / 1000); requestAnimationFrame(frame); })(t0);
+  }
+  buildEq(document.getElementById('eqagent'), 46, 10, {gain:.85, min:.06});
+  buildEq(document.getElementById('eqdemo'), 64, 6, {gain:.8, min:.04});
+  buildEq(document.getElementById('eqmini'), 14, 4, {gain:.7, min:0, phase:2});
+  document.querySelectorAll('.eq.persist').forEach(function(el){ buildEq(el, 296, 5, {gain:.9, min:.25, phase:1.3}); });
+
+  // ---- dotted map ----
+  function buildMap(el, cols, rows){
+    var grid = el.querySelector('.dgrid');
+    if (!grid) return;
+    cols = cols || 22; rows = rows || 34;
+    grid.style.gridTemplateColumns = 'repeat(' + cols + ', 3px)';
+    grid.style.gridTemplateRows = 'repeat(' + rows + ', 3px)';
+    for (var r = 0; r < rows; r++){
+      for (var c = 0; c < cols; c++){
+        var d = document.createElement('i');
+        var v = Math.sin(c * .72 + 1.3) + Math.cos(r * .46 + .4) + Math.sin((c + r) * .31);
+        if (v > .62 && c > 2 && c < cols - 3 && r > 2 && r < rows - 3) d.className = 'on';
+        grid.appendChild(d);
+      }
+    }
+  }
+  buildMap(document.getElementById('dmap1'));
+  buildMap(document.querySelector('.fmcard .dmap'), 30, 16);
+  // dotted minimap rail beside the buffer
+  (function buildRail(el){
+    if (!el) return;
+    var cols = 6, rows = 38;
+    for (var r = 0; r < rows; r++) for (var c = 0; c < cols; c++){
+      var d = document.createElement('i');
+      var on = ((r * 5 + c * 7 + 2) % 11) < 4;
+      d.className = 'rdot' + (on ? ' on' : '');
+      d.style.left = (8 + c * 5) + 'px';
+      d.style.top = (8 + r * 5) + 'px';
+      el.appendChild(d);
+    }
+    var pin = document.createElement('span'); pin.className = 'rpin';
+    pin.style.left = (8 + 4 * 5 - 1) + 'px'; pin.style.top = (8 + 24 * 5 - 1) + 'px';
+    el.appendChild(pin);
+  })(document.getElementById('minirail1'));
+
+  // ---- fold/unfold ----
+  var fold = document.getElementById('unfold1');
+  if (fold){
+    var card = fold.querySelector('.ucard');
+    var body = fold.querySelector('.ubody');
+    var cap = document.getElementById('ucap1');
+    fold.addEventListener('click', function(){
+      var folded = fold.classList.toggle('folded');
+      body.style.display = folded ? 'none' : '';
+      card.style.transform = folded ? 'perspective(900px) rotateX(14deg) translateY(-6px) scale(.985)' : '';
+      cap.textContent = folded ? 'Click the card to unfold it' : 'Click the card to fold it';
+      fold.querySelector('.flap .micro').textContent = folded ? 'folded · click to unfold' : 'unfolded · escape to fold';
+    });
+  }
+})();
+</script>
+</body>
+</html>
