@@ -71,10 +71,10 @@ impl Editor {
             return Err(io::Error::other("Build still running"));
         }
         if !confirmed && self.files[id].doc.buffer.is_dirty() {
-            self.query = Some(Query::Confirm {
+            self.set_query(Some(Query::Confirm {
                 target: id,
                 action: command::CloseConfirm::Discard,
-            });
+            }));
             return Ok(());
         }
         self.replay = None;

@@ -446,6 +446,10 @@ fn query_selected(e: &Editor) -> usize {
     e.query.as_ref().expect("query open").selected()
 }
 
+fn lister_folded(e: &Editor) -> bool {
+    e.lister_folded
+}
+
 fn query_text(e: &Editor) -> (String, String) {
     e.query_text(e.query.as_ref().expect("query open"))
 }

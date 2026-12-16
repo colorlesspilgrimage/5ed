@@ -155,7 +155,10 @@ impl Editor {
         }
         match role {
             command::ClipboardRole::Clear | command::ClipboardRole::Collect => (),
-            command::ClipboardRole::MultiInteractive => self.query = self.start_multi_paste(1),
+            command::ClipboardRole::MultiInteractive => {
+                let query = self.start_multi_paste(1);
+                self.set_query(query)
+            }
             command::ClipboardRole::MultiInteractiveQuick => self.ask(cmd),
             command::ClipboardRole::Paste(intent) => self.clipboard.paste(
                 id,

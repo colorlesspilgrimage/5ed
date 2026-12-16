@@ -156,7 +156,148 @@ fn boxed(r: &mut Renderer, rect: Rect, radius: i32, border: u32, fill: u32) {
     }
 }
 
+/// Outer margin of the framed deck lister card inside its pane slot.
+pub(super) const DECK_MARGIN: i32 = 10;
+/// Height of the card's fold flap band (inside the 1 px border).
+pub(super) const FLAP_H: i32 = 46;
+
+/// The framed lister card and its fold flap inside the lister's region.
+/// Drawing and the flap hit test share this, so the toggle band cannot drift.
+pub(super) struct DeckGeometry {
+    pub card: Rect,
+    pub flap: Rect,
+}
+
+/// Geometry of the deck lister card for `region` and the UI line height.
+/// Unfolded the card fills the slot above the caption; folded it collapses to
+/// the 46 px flap band plus its 1 px border on each side.
+pub(super) fn deck_geometry(region: Rect, ui_h: i32, folded: bool) -> Option<DeckGeometry> {
+    if region.w < 40 || region.h < 80 {
+        return None;
+    }
+    let caption_h = ui_h + 12;
+    let full = (region.h - DECK_MARGIN - caption_h).max(0);
+    let h = if folded { FLAP_H + 2 } else { full };
+    if h > full || (!folded && h < 120) || region.w - 2 * DECK_MARGIN < 120 {
+        return None;
+    }
+    let card = Rect::new(
+        region.x + DECK_MARGIN,
+        region.y + DECK_MARGIN,
+        region.w - 2 * DECK_MARGIN,
+        h,
+    );
+    let inner = Rect::new(card.x + 1, card.y + 1, card.w - 2, card.h - 2);
+    let flap = Rect::new(inner.x, inner.y, inner.w, FLAP_H.min(inner.h));
+    Some(DeckGeometry { card, flap })
+}
+
+/// Paints the card's flap band: gradient rows, fine vertical weave and the
+/// dashed bottom line. Folded the band is the whole card, so its paint follows
+/// the card's inner radius through the SDF shape; unfolded it is only the top
+/// strip and keeps the square band it has always had.
+fn draw_flap(
+    r: &mut Renderer,
+    screen: Rect,
+    inner: Rect,
+    flap: Rect,
+    palette: &Palette,
+    rounded: bool,
+) {
+    let ink = palette.ink;
+    let flap_top = mix(palette.card, ink, 0.04);
+    let flap_bottom = mix(palette.card, palette.back, 0.12);
+    let radius = (metrics::CARD_RADIUS - 1).max(0);
+    let paint = |r: &mut Renderer, clip: Rect, color: u32| {
+        r.clip = intersect(clip, screen);
+        if rounded {
+            chrome::round_rect(r, inner, radius, color);
+        } else {
+            r.rect(clip, color);
+        }
+    };
+    for y in 0..flap.h {
+        let t = if flap.h > 1 {
+            y as f32 / (flap.h - 1) as f32
+        } else {
+            0.
+        };
+        paint(
+            r,
+            Rect::new(flap.x, flap.y + y, flap.w, 1),
+            mix(flap_top, flap_bottom, t),
+        );
+    }
+    let mut sx = flap.x + 1;
+    while sx < rect_right(flap) {
+        paint(
+            r,
+            Rect::new(sx, flap.y, 2.min(rect_right(flap) - sx), flap.h),
+            chrome::alpha(ink, 0.035),
+        );
+        sx += 6;
+    }
+    let dash_y = rect_bottom(flap) - 1;
+    let mut dx = flap.x;
+    while dx < rect_right(flap) {
+        let w = 4.min(rect_right(flap) - dx);
+        paint(r, Rect::new(dx, dash_y, w, 1), chrome::alpha(ink, 0.16));
+        dx += 8;
+    }
+}
+
+/// The caption centred under the deck card.
+fn deck_caption(
+    r: &mut Renderer,
+    region: Rect,
+    top: i32,
+    caption_h: i32,
+    ui_h: i32,
+    text: &str,
+    color: u32,
+) {
+    let cw = r.measure(text, true);
+    let cx = region.x + (region.w - cw) / 2;
+    r.text(cx, top + (caption_h - ui_h) / 2, text, color, true);
+}
+
+fn point_in(rect: Rect, x: i32, y: i32) -> bool {
+    x >= rect.x && x < rect_right(rect) && y >= rect.y && y < rect_bottom(rect)
+}
+
 impl Editor {
+    /// Region the framed lister is drawn in: the active pane minus its last
+    /// column and row, as draw_menus clips it.
+    fn lister_region(&self) -> Option<Rect> {
+        let area = self.panes[self.active].rect?;
+        let region = Rect::new(area.x, area.y, area.w - 1, area.h - 1);
+        (region.w >= 8 && region.h >= 8).then_some(region)
+    }
+    /// Left click on the framed lister: a click on the fold flap toggles the
+    /// card between folded and unfolded and is consumed; any other click keeps
+    /// the lister's old behaviour (the query owns the pane).
+    pub(super) fn lister_flap_click(&mut self, x: i32, y: i32, ui_h: i32) -> bool {
+        if !self.chrome_style().is_framed() {
+            return false;
+        }
+        let Some(q) = self.query.as_ref() else {
+            return false;
+        };
+        if self.menu(q).is_none() {
+            return false;
+        }
+        let Some(deck) = self
+            .lister_region()
+            .and_then(|region| deck_geometry(region, ui_h, self.lister_folded))
+        else {
+            return false;
+        };
+        if !point_in(deck.flap, x, y) {
+            return false;
+        }
+        self.lister_folded = !self.lister_folded;
+        true
+    }
     pub(super) fn command_keycap(&self, cmd: Command) -> String {
         let map = if self.agent_focused() {
             "keys_agent"
@@ -284,13 +425,10 @@ impl Editor {
     /// Draws the open query, if any, over the active panel.
     pub(super) fn draw_menus(&self, r: &mut Renderer, palette: &Palette) {
         let Some(q) = &self.query else { return };
-        let pane = &self.panes[self.active];
-        let Some(area) = pane.rect else { return };
         let screen = r.clip;
-        let region = Rect::new(area.x, area.y, area.w - 1, area.h - 1);
-        if region.w < 8 || region.h < 8 {
+        let Some(region) = self.lister_region() else {
             return;
-        }
+        };
         r.clip = region;
         if let Some(menu) = self.menu(q) {
             if self.chrome_style().is_framed() {
@@ -299,7 +437,8 @@ impl Editor {
                 self.draw_plain_lister(r, region, q, &menu, palette)
             }
         } else {
-            let top = (area.y + pane.inset() - 7).max(area.y);
+            let pane = &self.panes[self.active];
+            let top = (region.y + pane.inset() - 7).max(region.y);
             self.draw_query_bar(r, Rect::new(region.x, top, region.w, region.h), q, palette);
         }
         r.clip = screen;
@@ -377,59 +516,27 @@ impl Editor {
         let input = mix(palette.back, palette.panel, 0.35);
 
         r.rect(region, palette.back);
-        if region.w < 40 || region.h < 80 {
+        let folded = self.lister_folded;
+        let Some(DeckGeometry { card, flap }) = deck_geometry(region, ui_h, folded) else {
             return;
-        }
-        let margin = 10;
+        };
         let caption_h = ui_h + 12;
-        let card = Rect::new(
-            region.x + margin,
-            region.y + margin,
-            region.w - 2 * margin,
-            (region.h - margin - caption_h).max(0),
-        );
-        if card.h < 120 || card.w < 120 {
-            return;
-        }
         // The card: 1 px line-strong border, card fill, radius 20.
         boxed(r, card, metrics::CARD_RADIUS, line, palette.card);
         let inner = Rect::new(card.x + 1, card.y + 1, card.w - 2, card.h - 2);
         r.clip = intersect(inner, screen);
 
         // Fold flap: 46 px band with a vertical weave, a dashed bottom line and captions.
-        let flap_h = 46.min(inner.h);
-        let flap = Rect::new(inner.x, inner.y, inner.w, flap_h);
-        let flap_top = mix(palette.card, ink, 0.04);
-        let flap_bottom = mix(palette.card, palette.back, 0.12);
-        r.clip = intersect(flap, screen);
-        for y in 0..flap_h {
-            let t = if flap_h > 1 {
-                y as f32 / (flap_h - 1) as f32
-            } else {
-                0.
-            };
-            r.rect(
-                Rect::new(flap.x, flap.y + y, flap.w, 1),
-                mix(flap_top, flap_bottom, t),
-            );
-        }
-        let mut sx = flap.x + 1;
-        while sx < rect_right(flap) {
-            r.rect(
-                Rect::new(sx, flap.y, 2.min(rect_right(flap) - sx), flap_h),
-                chrome::alpha(ink, 0.035),
-            );
-            sx += 6;
-        }
-        let dash_y = rect_bottom(flap) - 1;
-        let mut dx = flap.x;
-        while dx < rect_right(flap) {
-            let w = 4.min(rect_right(flap) - dx);
-            r.rect(Rect::new(dx, dash_y, w, 1), chrome::alpha(ink, 0.16));
-            dx += 8;
-        }
+        let flap_h = flap.h;
+        draw_flap(r, screen, inner, flap, palette, folded);
+        r.clip = intersect(inner, screen);
         let cap_y = flap.y + (flap.h - ui_h) / 2;
-        let left_cap = "unfolded · escape to fold".to_uppercase();
+        let left_cap = if folded {
+            "folded · click to unfold"
+        } else {
+            "unfolded · escape to fold"
+        }
+        .to_uppercase();
         r.text(flap.x + 16, cap_y, &left_cap, muted, true);
         let sel = if menu.rows.is_empty() {
             0
@@ -449,6 +556,27 @@ impl Editor {
             r.text(rx, cap_y, &right_cap, muted, true);
         }
         r.clip = intersect(inner, screen);
+
+        // A folded card is only its flap band; the body and its caption text change.
+        let caption = if folded {
+            "Click the card to unfold it"
+        } else {
+            "Click the card to fold it"
+        };
+        if folded {
+            r.clip = screen;
+            deck_caption(
+                r,
+                region,
+                rect_bottom(card),
+                caption_h,
+                ui_h,
+                caption,
+                muted,
+            );
+            r.clip = screen;
+            return;
+        }
 
         let body = Rect::new(
             inner.x,
@@ -839,15 +967,14 @@ impl Editor {
         }
 
         // Caption centred under the card.
-        let caption = "Click the card to fold it";
-        let cw = r.measure(caption, true);
-        let cx = region.x + (region.w - cw) / 2;
-        r.text(
-            cx,
-            rect_bottom(card) + (caption_h - ui_h) / 2,
+        deck_caption(
+            r,
+            region,
+            rect_bottom(card),
+            caption_h,
+            ui_h,
             caption,
             muted,
-            true,
         );
         r.clip = screen;
     }

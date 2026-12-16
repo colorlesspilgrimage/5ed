@@ -202,7 +202,7 @@ impl Editor {
             .ok_or_else(|| io::Error::other("Load a project first"))?
             .approved();
         if !approved {
-            self.query = Some(Query::ProjectApproval { name });
+            self.set_query(Some(Query::ProjectApproval { name }));
             return Ok(());
         }
         let spec = self.build.project.as_ref().unwrap().command(&name)?;

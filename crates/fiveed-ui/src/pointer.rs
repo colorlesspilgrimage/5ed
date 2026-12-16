@@ -2,7 +2,7 @@
 use super::*;
 
 impl Editor {
-    pub fn click(&mut self, x: i32, y: i32, cell: i32, height: i32) {
+    pub fn click(&mut self, x: i32, y: i32, cell: i32, height: i32, ui_h: i32) {
         self.end_drag();
         if !self.pointer.mouse_enabled {
             return;
@@ -14,7 +14,12 @@ impl Editor {
                 }
                 return;
             }
-            Focus::Query => return,
+            Focus::Query => {
+                // Only the framed lister's fold flap reacts to a click; the
+                // query owns everything else in the pane.
+                self.lister_flap_click(x, y, ui_h);
+                return;
+            }
             Focus::Agent(_) | Focus::Editor => (),
         }
         if self.grab_divider(x, y) {

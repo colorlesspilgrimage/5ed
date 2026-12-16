@@ -75,6 +75,9 @@ pub struct Editor {
     pub(super) panes: Vec<Pane>,
     pub(super) active: usize,
     pub(super) query: Option<Query>,
+    /// Whether the framed deck lister is collapsed to its fold flap. It belongs
+    /// to the open lister; `set_query` clears it when that lister changes.
+    pub(super) lister_folded: bool,
     pub(super) bindings: Bindings,
     pub(super) theme: Config,
     pub(super) themes: themes::Themes,
@@ -123,6 +126,7 @@ impl Editor {
             ],
             active: 0,
             query: None,
+            lister_folded: false,
             bindings,
             theme,
             themes: Default::default(),
@@ -171,6 +175,24 @@ impl Editor {
             toggle_fullscreen: false,
             user_directory: None,
         }
+    }
+    /// Open, close or replace the query. The lister fold belongs to one
+    /// lister, so it resets whenever that lister closes or another opens;
+    /// typing in the same lister keeps it. `replace_query` takes the identity
+    /// of the query that was just taken out when the caller already owns it.
+    pub(super) fn set_query(&mut self, query: Option<Query>) {
+        let before = self.query.as_ref().and_then(Query::lister_key);
+        self.replace_query(before, query);
+    }
+    pub(super) fn replace_query(
+        &mut self,
+        before: Option<(Command, Option<FileId>)>,
+        query: Option<Query>,
+    ) {
+        if before.is_none() || query.as_ref().and_then(Query::lister_key) != before {
+            self.lister_folded = false;
+        }
+        self.query = query;
     }
     pub fn open(&mut self, path: &Path, pane: Option<usize>) -> io::Result<()> {
         let path = std::path::absolute(path)?;

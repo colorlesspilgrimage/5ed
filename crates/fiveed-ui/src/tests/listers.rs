@@ -168,6 +168,134 @@ fn rows(e: &Editor) -> Vec<String> {
         .collect()
 }
 
+/// A lister editor on the framed Command Deck theme, with pane 0 arranged.
+fn framed_lister(cmd: Command) -> Editor {
+    let mut e = editor(b"");
+    e.load_themes(&fiveed_config::Paths(vec![
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ship_files"),
+    ]));
+    assert!(e.chrome_style().is_framed());
+    e.run(cmd).unwrap();
+    arrange(&mut e, fiveed_render::Rect::new(0, 43, 1024, 640));
+    e
+}
+
+/// The fold flap of the framed lister in the active pane, from the shared
+/// drawing/hit-test geometry.
+fn lister_flap(e: &Editor, ui_h: i32) -> fiveed_render::Rect {
+    let area = pane_rect(e, 0).unwrap();
+    let region = fiveed_render::Rect::new(area.x, area.y, area.w - 1, area.h - 1);
+    menus::deck_geometry(region, ui_h, lister_folded(e))
+        .expect("framed lister geometry")
+        .flap
+}
+
+#[test]
+fn deck_geometry_folds_the_card_to_the_flap_band() {
+    use fiveed_render::Rect;
+    let region = Rect::new(10, 54, 1000, 600);
+    let ui_h = 16;
+    let open = menus::deck_geometry(region, ui_h, false).unwrap();
+    let folded = menus::deck_geometry(region, ui_h, true).unwrap();
+    assert_eq!(open.card.x, region.x + menus::DECK_MARGIN);
+    assert_eq!(open.card.y, region.y + menus::DECK_MARGIN);
+    assert_eq!(open.card.w, region.w - 2 * menus::DECK_MARGIN);
+    assert_eq!(open.card.h, region.h - menus::DECK_MARGIN - (ui_h + 12));
+    assert_eq!(folded.card.h, menus::FLAP_H + 2);
+    assert_eq!(folded.card.x, open.card.x);
+    assert_eq!(folded.card.y, open.card.y);
+    assert_eq!(folded.card.w, open.card.w);
+    assert_eq!(folded.flap.x, open.flap.x);
+    assert_eq!(folded.flap.y, open.flap.y);
+    assert_eq!(folded.flap.w, open.flap.w);
+    assert_eq!(
+        folded.flap.h, open.flap.h,
+        "the click band does not move with the fold"
+    );
+    assert_eq!(folded.flap.h, menus::FLAP_H);
+    assert_eq!(folded.flap.x, folded.card.x + 1);
+    assert_eq!(folded.flap.y, folded.card.y + 1);
+    assert_eq!(folded.flap.w, folded.card.w - 2);
+    // No card when the region cannot hold the flap and its captions.
+    assert!(menus::deck_geometry(Rect::new(0, 0, 300, 79), ui_h, true).is_none());
+    assert!(menus::deck_geometry(Rect::new(0, 0, 300, 100), 40, true).is_none());
+}
+
+#[test]
+fn framed_lister_flap_click_toggles_the_fold_and_keeps_keyboard_working() {
+    let mut e = framed_lister(CommandLister);
+    let ui_h = 16;
+    let flap = lister_flap(&e, ui_h);
+    let (fx, fy) = (flap.x + 20, flap.y + 20);
+    let before = cursor(&e);
+    assert!(!lister_folded(&e));
+    e.click(fx, fy, 10, 20, ui_h);
+    assert!(lister_folded(&e), "a click inside the flap folds the card");
+    assert_eq!(
+        cursor(&e),
+        before,
+        "the toggle does not move the editor cursor"
+    );
+    let same = lister_flap(&e, ui_h);
+    assert_eq!(
+        (same.x, same.y, same.w, same.h),
+        (flap.x, flap.y, flap.w, flap.h),
+        "the folded band stays in place"
+    );
+    typed(&mut e, "theme");
+    assert!(lister_folded(&e), "typing keeps the folded card");
+    assert_eq!(field(&e), "theme");
+    e.click(fx, fy, 10, 20, ui_h);
+    assert!(!lister_folded(&e), "clicking the flap again unfolds it");
+    // Clicks outside the flap keep the lister's old behaviour: nothing folds.
+    e.click(flap.x - 1, fy, 10, 20, ui_h);
+    assert!(!lister_folded(&e), "the card border is not the flap");
+    e.click(fx, flap.y + flap.h + 40, 10, 20, ui_h);
+    assert!(!lister_folded(&e), "the card body is not the flap");
+    e.click(fx, flap.y - 5, 10, 20, ui_h);
+    assert!(!lister_folded(&e), "above the card is not the flap");
+    assert_eq!(field(&e), "theme");
+    assert_eq!(cursor(&e), before);
+}
+
+#[test]
+fn framed_query_bar_click_does_not_fold() {
+    let mut e = framed_lister(Search);
+    let ui_h = 16;
+    let flap = lister_flap(&e, ui_h);
+    assert!(!lister_folded(&e));
+    e.click(flap.x + 20, flap.y + 20, 10, 20, ui_h);
+    assert!(!lister_folded(&e));
+}
+
+#[test]
+fn lister_fold_resets_on_open_close_and_lister_change() {
+    let mut e = framed_lister(CommandLister);
+    let ui_h = 16;
+    let flap = lister_flap(&e, ui_h);
+    let (fx, fy) = (flap.x + 20, flap.y + 20);
+    e.click(fx, fy, 10, 20, ui_h);
+    assert!(lister_folded(&e));
+    // Closing the lister clears the fold.
+    e.input("Escape", 0, None);
+    assert!(!query_open(&e));
+    assert!(!lister_folded(&e));
+    // Reopening the same lister starts unfolded.
+    e.run(CommandLister).unwrap();
+    assert!(!lister_folded(&e));
+    e.click(fx, fy, 10, 20, ui_h);
+    assert!(lister_folded(&e));
+    // Replacing it with another lister clears the fold.
+    e.ask(ThemeLister);
+    assert!(query_open(&e));
+    assert!(!lister_folded(&e));
+    e.click(fx, fy, 10, 20, ui_h);
+    assert!(lister_folded(&e));
+    // Opening a query bar in its place clears the fold too.
+    e.ask(Search);
+    assert!(!lister_folded(&e));
+}
+
 fn field(e: &Editor) -> &str {
     query_field(e)
 }

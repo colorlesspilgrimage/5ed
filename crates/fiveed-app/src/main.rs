@@ -367,6 +367,7 @@ impl App {
                 self.mouse.1,
                 f.renderer.cell,
                 f.renderer.height,
+                f.renderer.ui_height(),
             ),
             WindowEvent::MouseInput {
                 state: ElementState::Released,

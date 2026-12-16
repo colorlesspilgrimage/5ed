@@ -101,6 +101,17 @@ impl Query {
         }
     }
 
+    /// Identity of the lister this query draws: its command and, for command
+    /// listers, the target buffer. Typing, moving the selection and folder
+    /// navigation keep it; the framed lister's fold state belongs to it.
+    pub(super) fn lister_key(&self) -> Option<(Command, Option<FileId>)> {
+        match self {
+            Query::Command(q) if self.is_lister() => Some((q.cmd, Some(q.target))),
+            Query::Open(o) if o.is_lister() => Some((o.cmd(), None)),
+            _ => None,
+        }
+    }
+
     /// The text in the field, when the query has one.
     pub(super) fn text(&self) -> &str {
         match self {

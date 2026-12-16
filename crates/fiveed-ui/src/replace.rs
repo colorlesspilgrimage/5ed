@@ -108,7 +108,7 @@ impl Editor {
             query,
             replacement: None,
         };
-        self.query = Some(Query::Replace(state));
+        self.set_query(Some(Query::Replace(state)));
         Ok(())
     }
 
