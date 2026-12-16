@@ -4,9 +4,9 @@ A theme is a `.5ed` file that sets colors and the size and motion of things, wit
 
 These themes show different parts of the theme format.
 
-- `theme-command-deck` is the shipped default. It pairs Martian Mono Condensed for code with Barlow Condensed SemiBold for controls (see [config](config.md)). An amber underline identifies the active file. The status strip keeps the line and column on the right, with the branch on the left when space permits. The block cursor moves without animation. The shader in `theme-command-deck/post.frag` gives saturated accents a faint glow and leaves neutral text sharp. It needs no idle frames.
+- `theme-command-deck` is the shipped default. It pairs Martian Mono Condensed for code with Barlow Condensed SemiBold for controls (see [config](config.md)). Panes are rounded cards on the ground, with an iridescent rim around the active pane; the title, file and status strips use pill tags and mood pills with small dashed-ring faces (Saved, Listening, Thinking, Failed, Idle). The file bar keeps a pill file name, a dotted breadcrumb trail and the line ending; the status strip keeps the line and column on the right with the mode pill and the branch pill on the left, and adds a red error pill after a failed build. The block cursor moves without animation. The shader in `theme-command-deck/post.frag` gives saturated accents a faint glow and draws the pixel equalizer along the bottom of the 62 px hint bar; the theme sets `style_shader_fps = 24;`, so the wave moves while the window has focus and pauses when it is idle or away. The shipped UI faces are unchanged for now — a rounded OFL sans is a follow-up.
 
-  Set `style_workspace_chrome = 2;` to use this layout in a custom theme. The command picker shows shortcuts and wraps the selected description below the list. Short panels show descriptions inline. Chevrons mark selections in pickers and Git. Git uses the two `defcolor_comment_pop` colors for added and removed line bands. Build results appear above `*compilation*`, with a `!` in the source gutter for each reported line and an error count in the status strip.
+  Set `style_workspace_chrome = 2;` to use this layout in a custom theme. The command lister is a fold card with a weave flap and captions, a segmented pill row, a pill query well, rounded rows with pins and a dotted buffer map with route pins. The command picker shows shortcuts and wraps the selected description below the list. Short panels show descriptions inline. Chevrons mark selections in pickers and Git. Git draws its boxes as rounded glass cards with pill headers and counts, and the diff header as a pill with +N and −N pills; added lines are mint on a faint mint band, removed lines red on a faint red band, hunk headers sky, metadata lines peach and context lines dimmed. Build results appear above `*compilation*` as a rounded card with a verdict row (a mood pill Passed, Failed or Running, `N errors · M warnings · exit N`, and a pill keycap to build again), circular `!` flags in the source gutter for each reported line, and an error count in the status strip.
 
 ![Command Deck showing build errors in the source gutter and the compiler output below](screenshots/command-deck.png)
 
@@ -90,7 +90,7 @@ A theme can also set the size of things. Each entry is a whole number (pixels, u
 | Name | What it is | Default | Range |
 | --- | --- | --- | --- |
 | `style_panel_border` | The border around each panel | 3 | 0 to 16 |
-| `style_workspace_chrome` | Split the file bar into a pane header and status strip, and use compact listers; 2 adds Command Deck headers, key hints and full-panel listers | 0 | 0, 1 or 2 |
+| `style_workspace_chrome` | Split the file bar into a pane header and status strip, and use compact listers; 2 adds the Command Deck look: rounded panes, pill bars, key hints and full-panel listers | 0 | 0, 1 or 2 |
 | `style_bar_padding` | Extra height of the file bar and query bars, on top of the text | 2 | 0 to 16 |
 | `style_bar_text_inset` | Distance of the bar text from the left and top of the bar | 2 | 0 to 16 |
 | `style_line_number_padding` | Extra width of the line number margin | 2 | 0 to 16 |
