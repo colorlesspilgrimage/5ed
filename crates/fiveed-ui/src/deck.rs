@@ -7,9 +7,6 @@ use crate::metrics;
 use crate::palette::Palette;
 use fiveed_render::{Rect, Renderer};
 
-/// Ink used on filled mint pills, as in the mockup (`#06231a`).
-const ON_MINT: u32 = 0xff06231a;
-
 /// The language label C++ shows in the file bar.
 pub(super) fn file_kind(path: &std::path::Path) -> Option<String> {
     let name = path.file_name()?.to_str()?;
@@ -306,7 +303,7 @@ impl ViewContext<'_> {
             tag_y,
             "5ED",
             palette.pop,
-            ON_MINT,
+            chrome::ON_MINT,
             chrome::FILLED | chrome::PILL,
         );
         let mut x = logo.x + logo.w + gap;

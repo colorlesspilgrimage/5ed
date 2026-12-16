@@ -8,6 +8,7 @@ mod bars;
 mod build_panel;
 mod markers;
 mod panes;
+pub(crate) use panes::rim_framed;
 
 pub(super) fn gutter(numbers: bool, b: &Buffer, cell: i32) -> i32 {
     if numbers {

@@ -71,6 +71,77 @@ struct BoxGeom {
     first: usize,
 }
 
+/// Inner gap between the card edge and the boxes / diff column.
+const INNER_PAD: i32 = metrics::PANE_GAP;
+/// Padding around a box's contents and its pill header.
+const BOX_PAD_X: i32 = 12;
+const BOX_PAD_Y: i32 = 8;
+/// Gap between stacked boxes and between the header pill and the content.
+const BOX_GAP: i32 = 8;
+const HEADER_GAP: i32 = 8;
+
+/// Outer card and column geometry of the git panel. Drawing and pointer hit
+/// testing both read these rectangles so a click cannot drift from a draw.
+#[derive(Clone, Copy)]
+struct Layout {
+    /// The overlay's square footprint over the workspace (painted `back`).
+    region: Rect,
+    /// The rounded panel card floating inside `region`.
+    card: Rect,
+    content_x: i32,
+    content_w: i32,
+    header_y: i32,
+    header_h: i32,
+    top: i32,
+    foot: i32,
+    left_w: i32,
+    narrow: bool,
+}
+
+impl Layout {
+    fn new(w: i32, h: i32, width_percent: i32, cell: i32, step: i32, pill_h: i32) -> Self {
+        let width = (w * width_percent / 100).max(1);
+        let pad = metrics::WINDOW_PAD;
+        let region = Rect::new(
+            w - width,
+            metrics::TITLE_STRIP_H,
+            width,
+            (h - metrics::TITLE_STRIP_H).max(1),
+        );
+        let card = Rect::new(
+            region.x + pad,
+            region.y + pad,
+            (region.w - 2 * pad).max(1),
+            (region.h - 2 * pad).max(1),
+        );
+        let content_x = card.x + INNER_PAD;
+        let content_w = (card.w - 2 * INNER_PAD).max(1);
+        let header_y = card.y + INNER_PAD;
+        let header_h = pill_h;
+        let top = header_y + header_h + HEADER_GAP;
+        let foot = (card.y + card.h - (2 * step + metrics::GIT_FOOT_PAD)).max(top);
+        let height = (foot - top).max(1);
+        let narrow = content_w < 80 * cell || height < 10 * step;
+        let left_w = if narrow {
+            content_w
+        } else {
+            content_w * 37 / 100
+        };
+        Self {
+            region,
+            card,
+            content_x,
+            content_w,
+            header_y,
+            header_h,
+            top,
+            foot,
+            left_w,
+            narrow,
+        }
+    }
+}
+
 fn inside(r: Rect, x: i32, y: i32) -> bool {
     x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h
 }
@@ -352,48 +423,74 @@ impl Panel {
         let line = mix(0xffff_ffff, panel, 0.085);
         let line2 = mix(0xffff_ffff, panel, 0.18);
         let step = r.height + metrics::GIT_ROW_GAP;
-        let width = w * self.width / 100;
-        let x = w - width;
-        let y = metrics::TITLE_STRIP_H;
-        let top = y + step + 8;
-        let foot = h - 2 * step - metrics::GIT_FOOT_PAD;
-        let height = (foot - top).max(1);
-        let narrow = width < 80 * r.cell || height < 10 * step;
-        let pad = metrics::PANE_GAP;
+        let pill_h = chrome::tag_size(r, "0 · Files", chrome::PILL).1;
+        let layout = Layout::new(w, h, self.width, r.cell, step, pill_h);
         let clip = r.clip;
-        r.clip = Rect::new(x, y, width, h - y);
-        r.rect(r.clip, bg);
 
-        // The git panel's own header line, below the window title strip.
-        let head = r.text(x + metrics::GIT_HEADER_PAD, y + 5, "GIT", accent, false);
-        let end = r.text(
-            head + r.cell,
-            y + 5,
-            &self.dir.display().to_string(),
-            ink2,
-            false,
+        // Ground behind the floating panel: the overlay keeps its right-hand
+        // footprint, then the rounded card sits WINDOW_PAD inside every edge.
+        r.clip = layout.region;
+        r.rect(layout.region, bg);
+        let radius = metrics::PANE_RADIUS
+            .min(layout.card.w.min(layout.card.h) / 2)
+            .max(0);
+        r.clip = layout.card;
+        chrome::round_rect(r, layout.card, metrics::PANE_RADIUS, panel);
+        if radius > 0 {
+            crate::draw::rim_framed(r, layout.card, radius, palette, clip);
+        } else {
+            r.clip = clip;
+            r.outline(layout.card, palette.margin, 0, 1);
+        }
+        r.clip = layout.card;
+
+        // Pill header inside the card: mint GIT pill, path micro, and a red
+        // in-progress pill on the right when an operation is running.
+        let logo = chrome::tag(
+            r,
+            layout.content_x,
+            layout.header_y,
+            "GIT",
+            palette.pop,
+            chrome::ON_MINT,
+            chrome::FILLED | chrome::PILL,
         );
+        let header_text_y = layout.header_y + (layout.header_h - r.ui_height()) / 2;
+        let header_x = logo.x + logo.w + metrics::PANE_GAP;
+        let content_right = layout.content_x + layout.content_w;
+        let mut path_limit = content_right;
         if let Some(op) = self.state.as_ref().and_then(|s| s.in_progress) {
             let text = format!("IN PROGRESS: {}", op.name());
-            r.text(end + 2 * r.cell, y + 5, &text, red, false);
+            let (pw, _) = chrome::tag_size(r, &text, chrome::PILL);
+            let px = content_right - pw;
+            if px >= layout.content_x {
+                pill(
+                    r,
+                    px,
+                    layout.header_y,
+                    &text,
+                    red,
+                    mix(red, panel, 0.12),
+                    mix(red, panel, 0.28),
+                );
+                path_limit = px - metrics::PANE_GAP;
+            }
+        }
+        let path_w = path_limit - header_x;
+        if path_w > 0 {
+            let path = fit_text(r, &self.dir.display().to_string(), path_w);
+            r.text(header_x, header_text_y, &path, ink2, true);
         }
 
-        let pill_h = chrome::tag_size(r, "0 · Files", chrome::PILL).1;
         let head_h = pill_h + 4;
-        let box_pad_x = 12;
-        let box_pad_y = 8;
-        let gap_y = 8;
         let list_count = fiveed_git::TABS.len();
         let list_count_i = list_count as i32;
-
-        let left_w = if narrow {
-            width - 2 * pad
-        } else {
-            width * 37 / 100
-        };
-        let col_x = x + pad;
-        let content_bottom = foot - 2;
+        let top = layout.top;
+        let left_w = layout.left_w;
+        let col_x = layout.content_x;
+        let content_bottom = layout.foot - 2;
         let body_h = (content_bottom - top).max(1);
+        let narrow = layout.narrow;
 
         let desired: Vec<usize> = (0..list_count)
             .map(|i| {
@@ -408,7 +505,7 @@ impl Panel {
             })
             .collect();
 
-        let overhead = list_count_i * (head_h + 2 * box_pad_y) + (list_count_i - 1) * gap_y;
+        let overhead = list_count_i * (head_h + 2 * BOX_PAD_Y) + (list_count_i - 1) * BOX_GAP;
         let fit_rows = ((body_h - overhead).max(0) / step.max(1)).max(1) as usize;
         let rows_alloc: Vec<usize> = if narrow {
             let active = self.tab.min(list_count - 1);
@@ -469,21 +566,21 @@ impl Panel {
                 n.title()
             };
             let list = drill.map_or(&self.lists[n], |d| &d.list);
-            let card_h = 2 * box_pad_y + head_h + rows_show as i32 * step;
+            let card_h = 2 * BOX_PAD_Y + head_h + rows_show as i32 * step;
             let card = Rect::new(col_x, row_y, left_w, card_h);
             let border = if active {
                 mix(mint, panel, 0.45)
             } else {
                 mix(0xffff_ffff, panel, 0.10)
             };
-            r.clip = Rect::new(x, y, width, h - y);
+            r.clip = layout.card;
             rounded_panel(r, card, metrics::BOX_RADIUS, panel, border);
-            let header_y = card.y + box_pad_y;
+            let header_y = card.y + BOX_PAD_Y;
             let label = format!("{} · {}", i + 1, title);
             let header = if active {
-                pill(r, card.x + box_pad_x, header_y, &label, panel, mint, mint)
+                pill(r, card.x + BOX_PAD_X, header_y, &label, panel, mint, mint)
             } else {
-                pill(r, card.x + box_pad_x, header_y, &label, ink2, panel, line2)
+                pill(r, card.x + BOX_PAD_X, header_y, &label, ink2, panel, line2)
             };
             let rows_y = header_y + head_h;
             r.clip = Rect::new(card.x + 1, card.y + 1, card.w - 2, card.h - 2);
@@ -501,7 +598,7 @@ impl Panel {
             };
             let micro_w = r.measure(&micro, true);
             r.text(
-                card.x + card.w - box_pad_x - micro_w,
+                card.x + card.w - BOX_PAD_X - micro_w,
                 header_y + (pill_h - r.ui_height()) / 2,
                 &micro,
                 muted,
@@ -528,7 +625,7 @@ impl Panel {
                     _ => "",
                 };
                 if !empty.is_empty() {
-                    r.text(card.x + box_pad_x, rows_y, empty, muted, true);
+                    r.text(card.x + BOX_PAD_X, rows_y, empty, muted, true);
                 }
             } else if let Some(state) = &self.state {
                 let source = drill.map_or(&state.lists[n], |d| &d.rows);
@@ -546,26 +643,26 @@ impl Panel {
                     }
                     let marked =
                         matches!(&row.item, Item::Commit(h) if self.history.marked.contains(h));
-                    Self::draw_row(r, palette, row, card.x + box_pad_x, yy, marked);
+                    Self::draw_row(r, palette, row, card.x + BOX_PAD_X, yy, marked);
                 }
             }
-            row_y += card_h + gap_y;
+            row_y += card_h + BOX_GAP;
         }
 
         let (pane_x, pane_y, pane_w, pane_h) = if narrow {
             (
-                x + pad,
+                layout.content_x,
                 row_y,
-                width - 2 * pad,
+                layout.content_w,
                 (content_bottom - row_y).max(1),
             )
         } else {
-            let rx = col_x + left_w + pad;
-            let rw = (x + width - pad - rx).max(1);
+            let rx = col_x + left_w + metrics::PANE_GAP;
+            let rw = (layout.content_x + layout.content_w - rx).max(1);
             (rx, top, rw, body_h)
         };
         let pane = Rect::new(pane_x, pane_y, pane_w, pane_h);
-        r.clip = Rect::new(x, y, width, h - y);
+        r.clip = layout.card;
         rounded_panel(
             r,
             pane,
@@ -732,10 +829,11 @@ impl Panel {
             }
         }
 
-        r.clip = Rect::new(x, y, width, h - y);
-        let status_bar = Rect::new(x, foot, width, h - foot);
-        r.rect(status_bar, bg);
-        r.rect(Rect::new(x, foot, width, 1), line);
+        r.clip = layout.card;
+        r.rect(
+            Rect::new(layout.content_x, layout.foot, layout.content_w, 1),
+            line,
+        );
         let running = self.writing.as_ref().map(|t| t.running());
         let status = match running {
             Some(Some(run)) if self.cancelling => format!("Cancelling {}…", run.command),
@@ -746,13 +844,7 @@ impl Panel {
             None if self.loading.is_some() => "Reading selection…".into(),
             None => self.log.lines().next().unwrap_or("").into(),
         };
-        r.text(
-            x + metrics::GIT_HEADER_PAD,
-            foot + 5,
-            &status,
-            accent,
-            false,
-        );
+        r.text(layout.content_x, layout.foot + 5, &status, accent, false);
         if let Some(q) = &self.prompt {
             let title = q.title();
             let rows = match &q.kind {
@@ -760,9 +852,9 @@ impl Panel {
                 Question::Menu(items) => items.len() as i32 + 1,
                 _ => 2,
             };
-            let yy = foot - step * rows - 20;
-            let pr = Rect::new(x + pad, yy, width - 2 * pad, step * rows + 18);
-            r.clip = Rect::new(x, y, width, h - y);
+            let yy = layout.foot - step * rows - 20;
+            let pr = Rect::new(layout.content_x, yy, layout.content_w, step * rows + 18);
+            r.clip = layout.card;
             rounded_panel(r, pr, 16, palette.card, line2);
             r.rect(Rect::new(pr.x + 16, pr.y, pr.w - 32, 2), accent);
             r.text(pr.x + 12, pr.y + 7, title, accent, false);
@@ -812,7 +904,75 @@ impl Panel {
 
 #[cfg(test)]
 mod tests {
-    use super::{DiffKind, diff_line_kind, patch_counts};
+    use super::{BoxGeom, DiffKind, Geometry, Layout, Panel, diff_line_kind, patch_counts};
+    use crate::metrics;
+    use fiveed_render::Rect;
+    use std::path::PathBuf;
+
+    #[test]
+    fn layout_insets_the_card_and_columns_from_the_window_edges() {
+        let (w, h) = (1280, 738);
+        let layout = Layout::new(w, h, 85, 8, 22, 20);
+        assert_eq!(layout.region.x, 192);
+        assert_eq!(layout.region.y, metrics::TITLE_STRIP_H);
+        assert_eq!(layout.region.w, 1088);
+        assert_eq!(layout.region.h, h - metrics::TITLE_STRIP_H);
+        assert_eq!(layout.card.x, 192 + metrics::WINDOW_PAD);
+        assert_eq!(layout.card.y, metrics::TITLE_STRIP_H + metrics::WINDOW_PAD);
+        assert_eq!(layout.card.x + layout.card.w, w - metrics::WINDOW_PAD);
+        assert_eq!(layout.card.y + layout.card.h, h - metrics::WINDOW_PAD);
+        assert_eq!(layout.content_x, layout.card.x + metrics::PANE_GAP);
+        assert_eq!(
+            layout.content_x + layout.content_w,
+            layout.card.x + layout.card.w - metrics::PANE_GAP
+        );
+        assert_eq!(layout.left_w, layout.content_w * 37 / 100);
+        assert!(layout.top > layout.header_y + layout.header_h);
+        assert!(layout.foot > layout.top);
+        assert!(layout.foot < layout.card.y + layout.card.h);
+        let rx = layout.content_x + layout.left_w + metrics::PANE_GAP;
+        assert!(rx > layout.content_x + layout.left_w);
+        assert!(rx < layout.content_x + layout.content_w);
+
+        let narrow = Layout::new(320, 300, 30, 8, 22, 20);
+        assert!(narrow.narrow);
+        assert_eq!(narrow.left_w, narrow.content_w);
+    }
+
+    #[test]
+    fn pointer_hits_follow_the_layout_geometry() {
+        let layout = Layout::new(1280, 738, 85, 8, 22, 20);
+        let card = Rect::new(layout.content_x, layout.top, layout.left_w, 120);
+        let rows_y = card.y + 30;
+        let rx = layout.content_x + layout.left_w + metrics::PANE_GAP;
+        let preview = Rect::new(
+            rx,
+            layout.top,
+            layout.content_x + layout.content_w - rx,
+            200,
+        );
+        let mut panel = Panel::new(PathBuf::from("."), 1, 85, false);
+        panel.geometry = Geometry {
+            boxes: vec![BoxGeom {
+                tab: 2,
+                rect: card,
+                rows_y,
+                rows: 3,
+                first: 0,
+            }],
+            preview: Some(preview),
+            step: 22,
+        };
+        panel.pointer(card.x + 4, rows_y + 5, None);
+        assert_eq!(panel.tab, 2);
+        panel.lines = (0..5).map(|i| format!("line {i}")).collect();
+        panel.pointer(preview.x + 4, preview.y + 4, None);
+        assert_eq!(panel.scroll, 0);
+        panel.pointer(preview.x + 4, preview.y + 4, Some(-2));
+        assert_eq!(panel.scroll, 2);
+        panel.pointer(card.x - 1, card.y, None);
+        assert_eq!(panel.tab, 2);
+    }
 
     #[test]
     fn diff_lines_map_to_the_pastel_scheme() {

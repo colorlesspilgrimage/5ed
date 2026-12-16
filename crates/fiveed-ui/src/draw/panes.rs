@@ -484,10 +484,11 @@ fn wave_snapshot(r: &mut Renderer, band: Rect, palette: &Palette) {
     r.clip = saved;
 }
 
-/// The active pane's 1 px rim: the rounded outline through the SDF shader, clipped to a
-/// grid of tiles so each tile samples the mint -> sky -> lavender -> pink diagonal once.
+/// A focused panel's 1 px rim (the active pane and the git panel): the rounded outline
+/// through the SDF shader, clipped to a grid of tiles so each tile samples the
+/// mint -> sky -> lavender -> pink diagonal once.
 /// Interior tiles are skipped; the outline band only lights pixels along the boundary.
-fn rim_framed(r: &mut Renderer, rect: Rect, rad: i32, palette: &Palette, screen: Rect) {
+pub(crate) fn rim_framed(r: &mut Renderer, rect: Rect, rad: i32, palette: &Palette, screen: Rect) {
     let cols = 64;
     let rows = 8;
     let right = rect.x + rect.w;
