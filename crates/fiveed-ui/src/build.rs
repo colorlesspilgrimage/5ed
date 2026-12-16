@@ -9,6 +9,8 @@ pub(super) struct Builds {
     pub output: Option<FileId>,
     pub visible: bool,
     pub status: String,
+    /// Keycap text of the `build_in_build_panel` binding, refreshed when a build starts.
+    pub again: String,
     pub directory: PathBuf,
     pub shell_out: Option<String>,
     pub previous_shell: Option<Build>,
@@ -27,6 +29,7 @@ impl Builds {
             output: None,
             visible: false,
             status: String::new(),
+            again: String::new(),
             directory: std::env::current_dir().unwrap_or_default(),
             shell_out: None,
             previous_shell: None,
@@ -48,10 +51,45 @@ pub(super) fn error_count(build: &Builds, files: &Files) -> usize {
     })
 }
 
+/// `Severity::Warning` diagnostics in the last build's output.
+pub(super) fn warning_count(build: &Builds, files: &Files) -> usize {
+    build.output.and_then(|id| files.get(id)).map_or(0, |file| {
+        file.list
+            .hits
+            .iter()
+            .filter(|hit| hit.severity == Severity::Warning)
+            .count()
+    })
+}
+
+/// The exit code in a settled build status; `None` while running or when a
+/// signal ended the process.
+pub(super) fn exit_code(status: &str) -> Option<i32> {
+    if status == "PASSED" {
+        return Some(0);
+    }
+    let rest = status.strip_prefix("FAILED (")?.strip_suffix(')')?;
+    ["exit status: ", "exit code: "]
+        .iter()
+        .find_map(|marker| rest.strip_prefix(marker)?.trim().parse().ok())
+}
+
 impl ViewContext<'_> {
     /// `Severity::Error` diagnostics in the last build's output.
     pub(super) fn build_errors(&self) -> usize {
         error_count(self.build, self.files)
+    }
+    /// `Severity::Warning` diagnostics in the last build's output.
+    pub(super) fn build_warnings(&self) -> usize {
+        warning_count(self.build, self.files)
+    }
+    /// Error and warning counts from the last build's diagnostics.
+    pub(super) fn build_counts(&self) -> (usize, usize) {
+        (self.build_errors(), self.build_warnings())
+    }
+    /// Exit code of the last build, once settled.
+    pub(super) fn build_exit(&self) -> Option<i32> {
+        exit_code(&self.build.status)
     }
 }
 
@@ -63,6 +101,18 @@ impl Editor {
     #[cfg(test)]
     pub(super) fn build_errors(&self) -> usize {
         error_count(&self.build, &self.files)
+    }
+    #[cfg(test)]
+    pub(super) fn build_warnings(&self) -> usize {
+        warning_count(&self.build, &self.files)
+    }
+    #[cfg(test)]
+    pub(super) fn build_counts(&self) -> (usize, usize) {
+        (self.build_errors(), self.build_warnings())
+    }
+    #[cfg(test)]
+    pub(super) fn build_exit(&self) -> Option<i32> {
+        exit_code(&self.build.status)
     }
     /// Stop the running command without blocking: SIGTERM now and SIGKILL
     /// from `poll_build` if it outlives the grace period.
@@ -215,9 +265,20 @@ impl Editor {
             }
             None => self.files.push(output),
         };
+        let map = if self.file().code {
+            "keys_code"
+        } else {
+            "keys_file"
+        };
+        let again = self
+            .bindings
+            .key_for(map, BuildInBuildPanel)
+            .map(|(key, mods)| crate::chrome::keycap(&key, mods))
+            .unwrap_or_default();
         self.build.job = Some(job);
         self.build.root = spec.root.clone();
         self.build.status = "RUNNING".into();
+        self.build.again = again;
         self.build.visible = spec.footer;
         self.build.output = Some(id);
         self.session.jump_list = Some(id);
@@ -377,6 +438,52 @@ mod lifecycle {
             .unwrap();
         wait_for_build(&mut e);
         assert_eq!(e.build_errors(), 0);
+    }
+
+    #[test]
+    fn build_counts_warnings_and_exit_code() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut e = Editor::new(
+            &Config::default(),
+            Bindings::default(),
+            Config::default(),
+            "",
+        );
+        let script =
+            "printf 'a.c:1:1: error: one\\nb.c:2:3: warning: w\\nc.c:3:4: error: two\\n'; exit 1";
+        e.start(Build::shell(dir.path(), script, "*out*")).unwrap();
+        assert_eq!(e.build_counts(), (0, 0));
+        assert_eq!(e.build_exit(), None, "running builds have no exit code yet");
+        wait_for_build(&mut e);
+        assert_eq!(e.build_counts(), (2, 1));
+        assert_eq!(e.build_exit(), Some(1));
+        e.start(Build::shell(dir.path(), "printf clean", "*out*"))
+            .unwrap();
+        wait_for_build(&mut e);
+        assert_eq!(e.build_counts(), (0, 0), "a new build resets both counts");
+        assert_eq!(e.build_exit(), Some(0));
+    }
+
+    #[test]
+    fn exit_code_parses_settled_statuses() {
+        assert_eq!(exit_code("PASSED"), Some(0));
+        assert_eq!(exit_code("FAILED (exit status: 2)"), Some(2));
+        assert_eq!(exit_code("FAILED (exit code: 3)"), Some(3));
+        assert_eq!(exit_code("RUNNING"), None);
+        assert_eq!(exit_code("FAILED (signal: 9 (SIGKILL))"), None);
+    }
+
+    #[test]
+    fn build_again_key_follows_the_binding() {
+        let cfg = Config::parse(include_str!("../../../ship_files/bindings.5ed")).unwrap();
+        let (bindings, errors) = Bindings::load(&cfg);
+        assert!(errors.is_empty());
+        let dir = tempfile::tempdir().unwrap();
+        let mut e = Editor::new(&Config::default(), bindings, Config::default(), "");
+        e.start(Build::shell(dir.path(), "printf ok", "*out*"))
+            .unwrap();
+        assert_eq!(e.build.again, "ALT M");
+        wait_for_build(&mut e);
     }
 
     #[test]

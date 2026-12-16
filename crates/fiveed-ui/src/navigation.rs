@@ -11,6 +11,14 @@ pub(super) struct List {
     pub hits: Vec<Hit>,
     current: Option<usize>,
 }
+impl List {
+    /// Buffer row of the selected hit, or the first hit before any jump is picked.
+    pub(super) fn selected_row(&self) -> Option<usize> {
+        self.current
+            .and_then(|i| self.hits.get(i).map(|hit| hit.row))
+            .or_else(|| self.hits.first().map(|hit| hit.row))
+    }
+}
 #[derive(Clone)]
 pub(super) struct Hit {
     row: usize,
