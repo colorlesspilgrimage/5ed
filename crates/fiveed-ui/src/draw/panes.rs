@@ -114,9 +114,9 @@ pub(super) fn draw(
     }
     let index_of = |line: usize| visual.partition_point(|(l, _, _)| *l < line);
     if deck {
-        // The pane card surface; corners are rounded and the active rim painted after the bars.
+        // The pane card surface through the SDF shader; the rim is painted after the bars.
         r.clip = Rect::new(x, top, width, area.h);
-        r.rect(r.clip, palette.panel);
+        r.rounded(r.clip, palette.panel, metrics::PANE_RADIUS);
     } else {
         r.clip = Rect::new(x, top, width - 1, area.h - 1);
         r.rect(r.clip, back);
@@ -127,10 +127,7 @@ pub(super) fn draw(
     }
     if ctx.agents.session(i).is_some() {
         if deck {
-            r.rect(
-                Rect::new(x, bottom, width, metrics::STATUS_BAR_H),
-                palette.panel,
-            );
+            // The pane card is already the panel colour; the hairline separates the strip.
             r.rect(Rect::new(x, bottom, width, metrics::HAIRLINE_H), margin);
         } else {
             r.rect(Rect::new(x, bottom, width, metrics::STATUS_BAR_H), bar);
@@ -486,100 +483,40 @@ fn wave_snapshot(r: &mut Renderer, band: Rect, palette: &Palette) {
     r.clip = saved;
 }
 
-/// A 1 px gradient run along a straight edge of the active rim.
-fn rim_edge(
-    r: &mut Renderer,
-    rect: Rect,
-    horizontal: bool,
-    start: i32,
-    fixed: i32,
-    len: i32,
-    palette: &Palette,
-) {
-    if len <= 0 {
-        return;
-    }
-    let mut done = 0;
-    while done < len {
-        let n = (len - done).min(4);
-        let (x, y) = if horizontal {
-            (start + done, fixed)
-        } else {
-            (fixed, start + done)
-        };
-        let mx = if horizontal { x + n / 2 } else { x };
-        let my = if horizontal { y } else { y + n / 2 };
-        r.rect(
-            Rect::new(
-                x,
-                y,
-                if horizontal { n } else { 1 },
-                if horizontal { 1 } else { n },
-            ),
-            iridescent(palette, diagonal(rect, mx, my)),
-        );
-        done += n;
-    }
-}
-
-/// Rasterise one rounded corner: trim the outside with the ground and stroke the
-/// 1 px rim (iridescent on the active pane, a hairline on the others).
-#[allow(clippy::too_many_arguments)]
-fn rounded_corner(
-    r: &mut Renderer,
-    rect: Rect,
-    rad: i32,
-    sx: i32,
-    sy: i32,
-    palette: &Palette,
-    active: bool,
-) {
-    let radf = rad as f32;
-    let inner = radf - 1.0;
-    for row in 0..rad {
-        let py = if sy > 0 {
-            rect.y + row
-        } else {
-            rect.y + rect.h - 1 - row
-        };
-        let dy = radf - (row as f32 + 0.5);
-        let mut outside = 0;
-        let mut ring = vec![];
-        for x in 0..rad {
-            let dx = radf - (x as f32 + 0.5);
-            let d2 = dx * dx + dy * dy;
-            let px = if sx > 0 {
-                rect.x + x
-            } else {
-                rect.x + rect.w - 1 - x
-            };
-            if d2 > radf * radf {
-                outside = x + 1;
-            } else if d2 > inner * inner && x >= outside {
-                ring.push(px);
+/// The active pane's 1 px rim: the rounded outline through the SDF shader, clipped to a
+/// grid of tiles so each tile samples the mint -> sky -> lavender -> pink diagonal once.
+/// Interior tiles are skipped; the outline band only lights pixels along the boundary.
+fn rim_framed(r: &mut Renderer, rect: Rect, rad: i32, palette: &Palette, screen: Rect) {
+    let cols = 64;
+    let rows = 8;
+    let right = rect.x + rect.w;
+    let bottom = rect.y + rect.h;
+    for row in 0..rows {
+        let y0 = rect.y + rect.h * row / rows;
+        let y1 = rect.y + rect.h * (row + 1) / rows;
+        for col in 0..cols {
+            let x0 = rect.x + rect.w * col / cols;
+            let x1 = rect.x + rect.w * (col + 1) / cols;
+            let interior =
+                x0 >= rect.x + rad && x1 <= right - rad && y0 >= rect.y + rad && y1 <= bottom - rad;
+            if interior {
+                continue;
             }
-        }
-        if outside > 0 {
-            let left = if sx > 0 {
-                rect.x
-            } else {
-                rect.x + rect.w - outside
-            };
-            r.rect(Rect::new(left, py, outside, 1), palette.back);
-        }
-        for px in ring {
-            let color = if active {
-                iridescent(palette, diagonal(rect, px, py))
-            } else {
-                palette.margin
-            };
-            r.rect(Rect::new(px, py, 1, 1), color);
+            let tile = Rect::new(x0, y0, x1 - x0, y1 - y0).intersect(screen);
+            if tile.w <= 0 || tile.h <= 0 {
+                continue;
+            }
+            r.clip = tile;
+            let color = iridescent(palette, diagonal(rect, (x0 + x1) / 2, (y0 + y1) / 2));
+            r.outline(rect, color, rad, 1);
         }
     }
+    r.clip = screen;
 }
 
-/// Finish the framed panes after their bars are drawn: round the corners onto the
-/// ground and paint the active pane's iridescent 1 px rim (hairline on the others).
+/// Paint the framed pane outlines after their bars are drawn: a hairline ring on every
+/// pane and the active pane's iridescent 1 px rim, both anti-aliased by the SDF shader so
+/// the rounded corners stay smooth. A pane covered by the framed lister is skipped.
 pub(super) fn finish_framed(
     r: &mut Renderer,
     panes: &[Pane],
@@ -589,53 +526,17 @@ pub(super) fn finish_framed(
     screen: Rect,
 ) {
     let saved = r.clip;
-    r.clip = screen;
     for (i, pane) in panes.iter().enumerate() {
         let Some(rect) = pane.rect else { continue };
         if Some(i) == covered {
-            // The framed lister paints the pane's interior with the ground but
-            // leaves the outer 1 px ring; clear it so no stray frame remains.
-            r.rect(Rect::new(rect.x, rect.y, rect.w, 1), palette.back);
-            r.rect(
-                Rect::new(rect.x, rect.y + rect.h - 1, rect.w, 1),
-                palette.back,
-            );
-            r.rect(Rect::new(rect.x, rect.y, 1, rect.h), palette.back);
-            r.rect(
-                Rect::new(rect.x + rect.w - 1, rect.y, 1, rect.h),
-                palette.back,
-            );
             continue;
         }
         let rad = metrics::PANE_RADIUS.min(rect.w.min(rect.h) / 2).max(0);
-        if rad <= 0 {
-            continue;
-        }
-        let hot = i == active;
-        for &(sx, sy) in &[(1, 1), (-1, 1), (1, -1), (-1, -1)] {
-            rounded_corner(r, rect, rad, sx, sy, palette, hot);
-        }
-        let top = rect.y;
-        let bottom = rect.y + rect.h - 1;
-        let left = rect.x;
-        let right = rect.x + rect.w - 1;
-        let span_w = rect.w - rad * 2;
-        let span_h = rect.h - rad * 2;
-        if hot {
-            rim_edge(r, rect, true, rect.x + rad, top, span_w, palette);
-            rim_edge(r, rect, true, rect.x + rad, bottom, span_w, palette);
-            rim_edge(r, rect, false, rect.y + rad, left, span_h, palette);
-            rim_edge(r, rect, false, rect.y + rad, right, span_h, palette);
+        if i == active && rad > 0 {
+            rim_framed(r, rect, rad, palette, screen);
         } else {
-            let ink = palette.margin;
-            if span_w > 0 {
-                r.rect(Rect::new(rect.x + rad, top, span_w, 1), ink);
-                r.rect(Rect::new(rect.x + rad, bottom, span_w, 1), ink);
-            }
-            if span_h > 0 {
-                r.rect(Rect::new(left, rect.y + rad, 1, span_h), ink);
-                r.rect(Rect::new(right, rect.y + rad, 1, span_h), ink);
-            }
+            r.clip = screen;
+            r.outline(rect, palette.margin, rad, 1);
         }
     }
     r.clip = saved;

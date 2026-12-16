@@ -396,7 +396,10 @@ impl Renderer {
     pub fn outline(&mut self, r: Rect, color: u32, radius: i32, thickness: i32) {
         let radius = radius.min(r.w.min(r.h) / 2).max(0) as f32 * self.scale;
         let [l, t, right, b] = self.edges(r);
-        let band = (thickness.max(1) as f32 * self.scale).round().max(1.);
+        // The band shader (`abs(sd + half) - half`) peaks at `sd == -half` with `sd` measured
+        // to pixel centres, where the pixel inside the edge sits at -1. A half-width below 1
+        // therefore never lights a pixel: keep the band at least 2 px wide (half >= 1).
+        let band = (thickness.max(1) as f32 * self.scale).round().max(2.);
         self.band(
             Rect::new(l, t, right - l, b - t),
             None,

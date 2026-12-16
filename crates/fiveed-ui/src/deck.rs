@@ -375,7 +375,9 @@ impl ViewContext<'_> {
         let panel = palette.panel;
         let gap = 8;
         let pad = self.inset();
-        r.rect(bar, panel);
+        if !self.framed() {
+            r.rect(bar, panel);
+        }
         r.rect(
             Rect::new(
                 bar.x,
@@ -501,7 +503,9 @@ impl ViewContext<'_> {
         dirty: bool,
         palette: &Palette,
     ) {
-        r.rect(bar, palette.panel);
+        if !self.framed() {
+            r.rect(bar, palette.panel);
+        }
         r.rect(
             Rect::new(bar.x, bar.y, bar.w, metrics::HAIRLINE_H),
             palette.margin,

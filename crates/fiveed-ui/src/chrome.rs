@@ -1,7 +1,7 @@
 //! Command Deck chrome primitives shared by the bars, the key-hint row and the listers.
-use super::Editor;
 use super::faces;
 pub(super) use super::faces::Mood;
+use super::{Editor, ViewContext};
 use fiveed_render::{Rect, Renderer};
 
 /// A tag drawn as a block of colour with the text in the ground colour.
@@ -31,6 +31,13 @@ impl ChromeStyle {
     /// Whether any workspace chrome is active (plain listers add the extra spacing).
     pub(super) fn has_workspace(self) -> bool {
         !matches!(self, Self::Plain)
+    }
+}
+
+impl ViewContext<'_> {
+    /// Whether the current theme draws the framed (Command Deck) workspace chrome.
+    pub(super) fn framed(&self) -> bool {
+        self.style("workspace_chrome", 0, 2) == 2
     }
 }
 
@@ -147,43 +154,14 @@ pub(super) fn tag_size(r: &mut Renderer, text: &str, flags: u8) -> (i32, i32) {
     layout(r, text, flags).size
 }
 
-/// A rounded rectangle drawn with small horizontal rect runs (no renderer
-/// rounding call): four quarter-circle bands per corner topped by the middle
-/// and mirrored at the bottom. `radius` is clamped to half the short side, so
-/// passing `rect.h / 2` makes a pill. Returns nothing; the caller keeps `rect`.
+/// A rounded rectangle through the renderer's signed-distance shader, which
+/// anti-aliases the 1 px edge (`ship_files/shaders/ui.frag`). `radius` is
+/// clamped to half the short side, so passing `rect.h / 2` makes a pill.
 pub(super) fn round_rect(r: &mut Renderer, rect: Rect, radius: i32, color: u32) {
     if rect.w <= 0 || rect.h <= 0 {
         return;
     }
-    let rad = radius.min(rect.w.min(rect.h) / 2).max(0);
-    if rad == 0 {
-        r.rect(rect, color);
-        return;
-    }
-    let steps = rad.min(4);
-    let step = ((rad + steps - 1) / steps).max(1);
-    let mut y = 0;
-    while y < rad {
-        let h = step.min(rad - y);
-        let mid = y as f32 + h as f32 * 0.5;
-        let dist = rad as f32 - mid;
-        let inside = (rad as f32 * rad as f32 - dist * dist).max(0.0).sqrt();
-        let inset = (rad as f32 - inside).round() as i32;
-        let inset = inset.clamp(0, rad);
-        let w = rect.w - 2 * inset;
-        if w > 0 {
-            r.rect(Rect::new(rect.x + inset, rect.y + y, w, h), color);
-            r.rect(
-                Rect::new(rect.x + inset, rect.y + rect.h - y - h, w, h),
-                color,
-            );
-        }
-        y += h;
-    }
-    let middle = rect.h - 2 * rad;
-    if middle > 0 {
-        r.rect(Rect::new(rect.x, rect.y + rad, rect.w, middle), color);
-    }
+    r.rounded(rect, color, radius.max(0));
 }
 
 /// A framed label with its top left corner at (x, y). An outlined tag is filled with `ground`
