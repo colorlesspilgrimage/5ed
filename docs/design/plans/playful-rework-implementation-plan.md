@@ -24,14 +24,21 @@ every new branch sits behind `ChromeStyle::Framed` (`chrome_style().is_framed()`
 
 **Out of scope for this pass** (explicit, so executors do not add behaviour):
 
-- the lister card's **click-to-fold toggle** is mockup-only — implement the unfolded card look with the
-  folded flap, crease and caption; do not add a new mouse-mode/state machine.
 - the mockups' agent-pane round `+`/mic/× buttons and transcript copy are illustrative — do not add
   controls that have no command behind them. Agent-pane state pills and the static wave snapshot are in scope.
-- UI face: the mockups' rounded label sans (HTML used the system sans). Keep the shipped faces for this pass
-  (`MartianMono-Condensed.ttf` code, `BarlowCondensed-SemiBold.ttf` labels); a follow-up can ship an OFL
-  sans (e.g. Inter) — note it in the docs, do not change `ui_font_name` in this pass.
 - `style_workspace_chrome = 3` is **not** introduced: the rework replaces what `= 2` draws.
+
+**Follow-ups shipped after this pass** (plan updated at the merge):
+
+- **Lister click-to-fold** — implemented on the framed lister: clicking the fold flap toggles the card
+  between the unfolded card and the 46 px folded band (`folded · click to unfold`,
+  `Click the card to unfold it`); the fold resets when the lister closes or another one opens. No new
+  mouse mode: the pointer handler only adds the flap hit test, sharing the card geometry with drawing.
+- **UI face** — the follow-up sans shipped: `Inter-SemiBold.ttf` (OFL, Inter 4.1) is the interface face
+  (`ui_font_name`, `ui_font_size = 12`); Barlow Condensed remains in `fonts/` as a condensed alternative.
+- **Git panel chrome** — the git overlay is a rounded card inset on the ground with the focused-pane rim
+  and a pill header (filled mint GIT pill, path, red in-progress pill); the boxes, diff card and hint
+  keys stay as in Step 4.
 
 ## 2. Design contract (from the mockups — values are exact)
 
@@ -274,4 +281,6 @@ claiming a step done. The renderer is pixel-drawn — rounded rects, faces and p
 
 All six steps merged to master; gates + docs checks + renders green; CI (Rust + Packages) green;
 `docs/themes.md` describes the shipped look; the five states match the approved mockups in structure and
-tokens (type sizes, spacing, colours); behaviour unchanged (same hints, commands, tests).
+tokens (type sizes, spacing, colours); behaviour unchanged (same hints, commands, tests). The follow-ups
+listed in §1 — the Inter UI face, the framed lister click-to-fold toggle and the git panel
+card/rim/pill header — are merged on top of the six steps.
