@@ -141,23 +141,25 @@ impl Editor {
     }
 
     pub(super) fn draw_key_hints(&self, r: &mut Renderer, row: Rect, palette: &Palette) {
-        let amber = palette.accent;
-        let ink = palette.ink;
+        let ink = palette.ink2;
         let frame = palette.hover;
-        let bar = palette.bar;
+        let inside = palette.card;
         let note_ink = palette.str_constant;
         let row_clip = r.clip;
         r.clip = row.intersect(row_clip);
         r.rect(row, palette.back);
-        let inner = Rect::new(row.x + 10, row.y + 2, row.w - 20, row.h - 2);
+        r.rect(Rect::new(row.x, row.y, row.w, 1), palette.margin);
+        // Hint text sits in the top 42 px; the bottom 20 px is the shader wave band.
+        let content_h = (metrics::HINT_BAR_H - metrics::HINT_WAVE_H - 1).max(1);
+        let inner = Rect::new(row.x + 16, row.y + 1, row.w - 32, content_h);
         let (hints, note) = self.key_hints();
         let gap = 18;
         let width = |r: &mut Renderer, key: &str, label: &str| {
             chrome::tag_size(r, key, chrome::THIN).0 + 5 + r.measure(label, true)
         };
-        // A low-contrast keycap: the frame in the hover margin colour around the bar colour.
+        // Pill keycaps: the frame in the hover colour around the raised card colour.
         let draw = |r: &mut Renderer, x: i32, key: &str, label: &str| {
-            let rect = chrome::keycap_box(r, inner, x, key, frame, bar, amber);
+            let rect = chrome::pill_keycap_box(r, inner, x, key, frame, inside, palette.ink);
             chrome::text_in_bar(r, inner, rect.x + rect.w + 5, label, ink);
         };
         // The right side first: commands and close stay visible however narrow the window is.

@@ -95,8 +95,21 @@ impl Editor {
             w,
             (footer - build_height - metrics::TITLE_STRIP_H).max(0),
         );
-        self.layout.arrange(&mut self.panes, area);
-        r.rect(area, margin);
+        if deck {
+            // Rework frame: panes are rounded cards floating on the ground with a gap.
+            r.rect(area, back);
+            let work = Rect::new(
+                area.x + metrics::WINDOW_PAD,
+                area.y + metrics::WINDOW_PAD,
+                (area.w - metrics::WINDOW_PAD * 2).max(0),
+                (area.h - metrics::WINDOW_PAD * 2).max(0),
+            );
+            self.layout
+                .arrange_gapped(&mut self.panes, work, metrics::PANE_GAP);
+        } else {
+            self.layout.arrange(&mut self.panes, area);
+            r.rect(area, margin);
+        }
         let follow = self.agents.destination(self.panes.len());
         let colors = [
             (Category::Comment, palette.comment),
@@ -133,6 +146,7 @@ impl Editor {
                 font_size: self.font_size,
                 build: &self.build,
                 agents: &mut self.agents,
+                git: self.git.as_ref(),
                 cursors: &mut self.cursors,
                 theme: &self.theme,
             };
@@ -147,6 +161,9 @@ impl Editor {
             }
             bars::draw_deck_bars(&ctx, r, &bars, follow, &palette);
             r.clip = screen;
+            if deck {
+                panes::finish_framed(r, ctx.panes, ctx.active, &palette, screen);
+            }
             build_panel::draw(&ctx, r, w, footer, build_height, screen, &palette);
         }
         bars::draw_footer(self, r, w, h, footer, deck, &palette);

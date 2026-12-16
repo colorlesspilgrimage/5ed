@@ -1,52 +1,14 @@
 //! Command Deck window chrome: the title strip, file bars and status bars
-//! (`style_workspace_chrome = 2`), following the retired C++ `src/custom/5ed_draw.cpp`.
-use super::chrome::{self, text_in_bar};
+//! (`style_workspace_chrome = 2`), following the retired C++ `src/custom/5ed_draw.cpp`,
+//! now in the playfully functional pill-and-card style.
+use super::chrome::{self, Mood, text_in_bar};
 use super::*;
 use crate::metrics;
 use crate::palette::Palette;
 use fiveed_render::{Rect, Renderer};
 
-const LOGO: [&str; 7] = [
-    "##### ##### #### ",
-    "#     #     #   #",
-    "#     #     #   #",
-    "##### ####  #   #",
-    "    # #     #   #",
-    "    # #     #   #",
-    "##### ##### #### ",
-];
-const FILE: [&str; 7] = [
-    "####  ", "#  ## ", "#  ###", "#    #", "#    #", "#    #", "######",
-];
-const TERMINAL: [&str; 7] = [
-    "#      ", " #     ", "  #    ", "   #   ", "  #    ", " #     ", "#  ####",
-];
-
-/// A pixel symbol on the grid the interface font sets, centred on `bar`. Returns the x after it.
-fn symbol(r: &mut Renderer, bar: Rect, x: i32, rows: &[&str; 7], ink: u32) -> i32 {
-    let unit = (r.ui_height() as f32 / 10.).round().max(1.) as i32;
-    let top = bar.y + (bar.h - 7 * unit) / 2;
-    for (i, row) in rows.iter().enumerate() {
-        let bytes = row.as_bytes();
-        let mut j = 0;
-        while j < bytes.len() {
-            if bytes[j] != b'#' {
-                j += 1;
-                continue;
-            }
-            let first = j;
-            while j < bytes.len() && bytes[j] == b'#' {
-                j += 1
-            }
-            let y = top + i as i32 * unit;
-            r.rect(
-                Rect::new(x + first as i32 * unit, y, (j - first) as i32 * unit, unit),
-                ink,
-            );
-        }
-    }
-    x + rows[0].len() as i32 * unit
-}
+/// Ink used on filled mint pills, as in the mockup (`#06231a`).
+const ON_MINT: u32 = 0xff06231a;
 
 /// The language label C++ shows in the file bar.
 pub(super) fn file_kind(path: &std::path::Path) -> Option<String> {
@@ -111,6 +73,11 @@ fn plural(word: &str, n: usize) -> String {
     format!("{n} {word}{}", if n == 1 { "" } else { "S" })
 }
 
+/// Lowercase status-strip plural: "18 lines", "1 error".
+fn plural_soft(word: &str, n: usize) -> String {
+    format!("{n} {word}{}", if n == 1 { "" } else { "s" })
+}
+
 /// "2 PANELS · 1 FILE".
 pub(super) fn counts(panels: usize, files: usize) -> String {
     format!("{} · {}", plural("PANEL", panels), plural("FILE", files))
@@ -135,6 +102,162 @@ fn right_text(
     }
 }
 
+/// A pill tag with separate border, fill and ink colours (radius = height / 2).
+fn outline_pill(
+    r: &mut Renderer,
+    x: i32,
+    y: i32,
+    text: &str,
+    border: u32,
+    inside: u32,
+    ink: u32,
+) -> Rect {
+    let (w, h) = chrome::tag_size(r, text, chrome::PILL);
+    let rect = Rect::new(x, y, w, h);
+    let radius = h / 2;
+    chrome::round_rect(r, rect, radius, border);
+    chrome::round_rect(
+        r,
+        Rect::new(x + 1, y + 1, w - 2, h - 2),
+        (radius - 1).max(0),
+        inside,
+    );
+    let em = r.ui_height() as f32;
+    let pad_x = (em * 0.45).round() as i32;
+    let pad_y = (em * 0.16).round() as i32;
+    r.text(x + 1 + pad_x, y + 1 + pad_y, text, ink, true);
+    rect
+}
+
+/// The vertical centre for a pill of `text` in `bar`, and the pill height.
+fn pill_center(r: &mut Renderer, bar: Rect, text: &str) -> (i32, i32) {
+    let (_, h) = chrome::tag_size(r, text, chrome::PILL);
+    (bar.y + (bar.h - h) / 2, h)
+}
+
+/// A `spill` pill (dot + label, tinted fill and border), as in the status strip.
+#[allow(clippy::too_many_arguments)]
+fn spill(
+    r: &mut Renderer,
+    bar: Rect,
+    x: i32,
+    label: &str,
+    tint: u32,
+    dot: bool,
+    fill_alpha: f32,
+    border_alpha: f32,
+) -> i32 {
+    let text_w = r.measure(label, true);
+    let line = r.ui_height();
+    let h = 22.max(line + 4);
+    let dot_w = if dot { 10 } else { 0 };
+    let w = 9 + dot_w + text_w + 9;
+    let y = bar.y + (bar.h - h) / 2;
+    let radius = h / 2;
+    chrome::round_rect(
+        r,
+        Rect::new(x, y, w, h),
+        radius,
+        chrome::alpha(tint, border_alpha),
+    );
+    chrome::round_rect(
+        r,
+        Rect::new(x + 1, y + 1, w - 2, h - 2),
+        (radius - 1).max(0),
+        chrome::alpha(tint, fill_alpha),
+    );
+    if dot {
+        chrome::round_rect(r, Rect::new(x + 9, y + (h - 5) / 2, 5, 5), 2, tint);
+    }
+    r.text(x + 9 + dot_w, y + (h - line) / 2, label, tint, true);
+    w
+}
+
+/// Right-align a `spill` pill; returns the new right bound if it fitted.
+#[allow(clippy::too_many_arguments)]
+fn right_spill(
+    r: &mut Renderer,
+    bar: Rect,
+    pad: i32,
+    x: i32,
+    max_x: i32,
+    label: &str,
+    tint: u32,
+    dot: bool,
+    fill_alpha: f32,
+    border_alpha: f32,
+) -> i32 {
+    let text_w = r.measure(label, true);
+    let dot_w = if dot { 10 } else { 0 };
+    let w = 9 + dot_w + text_w + 9;
+    let left = max_x - pad - w;
+    if left > x + pad {
+        spill(r, bar, left, label, tint, dot, fill_alpha, border_alpha);
+        left - pad
+    } else {
+        max_x
+    }
+}
+
+/// A small mood pill centred in `bar`; returns its width.
+fn mood_in_bar(r: &mut Renderer, bar: Rect, x: i32, label: &str, kind: Mood) -> i32 {
+    let h = 22_i32.max(r.ui_height() + 4);
+    let y = bar.y + (bar.h - h) / 2;
+    chrome::mood_pill(r, x, y, label, kind, true)
+}
+
+/// The dotted breadcrumb trail: two dots joined by dotted connectors. Returns the x after it.
+fn trail(r: &mut Renderer, bar: Rect, mut x: i32, palette: &Palette) -> i32 {
+    let cy = bar.y + bar.h / 2;
+    let dot = palette.comment;
+    let line = chrome::alpha(palette.comment, 0.75);
+    for _ in 0..2 {
+        chrome::round_rect(r, Rect::new(x, cy - 2, 4, 4), 2, dot);
+        x += 4 + 4;
+        for k in (0..10).step_by(4) {
+            r.rect(Rect::new(x + k, cy, (10 - k).min(2), 1), line);
+        }
+        x += 10 + 4;
+    }
+    x
+}
+
+#[derive(Clone, Copy)]
+enum Button {
+    Minimize,
+    Maximize,
+    Close,
+}
+
+/// A 24 px round window button in the title strip.
+fn window_button(r: &mut Renderer, x: i32, y: i32, kind: Button, palette: &Palette) {
+    let (border, ink) = match kind {
+        Button::Close => (chrome::alpha(palette.special, 0.35), palette.special),
+        _ => (palette.hover, palette.ink2),
+    };
+    chrome::round_rect(r, Rect::new(x, y, 24, 24), 12, border);
+    chrome::round_rect(r, Rect::new(x + 1, y + 1, 22, 22), 11, palette.back);
+    match kind {
+        Button::Minimize => {
+            r.rect(Rect::new(x + 7, y + 12, 10, 1), ink);
+        }
+        Button::Maximize => {
+            let left = x + 8;
+            let top = y + 8;
+            r.rect(Rect::new(left, top, 8, 1), ink);
+            r.rect(Rect::new(left, top + 7, 8, 1), ink);
+            r.rect(Rect::new(left, top, 1, 8), ink);
+            r.rect(Rect::new(left + 7, top, 1, 8), ink);
+        }
+        Button::Close => {
+            for i in 0..8 {
+                r.rect(Rect::new(x + 8 + i, y + 8 + i, 1, 1), ink);
+                r.rect(Rect::new(x + 15 - i, y + 8 + i, 1, 1), ink);
+            }
+        }
+    }
+}
+
 impl ViewContext<'_> {
     fn inset(&self) -> i32 {
         self.style(
@@ -144,43 +267,50 @@ impl ViewContext<'_> {
         ) as i32
     }
 
+    fn branch(&self) -> Option<(String, usize, usize)> {
+        self.git.and_then(|g| g.branch_state())
+    }
+
     pub(super) fn draw_title_strip(&self, r: &mut Renderer, strip: Rect, palette: &Palette) {
-        let amber = palette.accent;
-        let green = palette.pop;
-        let muted = palette.pop2;
-        r.rect(strip, palette.bar);
-        // Panels with their own border already draw a rule along their top edge.
-        let rule = if self.style("panel_border", 0, 1) > 0 {
-            0
-        } else {
-            metrics::RULE_H
-        };
-        if rule > 0 {
-            r.rect(
-                Rect::new(strip.x, strip.y + strip.h - rule, strip.w, rule),
-                chrome::alpha(amber, 0.6),
-            );
-        }
-        let bar = Rect::new(strip.x, strip.y, strip.w, strip.h - rule);
-        let pad = self.inset();
-        let gap = metrics::CHROME_GAP;
+        // Ground-coloured title strip with a hairline along its bottom edge.
+        r.rect(strip, palette.back);
+        let bar = Rect::new(strip.x, strip.y, strip.w, (strip.h - 1).max(0));
+        r.rect(
+            Rect::new(strip.x, strip.y + strip.h - 1, strip.w, 1),
+            palette.margin,
+        );
+        let pad = 14;
+        let gap = 10;
         let line = r.ui_height();
-        let text_y = bar.y + (bar.h - line) / 2;
 
-        // The right side first, so the left side can stop short of it.
-        let disk = "DISK WATCH";
-        let mut max_x = bar.x + bar.w - pad;
-        let disk_x = max_x - r.measure(disk, true);
-        if disk_x > bar.x + pad + 92 {
-            let cy = bar.y + bar.h / 2;
-            r.rounded(Rect::new(disk_x - 15, cy - 4, 8, 8), green, 4);
-            text_in_bar(r, bar, disk_x, disk, green);
-            max_x = disk_x - 15 - gap * 2;
-        }
+        // Three round window buttons at the right.
+        let btn = 24;
+        let close_x = bar.x + bar.w - pad - btn;
+        let btn_y = bar.y + (bar.h - btn) / 2;
+        window_button(r, close_x, btn_y, Button::Close, palette);
+        window_button(r, close_x - btn - gap, btn_y, Button::Maximize, palette);
+        window_button(
+            r,
+            close_x - (btn + gap) * 2,
+            btn_y,
+            Button::Minimize,
+            palette,
+        );
+        let right_limit = close_x - (btn + gap) * 2 - gap;
 
-        let mut x = symbol(r, bar, bar.x + pad, &LOGO, amber) + gap;
-        r.rect(Rect::new(x, text_y, 1, line), palette.hover);
-        x += gap;
+        // Left: filled mint 5ED pill, outlined project pill, micro path/branch/counts.
+        let (tag_y, _) = pill_center(r, bar, "5ED");
+        let logo = chrome::tag(
+            r,
+            bar.x + pad,
+            tag_y,
+            "5ED",
+            palette.pop,
+            ON_MINT,
+            chrome::FILLED | chrome::PILL,
+        );
+        let mut x = logo.x + logo.w + gap;
+
         let (dir, name) = match &self.build.project {
             Some(p) => (p.root.clone(), Some(p.name.clone())),
             None => (std::env::current_dir().unwrap_or_default(), None),
@@ -195,31 +325,44 @@ impl ViewContext<'_> {
                 .to_string()
         });
         let dir = tilde(&dir, std::env::var("HOME").ok().as_deref());
+
+        let name_y = pill_center(r, bar, &name).0;
+        let name_rect = outline_pill(
+            r,
+            x,
+            name_y,
+            &name,
+            palette.hover,
+            palette.back,
+            palette.ink,
+        );
+        x = name_rect.x + name_rect.w + gap;
+
         let files = self.files.iter().filter(|f| f.doc.path().is_some()).count();
-        let counts = counts(self.panes.len(), files);
-        let counts_x = max_x - r.measure(&counts, true);
-        if counts_x > x + r.measure(&name, true).min(160) + gap {
-            text_in_bar(r, bar, counts_x, &counts, muted);
-            max_x = counts_x - gap;
+        let mut micro = dir;
+        if let Some((branch, _, _)) = self.branch() {
+            micro.push_str(" · ");
+            micro.push_str(&branch);
         }
-        // Keep the project name when its full path does not fit, without repeating a basename.
-        let same = dir.rsplit('/').next() == Some(name.as_str());
-        let prefix = if same {
-            &dir[..dir.len() - name.len()]
+        micro.push_str(" · ");
+        micro.push_str(&counts(self.panes.len(), files));
+        let limit = if self.session.fps.is_some() {
+            (right_limit).min(bar.x + bar.w - metrics::TITLE_FPS_OFFSET - gap)
         } else {
-            dir.as_str()
+            right_limit
         };
-        let name_width = r.measure(&name, true);
-        let extra = if same { 0 } else { gap };
-        if !prefix.is_empty() && x + r.measure(prefix, true) + extra + name_width <= max_x {
-            x = text_in_bar(r, bar, x, prefix, palette.comment) + extra;
-        }
-        if x + name_width <= max_x {
-            text_in_bar(r, bar, x, &name, palette.ink);
+        if x < limit {
+            let saved = r.clip;
+            r.clip = strip
+                .intersect(Rect::new(x, bar.y, limit - x, bar.h))
+                .intersect(saved);
+            let y = bar.y + (bar.h - line) / 2;
+            r.text(x, y, &micro, palette.comment, true);
+            r.clip = saved;
         }
     }
 
-    /// The panel's header: icon, name, parent folder, MOD and DISK flags, kind and line endings.
+    /// The panel's header: file pill, dotted breadcrumb trail, flags, kind and line endings.
     pub(super) fn draw_file_bar(
         &self,
         r: &mut Renderer,
@@ -229,12 +372,10 @@ impl ViewContext<'_> {
         palette: &Palette,
     ) {
         let file = &self.files[self.panes[pane].file];
-        let amber = palette.accent;
-        let mute = palette.comment;
-        let pop2 = palette.pop2;
-        let ground = palette.back;
-        let ink = if active { palette.ink } else { pop2 };
-        r.rect(bar, palette.bar);
+        let panel = palette.panel;
+        let gap = 8;
+        let pad = self.inset();
+        r.rect(bar, panel);
         r.rect(
             Rect::new(
                 bar.x,
@@ -245,39 +386,30 @@ impl ViewContext<'_> {
             palette.margin,
         );
         let saved = r.clip;
-        let gap = self.inset();
-        let mut right = bar.x + bar.w - gap;
+        r.clip = bar.intersect(saved);
+
+        let mut right = bar.x + bar.w - pad;
         if file.doc.buffer.is_dirty() {
-            let (w, _) = chrome::tag_size(r, "MOD", chrome::THIN);
+            let (tag_y, _) = pill_center(r, bar, "MOD");
+            let (w, _) = chrome::tag_size(r, "MOD", chrome::PILL);
             right -= w;
-            chrome::tag_in_bar(r, bar, right, "MOD", amber, ground, chrome::THIN);
+            outline_pill(r, right, tag_y, "MOD", palette.hover, panel, palette.accent);
             right -= gap;
         }
-        r.clip = Rect::new(bar.x, bar.y, (right - bar.x).max(0), bar.h).intersect(saved);
+
         let terminal = self.agents.session(pane);
         let agent = terminal.is_some();
         let name = terminal.map_or(file.label.as_str(), |t| t.name.as_str());
-        let mut x = bar.x + gap;
-        if right - x > 100 {
-            let icon = if agent { &TERMINAL } else { &FILE };
-            x = symbol(r, bar, x, icon, if active { amber } else { mute }) + 8;
-        }
-        x = text_in_bar(r, bar, x, name, ink) + gap;
-        if active {
-            r.rect(
-                Rect::new(bar.x, bar.y + bar.h - 2, (x - bar.x).min(bar.w), 2),
-                amber,
-            );
-        }
+        let path = file.doc.path();
+
         let mut parts = vec![];
         if self.agents.follow && active {
             parts.push("FOLLOWING".to_string());
         }
-        let path = file.doc.path();
-        if let Some(kind) = path.and_then(file_kind) {
-            parts.push(kind);
-        }
         if !agent {
+            if let Some(kind) = path.and_then(file_kind) {
+                parts.push(kind);
+            }
             let b = &file.doc.buffer;
             parts.push(
                 match file.endings.unwrap_or_else(|| b.detect_endings()) {
@@ -291,22 +423,74 @@ impl ViewContext<'_> {
         if !parts.is_empty() {
             let label = parts.join("   ·   ");
             let start = right - r.measure(&label, true);
-            if start >= x {
-                text_in_bar(r, bar, start, &label, pop2);
+            if start > bar.x + pad {
+                text_in_bar(r, bar, start, &label, palette.comment);
                 right = start - gap;
             }
         }
-        if let Some(parent) = path
-            .filter(|p| p.file_name().and_then(|n| n.to_str()) == Some(name))
-            .and_then(|p| p.parent()?.file_name()?.to_str())
-            && x + r.measure(parent, true) < right
-        {
-            text_in_bar(r, bar, x, parent, mute);
+
+        r.clip = Rect::new(bar.x, bar.y, (right - bar.x).max(0), bar.h).intersect(saved);
+        let mut x = bar.x + pad;
+        if agent {
+            // Agent pane: agent pill + mood state pill.
+            let label = format!("agent · {name}");
+            let (tag_y, _) = pill_center(r, bar, &label);
+            let pill = if active {
+                chrome::tag(
+                    r,
+                    x,
+                    tag_y,
+                    &label,
+                    chrome::alpha(palette.pop, 0.14),
+                    palette.pop,
+                    chrome::FILLED | chrome::PILL,
+                )
+            } else {
+                outline_pill(r, x, tag_y, &label, palette.hover, panel, palette.ink2)
+            };
+            x = pill.x + pill.w + gap;
+            let mood = if active {
+                Mood::Listening
+            } else if self.agents.follow
+                || self.agents.activity.is_some()
+                || self.replay.is_some()
+                || terminal.is_some_and(|t| t.status.is_none())
+            {
+                Mood::Thinking
+            } else {
+                Mood::Idle
+            };
+            let _ = mood_in_bar(r, bar, x, "", mood);
+        } else {
+            let (tag_y, _) = pill_center(r, bar, &file.label);
+            let pill = if active {
+                chrome::tag(
+                    r,
+                    x,
+                    tag_y,
+                    &file.label,
+                    chrome::alpha(palette.pop, 0.14),
+                    palette.pop,
+                    chrome::FILLED | chrome::PILL,
+                )
+            } else {
+                outline_pill(r, x, tag_y, &file.label, palette.hover, panel, palette.ink2)
+            };
+            x = pill.x + pill.w + gap;
+            if let Some(parent) = path
+                .filter(|p| p.file_name().and_then(|n| n.to_str()) == Some(name))
+                .and_then(|p| p.parent()?.file_name()?.to_str())
+                && x + 44 + r.measure(parent, true) <= right
+            {
+                x = trail(r, bar, x, palette);
+                text_in_bar(r, bar, x, parent, palette.comment);
+            }
         }
         r.clip = saved;
     }
 
-    /// The panel's status bar: the mode segment, follow mode, then the line count and cursor position.
+    /// The panel's status bar: mode/branch pills, saved/error pills and the position readout.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn draw_status_bar(
         &self,
         r: &mut Renderer,
@@ -314,77 +498,92 @@ impl ViewContext<'_> {
         active: bool,
         follow: Option<&str>,
         (lines, row, col): (usize, usize, usize),
+        dirty: bool,
         palette: &Palette,
     ) {
-        let green = palette.pop;
-        let ground = palette.back;
-        let hair = palette.margin;
-        let pop2 = palette.pop2;
-        r.rect(bar, palette.bar);
-        r.rect(Rect::new(bar.x, bar.y, bar.w, metrics::HAIRLINE_H), hair);
+        r.rect(bar, palette.panel);
+        r.rect(
+            Rect::new(bar.x, bar.y, bar.w, metrics::HAIRLINE_H),
+            palette.margin,
+        );
         let saved = r.clip;
         r.clip = bar.intersect(saved);
         let pad = self.inset();
-        let mut x = bar.x;
+        let gap = 8;
+        let mut x = bar.x + pad;
         let mut max_x = bar.x + bar.w;
-        // One segment: optional fill and square, split from the next by a hairline.
-        let segment = |r: &mut Renderer, x: &mut i32, max_x: i32, text: &str, ink, fill, square| {
-            let square_w = if square != 0 { 14 } else { 0 };
-            let width = pad * 2 + square_w + r.measure(text, true);
-            if *x + width > max_x {
-                return;
-            }
-            let seg = Rect::new(*x, bar.y + 1, width, bar.h - 1);
-            if fill != 0 {
-                r.rect(seg, fill)
-            }
-            let mut tx = *x + pad;
-            if square != 0 {
-                r.rect(Rect::new(tx, seg.y + seg.h / 2 - 4, 8, 8), square);
-                tx += square_w;
-            }
-            text_in_bar(r, seg, tx, text, ink);
-            r.rect(Rect::new(seg.x + seg.w, seg.y, 1, seg.h), hair);
-            *x = seg.x + seg.w + 1;
+
+        let mode = if self.session.notepad {
+            "NOTEPAD"
+        } else {
+            "5ED"
         };
-        if active {
-            let mode = if self.session.notepad {
-                "NOTEPAD"
-            } else {
-                "5ED"
-            };
-            segment(r, &mut x, max_x, mode, ground, green, 0);
+        let mood = if active { Mood::Saved } else { Mood::Idle };
+        x += mood_in_bar(r, bar, x, mode, mood) + gap;
+
+        if let Some((branch, ahead, behind)) = self.branch() {
+            let mut label = branch;
+            if ahead > 0 {
+                label.push_str(&format!(" ↑{ahead}"));
+            }
+            if behind > 0 {
+                label.push_str(&format!(" ↓{behind}"));
+            }
+            x += spill(r, bar, x, &label, palette.preproc, true, 0.10, 0.22) + gap;
         }
-        let position = format!("LN {}    COL {}", row + 1, col + 1);
-        let ink = if active { palette.ink } else { pop2 };
-        max_x = right_text(r, bar, pad, x, max_x, &position, ink);
+
+        if self.agents.follow {
+            x += spill(r, bar, x, "FOLLOW", palette.pop, true, 0.10, 0.22) + gap;
+        }
+        if let Some(name) = follow {
+            x += spill(
+                r,
+                bar,
+                x,
+                &name.to_uppercase(),
+                palette.pop,
+                true,
+                0.10,
+                0.22,
+            ) + gap;
+        }
+
+        let position = format!(
+            "Ln {} · Col {} · {}",
+            row + 1,
+            col + 1,
+            plural_soft("line", lines)
+        );
+        max_x = right_text(r, bar, pad, x, max_x, &position, palette.ink2);
         let errors = self.build_errors();
         if errors > 0 {
-            max_x = right_text(
+            max_x = right_spill(
                 r,
                 bar,
                 pad,
                 x,
                 max_x,
-                &plural("ERROR", errors),
+                &plural_soft("error", errors),
                 palette.special,
+                true,
+                0.12,
+                0.26,
             );
         }
-        if self.agents.follow {
-            segment(r, &mut x, max_x, "FOLLOW", green, 0, green);
+        if active && !dirty {
+            right_spill(
+                r,
+                bar,
+                pad,
+                x,
+                max_x,
+                "Saved",
+                palette.pop,
+                false,
+                0.10,
+                0.22,
+            );
         }
-        if let Some(name) = follow {
-            segment(r, &mut x, max_x, &name.to_uppercase(), green, 0, green);
-        }
-        right_text(
-            r,
-            bar,
-            pad,
-            x,
-            max_x,
-            &plural("LINE", lines),
-            palette.comment,
-        );
         r.clip = saved;
     }
 }

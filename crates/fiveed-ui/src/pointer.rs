@@ -36,7 +36,7 @@ impl Editor {
         let rect = pane.rect.unwrap();
         let (cell, height) = pane.metrics.unwrap_or((cell, height));
         let top = rect.y + pane.inset();
-        if y < top || y >= rect.y + rect.h - 28 {
+        if y < top || y >= rect.y + rect.h - metrics::STATUS_BAR_H {
             return;
         }
         let wrapping = f.wraps(self.view.wrap_code, self.view.wrap_output) && pane.cols > 0;
