@@ -13,7 +13,7 @@ impl Editor {
         } else {
             Query::Command(CommandQuery::new(target, cmd))
         };
-        self.query = Some(query);
+        self.set_query(Some(query));
     }
     pub(super) fn answer(&mut self, q: &mut CommandQuery) -> io::Result<Option<Query>> {
         let p = self.active;

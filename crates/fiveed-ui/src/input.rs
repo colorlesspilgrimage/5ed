@@ -95,10 +95,22 @@ impl Editor {
         let Some(q) = self.query.take() else {
             return;
         };
+        let before = q.lister_key();
+        // A key may open a follow-up query (a confirmation, say) while `self.query`
+        // is empty; keep that instead of installing the handler's `None`.
         match q.key(self, key, mods, text) {
-            Ok(Some(next)) => self.query = Some(next),
-            Ok(None) => {}
-            Err(e) => self.session.message = e.to_string(),
+            Ok(Some(next)) => self.replace_query(before, Some(next)),
+            Ok(None) => {
+                if self.query.is_none() {
+                    self.lister_folded = false;
+                }
+            }
+            Err(e) => {
+                self.session.message = e.to_string();
+                if self.query.is_none() {
+                    self.lister_folded = false;
+                }
+            }
         }
     }
 

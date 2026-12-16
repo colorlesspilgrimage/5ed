@@ -87,7 +87,7 @@ fn pointer_scroll_and_click_target_the_nested_pane() {
     e.wheel(150, 450, -1);
     assert_eq!(pane_top(&e, 0), 0);
     assert_eq!(pane_top(&e, 1), 1);
-    e.click(60, 412, 10, 20);
+    e.click(60, 412, 10, 20, 16);
     assert_eq!(active_pane(&e), 1);
     assert_eq!(cursor(&e), 4);
     e.input("B", ALT, None);
@@ -102,13 +102,13 @@ fn drag_nested_dividers_without_changing_focus_or_text() {
     let rect = fiveed_render::Rect::new(0, 40, 1000, 600);
     arrange(&mut e, rect);
     assert_eq!(e.divider_direction(222, 339), Some(false));
-    e.click(222, 339, 10, 20);
+    e.click(222, 339, 10, 20, 16);
     assert!(e.drag(222, 189, 10, 20));
     e.end_drag();
     arrange(&mut e, rect);
     assert_eq!(pane_rect(&e, 1).unwrap().y, 190);
     assert_eq!(e.divider_direction(500, 350), Some(true));
-    e.click(500, 350, 10, 20);
+    e.click(500, 350, 10, 20, 16);
     e.drag(750, 350, 10, 20);
     e.end_drag();
     arrange(&mut e, fiveed_render::Rect::new(0, 40, 800, 400));
@@ -128,7 +128,7 @@ fn scrollbar_tracks_the_visible_range_and_releases() {
     arrange(&mut e, fiveed_render::Rect::new(0, 0, 1000, 471));
     set_pane_metrics(&mut e, 0, (10, 20));
     e.run(ShowScrollbar).unwrap();
-    e.click(490, 50, 10, 20);
+    e.click(490, 50, 10, 20, 16);
     assert!(e.drag(490, 500, 10, 20));
     assert_eq!(pane_top(&e, 0), 81);
     assert_eq!(cursor(&e), 0);
@@ -150,7 +150,7 @@ fn file_zoom_is_independent_and_pointer_hits_use_pane_metrics() {
     assert_eq!(e.font_size, 16);
     arrange(&mut e, fiveed_render::Rect::new(0, 0, 800, 480));
     set_pane_metrics(&mut e, 0, (16, 24));
-    e.click(98, 55, 8, 12);
+    e.click(98, 55, 8, 12, 16);
     assert_eq!(cursor(&e), 2);
     e.end_drag();
     e.run(ChangeActivePanel).unwrap();
