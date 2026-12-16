@@ -593,8 +593,8 @@ fn run() -> Result<()> {
         size.or(cfg.number("default_font_size")).unwrap_or(13),
     );
     let ui = (
-        font("ui_font_name", "BarlowCondensed-SemiBold.ttf")?,
-        size.or(cfg.number("ui_font_size")).unwrap_or(15),
+        font("ui_font_name", "Inter-SemiBold.ttf")?,
+        size.or(cfg.number("ui_font_size")).unwrap_or(12),
     );
     let title_font = paths.find(Path::new("fonts").join("liberation-mono.ttf"));
     let mut log = format!("Welcome to 5ed {}\n\n", env!("CARGO_PKG_VERSION"));

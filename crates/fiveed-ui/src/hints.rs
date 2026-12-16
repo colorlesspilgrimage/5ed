@@ -151,16 +151,16 @@ impl Editor {
         r.rect(Rect::new(row.x, row.y, row.w, 1), palette.margin);
         // Hint text sits in the top 42 px; the bottom 20 px is the shader wave band.
         let content_h = (metrics::HINT_BAR_H - metrics::HINT_WAVE_H - 1).max(1);
-        let inner = Rect::new(row.x + 16, row.y + 1, row.w - 32, content_h);
+        let inner = Rect::new(row.x + 8, row.y + 1, row.w - 16, content_h);
         let (hints, note) = self.key_hints();
-        let gap = 18;
+        let gap = 4;
         let width = |r: &mut Renderer, key: &str, label: &str| {
-            chrome::tag_size(r, key, chrome::THIN).0 + 5 + r.measure(label, true)
+            chrome::tag_size(r, key, chrome::THIN).0 + 4 + r.measure(label, true)
         };
         // Pill keycaps: the frame in the hover colour around the raised card colour.
         let draw = |r: &mut Renderer, x: i32, key: &str, label: &str| {
             let rect = chrome::pill_keycap_box(r, inner, x, key, frame, inside, palette.ink);
-            chrome::text_in_bar(r, inner, rect.x + rect.w + 5, label, ink);
+            chrome::text_in_bar(r, inner, rect.x + rect.w + 4, label, ink);
         };
         // The right side first: commands and close stay visible however narrow the window is.
         let mut right_x = inner.x + inner.w;
