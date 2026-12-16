@@ -47,15 +47,23 @@ pub(super) fn matched_runs<'a>(text: &'a str, key: &str) -> Vec<(&'a str, bool)>
     runs
 }
 
-/// Wraps `text` at spaces to `width`, at most `max` lines; true when text was left over.
-fn wrap(r: &mut Renderer, text: &str, width: i32, max: usize) -> (Vec<String>, bool) {
+/// Wraps `text` at spaces, at most `max` lines; the first line uses `first_width`, the
+/// rest `width`. True when text was left over.
+fn wrap_lines(
+    r: &mut Renderer,
+    text: &str,
+    first_width: i32,
+    width: i32,
+    max: usize,
+) -> (Vec<String>, bool) {
     let mut lines = vec![];
     let mut rest = text.trim();
     while !rest.is_empty() && lines.len() < max {
+        let limit = if lines.is_empty() { first_width } else { width };
         let mut end = 0;
         for (i, c) in rest.char_indices().chain([(rest.len(), ' ')]) {
             if c == ' ' {
-                if end > 0 && r.measure(&rest[..i], true) > width {
+                if end > 0 && r.measure(&rest[..i], true) > limit {
                     break;
                 }
                 end = i;
@@ -68,6 +76,84 @@ fn wrap(r: &mut Renderer, text: &str, width: i32, max: usize) -> (Vec<String>, b
         rest = rest[end..].trim_start();
     }
     (lines, !rest.is_empty())
+}
+
+/// Mixes two opaque colours; `t` = 0 is `a`, `t` = 1 is `b`.
+fn mix(a: u32, b: u32, t: f32) -> u32 {
+    let t = t.clamp(0., 1.);
+    let channel = |shift: u32| {
+        let from = ((a >> shift) & 0xff) as f32;
+        let to = ((b >> shift) & 0xff) as f32;
+        ((from + (to - from) * t).round() as u32).min(255)
+    };
+    0xff00_0000 | (channel(16) << 16) | (channel(8) << 8) | channel(0)
+}
+
+/// A crisp rasterised dot `d` pixels across (odd sizes) centred on `(cx, cy)`.
+fn dot(r: &mut Renderer, cx: i32, cy: i32, d: i32, color: u32) {
+    let half = d / 2;
+    let lim = (d as f32 / 2.).powi(2) - 0.5;
+    for dy in -half..=half {
+        let mut max_dx = 0;
+        for dx in 1..=half {
+            let v = (dx * dx + dy * dy) as f32;
+            if v <= lim {
+                max_dx = dx;
+            } else {
+                break;
+            }
+        }
+        r.rect(Rect::new(cx - max_dx, cy + dy, 2 * max_dx + 1, 1), color);
+    }
+}
+
+/// The dotted map grid is decorative: a deterministic wave pattern, lit away from the edges.
+const MAP_COLS: i32 = 22;
+const MAP_ROWS: i32 = 34;
+
+fn map_lit(col: i32, row: i32) -> bool {
+    let c = col as f32;
+    let r = row as f32;
+    let v = (c * 0.72 + 1.3).sin() + (r * 0.46 + 0.4).cos() + ((c + r) * 0.31).sin();
+    v > 0.62 && col > 2 && col < MAP_COLS - 3 && row > 2 && row < MAP_ROWS - 3
+}
+
+/// The lister families of the segmented pill: the four listers get the pill row, the
+/// rest a single title pill.
+const FAMILIES: [&str; 4] = ["Files", "Commands", "Buffers", "Themes"];
+
+fn lister_family(q: &Query, title: &str) -> Option<&'static str> {
+    if let Some(name) = FAMILIES
+        .iter()
+        .find(|f| (**f).eq_ignore_ascii_case(title))
+        .copied()
+    {
+        return Some(name);
+    }
+    match q {
+        Query::Open(_) => Some("Files"),
+        Query::Command(cq) => match command::lister(cq.cmd) {
+            Some(command::Lister::Command | command::Lister::ProjectCommand) => Some("Commands"),
+            Some(command::Lister::Buffers(_)) => Some("Buffers"),
+            Some(command::Lister::Themes) => Some("Themes"),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The frosted box used by the card, the query well and the map: a 1 px border
+/// around an inset fill, both rounded.
+fn boxed(r: &mut Renderer, rect: Rect, radius: i32, border: u32, fill: u32) {
+    chrome::round_rect(r, rect, radius, border);
+    if rect.w > 2 && rect.h > 2 {
+        chrome::round_rect(
+            r,
+            Rect::new(rect.x + 1, rect.y + 1, rect.w - 2, rect.h - 2),
+            (radius - 1).max(0),
+            fill,
+        );
+    }
 }
 
 impl Editor {
@@ -280,283 +366,489 @@ impl Editor {
         let screen = r.clip;
         let ui_h = r.ui_height();
         let code_h = r.height;
-        let line = code_h.max(ui_h);
-        let inset = self.style(
-            "bar_text_inset",
-            metrics::BAR_TEXT_INSET_DEFAULT,
-            metrics::TEXT_INSET_MAX,
-        ) as i32;
+        let line_h = code_h.max(ui_h);
+        let ink = palette.ink;
+        let ink2 = palette.ink2;
+        let muted = palette.comment;
+        let mint = palette.pop;
+        let pink: u32 = 0xffff87c2;
+        let hairline = chrome::alpha(ink, 0.075);
+        let line = chrome::alpha(ink, 0.15);
+        let input = mix(palette.back, palette.panel, 0.35);
+
         r.rect(region, palette.back);
-        let mut region = region;
-        let title = menu.title.to_uppercase();
-        let has_bar = !self.panes[self.active].hide_bar
-            && !self.build.settings.flag("hide_file_bar_in_ui", true);
-        if has_bar {
-            // The panel's file bar becomes the lister's: the title as a filled tag, the counts.
-            let hair = chrome::alpha(palette.accent, 0.3);
-            let padding = self.style(
-                "bar_padding",
-                metrics::BAR_PADDING_DEFAULT,
-                metrics::TEXT_INSET_MAX,
-            ) as i32;
-            let bar = Rect::new(region.x, region.y, region.w, ui_h + padding);
-            r.rect(bar, palette.bar);
-            r.rect(Rect::new(bar.x, bar.y + bar.h - 1, bar.w, 1), hair);
-            let s =
-                |n: usize, one: &'static str, many: &'static str| if n == 1 { one } else { many };
-            let n = menu.rows.len();
-            let matches = format!("{n} MATCH{}", s(n, "", "ES"));
-            let right = bar.x + bar.w - inset - r.measure(&matches, true);
-            chrome::text_in_bar(r, bar, right, &matches, palette.ink);
-            let tag = chrome::tag_in_bar(
-                r,
-                bar,
-                bar.x + inset,
-                &title,
-                palette.accent,
-                palette.back,
-                chrome::FILLED,
+        if region.w < 40 || region.h < 80 {
+            return;
+        }
+        let margin = 10;
+        let caption_h = ui_h + 12;
+        let card = Rect::new(
+            region.x + margin,
+            region.y + margin,
+            region.w - 2 * margin,
+            (region.h - margin - caption_h).max(0),
+        );
+        if card.h < 120 || card.w < 120 {
+            return;
+        }
+        // The card: 1 px line-strong border, card fill, radius 20.
+        boxed(r, card, metrics::CARD_RADIUS, line, palette.card);
+        let inner = Rect::new(card.x + 1, card.y + 1, card.w - 2, card.h - 2);
+        r.clip = intersect(inner, screen);
+
+        // Fold flap: 46 px band with a vertical weave, a dashed bottom line and captions.
+        let flap_h = 46.min(inner.h);
+        let flap = Rect::new(inner.x, inner.y, inner.w, flap_h);
+        let flap_top = mix(palette.card, ink, 0.04);
+        let flap_bottom = mix(palette.card, palette.back, 0.12);
+        r.clip = intersect(flap, screen);
+        for y in 0..flap_h {
+            let t = if flap_h > 1 {
+                y as f32 / (flap_h - 1) as f32
+            } else {
+                0.
+            };
+            r.rect(
+                Rect::new(flap.x, flap.y + y, flap.w, 1),
+                mix(flap_top, flap_bottom, t),
             );
-            if let Some(total) = menu.total {
-                let label = format!("{total} ITEM{} · TYPE TO FILTER", s(total, "", "S"));
-                let x = tag.x + tag.w + inset;
-                if x + r.measure(&label, true) + inset <= right {
-                    chrome::text_in_bar(r, bar, x, &label, palette.pop2);
-                }
-            }
-            let h = (ui_h + padding / 2).min(region.h - bar.h);
-            let status = Rect::new(region.x, region.y + region.h - h, region.w, h);
-            r.rect(status, palette.bar);
-            r.rect(Rect::new(status.x, status.y, status.w, 1), hair);
-            let mut x = status.x;
-            for (i, text) in ["LISTER".to_string(), format!("{} OF {n}", q.selected() + 1)]
-                .iter()
-                .enumerate()
-            {
-                if i == 1 && n == 0 {
-                    break;
-                }
-                let w = inset * 2 + r.measure(text, true);
-                let seg = Rect::new(x, status.y + 1, w, status.h - 1);
-                if i == 0 {
-                    r.rect(seg, palette.ink);
-                }
-                chrome::text_in_bar(
-                    r,
-                    seg,
-                    x + inset,
-                    text,
-                    if i == 0 { palette.back } else { palette.ink },
-                );
-                r.rect(Rect::new(x + w, seg.y, 1, seg.h), hair);
-                x += w + 1;
-            }
-            region = Rect::new(region.x, bar.y + bar.h, region.w, region.h - bar.h - h);
+        }
+        let mut sx = flap.x + 1;
+        while sx < rect_right(flap) {
+            r.rect(
+                Rect::new(sx, flap.y, 2.min(rect_right(flap) - sx), flap_h),
+                chrome::alpha(ink, 0.035),
+            );
+            sx += 6;
+        }
+        let dash_y = rect_bottom(flap) - 1;
+        let mut dx = flap.x;
+        while dx < rect_right(flap) {
+            let w = 4.min(rect_right(flap) - dx);
+            r.rect(Rect::new(dx, dash_y, w, 1), chrome::alpha(ink, 0.16));
+            dx += 8;
+        }
+        let cap_y = flap.y + (flap.h - ui_h) / 2;
+        let left_cap = "unfolded · escape to fold".to_uppercase();
+        r.text(flap.x + 16, cap_y, &left_cap, muted, true);
+        let sel = if menu.rows.is_empty() {
+            0
+        } else {
+            q.selected() + 1
+        };
+        let right_cap = format!(
+            "{} · {} of {}",
+            menu.title.to_lowercase(),
+            sel,
+            menu.rows.len()
+        )
+        .to_uppercase();
+        let rw = r.measure(&right_cap, true);
+        let rx = rect_right(flap) - 16 - rw;
+        if rx > flap.x + 16 + r.measure(&left_cap, true) + 12 {
+            r.text(rx, cap_y, &right_cap, muted, true);
+        }
+        r.clip = intersect(inner, screen);
+
+        let body = Rect::new(
+            inner.x,
+            inner.y + flap_h,
+            inner.w,
+            (inner.h - flap_h).max(0),
+        );
+        let map_w = if inner.w >= 460 && body.h >= 80 {
+            210
+        } else {
+            0
+        };
+        let left_w = body.w - map_w;
+        if left_w < 80 || body.h < 40 {
+            r.clip = screen;
+            return;
         }
 
-        // The field: the title, the framed text with its search symbol and caret, the count.
-        let field = Rect::new(region.x, region.y, region.w, (line + 34).min(region.h));
-        r.rect(field, palette.bar);
-        let mut x0 = field.x + inset;
-        let mut x1 = field.x + field.w - inset;
-        if !has_bar && x0 + r.measure(&title, true) + 60 < x1 {
-            x0 = chrome::text_in_bar(r, field, x0, &title, palette.accent) + 12;
-        }
-        if let Some(total) = menu.total.filter(|_| !has_bar) {
-            let count = format!("{} / {total}", menu.rows.len());
-            let start = x1 - r.measure(&count, true);
-            if start > x0 + 144 {
-                chrome::text_in_bar(r, field, start, &count, palette.pop2);
-                x1 = start - 12;
+        // ---- left column ----
+        let lx = body.x + 14;
+        let lw = left_w - 28;
+        let top = body.y + 14;
+        let bottom = rect_bottom(body) - 10;
+        let text_pad = self.style(
+            "list_text_inset",
+            metrics::LIST_TEXT_INSET_DEFAULT,
+            metrics::TEXT_INSET_MAX,
+        ) as i32;
+        if lw > 60 && bottom > top {
+            // Segmented pill row (four listers) or the single title pill.
+            let item_h = (ui_h + 6).max(22);
+            let seg_h = item_h + 8;
+            let seg_bg = mix(palette.panel, palette.card, 0.65);
+            let seg_on = mix(palette.card, ink, 0.075);
+            if let Some(active) = lister_family(q, menu.title) {
+                let widths: Vec<i32> = FAMILIES.iter().map(|f| r.measure(f, true) + 24).collect();
+                let total_w: i32 = widths.iter().sum::<i32>() + 2 * (FAMILIES.len() as i32 - 1) + 8;
+                let seg = Rect::new(lx, top, total_w, seg_h);
+                chrome::round_rect(r, seg, seg_h / 2, seg_bg);
+                let mut ix = seg.x + 4;
+                for (label, w) in FAMILIES.iter().zip(widths.iter()) {
+                    let item = Rect::new(ix, seg.y + 4, *w, item_h);
+                    let on = label.eq_ignore_ascii_case(active);
+                    if on {
+                        chrome::round_rect(r, item, item_h / 2, seg_on);
+                    }
+                    let tw = r.measure(label, true);
+                    r.text(
+                        item.x + (item.w - tw) / 2,
+                        item.y + (item.h - ui_h) / 2,
+                        label,
+                        if on { ink } else { ink2 },
+                        true,
+                    );
+                    ix += w + 2;
+                }
+            } else {
+                let title = menu.title.to_uppercase();
+                let tw = r.measure(&title, true);
+                let w = tw + 28;
+                let pill = Rect::new(lx, top, w, seg_h);
+                boxed(r, pill, seg_h / 2, line, seg_bg);
+                r.text(pill.x + 14, pill.y + (pill.h - ui_h) / 2, &title, ink, true);
             }
-        }
-        let frame = Rect::new(x0, field.y + 10, (x1 - x0).max(20), (field.h - 20).max(2));
-        r.rounded(frame, palette.pop, 4);
-        r.rounded(
-            Rect::new(frame.x + 1, frame.y + 1, frame.w - 2, frame.h - 2),
-            palette.back,
-            3,
-        );
-        let mut text_x = frame.x + 6;
-        if frame.w > 80 {
-            let unit = ((ui_h as f32 / 10.).round() as i32).max(1);
-            let top = frame.y + (frame.h - 7 * unit) / 2;
+
+            // Query well: rounded input with a mint border and faint outer glow.
+            let well_y = top + seg_h + 10;
+            let well_h = 42.max(code_h + 24);
+            let well = Rect::new(lx, well_y, lw, well_h);
+            let glow = Rect::new(well.x - 3, well.y - 3, well.w + 6, well.h + 6);
+            chrome::round_rect(
+                r,
+                glow,
+                metrics::QUERY_WELL_RADIUS + 3,
+                chrome::alpha(mint, 0.08),
+            );
+            boxed(
+                r,
+                well,
+                metrics::QUERY_WELL_RADIUS,
+                chrome::alpha(mint, 0.45),
+                input,
+            );
+            // Magnifier glyph.
+            let icon_x = well.x + 14;
+            let unit = 2;
+            let icon_y = well.y + (well.h - 7 * unit) / 2;
             let search = [
                 " ###   ", "#   #  ", "#   #  ", "#   #  ", " ###   ", "    #  ", "     # ",
             ];
             for (i, row) in search.iter().enumerate() {
                 for (j, ch) in row.chars().enumerate() {
                     if ch == '#' {
-                        let at = Rect::new(
-                            frame.x + 10 + j as i32 * unit,
-                            top + i as i32 * unit,
-                            unit,
-                            unit,
+                        r.rect(
+                            Rect::new(
+                                icon_x + j as i32 * unit,
+                                icon_y + i as i32 * unit,
+                                unit,
+                                unit,
+                            ),
+                            mint,
                         );
-                        r.rect(at, palette.pop);
                     }
                 }
             }
-            text_x = frame.x + 10 + 7 * unit + 8;
-        }
-        let text_rect = Rect::new(
-            text_x,
-            frame.y + 6,
-            (frame.x + frame.w - 6 - text_x).max(0),
-            (frame.h - 12).max(0),
-        );
-        r.clip = intersect(text_rect, screen);
-        let caret_w = r.cell.max(2);
-        let width = r.measure(q.text(), false) + caret_w;
-        let mut tx = text_rect.x;
-        if width > text_rect.w {
-            tx -= width - text_rect.w;
-        }
-        let ty = frame.y + frame.h / 2 - code_h / 2;
-        let end = r.text(tx, ty, q.text(), palette.ink, false);
-        r.rect(Rect::new(end + 1, ty, caret_w, code_h), palette.accent);
-        r.clip = screen;
+            let text_x = icon_x + 7 * unit + 10;
+            let mut text_right = rect_right(well) - 14;
+            if let Some(total) = menu.total {
+                let count = format!("{} / {total}", menu.rows.len());
+                let cw = r.measure(&count, true);
+                let cx = rect_right(well) - 14 - cw;
+                if cx > text_x + 80 {
+                    r.text(cx, well.y + (well.h - ui_h) / 2, &count, muted, true);
+                    text_right = cx - 10;
+                }
+            }
+            let text_rect = Rect::new(text_x, well.y + 4, (text_right - text_x).max(0), well.h - 8);
+            r.clip = intersect(text_rect, screen);
+            let caret_w = (ui_h * 8 / 16).max(4);
+            let mut tx = text_x;
+            let ty = well.y + (well.h - code_h) / 2;
+            let width = r.measure(q.text(), false) + caret_w;
+            if width > text_rect.w {
+                tx -= width - text_rect.w;
+            }
+            let end = r.text(tx, ty, q.text(), ink, false);
+            r.rect(Rect::new(end + 1, ty, caret_w, code_h), mint);
+            r.clip = intersect(inner, screen);
 
-        // The rows below the field, and the help area at the bottom for commands.
-        let mut rest = Rect::new(region.x, field.y + field.h, region.w, region.h - field.h);
-        let mut block = code_h + ui_h + 10;
-        if menu.help || menu.swatches {
-            block = line + 14;
-        }
-        let selected = menu.rows.get(q.selected());
-        let mut inline_status = true;
-        if menu.help && rest.h >= block * 5 + ui_h * 3 + 20 {
-            inline_status = false;
-            let width = rest.w - 2 * inset;
-            let limit = rest.h - 4 * block - 32;
-            let max = ((limit / ui_h.max(1)) - 2).clamp(0, 8) as usize;
-            let (lines, more) =
-                selected.map_or((vec![], false), |row| wrap(r, &row.status, width, max));
-            let h = ui_h * (1 + lines.len().max(2) as i32) + 20;
-            let help = Rect::new(rest.x, rest.y + rest.h - h, rest.w, h);
-            rest.h -= h;
-            if let Some(row) = selected {
-                r.rect(help, palette.bar);
-                r.rect(Rect::new(help.x, help.y, help.w, 1), palette.margin);
-                let mut y = help.y + 10;
-                r.text(help.x + inset, y, &row.text, palette.pop, true);
-                for (i, line) in lines.iter().enumerate() {
-                    y += ui_h;
-                    let line = if more && i + 1 == lines.len() {
-                        format!("{line}...")
-                    } else {
-                        line.clone()
-                    };
-                    r.text(help.x + inset, y, &line, palette.pop2, true);
-                }
+            // Rows below the well.
+            let rows_top = well_y + well_h + metrics::LIST_PAD_MAX * 2;
+            if rows_top >= bottom {
+                r.clip = screen;
+                return;
             }
-        } else if menu.help {
-            block = code_h + ui_h + 10;
-        }
-        let pad = (rest.w.min(rest.h) / 2).clamp(0, metrics::LIST_PAD_MAX);
-        let list = Rect::new(
-            rest.x + pad,
-            rest.y + pad,
-            rest.w - 2 * pad,
-            rest.h - 2 * pad,
-        );
-        if list.w <= 0 || list.h <= 0 {
-            return;
-        }
-        r.clip = intersect(list, screen);
-        let visible = (list.h / block).max(1) as usize;
-        let start = (q.selected() + 1).saturating_sub(visible);
-        let count = menu.rows.len() as i32;
-        let mut row_w = list.w;
-        if count * block > list.h && list.h > 24 {
-            let length = (list.h * list.h / (count * block)).max(20);
-            let scroll = start as i32 * block;
-            let top = list.y + (list.h - length) * scroll / (count * block - list.h).max(1);
-            r.rounded(
-                Rect::new(list.x + list.w - 3, top, 3, length),
-                palette.hover,
-                1,
-            );
-            row_w -= 6;
-        }
-        let roundness = self.style("list_roundness", 0, 50) as i32;
-        let text_pad = self.style(
-            "list_text_inset",
-            metrics::LIST_TEXT_INSET_DEFAULT,
-            metrics::TEXT_INSET_MAX,
-        ) as i32;
-        for (i, row) in menu.rows.iter().enumerate().skip(start) {
-            let y = list.y + (i - start) as i32 * block;
-            if y >= list.y + list.h {
-                break;
-            }
-            let rect = Rect::new(list.x, y, row_w, block);
-            let chosen = i == q.selected();
-            if chosen {
-                r.rounded(rect, palette.list_active[1], block * roundness / 100);
-            }
-            let mut x = rect.x + text_pad;
-            let mut right = rect.x + rect.w - text_pad;
-            let has_status = inline_status && !row.status.is_empty();
-            let ty = if has_status {
-                y + 5
-            } else {
-                y + (block - code_h) / 2
-            };
-            if chosen {
-                chevron(r, x + 2, ty + code_h / 2, palette.pop);
-            }
-            x += metrics::LIST_ROW_INDENT;
-            if !row.swatches.is_empty() && right - x > 235 {
-                let n = row.swatches.len() as i32;
-                let sy = ty + (code_h - 12) / 2;
-                r.rect(Rect::new(x - 1, sy - 1, 12 * n + 2, 14), palette.hover);
-                for color in &row.swatches {
-                    r.rect(Rect::new(x, sy, 12, 12), *color);
-                    x += 12;
-                }
-                x += 14;
-            }
-            let badge = if row.current {
-                "CURRENT"
-            } else {
-                row.key.as_str()
-            };
-            if !badge.is_empty() {
-                let (w, _) = chrome::tag_size(r, badge, chrome::THIN);
-                if right - w > x + 80 {
-                    right -= w;
-                    let ink = if menu.swatches {
-                        palette.pop
-                    } else {
-                        palette.accent
-                    };
-                    chrome::keycap_box(r, rect, right, badge, palette.hover, palette.bar, ink);
-                    right -= text_pad;
-                }
-            }
-            r.clip = intersect(
-                Rect::new(rect.x, rect.y, (right - rect.x).max(0), rect.h),
-                intersect(list, screen),
-            );
-            let ink = if chosen { palette.pop } else { palette.ink };
-            let mut tx = x;
-            for (part, matched) in
-                matched_runs(&row.text, menu.filter.as_deref().unwrap_or(q.text()))
+            let row_h = 40;
+            let mut rows_bottom = bottom;
+
+            // Selected command description box at the bottom (commands lister only).
+            if menu.help
+                && let Some(row) = menu
+                    .rows
+                    .get(q.selected())
+                    .filter(|row| !row.status.is_empty())
             {
-                tx = r.text(
-                    tx,
-                    ty,
-                    part,
-                    if matched { palette.accent } else { ink },
-                    false,
-                );
+                let name_w = r.measure(&row.text, false);
+                let prefix = " — ";
+                let prefix_w = r.measure(prefix, true);
+                let avail = bottom - rows_top;
+                let inline_w = lw - name_w - prefix_w;
+                let inline = inline_w > 120;
+                let max_lines =
+                    ((avail - row_h * 2 - 26).max(0) / ui_h.max(1)).clamp(1, 3) as usize;
+                if avail > row_h * 2 + ui_h + 26 {
+                    let (lines, more) = wrap_lines(
+                        r,
+                        &row.status,
+                        if inline { inline_w } else { lw - 8 },
+                        lw - 8,
+                        max_lines,
+                    );
+                    let total_lines = if inline { lines.len() } else { 1 + lines.len() };
+                    let h = 12 + total_lines as i32 * line_h + 4;
+                    let desc = Rect::new(lx, bottom - h, lw, h);
+                    r.rect(Rect::new(desc.x, desc.y, desc.w, 1), hairline);
+                    r.clip = intersect(desc, screen);
+                    let mut ly = desc.y + 12;
+                    let nx = lx + 4;
+                    if inline {
+                        let end = r.text(nx, ly + (line_h - code_h) / 2, &row.text, mint, false);
+                        r.text(end, ly + (line_h - ui_h) / 2, prefix, ink2, true);
+                        let x2 = end + prefix_w;
+                        for (i, l) in lines.iter().enumerate() {
+                            let text = if more && i + 1 == lines.len() {
+                                format!("{l}...")
+                            } else {
+                                l.clone()
+                            };
+                            r.text(
+                                if i == 0 { x2 } else { nx },
+                                ly + (line_h - ui_h) / 2,
+                                &text,
+                                ink2,
+                                true,
+                            );
+                            ly += line_h;
+                        }
+                    } else {
+                        r.text(nx, ly + (line_h - code_h) / 2, &row.text, mint, false);
+                        ly += line_h;
+                        for (i, l) in lines.iter().enumerate() {
+                            let text = if more && i + 1 == lines.len() {
+                                format!("{l}...")
+                            } else {
+                                l.clone()
+                            };
+                            r.text(nx, ly + (line_h - ui_h) / 2, &text, ink2, true);
+                            ly += line_h;
+                        }
+                    }
+                    r.clip = intersect(inner, screen);
+                    rows_bottom = desc.y - 8;
+                }
             }
-            if has_status {
-                r.text(x, ty + code_h + 1, &row.status, palette.comment, true);
+
+            let rows = Rect::new(lx, rows_top, lw, (rows_bottom - rows_top).max(0));
+            if rows.h > 0 && rows.w > 0 {
+                r.clip = intersect(rows, screen);
+                let visible = (rows.h / row_h).max(1) as usize;
+                let start = (q.selected() + 1).saturating_sub(visible);
+                let count = menu.rows.len() as i32;
+                let mut row_w = rows.w;
+                if count * row_h > rows.h && rows.h > 24 {
+                    let length = (rows.h * rows.h / (count * row_h)).max(20);
+                    let scroll = start as i32 * row_h;
+                    let top_y =
+                        rows.y + (rows.h - length) * scroll / (count * row_h - rows.h).max(1);
+                    chrome::round_rect(
+                        r,
+                        Rect::new(rect_right(rows) - 3, top_y, 3, length),
+                        1,
+                        palette.hover,
+                    );
+                    row_w -= 6;
+                }
+                let indent = text_pad.max(metrics::LIST_ROW_INDENT - 4);
+                let pin_dim = mix(muted, palette.back, 0.35);
+                for (i, row) in menu.rows.iter().enumerate().skip(start) {
+                    let y = rows.y + (i - start) as i32 * row_h;
+                    if y >= rows.y + rows.h {
+                        break;
+                    }
+                    let rect = Rect::new(rows.x, y, row_w, row_h);
+                    let chosen = i == q.selected();
+                    if chosen {
+                        chrome::round_rect(r, rect, metrics::ROW_RADIUS, chrome::alpha(mint, 0.25));
+                        chrome::round_rect(
+                            r,
+                            Rect::new(rect.x + 1, rect.y + 1, rect.w - 2, rect.h - 2),
+                            (metrics::ROW_RADIUS - 1).max(0),
+                            palette.card,
+                        );
+                        chrome::round_rect(
+                            r,
+                            Rect::new(rect.x + 1, rect.y + 1, rect.w - 2, rect.h - 2),
+                            (metrics::ROW_RADIUS - 1).max(0),
+                            chrome::alpha(mint, 0.10),
+                        );
+                    }
+                    let cy = rect.y + row_h / 2;
+                    let pin_x = rect.x + indent + 3;
+                    if chosen {
+                        dot(r, pin_x, cy, 15, chrome::alpha(mint, 0.12));
+                        dot(r, pin_x, cy, 11, chrome::alpha(mint, 0.22));
+                        dot(r, pin_x, cy, 7, mint);
+                    } else {
+                        dot(r, pin_x, cy, 7, pin_dim);
+                    }
+                    let mut name_x = rect.x + indent + 7 + 10;
+                    if !row.swatches.is_empty() && rect_right(rect) - name_x > 130 {
+                        let mut x = name_x;
+                        for color in &row.swatches {
+                            chrome::round_rect(r, Rect::new(x, cy - 5, 10, 10), 2, *color);
+                            x += 12;
+                        }
+                        name_x = x + 8;
+                    }
+                    let mut right = rect.x + rect.w - indent;
+                    let badge = if row.current {
+                        "CURRENT"
+                    } else {
+                        row.key.as_str()
+                    };
+                    if !badge.is_empty() {
+                        let (w, _) = chrome::tag_size(r, badge, chrome::THIN);
+                        if right - w > name_x + 80 {
+                            right -= w;
+                            let (frame, key_ink) = if menu.swatches {
+                                (chrome::alpha(mint, 0.35), mint)
+                            } else {
+                                (line, ink)
+                            };
+                            chrome::pill_keycap_box(
+                                r,
+                                rect,
+                                right,
+                                badge,
+                                frame,
+                                mix(palette.card, palette.back, 0.5),
+                                key_ink,
+                            );
+                            right -= 10;
+                        }
+                    }
+                    r.clip = intersect(
+                        Rect::new(rows.x, rect.y, (right - rows.x).max(0), rect.h),
+                        intersect(rows, screen),
+                    );
+                    let base = if chosen { mint } else { ink };
+                    let ty = rect.y + (row_h - code_h) / 2;
+                    let mut tx = name_x;
+                    for (part, matched) in
+                        matched_runs(&row.text, menu.filter.as_deref().unwrap_or(q.text()))
+                    {
+                        tx = r.text(tx, ty, part, if matched { mint } else { base }, false);
+                    }
+                    if !row.status.is_empty() && tx + 8 + 40 < right {
+                        r.text(
+                            tx + 8,
+                            rect.y + (row_h - ui_h) / 2,
+                            &row.status,
+                            muted,
+                            true,
+                        );
+                    }
+                    r.clip = intersect(rows, screen);
+                }
             }
-            r.clip = intersect(list, screen);
+            r.clip = intersect(inner, screen);
         }
+
+        // ---- dotted buffer map: right column 210 px ----
+        if map_w > 0 {
+            let col_x = body.x + body.w - map_w;
+            r.rect(Rect::new(col_x, body.y, 1, body.h), hairline);
+            let dmap = Rect::new(col_x + 10, body.y + 10, map_w - 20, body.h - 20);
+            if dmap.w > 40 && dmap.h > 60 {
+                boxed(r, dmap, 14, hairline, input);
+                let dclip = Rect::new(dmap.x + 1, dmap.y + 1, dmap.w - 2, dmap.h - 2);
+                r.clip = intersect(dclip, screen);
+                let dim = chrome::alpha(ink, 0.22);
+                let lit = chrome::alpha(ink, 0.85);
+                'rows: for row in 0..MAP_ROWS {
+                    for col in 0..MAP_COLS {
+                        let x = dmap.x + 10 + col * 5;
+                        let y = dmap.y + 10 + row * 5;
+                        if y + 3 > rect_bottom(dmap) - 10 {
+                            break 'rows;
+                        }
+                        if x + 3 > rect_right(dmap) - 10 {
+                            break;
+                        }
+                        dot(
+                            r,
+                            x + 1,
+                            y + 1,
+                            3,
+                            if map_lit(col, row) { lit } else { dim },
+                        );
+                    }
+                }
+                let pin = |r: &mut Renderer, fx: f32, fy: f32, color: u32| {
+                    let cx = dmap.x + (dmap.w as f32 * fx).round() as i32;
+                    let cy = dmap.y + (dmap.h as f32 * fy).round() as i32;
+                    dot(r, cx, cy, 23, chrome::alpha(color, 0.06));
+                    dot(r, cx, cy, 17, chrome::alpha(color, 0.11));
+                    dot(r, cx, cy, 13, chrome::alpha(color, 0.20));
+                    dot(r, cx, cy, 9, color);
+                };
+                pin(r, 0.34, 0.38, mint);
+                pin(r, 0.62, 0.66, pink);
+                let name = menu
+                    .rows
+                    .get(q.selected())
+                    .map_or_else(|| menu.title.to_lowercase(), |row| row.text.clone());
+                let label_w = r.measure(&name, true) + 12;
+                let label_h = ui_h + 4;
+                let lx_label = (dmap.x as f32 + dmap.w as f32 * 0.30).round() as i32;
+                let ly_label = (dmap.y as f32 + dmap.h as f32 * 0.28).round() as i32;
+                let lx_label =
+                    lx_label.clamp(dmap.x + 4, (rect_right(dmap) - label_w - 4).max(dmap.x + 4));
+                let ly_label = ly_label.clamp(
+                    dmap.y + 4,
+                    (rect_bottom(dmap) - label_h - 4).max(dmap.y + 4),
+                );
+                let label = Rect::new(lx_label, ly_label, label_w, label_h);
+                boxed(r, label, 8, chrome::alpha(mint, 0.30), palette.back);
+                r.clip = intersect(label, screen);
+                r.text(
+                    label.x + 6,
+                    label.y + (label.h - ui_h) / 2,
+                    &name,
+                    mint,
+                    true,
+                );
+                r.clip = screen;
+            }
+        }
+
+        // Caption centred under the card.
+        let caption = "Click the card to fold it";
+        let cw = r.measure(caption, true);
+        let cx = region.x + (region.w - cw) / 2;
+        r.text(
+            cx,
+            rect_bottom(card) + (caption_h - ui_h) / 2,
+            caption,
+            muted,
+            true,
+        );
         r.clip = screen;
     }
 
@@ -648,22 +940,18 @@ impl Editor {
     }
 }
 
+fn rect_right(rect: Rect) -> i32 {
+    rect.x + rect.w
+}
+
+fn rect_bottom(rect: Rect) -> i32 {
+    rect.y + rect.h
+}
+
 fn intersect(a: Rect, b: Rect) -> Rect {
     let x = a.x.max(b.x);
     let y = a.y.max(b.y);
     let right = (a.x + a.w).min(b.x + b.w);
     let bottom = (a.y + a.h).min(b.y + b.h);
     Rect::new(x, y, (right - x).max(0), (bottom - y).max(0))
-}
-
-/// The ">" before the selected row: 4px wide and 8px tall, centred on (x, y).
-fn chevron(r: &mut Renderer, x: i32, y: i32, color: u32) {
-    let x = x - 2;
-    for step in 0..4 {
-        let offset = 3 - step;
-        r.rect(Rect::new(x + step, y - offset - 1, 1, 2), color);
-        if offset > 0 {
-            r.rect(Rect::new(x + step, y + offset - 1, 1, 2), color);
-        }
-    }
 }
