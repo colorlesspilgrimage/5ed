@@ -70,7 +70,7 @@ pub(super) fn draw_deck_bars(
 ) {
     for &(i, area, hide_bar, position) in bars {
         let active = i == ctx.active;
-        r.clip = Rect::new(area.x, area.y, area.w - 1, area.h - 1);
+        r.clip = Rect::new(area.x, area.y, area.w, area.h);
         if !hide_bar {
             ctx.draw_file_bar(
                 r,
@@ -82,6 +82,7 @@ pub(super) fn draw_deck_bars(
         }
         if let Some(position) = position {
             let activity = ctx.agents.activity.as_ref().filter(|_| Some(i) == follow);
+            let dirty = ctx.files[ctx.panes[i].file].doc.buffer.is_dirty();
             ctx.draw_status_bar(
                 r,
                 Rect::new(
@@ -93,6 +94,7 @@ pub(super) fn draw_deck_bars(
                 active,
                 activity.map(|(name, _)| name.as_str()),
                 position,
+                dirty,
                 palette,
             );
         }

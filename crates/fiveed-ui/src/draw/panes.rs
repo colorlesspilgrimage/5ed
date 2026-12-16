@@ -1,6 +1,8 @@
 //! Pane painting: file bars, code text, selection/cursor painting.
 use super::super::*;
 use super::{Bar, Frame, gutter, keep_visible, markers};
+use crate::chrome;
+use crate::palette::Palette;
 use fiveed_render::{Rect, Renderer};
 
 pub(super) fn draw(
@@ -111,22 +113,52 @@ pub(super) fn draw(
         skip = 0;
     }
     let index_of = |line: usize| visual.partition_point(|(l, _, _)| *l < line);
-    r.clip = Rect::new(x, top, width - 1, area.h - 1);
-    r.rect(r.clip, back);
-    if !pane.hide_bar {
-        r.rect(Rect::new(x, top, width, metrics::FILE_BAR_H), margin);
-        r.rect(Rect::new(x, top + 1, width, metrics::FILE_BAR_H - 2), bar);
+    if deck {
+        // The pane card surface; corners are rounded and the active rim painted after the bars.
+        r.clip = Rect::new(x, top, width, area.h);
+        r.rect(r.clip, palette.panel);
+    } else {
+        r.clip = Rect::new(x, top, width - 1, area.h - 1);
+        r.rect(r.clip, back);
+        if !pane.hide_bar {
+            r.rect(Rect::new(x, top, width, metrics::FILE_BAR_H), margin);
+            r.rect(Rect::new(x, top + 1, width, metrics::FILE_BAR_H - 2), bar);
+        }
     }
     if ctx.agents.session(i).is_some() {
-        r.rect(Rect::new(x, bottom, width, metrics::STATUS_BAR_H), bar);
+        if deck {
+            r.rect(
+                Rect::new(x, bottom, width, metrics::STATUS_BAR_H),
+                palette.panel,
+            );
+            r.rect(Rect::new(x, bottom, width, metrics::HAIRLINE_H), margin);
+        } else {
+            r.rect(Rect::new(x, bottom, width, metrics::STATUS_BAR_H), bar);
+        }
         agents::draw(
             ctx.agents,
             i,
             r,
             Rect::new(x + 8, content_y, width - 16, bottom - content_y),
             active,
-            [back, ink, accent, pop, select, selected_ink],
+            if deck {
+                [palette.panel, ink, accent, pop, select, selected_ink]
+            } else {
+                [back, ink, accent, pop, select, selected_ink]
+            },
         );
+        if deck {
+            wave_snapshot(
+                r,
+                Rect::new(
+                    x,
+                    bottom - metrics::HINT_WAVE_H,
+                    width,
+                    metrics::HINT_WAVE_H,
+                ),
+                palette,
+            );
+        }
         ctx.panes[i] = pane;
         return deck.then_some((i, area, pane.hide_bar, None));
     }
@@ -379,4 +411,216 @@ pub(super) fn draw(
     }
     ctx.panes[i] = pane;
     deck_bar
+}
+
+/// The pink stop of the rework palette (the palette has no separate field for it).
+const PINK: u32 = 0xffff87c2;
+
+fn lerp_color(a: u32, b: u32, t: f32) -> u32 {
+    let channel = |shift: u32| {
+        let x = ((a >> shift) & 0xff) as f32;
+        let y = ((b >> shift) & 0xff) as f32;
+        ((x + (y - x) * t).round().clamp(0., 255.)) as u32
+    };
+    0xff00_0000 | (channel(16) << 16) | (channel(8) << 8) | channel(0)
+}
+
+/// Mint -> sky -> lavender -> pink along `t` (0..1).
+fn iridescent(palette: &Palette, t: f32) -> u32 {
+    let stops = [palette.pop, palette.preproc, palette.keyword, PINK];
+    let s = (t.clamp(0., 1.) * 3.0).min(3.0);
+    let i = (s.floor() as usize).min(2);
+    lerp_color(stops[i], stops[i + 1], s - i as f32)
+}
+
+fn diagonal(rect: Rect, x: i32, y: i32) -> f32 {
+    let u = (x - rect.x) as f32 / rect.w.max(1) as f32;
+    let v = (y - rect.y) as f32 / rect.h.max(1) as f32;
+    ((u + v) * 0.5).clamp(0., 1.)
+}
+
+/// A static, non-animated snapshot of the dithered equalizer along the bottom of the
+/// agent pane: tiny 3 px cells, a hill envelope, mint -> pink gradient and faded edges.
+fn wave_snapshot(r: &mut Renderer, band: Rect, palette: &Palette) {
+    if band.w < 30 || band.h < 8 {
+        return;
+    }
+    let saved = r.clip;
+    r.clip = band.intersect(saved);
+    let max_cols = 46;
+    let pitch = 5;
+    let cols = ((band.w - 32 + 2) / pitch).clamp(6, max_cols);
+    let total_w = cols * pitch - 2;
+    let start_x = band.x + (band.w - total_w) / 2;
+    let rows = 5;
+    let cell = 3;
+    let vpitch = 4;
+    let bottom = band.y + band.h;
+    for c in 0..cols {
+        let u = if cols <= 1 {
+            0.5
+        } else {
+            c as f32 / (cols - 1) as f32
+        };
+        let env = (std::f32::consts::PI * u).sin().clamp(0., 1.).powf(0.9);
+        let t = 1.1;
+        let wave = 0.55 + 0.45 * (t * 2.0 + u * 9.0).sin() * (t * 0.85 + u * 2.6).sin();
+        let h = (0.06 + env * 0.85 * wave * rows as f32)
+            .round()
+            .clamp(0., rows as f32) as i32;
+        let edge = ((c as f32 / (cols as f32 * 0.16))
+            .min((cols - 1 - c) as f32 / (cols as f32 * 0.16)))
+        .clamp(0., 1.);
+        if edge <= 0.01 {
+            continue;
+        }
+        let color = iridescent(palette, u);
+        let x = start_x + c * pitch;
+        for row in 0..rows {
+            let on = row < h;
+            let alpha = if on { edge } else { 0.10 * edge };
+            let y = bottom - cell - row * vpitch;
+            r.rect(Rect::new(x, y, cell, cell), chrome::alpha(color, alpha));
+        }
+    }
+    r.clip = saved;
+}
+
+/// A 1 px gradient run along a straight edge of the active rim.
+fn rim_edge(
+    r: &mut Renderer,
+    rect: Rect,
+    horizontal: bool,
+    start: i32,
+    fixed: i32,
+    len: i32,
+    palette: &Palette,
+) {
+    if len <= 0 {
+        return;
+    }
+    let mut done = 0;
+    while done < len {
+        let n = (len - done).min(4);
+        let (x, y) = if horizontal {
+            (start + done, fixed)
+        } else {
+            (fixed, start + done)
+        };
+        let mx = if horizontal { x + n / 2 } else { x };
+        let my = if horizontal { y } else { y + n / 2 };
+        r.rect(
+            Rect::new(
+                x,
+                y,
+                if horizontal { n } else { 1 },
+                if horizontal { 1 } else { n },
+            ),
+            iridescent(palette, diagonal(rect, mx, my)),
+        );
+        done += n;
+    }
+}
+
+/// Rasterise one rounded corner: trim the outside with the ground and stroke the
+/// 1 px rim (iridescent on the active pane, a hairline on the others).
+#[allow(clippy::too_many_arguments)]
+fn rounded_corner(
+    r: &mut Renderer,
+    rect: Rect,
+    rad: i32,
+    sx: i32,
+    sy: i32,
+    palette: &Palette,
+    active: bool,
+) {
+    let radf = rad as f32;
+    let inner = radf - 1.0;
+    for row in 0..rad {
+        let py = if sy > 0 {
+            rect.y + row
+        } else {
+            rect.y + rect.h - 1 - row
+        };
+        let dy = radf - (row as f32 + 0.5);
+        let mut outside = 0;
+        let mut ring = vec![];
+        for x in 0..rad {
+            let dx = radf - (x as f32 + 0.5);
+            let d2 = dx * dx + dy * dy;
+            let px = if sx > 0 {
+                rect.x + x
+            } else {
+                rect.x + rect.w - 1 - x
+            };
+            if d2 > radf * radf {
+                outside = x + 1;
+            } else if d2 > inner * inner && x >= outside {
+                ring.push(px);
+            }
+        }
+        if outside > 0 {
+            let left = if sx > 0 {
+                rect.x
+            } else {
+                rect.x + rect.w - outside
+            };
+            r.rect(Rect::new(left, py, outside, 1), palette.back);
+        }
+        for px in ring {
+            let color = if active {
+                iridescent(palette, diagonal(rect, px, py))
+            } else {
+                palette.margin
+            };
+            r.rect(Rect::new(px, py, 1, 1), color);
+        }
+    }
+}
+
+/// Finish the framed panes after their bars are drawn: round the corners onto the
+/// ground and paint the active pane's iridescent 1 px rim (hairline on the others).
+pub(super) fn finish_framed(
+    r: &mut Renderer,
+    panes: &[Pane],
+    active: usize,
+    palette: &Palette,
+    screen: Rect,
+) {
+    let saved = r.clip;
+    r.clip = screen;
+    for (i, pane) in panes.iter().enumerate() {
+        let Some(rect) = pane.rect else { continue };
+        let rad = metrics::PANE_RADIUS.min(rect.w.min(rect.h) / 2).max(0);
+        if rad <= 0 {
+            continue;
+        }
+        let hot = i == active;
+        for &(sx, sy) in &[(1, 1), (-1, 1), (1, -1), (-1, -1)] {
+            rounded_corner(r, rect, rad, sx, sy, palette, hot);
+        }
+        let top = rect.y;
+        let bottom = rect.y + rect.h - 1;
+        let left = rect.x;
+        let right = rect.x + rect.w - 1;
+        let span_w = rect.w - rad * 2;
+        let span_h = rect.h - rad * 2;
+        if hot {
+            rim_edge(r, rect, true, rect.x + rad, top, span_w, palette);
+            rim_edge(r, rect, true, rect.x + rad, bottom, span_w, palette);
+            rim_edge(r, rect, false, rect.y + rad, left, span_h, palette);
+            rim_edge(r, rect, false, rect.y + rad, right, span_h, palette);
+        } else {
+            let ink = palette.margin;
+            if span_w > 0 {
+                r.rect(Rect::new(rect.x + rad, top, span_w, 1), ink);
+                r.rect(Rect::new(rect.x + rad, bottom, span_w, 1), ink);
+            }
+            if span_h > 0 {
+                r.rect(Rect::new(left, rect.y + rad, 1, span_h), ink);
+                r.rect(Rect::new(right, rect.y + rad, 1, span_h), ink);
+            }
+        }
+    }
+    r.clip = saved;
 }

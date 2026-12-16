@@ -71,6 +71,11 @@ impl Layout {
         }
     }
     pub(super) fn arrange(&self, panes: &mut [Pane], rect: Rect) {
+        self.arrange_gapped(panes, rect, 0)
+    }
+    /// Arrange panes inside `rect`, leaving `gap` pixels of ground between siblings.
+    /// Used by the rework frame, where each pane is a rounded card on the ground.
+    pub(super) fn arrange_gapped(&self, panes: &mut [Pane], rect: Rect, gap: i32) {
         match self {
             Self::Leaf => panes[0].rect = Some(rect),
             Self::Pair {
@@ -79,18 +84,21 @@ impl Layout {
                 ratio,
             } => {
                 let (mut a, mut b) = (rect, rect);
+                let gap = gap.max(0);
                 if *vertical {
-                    a.w = (f64::from(a.w) * ratio).floor() as i32;
-                    b.w -= a.w;
-                    b.x += a.w
+                    let span = (rect.w - gap).max(0);
+                    a.w = (f64::from(span) * ratio).floor() as i32;
+                    b.w = span - a.w;
+                    b.x = a.x + a.w + gap;
                 } else {
-                    a.h = (f64::from(a.h) * ratio).floor() as i32;
-                    b.h -= a.h;
-                    b.y += a.h
+                    let span = (rect.h - gap).max(0);
+                    a.h = (f64::from(span) * ratio).floor() as i32;
+                    b.h = span - a.h;
+                    b.y = a.y + a.h + gap;
                 }
                 let (left, right) = panes.split_at_mut(children[0].len());
-                children[0].arrange(left, a);
-                children[1].arrange(right, b)
+                children[0].arrange_gapped(left, a, gap);
+                children[1].arrange_gapped(right, b, gap)
             }
         }
     }
@@ -207,7 +215,7 @@ pub(super) struct Divider {
 }
 
 impl Layout {
-    fn divider(&self, panes: &[Pane], x: i32, y: i32, base: usize) -> Option<Divider> {
+    fn divider(&self, panes: &[Pane], x: i32, y: i32, base: usize, gap: i32) -> Option<Divider> {
         let Self::Pair {
             vertical, children, ..
         } = self
@@ -221,12 +229,14 @@ impl Layout {
         }
         let n = children[0].len();
         let split = panes[n].rect?;
+        // The drag handle sits on the ground between the two panes.
+        let reach = if gap > 0 { gap / 2 + 2 } else { 4 };
         let (start, end, offset) = if *vertical {
-            (first.x, last.x + last.w, x - split.x)
+            (first.x, last.x + last.w, x - (split.x - gap / 2))
         } else {
-            (first.y, last.y + last.h, y - split.y)
+            (first.y, last.y + last.h, y - (split.y - gap / 2))
         };
-        if offset.abs() <= 4 && end > start {
+        if offset.abs() <= reach && end > start {
             return Some(Divider {
                 boundary: base + n,
                 vertical: *vertical,
@@ -236,8 +246,8 @@ impl Layout {
             });
         }
         children[0]
-            .divider(&panes[..n], x, y, base)
-            .or_else(|| children[1].divider(&panes[n..], x, y, base + n))
+            .divider(&panes[..n], x, y, base, gap)
+            .or_else(|| children[1].divider(&panes[n..], x, y, base + n, gap))
     }
     fn resize(&mut self, boundary: usize, share: f64) {
         if let Self::Pair {
@@ -255,28 +265,40 @@ impl Layout {
 }
 
 impl Editor {
+    /// Ground between sibling panes on the rework frame; none for other styles.
+    pub(super) fn gap(&self) -> i32 {
+        if self.chrome_style().is_framed() {
+            metrics::PANE_GAP
+        } else {
+            0
+        }
+    }
     pub fn divider_direction(&self, x: i32, y: i32) -> Option<bool> {
         if !self.pointer.mouse_enabled || matches!(self.focus(), Focus::Query | Focus::Git) {
             return None;
         }
         self.pointer
             .divider_drag
-            .or_else(|| self.layout.divider(&self.panes, x, y, 0))
+            .or_else(|| self.layout.divider(&self.panes, x, y, 0, self.gap()))
             .map(|d| d.vertical)
     }
     pub(super) fn grab_divider(&mut self, x: i32, y: i32) -> bool {
-        self.pointer.divider_drag = self.layout.divider(&self.panes, x, y, 0);
+        let gap = self.gap();
+        self.pointer.divider_drag = self.layout.divider(&self.panes, x, y, 0, gap);
         self.pointer.divider_drag.is_some()
     }
     pub(super) fn resize_divider(&mut self, x: i32, y: i32) -> bool {
         let Some(d) = self.pointer.divider_drag else {
             return false;
         };
+        let gap = self.gap();
         let point = if d.vertical { x } else { y };
-        let minimum = 96.min(d.length / 2);
-        let pos = (point - d.start - d.offset).clamp(minimum, d.length - minimum);
+        let avail = (d.length - gap).max(1);
+        let minimum = 96.min(avail / 2);
+        let raw = point - d.start - d.offset - gap / 2;
+        let pos = raw.clamp(minimum, avail - minimum);
         self.layout
-            .resize(d.boundary, f64::from(pos) / f64::from(d.length));
+            .resize(d.boundary, f64::from(pos) / f64::from(avail));
         true
     }
     pub fn wheel_zoom(&mut self, steps: i32) {

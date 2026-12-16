@@ -112,8 +112,11 @@ fn rework_palette_metrics_and_faces() {
     assert_eq!(e.theme.number("style_shader_fps"), Some(24));
 
     assert_eq!(crate::metrics::TITLE_H, 46);
+    assert_eq!(crate::metrics::TITLE_STRIP_H, crate::metrics::TITLE_H);
     assert_eq!(crate::metrics::FILEBAR_H, 38);
+    assert_eq!(crate::metrics::FILE_BAR_H, crate::metrics::FILEBAR_H);
     assert_eq!(crate::metrics::STATUS_H, 32);
+    assert_eq!(crate::metrics::STATUS_BAR_H, crate::metrics::STATUS_H);
     assert_eq!(crate::metrics::HINT_BAR_H, 62);
     assert_eq!(crate::metrics::HINT_WAVE_H, 20);
     assert_eq!(crate::metrics::PANE_GAP, 10);

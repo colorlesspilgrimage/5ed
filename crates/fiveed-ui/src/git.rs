@@ -256,6 +256,16 @@ const STAGE_HINTS: &[(&str, &str, bool)] = &[
 ];
 
 impl Panel {
+    /// Checked-out branch and how far it is ahead/behind its upstream.
+    pub(super) fn branch_state(&self) -> Option<(String, usize, usize)> {
+        let state = self.state.as_ref()?;
+        let branch = state.refs.branch.as_ref()?;
+        Some((
+            branch.to_string_lossy().into_owned(),
+            state.refs.ahead,
+            state.refs.behind,
+        ))
+    }
     fn new(dir: PathBuf, count: usize, width: i32, graph: bool) -> Self {
         Self {
             reading: Some(refresh_graph(&dir, count, graph)),

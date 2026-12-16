@@ -40,6 +40,25 @@ fn splits_keep_independent_views_and_fill_the_parent() {
 }
 
 #[test]
+fn framed_panes_leave_a_gap_and_inset() {
+    let mut e = editor(b"");
+    e.load_themes(&fiveed_config::Paths(vec![
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ship_files"),
+    ]));
+    assert!(e.chrome_style().is_framed());
+    assert_eq!(e.gap(), crate::metrics::PANE_GAP);
+    let work = fiveed_render::Rect::new(10, crate::metrics::TITLE_STRIP_H + 10, 1260, 620);
+    e.layout
+        .arrange_gapped(&mut e.panes, work, crate::metrics::PANE_GAP);
+    let a = pane_rect(&e, 0).unwrap();
+    let b = pane_rect(&e, 1).unwrap();
+    assert_eq!(a.x, 10);
+    assert_eq!(b.x - (a.x + a.w), 10);
+    assert_eq!(a.y, b.y);
+    assert_eq!(b.x + b.w, 1270);
+}
+
+#[test]
 fn split_limit_and_last_panel_are_stable() {
     let mut e = editor(b"a");
     for i in 2..layout::LIMIT {
@@ -68,7 +87,7 @@ fn pointer_scroll_and_click_target_the_nested_pane() {
     e.wheel(150, 450, -1);
     assert_eq!(pane_top(&e, 0), 0);
     assert_eq!(pane_top(&e, 1), 1);
-    e.click(60, 407, 10, 20);
+    e.click(60, 412, 10, 20);
     assert_eq!(active_pane(&e), 1);
     assert_eq!(cursor(&e), 4);
     e.input("B", ALT, None);
@@ -111,7 +130,7 @@ fn scrollbar_tracks_the_visible_range_and_releases() {
     e.run(ShowScrollbar).unwrap();
     e.click(490, 50, 10, 20);
     assert!(e.drag(490, 500, 10, 20));
-    assert_eq!(pane_top(&e, 0), 80);
+    assert_eq!(pane_top(&e, 0), 81);
     assert_eq!(cursor(&e), 0);
     e.end_drag();
     assert!(!e.drag(490, 60, 10, 20));

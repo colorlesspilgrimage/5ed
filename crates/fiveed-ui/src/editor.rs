@@ -52,6 +52,7 @@ pub(crate) struct ViewContext<'a> {
     pub(super) font_size: u32,
     pub(super) build: &'a build::Builds,
     pub(super) agents: &'a mut agents::Agents,
+    pub(super) git: Option<&'a git::Panel>,
     pub(super) cursors: &'a mut cursor::Cursors,
     pub(super) theme: &'a Config,
 }

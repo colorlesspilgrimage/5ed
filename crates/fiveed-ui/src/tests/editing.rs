@@ -93,10 +93,10 @@ fn mouse_drag_selects_until_release() {
     let mut e = editor(b"abcde");
     e.run(SetModeToNotepadLike).unwrap();
     arrange(&mut e, fiveed_render::Rect::new(0, 43, 1024, 640));
-    e.click(55, 90, 10, 20);
-    assert!(e.drag(85, 90, 10, 20));
+    e.click(55, 95, 10, 20);
+    assert!(e.drag(85, 95, 10, 20));
     e.end_drag();
-    assert!(!e.drag(95, 90, 10, 20));
+    assert!(!e.drag(95, 95, 10, 20));
     e.input("C", CONTROL, None);
     assert_eq!(e.take_selection().unwrap(), "abc");
     e.run(SetModeToOriginal).unwrap();
