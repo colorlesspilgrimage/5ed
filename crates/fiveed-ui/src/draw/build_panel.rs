@@ -37,9 +37,53 @@ pub(super) fn draw(
         r.clip = Rect::new(0, top, w, build_height);
         let deck = ctx.theme.number("style_workspace_chrome") == Some(2);
         if deck {
-            r.rect(r.clip, palette.panel);
-            draw_verdict(ctx, r, w, top, palette);
-            draw_output(ctx, r, id, top, w, build_height, palette);
+            // Rework frame: the panel is a rounded card floating on the ground
+            // with the same side/bottom inset as the panes (the 10 px bottom
+            // margin lines up with the pane gap above the footer).
+            let card = Rect::new(
+                metrics::WINDOW_PAD,
+                top,
+                (w - 2 * metrics::WINDOW_PAD).max(0),
+                (build_height - metrics::WINDOW_PAD).max(0),
+            );
+            if card.w < 40 || card.h < VERDICT_H {
+                r.clip = screen;
+                return;
+            }
+            let rad = metrics::PANE_RADIUS.min(card.w.min(card.h) / 2).max(0);
+            r.clip = card.intersect(screen);
+            r.rect(card, palette.panel);
+            let inner = Rect::new(
+                card.x + 1,
+                card.y + 1,
+                (card.w - 2).max(0),
+                (card.h - 2).max(0),
+            );
+            r.clip = inner.intersect(screen);
+            draw_verdict(ctx, r, card, palette);
+            draw_output(ctx, r, id, card, palette);
+            r.clip = screen;
+            for &(sx, sy) in &[(1, 1), (-1, 1), (1, -1), (-1, -1)] {
+                round_corner(r, card, rad, sx, sy, palette);
+            }
+            // Straight edges of the hairline between the rounded corners.
+            let edge = palette.margin;
+            let span_w = card.w - 2 * rad;
+            let span_h = card.h - 2 * rad;
+            if span_w > 0 {
+                r.rect(Rect::new(card.x + rad, card.y, span_w, 1), edge);
+                r.rect(
+                    Rect::new(card.x + rad, card.y + card.h - 1, span_w, 1),
+                    edge,
+                );
+            }
+            if span_h > 0 {
+                r.rect(Rect::new(card.x, card.y + rad, 1, span_h), edge);
+                r.rect(
+                    Rect::new(card.x + card.w - 1, card.y + rad, 1, span_h),
+                    edge,
+                );
+            }
         } else {
             let b = &file.doc.buffer;
             r.rect(r.clip, back);
@@ -76,19 +120,29 @@ pub(super) fn draw(
 
 /// The reworked 44 px verdict row: mood pill, counts, build-again keycap and
 /// the 2 px rule in the verdict colour.
-fn draw_verdict(ctx: &ViewContext, r: &mut Renderer, w: i32, top: i32, palette: &Palette) {
+fn draw_verdict(ctx: &ViewContext, r: &mut Renderer, card: Rect, palette: &Palette) {
     let mood = verdict_mood(&ctx.build.status);
     let color = verdict_color(mood, palette);
-    r.rect(Rect::new(0, top, w, VERDICT_H), chrome::alpha(color, 0.05));
+    r.rect(
+        Rect::new(card.x, card.y, card.w, VERDICT_H),
+        chrome::alpha(color, 0.05),
+    );
     let line = r.ui_height();
     let pill_h = 28.max(line + 8);
-    let pill_y = top + (VERDICT_H - pill_h) / 2;
-    let pill_w = chrome::mood_pill(r, VERDICT_PAD_X, pill_y, verdict_label(mood), mood, false);
-    let ty = top + (VERDICT_H - line) / 2;
+    let pill_y = card.y + (VERDICT_H - pill_h) / 2;
+    let pill_w = chrome::mood_pill(
+        r,
+        card.x + VERDICT_PAD_X,
+        pill_y,
+        verdict_label(mood),
+        mood,
+        false,
+    );
+    let ty = card.y + (VERDICT_H - line) / 2;
     let (errors, warnings) = ctx.build_counts();
     let counts = counts_text(errors, warnings, None);
     let end = r.text(
-        VERDICT_PAD_X + pill_w + VERDICT_GAP,
+        card.x + VERDICT_PAD_X + pill_w + VERDICT_GAP,
         ty,
         &counts,
         palette.ink,
@@ -102,10 +156,10 @@ fn draw_verdict(ctx: &ViewContext, r: &mut Renderer, w: i32, top: i32, palette: 
         let label = "builds again";
         let key_w = chrome::tag_size(r, key, chrome::THIN).0;
         let label_w = r.measure(label, true);
-        let x = (w - VERDICT_PAD_X - key_w - KEYCAP_GAP - label_w).max(0);
+        let x = (card.x + card.w - VERDICT_PAD_X - key_w - KEYCAP_GAP - label_w).max(card.x);
         let cap = chrome::pill_keycap_box(
             r,
-            Rect::new(0, top, w, VERDICT_H),
+            Rect::new(card.x, card.y, card.w, VERDICT_H),
             x,
             key,
             palette.hover,
@@ -115,34 +169,28 @@ fn draw_verdict(ctx: &ViewContext, r: &mut Renderer, w: i32, top: i32, palette: 
         r.text(cap.x + cap.w + KEYCAP_GAP, ty, label, palette.pop, true);
     }
     r.rect(
-        Rect::new(0, top + VERDICT_H - 2, w, 2),
+        Rect::new(card.x, card.y + VERDICT_H - 2, card.w, 2),
         chrome::alpha(color, 0.55),
     );
 }
 
-fn draw_output(
-    ctx: &ViewContext,
-    r: &mut Renderer,
-    id: FileId,
-    top: i32,
-    w: i32,
-    build_height: i32,
-    palette: &Palette,
-) {
+fn draw_output(ctx: &ViewContext, r: &mut Renderer, id: FileId, card: Rect, palette: &Palette) {
     let file = &ctx.files[id];
     let b = &file.doc.buffer;
-    let body_y = top + VERDICT_H + BODY_PAD_TOP;
-    let rows = ((build_height - VERDICT_H - BODY_PAD_TOP) / r.height).max(1) as usize;
+    let body_y = card.y + VERDICT_H + BODY_PAD_TOP;
+    let rows = ((card.h - VERDICT_H - BODY_PAD_TOP) / r.height).max(1) as usize;
     let end = b.line_count() - usize::from(b.byte(b.len().saturating_sub(1)) == Some(b'\n'));
     let selected = file.list.selected_row();
+    let x = card.x + BODY_PAD_X;
+    let right = card.x + card.w - BODY_PAD_X;
     for (i, row) in (end.saturating_sub(rows)..end).enumerate() {
         let bytes = b.slice(b.line(row));
         let text = String::from_utf8_lossy(&bytes);
         draw_line(
             r,
-            BODY_PAD_X,
+            x,
             body_y + i as i32 * r.height,
-            w,
+            right,
             text.as_ref(),
             selected == Some(row),
             palette,
@@ -154,7 +202,7 @@ fn draw_line(
     r: &mut Renderer,
     x: i32,
     y: i32,
-    w: i32,
+    right: i32,
     text: &str,
     selected: bool,
     palette: &Palette,
@@ -163,7 +211,7 @@ fn draw_line(
     if selected {
         chrome::round_rect(
             r,
-            Rect::new(x, y, (w - 2 * x).max(0), height),
+            Rect::new(x, y, (right - x).max(0), height),
             HIGHLIGHT_RADIUS,
             chrome::alpha(palette.pop, 0.16),
         );
@@ -203,6 +251,48 @@ fn draw_line(
     r.text(tx + 1, y, keyword, color, false);
     if end < text.len() {
         r.text(after, y, &text[end..], base, false);
+    }
+}
+
+/// Rasterise one rounded corner of the build card: trim the outside with the
+/// ground and stroke the 1 px hairline ring, leaving the interior untouched.
+fn round_corner(r: &mut Renderer, rect: Rect, rad: i32, sx: i32, sy: i32, palette: &Palette) {
+    let radf = rad as f32;
+    let inner = radf - 1.0;
+    for row in 0..rad {
+        let py = if sy > 0 {
+            rect.y + row
+        } else {
+            rect.y + rect.h - 1 - row
+        };
+        let dy = radf - (row as f32 + 0.5);
+        let mut outside = 0;
+        let mut ring = vec![];
+        for x in 0..rad {
+            let dx = radf - (x as f32 + 0.5);
+            let d2 = dx * dx + dy * dy;
+            let px = if sx > 0 {
+                rect.x + x
+            } else {
+                rect.x + rect.w - 1 - x
+            };
+            if d2 > radf * radf {
+                outside = x + 1;
+            } else if d2 > inner * inner && x >= outside {
+                ring.push(px);
+            }
+        }
+        if outside > 0 {
+            let left = if sx > 0 {
+                rect.x
+            } else {
+                rect.x + rect.w - outside
+            };
+            r.rect(Rect::new(left, py, outside, 1), palette.back);
+        }
+        for px in ring {
+            r.rect(Rect::new(px, py, 1, 1), palette.margin);
+        }
     }
 }
 

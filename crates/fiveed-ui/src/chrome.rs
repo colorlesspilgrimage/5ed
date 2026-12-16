@@ -228,47 +228,8 @@ pub(super) fn tag(
     rect
 }
 
-/// The same, centred on the middle of `bar`'s height.
-pub(super) fn tag_in_bar(
-    r: &mut Renderer,
-    bar: Rect,
-    x: i32,
-    text: &str,
-    color: u32,
-    ground: u32,
-    flags: u8,
-) -> Rect {
-    let (_, h) = tag_size(r, text, flags);
-    tag(r, x, bar.y + (bar.h - h) / 2, text, color, ground, flags)
-}
-
-/// A thin keycap centred on `bar`: a `frame` outline around `inside`, with the text in `ink`.
-/// The key-hint row and the listers share it.
-pub(super) fn keycap_box(
-    r: &mut Renderer,
-    bar: Rect,
-    x: i32,
-    text: &str,
-    frame: u32,
-    inside: u32,
-    ink: u32,
-) -> Rect {
-    let l = layout(r, text, THIN);
-    let rect = Rect::new(x, bar.y + (bar.h - l.size.1) / 2, l.size.0, l.size.1);
-    r.rounded(rect, frame, l.radius);
-    let b = l.border;
-    r.rounded(
-        Rect::new(rect.x + b, rect.y + b, rect.w - 2 * b, rect.h - 2 * b),
-        inside,
-        l.radius - b,
-    );
-    r.text(rect.x + b + l.pad.0, rect.y + b + l.pad.1, text, ink, true);
-    rect
-}
-
-/// The pill keycap variant: same THIN metrics as `keycap_box`, rounded to a
-/// full pill (radius = height / 2) and rasterised with `round_rect`.
-#[allow(dead_code)]
+/// A thin keycap centred on `bar` with a `frame` outline around `inside` and the text in `ink`.
+/// The key-hint row, the listers and the build verdict share it.
 pub(super) fn pill_keycap_box(
     r: &mut Renderer,
     bar: Rect,

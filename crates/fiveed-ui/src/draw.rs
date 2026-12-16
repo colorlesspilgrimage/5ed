@@ -134,6 +134,10 @@ impl Editor {
             cursor_shape,
         };
         // Command Deck bars, drawn once the panes no longer borrow the editor.
+        // A framed lister replaces its pane inside the pane's slot: skip that
+        // pane's rim so the card's margin does not show a ghost frame around it.
+        let lister_open = self.chrome_style().is_framed()
+            && self.query.as_ref().is_some_and(|q| self.menu(q).is_some());
         let mut bars = vec![];
         {
             let mut ctx = ViewContext {
@@ -162,7 +166,8 @@ impl Editor {
             bars::draw_deck_bars(&ctx, r, &bars, follow, &palette);
             r.clip = screen;
             if deck {
-                panes::finish_framed(r, ctx.panes, ctx.active, &palette, screen);
+                let covered = lister_open.then_some(ctx.active);
+                panes::finish_framed(r, ctx.panes, ctx.active, covered, &palette, screen);
             }
             build_panel::draw(&ctx, r, w, footer, build_height, screen, &palette);
         }

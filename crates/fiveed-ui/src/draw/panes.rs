@@ -584,6 +584,7 @@ pub(super) fn finish_framed(
     r: &mut Renderer,
     panes: &[Pane],
     active: usize,
+    covered: Option<usize>,
     palette: &Palette,
     screen: Rect,
 ) {
@@ -591,6 +592,21 @@ pub(super) fn finish_framed(
     r.clip = screen;
     for (i, pane) in panes.iter().enumerate() {
         let Some(rect) = pane.rect else { continue };
+        if Some(i) == covered {
+            // The framed lister paints the pane's interior with the ground but
+            // leaves the outer 1 px ring; clear it so no stray frame remains.
+            r.rect(Rect::new(rect.x, rect.y, rect.w, 1), palette.back);
+            r.rect(
+                Rect::new(rect.x, rect.y + rect.h - 1, rect.w, 1),
+                palette.back,
+            );
+            r.rect(Rect::new(rect.x, rect.y, 1, rect.h), palette.back);
+            r.rect(
+                Rect::new(rect.x + rect.w - 1, rect.y, 1, rect.h),
+                palette.back,
+            );
+            continue;
+        }
         let rad = metrics::PANE_RADIUS.min(rect.w.min(rect.h) / 2).max(0);
         if rad <= 0 {
             continue;

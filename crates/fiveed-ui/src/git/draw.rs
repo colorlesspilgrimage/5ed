@@ -303,19 +303,18 @@ impl Panel {
                 (chars.next(), chars.next(), chars.next())
             {
                 let rest = chars.as_str();
-                let (index_color, worktree_color) = if c.conflicted() {
-                    (butter, butter)
-                } else if c.status == Status::Untracked {
-                    (butter, butter)
-                } else {
-                    let ic = if index == ' ' { dim } else { mint };
-                    let wc = match c.status.worktree() {
-                        fiveed_git::Stage::Unchanged => dim,
-                        fiveed_git::Stage::Deleted => red,
-                        _ => butter,
+                let (index_color, worktree_color) =
+                    if c.conflicted() || c.status == Status::Untracked {
+                        (butter, butter)
+                    } else {
+                        let ic = if index == ' ' { dim } else { mint };
+                        let wc = match c.status.worktree() {
+                            fiveed_git::Stage::Unchanged => dim,
+                            fiveed_git::Stage::Deleted => red,
+                            _ => butter,
+                        };
+                        (ic, wc)
                     };
-                    (ic, wc)
-                };
                 let mut a = [0u8; 4];
                 let mut b = [0u8; 4];
                 r.text(x, y, index.encode_utf8(&mut a), index_color, false);
@@ -453,7 +452,7 @@ impl Panel {
             ..Default::default()
         };
         let mut row_y = top;
-        for i in 0..list_count {
+        for (i, &rows_show) in rows_alloc.iter().enumerate() {
             let active = i == self.tab;
             if narrow && !active {
                 continue;
@@ -470,7 +469,6 @@ impl Panel {
                 n.title()
             };
             let list = drill.map_or(&self.lists[n], |d| &d.list);
-            let rows_show = rows_alloc[i];
             let card_h = 2 * box_pad_y + head_h + rows_show as i32 * step;
             let card = Rect::new(col_x, row_y, left_w, card_h);
             let border = if active {
