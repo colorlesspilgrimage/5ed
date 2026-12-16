@@ -143,6 +143,7 @@ pub(super) fn draw(
             } else {
                 [back, ink, accent, pop, select, selected_ink]
             },
+            !deck,
         );
         if deck {
             wave_snapshot(

@@ -528,6 +528,7 @@ pub(super) fn draw(
     rect: Rect,
     active: bool,
     colors: [u32; 6],
+    show_title: bool,
 ) {
     let [back, ink, accent, pop, select, selected_ink] = colors;
     let follow = agents.follow;
@@ -542,13 +543,15 @@ pub(super) fn draw(
     }
     let (name, exit) = (t.name.clone(), t.status);
     let back_lines = t.scrollback();
-    r.text(
-        rect.x,
-        rect.y - 34,
-        &format!("*agent: {name}*"),
-        if active { accent } else { ink },
-        true,
-    );
+    if show_title {
+        r.text(
+            rect.x,
+            rect.y - 34,
+            &format!("*agent: {name}*"),
+            if active { accent } else { ink },
+            true,
+        );
+    }
     let status = if let Some(exit) = exit {
         exit.to_string()
     } else if back_lines > 0 {
