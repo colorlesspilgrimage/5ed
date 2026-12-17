@@ -65,6 +65,109 @@ pub(super) fn tilde(dir: &str, home: Option<&str>) -> String {
     dir.to_string()
 }
 
+/// `Endings` as the header and status-strip label: LF, CRLF or BIN.
+pub(super) fn endings_label(endings: Endings) -> &'static str {
+    match endings {
+        Endings::Lf => "LF",
+        Endings::Crlf => "CRLF",
+        Endings::Binary => "BIN",
+    }
+}
+
+/// The panel header chip: `PANEL n · ACTIVE` for the focused pane, `PANEL n` otherwise.
+pub(super) fn panel_chip(index: usize, active: bool) -> String {
+    if active {
+        format!("PANEL {} · ACTIVE", index + 1)
+    } else {
+        format!("PANEL {}", index + 1)
+    }
+}
+
+/// Status-strip right fields in left-to-right order: tab width, line endings,
+/// language and (when known) theme name.
+pub(super) fn status_fields(
+    tab: usize,
+    endings: Endings,
+    kind: &str,
+    theme: Option<&str>,
+) -> Vec<String> {
+    let mut fields = vec![
+        format!("SPACES: {tab}"),
+        endings_label(endings).to_string(),
+        kind.to_string(),
+    ];
+    if let Some(theme) = theme {
+        fields.push(format!("THEME: {theme}"));
+    }
+    fields
+}
+
+/// The file's directory part for the panel header: its parent relative to one
+/// of `bases` (with a trailing slash), else the home-shortened parent. Empty
+/// when the file sits at a base root or has no parent.
+pub(super) fn header_dir(path: Option<&Path>, bases: &[&Path], home: Option<&str>) -> String {
+    let Some(parent) = path.and_then(Path::parent) else {
+        return String::new();
+    };
+    for base in bases {
+        if let Ok(rel) = parent.strip_prefix(base) {
+            let rel = rel.to_string_lossy();
+            return if rel.is_empty() {
+                String::new()
+            } else {
+                format!("{rel}/")
+            };
+        }
+    }
+    let parent = parent.to_string_lossy();
+    if parent.is_empty() {
+        return String::new();
+    }
+    let parent = tilde(&parent, home);
+    if parent == "/" {
+        "/".into()
+    } else {
+        format!("{parent}/")
+    }
+}
+
+/// The compact path shown in the status strip: relative to one of `bases`
+/// when the file is under it, else the `~`-shortened path, else the buffer label.
+pub(super) fn compact_path(
+    path: Option<&Path>,
+    label: &str,
+    bases: &[&Path],
+    home: Option<&str>,
+) -> String {
+    let Some(path) = path else {
+        return label.to_string();
+    };
+    for base in bases {
+        if let Ok(rel) = path.strip_prefix(base)
+            && !rel.as_os_str().is_empty()
+        {
+            return rel.to_string_lossy().into_owned();
+        }
+    }
+    tilde(&path.to_string_lossy(), home)
+}
+
+/// The one-line notepad-like explainer, shortened to fit `avail` pixels. The
+/// command names are the real ones from the shipped command table.
+pub(super) fn notepad_explainer(avail: i32, mut measure: impl FnMut(&str) -> i32) -> &'static str {
+    const VARIANTS: [&str; 3] = [
+        "Notepad-like mode is selection-based and typing replaces the selection — Alt+X then set_mode_to_notepad_like / set_mode_to_original to switch modes.",
+        "Notepad-like: selection-based, typing replaces it — Alt+X then set_mode_to_original to switch.",
+        "Selection-based: typing replaces it — Alt+X set_mode_to_original.",
+    ];
+    for text in VARIANTS {
+        if measure(text) <= avail {
+            return text;
+        }
+    }
+    VARIANTS[VARIANTS.len() - 1]
+}
+
 /// `n` followed by `word`, pluralised with a trailing S.
 fn plural(word: &str, n: usize) -> String {
     format!("{n} {word}{}", if n == 1 { "" } else { "S" })
@@ -203,20 +306,33 @@ fn mood_in_bar(r: &mut Renderer, bar: Rect, x: i32, label: &str, kind: Mood) -> 
     chrome::mood_pill(r, x, y, label, kind, true)
 }
 
-/// The dotted breadcrumb trail: two dots joined by dotted connectors. Returns the x after it.
-fn trail(r: &mut Renderer, bar: Rect, mut x: i32, palette: &Palette) -> i32 {
-    let cy = bar.y + bar.h / 2;
-    let dot = palette.comment;
-    let line = chrome::alpha(palette.comment, 0.75);
-    for _ in 0..2 {
-        chrome::round_rect(r, Rect::new(x, cy - 2, 4, 4), 2, dot);
-        x += 4 + 4;
-        for k in (0..10).step_by(4) {
-            r.rect(Rect::new(x + k, cy, (10 - k).min(2), 1), line);
-        }
-        x += 10 + 4;
+/// Width of the small mood pill `mood_in_bar` draws for `label`/`kind`.
+fn mood_width(r: &mut Renderer, label: &str, kind: Mood) -> i32 {
+    let text = if label.is_empty() {
+        kind.label()
+    } else {
+        label
     }
-    x
+    .to_uppercase();
+    5 + crate::faces::SMALL_PX + 5 + r.measure(&text, true) + 9
+}
+
+/// The panel header's status dot: an 8 px accent circle with a soft halo when
+/// the pane is active, a muted dot otherwise. Returns the dot's width.
+fn status_dot(r: &mut Renderer, bar: Rect, x: i32, active: bool, palette: &Palette) -> i32 {
+    let cy = bar.y + bar.h / 2;
+    if active {
+        chrome::round_rect(
+            r,
+            Rect::new(x - 3, cy - 7, 14, 14),
+            7,
+            chrome::alpha(palette.pop, 0.18),
+        );
+        chrome::round_rect(r, Rect::new(x, cy - 4, 8, 8), 4, palette.pop);
+    } else {
+        chrome::round_rect(r, Rect::new(x, cy - 4, 8, 8), 4, palette.comment);
+    }
+    8
 }
 
 #[derive(Clone, Copy)]
@@ -266,6 +382,17 @@ impl ViewContext<'_> {
 
     fn branch(&self) -> Option<(String, usize, usize)> {
         self.git.and_then(|g| g.branch_state())
+    }
+
+    /// Directories the compact path and header directory are taken relative to:
+    /// the project root (when a project is loaded) and the working directory.
+    fn path_bases(&self) -> Vec<&Path> {
+        let mut bases = vec![];
+        if let Some(project) = &self.build.project {
+            bases.push(project.root.as_path());
+        }
+        bases.push(self.build.directory.as_path());
+        bases
     }
 
     pub(super) fn draw_title_strip(&self, r: &mut Renderer, strip: Rect, palette: &Palette) {
@@ -359,7 +486,8 @@ impl ViewContext<'_> {
         }
     }
 
-    /// The panel's header: file pill, dotted breadcrumb trail, flags, kind and line endings.
+    /// The panel's header: status dot, directory and file name, MOD badge,
+    /// language and line ending, and the panel chip (`PANEL n · ACTIVE`).
     pub(super) fn draw_file_bar(
         &self,
         r: &mut Renderer,
@@ -387,37 +515,71 @@ impl ViewContext<'_> {
         let saved = r.clip;
         r.clip = bar.intersect(saved);
 
-        let mut right = bar.x + bar.w - pad;
-        if file.doc.buffer.is_dirty() {
-            let (tag_y, _) = pill_center(r, bar, "MOD");
-            let (w, _) = chrome::tag_size(r, "MOD", chrome::PILL);
-            right -= w;
-            outline_pill(r, right, tag_y, "MOD", palette.hover, panel, palette.accent);
-            right -= gap;
-        }
-
         let terminal = self.agents.session(pane);
         let agent = terminal.is_some();
         let name = terminal.map_or(file.label.as_str(), |t| t.name.as_str());
         let path = file.doc.path();
+        let agent_label = agent.then(|| format!("agent · {name}"));
+        let mood = agent.then(|| {
+            if active {
+                Mood::Listening
+            } else if self.agents.follow
+                || self.agents.activity.is_some()
+                || self.replay.is_some()
+                || terminal.is_some_and(|t| t.status.is_none())
+            {
+                Mood::Thinking
+            } else {
+                Mood::Idle
+            }
+        });
+
+        // Right: the panel chip, then FOLLOWING / language and line ending.
+        let mut right = bar.x + bar.w - pad;
+        let chip = panel_chip(pane, active);
+        let chip_w = if active {
+            chrome::tag_size(r, &chip, chrome::FILLED | chrome::PILL).0
+        } else {
+            r.measure(&chip, true)
+        };
+        // In a narrow agent pane the agent pill and mood state pill win over the chip.
+        let show_chip = match (&agent_label, mood) {
+            (Some(label), Some(mood)) => {
+                let agent_w = chrome::tag_size(r, label, chrome::FILLED | chrome::PILL).0;
+                let needed = 8 + gap + agent_w + gap + mood_width(r, "", mood) + gap;
+                bar.w - 2 * pad >= needed + chip_w
+            }
+            _ => true,
+        };
+        if show_chip {
+            let (tag_y, _) = pill_center(r, bar, &chip);
+            if active {
+                right = (right - chip_w).max(bar.x + pad);
+                chrome::tag(
+                    r,
+                    right,
+                    tag_y,
+                    &chip,
+                    chrome::alpha(palette.pop, 0.14),
+                    palette.pop,
+                    chrome::FILLED | chrome::PILL,
+                );
+            } else {
+                right = (right - chip_w).max(bar.x + pad);
+                text_in_bar(r, bar, right, &chip, palette.comment);
+            }
+            right -= gap;
+        }
 
         let mut parts = vec![];
         if self.agents.follow && active {
             parts.push("FOLLOWING".to_string());
         }
         if !agent {
-            if let Some(kind) = path.and_then(file_kind) {
-                parts.push(kind);
-            }
+            let kind = path.and_then(file_kind).unwrap_or_else(|| "Text".into());
+            parts.push(kind);
             let b = &file.doc.buffer;
-            parts.push(
-                match file.endings.unwrap_or_else(|| b.detect_endings()) {
-                    Endings::Lf => "LF",
-                    Endings::Crlf => "CRLF",
-                    Endings::Binary => "BIN",
-                }
-                .into(),
-            );
+            parts.push(endings_label(file.endings.unwrap_or_else(|| b.detect_endings())).into());
         }
         if !parts.is_empty() {
             let label = parts.join("   ·   ");
@@ -428,10 +590,12 @@ impl ViewContext<'_> {
             }
         }
 
+        // Left stays clear of the right side.
         r.clip = Rect::new(bar.x, bar.y, (right - bar.x).max(0), bar.h).intersect(saved);
         let mut x = bar.x + pad;
+        x += status_dot(r, bar, x, active, palette) + gap;
         if agent {
-            // Agent pane: agent pill + mood state pill.
+            // Agent pane: `agent · <name>` pill + mood state pill.
             let label = format!("agent · {name}");
             let (tag_y, _) = pill_center(r, bar, &label);
             let pill = if active {
@@ -448,56 +612,81 @@ impl ViewContext<'_> {
                 outline_pill(r, x, tag_y, &label, palette.hover, panel, palette.ink2)
             };
             x = pill.x + pill.w + gap;
-            let mood = if active {
-                Mood::Listening
-            } else if self.agents.follow
-                || self.agents.activity.is_some()
-                || self.replay.is_some()
-                || terminal.is_some_and(|t| t.status.is_none())
+            if let Some(mood) = mood
+                && x + mood_width(r, "", mood) <= right
             {
-                Mood::Thinking
-            } else {
-                Mood::Idle
-            };
-            let _ = mood_in_bar(r, bar, x, "", mood);
+                let _ = mood_in_bar(r, bar, x, "", mood);
+            }
         } else {
-            let (tag_y, _) = pill_center(r, bar, &file.label);
-            let pill = if active {
-                chrome::tag(
-                    r,
-                    x,
-                    tag_y,
-                    &file.label,
-                    chrome::alpha(palette.pop, 0.14),
-                    palette.pop,
-                    chrome::FILLED | chrome::PILL,
-                )
+            let bases = self.path_bases();
+            let home = std::env::var("HOME").ok();
+            let dir = header_dir(path, &bases, home.as_deref());
+            let dirty = file.doc.buffer.is_dirty();
+            let mod_pill = chrome::tag_size(r, "MOD", chrome::PILL);
+            let mod_reserve = if dirty { mod_pill.0 + 6 } else { 0 };
+            let avail = (right - x).max(0);
+            let dir_w = if dir.is_empty() {
+                0
             } else {
-                outline_pill(r, x, tag_y, &file.label, palette.hover, panel, palette.ink2)
+                r.measure(&dir, true)
             };
-            x = pill.x + pill.w + gap;
-            if let Some(parent) = path
-                .filter(|p| p.file_name().and_then(|n| n.to_str()) == Some(name))
-                .and_then(|p| p.parent()?.file_name()?.to_str())
-                && x + 44 + r.measure(parent, true) <= right
-            {
-                x = trail(r, bar, x, palette);
-                text_in_bar(r, bar, x, parent, palette.comment);
+            let name_w = r.measure(name, true);
+            if !dir.is_empty() && dir_w + name_w + mod_reserve <= avail {
+                text_in_bar(r, bar, x, &dir, palette.comment);
+                x += dir_w;
+            }
+            let text_right = (right - if dirty { mod_pill.0 + 6 } else { 0 }).max(x);
+            let name_clip = Rect::new(x, bar.y, (text_right - x).max(0), bar.h);
+            let left_saved = r.clip;
+            r.clip = name_clip.intersect(left_saved);
+            let end = text_in_bar(
+                r,
+                bar,
+                x,
+                name,
+                if active { palette.ink } else { palette.ink2 },
+            );
+            r.clip = left_saved;
+            if dirty {
+                let pill_x = end + 6;
+                if pill_x + mod_pill.0 <= right {
+                    let (mod_y, _) = pill_center(r, bar, "MOD");
+                    outline_pill(
+                        r,
+                        pill_x,
+                        mod_y,
+                        "MOD",
+                        palette.hover,
+                        panel,
+                        palette.accent,
+                    );
+                } else if right - end >= 8 {
+                    chrome::round_rect(
+                        r,
+                        Rect::new(right - 7, bar.y + (bar.h - 6) / 2, 6, 6),
+                        3,
+                        palette.accent,
+                    );
+                }
             }
         }
         r.clip = saved;
     }
 
-    /// The panel's status bar: mode/branch pills, saved/error pills and the position readout.
+    /// The panel's status bar: mode/branch pills, compact path and position on
+    /// the left; tab width, line ending, language, THEME and the Saved/error
+    /// pills on the right.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn draw_status_bar(
         &self,
         r: &mut Renderer,
+        pane: usize,
         bar: Rect,
         active: bool,
         follow: Option<&str>,
-        (lines, row, col): (usize, usize, usize),
+        (_, row, col): (usize, usize, usize),
         dirty: bool,
+        theme_name: Option<&str>,
         palette: &Palette,
     ) {
         if !self.framed() {
@@ -512,14 +701,16 @@ impl ViewContext<'_> {
         let pad = self.inset();
         let gap = 8;
         let mut x = bar.x + pad;
-        let mut max_x = bar.x + bar.w;
 
-        let mode = if self.session.notepad {
-            "NOTEPAD"
+        let notepad = self.session.notepad;
+        let mode = if notepad { "NOTEPAD-LIKE" } else { "5ED" };
+        let mood = if notepad {
+            if active { Mood::Listening } else { Mood::Idle }
+        } else if active {
+            Mood::Saved
         } else {
-            "5ED"
+            Mood::Idle
         };
-        let mood = if active { Mood::Saved } else { Mood::Idle };
         x += mood_in_bar(r, bar, x, mode, mood) + gap;
 
         if let Some((branch, ahead, behind)) = self.branch() {
@@ -549,13 +740,28 @@ impl ViewContext<'_> {
             ) + gap;
         }
 
-        let position = format!(
-            "Ln {} · Col {} · {}",
-            row + 1,
-            col + 1,
-            plural_soft("line", lines)
-        );
-        max_x = right_text(r, bar, pad, x, max_x, &position, palette.ink2);
+        let file = &self.files[self.panes[pane].file];
+        let right_edge = bar.x + bar.w - pad;
+        let position = format!("Ln {}, Col {}", row + 1, col + 1);
+        let position_w = r.measure(&position, true);
+        let bases = self.path_bases();
+        let home = std::env::var("HOME").ok();
+        let path = compact_path(file.doc.path(), &file.label, &bases, home.as_deref());
+        let path_w = r.measure(&path, true);
+        let path_room = right_edge - position_w - gap - x;
+        if path_room >= 40 {
+            let path_clip = Rect::new(x, bar.y, path_w.min(path_room).max(0), bar.h);
+            let left_saved = r.clip;
+            r.clip = path_clip.intersect(left_saved);
+            text_in_bar(r, bar, x, &path, palette.ink2);
+            r.clip = left_saved;
+            x += path_w.min(path_room) + gap;
+        }
+        if x + position_w <= right_edge {
+            x = text_in_bar(r, bar, x, &position, palette.ink) + gap;
+        }
+
+        let mut max_x = bar.x + bar.w;
         let errors = self.build_errors();
         if errors > 0 {
             max_x = right_spill(
@@ -572,7 +778,7 @@ impl ViewContext<'_> {
             );
         }
         if active && !dirty {
-            right_spill(
+            max_x = right_spill(
                 r,
                 bar,
                 pad,
@@ -584,6 +790,18 @@ impl ViewContext<'_> {
                 0.10,
                 0.22,
             );
+        }
+        let endings = file
+            .endings
+            .unwrap_or_else(|| file.doc.buffer.detect_endings());
+        let kind = file
+            .doc
+            .path()
+            .and_then(file_kind)
+            .unwrap_or_else(|| "Text".into());
+        let fields = status_fields(self.view.tab, endings, &kind, theme_name);
+        for field in fields.iter().rev() {
+            max_x = right_text(r, bar, pad, x, max_x, field, palette.ink2);
         }
         r.clip = saved;
     }

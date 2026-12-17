@@ -75,6 +75,81 @@ fn deck_labels() {
         crate::chrome::keycap("K", fiveed_config::CONTROL | fiveed_config::SHIFT),
         "CTRL SHIFT K"
     );
+    assert_eq!(crate::deck::endings_label(Endings::Lf), "LF");
+    assert_eq!(crate::deck::endings_label(Endings::Crlf), "CRLF");
+    assert_eq!(crate::deck::endings_label(Endings::Binary), "BIN");
+    assert_eq!(crate::deck::panel_chip(0, true), "PANEL 1 · ACTIVE");
+    assert_eq!(crate::deck::panel_chip(1, false), "PANEL 2");
+    assert_eq!(
+        crate::deck::status_fields(4, Endings::Lf, "Rust", Some("theme-command-deck")),
+        [
+            "SPACES: 4".to_owned(),
+            "LF".to_owned(),
+            "Rust".to_owned(),
+            "THEME: theme-command-deck".to_owned(),
+        ]
+    );
+    assert_eq!(
+        crate::deck::status_fields(2, Endings::Crlf, "Text", None),
+        ["SPACES: 2".to_owned(), "CRLF".to_owned(), "Text".to_owned()]
+    );
+    let bases = [Path::new("/work")];
+    assert_eq!(
+        crate::deck::compact_path(Some(Path::new("/work/src/a.rs")), "a.rs", &bases, None),
+        "src/a.rs"
+    );
+    assert_eq!(
+        crate::deck::compact_path(Some(Path::new("/work/a.txt")), "a.txt", &bases, None),
+        "a.txt"
+    );
+    assert_eq!(
+        crate::deck::compact_path(None, "*scratch*", &bases, None),
+        "*scratch*"
+    );
+    assert_eq!(
+        crate::deck::compact_path(
+            Some(Path::new("/home/a/x/f.rs")),
+            "f.rs",
+            &bases,
+            Some("/home/a")
+        ),
+        "~/x/f.rs"
+    );
+    assert_eq!(
+        crate::deck::header_dir(Some(Path::new("/work/src/git/a.cpp")), &bases, None),
+        "src/git/"
+    );
+    assert_eq!(
+        crate::deck::header_dir(Some(Path::new("/work/a.txt")), &bases, None),
+        ""
+    );
+    assert_eq!(crate::deck::header_dir(None, &bases, None), "");
+    assert_eq!(
+        crate::deck::header_dir(Some(Path::new("/home/a/x/f.rs")), &bases, Some("/home/a")),
+        "~/x/"
+    );
+}
+
+#[test]
+fn notepad_explainer_uses_real_commands_and_fits() {
+    for name in ["set_mode_to_notepad_like", "set_mode_to_original"] {
+        assert!(
+            fiveed_config::command(name).is_some(),
+            "{name} is a real command"
+        );
+    }
+    let width = |s: &str| s.chars().count() as i32 * 6;
+    let long = crate::deck::notepad_explainer(10_000, width);
+    assert!(long.contains("selection-based"));
+    assert!(long.contains("typing replaces the selection"));
+    assert!(long.contains("Alt+X"));
+    assert!(long.contains("set_mode_to_notepad_like"));
+    assert!(long.contains("set_mode_to_original"));
+    let short = crate::deck::notepad_explainer(400, width);
+    assert!(short.len() < long.len());
+    assert!(short.contains("Alt+X"));
+    assert!(short.contains("set_mode_to_original"));
+    assert!(width(short) <= 400);
 }
 
 #[test]

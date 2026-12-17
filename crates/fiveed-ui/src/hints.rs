@@ -9,6 +9,11 @@ use fiveed_render::{Rect, Renderer};
 type KeyHints<'a> = (Vec<(String, &'static str, bool)>, Option<&'a str>);
 
 impl Editor {
+    /// Whether the active pane shows the build output (`*compilation*`) buffer.
+    fn build_panel_focused(&self) -> bool {
+        self.build.output == Some(self.panes[self.active].file)
+    }
+
     /// (keycap, label, right side) for the focused pane. Commands with no key are left out.
     pub(super) fn key_hints(&self) -> KeyHints<'_> {
         match self.focus() {
@@ -84,8 +89,28 @@ impl Editor {
                     (AgentCopyScreen, "COPY SCREEN"),
                     (AgentPaste, "PASTE"),
                 ],
-                &[(AgentClose, "CLOSE")],
+                &[(AgentOpen, "AGENT"), (AgentClose, "CLOSE")],
                 Some("KEYS GO TO THE AGENT"),
+            )
+        } else if self.build_panel_focused() {
+            (
+                if self.file().code {
+                    "keys_code"
+                } else {
+                    "keys_file"
+                },
+                &[
+                    (BuildInBuildPanel, "BUILD AGAIN"),
+                    (GotoNextJump, "NEXT ERROR"),
+                    (GotoPrevJump, "PREV ERROR"),
+                    (JumpToLastPoint, "JUMP BACK"),
+                    (ChangeActivePanel, "NEXT PANEL"),
+                ],
+                &[
+                    (CommandLister, "COMMANDS"),
+                    (CloseBuildPanel, "CLOSE PANEL"),
+                ],
+                None,
             )
         } else if self.session.notepad {
             (

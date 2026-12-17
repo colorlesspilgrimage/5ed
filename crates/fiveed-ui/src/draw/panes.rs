@@ -45,7 +45,15 @@ pub(super) fn draw(
     let x = area.x;
     let width = area.w;
     let top = area.y;
-    let bottom = top + area.h - metrics::STATUS_BAR_H;
+    // Notepad-like editor panes reserve a one-line explainer strip above the status bar.
+    let notepad_strip = deck && ctx.session.notepad && ctx.agents.session(i).is_none();
+    let bottom = top + area.h
+        - metrics::STATUS_BAR_H
+        - if notepad_strip {
+            metrics::NOTEPAD_STRIP_H
+        } else {
+            0
+        };
     let content_y = top + pane.inset() + if active { query_height } else { 0 };
     let rows = ((bottom - content_y) / r.height).max(1) as usize;
     if width < 4 || bottom <= content_y {
@@ -285,18 +293,23 @@ pub(super) fn draw(
     for (visible, &(n, k, vrow)) in visual.iter().enumerate() {
         let y = content_y + visible as i32 * r.height;
         if ctx.view.numbers && k == 0 {
+            let current = n == row && active;
             let number = (n + 1).to_string();
             r.text(
                 x + offset - 17 - number.len() as i32 * r.cell,
                 y,
                 &number,
-                if n == row && active { accent } else { dim },
+                if current { pop } else { dim },
                 false,
             );
             r.rect(
                 Rect::new(x + offset - 10, y, 1, r.height),
-                if n == row && active { accent } else { margin },
+                if current { pop } else { margin },
             );
+            if current {
+                // The active pane's gutter marker: a 4 px mint bar left of the cursor line number.
+                r.rect(Rect::new(x + 2, y, 4, r.height), pop);
+            }
         }
         if let Some(severity) = markers[visible] {
             let color = match severity {
