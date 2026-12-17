@@ -95,9 +95,6 @@ pub(super) fn draw_deck_bars(
             }
             let activity = ctx.agents.activity.as_ref().filter(|_| Some(i) == follow);
             let dirty = ctx.files[ctx.panes[i].file].doc.buffer.is_dirty();
-            // The current theme name lives on `Editor::themes.current`, which
-            // ViewContext does not carry; the THEME field appears once the
-            // merger passes it in (see the stream summary).
             ctx.draw_status_bar(
                 r,
                 i,
@@ -111,7 +108,7 @@ pub(super) fn draw_deck_bars(
                 activity.map(|(name, _)| name.as_str()),
                 position,
                 dirty,
-                None,
+                Some(ctx.theme_name),
                 palette,
             );
         }
