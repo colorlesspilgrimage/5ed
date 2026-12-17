@@ -83,3 +83,46 @@ fn key_hints_follow_the_focused_git_panel() {
     assert!(!git_focused(&e));
     assert_eq!(key_hints(&e), editor_hints);
 }
+
+#[test]
+fn key_hints_follow_the_build_panel() {
+    let mut e = editor(b"");
+    let out = add_output_file(&mut e, "*compilation*", b"a.cpp:1:1: error: bad\n");
+    e.build.output = Some(out);
+    e.panes[e.active].file = out;
+    assert_eq!(
+        key_hints(&e),
+        (
+            vec![
+                hint("ALT M", "BUILD AGAIN", false),
+                hint("ALT N", "NEXT ERROR", false),
+                hint("ALT SHIFT N", "PREV ERROR", false),
+                hint("CTRL P", "JUMP BACK", false),
+                hint("CTRL ,", "NEXT PANEL", false),
+                hint("ALT X", "COMMANDS", true),
+                hint("ALT ,", "CLOSE PANEL", true),
+            ],
+            None
+        )
+    );
+}
+
+#[test]
+fn agent_pane_hints_show_open_and_close() {
+    let keys = Config::parse(include_str!("../../../../ship_files/bindings.5ed")).unwrap();
+    let (bindings, errors) = Bindings::load(&keys);
+    assert!(errors.is_empty());
+    let cfg =
+        Config::parse(r#"agents={.one={.command="/bin/sh",.args={"-c","echo one; exec cat"}}};"#)
+            .unwrap();
+    let mut e = Editor::new(&cfg, bindings, Config::default(), "");
+    e.open_agent(0).unwrap();
+    let (hints, note) = key_hints(&e);
+    assert_eq!(note.as_deref(), Some("KEYS GO TO THE AGENT"));
+    assert!(hints.contains(&hint("ALT A", "AGENT", true)));
+    assert!(hints.contains(&hint("CTRL SHIFT W", "CLOSE", true)));
+    e.run(AgentClose).unwrap();
+    let (hints, note) = key_hints(&e);
+    assert_eq!(note, None);
+    assert!(!hints.iter().any(|h| h.1 == "AGENT" && h.2));
+}

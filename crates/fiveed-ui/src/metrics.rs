@@ -47,6 +47,8 @@ pub(super) const STATUS_POSITION_OFFSET: i32 = 175;
 /// Height of the key-hint/message row under the panels, with the bottom band
 /// left free for the theme shader's equalizer.
 pub(super) const HINT_BAR_H: i32 = 62;
+/// Height of the notepad-like explainer strip above a pane's status bar.
+pub(super) const NOTEPAD_STRIP_H: i32 = 26;
 pub(super) const FOOTER_H: i32 = HINT_BAR_H;
 pub(super) const HINT_WAVE_H: i32 = 20;
 pub(super) const HINT_TEXT_Y: i32 = 10;

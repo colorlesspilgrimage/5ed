@@ -1,6 +1,7 @@
 //! Title strip, Command Deck file/status bars and the footer.
 use super::super::*;
 use super::Bar;
+use crate::chrome;
 use crate::palette::Palette;
 use fiveed_render::{Rect, Renderer};
 
@@ -80,11 +81,26 @@ pub(super) fn draw_deck_bars(
                 palette,
             );
         }
+        if active {
+            // The active pane's 2 px mint top rule, clipped to the card's rounded
+            // top so the corners stay curved. The rim is painted over the outer pixel.
+            let saved = r.clip;
+            r.clip = Rect::new(area.x, area.y + 1, area.w, 2).intersect(saved);
+            chrome::round_rect(r, area, metrics::PANE_RADIUS, palette.pop);
+            r.clip = saved;
+        }
         if let Some(position) = position {
+            if ctx.session.notepad {
+                draw_notepad_strip(ctx, r, area, palette);
+            }
             let activity = ctx.agents.activity.as_ref().filter(|_| Some(i) == follow);
             let dirty = ctx.files[ctx.panes[i].file].doc.buffer.is_dirty();
+            // The current theme name lives on `Editor::themes.current`, which
+            // ViewContext does not carry; the THEME field appears once the
+            // merger passes it in (see the stream summary).
             ctx.draw_status_bar(
                 r,
+                i,
                 Rect::new(
                     area.x,
                     area.y + area.h - metrics::STATUS_BAR_H,
@@ -95,8 +111,68 @@ pub(super) fn draw_deck_bars(
                 activity.map(|(name, _)| name.as_str()),
                 position,
                 dirty,
+                None,
                 palette,
             );
+        }
+    }
+}
+
+/// The one-line notepad-like explainer above a pane's status strip: a lavender
+/// dot, the selection-based editing note and the real command names in lavender.
+fn draw_notepad_strip(ctx: &ViewContext, r: &mut Renderer, area: Rect, palette: &Palette) {
+    let strip = Rect::new(
+        area.x,
+        area.y + area.h - metrics::STATUS_BAR_H - metrics::NOTEPAD_STRIP_H,
+        area.w,
+        metrics::NOTEPAD_STRIP_H,
+    );
+    let saved = r.clip;
+    r.clip = strip.intersect(saved);
+    r.rect(strip, chrome::alpha(palette.keyword, 0.05));
+    r.rect(
+        Rect::new(strip.x, strip.y, strip.w, metrics::HAIRLINE_H),
+        palette.margin,
+    );
+    let pad = ctx.style(
+        "bar_text_inset",
+        metrics::BAR_TEXT_INSET_DEFAULT,
+        metrics::TEXT_INSET_MAX,
+    ) as i32;
+    let cy = strip.y + strip.h / 2;
+    chrome::round_rect(
+        r,
+        Rect::new(strip.x + pad, cy - 4, 8, 8),
+        4,
+        palette.keyword,
+    );
+    let x = strip.x + pad + 8 + 8;
+    let avail = (strip.x + strip.w - pad - x).max(0);
+    let text = crate::deck::notepad_explainer(avail, |s| r.measure(s, true));
+    draw_notepad_text(r, strip, x, text, palette);
+    r.clip = saved;
+}
+
+/// Draw the notepad explainer with the command names in `palette.keyword`.
+fn draw_notepad_text(r: &mut Renderer, strip: Rect, mut x: i32, text: &str, palette: &Palette) {
+    let mut rest = text;
+    loop {
+        let next = ["set_mode_to_notepad_like", "set_mode_to_original"]
+            .iter()
+            .filter_map(|name| rest.find(name).map(|at| (at, *name)))
+            .min_by_key(|&(at, _)| at);
+        match next {
+            Some((at, name)) => {
+                if at > 0 {
+                    x = chrome::text_in_bar(r, strip, x, &rest[..at], palette.ink2);
+                }
+                x = chrome::text_in_bar(r, strip, x, &rest[at..at + name.len()], palette.keyword);
+                rest = &rest[at + name.len()..];
+            }
+            None => {
+                chrome::text_in_bar(r, strip, x, rest, palette.ink2);
+                break;
+            }
         }
     }
 }
