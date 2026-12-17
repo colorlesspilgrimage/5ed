@@ -190,9 +190,10 @@ fn pill(
     rect
 }
 
-/// Shorten `text` with an ellipsis so that it fits in `max_w` logical pixels.
-fn fit_text(r: &mut Renderer, text: &str, max_w: i32) -> String {
-    if r.measure(text, true) <= max_w {
+/// Shorten `text` with an ellipsis so that it fits in `max_w` logical pixels
+/// in the UI (`ui`) or code face.
+fn fit_text(r: &mut Renderer, text: &str, max_w: i32, ui: bool) -> String {
+    if r.measure(text, ui) <= max_w {
         return text.to_string();
     }
     let mut out = String::new();
@@ -200,13 +201,18 @@ fn fit_text(r: &mut Renderer, text: &str, max_w: i32) -> String {
         let mut candidate = out.clone();
         candidate.push(ch);
         candidate.push('…');
-        if r.measure(&candidate, true) > max_w {
+        if r.measure(&candidate, ui) > max_w {
             break;
         }
         out.push(ch);
     }
     out.push('…');
     out
+}
+
+/// The numbered pill title of box `index` (zero-based): `1 · Status`.
+fn box_label(index: usize, title: &str) -> String {
+    format!("{} · {}", index + 1, title)
 }
 
 /// The colour role of one line of a unified diff.
@@ -266,11 +272,48 @@ fn patch_counts(patch: &[u8]) -> (usize, usize) {
     (adds, dels)
 }
 
+/// Count the `@@` hunk headers in a patch.
+fn hunk_count(patch: &[u8]) -> usize {
+    String::from_utf8_lossy(patch)
+        .lines()
+        .filter(|line| line.starts_with("@@"))
+        .count()
+}
+
+/// The one-based `(number, total)` of the hunk line at `index` in the diff
+/// lines, or `None` when that line is not a `@@` header.
+fn hunk_position(lines: &[String], index: usize) -> Option<(usize, usize)> {
+    let line = lines.get(index)?;
+    if !line.starts_with("@@") {
+        return None;
+    }
+    let total = lines.iter().filter(|line| line.starts_with("@@")).count();
+    let number = lines[..=index]
+        .iter()
+        .filter(|line| line.starts_with("@@"))
+        .count();
+    Some((number, total))
+}
+
+/// The footer's right-hand command-log line: the newest result's first line,
+/// else the last panel message. The flag is true for an error.
+fn footer_log_line(last: Option<&super::Entry>, log: &str) -> Option<(String, bool)> {
+    if let Some(entry) = last {
+        let text = entry.text.lines().next().unwrap_or("").trim();
+        if !text.is_empty() {
+            return Some((text.to_string(), !entry.ok));
+        }
+    }
+    let text = log.lines().next().unwrap_or("").trim();
+    (!text.is_empty()).then(|| (text.to_string(), false))
+}
+
 struct DiffMeta {
     side: &'static str,
     subject: String,
     adds: usize,
     dels: usize,
+    hunks: usize,
 }
 
 /// The diff card header: which side, the file or row name, and the line counts.
@@ -306,11 +349,14 @@ fn diff_meta(
             None => String::new(),
         }
     };
-    let (adds, dels) = if staged.is_some() {
-        patch_counts(preview.patch(side_flag))
+    let (adds, dels, hunks) = if staged.is_some() {
+        let patch = preview.patch(side_flag);
+        let (adds, dels) = patch_counts(patch);
+        (adds, dels, hunk_count(patch))
     } else {
         let mut adds = 0;
         let mut dels = 0;
+        let mut hunks = 0;
         for patch in [preview.work.as_slice(), preview.staged.as_slice()] {
             if patch.is_empty() {
                 continue;
@@ -318,14 +364,16 @@ fn diff_meta(
             let (a, d) = patch_counts(patch);
             adds += a;
             dels += d;
+            hunks += hunk_count(patch);
         }
-        (adds, dels)
+        (adds, dels, hunks)
     };
     DiffMeta {
         side,
         subject,
         adds,
         dels,
+        hunks,
     }
 }
 
@@ -381,8 +429,7 @@ impl Panel {
                         let ic = if index == ' ' { dim } else { mint };
                         let wc = match c.status.worktree() {
                             fiveed_git::Stage::Unchanged => dim,
-                            fiveed_git::Stage::Deleted => red,
-                            _ => butter,
+                            _ => red,
                         };
                         (ic, wc)
                     };
@@ -478,7 +525,7 @@ impl Panel {
         }
         let path_w = path_limit - header_x;
         if path_w > 0 {
-            let path = fit_text(r, &self.dir.display().to_string(), path_w);
+            let path = fit_text(r, &self.dir.display().to_string(), path_w, true);
             r.text(header_x, header_text_y, &path, ink2, true);
         }
 
@@ -576,7 +623,7 @@ impl Panel {
             r.clip = layout.card;
             rounded_panel(r, card, metrics::BOX_RADIUS, panel, border);
             let header_y = card.y + BOX_PAD_Y;
-            let label = format!("{} · {}", i + 1, title);
+            let label = box_label(i, title);
             let header = if active {
                 pill(r, card.x + BOX_PAD_X, header_y, &label, panel, mint, mint)
             } else {
@@ -689,17 +736,31 @@ impl Panel {
         let gap_x = 6;
         let plus = format!("+{}", meta.adds);
         let minus = format!("−{}", meta.dels);
+        let hunk_text = (meta.hunks > 0).then(|| {
+            format!(
+                "{} {}",
+                meta.hunks,
+                if meta.hunks == 1 { "hunk" } else { "hunks" }
+            )
+        });
+        let hunk_w = hunk_text.as_ref().map_or(0, |text| r.measure(text, true));
+        let hunk_gap = if hunk_text.is_some() { gap_x } else { 0 };
         let (pw, ph) = chrome::tag_size(r, &plus, chrome::PILL);
         let (mw, _) = chrome::tag_size(r, &minus, chrome::PILL);
         let pills_w = pw + mw + gap_x;
         let text_pad = 2 * (r.ui_height() as f32 * 0.45).round() as i32 + 2;
-        let max_label = (pane.w - 2 * right_pad - pills_w - gap_x - text_pad).max(0);
-        let label = fit_text(r, &label, max_label);
+        let max_label =
+            (pane.w - 2 * right_pad - pills_w - hunk_w - hunk_gap - gap_x - text_pad).max(0);
+        let label = fit_text(r, &label, max_label, true);
         let pill_y = pane.y + (diff_head_h - ph) / 2;
         r.clip = Rect::new(pane.x + 1, pane.y + 1, pane.w - 2, pane.h - 2);
         pill(r, pane.x + right_pad, pill_y, &label, panel, mint, mint);
         let minus_x = pane.x + pane.w - right_pad - mw;
         let plus_x = minus_x - gap_x - pw;
+        if let Some(text) = &hunk_text {
+            let hunk_y = pane.y + (diff_head_h - r.ui_height()) / 2;
+            r.text(plus_x - hunk_gap - hunk_w, hunk_y, text, muted, true);
+        }
         pill(
             r,
             plus_x,
@@ -826,6 +887,21 @@ impl Panel {
                     DiffKind::Other => ink2,
                 };
                 r.text(text_x, yy, line_text, color, false);
+                if kind == DiffKind::Hunk
+                    && let Some((number, total)) = hunk_position(&self.lines, i)
+                {
+                    let badge = format!("Hunk {number}/{total}");
+                    let bw = r.measure(&badge, false);
+                    let bx = body.x + body.w - right_pad - bw;
+                    if bx > text_x {
+                        let clear_x = (bx - 6).max(body.x);
+                        r.rect(
+                            Rect::new(clear_x, yy, body.x + body.w - clear_x, step),
+                            panel,
+                        );
+                        r.text(bx, yy, &badge, muted, false);
+                    }
+                }
             }
         }
 
@@ -836,15 +912,44 @@ impl Panel {
         );
         let running = self.writing.as_ref().map(|t| t.running());
         let status = match running {
-            Some(Some(run)) if self.cancelling => format!("Cancelling {}…", run.command),
-            Some(Some(run)) if run.cancellable => format!("Running {}…   Esc cancel", run.command),
-            Some(Some(run)) => format!("Running {}…", run.command),
-            Some(None) => "Running Git command…".into(),
-            None if self.reading.is_some() => "Reading repository…".into(),
-            None if self.loading.is_some() => "Reading selection…".into(),
-            None => self.log.lines().next().unwrap_or("").into(),
+            Some(Some(run)) if self.cancelling => Some(format!("Cancelling {}…", run.command)),
+            Some(Some(run)) if run.cancellable => {
+                Some(format!("Running {}…   Esc cancel", run.command))
+            }
+            Some(Some(run)) => Some(format!("Running {}…", run.command)),
+            Some(None) => Some("Running Git command…".into()),
+            None if self.reading.is_some() => Some("Reading repository…".into()),
+            None if self.loading.is_some() => Some("Reading selection…".into()),
+            None => None,
         };
-        r.text(layout.content_x, layout.foot + 5, &status, accent, false);
+        let text_y = layout.foot + 5;
+        let left_end = if let Some(status) = &status {
+            r.text(layout.content_x, text_y, status, accent, false)
+        } else {
+            r.text(layout.content_x, text_y, "COMMAND LOG", muted, false)
+        };
+        let left_end = left_end + metrics::PANE_GAP;
+        let avail = content_right - left_end;
+        if avail > 0 {
+            let (line_text, color) = match footer_log_line(self.results.back(), &self.log) {
+                Some((text, true)) => (text, red),
+                Some((text, false)) => (text, ink2),
+                None => ("no commands yet".to_string(), muted),
+            };
+            let prefix = "$ ";
+            let prefix_w = r.measure(prefix, false);
+            let show_prefix = avail > prefix_w + 24;
+            let max_text = if show_prefix { avail - prefix_w } else { avail };
+            let fitted = fit_text(r, &line_text, max_text, false);
+            let width = r.measure(&fitted, false);
+            let total = if show_prefix { prefix_w + width } else { width };
+            let x = content_right - total;
+            if show_prefix {
+                r.text(x, text_y, prefix, accent, false);
+            }
+            let tx = x + if show_prefix { prefix_w } else { 0 };
+            r.text(tx, text_y, &fitted, color, false);
+        }
         if let Some(q) = &self.prompt {
             let title = q.title();
             let rows = match &q.kind {
@@ -904,7 +1009,11 @@ impl Panel {
 
 #[cfg(test)]
 mod tests {
-    use super::{BoxGeom, DiffKind, Geometry, Layout, Panel, diff_line_kind, patch_counts};
+    use super::{
+        BoxGeom, DiffKind, Geometry, Layout, Panel, box_label, diff_line_kind, footer_log_line,
+        hunk_count, hunk_position, patch_counts,
+    };
+    use crate::git::Entry;
     use crate::metrics;
     use fiveed_render::Rect;
     use std::path::PathBuf;
@@ -1002,5 +1111,74 @@ mod tests {
     fn patch_counts_ignore_file_headers() {
         let patch = b"diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1 +1,2 @@\n-old\n+new\n+more\n";
         assert_eq!(patch_counts(patch), (2, 1));
+    }
+
+    #[test]
+    fn box_headers_are_numbered_one_to_five() {
+        let labels: Vec<String> = fiveed_git::TABS
+            .iter()
+            .enumerate()
+            .map(|(i, lists)| box_label(i, lists[0].title()))
+            .collect();
+        assert_eq!(
+            labels,
+            [
+                "1 · Status",
+                "2 · Files",
+                "3 · Branches",
+                "4 · Commits",
+                "5 · Stash"
+            ]
+        );
+    }
+
+    #[test]
+    fn hunks_are_counted_and_numbered_in_order() {
+        let patch =
+            b"diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1 +1 @@\n-a\n+b\n@@ -8,2 +8,3 @@\n c\n+d\n";
+        assert_eq!(hunk_count(patch), 2);
+        assert_eq!(hunk_count(b""), 0);
+        let lines: Vec<String> = [
+            "diff --git a/a b/a",
+            "@@ -1 +1 @@",
+            "+b",
+            "STAGED",
+            "@@ -8,2 +8,3 @@",
+            "+d",
+        ]
+        .iter()
+        .map(|line| (*line).to_string())
+        .collect();
+        assert_eq!(hunk_position(&lines, 0), None);
+        assert_eq!(hunk_position(&lines, 1), Some((1, 2)));
+        assert_eq!(hunk_position(&lines, 2), None);
+        assert_eq!(hunk_position(&lines, 3), None);
+        assert_eq!(hunk_position(&lines, 4), Some((2, 2)));
+        assert_eq!(hunk_position(&lines, 99), None);
+    }
+
+    #[test]
+    fn footer_log_line_prefers_the_newest_result() {
+        let ok = Entry {
+            ok: true,
+            text: "git add  a.txt\nsecond line".into(),
+        };
+        assert_eq!(
+            footer_log_line(Some(&ok), "older"),
+            Some(("git add  a.txt".into(), false))
+        );
+        let err = Entry {
+            ok: false,
+            text: "git push: denied".into(),
+        };
+        assert_eq!(
+            footer_log_line(Some(&err), ""),
+            Some(("git push: denied".into(), true))
+        );
+        assert_eq!(
+            footer_log_line(None, "Reading failed\nmore"),
+            Some(("Reading failed".into(), false))
+        );
+        assert_eq!(footer_log_line(None, ""), None);
     }
 }
