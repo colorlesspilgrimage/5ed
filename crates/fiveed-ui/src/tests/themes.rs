@@ -199,6 +199,81 @@ fn cursor_glides_from_drawn_place_and_stops() {
 }
 
 #[test]
+fn theme_preview_lookup_swatches_and_sample_colors() {
+    use crate::menus::{
+        SAMPLE_LINES, SampleInk, display_theme_name, hex, preview_swatches, sample_color,
+    };
+    let mut e = editor(b"");
+    e.load_themes(&fiveed_config::Paths(vec![
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ship_files"),
+    ]));
+    let deck = e
+        .themes
+        .palette_for("theme-command-deck")
+        .expect("default theme palette");
+    let swatches = preview_swatches(&deck);
+    assert_eq!(
+        swatches,
+        [
+            ("ground", 0xff0a0b0d),
+            ("raised", 0xff1b1e24),
+            ("border", 0xff3a3d43),
+            ("muted", 0xff666c77),
+            ("mid", 0xffa2a8b3),
+            ("ink", 0xffeaeef3),
+        ]
+    );
+    assert_eq!(hex(swatches[0].1), "#0a0b0d");
+    assert_eq!(hex(swatches[2].1), "#3a3d43");
+    assert_eq!(hex(swatches[5].1), "#eaeef3");
+    let navy = e.themes.palette_for("theme-navy").expect("navy palette");
+    assert_eq!(navy.back, 0xff0b1025);
+    assert_eq!(preview_swatches(&navy)[2], ("border", 0xff292d4e));
+    assert!(e.themes.palette_for("theme-missing").is_none());
+    assert_eq!(sample_color(&deck, SampleInk::Ink), deck.ink);
+    assert_eq!(sample_color(&deck, SampleInk::Comment), deck.comment);
+    assert_eq!(sample_color(&deck, SampleInk::Keyword), deck.keyword);
+    assert_eq!(sample_color(&deck, SampleInk::Preproc), deck.preproc);
+    assert_eq!(sample_color(&deck, SampleInk::Str), deck.str_constant);
+    assert_eq!(sample_color(&deck, SampleInk::Int), deck.int_constant);
+    assert_eq!(sample_color(&deck, SampleInk::Pop), deck.pop);
+    assert_eq!(display_theme_name("theme-navy"), "navy");
+    assert_eq!(display_theme_name("navy"), "navy");
+    assert!((6..=10).contains(&SAMPLE_LINES.len()));
+    assert!(SAMPLE_LINES.iter().all(|line| !line.is_empty()));
+}
+
+#[test]
+fn theme_lister_rows_carry_swatches_and_current_badge() {
+    use crate::menus::{hex, preview_swatches};
+    let mut e = editor(b"");
+    e.load_themes(&fiveed_config::Paths(vec![
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ship_files"),
+    ]));
+    e.run(ThemeLister).unwrap();
+    let q = e.query.as_ref().unwrap();
+    let menu = e.menu(q).unwrap();
+    assert!(menu.swatches);
+    let current = menu
+        .rows
+        .iter()
+        .find(|r| r.text == "theme-command-deck")
+        .unwrap();
+    assert!(current.current);
+    assert_eq!(menus::row_badge(current), "CURRENT");
+    assert_eq!(current.swatches.len(), 6);
+    let navy = menu.rows.iter().find(|r| r.text == "theme-navy").unwrap();
+    assert!(!navy.current);
+    assert_eq!(menus::row_badge(navy), "");
+    let p = e
+        .themes
+        .palette_for(&navy.text)
+        .expect("selected theme palette");
+    assert_eq!(p.back, 0xff0b1025);
+    assert_eq!(hex(preview_swatches(&p)[0].1), "#0b1025");
+}
+
+#[test]
 fn window_chrome_follows_the_theme() {
     let mut e = editor(b"");
     assert!(!e.window_chrome().framed);
