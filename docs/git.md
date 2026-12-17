@@ -8,7 +8,7 @@ The panel shows the repository, stages and unstages files, discards changes, com
 
 ## Open and close
 
-- `Alt+G` opens the panel for the repository of the file you are editing. With no file, it uses the project directory. The panel takes most of the width of the window.
+- `Alt+G` opens the panel for the repository of the file you are editing. With no file, it uses the project directory. With the framed chrome (`style_workspace_chrome = 2`, the default) the panel fills the work area like a pane, so nothing shows beneath it; other themes draw it at `git_panel_width_percent` of the window.
 - `Alt+G` in the panel closes it. So does `q`.
 - Not in a repository: the panel says so and shows the error from `git`.
 - The panel reads the repository again each time you come back to it from another panel, so a commit made in a terminal shows up. `R` reads it again at any time.

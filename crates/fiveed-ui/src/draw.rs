@@ -83,6 +83,8 @@ impl Editor {
         if start_screen {
             self.prepare_start();
         }
+        // The framed git panel owns the whole work area: panes are not drawn under it.
+        let git_surface = deck && !start_screen && self.git.as_ref().is_some_and(|g| g.focus);
         let footer =
             h - if self.view.hints || self.query.is_some() || !self.session.message.is_empty() {
                 metrics::FOOTER_H
@@ -109,9 +111,10 @@ impl Editor {
                 (area.w - metrics::WINDOW_PAD * 2).max(0),
                 (area.h - metrics::WINDOW_PAD * 2).max(0),
             );
-            if start_screen {
-                // The start surface fills the work area; give the active slot the
-                // same region so a lister opened over it still has somewhere to draw.
+            if start_screen || git_surface {
+                // The start surface (or the framed git panel) fills the work area; give
+                // the active slot the same region so a lister opened over it still has
+                // somewhere to draw.
                 for pane in &mut self.panes {
                     pane.rect = None;
                 }
@@ -177,6 +180,12 @@ impl Editor {
                     ctx.session.message = e;
                 }
                 start::draw(&ctx, r, area, &palette);
+            } else if git_surface {
+                // The framed git panel draws over the whole work area after the
+                // footer; nothing of the panes is painted under it.
+                if let Err(e) = r.code_size(base_size) {
+                    ctx.session.message = e;
+                }
             } else {
                 for i in 0..ctx.panes.len() {
                     if let Some(bar) = panes::draw(&mut ctx, i, r, &frame) {
@@ -197,7 +206,8 @@ impl Editor {
         }
         bars::draw_footer(self, r, w, h, footer, deck, &palette);
         if let Some(g) = self.git.as_mut().filter(|g| g.focus) {
-            g.draw(r, w, footer, &palette)
+            let bottom = if deck { footer - build_height } else { footer };
+            g.draw(r, w, bottom, &palette, deck)
         }
     }
 }

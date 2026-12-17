@@ -77,7 +77,7 @@ The state of a few settings can also be toggled while 5ed runs with the commands
 | --- | --- | --- |
 | `git_panel_commit_count` | `300` | How many commits the Commits box lists, from 1 to 5000. A larger number makes each refresh slower in a big repository. |
 | `git_panel_graph` | `true` | Draws the branch graph (`*`, `\|`, `/`) in front of each commit in the Commits box. Turn it off for a plain list. |
-| `git_panel_width_percent` | `85` | How much of the window the panel takes when it opens, from 30 to 95. See [Git panel](git.md). |
+| `git_panel_width_percent` | `85` | How much of the window the panel takes when it opens, from 30 to 95. With the framed chrome (`style_workspace_chrome = 2`, the default) the panel fills the work area and this setting applies to the other themes. See [Git panel](git.md). |
 
 ## Agents
 

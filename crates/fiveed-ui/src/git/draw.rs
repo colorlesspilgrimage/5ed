@@ -456,7 +456,17 @@ impl Panel {
         r.text(x, y, &row.label, color, false);
     }
 
-    pub(crate) fn draw(&mut self, r: &mut Renderer, w: i32, h: i32, palette: &Palette) {
+    /// Draw the panel. `framed` is the Command Deck workspace chrome: there the panel
+    /// fills the work area like a pane, so it never cuts across a pane behind it
+    /// (`git_panel_width_percent` applies to the other themes).
+    pub(crate) fn draw(
+        &mut self,
+        r: &mut Renderer,
+        w: i32,
+        h: i32,
+        palette: &Palette,
+        framed: bool,
+    ) {
         let bg = palette.back;
         let panel = palette.panel;
         let ink = palette.ink;
@@ -471,7 +481,8 @@ impl Panel {
         let line2 = mix(0xffff_ffff, panel, 0.18);
         let step = r.height + metrics::GIT_ROW_GAP;
         let pill_h = chrome::tag_size(r, "0 · Files", chrome::PILL).1;
-        let layout = Layout::new(w, h, self.width, r.cell, step, pill_h);
+        let width_percent = if framed { 100 } else { self.width };
+        let layout = Layout::new(w, h, width_percent, r.cell, step, pill_h);
         let clip = r.clip;
 
         // Ground behind the floating panel: the overlay keeps its right-hand
@@ -1046,6 +1057,16 @@ mod tests {
         let narrow = Layout::new(320, 300, 30, 8, 22, 20);
         assert!(narrow.narrow);
         assert_eq!(narrow.left_w, narrow.content_w);
+    }
+
+    #[test]
+    fn framed_layout_fills_the_work_area() {
+        let layout = Layout::new(1280, 790, 100, 8, 22, 20);
+        let pad = metrics::WINDOW_PAD;
+        assert_eq!(layout.card.x, pad);
+        assert_eq!(layout.card.y, metrics::TITLE_STRIP_H + pad);
+        assert_eq!(layout.card.w, 1280 - 2 * pad);
+        assert_eq!(layout.card.h, 790 - metrics::TITLE_STRIP_H - 2 * pad);
     }
 
     #[test]
