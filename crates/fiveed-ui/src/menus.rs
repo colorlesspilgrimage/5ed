@@ -89,6 +89,125 @@ fn mix(a: u32, b: u32, t: f32) -> u32 {
     0xff00_0000 | (channel(16) << 16) | (channel(8) << 8) | channel(0)
 }
 
+/// The ink roles of the theme preview's mini editor sample.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SampleInk {
+    Ink,
+    Comment,
+    Keyword,
+    Preproc,
+    Str,
+    Int,
+    Pop,
+}
+
+/// The preview sample: nine short code lines, each a row of (text, ink) spans.
+pub(super) const SAMPLE_LINES: &[&[(&str, SampleInk)]] = &[
+    &[("// theme preview", SampleInk::Comment)],
+    &[
+        ("#include", SampleInk::Preproc),
+        (" <stdio.h>", SampleInk::Ink),
+    ],
+    &[
+        ("fn ", SampleInk::Keyword),
+        ("main", SampleInk::Pop),
+        ("() -> i32 {", SampleInk::Ink),
+    ],
+    &[
+        ("    ", SampleInk::Ink),
+        ("let", SampleInk::Keyword),
+        (" s = ", SampleInk::Ink),
+        ("\"5ed\"", SampleInk::Str),
+        (";", SampleInk::Ink),
+    ],
+    &[
+        ("    ", SampleInk::Ink),
+        ("let", SampleInk::Keyword),
+        (" n = ", SampleInk::Ink),
+        ("42", SampleInk::Int),
+        (";", SampleInk::Ink),
+    ],
+    &[
+        ("    ", SampleInk::Ink),
+        ("if", SampleInk::Keyword),
+        (" n > ", SampleInk::Ink),
+        ("0", SampleInk::Int),
+        (" {", SampleInk::Ink),
+    ],
+    &[
+        ("        ", SampleInk::Ink),
+        ("print", SampleInk::Pop),
+        ("(s);", SampleInk::Ink),
+    ],
+    &[("    }", SampleInk::Ink)],
+    &[("}", SampleInk::Ink)],
+];
+
+/// The sample line drawn as the current line.
+const SAMPLE_CURRENT_LINE: usize = 4;
+
+/// A sample token's colour from `palette`.
+pub(super) fn sample_color(palette: &Palette, ink: SampleInk) -> u32 {
+    match ink {
+        SampleInk::Ink => palette.ink,
+        SampleInk::Comment => palette.comment,
+        SampleInk::Keyword => palette.keyword,
+        SampleInk::Preproc => palette.preproc,
+        SampleInk::Str => palette.str_constant,
+        SampleInk::Int => palette.int_constant,
+        SampleInk::Pop => palette.pop,
+    }
+}
+
+/// A solid border colour for the preview: the theme's margin colour when it is
+/// opaque, else a tint of its ink over its raised surface.
+fn preview_border(palette: &Palette) -> u32 {
+    if palette.margin >> 24 == 0xff {
+        palette.margin
+    } else {
+        mix(palette.card, palette.ink, 0.15)
+    }
+}
+
+/// The six key roles of the preview's swatch strip, dark to light; it doubles
+/// as the selected theme's swatch strip.
+pub(super) fn preview_swatches(palette: &Palette) -> [(&'static str, u32); 6] {
+    [
+        ("ground", palette.back),
+        ("raised", palette.card),
+        ("border", preview_border(palette)),
+        ("muted", palette.comment),
+        ("mid", palette.ink2),
+        ("ink", palette.ink),
+    ]
+}
+
+/// `#rrggbb` for a theme colour (alpha dropped).
+pub(super) fn hex(color: u32) -> String {
+    format!("#{:06x}", color & 0x00ff_ffff)
+}
+
+/// A theme entry name (`theme-navy`) as shown in the preview (`navy`).
+pub(super) fn display_theme_name(name: &str) -> &str {
+    name.strip_prefix("theme-").unwrap_or(name)
+}
+
+/// The text drawn after a row's name: other listers show their status inline,
+/// while the command lister keeps the selected description in its own line.
+pub(super) fn row_detail(row: &Choice, help: bool) -> &str {
+    if help { "" } else { &row.status }
+}
+
+/// A row's right-hand badge: the current flag for themes, otherwise its chord.
+pub(super) fn row_badge(row: &Choice) -> &str {
+    if row.current { "CURRENT" } else { &row.key }
+}
+
+/// The command lister's description line: (description, command id).
+pub(super) fn description_line(row: &Choice) -> (&str, &str) {
+    (&row.status, &row.text)
+}
+
 /// A crisp rasterised dot `d` pixels across (odd sizes) centred on `(cx, cy)`.
 fn dot(r: &mut Renderer, cx: i32, cy: i32, d: i32, color: u32) {
     let half = d / 2;
@@ -715,67 +834,70 @@ impl Editor {
             let row_h = 40;
             let mut rows_bottom = bottom;
 
-            // Selected command description box at the bottom (commands lister only).
+            // Selected command description line at the bottom (commands lister only):
+            // the description on the left and the command id on the right.
             if menu.help
                 && let Some(row) = menu
                     .rows
                     .get(q.selected())
                     .filter(|row| !row.status.is_empty())
             {
-                let name_w = r.measure(&row.text, false);
-                let prefix = " — ";
-                let prefix_w = r.measure(prefix, true);
+                let (desc_text, cmd_id) = description_line(row);
+                let id_w = if cmd_id.is_empty() {
+                    0
+                } else {
+                    r.measure(cmd_id, false)
+                };
+                let gap = if id_w > 0 { 12 } else { 0 };
+                let share = id_w > 0 && id_w + gap + 80 <= lw;
+                let reserve = if share { id_w + gap } else { 0 };
                 let avail = bottom - rows_top;
-                let inline_w = lw - name_w - prefix_w;
-                let inline = inline_w > 120;
                 let max_lines =
                     ((avail - row_h * 2 - 26).max(0) / ui_h.max(1)).clamp(1, 3) as usize;
                 if avail > row_h * 2 + ui_h + 26 {
-                    let (lines, more) = wrap_lines(
-                        r,
-                        &row.status,
-                        if inline { inline_w } else { lw - 8 },
-                        lw - 8,
-                        max_lines,
-                    );
-                    let total_lines = if inline { lines.len() } else { 1 + lines.len() };
-                    let h = 12 + total_lines as i32 * line_h + 4;
+                    let (lines, more) =
+                        wrap_lines(r, desc_text, lw - 8 - reserve, lw - 8, max_lines);
+                    let id_line = id_w > 0 && !share;
+                    let total = lines.len() + usize::from(id_line);
+                    let h = 12 + total as i32 * line_h + 4;
                     let desc = Rect::new(lx, bottom - h, lw, h);
                     r.rect(Rect::new(desc.x, desc.y, desc.w, 1), hairline);
                     r.clip = intersect(desc, screen);
-                    let mut ly = desc.y + 12;
                     let nx = lx + 4;
-                    if inline {
-                        let end = r.text(nx, ly + (line_h - code_h) / 2, &row.text, mint, false);
-                        r.text(end, ly + (line_h - ui_h) / 2, prefix, ink2, true);
-                        let x2 = end + prefix_w;
-                        for (i, l) in lines.iter().enumerate() {
-                            let text = if more && i + 1 == lines.len() {
-                                format!("{l}...")
-                            } else {
-                                l.clone()
-                            };
-                            r.text(
-                                if i == 0 { x2 } else { nx },
-                                ly + (line_h - ui_h) / 2,
-                                &text,
-                                ink2,
-                                true,
-                            );
-                            ly += line_h;
-                        }
-                    } else {
-                        r.text(nx, ly + (line_h - code_h) / 2, &row.text, mint, false);
+                    let mut ly = desc.y + 12;
+                    if share {
+                        r.text(
+                            rect_right(desc) - id_w,
+                            ly + (line_h - code_h) / 2,
+                            cmd_id,
+                            muted,
+                            false,
+                        );
+                    }
+                    for (i, l) in lines.iter().enumerate() {
+                        let text = if more && i + 1 == lines.len() {
+                            format!("{l}...")
+                        } else {
+                            l.clone()
+                        };
+                        let w = if i == 0 && share {
+                            lw - 8 - reserve
+                        } else {
+                            lw - 8
+                        };
+                        r.clip = intersect(Rect::new(nx, ly, w, line_h), intersect(desc, screen));
+                        r.text(nx, ly + (line_h - ui_h) / 2, &text, ink2, true);
                         ly += line_h;
-                        for (i, l) in lines.iter().enumerate() {
-                            let text = if more && i + 1 == lines.len() {
-                                format!("{l}...")
-                            } else {
-                                l.clone()
-                            };
-                            r.text(nx, ly + (line_h - ui_h) / 2, &text, ink2, true);
-                            ly += line_h;
-                        }
+                    }
+                    if id_line {
+                        r.clip = intersect(desc, screen);
+                        r.text(
+                            rect_right(desc) - id_w,
+                            ly + (line_h - code_h) / 2,
+                            cmd_id,
+                            muted,
+                            false,
+                        );
                     }
                     r.clip = intersect(inner, screen);
                     rows_bottom = desc.y - 8;
@@ -845,17 +967,15 @@ impl Editor {
                         name_x = x + 8;
                     }
                     let mut right = rect.x + rect.w - indent;
-                    let badge = if row.current {
-                        "CURRENT"
-                    } else {
-                        row.key.as_str()
-                    };
+                    let badge = row_badge(row);
                     if !badge.is_empty() {
                         let (w, _) = chrome::tag_size(r, badge, chrome::THIN);
                         if right - w > name_x + 80 {
                             right -= w;
                             let (frame, key_ink) = if menu.swatches {
                                 (chrome::alpha(mint, 0.35), mint)
+                            } else if chosen {
+                                (chrome::alpha(mint, 0.45), mint)
                             } else {
                                 (line, ink)
                             };
@@ -883,14 +1003,9 @@ impl Editor {
                     {
                         tx = r.text(tx, ty, part, if matched { mint } else { base }, false);
                     }
-                    if !row.status.is_empty() && tx + 8 + 40 < right {
-                        r.text(
-                            tx + 8,
-                            rect.y + (row_h - ui_h) / 2,
-                            &row.status,
-                            muted,
-                            true,
-                        );
+                    let detail = row_detail(row, menu.help);
+                    if !detail.is_empty() && tx + 8 + 40 < right {
+                        r.text(tx + 8, rect.y + (row_h - ui_h) / 2, detail, muted, true);
                     }
                     r.clip = intersect(rows, screen);
                 }
@@ -898,71 +1013,82 @@ impl Editor {
             r.clip = intersect(inner, screen);
         }
 
-        // ---- dotted buffer map: right column 210 px ----
+        // ---- right column 210 px: preview for themes, dotted map otherwise ----
         if map_w > 0 {
             let col_x = body.x + body.w - map_w;
             r.rect(Rect::new(col_x, body.y, 1, body.h), hairline);
-            let dmap = Rect::new(col_x + 10, body.y + 10, map_w - 20, body.h - 20);
-            if dmap.w > 40 && dmap.h > 60 {
-                boxed(r, dmap, 14, hairline, input);
-                let dclip = Rect::new(dmap.x + 1, dmap.y + 1, dmap.w - 2, dmap.h - 2);
-                r.clip = intersect(dclip, screen);
-                let dim = chrome::alpha(ink, 0.22);
-                let lit = chrome::alpha(ink, 0.85);
-                'rows: for row in 0..MAP_ROWS {
-                    for col in 0..MAP_COLS {
-                        let x = dmap.x + 10 + col * 5;
-                        let y = dmap.y + 10 + row * 5;
-                        if y + 3 > rect_bottom(dmap) - 10 {
-                            break 'rows;
-                        }
-                        if x + 3 > rect_right(dmap) - 10 {
-                            break;
-                        }
-                        dot(
-                            r,
-                            x + 1,
-                            y + 1,
-                            3,
-                            if map_lit(col, row) { lit } else { dim },
-                        );
-                    }
+            let side = Rect::new(col_x + 10, body.y + 10, map_w - 20, body.h - 20);
+            if menu.swatches {
+                // Theme lister: the selected theme's live preview and swatch strip.
+                if let Some(row) = menu.rows.get(q.selected())
+                    && let Some(theme) = self.themes.palette_for(&row.text)
+                {
+                    r.clip = intersect(side, screen);
+                    draw_theme_preview(r, screen, side, palette, &theme, &row.text);
                 }
-                let pin = |r: &mut Renderer, fx: f32, fy: f32, color: u32| {
-                    let cx = dmap.x + (dmap.w as f32 * fx).round() as i32;
-                    let cy = dmap.y + (dmap.h as f32 * fy).round() as i32;
-                    dot(r, cx, cy, 23, chrome::alpha(color, 0.06));
-                    dot(r, cx, cy, 17, chrome::alpha(color, 0.11));
-                    dot(r, cx, cy, 13, chrome::alpha(color, 0.20));
-                    dot(r, cx, cy, 9, color);
-                };
-                pin(r, 0.34, 0.38, mint);
-                pin(r, 0.62, 0.66, pink);
-                let name = menu
-                    .rows
-                    .get(q.selected())
-                    .map_or_else(|| menu.title.to_lowercase(), |row| row.text.clone());
-                let label_w = r.measure(&name, true) + 12;
-                let label_h = ui_h + 4;
-                let lx_label = (dmap.x as f32 + dmap.w as f32 * 0.30).round() as i32;
-                let ly_label = (dmap.y as f32 + dmap.h as f32 * 0.28).round() as i32;
-                let lx_label =
-                    lx_label.clamp(dmap.x + 4, (rect_right(dmap) - label_w - 4).max(dmap.x + 4));
-                let ly_label = ly_label.clamp(
-                    dmap.y + 4,
-                    (rect_bottom(dmap) - label_h - 4).max(dmap.y + 4),
-                );
-                let label = Rect::new(lx_label, ly_label, label_w, label_h);
-                boxed(r, label, 8, chrome::alpha(mint, 0.30), palette.back);
-                r.clip = intersect(label, screen);
-                r.text(
-                    label.x + 6,
-                    label.y + (label.h - ui_h) / 2,
-                    &name,
-                    mint,
-                    true,
-                );
-                r.clip = screen;
+            } else {
+                let dmap = side;
+                if dmap.w > 40 && dmap.h > 60 {
+                    boxed(r, dmap, 14, hairline, input);
+                    let dclip = Rect::new(dmap.x + 1, dmap.y + 1, dmap.w - 2, dmap.h - 2);
+                    r.clip = intersect(dclip, screen);
+                    let dim = chrome::alpha(ink, 0.22);
+                    let lit = chrome::alpha(ink, 0.85);
+                    'rows: for row in 0..MAP_ROWS {
+                        for col in 0..MAP_COLS {
+                            let x = dmap.x + 10 + col * 5;
+                            let y = dmap.y + 10 + row * 5;
+                            if y + 3 > rect_bottom(dmap) - 10 {
+                                break 'rows;
+                            }
+                            if x + 3 > rect_right(dmap) - 10 {
+                                break;
+                            }
+                            dot(
+                                r,
+                                x + 1,
+                                y + 1,
+                                3,
+                                if map_lit(col, row) { lit } else { dim },
+                            );
+                        }
+                    }
+                    let pin = |r: &mut Renderer, fx: f32, fy: f32, color: u32| {
+                        let cx = dmap.x + (dmap.w as f32 * fx).round() as i32;
+                        let cy = dmap.y + (dmap.h as f32 * fy).round() as i32;
+                        dot(r, cx, cy, 23, chrome::alpha(color, 0.06));
+                        dot(r, cx, cy, 17, chrome::alpha(color, 0.11));
+                        dot(r, cx, cy, 13, chrome::alpha(color, 0.20));
+                        dot(r, cx, cy, 9, color);
+                    };
+                    pin(r, 0.34, 0.38, mint);
+                    pin(r, 0.62, 0.66, pink);
+                    let name = menu
+                        .rows
+                        .get(q.selected())
+                        .map_or_else(|| menu.title.to_lowercase(), |row| row.text.clone());
+                    let label_w = r.measure(&name, true) + 12;
+                    let label_h = ui_h + 4;
+                    let lx_label = (dmap.x as f32 + dmap.w as f32 * 0.30).round() as i32;
+                    let ly_label = (dmap.y as f32 + dmap.h as f32 * 0.28).round() as i32;
+                    let lx_label = lx_label
+                        .clamp(dmap.x + 4, (rect_right(dmap) - label_w - 4).max(dmap.x + 4));
+                    let ly_label = ly_label.clamp(
+                        dmap.y + 4,
+                        (rect_bottom(dmap) - label_h - 4).max(dmap.y + 4),
+                    );
+                    let label = Rect::new(lx_label, ly_label, label_w, label_h);
+                    boxed(r, label, 8, chrome::alpha(mint, 0.30), palette.back);
+                    r.clip = intersect(label, screen);
+                    r.text(
+                        label.x + 6,
+                        label.y + (label.h - ui_h) / 2,
+                        &name,
+                        mint,
+                        true,
+                    );
+                    r.clip = screen;
+                }
             }
         }
 
@@ -1065,6 +1191,180 @@ impl Editor {
         }
         r.clip = screen;
     }
+}
+
+/// The theme lister's right column: a `PREVIEW · <name>` header, the mini
+/// editor sample in the selected theme's colours and the six-role swatch strip
+/// with hex values (the selection swatch strip).
+fn draw_theme_preview(
+    r: &mut Renderer,
+    screen: Rect,
+    pv: Rect,
+    palette: &Palette,
+    theme: &Palette,
+    name: &str,
+) {
+    let ui_h = r.ui_height();
+    let code_h = r.height;
+    let muted = palette.comment;
+    let ink = palette.ink;
+    let hairline = chrome::alpha(ink, 0.075);
+    let display = display_theme_name(name);
+
+    // Header: PREVIEW · <name>.
+    r.clip = intersect(pv, screen);
+    let hy = pv.y;
+    let end = r.text(pv.x, hy, "PREVIEW", muted, true);
+    let sep = r.text(end, hy, " · ", muted, true);
+    r.text(sep, hy, display, ink, true);
+
+    // Swatch strip at the bottom: two columns of three key roles each.
+    let gap = 6;
+    let chip_w = (pv.w - gap) / 2;
+    let chip_h = ui_h + code_h + 8;
+    let strip_h = 3 * chip_h + 2 * gap;
+    let frame_top = pv.y + ui_h + 8;
+    let strip_y = rect_bottom(pv) - strip_h;
+    let frame_bottom = strip_y - 10;
+    if chip_w < 56 || frame_bottom - frame_top < 60 {
+        r.clip = screen;
+        return;
+    }
+    draw_theme_preview_frame(
+        r,
+        screen,
+        Rect::new(pv.x, frame_top, pv.w, frame_bottom - frame_top),
+        theme,
+        display,
+    );
+
+    r.clip = intersect(pv, screen);
+    for (i, (role, color)) in preview_swatches(theme).iter().enumerate() {
+        let col = (i % 2) as i32;
+        let row = (i / 2) as i32;
+        let chip = Rect::new(
+            pv.x + col * (chip_w + gap),
+            strip_y + row * (chip_h + gap),
+            chip_w,
+            chip_h,
+        );
+        boxed(r, chip, 8, hairline, mix(palette.card, palette.back, 0.4));
+        let sw = Rect::new(chip.x + 6, chip.y + (chip.h - 16) / 2, 16, 16);
+        boxed(r, sw, 4, chrome::alpha(ink, 0.14), *color);
+        let tx = sw.x + sw.w + 6;
+        let ty = chip.y + (chip.h - (ui_h + code_h)) / 2;
+        r.text(tx, ty, role, muted, true);
+        r.text(tx, ty + ui_h, &hex(*color), ink, false);
+    }
+    r.clip = screen;
+}
+
+/// The mini editor inside the theme preview: a raised tab strip, the sample
+/// code lines in `theme`'s palette with a lit current line and block cursor,
+/// and a status line with `Ln, Col` and the theme name.
+fn draw_theme_preview_frame(
+    r: &mut Renderer,
+    screen: Rect,
+    frame: Rect,
+    theme: &Palette,
+    name: &str,
+) {
+    let ui_h = r.ui_height();
+    let code_h = r.height;
+    let border = preview_border(theme);
+    boxed(r, frame, 12, border, theme.back);
+    let inner = Rect::new(frame.x + 1, frame.y + 1, frame.w - 2, frame.h - 2);
+    if inner.w < 40 || inner.h < 50 {
+        return;
+    }
+    let tab_h = (ui_h + 10).max(code_h + 10);
+    let status_h = (code_h + 8).max(ui_h + 4);
+    let line_h = code_h + 4;
+    let body_h = inner.h - tab_h - status_h;
+    if body_h < line_h + 4 {
+        return;
+    }
+    let clip = r.clip;
+
+    // Tab strip in the theme's raised colour, rounded on the top corners.
+    r.clip = intersect(Rect::new(inner.x, inner.y, inner.w, tab_h), screen);
+    chrome::round_rect(
+        r,
+        Rect::new(inner.x, inner.y, inner.w, tab_h + 12),
+        11,
+        theme.card,
+    );
+    r.clip = clip;
+    r.rect(Rect::new(inner.x, inner.y + tab_h - 1, inner.w, 1), border);
+    let tab_y = inner.y + (tab_h - code_h) / 2;
+    chrome::round_rect(
+        r,
+        Rect::new(inner.x + 8, inner.y + (tab_h - 4) / 2, 4, 4),
+        2,
+        theme.pop,
+    );
+    r.clip = intersect(Rect::new(inner.x, inner.y, inner.w, tab_h), screen);
+    r.text(inner.x + 17, tab_y, "src/theme.rs", theme.ink2, false);
+    r.clip = clip;
+
+    // Sample code lines.
+    let code = Rect::new(inner.x, inner.y + tab_h, inner.w, body_h);
+    r.clip = intersect(code, screen);
+    let gutter_w = r.cell * 2 + 4;
+    let text_x = inner.x + 6 + gutter_w;
+    let rows = ((body_h - 6) / line_h).clamp(0, SAMPLE_LINES.len() as i32) as usize;
+    for (i, spans) in SAMPLE_LINES.iter().take(rows).enumerate() {
+        let y = code.y + 4 + i as i32 * line_h;
+        let current = i == SAMPLE_CURRENT_LINE;
+        if current {
+            r.rect(
+                Rect::new(inner.x, y - 2, inner.w, line_h),
+                theme.cursor_line,
+            );
+        }
+        let number = (i + 1).to_string();
+        let nw = r.measure(&number, false);
+        r.text(
+            inner.x + 4 + gutter_w - nw,
+            y,
+            &number,
+            if current { theme.ink } else { theme.dim },
+            false,
+        );
+        let mut x = text_x;
+        for (text, ink) in *spans {
+            x = r.text(x, y, text, sample_color(theme, *ink), false);
+        }
+        if current && x + r.cell + 2 < rect_right(inner) {
+            r.rect(Rect::new(x + 1, y, r.cell.max(5), code_h), theme.ink);
+        }
+    }
+    r.clip = clip;
+
+    // Mini status line in the theme's raised colour.
+    let status = Rect::new(inner.x, rect_bottom(inner) - status_h, inner.w, status_h);
+    r.clip = intersect(status, screen);
+    chrome::round_rect(
+        r,
+        Rect::new(status.x, status.y, status.w, status.h + 12),
+        11,
+        theme.card,
+    );
+    r.rect(Rect::new(status.x, status.y, status.w, 1), border);
+    let ty = status.y + (status.h - code_h) / 2;
+    let col: usize = SAMPLE_LINES[SAMPLE_CURRENT_LINE]
+        .iter()
+        .map(|(text, _)| text.chars().count())
+        .sum::<usize>()
+        + 1;
+    let left = format!("Ln {}, Col {col}", SAMPLE_CURRENT_LINE + 1);
+    r.text(status.x + 8, ty, &left, theme.ink2, false);
+    let nw = r.measure(name, false);
+    let nx = rect_right(status) - 8 - nw;
+    if nx > status.x + 8 + r.measure(&left, false) + 8 {
+        r.text(nx, ty, name, theme.pop, false);
+    }
+    r.clip = clip;
 }
 
 fn rect_right(rect: Rect) -> i32 {

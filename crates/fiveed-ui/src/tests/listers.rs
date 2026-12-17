@@ -112,6 +112,34 @@ fn listers_show_keycaps_matches_and_counts() {
     assert_eq!(matched_runs("Kill", "x"), [("Kill", false)]);
     let mut e = editor(b"");
     e.run(CommandLister).unwrap();
+    let q = e.query.as_ref().unwrap();
+    let menu = e.menu(q).unwrap();
+    assert_eq!(menu.total, Some(COMMANDS.len()));
+    assert!(menu.help);
+    // Every bound command gets its chord as the right-hand badge; the
+    // description stays off the row for the description line below.
+    let bound = menu.rows.iter().find(|r| r.text == "kill_buffer").unwrap();
+    assert_eq!(bound.key, "CTRL SHIFT K");
+    assert_eq!(menus::row_badge(bound), "CTRL SHIFT K");
+    assert_eq!(menus::row_detail(bound, menu.help), "");
+    let (desc, id) = menus::description_line(bound);
+    assert_eq!(id, "kill_buffer");
+    assert_eq!(desc, bound.status);
+    assert!(!desc.is_empty());
+    // A command without a binding has no chord badge.
+    let unbound = menu.rows.iter().find(|r| r.text == "theme_lister").unwrap();
+    assert_eq!(unbound.key, "");
+    assert_eq!(menus::row_badge(unbound), "");
+    assert_eq!(menus::row_detail(unbound, menu.help), "");
+    // Other listers keep their status inline.
+    let plain = Choice {
+        text: "a.txt".into(),
+        status: "LOADED".into(),
+        ..Choice::default()
+    };
+    assert_eq!(menus::row_detail(&plain, false), "LOADED");
+    assert_eq!(menus::row_badge(&plain), "");
+
     e.input("X", 0, Some("kill_buffer"));
     let menu = query_menu(&e).unwrap();
     assert_eq!(menu.total, Some(COMMANDS.len()));

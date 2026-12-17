@@ -63,6 +63,12 @@ impl Themes {
             .iter()
             .filter(move |(name, _)| name.to_lowercase().contains(&filter))
     }
+    /// The resolved palette of a loaded theme, by entry name (`theme-navy`).
+    pub(super) fn palette_for(&self, name: &str) -> Option<crate::palette::Palette> {
+        self.entries
+            .get(name)
+            .map(|(_, cfg)| crate::palette::Palette::resolve(cfg))
+    }
 }
 impl Editor {
     fn theme_log(&mut self, msg: &str) {
