@@ -79,6 +79,10 @@ impl Editor {
         let base_size = r.current_size();
         r.rect(screen, back);
         let deck = self.chrome_style().is_framed();
+        let start_screen = self.start_visible();
+        if start_screen {
+            self.prepare_start();
+        }
         let footer =
             h - if self.view.hints || self.query.is_some() || !self.session.message.is_empty() {
                 metrics::FOOTER_H
@@ -105,8 +109,17 @@ impl Editor {
                 (area.w - metrics::WINDOW_PAD * 2).max(0),
                 (area.h - metrics::WINDOW_PAD * 2).max(0),
             );
-            self.layout
-                .arrange_gapped(&mut self.panes, work, metrics::PANE_GAP);
+            if start_screen {
+                // The start surface fills the work area; give the active slot the
+                // same region so a lister opened over it still has somewhere to draw.
+                for pane in &mut self.panes {
+                    pane.rect = None;
+                }
+                self.panes[self.active].rect = Some(work);
+            } else {
+                self.layout
+                    .arrange_gapped(&mut self.panes, work, metrics::PANE_GAP);
+            }
         } else {
             self.layout.arrange(&mut self.panes, area);
             r.rect(area, margin);
@@ -154,21 +167,31 @@ impl Editor {
                 git: self.git.as_ref(),
                 cursors: &mut self.cursors,
                 theme: &self.theme,
+                start: &self.start,
+                bindings: &self.bindings,
+                theme_name: &self.themes.current,
             };
             bars::draw_title(&mut ctx, r, w, &palette, deck);
-            for i in 0..ctx.panes.len() {
-                if let Some(bar) = panes::draw(&mut ctx, i, r, &frame) {
-                    bars.push(bar);
+            if start_screen {
+                if let Err(e) = r.code_size(base_size) {
+                    ctx.session.message = e;
                 }
-            }
-            if let Err(e) = r.code_size(base_size) {
-                ctx.session.message = e;
-            }
-            bars::draw_deck_bars(&ctx, r, &bars, follow, &palette);
-            r.clip = screen;
-            if deck {
-                let covered = lister_open.then_some(ctx.active);
-                panes::finish_framed(r, ctx.panes, ctx.active, covered, &palette, screen);
+                start::draw(&ctx, r, area, &palette);
+            } else {
+                for i in 0..ctx.panes.len() {
+                    if let Some(bar) = panes::draw(&mut ctx, i, r, &frame) {
+                        bars.push(bar);
+                    }
+                }
+                if let Err(e) = r.code_size(base_size) {
+                    ctx.session.message = e;
+                }
+                bars::draw_deck_bars(&ctx, r, &bars, follow, &palette);
+                r.clip = screen;
+                if deck {
+                    let covered = lister_open.then_some(ctx.active);
+                    panes::finish_framed(r, ctx.panes, ctx.active, covered, &palette, screen);
+                }
             }
             build_panel::draw(&ctx, r, w, footer, build_height, screen, &palette);
         }

@@ -55,6 +55,9 @@ pub(crate) struct ViewContext<'a> {
     pub(super) git: Option<&'a git::Panel>,
     pub(super) cursors: &'a mut cursor::Cursors,
     pub(super) theme: &'a Config,
+    pub(super) start: &'a start::Start,
+    pub(super) bindings: &'a Bindings,
+    pub(super) theme_name: &'a str,
 }
 
 pub struct Editor {
@@ -81,6 +84,7 @@ pub struct Editor {
     pub(super) bindings: Bindings,
     pub(super) theme: Config,
     pub(super) themes: themes::Themes,
+    pub(super) start: start::Start,
     pub(super) clipboard: clipboard::Clipboard,
     pub(super) cursors: cursor::Cursors,
     pub(super) view: ViewOptions,
@@ -130,6 +134,7 @@ impl Editor {
             bindings,
             theme,
             themes: Default::default(),
+            start: Default::default(),
             clipboard: Default::default(),
             cursors: Default::default(),
             view: ViewOptions {

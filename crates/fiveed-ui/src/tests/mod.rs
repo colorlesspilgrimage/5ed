@@ -17,6 +17,7 @@ mod macros;
 mod panes;
 mod replace;
 mod session;
+mod start;
 mod themes;
 
 // --- Arrangement -----------------------------------------------------------
