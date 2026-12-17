@@ -20,13 +20,25 @@ A keyboard-driven code editor for Linux with split panes, built-in Git, and term
 
 *Review a diff and see recent commits with the Git panel.*
 
-![A terminal pane showing a sample project's build and tests beside its source code](docs/screenshots/terminal-pane.png)
+![An agent pane showing a session's output beside two source files](docs/screenshots/agent-pane.png)
 
 *Run a build or an agent while keeping the source in view.*
 
-![A failed build: the verdict line over the compiler output, and the lines it names marked in the code](docs/screenshots/command-deck.png)
+![The command lister showing command ids, key-chord badges and the selected command's description](docs/screenshots/command-lister.png)
+
+*Find any command by name, with its key chord beside it.*
+
+![The theme picker with palette swatches per row and a live preview of the selected theme](docs/screenshots/theme-picker.png)
+
+*Preview a theme's chrome and syntax colours before choosing it.*
+
+![A failed build: the verdict line over the compiler output, and the lines it names marked in the code](docs/screenshots/build-failure.png)
 
 *Jump from a failed build to the lines it names.*
+
+![The start screen with recent projects, primary actions and recent commits](docs/screenshots/start-screen.png)
+
+*Open a recent project or a file from the start screen.*
 
 ## Install
 
