@@ -130,6 +130,9 @@ impl Editor {
             self.open(&path, None)?;
         }
         self.session.message = format!("Loaded {}", project.name);
+        if let Some(root) = project.path().parent().map(Path::to_path_buf) {
+            self.record_project(&root);
+        }
         self.build.project = Some(project);
         Ok(())
     }

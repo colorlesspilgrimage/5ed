@@ -31,6 +31,7 @@ mod pointer;
 mod query;
 mod reader;
 mod replace;
+mod start;
 mod themes;
 mod window_chrome;
 mod worker_bridge;

@@ -84,9 +84,49 @@ impl Editor {
                 if self.git_shortcut(key, mods) {
                     return;
                 }
+                if self.start_key(key, mods) {
+                    return;
+                }
                 self.begin_key(key, mods);
                 self.editor_key(key, mods, text);
             }
+        }
+    }
+
+    /// Keys owned by the start surface while it is visible: j/k and the arrows
+    /// move the selection, Enter opens the selected recent project. Only bare
+    /// keys are consumed; everything else falls through to the normal handler.
+    fn start_key(&mut self, key: &str, mods: u8) -> bool {
+        if mods != 0 || !self.start_visible() {
+            return false;
+        }
+        match key {
+            "J" | "j" | "Down" => {
+                self.ensure_recents();
+                self.start.step(1);
+                true
+            }
+            "K" | "k" | "Up" => {
+                self.ensure_recents();
+                self.start.step(-1);
+                true
+            }
+            "Return" | "Enter" => {
+                self.ensure_recents();
+                let Some(path) = self
+                    .start
+                    .recents
+                    .get(self.start.selected)
+                    .map(|recent| recent.path.clone())
+                else {
+                    return true;
+                };
+                if let Err(e) = self.load_project(&path) {
+                    self.session.message = e.to_string();
+                }
+                true
+            }
+            _ => false,
         }
     }
 
