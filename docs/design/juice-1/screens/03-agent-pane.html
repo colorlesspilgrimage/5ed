@@ -1,0 +1,1111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>5ed — Agent Pane (notes.hpp)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg-page: #0c090c;
+    --bg-window: #110e11;
+    --bg-panel: #191519;
+    --bg-chrome: #1c171c;
+    --bg-hover: #1b161b;
+    --bg-pill: #231e23;
+    --border-subtle: #2a252a;
+    --border-strong: #3b353b;
+    --highlight-top: #211c21;
+
+    --ink-primary: #f8f7f6;
+    --ink-secondary: #d7d5d6;
+    --ink-body: #b9b6b9;
+    --ink-muted: #6f6b6f;
+
+    --accent-mint: #34d399;
+    --accent-mint-bright: #36d69a;
+    --accent-mint-badge: #38d89a;
+    --accent-ink-dark: #07140e;
+
+    --code-keyword: #e3a0c8;
+    --code-type: #7fd6c2;
+    --code-func: #c9a3ff;
+    --code-string: #7fd6c2;
+    --code-comment: #6f6b6f;
+    --code-number: #c9a3ff;
+
+    --diff-add-bg: rgba(52, 211, 153, 0.10);
+    --diff-del-bg: rgba(227, 160, 200, 0.11);
+    --fail-bg: rgba(227, 160, 200, 0.09);
+
+    --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  }
+
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+  }
+
+  html, body {
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: var(--bg-page);
+    color: var(--ink-primary);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  .app-shell {
+    width: 100vw;
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg-window);
+    overflow: hidden;
+  }
+
+  /* Top Window Chrome */
+  .topbar {
+    height: 38px;
+    flex-shrink: 0;
+    background: var(--bg-window);
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 14px;
+    gap: 16px;
+    user-select: none;
+  }
+
+  .topbar-left {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    min-width: 0;
+  }
+
+  .window-dots {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--border-subtle);
+  }
+
+  .dot.active {
+    background: #35d69a;
+  }
+
+  .wordmark {
+    font-family: var(--font-sans);
+    font-size: 16px;
+    font-weight: 700;
+    letter-spacing: -0.6px;
+    color: var(--ink-primary);
+    line-height: 1;
+  }
+
+  .wordmark span {
+    color: var(--accent-mint);
+  }
+
+  .topbar-divider {
+    width: 1px;
+    height: 14px;
+    background: var(--border-subtle);
+  }
+
+  .project-path {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--ink-body);
+    white-space: nowrap;
+  }
+
+  .branch-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 2px 8px;
+    border-radius: 5px;
+    background: var(--bg-chrome);
+    border: 1px solid var(--border-subtle);
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: var(--code-type);
+    white-space: nowrap;
+  }
+
+  .branch-pill svg {
+    width: 12px;
+    height: 12px;
+    color: var(--accent-mint);
+  }
+
+  /* Buffer Tabs */
+  .tabs {
+    display: flex;
+    align-items: stretch;
+    height: 38px;
+    gap: 18px;
+  }
+
+  .tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.5px;
+    color: var(--ink-muted);
+    position: relative;
+    cursor: pointer;
+    transition: color 120ms ease;
+    white-space: nowrap;
+  }
+
+  .tab:hover {
+    color: var(--ink-secondary);
+  }
+
+  .tab.active {
+    color: var(--ink-primary);
+  }
+
+  .tab.active::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 2px;
+    background: var(--accent-mint);
+    transform-origin: left;
+    animation: drawUnderline 240ms cubic-bezier(0.2, 0.8, 0.2, 1) forwards;
+  }
+
+  .tab-dot {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: var(--accent-mint);
+  }
+
+  .agent-badge {
+    background: var(--accent-mint-badge);
+    color: var(--accent-ink-dark);
+    font-family: var(--font-mono);
+    font-size: 9px;
+    font-weight: 700;
+    padding: 1px 5px;
+    border-radius: 4px;
+    letter-spacing: 0.3px;
+  }
+
+  .topbar-right {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: var(--ink-muted);
+    white-space: nowrap;
+  }
+
+  /* Main Split Workspace */
+  .workspace {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    background: var(--bg-page);
+  }
+
+  .panel {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    background: var(--bg-panel);
+    position: relative;
+  }
+
+  .panel-left {
+    width: 48.5%;
+    border-right: 1px solid var(--border-subtle);
+  }
+
+  .panel-right {
+    width: 51.5%;
+    background: #141014;
+  }
+
+  /* Panel Header & Focus State */
+  .panel-header {
+    height: 34px;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 14px;
+    background: var(--bg-window);
+    border-bottom: 1px solid var(--border-subtle);
+    border-top: 2px solid transparent;
+    transition: border-color 120ms ease, background 120ms ease;
+    cursor: pointer;
+    user-select: none;
+  }
+
+  .panel.is-focused .panel-header {
+    border-top-color: var(--accent-mint);
+    background: #161216;
+  }
+
+  .panel-title-group {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .focus-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--border-strong);
+    flex-shrink: 0;
+    transition: background 120ms ease, box-shadow 120ms ease;
+  }
+
+  .panel.is-focused .focus-dot {
+    background: var(--accent-mint);
+    box-shadow: 0 0 8px rgba(52, 211, 153, 0.55);
+  }
+
+  .panel-title {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.6px;
+    color: var(--ink-body);
+    white-space: nowrap;
+  }
+
+  .panel.is-focused .panel-title {
+    color: var(--ink-primary);
+  }
+
+  .panel-meta {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: var(--ink-muted);
+    white-space: nowrap;
+  }
+
+  .focus-tag {
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+    font-weight: 700;
+    letter-spacing: 0.6px;
+    padding: 2px 6px;
+    border-radius: 4px;
+    background: var(--bg-chrome);
+    color: var(--ink-muted);
+    border: 1px solid var(--border-subtle);
+    text-transform: uppercase;
+  }
+
+  .panel.is-focused .focus-tag {
+    background: rgba(52, 211, 153, 0.14);
+    color: var(--accent-mint);
+    border-color: rgba(52, 211, 153, 0.35);
+  }
+
+  /* Left Code Editor */
+  .code-body {
+    flex: 1;
+    min-height: 0;
+    padding: 10px 0;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    line-height: 21px;
+    overflow: hidden;
+    background: var(--bg-panel);
+  }
+
+  .code-line {
+    display: flex;
+    align-items: center;
+    padding: 0 14px 0 0;
+    white-space: pre;
+    color: var(--ink-body);
+    position: relative;
+  }
+
+  .code-line.is-selected {
+    background: var(--border-subtle);
+    color: var(--ink-primary);
+  }
+
+  .code-line.is-error-line {
+    background: var(--fail-bg);
+  }
+
+  .code-line.is-fixed-line {
+    background: var(--diff-add-bg);
+  }
+
+  .ln {
+    width: 42px;
+    flex-shrink: 0;
+    text-align: right;
+    padding-right: 14px;
+    color: var(--ink-muted);
+    user-select: none;
+    font-size: 10.5px;
+  }
+
+  .code-line.is-selected .ln,
+  .code-line.is-error-line .ln {
+    color: var(--ink-secondary);
+  }
+
+  .gutter-mark {
+    width: 3px;
+    height: 21px;
+    position: absolute;
+    left: 0;
+    top: 0;
+  }
+
+  .code-line.is-error-line .gutter-mark {
+    background: var(--code-keyword);
+  }
+
+  .code-line.is-fixed-line .gutter-mark {
+    background: var(--accent-mint);
+  }
+
+  .kw { color: var(--code-keyword); }
+  .ty { color: var(--code-type); }
+  .fn { color: var(--code-func); }
+  .cm { color: var(--code-comment); }
+  .st { color: var(--code-string); }
+  .nu { color: var(--code-number); }
+
+  /* Right Agent Pane */
+  .agent-body {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    padding: 14px 16px 12px;
+    gap: 11px;
+    overflow: hidden;
+  }
+
+  .agent-prompt-bubble {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 12px;
+    background: var(--bg-window);
+    border: 1px solid var(--border-subtle);
+    border-radius: 8px;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    color: var(--ink-primary);
+    flex-shrink: 0;
+  }
+
+  .prompt-chevron {
+    color: var(--accent-mint);
+    font-weight: 700;
+  }
+
+  .agent-card {
+    background: var(--bg-window);
+    border: 1px solid var(--border-subtle);
+    border-radius: 8px;
+    overflow: hidden;
+    flex-shrink: 0;
+  }
+
+  .agent-card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 7px 12px;
+    background: var(--bg-chrome);
+    border-bottom: 1px solid var(--border-subtle);
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+  }
+
+  .cmd-text {
+    color: var(--ink-secondary);
+    display: flex;
+    align-items: center;
+    gap: 7px;
+  }
+
+  .cmd-text .dollar {
+    color: var(--code-keyword);
+  }
+
+  .status-pill {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 700;
+    padding: 2px 7px;
+    border-radius: 4px;
+    letter-spacing: 0.3px;
+  }
+
+  .status-pill.fail {
+    background: rgba(227, 160, 200, 0.16);
+    color: var(--code-keyword);
+  }
+
+  .status-pill.pass {
+    background: rgba(52, 211, 153, 0.16);
+    color: var(--accent-mint);
+  }
+
+  .test-output {
+    padding: 9px 12px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    line-height: 18px;
+    color: var(--ink-body);
+  }
+
+  .test-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .test-row .badge-pass {
+    color: var(--accent-mint);
+    font-weight: 700;
+    margin-right: 6px;
+  }
+
+  .test-row .badge-fail {
+    color: var(--code-keyword);
+    font-weight: 700;
+    margin-right: 6px;
+  }
+
+  .test-time {
+    color: var(--ink-muted);
+    font-size: 10px;
+    flex-shrink: 0;
+  }
+
+  .fail-trace {
+    margin-top: 6px;
+    padding: 7px 10px;
+    background: var(--fail-bg);
+    border-left: 2px solid var(--code-keyword);
+    border-radius: 0 4px 4px 0;
+    color: var(--ink-primary);
+    font-size: 10.5px;
+    line-height: 16px;
+  }
+
+  .fail-trace .loc {
+    color: var(--code-type);
+  }
+
+  .agent-analysis {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 2px 2px;
+    font-size: 12.5px;
+    line-height: 18px;
+    color: var(--ink-secondary);
+    flex-shrink: 0;
+  }
+
+  .agent-icon {
+    width: 20px;
+    height: 20px;
+    border-radius: 5px;
+    background: rgba(52, 211, 153, 0.14);
+    border: 1px solid rgba(52, 211, 153, 0.3);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--accent-mint);
+    flex-shrink: 0;
+    margin-top: 1px;
+  }
+
+  .agent-icon svg {
+    width: 12px;
+    height: 12px;
+  }
+
+  .inline-code {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--code-type);
+    background: var(--bg-chrome);
+    padding: 1px 5px;
+    border-radius: 4px;
+    border: 1px solid var(--border-subtle);
+  }
+
+  /* Proposed Fix Diff Card */
+  .diff-card {
+    background: var(--bg-window);
+    border: 1px solid var(--border-subtle);
+    border-radius: 8px;
+    overflow: hidden;
+    flex-shrink: 0;
+  }
+
+  .diff-body {
+    padding: 6px 0;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    line-height: 19px;
+  }
+
+  .diff-line {
+    display: flex;
+    padding: 0 12px;
+    white-space: pre;
+  }
+
+  .diff-line.ctx {
+    color: var(--ink-muted);
+  }
+
+  .diff-line.del {
+    background: var(--diff-del-bg);
+    color: var(--code-keyword);
+  }
+
+  .diff-line.add {
+    background: var(--diff-add-bg);
+    color: var(--accent-mint-bright);
+  }
+
+  .diff-sign {
+    width: 16px;
+    flex-shrink: 0;
+    user-select: none;
+    font-weight: 700;
+  }
+
+  .diff-actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 12px;
+    background: var(--bg-chrome);
+    border-top: 1px solid var(--border-subtle);
+  }
+
+  .action-buttons {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .btn-primary {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 5px 11px;
+    border-radius: 6px;
+    background: var(--accent-mint);
+    color: var(--accent-ink-dark);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 700;
+    border: none;
+    cursor: pointer;
+    transition: opacity 120ms ease, transform 80ms ease;
+  }
+
+  .btn-primary:hover {
+    opacity: 0.92;
+  }
+
+  .btn-primary:active {
+    transform: translateY(1px);
+  }
+
+  .btn-secondary {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 10px;
+    border-radius: 6px;
+    background: var(--bg-pill);
+    color: var(--ink-secondary);
+    border: 1px solid var(--border-strong);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    cursor: pointer;
+    transition: border-color 120ms ease, color 120ms ease;
+  }
+
+  .btn-secondary:hover {
+    border-color: var(--ink-muted);
+    color: var(--ink-primary);
+  }
+
+  .diff-hint {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: var(--ink-muted);
+  }
+
+  /* Agent Input Bar */
+  .agent-input-bar {
+    margin-top: auto;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 8px 12px;
+    background: var(--bg-window);
+    border: 1px solid var(--border-strong);
+    border-radius: 8px;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    flex-shrink: 0;
+  }
+
+  .panel.is-focused .agent-input-bar {
+    border-color: rgba(52, 211, 153, 0.45);
+  }
+
+  .input-prefix {
+    color: var(--accent-mint);
+    font-weight: 700;
+  }
+
+  .input-placeholder {
+    color: var(--ink-muted);
+    display: flex;
+    align-items: center;
+    gap: 2px;
+  }
+
+  .block-cursor {
+    display: inline-block;
+    width: 7px;
+    height: 13px;
+    background: var(--accent-mint);
+    animation: blink 1.1s steps(1, end) infinite;
+  }
+
+  /* Bottom Key Hint Bar */
+  .statusbar {
+    height: 34px;
+    flex-shrink: 0;
+    background: var(--bg-window);
+    border-top: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 14px;
+    user-select: none;
+  }
+
+  .key-hints {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+  }
+
+  .hint {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: var(--ink-body);
+  }
+
+  .kbd {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 2px 6px;
+    border-radius: 5px;
+    background: var(--bg-chrome);
+    border: 1px solid var(--border-subtle);
+    box-shadow: inset 0 1px 0 var(--highlight-top), 0 2px 3px rgba(12, 9, 12, 0.65);
+    color: var(--ink-secondary);
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 600;
+    line-height: 1.2;
+  }
+
+  .kbd.mint {
+    background: var(--accent-mint);
+    color: var(--bg-page);
+    border-color: var(--accent-mint);
+    box-shadow: 0 2px 4px rgba(12, 9, 12, 0.65);
+  }
+
+  .status-right {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: var(--ink-muted);
+  }
+
+  .status-right .accent {
+    color: var(--accent-mint);
+  }
+
+  @keyframes drawUnderline {
+    from { transform: scaleX(0); }
+    to { transform: scaleX(1); }
+  }
+
+  @keyframes blink {
+    0%, 49% { opacity: 1; }
+    50%, 100% { opacity: 0; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .block-cursor { animation: none; }
+    .tab.active::after { animation: none; }
+  }
+</style>
+</head>
+<body>
+<div class="app-shell">
+  <!-- Top Bar -->
+  <header class="topbar">
+    <div class="topbar-left">
+      <div class="window-dots" aria-hidden="true">
+        <span class="dot active"></span>
+        <span class="dot"></span>
+        <span class="dot"></span>
+      </div>
+      <div class="wordmark"><span>5</span>ed</div>
+      <div class="topbar-divider"></div>
+      <div class="project-path">~/dev/notes-engine</div>
+      <div class="branch-pill">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="6" cy="6" r="2.5"></circle>
+          <circle cx="18" cy="6" r="2.5"></circle>
+          <circle cx="6" cy="18" r="2.5"></circle>
+          <line x1="6" y1="8.5" x2="6" y2="15.5"></line>
+          <path d="M18 8.5c0 4-3 5.5-12 5.5"></path>
+        </svg>
+        <span>feature/git-hunk-staging</span>
+      </div>
+    </div>
+
+    <nav class="tabs" aria-label="Open buffers">
+      <div class="tab"><span class="tab-dot"></span>NOTES.CPP</div>
+      <div class="tab active">NOTES.HPP</div>
+      <div class="tab">TEST_NOTES.CPP</div>
+      <div class="tab">AGENT <span class="agent-badge">CLAUDE</span></div>
+    </nav>
+
+    <div class="topbar-right">
+      <span>theme: 5ed</span>
+    </div>
+  </header>
+
+  <!-- Main Split Workspace -->
+  <main class="workspace">
+    <!-- Left Panel: Source Code (notes.hpp) -->
+    <section class="panel panel-left" id="panel-code" aria-label="Source code panel: notes.hpp">
+      <div class="panel-header" onclick="setFocus('code')">
+        <div class="panel-title-group">
+          <span class="focus-dot"></span>
+          <span class="panel-title">include/core/notes.hpp</span>
+        </div>
+        <div class="panel-meta">
+          <span>C++20</span>
+          <span>Ln 24, Col 16</span>
+          <span class="focus-tag" id="code-focus-tag">IDLE</span>
+        </div>
+      </div>
+
+      <div class="code-body" id="code-body">
+        <div class="code-line"><span class="ln">1</span><span class="kw">#pragma once</span></div>
+        <div class="code-line"><span class="ln">2</span></div>
+        <div class="code-line"><span class="ln">3</span><span class="kw">#include</span> <span class="st">&lt;cstdint&gt;</span></div>
+        <div class="code-line"><span class="ln">4</span><span class="kw">#include</span> <span class="st">&lt;optional&gt;</span></div>
+        <div class="code-line"><span class="ln">5</span><span class="kw">#include</span> <span class="st">&lt;string&gt;</span></div>
+        <div class="code-line"><span class="ln">6</span><span class="kw">#include</span> <span class="st">&lt;unordered_map&gt;</span></div>
+        <div class="code-line"><span class="ln">7</span><span class="kw">#include</span> <span class="st">&lt;vector&gt;</span></div>
+        <div class="code-line"><span class="ln">8</span></div>
+        <div class="code-line"><span class="ln">9</span><span class="kw">namespace</span> <span class="ty">notes</span> {</div>
+        <div class="code-line"><span class="ln">10</span></div>
+        <div class="code-line"><span class="ln">11</span><span class="kw">struct</span> <span class="ty">Note</span> {</div>
+        <div class="code-line"><span class="ln">12</span>    <span class="ty">uint64_t</span> id = <span class="nu">0</span>;</div>
+        <div class="code-line"><span class="ln">13</span>    <span class="ty">std::string</span> title;</div>
+        <div class="code-line"><span class="ln">14</span>    <span class="ty">std::string</span> body;</div>
+        <div class="code-line"><span class="ln">15</span>    <span class="ty">int64_t</span> updated_at = <span class="nu">0</span>;</div>
+        <div class="code-line"><span class="ln">16</span>};</div>
+        <div class="code-line"><span class="ln">17</span></div>
+        <div class="code-line"><span class="ln">18</span><span class="kw">class</span> <span class="ty">NoteStore</span> <span class="kw">final</span> {</div>
+        <div class="code-line"><span class="ln">19</span><span class="kw">public</span>:</div>
+        <div class="code-line"><span class="ln">20</span>    <span class="kw">explicit</span> <span class="fn">NoteStore</span>(<span class="ty">std::size_t</span> reserve_hint = <span class="nu">64</span>);</div>
+        <div class="code-line"><span class="ln">21</span>    <span class="ty">uint64_t</span> <span class="fn">upsert</span>(<span class="ty">Note</span> note);</div>
+        <div class="code-line"><span class="ln">22</span></div>
+        <div class="code-line"><span class="ln">23</span>    <span class="ty">std::optional&lt;Note&gt;</span> <span class="fn">find_by_id</span>(<span class="ty">uint64_t</span> id) <span class="kw">const</span> {</div>
+        <div class="code-line is-error-line" id="bug-line-1"><span class="gutter-mark"></span><span class="ln">24</span>        <span class="kw">return</span> notes_[index_.<span class="fn">at</span>(id)];</div>
+        <div class="code-line" id="fix-line-2" style="display:none;"><span class="gutter-mark"></span><span class="ln">25</span>        <span class="kw">if</span> (it == index_.<span class="fn">end</span>()) <span class="kw">return</span> <span class="ty">std::nullopt</span>;</div>
+        <div class="code-line" id="fix-line-3" style="display:none;"><span class="gutter-mark"></span><span class="ln">26</span>        <span class="kw">return</span> notes_[it-&gt;second];</div>
+        <div class="code-line"><span class="ln" id="ln-25">25</span>    }</div>
+        <div class="code-line"><span class="ln" id="ln-26">26</span></div>
+        <div class="code-line"><span class="ln" id="ln-27">27</span>    <span class="ty">bool</span> <span class="fn">remove</span>(<span class="ty">uint64_t</span> id);</div>
+        <div class="code-line"><span class="ln" id="ln-28">28</span>    <span class="ty">std::size_t</span> <span class="fn">size</span>() <span class="kw">const noexcept</span> { <span class="kw">return</span> notes_.<span class="fn">size</span>(); }</div>
+        <div class="code-line"><span class="ln" id="ln-29">29</span></div>
+        <div class="code-line"><span class="ln" id="ln-30">30</span><span class="kw">private</span>:</div>
+        <div class="code-line"><span class="ln" id="ln-31">31</span>    <span class="ty">std::vector&lt;Note&gt;</span> notes_;</div>
+        <div class="code-line"><span class="ln" id="ln-32">32</span>    <span class="ty">std::unordered_map&lt;uint64_t, std::size_t&gt;</span> index_;</div>
+        <div class="code-line"><span class="ln" id="ln-33">33</span>};</div>
+        <div class="code-line"><span class="ln" id="ln-34">34</span></div>
+        <div class="code-line"><span class="ln" id="ln-35">35</span>} <span class="cm">// namespace notes</span></div>
+      </div>
+    </section>
+
+    <!-- Right Panel: Agent Pane (Focused) -->
+    <section class="panel panel-right is-focused" id="panel-agent" aria-label="Agent panel: claude">
+      <div class="panel-header" onclick="setFocus('agent')">
+        <div class="panel-title-group">
+          <span class="focus-dot"></span>
+          <span class="panel-title">AGENT — claude</span>
+        </div>
+        <div class="panel-meta">
+          <span id="agent-session-state">1 test failed · fix ready</span>
+          <span class="focus-tag" id="agent-focus-tag">FOCUSED</span>
+        </div>
+      </div>
+
+      <div class="agent-body">
+        <!-- Prompt -->
+        <div class="agent-prompt-bubble">
+          <span class="prompt-chevron">&gt;</span>
+          <span>Run test_notes and fix any regressions in NoteStore::find_by_id</span>
+        </div>
+
+        <!-- Test Run Output -->
+        <div class="agent-card">
+          <div class="agent-card-head">
+            <div class="cmd-text">
+              <span class="dollar">$</span>
+              <span>ninja -C build test_notes &amp;&amp; ./build/tests/test_notes</span>
+            </div>
+            <span class="status-pill fail" id="test-status-pill">2 PASSED · 1 FAILED</span>
+          </div>
+          <div class="test-output">
+            <div class="test-row">
+              <div><span class="badge-pass">[PASS]</span>NoteStore::upsert_and_retrieve</div>
+              <span class="test-time">0.4ms</span>
+            </div>
+            <div class="test-row">
+              <div><span class="badge-pass">[PASS]</span>NoteStore::remove_updates_index</div>
+              <span class="test-time">0.3ms</span>
+            </div>
+            <div class="test-row">
+              <div><span class="badge-fail" id="fail-badge">[FAIL]</span>NoteStore::find_by_id_missing_returns_nullopt</div>
+              <span class="test-time">0.6ms</span>
+            </div>
+            <div class="fail-trace" id="fail-trace">
+              <span class="loc">tests/test_notes.cpp:68</span> — expected <span class="ty">std::nullopt</span>, caught <span class="kw">std::out_of_range</span> ("unordered_map::at")
+            </div>
+          </div>
+        </div>
+
+        <!-- Agent Diagnosis -->
+        <div class="agent-analysis">
+          <div class="agent-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="4 17 10 11 4 5"></polyline>
+              <line x1="12" y1="19" x2="20" y2="19"></line>
+            </svg>
+          </div>
+          <div id="agent-diagnosis">
+            <span class="inline-code">find_by_id()</span> calls <span class="inline-code">index_.at(id)</span> directly, which throws on missing keys instead of returning <span class="inline-code">std::nullopt</span>. Replace with <span class="inline-code">index_.find(id)</span>:
+          </div>
+        </div>
+
+        <!-- Proposed Fix Diff -->
+        <div class="diff-card">
+          <div class="agent-card-head">
+            <div class="cmd-text">
+              <span>include/core/notes.hpp</span>
+              <span style="color: var(--ink-muted);">lines 23–26</span>
+            </div>
+            <span style="color: var(--accent-mint); font-weight: 600;" id="diff-state-label">PROPOSED FIX</span>
+          </div>
+          <div class="diff-body">
+            <div class="diff-line ctx"><span class="diff-sign"> </span>std::optional&lt;Note&gt; find_by_id(uint64_t id) const {</div>
+            <div class="diff-line del"><span class="diff-sign">-</span>    return notes_[index_.at(id)];</div>
+            <div class="diff-line add"><span class="diff-sign">+</span>    auto it = index_.find(id);</div>
+            <div class="diff-line add"><span class="diff-sign">+</span>    if (it == index_.end()) return std::nullopt;</div>
+            <div class="diff-line add"><span class="diff-sign">+</span>    return notes_[it-&gt;second];</div>
+            <div class="diff-line ctx"><span class="diff-sign"> </span>}</div>
+          </div>
+          <div class="diff-actions">
+            <div class="action-buttons">
+              <button class="btn-primary" id="apply-btn" type="button" onclick="applyFix()">Apply fix &amp; re-run</button>
+              <button class="btn-secondary" id="revert-btn" type="button" onclick="revertFix()" style="display:none;">Revert</button>
+            </div>
+            <span class="diff-hint">updates include/core/notes.hpp</span>
+          </div>
+        </div>
+
+        <!-- Agent Input -->
+        <div class="agent-input-bar">
+          <span class="input-prefix">claude ›</span>
+          <span class="input-placeholder">Ask follow-up or apply fix<span class="block-cursor"></span></span>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Bottom Key Hint Bar (KEY FACTS only) -->
+  <footer class="statusbar">
+    <div class="key-hints">
+      <div class="hint"><span class="kbd mint">Alt+A</span><span>open agent</span></div>
+      <div class="hint"><span class="kbd">Ctrl+Shift+W</span><span>close agent</span></div>
+      <div class="hint"><span class="kbd">Ctrl+,</span><span>next panel</span></div>
+      <div class="hint"><span class="kbd">Ctrl+O</span><span>open</span></div>
+      <div class="hint"><span class="kbd">Alt+X</span><span>commands</span></div>
+    </div>
+    <div class="status-right">
+      <span>UTF-8</span>
+      <span class="accent">claude · ready</span>
+    </div>
+  </footer>
+</div>
+
+<script>
+  let focusedPanel = 'agent';
+  let fixApplied = false;
+
+  function setFocus(which) {
+    focusedPanel = which;
+    const codePanel = document.getElementById('panel-code');
+    const agentPanel = document.getElementById('panel-agent');
+    const codeTag = document.getElementById('code-focus-tag');
+    const agentTag = document.getElementById('agent-focus-tag');
+
+    if (which === 'code') {
+      codePanel.classList.add('is-focused');
+      agentPanel.classList.remove('is-focused');
+      codeTag.textContent = 'FOCUSED';
+      agentTag.textContent = 'IDLE';
+    } else {
+      agentPanel.classList.add('is-focused');
+      codePanel.classList.remove('is-focused');
+      agentTag.textContent = 'FOCUSED';
+      codeTag.textContent = 'IDLE';
+    }
+  }
+
+  function applyFix() {
+    if (fixApplied) return;
+    fixApplied = true;
+
+    const line1 = document.getElementById('bug-line-1');
+    line1.className = 'code-line is-fixed-line';
+    line1.innerHTML = '<span class="gutter-mark"></span><span class="ln">24</span>        <span class="kw">auto</span> it = index_.<span class="fn">find</span>(id);';
+
+    const line2 = document.getElementById('fix-line-2');
+    const line3 = document.getElementById('fix-line-3');
+    line2.style.display = 'flex';
+    line2.className = 'code-line is-fixed-line';
+    line3.style.display = 'flex';
+    line3.className = 'code-line is-fixed-line';
+
+    const shiftIds = [25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35];
+    shiftIds.forEach((n) => {
+      const el = document.getElementById('ln-' + n);
+      if (el) el.textContent = String(n + 2);
+    });
+
+    const pill = document.getElementById('test-status-pill');
+    pill.className = 'status-pill pass';
+    pill.textContent = '3 PASSED · 0 FAILED';
+
+    const badge = document.getElementById('fail-badge');
+    badge.className = 'badge-pass';
+    badge.textContent = '[PASS]';
+
+    document.getElementById('fail-trace').style.display = 'none';
+    document.getElementById('agent-session-state').textContent = 'all tests passing';
+    document.getElementById('diff-state-label').textContent = 'APPLIED';
+    document.getElementById('apply-btn').textContent = 'Applied · 3/3 passed';
+    document.getElementById('revert-btn').style.display = 'inline-flex';
+  }
+
+  function revertFix() {
+    if (!fixApplied) return;
+    fixApplied = false;
+
+    const line1 = document.getElementById('bug-line-1');
+    line1.className = 'code-line is-error-line';
+    line1.innerHTML = '<span class="gutter-mark"></span><span class="ln">24</span>        <span class="kw">return</span> notes_[index_.<span class="fn">at</span>(id)];';
+
+    document.getElementById('fix-line-2').style.display = 'none';
+    document.getElementById('fix-line-3').style.display = 'none';
+
+    const shiftIds = [25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35];
+    shiftIds.forEach((n) => {
+      const el = document.getElementById('ln-' + n);
+      if (el) el.textContent = String(n);
+    });
+
+    const pill = document.getElementById('test-status-pill');
+    pill.className = 'status-pill fail';
+    pill.textContent = '2 PASSED · 1 FAILED';
+
+    const badge = document.getElementById('fail-badge');
+    badge.className = 'badge-fail';
+    badge.textContent = '[FAIL]';
+
+    document.getElementById('fail-trace').style.display = 'block';
+    document.getElementById('agent-session-state').textContent = '1 test failed · fix ready';
+    document.getElementById('diff-state-label').textContent = 'PROPOSED FIX';
+    document.getElementById('apply-btn').textContent = 'Apply fix & re-run';
+    document.getElementById('revert-btn').style.display = 'none';
+  }
+
+  window.addEventListener('keydown', (e) => {
+    if (e.ctrlKey && e.key === ',') {
+      e.preventDefault();
+      setFocus(focusedPanel === 'agent' ? 'code' : 'agent');
+    }
+  });
+</script>
+</body>
+</html>

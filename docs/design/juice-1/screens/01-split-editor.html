@@ -1,0 +1,705 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=1280, initial-scale=1.0">
+<title>5ed — src/git/hunk_stage.cpp</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --ground-chrome: #171619;
+    --ground-editor: #0f0d10;
+    --ground-raised: #1f1d21;
+    --border-subtle: #2a272e;
+    --border-strong: #3a363e;
+
+    --ink-primary: #f4f3f5;
+    --ink-secondary: #b5b1b8;
+    --ink-muted: #8e8a90;
+
+    --accent-plum: #c86fa8;
+    --accent-plum-mid: #b65d92;
+    --accent-plum-deep: #9e4d78;
+    --accent-plum-bg: rgba(200, 111, 168, 0.08);
+    --accent-plum-line: rgba(200, 111, 168, 0.09);
+    --accent-plum-border: rgba(200, 111, 168, 0.55);
+    --accent-plum-halo: rgba(200, 111, 168, 0.28);
+
+    --syn-kw: #c9a96e;
+    --syn-fn: #7fbfb3;
+    --syn-num: #8fb8e8;
+    --syn-str: #a1dcc4;
+    --syn-cmt: #8e8a90;
+    --syn-plain: #f4f3f5;
+
+    --font-ui: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-mono: 'JetBrains Mono', monospace;
+  }
+
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+  }
+
+  html, body {
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: var(--ground-editor);
+    color: var(--ink-primary);
+    font-family: var(--font-mono);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    user-select: none;
+  }
+
+  .app {
+    width: 100vw;
+    height: 100vh;
+    max-width: 100%;
+    max-height: 100%;
+    display: flex;
+    flex-direction: column;
+    background: var(--ground-chrome);
+    border: 1px solid var(--border-strong);
+  }
+
+  /* ── Top Title Bar ── */
+  .titlebar {
+    height: 38px;
+    flex-shrink: 0;
+    background: var(--ground-chrome);
+    border-bottom: 1px solid var(--border-subtle);
+    padding: 0 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12px;
+    line-height: 16px;
+  }
+
+  .titlebar-left {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+  }
+
+  .window-dots {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+  }
+
+  .dot {
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+    display: block;
+  }
+  .dot-1 { background: var(--accent-plum); }
+  .dot-2 { background: var(--ink-muted); }
+  .dot-3 { background: var(--accent-plum-deep); }
+
+  .wordmark {
+    font-family: var(--font-mono);
+    font-size: 14px;
+    font-weight: 700;
+    line-height: 1;
+    letter-spacing: -0.6px;
+    color: var(--ink-primary);
+    background: var(--ground-raised);
+    border: 1px solid var(--border-subtle);
+    padding: 4px 8px;
+    border-radius: 4px;
+  }
+
+  .project-path {
+    color: var(--ink-secondary);
+    font-size: 12px;
+  }
+
+  .titlebar-center {
+    color: var(--ink-primary);
+    font-size: 12px;
+    font-weight: 500;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .titlebar-center .sep {
+    color: var(--ink-muted);
+    font-weight: 400;
+  }
+
+  .titlebar-right {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+  }
+
+  .branch-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--ink-secondary);
+    font-size: 12px;
+  }
+
+  .branch-pill svg {
+    width: 14px;
+    height: 14px;
+    color: var(--accent-plum);
+    flex-shrink: 0;
+  }
+
+  .build-trigger {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--ink-secondary);
+    font-size: 11px;
+    cursor: pointer;
+  }
+
+  /* ── Split Workspace ── */
+  .workspace {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    background: var(--ground-editor);
+    position: relative;
+  }
+
+  .panel {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    background: var(--ground-editor);
+    position: relative;
+    border: 1px solid transparent;
+    transition: border-color 120ms ease;
+  }
+
+  .panel + .panel {
+    border-left: 1px solid var(--border-subtle);
+  }
+
+  .panel.is-active {
+    border: 1px solid var(--accent-plum-border);
+    box-shadow: inset 0 2px 0 0 var(--accent-plum);
+    z-index: 2;
+  }
+
+  /* ── Panel Header ── */
+  .panel-header {
+    height: 34px;
+    flex-shrink: 0;
+    background: var(--ground-chrome);
+    border-bottom: 1px solid var(--border-subtle);
+    padding: 0 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12px;
+    line-height: 16px;
+    cursor: pointer;
+  }
+
+  .panel.is-active .panel-header {
+    background: linear-gradient(180deg, rgba(200, 111, 168, 0.12) 0%, rgba(23, 22, 25, 1) 100%);
+    border-bottom-color: rgba(200, 111, 168, 0.35);
+  }
+
+  .panel-file {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .panel-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--border-strong);
+    flex-shrink: 0;
+  }
+
+  .panel.is-active .panel-dot {
+    background: var(--accent-plum);
+    box-shadow: 0 0 0 3px var(--accent-plum-halo);
+  }
+
+  .file-dir {
+    color: var(--ink-muted);
+  }
+
+  .file-name {
+    color: var(--ink-secondary);
+    font-weight: 500;
+  }
+
+  .panel.is-active .file-name {
+    color: var(--ink-primary);
+  }
+
+  .modified-flag {
+    color: var(--accent-plum);
+    font-size: 11px;
+    font-weight: 600;
+  }
+
+  .panel-meta {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 11px;
+    color: var(--ink-muted);
+    flex-shrink: 0;
+  }
+
+  .focus-tag {
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--ink-muted);
+  }
+
+  .panel.is-active .focus-tag {
+    color: var(--accent-plum);
+  }
+
+  /* ── Code Area ── */
+  .code-viewport {
+    flex: 1;
+    min-height: 0;
+    padding: 10px 14px 10px 0;
+    font-family: var(--font-mono);
+    font-size: 13px;
+    line-height: 21px;
+    overflow: hidden;
+  }
+
+  .panel:not(.is-active) .code-viewport {
+    opacity: 0.84;
+  }
+
+  .code-line {
+    display: flex;
+    align-items: baseline;
+    height: 21px;
+    white-space: pre;
+    position: relative;
+  }
+
+  .code-line.is-current {
+    background: var(--accent-plum-line);
+  }
+
+  .panel.is-active .code-line.is-current::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: 2px;
+    background: var(--accent-plum);
+  }
+
+  .ln {
+    width: 46px;
+    flex-shrink: 0;
+    padding-right: 14px;
+    text-align: right;
+    color: var(--ink-muted);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .panel.is-active .code-line.is-current .ln {
+    color: var(--accent-plum);
+    font-weight: 600;
+  }
+
+  .code-text {
+    color: var(--syn-plain);
+    white-space: pre;
+  }
+
+  /* Syntax classes (strictly from Juice-1 palette) */
+  .kw  { color: var(--syn-kw); }
+  .ty  { color: var(--syn-kw); }
+  .fn  { color: var(--syn-fn); }
+  .num { color: var(--syn-num); }
+  .str { color: var(--syn-str); }
+  .cmt { color: var(--syn-cmt); }
+
+  /* Visible Cursor */
+  .cursor-caret {
+    display: inline-block;
+    position: relative;
+    width: 0;
+    height: 16px;
+    vertical-align: -3px;
+  }
+
+  .cursor-caret::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 2px;
+    height: 17px;
+    background: var(--accent-plum);
+    box-shadow: 0 0 6px rgba(200, 111, 168, 0.75);
+  }
+
+  .panel.is-active .cursor-caret::after {
+    animation: caret-blink 1.1s steps(1, end) infinite;
+  }
+
+  .panel:not(.is-active) .cursor-caret::after {
+    background: var(--ink-muted);
+    box-shadow: none;
+    opacity: 0.5;
+  }
+
+  @keyframes caret-blink {
+    0%, 55% { opacity: 1; }
+    56%, 100% { opacity: 0.25; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .panel.is-active .cursor-caret::after {
+      animation: none;
+    }
+  }
+
+  /* ── Status Strip ── */
+  .statusbar {
+    height: 28px;
+    flex-shrink: 0;
+    background: var(--ground-chrome);
+    border-top: 1px solid var(--border-subtle);
+    padding: 0 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11px;
+    line-height: 14px;
+    font-weight: 500;
+    color: var(--ink-muted);
+  }
+
+  .status-left,
+  .status-right {
+    display: flex;
+    align-items: center;
+    gap: 18px;
+  }
+
+  .status-badge {
+    color: var(--accent-plum);
+    font-weight: 600;
+    letter-spacing: 0.04em;
+  }
+
+  .status-strong {
+    color: var(--ink-primary);
+  }
+
+  .status-pos {
+    color: var(--ink-primary);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* ── Bottom Key-Hint Strip ── */
+  .keybar {
+    height: 38px;
+    flex-shrink: 0;
+    background: var(--ground-chrome);
+    border-top: 1px solid var(--border-subtle);
+    padding: 0 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .key-group {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+  }
+
+  .key-hint {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 11px;
+    color: var(--ink-secondary);
+    cursor: pointer;
+  }
+
+  .keycap {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 3px 7px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 14px;
+    color: var(--ink-primary);
+    background: var(--ground-raised);
+    border: 1px solid var(--border-subtle);
+    border-radius: 5px;
+    box-shadow: 0 2px 0 0 var(--ground-editor);
+    transition: transform 80ms ease, box-shadow 80ms ease, background 120ms ease, border-color 120ms ease;
+  }
+
+  .key-hint:hover .keycap {
+    background: var(--border-subtle);
+  }
+
+  .key-hint:active .keycap,
+  .keycap.is-pressed {
+    transform: translateY(2px);
+    box-shadow: 0 0 0 3px var(--accent-plum-halo);
+    background: var(--accent-plum);
+    border-color: var(--accent-plum);
+    color: var(--ink-primary);
+  }
+
+  .keycap-accent {
+    background: var(--accent-plum);
+    border-color: var(--accent-plum);
+    color: var(--ink-primary);
+    box-shadow: 0 0 0 2px var(--accent-plum-halo);
+  }
+</style>
+</head>
+<body>
+  <div class="app" role="application" aria-label="5ed Code Editor">
+    <!-- Top Title Bar -->
+    <header class="titlebar">
+      <div class="titlebar-left">
+        <div class="window-dots" aria-hidden="true">
+          <span class="dot dot-1"></span>
+          <span class="dot dot-2"></span>
+          <span class="dot dot-3"></span>
+        </div>
+        <span class="wordmark">5ed</span>
+        <span class="project-path">~/dev/5ed-core</span>
+      </div>
+
+      <div class="titlebar-center" id="titlebar-file">
+        <span>src/git/hunk_stage.cpp</span>
+        <span class="sep">—</span>
+        <span style="color: var(--ink-muted);">5ed-core</span>
+      </div>
+
+      <div class="titlebar-right">
+        <span class="branch-pill">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="6" y1="3" x2="6" y2="15"></line>
+            <circle cx="18" cy="6" r="3"></circle>
+            <circle cx="6" cy="18" r="3"></circle>
+            <path d="M18 9a9 9 0 0 1-9 9"></path>
+          </svg>
+          <span>feature/git-hunk-staging</span>
+        </span>
+        <span class="build-trigger key-hint" data-action="build">
+          <kbd class="keycap">F1</kbd>
+          <span>Build</span>
+        </span>
+      </div>
+    </header>
+
+    <!-- Main Split Workspace -->
+    <main class="workspace">
+      <!-- Left Panel (Active / Focused) -->
+      <section class="panel is-active" id="panel-left" data-panel="1" data-file="src/git/hunk_stage.cpp" data-ln="19" data-col="22" aria-label="Active editor panel: src/git/hunk_stage.cpp">
+        <div class="panel-header">
+          <div class="panel-file">
+            <span class="panel-dot" aria-hidden="true"></span>
+            <span class="file-dir">src/git/</span><span class="file-name">hunk_stage.cpp</span>
+            <span class="modified-flag" title="Unsaved changes">●</span>
+          </div>
+          <div class="panel-meta">
+            <span class="focus-tag">PANEL 1 · ACTIVE</span>
+          </div>
+        </div>
+
+        <div class="code-viewport">
+          <div class="code-line"><span class="ln">1</span><span class="code-text"><span class="kw">#include</span> <span class="str">"git/hunk_stage.hpp"</span></span></div>
+          <div class="code-line"><span class="ln">2</span><span class="code-text"><span class="kw">#include</span> <span class="str">&lt;algorithm&gt;</span></span></div>
+          <div class="code-line"><span class="ln">3</span><span class="code-text"><span class="kw">#include</span> <span class="str">&lt;sstream&gt;</span></span></div>
+          <div class="code-line"><span class="ln">4</span><span class="code-text"></span></div>
+          <div class="code-line"><span class="ln">5</span><span class="code-text"><span class="kw">namespace</span> git {</span></div>
+          <div class="code-line"><span class="ln">6</span><span class="code-text"></span></div>
+          <div class="code-line"><span class="ln">7</span><span class="code-text"><span class="ty">StageResult</span> <span class="fn">build_hunk_patch</span>(</span></div>
+          <div class="code-line"><span class="ln">8</span><span class="code-text">    <span class="kw">const</span> <span class="ty">HunkRange</span>&amp; hunk,</span></div>
+          <div class="code-line"><span class="ln">9</span><span class="code-text">    <span class="ty">std::span</span>&lt;<span class="kw">const</span> <span class="ty">DiffLine</span>&gt; lines,</span></div>
+          <div class="code-line"><span class="ln">10</span><span class="code-text">    <span class="ty">uint32_t</span> first_sel,</span></div>
+          <div class="code-line"><span class="ln">11</span><span class="code-text">    <span class="ty">uint32_t</span> last_sel) {</span></div>
+          <div class="code-line"><span class="ln">12</span><span class="code-text">    <span class="ty">std::ostringstream</span> out;</span></div>
+          <div class="code-line"><span class="ln">13</span><span class="code-text">    <span class="ty">uint32_t</span> new_count = <span class="num">0</span>;</span></div>
+          <div class="code-line"><span class="ln">14</span><span class="code-text">    <span class="ty">uint32_t</span> old_count = <span class="num">0</span>;</span></div>
+          <div class="code-line"><span class="ln">15</span><span class="code-text"></span></div>
+          <div class="code-line"><span class="ln">16</span><span class="code-text">    <span class="kw">for</span> (<span class="ty">uint32_t</span> i = <span class="num">0</span>; i &lt; lines.<span class="fn">size</span>(); ++i) {</span></div>
+          <div class="code-line"><span class="ln">17</span><span class="code-text">        <span class="kw">const</span> <span class="kw">auto</span>&amp; line = lines[i];</span></div>
+          <div class="code-line"><span class="ln">18</span><span class="code-text">        <span class="kw">const</span> <span class="ty">bool</span> in_sel = (i &gt;= first_sel &amp;&amp; i &lt;= last_sel);</span></div>
+          <div class="code-line is-current"><span class="ln">19</span><span class="code-text">        <span class="kw">if</span> (line.kind<span class="cursor-caret"></span> == <span class="ty">LineKind</span>::Added) {</span></div>
+          <div class="code-line"><span class="ln">20</span><span class="code-text">            <span class="kw">if</span> (in_sel) {</span></div>
+          <div class="code-line"><span class="ln">21</span><span class="code-text">                out &lt;&lt; <span class="str">'+'</span> &lt;&lt; line.text &lt;&lt; <span class="str">'\n'</span>;</span></div>
+          <div class="code-line"><span class="ln">22</span><span class="code-text">                ++new_count;</span></div>
+          <div class="code-line"><span class="ln">23</span><span class="code-text">            }</span></div>
+          <div class="code-line"><span class="ln">24</span><span class="code-text">        } <span class="kw">else</span> <span class="kw">if</span> (line.kind == <span class="ty">LineKind</span>::Removed) {</span></div>
+          <div class="code-line"><span class="ln">25</span><span class="code-text">            out &lt;&lt; (in_sel ? <span class="str">'-'</span> : <span class="str">' '</span>) &lt;&lt; line.text &lt;&lt; <span class="str">'\n'</span>;</span></div>
+          <div class="code-line"><span class="ln">26</span><span class="code-text">            ++old_count;</span></div>
+          <div class="code-line"><span class="ln">27</span><span class="code-text">            <span class="kw">if</span> (!in_sel) ++new_count;</span></div>
+          <div class="code-line"><span class="ln">28</span><span class="code-text">        }</span></div>
+          <div class="code-line"><span class="ln">29</span><span class="code-text">    }</span></div>
+        </div>
+      </section>
+
+      <!-- Right Panel (Inactive) -->
+      <section class="panel" id="panel-right" data-panel="2" data-file="include/git/hunk_stage.hpp" data-ln="14" data-col="18" aria-label="Secondary editor panel: include/git/hunk_stage.hpp">
+        <div class="panel-header">
+          <div class="panel-file">
+            <span class="panel-dot" aria-hidden="true"></span>
+            <span class="file-dir">include/git/</span><span class="file-name">hunk_stage.hpp</span>
+          </div>
+          <div class="panel-meta">
+            <span class="focus-tag">PANEL 2</span>
+          </div>
+        </div>
+
+        <div class="code-viewport">
+          <div class="code-line"><span class="ln">1</span><span class="code-text"><span class="kw">#pragma</span> once</span></div>
+          <div class="code-line"><span class="ln">2</span><span class="code-text"></span></div>
+          <div class="code-line"><span class="ln">3</span><span class="code-text"><span class="kw">#include</span> <span class="str">&lt;cstdint&gt;</span></span></div>
+          <div class="code-line"><span class="ln">4</span><span class="code-text"><span class="kw">#include</span> <span class="str">&lt;span&gt;</span></span></div>
+          <div class="code-line"><span class="ln">5</span><span class="code-text"><span class="kw">#include</span> <span class="str">&lt;string&gt;</span></span></div>
+          <div class="code-line"><span class="ln">6</span><span class="code-text"><span class="kw">#include</span> <span class="str">&lt;string_view&gt;</span></span></div>
+          <div class="code-line"><span class="ln">7</span><span class="code-text"></span></div>
+          <div class="code-line"><span class="ln">8</span><span class="code-text"><span class="kw">namespace</span> git {</span></div>
+          <div class="code-line"><span class="ln">9</span><span class="code-text"></span></div>
+          <div class="code-line"><span class="ln">10</span><span class="code-text"><span class="kw">enum</span> <span class="kw">class</span> <span class="ty">LineKind</span> : <span class="ty">uint8_t</span> {</span></div>
+          <div class="code-line"><span class="ln">11</span><span class="code-text">    Context = <span class="num">0</span>,</span></div>
+          <div class="code-line"><span class="ln">12</span><span class="code-text">    Added   = <span class="num">1</span>,</span></div>
+          <div class="code-line"><span class="ln">13</span><span class="code-text">    Removed = <span class="num">2</span>,</span></div>
+          <div class="code-line is-current"><span class="ln">14</span><span class="code-text">};<span class="cursor-caret"></span></span></div>
+          <div class="code-line"><span class="ln">15</span><span class="code-text"></span></div>
+          <div class="code-line"><span class="ln">16</span><span class="code-text"><span class="kw">struct</span> <span class="ty">DiffLine</span> {</span></div>
+          <div class="code-line"><span class="ln">17</span><span class="code-text">    <span class="ty">LineKind</span>         kind;</span></div>
+          <div class="code-line"><span class="ln">18</span><span class="code-text">    <span class="ty">uint32_t</span>         old_line;</span></div>
+          <div class="code-line"><span class="ln">19</span><span class="code-text">    <span class="ty">uint32_t</span>         new_line;</span></div>
+          <div class="code-line"><span class="ln">20</span><span class="code-text">    <span class="ty">std::string_view</span> text;</span></div>
+          <div class="code-line"><span class="ln">21</span><span class="code-text">};</span></div>
+          <div class="code-line"><span class="ln">22</span><span class="code-text"></span></div>
+          <div class="code-line"><span class="ln">23</span><span class="code-text"><span class="kw">struct</span> <span class="ty">HunkRange</span> {</span></div>
+          <div class="code-line"><span class="ln">24</span><span class="code-text">    <span class="ty">uint32_t</span> old_start;</span></div>
+          <div class="code-line"><span class="ln">25</span><span class="code-text">    <span class="ty">uint32_t</span> new_start;</span></div>
+          <div class="code-line"><span class="ln">26</span><span class="code-text">    <span class="ty">uint32_t</span> line_count;</span></div>
+          <div class="code-line"><span class="ln">27</span><span class="code-text">};</span></div>
+          <div class="code-line"><span class="ln">28</span><span class="code-text"></span></div>
+          <div class="code-line"><span class="ln">29</span><span class="code-text">} <span class="cmt">// namespace git</span></span></div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Status Strip -->
+    <div class="statusbar" role="status" aria-live="polite">
+      <div class="status-left">
+        <span class="status-badge" id="status-panel">PANEL 1</span>
+        <span class="status-strong" id="status-file">src/git/hunk_stage.cpp</span>
+        <span class="status-pos" id="status-pos">LN 19, COL 22</span>
+      </div>
+      <div class="status-right">
+        <span>SPACES: 4</span>
+        <span>UTF-8</span>
+        <span>LF</span>
+        <span>C++20</span>
+        <span>THEME: 5ed</span>
+      </div>
+    </div>
+
+    <!-- Bottom Key-Hint Strip (strictly from KEY FACTS) -->
+    <footer class="keybar" aria-label="Keyboard shortcuts">
+      <div class="key-group">
+        <span class="key-hint"><kbd class="keycap">Ctrl+O</kbd><span>Open</span></span>
+        <span class="key-hint"><kbd class="keycap">Ctrl+S</kbd><span>Save</span></span>
+        <span class="key-hint" id="hint-next-panel"><kbd class="keycap">Ctrl+,</kbd><span>Next panel</span></span>
+        <span class="key-hint"><kbd class="keycap">Ctrl+1</kbd><span>Other panel</span></span>
+        <span class="key-hint"><kbd class="keycap">Ctrl+G</kbd><span>Goto line</span></span>
+      </div>
+      <div class="key-group">
+        <span class="key-hint"><kbd class="keycap">Alt+G</kbd><span>Git</span></span>
+        <span class="key-hint"><kbd class="keycap">Alt+A</kbd><span>Agent</span></span>
+        <span class="key-hint"><kbd class="keycap keycap-accent">Alt+X</kbd><span>Commands</span></span>
+      </div>
+    </footer>
+  </div>
+
+  <script>
+    (function () {
+      const panels = [
+        document.getElementById('panel-left'),
+        document.getElementById('panel-right')
+      ];
+      const statusPanel = document.getElementById('status-panel');
+      const statusFile = document.getElementById('status-file');
+      const statusPos = document.getElementById('status-pos');
+      const titlebarFile = document.getElementById('titlebar-file');
+
+      function focusPanel(index) {
+        panels.forEach((p, i) => {
+          const active = i === index;
+          p.classList.toggle('is-active', active);
+          const tag = p.querySelector('.focus-tag');
+          if (tag) {
+            tag.textContent = active ? `PANEL ${i + 1} · ACTIVE` : `PANEL ${i + 1}`;
+          }
+        });
+        const activePanel = panels[index];
+        const file = activePanel.dataset.file;
+        const ln = activePanel.dataset.ln;
+        const col = activePanel.dataset.col;
+        statusPanel.textContent = `PANEL ${index + 1}`;
+        statusFile.textContent = file;
+        statusPos.textContent = `LN ${ln}, COL ${col}`;
+        titlebarFile.innerHTML = `<span>${file}</span><span class="sep">—</span><span style="color: var(--ink-muted);">5ed-core</span>`;
+      }
+
+      panels.forEach((panel, idx) => {
+        panel.addEventListener('click', () => focusPanel(idx));
+      });
+
+      const nextHint = document.getElementById('hint-next-panel');
+      if (nextHint) {
+        nextHint.addEventListener('click', () => {
+          const current = panels.findIndex(p => p.classList.contains('is-active'));
+          focusPanel((current + 1) % panels.length);
+        });
+      }
+
+      document.addEventListener('keydown', (e) => {
+        if (e.ctrlKey && e.key === ',') {
+          e.preventDefault();
+          const current = panels.findIndex(p => p.classList.contains('is-active'));
+          focusPanel((current + 1) % panels.length);
+        }
+      });
+    })();
+  </script>
+</body>
+</html>

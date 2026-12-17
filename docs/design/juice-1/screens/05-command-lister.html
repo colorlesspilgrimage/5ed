@@ -1,0 +1,958 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=1280, initial-scale=1.0">
+<title>5ed — Command Lister (Alt+X)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Arimo:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&family=Tinos:wght@400&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --paper: #fafbfa;
+    --shell: #1d2024;
+    --frame: #34383d;
+    --titlebar: #303337;
+    --code-bg: #1e2124;
+    --gutter-bg: #2e3238;
+    --status-bg: #373b40;
+    --status-text: #8c939b;
+    --status-muted: #666c73;
+    --line-num: #777e85;
+    --code: #c8ced4;
+    --code-dim: #777e85;
+    --highlight: #b8c0c8;
+    --active-file: #e0e4e8;
+    --divider: #25292e;
+    --border: #454c54;
+    --input-bg: #2a2e34;
+    --panel-bg: #22262b;
+    --panel-elev: #282c32;
+    --row-hover: #2c3138;
+    --row-selected: #343a42;
+    --accent: #96b89a;
+    --accent-dim: rgba(150, 184, 154, 0.14);
+    --accent-border: rgba(150, 184, 154, 0.38);
+    --err: #9a4b5c;
+    --removed: #b58391;
+    --badge-bg: #31363d;
+    --badge-border: #4a525b;
+    --badge-text: #d2d8de;
+    --font-mono: 'IBM Plex Mono', monospace;
+    --font-sans: 'Arimo', sans-serif;
+    --font-serif: 'Tinos', serif;
+  }
+
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+  }
+
+  html, body {
+    width: 100%;
+    height: 100%;
+    background: #14171a;
+    color: var(--code);
+    font-family: var(--font-mono);
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* 1280x800 Desktop App Window */
+  .app-window {
+    width: 1280px;
+    height: 800px;
+    background: var(--shell);
+    border: 1px solid var(--frame);
+    border-radius: 6px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    position: relative;
+  }
+
+  /* Title Bar */
+  .titlebar {
+    height: 30px;
+    background: var(--titlebar);
+    border-bottom: 1px solid var(--divider);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 12px;
+    flex-shrink: 0;
+    user-select: none;
+  }
+
+  .titlebar-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .wordmark {
+    font-family: var(--font-sans);
+    font-size: 14px;
+    font-weight: 600;
+    letter-spacing: -0.4px;
+    color: var(--active-file);
+  }
+
+  .title-sep {
+    color: var(--status-muted);
+    font-size: 11px;
+  }
+
+  .title-path {
+    font-size: 11px;
+    color: var(--status-text);
+  }
+
+  .title-branch {
+    font-size: 11px;
+    color: var(--accent);
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 1px 6px;
+    background: var(--accent-dim);
+    border-radius: 3px;
+  }
+
+  .titlebar-controls {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    color: var(--status-text);
+    font-size: 12px;
+  }
+
+  /* Main Split Editor Area */
+  .workspace {
+    flex: 1;
+    display: grid;
+    grid-template-columns: 1fr 1px 1fr;
+    background: var(--code-bg);
+    overflow: hidden;
+    position: relative;
+  }
+
+  .split-divider {
+    background: var(--divider);
+    width: 1px;
+    height: 100%;
+  }
+
+  .pane {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    min-width: 0;
+  }
+
+  .pane-header {
+    height: 26px;
+    background: #25292e;
+    border-bottom: 1px solid var(--divider);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 12px;
+    font-size: 11px;
+    flex-shrink: 0;
+  }
+
+  .pane-file {
+    color: var(--active-file);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .pane-file.inactive {
+    color: var(--status-text);
+  }
+
+  .mod-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--accent);
+    display: inline-block;
+  }
+
+  .pane-meta {
+    color: var(--status-muted);
+    font-size: 10px;
+  }
+
+  .code-viewport {
+    flex: 1;
+    display: flex;
+    overflow: hidden;
+    padding: 8px 0;
+    font-size: 11.5px;
+    line-height: 19px;
+  }
+
+  .gutter {
+    width: 42px;
+    background: var(--code-bg);
+    border-right: 1px solid #262a30;
+    color: var(--line-num);
+    text-align: right;
+    padding-right: 10px;
+    user-select: none;
+    flex-shrink: 0;
+  }
+
+  .code-lines {
+    flex: 1;
+    padding: 0 14px;
+    white-space: pre;
+    overflow: hidden;
+    color: var(--code);
+  }
+
+  .code-line {
+    height: 19px;
+  }
+
+  .code-line.current {
+    background: rgba(184, 192, 200, 0.06);
+    margin: 0 -14px;
+    padding: 0 14px;
+  }
+
+  /* Subtle, calm syntax tinting */
+  .kw { color: #b8c0c8; font-weight: 500; }
+  .ty { color: #96b89a; }
+  .fn { color: #e0e4e8; }
+  .str { color: #b58391; }
+  .cm { color: #666c73; }
+  .num { color: #9aa79e; }
+
+  /* Status Bar */
+  .statusbar {
+    height: 24px;
+    background: var(--status-bg);
+    border-top: 1px solid var(--divider);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 12px;
+    font-size: 10.5px;
+    color: var(--status-text);
+    flex-shrink: 0;
+    user-select: none;
+  }
+
+  .status-group {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+  }
+
+  .status-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+
+  .status-brand {
+    color: var(--active-file);
+    font-weight: 500;
+  }
+
+  .status-chord {
+    color: var(--code);
+    background: #2b2f35;
+    border: 1px solid #454c54;
+    border-radius: 2px;
+    padding: 0 4px;
+    font-size: 10px;
+    line-height: 15px;
+  }
+
+  /* Dimmed Scrim over Editor */
+  .dim-scrim {
+    position: absolute;
+    inset: 30px 0 24px 0;
+    background: rgba(16, 18, 21, 0.66);
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+    padding-top: 64px;
+    z-index: 20;
+  }
+
+  /* Floating Command Lister (Alt+X) */
+  .lister {
+    width: 660px;
+    background: var(--panel-bg);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    animation: listerIn 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+
+  @keyframes listerIn {
+    from { opacity: 0; transform: translateY(-6px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  .lister-header {
+    height: 34px;
+    background: var(--titlebar);
+    border-bottom: 1px solid var(--divider);
+    padding: 0 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .lister-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--active-file);
+    font-weight: 500;
+  }
+
+  .lister-count {
+    font-size: 11px;
+    color: var(--status-text);
+    font-weight: 400;
+  }
+
+  .chord-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    line-height: 16px;
+    padding: 2px 7px;
+    border-radius: 3px;
+    background: var(--badge-bg);
+    border: 1px solid var(--badge-border);
+    color: var(--badge-text);
+    white-space: nowrap;
+  }
+
+  .chord-badge.header-chord {
+    background: var(--accent-dim);
+    border-color: var(--accent-border);
+    color: var(--accent);
+    font-weight: 500;
+  }
+
+  /* Query Bar */
+  .lister-query-wrap {
+    padding: 10px 14px;
+    background: var(--shell);
+    border-bottom: 1px solid var(--divider);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .query-prompt {
+    color: var(--accent);
+    font-size: 13px;
+    font-weight: 600;
+    user-select: none;
+  }
+
+  .query-input {
+    flex: 1;
+    background: transparent;
+    border: none;
+    outline: none;
+    color: var(--active-file);
+    font-family: var(--font-mono);
+    font-size: 14px;
+    line-height: 20px;
+    caret-color: var(--accent);
+  }
+
+  .query-input::placeholder {
+    color: var(--status-muted);
+  }
+
+  /* Command List */
+  .lister-list {
+    list-style: none;
+    max-height: 360px;
+    overflow: hidden;
+    padding: 6px;
+  }
+
+  .lister-row {
+    height: 36px;
+    padding: 0 10px;
+    border-radius: 4px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    cursor: pointer;
+    border: 1px solid transparent;
+    transition: background 90ms ease;
+  }
+
+  .lister-row:hover {
+    background: var(--row-hover);
+  }
+
+  .lister-row.selected {
+    background: var(--row-selected);
+    border-color: var(--border);
+  }
+
+  .cmd-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .cmd-indicator {
+    width: 3px;
+    height: 16px;
+    border-radius: 2px;
+    background: transparent;
+    flex-shrink: 0;
+  }
+
+  .lister-row.selected .cmd-indicator {
+    background: var(--accent);
+  }
+
+  .cmd-id {
+    font-size: 13px;
+    color: var(--code);
+    letter-spacing: -0.1px;
+  }
+
+  .lister-row.selected .cmd-id {
+    color: #ffffff;
+  }
+
+  .cmd-match {
+    color: var(--accent);
+    font-weight: 600;
+    background: var(--accent-dim);
+    border-radius: 2px;
+    padding: 0 1px;
+  }
+
+  .cmd-right {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+
+  .lister-row.selected .chord-badge {
+    background: #1d2024;
+    border-color: var(--accent-border);
+    color: var(--accent);
+  }
+
+  /* Description Line for Selected Command */
+  .lister-desc {
+    padding: 10px 14px;
+    background: #1e2126;
+    border-top: 1px solid var(--divider);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-height: 40px;
+  }
+
+  .desc-text {
+    font-family: var(--font-sans);
+    font-size: 12.5px;
+    line-height: 18px;
+    color: #b8c0c8;
+  }
+
+  .desc-cmd-tag {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--status-muted);
+    flex-shrink: 0;
+  }
+
+  /* Footer */
+  .lister-footer {
+    height: 30px;
+    background: var(--titlebar);
+    border-top: 1px solid var(--divider);
+    padding: 0 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11px;
+    color: var(--status-text);
+    user-select: none;
+  }
+
+  .footer-hints {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+  }
+
+  .hint-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+
+  .key-cap {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: var(--active-file);
+    background: #23272c;
+    border: 1px solid var(--border);
+    border-radius: 2px;
+    padding: 0 5px;
+    line-height: 16px;
+  }
+
+  /* Run feedback toast */
+  .run-toast {
+    position: absolute;
+    bottom: 36px;
+    right: 16px;
+    background: var(--panel-elev);
+    border: 1px solid var(--accent-border);
+    color: var(--active-file);
+    font-size: 11px;
+    padding: 6px 10px;
+    border-radius: 4px;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 150ms ease;
+    z-index: 30;
+  }
+
+  .run-toast.visible {
+    opacity: 1;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .lister { animation: none; }
+  }
+</style>
+</head>
+<body>
+  <div class="app-window" role="application" aria-label="5ed code editor with command lister open">
+    <!-- Title Bar -->
+    <header class="titlebar">
+      <div class="titlebar-left">
+        <span class="wordmark">5ed</span>
+        <span class="title-sep">/</span>
+        <span class="title-path">~/dev/5ed-core</span>
+        <span class="title-branch">
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="6" cy="6" r="3"></circle>
+            <circle cx="18" cy="6" r="3"></circle>
+            <circle cx="6" cy="18" r="3"></circle>
+            <line x1="6" y1="9" x2="6" y2="15"></line>
+            <path d="M18 9a9 9 0 0 1-9 9"></path>
+          </svg>
+          feature/git-hunk-staging
+        </span>
+      </div>
+      <div class="titlebar-controls" aria-hidden="true">
+        <span>−</span>
+        <span>□</span>
+        <span>×</span>
+      </div>
+    </header>
+
+    <!-- Background Split Editor -->
+    <main class="workspace" aria-hidden="true">
+      <!-- Left Pane: Rust -->
+      <section class="pane">
+        <div class="pane-header">
+          <div class="pane-file">
+            <span class="mod-dot"></span>
+            <span>src/git/hunk.rs</span>
+          </div>
+          <span class="pane-meta">Rust · UTF-8</span>
+        </div>
+        <div class="code-viewport">
+          <div class="gutter">1
+2
+3
+4
+5
+6
+7
+8
+9
+10
+11
+12
+13
+14
+15
+16
+17
+18
+19
+20
+21
+22
+23
+24
+25
+26
+27
+28
+29
+30
+31
+32
+33
+34
+35
+36</div>
+          <div class="code-lines"><div class="code-line"><span class="kw">use</span> std::ops::Range;</div><div class="code-line"><span class="kw">use</span> <span class="kw">crate</span>::git::diff::{<span class="ty">DiffLine</span>, <span class="ty">LineKind</span>};</div><div class="code-line"></div><div class="code-line"><span class="kw">pub struct</span> <span class="ty">Hunk</span> {</div><div class="code-line">    <span class="kw">pub</span> old_start: <span class="ty">u32</span>,</div><div class="code-line">    <span class="kw">pub</span> old_count: <span class="ty">u32</span>,</div><div class="code-line">    <span class="kw">pub</span> new_start: <span class="ty">u32</span>,</div><div class="code-line">    <span class="kw">pub</span> new_count: <span class="ty">u32</span>,</div><div class="code-line">    <span class="kw">pub</span> lines: <span class="ty">Vec</span>&lt;<span class="ty">DiffLine</span>&gt;,</div><div class="code-line">}</div><div class="code-line"></div><div class="code-line"><span class="kw">impl</span> <span class="ty">Hunk</span> {</div><div class="code-line">    <span class="kw">pub fn</span> <span class="fn">header</span>(&amp;<span class="kw">self</span>) -&gt; <span class="ty">String</span> {</div><div class="code-line">        format!(</div><div class="code-line">            <span class="str">"@@ -{},{} +{},{} @@"</span>,</div><div class="code-line">            <span class="kw">self</span>.old_start, <span class="kw">self</span>.old_count,</div><div class="code-line">            <span class="kw">self</span>.new_start, <span class="kw">self</span>.new_count,</div><div class="code-line">        )</div><div class="code-line">    }</div><div class="code-line"></div><div class="code-line">    <span class="kw">pub fn</span> <span class="fn">stage_range</span>(&amp;<span class="kw">self</span>, sel: <span class="ty">Range</span>&lt;<span class="ty">usize</span>&gt;) -&gt; <span class="ty">String</span> {</div><div class="code-line">        <span class="kw">let mut</span> patch = <span class="ty">String</span>::new();</div><div class="code-line">        <span class="kw">let mut</span> added = <span class="num">0u32</span>;</div><div class="code-line current">        <span class="kw">for</span> (idx, line) <span class="kw">in</span> <span class="kw">self</span>.lines.iter().enumerate() {</div><div class="code-line">            <span class="kw">let</span> picked = sel.contains(&amp;idx);</div><div class="code-line">            <span class="kw">match</span> (line.kind, picked) {</div><div class="code-line">                (<span class="ty">LineKind</span>::Add, <span class="kw">true</span>) =&gt; {</div><div class="code-line">                    patch.push(<span class="str">'+'</span>);</div><div class="code-line">                    patch.push_str(&amp;line.text);</div><div class="code-line">                    added += <span class="num">1</span>;</div><div class="code-line">                }</div><div class="code-line">                (<span class="ty">LineKind</span>::Del, <span class="kw">true</span>) =&gt; {</div><div class="code-line">                    patch.push(<span class="str">'-'</span>);</div><div class="code-line">                    patch.push_str(&amp;line.text);</div><div class="code-line">                }</div><div class="code-line">                _ =&gt; {}</div></div>
+        </div>
+      </section>
+
+      <div class="split-divider"></div>
+
+      <!-- Right Pane: C++ -->
+      <section class="pane">
+        <div class="pane-header">
+          <div class="pane-file inactive">
+            <span>src/editor/panel.cpp</span>
+          </div>
+          <span class="pane-meta">C++ · UTF-8</span>
+        </div>
+        <div class="code-viewport">
+          <div class="gutter">1
+2
+3
+4
+5
+6
+7
+8
+9
+10
+11
+12
+13
+14
+15
+16
+17
+18
+19
+20
+21
+22
+23
+24
+25
+26
+27
+28
+29
+30
+31
+32
+33
+34
+35
+36</div>
+          <div class="code-lines"><div class="code-line"><span class="cm">// Panel layout and focus dispatch</span></div><div class="code-line"><span class="kw">#include</span> <span class="str">"editor/panel.hpp"</span></div><div class="code-line"><span class="kw">#include</span> <span class="str">"core/commands.hpp"</span></div><div class="code-line"></div><div class="code-line"><span class="kw">namespace</span> ed {</div><div class="code-line"></div><div class="code-line"><span class="ty">PanelId</span> <span class="fn">PanelTree::next_panel</span>(<span class="ty">PanelId</span> cur) <span class="kw">const</span> {</div><div class="code-line">    <span class="kw">if</span> (leaves_.empty()) <span class="kw">return</span> cur;</div><div class="code-line">    <span class="kw">for</span> (<span class="ty">size_t</span> i = <span class="num">0</span>; i &lt; leaves_.size(); ++i) {</div><div class="code-line">        <span class="kw">if</span> (leaves_[i] == cur) {</div><div class="code-line">            <span class="kw">return</span> leaves_[(i + <span class="num">1</span>) % leaves_.size()];</div><div class="code-line">        }</div><div class="code-line">    }</div><div class="code-line">    <span class="kw">return</span> leaves_[<span class="num">0</span>];</div><div class="code-line">}</div><div class="code-line"></div><div class="code-line"><span class="kw">void</span> <span class="fn">PanelTree::swap_panels</span>(<span class="ty">PanelId</span> a, <span class="ty">PanelId</span> b) {</div><div class="code-line">    <span class="kw">auto</span>* pa = find_panel(a);</div><div class="code-line">    <span class="kw">auto</span>* pb = find_panel(b);</div><div class="code-line">    <span class="kw">if</span> (!pa || !pb) <span class="kw">return</span>;</div><div class="code-line">    std::swap(pa-&gt;buffer_id, pb-&gt;buffer_id);</div><div class="code-line">    std::swap(pa-&gt;cursor, pb-&gt;cursor);</div><div class="code-line">    mark_dirty(a);</div><div class="code-line">    mark_dirty(b);</div><div class="code-line">}</div><div class="code-line"></div><div class="code-line"><span class="kw">void</span> <span class="fn">PanelTree::focus_build_footer</span>() {</div><div class="code-line">    <span class="kw">if</span> (!build_panel_.visible) {</div><div class="code-line">        build_panel_.visible = <span class="kw">true</span>;</div><div class="code-line">    }</div><div class="code-line">    active_ = build_panel_.id;</div><div class="code-line">}</div><div class="code-line"></div><div class="code-line">} <span class="cm">// namespace ed</span></div><div class="code-line"></div><div class="code-line"></div></div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Dimmed Overlay + Floating Command Lister (Alt+X) -->
+    <div class="dim-scrim" id="scrim">
+      <section class="lister" role="dialog" aria-label="Command lister" aria-modal="true">
+        <div class="lister-header">
+          <div class="lister-title">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="4 17 10 11 4 5"></polyline>
+              <line x1="12" y1="19" x2="20" y2="19"></line>
+            </svg>
+            <span>Command lister</span>
+            <span class="lister-count" id="matchCount">9 / 24</span>
+          </div>
+          <span class="chord-badge header-chord">Alt+X</span>
+        </div>
+
+        <div class="lister-query-wrap">
+          <span class="query-prompt">&gt;</span>
+          <input
+            type="text"
+            id="queryInput"
+            class="query-input"
+            value="git"
+            placeholder="Filter commands..."
+            autocomplete="off"
+            spellcheck="false"
+            aria-label="Filter commands"
+          >
+        </div>
+
+        <ul class="lister-list" id="commandList" role="listbox" aria-label="Matching commands">
+          <li class="lister-row selected" role="option" aria-selected="true" data-idx="0">
+            <div class="cmd-left">
+              <span class="cmd-indicator"></span>
+              <span class="cmd-id"><span class="cmd-match">git</span>_open</span>
+            </div>
+            <div class="cmd-right">
+              <span class="chord-badge">Alt+G</span>
+            </div>
+          </li>
+          <li class="lister-row" role="option" aria-selected="false" data-idx="1">
+            <div class="cmd-left">
+              <span class="cmd-indicator"></span>
+              <span class="cmd-id"><span class="cmd-match">git</span>_panel_stage_hunk</span>
+            </div>
+            <div class="cmd-right"></div>
+          </li>
+          <li class="lister-row" role="option" aria-selected="false" data-idx="2">
+            <div class="cmd-left">
+              <span class="cmd-indicator"></span>
+              <span class="cmd-id"><span class="cmd-match">git</span>_panel_commit</span>
+            </div>
+            <div class="cmd-right"></div>
+          </li>
+          <li class="lister-row" role="option" aria-selected="false" data-idx="3">
+            <div class="cmd-left">
+              <span class="cmd-indicator"></span>
+              <span class="cmd-id"><span class="cmd-match">git</span>_panel_amend</span>
+            </div>
+            <div class="cmd-right"></div>
+          </li>
+          <li class="lister-row" role="option" aria-selected="false" data-idx="4">
+            <div class="cmd-left">
+              <span class="cmd-indicator"></span>
+              <span class="cmd-id"><span class="cmd-match">git</span>_panel_reread</span>
+            </div>
+            <div class="cmd-right"></div>
+          </li>
+          <li class="lister-row" role="option" aria-selected="false" data-idx="5">
+            <div class="cmd-left">
+              <span class="cmd-indicator"></span>
+              <span class="cmd-id"><span class="cmd-match">git</span>_panel_discard</span>
+            </div>
+            <div class="cmd-right"></div>
+          </li>
+          <li class="lister-row" role="option" aria-selected="false" data-idx="6">
+            <div class="cmd-left">
+              <span class="cmd-indicator"></span>
+              <span class="cmd-id"><span class="cmd-match">git</span>_panel_stash</span>
+            </div>
+            <div class="cmd-right"></div>
+          </li>
+          <li class="lister-row" role="option" aria-selected="false" data-idx="7">
+            <div class="cmd-left">
+              <span class="cmd-indicator"></span>
+              <span class="cmd-id"><span class="cmd-match">git</span>_panel_open_editor</span>
+            </div>
+            <div class="cmd-right"></div>
+          </li>
+          <li class="lister-row" role="option" aria-selected="false" data-idx="8">
+            <div class="cmd-left">
+              <span class="cmd-indicator"></span>
+              <span class="cmd-id"><span class="cmd-match">git</span>_panel_close</span>
+            </div>
+            <div class="cmd-right"></div>
+          </li>
+        </ul>
+
+        <div class="lister-desc" id="descBar">
+          <span class="desc-text" id="descText">Open the built-in git panel for status, hunk staging, branches, commits and stash.</span>
+          <span class="desc-cmd-tag" id="descTag">git_open</span>
+        </div>
+
+        <div class="lister-footer">
+          <div class="footer-hints">
+            <span class="hint-item">type to filter</span>
+            <span class="hint-item"><span class="key-cap">Enter</span> to run</span>
+            <span class="hint-item"><span class="key-cap">Esc</span> to close</span>
+          </div>
+          <span class="hint-item">theme: 5ed</span>
+        </div>
+      </section>
+    </div>
+
+    <div class="run-toast" id="runToast" role="status" aria-live="polite"></div>
+
+    <!-- Bottom Status Bar -->
+    <footer class="statusbar">
+      <div class="status-group">
+        <span class="status-item status-brand">5ed</span>
+        <span class="status-item">src/git/hunk.rs</span>
+        <span class="status-item">Ln 24, Col 15</span>
+      </div>
+      <div class="status-group">
+        <span class="status-item"><span class="status-chord">Alt+X</span> commands</span>
+        <span class="status-item"><span class="status-chord">Alt+G</span> git</span>
+        <span class="status-item"><span class="status-chord">Alt+M</span> build</span>
+        <span class="status-item"><span class="status-chord">Alt+A</span> agent</span>
+      </div>
+    </footer>
+  </div>
+
+  <script>
+    (function () {
+      const commands = [
+        { id: 'git_open', chord: 'Alt+G', desc: 'Open the built-in git panel for status, hunk staging, branches, commits and stash.' },
+        { id: 'git_panel_stage_hunk', chord: '', desc: 'Stage the current diff hunk or selected lines in the git panel.' },
+        { id: 'git_panel_commit', chord: '', desc: 'Open the commit message buffer for currently staged changes.' },
+        { id: 'git_panel_amend', chord: '', desc: 'Amend the previous commit with currently staged changes.' },
+        { id: 'git_panel_reread', chord: '', desc: 'Refresh repository status, branch refs and working tree diff.' },
+        { id: 'git_panel_discard', chord: '', desc: 'Discard unstaged working tree changes for the selected file.' },
+        { id: 'git_panel_stash', chord: '', desc: 'Push current working tree modifications onto the git stash stack.' },
+        { id: 'git_panel_open_editor', chord: '', desc: 'Open the selected file from the git panel in the active editor pane.' },
+        { id: 'git_panel_close', chord: '', desc: 'Close the git panel and return focus to the editor buffer.' },
+        { id: 'command_lister', chord: 'Alt+X', desc: 'Open the filterable command lister for every editor command.' },
+        { id: 'project_command_lister', chord: 'Alt+Shift+X', desc: 'List and run project-defined commands from the active workspace.' },
+        { id: 'theme_lister', chord: '', desc: 'Switch the active color theme (5ed, command-deck, crt, fleury, midnight, wombat...).' },
+        { id: 'goto_line', chord: 'Ctrl+G', desc: 'Jump directly to a line number in the current buffer.' },
+        { id: 'goto_definition', chord: 'Ctrl+W', desc: 'Jump to the symbol definition under the cursor.' },
+        { id: 'goto_first_jump', chord: 'Alt+Shift+M', desc: 'Jump to the first error or match in the active jump list.' },
+        { id: 'goto_next_jump', chord: 'Alt+N', desc: 'Jump to the next error or match in the jump list.' },
+        { id: 'goto_prev_jump', chord: 'Alt+Shift+N', desc: 'Jump to the previous error or match in the jump list.' },
+        { id: 'build_in_build_panel', chord: 'Alt+M', desc: 'Run the project build command into the footer build panel.' },
+        { id: 'save_buffer', chord: 'Ctrl+S', desc: 'Write the current buffer to disk.' },
+        { id: 'save_all_dirty_buffers', chord: 'Ctrl+Shift+S', desc: 'Write all modified buffers to disk.' },
+        { id: 'list_all_buffers', chord: 'Ctrl+I', desc: 'Open the buffer lister to switch between open buffers.' },
+        { id: 'open_file', chord: 'Ctrl+O', desc: 'Open an existing file or create a new one from the file lister.' },
+        { id: 'open_agent_pane', chord: 'Alt+A', desc: 'Open or choose a coding agent (Claude Code, Codex) in a right-hand panel.' },
+        { id: 'close_agent_pane', chord: 'Ctrl+Shift+W', desc: 'Close the active coding agent and its panel.' }
+      ];
+
+      const input = document.getElementById('queryInput');
+      const listEl = document.getElementById('commandList');
+      const descText = document.getElementById('descText');
+      const descTag = document.getElementById('descTag');
+      const matchCount = document.getElementById('matchCount');
+      const toast = document.getElementById('runToast');
+
+      let filtered = [];
+      let selectedIndex = 0;
+      let toastTimer = null;
+
+      function fuzzyMatch(text, query) {
+        if (!query) return { matched: true, html: text };
+        const q = query.toLowerCase();
+        const t = text.toLowerCase();
+        let qi = 0;
+        let out = '';
+        for (let i = 0; i < text.length; i++) {
+          if (qi < q.length && t[i] === q[qi]) {
+            out += '<span class="cmd-match">' + text[i] + '</span>';
+            qi++;
+          } else {
+            out += text[i];
+          }
+        }
+        return { matched: qi === q.length, html: out };
+      }
+
+      function render() {
+        const q = input.value.trim();
+        filtered = [];
+        for (const cmd of commands) {
+          const res = fuzzyMatch(cmd.id, q);
+          if (res.matched) {
+            filtered.push({ cmd, html: res.html });
+          }
+        }
+
+        if (selectedIndex >= filtered.length) selectedIndex = 0;
+        matchCount.textContent = filtered.length + ' / ' + commands.length;
+
+        listEl.innerHTML = '';
+        const visible = filtered.slice(0, 9);
+        visible.forEach((item, idx) => {
+          const li = document.createElement('li');
+          li.className = 'lister-row' + (idx === selectedIndex ? ' selected' : '');
+          li.setAttribute('role', 'option');
+          li.setAttribute('aria-selected', idx === selectedIndex ? 'true' : 'false');
+          li.innerHTML =
+            '<div class="cmd-left"><span class="cmd-indicator"></span><span class="cmd-id">' +
+            item.html +
+            '</span></div><div class="cmd-right">' +
+            (item.cmd.chord ? '<span class="chord-badge">' + item.cmd.chord + '</span>' : '') +
+            '</div>';
+          li.addEventListener('click', () => {
+            selectedIndex = idx;
+            render();
+            input.focus();
+          });
+          listEl.appendChild(li);
+        });
+
+        if (visible[selectedIndex]) {
+          descText.textContent = visible[selectedIndex].cmd.desc;
+          descTag.textContent = visible[selectedIndex].cmd.id;
+        } else {
+          descText.textContent = 'No matching commands.';
+          descTag.textContent = '';
+        }
+      }
+
+      function showToast(msg) {
+        toast.textContent = msg;
+        toast.classList.add('visible');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => toast.classList.remove('visible'), 1800);
+      }
+
+      input.addEventListener('input', () => {
+        selectedIndex = 0;
+        render();
+      });
+
+      input.addEventListener('keydown', (e) => {
+        const count = Math.min(filtered.length, 9);
+        if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          if (count > 0) selectedIndex = (selectedIndex + 1) % count;
+          render();
+        } else if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          if (count > 0) selectedIndex = (selectedIndex - 1 + count) % count;
+          render();
+        } else if (e.key === 'Enter') {
+          e.preventDefault();
+          if (filtered[selectedIndex]) {
+            showToast('Ran ' + filtered[selectedIndex].cmd.id);
+          }
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          input.value = '';
+          selectedIndex = 0;
+          render();
+        }
+      });
+
+      render();
+    })();
+  </script>
+</body>
+</html>

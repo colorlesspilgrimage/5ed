@@ -1,0 +1,568 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=1280, initial-scale=1.0">
+  <title>5ed — notepad-like mode</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;700&family=Roboto:wght@400;700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --page-bg: #000000;
+      --editor-bg: #1b1b1b;
+      --title-bg: #292929;
+      --title-fg: #dddddd;
+      --tab-strip-bg: #1e1e1e;
+      --tab-active-bg: #333333;
+      --tab-active-fg: #eeeeee;
+      --tab-dim-fg: #666666;
+      --gutter-bg: #202020;
+      --gutter-fg: #666666;
+      --hint-bg: #202020;
+      --hint-border: #2b2b2e;
+      --footer-bg: #242424;
+      --footer-fg: #a8adaa;
+      --footer-sep: #777777;
+      --text-main: #d1d1d1;
+      --text-bright: #eeeeee;
+      --text-muted: #888888;
+      --syn-pink: #c4a7b7;
+      --syn-green: #96b484;
+      --syn-blue: #7c9cbf;
+      --syn-tan: #b99567;
+      --syn-comment: #746268;
+      --accent: #b3a8e0;
+      --accent-bright: #d8b4fe;
+      --selection-bg: rgba(179, 168, 224, 0.17);
+      --selection-border: rgba(179, 168, 224, 0.32);
+      --kbd-bg: #242427;
+      --kbd-border: #363639;
+      --kbd-fg: #c8c8cc;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: var(--page-bg);
+      color: var(--text-main);
+      font-family: 'IBM Plex Mono', monospace;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .app-window {
+      width: 1280px;
+      height: 800px;
+      background: var(--editor-bg);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      position: relative;
+    }
+
+    /* Title Strip */
+    .title-strip {
+      height: 32px;
+      background: var(--title-bg);
+      color: var(--title-fg);
+      display: grid;
+      grid-template-columns: 1fr auto 1fr;
+      align-items: center;
+      padding: 0 14px;
+      font-size: 12px;
+      flex-shrink: 0;
+      user-select: none;
+    }
+
+    .title-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .wordmark {
+      font-family: 'Roboto', sans-serif;
+      font-weight: 700;
+      font-size: 15px;
+      letter-spacing: -0.8px;
+      color: var(--text-bright);
+    }
+
+    .title-center {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      color: var(--title-fg);
+    }
+
+    .title-right {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 10px;
+      color: var(--text-muted);
+    }
+
+    .icon-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: inherit;
+      opacity: 0.85;
+    }
+
+    .icon-14 {
+      width: 14px;
+      height: 14px;
+      display: block;
+    }
+
+    .icon-12 {
+      width: 12px;
+      height: 12px;
+      display: block;
+    }
+
+    /* Tab Strip */
+    .tab-strip {
+      height: 35px;
+      background: var(--tab-strip-bg);
+      display: flex;
+      align-items: center;
+      padding: 0 14px;
+      gap: 18px;
+      font-size: 12px;
+      flex-shrink: 0;
+      user-select: none;
+    }
+
+    .tab {
+      color: var(--tab-dim-fg);
+      padding: 4px 10px;
+      border-radius: 3px;
+      line-height: 1.2;
+      white-space: nowrap;
+    }
+
+    .tab.active {
+      background: var(--tab-active-bg);
+      color: var(--tab-active-fg);
+    }
+
+    /* Main Editor Area */
+    .editor-main {
+      flex: 1;
+      display: flex;
+      min-height: 0;
+      background: var(--editor-bg);
+      overflow: hidden;
+    }
+
+    .gutter {
+      width: 52px;
+      background: var(--gutter-bg);
+      padding: 24px 12px 24px 0;
+      text-align: right;
+      font-size: 12px;
+      line-height: 27px;
+      color: var(--gutter-fg);
+      user-select: none;
+      flex-shrink: 0;
+    }
+
+    .gutter-line {
+      height: 27px;
+    }
+
+    .gutter-line.active-line {
+      color: var(--accent);
+    }
+
+    .buffer-viewport {
+      flex: 1;
+      padding: 24px 48px 24px 36px;
+      font-size: 15.5px;
+      line-height: 27px;
+      color: var(--text-main);
+      overflow: hidden;
+      position: relative;
+    }
+
+    .md-line {
+      height: 27px;
+      white-space: pre;
+      position: relative;
+      display: flex;
+      align-items: center;
+    }
+
+    .md-h1 {
+      color: var(--text-bright);
+      font-weight: 700;
+      font-size: 18px;
+      letter-spacing: -0.3px;
+    }
+
+    .md-h2 {
+      color: var(--syn-pink);
+      font-weight: 700;
+      font-size: 16px;
+    }
+
+    .md-hash {
+      color: var(--syn-comment);
+      font-weight: 400;
+    }
+
+    .md-code {
+      color: var(--syn-tan);
+      background: rgba(255, 255, 255, 0.04);
+      padding: 1px 4px;
+      border-radius: 2px;
+    }
+
+    .md-bullet {
+      color: var(--syn-blue);
+    }
+
+    .md-strong {
+      color: var(--text-bright);
+      font-weight: 700;
+    }
+
+    .md-string {
+      color: var(--syn-green);
+    }
+
+    .md-comment {
+      color: var(--syn-comment);
+    }
+
+    .md-key {
+      color: var(--syn-pink);
+    }
+
+    /* Block selection in notepad-like mode */
+    .sel-block {
+      background: var(--selection-bg);
+      color: var(--text-bright);
+      border-radius: 2px;
+      padding: 2px 0;
+      position: relative;
+    }
+
+    .sel-block-start {
+      border-top-left-radius: 3px;
+      border-top-right-radius: 3px;
+    }
+
+    .sel-block-end {
+      border-bottom-left-radius: 3px;
+      border-bottom-right-radius: 3px;
+    }
+
+    /* Thin I-bar cursor */
+    .ibar-cursor {
+      display: inline-block;
+      width: 1.5px;
+      height: 21px;
+      background: var(--accent-bright);
+      vertical-align: middle;
+      margin-left: 1px;
+      position: relative;
+      animation: ibar-blink 1.1s steps(1, end) infinite;
+    }
+
+    .ibar-cursor::before,
+    .ibar-cursor::after {
+      content: "";
+      position: absolute;
+      left: -2.25px;
+      width: 6px;
+      height: 1.25px;
+      background: var(--accent-bright);
+    }
+
+    .ibar-cursor::before {
+      top: 0;
+    }
+
+    .ibar-cursor::after {
+      bottom: 0;
+    }
+
+    @keyframes ibar-blink {
+      0%, 54% { opacity: 1; }
+      55%, 100% { opacity: 0.18; }
+    }
+
+    /* One-line plain-language hint bar */
+    .hint-bar {
+      height: 34px;
+      background: var(--hint-bg);
+      border-top: 1px solid var(--hint-border);
+      padding: 0 14px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 11.5px;
+      color: var(--text-muted);
+      flex-shrink: 0;
+      white-space: nowrap;
+      overflow: hidden;
+    }
+
+    .hint-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--accent);
+      flex-shrink: 0;
+    }
+
+    .hint-text {
+      color: var(--text-muted);
+    }
+
+    .hint-text strong {
+      color: var(--text-main);
+      font-weight: 400;
+    }
+
+    .kbd {
+      display: inline-block;
+      background: var(--kbd-bg);
+      border: 1px solid var(--kbd-border);
+      border-radius: 4px;
+      color: var(--kbd-fg);
+      padding: 1px 6px;
+      font-size: 11px;
+      line-height: 1.3;
+      margin: 0 2px;
+    }
+
+    .cmd-name {
+      color: var(--accent);
+    }
+
+    /* Status Strip / Footer */
+    .status-strip {
+      height: 28px;
+      background: var(--footer-bg);
+      color: var(--footer-fg);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 14px;
+      font-size: 11px;
+      flex-shrink: 0;
+      user-select: none;
+    }
+
+    .status-left,
+    .status-right {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .mode-badge {
+      border: 1px solid var(--accent);
+      background: rgba(179, 168, 224, 0.10);
+      color: var(--accent-bright);
+      padding: 1px 6px;
+      border-radius: 2px;
+      font-size: 11px;
+      line-height: 1.35;
+      letter-spacing: 0.2px;
+    }
+
+    .status-sep {
+      color: var(--footer-sep);
+    }
+
+    .status-branch {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      color: var(--footer-fg);
+    }
+
+    .status-sel {
+      color: var(--accent);
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .ibar-cursor {
+        animation: none;
+        opacity: 1;
+      }
+    }
+  </style>
+</head>
+<body>
+  <main class="app-window" aria-label="5ed editor in notepad-like mode">
+    <!-- Title Strip -->
+    <header class="title-strip">
+      <div class="title-left">
+        <span class="wordmark">5ed</span>
+        <span class="icon-btn" title="Theme">
+          <svg class="icon-14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="7"></circle>
+            <circle cx="12" cy="12" r="2" fill="currentColor" stroke="none"></circle>
+          </svg>
+        </span>
+      </div>
+
+      <div class="title-center">
+        <span>1 active buffer, 1 panel</span>
+        <span class="icon-btn" title="Layout">
+          <svg class="icon-14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="4" width="18" height="16" rx="2"></rect>
+            <line x1="12" y1="4" x2="12" y2="20"></line>
+          </svg>
+        </span>
+      </div>
+
+      <div class="title-right">
+        <span class="icon-btn" title="Search (Ctrl+F)">
+          <svg class="icon-14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="6"></circle>
+            <line x1="15.5" y1="15.5" x2="20" y2="20"></line>
+          </svg>
+        </span>
+        <span class="icon-btn" title="Help">
+          <svg class="icon-14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="9"></circle>
+            <path d="M9.5 9.5a2.5 2.5 0 0 1 5 0c0 1.5-2.5 2-2.5 3.5"></path>
+            <circle cx="12" cy="16.5" r="0.6" fill="currentColor" stroke="none"></circle>
+          </svg>
+        </span>
+        <span class="icon-btn" title="Menu">
+          <svg class="icon-14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="7 10 12 15 17 10"></polyline>
+          </svg>
+        </span>
+      </div>
+    </header>
+
+    <!-- Tab Strip -->
+    <nav class="tab-strip" aria-label="Open buffers">
+      <div class="tab active">docs/git-hunk-staging.md</div>
+      <div class="tab">src/git.c</div>
+      <div class="tab">src/editor.c</div>
+      <div class="tab">README.md</div>
+    </nav>
+
+    <!-- Single Calm Markdown Buffer -->
+    <section class="editor-main" aria-label="Markdown buffer">
+      <div class="gutter" aria-hidden="true">
+        <div class="gutter-line">1</div>
+        <div class="gutter-line">2</div>
+        <div class="gutter-line">3</div>
+        <div class="gutter-line">4</div>
+        <div class="gutter-line">5</div>
+        <div class="gutter-line">6</div>
+        <div class="gutter-line">7</div>
+        <div class="gutter-line">8</div>
+        <div class="gutter-line">9</div>
+        <div class="gutter-line active-line">10</div>
+        <div class="gutter-line active-line">11</div>
+        <div class="gutter-line active-line">12</div>
+        <div class="gutter-line">13</div>
+        <div class="gutter-line">14</div>
+        <div class="gutter-line">15</div>
+        <div class="gutter-line">16</div>
+        <div class="gutter-line">17</div>
+        <div class="gutter-line">18</div>
+        <div class="gutter-line">19</div>
+        <div class="gutter-line">20</div>
+        <div class="gutter-line">21</div>
+        <div class="gutter-line">22</div>
+        <div class="gutter-line">23</div>
+      </div>
+
+      <div class="buffer-viewport" role="textbox" aria-multiline="true" aria-readonly="true">
+        <div class="md-line md-h1"><span class="md-hash"># </span>Git Hunk Staging</div>
+        <div class="md-line"></div>
+        <div class="md-line">Notes for <span class="md-code">feature/git-hunk-staging</span> on how the built-in git panel</div>
+        <div class="md-line">stages individual hunks and lines without leaving the keyboard.</div>
+        <div class="md-line"></div>
+        <div class="md-line md-h2"><span class="md-hash">## </span>Patch pipeline</div>
+        <div class="md-line"></div>
+        <div class="md-line">When a file is opened from box <span class="md-strong">2 Files</span> with <span class="md-code">Enter</span>, <span class="md-code">src/git.c</span></div>
+        <div class="md-line">parses the unified diff output into contiguous <span class="md-code">GitHunk</span> slices.</div>
+        <div class="md-line"><span class="sel-block sel-block-start">Each selected line is serialized back into a minimal unified patch</span></div>
+        <div class="md-line"><span class="sel-block">and piped directly to `git apply --cached --unidiff-zero`, keeping</span></div>
+        <div class="md-line"><span class="sel-block sel-block-end">the working tree untouched while updating only the index.</span><span class="ibar-cursor" aria-label="Text cursor"></span></div>
+        <div class="md-line"></div>
+        <div class="md-line md-h2"><span class="md-hash">## </span>Panel chords</div>
+        <div class="md-line"></div>
+        <div class="md-line"><span class="md-bullet">- </span><span class="md-code">Alt+G</span> opens the git panel; <span class="md-code">1</span>–<span class="md-code">5</span> jump directly to any box.</div>
+        <div class="md-line"><span class="md-bullet">- </span><span class="md-code">space</span> stages a whole file; <span class="md-code">Enter</span> opens hunk and line staging.</div>
+        <div class="md-line"><span class="md-bullet">- </span><span class="md-code">c</span> commits staged changes, <span class="md-code">A</span> amends, and <span class="md-code">R</span> rereads the repo.</div>
+        <div class="md-line"></div>
+        <div class="md-line md-h2"><span class="md-hash">## </span>Verification</div>
+        <div class="md-line"></div>
+        <div class="md-line"><span class="md-comment">&gt; </span>Run <span class="md-code">Alt+M</span> to build and verify <span class="md-string">tests/git_hunk_test.cpp</span> before</div>
+        <div class="md-line"><span class="md-comment">&gt; </span>opening an agent review pane with <span class="md-code">Alt+A</span>.</div>
+      </div>
+    </section>
+
+    <!-- One-line plain-language hint -->
+    <div class="hint-bar" role="note">
+      <span class="hint-dot" aria-hidden="true"></span>
+      <span class="hint-text">
+        <strong>Notepad-like mode</strong> is selection-based and typing replaces the selection — press
+        <span class="kbd">Alt+X</span> then
+        <span class="cmd-name">set_mode_to_notepad_like</span> / <span class="cmd-name">set_mode_to_original</span>
+        to switch modes.
+      </span>
+    </div>
+
+    <!-- Status Strip -->
+    <footer class="status-strip">
+      <div class="status-left">
+        <span class="mode-badge">notepad-like</span>
+        <span class="status-sep">|</span>
+        <span>/docs/git-hunk-staging.md</span>
+        <span class="status-sep">|</span>
+        <span class="status-branch">
+          <svg class="icon-12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="6" cy="6" r="2.5"></circle>
+            <circle cx="18" cy="6" r="2.5"></circle>
+            <circle cx="6" cy="18" r="2.5"></circle>
+            <line x1="6" y1="8.5" x2="6" y2="15.5"></line>
+            <path d="M18 8.5c0 4.5-12 2.5-12 7"></path>
+          </svg>
+          feature/git-hunk-staging
+        </span>
+        <span class="status-sep">|</span>
+        <span>Ln 12, Col 58</span>
+        <span class="status-sep">|</span>
+        <span class="status-sel">Sel 191 chars (3 lines)</span>
+      </div>
+
+      <div class="status-right">
+        <span>UTF-8</span>
+        <span class="status-sep">|</span>
+        <span>Markdown</span>
+        <span class="status-sep">|</span>
+        <span>LF</span>
+        <span class="status-sep">|</span>
+        <span>POSIX</span>
+      </div>
+    </footer>
+  </main>
+</body>
+</html>

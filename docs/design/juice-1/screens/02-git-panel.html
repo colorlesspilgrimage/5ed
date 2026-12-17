@@ -1,0 +1,1007 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>5ed — Git Panel</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg-page: #100e11;
+      --bg-surface: #18151a;
+      --bg-chrome: #141216;
+      --bg-active-box: #1a171d;
+      --bg-selected: #2a262d;
+      --bg-status: #101014;
+      --bg-diff: #161319;
+      --bg-hunk: #201c24;
+
+      --ink-primary: #eeedee;
+      --ink-heading: #c6c3c8;
+      --ink-code: #d0cdd4;
+      --ink-row: #a6a2aa;
+      --ink-muted: #8d8990;
+      --ink-log: #b8b2be;
+      --ink-gutter: #6e6874;
+
+      --border-box: #252228;
+      --border-hunk: #3a353e;
+      --border-hunk-sub: #39333d;
+      --border-log: #3b3440;
+      --border-status: #4a4250;
+
+      --accent: #b3a886;
+      --accent-dim: rgba(179, 168, 134, 0.16);
+
+      --git-staged: #7ec699;
+      --git-worktree: #d97777;
+      --diff-add-bg: #1c261f;
+      --diff-add-ink: #a8d8b5;
+      --diff-del-bg: #291d22;
+      --diff-del-ink: #e09a9a;
+
+      --radius-box: 8px;
+      --radius-diff: 4px;
+      --font-ui: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      --font-mono: 'JetBrains Mono', monospace;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg-page);
+      color: var(--ink-primary);
+      font-family: var(--font-ui);
+      -webkit-font-smoothing: antialiased;
+      user-select: none;
+    }
+
+    .app {
+      width: 100vw;
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      background: var(--bg-page);
+    }
+
+    /* Top Chrome Bar */
+    .topbar {
+      height: 36px;
+      flex-shrink: 0;
+      background: var(--bg-chrome);
+      border-bottom: 1px solid var(--border-box);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 14px;
+      font-size: 12px;
+    }
+
+    .topbar-left {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .wordmark {
+      font-family: var(--font-ui);
+      font-weight: 700;
+      font-size: 15px;
+      letter-spacing: -0.5px;
+      color: var(--ink-primary);
+    }
+
+    .topbar-sep {
+      width: 1px;
+      height: 14px;
+      background: var(--border-box);
+    }
+
+    .repo-path {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--ink-muted);
+    }
+
+    .branch-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--ink-heading);
+      background: var(--bg-active-box);
+      border: 1px solid var(--border-box);
+      border-radius: 5px;
+      padding: 2px 8px;
+    }
+
+    .branch-pill svg {
+      width: 12px;
+      height: 12px;
+      color: var(--accent);
+    }
+
+    .topbar-right {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--ink-muted);
+    }
+
+    .kbd {
+      display: inline-flex;
+      align-items: center;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--ink-heading);
+      background: var(--bg-active-box);
+      border: 1px solid var(--border-hunk);
+      border-radius: 4px;
+      padding: 1px 5px;
+      line-height: 1.4;
+    }
+
+    /* Main Split Workspace */
+    .workspace {
+      flex: 1;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: 372px 1fr;
+      gap: 10px;
+      padding: 10px;
+    }
+
+    /* Left Column: 5 Stacked Lazygit Boxes */
+    .left-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      min-height: 0;
+    }
+
+    .git-box {
+      background: var(--bg-chrome);
+      border: 1px solid var(--border-box);
+      border-radius: var(--radius-box);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      overflow: hidden;
+      transition: border-color 120ms ease, background-color 120ms ease;
+    }
+
+    .git-box.active {
+      background: var(--bg-active-box);
+      border-color: var(--accent);
+    }
+
+    .git-box-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 5px 9px 4px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      line-height: 15px;
+      color: var(--ink-muted);
+      border-bottom: 1px solid rgba(37, 34, 40, 0.7);
+      flex-shrink: 0;
+    }
+
+    .git-box.active .git-box-header {
+      color: var(--ink-primary);
+      border-bottom-color: rgba(179, 168, 134, 0.25);
+    }
+
+    .box-title {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .box-num {
+      color: var(--ink-muted);
+      font-weight: 500;
+    }
+
+    .git-box.active .box-num {
+      color: var(--accent);
+    }
+
+    .box-meta {
+      font-size: 10px;
+      color: var(--ink-muted);
+    }
+
+    .git-box-body {
+      padding: 4px 4px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      line-height: 18px;
+      overflow: hidden;
+      flex: 1;
+      min-height: 0;
+    }
+
+    .box-status { flex: 0 0 auto; }
+    .box-files { flex: 1.55; }
+    .box-branches { flex: 0.75; }
+    .box-commits { flex: 1.05; }
+    .box-stash { flex: 0.58; }
+
+    .row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 2px 6px;
+      border-radius: 4px;
+      color: var(--ink-row);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      cursor: pointer;
+    }
+
+    .row:hover {
+      background: rgba(42, 38, 45, 0.55);
+    }
+
+    .row.selected {
+      background: var(--bg-selected);
+      color: var(--ink-primary);
+    }
+
+    .status-line {
+      padding: 2px 6px;
+      color: var(--ink-heading);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .status-sub {
+      padding: 1px 6px 3px;
+      color: var(--ink-muted);
+      font-size: 10.5px;
+    }
+
+    .ahead-behind {
+      color: var(--accent);
+      font-size: 10.5px;
+    }
+
+    /* Two-letter git status codes */
+    .git-code {
+      display: inline-flex;
+      width: 18px;
+      flex-shrink: 0;
+      font-weight: 500;
+      letter-spacing: 0.5px;
+    }
+
+    .git-code .st { color: var(--git-staged); }
+    .git-code .wt { color: var(--git-worktree); }
+    .git-code .sp { color: transparent; }
+
+    .file-path {
+      flex: 1;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .file-stat {
+      font-size: 10px;
+      color: var(--ink-muted);
+      flex-shrink: 0;
+    }
+
+    .branch-cur {
+      color: var(--accent);
+      width: 10px;
+      flex-shrink: 0;
+    }
+
+    .commit-hash {
+      color: var(--accent);
+      flex-shrink: 0;
+    }
+
+    .commit-msg {
+      flex: 1;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .stash-id {
+      color: var(--ink-muted);
+      flex-shrink: 0;
+    }
+
+    /* Right Column: Diff + Command Log */
+    .right-pane {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      min-height: 0;
+      min-width: 0;
+    }
+
+    .diff-card {
+      flex: 1;
+      min-height: 0;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-box);
+      border-radius: var(--radius-box);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .diff-header {
+      height: 34px;
+      flex-shrink: 0;
+      background: var(--bg-active-box);
+      border-bottom: 1px solid var(--border-hunk);
+      padding: 0 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+    }
+
+    .diff-title {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      color: var(--ink-heading);
+    }
+
+    .diff-title svg {
+      width: 13px;
+      height: 13px;
+      color: var(--ink-muted);
+    }
+
+    .diff-meta {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 11px;
+      color: var(--ink-muted);
+    }
+
+    .stat-add { color: var(--git-staged); }
+    .stat-del { color: var(--git-worktree); }
+
+    .diff-body {
+      flex: 1;
+      min-height: 0;
+      background: var(--bg-diff);
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      line-height: 19px;
+      overflow: hidden;
+      padding: 4px 0;
+    }
+
+    .hunk-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: var(--bg-hunk);
+      border-top: 1px solid var(--border-hunk-sub);
+      border-bottom: 1px solid var(--border-hunk-sub);
+      padding: 2px 12px;
+      margin: 4px 0;
+      color: var(--ink-muted);
+      font-size: 11px;
+    }
+
+    .hunk-bar:first-child {
+      margin-top: 0;
+      border-top: none;
+    }
+
+    .hunk-range {
+      color: var(--accent);
+    }
+
+    .hunk-badge {
+      font-size: 10px;
+      color: var(--ink-muted);
+    }
+
+    .diff-line {
+      display: grid;
+      grid-template-columns: 36px 36px 18px 1fr;
+      padding: 0 12px 0 4px;
+      white-space: pre;
+    }
+
+    .diff-line.ctx {
+      color: var(--ink-code);
+    }
+
+    .diff-line.add {
+      background: var(--diff-add-bg);
+      color: var(--diff-add-ink);
+    }
+
+    .diff-line.del {
+      background: var(--diff-del-bg);
+      color: var(--diff-del-ink);
+    }
+
+    .ln {
+      text-align: right;
+      padding-right: 8px;
+      color: var(--ink-gutter);
+      font-size: 10.5px;
+    }
+
+    .diff-line.add .ln { color: rgba(126, 198, 153, 0.55); }
+    .diff-line.del .ln { color: rgba(217, 119, 119, 0.55); }
+
+    .sign {
+      text-align: center;
+      font-weight: 500;
+    }
+
+    .diff-line.add .sign { color: var(--git-staged); }
+    .diff-line.del .sign { color: var(--git-worktree); }
+
+    /* Command Log */
+    .cmd-log {
+      height: 82px;
+      flex-shrink: 0;
+      background: var(--bg-chrome);
+      border: 1px solid var(--border-log);
+      border-radius: var(--radius-box);
+      padding: 6px 12px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      font-family: var(--font-mono);
+    }
+
+    .cmd-log-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 10px;
+      color: var(--ink-muted);
+      letter-spacing: 0.3px;
+    }
+
+    .cmd-log-lines {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      font-size: 10.5px;
+      line-height: 15px;
+    }
+
+    .cmd-entry {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      color: var(--ink-muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .cmd-entry.latest {
+      color: var(--ink-log);
+    }
+
+    .cmd-prompt {
+      color: var(--accent);
+    }
+
+    /* Bottom Status & Key Hints Bar */
+    .statusbar {
+      height: 30px;
+      flex-shrink: 0;
+      background: var(--bg-status);
+      border-top: 1px solid var(--border-status);
+      padding: 0 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      color: var(--ink-muted);
+    }
+
+    .hints {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      flex-wrap: nowrap;
+    }
+
+    .hint {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      white-space: nowrap;
+    }
+
+    .hint-key {
+      color: var(--ink-primary);
+    }
+
+    /* Help Modal (? keys) */
+    .help-overlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(16, 14, 17, 0.72);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 20;
+    }
+
+    .help-overlay.open {
+      display: flex;
+    }
+
+    .help-modal {
+      width: 440px;
+      background: var(--bg-surface);
+      border: 1px solid var(--accent);
+      border-radius: var(--radius-box);
+      padding: 16px 18px;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+    }
+
+    .help-title {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      color: var(--ink-primary);
+      padding-bottom: 10px;
+      margin-bottom: 10px;
+      border-bottom: 1px solid var(--border-hunk);
+    }
+
+    .help-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px 18px;
+      color: var(--ink-row);
+    }
+
+    .help-row {
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .help-row span:first-child {
+      color: var(--accent);
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <!-- Top Chrome Bar -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <span class="wordmark">5ed</span>
+        <span class="topbar-sep"></span>
+        <span class="repo-path">~/dev/5ed</span>
+        <span class="branch-pill">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="6" y1="3" x2="6" y2="15" />
+            <circle cx="18" cy="6" r="3" />
+            <circle cx="6" cy="18" r="3" />
+            <path d="M18 9a9 9 0 0 1-9 9" />
+          </svg>
+          feature/git-hunk-staging
+        </span>
+      </div>
+      <div class="topbar-right">
+        <span>Git Panel</span>
+        <span class="kbd">Alt+G</span>
+      </div>
+    </header>
+
+    <!-- Main Workspace -->
+    <main class="workspace">
+      <!-- Left: 5 Stacked Boxes -->
+      <aside class="left-stack" aria-label="Git repository panels">
+        <!-- 1 Status -->
+        <section class="git-box box-status" data-box="1">
+          <div class="git-box-header">
+            <span class="box-title"><span class="box-num">[1]</span> Status</span>
+            <span class="box-meta">clean index</span>
+          </div>
+          <div class="git-box-body">
+            <div class="status-line">
+              <span>feature/git-hunk-staging</span>
+              <span class="ahead-behind">↑2 ↓0</span>
+            </div>
+            <div class="status-sub" id="status-summary">2 staged · 3 modified · 1 untracked</div>
+          </div>
+        </section>
+
+        <!-- 2 Files (Active) -->
+        <section class="git-box box-files active" data-box="2">
+          <div class="git-box-header">
+            <span class="box-title"><span class="box-num">[2]</span> Files</span>
+            <span class="box-meta">6 changed</span>
+          </div>
+          <div class="git-box-body" id="files-list">
+            <div class="row" data-file="src/git/hunk.rs">
+              <span class="git-code"><span class="st">M</span><span class="sp">_</span></span>
+              <span class="file-path">src/git/hunk.rs</span>
+              <span class="file-stat">+24 -4</span>
+            </div>
+            <div class="row selected" data-file="src/ui/git_panel.rs">
+              <span class="git-code"><span class="st">M</span><span class="wt">M</span></span>
+              <span class="file-path">src/ui/git_panel.rs</span>
+              <span class="file-stat">+18 -6</span>
+            </div>
+            <div class="row" data-file="src/core/buffer.rs">
+              <span class="git-code"><span class="sp">_</span><span class="wt">M</span></span>
+              <span class="file-path">src/core/buffer.rs</span>
+              <span class="file-stat">+9 -2</span>
+            </div>
+            <div class="row" data-file="src/core/diff.rs">
+              <span class="git-code"><span class="st">M</span><span class="sp">_</span></span>
+              <span class="file-path">src/core/diff.rs</span>
+              <span class="file-stat">+12 -5</span>
+            </div>
+            <div class="row" data-file="tests/hunk_stage.rs">
+              <span class="git-code"><span class="sp">_</span><span class="wt">M</span></span>
+              <span class="file-path">tests/hunk_stage.rs</span>
+              <span class="file-stat">+31 -0</span>
+            </div>
+            <div class="row" data-file="docs/keybindings.md">
+              <span class="git-code"><span class="wt">?</span><span class="wt">?</span></span>
+              <span class="file-path">docs/keybindings.md</span>
+              <span class="file-stat">new</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- 3 Branches -->
+        <section class="git-box box-branches" data-box="3">
+          <div class="git-box-header">
+            <span class="box-title"><span class="box-num">[3]</span> Branches</span>
+            <span class="box-meta">3 local</span>
+          </div>
+          <div class="git-box-body">
+            <div class="row">
+              <span class="branch-cur">*</span>
+              <span class="file-path">feature/git-hunk-staging</span>
+              <span class="ahead-behind">↑2</span>
+            </div>
+            <div class="row">
+              <span class="branch-cur"> </span>
+              <span class="file-path">main</span>
+              <span class="file-stat">origin/main</span>
+            </div>
+            <div class="row">
+              <span class="branch-cur"> </span>
+              <span class="file-path">fix/panel-focus</span>
+              <span class="file-stat">2d ago</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- 4 Commits -->
+        <section class="git-box box-commits" data-box="4">
+          <div class="git-box-header">
+            <span class="box-title"><span class="box-num">[4]</span> Commits</span>
+            <span class="box-meta">HEAD</span>
+          </div>
+          <div class="git-box-body">
+            <div class="row">
+              <span class="commit-hash">a4f91c2</span>
+              <span class="commit-msg">Parse unified diff hunks for staging</span>
+            </div>
+            <div class="row">
+              <span class="commit-hash">8b2d0e7</span>
+              <span class="commit-msg">Wire Alt+G toggle for git panel</span>
+            </div>
+            <div class="row">
+              <span class="commit-hash">3e19a04</span>
+              <span class="commit-msg">Render two-letter porcelain status</span>
+            </div>
+            <div class="row">
+              <span class="commit-hash">c07f411</span>
+              <span class="commit-msg">Add 1-5 box focus navigation</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- 5 Stash -->
+        <section class="git-box box-stash" data-box="5">
+          <div class="git-box-header">
+            <span class="box-title"><span class="box-num">[5]</span> Stash</span>
+            <span class="box-meta">2 entries</span>
+          </div>
+          <div class="git-box-body">
+            <div class="row">
+              <span class="stash-id">stash@{0}</span>
+              <span class="commit-msg">WIP: agent pane split resize</span>
+            </div>
+            <div class="row">
+              <span class="stash-id">stash@{1}</span>
+              <span class="commit-msg">WIP: theme_lister fuzzy sort</span>
+            </div>
+          </div>
+        </section>
+      </aside>
+
+      <!-- Right: Diff View + Command Log -->
+      <section class="right-pane" aria-label="Diff viewer and command log">
+        <div class="diff-card">
+          <div class="diff-header">
+            <div class="diff-title">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                <polyline points="14 2 14 8 20 8" />
+              </svg>
+              <span id="diff-filename">src/ui/git_panel.rs</span>
+            </div>
+            <div class="diff-meta" id="diff-meta">
+              <span class="stat-add">+18</span>
+              <span class="stat-del">-6</span>
+              <span>2 hunks</span>
+            </div>
+          </div>
+
+          <div class="diff-body" id="diff-body">
+            <div class="hunk-bar">
+              <span class="hunk-range">@@ -42,10 +42,16 @@ impl GitPanel {</span>
+              <span class="hunk-badge">Hunk 1/2 · Enter to stage</span>
+            </div>
+            <div class="diff-line ctx"><span class="ln">42</span><span class="ln">42</span><span class="sign"> </span><span>    pub fn handle_key(&amp;mut self, key: KeyEvent) -&gt; Action {</span></div>
+            <div class="diff-line ctx"><span class="ln">43</span><span class="ln">43</span><span class="sign"> </span><span>        match (self.active_box, key.code) {</span></div>
+            <div class="diff-line del"><span class="ln">44</span><span class="ln">  </span><span class="sign">-</span><span>            (BoxId::Files, Key::Char(' ')) =&gt; self.stage_selected(),</span></div>
+            <div class="diff-line del"><span class="ln">45</span><span class="ln">  </span><span class="sign">-</span><span>            (BoxId::Files, Key::Enter) =&gt; self.open_in_editor(),</span></div>
+            <div class="diff-line add"><span class="ln">  </span><span class="ln">44</span><span class="sign">+</span><span>            (BoxId::Files, Key::Char(' ')) =&gt; self.toggle_stage_file(),</span></div>
+            <div class="diff-line add"><span class="ln">  </span><span class="ln">45</span><span class="sign">+</span><span>            (BoxId::Files, Key::Enter) =&gt; self.enter_hunk_staging(),</span></div>
+            <div class="diff-line add"><span class="ln">  </span><span class="ln">46</span><span class="sign">+</span><span>            (BoxId::Files, Key::Char('e')) =&gt; self.open_in_editor(),</span></div>
+            <div class="diff-line add"><span class="ln">  </span><span class="ln">47</span><span class="sign">+</span><span>            (BoxId::Files, Key::Char('a')) =&gt; self.stage_all_files(),</span></div>
+            <div class="diff-line add"><span class="ln">  </span><span class="ln">48</span><span class="sign">+</span><span>            (BoxId::Files, Key::Char('d')) =&gt; self.discard_changes(),</span></div>
+            <div class="diff-line add"><span class="ln">  </span><span class="ln">49</span><span class="sign">+</span><span>            (_, Key::Char('R')) =&gt; self.reread_repository(),</span></div>
+            <div class="diff-line ctx"><span class="ln">46</span><span class="ln">50</span><span class="sign"> </span><span>            (_, Key::Tab | Key::Char('l')) =&gt; self.focus_next_box(),</span></div>
+            <div class="diff-line ctx"><span class="ln">47</span><span class="ln">51</span><span class="sign"> </span><span>            (_, Key::BackTab | Key::Char('h')) =&gt; self.focus_prev_box(),</span></div>
+
+            <div class="hunk-bar">
+              <span class="hunk-range">@@ -118,9 +124,15 @@ impl GitPanel {</span>
+              <span class="hunk-badge">Hunk 2/2</span>
+            </div>
+            <div class="diff-line ctx"><span class="ln">118</span><span class="ln">124</span><span class="sign"> </span><span>    fn enter_hunk_staging(&amp;mut self) -&gt; Action {</span></div>
+            <div class="diff-line del"><span class="ln">119</span><span class="ln">   </span><span class="sign">-</span><span>        let path = self.selected_file()?;</span></div>
+            <div class="diff-line del"><span class="ln">120</span><span class="ln">   </span><span class="sign">-</span><span>        self.diff_view.focus_hunk(0);</span></div>
+            <div class="diff-line add"><span class="ln">   </span><span class="ln">125</span><span class="sign">+</span><span>        let Some(entry) = self.selected_file() else {</span></div>
+            <div class="diff-line add"><span class="ln">   </span><span class="ln">126</span><span class="sign">+</span><span>            return Action::None;</span></div>
+            <div class="diff-line add"><span class="ln">   </span><span class="ln">127</span><span class="sign">+</span><span>        };</span></div>
+            <div class="diff-line add"><span class="ln">   </span><span class="ln">128</span><span class="sign">+</span><span>        let patch = self.hunks.build_patch(&amp;entry.path, self.hunk_idx);</span></div>
+            <div class="diff-line add"><span class="ln">   </span><span class="ln">129</span><span class="sign">+</span><span>        self.run_git(&amp;["apply", "--cached", "--unidiff-zero"], &amp;patch);</span></div>
+            <div class="diff-line add"><span class="ln">   </span><span class="ln">130</span><span class="sign">+</span><span>        self.reread_repository()</span></div>
+            <div class="diff-line ctx"><span class="ln">121</span><span class="ln">131</span><span class="sign"> </span><span>    }</span></div>
+            <div class="diff-line ctx"><span class="ln">122</span><span class="ln">132</span><span class="sign"> </span><span>}</span></div>
+          </div>
+        </div>
+
+        <!-- Command Log -->
+        <div class="cmd-log" aria-label="Git command log">
+          <div class="cmd-log-head">
+            <span>COMMAND LOG</span>
+            <span id="cmd-status">exit 0 · 11ms</span>
+          </div>
+          <div class="cmd-log-lines" id="cmd-log-lines">
+            <div class="cmd-entry"><span class="cmd-prompt">$</span> git status --porcelain=v1 -b</div>
+            <div class="cmd-entry"><span class="cmd-prompt">$</span> git add src/git/hunk.rs</div>
+            <div class="cmd-entry latest"><span class="cmd-prompt">$</span> git diff --no-color -- src/ui/git_panel.rs</div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Bottom Status & Key Hints Bar -->
+    <footer class="statusbar">
+      <div class="hints">
+        <span class="hint"><span class="hint-key">j/k</span> move</span>
+        <span class="hint"><span class="hint-key">Tab</span> next box</span>
+        <span class="hint"><span class="hint-key">Enter</span> stage hunk</span>
+        <span class="hint"><span class="hint-key">space</span> stage file</span>
+        <span class="hint"><span class="hint-key">c</span> commit</span>
+        <span class="hint"><span class="hint-key">R</span> reread</span>
+        <span class="hint"><span class="hint-key">?</span> keys</span>
+        <span class="hint"><span class="hint-key">q</span> close</span>
+      </div>
+      <div class="hint"><span class="hint-key">Alt+G</span> close panel</div>
+    </footer>
+  </div>
+
+  <!-- Keybindings Help Modal -->
+  <div class="help-overlay" id="help-overlay" role="dialog" aria-modal="true" aria-label="Git panel keybindings">
+    <div class="help-modal">
+      <div class="help-title">
+        <span>Git Panel Keybindings</span>
+        <span class="kbd">? / Esc</span>
+      </div>
+      <div class="help-grid">
+        <div class="help-row"><span>1-5</span><span>focus box</span></div>
+        <div class="help-row"><span>j / k</span><span>move selection</span></div>
+        <div class="help-row"><span>Tab / l</span><span>next box</span></div>
+        <div class="help-row"><span>Shift+Tab / h</span><span>previous box</span></div>
+        <div class="help-row"><span>space</span><span>stage file</span></div>
+        <div class="help-row"><span>Enter</span><span>stage hunk</span></div>
+        <div class="help-row"><span>a</span><span>stage all</span></div>
+        <div class="help-row"><span>c / A</span><span>commit / amend</span></div>
+        <div class="help-row"><span>d</span><span>discard</span></div>
+        <div class="help-row"><span>e</span><span>open in editor</span></div>
+        <div class="help-row"><span>s</span><span>stash</span></div>
+        <div class="help-row"><span>R</span><span>reread repo</span></div>
+        <div class="help-row"><span>q / Alt+G</span><span>close panel</span></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const boxes = Array.from(document.querySelectorAll('.git-box'));
+      const filesList = document.getElementById('files-list');
+      const diffFilename = document.getElementById('diff-filename');
+      const diffMeta = document.getElementById('diff-meta');
+      const diffBody = document.getElementById('diff-body');
+      const cmdLogLines = document.getElementById('cmd-log-lines');
+      const cmdStatus = document.getElementById('cmd-status');
+      const helpOverlay = document.getElementById('help-overlay');
+
+      let activeBoxIdx = 1; // 0-based index -> Box 2 (Files)
+
+      const diffs = {
+        'src/ui/git_panel.rs': {
+          meta: '<span class="stat-add">+18</span><span class="stat-del">-6</span><span>2 hunks</span>',
+          html: diffBody.innerHTML
+        },
+        'src/git/hunk.rs': {
+          meta: '<span class="stat-add">+24</span><span class="stat-del">-4</span><span>1 hunk</span>',
+          html: `
+            <div class="hunk-bar"><span class="hunk-range">@@ -18,9 +18,17 @@ pub struct Hunk {</span><span class="hunk-badge">Hunk 1/1 · Staged</span></div>
+            <div class="diff-line ctx"><span class="ln">18</span><span class="ln">18</span><span class="sign"> </span><span>pub fn parse_hunks(raw: &amp;str) -&gt; Vec&lt;Hunk&gt; {</span></div>
+            <div class="diff-line ctx"><span class="ln">19</span><span class="ln">19</span><span class="sign"> </span><span>    let mut hunks = Vec::new();</span></div>
+            <div class="diff-line del"><span class="ln">20</span><span class="ln">  </span><span class="sign">-</span><span>    for line in raw.lines() {</span></div>
+            <div class="diff-line add"><span class="ln">  </span><span class="ln">20</span><span class="sign">+</span><span>    let mut current: Option&lt;Hunk&gt; = None;</span></div>
+            <div class="diff-line add"><span class="ln">  </span><span class="ln">21</span><span class="sign">+</span><span>    for (idx, line) in raw.lines().enumerate() {</span></div>
+            <div class="diff-line add"><span class="ln">  </span><span class="ln">22</span><span class="sign">+</span><span>        if line.starts_with("@@ ") {</span></div>
+            <div class="diff-line add"><span class="ln">  </span><span class="ln">23</span><span class="sign">+</span><span>            if let Some(h) = current.take() { hunks.push(h); }</span></div>
+            <div class="diff-line add"><span class="ln">  </span><span class="ln">24</span><span class="sign">+</span><span>            current = Some(Hunk::from_header(idx, line));</span></div>
+            <div class="diff-line add"><span class="ln">  </span><span class="ln">25</span><span class="sign">+</span><span>        } else if let Some(ref mut h) = current {</span></div>
+            <div class="diff-line add"><span class="ln">  </span><span class="ln">26</span><span class="sign">+</span><span>            h.push_line(line);</span></div>
+            <div class="diff-line add"><span class="ln">  </span><span class="ln">27</span><span class="sign">+</span><span>        }</span></div>
+            <div class="diff-line ctx"><span class="ln">21</span><span class="ln">28</span><span class="sign"> </span><span>    }</span></div>
+            <div class="diff-line add"><span class="ln">  </span><span class="ln">29</span><span class="sign">+</span><span>    if let Some(h) = current { hunks.push(h); }</span></div>
+            <div class="diff-line ctx"><span class="ln">22</span><span class="ln">30</span><span class="sign"> </span><span>    hunks</span></div>
+            <div class="diff-line ctx"><span class="ln">23</span><span class="ln">31</span><span class="sign"> </span><span>}</span></div>
+          `
+        },
+        'src/core/buffer.rs': {
+          meta: '<span class="stat-add">+9</span><span class="stat-del">-2</span><span>1 hunk</span>',
+          html: `
+            <div class="hunk-bar"><span class="hunk-range">@@ -88,6 +88,13 @@ impl Buffer {</span><span class="hunk-badge">Hunk 1/1 · Enter to stage</span></div>
+            <div class="diff-line ctx"><span class="ln">88</span><span class="ln">88</span><span class="sign"> </span><span>    pub fn reload_from_disk(&amp;mut self) -&gt; io::Result&lt;()&gt; {</span></div>
+            <div class="diff-line del"><span class="ln">89</span><span class="ln">  </span><span class="sign">-</span><span>        let bytes = fs::read(&amp;self.path)?;</span></div>
+            <div class="diff-line add"><span class="ln">  </span><span class="ln">89</span><span class="sign">+</span><span>        if self.dirty { return Ok(()); }</span></div>
+            <div class="diff-line add"><span class="ln">  </span><span class="ln">90</span><span class="sign">+</span><span>        let bytes = fs::read(&amp;self.path)?;</span></div>
+            <div class="diff-line add"><span class="ln">  </span><span class="ln">91</span><span class="sign">+</span><span>        self.revision = self.revision.wrapping_add(1);</span></div>
+            <div class="diff-line ctx"><span class="ln">90</span><span class="ln">92</span><span class="sign"> </span><span>        self.rope = Rope::from_bytes(&amp;bytes);</span></div>
+            <div class="diff-line ctx"><span class="ln">91</span><span class="ln">93</span><span class="sign"> </span><span>        Ok(())</span></div>
+            <div class="diff-line ctx"><span class="ln">92</span><span class="ln">94</span><span class="sign"> </span><span>    }</span></div>
+          `
+        }
+      };
+
+      function logCmd(cmd) {
+        const entries = Array.from(cmdLogLines.children);
+        entries.forEach(el => el.classList.remove('latest'));
+        if (entries.length >= 3) entries[0].remove();
+        const div = document.createElement('div');
+        div.className = 'cmd-entry latest';
+        div.innerHTML = '<span class="cmd-prompt">$</span> ' + cmd;
+        cmdLogLines.appendChild(div);
+        cmdStatus.textContent = 'exit 0 · ' + (6 + Math.floor(Math.random() * 12)) + 'ms';
+      }
+
+      function focusBox(idx) {
+        activeBoxIdx = (idx + boxes.length) % boxes.length;
+        boxes.forEach((b, i) => b.classList.toggle('active', i === activeBoxIdx));
+      }
+
+      function selectFileRow(row) {
+        if (!row) return;
+        filesList.querySelectorAll('.row').forEach(r => r.classList.remove('selected'));
+        row.classList.add('selected');
+        const path = row.getAttribute('data-file');
+        diffFilename.textContent = path;
+        if (diffs[path]) {
+          diffMeta.innerHTML = diffs[path].meta;
+          diffBody.innerHTML = diffs[path].html;
+        }
+        logCmd('git diff --no-color -- ' + path);
+      }
+
+      boxes.forEach((box, i) => {
+        box.addEventListener('click', () => focusBox(i));
+      });
+
+      filesList.addEventListener('click', (e) => {
+        const row = e.target.closest('.row');
+        if (row) selectFileRow(row);
+      });
+
+      document.addEventListener('keydown', (e) => {
+        if (e.key === '?' || (e.key === 'Escape' && helpOverlay.classList.contains('open'))) {
+          e.preventDefault();
+          helpOverlay.classList.toggle('open');
+          return;
+        }
+        if (helpOverlay.classList.contains('open')) return;
+
+        if (e.key >= '1' && e.key <= '5') {
+          focusBox(parseInt(e.key, 10) - 1);
+        } else if (e.key === 'Tab' || e.key === 'l') {
+          e.preventDefault();
+          focusBox(activeBoxIdx + (e.shiftKey ? -1 : 1));
+        } else if (e.key === 'h') {
+          focusBox(activeBoxIdx - 1);
+        } else if (e.key === 'j' || e.key === 'ArrowDown') {
+          if (activeBoxIdx === 1) {
+            const rows = Array.from(filesList.querySelectorAll('.row'));
+            const cur = rows.findIndex(r => r.classList.contains('selected'));
+            selectFileRow(rows[(cur + 1) % rows.length]);
+          }
+        } else if (e.key === 'k' || e.key === 'ArrowUp') {
+          if (activeBoxIdx === 1) {
+            const rows = Array.from(filesList.querySelectorAll('.row'));
+            const cur = rows.findIndex(r => r.classList.contains('selected'));
+            selectFileRow(rows[(cur - 1 + rows.length) % rows.length]);
+          }
+        } else if (e.key === ' ' && activeBoxIdx === 1) {
+          e.preventDefault();
+          const row = filesList.querySelector('.row.selected');
+          if (!row) return;
+          const path = row.getAttribute('data-file');
+          const code = row.querySelector('.git-code');
+          if (code.textContent.trim() === 'M' && code.querySelector('.st')) {
+            code.innerHTML = '<span class="sp">_</span><span class="wt">M</span>';
+            logCmd('git restore --staged -- ' + path);
+          } else {
+            code.innerHTML = '<span class="st">M</span><span class="sp">_</span>';
+            logCmd('git add -- ' + path);
+          }
+        } else if (e.key === 'Enter' && activeBoxIdx === 1) {
+          const row = filesList.querySelector('.row.selected');
+          if (row) logCmd('git apply --cached --unidiff-zero # ' + row.getAttribute('data-file'));
+        } else if (e.key === 'R') {
+          logCmd('git status --porcelain=v1 -b');
+        }
+      });
+    })();
+  </script>
+</body>
+</html>

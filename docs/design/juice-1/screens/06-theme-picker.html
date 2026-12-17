@@ -1,0 +1,1144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>5ed — theme_lister</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Roboto+Mono:wght@400;500&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg-page: #08090b;
+    --bg-panel: #090b0d;
+    --bg-editor: #090c10;
+    --bg-lister: #0c0e10;
+    --bg-search: #0e1012;
+    --bg-footer: #0b0d0f;
+    --bg-status: #14171c;
+    --bg-active-tab: #1c2128;
+    --bg-btn: #24272b;
+
+    --ink-heading: #e8e9eb;
+    --ink-body: #8a8d93;
+    --ink-meta: #6c7076;
+    --ink-chip: #aeb2b8;
+    --ink-footer: #7d8187;
+    --ink-row: #8a8e94;
+    --ink-selected: #d8dbe0;
+    --ink-tab: #c8cbd0;
+    --ink-status: #7a7f86;
+
+    --border-panel: #24272c;
+    --border-title: #202328;
+    --border-chip: #2a2e34;
+    --border-footer: #262a30;
+    --border-active: #3a4048;
+    --border-status: #252a30;
+
+    --cursor: #a4b0c0;
+    --syn-code: #abb2bc;
+    --syn-kw: #b48ead;
+    --syn-type: #9aa8b8;
+    --syn-fn: #c9b48a;
+    --syn-str: #8a9a7a;
+    --syn-err: #c98a8a;
+    --git-branch: #8a9a7a;
+
+    --font-ui: 'Space Mono', monospace;
+    --font-code: 'Roboto Mono', monospace;
+  }
+
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+  }
+
+  html, body {
+    width: 100%;
+    height: 100%;
+    background: #050608;
+    color: var(--ink-heading);
+    font-family: var(--font-ui);
+    font-size: 13px;
+    line-height: 1.45;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .app-window {
+    width: 1280px;
+    height: 800px;
+    background: var(--bg-page);
+    border: 1px solid var(--border-panel);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    position: relative;
+  }
+
+  /* Top Chrome Bar */
+  .topbar {
+    height: 38px;
+    padding: 0 16px;
+    background: var(--bg-panel);
+    border-bottom: 1px solid var(--border-panel);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-shrink: 0;
+  }
+
+  .topbar-left {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    color: var(--ink-heading);
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: -0.4px;
+  }
+
+  .divider-v {
+    width: 1px;
+    height: 14px;
+    background: var(--border-panel);
+  }
+
+  .workspace-path {
+    font-family: var(--font-code);
+    font-size: 12px;
+    color: var(--ink-body);
+  }
+
+  .branch-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-family: var(--font-code);
+    font-size: 12px;
+    color: var(--git-branch);
+  }
+
+  .topbar-right {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .shortcut-hint {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11px;
+    color: var(--ink-meta);
+  }
+
+  .kbd {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 6px;
+    background: var(--bg-btn);
+    border: 1px solid var(--border-chip);
+    border-radius: 3px;
+    color: var(--ink-chip);
+    font-family: var(--font-code);
+    font-size: 11px;
+    line-height: 16px;
+  }
+
+  /* Main Workspace */
+  .workspace {
+    flex: 1;
+    display: grid;
+    grid-template-columns: 428px 1fr;
+    gap: 16px;
+    padding: 16px;
+    min-height: 0;
+    background: var(--bg-page);
+  }
+
+  /* Left Pane: theme_lister */
+  .lister-pane {
+    background: var(--bg-lister);
+    border: 1px solid var(--border-panel);
+    border-radius: 6px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .lister-header {
+    padding: 12px 14px 10px;
+    border-bottom: 1px solid var(--border-title);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .lister-title-group {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .lister-title {
+    font-family: var(--font-code);
+    font-size: 13px;
+    color: var(--ink-heading);
+    letter-spacing: -0.2px;
+  }
+
+  .lister-crumb {
+    font-family: var(--font-code);
+    font-size: 11px;
+    color: var(--ink-meta);
+  }
+
+  .lister-count {
+    font-family: var(--font-code);
+    font-size: 11px;
+    color: var(--ink-meta);
+  }
+
+  .search-wrap {
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--border-title);
+    background: var(--bg-lister);
+  }
+
+  .search-box {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    background: var(--bg-search);
+    border: 1px solid var(--border-chip);
+    border-radius: 0;
+    padding: 6px 10px;
+  }
+
+  .search-box:focus-within {
+    border-color: var(--border-active);
+  }
+
+  .search-prompt {
+    font-family: var(--font-code);
+    font-size: 12px;
+    color: var(--cursor);
+    user-select: none;
+  }
+
+  .search-input {
+    flex: 1;
+    background: transparent;
+    border: none;
+    outline: none;
+    color: var(--ink-heading);
+    font-family: var(--font-code);
+    font-size: 13px;
+    caret-color: var(--cursor);
+  }
+
+  .search-input::placeholder {
+    color: var(--ink-meta);
+  }
+
+  .theme-list {
+    flex: 1;
+    padding: 8px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    overflow: hidden;
+  }
+
+  .theme-row {
+    height: 46px;
+    padding: 0 10px;
+    border: 1px solid transparent;
+    border-radius: 3px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    cursor: pointer;
+    transition: background 80ms ease, border-color 80ms ease, color 80ms ease;
+    user-select: none;
+  }
+
+  .theme-row:hover {
+    background: #14181e;
+    border-color: #262b33;
+    color: var(--ink-selected);
+  }
+
+  .theme-row.selected {
+    background: var(--bg-active-tab);
+    border-color: var(--border-active);
+    color: var(--ink-selected);
+  }
+
+  .theme-row-left {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    min-width: 0;
+  }
+
+  .row-caret {
+    width: 6px;
+    height: 14px;
+    background: transparent;
+    flex-shrink: 0;
+  }
+
+  .theme-row.selected .row-caret {
+    background: var(--cursor);
+  }
+
+  .theme-name {
+    font-family: var(--font-code);
+    font-size: 14px;
+    color: var(--ink-row);
+    letter-spacing: -0.2px;
+  }
+
+  .theme-row.selected .theme-name,
+  .theme-row:hover .theme-name {
+    color: var(--ink-selected);
+  }
+
+  .active-tag {
+    font-family: var(--font-code);
+    font-size: 10px;
+    line-height: 14px;
+    padding: 1px 6px;
+    border-radius: 2px;
+    border: 1px solid #354234;
+    background: #131a14;
+    color: var(--git-branch);
+    text-transform: lowercase;
+  }
+
+  .swatches {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    flex-shrink: 0;
+  }
+
+  .swatch {
+    width: 14px;
+    height: 14px;
+    border-radius: 2px;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+  }
+
+  /* Right Pane: Live Theme Preview */
+  .preview-pane {
+    background: var(--bg-panel);
+    border: 1px solid var(--border-panel);
+    border-radius: 6px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    padding: 14px;
+    gap: 12px;
+  }
+
+  .preview-meta-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .preview-meta-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .preview-label {
+    font-size: 11px;
+    color: var(--ink-meta);
+    letter-spacing: 0.8px;
+    text-transform: uppercase;
+  }
+
+  .preview-theme-title {
+    font-size: 18px;
+    color: var(--ink-heading);
+    letter-spacing: -0.4px;
+  }
+
+  .preview-trait {
+    font-family: var(--font-code);
+    font-size: 11px;
+    color: var(--ink-chip);
+    padding: 2px 7px;
+    background: var(--bg-status);
+    border: 1px solid var(--border-chip);
+    border-radius: 3px;
+  }
+
+  .preview-font-label {
+    font-family: var(--font-code);
+    font-size: 11px;
+    color: var(--ink-meta);
+  }
+
+  /* Themed Editor Chrome Container */
+  .editor-preview {
+    --t-ground: #0b1220;
+    --t-raised: #141c2e;
+    --t-border: #242e44;
+    --t-muted: #4a5570;
+    --t-mid: #8a92aa;
+    --t-ink: #d8dbe0;
+    --t-kw: #9bb4e8;
+    --t-type: #7ec4cf;
+    --t-fn: #d9c589;
+    --t-str: #8cc29b;
+    --t-line-hl: rgba(36, 46, 68, 0.45);
+    --t-radius-panel: 4px;
+    --t-radius-item: 2px;
+
+    flex: 1;
+    background: var(--t-ground);
+    border: 1px solid var(--t-border);
+    border-radius: var(--t-radius-panel);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    position: relative;
+    transition: background 140ms ease, border-color 140ms ease, border-radius 140ms ease;
+  }
+
+  .editor-preview.mode-soft {
+    --t-radius-panel: 12px;
+    --t-radius-item: 8px;
+  }
+
+  /* Navy flowing pixel background canvas */
+  .navy-bg-canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    image-rendering: pixelated;
+    image-rendering: crisp-edges;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 180ms ease;
+    z-index: 0;
+  }
+
+  .editor-preview.mode-navy .navy-bg-canvas {
+    opacity: 1;
+  }
+
+  /* CRT scanline overlay */
+  .crt-overlay {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    opacity: 0;
+    z-index: 5;
+    background:
+      repeating-linear-gradient(
+        0deg,
+        rgba(0, 0, 0, 0.34) 0px,
+        rgba(0, 0, 0, 0.34) 1px,
+        transparent 1px,
+        transparent 3px
+      ),
+      radial-gradient(ellipse at center, transparent 58%, rgba(0, 0, 0, 0.42) 100%);
+    transition: opacity 160ms ease;
+  }
+
+  .editor-preview.mode-crt .crt-overlay {
+    opacity: 1;
+  }
+
+  .editor-preview.mode-crt .code-area {
+    text-shadow: 0 0 6px rgba(138, 154, 122, 0.28);
+  }
+
+  /* Preview Tab Bar */
+  .preview-tabs {
+    position: relative;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 10px 0;
+    background: var(--t-raised);
+    border-bottom: 1px solid var(--t-border);
+  }
+
+  .editor-preview.mode-soft .preview-tabs {
+    padding: 8px 10px;
+    gap: 8px;
+  }
+
+  .preview-tab {
+    font-family: var(--font-code);
+    font-size: 12px;
+    padding: 5px 11px;
+    color: var(--t-mid);
+    border: 1px solid transparent;
+    border-bottom: none;
+    border-radius: var(--t-radius-item) var(--t-radius-item) 0 0;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .editor-preview.mode-soft .preview-tab {
+    border: 1px solid transparent;
+    border-radius: var(--t-radius-item);
+  }
+
+  .preview-tab.active {
+    background: var(--t-ground);
+    color: var(--t-ink);
+    border-color: var(--t-border);
+  }
+
+  .tab-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--t-str);
+  }
+
+  /* Preview Code Area */
+  .code-area {
+    position: relative;
+    z-index: 2;
+    flex: 1;
+    padding: 12px 0;
+    font-family: var(--font-code);
+    font-size: 12px;
+    line-height: 20px;
+    letter-spacing: 0.2px;
+    color: var(--t-ink);
+    overflow: hidden;
+  }
+
+  .code-line {
+    display: flex;
+    align-items: center;
+    padding: 0 14px 0 0;
+    white-space: pre;
+  }
+
+  .code-line.current {
+    background: var(--t-line-hl);
+  }
+
+  .editor-preview.mode-soft .code-line.current {
+    margin: 0 8px;
+    border-radius: 6px;
+  }
+
+  .ln {
+    width: 44px;
+    padding-right: 14px;
+    text-align: right;
+    color: var(--t-muted);
+    user-select: none;
+    flex-shrink: 0;
+  }
+
+  .code-line.current .ln {
+    color: var(--t-ink);
+  }
+
+  .kw { color: var(--t-kw); }
+  .ty { color: var(--t-type); }
+  .fn { color: var(--t-fn); }
+  .st { color: var(--t-str); }
+  .cm { color: var(--t-muted); }
+  .op { color: var(--t-mid); }
+
+  .block-cursor {
+    display: inline-block;
+    width: 7px;
+    height: 14px;
+    background: var(--t-ink);
+    vertical-align: -2px;
+    margin-left: 1px;
+  }
+
+  /* Preview Status Bar */
+  .preview-statusbar {
+    position: relative;
+    z-index: 2;
+    height: 30px;
+    padding: 0 12px;
+    background: var(--t-raised);
+    border-top: 1px solid var(--t-border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-family: var(--font-code);
+    font-size: 11px;
+    color: var(--t-mid);
+  }
+
+  .editor-preview.mode-soft .preview-statusbar {
+    margin: 0 8px 8px;
+    border: 1px solid var(--t-border);
+    border-radius: var(--t-radius-item);
+  }
+
+  .sb-group {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .sb-mode {
+    color: var(--t-ink);
+    font-weight: 500;
+  }
+
+  .sb-branch {
+    color: var(--t-str);
+  }
+
+  /* Palette Strip below preview */
+  .palette-strip {
+    display: grid;
+    grid-template-columns: repeat(6, 1fr);
+    gap: 8px;
+    flex-shrink: 0;
+  }
+
+  .palette-chip {
+    background: var(--bg-lister);
+    border: 1px solid var(--border-title);
+    border-radius: 4px;
+    padding: 7px 8px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .palette-chip-color {
+    width: 20px;
+    height: 20px;
+    border-radius: 3px;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    flex-shrink: 0;
+  }
+
+  .palette-chip-meta {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  .palette-chip-role {
+    font-size: 10px;
+    color: var(--ink-meta);
+    line-height: 12px;
+  }
+
+  .palette-chip-hex {
+    font-family: var(--font-code);
+    font-size: 11px;
+    color: var(--ink-chip);
+    line-height: 14px;
+  }
+
+  /* Footer Bar */
+  .footerbar {
+    height: 36px;
+    padding: 0 16px;
+    background: var(--bg-footer);
+    border-top: 1px solid var(--border-footer);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-shrink: 0;
+    font-size: 12px;
+    color: var(--ink-footer);
+  }
+
+  .footer-hints {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+  }
+
+  .footer-hint {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .footer-right {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    font-family: var(--font-code);
+    font-size: 11px;
+  }
+
+  .footer-active {
+    color: var(--ink-chip);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .theme-row, .editor-preview, .navy-bg-canvas, .crt-overlay {
+      transition: none;
+    }
+  }
+</style>
+</head>
+<body>
+  <div class="app-window" role="application" aria-label="5ed theme_lister">
+    <!-- Top Chrome -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="brand">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="9 5 4 12 9 19"></polyline>
+            <polyline points="15 5 20 12 15 19"></polyline>
+            <line x1="13" y1="6" x2="11" y2="18"></line>
+          </svg>
+          <span>5ed</span>
+        </div>
+        <span class="divider-v"></span>
+        <span class="workspace-path">~/src/5ed-core</span>
+        <span class="divider-v"></span>
+        <span class="branch-pill">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="6" cy="6" r="3"></circle>
+            <circle cx="6" cy="18" r="3"></circle>
+            <circle cx="18" cy="10" r="3"></circle>
+            <line x1="6" y1="9" x2="6" y2="15"></line>
+            <path d="M18 13c0 3-4 5-12 5"></path>
+          </svg>
+          feature/git-hunk-staging
+        </span>
+      </div>
+      <div class="topbar-right">
+        <span class="shortcut-hint"><span class="kbd">Alt+X</span> commands</span>
+        <span class="shortcut-hint"><span class="kbd">Alt+G</span> git</span>
+        <span class="shortcut-hint"><span class="kbd">Alt+A</span> agent</span>
+      </div>
+    </header>
+
+    <!-- Main Split Workspace -->
+    <main class="workspace">
+      <!-- Left: theme_lister -->
+      <section class="lister-pane" aria-label="Theme lister">
+        <div class="lister-header">
+          <div class="lister-title-group">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#d8dbe0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="9 5 4 12 9 19"></polyline>
+              <polyline points="15 5 20 12 15 19"></polyline>
+            </svg>
+            <span class="lister-title">theme_lister</span>
+            <span class="lister-crumb">Alt+X</span>
+          </div>
+          <span class="lister-count" id="listerCount">11 themes</span>
+        </div>
+
+        <div class="search-wrap">
+          <div class="search-box">
+            <span class="search-prompt">&gt;</span>
+            <input
+              id="themeFilter"
+              class="search-input"
+              type="text"
+              value=""
+              placeholder="Filter themes..."
+              aria-label="Filter themes"
+              autocomplete="off"
+              spellcheck="false"
+            >
+          </div>
+        </div>
+
+        <div class="theme-list" id="themeList" role="listbox" aria-label="Available themes"></div>
+      </section>
+
+      <!-- Right: Live Editor Chrome Preview -->
+      <section class="preview-pane" aria-label="Theme preview">
+        <div class="preview-meta-bar">
+          <div class="preview-meta-left">
+            <span class="preview-label">Preview</span>
+            <h1 class="preview-theme-title" id="previewTitle">navy</h1>
+            <span class="preview-trait" id="previewTrait">flowing pixel bg</span>
+          </div>
+          <span class="preview-font-label">Adwaita Mono · 12px</span>
+        </div>
+
+        <div class="editor-preview mode-navy" id="editorPreview">
+          <canvas class="navy-bg-canvas" id="navyCanvas" role="img" aria-label="Flowing pixel background for navy theme"></canvas>
+          <div class="crt-overlay" aria-hidden="true"></div>
+
+          <div class="preview-tabs">
+            <div class="preview-tab active">
+              <span class="tab-dot"></span>
+              <span>src/render/theme.rs</span>
+            </div>
+            <div class="preview-tab">src/git/hunk.cpp</div>
+            <div class="preview-tab">src/editor/panel.rs</div>
+          </div>
+
+          <div class="code-area" aria-label="Code preview">
+            <div class="code-line"><span class="ln">1</span><span class="cm">// 5ed theme engine — live surface &amp; token resolver</span></div>
+            <div class="code-line"><span class="ln">2</span><span class="kw">use</span> <span class="ty">crate::render</span>::{<span class="ty">Color</span>, <span class="ty">Surface</span>, <span class="ty">ShaderPass</span>};</div>
+            <div class="code-line"><span class="ln">3</span></div>
+            <div class="code-line"><span class="ln">4</span><span class="kw">pub struct</span> <span class="ty">ThemeSpec</span> {</div>
+            <div class="code-line"><span class="ln">5</span>    <span class="kw">pub</span> name: &amp;<span class="kw">'static</span> <span class="ty">str</span>,</div>
+            <div class="code-line"><span class="ln">6</span>    <span class="kw">pub</span> ground: <span class="ty">Color</span>,</div>
+            <div class="code-line"><span class="ln">7</span>    <span class="kw">pub</span> raised: <span class="ty">Color</span>,</div>
+            <div class="code-line"><span class="ln">8</span>    <span class="kw">pub</span> border: <span class="ty">Color</span>,</div>
+            <div class="code-line"><span class="ln">9</span>    <span class="kw">pub</span> accent: <span class="ty">Color</span>,</div>
+            <div class="code-line"><span class="ln">10</span>    <span class="kw">pub</span> pass: <span class="ty">ShaderPass</span>,</div>
+            <div class="code-line"><span class="ln">11</span>}</div>
+            <div class="code-line"><span class="ln">12</span></div>
+            <div class="code-line"><span class="ln">13</span><span class="kw">pub fn</span> <span class="fn">apply_theme</span>(surface: &amp;<span class="kw">mut</span> <span class="ty">Surface</span>, spec: &amp;<span class="ty">ThemeSpec</span>) {</div>
+            <div class="code-line current"><span class="ln">14</span>    surface.<span class="fn">set_ground</span>(spec.ground);<span class="block-cursor"></span></div>
+            <div class="code-line"><span class="ln">15</span>    surface.<span class="fn">set_chrome</span>(spec.raised, spec.border);</div>
+            <div class="code-line"><span class="ln">16</span>    <span class="kw">match</span> spec.pass {</div>
+            <div class="code-line"><span class="ln">17</span>        <span class="ty">ShaderPass</span>::FlowField =&gt; surface.<span class="fn">enable_pixel_flow</span>(),</div>
+            <div class="code-line"><span class="ln">18</span>        <span class="ty">ShaderPass</span>::Scanlines =&gt; surface.<span class="fn">enable_crt_mask</span>(),</div>
+            <div class="code-line"><span class="ln">19</span>        <span class="ty">ShaderPass</span>::RoundedUi =&gt; surface.<span class="fn">set_corner_radius</span>(<span class="st">8.0</span>),</div>
+            <div class="code-line"><span class="ln">20</span>        <span class="ty">ShaderPass</span>::None      =&gt; surface.<span class="fn">clear_effects</span>(),</div>
+            <div class="code-line"><span class="ln">21</span>    }</div>
+            <div class="code-line"><span class="ln">22</span>    surface.<span class="fn">mark_dirty</span>(<span class="st">"theme_lister"</span>);</div>
+            <div class="code-line"><span class="ln">23</span>}</div>
+          </div>
+
+          <div class="preview-statusbar">
+            <div class="sb-group">
+              <span class="sb-mode">NORMAL</span>
+              <span>src/render/theme.rs</span>
+              <span class="sb-branch">feature/git-hunk-staging</span>
+            </div>
+            <div class="sb-group">
+              <span>Ln 14, Col 37</span>
+              <span>UTF-8</span>
+              <span>Rust</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 6-Swatch Breakdown -->
+        <div class="palette-strip" id="paletteStrip"></div>
+      </section>
+    </main>
+
+    <!-- Footer Bar -->
+    <footer class="footerbar">
+      <div class="footer-hints">
+        <span class="footer-hint"><span class="kbd">Alt+X</span> then theme_lister</span>
+        <span class="footer-hint"><span class="kbd">Enter</span> applies</span>
+        <span class="footer-hint"><span class="kbd">Esc</span> closes</span>
+      </div>
+      <div class="footer-right">
+        <span class="footer-active" id="footerActive">Active: 5ed</span>
+        <span>5ed v0.1.0</span>
+      </div>
+    </footer>
+  </div>
+
+<script>
+(() => {
+  const THEMES = [
+    {
+      name: '5ed',
+      trait: 'default dark',
+      swatches: ['#080a0c', '#1c2128', '#3a4048', '#8a8d93', '#c8ccd2', '#e8e9eb'],
+      syntax: { kw: '#b48ead', type: '#9aa8b8', fn: '#c9b48a', str: '#8a9a7a', lineHl: 'rgba(28, 33, 40, 0.7)' }
+    },
+    {
+      name: 'command-deck',
+      trait: 'tactical',
+      swatches: ['#0c0e10', '#171c22', '#242a32', '#3a4048', '#8a9a7a', '#c8ccd2'],
+      syntax: { kw: '#9ab0a2', type: '#8aa4b8', fn: '#c9b48a', str: '#8a9a7a', lineHl: 'rgba(23, 28, 34, 0.85)' }
+    },
+    {
+      name: 'crt',
+      trait: 'scanlines',
+      mode: 'mode-crt',
+      swatches: ['#0a0c0a', '#141714', '#242a24', '#3a4038', '#8a9a7a', '#c8ccd2'],
+      syntax: { kw: '#9ec48e', type: '#7ea878', fn: '#c6d69a', str: '#8a9a7a', lineHl: 'rgba(26, 36, 26, 0.75)' }
+    },
+    {
+      name: 'handmade-hero',
+      trait: 'warm ink',
+      swatches: ['#0b0c0e', '#1c2128', '#2a3038', '#6c7076', '#9a9da3', '#d8dbe0'],
+      syntax: { kw: '#d4a36a', type: '#9aa8b8', fn: '#d8c28c', str: '#8aa87e', lineHl: 'rgba(28, 33, 40, 0.7)' }
+    },
+    {
+      name: 'midnight',
+      trait: 'deep indigo',
+      swatches: ['#05060a', '#0c0e14', '#1c2130', '#3a4058', '#6c7090', '#c8ccd2'],
+      syntax: { kw: '#9aa0d8', type: '#7ea6cc', fn: '#c8b88a', str: '#7ea892', lineHl: 'rgba(28, 33, 48, 0.75)' }
+    },
+    {
+      name: 'navy',
+      trait: 'flowing pixel bg',
+      mode: 'mode-navy',
+      swatches: ['#0b1220', '#141c2e', '#242e44', '#4a5570', '#8a92aa', '#d8dbe0'],
+      syntax: { kw: '#9bb4e8', type: '#7ec4cf', fn: '#d9c589', str: '#8cc29b', lineHl: 'rgba(36, 46, 68, 0.55)' }
+    },
+    {
+      name: 'soft',
+      trait: 'rounded items',
+      mode: 'mode-soft',
+      swatches: ['#0e1014', '#1c2128', '#2a3038', '#4a5058', '#8a8d93', '#c8ccd2'],
+      syntax: { kw: '#b89bb8', type: '#94aab8', fn: '#cbb894', str: '#8fa386', lineHl: 'rgba(28, 33, 40, 0.85)' }
+    },
+    {
+      name: 'stb-dark',
+      trait: 'high density',
+      swatches: ['#08090b', '#0e1012', '#1c2128', '#2a3038', '#6c7076', '#c8ccd2'],
+      syntax: { kw: '#b48ead', type: '#8fa2b8', fn: '#c9b48a', str: '#8a9a7a', lineHl: 'rgba(28, 33, 40, 0.65)' }
+    },
+    {
+      name: 'sunlight',
+      trait: 'light paper',
+      swatches: ['#e8e9eb', '#c8ccd2', '#9a9da3', '#6c7076', '#3a4048', '#1c2128'],
+      syntax: { kw: '#6e3f78', type: '#2c5c7a', fn: '#7a581c', str: '#366134', lineHl: 'rgba(200, 204, 210, 0.7)' }
+    },
+    {
+      name: 'twilight',
+      trait: 'violet dusk',
+      swatches: ['#1c1428', '#2a2038', '#3a2e4e', '#6c5a80', '#9a8aaa', '#d8d0e8'],
+      syntax: { kw: '#d49ce8', type: '#9ab4e0', fn: '#e0c694', str: '#96c2a0', lineHl: 'rgba(58, 46, 78, 0.65)' }
+    },
+    {
+      name: 'wombat',
+      trait: 'forest slate',
+      swatches: ['#0c120e', '#141c16', '#243028', '#4a5a4e', '#8a9a7a', '#d8dbe0'],
+      syntax: { kw: '#a6c28e', type: '#8ab4a6', fn: '#d4c28a', str: '#8a9a7a', lineHl: 'rgba(36, 48, 40, 0.7)' }
+    }
+  ];
+
+  const ROLES = ['ground', 'raised', 'border', 'muted', 'mid', 'ink'];
+  let activeThemeName = '5ed';
+  let selectedThemeName = 'navy';
+  let filteredThemes = [...THEMES];
+
+  const listEl = document.getElementById('themeList');
+  const filterEl = document.getElementById('themeFilter');
+  const countEl = document.getElementById('listerCount');
+  const previewEl = document.getElementById('editorPreview');
+  const previewTitleEl = document.getElementById('previewTitle');
+  const previewTraitEl = document.getElementById('previewTrait');
+  const paletteStripEl = document.getElementById('paletteStrip');
+  const footerActiveEl = document.getElementById('footerActive');
+
+  function renderList() {
+    listEl.innerHTML = '';
+    countEl.textContent = `${filteredThemes.length} themes`;
+
+    filteredThemes.forEach((theme) => {
+      const row = document.createElement('div');
+      row.className = 'theme-row' + (theme.name === selectedThemeName ? ' selected' : '');
+      row.setAttribute('role', 'option');
+      row.setAttribute('aria-selected', theme.name === selectedThemeName ? 'true' : 'false');
+
+      const left = document.createElement('div');
+      left.className = 'theme-row-left';
+
+      const caret = document.createElement('span');
+      caret.className = 'row-caret';
+      left.appendChild(caret);
+
+      const name = document.createElement('span');
+      name.className = 'theme-name';
+      name.textContent = theme.name;
+      left.appendChild(name);
+
+      if (theme.name === activeThemeName) {
+        const badge = document.createElement('span');
+        badge.className = 'active-tag';
+        badge.textContent = 'active';
+        left.appendChild(badge);
+      }
+
+      const swatches = document.createElement('div');
+      swatches.className = 'swatches';
+      theme.swatches.forEach((hex) => {
+        const sq = document.createElement('span');
+        sq.className = 'swatch';
+        sq.style.backgroundColor = hex;
+        swatches.appendChild(sq);
+      });
+
+      row.appendChild(left);
+      row.appendChild(swatches);
+
+      row.addEventListener('click', () => {
+        selectedThemeName = theme.name;
+        renderList();
+        applyPreview(theme);
+      });
+
+      row.addEventListener('dblclick', () => {
+        activeThemeName = theme.name;
+        footerActiveEl.textContent = `Active: ${activeThemeName}`;
+        renderList();
+      });
+
+      listEl.appendChild(row);
+    });
+  }
+
+  function applyPreview(theme) {
+    if (!theme) return;
+    previewTitleEl.textContent = theme.name;
+    previewTraitEl.textContent = theme.trait;
+
+    previewEl.classList.remove('mode-navy', 'mode-crt', 'mode-soft');
+    if (theme.mode) previewEl.classList.add(theme.mode);
+
+    const [ground, raised, border, muted, mid, ink] = theme.swatches;
+    previewEl.style.setProperty('--t-ground', ground);
+    previewEl.style.setProperty('--t-raised', raised);
+    previewEl.style.setProperty('--t-border', border);
+    previewEl.style.setProperty('--t-muted', muted);
+    previewEl.style.setProperty('--t-mid', mid);
+    previewEl.style.setProperty('--t-ink', ink);
+    previewEl.style.setProperty('--t-kw', theme.syntax.kw);
+    previewEl.style.setProperty('--t-type', theme.syntax.type);
+    previewEl.style.setProperty('--t-fn', theme.syntax.fn);
+    previewEl.style.setProperty('--t-str', theme.syntax.str);
+    previewEl.style.setProperty('--t-line-hl', theme.syntax.lineHl);
+
+    paletteStripEl.innerHTML = '';
+    theme.swatches.forEach((hex, idx) => {
+      const chip = document.createElement('div');
+      chip.className = 'palette-chip';
+      chip.innerHTML = `
+        <span class="palette-chip-color" style="background:${hex}"></span>
+        <span class="palette-chip-meta">
+          <span class="palette-chip-role">${ROLES[idx]}</span>
+          <span class="palette-chip-hex">${hex}</span>
+        </span>
+      `;
+      paletteStripEl.appendChild(chip);
+    });
+  }
+
+  filterEl.addEventListener('input', () => {
+    const q = filterEl.value.trim().toLowerCase();
+    filteredThemes = THEMES.filter((t) => t.name.toLowerCase().includes(q));
+    if (filteredThemes.length > 0 && !filteredThemes.some((t) => t.name === selectedThemeName)) {
+      selectedThemeName = filteredThemes[0].name;
+      applyPreview(filteredThemes[0]);
+    }
+    renderList();
+  });
+
+  window.addEventListener('keydown', (e) => {
+    if (!filteredThemes.length) return;
+    const idx = filteredThemes.findIndex((t) => t.name === selectedThemeName);
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      const next = filteredThemes[(idx + 1) % filteredThemes.length];
+      selectedThemeName = next.name;
+      renderList();
+      applyPreview(next);
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      const prev = filteredThemes[(idx - 1 + filteredThemes.length) % filteredThemes.length];
+      selectedThemeName = prev.name;
+      renderList();
+      applyPreview(prev);
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      activeThemeName = selectedThemeName;
+      footerActiveEl.textContent = `Active: ${activeThemeName}`;
+      renderList();
+    } else if (e.key === 'Escape') {
+      filterEl.value = '';
+      filteredThemes = [...THEMES];
+      renderList();
+    }
+  });
+
+  // Flowing pixel background for the `navy` theme
+  const canvas = document.getElementById('navyCanvas');
+  const ctx = canvas.getContext('2d');
+  const cols = 72;
+  const rows = 44;
+  canvas.width = cols;
+  canvas.height = rows;
+
+  const prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const paletteRGB = [
+    [11, 18, 32],
+    [14, 23, 40],
+    [18, 29, 50],
+    [24, 38, 64],
+    [32, 48, 78]
+  ];
+
+  let t = 0;
+  function drawNavyPixels(time) {
+    if (!ctx) return;
+    const img = ctx.createImageData(cols, rows);
+    const data = img.data;
+    for (let y = 0; y < rows; y++) {
+      for (let x = 0; x < cols; x++) {
+        const nx = x * 0.11;
+        const ny = y * 0.14;
+        const v =
+          Math.sin(nx + time * 0.7) * 0.45 +
+          Math.cos(ny - time * 0.45 + Math.sin(nx * 0.6)) * 0.35 +
+          Math.sin((nx + ny) * 0.55 + time * 0.35) * 0.2;
+        const norm = Math.max(0, Math.min(0.999, (v + 1) * 0.5));
+        const ci = Math.floor(norm * paletteRGB.length);
+        const [r, g, b] = paletteRGB[ci];
+        const idx = (y * cols + x) * 4;
+        data[idx] = r;
+        data[idx + 1] = g;
+        data[idx + 2] = b;
+        data[idx + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+  }
+
+  // Initial render
+  const initialTheme = THEMES.find((th) => th.name === selectedThemeName) || THEMES[0];
+  renderList();
+  applyPreview(initialTheme);
+  drawNavyPixels(0);
+
+  if (!prefersReduced) {
+    let last = 0;
+    function tick(now) {
+      if (now - last > 65 && !document.hidden && previewEl.classList.contains('mode-navy')) {
+        t += 0.08;
+        drawNavyPixels(t);
+        last = now;
+      }
+      requestAnimationFrame(tick);
+    }
+    requestAnimationFrame(tick);
+  }
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,893 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>5ed — Start</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg-page: #1e1e1e;
+      --bg-surface: #252525;
+      --bg-raised: #292929;
+      --bg-keycap: #2d2d2d;
+      --bg-editor: #303030;
+      --bg-logo: #343434;
+      --bg-row-active: #3b3b3b;
+
+      --border-subtle: #393939;
+      --border-card: #3c3c3c;
+      --border-strong: #454545;
+      --border-window: #4d4d4d;
+
+      --ink-primary: #e3e3e3;
+      --ink-secondary: #bbbbbb;
+      --ink-body: #999999;
+      --ink-muted: #888888;
+
+      --accent-rule: #5595dd;
+      --accent-focus: #3d82c6;
+      --accent-logo: #7a9cc0;
+      --dot-blue: #3d82c6;
+      --dot-teal: #56959a;
+      --dot-grey: #6a6a6a;
+
+      --code-hash: #7fa8d4;
+      --code-branch: #d4b878;
+      --code-muted: #8b93a8;
+
+      --seg-green-bg: #2c6e49;
+      --seg-green-fg: #7ccfc3;
+      --seg-amber-bg: #5c3a10;
+      --seg-amber-fg: #e0a526;
+      --seg-purple-bg: #4a2a6e;
+      --seg-purple-fg: #c4a8e8;
+
+      --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #141414;
+      color: var(--ink-primary);
+      font-family: var(--font-sans);
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .app-window {
+      width: 1280px;
+      height: 800px;
+      max-width: 100vw;
+      max-height: 100vh;
+      background-color: var(--bg-page);
+      border: 1px solid var(--border-window);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+    }
+
+    /* Top Tab Bar */
+    .tab-bar {
+      height: 38px;
+      flex-shrink: 0;
+      background-color: var(--bg-raised);
+      border-bottom: 1px solid var(--border-subtle);
+      display: grid;
+      grid-template-columns: 1fr auto 1fr;
+      align-items: center;
+      padding: 0 14px;
+      user-select: none;
+    }
+
+    .tab-left, .tab-right {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .tab-right {
+      justify-content: flex-end;
+    }
+
+    .tab-title {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 500;
+      letter-spacing: 0.08em;
+      color: var(--ink-primary);
+    }
+
+    .icon-btn {
+      background: none;
+      border: none;
+      color: var(--ink-muted);
+      width: 24px;
+      height: 24px;
+      border-radius: 4px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: color 120ms ease, background-color 120ms ease;
+    }
+
+    .icon-btn:hover {
+      color: var(--ink-primary);
+      background-color: var(--bg-row-active);
+    }
+
+    .icon-btn svg {
+      width: 15px;
+      height: 15px;
+    }
+
+    .theme-pill {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--ink-muted);
+      background-color: var(--bg-keycap);
+      border: 1px solid var(--border-subtle);
+      border-radius: 4px;
+      padding: 2px 8px;
+      margin-right: 4px;
+    }
+
+    /* Main Start Canvas */
+    .start-canvas {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      padding: 36px 96px 28px;
+      background-color: var(--bg-page);
+    }
+
+    .start-inner {
+      width: 100%;
+      max-width: 1088px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 34px;
+    }
+
+    /* Wordmark & Promise */
+    .brand-header {
+      display: flex;
+      align-items: center;
+      gap: 18px;
+    }
+
+    .logo-tile {
+      width: 48px;
+      height: 48px;
+      border-radius: 9px;
+      background-color: var(--bg-logo);
+      border: 1px solid var(--border-card);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .logo-glyph {
+      font-family: var(--font-mono);
+      font-size: 25px;
+      font-weight: 500;
+      color: var(--accent-logo);
+      line-height: 1;
+    }
+
+    .brand-text {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .wordmark-row {
+      display: flex;
+      align-items: baseline;
+      gap: 12px;
+    }
+
+    .wordmark {
+      font-family: var(--font-sans);
+      font-size: 36px;
+      font-weight: 400;
+      line-height: 1;
+      letter-spacing: -1.4px;
+      color: var(--ink-primary);
+    }
+
+    .version-tag {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--ink-muted);
+    }
+
+    .promise {
+      font-size: 14px;
+      font-weight: 400;
+      line-height: 1.4;
+      color: var(--ink-body);
+    }
+
+    /* Two-column upper area */
+    .upper-grid {
+      display: grid;
+      grid-template-columns: 1.35fr 1fr;
+      gap: 56px;
+      align-items: start;
+    }
+
+    .section-label {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 12px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+
+    .section-title {
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--ink-primary);
+      letter-spacing: 0.01em;
+    }
+
+    .section-meta {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--ink-muted);
+    }
+
+    /* Recent Projects */
+    .project-list {
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+
+    .project-row {
+      display: grid;
+      grid-template-columns: 14px 128px 1fr auto;
+      align-items: center;
+      gap: 12px;
+      padding: 8px 10px 8px 12px;
+      border-radius: 5px;
+      border-left: 2px solid transparent;
+      cursor: pointer;
+      transition: background-color 120ms ease, border-color 120ms ease;
+    }
+
+    .project-row:hover {
+      background-color: var(--bg-surface);
+    }
+
+    .project-row.is-active {
+      background-color: var(--bg-row-active);
+      border-left-color: var(--accent-rule);
+    }
+
+    .status-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      justify-self: center;
+    }
+
+    .dot-blue { background-color: var(--dot-blue); }
+    .dot-teal { background-color: var(--dot-teal); }
+    .dot-grey { background-color: var(--dot-grey); }
+
+    .project-name {
+      font-size: 13.5px;
+      font-weight: 500;
+      color: var(--ink-primary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .project-path {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--ink-muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .project-age {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--ink-muted);
+      text-align: right;
+      white-space: nowrap;
+    }
+
+    /* Primary Actions */
+    .action-list {
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .action-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 7px 10px;
+      border-radius: 5px;
+      cursor: pointer;
+      transition: background-color 120ms ease;
+    }
+
+    .action-row:hover {
+      background-color: var(--bg-surface);
+    }
+
+    .action-row:hover .action-label {
+      color: var(--ink-primary);
+    }
+
+    .action-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .action-icon {
+      width: 15px;
+      height: 15px;
+      color: var(--ink-muted);
+      flex-shrink: 0;
+    }
+
+    .action-label {
+      font-size: 13.5px;
+      color: var(--ink-secondary);
+      transition: color 120ms ease;
+    }
+
+    .chord {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    kbd {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      font-weight: 400;
+      line-height: 16px;
+      letter-spacing: 0.2px;
+      color: var(--ink-body);
+      background-color: var(--bg-keycap);
+      border: 1px solid var(--border-subtle);
+      border-bottom: 2px solid #151515;
+      border-radius: 5px;
+      padding: 2px 6px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 22px;
+      transition: transform 80ms ease, border-color 120ms ease, color 120ms ease;
+    }
+
+    .action-row:active kbd,
+    .action-row.is-pressed kbd {
+      transform: translateY(1px);
+      border-color: var(--border-window);
+      color: var(--ink-primary);
+    }
+
+    /* Recent Commits Table */
+    .commits-block {
+      display: flex;
+      flex-direction: column;
+    }
+
+    .commits-table {
+      width: 100%;
+      border-collapse: collapse;
+      table-layout: fixed;
+    }
+
+    .commits-table th {
+      text-align: left;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 400;
+      color: var(--ink-muted);
+      padding: 0 10px 8px 10px;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+
+    .commits-table th:first-child {
+      padding-left: 12px;
+      width: 96px;
+    }
+
+    .commits-table th:nth-child(2) {
+      width: 220px;
+    }
+
+    .commits-table th:nth-child(4) {
+      width: 118px;
+    }
+
+    .commits-table th:last-child {
+      width: 84px;
+      text-align: right;
+      padding-right: 10px;
+    }
+
+    .commits-table td {
+      padding: 8px 10px;
+      font-size: 12.5px;
+      border-bottom: 1px solid #262626;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .commits-table tr:last-child td {
+      border-bottom: none;
+    }
+
+    .commits-table tbody tr {
+      transition: background-color 120ms ease;
+    }
+
+    .commits-table tbody tr:hover {
+      background-color: var(--bg-surface);
+    }
+
+    .commits-table td:first-child {
+      padding-left: 12px;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--code-hash);
+    }
+
+    .commit-branch {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--code-branch);
+    }
+
+    .commit-msg {
+      color: var(--ink-secondary);
+    }
+
+    .commit-repo {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--code-muted);
+    }
+
+    .commit-age {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--ink-muted);
+      text-align: right;
+    }
+
+    /* Bottom Hint Row */
+    .hint-bar {
+      height: 36px;
+      flex-shrink: 0;
+      background-color: var(--bg-surface);
+      border-top: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 28px;
+      padding: 0 24px;
+      user-select: none;
+    }
+
+    .hint-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 12px;
+      color: var(--ink-muted);
+    }
+
+    .hint-item kbd {
+      font-size: 10.5px;
+      line-height: 14px;
+      padding: 1px 5px;
+      border-radius: 4px;
+    }
+
+    /* Status Bar */
+    .status-bar {
+      height: 30px;
+      flex-shrink: 0;
+      background-color: var(--bg-raised);
+      border-top: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 12px;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      user-select: none;
+    }
+
+    .status-left, .status-right {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .seg {
+      padding: 2px 7px;
+      border-radius: 2px;
+      font-weight: 500;
+      letter-spacing: 0.03em;
+    }
+
+    .seg-green {
+      background-color: var(--seg-green-bg);
+      color: var(--seg-green-fg);
+    }
+
+    .seg-purple {
+      background-color: var(--seg-purple-bg);
+      color: var(--seg-purple-fg);
+    }
+
+    .seg-amber {
+      background-color: var(--seg-amber-bg);
+      color: var(--seg-amber-fg);
+    }
+
+    .status-msg {
+      color: var(--ink-muted);
+    }
+
+    /* Crisp entrance motion */
+    @keyframes fadeRow {
+      from {
+        opacity: 0;
+        transform: translateY(3px);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    }
+
+    .project-row,
+    .action-row,
+    .commits-table tbody tr {
+      animation: fadeRow 180ms ease-out both;
+    }
+
+    .project-row:nth-child(1), .action-row:nth-child(1) { animation-delay: 40ms; }
+    .project-row:nth-child(2), .action-row:nth-child(2) { animation-delay: 80ms; }
+    .project-row:nth-child(3), .action-row:nth-child(3) { animation-delay: 120ms; }
+    .project-row:nth-child(4), .action-row:nth-child(4) { animation-delay: 160ms; }
+    .project-row:nth-child(5), .action-row:nth-child(5) { animation-delay: 200ms; }
+
+    .commits-table tbody tr:nth-child(1) { animation-delay: 180ms; }
+    .commits-table tbody tr:nth-child(2) { animation-delay: 220ms; }
+    .commits-table tbody tr:nth-child(3) { animation-delay: 260ms; }
+    .commits-table tbody tr:nth-child(4) { animation-delay: 300ms; }
+
+    @media (prefers-reduced-motion: reduce) {
+      .project-row,
+      .action-row,
+      .commits-table tbody tr {
+        animation: none;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="app-window" role="application" aria-label="5ed code editor start screen">
+    <!-- Top Tab Bar -->
+    <header class="tab-bar">
+      <div class="tab-left">
+        <button class="icon-btn" title="Split panel (Ctrl+1)" aria-label="Split panel">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="4" width="18" height="16" rx="2"></rect>
+            <line x1="12" y1="4" x2="12" y2="20"></line>
+          </svg>
+        </button>
+        <button class="icon-btn" title="Kill buffer (Ctrl+K)" aria-label="Kill buffer">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+          </svg>
+        </button>
+        <button class="icon-btn" title="Favorites" aria-label="Favorites">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="12 3 14.9 8.9 21.4 9.8 16.7 14.4 17.8 20.8 12 17.8 6.2 20.8 7.3 14.4 2.6 9.8 9.1 8.9 12 3"></polygon>
+          </svg>
+        </button>
+      </div>
+
+      <div class="tab-title">START</div>
+
+      <div class="tab-right">
+        <span class="theme-pill">theme: 5ed</span>
+        <button class="icon-btn" title="Minimize" aria-label="Minimize">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="5" y1="12" x2="19" y2="12"></line>
+          </svg>
+        </button>
+        <button class="icon-btn" title="Close (Alt+F4)" aria-label="Close">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Start Canvas -->
+    <main class="start-canvas">
+      <div class="start-inner">
+        <!-- Brand Header -->
+        <section class="brand-header">
+          <div class="logo-tile" aria-hidden="true">
+            <span class="logo-glyph">&amp;</span>
+          </div>
+          <div class="brand-text">
+            <div class="wordmark-row">
+              <h1 class="wordmark">5ed</h1>
+              <span class="version-tag">linux-x86_64</span>
+            </div>
+            <p class="promise">Keyboard-driven code editor with split panels, built-in git, and agent panes.</p>
+          </div>
+        </section>
+
+        <!-- Upper Two-Column Grid -->
+        <section class="upper-grid">
+          <!-- Recent Projects -->
+          <div>
+            <div class="section-label">
+              <h2 class="section-title">Recent Projects</h2>
+              <span class="section-meta">j/k select · Enter open</span>
+            </div>
+            <ul class="project-list" id="project-list" role="listbox" aria-label="Recent Projects">
+              <li class="project-row is-active" role="option" aria-selected="true" data-project="~/src/5ed">
+                <span class="status-dot dot-blue"></span>
+                <span class="project-name">5ed</span>
+                <span class="project-path">~/src/5ed</span>
+                <span class="project-age">2m ago</span>
+              </li>
+              <li class="project-row" role="option" aria-selected="false" data-project="~/src/qbittorrent">
+                <span class="status-dot dot-teal"></span>
+                <span class="project-name">qbittorrent</span>
+                <span class="project-path">~/src/qbittorrent</span>
+                <span class="project-age">1h ago</span>
+              </li>
+              <li class="project-row" role="option" aria-selected="false" data-project="~/src/ripgrep">
+                <span class="status-dot dot-grey"></span>
+                <span class="project-name">ripgrep</span>
+                <span class="project-path">~/src/ripgrep</span>
+                <span class="project-age">yesterday</span>
+              </li>
+              <li class="project-row" role="option" aria-selected="false" data-project="~/src/alacritty">
+                <span class="status-dot dot-grey"></span>
+                <span class="project-name">alacritty</span>
+                <span class="project-path">~/src/alacritty</span>
+                <span class="project-age">3d ago</span>
+              </li>
+              <li class="project-row" role="option" aria-selected="false" data-project="~/dotfiles">
+                <span class="status-dot dot-teal"></span>
+                <span class="project-name">dotfiles</span>
+                <span class="project-path">~/dotfiles</span>
+                <span class="project-age">6d ago</span>
+              </li>
+            </ul>
+          </div>
+
+          <!-- Primary Actions -->
+          <div>
+            <div class="section-label">
+              <h2 class="section-title">Actions</h2>
+              <span class="section-meta">no project open</span>
+            </div>
+            <ul class="action-list" id="action-list">
+              <li class="action-row" data-cmd="Ctrl+O · open_file">
+                <span class="action-left">
+                  <svg class="action-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
+                  </svg>
+                  <span class="action-label">Open file</span>
+                </span>
+                <span class="chord"><kbd>Ctrl</kbd><kbd>O</kbd></span>
+              </li>
+              <li class="action-row" data-cmd="Ctrl+N · new_file">
+                <span class="action-left">
+                  <svg class="action-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"></path>
+                    <polyline points="14 3 14 8 19 8"></polyline>
+                    <line x1="12" y1="12" x2="12" y2="18"></line>
+                    <line x1="9" y1="15" x2="15" y2="15"></line>
+                  </svg>
+                  <span class="action-label">New file</span>
+                </span>
+                <span class="chord"><kbd>Ctrl</kbd><kbd>N</kbd></span>
+              </li>
+              <li class="action-row" data-cmd="Ctrl+I · buffer_lister">
+                <span class="action-left">
+                  <svg class="action-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                    <rect x="4" y="4" width="16" height="16" rx="2"></rect>
+                    <line x1="4" y1="10" x2="20" y2="10"></line>
+                  </svg>
+                  <span class="action-label">Switch buffer</span>
+                </span>
+                <span class="chord"><kbd>Ctrl</kbd><kbd>I</kbd></span>
+              </li>
+              <li class="action-row" data-cmd="Alt+G · git_panel">
+                <span class="action-left">
+                  <svg class="action-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="6" cy="6" r="2.5"></circle>
+                    <circle cx="6" cy="18" r="2.5"></circle>
+                    <circle cx="18" cy="10" r="2.5"></circle>
+                    <line x1="6" y1="8.5" x2="6" y2="15.5"></line>
+                    <path d="M18 12.5v1a4.5 4.5 0 0 1-4.5 4.5H8.5"></path>
+                  </svg>
+                  <span class="action-label">Git panel</span>
+                </span>
+                <span class="chord"><kbd>Alt</kbd><kbd>G</kbd></span>
+              </li>
+              <li class="action-row" data-cmd="Alt+X · command_lister">
+                <span class="action-left">
+                  <svg class="action-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                    <polyline points="5 8 10 12 5 16"></polyline>
+                    <line x1="12" y1="16" x2="19" y2="16"></line>
+                  </svg>
+                  <span class="action-label">Command lister</span>
+                </span>
+                <span class="chord"><kbd>Alt</kbd><kbd>X</kbd></span>
+              </li>
+            </ul>
+          </div>
+        </section>
+
+        <!-- Compact Recent Commits Table -->
+        <section class="commits-block" aria-label="Recent Commits">
+          <div class="section-label">
+            <h2 class="section-title">Recent Commits</h2>
+            <span class="section-meta">across recent repositories</span>
+          </div>
+          <table class="commits-table">
+            <thead>
+              <tr>
+                <th>Commit</th>
+                <th>Branch</th>
+                <th>Summary</th>
+                <th>Repo</th>
+                <th>Age</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>a94f21c</td>
+                <td class="commit-branch">feature/git-hunk-staging</td>
+                <td class="commit-msg">git: stage individual lines inside hunk view</td>
+                <td class="commit-repo">5ed</td>
+                <td class="commit-age">14m ago</td>
+              </tr>
+              <tr>
+                <td>8c1d04e</td>
+                <td class="commit-branch">feature/git-hunk-staging</td>
+                <td class="commit-msg">panel: preserve scroll offset on Alt+O split</td>
+                <td class="commit-repo">5ed</td>
+                <td class="commit-age">2h ago</td>
+              </tr>
+              <tr>
+                <td>4e7b9a2</td>
+                <td class="commit-branch">main</td>
+                <td class="commit-msg">torrent: avoid redundant mutex lock in piece picker</td>
+                <td class="commit-repo">qbittorrent</td>
+                <td class="commit-age">1d ago</td>
+              </tr>
+              <tr>
+                <td>1f0c38b</td>
+                <td class="commit-branch">main</td>
+                <td class="commit-msg">search: fast-path ASCII literal scan in mmap buffer</td>
+                <td class="commit-repo">ripgrep</td>
+                <td class="commit-age">3d ago</td>
+              </tr>
+            </tbody>
+          </table>
+        </section>
+      </div>
+    </main>
+
+    <!-- Bottom Hint Row -->
+    <div class="hint-bar" aria-label="Keyboard hints">
+      <span class="hint-item"><kbd>Alt+A</kbd> Agent pane</span>
+      <span class="hint-item"><kbd>Alt+M</kbd> Build</span>
+      <span class="hint-item"><kbd>Ctrl+,</kbd> Next panel</span>
+      <span class="hint-item"><kbd>Alt+Shift+X</kbd> Project commands</span>
+      <span class="hint-item"><kbd>Alt+F4</kbd> Exit</span>
+    </div>
+
+    <!-- Status Bar -->
+    <footer class="status-bar">
+      <div class="status-left">
+        <span class="seg seg-green">START</span>
+        <span class="status-msg" id="status-msg">no project open</span>
+      </div>
+      <div class="status-right">
+        <span class="seg seg-purple">UTF-8</span>
+        <span class="seg seg-amber">5ed</span>
+      </div>
+    </footer>
+  </div>
+
+  <script>
+    (function () {
+      const rows = Array.from(document.querySelectorAll('#project-list .project-row'));
+      const actions = Array.from(document.querySelectorAll('#action-list .action-row'));
+      const statusMsg = document.getElementById('status-msg');
+      let activeIndex = 0;
+
+      function setActive(index) {
+        activeIndex = (index + rows.length) % rows.length;
+        rows.forEach((row, i) => {
+          const active = i === activeIndex;
+          row.classList.toggle('is-active', active);
+          row.setAttribute('aria-selected', active ? 'true' : 'false');
+        });
+        statusMsg.textContent = 'selected ' + rows[activeIndex].dataset.project;
+      }
+
+      rows.forEach((row, i) => {
+        row.addEventListener('click', () => setActive(i));
+      });
+
+      actions.forEach((action) => {
+        action.addEventListener('click', () => {
+          statusMsg.textContent = action.dataset.cmd;
+          action.classList.add('is-pressed');
+          setTimeout(() => action.classList.remove('is-pressed'), 140);
+        });
+      });
+
+      window.addEventListener('keydown', (e) => {
+        if (e.key === 'j' || e.key === 'ArrowDown') {
+          e.preventDefault();
+          setActive(activeIndex + 1);
+        } else if (e.key === 'k' || e.key === 'ArrowUp') {
+          e.preventDefault();
+          setActive(activeIndex - 1);
+        } else if (e.key === 'Enter') {
+          statusMsg.textContent = 'opening ' + rows[activeIndex].dataset.project;
+        }
+      });
+    })();
+  </script>
+</body>
+</html>
