@@ -54,6 +54,19 @@ impl Editor {
     }
 }
 
+impl Editor {
+    /// The bindings map for the focused context: agent panes, code files or plain files.
+    pub(super) fn key_map(&self) -> &'static str {
+        if self.agent_focused() {
+            "keys_agent"
+        } else if self.file().code {
+            "keys_code"
+        } else {
+            "keys_file"
+        }
+    }
+}
+
 /// Punctuation key names as printed on a keycap: "Comma" -> ",", "ForwardSlash" -> "/".
 pub(super) const KEY_SYMBOLS: &[(&str, &str)] = &[
     ("Comma", ","),
@@ -256,7 +269,6 @@ fn mood_tint(kind: Mood) -> (u32, u32, f32, u32, f32) {
 /// Top left is `(x, y)`; `small` selects the 14 px face / 22 px pill variant.
 /// The label is drawn uppercased; an empty label falls back to `kind.label()`.
 /// Returns the pill's width.
-#[allow(dead_code)]
 pub(super) fn mood_pill(
     r: &mut Renderer,
     x: i32,

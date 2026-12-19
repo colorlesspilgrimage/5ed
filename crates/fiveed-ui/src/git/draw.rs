@@ -1,5 +1,7 @@
 use super::{Panel, Question};
-use crate::chrome;
+use crate::chrome::{
+    FILLED, ON_MINT, PILL, alpha, boxed, fit_text, mix, pill, point_in, round_rect, tag, tag_size,
+};
 use crate::metrics;
 use crate::palette::Palette;
 use fiveed_git::{Item, ListKind, Preview, Row, Status};
@@ -314,11 +316,7 @@ impl Panel {
         if self.prompt.is_some() || self.writing.is_some() || self.stage.is_some() {
             return;
         }
-        if self
-            .geometry
-            .preview
-            .is_some_and(|r| chrome::point_in(r, x, y))
-        {
+        if self.geometry.preview.is_some_and(|r| point_in(r, x, y)) {
             self.scroll = self
                 .scroll
                 .saturating_add_signed(-wheel.unwrap_or(0))
@@ -326,7 +324,7 @@ impl Panel {
             return;
         }
         for b in &self.geometry.boxes {
-            if chrome::point_in(b.rect, x, y) {
+            if point_in(b.rect, x, y) {
                 self.tab = b.tab;
                 if let Some(delta) = wheel {
                     self.move_by(-delta)
@@ -413,10 +411,10 @@ impl Panel {
         let peach = palette.pop2;
         let sky = palette.preproc;
         let red = palette.special;
-        let line = chrome::mix(panel, 0xffff_ffff, 0.085);
-        let line2 = chrome::mix(panel, 0xffff_ffff, 0.18);
+        let line = mix(panel, 0xffff_ffff, 0.085);
+        let line2 = mix(panel, 0xffff_ffff, 0.18);
         let step = r.height + metrics::GIT_ROW_GAP;
-        let pill_h = chrome::tag_size(r, "0 · Files", chrome::PILL).1;
+        let pill_h = tag_size(r, "0 · Files", PILL).1;
         let width_percent = if framed { 100 } else { self.width };
         let layout = Layout::new(w, h, width_percent, r.cell, step, pill_h);
         let clip = r.clip;
@@ -429,7 +427,7 @@ impl Panel {
             .min(layout.card.w.min(layout.card.h) / 2)
             .max(0);
         r.clip = layout.card;
-        chrome::round_rect(r, layout.card, metrics::PANE_RADIUS, panel);
+        round_rect(r, layout.card, metrics::PANE_RADIUS, panel);
         if radius > 0 {
             crate::draw::rim_framed(r, layout.card, radius, palette, clip);
         } else {
@@ -440,14 +438,14 @@ impl Panel {
 
         // Pill header inside the card: mint GIT pill, path micro, and a red
         // in-progress pill on the right when an operation is running.
-        let logo = chrome::tag(
+        let logo = tag(
             r,
             layout.content_x,
             layout.header_y,
             "GIT",
             palette.pop,
-            chrome::ON_MINT,
-            chrome::FILLED | chrome::PILL,
+            ON_MINT,
+            FILLED | PILL,
         );
         let header_text_y = layout.header_y + (layout.header_h - r.ui_height()) / 2;
         let header_x = logo.x + logo.w + metrics::PANE_GAP;
@@ -455,16 +453,16 @@ impl Panel {
         let mut path_limit = content_right;
         if let Some(op) = self.state.as_ref().and_then(|s| s.in_progress) {
             let text = format!("IN PROGRESS: {}", op.name());
-            let (pw, _) = chrome::tag_size(r, &text, chrome::PILL);
+            let (pw, _) = tag_size(r, &text, PILL);
             let px = content_right - pw;
             if px >= layout.content_x {
-                chrome::pill(
+                pill(
                     r,
                     px,
                     layout.header_y,
                     &text,
-                    chrome::mix(panel, red, 0.28),
-                    chrome::mix(panel, red, 0.12),
+                    mix(panel, red, 0.28),
+                    mix(panel, red, 0.12),
                     red,
                 );
                 path_limit = px - metrics::PANE_GAP;
@@ -472,7 +470,7 @@ impl Panel {
         }
         let path_w = path_limit - header_x;
         if path_w > 0 {
-            let path = chrome::fit_text(r, &self.dir.display().to_string(), path_w, true);
+            let path = fit_text(r, &self.dir.display().to_string(), path_w, true);
             r.text(header_x, header_text_y, &path, ink2, true);
         }
 
@@ -563,18 +561,18 @@ impl Panel {
             let card_h = 2 * BOX_PAD_Y + head_h + rows_show as i32 * step;
             let card = Rect::new(col_x, row_y, left_w, card_h);
             let border = if active {
-                chrome::mix(panel, mint, 0.45)
+                mix(panel, mint, 0.45)
             } else {
-                chrome::mix(panel, 0xffff_ffff, 0.10)
+                mix(panel, 0xffff_ffff, 0.10)
             };
             r.clip = layout.card;
-            chrome::boxed(r, card, metrics::BOX_RADIUS, border, panel);
+            boxed(r, card, metrics::BOX_RADIUS, border, panel);
             let header_y = card.y + BOX_PAD_Y;
             let label = box_label(i, title);
             let header = if active {
-                chrome::pill(r, card.x + BOX_PAD_X, header_y, &label, mint, mint, panel)
+                pill(r, card.x + BOX_PAD_X, header_y, &label, mint, mint, panel)
             } else {
-                chrome::pill(r, card.x + BOX_PAD_X, header_y, &label, line2, panel, ink2)
+                pill(r, card.x + BOX_PAD_X, header_y, &label, line2, panel, ink2)
             };
             let rows_y = header_y + head_h;
             r.clip = Rect::new(card.x + 1, card.y + 1, card.w - 2, card.h - 2);
@@ -627,12 +625,12 @@ impl Panel {
                     let row = &source[index];
                     let yy = rows_y + step * (k - first) as i32;
                     if active && list.cursor == k {
-                        chrome::boxed(
+                        boxed(
                             r,
                             Rect::new(card.x + 5, yy - 1, card.w - 10, step),
                             9,
-                            chrome::mix(panel, mint, 0.35),
-                            chrome::mix(panel, mint, 0.10),
+                            mix(panel, mint, 0.35),
+                            mix(panel, mint, 0.10),
                         );
                     }
                     let marked =
@@ -657,11 +655,11 @@ impl Panel {
         };
         let pane = Rect::new(pane_x, pane_y, pane_w, pane_h);
         r.clip = layout.card;
-        chrome::boxed(
+        boxed(
             r,
             pane,
             metrics::BOX_RADIUS,
-            chrome::mix(panel, 0xffff_ffff, 0.10),
+            mix(panel, 0xffff_ffff, 0.10),
             panel,
         );
         self.geometry.preview = Some(pane);
@@ -692,38 +690,38 @@ impl Panel {
         });
         let hunk_w = hunk_text.as_ref().map_or(0, |text| r.measure(text, true));
         let hunk_gap = if hunk_text.is_some() { gap_x } else { 0 };
-        let (pw, ph) = chrome::tag_size(r, &plus, chrome::PILL);
-        let (mw, _) = chrome::tag_size(r, &minus, chrome::PILL);
+        let (pw, ph) = tag_size(r, &plus, PILL);
+        let (mw, _) = tag_size(r, &minus, PILL);
         let pills_w = pw + mw + gap_x;
         let text_pad = 2 * (r.ui_height() as f32 * 0.45).round() as i32 + 2;
         let max_label =
             (pane.w - 2 * right_pad - pills_w - hunk_w - hunk_gap - gap_x - text_pad).max(0);
-        let label = chrome::fit_text(r, &label, max_label, true);
+        let label = fit_text(r, &label, max_label, true);
         let pill_y = pane.y + (diff_head_h - ph) / 2;
         r.clip = Rect::new(pane.x + 1, pane.y + 1, pane.w - 2, pane.h - 2);
-        chrome::pill(r, pane.x + right_pad, pill_y, &label, mint, mint, panel);
+        pill(r, pane.x + right_pad, pill_y, &label, mint, mint, panel);
         let minus_x = pane.x + pane.w - right_pad - mw;
         let plus_x = minus_x - gap_x - pw;
         if let Some(text) = &hunk_text {
             let hunk_y = pane.y + (diff_head_h - r.ui_height()) / 2;
             r.text(plus_x - hunk_gap - hunk_w, hunk_y, text, muted, true);
         }
-        chrome::pill(
+        pill(
             r,
             plus_x,
             pill_y,
             &plus,
-            chrome::mix(panel, mint, 0.28),
-            chrome::mix(panel, mint, 0.10),
+            mix(panel, mint, 0.28),
+            mix(panel, mint, 0.10),
             mint,
         );
-        chrome::pill(
+        pill(
             r,
             minus_x,
             pill_y,
             &minus,
-            chrome::mix(panel, red, 0.28),
-            chrome::mix(panel, red, 0.10),
+            mix(panel, red, 0.28),
+            mix(panel, red, 0.10),
             red,
         );
         r.rect(
@@ -802,16 +800,10 @@ impl Panel {
                 let kind = diff_line_kind(line_text);
                 match kind {
                     DiffKind::Add => {
-                        r.rect(
-                            Rect::new(body.x, yy, body.w, step),
-                            chrome::alpha(mint, 0.08),
-                        );
+                        r.rect(Rect::new(body.x, yy, body.w, step), alpha(mint, 0.08));
                     }
                     DiffKind::Del => {
-                        r.rect(
-                            Rect::new(body.x, yy, body.w, step),
-                            chrome::alpha(red, 0.08),
-                        );
+                        r.rect(Rect::new(body.x, yy, body.w, step), alpha(red, 0.08));
                     }
                     _ => {}
                 }
@@ -820,10 +812,7 @@ impl Panel {
                     .as_ref()
                     .is_some_and(|s| s.selection().contains(&i))
                 {
-                    r.rect(
-                        Rect::new(body.x, yy, body.w, step),
-                        chrome::alpha(mint, 0.16),
-                    );
+                    r.rect(Rect::new(body.x, yy, body.w, step), alpha(mint, 0.16));
                 }
                 let color = match kind {
                     DiffKind::Header => peach,
@@ -887,7 +876,7 @@ impl Panel {
             let prefix_w = r.measure(prefix, false);
             let show_prefix = avail > prefix_w + 24;
             let max_text = if show_prefix { avail - prefix_w } else { avail };
-            let fitted = chrome::fit_text(r, &line_text, max_text, false);
+            let fitted = fit_text(r, &line_text, max_text, false);
             let width = r.measure(&fitted, false);
             let total = if show_prefix { prefix_w + width } else { width };
             let x = content_right - total;
@@ -907,7 +896,7 @@ impl Panel {
             let yy = layout.foot - step * rows - 20;
             let pr = Rect::new(layout.content_x, yy, layout.content_w, step * rows + 18);
             r.clip = layout.card;
-            chrome::boxed(r, pr, 16, line2, palette.card);
+            boxed(r, pr, 16, line2, palette.card);
             r.rect(Rect::new(pr.x + 16, pr.y, pr.w - 32, 2), accent);
             r.text(pr.x + 12, pr.y + 7, title, accent, false);
             if let Question::Menu(items) = &q.kind {

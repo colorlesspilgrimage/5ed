@@ -6,7 +6,6 @@
 use fiveed_render::{Rect, Renderer};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[allow(dead_code)] // Constructed by the rework chrome in the next steps.
 pub(super) enum Mood {
     Saved,
     Listening,

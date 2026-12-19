@@ -4,13 +4,9 @@
 pub(super) const PANE_GAP: i32 = 10;
 pub(super) const WINDOW_PAD: i32 = 10;
 pub(super) const PANE_RADIUS: i32 = 18;
-#[allow(dead_code)]
 pub(super) const BOX_RADIUS: i32 = 16;
-#[allow(dead_code)]
 pub(super) const CARD_RADIUS: i32 = 20;
-#[allow(dead_code)]
 pub(super) const ROW_RADIUS: i32 = 12;
-#[allow(dead_code)]
 pub(super) const QUERY_WELL_RADIUS: i32 = 14;
 
 /// Height of the window title strip at the top of the frame.

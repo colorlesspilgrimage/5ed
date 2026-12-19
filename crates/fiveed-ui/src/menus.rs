@@ -389,15 +389,8 @@ impl Editor {
         true
     }
     pub(super) fn command_keycap(&self, cmd: Command) -> String {
-        let map = if self.agent_focused() {
-            "keys_agent"
-        } else if self.file().code {
-            "keys_code"
-        } else {
-            "keys_file"
-        };
         self.bindings
-            .chords(map, cmd)
+            .chords(self.key_map(), cmd)
             .first()
             .map_or(String::new(), |&(key, mods)| chrome::keycap(key, mods))
     }

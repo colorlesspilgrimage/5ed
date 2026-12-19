@@ -82,6 +82,7 @@ impl Anchor {
         self.0.get()
     }
 }
+#[derive(Default)]
 pub struct Buffer {
     anchors: Vec<std::rc::Weak<std::cell::Cell<usize>>>,
     storage: Vec<u8>,
@@ -158,15 +159,11 @@ impl Buffer {
         let starts = std::iter::once(0).chain(line_starts(&storage)).collect();
         let end = storage.len();
         Self {
-            anchors: Vec::new(),
             storage,
             gap: end..end,
             starts,
-            undo: vec![],
-            redo: vec![],
             next: 1,
-            state: 0,
-            saved: 0,
+            ..Self::default()
         }
     }
     pub fn anchor(&mut self, at: usize) -> Anchor {

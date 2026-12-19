@@ -116,6 +116,14 @@ impl App {
         }
     }
 }
+/// Modifier bits as the editor expects them.
+fn modifiers(m: ModifiersState) -> u8 {
+    (u8::from(m.shift_key()) * SHIFT)
+        | (u8::from(m.alt_key()) * ALT)
+        | (u8::from(m.control_key()) * CONTROL)
+        | (u8::from(m.super_key()) * SUPER)
+}
+
 /// The window's size in logical pixels, covering every physical pixel.
 fn logical_size(window: &Window, scale: f32) -> (i32, i32) {
     let size = window.inner_size();
@@ -396,11 +404,7 @@ impl App {
             }
             WindowEvent::ModifiersChanged(m) => {
                 self.mods = m.state();
-                self.editor.set_modifiers(
-                    (u8::from(self.mods.shift_key()) * SHIFT)
-                        | (u8::from(self.mods.alt_key()) * ALT)
-                        | (u8::from(self.mods.control_key()) * CONTROL),
-                );
+                self.editor.set_modifiers(modifiers(self.mods));
                 return;
             }
             WindowEvent::Focused(false) => {
@@ -418,17 +422,7 @@ impl App {
                 is_synthetic: false,
                 ..
             } if event.state.is_pressed() => {
-                let mut mods = 0;
-                for (active, mask) in [
-                    (self.mods.control_key(), CONTROL),
-                    (self.mods.alt_key(), ALT),
-                    (self.mods.shift_key(), SHIFT),
-                    (self.mods.super_key(), SUPER),
-                ] {
-                    if active {
-                        mods |= mask
-                    }
-                }
+                let mods = modifiers(self.mods);
                 // Shift changes the symbol on punctuation keys. Shortcuts use
                 // the unshifted key while text insertion keeps the typed symbol.
                 let key = if mods & (CONTROL | ALT | SUPER) != 0 {

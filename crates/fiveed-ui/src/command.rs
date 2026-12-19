@@ -560,71 +560,41 @@ pub(super) fn spec(cmd: Command) -> CommandSpec {
     }
 }
 
-pub(super) fn lister(cmd: Command) -> Option<Lister> {
-    spec(cmd).lister
+macro_rules! accessor {
+    ($name:ident($field:ident) -> $ty:ty) => {
+        pub(super) fn $name(cmd: Command) -> $ty {
+            spec(cmd).$field
+        }
+    };
 }
+accessor!(lister(lister) -> Option<Lister>);
+accessor!(replace_kind(replace) -> Option<ReplaceKind>);
+accessor!(close_confirm(close_confirm) -> Option<CloseConfirm>);
+accessor!(location(location) -> Option<LocationSpec>);
+accessor!(theme_action(theme) -> Option<ThemeAction>);
+accessor!(boundary_seek(boundary) -> Option<BoundarySeek>);
+accessor!(boundary_delete(boundary_delete) -> Option<BoundaryDelete>);
+accessor!(blank_line_seek(blank_line) -> Option<BlankLineSeek>);
+accessor!(line_edit(line_edit) -> Option<LineEdit>);
+accessor!(write_code(write_code) -> Option<WriteCode>);
+accessor!(scope(scope) -> Option<ScopeAction>);
+accessor!(indent_mode(indent) -> Option<IndentMode>);
+accessor!(vertical_move(vertical) -> Option<VerticalMove>);
+accessor!(jump_move(jump) -> Option<JumpMove>);
+accessor!(clipboard_role(clipboard) -> Option<ClipboardRole>);
+accessor!(selection_need(selection) -> SelectionNeed);
+accessor!(notepad_keeps_mark(notepad_keeps_mark) -> bool);
+accessor!(agent_focus_allowed(agent_focus_allowed) -> bool);
+accessor!(requires_manual_input(manual_input) -> bool);
+accessor!(is_macro_command(macro_command) -> bool);
+accessor!(file_identity_query(file_identity_query) -> bool);
+accessor!(keeps_completion(keeps_completion) -> bool);
 
 pub(super) fn open_mode(cmd: Command) -> Option<OpenMode> {
     match spec(cmd).lister {
         Some(Lister::Open(mode)) => Some(mode),
         _ => None,
     }
-}
-
-pub(super) fn replace_kind(cmd: Command) -> Option<ReplaceKind> {
-    spec(cmd).replace
-}
-
-pub(super) fn close_confirm(cmd: Command) -> Option<CloseConfirm> {
-    spec(cmd).close_confirm
-}
-
-pub(super) fn location(cmd: Command) -> Option<LocationSpec> {
-    spec(cmd).location
-}
-
-pub(super) fn theme_action(cmd: Command) -> Option<ThemeAction> {
-    spec(cmd).theme
-}
-
-pub(super) fn boundary_seek(cmd: Command) -> Option<BoundarySeek> {
-    spec(cmd).boundary
-}
-
-pub(super) fn boundary_delete(cmd: Command) -> Option<BoundaryDelete> {
-    spec(cmd).boundary_delete
-}
-
-pub(super) fn blank_line_seek(cmd: Command) -> Option<BlankLineSeek> {
-    spec(cmd).blank_line
-}
-
-pub(super) fn line_edit(cmd: Command) -> Option<LineEdit> {
-    spec(cmd).line_edit
-}
-
-pub(super) fn write_code(cmd: Command) -> Option<WriteCode> {
-    spec(cmd).write_code
-}
-
-pub(super) fn scope(cmd: Command) -> Option<ScopeAction> {
-    spec(cmd).scope
-}
-
-pub(super) fn indent_mode(cmd: Command) -> Option<IndentMode> {
-    spec(cmd).indent
-}
-
-pub(super) fn vertical_move(cmd: Command) -> Option<VerticalMove> {
-    spec(cmd).vertical
-}
-
-pub(super) fn jump_move(cmd: Command) -> Option<JumpMove> {
-    spec(cmd).jump
-}
-
-pub(super) fn clipboard_role(cmd: Command) -> Option<ClipboardRole> {
-    spec(cmd).clipboard
 }
 
 pub(super) fn clipboard_prompt(cmd: Command) -> Option<ClipboardPrompt> {
@@ -635,39 +605,11 @@ pub(super) fn clipboard_prompt(cmd: Command) -> Option<ClipboardPrompt> {
     }
 }
 
-pub(super) fn selection_need(cmd: Command) -> SelectionNeed {
-    spec(cmd).selection
-}
-
 pub(super) fn extends_paste(cmd: Command) -> bool {
     match clipboard_role(cmd) {
         Some(ClipboardRole::Paste(intent)) => intent.kind != PasteKind::New,
         _ => false,
     }
-}
-
-pub(super) fn notepad_keeps_mark(cmd: Command) -> bool {
-    spec(cmd).notepad_keeps_mark
-}
-
-pub(super) fn agent_focus_allowed(cmd: Command) -> bool {
-    spec(cmd).agent_focus_allowed
-}
-
-pub(super) fn requires_manual_input(cmd: Command) -> bool {
-    spec(cmd).manual_input
-}
-
-pub(super) fn is_macro_command(cmd: Command) -> bool {
-    spec(cmd).macro_command
-}
-
-pub(super) fn file_identity_query(cmd: Command) -> bool {
-    spec(cmd).file_identity_query
-}
-
-pub(super) fn keeps_completion(cmd: Command) -> bool {
-    spec(cmd).keeps_completion
 }
 
 /// The label in front of the input field of a query bar.
