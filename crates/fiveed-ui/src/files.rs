@@ -141,6 +141,9 @@ pub(super) struct File {
     /// Revision and indentation settings waiting for the quiet period before
     /// the worker re-indexes an edited buffer.
     pub(super) index_wait: Option<(u64, (usize, usize), std::time::Instant)>,
+    /// A disk reload wants indexing on the next poll without waiting out the
+    /// edit quiet period.
+    pub(super) reindex_now: bool,
 }
 impl File {
     pub(super) fn new(doc: Document, label: &str, readonly: bool) -> Self {
@@ -164,6 +167,7 @@ impl File {
             indents: None,
             indents_for: (0, 0),
             index_wait: None,
+            reindex_now: false,
         }
     }
     pub(super) fn newline(&self) -> &'static [u8] {

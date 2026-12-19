@@ -37,7 +37,12 @@ impl Editor {
     /// worker job or disk read is in flight, otherwise when the quiet period
     /// of an edited buffer ends.
     pub fn index_wake(&self) -> std::time::Duration {
-        if self.reading() || self.files.iter().any(|f| f.pending.is_some()) {
+        if self.reading()
+            || self
+                .files
+                .iter()
+                .any(|f| f.pending.is_some() || f.reindex_now)
+        {
             return std::time::Duration::from_millis(6);
         }
         let mut wait = std::time::Duration::from_millis(250);
@@ -82,6 +87,7 @@ impl Editor {
             let (reloaded, data) = f.doc.apply_read(read, &mut f.views);
             self.reader.free(data);
             if reloaded {
+                self.files[file].reindex_now = true;
                 self.follow_reload(file, before);
                 applied.push(file);
             }
@@ -164,12 +170,13 @@ impl Editor {
                     self.session.indexing = true;
                     if fresh.contains(&slot) {
                         f.index_wait = None;
+                        f.reindex_now = true;
                         continue;
                     }
                     // After the first index, wait for a quiet period before
                     // re-lexing: rapid edits would otherwise make the worker
                     // re-lex the whole buffer for revisions nobody displays.
-                    if f.indexed.is_some() {
+                    if f.indexed.is_some() && !f.reindex_now {
                         let now = std::time::Instant::now();
                         let quiet = match f.index_wait {
                             Some((rev, key, at)) if rev == revision && key == want => {
@@ -206,6 +213,7 @@ impl Editor {
                     }
                     f.pending = Some(ticket);
                     f.index_wait = None;
+                    f.reindex_now = false;
                     self.session.next_job += 1;
                 }
             }
