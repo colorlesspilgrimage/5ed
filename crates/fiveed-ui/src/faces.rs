@@ -63,10 +63,8 @@ pub(super) fn draw(r: &mut Renderer, x: i32, y: i32, size: i32, mood: Mood, colo
             while col < bytes.len() && bytes[col] == b'#' {
                 col += 1;
             }
-            r.rect(
-                Rect::new(x + start as i32, y + row as i32, (col - start) as i32, 1),
-                color,
-            );
+            let run = Rect::new(x + start as i32, y + row as i32, (col - start) as i32, 1);
+            r.rect(run, color);
         }
     }
     Rect::new(x, y, size, size)

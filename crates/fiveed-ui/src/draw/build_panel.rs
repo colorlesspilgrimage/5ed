@@ -53,12 +53,9 @@ pub(super) fn draw(
             let rad = metrics::PANE_RADIUS.min(card.w.min(card.h) / 2).max(0);
             r.clip = card.intersect(screen);
             r.rect(card, palette.panel);
-            let inner = Rect::new(
-                card.x + 1,
-                card.y + 1,
-                (card.w - 2).max(0),
-                (card.h - 2).max(0),
-            );
+            let iw = (card.w - 2).max(0);
+            let ih = (card.h - 2).max(0);
+            let inner = Rect::new(card.x + 1, card.y + 1, iw, ih);
             r.clip = inner.intersect(screen);
             draw_verdict(ctx, r, card, palette);
             draw_output(ctx, r, id, card, palette);
@@ -72,17 +69,13 @@ pub(super) fn draw(
             let span_h = card.h - 2 * rad;
             if span_w > 0 {
                 r.rect(Rect::new(card.x + rad, card.y, span_w, 1), edge);
-                r.rect(
-                    Rect::new(card.x + rad, card.y + card.h - 1, span_w, 1),
-                    edge,
-                );
+                let bottom = Rect::new(card.x + rad, card.y + card.h - 1, span_w, 1);
+                r.rect(bottom, edge);
             }
             if span_h > 0 {
                 r.rect(Rect::new(card.x, card.y + rad, 1, span_h), edge);
-                r.rect(
-                    Rect::new(card.x + card.w - 1, card.y + rad, 1, span_h),
-                    edge,
-                );
+                let right = Rect::new(card.x + card.w - 1, card.y + rad, 1, span_h);
+                r.rect(right, edge);
             }
         } else {
             let b = &file.doc.buffer;
@@ -115,10 +108,8 @@ pub(super) fn draw(
 fn draw_verdict(ctx: &ViewContext, r: &mut Renderer, card: Rect, palette: &Palette) {
     let mood = verdict_mood(&ctx.build.status);
     let color = verdict_color(mood, palette);
-    r.rect(
-        Rect::new(card.x, card.y, card.w, VERDICT_H),
-        chrome::alpha(color, 0.05),
-    );
+    let verdict = Rect::new(card.x, card.y, card.w, VERDICT_H);
+    r.rect(verdict, chrome::alpha(color, 0.05));
     let line = r.ui_height();
     let pill_h = 28.max(line + 8);
     let pill_y = card.y + (VERDICT_H - pill_h) / 2;
@@ -155,10 +146,8 @@ fn draw_verdict(ctx: &ViewContext, r: &mut Renderer, card: Rect, palette: &Palet
         );
         r.text(cap.x + cap.w + KEYCAP_GAP, ty, label, palette.pop, true);
     }
-    r.rect(
-        Rect::new(card.x, card.y + VERDICT_H - 2, card.w, 2),
-        chrome::alpha(color, 0.55),
-    );
+    let rule = Rect::new(card.x, card.y + VERDICT_H - 2, card.w, 2);
+    r.rect(rule, chrome::alpha(color, 0.55));
 }
 
 fn draw_output(ctx: &ViewContext, r: &mut Renderer, id: FileId, card: Rect, palette: &Palette) {

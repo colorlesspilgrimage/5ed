@@ -295,12 +295,9 @@ fn mood_width(r: &mut Renderer, label: &str, kind: Mood) -> i32 {
 fn status_dot(r: &mut Renderer, bar: Rect, x: i32, active: bool, palette: &Palette) -> i32 {
     let cy = bar.y + bar.h / 2;
     if active {
-        chrome::round_rect(
-            r,
-            Rect::new(x - 3, cy - 7, 14, 14),
-            7,
-            chrome::alpha(palette.pop, 0.18),
-        );
+        let halo = Rect::new(x - 3, cy - 7, 14, 14);
+        let tint = chrome::alpha(palette.pop, 0.18);
+        chrome::round_rect(r, halo, 7, tint);
         chrome::round_rect(r, Rect::new(x, cy - 4, 8, 8), 4, palette.pop);
     } else {
         chrome::round_rect(r, Rect::new(x, cy - 4, 8, 8), 4, palette.comment);
@@ -372,10 +369,8 @@ impl ViewContext<'_> {
         // Ground-coloured title strip with a hairline along its bottom edge.
         r.rect(strip, palette.back);
         let bar = Rect::new(strip.x, strip.y, strip.w, (strip.h - 1).max(0));
-        r.rect(
-            Rect::new(strip.x, strip.y + strip.h - 1, strip.w, 1),
-            palette.margin,
-        );
+        let bottom = Rect::new(strip.x, strip.y + strip.h - 1, strip.w, 1);
+        r.rect(bottom, palette.margin);
         let pad = 14;
         let gap = 10;
         let line = r.ui_height();
@@ -468,15 +463,9 @@ impl ViewContext<'_> {
         if !self.framed() {
             r.rect(bar, panel);
         }
-        r.rect(
-            Rect::new(
-                bar.x,
-                bar.y + bar.h - metrics::HAIRLINE_H,
-                bar.w,
-                metrics::HAIRLINE_H,
-            ),
-            palette.margin,
-        );
+        let y = bar.y + bar.h - metrics::HAIRLINE_H;
+        let line = Rect::new(bar.x, y, bar.w, metrics::HAIRLINE_H);
+        r.rect(line, palette.margin);
         let saved = r.clip;
         r.clip = bar.intersect(saved);
 
@@ -625,12 +614,8 @@ impl ViewContext<'_> {
                         palette.accent,
                     );
                 } else if right - end >= 8 {
-                    chrome::round_rect(
-                        r,
-                        Rect::new(right - 7, bar.y + (bar.h - 6) / 2, 6, 6),
-                        3,
-                        palette.accent,
-                    );
+                    let dot = Rect::new(right - 7, bar.y + (bar.h - 6) / 2, 6, 6);
+                    chrome::round_rect(r, dot, 3, palette.accent);
                 }
             }
         }
@@ -656,10 +641,8 @@ impl ViewContext<'_> {
         if !self.framed() {
             r.rect(bar, palette.panel);
         }
-        r.rect(
-            Rect::new(bar.x, bar.y, bar.w, metrics::HAIRLINE_H),
-            palette.margin,
-        );
+        let top = Rect::new(bar.x, bar.y, bar.w, metrics::HAIRLINE_H);
+        r.rect(top, palette.margin);
         let saved = r.clip;
         r.clip = bar.intersect(saved);
         let pad = self.inset();

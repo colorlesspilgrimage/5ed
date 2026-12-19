@@ -279,12 +279,9 @@ pub(super) fn deck_geometry(region: Rect, ui_h: i32, folded: bool) -> Option<Dec
     if h > full || (!folded && h < 120) || region.w - 2 * DECK_MARGIN < 120 {
         return None;
     }
-    let card = Rect::new(
-        region.x + DECK_MARGIN,
-        region.y + DECK_MARGIN,
-        region.w - 2 * DECK_MARGIN,
-        h,
-    );
+    let x = region.x + DECK_MARGIN;
+    let y = region.y + DECK_MARGIN;
+    let card = Rect::new(x, y, region.w - 2 * DECK_MARGIN, h);
     let inner = Rect::new(card.x + 1, card.y + 1, card.w - 2, card.h - 2);
     let flap = Rect::new(inner.x, inner.y, inner.w, FLAP_H.min(inner.h));
     Some(DeckGeometry { card, flap })
@@ -731,19 +728,10 @@ impl Editor {
             let well_h = 42.max(code_h + 24);
             let well = Rect::new(lx, well_y, lw, well_h);
             let glow = Rect::new(well.x - 3, well.y - 3, well.w + 6, well.h + 6);
-            chrome::round_rect(
-                r,
-                glow,
-                metrics::QUERY_WELL_RADIUS + 3,
-                chrome::alpha(mint, 0.08),
-            );
-            chrome::boxed(
-                r,
-                well,
-                metrics::QUERY_WELL_RADIUS,
-                chrome::alpha(mint, 0.45),
-                input,
-            );
+            let halo = chrome::alpha(mint, 0.08);
+            chrome::round_rect(r, glow, metrics::QUERY_WELL_RADIUS + 3, halo);
+            let edge = chrome::alpha(mint, 0.45);
+            chrome::boxed(r, well, metrics::QUERY_WELL_RADIUS, edge, input);
             // Magnifier glyph.
             let icon_x = well.x + 14;
             let unit = 2;
@@ -754,15 +742,9 @@ impl Editor {
             for (i, row) in search.iter().enumerate() {
                 for (j, ch) in row.chars().enumerate() {
                     if ch == '#' {
-                        r.rect(
-                            Rect::new(
-                                icon_x + j as i32 * unit,
-                                icon_y + i as i32 * unit,
-                                unit,
-                                unit,
-                            ),
-                            mint,
-                        );
+                        let px = icon_x + j as i32 * unit;
+                        let py = icon_y + i as i32 * unit;
+                        r.rect(Rect::new(px, py, unit, unit), mint);
                     }
                 }
             }
@@ -871,12 +853,8 @@ impl Editor {
                     let scroll = start as i32 * row_h;
                     let top_y =
                         rows.y + (rows.h - length) * scroll / (count * row_h - rows.h).max(1);
-                    chrome::round_rect(
-                        r,
-                        Rect::new(rect_right(rows) - 3, top_y, 3, length),
-                        1,
-                        palette.hover,
-                    );
+                    let thumb = Rect::new(rect_right(rows) - 3, top_y, 3, length);
+                    chrome::round_rect(r, thumb, 1, palette.hover);
                     row_w -= 6;
                 }
                 let indent = text_pad.max(metrics::LIST_ROW_INDENT - 4);
@@ -889,19 +867,12 @@ impl Editor {
                     let rect = Rect::new(rows.x, y, row_w, row_h);
                     let chosen = i == q.selected();
                     if chosen {
-                        chrome::boxed(
-                            r,
-                            rect,
-                            metrics::ROW_RADIUS,
-                            chrome::alpha(mint, 0.25),
-                            palette.card,
-                        );
-                        chrome::round_rect(
-                            r,
-                            Rect::new(rect.x + 1, rect.y + 1, rect.w - 2, rect.h - 2),
-                            (metrics::ROW_RADIUS - 1).max(0),
-                            chrome::alpha(mint, 0.10),
-                        );
+                        let radius = metrics::ROW_RADIUS;
+                        let border = chrome::alpha(mint, 0.25);
+                        chrome::boxed(r, rect, radius, border, palette.card);
+                        let inside = Rect::new(rect.x + 1, rect.y + 1, rect.w - 2, rect.h - 2);
+                        let tint = chrome::alpha(mint, 0.10);
+                        chrome::round_rect(r, inside, (radius - 1).max(0), tint);
                     }
                     let cy = rect.y + row_h / 2;
                     let pin_x = rect.x + indent + 3;
@@ -1071,10 +1042,8 @@ impl Editor {
         r.rect(region, palette.back);
         let field = Rect::new(region.x, region.y, region.w, code_h + extra + 14);
         r.rect(field, palette.bar);
-        r.rect(
-            Rect::new(field.x, field.y + field.h - 1, field.w, 1),
-            palette.margin,
-        );
+        let bottom = Rect::new(field.x, field.y + field.h - 1, field.w, 1);
+        r.rect(bottom, palette.margin);
         let ty = field.y + (field.h - code_h) / 2;
         let title = format!("{}: ", menu.title);
         let x = r.text(field.x + 8, ty, &title, palette.pop, false);
@@ -1105,12 +1074,9 @@ impl Editor {
                 [item(0), item(1)]
             };
             r.rounded(rect, outer, roundness);
-            let inside = Rect::new(
-                rect.x + border,
-                rect.y + border,
-                rect.w - 2 * border,
-                rect.h - 2 * border,
-            );
+            let iw = rect.w - 2 * border;
+            let ih = rect.h - 2 * border;
+            let inside = Rect::new(rect.x + border, rect.y + border, iw, ih);
             r.rounded(inside, inner, (roundness - border).max(0));
             let mut x = inside.x + text_pad + 4;
             let ty = y + (block - code_h) / 2;
@@ -1187,19 +1153,11 @@ fn draw_theme_preview(
     for (i, (role, color)) in preview_swatches(theme).iter().enumerate() {
         let col = (i % 2) as i32;
         let row = (i / 2) as i32;
-        let chip = Rect::new(
-            pv.x + col * (chip_w + gap),
-            strip_y + row * (chip_h + gap),
-            chip_w,
-            chip_h,
-        );
-        chrome::boxed(
-            r,
-            chip,
-            8,
-            hairline,
-            chrome::mix(palette.card, palette.back, 0.4),
-        );
+        let cx = pv.x + col * (chip_w + gap);
+        let cy = strip_y + row * (chip_h + gap);
+        let chip = Rect::new(cx, cy, chip_w, chip_h);
+        let fill = chrome::mix(palette.card, palette.back, 0.4);
+        chrome::boxed(r, chip, 8, hairline, fill);
         let sw = Rect::new(chip.x + 6, chip.y + (chip.h - 16) / 2, 16, 16);
         chrome::boxed(r, sw, 4, chrome::alpha(ink, 0.14), *color);
         let tx = sw.x + sw.w + 6;
@@ -1239,21 +1197,13 @@ fn draw_theme_preview_frame(
 
     // Tab strip in the theme's raised colour, rounded on the top corners.
     r.clip = intersect(Rect::new(inner.x, inner.y, inner.w, tab_h), screen);
-    chrome::round_rect(
-        r,
-        Rect::new(inner.x, inner.y, inner.w, tab_h + 12),
-        11,
-        theme.card,
-    );
+    let tab_card = Rect::new(inner.x, inner.y, inner.w, tab_h + 12);
+    chrome::round_rect(r, tab_card, 11, theme.card);
     r.clip = clip;
     r.rect(Rect::new(inner.x, inner.y + tab_h - 1, inner.w, 1), border);
     let tab_y = inner.y + (tab_h - code_h) / 2;
-    chrome::round_rect(
-        r,
-        Rect::new(inner.x + 8, inner.y + (tab_h - 4) / 2, 4, 4),
-        2,
-        theme.pop,
-    );
+    let tab_dot = Rect::new(inner.x + 8, inner.y + (tab_h - 4) / 2, 4, 4);
+    chrome::round_rect(r, tab_dot, 2, theme.pop);
     r.clip = intersect(Rect::new(inner.x, inner.y, inner.w, tab_h), screen);
     r.text(inner.x + 17, tab_y, "src/theme.rs", theme.ink2, false);
     r.clip = clip;
@@ -1268,10 +1218,8 @@ fn draw_theme_preview_frame(
         let y = code.y + 4 + i as i32 * line_h;
         let current = i == SAMPLE_CURRENT_LINE;
         if current {
-            r.rect(
-                Rect::new(inner.x, y - 2, inner.w, line_h),
-                theme.cursor_line,
-            );
+            let line = Rect::new(inner.x, y - 2, inner.w, line_h);
+            r.rect(line, theme.cursor_line);
         }
         let number = (i + 1).to_string();
         let nw = r.measure(&number, false);
@@ -1291,12 +1239,8 @@ fn draw_theme_preview_frame(
     // Mini status line in the theme's raised colour.
     let status = Rect::new(inner.x, rect_bottom(inner) - status_h, inner.w, status_h);
     r.clip = intersect(status, screen);
-    chrome::round_rect(
-        r,
-        Rect::new(status.x, status.y, status.w, status.h + 12),
-        11,
-        theme.card,
-    );
+    let status_card = Rect::new(status.x, status.y, status.w, status.h + 12);
+    chrome::round_rect(r, status_card, 11, theme.card);
     r.rect(Rect::new(status.x, status.y, status.w, 1), border);
     let ty = status.y + (status.h - code_h) / 2;
     let col: usize = SAMPLE_LINES[SAMPLE_CURRENT_LINE]

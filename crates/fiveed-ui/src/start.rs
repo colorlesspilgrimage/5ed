@@ -569,10 +569,8 @@ fn draw_commits(r: &mut Renderer, ctx: &ViewContext, region: Rect, palette: &Pal
     let age_label = chrome::fit_text(r, "Age", (age_w - 10).max(0), true);
     let age_label_w = r.measure(&age_label, true);
     r.text(x5 - 10 - age_label_w, hy, &age_label, palette.comment, true);
-    r.rect(
-        Rect::new(region.x, th_y + head_h - 1, region.w, 1),
-        palette.margin,
-    );
+    let rule = Rect::new(region.x, th_y + head_h - 1, region.w, 1);
+    r.rect(rule, palette.margin);
     let rows_y = th_y + head_h;
     let commits = &ctx.start.commits;
     if commits.is_empty() {
@@ -611,10 +609,8 @@ fn draw_commits(r: &mut Renderer, ctx: &ViewContext, region: Rect, palette: &Pal
         let age_w_px = r.measure(&age, false);
         r.text(x5 - 10 - age_w_px, y_code, &age, palette.comment, false);
         if i + 1 < rows_fit && i + 1 < commits.len() {
-            r.rect(
-                Rect::new(region.x, row_y + row_h - 1, region.w, 1),
-                chrome::alpha(palette.ink, 0.06),
-            );
+            let rule = Rect::new(region.x, row_y + row_h - 1, region.w, 1);
+            r.rect(rule, chrome::alpha(palette.ink, 0.06));
         }
     }
 }

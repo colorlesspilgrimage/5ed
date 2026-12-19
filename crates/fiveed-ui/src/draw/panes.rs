@@ -154,16 +154,13 @@ pub(super) fn draw(
             !deck,
         );
         if deck {
-            wave_snapshot(
-                r,
-                Rect::new(
-                    x,
-                    bottom - metrics::HINT_WAVE_H,
-                    width,
-                    metrics::HINT_WAVE_H,
-                ),
-                palette,
+            let wave = Rect::new(
+                x,
+                bottom - metrics::HINT_WAVE_H,
+                width,
+                metrics::HINT_WAVE_H,
             );
+            wave_snapshot(r, wave, palette);
         }
         ctx.panes[i] = pane;
         return deck.then_some((i, area, pane.hide_bar, None));
@@ -195,10 +192,8 @@ pub(super) fn draw(
         r.rect(Rect::new(x, bottom, width, metrics::STATUS_BAR_H), bar);
         let status_y = bottom + metrics::STATUS_TEXT_Y;
         if active {
-            r.rect(
-                Rect::new(x, bottom, metrics::STATUS_MODE_W, metrics::STATUS_BAR_H),
-                pop,
-            );
+            let mode = Rect::new(x, bottom, metrics::STATUS_MODE_W, metrics::STATUS_BAR_H);
+            r.rect(mode, pop);
             let mode_x = x + metrics::STATUS_MODE_TEXT_X;
             r.text(mode_x, status_y, "5ED", back, true);
         }
@@ -247,15 +242,9 @@ pub(super) fn draw(
     if active && ctx.view.highlight_line {
         for (visible, &(n, _, _)) in visual.iter().enumerate() {
             if n == row {
-                r.rect(
-                    Rect::new(
-                        x + offset,
-                        content_y + visible as i32 * r.height,
-                        width - offset,
-                        r.height,
-                    ),
-                    palette.cursor_line,
-                )
+                let y = content_y + visible as i32 * r.height;
+                let line = Rect::new(x + offset, y, width - offset, r.height);
+                r.rect(line, palette.cursor_line)
             }
         }
     }
@@ -277,10 +266,8 @@ pub(super) fn draw(
             let color = if current { pop } else { dim };
             let nx = x + offset - 17 - number.len() as i32 * r.cell;
             r.text(nx, y, &number, color, false);
-            r.rect(
-                Rect::new(x + offset - 10, y, 1, r.height),
-                if current { pop } else { margin },
-            );
+            let marker = Rect::new(x + offset - 10, y, 1, r.height);
+            r.rect(marker, if current { pop } else { margin });
             if current {
                 // The active pane's gutter marker: a 4 px mint bar left of the cursor line number.
                 r.rect(Rect::new(x + 2, y, 4, r.height), pop);

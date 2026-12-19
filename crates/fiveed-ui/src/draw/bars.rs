@@ -77,15 +77,12 @@ pub(super) fn draw_deck_bars(
             }
             let activity = ctx.agents.activity.as_ref().filter(|_| Some(i) == follow);
             let dirty = ctx.files[ctx.panes[i].file].doc.buffer.is_dirty();
+            let y = area.y + area.h - metrics::STATUS_BAR_H;
+            let bar = Rect::new(area.x, y, area.w, metrics::STATUS_BAR_H);
             ctx.draw_status_bar(
                 r,
                 i,
-                Rect::new(
-                    area.x,
-                    area.y + area.h - metrics::STATUS_BAR_H,
-                    area.w,
-                    metrics::STATUS_BAR_H,
-                ),
+                bar,
                 active,
                 activity.map(|(name, _)| name.as_str()),
                 position,
@@ -109,22 +106,16 @@ fn draw_notepad_strip(ctx: &ViewContext, r: &mut Renderer, area: Rect, palette: 
     let saved = r.clip;
     r.clip = strip.intersect(saved);
     r.rect(strip, chrome::alpha(palette.keyword, 0.05));
-    r.rect(
-        Rect::new(strip.x, strip.y, strip.w, metrics::HAIRLINE_H),
-        palette.margin,
-    );
+    let top = Rect::new(strip.x, strip.y, strip.w, metrics::HAIRLINE_H);
+    r.rect(top, palette.margin);
     let pad = ctx.style(
         "bar_text_inset",
         metrics::BAR_TEXT_INSET_DEFAULT,
         metrics::TEXT_INSET_MAX,
     ) as i32;
     let cy = strip.y + strip.h / 2;
-    chrome::round_rect(
-        r,
-        Rect::new(strip.x + pad, cy - 4, 8, 8),
-        4,
-        palette.keyword,
-    );
+    let dot = Rect::new(strip.x + pad, cy - 4, 8, 8);
+    chrome::round_rect(r, dot, 4, palette.keyword);
     let x = strip.x + pad + 8 + 8;
     let avail = (strip.x + strip.w - pad - x).max(0);
     let text = crate::deck::notepad_explainer(avail, |s| r.measure(s, true));
@@ -195,10 +186,8 @@ pub(super) fn draw_footer(
         };
         for (keys, label) in hints {
             let end = r.text(x + 6, footer + metrics::HINT_TEXT_Y, keys, accent, true);
-            r.rect(
-                Rect::new(x, footer + metrics::HINT_UNDERLINE_Y, end - x + 6, 1),
-                dim,
-            );
+            let underline = Rect::new(x, footer + metrics::HINT_UNDERLINE_Y, end - x + 6, 1);
+            r.rect(underline, dim);
             x = r.text(end + 12, footer + metrics::HINT_TEXT_Y, label, ink, true) + 20;
         }
     }

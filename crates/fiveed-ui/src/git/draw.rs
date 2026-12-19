@@ -104,12 +104,9 @@ impl Layout {
     fn new(w: i32, h: i32, width_percent: i32, cell: i32, step: i32, pill_h: i32) -> Self {
         let width = (w * width_percent / 100).max(1);
         let pad = metrics::WINDOW_PAD;
-        let region = Rect::new(
-            w - width,
-            metrics::TITLE_STRIP_H,
-            width,
-            (h - metrics::TITLE_STRIP_H).max(1),
-        );
+        let x = w - width;
+        let height = (h - metrics::TITLE_STRIP_H).max(1);
+        let region = Rect::new(x, metrics::TITLE_STRIP_H, width, height);
         let card = Rect::new(
             region.x + pad,
             region.y + pad,
@@ -705,19 +702,13 @@ impl Panel {
             mix(panel, red, 0.10),
             red,
         );
-        r.rect(
-            Rect::new(pane.x + 1, pane.y + diff_head_h - 1, pane.w - 2, 1),
-            line,
-        );
+        let rule = Rect::new(pane.x + 1, pane.y + diff_head_h - 1, pane.w - 2, 1);
+        r.rect(rule, line);
 
         let body_x = pane.x + 1;
         let body_y = pane.y + diff_head_h;
-        let body = Rect::new(
-            body_x,
-            body_y,
-            pane.w - 2,
-            (pane.h - diff_head_h - 1).max(1),
-        );
+        let body_h = (pane.h - diff_head_h - 1).max(1);
+        let body = Rect::new(body_x, body_y, pane.w - 2, body_h);
         r.clip = body;
         let pad_y = 8;
         let visible = ((body.h - 2 * pad_y) / step.max(1)).max(1) as usize;
@@ -802,10 +793,8 @@ impl Panel {
                     let bx = body.x + body.w - right_pad - bw;
                     if bx > text_x {
                         let clear_x = (bx - 6).max(body.x);
-                        r.rect(
-                            Rect::new(clear_x, yy, body.x + body.w - clear_x, step),
-                            panel,
-                        );
+                        let clear = Rect::new(clear_x, yy, body.x + body.w - clear_x, step);
+                        r.rect(clear, panel);
                         r.text(bx, yy, &badge, muted, false);
                     }
                 }
@@ -813,10 +802,8 @@ impl Panel {
         }
 
         r.clip = layout.card;
-        r.rect(
-            Rect::new(layout.content_x, layout.foot, layout.content_w, 1),
-            line,
-        );
+        let foot_rule = Rect::new(layout.content_x, layout.foot, layout.content_w, 1);
+        r.rect(foot_rule, line);
         let running = self.writing.as_ref().map(|t| t.running());
         let status = match running {
             Some(Some(run)) if self.cancelling => Some(format!("Cancelling {}…", run.command)),
