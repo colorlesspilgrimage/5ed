@@ -1,14 +1,12 @@
 //! Keys of the Files and Submodules lists.
-use super::{Key, Panel, Question, Stage};
-use fiveed_config::SHIFT;
+use super::{Key, Panel, Question, Stage, shift_only};
 use fiveed_git::{Action, Item, ListKind, Status, ops::OpAction};
 
 impl Panel {
     pub(super) fn files_key(&mut self, key: &str, mods: u8, item: Option<Item>) -> Key {
-        if mods & !SHIFT != 0 {
+        let Some(shift) = shift_only(mods) else {
             return Key::Unhandled;
-        }
-        let shift = mods & SHIFT != 0;
+        };
         let files = self.list() == ListKind::Files;
         match (key, item) {
             ("Space" | " " | "Return", Some(Item::Submodule(p))) => self.enter_submodule(p),

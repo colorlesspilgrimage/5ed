@@ -56,14 +56,15 @@ pub(super) enum CloseConfirm {
 }
 
 /// Where a location command gets the text it searches for.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub(super) enum LocationQuery {
+    #[default]
     Input,
     Identifier,
     Selection,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub(super) struct LocationSpec {
     pub prompt: bool,
     pub query: LocationQuery,
@@ -75,21 +76,6 @@ pub(super) struct LocationSpec {
     pub local: bool,
     pub defs: bool,
     pub picker: bool,
-}
-
-impl LocationSpec {
-    const NONE: Self = Self {
-        prompt: false,
-        query: LocationQuery::Input,
-        functions: false,
-        types: false,
-        definition: false,
-        substring: false,
-        folded: false,
-        local: false,
-        defs: false,
-        picker: false,
-    };
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -284,14 +270,15 @@ pub(super) enum ClipboardPrompt {
     Interactive,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub(super) enum SelectionNeed {
     Always,
     IfNotChained,
+    #[default]
     Never,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub(super) struct CommandSpec {
     pub lister: Option<Lister>,
     pub replace: Option<ReplaceKind>,
@@ -317,51 +304,24 @@ pub(super) struct CommandSpec {
     pub selection: SelectionNeed,
 }
 
-impl CommandSpec {
-    const NONE: Self = Self {
-        lister: None,
-        replace: None,
-        close_confirm: None,
-        location: None,
-        theme: None,
-        boundary: None,
-        boundary_delete: None,
-        blank_line: None,
-        line_edit: None,
-        write_code: None,
-        scope: None,
-        indent: None,
-        vertical: None,
-        jump: None,
-        clipboard: None,
-        notepad_keeps_mark: false,
-        agent_focus_allowed: false,
-        manual_input: false,
-        macro_command: false,
-        file_identity_query: false,
-        keeps_completion: false,
-        selection: SelectionNeed::Never,
-    };
-}
-
 macro_rules! spec {
     (on: $($flag:ident),+ ; $($field:ident : $value:expr),* $(,)?) => {
-        CommandSpec { $($flag: true,)* $($field: Some($value),)* ..CommandSpec::NONE }
+        CommandSpec { $($flag: true,)* $($field: Some($value),)* ..Default::default() }
     };
     (on: $($flag:ident),+ $(,)?) => {
-        CommandSpec { $($flag: true,)* ..CommandSpec::NONE }
+        CommandSpec { $($flag: true,)* ..Default::default() }
     };
     (selection: $selection:expr $(, $field:ident : $value:expr)* $(,)?) => {
-        CommandSpec { selection: $selection, $($field: Some($value),)* ..CommandSpec::NONE }
+        CommandSpec { selection: $selection, $($field: Some($value),)* ..Default::default() }
     };
     ($($field:ident : $value:expr),* $(,)?) => {
-        CommandSpec { $($field: Some($value),)* ..CommandSpec::NONE }
+        CommandSpec { $($field: Some($value),)* ..Default::default() }
     };
 }
 
 macro_rules! loc {
     ($query:ident $(, $flag:ident)*) => {
-        LocationSpec { query: LocationQuery::$query, $($flag: true,)* ..LocationSpec::NONE }
+        LocationSpec { query: LocationQuery::$query, $($flag: true,)* ..Default::default() }
     };
 }
 
@@ -556,7 +516,7 @@ pub(super) fn spec(cmd: Command) -> CommandSpec {
         ToggleFullscreen | ToggleHighlightEnclosingScopes | ToggleHighlightLineAtCursor |
         ToggleLineNumbers | ToggleLineWrap | ToggleMouse | ToggleParenMatchingHelper |
         ToggleShowWhitespace | ToggleVirtualWhitespace | Undo | UndoAllBuffers |
-        ViewBufferOtherPanel | WriteTextAndAutoIndent | WriteTextInput => CommandSpec::NONE,
+        ViewBufferOtherPanel | WriteTextAndAutoIndent | WriteTextInput => CommandSpec::default(),
     }
 }
 

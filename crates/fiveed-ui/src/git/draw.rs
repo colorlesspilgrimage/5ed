@@ -189,10 +189,12 @@ fn diff_line_kind(line: &str) -> DiffKind {
     }
 }
 
-/// Count the added and removed lines in a patch, ignoring the `+++`/`---` metadata.
-fn patch_counts(patch: &[u8]) -> (usize, usize) {
+/// Added lines, removed lines and `@@` hunk headers in a patch, ignoring the
+/// `+++`/`---` file metadata.
+fn patch_stats(patch: &[u8]) -> (usize, usize, usize) {
     let mut adds = 0;
     let mut dels = 0;
+    let mut hunks = 0;
     for line in String::from_utf8_lossy(patch).lines() {
         if line.starts_with("+++") || line.starts_with("---") {
             continue;
@@ -201,17 +203,11 @@ fn patch_counts(patch: &[u8]) -> (usize, usize) {
             adds += 1;
         } else if line.starts_with('-') {
             dels += 1;
+        } else if line.starts_with("@@") {
+            hunks += 1;
         }
     }
-    (adds, dels)
-}
-
-/// Count the `@@` hunk headers in a patch.
-fn hunk_count(patch: &[u8]) -> usize {
-    String::from_utf8_lossy(patch)
-        .lines()
-        .filter(|line| line.starts_with("@@"))
-        .count()
+    (adds, dels, hunks)
 }
 
 /// The one-based `(number, total)` of the hunk line at `index` in the diff
@@ -284,23 +280,16 @@ fn diff_meta(
         }
     };
     let (adds, dels, hunks) = if staged.is_some() {
-        let patch = preview.patch(side_flag);
-        let (adds, dels) = patch_counts(patch);
-        (adds, dels, hunk_count(patch))
+        patch_stats(preview.patch(side_flag))
     } else {
-        let mut adds = 0;
-        let mut dels = 0;
-        let mut hunks = 0;
+        let mut total = (0, 0, 0);
         for patch in [preview.work.as_slice(), preview.staged.as_slice()] {
-            if patch.is_empty() {
-                continue;
+            if !patch.is_empty() {
+                let (a, d, h) = patch_stats(patch);
+                total = (total.0 + a, total.1 + d, total.2 + h);
             }
-            let (a, d) = patch_counts(patch);
-            adds += a;
-            dels += d;
-            hunks += hunk_count(patch);
         }
-        (adds, dels, hunks)
+        total
     };
     DiffMeta {
         side,
@@ -369,14 +358,10 @@ impl Panel {
                     };
                 let mut a = [0u8; 4];
                 let mut b = [0u8; 4];
+                let wx = x + r.cell;
                 r.text(x, y, index.encode_utf8(&mut a), index_color, false);
-                r.text(
-                    x + r.cell,
-                    y,
-                    worktree.encode_utf8(&mut b),
-                    worktree_color,
-                    false,
-                );
+                let w = worktree.encode_utf8(&mut b);
+                r.text(wx, y, w, worktree_color, false);
                 r.text(x + 3 * r.cell, y, rest, ink, false);
                 return;
             }
@@ -589,13 +574,9 @@ impl Panel {
                 )
             };
             let micro_w = r.measure(&micro, true);
-            r.text(
-                card.x + card.w - BOX_PAD_X - micro_w,
-                header_y + (pill_h - r.ui_height()) / 2,
-                &micro,
-                muted,
-                true,
-            );
+            let micro_x = card.x + card.w - BOX_PAD_X - micro_w;
+            let micro_y = header_y + (pill_h - r.ui_height()) / 2;
+            r.text(micro_x, micro_y, &micro, muted, true);
             let first = (list.cursor + 1).saturating_sub(rows_show);
             self.geometry.boxes.push(BoxGeom {
                 tab: i,
@@ -750,13 +731,8 @@ impl Panel {
         let text_x = pane.x + metrics::GIT_PANE_PAD + 3;
         if self.help {
             for (i, line_text) in HELP.lines().enumerate() {
-                r.text(
-                    text_x,
-                    body.y + pad_y + i as i32 * step,
-                    line_text,
-                    ink,
-                    false,
-                );
+                let yy = body.y + pad_y + i as i32 * step;
+                r.text(text_x, yy, line_text, ink, false);
             }
         } else if self.show_log {
             // Newest at the bottom; an error keeps all of Git's lines.
@@ -780,13 +756,8 @@ impl Panel {
             // The title, then as many of the newest lines as fit.
             let skip = (lines.len() + 1).saturating_sub(visible).max(1);
             for (i, (line_text, color)) in lines[..1].iter().chain(&lines[skip..]).enumerate() {
-                r.text(
-                    text_x,
-                    body.y + pad_y + i as i32 * step,
-                    line_text,
-                    *color,
-                    false,
-                );
+                let yy = body.y + pad_y + i as i32 * step;
+                r.text(text_x, yy, line_text, *color, false);
             }
         } else {
             for (i, line_text) in self
@@ -914,13 +885,8 @@ impl Panel {
                     .join("    ");
                 r.text(pr.x + 12, pr.y + 7 + step, &line_text, ink, false);
             } else if matches!(q.kind, Question::Confirm(..)) {
-                r.text(
-                    pr.x + 12,
-                    pr.y + 7 + step,
-                    "Y confirm    N cancel",
-                    ink,
-                    false,
-                );
+                let yy = pr.y + 7 + step;
+                r.text(pr.x + 12, yy, "Y confirm    N cancel", ink, false);
             } else {
                 let end = r.text(pr.x + 12, pr.y + 7 + step, &q.text, ink, false);
                 if q.multiline {
@@ -947,7 +913,7 @@ impl Panel {
 mod tests {
     use super::{
         BoxGeom, DiffKind, Geometry, Layout, Panel, box_label, diff_line_kind, footer_log_line,
-        hunk_count, hunk_position, patch_counts,
+        hunk_position, patch_stats,
     };
     use crate::git::Entry;
     use crate::metrics;
@@ -1056,7 +1022,7 @@ mod tests {
     #[test]
     fn patch_counts_ignore_file_headers() {
         let patch = b"diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1 +1,2 @@\n-old\n+new\n+more\n";
-        assert_eq!(patch_counts(patch), (2, 1));
+        assert_eq!(patch_stats(patch), (2, 1, 1));
     }
 
     #[test]
@@ -1082,8 +1048,8 @@ mod tests {
     fn hunks_are_counted_and_numbered_in_order() {
         let patch =
             b"diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1 +1 @@\n-a\n+b\n@@ -8,2 +8,3 @@\n c\n+d\n";
-        assert_eq!(hunk_count(patch), 2);
-        assert_eq!(hunk_count(b""), 0);
+        assert_eq!(patch_stats(patch).2, 2);
+        assert_eq!(patch_stats(b"").2, 0);
         let lines: Vec<String> = [
             "diff --git a/a b/a",
             "@@ -1 +1 @@",

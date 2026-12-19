@@ -538,13 +538,9 @@ pub(super) fn draw(
     let (name, exit) = (t.name.clone(), t.status);
     let back_lines = t.scrollback();
     if show_title {
-        r.text(
-            rect.x,
-            rect.y - 34,
-            &format!("*agent: {name}*"),
-            if active { accent } else { ink },
-            true,
-        );
+        let title = format!("*agent: {name}*");
+        let color = if active { accent } else { ink };
+        r.text(rect.x, rect.y - 34, &title, color, true);
     }
     let status = if let Some(exit) = exit {
         exit.to_string()

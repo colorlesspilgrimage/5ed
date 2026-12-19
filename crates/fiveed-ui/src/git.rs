@@ -188,6 +188,12 @@ impl IndexMut<ListKind> for ListBank {
         &mut self.0[kind.index()]
     }
 }
+pub(super) fn shift_only(mods: u8) -> Option<bool> {
+    (mods & !SHIFT == 0).then_some(mods & SHIFT != 0)
+}
+fn choice(key: &'static str, label: &'static str, action: Action) -> Choice {
+    Choice { key, label, action }
+}
 /// The tab holding the Files list (and its Submodules sibling).
 pub(super) fn files_tab() -> usize {
     TABS.iter()
@@ -661,23 +667,11 @@ impl Panel {
             "M" if !shift => match self.state.as_ref().and_then(|s| s.in_progress) {
                 Some(op) => {
                     let mut choices = vec![
-                        Choice {
-                            key: "c",
-                            label: "continue",
-                            action: Action::Op(OpAction::Continue),
-                        },
-                        Choice {
-                            key: "a",
-                            label: "abort",
-                            action: Action::Op(OpAction::Abort),
-                        },
+                        choice("c", "continue", Action::Op(OpAction::Continue)),
+                        choice("a", "abort", Action::Op(OpAction::Abort)),
                     ];
                     if op.skips() {
-                        choices.push(Choice {
-                            key: "s",
-                            label: "skip",
-                            action: Action::Op(OpAction::Skip),
-                        })
+                        choices.push(choice("s", "skip", Action::Op(OpAction::Skip)))
                     }
                     self.choose(format!("A {} is in progress.", op.name()), choices)
                 }

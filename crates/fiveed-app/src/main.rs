@@ -109,11 +109,14 @@ impl App {
         Ok(Frame { renderer, display })
     }
     fn chrome_state(&self, window: &Window) -> decorations::State {
-        decorations::State {
-            maximized: window.is_maximized(),
-            fullscreen: window.fullscreen().is_some(),
-            focused: self.activated,
-        }
+        window_state(window, self.activated)
+    }
+}
+fn window_state(window: &Window, focused: bool) -> decorations::State {
+    decorations::State {
+        maximized: window.is_maximized(),
+        fullscreen: window.fullscreen().is_some(),
+        focused,
     }
 }
 /// Modifier bits as the editor expects them.
@@ -251,11 +254,7 @@ impl App {
             self.last_input = Instant::now()
         }
         let scale = f.renderer.scale();
-        let state = decorations::State {
-            maximized: window.is_maximized(),
-            fullscreen: window.fullscreen().is_some(),
-            focused: self.activated,
-        };
+        let state = window_state(window, self.activated);
         let (w, h) = logical_size(window, scale);
         match event {
             WindowEvent::Focused(true) => {

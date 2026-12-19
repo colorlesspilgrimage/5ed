@@ -52,11 +52,7 @@ pub(super) struct Start {
 
 impl Start {
     fn clamp_selection(&mut self) {
-        if self.recents.is_empty() {
-            self.selected = 0;
-        } else {
-            self.selected = self.selected.min(self.recents.len() - 1);
-        }
+        self.selected = self.selected.min(self.recents.len().saturating_sub(1));
     }
 
     /// Move the selection by `delta`, wrapping at both ends.
@@ -333,31 +329,28 @@ fn path_name(path: &Path) -> String {
 /// `Ctrl O`, `Alt G`, `Ctrl Shift K` for the action rows.
 pub(super) fn chord_label(key: &str, mods: u8) -> String {
     use fiveed_config::{ALT, CONTROL, SHIFT, SUPER};
-    let mut parts = vec![];
-    if mods & CONTROL != 0 {
-        parts.push("Ctrl".to_string());
-    }
-    if mods & ALT != 0 {
-        parts.push("Alt".to_string());
-    }
-    if mods & SUPER != 0 {
-        parts.push("Cmd".to_string());
-    }
-    if mods & SHIFT != 0 {
-        parts.push("Shift".to_string());
-    }
-    let name = chrome::key_symbol(key).map_or_else(
-        || match key {
-            "Return" => "Enter".to_string(),
-            "Escape" => "Esc".to_string(),
-            "PageUp" => "PgUp".to_string(),
-            "PageDown" => "PgDn".to_string(),
-            "Delete" => "Del".to_string(),
-            "Backspace" => "Bksp".to_string(),
+    let mut parts: Vec<String> = [
+        (CONTROL, "Ctrl"),
+        (ALT, "Alt"),
+        (SUPER, "Cmd"),
+        (SHIFT, "Shift"),
+    ]
+    .into_iter()
+    .filter(|(bit, _)| mods & bit != 0)
+    .map(|(_, name)| name.to_string())
+    .collect();
+    let name = match chrome::key_symbol(key) {
+        Some(symbol) => symbol.to_string(),
+        None => match key {
+            "Return" => "Enter".into(),
+            "Escape" => "Esc".into(),
+            "PageUp" => "PgUp".into(),
+            "PageDown" => "PgDn".into(),
+            "Delete" => "Del".into(),
+            "Backspace" => "Bksp".into(),
             other => other.to_uppercase(),
         },
-        str::to_string,
-    );
+    };
     parts.push(name);
     parts.join(" ")
 }
@@ -380,13 +373,9 @@ fn section_header(
     let meta_w = r.measure(&meta, false);
     if meta_w > 0 && meta_w + 16 < region.w {
         let y = region.y + (ui_h.saturating_sub(code_h)) / 2;
-        r.text(
-            region.x + region.w - meta_w,
-            y,
-            &meta,
-            palette.comment,
-            false,
-        );
+        let color = palette.comment;
+        let meta_x = region.x + region.w - meta_w;
+        r.text(meta_x, y, &meta, color, false);
     }
     let line_y = region.y + ui_h + 6;
     r.rect(Rect::new(region.x, line_y, region.w, 1), palette.margin);
@@ -402,24 +391,11 @@ fn draw_status(r: &mut Renderer, bar: Rect, theme_name: &str, palette: &Palette)
     let inner = Rect::new(bar.x, bar.y + 1, bar.w, (bar.h - 1).max(0));
     let (_, tag_h) = chrome::tag_size(r, "START", chrome::FILLED | chrome::PILL);
     let tag_y = inner.y + (inner.h - tag_h) / 2;
-    let tag = chrome::tag(
-        r,
-        bar.x + 12,
-        tag_y,
-        "START",
-        palette.pop,
-        chrome::ON_MINT,
-        chrome::FILLED | chrome::PILL,
-    );
+    let tag = chrome::mint_pill(r, bar.x + 12, tag_y, "START", palette.pop);
     let ui_h = r.ui_height();
     let msg_y = inner.y + (inner.h - ui_h) / 2;
-    r.text(
-        tag.x + tag.w + 10,
-        msg_y,
-        "no project open",
-        palette.ink2,
-        true,
-    );
+    let color = palette.ink2;
+    r.text(tag.x + tag.w + 10, msg_y, "no project open", color, true);
     let label = "THEME: ";
     let label_w = r.measure(label, true);
     let name_w = r.measure(theme_name, false);
@@ -606,13 +582,8 @@ fn draw_commits(r: &mut Renderer, ctx: &ViewContext, region: Rect, palette: &Pal
             region.w,
             true,
         );
-        r.text(
-            region.x + 12,
-            rows_y + (ui_h + 14 - ui_h) / 2,
-            &text,
-            palette.ink2,
-            true,
-        );
+        let color = palette.ink2;
+        r.text(region.x + 12, rows_y + 7, &text, color, true);
         return;
     }
     let rows_fit = ((region.y + region.h - rows_y) / row_h).max(0) as usize;
@@ -679,23 +650,10 @@ pub(super) fn draw(ctx: &ViewContext, r: &mut Renderer, area: Rect, palette: &Pa
     let top = content.y + 24;
 
     // Hero: filled 5ED tag, wordmark and the one-line promise.
-    let tag = chrome::tag(
-        r,
-        inner_x,
-        top,
-        "5ED",
-        palette.pop,
-        chrome::ON_MINT,
-        chrome::FILLED | chrome::PILL,
-    );
+    let tag = chrome::logo(r, inner_x, top, palette.pop);
     let hero_h = tag.h.max(ui_h);
-    r.text(
-        tag.x + tag.w + 14,
-        top + (hero_h - ui_h) / 2,
-        "5ed",
-        palette.ink,
-        true,
-    );
+    let word_x = tag.x + tag.w + 14;
+    r.text(word_x, top + (hero_h - ui_h) / 2, "5ed", palette.ink, true);
     let sub_y = top + hero_h + 8;
     let subtitle = chrome::fit_text(
         r,

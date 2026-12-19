@@ -103,7 +103,7 @@ impl Editor {
     pub fn new(cfg: &Config, bindings: Bindings, theme: Config, log: &str) -> Self {
         let mut messages_doc = Document::scratch();
         messages_doc.buffer = Buffer::new(log.as_bytes().to_vec());
-        let mut files = Files::new();
+        let mut files = Files::default();
         let scratch = files.push(File::new(Document::scratch(), "*scratch*", false));
         let messages = files.push(File::new(messages_doc, "*messages*", true));
         Self {

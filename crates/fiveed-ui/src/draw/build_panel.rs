@@ -93,25 +93,17 @@ pub(super) fn draw(
                 "RUNNING" => accent,
                 _ => 0xffff7c78,
             };
-            r.text(
-                metrics::BUILD_PAD_X,
-                top + metrics::STATUS_TEXT_Y,
-                &format!("{}    {}", file.label, ctx.build.status),
-                color,
-                true,
-            );
+            let status = format!("{}    {}", file.label, ctx.build.status);
+            let text_y = top + metrics::STATUS_TEXT_Y;
+            r.text(metrics::BUILD_PAD_X, text_y, &status, color, true);
             let rows = ((build_height - metrics::BUILD_BODY_Y) / r.height).max(1) as usize;
             let end =
                 b.line_count() - usize::from(b.byte(b.len().saturating_sub(1)) == Some(b'\n'));
             for (i, row) in (end.saturating_sub(rows)..end).enumerate() {
                 let bytes = b.slice(b.line(row));
-                r.text(
-                    metrics::BUILD_PAD_X,
-                    top + metrics::BUILD_BODY_Y + i as i32 * r.height,
-                    &String::from_utf8_lossy(&bytes),
-                    ink,
-                    false,
-                );
+                let text = String::from_utf8_lossy(&bytes);
+                let y = top + metrics::BUILD_BODY_Y + i as i32 * r.height;
+                r.text(metrics::BUILD_PAD_X, y, &text, ink, false);
             }
         }
         r.clip = screen;
@@ -141,13 +133,8 @@ fn draw_verdict(ctx: &ViewContext, r: &mut Renderer, card: Rect, palette: &Palet
     let ty = card.y + (VERDICT_H - line) / 2;
     let (errors, warnings) = ctx.build_counts();
     let counts = counts_text(errors, warnings, None);
-    let end = r.text(
-        card.x + VERDICT_PAD_X + pill_w + VERDICT_GAP,
-        ty,
-        &counts,
-        palette.ink,
-        true,
-    );
+    let text_x = card.x + VERDICT_PAD_X + pill_w + VERDICT_GAP;
+    let end = r.text(text_x, ty, &counts, palette.ink, true);
     if let Some(code) = ctx.build_exit() {
         r.text(end, ty, &format!(" · exit {code}"), palette.ink2, true);
     }

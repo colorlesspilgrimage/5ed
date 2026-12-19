@@ -172,13 +172,10 @@ pub(super) fn draw(
         Some((i, area, pane.hide_bar, Some((b.line_count(), row, col))))
     } else {
         if !pane.hide_bar {
-            let end = r.text(
-                x + metrics::FILE_BAR_PAD_X,
-                top + metrics::FILE_BAR_TEXT_Y,
-                &format!("{}{}", f.label, if b.is_dirty() { " *" } else { "" }),
-                if active { ink } else { dim },
-                true,
-            );
+            let file_y = top + metrics::FILE_BAR_TEXT_Y;
+            let label = format!("{}{}", f.label, if b.is_dirty() { " *" } else { "" });
+            let ink = if active { ink } else { dim };
+            let end = r.text(x + metrics::FILE_BAR_PAD_X, file_y, &label, ink, true);
             if active {
                 r.rect(
                     Rect::new(
@@ -191,53 +188,35 @@ pub(super) fn draw(
                 )
             }
             if f.code {
-                r.text(
-                    x + width - metrics::FILE_BAR_KIND_OFFSET,
-                    top + metrics::FILE_BAR_TEXT_Y,
-                    "C++",
-                    dim,
-                    true,
-                );
+                let kind_x = x + width - metrics::FILE_BAR_KIND_OFFSET;
+                r.text(kind_x, file_y, "C++", dim, true);
             }
         }
         r.rect(Rect::new(x, bottom, width, metrics::STATUS_BAR_H), bar);
+        let status_y = bottom + metrics::STATUS_TEXT_Y;
         if active {
             r.rect(
                 Rect::new(x, bottom, metrics::STATUS_MODE_W, metrics::STATUS_BAR_H),
                 pop,
             );
-            r.text(
-                x + metrics::STATUS_MODE_TEXT_X,
-                bottom + metrics::STATUS_TEXT_Y,
-                "5ED",
-                back,
-                true,
-            );
+            let mode_x = x + metrics::STATUS_MODE_TEXT_X;
+            r.text(mode_x, status_y, "5ED", back, true);
         }
 
         if Some(i) == follow
             && let Some((name, _)) = &ctx.agents.activity
         {
-            r.text(
-                x + metrics::STATUS_FOLLOW_X,
-                bottom + metrics::STATUS_TEXT_Y,
-                name,
-                pop,
-                true,
-            );
+            let follow_x = x + metrics::STATUS_FOLLOW_X;
+            r.text(follow_x, status_y, name, pop, true);
         }
-        r.text(
-            x + width - metrics::STATUS_POSITION_OFFSET,
-            bottom + metrics::STATUS_TEXT_Y,
-            &format!(
-                "{} LINES     LN {}    COL {}",
-                b.line_count(),
-                row + 1,
-                col + 1
-            ),
-            ink,
-            true,
+        let text = format!(
+            "{} LINES     LN {}    COL {}",
+            b.line_count(),
+            row + 1,
+            col + 1
         );
+        let px = x + width - metrics::STATUS_POSITION_OFFSET;
+        r.text(px, status_y, &text, ink, true);
         None
     };
     if let Some(scroll) = pane.scrollbar(b.line_count()) {
@@ -295,13 +274,9 @@ pub(super) fn draw(
         if ctx.view.numbers && k == 0 {
             let current = n == row && active;
             let number = (n + 1).to_string();
-            r.text(
-                x + offset - 17 - number.len() as i32 * r.cell,
-                y,
-                &number,
-                if current { pop } else { dim },
-                false,
-            );
+            let color = if current { pop } else { dim };
+            let nx = x + offset - 17 - number.len() as i32 * r.cell;
+            r.text(nx, y, &number, color, false);
             r.rect(
                 Rect::new(x + offset - 10, y, 1, r.height),
                 if current { pop } else { margin },
@@ -323,13 +298,8 @@ pub(super) fn draw(
             r.rect(Rect::new(x + offset - 10, y, 1, r.height), margin);
         }
         if vrow.wrapped && cols > 1 {
-            r.text(
-                x + offset + (cols - 1) as i32 * r.cell,
-                y,
-                "\\",
-                ghost,
-                false,
-            );
+            let wrap_x = x + offset + (cols - 1) as i32 * r.cell;
+            r.text(wrap_x, y, "\\", ghost, false);
         }
         let has_matching = !matching.is_empty();
         let has_tokens = replay.is_none() && f.indexed == Some(b.revision());
@@ -498,19 +468,14 @@ pub(super) fn draw(
                 let next = b.next(pos);
                 let bytes = b.slice(pos..next);
                 let glyph = std::str::from_utf8(&bytes).unwrap_or("\u{fffd}");
-                r.text(
-                    left,
-                    y,
-                    glyph,
-                    if ctx.session.notepad && selected {
-                        selected_ink
-                    } else if active && cursor && !ctx.session.notepad && cursor_shape == 0 {
-                        at_cursor
-                    } else {
-                        foreground
-                    },
-                    false,
-                );
+                let color = if ctx.session.notepad && selected {
+                    selected_ink
+                } else if active && cursor && !ctx.session.notepad && cursor_shape == 0 {
+                    at_cursor
+                } else {
+                    foreground
+                };
+                r.text(left, y, glyph, color, false);
             }
             if replay.is_some_and(|r| r.deleting(pos)) {
                 r.rect(Rect::new(left, y + r.height / 2, r.cell, 1), 0xffff7c78)

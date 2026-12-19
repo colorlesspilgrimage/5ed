@@ -711,13 +711,10 @@ impl Editor {
                         chrome::round_rect(r, item, item_h / 2, seg_on);
                     }
                     let tw = r.measure(label, true);
-                    r.text(
-                        item.x + (item.w - tw) / 2,
-                        item.y + (item.h - ui_h) / 2,
-                        label,
-                        if on { ink } else { ink2 },
-                        true,
-                    );
+                    let color = if on { ink } else { ink2 };
+                    let tx = item.x + (item.w - tw) / 2;
+                    let ty = item.y + (item.h - ui_h) / 2;
+                    r.text(tx, ty, label, color, true);
                     ix += w + 2;
                 }
             } else {
@@ -833,14 +830,10 @@ impl Editor {
                     r.clip = intersect(desc, screen);
                     let nx = lx + 4;
                     let mut ly = desc.y + 12;
+                    let id_x = rect_right(desc) - id_w;
+                    let id_y = |y: i32| y + (line_h - code_h) / 2;
                     if share {
-                        r.text(
-                            rect_right(desc) - id_w,
-                            ly + (line_h - code_h) / 2,
-                            cmd_id,
-                            muted,
-                            false,
-                        );
+                        r.text(id_x, id_y(ly), cmd_id, muted, false);
                     }
                     for (i, l) in lines.iter().enumerate() {
                         let text = if more && i + 1 == lines.len() {
@@ -859,13 +852,7 @@ impl Editor {
                     }
                     if id_line {
                         r.clip = intersect(desc, screen);
-                        r.text(
-                            rect_right(desc) - id_w,
-                            ly + (line_h - code_h) / 2,
-                            cmd_id,
-                            muted,
-                            false,
-                        );
+                        r.text(id_x, id_y(ly), cmd_id, muted, false);
                     }
                     r.clip = intersect(inner, screen);
                     rows_bottom = desc.y - 8;
@@ -902,11 +889,11 @@ impl Editor {
                     let rect = Rect::new(rows.x, y, row_w, row_h);
                     let chosen = i == q.selected();
                     if chosen {
-                        chrome::round_rect(r, rect, metrics::ROW_RADIUS, chrome::alpha(mint, 0.25));
-                        chrome::round_rect(
+                        chrome::boxed(
                             r,
-                            Rect::new(rect.x + 1, rect.y + 1, rect.w - 2, rect.h - 2),
-                            (metrics::ROW_RADIUS - 1).max(0),
+                            rect,
+                            metrics::ROW_RADIUS,
+                            chrome::alpha(mint, 0.25),
                             palette.card,
                         );
                         chrome::round_rect(
@@ -1048,13 +1035,8 @@ impl Editor {
                     let label = Rect::new(lx_label, ly_label, label_w, label_h);
                     chrome::boxed(r, label, 8, chrome::alpha(mint, 0.30), palette.back);
                     r.clip = intersect(label, screen);
-                    r.text(
-                        label.x + 6,
-                        label.y + (label.h - ui_h) / 2,
-                        &name,
-                        mint,
-                        true,
-                    );
+                    let ly = label.y + (label.h - ui_h) / 2;
+                    r.text(label.x + 6, ly, &name, mint, true);
                     r.clip = screen;
                 }
             }
@@ -1094,13 +1076,8 @@ impl Editor {
             palette.margin,
         );
         let ty = field.y + (field.h - code_h) / 2;
-        let x = r.text(
-            field.x + 8,
-            ty,
-            &format!("{}: ", menu.title),
-            palette.pop,
-            false,
-        );
+        let title = format!("{}: ", menu.title);
+        let x = r.text(field.x + 8, ty, &title, palette.pop, false);
         let end = r.text(x, ty, q.text(), palette.ink, false);
         r.rect(Rect::new(end + 1, ty, 2, code_h), palette.accent);
 
@@ -1298,13 +1275,9 @@ fn draw_theme_preview_frame(
         }
         let number = (i + 1).to_string();
         let nw = r.measure(&number, false);
-        r.text(
-            inner.x + 4 + gutter_w - nw,
-            y,
-            &number,
-            if current { theme.ink } else { theme.dim },
-            false,
-        );
+        let color = if current { theme.ink } else { theme.dim };
+        let nx = inner.x + 4 + gutter_w - nw;
+        r.text(nx, y, &number, color, false);
         let mut x = text_x;
         for (text, ink) in *spans {
             x = r.text(x, y, text, sample_color(theme, *ink), false);

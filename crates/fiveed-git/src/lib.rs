@@ -26,7 +26,7 @@ pub(crate) fn text(bytes: &[u8]) -> String {
 /// Replace control characters in untrusted repository text (file names,
 /// commit subjects, refs) before it is shown in the editor UI. Tabs and
 /// newlines in labels keep their visible `\t` / `\n` escapes.
-pub(crate) fn clean(s: &str) -> String {
+pub fn clean(s: &str) -> String {
     if !s.chars().any(char::is_control) {
         return s.to_owned();
     }

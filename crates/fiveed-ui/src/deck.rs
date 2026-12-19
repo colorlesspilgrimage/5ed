@@ -23,38 +23,32 @@ fn working_dir() -> &'static Path {
 pub(super) fn file_kind(path: &std::path::Path) -> Option<String> {
     let name = path.file_name()?.to_str()?;
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
-    let kinds = [
-        ("cpp", "C++"),
-        ("cc", "C++"),
-        ("cxx", "C++"),
-        ("hpp", "C++"),
-        ("hh", "C++"),
-        ("hxx", "C++"),
-        ("h", "C/C++"),
-        ("c", "C"),
-        ("py", "Python"),
-        ("rs", "Rust"),
-        ("go", "Go"),
-        ("js", "JavaScript"),
-        ("ts", "TypeScript"),
-        ("java", "Java"),
-        ("cs", "C#"),
-        ("sh", "Shell"),
-        ("md", "Markdown"),
-        ("txt", "Text"),
-        ("json", "JSON"),
-        ("toml", "TOML"),
-        ("yml", "YAML"),
-        ("yaml", "YAML"),
-        ("html", "HTML"),
-        ("css", "CSS"),
-        ("glsl", "GLSL"),
-        ("frag", "GLSL"),
-        ("vert", "GLSL"),
-        ("5ed", "5ed config"),
-        ("cmake", "CMake"),
-    ];
-    if let Some((_, label)) = kinds.iter().find(|(e, _)| e.eq_ignore_ascii_case(ext)) {
+    let lower = ext.to_ascii_lowercase();
+    let label = match lower.as_str() {
+        "cpp" | "cc" | "cxx" | "hpp" | "hh" | "hxx" => Some("C++"),
+        "h" => Some("C/C++"),
+        "c" => Some("C"),
+        "py" => Some("Python"),
+        "rs" => Some("Rust"),
+        "go" => Some("Go"),
+        "js" => Some("JavaScript"),
+        "ts" => Some("TypeScript"),
+        "java" => Some("Java"),
+        "cs" => Some("C#"),
+        "sh" => Some("Shell"),
+        "md" => Some("Markdown"),
+        "txt" => Some("Text"),
+        "json" => Some("JSON"),
+        "toml" => Some("TOML"),
+        "yml" | "yaml" => Some("YAML"),
+        "html" => Some("HTML"),
+        "css" => Some("CSS"),
+        "glsl" | "frag" | "vert" => Some("GLSL"),
+        "5ed" => Some("5ed config"),
+        "cmake" => Some("CMake"),
+        _ => None,
+    };
+    if let Some(label) = label {
         return Some(label.to_string());
     }
     match name {
@@ -238,17 +232,11 @@ fn spill(
     let dot_w = if dot { 10 } else { 0 };
     let w = 9 + dot_w + text_w + 9;
     let y = bar.y + (bar.h - h) / 2;
-    let radius = h / 2;
-    chrome::round_rect(
+    chrome::boxed(
         r,
         Rect::new(x, y, w, h),
-        radius,
+        h / 2,
         chrome::alpha(tint, border_alpha),
-    );
-    chrome::round_rect(
-        r,
-        Rect::new(x + 1, y + 1, w - 2, h - 2),
-        (radius - 1).max(0),
         chrome::alpha(tint, fill_alpha),
     );
     if dot {
@@ -409,15 +397,7 @@ impl ViewContext<'_> {
 
         // Left: filled mint 5ED pill, outlined project pill, micro path/branch/counts.
         let (tag_y, _) = pill_center(r, bar, "5ED");
-        let logo = chrome::tag(
-            r,
-            bar.x + pad,
-            tag_y,
-            "5ED",
-            palette.pop,
-            chrome::ON_MINT,
-            chrome::FILLED | chrome::PILL,
-        );
+        let logo = chrome::logo(r, bar.x + pad, tag_y, palette.pop);
         let mut x = logo.x + logo.w + gap;
 
         let (dir, name) = match &self.build.project {

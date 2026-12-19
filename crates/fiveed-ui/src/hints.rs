@@ -32,15 +32,10 @@ impl Editor {
 
     fn git_hints<'a>(&self, g: &'a git::Panel) -> KeyHints<'a> {
         let mut footer = g.footer_hints();
-        if let Some(label) = footer.close {
-            let map = if self.file().code {
-                "keys_code"
-            } else {
-                "keys_file"
-            };
-            if let Some((key, mods)) = self.bindings.key_for(map, GitOpen) {
-                footer.keys.push((chrome::keycap(&key, mods), label, true));
-            }
+        if let Some(label) = footer.close
+            && let Some((key, mods)) = self.bindings.key_for(self.file_key_map(), GitOpen)
+        {
+            footer.keys.push((chrome::keycap(&key, mods), label, true));
         }
         (footer.keys, footer.note)
     }
@@ -71,88 +66,77 @@ impl Editor {
     }
 
     fn binding_hints(&self) -> KeyHints<'_> {
-        let (map, left, right, note): (_, &[_], &[_], _) = if self.agent_focused() {
+        type Hint = (Command, &'static str);
+        const AGENT: &[Hint] = &[
+            (AgentFollowToggle, ""),
+            (CommandLister, "COMMANDS"),
+            (ChangeActivePanel, "NEXT PANEL"),
+            (AgentScrollPageUp, "SCROLLBACK"),
+            (AgentCopyScreen, "COPY SCREEN"),
+            (AgentPaste, "PASTE"),
+        ];
+        const BUILD: &[Hint] = &[
+            (BuildInBuildPanel, "BUILD AGAIN"),
+            (GotoNextJump, "NEXT ERROR"),
+            (GotoPrevJump, "PREV ERROR"),
+            (JumpToLastPoint, "JUMP BACK"),
+            (ChangeActivePanel, "NEXT PANEL"),
+        ];
+        const CLOSE: &[Hint] = &[(CommandLister, "COMMANDS"), (KillBuffer, "CLOSE")];
+        const NOTEPAD: &[Hint] = &[
+            (InteractiveOpenOrNew, "OPEN"),
+            (Save, "SAVE"),
+            (Copy, "COPY"),
+            (Cut, "CUT"),
+            (PasteAndIndent, "PASTE"),
+            (Undo, "UNDO"),
+            (Search, "FIND"),
+            (ChangeActivePanel, "NEXT PANEL"),
+        ];
+        const EDITOR: &[Hint] = &[
+            (InteractiveOpenOrNew, "OPEN"),
+            (InteractiveSwitchBuffer, "BUFFERS"),
+            (Save, "SAVE"),
+            (Search, "SEARCH"),
+            (ChangeActivePanel, "NEXT PANEL"),
+            (GitOpen, "GIT"),
+            (AgentOpen, "AGENT"),
+            (BuildInBuildPanel, "BUILD"),
+        ];
+        if self.agent_focused() {
+            let mut left = AGENT.to_vec();
+            left[0].1 = if self.agents.follow {
+                "FOLLOW OFF"
+            } else {
+                "FOLLOW"
+            };
+            let right = [(AgentOpen, "AGENT"), (AgentClose, "CLOSE")];
+            return self.hints_for("keys_agent", &left, &right, Some("KEYS GO TO THE AGENT"));
+        }
+        let (left, right, note) = if self.build_panel_focused() {
             (
-                "keys_agent",
-                &[
-                    (
-                        AgentFollowToggle,
-                        if self.agents.follow {
-                            "FOLLOW OFF"
-                        } else {
-                            "FOLLOW"
-                        },
-                    ),
-                    (CommandLister, "COMMANDS"),
-                    (ChangeActivePanel, "NEXT PANEL"),
-                    (AgentScrollPageUp, "SCROLLBACK"),
-                    (AgentCopyScreen, "COPY SCREEN"),
-                    (AgentPaste, "PASTE"),
-                ],
-                &[(AgentOpen, "AGENT"), (AgentClose, "CLOSE")],
-                Some("KEYS GO TO THE AGENT"),
-            )
-        } else if self.build_panel_focused() {
-            (
-                if self.file().code {
-                    "keys_code"
-                } else {
-                    "keys_file"
-                },
-                &[
-                    (BuildInBuildPanel, "BUILD AGAIN"),
-                    (GotoNextJump, "NEXT ERROR"),
-                    (GotoPrevJump, "PREV ERROR"),
-                    (JumpToLastPoint, "JUMP BACK"),
-                    (ChangeActivePanel, "NEXT PANEL"),
-                ],
+                BUILD,
                 &[
                     (CommandLister, "COMMANDS"),
                     (CloseBuildPanel, "CLOSE PANEL"),
-                ],
+                ][..],
                 None,
             )
         } else if self.session.notepad {
-            (
-                if self.file().code {
-                    "keys_code"
-                } else {
-                    "keys_file"
-                },
-                &[
-                    (InteractiveOpenOrNew, "OPEN"),
-                    (Save, "SAVE"),
-                    (Copy, "COPY"),
-                    (Cut, "CUT"),
-                    (PasteAndIndent, "PASTE"),
-                    (Undo, "UNDO"),
-                    (Search, "FIND"),
-                    (ChangeActivePanel, "NEXT PANEL"),
-                ],
-                &[(CommandLister, "COMMANDS"), (KillBuffer, "CLOSE")],
-                None,
-            )
+            (NOTEPAD, CLOSE, None)
         } else {
-            (
-                if self.file().code {
-                    "keys_code"
-                } else {
-                    "keys_file"
-                },
-                &[
-                    (InteractiveOpenOrNew, "OPEN"),
-                    (InteractiveSwitchBuffer, "BUFFERS"),
-                    (Save, "SAVE"),
-                    (Search, "SEARCH"),
-                    (ChangeActivePanel, "NEXT PANEL"),
-                    (GitOpen, "GIT"),
-                    (AgentOpen, "AGENT"),
-                    (BuildInBuildPanel, "BUILD"),
-                ],
-                &[(CommandLister, "COMMANDS"), (KillBuffer, "CLOSE")],
-                None,
-            )
+            (EDITOR, CLOSE, None)
         };
+        self.hints_for(self.file_key_map(), left, right, note)
+    }
+
+    fn hints_for<'a>(
+        &self,
+        map: &str,
+        left: &[(Command, &'static str)],
+        right: &[(Command, &'static str)],
+        note: Option<&'a str>,
+    ) -> KeyHints<'a> {
         let hints = left
             .iter()
             .map(|h| (h, false))

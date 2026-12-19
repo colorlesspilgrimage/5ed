@@ -59,7 +59,13 @@ impl Editor {
     pub(super) fn key_map(&self) -> &'static str {
         if self.agent_focused() {
             "keys_agent"
-        } else if self.file().code {
+        } else {
+            self.file_key_map()
+        }
+    }
+    /// The bindings map of the active buffer: code or plain file.
+    pub(super) fn file_key_map(&self) -> &'static str {
+        if self.file().code {
             "keys_code"
         } else {
             "keys_file"
@@ -193,34 +199,29 @@ pub(super) fn tag(
     flags: u8,
 ) -> Rect {
     let l = layout(r, text, flags);
+    let b = l.border;
     let rect = Rect::new(x, y, l.size.0, l.size.1);
-    let pill = flags & PILL != 0;
-    if pill {
-        round_rect(r, rect, l.radius, color);
-    } else {
-        r.rounded(rect, color, l.radius);
-    }
+    round_rect(r, rect, l.radius, color);
     let ink = if flags & FILLED != 0 {
         ground
     } else {
         // A filled shape with the ground inside keeps straight 1px edges, unlike an outline.
-        let b = l.border;
         let inner = Rect::new(x + b, y + b, rect.w - 2 * b, rect.h - 2 * b);
-        if pill {
-            round_rect(r, inner, (l.radius - b).max(0), ground);
-        } else {
-            r.rounded(inner, ground, (l.radius - b).max(0));
-        }
+        round_rect(r, inner, (l.radius - b).max(0), ground);
         color
     };
-    r.text(
-        x + l.border + l.pad.0,
-        y + l.border + l.pad.1,
-        text,
-        ink,
-        true,
-    );
+    r.text(x + b + l.pad.0, y + b + l.pad.1, text, ink, true);
     rect
+}
+
+/// A filled mint pill with `text` in `ON_MINT`, such as the `5ED`, `GIT` and `START` tags.
+pub(super) fn mint_pill(r: &mut Renderer, x: i32, y: i32, text: &str, tint: u32) -> Rect {
+    tag(r, x, y, text, tint, ON_MINT, FILLED | PILL)
+}
+
+/// The filled mint `5ED` pill in the title strip and the start screen.
+pub(super) fn logo(r: &mut Renderer, x: i32, y: i32, tint: u32) -> Rect {
+    mint_pill(r, x, y, "5ED", tint)
 }
 
 /// A thin keycap centred on `bar` with a `frame` outline around `inside` and the text in `ink`.
@@ -237,14 +238,8 @@ pub(super) fn pill_keycap_box(
     let l = layout(r, text, THIN);
     let rect = Rect::new(x, bar.y + (bar.h - l.size.1) / 2, l.size.0, l.size.1);
     let radius = rect.h / 2;
-    round_rect(r, rect, radius, frame);
     let b = l.border;
-    round_rect(
-        r,
-        Rect::new(rect.x + b, rect.y + b, rect.w - 2 * b, rect.h - 2 * b),
-        (radius - b).max(0),
-        inside,
-    );
+    boxed(r, rect, radius, frame, inside);
     r.text(rect.x + b + l.pad.0, rect.y + b + l.pad.1, text, ink, true);
     rect
 }
@@ -295,22 +290,17 @@ pub(super) fn mood_pill(
     let h = base_h.max(line + if small { 4 } else { 8 });
     let w = pad_left + face + gap + r.measure(&text, true) + pad_right;
     let radius = h / 2;
-    let rect = Rect::new(x, y, w, h);
-    round_rect(r, rect, radius, alpha(border_base, border_alpha));
-    round_rect(
+    boxed(
         r,
-        Rect::new(x + 1, y + 1, w - 2, h - 2),
-        (radius - 1).max(0),
+        Rect::new(x, y, w, h),
+        radius,
+        alpha(border_base, border_alpha),
         alpha(fill_base, fill_alpha),
     );
     faces::draw(r, x + pad_left, y + (h - face) / 2, face, kind, ink);
-    r.text(
-        x + pad_left + face + gap,
-        y + (h - line) / 2,
-        &text,
-        ink,
-        true,
-    );
+    let tx = x + pad_left + face + gap;
+    let ty = y + (h - line) / 2;
+    r.text(tx, ty, &text, ink, true);
     w
 }
 

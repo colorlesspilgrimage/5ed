@@ -59,9 +59,6 @@ impl Cell {
     pub fn strike(&self) -> bool {
         self.attr & STRIKE != 0
     }
-    pub fn bold(&self) -> bool {
-        self.attr & BOLD != 0
-    }
     pub fn wide_tail(&self) -> bool {
         self.attr & WIDE_TAIL != 0
     }

@@ -103,9 +103,6 @@ impl Emulator {
     pub fn alternate_screen(&self) -> bool {
         self.using_alt
     }
-    pub fn application_cursor(&self) -> bool {
-        self.app_cursor_keys
-    }
     pub fn bracketed_paste(&self) -> bool {
         self.bracketed_paste
     }
