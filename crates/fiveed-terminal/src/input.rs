@@ -63,7 +63,7 @@ impl Emulator {
         if kind == Mouse::Motion {
             code += 32
         }
-        let (x, y) = (x.max(0) + 1, y.max(0) + 1);
+        let (x, y) = (x.max(0).saturating_add(1), y.max(0).saturating_add(1));
         if sgr {
             let end = if kind == Mouse::Release { 'm' } else { 'M' };
             return format!("\x1b[<{code};{x};{y}{end}").into_bytes();
@@ -75,12 +75,12 @@ impl Emulator {
         out.push((code + 32) as u8);
         if self.mouse_encoding == 1005 {
             for v in [x, y] {
-                let c = char::from_u32((v + 32) as u32).unwrap_or('\u{fffd}');
+                let c = char::from_u32(v.saturating_add(32) as u32).unwrap_or('\u{fffd}');
                 out.extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes())
             }
             return out;
         }
-        if x + 32 > 255 || y + 32 > 255 {
+        if x.saturating_add(32) > 255 || y.saturating_add(32) > 255 {
             return vec![];
         }
         out.extend([(x + 32) as u8, (y + 32) as u8]);

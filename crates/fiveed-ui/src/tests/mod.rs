@@ -11,6 +11,7 @@ mod buffers;
 mod command_spec;
 mod editing;
 mod files;
+mod fuzz;
 mod hints;
 mod listers;
 mod macros;

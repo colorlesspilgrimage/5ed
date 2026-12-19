@@ -7,6 +7,11 @@ use crate::parser::{MAX_PARAMS, State};
 use crate::screen::Saved;
 use std::collections::VecDeque;
 
+/// Largest grid an emulator will allocate, matching the PTY's clamp in
+/// `lib.rs`. Untrusted resize requests must not turn into huge allocations.
+pub(crate) const MAX_COLS: i32 = 1024;
+pub(crate) const MAX_ROWS: i32 = 512;
+
 pub struct Emulator {
     pub(crate) cols: i32,
     pub(crate) rows: i32,
@@ -52,6 +57,9 @@ pub struct Emulator {
     pub(crate) string: Vec<u8>,
     pub(crate) utf8_code: u32,
     pub(crate) utf8_left: u32,
+    /// Smallest code point the current multi-byte sequence may encode, to
+    /// reject overlong forms that would smuggle control characters.
+    pub(crate) utf8_min: u32,
     pub(crate) last_printed: u32,
     pub(crate) reply: Vec<u8>,
     pub(crate) title: String,
@@ -60,7 +68,10 @@ pub struct Emulator {
 
 impl Emulator {
     pub fn new(rows: u16, cols: u16, scrollback: usize) -> Self {
-        let (cols, rows) = (i32::from(cols.max(1)), i32::from(rows.max(1)));
+        let (cols, rows) = (
+            i32::from(cols.max(1)).min(MAX_COLS),
+            i32::from(rows.max(1)).min(MAX_ROWS),
+        );
         let mut term = Self {
             cols,
             rows,
@@ -106,6 +117,7 @@ impl Emulator {
             string: vec![],
             utf8_code: 0,
             utf8_left: 0,
+            utf8_min: 0,
             last_printed: 0,
             reply: vec![],
             title: String::new(),

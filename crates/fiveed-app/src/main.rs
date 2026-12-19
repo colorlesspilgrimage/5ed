@@ -119,7 +119,7 @@ impl App {
 /// The window's size in logical pixels, covering every physical pixel.
 fn logical_size(window: &Window, scale: f32) -> (i32, i32) {
     let size = window.inner_size();
-    let up = |v: u32| (v as f32 / scale).ceil() as i32;
+    let up = |v: u32| (v as f32 / scale).ceil().min(16384.) as i32;
     (up(size.width), up(size.height))
 }
 impl ApplicationHandler for App {
@@ -548,7 +548,7 @@ fn run() -> Result<()> {
                     .ok_or("missing height")?
                     .to_string_lossy()
                     .parse::<u32>()?;
-                window_size = (w.max(1), h.max(1));
+                window_size = (w.clamp(1, 16384), h.clamp(1, 16384));
             }
             Some("-W") => attrs = attrs.with_maximized(true),
             Some("-F") => attrs = attrs.with_fullscreen(Some(Fullscreen::Borderless(None))),

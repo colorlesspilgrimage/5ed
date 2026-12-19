@@ -17,6 +17,9 @@ const COMMIT_REPOS: usize = 4;
 const COMMITS_PER_REPO: &str = "3";
 /// Git log format: short hash, decorations, summary, unix author time.
 const GIT_LOG_FORMAT: &str = "%h%x09%D%x09%s%x09%at";
+/// Bound the start screen's git output; an untrusted repository can carry
+/// arbitrarily long commit subjects.
+const GIT_LOG_LIMIT: usize = 1 << 20;
 
 /// One remembered project root and the unix second it was last opened.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -196,10 +199,10 @@ pub(super) fn parse_log(output: &str, repo: &str, now: u64) -> Vec<Commit> {
             continue;
         }
         commits.push(Commit {
-            hash: hash.trim().to_string(),
-            branch: branch_from_decorations(decorations),
-            summary: summary.trim_end().to_string(),
-            repo: repo.to_string(),
+            hash: clean_limited(hash.trim(), 64),
+            branch: clean_limited(&branch_from_decorations(decorations), 256),
+            summary: clean_limited(summary.trim_end(), 2048),
+            repo: clean_limited(repo, 1024),
             age: relative_age(now, time),
             time,
         });
@@ -208,10 +211,12 @@ pub(super) fn parse_log(output: &str, repo: &str, now: u64) -> Vec<Commit> {
 }
 
 fn repo_name(path: &Path) -> String {
-    path.file_name()
+    let name = path
+        .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .filter(|name| !name.is_empty())
-        .unwrap_or_else(|| path.display().to_string())
+        .unwrap_or_else(|| path.display().to_string());
+    clean_limited(&name, 1024)
 }
 
 /// Run `git log` in up to four of the most recent projects. Failures (not a
@@ -219,23 +224,10 @@ fn repo_name(path: &Path) -> String {
 pub(super) fn collect_commits(recents: &[Recent], now: u64) -> Vec<Commit> {
     let mut commits = vec![];
     for recent in recents.iter().take(COMMIT_REPOS) {
-        let Ok(output) = std::process::Command::new("git")
-            .arg("-C")
-            .arg(&recent.path)
-            .args([
-                "log",
-                "-n",
-                COMMITS_PER_REPO,
-                &format!("--format={GIT_LOG_FORMAT}"),
-            ])
-            .output()
-        else {
+        let Some(bytes) = bounded_log(&recent.path) else {
             continue;
         };
-        if !output.status.success() {
-            continue;
-        }
-        let text = String::from_utf8_lossy(&output.stdout);
+        let text = String::from_utf8_lossy(&bytes);
         let mut rows = parse_log(&text, &repo_name(&recent.path), now);
         // Only ref tips carry `%D` decorations; repeat the repository's current
         // branch on its older commits so the Branch column is not mostly empty.
@@ -254,6 +246,40 @@ pub(super) fn collect_commits(recents: &[Recent], now: u64) -> Vec<Commit> {
     }
     commits.sort_by(|a, b| b.time.cmp(&a.time));
     commits
+}
+
+/// Read the start screen's `git log` output, stopping at the limit instead of
+/// buffering all of a hostile commit's subject.
+fn bounded_log(path: &Path) -> Option<Vec<u8>> {
+    use std::io::Read;
+    use std::process::Stdio;
+    let mut child = std::process::Command::new("git")
+        .arg("-C")
+        .arg(path)
+        .args([
+            "log",
+            "--no-show-signature",
+            "-n",
+            COMMITS_PER_REPO,
+            &format!("--format={GIT_LOG_FORMAT}"),
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let mut stdout = child.stdout.take()?;
+    let mut out = Vec::new();
+    let mut limited = (&mut stdout).take((GIT_LOG_LIMIT + 1) as u64);
+    let _ = limited.read_to_end(&mut out);
+    if out.len() > GIT_LOG_LIMIT {
+        let _ = child.kill();
+        let _ = child.wait();
+        return None;
+    }
+    drop(stdout);
+    let status = child.wait().ok()?;
+    status.success().then_some(out)
 }
 
 impl Editor {
@@ -305,15 +331,17 @@ impl Editor {
 }
 
 fn project_name(path: &Path) -> String {
-    path.file_name()
+    let name = path
+        .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .filter(|name| !name.is_empty())
-        .unwrap_or_else(|| path.display().to_string())
+        .unwrap_or_else(|| path.display().to_string());
+    clean_limited(&name, 1024)
 }
 
 fn display_path(path: &Path, home: Option<&str>) -> String {
     let text = path.to_string_lossy();
-    crate::deck::tilde(&text, home)
+    clean_limited(&crate::deck::tilde(&text, home), 2048)
 }
 
 /// `Ctrl O`, `Alt G`, `Ctrl Shift K` for the action rows.

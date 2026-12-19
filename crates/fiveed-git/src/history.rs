@@ -10,7 +10,9 @@
 //! Every commit named on a command line is a full hexadecimal object name
 //! (checked by `hash`), so it can never be read as an option; `git reset`,
 //! `revert` and `cherry-pick` do not honour `--end-of-options` on git 2.43.
-use super::{Change, Item, Preview, Repository, Row, Snapshot, Task, clean_ref, text};
+use super::{
+    Change, Item, Preview, Repository, Row, Snapshot, Task, clean, clean_ref, label, text, truncate,
+};
 use std::{
     ffi::{OsStr, OsString},
     io::{self, Error},
@@ -155,7 +157,7 @@ pub(crate) fn log(
             format!("({refs}) ")
         };
         rows.push(Row {
-            label: format!("{lanes}{short} {decorated}{subject}"),
+            label: label(format!("{lanes}{short} {decorated}{subject}")),
             item: Item::Commit(full.into()),
             current: false,
         });
@@ -163,8 +165,8 @@ pub(crate) fn log(
             hash: full.into(),
             short: short.into(),
             parents: parents.split_whitespace().count(),
-            refs: refs.into(),
-            subject: subject.into(),
+            refs: truncate(&clean(refs), 4096),
+            subject: truncate(&clean(subject), 4096),
         });
     }
     Ok(info)
@@ -250,12 +252,11 @@ fn files(repo: &Repository, commit: &str) -> io::Result<Vec<Row>> {
             (first, None)
         };
         let path = PathBuf::from(OsStr::from_bytes(path));
-        let label = match &original {
+        let text_label = match &original {
             Some(old) => format!("{}  {} -> {}", x as char, old.display(), path.display()),
             None => format!("{}  {}", x as char, path.display()),
-        }
-        .replace('\n', "\\n")
-        .replace('\t', "\\t");
+        };
+        let label = label(text_label);
         rows.push(Row {
             label,
             item: Item::File(Change {

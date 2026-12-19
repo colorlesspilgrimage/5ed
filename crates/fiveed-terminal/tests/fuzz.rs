@@ -1,0 +1,138 @@
+//! Deterministic seeded hostile-input tests for the terminal parser and emulator.
+use fiveed_terminal::{Emulator, Mouse, line_text};
+
+struct Rng(u64);
+impl Rng {
+    fn next(&mut self) -> u32 {
+        let mut x = self.0;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.0 = x;
+        (x >> 16) as u32
+    }
+    fn below(&mut self, n: u32) -> u32 {
+        self.next() % n.max(1)
+    }
+}
+
+const ALPHABET: &[u8] = b"\x1b[0123456789;:?><=!@ABCDEFGHIJKLMPSTXYZabcdfghlmnprstuvx~$\"\\]P_^()#087\r\n\t\x07\x18\x1a\x7f\x80\x9b\xc2\xe0\xf0\xff #`";
+
+fn random_stream(rng: &mut Rng, len: usize) -> Vec<u8> {
+    let mut out = Vec::with_capacity(len);
+    for _ in 0..len {
+        if rng.below(8) == 0 {
+            out.push((rng.next() & 0xff) as u8);
+        } else {
+            out.push(ALPHABET[rng.below(ALPHABET.len() as u32) as usize]);
+        }
+    }
+    out
+}
+
+#[test]
+fn random_escape_streams_never_panic() {
+    for seed in 1..=16u64 {
+        let mut rng = Rng(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15));
+        let rows = (rng.below(30) + 2) as u16;
+        let cols = (rng.below(70) + 2) as u16;
+        let history = [0usize, 3, 40][rng.below(3) as usize];
+        let mut term = Emulator::new(rows, cols, history);
+        for _ in 0..30 {
+            let stream = random_stream(&mut rng, 256);
+            for chunk in stream.chunks(7) {
+                term.process(chunk);
+            }
+            // Exercise the read-only views the pane uses.
+            let _ = term.contents();
+            let _ = term.title();
+            for r in 0..rows as usize {
+                let line = term.view_line(r, 0);
+                let _ = line_text(line, false);
+            }
+            let _ = term.take_reply();
+            if rng.below(4) == 0 {
+                term.resize((rng.below(40) + 2) as u16, (rng.below(80) + 2) as u16);
+            }
+        }
+    }
+}
+
+#[test]
+fn huge_graphics_params_are_bounded_work() {
+    let mut term = Emulator::new(24, 80, 10);
+    let start = std::time::Instant::now();
+    // Insert, delete, erase, scroll and repeat with the largest accepted params.
+    for seq in [
+        b"\x1b[999999@".as_slice(),
+        b"\x1b[999999P",
+        b"\x1b[999999X",
+        b"\x1b[999999L",
+        b"\x1b[999999M",
+        b"\x1b[999999S",
+        b"\x1b[999999T",
+        b"\x1b[999999b",
+        b"\x1b[999999I",
+        b"\x1b[999999Z",
+        b"\x1b[999999C",
+        b"\x1b[999999D",
+        b"\x1b[999999;999999H",
+        b"\x1b[999999;999999r",
+        b"\x1b[999999;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1m",
+    ] {
+        for _ in 0..20 {
+            term.process(seq);
+        }
+    }
+    assert!(
+        start.elapsed() < std::time::Duration::from_secs(2),
+        "hostile CSI parameters took {:?}",
+        start.elapsed()
+    );
+}
+
+#[test]
+fn overlong_utf8_cannot_store_control_characters() {
+    let mut term = Emulator::new(2, 10, 0);
+    // Overlong encodings of ESC (U+001B), BEL (U+0007) and NUL.
+    term.process(b"\xe0\x80\x9b\xe0\x80\x87\xc0\x80");
+    let text = term.contents();
+    assert!(
+        !text.chars().any(|c| c.is_control()),
+        "control character stored in cells: {text:?}"
+    );
+    assert!(!term.take_reply().contains(&0x1b));
+}
+
+#[test]
+fn title_and_osc_strings_drop_control_characters() {
+    let mut term = Emulator::new(2, 10, 0);
+    term.process(b"\x1b]2;ok\xc2\x9b\x7f\x07");
+    let title = term.title().to_string();
+    assert!(title.contains("ok"));
+    assert!(!title.chars().any(|c| c.is_control()), "title {title:?}");
+    // OSC 52 (clipboard) and OSC 8 (hyperlinks) must not alter the title.
+    term.process(b"\x1b]52;c;YWJj\x07\x1b]8;;https://example.invalid\x07x\x1b]8;;\x07");
+    assert!(!term.title().contains("YWJj"));
+    assert!(!term.title().contains("example"));
+}
+
+#[test]
+fn extreme_resize_is_clamped() {
+    let mut term = Emulator::new(2, 2, 4);
+    term.resize(u16::MAX, u16::MAX);
+    let (rows, cols) = term.size();
+    assert!(rows <= 512 && cols <= 1024, "{rows}x{cols}");
+    term.resize(0, 0);
+    let (rows, cols) = term.size();
+    assert!(rows >= 1 && cols >= 1);
+}
+
+#[test]
+fn mouse_encoding_handles_extreme_coordinates() {
+    let mut term = Emulator::new(2, 2, 0);
+    term.process(b"\x1b[?1000h\x1b[?1006h");
+    let report = term.encode_mouse(Mouse::Press, Some(0), 0, i32::MAX, i32::MAX);
+    assert!(!report.is_empty());
+    let _ = term.encode_mouse(Mouse::Press, Some(0), 0, -50, -50);
+}

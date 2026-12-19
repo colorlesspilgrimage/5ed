@@ -27,11 +27,15 @@ pub(super) fn matched_runs<'a>(text: &'a str, key: &str) -> Vec<(&'a str, bool)>
     let mut at = 0;
     if lower.len() == text.len() {
         for part in key.split(['*', '_', ' ']).filter(|p| !p.is_empty()) {
-            let Some(found) = lower[at..].find(&part.to_lowercase()).map(|i| i + at) else {
+            if at > lower.len() || !lower.is_char_boundary(at) {
+                break;
+            }
+            let needle = part.to_lowercase();
+            let Some(found) = lower[at..].find(&needle).map(|i| i + at) else {
                 break;
             };
-            let end = found + part.len();
-            if !text.is_char_boundary(found) || !text.is_char_boundary(end) {
+            let end = found + needle.len();
+            if end > text.len() || !text.is_char_boundary(found) || !text.is_char_boundary(end) {
                 break;
             }
             if found > at {
@@ -1381,4 +1385,32 @@ fn intersect(a: Rect, b: Rect) -> Rect {
     let right = (a.x + a.w).min(b.x + b.w);
     let bottom = (a.y + a.h).min(b.y + b.h);
     Rect::new(x, y, (right - x).max(0), (bottom - y).max(0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::matched_runs;
+
+    #[test]
+    fn matched_runs_handles_unicode_case_folding_without_panicking() {
+        for (text, key) in [
+            ("ordinary text", "text"),
+            ("İstanbul office", "istanbul"),
+            ("Kelvin \u{212A} sign", "k"),
+            ("Straße", "STRASSE"),
+            ("файл имя", "имя"),
+            ("", "x"),
+            ("abc", ""),
+            ("ééé", "ÉÉ"),
+        ] {
+            let runs = matched_runs(text, key);
+            for (part, _) in &runs {
+                assert!(text.contains(part));
+            }
+        }
+        assert_eq!(
+            matched_runs("Hello world", "wor"),
+            vec![("Hello ", false), ("wor", true), ("ld", false)]
+        );
+    }
 }

@@ -166,6 +166,7 @@ impl Editor {
                 .as_ref()
                 .map_or_else(|| f.label.clone(), |p| p.display().to_string())
                 .replace('\n', "\\n");
+            let name = clean_limited(&name, 1024);
             let id = f.id;
             let b = &mut f.doc.buffer;
             for (at, kind) in hits {

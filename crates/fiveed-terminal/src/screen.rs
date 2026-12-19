@@ -1,7 +1,7 @@
 //! Screen rows, scrolling, erasing, cursor movement, resize and reflow.
 
 use crate::cell::{Cell, Row, WIDE_TAIL, WRAPPED, blank_rows, char_width, clear_range, fix_row};
-use crate::emulator::Emulator;
+use crate::emulator::{Emulator, MAX_COLS, MAX_ROWS};
 
 const DEC_GRAPHICS: [u32; 32] = [
     0x00A0, 0x25C6, 0x2592, 0x2409, 0x240C, 0x240D, 0x240A, 0x00B0, 0x00B1, 0x2424, 0x240B, 0x2518,
@@ -384,7 +384,10 @@ impl Emulator {
         self.cur_x = x.min(self.cols - 1)
     }
     pub fn resize(&mut self, rows: u16, cols: u16) {
-        let (cols, rows) = (i32::from(cols.max(1)), i32::from(rows.max(1)));
+        let (cols, rows) = (
+            i32::from(cols.max(1)).min(MAX_COLS),
+            i32::from(rows.max(1)).min(MAX_ROWS),
+        );
         if cols == self.cols && rows == self.rows {
             return;
         }

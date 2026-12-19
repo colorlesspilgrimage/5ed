@@ -55,5 +55,29 @@ use std::{
 };
 pub use window_chrome::WindowChrome;
 
+/// Replace control characters in text that came from an untrusted source
+/// (file names, commit subjects, paths) before it is drawn in the UI.
+pub(crate) fn clean_controls(s: &str) -> String {
+    if !s.chars().any(char::is_control) {
+        return s.to_owned();
+    }
+    s.chars()
+        .map(|c| if c.is_control() { '\u{fffd}' } else { c })
+        .collect()
+}
+
+/// Sanitize and bound a display string from untrusted input.
+pub(crate) fn clean_limited(s: &str, max: usize) -> String {
+    let cleaned = clean_controls(s);
+    if cleaned.len() <= max {
+        return cleaned;
+    }
+    let mut end = max;
+    while end > 0 && !cleaned.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}…", &cleaned[..end])
+}
+
 #[cfg(test)]
 mod tests;

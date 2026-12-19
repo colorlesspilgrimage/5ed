@@ -312,4 +312,16 @@ fn collect_commits_reads_a_real_repository_when_git_is_available() {
     e.start.version += 1;
     e.prepare_start();
     assert_eq!(e.start.commits.len(), 2);
+
+    // A hostile repository with a multi-megabyte commit subject is bounded
+    // instead of buffering all of Git's output into memory.
+    std::fs::write(repo.join("big.txt"), "x\n").unwrap();
+    let message = dir.path().join("message.txt");
+    std::fs::write(&message, "A".repeat(2 << 20)).unwrap();
+    git(&["add", "big.txt"]);
+    git(&["commit", "-q", "-F", message.to_str().unwrap()]);
+    let started = std::time::Instant::now();
+    let commits = start::collect_commits(&recents, start::unix_now());
+    assert!(commits.is_empty());
+    assert!(started.elapsed() < std::time::Duration::from_secs(5));
 }

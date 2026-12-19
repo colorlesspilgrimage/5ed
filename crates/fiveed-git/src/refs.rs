@@ -5,7 +5,7 @@
 //! worktree, from the user). Names go through `clean_ref`, which refuses a
 //! leading '-', and sit after `--` or `--end-of-options` where the command
 //! honours it; paths always follow `--`.
-use super::{Item, ListKind, Preview, Repository, Row, Snapshot, clean_ref, text};
+use super::{Item, ListKind, Preview, Repository, Row, Snapshot, clean_ref, label, text};
 use std::{
     ffi::{OsStr, OsString},
     io::{self, Error},
@@ -88,9 +88,6 @@ impl Info {
     }
 }
 
-fn label(s: String) -> String {
-    s.replace('\n', "\\n").replace('\t', "\\t")
-}
 fn records(bytes: &[u8]) -> impl Iterator<Item = Vec<&[u8]>> {
     bytes
         .split(|&c| c == b'\n')
