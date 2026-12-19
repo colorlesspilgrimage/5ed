@@ -78,17 +78,6 @@ fn wrap_lines(
     (lines, !rest.is_empty())
 }
 
-/// Mixes two opaque colours; `t` = 0 is `a`, `t` = 1 is `b`.
-fn mix(a: u32, b: u32, t: f32) -> u32 {
-    let t = t.clamp(0., 1.);
-    let channel = |shift: u32| {
-        let from = ((a >> shift) & 0xff) as f32;
-        let to = ((b >> shift) & 0xff) as f32;
-        ((from + (to - from) * t).round() as u32).min(255)
-    };
-    0xff00_0000 | (channel(16) << 16) | (channel(8) << 8) | channel(0)
-}
-
 /// The ink roles of the theme preview's mini editor sample.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum SampleInk {
@@ -165,7 +154,7 @@ fn preview_border(palette: &Palette) -> u32 {
     if palette.margin >> 24 == 0xff {
         palette.margin
     } else {
-        mix(palette.card, palette.ink, 0.15)
+        chrome::mix(palette.card, palette.ink, 0.15)
     }
 }
 
@@ -261,20 +250,6 @@ fn lister_family(q: &Query, title: &str) -> Option<&'static str> {
     }
 }
 
-/// The frosted box used by the card, the query well and the map: a 1 px border
-/// around an inset fill, both rounded.
-fn boxed(r: &mut Renderer, rect: Rect, radius: i32, border: u32, fill: u32) {
-    chrome::round_rect(r, rect, radius, border);
-    if rect.w > 2 && rect.h > 2 {
-        chrome::round_rect(
-            r,
-            Rect::new(rect.x + 1, rect.y + 1, rect.w - 2, rect.h - 2),
-            (radius - 1).max(0),
-            fill,
-        );
-    }
-}
-
 /// Outer margin of the framed deck lister card inside its pane slot.
 pub(super) const DECK_MARGIN: i32 = 10;
 /// Height of the card's fold flap band (inside the 1 px border).
@@ -324,8 +299,8 @@ fn draw_flap(
     rounded: bool,
 ) {
     let ink = palette.ink;
-    let flap_top = mix(palette.card, ink, 0.04);
-    let flap_bottom = mix(palette.card, palette.back, 0.12);
+    let flap_top = chrome::mix(palette.card, ink, 0.04);
+    let flap_bottom = chrome::mix(palette.card, palette.back, 0.12);
     let radius = (metrics::CARD_RADIUS - 1).max(0);
     let paint = |r: &mut Renderer, clip: Rect, color: u32| {
         r.clip = intersect(clip, screen);
@@ -344,7 +319,7 @@ fn draw_flap(
         paint(
             r,
             Rect::new(flap.x, flap.y + y, flap.w, 1),
-            mix(flap_top, flap_bottom, t),
+            chrome::mix(flap_top, flap_bottom, t),
         );
     }
     let mut sx = flap.x + 1;
@@ -380,10 +355,6 @@ fn deck_caption(
     r.text(cx, top + (caption_h - ui_h) / 2, text, color, true);
 }
 
-fn point_in(rect: Rect, x: i32, y: i32) -> bool {
-    x >= rect.x && x < rect_right(rect) && y >= rect.y && y < rect_bottom(rect)
-}
-
 impl Editor {
     /// Region the framed lister is drawn in: the active pane minus its last
     /// column and row, as draw_menus clips it.
@@ -411,22 +382,15 @@ impl Editor {
         else {
             return false;
         };
-        if !point_in(deck.flap, x, y) {
+        if !chrome::point_in(deck.flap, x, y) {
             return false;
         }
         self.lister_folded = !self.lister_folded;
         true
     }
     pub(super) fn command_keycap(&self, cmd: Command) -> String {
-        let map = if self.agent_focused() {
-            "keys_agent"
-        } else if self.file().code {
-            "keys_code"
-        } else {
-            "keys_file"
-        };
         self.bindings
-            .chords(map, cmd)
+            .chords(self.key_map(), cmd)
             .first()
             .map_or(String::new(), |&(key, mods)| chrome::keycap(key, mods))
     }
@@ -632,7 +596,7 @@ impl Editor {
         let pink: u32 = 0xffff87c2;
         let hairline = chrome::alpha(ink, 0.075);
         let line = chrome::alpha(ink, 0.15);
-        let input = mix(palette.back, palette.panel, 0.35);
+        let input = chrome::mix(palette.back, palette.panel, 0.35);
 
         r.rect(region, palette.back);
         let folded = self.lister_folded;
@@ -641,7 +605,7 @@ impl Editor {
         };
         let caption_h = ui_h + 12;
         // The card: 1 px line-strong border, card fill, radius 20.
-        boxed(r, card, metrics::CARD_RADIUS, line, palette.card);
+        chrome::boxed(r, card, metrics::CARD_RADIUS, line, palette.card);
         let inner = Rect::new(card.x + 1, card.y + 1, card.w - 2, card.h - 2);
         r.clip = intersect(inner, screen);
 
@@ -728,8 +692,8 @@ impl Editor {
             // Segmented pill row (four listers) or the single title pill.
             let item_h = (ui_h + 6).max(22);
             let seg_h = item_h + 8;
-            let seg_bg = mix(palette.panel, palette.card, 0.65);
-            let seg_on = mix(palette.card, ink, 0.075);
+            let seg_bg = chrome::mix(palette.panel, palette.card, 0.65);
+            let seg_on = chrome::mix(palette.card, ink, 0.075);
             if let Some(active) = lister_family(q, menu.title) {
                 let widths: Vec<i32> = FAMILIES.iter().map(|f| r.measure(f, true) + 24).collect();
                 let total_w: i32 = widths.iter().sum::<i32>() + 2 * (FAMILIES.len() as i32 - 1) + 8;
@@ -757,7 +721,7 @@ impl Editor {
                 let tw = r.measure(&title, true);
                 let w = tw + 28;
                 let pill = Rect::new(lx, top, w, seg_h);
-                boxed(r, pill, seg_h / 2, line, seg_bg);
+                chrome::boxed(r, pill, seg_h / 2, line, seg_bg);
                 r.text(pill.x + 14, pill.y + (pill.h - ui_h) / 2, &title, ink, true);
             }
 
@@ -772,7 +736,7 @@ impl Editor {
                 metrics::QUERY_WELL_RADIUS + 3,
                 chrome::alpha(mint, 0.08),
             );
-            boxed(
+            chrome::boxed(
                 r,
                 well,
                 metrics::QUERY_WELL_RADIUS,
@@ -925,7 +889,7 @@ impl Editor {
                     row_w -= 6;
                 }
                 let indent = text_pad.max(metrics::LIST_ROW_INDENT - 4);
-                let pin_dim = mix(muted, palette.back, 0.35);
+                let pin_dim = chrome::mix(muted, palette.back, 0.35);
                 for (i, row) in menu.rows.iter().enumerate().skip(start) {
                     let y = rows.y + (i - start) as i32 * row_h;
                     if y >= rows.y + rows.h {
@@ -985,7 +949,7 @@ impl Editor {
                                 right,
                                 badge,
                                 frame,
-                                mix(palette.card, palette.back, 0.5),
+                                chrome::mix(palette.card, palette.back, 0.5),
                                 key_ink,
                             );
                             right -= 10;
@@ -1029,7 +993,7 @@ impl Editor {
             } else {
                 let dmap = side;
                 if dmap.w > 40 && dmap.h > 60 {
-                    boxed(r, dmap, 14, hairline, input);
+                    chrome::boxed(r, dmap, 14, hairline, input);
                     let dclip = Rect::new(dmap.x + 1, dmap.y + 1, dmap.w - 2, dmap.h - 2);
                     r.clip = intersect(dclip, screen);
                     let dim = chrome::alpha(ink, 0.22);
@@ -1078,7 +1042,7 @@ impl Editor {
                         (rect_bottom(dmap) - label_h - 4).max(dmap.y + 4),
                     );
                     let label = Rect::new(lx_label, ly_label, label_w, label_h);
-                    boxed(r, label, 8, chrome::alpha(mint, 0.30), palette.back);
+                    chrome::boxed(r, label, 8, chrome::alpha(mint, 0.30), palette.back);
                     r.clip = intersect(label, screen);
                     r.text(
                         label.x + 6,
@@ -1248,9 +1212,15 @@ fn draw_theme_preview(
             chip_w,
             chip_h,
         );
-        boxed(r, chip, 8, hairline, mix(palette.card, palette.back, 0.4));
+        chrome::boxed(
+            r,
+            chip,
+            8,
+            hairline,
+            chrome::mix(palette.card, palette.back, 0.4),
+        );
         let sw = Rect::new(chip.x + 6, chip.y + (chip.h - 16) / 2, 16, 16);
-        boxed(r, sw, 4, chrome::alpha(ink, 0.14), *color);
+        chrome::boxed(r, sw, 4, chrome::alpha(ink, 0.14), *color);
         let tx = sw.x + sw.w + 6;
         let ty = chip.y + (chip.h - (ui_h + code_h)) / 2;
         r.text(tx, ty, role, muted, true);
@@ -1272,7 +1242,7 @@ fn draw_theme_preview_frame(
     let ui_h = r.ui_height();
     let code_h = r.height;
     let border = preview_border(theme);
-    boxed(r, frame, 12, border, theme.back);
+    chrome::boxed(r, frame, 12, border, theme.back);
     let inner = Rect::new(frame.x + 1, frame.y + 1, frame.w - 2, frame.h - 2);
     if inner.w < 40 || inner.h < 50 {
         return;

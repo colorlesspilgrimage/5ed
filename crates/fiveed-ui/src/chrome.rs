@@ -54,6 +54,19 @@ impl Editor {
     }
 }
 
+impl Editor {
+    /// The bindings map for the focused context: agent panes, code files or plain files.
+    pub(super) fn key_map(&self) -> &'static str {
+        if self.agent_focused() {
+            "keys_agent"
+        } else if self.file().code {
+            "keys_code"
+        } else {
+            "keys_file"
+        }
+    }
+}
+
 /// Punctuation key names as printed on a keycap: "Comma" -> ",", "ForwardSlash" -> "/".
 pub(super) const KEY_SYMBOLS: &[(&str, &str)] = &[
     ("Comma", ","),
@@ -258,7 +271,6 @@ fn mood_tint(kind: Mood) -> (u32, u32, f32, u32, f32) {
 /// Top left is `(x, y)`; `small` selects the 14 px face / 22 px pill variant.
 /// The label is drawn uppercased; an empty label falls back to `kind.label()`.
 /// Returns the pill's width.
-#[allow(dead_code)]
 pub(super) fn mood_pill(
     r: &mut Renderer,
     x: i32,
@@ -312,4 +324,75 @@ pub(super) fn text_in_bar(r: &mut Renderer, bar: Rect, x: i32, text: &str, color
 pub(super) fn alpha(color: u32, alpha: f32) -> u32 {
     let a = (alpha.clamp(0., 1.) * 255. + 0.5) as u32;
     (color & 0x00ff_ffff) | (a << 24)
+}
+
+/// Mixes two opaque colours; `t` = 0 is `a`, `t` = 1 is `b`.
+pub(super) fn mix(a: u32, b: u32, t: f32) -> u32 {
+    let t = t.clamp(0., 1.);
+    let channel = |shift: u32| {
+        let from = ((a >> shift) & 0xff) as f32;
+        let to = ((b >> shift) & 0xff) as f32;
+        ((from + (to - from) * t).round() as u32).min(255)
+    };
+    0xff00_0000 | (channel(16) << 16) | (channel(8) << 8) | channel(0)
+}
+
+/// Whether `(x, y)` is inside `rect` (half-open on the right and bottom).
+pub(super) fn point_in(rect: Rect, x: i32, y: i32) -> bool {
+    x >= rect.x && x < rect.x + rect.w && y >= rect.y && y < rect.y + rect.h
+}
+
+/// A crisp box: outer border with an inner fill inset by one pixel.
+pub(super) fn boxed(r: &mut Renderer, rect: Rect, radius: i32, border: u32, fill: u32) {
+    round_rect(r, rect, radius, border);
+    if rect.w > 2 && rect.h > 2 {
+        round_rect(
+            r,
+            Rect::new(rect.x + 1, rect.y + 1, rect.w - 2, rect.h - 2),
+            (radius - 1).max(0),
+            fill,
+        );
+    }
+}
+
+/// A pill label with chosen border, fill and ink colours.
+pub(super) fn pill(
+    r: &mut Renderer,
+    x: i32,
+    y: i32,
+    text: &str,
+    border: u32,
+    fill: u32,
+    ink: u32,
+) -> Rect {
+    let (w, h) = tag_size(r, text, PILL);
+    let rect = Rect::new(x, y, w, h);
+    boxed(r, rect, h / 2, border, fill);
+    let em = r.ui_height() as f32;
+    let px = (em * 0.45).round() as i32;
+    let py = (em * 0.16).round() as i32;
+    r.text(x + 1 + px, y + 1 + py, text, ink, true);
+    rect
+}
+
+/// Shorten `text` with an ellipsis so that it fits in `max_w` logical pixels.
+pub(super) fn fit_text(r: &mut Renderer, text: &str, max_w: i32, ui: bool) -> String {
+    if max_w <= 0 || text.is_empty() {
+        return String::new();
+    }
+    if r.measure(text, ui) <= max_w {
+        return text.to_string();
+    }
+    let mut out = String::new();
+    for ch in text.chars() {
+        let mut candidate = out.clone();
+        candidate.push(ch);
+        candidate.push('…');
+        if r.measure(&candidate, ui) > max_w {
+            break;
+        }
+        out.push(ch);
+    }
+    out.push('…');
+    out
 }

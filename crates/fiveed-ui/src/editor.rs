@@ -2,6 +2,7 @@
 use super::*;
 
 /// Display and editing options, resolved from config and toggled by commands.
+#[derive(Default)]
 pub(super) struct ViewOptions {
     pub(super) numbers: bool,
     pub(super) highlight_line: bool,
@@ -17,6 +18,7 @@ pub(super) struct ViewOptions {
 }
 
 /// Pointer and drag gesture state for the current interaction.
+#[derive(Default)]
 pub(super) struct PointerState {
     pub(super) mouse_enabled: bool,
     pub(super) drag_anchor: Option<(usize, usize)>,
@@ -25,6 +27,7 @@ pub(super) struct PointerState {
 }
 
 /// Loose session/runtime state not owned by a subsystem.
+#[derive(Default)]
 pub(super) struct SessionState {
     pub(super) notepad: bool,
     pub(super) reload: bool,
@@ -139,7 +142,6 @@ impl Editor {
             cursors: Default::default(),
             view: ViewOptions {
                 numbers: cfg.flag("show_line_number_margins", true),
-                highlight_line: false,
                 highlight_scopes: cfg.flag("use_scope_highlight", true),
                 highlight_parens: cfg.flag("use_paren_helper", true),
                 virtual_whitespace: cfg.flag("enable_virtual_whitespace", false),
@@ -152,28 +154,22 @@ impl Editor {
                 indent_on_save: cfg.flag("automatically_indent_text_on_save", false),
                 tab: cfg.number("default_tab_width").unwrap_or(4).clamp(1, 64) as usize,
                 hints: cfg.flag("show_key_hints", true),
+                ..Default::default()
             },
             pointer: PointerState {
                 mouse_enabled: true,
-                drag_anchor: None,
-                divider_drag: None,
-                scroll_drag: None,
+                ..Default::default()
             },
             session: SessionState {
                 notepad: cfg.string("mode") == Some("notepad-like"),
                 reload: cfg.flag("reload_changed_files", true),
-                next_job: 0,
-                indexing: false,
                 extensions: cfg
                     .string("treat_as_code")
                     .unwrap_or(".cpp.c.h.hpp.cc")
                     .into(),
-                message: String::new(),
-                jumps: vec![],
-                jump_list: None,
-                fps: None,
                 rows: 20,
                 cols: 40,
+                ..Default::default()
             },
             quit: false,
             font_size: cfg.number("default_font_size").unwrap_or(13).clamp(6, 128),

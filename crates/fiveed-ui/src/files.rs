@@ -6,6 +6,7 @@ use std::fs;
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, PartialOrd, Ord)]
 pub(super) struct FileId(pub(super) u64);
 
+#[derive(Default)]
 pub(super) struct Files {
     pub(super) entries: Vec<File>,
     pub(super) slots: HashMap<FileId, usize>,
@@ -13,11 +14,7 @@ pub(super) struct Files {
 }
 impl Files {
     pub(super) fn new() -> Self {
-        Self {
-            entries: vec![],
-            slots: HashMap::new(),
-            next: 0,
-        }
+        Self::default()
     }
     pub(super) fn alloc(&mut self) -> FileId {
         let id = FileId(self.next);

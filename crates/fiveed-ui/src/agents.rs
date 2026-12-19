@@ -9,6 +9,7 @@ use std::{
 /// Each session is shown in at most one pane, as in the C++ editor where
 /// every agent buffer has its own view. `panes[i]` is the pane slot that
 /// shows `sessions[i]`, or `None` while the session runs out of sight.
+#[derive(Default)]
 pub(super) struct Agents {
     pub definitions: Vec<Agent>,
     sessions: Vec<Terminal>,
@@ -40,16 +41,9 @@ impl Agents {
     pub fn new(cfg: &Config) -> Self {
         Self {
             definitions: Agent::configured(cfg),
-            sessions: vec![],
-            panes: vec![],
             follow: cfg.flag("agent_follow_edits", false),
-            activity: None,
             open_touched: cfg.flag("agent_open_touched_files", false),
-            touched: vec![],
-            grid: vec![],
-            held: None,
-            mods: 0,
-            editor: 0,
+            ..Default::default()
         }
     }
     fn index(&self, pane: usize) -> Option<usize> {

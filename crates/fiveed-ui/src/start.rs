@@ -207,13 +207,6 @@ pub(super) fn parse_log(output: &str, repo: &str, now: u64) -> Vec<Commit> {
     commits
 }
 
-fn repo_name(path: &Path) -> String {
-    path.file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .filter(|name| !name.is_empty())
-        .unwrap_or_else(|| path.display().to_string())
-}
-
 /// Run `git log` in up to four of the most recent projects. Failures (not a
 /// repository, no git, missing path) just contribute no rows.
 pub(super) fn collect_commits(recents: &[Recent], now: u64) -> Vec<Commit> {
@@ -236,7 +229,7 @@ pub(super) fn collect_commits(recents: &[Recent], now: u64) -> Vec<Commit> {
             continue;
         }
         let text = String::from_utf8_lossy(&output.stdout);
-        let mut rows = parse_log(&text, &repo_name(&recent.path), now);
+        let mut rows = parse_log(&text, &path_name(&recent.path), now);
         // Only ref tips carry `%D` decorations; repeat the repository's current
         // branch on its older commits so the Branch column is not mostly empty.
         if let Some(branch) = rows
@@ -304,16 +297,11 @@ impl Editor {
     }
 }
 
-fn project_name(path: &Path) -> String {
+fn path_name(path: &Path) -> String {
     path.file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .filter(|name| !name.is_empty())
         .unwrap_or_else(|| path.display().to_string())
-}
-
-fn display_path(path: &Path, home: Option<&str>) -> String {
-    let text = path.to_string_lossy();
-    crate::deck::tilde(&text, home)
 }
 
 /// `Ctrl O`, `Alt G`, `Ctrl Shift K` for the action rows.
@@ -348,32 +336,6 @@ pub(super) fn chord_label(key: &str, mods: u8) -> String {
     parts.join(" ")
 }
 
-/// Truncate `text` to fit `max_w`, adding an ellipsis when cut.
-fn fit(r: &mut Renderer, text: &str, ui: bool, max_w: i32) -> String {
-    if max_w <= 0 || text.is_empty() {
-        return String::new();
-    }
-    if r.measure(text, ui) <= max_w {
-        return text.to_string();
-    }
-    let ell = "…";
-    let ell_w = r.measure(ell, ui);
-    if ell_w > max_w {
-        return String::new();
-    }
-    let mut out = String::new();
-    for c in text.chars() {
-        let mut trial = out.clone();
-        trial.push(c);
-        if r.measure(&trial, ui) + ell_w > max_w {
-            break;
-        }
-        out = trial;
-    }
-    out.push_str(ell);
-    out
-}
-
 fn row_height(r: &Renderer) -> i32 {
     (r.height.max(r.ui_height()) + 14).max(30)
 }
@@ -388,7 +350,7 @@ fn section_header(
     let ui_h = r.ui_height();
     let code_h = r.height;
     r.text(region.x, region.y, title, palette.ink, true);
-    let meta = fit(r, meta, false, (region.w / 2 - 8).max(0));
+    let meta = chrome::fit_text(r, meta, (region.w / 2 - 8).max(0), false);
     let meta_w = r.measure(&meta, false);
     if meta_w > 0 && meta_w + 16 < region.w {
         let y = region.y + (ui_h.saturating_sub(code_h)) / 2;
@@ -472,11 +434,11 @@ fn draw_projects(r: &mut Renderer, ctx: &ViewContext, region: Rect, palette: &Pa
     let rows_fit = ((region.y + region.h - body_y) / row_h).max(0) as usize;
     let recents = &ctx.start.recents;
     if recents.is_empty() {
-        let text = fit(
+        let text = chrome::fit_text(
             r,
             "No recent projects yet — open a file with Ctrl+O",
-            true,
             region.w,
+            true,
         );
         r.text(region.x + 2, body_y + 10, &text, palette.ink2, true);
         return;
@@ -502,7 +464,7 @@ fn draw_projects(r: &mut Renderer, ctx: &ViewContext, region: Rect, palette: &Pa
         chrome::round_rect(r, Rect::new(row.x + 13, dot_y, 6, 6), 3, palette.pop);
         let name_x = row.x + 27;
         let name_w = (region.w / 4).clamp(70, 140).min((region.w / 2).max(40));
-        let name = fit(r, &project_name(&recent.path), true, name_w);
+        let name = chrome::fit_text(r, &path_name(&recent.path), name_w, true);
         let y_ui = row.y + (row.h - ui_h) / 2;
         r.text(name_x, y_ui, &name, palette.ink, true);
         let age = relative_age(now, recent.opened);
@@ -512,8 +474,8 @@ fn draw_projects(r: &mut Renderer, ctx: &ViewContext, region: Rect, palette: &Pa
         let path_w = age_x - 10 - path_x;
         let y_code = row.y + (row.h - code_h) / 2;
         if path_w > 8 {
-            let shown = display_path(&recent.path, home.as_deref());
-            let shown = fit(r, &shown, false, path_w);
+            let shown = crate::deck::tilde(&recent.path.to_string_lossy(), home.as_deref());
+            let shown = chrome::fit_text(r, &shown, path_w, false);
             r.text(path_x, y_code, &shown, palette.comment, false);
         }
         r.text(age_x, y_code, &age, palette.comment, false);
@@ -554,7 +516,7 @@ fn draw_actions(r: &mut Renderer, ctx: &ViewContext, region: Rect, palette: &Pal
         } else {
             region.w - 16 - chord_w - 16
         };
-        let text = fit(r, label, true, label_w.max(0));
+        let text = chrome::fit_text(r, label, label_w.max(0), true);
         let y_ui = row.y + (row.h - ui_h) / 2;
         r.text(region.x + 8, y_ui, &text, palette.ink2, true);
         if !tokens.is_empty() && chord_w + 20 < region.w {
@@ -595,11 +557,11 @@ fn draw_commits(r: &mut Renderer, ctx: &ViewContext, region: Rect, palette: &Pal
     ];
     for (x, w, label) in heads {
         if w > 0 {
-            let text = fit(r, label, true, w);
+            let text = chrome::fit_text(r, label, w, true);
             r.text(x, hy, &text, palette.comment, true);
         }
     }
-    let age_label = fit(r, "Age", true, (age_w - 10).max(0));
+    let age_label = chrome::fit_text(r, "Age", (age_w - 10).max(0), true);
     let age_label_w = r.measure(&age_label, true);
     r.text(x5 - 10 - age_label_w, hy, &age_label, palette.comment, true);
     r.rect(
@@ -609,11 +571,11 @@ fn draw_commits(r: &mut Renderer, ctx: &ViewContext, region: Rect, palette: &Pal
     let rows_y = th_y + head_h;
     let commits = &ctx.start.commits;
     if commits.is_empty() {
-        let text = fit(
+        let text = chrome::fit_text(
             r,
             "No recent commits — open a project to see its history",
-            true,
             region.w,
+            true,
         );
         r.text(
             region.x + 12,
@@ -630,22 +592,22 @@ fn draw_commits(r: &mut Renderer, ctx: &ViewContext, region: Rect, palette: &Pal
         let y_code = row_y + (row_h - code_h) / 2;
         let y_ui = row_y + (row_h - ui_h) / 2;
         if hash_w > 12 {
-            let hash = fit(r, &commit.hash, false, hash_w - 12);
+            let hash = chrome::fit_text(r, &commit.hash, hash_w - 12, false);
             r.text(x0 + 12, y_code, &hash, palette.preproc, false);
         }
         if branch_w > 12 {
-            let branch = fit(r, &commit.branch, false, branch_w - 12);
+            let branch = chrome::fit_text(r, &commit.branch, branch_w - 12, false);
             r.text(x1 + 10, y_code, &branch, palette.accent, false);
         }
         if summary_w > 12 {
-            let summary = fit(r, &commit.summary, true, summary_w - 12);
+            let summary = chrome::fit_text(r, &commit.summary, summary_w - 12, true);
             r.text(x2 + 10, y_ui, &summary, palette.ink2, true);
         }
         if repo_w > 12 {
-            let repo = fit(r, &commit.repo, false, repo_w - 12);
+            let repo = chrome::fit_text(r, &commit.repo, repo_w - 12, false);
             r.text(x3 + 10, y_code, &repo, palette.comment, false);
         }
-        let age = fit(r, &commit.age, false, (age_w - 10).max(0));
+        let age = chrome::fit_text(r, &commit.age, (age_w - 10).max(0), false);
         let age_w_px = r.measure(&age, false);
         r.text(x5 - 10 - age_w_px, y_code, &age, palette.comment, false);
         if i + 1 < rows_fit && i + 1 < commits.len() {
@@ -706,11 +668,11 @@ pub(super) fn draw(ctx: &ViewContext, r: &mut Renderer, area: Rect, palette: &Pa
         true,
     );
     let sub_y = top + hero_h + 8;
-    let subtitle = fit(
+    let subtitle = chrome::fit_text(
         r,
         "Keyboard-driven code editor with split panels, built-in git, and agent panes.",
-        true,
         inner_w,
+        true,
     );
     r.text(inner_x, sub_y, &subtitle, palette.ink2, true);
     let columns_y = sub_y + ui_h + 26;

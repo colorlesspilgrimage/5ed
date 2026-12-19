@@ -17,6 +17,7 @@ enum Loading {
     Files(String, Task<Vec<Row>>),
     Message(String, Task<String>),
 }
+#[derive(Default)]
 pub(super) struct History {
     pub(super) graph: bool,
     /// Commits marked with C, in marking order.
@@ -28,9 +29,7 @@ impl History {
     pub(super) fn new(graph: bool) -> Self {
         Self {
             graph,
-            marked: vec![],
-            drill: None,
-            loading: None,
+            ..Default::default()
         }
     }
     pub(super) fn busy(&self) -> bool {

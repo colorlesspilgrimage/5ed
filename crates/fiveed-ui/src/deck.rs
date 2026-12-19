@@ -214,33 +214,6 @@ fn right_text(
     }
 }
 
-/// A pill tag with separate border, fill and ink colours (radius = height / 2).
-fn outline_pill(
-    r: &mut Renderer,
-    x: i32,
-    y: i32,
-    text: &str,
-    border: u32,
-    inside: u32,
-    ink: u32,
-) -> Rect {
-    let (w, h) = chrome::tag_size(r, text, chrome::PILL);
-    let rect = Rect::new(x, y, w, h);
-    let radius = h / 2;
-    chrome::round_rect(r, rect, radius, border);
-    chrome::round_rect(
-        r,
-        Rect::new(x + 1, y + 1, w - 2, h - 2),
-        (radius - 1).max(0),
-        inside,
-    );
-    let em = r.ui_height() as f32;
-    let pad_x = (em * 0.45).round() as i32;
-    let pad_y = (em * 0.16).round() as i32;
-    r.text(x + 1 + pad_x, y + 1 + pad_y, text, ink, true);
-    rect
-}
-
 /// The vertical centre for a pill of `text` in `bar`, and the pill height.
 fn pill_center(r: &mut Renderer, bar: Rect, text: &str) -> (i32, i32) {
     let (_, h) = chrome::tag_size(r, text, chrome::PILL);
@@ -463,7 +436,7 @@ impl ViewContext<'_> {
         let dir = tilde(&dir, home());
 
         let name_y = pill_center(r, bar, &name).0;
-        let name_rect = outline_pill(
+        let name_rect = chrome::pill(
             r,
             x,
             name_y,
@@ -621,7 +594,7 @@ impl ViewContext<'_> {
                     chrome::FILLED | chrome::PILL,
                 )
             } else {
-                outline_pill(r, x, tag_y, &label, palette.hover, panel, palette.ink2)
+                chrome::pill(r, x, tag_y, &label, palette.hover, panel, palette.ink2)
             };
             x = pill.x + pill.w + gap;
             if let Some(mood) = mood
@@ -662,7 +635,7 @@ impl ViewContext<'_> {
                 let pill_x = end + 6;
                 if pill_x + mod_pill.0 <= right {
                     let (mod_y, _) = pill_center(r, bar, "MOD");
-                    outline_pill(
+                    chrome::pill(
                         r,
                         pill_x,
                         mod_y,

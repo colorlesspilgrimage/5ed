@@ -41,14 +41,7 @@ impl Editor {
     }
 
     pub(super) fn key_command(&self, key: &str, mods: u8) -> Option<Command> {
-        let map = if self.agent_focused() {
-            "keys_agent"
-        } else if self.file().code {
-            "keys_code"
-        } else {
-            "keys_file"
-        };
-        self.bindings.resolve(map, key, mods)
+        self.bindings.resolve(self.key_map(), key, mods)
     }
 
     pub fn input(&mut self, key: &str, mods: u8, text: Option<&str>) {
