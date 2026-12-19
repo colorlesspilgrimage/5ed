@@ -58,12 +58,7 @@ pub use window_chrome::WindowChrome;
 /// Replace control characters in text that came from an untrusted source
 /// (file names, commit subjects, paths) before it is drawn in the UI.
 pub(crate) fn clean_controls(s: &str) -> String {
-    if !s.chars().any(char::is_control) {
-        return s.to_owned();
-    }
-    s.chars()
-        .map(|c| if c.is_control() { '\u{fffd}' } else { c })
-        .collect()
+    fiveed_git::clean(s)
 }
 
 /// Sanitize and bound a display string from untrusted input.

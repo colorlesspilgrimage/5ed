@@ -23,38 +23,32 @@ fn working_dir() -> &'static Path {
 pub(super) fn file_kind(path: &std::path::Path) -> Option<String> {
     let name = path.file_name()?.to_str()?;
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
-    let kinds = [
-        ("cpp", "C++"),
-        ("cc", "C++"),
-        ("cxx", "C++"),
-        ("hpp", "C++"),
-        ("hh", "C++"),
-        ("hxx", "C++"),
-        ("h", "C/C++"),
-        ("c", "C"),
-        ("py", "Python"),
-        ("rs", "Rust"),
-        ("go", "Go"),
-        ("js", "JavaScript"),
-        ("ts", "TypeScript"),
-        ("java", "Java"),
-        ("cs", "C#"),
-        ("sh", "Shell"),
-        ("md", "Markdown"),
-        ("txt", "Text"),
-        ("json", "JSON"),
-        ("toml", "TOML"),
-        ("yml", "YAML"),
-        ("yaml", "YAML"),
-        ("html", "HTML"),
-        ("css", "CSS"),
-        ("glsl", "GLSL"),
-        ("frag", "GLSL"),
-        ("vert", "GLSL"),
-        ("5ed", "5ed config"),
-        ("cmake", "CMake"),
-    ];
-    if let Some((_, label)) = kinds.iter().find(|(e, _)| e.eq_ignore_ascii_case(ext)) {
+    let lower = ext.to_ascii_lowercase();
+    let label = match lower.as_str() {
+        "cpp" | "cc" | "cxx" | "hpp" | "hh" | "hxx" => Some("C++"),
+        "h" => Some("C/C++"),
+        "c" => Some("C"),
+        "py" => Some("Python"),
+        "rs" => Some("Rust"),
+        "go" => Some("Go"),
+        "js" => Some("JavaScript"),
+        "ts" => Some("TypeScript"),
+        "java" => Some("Java"),
+        "cs" => Some("C#"),
+        "sh" => Some("Shell"),
+        "md" => Some("Markdown"),
+        "txt" => Some("Text"),
+        "json" => Some("JSON"),
+        "toml" => Some("TOML"),
+        "yml" | "yaml" => Some("YAML"),
+        "html" => Some("HTML"),
+        "css" => Some("CSS"),
+        "glsl" | "frag" | "vert" => Some("GLSL"),
+        "5ed" => Some("5ed config"),
+        "cmake" => Some("CMake"),
+        _ => None,
+    };
+    if let Some(label) = label {
         return Some(label.to_string());
     }
     match name {
@@ -238,17 +232,11 @@ fn spill(
     let dot_w = if dot { 10 } else { 0 };
     let w = 9 + dot_w + text_w + 9;
     let y = bar.y + (bar.h - h) / 2;
-    let radius = h / 2;
-    chrome::round_rect(
+    chrome::boxed(
         r,
         Rect::new(x, y, w, h),
-        radius,
+        h / 2,
         chrome::alpha(tint, border_alpha),
-    );
-    chrome::round_rect(
-        r,
-        Rect::new(x + 1, y + 1, w - 2, h - 2),
-        (radius - 1).max(0),
         chrome::alpha(tint, fill_alpha),
     );
     if dot {
@@ -307,12 +295,9 @@ fn mood_width(r: &mut Renderer, label: &str, kind: Mood) -> i32 {
 fn status_dot(r: &mut Renderer, bar: Rect, x: i32, active: bool, palette: &Palette) -> i32 {
     let cy = bar.y + bar.h / 2;
     if active {
-        chrome::round_rect(
-            r,
-            Rect::new(x - 3, cy - 7, 14, 14),
-            7,
-            chrome::alpha(palette.pop, 0.18),
-        );
+        let halo = Rect::new(x - 3, cy - 7, 14, 14);
+        let tint = chrome::alpha(palette.pop, 0.18);
+        chrome::round_rect(r, halo, 7, tint);
         chrome::round_rect(r, Rect::new(x, cy - 4, 8, 8), 4, palette.pop);
     } else {
         chrome::round_rect(r, Rect::new(x, cy - 4, 8, 8), 4, palette.comment);
@@ -384,10 +369,8 @@ impl ViewContext<'_> {
         // Ground-coloured title strip with a hairline along its bottom edge.
         r.rect(strip, palette.back);
         let bar = Rect::new(strip.x, strip.y, strip.w, (strip.h - 1).max(0));
-        r.rect(
-            Rect::new(strip.x, strip.y + strip.h - 1, strip.w, 1),
-            palette.margin,
-        );
+        let bottom = Rect::new(strip.x, strip.y + strip.h - 1, strip.w, 1);
+        r.rect(bottom, palette.margin);
         let pad = 14;
         let gap = 10;
         let line = r.ui_height();
@@ -409,15 +392,7 @@ impl ViewContext<'_> {
 
         // Left: filled mint 5ED pill, outlined project pill, micro path/branch/counts.
         let (tag_y, _) = pill_center(r, bar, "5ED");
-        let logo = chrome::tag(
-            r,
-            bar.x + pad,
-            tag_y,
-            "5ED",
-            palette.pop,
-            chrome::ON_MINT,
-            chrome::FILLED | chrome::PILL,
-        );
+        let logo = chrome::logo(r, bar.x + pad, tag_y, palette.pop);
         let mut x = logo.x + logo.w + gap;
 
         let (dir, name) = match &self.build.project {
@@ -488,15 +463,9 @@ impl ViewContext<'_> {
         if !self.framed() {
             r.rect(bar, panel);
         }
-        r.rect(
-            Rect::new(
-                bar.x,
-                bar.y + bar.h - metrics::HAIRLINE_H,
-                bar.w,
-                metrics::HAIRLINE_H,
-            ),
-            palette.margin,
-        );
+        let y = bar.y + bar.h - metrics::HAIRLINE_H;
+        let line = Rect::new(bar.x, y, bar.w, metrics::HAIRLINE_H);
+        r.rect(line, palette.margin);
         let saved = r.clip;
         r.clip = bar.intersect(saved);
 
@@ -645,12 +614,8 @@ impl ViewContext<'_> {
                         palette.accent,
                     );
                 } else if right - end >= 8 {
-                    chrome::round_rect(
-                        r,
-                        Rect::new(right - 7, bar.y + (bar.h - 6) / 2, 6, 6),
-                        3,
-                        palette.accent,
-                    );
+                    let dot = Rect::new(right - 7, bar.y + (bar.h - 6) / 2, 6, 6);
+                    chrome::round_rect(r, dot, 3, palette.accent);
                 }
             }
         }
@@ -676,10 +641,8 @@ impl ViewContext<'_> {
         if !self.framed() {
             r.rect(bar, palette.panel);
         }
-        r.rect(
-            Rect::new(bar.x, bar.y, bar.w, metrics::HAIRLINE_H),
-            palette.margin,
-        );
+        let top = Rect::new(bar.x, bar.y, bar.w, metrics::HAIRLINE_H);
+        r.rect(top, palette.margin);
         let saved = r.clip;
         r.clip = bar.intersect(saved);
         let pad = self.inset();

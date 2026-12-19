@@ -258,14 +258,9 @@ impl Editor {
             }
             None => self.files.push(output),
         };
-        let map = if self.file().code {
-            "keys_code"
-        } else {
-            "keys_file"
-        };
         let again = self
             .bindings
-            .key_for(map, BuildInBuildPanel)
+            .key_for(self.file_key_map(), BuildInBuildPanel)
             .map(|(key, mods)| crate::chrome::keycap(&key, mods))
             .unwrap_or_default();
         self.build.job = Some(job);

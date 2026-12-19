@@ -1,8 +1,7 @@
 //! Keys of the Branches, Remotes, Tags and Worktrees lists, the push
 //! questions, and moving the panel between worktrees, submodules and the
 //! superproject.
-use super::{Key, Panel, Question, files_tab};
-use fiveed_config::SHIFT;
+use super::{Key, Panel, Question, files_tab, shift_only};
 use fiveed_git::{Action, Item, ListKind, refs::RefAction};
 use std::{ffi::OsString, path::PathBuf};
 
@@ -12,10 +11,9 @@ fn refs(a: RefAction) -> Action {
 
 impl Panel {
     pub(super) fn branches_key(&mut self, key: &str, mods: u8, item: Option<Item>) -> Key {
-        if mods & !SHIFT != 0 {
+        let Some(shift) = shift_only(mods) else {
             return Key::Unhandled;
-        }
-        let shift = mods & SHIFT != 0;
+        };
         let space = matches!(key, "Space" | " ");
         match (key, item) {
             // Branches

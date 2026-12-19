@@ -1,6 +1,6 @@
 //! Keys of the Commits list, the files of a commit (Enter) and the history
 //! state that outlives a refresh (marked commits, the reword message load).
-use super::{Choice, Key, List, Panel, Prompt, Question};
+use super::{Choice, Key, List, Panel, Prompt, Question, shift_only};
 use fiveed_config::{CONTROL, SHIFT};
 use fiveed_git::{
     Action, Item, ListKind, Row, Task,
@@ -259,10 +259,9 @@ impl Panel {
             self.move_commit(key == "K");
             return Key::Done;
         }
-        if mods & !SHIFT != 0 {
+        let Some(shift) = shift_only(mods) else {
             return Key::Unhandled;
-        }
-        let shift = mods & SHIFT != 0;
+        };
         let Some(Item::Commit(c)) = item else {
             return Key::Unhandled;
         };

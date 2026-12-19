@@ -13,9 +13,6 @@ pub(super) struct Files {
     pub(super) next: u64,
 }
 impl Files {
-    pub(super) fn new() -> Self {
-        Self::default()
-    }
     pub(super) fn alloc(&mut self) -> FileId {
         let id = FileId(self.next);
         self.next += 1;

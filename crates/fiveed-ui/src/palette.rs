@@ -59,6 +59,15 @@ fn color(theme: &Config, key: &str, slot: usize, default: u32) -> u32 {
     theme.color(key, slot).unwrap_or(default)
 }
 
+/// A `style_*` setting, with the build config as fallback, clamped to `max`.
+fn style(theme: &Config, build: &Config, name: &str, default: u32, max: u32) -> u32 {
+    theme
+        .number(&format!("style_{name}"))
+        .or_else(|| build.number(name))
+        .unwrap_or(default)
+        .min(max)
+}
+
 /// Resolve a cycling theme colour (a scalar, named reference or list) for every slot.
 fn cycle(theme: &Config, key: &str) -> Vec<Option<u32>> {
     let len = match theme.get(key) {

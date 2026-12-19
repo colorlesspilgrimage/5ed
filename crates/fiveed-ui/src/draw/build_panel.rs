@@ -53,12 +53,9 @@ pub(super) fn draw(
             let rad = metrics::PANE_RADIUS.min(card.w.min(card.h) / 2).max(0);
             r.clip = card.intersect(screen);
             r.rect(card, palette.panel);
-            let inner = Rect::new(
-                card.x + 1,
-                card.y + 1,
-                (card.w - 2).max(0),
-                (card.h - 2).max(0),
-            );
+            let iw = (card.w - 2).max(0);
+            let ih = (card.h - 2).max(0);
+            let inner = Rect::new(card.x + 1, card.y + 1, iw, ih);
             r.clip = inner.intersect(screen);
             draw_verdict(ctx, r, card, palette);
             draw_output(ctx, r, id, card, palette);
@@ -72,17 +69,13 @@ pub(super) fn draw(
             let span_h = card.h - 2 * rad;
             if span_w > 0 {
                 r.rect(Rect::new(card.x + rad, card.y, span_w, 1), edge);
-                r.rect(
-                    Rect::new(card.x + rad, card.y + card.h - 1, span_w, 1),
-                    edge,
-                );
+                let bottom = Rect::new(card.x + rad, card.y + card.h - 1, span_w, 1);
+                r.rect(bottom, edge);
             }
             if span_h > 0 {
                 r.rect(Rect::new(card.x, card.y + rad, 1, span_h), edge);
-                r.rect(
-                    Rect::new(card.x + card.w - 1, card.y + rad, 1, span_h),
-                    edge,
-                );
+                let right = Rect::new(card.x + card.w - 1, card.y + rad, 1, span_h);
+                r.rect(right, edge);
             }
         } else {
             let b = &file.doc.buffer;
@@ -93,25 +86,17 @@ pub(super) fn draw(
                 "RUNNING" => accent,
                 _ => 0xffff7c78,
             };
-            r.text(
-                metrics::BUILD_PAD_X,
-                top + metrics::STATUS_TEXT_Y,
-                &format!("{}    {}", file.label, ctx.build.status),
-                color,
-                true,
-            );
+            let status = format!("{}    {}", file.label, ctx.build.status);
+            let text_y = top + metrics::STATUS_TEXT_Y;
+            r.text(metrics::BUILD_PAD_X, text_y, &status, color, true);
             let rows = ((build_height - metrics::BUILD_BODY_Y) / r.height).max(1) as usize;
             let end =
                 b.line_count() - usize::from(b.byte(b.len().saturating_sub(1)) == Some(b'\n'));
             for (i, row) in (end.saturating_sub(rows)..end).enumerate() {
                 let bytes = b.slice(b.line(row));
-                r.text(
-                    metrics::BUILD_PAD_X,
-                    top + metrics::BUILD_BODY_Y + i as i32 * r.height,
-                    &String::from_utf8_lossy(&bytes),
-                    ink,
-                    false,
-                );
+                let text = String::from_utf8_lossy(&bytes);
+                let y = top + metrics::BUILD_BODY_Y + i as i32 * r.height;
+                r.text(metrics::BUILD_PAD_X, y, &text, ink, false);
             }
         }
         r.clip = screen;
@@ -123,10 +108,8 @@ pub(super) fn draw(
 fn draw_verdict(ctx: &ViewContext, r: &mut Renderer, card: Rect, palette: &Palette) {
     let mood = verdict_mood(&ctx.build.status);
     let color = verdict_color(mood, palette);
-    r.rect(
-        Rect::new(card.x, card.y, card.w, VERDICT_H),
-        chrome::alpha(color, 0.05),
-    );
+    let verdict = Rect::new(card.x, card.y, card.w, VERDICT_H);
+    r.rect(verdict, chrome::alpha(color, 0.05));
     let line = r.ui_height();
     let pill_h = 28.max(line + 8);
     let pill_y = card.y + (VERDICT_H - pill_h) / 2;
@@ -141,13 +124,8 @@ fn draw_verdict(ctx: &ViewContext, r: &mut Renderer, card: Rect, palette: &Palet
     let ty = card.y + (VERDICT_H - line) / 2;
     let (errors, warnings) = ctx.build_counts();
     let counts = counts_text(errors, warnings, None);
-    let end = r.text(
-        card.x + VERDICT_PAD_X + pill_w + VERDICT_GAP,
-        ty,
-        &counts,
-        palette.ink,
-        true,
-    );
+    let text_x = card.x + VERDICT_PAD_X + pill_w + VERDICT_GAP;
+    let end = r.text(text_x, ty, &counts, palette.ink, true);
     if let Some(code) = ctx.build_exit() {
         r.text(end, ty, &format!(" · exit {code}"), palette.ink2, true);
     }
@@ -168,10 +146,8 @@ fn draw_verdict(ctx: &ViewContext, r: &mut Renderer, card: Rect, palette: &Palet
         );
         r.text(cap.x + cap.w + KEYCAP_GAP, ty, label, palette.pop, true);
     }
-    r.rect(
-        Rect::new(card.x, card.y + VERDICT_H - 2, card.w, 2),
-        chrome::alpha(color, 0.55),
-    );
+    let rule = Rect::new(card.x, card.y + VERDICT_H - 2, card.w, 2);
+    r.rect(rule, chrome::alpha(color, 0.55));
 }
 
 fn draw_output(ctx: &ViewContext, r: &mut Renderer, id: FileId, card: Rect, palette: &Palette) {

@@ -20,45 +20,27 @@ pub(super) fn draw_title(
         ctx.draw_title_strip(r, Rect::new(0, 0, w, metrics::TITLE_STRIP_H), palette);
     } else {
         r.rect(Rect::new(0, 0, w, metrics::TITLE_STRIP_H), bar);
-        r.text(
-            metrics::TITLE_LOGO_X,
-            metrics::TITLE_TEXT_Y,
-            "5ED",
-            accent,
-            false,
-        );
+        let ty = metrics::TITLE_TEXT_Y;
+        r.text(metrics::TITLE_LOGO_X, ty, "5ED", accent, false);
         let heading = ctx
             .build
             .project
             .as_ref()
             .map_or("WORKSPACE", |p| p.name.as_str());
-        r.text(
-            metrics::TITLE_HEADING_X,
-            metrics::TITLE_TEXT_Y,
-            &format!("|   RUST   /   {heading}"),
-            ink,
-            true,
+        let title = format!("|   RUST   /   {heading}");
+        let hx = metrics::TITLE_HEADING_X;
+        r.text(hx, ty, &title, ink, true);
+        let counts = format!(
+            "{} PANELS   ·   {} FILES",
+            ctx.panes.len(),
+            ctx.files.iter().filter(|f| f.doc.path().is_some()).count()
         );
-        r.text(
-            w - metrics::TITLE_COUNTS_OFFSET,
-            metrics::TITLE_TEXT_Y,
-            &format!(
-                "{} PANELS   ·   {} FILES",
-                ctx.panes.len(),
-                ctx.files.iter().filter(|f| f.doc.path().is_some()).count()
-            ),
-            pop,
-            true,
-        );
+        r.text(w - metrics::TITLE_COUNTS_OFFSET, ty, &counts, pop, true);
     }
     if let Some(meter) = &mut ctx.session.fps {
-        r.text(
-            w - metrics::TITLE_FPS_OFFSET,
-            metrics::TITLE_TEXT_Y,
-            &meter.update(),
-            accent,
-            true,
-        );
+        let fps = meter.update();
+        let fx = w - metrics::TITLE_FPS_OFFSET;
+        r.text(fx, metrics::TITLE_TEXT_Y, &fps, accent, true);
     }
 }
 
@@ -95,15 +77,12 @@ pub(super) fn draw_deck_bars(
             }
             let activity = ctx.agents.activity.as_ref().filter(|_| Some(i) == follow);
             let dirty = ctx.files[ctx.panes[i].file].doc.buffer.is_dirty();
+            let y = area.y + area.h - metrics::STATUS_BAR_H;
+            let bar = Rect::new(area.x, y, area.w, metrics::STATUS_BAR_H);
             ctx.draw_status_bar(
                 r,
                 i,
-                Rect::new(
-                    area.x,
-                    area.y + area.h - metrics::STATUS_BAR_H,
-                    area.w,
-                    metrics::STATUS_BAR_H,
-                ),
+                bar,
                 active,
                 activity.map(|(name, _)| name.as_str()),
                 position,
@@ -127,22 +106,16 @@ fn draw_notepad_strip(ctx: &ViewContext, r: &mut Renderer, area: Rect, palette: 
     let saved = r.clip;
     r.clip = strip.intersect(saved);
     r.rect(strip, chrome::alpha(palette.keyword, 0.05));
-    r.rect(
-        Rect::new(strip.x, strip.y, strip.w, metrics::HAIRLINE_H),
-        palette.margin,
-    );
+    let top = Rect::new(strip.x, strip.y, strip.w, metrics::HAIRLINE_H);
+    r.rect(top, palette.margin);
     let pad = ctx.style(
         "bar_text_inset",
         metrics::BAR_TEXT_INSET_DEFAULT,
         metrics::TEXT_INSET_MAX,
     ) as i32;
     let cy = strip.y + strip.h / 2;
-    chrome::round_rect(
-        r,
-        Rect::new(strip.x + pad, cy - 4, 8, 8),
-        4,
-        palette.keyword,
-    );
+    let dot = Rect::new(strip.x + pad, cy - 4, 8, 8);
+    chrome::round_rect(r, dot, 4, palette.keyword);
     let x = strip.x + pad + 8 + 8;
     let avail = (strip.x + strip.w - pad - x).max(0);
     let text = crate::deck::notepad_explainer(avail, |s| r.measure(s, true));
@@ -190,13 +163,8 @@ pub(super) fn draw_footer(
     if prompt {
         editor.draw_menus(r, palette);
     } else if !editor.session.message.is_empty() {
-        r.text(
-            10,
-            footer + metrics::HINT_TEXT_Y,
-            &editor.session.message,
-            accent,
-            false,
-        );
+        let y = footer + metrics::HINT_TEXT_Y;
+        r.text(10, y, &editor.session.message, accent, false);
     } else if editor.view.hints && !deck {
         let mut x = 10;
         let hints = if editor.agent_focused() {
@@ -218,10 +186,8 @@ pub(super) fn draw_footer(
         };
         for (keys, label) in hints {
             let end = r.text(x + 6, footer + metrics::HINT_TEXT_Y, keys, accent, true);
-            r.rect(
-                Rect::new(x, footer + metrics::HINT_UNDERLINE_Y, end - x + 6, 1),
-                dim,
-            );
+            let underline = Rect::new(x, footer + metrics::HINT_UNDERLINE_Y, end - x + 6, 1);
+            r.rect(underline, dim);
             x = r.text(end + 12, footer + metrics::HINT_TEXT_Y, label, ink, true) + 20;
         }
     }

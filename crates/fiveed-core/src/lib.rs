@@ -363,63 +363,63 @@ impl Buffer {
         if from == self.state {
             return Some(vec![]);
         }
+        let (path, redo) = match self.chain_from(&self.undo, from, true) {
+            Ok(Some(p)) => (p, false),
+            Err(()) => return None,
+            Ok(None) => match self.chain_from(&self.redo, from, false) {
+                Ok(Some(p)) => (p, true),
+                _ => return None,
+            },
+        };
+        let changes: Vec<&Change> = if redo {
+            path.iter().rev().flat_map(|s| s.iter().rev()).collect()
+        } else {
+            path.iter().rev().flat_map(|s| s.iter()).collect()
+        };
+        Some(
+            changes
+                .into_iter()
+                .map(|c| {
+                    let (old, new) = if redo {
+                        (c.new.clone(), c.old.clone())
+                    } else {
+                        (c.old.clone(), c.new.clone())
+                    };
+                    AppliedChange { at: c.at, old, new }
+                })
+                .collect(),
+        )
+    }
+    /// Walk `entries` from the current state back to `from`, collecting only
+    /// text changes. `Err` is a broken link or non-text step, `Ok(None)` the
+    /// end of the chain without reaching `from`.
+    fn chain_from<'a>(
+        &'a self,
+        entries: &'a [Transaction],
+        from: u64,
+        undo: bool,
+    ) -> Result<Option<Vec<&'a [Change]>>, ()> {
         let mut state = self.state;
-        let mut undo_path: Vec<&[Change]> = vec![];
-        for t in self.undo.iter().rev() {
-            if t.after != state {
-                return None;
+        let mut path: Vec<&[Change]> = vec![];
+        for t in entries.iter().rev() {
+            let (near, far) = if undo {
+                (t.after, t.before)
+            } else {
+                (t.before, t.after)
+            };
+            if near != state {
+                return Err(());
             }
             let Operation::Text(changes) = &t.operation else {
-                return None;
+                return Err(());
             };
-            undo_path.push(changes.as_slice());
-            state = t.before;
+            path.push(changes.as_slice());
+            state = far;
             if state == from {
-                break;
+                return Ok(Some(path));
             }
         }
-        if state == from {
-            let mut out = Vec::new();
-            for changes in undo_path.iter().rev() {
-                for c in changes.iter() {
-                    out.push(AppliedChange {
-                        at: c.at,
-                        old: c.old.clone(),
-                        new: c.new.clone(),
-                    });
-                }
-            }
-            return Some(out);
-        }
-        let mut state = self.state;
-        let mut redo_path: Vec<&[Change]> = vec![];
-        for t in self.redo.iter().rev() {
-            if t.before != state {
-                return None;
-            }
-            let Operation::Text(changes) = &t.operation else {
-                return None;
-            };
-            redo_path.push(changes.as_slice());
-            state = t.after;
-            if state == from {
-                break;
-            }
-        }
-        if state == from {
-            let mut out = Vec::new();
-            for changes in redo_path.iter().rev() {
-                for c in changes.iter().rev() {
-                    out.push(AppliedChange {
-                        at: c.at,
-                        old: c.new.clone(),
-                        new: c.old.clone(),
-                    });
-                }
-            }
-            return Some(out);
-        }
-        None
+        Ok(None)
     }
     pub fn history_group(&self, redo: bool) -> Option<EditGroup> {
         Some(
