@@ -124,6 +124,10 @@ impl Editor {
     pub fn running_agent(&self) -> bool {
         self.replay.is_some() || self.agents.sessions.iter().any(|s| s.status.is_none())
     }
+    /// Whether the last `poll_agents` read output from a terminal session.
+    pub fn agent_flowed(&self) -> bool {
+        self.session.agent_flowed
+    }
     pub fn poll_agents(&mut self) -> bool {
         self.note_editor();
         let mut changed = false;
@@ -146,12 +150,17 @@ impl Editor {
             .filter(|t| t.status.is_none())
             .count();
         let budget = Duration::from_millis(6) / running.max(1) as u32;
+        let mut flowed = false;
         for (term, pane) in self.agents.sessions.iter_mut().zip(&self.agents.panes) {
-            match term.poll_for(budget) {
-                Ok(dirty) => changed |= dirty && pane.is_some(),
+            match term.poll_read(budget) {
+                Ok((dirty, bytes)) => {
+                    changed |= dirty && pane.is_some();
+                    flowed |= bytes != 0;
+                }
                 Err(e) => self.session.message = e.to_string(),
             }
         }
+        self.session.agent_flowed = flowed;
         changed |= self.open_touched();
         if self
             .agents

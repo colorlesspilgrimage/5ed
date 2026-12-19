@@ -327,7 +327,7 @@ fn digest(h: &mut u64, src: &[u8], seed: u64) {
     let mut left = rng.chunk();
     while let Some(token) = lexer.next() {
         tokens.push(token);
-        if token.kind == Kind::Eof {
+        if token.kind() == Kind::Eof {
             break;
         }
         left -= 1;
@@ -341,11 +341,11 @@ fn digest(h: &mut u64, src: &[u8], seed: u64) {
         feed(h, &tokens.len().to_le_bytes());
         for t in &tokens {
             for n in [
-                t.at,
-                t.end - t.at,
-                t.kind.category() as usize,
-                t.preprocessor as usize,
-                t.kind as usize,
+                t.at(),
+                t.end() - t.at(),
+                t.kind().category() as usize,
+                t.preprocessor() as usize,
+                t.kind() as usize,
                 0,
             ] {
                 feed(h, &n.to_le_bytes());

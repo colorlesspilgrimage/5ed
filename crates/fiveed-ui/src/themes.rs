@@ -52,6 +52,8 @@ pub(super) struct Themes {
     watched: Option<(PathBuf, [Stamp; 3])>,
     shaders: Option<[Option<String>; 2]>,
     animated: bool,
+    /// The resolved palette of `theme`, rebuilt when a theme activates.
+    pub palette: Option<crate::palette::Palette>,
 }
 impl Themes {
     pub fn choices<'a>(
@@ -142,6 +144,7 @@ impl Editor {
         self.themes.watched = Some((path.clone(), stamps(&path)));
         self.themes.current = name.clone();
         self.themes.entries.insert(name, (path, cfg.clone()));
+        self.themes.palette = Some(crate::palette::Palette::resolve(&cfg));
         self.theme = cfg;
     }
     pub(super) fn refresh_theme(&mut self) -> bool {

@@ -49,6 +49,10 @@ struct App {
     poll_at: Instant,
     index_at: Instant,
     animate_at: Instant,
+    /// Earliest time the next coalesced streaming redraw may be requested.
+    frame_at: Instant,
+    /// A redraw was deferred by the streaming throttle.
+    redraw_pending: bool,
     last_input: Instant,
     focused: bool,
     /// Keyboard focus as the compositor reported it, for the title bar. Unlike `focused`
@@ -150,25 +154,51 @@ impl ApplicationHandler for App {
         let now = Instant::now();
         let changed = if now >= self.poll_at {
             self.poll_at = now + Duration::from_millis(250);
-            self.index_at = now + Duration::from_millis(8);
-            self.editor.poll()
+            let changed = self.editor.poll();
+            self.index_at = Instant::now() + self.editor.index_wake();
+            changed
         } else if self.editor.indexing() && now >= self.index_at {
-            self.index_at = now + Duration::from_millis(8);
-            self.editor.poll_index()
+            let changed = self.editor.poll_index();
+            self.index_at = Instant::now() + self.editor.index_wake();
+            changed
         } else {
             false
         };
-        if (changed | self.editor.poll_build() | self.editor.poll_agents() | self.editor.poll_git())
+        let dirty =
+            changed | self.editor.poll_build() | self.editor.poll_agents() | self.editor.poll_git();
+        let flowed = self.editor.agent_flowed();
+        let streaming = flowed && self.editor.running_agent();
+        let now = Instant::now();
+        if dirty {
+            self.redraw_pending = true;
+        }
+        // While terminal output streams, the parser keeps draining the pty and
+        // redraws are coalesced to a bounded rate instead of one per poll.
+        if self.redraw_pending
+            && (!streaming || now >= self.frame_at)
             && let Some(f) = &self.frame
         {
-            f.display.window().request_redraw()
+            f.display.window().request_redraw();
+            self.redraw_pending = false;
+            self.frame_at = now + Duration::from_millis(33);
         }
-        let mut deadline =
-            if self.editor.building() || self.editor.running_agent() || self.editor.git_busy() {
-                self.poll_at.min(Instant::now() + Duration::from_millis(16))
+        let mut deadline = if self.editor.building() || self.editor.git_busy() {
+            self.poll_at.min(now + Duration::from_millis(16))
+        } else if self.editor.running_agent() {
+            if flowed {
+                // Output is arriving: keep draining now instead of waiting for
+                // the next frame tick. The event loop dispatches pending input
+                // between polls.
+                now
             } else {
-                self.poll_at
-            };
+                self.poll_at.min(now + Duration::from_millis(16))
+            }
+        } else {
+            self.poll_at
+        };
+        if self.redraw_pending {
+            deadline = deadline.min(self.frame_at);
+        }
         if self.editor.indexing() {
             deadline = deadline.min(self.index_at);
         }
@@ -636,6 +666,8 @@ fn run() -> Result<()> {
         poll_at: Instant::now(),
         index_at: Instant::now(),
         animate_at: Instant::now(),
+        frame_at: Instant::now(),
+        redraw_pending: false,
         last_input: Instant::now(),
         focused: true,
         activated: false,

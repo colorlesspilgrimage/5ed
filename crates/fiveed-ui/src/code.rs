@@ -17,12 +17,12 @@ impl File {
         let pos = v.cursor;
         let mut stack = vec![];
         let mut pairs = vec![];
-        for t in self.tokens().iter().filter(|t| !t.preprocessor) {
-            match t.kind {
-                BraceOp => stack.push(t.at),
+        for t in self.tokens().iter().filter(|t| !t.preprocessor()) {
+            match t.kind() {
+                BraceOp => stack.push(t.at()),
                 BraceCl => {
                     if let Some(start) = stack.pop() {
-                        pairs.push(start..t.end)
+                        pairs.push(start..t.end())
                     }
                 }
                 _ => (),
@@ -176,16 +176,16 @@ fn layout_from_tokens(
     let mut braces = 0usize;
     let mut parens = Vec::new();
     let mut iter = tokens
-        .filter(|t| !matches!(t.kind, Whitespace | Eof))
+        .filter(|t| !matches!(t.kind(), Whitespace | Eof))
         .peekable();
     let mut skip_to = 0;
     for row in 0..=last.min(b.line_count() - 1) {
         let line = b.line(row);
         let begin = editing::leading(b, line.clone());
-        let first = iter.peek().filter(|t| t.at < line.end);
-        let outdent = first.is_some_and(|t| matches!(t.kind, BraceCl | Case | Default));
-        let pre =
-            first.is_some_and(|t| t.preprocessor || t.kind.category() == Category::Preprocessor);
+        let first = iter.peek().filter(|t| t.at() < line.end);
+        let outdent = first.is_some_and(|t| matches!(t.kind(), BraceCl | Case | Default));
+        let pre = first
+            .is_some_and(|t| t.preprocessor() || t.kind().category() == Category::Preprocessor);
         let mut cols = if pre {
             0
         } else {
@@ -198,19 +198,19 @@ fn layout_from_tokens(
         out.push((cols, row < skip_to));
         // Each opener continues the same column scan, including tab stops.
         let (mut scanned, mut col) = (begin, 0);
-        while let Some(t) = iter.next_if(|t| t.at < line.end) {
-            if t.end > line.end {
-                skip_to = b.row(t.end) + 1
+        while let Some(t) = iter.next_if(|t| t.at() < line.end) {
+            if t.end() > line.end {
+                skip_to = b.row(t.end()) + 1
             }
-            if t.preprocessor {
+            if t.preprocessor() {
                 continue;
             }
-            match t.kind {
+            match t.kind() {
                 BraceOp => braces += 1,
                 BraceCl => braces = braces.saturating_sub(1),
                 ParenOp | BrackOp => {
-                    col = advance_column(b, scanned, t.end, tab, col);
-                    scanned = t.end;
+                    col = advance_column(b, scanned, t.end(), tab, col);
+                    scanned = t.end();
                     parens.push(cols + col);
                 }
                 ParenCl | BrackCl => {

@@ -54,14 +54,15 @@ impl File {
             return boundary(b, pos, right, false, false);
         }
         let tokens = &self.syntax.tokens;
-        let keep =
-            |t: &&fiveed_syntax::Token| t.kind.category() != Category::Whitespace && t.at < t.end;
+        let keep = |t: &&fiveed_syntax::Token| {
+            t.kind().category() != Category::Whitespace && t.at() < t.end()
+        };
         if right {
-            let i = tokens.partition_point(|t| t.end <= pos);
-            tokens[i..].iter().find(keep).map_or(b.len(), |t| t.end)
+            let i = tokens.partition_point(|t| t.end() <= pos);
+            tokens[i..].iter().find(keep).map_or(b.len(), |t| t.end())
         } else {
-            let i = tokens.partition_point(|t| t.at < pos);
-            tokens[..i].iter().rev().find(keep).map_or(0, |t| t.at)
+            let i = tokens.partition_point(|t| t.at() < pos);
+            tokens[..i].iter().rev().find(keep).map_or(0, |t| t.at())
         }
     }
     pub(super) fn seek(&self, seek: command::BoundarySeek, pos: usize) -> usize {

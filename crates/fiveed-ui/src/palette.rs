@@ -136,26 +136,45 @@ impl Palette {
 
 impl Editor {
     pub(super) fn palette(&self) -> Palette {
-        Palette::resolve(&self.theme)
+        self.themes
+            .palette
+            .clone()
+            .unwrap_or_else(|| Palette::resolve(&self.theme))
     }
 
     /// A `style_*` setting, with the build config as fallback, clamped to `max`.
     pub(super) fn style(&self, name: &str, default: u32, max: u32) -> u32 {
-        self.theme
-            .number(&format!("style_{name}"))
-            .or_else(|| self.build.settings.number(name))
-            .unwrap_or(default)
-            .min(max)
+        style_number(&self.theme, &self.build.settings, name, default, max)
     }
+}
+
+/// Look up `style_<name>` without allocating the key on every call.
+fn style_number(
+    theme: &fiveed_config::Config,
+    build: &fiveed_config::Config,
+    name: &str,
+    default: u32,
+    max: u32,
+) -> u32 {
+    let bytes = name.as_bytes();
+    let number = if bytes.len() <= 57 {
+        let mut buf = [0u8; 64];
+        buf[..6].copy_from_slice(b"style_");
+        buf[6..6 + bytes.len()].copy_from_slice(bytes);
+        let key = std::str::from_utf8(&buf[..6 + bytes.len()]).ok();
+        key.and_then(|key| theme.number(key))
+            .or_else(|| build.number(name))
+    } else {
+        theme
+            .number(&format!("style_{name}"))
+            .or_else(|| build.number(name))
+    };
+    number.unwrap_or(default).min(max)
 }
 
 impl ViewContext<'_> {
     /// A `style_*` setting, with the build config as fallback, clamped to `max`.
     pub(super) fn style(&self, name: &str, default: u32, max: u32) -> u32 {
-        self.theme
-            .number(&format!("style_{name}"))
-            .or_else(|| self.build.settings.number(name))
-            .unwrap_or(default)
-            .min(max)
+        style_number(self.theme, &self.build.settings, name, default, max)
     }
 }

@@ -138,6 +138,9 @@ pub(super) struct File {
     pub(super) indents: Option<(u64, Vec<usize>)>,
     /// Regular indent and tab width that `indents` were computed with.
     pub(super) indents_for: (usize, usize),
+    /// Revision and indentation settings waiting for the quiet period before
+    /// the worker re-indexes an edited buffer.
+    pub(super) index_wait: Option<(u64, (usize, usize), std::time::Instant)>,
 }
 impl File {
     pub(super) fn new(doc: Document, label: &str, readonly: bool) -> Self {
@@ -160,6 +163,7 @@ impl File {
             wrap: None,
             indents: None,
             indents_for: (0, 0),
+            index_wait: None,
         }
     }
     pub(super) fn newline(&self) -> &'static [u8] {

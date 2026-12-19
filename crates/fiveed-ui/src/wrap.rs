@@ -191,27 +191,29 @@ impl Shape<'_> {
     /// between a keyword and its parenthesis.
     fn score(&self, pos: usize) -> i32 {
         let t = self.tokens;
-        let i = t.partition_point(|t| t.end <= pos);
-        let Some(b) = t.get(i).filter(|t| t.at <= pos) else {
+        let i = t.partition_point(|t| t.end() <= pos);
+        let Some(b) = t.get(i).filter(|t| t.at() <= pos) else {
             return 0;
         };
-        let Some(a) = t[..i]
-            .iter()
-            .rev()
-            .find(|t| !matches!(t.kind.category(), Category::Whitespace | Category::Comment))
-        else {
+        let Some(a) = t[..i].iter().rev().find(|t| {
+            !matches!(
+                t.kind().category(),
+                Category::Whitespace | Category::Comment
+            )
+        }) else {
             return 0;
         };
+        let (a, b) = (a.kind(), b.kind());
         let mut score = 0;
-        if a.kind.category() == Category::Keyword
-            && (b.kind == Kind::ParenOp || b.kind.category() == Category::Keyword)
+        if a.category() == Category::Keyword
+            && (b == Kind::ParenOp || b.category() == Category::Keyword)
         {
             score -= 2
         }
         for k in BREAK_KINDS {
-            if a.kind != k && b.kind == k {
+            if a != k && b == k {
                 score -= 1
-            } else if a.kind == k && b.kind != k {
+            } else if a == k && b != k {
                 score += 1
             }
         }
@@ -232,6 +234,14 @@ impl Shape<'_> {
     }
 
     pub fn rows(&self, line: usize) -> Vec<Row> {
+        let mut rows = Vec::new();
+        self.rows_into(line, &mut rows);
+        rows
+    }
+
+    /// Fill `rows` with the visual rows of `line`.
+    pub fn rows_into(&self, line: usize, rows: &mut Vec<Row>) {
+        rows.clear();
         let b = self.b;
         let range = b.line(line);
         let (skip, indent) = self.first_indent(line, range.start, range.end);
@@ -243,7 +253,8 @@ impl Shape<'_> {
             wrapped: false,
         };
         let Some(width) = self.width else {
-            return vec![first];
+            rows.push(first);
+            return;
         };
         let limit = width.saturating_sub(1).max(1);
         let continuation = if self.indents.is_some() && indent + self.regular < limit / 2 {
@@ -251,7 +262,67 @@ impl Shape<'_> {
         } else {
             0
         };
-        let mut rows = vec![];
+        // ASCII lines: scan the line's bytes once instead of asking the gap
+        // buffer for every character twice.
+        let cow = b.slice(range.clone());
+        let bytes = cow.as_ref();
+        if bytes.is_ascii() {
+            let base = range.start;
+            let n = bytes.len();
+            let mut row = first;
+            'fast: loop {
+                if rows.len() >= MAX_WRAP_ROWS {
+                    rows.push(Row {
+                        end: range.end,
+                        wrapped: false,
+                        ..row
+                    });
+                    return;
+                }
+                let mut col = row.indent;
+                let mut i = row.skip - base;
+                let skip_i = i;
+                let mut best: Option<(i32, usize)> = None;
+                while i < n {
+                    let c = bytes[i];
+                    if c != b' ' && c != b'\t' && i > skip_i && blank(Some(bytes[i - 1])) {
+                        let score = if self.tokens.is_empty() {
+                            0
+                        } else {
+                            self.score(base + i)
+                        };
+                        if best.is_none_or(|(s, _)| score >= s) {
+                            best = Some((score, base + i))
+                        }
+                    }
+                    let w = if c == b'\t' {
+                        self.tab - col % self.tab
+                    } else {
+                        1
+                    };
+                    if col + w > limit && i > skip_i {
+                        let at = best.map_or(base + i, |(_, at)| at);
+                        rows.push(Row {
+                            end: at,
+                            wrapped: true,
+                            ..row
+                        });
+                        row = Row {
+                            start: at,
+                            skip: at,
+                            end: range.end,
+                            indent: continuation,
+                            wrapped: false,
+                        };
+                        continue 'fast;
+                    }
+                    col += w;
+                    i += 1;
+                }
+                rows.push(row);
+                return;
+            }
+        }
         let mut row = first;
         'rows: loop {
             if rows.len() >= MAX_WRAP_ROWS {
@@ -260,7 +331,7 @@ impl Shape<'_> {
                     wrapped: false,
                     ..row
                 });
-                return rows;
+                return;
             }
             let mut col = row.indent;
             let mut pos = row.skip;
@@ -304,7 +375,7 @@ impl Shape<'_> {
                 };
             }
             rows.push(row);
-            return rows;
+            return;
         }
     }
 
@@ -589,5 +660,127 @@ mod tests {
         assert_eq!(top, (0, 0));
         s.keep_visible(&mut top, 3, 0, 2);
         assert_eq!(top, (2, 0));
+    }
+
+    /// The row scan without the ASCII fast path, for differential testing.
+    fn reference_rows(
+        s: &Shape<'_>,
+        line: usize,
+        width: Option<usize>,
+        indents: Option<&[usize]>,
+    ) -> Vec<Row> {
+        let b = s.b;
+        let range = b.line(line);
+        let (skip, indent) = match indents {
+            Some(cols) => {
+                let stop = range.end.min(range.start + MAX_INDENT_SCAN);
+                let skip = (range.start..stop)
+                    .find(|&i| !blank(b.byte(i)))
+                    .unwrap_or(if stop < range.end { stop } else { range.end });
+                (skip, cols.get(line).copied().unwrap_or(0))
+            }
+            None => (range.start, 0),
+        };
+        let first = Row {
+            start: range.start,
+            skip,
+            end: range.end,
+            indent,
+            wrapped: false,
+        };
+        let Some(width) = width else {
+            return vec![first];
+        };
+        let limit = width.saturating_sub(1).max(1);
+        let continuation = if indents.is_some() && indent + s.regular < limit / 2 {
+            indent + s.regular
+        } else {
+            0
+        };
+        let mut rows = vec![];
+        let mut row = first;
+        'rows: loop {
+            if rows.len() >= MAX_WRAP_ROWS {
+                rows.push(Row {
+                    end: range.end,
+                    wrapped: false,
+                    ..row
+                });
+                return rows;
+            }
+            let mut col = row.indent;
+            let mut pos = row.skip;
+            let mut best: Option<(i32, usize)> = None;
+            while pos < range.end {
+                let c = b.byte(pos);
+                if !blank(c) && pos > row.skip && blank(b.byte(pos - 1)) {
+                    let score = if s.tokens.is_empty() { 0 } else { s.score(pos) };
+                    if best.is_none_or(|(v, _)| score >= v) {
+                        best = Some((score, pos))
+                    }
+                }
+                let w = if c == Some(b'\t') {
+                    s.tab - col % s.tab
+                } else {
+                    1
+                };
+                if col + w > limit && pos > row.skip {
+                    let at = best.map_or(pos, |(_, at)| at);
+                    rows.push(Row {
+                        end: at,
+                        wrapped: true,
+                        ..row
+                    });
+                    row = Row {
+                        start: at,
+                        skip: at,
+                        end: range.end,
+                        indent: continuation,
+                        wrapped: false,
+                    };
+                    continue 'rows;
+                }
+                col += w;
+                match c {
+                    Some(b'\r') if b.byte(pos + 1) == Some(b'\n') => pos += 2,
+                    Some(c) if c < 0x80 => pos += 1,
+                    _ => pos = b.next(pos),
+                }
+            }
+            rows.push(row);
+            return rows;
+        }
+    }
+
+    #[test]
+    fn ascii_rows_match_the_reference_scan() {
+        let src = b"alpha beta gamma delta\n\tone\ttwo three\n\n{\n    aaaa bbbb cccc dddd\nfoo\tbar  baz qux\rwend\nlast";
+        let b = Buffer::new(src.to_vec());
+        let tokens = fiveed_syntax::Lexer::new(src).collect::<Vec<_>>();
+        let indents: Vec<usize> = (0..b.line_count()).map(|i| i * 4 % 12).collect();
+        let mut buf = Vec::new();
+        for tokens in [&[][..], &tokens[..]] {
+            for width in [None, Some(1), Some(6), Some(12), Some(20)] {
+                for indents in [None, Some(&indents[..])] {
+                    let s = Shape {
+                        b: &b,
+                        tab: 4,
+                        width,
+                        indents,
+                        tokens,
+                        regular: 4,
+                    };
+                    for line in 0..b.line_count() {
+                        s.rows_into(line, &mut buf);
+                        assert_eq!(
+                            buf,
+                            reference_rows(&s, line, width, indents),
+                            "line {line} width {width:?} indents {}",
+                            indents.is_some()
+                        );
+                    }
+                }
+            }
+        }
     }
 }

@@ -213,24 +213,33 @@ impl Emulator {
     pub fn process(&mut self, bytes: &[u8]) {
         let mut rest = bytes;
         while let Some((&b, tail)) = rest.split_first() {
-            if (b' '..=b'~').contains(&b)
-                && self.state == State::Ground
+            if self.state == State::Ground
                 && self.utf8_left == 0
-                && !self.pending_wrap
                 && !self.mode_insert
                 && self.charset[self.gl] != b'0'
             {
-                let limit = rest.len().min((self.cols - self.cur_x) as usize);
-                let n = rest[..limit]
-                    .iter()
-                    .take_while(|&&c| (b' '..=b'~').contains(&c))
-                    .count();
-                self.print_ascii(&rest[..n]);
-                rest = &rest[n..];
-            } else {
-                self.byte(b);
-                rest = tail;
+                if (b' '..=b'~').contains(&b) && !self.pending_wrap {
+                    let limit = rest.len().min((self.cols - self.cur_x) as usize);
+                    let n = rest[..limit]
+                        .iter()
+                        .take_while(|&&c| (b' '..=b'~').contains(&c))
+                        .count();
+                    self.print_ascii(&rest[..n]);
+                    rest = &rest[n..];
+                    continue;
+                }
+                if b == b'\r' && rest.len() >= 2 && rest[1] == b'\n' {
+                    // CR LF: column 0, one line feed, wrap cleared.
+                    self.cur_x = 0;
+                    self.pending_wrap = false;
+                    self.index();
+                    self.pending_wrap = false;
+                    rest = &rest[2..];
+                    continue;
+                }
             }
+            self.byte(b);
+            rest = tail;
         }
         if !bytes.is_empty() {
             self.generation += 1

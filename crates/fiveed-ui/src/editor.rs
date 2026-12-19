@@ -40,6 +40,8 @@ pub(super) struct SessionState {
     pub(super) fps: Option<draw::Meter>,
     pub(super) rows: usize,
     pub(super) cols: usize,
+    /// A terminal session read bytes during the last `poll_agents` call.
+    pub(super) agent_flowed: bool,
 }
 
 /// Narrow borrowed view of the state consulted while painting a frame.
@@ -135,8 +137,12 @@ impl Editor {
             query: None,
             lister_folded: false,
             bindings,
+            themes: {
+                let mut themes = themes::Themes::default();
+                themes.palette = Some(crate::palette::Palette::resolve(&theme));
+                themes
+            },
             theme,
-            themes: Default::default(),
             start: Default::default(),
             clipboard: Default::default(),
             cursors: Default::default(),

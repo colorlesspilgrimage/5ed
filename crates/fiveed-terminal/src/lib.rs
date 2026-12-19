@@ -280,8 +280,14 @@ impl Terminal {
     /// Limit work by time and bytes. Linux PTY reads can be much shorter
     /// than the requested size, even when the child has plenty to write.
     pub fn poll_for(&mut self, budget: Duration) -> io::Result<bool> {
+        Ok(self.poll_read(budget)?.0)
+    }
+
+    /// Like `poll_for`, also returning how many bytes were read from the pty
+    /// so the caller can keep draining a burst without waiting for a frame.
+    pub fn poll_read(&mut self, budget: Duration) -> io::Result<(bool, usize)> {
         if self.status.is_some() {
-            return Ok(false);
+            return Ok((false, 0));
         }
         let mut bytes = [0u8; 65536];
         let mut count = 0;
@@ -308,19 +314,31 @@ impl Terminal {
                     let Some(remaining) = budget.checked_sub(start.elapsed()) else {
                         break;
                     };
-                    if count == 0 || remaining.is_zero() {
+                    if remaining.is_zero() {
                         break;
                     }
+                    // With nothing read yet, wait briefly for the child to
+                    // refill the pty so a stream is drained without gaps
+                    // between polls, while an idle session stays responsive.
+                    let wait = if count == 0 {
+                        remaining.min(Duration::from_millis(1))
+                    } else {
+                        remaining
+                    };
                     let ts = rustix::time::Timespec {
-                        tv_sec: remaining.as_secs() as _,
-                        tv_nsec: remaining.subsec_nanos() as _,
+                        tv_sec: wait.as_secs() as _,
+                        tv_nsec: wait.subsec_nanos() as _,
                     };
                     let mut fds = [rustix::event::PollFd::new(
                         &self.master,
                         rustix::event::PollFlags::IN,
                     )];
                     match rustix::event::poll(&mut fds, Some(&ts)) {
-                        Ok(0) => break,
+                        Ok(0) => {
+                            if count == 0 {
+                                break;
+                            }
+                        }
                         Ok(_) => continue,
                         Err(rustix::io::Errno::INTR) => continue,
                         Err(_) => break,
@@ -339,7 +357,7 @@ impl Terminal {
         if self.status.is_none() {
             self.flush()?
         }
-        Ok(count != 0 || self.status.is_some())
+        Ok((count != 0 || self.status.is_some(), count))
     }
 }
 impl Drop for Terminal {
@@ -430,6 +448,57 @@ fn a_large_burst_reaches_the_final_line_before_exit() {
     assert!(term.status.unwrap().success());
     assert!(chunks >= 2);
     assert!(term.screen().contents().ends_with("last line"));
+}
+
+#[test]
+fn poll_read_reports_the_bytes_it_drains() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut bytes = b"0123456789abcdef\n".repeat(20_000);
+    bytes.extend_from_slice(b"last line");
+    std::fs::write(dir.path().join("burst"), &bytes).unwrap();
+    let c = Config::parse(r#"agents={.cat={.command="cat",.args={"burst"}}};"#).unwrap();
+    let mut term = Agent::configured(&c)[0].spawn(dir.path(), 8, 40).unwrap();
+    let start = Instant::now();
+    let mut total = 0usize;
+    let mut polls = 0usize;
+    while term.status.is_none() {
+        let (dirty, count) = term.poll_read(Duration::from_millis(4)).unwrap();
+        assert_eq!(dirty, count != 0 || term.status.is_some());
+        total += count;
+        polls += 1;
+        if count == 0 {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(start.elapsed() < Duration::from_secs(20));
+    }
+    assert!(term.status.unwrap().success());
+    assert!(total >= bytes.len(), "read {total} of {}", bytes.len());
+    assert!(polls > 1);
+    assert!(term.screen().contents().ends_with("last line"));
+}
+
+#[test]
+fn poll_read_returns_quickly_when_a_session_is_idle() {
+    let c = Config::parse(
+        r#"agents={.idle={.command="/bin/sh",.args={"-c","echo ready; exec sleep 30"}}};"#,
+    )
+    .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let mut term = Agent::configured(&c)[0].spawn(dir.path(), 8, 40).unwrap();
+    let start = Instant::now();
+    while !term.screen().contents().contains("ready") {
+        term.poll_for(Duration::from_millis(4)).unwrap();
+        assert!(start.elapsed() < Duration::from_secs(4));
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    // Let the prompt-less child sit idle, then poll with a 5 ms budget: it
+    // waits at most a millisecond for more output and then returns.
+    std::thread::sleep(Duration::from_millis(20));
+    let start = Instant::now();
+    let (dirty, count) = term.poll_read(Duration::from_millis(5)).unwrap();
+    assert!(!dirty);
+    assert_eq!(count, 0);
+    assert!(start.elapsed() < Duration::from_millis(100));
 }
 
 #[test]

@@ -102,3 +102,45 @@ fn background_index_drains_without_waiting_for_file_checks_or_redrawing() {
     assert!(all_extra_files_indexed(&e));
     assert_eq!(first_symbol_of(&e, file_id(&e, 25)), b"Item23");
 }
+
+#[test]
+fn edits_wait_for_a_quiet_period_before_reindexing() {
+    let mut e = editor(b"struct A {};\n");
+    mark_code(&mut e);
+    let id = file_id(&e, 0);
+    e.poll();
+    for _ in 0..500 {
+        if file_indexed_of(&e, id) == Some(file_revision_of(&e, id)) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        e.poll_index();
+    }
+    let old = file_indexed_of(&e, id).expect("indexed");
+    assert_eq!(old, file_revision_of(&e, id));
+    edit_file(&mut e, 0, 0, 0..0, b"int x; ");
+    let rev = file_revision_of(&e, id);
+    assert_ne!(rev, old);
+    e.poll_index();
+    assert!(e.indexing());
+    assert!(e.index_wake() <= std::time::Duration::from_millis(200));
+    // Immediately after an edit the worker is not handed a job, even though
+    // polls run while the quiet period elapses.
+    let start = std::time::Instant::now();
+    while start.elapsed() < std::time::Duration::from_millis(100) {
+        e.poll_index();
+        assert!(file_pending_of(&e, id).is_none());
+        assert_eq!(file_indexed_of(&e, id), Some(old));
+        std::thread::sleep(std::time::Duration::from_millis(3));
+    }
+    // Once the buffer has been quiet it reindexes and publishes the new revision.
+    let start = std::time::Instant::now();
+    while file_indexed_of(&e, id) != Some(rev) {
+        e.poll_index();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        assert!(start.elapsed() < std::time::Duration::from_secs(3));
+    }
+    assert_eq!(first_symbol_of(&e, id), b"A");
+    assert_eq!(e.files[id].syntax.tokens.first().unwrap().at(), 0);
+    assert!(!e.indexing());
+}

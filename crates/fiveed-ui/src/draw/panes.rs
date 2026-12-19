@@ -96,8 +96,10 @@ pub(super) fn draw(
     };
     let (row, sub, visual_col) = shape.locate(v.cursor);
     let col = column(b, b.start(row), v.cursor, ctx.view.tab);
+    let mut row_buf = Vec::new();
     let mut first = (pane.top.min(b.line_count() - 1), 0);
-    first.1 = pane.sub.min(shape.rows(first.0).len() - 1);
+    shape.rows_into(first.0, &mut row_buf);
+    first.1 = pane.sub.min(row_buf.len().saturating_sub(1));
     if !pane.scrolled {
         shape.keep_visible(&mut first, row, sub, rows);
     }
@@ -110,8 +112,8 @@ pub(super) fn draw(
     let mut visual = Vec::with_capacity(rows);
     let (mut n, mut skip) = first;
     while visual.len() < rows && n < b.line_count() {
-        let line_rows = shape.rows(n);
-        for (k, row) in line_rows.into_iter().enumerate().skip(skip) {
+        shape.rows_into(n, &mut row_buf);
+        for (k, row) in row_buf.iter().copied().enumerate().skip(skip) {
             if visual.len() == rows {
                 break;
             }
@@ -290,15 +292,18 @@ pub(super) fn draw(
         let place = (i, v.cursor);
         (ctx.cursors).draw(r, cursor_style, place, cell, (cursor_color, rounding));
     }
+    let mut number_buf = String::with_capacity(8);
     for (visible, &(n, k, vrow)) in visual.iter().enumerate() {
         let y = content_y + visible as i32 * r.height;
         if ctx.view.numbers && k == 0 {
             let current = n == row && active;
-            let number = (n + 1).to_string();
+            number_buf.clear();
+            use std::fmt::Write as _;
+            let _ = write!(&mut number_buf, "{}", n + 1);
             r.text(
-                x + offset - 17 - number.len() as i32 * r.cell,
+                x + offset - 17 - number_buf.len() as i32 * r.cell,
                 y,
-                &number,
+                &number_buf,
                 if current { pop } else { dim },
                 false,
             );
@@ -353,11 +358,11 @@ pub(super) fn draw(
                     if !has_tokens {
                         r.text_run(base, y, text, ink);
                     } else {
-                        let mut token = f.syntax.tokens.partition_point(|t| t.end <= vrow.skip);
+                        let mut token = f.syntax.tokens.partition_point(|t| t.end() <= vrow.skip);
                         let mut at = 0usize;
                         while at < data.len() {
                             let abs = vrow.skip + at;
-                            while f.syntax.tokens.get(token).is_some_and(|t| t.end <= abs) {
+                            while f.syntax.tokens.get(token).is_some_and(|t| t.end() <= abs) {
                                 token += 1
                             }
                             let color = f
@@ -367,7 +372,7 @@ pub(super) fn draw(
                                 .and_then(|t| {
                                     colors
                                         .iter()
-                                        .find(|(k, _)| *k == t.kind.category())
+                                        .find(|(k, _)| *k == t.kind().category())
                                         .map(|(_, c)| *c)
                                 })
                                 .unwrap_or(ink);
@@ -376,7 +381,7 @@ pub(super) fn draw(
                                 .tokens
                                 .get(token)
                                 .map_or(data.len(), |t| {
-                                    t.end.min(vrow.skip + data.len()) - vrow.skip
+                                    t.end().min(vrow.skip + data.len()) - vrow.skip
                                 })
                                 .max(at + 1)
                                 .min(data.len());
@@ -388,7 +393,7 @@ pub(super) fn draw(
                 continue;
             }
         }
-        let mut token = f.syntax.tokens.partition_point(|t| t.end <= vrow.skip);
+        let mut token = f.syntax.tokens.partition_point(|t| t.end() <= vrow.skip);
         // Blanks hidden by virtual indentation draw at the first cell.
         let hidden = vrow.start..vrow.skip;
         let selection = v.selection();
@@ -457,12 +462,12 @@ pub(super) fn draw(
             } else {
                 let mut foreground = ink;
                 if replay.is_none() && f.indexed == Some(b.revision()) {
-                    while f.syntax.tokens.get(token).is_some_and(|t| t.end <= pos) {
+                    while f.syntax.tokens.get(token).is_some_and(|t| t.end() <= pos) {
                         token += 1
                     }
                     if let Some(t) = f.syntax.tokens.get(token)
                         && let Some((_, color)) =
-                            colors.iter().find(|(k, _)| *k == t.kind.category())
+                            colors.iter().find(|(k, _)| *k == t.kind().category())
                     {
                         foreground = *color
                     }

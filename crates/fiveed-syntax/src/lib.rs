@@ -6,12 +6,28 @@ mod kind;
 pub use kind::{Category, Kind};
 use kind::{KINDS, Kind::*, directives, keywords};
 
-#[derive(Clone, Copy, Debug)]
+/// A token's byte range and kind. Offsets are 32-bit so the index of a large
+/// file stays compact; a file over 4 GiB is not lexed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Token {
-    pub at: usize,
-    pub end: usize,
-    pub kind: Kind,
-    pub preprocessor: bool,
+    at: u32,
+    end: u32,
+    kind: Kind,
+    preprocessor: bool,
+}
+impl Token {
+    pub fn at(&self) -> usize {
+        self.at as usize
+    }
+    pub fn end(&self) -> usize {
+        self.end as usize
+    }
+    pub fn kind(&self) -> Kind {
+        self.kind
+    }
+    pub fn preprocessor(&self) -> bool {
+        self.preprocessor
+    }
 }
 pub struct Lexer<'a> {
     source: &'a [u8],
@@ -36,7 +52,7 @@ impl<'a> Lexer<'a> {
             pp: false,
             include: false,
             error: false,
-            finished: false,
+            finished: source.len() > u32::MAX as usize,
             peeked: false,
         }
     }
@@ -329,8 +345,8 @@ impl Iterator for Lexer<'_> {
             Eof
         };
         Some(Token {
-            at,
-            end: self.at,
+            at: at as u32,
+            end: self.at as u32,
             kind,
             preprocessor: self.pp,
         })

@@ -74,10 +74,10 @@ fn exercise(src: &[u8]) {
     let tokens: Vec<_> = Lexer::new(src).collect();
     let mut last = 0;
     for t in &tokens {
-        assert!(t.at <= t.end && t.end <= src.len(), "token bounds");
-        assert!(t.at >= last, "tokens must advance: {last} -> {}", t.at);
-        last = t.end;
-        let _ = t.kind.category();
+        assert!(t.at() <= t.end() && t.end() <= src.len(), "token bounds");
+        assert!(t.at() >= last, "tokens must advance: {last} -> {}", t.at());
+        last = t.end();
+        let _ = t.kind().category();
     }
     let index = Index::parse(src);
     for pos in [0, src.len() / 2, src.len(), usize::MAX] {
@@ -119,10 +119,10 @@ fn pathological_sources_are_linear_and_bounded() {
 fn unclosed_and_giant_tokens_stay_in_bounds() {
     let src = b"\"unterminated string with \\ escape and \0 nul and \xff bytes; // comment";
     let tokens: Vec<_> = Lexer::new(src).collect();
-    assert!(tokens.iter().all(|t| t.end <= src.len()));
+    assert!(tokens.iter().all(|t| t.end() <= src.len()));
     let index = Index::parse(src);
     assert!(index.at(src.len()).is_none());
     for t in &index.tokens {
-        let _ = t.kind.category();
+        let _ = t.kind().category();
     }
 }

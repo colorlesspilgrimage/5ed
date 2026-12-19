@@ -531,13 +531,44 @@ impl Renderer {
     pub fn text(&mut self, x: i32, y: i32, text: &str, color: u32, ui: bool) -> i32 {
         self.text_in(usize::from(ui), x, y, text, color)
     }
+    /// Push one glyph quad, clipped to `clip` (left, top, right, bottom in
+    /// physical pixels), with the same vertices `band` builds for a glyph.
+    fn push_glyph(&mut self, x0: i32, y0: i32, g: Glyph, color: [f32; 4], clip: [i32; 4]) {
+        let [cl, ct, cr, cb] = clip;
+        let left = x0.max(cl);
+        let top = y0.max(ct);
+        let right = (x0 + g.size[0]).min(cr);
+        let bottom = (y0 + g.size[1]).min(cb);
+        if left >= right || top >= bottom {
+            return;
+        }
+        const INV: f32 = 1.0 / SIZE as f32;
+        let (lf, tf, rf, bf) = (left as f32, top as f32, right as f32, bottom as f32);
+        let ul = (left - x0 + g.uv[0]) as f32 * INV;
+        let ur = (right - x0 + g.uv[0]) as f32 * INV;
+        let vt = (top - y0 + g.uv[1]) as f32 * INV;
+        let vb = (bottom - y0 + g.uv[1]) as f32 * INV;
+        let [red, gr, bl, a] = color;
+        let buf: [f32; 72] = [
+            lf, tf, ul, vt, red, gr, bl, a, 0., 0., 0., 0., //
+            rf, tf, ur, vt, red, gr, bl, a, 0., 0., 0., 0., //
+            lf, bf, ul, vb, red, gr, bl, a, 0., 0., 0., 0., //
+            lf, bf, ul, vb, red, gr, bl, a, 0., 0., 0., 0., //
+            rf, tf, ur, vt, red, gr, bl, a, 0., 0., 0., 0., //
+            rf, bf, ur, vb, red, gr, bl, a, 0., 0., 0., 0., //
+        ];
+        self.vertices.extend_from_slice(&buf);
+    }
     /// Draw `text` in face `index` with its top left at (x, y). Returns the logical x after it.
     /// Glyphs sit on physical pixels; the code face keeps to the logical cell grid.
     pub fn text_in(&mut self, index: usize, x: i32, y: i32, text: &str, color: u32) -> i32 {
         let ascender = self.fonts[index].ascender;
         let baseline = self.px(y + self.origin.1) + ascender;
         let start = self.px(x + self.origin.0);
-        let right = self.clip_edges()[2];
+        let clip = self.clip_edges();
+        let right = clip[2];
+        let [a, red, gr, bl] = color.to_be_bytes().map(|v| v as f32 / 255.);
+        let color = [red, gr, bl, a];
         // Proportional faces advance by whole physical pixels from the start.
         let mut advance = 0;
         let mut column = 0;
@@ -551,17 +582,7 @@ impl Renderer {
                 break;
             }
             if let Some(g) = self.glyph(index, c) {
-                self.quad(
-                    Rect::new(
-                        pen + g.bearing[0],
-                        baseline - g.bearing[1],
-                        g.size[0],
-                        g.size[1],
-                    ),
-                    Some(g.uv),
-                    color,
-                    0.,
-                );
+                self.push_glyph(pen + g.bearing[0], baseline - g.bearing[1], g, color, clip);
                 advance += g.advance;
                 column += 1;
             }
@@ -579,22 +600,10 @@ impl Renderer {
         let ascender = self.fonts[0].ascender;
         let baseline = self.px(y + self.origin.1) + ascender;
         let start = x + self.origin.0;
-        let right = self.clip_edges()[2];
-        let draw = |pen: i32, c: char, this: &mut Self| {
-            if let Some(g) = this.glyph(0, c) {
-                this.quad(
-                    Rect::new(
-                        pen + g.bearing[0],
-                        baseline - g.bearing[1],
-                        g.size[0],
-                        g.size[1],
-                    ),
-                    Some(g.uv),
-                    color,
-                    0.,
-                );
-            }
-        };
+        let clip = self.clip_edges();
+        let right = clip[2];
+        let [a, red, gr, bl] = color.to_be_bytes().map(|v| v as f32 / 255.);
+        let color = [red, gr, bl, a];
         if text.is_ascii() && self.scale.fract() == 0. {
             // A whole-number scale puts every cell on whole physical pixels,
             // so the pen advances by a constant step without rounding.
@@ -605,7 +614,10 @@ impl Renderer {
                 if pen >= right {
                     break;
                 }
-                draw(pen, char::from(b), self);
+                let g = self.ascii[0][b as usize].or_else(|| self.glyph(0, char::from(b)));
+                if let Some(g) = g {
+                    self.push_glyph(pen + g.bearing[0], baseline - g.bearing[1], g, color, clip);
+                }
                 pen += step;
             }
         } else if text.is_ascii() {
@@ -616,7 +628,10 @@ impl Renderer {
                 if pen >= right {
                     break;
                 }
-                draw(pen, char::from(b), self);
+                let g = self.ascii[0][b as usize].or_else(|| self.glyph(0, char::from(b)));
+                if let Some(g) = g {
+                    self.push_glyph(pen + g.bearing[0], baseline - g.bearing[1], g, color, clip);
+                }
                 logical += step;
             }
         } else {
@@ -625,7 +640,9 @@ impl Renderer {
                 if pen >= right {
                     break;
                 }
-                draw(pen, c, self);
+                if let Some(g) = self.glyph(0, c) {
+                    self.push_glyph(pen + g.bearing[0], baseline - g.bearing[1], g, color, clip);
+                }
             }
         }
     }

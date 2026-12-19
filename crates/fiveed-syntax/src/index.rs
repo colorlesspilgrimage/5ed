@@ -12,12 +12,13 @@ pub enum SymbolKind {
     Function,
     Declaration,
 }
+#[derive(Debug, PartialEq, Eq)]
 pub struct Symbol {
     pub kind: SymbolKind,
     pub name: Vec<u8>,
     pub offset: usize,
 }
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct Nest {
     pub open: usize,
     pub close: Option<usize>,
@@ -34,12 +35,25 @@ pub struct Index {
 
 impl Index {
     pub fn parse(src: &[u8]) -> Self {
-        let tokens = Lexer::new(src).collect::<Vec<_>>();
-        let mut symbols = vec![];
-        let mut nests = Vec::new();
+        let mut index = Self::default();
+        Self::parse_into(src, &mut index);
+        index
+    }
+    /// Rebuild `out` in place, reusing its allocations.
+    pub fn parse_into(src: &[u8], out: &mut Index) {
+        let mut tokens = std::mem::take(&mut out.tokens);
+        tokens.clear();
+        let want = (src.len() / 3).max(16);
+        tokens.reserve(want);
+        tokens.extend(Lexer::new(src));
+        let mut symbols = std::mem::take(&mut out.symbols);
+        symbols.clear();
+        let mut declarations = std::mem::take(&mut out.declarations);
+        declarations.clear();
+        let mut nests = std::mem::take(&mut out.nests);
+        nests.clear();
         let mut enclosing = None;
         let mut pending = vec![];
-        let mut declarations = vec![];
         let mut typedef = None;
         let mut braces = 0usize;
         let mut prev = Eof;
@@ -52,10 +66,10 @@ impl Index {
             }
             let symbol = |name: Token, kind| Symbol {
                 kind,
-                name: src[name.at..name.end].to_vec(),
-                offset: name.at,
+                name: src[name.at()..name.end()].to_vec(),
+                offset: name.at(),
             };
-            if t.kind == Identifier && matches!(prev, Struct | Class | Union | Enum | PPDefine) {
+            if t.kind() == Identifier && matches!(prev, Struct | Class | Union | Enum | PPDefine) {
                 symbols.push(symbol(
                     t,
                     if prev == PPDefine {
@@ -65,35 +79,35 @@ impl Index {
                     },
                 ));
             }
-            if !t.preprocessor {
-                match t.kind {
+            if !t.preprocessor() {
+                match t.kind() {
                     BraceOp | ParenOp | BrackOp => {
                         let i = nests.len();
                         nests.push(Nest {
-                            open: t.at,
+                            open: t.at(),
                             close: None,
-                            brace: t.kind == BraceOp,
+                            brace: t.kind() == BraceOp,
                             parent: enclosing,
                         });
                         enclosing = Some(i);
-                        pending.push(t.kind)
+                        pending.push(t.kind())
                     }
                     BraceCl | ParenCl | BrackCl
                         if matches!(
-                            (pending.last(), t.kind),
+                            (pending.last(), t.kind()),
                             (Some(BraceOp), BraceCl)
                                 | (Some(ParenOp), ParenCl)
                                 | (Some(BrackOp), BrackCl)
                         ) =>
                     {
                         let current = &mut nests[enclosing.unwrap()];
-                        current.close = Some(t.at);
+                        current.close = Some(t.at());
                         enclosing = current.parent;
                         pending.pop();
                     }
                     _ => (),
                 }
-                match t.kind {
+                match t.kind() {
                     Typedef => typedef = Some(braces),
                     ParenOp => {
                         if depth == 0 {
@@ -132,16 +146,14 @@ impl Index {
                     Eq if depth == 0 => function = None,
                     _ => (),
                 }
-                potential = (t.kind == Identifier).then_some(t);
+                potential = (t.kind() == Identifier).then_some(t);
             }
-            prev = t.kind;
+            prev = t.kind();
         }
-        Self {
-            tokens,
-            symbols,
-            declarations,
-            nests,
-        }
+        out.tokens = tokens;
+        out.symbols = symbols;
+        out.declarations = declarations;
+        out.nests = nests;
     }
     pub fn enclosing(&self, pos: usize) -> impl Iterator<Item = &Nest> {
         let mut i = self.nests.partition_point(|n| n.open <= pos).checked_sub(1);
@@ -157,8 +169,8 @@ impl Index {
         })
     }
     pub fn at(&self, pos: usize) -> Option<Token> {
-        let i = self.tokens.partition_point(|t| t.end <= pos);
-        self.tokens.get(i).copied().filter(|t| t.at <= pos)
+        let i = self.tokens.partition_point(|t| t.end() <= pos);
+        self.tokens.get(i).copied().filter(|t| t.at() <= pos)
     }
 }
 
@@ -196,6 +208,7 @@ pub struct Worker {
     finished: Receiver<(Snapshot, Option<Index>, Option<Vec<usize>>)>,
     spare: Receiver<Vec<u8>>,
     dead: Arc<Mutex<std::collections::HashSet<u64>>>,
+    recycle: Arc<Mutex<Option<Index>>>,
 }
 impl Worker {
     pub fn spawn(indenter: Indenter) -> Self {
@@ -204,6 +217,8 @@ impl Worker {
         let (recycle, spare) = mpsc::channel();
         let dead = Arc::new(Mutex::new(std::collections::HashSet::new()));
         let thread_dead = Arc::clone(&dead);
+        let recycled = Arc::new(Mutex::new(None));
+        let thread_recycled = Arc::clone(&recycled);
         std::thread::spawn(move || {
             let mut mirrors: HashMap<u64, Vec<u8>> = HashMap::new();
             let recycle = |bytes: Vec<u8>| {
@@ -263,7 +278,8 @@ impl Worker {
                     }
                     continue;
                 }
-                let index = Index::parse(bytes);
+                let mut index = thread_recycled.lock().unwrap().take().unwrap_or_default();
+                Index::parse_into(bytes, &mut index);
                 let indents = id
                     .indents
                     .map(|(regular, tab)| indenter(bytes, &index.tokens, regular, tab));
@@ -277,6 +293,7 @@ impl Worker {
             finished,
             spare,
             dead,
+            recycle: recycled,
         }
     }
     /// Drop the mirror kept for a closed buffer.
@@ -284,11 +301,16 @@ impl Worker {
         self.dead.lock().unwrap().insert(key);
         let _ = self.queue.try_send(Work::Forget(key));
     }
-    /// Free a large index off the event thread. Millions of tokens and names
-    /// otherwise stall a frame for several milliseconds.
+    /// Take a replaced index back for the next parse, reusing its token,
+    /// symbol and scope buffers instead of allocating and faulting them in
+    /// again. Keeps at most one spare index alive.
     pub fn retire(&self, index: Index) {
-        if index.tokens.len() > 4096 {
-            std::thread::spawn(move || drop(index));
+        let mut slot = self.recycle.lock().unwrap();
+        if slot.is_none() {
+            *slot = Some(index);
+        } else {
+            drop(slot);
+            drop(index);
         }
     }
     /// An empty buffer for the next snapshot, reusing a finished one if any.
@@ -313,7 +335,7 @@ fn declarations_are_not_definitions() {
     let index = Index::parse(src);
     let names: Vec<&[u8]> = index.symbols.iter().map(|s| s.name.as_slice()).collect();
     assert_eq!(names, [&b"A"[..], b"Point", b"h"]);
-    assert_eq!(index.at(8).unwrap().kind, Identifier);
+    assert_eq!(index.at(8).unwrap().kind(), Identifier);
 }
 
 #[test]
@@ -404,7 +426,7 @@ fn worker_applies_mirrored_changes_and_requests_a_full_copy_when_lost() {
     let expected = Index::parse(&changed);
     assert_eq!(second.tokens.len(), expected.tokens.len());
     for (got, want) in second.tokens.iter().zip(&expected.tokens) {
-        assert_eq!((got.at, got.end), (want.at, want.end));
+        assert_eq!((got.at(), got.end()), (want.at(), want.end()));
     }
     // A change whose old bytes do not match drops the mirror and reports it.
     assert!(worker.submit(
@@ -416,4 +438,65 @@ fn worker_applies_mirrored_changes_and_requests_a_full_copy_when_lost() {
     assert!(worker.submit(id(4, 4), Job::Full(b"int d;".to_vec())));
     let (_, index, _) = wait(&worker);
     assert!(index.is_some());
+}
+
+#[test]
+fn tokens_stay_small_enough_for_huge_files() {
+    assert_eq!(std::mem::size_of::<Token>(), 12);
+}
+
+#[test]
+fn parse_into_reuses_the_index_buffers() {
+    let first = b"int a; void f(int x){ return; }";
+    let second = b"struct P { int x; }; void g(){ f(1); }";
+    let mut reused = Index::default();
+    Index::parse_into(first, &mut reused);
+    assert_eq!(reused.tokens, Index::parse(first).tokens);
+    let tokens_cap = reused.tokens.capacity();
+    let symbols_cap = reused.symbols.capacity();
+    let nests_cap = reused.nests.capacity();
+    Index::parse_into(first, &mut reused);
+    assert_eq!(reused.tokens.capacity(), tokens_cap);
+    assert_eq!(reused.symbols.capacity(), symbols_cap);
+    assert_eq!(reused.nests.capacity(), nests_cap);
+    Index::parse_into(second, &mut reused);
+    let fresh = Index::parse(second);
+    assert_eq!(reused.tokens, fresh.tokens);
+    assert_eq!(reused.symbols, fresh.symbols);
+    assert_eq!(reused.nests, fresh.nests);
+    assert_eq!(reused.declarations, fresh.declarations);
+    assert!(reused.tokens.capacity() >= tokens_cap);
+}
+
+#[test]
+fn a_retired_index_comes_back_through_the_worker() {
+    fn columns(_: &[u8], _: &[Token], regular: usize, tab: usize) -> Vec<usize> {
+        vec![regular, tab]
+    }
+    let worker = Worker::spawn(columns);
+    let src = b"int a;\nint f(int x) { return x; }\n".to_vec();
+    let id = |ticket| Snapshot {
+        ticket,
+        revision: 5,
+        indents: None,
+        key: 1,
+    };
+    let wait = |worker: &Worker| {
+        for _ in 0..1000 {
+            if let Some(result) = worker.ready().next() {
+                return result;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        panic!("worker result missing");
+    };
+    assert!(worker.submit(id(1), Job::Full(src.clone())));
+    let (_, index, _) = wait(&worker);
+    let first = index.unwrap();
+    let expected = Index::parse(&src);
+    assert_eq!(first.tokens, expected.tokens);
+    worker.retire(first);
+    assert!(worker.submit(id(2), Job::Full(src)));
+    let (_, index, _) = wait(&worker);
+    assert_eq!(index.unwrap().tokens, expected.tokens);
 }

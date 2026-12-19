@@ -372,7 +372,7 @@ impl Editor {
             let Some(token) = f.syntax.at(pos) else {
                 return;
             };
-            let name = f.doc.buffer.slice(token.at..token.end);
+            let name = f.doc.buffer.slice(token.at()..token.end());
             self.files.iter().find_map(|candidate| {
                 if candidate.indexed != Some(candidate.doc.buffer.revision()) {
                     return None;
