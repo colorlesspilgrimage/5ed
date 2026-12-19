@@ -144,6 +144,24 @@ fn untrusted_labels_drop_control_characters() {
         clean_controls("a\x1b[31m\nb\u{9b}"),
         "a\u{fffd}[31m\u{fffd}b\u{fffd}"
     );
+    assert_eq!(
+        clean_multiline("line\x1b\x07\nnext\tok"),
+        "line\u{fffd}\u{fffd}\nnext\tok"
+    );
+    let lines = clean_lines("a\x1b\nb", 4);
+    assert_eq!(lines, "a\u{fffd}…");
+    assert!(!lines.chars().any(|c| c.is_control() && c != '\n'));
+    let text = crate::git::preview_line("x\x1b[31m\tlong");
+    assert!(!text.chars().any(char::is_control));
+    assert!(text.contains("    "));
+    let huge = crate::git::preview_line(&"y".repeat(10_000));
+    assert!(huge.len() <= 4099 && huge.ends_with('…'));
+    let buf = Buffer::new(b"\x1b[31merr\nlong".to_vec());
+    let shown = display_line(&buf, 0);
+    assert!(!shown.chars().any(char::is_control));
+    let cap = chrome::keycap("Bad\x1b[31m\nKey", 0);
+    assert!(!cap.chars().any(char::is_control), "{cap:?}");
+    assert!(chrome::keycap(&"K".repeat(5000), 0).chars().count() <= 65);
     let long = "é".repeat(2000);
     let cut = clean_limited(&long, 1024);
     assert!(cut.len() <= 1027 && cut.ends_with('…'));

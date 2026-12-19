@@ -93,10 +93,11 @@ pub(super) fn draw(
                 "RUNNING" => accent,
                 _ => 0xffff7c78,
             };
+            let status = clean_limited(&ctx.build.status, 512);
             r.text(
                 metrics::BUILD_PAD_X,
                 top + metrics::STATUS_TEXT_Y,
-                &format!("{}    {}", file.label, ctx.build.status),
+                &format!("{}    {status}", file.label),
                 color,
                 true,
             );
@@ -104,11 +105,11 @@ pub(super) fn draw(
             let end =
                 b.line_count() - usize::from(b.byte(b.len().saturating_sub(1)) == Some(b'\n'));
             for (i, row) in (end.saturating_sub(rows)..end).enumerate() {
-                let bytes = b.slice(b.line(row));
+                let text = display_line(b, row);
                 r.text(
                     metrics::BUILD_PAD_X,
                     top + metrics::BUILD_BODY_Y + i as i32 * r.height,
-                    &String::from_utf8_lossy(&bytes),
+                    &text,
                     ink,
                     false,
                 );

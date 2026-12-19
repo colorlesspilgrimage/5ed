@@ -1,5 +1,6 @@
 //! Keys of the Files and Submodules lists.
 use super::{Key, Panel, Question, Stage};
+use crate::clean_limited;
 use fiveed_config::SHIFT;
 use fiveed_git::{Action, Item, ListKind, Status, ops::OpAction};
 
@@ -30,16 +31,11 @@ impl Panel {
                 }
             }
             ("D", Some(Item::File(f))) if !shift => {
+                let shown = clean_limited(&f.path.display().to_string(), 1024);
                 let question = if f.status == Status::Untracked {
-                    format!(
-                        "Delete the new file {}? It cannot be undone.",
-                        f.path.display()
-                    )
+                    format!("Delete the new file {shown}? It cannot be undone.",)
                 } else {
-                    format!(
-                        "Discard all changes to {}? It cannot be undone.",
-                        f.path.display()
-                    )
+                    format!("Discard all changes to {shown}? It cannot be undone.",)
                 };
                 self.ask(Question::Confirm(
                     question,

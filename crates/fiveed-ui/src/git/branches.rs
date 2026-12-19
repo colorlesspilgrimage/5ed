@@ -2,6 +2,7 @@
 //! questions, and moving the panel between worktrees, submodules and the
 //! superproject.
 use super::{Key, Panel, Question, files_tab};
+use crate::clean_limited;
 use fiveed_config::SHIFT;
 use fiveed_git::{Action, Item, ListKind, refs::RefAction};
 use std::{ffi::OsString, path::PathBuf};
@@ -46,7 +47,7 @@ impl Panel {
             ("D", Some(Item::Remote(b))) if !shift => self.ask(Question::Confirm(
                 format!(
                     "Delete {} on the remote? It cannot be undone.",
-                    b.to_string_lossy()
+                    clean_limited(&b.to_string_lossy(), 1024)
                 ),
                 refs(RefAction::DeleteRemote(b)),
             )),
@@ -116,6 +117,7 @@ impl Panel {
             return;
         }
         let (head, other) = (head.to_string_lossy(), name.to_string_lossy());
+        let (head, other) = (clean_limited(&head, 1024), clean_limited(&other, 1024));
         let (text, action) = if rebase {
             (
                 format!("Rebase {head} onto {other}?"),
@@ -196,8 +198,8 @@ impl Panel {
         self.ask(Question::Confirm(
             format!(
                 "Push {} to {} and use it as the upstream?",
-                branch.to_string_lossy(),
-                remote.to_string_lossy()
+                clean_limited(&branch.to_string_lossy(), 1024),
+                clean_limited(&remote.to_string_lossy(), 1024)
             ),
             refs(RefAction::PushNew(remote, branch)),
         ))

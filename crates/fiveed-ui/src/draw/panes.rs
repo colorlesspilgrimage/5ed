@@ -218,10 +218,11 @@ pub(super) fn draw(
         if Some(i) == follow
             && let Some((name, _)) = &ctx.agents.activity
         {
+            let name = clean_limited(name, 1024);
             r.text(
                 x + metrics::STATUS_FOLLOW_X,
                 bottom + metrics::STATUS_TEXT_Y,
-                name,
+                &name,
                 pop,
                 true,
             );

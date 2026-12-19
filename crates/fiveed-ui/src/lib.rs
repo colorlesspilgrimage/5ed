@@ -79,5 +79,43 @@ pub(crate) fn clean_limited(s: &str, max: usize) -> String {
     format!("{}…", &cleaned[..end])
 }
 
+/// Sanitize multi-line text (error logs, diff previews): newlines and tabs
+/// stay, other control characters are replaced.
+pub(crate) fn clean_multiline(s: &str) -> String {
+    if !s.chars().any(|c| c.is_control() && c != '\n' && c != '\t') {
+        return s.to_owned();
+    }
+    s.chars()
+        .map(|c| {
+            if c.is_control() && c != '\n' && c != '\t' {
+                '\u{fffd}'
+            } else {
+                c
+            }
+        })
+        .collect()
+}
+
+/// [`clean_lines`] with a byte cap on the displayed text.
+pub(crate) fn clean_lines(s: &str, max: usize) -> String {
+    let cleaned = clean_multiline(s);
+    if cleaned.len() <= max {
+        return cleaned;
+    }
+    let mut end = max;
+    while end > 0 && !cleaned.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}…", &cleaned[..end])
+}
+
+/// One line of untrusted output (build log, diagnostics) clipped to its
+/// visible prefix with control characters removed.
+pub(crate) fn display_line(b: &fiveed_core::Buffer, row: usize) -> String {
+    let range = b.line(row);
+    let end = range.start + (range.end - range.start).min(4096);
+    clean_controls(&String::from_utf8_lossy(&b.slice(range.start..end)))
+}
+
 #[cfg(test)]
 mod tests;

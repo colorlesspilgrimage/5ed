@@ -190,13 +190,8 @@ pub(super) fn draw_footer(
     if prompt {
         editor.draw_menus(r, palette);
     } else if !editor.session.message.is_empty() {
-        r.text(
-            10,
-            footer + metrics::HINT_TEXT_Y,
-            &editor.session.message,
-            accent,
-            false,
-        );
+        let message = clean_limited(&editor.session.message, 4096);
+        r.text(10, footer + metrics::HINT_TEXT_Y, &message, accent, false);
     } else if editor.view.hints && !deck {
         let mut x = 10;
         let hints = if editor.agent_focused() {

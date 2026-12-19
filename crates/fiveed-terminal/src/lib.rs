@@ -144,6 +144,9 @@ fn winsize(rows: u16, cols: u16) -> Winsize {
     }
 }
 
+/// Cap on queued input (keys, pastes and reply bytes) for the child program.
+const QUEUE_LIMIT: usize = 1024 * 1024;
+
 pub struct Terminal {
     child: Child,
     master: File,
@@ -183,7 +186,7 @@ impl Terminal {
         if self.status.is_some() {
             return Err(io::Error::other("Terminal has exited"));
         }
-        if self.pending.len() + bytes.len() > 1024 * 1024 {
+        if self.pending.len() + bytes.len() > QUEUE_LIMIT {
             return Err(io::Error::other("Terminal input queue full"));
         }
         self.offset = 0;
@@ -267,6 +270,11 @@ impl Terminal {
         if !data.is_empty() {
             if self.status.is_some() {
                 return Ok(true);
+            }
+            if self.pending.len() + data.len() > QUEUE_LIMIT {
+                // A program that asked for mouse reports and stopped
+                // reading must not grow the queue without bound.
+                return Ok(self.parser.mouse_mode() != 0);
             }
             self.pending.extend(data);
             self.flush()?
@@ -360,6 +368,23 @@ impl Drop for Terminal {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
+}
+
+#[test]
+fn mouse_reports_never_push_the_queue_past_its_cap() {
+    let c = Config::parse(r#"agents={.s={.command="/bin/sh",.args={"-c","sleep 5"}}};"#).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let mut term = Agent::configured(&c)[0].spawn(dir.path(), 4, 20).unwrap();
+    term.parser.process(b"\x1b[?1000h\x1b[?1006h");
+    assert_eq!(term.parser.mouse_mode(), 1000);
+    term.pending
+        .extend(std::iter::repeat_n(0u8, QUEUE_LIMIT - 4));
+    let _ = term.mouse(Mouse::Press, Some(0), 0, 1, 1).unwrap();
+    assert!(
+        term.pending.len() <= QUEUE_LIMIT,
+        "queue grew to {} bytes",
+        term.pending.len()
+    );
 }
 
 #[test]

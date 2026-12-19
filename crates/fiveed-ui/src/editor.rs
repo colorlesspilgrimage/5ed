@@ -238,7 +238,8 @@ impl Editor {
     pub(super) fn log_to_messages(&mut self, msg: &str) {
         let log = &mut self.files[self.messages].doc.buffer;
         if log.len() < 4 << 20 {
-            log.append_output(format!("{msg}\n").as_bytes())
+            let clean = clean_multiline(msg);
+            log.append_output(format!("{clean}\n").as_bytes())
         }
     }
 

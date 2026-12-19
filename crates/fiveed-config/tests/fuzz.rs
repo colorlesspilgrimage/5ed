@@ -155,3 +155,18 @@ fn references_and_color_cycles_terminate() {
     let cfg = Config::parse("p={q}; q={p}; p[0]={p};").unwrap();
     assert_eq!(cfg.color("p", 0), None);
 }
+
+#[test]
+fn paths_load_refuses_oversized_config_files() {
+    use fiveed_config::Paths;
+    let dir = std::env::temp_dir().join(format!("fiveed-config-cap-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let big = dir.join("big.5ed");
+    std::fs::write(&big, vec![b' '; (4 << 20) + 1]).unwrap();
+    let paths = Paths(vec![dir.clone()]);
+    let err = paths.load("big.5ed").unwrap_err();
+    assert!(err.contains("too large"), "{err}");
+    std::fs::write(dir.join("ok.5ed"), "version(1); a = \"x\";").unwrap();
+    assert!(paths.load("ok.5ed").is_ok());
+    let _ = std::fs::remove_dir_all(&dir);
+}

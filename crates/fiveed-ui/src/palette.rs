@@ -59,10 +59,14 @@ fn color(theme: &Config, key: &str, slot: usize, default: u32) -> u32 {
     theme.color(key, slot).unwrap_or(default)
 }
 
+/// Longest colour cycle kept from a theme; extra entries would only make
+/// palette resolution allocate and look up per frame.
+const MAX_CYCLE: usize = 1024;
+
 /// Resolve a cycling theme colour (a scalar, named reference or list) for every slot.
 fn cycle(theme: &Config, key: &str) -> Vec<Option<u32>> {
     let len = match theme.get(key) {
-        Some(Value::List(entries)) => entries.len(),
+        Some(Value::List(entries)) => entries.len().min(MAX_CYCLE),
         Some(_) => 1,
         None => 0,
     };
@@ -157,5 +161,22 @@ impl ViewContext<'_> {
             .or_else(|| self.build.settings.number(name))
             .unwrap_or(default)
             .min(max)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn giant_colour_cycles_are_capped() {
+        let source = format!(
+            "defcolor_back_cycle = {{{}}}; defcolor_back = 1;",
+            "1,".repeat(5000)
+        );
+        let cfg = Config::parse(&source).unwrap();
+        let palette = Palette::resolve(&cfg);
+        assert_eq!(palette.back_cycle.len(), MAX_CYCLE);
+        assert!(palette.back_cycle(0).is_some());
     }
 }

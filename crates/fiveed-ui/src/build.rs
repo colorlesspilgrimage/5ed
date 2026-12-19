@@ -245,12 +245,13 @@ impl Editor {
             self.session.message = "Stopped the previous command".into();
         }
         let (scratch, messages) = (self.scratch, self.messages);
+        let out = clean_limited(&spec.out, 1024);
         let existing = self
             .files
             .iter()
-            .find(|f| f.id != scratch && f.id != messages && f.readonly && f.label == spec.out)
+            .find(|f| f.id != scratch && f.id != messages && f.readonly && f.label == out)
             .map(|f| f.id);
-        let output = File::new(Document::scratch(), &spec.out, true);
+        let output = File::new(Document::scratch(), &out, true);
         let id = match existing {
             Some(id) => {
                 self.files.replace(id, output);
@@ -326,7 +327,9 @@ impl Editor {
         let end = b.line_count() - usize::from(self.build.job.is_some());
         let mut diagnostics = vec![];
         for row in self.build.scanned..end {
-            let bytes = b.slice(b.line(row));
+            let range = b.line(row);
+            let end_at = range.start + (range.end - range.start).min(4096);
+            let bytes = b.slice(range.start..end_at);
             if let Some(mut d) = Diagnostic::parse(&String::from_utf8_lossy(&bytes)) {
                 d.path = self.build.root.join(d.path);
                 diagnostics.push((row, d))

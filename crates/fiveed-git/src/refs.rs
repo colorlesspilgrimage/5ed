@@ -374,13 +374,13 @@ impl RefAction {
                 args!["merge", "--no-edit", "--end-of-options", clean_ref(&name)?]
             }
             RefAction::Rebase(name) => args!["rebase", "--end-of-options", clean_ref(&name)?],
-            RefAction::PushNew(remote, branch) => args![
-                "push",
-                "--set-upstream",
-                "--",
-                clean_ref(&remote)?,
-                clean_ref(&branch)?
-            ],
+            RefAction::PushNew(remote, branch) => {
+                // Prefix the source so a branch named `+foo` cannot be
+                // read as a force-push refspec.
+                let mut source = OsString::from("refs/heads/");
+                source.push(clean_ref(&branch)?);
+                args!["push", "--set-upstream", "--", clean_ref(&remote)?, source]
+            }
             RefAction::ForcePush => args!["push", "--force-with-lease"],
             RefAction::AddWorktree(path) => {
                 let path = path.trim();

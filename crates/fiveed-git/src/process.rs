@@ -164,6 +164,8 @@ impl Runner {
                 "core.fsmonitor=false",
                 "-c",
                 "color.ui=false",
+                "-c",
+                "log.showSignature=false",
             ])
             .args(args)
             .stdout(Stdio::piped())

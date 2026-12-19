@@ -1,6 +1,7 @@
 //! Keys of the Commits list, the files of a commit (Enter) and the history
 //! state that outlives a refresh (marked commits, the reword message load).
 use super::{Choice, Key, List, Panel, Prompt, Question};
+use crate::clean_limited;
 use fiveed_config::{CONTROL, SHIFT};
 use fiveed_git::{
     Action, Item, ListKind, Row, Task,
@@ -147,8 +148,9 @@ impl Panel {
             Undo::Soft => "the changes stay staged",
             Undo::Keep => "git reset --keep",
         };
+        let shown = clean_limited(&what, 1024);
         self.ask(Question::Confirm(
-            format!("Undo the last move of the branch ({how})?  {what}"),
+            format!("Undo the last move of the branch ({how})?  {shown}"),
             Action::History(Edit::Undo(what)),
         ))
     }

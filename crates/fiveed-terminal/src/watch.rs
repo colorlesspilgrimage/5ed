@@ -13,6 +13,9 @@ use std::{
 const MAX_DIRS: usize = 4096;
 const MAX_DEPTH: usize = 32;
 const MAX_FILE_SIZE: u64 = 2 * 1024 * 1024;
+/// A directory can hold an unbounded number of files; only this many
+/// finished files are queued for opening before the watcher reports truncation.
+const MAX_PENDING: usize = 1024;
 
 /// Dot directories, `node_modules` and `__pycache__` are not watched.
 fn skip_dir(name: &OsStr) -> bool {
@@ -105,6 +108,10 @@ impl DirWatch {
                         stack.push((path, depth + 1))
                     }
                 } else if report_files && is_text_file(&path) {
+                    if self.pending.len() >= MAX_PENDING {
+                        self.truncated = true;
+                        break;
+                    }
                     self.pending.push_back(path)
                 }
             }
@@ -144,7 +151,11 @@ impl DirWatch {
             } else if mask.intersects(ReadFlags::CLOSE_WRITE | ReadFlags::MOVED_TO)
                 && is_text_file(&path)
             {
-                self.pending.push_back(path)
+                if self.pending.len() >= MAX_PENDING {
+                    self.truncated = true;
+                } else {
+                    self.pending.push_back(path)
+                }
             }
         }
     }
@@ -194,6 +205,25 @@ mod tests {
         fs::write(staging.join("t"), "moved").unwrap();
         fs::rename(staging.join("t"), root.join("renamed.md")).unwrap();
         assert_eq!(collect(&mut w), ["deep.c", "new.rs", "renamed.md"]);
+    }
+
+    #[test]
+    fn a_directory_with_too_many_files_is_bounded_and_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let mut w = DirWatch::open(&root).unwrap();
+        let made = root.join("flood");
+        fs::create_dir(&made).unwrap();
+        for i in 0..(MAX_PENDING + 64) {
+            fs::write(made.join(format!("f{i}.txt")), "x").unwrap();
+        }
+        let mut count = 0usize;
+        while w.next_file().is_some() {
+            count += 1;
+            assert!(count <= MAX_PENDING, "pending files exceeded the cap");
+        }
+        assert_eq!(count, MAX_PENDING);
+        assert!(w.truncated);
     }
 
     #[test]

@@ -129,6 +129,20 @@ fn extreme_resize_is_clamped() {
 }
 
 #[test]
+fn extremal_view_and_selection_queries_stay_bounded() {
+    let mut term = Emulator::new(4, 10, 5);
+    term.process(b"hello\r\nworld");
+    // Huge row and scrollback offsets must not overflow or panic.
+    let _ = term.view_line(usize::MAX, usize::MAX);
+    let _ = term.view_line(0, usize::MAX);
+    let _ = term.view_line(usize::MAX, 0);
+    // A selection range spanning the whole id space is clamped to real lines.
+    let text = term.select_text((i64::MIN, 0), (i64::MAX, 0));
+    assert!(text.len() < 1024, "{}", text.len());
+    assert_eq!(fiveed_terminal::word_range(&[], 0), (0, 0));
+}
+
+#[test]
 fn mouse_encoding_handles_extreme_coordinates() {
     let mut term = Emulator::new(2, 2, 0);
     term.process(b"\x1b[?1000h\x1b[?1006h");

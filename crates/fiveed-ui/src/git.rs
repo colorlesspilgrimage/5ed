@@ -9,6 +9,7 @@ mod menu;
 mod stash;
 use super::Editor;
 use crate::chrome;
+use crate::{clean_limited, clean_lines};
 use fiveed_config::{ALT, CONTROL, SHIFT};
 use fiveed_git::{
     Action, Item, ListKind, Preview, Snapshot, TABS, Task, ops::OpAction, refresh_graph,
@@ -256,6 +257,12 @@ const STAGE_HINTS: &[(&str, &str, bool)] = &[
     ("Esc", "BACK", false),
 ];
 
+/// One visible diff/log line: spaces for tabs, controls replaced and a
+/// readable-length cap.
+pub(super) fn preview_line(s: &str) -> String {
+    clean_limited(&s.replace('\t', "    "), 4096)
+}
+
 impl Panel {
     /// Checked-out branch and how far it is ahead/behind its upstream.
     pub(super) fn branch_state(&self) -> Option<(String, usize, usize)> {
@@ -372,11 +379,8 @@ impl Panel {
             if staged && self.stage.is_none() {
                 self.lines.push("STAGED".into())
             }
-            self.lines.extend(
-                String::from_utf8_lossy(data)
-                    .lines()
-                    .map(|s| s.replace('\t', "    ")),
-            )
+            self.lines
+                .extend(String::from_utf8_lossy(data).lines().map(preview_line))
         }
     }
     fn reload(&mut self) {
@@ -397,6 +401,7 @@ impl Panel {
         if self.results.len() >= LOG_MAX {
             self.results.pop_front();
         }
+        let text = clean_lines(&text, 16384);
         self.results.push_back(Entry { ok, text });
     }
     /// Stop the running write if it is a network command (Escape, Ctrl+G).

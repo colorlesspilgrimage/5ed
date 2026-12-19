@@ -300,6 +300,79 @@ fn submodules_update_enter_and_superproject() {
 }
 
 #[test]
+fn push_new_branch_with_leading_plus_is_not_a_force_refspec() {
+    let (_d, up, clone) = setup();
+    git(&clone, &["switch", "-q", "-c", "+forced"]);
+    commit(&clone, "plus", "1");
+    let s = read(&clone);
+    run(&s, RefAction::PushNew("origin".into(), "+forced".into())).unwrap();
+    let heads = git(&up, &["for-each-ref", "--format=%(refname)", "refs/heads"]);
+    assert!(
+        heads.lines().any(|line| line == "refs/heads/+forced"),
+        "{heads}"
+    );
+    assert!(
+        !heads.lines().any(|line| line == "refs/heads/forced"),
+        "the leading + acted as a force prefix: {heads}"
+    );
+}
+
+#[test]
+fn previews_do_not_run_signature_checks_from_repository_config() {
+    use std::io::Write;
+    use std::process::Stdio;
+    let (d, _up, clone) = setup();
+    let marker = d.path().join("gpg-was-run");
+    let script = d.path().join("fake-gpg");
+    fs::write(
+        &script,
+        format!("#!/bin/sh\ntouch '{}'\nexit 1\n", marker.display()),
+    )
+    .unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    git(&clone, &["config", "log.showSignature", "true"]);
+    git(&clone, &["config", "gpg.program", script.to_str().unwrap()]);
+    let tree = git(&clone, &["rev-parse", "HEAD^{tree}"])
+        .trim()
+        .to_string();
+    let parent = git(&clone, &["rev-parse", "HEAD"]).trim().to_string();
+    let raw = format!(
+        "tree {tree}\nparent {parent}\nauthor Tests <tests@example.invalid> 1700000000 +0000\ncommitter Tests <tests@example.invalid> 1700000000 +0000\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n ZmFrZQ==\n -----END PGP SIGNATURE-----\n\nsigned subject\n"
+    );
+    let mut child = Command::new("git")
+        .current_dir(&clone)
+        .args(["hash-object", "-t", "commit", "-w", "--stdin"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(raw.as_bytes())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let hash = String::from_utf8(out.stdout).unwrap().trim().to_string();
+    git(&clone, &["update-ref", "refs/heads/main", &hash]);
+    let s = read(&clone);
+    assert!(!marker.exists(), "refresh ran the signature helper");
+    let preview = wait(s.preview(Item::Commit(hash))).unwrap();
+    assert!(String::from_utf8_lossy(&preview.work).contains("signed subject"));
+    assert!(!marker.exists(), "commit preview ran the signature helper");
+    let preview = wait(s.preview(Item::Branch("main".into()))).unwrap();
+    assert!(String::from_utf8_lossy(&preview.work).contains("signed subject"));
+    assert!(!marker.exists(), "branch preview ran the signature helper");
+}
+
+#[test]
 fn names_that_look_like_options_are_refused() {
     let (_d, _up, clone) = setup();
     for r in [
@@ -326,6 +399,7 @@ fn names_that_look_like_options_are_refused() {
         assert!(run(&s, a.clone()).is_err(), "{a:?}");
     }
     assert!(wait(s.preview(Item::Tag(bad))).is_err());
+    assert!(wait(s.execute(Action::Revert("HEAD".into()))).is_err());
     assert!(!clone.join("x").exists());
     // The remote branch `origin/--force` checks out to a local branch named
     // `--force` only by refusing: the switch is never run.

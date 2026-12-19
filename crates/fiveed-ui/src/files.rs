@@ -1,5 +1,6 @@
 use super::*;
 use std::fs;
+use std::path::PathBuf;
 
 /// Stable handle for a buffer. Never reused; frames keep resolving to the
 /// same buffer even when other buffers are closed or moved in the file list.
@@ -178,11 +179,12 @@ impl File {
     }
     pub(super) fn refresh_name(&mut self, extensions: &str) {
         if let Some(path) = self.doc.path() {
-            self.label = path
+            let raw = path
                 .file_name()
                 .unwrap_or_default()
                 .to_string_lossy()
                 .into_owned();
+            self.label = clean_limited(&raw, 1024);
             self.code = files::is_code(path, extensions)
                 && matches!(
                     path.extension().and_then(|e| e.to_str()),
@@ -211,6 +213,45 @@ pub(super) fn is_code(path: &Path, extensions: &str) -> bool {
         .is_some_and(|ext| {
             !ext.is_empty() && extensions.split('.').any(|candidate| candidate == ext)
         })
+}
+
+const MAX_CODE_ENTRIES: usize = 100_000;
+const MAX_CODE_FILES: usize = 10_000;
+
+/// Walk a directory tree for code files, bounded by `limits` = (entries, files).
+pub(super) fn collect_code_files(
+    start: PathBuf,
+    recursive: bool,
+    extensions: &str,
+    limits: (usize, usize),
+) -> io::Result<Vec<PathBuf>> {
+    let (max_entries, max_files) = limits;
+    let mut dirs = vec![start];
+    let mut paths = vec![];
+    let mut entries = 0usize;
+    while let Some(dir) = dirs.pop() {
+        for entry in fs::read_dir(dir)? {
+            let entry = entry?;
+            entries += 1;
+            if entries > max_entries {
+                return Err(io::Error::other("Too many directory entries"));
+            }
+            if entry.file_name().as_encoded_bytes().starts_with(b".") {
+                continue;
+            }
+            let ty = entry.file_type()?;
+            if recursive && ty.is_dir() {
+                dirs.push(entry.path());
+            } else if ty.is_file() && is_code(&entry.path(), extensions) {
+                if paths.len() >= max_files {
+                    return Err(io::Error::other("Too many code files"));
+                }
+                paths.push(entry.path());
+            }
+        }
+    }
+    paths.sort_unstable();
+    Ok(paths)
 }
 
 impl Editor {
@@ -246,24 +287,14 @@ impl Editor {
         }
     }
 
+    /// Bounds for opening all code in a directory tree.
     pub(super) fn open_code(&mut self, recursive: bool) -> io::Result<()> {
-        let mut dirs = vec![self.build.directory.clone()];
-        let mut paths = vec![];
-        while let Some(dir) = dirs.pop() {
-            for entry in fs::read_dir(dir)? {
-                let entry = entry?;
-                if entry.file_name().as_encoded_bytes().starts_with(b".") {
-                    continue;
-                }
-                let ty = entry.file_type()?;
-                if recursive && ty.is_dir() {
-                    dirs.push(entry.path());
-                } else if ty.is_file() && is_code(&entry.path(), &self.session.extensions) {
-                    paths.push(entry.path());
-                }
-            }
-        }
-        paths.sort_unstable();
+        let paths = collect_code_files(
+            self.build.directory.clone(),
+            recursive,
+            &self.session.extensions,
+            (MAX_CODE_ENTRIES, MAX_CODE_FILES),
+        )?;
         let before = self.files.len();
         for path in paths {
             self.open(&path, None)?;

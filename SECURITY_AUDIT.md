@@ -99,6 +99,82 @@ still require the existing approval flow.
   avoid out-of-bounds vertex fetch; selection/clipboard reads are time- and
   size-bounded.
 
+## Round 2 (adversarial second pass)
+
+Branch: `sec2/swarm` (worktree `/home/samh/Work/5ed-wt-sec2`).
+
+### Wave-1 verification
+
+- SEC-01 (emulator grid clamp): verified in both `Emulator::new` and
+  `Screen::resize`; `extreme_resize_is_clamped` passes.
+- SEC-02..06 (CSI `I`/`Z` and REP caps, UTF-8 validation, OSC title
+  filtering, mouse saturating arithmetic): reviewed and current fuzz tests
+  pass. No bypass found.
+- SEC-07 (project scan limits): **bypassed** — the file/entry budget was
+  recreated for every `load_paths` entry, so a project with many paths could
+  multiply the bound. Fixed in SEC-21.
+- SEC-08 (wrap caps): verified; giant-line wrap and cursor pathology tests
+  pass, and reflow/selection review found no new panic (see SEC-17 for
+  unrelated terminal query panics).
+- SEC-09 (label sanitization): **incomplete** — git/start/open labels were
+  covered, but other display paths (build output, git preview/log, listers,
+  keycaps, buffers, themes, agents, IME) still allowed controls. Fixed in
+  SEC-22 and SEC-26.
+- SEC-10 (bounded start-screen git log): output cap worked, but the reader
+  blocked on a child/grandchild that never closed stdout and had no timeout
+  or kill on read error. Fixed in SEC-23.
+- SEC-11..13 (render clamps, Unicode case-fold, GL loader NUL): verified by
+  review and existing tests.
+- Wave-1's git hardening enforced `--no-show-signature` only on some
+  commands; repository-configured signature checks were still reachable
+  (SEC-14).
+
+### New findings
+
+| ID | Severity | Component | Input / impact | Fix | Regression test |
+| --- | --- | --- | --- | --- | --- |
+| SEC-14 | High | `fiveed-git/process.rs`, `history.rs`, `lib.rs` | A hostile repository's `.git/config` can set `log.showSignature=true` and `gpg.program=<command>`. `git reflog` (run on every refresh) and `git stash show` did not disable signature display, so merely opening the git panel ran the repository-configured helper. | Pass `-c log.showSignature=false` to every git invocation in the runner; add `--no-show-signature` to both `reflog` calls and `stash show`. | `fiveed-git/tests/refs.rs::previews_do_not_run_signature_checks_from_repository_config` (fake `gpg.program` marker must never be created). |
+| SEC-15 | Medium | `fiveed-git/refs.rs` | `PushNew` passed the branch name directly as a push refspec; `+name` is a valid git branch name and is parsed by git as a force-push prefix, so pushing `+main` force-pushed local `main` to remote `main` instead of the selected branch. | Validate with `clean_ref`, then prefix the source as `refs/heads/<branch>`. | `fiveed-git/tests/refs.rs::push_new_branch_with_leading_plus_is_not_a_force_refspec` |
+| SEC-16 | Low | `fiveed-git/lib.rs` | `Action::Revert` validated its commit argument with `clean_ref` instead of the strict hexadecimal commit validator, accepting arbitrary ref names where a commit id is expected. | Use `history::hash` (hex only). | Extended `fiveed-git/tests/refs.rs::names_that_look_like_options_are_refused` (`Revert("HEAD")` refused). |
+| SEC-17 | Medium | `fiveed-terminal/emulator.rs`, `cell.rs` | Extreme line ids passed to `Emulator::select_text` looped over the whole `i64` range (CPU hang); `view_line` overflowed `usize` or panicked on `rows == 0`; `word_range(&[], ...)` indexed an empty slice. | Clamp selection iteration to existing line ids; saturating arithmetic and row clamp in `view_line`; return `(0, 0)` for an empty slice. | `fiveed-terminal/tests/fuzz.rs::extremal_view_and_selection_queries_stay_bounded` |
+| SEC-18 | Medium | `fiveed-terminal/watch.rs` | A directory with very many new files pushed every path into an unbounded pending queue (memory growth / watch thread work), and silently lost entries once drained. | Cap queued files at `MAX_PENDING = 1024`; set `truncated` when the cap is exceeded; expose it. | `fiveed-terminal/src/watch.rs::tests::a_directory_with_too_many_files_is_bounded_and_reported` |
+| SEC-19 | Medium | `fiveed-config/lib.rs` | `Paths::load` used unbounded `read_to_string`; an oversized config/bindings file caused unbounded allocation. | Read through `File::take(4 MiB + 1)` and return a clean "too large" error. | `fiveed-config/tests/fuzz.rs::paths_load_refuses_oversized_config_files` |
+| SEC-20 | Medium | `fiveed-project/lib.rs` | `Project::load` read unbounded; `reprint` and `command` re-read `project.5ed` without a bound, so a file grown after loading could allocate without limit during a re-check. | Shared `read_source` helper with a 4 MiB `take`-bounded read; used by load, reprint and command verification. | `fiveed-project/src/lib.rs::tests::oversized_project_file_is_refused_before_reading_it_all`, `project_recheck_and_command_refuse_a_file_grown_after_load` |
+| SEC-21 | Medium | `fiveed-project/lib.rs` | Wave-1 SEC-07 scan limits were recreated for each `load_paths` entry, allowing a hostile project with many paths to exceed the documented 100k-file / 1M-entry bound. | Make the remaining budget a single `&mut` pair shared across every load path. | Extended `fiveed-project/src/lib.rs::tests::project_scan_limits_stop_hostile_trees` |
+| SEC-22 | Medium | `fiveed-ui` (build, git, menus, buffers, files, deck, agents, chrome, editor, open) | Remaining UI display paths did not sanitize controls: compiler/diagnostic output in the build panel, git diff preview lines and result logs, git header/service prompts, lister query/rows/badges/details, buffer lister paths, new/renamed file labels, branch/follow/theme/agent names, keycaps from user bindings, and message log. | Add `clean_multiline`/`clean_lines`/`display_line`/`preview_line`; sanitize and length-bound at creation or draw boundaries; keep raw strings for git/file operations. | Extended `fiveed-ui/src/tests/fuzz.rs::untrusted_labels_drop_control_characters`; new `fiveed-ui/src/tests/files.rs::hostile_file_names_are_sanitized_in_labels_and_buffer_lister` |
+| SEC-23 | Medium | `fiveed-ui/start.rs` | Start-screen `bounded_log` had no timeout and ignored reader errors (a hostile repo whose git log blocks, e.g. via a config include of a FIFO, hung the event loop); `recent-projects.txt` was read and parsed without byte/line/path caps and quadratic dedupe. | Read git output on a reader thread with a 3 s timeout and kill on timeout; cap state file at 1 MiB, 512 lines, 4096-byte paths. | `fiveed-ui/src/tests/start.rs::start_log_helper_honours_the_timeout_and_byte_limit`; extended `recents_file_round_trip_dedupe_and_cap` |
+| SEC-24 | Low | `fiveed-ui/open.rs`, `files.rs` | Directory listing and "open all code" walked unbounded entries/files (a huge flat or recursive tree caused long UI stalls and large allocations). | Cap one listing at 50,000 entries; cap code scan at 100,000 entries and 10,000 files with a clean error. | `fiveed-ui/src/open.rs::tests::directory_listing_is_bounded`; `fiveed-ui/src/tests/files.rs::code_scan_is_bounded_by_entries_and_files` |
+| SEC-25 | Medium | `fiveed-ui/themes.rs`, `palette.rs` | Hostile theme files allowed near-4 MiB assignment tables (O(n) lookup repeated per colour per frame), huge `defcolor_*_cycle` lists (per-frame allocation/lookup), and unbounded `.5ed` files in a hot directory; theme read checked metadata then used unbounded `read_to_string`. | Limit themes to 4,096 settings, 512 theme files per folder, 1,024 cycle slots; read theme files with a bounded `take`. | `fiveed-ui/src/themes.rs::tests::theme_limits_refuse_hostile_files`; `fiveed-ui/src/palette.rs::tests::giant_colour_cycles_are_capped` |
+| SEC-26 | Low | `fiveed-app/main.rs` | `WindowEvent::Ime(Ime::Commit)` bypassed the keyboard text filter and could insert control characters into a buffer. | Strip control characters from IME commit text before input; ignore an all-control commit. | `fiveed-app/src/main.rs::tests::ime_text_drops_control_characters` |
+
+Round 2 added 13 test functions and extended five existing ones (scan budget,
+oversized project, recents, label sanitization, invalid refs). All tests are
+deterministic and offline.
+
+### Round 2 residual risks / not checked
+
+- Git still honours untrusted repository hooks (`core.hooksPath`), remote
+  helpers (`core.sshCommand`, `remote.*.uploadpack`), and submodule config
+  for explicit write/fetch/push actions, as in Round 1; those are standard
+  git features but mean repositories must still be trusted before running
+  those actions.
+- Build scripts/Makefiles are checked for ownership/mode/content before
+  approval/spawn, but the path is checked then reopened by the shell/make
+  (TOCTOU); a same-user process racing the file can still swap it. Build
+  commands remain an explicit user feature requiring approval.
+- Dependency advisories, kernel/FreeType/GL driver behaviour, Wayland
+  clipboard provider bugs and terminal emulator compatibility against real
+  applications were not re-checked (same offline/headless constraints as
+  Round 1).
+- Invalid UTF-8 filenames are displayed lossily (U+FFFD) in the open
+  lister; opening a crafted invalid-name entry can therefore address a
+  same-displayed valid-UTF-8 name if both exist in the same directory
+  (no privilege boundary, noted as residual correctness risk).
+- The start-screen recents file remains user-writable state; caps bound the
+  work but a hostile local writer could still point recent entries at
+  arbitrary readable directories for the user to open (the user must select
+  and confirm opening).
+
 ## Residual risks and unchecked areas
 
 - **Dependency advisories**: `cargo-audit`/`cargo-deny` are not installed and
