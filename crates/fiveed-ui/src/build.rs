@@ -2,6 +2,7 @@ use super::*;
 use fiveed_project::{Build, Diagnostic, Job, Project, Severity};
 use std::path::PathBuf;
 
+#[derive(Default)]
 pub(super) struct Builds {
     pub project: Option<Project>,
     pub settings: Config,
@@ -23,20 +24,9 @@ pub(super) struct Builds {
 impl Builds {
     pub fn new(cfg: &Config) -> Self {
         Self {
-            project: None,
             settings: cfg.clone(),
-            root: PathBuf::new(),
-            output: None,
-            visible: false,
-            status: String::new(),
-            again: String::new(),
             directory: std::env::current_dir().unwrap_or_default(),
-            shell_out: None,
-            previous_shell: None,
-            follow: false,
-            job: None,
-            stopping: vec![],
-            scanned: 0,
+            ..Default::default()
         }
     }
 }

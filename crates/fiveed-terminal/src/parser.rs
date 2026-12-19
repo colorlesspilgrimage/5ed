@@ -11,8 +11,9 @@ const REPLY_MAX: usize = 1024;
 const TITLE_MAX: usize = 256;
 const STRING_MAX: usize = 512;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum State {
+    #[default]
     Ground,
     Escape,
     EscapeIntermediate,

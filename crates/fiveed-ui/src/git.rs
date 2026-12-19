@@ -194,6 +194,7 @@ pub(super) fn files_tab() -> usize {
         .position(|lists| lists.contains(&ListKind::Files))
         .unwrap_or(0)
 }
+#[derive(Default)]
 pub(super) struct Panel {
     dir: PathBuf,
     count: usize,
@@ -272,27 +273,10 @@ impl Panel {
             dir,
             count,
             width,
-            state: None,
-            loading: None,
-            writing: None,
-            running: None,
-            lists: Default::default(),
             tab: files_tab(),
-            sub: [0; TABS.len()],
-            preview: Preview::default(),
-            lines: vec![],
-            scroll: 0,
-            stage: None,
-            prompt: None,
-            log: String::new(),
-            results: VecDeque::new(),
-            show_log: false,
-            cancelling: false,
-            stopped: false,
-            help: false,
             focus: true,
-            geometry: Default::default(),
             history: commits::History::new(graph),
+            ..Default::default()
         }
     }
     fn reindex(&mut self) {

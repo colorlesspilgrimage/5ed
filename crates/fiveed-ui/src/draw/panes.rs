@@ -427,21 +427,12 @@ pub(super) fn draw(
 /// The pink stop of the rework palette (the palette has no separate field for it).
 const PINK: u32 = 0xffff87c2;
 
-fn lerp_color(a: u32, b: u32, t: f32) -> u32 {
-    let channel = |shift: u32| {
-        let x = ((a >> shift) & 0xff) as f32;
-        let y = ((b >> shift) & 0xff) as f32;
-        ((x + (y - x) * t).round().clamp(0., 255.)) as u32
-    };
-    0xff00_0000 | (channel(16) << 16) | (channel(8) << 8) | channel(0)
-}
-
 /// Mint -> sky -> lavender -> pink along `t` (0..1).
 fn iridescent(palette: &Palette, t: f32) -> u32 {
     let stops = [palette.pop, palette.preproc, palette.keyword, PINK];
     let s = (t.clamp(0., 1.) * 3.0).min(3.0);
     let i = (s.floor() as usize).min(2);
-    lerp_color(stops[i], stops[i + 1], s - i as f32)
+    chrome::mix(stops[i], stops[i + 1], s - i as f32)
 }
 
 fn diagonal(rect: Rect, x: i32, y: i32) -> f32 {
