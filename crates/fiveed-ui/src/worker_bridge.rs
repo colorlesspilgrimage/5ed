@@ -102,6 +102,12 @@ impl Editor {
             };
             let file = f.id;
             f.pending = None;
+            let Some(index) = index else {
+                // The worker lost its mirror; the next snapshot is a full copy.
+                f.synced = None;
+                continue;
+            };
+            f.synced = Some(id.revision);
             if f.doc.buffer.revision() == id.revision {
                 f.indexed = Some(id.revision);
                 if let Some(cols) = indents
@@ -139,16 +145,23 @@ impl Editor {
                     continue;
                 }
                 let ticket = self.session.next_job;
-                let mut bytes = self.worker.spare();
-                f.doc.buffer.copy_to(&mut bytes);
-                if !self.worker.submit(
-                    Snapshot {
-                        ticket,
-                        revision,
-                        indents: (self.view.virtual_whitespace && f.large()).then_some(want),
-                    },
-                    bytes,
-                ) {
+                let id = Snapshot {
+                    ticket,
+                    revision,
+                    indents: (self.view.virtual_whitespace && f.large()).then_some(want),
+                    key: f.id.0,
+                };
+                let job = match f.synced.and_then(|from| f.doc.buffer.changes_from(from)) {
+                    Some(changes) => fiveed_syntax::index::Job::Changes(
+                        changes.into_iter().map(|c| (c.at, c.old, c.new)).collect(),
+                    ),
+                    None => {
+                        let mut bytes = self.worker.spare();
+                        f.doc.buffer.copy_to(&mut bytes);
+                        fiveed_syntax::index::Job::Full(bytes)
+                    }
+                };
+                if !self.worker.submit(id, job) {
                     break;
                 }
                 f.pending = Some(ticket);

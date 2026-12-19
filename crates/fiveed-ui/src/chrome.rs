@@ -103,7 +103,7 @@ fn key_label(key: &str) -> &str {
 /// A chord as it is printed on a keycap: "CTRL SHIFT K", "CTRL ,", "BKSP".
 pub(super) fn keycap(key: &str, mods: u8) -> String {
     use fiveed_config::{ALT, CONTROL, SHIFT, SUPER};
-    let mut parts = vec![];
+    let mut out = String::new();
     for (bit, name) in [
         (CONTROL, "CTRL"),
         (ALT, "ALT"),
@@ -111,12 +111,14 @@ pub(super) fn keycap(key: &str, mods: u8) -> String {
         (SHIFT, "SHIFT"),
     ] {
         if mods & bit != 0 {
-            parts.push(name)
+            out.push_str(name);
+            out.push(' ');
         }
     }
-    let key = key_label(key).to_uppercase();
-    parts.push(&key);
-    parts.join(" ")
+    for c in key_label(key).chars() {
+        out.extend(c.to_uppercase());
+    }
+    out
 }
 
 struct Layout {

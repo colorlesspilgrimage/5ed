@@ -131,6 +131,8 @@ pub(super) struct File {
     pub(super) syntax: Index,
     pub(super) indexed: Option<u64>,
     pub(super) pending: Option<usize>,
+    /// Revision whose text the syntax worker keeps mirrored for this buffer.
+    pub(super) synced: Option<u64>,
     /// Ticket of the disk read in flight for this file.
     pub(super) reading: Option<usize>,
     /// Line wrapping chosen with toggle_line_wrap, instead of the default.
@@ -156,6 +158,7 @@ impl File {
             syntax: Index::default(),
             indexed: None,
             pending: None,
+            synced: None,
             reading: None,
             wrap: None,
             indents: None,

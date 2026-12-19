@@ -38,6 +38,13 @@ pub struct Edit<'a> {
     pub text: &'a [u8],
 }
 
+/// One applied change, in the order a mirror of an earlier revision applies it.
+pub struct AppliedChange {
+    pub at: usize,
+    pub old: Vec<u8>,
+    pub new: Vec<u8>,
+}
+
 struct Change {
     at: usize,
     old: Vec<u8>,
@@ -352,6 +359,71 @@ impl Buffer {
     pub fn edit(&mut self, edits: &[Edit<'_>], views: &mut [View]) -> Result<(), &'static str> {
         self.edit_in_group(edits, views, EditGroup::next_group())
     }
+    /// The changes that turn a copy of the buffer at revision `from` into the
+    /// current text, or `None` when `from` is not on the current undo/redo
+    /// chain or the chain holds a non-text change.
+    pub fn changes_from(&self, from: u64) -> Option<Vec<AppliedChange>> {
+        if from == self.state {
+            return Some(vec![]);
+        }
+        let mut state = self.state;
+        let mut undo_path: Vec<&[Change]> = vec![];
+        for t in self.undo.iter().rev() {
+            if t.after != state {
+                return None;
+            }
+            let Operation::Text(changes) = &t.operation else {
+                return None;
+            };
+            undo_path.push(changes.as_slice());
+            state = t.before;
+            if state == from {
+                break;
+            }
+        }
+        if state == from {
+            let mut out = Vec::new();
+            for changes in undo_path.iter().rev() {
+                for c in changes.iter() {
+                    out.push(AppliedChange {
+                        at: c.at,
+                        old: c.old.clone(),
+                        new: c.new.clone(),
+                    });
+                }
+            }
+            return Some(out);
+        }
+        let mut state = self.state;
+        let mut redo_path: Vec<&[Change]> = vec![];
+        for t in self.redo.iter().rev() {
+            if t.before != state {
+                return None;
+            }
+            let Operation::Text(changes) = &t.operation else {
+                return None;
+            };
+            redo_path.push(changes.as_slice());
+            state = t.after;
+            if state == from {
+                break;
+            }
+        }
+        if state == from {
+            let mut out = Vec::new();
+            for changes in redo_path.iter().rev() {
+                for c in changes.iter().rev() {
+                    out.push(AppliedChange {
+                        at: c.at,
+                        old: c.new.clone(),
+                        new: c.old.clone(),
+                    });
+                }
+            }
+            return Some(out);
+        }
+        None
+    }
     pub fn history_group(&self, redo: bool) -> Option<EditGroup> {
         Some(
             if redo {
@@ -481,6 +553,73 @@ mod diff_tests {
         assert_eq!(common_suffix(&base, &base[15000..]), 5000);
         assert_eq!(common_prefix(&base, &base), base.len());
         assert_eq!(common_suffix(b"", b"abc"), 0);
+    }
+    #[test]
+    fn changes_from_replay_matches_the_buffer() {
+        use super::{Buffer, Edit, View};
+        let mut b = Buffer::new(b"one\ntwo\nthree\n".to_vec());
+        let mut snapshots = vec![b.bytes().into_owned()];
+        let mut views = [View::default()];
+        b.edit(
+            &[Edit {
+                range: 0..0,
+                text: b"zero\n",
+            }],
+            &mut views,
+        )
+        .unwrap();
+        snapshots.push(b.bytes().into_owned());
+        b.edit(
+            &[Edit {
+                range: 9..12,
+                text: b"2",
+            }],
+            &mut views,
+        )
+        .unwrap();
+        snapshots.push(b.bytes().into_owned());
+        b.edit(
+            &[Edit {
+                range: 13..13,
+                text: b"!",
+            }],
+            &mut views,
+        )
+        .unwrap();
+        snapshots.push(b.bytes().into_owned());
+        b.undo(&mut views);
+        snapshots.push(b.bytes().into_owned());
+        b.undo(&mut views);
+        snapshots.push(b.bytes().into_owned());
+        b.redo(&mut views);
+        snapshots.push(b.bytes().into_owned());
+        b.edit(
+            &[Edit {
+                range: 0..4,
+                text: b"ONE",
+            }],
+            &mut views,
+        )
+        .unwrap();
+        snapshots.push(b.bytes().into_owned());
+        b.undo(&mut views);
+        snapshots.push(b.bytes().into_owned());
+        // State ids after each snapshot above.
+        let states = [0u64, 1, 2, 3, 2, 1, 2, 4, 2];
+        for (i, &from) in states.iter().enumerate() {
+            let mirror = &snapshots[i];
+            if let Some(changes) = b.changes_from(from) {
+                let mut copy = mirror.clone();
+                for c in changes {
+                    assert_eq!(&copy[c.at..c.at + c.old.len()], &c.old[..], "from {from}");
+                    copy.splice(c.at..c.at + c.old.len(), c.new);
+                }
+                assert_eq!(copy, *b.bytes(), "from {from}");
+            }
+        }
+        // Undoing then editing leaves the old pre-undo state off the chain.
+        assert!(b.changes_from(6).is_none());
+        let _ = &mut snapshots;
     }
     #[test]
     fn ends_across_a_gap_match_the_joined_text() {

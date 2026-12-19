@@ -95,14 +95,25 @@ impl Emulator {
         let n = n.min(bot - top + 1);
         let blank = self.blank();
         let cols = self.cols as usize;
-        for _ in 0..n {
-            let mut first = self.screen_mut().remove(top as usize);
-            if save && !self.using_alt && top == 0 {
-                first = self.sb_push(first).unwrap_or_default();
-                first.resize(cols, blank);
+        let (top, bot) = (top as usize, bot as usize);
+        if save && !self.using_alt && top == 0 {
+            for _ in 0..n {
+                let old_top = {
+                    let rows = self.screen_mut();
+                    rows[top..=bot].rotate_left(1);
+                    std::mem::take(&mut rows[bot])
+                };
+                let mut row = self.sb_push(old_top).unwrap_or_default();
+                row.resize(cols, blank);
+                row.fill(blank);
+                self.screen_mut()[bot] = row;
             }
-            clear_range(&mut first, 0, cols as i32, blank);
-            self.screen_mut().insert(bot as usize, first);
+        } else {
+            for _ in 0..n {
+                let rows = self.screen_mut();
+                rows[top..=bot].rotate_left(1);
+                rows[bot].fill(blank);
+            }
         }
     }
     pub(crate) fn scroll_down(&mut self, top: i32, bot: i32, n: i32) {

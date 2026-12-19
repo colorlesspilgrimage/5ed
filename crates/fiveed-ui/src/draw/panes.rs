@@ -331,26 +331,97 @@ pub(super) fn draw(
                 false,
             );
         }
+        let has_matching = !matching.is_empty();
+        let has_tokens = replay.is_none() && f.indexed == Some(b.revision());
+        let mark = v.mark;
+        let plain_row = !(ctx.session.notepad
+            || replay.is_some()
+            || f.whitespace
+            || has_matching
+            || pane.left != 0
+            || (v.cursor >= vrow.start && v.cursor <= vrow.end)
+            || mark.is_some_and(|m| m >= vrow.start && m <= vrow.end));
+        if plain_row {
+            let cow = b.slice(vrow.skip..vrow.end);
+            let all = cow.as_ref();
+            if all.is_ascii() && !all.contains(&b'\t') {
+                let room = cols.saturating_sub(vrow.indent);
+                let data = &all[..all.len().min(room)];
+                if !data.is_empty() {
+                    let base = x + offset + vrow.indent as i32 * r.cell;
+                    let text = std::str::from_utf8(data).unwrap_or("");
+                    if !has_tokens {
+                        r.text_run(base, y, text, ink);
+                    } else {
+                        let mut token = f.syntax.tokens.partition_point(|t| t.end <= vrow.skip);
+                        let mut at = 0usize;
+                        while at < data.len() {
+                            let abs = vrow.skip + at;
+                            while f.syntax.tokens.get(token).is_some_and(|t| t.end <= abs) {
+                                token += 1
+                            }
+                            let color = f
+                                .syntax
+                                .tokens
+                                .get(token)
+                                .and_then(|t| {
+                                    colors
+                                        .iter()
+                                        .find(|(k, _)| *k == t.kind.category())
+                                        .map(|(_, c)| *c)
+                                })
+                                .unwrap_or(ink);
+                            let end = f
+                                .syntax
+                                .tokens
+                                .get(token)
+                                .map_or(data.len(), |t| {
+                                    t.end.min(vrow.skip + data.len()) - vrow.skip
+                                })
+                                .max(at + 1)
+                                .min(data.len());
+                            r.text_run(base + at as i32 * r.cell, y, &text[at..end], color);
+                            at = end;
+                        }
+                    }
+                }
+                continue;
+            }
+        }
         let mut token = f.syntax.tokens.partition_point(|t| t.end <= vrow.skip);
         // Blanks hidden by virtual indentation draw at the first cell.
         let hidden = vrow.start..vrow.skip;
+        let selection = v.selection();
+        // Consecutive plain ASCII cells with the same colour are drawn as one run.
+        let mut run = String::new();
+        let mut run_left = 0;
+        let mut run_color = 0;
+        let mut run_end_col = 0usize;
+        macro_rules! flush_run {
+            () => {
+                if !run.is_empty() {
+                    r.text_run(run_left, y, &run, run_color);
+                    run.clear();
+                }
+            };
+        }
         for (pos, at) in shape.cells(&vrow) {
             if pos == vrow.end && vrow.wrapped {
+                flush_run!();
                 break;
             }
             if at < pane.left {
                 continue;
             }
             if at >= pane.left + cols {
+                flush_run!();
                 break;
             }
             let left = x + offset + (at - pane.left) as i32 * r.cell;
             let at_first = pos == vrow.skip;
             let cursor = pos == v.cursor || (at_first && hidden.contains(&v.cursor));
-            let marked = v
-                .mark
-                .is_some_and(|m| m == pos || (at_first && hidden.contains(&m)));
-            let selected = v.selection().is_some_and(|s| s.contains(&pos));
+            let marked = mark.is_some_and(|m| m == pos || (at_first && hidden.contains(&m)));
+            let selected = selection.as_ref().is_some_and(|s| s.contains(&pos));
             if ctx.session.notepad {
                 if selected {
                     r.rect(Rect::new(left, y, r.cell, r.height), select)
@@ -370,13 +441,16 @@ pub(super) fn draw(
                 }
             }
             if cursor && let Some(rp) = replay {
+                flush_run!();
                 r.text(left + 12, y, &rp.name, pop, true);
             }
             if pos >= vrow.end {
+                flush_run!();
                 break;
             }
-            let next = b.next(pos);
-            if b.byte(pos) == Some(b'\t') {
+            let byte = b.byte(pos);
+            if byte == Some(b'\t') {
+                flush_run!();
                 if f.whitespace {
                     r.text(left, y, "→", dim, false);
                 }
@@ -393,14 +467,37 @@ pub(super) fn draw(
                         foreground = *color
                     }
                 }
-                if let Some(c) = matching.get(&pos) {
+                if has_matching && let Some(c) = matching.get(&pos) {
                     foreground = *c
                 }
-                if f.whitespace && b.byte(pos) == Some(b' ') {
+                let plain = replay.is_none()
+                    && !ctx.session.notepad
+                    && !cursor
+                    && !marked
+                    && byte.is_some_and(|c| {
+                        (0x21..=0x7e).contains(&c) || (c == b' ' && !f.whitespace)
+                    });
+                if plain {
+                    let c = char::from(byte.unwrap());
+                    if !run.is_empty() && foreground == run_color && at == run_end_col {
+                        run.push(c);
+                        run_end_col += 1;
+                        continue;
+                    }
+                    flush_run!();
+                    run_left = left;
+                    run_color = foreground;
+                    run_end_col = at + 1;
+                    run.push(c);
+                    continue;
+                }
+                flush_run!();
+                if f.whitespace && byte == Some(b' ') {
                     r.text(left, y, "·", dim, false);
                 }
+                let next = b.next(pos);
                 let bytes = b.slice(pos..next);
-                let glyph = std::str::from_utf8(&bytes).unwrap_or("�");
+                let glyph = std::str::from_utf8(&bytes).unwrap_or("\u{fffd}");
                 r.text(
                     left,
                     y,
@@ -419,6 +516,7 @@ pub(super) fn draw(
                 r.rect(Rect::new(left, y + r.height / 2, r.cell, 1), 0xffff7c78)
             }
         }
+        flush_run!();
     }
     ctx.panes[i] = pane;
     deck_bar

@@ -283,7 +283,7 @@ impl Terminal {
         if self.status.is_some() {
             return Ok(false);
         }
-        let mut bytes = [0u8; 8192];
+        let mut bytes = [0u8; 65536];
         let mut count = 0;
         let start = Instant::now();
         while count < 1024 * 1024 && (count == 0 || start.elapsed() < budget) {
@@ -301,7 +301,31 @@ impl Terminal {
                 }
                 // Linux returns EIO once all slave descriptors have closed.
                 Err(e) if e.raw_os_error() == Some(rustix::io::Errno::IO.raw_os_error()) => break,
-                Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                    // A burst from the child may be momentarily drained. Once
+                    // some bytes arrived, wait for more within the same time
+                    // budget instead of ending the poll early.
+                    let Some(remaining) = budget.checked_sub(start.elapsed()) else {
+                        break;
+                    };
+                    if count == 0 || remaining.is_zero() {
+                        break;
+                    }
+                    let ts = rustix::time::Timespec {
+                        tv_sec: remaining.as_secs() as _,
+                        tv_nsec: remaining.subsec_nanos() as _,
+                    };
+                    let mut fds = [rustix::event::PollFd::new(
+                        &self.master,
+                        rustix::event::PollFlags::IN,
+                    )];
+                    match rustix::event::poll(&mut fds, Some(&ts)) {
+                        Ok(0) => break,
+                        Ok(_) => continue,
+                        Err(rustix::io::Errno::INTR) => continue,
+                        Err(_) => break,
+                    }
+                }
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
                 Err(e) => return Err(e),
             }

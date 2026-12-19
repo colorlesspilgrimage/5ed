@@ -238,9 +238,10 @@ impl<'a> Parser<'a> {
 }
 
 type Chord = (String, u8);
+type ChordMap = HashMap<Box<str>, Vec<(u8, Command)>>;
 #[derive(Default)]
 pub struct Bindings(
-    HashMap<String, HashMap<(String, u8), Command>>,
+    HashMap<String, ChordMap>,
     // Each map's bindings in file order, for showing the first key of a command.
     HashMap<String, Vec<(Command, Chord)>>,
 );
@@ -289,7 +290,12 @@ impl Bindings {
                     )
                 });
                 if let Some(mods) = mods {
-                    map.insert((key.into(), mods), id);
+                    let chords = map.entry(key.into()).or_default();
+                    if let Some(slot) = chords.iter_mut().find(|(m, _)| *m == mods) {
+                        slot.1 = id;
+                    } else {
+                        chords.push((mods, id));
+                    }
                     let order = bindings.1.entry(name.into()).or_default();
                     order.push((id, (key.into(), mods)));
                 } else {
@@ -300,8 +306,14 @@ impl Bindings {
         (bindings, errors)
     }
     pub fn resolve(&self, map: &str, key: &str, mods: u8) -> Option<Command> {
-        let chord = (key.to_owned(), mods);
-        let lookup = |m: &str| self.0.get(m)?.get(&chord).copied();
+        let lookup = |m: &str| {
+            self.0
+                .get(m)?
+                .get(key)?
+                .iter()
+                .find(|(bits, _)| *bits == mods)
+                .map(|(_, id)| *id)
+        };
         lookup(map).or_else(|| match map {
             "keys_code" => lookup("keys_file").or_else(|| lookup("keys_global")),
             "keys_file" => lookup("keys_global"),
@@ -337,8 +349,12 @@ impl Bindings {
                 .get(*m)
                 .into_iter()
                 .flatten()
-                .filter(|(_, c)| **c == cmd)
-                .map(|((key, mods), _)| (key.as_str(), *mods))
+                .flat_map(|(key, chords)| {
+                    chords
+                        .iter()
+                        .filter(move |(_, id)| *id == cmd)
+                        .map(move |&(mods, _)| (key.as_ref(), mods))
+                })
                 .collect();
             found.sort_by_key(|&(key, mods)| (mods.count_ones(), mods, key));
             for chord in found {
@@ -350,7 +366,10 @@ impl Bindings {
         result
     }
     pub fn count(&self) -> usize {
-        self.0.values().map(HashMap::len).sum()
+        self.0
+            .values()
+            .map(|m| m.values().map(Vec::len).sum::<usize>())
+            .sum()
     }
 }
 

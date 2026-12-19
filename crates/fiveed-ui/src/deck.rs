@@ -7,6 +7,18 @@ use crate::metrics;
 use crate::palette::Palette;
 use fiveed_render::{Rect, Renderer};
 
+/// The user's home directory and the process working directory, neither of
+/// which changes while the editor runs.
+fn home() -> Option<&'static str> {
+    static HOME: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    HOME.get_or_init(|| std::env::var("HOME").ok()).as_deref()
+}
+
+fn working_dir() -> &'static Path {
+    static CWD: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+    CWD.get_or_init(|| std::env::current_dir().unwrap_or_default())
+}
+
 /// The language label C++ shows in the file bar.
 pub(super) fn file_kind(path: &std::path::Path) -> Option<String> {
     let name = path.file_name()?.to_str()?;
@@ -437,7 +449,7 @@ impl ViewContext<'_> {
 
         let (dir, name) = match &self.build.project {
             Some(p) => (p.root.clone(), Some(p.name.clone())),
-            None => (std::env::current_dir().unwrap_or_default(), None),
+            None => (working_dir().to_owned(), None),
         };
         let dir = dir.to_string_lossy().trim_end_matches('/').to_string();
         let dir = if dir.is_empty() { "/".into() } else { dir };
@@ -448,7 +460,7 @@ impl ViewContext<'_> {
                 .unwrap_or(&dir)
                 .to_string()
         });
-        let dir = tilde(&dir, std::env::var("HOME").ok().as_deref());
+        let dir = tilde(&dir, home());
 
         let name_y = pill_center(r, bar, &name).0;
         let name_rect = outline_pill(
@@ -619,8 +631,7 @@ impl ViewContext<'_> {
             }
         } else {
             let bases = self.path_bases();
-            let home = std::env::var("HOME").ok();
-            let dir = header_dir(path, &bases, home.as_deref());
+            let dir = header_dir(path, &bases, home());
             let dirty = file.doc.buffer.is_dirty();
             let mod_pill = chrome::tag_size(r, "MOD", chrome::PILL);
             let mod_reserve = if dirty { mod_pill.0 + 6 } else { 0 };
@@ -745,8 +756,7 @@ impl ViewContext<'_> {
         let position = format!("Ln {}, Col {}", row + 1, col + 1);
         let position_w = r.measure(&position, true);
         let bases = self.path_bases();
-        let home = std::env::var("HOME").ok();
-        let path = compact_path(file.doc.path(), &file.label, &bases, home.as_deref());
+        let path = compact_path(file.doc.path(), &file.label, &bases, home());
         let path_w = r.measure(&path, true);
         let path_room = right_edge - position_w - gap - x;
         if path_room >= 40 {

@@ -1,5 +1,9 @@
 use super::{Category, Kind::*, Lexer, Token};
-use std::sync::mpsc::{self, Receiver, SyncSender};
+use std::collections::HashMap;
+use std::sync::{
+    Arc, Mutex,
+    mpsc::{self, Receiver, SyncSender},
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SymbolKind {
@@ -165,6 +169,16 @@ pub struct Snapshot {
     /// Settings (regular indent, tab width) for the indentation columns that
     /// the worker computes beside the index, if any.
     pub indents: Option<(usize, usize)>,
+    /// Stable identity of the buffer whose text the worker keeps mirrored.
+    pub key: u64,
+}
+
+/// The text the worker should parse for a snapshot.
+pub enum Job {
+    /// Replace the mirrored text with a full copy.
+    Full(Vec<u8>),
+    /// Apply these changes (offset, old bytes, new bytes) to the mirror.
+    Changes(Vec<(usize, Vec<u8>, Vec<u8>)>),
 }
 
 /// Indentation columns of every line from its text, tokens and settings.
@@ -172,25 +186,88 @@ pub type Indenter = fn(&[u8], &[Token], usize, usize) -> Vec<usize>;
 
 /// One worker with bounded in-flight snapshots. The event loop never waits
 /// for the lexer, even when an entire project opens in one frame.
+enum Work {
+    Job(Snapshot, Job),
+    Forget(u64),
+}
+
 pub struct Worker {
-    queue: SyncSender<(Snapshot, Vec<u8>)>,
-    finished: Receiver<(Snapshot, Index, Option<Vec<usize>>)>,
+    queue: SyncSender<Work>,
+    finished: Receiver<(Snapshot, Option<Index>, Option<Vec<usize>>)>,
     spare: Receiver<Vec<u8>>,
+    dead: Arc<Mutex<std::collections::HashSet<u64>>>,
 }
 impl Worker {
     pub fn spawn(indenter: Indenter) -> Self {
-        let (queue, rx) = mpsc::sync_channel::<(Snapshot, Vec<u8>)>(2);
+        let (queue, rx) = mpsc::sync_channel::<Work>(2);
         let (tx, finished) = mpsc::sync_channel(2);
         let (recycle, spare) = mpsc::channel();
+        let dead = Arc::new(Mutex::new(std::collections::HashSet::new()));
+        let thread_dead = Arc::clone(&dead);
         std::thread::spawn(move || {
-            for (id, bytes) in rx {
-                let index = Index::parse(&bytes);
+            let mut mirrors: HashMap<u64, Vec<u8>> = HashMap::new();
+            let recycle = |bytes: Vec<u8>| {
+                let _ = recycle.send(bytes);
+            };
+            for work in rx {
+                let (id, job) = match work {
+                    Work::Forget(key) => {
+                        if let Some(bytes) = mirrors.remove(&key) {
+                            recycle(bytes);
+                        }
+                        continue;
+                    }
+                    Work::Job(id, job) => (id, job),
+                };
+                if thread_dead.lock().unwrap().contains(&id.key) {
+                    if let Some(bytes) = mirrors.remove(&id.key) {
+                        recycle(bytes);
+                    }
+                    continue;
+                }
+                let mut ok = true;
+                match job {
+                    Job::Full(bytes) => {
+                        if let Some(old) = mirrors.insert(id.key, bytes) {
+                            // Reusing the allocation avoids faulting in megabytes per edit.
+                            recycle(old);
+                        }
+                    }
+                    Job::Changes(changes) => match mirrors.get_mut(&id.key) {
+                        Some(bytes) => {
+                            for (at, old, new) in changes {
+                                let end = at + old.len();
+                                if end > bytes.len() || bytes[at..end] != old[..] {
+                                    ok = false;
+                                    break;
+                                }
+                                bytes.splice(at..end, new);
+                            }
+                        }
+                        None => ok = false,
+                    },
+                }
+                let Some(bytes) = mirrors.get(&id.key) else {
+                    if tx.send((id, None, None)).is_err() {
+                        break;
+                    }
+                    continue;
+                };
+                if !ok {
+                    if let Some(bytes) = mirrors.remove(&id.key) {
+                        recycle(bytes);
+                    }
+                    // Tell the editor the mirror is gone so it sends a full copy.
+                    if tx.send((id, None, None)).is_err() {
+                        break;
+                    }
+                    continue;
+                }
+                let index = Index::parse(bytes);
                 let indents = id
                     .indents
-                    .map(|(regular, tab)| indenter(&bytes, &index.tokens, regular, tab));
-                // Reusing the allocation avoids faulting in megabytes per edit.
-                let _ = recycle.send(bytes);
-                if tx.send((id, index, indents)).is_err() {
+                    .map(|(regular, tab)| indenter(bytes, &index.tokens, regular, tab));
+                if tx.send((id, Some(index), indents)).is_err() {
                     break;
                 }
             }
@@ -199,7 +276,13 @@ impl Worker {
             queue,
             finished,
             spare,
+            dead,
         }
+    }
+    /// Drop the mirror kept for a closed buffer.
+    pub fn forget(&self, key: u64) {
+        self.dead.lock().unwrap().insert(key);
+        let _ = self.queue.try_send(Work::Forget(key));
     }
     /// Free a large index off the event thread. Millions of tokens and names
     /// otherwise stall a frame for several milliseconds.
@@ -214,10 +297,12 @@ impl Worker {
         bytes.clear();
         bytes
     }
-    pub fn submit(&self, id: Snapshot, bytes: Vec<u8>) -> bool {
-        self.queue.try_send((id, bytes)).is_ok()
+    pub fn submit(&self, id: Snapshot, job: Job) -> bool {
+        self.queue.try_send(Work::Job(id, job)).is_ok()
     }
-    pub fn ready(&self) -> impl Iterator<Item = (Snapshot, Index, Option<Vec<usize>>)> + '_ {
+    pub fn ready(
+        &self,
+    ) -> impl Iterator<Item = (Snapshot, Option<Index>, Option<Vec<usize>>)> + '_ {
         self.finished.try_iter()
     }
 }
@@ -255,8 +340,9 @@ fn worker_computes_requested_columns_beside_the_index() {
         ticket,
         revision: 7,
         indents,
+        key: 1,
     };
-    assert!(worker.submit(id(1, Some((4, 8))), src.clone()));
+    assert!(worker.submit(id(1, Some((4, 8))), Job::Full(src.clone())));
     let mut done = vec![];
     for _ in 0..1000 {
         done.extend(worker.ready());
@@ -267,13 +353,67 @@ fn worker_computes_requested_columns_beside_the_index() {
     }
     let (snapshot, index, columns) = done.pop().unwrap();
     assert_eq!(snapshot.ticket, 1);
-    assert_eq!(columns, Some(vec![src.len(), index.tokens.len(), 4, 8]));
-    assert!(worker.submit(id(2, None), src));
+    assert_eq!(
+        columns,
+        Some(vec![src.len(), index.unwrap().tokens.len(), 4, 8])
+    );
+    assert!(worker.submit(id(2, None), Job::Full(src)));
     loop {
-        if let Some((_, _, columns)) = worker.ready().next() {
+        if let Some((_, index, columns)) = worker.ready().next() {
+            assert!(index.is_some());
             assert_eq!(columns, None);
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
+}
+
+#[test]
+fn worker_applies_mirrored_changes_and_requests_a_full_copy_when_lost() {
+    fn columns(bytes: &[u8], _: &[Token], regular: usize, tab: usize) -> Vec<usize> {
+        vec![bytes.len(), regular, tab]
+    }
+    let worker = Worker::spawn(columns);
+    let src = b"int a;\nint b;".to_vec();
+    let id = |ticket, revision| Snapshot {
+        ticket,
+        revision,
+        indents: Some((4, 4)),
+        key: 9,
+    };
+    let wait = |worker: &Worker| {
+        for _ in 0..1000 {
+            if let Some(result) = worker.ready().next() {
+                return result;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        panic!("worker result missing");
+    };
+    assert!(worker.submit(id(1, 1), Job::Full(src.clone())));
+    let (_, index, _) = wait(&worker);
+    let first = index.unwrap();
+    assert_eq!(first.tokens.len(), Index::parse(&src).tokens.len());
+    let at = src.len();
+    let mut changed = src.clone();
+    changed.extend_from_slice(b"\nint c;");
+    let insert = b"\nint c;".to_vec();
+    assert!(worker.submit(id(2, 2), Job::Changes(vec![(at, Vec::new(), insert)]),));
+    let (_, index, _) = wait(&worker);
+    let second = index.unwrap();
+    let expected = Index::parse(&changed);
+    assert_eq!(second.tokens.len(), expected.tokens.len());
+    for (got, want) in second.tokens.iter().zip(&expected.tokens) {
+        assert_eq!((got.at, got.end), (want.at, want.end));
+    }
+    // A change whose old bytes do not match drops the mirror and reports it.
+    assert!(worker.submit(
+        id(3, 3),
+        Job::Changes(vec![(0, b"xx".to_vec(), b"yy".to_vec())]),
+    ));
+    let (_, index, _) = wait(&worker);
+    assert!(index.is_none());
+    assert!(worker.submit(id(4, 4), Job::Full(b"int d;".to_vec())));
+    let (_, index, _) = wait(&worker);
+    assert!(index.is_some());
 }

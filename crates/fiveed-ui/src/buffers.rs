@@ -78,6 +78,7 @@ impl Editor {
             return Ok(());
         }
         self.replay = None;
+        self.worker.forget(id.0);
         self.files.remove(id);
         if self.session.jump_list == Some(id) {
             self.session.jump_list = None

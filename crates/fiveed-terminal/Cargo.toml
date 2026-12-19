@@ -8,7 +8,7 @@ publish.workspace = true
 
 [dependencies]
 fiveed-config = { path = "../fiveed-config" }
-rustix = {version="1",features=["fs","process","pty","termios"]}
+rustix = {version="1",features=["fs","process","pty","termios","event","time"]}
 
 [dev-dependencies]
 tempfile="3"

@@ -44,7 +44,7 @@ struct Font {
     /// Ascender in physical pixels at the current scale.
     ascender: i32,
 }
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Rect {
     pub x: i32,
     pub y: i32,
@@ -65,6 +65,25 @@ impl Rect {
     }
 }
 
+struct Uniforms {
+    screen: Option<gl::UniformLocation>,
+    time: Option<gl::UniformLocation>,
+    background: Option<gl::UniformLocation>,
+}
+impl Uniforms {
+    fn new(gl: &gl::Context, program: gl::Program) -> Self {
+        // SAFETY: `program` belongs to the live context and is only queried,
+        // never modified.
+        unsafe {
+            Self {
+                screen: gl.get_uniform_location(program, "screen"),
+                time: gl.get_uniform_location(program, "time"),
+                background: gl.get_uniform_location(program, "background_color"),
+            }
+        }
+    }
+}
+
 pub struct Renderer {
     gl: gl::Context,
     /// Code, interface, then any extra faces.
@@ -76,7 +95,9 @@ pub struct Renderer {
     /// Physical size of the surface, if the application set one.
     target: (i32, i32),
     program: gl::Program,
+    base_uniforms: Uniforms,
     custom: Option<gl::Program>,
+    custom_uniforms: Option<Uniforms>,
     post: Option<theme::Post>,
     seconds: f32,
     last: std::time::Instant,
@@ -84,6 +105,8 @@ pub struct Renderer {
     vbo: gl::Buffer,
     atlas: gl::Texture,
     glyphs: HashMap<(usize, u32, char), Glyph>,
+    ascii: Vec<[Option<Glyph>; 128]>,
+    clip_edges: Option<(Rect, [i32; 4])>,
     pen: [i32; 3],
     vertices: Vec<f32>,
     pub cell: i32,
@@ -101,11 +124,13 @@ impl Renderer {
             Font::new(face, size.clamp(6, 128), 1.)
         };
         let fonts = vec![face(code)?, face(ui)?];
+        let face_count = fonts.len();
         let (cell, height) = fonts[0].code_metrics()?;
         // SAFETY: the caller keeps the Wayland GL context current for this renderer.
         // Vertex attributes refer to interleaved f32 values in our bound VBO.
         unsafe {
             let program = theme::link(&gl, VERTEX, FRAGMENT)?;
+            let base_uniforms = Uniforms::new(&gl, program);
             gl.use_program(Some(program));
             let vao = gl.create_vertex_array()?;
             let vbo = gl.create_buffer()?;
@@ -142,7 +167,9 @@ impl Renderer {
                 origin: (0, 0),
                 target: (0, 0),
                 program,
+                base_uniforms,
                 custom: None,
+                custom_uniforms: None,
                 post: None,
                 seconds: 0.,
                 last: std::time::Instant::now(),
@@ -150,6 +177,10 @@ impl Renderer {
                 vbo,
                 atlas,
                 glyphs: HashMap::new(),
+                ascii: (0..face_count)
+                    .map(|_| std::array::from_fn(|_| None))
+                    .collect(),
+                clip_edges: None,
                 pen: [1, 0, 1],
                 vertices: vec![],
                 cell,
@@ -169,21 +200,22 @@ impl Renderer {
         let now = std::time::Instant::now();
         self.seconds += (now - self.last).as_secs_f32().min(0.25);
         self.last = now;
-        let program = self.custom.unwrap_or(self.program);
+        let (program, uniforms) = match (self.custom, &self.custom_uniforms) {
+            (Some(custom), Some(u)) => (custom, u),
+            _ => (self.program, &self.base_uniforms),
+        };
         self.clip = Rect::new(0, 0, w, h);
+        self.clip_edges = None;
         let (w, h) = self.surface(w, h);
         // SAFETY: program and viewport belong to the active context.
         unsafe {
             self.gl.viewport(0, 0, w, h);
             self.gl.use_program(Some(program));
-            let uniform = |name| self.gl.get_uniform_location(program, name);
-            self.gl
-                .uniform_1_f32(uniform("time").as_ref(), self.seconds);
+            self.gl.uniform_1_f32(uniforms.time.as_ref(), self.seconds);
             let [_, r, g, b] = background.to_be_bytes().map(|v| v as f32 / 255.);
+            self.gl.uniform_3_f32(uniforms.background.as_ref(), r, g, b);
             self.gl
-                .uniform_3_f32(uniform("background_color").as_ref(), r, g, b);
-            let screen = uniform("screen");
-            self.gl.uniform_2_f32(screen.as_ref(), w as f32, h as f32);
+                .uniform_2_f32(uniforms.screen.as_ref(), w as f32, h as f32);
             self.gl.clear(gl::COLOR_BUFFER_BIT);
         }
     }
@@ -200,7 +232,10 @@ impl Renderer {
             .resize(size, self.scale)
             .and_then(|_| self.fonts[0].code_metrics());
         match metrics {
-            Ok((cell, height)) => (self.cell, self.height) = (cell, height),
+            Ok((cell, height)) => {
+                (self.cell, self.height) = (cell, height);
+                self.ascii[0] = std::array::from_fn(|_| None);
+            }
             Err(e) => {
                 let _ = self.fonts[0].resize(old, self.scale);
                 return Err(e);
@@ -216,6 +251,7 @@ impl Renderer {
             .new_face(path, 0)
             .map_err(|e| format!("{}: {e}", path.display()))?;
         self.fonts.push(Font::new(face, size, self.scale)?);
+        self.ascii.push(std::array::from_fn(|_| None));
         Ok(self.fonts.len() - 1)
     }
     /// Physical pixels per logical pixel.
@@ -239,17 +275,19 @@ impl Renderer {
         (self.cell, self.height) = self.fonts[0].code_metrics()?;
         self.scale = scale;
         self.flush();
-        self.glyphs.clear();
-        self.pen = [1, 0, 1];
+        self.clear_glyphs();
+        self.clip_edges = None;
         Ok(())
     }
     /// The physical size of the surface. Without one, `begin` scales its logical size.
     pub fn set_target(&mut self, w: i32, h: i32) {
-        self.target = (w, h)
+        self.target = (w, h);
+        self.clip_edges = None
     }
     /// Logical offset of the area the UI draws in, from the top left of the surface.
     pub fn set_origin(&mut self, x: i32, y: i32) {
-        self.origin = (x, y)
+        self.origin = (x, y);
+        self.clip_edges = None
     }
     fn surface(&self, w: i32, h: i32) -> (i32, i32) {
         if self.target.0 > 0 && self.target.1 > 0 {
@@ -267,7 +305,36 @@ impl Renderer {
         let (x, y) = (r.x + self.origin.0, r.y + self.origin.1);
         [self.px(x), self.px(y), self.px(x + r.w), self.px(y + r.h)]
     }
+    /// Edges of the current clip rectangle, cached until the clip or transform changes.
+    fn clip_edges(&mut self) -> [i32; 4] {
+        if let Some((r, edges)) = self.clip_edges
+            && r == self.clip
+        {
+            return edges;
+        }
+        let edges = self.edges(self.clip);
+        self.clip_edges = Some((self.clip, edges));
+        edges
+    }
+    fn clear_glyphs(&mut self) {
+        self.glyphs.clear();
+        for table in &mut self.ascii {
+            *table = std::array::from_fn(|_| None);
+        }
+        self.pen = [1, 0, 1];
+    }
+    fn ascii_glyph(&self, index: usize, c: char) -> Option<Glyph> {
+        let code = c as usize;
+        if code < 128 && index < self.ascii.len() {
+            self.ascii[index][code]
+        } else {
+            None
+        }
+    }
     fn glyph(&mut self, index: usize, c: char) -> Option<Glyph> {
+        if let Some(g) = self.ascii_glyph(index, c) {
+            return Some(g);
+        }
         let key = (index, if index == 0 { self.fonts[0].size } else { 0 }, c);
         if let Some(g) = self.glyphs.get(&key) {
             return Some(*g);
@@ -298,8 +365,7 @@ impl Renderer {
         }
         if y + h >= SIZE {
             self.flush();
-            self.glyphs.clear();
-            self.pen = [1, 0, 1];
+            self.clear_glyphs();
             return self.glyph(index, c);
         }
         let glyph = Glyph {
@@ -333,7 +399,11 @@ impl Renderer {
             }
         }
         self.pen = [x + w + 1, y, row.max(h + 1)];
-        self.glyphs.insert(key, glyph);
+        if (c as usize) < 128 && index < self.ascii.len() {
+            self.ascii[index][c as usize] = Some(glyph);
+        } else {
+            self.glyphs.insert(key, glyph);
+        }
         Some(glyph)
     }
     /// Queue a rectangle given in physical pixels, clipped to the logical clip rectangle.
@@ -348,7 +418,7 @@ impl Renderer {
     /// Push one quad. `half` is half the width of the band inside the edge: 0 samples the atlas,
     /// half the larger side fills the rectangle and anything between draws an outline.
     fn band(&mut self, r: Rect, uv: Option<[i32; 2]>, color: u32, radius: f32, half: f32) {
-        let [cl, ct, cr, cb] = self.edges(self.clip);
+        let [cl, ct, cr, cb] = self.clip_edges();
         let left = r.x.max(cl);
         let top = r.y.max(ct);
         let right = (r.x + r.w).min(cr);
@@ -357,6 +427,31 @@ impl Renderer {
             return;
         }
         let [a, red, g, b] = color.to_be_bytes().map(|v| v as f32 / 255.);
+        if let Some([u, v]) = uv {
+            // A glyph quad: extent.zw are always zero, so build all six
+            // vertices in one stack array and copy them once.
+            let (lf, tf, rf, bf) = (left as f32, top as f32, right as f32, bottom as f32);
+            // SIZE is a power of two, so multiplying by its reciprocal gives
+            // the same f32 values as dividing by SIZE.
+            const INV: f32 = 1.0 / SIZE as f32;
+            let ul = (left - r.x + u) as f32 * INV;
+            let ur = (right - r.x + u) as f32 * INV;
+            let vt = (top - r.y + v) as f32 * INV;
+            let vb = (bottom - r.y + v) as f32 * INV;
+            let buf: [f32; 72] = [
+                lf, tf, ul, vt, red, g, b, a, 0., 0., 0., 0., //
+                rf, tf, ur, vt, red, g, b, a, 0., 0., 0., 0., //
+                lf, bf, ul, vb, red, g, b, a, 0., 0., 0., 0., //
+                lf, bf, ul, vb, red, g, b, a, 0., 0., 0., 0., //
+                rf, tf, ur, vt, red, g, b, a, 0., 0., 0., 0., //
+                rf, bf, ur, vb, red, g, b, a, 0., 0., 0., 0., //
+            ];
+            self.vertices.extend_from_slice(&buf);
+            return;
+        }
+        let dx = r.w as f32 * 0.5;
+        let dy = r.h as f32 * 0.5;
+        let (cx, cy) = (r.x as f32 + dx, r.y as f32 + dy);
         for (x, y) in [
             (left, top),
             (right, top),
@@ -365,20 +460,9 @@ impl Renderer {
             (right, top),
             (right, bottom),
         ] {
-            let (u, v, dx, dy) = if let Some([u, v]) = uv {
-                (
-                    (x - r.x + u) as f32 / SIZE as f32,
-                    (y - r.y + v) as f32 / SIZE as f32,
-                    0.,
-                    0.,
-                )
-            } else {
-                let dx = r.w as f32 * 0.5;
-                let dy = r.h as f32 * 0.5;
-                (r.x as f32 + dx, r.y as f32 + dy, dx, dy)
-            };
-            self.vertices
-                .extend_from_slice(&[x as f32, y as f32, u, v, red, g, b, a, dx, dy, radius, half]);
+            self.vertices.extend_from_slice(&[
+                x as f32, y as f32, cx, cy, red, g, b, a, dx, dy, radius, half,
+            ]);
         }
     }
     fn shape(&mut self, r: Rect, color: u32, radius: f32) {
@@ -441,7 +525,7 @@ impl Renderer {
         let ascender = self.fonts[index].ascender;
         let baseline = self.px(y + self.origin.1) + ascender;
         let start = self.px(x + self.origin.0);
-        let right = self.edges(self.clip)[2];
+        let right = self.clip_edges()[2];
         // Proportional faces advance by whole physical pixels from the start.
         let mut advance = 0;
         let mut column = 0;
@@ -474,6 +558,63 @@ impl Renderer {
             x + column * self.cell
         } else {
             x + (advance as f32 / self.scale).round() as i32
+        }
+    }
+    /// Draw a run of characters on the code face, one per logical cell, with
+    /// the top left at (x, y). Every input character takes one cell whether or
+    /// not its glyph exists, matching a separate `text` call for each cell.
+    pub fn text_run(&mut self, x: i32, y: i32, text: &str, color: u32) {
+        let ascender = self.fonts[0].ascender;
+        let baseline = self.px(y + self.origin.1) + ascender;
+        let start = x + self.origin.0;
+        let right = self.clip_edges()[2];
+        let draw = |pen: i32, c: char, this: &mut Self| {
+            if let Some(g) = this.glyph(0, c) {
+                this.quad(
+                    Rect::new(
+                        pen + g.bearing[0],
+                        baseline - g.bearing[1],
+                        g.size[0],
+                        g.size[1],
+                    ),
+                    Some(g.uv),
+                    color,
+                    0.,
+                );
+            }
+        };
+        if text.is_ascii() && self.scale.fract() == 0. {
+            // A whole-number scale puts every cell on whole physical pixels,
+            // so the pen advances by a constant step without rounding.
+            let scale = self.scale as i32;
+            let step = self.cell * scale;
+            let mut pen = start * scale;
+            for &b in text.as_bytes() {
+                if pen >= right {
+                    break;
+                }
+                draw(pen, char::from(b), self);
+                pen += step;
+            }
+        } else if text.is_ascii() {
+            let step = self.cell;
+            let mut logical = start;
+            for &b in text.as_bytes() {
+                let pen = self.px(logical);
+                if pen >= right {
+                    break;
+                }
+                draw(pen, char::from(b), self);
+                logical += step;
+            }
+        } else {
+            for (column, c) in text.chars().enumerate() {
+                let pen = self.px(start + column as i32 * self.cell);
+                if pen >= right {
+                    break;
+                }
+                draw(pen, c, self);
+            }
         }
     }
     pub fn flush(&mut self) {

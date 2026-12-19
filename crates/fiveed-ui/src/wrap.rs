@@ -251,7 +251,7 @@ impl Shape<'_> {
             let mut best: Option<(i32, usize)> = None;
             while pos < range.end {
                 let c = b.byte(pos);
-                if !blank(c) && pos > row.skip && blank(b.byte(b.prev(pos))) {
+                if !blank(c) && pos > row.skip && blank(b.byte(pos - 1)) {
                     let score = if self.tokens.is_empty() {
                         0
                     } else {
@@ -281,7 +281,11 @@ impl Shape<'_> {
                     continue 'rows;
                 }
                 col += w;
-                pos = b.next(pos);
+                pos = match c {
+                    Some(b'\r') if b.byte(pos + 1) == Some(b'\n') => pos + 2,
+                    Some(c) if c < 0x80 => pos + 1,
+                    _ => b.next(pos),
+                };
             }
             rows.push(row);
             return rows;
@@ -302,8 +306,13 @@ impl Shape<'_> {
             if pos >= end {
                 done = true;
             } else {
+                let c = self.b.byte(pos);
                 col += self.advance(pos, col);
-                pos = self.b.next(pos);
+                pos = match c {
+                    Some(b'\r') if self.b.byte(pos + 1) == Some(b'\n') => pos + 2,
+                    Some(c) if c < 0x80 => pos + 1,
+                    _ => self.b.next(pos),
+                };
             }
             Some(item)
         })
