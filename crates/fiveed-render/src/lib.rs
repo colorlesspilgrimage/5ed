@@ -6,6 +6,21 @@ use glow::{self as gl, HasContext};
 use std::{collections::HashMap, path::Path};
 
 const SIZE: i32 = 2048;
+/// Largest surface the renderer will allocate a post-pass target for.
+const MAX_SURFACE: i32 = 16384;
+/// Bounds check for one FreeType bitmap before copying it into the atlas.
+fn glyph_fits(w: i32, h: i32, pitch: i32, gray: bool, len: usize) -> bool {
+    if w < 0 || h < 0 || w >= SIZE || h >= SIZE || pitch != w {
+        return false;
+    }
+    if w > 0 && h > 0 && (!gray || len < (w as usize) * (h as usize)) {
+        return false;
+    }
+    true
+}
+fn clamp_surface(w: i32, h: i32) -> (i32, i32) {
+    (w.clamp(0, MAX_SURFACE), h.clamp(0, MAX_SURFACE))
+}
 const VERTEX: &str = r#"#version 330 core
 layout(location=0) in vec2 pos;
 layout(location=1) in vec2 tex;
@@ -250,7 +265,8 @@ impl Renderer {
         let face = library
             .new_face(path, 0)
             .map_err(|e| format!("{}: {e}", path.display()))?;
-        self.fonts.push(Font::new(face, size, self.scale)?);
+        self.fonts
+            .push(Font::new(face, size.clamp(6, 128), self.scale)?);
         self.ascii.push(std::array::from_fn(|_| None));
         Ok(self.fonts.len() - 1)
     }
@@ -290,11 +306,12 @@ impl Renderer {
         self.clip_edges = None
     }
     fn surface(&self, w: i32, h: i32) -> (i32, i32) {
-        if self.target.0 > 0 && self.target.1 > 0 {
+        let (w, h) = if self.target.0 > 0 && self.target.1 > 0 {
             self.target
         } else {
             (self.px(w), self.px(h))
-        }
+        };
+        clamp_surface(w, h)
     }
     /// A logical coordinate in physical pixels.
     fn px(&self, v: i32) -> i32 {
@@ -348,13 +365,8 @@ impl Renderer {
         // Only 8-bit coverage can be copied as R8. A one pixel wide mono or
         // LCD bitmap could otherwise pass the pitch check with other data.
         let gray = matches!(bitmap.pixel_mode(), Ok(freetype::bitmap::PixelMode::Gray));
-        if (w > 0 && h > 0 && !gray)
-            || w >= SIZE
-            || h >= SIZE
-            || w < 0
-            || h < 0
-            || bitmap.pitch() != w
-        {
+        let bytes = bitmap.buffer();
+        if !glyph_fits(w, h, bitmap.pitch(), gray, bytes.len()) {
             return None;
         }
         let [mut x, mut y, mut row] = self.pen;
@@ -394,7 +406,7 @@ impl Renderer {
                     1,
                     gl::RED,
                     gl::UNSIGNED_BYTE,
-                    gl::PixelUnpackData::Slice(Some(bitmap.buffer())),
+                    gl::PixelUnpackData::Slice(Some(bytes)),
                 )
             }
         }
@@ -697,5 +709,28 @@ impl Drop for Renderer {
             self.gl.delete_vertex_array(self.vao);
             self.gl.delete_program(self.program);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MAX_SURFACE, SIZE, clamp_surface, glyph_fits};
+
+    #[test]
+    fn glyph_upload_bounds_checks_pixels_pitch_mode_and_length() {
+        assert!(glyph_fits(8, 12, 8, true, 96));
+        assert!(glyph_fits(0, 0, 0, true, 0));
+        assert!(!glyph_fits(8, 12, 8, true, 95), "short bitmap buffer");
+        assert!(!glyph_fits(8, 12, 8, false, 4096), "not 8-bit gray");
+        assert!(!glyph_fits(8, 12, 16, true, 4096), "pitch wider than width");
+        assert!(!glyph_fits(-1, 12, -1, true, 4096));
+        assert!(!glyph_fits(SIZE, 1, SIZE, true, SIZE as usize));
+        assert!(!glyph_fits(1, SIZE, 1, true, SIZE as usize));
+    }
+
+    #[test]
+    fn surface_dimensions_are_clamped() {
+        assert_eq!(clamp_surface(100, 200), (100, 200));
+        assert_eq!(clamp_surface(-5, i32::MAX), (0, MAX_SURFACE));
     }
 }

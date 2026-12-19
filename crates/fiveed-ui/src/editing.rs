@@ -244,7 +244,11 @@ impl File {
 }
 
 pub(super) fn column(b: &Buffer, at: usize, end: usize, tab: usize) -> usize {
-    advance_column(b, at, end, tab, 0)
+    // Cap the scan on pathological single-line files; beyond the cap count
+    // remaining bytes as one column each so frame drawing stays bounded.
+    let stop = end.min(at.saturating_add(1 << 16));
+    let col = advance_column(b, at, stop, tab, 0);
+    if stop < end { col + (end - stop) } else { col }
 }
 pub(super) fn advance_column(
     b: &Buffer,

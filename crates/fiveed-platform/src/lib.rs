@@ -99,10 +99,12 @@ impl Display {
         };
         let context = context.make_current(&surface)?;
         // SAFETY: resolve GL functions from the current context's own display.
-        // GL symbol names never contain NUL, so the CString cannot fail.
+        // GL symbol names never contain NUL; if one did, treat it as missing.
         let gl = unsafe {
             glow::Context::from_loader_function(|name| {
-                egl.get_proc_address(&CString::new(name).unwrap())
+                CString::new(name)
+                    .ok()
+                    .map_or(std::ptr::null(), |name| egl.get_proc_address(&name))
             })
         };
         let RawDisplayHandle::Wayland(handle) = window.display_handle()?.as_raw() else {

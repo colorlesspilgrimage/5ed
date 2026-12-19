@@ -170,6 +170,13 @@ fn blank(c: Option<u8>) -> bool {
     matches!(c, Some(b' ' | b'\t'))
 }
 
+/// Caps for pathological single-line files: a huge line must not turn into an
+/// unbounded row list or an unbounded scan on every frame. Ordinary lines are
+/// far below these limits and keep exact behaviour.
+const MAX_WRAP_ROWS: usize = 8192;
+const MAX_ROW_SCAN: usize = 1 << 16;
+const MAX_INDENT_SCAN: usize = 1 << 14;
+
 impl Shape<'_> {
     fn advance(&self, pos: usize, col: usize) -> usize {
         if self.b.byte(pos) == Some(b'\t') {
@@ -214,9 +221,10 @@ impl Shape<'_> {
     fn first_indent(&self, line: usize, start: usize, end: usize) -> (usize, usize) {
         match self.indents {
             Some(indents) => {
-                let skip = (start..end)
+                let stop = end.min(start.saturating_add(MAX_INDENT_SCAN));
+                let skip = (start..stop)
                     .find(|&i| !blank(self.b.byte(i)))
-                    .unwrap_or(end);
+                    .unwrap_or(if stop < end { stop } else { end });
                 (skip, indents.get(line).copied().unwrap_or(0))
             }
             None => (start, 0),
@@ -246,6 +254,14 @@ impl Shape<'_> {
         let mut rows = vec![];
         let mut row = first;
         'rows: loop {
+            if rows.len() >= MAX_WRAP_ROWS {
+                rows.push(Row {
+                    end: range.end,
+                    wrapped: false,
+                    ..row
+                });
+                return rows;
+            }
             let mut col = row.indent;
             let mut pos = row.skip;
             let mut best: Option<(i32, usize)> = None;
@@ -262,7 +278,7 @@ impl Shape<'_> {
                     }
                 }
                 let w = self.advance(pos, col);
-                if !blank(c) && col + w > limit && pos > row.skip {
+                if col + w > limit && pos > row.skip {
                     // Break at the best earlier boundary, or inside a word
                     // that is wider than the row.
                     let at = best.map_or(pos, |(_, at)| at);
@@ -328,10 +344,19 @@ impl Shape<'_> {
         if pos <= row.skip {
             return (sub, row.indent);
         }
-        let col = self
-            .cells(row)
-            .find(|&(at, _)| at >= pos)
-            .map_or(row.indent, |(_, col)| col);
+        let mut at = row.skip;
+        let mut col = row.indent;
+        let mut scanned = 0;
+        while at < pos && at < row.end && scanned < MAX_ROW_SCAN {
+            col += self.advance(at, col);
+            at = self.b.next(at);
+            scanned += 1;
+        }
+        if at < pos {
+            // Only very large single rows reach this approximation; count
+            // remaining bytes as one column each so a hostile line stays cheap.
+            col += pos - at;
+        }
         (sub, col)
     }
 
@@ -346,7 +371,13 @@ impl Shape<'_> {
     /// first byte of the next row.
     pub fn position_in(&self, row: &Row, col: usize) -> usize {
         let mut last = row.skip;
-        for (at, c) in self.cells(row) {
+        for (steps, (at, c)) in self.cells(row).enumerate() {
+            if steps >= MAX_ROW_SCAN {
+                return self
+                    .b
+                    .next(row.skip.saturating_add(MAX_ROW_SCAN))
+                    .min(row.end);
+            }
             if c >= col {
                 return if at == row.end && row.wrapped {
                     last

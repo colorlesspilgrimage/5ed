@@ -161,13 +161,13 @@ impl Emulator {
                 self.cur_x = (self.param(1, 1) - 1).clamp(0, cols - 1)
             }
             b'I' => {
-                for _ in 0..n {
+                for _ in 0..n.min(cols) {
                     self.tab_forward()
                 }
                 self.pending_wrap = false
             }
             b'Z' => {
-                for _ in 0..n {
+                for _ in 0..n.min(cols) {
                     let mut x = self.cur_x - 1;
                     while x > 0 && !self.tabs[x as usize] {
                         x -= 1
@@ -205,7 +205,8 @@ impl Emulator {
                 clear_range(&mut self.screen_mut()[y as usize], x, x + n, blank)
             }
             b'b' if self.last_printed != 0 => {
-                for _ in 0..n.min(65536) {
+                let limit = cols.saturating_mul(rows).clamp(1, 65536);
+                for _ in 0..n.min(limit) {
                     self.put(self.last_printed)
                 }
             }
@@ -268,7 +269,14 @@ impl Emulator {
                 .take(TITLE_MAX - 1)
                 .collect();
             // The C++ title is bytes; keep valid UTF-8 and replace the rest.
-            self.title = String::from_utf8_lossy(&title).into_owned()
+            // Drop C0/C1 control characters so an untrusted program cannot
+            // inject terminal controls into the editor's title display.
+            let text = String::from_utf8_lossy(&title);
+            self.title = text
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(TITLE_MAX - 1)
+                .collect()
         }
     }
     fn esc(&mut self, c: u8) {
@@ -362,7 +370,12 @@ impl Emulator {
                         self.utf8_left -= 1;
                         if self.utf8_left == 0 {
                             let code = self.utf8_code;
-                            let code = if code > 0x10FFFF || (0xD800..=0xDFFF).contains(&code) {
+                            let code = if code < self.utf8_min
+                                || code > 0x10FFFF
+                                || (0xD800..=0xDFFF).contains(&code)
+                                || code < 0x20
+                                || (0x7F..=0x9F).contains(&code)
+                            {
                                 0xFFFD
                             } else {
                                 code
@@ -384,15 +397,18 @@ impl Emulator {
                     0x7F => (),
                     0xC2..=0xDF => {
                         self.utf8_code = u32::from(c & 0x1F);
-                        self.utf8_left = 1
+                        self.utf8_left = 1;
+                        self.utf8_min = 0x80
                     }
                     0xE0..=0xEF => {
                         self.utf8_code = u32::from(c & 0x0F);
-                        self.utf8_left = 2
+                        self.utf8_left = 2;
+                        self.utf8_min = 0x800
                     }
                     0xF0..=0xF4 => {
                         self.utf8_code = u32::from(c & 0x07);
-                        self.utf8_left = 3
+                        self.utf8_left = 3;
+                        self.utf8_min = 0x10000
                     }
                     _ => self.put(0xFFFD),
                 }

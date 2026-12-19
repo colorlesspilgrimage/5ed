@@ -14,7 +14,9 @@ use std::{
 
 /// One entry of the listed directory.
 struct Entry {
-    /// The name as shown: directories end in a slash.
+    /// The name used to open the entry, including any control characters.
+    raw: String,
+    /// The name as shown: directories end in a slash, controls are replaced.
     label: String,
     lower: String,
     dir: bool,
@@ -22,15 +24,17 @@ struct Entry {
 
 impl Entry {
     fn new(name: String, dir: bool) -> Self {
-        let label = if dir { format!("{name}/") } else { name };
+        let shown = clean_limited(&name, 1024);
+        let label = if dir { format!("{shown}/") } else { shown };
         Self {
+            raw: name,
             lower: label.to_lowercase(),
             label,
             dir,
         }
     }
     fn name(&self) -> &str {
-        self.label.strip_suffix('/').unwrap_or(&self.label)
+        &self.raw
     }
 }
 
@@ -400,5 +404,21 @@ impl Editor {
             }
         }
         o.selected = 0;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lister_labels_sanitize_control_characters_but_keep_the_real_name() {
+        let entry = Entry::new("evil\x1b[31m\nname".into(), false);
+        assert_eq!(entry.name(), "evil\x1b[31m\nname");
+        assert_eq!(entry.label, "evil\u{fffd}[31m\u{fffd}name");
+        assert!(!entry.label.chars().any(char::is_control));
+        let dir = Entry::new("dir\x07".into(), true);
+        assert_eq!(dir.name(), "dir\x07");
+        assert_eq!(dir.label, "dir\u{fffd}/");
     }
 }

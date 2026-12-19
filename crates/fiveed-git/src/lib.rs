@@ -23,6 +23,31 @@ pub mod refs;
 pub(crate) fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
+/// Replace control characters in untrusted repository text (file names,
+/// commit subjects, refs) before it is shown in the editor UI. Tabs and
+/// newlines in labels keep their visible `\t` / `\n` escapes.
+pub(crate) fn clean(s: &str) -> String {
+    if !s.chars().any(char::is_control) {
+        return s.to_owned();
+    }
+    s.chars()
+        .map(|c| if c.is_control() { '\u{fffd}' } else { c })
+        .collect()
+}
+pub(crate) fn label(s: String) -> String {
+    let escaped = s.replace('\n', "\\n").replace('\t', "\\t");
+    truncate(&clean(&escaped), 4096)
+}
+pub(crate) fn truncate(s: &str, max: usize) -> String {
+    if s.len() <= max {
+        return s.to_owned();
+    }
+    let mut end = max;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}…", &s[..end])
+}
 pub(crate) fn clean_ref(reference: &OsStr) -> io::Result<&OsStr> {
     let bytes = reference.as_bytes();
     if bytes.is_empty() || bytes.starts_with(b"-") || bytes.contains(&0) {
@@ -275,7 +300,7 @@ fn changes(status: &[u8]) -> io::Result<(String, Vec<Row>)> {
         } else {
             None
         };
-        let label = if let Some(old) = &original {
+        let raw_label = if let Some(old) = &original {
             format!(
                 "{}{} {} -> {}",
                 status.index().code() as char,
@@ -286,7 +311,7 @@ fn changes(status: &[u8]) -> io::Result<(String, Vec<Row>)> {
         } else {
             text(line)
         };
-        let label = label.replace('\n', "\\n").replace('\t', "\\t");
+        let label = label(raw_label);
         files.push(Row {
             label,
             item: Item::File(Change {
@@ -357,6 +382,7 @@ impl Repository {
             "--untracked-files=all"
         ])?;
         let (head, files) = changes(&status)?;
+        let head = label(head);
         let unborn = self
             .read(args!["rev-parse", "--verify", "--quiet", "HEAD"])
             .is_err();
@@ -380,7 +406,11 @@ impl Repository {
                 continue;
             };
             lists[ListKind::Branches].push(Row {
-                label: format!("{} {}", text(name), text(parts.next().unwrap_or_default())),
+                label: label(format!(
+                    "{} {}",
+                    text(name),
+                    text(parts.next().unwrap_or_default())
+                )),
                 item: Item::Branch(OsStr::from_bytes(branch).to_owned()),
                 current: name.starts_with(b"*"),
             });
@@ -394,11 +424,11 @@ impl Repository {
         let mut stash_ids = vec![];
         for line in text(&stash).lines() {
             if let Some((key, rest)) = line.split_once('\0')
-                && let Some((hash, label)) = rest.split_once('\0')
+                && let Some((hash, stash_label)) = rest.split_once('\0')
             {
                 stash_ids.push((key.into(), hash.into()));
                 lists[ListKind::Stash].push(Row {
-                    label: format!("{key} {label}"),
+                    label: label(format!("{key} {stash_label}")),
                     item: Item::Stash(key.into()),
                     current: false,
                 })
@@ -736,5 +766,38 @@ mod tests {
             assert!(!kind.title().is_empty());
         }
         assert_eq!(listed.len(), ListKind::COUNT);
+    }
+
+    #[test]
+    fn invalid_refs_are_refused() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+        for bytes in [&b""[..], b"-x", b"--help", b"bad\0ref"] {
+            assert!(clean_ref(OsStr::from_bytes(bytes)).is_err(), "{bytes:?}");
+        }
+        assert_eq!(
+            clean_ref(OsStr::from_bytes(b"origin/main")).unwrap(),
+            OsStr::from_bytes(b"origin/main")
+        );
+    }
+
+    #[test]
+    fn hostile_paths_and_subjects_have_controls_removed() {
+        let raw = b"## main\0?? evil\x1b[31m\0?? \x07bell\0 M tab\there\0";
+        let (head, rows) = changes(raw).unwrap();
+        assert!(!head.chars().any(char::is_control));
+        assert_eq!(rows.len(), 3);
+        for row in &rows {
+            assert!(!row.label.chars().any(char::is_control), "{:?}", row.label);
+        }
+        assert!(rows[0].label.contains('\u{fffd}'));
+        assert!(rows[1].label.contains('\u{fffd}'));
+        assert!(rows[2].label.contains("\\t"));
+        assert_eq!(rows[0].label, "?? evil\u{fffd}[31m");
+        // Labels escape newline and tab and replace other controls.
+        assert_eq!(label("a\nb\tc\x1b".into()), "a\\nb\\tc\u{fffd}");
+        assert_eq!(clean("ok"), "ok");
+        let long = label("x".repeat(10_000));
+        assert!(long.len() <= 4099 && long.ends_with('…'), "{}", long.len());
     }
 }

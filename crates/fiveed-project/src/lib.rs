@@ -121,6 +121,54 @@ fn matches(name: &[u8], pattern: &str) -> bool {
     p[j..].iter().all(|c| *c == b'*')
 }
 
+const MAX_PROJECT_FILES: usize = 100_000;
+const MAX_PROJECT_ENTRIES: usize = 1_000_000;
+
+fn scan_load_path(
+    entry: &Value,
+    root: &Path,
+    include: &impl Fn(&str, &std::ffi::OsStr) -> bool,
+    limits: (usize, usize),
+) -> io::Result<Vec<PathBuf>> {
+    let Some(dir) = string(entry, "path") else {
+        return Ok(vec![]);
+    };
+    let dir = if enabled(entry, "relative") {
+        root.join(dir)
+    } else {
+        PathBuf::from(dir)
+    };
+    if !dir.is_absolute() {
+        return Err(Error::other("absolute load path required"));
+    }
+    let (max_files, max_entries) = limits;
+    let mut files = vec![];
+    let mut entries = 0usize;
+    let mut stack = vec![dir];
+    while let Some(folder) = stack.pop() {
+        for item in fs::read_dir(folder)? {
+            let item = item?;
+            entries += 1;
+            if entries > max_entries {
+                return Err(Error::other("Project scan exceeded its entry limit"));
+            }
+            if include("blacklist_patterns", &item.file_name()) {
+                continue;
+            }
+            let kind = item.file_type()?;
+            if kind.is_file() && include("patterns", &item.file_name()) {
+                files.push(item.path());
+                if files.len() > max_files {
+                    return Err(Error::other("Project scan exceeded its file limit"));
+                }
+            } else if kind.is_dir() && enabled(entry, "recursive") {
+                stack.push(item.path())
+            }
+        }
+    }
+    Ok(files)
+}
+
 pub struct Project {
     pub root: PathBuf,
     pub name: String,
@@ -148,32 +196,12 @@ impl Project {
                 .any(|p| matches(name.as_encoded_bytes(), p))
         };
         for (_, entry) in members(field(config.get("load_paths"), "linux")) {
-            let Some(dir) = string(entry, "path") else {
-                continue;
-            };
-            let dir = if enabled(entry, "relative") {
-                root.join(dir)
-            } else {
-                PathBuf::from(dir)
-            };
-            if !dir.is_absolute() {
-                return Err(Error::other("absolute load path required"));
-            }
-            let mut stack = vec![dir];
-            while let Some(folder) = stack.pop() {
-                for item in fs::read_dir(folder)? {
-                    let item = item?;
-                    if include("blacklist_patterns", &item.file_name()) {
-                        continue;
-                    }
-                    let kind = item.file_type()?;
-                    if kind.is_file() && include("patterns", &item.file_name()) {
-                        files.push(item.path())
-                    } else if kind.is_dir() && enabled(entry, "recursive") {
-                        stack.push(item.path())
-                    }
-                }
-            }
+            files.extend(scan_load_path(
+                entry,
+                &root,
+                &include,
+                (MAX_PROJECT_FILES, MAX_PROJECT_ENTRIES),
+            )?);
         }
         files.sort();
         files.dedup();
@@ -270,5 +298,38 @@ impl Project {
             .find(|(k, _)| k == name)
             .map(|(_, c)| c.clone())
             .ok_or_else(|| Error::other("No matching command"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::OsStr;
+
+    fn entry(dir: &Path) -> Value {
+        Value::List(vec![
+            (
+                Some("path".into()),
+                Value::String(dir.display().to_string()),
+            ),
+            (Some("recursive".into()), Value::Bool(true)),
+        ])
+    }
+
+    #[test]
+    fn project_scan_limits_stop_hostile_trees() {
+        let dir = tempfile::tempdir().unwrap();
+        for i in 0..4 {
+            fs::write(dir.path().join(format!("f{i}.c")), "x").unwrap();
+        }
+        let all = |key: &str, _: &OsStr| key == "patterns";
+        let err = scan_load_path(&entry(dir.path()), Path::new("/"), &all, (2, 100))
+            .expect_err("file limit");
+        assert!(err.to_string().contains("file limit"), "{err}");
+        let err = scan_load_path(&entry(dir.path()), Path::new("/"), &all, (100, 2))
+            .expect_err("entry limit");
+        assert!(err.to_string().contains("entry limit"), "{err}");
+        let files = scan_load_path(&entry(dir.path()), Path::new("/"), &all, (10, 100)).unwrap();
+        assert_eq!(files.len(), 4);
     }
 }
