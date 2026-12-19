@@ -4,8 +4,9 @@ use super::*;
 use crate::chrome;
 use crate::palette::Palette;
 use fiveed_render::{Rect, Renderer};
+use std::io::Read;
 use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// File name of the recent-projects state inside the user directory.
 pub(super) const RECENTS_FILE: &str = "recent-projects.txt";
@@ -20,6 +21,12 @@ const GIT_LOG_FORMAT: &str = "%h%x09%D%x09%s%x09%at";
 /// Bound the start screen's git output; an untrusted repository can carry
 /// arbitrarily long commit subjects.
 const GIT_LOG_LIMIT: usize = 1 << 20;
+/// Time a repository's `git log` may take before it is stopped.
+const GIT_LOG_TIMEOUT: Duration = Duration::from_secs(3);
+/// Bounds for the recent-projects state file (user-writable, parsed on start).
+const RECENTS_MAX_BYTES: usize = 1 << 20;
+const RECENTS_MAX_LINES: usize = 512;
+const RECENTS_MAX_PATH: usize = 4096;
 
 /// One remembered project root and the unix second it was last opened.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -89,7 +96,7 @@ pub(super) fn relative_age(now: u64, then: u64) -> String {
 /// first, deduplicated by path and capped.
 pub(super) fn parse_recents(text: &str) -> Vec<Recent> {
     let mut list: Vec<Recent> = vec![];
-    for line in text.lines() {
+    for line in text.lines().take(RECENTS_MAX_LINES) {
         let Some((path, secs)) = line.rsplit_once('\t') else {
             continue;
         };
@@ -97,7 +104,7 @@ pub(super) fn parse_recents(text: &str) -> Vec<Recent> {
         let Ok(opened) = secs.trim().parse::<u64>() else {
             continue;
         };
-        if path.is_empty() {
+        if path.is_empty() || path.len() > RECENTS_MAX_PATH {
             continue;
         }
         let path = PathBuf::from(path);
@@ -134,9 +141,16 @@ pub(super) fn load_recents(user_directory: Option<&Path>) -> Vec<Recent> {
     let Some(path) = recents_path(user_directory) else {
         return vec![];
     };
-    std::fs::read_to_string(path)
-        .map(|text| parse_recents(&text))
-        .unwrap_or_default()
+    let Ok(file) = std::fs::File::open(&path) else {
+        return vec![];
+    };
+    let mut bytes = Vec::new();
+    let mut limited = file.take((RECENTS_MAX_BYTES + 1) as u64);
+    if limited.read_to_end(&mut bytes).is_err() {
+        return vec![];
+    }
+    bytes.truncate(RECENTS_MAX_BYTES);
+    parse_recents(&String::from_utf8_lossy(&bytes))
 }
 
 pub(super) fn save_recents(user_directory: Option<&Path>, recents: &[Recent]) {
@@ -238,34 +252,80 @@ pub(super) fn collect_commits(recents: &[Recent], now: u64) -> Vec<Commit> {
 /// Read the start screen's `git log` output, stopping at the limit instead of
 /// buffering all of a hostile commit's subject.
 fn bounded_log(path: &Path) -> Option<Vec<u8>> {
-    use std::io::Read;
-    use std::process::Stdio;
-    let mut child = std::process::Command::new("git")
-        .arg("-C")
+    let mut cmd = std::process::Command::new("git");
+    cmd.arg("-C")
         .arg(path)
         .args([
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "color.ui=false",
             "log",
             "--no-show-signature",
             "-n",
             COMMITS_PER_REPO,
             &format!("--format={GIT_LOG_FORMAT}"),
         ])
-        .stdin(Stdio::null())
+        .env("GIT_PAGER", "cat")
+        .env("GIT_EDITOR", "true")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_OPTIONAL_LOCKS", "0");
+    read_git_log(cmd, GIT_LOG_TIMEOUT)
+}
+
+/// Run a git log command with a byte cap and a timeout, killing the child on
+/// overflow, read error or timeout instead of waiting forever.
+pub(super) fn read_git_log(mut cmd: std::process::Command, timeout: Duration) -> Option<Vec<u8>> {
+    use std::process::Stdio;
+    cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
+        .stderr(Stdio::null());
+    let mut child = cmd.spawn().ok()?;
     let mut stdout = child.stdout.take()?;
-    let mut out = Vec::new();
-    let mut limited = (&mut stdout).take((GIT_LOG_LIMIT + 1) as u64);
-    let _ = limited.read_to_end(&mut out);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        let mut out = Vec::new();
+        let mut limited = (&mut stdout).take((GIT_LOG_LIMIT + 1) as u64);
+        let _ = limited.read_to_end(&mut out);
+        let _ = tx.send(out);
+    });
+    let deadline = Instant::now() + timeout;
+    let out = loop {
+        match rx.recv_timeout(Duration::from_millis(10)) {
+            Ok(out) => break out,
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    // The reader ends when the killed child's pipe closes.
+                    drop(reader);
+                    return None;
+                }
+            }
+        }
+    };
+    drop(reader);
     if out.len() > GIT_LOG_LIMIT {
         let _ = child.kill();
         let _ = child.wait();
         return None;
     }
-    drop(stdout);
-    let status = child.wait().ok()?;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(5)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    };
     status.success().then_some(out)
 }
 

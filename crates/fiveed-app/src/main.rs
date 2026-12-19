@@ -491,7 +491,12 @@ impl App {
                     f.display.publish(s)
                 }
             }
-            WindowEvent::Ime(Ime::Commit(s)) => self.editor.input("", 0, Some(&s)),
+            WindowEvent::Ime(Ime::Commit(s)) => {
+                let text = ime_text(&s);
+                if !text.is_empty() {
+                    self.editor.input("", 0, Some(&text))
+                }
+            }
             _ => return,
         }
         if std::mem::take(&mut self.editor.toggle_fullscreen) {
@@ -682,9 +687,27 @@ fn run() -> Result<()> {
     }
     Ok(())
 }
+/// Text from an input method is committed straight into the buffer; drop
+/// control bytes so a misbehaving input method cannot insert them as text.
+fn ime_text(raw: &str) -> String {
+    raw.chars().filter(|c| !c.is_control()).collect()
+}
+
 fn main() {
     if let Err(e) = run() {
         eprintln!("Fatal Error: {e}");
         std::process::exit(1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ime_text_drops_control_characters() {
+        assert_eq!(ime_text("plain"), "plain");
+        assert_eq!(ime_text("a\x1b[31m\nb\u{9b}"), "a[31mb");
+        assert_eq!(ime_text("\x1b\x07"), "");
     }
 }

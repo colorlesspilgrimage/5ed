@@ -1,6 +1,10 @@
 #![forbid(unsafe_code)]
 use std::collections::HashMap;
+use std::io::Read;
 use std::path::{Path, PathBuf};
+
+/// Largest configuration, bindings or theme file read from disk.
+const MAX_CONFIG_BYTES: usize = 4 << 20;
 
 pub struct Entry {
     pub id: Command,
@@ -404,8 +408,15 @@ impl Paths {
     }
     pub fn load(&self, name: &str) -> Result<Config, String> {
         let path = self.find(name).ok_or_else(|| format!("missing {name}"))?;
-        let text =
-            std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let file = std::fs::File::open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let mut bytes = Vec::new();
+        file.take((MAX_CONFIG_BYTES + 1) as u64)
+            .read_to_end(&mut bytes)
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        if bytes.len() > MAX_CONFIG_BYTES {
+            return Err(format!("{}: file is too large", path.display()));
+        }
+        let text = String::from_utf8(bytes).map_err(|e| format!("{}: {e}", path.display()))?;
         Config::parse(&text).map_err(|e| format!("{}: {e}", path.display()))
     }
 }

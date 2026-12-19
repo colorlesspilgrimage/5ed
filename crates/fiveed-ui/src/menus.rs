@@ -451,7 +451,10 @@ impl Editor {
                 Some(project) => (
                     format!(
                         "Allow shell commands this session? {}",
-                        project.root.join("project.5ed").display()
+                        clean_limited(
+                            &project.root.join("project.5ed").display().to_string(),
+                            2048
+                        )
                     ),
                     "  Y / N".into(),
                 ),
@@ -466,7 +469,7 @@ impl Editor {
             Query::Open(o) => {
                 if let Some(name) = o.folder_query() {
                     return (
-                        format!("Create the folder {name}?"),
+                        format!("Create the folder {}?", clean_limited(name, 1024)),
                         "  Y confirm   N cancel".into(),
                     );
                 }
@@ -479,6 +482,7 @@ impl Editor {
                     .doc
                     .path()
                     .map_or_else(|| file.label.clone(), |p| p.display().to_string());
+                let name = clean_limited(&name, 2048);
                 let action = match action {
                     command::CloseConfirm::Delete => "Delete file and discard edits to",
                     command::CloseConfirm::Discard => "Discard changes to",
@@ -486,16 +490,20 @@ impl Editor {
                 (format!("{action} {name}?"), "  Y confirm   N cancel".into())
             }
             Query::Replace(state) => {
-                let needle = String::from_utf8_lossy(&state.query);
+                let needle = clean_limited(&String::from_utf8_lossy(&state.query), 2048);
                 if let Some(text) = &state.replacement {
+                    let text = clean_limited(text, 2048);
                     (
                         format!("Replace {needle} → {text}?"),
                         "  Y replace   N skip   Esc stop".into(),
                     )
                 } else if needle.is_empty() {
-                    ("Replace: ".into(), state.input.clone())
+                    ("Replace: ".into(), clean_limited(&state.input, 2048))
                 } else {
-                    (format!("Replace {needle} with: "), state.input.clone())
+                    (
+                        format!("Replace {needle} with: "),
+                        clean_limited(&state.input, 2048),
+                    )
                 }
             }
             Query::Command(cq) => {
@@ -559,6 +567,8 @@ impl Editor {
         r.rect(bar, palette.bar);
         r.rect(Rect::new(bar.x, bar.y + h - 1, bar.w, 1), palette.margin);
         let (prompt, text) = self.query_text(q);
+        let prompt = clean_limited(&prompt, 1024);
+        let text = clean_limited(&text, 4096);
         let x = chrome::text_in_bar(r, bar, bar.x + inset, &prompt, palette.pop);
         chrome::text_in_bar(r, bar, x, &text, palette.ink);
         // Clipboard collection mode lists what it has gathered under the bar.
@@ -572,7 +582,8 @@ impl Editor {
                 r.rect(list, palette.bar);
                 for (i, clip) in shown.iter().enumerate() {
                     let line = Rect::new(list.x, list.y + 2 + i as i32 * row, list.w, row);
-                    chrome::text_in_bar(r, line, line.x + inset, clip, palette.ink);
+                    let clip = clean_limited(clip, 1024);
+                    chrome::text_in_bar(r, line, line.x + inset, &clip, palette.ink);
                 }
             }
         }
@@ -764,11 +775,12 @@ impl Editor {
             let caret_w = (ui_h * 8 / 16).max(4);
             let mut tx = text_x;
             let ty = well.y + (well.h - code_h) / 2;
-            let width = r.measure(q.text(), false) + caret_w;
+            let field = clean_limited(q.text(), 4096);
+            let width = r.measure(&field, false) + caret_w;
             if width > text_rect.w {
                 tx -= width - text_rect.w;
             }
-            let end = r.text(tx, ty, q.text(), ink, false);
+            let end = r.text(tx, ty, &field, ink, false);
             r.rect(Rect::new(end + 1, ty, caret_w, code_h), mint);
             r.clip = intersect(inner, screen);
 
@@ -893,9 +905,9 @@ impl Editor {
                         name_x = x + 8;
                     }
                     let mut right = rect.x + rect.w - indent;
-                    let badge = row_badge(row);
+                    let badge = clean_limited(row_badge(row), 256);
                     if !badge.is_empty() {
-                        let (w, _) = chrome::tag_size(r, badge, chrome::THIN);
+                        let (w, _) = chrome::tag_size(r, &badge, chrome::THIN);
                         if right - w > name_x + 80 {
                             right -= w;
                             let (frame, key_ink) = if menu.swatches {
@@ -909,7 +921,7 @@ impl Editor {
                                 r,
                                 rect,
                                 right,
-                                badge,
+                                &badge,
                                 frame,
                                 chrome::mix(palette.card, palette.back, 0.5),
                                 key_ink,
@@ -924,14 +936,14 @@ impl Editor {
                     let base = if chosen { mint } else { ink };
                     let ty = rect.y + (row_h - code_h) / 2;
                     let mut tx = name_x;
-                    for (part, matched) in
-                        matched_runs(&row.text, menu.filter.as_deref().unwrap_or(q.text()))
-                    {
+                    let row_text = clean_controls(&row.text);
+                    let key = clean_controls(menu.filter.as_deref().unwrap_or(q.text()));
+                    for (part, matched) in matched_runs(&row_text, &key) {
                         tx = r.text(tx, ty, part, if matched { mint } else { base }, false);
                     }
-                    let detail = row_detail(row, menu.help);
+                    let detail = clean_limited(row_detail(row, menu.help), 1024);
                     if !detail.is_empty() && tx + 8 + 40 < right {
-                        r.text(tx + 8, rect.y + (row_h - ui_h) / 2, detail, muted, true);
+                        r.text(tx + 8, rect.y + (row_h - ui_h) / 2, &detail, muted, true);
                     }
                     r.clip = intersect(rows, screen);
                 }
@@ -950,7 +962,8 @@ impl Editor {
                     && let Some(theme) = self.themes.palette_for(&row.text)
                 {
                     r.clip = intersect(side, screen);
-                    draw_theme_preview(r, screen, side, palette, &theme, &row.text);
+                    let name = clean_limited(&row.text, 256);
+                    draw_theme_preview(r, screen, side, palette, &theme, &name);
                 }
             } else {
                 let dmap = side;
@@ -993,6 +1006,7 @@ impl Editor {
                         .rows
                         .get(q.selected())
                         .map_or_else(|| menu.title.to_lowercase(), |row| row.text.clone());
+                    let name = clean_limited(&name, 256);
                     let label_w = r.measure(&name, true) + 12;
                     let label_h = ui_h + 4;
                     let lx_label = (dmap.x as f32 + dmap.w as f32 * 0.30).round() as i32;
@@ -1045,9 +1059,10 @@ impl Editor {
         let bottom = Rect::new(field.x, field.y + field.h - 1, field.w, 1);
         r.rect(bottom, palette.margin);
         let ty = field.y + (field.h - code_h) / 2;
-        let title = format!("{}: ", menu.title);
+        let title = format!("{}: ", clean_limited(menu.title, 256));
         let x = r.text(field.x + 8, ty, &title, palette.pop, false);
-        let end = r.text(x, ty, q.text(), palette.ink, false);
+        let field_text = clean_limited(q.text(), 4096);
+        let end = r.text(x, ty, &field_text, palette.ink, false);
         r.rect(Rect::new(end + 1, ty, 2, code_h), palette.accent);
 
         let list = Rect::new(region.x, field.y + field.h, region.w, region.h - field.h);
@@ -1087,7 +1102,8 @@ impl Editor {
             if !row.swatches.is_empty() {
                 x += 8;
             }
-            x = r.text(x, ty, &row.text, palette.ink, false);
+            let row_text = clean_controls(&row.text);
+            x = r.text(x, ty, &row_text, palette.ink, false);
             // Commands show their key here, as the help area of the deck is not drawn.
             let detail = if row.current {
                 "current"
@@ -1096,8 +1112,9 @@ impl Editor {
             } else {
                 row.status.as_str()
             };
+            let detail = clean_limited(detail, 1024);
             if !detail.is_empty() {
-                r.text(x + r.cell, ty, detail, palette.pop2, false);
+                r.text(x + r.cell, ty, &detail, palette.pop2, false);
             }
         }
         r.clip = screen;

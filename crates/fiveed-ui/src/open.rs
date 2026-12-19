@@ -122,15 +122,23 @@ impl Open {
     }
 }
 
+/// Bounds for one directory listing; far beyond any normal folder.
+const MAX_LIST_ENTRIES: usize = 50_000;
+
 /// The entries of `dir` without `.` and `..`: folders first, then files, each with the visible
 /// names before the hidden ones. A link counts as what it points to. An unreadable directory is
 /// empty.
 fn list(dir: &Path) -> Vec<Entry> {
+    list_limited(dir, MAX_LIST_ENTRIES)
+}
+
+fn list_limited(dir: &Path, limit: usize) -> Vec<Entry> {
     let Ok(read) = fs::read_dir(dir) else {
         return vec![];
     };
     let mut entries = read
         .filter_map(Result::ok)
+        .take(limit)
         .map(|e| {
             let dir = fs::metadata(e.path()).is_ok_and(|m| m.is_dir());
             Entry::new(e.file_name().to_string_lossy().into_owned(), dir)
@@ -420,5 +428,15 @@ mod tests {
         let dir = Entry::new("dir\x07".into(), true);
         assert_eq!(dir.name(), "dir\x07");
         assert_eq!(dir.label, "dir\u{fffd}/");
+    }
+
+    #[test]
+    fn directory_listing_is_bounded() {
+        let root = tempfile::tempdir().unwrap();
+        for i in 0..12 {
+            std::fs::write(root.path().join(format!("f{i}.txt")), "x").unwrap();
+        }
+        assert_eq!(list_limited(root.path(), 5).len(), 5);
+        assert_eq!(list_limited(root.path(), MAX_LIST_ENTRIES).len(), 12);
     }
 }

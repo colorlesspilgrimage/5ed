@@ -86,15 +86,15 @@ pub(super) fn draw(
                 "RUNNING" => accent,
                 _ => 0xffff7c78,
             };
-            let status = format!("{}    {}", file.label, ctx.build.status);
+            let status = clean_limited(&ctx.build.status, 512);
+            let status = format!("{}    {status}", file.label);
             let text_y = top + metrics::STATUS_TEXT_Y;
             r.text(metrics::BUILD_PAD_X, text_y, &status, color, true);
             let rows = ((build_height - metrics::BUILD_BODY_Y) / r.height).max(1) as usize;
             let end =
                 b.line_count() - usize::from(b.byte(b.len().saturating_sub(1)) == Some(b'\n'));
             for (i, row) in (end.saturating_sub(rows)..end).enumerate() {
-                let bytes = b.slice(b.line(row));
-                let text = String::from_utf8_lossy(&bytes);
+                let text = display_line(b, row);
                 let y = top + metrics::BUILD_BODY_Y + i as i32 * r.height;
                 r.text(metrics::BUILD_PAD_X, y, &text, ink, false);
             }

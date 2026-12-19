@@ -176,7 +176,13 @@ pub(crate) fn log(
 pub(crate) fn read(repo: &Repository, state: &mut Snapshot) -> io::Result<()> {
     if !state.unborn {
         state.history.reflog = repo
-            .read(args!["reflog", "-n", "1", "--format=%gs"])
+            .read(args![
+                "reflog",
+                "--no-show-signature",
+                "-n",
+                "1",
+                "--format=%gs"
+            ])
             .ok()
             .map(|b| text(&b).trim().to_owned())
             .filter(|s| !s.is_empty());
@@ -194,6 +200,7 @@ impl Snapshot {
         Task::start(self.root.clone(), move |repo| {
             let work = repo.read(args![
                 "show",
+                "--no-show-signature",
                 "--no-ext-diff",
                 "--no-textconv",
                 "--no-color",
@@ -395,7 +402,7 @@ impl Edit {
     pub(crate) fn run(self, repo: &Repository, state: &Snapshot) -> io::Result<String> {
         let args = match self {
             Edit::Rebase(commit, step) => return rebase(repo, state, &commit, step),
-            Edit::Checkout(c) => args!["switch", "--detach", hash(&c)?],
+            Edit::Checkout(c) => args!["switch", "--detach", "--", hash(&c)?],
             Edit::FixupStaged(c) => {
                 args!["commit", "-q", format!("--fixup={}", hash(&c)?)]
             }
@@ -430,7 +437,13 @@ impl Edit {
                 args
             }
             Edit::Undo(expected) => {
-                let now = repo.read(args!["reflog", "-n", "1", "--format=%gs"])?;
+                let now = repo.read(args![
+                    "reflog",
+                    "--no-show-signature",
+                    "-n",
+                    "1",
+                    "--format=%gs"
+                ])?;
                 if text(&now).trim() != expected {
                     return Err(Error::other("The reflog changed. Refresh and try again"));
                 }

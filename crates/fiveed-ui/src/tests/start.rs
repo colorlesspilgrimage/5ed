@@ -75,6 +75,16 @@ not a line
     start::save_recents(Some(&user), &round);
     assert_eq!(start::load_recents(Some(&user)), round);
     assert!(user.join("recent-projects.txt").is_file());
+    // A huge state file is read only up to the bound, and long lines are skipped.
+    std::fs::write(user.join("recent-projects.txt"), vec![b'x'; 3 << 20]).unwrap();
+    assert!(start::load_recents(Some(&user)).is_empty());
+    let mut many = String::new();
+    for i in 0..5000 {
+        many.push_str(&format!("/p/{i}\t{}\n", 1000 + i));
+    }
+    let parsed = start::parse_recents(&many);
+    assert_eq!(parsed.len(), start::RECENTS_CAP);
+    assert!(parsed.iter().all(|r| r.path.as_os_str().len() <= 4096));
     // Without a user directory there is no persistence.
     start::save_recents(None, &round);
     assert!(start::load_recents(None).is_empty());
@@ -239,6 +249,39 @@ not a commit line
     assert_eq!(
         start::chord_label("K", fiveed_config::CONTROL | fiveed_config::SHIFT),
         "Ctrl Shift K"
+    );
+}
+
+#[test]
+fn start_log_helper_honours_the_timeout_and_byte_limit() {
+    use std::process::Command;
+    use std::time::{Duration, Instant};
+    // A command that never writes or exits is stopped after the timeout.
+    let started = Instant::now();
+    let slow = start::read_git_log(
+        {
+            let mut c = Command::new("/bin/sh");
+            c.args(["-c", "sleep 10"]);
+            c
+        },
+        Duration::from_millis(150),
+    );
+    assert!(slow.is_none());
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "timeout took {:?}",
+        started.elapsed()
+    );
+    // Output beyond the 1 MiB cap is rejected.
+    let mut big = Command::new("/bin/sh");
+    big.args(["-c", "head -c 1300000 /dev/zero | tr '\\0' x"]);
+    assert!(start::read_git_log(big, Duration::from_secs(5)).is_none());
+    // Normal output still comes back.
+    let mut ok = Command::new("/bin/sh");
+    ok.args(["-c", "printf hello"]);
+    assert_eq!(
+        start::read_git_log(ok, Duration::from_secs(5)).as_deref(),
+        Some(&b"hello"[..])
     );
 }
 

@@ -134,7 +134,8 @@ pub(super) fn keycap(key: &str, mods: u8) -> String {
             out.push(' ');
         }
     }
-    for c in key_label(key).chars() {
+    let label = crate::clean_limited(key_label(key), 64);
+    for c in label.chars() {
         out.extend(c.to_uppercase());
     }
     out

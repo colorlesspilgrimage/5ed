@@ -18,9 +18,9 @@ impl Editor {
                     .map_or(String::new(), |p| p.display().to_string());
                 let label = format!(
                     "{}{}   {}",
-                    f.label,
+                    clean_limited(&f.label, 1024),
                     if f.doc.buffer.is_dirty() { " *" } else { "" },
-                    path
+                    clean_limited(&path, 2048)
                 );
                 if !label.to_lowercase().contains(&needle) {
                     return None;

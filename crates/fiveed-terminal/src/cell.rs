@@ -187,7 +187,10 @@ pub fn line_text(cells: &[Cell], keep_all: bool) -> String {
 
 /// The word, run of blanks or run of punctuation around `col`.
 pub fn word_range(cells: &[Cell], col: usize) -> (usize, usize) {
-    let col = col.min(cells.len().saturating_sub(1));
+    if cells.is_empty() {
+        return (0, 0);
+    }
+    let col = col.min(cells.len() - 1);
     let word = cells[col].is_word();
     let blank = cells[col].is_space();
     let same = |c: &Cell| {

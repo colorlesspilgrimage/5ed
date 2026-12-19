@@ -204,7 +204,8 @@ pub(super) fn draw(
             && let Some((name, _)) = &ctx.agents.activity
         {
             let follow_x = x + metrics::STATUS_FOLLOW_X;
-            r.text(follow_x, status_y, name, pop, true);
+            let name = clean_limited(name, 1024);
+            r.text(follow_x, status_y, &name, pop, true);
         }
         let text = format!(
             "{} LINES     LN {}    COL {}",

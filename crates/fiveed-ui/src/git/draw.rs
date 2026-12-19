@@ -2,6 +2,7 @@ use super::{Panel, Question};
 use crate::chrome::{
     FILLED, ON_MINT, PILL, alpha, boxed, fit_text, mix, pill, point_in, round_rect, tag, tag_size,
 };
+use crate::clean_limited;
 use crate::metrics;
 use crate::palette::Palette;
 use fiveed_git::{Item, ListKind, Preview, Row, Status};
@@ -267,12 +268,14 @@ fn diff_meta(
         "command log".into()
     } else {
         match row.map(|r| &r.item) {
-            Some(Item::File(c)) => c
-                .path
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| c.path.display().to_string()),
-            Some(_) => row.map(|r| r.label.trim().to_string()).unwrap_or_default(),
+            Some(Item::File(c)) => clean_limited(
+                &c.path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| c.path.display().to_string()),
+                1024,
+            ),
+            Some(_) => clean_limited(row.map_or("", |r| r.label.trim()), 1024),
             None => String::new(),
         }
     };
@@ -452,7 +455,8 @@ impl Panel {
         }
         let path_w = path_limit - header_x;
         if path_w > 0 {
-            let path = fit_text(r, &self.dir.display().to_string(), path_w, true);
+            let dir = clean_limited(&self.dir.display().to_string(), 2048);
+            let path = fit_text(r, &dir, path_w, true);
             r.text(header_x, header_text_y, &path, ink2, true);
         }
 
@@ -830,6 +834,7 @@ impl Panel {
                 Some((text, false)) => (text, ink2),
                 None => ("no commands yet".to_string(), muted),
             };
+            let line_text = clean_limited(&line_text, 2048);
             let prefix = "$ ";
             let prefix_w = r.measure(prefix, false);
             let show_prefix = avail > prefix_w + 24;
@@ -845,7 +850,7 @@ impl Panel {
             r.text(tx, text_y, &fitted, color, false);
         }
         if let Some(q) = &self.prompt {
-            let title = q.title();
+            let title = clean_limited(q.title(), 4096);
             let rows = match &q.kind {
                 Question::Commit | Question::Message(..) => 7,
                 Question::Menu(items) => items.len() as i32 + 1,
@@ -856,33 +861,37 @@ impl Panel {
             r.clip = layout.card;
             boxed(r, pr, 16, line2, palette.card);
             r.rect(Rect::new(pr.x + 16, pr.y, pr.w - 32, 2), accent);
-            r.text(pr.x + 12, pr.y + 7, title, accent, false);
+            r.text(pr.x + 12, pr.y + 7, &title, accent, false);
             if let Question::Menu(items) = &q.kind {
                 for (i, (key, label)) in items.iter().enumerate() {
                     let yy = pr.y + 7 + step * (1 + i as i32);
                     r.text(pr.x + 12, yy, key, mint, false);
-                    r.text(pr.x + 12 + 7 * r.cell, yy, label, ink, false);
+                    let label = clean_limited(label, 256);
+                    r.text(pr.x + 12 + 7 * r.cell, yy, &label, ink, false);
                 }
             } else if let Question::Choice(_, choices) = &q.kind {
                 let line_text = choices
                     .iter()
-                    .map(|c| format!("{} {}", c.key, c.label))
+                    .map(|c| format!("{} {}", c.key, clean_limited(c.label, 256)))
                     .chain(["Esc cancel".into()])
                     .collect::<Vec<_>>()
                     .join("    ");
+                let line_text = clean_limited(&line_text, 2048);
                 r.text(pr.x + 12, pr.y + 7 + step, &line_text, ink, false);
             } else if matches!(q.kind, Question::Confirm(..)) {
                 let yy = pr.y + 7 + step;
                 r.text(pr.x + 12, yy, "Y confirm    N cancel", ink, false);
             } else {
-                let end = r.text(pr.x + 12, pr.y + 7 + step, &q.text, ink, false);
+                let text = clean_limited(&q.text, 4096);
+                let end = r.text(pr.x + 12, pr.y + 7 + step, &text, ink, false);
                 if q.multiline {
                     let lines = q.description.split('\n').collect::<Vec<_>>();
                     for (i, line_text) in
                         lines.iter().skip(lines.len().saturating_sub(4)).enumerate()
                     {
                         let y = pr.y + 7 + step * (3 + i as i32);
-                        let end = r.text(pr.x + 12, y, line_text, ink, false);
+                        let line_text = clean_limited(line_text, 4096);
+                        let end = r.text(pr.x + 12, y, &line_text, ink, false);
                         if i + 1 == lines.len().min(4) {
                             r.rect(Rect::new(end, y, 2, step), accent)
                         }

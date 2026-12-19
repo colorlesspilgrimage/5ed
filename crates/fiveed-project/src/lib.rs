@@ -11,7 +11,7 @@ use rustix::process::{getegid, geteuid};
 use std::{
     collections::HashMap,
     fs::{self, Metadata},
-    io::{self, Error, ErrorKind},
+    io::{self, Error, ErrorKind, Read},
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
 };
@@ -121,14 +121,35 @@ fn matches(name: &[u8], pattern: &str) -> bool {
     p[j..].iter().all(|c| *c == b'*')
 }
 
+const MAX_PROJECT_BYTES: usize = 4 << 20;
 const MAX_PROJECT_FILES: usize = 100_000;
 const MAX_PROJECT_ENTRIES: usize = 1_000_000;
 
+/// Read a project file or build script with the size bound applied while
+/// reading, so a file grown after loading cannot allocate without limit when
+/// it is re-checked.
+fn read_source(path: &Path) -> io::Result<String> {
+    let file = fs::File::open(path)?;
+    let mut source = String::new();
+    file.take((MAX_PROJECT_BYTES + 1) as u64)
+        .read_to_string(&mut source)?;
+    if source.len() > MAX_PROJECT_BYTES {
+        return Err(Error::other(format!(
+            "{} is too large",
+            path.file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| path.display().to_string())
+        )));
+    }
+    Ok(source)
+}
+
+/// `limits` is the remaining (files, entries) budget across all load paths.
 fn scan_load_path(
     entry: &Value,
     root: &Path,
     include: &impl Fn(&str, &std::ffi::OsStr) -> bool,
-    limits: (usize, usize),
+    limits: &mut (usize, usize),
 ) -> io::Result<Vec<PathBuf>> {
     let Some(dir) = string(entry, "path") else {
         return Ok(vec![]);
@@ -141,26 +162,25 @@ fn scan_load_path(
     if !dir.is_absolute() {
         return Err(Error::other("absolute load path required"));
     }
-    let (max_files, max_entries) = limits;
     let mut files = vec![];
-    let mut entries = 0usize;
     let mut stack = vec![dir];
     while let Some(folder) = stack.pop() {
         for item in fs::read_dir(folder)? {
             let item = item?;
-            entries += 1;
-            if entries > max_entries {
+            if limits.1 == 0 {
                 return Err(Error::other("Project scan exceeded its entry limit"));
             }
+            limits.1 -= 1;
             if include("blacklist_patterns", &item.file_name()) {
                 continue;
             }
             let kind = item.file_type()?;
             if kind.is_file() && include("patterns", &item.file_name()) {
-                files.push(item.path());
-                if files.len() > max_files {
+                if limits.0 == 0 {
                     return Err(Error::other("Project scan exceeded its file limit"));
                 }
+                limits.0 -= 1;
+                files.push(item.path());
             } else if kind.is_dir() && enabled(entry, "recursive") {
                 stack.push(item.path())
             }
@@ -183,7 +203,7 @@ impl Project {
         let path = discover(from, "project.5ed")?
             .ok_or_else(|| Error::new(ErrorKind::NotFound, "No project.5ed found"))?;
         let root = path.parent().unwrap().to_path_buf();
-        let source = fs::read_to_string(&path)?;
+        let source = read_source(&path)?;
         let config = Config::parse(&source).map_err(Error::other)?;
         if config.version != Some(2) {
             return Err(Error::other("project.5ed requires version(2)"));
@@ -195,13 +215,9 @@ impl Project {
                 .filter_map(|(_, v)| v.string())
                 .any(|p| matches(name.as_encoded_bytes(), p))
         };
+        let mut limits = (MAX_PROJECT_FILES, MAX_PROJECT_ENTRIES);
         for (_, entry) in members(field(config.get("load_paths"), "linux")) {
-            files.extend(scan_load_path(
-                entry,
-                &root,
-                &include,
-                (MAX_PROJECT_FILES, MAX_PROJECT_ENTRIES),
-            )?);
+            files.extend(scan_load_path(entry, &root, &include, &mut limits)?);
         }
         files.sort();
         files.dedup();
@@ -270,7 +286,7 @@ impl Project {
                 format!("Not rewriting {}: {reason}.", path.display()),
             ));
         }
-        if fs::read_to_string(&path)? != self.source {
+        if read_source(&path)? != self.source {
             return Err(Error::other("Project file changed. Reload the project."));
         }
         let config = Config::parse(&self.source).map_err(Error::other)?;
@@ -290,7 +306,7 @@ impl Project {
         }
         let path = self.path();
         trusted(&path)?;
-        if fs::read_to_string(path)? != self.source {
+        if read_source(&path)? != self.source {
             return Err(Error::other("Project file changed. Reload the project."));
         }
         self.commands
@@ -323,13 +339,60 @@ mod tests {
             fs::write(dir.path().join(format!("f{i}.c")), "x").unwrap();
         }
         let all = |key: &str, _: &OsStr| key == "patterns";
-        let err = scan_load_path(&entry(dir.path()), Path::new("/"), &all, (2, 100))
+        let mut limits = (2, 100);
+        let err = scan_load_path(&entry(dir.path()), Path::new("/"), &all, &mut limits)
             .expect_err("file limit");
         assert!(err.to_string().contains("file limit"), "{err}");
-        let err = scan_load_path(&entry(dir.path()), Path::new("/"), &all, (100, 2))
+        let mut limits = (100, 2);
+        let err = scan_load_path(&entry(dir.path()), Path::new("/"), &all, &mut limits)
             .expect_err("entry limit");
         assert!(err.to_string().contains("entry limit"), "{err}");
-        let files = scan_load_path(&entry(dir.path()), Path::new("/"), &all, (10, 100)).unwrap();
+        let mut limits = (10, 100);
+        let files = scan_load_path(&entry(dir.path()), Path::new("/"), &all, &mut limits).unwrap();
         assert_eq!(files.len(), 4);
+        // The budget is shared across every load path of one project.
+        let mut limits = (4, 100);
+        scan_load_path(&entry(dir.path()), Path::new("/"), &all, &mut limits).unwrap();
+        let err = scan_load_path(&entry(dir.path()), Path::new("/"), &all, &mut limits)
+            .expect_err("combined file limit");
+        assert!(err.to_string().contains("file limit"), "{err}");
+    }
+
+    #[test]
+    fn oversized_project_file_is_refused_before_reading_it_all() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("project.5ed"),
+            vec![b' '; MAX_PROJECT_BYTES + 1],
+        )
+        .unwrap();
+        let err = match Project::load(dir.path(), &Config::default()) {
+            Ok(_) => panic!("oversized project accepted"),
+            Err(e) => e,
+        };
+        assert!(err.to_string().contains("too large"), "{err}");
+    }
+
+    #[test]
+    fn project_recheck_and_command_refuse_a_file_grown_after_load() {
+        let dir = tempfile::tempdir().unwrap();
+        let source =
+            "version(2); project_name = \"p\"; commands = { .build = { .linux = \"true\", } };";
+        std::fs::write(dir.path().join("project.5ed"), source).unwrap();
+        let mut project = Project::load(dir.path(), &Config::default()).unwrap();
+        project.approve();
+        assert!(project.command("build").is_ok());
+        std::fs::write(
+            dir.path().join("project.5ed"),
+            vec![b' '; MAX_PROJECT_BYTES + 1],
+        )
+        .unwrap();
+        let err = project.reprint().unwrap_err();
+        assert!(err.to_string().contains("too large"), "{err}");
+        let err = match project.command("build") {
+            Ok(_) => panic!("oversized project accepted"),
+            Err(e) => e,
+        };
+        assert!(err.to_string().contains("too large"), "{err}");
     }
 }

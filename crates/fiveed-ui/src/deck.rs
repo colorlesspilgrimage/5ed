@@ -103,7 +103,7 @@ pub(super) fn status_fields(
         kind.to_string(),
     ];
     if let Some(theme) = theme {
-        fields.push(format!("THEME: {theme}"));
+        fields.push(format!("THEME: {}", clean_limited(theme, 256)));
     }
     fields
 }
@@ -471,7 +471,11 @@ impl ViewContext<'_> {
 
         let terminal = self.agents.session(pane);
         let agent = terminal.is_some();
-        let name = terminal.map_or(file.label.as_str(), |t| t.name.as_str());
+        let name = clean_limited(
+            terminal.map_or(file.label.as_str(), |t| t.name.as_str()),
+            1024,
+        );
+        let name = name.as_str();
         let path = file.doc.path();
         let agent_label = agent.then(|| format!("agent · {name}"));
         let mood = agent.then(|| {
@@ -573,7 +577,7 @@ impl ViewContext<'_> {
             }
         } else {
             let bases = self.path_bases();
-            let dir = header_dir(path, &bases, home());
+            let dir = clean_limited(&header_dir(path, &bases, home()), 2048);
             let dirty = file.doc.buffer.is_dirty();
             let mod_pill = chrome::tag_size(r, "MOD", chrome::PILL);
             let mod_reserve = if dirty { mod_pill.0 + 6 } else { 0 };
@@ -661,7 +665,7 @@ impl ViewContext<'_> {
         x += mood_in_bar(r, bar, x, mode, mood) + gap;
 
         if let Some((branch, ahead, behind)) = self.branch() {
-            let mut label = branch;
+            let mut label = clean_limited(&branch, 1024);
             if ahead > 0 {
                 label.push_str(&format!(" ↑{ahead}"));
             }
@@ -675,16 +679,8 @@ impl ViewContext<'_> {
             x += spill(r, bar, x, "FOLLOW", palette.pop, true, 0.10, 0.22) + gap;
         }
         if let Some(name) = follow {
-            x += spill(
-                r,
-                bar,
-                x,
-                &name.to_uppercase(),
-                palette.pop,
-                true,
-                0.10,
-                0.22,
-            ) + gap;
+            let name = clean_limited(&name.to_uppercase(), 1024);
+            x += spill(r, bar, x, &name, palette.pop, true, 0.10, 0.22) + gap;
         }
 
         let file = &self.files[self.panes[pane].file];
@@ -692,7 +688,10 @@ impl ViewContext<'_> {
         let position = format!("Ln {}, Col {}", row + 1, col + 1);
         let position_w = r.measure(&position, true);
         let bases = self.path_bases();
-        let path = compact_path(file.doc.path(), &file.label, &bases, home());
+        let path = clean_limited(
+            &compact_path(file.doc.path(), &file.label, &bases, home()),
+            2048,
+        );
         let path_w = r.measure(&path, true);
         let path_room = right_edge - position_w - gap - x;
         if path_room >= 40 {

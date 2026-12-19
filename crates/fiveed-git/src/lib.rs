@@ -491,11 +491,17 @@ impl Repository {
                     staged: self.diff(c, true)?,
                 });
             }
-            Item::Branch(name) => {
-                self.read(args!["log", "--oneline", "-50", clean_ref(name)?, "--"])?
-            }
+            Item::Branch(name) => self.read(args![
+                "log",
+                "--no-show-signature",
+                "--oneline",
+                "-50",
+                clean_ref(name)?,
+                "--"
+            ])?,
             Item::Commit(hash) => self.read(args![
                 "show",
+                "--no-show-signature",
                 "--no-ext-diff",
                 "--no-textconv",
                 "--no-color",
@@ -505,6 +511,7 @@ impl Repository {
             Item::Stash(name) => self.read(args![
                 "stash",
                 "show",
+                "--no-show-signature",
                 "--no-ext-diff",
                 "--no-textconv",
                 "-p",
@@ -599,7 +606,9 @@ impl Repository {
             Action::ApplyStash(key) => args!["stash", "apply", clean_ref(key.as_ref())?],
             Action::PopStash(key) => args!["stash", "pop", clean_ref(key.as_ref())?],
             Action::DropStash(key) => args!["stash", "drop", clean_ref(key.as_ref())?],
-            Action::Revert(hash) => args!["revert", "--no-edit", clean_ref(hash.as_ref())?],
+            Action::Revert(hash) => {
+                args!["revert", "--no-edit", history::hash(hash.as_ref())?]
+            }
 
             Action::Fetch => args!["fetch", "--all", "--prune"],
             Action::Pull => args!["pull"],

@@ -547,7 +547,7 @@ pub(super) fn draw(
     let (name, exit) = (t.name.clone(), t.status);
     let back_lines = t.scrollback();
     if show_title {
-        let title = format!("*agent: {name}*");
+        let title = clean_limited(&format!("*agent: {name}*"), 1024);
         let color = if active { accent } else { ink };
         r.text(rect.x, rect.y - 34, &title, color, true);
     }

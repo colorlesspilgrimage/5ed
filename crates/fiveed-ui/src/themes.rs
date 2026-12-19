@@ -1,8 +1,14 @@
 use super::*;
 use fiveed_render::Renderer;
+use std::io::Read;
 use std::{collections::BTreeMap, fs, os::unix::fs::MetadataExt, path::PathBuf, time::Duration};
 
 type Stamp = Option<(u64, i64, i64, u64)>;
+/// A theme file is a whole config; beyond these limits it is malformed input.
+const MAX_THEME_BYTES: u64 = 4 << 20;
+const MAX_THEME_SETTINGS: usize = 4096;
+/// A hot directory with this many `.5ed` files is not a themes folder.
+const MAX_THEME_FILES: usize = 512;
 fn sources(path: &Path) -> [PathBuf; 3] {
     let root = path.with_extension("");
     [
@@ -18,16 +24,41 @@ fn stamps(path: &Path) -> [Stamp; 3] {
     })
 }
 fn read(path: &Path) -> io::Result<String> {
-    let metadata = fs::metadata(path)?;
-    if !metadata.is_file() || metadata.len() > 4 << 20 {
+    let file = fs::File::open(path)?;
+    if !file.metadata()?.is_file() {
         return Err(io::Error::other(
             "Expected a regular theme file under 4 MiB",
         ));
     }
-    fs::read_to_string(path)
+    let mut bytes = Vec::new();
+    file.take(MAX_THEME_BYTES + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_THEME_BYTES {
+        return Err(io::Error::other(
+            "Expected a regular theme file under 4 MiB",
+        ));
+    }
+    String::from_utf8(bytes).map_err(|_| io::Error::other("Theme file is not UTF-8"))
+}
+/// The `.5ed` files in a themes folder, bounded so a hot directory full of
+/// hostile files cannot make theme loading unbounded work.
+fn theme_files(dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return vec![];
+    };
+    entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "5ed"))
+        .take(MAX_THEME_FILES)
+        .collect()
 }
 fn parse(source: &str) -> io::Result<Config> {
     let config = Config::parse(source).map_err(io::Error::other)?;
+    if config.assignments.len() > MAX_THEME_SETTINGS {
+        return Err(io::Error::other(format!(
+            "Too many theme settings (limit {MAX_THEME_SETTINGS})"
+        )));
+    }
     if let Some(v) = config.version
         && v > 1
     {
@@ -97,14 +128,7 @@ impl Editor {
         }
     }
     fn folder(&mut self, dir: &Path) {
-        let Ok(entries) = fs::read_dir(dir) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.extension().is_none_or(|ext| ext != "5ed") {
-                continue;
-            }
+        for path in theme_files(dir) {
             let Some(name) = path.file_stem().and_then(|s| s.to_str()).map(str::to_owned) else {
                 continue;
             };
@@ -268,5 +292,31 @@ impl Editor {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn theme_limits_refuse_hostile_files() {
+        let many = "a = 1; ".repeat(MAX_THEME_SETTINGS + 1) + "defcolor_back = 1;";
+        let err = parse(&many).unwrap_err().to_string();
+        assert!(err.contains("Too many theme settings"), "{err}");
+        let dir = tempfile::tempdir().unwrap();
+        let big = dir.path().join("big.5ed");
+        std::fs::write(&big, vec![b' '; MAX_THEME_BYTES as usize + 1]).unwrap();
+        let err = read(&big).unwrap_err().to_string();
+        assert!(err.contains("under 4 MiB"), "{err}");
+        let bad = dir.path().join("bad.5ed");
+        std::fs::write(&bad, b"\xff\xfe").unwrap();
+        assert!(read(&bad).is_err());
+        let folder = dir.path().join("themes");
+        std::fs::create_dir(&folder).unwrap();
+        for i in 0..(MAX_THEME_FILES + 10) {
+            std::fs::write(folder.join(format!("t{i}.5ed")), "defcolor_back = 1;").unwrap();
+        }
+        assert_eq!(theme_files(&folder).len(), MAX_THEME_FILES);
     }
 }

@@ -134,11 +134,12 @@ impl Emulator {
     /// Row `r` of the picture scrolled `offset` lines back.
     pub fn view_line(&self, r: usize, offset: usize) -> &[Cell] {
         let count = self.scrollback_count();
-        let index = count - offset.min(count) + r;
+        let index = count.saturating_sub(offset.min(count)).saturating_add(r);
         if index < count {
             &self.scrollback[index]
         } else {
-            &self.screen()[(index - count).min(self.rows as usize - 1)]
+            let row = (index - count).min(self.rows.saturating_sub(1) as usize);
+            &self.screen()[row]
         }
     }
     /// The text of the screen, one line per row, without trailing spaces.
@@ -180,8 +181,19 @@ impl Emulator {
         if b < a {
             std::mem::swap(&mut a, &mut b)
         }
+        let (first_id, last_id) = if self.using_alt {
+            (0, i64::from(self.rows) - 1)
+        } else {
+            let oldest = self.sb_pushed - self.scrollback.len() as i64;
+            (oldest, self.sb_pushed + i64::from(self.rows) - 1)
+        };
+        let from = a.0.max(first_id);
+        let to = b.0.min(last_id);
+        if from > to {
+            return String::new();
+        }
         let mut out = String::new();
-        for id in a.0..=b.0 {
+        for id in from..=to {
             let mut joined = false;
             if let Some(cells) = self.line_by_id(id).filter(|c| !c.is_empty()) {
                 let width = cells.len();
@@ -193,12 +205,12 @@ impl Emulator {
                 if last + 1 < width && cells[last + 1].wide_tail() {
                     last += 1
                 }
-                joined = id < b.0 && last == width - 1 && cells[width - 1].attr & WRAPPED != 0;
+                joined = id < to && last == width - 1 && cells[width - 1].attr & WRAPPED != 0;
                 if first <= last {
                     out += &line_text(&cells[first..=last], joined)
                 }
             }
-            if id < b.0 && !joined {
+            if id < to && !joined {
                 out.push('\n')
             }
         }

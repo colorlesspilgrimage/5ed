@@ -58,6 +58,55 @@ fn external_change_is_read_off_thread_and_applied_by_poll_index() {
 }
 
 #[test]
+fn hostile_file_names_are_sanitized_in_labels_and_buffer_lister() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("evil\x1b[31m.rs");
+    std::fs::write(&path, "x").unwrap();
+    let mut e = editor(b"");
+    e.open(&path, Some(0)).unwrap();
+    let id = pane_file(&e, 0);
+    assert!(
+        !e.files[id].label.chars().any(char::is_control),
+        "label {:?}",
+        e.files[id].label
+    );
+    e.run(InteractiveSwitchBuffer).unwrap();
+    let q = e.query.as_ref().unwrap();
+    let menu = e.menu(q).unwrap();
+    assert!(menu.rows.iter().any(|r| r.text.contains("evil")));
+    for row in &menu.rows {
+        assert!(!row.text.chars().any(char::is_control), "{:?}", row.text);
+        assert!(
+            !row.status.chars().any(char::is_control),
+            "{:?}",
+            row.status
+        );
+    }
+    e.input("Escape", 0, None);
+}
+
+#[test]
+fn code_scan_is_bounded_by_entries_and_files() {
+    let dir = tempfile::tempdir().unwrap();
+    for i in 0..6 {
+        std::fs::write(dir.path().join(format!("f{i}.rs")), "x").unwrap();
+    }
+    let root = dir.path().to_path_buf();
+    let err = crate::files::collect_code_files(root.clone(), true, ".rs", (100, 2))
+        .expect_err("file limit");
+    assert!(err.to_string().contains("code files"), "{err}");
+    let err = crate::files::collect_code_files(root.clone(), true, ".rs", (2, 100))
+        .expect_err("entry limit");
+    assert!(err.to_string().contains("directory entries"), "{err}");
+    assert_eq!(
+        crate::files::collect_code_files(root, true, ".rs", (100, 100))
+            .unwrap()
+            .len(),
+        6
+    );
+}
+
+#[test]
 fn code_commands_obey_extensions_skip_directory_links_and_keep_dirty_files() {
     let dir = tempfile::tempdir().unwrap();
     let mut e = editor(b"");

@@ -164,7 +164,8 @@ pub(super) fn draw_footer(
         editor.draw_menus(r, palette);
     } else if !editor.session.message.is_empty() {
         let y = footer + metrics::HINT_TEXT_Y;
-        r.text(10, y, &editor.session.message, accent, false);
+        let message = clean_limited(&editor.session.message, 4096);
+        r.text(10, y, &message, accent, false);
     } else if editor.view.hints && !deck {
         let mut x = 10;
         let hints = if editor.agent_focused() {
