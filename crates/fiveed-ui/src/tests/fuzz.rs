@@ -208,6 +208,36 @@ fn indentation_on_hostile_code_never_panics() {
 }
 
 #[test]
+fn query_and_replace_inputs_are_capped() {
+    let huge = "x".repeat(MAX_QUERY_INPUT + 100);
+    let mut e = editor(b"abc");
+    e.run(CommandLister).unwrap();
+    e.input("", 0, Some(&huge));
+    assert_eq!(query_field(&e).len(), MAX_QUERY_INPUT);
+    set_clipboard(&mut e, "y".repeat(MAX_QUERY_INPUT + 100));
+    e.input("V", CONTROL, None);
+    assert_eq!(query_field(&e).len(), MAX_QUERY_INPUT);
+    e.input("Escape", 0, None);
+
+    // Multi-byte text is cut on a character boundary.
+    let mut e = editor(b"abc");
+    e.run(CommandLister).unwrap();
+    e.input("", 0, Some(&"é".repeat(MAX_QUERY_INPUT)));
+    assert_eq!(query_field(&e).len(), MAX_QUERY_INPUT);
+    assert!(std::str::from_utf8(query_field(&e).as_bytes()).is_ok());
+    e.input("", 0, Some("x"));
+    assert_eq!(query_field(&e).len(), MAX_QUERY_INPUT);
+
+    let mut e = editor(b"abc");
+    e.run(ReplaceInBuffer).unwrap();
+    set_clipboard(&mut e, "z".repeat(MAX_QUERY_INPUT + 100));
+    e.input("V", CONTROL, None);
+    assert_eq!(query_field(&e).len(), MAX_QUERY_INPUT);
+    e.input("", 0, Some(&huge));
+    assert_eq!(query_field(&e).len(), MAX_QUERY_INPUT);
+}
+
+#[test]
 fn search_and_replace_on_binary_and_pathological_buffers() {
     let cases: Vec<Vec<u8>> = vec![
         vec![0; 50_000],

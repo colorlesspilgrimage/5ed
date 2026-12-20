@@ -158,6 +158,10 @@ impl Document {
             buffer: Buffer::new(vec![]),
         }
     }
+    /// Process-wide unique identity for this document instance, never reused.
+    pub fn id(&self) -> u64 {
+        self.id
+    }
     pub fn path(&self) -> Option<&Path> {
         self.path.as_deref()
     }

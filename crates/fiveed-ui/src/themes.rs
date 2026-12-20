@@ -121,6 +121,9 @@ pub(super) struct Themes {
     /// Resolved palettes of loaded entries, keyed by entry name. Invalidated
     /// whenever an entry is replaced or the entries are cleared.
     palettes: RefCell<BTreeMap<String, crate::palette::Palette>>,
+    /// Bumped whenever entries or the active theme change, so caches keyed on
+    /// theme names and palettes do not depend on allocation addresses.
+    pub(super) revision: u64,
 }
 impl Themes {
     pub fn choices<'a>(
@@ -183,6 +186,7 @@ impl Editor {
             match read(&path).and_then(|src| parse(&src)) {
                 Ok(cfg) => {
                     self.themes.entries.insert(name, (path, cfg));
+                    self.themes.revision = self.themes.revision.wrapping_add(1);
                 }
                 Err(e) => self.theme_log(&format!("{}: {e}", path.display())),
             }
@@ -217,6 +221,7 @@ impl Editor {
             .insert(name.clone(), (path, cfg.clone()));
         self.themes.palettes.borrow_mut().remove(&name);
         self.themes.palette = Some(crate::palette::Palette::resolve(&cfg));
+        self.themes.revision = self.themes.revision.wrapping_add(1);
         self.theme = cfg;
     }
     pub(super) fn refresh_theme(&mut self) -> bool {
@@ -320,7 +325,8 @@ impl Editor {
             command::ThemeAction::Clear => {
                 self.themes.entries.clear();
                 self.themes.palettes.borrow_mut().clear();
-                self.themes.watched = None
+                self.themes.watched = None;
+                self.themes.revision = self.themes.revision.wrapping_add(1)
             }
             command::ThemeAction::CurrentBuffer => {
                 let f = self.file();
