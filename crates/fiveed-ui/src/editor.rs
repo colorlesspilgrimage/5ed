@@ -42,6 +42,8 @@ pub(super) struct SessionState {
     pub(super) cols: usize,
     /// A terminal session read bytes during the last `poll_agents` call.
     pub(super) agent_flowed: bool,
+    /// Rotating start index for the bounded synchronous reload sweep.
+    pub(super) reload_cursor: usize,
 }
 
 /// Narrow borrowed view of the state consulted while painting a frame.
@@ -79,10 +81,16 @@ pub struct Editor {
     pub(super) messages: FileId,
     pub(super) worker: Worker,
     pub(super) reader: reader::Reader,
+    pub(super) reload_scan: Option<worker_bridge::ReloadScan>,
     pub(super) layout: layout::Layout,
     pub(super) panes: Vec<Pane>,
     pub(super) active: usize,
     pub(super) query: Option<Query>,
+    /// Last built lister menu, reused across frames until its inputs change.
+    pub(super) menu_cache: std::cell::RefCell<Option<menus::MenuCache>>,
+    /// Command keycaps by key map and command; bindings are fixed after start.
+    pub(super) command_keycaps:
+        std::cell::RefCell<std::collections::HashMap<(&'static str, Command), String>>,
     /// Whether the framed deck lister is collapsed to its fold flap. It belongs
     /// to the open lister; `set_query` clears it when that lister changes.
     pub(super) lister_folded: bool,
@@ -92,6 +100,7 @@ pub struct Editor {
     pub(super) start: start::Start,
     pub(super) clipboard: clipboard::Clipboard,
     pub(super) cursors: cursor::Cursors,
+    pub(super) wrap_scratch: wrap::Scratch,
     pub(super) view: ViewOptions,
     pub(super) pointer: PointerState,
     pub(super) session: SessionState,
@@ -117,6 +126,7 @@ impl Editor {
             replay: None,
             worker: Worker::spawn(code::indents_of),
             reader: reader::Reader::spawn(),
+            reload_scan: None,
             files,
             scratch,
             messages,
@@ -135,6 +145,8 @@ impl Editor {
             ],
             active: 0,
             query: None,
+            menu_cache: Default::default(),
+            command_keycaps: Default::default(),
             lister_folded: false,
             bindings,
             themes: {
@@ -146,6 +158,7 @@ impl Editor {
             start: Default::default(),
             clipboard: Default::default(),
             cursors: Default::default(),
+            wrap_scratch: Default::default(),
             view: ViewOptions {
                 numbers: cfg.flag("show_line_number_margins", true),
                 highlight_scopes: cfg.flag("use_scope_highlight", true),
@@ -211,10 +224,13 @@ impl Editor {
         {
             id
         } else {
+            let baseline = crate::worker_bridge::file_sig(&path);
             let doc = Document::open(&path)?;
             let mut file = File::new(doc, "", false);
             file.refresh_name(&self.session.extensions);
-            self.files.push(file)
+            let id = self.files.push(file);
+            self.track_reload_file_with(id, &path, baseline);
+            id
         };
         if let Some(p) = pane {
             self.show(p, id)

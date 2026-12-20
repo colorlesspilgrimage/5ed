@@ -260,9 +260,27 @@ impl Editor {
         if self.file().code {
             let pos = self.file().views[self.active].cursor;
             let line = b.line(b.row(pos));
-            let prefix = b.slice(line.start..pos);
-            text.extend(prefix.iter().take_while(|&&c| matches!(c, b' ' | b'\t')));
-            if prefix.trim_ascii_end().ends_with(b"{") {
+            // Copy at most a bounded run of indentation from a pathological
+            // whitespace-only line.
+            let mut at = line.start;
+            let lead_stop = pos.min(line.start.saturating_add(editing::MAX_SCAN));
+            while at < lead_stop {
+                match b.byte(at) {
+                    Some(c @ (b' ' | b'\t')) => {
+                        text.push(c);
+                        at += 1
+                    }
+                    _ => break,
+                }
+            }
+            // Whether the prefix before the cursor ends with an open brace,
+            // scanning back over trailing blanks without copying the line.
+            let mut end = pos;
+            let back_stop = line.start.max(pos.saturating_sub(editing::MAX_SCAN));
+            while end > back_stop && b.byte(end - 1).is_some_and(|c| c.is_ascii_whitespace()) {
+                end -= 1
+            }
+            if end > line.start && b.byte(end - 1) == Some(b'{') {
                 let cfg = &self.build.settings;
                 if cfg.flag("indent_with_tabs", false) {
                     text.push(b'\t')
@@ -275,5 +293,52 @@ impl Editor {
             }
         }
         self.insert(&text)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn code_editor(bytes: &[u8]) -> Editor {
+        let mut e = Editor::new(
+            &Config::default(),
+            Bindings::default(),
+            Config::default(),
+            "",
+        );
+        e.files[0].code = true;
+        e.files[0].doc.buffer = Buffer::new(bytes.to_vec());
+        e
+    }
+
+    #[test]
+    fn newline_preserves_normal_indentation_and_braces() {
+        let mut e = code_editor(b"{\n    foo");
+        let id = e.panes[0].file;
+        e.files[id].views[0].cursor = e.files[id].doc.buffer.len();
+        e.newline();
+        assert_eq!(e.buffer().bytes().as_ref(), b"{\n    foo\n    ");
+        let mut e = code_editor(b"{\n    if (x) {");
+        let id = e.panes[0].file;
+        e.files[id].views[0].cursor = e.files[id].doc.buffer.len();
+        e.newline();
+        assert_eq!(e.buffer().bytes().as_ref(), b"{\n    if (x) {\n        ");
+    }
+
+    #[test]
+    fn newline_caps_leading_blanks_on_a_giant_line() {
+        let bytes = vec![b' '; editing::MAX_SCAN * 4];
+        let mut e = code_editor(&bytes);
+        let id = e.panes[0].file;
+        e.files[id].views[0].cursor = bytes.len();
+        let started = std::time::Instant::now();
+        e.newline();
+        assert!(started.elapsed() < std::time::Duration::from_secs(1));
+        let b = e.buffer();
+        assert!(b.len() <= bytes.len() + 1 + editing::MAX_SCAN);
+        assert_eq!(b.byte(bytes.len()), Some(b'\n'));
+        let tail = b.len() - bytes.len() - 1;
+        assert_eq!(tail, editing::MAX_SCAN);
     }
 }

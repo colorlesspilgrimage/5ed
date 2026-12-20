@@ -2,6 +2,9 @@ use super::*;
 use fiveed_project::{Build, Diagnostic, Job, Project, Severity};
 use std::path::PathBuf;
 
+type CountKey = (Option<FileId>, usize, u64, u64, u64);
+type CountCache = std::cell::RefCell<Option<(CountKey, (usize, usize))>>;
+
 #[derive(Default)]
 pub(super) struct Builds {
     pub project: Option<Project>,
@@ -20,6 +23,9 @@ pub(super) struct Builds {
     /// Replaced or abandoned commands that are still ending.
     stopping: Vec<Job>,
     scanned: usize,
+    /// Bumped when a new build output buffer starts, invalidating count caches.
+    generation: u64,
+    count_cache: CountCache,
 }
 impl Builds {
     pub fn new(cfg: &Config) -> Self {
@@ -30,26 +36,47 @@ impl Builds {
         }
     }
 }
+/// Cached error and warning counts from the last build's diagnostics.
+pub(super) fn counts(build: &Builds, files: &Files) -> (usize, usize) {
+    let Some(id) = build.output else {
+        return (0, 0);
+    };
+    let Some(file) = files.get(id) else {
+        return (0, 0);
+    };
+    let key = (
+        Some(id),
+        file.list.hits.len(),
+        file.list.generation,
+        file.doc.buffer.revision(),
+        build.generation,
+    );
+    if let Some((cached_key, counts)) = *build.count_cache.borrow()
+        && cached_key == key
+    {
+        return counts;
+    }
+    let (mut errors, mut warnings) = (0, 0);
+    for hit in &file.list.hits {
+        match hit.severity {
+            Severity::Error => errors += 1,
+            Severity::Warning => warnings += 1,
+            _ => (),
+        }
+    }
+    *build.count_cache.borrow_mut() = Some((key, (errors, warnings)));
+    (errors, warnings)
+}
+
 /// `Severity::Error` diagnostics in the last build's output.
 pub(super) fn error_count(build: &Builds, files: &Files) -> usize {
-    build.output.and_then(|id| files.get(id)).map_or(0, |file| {
-        file.list
-            .hits
-            .iter()
-            .filter(|hit| hit.severity == Severity::Error)
-            .count()
-    })
+    counts(build, files).0
 }
 
 /// `Severity::Warning` diagnostics in the last build's output.
+#[allow(dead_code)]
 pub(super) fn warning_count(build: &Builds, files: &Files) -> usize {
-    build.output.and_then(|id| files.get(id)).map_or(0, |file| {
-        file.list
-            .hits
-            .iter()
-            .filter(|hit| hit.severity == Severity::Warning)
-            .count()
-    })
+    counts(build, files).1
 }
 
 /// The exit code in a settled build status; `None` while running or when a
@@ -70,12 +97,13 @@ impl ViewContext<'_> {
         error_count(self.build, self.files)
     }
     /// `Severity::Warning` diagnostics in the last build's output.
+    #[allow(dead_code)]
     pub(super) fn build_warnings(&self) -> usize {
         warning_count(self.build, self.files)
     }
     /// Error and warning counts from the last build's diagnostics.
     pub(super) fn build_counts(&self) -> (usize, usize) {
-        (self.build_errors(), self.build_warnings())
+        counts(self.build, self.files)
     }
     /// Exit code of the last build, once settled.
     pub(super) fn build_exit(&self) -> Option<i32> {
@@ -272,6 +300,7 @@ impl Editor {
         self.build.output = Some(id);
         self.session.jump_list = Some(id);
         self.build.scanned = 0;
+        self.build.generation = self.build.generation.wrapping_add(1);
         if !spec.footer {
             self.show(self.active, id)
         }
@@ -333,7 +362,7 @@ impl Editor {
         let id = self.build.output.unwrap();
         for (row, diagnostic) in diagnostics {
             let hit = navigation::Hit::diagnostic(row, diagnostic, &mut self.files, self.view.tab);
-            self.files[id].list.hits.push(hit);
+            self.files[id].list.push_hit(hit);
         }
         self.build.scanned = end;
         true
@@ -453,6 +482,31 @@ mod lifecycle {
         wait_for_build(&mut e);
         assert_eq!(e.build_counts(), (0, 0), "a new build resets both counts");
         assert_eq!(e.build_exit(), Some(0));
+    }
+
+    #[test]
+    fn build_counts_cache_follows_hit_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut e = Editor::new(
+            &Config::default(),
+            Bindings::default(),
+            Config::default(),
+            "",
+        );
+        e.start(Build::shell(
+            dir.path(),
+            "printf 'a.c:1:1: error: one\\n'",
+            "*out*",
+        ))
+        .unwrap();
+        wait_for_build(&mut e);
+        assert_eq!(e.build_counts(), (1, 0));
+        let id = e.build.output.unwrap();
+        let d = fiveed_project::Diagnostic::parse("b.c:2:3: warning: w").unwrap();
+        let hit = navigation::Hit::diagnostic(1, d, &mut e.files, 4);
+        e.files[id].list.push_hit(hit);
+        assert_eq!(e.build_counts(), (1, 1));
+        assert_eq!(e.build_warnings(), 1);
     }
 
     #[test]

@@ -368,22 +368,97 @@ pub(super) fn pill(
 
 /// Shorten `text` with an ellipsis so that it fits in `max_w` logical pixels.
 pub(super) fn fit_text(r: &mut Renderer, text: &str, max_w: i32, ui: bool) -> String {
+    fit_with(text, max_w, |candidate| r.measure(candidate, ui))
+}
+
+/// Binary search over character boundaries with a caller-supplied measure, so
+/// fitting allocates one candidate buffer instead of cloning per character.
+fn fit_with(text: &str, max_w: i32, mut measure: impl FnMut(&str) -> i32) -> String {
     if max_w <= 0 || text.is_empty() {
         return String::new();
     }
-    if r.measure(text, ui) <= max_w {
+    if measure(text) <= max_w {
         return text.to_string();
     }
-    let mut out = String::new();
-    for ch in text.chars() {
-        let mut candidate = out.clone();
-        candidate.push(ch);
+    let bounds: Vec<usize> = text
+        .char_indices()
+        .map(|(i, _)| i)
+        .chain(std::iter::once(text.len()))
+        .collect();
+    let chars = bounds.len() - 1;
+    let mut lo = 0usize;
+    let mut hi = chars;
+    let mut candidate = String::with_capacity(text.len() + 3);
+    while lo < hi {
+        let mid = (lo + hi).div_ceil(2);
+        candidate.clear();
+        candidate.push_str(&text[..bounds[mid]]);
         candidate.push('…');
-        if r.measure(&candidate, ui) > max_w {
-            break;
+        if measure(&candidate) <= max_w {
+            lo = mid;
+        } else {
+            hi = mid - 1;
         }
-        out.push(ch);
     }
+    let mut out = String::with_capacity(bounds[lo] + 3);
+    out.push_str(&text[..bounds[lo]]);
     out.push('…');
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fit_with;
+
+    fn width(s: &str) -> i32 {
+        s.chars().map(|c| if c == '…' { 1 } else { 2 }).sum()
+    }
+
+    #[test]
+    fn fit_with_matches_the_character_by_character_rule() {
+        let reference = |text: &str, max_w: i32| {
+            if max_w <= 0 || text.is_empty() {
+                return String::new();
+            }
+            if width(text) <= max_w {
+                return text.to_string();
+            }
+            let mut out = String::new();
+            for ch in text.chars() {
+                let mut candidate = out.clone();
+                candidate.push(ch);
+                candidate.push('…');
+                if width(&candidate) > max_w {
+                    break;
+                }
+                out.push(ch);
+            }
+            out.push('…');
+            out
+        };
+        for text in ["", "a", "abcdef", "éééé", "aébcé", "日本語テキスト"] {
+            for max_w in [0, 1, 2, 3, 5, 8, 20, 100] {
+                assert_eq!(
+                    fit_with(text, max_w, width),
+                    reference(text, max_w),
+                    "text {text:?} max {max_w}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn fit_with_does_not_measure_quadratically_many_times() {
+        let long = "x".repeat(20_000);
+        let mut calls = 0usize;
+        let out = fit_with(&long, 1001, |s| {
+            calls += 1;
+            s.chars().count() as i32
+        });
+        assert!(
+            calls <= 17,
+            "binary search plus the full-text check, got {calls}"
+        );
+        assert!(out.ends_with('…') && out.chars().count() <= 1001);
+    }
 }

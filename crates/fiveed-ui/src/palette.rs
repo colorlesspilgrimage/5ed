@@ -2,6 +2,7 @@
 //! resolving `defcolor_*` keys (and their fallbacks) in place.
 use super::{Editor, ViewContext};
 use fiveed_config::{Config, Value};
+use std::rc::Rc;
 
 const DEFAULT_BACK: u32 = 0xff0d1215;
 const DEFAULT_BAR: u32 = 0xff151d21;
@@ -51,8 +52,8 @@ pub(super) struct Palette {
     pub select: u32,
     pub list_active: [u32; 2],
     pub list_item: [u32; 2],
-    back_cycle: Vec<Option<u32>>,
-    text_cycle: Vec<Option<u32>>,
+    back_cycle: Rc<[Option<u32>]>,
+    text_cycle: Rc<[Option<u32>]>,
 }
 
 fn color(theme: &Config, key: &str, slot: usize, default: u32) -> u32 {
@@ -124,8 +125,8 @@ impl Palette {
                 color(theme, "defcolor_list_item", 0, back),
                 color(theme, "defcolor_list_item", 1, back),
             ],
-            back_cycle: cycle(theme, "defcolor_back_cycle"),
-            text_cycle: cycle(theme, "defcolor_text_cycle"),
+            back_cycle: cycle(theme, "defcolor_back_cycle").into(),
+            text_cycle: cycle(theme, "defcolor_text_cycle").into(),
         }
     }
 
