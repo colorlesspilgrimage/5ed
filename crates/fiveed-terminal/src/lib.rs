@@ -128,6 +128,7 @@ impl Agent {
             name: self.name.clone(),
             cwd,
             sel: Selection::default(),
+            read_buf: vec![0u8; 65536].into_boxed_slice(),
         })
     }
 }
@@ -159,6 +160,8 @@ pub struct Terminal {
     pub name: String,
     pub cwd: PathBuf,
     sel: Selection,
+    /// Reused buffer for pty reads; avoids zeroing 64 KiB on every poll.
+    read_buf: Box<[u8]>,
 }
 impl Terminal {
     pub fn screen(&self) -> &Emulator {
@@ -297,15 +300,14 @@ impl Terminal {
         if self.status.is_some() {
             return Ok((false, 0));
         }
-        let mut bytes = [0u8; 65536];
         let mut count = 0;
         let start = Instant::now();
         while count < 1024 * 1024 && (count == 0 || start.elapsed() < budget) {
-            let request = bytes.len().min(1024 * 1024 - count);
-            match self.master.read(&mut bytes[..request]) {
+            let request = self.read_buf.len().min(1024 * 1024 - count);
+            match self.master.read(&mut self.read_buf[..request]) {
                 Ok(0) => break,
                 Ok(n) => {
-                    self.parser.process(&bytes[..n]);
+                    self.parser.process(&self.read_buf[..n]);
                     // Status replies queue behind the user's input.
                     let reply = self.parser.take_reply();
                     if self.pending.len() + reply.len() <= 1024 * 1024 {
@@ -316,9 +318,12 @@ impl Terminal {
                 // Linux returns EIO once all slave descriptors have closed.
                 Err(e) if e.raw_os_error() == Some(rustix::io::Errno::IO.raw_os_error()) => break,
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-                    // A burst from the child may be momentarily drained. Once
-                    // some bytes arrived, wait for more within the same time
-                    // budget instead of ending the poll early.
+                    // Once we have read something this poll, return as soon as
+                    // the pty is momentarily drained; the event loop polls
+                    // again and we avoid sleeping out the rest of the budget.
+                    if count > 0 {
+                        break;
+                    }
                     let Some(remaining) = budget.checked_sub(start.elapsed()) else {
                         break;
                     };
@@ -328,11 +333,7 @@ impl Terminal {
                     // With nothing read yet, wait briefly for the child to
                     // refill the pty so a stream is drained without gaps
                     // between polls, while an idle session stays responsive.
-                    let wait = if count == 0 {
-                        remaining.min(Duration::from_millis(1))
-                    } else {
-                        remaining
-                    };
+                    let wait = remaining.min(Duration::from_millis(1));
                     let ts = rustix::time::Timespec {
                         tv_sec: wait.as_secs() as _,
                         tv_nsec: wait.subsec_nanos() as _,
@@ -342,11 +343,7 @@ impl Terminal {
                         rustix::event::PollFlags::IN,
                     )];
                     match rustix::event::poll(&mut fds, Some(&ts)) {
-                        Ok(0) => {
-                            if count == 0 {
-                                break;
-                            }
-                        }
+                        Ok(0) => break,
                         Ok(_) => continue,
                         Err(rustix::io::Errno::INTR) => continue,
                         Err(_) => break,
@@ -524,6 +521,27 @@ fn poll_read_returns_quickly_when_a_session_is_idle() {
     assert!(!dirty);
     assert_eq!(count, 0);
     assert!(start.elapsed() < Duration::from_millis(100));
+}
+
+#[test]
+fn poll_read_returns_promptly_after_draining_a_burst() {
+    let c = Config::parse(
+        r#"agents={.burst={.command="/bin/sh",.args={"-c","printf hello; exec sleep 30"}}};"#,
+    )
+    .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let mut term = Agent::configured(&c)[0].spawn(dir.path(), 8, 40).unwrap();
+    std::thread::sleep(Duration::from_millis(40));
+    let start = Instant::now();
+    let (dirty, count) = term.poll_read(Duration::from_millis(800)).unwrap();
+    assert!(dirty);
+    assert!(count >= 5);
+    assert!(
+        start.elapsed() < Duration::from_millis(300),
+        "poll_read waited {:?} after draining",
+        start.elapsed()
+    );
+    assert!(term.screen().contents().contains("hello"));
 }
 
 #[test]

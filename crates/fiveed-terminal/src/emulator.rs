@@ -11,6 +11,12 @@ use std::collections::VecDeque;
 /// `lib.rs`. Untrusted resize requests must not turn into huge allocations.
 pub(crate) const MAX_COLS: i32 = 1024;
 pub(crate) const MAX_ROWS: i32 = 512;
+/// Cell-work allowed for one `process` call, plus a little per input byte.
+/// A short hostile stream (e.g. repeated repeat/scroll/reset sequences) can
+/// otherwise do many screens' worth of work per byte; once the budget runs
+/// out the remaining input of the chunk is dropped cleanly.
+const WORK_BASE: u64 = 1_500_000;
+const WORK_PER_BYTE: u64 = 8;
 
 #[derive(Default)]
 pub struct Emulator {
@@ -65,6 +71,10 @@ pub struct Emulator {
     pub(crate) reply: Vec<u8>,
     pub(crate) title: String,
     pub(crate) generation: u64,
+    /// Remaining cell-work for the current `process` call.
+    pub(crate) work: u64,
+    /// Set when `work` ran out; the parser stops and drops the rest.
+    pub(crate) exhausted: bool,
 }
 
 impl Emulator {
@@ -81,6 +91,7 @@ impl Emulator {
             tabs: vec![false; cols as usize],
             sb_max: scrollback,
             generation: 1,
+            work: WORK_BASE,
             ..Self::default()
         };
         term.reset_modes();
@@ -219,7 +230,21 @@ impl Emulator {
 
     // ---- Feeding output.
 
+    /// Charge cell-work against the current `process` budget. On exhaustion
+    /// sets `exhausted` and returns false; callers leave state untouched.
+    pub(crate) fn charge(&mut self, units: u64) -> bool {
+        if self.work < units {
+            self.exhausted = true;
+            false
+        } else {
+            self.work -= units;
+            true
+        }
+    }
+
     pub fn process(&mut self, bytes: &[u8]) {
+        self.work = WORK_BASE.saturating_add(bytes.len() as u64 * WORK_PER_BYTE);
+        self.exhausted = false;
         let mut rest = bytes;
         while let Some((&b, tail)) = rest.split_first() {
             if self.state == State::Ground
@@ -233,22 +258,41 @@ impl Emulator {
                         .iter()
                         .take_while(|&&c| (b' '..=b'~').contains(&c))
                         .count();
+                    if !self.charge(n as u64) {
+                        break;
+                    }
                     self.print_ascii(&rest[..n]);
                     rest = &rest[n..];
                     continue;
                 }
                 if b == b'\r' && rest.len() >= 2 && rest[1] == b'\n' {
                     // CR LF: column 0, one line feed, wrap cleared.
+                    if !self.charge(2) {
+                        break;
+                    }
                     self.cur_x = 0;
                     self.pending_wrap = false;
                     self.index();
                     self.pending_wrap = false;
                     rest = &rest[2..];
+                    if self.exhausted {
+                        break;
+                    }
                     continue;
                 }
             }
+            if !self.charge(1) {
+                break;
+            }
             self.byte(b);
             rest = tail;
+            if self.exhausted {
+                break;
+            }
+        }
+        if self.exhausted {
+            self.abandon_input();
+            self.exhausted = false;
         }
         if !bytes.is_empty() {
             self.generation += 1
