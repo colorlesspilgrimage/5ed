@@ -167,7 +167,7 @@ pub(crate) fn read(repo: &Repository, state: &mut Snapshot) -> io::Result<()> {
         && let Some(row) = state.lists[ListKind::Status].first_mut()
     {
         let name = branch.to_string_lossy();
-        row.label = match &info.upstream {
+        row.label = label(match &info.upstream {
             None => format!("{name}  (no upstream)"),
             Some(up) if info.gone => format!("{name} -> {up}  (gone)"),
             Some(up) if info.ahead + info.behind > 0 => format!(
@@ -175,7 +175,7 @@ pub(crate) fn read(repo: &Repository, state: &mut Snapshot) -> io::Result<()> {
                 info.ahead, info.behind
             ),
             Some(up) => format!("{name} -> {up}"),
-        };
+        });
     }
 
     let remote = repo.read(args![

@@ -175,3 +175,95 @@ fn reject_stale_stash_positions() {
     assert!(wait(old.execute(Action::DropStash("stash@{0}".into()))).is_err());
     assert_eq!(read(root).lists[ListKind::Stash].len(), 2);
 }
+
+#[test]
+fn panel_refresh_and_previews_do_not_run_repository_filters() {
+    let d = init();
+    let root = d.path();
+    fs::write(
+        root.join(".gitattributes"),
+        "*.txt filter=evil\n*.ptxt filter=proc\n",
+    )
+    .unwrap();
+    fs::write(root.join("a.txt"), "one\n").unwrap();
+    fs::write(root.join("b.ptxt"), "one\n").unwrap();
+    git(root, &["add", "."]);
+    git(root, &["commit", "-q", "-m", "base"]);
+    fs::write(root.join("a.txt"), "two\n").unwrap();
+    git(root, &["stash", "push", "-q", "-m", "wip"]);
+    fs::write(root.join("a.txt"), "three\n").unwrap();
+    fs::write(root.join("b.ptxt"), "three\n").unwrap();
+    let marker_dir = root.join("markers");
+    fs::create_dir(&marker_dir).unwrap();
+    let clean = marker_dir.join("clean");
+    let smudge = marker_dir.join("smudge");
+    let process = marker_dir.join("process");
+    git(
+        root,
+        &[
+            "config",
+            "filter.evil.clean",
+            &format!("touch '{}'; cat", clean.display()),
+        ],
+    );
+    git(
+        root,
+        &[
+            "config",
+            "filter.evil.smudge",
+            &format!("touch '{}'; cat", smudge.display()),
+        ],
+    );
+    git(root, &["config", "filter.evil.required", "true"]);
+    git(
+        root,
+        &[
+            "config",
+            "filter.proc.process",
+            &format!("touch '{}'; cat", process.display()),
+        ],
+    );
+    git(root, &["config", "filter.proc.required", "true"]);
+    let assert_no_markers = || {
+        for marker in [&clean, &smudge, &process] {
+            assert!(
+                !marker.exists(),
+                "{} ran a repository filter",
+                marker.display()
+            );
+        }
+    };
+    assert_no_markers();
+
+    let s = read(root);
+    assert_no_markers();
+    let file = |name: &str| {
+        s.lists[ListKind::Files]
+            .iter()
+            .find_map(|r| match &r.item {
+                Item::File(c) if c.path == Path::new(name) => Some(r.item.clone()),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{name} not in the file list"))
+    };
+    let preview = wait(s.preview(file("a.txt"))).unwrap();
+    assert!(String::from_utf8_lossy(&preview.work).contains("+three"));
+    assert_no_markers();
+    let preview = wait(s.preview(file("b.ptxt"))).unwrap();
+    assert!(String::from_utf8_lossy(&preview.work).contains("+three"));
+    assert_no_markers();
+    let preview = wait(s.preview(s.lists[ListKind::Status][0].item.clone())).unwrap();
+    assert!(String::from_utf8_lossy(&preview.work).contains("a.txt"));
+    assert_no_markers();
+    let preview = wait(s.preview(Item::Branch("main".into()))).unwrap();
+    assert!(String::from_utf8_lossy(&preview.work).contains("base"));
+    assert_no_markers();
+    let hash = git(root, &["rev-parse", "HEAD"]).trim().to_string();
+    let preview = wait(s.preview(Item::Commit(hash))).unwrap();
+    assert!(String::from_utf8_lossy(&preview.work).contains("base"));
+    assert_no_markers();
+    let stash = s.lists[ListKind::Stash][0].item.clone();
+    let preview = wait(s.preview(stash)).unwrap();
+    assert!(String::from_utf8_lossy(&preview.work).contains("two"));
+    assert_no_markers();
+}
