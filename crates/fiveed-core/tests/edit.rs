@@ -303,3 +303,139 @@ fn conversions_round_trip_every_short_combination_of_newline_and_raw_bytes() {
         }
     }
 }
+
+fn place_gap(b: &mut Buffer, at: usize) {
+    b.edit(
+        &[Edit {
+            range: at..at,
+            text: &[0xa5],
+        }],
+        &mut [],
+    )
+    .unwrap();
+    b.edit(
+        &[Edit {
+            range: at..at + 1,
+            text: b"",
+        }],
+        &mut [],
+    )
+    .unwrap();
+}
+
+fn naive_find(data: &[u8], query: &[u8], from: usize, reverse: bool) -> Option<usize> {
+    if query.is_empty() || from > data.len() {
+        return None;
+    }
+    let windows = data.windows(query.len());
+    if reverse {
+        windows.take(from).rposition(|w| w == query)
+    } else {
+        windows
+            .skip(from)
+            .position(|w| w == query)
+            .map(|i| i + from)
+    }
+}
+
+#[test]
+fn find_matches_the_model_for_every_gap_position() {
+    let text = b"abracadabra\r\nabcab\nabracadabra".to_vec();
+    let queries: &[&[u8]] = &[
+        b"a",
+        b"ab",
+        b"abc",
+        b"abra",
+        b"bra\r",
+        b"\r\n",
+        b"\n",
+        b"adabra\r\nabc",
+        b"za",
+        b"abracadabra",
+        b"abracadabra\r\nabcab\nabracadabra",
+    ];
+    for gap in 0..=text.len() {
+        let mut b = Buffer::new(text.clone());
+        place_gap(&mut b, gap);
+        assert_eq!(b.bytes().as_ref(), text.as_slice());
+        for &query in queries {
+            for from in 0..=text.len() {
+                for reverse in [false, true] {
+                    assert_eq!(
+                        b.find(query, from, reverse),
+                        naive_find(&text, query, from, reverse),
+                        "gap {gap} query {query:?} from {from} reverse {reverse}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn find_crosses_the_gap_after_edits_and_undo() {
+    let mut b = Buffer::new(b"hello world\nhello".to_vec());
+    let mut views = [View::default()];
+    b.edit(
+        &[Edit {
+            range: 5..5,
+            text: b" big",
+        }],
+        &mut views,
+    )
+    .unwrap();
+    assert_eq!(b.find(b"big world", 0, false), Some(6));
+    assert_eq!(b.find(b"big world", 7, false), None);
+    assert_eq!(b.find(b"big world", 7, true), Some(6));
+    assert_eq!(b.find(b"world\nhello", 0, false), Some(10));
+    b.undo(&mut views);
+    assert_eq!(b.find(b"world\nhello", 0, false), Some(6));
+    assert_eq!(b.find(b"world\nhello", 7, true), Some(6));
+}
+
+#[test]
+fn ending_detection_crosses_the_gap_without_joining() {
+    let mut b = Buffer::new(b"a\r\nb\r\n".to_vec());
+    for at in 0..=b.len() {
+        place_gap(&mut b, at);
+        assert_eq!(
+            b.detect_endings(),
+            Endings::detect(b"a\r\nb\r\n"),
+            "gap at {at}"
+        );
+    }
+    place_gap(&mut b, 2);
+    assert_eq!(b.detect_endings(), Endings::Crlf);
+    let mut b = Buffer::new(b"a\r\nb\n".to_vec());
+    place_gap(&mut b, 2);
+    assert_eq!(b.detect_endings(), Endings::Lf);
+    let mut b = Buffer::new(b"ab\rx".to_vec());
+    place_gap(&mut b, 4);
+    assert_eq!(b.detect_endings(), Endings::Binary);
+    // The sample slice ends on a lone carriage return straddling the gap.
+    let mut b = Buffer::new([vec![b'a'; 8191], b"\r\n".to_vec()].concat());
+    place_gap(&mut b, 8192);
+    assert_eq!(b.detect_endings(), Endings::Binary);
+    assert_eq!(
+        Endings::detect(&[vec![b'a'; 8191], b"\r\n".to_vec()].concat()),
+        Endings::Binary
+    );
+    // Every short combination of CR, LF, NUL and text matches the slice
+    // detector at every gap position.
+    for k in 0..256usize {
+        let mut n = k;
+        let bytes: Vec<u8> = (0..4)
+            .map(|_| {
+                let c = b"\r\n\0a"[n % 4];
+                n /= 4;
+                c
+            })
+            .collect();
+        let expected = Endings::detect(&bytes);
+        let mut b = Buffer::new(bytes.clone());
+        for gap in 0..=bytes.len() {
+            place_gap(&mut b, gap);
+            assert_eq!(b.detect_endings(), expected, "{bytes:?} gap {gap}");
+        }
+    }
+}

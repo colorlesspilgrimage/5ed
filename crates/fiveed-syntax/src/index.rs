@@ -18,13 +18,41 @@ pub struct Symbol {
     pub name: Vec<u8>,
     pub offset: usize,
 }
+/// Closing offset of a [`Nest`], stored as a 32-bit offset with a sentinel
+/// so a nest stays compact even for delimiter-heavy input.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NestClose(u32);
+impl NestClose {
+    const NONE: Self = Self(u32::MAX);
+    fn at(offset: usize) -> Self {
+        debug_assert!(offset < u32::MAX as usize);
+        Self(offset as u32)
+    }
+    pub fn unwrap(self) -> usize {
+        assert!(self.0 != u32::MAX, "nest has no closing delimiter");
+        self.0 as usize
+    }
+    pub fn is_some(self) -> bool {
+        self.0 != u32::MAX
+    }
+    pub fn is_some_and(self, f: impl FnOnce(usize) -> bool) -> bool {
+        self.is_some() && f(self.0 as usize)
+    }
+}
 #[derive(Debug, PartialEq, Eq)]
 pub struct Nest {
     pub open: usize,
-    pub close: Option<usize>,
+    pub close: NestClose,
     pub brace: bool,
-    parent: Option<usize>,
+    parent: u32,
 }
+const NO_PARENT: u32 = u32::MAX;
+/// Hard limits on index structures for hostile or pathological sources. Normal
+/// source files stay far below these; a capped parse returns a valid prefix.
+const MAX_TOKENS: usize = 4_000_000;
+const MAX_NESTS: usize = 500_000;
+const MAX_SYMBOLS: usize = 500_000;
+const MAX_SYMBOL_BYTES: usize = 8 << 20;
 #[derive(Default)]
 pub struct Index {
     pub tokens: Vec<Token>,
@@ -33,64 +61,104 @@ pub struct Index {
     pub nests: Vec<Nest>,
 }
 
+/// Push under a fixed limit and with fallible growth. Returns false when the
+/// limit or the allocator is exhausted, so the caller can stop cleanly.
+fn push_bounded<T>(v: &mut Vec<T>, item: T, limit: usize) -> bool {
+    if v.len() >= limit {
+        return false;
+    }
+    if v.len() == v.capacity() && v.try_reserve(1).is_err() {
+        return false;
+    }
+    v.push(item);
+    true
+}
+fn make_symbol(src: &[u8], name: Token, kind: SymbolKind, remaining: &mut usize) -> Option<Symbol> {
+    let bytes = &src[name.at()..name.end()];
+    if bytes.len() > *remaining {
+        return None;
+    }
+    let mut owned = Vec::new();
+    owned.try_reserve_exact(bytes.len()).ok()?;
+    owned.extend_from_slice(bytes);
+    *remaining -= bytes.len();
+    Some(Symbol {
+        kind,
+        name: owned,
+        offset: name.at(),
+    })
+}
+
 impl Index {
     pub fn parse(src: &[u8]) -> Self {
         let mut index = Self::default();
         Self::parse_into(src, &mut index);
         index
     }
-    /// Rebuild `out` in place, reusing its allocations.
+    /// Rebuild `out` in place, reusing its allocations. Structures are bounded
+    /// and grow fallibly; pathological input yields a valid prefix instead of
+    /// exhausting memory.
     pub fn parse_into(src: &[u8], out: &mut Index) {
         let mut tokens = std::mem::take(&mut out.tokens);
         tokens.clear();
-        let want = (src.len() / 3).max(16);
-        tokens.reserve(want);
-        tokens.extend(Lexer::new(src));
+        let want = (src.len() / 3).clamp(16, MAX_TOKENS);
+        if tokens.capacity() < want {
+            let _ = tokens.try_reserve(want - tokens.len());
+        }
         let mut symbols = std::mem::take(&mut out.symbols);
         symbols.clear();
         let mut declarations = std::mem::take(&mut out.declarations);
         declarations.clear();
         let mut nests = std::mem::take(&mut out.nests);
         nests.clear();
-        let mut enclosing = None;
-        let mut pending = vec![];
+        let mut enclosing: Option<usize> = None;
+        let mut pending: Vec<super::Kind> = vec![];
         let mut typedef = None;
         let mut braces = 0usize;
         let mut prev = Eof;
         let mut potential = None;
         let mut function = None;
         let mut depth = 0usize;
-        for &t in &tokens {
+        let mut symbol_bytes = MAX_SYMBOL_BYTES;
+        let lexer = Lexer::new(src);
+        'tokens: for t in lexer {
+            if !push_bounded(&mut tokens, t, MAX_TOKENS) {
+                break;
+            }
             if matches!(t.kind.category(), Category::Whitespace | Category::Comment) {
                 continue;
             }
-            let symbol = |name: Token, kind| Symbol {
-                kind,
-                name: src[name.at()..name.end()].to_vec(),
-                offset: name.at(),
-            };
             if t.kind() == Identifier && matches!(prev, Struct | Class | Union | Enum | PPDefine) {
-                symbols.push(symbol(
-                    t,
-                    if prev == PPDefine {
-                        SymbolKind::Macro
-                    } else {
-                        SymbolKind::Type
-                    },
-                ));
+                let kind = if prev == PPDefine {
+                    SymbolKind::Macro
+                } else {
+                    SymbolKind::Type
+                };
+                let Some(sym) = make_symbol(src, t, kind, &mut symbol_bytes) else {
+                    break 'tokens;
+                };
+                if !push_bounded(&mut symbols, sym, MAX_SYMBOLS) {
+                    break 'tokens;
+                }
             }
             if !t.preprocessor() {
                 match t.kind() {
                     BraceOp | ParenOp | BrackOp => {
+                        let parent = enclosing.map(|i| i as u32).unwrap_or(NO_PARENT);
                         let i = nests.len();
-                        nests.push(Nest {
+                        let nest = Nest {
                             open: t.at(),
-                            close: None,
+                            close: NestClose::NONE,
                             brace: t.kind() == BraceOp,
-                            parent: enclosing,
-                        });
+                            parent,
+                        };
+                        if !push_bounded(&mut nests, nest, MAX_NESTS) {
+                            break 'tokens;
+                        }
                         enclosing = Some(i);
-                        pending.push(t.kind())
+                        if !push_bounded(&mut pending, t.kind(), MAX_NESTS) {
+                            break 'tokens;
+                        }
                     }
                     BraceCl | ParenCl | BrackCl
                         if matches!(
@@ -101,8 +169,11 @@ impl Index {
                         ) =>
                     {
                         let current = &mut nests[enclosing.unwrap()];
-                        current.close = Some(t.at());
-                        enclosing = current.parent;
+                        current.close = NestClose::at(t.at());
+                        enclosing = match current.parent {
+                            NO_PARENT => None,
+                            p => Some(p as usize),
+                        };
                         pending.pop();
                     }
                     _ => (),
@@ -121,7 +192,14 @@ impl Index {
                         if depth == 0
                             && let Some(name) = function.take()
                         {
-                            symbols.push(symbol(name, SymbolKind::Function))
+                            let Some(sym) =
+                                make_symbol(src, name, SymbolKind::Function, &mut symbol_bytes)
+                            else {
+                                break 'tokens;
+                            };
+                            if !push_bounded(&mut symbols, sym, MAX_SYMBOLS) {
+                                break 'tokens;
+                            }
                         }
                     }
                     BraceCl => {
@@ -133,13 +211,28 @@ impl Index {
                     Semicolon if depth == 0 => {
                         if typedef == Some(braces) {
                             if let Some(name) = potential {
-                                symbols.push(symbol(name, SymbolKind::Type))
+                                let Some(sym) =
+                                    make_symbol(src, name, SymbolKind::Type, &mut symbol_bytes)
+                                else {
+                                    break 'tokens;
+                                };
+                                if !push_bounded(&mut symbols, sym, MAX_SYMBOLS) {
+                                    break 'tokens;
+                                }
                             }
                             typedef = None;
                         } else if let Some(name) = function
                             && braces == 0
                         {
-                            declarations.push(symbol(name, SymbolKind::Declaration))
+                            let Some(sym) =
+                                make_symbol(src, name, SymbolKind::Declaration, &mut symbol_bytes)
+                            else {
+                                break 'tokens;
+                            };
+                            let limit = MAX_SYMBOLS.saturating_sub(symbols.len());
+                            if !push_bounded(&mut declarations, sym, limit) {
+                                break 'tokens;
+                            }
                         }
                         function = None;
                     }
@@ -160,7 +253,10 @@ impl Index {
         std::iter::from_fn(move || {
             while let Some(id) = i {
                 let nest = &self.nests[id];
-                i = nest.parent;
+                i = match nest.parent {
+                    NO_PARENT => None,
+                    p => Some(p as usize),
+                };
                 if nest.close.is_some_and(|end| end >= pos) {
                     return Some(nest);
                 }
@@ -172,6 +268,31 @@ impl Index {
         let i = self.tokens.partition_point(|t| t.end() <= pos);
         self.tokens.get(i).copied().filter(|t| t.at() <= pos)
     }
+}
+
+/// Apply one replacement with a single tail move (and fallible growth),
+/// instead of `Vec::splice`'s overlapping drain and insert shifts.
+fn replace_range(bytes: &mut Vec<u8>, at: usize, old_len: usize, new: &[u8]) -> bool {
+    let end = at + old_len;
+    let delta = new.len() as isize - old_len as isize;
+    if delta > 0 {
+        let extra = delta as usize;
+        if bytes.try_reserve(extra).is_err() {
+            return false;
+        }
+        let old_total = bytes.len();
+        bytes.resize(old_total + extra, 0);
+        bytes.copy_within(end..old_total, at + new.len());
+        bytes[at..at + new.len()].copy_from_slice(new);
+    } else if delta < 0 {
+        let total = bytes.len();
+        bytes.copy_within(end..total, at + new.len());
+        bytes[at..at + new.len()].copy_from_slice(new);
+        bytes.truncate(total - (-delta) as usize);
+    } else {
+        bytes[at..end].copy_from_slice(new);
+    }
+    true
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -256,7 +377,10 @@ impl Worker {
                                     ok = false;
                                     break;
                                 }
-                                bytes.splice(at..end, new);
+                                ok = replace_range(bytes, at, old.len(), &new);
+                                if !ok {
+                                    break;
+                                }
                             }
                         }
                         None => ok = false,
@@ -499,4 +623,109 @@ fn a_retired_index_comes_back_through_the_worker() {
     assert!(worker.submit(id(2), Job::Full(src)));
     let (_, index, _) = wait(&worker);
     assert_eq!(index.unwrap().tokens, expected.tokens);
+}
+
+#[test]
+fn delimiter_heavy_sources_are_bounded_and_compact() {
+    let normal = b"int main(void) { struct P { int x; }; return f(g(1)); }";
+    let fresh = Index::parse(normal);
+    let mut reused = Index::default();
+    Index::parse_into(normal, &mut reused);
+    assert_eq!(reused.tokens, fresh.tokens);
+    assert_eq!(reused.symbols, fresh.symbols);
+    assert_eq!(reused.declarations, fresh.declarations);
+    assert_eq!(reused.nests, fresh.nests);
+    assert!(std::mem::size_of::<Nest>() <= 24);
+    let src = vec![b'('; MAX_NESTS + 50_000];
+    let start = std::time::Instant::now();
+    let index = Index::parse(&src);
+    assert!(index.tokens.len() <= MAX_TOKENS);
+    assert!(index.nests.len() <= MAX_NESTS);
+    assert_eq!(index.nests.len(), MAX_NESTS);
+    assert!(index.tokens.len() < src.len());
+    for pos in [0, src.len() / 2, src.len()] {
+        assert!(index.at(pos).is_none_or(|t| t.end() <= src.len()));
+        assert!(index.enclosing(pos).take(16).count() <= 16);
+    }
+    assert!(start.elapsed().as_secs() < 10);
+}
+
+#[test]
+fn worker_keeps_a_bounded_index_for_pathological_input() {
+    fn columns(_: &[u8], _: &[Token], regular: usize, tab: usize) -> Vec<usize> {
+        vec![regular, tab]
+    }
+    let worker = Worker::spawn(columns);
+    let src = vec![b'('; MAX_NESTS + 50_000];
+    let id = Snapshot {
+        ticket: 1,
+        revision: 1,
+        indents: None,
+        key: 1,
+    };
+    assert!(worker.submit(id, Job::Full(src)));
+    for _ in 0..2000 {
+        if let Some((_, index, _)) = worker.ready().next() {
+            let index = index.expect("bounded index");
+            assert_eq!(index.nests.len(), MAX_NESTS);
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    panic!("worker result missing");
+}
+
+#[test]
+fn worker_changes_of_every_shape_match_a_fresh_parse() {
+    fn columns(_: &[u8], _: &[Token], regular: usize, tab: usize) -> Vec<usize> {
+        vec![regular, tab]
+    }
+    let worker = Worker::spawn(columns);
+    let id = |ticket| Snapshot {
+        ticket,
+        revision: ticket as u64,
+        indents: None,
+        key: 7,
+    };
+    let wait = |worker: &Worker| {
+        for _ in 0..1000 {
+            if let Some((_, index, _)) = worker.ready().next() {
+                return index.expect("index");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        panic!("worker result missing");
+    };
+    let mut text = b"int a; void f(int x){ return x; }\n".to_vec();
+    assert!(worker.submit(id(1), Job::Full(text.clone())));
+    let _ = wait(&worker);
+    let jobs: &[(usize, usize, &[u8])] = &[
+        (0, 0, b"// head\n"),
+        (4, 2, b"long_name;\nstruct S { int y; };"),
+        (usize::MAX, 0, b"\nend"),
+        (7, 9, b""),
+        (3, 1, b" int m;\n"),
+    ];
+    let mut ticket = 2;
+    for &(pos, len, new) in jobs {
+        let at = if pos == usize::MAX {
+            text.len()
+        } else {
+            pos.min(text.len())
+        };
+        let old_len = len.min(text.len() - at);
+        let end = at + old_len;
+        let old = text[at..end].to_vec();
+        let mut next = text.clone();
+        next.splice(at..end, new.iter().copied());
+        assert!(worker.submit(id(ticket), Job::Changes(vec![(at, old, new.to_vec())])));
+        let got = wait(&worker);
+        let want = Index::parse(&next);
+        assert_eq!(got.tokens, want.tokens, "at {at}");
+        assert_eq!(got.symbols, want.symbols, "at {at}");
+        assert_eq!(got.declarations, want.declarations, "at {at}");
+        assert_eq!(got.nests, want.nests, "at {at}");
+        text = next;
+        ticket += 1;
+    }
 }

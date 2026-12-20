@@ -108,7 +108,42 @@ fn permissions(original: &File, pending: &File) -> io::Result<()> {
     Ok(())
 }
 
+/// A snapshot of `Document::save` prepared for writing off the event thread.
+pub struct DiskSave {
+    id: u64,
+    origin: Option<PathBuf>,
+    path: PathBuf,
+    target: PathBuf,
+    current: Option<Stamp>,
+    doc_disk: Option<Stamp>,
+    revision: u64,
+    adopt: bool,
+    data: Vec<u8>,
+}
+
+/// Result of `save_disk`, to be applied with `Document::apply_save`.
+pub struct Saved {
+    id: u64,
+    origin: Option<PathBuf>,
+    path: PathBuf,
+    doc_disk: Option<Stamp>,
+    adopt: bool,
+    stamp: Stamp,
+    revision: u64,
+}
+impl Saved {
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+static NEXT_DOCUMENT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+fn next_document_id() -> u64 {
+    NEXT_DOCUMENT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
 pub struct Document {
+    id: u64,
     path: Option<PathBuf>,
     disk: Option<Stamp>,
     pub buffer: Buffer,
@@ -117,6 +152,7 @@ pub struct Document {
 impl Document {
     pub fn scratch() -> Self {
         Self {
+            id: next_document_id(),
             path: None,
             disk: None,
             buffer: Buffer::new(vec![]),
@@ -134,6 +170,7 @@ impl Document {
             (vec![], None)
         };
         Ok(Self {
+            id: next_document_id(),
             path: Some(path),
             disk,
             buffer: Buffer::new(data),
@@ -219,6 +256,77 @@ impl Document {
         };
         self.persist(&target, current)
     }
+    /// Snapshot and validate everything `save` would write, so the I/O and
+    /// fsync can happen on a background thread and finish with `apply_save`.
+    /// Returns `None` when `save` would not write anything.
+    pub fn prepare_save(&self) -> io::Result<Option<DiskSave>> {
+        let path = self
+            .path()
+            .ok_or_else(|| io::Error::other("choose a file name first"))?
+            .to_owned();
+        let current = stamp(&path)?;
+        if current.is_some() && current != self.disk {
+            return Err(io::Error::other("file changed on disk"));
+        }
+        if current.is_some() && !self.buffer.is_dirty() {
+            return Ok(None);
+        }
+        let target = if current.is_some() {
+            path.canonicalize()?
+        } else {
+            path.clone()
+        };
+        let data = self.snapshot()?;
+        Ok(Some(DiskSave {
+            id: self.id,
+            origin: self.path.clone(),
+            path,
+            target,
+            current,
+            doc_disk: self.disk,
+            revision: self.buffer.revision(),
+            adopt: false,
+            data,
+        }))
+    }
+    /// Like `save_new`, prepared for a background write. The document path
+    /// changes only when `apply_save` accepts the result.
+    pub fn prepare_save_new(&self, path: &Path) -> io::Result<DiskSave> {
+        let path = std::path::absolute(path)?;
+        let data = self.snapshot()?;
+        Ok(DiskSave {
+            id: self.id,
+            origin: self.path.clone(),
+            target: path.clone(),
+            path,
+            current: None,
+            doc_disk: self.disk,
+            revision: self.buffer.revision(),
+            adopt: true,
+            data,
+        })
+    }
+    fn snapshot(&self) -> io::Result<Vec<u8>> {
+        let len = self.buffer.len();
+        let mut data = Vec::new();
+        data.try_reserve_exact(len).map_err(io::Error::other)?;
+        self.buffer.copy_to(&mut data);
+        Ok(data)
+    }
+    /// Apply a completed background save. Returns false when this document
+    /// changed path or disk state while the save was in flight; the buffer's
+    /// clean marker follows the saved revision, so later edits stay dirty.
+    pub fn apply_save(&mut self, saved: Saved) -> bool {
+        if self.id != saved.id || self.path != saved.origin || self.disk != saved.doc_disk {
+            return false;
+        }
+        if saved.adopt {
+            self.path = Some(saved.path);
+        }
+        self.disk = Some(saved.stamp);
+        self.buffer.saved = saved.revision;
+        true
+    }
     pub fn save_new(&mut self, path: &Path) -> io::Result<()> {
         let path = std::path::absolute(path)?;
         self.persist(&path, None)?;
@@ -226,50 +334,86 @@ impl Document {
         Ok(())
     }
     fn persist(&mut self, target: &Path, current: Option<Stamp>) -> io::Result<()> {
-        let parent = target
-            .parent()
-            .ok_or_else(|| io::Error::other("missing parent"))?;
-        let mut builder = tempfile::Builder::new();
-        builder.prefix(".5ed-save.");
-        if current.is_none() {
-            // A new file gets the mode that open(2) would give it under the
-            // umask, not the private mode of a temporary file. An existing
-            // file's owner, mode and access list are copied below.
-            builder.permissions(Permissions::from_mode(0o666));
-        }
-        let mut tmp = builder.tempfile_in(parent)?;
-        tmp.write_all(&self.buffer.storage[..self.buffer.gap.start])?;
-        tmp.write_all(&self.buffer.storage[self.buffer.gap.end..])?;
-        if let Some(expected) = current {
-            let original = OpenOptions::new()
-                .write(true)
-                .custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32)
-                .open(target)?;
-            if Stamp::from(original.metadata()?) != expected {
-                return Err(io::Error::other("file changed during save"));
-            }
-            permissions(&original, tmp.as_file())?;
-        }
-        tmp.as_file().sync_all()?;
-        let new = tmp.as_file().metadata()?.into();
-        if current.is_some() {
-            if stamp(target)? != current {
-                return Err(io::Error::other("file changed during save"));
-            }
-            tmp.persist(target)?;
-        } else {
-            tmp.persist_noclobber(target)?;
-        }
+        let new = {
+            let left = &self.buffer.storage[..self.buffer.gap.start];
+            let right = &self.buffer.storage[self.buffer.gap.end..];
+            persist_parts(target, current, &[left, right])?
+        };
         self.disk = Some(new);
         self.buffer.saved = self.buffer.state;
-        // Make the new directory entry durable as well as the contents. The
-        // file is already replaced, so a failure here cannot be reported as
-        // a failed save.
-        if let Ok(dir) = File::open(parent) {
-            let _ = dir.sync_all();
-        }
         Ok(())
     }
+}
+
+/// Write `save`'s snapshot atomically on the calling thread, keeping the same
+/// stamp, permission, fsync and no-clobber checks as a synchronous save.
+pub fn save_disk(save: DiskSave) -> io::Result<Saved> {
+    let DiskSave {
+        id,
+        origin,
+        path,
+        target,
+        current,
+        doc_disk,
+        revision,
+        adopt,
+        data,
+    } = save;
+    let stamp = persist_parts(&target, current, &[&data])?;
+    Ok(Saved {
+        id,
+        origin,
+        path,
+        doc_disk,
+        adopt,
+        stamp,
+        revision,
+    })
+}
+
+fn persist_parts(target: &Path, current: Option<Stamp>, parts: &[&[u8]]) -> io::Result<Stamp> {
+    let parent = target
+        .parent()
+        .ok_or_else(|| io::Error::other("missing parent"))?;
+    let mut builder = tempfile::Builder::new();
+    builder.prefix(".5ed-save.");
+    if current.is_none() {
+        // A new file gets the mode that open(2) would give it under the
+        // umask, not the private mode of a temporary file. An existing
+        // file's owner, mode and access list are copied below.
+        builder.permissions(Permissions::from_mode(0o666));
+    }
+    let mut tmp = builder.tempfile_in(parent)?;
+    for part in parts {
+        tmp.write_all(part)?;
+    }
+    if let Some(expected) = current {
+        let original = OpenOptions::new()
+            .write(true)
+            .custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32)
+            .open(target)?;
+        if Stamp::from(original.metadata()?) != expected {
+            return Err(io::Error::other("file changed during save"));
+        }
+        permissions(&original, tmp.as_file())?;
+    }
+    tmp.as_file().sync_all()?;
+    let new = tmp.as_file().metadata()?.into();
+    if current.is_some() {
+        if stamp(target)? != current {
+            return Err(io::Error::other("file changed during save"));
+        }
+        tmp.persist(target)?;
+    } else {
+        tmp.persist_noclobber(target)?;
+    }
+    // Make the new directory entry durable as well as the contents. The
+    // file is already replaced, so a failure here cannot be reported as
+    // a failed save.
+    if let Ok(dir) = File::open(parent) {
+        let _ = dir.sync_all();
+    }
+    Ok(new)
 }
 
 #[cfg(test)]

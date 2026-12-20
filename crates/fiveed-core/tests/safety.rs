@@ -363,3 +363,60 @@ fn background_read_is_discarded_after_edits_or_rename() {
     assert_eq!(&*d.buffer.bytes(), b"changed");
     assert!(d.needs_reload().unwrap());
 }
+
+#[test]
+fn background_save_matches_save_and_only_cleans_its_snapshot() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path().join("f");
+    fs::write(&p, b"one\n").unwrap();
+    fs::set_permissions(&p, fs::Permissions::from_mode(0o640)).unwrap();
+    let mut d = Document::open(&p).unwrap();
+    insert(&mut d, 0, b"pre ");
+    let save = d.prepare_save().unwrap().unwrap();
+    let saved = std::thread::spawn(move || save_disk(save))
+        .join()
+        .unwrap()
+        .unwrap();
+    assert_eq!(saved.path(), p.as_path());
+    assert!(d.apply_save(saved));
+    assert!(!d.buffer.is_dirty());
+    assert_eq!(fs::read(&p).unwrap(), b"pre one\n");
+    assert_eq!(fs::metadata(&p).unwrap().mode() & 0o777, 0o640);
+    assert!(d.prepare_save().unwrap().is_none());
+    // Another write of the same clean file is skipped like sync save.
+    assert!(leftovers(dir.path()).is_empty());
+    // An edit after the snapshot stays dirty after applying the save.
+    insert(&mut d, 0, b"a ");
+    let save = d.prepare_save().unwrap().unwrap();
+    insert(&mut d, 0, b"b ");
+    let saved = save_disk(save).unwrap();
+    assert!(d.apply_save(saved));
+    assert_eq!(fs::read(&p).unwrap(), b"a pre one\n");
+    assert!(d.buffer.is_dirty());
+    assert_eq!(&*d.buffer.bytes(), b"b a pre one\n");
+    // A save prepared from another document is never applied to this one.
+    let other = Document::open(&p).unwrap();
+    let saved = save_disk(other.prepare_save_new(&dir.path().join("g")).unwrap()).unwrap();
+    assert!(!d.apply_save(saved));
+    // External change between prepare and write fails cleanly.
+    let mut e = Document::open(&p).unwrap();
+    insert(&mut e, 0, b"edit ");
+    let save = e.prepare_save().unwrap().unwrap();
+    fs::write(&p, b"external").unwrap();
+    assert!(save_disk(save).is_err());
+    assert_eq!(fs::read(&p).unwrap(), b"external");
+    assert!(leftovers(dir.path()).is_empty());
+    // New files are persisted with no-clobber semantics.
+    let mut scratch = Document::scratch();
+    insert(&mut scratch, 0, b"fresh");
+    let target = dir.path().join("new");
+    let saved = save_disk(scratch.prepare_save_new(&target).unwrap()).unwrap();
+    assert!(scratch.apply_save(saved));
+    assert_eq!(scratch.path(), Some(target.as_path()));
+    assert_eq!(fs::read(&target).unwrap(), b"fresh");
+    let mut again = Document::scratch();
+    insert(&mut again, 0, b"other");
+    assert!(save_disk(again.prepare_save_new(&target).unwrap()).is_err());
+    assert_eq!(fs::read(&target).unwrap(), b"fresh");
+    assert!(leftovers(dir.path()).is_empty());
+}
