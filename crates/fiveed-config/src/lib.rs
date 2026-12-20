@@ -5,6 +5,14 @@ use std::path::{Path, PathBuf};
 
 /// Largest configuration, bindings or theme file read from disk.
 const MAX_CONFIG_BYTES: usize = 4 << 20;
+/// Largest number of top-level `key = value;` assignments one config, theme
+/// or bindings file may hold. Generous against every shipped file, but small
+/// enough that a hostile file cannot build a table whose reference lookups
+/// cost unbounded work.
+const MAX_ASSIGNMENTS: usize = 65_536;
+/// Largest number of reference or palette hops `get` and `color` follow before
+/// giving up, so cycles and very long chains terminate in constant work.
+const MAX_REF_HOPS: usize = 64;
 
 pub struct Entry {
     pub id: Command,
@@ -40,6 +48,10 @@ impl Value {
 pub struct Config {
     pub version: Option<u32>,
     pub assignments: Vec<(String, u32, Value)>,
+    /// Position of the last assignment for each `(key, index)`, so lookups are
+    /// O(1) instead of a reverse scan. Built by [`Config::parse`]; do not
+    /// mutate `assignments` after parsing.
+    index: HashMap<u32, HashMap<String, usize>>,
 }
 
 impl Config {
@@ -53,25 +65,29 @@ impl Config {
             p.require(";")?;
         }
         while !p.skip().is_empty() {
+            if config.assignments.len() >= MAX_ASSIGNMENTS {
+                return Err(p.error("too many assignments"));
+            }
             let key = p.word()?;
             let index = p.index()?;
             p.require("=")?;
             let value = p.value(0)?;
             p.require(";")?;
-            config.assignments.push((key, index, value));
+            let pos = config.assignments.len();
+            config.assignments.push((key.clone(), index, value));
+            config.index.entry(index).or_default().insert(key, pos);
         }
         Ok(config)
     }
     fn lookup(&self, key: &str, index: u32) -> Option<&Value> {
-        self.assignments
-            .iter()
-            .rev()
-            .find(|(k, i, _)| k == key && *i == index)
-            .map(|(_, _, v)| v)
+        self.index
+            .get(&index)?
+            .get(key)
+            .map(|&pos| &self.assignments[pos].2)
     }
     pub fn get(&self, key: &str) -> Option<&Value> {
         let mut value = self.lookup(key, 0)?;
-        for _ in 0..=self.assignments.len() {
+        for _ in 0..MAX_REF_HOPS {
             if let Value::Reference(k, i) = value {
                 value = self.lookup(k, *i)?;
             } else {
@@ -92,7 +108,7 @@ impl Config {
     /// Theme colors may be scalars, named references or cycling palettes.
     pub fn color(&self, key: &str, slot: usize) -> Option<u32> {
         let mut value = self.get(key)?;
-        for _ in 0..=self.assignments.len() + 1 {
+        for _ in 0..MAX_REF_HOPS {
             value = match value {
                 Value::Int(n) => return Some(*n),
                 Value::List(entries) if !entries.is_empty() => &entries[slot % entries.len()].1,
@@ -418,5 +434,46 @@ impl Paths {
         }
         let text = String::from_utf8(bytes).map_err(|e| format!("{}: {e}", path.display()))?;
         Config::parse(&text).map_err(|e| format!("{}: {e}", path.display()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cyclic_reference_with_many_fillers_terminates_fast() {
+        // Enough unrelated assignments that a quadratic lookup would spin for a
+        // long time; the reference cycle still terminates in constant work.
+        let mut src = String::from("project_name=helper; helper=project_name;");
+        for i in 0..60_000 {
+            src.push_str(&format!("filler{i}={i};"));
+        }
+        let cfg = Config::parse(&src).unwrap();
+        assert_eq!(cfg.get("project_name"), None);
+        assert_eq!(cfg.string("project_name"), None);
+        assert_eq!(cfg.color("project_name", 0), None);
+        // A reference after the fillers still resolves via the O(1) index.
+        let mut src = String::from("target=42;");
+        for i in 0..60_000 {
+            src.push_str(&format!("filler{i}={i};"));
+        }
+        src.push_str("alias=target;");
+        let cfg = Config::parse(&src).unwrap();
+        assert_eq!(cfg.number("alias"), Some(42));
+    }
+
+    #[test]
+    fn too_many_assignments_is_rejected() {
+        let mut src = String::new();
+        for i in 0..MAX_ASSIGNMENTS {
+            src.push_str(&format!("k{i}=1;"));
+        }
+        let cfg = Config::parse(&src).unwrap();
+        assert_eq!(cfg.assignments.len(), MAX_ASSIGNMENTS);
+        assert_eq!(cfg.number(&format!("k{}", MAX_ASSIGNMENTS - 1)), Some(1));
+        src.push_str("one=1;");
+        let err = Config::parse(&src).unwrap_err();
+        assert!(err.contains("too many assignments"), "{err}");
     }
 }
