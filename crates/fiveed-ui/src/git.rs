@@ -24,6 +24,26 @@ use std::{
 
 /// Command results kept for the command log (C++ GIT_LOG_MAX).
 const LOG_MAX: usize = 40;
+/// Byte cap on each prompt field (summary/description/filter/path).
+const MAX_PROMPT_FIELD: usize = 8192;
+
+/// Append `text` to a prompt field, dropping anything past `MAX_PROMPT_FIELD`
+/// bytes and never splitting a UTF-8 character.
+fn append_prompt_field(field: &mut String, text: &str) {
+    if text.is_empty() || field.len() >= MAX_PROMPT_FIELD {
+        return;
+    }
+    let room = MAX_PROMPT_FIELD - field.len();
+    if text.len() <= room {
+        field.push_str(text);
+        return;
+    }
+    let mut end = room;
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    field.push_str(&text[..end]);
+}
 
 /// One finished command in the command log.
 struct Entry {
@@ -218,6 +238,12 @@ pub(super) struct Panel {
     sub: [usize; TABS.len()],
     preview: Preview,
     lines: Vec<String>,
+    /// Cached `(adds, dels, hunks)` for `[unstaged, staged]` preview patches,
+    /// refreshed only when the preview/lines change.
+    diff_stats: [(usize, usize, usize); 2],
+    /// Cached `(line index, hunk number, hunk total)` for every `@@` header in
+    /// `lines`, refreshed with `lines`.
+    hunks: Vec<(usize, usize, usize)>,
     scroll: usize,
     stage: Option<Stage>,
     prompt: Option<Prompt>,
@@ -365,6 +391,7 @@ impl Panel {
         self.scroll = 0;
         self.preview = Preview::default();
         self.lines.clear();
+        self.refresh_diff_cache();
         self.loading = self
             .state
             .as_ref()
@@ -388,6 +415,26 @@ impl Panel {
             self.lines
                 .extend(String::from_utf8_lossy(data).lines().map(preview_line))
         }
+        self.refresh_diff_cache();
+    }
+    /// Recompute the per-preview diff statistics and hunk numbering once, when
+    /// the preview or displayed lines change, so drawing stays O(visible lines).
+    fn refresh_diff_cache(&mut self) {
+        self.diff_stats = [
+            draw::patch_stats(self.preview.patch(false)),
+            draw::patch_stats(self.preview.patch(true)),
+        ];
+        self.hunks = draw::hunk_positions(&self.lines);
+    }
+    /// One-based `(number, total)` for the hunk header on `lines[index]`.
+    fn hunk_at(&self, index: usize) -> Option<(usize, usize)> {
+        self.hunks
+            .binary_search_by_key(&index, |&(at, _, _)| at)
+            .ok()
+            .map(|i| {
+                let (_, number, total) = self.hunks[i];
+                (number, total)
+            })
     }
     fn reload(&mut self) {
         self.loading = None;
@@ -549,16 +596,21 @@ impl Panel {
             "Backspace" => {
                 field.pop();
             }
-            "Return" => field.push('\n'),
+            "Return" => {
+                if field.len() < MAX_PROMPT_FIELD {
+                    field.push('\n')
+                }
+            }
             "V" if mods == CONTROL => {
                 let paste = String::from_utf8_lossy(clip);
-                field.push_str(if q.multiline {
-                    &paste
+                let paste = if q.multiline {
+                    paste.as_ref()
                 } else {
                     paste.lines().next().unwrap_or("")
-                })
+                };
+                append_prompt_field(field, paste);
             }
-            _ if mods & !SHIFT == 0 => field.push_str(text.unwrap_or("")),
+            _ if mods & !SHIFT == 0 => append_prompt_field(field, text.unwrap_or("")),
             _ => (),
         }
         self.prompt = Some(q);
@@ -871,7 +923,7 @@ pub(crate) mod test_support {
 
 #[cfg(test)]
 mod tests {
-    use super::first_conflict;
+    use super::*;
 
     #[test]
     fn finds_first_conflict_marker_at_line_start() {
@@ -879,5 +931,67 @@ mod tests {
         assert_eq!(first_conflict(text), Some(23));
         assert_eq!(first_conflict(b"<<<<<<< HEAD\n"), Some(0));
         assert_eq!(first_conflict(b"plain\n"), None);
+    }
+
+    #[test]
+    fn prompt_fields_are_capped_on_character_boundaries() {
+        let mut field = String::new();
+        append_prompt_field(&mut field, &"a".repeat(MAX_PROMPT_FIELD + 500));
+        assert_eq!(field.len(), MAX_PROMPT_FIELD);
+        append_prompt_field(&mut field, "more");
+        assert_eq!(field.len(), MAX_PROMPT_FIELD);
+        let mut field = "x".repeat(MAX_PROMPT_FIELD - 1);
+        append_prompt_field(&mut field, "é");
+        assert_eq!(field.len(), MAX_PROMPT_FIELD - 1);
+        append_prompt_field(&mut field, "ab");
+        assert_eq!(field.len(), MAX_PROMPT_FIELD);
+        assert!(std::str::from_utf8(field.as_bytes()).is_ok());
+        let mut field = String::new();
+        append_prompt_field(&mut field, &"é".repeat(MAX_PROMPT_FIELD));
+        assert!(field.len() <= MAX_PROMPT_FIELD);
+        assert!(std::str::from_utf8(field.as_bytes()).is_ok());
+    }
+
+    #[test]
+    fn diff_stats_and_hunks_are_cached_when_lines_update() {
+        let mut panel = Panel {
+            preview: Preview {
+                work: b"diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1 +1 @@\n-a\n+b\n".to_vec(),
+                staged: b"@@ -1 +1,2 @@\n c\n+d\n".to_vec(),
+            },
+            ..Default::default()
+        };
+        panel.update_lines();
+        assert_eq!(panel.diff_stats[0], (1, 1, 1));
+        assert_eq!(panel.diff_stats[1], (1, 0, 1));
+        assert_eq!(panel.hunk_at(0), None);
+        let first_hunk = panel
+            .lines
+            .iter()
+            .position(|line| line.starts_with("@@"))
+            .unwrap();
+        assert_eq!(panel.hunk_at(first_hunk), Some((1, 2)));
+        let second_hunk = panel
+            .lines
+            .iter()
+            .rposition(|line| line.starts_with("@@"))
+            .unwrap();
+        assert_eq!(panel.hunk_at(second_hunk), Some((2, 2)));
+        assert_eq!(panel.hunk_at(panel.lines.len() + 5), None);
+        // Stage view shows one side only but keeps both cached sides.
+        panel.stage = Stage::new(&panel.preview, true);
+        panel.update_lines();
+        assert_eq!(panel.diff_stats[1], (1, 0, 1));
+        assert_eq!(
+            panel.hunk_at(first_hunk_position(&panel.lines)),
+            Some((1, 1))
+        );
+    }
+
+    fn first_hunk_position(lines: &[String]) -> usize {
+        lines
+            .iter()
+            .position(|line| line.starts_with("@@"))
+            .unwrap()
     }
 }

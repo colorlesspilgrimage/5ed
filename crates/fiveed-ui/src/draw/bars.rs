@@ -5,6 +5,13 @@ use crate::chrome;
 use crate::palette::Palette;
 use fiveed_render::{Rect, Renderer};
 
+/// The non-deck title heading, with an untrusted project name sanitized and
+/// length-bounded before it reaches the title strip.
+fn title_heading(project: Option<&str>) -> String {
+    let heading = project.map_or_else(|| "WORKSPACE".to_string(), |name| clean_limited(name, 256));
+    format!("|   RUST   /   {heading}")
+}
+
 pub(super) fn draw_title(
     ctx: &mut ViewContext,
     r: &mut Renderer,
@@ -22,12 +29,8 @@ pub(super) fn draw_title(
         r.rect(Rect::new(0, 0, w, metrics::TITLE_STRIP_H), bar);
         let ty = metrics::TITLE_TEXT_Y;
         r.text(metrics::TITLE_LOGO_X, ty, "5ED", accent, false);
-        let heading = ctx
-            .build
-            .project
-            .as_ref()
-            .map_or("WORKSPACE", |p| p.name.as_str());
-        let title = format!("|   RUST   /   {heading}");
+        let heading = ctx.build.project.as_ref().map(|p| p.name.as_str());
+        let title = title_heading(heading);
         let hx = metrics::TITLE_HEADING_X;
         r.text(hx, ty, &title, ink, true);
         let counts = format!(
@@ -53,6 +56,10 @@ pub(super) fn draw_deck_bars(
 ) {
     for &(i, area, hide_bar, position) in bars {
         let active = i == ctx.active;
+        let file = &ctx.files[ctx.panes[i].file];
+        let endings = file
+            .endings
+            .unwrap_or_else(|| file.doc.buffer.detect_endings());
         r.clip = Rect::new(area.x, area.y, area.w, area.h);
         if !hide_bar {
             ctx.draw_file_bar(
@@ -61,6 +68,7 @@ pub(super) fn draw_deck_bars(
                 Rect::new(area.x, area.y, area.w, metrics::FILE_BAR_H),
                 active,
                 palette,
+                endings,
             );
         }
         if active {
@@ -89,6 +97,7 @@ pub(super) fn draw_deck_bars(
                 dirty,
                 Some(ctx.theme_name),
                 palette,
+                endings,
             );
         }
     }
@@ -194,5 +203,20 @@ pub(super) fn draw_footer(
     }
     if editor.view.hints && deck && (prompt || editor.session.message.is_empty()) {
         editor.draw_key_hints(r, Rect::new(0, footer, w, h - footer), palette);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn title_heading_sanitizes_and_bounds_project_names() {
+        assert_eq!(title_heading(None), "|   RUST   /   WORKSPACE");
+        let long = format!("\x1b[31m{}\u{9b}", "p".repeat(1000));
+        let title = title_heading(Some(&long));
+        assert!(!title.chars().any(char::is_control), "{title:?}");
+        assert!(title.ends_with('…'));
+        assert!(title.len() <= 20 + 259, "{}", title.len());
     }
 }

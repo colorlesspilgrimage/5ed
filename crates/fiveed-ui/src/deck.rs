@@ -9,7 +9,7 @@ use fiveed_render::{Rect, Renderer};
 
 /// The user's home directory and the process working directory, neither of
 /// which changes while the editor runs.
-fn home() -> Option<&'static str> {
+pub(super) fn home() -> Option<&'static str> {
     static HOME: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
     HOME.get_or_init(|| std::env::var("HOME").ok()).as_deref()
 }
@@ -54,9 +54,29 @@ pub(super) fn file_kind(path: &std::path::Path) -> Option<String> {
     match name {
         "CMakeLists.txt" => Some("CMake".into()),
         "Makefile" => Some("Make".into()),
-        _ if !ext.is_empty() && ext.len() <= 8 && ext.len() < name.len() => Some(ext.into()),
+        _ if !ext.is_empty() && ext.len() <= 8 && ext.len() < name.len() => {
+            Some(clean_limited(ext, 32))
+        }
         _ => None,
     }
+}
+
+/// The project name shown in the deck title pill, sanitized and length-bounded.
+fn title_name(name: &str) -> String {
+    clean_limited(name, 256)
+}
+
+/// The deck title-strip micro line: directory, optional branch and counts,
+/// with untrusted path/branch text sanitized and bounded.
+fn micro_text(dir: &str, branch: Option<&str>, counts: &str) -> String {
+    let mut micro = clean_limited(dir, 2048);
+    if let Some(branch) = branch {
+        micro.push_str(" · ");
+        micro.push_str(&clean_limited(branch, 256));
+    }
+    micro.push_str(" · ");
+    micro.push_str(counts);
+    clean_limited(&micro, 4096)
 }
 
 /// `dir` with the home directory written as `~`.
@@ -409,6 +429,7 @@ impl ViewContext<'_> {
                 .to_string()
         });
         let dir = tilde(&dir, home());
+        let name = title_name(&name);
 
         let name_y = pill_center(r, bar, &name).0;
         let name_rect = chrome::pill(
@@ -423,13 +444,9 @@ impl ViewContext<'_> {
         x = name_rect.x + name_rect.w + gap;
 
         let files = self.files.iter().filter(|f| f.doc.path().is_some()).count();
-        let mut micro = dir;
-        if let Some((branch, _, _)) = self.branch() {
-            micro.push_str(" · ");
-            micro.push_str(&branch);
-        }
-        micro.push_str(" · ");
-        micro.push_str(&counts(self.panes.len(), files));
+        let branch = self.branch().map(|(branch, _, _)| branch);
+        let counts = counts(self.panes.len(), files);
+        let micro = micro_text(&dir, branch.as_deref(), &counts);
         let limit = if self.session.fps.is_some() {
             (right_limit).min(bar.x + bar.w - metrics::TITLE_FPS_OFFSET - gap)
         } else {
@@ -455,6 +472,7 @@ impl ViewContext<'_> {
         bar: Rect,
         active: bool,
         palette: &Palette,
+        endings: Endings,
     ) {
         let file = &self.files[self.panes[pane].file];
         let panel = palette.panel;
@@ -536,8 +554,7 @@ impl ViewContext<'_> {
         if !agent {
             let kind = path.and_then(file_kind).unwrap_or_else(|| "Text".into());
             parts.push(kind);
-            let b = &file.doc.buffer;
-            parts.push(endings_label(file.endings.unwrap_or_else(|| b.detect_endings())).into());
+            parts.push(endings_label(endings).into());
         }
         if !parts.is_empty() {
             let label = parts.join("   ·   ");
@@ -641,6 +658,7 @@ impl ViewContext<'_> {
         dirty: bool,
         theme_name: Option<&str>,
         palette: &Palette,
+        endings: Endings,
     ) {
         if !self.framed() {
             r.rect(bar, palette.panel);
@@ -736,9 +754,6 @@ impl ViewContext<'_> {
                 0.22,
             );
         }
-        let endings = file
-            .endings
-            .unwrap_or_else(|| file.doc.buffer.detect_endings());
         let kind = file
             .doc
             .path()
@@ -749,5 +764,36 @@ impl ViewContext<'_> {
             max_x = right_text(r, bar, pad, x, max_x, field, palette.ink2);
         }
         r.clip = saved;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn file_kind_sanitizes_unknown_extensions() {
+        let kind = file_kind(Path::new("a.e\x1b[31")).unwrap();
+        assert!(!kind.chars().any(char::is_control), "{kind:?}");
+        assert!(kind.contains('\u{fffd}'), "{kind:?}");
+        let long = file_kind(Path::new("a.\u{009b}\u{009b}\u{009b}\u{009b}")).unwrap();
+        assert!(long.len() <= 32, "{}", long.len());
+        assert!(!long.chars().any(char::is_control), "{long:?}");
+        assert_eq!(file_kind(Path::new("a.rs")).as_deref(), Some("Rust"));
+    }
+
+    #[test]
+    fn deck_title_labels_are_sanitized_and_bounded() {
+        let name = title_name(&format!("proj\x1b[31m\u{9b}{}", "x".repeat(1000)));
+        assert!(!name.chars().any(char::is_control), "{name:?}");
+        assert!(name.len() <= 259, "{}", name.len());
+        let micro = micro_text(
+            "/tmp/\x1b[31mdir",
+            Some(&format!("main\u{009b}{}", "b".repeat(1000))),
+            "1 PANEL · 0 FILES",
+        );
+        assert!(!micro.chars().any(char::is_control), "{micro:?}");
+        assert!(micro.len() <= 4099, "{}", micro.len());
+        assert!(micro.contains("1 PANEL · 0 FILES"));
     }
 }

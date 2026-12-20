@@ -4,8 +4,9 @@ use super::*;
 use crate::chrome;
 use crate::palette::Palette;
 use fiveed_render::{Rect, Renderer};
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::PathBuf;
+use std::sync::mpsc::{self, TryRecvError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// File name of the recent-projects state inside the user directory.
@@ -55,7 +56,20 @@ pub(super) struct Start {
     pub loaded: bool,
     pub(super) version: u64,
     commits_version: Option<u64>,
+    commits_rx: Option<mpsc::Receiver<Vec<Commit>>>,
+    commits_pending_version: Option<u64>,
+    /// Precomputed action-row chords, filled once per start-screen session.
+    action_chords: Option<[String; START_ACTIONS.len()]>,
 }
+
+/// The start screen's action rows.
+const START_ACTIONS: [(&str, Command); 5] = [
+    ("Open file", InteractiveOpenOrNew),
+    ("New file", InteractiveNew),
+    ("Switch buffer", InteractiveSwitchBuffer),
+    ("Git panel", GitOpen),
+    ("Command lister", CommandLister),
+];
 
 impl Start {
     fn clamp_selection(&mut self) {
@@ -141,13 +155,19 @@ pub(super) fn load_recents(user_directory: Option<&Path>) -> Vec<Recent> {
     let Some(path) = recents_path(user_directory) else {
         return vec![];
     };
-    let Ok(file) = std::fs::File::open(&path) else {
+    let Ok(file) = crate::themes::open_regular(
+        &path,
+        "Expected the recent-projects file to be a regular file",
+        false,
+    ) else {
         return vec![];
     };
     let mut bytes = Vec::new();
     let mut limited = file.take((RECENTS_MAX_BYTES + 1) as u64);
-    if limited.read_to_end(&mut bytes).is_err() {
-        return vec![];
+    match limited.read_to_end(&mut bytes) {
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => return vec![],
+        Err(_) => return vec![],
     }
     bytes.truncate(RECENTS_MAX_BYTES);
     parse_recents(&String::from_utf8_lossy(&bytes))
@@ -160,7 +180,15 @@ pub(super) fn save_recents(user_directory: Option<&Path>, recents: &[Recent]) {
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    let _ = std::fs::write(path, format_recents(recents));
+    let Ok(mut file) = crate::themes::open_regular(
+        &path,
+        "Expected the recent-projects file to be a regular file",
+        true,
+    ) else {
+        return;
+    };
+    let _ = file.set_len(0);
+    let _ = file.write_all(format_recents(recents).as_bytes());
 }
 
 /// The branch (or ref) label from git's `%D` decorations.
@@ -366,14 +394,77 @@ impl Editor {
     }
 
     /// Read the recents once and refresh the git log only when the recents
-    /// changed (never per frame).
+    /// changed. In the real editor the git calls run on a background thread and
+    /// are polled non-blockingly from here; unit tests keep the synchronous
+    /// path so their expectations stay deterministic.
     pub(super) fn prepare_start(&mut self) {
         self.ensure_recents();
-        if self.start.commits_version == Some(self.start.version) {
+        if self.start.action_chords.is_none() {
+            let chords = START_ACTIONS.map(|(_, cmd)| {
+                self.bindings
+                    .key_for("keys_file", cmd)
+                    .map(|(key, mods)| chord_label(&key, mods))
+                    .unwrap_or_default()
+            });
+            self.start.action_chords = Some(chords);
+        }
+        #[cfg(test)]
+        {
+            if self.start.commits_version == Some(self.start.version) {
+                return;
+            }
+            self.start.commits = collect_commits(&self.start.recents, unix_now());
+            self.start.commits_version = Some(self.start.version);
+        }
+        #[cfg(not(test))]
+        self.poll_start_commits();
+    }
+
+    /// Poll the background commit collector and start a new one when the
+    /// recents version changed. Never blocks the draw loop; stale results from
+    /// an older version are discarded.
+    pub(super) fn poll_start_commits(&mut self) {
+        let polled = self.start.commits_rx.as_ref().map(mpsc::Receiver::try_recv);
+        match polled {
+            Some(Ok(commits)) => {
+                let version = self.start.commits_pending_version.take();
+                self.start.commits_rx = None;
+                if version == Some(self.start.version) {
+                    self.start.commits = commits;
+                    self.start.commits_version = Some(self.start.version);
+                }
+            }
+            Some(Err(TryRecvError::Empty)) => {}
+            Some(Err(TryRecvError::Disconnected)) => {
+                let version = self.start.commits_pending_version.take();
+                self.start.commits_rx = None;
+                if version == Some(self.start.version) {
+                    self.start.commits.clear();
+                    self.start.commits_version = Some(self.start.version);
+                }
+            }
+            None => {}
+        }
+        if self.start.commits_version == Some(self.start.version)
+            || self.start.commits_pending_version == Some(self.start.version)
+        {
             return;
         }
-        self.start.commits = collect_commits(&self.start.recents, unix_now());
-        self.start.commits_version = Some(self.start.version);
+        let recents = self.start.recents.clone();
+        let now = unix_now();
+        let (tx, rx) = mpsc::channel();
+        let spawned = std::thread::Builder::new()
+            .name("start-commits".into())
+            .spawn(move || {
+                let commits = collect_commits(&recents, now);
+                let _ = tx.send(commits);
+            });
+        if spawned.is_ok() {
+            self.start.commits_rx = Some(rx);
+            self.start.commits_pending_version = Some(self.start.version);
+        } else {
+            self.start.commits_version = Some(self.start.version);
+        }
     }
 }
 
@@ -408,11 +499,11 @@ pub(super) fn chord_label(key: &str, mods: u8) -> String {
             "PageDown" => "PgDn".into(),
             "Delete" => "Del".into(),
             "Backspace" => "Bksp".into(),
-            other => other.to_uppercase(),
+            other => clean_limited(other, 64).to_uppercase(),
         },
     };
-    parts.push(name);
-    parts.join(" ")
+    parts.push(clean_limited(&name, 128));
+    clean_limited(&parts.join(" "), 160)
 }
 
 fn row_height(r: &Renderer) -> i32 {
@@ -442,10 +533,16 @@ fn section_header(
     line_y + 9
 }
 
+/// The theme name shown in the start status strip, sanitized and bounded.
+fn theme_label(theme_name: &str) -> String {
+    clean_limited(theme_name, 256)
+}
+
 fn draw_status(r: &mut Renderer, bar: Rect, theme_name: &str, palette: &Palette) {
     if bar.h <= 0 {
         return;
     }
+    let theme_name = theme_label(theme_name);
     r.rect(bar, palette.bar);
     r.rect(Rect::new(bar.x, bar.y, bar.w, 1), palette.margin);
     let inner = Rect::new(bar.x, bar.y + 1, bar.w, (bar.h - 1).max(0));
@@ -458,12 +555,12 @@ fn draw_status(r: &mut Renderer, bar: Rect, theme_name: &str, palette: &Palette)
     r.text(tag.x + tag.w + 10, msg_y, "no project open", color, true);
     let label = "THEME: ";
     let label_w = r.measure(label, true);
-    let name_w = r.measure(theme_name, false);
+    let name_w = r.measure(&theme_name, false);
     let x = bar.x + bar.w - 12 - label_w - name_w;
     if x > tag.x + tag.w + 60 {
         r.text(x, msg_y, label, palette.comment, true);
         let code_y = inner.y + (inner.h - r.height) / 2;
-        r.text(x + label_w, code_y, theme_name, palette.ink2, false);
+        r.text(x + label_w, code_y, &theme_name, palette.ink2, false);
     }
 }
 
@@ -510,7 +607,7 @@ fn draw_projects(r: &mut Renderer, ctx: &ViewContext, region: Rect, palette: &Pa
     }
     let selected = ctx.start.selected.min(recents.len() - 1);
     let offset = selected.saturating_sub(rows_fit - 1);
-    let home = std::env::var("HOME").ok();
+    let home = crate::deck::home();
     let now = unix_now();
     for (index, recent) in recents.iter().enumerate().skip(offset).take(rows_fit) {
         let row_y = body_y + (index - offset) as i32 * row_h;
@@ -537,7 +634,7 @@ fn draw_projects(r: &mut Renderer, ctx: &ViewContext, region: Rect, palette: &Pa
         let y_code = row.y + (row.h - code_h) / 2;
         if path_w > 8 {
             let shown = clean_limited(
-                &crate::deck::tilde(&recent.path.to_string_lossy(), home.as_deref()),
+                &crate::deck::tilde(&recent.path.to_string_lossy(), home),
                 2048,
             );
             let shown = chrome::fit_text(r, &shown, path_w, false);
@@ -551,25 +648,25 @@ fn draw_actions(r: &mut Renderer, ctx: &ViewContext, region: Rect, palette: &Pal
     let body_y = section_header(r, region, "Actions", "no project open", palette);
     let ui_h = r.ui_height();
     let row_h = row_height(r);
-    let actions: [(&str, Command); 5] = [
-        ("Open file", InteractiveOpenOrNew),
-        ("New file", InteractiveNew),
-        ("Switch buffer", InteractiveSwitchBuffer),
-        ("Git panel", GitOpen),
-        ("Command lister", CommandLister),
-    ];
     let bottom = region.y + region.h + 4;
-    for (i, (label, cmd)) in actions.iter().enumerate() {
+    for (i, (label, cmd)) in START_ACTIONS.iter().enumerate() {
         let row_y = body_y + i as i32 * row_h;
         if row_y + row_h > bottom {
             break;
         }
         let row = Rect::new(region.x, row_y, region.w, (row_h - 2).max(12));
-        let chord = ctx
-            .bindings
-            .key_for("keys_file", *cmd)
-            .map(|(key, mods)| chord_label(&key, mods))
-            .unwrap_or_default();
+        let fallback;
+        let chord: &str = match ctx.start.action_chords.as_ref() {
+            Some(chords) => chords[i].as_str(),
+            None => {
+                fallback = ctx
+                    .bindings
+                    .key_for("keys_file", *cmd)
+                    .map(|(key, mods)| chord_label(&key, mods))
+                    .unwrap_or_default();
+                &fallback
+            }
+        };
         let tokens: Vec<&str> = chord.split(' ').filter(|t| !t.is_empty()).collect();
         let chord_w = tokens
             .iter()
@@ -768,4 +865,112 @@ pub(super) fn draw(ctx: &ViewContext, r: &mut Renderer, area: Rect, palette: &Pa
         draw_commits(r, ctx, region, palette);
     }
     r.clip = saved;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_editor() -> Editor {
+        let cfg = Config::parse(include_str!("../../../ship_files/bindings.5ed")).unwrap();
+        let (bindings, errors) = Bindings::load(&cfg);
+        assert!(errors.is_empty());
+        Editor::new(&Config::default(), bindings, Config::default(), "")
+    }
+
+    #[test]
+    fn recents_fifo_and_symlink_are_refused_without_blocking() {
+        use std::sync::mpsc as std_mpsc;
+        let dir = tempfile::tempdir().unwrap();
+        let user = dir.path().join("user");
+        std::fs::create_dir_all(&user).unwrap();
+        let path = user.join(RECENTS_FILE);
+        let mkfifo = |path: &Path| {
+            std::process::Command::new("mkfifo")
+                .arg(path)
+                .status()
+                .is_ok_and(|s| s.success())
+        };
+        if mkfifo(&path) {
+            let (tx, rx) = std_mpsc::channel();
+            let dir = user.clone();
+            std::thread::spawn(move || {
+                let _ = tx.send(load_recents(Some(&dir)).is_empty());
+            });
+            assert_eq!(
+                rx.recv_timeout(Duration::from_secs(2)),
+                Ok(true),
+                "a FIFO recents file must not block loading"
+            );
+            // Saving to a FIFO must not block either.
+            let (tx, rx) = std_mpsc::channel();
+            let dir = user.clone();
+            std::thread::spawn(move || {
+                save_recents(Some(&dir), &[]);
+                let _ = tx.send(true);
+            });
+            assert_eq!(
+                rx.recv_timeout(Duration::from_secs(2)),
+                Ok(true),
+                "a FIFO recents file must not block saving"
+            );
+            std::fs::remove_file(&path).unwrap();
+        }
+        // Ordinary files round-trip, and symlinks are refused.
+        std::fs::write(&path, "/a/one\t10\n").unwrap();
+        assert_eq!(load_recents(Some(&user)).len(), 1);
+        let real = dir.path().join("real.txt");
+        std::fs::write(&real, "/a/two\t20\n").unwrap();
+        std::fs::remove_file(&path).unwrap();
+        std::os::unix::fs::symlink(&real, &path).unwrap();
+        assert!(load_recents(Some(&user)).is_empty());
+    }
+
+    #[test]
+    fn chord_and_theme_labels_drop_controls_and_are_bounded() {
+        let chord = chord_label("Bad\x1b[31m\n\u{9b}Key", fiveed_config::CONTROL);
+        assert!(!chord.chars().any(char::is_control), "{chord:?}");
+        let long = chord_label(&"k".repeat(5000), 0);
+        assert!(long.len() <= 160, "{}", long.len());
+        let theme = theme_label(&format!("theme\x1b[31m\u{9b}{}", "x".repeat(1000)));
+        assert!(!theme.chars().any(char::is_control), "{theme:?}");
+        assert!(theme.len() <= 259, "{}", theme.len());
+    }
+
+    #[test]
+    fn background_commit_poll_is_non_blocking_and_discards_stale_results() {
+        let mut e = test_editor();
+        e.start.loaded = true;
+        e.start.version = 1;
+        e.start.commits = vec![Commit {
+            summary: "previous".into(),
+            ..Default::default()
+        }];
+        let (tx, rx) = mpsc::channel();
+        e.start.commits_rx = Some(rx);
+        e.start.commits_pending_version = Some(1);
+        tx.send(vec![Commit {
+            summary: "stale".into(),
+            ..Default::default()
+        }])
+        .unwrap();
+        e.start.version = 2;
+        e.poll_start_commits();
+        assert_eq!(
+            e.start.commits.first().map(|c| c.summary.as_str()),
+            Some("previous"),
+            "a result from an older recents version is discarded"
+        );
+        assert_eq!(e.start.commits_version, None);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while e.start.commits_version != Some(2) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+            e.poll_start_commits();
+        }
+        assert_eq!(e.start.commits_version, Some(2));
+        assert!(e.start.commits.is_empty());
+        e.poll_start_commits();
+        assert!(e.start.commits_rx.is_none());
+        assert_eq!(e.start.commits_version, Some(2));
+    }
 }
