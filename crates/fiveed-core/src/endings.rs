@@ -1,4 +1,4 @@
-use super::{Buffer, EditGroup, Operation, View, line_starts};
+use super::{Buffer, EditGroup, Operation, View};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Endings {
@@ -8,16 +8,39 @@ pub enum Endings {
 }
 impl Endings {
     pub fn detect(data: &[u8]) -> Self {
-        let data = &data[..data.len().min(8192)];
+        let limit = data.len().min(8192);
+        Self::detect_parts(&[&data[..limit]])
+    }
+    /// Detect from one or two contiguous segments without joining them.
+    /// Only the first 8192 bytes across the segments are examined.
+    pub(super) fn detect_parts(parts: &[&[u8]]) -> Self {
+        const LIMIT: usize = 8192;
         let mut balance = 0;
-        for (i, &c) in data.iter().enumerate() {
-            match c {
-                0 => return Self::Binary,
-                b'\r' if data.get(i + 1) != Some(&b'\n') => return Self::Binary,
-                b'\r' => balance += 2,
-                b'\n' => balance -= 1,
-                _ => (),
+        let mut seen = 0;
+        let mut pending_cr = false;
+        'parts: for part in parts {
+            for &c in *part {
+                if seen >= LIMIT {
+                    break 'parts;
+                }
+                seen += 1;
+                if pending_cr {
+                    if c != b'\n' {
+                        return Self::Binary;
+                    }
+                    balance += 2;
+                    pending_cr = false;
+                }
+                match c {
+                    0 => return Self::Binary,
+                    b'\r' => pending_cr = true,
+                    b'\n' => balance -= 1,
+                    _ => (),
+                }
             }
+        }
+        if pending_cr {
+            return Self::Binary;
         }
         if balance > 0 { Self::Crlf } else { Self::Lf }
     }
@@ -28,7 +51,13 @@ impl Endings {
 
 impl Buffer {
     pub fn detect_endings(&self) -> Endings {
-        Endings::detect(&self.slice(0..self.len().min(8192)))
+        let limit = self.len().min(8192);
+        let left = limit.min(self.gap.start);
+        let right = limit - left;
+        Endings::detect_parts(&[
+            &self.storage[..left],
+            &self.storage[self.gap.end..self.gap.end + right],
+        ])
     }
 
     /// Record only the offsets of carriage returns. Applying one ordinary
@@ -86,8 +115,7 @@ impl Buffer {
             anchor.set(translate(anchor.get()));
             true
         });
-        self.starts.truncate(1);
-        self.starts.extend(line_starts(&data));
+        self.starts = super::Starts::from_bytes(&data);
         self.gap = data.len()..data.len();
         self.storage = data;
     }
