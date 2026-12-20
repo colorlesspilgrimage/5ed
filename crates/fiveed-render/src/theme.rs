@@ -52,6 +52,10 @@ pub(super) struct Post {
     target: gl::Framebuffer,
     frame: gl::Texture,
     size: (i32, i32),
+    // Uniform locations, queried once at creation instead of every frame.
+    frame_loc: Option<gl::UniformLocation>,
+    time_loc: Option<gl::UniformLocation>,
+    size_loc: Option<gl::UniformLocation>,
 }
 impl Post {
     fn create(gl: &gl::Context, src: &str) -> Result<Self, String> {
@@ -80,12 +84,18 @@ impl Post {
                 gl.tex_parameter_i32(gl::TEXTURE_2D, attr, value as i32)
             }
             gl.bind_texture(gl::TEXTURE_2D, None);
+            let frame_loc = gl.get_uniform_location(program, "frame");
+            let time_loc = gl.get_uniform_location(program, "time");
+            let size_loc = gl.get_uniform_location(program, "size");
             Ok(Self {
                 program,
                 empty,
                 target,
                 frame,
                 size: (0, 0),
+                frame_loc,
+                time_loc,
+                size_loc,
             })
         }
     }
@@ -137,11 +147,10 @@ impl Post {
             gl.disable(gl::BLEND);
             gl.use_program(Some(self.program));
             gl.bind_texture(gl::TEXTURE_2D, Some(self.frame));
-            let uniform = |name| gl.get_uniform_location(self.program, name);
-            gl.uniform_1_i32(uniform("frame").as_ref(), 0);
-            gl.uniform_1_f32(uniform("time").as_ref(), seconds);
+            gl.uniform_1_i32(self.frame_loc.as_ref(), 0);
+            gl.uniform_1_f32(self.time_loc.as_ref(), seconds);
             gl.uniform_2_f32(
-                uniform("size").as_ref(),
+                self.size_loc.as_ref(),
                 self.size.0 as f32,
                 self.size.1 as f32,
             );
@@ -203,8 +212,8 @@ impl Renderer {
         unsafe {
             self.gl.viewport(0, 0, pw, ph);
             self.gl.use_program(Some(self.program));
-            let screen = self.gl.get_uniform_location(self.program, "screen");
-            self.gl.uniform_2_f32(screen.as_ref(), pw as f32, ph as f32);
+            self.gl
+                .uniform_2_f32(self.base_uniforms.screen.as_ref(), pw as f32, ph as f32);
         }
     }
 }

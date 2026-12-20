@@ -3,7 +3,10 @@
 mod theme;
 use freetype::{Face, Library, face::LoadFlag};
 use glow::{self as gl, HasContext};
-use std::{collections::HashMap, path::Path};
+use std::{
+    collections::{HashMap, HashSet},
+    path::Path,
+};
 
 const SIZE: i32 = 2048;
 /// Largest surface the renderer will allocate a post-pass target for.
@@ -17,6 +20,22 @@ fn glyph_fits(w: i32, h: i32, pitch: i32, gray: bool, len: usize) -> bool {
         return false;
     }
     true
+}
+/// Where a `w` x `h` glyph goes on the atlas, and the pen for the next glyph.
+/// `pen` is [x, y, row height so far]. Returns `None` when the glyph does not
+/// fit on the current atlas: the caller flushes and clears the atlas, then
+/// retries once, and a second `None` means the glyph can never fit.
+fn place_glyph(pen: [i32; 3], w: i32, h: i32) -> Option<([i32; 2], [i32; 3])> {
+    let [mut x, mut y, mut row] = pen;
+    if x + w >= SIZE {
+        x = 0;
+        y += row;
+        row = 0;
+    }
+    if y + h >= SIZE {
+        return None;
+    }
+    Some(([x, y], [x + w + 1, y, row.max(h + 1)]))
 }
 fn clamp_surface(w: i32, h: i32) -> (i32, i32) {
     (w.clamp(0, MAX_SURFACE), h.clamp(0, MAX_SURFACE))
@@ -120,6 +139,8 @@ pub struct Renderer {
     vbo: gl::Buffer,
     atlas: gl::Texture,
     glyphs: HashMap<(usize, u32, char), Glyph>,
+    /// Characters that have no glyph, so each is looked up in FreeType once.
+    misses: HashSet<(usize, u32, char)>,
     ascii: Vec<[Option<Glyph>; 128]>,
     clip_edges: Option<(Rect, [i32; 4])>,
     pen: [i32; 3],
@@ -192,6 +213,7 @@ impl Renderer {
                 vbo,
                 atlas,
                 glyphs: HashMap::new(),
+                misses: HashSet::new(),
                 ascii: (0..face_count)
                     .map(|_| std::array::from_fn(|_| None))
                     .collect(),
@@ -250,6 +272,7 @@ impl Renderer {
             Ok((cell, height)) => {
                 (self.cell, self.height) = (cell, height);
                 self.ascii[0] = std::array::from_fn(|_| None);
+                self.misses.clear();
             }
             Err(e) => {
                 let _ = self.fonts[0].resize(old, self.scale);
@@ -335,6 +358,7 @@ impl Renderer {
     }
     fn clear_glyphs(&mut self) {
         self.glyphs.clear();
+        self.misses.clear();
         for table in &mut self.ascii {
             *table = std::array::from_fn(|_| None);
         }
@@ -353,38 +377,53 @@ impl Renderer {
             return Some(g);
         }
         let key = (index, if index == 0 { self.fonts[0].size } else { 0 }, c);
+        if self.misses.contains(&key) {
+            return None;
+        }
         if let Some(g) = self.glyphs.get(&key) {
             return Some(*g);
         }
         let font = &self.fonts[index].face;
-        font.load_char(c as usize, LoadFlag::RENDER | LoadFlag::NO_HINTING)
-            .ok()?;
+        if font
+            .load_char(c as usize, LoadFlag::RENDER | LoadFlag::NO_HINTING)
+            .is_err()
+        {
+            self.misses.insert(key);
+            return None;
+        }
         let slot = font.glyph();
         let bitmap = slot.bitmap();
         let (w, h) = (bitmap.width(), bitmap.rows());
+        let bearing = [slot.bitmap_left(), slot.bitmap_top()];
+        let advance = ((slot.advance().x + 32) / 64) as i32;
         // Only 8-bit coverage can be copied as R8. A one pixel wide mono or
         // LCD bitmap could otherwise pass the pitch check with other data.
         let gray = matches!(bitmap.pixel_mode(), Ok(freetype::bitmap::PixelMode::Gray));
         let bytes = bitmap.buffer();
         if !glyph_fits(w, h, bitmap.pitch(), gray, bytes.len()) {
+            self.misses.insert(key);
             return None;
         }
-        let [mut x, mut y, mut row] = self.pen;
-        if x + w >= SIZE {
-            x = 0;
-            y += row;
-            row = 0
-        }
-        if y + h >= SIZE {
+        // A glyph that no longer fits on the current atlas gets one retry on a
+        // freshly cleared atlas; a glyph that still cannot fit (for example one
+        // as wide or tall as the atlas itself) is rejected instead of recursing
+        // forever. Remember that failure so a hostile font cannot force an
+        // atlas flush on every frame.
+        let mut placed = place_glyph(self.pen, w, h);
+        if placed.is_none() {
             self.flush();
             self.clear_glyphs();
-            return self.glyph(index, c);
+            placed = place_glyph(self.pen, w, h);
         }
+        let Some(([x, y], next_pen)) = placed else {
+            self.misses.insert(key);
+            return None;
+        };
         let glyph = Glyph {
             uv: [x, y],
-            bearing: [slot.bitmap_left(), slot.bitmap_top()],
+            bearing,
             size: [w, h],
-            advance: ((slot.advance().x + 32) / 64) as i32,
+            advance,
         };
         if w * h > 0 {
             // SAFETY: 8-bit gray, so one byte per pixel; the pitch equals the
@@ -410,7 +449,7 @@ impl Renderer {
                 )
             }
         }
-        self.pen = [x + w + 1, y, row.max(h + 1)];
+        self.pen = next_pen;
         if (c as usize) < 128 && index < self.ascii.len() {
             self.ascii[index][c as usize] = Some(glyph);
         } else {
@@ -570,6 +609,17 @@ impl Renderer {
         let [a, red, gr, bl] = color.to_be_bytes().map(|v| v as f32 / 255.);
         let color = [red, gr, bl, a];
         // Proportional faces advance by whole physical pixels from the start.
+        // A missing glyph still advances the pen: the code face takes one cell
+        // per character, and proportional faces fall back to the space advance
+        // (or the 'M' cell width when even that glyph is absent). This keeps
+        // long runs of missing glyphs from re-scanning the same offset forever
+        // and bounds each line to its visible cells.
+        let fallback = if index == 0 {
+            self.cell
+        } else {
+            self.glyph(index, ' ')
+                .map_or(self.fonts[index].cell, |g| g.advance)
+        };
         let mut advance = 0;
         let mut column = 0;
         for c in text.chars() {
@@ -584,8 +634,10 @@ impl Renderer {
             if let Some(g) = self.glyph(index, c) {
                 self.push_glyph(pen + g.bearing[0], baseline - g.bearing[1], g, color, clip);
                 advance += g.advance;
-                column += 1;
+            } else {
+                advance += fallback;
             }
+            column += 1;
         }
         if index == 0 {
             x + column * self.cell
@@ -731,7 +783,7 @@ impl Drop for Renderer {
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_SURFACE, SIZE, clamp_surface, glyph_fits};
+    use super::{MAX_SURFACE, SIZE, clamp_surface, glyph_fits, place_glyph};
 
     #[test]
     fn glyph_upload_bounds_checks_pixels_pitch_mode_and_length() {
@@ -749,5 +801,28 @@ mod tests {
     fn surface_dimensions_are_clamped() {
         assert_eq!(clamp_surface(100, 200), (100, 200));
         assert_eq!(clamp_surface(-5, i32::MAX), (0, MAX_SURFACE));
+    }
+
+    #[test]
+    fn glyph_placement_rejects_a_glyph_that_cannot_fit_even_after_a_reset() {
+        // A glyph as wide and tall as the atlas passes the per-bitmap bounds
+        // check (`w,h < SIZE`) but only fits at [0, 0], which the pen never
+        // visits. Placement must reject it rather than reset and recurse.
+        assert!(glyph_fits(
+            SIZE - 1,
+            SIZE - 1,
+            SIZE - 1,
+            true,
+            ((SIZE - 1) * (SIZE - 1)) as usize
+        ));
+        assert!(place_glyph([1, 0, 1], SIZE - 1, SIZE - 1).is_none());
+        // A normal glyph still places on the fresh pen, matching the old code.
+        let (uv, pen) = place_glyph([1, 0, 1], 8, 12).unwrap();
+        assert_eq!(uv, [1, 0]);
+        assert_eq!(pen, [10, 0, 13]);
+        // A glyph that only wraps horizontally starts a fresh row of height h + 1.
+        let (uv, pen) = place_glyph([SIZE - 1, 0, 40], 8, 12).unwrap();
+        assert_eq!(uv, [0, 40]);
+        assert_eq!(pen, [9, 40, 13]);
     }
 }
