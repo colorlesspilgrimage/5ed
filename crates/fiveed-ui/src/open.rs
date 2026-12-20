@@ -124,6 +124,22 @@ impl Open {
 
 /// Bounds for one directory listing; far beyond any normal folder.
 const MAX_LIST_ENTRIES: usize = 50_000;
+/// Bound on the open lister's path field (bytes); ordinary paths are far shorter.
+const MAX_OPEN_INPUT: usize = 8192;
+
+/// Append `text` to `input` with control characters dropped and the total
+/// length kept within `MAX_OPEN_INPUT` bytes (on a character boundary).
+fn append_open_input(input: &mut String, text: &str) {
+    for c in text.chars() {
+        if c.is_control() {
+            continue;
+        }
+        if input.len() + c.len_utf8() > MAX_OPEN_INPUT {
+            break;
+        }
+        input.push(c);
+    }
+}
 
 /// The entries of `dir` without `.` and `..`: folders first, then files, each with the visible
 /// names before the hidden ones. A link counts as what it points to. An unreadable directory is
@@ -375,7 +391,7 @@ impl Editor {
         if text.starts_with('/') {
             o.input.clear()
         }
-        o.input.extend(text.chars().filter(|c| !c.is_control()));
+        append_open_input(&mut o.input, text);
         if text.starts_with('/') {
             let dir = self.listed(&o.input);
             if dir.is_dir() {
@@ -394,7 +410,7 @@ impl Editor {
         }
         for c in text.chars() {
             if c != '/' {
-                if !c.is_control() {
+                if !c.is_control() && o.input.len() + c.len_utf8() <= MAX_OPEN_INPUT {
                     o.input.push(c)
                 }
                 continue;
@@ -438,5 +454,23 @@ mod tests {
         }
         assert_eq!(list_limited(root.path(), 5).len(), 5);
         assert_eq!(list_limited(root.path(), MAX_LIST_ENTRIES).len(), 12);
+    }
+
+    #[test]
+    fn pasted_paths_are_capped_and_strip_controls() {
+        let mut input = String::from("/work/");
+        append_open_input(&mut input, "src/\x1b[31m\u{9b}main\x07.rs");
+        assert_eq!(input, "/work/src/[31mmain.rs");
+        let mut input = String::new();
+        append_open_input(&mut input, &format!("/{}", "é".repeat(10_000)));
+        assert!(input.len() <= MAX_OPEN_INPUT, "{}", input.len());
+        assert!(input.len() >= MAX_OPEN_INPUT - 2);
+        assert!(std::str::from_utf8(input.as_bytes()).is_ok());
+        let mut o = Open::start(InteractiveOpen, Path::new("/work"));
+        let editor_input = o.input.clone();
+        assert_eq!(editor_input, "/work/");
+        o.input.clear();
+        append_open_input(&mut o.input, "plain.txt");
+        assert_eq!(o.input, "plain.txt");
     }
 }

@@ -14,6 +14,9 @@ const BODY_PAD_X: i32 = 14;
 const FLAG_GAP: i32 = 6;
 const KEYCAP_GAP: i32 = 6;
 const HIGHLIGHT_RADIUS: i32 = 4;
+/// Upper bound on rendered build output rows in one frame; the card height is
+/// already bounded, but the deck path must not depend on that alone.
+const MAX_OUTPUT_ROWS: usize = 512;
 
 pub(super) fn draw(
     ctx: &ViewContext,
@@ -150,24 +153,33 @@ fn draw_verdict(ctx: &ViewContext, r: &mut Renderer, card: Rect, palette: &Palet
     r.rect(rule, chrome::alpha(color, 0.55));
 }
 
+fn output_rows(card: Rect, line_h: i32) -> usize {
+    (((card.h - VERDICT_H - BODY_PAD_TOP) / line_h.max(1)).max(1) as usize).min(MAX_OUTPUT_ROWS)
+}
+
+/// One build-output row as drawn by the deck panel: control characters removed
+/// and the line clipped to 4 KiB, matching the non-deck display path.
+fn output_line(b: &fiveed_core::Buffer, row: usize) -> String {
+    display_line(b, row)
+}
+
 fn draw_output(ctx: &ViewContext, r: &mut Renderer, id: FileId, card: Rect, palette: &Palette) {
     let file = &ctx.files[id];
     let b = &file.doc.buffer;
     let body_y = card.y + VERDICT_H + BODY_PAD_TOP;
-    let rows = ((card.h - VERDICT_H - BODY_PAD_TOP) / r.height).max(1) as usize;
+    let rows = output_rows(card, r.height);
     let end = b.line_count() - usize::from(b.byte(b.len().saturating_sub(1)) == Some(b'\n'));
     let selected = file.list.selected_row();
     let x = card.x + BODY_PAD_X;
     let right = card.x + card.w - BODY_PAD_X;
     for (i, row) in (end.saturating_sub(rows)..end).enumerate() {
-        let bytes = b.slice(b.line(row));
-        let text = String::from_utf8_lossy(&bytes);
+        let text = output_line(b, row);
         draw_line(
             r,
             x,
             body_y + i as i32 * r.height,
             right,
-            text.as_ref(),
+            &text,
             selected == Some(row),
             palette,
         );
@@ -398,5 +410,29 @@ mod tests {
         assert!(!is_dim("slug.cpp:12:46: error: bad", true));
         assert!(!is_dim("   12 | context", false));
         assert!(!is_dim("make: *** [build/x] Error 1", true));
+    }
+
+    #[test]
+    fn deck_output_lines_are_sanitized_and_capped() {
+        let buf =
+            fiveed_core::Buffer::new(b"ok \x1b[31mred\x07 \xc2\x9b31m \xe2\x80\xa8end\n".to_vec());
+        let line = output_line(&buf, 0);
+        assert!(!line.chars().any(char::is_control), "{line:?}");
+        assert!(line.contains("[31mred"), "{line:?}");
+        assert!(line.contains('\u{fffd}'), "{line:?}");
+        let long = fiveed_core::Buffer::new("x".repeat(10_000).into_bytes());
+        let shown = output_line(&long, 0);
+        assert!(shown.len() <= 4096, "{}", shown.len());
+        assert!(!shown.chars().any(char::is_control));
+    }
+
+    #[test]
+    fn deck_output_row_count_is_bounded() {
+        assert_eq!(
+            output_rows(Rect::new(0, 0, 100, 1_000_000), 10),
+            MAX_OUTPUT_ROWS
+        );
+        assert_eq!(output_rows(Rect::new(0, 0, 100, 1), 10), 1);
+        assert!(output_rows(Rect::new(0, 0, 100, 120), 20) <= MAX_OUTPUT_ROWS);
     }
 }

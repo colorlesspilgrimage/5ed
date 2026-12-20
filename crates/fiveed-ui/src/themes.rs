@@ -1,7 +1,11 @@
 use super::*;
 use fiveed_render::Renderer;
 use std::io::Read;
-use std::{collections::BTreeMap, fs, os::unix::fs::MetadataExt, path::PathBuf, time::Duration};
+use std::os::unix::fs::OpenOptionsExt;
+use std::{
+    cell::RefCell, collections::BTreeMap, fs, os::unix::fs::MetadataExt, path::PathBuf,
+    time::Duration,
+};
 
 type Stamp = Option<(u64, i64, i64, u64)>;
 /// A theme file is a whole config; beyond these limits it is malformed input.
@@ -9,6 +13,35 @@ const MAX_THEME_BYTES: u64 = 4 << 20;
 const MAX_THEME_SETTINGS: usize = 4096;
 /// A hot directory with this many `.5ed` files is not a themes folder.
 const MAX_THEME_FILES: usize = 512;
+
+#[cfg(target_os = "linux")]
+const O_NONBLOCK: i32 = 0o4000;
+#[cfg(target_os = "linux")]
+const O_NOFOLLOW: i32 = 0o400000;
+#[cfg(target_os = "macos")]
+const O_NONBLOCK: i32 = 0x0004;
+#[cfg(target_os = "macos")]
+const O_NOFOLLOW: i32 = 0x0100;
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+const O_NONBLOCK: i32 = 0;
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+const O_NOFOLLOW: i32 = 0;
+
+/// Open `path` without blocking on a FIFO and without following a symlink,
+/// then require the opened handle itself to be a regular file. `expected` is
+/// the error message returned for anything else.
+pub(crate) fn open_regular(path: &Path, expected: &str, write: bool) -> io::Result<fs::File> {
+    let file = fs::OpenOptions::new()
+        .read(!write)
+        .write(write)
+        .create(write)
+        .custom_flags(O_NONBLOCK | O_NOFOLLOW)
+        .open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::other(expected));
+    }
+    Ok(file)
+}
 fn sources(path: &Path) -> [PathBuf; 3] {
     let root = path.with_extension("");
     [
@@ -24,18 +57,18 @@ fn stamps(path: &Path) -> [Stamp; 3] {
     })
 }
 fn read(path: &Path) -> io::Result<String> {
-    let file = fs::File::open(path)?;
-    if !file.metadata()?.is_file() {
-        return Err(io::Error::other(
-            "Expected a regular theme file under 4 MiB",
-        ));
-    }
+    let expected = "Expected a regular theme file under 4 MiB";
+    let file = open_regular(path, expected, false)?;
     let mut bytes = Vec::new();
-    file.take(MAX_THEME_BYTES + 1).read_to_end(&mut bytes)?;
+    match file.take(MAX_THEME_BYTES + 1).read_to_end(&mut bytes) {
+        Ok(_) => {}
+        Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+            return Err(io::Error::other(expected));
+        }
+        Err(e) => return Err(e),
+    }
     if bytes.len() as u64 > MAX_THEME_BYTES {
-        return Err(io::Error::other(
-            "Expected a regular theme file under 4 MiB",
-        ));
+        return Err(io::Error::other(expected));
     }
     String::from_utf8(bytes).map_err(|_| io::Error::other("Theme file is not UTF-8"))
 }
@@ -85,6 +118,9 @@ pub(super) struct Themes {
     animated: bool,
     /// The resolved palette of `theme`, rebuilt when a theme activates.
     pub palette: Option<crate::palette::Palette>,
+    /// Resolved palettes of loaded entries, keyed by entry name. Invalidated
+    /// whenever an entry is replaced or the entries are cleared.
+    palettes: RefCell<BTreeMap<String, crate::palette::Palette>>,
 }
 impl Themes {
     pub fn choices<'a>(
@@ -96,11 +132,20 @@ impl Themes {
             .iter()
             .filter(move |(name, _)| name.to_lowercase().contains(&filter))
     }
+    fn cached_palette(&self, name: &str, cfg: &Config) -> crate::palette::Palette {
+        if let Some(p) = self.palettes.borrow().get(name) {
+            return p.clone();
+        }
+        let p = crate::palette::Palette::resolve(cfg);
+        self.palettes
+            .borrow_mut()
+            .insert(name.to_owned(), p.clone());
+        p
+    }
     /// The resolved palette of a loaded theme, by entry name (`theme-navy`).
     pub(super) fn palette_for(&self, name: &str) -> Option<crate::palette::Palette> {
-        self.entries
-            .get(name)
-            .map(|(_, cfg)| crate::palette::Palette::resolve(cfg))
+        let (_, cfg) = self.entries.get(name)?;
+        Some(self.cached_palette(name, cfg))
     }
 }
 impl Editor {
@@ -167,7 +212,10 @@ impl Editor {
         self.themes.shaders = Some(shaders);
         self.themes.watched = Some((path.clone(), stamps(&path)));
         self.themes.current = name.clone();
-        self.themes.entries.insert(name, (path, cfg.clone()));
+        self.themes
+            .entries
+            .insert(name.clone(), (path, cfg.clone()));
+        self.themes.palettes.borrow_mut().remove(&name);
         self.themes.palette = Some(crate::palette::Palette::resolve(&cfg));
         self.theme = cfg;
     }
@@ -218,7 +266,7 @@ impl Editor {
         self.themes
             .choices(filter)
             .map(|(name, (_, theme))| {
-                let p = crate::palette::Palette::resolve(theme);
+                let p = self.themes.cached_palette(name, theme);
                 Choice {
                     text: name.clone(),
                     swatches: vec![
@@ -271,6 +319,7 @@ impl Editor {
             command::ThemeAction::HotDirectory => self.folder(&self.build.directory.clone()),
             command::ThemeAction::Clear => {
                 self.themes.entries.clear();
+                self.themes.palettes.borrow_mut().clear();
                 self.themes.watched = None
             }
             command::ThemeAction::CurrentBuffer => {
@@ -318,5 +367,79 @@ mod tests {
             std::fs::write(folder.join(format!("t{i}.5ed")), "defcolor_back = 1;").unwrap();
         }
         assert_eq!(theme_files(&folder).len(), MAX_THEME_FILES);
+    }
+
+    #[test]
+    fn fifo_theme_files_and_shaders_fail_without_blocking() {
+        use std::sync::mpsc;
+        let dir = tempfile::tempdir().unwrap();
+        let fifo = dir.path().join("theme-pipe.5ed");
+        let made = std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .is_ok_and(|s| s.success());
+        if !made {
+            return;
+        }
+        let path = fifo.clone();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(read(&path).is_err());
+        });
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(2)),
+            Ok(true),
+            "a FIFO theme must be refused promptly"
+        );
+
+        let root = dir.path().join("theme-x");
+        std::fs::create_dir_all(&root).unwrap();
+        let shader = root.join("ui.frag");
+        assert!(
+            std::process::Command::new("mkfifo")
+                .arg(&shader)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let (tx, rx) = mpsc::channel();
+        let path = shader.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(read(&path).is_err());
+        });
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(2)),
+            Ok(true),
+            "a FIFO shader must be refused promptly"
+        );
+
+        // Symlinks are not followed for theme sources either.
+        let real = dir.path().join("real.5ed");
+        std::fs::write(&real, "defcolor_back = 1;").unwrap();
+        let link = dir.path().join("link.5ed");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        assert!(read(&link).is_err());
+    }
+
+    #[test]
+    fn resolved_palettes_are_cached_per_entry() {
+        let cfg = |color: &str| Config::parse(&format!("defcolor_back = {color};")).unwrap();
+        let mut themes = Themes::default();
+        themes.entries.insert(
+            "theme-a".into(),
+            (PathBuf::from("theme-a.5ed"), cfg("0xFF010203")),
+        );
+        let first = themes.palette_for("theme-a").unwrap();
+        assert_eq!(first.back, 0xff010203);
+        assert_eq!(themes.palettes.borrow().len(), 1);
+        let second = themes.palette_for("theme-a").unwrap();
+        assert_eq!(first, second);
+        assert_eq!(themes.palettes.borrow().len(), 1);
+        themes.entries.insert(
+            "theme-a".into(),
+            (PathBuf::from("theme-a.5ed"), cfg("0xFF0A0B0C")),
+        );
+        themes.palettes.borrow_mut().remove("theme-a");
+        assert_eq!(themes.palette_for("theme-a").unwrap().back, 0xff0a0b0c);
     }
 }

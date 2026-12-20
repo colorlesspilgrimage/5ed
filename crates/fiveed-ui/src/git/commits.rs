@@ -204,8 +204,8 @@ impl Panel {
                     "Reword   /   Tab description    Ctrl+Enter save".into(),
                     Box::new(move |m| Action::History(Edit::Rebase(hash.clone(), Step::Reword(m)))),
                 ));
-                prompt.text = summary;
-                prompt.description = description;
+                super::append_prompt_field(&mut prompt.text, &summary);
+                super::append_prompt_field(&mut prompt.description, &description);
                 self.prompt = Some(prompt)
             }
             (_, Ok(Err(e)) | Err(Err(e))) => self.log = e.to_string(),
@@ -214,17 +214,19 @@ impl Panel {
         true
     }
     fn drill_select(&mut self) {
-        let Some(d) = &self.history.drill else { return };
-        let Some(Item::File(f)) = d.list.rows.get(d.list.cursor).map(|&i| &d.rows[i].item) else {
-            return;
+        let (hash, path) = {
+            let Some(d) = &self.history.drill else { return };
+            let Some(Item::File(f)) = d.list.rows.get(d.list.cursor).map(|&i| &d.rows[i].item)
+            else {
+                return;
+            };
+            (d.hash.clone(), f.path.clone())
         };
         self.preview = Default::default();
         self.lines.clear();
+        self.refresh_diff_cache();
         self.scroll = 0;
-        self.loading = self
-            .state
-            .as_ref()
-            .map(|s| s.commit_file_diff(d.hash.clone(), f.path.clone()));
+        self.loading = self.state.as_ref().map(|s| s.commit_file_diff(hash, path));
     }
     fn drill_key(&mut self, key: &str, mods: u8) -> Key {
         let d = self.history.drill.as_mut().unwrap();

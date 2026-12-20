@@ -189,7 +189,7 @@ fn diff_line_kind(line: &str) -> DiffKind {
 
 /// Added lines, removed lines and `@@` hunk headers in a patch, ignoring the
 /// `+++`/`---` file metadata.
-fn patch_stats(patch: &[u8]) -> (usize, usize, usize) {
+pub(super) fn patch_stats(patch: &[u8]) -> (usize, usize, usize) {
     let mut adds = 0;
     let mut dels = 0;
     let mut hunks = 0;
@@ -208,8 +208,24 @@ fn patch_stats(patch: &[u8]) -> (usize, usize, usize) {
     (adds, dels, hunks)
 }
 
+/// The cached hunk table for `lines`: `(line index, one-based number, total)`
+/// for each `@@` header, in line order.
+pub(super) fn hunk_positions(lines: &[String]) -> Vec<(usize, usize, usize)> {
+    let total = lines.iter().filter(|line| line.starts_with("@@")).count();
+    let mut out = Vec::new();
+    let mut number = 0;
+    for (index, line) in lines.iter().enumerate() {
+        if line.starts_with("@@") {
+            number += 1;
+            out.push((index, number, total));
+        }
+    }
+    out
+}
+
 /// The one-based `(number, total)` of the hunk line at `index` in the diff
 /// lines, or `None` when that line is not a `@@` header.
+#[cfg(test)]
 fn hunk_position(lines: &[String], index: usize) -> Option<(usize, usize)> {
     let line = lines.get(index)?;
     if !line.starts_with("@@") {
@@ -251,6 +267,7 @@ fn diff_meta(
     staged: Option<bool>,
     help: bool,
     show_log: bool,
+    stats: &[(usize, usize, usize); 2],
 ) -> DiffMeta {
     let side_flag = staged.unwrap_or(!preview.work.is_empty());
     let side = if staged.is_some() {
@@ -280,16 +297,13 @@ fn diff_meta(
         }
     };
     let (adds, dels, hunks) = if staged.is_some() {
-        patch_stats(preview.patch(side_flag))
+        stats[usize::from(side_flag)]
     } else {
-        let mut total = (0, 0, 0);
-        for patch in [preview.work.as_slice(), preview.staged.as_slice()] {
-            if !patch.is_empty() {
-                let (a, d, h) = patch_stats(patch);
-                total = (total.0 + a, total.1 + d, total.2 + h);
-            }
-        }
-        total
+        (
+            stats[0].0 + stats[1].0,
+            stats[0].1 + stats[1].1,
+            stats[0].2 + stats[1].2,
+        )
     };
     DiffMeta {
         side,
@@ -652,6 +666,7 @@ impl Panel {
             self.stage.as_ref().map(|s| s.staged),
             self.help,
             self.show_log,
+            &self.diff_stats,
         );
         let label = match (meta.subject.is_empty(), meta.side) {
             (true, _) => "Diff".to_string(),
@@ -790,7 +805,7 @@ impl Panel {
                 };
                 r.text(text_x, yy, line_text, color, false);
                 if kind == DiffKind::Hunk
-                    && let Some((number, total)) = hunk_position(&self.lines, i)
+                    && let Some((number, total)) = self.hunk_at(i)
                 {
                     let badge = format!("Hunk {number}/{total}");
                     let bw = r.measure(&badge, false);
@@ -885,14 +900,13 @@ impl Panel {
                 let text = clean_limited(&q.text, 4096);
                 let end = r.text(pr.x + 12, pr.y + 7 + step, &text, ink, false);
                 if q.multiline {
-                    let lines = q.description.split('\n').collect::<Vec<_>>();
-                    for (i, line_text) in
-                        lines.iter().skip(lines.len().saturating_sub(4)).enumerate()
-                    {
+                    let tail: Vec<&str> = q.description.split('\n').rev().take(4).collect();
+                    let tail_len = tail.len();
+                    for (i, line_text) in tail.into_iter().rev().enumerate() {
                         let y = pr.y + 7 + step * (3 + i as i32);
                         let line_text = clean_limited(line_text, 4096);
                         let end = r.text(pr.x + 12, y, &line_text, ink, false);
-                        if i + 1 == lines.len().min(4) {
+                        if i + 1 == tail_len {
                             r.rect(Rect::new(end, y, 2, step), accent)
                         }
                     }
