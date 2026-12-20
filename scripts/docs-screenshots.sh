@@ -16,7 +16,8 @@
 # scripts/compare-screens.sh instead (1280x800, nine states).
 #
 # Environment overrides: ROOT (repo root), EXE (binary), WL_KEYS (wl_keys path),
-# FIVEED_DOCS_WORK (fixed scratch directory).
+# FIVEED_DOCS_WORK (fixed scratch directory; an existing custom path is only
+# reused when it carries this script's marker file).
 set -euo pipefail
 ROOT=${ROOT:-$(cd "$(dirname "$0")/.." && pwd)}
 EXE=${EXE:-$ROOT/target/release/5ed-rs}
@@ -37,12 +38,52 @@ if [ ! -x "$KEYS" ]; then
   exit 2
 fi
 mkdir -p "$OUT"; OUT=$(realpath "$OUT")
-work=${FIVEED_DOCS_WORK:-${TMPDIR:-/tmp}/5ed-docs-shots}
-case "$work" in
-  /|/tmp|"$HOME") echo "docs-screenshots: refusing unsafe work dir $work" >&2; exit 2 ;;
+default_work=${TMPDIR:-/tmp}/5ed-docs-shots
+raw_work=${FIVEED_DOCS_WORK:-$default_work}
+while [ "$raw_work" != "/" ] && [ "${raw_work%/}" != "$raw_work" ]; do
+  raw_work=${raw_work%/}
+done
+case "$raw_work" in
+  ""|/|/tmp|"${TMPDIR:-/tmp}"|"$HOME")
+    echo "docs-screenshots: refusing unsafe work dir $raw_work" >&2; exit 2 ;;
+  /*) ;;
+  *) echo "docs-screenshots: work dir must be absolute: $raw_work" >&2; exit 2 ;;
 esac
-rm -rf -- "$work"
-mkdir -p "$work"
+if [ -L "$raw_work" ]; then
+  echo "docs-screenshots: refusing symlink work dir $raw_work" >&2; exit 2
+fi
+work=$(realpath -m -- "$raw_work")
+resolved_default=$(realpath -m -- "$default_work")
+resolved_home=$(realpath -m -- "$HOME")
+resolved_tmp=$(realpath -m -- "${TMPDIR:-/tmp}")
+case "$work" in
+  /|/tmp|"$resolved_home"|"$resolved_tmp")
+    echo "docs-screenshots: refusing unsafe work dir $work" >&2; exit 2 ;;
+esac
+resolved_root=$(realpath -m -- "$ROOT")
+case "$resolved_root/" in
+  "$work"/*) echo "docs-screenshots: refusing work dir containing the repo: $work" >&2; exit 2 ;;
+esac
+case "$resolved_home/" in
+  "$work"/*) echo "docs-screenshots: refusing work dir containing home: $work" >&2; exit 2 ;;
+esac
+marker=.5ed-docs-shots-work
+if [ -e "$work" ]; then
+  owned=no
+  if [ -d "$work" ] && [ -f "$work/$marker" ] && [ ! -L "$work/$marker" ]; then
+    owned=yes
+  fi
+  if [ "$owned" != yes ] && [ "$work" != "$resolved_default" ]; then
+    echo "docs-screenshots: refusing to remove $work: not a docs-screenshots work dir" >&2
+    exit 2
+  fi
+  if [ ! -d "$work" ]; then
+    echo "docs-screenshots: work path is not a directory: $work" >&2; exit 2
+  fi
+  rm -rf -- "$work"
+fi
+mkdir -p -- "$work"
+: > "$work/$marker"
 sway_pid=
 ed_pid=
 cleanup() {

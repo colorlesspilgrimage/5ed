@@ -261,8 +261,9 @@ fixed them in parallel workstreams:
 - **UI safety:** Command Deck build panel and chrome/title/start labels are
   sanitized and bounded; theme/recents reads use `O_NONBLOCK|O_NOFOLLOW` and
   reject non-regular files; clipboard selections filter controls; query/prompt
-  fields are capped; reload boundary motion no longer loops on a UTF-8
-  continuation byte; giant-line editing scans/copies are capped.
+  fields are capped (command/replace query inputs added in round 4); reload
+  boundary motion no longer loops on a UTF-8 continuation byte; giant-line
+  editing scans/copies are capped.
 - **Renderer:** glyph placement rejects unplaceable glyphs instead of
   recursing; missing glyphs advance and are cached; uniform locations cached.
 - **CI:** joined `flatpak-builder` action pinned to its commit SHA.
@@ -271,3 +272,19 @@ Deferred: wiring the new core background-save API (`prepare_save` /
 `save_disk` / `apply_save`) into UI commands; full incremental lexer
 checkpoint/resume (only the worker mirror tail-splice cost was reduced); UI
 coverage of theme/recents FIFO behavior beyond the module tests.
+
+## Round 4 (post-audit follow-up)
+
+- **Query and replacement input caps:** command-lister and replacement prompt
+  fields now share the 8192-byte query cap (typed text and clipboard paste),
+  closing the gap left by Round 3's open/git prompt caps.
+- **Cache keys without pointer addresses:** theme-lister epochs use a
+  monotonic revision bumped whenever entries or the active theme change;
+  jump-marker caches key on the target file id, document id and revision
+  instead of a stack/vector buffer address.
+- **Screenshot script scratch dirs:** `compare-screens.sh` and
+  `docs-screenshots.sh` reject symlinks, relative or critical paths, paths
+  containing the repo/home, and existing custom work dirs that lack their
+  own marker file before running `rm -rf`.
+- **Removed vendored skill pack:** `.claude/skills/` (72 files of design
+  Agent Skills) was deleted and stale references in `docs/design/` updated.

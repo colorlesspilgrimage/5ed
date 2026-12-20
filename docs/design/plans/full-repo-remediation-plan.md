@@ -89,8 +89,8 @@ Wave 3 acceptance overall: full workspace fmt/clippy/test/release + three render
 ## 3. Deferred / needs a decision
 
 - **F5** — design records consolidated under `docs/design/` (`command-deck/` mockups and plan, `taste/`
-  canvases, `plans/` design and audit records); the `.claude/skills/` design skill pack stays at the repo
-  root because Claude Code discovers it there. See `docs/design/README.md`.
+  canvases, `plans/` design and audit records). The vendored `.claude/skills/` design skill pack that
+  was then kept at the repo root has since been removed. See `docs/design/README.md`.
 - **G3** — optional test refactoring toward public input paths (already partly in W3-3); not a blocker.
 - **Anything in the review's "do not change" list** — explicitly out of scope.
 
@@ -108,4 +108,4 @@ Wave 3 acceptance overall: full workspace fmt/clippy/test/release + three render
 - **Wave 2** (merged `505739e`): W2-A palette-chrome-metrics `cc1c3d7` · W2-B file-id `9061ede` · W2-C git-typed-model `5d64046` — B3, D5, G1, G2, F1, D4, D1, D2, F3 closed (one `git/draw.rs` import conflict resolved by the merger).
 - **Wave 3** (merged `73a47f9`, fast-forward): W3-1 command-spec `dcad3fd` · W3-2 query-enum `3430d7a` · W3-3 focus-and-split `73a47f9` — B1, C1, C2, A1, A2, B2, E1, G3 closed. `lib.rs` 1,490 → 55 lines; `draw.rs` split; no Rust file over 1,000 lines.
 - **Final full-repo thermo review at `73a47f9`: APPROVE** (report: `thermo-review-5ed-final.md`). All six pass conditions verified in the tree; CI green (Rust + Packages).
-- Non-blocking residuals recorded R1–R7 in the final report — top item: handler arms still re-list spec-classified commands and `.expect()` the lookup (`editing.rs`, `code.rs`), the best remaining simplification; `command.rs` at 984 lines (split its tests before 1k); identifier predicate still triplicated. G3 remains deferred; F5 addressed (design records under `docs/design/`, `.claude/skills/` kept at the root).
+- Non-blocking residuals recorded R1–R7 in the final report — top item: handler arms still re-list spec-classified commands and `.expect()` the lookup (`editing.rs`, `code.rs`), the best remaining simplification; `command.rs` at 984 lines (split its tests before 1k); identifier predicate still triplicated. G3 remains deferred; F5 addressed (design records under `docs/design/`; the `.claude/skills/` pack kept at the root at the time has since been removed).

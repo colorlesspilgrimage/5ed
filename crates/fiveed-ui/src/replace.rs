@@ -176,10 +176,11 @@ impl Editor {
             "Backspace" => {
                 r.input.pop();
             }
-            "V" if mods == fiveed_config::CONTROL => r
-                .input
-                .push_str(&String::from_utf8_lossy(self.clipboard.top())),
-            _ if mods & !SHIFT == 0 => r.input.push_str(text.unwrap_or("")),
+            "V" if mods == fiveed_config::CONTROL => {
+                let pasted = String::from_utf8_lossy(self.clipboard.top());
+                append_query_input(&mut r.input, &pasted);
+            }
+            _ if mods & !SHIFT == 0 => append_query_input(&mut r.input, text.unwrap_or("")),
             _ => (),
         }
         Ok(Step::Keep)

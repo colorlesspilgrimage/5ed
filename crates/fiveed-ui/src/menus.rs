@@ -501,9 +501,9 @@ impl Editor {
                     Some(command::Lister::Themes) => {
                         self.themes.entries.len().hash(&mut h);
                         self.themes.current.hash(&mut h);
-                        for (name, (_, cfg)) in &self.themes.entries {
+                        self.themes.revision.hash(&mut h);
+                        for name in self.themes.entries.keys() {
                             name.hash(&mut h);
-                            (cfg as *const fiveed_config::Config as usize).hash(&mut h);
                         }
                     }
                     Some(command::Lister::Open(_)) | None => {}

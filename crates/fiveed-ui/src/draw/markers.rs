@@ -66,7 +66,8 @@ struct MarkerKey {
     list: FileId,
     generation: u64,
     hits_len: usize,
-    buffer: usize,
+    target: FileId,
+    document: u64,
     revision: u64,
 }
 
@@ -103,7 +104,8 @@ pub(super) fn jump_markers(
             list: slot,
             generation: list.generation,
             hits_len: list.hits.len(),
-            buffer: b as *const Buffer as usize,
+            target,
+            document: ctx.files[target].doc.id(),
             revision: b.revision(),
         };
         let mut cache = list.marker_cache.borrow_mut();
@@ -131,4 +133,74 @@ pub(super) fn jump_markers(
         }
     }
     markers
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::navigation::Hit;
+    use fiveed_config::{Bindings, Config};
+    use fiveed_project::Diagnostic;
+
+    fn markers_for(e: &mut Editor, target: FileId) -> Vec<Option<Severity>> {
+        let b = &e.files[target].doc.buffer;
+        let ctx = ViewContext {
+            files: &e.files,
+            panes: &mut e.panes,
+            active: 0,
+            view: &e.view,
+            session: &mut e.session,
+            replay: &e.replay,
+            font_size: e.font_size,
+            build: &e.build,
+            agents: &mut e.agents,
+            git: e.git.as_ref(),
+            cursors: &mut e.cursors,
+            theme: &e.theme,
+            start: &e.start,
+            bindings: &e.bindings,
+            theme_name: &e.themes.current,
+        };
+        jump_markers(&ctx, target, b, &[], 1, &|at| at)
+    }
+
+    #[test]
+    fn marker_cache_uses_document_identity_not_buffer_address() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("target.c");
+        std::fs::write(&path, "one\ntwo\n").unwrap();
+        let mut e = Editor::new(
+            &Config::default(),
+            Bindings::default(),
+            Config::default(),
+            "",
+        );
+        let target = e
+            .files
+            .push(File::new(Document::open(&path).unwrap(), "target.c", false));
+        let list = e
+            .files
+            .push(File::new(Document::scratch(), "*build*", true));
+        e.session.jump_list = Some(list);
+        let diagnostic = Diagnostic::parse(&format!("{}:2:1: error: x", path.display())).unwrap();
+        let hit = Hit::diagnostic(1, diagnostic, &mut e.files, 4);
+        e.files[list].list.hits.push(hit);
+        let _ = markers_for(&mut e, target);
+        assert_eq!(
+            e.files[list].list.marker_cache.borrow().lines.get(&1),
+            Some(&Severity::Error)
+        );
+
+        // Replace the target document at the same FileId: the old buffer
+        // address is reused, but the line layout and document id change.
+        std::fs::write(&path, "abcdef\n").unwrap();
+        e.files.replace(
+            target,
+            File::new(Document::open(&path).unwrap(), "target.c", false),
+        );
+        let _ = markers_for(&mut e, target);
+        let cache = e.files[list].list.marker_cache.borrow();
+        assert_eq!(cache.lines.get(&0), Some(&Severity::Error));
+        assert!(!cache.lines.contains_key(&1));
+    }
 }

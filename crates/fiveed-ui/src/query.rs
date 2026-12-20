@@ -240,8 +240,8 @@ impl Query {
                 }
                 match key {
                     "V" if mods == CONTROL => {
-                        q.input
-                            .push_str(&String::from_utf8_lossy(editor.clipboard.top()));
+                        let pasted = String::from_utf8_lossy(editor.clipboard.top());
+                        append_query_input(&mut q.input, &pasted);
                         q.selected = 0;
                     }
                     "Escape" => return Ok(None),
@@ -256,7 +256,7 @@ impl Query {
                     "Up" => q.selected = q.selected.saturating_sub(1),
                     _ => {
                         if let Some(s) = text {
-                            q.input.push_str(s);
+                            append_query_input(&mut q.input, s);
                             q.selected = 0;
                         }
                     }

@@ -349,6 +349,40 @@ fn theme_lister_rows_carry_swatches_and_current_badge() {
 }
 
 #[test]
+fn theme_lister_cache_refreshes_when_a_theme_entry_changes() {
+    use std::fs;
+    let temp = tempfile::tempdir().unwrap();
+    let folder = temp.path().join("themes");
+    fs::create_dir(&folder).unwrap();
+    let file = folder.join("theme-command-deck.5ed");
+    fs::write(
+        &file,
+        "defcolor_back = 0xFF010203; defcolor_bar = 0xFF040506;",
+    )
+    .unwrap();
+    let mut e = editor(b"");
+    e.load_themes(&fiveed_config::Paths(vec![temp.path().to_owned()]));
+    e.run(ThemeLister).unwrap();
+    let swatch = |e: &Editor| {
+        let menu = e.cached_menu(e.query.as_ref().unwrap()).unwrap();
+        let row = menu
+            .rows
+            .iter()
+            .find(|r| r.text == "theme-command-deck")
+            .unwrap();
+        row.swatches[0]
+    };
+    assert_eq!(swatch(&e), 0xff010203);
+    fs::write(
+        &file,
+        "defcolor_back = 0xFF0A0B0C; defcolor_bar = 0xFF0D0E0F;\n",
+    )
+    .unwrap();
+    assert!(e.refresh_theme());
+    assert_eq!(swatch(&e), 0xff0a0b0c);
+}
+
+#[test]
 fn window_chrome_follows_the_theme() {
     let mut e = editor(b"");
     assert!(!e.window_chrome().framed);

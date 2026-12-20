@@ -20,9 +20,3 @@ relative ages on the start screen, which follow the wall clock. `scripts/compare
 and compares nine 1280×800 before/after states instead.
 
 The mockups under `command-deck/` load their fonts from `../taste/command-deck/fonts/`.
-
-The design skill pack (seven Agent Skills in `SKILL.md` format, copied from
-[anthropics/skills](https://github.com/anthropics/skills) and
-[cuellarfr/design-skills](https://github.com/cuellarfr/design-skills) with licenses kept) lives
-intentionally at the repository root in `.claude/skills/`, not here: Claude Code discovers skills
-from that path. See `.claude/skills/README.md` for the skill list and notes on using them in 5ed.

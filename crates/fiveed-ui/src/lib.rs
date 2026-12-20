@@ -71,6 +71,20 @@ fn raw_prefix(s: &str, max: usize) -> (&str, bool) {
     (&s[..end], end < s.len())
 }
 
+/// Byte cap on single-line query and prompt fields (filters, paths, search
+/// and replacement terms).
+const MAX_QUERY_INPUT: usize = 8192;
+
+/// Append `text` to a query field, keeping the total within `MAX_QUERY_INPUT`
+/// bytes on a UTF-8 character boundary.
+fn append_query_input(field: &mut String, text: &str) {
+    if field.len() >= MAX_QUERY_INPUT {
+        return;
+    }
+    let (prefix, _) = raw_prefix(text, MAX_QUERY_INPUT - field.len());
+    field.push_str(prefix);
+}
+
 fn finish_limited(mut cleaned: String, raw_truncated: bool, max: usize) -> String {
     if cleaned.len() > max {
         let end = {
