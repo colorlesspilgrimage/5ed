@@ -233,3 +233,41 @@ start-screen git test), all deterministic and offline:
 - `fiveed-render/src/lib.rs`: 2 (glyph bounds checks, surface clamp).
 - `fiveed-ui/src/tests/start.rs`: existing real-repo test extended with a
   2 MiB commit subject asserting the bounded git log path.
+
+## Round 3 (post-hardening audit fixes)
+
+Branch: `audit/fixes` (integration PR).
+
+This pass reviewed the hardened tree for residual and newly reachable issues and
+fixed them in parallel workstreams:
+
+- **Git filter execution on reads:** read-only Git invocations now enumerate
+  repository-local/worktree `filter.*` drivers and neutralize them via
+  `GIT_CONFIG_*` overrides, preventing `.gitattributes` + `.git/config` filter
+  commands from running on `git status`/`git diff`/previews. Explicit write
+  actions keep repository filters (documented residual).
+- **Project and code auto-open bounds:** project loading and "open all code"
+  now enforce file-count, aggregate-byte and per-file size limits, skip
+  unreadable/oversized files and report them.
+- **Config/project CPU DoS:** `Config::parse` builds an O(1) lookup index, caps
+  assignments (65,536) and reference hops (64); project glob matching is linear
+  with pattern count/length caps and patterns are pre-resolved; symlink trust
+  checks canonicalize and validate the real target's parent folder.
+- **Terminal amplification:** parser/screen work is budgeted; `ESC c`,
+  scroll/erase and REP operations are bounded and reuse buffers; `DirWatch`
+  enforces directory/pending/scan budgets; poll and reflow allocations reduced.
+- **Syntax index bounds:** compact `Nest`, token/nest/symbol/name budgets,
+  fallible growth and partial indices for pathological input.
+- **UI safety:** Command Deck build panel and chrome/title/start labels are
+  sanitized and bounded; theme/recents reads use `O_NONBLOCK|O_NOFOLLOW` and
+  reject non-regular files; clipboard selections filter controls; query/prompt
+  fields are capped; reload boundary motion no longer loops on a UTF-8
+  continuation byte; giant-line editing scans/copies are capped.
+- **Renderer:** glyph placement rejects unplaceable glyphs instead of
+  recursing; missing glyphs advance and are cached; uniform locations cached.
+- **CI:** joined `flatpak-builder` action pinned to its commit SHA.
+
+Deferred: wiring the new core background-save API (`prepare_save` /
+`save_disk` / `apply_save`) into UI commands; full incremental lexer
+checkpoint/resume (only the worker mirror tail-splice cost was reduced); UI
+coverage of theme/recents FIFO behavior beyond the module tests.
