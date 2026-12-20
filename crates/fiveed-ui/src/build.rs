@@ -141,13 +141,28 @@ impl Editor {
         }
     }
     pub fn load_project(&mut self, from: &Path) -> io::Result<()> {
+        self.load_project_with_limits(from, crate::files::AutoOpenLimits::default())
+    }
+    pub(super) fn load_project_with_limits(
+        &mut self,
+        from: &Path,
+        limits: crate::files::AutoOpenLimits,
+    ) -> io::Result<()> {
         self.build.project = None;
         let mut project = Project::load(from, &self.build.settings)?;
         self.save_all()?;
-        for path in std::mem::take(&mut project.files) {
-            self.open(&path, None)?;
+        let report = self.open_scanned(std::mem::take(&mut project.files), limits);
+        let message = match report.skipped_summary() {
+            Some(summary) => format!(
+                "Loaded {} (opened {}, {summary})",
+                project.name, report.opened
+            ),
+            None => format!("Loaded {}", project.name),
+        };
+        if report.skipped() > 0 {
+            self.log_to_messages(&message);
         }
-        self.session.message = format!("Loaded {}", project.name);
+        self.session.message = message;
         if let Some(root) = project.path().parent().map(Path::to_path_buf) {
             self.record_project(&root);
         }
@@ -560,5 +575,135 @@ mod lifecycle {
         assert_eq!(e.build.status, "PASSED");
         let out = &e.files[e.build.output.unwrap()];
         assert_eq!(out.doc.buffer.bytes().as_ref(), b"second");
+    }
+
+    fn load_editor() -> Editor {
+        Editor::new(
+            &Config::default(),
+            Bindings::default(),
+            Config::default(),
+            "",
+        )
+    }
+
+    fn project_with(files: &[(&str, &[u8])]) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("project.5ed"),
+            "version(2);\nproject_name = \"p\";\npatterns = { \"*.txt\" };\n\
+             load_paths = { .linux = { { .path = \".\", .relative = true } } };\n",
+        )
+        .unwrap();
+        for (name, data) in files {
+            std::fs::write(dir.path().join(name), data).unwrap();
+        }
+        dir
+    }
+
+    fn opened_labels(e: &Editor) -> Vec<String> {
+        e.files
+            .iter()
+            .filter(|f| f.doc.path().is_some())
+            .map(|f| f.label.clone())
+            .collect()
+    }
+
+    #[test]
+    fn load_project_opens_normal_files_and_reports_cleanly() {
+        let dir = project_with(&[("a.txt", b"a"), ("b.txt", b"b")]);
+        let mut e = load_editor();
+        e.load_project(dir.path()).unwrap();
+        assert_eq!(e.session.message, "Loaded p");
+        assert_eq!(opened_labels(&e), ["a.txt", "b.txt"]);
+        assert!(e.build.project.is_some());
+    }
+
+    #[test]
+    fn load_project_bounds_auto_open_count_and_byte_budget() {
+        let dir = project_with(&[
+            ("a.txt", b"a"),
+            ("b.txt", b"b"),
+            ("c.txt", b"c"),
+            ("d.txt", b"d"),
+            ("e.txt", b"e"),
+        ]);
+        let mut e = load_editor();
+        e.load_project_with_limits(
+            dir.path(),
+            crate::files::AutoOpenLimits {
+                files: 2,
+                bytes: 1 << 20,
+                file_bytes: 1 << 20,
+            },
+        )
+        .unwrap();
+        assert_eq!(opened_labels(&e), ["a.txt", "b.txt"]);
+        assert!(
+            e.session.message.contains("opened 2") && e.session.message.contains("skipped 3"),
+            "{}",
+            e.session.message
+        );
+        assert_eq!(e.build.project.as_ref().map(|p| p.name.as_str()), Some("p"));
+        let log = e.files[e.messages].doc.buffer.bytes();
+        assert!(String::from_utf8_lossy(&log).contains("skipped 3"));
+
+        // Aggregate bytes stop opening even when the count budget is larger.
+        let dir = project_with(&[
+            ("a.txt", &[b'x'; 64]),
+            ("b.txt", &[b'y'; 64]),
+            ("c.txt", &[b'z'; 64]),
+            ("d.txt", &[b'w'; 64]),
+        ]);
+        let mut e = load_editor();
+        e.load_project_with_limits(
+            dir.path(),
+            crate::files::AutoOpenLimits {
+                files: 10,
+                bytes: 100,
+                file_bytes: 1000,
+            },
+        )
+        .unwrap();
+        assert_eq!(opened_labels(&e), ["a.txt"]);
+        assert!(
+            e.session.message.contains("3 over the size limit"),
+            "{}",
+            e.session.message
+        );
+    }
+
+    #[test]
+    fn load_project_skips_oversized_files_and_does_not_double_count_open_buffers() {
+        let dir = project_with(&[("a.txt", b"a")]);
+        let big = dir.path().join("b.txt");
+        std::fs::File::create(&big)
+            .unwrap()
+            .set_len((16 << 20) + 1)
+            .unwrap();
+        let mut e = load_editor();
+        e.load_project(dir.path()).unwrap();
+        assert_eq!(opened_labels(&e), ["a.txt"]);
+        assert!(
+            e.session.message.contains("skipped 1: 1 too large"),
+            "{}",
+            e.session.message
+        );
+
+        // An already-open project file neither counts against the cap nor is
+        // re-read when the rest of the project fits.
+        let dir = project_with(&[("a.txt", b"a"), ("b.txt", b"b")]);
+        let mut e = load_editor();
+        e.open(&dir.path().join("a.txt"), None).unwrap();
+        e.load_project_with_limits(
+            dir.path(),
+            crate::files::AutoOpenLimits {
+                files: 1,
+                bytes: 1 << 20,
+                file_bytes: 1 << 20,
+            },
+        )
+        .unwrap();
+        assert_eq!(opened_labels(&e), ["a.txt", "b.txt"]);
+        assert_eq!(e.session.message, "Loaded p");
     }
 }
