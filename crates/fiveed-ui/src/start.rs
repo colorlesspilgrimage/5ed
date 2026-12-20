@@ -417,13 +417,32 @@ impl Editor {
             self.start.commits_version = Some(self.start.version);
         }
         #[cfg(not(test))]
-        self.poll_start_commits();
+        {
+            let _ = self.poll_start_commits();
+        }
+    }
+
+    /// Poll the background commit collector from the periodic editor poll.
+    /// Returns whether the visible start-screen rows changed.
+    pub(super) fn poll_start(&mut self) -> bool {
+        #[cfg(test)]
+        {
+            false
+        }
+        #[cfg(not(test))]
+        {
+            if !self.start_visible() && self.start.commits_rx.is_none() {
+                return false;
+            }
+            self.poll_start_commits()
+        }
     }
 
     /// Poll the background commit collector and start a new one when the
     /// recents version changed. Never blocks the draw loop; stale results from
-    /// an older version are discarded.
-    pub(super) fn poll_start_commits(&mut self) {
+    /// an older version are discarded. Returns whether the commit rows changed.
+    pub(super) fn poll_start_commits(&mut self) -> bool {
+        let mut changed = false;
         let polled = self.start.commits_rx.as_ref().map(mpsc::Receiver::try_recv);
         match polled {
             Some(Ok(commits)) => {
@@ -432,6 +451,7 @@ impl Editor {
                 if version == Some(self.start.version) {
                     self.start.commits = commits;
                     self.start.commits_version = Some(self.start.version);
+                    changed = true;
                 }
             }
             Some(Err(TryRecvError::Empty)) => {}
@@ -441,6 +461,7 @@ impl Editor {
                 if version == Some(self.start.version) {
                     self.start.commits.clear();
                     self.start.commits_version = Some(self.start.version);
+                    changed = true;
                 }
             }
             None => {}
@@ -448,7 +469,7 @@ impl Editor {
         if self.start.commits_version == Some(self.start.version)
             || self.start.commits_pending_version == Some(self.start.version)
         {
-            return;
+            return changed;
         }
         let recents = self.start.recents.clone();
         let now = unix_now();
@@ -465,6 +486,7 @@ impl Editor {
         } else {
             self.start.commits_version = Some(self.start.version);
         }
+        changed
     }
 }
 

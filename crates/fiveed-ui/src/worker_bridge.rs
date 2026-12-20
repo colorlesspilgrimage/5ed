@@ -176,7 +176,7 @@ impl Editor {
     }
 
     pub fn poll(&mut self) -> bool {
-        let changed = self.refresh_theme() | self.poll_index();
+        let changed = self.refresh_theme() | self.poll_index() | self.poll_start();
         if self.session.reload {
             let diffs = self
                 .reload_scan
