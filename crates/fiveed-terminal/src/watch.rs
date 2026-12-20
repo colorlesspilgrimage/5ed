@@ -16,6 +16,9 @@ const MAX_FILE_SIZE: u64 = 2 * 1024 * 1024;
 /// A directory can hold an unbounded number of files; only this many
 /// finished files are queued for opening before the watcher reports truncation.
 const MAX_PENDING: usize = 1024;
+/// Bound the directory entries one add/drain pass inspects, so a huge tree or
+/// event burst cannot keep the watch thread busy indefinitely.
+const MAX_SCAN_ENTRIES: usize = 65_536;
 
 /// Dot directories, `node_modules` and `__pycache__` are not watched.
 fn skip_dir(name: &OsStr) -> bool {
@@ -80,6 +83,17 @@ impl DirWatch {
     /// directory that appeared after the watch started are reported too,
     /// since they may have been written before the new watch was added.
     fn add(&mut self, root: PathBuf, depth: usize, report_files: bool) {
+        let mut inspected = 0usize;
+        self.add_with_budget(root, depth, report_files, &mut inspected);
+    }
+
+    fn add_with_budget(
+        &mut self,
+        root: PathBuf,
+        depth: usize,
+        report_files: bool,
+        inspected: &mut usize,
+    ) {
         let mut stack = vec![(root, depth)];
         while let Some((dir, depth)) = stack.pop() {
             if self.dirs.len() >= MAX_DIRS {
@@ -101,18 +115,29 @@ impl DirWatch {
                 continue;
             };
             for entry in entries.flatten() {
+                if *inspected >= MAX_SCAN_ENTRIES {
+                    self.truncated = true;
+                    return;
+                }
+                *inspected += 1;
                 let Ok(ty) = entry.file_type() else { continue };
                 let path = entry.path();
                 if ty.is_dir() {
                     if !skip_dir(&entry.file_name()) && depth < MAX_DEPTH {
-                        stack.push((path, depth + 1))
+                        if self.dirs.len() + stack.len() >= MAX_DIRS {
+                            self.truncated = true;
+                        } else {
+                            stack.push((path, depth + 1))
+                        }
                     }
-                } else if report_files && is_text_file(&path) {
+                } else if report_files {
                     if self.pending.len() >= MAX_PENDING {
                         self.truncated = true;
                         break;
                     }
-                    self.pending.push_back(path)
+                    if is_text_file(&path) {
+                        self.pending.push_back(path)
+                    }
                 }
             }
         }
@@ -136,7 +161,13 @@ impl DirWatch {
                 OsStr::from_bytes(name.to_bytes()).to_owned(),
             ));
         }
+        let mut inspected = 0usize;
         for (wd, mask, name) in found {
+            if inspected >= MAX_SCAN_ENTRIES {
+                self.truncated = true;
+                break;
+            }
+            inspected += 1;
             let Some((dir, depth)) = self.dirs.get(&wd) else {
                 continue;
             };
@@ -146,14 +177,12 @@ impl DirWatch {
                     && !skip_dir(&name)
                     && depth < MAX_DEPTH
                 {
-                    self.add(path, depth + 1, true)
+                    self.add_with_budget(path, depth + 1, true, &mut inspected)
                 }
-            } else if mask.intersects(ReadFlags::CLOSE_WRITE | ReadFlags::MOVED_TO)
-                && is_text_file(&path)
-            {
+            } else if mask.intersects(ReadFlags::CLOSE_WRITE | ReadFlags::MOVED_TO) {
                 if self.pending.len() >= MAX_PENDING {
                     self.truncated = true;
-                } else {
+                } else if is_text_file(&path) {
                     self.pending.push_back(path)
                 }
             }
@@ -224,6 +253,42 @@ mod tests {
         }
         assert_eq!(count, MAX_PENDING);
         assert!(w.truncated);
+    }
+
+    #[test]
+    fn the_directory_budget_is_checked_before_pushing_entries() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let mut w = DirWatch::open(&root).unwrap();
+        let tree = root.join("tree");
+        fs::create_dir(&tree).unwrap();
+        fs::create_dir(tree.join("a")).unwrap();
+        fs::create_dir(tree.join("b")).unwrap();
+        // Fill the watch table up to one below the limit so adding `tree`
+        // reaches it while its children are still pending.
+        let mut fake = i32::MIN;
+        while w.dirs.len() < MAX_DIRS - 1 {
+            w.dirs.insert(fake, (PathBuf::from("/nonexistent"), 0));
+            fake += 1;
+        }
+        w.add(tree, 0, false);
+        assert!(w.truncated);
+        assert_eq!(w.dirs.len(), MAX_DIRS);
+    }
+
+    #[test]
+    fn scanning_entries_stops_at_the_budget() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let mut w = DirWatch::open(&root).unwrap();
+        let tree = root.join("tree");
+        fs::create_dir(&tree).unwrap();
+        fs::create_dir(tree.join("a")).unwrap();
+        fs::create_dir(tree.join("b")).unwrap();
+        let mut inspected = MAX_SCAN_ENTRIES - 1;
+        w.add_with_budget(tree, 0, false, &mut inspected);
+        assert!(w.truncated);
+        assert_eq!(inspected, MAX_SCAN_ENTRIES);
     }
 
     #[test]

@@ -19,19 +19,51 @@ pub(super) struct Menu {
     pub filter: Option<String>,
 }
 
-/// Splits `text` into (part, matched) runs: each word of `key` (split at `*`, `_` and spaces) is
-/// found in order, ignoring case, as the C++ lister colours its matches.
-pub(super) fn matched_runs<'a>(text: &'a str, key: &str) -> Vec<(&'a str, bool)> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MenuKind {
+    Open(Command),
+    Command(Command),
+}
+
+/// The last lister menu built for a frame. Reused while the query, its input
+/// and the external state its rows come from are unchanged.
+pub(super) struct MenuCache {
+    kind: MenuKind,
+    input: String,
+    total: Option<usize>,
+    epoch: u64,
+    menu: Menu,
+}
+
+fn menu_kind(q: &Query) -> Option<MenuKind> {
+    if !q.is_lister() {
+        return None;
+    }
+    match q {
+        Query::Open(o) => Some(MenuKind::Open(o.cmd())),
+        Query::Command(cq) => Some(MenuKind::Command(cq.cmd)),
+        _ => None,
+    }
+}
+
+fn key_parts(key: &str) -> Vec<String> {
+    key.split(['*', '_', ' '])
+        .filter(|p| !p.is_empty())
+        .map(str::to_lowercase)
+        .collect()
+}
+
+/// [`matched_runs`] with the key's lowered parts precomputed once per frame.
+fn matched_runs_parts<'a>(text: &'a str, parts: &[String]) -> Vec<(&'a str, bool)> {
     let lower = text.to_lowercase();
     let mut runs = vec![];
     let mut at = 0;
     if lower.len() == text.len() {
-        for part in key.split(['*', '_', ' ']).filter(|p| !p.is_empty()) {
+        for needle in parts {
             if at > lower.len() || !lower.is_char_boundary(at) {
                 break;
             }
-            let needle = part.to_lowercase();
-            let Some(found) = lower[at..].find(&needle).map(|i| i + at) else {
+            let Some(found) = lower[at..].find(needle).map(|i| i + at) else {
                 break;
             };
             let end = found + needle.len();
@@ -49,6 +81,13 @@ pub(super) fn matched_runs<'a>(text: &'a str, key: &str) -> Vec<(&'a str, bool)>
         runs.push((&text[at..], false))
     }
     runs
+}
+
+/// Splits `text` into (part, matched) runs: each word of `key` (split at `*`, `_` and spaces) is
+/// found in order, ignoring case, as the C++ lister colours its matches.
+#[allow(dead_code)]
+pub(super) fn matched_runs<'a>(text: &'a str, key: &str) -> Vec<(&'a str, bool)> {
+    matched_runs_parts(text, &key_parts(key))
 }
 
 /// Wraps `text` at spaces, at most `max` lines; the first line uses `first_width`, the
@@ -374,7 +413,7 @@ impl Editor {
         let Some(q) = self.query.as_ref() else {
             return false;
         };
-        if self.menu(q).is_none() {
+        if !q.is_lister() {
             return false;
         }
         let Some(deck) = self
@@ -390,10 +429,116 @@ impl Editor {
         true
     }
     pub(super) fn command_keycap(&self, cmd: Command) -> String {
-        self.bindings
-            .chords(self.key_map(), cmd)
+        let map = self.key_map();
+        let mut cache = self.command_keycaps.borrow_mut();
+        if let Some(key) = cache.get(&(map, cmd)) {
+            return key.clone();
+        }
+        let key = self
+            .bindings
+            .chords(map, cmd)
             .first()
-            .map_or(String::new(), |&(key, mods)| chrome::keycap(key, mods))
+            .map_or(String::new(), |&(key, mods)| chrome::keycap(key, mods));
+        cache.insert((map, cmd), key.clone());
+        key
+    }
+    fn menu_epoch(&self, q: &Query) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        match q {
+            Query::Open(o) => {
+                "open".hash(&mut h);
+                self.build.directory.hash(&mut h);
+                o.total().hash(&mut h);
+                for f in self.files.iter() {
+                    f.id.hash(&mut h);
+                    f.doc.path().hash(&mut h);
+                    f.doc.buffer.is_dirty().hash(&mut h);
+                }
+            }
+            Query::Command(cq) => {
+                "command".hash(&mut h);
+                cq.cmd.hash(&mut h);
+                match command::lister(cq.cmd) {
+                    Some(command::Lister::Command) => {
+                        self.key_map().hash(&mut h);
+                    }
+                    Some(command::Lister::ProjectCommand) => {
+                        for name in self.project_commands() {
+                            name.hash(&mut h);
+                        }
+                    }
+                    Some(command::Lister::Agent) => {
+                        for agent in &self.agents.definitions {
+                            agent.name.hash(&mut h);
+                        }
+                    }
+                    Some(command::Lister::Buffers(_)) => {
+                        let pane = self.panes[self.active];
+                        pane.file.hash(&mut h);
+                        pane.previous.hash(&mut h);
+                        for f in self.files.iter() {
+                            f.id.hash(&mut h);
+                            f.label.hash(&mut h);
+                            f.doc.buffer.is_dirty().hash(&mut h);
+                            f.doc.path().and_then(Path::parent).hash(&mut h);
+                        }
+                    }
+                    Some(command::Lister::Choices(command::ChoiceLister::Complete)) => {
+                        self.completion_fingerprint().hash(&mut h);
+                    }
+                    Some(command::Lister::Choices(command::ChoiceLister::Jump)) => {
+                        self.session.jump_list.hash(&mut h);
+                        if let Some(slot) = self.session.jump_list
+                            && let Some(f) = self.files.get(slot)
+                        {
+                            f.list.hits.len().hash(&mut h);
+                            f.list.generation.hash(&mut h);
+                            f.doc.buffer.revision().hash(&mut h);
+                        }
+                    }
+                    Some(command::Lister::Choices(command::ChoiceLister::Snippet)) => {}
+                    Some(command::Lister::Themes) => {
+                        self.themes.entries.len().hash(&mut h);
+                        self.themes.current.hash(&mut h);
+                        for (name, (_, cfg)) in &self.themes.entries {
+                            name.hash(&mut h);
+                            (cfg as *const fiveed_config::Config as usize).hash(&mut h);
+                        }
+                    }
+                    Some(command::Lister::Open(_)) | None => {}
+                }
+            }
+            _ => {}
+        }
+        h.finish()
+    }
+    /// The lister menu for `q`, cached across frames and rebuilt only when the
+    /// query's own state or the rows it depends on change.
+    pub(super) fn cached_menu(&self, q: &Query) -> Option<std::cell::Ref<'_, Menu>> {
+        let kind = menu_kind(q)?;
+        let input = q.text();
+        let total = q.total(self);
+        let epoch = self.menu_epoch(q);
+        let hit = self.menu_cache.borrow().as_ref().is_some_and(|c| {
+            c.kind == kind && c.input == input && c.total == total && c.epoch == epoch
+        });
+        if !hit {
+            let menu = self.menu(q)?;
+            *self.menu_cache.borrow_mut() = Some(MenuCache {
+                kind,
+                input: input.to_owned(),
+                total,
+                epoch,
+                menu,
+            });
+        }
+        Some(std::cell::Ref::map(self.menu_cache.borrow(), |c| {
+            &c.as_ref().expect("menu cache populated").menu
+        }))
+    }
+    pub(super) fn theme_choices_len(&self, filter: &str) -> usize {
+        self.themes.choices(filter).count()
     }
     /// The lister for a query, or None when the query is a query bar. Every
     /// row comes from the query's single `choices` provider.
@@ -522,7 +667,7 @@ impl Editor {
             return;
         };
         r.clip = region;
-        if let Some(menu) = self.menu(q) {
+        if let Some(menu) = self.cached_menu(q) {
             if self.chrome_style().is_framed() {
                 self.draw_deck_lister(r, region, q, &menu, palette)
             } else {
@@ -871,6 +1016,8 @@ impl Editor {
                 }
                 let indent = text_pad.max(metrics::LIST_ROW_INDENT - 4);
                 let pin_dim = chrome::mix(muted, palette.back, 0.35);
+                let key = clean_controls(menu.filter.as_deref().unwrap_or(q.text()));
+                let parts = key_parts(&key);
                 for (i, row) in menu.rows.iter().enumerate().skip(start) {
                     let y = rows.y + (i - start) as i32 * row_h;
                     if y >= rows.y + rows.h {
@@ -937,8 +1084,7 @@ impl Editor {
                     let ty = rect.y + (row_h - code_h) / 2;
                     let mut tx = name_x;
                     let row_text = clean_controls(&row.text);
-                    let key = clean_controls(menu.filter.as_deref().unwrap_or(q.text()));
-                    for (part, matched) in matched_runs(&row_text, &key) {
+                    for (part, matched) in matched_runs_parts(&row_text, &parts) {
                         tx = r.text(tx, ty, part, if matched { mint } else { base }, false);
                     }
                     let detail = clean_limited(row_detail(row, menu.help), 1024);
@@ -1293,7 +1439,64 @@ fn intersect(a: Rect, b: Rect) -> Rect {
 
 #[cfg(test)]
 mod tests {
-    use super::matched_runs;
+    use super::*;
+
+    fn editor_with_bindings() -> Editor {
+        let cfg = Config::parse(include_str!("../../../ship_files/bindings.5ed")).unwrap();
+        let (bindings, errors) = Bindings::load(&cfg);
+        assert!(errors.is_empty());
+        Editor::new(&Config::default(), bindings, Config::default(), "")
+    }
+
+    #[test]
+    fn cached_menu_reuses_rows_and_follows_input_changes() {
+        let mut e = editor_with_bindings();
+        e.run(CommandLister).unwrap();
+        let q = e.query.as_ref().unwrap();
+        assert!(q.is_lister());
+        let count = match q {
+            Query::Command(cq) => cq.choices_len(&e),
+            _ => panic!("command lister"),
+        };
+        let all = match q {
+            Query::Command(cq) => cq.choices(&e).len(),
+            _ => panic!("command lister"),
+        };
+        assert_eq!(count, all);
+        let first = e.cached_menu(q).unwrap();
+        assert_eq!(first.rows.len(), count);
+        let ptr = &*first as *const Menu;
+        let second = e.cached_menu(e.query.as_ref().unwrap()).unwrap();
+        assert!(std::ptr::eq(ptr, &*second));
+        assert!(std::ptr::eq(&*first, &*second));
+        drop(first);
+        drop(second);
+        e.input("X", 0, Some("kill"));
+        let q = e.query.as_ref().unwrap();
+        let filtered = e.cached_menu(q).unwrap();
+        let filtered_count = match q {
+            Query::Command(cq) => cq.choices_len(&e),
+            _ => panic!("command lister"),
+        };
+        assert_eq!(filtered.rows.len(), filtered_count);
+        assert!(filtered.rows.len() < count);
+        assert!(filtered.rows.iter().all(|r| r.text.contains("kill")));
+        drop(filtered);
+        let _ = e.command_keycap(KillBuffer);
+        assert_eq!(e.command_keycap(KillBuffer), "CTRL SHIFT K");
+    }
+
+    #[test]
+    fn menu_exists_exactly_when_query_is_a_lister() {
+        let mut e = editor_with_bindings();
+        e.run(Search).unwrap();
+        let q = e.query.as_ref().unwrap();
+        assert!(!q.is_lister() && e.menu(q).is_none());
+        e.input("Escape", 0, None);
+        e.run(CommandLister).unwrap();
+        let q = e.query.as_ref().unwrap();
+        assert!(q.is_lister() && e.menu(q).is_some());
+    }
 
     #[test]
     fn matched_runs_handles_unicode_case_folding_without_panicking() {

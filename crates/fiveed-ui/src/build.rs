@@ -2,6 +2,9 @@ use super::*;
 use fiveed_project::{Build, Diagnostic, Job, Project, Severity};
 use std::path::PathBuf;
 
+type CountKey = (Option<FileId>, usize, u64, u64, u64);
+type CountCache = std::cell::RefCell<Option<(CountKey, (usize, usize))>>;
+
 #[derive(Default)]
 pub(super) struct Builds {
     pub project: Option<Project>,
@@ -20,6 +23,9 @@ pub(super) struct Builds {
     /// Replaced or abandoned commands that are still ending.
     stopping: Vec<Job>,
     scanned: usize,
+    /// Bumped when a new build output buffer starts, invalidating count caches.
+    generation: u64,
+    count_cache: CountCache,
 }
 impl Builds {
     pub fn new(cfg: &Config) -> Self {
@@ -30,26 +36,47 @@ impl Builds {
         }
     }
 }
+/// Cached error and warning counts from the last build's diagnostics.
+pub(super) fn counts(build: &Builds, files: &Files) -> (usize, usize) {
+    let Some(id) = build.output else {
+        return (0, 0);
+    };
+    let Some(file) = files.get(id) else {
+        return (0, 0);
+    };
+    let key = (
+        Some(id),
+        file.list.hits.len(),
+        file.list.generation,
+        file.doc.buffer.revision(),
+        build.generation,
+    );
+    if let Some((cached_key, counts)) = *build.count_cache.borrow()
+        && cached_key == key
+    {
+        return counts;
+    }
+    let (mut errors, mut warnings) = (0, 0);
+    for hit in &file.list.hits {
+        match hit.severity {
+            Severity::Error => errors += 1,
+            Severity::Warning => warnings += 1,
+            _ => (),
+        }
+    }
+    *build.count_cache.borrow_mut() = Some((key, (errors, warnings)));
+    (errors, warnings)
+}
+
 /// `Severity::Error` diagnostics in the last build's output.
 pub(super) fn error_count(build: &Builds, files: &Files) -> usize {
-    build.output.and_then(|id| files.get(id)).map_or(0, |file| {
-        file.list
-            .hits
-            .iter()
-            .filter(|hit| hit.severity == Severity::Error)
-            .count()
-    })
+    counts(build, files).0
 }
 
 /// `Severity::Warning` diagnostics in the last build's output.
+#[allow(dead_code)]
 pub(super) fn warning_count(build: &Builds, files: &Files) -> usize {
-    build.output.and_then(|id| files.get(id)).map_or(0, |file| {
-        file.list
-            .hits
-            .iter()
-            .filter(|hit| hit.severity == Severity::Warning)
-            .count()
-    })
+    counts(build, files).1
 }
 
 /// The exit code in a settled build status; `None` while running or when a
@@ -70,12 +97,13 @@ impl ViewContext<'_> {
         error_count(self.build, self.files)
     }
     /// `Severity::Warning` diagnostics in the last build's output.
+    #[allow(dead_code)]
     pub(super) fn build_warnings(&self) -> usize {
         warning_count(self.build, self.files)
     }
     /// Error and warning counts from the last build's diagnostics.
     pub(super) fn build_counts(&self) -> (usize, usize) {
-        (self.build_errors(), self.build_warnings())
+        counts(self.build, self.files)
     }
     /// Exit code of the last build, once settled.
     pub(super) fn build_exit(&self) -> Option<i32> {
@@ -113,13 +141,28 @@ impl Editor {
         }
     }
     pub fn load_project(&mut self, from: &Path) -> io::Result<()> {
+        self.load_project_with_limits(from, crate::files::AutoOpenLimits::default())
+    }
+    pub(super) fn load_project_with_limits(
+        &mut self,
+        from: &Path,
+        limits: crate::files::AutoOpenLimits,
+    ) -> io::Result<()> {
         self.build.project = None;
         let mut project = Project::load(from, &self.build.settings)?;
         self.save_all()?;
-        for path in std::mem::take(&mut project.files) {
-            self.open(&path, None)?;
+        let report = self.open_scanned(std::mem::take(&mut project.files), limits);
+        let message = match report.skipped_summary() {
+            Some(summary) => format!(
+                "Loaded {} (opened {}, {summary})",
+                project.name, report.opened
+            ),
+            None => format!("Loaded {}", project.name),
+        };
+        if report.skipped() > 0 {
+            self.log_to_messages(&message);
         }
-        self.session.message = format!("Loaded {}", project.name);
+        self.session.message = message;
         if let Some(root) = project.path().parent().map(Path::to_path_buf) {
             self.record_project(&root);
         }
@@ -272,6 +315,7 @@ impl Editor {
         self.build.output = Some(id);
         self.session.jump_list = Some(id);
         self.build.scanned = 0;
+        self.build.generation = self.build.generation.wrapping_add(1);
         if !spec.footer {
             self.show(self.active, id)
         }
@@ -333,7 +377,7 @@ impl Editor {
         let id = self.build.output.unwrap();
         for (row, diagnostic) in diagnostics {
             let hit = navigation::Hit::diagnostic(row, diagnostic, &mut self.files, self.view.tab);
-            self.files[id].list.hits.push(hit);
+            self.files[id].list.push_hit(hit);
         }
         self.build.scanned = end;
         true
@@ -456,6 +500,31 @@ mod lifecycle {
     }
 
     #[test]
+    fn build_counts_cache_follows_hit_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut e = Editor::new(
+            &Config::default(),
+            Bindings::default(),
+            Config::default(),
+            "",
+        );
+        e.start(Build::shell(
+            dir.path(),
+            "printf 'a.c:1:1: error: one\\n'",
+            "*out*",
+        ))
+        .unwrap();
+        wait_for_build(&mut e);
+        assert_eq!(e.build_counts(), (1, 0));
+        let id = e.build.output.unwrap();
+        let d = fiveed_project::Diagnostic::parse("b.c:2:3: warning: w").unwrap();
+        let hit = navigation::Hit::diagnostic(1, d, &mut e.files, 4);
+        e.files[id].list.push_hit(hit);
+        assert_eq!(e.build_counts(), (1, 1));
+        assert_eq!(e.build_warnings(), 1);
+    }
+
+    #[test]
     fn exit_code_parses_settled_statuses() {
         assert_eq!(exit_code("PASSED"), Some(0));
         assert_eq!(exit_code("FAILED (exit status: 2)"), Some(2));
@@ -506,5 +575,135 @@ mod lifecycle {
         assert_eq!(e.build.status, "PASSED");
         let out = &e.files[e.build.output.unwrap()];
         assert_eq!(out.doc.buffer.bytes().as_ref(), b"second");
+    }
+
+    fn load_editor() -> Editor {
+        Editor::new(
+            &Config::default(),
+            Bindings::default(),
+            Config::default(),
+            "",
+        )
+    }
+
+    fn project_with(files: &[(&str, &[u8])]) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("project.5ed"),
+            "version(2);\nproject_name = \"p\";\npatterns = { \"*.txt\" };\n\
+             load_paths = { .linux = { { .path = \".\", .relative = true } } };\n",
+        )
+        .unwrap();
+        for (name, data) in files {
+            std::fs::write(dir.path().join(name), data).unwrap();
+        }
+        dir
+    }
+
+    fn opened_labels(e: &Editor) -> Vec<String> {
+        e.files
+            .iter()
+            .filter(|f| f.doc.path().is_some())
+            .map(|f| f.label.clone())
+            .collect()
+    }
+
+    #[test]
+    fn load_project_opens_normal_files_and_reports_cleanly() {
+        let dir = project_with(&[("a.txt", b"a"), ("b.txt", b"b")]);
+        let mut e = load_editor();
+        e.load_project(dir.path()).unwrap();
+        assert_eq!(e.session.message, "Loaded p");
+        assert_eq!(opened_labels(&e), ["a.txt", "b.txt"]);
+        assert!(e.build.project.is_some());
+    }
+
+    #[test]
+    fn load_project_bounds_auto_open_count_and_byte_budget() {
+        let dir = project_with(&[
+            ("a.txt", b"a"),
+            ("b.txt", b"b"),
+            ("c.txt", b"c"),
+            ("d.txt", b"d"),
+            ("e.txt", b"e"),
+        ]);
+        let mut e = load_editor();
+        e.load_project_with_limits(
+            dir.path(),
+            crate::files::AutoOpenLimits {
+                files: 2,
+                bytes: 1 << 20,
+                file_bytes: 1 << 20,
+            },
+        )
+        .unwrap();
+        assert_eq!(opened_labels(&e), ["a.txt", "b.txt"]);
+        assert!(
+            e.session.message.contains("opened 2") && e.session.message.contains("skipped 3"),
+            "{}",
+            e.session.message
+        );
+        assert_eq!(e.build.project.as_ref().map(|p| p.name.as_str()), Some("p"));
+        let log = e.files[e.messages].doc.buffer.bytes();
+        assert!(String::from_utf8_lossy(&log).contains("skipped 3"));
+
+        // Aggregate bytes stop opening even when the count budget is larger.
+        let dir = project_with(&[
+            ("a.txt", &[b'x'; 64]),
+            ("b.txt", &[b'y'; 64]),
+            ("c.txt", &[b'z'; 64]),
+            ("d.txt", &[b'w'; 64]),
+        ]);
+        let mut e = load_editor();
+        e.load_project_with_limits(
+            dir.path(),
+            crate::files::AutoOpenLimits {
+                files: 10,
+                bytes: 100,
+                file_bytes: 1000,
+            },
+        )
+        .unwrap();
+        assert_eq!(opened_labels(&e), ["a.txt"]);
+        assert!(
+            e.session.message.contains("3 over the size limit"),
+            "{}",
+            e.session.message
+        );
+    }
+
+    #[test]
+    fn load_project_skips_oversized_files_and_does_not_double_count_open_buffers() {
+        let dir = project_with(&[("a.txt", b"a")]);
+        let big = dir.path().join("b.txt");
+        std::fs::File::create(&big)
+            .unwrap()
+            .set_len((16 << 20) + 1)
+            .unwrap();
+        let mut e = load_editor();
+        e.load_project(dir.path()).unwrap();
+        assert_eq!(opened_labels(&e), ["a.txt"]);
+        assert!(
+            e.session.message.contains("skipped 1: 1 too large"),
+            "{}",
+            e.session.message
+        );
+
+        // An already-open project file neither counts against the cap nor is
+        // re-read when the rest of the project fits.
+        let dir = project_with(&[("a.txt", b"a"), ("b.txt", b"b")]);
+        let mut e = load_editor();
+        e.open(&dir.path().join("a.txt"), None).unwrap();
+        e.load_project_with_limits(
+            dir.path(),
+            crate::files::AutoOpenLimits {
+                files: 1,
+                bytes: 1 << 20,
+                file_bytes: 1 << 20,
+            },
+        )
+        .unwrap();
+        assert_eq!(opened_labels(&e), ["a.txt", "b.txt"]);
+        assert_eq!(e.session.message, "Loaded p");
     }
 }

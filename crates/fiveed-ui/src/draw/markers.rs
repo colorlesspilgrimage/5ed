@@ -61,6 +61,23 @@ pub(super) fn scopes(
     matching
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct MarkerKey {
+    list: FileId,
+    generation: u64,
+    hits_len: usize,
+    buffer: usize,
+    revision: u64,
+}
+
+/// Per-file severity rows derived from a jump list, reused while the list
+/// and target buffer are unchanged.
+#[derive(Default)]
+pub(crate) struct MarkerCache {
+    key: Option<MarkerKey>,
+    lines: HashMap<usize, Severity>,
+}
+
 /// Severity marker per visible row from the open jump/build output list.
 pub(super) fn jump_markers(
     ctx: &ViewContext,
@@ -68,7 +85,7 @@ pub(super) fn jump_markers(
     b: &Buffer,
     visual: &[(usize, usize, wrap::Row)],
     rows: usize,
-    index_of: &dyn Fn(usize) -> usize,
+    _index_of: &dyn Fn(usize) -> usize,
 ) -> Vec<Option<Severity>> {
     let mut markers = vec![None; rows];
     if let Some(slot) = ctx.session.jump_list
@@ -81,14 +98,35 @@ pub(super) fn jump_markers(
             true,
         )
     {
-        for hit in &ctx.files[slot].list.hits {
-            if hit.target == Some(target)
-                && let Some(anchor) = &hit.anchor
-                && let line = b.row(anchor.offset())
-                && let n = index_of(line)
-                && visual.get(n).is_some_and(|(l, _, _)| *l == line)
-            {
-                markers[n].get_or_insert(hit.severity);
+        let list = &ctx.files[slot].list;
+        let key = MarkerKey {
+            list: slot,
+            generation: list.generation,
+            hits_len: list.hits.len(),
+            buffer: b as *const Buffer as usize,
+            revision: b.revision(),
+        };
+        let mut cache = list.marker_cache.borrow_mut();
+        if cache.key != Some(key) {
+            cache.lines.clear();
+            for hit in &list.hits {
+                if hit.target == Some(target)
+                    && let Some(anchor) = &hit.anchor
+                {
+                    let line = b.row(anchor.offset());
+                    cache.lines.entry(line).or_insert(hit.severity);
+                }
+            }
+            cache.key = Some(key);
+        }
+        let mut last_line = None;
+        for (visible, &(line, _, _)) in visual.iter().enumerate() {
+            if last_line == Some(line) {
+                continue;
+            }
+            last_line = Some(line);
+            if let Some(&severity) = cache.lines.get(&line) {
+                markers[visible] = Some(severity);
             }
         }
     }

@@ -44,7 +44,16 @@ fn untrusted_reason(path: &Path) -> Option<&'static str> {
     if !trusted_writers(&file) {
         return Some("other users can change it");
     }
-    let Some(Ok(parent)) = path.parent().map(fs::metadata) else {
+    // Resolve symlinks to the real target and validate *its* folder, so a link
+    // in a trusted directory cannot point at a file in an untrusted one. A
+    // broken link or loop fails the metadata read above or canonicalize here.
+    let Ok(target) = fs::canonicalize(path) else {
+        return Some("its folder cannot be read");
+    };
+    let Some(parent) = target.parent() else {
+        return Some("its folder cannot be read");
+    };
+    let Ok(parent) = fs::metadata(parent) else {
         return Some("its folder cannot be read");
     };
     if !trusted_owner(&parent) {
@@ -99,26 +108,86 @@ fn enabled(value: &Value, key: &str) -> bool {
     matches!(field(Some(value), key), Some(Value::Bool(true)))
 }
 
-fn matches(name: &[u8], pattern: &str) -> bool {
-    let p = pattern.as_bytes();
-    let (mut i, mut j) = (0, 0);
-    let mut star = None;
-    while i < name.len() {
-        if p.get(j) == Some(&b'*') {
-            j += 1;
-            star = Some((i, j))
-        } else if p.get(j) == Some(&name[i]) {
-            i += 1;
-            j += 1
-        } else if let Some((start, next)) = star {
-            i = start + 1;
-            j = next;
-            star = Some((i, j))
-        } else {
-            return false;
+/// A compiled glob: the literal segments between `*`, matched against a file
+/// name in one left-to-right pass (no backtracking). The first and last
+/// segments are anchored to the name's start and end unless the pattern begins
+/// or ends in `*`.
+#[derive(Clone, Debug)]
+struct Glob {
+    segments: Vec<Vec<u8>>,
+}
+impl Glob {
+    fn new(pattern: &str) -> Self {
+        Glob {
+            segments: pattern
+                .as_bytes()
+                .split(|&b| b == b'*')
+                .map(<[u8]>::to_vec)
+                .collect(),
         }
     }
-    p[j..].iter().all(|c| *c == b'*')
+    fn matches(&self, name: &[u8]) -> bool {
+        let segs = &self.segments;
+        if segs.len() == 1 {
+            return name == segs[0].as_slice();
+        }
+        let first = &segs[0];
+        let last = &segs[segs.len() - 1];
+        let mut pos = 0;
+        if !first.is_empty() {
+            if !name.starts_with(first.as_slice()) {
+                return false;
+            }
+            pos = first.len();
+        }
+        let mut end = name.len();
+        if !last.is_empty() {
+            if !name.ends_with(last.as_slice()) {
+                return false;
+            }
+            end = name.len() - last.len();
+        }
+        for seg in &segs[1..segs.len() - 1] {
+            if seg.is_empty() {
+                continue;
+            }
+            if pos > end {
+                return false;
+            }
+            match find(&name[pos..end], seg.as_slice()) {
+                Some(offset) => pos += offset + seg.len(),
+                None => return false,
+            }
+        }
+        true
+    }
+}
+
+/// First position of `needle` in `hay`. Sizes are bounded by the pattern and
+/// file-name caps, so this stays cheap per call.
+fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
+    hay.windows(needle.len()).position(|w| w == needle)
+}
+
+/// The most patterns one project may list, and the longest single pattern.
+/// Enough for real projects, but bounded so per-entry matching cannot grow
+/// without limit.
+const MAX_PATTERNS: usize = 1024;
+const MAX_PATTERN_LEN: usize = 255;
+
+fn compiled_patterns(value: Option<&Value>, key: &str) -> Result<Vec<Glob>, String> {
+    let mut out = Vec::new();
+    for (_, v) in members(value) {
+        let Some(s) = v.string() else { continue };
+        if s.len() > MAX_PATTERN_LEN {
+            return Err(format!("{key}: a pattern is too long"));
+        }
+        out.push(Glob::new(s));
+        if out.len() > MAX_PATTERNS {
+            return Err(format!("{key}: too many patterns"));
+        }
+    }
+    Ok(out)
 }
 
 const MAX_PROJECT_BYTES: usize = 4 << 20;
@@ -145,10 +214,13 @@ fn read_source(path: &Path) -> io::Result<String> {
 }
 
 /// `limits` is the remaining (files, entries) budget across all load paths.
+/// `patterns` and `blacklist` are the pre-compiled globs, so per-entry matching
+/// does not re-parse the config list for every directory entry.
 fn scan_load_path(
     entry: &Value,
     root: &Path,
-    include: &impl Fn(&str, &std::ffi::OsStr) -> bool,
+    patterns: &[Glob],
+    blacklist: &[Glob],
     limits: &mut (usize, usize),
 ) -> io::Result<Vec<PathBuf>> {
     let Some(dir) = string(entry, "path") else {
@@ -171,11 +243,13 @@ fn scan_load_path(
                 return Err(Error::other("Project scan exceeded its entry limit"));
             }
             limits.1 -= 1;
-            if include("blacklist_patterns", &item.file_name()) {
+            let name = item.file_name();
+            let name = name.as_encoded_bytes();
+            if blacklist.iter().any(|g| g.matches(name)) {
                 continue;
             }
             let kind = item.file_type()?;
-            if kind.is_file() && include("patterns", &item.file_name()) {
+            if kind.is_file() && patterns.iter().any(|g| g.matches(name)) {
                 if limits.0 == 0 {
                     return Err(Error::other("Project scan exceeded its file limit"));
                 }
@@ -209,15 +283,20 @@ impl Project {
             return Err(Error::other("project.5ed requires version(2)"));
         }
         let name = config.string("project_name").unwrap_or("5ed").to_owned();
+        let patterns =
+            compiled_patterns(config.get("patterns"), "patterns").map_err(Error::other)?;
+        let blacklist = compiled_patterns(config.get("blacklist_patterns"), "blacklist_patterns")
+            .map_err(Error::other)?;
         let mut files = vec![];
-        let include = |key: &str, name: &std::ffi::OsStr| {
-            members(config.get(key))
-                .filter_map(|(_, v)| v.string())
-                .any(|p| matches(name.as_encoded_bytes(), p))
-        };
         let mut limits = (MAX_PROJECT_FILES, MAX_PROJECT_ENTRIES);
         for (_, entry) in members(field(config.get("load_paths"), "linux")) {
-            files.extend(scan_load_path(entry, &root, &include, &mut limits)?);
+            files.extend(scan_load_path(
+                entry,
+                &root,
+                &patterns,
+                &blacklist,
+                &mut limits,
+            )?);
         }
         files.sort();
         files.dedup();
@@ -320,7 +399,7 @@ impl Project {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::ffi::OsStr;
+    use std::os::unix::fs::{PermissionsExt, symlink};
 
     fn entry(dir: &Path) -> Value {
         Value::List(vec![
@@ -338,22 +417,24 @@ mod tests {
         for i in 0..4 {
             fs::write(dir.path().join(format!("f{i}.c")), "x").unwrap();
         }
-        let all = |key: &str, _: &OsStr| key == "patterns";
+        let all = [Glob::new("*")];
+        let none: [Glob; 0] = [];
         let mut limits = (2, 100);
-        let err = scan_load_path(&entry(dir.path()), Path::new("/"), &all, &mut limits)
+        let err = scan_load_path(&entry(dir.path()), Path::new("/"), &all, &none, &mut limits)
             .expect_err("file limit");
         assert!(err.to_string().contains("file limit"), "{err}");
         let mut limits = (100, 2);
-        let err = scan_load_path(&entry(dir.path()), Path::new("/"), &all, &mut limits)
+        let err = scan_load_path(&entry(dir.path()), Path::new("/"), &all, &none, &mut limits)
             .expect_err("entry limit");
         assert!(err.to_string().contains("entry limit"), "{err}");
         let mut limits = (10, 100);
-        let files = scan_load_path(&entry(dir.path()), Path::new("/"), &all, &mut limits).unwrap();
+        let files =
+            scan_load_path(&entry(dir.path()), Path::new("/"), &all, &none, &mut limits).unwrap();
         assert_eq!(files.len(), 4);
         // The budget is shared across every load path of one project.
         let mut limits = (4, 100);
-        scan_load_path(&entry(dir.path()), Path::new("/"), &all, &mut limits).unwrap();
-        let err = scan_load_path(&entry(dir.path()), Path::new("/"), &all, &mut limits)
+        scan_load_path(&entry(dir.path()), Path::new("/"), &all, &none, &mut limits).unwrap();
+        let err = scan_load_path(&entry(dir.path()), Path::new("/"), &all, &none, &mut limits)
             .expect_err("combined file limit");
         assert!(err.to_string().contains("file limit"), "{err}");
     }
@@ -394,5 +475,94 @@ mod tests {
             Err(e) => e,
         };
         assert!(err.to_string().contains("too large"), "{err}");
+    }
+
+    #[test]
+    fn glob_matches_are_linear_and_correct() {
+        let m = |name: &str, pat: &str| Glob::new(pat).matches(name.as_bytes());
+        assert!(m("app.rs", "*.rs"));
+        assert!(!m("main.c", "*.rs"));
+        assert!(m("file name", "file*name"));
+        assert!(m(".hidden", ".*"));
+        assert!(!m("visible", ".*"));
+        assert!(m("exact", "exact"));
+        assert!(!m("exactly", "exact"));
+        assert!(m("x", "*"));
+        assert!(m("", "*"));
+        assert!(m("absolute", "abs*e"));
+        assert!(m("abcde", "abc*de"));
+        // Stars may match empty runs; first and last segments are anchored.
+        assert!(m("aXbYc", "*a*b*c*"));
+        assert!(m("a-b-c", "a*b*c"));
+        assert!(m("axbxc", "a*b*c"));
+        assert!(m("abc", "a*b*c"));
+        assert!(m("pre-mid-post", "pre*post"));
+        assert!(!m("pre", "pre*post"));
+        assert!(!m("post", "pre*post"));
+        // A hostile, non-UTF-8-ish filename is matched byte-for-byte.
+        assert!(m("x\x00y", "x*\x00y"));
+    }
+
+    #[test]
+    fn hostile_pattern_lists_are_refused_by_load() {
+        let dir = tempfile::tempdir().unwrap();
+        // One more pattern than the cap.
+        let mut patterns = String::from("{");
+        for i in 0..=MAX_PATTERNS {
+            patterns.push_str(&format!("\"*.{i}\","));
+        }
+        patterns.push('}');
+        fs::write(
+            dir.path().join("project.5ed"),
+            format!("version(2); patterns={patterns};"),
+        )
+        .unwrap();
+        let err = match Project::load(dir.path(), &Config::default()) {
+            Ok(_) => panic!("too many patterns accepted"),
+            Err(e) => e,
+        };
+        assert!(err.to_string().contains("too many patterns"), "{err}");
+
+        // One byte longer than the cap.
+        let long = "a".repeat(MAX_PATTERN_LEN + 1);
+        fs::write(
+            dir.path().join("project.5ed"),
+            format!("version(2); patterns={{ \"{long}\" }};"),
+        )
+        .unwrap();
+        let err = match Project::load(dir.path(), &Config::default()) {
+            Ok(_) => panic!("over-long pattern accepted"),
+            Err(e) => e,
+        };
+        assert!(err.to_string().contains("too long"), "{err}");
+    }
+
+    #[test]
+    fn symlink_to_a_file_in_an_untrusted_folder_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let trusted = dir.path().join("trusted");
+        let untrusted = dir.path().join("untrusted");
+        fs::create_dir(&trusted).unwrap();
+        fs::create_dir(&untrusted).unwrap();
+        fs::set_permissions(&untrusted, fs::Permissions::from_mode(0o777)).unwrap();
+        fs::write(untrusted.join("target"), "x").unwrap();
+        let link = trusted.join("link");
+        symlink(untrusted.join("target"), &link).unwrap();
+        // The link and target are ours, but the target's folder is world-
+        // writable, so the link must be refused.
+        assert_eq!(untrusted_reason(&link), Some("other users can replace it"));
+        // A link to a target in a trusted folder is fine.
+        let ok = trusted.join("ok");
+        symlink(trusted.join("real"), &ok).unwrap();
+        fs::write(trusted.join("real"), "y").unwrap();
+        assert_eq!(untrusted_reason(&ok), None);
+    }
+
+    #[test]
+    fn broken_symlink_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let link = dir.path().join("link");
+        symlink(dir.path().join("missing"), &link).unwrap();
+        assert_eq!(untrusted_reason(&link), Some("it cannot be read"));
     }
 }

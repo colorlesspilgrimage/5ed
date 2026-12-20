@@ -4,7 +4,7 @@
 mod endings;
 pub use endings::Endings;
 mod file;
-pub use file::{DiskRead, Document, read_disk};
+pub use file::{DiskRead, DiskSave, Document, Saved, read_disk, save_disk};
 use std::{borrow::Cow, ops::Range};
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -89,12 +89,72 @@ impl Anchor {
         self.0.get()
     }
 }
+/// Line starts split at the gap. Starts on the left are absolute offsets;
+/// starts on the right are stored relative to the text end, newest line
+/// first, so edits at the gap never rewrite the suffix.
+#[derive(Default)]
+struct Starts {
+    left: Vec<usize>,
+    /// `len - start` for starts after the gap, ascending (so text order is
+    /// reversed).
+    right: Vec<usize>,
+}
+impl Starts {
+    fn from_bytes(bytes: &[u8]) -> Self {
+        Self {
+            left: std::iter::once(0).chain(line_starts(bytes)).collect(),
+            right: vec![],
+        }
+    }
+    fn line_count(&self) -> usize {
+        self.left.len() + self.right.len()
+    }
+    fn row(&self, len: usize, pos: usize) -> usize {
+        let left = self.left.partition_point(|&s| s <= pos);
+        let threshold = len.saturating_sub(pos);
+        let right = self.right.len() - self.right.partition_point(|&d| d < threshold);
+        left + right - 1
+    }
+    fn start(&self, len: usize, row: usize) -> Option<usize> {
+        if row < self.left.len() {
+            return self.left.get(row).copied();
+        }
+        let k = row - self.left.len();
+        let idx = self.right.len().checked_sub(k + 1)?;
+        len.checked_sub(*self.right.get(idx)?)
+    }
+    /// Move starts across the gap boundary when the gap moves from `old` to `at`.
+    fn reclassify(&mut self, len: usize, old: usize, at: usize) {
+        let Self { left, right } = self;
+        if at > old {
+            let threshold = len - at;
+            let cut = right.partition_point(|&d| d < threshold);
+            if cut < right.len() {
+                left.extend(right[cut..].iter().rev().map(|&d| len - d));
+                right.truncate(cut);
+            }
+        } else if at < old {
+            let cut = left.partition_point(|&s| s <= at);
+            if cut < left.len() {
+                right.extend(left[cut..].iter().rev().map(|&s| len - s));
+                left.truncate(cut);
+            }
+        }
+    }
+    /// Drop starts inside the replaced range and append the new text's lines.
+    fn replace(&mut self, len: usize, at: usize, end: usize, text: &[u8]) {
+        let threshold = len.saturating_sub(end);
+        let cut = self.right.partition_point(|&d| d < threshold);
+        self.right.truncate(cut);
+        self.left.extend(line_starts(text).map(|p| at + p));
+    }
+}
 #[derive(Default)]
 pub struct Buffer {
     anchors: Vec<std::rc::Weak<std::cell::Cell<usize>>>,
     storage: Vec<u8>,
     gap: Range<usize>,
-    starts: Vec<usize>,
+    starts: Starts,
     undo: Vec<Transaction>,
     redo: Vec<Transaction>,
     next: u64,
@@ -153,6 +213,78 @@ fn common_ends(left: &[u8], right: &[u8], data: &[u8]) -> (usize, usize) {
     (prefix, suffix)
 }
 
+fn prefix_table(pattern: &[u8]) -> Vec<usize> {
+    let mut table = vec![0; pattern.len()];
+    let mut k = 0;
+    for i in 1..pattern.len() {
+        while k > 0 && pattern[i] != pattern[k] {
+            k = table[k - 1];
+        }
+        if pattern[i] == pattern[k] {
+            k += 1;
+        }
+        table[i] = k;
+    }
+    table
+}
+/// Linear-time substring search over `hay[lo..hi]` match-start positions.
+fn find_match(
+    hay: &[u8],
+    needle: &[u8],
+    table: &[usize],
+    reversed: Option<(&[u8], &[usize])>,
+    lo: usize,
+    hi: usize,
+    reverse: bool,
+) -> Option<usize> {
+    let q = needle.len();
+    if q == 0 || hay.len() < q {
+        return None;
+    }
+    let starts = hay.len() - q + 1;
+    let hi = hi.min(starts);
+    let lo = lo.min(hi);
+    if lo >= hi {
+        return None;
+    }
+    let end = hi - 1 + q;
+    let region = &hay[lo..end];
+    let mut k = 0;
+    let found = if reverse {
+        let (pattern, table) = reversed?;
+        let mut found = None;
+        for (i, &b) in region.iter().rev().enumerate() {
+            while k > 0 && b != pattern[k] {
+                k = table[k - 1];
+            }
+            if b == pattern[k] {
+                k += 1;
+            }
+            if k == q {
+                found = Some(region.len() - 1 - i);
+                break;
+            }
+        }
+        found
+    } else {
+        let mut found = None;
+        for (i, &b) in region.iter().enumerate() {
+            while k > 0 && b != needle[k] {
+                k = table[k - 1];
+            }
+            if b == needle[k] {
+                k += 1;
+            }
+            if k == q {
+                found = Some(i + 1 - q);
+                break;
+            }
+        }
+        found
+    };
+    found.map(|i| lo + i)
+}
+
 impl Buffer {
     /// Append to a read-only process buffer without storing a second copy in undo.
     pub fn append_output(&mut self, bytes: &[u8]) {
@@ -163,7 +295,7 @@ impl Buffer {
         self.saved = self.state;
     }
     pub fn new(storage: Vec<u8>) -> Self {
-        let starts = std::iter::once(0).chain(line_starts(&storage)).collect();
+        let starts = Starts::from_bytes(&storage);
         let end = storage.len();
         Self {
             storage,
@@ -203,13 +335,13 @@ impl Buffer {
         self.state
     }
     pub fn line_count(&self) -> usize {
-        self.starts.len()
+        self.starts.line_count()
     }
     pub fn row(&self, pos: usize) -> usize {
-        self.starts.partition_point(|&s| s <= pos) - 1
+        self.starts.row(self.len(), pos)
     }
     pub fn start(&self, row: usize) -> usize {
-        self.starts.get(row).copied().unwrap_or(self.len())
+        self.starts.start(self.len(), row).unwrap_or(self.len())
     }
     pub fn line(&self, row: usize) -> Range<usize> {
         let start = self.start(row);
@@ -285,34 +417,105 @@ impl Buffer {
             .find(|&i| self.next(i) == end)
             .unwrap_or(end)
     }
+    /// Search the logical text without joining the gap. Matches wholly in
+    /// either segment and matches spanning the gap are all found; forward
+    /// returns the first match starting at or after `from`, reverse the last
+    /// match starting before it.
     pub fn find(&self, query: &[u8], from: usize, reverse: bool) -> Option<usize> {
-        if query.is_empty() || from > self.len() {
+        let q = query.len();
+        let total = self.len();
+        if q == 0 || from > total || q > total {
             return None;
         }
-        let data = self.bytes();
-        let windows = data.windows(query.len());
+        let left = &self.storage[..self.gap.start];
+        let right = &self.storage[self.gap.end..];
+        let lt = left.len();
+        let table = prefix_table(query);
+        let reversed = reverse.then(|| {
+            let pattern: Vec<u8> = query.iter().rev().copied().collect();
+            let table = prefix_table(&pattern);
+            (pattern, table)
+        });
+        let rev = reversed
+            .as_ref()
+            .map(|(pattern, table)| (pattern.as_slice(), table.as_slice()));
+        let mut best: Option<usize> = None;
+        let mut consider = |p: usize| {
+            if reverse {
+                if p < from && best.is_none_or(|b| p > b) {
+                    best = Some(p);
+                }
+            } else if p >= from && best.is_none_or(|b| p < b) {
+                best = Some(p);
+            }
+        };
         if reverse {
-            windows.take(from).rposition(|w| w == query)
+            if let Some(i) = find_match(left, query, &table, rev, 0, from, true) {
+                consider(i);
+            }
+            if from > lt
+                && let Some(i) = find_match(right, query, &table, rev, 0, from - lt, true)
+            {
+                consider(lt + i);
+            }
         } else {
-            windows
-                .skip(from)
-                .position(|w| w == query)
-                .map(|i| i + from)
+            if let Some(i) = find_match(left, query, &table, rev, from, lt, false) {
+                consider(i);
+            }
+            let lo = from.saturating_sub(lt);
+            if lo < right.len()
+                && let Some(i) = find_match(right, query, &table, rev, lo, right.len(), false)
+            {
+                consider(lt + i);
+            }
         }
+        let tail = (q - 1).min(lt);
+        let head = (q - 1).min(right.len());
+        if tail > 0 && head > 0 {
+            let mut boundary = Vec::with_capacity(tail + head);
+            boundary.extend_from_slice(&left[lt - tail..]);
+            boundary.extend_from_slice(&right[..head]);
+            let base = lt - tail;
+            let found = if reverse {
+                (from > base)
+                    .then(|| find_match(&boundary, query, &table, rev, 0, from - base, true))
+                    .flatten()
+            } else {
+                find_match(
+                    &boundary,
+                    query,
+                    &table,
+                    rev,
+                    from.saturating_sub(base),
+                    boundary.len(),
+                    false,
+                )
+            };
+            if let Some(i) = found {
+                consider(base + i);
+            }
+        }
+        best
     }
     fn move_gap(&mut self, at: usize) {
         let n = self.gap.len();
-        if at < self.gap.start {
-            self.storage.copy_within(at..self.gap.start, at + n)
-        } else if at > self.gap.start {
-            self.storage
-                .copy_within(self.gap.end..at + n, self.gap.start);
+        let len = self.len();
+        let old = self.gap.start;
+        if at < old {
+            self.storage.copy_within(at..old, at + n)
+        } else if at > old {
+            self.storage.copy_within(self.gap.end..at + n, old);
+        }
+        if at != old {
+            self.starts.reclassify(len, old, at);
         }
         self.gap = at..at + n;
     }
     fn apply(&mut self, at: usize, removed: usize, text: &[u8], views: &mut [View]) {
+        let old_len = self.len();
         let end = at + removed;
         self.move_gap(at);
+        self.starts.replace(old_len, at, end, text);
         self.gap.end += removed;
         if self.gap.len() < text.len() {
             let extra = (text.len() - self.gap.len()).max(4096);
@@ -325,15 +528,6 @@ impl Buffer {
         self.storage[at..at + text.len()].copy_from_slice(text);
         self.gap.start += text.len();
 
-        let first = self.row(at) + 1;
-        let after = self.row(end) + 1;
-        if text.len() != removed {
-            for p in &mut self.starts[after..] {
-                *p = *p - removed + text.len();
-            }
-        }
-        self.starts
-            .splice(first..after, line_starts(text).map(|p| p + at));
         self.anchors.retain(|weak| {
             let Some(anchor) = weak.upgrade() else {
                 return false;
@@ -529,6 +723,62 @@ impl Buffer {
         .expect("valid diff");
         self.saved = self.state;
         true
+    }
+}
+
+#[cfg(test)]
+mod line_index_tests {
+    use super::{Buffer, Edit, View};
+
+    #[test]
+    fn edits_near_the_top_keep_the_tail_relative_and_queries_exact() {
+        let original = b"0123456789\n".repeat(200_000);
+        let mut b = Buffer::new(original.clone());
+        let mut views = [View::default()];
+        assert_eq!(b.line_count(), 200_001);
+        assert_eq!(b.starts.right.len(), 0);
+        for _ in 0..1000 {
+            b.edit(
+                &[Edit {
+                    range: 2..2,
+                    text: b"x",
+                }],
+                &mut views,
+            )
+            .unwrap();
+            // The gap sits near the top; almost every line start stays in
+            // the relative suffix instead of being rewritten.
+            assert!(b.starts.left.len() <= 2);
+            assert!(b.starts.right.len() >= 199_999);
+        }
+        assert_eq!(b.len(), original.len() + 1000);
+        assert_eq!(b.line_count(), 200_001);
+        assert_eq!(b.start(0), 0);
+        assert_eq!(b.start(1), 1011);
+        assert_eq!(b.start(200_000), b.len());
+        assert_eq!(b.row(1010), 0);
+        assert_eq!(b.row(1011), 1);
+        assert_eq!(b.row(b.len() - 1), 199_999);
+        // Deleting across newlines and undoing keeps the split index exact.
+        b.edit(
+            &[Edit {
+                range: 1000..1020,
+                text: b"\n\nz",
+            }],
+            &mut views,
+        )
+        .unwrap();
+        let mut model = original.clone();
+        model.splice(2..2, [b'x'; 1000]);
+        model.splice(1000..1020, *b"\n\nz");
+        assert_eq!(b.bytes().as_ref(), model.as_slice());
+        b.undo(&mut views);
+        let mut model = original.clone();
+        model.splice(2..2, [b'x'; 1000]);
+        assert_eq!(b.bytes().as_ref(), model.as_slice());
+        assert_eq!(b.start(1), 1011);
+        assert_eq!(b.row(1011), 1);
+        assert_eq!(b.line_count(), 200_001);
     }
 }
 

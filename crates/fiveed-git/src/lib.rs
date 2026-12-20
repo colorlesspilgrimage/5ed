@@ -3,9 +3,12 @@ use process::Runner;
 pub use process::Running;
 use std::{
     ffi::{OsStr, OsString},
-    io::{self, Error},
+    io::{self, Error, Write as _},
     ops::{Index, IndexMut},
-    os::unix::ffi::{OsStrExt, OsStringExt},
+    os::unix::{
+        ffi::{OsStrExt, OsStringExt},
+        net::UnixStream,
+    },
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
@@ -275,6 +278,11 @@ pub struct Snapshot {
     pub history: history::Info,
     pub in_progress: Option<ops::Op>,
 }
+/// Git writes this header instead of a branch name while `HEAD` is unborn.
+/// Spaces are not allowed in ref names, so a real branch cannot spell it.
+fn unborn(head: &str) -> bool {
+    head.starts_with("No commits yet on ") || head.starts_with("Initial commit on ")
+}
 fn changes(status: &[u8]) -> io::Result<(String, Vec<Row>)> {
     let mut parts = status.split(|b| *b == 0);
     let head = parts
@@ -382,10 +390,8 @@ impl Repository {
             "--untracked-files=all"
         ])?;
         let (head, files) = changes(&status)?;
+        let unborn = unborn(&head);
         let head = label(head);
-        let unborn = self
-            .read(args!["rev-parse", "--verify", "--quiet", "HEAD"])
-            .is_err();
         let mut lists = Lists::default();
         lists[ListKind::Status].push(Row {
             label: head,
@@ -393,28 +399,6 @@ impl Repository {
             current: false,
         });
         lists[ListKind::Files] = files;
-        let refs = self.read(args![
-            "for-each-ref",
-            "--sort=-HEAD",
-            "--format=%(HEAD) %(refname:strip=2)%00%(upstream:track)",
-            "refs/heads"
-        ])?;
-        for line in refs.split(|&c| c == b'\n').filter(|s| !s.is_empty()) {
-            let mut parts = line.split(|&c| c == 0);
-            let name = parts.next().unwrap();
-            let Some(branch) = name.get(2..) else {
-                continue;
-            };
-            lists[ListKind::Branches].push(Row {
-                label: label(format!(
-                    "{} {}",
-                    text(name),
-                    text(parts.next().unwrap_or_default())
-                )),
-                item: Item::Branch(OsStr::from_bytes(branch).to_owned()),
-                current: name.starts_with(b"*"),
-            });
-        }
         let history = if unborn {
             Default::default()
         } else {
@@ -677,6 +661,8 @@ pub struct Task<T> {
     rx: Receiver<io::Result<T>>,
     cancel: Arc<AtomicBool>,
     running: Arc<Mutex<Option<Running>>>,
+    /// Wakes the running Git command when cancelled.
+    wake: Option<UnixStream>,
 }
 impl<T: Send + 'static> Task<T> {
     fn start(
@@ -686,10 +672,7 @@ impl<T: Send + 'static> Task<T> {
         let (tx, rx) = mpsc::sync_channel(1);
         let cancel = Arc::new(AtomicBool::new(false));
         let running = Arc::new(Mutex::new(None));
-        let runner = Runner {
-            cancel: cancel.clone(),
-            running: running.clone(),
-        };
+        let (runner, wake) = Runner::new(cancel.clone(), running.clone());
         std::thread::spawn(move || {
             let _ = tx.send(f(&mut Repository { root, runner }));
         });
@@ -697,6 +680,7 @@ impl<T: Send + 'static> Task<T> {
             rx,
             cancel,
             running,
+            wake,
         }
     }
     /// The write command running now, or the last one the task ran.
@@ -708,7 +692,8 @@ impl<T: Send + 'static> Task<T> {
     pub fn cancel(&self) -> bool {
         let stoppable = self.running().is_none_or(|r| r.cancellable);
         if stoppable {
-            self.cancel.store(true, Ordering::Release)
+            self.cancel.store(true, Ordering::Release);
+            self.signal();
         }
         stoppable
     }
@@ -720,9 +705,17 @@ impl<T: Send + 'static> Task<T> {
         }
     }
 }
+impl<T> Task<T> {
+    fn signal(&self) {
+        if let Some(wake) = &self.wake {
+            let _ = (&*wake).write(&[1]);
+        }
+    }
+}
 impl<T> Drop for Task<T> {
     fn drop(&mut self) {
-        self.cancel.store(true, Ordering::Release)
+        self.cancel.store(true, Ordering::Release);
+        self.signal();
     }
 }
 pub fn refresh(dir: &Path, count: usize) -> Task<Snapshot> {

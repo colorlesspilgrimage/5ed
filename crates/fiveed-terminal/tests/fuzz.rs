@@ -143,6 +143,51 @@ fn extremal_view_and_selection_queries_stay_bounded() {
 }
 
 #[test]
+fn hostile_repeats_are_bounded_and_leave_a_usable_screen() {
+    use std::time::{Duration, Instant};
+    // Repeated full resets clear two grids per two-byte sequence.
+    let mut term = Emulator::new(128, 256, 10);
+    let start = Instant::now();
+    term.process(&b"\x1bc".repeat(4000));
+    assert!(
+        start.elapsed() < Duration::from_secs(2),
+        "repeated ESC c took {:?}",
+        start.elapsed()
+    );
+    term.process(b"\x1b[2J\x1b[Hok");
+    assert_eq!(term.contents(), "ok");
+    assert_eq!(term.cursor_position(), (0, 2));
+
+    // Region scroll sequences with the largest accepted repeat count.
+    let seq = b"\x1b[99999S\x1b[99999T\x1b[99999L\x1b[99999M".repeat(1000);
+    let start = Instant::now();
+    term.process(&seq);
+    assert!(
+        start.elapsed() < Duration::from_secs(2),
+        "scroll sequences took {:?}",
+        start.elapsed()
+    );
+    let (row, col) = term.cursor_position();
+    assert!(row < 128 && col < 256);
+    term.process(b"\x1b[2J\x1b[Hok");
+    assert_eq!(term.contents(), "ok");
+
+    // REP in insert mode shifts the row on every repetition.
+    let mut term = Emulator::new(128, 256, 0);
+    let start = Instant::now();
+    term.process(b"x\x1b[4h\x1b[999999b");
+    assert!(
+        start.elapsed() < Duration::from_secs(2),
+        "insert-mode REP took {:?}",
+        start.elapsed()
+    );
+    let (row, col) = term.cursor_position();
+    assert!(row < 128 && col < 256);
+    term.process(b"\x1b[?4l\x1b[2J\x1b[Hok");
+    assert_eq!(term.contents(), "ok");
+}
+
+#[test]
 fn mouse_encoding_handles_extreme_coordinates() {
     let mut term = Emulator::new(2, 2, 0);
     term.process(b"\x1b[?1000h\x1b[?1006h");

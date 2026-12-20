@@ -6,7 +6,7 @@ use fiveed_syntax::Category;
 
 mod bars;
 mod build_panel;
-mod markers;
+pub(super) mod markers;
 mod panes;
 pub(crate) use panes::rim_framed;
 
@@ -65,7 +65,12 @@ impl Editor {
     /// Queue geometry. The application calls Renderer::finish before presenting.
     pub fn draw(&mut self, r: &mut Renderer, w: i32, h: i32) {
         self.prepare_theme(r);
-        let palette = self.palette();
+        // Move the resolved palette out for this frame instead of cloning it.
+        let palette = self
+            .themes
+            .palette
+            .take()
+            .unwrap_or_else(|| Palette::resolve(&self.theme));
         let back = palette.back;
         let margin = palette.margin;
         let cursor_style = cursor::Style::new(&self.theme);
@@ -153,8 +158,8 @@ impl Editor {
         // Command Deck bars, drawn once the panes no longer borrow the editor.
         // A framed lister replaces its pane inside the pane's slot: skip that
         // pane's rim so the card's margin does not show a ghost frame around it.
-        let lister_open = self.chrome_style().is_framed()
-            && self.query.as_ref().is_some_and(|q| self.menu(q).is_some());
+        let lister_open =
+            self.chrome_style().is_framed() && self.query.as_ref().is_some_and(Query::is_lister);
         let mut bars = vec![];
         {
             let mut ctx = ViewContext {
@@ -188,7 +193,7 @@ impl Editor {
                 }
             } else {
                 for i in 0..ctx.panes.len() {
-                    if let Some(bar) = panes::draw(&mut ctx, i, r, &frame) {
+                    if let Some(bar) = panes::draw(&mut ctx, i, r, &frame, &mut self.wrap_scratch) {
                         bars.push(bar);
                     }
                 }
@@ -209,5 +214,6 @@ impl Editor {
             let bottom = if deck { footer - build_height } else { footer };
             g.draw(r, w, bottom, &palette, deck)
         }
+        self.themes.palette = Some(palette);
     }
 }

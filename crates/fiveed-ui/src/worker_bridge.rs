@@ -1,30 +1,200 @@
 //! Background work: disk reads and lexer indexing, and their follow-up.
 use super::*;
+use std::collections::HashMap;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::time::Duration;
 
 /// Quiet time after the last edit before the worker re-lexes an indexed buffer.
-const INDEX_QUIET: std::time::Duration = std::time::Duration::from_millis(200);
+const INDEX_QUIET: Duration = Duration::from_millis(200);
+/// Files checked synchronously per poll; the rest are swept on the scanner
+/// thread so a large open set never stalls the event thread.
+const SYNC_RELOAD_BUDGET: usize = 64;
 
-impl Editor {
-    pub fn poll(&mut self) -> bool {
-        let changed = self.refresh_theme() | self.poll_index();
-        if self.session.reload {
-            for f in self.files.iter_mut() {
-                let file = f.id;
-                if self
-                    .query
-                    .as_ref()
-                    .is_some_and(|q| q.file_identity_target() == Some(file))
-                {
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) struct Sig {
+    dev: u64,
+    ino: u64,
+    len: u64,
+    mtime: i64,
+    mtime_nsec: i64,
+}
+impl Sig {
+    fn of(path: &Path) -> Option<Self> {
+        let meta = std::fs::metadata(path).ok()?;
+        if !meta.is_file() {
+            return None;
+        }
+        Some(Self {
+            dev: meta.dev(),
+            ino: meta.ino(),
+            len: meta.len(),
+            mtime: meta.mtime(),
+            mtime_nsec: meta.mtime_nsec(),
+        })
+    }
+}
+
+pub(super) fn file_sig(path: &Path) -> Option<Sig> {
+    Sig::of(path)
+}
+
+enum ScanJob {
+    Track(FileId, PathBuf, Option<Sig>),
+    Untrack(FileId),
+}
+
+/// Background metadata sweeper for automatically reloaded files. It only
+/// reports paths whose signature is new or changed; the event thread then
+/// asks the authoritative `Document::needs_reload` for those few files.
+pub(super) struct ReloadScan {
+    jobs: Sender<ScanJob>,
+    changed: Receiver<Vec<(FileId, PathBuf)>>,
+}
+impl ReloadScan {
+    pub(super) fn spawn() -> Self {
+        let (jobs, job_rx) = mpsc::channel::<ScanJob>();
+        let (done_tx, done_rx) = mpsc::channel::<Vec<(FileId, PathBuf)>>();
+        std::thread::spawn(move || {
+            let mut current: HashMap<FileId, PathBuf> = HashMap::new();
+            let mut last: HashMap<FileId, (PathBuf, Option<Sig>)> = HashMap::new();
+            loop {
+                let timeout = if current.is_empty() {
+                    Duration::from_secs(3600)
+                } else if current.len() <= SYNC_RELOAD_BUDGET {
+                    Duration::from_millis(500)
+                } else {
+                    Duration::from_millis(100)
+                };
+                match job_rx.recv_timeout(timeout) {
+                    Ok(job) => {
+                        apply_scan_job(&mut current, &mut last, job);
+                        while let Ok(job) = job_rx.try_recv() {
+                            apply_scan_job(&mut current, &mut last, job);
+                        }
+                    }
+                    Err(mpsc::RecvTimeoutError::Timeout) => {}
+                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                }
+                if current.is_empty() {
+                    last.clear();
                     continue;
                 }
-                if f.reading.is_none()
-                    && let Ok(true) = f.doc.needs_reload()
-                    && let Some(path) = f.doc.path()
-                {
-                    self.reader.read(self.session.next_job, path.to_owned());
-                    f.reading = Some(self.session.next_job);
-                    self.session.next_job += 1;
+                let mut diffs = Vec::new();
+                for (id, path) in &current {
+                    let sig = Sig::of(path);
+                    let changed = match last.get(id) {
+                        Some((old_path, old_sig)) => old_path != path || *old_sig != sig,
+                        None => true,
+                    };
+                    if changed {
+                        last.insert(*id, (path.clone(), sig));
+                        diffs.push((*id, path.clone()));
+                    }
                 }
+                last.retain(|id, _| current.contains_key(id));
+                if !diffs.is_empty() && done_tx.send(diffs).is_err() {
+                    break;
+                }
+            }
+        });
+        Self {
+            jobs,
+            changed: done_rx,
+        }
+    }
+    fn track(&self, id: FileId, path: PathBuf, sig: Option<Sig>) {
+        let _ = self.jobs.send(ScanJob::Track(id, path, sig));
+    }
+    fn untrack(&self, id: FileId) {
+        let _ = self.jobs.send(ScanJob::Untrack(id));
+    }
+    fn take_changed(&self) -> Vec<(FileId, PathBuf)> {
+        self.changed.try_iter().flatten().collect()
+    }
+}
+fn apply_scan_job(
+    current: &mut HashMap<FileId, PathBuf>,
+    last: &mut HashMap<FileId, (PathBuf, Option<Sig>)>,
+    job: ScanJob,
+) {
+    match job {
+        ScanJob::Track(id, path, sig) => {
+            last.insert(id, (path.clone(), sig));
+            current.insert(id, path);
+        }
+        ScanJob::Untrack(id) => {
+            current.remove(&id);
+            last.remove(&id);
+        }
+    }
+}
+
+impl Editor {
+    fn maybe_reload(&mut self, file: FileId, expected: Option<&Path>) {
+        if self
+            .query
+            .as_ref()
+            .is_some_and(|q| q.file_identity_target() == Some(file))
+        {
+            return;
+        }
+        let Some(f) = self.files.get_mut(file) else {
+            return;
+        };
+        if f.reading.is_some() || f.doc.path().is_none() {
+            return;
+        }
+        if let Some(path) = expected
+            && f.doc.path() != Some(path)
+        {
+            return;
+        }
+        if matches!(f.doc.needs_reload(), Ok(true))
+            && let Some(path) = f.doc.path().map(Path::to_owned)
+        {
+            self.reader.read(self.session.next_job, path);
+            f.reading = Some(self.session.next_job);
+            self.session.next_job += 1;
+        }
+    }
+
+    pub(super) fn track_reload_file(&mut self, id: FileId, path: &Path) {
+        let sig = Sig::of(path);
+        self.track_reload_file_with(id, path, sig);
+    }
+    pub(super) fn track_reload_file_with(&mut self, id: FileId, path: &Path, sig: Option<Sig>) {
+        self.reload_scan
+            .get_or_insert_with(ReloadScan::spawn)
+            .track(id, path.to_owned(), sig);
+    }
+    pub(super) fn untrack_reload_file(&mut self, id: FileId) {
+        if let Some(scan) = &self.reload_scan {
+            scan.untrack(id);
+        }
+    }
+
+    pub fn poll(&mut self) -> bool {
+        let changed = self.refresh_theme() | self.poll_index() | self.poll_start();
+        if self.session.reload {
+            let diffs = self
+                .reload_scan
+                .as_ref()
+                .map(ReloadScan::take_changed)
+                .unwrap_or_default();
+            for (file, path) in diffs {
+                self.maybe_reload(file, Some(&path));
+            }
+            let len = self.files.entries.len();
+            if len > 0 {
+                let start = self.session.reload_cursor % len;
+                let checks = len.min(SYNC_RELOAD_BUDGET);
+                for offset in 0..checks {
+                    let id = self.files.entries[(start + offset) % len].id;
+                    self.maybe_reload(id, None);
+                }
+                self.session.reload_cursor = (start + checks) % len;
             }
         }
         changed
@@ -219,5 +389,58 @@ impl Editor {
             }
         }
         changed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn background_scan_finds_change_beyond_the_sync_budget() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut e = Editor::new(
+            &Config::default(),
+            Bindings::default(),
+            Config::default(),
+            "",
+        );
+        let mut paths = Vec::new();
+        for i in 0..80 {
+            let path = dir.path().join(format!("f{i}.txt"));
+            std::fs::write(&path, b"one").unwrap();
+            paths.push(path);
+        }
+        for path in &paths {
+            e.open(path, None).unwrap();
+        }
+        let last = paths[79].clone();
+        std::fs::write(&last, b"two").unwrap();
+        let started = std::time::Instant::now();
+        let mut detected = false;
+        while started.elapsed() < Duration::from_secs(3) {
+            e.poll();
+            if e.files
+                .iter()
+                .any(|f| f.doc.path() == Some(last.as_path()) && f.reading.is_some())
+            {
+                detected = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(detected, "background scanner did not report the change");
+        let id = e
+            .files
+            .iter()
+            .find(|f| f.doc.path() == Some(last.as_path()))
+            .unwrap()
+            .id;
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        while e.files[id].reading.is_some() && std::time::Instant::now() < deadline {
+            e.poll_index();
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(e.files[id].doc.buffer.bytes().as_ref(), b"two");
     }
 }

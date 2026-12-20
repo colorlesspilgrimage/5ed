@@ -48,7 +48,7 @@ impl Editor {
                 .collect::<Vec<_>>()
                 .join(" ")
         };
-        let hints = if self.menu(prompt).is_some() {
+        let hints = if prompt.is_lister() {
             vec![
                 (keys(&["Return"]), "CHOOSE", false),
                 (keys(&["Up", "Down"]), "MOVE", false),

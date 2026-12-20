@@ -10,6 +10,10 @@ const MAX_RESULTS: usize = 50_000;
 pub(super) struct List {
     pub hits: Vec<Hit>,
     current: Option<usize>,
+    /// Bumped by mutating helpers so per-frame marker caches refresh even
+    /// when a hit is replaced without changing the list length.
+    pub(super) generation: u64,
+    pub(super) marker_cache: std::cell::RefCell<crate::draw::markers::MarkerCache>,
 }
 impl List {
     /// Buffer row of the selected hit, or the first hit before any jump is picked.
@@ -17,6 +21,13 @@ impl List {
         self.current
             .and_then(|i| self.hits.get(i).map(|hit| hit.row))
             .or_else(|| self.hits.first().map(|hit| hit.row))
+    }
+    pub(super) fn push_hit(&mut self, hit: Hit) {
+        self.hits.push(hit);
+        self.generation = self.generation.wrapping_add(1);
+    }
+    pub(super) fn bump(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
     }
 }
 #[derive(Clone)]
@@ -98,13 +109,52 @@ fn locations(
         }
         matches.sort_by_key(|&(at, _)| at);
     } else if !query.is_empty() {
-        let substring = spec.substring;
-        let folded = spec.folded;
-        let data = b.bytes();
-        for (pos, slice) in data.windows(query.len()).enumerate() {
+        for pos in find_matches(b, query, spec.substring, spec.folded, limit) {
+            matches.push((pos, ""));
+        }
+    }
+    matches
+}
+
+/// All positions in `b` where `query` occurs, scanning bounded chunks so an
+/// interior gap is not copied into one whole-buffer allocation. Overlapping
+/// matches and word-boundary rules match the historical windows scan.
+fn find_matches(
+    b: &Buffer,
+    query: &[u8],
+    substring: bool,
+    folded: bool,
+    limit: usize,
+) -> Vec<usize> {
+    let mut matches = Vec::new();
+    let len = b.len();
+    let qlen = query.len();
+    if qlen == 0 || qlen > len || limit == 0 {
+        return matches;
+    }
+    const CHUNK: usize = 64 << 10;
+    let overlap = qlen - 1;
+    let span = CHUNK.max(qlen);
+    let step = span - overlap;
+    let mut base = 0usize;
+    'outer: while base < len && matches.len() < limit {
+        let end = len.min(base + span);
+        if end - base < qlen {
+            break;
+        }
+        let cow = b.slice(base..end);
+        let data = cow.as_ref();
+        let last_off = data.len() - qlen + 1;
+        let accepted = if end == len {
+            last_off
+        } else {
+            step.min(last_off)
+        };
+        for off in 0..accepted {
             if matches.len() >= limit {
-                break;
+                break 'outer;
             }
+            let slice = &data[off..off + qlen];
             if !(if folded {
                 slice.eq_ignore_ascii_case(query)
             } else {
@@ -112,14 +162,19 @@ fn locations(
             }) {
                 continue;
             }
+            let pos = base + off;
             if !substring
-                && ((pos > 0 && is_word(data[pos - 1]))
-                    || data.get(pos + query.len()).is_some_and(|&c| is_word(c)))
+                && ((pos > 0 && b.byte(pos - 1).is_some_and(is_word))
+                    || b.byte(pos + qlen).is_some_and(is_word))
             {
                 continue;
             }
-            matches.push((pos, ""));
+            matches.push(pos);
         }
+        if end == len {
+            break;
+        }
+        base += step;
     }
     matches
 }
@@ -155,6 +210,7 @@ impl Editor {
         let label = if defs { "*decls*" } else { "*search*" };
         let mut output = File::new(Document::scratch(), label, true);
         let mut data = vec![];
+        let mut line_buf = String::new();
         let active = self.panes[self.active].file;
         'files: for f in self.files.iter_mut() {
             if f.readonly || (local && f.id != active) {
@@ -181,10 +237,17 @@ impl Editor {
                 let sample = b.slice(from..end.min(from + 512));
                 let text = String::from_utf8_lossy(&sample);
                 let row = output.list.hits.len();
-                data.extend_from_slice(
-                    format!("{name}:{}:{}: {kind} {}\n", line + 1, col + 1, text.trim()).as_bytes(),
+                use std::fmt::Write as _;
+                let _ = writeln!(
+                    line_buf,
+                    "{name}:{}:{}: {kind} {}",
+                    line + 1,
+                    col + 1,
+                    text.trim()
                 );
-                output.list.hits.push(Hit {
+                data.extend_from_slice(line_buf.as_bytes());
+                line_buf.clear();
+                output.list.push_hit(Hit {
                     row,
                     target: Some(id),
                     anchor: Some(b.anchor(at)),
@@ -246,14 +309,39 @@ impl Editor {
             .iter()
             .enumerate()
             .filter_map(|(i, h)| {
-                let line = String::from_utf8_lossy(&b.slice(b.line(h.row))).into_owned();
-                (filter.is_empty() || line.to_lowercase().contains(&filter)).then(|| Choice {
-                    text: line,
+                let bytes = b.slice(b.line(h.row));
+                let line = String::from_utf8_lossy(&bytes);
+                if !filter.is_empty() && !line.to_lowercase().contains(&filter) {
+                    return None;
+                }
+                Some(Choice {
+                    text: line.into_owned(),
                     action: ChoiceAction::Jump(i),
                     ..Choice::default()
                 })
             })
             .collect()
+    }
+    pub(super) fn jump_choices_len(&self, filter: &str) -> usize {
+        let Some(slot) = self.session.jump_list else {
+            return 0;
+        };
+        let out = &self.files[slot];
+        let b = &out.doc.buffer;
+        if filter.is_empty() {
+            return out.list.hits.len();
+        }
+        let filter = filter.to_lowercase();
+        out.list
+            .hits
+            .iter()
+            .filter(|h| {
+                let line = b.slice(b.line(h.row));
+                String::from_utf8_lossy(&line)
+                    .to_lowercase()
+                    .contains(&filter)
+            })
+            .count()
     }
     pub(super) fn pick_jump(&mut self, q: &CommandQuery) -> io::Result<()> {
         let slot = self
@@ -298,6 +386,7 @@ impl Editor {
             }
         }
         output.list.hits[index] = hit;
+        output.list.bump();
         output.list.current = Some(index);
         self.session.jump_list = Some(slot);
         self.show(dest, target);
@@ -317,7 +406,7 @@ impl Editor {
                 .ok_or_else(|| io::Error::other("No jump on this line"))?;
             d.path = self.build.directory.join(d.path);
             let hit = Hit::diagnostic(row, d, &mut self.files, self.view.tab);
-            self.files[slot].list.hits.push(hit);
+            self.files[slot].list.push_hit(hit);
             self.files[slot].list.hits.len() - 1
         };
         let dest = if same { self.active } else { self.other()? };
@@ -444,5 +533,50 @@ impl Editor {
             _ => return Ok(false),
         }
         Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chunked_location_search_matches_windows_scan() {
+        let mut data = vec![b'a'; 200_000];
+        for at in [0usize, 1, 65_534, 65_535, 65_536, 131_070] {
+            data[at] = b'X';
+        }
+        // Put the gap inside the buffer so scans cross it without one big copy.
+        let mut b = Buffer::new(data.clone());
+        let mut views = [View::default()];
+        b.edit(
+            &[Edit {
+                range: 70_000..70_000,
+                text: b"tiny",
+            }],
+            &mut views,
+        )
+        .unwrap();
+        let query = b"X";
+        let got = find_matches(&b, query, true, false, 100);
+        let bytes = b.bytes();
+        let want: Vec<usize> = bytes
+            .windows(1)
+            .enumerate()
+            .filter_map(|(i, w)| (w == query).then_some(i))
+            .collect();
+        assert_eq!(got, want);
+        // Multi-byte query straddling a chunk boundary, case-folded, overlapping.
+        let mut big = vec![b'a'; 70_000];
+        big.extend_from_slice(b"Ab_aB");
+        let b = Buffer::new(big);
+        let got = find_matches(&b, b"ab", true, true, 100);
+        assert_eq!(got, vec![70_000, 70_003]);
+        let got = find_matches(&b, b"aa", true, false, 100_000);
+        assert_eq!(got.len(), 69_999);
+        // Word-boundary mode rejects matches touching identifier bytes.
+        assert!(find_matches(&b, b"ab", false, true, 100).is_empty());
+        let spaced = Buffer::new(b"ab ab_ab (ab)".to_vec());
+        assert_eq!(find_matches(&spaced, b"ab", false, false, 100), vec![0, 10]);
     }
 }

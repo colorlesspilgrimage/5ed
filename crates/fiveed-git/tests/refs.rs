@@ -415,3 +415,45 @@ fn names_that_look_like_options_are_refused() {
     assert!(!clone.join("--detach").exists());
     assert_eq!(names(&read(&clone), ListKind::Worktrees).len(), 1);
 }
+
+#[test]
+fn status_header_sanitizes_and_bounds_branch_names() {
+    let (_d, _up, clone) = setup();
+    let bad = "feat\u{009b}31m";
+    git(&clone, &["switch", "-q", "-c", bad]);
+    let s = read(&clone);
+    let label = &s.lists[ListKind::Status][0].label;
+    assert!(!label.chars().any(char::is_control), "{label:?}");
+    assert!(
+        label.contains("feat") && label.contains("\u{fffd}31m"),
+        "{label:?}"
+    );
+
+    git(&clone, &["switch", "-q", "main"]);
+    let long_branch = (0..36)
+        .map(|_| "b".repeat(100))
+        .collect::<Vec<_>>()
+        .join("/");
+    let long_upstream = (0..5)
+        .map(|_| "u".repeat(100))
+        .collect::<Vec<_>>()
+        .join("/");
+    git(&clone, &["switch", "-q", "-c", &long_branch]);
+    git(
+        &clone,
+        &["config", &format!("branch.{long_branch}.remote"), "origin"],
+    );
+    git(
+        &clone,
+        &[
+            "config",
+            &format!("branch.{long_branch}.merge"),
+            &format!("refs/heads/{long_upstream}"),
+        ],
+    );
+    let s = read(&clone);
+    let label = &s.lists[ListKind::Status][0].label;
+    assert!(!label.chars().any(char::is_control));
+    assert!(label.ends_with('…'), "{}", label.len());
+    assert!(label.len() <= 4099, "{}", label.len());
+}

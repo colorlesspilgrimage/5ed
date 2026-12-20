@@ -1,10 +1,11 @@
 //! Parser state machine and CSI/ESC/OSC control-sequence handlers.
 
 use crate::cell::{
-    BLINK, BOLD, Cell, DIM, HIDDEN, INDEX, INVERSE, ITALIC, RGB, STRIKE, UNDERLINE, blank_rows,
-    clear_range, fix_row,
+    BLINK, BOLD, Cell, DIM, HIDDEN, INDEX, INVERSE, ITALIC, RGB, STRIKE, UNDERLINE, clear_range,
+    fix_row,
 };
 use crate::emulator::Emulator;
+use crate::screen::clear_screen;
 
 pub(crate) const MAX_PARAMS: usize = 16;
 const REPLY_MAX: usize = 1024;
@@ -140,6 +141,9 @@ impl Emulator {
         match final_byte {
             b'@' => {
                 let n = n.min(cols - x) as usize;
+                if !self.charge(cols as u64 * 2) {
+                    return;
+                }
                 let xu = x as usize;
                 let row = &mut self.screen_mut()[y as usize];
                 for i in (xu + n..cols as usize).rev() {
@@ -161,13 +165,21 @@ impl Emulator {
                 self.cur_x = (self.param(1, 1) - 1).clamp(0, cols - 1)
             }
             b'I' => {
-                for _ in 0..n.min(cols) {
+                let step = n.min(cols);
+                if !self.charge(step as u64 * cols as u64) {
+                    return;
+                }
+                for _ in 0..step {
                     self.tab_forward()
                 }
                 self.pending_wrap = false
             }
             b'Z' => {
-                for _ in 0..n.min(cols) {
+                let step = n.min(cols);
+                if !self.charge(step as u64 * cols as u64) {
+                    return;
+                }
+                for _ in 0..step {
                     let mut x = self.cur_x - 1;
                     while x > 0 && !self.tabs[x as usize] {
                         x -= 1
@@ -190,6 +202,9 @@ impl Emulator {
             }
             b'P' => {
                 let n = n.min(cols - x) as usize;
+                if !self.charge(cols as u64 * 2) {
+                    return;
+                }
                 let row = &mut self.screen_mut()[y as usize];
                 for i in x as usize..cols as usize - n {
                     row[i] = row[i + n]
@@ -202,11 +217,17 @@ impl Emulator {
             b'T' => self.scroll_down(top, bot, n),
             b'X' => {
                 let n = n.min(cols - x);
+                if !self.charge(cols as u64) {
+                    return;
+                }
                 clear_range(&mut self.screen_mut()[y as usize], x, x + n, blank)
             }
             b'b' if self.last_printed != 0 => {
                 let limit = cols.saturating_mul(rows).clamp(1, 65536);
                 for _ in 0..n.min(limit) {
+                    if self.exhausted {
+                        break;
+                    }
                     self.put(self.last_printed)
                 }
             }
@@ -284,6 +305,9 @@ impl Emulator {
             if inter == b'(' || inter == b')' {
                 self.charset[usize::from(inter == b')')] = if c == b'0' { b'0' } else { b'B' }
             } else if inter == b'#' && c == b'8' {
+                if !self.charge(self.rows as u64 * self.cols as u64) {
+                    return;
+                }
                 let e = Cell {
                     ch: u32::from('E'),
                     ..Cell::default()
@@ -310,12 +334,15 @@ impl Emulator {
             b'>' => self.app_keypad = false,
             b'Z' => self.answer("\x1b[?62;c"),
             b'c' => {
+                if !self.charge(2 * self.rows as u64 * self.cols as u64) {
+                    return;
+                }
                 self.set_alt(false, false, false);
                 self.cur_bg = 0;
                 self.reset_modes();
                 self.move_to(0, 0);
-                self.main = blank_rows(self.cols, self.rows);
-                self.alt = blank_rows(self.cols, self.rows)
+                clear_screen(&mut self.main, self.cols, self.rows);
+                clear_screen(&mut self.alt, self.cols, self.rows)
             }
             _ => (),
         }
@@ -347,6 +374,14 @@ impl Emulator {
             0x0F => self.gl = 0,
             _ => (),
         }
+    }
+    /// Return the parser to a neutral ground state, dropping an unfinished
+    /// sequence after the work budget ran out.
+    pub(crate) fn abandon_input(&mut self) {
+        self.state = State::Ground;
+        self.utf8_left = 0;
+        self.string.clear();
+        self.start_sequence();
     }
     fn start_sequence(&mut self) {
         self.param_count = 0;

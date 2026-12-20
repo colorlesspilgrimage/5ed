@@ -1,10 +1,18 @@
 use super::*;
 use fiveed_syntax::Category;
 
+/// Upper bound on a single-line whitespace/column scan. Ordinary lines are
+/// far shorter; longer ones keep interactive motion and indentation bounded.
+pub(super) const MAX_SCAN: usize = 1 << 16;
+
 pub(super) fn leading(b: &Buffer, line: Range<usize>) -> usize {
-    line.clone()
-        .find(|&i| !matches!(b.byte(i), Some(b' ' | b'\t')))
-        .unwrap_or(line.end)
+    let stop = line.end.min(line.start.saturating_add(MAX_SCAN));
+    let at = (line.start..stop).find(|&i| !matches!(b.byte(i), Some(b' ' | b'\t')));
+    match at {
+        Some(i) => i,
+        None if stop < line.end => stop,
+        None => line.end,
+    }
 }
 fn blank_row(b: &Buffer, mut row: usize, forward: bool) -> usize {
     let blank = |row| b.slice(b.line(row)).iter().all(u8::is_ascii_whitespace);
@@ -35,6 +43,12 @@ fn boundary(b: &Buffer, mut pos: usize, right: bool, alpha: bool, camel: bool) -
     let mut started = false;
     while if right { pos < b.len() } else { pos > 0 } {
         let to = step(pos);
+        // A cursor left on a UTF-8 continuation byte after a reload has no
+        // previous character boundary at `prev(pos) == pos`. Stop instead of
+        // spinning forever.
+        if to == pos {
+            break;
+        }
         let ch = b.byte(to.min(pos)).unwrap();
         if started && (!included(ch) || (right && camel && ch.is_ascii_uppercase())) {
             break;
@@ -161,8 +175,8 @@ impl File {
                 for row in 0..b.line_count() {
                     let line = b.line(row);
                     let mut at = line.end;
-                    while at > line.start && b.byte(at - 1).is_some_and(|c| c.is_ascii_whitespace())
-                    {
+                    let floor = line.start.max(line.end.saturating_sub(MAX_SCAN));
+                    while at > floor && b.byte(at - 1).is_some_and(|c| c.is_ascii_whitespace()) {
                         at -= 1
                     }
                     if at < line.end && (all_lines || at > line.start) {
@@ -247,7 +261,7 @@ impl File {
 pub(super) fn column(b: &Buffer, at: usize, end: usize, tab: usize) -> usize {
     // Cap the scan on pathological single-line files; beyond the cap count
     // remaining bytes as one column each so frame drawing stays bounded.
-    let stop = end.min(at.saturating_add(1 << 16));
+    let stop = end.min(at.saturating_add(MAX_SCAN));
     let col = advance_column(b, at, stop, tab, 0);
     if stop < end { col + (end - stop) } else { col }
 }
@@ -270,9 +284,10 @@ pub(super) fn advance_column(
 }
 pub(super) fn position(b: &Buffer, row: usize, col: usize, tab: usize) -> usize {
     let line = b.line(row);
+    let stop = line.end.min(line.start.saturating_add(MAX_SCAN));
     let mut at = line.start;
     let mut x = 0;
-    while at < line.end && x < col {
+    while at < line.end && at < stop && x < col {
         x += if b.byte(at) == Some(b'\t') {
             tab - x % tab
         } else {
@@ -460,5 +475,70 @@ impl Editor {
             }
         }
         Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn code_editor(bytes: &[u8]) -> Editor {
+        let mut e = Editor::new(
+            &Config::default(),
+            Bindings::default(),
+            Config::default(),
+            "",
+        );
+        e.files[0].code = true;
+        e.files[0].doc.buffer = Buffer::new(bytes.to_vec());
+        e
+    }
+
+    #[test]
+    fn boundary_motion_terminates_on_a_continuation_byte() {
+        let mut e = code_editor("\u{e8}".as_bytes()); // C3 A8
+        let id = e.panes[0].file;
+        e.files[id].views[0].cursor = 1;
+        for kind in [
+            command::BoundaryKind::Token,
+            command::BoundaryKind::Whitespace,
+            command::BoundaryKind::WhitespaceOrToken,
+            command::BoundaryKind::AlphaNumeric,
+            command::BoundaryKind::AlphaNumericOrCamel,
+        ] {
+            for right in [false, true] {
+                let seek = command::BoundarySeek {
+                    kind,
+                    camel: matches!(kind, command::BoundaryKind::AlphaNumericOrCamel),
+                    right,
+                };
+                let to = e.files[id].seek(seek, 1);
+                assert!(to <= e.files[id].doc.buffer.len());
+            }
+        }
+        for cmd in [
+            MoveLeftWhitespaceBoundary,
+            MoveLeftWhitespaceOrTokenBoundary,
+            MoveLeftTokenBoundary,
+            MoveLeftAlphaNumericBoundary,
+            SnipeBackwardWhitespaceOrTokenBoundary,
+        ] {
+            e.files[id].views[0].cursor = 1;
+            let _ = e.run(cmd);
+            assert!(e.files[id].views[0].cursor <= e.files[id].doc.buffer.len());
+        }
+    }
+
+    #[test]
+    fn giant_line_indentation_scans_are_capped() {
+        let mut bytes = vec![b' '; MAX_SCAN * 4];
+        bytes.extend_from_slice(b"x");
+        let e = code_editor(&bytes);
+        let b = &e.files[0].doc.buffer;
+        let line = b.line(0);
+        let at = leading(b, line.clone());
+        assert!(at <= MAX_SCAN && at < line.end);
+        let to = position(b, 0, usize::MAX, 4);
+        assert!(to <= line.start + MAX_SCAN + 4);
     }
 }

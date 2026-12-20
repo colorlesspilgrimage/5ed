@@ -7,6 +7,11 @@ impl Editor {
     pub(super) fn buffer_choices(&self, filter: &str, kind: command::BufferLister) -> Vec<Choice> {
         let needle = filter.to_lowercase();
         let pane = self.panes[self.active];
+        let preferred = if kind == command::BufferLister::Kill {
+            Some(pane.file)
+        } else {
+            pane.previous
+        };
         let mut items = self
             .files
             .iter()
@@ -22,12 +27,16 @@ impl Editor {
                     if f.doc.buffer.is_dirty() { " *" } else { "" },
                     clean_limited(&path, 2048)
                 );
-                if !label.to_lowercase().contains(&needle) {
+                // Compare the lowered label once per buffer instead of again
+                // for every sort comparison.
+                let lowered = label.to_lowercase();
+                if !lowered.contains(&needle) {
                     return None;
                 }
+                let exact = lowered == needle;
                 let (text, status) = label.split_once("   ").unwrap_or((&label, ""));
                 Some((
-                    f.id,
+                    (!exact, Some(f.id) != preferred, f.id == pane.file),
                     Choice {
                         text: text.trim_end().into(),
                         status: status.trim().into(),
@@ -37,19 +46,34 @@ impl Editor {
                 ))
             })
             .collect::<Vec<_>>();
-        items.sort_by_key(|(i, _)| {
-            let preferred = if kind == command::BufferLister::Kill {
-                Some(pane.file)
-            } else {
-                pane.previous
-            };
-            (
-                self.files[*i].label.to_lowercase() != needle,
-                Some(*i) != preferred,
-                *i == pane.file,
-            )
-        });
+        items.sort_by_cached_key(|(key, _)| *key);
         items.into_iter().map(|(_, choice)| choice).collect()
+    }
+
+    /// Number of rows [`Editor::buffer_choices`] would return, without
+    /// formatting the rows.
+    pub(super) fn buffer_choices_len(&self, filter: &str, _kind: command::BufferLister) -> usize {
+        let needle = filter.to_lowercase();
+        if needle.is_empty() {
+            return self.files.len();
+        }
+        self.files
+            .iter()
+            .filter(|f| {
+                let path = f
+                    .doc
+                    .path()
+                    .and_then(Path::parent)
+                    .map_or(String::new(), |p| p.display().to_string());
+                let label = format!(
+                    "{}{}   {}",
+                    clean_limited(&f.label, 1024),
+                    if f.doc.buffer.is_dirty() { " *" } else { "" },
+                    clean_limited(&path, 2048)
+                );
+                label.to_lowercase().contains(&needle)
+            })
+            .count()
     }
     pub(super) fn quick_swap(&mut self) {
         let p = self.active;
@@ -80,15 +104,21 @@ impl Editor {
         self.replay = None;
         self.worker.forget(id.0);
         self.files.remove(id);
+        self.untrack_reload_file(id);
         if self.session.jump_list == Some(id) {
             self.session.jump_list = None
         }
         for f in self.files.iter_mut() {
+            let mut changed = false;
             for hit in &mut f.list.hits {
                 if hit.target == Some(id) {
                     hit.anchor = None;
                     hit.target = None;
+                    changed = true;
                 }
+            }
+            if changed {
+                f.list.bump();
             }
         }
         for pane in &mut self.panes {

@@ -223,6 +223,64 @@ pub(super) fn is_code(path: &Path, extensions: &str) -> bool {
 const MAX_CODE_ENTRIES: usize = 100_000;
 const MAX_CODE_FILES: usize = 10_000;
 
+/// Safety bounds for opening files discovered by a project load or directory
+/// scan. Generous for normal trees, but stops a hostile project from opening
+/// an unbounded number or size of files synchronously.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct AutoOpenLimits {
+    pub files: usize,
+    pub bytes: u64,
+    pub file_bytes: u64,
+}
+impl Default for AutoOpenLimits {
+    fn default() -> Self {
+        Self {
+            files: 2048,
+            bytes: 128 << 20,
+            file_bytes: 16 << 20,
+        }
+    }
+}
+
+/// What a bounded auto-open pass did, for reporting skipped files and why.
+#[derive(Default, Debug, PartialEq, Eq)]
+pub(super) struct OpenReport {
+    pub opened: usize,
+    pub not_regular: usize,
+    pub too_large: usize,
+    pub unreadable: usize,
+    pub count_limited: usize,
+    pub size_limited: usize,
+}
+impl OpenReport {
+    pub(super) fn skipped(&self) -> usize {
+        self.not_regular + self.too_large + self.unreadable + self.count_limited + self.size_limited
+    }
+    pub(super) fn skipped_summary(&self) -> Option<String> {
+        let skipped = self.skipped();
+        if skipped == 0 {
+            return None;
+        }
+        let mut reasons = Vec::new();
+        if self.not_regular > 0 {
+            reasons.push(format!("{} not regular files", self.not_regular));
+        }
+        if self.too_large > 0 {
+            reasons.push(format!("{} too large", self.too_large));
+        }
+        if self.unreadable > 0 {
+            reasons.push(format!("{} unreadable", self.unreadable));
+        }
+        if self.count_limited > 0 {
+            reasons.push(format!("{} over the file limit", self.count_limited));
+        }
+        if self.size_limited > 0 {
+            reasons.push(format!("{} over the size limit", self.size_limited));
+        }
+        Some(format!("skipped {skipped}: {}", reasons.join(", ")))
+    }
+}
+
 /// Walk a directory tree for code files, bounded by `limits` = (entries, files).
 pub(super) fn collect_code_files(
     start: PathBuf,
@@ -292,19 +350,94 @@ impl Editor {
         }
     }
 
+    /// Open scanned paths under per-file, total-byte and file-count bounds.
+    /// Already-open buffers are left alone and not counted again. Individual
+    /// unreadable, non-regular or oversized files are skipped and reported
+    /// instead of aborting the whole batch.
+    pub(super) fn open_scanned(
+        &mut self,
+        paths: impl IntoIterator<Item = PathBuf>,
+        limits: AutoOpenLimits,
+    ) -> OpenReport {
+        let mut report = OpenReport::default();
+        let mut open_paths = self
+            .files
+            .iter()
+            .filter_map(|f| f.doc.path().map(Path::to_path_buf))
+            .collect::<std::collections::HashSet<_>>();
+        let mut opened_bytes = 0u64;
+        let mut size_stopped = false;
+        for path in paths {
+            let Ok(path) = std::path::absolute(&path) else {
+                report.unreadable += 1;
+                continue;
+            };
+            if open_paths.contains(&path) {
+                continue;
+            }
+            if size_stopped {
+                report.size_limited += 1;
+                continue;
+            }
+            if report.opened >= limits.files {
+                report.count_limited += 1;
+                continue;
+            }
+            let Ok(meta) = fs::metadata(&path) else {
+                report.unreadable += 1;
+                continue;
+            };
+            if !meta.is_file() {
+                report.not_regular += 1;
+                continue;
+            }
+            let size = meta.len();
+            if size > limits.file_bytes {
+                report.too_large += 1;
+                continue;
+            }
+            if opened_bytes.saturating_add(size) > limits.bytes {
+                report.size_limited += 1;
+                size_stopped = true;
+                continue;
+            }
+            match self.open(&path, None) {
+                Ok(()) => {
+                    report.opened += 1;
+                    opened_bytes += size;
+                    open_paths.insert(path);
+                }
+                Err(_) => report.unreadable += 1,
+            }
+        }
+        report
+    }
+
     /// Bounds for opening all code in a directory tree.
     pub(super) fn open_code(&mut self, recursive: bool) -> io::Result<()> {
+        self.open_code_with_limits(recursive, AutoOpenLimits::default())
+    }
+
+    pub(super) fn open_code_with_limits(
+        &mut self,
+        recursive: bool,
+        limits: AutoOpenLimits,
+    ) -> io::Result<()> {
         let paths = collect_code_files(
             self.build.directory.clone(),
             recursive,
             &self.session.extensions,
             (MAX_CODE_ENTRIES, MAX_CODE_FILES),
         )?;
-        let before = self.files.len();
-        for path in paths {
-            self.open(&path, None)?;
+        let report = self.open_scanned(paths, limits);
+        let message = match report.skipped_summary() {
+            Some(summary) => format!("Opened {} files ({summary})", report.opened),
+            None => format!("Opened {} files", report.opened),
+        };
+        if report.skipped() > 0 {
+            self.log_to_messages(&message);
         }
-        self.session.message = format!("Opened {} files", self.files.len() - before);
+        self.session.message = message;
         Ok(())
     }
 
@@ -382,6 +515,7 @@ impl Editor {
             f.doc.save_new(&path)?;
         }
         f.refresh_name(&self.session.extensions);
+        self.track_reload_file(id, &path);
         // A freshly named scratch buffer takes over the old scratch handle;
         // a new empty scratch buffer goes back into the first slot. Other
         // holders keep their stable FileId, so no references need rewriting.
@@ -393,10 +527,15 @@ impl Editor {
             self.scratch = fresh;
         }
         for file in self.files.iter_mut() {
+            let mut changed = false;
             for hit in &mut file.list.hits {
                 if hit.target == Some(id) {
                     hit.path = Some(path.clone());
+                    changed = true;
                 }
+            }
+            if changed {
+                file.list.bump();
             }
         }
         if rename {
@@ -483,5 +622,110 @@ impl Editor {
             _ => return Ok(false),
         }
         Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn editor_with(dir: &Path, ext: &str) -> Editor {
+        let mut e = Editor::new(
+            &Config::default(),
+            Bindings::default(),
+            Config::default(),
+            "",
+        );
+        e.build.directory = dir.to_path_buf();
+        e.session.extensions = ext.to_owned();
+        e
+    }
+
+    fn opened_labels(e: &Editor) -> Vec<String> {
+        e.files
+            .iter()
+            .filter(|f| f.doc.path().is_some())
+            .map(|f| f.label.clone())
+            .collect()
+    }
+
+    #[test]
+    fn open_code_opens_normal_small_trees() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.rs"), "fn a() {}").unwrap();
+        std::fs::write(dir.path().join("b.rs"), "fn b() {}").unwrap();
+        let mut e = editor_with(dir.path(), ".rs");
+        e.open_code(false).unwrap();
+        assert_eq!(opened_labels(&e), ["a.rs", "b.rs"]);
+        assert_eq!(e.session.message, "Opened 2 files");
+    }
+
+    #[test]
+    fn open_code_enforces_count_and_byte_budgets() {
+        let dir = tempfile::tempdir().unwrap();
+        for i in 0..5 {
+            std::fs::write(dir.path().join(format!("f{i}.rs")), "x").unwrap();
+        }
+        let mut e = editor_with(dir.path(), ".rs");
+        e.open_code_with_limits(
+            false,
+            AutoOpenLimits {
+                files: 2,
+                bytes: 1 << 20,
+                file_bytes: 1 << 20,
+            },
+        )
+        .unwrap();
+        assert_eq!(opened_labels(&e), ["f0.rs", "f1.rs"]);
+        assert!(
+            e.session.message.contains("Opened 2 files")
+                && e.session
+                    .message
+                    .contains("skipped 3: 3 over the file limit"),
+            "{}",
+            e.session.message
+        );
+        let log = e.files[e.messages].doc.buffer.bytes();
+        assert!(String::from_utf8_lossy(&log).contains("skipped 3"));
+
+        let dir = tempfile::tempdir().unwrap();
+        for i in 0..4 {
+            std::fs::write(dir.path().join(format!("g{i}.rs")), [b'x'; 64]).unwrap();
+        }
+        let mut e = editor_with(dir.path(), ".rs");
+        e.open_code_with_limits(
+            false,
+            AutoOpenLimits {
+                files: 10,
+                bytes: 100,
+                file_bytes: 1000,
+            },
+        )
+        .unwrap();
+        assert_eq!(opened_labels(&e), ["g0.rs"]);
+        assert!(
+            e.session.message.contains("3 over the size limit"),
+            "{}",
+            e.session.message
+        );
+    }
+
+    #[test]
+    fn open_code_skips_oversized_files_before_reading() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.rs"), "fn a() {}").unwrap();
+        let big = dir.path().join("b.rs");
+        std::fs::File::create(&big)
+            .unwrap()
+            .set_len((16 << 20) + 1)
+            .unwrap();
+        let mut e = editor_with(dir.path(), ".rs");
+        e.open_code(false).unwrap();
+        assert_eq!(opened_labels(&e), ["a.rs"]);
+        assert!(
+            e.session.message.contains("skipped 1: 1 too large"),
+            "{}",
+            e.session.message
+        );
     }
 }

@@ -1,6 +1,6 @@
 //! Screen rows, scrolling, erasing, cursor movement, resize and reflow.
 
-use crate::cell::{Cell, Row, WIDE_TAIL, WRAPPED, blank_rows, char_width, clear_range, fix_row};
+use crate::cell::{Cell, Row, WIDE_TAIL, WRAPPED, char_width, clear_range, fix_row};
 use crate::emulator::{Emulator, MAX_COLS, MAX_ROWS};
 
 const DEC_GRAPHICS: [u32; 32] = [
@@ -93,38 +93,74 @@ impl Emulator {
     }
     pub(crate) fn scroll_up(&mut self, top: i32, bot: i32, n: i32, save: bool) {
         let n = n.min(bot - top + 1);
-        let blank = self.blank();
+        if n <= 0 {
+            return;
+        }
         let cols = self.cols as usize;
+        let cost = n as u64 * (cols as u64 + 4) + (bot - top + 1) as u64;
+        if !self.charge(cost) {
+            return;
+        }
+        let n = n as usize;
+        let blank = self.blank();
         let (top, bot) = (top as usize, bot as usize);
         if save && !self.using_alt && top == 0 {
-            for _ in 0..n {
-                let old_top = {
-                    let rows = self.screen_mut();
-                    rows[top..=bot].rotate_left(1);
-                    std::mem::take(&mut rows[bot])
-                };
-                let mut row = self.sb_push(old_top).unwrap_or_default();
-                row.resize(cols, blank);
-                row.fill(blank);
-                self.screen_mut()[bot] = row;
+            let old: Vec<Row> = {
+                let rows = self.screen_mut();
+                rows[top..=bot].rotate_left(n);
+                rows[bot + 1 - n..=bot]
+                    .iter_mut()
+                    .map(std::mem::take)
+                    .collect()
+            };
+            let mut blanks = Vec::with_capacity(n);
+            for row in old {
+                let mut recycled = self.sb_push(row).unwrap_or_default();
+                recycled.resize(cols, blank);
+                recycled.fill(blank);
+                blanks.push(recycled);
+            }
+            let rows = self.screen_mut();
+            for (dst, row) in rows[bot + 1 - n..=bot].iter_mut().zip(blanks) {
+                *dst = row
             }
         } else {
-            for _ in 0..n {
-                let rows = self.screen_mut();
-                rows[top..=bot].rotate_left(1);
-                rows[bot].fill(blank);
+            let rows = self.screen_mut();
+            if n > bot - top {
+                for row in &mut rows[top..=bot] {
+                    row.fill(blank)
+                }
+            } else {
+                rows[top..=bot].rotate_left(n);
+                for row in &mut rows[bot + 1 - n..=bot] {
+                    row.fill(blank)
+                }
             }
         }
     }
     pub(crate) fn scroll_down(&mut self, top: i32, bot: i32, n: i32) {
         let n = n.min(bot - top + 1);
-        let blank = self.blank();
+        if n <= 0 {
+            return;
+        }
         let cols = self.cols;
-        for _ in 0..n {
-            let rows = self.screen_mut();
-            let mut last = rows.remove(bot as usize);
-            clear_range(&mut last, 0, cols, blank);
-            rows.insert(top as usize, last);
+        let cost = n as u64 * (cols as u64 + 4) + (bot - top + 1) as u64;
+        if !self.charge(cost) {
+            return;
+        }
+        let n = n as usize;
+        let blank = self.blank();
+        let (top, bot) = (top as usize, bot as usize);
+        let rows = self.screen_mut();
+        if n > bot - top {
+            for row in &mut rows[top..=bot] {
+                clear_range(row, 0, cols, blank);
+            }
+        } else {
+            rows[top..=bot].rotate_right(n);
+            for row in &mut rows[top..top + n] {
+                clear_range(row, 0, cols, blank);
+            }
         }
     }
     pub(crate) fn index(&mut self) {
@@ -147,6 +183,14 @@ impl Emulator {
         }
         let mut w = char_width(c);
         if w == 0 {
+            return;
+        }
+        let insert_cost = if self.mode_insert {
+            self.cols as u64 * 2
+        } else {
+            1
+        };
+        if !self.charge(insert_cost) {
             return;
         }
         let cols = self.cols;
@@ -268,8 +312,18 @@ impl Emulator {
         self.charset = s.charset
     }
     pub(crate) fn erase_display(&mut self, mode: i32) {
-        let blank = self.blank();
         let (x, y, cols) = (self.cur_x, self.cur_y as usize, self.cols);
+        let cost = match mode {
+            0 => (self.rows as usize - y) as u64 * cols as u64 - x as u64,
+            1 => y as u64 * cols as u64 + x as u64 + 1,
+            2 => self.rows as u64 * cols as u64,
+            3 => self.scrollback.len() as u64 + 1,
+            _ => 0,
+        };
+        if cost > 0 && !self.charge(cost) {
+            return;
+        }
+        let blank = self.blank();
         let rows = self.screen_mut();
         match mode {
             0 => {
@@ -294,6 +348,9 @@ impl Emulator {
         }
     }
     pub(crate) fn erase_line(&mut self, mode: i32) {
+        if matches!(mode, 0..=2) && !self.charge(self.cols as u64) {
+            return;
+        }
         let blank = self.blank();
         let (x, y, cols) = (self.cur_x, self.cur_y as usize, self.cols);
         let row = &mut self.screen_mut()[y];
@@ -309,12 +366,15 @@ impl Emulator {
             return;
         }
         if on {
+            if clear && !self.charge(self.rows as u64 * self.cols as u64) {
+                return;
+            }
             if save_cursor {
                 self.save_cursor()
             }
             self.using_alt = true;
             if clear {
-                self.alt = blank_rows(self.cols, self.rows)
+                clear_screen(&mut self.alt, self.cols, self.rows)
             }
         } else {
             self.using_alt = false;
@@ -488,7 +548,7 @@ impl Emulator {
                 break;
             }
         }
-        let sources: Vec<Row> = self
+        let mut sources: Vec<Row> = self
             .scrollback
             .drain(..)
             .chain(self.main.drain(..last + 1))
@@ -499,10 +559,12 @@ impl Emulator {
         let cols_u = cols as usize;
         let mut new_pending = false;
         let mut out: Vec<Row> = vec![];
+        let mut pool: Vec<Row> = vec![];
+        let mut line: Row = vec![];
         let (mut out_row, mut out_col) = (0usize, 0i32);
         let mut i = 0;
         while i < src_count {
-            let mut line: Vec<Cell> = vec![];
+            line.clear();
             let mut cursor_off: Option<usize> = None;
             loop {
                 let cells = &sources[i];
@@ -530,13 +592,15 @@ impl Emulator {
                     line.resize(line.len() + cursor_col - take, Cell::default())
                 }
                 i += 1;
+                let used = std::mem::take(&mut sources[i - 1]);
+                pool.push(used);
                 if !wrapped {
                     break;
                 }
             }
             let len = line.len();
             let cursor_after = cursor_off.is_some_and(|off| off >= len);
-            out.push(vec![Cell::default(); cols_u]);
+            out.push(take_row(&mut pool, cols_u));
             let mut x = 0usize;
             for k in 0..len {
                 let mut cell = line[k];
@@ -551,7 +615,7 @@ impl Emulator {
                 let w = if wide { 2 } else { 1 };
                 if x + w > cols_u {
                     out.last_mut().unwrap()[cols_u - 1].attr |= WRAPPED;
-                    out.push(vec![Cell::default(); cols_u]);
+                    out.push(take_row(&mut pool, cols_u));
                     x = 0
                 }
                 if Some(k) == cursor_off {
@@ -575,7 +639,7 @@ impl Emulator {
             }
         }
         if out.is_empty() {
-            out.push(vec![Cell::default(); cols_u])
+            out.push(take_row(&mut pool, cols_u))
         }
         let mut top = out.len().saturating_sub(rows as usize);
         if out_row < top {
@@ -586,14 +650,40 @@ impl Emulator {
         let kept: Vec<Row> = out.by_ref().take(top).skip(keep_from).collect();
         self.sb_pushed += kept.len() as i64 - sb_count as i64;
         self.scrollback = kept.into();
-        self.main = out.take(rows as usize).collect();
-        self.main
-            .resize(rows as usize, vec![Cell::default(); cols_u]);
+        let mut main_rows: Vec<Row> = out.take(rows as usize).collect();
+        while main_rows.len() < rows as usize {
+            main_rows.push(take_row(&mut pool, cols_u));
+        }
+        self.main = main_rows;
         *cy = (out_row - top) as i32;
         *cx = out_col;
         let _ = old_cols;
         new_pending
     }
+}
+
+/// Clear a screen in place, keeping its row allocations.
+pub(crate) fn clear_screen(screen: &mut Vec<Row>, cols: i32, rows: i32) {
+    let cols = cols.max(0) as usize;
+    let rows = rows.max(0) as usize;
+    screen.resize_with(rows, Vec::new);
+    for row in screen.iter_mut() {
+        row.clear();
+        row.resize(cols, Cell::default());
+    }
+}
+
+fn take_row(pool: &mut Vec<Row>, cols: usize) -> Row {
+    let limit = cols.saturating_mul(4).max(64);
+    while let Some(mut row) = pool.pop() {
+        if row.capacity() > limit {
+            continue;
+        }
+        row.clear();
+        row.resize(cols, Cell::default());
+        return row;
+    }
+    vec![Cell::default(); cols]
 }
 
 fn resize_screen(screen: &mut Vec<Row>, cols: i32, rows: i32) {

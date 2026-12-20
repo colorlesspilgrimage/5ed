@@ -324,6 +324,18 @@ impl Editor {
         {
             return;
         }
+        // External selections may carry terminal/control bytes; keep newlines
+        // and tabs, drop every other control character.
+        let text = if text
+            .chars()
+            .any(|c| c.is_control() && c != '\n' && c != '\t')
+        {
+            text.chars()
+                .filter(|&c| !c.is_control() || c == '\n' || c == '\t')
+                .collect::<String>()
+        } else {
+            text
+        };
         let line = text.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
         let line: String = line.chars().take(200).collect();
         if self.clipboard.push(text.into_bytes(), false) && self.collecting_clipboard() {
@@ -472,5 +484,28 @@ mod tests {
         e.run(ClearClipboard).unwrap();
         e.run(MultiPaste).unwrap();
         assert_eq!(text(&e), "two\none");
+    }
+
+    #[test]
+    fn external_selection_drops_control_characters_but_keeps_newlines_and_tabs() {
+        let mut e = editor(b"", &[]);
+        e.accept_selection("ok\x1b[31m\u{9b}\x07\tline\nnext".into());
+        e.run(Paste).unwrap();
+        let out = text(&e);
+        assert!(
+            !out.chars()
+                .any(|c| c.is_control() && c != '\n' && c != '\t')
+        );
+        assert_eq!(out, "ok[31m\tline\nnext");
+
+        // Our own binary selection still round-trips untouched through the
+        // UTF-8 representation the desktop returns.
+        let mut e = editor(b"", &[]);
+        e.clipboard.record(b"raw\xffbytes".to_vec(), true);
+        let published = e.take_selection().unwrap();
+        assert_eq!(published, "raw\u{fffd}bytes");
+        e.accept_selection(published);
+        e.run(Paste).unwrap();
+        assert_eq!(e.buffer().bytes().as_ref(), b"raw\xffbytes");
     }
 }

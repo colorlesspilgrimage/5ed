@@ -30,6 +30,13 @@ const SNIPPETS: &[(&str, &str, usize, usize)] = &[
     ("4app", "Application_Links *app", 22, 22),
 ];
 
+/// Bounds for one completion scan: input is bounded so Tab cannot walk an
+/// unbounded open-buffer set, and candidate rows are capped for the dropdown.
+const MAX_SCAN_BYTES: usize = 1 << 20;
+const MAX_CANDIDATES: usize = 8192;
+const MAX_WORD_BYTES: usize = 4096;
+const CHUNK: usize = 64 << 10;
+
 pub(super) struct Completion {
     file: FileId,
     pane: usize,
@@ -37,69 +44,187 @@ pub(super) struct Completion {
     range: Range<usize>,
     candidates: Vec<Vec<u8>>,
     index: usize,
+    id: u64,
 }
+
 impl Completion {
+    pub(super) fn fingerprint(&self) -> (u64, u64, usize, usize) {
+        (
+            self.id,
+            self.revision,
+            self.range.end,
+            self.candidates.len(),
+        )
+    }
     fn valid(&self, editor: &Editor) -> bool {
         self.pane == editor.active
             && self.file == editor.panes[editor.active].file
             && self.revision == editor.buffer().revision()
             && self.range.end == editor.file().views[editor.active].cursor
     }
+
+    /// Scan `b` in bounded chunks for words starting with `prefix`, calling
+    /// `on_match(at, word)` in buffer order. Never copies the whole buffer.
+    fn scan_words(
+        b: &Buffer,
+        range: Range<usize>,
+        prefix: &[u8],
+        budget: &mut usize,
+        mut on_match: impl FnMut(usize, &[u8]),
+    ) {
+        let mut next = range.start;
+        let mut word_start = 0usize;
+        let mut word_len = 0usize;
+        let mut word_buf = Vec::new();
+        let mut word_match = true;
+        // A range that starts in the middle of a word must not invent a
+        // candidate from that partial word.
+        if range.start > 0
+            && b.byte(range.start).is_some_and(is_word)
+            && b.byte(range.start - 1).is_some_and(is_word)
+        {
+            word_len = 1;
+            word_match = false;
+        }
+        while next < range.end && *budget > 0 {
+            let take = (range.end - next).min(CHUNK).min(*budget);
+            let cow = b.slice(next..next + take);
+            let bytes = cow.as_ref();
+            *budget -= bytes.len();
+            for (i, &c) in bytes.iter().enumerate() {
+                if is_word(c) {
+                    if word_len == 0 {
+                        word_start = next + i;
+                        word_match = true;
+                        word_buf.clear();
+                    }
+                    if word_match {
+                        if word_len < prefix.len() {
+                            if c != prefix[word_len] {
+                                word_match = false;
+                                word_buf.clear();
+                            } else {
+                                word_buf.push(c);
+                            }
+                        } else if word_buf.len() < MAX_WORD_BYTES {
+                            word_buf.push(c);
+                        } else {
+                            word_match = false;
+                            word_buf.clear();
+                        }
+                    }
+                    word_len += 1;
+                } else {
+                    if word_match
+                        && word_len > prefix.len()
+                        && word_len <= MAX_WORD_BYTES
+                        && word_buf.len() == word_len
+                    {
+                        on_match(word_start, &word_buf);
+                    }
+                    word_len = 0;
+                    word_match = true;
+                    word_buf.clear();
+                }
+            }
+            next += take;
+        }
+        if word_match
+            && word_len > prefix.len()
+            && word_len <= MAX_WORD_BYTES
+            && word_buf.len() == word_len
+            // Do not emit a word cut off by a bounded window.
+            && !(range.end < b.len()
+                && b.byte(range.end - 1).is_some_and(is_word)
+                && b.byte(range.end).is_some_and(is_word))
+        {
+            on_match(word_start, &word_buf);
+        }
+    }
+
     fn new(e: &Editor) -> Option<Self> {
         let p = e.active;
         let id = e.panes[p].file;
         let pos = e.file().views[p].cursor;
         let b = e.buffer();
         let mut start = pos;
-        while start > 0 && b.byte(start - 1).is_some_and(is_word) {
+        let min_start = pos.saturating_sub(MAX_WORD_BYTES);
+        while start > min_start && b.byte(start - 1).is_some_and(is_word) {
             start -= 1
         }
         if start == pos {
             return None;
         }
+        if start == min_start && start > 0 && b.byte(start - 1).is_some_and(is_word) {
+            return None;
+        }
         let prefix = b.slice(start..pos);
+        let prefix = prefix.as_ref();
         let mut seen = HashSet::new();
-        let mut words = Vec::new();
+        let mut words: Vec<Vec<u8>> = Vec::new();
         let active = e.files.slot(id);
-        for (i, f) in e
+        let mut budget = MAX_SCAN_BYTES;
+        let has_other = e.files.iter().any(|f| f.id != id && !f.readonly);
+        // Active buffer first: when it exceeds the scan budget, take a
+        // window around the cursor so nearby words still win. Leave half the
+        // budget for the other buffers when there are any.
+        {
+            let len = b.len();
+            let mut active_budget = if has_other { budget / 2 } else { budget };
+            let range = if len <= active_budget {
+                0..len
+            } else {
+                let start_at = pos.saturating_sub(active_budget / 2);
+                start_at..(start_at + active_budget).min(len)
+            };
+            let mut hits: Vec<(usize, Vec<u8>)> = Vec::new();
+            let cap = active_budget;
+            Self::scan_words(b, range, prefix, &mut active_budget, |at, word| {
+                if at != start && hits.len() < MAX_CANDIDATES {
+                    hits.push((at.abs_diff(pos), word.to_vec()));
+                }
+            });
+            budget = budget.saturating_sub(cap - active_budget);
+            hits.sort_by_key(|&(distance, _)| distance);
+            for (_, word) in hits {
+                if words.len() >= MAX_CANDIDATES {
+                    break;
+                }
+                if seen.insert(word.clone()) {
+                    words.push(word)
+                }
+            }
+        }
+        for f in e
             .files
             .iter()
-            .enumerate()
             .cycle()
-            .skip(active)
-            .take(e.files.len())
+            .skip(active + 1)
+            .take(e.files.len().saturating_sub(1))
         {
-            if f.readonly {
+            if f.readonly || budget == 0 || words.len() >= MAX_CANDIDATES {
                 continue;
             }
-            let bytes = f.doc.buffer.bytes();
-            let mut hits = vec![];
-            let mut offset = 0;
-            for word in bytes.split(|&c| !is_word(c)) {
-                let at = offset;
-                offset += word.len() + 1;
-                if word.len() > prefix.len()
-                    && word.starts_with(&prefix)
-                    && (i != active || at != start)
-                {
-                    hits.push((at.abs_diff(pos), word))
+            let bytes = &f.doc.buffer;
+            if bytes.is_empty() {
+                continue;
+            }
+            Self::scan_words(bytes, 0..bytes.len(), prefix, &mut budget, |_at, word| {
+                if words.len() < MAX_CANDIDATES && !seen.contains(word) {
+                    let owned = word.to_vec();
+                    seen.insert(owned.clone());
+                    words.push(owned);
                 }
-            }
-            if i == active {
-                hits.sort_by_key(|&(distance, _)| distance)
-            }
-            for (_, word) in hits {
-                if seen.insert(word.to_vec()) {
-                    words.push(word.to_vec())
-                }
-            }
+            });
         }
         if words.is_empty() {
             return None;
         }
-        words.push(prefix.into_owned());
+        words.push(prefix.to_vec());
+        static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         Some(Self {
             file: id,
+            id: NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             pane: p,
             revision: b.revision(),
             range: start..pos,
@@ -117,6 +242,9 @@ impl Completion {
     }
 }
 impl Editor {
+    pub(super) fn completion_fingerprint(&self) -> Option<(u64, u64, usize, usize)> {
+        self.completion.as_ref().map(Completion::fingerprint)
+    }
     pub(super) fn complete(&mut self, dropdown: bool) {
         let state = self
             .completion
@@ -155,15 +283,33 @@ impl Editor {
                 .iter()
                 .flat_map(|s| s.candidates.iter().take(s.candidates.len() - 1))
                 .enumerate()
-                .map(|(i, text)| (i, String::from_utf8_lossy(text).into_owned()))
-                .filter(|(_, word)| word.contains(filter))
-                .map(|(i, text)| Choice {
-                    text,
-                    action: ChoiceAction::Complete(i),
-                    ..Choice::default()
+                .filter_map(|(i, text)| {
+                    let shown = String::from_utf8_lossy(text);
+                    shown.contains(filter).then(|| Choice {
+                        text: shown.into_owned(),
+                        action: ChoiceAction::Complete(i),
+                        ..Choice::default()
+                    })
                 })
                 .collect(),
             command::ChoiceLister::Jump => self.jump_choices(filter),
+        }
+    }
+    /// Number of rows [`Editor::choice_list`] would return, without
+    /// allocating the rows.
+    pub(super) fn choice_list_len(&self, kind: command::ChoiceLister, filter: &str) -> usize {
+        match kind {
+            command::ChoiceLister::Snippet => {
+                SNIPPETS.iter().filter(|s| s.0.contains(filter)).count()
+            }
+            command::ChoiceLister::Complete => self.completion.as_ref().map_or(0, |s| {
+                s.candidates
+                    .iter()
+                    .take(s.candidates.len() - 1)
+                    .filter(|text| String::from_utf8_lossy(text).contains(filter))
+                    .count()
+            }),
+            command::ChoiceLister::Jump => self.jump_choices_len(filter),
         }
     }
     /// The unfiltered item count for the lister's "matches / total" label.
@@ -246,5 +392,53 @@ impl Editor {
             mark: Some(offsets[mark.min(text.len())]),
         };
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn editor_with(bytes: Vec<u8>) -> Editor {
+        let mut e = Editor::new(
+            &Config::default(),
+            Bindings::default(),
+            Config::default(),
+            "",
+        );
+        e.files[0].doc.buffer = Buffer::new(bytes);
+        let len = e.files[0].doc.buffer.len();
+        e.files[0].views[0].cursor = len;
+        e
+    }
+
+    #[test]
+    fn completion_scan_is_bounded_and_finds_nearby_words() {
+        let mut bytes = b"unique_start ".to_vec();
+        bytes.extend_from_slice(&b"zx ".repeat(1 << 19));
+        bytes.extend_from_slice(b"unique_tail uni");
+        let e = editor_with(bytes);
+        let started = std::time::Instant::now();
+        let c = Completion::new(&e).expect("candidates");
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
+        assert!(c.candidates.iter().any(|w| w == b"unique_tail"));
+        assert!(!c.candidates.iter().any(|w| w == b"unique_start"));
+        assert_eq!(c.candidates.last().unwrap(), b"uni");
+    }
+
+    #[test]
+    fn completion_candidates_are_capped() {
+        use std::io::Write as _;
+        let mut bytes = Vec::new();
+        for i in 0..12_000 {
+            let _ = write!(&mut bytes, "w{i} ");
+        }
+        bytes.extend_from_slice(b"w");
+        let e = editor_with(bytes);
+        let started = std::time::Instant::now();
+        let c = Completion::new(&e).expect("candidates");
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
+        assert!(c.candidates.len() <= MAX_CANDIDATES + 1);
+        assert_eq!(c.candidates.last().unwrap(), b"w");
     }
 }
