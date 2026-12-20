@@ -10,7 +10,7 @@ use fiveed_syntax::{Category, Kind, Token};
 
 /// Larger buffers get their indentation from the index worker, never from
 /// the event thread.
-const SYNC_INDENT_LIMIT: usize = 128 << 10;
+pub(super) const SYNC_INDENT_LIMIT: usize = 32 << 10;
 
 impl File {
     pub(super) fn large(&self) -> bool {
@@ -136,6 +136,13 @@ pub(super) struct Row {
     pub wrapped: bool,
 }
 
+/// Per-frame row buffers reused across panes to avoid per-line allocations.
+#[derive(Default)]
+pub(super) struct Scratch {
+    pub rows: Vec<Row>,
+    pub visual: Vec<(usize, usize, Row)>,
+}
+
 pub(super) struct Shape<'a> {
     pub b: &'a Buffer,
     pub tab: usize,
@@ -242,6 +249,18 @@ impl Shape<'_> {
     /// Fill `rows` with the visual rows of `line`.
     pub fn rows_into(&self, line: usize, rows: &mut Vec<Row>) {
         rows.clear();
+        self.visit_rows(line, |row| rows.push(row));
+    }
+
+    /// Number of visual rows of `line`, without allocating a row list.
+    pub fn row_count(&self, line: usize) -> usize {
+        let mut count = 0;
+        self.visit_rows(line, |_| count += 1);
+        count
+    }
+
+    /// Emit each visual row of `line` in order.
+    fn visit_rows(&self, line: usize, mut emit: impl FnMut(Row)) {
         let b = self.b;
         let range = b.line(line);
         let (skip, indent) = self.first_indent(line, range.start, range.end);
@@ -253,7 +272,7 @@ impl Shape<'_> {
             wrapped: false,
         };
         let Some(width) = self.width else {
-            rows.push(first);
+            emit(first);
             return;
         };
         let limit = width.saturating_sub(1).max(1);
@@ -270,9 +289,10 @@ impl Shape<'_> {
             let base = range.start;
             let n = bytes.len();
             let mut row = first;
+            let mut count = 0usize;
             'fast: loop {
-                if rows.len() >= MAX_WRAP_ROWS {
-                    rows.push(Row {
+                if count >= MAX_WRAP_ROWS {
+                    emit(Row {
                         end: range.end,
                         wrapped: false,
                         ..row
@@ -302,11 +322,12 @@ impl Shape<'_> {
                     };
                     if col + w > limit && i > skip_i {
                         let at = best.map_or(base + i, |(_, at)| at);
-                        rows.push(Row {
+                        emit(Row {
                             end: at,
                             wrapped: true,
                             ..row
                         });
+                        count += 1;
                         row = Row {
                             start: at,
                             skip: at,
@@ -319,14 +340,15 @@ impl Shape<'_> {
                     col += w;
                     i += 1;
                 }
-                rows.push(row);
+                emit(row);
                 return;
             }
         }
         let mut row = first;
+        let mut count = 0usize;
         'rows: loop {
-            if rows.len() >= MAX_WRAP_ROWS {
-                rows.push(Row {
+            if count >= MAX_WRAP_ROWS {
+                emit(Row {
                     end: range.end,
                     wrapped: false,
                     ..row
@@ -353,11 +375,12 @@ impl Shape<'_> {
                     // Break at the best earlier boundary, or inside a word
                     // that is wider than the row.
                     let at = best.map_or(pos, |(_, at)| at);
-                    rows.push(Row {
+                    emit(Row {
                         end: at,
                         wrapped: true,
                         ..row
                     });
+                    count += 1;
                     row = Row {
                         start: at,
                         skip: at,
@@ -374,7 +397,7 @@ impl Shape<'_> {
                     _ => b.next(pos),
                 };
             }
-            rows.push(row);
+            emit(row);
             return;
         }
     }
@@ -438,6 +461,14 @@ impl Shape<'_> {
         (line, sub, col)
     }
 
+    /// [`Shape::locate`] using a caller-owned row buffer.
+    pub fn locate_into(&self, pos: usize, buf: &mut Vec<Row>) -> (usize, usize, usize) {
+        let line = self.b.row(pos);
+        self.rows_into(line, buf);
+        let (sub, col) = self.locate_in(buf, pos);
+        (line, sub, col)
+    }
+
     /// The byte nearest to `col` in a row. A wrapped row ends before the
     /// first byte of the next row.
     pub fn position_in(&self, row: &Row, col: usize) -> usize {
@@ -467,15 +498,15 @@ impl Shape<'_> {
 
     /// Move `n` rows up or down from `pos`, keeping `col`.
     pub fn vertical(&self, pos: usize, n: usize, down: bool, col: usize) -> usize {
-        let (mut line, mut sub, _) = self.locate(pos);
-        let mut rows = self.rows(line);
+        let mut rows = Vec::new();
+        let (mut line, mut sub, _) = self.locate_into(pos, &mut rows);
         for _ in 0..n {
             if down {
                 if sub + 1 < rows.len() {
                     sub += 1
                 } else if line + 1 < self.b.line_count() {
                     line += 1;
-                    rows = self.rows(line);
+                    self.rows_into(line, &mut rows);
                     sub = 0
                 } else {
                     break;
@@ -484,7 +515,7 @@ impl Shape<'_> {
                 sub -= 1
             } else if line > 0 {
                 line -= 1;
-                rows = self.rows(line);
+                self.rows_into(line, &mut rows);
                 sub = rows.len() - 1
             } else {
                 break;
@@ -495,14 +526,14 @@ impl Shape<'_> {
 
     /// Count `n` rows after the row at (`line`, `sub`), stopping at the end.
     pub fn forward(&self, mut line: usize, mut sub: usize, n: usize) -> (usize, usize) {
-        let mut count = self.rows(line).len();
+        let mut count = self.row_count(line);
         for _ in 0..n {
             if sub + 1 < count {
                 sub += 1
             } else if line + 1 < self.b.line_count() {
                 line += 1;
                 sub = 0;
-                count = self.rows(line).len()
+                count = self.row_count(line)
             } else {
                 break;
             }
@@ -517,7 +548,7 @@ impl Shape<'_> {
                 sub -= 1
             } else if line > 0 {
                 line -= 1;
-                sub = self.rows(line).len() - 1
+                sub = self.row_count(line) - 1
             } else {
                 break;
             }
@@ -532,20 +563,28 @@ impl Shape<'_> {
             return;
         }
         let size = size.max(1);
-        if line - top.0 < size {
-            let mut seen = 0;
-            let mut at = *top;
-            while at < (line, sub) && seen < size {
-                let next = self.forward(at.0, at.1, 1);
-                if next == at {
-                    break;
+        // Walk forward from `top` for at most `size` rows: the target is
+        // already visible if we reach it before the budget runs out.
+        let (mut at_line, mut at_sub) = *top;
+        let mut seen = 0usize;
+        while (at_line, at_sub) < (line, sub) && seen < size {
+            if at_line == line {
+                let step = (sub - at_sub).min(size - seen);
+                at_sub += step;
+                seen += step
+            } else {
+                let remaining = self.row_count(at_line) - at_sub;
+                if remaining <= size - seen {
+                    seen += remaining;
+                    at_line += 1;
+                    at_sub = 0;
+                } else {
+                    seen = size;
                 }
-                at = next;
-                seen += 1;
             }
-            if seen < size {
-                return;
-            }
+        }
+        if seen < size && (at_line, at_sub) == (line, sub) {
+            return;
         }
         *top = self.backward(line, sub, size - 1)
     }
@@ -554,6 +593,7 @@ impl Shape<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{Bindings, Config};
 
     fn shape<'a>(b: &'a Buffer, width: Option<usize>) -> Shape<'a> {
         Shape {
@@ -782,5 +822,106 @@ mod tests {
                 }
             }
         }
+    }
+    #[test]
+    fn row_count_matches_allocating_rows() {
+        let src = b"alpha beta gamma delta\n\tone\ttwo three\n\n{\n    aaaa bbbb cccc dddd\nfoo\tbar  baz qux\rwend\nlast";
+        let b = Buffer::new(src.to_vec());
+        let tokens = fiveed_syntax::Lexer::new(src).collect::<Vec<_>>();
+        let indents: Vec<usize> = (0..b.line_count()).map(|i| i * 4 % 12).collect();
+        for tokens in [&[][..], &tokens[..]] {
+            for width in [None, Some(1), Some(6), Some(12), Some(20)] {
+                for indents in [None, Some(&indents[..])] {
+                    let s = Shape {
+                        b: &b,
+                        tab: 4,
+                        width,
+                        indents,
+                        tokens,
+                        regular: 4,
+                    };
+                    for line in 0..b.line_count() {
+                        assert_eq!(s.row_count(line), s.rows(line).len(), "line {line}");
+                    }
+                }
+            }
+        }
+        let uni = Buffer::new("ééé éééé 中中中\n".as_bytes().to_vec());
+        let s = Shape {
+            b: &uni,
+            tab: 4,
+            width: Some(5),
+            indents: None,
+            tokens: &[],
+            regular: 4,
+        };
+        assert_eq!(s.row_count(0), s.rows(0).len());
+    }
+
+    #[test]
+    fn keep_visible_matches_the_forward_walk_reference() {
+        let b = Buffer::new(b"aaaa bbbb cccc\nx\ny\nlong line with several words here\nz".to_vec());
+        let s = shape(&b, Some(6));
+        let reference = |top: (usize, usize), line: usize, sub: usize, size: usize| {
+            let mut top = top;
+            if (line, sub) < top {
+                return (line, sub);
+            }
+            let size = size.max(1);
+            if line - top.0 < size {
+                let mut seen = 0;
+                let mut at = top;
+                while at < (line, sub) && seen < size {
+                    let next = s.forward(at.0, at.1, 1);
+                    if next == at {
+                        break;
+                    }
+                    at = next;
+                    seen += 1;
+                }
+                if seen < size {
+                    return top;
+                }
+            }
+            let _ = &mut top;
+            s.backward(line, sub, size - 1)
+        };
+        for tl in 0..b.line_count() {
+            for ts in 0..s.row_count(tl) {
+                for top_line in 0..b.line_count() {
+                    for top_sub in 0..s.row_count(top_line) {
+                        for size in 1..=4 {
+                            let mut got = (top_line, top_sub);
+                            s.keep_visible(&mut got, tl, ts, size);
+                            assert_eq!(
+                                got,
+                                reference((top_line, top_sub), tl, ts, size),
+                                "top {top_line},{top_sub} target {tl},{ts} size {size}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn moderate_large_code_files_defer_indents_to_the_worker() {
+        let dir = tempfile::tempdir().unwrap();
+        let small = dir.path().join("small.cpp");
+        std::fs::write(&small, b"int f() {\nreturn 1;\n}\n").unwrap();
+        let large = dir.path().join("large.cpp");
+        let text = "int f() {\nreturn 1;\n}\n".repeat(3000);
+        assert!(text.len() > SYNC_INDENT_LIMIT && text.len() < 128 << 10);
+        std::fs::write(&large, &text).unwrap();
+        let cfg = Config::parse("enable_virtual_whitespace = true;").unwrap();
+        let mut e = Editor::new(&cfg, Bindings::default(), Config::default(), "");
+        e.open(&small, Some(0)).unwrap();
+        e.refresh_indents();
+        assert!(e.file().indents.is_some(), "small files indent immediately");
+        e.open(&large, Some(0)).unwrap();
+        e.refresh_indents();
+        assert!(e.file().indents.is_none());
+        assert!(e.indexing());
     }
 }

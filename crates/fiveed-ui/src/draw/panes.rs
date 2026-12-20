@@ -10,6 +10,7 @@ pub(super) fn draw(
     i: usize,
     r: &mut Renderer,
     frame: &Frame,
+    wrap_scratch: &mut wrap::Scratch,
 ) -> Option<Bar> {
     let palette = frame.palette;
     let back = palette.back;
@@ -94,11 +95,14 @@ pub(super) fn draw(
     } else {
         f.shape(wrapping, cols, ctx.view.tab, ctx.view.regular_indent)
     };
-    let (row, sub, visual_col) = shape.locate(v.cursor);
+    let wrap::Scratch {
+        rows: row_buf,
+        visual,
+    } = wrap_scratch;
+    let (row, sub, visual_col) = shape.locate_into(v.cursor, row_buf);
     let col = column(b, b.start(row), v.cursor, ctx.view.tab);
-    let mut row_buf = Vec::new();
     let mut first = (pane.top.min(b.line_count() - 1), 0);
-    shape.rows_into(first.0, &mut row_buf);
+    shape.rows_into(first.0, row_buf);
     first.1 = pane.sub.min(row_buf.len().saturating_sub(1));
     if !pane.scrolled {
         shape.keep_visible(&mut first, row, sub, rows);
@@ -109,10 +113,10 @@ pub(super) fn draw(
     } else {
         keep_visible(&mut pane.left, visual_col, cols);
     }
-    let mut visual = Vec::with_capacity(rows);
+    visual.clear();
     let (mut n, mut skip) = first;
     while visual.len() < rows && n < b.line_count() {
-        shape.rows_into(n, &mut row_buf);
+        shape.rows_into(n, row_buf);
         for (k, row) in row_buf.iter().copied().enumerate().skip(skip) {
             if visual.len() == rows {
                 break;
@@ -222,7 +226,7 @@ pub(super) fn draw(
         r.rounded(scroll.thumb, if active { accent } else { dim }, 3);
     }
     r.clip = Rect::new(x, content_y, (width - track - 1).max(0), bottom - content_y);
-    let markers = markers::jump_markers(ctx, pane.file, b, &visual, rows, &index_of);
+    let markers = markers::jump_markers(ctx, pane.file, b, visual, rows, &index_of);
     let matching = markers::scopes(
         f,
         b,

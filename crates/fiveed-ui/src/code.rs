@@ -3,6 +3,9 @@ use super::*;
 use fiveed_syntax::{Category, Kind::*, Token};
 use std::borrow::Cow;
 
+/// Largest prefix a synchronous auto-indent pass may copy and lex.
+pub(super) const MAX_SYNC_INDENT_BYTES: usize = 64 << 10;
+
 impl File {
     pub(super) fn tokens(&self) -> Cow<'_, [Token]> {
         if self.indexed == Some(self.doc.buffer.revision()) {
@@ -116,37 +119,44 @@ impl File {
         let width = cfg.number("indent_width").unwrap_or(4).clamp(1, 64) as usize;
         let tabs = cfg.flag("indent_with_tabs", false);
         let last = b.row(span.end);
-        let layout = if self.indexed == Some(b.revision()) {
-            indent_columns(b, &self.syntax.tokens, last, width, tab)
-        } else {
-            // Keep lexical context from the start, including multiline comments,
-            // without copying or tokenizing the untouched tail after each edit.
-            let prefix = b.slice(0..b.start(last + 1));
-            layout_from_tokens(b, fiveed_syntax::Lexer::new(&prefix), last, width, tab)
-        };
-        let mut replacements = vec![];
-        for (row, &(cols, inside)) in layout.iter().enumerate().skip(b.row(span.start)) {
-            if inside {
-                continue;
+        // Recompute indentation synchronously only when the prefix that must
+        // be lexed is bounded. Larger files keep their existing leading
+        // whitespace until an explicit whole-buffer pass or the worker index;
+        // otherwise every typed punctuation key would copy and lex the file.
+        let prefix_end = b.start(last + 1);
+        if prefix_end <= MAX_SYNC_INDENT_BYTES {
+            let layout = if self.indexed == Some(b.revision()) {
+                indent_columns(b, &self.syntax.tokens, last, width, tab)
+            } else {
+                // Keep lexical context from the start, including multiline comments,
+                // without copying or tokenizing the untouched tail after each edit.
+                let prefix = b.slice(0..prefix_end);
+                layout_from_tokens(b, fiveed_syntax::Lexer::new(&prefix), last, width, tab)
+            };
+            let mut replacements = vec![];
+            for (row, &(cols, inside)) in layout.iter().enumerate().skip(b.row(span.start)) {
+                if inside {
+                    continue;
+                }
+                let line = b.line(row);
+                let begin = editing::leading(b, line.clone());
+                let prefix = indent_bytes(cols, tabs, tab);
+                if b.slice(line.start..begin).as_ref() != prefix {
+                    replacements.push((line.start..begin, prefix))
+                }
             }
-            let line = b.line(row);
-            let begin = editing::leading(b, line.clone());
-            let prefix = indent_bytes(cols, tabs, tab);
-            if b.slice(line.start..begin).as_ref() != prefix {
-                replacements.push((line.start..begin, prefix))
-            }
+            let edits: Vec<_> = replacements
+                .iter()
+                .map(|(range, text)| Edit {
+                    range: range.clone(),
+                    text,
+                })
+                .collect();
+            self.doc
+                .buffer
+                .edit(&edits, &mut self.views)
+                .expect("ordered indentation prefixes");
         }
-        let edits: Vec<_> = replacements
-            .iter()
-            .map(|(range, text)| Edit {
-                range: range.clone(),
-                text,
-            })
-            .collect();
-        self.doc
-            .buffer
-            .edit(&edits, &mut self.views)
-            .expect("ordered indentation prefixes");
         if past_blanks {
             let b = &self.doc.buffer;
             let at = self.views[p].cursor;
@@ -265,5 +275,52 @@ impl Editor {
             return Ok(false);
         }
         Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn code_editor(bytes: &[u8]) -> Editor {
+        let mut e = Editor::new(
+            &Config::default(),
+            Bindings::default(),
+            Config::default(),
+            "",
+        );
+        e.files[0].code = true;
+        e.files[0].doc.buffer = Buffer::new(bytes.to_vec());
+        e
+    }
+
+    #[test]
+    fn normal_auto_indent_is_unchanged() {
+        let mut e = code_editor(b"int f() {\n        x");
+        let id = e.panes[0].file;
+        e.files[id].views[0].cursor = e.files[id].doc.buffer.len();
+        e.input("Semicolon", 0, Some(";"));
+        assert_eq!(e.buffer().bytes().as_ref(), b"int f() {\n    x;");
+        assert_eq!(e.files[id].views[0].cursor, e.files[id].doc.buffer.len());
+    }
+
+    #[test]
+    fn auto_indent_work_is_bounded_on_large_buffers() {
+        let mut bytes = b"int f() {\n    x;\n".repeat(9000);
+        bytes.extend_from_slice(b"        tail");
+        assert!(bytes.len() > MAX_SYNC_INDENT_BYTES * 2);
+        let mut e = code_editor(&bytes);
+        let id = e.panes[0].file;
+        e.files[id].views[0].cursor = e.files[id].doc.buffer.len();
+        let before = bytes.len();
+        let started = std::time::Instant::now();
+        e.input("Semicolon", 0, Some(";"));
+        assert!(started.elapsed() < std::time::Duration::from_secs(1));
+        assert_eq!(e.files[id].doc.buffer.len(), before + 1);
+        // The synchronous pass is capped, so the misindented tail is left for
+        // the user/worker rather than copying and lexing the whole prefix.
+        let b = &e.files[id].doc.buffer;
+        let last = b.line(b.line_count() - 1);
+        assert_eq!(b.slice(last).as_ref(), b"        tail;");
     }
 }

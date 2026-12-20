@@ -382,6 +382,7 @@ impl Editor {
             f.doc.save_new(&path)?;
         }
         f.refresh_name(&self.session.extensions);
+        self.track_reload_file(id, &path);
         // A freshly named scratch buffer takes over the old scratch handle;
         // a new empty scratch buffer goes back into the first slot. Other
         // holders keep their stable FileId, so no references need rewriting.
@@ -393,10 +394,15 @@ impl Editor {
             self.scratch = fresh;
         }
         for file in self.files.iter_mut() {
+            let mut changed = false;
             for hit in &mut file.list.hits {
                 if hit.target == Some(id) {
                     hit.path = Some(path.clone());
+                    changed = true;
                 }
+            }
+            if changed {
+                file.list.bump();
             }
         }
         if rename {

@@ -66,6 +66,28 @@ impl CommandQuery {
             command::Lister::Open(_) => vec![],
         }
     }
+    pub(super) fn choices_len(&self, editor: &Editor) -> usize {
+        match command::lister(self.cmd) {
+            Some(command::Lister::Command) => COMMANDS
+                .iter()
+                .filter(|c| c.name.contains(&self.input))
+                .count(),
+            Some(command::Lister::ProjectCommand) => editor
+                .project_commands()
+                .filter(|name| name.contains(&self.input))
+                .count(),
+            Some(command::Lister::Agent) => editor
+                .agents
+                .definitions
+                .iter()
+                .filter(|a| a.name.contains(&self.input))
+                .count(),
+            Some(command::Lister::Buffers(kind)) => editor.buffer_choices_len(&self.input, kind),
+            Some(command::Lister::Choices(kind)) => editor.choice_list_len(kind, &self.input),
+            Some(command::Lister::Themes) => editor.theme_choices_len(&self.input),
+            Some(command::Lister::Open(_)) | None => 0,
+        }
+    }
 }
 
 pub(super) enum Query {
@@ -161,15 +183,13 @@ impl Query {
     /// The command a Return on the command lister would run, resolved through
     /// the same choice provider the rows use.
     pub(super) fn selected_command(&self, editor: &Editor) -> Option<Command> {
+        let _ = editor;
         match self {
-            Query::Command(q) if q.cmd == CommandLister => q
-                .choices(editor)
-                .into_iter()
+            Query::Command(q) if q.cmd == CommandLister => COMMANDS
+                .iter()
+                .filter(|c| c.name.contains(&q.input))
                 .nth(q.selected)
-                .and_then(|choice| match choice.action {
-                    ChoiceAction::Command(cmd) => Some(cmd),
-                    _ => None,
-                }),
+                .map(|e| e.id),
             _ => None,
         }
     }
@@ -230,7 +250,7 @@ impl Query {
                         q.selected = 0;
                     }
                     "Down" => {
-                        let count = q.choices(editor).len();
+                        let count = q.choices_len(editor);
                         q.selected = (q.selected + 1).min(count.saturating_sub(1));
                     }
                     "Up" => q.selected = q.selected.saturating_sub(1),
