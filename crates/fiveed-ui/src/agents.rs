@@ -51,10 +51,10 @@ impl Agents {
     }
     /// The session drawn in `pane`, if any.
     pub fn session(&self, pane: usize) -> Option<&Terminal> {
-        self.index(pane).map(|i| &self.sessions[i])
+        self.index(pane).and_then(|i| self.sessions.get(i))
     }
     pub fn session_mut(&mut self, pane: usize) -> Option<&mut Terminal> {
-        self.index(pane).map(|i| &mut self.sessions[i])
+        self.index(pane).and_then(|i| self.sessions.get_mut(i))
     }
     pub fn sessions_mut(&mut self) -> impl Iterator<Item = &mut Terminal> {
         self.sessions.iter_mut()
@@ -347,7 +347,9 @@ impl Editor {
             && self.agent_report(pane, Mouse::Press, Some(button), x, y, false)
         {
             self.agents.held = Some((pane, button));
-            self.agents.session_mut(pane).unwrap().select_clear();
+            if let Some(term) = self.agents.session_mut(pane) {
+                term.select_clear();
+            }
             return true;
         }
         if button != 0 {
@@ -356,7 +358,9 @@ impl Editor {
         let Some((col, row)) = self.agent_cell(pane, x, y, false) else {
             return false;
         };
-        let term = self.agents.session_mut(pane).unwrap();
+        let Some(term) = self.agents.session_mut(pane) else {
+            return false;
+        };
         term.select_start(row as usize, col as usize, now);
         true
     }
@@ -445,7 +449,7 @@ impl Editor {
             .sessions
             .iter()
             .position(|t| t.name == spec.name);
-        if let Some(pane) = existing.and_then(|i| self.agents.panes[i]) {
+        if let Some(pane) = existing.and_then(|i| self.agents.panes.get(i).copied().flatten()) {
             self.active = pane;
             return Ok(());
         }
@@ -478,7 +482,9 @@ impl Editor {
         let Some(i) = self.agents.index(self.active) else {
             return Ok(());
         };
-        let term = &mut self.agents.sessions[i];
+        let Some(term) = self.agents.sessions.get_mut(i) else {
+            return Ok(());
+        };
         match cmd {
             AgentClose | KillBuffer => {
                 self.agents.sessions.remove(i);
@@ -564,7 +570,9 @@ pub(super) fn draw(
     let (cell_w, cell_h) = (r.cell, r.height);
     agents.grid.retain(|g| g.0 != pane);
     agents.grid.push((pane, [rect.x, rect.y, cell_w, cell_h]));
-    let t = agents.session(pane).unwrap();
+    let Some(t) = agents.session(pane) else {
+        return;
+    };
     let screen = t.screen();
     r.clip = rect;
     let (rows, cols) = screen.size();
@@ -605,5 +613,21 @@ pub(super) fn draw(
                 r.rect(Rect::new(left, top + r.height / 2, r.cell, 1), fg)
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn session_lookup_tolerates_missing_sessions() {
+        let mut agents = Agents::default();
+        agents.panes.push(Some(0));
+        assert!(agents.session(0).is_none());
+        assert!(agents.session_mut(0).is_none());
+        agents.panes.push(None);
+        assert!(agents.session(1).is_none());
+        assert!(agents.session_mut(1).is_none());
     }
 }

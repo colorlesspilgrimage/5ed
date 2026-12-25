@@ -162,7 +162,7 @@ impl Completion {
         let prefix = prefix.as_ref();
         let mut seen = HashSet::new();
         let mut words: Vec<Vec<u8>> = Vec::new();
-        let active = e.files.slot(id);
+        let active = e.files.slot(id)?;
         let mut budget = MAX_SCAN_BYTES;
         let has_other = e.files.iter().any(|f| f.id != id && !f.readonly);
         // Active buffer first: when it exceeds the scan budget, take a
@@ -260,13 +260,33 @@ impl Editor {
             self.completion = Some(s)
         }
     }
+    /// Snapshot candidates shown by the completion lister (the last entry is
+    /// the typed prefix itself and is not offered).
+    fn completion_candidates(&self) -> impl Iterator<Item = (usize, &[u8])> + '_ {
+        self.completion
+            .iter()
+            .flat_map(|s| {
+                s.candidates
+                    .iter()
+                    .take(s.candidates.len().saturating_sub(1))
+            })
+            .enumerate()
+            .map(|(i, text)| (i, text.as_slice()))
+    }
+    fn snippet_matches(s: &(&str, &str, usize, usize), filter: &str) -> bool {
+        s.0.contains(filter)
+    }
+    fn completion_match<'a>(text: &'a [u8], filter: &str) -> Option<std::borrow::Cow<'a, str>> {
+        let shown = String::from_utf8_lossy(text);
+        shown.contains(filter).then_some(shown)
+    }
     /// Snippet, completion and jump listers all come through `Query::choices`.
     pub(super) fn choice_list(&self, kind: command::ChoiceLister, filter: &str) -> Vec<Choice> {
         match kind {
             command::ChoiceLister::Snippet => SNIPPETS
                 .iter()
                 .enumerate()
-                .filter(|(_, s)| s.0.contains(filter))
+                .filter(|(_, s)| Self::snippet_matches(s, filter))
                 .map(|(i, s)| {
                     let label = format!("{:12} {}", s.0, s.1.replace('\n', " "));
                     let (text, status) = label.split_once(' ').unwrap_or((&label, ""));
@@ -279,13 +299,9 @@ impl Editor {
                 })
                 .collect(),
             command::ChoiceLister::Complete => self
-                .completion
-                .iter()
-                .flat_map(|s| s.candidates.iter().take(s.candidates.len() - 1))
-                .enumerate()
+                .completion_candidates()
                 .filter_map(|(i, text)| {
-                    let shown = String::from_utf8_lossy(text);
-                    shown.contains(filter).then(|| Choice {
+                    Self::completion_match(text, filter).map(|shown| Choice {
                         text: shown.into_owned(),
                         action: ChoiceAction::Complete(i),
                         ..Choice::default()
@@ -299,16 +315,14 @@ impl Editor {
     /// allocating the rows.
     pub(super) fn choice_list_len(&self, kind: command::ChoiceLister, filter: &str) -> usize {
         match kind {
-            command::ChoiceLister::Snippet => {
-                SNIPPETS.iter().filter(|s| s.0.contains(filter)).count()
-            }
-            command::ChoiceLister::Complete => self.completion.as_ref().map_or(0, |s| {
-                s.candidates
-                    .iter()
-                    .take(s.candidates.len() - 1)
-                    .filter(|text| String::from_utf8_lossy(text).contains(filter))
-                    .count()
-            }),
+            command::ChoiceLister::Snippet => SNIPPETS
+                .iter()
+                .filter(|s| Self::snippet_matches(s, filter))
+                .count(),
+            command::ChoiceLister::Complete => self
+                .completion_candidates()
+                .filter(|(_, text)| Self::completion_match(text, filter).is_some())
+                .count(),
             command::ChoiceLister::Jump => self.jump_choices_len(filter),
         }
     }
@@ -440,5 +454,51 @@ mod tests {
         assert!(started.elapsed() < std::time::Duration::from_secs(2));
         assert!(c.candidates.len() <= MAX_CANDIDATES + 1);
         assert_eq!(c.candidates.last().unwrap(), b"w");
+    }
+
+    #[test]
+    fn choice_list_and_len_share_snippet_and_completion_filtering() {
+        let mut e = editor_with(b"unique".to_vec());
+        let file = e.files[0].id;
+        let revision = e.files[0].doc.buffer.revision();
+        e.completion = Some(Completion {
+            file,
+            pane: e.active,
+            revision,
+            range: 0..0,
+            candidates: vec![b"alpha".to_vec(), b"beta".to_vec(), b"al".to_vec()],
+            index: 0,
+            id: 7,
+        });
+        for filter in ["", "for", "op", "al", "AL", "zzz"] {
+            let snippets = e.choice_list(command::ChoiceLister::Snippet, filter);
+            assert_eq!(
+                snippets.len(),
+                e.choice_list_len(command::ChoiceLister::Snippet, filter),
+                "snippet count for {filter:?}"
+            );
+            let completes = e.choice_list(command::ChoiceLister::Complete, filter);
+            assert_eq!(
+                completes.len(),
+                e.choice_list_len(command::ChoiceLister::Complete, filter),
+                "completion count for {filter:?}"
+            );
+        }
+        let completes = e.choice_list(command::ChoiceLister::Complete, "al");
+        assert_eq!(
+            completes
+                .iter()
+                .map(|c| c.text.as_str())
+                .collect::<Vec<_>>(),
+            ["alpha"]
+        );
+        assert_eq!(
+            e.choice_list(command::ChoiceLister::Jump, "").len(),
+            e.choice_list_len(command::ChoiceLister::Jump, "")
+        );
+        assert_eq!(
+            e.choice_list_len(command::ChoiceLister::Jump, "x"),
+            e.jump_choices_len("x")
+        );
     }
 }

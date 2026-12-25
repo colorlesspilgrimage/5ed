@@ -53,7 +53,8 @@ impl Panel {
         let (index, c) = self.commit()?;
         let hash = c.hash.clone();
         let commits = &self.state.as_ref()?.history.commits;
-        if commits[..=index].iter().any(|c| c.parents > 1) {
+        let prefix = commits.get(..=index)?;
+        if prefix.iter().any(|c| c.parents > 1) {
             self.log = "There is a merge commit in the way: a rebase would flatten it. Use the shell for this".into();
             return None;
         }
@@ -65,10 +66,10 @@ impl Panel {
                 .commit()
                 .map(|(_, c)| Self::shown(c))
                 .unwrap_or_default();
-            self.ask(Question::Confirm(
+            self.ask_confirm(
                 format!("{text}  {shown}"),
                 Action::History(Edit::Rebase(hash, step)),
-            ))
+            )
         }
     }
     fn move_commit(&mut self, newer: bool) {
@@ -149,10 +150,10 @@ impl Panel {
             Undo::Keep => "git reset --keep",
         };
         let shown = clean_limited(&what, 1024);
-        self.ask(Question::Confirm(
+        self.ask_confirm(
             format!("Undo the last move of the branch ({how})?  {shown}"),
             Action::History(Edit::Undo(what)),
-        ))
+        )
     }
     /// A choice that needs one more question before it runs. True if asked.
     pub(super) fn follow_up(&mut self, action: &Action) -> bool {
@@ -163,10 +164,10 @@ impl Panel {
                 .and_then(|s| s.history.commits.get(s.history.find(hash)?))
                 .map(Self::shown)
                 .unwrap_or_default();
-            self.ask(Question::Confirm(
+            self.ask_confirm(
                 format!("HARD reset. Uncommitted changes are lost. Reset to:  {shown}"),
                 action.clone(),
-            ));
+            );
             return true;
         }
         false
@@ -216,7 +217,12 @@ impl Panel {
     fn drill_select(&mut self) {
         let (hash, path) = {
             let Some(d) = &self.history.drill else { return };
-            let Some(Item::File(f)) = d.list.rows.get(d.list.cursor).map(|&i| &d.rows[i].item)
+            let Some(Item::File(f)) = d
+                .list
+                .rows
+                .get(d.list.cursor)
+                .and_then(|&i| d.rows.get(i))
+                .map(|row| &row.item)
             else {
                 return;
             };
@@ -229,7 +235,9 @@ impl Panel {
         self.loading = self.state.as_ref().map(|s| s.commit_file_diff(hash, path));
     }
     fn drill_key(&mut self, key: &str, mods: u8) -> Key {
-        let d = self.history.drill.as_mut().unwrap();
+        let Some(d) = self.history.drill.as_mut() else {
+            return Key::Unhandled;
+        };
         let last = d.list.rows.len().saturating_sub(1);
         let cursor = &mut d.list.cursor;
         match key {
@@ -274,10 +282,10 @@ impl Panel {
             .map(|(_, c)| Self::shown(c))
             .unwrap_or_default();
         match key {
-            "Space" | " " => self.ask(Question::Confirm(
+            "Space" | " " => self.ask_confirm(
                 format!("Check out the commit? The head is detached.  {shown}"),
                 Action::History(Edit::Checkout(c)),
-            )),
+            ),
             "N" if !shift => self.ask(Question::Branch(c.into())),
             "R" if !shift => {
                 if let Some(hash) = self.guard()
@@ -328,10 +336,10 @@ impl Panel {
                 })
                 .collect(),
             ),
-            "T" if !shift => self.ask(Question::Confirm(
+            "T" if !shift => self.ask_confirm(
                 format!("Revert the commit (a new commit that undoes it)?  {shown}"),
                 Action::History(Edit::Revert(c)),
-            )),
+            ),
             "C" if shift => self.toggle_mark(c),
             "V" if shift => self.paste(),
             "Return" => {
@@ -343,5 +351,18 @@ impl Panel {
             _ => return Key::Unhandled,
         }
         Key::Done
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_drill_and_selection_state_are_graceful() {
+        let mut panel = Panel::default();
+        assert!(matches!(panel.drill_key("J", 0), Key::Unhandled));
+        panel.drill_select();
+        assert!(panel.guard().is_none());
     }
 }

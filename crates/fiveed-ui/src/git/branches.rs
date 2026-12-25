@@ -42,13 +42,13 @@ impl Panel {
             // Remotes
             (_, Some(Item::Remote(b))) if space => self.apply(refs(RefAction::CheckoutRemote(b))),
             ("N", Some(Item::Remote(b) | Item::Tag(b))) if !shift => self.ask(Question::Branch(b)),
-            ("D", Some(Item::Remote(b))) if !shift => self.ask(Question::Confirm(
+            ("D", Some(Item::Remote(b))) if !shift => self.ask_confirm(
                 format!(
                     "Delete {} on the remote? It cannot be undone.",
                     clean_limited(&b.to_string_lossy(), 1024)
                 ),
                 refs(RefAction::DeleteRemote(b)),
-            )),
+            ),
 
             // Tags
             (_, Some(Item::Tag(t))) if space => self.apply(refs(RefAction::CheckoutTag(t))),
@@ -73,16 +73,15 @@ impl Panel {
                 if self.state.as_ref().is_some_and(|s| s.root == w) {
                     self.log = "The panel is in that worktree. Switch to another one first".into()
                 } else if shift {
-                    self.ask(Question::Confirm(
-                        "Remove the worktree and its folder, with changes that are not committed?"
-                            .into(),
+                    self.ask_confirm(
+                        "Remove the worktree and its folder, with changes that are not committed?",
                         refs(RefAction::RemoveWorktree(w, true)),
-                    ))
+                    )
                 } else {
-                    self.ask(Question::Confirm(
-                        "Remove the worktree and its folder?".into(),
+                    self.ask_confirm(
+                        "Remove the worktree and its folder?",
                         refs(RefAction::RemoveWorktree(w, false)),
-                    ))
+                    )
                 }
             }
             ("M" | "R", Some(Item::Worktree(_))) => (),
@@ -127,7 +126,7 @@ impl Panel {
                 RefAction::Merge(name),
             )
         };
-        self.ask(Question::Confirm(text, refs(action)))
+        self.ask_confirm(text, refs(action))
     }
 
     /// Point the panel at another working tree and read it.
@@ -183,43 +182,40 @@ impl Panel {
             return;
         };
         if state.refs.upstream.is_some() {
-            self.ask(Question::Confirm(
-                "Push to the configured remote?".into(),
-                Action::Push,
-            ));
+            self.ask_confirm("Push to the configured remote?", Action::Push);
             return;
         }
         let Some(remote) = state.refs.push_remote().map(ToOwned::to_owned) else {
             self.log = "There is no remote to push to".into();
             return;
         };
-        self.ask(Question::Confirm(
+        self.ask_confirm(
             format!(
                 "Push {} to {} and use it as the upstream?",
                 clean_limited(&branch.to_string_lossy(), 1024),
                 clean_limited(&remote.to_string_lossy(), 1024)
             ),
             refs(RefAction::PushNew(remote, branch)),
-        ))
+        )
     }
 
     /// A follow-up question after `action` failed with the message in the log.
     pub(super) fn failed(&mut self, action: Action) {
         let log = self.log.clone();
         match action {
-            Action::Delete(b) if log.contains("not fully merged") => self.ask(Question::Confirm(
-                "The branch has commits that are not merged. Delete it anyway?".into(),
+            Action::Delete(b) if log.contains("not fully merged") => self.ask_confirm(
+                "The branch has commits that are not merged. Delete it anyway?",
                 refs(RefAction::ForceDelete(b)),
-            )),
+            ),
             Action::Push | Action::Refs(RefAction::PushNew(..))
                 if ["rejected", "non-fast-forward", "fetch first"]
                     .iter()
                     .any(|m| log.contains(m)) =>
             {
-                self.ask(Question::Confirm(
-                    "The remote has commits you do not have. Force push (with lease)?".into(),
+                self.ask_confirm(
+                    "The remote has commits you do not have. Force push (with lease)?",
                     refs(RefAction::ForcePush),
-                ))
+                )
             }
             _ => (),
         }

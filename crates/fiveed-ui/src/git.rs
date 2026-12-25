@@ -6,6 +6,7 @@ mod commits;
 mod draw;
 mod files;
 mod menu;
+mod prompt;
 mod stash;
 use super::Editor;
 use crate::chrome;
@@ -14,9 +15,9 @@ use fiveed_config::{ALT, CONTROL, SHIFT};
 use fiveed_git::{
     Action, Item, ListKind, Preview, Snapshot, TABS, Task, ops::OpAction, refresh_graph,
 };
+pub(crate) use prompt::{Choice, MAX_PROMPT_FIELD, Prompt, Question, append_prompt_field};
 use std::{
     collections::VecDeque,
-    ffi::OsString,
     ops::{Index, IndexMut},
     path::{Path, PathBuf},
     sync::Arc,
@@ -24,26 +25,6 @@ use std::{
 
 /// Command results kept for the command log (C++ GIT_LOG_MAX).
 const LOG_MAX: usize = 40;
-/// Byte cap on each prompt field (summary/description/filter/path).
-const MAX_PROMPT_FIELD: usize = 8192;
-
-/// Append `text` to a prompt field, dropping anything past `MAX_PROMPT_FIELD`
-/// bytes and never splitting a UTF-8 character.
-fn append_prompt_field(field: &mut String, text: &str) {
-    if text.is_empty() || field.len() >= MAX_PROMPT_FIELD {
-        return;
-    }
-    let room = MAX_PROMPT_FIELD - field.len();
-    if text.len() <= room {
-        field.push_str(text);
-        return;
-    }
-    let mut end = room;
-    while end > 0 && !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    field.push_str(&text[..end]);
-}
 
 /// One finished command in the command log.
 struct Entry {
@@ -61,81 +42,6 @@ pub(super) enum Key {
     Open(PathBuf),
 }
 
-/// One answer of a `Question::Choice`: the key to press, its label and the
-/// action it runs.
-pub(super) struct Choice {
-    pub key: &'static str,
-    pub label: &'static str,
-    pub action: Action,
-}
-
-enum Question {
-    Filter,
-    Commit,
-    Stash,
-    Branch(OsString),
-    Rename(OsString),
-    Confirm(String, Action),
-    /// Pick one action by its key; Escape cancels.
-    Choice(String, Vec<Choice>),
-    /// One line of text, turned into an action on Return.
-    Text(String, Box<dyn Fn(String) -> Action>),
-    /// A summary and description (Tab switches), like a commit message.
-    Message(String, Box<dyn Fn(String) -> Action>),
-    /// The commands of the list (x): pressing an item's key runs the key.
-    Menu(Vec<(&'static str, &'static str)>),
-}
-struct Prompt {
-    kind: Question,
-    text: String,
-    description: String,
-    multiline: bool,
-}
-impl Prompt {
-    fn new(kind: Question) -> Self {
-        Self {
-            kind,
-            text: String::new(),
-            description: String::new(),
-            multiline: false,
-        }
-    }
-    /// The title line the panel draws above the prompt.
-    fn title(&self) -> &str {
-        match &self.kind {
-            Question::Commit => "Commit   /   Tab description    Ctrl+Enter commit",
-            Question::Branch(_) => "New branch",
-            Question::Rename(_) => "Rename branch",
-            Question::Filter => "Filter",
-            Question::Stash => "Stash message",
-            Question::Confirm(msg, _)
-            | Question::Choice(msg, _)
-            | Question::Text(msg, _)
-            | Question::Message(msg, _) => msg.as_str(),
-            Question::Menu(_) => "Commands   /   press a key    Esc close",
-        }
-    }
-    fn message(&self) -> String {
-        if self.description.is_empty() {
-            self.text.clone()
-        } else {
-            format!("{}\n\n{}", self.text, self.description)
-        }
-    }
-    fn submit(&self) -> Option<Action> {
-        Some(match &self.kind {
-            Question::Filter => return None,
-            Question::Commit => Action::Commit(self.message()),
-            Question::Message(_, f) => f(self.message()),
-            Question::Text(_, f) => f(self.text.clone()),
-            Question::Choice(..) | Question::Menu(_) => return None,
-            Question::Stash => Action::Stash(self.text.clone()),
-            Question::Branch(base) => Action::CreateBranch(self.text.clone(), base.clone()),
-            Question::Rename(old) => Action::Rename(old.clone(), self.text.clone()),
-            Question::Confirm(_, a) => a.clone(),
-        })
-    }
-}
 #[derive(Default)]
 struct Stage {
     staged: bool,
@@ -169,13 +75,27 @@ impl Stage {
     fn selection(&self) -> std::ops::RangeInclusive<usize> {
         if self.whole {
             let n = self.index();
-            return self.hunks[n]..=self.hunks.get(n + 1).map_or(usize::MAX, |v| v - 1);
+            let start = match self.hunks.get(n) {
+                Some(&start) => start,
+                None => return self.line..=self.line,
+            };
+            let end = self
+                .hunks
+                .get(n + 1)
+                .map_or(usize::MAX, |&v| v.saturating_sub(1));
+            return start..=end.max(start);
         }
         let a = self.anchor.unwrap_or(self.line);
         a.min(self.line)..=a.max(self.line)
     }
     fn step(&mut self, delta: isize, hunk: bool) {
+        if self.changes.is_empty() {
+            return;
+        }
         if hunk || self.whole {
+            if self.hunks.is_empty() {
+                return;
+            }
             let i = self
                 .index()
                 .saturating_add_signed(delta)
@@ -542,7 +462,7 @@ impl Panel {
         self.poll_history()
     }
     fn answer(&mut self, key: &str, mods: u8, text: Option<&str>, clip: &[u8]) -> Option<PathBuf> {
-        let mut q = self.prompt.take().unwrap();
+        let mut q = self.prompt.take()?;
         if key == "Escape" {
             return None;
         }
@@ -558,8 +478,11 @@ impl Panel {
             return None;
         }
         if matches!(q.kind, Question::Confirm(..)) {
-            if key == "Y" && mods & !SHIFT == 0 {
-                self.apply(q.submit().unwrap())
+            if key == "Y"
+                && mods & !SHIFT == 0
+                && let Some(action) = q.submit()
+            {
+                self.apply(action)
             }
             return None;
         }
@@ -618,7 +541,9 @@ impl Panel {
         None
     }
     fn stage_key(&mut self, key: &str) {
-        let stage = self.stage.as_mut().unwrap();
+        let Some(stage) = self.stage.as_mut() else {
+            return;
+        };
         match key {
             "Escape" | "Return" | "Q" => {
                 self.stage = None;
@@ -659,7 +584,10 @@ impl Panel {
     }
     fn confirm(&mut self, verb: &str, a: Action) {
         let label = self.row().map_or("", |r| r.label.as_str());
-        self.ask(Question::Confirm(format!("{verb} {label}?"), a))
+        self.ask_confirm(format!("{verb} {label}?"), a)
+    }
+    fn ask_confirm(&mut self, text: impl Into<String>, action: Action) {
+        self.ask(Question::Confirm(text.into(), action))
     }
     fn choose(&mut self, title: impl Into<String>, choices: Vec<Choice>) {
         self.ask(Question::Choice(title.into(), choices))
@@ -994,5 +922,18 @@ mod tests {
             .iter()
             .position(|line| line.starts_with("@@"))
             .unwrap()
+    }
+
+    #[test]
+    fn missing_prompt_and_stage_state_are_graceful_noops() {
+        let mut panel = Panel::default();
+        assert!(panel.answer("Y", 0, None, &[]).is_none());
+        panel.stage_key("Space");
+        panel.stage_key("Escape");
+        assert!(panel.prompt.is_none() && panel.stage.is_none());
+        let mut stage = Stage::default();
+        assert_eq!(stage.selection(), 0..=0);
+        stage.step(1, false);
+        stage.step(1, true);
     }
 }
