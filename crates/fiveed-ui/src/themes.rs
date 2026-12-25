@@ -13,6 +13,14 @@ const MAX_THEME_BYTES: u64 = 4 << 20;
 const MAX_THEME_SETTINGS: usize = 4096;
 /// A hot directory with this many `.5ed` files is not a themes folder.
 const MAX_THEME_FILES: usize = 512;
+/// Parser value budget for one theme file; normal themes are far smaller.
+const MAX_THEME_VALUES: usize = 32_768;
+/// Aggregate bytes read from one themes folder.
+const MAX_THEME_FOLDER_BYTES: usize = 64 << 20;
+/// Aggregate assignments retained across all loaded themes.
+const MAX_THEME_TOTAL_SETTINGS: usize = 32_768;
+/// Aggregate parsed values/nodes retained across all loaded themes.
+const MAX_THEME_TOTAL_VALUES: usize = 131_072;
 
 #[cfg(target_os = "linux")]
 const O_NONBLOCK: i32 = 0o4000;
@@ -86,8 +94,8 @@ fn theme_files(dir: &Path) -> Vec<PathBuf> {
         .collect()
 }
 fn parse(source: &str) -> io::Result<Config> {
-    let config = Config::parse(source).map_err(io::Error::other)?;
-    if config.assignments.len() > MAX_THEME_SETTINGS {
+    let config = Config::parse_with_limit(source, MAX_THEME_VALUES).map_err(io::Error::other)?;
+    if config.len() > MAX_THEME_SETTINGS {
         return Err(io::Error::other(format!(
             "Too many theme settings (limit {MAX_THEME_SETTINGS})"
         )));
@@ -100,7 +108,6 @@ fn parse(source: &str) -> io::Result<Config> {
         )));
     }
     if !config
-        .assignments
         .iter()
         .any(|(key, _, _)| key.starts_with("defcolor_") || key.starts_with("style_"))
     {
@@ -150,11 +157,28 @@ impl Themes {
         let (_, cfg) = self.entries.get(name)?;
         Some(self.cached_palette(name, cfg))
     }
+    fn retained_settings(&self) -> usize {
+        self.entries.values().map(|(_, cfg)| cfg.len()).sum()
+    }
+    fn retained_values(&self) -> usize {
+        self.entries
+            .values()
+            .map(|(_, cfg)| cfg.value_count())
+            .sum()
+    }
 }
+/// One-line sanitized text for both the message buffer and stderr. Theme
+/// paths and config-derived names are untrusted and may carry terminal
+/// control sequences; cap the length too.
+fn theme_log_text(msg: &str) -> String {
+    clean_limited(msg, 4096)
+}
+
 impl Editor {
     fn theme_log(&mut self, msg: &str) {
-        self.log_to_messages(msg);
-        eprintln!("5ed theme: {msg}")
+        let clean = theme_log_text(msg);
+        self.log_to_messages(&clean);
+        eprintln!("5ed theme: {clean}")
     }
     pub fn load_themes(&mut self, paths: &fiveed_config::Paths) {
         self.themes.dirs = paths.0.iter().map(|d| d.join("themes")).collect();
@@ -176,15 +200,48 @@ impl Editor {
         }
     }
     fn folder(&mut self, dir: &Path) {
+        let mut bytes_used = 0usize;
         for path in theme_files(dir) {
+            if self.themes.entries.len() >= MAX_THEME_FILES {
+                break;
+            }
             let Some(name) = path.file_stem().and_then(|s| s.to_str()).map(str::to_owned) else {
                 continue;
             };
             if self.themes.entries.contains_key(&name) {
                 continue;
             }
-            match read(&path).and_then(|src| parse(&src)) {
+            let src = match read(&path) {
+                Ok(src) => src,
+                Err(e) => {
+                    self.theme_log(&format!("{}: {e}", path.display()));
+                    continue;
+                }
+            };
+            if bytes_used.saturating_add(src.len()) > MAX_THEME_FOLDER_BYTES {
+                self.theme_log(&format!(
+                    "{}: theme folder byte limit exceeded",
+                    path.display()
+                ));
+                break;
+            }
+            bytes_used += src.len();
+            match parse(&src) {
                 Ok(cfg) => {
+                    if self.themes.retained_settings().saturating_add(cfg.len())
+                        > MAX_THEME_TOTAL_SETTINGS
+                        || self
+                            .themes
+                            .retained_values()
+                            .saturating_add(cfg.value_count())
+                            > MAX_THEME_TOTAL_VALUES
+                    {
+                        self.theme_log(&format!(
+                            "{}: too many theme settings in loaded themes",
+                            path.display()
+                        ));
+                        continue;
+                    }
                     self.themes.entries.insert(name, (path, cfg));
                     self.themes.revision = self.themes.revision.wrapping_add(1);
                 }
@@ -447,5 +504,28 @@ mod tests {
         );
         themes.palettes.borrow_mut().remove("theme-a");
         assert_eq!(themes.palette_for("theme-a").unwrap().back, 0xff0a0b0c);
+    }
+    #[test]
+    fn theme_log_text_sanitizes_controls_and_caps_length() {
+        let raw = format!("\x1b]0;title\x07 path\n{}\u{9b}", "x".repeat(5000));
+        let clean = theme_log_text(&raw);
+        assert!(!clean.chars().any(char::is_control), "{clean:?}");
+        assert!(clean.contains('\u{fffd}'));
+        assert!(clean.len() <= 4096 + 3, "{}", clean.len());
+        assert!(clean.ends_with('…'));
+    }
+
+    #[test]
+    fn huge_theme_lists_are_rejected_before_retention() {
+        let mut src = String::from("defcolor_back = {");
+        for _ in 0..(MAX_THEME_VALUES + 10) {
+            src.push_str("1,");
+        }
+        src.push_str("};");
+        let err = parse(&src).unwrap_err().to_string();
+        assert!(
+            err.contains("value limit") || err.contains("too many"),
+            "{err}"
+        );
     }
 }

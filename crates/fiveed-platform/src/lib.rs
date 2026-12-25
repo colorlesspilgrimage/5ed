@@ -3,11 +3,11 @@
 use glutin::{
     config::ConfigTemplateBuilder,
     context::{ContextApi, ContextAttributesBuilder, GlProfile, PossiblyCurrentContext, Version},
-    display::GetGlDisplay,
+    display::{Display as GlutinDisplay, DisplayApiPreference, GetGlDisplay},
     prelude::*,
     surface::{Surface, WindowSurface},
 };
-use glutin_winit::{DisplayBuilder, GlWindow};
+use glutin_winit::GlWindow;
 use std::{cell::RefCell, error::Error, ffi::CString};
 mod selection;
 pub use selection::LIMIT as SELECTION_LIMIT;
@@ -56,6 +56,15 @@ pub fn server_decorations(events: &ActiveEventLoop) -> bool {
     })
 }
 
+/// Choose the EGL configuration with the fewest samples, or report a missing
+/// configuration as an error instead of panicking inside the glutin callback.
+fn choose_config<T>(
+    configs: impl Iterator<Item = T>,
+    samples: impl FnMut(&T) -> u8,
+) -> Result<T, &'static str> {
+    configs.min_by_key(samples).ok_or("no EGL configs")
+}
+
 pub struct Display {
     // Publishes 5ed's own selection from a worker thread.
     clipboard: smithay_clipboard::Clipboard,
@@ -75,14 +84,16 @@ impl Display {
         let attrs = attrs
             .with_name("io.github.colorlesspilgrimage.FiveEd", "5ed-rs")
             .with_title("5ed • Rust");
-        let (window, config) = DisplayBuilder::new()
-            .with_window_attributes(Some(attrs))
-            .build(events, ConfigTemplateBuilder::new(), |configs| {
-                configs
-                    .min_by_key(|c| c.num_samples())
-                    .expect("no EGL configs")
-            })?;
-        let window = window.ok_or("Wayland window unavailable")?;
+        let raw_display = events.display_handle()?.as_raw();
+        // SAFETY: winit owns this live Wayland display for the event loop's
+        // lifetime, and every EGL object created below is dropped before it.
+        let gl_display = unsafe { GlutinDisplay::new(raw_display, DisplayApiPreference::Egl)? };
+        let template = ConfigTemplateBuilder::new().build();
+        // SAFETY: the template carries no raw window handle on Wayland, and
+        // the iterator borrows the live display until it is consumed.
+        let configs = unsafe { gl_display.find_configs(template)? };
+        let config = choose_config(configs, |c| c.num_samples())?;
+        let window = glutin_winit::finalize_window(events, attrs, &config)?;
         let egl = config.display();
         let attrs = ContextAttributesBuilder::new()
             .with_profile(GlProfile::Core)
@@ -168,5 +179,19 @@ impl Display {
     pub fn present(&self) -> Result<(), glutin::error::Error> {
         self.window.pre_present_notify();
         self.surface.swap_buffers(&self.context)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::choose_config;
+
+    #[test]
+    fn config_selection_prefers_the_least_samples_and_errors_when_empty() {
+        let configs = [(10u8, 8u8), (20, 0), (30, 4)];
+        let chosen = choose_config(configs.into_iter(), |c| c.1).unwrap();
+        assert_eq!(chosen.0, 20);
+        let err = choose_config(std::iter::empty::<(u8, u8)>(), |c| c.1).unwrap_err();
+        assert!(err.contains("no EGL configs"), "{err}");
     }
 }

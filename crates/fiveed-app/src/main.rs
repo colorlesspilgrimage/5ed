@@ -546,59 +546,102 @@ impl App {
     }
 }
 
-fn run() -> Result<()> {
-    let bench = Bench::from_env();
-    let mut files = Vec::new();
-    let mut args = env::args_os().skip(1);
-    let mut attrs = Window::default_attributes();
-    let mut window_size = (1100, 720);
-    let mut user = None;
-    let mut size = None;
+const DEFAULT_WINDOW_SIZE: (u32, u32) = (1100, 720);
+const USAGE: &str = "usage: 5ed [--version] [-U dir] [-w width height] [-W] [-F] [-f size] [-L] [-h] [-d path] [-D path] [-p x y] [--] [files...]";
+
+#[derive(Debug, Default, PartialEq, Eq)]
+struct CliArgs {
+    user: Option<PathBuf>,
+    window_size: (u32, u32),
+    size: Option<u32>,
+    maximized: bool,
+    fullscreen: bool,
+    files: Vec<PathBuf>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum CliAction {
+    Version,
+    Run(CliArgs),
+}
+
+fn parse_number(value: &std::ffi::OsStr, what: &str) -> std::result::Result<u32, String> {
+    value
+        .to_string_lossy()
+        .parse::<u32>()
+        .map_err(|_| format!("invalid {what}"))
+}
+
+fn parse_args(
+    args: impl IntoIterator<Item = std::ffi::OsString>,
+) -> std::result::Result<CliAction, String> {
+    let mut args = args.into_iter();
+    let mut cli = CliArgs {
+        window_size: DEFAULT_WINDOW_SIZE,
+        ..CliArgs::default()
+    };
     while let Some(arg) = args.next() {
         match arg.to_str() {
-            Some("--version") => {
-                println!("5ed {}", env!("CARGO_PKG_VERSION"));
-                return Ok(());
-            }
+            Some("--version") => return Ok(CliAction::Version),
             Some("-U") => {
-                user = Some(PathBuf::from(
+                cli.user = Some(PathBuf::from(
                     args.next().ok_or("missing configuration directory")?,
                 ))
             }
             Some("-w") => {
-                let w = args
-                    .next()
-                    .ok_or("missing width")?
-                    .to_string_lossy()
-                    .parse::<u32>()?;
-                let h = args
-                    .next()
-                    .ok_or("missing height")?
-                    .to_string_lossy()
-                    .parse::<u32>()?;
-                window_size = (w.clamp(1, 16384), h.clamp(1, 16384));
+                let w = parse_number(&args.next().ok_or("missing width")?, "width")?;
+                let h = parse_number(&args.next().ok_or("missing height")?, "height")?;
+                cli.window_size = (w.clamp(1, 16384), h.clamp(1, 16384));
             }
-            Some("-W") => attrs = attrs.with_maximized(true),
-            Some("-F") => attrs = attrs.with_fullscreen(Some(Fullscreen::Borderless(None))),
+            Some("-W") => cli.maximized = true,
+            Some("-F") => cli.fullscreen = true,
             Some("-f") => {
-                size = Some(
-                    args.next()
-                        .ok_or("missing size")?
-                        .to_string_lossy()
-                        .parse::<u32>()?,
-                )
+                let size = parse_number(&args.next().ok_or("missing size")?, "size")?;
+                cli.size = Some(size.clamp(6, 128));
             }
             Some("-L" | "-h") => (),
             Some("-d" | "-D") => {
-                args.next();
+                args.next().ok_or("missing path")?;
             }
             Some("-p") => {
-                args.next();
-                args.next();
+                args.next().ok_or("missing x position")?;
+                args.next().ok_or("missing y position")?;
             }
-            Some(s) if s.starts_with('-') => break,
-            _ => files.push(PathBuf::from(arg)),
+            Some("--") => {
+                cli.files.extend(args.map(PathBuf::from));
+                break;
+            }
+            Some(s) if s.starts_with('-') => {
+                return Err(format!("unknown option {s}\n{USAGE}"));
+            }
+            _ => cli.files.push(PathBuf::from(arg)),
         }
+    }
+    Ok(CliAction::Run(cli))
+}
+
+fn run() -> Result<()> {
+    let bench = Bench::from_env();
+    let CliArgs {
+        user,
+        window_size,
+        size,
+        maximized,
+        fullscreen,
+        files,
+    } = match parse_args(env::args_os().skip(1))? {
+        CliAction::Version => {
+            println!("5ed {}", env!("CARGO_PKG_VERSION"));
+            return Ok(());
+        }
+        CliAction::Run(cli) => cli,
+    };
+    let mut attrs = Window::default_attributes();
+    if maximized {
+        attrs = attrs.with_maximized(true);
+    }
+    if fullscreen {
+        attrs = attrs.with_fullscreen(Some(Fullscreen::Borderless(None)));
     }
     let mut shipped = env::current_exe()?
         .parent()
@@ -636,7 +679,7 @@ fn run() -> Result<()> {
     for e in errors {
         log.push_str(&format!("{e}\n"))
     }
-    for (name, _, value) in &cfg.assignments {
+    for (name, _, value) in cfg.iter() {
         // Agent definitions may contain private arguments and environment values.
         if name != "agents" {
             log.push_str(&format!("  {name}: {value:?}\n"))
@@ -709,5 +752,64 @@ mod tests {
         assert_eq!(ime_text("plain"), "plain");
         assert_eq!(ime_text("a\x1b[31m\nb\u{9b}"), "a[31mb");
         assert_eq!(ime_text("\x1b\x07"), "");
+    }
+
+    fn parse(items: &[&str]) -> std::result::Result<CliAction, String> {
+        parse_args(items.iter().map(std::ffi::OsString::from))
+    }
+
+    #[test]
+    fn cli_parses_version_files_and_options() {
+        assert_eq!(parse(&["--version"]), Ok(CliAction::Version));
+        let CliAction::Run(cli) = parse(&["-U", "/tmp/cfg", "-W", "-F", "a.c", "b.c"]).unwrap()
+        else {
+            panic!("expected run");
+        };
+        assert_eq!(cli.user, Some(PathBuf::from("/tmp/cfg")));
+        assert!(cli.maximized && cli.fullscreen);
+        assert_eq!(cli.files, [PathBuf::from("a.c"), PathBuf::from("b.c")]);
+        assert_eq!(cli.window_size, DEFAULT_WINDOW_SIZE);
+        let CliAction::Run(cli) = parse(&["-d", "/ignored", "-p", "10", "20", "--", "-x"]).unwrap()
+        else {
+            panic!("expected run");
+        };
+        assert_eq!(cli.files, [PathBuf::from("-x")]);
+    }
+
+    #[test]
+    fn cli_rejects_missing_values_and_unknown_flags() {
+        for args in [
+            vec!["-U"],
+            vec!["-w"],
+            vec!["-w", "100"],
+            vec!["-w", "nope", "100"],
+            vec!["-f"],
+            vec!["-f", "nope"],
+            vec!["-d"],
+            vec!["-D"],
+            vec!["-p", "10"],
+            vec!["--bogus"],
+            vec!["-Z"],
+        ] {
+            let err = parse(&args).unwrap_err();
+            assert!(!err.is_empty(), "{args:?}");
+        }
+        assert!(parse(&["--bogus"]).unwrap_err().contains("unknown option"));
+        assert!(parse(&["-w"]).unwrap_err().contains("missing"));
+        assert!(parse(&["-p", "1"]).unwrap_err().contains("missing"));
+    }
+
+    #[test]
+    fn cli_clamps_window_and_font_bounds() {
+        let CliAction::Run(cli) = parse(&["-w", "0", "999999", "-f", "0"]).unwrap() else {
+            panic!("expected run");
+        };
+        assert_eq!(cli.window_size, (1, 16384));
+        assert_eq!(cli.size, Some(6));
+        let CliAction::Run(cli) = parse(&["-w", "200", "100", "-f", "999"]).unwrap() else {
+            panic!("expected run");
+        };
+        assert_eq!(cli.window_size, (200, 100));
+        assert_eq!(cli.size, Some(128));
     }
 }

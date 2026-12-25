@@ -1,8 +1,9 @@
-use super::{Category, Kind::*, Lexer, Token};
-use std::collections::HashMap;
+use super::{Category, Kind::*, Lexer, MAX_TOKENS, Token};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{
-    Arc, Mutex,
-    mpsc::{self, Receiver, SyncSender},
+    Arc, Condvar, Mutex, MutexGuard,
+    atomic::{AtomicUsize, Ordering},
+    mpsc::{self, Receiver},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,8 +30,8 @@ impl NestClose {
         Self(offset as u32)
     }
     pub fn unwrap(self) -> usize {
-        assert!(self.0 != u32::MAX, "nest has no closing delimiter");
-        self.0 as usize
+        debug_assert!(self.is_some(), "nest has no closing delimiter");
+        if self.is_some() { self.0 as usize } else { 0 }
     }
     pub fn is_some(self) -> bool {
         self.0 != u32::MAX
@@ -49,10 +50,13 @@ pub struct Nest {
 const NO_PARENT: u32 = u32::MAX;
 /// Hard limits on index structures for hostile or pathological sources. Normal
 /// source files stay far below these; a capped parse returns a valid prefix.
-const MAX_TOKENS: usize = 4_000_000;
 const MAX_NESTS: usize = 500_000;
 const MAX_SYMBOLS: usize = 500_000;
 const MAX_SYMBOL_BYTES: usize = 8 << 20;
+/// Bound on the scope nesting chain returned by [`Index::enclosing`]. A
+/// hostile file can nest hundreds of thousands of delimiters; the UI must not
+/// walk or draw them all on one frame.
+pub const MAX_ENCLOSING_DEPTH: usize = 256;
 #[derive(Default)]
 pub struct Index {
     pub tokens: Vec<Token>,
@@ -168,12 +172,15 @@ impl Index {
                                 | (Some(BrackOp), BrackCl)
                         ) =>
                     {
-                        let current = &mut nests[enclosing.unwrap()];
-                        current.close = NestClose::at(t.at());
-                        enclosing = match current.parent {
-                            NO_PARENT => None,
-                            p => Some(p as usize),
-                        };
+                        if let Some(index) = enclosing
+                            && let Some(current) = nests.get_mut(index)
+                        {
+                            current.close = NestClose::at(t.at());
+                            enclosing = match current.parent {
+                                NO_PARENT => None,
+                                p => Some(p as usize),
+                            };
+                        }
                         pending.pop();
                     }
                     _ => (),
@@ -250,14 +257,21 @@ impl Index {
     }
     pub fn enclosing(&self, pos: usize) -> impl Iterator<Item = &Nest> {
         let mut i = self.nests.partition_point(|n| n.open <= pos).checked_sub(1);
+        let mut steps = 0usize;
+        let mut returned = 0usize;
         std::iter::from_fn(move || {
             while let Some(id) = i {
-                let nest = &self.nests[id];
+                if steps >= MAX_ENCLOSING_DEPTH || returned >= MAX_ENCLOSING_DEPTH {
+                    return None;
+                }
+                steps += 1;
+                let nest = self.nests.get(id)?;
                 i = match nest.parent {
                     NO_PARENT => None,
                     p => Some(p as usize),
                 };
                 if nest.close.is_some_and(|end| end >= pos) {
+                    returned += 1;
                     return Some(nest);
                 }
             }
@@ -319,117 +333,205 @@ pub type Indenter = fn(&[u8], &[Token], usize, usize) -> Vec<usize>;
 
 /// One worker with bounded in-flight snapshots. The event loop never waits
 /// for the lexer, even when an entire project opens in one frame.
-enum Work {
-    Job(Snapshot, Job),
-    Forget(u64),
+const WORK_QUEUE_CAPACITY: usize = 2;
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-pub struct Worker {
-    queue: SyncSender<Work>,
-    finished: Receiver<(Snapshot, Option<Index>, Option<Vec<usize>>)>,
-    spare: Receiver<Vec<u8>>,
-    dead: Arc<Mutex<std::collections::HashSet<u64>>>,
-    recycle: Arc<Mutex<Option<Index>>>,
+struct QueueState {
+    jobs: VecDeque<(Snapshot, Job)>,
+    forgets: VecDeque<u64>,
+    /// Closed buffer keys. Kept until the worker processes the matching
+    /// forget (which also purges any queued jobs for that key), then removed
+    /// so the set cannot grow without bound over a session.
+    dead: HashSet<u64>,
+    closed: bool,
 }
+
+struct Queue {
+    state: Mutex<QueueState>,
+    ready: Condvar,
+}
+
+enum Next {
+    Forget(u64),
+    Job(Snapshot, Job),
+    Exit,
+}
+
+type Finished = (Snapshot, Option<Index>, Option<Vec<usize>>);
+
+pub struct Worker {
+    queue: Arc<Queue>,
+    finished: Option<Receiver<Finished>>,
+    spare: Option<Receiver<Vec<u8>>>,
+    recycle: Arc<Mutex<Option<Index>>>,
+    live_mirrors: Arc<AtomicUsize>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+fn drop_mirror(
+    mirrors: &mut HashMap<u64, Vec<u8>>,
+    live: &AtomicUsize,
+    key: u64,
+    recycle: &impl Fn(Vec<u8>),
+) {
+    if let Some(bytes) = mirrors.remove(&key) {
+        live.fetch_sub(1, Ordering::Relaxed);
+        recycle(bytes);
+    }
+}
+
 impl Worker {
     pub fn spawn(indenter: Indenter) -> Self {
-        let (queue, rx) = mpsc::sync_channel::<Work>(2);
+        let queue = Arc::new(Queue {
+            state: Mutex::new(QueueState {
+                jobs: VecDeque::new(),
+                forgets: VecDeque::new(),
+                dead: HashSet::new(),
+                closed: false,
+            }),
+            ready: Condvar::new(),
+        });
         let (tx, finished) = mpsc::sync_channel(2);
-        let (recycle, spare) = mpsc::channel();
-        let dead = Arc::new(Mutex::new(std::collections::HashSet::new()));
-        let thread_dead = Arc::clone(&dead);
+        let (recycle_tx, spare) = mpsc::channel();
         let recycled = Arc::new(Mutex::new(None));
         let thread_recycled = Arc::clone(&recycled);
-        std::thread::spawn(move || {
-            let mut mirrors: HashMap<u64, Vec<u8>> = HashMap::new();
-            let recycle = |bytes: Vec<u8>| {
-                let _ = recycle.send(bytes);
-            };
-            for work in rx {
-                let (id, job) = match work {
-                    Work::Forget(key) => {
-                        if let Some(bytes) = mirrors.remove(&key) {
-                            recycle(bytes);
+        let live_mirrors = Arc::new(AtomicUsize::new(0));
+        let thread_live = Arc::clone(&live_mirrors);
+        let worker_queue = Arc::clone(&queue);
+        let spawned = std::thread::Builder::new()
+            .name("5ed-syntax".into())
+            .spawn(move || {
+                let mut mirrors: HashMap<u64, Vec<u8>> = HashMap::new();
+                let recycle = |bytes: Vec<u8>| {
+                    let _ = recycle_tx.send(bytes);
+                };
+                'worker: loop {
+                    let next = {
+                        let mut state = lock(&worker_queue.state);
+                        loop {
+                            if let Some(key) = state.forgets.pop_front() {
+                                // Drop queued work for the closed key before
+                                // releasing the dead marker; keys are never
+                                // reused, so nothing legitimate can recreate
+                                // this mirror afterwards.
+                                state.jobs.retain(|(id, _)| id.key != key);
+                                state.dead.remove(&key);
+                                break Next::Forget(key);
+                            }
+                            if let Some((id, job)) = state.jobs.pop_front() {
+                                break Next::Job(id, job);
+                            }
+                            if state.closed {
+                                break Next::Exit;
+                            }
+                            state = worker_queue
+                                .ready
+                                .wait(state)
+                                .unwrap_or_else(|poisoned| poisoned.into_inner());
+                        }
+                    };
+                    let (id, job) = match next {
+                        Next::Exit => break 'worker,
+                        Next::Forget(key) => {
+                            drop_mirror(&mut mirrors, &thread_live, key, &recycle);
+                            continue;
+                        }
+                        Next::Job(id, job) => (id, job),
+                    };
+                    if lock(&worker_queue.state).dead.contains(&id.key) {
+                        drop_mirror(&mut mirrors, &thread_live, id.key, &recycle);
+                        continue;
+                    }
+                    let mut ok = true;
+                    match job {
+                        Job::Full(bytes) => {
+                            if let Some(old) = mirrors.insert(id.key, bytes) {
+                                // Reusing the allocation avoids faulting in megabytes per edit.
+                                recycle(old);
+                            } else {
+                                thread_live.fetch_add(1, Ordering::Relaxed);
+                            }
+                        }
+                        Job::Changes(changes) => match mirrors.get_mut(&id.key) {
+                            Some(bytes) => {
+                                for (at, old, new) in changes {
+                                    let end = match at.checked_add(old.len()) {
+                                        Some(end) => end,
+                                        None => {
+                                            ok = false;
+                                            break;
+                                        }
+                                    };
+                                    if end > bytes.len()
+                                        || bytes.get(at..end) != Some(old.as_slice())
+                                    {
+                                        ok = false;
+                                        break;
+                                    }
+                                    ok = replace_range(bytes, at, old.len(), &new);
+                                    if !ok {
+                                        break;
+                                    }
+                                }
+                            }
+                            None => ok = false,
+                        },
+                    }
+                    let Some(bytes) = mirrors.get(&id.key) else {
+                        if tx.send((id, None, None)).is_err() {
+                            break 'worker;
+                        }
+                        continue;
+                    };
+                    if !ok {
+                        drop_mirror(&mut mirrors, &thread_live, id.key, &recycle);
+                        // Tell the editor the mirror is gone so it sends a full copy.
+                        if tx.send((id, None, None)).is_err() {
+                            break 'worker;
                         }
                         continue;
                     }
-                    Work::Job(id, job) => (id, job),
-                };
-                if thread_dead.lock().unwrap().contains(&id.key) {
-                    if let Some(bytes) = mirrors.remove(&id.key) {
-                        recycle(bytes);
+                    let mut index = lock(&thread_recycled).take().unwrap_or_default();
+                    Index::parse_into(bytes, &mut index);
+                    let indents = id
+                        .indents
+                        .map(|(regular, tab)| indenter(bytes, &index.tokens, regular, tab));
+                    if tx.send((id, Some(index), indents)).is_err() {
+                        break 'worker;
                     }
-                    continue;
                 }
-                let mut ok = true;
-                match job {
-                    Job::Full(bytes) => {
-                        if let Some(old) = mirrors.insert(id.key, bytes) {
-                            // Reusing the allocation avoids faulting in megabytes per edit.
-                            recycle(old);
-                        }
-                    }
-                    Job::Changes(changes) => match mirrors.get_mut(&id.key) {
-                        Some(bytes) => {
-                            for (at, old, new) in changes {
-                                let end = at + old.len();
-                                if end > bytes.len() || bytes[at..end] != old[..] {
-                                    ok = false;
-                                    break;
-                                }
-                                ok = replace_range(bytes, at, old.len(), &new);
-                                if !ok {
-                                    break;
-                                }
-                            }
-                        }
-                        None => ok = false,
-                    },
-                }
-                let Some(bytes) = mirrors.get(&id.key) else {
-                    if tx.send((id, None, None)).is_err() {
-                        break;
-                    }
-                    continue;
-                };
-                if !ok {
-                    if let Some(bytes) = mirrors.remove(&id.key) {
-                        recycle(bytes);
-                    }
-                    // Tell the editor the mirror is gone so it sends a full copy.
-                    if tx.send((id, None, None)).is_err() {
-                        break;
-                    }
-                    continue;
-                }
-                let mut index = thread_recycled.lock().unwrap().take().unwrap_or_default();
-                Index::parse_into(bytes, &mut index);
-                let indents = id
-                    .indents
-                    .map(|(regular, tab)| indenter(bytes, &index.tokens, regular, tab));
-                if tx.send((id, Some(index), indents)).is_err() {
-                    break;
-                }
-            }
-        });
+                thread_live.store(0, Ordering::Relaxed);
+            });
         Self {
             queue,
-            finished,
-            spare,
-            dead,
+            finished: Some(finished),
+            spare: Some(spare),
             recycle: recycled,
+            live_mirrors,
+            thread: spawned.ok(),
         }
     }
-    /// Drop the mirror kept for a closed buffer.
+    /// Drop the mirror kept for a closed buffer. Reliable even while the job
+    /// queue is full: forgets have their own pending list and wake the worker.
     pub fn forget(&self, key: u64) {
-        self.dead.lock().unwrap().insert(key);
-        let _ = self.queue.try_send(Work::Forget(key));
+        let mut state = lock(&self.queue.state);
+        if state.closed {
+            return;
+        }
+        state.dead.insert(key);
+        state.forgets.push_back(key);
+        self.queue.ready.notify_one();
     }
     /// Take a replaced index back for the next parse, reusing its token,
     /// symbol and scope buffers instead of allocating and faulting them in
     /// again. Keeps at most one spare index alive.
     pub fn retire(&self, index: Index) {
-        let mut slot = self.recycle.lock().unwrap();
+        let mut slot = lock(&self.recycle);
         if slot.is_none() {
             *slot = Some(index);
         } else {
@@ -439,17 +541,57 @@ impl Worker {
     }
     /// An empty buffer for the next snapshot, reusing a finished one if any.
     pub fn spare(&self) -> Vec<u8> {
-        let mut bytes = self.spare.try_iter().last().unwrap_or_default();
+        let mut bytes = self
+            .spare
+            .as_ref()
+            .and_then(|receiver| receiver.try_iter().last())
+            .unwrap_or_default();
         bytes.clear();
         bytes
     }
     pub fn submit(&self, id: Snapshot, job: Job) -> bool {
-        self.queue.try_send(Work::Job(id, job)).is_ok()
+        let mut state = lock(&self.queue.state);
+        if state.closed || state.jobs.len() >= WORK_QUEUE_CAPACITY {
+            return false;
+        }
+        state.jobs.push_back((id, job));
+        self.queue.ready.notify_one();
+        true
     }
-    pub fn ready(
-        &self,
-    ) -> impl Iterator<Item = (Snapshot, Option<Index>, Option<Vec<usize>>)> + '_ {
-        self.finished.try_iter()
+    pub fn ready(&self) -> impl Iterator<Item = Finished> + '_ {
+        self.finished
+            .as_ref()
+            .into_iter()
+            .flat_map(|receiver| receiver.try_iter())
+    }
+    #[cfg(test)]
+    fn mirror_count(&self) -> usize {
+        self.live_mirrors.load(Ordering::SeqCst)
+    }
+    #[cfg(test)]
+    fn dead_len(&self) -> usize {
+        lock(&self.queue.state).dead.len()
+    }
+}
+
+impl Drop for Worker {
+    fn drop(&mut self) {
+        // Close the result channels first so a worker blocked sending a
+        // finished snapshot wakes up and exits instead of deadlocking join.
+        self.finished.take();
+        self.spare.take();
+        {
+            let mut state = lock(&self.queue.state);
+            state.closed = true;
+            state.jobs.clear();
+            state.forgets.clear();
+            state.dead.clear();
+        }
+        self.queue.ready.notify_all();
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+        self.live_mirrors.store(0, Ordering::Relaxed);
     }
 }
 
@@ -728,4 +870,94 @@ fn worker_changes_of_every_shape_match_a_fresh_parse() {
         text = next;
         ticket += 1;
     }
+}
+
+#[test]
+fn enclosing_walk_is_capped_and_malformed_delimiters_do_not_panic() {
+    let src = format!("{}x{}", "{".repeat(2000), "}".repeat(2000));
+    let index = Index::parse(src.as_bytes());
+    let pos = 2000;
+    let count = index.enclosing(pos).count();
+    assert!(count > 0);
+    assert!(count <= MAX_ENCLOSING_DEPTH, "{count}");
+    // Unclosed deep nesting is bounded in work even though it yields no scope.
+    let unclosed = vec![b'('; MAX_NESTS + 10];
+    let index = Index::parse(&unclosed);
+    let start = std::time::Instant::now();
+    assert_eq!(index.enclosing(unclosed.len()).count(), 0);
+    assert!(start.elapsed().as_secs() < 2);
+    // Stray closers and an empty source parse without panicking.
+    let index = Index::parse(b"}}))]");
+    assert_eq!(index.enclosing(0).count(), 0);
+    assert_eq!(Index::parse(b"").enclosing(usize::MAX).count(), 0);
+}
+
+#[test]
+fn lexer_honors_an_explicit_token_budget() {
+    let src = b"a;".repeat(100);
+    let tokens: Vec<_> = Lexer::with_limit(&src, 10).collect();
+    assert_eq!(tokens.len(), 10);
+    let all: Vec<_> = Lexer::new(&src).collect();
+    assert!(all.len() > 10);
+}
+
+#[test]
+fn worker_releases_forgotten_mirrors_and_shrinks_the_dead_set() {
+    fn columns(bytes: &[u8], _: &[Token], regular: usize, tab: usize) -> Vec<usize> {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        vec![bytes.len(), regular, tab]
+    }
+    let worker = Worker::spawn(columns);
+    let snapshot = |key: u64| Snapshot {
+        ticket: key as usize,
+        revision: key,
+        indents: Some((4, 4)),
+        key,
+    };
+    let wait_mirror = |worker: &Worker, want: usize| {
+        for _ in 0..1000 {
+            if worker.mirror_count() == want {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        panic!("mirror count did not reach {want}");
+    };
+    assert!(worker.submit(snapshot(1), Job::Full(b"int a;".to_vec())));
+    wait_mirror(&worker, 1);
+    for _ in 0..1000 {
+        if worker.ready().next().is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    // Fill the bounded job queue while the worker is busy on a slow parse.
+    let mut keys = vec![];
+    let mut key = 2u64;
+    while key < 100 {
+        if !worker.submit(snapshot(key), Job::Full(b"int b;".to_vec())) {
+            break;
+        }
+        keys.push(key);
+        key += 1;
+    }
+    assert!(!keys.is_empty());
+    // Forget every key, including key 1 whose mirror already exists; these
+    // must be reliable even though the job queue is full.
+    worker.forget(1);
+    for &key in &keys {
+        worker.forget(key);
+    }
+    for _ in 0..1000 {
+        while worker.ready().next().is_some() {}
+        if worker.mirror_count() == 0 && worker.dead_len() == 0 {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    panic!(
+        "forgotten mirrors/dead entries left: {} / {}",
+        worker.mirror_count(),
+        worker.dead_len()
+    );
 }

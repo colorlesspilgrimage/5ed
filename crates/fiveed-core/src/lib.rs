@@ -4,7 +4,7 @@
 mod endings;
 pub use endings::Endings;
 mod file;
-pub use file::{DiskRead, DiskSave, Document, Saved, read_disk, save_disk};
+pub use file::{DiskRead, DiskSave, Document, MAX_FILE_BYTES, Saved, read_disk, save_disk};
 use std::{borrow::Cow, ops::Range};
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -213,8 +213,15 @@ fn common_ends(left: &[u8], right: &[u8], data: &[u8]) -> (usize, usize) {
     (prefix, suffix)
 }
 
-fn prefix_table(pattern: &[u8]) -> Vec<usize> {
-    let mut table = vec![0; pattern.len()];
+/// Largest search query whose prefix table the buffer will allocate. A
+/// caller passing a huge selection/identifier query gets `None` instead of
+/// an unbounded 8-bytes-per-byte allocation.
+const MAX_QUERY_BYTES: usize = 64 << 10;
+
+fn prefix_table(pattern: &[u8]) -> Option<Vec<usize>> {
+    let mut table = Vec::new();
+    table.try_reserve_exact(pattern.len()).ok()?;
+    table.resize(pattern.len(), 0);
     let mut k = 0;
     for i in 1..pattern.len() {
         while k > 0 && pattern[i] != pattern[k] {
@@ -225,7 +232,7 @@ fn prefix_table(pattern: &[u8]) -> Vec<usize> {
         }
         table[i] = k;
     }
-    table
+    Some(table)
 }
 /// Linear-time substring search over `hay[lo..hi]` match-start positions.
 fn find_match(
@@ -424,18 +431,22 @@ impl Buffer {
     pub fn find(&self, query: &[u8], from: usize, reverse: bool) -> Option<usize> {
         let q = query.len();
         let total = self.len();
-        if q == 0 || from > total || q > total {
+        if q == 0 || q > MAX_QUERY_BYTES || from > total || q > total {
             return None;
         }
         let left = &self.storage[..self.gap.start];
         let right = &self.storage[self.gap.end..];
         let lt = left.len();
-        let table = prefix_table(query);
-        let reversed = reverse.then(|| {
-            let pattern: Vec<u8> = query.iter().rev().copied().collect();
-            let table = prefix_table(&pattern);
-            (pattern, table)
-        });
+        let table = prefix_table(query)?;
+        let reversed = if reverse {
+            let mut pattern = Vec::new();
+            pattern.try_reserve_exact(q).ok()?;
+            pattern.extend(query.iter().rev().copied());
+            let table = prefix_table(&pattern)?;
+            Some((pattern, table))
+        } else {
+            None
+        };
         let rev = reversed
             .as_ref()
             .map(|(pattern, table)| (pattern.as_slice(), table.as_slice()));
@@ -472,7 +483,10 @@ impl Buffer {
         let tail = (q - 1).min(lt);
         let head = (q - 1).min(right.len());
         if tail > 0 && head > 0 {
-            let mut boundary = Vec::with_capacity(tail + head);
+            let mut boundary = Vec::new();
+            if boundary.try_reserve_exact(tail + head).is_err() {
+                return best;
+            }
             boundary.extend_from_slice(&left[lt - tail..]);
             boundary.extend_from_slice(&right[..head]);
             let base = lt - tail;
@@ -669,18 +683,33 @@ impl Buffer {
         self.state = self.next;
         self.next += 1;
     }
+    fn apply_history_step(&mut self, step: &Transaction, redo: bool, views: &mut [View]) {
+        match &step.operation {
+            Operation::Text(changes) => {
+                if redo {
+                    for c in changes {
+                        self.apply(c.at, c.old.len(), &c.new, views);
+                    }
+                } else {
+                    for c in changes.iter().rev() {
+                        self.apply(c.at, c.new.len(), &c.old, views);
+                    }
+                }
+            }
+            Operation::Returns { old, new } => {
+                if redo {
+                    self.set_returns(old, new, views);
+                } else {
+                    self.set_returns(new, old, views);
+                }
+            }
+        }
+    }
     pub fn undo(&mut self, views: &mut [View]) -> bool {
         let Some(t) = self.undo.pop() else {
             return false;
         };
-        match &t.operation {
-            Operation::Text(changes) => {
-                for c in changes.iter().rev() {
-                    self.apply(c.at, c.new.len(), &c.old, views);
-                }
-            }
-            Operation::Returns { old, new } => self.set_returns(new, old, views),
-        }
+        self.apply_history_step(&t, false, views);
         self.state = t.before;
         self.redo.push(t);
         true
@@ -689,14 +718,7 @@ impl Buffer {
         let Some(t) = self.redo.pop() else {
             return false;
         };
-        match &t.operation {
-            Operation::Text(changes) => {
-                for c in changes {
-                    self.apply(c.at, c.old.len(), &c.new, views);
-                }
-            }
-            Operation::Returns { old, new } => self.set_returns(old, new, views),
-        }
+        self.apply_history_step(&t, true, views);
         self.state = t.after;
         self.undo.push(t);
         true
@@ -713,14 +735,19 @@ impl Buffer {
             data,
         );
         let range = prefix..self.len() - suffix;
-        self.edit(
-            &[Edit {
-                range,
-                text: &data[prefix..data.len() - suffix],
-            }],
-            views,
-        )
-        .expect("valid diff");
+        if self
+            .edit(
+                &[Edit {
+                    range,
+                    text: &data[prefix..data.len() - suffix],
+                }],
+                views,
+            )
+            .is_err()
+        {
+            debug_assert!(false, "reload diff must be a valid edit");
+            return false;
+        }
         self.saved = self.state;
         true
     }
@@ -867,6 +894,15 @@ mod diff_tests {
         // Undoing then editing leaves the old pre-undo state off the chain.
         assert!(b.changes_from(6).is_none());
         let _ = &mut snapshots;
+    }
+    #[test]
+    fn oversized_search_queries_are_rejected() {
+        use super::{Buffer, MAX_QUERY_BYTES};
+        let b = Buffer::new(vec![b'a'; 100]);
+        assert_eq!(b.find(b"aa", 0, false), Some(0));
+        let huge = vec![b'a'; MAX_QUERY_BYTES + 1];
+        assert_eq!(b.find(&huge, 0, false), None);
+        assert_eq!(b.find(&huge, 0, true), None);
     }
     #[test]
     fn ends_across_a_gap_match_the_joined_text() {

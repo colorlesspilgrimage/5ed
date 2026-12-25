@@ -8,10 +8,15 @@ void main(){
     gl_Position = vec4(uv*2.0-1.0,0.0,1.0);
 }"#;
 
-pub(super) fn link(gl: &gl::Context, vertex: &str, fragment: &str) -> Result<gl::Program, String> {
+fn check_shader_source(fragment: &str) -> Result<(), String> {
     if fragment.contains('\0') {
         return Err("NUL in shader".into());
     }
+    Ok(())
+}
+
+pub(super) fn link(gl: &gl::Context, vertex: &str, fragment: &str) -> Result<gl::Program, String> {
+    check_shader_source(fragment)?;
     // SAFETY: sources live until shader_source copies them. The context
     // remains current for creation, linking and cleanup on all error paths.
     unsafe {
@@ -215,5 +220,17 @@ impl Renderer {
             self.gl
                 .uniform_2_f32(self.base_uniforms.screen.as_ref(), pw as f32, ph as f32);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::check_shader_source;
+
+    #[test]
+    fn shader_sources_with_nul_are_rejected_before_gl_calls() {
+        assert!(check_shader_source("#version 330 core\nvoid main() {}").is_ok());
+        let err = check_shader_source("bad\0shader").unwrap_err();
+        assert!(err.contains("NUL"), "{err}");
     }
 }

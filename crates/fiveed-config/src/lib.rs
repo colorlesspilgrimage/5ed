@@ -13,6 +13,14 @@ const MAX_ASSIGNMENTS: usize = 65_536;
 /// Largest number of reference or palette hops `get` and `color` follow before
 /// giving up, so cycles and very long chains terminate in constant work.
 const MAX_REF_HOPS: usize = 64;
+/// Largest parsed value/node count in one config, including nested list
+/// fields. Bounds the retained tree from a four-megabyte file.
+const MAX_VALUES: usize = 262_144;
+/// Largest number of elements in a single list value.
+const MAX_LIST_ELEMENTS: usize = 65_536;
+/// Longest unquoted identifier or number accepted by the parser. Bounds keys
+/// and names copied into UI labels.
+const MAX_WORD_BYTES: usize = 1024;
 
 pub struct Entry {
     pub id: Command,
@@ -47,16 +55,28 @@ impl Value {
 #[derive(Clone, Debug, Default)]
 pub struct Config {
     pub version: Option<u32>,
-    pub assignments: Vec<(String, u32, Value)>,
+    assignments: Vec<(String, u32, Value)>,
+    /// Number of parsed values/nodes, used for aggregate budgets by callers
+    /// such as theme auto-loading.
+    values: usize,
     /// Position of the last assignment for each `(key, index)`, so lookups are
-    /// O(1) instead of a reverse scan. Built by [`Config::parse`]; do not
-    /// mutate `assignments` after parsing.
+    /// O(1) instead of a reverse scan. Kept in sync by construction; the
+    /// assignment list is private so callers cannot invalidate it.
     index: HashMap<u32, HashMap<String, usize>>,
 }
 
 impl Config {
     pub fn parse(src: &str) -> Result<Self, String> {
-        let mut p = Parser { src, rest: src };
+        Self::parse_with_limit(src, MAX_VALUES)
+    }
+    /// Parse with a smaller total value/node budget, for contexts such as
+    /// theme auto-loading that have tighter aggregate limits.
+    pub fn parse_with_limit(src: &str, max_values: usize) -> Result<Self, String> {
+        let mut p = Parser {
+            src,
+            rest: src,
+            values: max_values,
+        };
         let mut config = Self::default();
         if p.eat("version") {
             p.require("(")?;
@@ -77,7 +97,23 @@ impl Config {
             config.assignments.push((key.clone(), index, value));
             config.index.entry(index).or_default().insert(key, pos);
         }
+        config.values = max_values.saturating_sub(p.values);
         Ok(config)
+    }
+    pub fn value_count(&self) -> usize {
+        self.values
+    }
+    pub fn len(&self) -> usize {
+        self.assignments.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.assignments.is_empty()
+    }
+    pub fn iter(&self) -> impl Iterator<Item = &(String, u32, Value)> {
+        self.assignments.iter()
+    }
+    pub fn assignments(&self) -> &[(String, u32, Value)] {
+        &self.assignments
     }
     fn lookup(&self, key: &str, index: u32) -> Option<&Value> {
         self.index
@@ -129,6 +165,7 @@ impl Config {
 struct Parser<'a> {
     src: &'a str,
     rest: &'a str,
+    values: usize,
 }
 impl<'a> Parser<'a> {
     fn error(&self, msg: &str) -> String {
@@ -166,10 +203,17 @@ impl<'a> Parser<'a> {
     }
     fn word(&mut self) -> Result<String, String> {
         let rest = self.skip();
-        let n = rest
-            .bytes()
-            .take_while(|c| c.is_ascii_alphanumeric() || *c == b'_')
-            .count();
+        let mut n = 0;
+        for c in rest.bytes() {
+            if c.is_ascii_alphanumeric() || c == b'_' {
+                n += 1;
+                if n > MAX_WORD_BYTES {
+                    return Err(self.error("identifier is too long"));
+                }
+            } else {
+                break;
+            }
+        }
         if n == 0 {
             return Err(self.error("expected identifier"));
         }
@@ -209,9 +253,16 @@ impl<'a> Parser<'a> {
         if depth > 64 {
             return Err(self.error("nesting limit exceeded"));
         }
+        self.values = self
+            .values
+            .checked_sub(1)
+            .ok_or_else(|| self.error("value limit exceeded"))?;
         if self.eat("{") {
-            let mut fields = vec![];
+            let mut fields = Vec::new();
             while !self.eat("}") {
+                if fields.len() >= MAX_LIST_ELEMENTS {
+                    return Err(self.error("too many list elements"));
+                }
                 let name = if self.eat(".") {
                     let name = self.word()?;
                     self.require("=")?;
@@ -219,6 +270,9 @@ impl<'a> Parser<'a> {
                 } else {
                     None
                 };
+                if fields.len() == fields.capacity() && fields.try_reserve(1).is_err() {
+                    return Err(self.error("value limit exceeded"));
+                }
                 fields.push((name, self.value(depth + 1)?));
                 if !self.eat(",") {
                     self.require("}")?;
@@ -470,10 +524,46 @@ mod tests {
             src.push_str(&format!("k{i}=1;"));
         }
         let cfg = Config::parse(&src).unwrap();
-        assert_eq!(cfg.assignments.len(), MAX_ASSIGNMENTS);
+        assert_eq!(cfg.len(), MAX_ASSIGNMENTS);
         assert_eq!(cfg.number(&format!("k{}", MAX_ASSIGNMENTS - 1)), Some(1));
         src.push_str("one=1;");
         let err = Config::parse(&src).unwrap_err();
         assert!(err.contains("too many assignments"), "{err}");
+    }
+
+    #[test]
+    fn value_and_list_budgets_bound_tiny_file_amplification() {
+        let err = Config::parse_with_limit("a = {1, 2, 3};", 3).unwrap_err();
+        assert!(err.contains("value limit"), "{err}");
+        assert!(Config::parse("a = {1, 2, 3};").is_ok());
+        let mut list = String::from("defcolor_back = {");
+        for _ in 0..=MAX_LIST_ELEMENTS {
+            list.push_str("1,");
+        }
+        list.push_str("};");
+        let err = Config::parse(&list).unwrap_err();
+        assert!(err.contains("too many list elements"), "{err}");
+        // Nested lists under the per-list cap but over the total value budget.
+        let mut many = String::from("a = {");
+        for _ in 0..5 {
+            many.push('{');
+            for _ in 0..60_000 {
+                many.push_str("1,");
+            }
+            many.push_str("},");
+        }
+        many.push_str("};");
+        let err = Config::parse(&many).unwrap_err();
+        assert!(err.contains("value limit"), "{err}");
+    }
+
+    #[test]
+    fn over_long_words_are_rejected_without_affecting_normal_keys() {
+        let long = "x".repeat(MAX_WORD_BYTES + 1);
+        let err = Config::parse(&format!("{long} = 1;")).unwrap_err();
+        assert!(err.contains("too long"), "{err}");
+        let ok = "x".repeat(MAX_WORD_BYTES);
+        let cfg = Config::parse(&format!("{ok} = 1;")).unwrap();
+        assert_eq!(cfg.number(&ok), Some(1));
     }
 }

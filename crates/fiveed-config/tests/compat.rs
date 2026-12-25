@@ -29,11 +29,11 @@ fn parse_file(path: &Path) -> String {
     let mut out = format!(
         "parse {}\n  version {version}\n  errors 0\n  assignments {}\n",
         path.file_name().unwrap().to_str().unwrap(),
-        cfg.assignments.len()
+        cfg.len()
     );
-    for (key, i, value) in cfg.assignments {
+    for (key, i, value) in cfg.iter() {
         write!(out, "  {key}[{i}] = ").unwrap();
-        dump(&value, &mut out, 1);
+        dump(value, &mut out, 1);
         out.push('\n');
     }
     out

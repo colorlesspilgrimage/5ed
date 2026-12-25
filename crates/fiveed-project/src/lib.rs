@@ -7,7 +7,9 @@ pub use diagnostics::{Diagnostic, Severity};
 use fiveed_config::{Config, Value};
 pub use jobs::{Build, Job, STOP_GRACE, host_mode};
 pub use reprint::VERSION;
-use rustix::process::{getegid, geteuid};
+use rustix::fs::{getxattr, getxattr_query};
+use rustix::io::Errno;
+use rustix::process::geteuid;
 use std::{
     collections::HashMap,
     fs::{self, Metadata},
@@ -20,7 +22,54 @@ fn trusted_owner(m: &Metadata) -> bool {
     m.uid() == 0 || m.uid() == geteuid().as_raw()
 }
 fn trusted_writers(m: &Metadata) -> bool {
-    m.mode() & 0o002 == 0 && (m.mode() & 0o020 == 0 || m.gid() == getegid().as_raw())
+    m.mode() & 0o022 == 0
+}
+
+const ACL_ACCESS: &str = "system.posix_acl_access";
+const ACL_DEFAULT: &str = "system.posix_acl_default";
+const MAX_ACL_BYTES: usize = 64 << 10;
+const ACL_USER_OBJ: u16 = 0x01;
+const ACL_WRITE: u16 = 0x02;
+
+/// Parse a Linux POSIX ACL xattr value and report whether any non-owner
+/// entry grants write. Malformed values are an error (and treated as
+/// untrusted by the caller). The owner entry may write, as the file owner is
+/// trusted; every other entry (named user/group, group obj, mask, other) is
+/// checked.
+fn acl_has_write(data: &[u8]) -> Result<bool, ()> {
+    if data.len() < 4 || !(data.len() - 4).is_multiple_of(8) {
+        return Err(());
+    }
+    if u32::from_le_bytes([data[0], data[1], data[2], data[3]]) != 2 {
+        return Err(());
+    }
+    let mut write = false;
+    for entry in data[4..].chunks_exact(8) {
+        let tag = u16::from_le_bytes([entry[0], entry[1]]);
+        let perm = u16::from_le_bytes([entry[2], entry[3]]);
+        if !matches!(tag, 0x01 | 0x02 | 0x04 | 0x08 | 0x10 | 0x20) {
+            return Err(());
+        }
+        if tag != ACL_USER_OBJ && perm & ACL_WRITE != 0 {
+            write = true;
+        }
+    }
+    Ok(write)
+}
+
+fn acl_allows_write(path: &Path, name: &str) -> Result<bool, ()> {
+    let len = match getxattr_query(path, name) {
+        Ok(len) => len,
+        Err(Errno::NODATA | Errno::OPNOTSUPP) => return Ok(false),
+        Err(_) => return Err(()),
+    };
+    if len > MAX_ACL_BYTES {
+        return Err(());
+    }
+    let mut buf = vec![0; len];
+    let got = getxattr(path, name, &mut buf[..]).map_err(|_| ())?;
+    buf.truncate(got);
+    acl_has_write(&buf)
 }
 /// Why a project file or build script must not be used, matching the
 /// reference editor's wording. A link may point elsewhere, but the link,
@@ -44,6 +93,11 @@ fn untrusted_reason(path: &Path) -> Option<&'static str> {
     if !trusted_writers(&file) {
         return Some("other users can change it");
     }
+    match acl_allows_write(path, ACL_ACCESS) {
+        Ok(false) => {}
+        Ok(true) => return Some("other users can change it"),
+        Err(()) => return Some("its access list cannot be read"),
+    }
     // Resolve symlinks to the real target and validate *its* folder, so a link
     // in a trusted directory cannot point at a file in an untrusted one. A
     // broken link or loop fails the metadata read above or canonicalize here.
@@ -53,14 +107,21 @@ fn untrusted_reason(path: &Path) -> Option<&'static str> {
     let Some(parent) = target.parent() else {
         return Some("its folder cannot be read");
     };
-    let Ok(parent) = fs::metadata(parent) else {
+    let Ok(parent_meta) = fs::metadata(parent) else {
         return Some("its folder cannot be read");
     };
-    if !trusted_owner(&parent) {
+    if !trusted_owner(&parent_meta) {
         return Some("its folder is owned by another user");
     }
-    if parent.mode() & 0o1000 == 0 && !trusted_writers(&parent) {
+    if !trusted_writers(&parent_meta) {
         return Some("other users can replace it");
+    }
+    for name in [ACL_ACCESS, ACL_DEFAULT] {
+        match acl_allows_write(parent, name) {
+            Ok(false) => {}
+            Ok(true) => return Some("other users can replace it"),
+            Err(()) => return Some("its folder cannot be read"),
+        }
     }
     None
 }
@@ -193,6 +254,8 @@ fn compiled_patterns(value: Option<&Value>, key: &str) -> Result<Vec<Glob>, Stri
 const MAX_PROJECT_BYTES: usize = 4 << 20;
 const MAX_PROJECT_FILES: usize = 100_000;
 const MAX_PROJECT_ENTRIES: usize = 1_000_000;
+/// Cap project command names from field keys before they become UI labels.
+const MAX_COMMAND_NAME_LEN: usize = 256;
 
 /// Read a project file or build script with the size bound applied while
 /// reading, so a file grown after loading cannot allocate without limit when
@@ -276,7 +339,10 @@ impl Project {
     pub fn load(from: &Path, settings: &Config) -> io::Result<Self> {
         let path = discover(from, "project.5ed")?
             .ok_or_else(|| Error::new(ErrorKind::NotFound, "No project.5ed found"))?;
-        let root = path.parent().unwrap().to_path_buf();
+        let root = path
+            .parent()
+            .ok_or_else(|| Error::other("project file has no parent folder"))?
+            .to_path_buf();
         let source = read_source(&path)?;
         let config = Config::parse(&source).map_err(Error::other)?;
         if config.version != Some(2) {
@@ -302,6 +368,11 @@ impl Project {
         files.dedup();
         let mut commands = vec![];
         for (key, value) in members(config.get("commands")) {
+            if let Some(key) = key
+                && key.len() > MAX_COMMAND_NAME_LEN
+            {
+                return Err(Error::other("command name is too long"));
+            }
             if let (Some(key), Some(script)) = (key, string(value, "linux"))
                 && !script.is_empty()
             {
@@ -564,5 +635,123 @@ mod tests {
         let link = dir.path().join("link");
         symlink(dir.path().join("missing"), &link).unwrap();
         assert_eq!(untrusted_reason(&link), Some("it cannot be read"));
+    }
+    #[test]
+    fn group_writable_files_and_folders_are_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("project.5ed");
+        fs::write(&file, "version(2);").unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o660)).unwrap();
+        assert_eq!(untrusted_reason(&file), Some("other users can change it"));
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(untrusted_reason(&file), None);
+
+        let folder = dir.path().join("folder");
+        fs::create_dir(&folder).unwrap();
+        let child = folder.join("build.sh");
+        fs::write(&child, "#!/bin/sh\n").unwrap();
+        // Sticky+setgid group-writable folder (2770) is still untrusted.
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o2770)).unwrap();
+        assert_eq!(untrusted_reason(&child), Some("other users can replace it"));
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(untrusted_reason(&child), None);
+    }
+
+    #[test]
+    fn posix_acl_write_entries_are_detected() {
+        fn acl(entries: &[(u16, u16)]) -> Vec<u8> {
+            let mut v = 2u32.to_le_bytes().to_vec();
+            for &(tag, perm) in entries {
+                v.extend_from_slice(&tag.to_le_bytes());
+                v.extend_from_slice(&perm.to_le_bytes());
+                v.extend_from_slice(&0u32.to_le_bytes());
+            }
+            v
+        }
+        // Owner write plus read-only group/mask/other is fine.
+        assert_eq!(
+            acl_has_write(&acl(&[(1, 6), (4, 4), (16, 4), (32, 4)])),
+            Ok(false)
+        );
+        // Named user write.
+        assert_eq!(
+            acl_has_write(&acl(&[(1, 6), (2, 6), (4, 4), (16, 6), (32, 4)])),
+            Ok(true)
+        );
+        // Named group write.
+        assert_eq!(
+            acl_has_write(&acl(&[(1, 6), (8, 2), (4, 4), (16, 2), (32, 4)])),
+            Ok(true)
+        );
+        // Group object write.
+        assert_eq!(acl_has_write(&acl(&[(1, 6), (4, 6), (32, 4)])), Ok(true));
+        // Other write.
+        assert_eq!(acl_has_write(&acl(&[(1, 6), (4, 4), (32, 2)])), Ok(true));
+        assert!(acl_has_write(&[]).is_err());
+        assert!(acl_has_write(&[2, 0, 0, 0, 1]).is_err());
+    }
+
+    #[test]
+    fn long_command_names_are_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let name = "x".repeat(MAX_COMMAND_NAME_LEN + 1);
+        fs::write(
+            dir.path().join("project.5ed"),
+            format!("version(2); commands={{ .{name} = {{ .linux = \"true\" }} }};"),
+        )
+        .unwrap();
+        let err = match Project::load(dir.path(), &Config::default()) {
+            Ok(_) => panic!("over-long command name accepted"),
+            Err(e) => e,
+        };
+        assert!(err.to_string().contains("too long"), "{err}");
+    }
+
+    #[test]
+    fn acl_write_xattr_is_refused_when_supported() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("project.5ed");
+        fs::write(&file, "version(2);").unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+        let made = std::process::Command::new("setfacl")
+            .args(["-m", "u:65534:rw", file.to_str().unwrap()])
+            .status()
+            .is_ok_and(|s| s.success());
+        if !made {
+            return;
+        }
+        assert_eq!(untrusted_reason(&file), Some("other users can change it"));
+    }
+
+    #[test]
+    fn project_and_build_loaders_refuse_group_writable_sources() {
+        let dir = tempfile::tempdir().unwrap();
+        let project_file = dir.path().join("project.5ed");
+        fs::write(&project_file, "version(2);").unwrap();
+        fs::set_permissions(&project_file, fs::Permissions::from_mode(0o660)).unwrap();
+        let err = match Project::load(dir.path(), &Config::default()) {
+            Ok(_) => panic!("group-writable project accepted"),
+            Err(e) => e,
+        };
+        assert!(
+            err.to_string().contains("other users can change it"),
+            "{err}"
+        );
+        fs::set_permissions(&project_file, fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(Project::load(dir.path(), &Config::default()).is_ok());
+
+        let build = dir.path().join("build.sh");
+        fs::write(&build, "#!/bin/sh\n").unwrap();
+        fs::set_permissions(&build, fs::Permissions::from_mode(0o660)).unwrap();
+        let err = match Build::discover(dir.path(), false) {
+            Ok(_) => panic!("group-writable build script accepted"),
+            Err(e) => e,
+        };
+        assert!(
+            err.to_string().contains("other users can change it"),
+            "{err}"
+        );
+        fs::set_permissions(&build, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(Build::discover(dir.path(), false).is_ok());
     }
 }

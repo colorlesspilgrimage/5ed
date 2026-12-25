@@ -420,3 +420,29 @@ fn background_save_matches_save_and_only_cleans_its_snapshot() {
     assert_eq!(fs::read(&target).unwrap(), b"fresh");
     assert!(leftovers(dir.path()).is_empty());
 }
+
+#[test]
+fn oversized_files_are_refused_before_reading_their_body() {
+    let dir = tempfile::tempdir().unwrap();
+    let huge = dir.path().join("huge");
+    let f = fs::File::create(&huge).unwrap();
+    // A sparse file whose metadata length is over the open cap.
+    f.set_len(MAX_FILE_BYTES + 1).unwrap();
+    drop(f);
+    let start = std::time::Instant::now();
+    let err = match Document::open(&huge) {
+        Ok(_) => panic!("oversized file accepted"),
+        Err(e) => e,
+    };
+    assert!(err.to_string().contains("too large"), "{err}");
+    assert!(read_disk(&huge).is_err());
+    assert!(start.elapsed() < std::time::Duration::from_secs(2));
+    // A normal file under the cap still opens and reloads.
+    let small = dir.path().join("small");
+    fs::write(&small, b"ok").unwrap();
+    let mut d = Document::open(&small).unwrap();
+    assert_eq!(&*d.buffer.bytes(), b"ok");
+    fs::write(&small, b"ok again").unwrap();
+    assert!(d.reload(true, &mut []).unwrap());
+    assert_eq!(&*d.buffer.bytes(), b"ok again");
+}

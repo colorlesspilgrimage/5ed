@@ -6,6 +6,10 @@ use std::io::{self, Read, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
+/// Largest file read into an editor buffer, including reloads. Keeps a huge
+/// sparse or fast-growing file from exhausting memory before it is rejected.
+pub const MAX_FILE_BYTES: u64 = 256 << 20;
+
 #[derive(PartialEq, Eq, Clone, Copy)]
 struct Stamp {
     dev: u64,
@@ -59,7 +63,7 @@ pub fn read_disk(path: &Path) -> io::Result<DiskRead> {
 }
 
 fn read(path: &Path) -> io::Result<(Vec<u8>, Stamp)> {
-    let mut file = OpenOptions::new()
+    let file = OpenOptions::new()
         .read(true)
         .custom_flags(OFlags::NONBLOCK.bits() as i32)
         .open(path)?;
@@ -68,11 +72,17 @@ fn read(path: &Path) -> io::Result<(Vec<u8>, Stamp)> {
         return Err(io::Error::other("expected a regular file"));
     }
     let before = Stamp::from(meta);
+    if before.len > MAX_FILE_BYTES {
+        return Err(io::Error::other("file is too large"));
+    }
     let mut data = Vec::new();
     let len = usize::try_from(before.len).map_err(io::Error::other)?;
     data.try_reserve_exact(len.saturating_add(slack(len)))
         .map_err(io::Error::other)?;
-    file.read_to_end(&mut data)?;
+    (&file).take(MAX_FILE_BYTES + 1).read_to_end(&mut data)?;
+    if data.len() as u64 > MAX_FILE_BYTES {
+        return Err(io::Error::other("file is too large"));
+    }
     if before != file.metadata()?.into() || before.len != data.len() as u64 {
         return Err(io::Error::other("file changed during read"));
     }
@@ -242,28 +252,9 @@ impl Document {
         self.disk = None;
         Ok(())
     }
-    pub fn save(&mut self) -> io::Result<()> {
-        let path = self
-            .path()
-            .ok_or_else(|| io::Error::other("choose a file name first"))?;
-        let current = stamp(path)?;
-        if current.is_some() && current != self.disk {
-            return Err(io::Error::other("file changed on disk"));
-        }
-        if current.is_some() && !self.buffer.is_dirty() {
-            return Ok(());
-        }
-        let target = if current.is_some() {
-            path.canonicalize()?
-        } else {
-            path.to_owned()
-        };
-        self.persist(&target, current)
-    }
-    /// Snapshot and validate everything `save` would write, so the I/O and
-    /// fsync can happen on a background thread and finish with `apply_save`.
-    /// Returns `None` when `save` would not write anything.
-    pub fn prepare_save(&self) -> io::Result<Option<DiskSave>> {
+    /// Shared validation for `save` and `prepare_save`: path, unchanged disk
+    /// stamp, clean no-op, and the canonical target for an existing file.
+    fn preflight(&self) -> io::Result<Option<(PathBuf, PathBuf, Option<Stamp>)>> {
         let path = self
             .path()
             .ok_or_else(|| io::Error::other("choose a file name first"))?
@@ -279,6 +270,21 @@ impl Document {
             path.canonicalize()?
         } else {
             path.clone()
+        };
+        Ok(Some((path, target, current)))
+    }
+    pub fn save(&mut self) -> io::Result<()> {
+        let Some((_, target, current)) = self.preflight()? else {
+            return Ok(());
+        };
+        self.persist(&target, current)
+    }
+    /// Snapshot and validate everything `save` would write, so the I/O and
+    /// fsync can happen on a background thread and finish with `apply_save`.
+    /// Returns `None` when `save` would not write anything.
+    pub fn prepare_save(&self) -> io::Result<Option<DiskSave>> {
+        let Some((path, target, current)) = self.preflight()? else {
+            return Ok(None);
         };
         let data = self.snapshot()?;
         Ok(Some(DiskSave {
