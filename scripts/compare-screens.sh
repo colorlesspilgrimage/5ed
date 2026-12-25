@@ -27,8 +27,8 @@
 #   scripts/compare-screens.sh target/release/5ed-rs /tmp/shots-after /tmp/shots-before
 #
 # Environment overrides: ROOT (repo root), WL_KEYS (wl_keys path),
-# FIVEED_COMPARE_WORK (fixed scratch directory; an existing custom path is
-# only reused when it carries this script's marker file), COMPARE_IGNORE_BOTTOM.
+# FIVEED_COMPARE_WORK (fixed scratch directory; an existing path is only reused
+# when it is owned and carries this script's marker file), COMPARE_IGNORE_BOTTOM.
 set -euo pipefail
 
 ROOT=${ROOT:-$(cd "$(dirname "$0")/.." && pwd)}
@@ -162,7 +162,6 @@ if [ -L "$raw_work" ]; then
   echo "compare-screens: refusing symlink work dir $raw_work" >&2; exit 2
 fi
 work=$(realpath -m -- "$raw_work")
-resolved_default=$(realpath -m -- "$default_work")
 resolved_home=$(realpath -m -- "$HOME")
 resolved_tmp=$(realpath -m -- "${TMPDIR:-/tmp}")
 case "$work" in
@@ -177,22 +176,29 @@ case "$resolved_home/" in
   "$work"/*) echo "compare-screens: refusing work dir containing home: $work" >&2; exit 2 ;;
 esac
 marker=.5ed-compare-work
-if [ -e "$work" ]; then
+if [ -e "$work" ] || [ -L "$work" ]; then
   owned=no
-  if [ -d "$work" ] && [ -f "$work/$marker" ] && [ ! -L "$work/$marker" ]; then
+  if [ ! -L "$work" ] && [ -d "$work" ] && [ -O "$work" ] \
+     && [ -f "$work/$marker" ] && [ ! -L "$work/$marker" ] && [ -O "$work/$marker" ]; then
     owned=yes
   fi
-  if [ "$owned" != yes ] && [ "$work" != "$resolved_default" ]; then
-    echo "compare-screens: refusing to remove $work: not a compare-screens work dir" >&2
+  if [ "$owned" != yes ]; then
+    echo "compare-screens: refusing to remove $work: not an owned compare-screens work dir" >&2
     exit 2
-  fi
-  if [ ! -d "$work" ]; then
-    echo "compare-screens: work path is not a directory: $work" >&2; exit 2
   fi
   rm -rf -- "$work"
 fi
-mkdir -p -- "$work"
-: > "$work/$marker"
+mkdir -p -- "$(dirname -- "$work")"
+mkdir -- "$work"
+if [ -L "$work" ] || [ ! -d "$work" ] || [ ! -O "$work" ]; then
+  echo "compare-screens: refusing work dir that is not an owned directory: $work" >&2
+  exit 2
+fi
+chmod 700 -- "$work"
+( set -o noclobber; : > "$work/$marker" ) || {
+  echo "compare-screens: cannot create work dir marker in $work" >&2
+  exit 2
+}
 sway_pid=
 ed_pid=
 cleanup() {

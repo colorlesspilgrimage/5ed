@@ -1,3 +1,5 @@
+> **Historical record (point-in-time).** This audit is retained for context and is not current build, usage or security guidance. See [README](README.md), [docs](docs/README.md) and [SECURITY_AUDIT.md](SECURITY_AUDIT.md) for current orientation.
+
 # Rust cutover integrity audit
 
 Reviewed v2.0.0 (7298737) and master (28b5f46) for intentional slowdowns, obfuscation and misleading benchmark results. The Rust application and benchmark scripts match between those revisions. The C++ source tree matches the migration baseline (dfd2c38).

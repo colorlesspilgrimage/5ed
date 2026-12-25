@@ -21,8 +21,11 @@ jobs:
           rustc --version
           cargo fmt --all --check
           cargo clippy --workspace --all-targets --locked -- -D warnings
-      - name: Test benchmark validation
-        run: python3 tests/test_bench.py
+      - name: Test benchmark, script and workflow validation
+        run: |
+          python3 tests/test_bench.py
+          python3 tests/test_scripts.py
+          python3 tests/test_workflows.py
       - name: Test the workspace and compare the frozen fixtures
         run: cargo test --workspace --locked
       - name: Check the docs

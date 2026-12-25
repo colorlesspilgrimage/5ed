@@ -1,3 +1,5 @@
+> **Historical record (point-in-time).** This design and plan record is retained for context and is not current build, usage or maintenance guidance. See [README](README.md) and [docs](docs/README.md).
+
 # Native Wayland window: design and plan
 
 Status: done. Wayland is the only window system of 5ed: the X11 backend (`linux_5ed_x11.cpp`), GLX, XIM, the `FIVEED_WAYLAND` option and `FIVEED_BACKEND` are removed. This file is the design and the history; the text below describes the X11 code as it was when the plan was written.

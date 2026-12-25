@@ -1,3 +1,5 @@
+> **Historical record (point-in-time).** This shrink plan is retained for context and is not current build, usage or maintenance guidance. See [README](README.md) and [docs](docs/README.md).
+
 # Shrink plan
 
 Goal: cut the codebase at least in half. Keep every feature.

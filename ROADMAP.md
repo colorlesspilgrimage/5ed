@@ -1,3 +1,5 @@
+> **Historical record (point-in-time).** This roadmap is retained for context and is not current build, usage or maintenance guidance. See [README](README.md) and [docs](docs/README.md).
+
 # Roadmap
 
 Status: 5ed 1.1.0 builds and runs on x86-64 Linux (Wayland/EGL, GCC, CMake). Done: items 1 to 5 and 7 to 17. Item 6 is marked partly done. The command deck (16) is the shipped default and the Juice 1 redesign (17) is done. See `git log`. `SHRINK_PLAN.md` has the numbers and the history of the code size cut.

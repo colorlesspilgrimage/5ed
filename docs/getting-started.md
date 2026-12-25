@@ -13,7 +13,9 @@ Each release on the [releases page](https://github.com/colorlesspilgrimage/5ed/r
 
 ### The Flatpak
 
-The Flatpak can read and write all your files and runs the programs that 5ed starts on the host, outside the sandbox: the build command, project commands, shell commands, terminal and agent panes and the git panel run through `flatpak-spawn --host`, so they see the host's compilers, shells, `git` and `PATH`. A terminal pane gets a controlling terminal through the host's `setsid --ctty` (util-linux). Set `FIVEED_HOST_COMMANDS=0` (for example `flatpak run --env=FIVEED_HOST_COMMANDS=0 io.github.colorlesspilgrimage.FiveEd`) to run them inside the sandbox instead, where only the runtime's tools exist.
+By default the Flatpak is confined: it can open Wayland windows and use the GPU, but it cannot read or write arbitrary host files. Commands it starts (the build, project commands, shell and agent panes and Git) run inside the sandbox, where only the runtime's tools exist. The release package does not request host filesystem access or the host-execution bus permission.
+
+Host command execution is opt-in. To run commands on the host, grant the permissions in a local Flatpak build or with `flatpak override --user --filesystem=host --talk-name=org.freedesktop.Flatpak io.github.colorlesspilgrimage.FiveEd`, and start 5ed with `FIVEED_HOST_COMMANDS=1` (for example `flatpak run --env=FIVEED_HOST_COMMANDS=1 io.github.colorlesspilgrimage.FiveEd`). With host execution on, build/project commands, shells, agent panes and Git use `flatpak-spawn --host` and see the host's compilers, shells, `git` and `PATH`; a terminal pane gets a controlling terminal through the host's `setsid --ctty` (util-linux). Set `FIVEED_HOST_COMMANDS=0` (for example `flatpak run --env=FIVEED_HOST_COMMANDS=0 io.github.colorlesspilgrimage.FiveEd`) to force confined execution.
 
 Inside the Flatpak the config directory is `~/.var/app/io.github.colorlesspilgrimage.FiveEd/config/5ed`, not `~/.config/5ed`. To share one config with an installed 5ed, start it with `-U ~/.config/5ed`.
 

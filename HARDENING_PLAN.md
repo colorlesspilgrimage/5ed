@@ -1,3 +1,5 @@
+> **Historical record (point-in-time).** This hardening plan is retained for context and is not current build, usage or maintenance guidance. See [README](README.md) and [docs](docs/README.md). The 20,972-line target below is historical and not an active gate; run `scripts/count-rust-lines.sh` for the current count (29,605 product lines at the 2026-12-24 audit).
+
 # Hardening plan: performance, size, security
 
 Three parallel workstreams on the Rust 5ed editor (`crates/`, binary

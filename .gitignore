@@ -1,4 +1,5 @@
 build/
+/build-rust/
 .DS_Store
 *.dSYM
 build-package-*/

@@ -1,3 +1,5 @@
+> **Historical record (point-in-time).** This audit is retained for context and is not current security guidance; verify current code and process behavior before relying on it. See [README](README.md) and [docs](docs/README.md).
+
 # Security audit and hardening (security stream)
 
 Branch: `sec/swarm` (worktree `/home/samh/Work/5ed-wt-sec`).
