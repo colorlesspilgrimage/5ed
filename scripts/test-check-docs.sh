@@ -24,7 +24,7 @@ new_tree() {
     rm -rf "$WORK/tree"
     mkdir -p "$WORK/tree"
     cp -r "$ROOT/docs" "$ROOT/ship_files" "$ROOT/scripts" "$ROOT/crates" "$WORK/tree/"
-    cp "$ROOT/README.md" "$ROOT/FEATURES.md" "$ROOT/LICENSE" "$WORK/tree/"
+    cp "$ROOT/README.md" "$ROOT/FEATURES.md" "$ROOT/MOBILE.md" "$ROOT/LICENSE" "$WORK/tree/"
 }
 
 expect_fail() {

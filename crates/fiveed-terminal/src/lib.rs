@@ -625,13 +625,16 @@ fn flatpak_host_commands_require_explicit_opt_in() {
 
 #[test]
 fn configured_agent_names_are_bounded_and_valid_names_preserved() {
-    let long = "x".repeat(4096);
+    // The config parser caps identifiers at the same boundary, so use the
+    // largest accepted name here and exercise truncation directly below.
+    let long = "x".repeat(MAX_AGENT_NAME);
     let text = format!(r#"agents={{.{long}={{.command="/bin/sh"}}}};"#);
     let cfg = Config::parse(&text).unwrap();
     let agents = Agent::configured(&cfg);
     assert_eq!(agents.len(), 1);
     assert_eq!(agents[0].name.len(), MAX_AGENT_NAME);
     assert!(agents[0].name.bytes().all(|b| b == b'x'));
+    assert_eq!(bounded_agent_name("x".repeat(4096)).len(), MAX_AGENT_NAME);
 
     let cfg = Config::parse(r#"agents={.shell={.command="/bin/sh"},.a_b1={.command="/bin/sh"}};"#)
         .unwrap();
