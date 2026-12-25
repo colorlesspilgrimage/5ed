@@ -481,13 +481,14 @@ impl Panel {
                     self.prompt = None;
                 }
                 Err(e) => {
+                    let cancelled = fiveed_git::is_cancelled(&e);
                     let e = e.to_string();
                     let text = match command {
                         Some(r) => format!("{}: {e}", r.command),
                         None => e.clone(),
                     };
                     self.stopped = true;
-                    self.log = if e == "Cancelled" {
+                    self.log = if cancelled {
                         text.clone()
                     } else {
                         format!("git failed: {e}")

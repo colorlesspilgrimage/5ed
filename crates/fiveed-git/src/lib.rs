@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 use process::Runner;
-pub use process::Running;
+pub use process::{GitError, Output, Running, is_cancelled, run_bounded};
 use std::{
     ffi::{OsStr, OsString},
     io::{self, Error, Write as _},
@@ -21,7 +21,7 @@ macro_rules! args {($($v:expr),+ $(,)?)=>{vec![$(OsString::from($v)),+]}}
 pub mod history;
 mod lines;
 pub mod ops;
-mod process;
+pub mod process;
 pub mod refs;
 pub(crate) fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
@@ -688,7 +688,8 @@ impl<T: Send + 'static> Task<T> {
         self.running.lock().ok()?.clone()
     }
     /// Stop the task if what runs now may be stopped (a read or a network
-    /// write); the result is then an error that says "Cancelled".
+    /// write); the result is then an error that says "Cancelled" (check it with
+    /// [`is_cancelled`] rather than matching the message).
     pub fn cancel(&self) -> bool {
         let stoppable = self.running().is_none_or(|r| r.cancellable);
         if stoppable {
