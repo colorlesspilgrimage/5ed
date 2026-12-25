@@ -116,9 +116,10 @@ fn locations(
     matches
 }
 
-/// All positions in `b` where `query` occurs, scanning bounded chunks so an
-/// interior gap is not copied into one whole-buffer allocation. Overlapping
-/// matches and word-boundary rules match the historical windows scan.
+/// All positions in `b` where `query` occurs, using a single streaming KMP
+/// pass over bounded chunks so neither long queries nor an interior gap copy
+/// or rescan the whole buffer. Overlapping matches and word-boundary rules
+/// match the historical windows scan.
 fn find_matches(
     b: &Buffer,
     query: &[u8],
@@ -132,51 +133,72 @@ fn find_matches(
     if qlen == 0 || qlen > len || limit == 0 {
         return matches;
     }
+    let fold = |c: u8| {
+        if folded { c.to_ascii_lowercase() } else { c }
+    };
+    let mut pi = Vec::new();
+    if pi.try_reserve_exact(qlen).is_err() {
+        return matches;
+    }
+    pi.resize(qlen, 0);
+    let mut k = 0usize;
+    for i in 1..qlen {
+        let c = fold(query[i]);
+        while k > 0 && c != fold(query[k]) {
+            k = pi[k - 1];
+        }
+        if c == fold(query[k]) {
+            k += 1;
+        }
+        pi[i] = k;
+    }
     const CHUNK: usize = 64 << 10;
-    let overlap = qlen - 1;
-    let span = CHUNK.max(qlen);
-    let step = span - overlap;
+    let mut j = 0usize;
     let mut base = 0usize;
-    'outer: while base < len && matches.len() < limit {
-        let end = len.min(base + span);
-        if end - base < qlen {
-            break;
-        }
+    let mut pos = 0usize;
+    'outer: while base < len {
+        let end = (base + CHUNK).min(len);
         let cow = b.slice(base..end);
-        let data = cow.as_ref();
-        let last_off = data.len() - qlen + 1;
-        let accepted = if end == len {
-            last_off
-        } else {
-            step.min(last_off)
-        };
-        for off in 0..accepted {
-            if matches.len() >= limit {
-                break 'outer;
+        for &raw in cow.as_ref() {
+            let c = fold(raw);
+            pos += 1;
+            while j > 0 && c != fold(query[j]) {
+                j = pi[j - 1];
             }
-            let slice = &data[off..off + qlen];
-            if !(if folded {
-                slice.eq_ignore_ascii_case(query)
-            } else {
-                slice == query
-            }) {
-                continue;
+            if c == fold(query[j]) {
+                j += 1;
             }
-            let pos = base + off;
-            if !substring
-                && ((pos > 0 && b.byte(pos - 1).is_some_and(is_word))
-                    || b.byte(pos + qlen).is_some_and(is_word))
-            {
-                continue;
+            if j == qlen {
+                let start = pos - qlen;
+                j = pi[j - 1];
+                if !substring
+                    && ((start > 0 && b.byte(start - 1).is_some_and(is_word))
+                        || b.byte(start + qlen).is_some_and(is_word))
+                {
+                    continue;
+                }
+                matches.push(start);
+                if matches.len() >= limit {
+                    break 'outer;
+                }
             }
-            matches.push(pos);
         }
-        if end == len {
-            break;
-        }
-        base += step;
+        base = end;
     }
     matches
+}
+
+fn jump_line_matches(line: &str, lowered_filter: &str) -> bool {
+    line.to_lowercase().contains(lowered_filter)
+}
+
+fn bounded_query(b: &Buffer, range: Range<usize>) -> io::Result<Vec<u8>> {
+    if range.end.saturating_sub(range.start) > MAX_QUERY_INPUT {
+        return Err(io::Error::other(format!(
+            "Search text is too long (max {MAX_QUERY_INPUT} bytes)"
+        )));
+    }
+    Ok(b.slice(range).into_owned())
 }
 
 impl Editor {
@@ -191,15 +213,24 @@ impl Editor {
         let f = self.file();
         let query = match spec.query {
             command::LocationQuery::Identifier => {
-                f.doc.buffer.slice(f.identifier(self.active)).into_owned()
+                let range = f.identifier(self.active);
+                bounded_query(&f.doc.buffer, range)?
             }
             command::LocationQuery::Selection => {
                 let range = f.views[self.active]
                     .selection()
                     .ok_or_else(|| io::Error::other("Select some text first"))?;
-                f.doc.buffer.slice(range).into_owned()
+                bounded_query(&f.doc.buffer, range)?
             }
-            command::LocationQuery::Input => input.unwrap_or("").as_bytes().to_vec(),
+            command::LocationQuery::Input => {
+                let text = input.unwrap_or("");
+                if text.len() > MAX_QUERY_INPUT {
+                    return Err(io::Error::other(format!(
+                        "Search text is too long (max {MAX_QUERY_INPUT} bytes)"
+                    )));
+                }
+                text.as_bytes().to_vec()
+            }
         };
         let local = spec.local;
         let defs = spec.defs;
@@ -297,51 +328,44 @@ impl Editor {
         }
         Ok(())
     }
-    pub(super) fn jump_choices(&self, filter: &str) -> Vec<Choice> {
-        let Some(slot) = self.session.jump_list else {
-            return vec![];
-        };
-        let out = &self.files[slot];
-        let b = &out.doc.buffer;
-        let filter = filter.to_lowercase();
-        out.list
-            .hits
-            .iter()
-            .enumerate()
-            .filter_map(|(i, h)| {
-                let bytes = b.slice(b.line(h.row));
-                let line = String::from_utf8_lossy(&bytes);
-                if !filter.is_empty() && !line.to_lowercase().contains(&filter) {
-                    return None;
-                }
-                Some(Choice {
-                    text: line.into_owned(),
-                    action: ChoiceAction::Jump(i),
-                    ..Choice::default()
-                })
-            })
-            .collect()
-    }
-    pub(super) fn jump_choices_len(&self, filter: &str) -> usize {
+    /// Visit matching jump-list hits in list order using the shared filter
+    /// rule, returning how many matched.
+    fn jump_entries(&self, filter: &str, mut emit: impl FnMut(usize, &Buffer, &Hit)) -> usize {
         let Some(slot) = self.session.jump_list else {
             return 0;
         };
         let out = &self.files[slot];
         let b = &out.doc.buffer;
-        if filter.is_empty() {
-            return out.list.hits.len();
+        let needle = (!filter.is_empty()).then(|| filter.to_lowercase());
+        let mut count = 0;
+        for (i, hit) in out.list.hits.iter().enumerate() {
+            if let Some(needle) = &needle {
+                let bytes = b.slice(b.line(hit.row));
+                let line = String::from_utf8_lossy(&bytes);
+                if !jump_line_matches(&line, needle) {
+                    continue;
+                }
+            }
+            emit(i, b, hit);
+            count += 1;
         }
-        let filter = filter.to_lowercase();
-        out.list
-            .hits
-            .iter()
-            .filter(|h| {
-                let line = b.slice(b.line(h.row));
-                String::from_utf8_lossy(&line)
-                    .to_lowercase()
-                    .contains(&filter)
-            })
-            .count()
+        count
+    }
+    pub(super) fn jump_choices(&self, filter: &str) -> Vec<Choice> {
+        let mut choices = Vec::new();
+        self.jump_entries(filter, |i, b, hit| {
+            let bytes = b.slice(b.line(hit.row));
+            let line = String::from_utf8_lossy(&bytes);
+            choices.push(Choice {
+                text: line.into_owned(),
+                action: ChoiceAction::Jump(i),
+                ..Choice::default()
+            });
+        });
+        choices
+    }
+    pub(super) fn jump_choices_len(&self, filter: &str) -> usize {
+        self.jump_entries(filter, |_, _, _| {})
     }
     pub(super) fn pick_jump(&mut self, q: &CommandQuery) -> io::Result<()> {
         let slot = self
@@ -360,7 +384,12 @@ impl Editor {
         self.follow_hit(slot, i, self.active)
     }
     fn follow_hit(&mut self, slot: FileId, index: usize, dest: usize) -> io::Result<()> {
-        let mut hit = self.files[slot].list.hits[index].clone();
+        let mut hit = self
+            .files
+            .get(slot)
+            .and_then(|f| f.list.hits.get(index))
+            .cloned()
+            .ok_or_else(|| io::Error::other("Jump target no longer exists"))?;
         if hit.anchor.is_none() {
             let path = hit
                 .path
@@ -373,7 +402,11 @@ impl Editor {
         let target = hit
             .target
             .ok_or_else(|| io::Error::other("Jump target no longer exists"))?;
-        let offset = hit.anchor.as_ref().unwrap().offset();
+        let offset = hit
+            .anchor
+            .as_ref()
+            .ok_or_else(|| io::Error::other("Jump target no longer exists"))?
+            .offset();
         let previous = self.panes[dest].file;
         self.session
             .jumps
@@ -461,6 +494,9 @@ impl Editor {
             let Some(token) = f.syntax.at(pos) else {
                 return;
             };
+            if token.end().saturating_sub(token.at()) > MAX_QUERY_INPUT {
+                return;
+            }
             let name = f.doc.buffer.slice(token.at()..token.end());
             self.files.iter().find_map(|candidate| {
                 if candidate.indexed != Some(candidate.doc.buffer.revision()) {
@@ -512,6 +548,10 @@ impl Editor {
                 let f = &mut self.files[id];
                 let range = f.identifier(p);
                 let b = &f.doc.buffer;
+                if range.end - range.start > MAX_QUERY_INPUT {
+                    self.session.message = "Identifier is too long to search".into();
+                    return Ok(true);
+                }
                 let needle = b.slice(range.clone());
                 let reverse = cmd == ReverseSearchIdentifier;
                 let start = if reverse { range.start } else { range.end };
@@ -539,6 +579,72 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_query_search_is_linear_and_capped_sources_are_rejected() {
+        let data = vec![b'a'; 1 << 20];
+        let mut needle = vec![b'a'; 8192];
+        *needle.last_mut().unwrap() = b'b';
+        let b = Buffer::new(data.clone());
+        let started = std::time::Instant::now();
+        assert!(find_matches(&b, &needle, true, false, 100).is_empty());
+        assert!(started.elapsed() < std::time::Duration::from_secs(1));
+
+        let len = MAX_QUERY_INPUT + 100;
+        let mut e = Editor::new(
+            &fiveed_config::Config::default(),
+            fiveed_config::Bindings::default(),
+            fiveed_config::Config::default(),
+            "",
+        );
+        let id = e.panes[0].file;
+        e.files[id].doc.buffer = Buffer::new(vec![b'a'; len]);
+        e.files[id].views[0] = View {
+            cursor: 0,
+            mark: Some(len),
+        };
+        let err = e
+            .collect_locations(crate::Command::ListAllLocationsOfSelection, None)
+            .unwrap_err();
+        assert!(err.to_string().contains("too long"));
+        assert!(e.session.jump_list.is_none());
+    }
+
+    #[test]
+    fn jump_choices_and_count_share_filter_and_order() {
+        let mut e = Editor::new(
+            &fiveed_config::Config::default(),
+            fiveed_config::Bindings::default(),
+            fiveed_config::Config::default(),
+            "",
+        );
+        let id = e.panes[0].file;
+        e.files[id].doc.buffer = Buffer::new(b"Alpha\nbeta\nALPHA two".to_vec());
+        for row in 0..3 {
+            e.files[id].list.hits.push(Hit {
+                row,
+                target: None,
+                anchor: None,
+                path: None,
+                line: row,
+                col: 0,
+                sub: false,
+                severity: Severity::Other,
+            });
+        }
+        e.session.jump_list = Some(id);
+        assert_eq!(e.jump_choices_len(""), 3);
+        assert_eq!(e.jump_choices("").len(), 3);
+        assert_eq!(
+            e.jump_choices("AlPhA")
+                .into_iter()
+                .map(|c| c.text)
+                .collect::<Vec<_>>(),
+            ["Alpha", "ALPHA two"]
+        );
+        assert_eq!(e.jump_choices_len("AlPhA"), 2);
+        assert!(jump_line_matches("Éclair", &"éclair".to_lowercase()));
+    }
 
     #[test]
     fn chunked_location_search_matches_windows_scan() {

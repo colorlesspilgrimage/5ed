@@ -183,6 +183,9 @@ fn blank(c: Option<u8>) -> bool {
 const MAX_WRAP_ROWS: usize = 8192;
 const MAX_ROW_SCAN: usize = 1 << 16;
 const MAX_INDENT_SCAN: usize = 1 << 14;
+/// Total bytes a single wrapped-line shape pass may inspect. Lines beyond
+/// this keep a final capped row instead of being rescanned every frame.
+const MAX_WRAP_SCAN: usize = MAX_ROW_SCAN;
 
 impl Shape<'_> {
     fn advance(&self, pos: usize, col: usize) -> usize {
@@ -281,73 +284,77 @@ impl Shape<'_> {
         } else {
             0
         };
-        // ASCII lines: scan the line's bytes once instead of asking the gap
-        // buffer for every character twice.
-        let cow = b.slice(range.clone());
-        let bytes = cow.as_ref();
-        if bytes.is_ascii() {
-            let base = range.start;
-            let n = bytes.len();
-            let mut row = first;
-            let mut count = 0usize;
-            'fast: loop {
-                if count >= MAX_WRAP_ROWS {
-                    emit(Row {
-                        end: range.end,
-                        wrapped: false,
-                        ..row
-                    });
-                    return;
-                }
-                let mut col = row.indent;
-                let mut i = row.skip - base;
-                let skip_i = i;
-                let mut best: Option<(i32, usize)> = None;
-                while i < n {
-                    let c = bytes[i];
-                    if c != b' ' && c != b'\t' && i > skip_i && blank(Some(bytes[i - 1])) {
-                        let score = if self.tokens.is_empty() {
-                            0
-                        } else {
-                            self.score(base + i)
-                        };
-                        if best.is_none_or(|(s, _)| score >= s) {
-                            best = Some((score, base + i))
-                        }
-                    }
-                    let w = if c == b'\t' {
-                        self.tab - col % self.tab
-                    } else {
-                        1
-                    };
-                    if col + w > limit && i > skip_i {
-                        let at = best.map_or(base + i, |(_, at)| at);
+        // ASCII lines short enough to copy once scan a bounded slice instead
+        // of asking the gap buffer for every character twice. Giant lines use
+        // the byte path with row and scan budgets so a frame stays bounded.
+        if range.end - range.start <= MAX_ROW_SCAN {
+            let cow = b.slice(range.clone());
+            let bytes = cow.as_ref();
+            if bytes.is_ascii() {
+                let base = range.start;
+                let n = bytes.len();
+                let mut row = first;
+                let mut count = 0usize;
+                'fast: loop {
+                    if count >= MAX_WRAP_ROWS {
                         emit(Row {
-                            end: at,
-                            wrapped: true,
+                            end: range.end,
+                            wrapped: false,
                             ..row
                         });
-                        count += 1;
-                        row = Row {
-                            start: at,
-                            skip: at,
-                            end: range.end,
-                            indent: continuation,
-                            wrapped: false,
-                        };
-                        continue 'fast;
+                        return;
                     }
-                    col += w;
-                    i += 1;
+                    let mut col = row.indent;
+                    let mut i = row.skip - base;
+                    let skip_i = i;
+                    let mut best: Option<(i32, usize)> = None;
+                    while i < n {
+                        let c = bytes[i];
+                        if c != b' ' && c != b'\t' && i > skip_i && blank(Some(bytes[i - 1])) {
+                            let score = if self.tokens.is_empty() {
+                                0
+                            } else {
+                                self.score(base + i)
+                            };
+                            if best.is_none_or(|(s, _)| score >= s) {
+                                best = Some((score, base + i))
+                            }
+                        }
+                        let w = if c == b'\t' {
+                            self.tab - col % self.tab
+                        } else {
+                            1
+                        };
+                        if col + w > limit && i > skip_i {
+                            let at = best.map_or(base + i, |(_, at)| at);
+                            emit(Row {
+                                end: at,
+                                wrapped: true,
+                                ..row
+                            });
+                            count += 1;
+                            row = Row {
+                                start: at,
+                                skip: at,
+                                end: range.end,
+                                indent: continuation,
+                                wrapped: false,
+                            };
+                            continue 'fast;
+                        }
+                        col += w;
+                        i += 1;
+                    }
+                    emit(row);
+                    return;
                 }
-                emit(row);
-                return;
             }
         }
         let mut row = first;
         let mut count = 0usize;
+        let mut scanned = 0usize;
         'rows: loop {
-            if count >= MAX_WRAP_ROWS {
+            if count >= MAX_WRAP_ROWS || scanned >= MAX_WRAP_SCAN {
                 emit(Row {
                     end: range.end,
                     wrapped: false,
@@ -359,6 +366,14 @@ impl Shape<'_> {
             let mut pos = row.skip;
             let mut best: Option<(i32, usize)> = None;
             while pos < range.end {
+                if scanned >= MAX_WRAP_SCAN {
+                    emit(Row {
+                        end: range.end,
+                        wrapped: false,
+                        ..row
+                    });
+                    return;
+                }
                 let c = b.byte(pos);
                 if !blank(c) && pos > row.skip && blank(b.byte(pos - 1)) {
                     let score = if self.tokens.is_empty() {
@@ -396,16 +411,55 @@ impl Shape<'_> {
                     Some(c) if c < 0x80 => pos + 1,
                     _ => b.next(pos),
                 };
+                scanned += 1;
             }
             emit(row);
             return;
         }
     }
 
-    /// Byte positions and columns of the cells in a row, then the row end.
-    pub fn cells(&self, row: &Row) -> impl Iterator<Item = (usize, usize)> + '_ {
+    /// The position and column at or after `min_col`, scanning at most
+    /// `MAX_ROW_SCAN` characters from the row start.
+    fn cell_at_or_after(&self, row: &Row, min_col: usize) -> (usize, usize) {
+        if min_col <= row.indent {
+            return (row.skip, row.indent);
+        }
         let mut pos = row.skip;
         let mut col = row.indent;
+        let mut scanned = 0usize;
+        while pos < row.end && col < min_col && scanned < MAX_ROW_SCAN {
+            let c = self.b.byte(pos);
+            col += self.advance(pos, col);
+            pos = match c {
+                Some(b'\r') if self.b.byte(pos + 1) == Some(b'\n') => pos + 2,
+                Some(c) if c < 0x80 => pos + 1,
+                _ => self.b.next(pos),
+            };
+            scanned += 1;
+        }
+        if pos < row.end && col < min_col {
+            // Beyond the cap, count remaining bytes as one column each (the
+            // approximation used by `locate_in` and `editing::column`).
+            let jump = min_col - col;
+            pos = pos.saturating_add(jump).min(row.end);
+            col = min_col;
+        }
+        (pos, col)
+    }
+
+    /// Byte positions and columns of the cells in a row, then the row end.
+    pub fn cells(&self, row: &Row) -> impl Iterator<Item = (usize, usize)> + '_ {
+        self.cells_from(row, row.indent)
+    }
+
+    /// Cells from the first cell at or after column `min_col` onward. Skips
+    /// an off-screen prefix without walking a pathological row from its start.
+    pub fn cells_from(
+        &self,
+        row: &Row,
+        min_col: usize,
+    ) -> impl Iterator<Item = (usize, usize)> + '_ {
+        let (mut pos, mut col) = self.cell_at_or_after(row, min_col);
         let end = row.end;
         let mut done = false;
         std::iter::from_fn(move || {
@@ -434,7 +488,10 @@ impl Shape<'_> {
             .iter()
             .rposition(|r| r.start <= pos)
             .unwrap_or_default();
-        let row = &rows[sub];
+        let Some(row) = rows.get(sub) else {
+            debug_assert!(false, "a line always has at least one row");
+            return (0, 0);
+        };
         if pos <= row.skip {
             return (sub, row.indent);
         }
@@ -516,12 +573,16 @@ impl Shape<'_> {
             } else if line > 0 {
                 line -= 1;
                 self.rows_into(line, &mut rows);
-                sub = rows.len() - 1
+                sub = rows.len().saturating_sub(1)
             } else {
                 break;
             }
         }
-        self.position_in(&rows[sub], col)
+        let Some(row) = rows.get(sub) else {
+            debug_assert!(false, "a line always has at least one row");
+            return pos;
+        };
+        self.position_in(row, col)
     }
 
     /// Count `n` rows after the row at (`line`, `sub`), stopping at the end.
@@ -548,7 +609,7 @@ impl Shape<'_> {
                 sub -= 1
             } else if line > 0 {
                 line -= 1;
-                sub = self.row_count(line) - 1
+                sub = self.row_count(line).saturating_sub(1)
             } else {
                 break;
             }
@@ -573,8 +634,10 @@ impl Shape<'_> {
                 at_sub += step;
                 seen += step
             } else {
-                let remaining = self.row_count(at_line) - at_sub;
-                if remaining <= size - seen {
+                let remaining = self.row_count(at_line).saturating_sub(at_sub);
+                if remaining == 0 {
+                    seen = size;
+                } else if remaining <= size - seen {
                     seen += remaining;
                     at_line += 1;
                     at_sub = 0;
@@ -903,6 +966,26 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn cells_from_skips_a_giant_row_prefix_in_bounded_work() {
+        let b = Buffer::new(vec![b'x'; 8 << 20]);
+        let s = shape(&b, None);
+        let rows = s.rows(0);
+        let row = rows[0];
+        let started = std::time::Instant::now();
+        let visible: Vec<_> = s.cells_from(&row, 6_000_000).take(4).collect();
+        assert_eq!(visible.len(), 4);
+        assert_eq!(visible[0], (6_000_000, 6_000_000));
+        assert!(started.elapsed() < std::time::Duration::from_secs(1));
+        // A skip column beyond the row end collapses to the end sentinel
+        // without walking the row.
+        let started = std::time::Instant::now();
+        let tail: Vec<_> = s.cells_from(&row, 20_000_000).take(2).collect();
+        assert_eq!(tail.len(), 1);
+        assert_eq!(tail[0].0, b.len());
+        assert!(started.elapsed() < std::time::Duration::from_secs(1));
     }
 
     #[test]

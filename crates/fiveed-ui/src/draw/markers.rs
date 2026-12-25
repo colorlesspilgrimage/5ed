@@ -16,8 +16,24 @@ pub(super) struct ScopeArea {
     pub parens: bool,
 }
 
+/// Maximum enclosing scopes painted per frame; deep nesting keeps its
+/// innermost scopes instead of collecting the whole parent chain.
+pub(super) const MAX_SCOPE_DEPTH: usize = 64;
+
+/// Enclosing nests nearest-first, bounded to `MAX_SCOPE_DEPTH`.
+fn scope_nests(
+    index: &fiveed_syntax::index::Index,
+    pos: usize,
+) -> Vec<&fiveed_syntax::index::Nest> {
+    let mut nests = index
+        .enclosing(pos)
+        .take(MAX_SCOPE_DEPTH)
+        .collect::<Vec<_>>();
+    nests.reverse();
+    nests
+}
+
 /// Draw scope backgrounds and return the bracket match colours keyed by byte.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn scopes(
     f: &File,
     b: &Buffer,
@@ -30,9 +46,11 @@ pub(super) fn scopes(
     let mut matching = HashMap::new();
     if area.live && f.indexed == Some(b.revision()) && (area.parens || area.braces) {
         let palette = frame.palette;
-        let mut nests = f.syntax.enclosing(v.cursor).collect::<Vec<_>>();
-        nests.reverse();
-        for (depth, nest) in nests.iter().enumerate() {
+        for (depth, nest) in scope_nests(&f.syntax, v.cursor).into_iter().enumerate() {
+            if !nest.close.is_some() {
+                debug_assert!(false, "enclosing nests have a closing delimiter");
+                continue;
+            }
             let end = nest.close.unwrap();
             if nest.brace
                 && area.braces
@@ -86,7 +104,6 @@ pub(super) fn jump_markers(
     b: &Buffer,
     visual: &[(usize, usize, wrap::Row)],
     rows: usize,
-    _index_of: &dyn Fn(usize) -> usize,
 ) -> Vec<Option<Severity>> {
     let mut markers = vec![None; rows];
     if let Some(slot) = ctx.session.jump_list
@@ -161,7 +178,26 @@ mod tests {
             bindings: &e.bindings,
             theme_name: &e.themes.current,
         };
-        jump_markers(&ctx, target, b, &[], 1, &|at| at)
+        jump_markers(&ctx, target, b, &[], 1)
+    }
+
+    #[test]
+    fn deeply_nested_scopes_are_capped() {
+        let src = format!("{}x{}", "{".repeat(20_000), "}".repeat(20_000));
+        let index = fiveed_syntax::index::Index::parse(src.as_bytes());
+        let started = std::time::Instant::now();
+        let nests = scope_nests(&index, 20_000);
+        assert_eq!(nests.len(), MAX_SCOPE_DEPTH);
+        assert!(nests.iter().all(|n| n.open <= 20_000));
+        assert!(
+            nests
+                .iter()
+                .all(|n| n.close.is_some_and(|end| end >= 20_000))
+        );
+        assert!(started.elapsed() < std::time::Duration::from_secs(1));
+        let parens = format!("{}x{}", "(".repeat(20_000), ")".repeat(20_000));
+        let index = fiveed_syntax::index::Index::parse(parens.as_bytes());
+        assert_eq!(scope_nests(&index, 20_000).len(), MAX_SCOPE_DEPTH);
     }
 
     #[test]

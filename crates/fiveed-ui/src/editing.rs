@@ -41,7 +41,8 @@ fn boundary(b: &Buffer, mut pos: usize, right: bool, alpha: bool, camel: bool) -
     };
     let step = |i| if right { b.next(i) } else { b.prev(i) };
     let mut started = false;
-    while if right { pos < b.len() } else { pos > 0 } {
+    let mut scanned = 0usize;
+    while scanned < MAX_SCAN && if right { pos < b.len() } else { pos > 0 } {
         let to = step(pos);
         // A cursor left on a UTF-8 continuation byte after a reload has no
         // previous character boundary at `prev(pos) == pos`. Stop instead of
@@ -49,12 +50,15 @@ fn boundary(b: &Buffer, mut pos: usize, right: bool, alpha: bool, camel: bool) -
         if to == pos {
             break;
         }
-        let ch = b.byte(to.min(pos)).unwrap();
+        let Some(ch) = b.byte(to.min(pos)) else {
+            break;
+        };
         if started && (!included(ch) || (right && camel && ch.is_ascii_uppercase())) {
             break;
         }
         started |= included(ch);
         pos = to;
+        scanned += 1;
         if !right && camel && ch.is_ascii_uppercase() {
             break;
         }
@@ -165,10 +169,9 @@ impl File {
                 } else {
                     return;
                 };
-                self.doc
-                    .buffer
-                    .edit(&[edit], &mut self.views)
-                    .expect("comment range");
+                if self.doc.buffer.edit(&[edit], &mut self.views).is_err() {
+                    debug_assert!(false, "comment range is valid");
+                }
             }
             command::LineEdit::Clean { all_lines } => {
                 let mut edits = vec![];
@@ -186,10 +189,9 @@ impl File {
                         })
                     }
                 }
-                self.doc
-                    .buffer
-                    .edit(&edits, &mut self.views)
-                    .expect("disjoint lines");
+                if self.doc.buffer.edit(&edits, &mut self.views).is_err() {
+                    debug_assert!(false, "trailing-whitespace edits are disjoint");
+                }
             }
         }
     }
@@ -236,7 +238,8 @@ impl File {
                 let range = self.views[p].selection().unwrap_or(pos..pos);
                 let a = b.start(b.row(range.start));
                 let z = b.line(b.row(range.end)).end;
-                self.doc
+                if self
+                    .doc
                     .buffer
                     .edit(
                         &[
@@ -251,7 +254,11 @@ impl File {
                         ],
                         &mut self.views,
                     )
-                    .expect("enclosing lines");
+                    .is_err()
+                {
+                    debug_assert!(false, "enclosing line delimiters are ordered");
+                    return;
+                }
                 self.views[p].cursor = pos + open.len() + nl.len()
             }
         }
@@ -527,6 +534,22 @@ mod tests {
             let _ = e.run(cmd);
             assert!(e.files[id].views[0].cursor <= e.files[id].doc.buffer.len());
         }
+    }
+
+    #[test]
+    fn giant_word_boundary_motion_is_capped() {
+        let mut e = code_editor(&vec![b'a'; 1 << 20]);
+        let id = e.panes[0].file;
+        e.files[id].views[0].cursor = 0;
+        let to = e.files[id].seek(
+            command::BoundarySeek {
+                kind: command::BoundaryKind::AlphaNumeric,
+                camel: false,
+                right: true,
+            },
+            0,
+        );
+        assert!(to <= MAX_SCAN);
     }
 
     #[test]

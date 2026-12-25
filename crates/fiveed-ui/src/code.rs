@@ -5,33 +5,67 @@ use std::borrow::Cow;
 
 /// Largest prefix a synchronous auto-indent pass may copy and lex.
 pub(super) const MAX_SYNC_INDENT_BYTES: usize = 64 << 10;
+/// Bounds for synchronous lexing/scope scans on the event thread.
+const MAX_SYNC_TOKENS_BYTES: usize = MAX_SYNC_INDENT_BYTES;
+const MAX_SYNC_TOKENS: usize = 131_072;
+const MAX_SCOPE_TOKENS: usize = 131_072;
+/// Bounds for indentation layout output and worker scanning.
+const MAX_INDENT_LINES: usize = 65_536;
+const MAX_INDENT_BYTES: usize = 4 << 20;
+const MAX_INDENT_TOKENS: usize = 1_000_000;
 
 impl File {
     pub(super) fn tokens(&self) -> Cow<'_, [Token]> {
         if self.indexed == Some(self.doc.buffer.revision()) {
             Cow::Borrowed(&self.syntax.tokens)
         } else {
-            Cow::Owned(fiveed_syntax::Lexer::new(&self.doc.buffer.bytes()).collect())
+            let len = self.doc.buffer.len().min(MAX_SYNC_TOKENS_BYTES);
+            let prefix = self.doc.buffer.slice(0..len);
+            let mut tokens = Vec::new();
+            let want = len.saturating_add(1).min(MAX_SYNC_TOKENS + 1);
+            if tokens.try_reserve(want).is_err() {
+                return Cow::Owned(tokens);
+            }
+            for token in fiveed_syntax::Lexer::new(prefix.as_ref()).take(MAX_SYNC_TOKENS + 1) {
+                tokens.push(token);
+            }
+            Cow::Owned(tokens)
         }
     }
 
-    pub(super) fn scope(&mut self, p: usize, action: command::ScopeAction) {
+    pub(super) fn scope(
+        &mut self,
+        p: usize,
+        action: command::ScopeAction,
+    ) -> Result<(), &'static str> {
         let v = self.views[p];
         let pos = v.cursor;
-        let mut stack = vec![];
-        let mut pairs = vec![];
-        for t in self.tokens().iter().filter(|t| !t.preprocessor()) {
-            match t.kind() {
-                BraceOp => stack.push(t.at()),
-                BraceCl => {
-                    if let Some(start) = stack.pop() {
-                        pairs.push(start..t.end())
-                    }
-                }
-                _ => (),
+        let pairs = {
+            let indexed = self.indexed == Some(self.doc.buffer.revision());
+            let tokens = self.tokens();
+            if tokens.len() > MAX_SCOPE_TOKENS
+                || (!indexed
+                    && (self.doc.buffer.len() > MAX_SYNC_TOKENS_BYTES
+                        || tokens.len() > MAX_SYNC_TOKENS))
+            {
+                return Err("File is too large to scan scopes; wait for indexing");
             }
-        }
-        pairs.sort_unstable_by_key(|s| s.start);
+            let mut stack = Vec::new();
+            let mut pairs = Vec::new();
+            for t in tokens.iter().filter(|t| !t.preprocessor()) {
+                match t.kind() {
+                    BraceOp => stack.push(t.at()),
+                    BraceCl => {
+                        if let Some(start) = stack.pop() {
+                            pairs.push(start..t.end())
+                        }
+                    }
+                    _ => (),
+                }
+            }
+            pairs.sort_unstable_by_key(|s| s.start);
+            pairs
+        };
         let selection = v.selection().filter(|r| pairs.contains(r));
         let which = match action {
             command::ScopeAction::Delete => {
@@ -51,7 +85,8 @@ impl File {
                             z = last.start..b.start(b.row(range.end) + 1)
                         }
                     }
-                    self.doc
+                    if self
+                        .doc
                         .buffer
                         .edit(
                             &[
@@ -66,9 +101,13 @@ impl File {
                             ],
                             &mut self.views,
                         )
-                        .expect("disjoint delimiters");
+                        .is_err()
+                    {
+                        debug_assert!(false, "scope delimiter ranges are disjoint");
+                        return Err("Could not delete scope");
+                    }
                 }
-                return;
+                return Ok(());
             }
             command::ScopeAction::Select(which) => which,
         };
@@ -92,6 +131,7 @@ impl File {
                 mark: Some(r.end),
             }
         }
+        Ok(())
     }
 
     pub(super) fn indent(&mut self, p: usize, mode: command::IndentMode, cfg: &Config, tab: usize) {
@@ -152,10 +192,10 @@ impl File {
                     text,
                 })
                 .collect();
-            self.doc
-                .buffer
-                .edit(&edits, &mut self.views)
-                .expect("ordered indentation prefixes");
+            if self.doc.buffer.edit(&edits, &mut self.views).is_err() {
+                debug_assert!(false, "indentation prefixes are ordered");
+                return;
+            }
         }
         if past_blanks {
             let b = &self.doc.buffer;
@@ -182,14 +222,21 @@ fn layout_from_tokens(
     width: usize,
     tab: usize,
 ) -> Vec<(usize, bool)> {
-    let mut out = Vec::with_capacity(last + 1);
+    let last = last
+        .min(b.line_count().saturating_sub(1))
+        .min(MAX_INDENT_LINES - 1);
+    let mut out = Vec::new();
+    if out.try_reserve(last + 1).is_err() {
+        return out;
+    }
     let mut braces = 0usize;
     let mut parens = Vec::new();
     let mut iter = tokens
         .filter(|t| !matches!(t.kind(), Whitespace | Eof))
         .peekable();
     let mut skip_to = 0;
-    for row in 0..=last.min(b.line_count() - 1) {
+    let mut token_count = 0usize;
+    for row in 0..=last {
         let line = b.line(row);
         let begin = editing::leading(b, line.clone());
         let first = iter.peek().filter(|t| t.at() < line.end);
@@ -208,7 +255,10 @@ fn layout_from_tokens(
         out.push((cols, row < skip_to));
         // Each opener continues the same column scan, including tab stops.
         let (mut scanned, mut col) = (begin, 0);
-        while let Some(t) = iter.next_if(|t| t.at() < line.end) {
+        while token_count < MAX_INDENT_TOKENS
+            && let Some(t) = iter.next_if(|t| t.at() < line.end)
+        {
+            token_count += 1;
             if t.end() > line.end {
                 skip_to = b.row(t.end()) + 1
             }
@@ -229,17 +279,30 @@ fn layout_from_tokens(
                 _ => (),
             }
         }
+        if token_count >= MAX_INDENT_TOKENS {
+            break;
+        }
     }
     out
 }
 /// Indentation columns of each line, for the index worker, which has only the
 /// text and its tokens.
 pub(super) fn indents_of(bytes: &[u8], tokens: &[Token], width: usize, tab: usize) -> Vec<usize> {
-    let b = Buffer::new(bytes.to_vec());
-    indent_columns(&b, tokens, b.line_count() - 1, width, tab)
-        .into_iter()
-        .map(|(cols, _)| cols)
-        .collect()
+    let len = bytes.len().min(MAX_INDENT_BYTES);
+    let b = Buffer::new(bytes[..len].to_vec());
+    let last = b.line_count().saturating_sub(1).min(MAX_INDENT_LINES - 1);
+    let layout = indent_columns(&b, tokens, last, width, tab);
+    let mut out = Vec::new();
+    if out.try_reserve(layout.len().min(MAX_INDENT_LINES)).is_err() {
+        return out;
+    }
+    out.extend(
+        layout
+            .into_iter()
+            .take(MAX_INDENT_LINES)
+            .map(|(cols, _)| cols),
+    );
+    out
 }
 fn indent_bytes(cols: usize, tabs: bool, tab: usize) -> Vec<u8> {
     let count = if tabs { cols / tab } else { 0 };
@@ -255,7 +318,9 @@ impl Editor {
         };
         let p = self.active;
         let id = self.panes[p].file;
-        self.files[id].scope(p, action);
+        if let Err(msg) = self.files[id].scope(p, action) {
+            self.session.message = msg.into();
+        }
         true
     }
 
@@ -263,7 +328,9 @@ impl Editor {
         let p = self.active;
         let id = self.panes[p].file;
         if let Some(action @ command::ScopeAction::Delete) = command::scope(cmd) {
-            self.files[id].scope(p, action);
+            if let Err(msg) = self.files[id].scope(p, action) {
+                self.session.message = msg.into();
+            }
         } else if let Some(mode) = command::indent_mode(cmd) {
             let f = &mut self.files[id];
             f.indent(p, mode, &self.build.settings, self.view.tab);
@@ -292,6 +359,64 @@ mod tests {
         e.files[0].code = true;
         e.files[0].doc.buffer = Buffer::new(bytes.to_vec());
         e
+    }
+
+    #[test]
+    fn unindexed_tokens_and_scope_work_are_bounded() {
+        let mut large = b"a;".repeat(500_000);
+        large.extend_from_slice(b"\n");
+        let mut e = code_editor(&large);
+        let id = e.panes[0].file;
+        let started = std::time::Instant::now();
+        let tokens = e.files[id].tokens();
+        assert!(tokens.len() <= MAX_SYNC_TOKENS);
+        assert!(tokens.len() < 100_000);
+        assert!(started.elapsed() < std::time::Duration::from_secs(1));
+        drop(tokens);
+        assert!(e.files[id].tokens().len() <= MAX_SYNC_TOKENS);
+
+        e.files[id].views[0].cursor = 10;
+        let err = e.files[id]
+            .scope(
+                0,
+                command::ScopeAction::Select(command::ScopeSelect::Surrounding),
+            )
+            .unwrap_err();
+        assert!(err.contains("too large"));
+        let before = e.files[id].doc.buffer.len();
+        let delete = e.files[id].scope(0, command::ScopeAction::Delete);
+        assert!(delete.is_err());
+        assert_eq!(e.files[id].doc.buffer.len(), before);
+    }
+
+    #[test]
+    fn scope_still_selects_small_unindexed_files() {
+        let mut e = code_editor(b"{ a; }");
+        let id = e.panes[0].file;
+        e.files[id].views[0].cursor = 3;
+        e.files[id]
+            .scope(
+                0,
+                command::ScopeAction::Select(command::ScopeSelect::Surrounding),
+            )
+            .unwrap();
+        assert_eq!(
+            e.files[id].views[0].selection(),
+            Some(0..e.files[id].doc.buffer.len())
+        );
+    }
+
+    #[test]
+    fn indents_of_caps_lines_and_keeps_valid_output() {
+        let src = b"int f() {\nreturn 1;\n}\n";
+        let tokens = fiveed_syntax::Lexer::new(src).collect::<Vec<_>>();
+        assert_eq!(indents_of(src, &tokens, 4, 4), vec![0, 4, 0, 0]);
+        let lines = vec![b'\n'; 1_000_000];
+        let started = std::time::Instant::now();
+        let out = indents_of(&lines, &[], 4, 4);
+        assert!(out.len() <= MAX_INDENT_LINES);
+        assert!(!out.is_empty());
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
     }
 
     #[test]

@@ -141,12 +141,20 @@ impl Editor {
                 Ok(None)
             }
             GotoLine => {
+                if q.input.len() > MAX_QUERY_INPUT {
+                    return Err(io::Error::other("Line number is too long"));
+                }
                 let n = q.input.parse::<usize>().map_err(io::Error::other)?;
                 let f = &mut self.files[id];
                 f.views[p].cursor = f.doc.buffer.start(n.saturating_sub(1));
                 Ok(None)
             }
             Search | ReverseSearch => {
+                if q.input.len() > MAX_QUERY_INPUT {
+                    return Err(io::Error::other(format!(
+                        "Search text is too long (max {MAX_QUERY_INPUT} bytes)"
+                    )));
+                }
                 let f = &mut self.files[id];
                 let b = &f.doc.buffer;
                 let reverse = q.cmd == ReverseSearch;

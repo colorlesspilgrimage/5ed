@@ -189,6 +189,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn scope_cycle_lookup_at_any_depth_is_bounded() {
+        let source = "defcolor_back_cycle = {111, 222, 333}; defcolor_text_cycle = {444, 555};";
+        let cfg = Config::parse(source).unwrap();
+        let palette = Palette::resolve(&cfg);
+        assert_eq!(palette.back_cycle(0), Some(111));
+        assert_eq!(palette.back_cycle(3), palette.back_cycle(0));
+        assert_eq!(
+            palette.back_cycle(usize::MAX),
+            palette.back_cycle(usize::MAX % 3)
+        );
+        assert_eq!(
+            palette.text_cycle(usize::MAX),
+            palette.text_cycle(usize::MAX % 2)
+        );
+    }
+
+    #[test]
     fn giant_colour_cycles_are_capped() {
         let source = format!(
             "defcolor_back_cycle = {{{}}}; defcolor_back = 1;",
