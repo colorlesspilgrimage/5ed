@@ -1,6 +1,11 @@
 //! Command Deck window chrome: the title strip, file bars and status bars
 //! (`style_workspace_chrome = 2`), following the retired C++ `src/custom/5ed_draw.cpp`,
 //! now in the playfully functional pill-and-card style.
+//!
+//! Incremental split note (M6): the label/path helpers above and the
+//! `ViewContext` drawing methods below are the natural seam for future
+//! `deck/{labels,draw}.rs` submodules. Moving them needs new module files and
+//! coordination with the `draw/bars.rs` callers, so it is deferred.
 use super::chrome::{self, Mood, text_in_bar};
 use super::*;
 use crate::metrics;
@@ -234,40 +239,89 @@ fn pill_center(r: &mut Renderer, bar: Rect, text: &str) -> (i32, i32) {
     (bar.y + (bar.h - h) / 2, h)
 }
 
-/// A `spill` pill (dot + label, tinted fill and border), as in the status strip.
-#[allow(clippy::too_many_arguments)]
-fn spill(
-    r: &mut Renderer,
-    bar: Rect,
-    x: i32,
-    label: &str,
+#[derive(Clone, Copy)]
+struct SpillStyle {
     tint: u32,
     dot: bool,
     fill_alpha: f32,
     border_alpha: f32,
-) -> i32 {
-    let text_w = r.measure(label, true);
-    let line = r.ui_height();
-    let h = 22.max(line + 4);
+}
+
+impl SpillStyle {
+    /// The soft tinted pill used for branches, following and the Saved badge.
+    fn soft(tint: u32, dot: bool) -> Self {
+        Self {
+            tint,
+            dot,
+            fill_alpha: 0.10,
+            border_alpha: 0.22,
+        }
+    }
+
+    /// The slightly stronger error pill.
+    fn error(tint: u32) -> Self {
+        Self {
+            tint,
+            dot: true,
+            fill_alpha: 0.12,
+            border_alpha: 0.26,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct SpillMetrics {
+    width: i32,
+    height: i32,
+    dot_w: i32,
+}
+
+/// Geometry of a `spill` pill from its measured label width and line height.
+fn spill_metrics(text_w: i32, dot: bool, line: i32) -> SpillMetrics {
     let dot_w = if dot { 10 } else { 0 };
-    let w = 9 + dot_w + text_w + 9;
-    let y = bar.y + (bar.h - h) / 2;
+    SpillMetrics {
+        width: 9 + dot_w + text_w + 9,
+        height: 22.max(line + 4),
+        dot_w,
+    }
+}
+
+fn spill_size(r: &mut Renderer, label: &str, dot: bool) -> (i32, i32) {
+    let m = spill_metrics(r.measure(label, true), dot, r.ui_height());
+    (m.width, m.height)
+}
+
+/// A `spill` pill (dot + label, tinted fill and border), as in the status strip.
+fn spill(r: &mut Renderer, bar: Rect, x: i32, label: &str, style: SpillStyle) -> i32 {
+    let line = r.ui_height();
+    let m = spill_metrics(r.measure(label, true), style.dot, line);
+    let y = bar.y + (bar.h - m.height) / 2;
     chrome::boxed(
         r,
-        Rect::new(x, y, w, h),
-        h / 2,
-        chrome::alpha(tint, border_alpha),
-        chrome::alpha(tint, fill_alpha),
+        Rect::new(x, y, m.width, m.height),
+        m.height / 2,
+        chrome::alpha(style.tint, style.border_alpha),
+        chrome::alpha(style.tint, style.fill_alpha),
     );
-    if dot {
-        chrome::round_rect(r, Rect::new(x + 9, y + (h - 5) / 2, 5, 5), 2, tint);
+    if style.dot {
+        chrome::round_rect(
+            r,
+            Rect::new(x + 9, y + (m.height - 5) / 2, 5, 5),
+            2,
+            style.tint,
+        );
     }
-    r.text(x + 9 + dot_w, y + (h - line) / 2, label, tint, true);
-    w
+    r.text(
+        x + 9 + m.dot_w,
+        y + (m.height - line) / 2,
+        label,
+        style.tint,
+        true,
+    );
+    m.width
 }
 
 /// Right-align a `spill` pill; returns the new right bound if it fitted.
-#[allow(clippy::too_many_arguments)]
 fn right_spill(
     r: &mut Renderer,
     bar: Rect,
@@ -275,17 +329,12 @@ fn right_spill(
     x: i32,
     max_x: i32,
     label: &str,
-    tint: u32,
-    dot: bool,
-    fill_alpha: f32,
-    border_alpha: f32,
+    style: SpillStyle,
 ) -> i32 {
-    let text_w = r.measure(label, true);
-    let dot_w = if dot { 10 } else { 0 };
-    let w = 9 + dot_w + text_w + 9;
+    let (w, _) = spill_size(r, label, style.dot);
     let left = max_x - pad - w;
     if left > x + pad {
-        spill(r, bar, left, label, tint, dot, fill_alpha, border_alpha);
+        spill(r, bar, left, label, style);
         left - pad
     } else {
         max_x
@@ -294,20 +343,14 @@ fn right_spill(
 
 /// A small mood pill centred in `bar`; returns its width.
 fn mood_in_bar(r: &mut Renderer, bar: Rect, x: i32, label: &str, kind: Mood) -> i32 {
-    let h = 22_i32.max(r.ui_height() + 4);
+    let h = chrome::mood_pill_height(r, true);
     let y = bar.y + (bar.h - h) / 2;
     chrome::mood_pill(r, x, y, label, kind, true)
 }
 
 /// Width of the small mood pill `mood_in_bar` draws for `label`/`kind`.
 fn mood_width(r: &mut Renderer, label: &str, kind: Mood) -> i32 {
-    let text = if label.is_empty() {
-        kind.label()
-    } else {
-        label
-    }
-    .to_uppercase();
-    5 + crate::faces::SMALL_PX + 5 + r.measure(&text, true) + 9
+    chrome::mood_pill_size(r, label, kind, true).0
 }
 
 /// The panel header's status dot: an 8 px accent circle with a soft halo when
@@ -646,6 +689,8 @@ impl ViewContext<'_> {
     /// The panel's status bar: mode/branch pills, compact path and position on
     /// the left; tab width, line ending, language, THEME and the Saved/error
     /// pills on the right.
+    // The parameter list is kept for the caller in draw/bars.rs; grouping it
+    // into a context struct is deferred to the same split as that module.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn draw_status_bar(
         &self,
@@ -690,15 +735,15 @@ impl ViewContext<'_> {
             if behind > 0 {
                 label.push_str(&format!(" ↓{behind}"));
             }
-            x += spill(r, bar, x, &label, palette.preproc, true, 0.10, 0.22) + gap;
+            x += spill(r, bar, x, &label, SpillStyle::soft(palette.preproc, true)) + gap;
         }
 
         if self.agents.follow {
-            x += spill(r, bar, x, "FOLLOW", palette.pop, true, 0.10, 0.22) + gap;
+            x += spill(r, bar, x, "FOLLOW", SpillStyle::soft(palette.pop, true)) + gap;
         }
         if let Some(name) = follow {
             let name = clean_limited(&name.to_uppercase(), 1024);
-            x += spill(r, bar, x, &name, palette.pop, true, 0.10, 0.22) + gap;
+            x += spill(r, bar, x, &name, SpillStyle::soft(palette.pop, true)) + gap;
         }
 
         let file = &self.files[self.panes[pane].file];
@@ -734,10 +779,7 @@ impl ViewContext<'_> {
                 x,
                 max_x,
                 &plural_soft("error", errors),
-                palette.special,
-                true,
-                0.12,
-                0.26,
+                SpillStyle::error(palette.special),
             );
         }
         if active && !dirty {
@@ -748,10 +790,7 @@ impl ViewContext<'_> {
                 x,
                 max_x,
                 "Saved",
-                palette.pop,
-                false,
-                0.10,
-                0.22,
+                SpillStyle::soft(palette.pop, false),
             );
         }
         let kind = file
@@ -795,5 +834,28 @@ mod tests {
         assert!(!micro.chars().any(char::is_control), "{micro:?}");
         assert!(micro.len() <= 4099, "{}", micro.len());
         assert!(micro.contains("1 PANEL · 0 FILES"));
+    }
+
+    #[test]
+    fn spill_metrics_include_the_dot_only_when_present() {
+        let dotted = spill_metrics(30, true, 14);
+        assert_eq!(
+            dotted,
+            SpillMetrics {
+                width: 9 + 10 + 30 + 9,
+                height: 22,
+                dot_w: 10,
+            }
+        );
+        let plain = spill_metrics(30, false, 20);
+        assert_eq!(
+            plain,
+            SpillMetrics {
+                width: 9 + 30 + 9,
+                height: 24,
+                dot_w: 0,
+            }
+        );
+        assert_eq!(spill_metrics(0, true, 40).height, 44);
     }
 }
