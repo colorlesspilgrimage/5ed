@@ -2,6 +2,7 @@
 
 use crate::cell::{Cell, Row, WIDE_TAIL, WRAPPED, char_width, clear_range, fix_row};
 use crate::emulator::{Emulator, MAX_COLS, MAX_ROWS};
+use std::collections::VecDeque;
 
 const DEC_GRAPHICS: [u32; 32] = [
     0x00A0, 0x25C6, 0x2592, 0x2409, 0x240C, 0x240D, 0x240A, 0x00B0, 0x00B1, 0x2424, 0x240B, 0x2518,
@@ -92,11 +93,20 @@ impl Emulator {
         recycled
     }
     pub(crate) fn scroll_up(&mut self, top: i32, bot: i32, n: i32, save: bool) {
+        self.scroll_rows(top, bot, n, true, save)
+    }
+    pub(crate) fn scroll_down(&mut self, top: i32, bot: i32, n: i32) {
+        self.scroll_rows(top, bot, n, false, false)
+    }
+    /// Shared scroll implementation. The work charge and its ordering are
+    /// identical for both directions, so a failed charge leaves the screen
+    /// untouched before any rotation or clearing.
+    fn scroll_rows(&mut self, top: i32, bot: i32, n: i32, up: bool, save: bool) {
         let n = n.min(bot - top + 1);
         if n <= 0 {
             return;
         }
-        let cols = self.cols as usize;
+        let cols = self.cols;
         let cost = n as u64 * (cols as u64 + 4) + (bot - top + 1) as u64;
         if !self.charge(cost) {
             return;
@@ -104,7 +114,8 @@ impl Emulator {
         let n = n as usize;
         let blank = self.blank();
         let (top, bot) = (top as usize, bot as usize);
-        if save && !self.using_alt && top == 0 {
+        if up && save && !self.using_alt && top == 0 {
+            let cols = cols as usize;
             let old: Vec<Row> = {
                 let rows = self.screen_mut();
                 rows[top..=bot].rotate_left(n);
@@ -124,7 +135,7 @@ impl Emulator {
             for (dst, row) in rows[bot + 1 - n..=bot].iter_mut().zip(blanks) {
                 *dst = row
             }
-        } else {
+        } else if up {
             let rows = self.screen_mut();
             if n > bot - top {
                 for row in &mut rows[top..=bot] {
@@ -136,30 +147,17 @@ impl Emulator {
                     row.fill(blank)
                 }
             }
-        }
-    }
-    pub(crate) fn scroll_down(&mut self, top: i32, bot: i32, n: i32) {
-        let n = n.min(bot - top + 1);
-        if n <= 0 {
-            return;
-        }
-        let cols = self.cols;
-        let cost = n as u64 * (cols as u64 + 4) + (bot - top + 1) as u64;
-        if !self.charge(cost) {
-            return;
-        }
-        let n = n as usize;
-        let blank = self.blank();
-        let (top, bot) = (top as usize, bot as usize);
-        let rows = self.screen_mut();
-        if n > bot - top {
-            for row in &mut rows[top..=bot] {
-                clear_range(row, 0, cols, blank);
-            }
         } else {
-            rows[top..=bot].rotate_right(n);
-            for row in &mut rows[top..top + n] {
-                clear_range(row, 0, cols, blank);
+            let rows = self.screen_mut();
+            if n > bot - top {
+                for row in &mut rows[top..=bot] {
+                    clear_range(row, 0, cols, blank);
+                }
+            } else {
+                rows[top..=bot].rotate_right(n);
+                for row in &mut rows[top..top + n] {
+                    clear_range(row, 0, cols, blank);
+                }
             }
         }
     }
@@ -476,8 +474,7 @@ impl Emulator {
             } else {
                 (self.cur_x, self.cur_y, self.pending_wrap)
             };
-            let new_pending =
-                self.reflow_main(old_cols, old_rows, cols, rows, &mut x, &mut y, pending);
+            let new_pending = self.reflow_main(old_rows, cols, rows, &mut x, &mut y, pending);
             if saved {
                 self.saved_main.x = x;
                 self.saved_main.y = y;
@@ -529,10 +526,13 @@ impl Emulator {
 
     /// Lay the main screen and its scrollback out again at a new width,
     /// joining the lines the program wrapped. Returns the new pending wrap.
-    #[allow(clippy::too_many_arguments)]
+    ///
+    /// Reflow can expand many wrapped rows (for example when narrowing a
+    /// full-width scrollback to two columns). Output rows are streamed through
+    /// a bounded rolling window around the cursor instead of materialising
+    /// every row before trimming, and discarded rows are recycled.
     fn reflow_main(
         &mut self,
-        old_cols: i32,
         old_rows: i32,
         cols: i32,
         rows: i32,
@@ -541,30 +541,35 @@ impl Emulator {
         pending_wrap: bool,
     ) -> bool {
         let sb_count = self.scrollback.len();
-        let mut last = *cy as usize;
-        for r in (last + 1..old_rows as usize).rev() {
+        let sb_max = self.sb_max;
+        let main_len = self.main.len();
+        let mut last = (*cy as usize).min(main_len.saturating_sub(1));
+        for r in (last + 1..main_len).rev() {
             if !self.main[r].iter().all(Cell::is_blank) {
                 last = r;
                 break;
             }
         }
+        let main_take = if main_len == 0 { 0 } else { last + 1 };
         let mut sources: Vec<Row> = self
             .scrollback
             .drain(..)
-            .chain(self.main.drain(..last + 1))
+            .chain(self.main.drain(..main_take))
             .collect();
+        let _ = old_rows;
         let src_count = sources.len();
-        let cursor_src = sb_count + *cy as usize;
-        let cursor_col = (*cx + i32::from(pending_wrap)) as usize;
+        let cursor_src = sb_count.saturating_add((*cy).max(0) as usize);
+        let cursor_col = (*cx + i32::from(pending_wrap)).max(0) as usize;
         let cols_u = cols as usize;
         let mut new_pending = false;
-        let mut out: Vec<Row> = vec![];
-        let mut pool: Vec<Row> = vec![];
-        let mut line: Row = vec![];
+        let mut out = ReflowOut::new(Vec::new(), cols_u, rows as usize, sb_max);
+        let mut chunks: Vec<ReflowChunk> = Vec::new();
         let (mut out_row, mut out_col) = (0usize, 0i32);
-        let mut i = 0;
-        while i < src_count {
-            line.clear();
+        let mut i = 0usize;
+        'lines: while i < src_count {
+            chunks.clear();
+            let first_i = i;
+            let mut line_len = 0usize;
             let mut cursor_off: Option<usize> = None;
             loop {
                 let cells = &sources[i];
@@ -582,86 +587,259 @@ impl Emulator {
                     }
                 }
                 if i == cursor_src {
-                    cursor_off = Some(line.len() + cursor_col)
+                    cursor_off = Some(line_len.saturating_add(cursor_col));
                 }
-                line.extend(cells[..take].iter().map(|c| Cell {
-                    attr: c.attr & !WRAPPED,
-                    ..*c
-                }));
+                if take > 0 {
+                    chunks.push(ReflowChunk::Cells { row: i, take });
+                    line_len = line_len.saturating_add(take);
+                }
                 if i == cursor_src && cursor_col > take {
-                    line.resize(line.len() + cursor_col - take, Cell::default())
+                    let pad = cursor_col - take;
+                    chunks.push(ReflowChunk::Blanks(pad));
+                    line_len = line_len.saturating_add(pad);
                 }
                 i += 1;
-                let used = std::mem::take(&mut sources[i - 1]);
-                pool.push(used);
                 if !wrapped {
                     break;
                 }
             }
-            let len = line.len();
-            let cursor_after = cursor_off.is_some_and(|off| off >= len);
-            out.push(take_row(&mut pool, cols_u));
+            let cursor_after = cursor_off.is_some_and(|off| off >= line_len);
+            if !out.push_row() {
+                break 'lines;
+            }
             let mut x = 0usize;
-            for k in 0..len {
-                let mut cell = line[k];
+            let mut stream = ReflowCells {
+                sources: &sources,
+                chunks: &chunks,
+                chunk: 0,
+                offset: 0,
+            };
+            let mut k = 0usize;
+            let mut current = stream.next();
+            while let Some(cell) = current {
+                let following = stream.next();
                 if cell.wide_tail() {
+                    current = following;
+                    k += 1;
                     continue;
                 }
-                let mut wide = k + 1 < len && line[k + 1].wide_tail() && char_width(cell.ch) == 2;
+                let mut cell = cell;
+                let mut wide = following.is_some_and(|n| n.wide_tail()) && char_width(cell.ch) == 2;
                 if wide && cols < 2 {
                     wide = false;
                     cell.ch = 0xFFFD
                 }
                 let w = if wide { 2 } else { 1 };
                 if x + w > cols_u {
-                    out.last_mut().unwrap()[cols_u - 1].attr |= WRAPPED;
-                    out.push(take_row(&mut pool, cols_u));
+                    if let Some(row) = out.last_mut()
+                        && cols_u > 0
+                        && cols_u - 1 < row.len()
+                    {
+                        row[cols_u - 1].attr |= WRAPPED;
+                    }
+                    if !out.push_row() {
+                        break;
+                    }
                     x = 0
                 }
                 if Some(k) == cursor_off {
-                    out_row = out.len() - 1;
+                    if let Some(row) = out.current_index() {
+                        out_row = row;
+                        out.set_cursor(row);
+                    }
                     out_col = x as i32
                 }
-                let row = out.last_mut().unwrap();
-                row[x] = cell;
-                if wide {
-                    row[x + 1] = line[k + 1]
+                if let Some(row) = out.last_mut()
+                    && x < row.len()
+                {
+                    row[x] = cell;
+                    if wide
+                        && x + 1 < row.len()
+                        && let Some(tail) = following
+                    {
+                        row[x + 1] = tail;
+                    }
                 }
-                x += w
+                x += w;
+                current = following;
+                k += 1;
+            }
+            if out.stopped {
+                break 'lines;
             }
             if cursor_after {
-                out_row = out.len() - 1;
+                if let Some(row) = out.current_index() {
+                    out_row = row;
+                    out.set_cursor(row);
+                }
                 out_col = x as i32;
                 if x >= cols_u {
                     out_col = cols - 1;
                     new_pending = true
                 }
             }
+            for row in sources.iter_mut().take(i).skip(first_i) {
+                let used = std::mem::take(row);
+                out.pool.push(used);
+            }
         }
-        if out.is_empty() {
-            out.push(take_row(&mut pool, cols_u))
+        if out.next == 0 {
+            out.push_row();
         }
-        let mut top = out.len().saturating_sub(rows as usize);
+        let total = out.next;
+        let mut top = total.saturating_sub(rows as usize);
         if out_row < top {
             top = out_row
         }
-        let keep_from = top.saturating_sub(self.sb_max);
-        let mut out = out.into_iter();
-        let kept: Vec<Row> = out.by_ref().take(top).skip(keep_from).collect();
+        let keep_from = top.saturating_sub(sb_max);
+        while out.base < keep_from {
+            if let Some(row) = out.rows.pop_front() {
+                out.pool.push(row);
+            }
+            out.base += 1;
+        }
+        let mut kept: Vec<Row> = Vec::with_capacity(top.saturating_sub(keep_from));
+        for abs in keep_from..top {
+            if out.base == abs
+                && let Some(row) = out.rows.pop_front()
+            {
+                out.base += 1;
+                kept.push(row);
+                continue;
+            }
+            kept.push(take_row(&mut out.pool, cols_u));
+        }
+        let mut main_rows: Vec<Row> = Vec::with_capacity(rows as usize);
+        for abs in top..top.saturating_add(rows as usize) {
+            if abs < total
+                && out.base == abs
+                && let Some(row) = out.rows.pop_front()
+            {
+                out.base += 1;
+                main_rows.push(row);
+                continue;
+            }
+            main_rows.push(take_row(&mut out.pool, cols_u));
+        }
         self.sb_pushed += kept.len() as i64 - sb_count as i64;
         self.scrollback = kept.into();
-        let mut main_rows: Vec<Row> = out.take(rows as usize).collect();
-        while main_rows.len() < rows as usize {
-            main_rows.push(take_row(&mut pool, cols_u));
-        }
         self.main = main_rows;
-        *cy = (out_row - top) as i32;
+        *cy = out_row.saturating_sub(top) as i32;
         *cx = out_col;
-        let _ = old_cols;
         new_pending
     }
 }
 
+enum ReflowChunk {
+    Cells { row: usize, take: usize },
+    Blanks(usize),
+}
+
+struct ReflowCells<'a> {
+    sources: &'a [Row],
+    chunks: &'a [ReflowChunk],
+    chunk: usize,
+    offset: usize,
+}
+
+impl Iterator for ReflowCells<'_> {
+    type Item = Cell;
+    fn next(&mut self) -> Option<Cell> {
+        loop {
+            match self.chunks.get(self.chunk)? {
+                ReflowChunk::Cells { row, take } => {
+                    if self.offset < *take {
+                        let cell = self
+                            .sources
+                            .get(*row)
+                            .and_then(|r| r.get(self.offset))
+                            .copied();
+                        self.offset += 1;
+                        if let Some(mut cell) = cell {
+                            cell.attr &= !WRAPPED;
+                            return Some(cell);
+                        }
+                    } else {
+                        self.chunk += 1;
+                        self.offset = 0;
+                    }
+                }
+                ReflowChunk::Blanks(count) => {
+                    if self.offset < *count {
+                        self.offset += 1;
+                        return Some(Cell::default());
+                    }
+                    self.chunk += 1;
+                    self.offset = 0;
+                }
+            }
+        }
+    }
+}
+
+/// Bounded output for reflow: keep only the rows that can survive trimming.
+/// Before the cursor row is known, retain the last `sb_max + rows` rows; once
+/// it is known, retain the window around it and stop emitting past the last
+/// main-screen row. Recycled rows go back to `pool`.
+struct ReflowOut {
+    rows: VecDeque<Row>,
+    base: usize,
+    next: usize,
+    max_needed: Option<usize>,
+    cap_before_cursor: usize,
+    terminal_rows: usize,
+    cols: usize,
+    pool: Vec<Row>,
+    stopped: bool,
+}
+
+impl ReflowOut {
+    fn new(pool: Vec<Row>, cols: usize, terminal_rows: usize, sb_max: usize) -> Self {
+        Self {
+            rows: VecDeque::new(),
+            base: 0,
+            next: 0,
+            max_needed: None,
+            cap_before_cursor: sb_max.saturating_add(terminal_rows).max(1),
+            terminal_rows,
+            cols,
+            pool,
+            stopped: false,
+        }
+    }
+    fn cursor_known(&self) -> bool {
+        self.max_needed.is_some()
+    }
+    fn current_index(&self) -> Option<usize> {
+        self.next.checked_sub(1)
+    }
+    fn last_mut(&mut self) -> Option<&mut Row> {
+        self.rows.back_mut()
+    }
+    fn set_cursor(&mut self, row: usize) {
+        if self.max_needed.is_none() {
+            self.max_needed = Some(row.saturating_add(self.terminal_rows));
+        }
+    }
+    fn push_row(&mut self) -> bool {
+        if self.max_needed.is_some_and(|limit| self.next >= limit) {
+            self.stopped = true;
+            return false;
+        }
+        let cols = self.cols;
+        let row = take_row(&mut self.pool, cols);
+        self.rows.push_back(row);
+        self.next += 1;
+        if !self.cursor_known()
+            && self.rows.len() > self.cap_before_cursor
+            && let Some(old) = self.rows.pop_front()
+        {
+            self.pool.push(old);
+            self.base += 1;
+        }
+        true
+    }
+}
 /// Clear a screen in place, keeping its row allocations.
 pub(crate) fn clear_screen(screen: &mut Vec<Row>, cols: i32, rows: i32) {
     let cols = cols.max(0) as usize;
@@ -696,4 +874,45 @@ fn resize_screen(screen: &mut Vec<Row>, cols: i32, rows: i32) {
         row.resize(cols, Cell::default())
     }
     screen.resize(rows as usize, vec![Cell::default(); cols])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reflow_output_window_stays_bounded() {
+        let mut out = ReflowOut::new(Vec::new(), 2, 3, 2);
+        for _ in 0..10 {
+            assert!(out.push_row());
+        }
+        assert_eq!(out.next, 10);
+        assert_eq!(out.rows.len(), 5);
+        assert_eq!(out.base, 5);
+        out.set_cursor(9);
+        assert!(out.push_row());
+        assert!(out.push_row());
+        assert!(!out.push_row());
+        assert!(out.stopped);
+        assert_eq!(out.next, 12);
+        assert!(out.rows.len() <= 8);
+    }
+
+    #[test]
+    fn reflow_stream_clears_old_wrapped_flags() {
+        let mut cell = Cell::default();
+        cell.attr |= WRAPPED | WIDE_TAIL;
+        let sources = vec![vec![cell]];
+        let chunks = [ReflowChunk::Cells { row: 0, take: 1 }];
+        let mut stream = ReflowCells {
+            sources: &sources,
+            chunks: &chunks,
+            chunk: 0,
+            offset: 0,
+        };
+        let got = stream.next().unwrap();
+        assert_eq!(got.attr & WRAPPED, 0);
+        assert!(got.wide_tail());
+        assert!(stream.next().is_none());
+    }
 }
