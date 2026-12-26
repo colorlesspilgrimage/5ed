@@ -102,16 +102,20 @@ fn finish_limited(mut cleaned: String, raw_truncated: bool, max: usize) -> Strin
     cleaned
 }
 
-/// Sanitize and bound a display string from untrusted input.
-pub(crate) fn clean_limited(s: &str, max: usize) -> String {
-    if s.is_empty() {
-        return String::new();
-    }
-    // Control characters expand to U+FFFD (at least as many bytes as before),
-    // so a raw prefix of `max` bytes contains every character that can appear
-    // in the cleaned `max`-byte prefix; avoid cleaning the discarded tail.
+/// Shared bounded sanitizer between [`clean_limited`] and [`clean_lines`].
+///
+/// Control characters expand to U+FFFD (at least as many bytes as before), so a
+/// raw prefix of `max` bytes contains every character that can appear in the
+/// cleaned `max`-byte prefix; avoid cleaning the discarded tail. `needs_clean`
+/// and `clean` must describe the same replacement rule.
+fn bounded_clean(
+    s: &str,
+    max: usize,
+    needs_clean: impl Fn(char) -> bool,
+    clean: impl FnOnce(&str) -> String,
+) -> String {
     let (raw, truncated) = raw_prefix(s, max);
-    if !raw.chars().any(char::is_control) {
+    if !raw.chars().any(needs_clean) {
         if !truncated {
             return raw.to_owned();
         }
@@ -120,8 +124,16 @@ pub(crate) fn clean_limited(s: &str, max: usize) -> String {
         out.push('…');
         return out;
     }
-    let cleaned = fiveed_git::clean(raw);
+    let cleaned = clean(raw);
     finish_limited(cleaned, truncated, max)
+}
+
+/// Sanitize and bound a display string from untrusted input.
+pub(crate) fn clean_limited(s: &str, max: usize) -> String {
+    if s.is_empty() {
+        return String::new();
+    }
+    bounded_clean(s, max, char::is_control, fiveed_git::clean)
 }
 
 /// Sanitize multi-line text (error logs, diff previews): newlines and tabs
@@ -146,21 +158,12 @@ pub(crate) fn clean_lines(s: &str, max: usize) -> String {
     if s.is_empty() {
         return String::new();
     }
-    let (raw, truncated) = raw_prefix(s, max);
-    if !raw
-        .chars()
-        .any(|c| c.is_control() && c != '\n' && c != '\t')
-    {
-        if !truncated {
-            return raw.to_owned();
-        }
-        let mut out = String::with_capacity(raw.len() + 3);
-        out.push_str(raw);
-        out.push('…');
-        return out;
-    }
-    let cleaned = clean_multiline(raw);
-    finish_limited(cleaned, truncated, max)
+    bounded_clean(
+        s,
+        max,
+        |c| c.is_control() && c != '\n' && c != '\t',
+        clean_multiline,
+    )
 }
 
 /// One line of untrusted output (build log, diagnostics) clipped to its

@@ -263,6 +263,90 @@ fn mood_tint(kind: Mood) -> (u32, u32, f32, u32, f32) {
     }
 }
 
+/// The fixed parts of a mood pill's geometry for the small or normal variant.
+#[derive(Clone, Copy)]
+struct MoodPillShape {
+    face: i32,
+    pad_left: i32,
+    pad_right: i32,
+    gap: i32,
+    base_h: i32,
+    extra_h: i32,
+}
+
+impl MoodPillShape {
+    fn new(small: bool) -> Self {
+        if small {
+            Self {
+                face: faces::SMALL_PX,
+                pad_left: 5,
+                pad_right: 9,
+                gap: 5,
+                base_h: 22,
+                extra_h: 4,
+            }
+        } else {
+            Self {
+                face: faces::NORMAL_PX,
+                pad_left: 7,
+                pad_right: 13,
+                gap: 7,
+                base_h: 28,
+                extra_h: 8,
+            }
+        }
+    }
+
+    /// Pill height for `line` (the UI line height).
+    fn height(self, line: i32) -> i32 {
+        self.base_h.max(line + self.extra_h)
+    }
+
+    /// Width and height for `line` and measured `text_w`.
+    fn size(self, line: i32, text_w: i32) -> (i32, i32) {
+        (
+            self.pad_left + self.face + self.gap + text_w + self.pad_right,
+            self.height(line),
+        )
+    }
+}
+
+struct MoodPillLayout {
+    text: String,
+    shape: MoodPillShape,
+    width: i32,
+    height: i32,
+}
+
+fn mood_pill_layout(r: &mut Renderer, label: &str, kind: Mood, small: bool) -> MoodPillLayout {
+    let text = if label.is_empty() {
+        kind.label()
+    } else {
+        label
+    }
+    .to_uppercase();
+    let shape = MoodPillShape::new(small);
+    let line = r.ui_height();
+    let (width, height) = shape.size(line, r.measure(&text, true));
+    MoodPillLayout {
+        text,
+        shape,
+        width,
+        height,
+    }
+}
+
+/// The width and height of the mood pill [`mood_pill`] draws, without painting it.
+pub(super) fn mood_pill_size(r: &mut Renderer, label: &str, kind: Mood, small: bool) -> (i32, i32) {
+    let layout = mood_pill_layout(r, label, kind, small);
+    (layout.width, layout.height)
+}
+
+/// The height of a mood pill, which depends only on the variant and UI line height.
+pub(super) fn mood_pill_height(r: &mut Renderer, small: bool) -> i32 {
+    MoodPillShape::new(small).height(r.ui_height())
+}
+
 /// A mood pill with a dashed-ring face, tinted fill and tinted 1px border.
 /// Top left is `(x, y)`; `small` selects the 14 px face / 22 px pill variant.
 /// The label is drawn uppercased; an empty label falls back to `kind.label()`.
@@ -276,33 +360,28 @@ pub(super) fn mood_pill(
     small: bool,
 ) -> i32 {
     let (ink, fill_base, fill_alpha, border_base, border_alpha) = mood_tint(kind);
-    let text = if label.is_empty() {
-        kind.label()
-    } else {
-        label
-    }
-    .to_uppercase();
-    let (face, pad_left, pad_right, gap, base_h) = if small {
-        (faces::SMALL_PX, 5, 9, 5, 22)
-    } else {
-        (faces::NORMAL_PX, 7, 13, 7, 28)
-    };
+    let layout = mood_pill_layout(r, label, kind, small);
     let line = r.ui_height();
-    let h = base_h.max(line + if small { 4 } else { 8 });
-    let w = pad_left + face + gap + r.measure(&text, true) + pad_right;
-    let radius = h / 2;
+    let shape = layout.shape;
     boxed(
         r,
-        Rect::new(x, y, w, h),
-        radius,
+        Rect::new(x, y, layout.width, layout.height),
+        layout.height / 2,
         alpha(border_base, border_alpha),
         alpha(fill_base, fill_alpha),
     );
-    faces::draw(r, x + pad_left, y + (h - face) / 2, face, kind, ink);
-    let tx = x + pad_left + face + gap;
-    let ty = y + (h - line) / 2;
-    r.text(tx, ty, &text, ink, true);
-    w
+    faces::draw(
+        r,
+        x + shape.pad_left,
+        y + (layout.height - shape.face) / 2,
+        shape.face,
+        kind,
+        ink,
+    );
+    let tx = x + shape.pad_left + shape.face + shape.gap;
+    let ty = y + (layout.height - line) / 2;
+    r.text(tx, ty, &layout.text, ink, true);
+    layout.width
 }
 
 /// Interface text centred on the middle of `bar`'s height. Returns the x after it.
@@ -408,7 +487,7 @@ fn fit_with(text: &str, max_w: i32, mut measure: impl FnMut(&str) -> i32) -> Str
 
 #[cfg(test)]
 mod tests {
-    use super::fit_with;
+    use super::{MoodPillShape, faces, fit_with};
 
     fn width(s: &str) -> i32 {
         s.chars().map(|c| if c == '…' { 1 } else { 2 }).sum()
@@ -460,5 +539,24 @@ mod tests {
             "binary search plus the full-text check, got {calls}"
         );
         assert!(out.ends_with('…') && out.chars().count() <= 1001);
+    }
+
+    #[test]
+    fn mood_pill_sizing_matches_the_small_and_normal_variants() {
+        let small = MoodPillShape::new(true);
+        let line = 14;
+        let text_w = 20;
+        assert_eq!(
+            small.size(line, text_w),
+            (5 + faces::SMALL_PX + 5 + text_w + 9, 22)
+        );
+        assert_eq!(small.size(30, text_w).1, 34);
+        let normal = MoodPillShape::new(false);
+        let text_w = 40;
+        assert_eq!(
+            normal.size(line, text_w),
+            (7 + faces::NORMAL_PX + 7 + text_w + 13, 28)
+        );
+        assert_eq!(normal.size(30, text_w).1, 38);
     }
 }

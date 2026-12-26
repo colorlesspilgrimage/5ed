@@ -1,9 +1,13 @@
 //! Background work: disk reads and lexer indexing, and their follow-up.
 use super::*;
 use std::collections::HashMap;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{
+    Arc, Mutex, MutexGuard,
+    atomic::{AtomicBool, Ordering},
+    mpsc::{self, Receiver, SyncSender},
+};
+use std::thread::JoinHandle;
 use std::time::Duration;
 
 /// Quiet time after the last edit before the worker re-lexes an indexed buffer.
@@ -12,32 +16,10 @@ const INDEX_QUIET: Duration = Duration::from_millis(200);
 /// thread so a large open set never stalls the event thread.
 const SYNC_RELOAD_BUDGET: usize = 64;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) struct Sig {
-    dev: u64,
-    ino: u64,
-    len: u64,
-    mtime: i64,
-    mtime_nsec: i64,
-}
-impl Sig {
-    fn of(path: &Path) -> Option<Self> {
-        let meta = std::fs::metadata(path).ok()?;
-        if !meta.is_file() {
-            return None;
-        }
-        Some(Self {
-            dev: meta.dev(),
-            ino: meta.ino(),
-            len: meta.len(),
-            mtime: meta.mtime(),
-            mtime_nsec: meta.mtime_nsec(),
-        })
-    }
-}
+pub(super) type Sig = fiveed_core::Stamp;
 
 pub(super) fn file_sig(path: &Path) -> Option<Sig> {
-    Sig::of(path)
+    Sig::read(path)
 }
 
 enum ScanJob {
@@ -45,75 +27,130 @@ enum ScanJob {
     Untrack(FileId),
 }
 
+struct ScanShared {
+    /// Latest pending job per file id; bursts coalesce instead of queueing.
+    jobs: Mutex<HashMap<FileId, ScanJob>>,
+    /// Latest changed path per file id, drained by the event thread.
+    changed: Mutex<HashMap<FileId, PathBuf>>,
+    stop: AtomicBool,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// Background metadata sweeper for automatically reloaded files. It only
 /// reports paths whose signature is new or changed; the event thread then
 /// asks the authoritative `Document::needs_reload` for those few files.
 pub(super) struct ReloadScan {
-    jobs: Sender<ScanJob>,
-    changed: Receiver<Vec<(FileId, PathBuf)>>,
+    shared: Arc<ScanShared>,
+    wake: SyncSender<()>,
+    worker: Option<JoinHandle<()>>,
 }
 impl ReloadScan {
     pub(super) fn spawn() -> Self {
-        let (jobs, job_rx) = mpsc::channel::<ScanJob>();
-        let (done_tx, done_rx) = mpsc::channel::<Vec<(FileId, PathBuf)>>();
-        std::thread::spawn(move || {
-            let mut current: HashMap<FileId, PathBuf> = HashMap::new();
-            let mut last: HashMap<FileId, (PathBuf, Option<Sig>)> = HashMap::new();
-            loop {
-                let timeout = if current.is_empty() {
-                    Duration::from_secs(3600)
-                } else if current.len() <= SYNC_RELOAD_BUDGET {
-                    Duration::from_millis(500)
-                } else {
-                    Duration::from_millis(100)
-                };
-                match job_rx.recv_timeout(timeout) {
-                    Ok(job) => {
-                        apply_scan_job(&mut current, &mut last, job);
-                        while let Ok(job) = job_rx.try_recv() {
-                            apply_scan_job(&mut current, &mut last, job);
-                        }
-                    }
-                    Err(mpsc::RecvTimeoutError::Timeout) => {}
-                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
-                }
-                if current.is_empty() {
-                    last.clear();
-                    continue;
-                }
-                let mut diffs = Vec::new();
-                for (id, path) in &current {
-                    let sig = Sig::of(path);
-                    let changed = match last.get(id) {
-                        Some((old_path, old_sig)) => old_path != path || *old_sig != sig,
-                        None => true,
-                    };
-                    if changed {
-                        last.insert(*id, (path.clone(), sig));
-                        diffs.push((*id, path.clone()));
-                    }
-                }
-                last.retain(|id, _| current.contains_key(id));
-                if !diffs.is_empty() && done_tx.send(diffs).is_err() {
-                    break;
-                }
-            }
+        let shared = Arc::new(ScanShared {
+            jobs: Mutex::new(HashMap::new()),
+            changed: Mutex::new(HashMap::new()),
+            stop: AtomicBool::new(false),
         });
+        let (wake, wake_rx) = mpsc::sync_channel::<()>(1);
+        let thread_shared = Arc::clone(&shared);
+        let worker = std::thread::spawn(move || scan_loop(thread_shared, wake_rx));
         Self {
-            jobs,
-            changed: done_rx,
+            shared,
+            wake,
+            worker: Some(worker),
         }
     }
     fn track(&self, id: FileId, path: PathBuf, sig: Option<Sig>) {
-        let _ = self.jobs.send(ScanJob::Track(id, path, sig));
+        lock(&self.shared.jobs).insert(id, ScanJob::Track(id, path, sig));
+        let _ = self.wake.try_send(());
     }
     fn untrack(&self, id: FileId) {
-        let _ = self.jobs.send(ScanJob::Untrack(id));
+        lock(&self.shared.jobs).insert(id, ScanJob::Untrack(id));
+        let _ = self.wake.try_send(());
     }
     fn take_changed(&self) -> Vec<(FileId, PathBuf)> {
-        self.changed.try_iter().flatten().collect()
+        lock(&self.shared.changed).drain().collect()
     }
 }
+impl Drop for ReloadScan {
+    fn drop(&mut self) {
+        self.shared.stop.store(true, Ordering::Release);
+        let _ = self.wake.try_send(());
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
+fn scan_loop(shared: Arc<ScanShared>, wake: Receiver<()>) {
+    let mut current: HashMap<FileId, PathBuf> = HashMap::new();
+    let mut last: HashMap<FileId, (PathBuf, Option<Sig>)> = HashMap::new();
+    loop {
+        if shared.stop.load(Ordering::Acquire) {
+            break;
+        }
+        let has_jobs = !lock(&shared.jobs).is_empty();
+        if !has_jobs {
+            let timeout = if current.is_empty() {
+                Duration::from_secs(3600)
+            } else if current.len() <= SYNC_RELOAD_BUDGET {
+                Duration::from_millis(500)
+            } else {
+                Duration::from_millis(100)
+            };
+            match wake.recv_timeout(timeout) {
+                Ok(()) | Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+            if shared.stop.load(Ordering::Acquire) {
+                break;
+            }
+        }
+        let jobs = {
+            let mut jobs = lock(&shared.jobs);
+            std::mem::take(&mut *jobs)
+        };
+        for (_, job) in jobs {
+            apply_scan_job(&mut current, &mut last, job);
+        }
+        // Any job queued after the take will be spotted by `has_jobs` above,
+        // so stale wake tokens can be dropped.
+        while wake.try_recv().is_ok() {}
+        if current.is_empty() {
+            last.clear();
+            continue;
+        }
+        let mut diffs = Vec::new();
+        for (id, path) in &current {
+            if shared.stop.load(Ordering::Acquire) {
+                break;
+            }
+            let sig = Sig::read(path);
+            let changed = match last.get(id) {
+                Some((old_path, old_sig)) => old_path != path || *old_sig != sig,
+                None => true,
+            };
+            if changed {
+                last.insert(*id, (path.clone(), sig));
+                diffs.push((*id, path.clone()));
+            }
+        }
+        if shared.stop.load(Ordering::Acquire) {
+            break;
+        }
+        last.retain(|id, _| current.contains_key(id));
+        if !diffs.is_empty() {
+            let mut changed = lock(&shared.changed);
+            for (id, path) in diffs {
+                changed.insert(id, path);
+            }
+        }
+    }
+}
+
 fn apply_scan_job(
     current: &mut HashMap<FileId, PathBuf>,
     last: &mut HashMap<FileId, (PathBuf, Option<Sig>)>,
@@ -154,14 +191,16 @@ impl Editor {
         if matches!(f.doc.needs_reload(), Ok(true))
             && let Some(path) = f.doc.path().map(Path::to_owned)
         {
-            self.reader.read(self.session.next_job, path);
-            f.reading = Some(self.session.next_job);
-            self.session.next_job += 1;
+            let ticket = self.session.next_job;
+            if self.reader.read(ticket, path) {
+                f.reading = Some(ticket);
+                self.session.next_job += 1;
+            }
         }
     }
 
     pub(super) fn track_reload_file(&mut self, id: FileId, path: &Path) {
-        let sig = Sig::of(path);
+        let sig = Sig::read(path);
         self.track_reload_file_with(id, path, sig);
     }
     pub(super) fn track_reload_file_with(&mut self, id: FileId, path: &Path, sig: Option<Sig>) {
@@ -442,5 +481,40 @@ mod tests {
             std::thread::sleep(Duration::from_millis(2));
         }
         assert_eq!(e.files[id].doc.buffer.bytes().as_ref(), b"two");
+    }
+
+    #[test]
+    fn reload_scan_coalesces_bursts_and_joins_on_drop() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.txt");
+        std::fs::write(&path, b"one").unwrap();
+        let scan = ReloadScan::spawn();
+        let id = FileId(42);
+        for _ in 0..10_000 {
+            scan.track(id, path.clone(), None);
+        }
+        assert!(lock(&scan.shared.jobs).len() <= 1);
+        let started = std::time::Instant::now();
+        let mut changed = false;
+        while started.elapsed() < Duration::from_secs(3) {
+            let diffs = scan.take_changed();
+            if diffs.iter().any(|(file, p)| *file == id && p == &path) {
+                changed = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert!(changed, "coalesced track job did not report the file");
+        let started = std::time::Instant::now();
+        drop(scan);
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn reload_scan_drop_joins_an_idle_worker() {
+        let scan = ReloadScan::spawn();
+        let started = std::time::Instant::now();
+        drop(scan);
+        assert!(started.elapsed() < Duration::from_secs(1));
     }
 }

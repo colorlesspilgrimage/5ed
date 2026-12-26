@@ -29,7 +29,9 @@ impl Build {
     pub fn discover(dir: &Path, save: bool) -> io::Result<Self> {
         for file in ["build.sh", "Makefile"] {
             if let Some(path) = discover(dir, file)? {
-                let root = path.parent().unwrap().to_owned();
+                let Some(root) = path.parent().map(Path::to_owned) else {
+                    continue;
+                };
                 let (program, args) = if file == "Makefile" {
                     ("make".into(), vec!["-f".into(), "Makefile".into()])
                 } else {
@@ -131,13 +133,11 @@ impl Build {
     }
 }
 
-/// Matches the C++ editor: a non-empty `FIVEED_HOST_COMMANDS` other than "0"
-/// forces host execution, "0" disables it, otherwise detect Flatpak.
+/// Host execution is opt-in only inside Flatpak: both the Flatpak marker
+/// (`flatpak_id`/`flatpak_info`) and an explicit `FIVEED_HOST_COMMANDS=1` are
+/// required. Without the opt-in, or with any other value, it stays off.
 pub fn host_mode(flag: Option<&OsStr>, flatpak_id: bool, flatpak_info: bool) -> bool {
-    match flag {
-        Some(f) if !f.is_empty() => f != "0",
-        _ => flatpak_id || flatpak_info,
-    }
+    (flatpak_id || flatpak_info) && flag == Some(OsStr::new("1"))
 }
 
 /// Time a stopped command has to exit after SIGTERM before SIGKILL.
@@ -204,7 +204,10 @@ impl Job {
                 Err(e) => return Err(e),
             }
         }
-        let status = self.child.as_mut().unwrap().try_wait()?;
+        let Some(child) = self.child.as_mut() else {
+            return Err(io::Error::other("finished job"));
+        };
+        let status = child.try_wait()?;
         if let Some(status) = status {
             if self.stopping() {
                 // The leader exited: clear stragglers it left in its group

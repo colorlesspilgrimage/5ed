@@ -69,19 +69,40 @@ keys_agent
 keys_git
 LIST
 sed -n 's/^\(defcolor_[a-z_0-9]*\) *=.*/\1/p' "$ROOT/ship_files/themes/theme-5ed.5ed" >> "$TMP/known"
-sed -n 's/^X(colors, \(style_[a-z_0-9]*\)).*/\1/p' "$ROOT/src/custom/5ed_managed_ids.h" >> "$TMP/known"
+# Style names come from the shipped themes and the Rust UI source, not from
+# legacy C++ headers.
+{
+    sed -n 's/^\(style_[a-z_0-9]*\) *=.*/\1/p' "$ROOT"/ship_files/themes/*.5ed
+    grep -rhoE --include='*.rs' '"style_[a-z_0-9]+"' "$ROOT/crates" | tr -d '"' || true
+} | sort -u >> "$TMP/known"
 sort -u "$TMP/known" -o "$TMP/known"
 bad=0
-for page in README getting-started using config bindings themes projects agents git buffers-and-jumps notepad-mode code-index; do
-    file=$ROOT/docs/$page.md
+pages=(
+    "$ROOT/README.md"
+    "$ROOT/FEATURES.md"
+    "$ROOT/docs/README.md"
+    "$ROOT/docs/getting-started.md"
+    "$ROOT/docs/using.md"
+    "$ROOT/docs/config.md"
+    "$ROOT/docs/bindings.md"
+    "$ROOT/docs/themes.md"
+    "$ROOT/docs/projects.md"
+    "$ROOT/docs/agents.md"
+    "$ROOT/docs/git.md"
+    "$ROOT/docs/buffers-and-jumps.md"
+    "$ROOT/docs/notepad-mode.md"
+    "$ROOT/docs/code-index.md"
+)
+for file in "${pages[@]}"; do
+    rel=${file#"$ROOT"/}
     if [ ! -f "$file" ]; then
-        fail_check "docs/$page.md is missing"
+        fail_check "$rel is missing"
         continue
     fi
     grep -o '`[.]\{0,1\}[a-z][a-z0-9]*\(_[a-z0-9]\{1,\}\)\{1,\}`' "$file" | tr -d '`' | sed 's/^\.//' | sort -u > "$TMP/names"
     while IFS= read -r name; do
         if ! grep -qx "$name" "$TMP/known"; then
-            fail_check "docs/$page.md names \`$name\`, which is no command or setting"
+            fail_check "$rel names \`$name\`, which is no command or setting"
             bad=1
         fi
     done < "$TMP/names"
@@ -90,8 +111,27 @@ if [ "$bad" -eq 0 ]; then
     pass "names"
 fi
 
+# Only the current user docs at the root are checked as active prose. Every
+# other root Markdown file must carry a historical banner so old plans and
+# audits cannot be mistaken for current guidance.
+badroot=0
+for file in "$ROOT"/*.md; do
+    [ -e "$file" ] || continue
+    rel=${file#"$ROOT"/}
+    case $rel in
+        README.md|FEATURES.md|MOBILE.md) continue ;;
+    esac
+    if ! head -n 12 "$file" | grep -q 'Historical record'; then
+        fail_check "root doc $rel is not an active doc (README.md, FEATURES.md or MOBILE.md) and has no historical banner"
+        badroot=1
+    fi
+done
+if [ "$badroot" -eq 0 ]; then
+    pass "root-docs"
+fi
+
 badlinks=0
-for file in "$ROOT"/docs/*.md "$ROOT/README.md"; do
+for file in "$ROOT"/docs/*.md "$ROOT/README.md" "$ROOT/FEATURES.md" "$ROOT/MOBILE.md"; do
     dir=$(dirname "$file")
     grep -o ']([^)]*)' "$file" | sed 's/^](//; s/)$//' | while IFS= read -r link; do
         case $link in

@@ -1,26 +1,19 @@
 //! Operations in progress, conflicts, discard, ignore and cancellation.
+mod common;
+
+use common::{git, init, wait};
 use fiveed_git::{
-    Action, Change, Item, ListKind, Snapshot, Status, Task,
+    Action, Change, Item, ListKind, Snapshot, Status,
     ops::{Op, OpAction, ignore_line},
-    refresh,
+    refresh_graph,
 };
 use std::{
-    fs, io,
+    fs,
     path::Path,
     process::Command,
     sync::Arc,
     time::{Duration, Instant},
 };
-fn wait<T: Send + 'static>(t: Task<T>) -> io::Result<T> {
-    let start = Instant::now();
-    loop {
-        if let Some(result) = t.poll() {
-            return result;
-        }
-        assert!(start.elapsed() < Duration::from_secs(30));
-        std::thread::sleep(Duration::from_millis(5));
-    }
-}
 fn run(root: &Path, args: &[&str]) -> std::process::Output {
     Command::new("git")
         .current_dir(root)
@@ -29,34 +22,12 @@ fn run(root: &Path, args: &[&str]) -> std::process::Output {
         .output()
         .unwrap()
 }
-fn git(root: &Path, args: &[&str]) -> String {
-    let out = run(root, args);
-    assert!(
-        out.status.success(),
-        "{args:?} {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8(out.stdout).unwrap()
-}
 /// A Git command expected to stop on a conflict.
 fn conflict(root: &Path, args: &[&str]) {
     assert!(!run(root, args).status.success(), "{args:?} succeeded");
 }
-fn init() -> tempfile::TempDir {
-    let d = tempfile::tempdir().unwrap();
-    git(d.path(), &["init", "-b", "main"]);
-    for (k, v) in [
-        ("user.name", "Tests"),
-        ("user.email", "tests@example.invalid"),
-        ("commit.gpgsign", "false"),
-        ("core.hooksPath", "/dev/null"),
-    ] {
-        git(d.path(), &["config", k, v]);
-    }
-    d
-}
 fn read(root: &Path) -> Arc<Snapshot> {
-    Arc::new(wait(refresh(root, 100)).unwrap())
+    Arc::new(wait(refresh_graph(root, 100, false)).unwrap())
 }
 fn file(state: &Snapshot, name: &str) -> Change {
     state.lists[ListKind::Files]

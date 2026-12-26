@@ -34,49 +34,56 @@ impl Files {
         let id = self.alloc();
         file.id = id;
         self.entries.insert(index, file);
-        for (i, f) in self.entries.iter().enumerate().skip(index) {
-            self.slots.insert(f.id, i);
-        }
+        self.reindex_from(index);
         id
     }
     /// Replace a buffer's contents while keeping its id and position.
     pub(super) fn replace(&mut self, id: FileId, mut file: File) {
+        let Some(index) = self.slot(id) else {
+            return;
+        };
         file.id = id;
-        let index = self.slot(id);
         self.entries[index] = file;
     }
     /// Remove a buffer; every other buffer keeps its id.
-    pub(super) fn remove(&mut self, id: FileId) -> File {
-        let index = self.slots.remove(&id).expect("valid file id");
+    pub(super) fn remove(&mut self, id: FileId) -> Option<File> {
+        let index = self.slot(id)?;
+        self.slots.remove(&id);
         let file = self.entries.remove(index);
-        for (i, f) in self.entries.iter().enumerate().skip(index) {
-            self.slots.insert(f.id, i);
-        }
-        file
+        self.reindex_from(index);
+        Some(file)
     }
     /// Move a buffer to the end of the list while keeping its id.
     pub(super) fn move_to_end(&mut self, id: FileId) {
-        let index = self.slot(id);
+        let Some(index) = self.slot(id) else {
+            return;
+        };
         if index + 1 == self.entries.len() {
             return;
         }
         let file = self.entries.remove(index);
         self.entries.push(file);
+        self.reindex_from(index);
+    }
+    fn reindex_from(&mut self, index: usize) {
         for (i, f) in self.entries.iter().enumerate().skip(index) {
             self.slots.insert(f.id, i);
         }
     }
-    pub(super) fn slot(&self, id: FileId) -> usize {
-        *self.slots.get(&id).expect("valid file id")
+    pub(super) fn slot(&self, id: FileId) -> Option<usize> {
+        self.slots.get(&id).copied()
+    }
+    fn indexed_slot(&self, id: FileId) -> usize {
+        self.slot(id).unwrap_or(0)
     }
     pub(super) fn len(&self) -> usize {
         self.entries.len()
     }
     pub(super) fn get(&self, id: FileId) -> Option<&File> {
-        self.slots.get(&id).map(|&i| &self.entries[i])
+        self.slot(id).and_then(|i| self.entries.get(i))
     }
     pub(super) fn get_mut(&mut self, id: FileId) -> Option<&mut File> {
-        self.slots.get(&id).map(|&i| &mut self.entries[i])
+        self.slot(id).and_then(|i| self.entries.get_mut(i))
     }
     pub(super) fn iter(&self) -> std::slice::Iter<'_, File> {
         self.entries.iter()
@@ -84,16 +91,37 @@ impl Files {
     pub(super) fn iter_mut(&mut self) -> std::slice::IterMut<'_, File> {
         self.entries.iter_mut()
     }
+    /// Apply `f` to every jump-list hit targeting `id`, bumping a file's list
+    /// revision at most once if any of its hits changed.
+    pub(super) fn update_hits_target(
+        &mut self,
+        id: FileId,
+        mut f: impl FnMut(&mut navigation::Hit),
+    ) {
+        for file in self.iter_mut() {
+            let mut changed = false;
+            for hit in &mut file.list.hits {
+                if hit.target == Some(id) {
+                    f(hit);
+                    changed = true;
+                }
+            }
+            if changed {
+                file.list.bump();
+            }
+        }
+    }
 }
 impl IndexOps<FileId> for Files {
     type Output = File;
     fn index(&self, id: FileId) -> &File {
-        &self.entries[self.slot(id)]
+        let index = self.indexed_slot(id);
+        self.entries.get(index).unwrap_or(&self.entries[0])
     }
 }
 impl IndexMut<FileId> for Files {
     fn index_mut(&mut self, id: FileId) -> &mut File {
-        let index = self.slot(id);
+        let index = self.indexed_slot(id);
         &mut self.entries[index]
     }
 }
@@ -204,10 +232,14 @@ impl File {
     }
     pub(super) fn change(&mut self, pane: usize, range: Range<usize>, text: &[u8]) {
         let next = range.start + text.len();
-        self.doc
+        if self
+            .doc
             .buffer
             .edit(&[Edit { range, text }], &mut self.views)
-            .expect("view bounded by buffer");
+            .is_err()
+        {
+            return;
+        }
         self.views[pane].cursor = next;
     }
 }
@@ -526,18 +558,8 @@ impl Editor {
                 .insert(0, File::new(Document::scratch(), "*scratch*", false));
             self.scratch = fresh;
         }
-        for file in self.files.iter_mut() {
-            let mut changed = false;
-            for hit in &mut file.list.hits {
-                if hit.target == Some(id) {
-                    hit.path = Some(path.clone());
-                    changed = true;
-                }
-            }
-            if changed {
-                file.list.bump();
-            }
-        }
+        self.files
+            .update_hits_target(id, |hit| hit.path = Some(path.clone()));
         if rename {
             self.indent_before_save(id);
             self.files[id].save()?;
@@ -727,5 +749,32 @@ mod tests {
             "{}",
             e.session.message
         );
+    }
+
+    #[test]
+    fn unknown_file_ids_are_handled_gracefully() {
+        let mut files = Files::default();
+        let id = files.push(File::new(Document::scratch(), "a.txt", false));
+        let missing = FileId(999);
+        assert_eq!(files.slot(id), Some(0));
+        assert_eq!(files.slot(missing), None);
+        assert!(files.get(missing).is_none());
+        assert!(files.get_mut(missing).is_none());
+        files.replace(missing, File::new(Document::scratch(), "ghost.txt", false));
+        files.move_to_end(missing);
+        assert!(files.remove(missing).is_none());
+        assert_eq!(files.len(), 1);
+        assert_eq!(files.remove(id).map(|f| f.label), Some("a.txt".into()));
+        assert_eq!(files.len(), 0);
+    }
+
+    #[test]
+    fn invalid_file_change_is_a_noop() {
+        let mut file = File::new(Document::scratch(), "a.txt", false);
+        file.doc.buffer = Buffer::new(b"abc".to_vec());
+        file.views[0].cursor = 1;
+        file.change(0, 0..99, b"z");
+        assert_eq!(file.doc.buffer.bytes().as_ref(), b"abc");
+        assert_eq!(file.views[0].cursor, 1);
     }
 }

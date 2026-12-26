@@ -35,18 +35,12 @@ impl Panel {
                 } else {
                     format!("Discard all changes to {shown}? It cannot be undone.",)
                 };
-                self.ask(Question::Confirm(
-                    question,
-                    Action::Op(OpAction::Discard(f)),
-                ))
+                self.ask_confirm(question, Action::Op(OpAction::Discard(f)))
             }
             ("I", Some(Item::File(f))) if !shift => self.apply(Action::Op(OpAction::Ignore(f))),
             ("C", _) if files && !shift => self.ask(Question::Commit),
             ("S", _) if files && !shift => self.ask(Question::Stash),
-            ("A", _) if files && shift => self.ask(Question::Confirm(
-                "Amend the last commit?".into(),
-                Action::Amend,
-            )),
+            ("A", _) if files && shift => self.ask_confirm("Amend the last commit?", Action::Amend),
             ("A", _) if files && !self.lists[ListKind::Files].filter.is_empty() => {
                 self.log = "Clear the filter first".into()
             }

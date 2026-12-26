@@ -22,11 +22,9 @@ fail_test() {
 
 new_tree() {
     rm -rf "$WORK/tree"
-    mkdir -p "$WORK/tree/src/custom" "$WORK/tree/crates/fiveed-config/data"
-    cp -r "$ROOT/docs" "$ROOT/ship_files" "$ROOT/scripts" "$WORK/tree/"
-    cp "$ROOT/README.md" "$ROOT/LICENSE" "$WORK/tree/"
-    cp "$ROOT/crates/fiveed-config/data/commands.tsv" "$WORK/tree/crates/fiveed-config/data/"
-    cp "$ROOT/src/custom/5ed_managed_ids.h" "$WORK/tree/src/custom/"
+    mkdir -p "$WORK/tree"
+    cp -r "$ROOT/docs" "$ROOT/ship_files" "$ROOT/scripts" "$ROOT/crates" "$WORK/tree/"
+    cp "$ROOT/README.md" "$ROOT/FEATURES.md" "$ROOT/MOBILE.md" "$ROOT/LICENSE" "$WORK/tree/"
 }
 
 expect_fail() {
@@ -74,5 +72,30 @@ expect_fail "a broken link" "links to nowhere.md"
 new_tree
 rm "$WORK/tree/docs/projects.md"
 expect_fail "a missing page" "docs/projects.md is missing"
+
+new_tree
+printf '\nUse `style_no_such_style` now.\n' >> "$WORK/tree/docs/themes.md"
+expect_fail "an unknown style name in a page" "style_no_such_style"
+
+new_tree
+printf '\nRun `no_such_feature_setting` now.\n' >> "$WORK/tree/FEATURES.md"
+expect_fail "an unknown name in root FEATURES.md" "no_such_feature_setting"
+
+new_tree
+printf 'See [more](nowhere.md).\n' >> "$WORK/tree/FEATURES.md"
+expect_fail "a broken link in root FEATURES.md" "FEATURES.md links to nowhere.md"
+
+new_tree
+printf '# Notes\n\nRun `no_such_root_setting`.\n' > "$WORK/tree/NOTES.md"
+expect_fail "a root doc without a historical banner" "NOTES.md is not an active doc"
+
+new_tree
+printf '> **Historical record (point-in-time).** Old notes.\n\n# Old notes\n\n`no_such_old_setting`\n' > "$WORK/tree/OLD.md"
+if "$WORK/tree/scripts/check-docs.sh" "$WORK/tree" > "$WORK/out.txt" 2>&1; then
+    pass "a root doc with a historical banner is skipped"
+else
+    fail_test "a root doc with a historical banner is skipped"
+    cat "$WORK/out.txt"
+fi
 
 exit "$fail"

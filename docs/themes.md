@@ -104,9 +104,6 @@ A theme can also set the size of things. Each entry is a whole number (pixels, u
 | `style_mark_thickness` | Thickness of the line of the mark and the cursor outline | the config `mark_thickness` | 0 to 16 |
 | `style_cursor_shape` | The cursor of the active panel in the 5ed mode: 0 a block, 1 a bar on the left of the character, 2 a line under it | 0 | 0 to 2 |
 | `style_cursor_width` | Thickness of the bar or the line under (not used by the block) | 2 | 1 to 8 |
-| `style_fade_undo_ms` | How long the text that undo or redo changed stays marked, in milliseconds (0 turns it off) | 330 | 0 to 5000 |
-| `style_fade_paste_ms` | The same for pasted text | 667 | 0 to 5000 |
-| `style_fade_reload_ms` | The same for the lines that a reload of a changed file brought in | 1500 | 0 to 5000 |
 | `style_anim_cursor_ms` | How long the cursor of the active panel takes to move to a new place, in milliseconds (0 moves it at once) | 0 | 0 to 1000 |
 | `style_anim_curve` | How that move goes: 0 slows at the end, 1 is even, 2 slows at both ends | 0 | 0 to 2 |
 | `style_shader_fps` | Frames a second while the theme has a shader, so a shader that uses `time` moves (0 draws only when something changes) | 0 | 0 to 120 |

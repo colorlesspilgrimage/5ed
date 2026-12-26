@@ -1,49 +1,17 @@
-use fiveed_git::{Action, Change, Item, ListKind, Snapshot, Task, refresh};
+mod common;
+
+use common::{git, init, wait};
+use fiveed_git::{Action, Change, Item, ListKind, Snapshot, refresh_graph};
 use std::{
-    fs, io,
+    fs,
     path::Path,
     process::Command,
     sync::Arc,
-    time::{Duration, Instant},
+    time::{Duration, SystemTime},
 };
-fn wait<T: Send + 'static>(t: Task<T>) -> io::Result<T> {
-    let start = Instant::now();
-    loop {
-        if let Some(result) = t.poll() {
-            return result;
-        }
-        assert!(start.elapsed() < Duration::from_secs(15));
-        std::thread::sleep(Duration::from_millis(5));
-    }
-}
-fn git(root: &Path, args: &[&str]) -> String {
-    let out = Command::new("git")
-        .current_dir(root)
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{args:?} {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8(out.stdout).unwrap()
-}
-fn init() -> tempfile::TempDir {
-    let d = tempfile::tempdir().unwrap();
-    git(d.path(), &["init", "-b", "main"]);
-    for (k, v) in [
-        ("user.name", "Tests"),
-        ("user.email", "tests@example.invalid"),
-        ("commit.gpgsign", "false"),
-        ("core.hooksPath", "/dev/null"),
-    ] {
-        git(d.path(), &["config", k, v]);
-    }
-    d
-}
+
 fn read(root: &Path) -> Arc<Snapshot> {
-    Arc::new(wait(refresh(root, 100)).unwrap())
+    Arc::new(wait(refresh_graph(root, 100, false)).unwrap())
 }
 fn change(state: &Snapshot, index: usize) -> Change {
     let Item::File(c) = &state.lists[ListKind::Files][index].item else {
@@ -266,4 +234,186 @@ fn panel_refresh_and_previews_do_not_run_repository_filters() {
     let preview = wait(s.preview(stash)).unwrap();
     assert!(String::from_utf8_lossy(&preview.work).contains("two"));
     assert_no_markers();
+}
+
+#[test]
+fn submodule_worktree_filters_do_not_run_on_refresh_or_preview() {
+    let origin = init();
+    fs::write(
+        origin.path().join(".gitattributes"),
+        "*.txt filter=subclean\n",
+    )
+    .unwrap();
+    fs::write(origin.path().join("s.txt"), "one\n").unwrap();
+    git(origin.path(), &["add", "."]);
+    git(origin.path(), &["commit", "-q", "-m", "sub base"]);
+
+    let d = init();
+    let root = d.path();
+    git(
+        root,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "-q",
+            origin.path().to_str().unwrap(),
+            "sub",
+        ],
+    );
+    git(root, &["commit", "-q", "-m", "add sub"]);
+
+    let sub_dir = root.join("sub");
+    let markers = tempfile::tempdir().unwrap();
+    let clean_marker = markers.path().join("clean");
+    git(
+        &sub_dir,
+        &[
+            "config",
+            "filter.subclean.clean",
+            &format!("touch '{}'; cat", clean_marker.display()),
+        ],
+    );
+    git(&sub_dir, &["config", "filter.subclean.required", "true"]);
+
+    // Same-length worktree edit with a future mtime forces status to hash it.
+    fs::write(sub_dir.join("s.txt"), "two\n").unwrap();
+    let f = fs::OpenOptions::new()
+        .write(true)
+        .open(sub_dir.join("s.txt"))
+        .unwrap();
+    let future = SystemTime::now() + Duration::from_secs(3600);
+    f.set_times(
+        fs::FileTimes::new()
+            .set_modified(future)
+            .set_accessed(future),
+    )
+    .unwrap();
+
+    // Baseline: plain `git status` runs the submodule's clean filter.
+    let baseline = Command::new("git")
+        .current_dir(root)
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .args(["status", "--porcelain=v1"])
+        .output()
+        .unwrap();
+    assert!(baseline.status.success());
+    assert!(
+        clean_marker.exists(),
+        "test setup did not trigger clean filter"
+    );
+    fs::remove_file(&clean_marker).unwrap();
+
+    let s = Arc::new(wait(refresh_graph(root, 100, false)).unwrap());
+    assert!(!clean_marker.exists(), "refresh ran submodule clean filter");
+    // Dirty submodules remain visible (Option B keeps this UX).
+    let sub_file = s.lists[ListKind::Files]
+        .iter()
+        .find_map(|r| match &r.item {
+            Item::File(c) if c.path == Path::new("sub") => Some(r.item.clone()),
+            _ => None,
+        })
+        .expect("dirty submodule is listed in Files");
+    let preview = wait(s.preview(sub_file)).unwrap();
+    assert!(
+        !clean_marker.exists(),
+        "diff preview ran submodule clean filter"
+    );
+    drop(preview);
+
+    if let Some(sub_row) = s.lists[ListKind::Submodules]
+        .iter()
+        .find(|r| matches!(&r.item, Item::Submodule(p) if p == Path::new("sub")))
+    {
+        let _ = wait(s.preview(sub_row.item.clone())).unwrap();
+        assert!(
+            !clean_marker.exists(),
+            "submodule status preview ran submodule clean filter"
+        );
+    }
+}
+
+#[test]
+fn submodule_external_diff_does_not_run_on_preview() {
+    let origin = init();
+    fs::write(origin.path().join(".gitattributes"), "*.txt diff=subdrv\n").unwrap();
+    fs::write(origin.path().join("s.txt"), "one\n").unwrap();
+    git(origin.path(), &["add", "."]);
+    git(origin.path(), &["commit", "-q", "-m", "sub base"]);
+
+    let d = init();
+    let root = d.path();
+    git(
+        root,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "-q",
+            origin.path().to_str().unwrap(),
+            "sub",
+        ],
+    );
+    git(root, &["commit", "-q", "-m", "add sub"]);
+
+    let sub_dir = root.join("sub");
+    let markers = tempfile::tempdir().unwrap();
+    let diff_marker = markers.path().join("external-diff");
+    git(
+        &sub_dir,
+        &[
+            "config",
+            "diff.subdrv.command",
+            &format!("touch '{}'", diff_marker.display()),
+        ],
+    );
+    // Move the submodule HEAD ahead of the superproject's recorded gitlink.
+    fs::write(sub_dir.join("s.txt"), "two\n").unwrap();
+    git(
+        &sub_dir,
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "-q",
+            "-am",
+            "sub ahead",
+        ],
+    );
+    git(root, &["config", "diff.submodule", "diff"]);
+
+    // Baseline: plain outer `git diff` with diff.submodule=diff spawns an inner
+    // `git diff` inside the submodule that runs the external diff driver.
+    let baseline = Command::new("git")
+        .current_dir(root)
+        .args(["diff", "--no-ext-diff", "--no-textconv", "--", "sub"])
+        .output()
+        .unwrap();
+    assert!(baseline.status.success());
+    assert!(diff_marker.exists(), "test setup did not run external diff");
+    fs::remove_file(&diff_marker).unwrap();
+
+    let s = read(root);
+    let sub_file = s.lists[ListKind::Files]
+        .iter()
+        .find_map(|r| match &r.item {
+            Item::File(c) if c.path == Path::new("sub") => Some(r.item.clone()),
+            _ => None,
+        })
+        .expect("modified gitlink is listed as a file");
+    let preview = wait(s.preview(sub_file)).unwrap();
+    assert!(String::from_utf8_lossy(&preview.work).contains("Subproject commit"));
+    assert!(!diff_marker.exists(), "submodule preview ran external diff");
+
+    let head = git(root, &["rev-parse", "HEAD"]).trim().to_owned();
+    let commit_preview = wait(s.preview(Item::Commit(head))).unwrap();
+    assert!(String::from_utf8_lossy(&commit_preview.work).contains("add sub"));
+    assert!(
+        !diff_marker.exists(),
+        "commit preview ran submodule external diff"
+    );
 }

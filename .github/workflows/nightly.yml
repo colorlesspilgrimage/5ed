@@ -1,0 +1,29 @@
+name: Nightly heavy tests
+
+# Runs the long tests marked #[ignore = "heavy: run with --ignored"] outside
+# per-push CI. Regular workspace tests still run in Rust CI.
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ignored:
+    name: Ignored heavy tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Install build dependencies
+        run: |
+          scripts/ci-apt-update.sh
+          sudo apt-get install -y --no-install-recommends \
+            g++ cmake make pkg-config libfreetype-dev libwayland-dev wayland-protocols \
+            libxkbcommon-dev libegl-dev libopengl-dev
+      - name: Run ignored heavy tests
+        run: cargo test --workspace --locked -- --ignored

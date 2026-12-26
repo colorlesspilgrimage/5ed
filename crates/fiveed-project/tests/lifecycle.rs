@@ -65,12 +65,17 @@ fn wait(job: &mut Job, limit: Duration) -> Option<std::process::ExitStatus> {
 }
 
 #[test]
-fn host_detection_matches_the_reference_editor() {
-    assert!(host_mode(Some(OsStr::new("1")), false, false));
-    assert!(host_mode(Some(OsStr::new("yes")), false, false));
+fn host_mode_requires_an_explicit_opt_in() {
+    assert!(!host_mode(Some(OsStr::new("1")), false, false));
+    assert!(host_mode(Some(OsStr::new("1")), true, false));
+    assert!(host_mode(Some(OsStr::new("1")), false, true));
+    assert!(host_mode(Some(OsStr::new("1")), true, true));
+    assert!(!host_mode(Some(OsStr::new("yes")), false, false));
+    assert!(!host_mode(Some(OsStr::new("yes")), true, true));
     assert!(!host_mode(Some(OsStr::new("0")), true, true));
-    assert!(host_mode(Some(OsStr::new("")), true, false));
-    assert!(host_mode(None, false, true));
+    assert!(!host_mode(Some(OsStr::new("")), true, false));
+    assert!(!host_mode(None, false, true));
+    assert!(!host_mode(None, true, true));
     assert!(!host_mode(None, false, false));
 }
 

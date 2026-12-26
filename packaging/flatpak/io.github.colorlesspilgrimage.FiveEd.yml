@@ -12,10 +12,10 @@ sdk-extensions:
   - org.freedesktop.Sdk.Extension.rust-stable
 command: 5ed
 finish-args:
+  # Default confined permissions: Wayland window and GPU rendering only.
+  # Host command execution is opt-in; see docs/getting-started.md.
   - --socket=wayland
   - --device=dri
-  - --filesystem=host
-  - --talk-name=org.freedesktop.Flatpak
 build-options:
   append-path: /usr/lib/sdk/rust-stable/bin
 modules:

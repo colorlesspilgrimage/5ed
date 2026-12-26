@@ -6,6 +6,11 @@ mod kind;
 pub use kind::{Category, Kind};
 use kind::{KINDS, Kind::*, directives, keywords};
 
+/// Hard cap on tokens produced by a lexer or collected into an index. A
+/// pathological source stops at a valid prefix instead of building unbounded
+/// collections for the UI or worker.
+pub const MAX_TOKENS: usize = 4_000_000;
+
 /// A token's byte range and kind. Offsets are 32-bit so the index of a large
 /// file stays compact; a file over 4 GiB is not lexed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,6 +42,8 @@ pub struct Lexer<'a> {
     error: bool,
     finished: bool,
     peeked: bool,
+    limit: usize,
+    produced: usize,
 }
 fn word(c: u8) -> bool {
     c.is_ascii_alphanumeric() || c == b'_'
@@ -46,6 +53,11 @@ fn space(c: u8) -> bool {
 }
 impl<'a> Lexer<'a> {
     pub fn new(source: &'a [u8]) -> Self {
+        Self::with_limit(source, MAX_TOKENS)
+    }
+    /// Lex at most `limit` tokens. Used by callers that only need a bounded
+    /// prefix of a large or hostile source.
+    pub fn with_limit(source: &'a [u8], limit: usize) -> Self {
         Self {
             source,
             at: 0,
@@ -54,6 +66,8 @@ impl<'a> Lexer<'a> {
             error: false,
             finished: source.len() > u32::MAX as usize,
             peeked: false,
+            limit,
+            produced: 0,
         }
     }
     /// The C++ chunk API emits EOF immediately if the last token needed
@@ -331,6 +345,11 @@ impl Iterator for Lexer<'_> {
         if self.finished {
             return None;
         }
+        if self.produced >= self.limit {
+            self.finished = true;
+            return None;
+        }
+        self.produced += 1;
         let at = self.at;
         self.peeked = true;
         let kind = if let Some(&c) = self.source.get(at) {

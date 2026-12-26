@@ -1,47 +1,60 @@
 # Features
 
-Name: OpenGL 3.3 core context.
+5ed is a keyboard-driven text editor for Linux on Wayland, with OpenGL 3.3
+core rendering through EGL. The editor is written in Rust; the binary is
+`5ed-rs`, installed as `5ed`. The legacy C++ editor was retired after release
+1.1.0.
 
-The editor draws with an OpenGL 3.3 core context made with EGL on Wayland.
+## Highlights
 
-Entry point: ./build/5ed
+- **Command-driven editing.** Every action is a command, reachable by name from
+  the command lister (`Alt+X`) and rebindable in `bindings.5ed`. See
+  [Default keys](docs/keys.md) and [Commands](docs/commands.md).
+- **Split panes and jumps.** Edit several files side by side, follow compiler
+  diagnostics from the build panel to source, and keep a sticky jump list. See
+  [Using 5ed](docs/using.md) and [Special buffers and jumps](docs/buffers-and-jumps.md).
+- **Code tools.** Syntax highlighting, code indexing, definition jumps,
+  search/replace and auto-indentation. See [Code index](docs/code-index.md).
+- **Projects and builds.** Command-driven project files (`project.5ed`),
+  discovered `build.sh` or builds, compiler output captured in `*compilation*`,
+  and build commands that open diagnostics. See [Projects](docs/projects.md).
+- **Git panel.** Status, diffs, staging, branches, commits and stashes without
+  leaving the editor. See [Git panel](docs/git.md).
+- **Terminal and agent panes.** Run a shell, Claude Code, Codex or another tool
+  in a pane next to the editor. See [Agent panes](docs/agents.md).
+- **Themes and modes.** Shipped color themes with optional shader post
+  processing, plus a notepad-like edit mode. See [Themes](docs/themes.md) and
+  [Notepad-like mode](docs/notepad-mode.md).
 
-Use:
+## Build and run
 
-1. Run the Debug setup. Install the packages. Configure with g++. Build the tree.
+Install Rust from [rustup](https://rustup.rs); rustup installs the toolchain
+pinned in `rust-toolchain.toml`. You also need GCC (`g++`), CMake 3.20 or newer,
+pkg-config, FreeType 2.13.2 or newer, Wayland, EGL/OpenGL and xkbcommon
+development packages. On Debian or Ubuntu:
 
-        sudo apt-get update && sudo apt-get install -y g++ cmake pkg-config libfreetype-dev libwayland-dev wayland-protocols libxkbcommon-dev libegl-dev libopengl-dev && cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_COMPILER=g++ -DFIVEED_EDITOR=cpp && cmake --build build -j
+    sudo apt-get install -y g++ cmake pkg-config libfreetype-dev libwayland-dev wayland-protocols libxkbcommon-dev libegl-dev libopengl-dev
 
-2. Run ./build/5ed from the build directory in a Wayland session (or start a headless compositor: WLR_BACKENDS=headless WLR_RENDERER=pixman sway). Use a private HOME.
+Build and run from the source directory:
 
-3. Read the app id of the window with swaymsg -t get_tree.
+    cargo build --release --locked
+    ./target/release/5ed-rs
 
-Check:
+Or build and install with CMake:
 
-Run scripts/check-release-link.sh "$PWD" "$PWD/build/release".
-The output contains PASS: ipo-symbol-type.
+    cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+    cmake --build build -j
+    cmake --install build --prefix ~/.local
 
-Code and tests:
+Run the checks:
 
-src/platform/opengl/5ed_opengl_context.h
-src/platform/opengl/5ed_opengl_load.h
-src/platform/opengl/5ed_opengl_render.cpp
-src/platform/linux/linux_5ed.cpp
-src/platform/linux/linux_5ed_keysym.cpp
-src/platform/linux/linux_5ed_wayland.cpp
-src/platform/linux/linux_5ed_xkb.cpp
-src/platform/linux/linux_5ed_wayland_clipboard.cpp
-src/platform/linux/linux_5ed_wayland_cursor.cpp
-src/platform/linux/linux_5ed_wayland_csd.cpp
-src/platform/linux/tests/5ed_wlpointer.c
-src/platform/linux/tests/5ed_wl_keys.c
-src/platform/linux/tests/protocol/virtual-keyboard-unstable-v1.xml
-scripts/smoke-gui.sh
-src/platform/linux/tests/protocol/wlr-virtual-pointer-unstable-v1.xml
-scripts/smoke-wayland-input.sh
-src/platform/linux/tests/5ed_xkb_test.cpp
-scripts/smoke-wayland.sh
-src/platform/linux/tests/5ed_gl_context_attribs_test.cpp
-scripts/check-opengl.sh
-scripts/check-release-link.sh
-scripts/test-check-opengl.sh
+    cargo test --workspace --locked
+    scripts/check-docs.sh "$PWD"
+    scripts/test-check-docs.sh "$PWD"
+    python3 tests/test_bench.py
+    python3 tests/test_scripts.py
+    python3 tests/test_workflows.py
+
+See [Getting started](docs/getting-started.md) for install packages, Flatpak
+permissions, command-line options and where files live, and [Documentation](docs/README.md)
+for the full user guide.

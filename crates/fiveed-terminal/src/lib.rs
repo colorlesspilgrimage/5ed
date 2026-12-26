@@ -9,6 +9,7 @@ use rustix::{
 };
 use std::{
     collections::VecDeque,
+    ffi::OsStr,
     fs::File,
     io::{self, Read, Write},
     path::{Path, PathBuf},
@@ -20,14 +21,30 @@ mod emulator;
 mod input;
 mod parser;
 mod screen;
-pub use cell::{Cell, Color, char_width, line_text, word_range};
+pub use cell::{Cell, Color, line_text, word_range};
 pub use emulator::Emulator;
 pub use input::Mouse;
 mod select;
 use select::Selection;
 pub use select::{DOUBLE_CLICK, Pos, selection_span};
 mod watch;
-pub use watch::{DirWatch, is_text_file};
+pub use watch::DirWatch;
+
+/// Longest configured agent name retained. Agent names come from untrusted
+/// config keys and are shown in listers and pane labels, so cap them before
+/// they enter the UI.
+const MAX_AGENT_NAME: usize = 1024;
+
+fn bounded_agent_name(mut name: String) -> String {
+    if name.len() > MAX_AGENT_NAME {
+        let mut end = MAX_AGENT_NAME;
+        while end > 0 && !name.is_char_boundary(end) {
+            end -= 1;
+        }
+        name.truncate(end);
+    }
+    name
+}
 
 #[derive(Debug)]
 pub struct Agent {
@@ -54,7 +71,7 @@ impl Agent {
                         .find(|(k, _)| k.as_deref() == Some(key))
                         .map(|(_, v)| v)
                 };
-                let name = name.as_ref()?.clone();
+                let name = bounded_agent_name(name.as_ref()?.clone());
                 let program = field("command")?.string()?.to_owned();
                 if program.is_empty() {
                     return None;
@@ -96,9 +113,12 @@ impl Agent {
         let (rows, cols) = dimensions(rows, cols);
         tcsetwinsize(&master, winsize(rows, cols))?;
         let cwd = base.join(&self.cwd).canonicalize()?;
-        let mut command = if Path::new("/.flatpak-info").exists()
-            && std::env::var_os("FIVEED_HOST_COMMANDS").as_deref() != Some("0".as_ref())
-        {
+        let host = host_mode(
+            std::env::var_os("FIVEED_HOST_COMMANDS").as_deref(),
+            std::env::var_os("FLATPAK_ID").is_some(),
+            Path::new("/.flatpak-info").exists(),
+        );
+        let mut command = if host {
             let mut host = Command::new("flatpak-spawn");
             host.args(["--host", "--watch-bus", "--", "setsid"]);
             host
@@ -131,6 +151,13 @@ impl Agent {
             read_buf: vec![0u8; 65536].into_boxed_slice(),
         })
     }
+}
+
+/// Host command execution is opt-in inside a Flatpak sandbox: only an explicit
+/// `FIVEED_HOST_COMMANDS=1` runs commands through `flatpak-spawn --host`.
+/// Outside Flatpak the child already runs directly on the host.
+fn host_mode(flag: Option<&OsStr>, flatpak_id: bool, flatpak_info: bool) -> bool {
+    (flatpak_id || flatpak_info) && flag == Some(OsStr::new("1"))
 }
 
 fn dimensions(rows: u16, cols: u16) -> (u16, u16) {
@@ -284,18 +311,11 @@ impl Terminal {
         }
         Ok(self.parser.mouse_mode() != 0)
     }
-    pub fn poll(&mut self) -> io::Result<bool> {
-        self.poll_for(Duration::from_millis(12))
-    }
-
-    /// Limit work by time and bytes. Linux PTY reads can be much shorter
-    /// than the requested size, even when the child has plenty to write.
-    pub fn poll_for(&mut self, budget: Duration) -> io::Result<bool> {
-        Ok(self.poll_read(budget)?.0)
-    }
-
-    /// Like `poll_for`, also returning how many bytes were read from the pty
-    /// so the caller can keep draining a burst without waiting for a frame.
+    /// Poll the pty for up to `budget` time and 1 MiB of output, returning
+    /// whether anything changed and how many bytes were read so the caller
+    /// can keep draining a burst without waiting for a frame. Linux PTY reads
+    /// can be much shorter than the requested size, even when the child has
+    /// plenty to write.
     pub fn poll_read(&mut self, budget: Duration) -> io::Result<(bool, usize)> {
         if self.status.is_some() {
             return Ok((false, 0));
@@ -412,7 +432,7 @@ fn interactive_session_has_tty_size_env_and_color() {
     term.input("Return", 0, None).unwrap();
     let start = Instant::now();
     while term.status.is_none() {
-        term.poll().unwrap();
+        term.poll_read(Duration::from_millis(12)).unwrap();
         assert!(start.elapsed() < Duration::from_secs(4));
         std::thread::sleep(Duration::from_millis(3))
     }
@@ -436,7 +456,7 @@ fn dropping_live_session_reaps_it() {
         .unwrap();
     let pid = t.child.id();
     for _ in 0..100 {
-        t.poll().unwrap();
+        t.poll_read(Duration::from_millis(12)).unwrap();
         if t.screen().contents().contains("ready") {
             break;
         }
@@ -460,7 +480,7 @@ fn a_large_burst_reaches_the_final_line_before_exit() {
     let start = Instant::now();
     let mut chunks = 0;
     while term.status.is_none() {
-        if term.poll_for(Duration::from_millis(5)).unwrap() && term.status.is_none() {
+        if term.poll_read(Duration::from_millis(5)).unwrap().0 && term.status.is_none() {
             chunks += 1;
         } else {
             std::thread::sleep(Duration::from_millis(1))
@@ -509,7 +529,7 @@ fn poll_read_returns_quickly_when_a_session_is_idle() {
     let mut term = Agent::configured(&c)[0].spawn(dir.path(), 8, 40).unwrap();
     let start = Instant::now();
     while !term.screen().contents().contains("ready") {
-        term.poll_for(Duration::from_millis(4)).unwrap();
+        term.poll_read(Duration::from_millis(4)).unwrap();
         assert!(start.elapsed() < Duration::from_secs(4));
         std::thread::sleep(Duration::from_millis(1));
     }
@@ -555,14 +575,14 @@ fn mouse_reports_reach_a_program_that_asked_for_them() {
     let start = Instant::now();
     // The program has not asked yet: the pane keeps the event.
     while term.screen().mouse_mode() == 0 {
-        term.poll().unwrap();
+        term.poll_read(Duration::from_millis(12)).unwrap();
         assert!(start.elapsed() < Duration::from_secs(4));
         std::thread::sleep(Duration::from_millis(3))
     }
     assert!(term.mouse(Mouse::Press, Some(0), 0, 4, 2).unwrap());
     assert!(term.mouse(Mouse::Release, Some(0), 0, 4, 2).unwrap());
     while term.status.is_none() {
-        term.poll().unwrap();
+        term.poll_read(Duration::from_millis(12)).unwrap();
         assert!(start.elapsed() < Duration::from_secs(4));
         std::thread::sleep(Duration::from_millis(3))
     }
@@ -572,4 +592,55 @@ fn mouse_reports_reach_a_program_that_asked_for_them() {
         "{text}"
     );
     assert!(text.contains("m"), "{text}");
+}
+
+#[test]
+fn flatpak_host_commands_require_explicit_opt_in() {
+    let one = OsStr::new("1");
+    assert!(host_mode(Some(one), true, true));
+    assert!(host_mode(Some(one), true, false));
+    assert!(host_mode(Some(one), false, true));
+    for flag in [
+        None,
+        Some(OsStr::new("")),
+        Some(OsStr::new("0")),
+        Some(OsStr::new("yes")),
+        Some(OsStr::new("true")),
+        Some(OsStr::new("2")),
+    ] {
+        assert!(!host_mode(flag, true, true));
+        assert!(!host_mode(flag, true, false));
+        assert!(!host_mode(flag, false, true));
+        assert!(!host_mode(flag, false, false));
+    }
+    assert!(!host_mode(Some(one), false, false));
+}
+
+#[test]
+fn configured_agent_names_are_bounded_and_valid_names_preserved() {
+    // The config parser caps identifiers at the same boundary, so use the
+    // largest accepted name here and exercise truncation directly below.
+    let long = "x".repeat(MAX_AGENT_NAME);
+    let text = format!(r#"agents={{.{long}={{.command="/bin/sh"}}}};"#);
+    let cfg = Config::parse(&text).unwrap();
+    let agents = Agent::configured(&cfg);
+    assert_eq!(agents.len(), 1);
+    assert_eq!(agents[0].name.len(), MAX_AGENT_NAME);
+    assert!(agents[0].name.bytes().all(|b| b == b'x'));
+    assert_eq!(bounded_agent_name("x".repeat(4096)).len(), MAX_AGENT_NAME);
+
+    let cfg = Config::parse(r#"agents={.shell={.command="/bin/sh"},.a_b1={.command="/bin/sh"}};"#)
+        .unwrap();
+    let names: Vec<_> = Agent::configured(&cfg)
+        .into_iter()
+        .map(|agent| agent.name)
+        .collect();
+    assert_eq!(names, ["shell", "a_b1"]);
+
+    let exact = "y".repeat(MAX_AGENT_NAME);
+    assert_eq!(bounded_agent_name(exact.clone()), exact);
+    let split = format!("{}é", "a".repeat(MAX_AGENT_NAME - 1));
+    let bounded = bounded_agent_name(split);
+    assert_eq!(bounded.len(), MAX_AGENT_NAME - 1);
+    assert!(bounded.bytes().all(|b| b == b'a'));
 }

@@ -1,53 +1,15 @@
+mod common;
+
+use common::{git, init, wait};
 use fiveed_git::{
-    Action, Item, ListKind, Snapshot, Task,
+    Action, Item, ListKind, Snapshot,
     history::{Edit, Reset, Step, Undo, undo_plan},
-    refresh, refresh_graph,
+    refresh_graph,
 };
-use std::{
-    fs, io,
-    path::Path,
-    process::Command,
-    sync::Arc,
-    time::{Duration, Instant},
-};
-fn wait<T: Send + 'static>(t: Task<T>) -> io::Result<T> {
-    let start = Instant::now();
-    loop {
-        if let Some(result) = t.poll() {
-            return result;
-        }
-        assert!(start.elapsed() < Duration::from_secs(30));
-        std::thread::sleep(Duration::from_millis(5));
-    }
-}
-fn git(root: &Path, args: &[&str]) -> String {
-    let out = Command::new("git")
-        .current_dir(root)
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{args:?} {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8(out.stdout).unwrap()
-}
-fn init() -> tempfile::TempDir {
-    let d = tempfile::tempdir().unwrap();
-    git(d.path(), &["init", "-b", "main"]);
-    for (k, v) in [
-        ("user.name", "Tests"),
-        ("user.email", "tests@example.invalid"),
-        ("commit.gpgsign", "false"),
-        ("core.hooksPath", "/dev/null"),
-    ] {
-        git(d.path(), &["config", k, v]);
-    }
-    d
-}
+use std::{fs, io, path::Path, sync::Arc};
+
 fn read(root: &Path) -> Arc<Snapshot> {
-    Arc::new(wait(refresh(root, 100)).unwrap())
+    Arc::new(wait(refresh_graph(root, 100, false)).unwrap())
 }
 /// Commit a file `name` with `content`, message `name`.
 fn commit(root: &Path, name: &str, content: &str) {

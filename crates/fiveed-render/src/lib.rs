@@ -40,6 +40,13 @@ fn place_glyph(pen: [i32; 3], w: i32, h: i32) -> Option<([i32; 2], [i32; 3])> {
 fn clamp_surface(w: i32, h: i32) -> (i32, i32) {
     (w.clamp(0, MAX_SURFACE), h.clamp(0, MAX_SURFACE))
 }
+fn clamp_scale(scale: f32) -> f32 {
+    if scale.is_finite() {
+        scale.clamp(0.25, 8.)
+    } else {
+        1.
+    }
+}
 const VERTEX: &str = r#"#version 330 core
 layout(location=0) in vec2 pos;
 layout(location=1) in vec2 tex;
@@ -78,7 +85,7 @@ struct Font {
     /// Ascender in physical pixels at the current scale.
     ascender: i32,
 }
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rect {
     pub x: i32,
     pub y: i32,
@@ -114,6 +121,106 @@ impl Uniforms {
                 time: gl.get_uniform_location(program, "time"),
                 background: gl.get_uniform_location(program, "background_color"),
             }
+        }
+    }
+}
+
+/// The GL delete calls used by [`GlGuard`]. Implemented for the real context
+/// and, in tests, for a recorder so partial creation cleanup can be asserted
+/// without a live GL context.
+trait GlDelete {
+    type Program;
+    type VertexArray;
+    type Buffer;
+    type Texture;
+    fn remove_program(&self, program: Self::Program);
+    fn remove_vertex_array(&self, vao: Self::VertexArray);
+    fn remove_buffer(&self, buffer: Self::Buffer);
+    fn remove_texture(&self, texture: Self::Texture);
+}
+impl GlDelete for gl::Context {
+    type Program = gl::Program;
+    type VertexArray = gl::VertexArray;
+    type Buffer = gl::Buffer;
+    type Texture = gl::Texture;
+    fn remove_program(&self, program: Self::Program) {
+        // SAFETY: the guard only owns objects created in this live context,
+        // which the caller keeps current until drop finishes.
+        unsafe { HasContext::delete_program(self, program) }
+    }
+    fn remove_vertex_array(&self, vao: Self::VertexArray) {
+        // SAFETY: as above; the guard owns this VertexArray.
+        unsafe { HasContext::delete_vertex_array(self, vao) }
+    }
+    fn remove_buffer(&self, buffer: Self::Buffer) {
+        // SAFETY: as above; the guard owns this Buffer.
+        unsafe { HasContext::delete_buffer(self, buffer) }
+    }
+    fn remove_texture(&self, texture: Self::Texture) {
+        // SAFETY: as above; the guard owns this Texture.
+        unsafe { HasContext::delete_texture(self, texture) }
+    }
+}
+
+type GlSet<G> = (
+    <G as GlDelete>::Program,
+    <G as GlDelete>::VertexArray,
+    <G as GlDelete>::Buffer,
+    <G as GlDelete>::Texture,
+);
+
+/// Owns the GL objects created during `Renderer::new` until all creation
+/// succeeds. Dropping it after a failed creation deletes everything already
+/// created, in reverse creation order.
+struct GlGuard<'a, G: GlDelete> {
+    gl: &'a G,
+    program: Option<G::Program>,
+    vao: Option<G::VertexArray>,
+    vbo: Option<G::Buffer>,
+    atlas: Option<G::Texture>,
+}
+impl<'a, G: GlDelete> GlGuard<'a, G> {
+    fn new(gl: &'a G) -> Self {
+        Self {
+            gl,
+            program: None,
+            vao: None,
+            vbo: None,
+            atlas: None,
+        }
+    }
+    fn disarm(mut self) -> Result<GlSet<G>, String> {
+        if self.program.is_none()
+            || self.vao.is_none()
+            || self.vbo.is_none()
+            || self.atlas.is_none()
+        {
+            return Err("incomplete GL setup".into());
+        }
+        match (
+            self.program.take(),
+            self.vao.take(),
+            self.vbo.take(),
+            self.atlas.take(),
+        ) {
+            (Some(program), Some(vao), Some(vbo), Some(atlas)) => Ok((program, vao, vbo, atlas)),
+            _ => Err("incomplete GL setup".into()),
+        }
+    }
+}
+impl<G: GlDelete> Drop for GlGuard<'_, G> {
+    fn drop(&mut self) {
+        if let Some(atlas) = self.atlas.take() {
+            self.gl.remove_texture(atlas);
+        }
+        if let Some(vbo) = self.vbo.take() {
+            self.gl.remove_buffer(vbo);
+        }
+        if let Some(vao) = self.vao.take() {
+            self.gl.remove_vertex_array(vao);
+        }
+        if let Some(program) = self.program.take() {
+            self.gl.remove_program(program);
         }
     }
 }
@@ -162,14 +269,20 @@ impl Renderer {
         let fonts = vec![face(code)?, face(ui)?];
         let face_count = fonts.len();
         let (cell, height) = fonts[0].code_metrics()?;
+        let mut guard = GlGuard::new(&gl);
         // SAFETY: the caller keeps the Wayland GL context current for this renderer.
         // Vertex attributes refer to interleaved f32 values in our bound VBO.
-        unsafe {
+        // `guard` owns every object as soon as it is created, so an early `?`
+        // deletes the partial set before returning the error.
+        let base_uniforms = unsafe {
             let program = theme::link(&gl, VERTEX, FRAGMENT)?;
+            guard.program = Some(program);
             let base_uniforms = Uniforms::new(&gl, program);
             gl.use_program(Some(program));
             let vao = gl.create_vertex_array()?;
+            guard.vao = Some(vao);
             let vbo = gl.create_buffer()?;
+            guard.vbo = Some(vbo);
             gl.bind_vertex_array(Some(vao));
             gl.bind_buffer(gl::ARRAY_BUFFER, Some(vbo));
             for (index, count, offset) in [(0, 2, 0), (1, 2, 8), (2, 4, 16), (3, 4, 32)] {
@@ -177,6 +290,7 @@ impl Renderer {
                 gl.vertex_attrib_pointer_f32(index, count, gl::FLOAT, false, 48, offset);
             }
             let atlas = gl.create_texture()?;
+            guard.atlas = Some(atlas);
             gl.bind_texture(gl::TEXTURE_2D_ARRAY, Some(atlas));
             for attr in [gl::TEXTURE_MIN_FILTER, gl::TEXTURE_MAG_FILTER] {
                 gl.tex_parameter_i32(gl::TEXTURE_2D_ARRAY, attr, gl::NEAREST as i32)
@@ -196,43 +310,47 @@ impl Renderer {
             );
             gl.enable(gl::BLEND);
             gl.blend_func(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA);
-            Ok(Self {
-                gl,
-                fonts,
-                scale: 1.,
-                origin: (0, 0),
-                target: (0, 0),
-                program,
-                base_uniforms,
-                custom: None,
-                custom_uniforms: None,
-                post: None,
-                seconds: 0.,
-                last: std::time::Instant::now(),
-                vao,
-                vbo,
-                atlas,
-                glyphs: HashMap::new(),
-                misses: HashSet::new(),
-                ascii: (0..face_count)
-                    .map(|_| std::array::from_fn(|_| None))
-                    .collect(),
-                clip_edges: None,
-                pen: [1, 0, 1],
-                vertices: vec![],
-                cell,
-                height,
-                clip: Rect::new(0, 0, 0, 0),
-            })
-        }
+            base_uniforms
+        };
+        let (program, vao, vbo, atlas) = guard.disarm()?;
+        Ok(Self {
+            gl,
+            fonts,
+            scale: 1.,
+            origin: (0, 0),
+            target: (0, 0),
+            program,
+            base_uniforms,
+            custom: None,
+            custom_uniforms: None,
+            post: None,
+            seconds: 0.,
+            last: std::time::Instant::now(),
+            vao,
+            vbo,
+            atlas,
+            glyphs: HashMap::new(),
+            misses: HashSet::new(),
+            ascii: (0..face_count)
+                .map(|_| std::array::from_fn(|_| None))
+                .collect(),
+            clip_edges: None,
+            pen: [1, 0, 1],
+            vertices: vec![],
+            cell,
+            height,
+            clip: Rect::new(0, 0, 0, 0),
+        })
     }
     /// Start a frame. `w` and `h` are the logical size of the area the UI draws in.
     pub fn begin(&mut self, w: i32, h: i32, background: u32) {
         let (pw, ph) = self.surface(w, h);
-        if let Some(post) = &mut self.post
-            && !post.bind(&self.gl, pw, ph)
-        {
-            self.post.take().unwrap().destroy(&self.gl)
+        if let Some(mut post) = self.post.take() {
+            if post.bind(&self.gl, pw, ph) {
+                self.post = Some(post);
+            } else {
+                post.destroy(&self.gl);
+            }
         }
         let now = std::time::Instant::now();
         self.seconds += (now - self.last).as_secs_f32().min(0.25);
@@ -300,11 +418,7 @@ impl Renderer {
     /// Rasterize the faces for a new output scale. Glyphs are drawn at physical pixels
     /// so they stay crisp, and all metrics stay in logical pixels.
     pub fn set_scale(&mut self, scale: f32) -> Result<(), String> {
-        let scale = if scale.is_finite() {
-            scale.clamp(0.25, 8.)
-        } else {
-            1.
-        };
+        let scale = clamp_scale(scale);
         if scale == self.scale {
             return Ok(());
         }
@@ -478,26 +592,8 @@ impl Renderer {
             return;
         }
         let [a, red, g, b] = color.to_be_bytes().map(|v| v as f32 / 255.);
-        if let Some([u, v]) = uv {
-            // A glyph quad: extent.zw are always zero, so build all six
-            // vertices in one stack array and copy them once.
-            let (lf, tf, rf, bf) = (left as f32, top as f32, right as f32, bottom as f32);
-            // SIZE is a power of two, so multiplying by its reciprocal gives
-            // the same f32 values as dividing by SIZE.
-            const INV: f32 = 1.0 / SIZE as f32;
-            let ul = (left - r.x + u) as f32 * INV;
-            let ur = (right - r.x + u) as f32 * INV;
-            let vt = (top - r.y + v) as f32 * INV;
-            let vb = (bottom - r.y + v) as f32 * INV;
-            let buf: [f32; 72] = [
-                lf, tf, ul, vt, red, g, b, a, 0., 0., 0., 0., //
-                rf, tf, ur, vt, red, g, b, a, 0., 0., 0., 0., //
-                lf, bf, ul, vb, red, g, b, a, 0., 0., 0., 0., //
-                lf, bf, ul, vb, red, g, b, a, 0., 0., 0., 0., //
-                rf, tf, ur, vt, red, g, b, a, 0., 0., 0., 0., //
-                rf, bf, ur, vb, red, g, b, a, 0., 0., 0., 0., //
-            ];
-            self.vertices.extend_from_slice(&buf);
+        if let Some(uv) = uv {
+            self.glyph_quad(r, uv, [red, g, b, a], [cl, ct, cr, cb]);
             return;
         }
         let dx = r.w as f32 * 0.5;
@@ -571,22 +667,26 @@ impl Renderer {
         self.text_in(usize::from(ui), x, y, text, color)
     }
     /// Push one glyph quad, clipped to `clip` (left, top, right, bottom in
-    /// physical pixels), with the same vertices `band` builds for a glyph.
-    fn push_glyph(&mut self, x0: i32, y0: i32, g: Glyph, color: [f32; 4], clip: [i32; 4]) {
+    /// physical pixels). `color` is `[r, g, b, a]` floats.
+    fn glyph_quad(&mut self, r: Rect, uv: [i32; 2], color: [f32; 4], clip: [i32; 4]) {
         let [cl, ct, cr, cb] = clip;
-        let left = x0.max(cl);
-        let top = y0.max(ct);
-        let right = (x0 + g.size[0]).min(cr);
-        let bottom = (y0 + g.size[1]).min(cb);
+        let left = r.x.max(cl);
+        let top = r.y.max(ct);
+        let right = (r.x + r.w).min(cr);
+        let bottom = (r.y + r.h).min(cb);
         if left >= right || top >= bottom {
             return;
         }
+        // A glyph quad: extent.zw are always zero, so build all six
+        // vertices in one stack array and copy them once.
+        // SIZE is a power of two, so multiplying by its reciprocal gives
+        // the same f32 values as dividing by SIZE.
         const INV: f32 = 1.0 / SIZE as f32;
         let (lf, tf, rf, bf) = (left as f32, top as f32, right as f32, bottom as f32);
-        let ul = (left - x0 + g.uv[0]) as f32 * INV;
-        let ur = (right - x0 + g.uv[0]) as f32 * INV;
-        let vt = (top - y0 + g.uv[1]) as f32 * INV;
-        let vb = (bottom - y0 + g.uv[1]) as f32 * INV;
+        let ul = (left - r.x + uv[0]) as f32 * INV;
+        let ur = (right - r.x + uv[0]) as f32 * INV;
+        let vt = (top - r.y + uv[1]) as f32 * INV;
+        let vb = (bottom - r.y + uv[1]) as f32 * INV;
         let [red, gr, bl, a] = color;
         let buf: [f32; 72] = [
             lf, tf, ul, vt, red, gr, bl, a, 0., 0., 0., 0., //
@@ -597,6 +697,11 @@ impl Renderer {
             rf, bf, ur, vb, red, gr, bl, a, 0., 0., 0., 0., //
         ];
         self.vertices.extend_from_slice(&buf);
+    }
+    /// Push one glyph quad, clipped to `clip` (left, top, right, bottom in
+    /// physical pixels), with the same vertices `band` builds for a glyph.
+    fn push_glyph(&mut self, x0: i32, y0: i32, g: Glyph, color: [f32; 4], clip: [i32; 4]) {
+        self.glyph_quad(Rect::new(x0, y0, g.size[0], g.size[1]), g.uv, color, clip);
     }
     /// Draw `text` in face `index` with its top left at (x, y). Returns the logical x after it.
     /// Glyphs sit on physical pixels; the code face keeps to the logical cell grid.
@@ -783,7 +888,11 @@ impl Drop for Renderer {
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_SURFACE, SIZE, clamp_surface, glyph_fits, place_glyph};
+    use super::{
+        GlDelete, GlGuard, MAX_SURFACE, Rect, SIZE, clamp_scale, clamp_surface, glyph_fits,
+        place_glyph,
+    };
+    use std::cell::RefCell;
 
     #[test]
     fn glyph_upload_bounds_checks_pixels_pitch_mode_and_length() {
@@ -824,5 +933,77 @@ mod tests {
         let (uv, pen) = place_glyph([SIZE - 1, 0, 40], 8, 12).unwrap();
         assert_eq!(uv, [0, 40]);
         assert_eq!(pen, [9, 40, 13]);
+    }
+
+    #[test]
+    fn scales_and_rectangles_are_clamped_and_intersected() {
+        assert_eq!(clamp_scale(1.0), 1.0);
+        assert_eq!(clamp_scale(0.0), 0.25);
+        assert_eq!(clamp_scale(100.0), 8.0);
+        assert_eq!(clamp_scale(f32::NAN), 1.0);
+        assert_eq!(clamp_scale(f32::INFINITY), 1.0);
+        let a = Rect::new(0, 0, 10, 10);
+        let b = Rect::new(5, 5, 10, 10);
+        assert_eq!(a.intersect(b), Rect::new(5, 5, 5, 5));
+        assert_eq!(a.intersect(Rect::new(20, 20, 5, 5)).w, 0);
+    }
+
+    #[derive(Default)]
+    struct MockGl {
+        log: RefCell<Vec<&'static str>>,
+    }
+    impl GlDelete for MockGl {
+        type Program = u32;
+        type VertexArray = u32;
+        type Buffer = u32;
+        type Texture = u32;
+        fn remove_program(&self, _: Self::Program) {
+            self.log.borrow_mut().push("program");
+        }
+        fn remove_vertex_array(&self, _: Self::VertexArray) {
+            self.log.borrow_mut().push("vertex_array");
+        }
+        fn remove_buffer(&self, _: Self::Buffer) {
+            self.log.borrow_mut().push("buffer");
+        }
+        fn remove_texture(&self, _: Self::Texture) {
+            self.log.borrow_mut().push("texture");
+        }
+    }
+
+    #[test]
+    fn partial_gl_setup_is_cleaned_up_on_error_and_disarmed_on_success() {
+        let gl = MockGl::default();
+        {
+            let mut guard = GlGuard::new(&gl);
+            guard.program = Some(1);
+            guard.vao = Some(2);
+            guard.vbo = Some(3);
+            // Simulate failure before the atlas was created.
+        }
+        assert_eq!(*gl.log.borrow(), ["buffer", "vertex_array", "program"]);
+
+        let gl = MockGl::default();
+        {
+            let mut guard = GlGuard::new(&gl);
+            guard.program = Some(1);
+            assert!(guard.disarm().is_err());
+        }
+        assert_eq!(*gl.log.borrow(), ["program"]);
+
+        let gl = MockGl::default();
+        let guard = GlGuard::new(&gl);
+        let _ = guard;
+        assert!(gl.log.borrow().is_empty());
+
+        let gl = MockGl::default();
+        let mut guard = GlGuard::new(&gl);
+        guard.program = Some(1);
+        guard.vao = Some(2);
+        guard.vbo = Some(3);
+        guard.atlas = Some(4);
+        let resources = guard.disarm().unwrap();
+        assert_eq!(resources, (1, 2, 3, 4));
+        assert!(gl.log.borrow().is_empty());
     }
 }

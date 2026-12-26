@@ -1,3 +1,5 @@
+> **Historical record (point-in-time).** This migration record is retained for context; the migration is complete and the C++ editor is retired. See [README](README.md) and [docs](docs/README.md) for current build and usage guidance.
+
 # 5ed Rust migration
 
 [Tracking issue #94](https://github.com/colorlesspilgrimage/5ed/issues/94) tracked the move from the C++ editor at `dfd2c38` to a native Rust executable. The Rust editor is the released editor from 5ed 2.0.0 on. The migration is complete: the legacy C++ editor is retired, its sources are gone from the tree (the frozen baseline `dfd2c38` keeps them in the history), and release 1.1.0 stays the rollback.

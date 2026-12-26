@@ -58,8 +58,17 @@ jobs:
           key: cargo-deb-${{ hashFiles('Cargo.lock') }}
           restore-keys: cargo-deb-
       - name: Install the pinned Rust toolchain
+        env:
+          RUSTUP_INIT_URL: https://static.rust-lang.org/rustup/archive/1.29.4/x86_64-unknown-linux-gnu/rustup-init
+          RUSTUP_INIT_SHA256: dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13
         run: |
-          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+          dir=$(mktemp -d)
+          tmp="$dir/rustup-init"
+          trap 'rm -rf "$dir"' EXIT
+          curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location --output "$tmp" "$RUSTUP_INIT_URL"
+          printf '%s  %s\n' "$RUSTUP_INIT_SHA256" "$tmp" | sha256sum --check --status
+          chmod +x "$tmp"
+          "$tmp" -y --profile minimal --default-toolchain none
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           # With no arguments rustup installs the toolchain that rust-toolchain.toml names.
           "$HOME/.cargo/bin/rustup" toolchain install
@@ -104,8 +113,17 @@ jobs:
           key: cargo-rpm-${{ hashFiles('Cargo.lock') }}
           restore-keys: cargo-rpm-
       - name: Install the pinned Rust toolchain
+        env:
+          RUSTUP_INIT_URL: https://static.rust-lang.org/rustup/archive/1.29.4/x86_64-unknown-linux-gnu/rustup-init
+          RUSTUP_INIT_SHA256: dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13
         run: |
-          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+          dir=$(mktemp -d)
+          tmp="$dir/rustup-init"
+          trap 'rm -rf "$dir"' EXIT
+          curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location --output "$tmp" "$RUSTUP_INIT_URL"
+          printf '%s  %s\n' "$RUSTUP_INIT_SHA256" "$tmp" | sha256sum --check --status
+          chmod +x "$tmp"
+          "$tmp" -y --profile minimal --default-toolchain none
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           "$HOME/.cargo/bin/rustup" toolchain install
           "$HOME/.cargo/bin/cargo" --version
@@ -121,6 +139,9 @@ jobs:
 
   flatpak:
     name: Build Flatpak bundle
+    # The Flathub builder container needs --privileged to mount its build sandbox.
+    # Only run it for trusted refs: never execute untrusted fork PR code privileged.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     container:
       image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-25.08
@@ -136,7 +157,7 @@ jobs:
           manifest-path: packaging/flatpak/io.github.colorlesspilgrimage.FiveEd.yml
           cache-key: flatpak-builder-${{ github.sha }}
           upload-artifact: false
-      - name: Install and run
+      - name: Install, run and assert confined permissions
         run: |
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
           flatpak install --user -y --noninteractive io.github.colorlesspilgrimage.FiveEd.flatpak
@@ -144,7 +165,14 @@ jobs:
           shown=$(flatpak run --user io.github.colorlesspilgrimage.FiveEd --version)
           echo "$shown"
           test "$shown" = "5ed $version"
-          flatpak info --user --show-permissions io.github.colorlesspilgrimage.FiveEd
+          permissions=$(flatpak info --user --show-permissions io.github.colorlesspilgrimage.FiveEd)
+          printf '%s\n' "$permissions"
+          if printf '%s\n' "$permissions" | grep -Eq '(^|[=;,:[:space:]])(host|home)([;,[:space:]]|$)|org\.freedesktop\.Flatpak'; then
+            echo "::error::Flatpak grants host filesystem or host command execution by default"
+            exit 1
+          fi
+          printf '%s\n' "$permissions" | grep -Eq 'sockets=.*wayland' || { echo "::error::Flatpak lacks wayland socket"; exit 1; }
+          printf '%s\n' "$permissions" | grep -Eq 'devices=.*dri' || { echo "::error::Flatpak lacks dri device"; exit 1; }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: flatpak

@@ -6,6 +6,7 @@ use super::*;
 use crate::chrome;
 use crate::metrics;
 use crate::palette::Palette;
+use crate::query::MAX_CHOICE_LABEL;
 use fiveed_render::{Rect, Renderer};
 
 pub(super) struct Menu {
@@ -24,6 +25,17 @@ enum MenuKind {
     Open(Command),
     Command(Command),
 }
+
+/// Fallback only reachable if the cache disappears between population and
+/// borrow; keeps `cached_menu` panic-free without assuming the invariant.
+static EMPTY_MENU: std::sync::LazyLock<Menu> = std::sync::LazyLock::new(|| Menu {
+    title: "",
+    rows: Vec::new(),
+    total: None,
+    help: false,
+    swatches: false,
+    filter: None,
+});
 
 /// The last lister menu built for a frame. Reused while the query, its input
 /// and the external state its rows come from are unchanged.
@@ -53,8 +65,13 @@ fn key_parts(key: &str) -> Vec<String> {
         .collect()
 }
 
+/// Defensive bound on per-frame menu matching; callers already clip row text
+/// to `MAX_CHOICE_LABEL` plus its ellipsis.
+const MAX_MATCH_BYTES: usize = MAX_CHOICE_LABEL + 4;
+
 /// [`matched_runs`] with the key's lowered parts precomputed once per frame.
 fn matched_runs_parts<'a>(text: &'a str, parts: &[String]) -> Vec<(&'a str, bool)> {
+    let (text, _) = crate::raw_prefix(text, MAX_MATCH_BYTES);
     let lower = text.to_lowercase();
     let mut runs = vec![];
     let mut at = 0;
@@ -85,9 +102,22 @@ fn matched_runs_parts<'a>(text: &'a str, parts: &[String]) -> Vec<(&'a str, bool
 
 /// Splits `text` into (part, matched) runs: each word of `key` (split at `*`, `_` and spaces) is
 /// found in order, ignoring case, as the C++ lister colours its matches.
-#[allow(dead_code)]
+#[cfg(test)]
 pub(super) fn matched_runs<'a>(text: &'a str, key: &str) -> Vec<(&'a str, bool)> {
     matched_runs_parts(text, &key_parts(key))
+}
+
+/// Bounded, control-free row text used by both listers.
+fn menu_row_text(row: &Choice) -> String {
+    clean_limited(row.shown(), MAX_CHOICE_LABEL)
+}
+
+fn hash_bounded<H: std::hash::Hasher>(h: &mut H, text: &str) {
+    use std::hash::Hash;
+    let (raw, truncated) = crate::raw_prefix(text, MAX_CHOICE_LABEL);
+    raw.hash(h);
+    truncated.hash(h);
+    text.len().hash(h);
 }
 
 /// Wraps `text` at spaces, at most `max` lines; the first line uses `first_width`, the
@@ -464,13 +494,14 @@ impl Editor {
                         self.key_map().hash(&mut h);
                     }
                     Some(command::Lister::ProjectCommand) => {
+                        self.build.project_revision.hash(&mut h);
                         for name in self.project_commands() {
-                            name.hash(&mut h);
+                            hash_bounded(&mut h, name);
                         }
                     }
                     Some(command::Lister::Agent) => {
                         for agent in &self.agents.definitions {
-                            agent.name.hash(&mut h);
+                            hash_bounded(&mut h, &agent.name);
                         }
                     }
                     Some(command::Lister::Buffers(_)) => {
@@ -479,7 +510,7 @@ impl Editor {
                         pane.previous.hash(&mut h);
                         for f in self.files.iter() {
                             f.id.hash(&mut h);
-                            f.label.hash(&mut h);
+                            hash_bounded(&mut h, &f.label);
                             f.doc.buffer.is_dirty().hash(&mut h);
                             f.doc.path().and_then(Path::parent).hash(&mut h);
                         }
@@ -520,12 +551,18 @@ impl Editor {
         let input = q.text();
         let total = q.total(self);
         let epoch = self.menu_epoch(q);
-        let hit = self.menu_cache.borrow().as_ref().is_some_and(|c| {
-            c.kind == kind && c.input == input && c.total == total && c.epoch == epoch
-        });
+        let hit = match self.menu_cache.try_borrow() {
+            Ok(cache) => cache.as_ref().is_some_and(|c| {
+                c.kind == kind && c.input == input && c.total == total && c.epoch == epoch
+            }),
+            Err(_) => return None,
+        };
         if !hit {
             let menu = self.menu(q)?;
-            *self.menu_cache.borrow_mut() = Some(MenuCache {
+            let Ok(mut cache) = self.menu_cache.try_borrow_mut() else {
+                return None;
+            };
+            *cache = Some(MenuCache {
                 kind,
                 input: input.to_owned(),
                 total,
@@ -533,8 +570,12 @@ impl Editor {
                 menu,
             });
         }
-        Some(std::cell::Ref::map(self.menu_cache.borrow(), |c| {
-            &c.as_ref().expect("menu cache populated").menu
+        let cache = self.menu_cache.try_borrow().ok()?;
+        if cache.is_none() {
+            return None;
+        }
+        Some(std::cell::Ref::map(cache, |c| {
+            c.as_ref().map_or(&*EMPTY_MENU, |c| &c.menu)
         }))
     }
     pub(super) fn theme_choices_len(&self, filter: &str) -> usize {
@@ -1016,7 +1057,8 @@ impl Editor {
                 }
                 let indent = text_pad.max(metrics::LIST_ROW_INDENT - 4);
                 let pin_dim = chrome::mix(muted, palette.back, 0.35);
-                let key = clean_controls(menu.filter.as_deref().unwrap_or(q.text()));
+                let key =
+                    clean_limited(menu.filter.as_deref().unwrap_or(q.text()), MAX_CHOICE_LABEL);
                 let parts = key_parts(&key);
                 for (i, row) in menu.rows.iter().enumerate().skip(start) {
                     let y = rows.y + (i - start) as i32 * row_h;
@@ -1083,7 +1125,7 @@ impl Editor {
                     let base = if chosen { mint } else { ink };
                     let ty = rect.y + (row_h - code_h) / 2;
                     let mut tx = name_x;
-                    let row_text = clean_controls(&row.text);
+                    let row_text = menu_row_text(row);
                     for (part, matched) in matched_runs_parts(&row_text, &parts) {
                         tx = r.text(tx, ty, part, if matched { mint } else { base }, false);
                     }
@@ -1105,10 +1147,10 @@ impl Editor {
             if menu.swatches {
                 // Theme lister: the selected theme's live preview and swatch strip.
                 if let Some(row) = menu.rows.get(q.selected())
-                    && let Some(theme) = self.themes.palette_for(&row.text)
+                    && let Some(theme) = self.themes.palette_for(row.shown())
                 {
                     r.clip = intersect(side, screen);
-                    let name = clean_limited(&row.text, 256);
+                    let name = clean_limited(row.shown(), 256);
                     draw_theme_preview(r, screen, side, palette, &theme, &name);
                 }
             } else {
@@ -1148,11 +1190,10 @@ impl Editor {
                     };
                     pin(r, 0.34, 0.38, mint);
                     pin(r, 0.62, 0.66, pink);
-                    let name = menu
-                        .rows
-                        .get(q.selected())
-                        .map_or_else(|| menu.title.to_lowercase(), |row| row.text.clone());
-                    let name = clean_limited(&name, 256);
+                    let name = menu.rows.get(q.selected()).map_or_else(
+                        || clean_limited(&menu.title.to_lowercase(), 256),
+                        |row| clean_limited(row.shown(), 256),
+                    );
                     let label_w = r.measure(&name, true) + 12;
                     let label_h = ui_h + 4;
                     let lx_label = (dmap.x as f32 + dmap.w as f32 * 0.30).round() as i32;
@@ -1248,7 +1289,7 @@ impl Editor {
             if !row.swatches.is_empty() {
                 x += 8;
             }
-            let row_text = clean_controls(&row.text);
+            let row_text = menu_row_text(row);
             x = r.text(x, ty, &row_text, palette.ink, false);
             // Commands show their key here, as the help area of the deck is not drawn.
             let detail = if row.current {
@@ -1519,5 +1560,108 @@ mod tests {
             matched_runs("Hello world", "wor"),
             vec![("Hello ", false), ("wor", true), ("ld", false)]
         );
+    }
+
+    #[test]
+    fn cached_menu_is_none_for_a_query_bar() {
+        let mut e = editor_with_bindings();
+        e.run(Search).unwrap();
+        let q = e.query.as_ref().unwrap();
+        assert!(e.cached_menu(q).is_none());
+    }
+
+    #[test]
+    fn long_config_names_are_bounded_in_listers_but_kept_for_opening() {
+        let cfg = Config::parse(r#"agents={.shell={.command="/bin/sh"}};"#).unwrap();
+        let mut e = Editor::new(&cfg, Bindings::default(), Config::default(), "");
+        assert_eq!(e.agents.definitions.len(), 1);
+        let name = "x".repeat(4 * 1024 * 1024);
+        e.agents.definitions[0].name = name;
+        e.ask(AgentOpen);
+        let q = e.query.as_ref().unwrap();
+        let started = std::time::Instant::now();
+        let choices = match q {
+            Query::Command(cq) => {
+                let len = cq.choices_len(&e);
+                let rows = cq.choices(&e);
+                assert_eq!(len, rows.len());
+                rows
+            }
+            _ => panic!("agent lister"),
+        };
+        let menu = e.cached_menu(q).expect("agent lister menu");
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(2),
+            "long agent name lister build took {:?}",
+            started.elapsed()
+        );
+        assert_eq!(choices.len(), 1);
+        assert_eq!(menu.rows.len(), 1);
+        let row = &menu.rows[0];
+        assert!(row.shown().len() <= MAX_CHOICE_LABEL + 3);
+        assert!(!row.shown().chars().any(char::is_control));
+        assert!(matches!(row.action, ChoiceAction::Agent(0)));
+        drop(menu);
+
+        let dir = tempfile::tempdir().unwrap();
+        let project_name = "y".repeat(256);
+        let project_len = project_name.len();
+        let mut source = String::new();
+        source.push_str("version(2);\nproject_name = \"p\";\n");
+        source.push_str("patterns = { \"*.none\" };\n");
+        source.push_str("load_paths = { .linux = { { .path = \".\", .relative = true } } };\n");
+        source.push_str(&format!(
+            "commands = {{ .{project_name} = {{ .linux = \"true\", .out = \"*out*\" }} }};\n"
+        ));
+        std::fs::write(dir.path().join("project.5ed"), source).unwrap();
+        let mut e = Editor::new(
+            &Config::default(),
+            Bindings::default(),
+            Config::default(),
+            "",
+        );
+        e.load_project(dir.path()).unwrap();
+        e.ask(ProjectCommandLister);
+        let q = e.query.as_ref().unwrap();
+        let started = std::time::Instant::now();
+        let choices = match q {
+            Query::Command(cq) => {
+                let len = cq.choices_len(&e);
+                let rows = cq.choices(&e);
+                assert_eq!(len, rows.len());
+                rows
+            }
+            _ => panic!("project command lister"),
+        };
+        let menu = e.cached_menu(q).expect("project command lister menu");
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(2),
+            "long project name lister build took {:?}",
+            started.elapsed()
+        );
+        assert_eq!(choices.len(), 1);
+        assert_eq!(menu.rows.len(), 1);
+        let row = &menu.rows[0];
+        assert_eq!(row.text.len(), project_len, "full name kept for opening");
+        assert!(row.shown().len() <= MAX_CHOICE_LABEL + 3);
+        assert!(!row.shown().chars().any(char::is_control));
+        assert!(matches!(row.action, ChoiceAction::Project));
+    }
+
+    #[test]
+    fn match_runs_bound_work_on_huge_row_text() {
+        let text = "x".repeat(4 * 1024 * 1024);
+        let parts = vec!["x".to_string()];
+        let started = std::time::Instant::now();
+        let runs = matched_runs_parts(&text, &parts);
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(2),
+            "matching huge text took {:?}",
+            started.elapsed()
+        );
+        let total: usize = runs.iter().map(|(part, _)| part.len()).sum();
+        assert!(total <= MAX_MATCH_BYTES);
+        assert!(runs.iter().any(|(_, matched)| *matched));
+        assert!(runs.iter().all(|(part, _)| part.len() <= MAX_MATCH_BYTES));
     }
 }

@@ -74,17 +74,15 @@ impl Clipboard {
             index,
         })
     }
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn paste(
-        &mut self,
-        file: FileId,
-        f: &mut File,
-        pane: usize,
-        intent: command::PasteIntent,
-        notepad: bool,
-        cfg: &Config,
-        tab: usize,
-    ) {
+    pub(super) fn paste(&mut self, f: &mut File, paste: Paste<'_>) {
+        let Paste {
+            file,
+            pane,
+            intent,
+            notepad,
+            cfg,
+            tab,
+        } = paste;
         if self.history.is_empty() {
             return;
         }
@@ -127,6 +125,16 @@ impl Clipboard {
         self.remember(file, f, pane, index)
     }
 }
+
+/// The editor state a clipboard paste needs besides the target buffer.
+pub(super) struct Paste<'a> {
+    file: FileId,
+    pane: usize,
+    intent: command::PasteIntent,
+    notepad: bool,
+    cfg: &'a Config,
+    tab: usize,
+}
 impl Editor {
     pub(super) fn clipboard_command(&mut self, cmd: Command) -> io::Result<()> {
         let Some(role) = command::clipboard_role(cmd) else {
@@ -161,13 +169,15 @@ impl Editor {
             }
             command::ClipboardRole::MultiInteractiveQuick => self.ask(cmd),
             command::ClipboardRole::Paste(intent) => self.clipboard.paste(
-                id,
                 &mut self.files[id],
-                p,
-                intent,
-                self.session.notepad,
-                &self.build.settings,
-                self.view.tab,
+                Paste {
+                    file: id,
+                    pane: p,
+                    intent,
+                    notepad: self.session.notepad,
+                    cfg: &self.build.settings,
+                    tab: self.view.tab,
+                },
             ),
         }
         Ok(())
@@ -293,10 +303,7 @@ impl Editor {
                 if key != "Return" {
                     return false;
                 }
-                self.query
-                    .as_ref()
-                    .filter(|q| q.is_command_lister())
-                    .and_then(|q| q.selected_command(self))
+                self.query.as_ref().and_then(Query::selected_command)
             }
             Focus::Git => return key == "V" && mods == fiveed_config::CONTROL,
             _ => self.key_command(key, mods),

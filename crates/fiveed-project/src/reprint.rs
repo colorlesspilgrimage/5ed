@@ -6,7 +6,7 @@ use fiveed_config::{Config, Value};
 use std::fmt::Write;
 
 /// The newest project-file version this editor writes.
-pub const VERSION: u32 = 2;
+const VERSION: u32 = 2;
 const OS: &str = "linux";
 
 /// Escape the characters the reference parser understands. Anything else,

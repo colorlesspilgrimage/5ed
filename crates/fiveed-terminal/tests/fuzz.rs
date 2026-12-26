@@ -195,3 +195,62 @@ fn mouse_encoding_handles_extreme_coordinates() {
     assert!(!report.is_empty());
     let _ = term.encode_mouse(Mouse::Press, Some(0), 0, -50, -50);
 }
+
+#[test]
+fn narrow_resize_does_not_amplify_retained_scrollback() {
+    use std::time::{Duration, Instant};
+    // Fill scrollback with full-width hard lines. Narrowing to 2 columns would
+    // expand this into millions of rows if reflow materialised everything
+    // before trimming.
+    let mut term = Emulator::new(24, 1024, 5000);
+    let line = [vec![b'x'; 1023], b"\r\n".to_vec()].concat();
+    let chunk = line.repeat(64);
+    for _ in 0..78 {
+        term.process(&chunk);
+    }
+    term.process(&line.repeat(32));
+    assert_eq!(term.scrollback_count(), 5000);
+    let start = Instant::now();
+    term.resize(24, 2);
+    let elapsed = start.elapsed();
+    assert!(
+        elapsed < Duration::from_secs(2),
+        "narrow resize took {elapsed:?}"
+    );
+    assert_eq!(term.size(), (24, 2));
+    assert!(term.scrollback_count() <= 5000);
+    for r in 0..24 {
+        assert!(line_text(term.view_line(r, 0), false).chars().count() <= 2);
+    }
+    let (row, col) = term.cursor_position();
+    assert!(row < 24 && col < 2);
+    // The terminal stays usable after the bounded reflow.
+    term.process(b"\x1b[2J\x1b[Hok");
+    assert_eq!(term.contents(), "ok");
+}
+
+#[test]
+fn narrow_resize_bounds_a_single_huge_wrapped_line() {
+    use std::time::{Duration, Instant};
+    let mut term = Emulator::new(8, 512, 5000);
+    let chunk = vec![b'y'; 64 * 512];
+    for _ in 0..78 {
+        term.process(&chunk);
+    }
+    term.process(&vec![b'y'; 32 * 512]);
+    let start = Instant::now();
+    term.resize(8, 2);
+    assert!(
+        start.elapsed() < Duration::from_secs(2),
+        "wrapped-line narrow resize took {:?}",
+        start.elapsed()
+    );
+    assert_eq!(term.size(), (8, 2));
+    assert!(term.scrollback_count() <= 5000);
+    for r in 0..8 {
+        let text = line_text(term.view_line(r, 0), false);
+        assert!(text.len() <= 2, "{text:?}");
+    }
+    let (row, col) = term.cursor_position();
+    assert!(row < 8 && col < 2);
+}

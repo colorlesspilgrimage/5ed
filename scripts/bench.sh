@@ -1,6 +1,63 @@
 #!/bin/bash
 set -u
 
+SELF=$(cd -- "$(dirname -- "$0")" && pwd)/$(basename -- "$0")
+ROOT=$(cd -- "$(dirname -- "$SELF")/.." && pwd)
+ROOT=${FIVEED_BENCH_ROOT:-$ROOT}
+
+corpus_kind() {
+    if (cd "$ROOT" 2>/dev/null && find src -type f -name '*.cpp' -not -path '*/lexer_data/*' -print -quit 2>/dev/null | grep -q .); then
+        printf 'cpp\n'
+    elif (cd "$ROOT" 2>/dev/null && find crates -type f -name '*.rs' -not -path '*/target/*' -print -quit 2>/dev/null | grep -q .); then
+        printf 'rust\n'
+    else
+        printf 'none\n'
+    fi
+}
+
+corpus_big_files() {
+    case $1 in
+        cpp) (cd "$ROOT" && find src -type f -name '*.cpp' -not -path '*/lexer_data/*' | LC_ALL=C sort) ;;
+        rust) (cd "$ROOT" && find crates -type f -name '*.rs' -not -path '*/target/*' | LC_ALL=C sort) ;;
+    esac
+}
+
+corpus_tree_files() {
+    case $1 in
+        cpp) (cd "$ROOT" && find src -type f \( -name '*.cpp' -o -name '*.h' \) -not -path '*/lexer_data/*' | LC_ALL=C sort) ;;
+        rust) (cd "$ROOT" && find crates -type f -name '*.rs' -not -path '*/target/*' | LC_ALL=C sort) ;;
+    esac
+}
+
+write_result() {
+    src=$1
+    dest=${2:-}
+    if [ -z "$dest" ]; then
+        dest=$(mktemp "${TMPDIR:-/tmp}/5ed-bench.XXXXXX") || return 1
+        if ! cat -- "$src" > "$dest"; then
+            rm -f -- "$dest"
+            return 1
+        fi
+    else
+        if [ -L "$dest" ]; then
+            echo "FAIL: refusing symlink result path $dest" >&2
+            return 1
+        fi
+        parent=$(dirname -- "$dest")
+        base=$(basename -- "$dest")
+        tmp=$(mktemp "$parent/.$base.XXXXXX") || return 1
+        if ! cat -- "$src" > "$tmp"; then
+            rm -f -- "$tmp"
+            return 1
+        fi
+        if ! mv -f -- "$tmp" "$dest"; then
+            rm -f -- "$tmp"
+            return 1
+        fi
+    fi
+    printf '%s\n' "$dest"
+}
+
 if [ "${1:-}" = "--compare" ]; then
     if [ "$#" -ne 3 ]; then
         echo "FAIL: usage scripts/bench.sh --compare <old-result-file> <new-result-file>"
@@ -9,15 +66,49 @@ if [ "${1:-}" = "--compare" ]; then
     exec python3 "$(dirname "$0")/bench-median.py" --compare "$2" "$3"
 fi
 
+if [ "${1:-}" = "--write-result" ]; then
+    if [ "$#" -lt 2 ] || [ "$#" -gt 3 ]; then
+        echo "FAIL: usage scripts/bench.sh --write-result <result-file> [output-file]"
+        exit 1
+    fi
+    if [ ! -f "$2" ]; then
+        echo "FAIL: result source $2 is not a regular file"
+        exit 1
+    fi
+    dest=$(write_result "$2" "${3:-}") || exit 1
+    printf '%s\n' "$dest"
+    exit 0
+fi
+
+if [ "${1:-}" = "--check-corpus" ]; then
+    if [ "$#" -ne 1 ]; then
+        echo "FAIL: usage scripts/bench.sh --check-corpus"
+        exit 1
+    fi
+    kind=$(corpus_kind)
+    if [ "$kind" = none ]; then
+        echo "FAIL: missing benchmark corpus (neither src/*.cpp nor crates/**/*.rs)"
+        exit 1
+    fi
+    files=$(corpus_big_files "$kind")
+    count=$(printf '%s\n' "$files" | grep -c . || true)
+    if [ "$count" -eq 0 ]; then
+        echo "FAIL: missing benchmark corpus"
+        exit 1
+    fi
+    printf 'PASS: benchmark corpus %s (%s files)\n' "$kind" "$count"
+    exit 0
+fi
+
 if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then
     echo "FAIL: usage scripts/bench.sh <build-dir> [result-file]"
+    echo "       scripts/bench.sh --compare <old-result-file> <new-result-file>"
+    echo "       scripts/bench.sh --write-result <result-file> [output-file]"
+    echo "       scripts/bench.sh --check-corpus"
     exit 1
 fi
 BUILD=$(cd -- "$1" && pwd)
-RESULT=${2:-${TMPDIR:-/tmp}/5ed-bench.txt}
-SELF=$(cd -- "$(dirname -- "$0")" && pwd)/$(basename -- "$0")
-ROOT=$(cd -- "$(dirname -- "$SELF")/.." && pwd)
-ROOT=${FIVEED_BENCH_ROOT:-$ROOT}
+RESULT_ARG=${2:-}
 SCENES=${FIVEED_BENCH_SCENES:-"startup open_large scroll reload search lister type undo idle_files code_tree agent_output git_panel"}
 
 for tool in sway swaymsg; do
@@ -26,12 +117,31 @@ for tool in sway swaymsg; do
         exit 77
     fi
 done
-for exe in 5ed wl_keys; do
-    if [ ! -x "$BUILD/$exe" ]; then
-        echo "FAIL: $BUILD/$exe is not built (cmake --build <dir> --target build-tests)"
-        exit 1
+EXE=
+for exe in 5ed-rs 5ed; do
+    if [ -x "$BUILD/$exe" ]; then
+        EXE=$BUILD/$exe
+        break
     fi
 done
+if [ -z "$EXE" ]; then
+    echo "FAIL: $BUILD has neither 5ed-rs nor 5ed built"
+    exit 1
+fi
+KEYS=${WL_KEYS:-}
+if [ -z "$KEYS" ]; then
+    for cand in "$BUILD/wl_keys" "$ROOT/build/wl_keys"; do
+        if [ -x "$cand" ]; then
+            KEYS=$cand
+            break
+        fi
+    done
+fi
+if [ -z "$KEYS" ] || [ ! -x "$KEYS" ]; then
+    echo "FAIL: wl_keys is not built (cmake --build build --target wl_keys, or set WL_KEYS=...)"
+    exit 1
+fi
+KEYS=$(cd -- "$(dirname -- "$KEYS")" && pwd)/$(basename -- "$KEYS")
 
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/5ed-bench.XXXXXX")
 chmod 700 "$WORK"
@@ -84,7 +194,6 @@ done
 now_ms() { echo $(( $(date +%s%N) / 1000000 )); }
 now_us() { echo $(( $(date +%s%N) / 1000 )); }
 mark() { MARK_US=$(now_us); }
-KEYS=$BUILD/wl_keys
 
 emit() {
     printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" >> "$WORK/results.tsv" || fail "cannot record result"
@@ -138,7 +247,7 @@ start_5ed() {
     shift
     rm -f "$WORK/frames.tsv"
     LAUNCH_US=$(now_us)
-    (cd "$dir" && FIVEED_BENCH="$WORK/frames.tsv" exec "$BUILD/5ed" -w 800 600 "$@") > "$WORK/5ed.log" 2>&1 &
+    (cd "$dir" && FIVEED_BENCH="$WORK/frames.tsv" exec "$EXE" -w 800 600 "$@") > "$WORK/5ed.log" 2>&1 &
     pid=$!
 }
 
@@ -210,9 +319,11 @@ peak_rss_mb() {
 }
 
 make_big() {
-    [ -s "$ROOT/src/custom/5ed_helper.cpp" ] || fail "missing benchmark corpus" 
+    kind=$(corpus_kind)
+    [ "$kind" != none ] || fail "missing benchmark corpus"
+    sources=$(corpus_big_files "$kind")
+    [ -n "$sources" ] || fail "missing benchmark corpus"
     : > "$WORK/files/big.cpp"
-    sources=$(cd "$ROOT" && find src -name '*.cpp' -not -path '*/lexer_data/*' | sort)
     while [ "$(wc -l < "$WORK/files/big.cpp")" -lt 200000 ]; do
         for f in $sources; do
             cat "$ROOT/$f" >> "$WORK/files/big.cpp"
@@ -316,8 +427,11 @@ fi
 
 if want idle_files; then
     mkdir -p "$WORK/many"
+    kind=$(corpus_kind)
+    seed=$(corpus_big_files "$kind" | head -n 1)
+    [ -n "$seed" ] || fail "missing benchmark corpus"
     for i in $(seq 1 50); do
-        sed -n '1,200p' "$ROOT/src/custom/5ed_helper.cpp" > "$WORK/many/f$i.cpp"
+        sed -n '1,200p' "$ROOT/$seed" > "$WORK/many/f$i.cpp"
     done
     start_5ed "$WORK/many" f1.cpp f2.cpp f3.cpp f4.cpp f5.cpp f6.cpp f7.cpp f8.cpp f9.cpp f10.cpp f11.cpp f12.cpp f13.cpp f14.cpp f15.cpp f16.cpp f17.cpp f18.cpp f19.cpp f20.cpp f21.cpp f22.cpp f23.cpp f24.cpp f25.cpp f26.cpp f27.cpp f28.cpp f29.cpp f30.cpp f31.cpp f32.cpp f33.cpp f34.cpp f35.cpp f36.cpp f37.cpp f38.cpp f39.cpp f40.cpp f41.cpp f42.cpp f43.cpp f44.cpp f45.cpp f46.cpp f47.cpp f48.cpp f49.cpp f50.cpp
     settle_launch
@@ -334,9 +448,12 @@ fi
 
 if want code_tree; then
     mkdir -p "$WORK/tree"
+    kind=$(corpus_kind)
+    tree_files=$(corpus_tree_files "$kind")
+    [ -n "$tree_files" ] || fail "missing benchmark corpus"
     n=0
     for copy in 1 2 3; do
-        for f in $(cd "$ROOT" && find src -name '*.cpp' -o -name '*.h' | grep -v lexer_data); do
+        for f in $tree_files; do
             d="$WORK/tree/c$copy/$(dirname "$f")"
             mkdir -p "$d"
             cp "$ROOT/$f" "$d/"
@@ -431,8 +548,9 @@ if want git_panel; then
 fi
 
 [ -s "$WORK/results.tsv" ] || fail "no measurements"
-cat "$WORK/results.tsv" > "$RESULT" || fail "cannot write results"
+RESULT=$(write_result "$WORK/results.tsv" "$RESULT_ARG") || fail "cannot write results"
 echo
 printf '%-14s %-26s %12s  %s\n' scene metric value unit
 awk -F'\t' '{ printf "%-14s %-26s %12s  %s\n", $1, $2, $3, $4 }' "$RESULT"
+printf 'results -> %s\n' "$RESULT"
 exit 0

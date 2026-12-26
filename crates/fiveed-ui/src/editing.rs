@@ -5,6 +5,17 @@ use fiveed_syntax::Category;
 /// far shorter; longer ones keep interactive motion and indentation bounded.
 pub(super) const MAX_SCAN: usize = 1 << 16;
 
+pub(crate) fn push_indent_unit(cfg: &Config, out: &mut Vec<u8>) {
+    if cfg.flag("indent_with_tabs", false) {
+        out.push(b'\t');
+    } else {
+        out.extend(std::iter::repeat_n(
+            b' ',
+            cfg.number("indent_width").unwrap_or(4).clamp(1, 64) as usize,
+        ));
+    }
+}
+
 pub(super) fn leading(b: &Buffer, line: Range<usize>) -> usize {
     let stop = line.end.min(line.start.saturating_add(MAX_SCAN));
     let at = (line.start..stop).find(|&i| !matches!(b.byte(i), Some(b' ' | b'\t')));
@@ -41,7 +52,8 @@ fn boundary(b: &Buffer, mut pos: usize, right: bool, alpha: bool, camel: bool) -
     };
     let step = |i| if right { b.next(i) } else { b.prev(i) };
     let mut started = false;
-    while if right { pos < b.len() } else { pos > 0 } {
+    let mut scanned = 0usize;
+    while scanned < MAX_SCAN && if right { pos < b.len() } else { pos > 0 } {
         let to = step(pos);
         // A cursor left on a UTF-8 continuation byte after a reload has no
         // previous character boundary at `prev(pos) == pos`. Stop instead of
@@ -49,12 +61,15 @@ fn boundary(b: &Buffer, mut pos: usize, right: bool, alpha: bool, camel: bool) -
         if to == pos {
             break;
         }
-        let ch = b.byte(to.min(pos)).unwrap();
+        let Some(ch) = b.byte(to.min(pos)) else {
+            break;
+        };
         if started && (!included(ch) || (right && camel && ch.is_ascii_uppercase())) {
             break;
         }
         started |= included(ch);
         pos = to;
+        scanned += 1;
         if !right && camel && ch.is_ascii_uppercase() {
             break;
         }
@@ -165,10 +180,9 @@ impl File {
                 } else {
                     return;
                 };
-                self.doc
-                    .buffer
-                    .edit(&[edit], &mut self.views)
-                    .expect("comment range");
+                if self.doc.buffer.edit(&[edit], &mut self.views).is_err() {
+                    debug_assert!(false, "comment range is valid");
+                }
             }
             command::LineEdit::Clean { all_lines } => {
                 let mut edits = vec![];
@@ -186,10 +200,9 @@ impl File {
                         })
                     }
                 }
-                self.doc
-                    .buffer
-                    .edit(&edits, &mut self.views)
-                    .expect("disjoint lines");
+                if self.doc.buffer.edit(&edits, &mut self.views).is_err() {
+                    debug_assert!(false, "trailing-whitespace edits are disjoint");
+                }
             }
         }
     }
@@ -217,14 +230,7 @@ impl File {
                 let line = b.line(b.row(pos));
                 let prefix = b.slice(line.start..leading(b, line.clone()).min(pos));
                 let mut data = [b"{".as_slice(), nl, &prefix].concat();
-                if cfg.flag("indent_with_tabs", false) {
-                    data.push(b'\t')
-                } else {
-                    data.extend(std::iter::repeat_n(
-                        b' ',
-                        cfg.number("indent_width").unwrap_or(4).clamp(1, 64) as usize,
-                    ))
-                }
+                push_indent_unit(cfg, &mut data);
                 let cursor = pos + data.len();
                 data.extend_from_slice(nl);
                 data.extend_from_slice(&prefix);
@@ -236,7 +242,8 @@ impl File {
                 let range = self.views[p].selection().unwrap_or(pos..pos);
                 let a = b.start(b.row(range.start));
                 let z = b.line(b.row(range.end)).end;
-                self.doc
+                if self
+                    .doc
                     .buffer
                     .edit(
                         &[
@@ -251,7 +258,11 @@ impl File {
                         ],
                         &mut self.views,
                     )
-                    .expect("enclosing lines");
+                    .is_err()
+                {
+                    debug_assert!(false, "enclosing line delimiters are ordered");
+                    return;
+                }
                 self.views[p].cursor = pos + open.len() + nl.len()
             }
         }
@@ -527,6 +538,22 @@ mod tests {
             let _ = e.run(cmd);
             assert!(e.files[id].views[0].cursor <= e.files[id].doc.buffer.len());
         }
+    }
+
+    #[test]
+    fn giant_word_boundary_motion_is_capped() {
+        let mut e = code_editor(&vec![b'a'; 1 << 20]);
+        let id = e.panes[0].file;
+        e.files[id].views[0].cursor = 0;
+        let to = e.files[id].seek(
+            command::BoundarySeek {
+                kind: command::BoundaryKind::AlphaNumeric,
+                camel: false,
+                right: true,
+            },
+            0,
+        );
+        assert!(to <= MAX_SCAN);
     }
 
     #[test]

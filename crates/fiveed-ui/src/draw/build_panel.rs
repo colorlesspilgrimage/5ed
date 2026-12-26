@@ -27,15 +27,9 @@ pub(super) fn draw(
     screen: Rect,
     palette: &Palette,
 ) {
-    let back = palette.back;
-    let bar = palette.bar;
-    let ink = palette.ink;
-    let pop = palette.pop;
-    let accent = palette.accent;
     if ctx.build.visible
         && let Some(id) = ctx.build.output
     {
-        let file = &ctx.files[id];
         let top = footer - build_height;
         r.clip = Rect::new(0, top, w, build_height);
         let deck = ctx.theme.number("style_workspace_chrome") == Some(2);
@@ -49,60 +43,89 @@ pub(super) fn draw(
                 (w - 2 * metrics::WINDOW_PAD).max(0),
                 (build_height - metrics::WINDOW_PAD).max(0),
             );
-            if card.w < 40 || card.h < VERDICT_H {
-                r.clip = screen;
-                return;
-            }
-            let rad = metrics::PANE_RADIUS.min(card.w.min(card.h) / 2).max(0);
-            r.clip = card.intersect(screen);
-            r.rect(card, palette.panel);
-            let iw = (card.w - 2).max(0);
-            let ih = (card.h - 2).max(0);
-            let inner = Rect::new(card.x + 1, card.y + 1, iw, ih);
-            r.clip = inner.intersect(screen);
-            draw_verdict(ctx, r, card, palette);
-            draw_output(ctx, r, id, card, palette);
-            r.clip = screen;
-            for &(sx, sy) in &[(1, 1), (-1, 1), (1, -1), (-1, -1)] {
-                round_corner(r, card, rad, sx, sy, palette);
-            }
-            // Straight edges of the hairline between the rounded corners.
-            let edge = palette.margin;
-            let span_w = card.w - 2 * rad;
-            let span_h = card.h - 2 * rad;
-            if span_w > 0 {
-                r.rect(Rect::new(card.x + rad, card.y, span_w, 1), edge);
-                let bottom = Rect::new(card.x + rad, card.y + card.h - 1, span_w, 1);
-                r.rect(bottom, edge);
-            }
-            if span_h > 0 {
-                r.rect(Rect::new(card.x, card.y + rad, 1, span_h), edge);
-                let right = Rect::new(card.x + card.w - 1, card.y + rad, 1, span_h);
-                r.rect(right, edge);
-            }
+            draw_deck_card(ctx, r, id, card, screen, palette);
         } else {
-            let b = &file.doc.buffer;
-            r.rect(r.clip, back);
-            r.rect(Rect::new(0, top, w, metrics::BUILD_BAR_H), bar);
-            let color = match ctx.build.status.as_str() {
-                "PASSED" => pop,
-                "RUNNING" => accent,
-                _ => 0xffff7c78,
-            };
-            let status = clean_limited(&ctx.build.status, 512);
-            let status = format!("{}    {status}", file.label);
-            let text_y = top + metrics::STATUS_TEXT_Y;
-            r.text(metrics::BUILD_PAD_X, text_y, &status, color, true);
-            let rows = ((build_height - metrics::BUILD_BODY_Y) / r.height).max(1) as usize;
-            let end =
-                b.line_count() - usize::from(b.byte(b.len().saturating_sub(1)) == Some(b'\n'));
-            for (i, row) in (end.saturating_sub(rows)..end).enumerate() {
-                let text = display_line(b, row);
-                let y = top + metrics::BUILD_BODY_Y + i as i32 * r.height;
-                r.text(metrics::BUILD_PAD_X, y, &text, ink, false);
-            }
+            draw_plain_panel(ctx, r, id, w, top, build_height, palette);
         }
         r.clip = screen;
+    }
+}
+
+/// The deck build panel: a rounded card floating on the ground.
+fn draw_deck_card(
+    ctx: &ViewContext,
+    r: &mut Renderer,
+    id: FileId,
+    card: Rect,
+    screen: Rect,
+    palette: &Palette,
+) {
+    if card.w < 40 || card.h < VERDICT_H {
+        return;
+    }
+    let rad = metrics::PANE_RADIUS.min(card.w.min(card.h) / 2).max(0);
+    r.clip = card.intersect(screen);
+    r.rect(card, palette.panel);
+    let iw = (card.w - 2).max(0);
+    let ih = (card.h - 2).max(0);
+    let inner = Rect::new(card.x + 1, card.y + 1, iw, ih);
+    r.clip = inner.intersect(screen);
+    draw_verdict(ctx, r, card, palette);
+    draw_output(ctx, r, id, card, palette);
+    r.clip = screen;
+    for &(sx, sy) in &[(1, 1), (-1, 1), (1, -1), (-1, -1)] {
+        round_corner(r, card, rad, sx, sy, palette);
+    }
+    // Straight edges of the hairline between the rounded corners.
+    let edge = palette.margin;
+    let span_w = card.w - 2 * rad;
+    let span_h = card.h - 2 * rad;
+    if span_w > 0 {
+        r.rect(Rect::new(card.x + rad, card.y, span_w, 1), edge);
+        let bottom = Rect::new(card.x + rad, card.y + card.h - 1, span_w, 1);
+        r.rect(bottom, edge);
+    }
+    if span_h > 0 {
+        r.rect(Rect::new(card.x, card.y + rad, 1, span_h), edge);
+        let right = Rect::new(card.x + card.w - 1, card.y + rad, 1, span_h);
+        r.rect(right, edge);
+    }
+}
+
+/// The plain (non-deck) build panel: a status strip over the latest output rows.
+fn draw_plain_panel(
+    ctx: &ViewContext,
+    r: &mut Renderer,
+    id: FileId,
+    w: i32,
+    top: i32,
+    build_height: i32,
+    palette: &Palette,
+) {
+    let back = palette.back;
+    let bar = palette.bar;
+    let ink = palette.ink;
+    let pop = palette.pop;
+    let accent = palette.accent;
+    let file = &ctx.files[id];
+    let b = &file.doc.buffer;
+    r.rect(r.clip, back);
+    r.rect(Rect::new(0, top, w, metrics::BUILD_BAR_H), bar);
+    let color = match ctx.build.status.as_str() {
+        "PASSED" => pop,
+        "RUNNING" => accent,
+        _ => 0xffff7c78,
+    };
+    let status = clean_limited(&ctx.build.status, 512);
+    let status = format!("{}    {status}", file.label);
+    let text_y = top + metrics::STATUS_TEXT_Y;
+    r.text(metrics::BUILD_PAD_X, text_y, &status, color, true);
+    let rows = ((build_height - metrics::BUILD_BODY_Y) / r.height).max(1) as usize;
+    let end = b.line_count() - usize::from(b.byte(b.len().saturating_sub(1)) == Some(b'\n'));
+    for (i, row) in (end.saturating_sub(rows)..end).enumerate() {
+        let text = display_line(b, row);
+        let y = top + metrics::BUILD_BODY_Y + i as i32 * r.height;
+        r.text(metrics::BUILD_PAD_X, y, &text, ink, false);
     }
 }
 
@@ -114,16 +137,10 @@ fn draw_verdict(ctx: &ViewContext, r: &mut Renderer, card: Rect, palette: &Palet
     let verdict = Rect::new(card.x, card.y, card.w, VERDICT_H);
     r.rect(verdict, chrome::alpha(color, 0.05));
     let line = r.ui_height();
-    let pill_h = 28.max(line + 8);
+    let label = verdict_label(mood);
+    let (_, pill_h) = chrome::mood_pill_size(r, label, mood, false);
     let pill_y = card.y + (VERDICT_H - pill_h) / 2;
-    let pill_w = chrome::mood_pill(
-        r,
-        card.x + VERDICT_PAD_X,
-        pill_y,
-        verdict_label(mood),
-        mood,
-        false,
-    );
+    let pill_w = chrome::mood_pill(r, card.x + VERDICT_PAD_X, pill_y, label, mood, false);
     let ty = card.y + (VERDICT_H - line) / 2;
     let (errors, warnings) = ctx.build_counts();
     let counts = counts_text(errors, warnings, None);
@@ -244,6 +261,12 @@ fn draw_line(
 
 /// Rasterise one rounded corner of the build card: trim the outside with the
 /// ground and stroke the 1 px hairline ring, leaving the interior untouched.
+///
+/// Left distinct from `chrome::boxed`/`round_rect` (dedup #5): those paint an
+/// anti-aliased signed-distance border/fill through the renderer shader, while
+/// this card mask and ring are crisp integer pixels painted after the panel
+/// content. Replacing it would change corner pixels and paint order, so keep
+/// this until screenshot comparison can verify equivalence.
 fn round_corner(r: &mut Renderer, rect: Rect, rad: i32, sx: i32, sy: i32, palette: &Palette) {
     let radf = rad as f32;
     let inner = radf - 1.0;

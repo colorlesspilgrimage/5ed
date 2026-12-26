@@ -70,7 +70,6 @@ pub struct Emulator {
     pub(crate) last_printed: u32,
     pub(crate) reply: Vec<u8>,
     pub(crate) title: String,
-    pub(crate) generation: u64,
     /// Remaining cell-work for the current `process` call.
     pub(crate) work: u64,
     /// Set when `work` ran out; the parser stops and drops the rest.
@@ -90,7 +89,6 @@ impl Emulator {
             alt: blank_rows(cols, rows),
             tabs: vec![false; cols as usize],
             sb_max: scrollback,
-            generation: 1,
             work: WORK_BASE,
             ..Self::default()
         };
@@ -114,22 +112,12 @@ impl Emulator {
     pub fn alternate_screen(&self) -> bool {
         self.using_alt
     }
-    pub fn bracketed_paste(&self) -> bool {
-        self.bracketed_paste
-    }
-    pub fn focus_events(&self) -> bool {
-        self.focus_events
-    }
     /// 0, 1000 (buttons), 1002 (drag) or 1003 (all motion).
     pub fn mouse_mode(&self) -> i32 {
         self.mouse_mode
     }
     pub fn title(&self) -> &str {
         &self.title
-    }
-    /// Changes whenever the screen may have changed.
-    pub fn generation(&self) -> u64 {
-        self.generation
     }
     /// Take the pending replies for the program.
     pub fn take_reply(&mut self) -> Vec<u8> {
@@ -293,9 +281,6 @@ impl Emulator {
         if self.exhausted {
             self.abandon_input();
             self.exhausted = false;
-        }
-        if !bytes.is_empty() {
-            self.generation += 1
         }
     }
 

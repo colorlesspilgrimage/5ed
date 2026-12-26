@@ -19,7 +19,7 @@ use std::{
         net::UnixStream,
         process::CommandExt,
     },
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{
         Arc, Mutex,
@@ -30,6 +30,46 @@ use std::{
 };
 
 type FilterOverrides = Arc<Vec<(OsString, OsString)>>;
+
+/// Typed failure causes from the Git process runner. These are embedded in the
+/// returned `io::Error` so callers can match the cause without comparing
+/// human-readable messages.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GitError {
+    /// The user cancelled the running command.
+    Cancelled,
+    /// The command exceeded its time limit.
+    TimedOut,
+    /// The command exceeded its stdout or stderr byte limit.
+    OutputLimit,
+}
+impl GitError {
+    fn into_io(self) -> io::Error {
+        match self {
+            Self::TimedOut => io::Error::new(io::ErrorKind::TimedOut, self),
+            Self::Cancelled | Self::OutputLimit => io::Error::other(self),
+        }
+    }
+    /// Recover the typed Git failure cause from an `io::Error`, if it has one.
+    pub fn from_io(error: &io::Error) -> Option<Self> {
+        error.get_ref()?.downcast_ref::<Self>().copied()
+    }
+}
+impl std::fmt::Display for GitError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Cancelled => "Cancelled",
+            Self::TimedOut => "Git timed out",
+            Self::OutputLimit => "Git output exceeds limit",
+        })
+    }
+}
+impl std::error::Error for GitError {}
+
+/// Whether `error` came from cancelling a Git command.
+pub fn is_cancelled(error: &io::Error) -> bool {
+    GitError::from_io(error) == Some(GitError::Cancelled)
+}
 
 pub(crate) struct Runner {
     pub cancel: Arc<AtomicBool>,
@@ -48,25 +88,74 @@ pub struct Running {
     /// Escape may stop it (network commands only).
     pub cancellable: bool,
 }
-pub(crate) const CANCELLED: &str = "Cancelled";
 /// Network writes, which may hang on a remote and are safe to stop.
 pub(crate) fn cancellable(name: &str) -> bool {
     matches!(name, "fetch" | "pull" | "push")
 }
-pub(crate) struct Output {
+/// Captured output and exit status of a bounded Git command.
+#[derive(Debug)]
+pub struct Output {
     pub bytes: Vec<u8>,
     pub status: i32,
     pub error: String,
 }
-struct Guard(Child, bool);
+/// How long a killed process group gets to exit after SIGTERM before SIGKILL.
+const TERM_GRACE: Duration = Duration::from_millis(100);
+
+/// Owns a child in its own process group and guarantees that the whole group
+/// is terminated and the child reaped if the runner returns early.
+struct Guard {
+    child: Child,
+    finished: bool,
+}
+impl Guard {
+    fn new(child: Child) -> Self {
+        Self {
+            child,
+            finished: false,
+        }
+    }
+    fn kill_group(&self) {
+        if let Some(pid) = Pid::from_raw(self.child.id() as i32) {
+            let _ = kill_process_group(pid, Signal::KILL);
+        }
+    }
+    /// SIGTERM the group, wait up to `grace` for the leader, then SIGKILL the
+    /// whole group and reap the leader.
+    fn terminate(&mut self, grace: Duration) {
+        if self.finished {
+            return;
+        }
+        let group = Pid::from_raw(self.child.id() as i32);
+        if let Some(pid) = group {
+            let _ = kill_process_group(pid, Signal::TERM);
+        }
+        if !grace.is_zero() {
+            let deadline = Instant::now() + grace;
+            loop {
+                match self.child.try_wait() {
+                    Ok(Some(_)) => break,
+                    Ok(None) if Instant::now() < deadline => {
+                        thread::sleep(Duration::from_millis(5));
+                    }
+                    _ => break,
+                }
+            }
+        }
+        // Kill any process-group member left behind, even if the leader exited
+        // during the grace period.
+        if let Some(pid) = group {
+            let _ = kill_process_group(pid, Signal::KILL);
+        }
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        self.finished = true;
+    }
+}
 impl Drop for Guard {
     fn drop(&mut self) {
-        if !self.1 {
-            if let Some(pid) = Pid::from_raw(self.0.id() as i32) {
-                let _ = kill_process_group(pid, Signal::KILL);
-            }
-            let _ = self.0.kill();
-            let _ = self.0.wait();
+        if !self.finished {
+            self.terminate(TERM_GRACE);
         }
     }
 }
@@ -83,8 +172,8 @@ fn drain(
         match stream.read(buf) {
             Ok(0) => return Ok(false),
             Ok(n) => {
-                if bytes.len() + n > limit {
-                    return Err(io::Error::other("Git output exceeds limit"));
+                if n > limit.saturating_sub(bytes.len()) {
+                    return Err(GitError::OutputLimit.into_io());
                 }
                 bytes.extend_from_slice(&buf[..n]);
             }
@@ -117,13 +206,20 @@ pub(crate) fn flatpak_env(name: &OsStr, value: &OsStr) -> OsString {
     arg
 }
 
+/// Flatpak host execution is opt-in: enabled only inside Flatpak and only when
+/// `FIVEED_HOST_COMMANDS=1`. Matching the project and terminal agents keeps a
+/// sandboxed Flatpak build from silently escaping to the host by default.
+pub(crate) fn host_mode(flag: Option<&OsStr>, flatpak_id: bool, flatpak_info: bool) -> bool {
+    flag == Some(OsStr::new("1")) && (flatpak_id || flatpak_info)
+}
+
 fn git_command(
     dir: &Path,
     vars: &[(OsString, OsString)],
-    flatpak: bool,
+    host: bool,
     args: &[OsString],
 ) -> Command {
-    let mut cmd = if flatpak {
+    let mut cmd = if host {
         // The host command does not inherit this process's environment,
         // so every variable travels as an `--env=` argument.
         let mut c = Command::new("flatpak-spawn");
@@ -218,6 +314,196 @@ fn filter_names(output: &[u8]) -> Vec<OsString> {
     names
 }
 
+struct Exec<'a> {
+    input: Option<&'a [u8]>,
+    timeout: Duration,
+    limit: usize,
+    stoppable: bool,
+    write: bool,
+    cancel: Option<&'a AtomicBool>,
+    wake: Option<&'a UnixStream>,
+}
+
+/// Run an explicit command with bounded stdout/stderr and a timeout. The
+/// command runs in its own process group; on timeout, output overflow, read
+/// failure or drop, SIGTERM/SIGKILL the whole group and reap the child. Pipes
+/// are non-blocking and drained by the poll loop, so no reader thread can leak.
+pub fn run_bounded(cmd: Command, timeout: Duration, limit: usize) -> io::Result<Output> {
+    run_exec(
+        cmd,
+        Exec {
+            input: None,
+            timeout,
+            limit,
+            stoppable: false,
+            write: false,
+            cancel: None,
+            wake: None,
+        },
+    )
+}
+
+fn run_exec(mut cmd: Command, opts: Exec<'_>) -> io::Result<Output> {
+    cmd.process_group(0)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if let Some(data) = opts.input {
+        let mut file = tempfile::tempfile()?;
+        file.write_all(data)?;
+        file.rewind()?;
+        cmd.stdin(file);
+    } else {
+        cmd.stdin(Stdio::null());
+    }
+    let mut guard = Guard::new(cmd.spawn()?);
+    let mut stdout = guard
+        .child
+        .stdout
+        .take()
+        .ok_or_else(|| io::Error::other("Missing command stdout pipe"))?;
+    let mut stderr = guard
+        .child
+        .stderr
+        .take()
+        .ok_or_else(|| io::Error::other("Missing command stderr pipe"))?;
+    // The standard library opens Command pipe ends with close-on-exec, so
+    // children do not inherit the parent's read handles.
+    fcntl_setfl(&stdout, OFlags::NONBLOCK)?;
+    fcntl_setfl(&stderr, OFlags::NONBLOCK)?;
+    let mut bytes = vec![];
+    let mut error = vec![];
+    let mut buf = [0; 16384];
+    let deadline = Instant::now() + opts.timeout;
+    let mut grace: Option<Instant> = None;
+    let mut out_open = true;
+    let mut err_open = true;
+    let mut wake_open = opts.wake.is_some();
+    loop {
+        match drain(&mut stdout, &mut bytes, opts.limit, &mut buf) {
+            Ok(open) => out_open &= open,
+            Err(e) => {
+                guard.terminate(Duration::ZERO);
+                return Err(e);
+            }
+        }
+        match drain(&mut stderr, &mut error, 1 << 20, &mut buf) {
+            Ok(open) => err_open &= open,
+            Err(e) => {
+                guard.terminate(Duration::ZERO);
+                return Err(e);
+            }
+        }
+        let status = match guard.child.try_wait() {
+            Ok(status) => status,
+            Err(e) => {
+                guard.terminate(Duration::ZERO);
+                return Err(e);
+            }
+        };
+        if let Some(status) = status {
+            let stopping = grace.is_some();
+            if out_open {
+                match drain(&mut stdout, &mut bytes, opts.limit, &mut buf) {
+                    Ok(open) => out_open = open,
+                    Err(e) => {
+                        guard.kill_group();
+                        guard.finished = true;
+                        return Err(e);
+                    }
+                }
+            }
+            if err_open {
+                match drain(&mut stderr, &mut error, 1 << 20, &mut buf) {
+                    Ok(open) => err_open = open,
+                    Err(e) => {
+                        guard.kill_group();
+                        guard.finished = true;
+                        return Err(e);
+                    }
+                }
+            }
+            if stopping || out_open || err_open {
+                // Cancellation was requested, or a grandchild inherited the
+                // pipes and kept them open after the direct child exited. Do
+                // not wait for EOF; kill the remaining group instead.
+                guard.kill_group();
+            }
+            guard.finished = true;
+            if stopping {
+                return Err(GitError::Cancelled.into_io());
+            }
+            return Ok(Output {
+                bytes,
+                status: status.code().unwrap_or(-1),
+                error: String::from_utf8_lossy(&error).trim().to_owned(),
+            });
+        }
+        let now = Instant::now();
+        if now >= deadline {
+            guard.terminate(TERM_GRACE);
+            return Err(GitError::TimedOut.into_io());
+        }
+        if opts.stoppable && opts.cancel.is_some_and(|c| c.load(Ordering::Acquire)) {
+            if !opts.write {
+                guard.terminate(Duration::ZERO);
+                return Err(GitError::Cancelled.into_io());
+            }
+            match grace {
+                None => {
+                    if let Some(pid) = Pid::from_raw(guard.child.id() as i32) {
+                        let _ = kill_process_group(pid, Signal::TERM);
+                    }
+                    grace = Some(now + Duration::from_secs(3));
+                }
+                // The guard kills what is left.
+                Some(t) if now >= t => {
+                    guard.terminate(Duration::ZERO);
+                    return Err(GitError::Cancelled.into_io());
+                }
+                Some(_) => (),
+            }
+        }
+        let mut until = deadline;
+        if let Some(t) = grace
+            && t < until
+        {
+            until = t;
+        }
+        // Wake immediately on output, EOF or cancellation; the short cap
+        // still notices a child that exits while a grandchild holds its
+        // pipes open.
+        let wait = until
+            .saturating_duration_since(now)
+            .min(Duration::from_millis(20));
+        let ts: Timespec = Timespec::try_from(wait).map_err(io::Error::other)?;
+        let mut fds = Vec::with_capacity(3);
+        if out_open {
+            fds.push(PollFd::new(&stdout, PollFlags::IN));
+        }
+        if err_open {
+            fds.push(PollFd::new(&stderr, PollFlags::IN));
+        }
+        if wake_open && let Some(wake) = opts.wake {
+            fds.push(PollFd::new(wake, PollFlags::IN));
+        }
+        if fds.is_empty() {
+            thread::sleep(wait);
+        } else {
+            match poll(&mut fds, Some(&ts)) {
+                Ok(_) => (),
+                Err(Errno::INTR) => (),
+                Err(e) => {
+                    guard.terminate(Duration::ZERO);
+                    return Err(e.into());
+                }
+            }
+        }
+        if wake_open && let Some(wake) = opts.wake {
+            wake_open = drain_wake(wake);
+        }
+    }
+}
+
 impl Runner {
     pub(crate) fn new(
         cancel: Arc<AtomicBool>,
@@ -245,15 +531,18 @@ impl Runner {
 
     /// Config environment overrides for every filter driver configured in
     /// the repository's local or per-worktree config (including the files
-    /// they include). Read-only commands must not run repository-configured
+    /// they include) and in initialized submodules' local or per-worktree
+    /// configs. Read-only commands must not run repository-configured
     /// clean/smudge/process commands: a hostile `.gitattributes` plus
     /// `.git/config` otherwise executes them during `status` or `diff`,
-    /// merely by opening the panel. Explicit writes keep the repository's
-    /// filters (documented residual).
+    /// merely by opening the panel. Environment config entries are inherited
+    /// by git processes git itself spawns inside submodules. Explicit writes
+    /// keep the repository's filters (documented residual). The cache lives
+    /// only for this `Runner` (one task).
     fn filter_vars(
         &self,
         dir: &Path,
-        flatpak: bool,
+        host: bool,
         vars: &[(OsString, OsString)],
     ) -> io::Result<FilterOverrides> {
         if let Ok(cache) = self.filters.lock()
@@ -273,16 +562,16 @@ impl Runner {
         .into_iter()
         .map(OsString::from)
         .collect();
-        let cmd = git_command(dir, vars, flatpak, &query);
-        let out = self.exec(cmd, None, Duration::from_secs(5), 1 << 20, true, false)?;
-        let names = if out.status == 0 {
-            filter_names(&out.bytes)
-        } else {
-            // Exit 1 means no matching keys; other failures (for example not
-            // a repository or a config Git itself cannot parse) leave the
-            // main command to fail without running any filter either.
-            vec![]
-        };
+        let mut names = self.local_filter_names(dir, host, vars, &query)?;
+        for sub_dir in self.initialized_submodules(dir, host, vars) {
+            if let Ok(sub_names) = self.local_filter_names(&sub_dir, host, vars, &query) {
+                for name in sub_names {
+                    if !names.iter().any(|n| n.as_bytes() == name.as_bytes()) {
+                        names.push(name);
+                    }
+                }
+            }
+        }
         let overrides = Arc::new(filter_env(&names));
         if let Ok(mut cache) = self.filters.lock() {
             cache.insert(dir.to_owned(), overrides.clone());
@@ -290,109 +579,99 @@ impl Runner {
         Ok(overrides)
     }
 
+    fn local_filter_names(
+        &self,
+        dir: &Path,
+        host: bool,
+        vars: &[(OsString, OsString)],
+        query: &[OsString],
+    ) -> io::Result<Vec<OsString>> {
+        let cmd = git_command(dir, vars, host, query);
+        let out = self.exec(cmd, None, Duration::from_secs(5), 1 << 20, true, false)?;
+        // Exit 1 means no matching keys; other failures (for example not
+        // a repository or a config Git itself cannot parse) leave the
+        // main command to fail without running any filter either.
+        Ok(if out.status == 0 {
+            filter_names(&out.bytes)
+        } else {
+            vec![]
+        })
+    }
+
+    /// Initialized submodule working directories listed in `.gitmodules`,
+    /// without invoking git subcommands that could touch submodule filters.
+    fn initialized_submodules(
+        &self,
+        dir: &Path,
+        host: bool,
+        vars: &[(OsString, OsString)],
+    ) -> Vec<PathBuf> {
+        const MAX_SUBMODULES: usize = 64;
+        let query: Vec<OsString> = [
+            "config",
+            "--file",
+            ".gitmodules",
+            "--no-includes",
+            "--null",
+            "--get-regexp",
+            "^submodule\\..*\\.path$",
+        ]
+        .into_iter()
+        .map(OsString::from)
+        .collect();
+        let cmd = git_command(dir, vars, host, &query);
+        let Ok(out) = self.exec(cmd, None, Duration::from_secs(5), 1 << 20, true, false) else {
+            return vec![];
+        };
+        if out.status != 0 {
+            return vec![];
+        }
+        let mut dirs = Vec::new();
+        for record in out.bytes.split(|&b| b == 0) {
+            if dirs.len() >= MAX_SUBMODULES {
+                break;
+            }
+            let Some(nl) = record.iter().position(|&b| b == b'\n') else {
+                continue;
+            };
+            let rel = Path::new(OsStr::from_bytes(&record[nl + 1..]));
+            // `.gitmodules` is untrusted: never leave the repository root.
+            if rel.as_os_str().is_empty()
+                || !rel
+                    .components()
+                    .all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
+            {
+                continue;
+            }
+            let sub_dir = dir.join(rel);
+            if sub_dir.is_dir() && sub_dir.join(".git").exists() {
+                dirs.push(sub_dir);
+            }
+        }
+        dirs
+    }
+
     fn exec(
         &self,
-        mut cmd: Command,
+        cmd: Command,
         input: Option<&[u8]>,
         timeout: Duration,
         limit: usize,
         stoppable: bool,
         write: bool,
     ) -> io::Result<Output> {
-        cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
-        if let Some(data) = input {
-            let mut file = tempfile::tempfile()?;
-            file.write_all(data)?;
-            file.rewind()?;
-            cmd.stdin(file);
-        } else {
-            cmd.stdin(Stdio::null());
-        }
-        let mut child = Guard(cmd.spawn()?, false);
-        let mut stdout = child.0.stdout.take().unwrap();
-        let mut stderr = child.0.stderr.take().unwrap();
-        fcntl_setfl(&stdout, OFlags::NONBLOCK)?;
-        fcntl_setfl(&stderr, OFlags::NONBLOCK)?;
-        let mut bytes = vec![];
-        let mut error = vec![];
-        let mut buf = [0; 16384];
-        let deadline = Instant::now() + timeout;
-        let mut grace: Option<Instant> = None;
-        let mut out_open = true;
-        let mut err_open = true;
-        let mut wake_open = self.wake.is_some();
-        loop {
-            out_open &= drain(&mut stdout, &mut bytes, limit, &mut buf)?;
-            err_open &= drain(&mut stderr, &mut error, 1 << 20, &mut buf)?;
-            if let Some(status) = child.0.try_wait()? {
-                child.1 = true;
-                if grace.is_some() {
-                    return Err(io::Error::other(CANCELLED));
-                }
-                let _ = drain(&mut stdout, &mut bytes, limit, &mut buf)?;
-                let _ = drain(&mut stderr, &mut error, 1 << 20, &mut buf)?;
-                return Ok(Output {
-                    bytes,
-                    status: status.code().unwrap_or(-1),
-                    error: String::from_utf8_lossy(&error).trim().to_owned(),
-                });
-            }
-            let now = Instant::now();
-            if now >= deadline {
-                return Err(io::Error::new(io::ErrorKind::TimedOut, "Git timed out"));
-            }
-            if stoppable && self.cancel.load(Ordering::Acquire) {
-                if !write {
-                    return Err(io::Error::other(CANCELLED));
-                }
-                match grace {
-                    None => {
-                        if let Some(pid) = Pid::from_raw(child.0.id() as i32) {
-                            let _ = kill_process_group(pid, Signal::TERM);
-                        }
-                        grace = Some(now + Duration::from_secs(3));
-                    }
-                    // The guard kills what is left.
-                    Some(t) if now >= t => return Err(io::Error::other(CANCELLED)),
-                    Some(_) => (),
-                }
-            }
-            let mut until = deadline;
-            if let Some(t) = grace
-                && t < until
-            {
-                until = t;
-            }
-            // Wake immediately on output, EOF or cancellation; the short cap
-            // still notices a child that exits while a grandchild holds its
-            // pipes open.
-            let wait = until
-                .saturating_duration_since(now)
-                .min(Duration::from_millis(20));
-            let ts: Timespec = Timespec::try_from(wait).map_err(io::Error::other)?;
-            let mut fds = Vec::with_capacity(3);
-            if out_open {
-                fds.push(PollFd::new(&stdout, PollFlags::IN));
-            }
-            if err_open {
-                fds.push(PollFd::new(&stderr, PollFlags::IN));
-            }
-            if wake_open && let Some(wake) = &self.wake {
-                fds.push(PollFd::new(&**wake, PollFlags::IN));
-            }
-            if fds.is_empty() {
-                thread::sleep(wait);
-            } else {
-                match poll(&mut fds, Some(&ts)) {
-                    Ok(_) => (),
-                    Err(Errno::INTR) => (),
-                    Err(e) => return Err(e.into()),
-                }
-            }
-            if wake_open && let Some(wake) = &self.wake {
-                wake_open = drain_wake(wake);
-            }
-        }
+        run_exec(
+            cmd,
+            Exec {
+                input,
+                timeout,
+                limit,
+                stoppable,
+                write,
+                cancel: Some(&self.cancel),
+                wake: self.wake.as_deref(),
+            },
+        )
     }
 
     pub fn run(
@@ -415,9 +694,12 @@ impl Runner {
         env: &[(&str, &OsStr)],
     ) -> io::Result<Output> {
         if self.cancel.load(Ordering::Acquire) {
-            return Err(io::Error::other(CANCELLED));
+            return Err(GitError::Cancelled.into_io());
         }
-        let name = args[0].to_str().unwrap_or_default();
+        let Some(first) = args.first() else {
+            return Err(io::Error::other("Missing Git command"));
+        };
+        let name = first.to_str().unwrap_or_default();
         let stoppable = !write || cancellable(name);
         if write && let Ok(mut running) = self.running.lock() {
             *running = Some(Running {
@@ -451,13 +733,28 @@ impl Runner {
             vars.push(("GIT_OPTIONAL_LOCKS".into(), "0".into()));
         }
         vars.extend(env.iter().map(|(k, v)| ((*k).into(), (*v).to_owned())));
-        let flatpak = Path::new("/.flatpak-info").exists()
-            && std::env::var_os("FIVEED_HOST_COMMANDS").as_deref() != Some("0".as_ref());
+        let host = host_mode(
+            std::env::var_os("FIVEED_HOST_COMMANDS").as_deref(),
+            std::env::var_os("FLATPAK_ID").is_some(),
+            Path::new("/.flatpak-info").exists(),
+        );
         if !write {
-            let overrides = self.filter_vars(dir, flatpak, &vars)?;
+            let overrides = self.filter_vars(dir, host, &vars)?;
             vars.extend(overrides.iter().cloned());
         }
-        let cmd = git_command(dir, &vars, flatpak, args);
+        let cmd = if write {
+            git_command(dir, &vars, host, args)
+        } else {
+            // `-c` values are exported in GIT_CONFIG_PARAMETERS and inherited
+            // by inner `git diff` processes spawned for submodule gitlinks;
+            // `short` prevents those from running submodule external diff
+            // drivers or textconv commands.
+            let mut read_args = Vec::with_capacity(args.len() + 2);
+            read_args.push(OsString::from("-c"));
+            read_args.push(OsString::from("diff.submodule=short"));
+            read_args.extend_from_slice(args);
+            git_command(dir, &vars, host, &read_args)
+        };
         self.exec(
             cmd,
             input,
@@ -471,13 +768,14 @@ impl Runner {
 
 #[cfg(test)]
 mod tests {
-    use super::{Runner, flatpak_env};
+    use super::{GitError, Runner, flatpak_env, host_mode, is_cancelled, run_bounded};
     use std::{
         ffi::{OsStr, OsString},
         fs,
         path::{Path, PathBuf},
         process::Command,
         sync::{Arc, Mutex, atomic::AtomicBool},
+        time::{Duration, Instant},
     };
 
     #[test]
@@ -671,5 +969,121 @@ mod tests {
         assert_eq!(out.status, 0, "{}", out.error);
         assert!(String::from_utf8_lossy(&out.bytes).contains("+two"));
         assert!(!marker.exists());
+    }
+
+    fn gone(pid: u32) -> bool {
+        match fs::read_to_string(format!("/proc/{pid}/stat")) {
+            Err(_) => true,
+            Ok(stat) => stat
+                .rsplit(')')
+                .next()
+                .is_some_and(|rest| rest.trim_start().starts_with('Z')),
+        }
+    }
+
+    fn wait_gone(pid: u32) -> bool {
+        let start = Instant::now();
+        while !gone(pid) {
+            if start.elapsed() > Duration::from_millis(1500) {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        true
+    }
+
+    #[test]
+    fn git_errors_are_typed_with_stable_messages() {
+        let cancelled = GitError::Cancelled.into_io();
+        assert!(is_cancelled(&cancelled));
+        assert_eq!(GitError::from_io(&cancelled), Some(GitError::Cancelled));
+        assert_eq!(cancelled.to_string(), "Cancelled");
+
+        let timeout = GitError::TimedOut.into_io();
+        assert_eq!(GitError::from_io(&timeout), Some(GitError::TimedOut));
+        assert_eq!(timeout.kind(), std::io::ErrorKind::TimedOut);
+        assert_eq!(timeout.to_string(), "Git timed out");
+        assert!(!is_cancelled(&timeout));
+
+        let limit = GitError::OutputLimit.into_io();
+        assert_eq!(GitError::from_io(&limit), Some(GitError::OutputLimit));
+        assert_eq!(limit.to_string(), "Git output exceeds limit");
+        assert!(!is_cancelled(&limit));
+
+        let other = std::io::Error::other("something else");
+        assert_eq!(GitError::from_io(&other), None);
+        assert!(!is_cancelled(&other));
+    }
+
+    #[test]
+    fn cancelled_runner_returns_a_typed_cancellation() {
+        let d = repo();
+        let cancel = Arc::new(AtomicBool::new(true));
+        let runner = Runner::new(cancel, Arc::new(Mutex::new(None))).0;
+        let args: Vec<OsString> = vec!["status".into()];
+        let err = runner.run(d.path(), &args, None, false).unwrap_err();
+        assert!(is_cancelled(&err));
+        assert_eq!(err.to_string(), "Cancelled");
+    }
+
+    #[test]
+    fn empty_command_args_are_rejected_without_panicking() {
+        let runner = runner();
+        let args: Vec<OsString> = vec![];
+        let err = runner.run(Path::new("."), &args, None, false).unwrap_err();
+        assert!(err.to_string().contains("Missing Git command"));
+    }
+
+    #[test]
+    fn flatpak_host_mode_defaults_off_and_requires_explicit_one() {
+        assert!(!host_mode(None, false, false));
+        assert!(!host_mode(None, true, false));
+        assert!(!host_mode(None, false, true));
+        assert!(!host_mode(Some(OsStr::new("0")), true, true));
+        assert!(!host_mode(Some(OsStr::new("")), true, true));
+        assert!(!host_mode(Some(OsStr::new("yes")), true, true));
+        assert!(!host_mode(Some(OsStr::new("1")), false, false));
+        assert!(host_mode(Some(OsStr::new("1")), true, false));
+        assert!(host_mode(Some(OsStr::new("1")), false, true));
+    }
+
+    #[test]
+    fn bounded_runner_times_out_and_kills_the_whole_group() {
+        let d = tempfile::tempdir().unwrap();
+        let pid_file = d.path().join("grandchild.pid");
+        let mut cmd = Command::new("/bin/sh");
+        cmd.args([
+            "-c",
+            &format!("sleep 30 & echo $! > '{}'; wait", pid_file.display()),
+        ]);
+        let started = Instant::now();
+        let err = run_bounded(cmd, Duration::from_millis(150), 1 << 20).unwrap_err();
+        assert_eq!(GitError::from_io(&err), Some(GitError::TimedOut));
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "timeout took {:?}",
+            started.elapsed()
+        );
+        let pid: u32 = fs::read_to_string(&pid_file)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        assert!(wait_gone(pid), "grandchild {pid} survived the timeout");
+    }
+
+    #[test]
+    fn bounded_runner_rejects_hostile_output_with_typed_limit() {
+        let mut cmd = Command::new("/bin/sh");
+        cmd.args(["-c", "head -c 300000 /dev/zero | tr '\\0' x"]);
+        let err = run_bounded(cmd, Duration::from_secs(5), 1024).unwrap_err();
+        assert_eq!(GitError::from_io(&err), Some(GitError::OutputLimit));
+        assert_eq!(err.to_string(), "Git output exceeds limit");
+
+        let mut ok = Command::new("/bin/sh");
+        ok.args(["-c", "printf hello"]);
+        let out = run_bounded(ok, Duration::from_secs(5), 1024).unwrap();
+        assert_eq!(out.status, 0);
+        assert_eq!(out.bytes, b"hello");
     }
 }

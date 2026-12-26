@@ -8,6 +8,9 @@ type CountCache = std::cell::RefCell<Option<(CountKey, (usize, usize))>>;
 #[derive(Default)]
 pub(super) struct Builds {
     pub project: Option<Project>,
+    /// Bumped when a project is loaded so menu caches keyed on command names
+    /// invalidate without hashing unbounded names.
+    pub(super) project_revision: u64,
     pub settings: Config,
     pub root: PathBuf,
     pub output: Option<FileId>,
@@ -74,7 +77,7 @@ pub(super) fn error_count(build: &Builds, files: &Files) -> usize {
 }
 
 /// `Severity::Warning` diagnostics in the last build's output.
-#[allow(dead_code)]
+#[cfg(test)]
 pub(super) fn warning_count(build: &Builds, files: &Files) -> usize {
     counts(build, files).1
 }
@@ -95,11 +98,6 @@ impl ViewContext<'_> {
     /// `Severity::Error` diagnostics in the last build's output.
     pub(super) fn build_errors(&self) -> usize {
         error_count(self.build, self.files)
-    }
-    /// `Severity::Warning` diagnostics in the last build's output.
-    #[allow(dead_code)]
-    pub(super) fn build_warnings(&self) -> usize {
-        warning_count(self.build, self.files)
     }
     /// Error and warning counts from the last build's diagnostics.
     pub(super) fn build_counts(&self) -> (usize, usize) {
@@ -167,6 +165,7 @@ impl Editor {
             self.record_project(&root);
         }
         self.build.project = Some(project);
+        self.build.project_revision = self.build.project_revision.wrapping_add(1);
         Ok(())
     }
     /// Rewrite project.5ed in the latest project-file version through its
@@ -241,7 +240,12 @@ impl Editor {
             self.set_query(Some(Query::ProjectApproval { name }));
             return Ok(());
         }
-        let spec = self.build.project.as_ref().unwrap().command(&name)?;
+        let spec = self
+            .build
+            .project
+            .as_ref()
+            .ok_or_else(|| io::Error::other("Load a project first"))?
+            .command(&name)?;
         self.start(spec)
     }
     /// Confirm the pending project command after the approval query.
@@ -348,7 +352,17 @@ impl Editor {
                 self.build.job = None;
             }
         }
-        let output = &mut self.files[self.build.output.unwrap()];
+        let Some(id) = self.build.output else {
+            self.build.status = "FAILED (missing build output)".into();
+            self.build.job = None;
+            return true;
+        };
+        let Some(output) = self.files.get_mut(id) else {
+            self.build.output = None;
+            self.build.status = "FAILED (missing build output)".into();
+            self.build.job = None;
+            return true;
+        };
         let b = &mut output.doc.buffer;
         // Bound the in-memory log and line index. A process may keep
         // producing output long after its build panel is hidden.
@@ -363,7 +377,9 @@ impl Editor {
                 view.cursor = b.len()
             }
         }
-        let end = b.line_count() - usize::from(self.build.job.is_some());
+        let end = b
+            .line_count()
+            .saturating_sub(usize::from(self.build.job.is_some()));
         let mut diagnostics = vec![];
         for row in self.build.scanned..end {
             let range = b.line(row);
@@ -374,7 +390,6 @@ impl Editor {
                 diagnostics.push((row, d))
             }
         }
-        let id = self.build.output.unwrap();
         for (row, diagnostic) in diagnostics {
             let hit = navigation::Hit::diagnostic(row, diagnostic, &mut self.files, self.view.tab);
             self.files[id].list.push_hit(hit);
@@ -705,5 +720,19 @@ mod lifecycle {
         .unwrap();
         assert_eq!(opened_labels(&e), ["a.txt", "b.txt"]);
         assert_eq!(e.session.message, "Loaded p");
+    }
+
+    #[test]
+    fn project_command_without_a_project_reports_an_error() {
+        let mut e = load_editor();
+        let err = e.project_command("build".into()).unwrap_err();
+        assert!(err.to_string().contains("Load a project first"));
+    }
+
+    #[test]
+    fn build_counts_ignore_a_missing_output_buffer() {
+        let mut e = load_editor();
+        e.build.output = Some(FileId(999));
+        assert_eq!(e.build_counts(), (0, 0));
     }
 }

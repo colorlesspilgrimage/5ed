@@ -38,7 +38,10 @@ impl Editor {
         let pane = self.panes[self.active];
         let f = &mut self.files[pane.file];
         let b = &f.doc.buffer;
-        let rect = pane.rect.unwrap();
+        let Some(rect) = pane.rect else {
+            debug_assert!(false, "pointer placed before layout arranged the pane");
+            return;
+        };
         let (cell, height) = pane.metrics.unwrap_or((cell, height));
         let top = rect.y + pane.inset();
         if y < top || y >= rect.y + rect.h - metrics::STATUS_BAR_H {
@@ -46,12 +49,16 @@ impl Editor {
         }
         let wrapping = f.wraps(self.view.wrap_code, self.view.wrap_output) && pane.cols > 0;
         let shape = f.shape(wrapping, pane.cols, self.view.tab, self.view.regular_indent);
-        let first = (pane.top.min(b.line_count() - 1), pane.sub);
+        let first = (pane.top.min(b.line_count().saturating_sub(1)), pane.sub);
         let (line, sub) = shape.forward(first.0, first.1, ((y - top) / height) as usize);
         let left = rect.x + draw::gutter(self.view.numbers, b, cell);
         let col = pane.left + ((x - left).max(0) / cell) as usize;
         let rows = shape.rows(line);
-        let pos = shape.position_in(&rows[sub.min(rows.len() - 1)], col);
+        let Some(row) = rows.get(sub.min(rows.len().saturating_sub(1))) else {
+            debug_assert!(false, "a line always has at least one row");
+            return;
+        };
+        let pos = shape.position_in(row, col);
         f.views[self.active].cursor = pos;
         if self.session.notepad {
             f.views[self.active].mark = None

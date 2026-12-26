@@ -6,16 +6,31 @@
 use super::*;
 use fiveed_config::CONTROL;
 
+/// Byte cap for labels from config-derived names (agents, project commands)
+/// and for menu row matching/rendering. The full name stays available to the
+/// action that opens it.
+pub(super) const MAX_CHOICE_LABEL: usize = 1024;
+
 /// One selectable row of a query. The Down/Up clamp, the lister rows and Enter
 /// resolution all read this same list.
 #[derive(Default)]
 pub(super) struct Choice {
     pub text: String,
+    /// Bounded, sanitized display label when it differs from `text`.
+    pub display: Option<String>,
     pub status: String,
     pub key: String,
     pub swatches: Vec<u32>,
     pub current: bool,
     pub action: ChoiceAction,
+}
+
+impl Choice {
+    /// The bounded text shown for a row. Providers that must keep a full name
+    /// in `text` for activation store its display form in `display`.
+    pub(super) fn shown(&self) -> &str {
+        self.display.as_deref().unwrap_or(&self.text)
+    }
 }
 
 /// What selecting a choice does, interpreted by the query variant that made it.
@@ -32,6 +47,17 @@ pub(super) enum ChoiceAction {
     Jump(usize),
     Theme,
     OpenEntry(usize),
+}
+
+fn commands_matching(filter: &str) -> impl Iterator<Item = &'static fiveed_config::Entry> + '_ {
+    COMMANDS.iter().filter(move |c| c.name.contains(filter))
+}
+
+/// Sanitized display label for a config-derived name, bounded to
+/// `MAX_CHOICE_LABEL`, and whether it matches `filter`.
+fn bounded_label(text: &str, filter: &str) -> Option<String> {
+    let shown = clean_limited(text, MAX_CHOICE_LABEL);
+    shown.contains(filter).then_some(shown)
 }
 
 /// A generic command lister or text query bar.
@@ -68,20 +94,11 @@ impl CommandQuery {
     }
     pub(super) fn choices_len(&self, editor: &Editor) -> usize {
         match command::lister(self.cmd) {
-            Some(command::Lister::Command) => COMMANDS
-                .iter()
-                .filter(|c| c.name.contains(&self.input))
-                .count(),
-            Some(command::Lister::ProjectCommand) => editor
-                .project_commands()
-                .filter(|name| name.contains(&self.input))
-                .count(),
-            Some(command::Lister::Agent) => editor
-                .agents
-                .definitions
-                .iter()
-                .filter(|a| a.name.contains(&self.input))
-                .count(),
+            Some(command::Lister::Command) => commands_matching(&self.input).count(),
+            Some(command::Lister::ProjectCommand) => {
+                editor.project_choices_matching(&self.input).count()
+            }
+            Some(command::Lister::Agent) => editor.agent_choices_matching(&self.input).count(),
             Some(command::Lister::Buffers(kind)) => editor.buffer_choices_len(&self.input, kind),
             Some(command::Lister::Choices(kind)) => editor.choice_list_len(kind, &self.input),
             Some(command::Lister::Themes) => editor.theme_choices_len(&self.input),
@@ -176,20 +193,13 @@ impl Query {
         }
     }
 
-    pub(super) fn is_command_lister(&self) -> bool {
-        matches!(self, Query::Command(q) if q.cmd == CommandLister)
-    }
-
     /// The command a Return on the command lister would run, resolved through
     /// the same choice provider the rows use.
-    pub(super) fn selected_command(&self, editor: &Editor) -> Option<Command> {
-        let _ = editor;
+    pub(super) fn selected_command(&self) -> Option<Command> {
         match self {
-            Query::Command(q) if q.cmd == CommandLister => COMMANDS
-                .iter()
-                .filter(|c| c.name.contains(&q.input))
-                .nth(q.selected)
-                .map(|e| e.id),
+            Query::Command(q) if q.cmd == CommandLister => {
+                commands_matching(&q.input).nth(q.selected).map(|e| e.id)
+            }
             _ => None,
         }
     }
@@ -363,9 +373,7 @@ impl Query {
 impl Editor {
     /// Command lister rows: name, description and keycap.
     pub(super) fn command_choices(&self, filter: &str) -> Vec<Choice> {
-        COMMANDS
-            .iter()
-            .filter(|c| c.name.contains(filter))
+        commands_matching(filter)
             .map(|e| Choice {
                 text: e.name.into(),
                 status: e.description.into(),
@@ -375,27 +383,102 @@ impl Editor {
             })
             .collect()
     }
-    pub(super) fn project_choices(&self, filter: &str) -> Vec<Choice> {
+    /// Project commands matching `filter`, as `(full name, bounded label)`.
+    /// The full name stays in `Choice::text` for opening; display and matching
+    /// use the bounded label.
+    fn project_choices_matching<'a>(
+        &'a self,
+        filter: &'a str,
+    ) -> impl Iterator<Item = (&'a str, String)> + 'a {
         self.project_commands()
-            .filter(|name| name.contains(filter))
-            .map(|name| Choice {
+            .filter_map(move |name| bounded_label(name, filter).map(|shown| (name, shown)))
+    }
+    pub(super) fn project_choices(&self, filter: &str) -> Vec<Choice> {
+        self.project_choices_matching(filter)
+            .map(|(name, shown)| Choice {
                 text: name.into(),
+                display: Some(shown),
                 action: ChoiceAction::Project,
                 ..Choice::default()
             })
             .collect()
     }
-    pub(super) fn agent_choices(&self, filter: &str) -> Vec<Choice> {
+    /// Agent definitions matching `filter`, as `(index, bounded label)`.
+    /// The index opens the full definition held by `Agents`.
+    fn agent_choices_matching<'a>(
+        &'a self,
+        filter: &'a str,
+    ) -> impl Iterator<Item = (usize, String)> + 'a {
         self.agents
             .definitions
             .iter()
             .enumerate()
-            .filter(|(_, a)| a.name.contains(filter))
-            .map(|(i, a)| Choice {
-                text: a.name.clone(),
+            .filter_map(move |(i, a)| bounded_label(&a.name, filter).map(|shown| (i, shown)))
+    }
+    pub(super) fn agent_choices(&self, filter: &str) -> Vec<Choice> {
+        self.agent_choices_matching(filter)
+            .map(|(i, shown)| Choice {
+                text: shown,
                 action: ChoiceAction::Agent(i),
                 ..Choice::default()
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn editor() -> Editor {
+        Editor::new(
+            &Config::default(),
+            Bindings::default(),
+            Config::default(),
+            "",
+        )
+    }
+
+    #[test]
+    fn lister_counts_match_rows_for_command_filters() {
+        let e = editor();
+        let target = e.panes[0].file;
+        for filter in ["", "kill", "buffer", "no-such-command", "a"] {
+            let q = CommandQuery {
+                target,
+                cmd: CommandLister,
+                input: filter.into(),
+                selected: 0,
+            };
+            let rows = q.choices(&e);
+            assert_eq!(
+                q.choices_len(&e),
+                rows.len(),
+                "command lister count for {filter:?}"
+            );
+            let query = Query::Command(q);
+            assert_eq!(
+                query.selected_command(),
+                rows.first().and_then(|r| match &r.action {
+                    ChoiceAction::Command(id) => Some(*id),
+                    _ => None,
+                })
+            );
+        }
+    }
+
+    #[test]
+    fn bounded_labels_are_sanitized_and_capped_without_scanning_tail() {
+        let text = format!("{}a\x1b{}", "x".repeat(4096), "y".repeat(4096));
+        let label = bounded_label(&text, "").unwrap();
+        assert!(label.len() <= MAX_CHOICE_LABEL + 3);
+        assert!(label.ends_with('…'));
+        assert!(!label.chars().any(char::is_control));
+        assert!(bounded_label(&text, "zzzz").is_none());
+        assert_eq!(
+            bounded_label("normal_name", "mal"),
+            Some("normal_name".into())
+        );
+        assert!(bounded_label("normal_name", "miss").is_none());
     }
 }

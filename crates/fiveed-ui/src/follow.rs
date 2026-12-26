@@ -52,22 +52,32 @@ impl Replay {
         self.seek(self.began.elapsed().as_secs_f64())
     }
     fn seek(&mut self, elapsed: f64) -> bool {
-        let erased = self.removed.len() - 1;
-        let inserted = self.added.len() - 1;
+        let erased = self.removed.len().saturating_sub(1);
+        let inserted = self.added.len().saturating_sub(1);
         let erase_time = (erased as f64 / 120.).min(2.);
         let type_time = (inserted as f64 / 80.).min(3.);
         if elapsed >= erase_time + type_time {
             return false;
         }
         let (end, text) = if elapsed < erase_time {
-            let left = erased - (elapsed / erase_time * erased as f64) as usize;
-            (self.start + self.removed[left], &[][..])
+            let step = (elapsed / erase_time * erased as f64) as usize;
+            let left = erased.saturating_sub(step).min(erased);
+            let at = self.removed.get(left).copied().unwrap_or_default();
+            (self.start + at, &[][..])
         } else {
-            let done = ((elapsed - erase_time) / type_time * inserted as f64) as usize;
-            (self.start, &self.replacement[..self.added[done]])
+            let done =
+                (((elapsed - erase_time) / type_time * inserted as f64) as usize).min(inserted);
+            let len = self
+                .added
+                .get(done)
+                .copied()
+                .unwrap_or(self.replacement.len())
+                .min(self.replacement.len());
+            (self.start, &self.replacement[..len])
         };
         if self.cursor != end + text.len() {
-            self.image
+            if self
+                .image
                 .edit(
                     &[Edit {
                         range: end..self.cursor,
@@ -75,13 +85,18 @@ impl Replay {
                     }],
                     &mut [],
                 )
-                .expect("forward replay");
+                .is_err()
+            {
+                debug_assert!(false, "replay cursor is within the replay image");
+                return false;
+            }
             self.cursor = end + text.len()
         }
         true
     }
     pub fn deleting(&self, pos: usize) -> bool {
-        self.began.elapsed().as_secs_f64() < ((self.removed.len() - 1) as f64 / 120.).min(2.)
+        self.began.elapsed().as_secs_f64()
+            < ((self.removed.len().saturating_sub(1)) as f64 / 120.).min(2.)
             && (self.start..self.cursor).contains(&pos)
     }
 }
@@ -99,4 +114,15 @@ fn preview_is_separate_from_disk_and_history() {
     assert!(!b.is_dirty());
     b.undo(&mut []);
     assert_eq!(&*b.bytes(), b"prefix abc suffix")
+}
+
+#[test]
+fn replay_seek_clamps_out_of_range_elapsed_times() {
+    let mut b = Buffer::new(b"abc".to_vec());
+    b.reload(b"aXYZc", false, &mut []);
+    let mut preview = Replay::new(FileId(0), &b, "tool".into()).unwrap();
+    for elapsed in [-1.0, 0.0, f64::NAN, f64::INFINITY, 1e9] {
+        let _ = preview.seek(elapsed);
+        assert!(preview.cursor <= preview.image.len());
+    }
 }

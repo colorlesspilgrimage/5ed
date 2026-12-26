@@ -4,6 +4,20 @@ use super::{Bar, Frame, gutter, keep_visible, markers};
 use crate::chrome;
 use crate::palette::Palette;
 use fiveed_render::{Rect, Renderer};
+use std::borrow::Cow;
+
+/// The visible ASCII, tab-free prefix of a plain row, bounded to the columns
+/// that can be drawn so a giant line is never copied or scanned whole.
+fn plain_row_prefix<'a>(b: &'a Buffer, row: &wrap::Row, cols: usize) -> Option<Cow<'a, [u8]>> {
+    let room = cols.saturating_sub(row.indent);
+    let end = row.skip.saturating_add(room).min(row.end);
+    if end <= row.skip {
+        return Some(Cow::Borrowed(&[]));
+    }
+    let cow = b.slice(row.skip..end);
+    let bytes = cow.as_ref();
+    (bytes.is_ascii() && !bytes.contains(&b'\t')).then_some(cow)
+}
 
 pub(super) fn draw(
     ctx: &mut ViewContext<'_>,
@@ -40,8 +54,12 @@ pub(super) fn draw(
         ctx.session.message = e;
     }
     pane.metrics = Some((r.cell, r.height));
+    let Some(area) = pane.rect else {
+        debug_assert!(false, "pane drawn before layout arranged its rect");
+        ctx.panes[i] = pane;
+        return None;
+    };
     let rounding = r.cell * roundness / 100;
-    let area = pane.rect.unwrap();
     let active = i == ctx.active;
     let x = area.x;
     let width = area.w;
@@ -226,7 +244,7 @@ pub(super) fn draw(
         r.rounded(scroll.thumb, if active { accent } else { dim }, 3);
     }
     r.clip = Rect::new(x, content_y, (width - track - 1).max(0), bottom - content_y);
-    let markers = markers::jump_markers(ctx, pane.file, b, visual, rows, &index_of);
+    let markers = markers::jump_markers(ctx, pane.file, b, visual, rows);
     let matching = markers::scopes(
         f,
         b,
@@ -314,52 +332,47 @@ pub(super) fn draw(
             || pane.left != 0
             || (v.cursor >= vrow.start && v.cursor <= vrow.end)
             || mark.is_some_and(|m| m >= vrow.start && m <= vrow.end));
-        if plain_row {
-            let cow = b.slice(vrow.skip..vrow.end);
-            let all = cow.as_ref();
-            if all.is_ascii() && !all.contains(&b'\t') {
-                let room = cols.saturating_sub(vrow.indent);
-                let data = &all[..all.len().min(room)];
-                if !data.is_empty() {
-                    let base = x + offset + vrow.indent as i32 * r.cell;
-                    let text = std::str::from_utf8(data).unwrap_or("");
-                    if !has_tokens {
-                        r.text_run(base, y, text, ink);
-                    } else {
-                        let mut token = f.syntax.tokens.partition_point(|t| t.end() <= vrow.skip);
-                        let mut at = 0usize;
-                        while at < data.len() {
-                            let abs = vrow.skip + at;
-                            while f.syntax.tokens.get(token).is_some_and(|t| t.end() <= abs) {
-                                token += 1
-                            }
-                            let color = f
-                                .syntax
-                                .tokens
-                                .get(token)
-                                .and_then(|t| {
-                                    colors
-                                        .iter()
-                                        .find(|(k, _)| *k == t.kind().category())
-                                        .map(|(_, c)| *c)
-                                })
-                                .unwrap_or(ink);
-                            let end = f
-                                .syntax
-                                .tokens
-                                .get(token)
-                                .map_or(data.len(), |t| {
-                                    t.end().min(vrow.skip + data.len()) - vrow.skip
-                                })
-                                .max(at + 1)
-                                .min(data.len());
-                            r.text_run(base + at as i32 * r.cell, y, &text[at..end], color);
-                            at = end;
+        if plain_row && let Some(prefix) = plain_row_prefix(b, &vrow, cols) {
+            let data = prefix.as_ref();
+            if !data.is_empty() {
+                let base = x + offset + vrow.indent as i32 * r.cell;
+                let text = std::str::from_utf8(data).unwrap_or("");
+                if !has_tokens {
+                    r.text_run(base, y, text, ink);
+                } else {
+                    let mut token = f.syntax.tokens.partition_point(|t| t.end() <= vrow.skip);
+                    let mut at = 0usize;
+                    while at < data.len() {
+                        let abs = vrow.skip + at;
+                        while f.syntax.tokens.get(token).is_some_and(|t| t.end() <= abs) {
+                            token += 1
                         }
+                        let color = f
+                            .syntax
+                            .tokens
+                            .get(token)
+                            .and_then(|t| {
+                                colors
+                                    .iter()
+                                    .find(|(k, _)| *k == t.kind().category())
+                                    .map(|(_, c)| *c)
+                            })
+                            .unwrap_or(ink);
+                        let end = f
+                            .syntax
+                            .tokens
+                            .get(token)
+                            .map_or(data.len(), |t| {
+                                t.end().min(vrow.skip + data.len()) - vrow.skip
+                            })
+                            .max(at + 1)
+                            .min(data.len());
+                        r.text_run(base + at as i32 * r.cell, y, &text[at..end], color);
+                        at = end;
                     }
                 }
-                continue;
             }
+            continue;
         }
         let mut token = f.syntax.tokens.partition_point(|t| t.end() <= vrow.skip);
         // Blanks hidden by virtual indentation draw at the first cell.
@@ -378,7 +391,7 @@ pub(super) fn draw(
                 }
             };
         }
-        for (pos, at) in shape.cells(&vrow) {
+        for (pos, at) in shape.cells_from(&vrow, pane.left) {
             if pos == vrow.end && vrow.wrapped {
                 flush_run!();
                 break;
@@ -450,8 +463,8 @@ pub(super) fn draw(
                     && byte.is_some_and(|c| {
                         (0x21..=0x7e).contains(&c) || (c == b' ' && !f.whitespace)
                     });
-                if plain {
-                    let c = char::from(byte.unwrap());
+                if let (true, Some(byte)) = (plain, byte) {
+                    let c = char::from(byte);
                     if !run.is_empty() && foreground == run_color && at == run_end_col {
                         run.push(c);
                         run_end_col += 1;
@@ -612,4 +625,48 @@ pub(super) fn finish_framed(
         }
     }
     r.clip = saved;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plain_row_prefix_is_bounded_to_the_visible_columns() {
+        let bytes = vec![b'x'; 8 << 20];
+        let b = Buffer::new(bytes.clone());
+        let row = wrap::Row {
+            start: 0,
+            skip: 0,
+            end: bytes.len(),
+            indent: 0,
+            wrapped: false,
+        };
+        let started = std::time::Instant::now();
+        let prefix = plain_row_prefix(&b, &row, 80).expect("ascii plain row");
+        assert_eq!(prefix.len(), 80);
+        assert!(started.elapsed() < std::time::Duration::from_secs(1));
+        // A tab right after the visible prefix does not force a slow path.
+        let mut tabbed = bytes;
+        tabbed[80] = b'\t';
+        let b = Buffer::new(tabbed);
+        assert_eq!(plain_row_prefix(&b, &row, 80).unwrap().len(), 80);
+        // A tab or non-ASCII byte inside the visible window falls back.
+        let b = Buffer::new(vec![b'x'; 10]);
+        let row = wrap::Row {
+            start: 0,
+            skip: 0,
+            end: 10,
+            indent: 0,
+            wrapped: false,
+        };
+        let mut with_tab = vec![b'x'; 10];
+        with_tab[3] = b'\t';
+        assert!(plain_row_prefix(&Buffer::new(with_tab), &row, 8).is_none());
+        let mut non_ascii = vec![b'x'; 10];
+        non_ascii[3] = 0xc3;
+        assert!(plain_row_prefix(&Buffer::new(non_ascii), &row, 8).is_none());
+        let indented = wrap::Row { indent: 20, ..row };
+        assert_eq!(plain_row_prefix(&b, &indented, 8).unwrap().len(), 0);
+    }
 }

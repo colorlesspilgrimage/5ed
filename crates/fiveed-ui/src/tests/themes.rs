@@ -134,7 +134,7 @@ fn deck_labels() {
 fn notepad_explainer_uses_real_commands_and_fits() {
     for name in ["set_mode_to_notepad_like", "set_mode_to_original"] {
         assert!(
-            fiveed_config::command(name).is_some(),
+            fiveed_config::COMMANDS.iter().any(|c| c.name == name),
             "{name} is a real command"
         );
     }
