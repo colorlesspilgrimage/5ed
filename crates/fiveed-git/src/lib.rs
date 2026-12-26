@@ -18,6 +18,14 @@ use std::{
 };
 
 macro_rules! args {($($v:expr),+ $(,)?)=>{vec![$(OsString::from($v)),+]}}
+pub(crate) const SHOW_FLAGS: [&str; 4] = [
+    "--no-show-signature",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--no-color",
+];
+pub(crate) const LOG_ONELINE: [&str; 3] = ["--no-show-signature", "--oneline", "-50"];
+
 pub mod history;
 mod lines;
 pub mod ops;
@@ -105,8 +113,6 @@ impl Stage {
 pub enum Status {
     /// `??`: a file Git does not track yet.
     Untracked,
-    /// `!!`: ignored (not normally listed).
-    Ignored,
     /// Index and worktree state of a tracked path.
     Tracked { index: Stage, worktree: Stage },
 }
@@ -114,8 +120,6 @@ impl Status {
     pub fn from_porcelain(index: u8, worktree: u8) -> Self {
         if index == b'?' && worktree == b'?' {
             Status::Untracked
-        } else if index == b'!' && worktree == b'!' {
-            Status::Ignored
         } else {
             Status::Tracked {
                 index: Stage::from_byte(index),
@@ -139,19 +143,19 @@ impl Status {
                     || (index == Stage::Added && worktree == Stage::Added)
                     || (index == Stage::Deleted && worktree == Stage::Deleted)
             }
-            _ => false,
+            Status::Untracked => false,
         }
     }
     pub fn index(self) -> Stage {
         match self {
             Status::Tracked { index, .. } => index,
-            _ => Stage::Unchanged,
+            Status::Untracked => Stage::Unchanged,
         }
     }
     pub fn worktree(self) -> Stage {
         match self {
             Status::Tracked { worktree, .. } => worktree,
-            _ => Stage::Unchanged,
+            Status::Untracked => Stage::Unchanged,
         }
     }
 }
@@ -475,37 +479,29 @@ impl Repository {
                     staged: self.diff(c, true)?,
                 });
             }
-            Item::Branch(name) => self.read(args![
-                "log",
-                "--no-show-signature",
-                "--oneline",
-                "-50",
-                clean_ref(name)?,
-                "--"
-            ])?,
-            Item::Commit(hash) => self.read(args![
-                "show",
-                "--no-show-signature",
-                "--no-ext-diff",
-                "--no-textconv",
-                "--no-color",
-                clean_ref(hash.as_ref())?,
-                "--"
-            ])?,
-            Item::Stash(name) => self.read(args![
-                "stash",
-                "show",
-                "--no-show-signature",
-                "--no-ext-diff",
-                "--no-textconv",
-                "-p",
-                clean_ref(name.as_ref())?
-            ])?,
+            Item::Branch(name) => {
+                let mut cmd = args!["log"];
+                cmd.extend(LOG_ONELINE.map(OsString::from));
+                cmd.push(clean_ref(name)?.to_owned());
+                cmd.push("--".into());
+                self.read(cmd)?
+            }
+            Item::Commit(hash) => {
+                let mut cmd = args!["show"];
+                cmd.extend(SHOW_FLAGS.map(OsString::from));
+                cmd.push(clean_ref(hash.as_ref())?.to_owned());
+                cmd.push("--".into());
+                self.read(cmd)?
+            }
+            Item::Stash(name) => {
+                let mut cmd = args!["stash", "show"];
+                cmd.extend(SHOW_FLAGS[..3].iter().copied().map(OsString::from));
+                cmd.push("-p".into());
+                cmd.push(clean_ref(name.as_ref())?.to_owned());
+                self.read(cmd)?
+            }
         };
-        Ok(Preview {
-            work: bytes,
-            staged: vec![],
-        })
+        Ok(Preview::from_work(bytes))
     }
     fn execute(&self, action: Action, state: &Snapshot) -> io::Result<String> {
         // Stash positions are mutable. Reject a selection that was displaced
@@ -630,6 +626,12 @@ pub struct Preview {
     pub staged: Vec<u8>,
 }
 impl Preview {
+    pub(crate) fn from_work(work: Vec<u8>) -> Self {
+        Self {
+            work,
+            staged: vec![],
+        }
+    }
     pub fn patch(&self, staged: bool) -> &[u8] {
         if staged { &self.staged } else { &self.work }
     }
@@ -719,10 +721,7 @@ impl<T> Drop for Task<T> {
         self.signal();
     }
 }
-pub fn refresh(dir: &Path, count: usize) -> Task<Snapshot> {
-    refresh_graph(dir, count, false)
-}
-/// `refresh`, with `git log --graph` lanes in the commit labels if `graph`.
+/// Refresh with `git log --graph` lanes in the commit labels if `graph`.
 pub fn refresh_graph(dir: &Path, count: usize, graph: bool) -> Task<Snapshot> {
     Task::start(dir.to_owned(), move |repo| {
         repo.discover()?;

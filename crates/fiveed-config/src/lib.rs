@@ -30,10 +30,6 @@ pub struct Entry {
 }
 include!(concat!(env!("OUT_DIR"), "/commands.rs"));
 
-pub fn command(name: &str) -> Option<Command> {
-    COMMANDS.iter().find(|c| c.name == name).map(|c| c.id)
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub enum Value {
     String(String),
@@ -111,9 +107,6 @@ impl Config {
     }
     pub fn iter(&self) -> impl Iterator<Item = &(String, u32, Value)> {
         self.assignments.iter()
-    }
-    pub fn assignments(&self) -> &[(String, u32, Value)] {
-        &self.assignments
     }
     fn lookup(&self, key: &str, index: u32) -> Option<&Value> {
         self.index
@@ -344,7 +337,11 @@ impl Bindings {
                     continue;
                 };
                 let mut values = fields.iter().map(|(_, v)| v.string());
-                let Some(id) = values.next().flatten().and_then(command) else {
+                let Some(id) = values
+                    .next()
+                    .flatten()
+                    .and_then(|name| COMMANDS.iter().find(|c| c.name == name).map(|c| c.id))
+                else {
                     errors.push(format!("{name}: invalid command"));
                     continue;
                 };

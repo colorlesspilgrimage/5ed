@@ -1,7 +1,8 @@
 use super::RECENTS_FILE;
+use crate::themes::{O_NOFOLLOW, O_NONBLOCK, open_regular, read_capped};
 use std::{
     fs,
-    io::{self, Read, Write},
+    io::{self, Write},
     os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
@@ -14,18 +15,6 @@ pub(crate) const RECENTS_CAP: usize = 12;
 const RECENTS_MAX_BYTES: usize = 1 << 20;
 const RECENTS_MAX_LINES: usize = 512;
 const RECENTS_MAX_PATH: usize = 4096;
-#[cfg(target_os = "linux")]
-const O_NOFOLLOW: i32 = 0o400000;
-#[cfg(target_os = "linux")]
-const O_NONBLOCK: i32 = 0o4000;
-#[cfg(target_os = "macos")]
-const O_NOFOLLOW: i32 = 0x0100;
-#[cfg(target_os = "macos")]
-const O_NONBLOCK: i32 = 0x0004;
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
-const O_NOFOLLOW: i32 = 0;
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
-const O_NONBLOCK: i32 = 0;
 
 /// One remembered project root and the unix second it was last opened.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -83,20 +72,16 @@ pub(crate) fn load_recents(user_directory: Option<&Path>) -> Vec<Recent> {
     let Some(path) = recents_path(user_directory) else {
         return vec![];
     };
-    let Ok(file) = crate::themes::open_regular(
+    let Ok(file) = open_regular(
         &path,
         "Expected the recent-projects file to be a regular file",
         false,
     ) else {
         return vec![];
     };
-    let mut bytes = Vec::new();
-    let mut limited = file.take((RECENTS_MAX_BYTES + 1) as u64);
-    match limited.read_to_end(&mut bytes) {
-        Ok(_) => {}
-        Err(e) if e.kind() == io::ErrorKind::WouldBlock => return vec![],
-        Err(_) => return vec![],
-    }
+    let Ok(mut bytes) = read_capped(file, RECENTS_MAX_BYTES as u64) else {
+        return vec![];
+    };
     bytes.truncate(RECENTS_MAX_BYTES);
     parse_recents(&String::from_utf8_lossy(&bytes))
 }
@@ -129,7 +114,7 @@ fn create_temp(parent: &Path) -> io::Result<(fs::File, PathBuf)> {
             .write(true)
             .create_new(true)
             .mode(0o600)
-            .custom_flags(O_NOFOLLOW | O_NONBLOCK)
+            .custom_flags(O_NONBLOCK | O_NOFOLLOW)
             .open(&path)
         {
             Ok(file) => return Ok((file, path)),

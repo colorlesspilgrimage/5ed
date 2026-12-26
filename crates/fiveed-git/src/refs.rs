@@ -5,7 +5,9 @@
 //! worktree, from the user). Names go through `clean_ref`, which refuses a
 //! leading '-', and sit after `--` or `--end-of-options` where the command
 //! honours it; paths always follow `--`.
-use super::{Item, ListKind, Preview, Repository, Row, Snapshot, clean_ref, label, text};
+use super::{
+    Item, LOG_ONELINE, ListKind, Preview, Repository, Row, Snapshot, clean_ref, label, text,
+};
 use std::{
     ffi::{OsStr, OsString},
     io::{self, Error},
@@ -450,15 +452,12 @@ pub(crate) fn preview(repo: &Repository, item: &Item) -> io::Result<Preview> {
                 "refs/remotes/"
             });
             target.push(clean_ref(name)?);
-            repo.read(args![
-                "log",
-                "--no-show-signature",
-                "--oneline",
-                "-50",
-                "--end-of-options",
-                target,
-                "--"
-            ])?
+            let mut cmd = args!["log"];
+            cmd.extend(LOG_ONELINE.map(OsString::from));
+            cmd.push("--end-of-options".into());
+            cmd.push(target);
+            cmd.push("--".into());
+            repo.read(cmd)?
         }
         Item::Worktree(path) => status_at(repo, path, format!("Worktree {}", path.display())),
         Item::Submodule(path) => {
@@ -475,8 +474,5 @@ pub(crate) fn preview(repo: &Repository, item: &Item) -> io::Result<Preview> {
         }
         _ => vec![],
     };
-    Ok(Preview {
-        work,
-        staged: vec![],
-    })
+    Ok(Preview::from_work(work))
 }

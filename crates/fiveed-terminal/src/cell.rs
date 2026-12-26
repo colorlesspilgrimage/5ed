@@ -86,7 +86,7 @@ impl Cell {
     }
 }
 
-pub fn char_width(c: u32) -> i32 {
+pub(crate) fn char_width(c: u32) -> i32 {
     if c < 0x300 {
         return 1;
     }

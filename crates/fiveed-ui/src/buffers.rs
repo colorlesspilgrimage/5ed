@@ -106,19 +106,10 @@ impl Editor {
         if self.session.jump_list == Some(id) {
             self.session.jump_list = None
         }
-        for f in self.files.iter_mut() {
-            let mut changed = false;
-            for hit in &mut f.list.hits {
-                if hit.target == Some(id) {
-                    hit.anchor = None;
-                    hit.target = None;
-                    changed = true;
-                }
-            }
-            if changed {
-                f.list.bump();
-            }
-        }
+        self.files.update_hits_target(id, |hit| {
+            hit.anchor = None;
+            hit.target = None;
+        });
         for pane in &mut self.panes {
             if pane.previous == Some(id) {
                 pane.previous = None;

@@ -1,7 +1,6 @@
 //! Background work: disk reads and lexer indexing, and their follow-up.
 use super::*;
 use std::collections::HashMap;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::{
     Arc, Mutex, MutexGuard,
@@ -17,32 +16,10 @@ const INDEX_QUIET: Duration = Duration::from_millis(200);
 /// thread so a large open set never stalls the event thread.
 const SYNC_RELOAD_BUDGET: usize = 64;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) struct Sig {
-    dev: u64,
-    ino: u64,
-    len: u64,
-    mtime: i64,
-    mtime_nsec: i64,
-}
-impl Sig {
-    fn of(path: &Path) -> Option<Self> {
-        let meta = std::fs::metadata(path).ok()?;
-        if !meta.is_file() {
-            return None;
-        }
-        Some(Self {
-            dev: meta.dev(),
-            ino: meta.ino(),
-            len: meta.len(),
-            mtime: meta.mtime(),
-            mtime_nsec: meta.mtime_nsec(),
-        })
-    }
-}
+pub(super) type Sig = fiveed_core::Stamp;
 
 pub(super) fn file_sig(path: &Path) -> Option<Sig> {
-    Sig::of(path)
+    Sig::read(path)
 }
 
 enum ScanJob {
@@ -151,7 +128,7 @@ fn scan_loop(shared: Arc<ScanShared>, wake: Receiver<()>) {
             if shared.stop.load(Ordering::Acquire) {
                 break;
             }
-            let sig = Sig::of(path);
+            let sig = Sig::read(path);
             let changed = match last.get(id) {
                 Some((old_path, old_sig)) => old_path != path || *old_sig != sig,
                 None => true,
@@ -223,7 +200,7 @@ impl Editor {
     }
 
     pub(super) fn track_reload_file(&mut self, id: FileId, path: &Path) {
-        let sig = Sig::of(path);
+        let sig = Sig::read(path);
         self.track_reload_file_with(id, path, sig);
     }
     pub(super) fn track_reload_file_with(&mut self, id: FileId, path: &Path, sig: Option<Sig>) {

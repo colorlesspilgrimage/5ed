@@ -592,26 +592,8 @@ impl Renderer {
             return;
         }
         let [a, red, g, b] = color.to_be_bytes().map(|v| v as f32 / 255.);
-        if let Some([u, v]) = uv {
-            // A glyph quad: extent.zw are always zero, so build all six
-            // vertices in one stack array and copy them once.
-            let (lf, tf, rf, bf) = (left as f32, top as f32, right as f32, bottom as f32);
-            // SIZE is a power of two, so multiplying by its reciprocal gives
-            // the same f32 values as dividing by SIZE.
-            const INV: f32 = 1.0 / SIZE as f32;
-            let ul = (left - r.x + u) as f32 * INV;
-            let ur = (right - r.x + u) as f32 * INV;
-            let vt = (top - r.y + v) as f32 * INV;
-            let vb = (bottom - r.y + v) as f32 * INV;
-            let buf: [f32; 72] = [
-                lf, tf, ul, vt, red, g, b, a, 0., 0., 0., 0., //
-                rf, tf, ur, vt, red, g, b, a, 0., 0., 0., 0., //
-                lf, bf, ul, vb, red, g, b, a, 0., 0., 0., 0., //
-                lf, bf, ul, vb, red, g, b, a, 0., 0., 0., 0., //
-                rf, tf, ur, vt, red, g, b, a, 0., 0., 0., 0., //
-                rf, bf, ur, vb, red, g, b, a, 0., 0., 0., 0., //
-            ];
-            self.vertices.extend_from_slice(&buf);
+        if let Some(uv) = uv {
+            self.glyph_quad(r, uv, [red, g, b, a], [cl, ct, cr, cb]);
             return;
         }
         let dx = r.w as f32 * 0.5;
@@ -685,22 +667,26 @@ impl Renderer {
         self.text_in(usize::from(ui), x, y, text, color)
     }
     /// Push one glyph quad, clipped to `clip` (left, top, right, bottom in
-    /// physical pixels), with the same vertices `band` builds for a glyph.
-    fn push_glyph(&mut self, x0: i32, y0: i32, g: Glyph, color: [f32; 4], clip: [i32; 4]) {
+    /// physical pixels). `color` is `[r, g, b, a]` floats.
+    fn glyph_quad(&mut self, r: Rect, uv: [i32; 2], color: [f32; 4], clip: [i32; 4]) {
         let [cl, ct, cr, cb] = clip;
-        let left = x0.max(cl);
-        let top = y0.max(ct);
-        let right = (x0 + g.size[0]).min(cr);
-        let bottom = (y0 + g.size[1]).min(cb);
+        let left = r.x.max(cl);
+        let top = r.y.max(ct);
+        let right = (r.x + r.w).min(cr);
+        let bottom = (r.y + r.h).min(cb);
         if left >= right || top >= bottom {
             return;
         }
+        // A glyph quad: extent.zw are always zero, so build all six
+        // vertices in one stack array and copy them once.
+        // SIZE is a power of two, so multiplying by its reciprocal gives
+        // the same f32 values as dividing by SIZE.
         const INV: f32 = 1.0 / SIZE as f32;
         let (lf, tf, rf, bf) = (left as f32, top as f32, right as f32, bottom as f32);
-        let ul = (left - x0 + g.uv[0]) as f32 * INV;
-        let ur = (right - x0 + g.uv[0]) as f32 * INV;
-        let vt = (top - y0 + g.uv[1]) as f32 * INV;
-        let vb = (bottom - y0 + g.uv[1]) as f32 * INV;
+        let ul = (left - r.x + uv[0]) as f32 * INV;
+        let ur = (right - r.x + uv[0]) as f32 * INV;
+        let vt = (top - r.y + uv[1]) as f32 * INV;
+        let vb = (bottom - r.y + uv[1]) as f32 * INV;
         let [red, gr, bl, a] = color;
         let buf: [f32; 72] = [
             lf, tf, ul, vt, red, gr, bl, a, 0., 0., 0., 0., //
@@ -711,6 +697,11 @@ impl Renderer {
             rf, bf, ur, vb, red, gr, bl, a, 0., 0., 0., 0., //
         ];
         self.vertices.extend_from_slice(&buf);
+    }
+    /// Push one glyph quad, clipped to `clip` (left, top, right, bottom in
+    /// physical pixels), with the same vertices `band` builds for a glyph.
+    fn push_glyph(&mut self, x0: i32, y0: i32, g: Glyph, color: [f32; 4], clip: [i32; 4]) {
+        self.glyph_quad(Rect::new(x0, y0, g.size[0], g.size[1]), g.uv, color, clip);
     }
     /// Draw `text` in face `index` with its top left at (x, y). Returns the logical x after it.
     /// Glyphs sit on physical pixels; the code face keeps to the logical cell grid.

@@ -81,7 +81,7 @@ A **live read-only project viewer**:
 
 Why no editing in v1: 5ed's save path is deliberately protective (atomic
 temp+rename, metadata preservation, conflict stamps; `fiveed-core/src/file.rs`
-`needs_reload`, `apply_read`, `save_disk`). Remote writes need revision
+`needs_reload`, `apply_read`, `Document::save`). Remote writes need revision
 preconditions, desktop dirty-buffer policy and reload-race handling; that
 belongs in a separate milestone. Later v1.1: guarded single-file edits/save
 using base revision/hash checks routed through the desktop `Document` (so undo
@@ -274,8 +274,8 @@ native SwiftUI client and no relay, push, editing or terminal features.
 - `crates/fiveed-app/src/main.rs` owns winit events, `Editor` and frame timing;
   a remote adapter must integrate main-thread access and wakeups deliberately.
 - File handling is careful and worth reusing for future remote writes:
-  `DiskRead`/`DiskSave`, atomic save + metadata/xattrs (`fiveed-core/src/file.rs:
-  52,112,354`), `needs_reload`, background reload scan
+  `DiskRead` background read and `Document` atomic save + metadata/xattrs
+  (`fiveed-core/src/file.rs`), `needs_reload`, background reload scan
   (`fiveed-ui/src/worker_bridge.rs`). Don't write directly around it.
 - Project trust (`fiveed-project/src/lib.rs:28,67`) and command approval
   (`fiveed-ui/src/build.rs:234`) are desktop security features; don't weaken

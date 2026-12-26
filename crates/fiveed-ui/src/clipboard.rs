@@ -303,10 +303,7 @@ impl Editor {
                 if key != "Return" {
                     return false;
                 }
-                self.query
-                    .as_ref()
-                    .filter(|q| q.is_command_lister())
-                    .and_then(|q| q.selected_command(self))
+                self.query.as_ref().and_then(Query::selected_command)
             }
             Focus::Git => return key == "V" && mods == fiveed_config::CONTROL,
             _ => self.key_command(key, mods),

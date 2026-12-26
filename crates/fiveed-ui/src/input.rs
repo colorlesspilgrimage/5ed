@@ -282,14 +282,7 @@ impl Editor {
             }
             if end > line.start && b.byte(end - 1) == Some(b'{') {
                 let cfg = &self.build.settings;
-                if cfg.flag("indent_with_tabs", false) {
-                    text.push(b'\t')
-                } else {
-                    text.extend(std::iter::repeat_n(
-                        b' ',
-                        cfg.number("indent_width").unwrap_or(4).clamp(1, 64) as usize,
-                    ));
-                }
+                editing::push_indent_unit(cfg, &mut text);
             }
         }
         self.insert(&text)

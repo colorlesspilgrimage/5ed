@@ -23,17 +23,17 @@ const MAX_THEME_TOTAL_SETTINGS: usize = 32_768;
 const MAX_THEME_TOTAL_VALUES: usize = 131_072;
 
 #[cfg(target_os = "linux")]
-const O_NONBLOCK: i32 = 0o4000;
+pub(crate) const O_NONBLOCK: i32 = 0o4000;
 #[cfg(target_os = "linux")]
-const O_NOFOLLOW: i32 = 0o400000;
+pub(crate) const O_NOFOLLOW: i32 = 0o400000;
 #[cfg(target_os = "macos")]
-const O_NONBLOCK: i32 = 0x0004;
+pub(crate) const O_NONBLOCK: i32 = 0x0004;
 #[cfg(target_os = "macos")]
-const O_NOFOLLOW: i32 = 0x0100;
+pub(crate) const O_NOFOLLOW: i32 = 0x0100;
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-const O_NONBLOCK: i32 = 0;
+pub(crate) const O_NONBLOCK: i32 = 0;
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-const O_NOFOLLOW: i32 = 0;
+pub(crate) const O_NOFOLLOW: i32 = 0;
 
 /// Open `path` without blocking on a FIFO and without following a symlink,
 /// then require the opened handle itself to be a regular file. `expected` is
@@ -64,17 +64,23 @@ fn stamps(path: &Path) -> [Stamp; 3] {
         Some((m.ino(), m.mtime(), m.mtime_nsec(), m.len()))
     })
 }
+/// Bounded non-blocking read of up to `max` bytes (plus one to detect overflow).
+pub(crate) fn read_capped(file: fs::File, max: u64) -> io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    file.take(max.saturating_add(1)).read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
 fn read(path: &Path) -> io::Result<String> {
     let expected = "Expected a regular theme file under 4 MiB";
     let file = open_regular(path, expected, false)?;
-    let mut bytes = Vec::new();
-    match file.take(MAX_THEME_BYTES + 1).read_to_end(&mut bytes) {
-        Ok(_) => {}
-        Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-            return Err(io::Error::other(expected));
+    let bytes = read_capped(file, MAX_THEME_BYTES).map_err(|e| {
+        if e.kind() == io::ErrorKind::WouldBlock {
+            io::Error::other(expected)
+        } else {
+            e
         }
-        Err(e) => return Err(e),
-    }
+    })?;
     if bytes.len() as u64 > MAX_THEME_BYTES {
         return Err(io::Error::other(expected));
     }

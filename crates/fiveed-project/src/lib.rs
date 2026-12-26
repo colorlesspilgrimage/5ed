@@ -6,7 +6,6 @@ mod reprint;
 pub use diagnostics::{Diagnostic, Severity};
 use fiveed_config::{Config, Value};
 pub use jobs::{Build, Job, STOP_GRACE, host_mode};
-pub use reprint::VERSION;
 use rustix::fs::{getxattr, getxattr_query};
 use rustix::io::Errno;
 use rustix::process::geteuid;

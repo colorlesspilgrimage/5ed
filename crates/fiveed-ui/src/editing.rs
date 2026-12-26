@@ -5,6 +5,17 @@ use fiveed_syntax::Category;
 /// far shorter; longer ones keep interactive motion and indentation bounded.
 pub(super) const MAX_SCAN: usize = 1 << 16;
 
+pub(crate) fn push_indent_unit(cfg: &Config, out: &mut Vec<u8>) {
+    if cfg.flag("indent_with_tabs", false) {
+        out.push(b'\t');
+    } else {
+        out.extend(std::iter::repeat_n(
+            b' ',
+            cfg.number("indent_width").unwrap_or(4).clamp(1, 64) as usize,
+        ));
+    }
+}
+
 pub(super) fn leading(b: &Buffer, line: Range<usize>) -> usize {
     let stop = line.end.min(line.start.saturating_add(MAX_SCAN));
     let at = (line.start..stop).find(|&i| !matches!(b.byte(i), Some(b' ' | b'\t')));
@@ -219,14 +230,7 @@ impl File {
                 let line = b.line(b.row(pos));
                 let prefix = b.slice(line.start..leading(b, line.clone()).min(pos));
                 let mut data = [b"{".as_slice(), nl, &prefix].concat();
-                if cfg.flag("indent_with_tabs", false) {
-                    data.push(b'\t')
-                } else {
-                    data.extend(std::iter::repeat_n(
-                        b' ',
-                        cfg.number("indent_width").unwrap_or(4).clamp(1, 64) as usize,
-                    ))
-                }
+                push_indent_unit(cfg, &mut data);
                 let cursor = pos + data.len();
                 data.extend_from_slice(nl);
                 data.extend_from_slice(&prefix);

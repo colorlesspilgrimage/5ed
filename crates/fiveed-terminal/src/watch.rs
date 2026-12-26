@@ -28,7 +28,7 @@ fn skip_dir(name: &OsStr) -> bool {
 
 /// A regular file of at most 2 MiB with no NUL byte in its first 8 KiB.
 /// Names that start with `.` or end with `~` are left out.
-pub fn is_text_file(path: &Path) -> bool {
+fn is_text_file(path: &Path) -> bool {
     let Some(name) = path.file_name().map(OsStr::as_bytes) else {
         return false;
     };

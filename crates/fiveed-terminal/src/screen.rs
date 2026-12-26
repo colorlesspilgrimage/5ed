@@ -521,7 +521,6 @@ impl Emulator {
             s.x = s.x.clamp(0, cols - 1);
             s.y = s.y.clamp(0, rows - 1);
         }
-        self.generation += 1
     }
 
     /// Lay the main screen and its scrollback out again at a new width,

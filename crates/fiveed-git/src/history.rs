@@ -11,7 +11,8 @@
 //! (checked by `hash`), so it can never be read as an option; `git reset`,
 //! `revert` and `cherry-pick` do not honour `--end-of-options` on git 2.43.
 use super::{
-    Change, Item, Preview, Repository, Row, Snapshot, Task, clean, clean_ref, label, text, truncate,
+    Change, Item, Preview, Repository, Row, SHOW_FLAGS, Snapshot, Task, clean, clean_ref, label,
+    text, truncate,
 };
 use std::{
     ffi::{OsStr, OsString},
@@ -198,23 +199,13 @@ impl Snapshot {
     /// The diff of one file of a commit.
     pub fn commit_file_diff(&self, commit: String, path: PathBuf) -> Task<Preview> {
         Task::start(self.root.clone(), move |repo| {
-            let work = repo.read(args![
-                "show",
-                "--no-show-signature",
-                "--no-ext-diff",
-                "--no-textconv",
-                "--no-color",
-                "--format=",
-                "-m",
-                "--first-parent",
-                hash(&commit)?,
-                "--",
-                path
-            ])?;
-            Ok(Preview {
-                work,
-                staged: vec![],
-            })
+            let mut cmd = args!["show"];
+            cmd.extend(SHOW_FLAGS.map(OsString::from));
+            cmd.extend(args!["--format=", "-m", "--first-parent", hash(&commit)?]);
+            cmd.push("--".into());
+            cmd.push(path.into_os_string());
+            let work = repo.read(cmd)?;
+            Ok(Preview::from_work(work))
         })
     }
     /// The full message of a commit, for reword.

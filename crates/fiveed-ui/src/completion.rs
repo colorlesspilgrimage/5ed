@@ -370,11 +370,8 @@ impl Editor {
         let base = b.slice(line.start..editing::leading(b, line.clone()).min(pos));
         let (_, text, cursor, mark) = SNIPPETS[i];
         let cfg = &self.build.settings;
-        let unit = if cfg.flag("indent_with_tabs", false) {
-            vec![b'\t']
-        } else {
-            vec![b' '; cfg.number("indent_width").unwrap_or(4).clamp(1, 64) as usize]
-        };
+        let mut unit = Vec::new();
+        editing::push_indent_unit(cfg, &mut unit);
         let mut bytes = Vec::new();
         let nl = f.newline();
         let mut offsets = vec![];

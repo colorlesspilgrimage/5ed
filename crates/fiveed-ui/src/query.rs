@@ -193,14 +193,9 @@ impl Query {
         }
     }
 
-    pub(super) fn is_command_lister(&self) -> bool {
-        matches!(self, Query::Command(q) if q.cmd == CommandLister)
-    }
-
     /// The command a Return on the command lister would run, resolved through
     /// the same choice provider the rows use.
-    pub(super) fn selected_command(&self, editor: &Editor) -> Option<Command> {
-        let _ = editor;
+    pub(super) fn selected_command(&self) -> Option<Command> {
         match self {
             Query::Command(q) if q.cmd == CommandLister => {
                 commands_matching(&q.input).nth(q.selected).map(|e| e.id)
@@ -463,7 +458,7 @@ mod tests {
             );
             let query = Query::Command(q);
             assert_eq!(
-                query.selected_command(&e),
+                query.selected_command(),
                 rows.first().and_then(|r| match &r.action {
                     ChoiceAction::Command(id) => Some(*id),
                     _ => None,

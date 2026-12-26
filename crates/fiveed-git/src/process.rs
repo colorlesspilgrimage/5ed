@@ -19,7 +19,7 @@ use std::{
         net::UnixStream,
         process::CommandExt,
     },
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{
         Arc, Mutex,
@@ -531,11 +531,14 @@ impl Runner {
 
     /// Config environment overrides for every filter driver configured in
     /// the repository's local or per-worktree config (including the files
-    /// they include). Read-only commands must not run repository-configured
+    /// they include) and in initialized submodules' local or per-worktree
+    /// configs. Read-only commands must not run repository-configured
     /// clean/smudge/process commands: a hostile `.gitattributes` plus
     /// `.git/config` otherwise executes them during `status` or `diff`,
-    /// merely by opening the panel. Explicit writes keep the repository's
-    /// filters (documented residual).
+    /// merely by opening the panel. Environment config entries are inherited
+    /// by git processes git itself spawns inside submodules. Explicit writes
+    /// keep the repository's filters (documented residual). The cache lives
+    /// only for this `Runner` (one task).
     fn filter_vars(
         &self,
         dir: &Path,
@@ -559,21 +562,93 @@ impl Runner {
         .into_iter()
         .map(OsString::from)
         .collect();
-        let cmd = git_command(dir, vars, host, &query);
-        let out = self.exec(cmd, None, Duration::from_secs(5), 1 << 20, true, false)?;
-        let names = if out.status == 0 {
-            filter_names(&out.bytes)
-        } else {
-            // Exit 1 means no matching keys; other failures (for example not
-            // a repository or a config Git itself cannot parse) leave the
-            // main command to fail without running any filter either.
-            vec![]
-        };
+        let mut names = self.local_filter_names(dir, host, vars, &query)?;
+        for sub_dir in self.initialized_submodules(dir, host, vars) {
+            if let Ok(sub_names) = self.local_filter_names(&sub_dir, host, vars, &query) {
+                for name in sub_names {
+                    if !names.iter().any(|n| n.as_bytes() == name.as_bytes()) {
+                        names.push(name);
+                    }
+                }
+            }
+        }
         let overrides = Arc::new(filter_env(&names));
         if let Ok(mut cache) = self.filters.lock() {
             cache.insert(dir.to_owned(), overrides.clone());
         }
         Ok(overrides)
+    }
+
+    fn local_filter_names(
+        &self,
+        dir: &Path,
+        host: bool,
+        vars: &[(OsString, OsString)],
+        query: &[OsString],
+    ) -> io::Result<Vec<OsString>> {
+        let cmd = git_command(dir, vars, host, query);
+        let out = self.exec(cmd, None, Duration::from_secs(5), 1 << 20, true, false)?;
+        // Exit 1 means no matching keys; other failures (for example not
+        // a repository or a config Git itself cannot parse) leave the
+        // main command to fail without running any filter either.
+        Ok(if out.status == 0 {
+            filter_names(&out.bytes)
+        } else {
+            vec![]
+        })
+    }
+
+    /// Initialized submodule working directories listed in `.gitmodules`,
+    /// without invoking git subcommands that could touch submodule filters.
+    fn initialized_submodules(
+        &self,
+        dir: &Path,
+        host: bool,
+        vars: &[(OsString, OsString)],
+    ) -> Vec<PathBuf> {
+        const MAX_SUBMODULES: usize = 64;
+        let query: Vec<OsString> = [
+            "config",
+            "--file",
+            ".gitmodules",
+            "--no-includes",
+            "--null",
+            "--get-regexp",
+            "^submodule\\..*\\.path$",
+        ]
+        .into_iter()
+        .map(OsString::from)
+        .collect();
+        let cmd = git_command(dir, vars, host, &query);
+        let Ok(out) = self.exec(cmd, None, Duration::from_secs(5), 1 << 20, true, false) else {
+            return vec![];
+        };
+        if out.status != 0 {
+            return vec![];
+        }
+        let mut dirs = Vec::new();
+        for record in out.bytes.split(|&b| b == 0) {
+            if dirs.len() >= MAX_SUBMODULES {
+                break;
+            }
+            let Some(nl) = record.iter().position(|&b| b == b'\n') else {
+                continue;
+            };
+            let rel = Path::new(OsStr::from_bytes(&record[nl + 1..]));
+            // `.gitmodules` is untrusted: never leave the repository root.
+            if rel.as_os_str().is_empty()
+                || !rel
+                    .components()
+                    .all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
+            {
+                continue;
+            }
+            let sub_dir = dir.join(rel);
+            if sub_dir.is_dir() && sub_dir.join(".git").exists() {
+                dirs.push(sub_dir);
+            }
+        }
+        dirs
     }
 
     fn exec(
@@ -667,7 +742,19 @@ impl Runner {
             let overrides = self.filter_vars(dir, host, &vars)?;
             vars.extend(overrides.iter().cloned());
         }
-        let cmd = git_command(dir, &vars, host, args);
+        let cmd = if write {
+            git_command(dir, &vars, host, args)
+        } else {
+            // `-c` values are exported in GIT_CONFIG_PARAMETERS and inherited
+            // by inner `git diff` processes spawned for submodule gitlinks;
+            // `short` prevents those from running submodule external diff
+            // drivers or textconv commands.
+            let mut read_args = Vec::with_capacity(args.len() + 2);
+            read_args.push(OsString::from("-c"));
+            read_args.push(OsString::from("diff.submodule=short"));
+            read_args.extend_from_slice(args);
+            git_command(dir, &vars, host, &read_args)
+        };
         self.exec(
             cmd,
             input,

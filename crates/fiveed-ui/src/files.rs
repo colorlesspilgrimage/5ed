@@ -34,9 +34,7 @@ impl Files {
         let id = self.alloc();
         file.id = id;
         self.entries.insert(index, file);
-        for (i, f) in self.entries.iter().enumerate().skip(index) {
-            self.slots.insert(f.id, i);
-        }
+        self.reindex_from(index);
         id
     }
     /// Replace a buffer's contents while keeping its id and position.
@@ -52,9 +50,7 @@ impl Files {
         let index = self.slot(id)?;
         self.slots.remove(&id);
         let file = self.entries.remove(index);
-        for (i, f) in self.entries.iter().enumerate().skip(index) {
-            self.slots.insert(f.id, i);
-        }
+        self.reindex_from(index);
         Some(file)
     }
     /// Move a buffer to the end of the list while keeping its id.
@@ -67,6 +63,9 @@ impl Files {
         }
         let file = self.entries.remove(index);
         self.entries.push(file);
+        self.reindex_from(index);
+    }
+    fn reindex_from(&mut self, index: usize) {
         for (i, f) in self.entries.iter().enumerate().skip(index) {
             self.slots.insert(f.id, i);
         }
@@ -91,6 +90,26 @@ impl Files {
     }
     pub(super) fn iter_mut(&mut self) -> std::slice::IterMut<'_, File> {
         self.entries.iter_mut()
+    }
+    /// Apply `f` to every jump-list hit targeting `id`, bumping a file's list
+    /// revision at most once if any of its hits changed.
+    pub(super) fn update_hits_target(
+        &mut self,
+        id: FileId,
+        mut f: impl FnMut(&mut navigation::Hit),
+    ) {
+        for file in self.iter_mut() {
+            let mut changed = false;
+            for hit in &mut file.list.hits {
+                if hit.target == Some(id) {
+                    f(hit);
+                    changed = true;
+                }
+            }
+            if changed {
+                file.list.bump();
+            }
+        }
     }
 }
 impl IndexOps<FileId> for Files {
@@ -539,18 +558,8 @@ impl Editor {
                 .insert(0, File::new(Document::scratch(), "*scratch*", false));
             self.scratch = fresh;
         }
-        for file in self.files.iter_mut() {
-            let mut changed = false;
-            for hit in &mut file.list.hits {
-                if hit.target == Some(id) {
-                    hit.path = Some(path.clone());
-                    changed = true;
-                }
-            }
-            if changed {
-                file.list.bump();
-            }
-        }
+        self.files
+            .update_hits_target(id, |hit| hit.path = Some(path.clone()));
         if rename {
             self.indent_before_save(id);
             self.files[id].save()?;

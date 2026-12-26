@@ -199,19 +199,18 @@ pub(super) fn notepad_explainer(avail: i32, mut measure: impl FnMut(&str) -> i32
     VARIANTS[VARIANTS.len() - 1]
 }
 
-/// `n` followed by `word`, pluralised with a trailing S.
-fn plural(word: &str, n: usize) -> String {
-    format!("{n} {word}{}", if n == 1 { "" } else { "S" })
-}
-
-/// Lowercase status-strip plural: "18 lines", "1 error".
-fn plural_soft(word: &str, n: usize) -> String {
-    format!("{n} {word}{}", if n == 1 { "" } else { "s" })
+/// `n` followed by `word`, pluralised with `suffix` when `n != 1`.
+fn plural(word: &str, n: usize, suffix: &str) -> String {
+    format!("{n} {word}{}", if n == 1 { "" } else { suffix })
 }
 
 /// "2 PANELS · 1 FILE".
 pub(super) fn counts(panels: usize, files: usize) -> String {
-    format!("{} · {}", plural("PANEL", panels), plural("FILE", files))
+    format!(
+        "{} · {}",
+        plural("PANEL", panels, "S"),
+        plural("FILE", files, "S")
+    )
 }
 
 /// Draw `text` right-aligned at `max_x` inside `bar`; returns the new right bound if it fitted.
@@ -778,7 +777,7 @@ impl ViewContext<'_> {
                 pad,
                 x,
                 max_x,
-                &plural_soft("error", errors),
+                &plural("error", errors, "s"),
                 SpillStyle::error(palette.special),
             );
         }

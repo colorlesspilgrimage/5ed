@@ -205,12 +205,22 @@ impl Shape<'_> {
         let Some(b) = t.get(i).filter(|t| t.at() <= pos) else {
             return 0;
         };
-        let Some(a) = t[..i].iter().rev().find(|t| {
-            !matches!(
-                t.kind().category(),
-                Category::Whitespace | Category::Comment
-            )
-        }) else {
+        // Bound lookbehind by both byte distance and token count: trivia-only
+        // runs (e.g. thousands of adjacent comments) must not be rescanned at
+        // every break candidate on the line. Lexer tokens are ordered by start.
+        let window_start = pos.saturating_sub(256);
+        let Some(a) = t[..i]
+            .iter()
+            .rev()
+            .take_while(|t| t.at() >= window_start)
+            .take(64)
+            .find(|t| {
+                !matches!(
+                    t.kind().category(),
+                    Category::Whitespace | Category::Comment
+                )
+            })
+        else {
             return 0;
         };
         let (a, b) = (a.kind(), b.kind());
@@ -717,6 +727,40 @@ mod tests {
         assert_eq!(
             text(&b, &s.rows(0)),
             ["call(first, ", "second + third + fourth)"]
+        );
+    }
+
+    #[test]
+    fn trivia_only_lines_do_not_stall_wrap_scoring() {
+        // Line 1 is ~800 KB of adjacent comments (no code tokens), so an
+        // unbounded backward scan for a non-trivia token walks all of them
+        // from every break candidate on line 2.
+        let line1 = "/**/".repeat(200_000);
+        let line2 = format!("{}{}", "/**/ ".repeat(13_106), "/**/");
+        assert!(line2.len() <= MAX_ROW_SCAN && MAX_ROW_SCAN - line2.len() < 64);
+        let src = format!("{line1}\n{line2}");
+        let tokens = fiveed_syntax::Lexer::new(src.as_bytes()).collect::<Vec<_>>();
+        let b = Buffer::new(src.into_bytes());
+        assert!(tokens.len() < fiveed_syntax::MAX_TOKENS);
+        let s = Shape {
+            tokens: &tokens,
+            ..shape(&b, Some(75))
+        };
+        let start = std::time::Instant::now();
+        let count = s.row_count(1);
+        let mut rows = Vec::new();
+        s.rows_into(1, &mut rows);
+        let elapsed = start.elapsed();
+        assert_eq!(count, rows.len());
+        assert!(count >= 800, "expected wrapped line 2, got {count} rows");
+        let budget = if cfg!(debug_assertions) {
+            std::time::Duration::from_secs(5)
+        } else {
+            std::time::Duration::from_secs(2)
+        };
+        assert!(
+            elapsed < budget,
+            "wrapping trivia-heavy line took {elapsed:?}, budget {budget:?}"
         );
     }
 

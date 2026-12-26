@@ -4,7 +4,7 @@
 mod endings;
 pub use endings::Endings;
 mod file;
-pub use file::{DiskRead, DiskSave, Document, MAX_FILE_BYTES, Saved, read_disk, save_disk};
+pub use file::{DiskRead, Document, MAX_FILE_BYTES, Stamp, read_disk};
 use std::{borrow::Cow, ops::Range};
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]

@@ -1,35 +1,14 @@
-use fiveed_git::{Action, Item, ListKind, Snapshot, Task, refresh, refs::RefAction};
+mod common;
+
+use common::{git, wait};
+use fiveed_git::{Action, Item, ListKind, Snapshot, refresh_graph, refs::RefAction};
 use std::{
     ffi::OsString,
     fs, io,
     path::{Path, PathBuf},
     process::Command,
     sync::Arc,
-    time::{Duration, Instant},
 };
-fn wait<T: Send + 'static>(t: Task<T>) -> io::Result<T> {
-    let start = Instant::now();
-    loop {
-        if let Some(result) = t.poll() {
-            return result;
-        }
-        assert!(start.elapsed() < Duration::from_secs(30));
-        std::thread::sleep(Duration::from_millis(5));
-    }
-}
-fn git(root: &Path, args: &[&str]) -> String {
-    let out = Command::new("git")
-        .current_dir(root)
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{args:?} {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8(out.stdout).unwrap()
-}
 fn configure(root: &Path) {
     for (k, v) in [
         ("user.name", "Tests"),
@@ -67,7 +46,7 @@ fn setup() -> (tempfile::TempDir, PathBuf, PathBuf) {
     (d, up, clone)
 }
 fn read(root: &Path) -> Arc<Snapshot> {
-    Arc::new(wait(refresh(root, 100)).unwrap())
+    Arc::new(wait(refresh_graph(root, 100, false)).unwrap())
 }
 fn run(s: &Arc<Snapshot>, a: RefAction) -> io::Result<String> {
     wait(s.execute(Action::Refs(a)))

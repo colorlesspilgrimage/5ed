@@ -268,7 +268,7 @@ impl Panel {
     }
     /// The panel's key-hint row content for its current state.
     pub(super) fn footer_hints(&self) -> GitHints<'_> {
-        if let Some(title) = self.prompt_title() {
+        if let Some(title) = self.prompt.as_ref().map(|p| p.title()) {
             return GitHints {
                 keys: vec![],
                 note: Some(title),
@@ -289,10 +289,6 @@ impl Panel {
             close: None,
         }
     }
-    /// The title line of the open prompt, as the panel draws it.
-    fn prompt_title(&self) -> Option<&str> {
-        Some(self.prompt.as_ref()?.title())
-    }
     /// Whether `path` (absolute) is a file with unresolved conflicts.
     fn is_conflicted(&self, path: &Path) -> bool {
         self.state.as_ref().is_some_and(|s| {
@@ -302,7 +298,7 @@ impl Panel {
         })
     }
     fn item(&self) -> Option<&Item> {
-        Some(&self.row()?.item)
+        self.row().map(|r| &r.item)
     }
     fn select(&mut self) {
         self.history.drill = None;

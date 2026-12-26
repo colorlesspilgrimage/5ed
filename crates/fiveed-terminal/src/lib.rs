@@ -21,14 +21,14 @@ mod emulator;
 mod input;
 mod parser;
 mod screen;
-pub use cell::{Cell, Color, char_width, line_text, word_range};
+pub use cell::{Cell, Color, line_text, word_range};
 pub use emulator::Emulator;
 pub use input::Mouse;
 mod select;
 use select::Selection;
 pub use select::{DOUBLE_CLICK, Pos, selection_span};
 mod watch;
-pub use watch::{DirWatch, is_text_file};
+pub use watch::DirWatch;
 
 /// Longest configured agent name retained. Agent names come from untrusted
 /// config keys and are shown in listers and pane labels, so cap them before
@@ -311,18 +311,11 @@ impl Terminal {
         }
         Ok(self.parser.mouse_mode() != 0)
     }
-    pub fn poll(&mut self) -> io::Result<bool> {
-        self.poll_for(Duration::from_millis(12))
-    }
-
-    /// Limit work by time and bytes. Linux PTY reads can be much shorter
-    /// than the requested size, even when the child has plenty to write.
-    pub fn poll_for(&mut self, budget: Duration) -> io::Result<bool> {
-        Ok(self.poll_read(budget)?.0)
-    }
-
-    /// Like `poll_for`, also returning how many bytes were read from the pty
-    /// so the caller can keep draining a burst without waiting for a frame.
+    /// Poll the pty for up to `budget` time and 1 MiB of output, returning
+    /// whether anything changed and how many bytes were read so the caller
+    /// can keep draining a burst without waiting for a frame. Linux PTY reads
+    /// can be much shorter than the requested size, even when the child has
+    /// plenty to write.
     pub fn poll_read(&mut self, budget: Duration) -> io::Result<(bool, usize)> {
         if self.status.is_some() {
             return Ok((false, 0));
@@ -439,7 +432,7 @@ fn interactive_session_has_tty_size_env_and_color() {
     term.input("Return", 0, None).unwrap();
     let start = Instant::now();
     while term.status.is_none() {
-        term.poll().unwrap();
+        term.poll_read(Duration::from_millis(12)).unwrap();
         assert!(start.elapsed() < Duration::from_secs(4));
         std::thread::sleep(Duration::from_millis(3))
     }
@@ -463,7 +456,7 @@ fn dropping_live_session_reaps_it() {
         .unwrap();
     let pid = t.child.id();
     for _ in 0..100 {
-        t.poll().unwrap();
+        t.poll_read(Duration::from_millis(12)).unwrap();
         if t.screen().contents().contains("ready") {
             break;
         }
@@ -487,7 +480,7 @@ fn a_large_burst_reaches_the_final_line_before_exit() {
     let start = Instant::now();
     let mut chunks = 0;
     while term.status.is_none() {
-        if term.poll_for(Duration::from_millis(5)).unwrap() && term.status.is_none() {
+        if term.poll_read(Duration::from_millis(5)).unwrap().0 && term.status.is_none() {
             chunks += 1;
         } else {
             std::thread::sleep(Duration::from_millis(1))
@@ -536,7 +529,7 @@ fn poll_read_returns_quickly_when_a_session_is_idle() {
     let mut term = Agent::configured(&c)[0].spawn(dir.path(), 8, 40).unwrap();
     let start = Instant::now();
     while !term.screen().contents().contains("ready") {
-        term.poll_for(Duration::from_millis(4)).unwrap();
+        term.poll_read(Duration::from_millis(4)).unwrap();
         assert!(start.elapsed() < Duration::from_secs(4));
         std::thread::sleep(Duration::from_millis(1));
     }
@@ -582,14 +575,14 @@ fn mouse_reports_reach_a_program_that_asked_for_them() {
     let start = Instant::now();
     // The program has not asked yet: the pane keeps the event.
     while term.screen().mouse_mode() == 0 {
-        term.poll().unwrap();
+        term.poll_read(Duration::from_millis(12)).unwrap();
         assert!(start.elapsed() < Duration::from_secs(4));
         std::thread::sleep(Duration::from_millis(3))
     }
     assert!(term.mouse(Mouse::Press, Some(0), 0, 4, 2).unwrap());
     assert!(term.mouse(Mouse::Release, Some(0), 0, 4, 2).unwrap());
     while term.status.is_none() {
-        term.poll().unwrap();
+        term.poll_read(Duration::from_millis(12)).unwrap();
         assert!(start.elapsed() < Duration::from_secs(4));
         std::thread::sleep(Duration::from_millis(3))
     }
