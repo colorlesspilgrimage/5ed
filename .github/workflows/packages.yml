@@ -62,8 +62,9 @@ jobs:
           RUSTUP_INIT_URL: https://static.rust-lang.org/rustup/archive/1.29.4/x86_64-unknown-linux-gnu/rustup-init
           RUSTUP_INIT_SHA256: dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13
         run: |
-          tmp=$(mktemp)
-          trap 'rm -f "$tmp"' EXIT
+          dir=$(mktemp -d)
+          tmp="$dir/rustup-init"
+          trap 'rm -rf "$dir"' EXIT
           curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location --output "$tmp" "$RUSTUP_INIT_URL"
           printf '%s  %s\n' "$RUSTUP_INIT_SHA256" "$tmp" | sha256sum --check --status
           chmod +x "$tmp"
@@ -116,8 +117,9 @@ jobs:
           RUSTUP_INIT_URL: https://static.rust-lang.org/rustup/archive/1.29.4/x86_64-unknown-linux-gnu/rustup-init
           RUSTUP_INIT_SHA256: dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13
         run: |
-          tmp=$(mktemp)
-          trap 'rm -f "$tmp"' EXIT
+          dir=$(mktemp -d)
+          tmp="$dir/rustup-init"
+          trap 'rm -rf "$dir"' EXIT
           curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location --output "$tmp" "$RUSTUP_INIT_URL"
           printf '%s  %s\n' "$RUSTUP_INIT_SHA256" "$tmp" | sha256sum --check --status
           chmod +x "$tmp"

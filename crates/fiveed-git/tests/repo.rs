@@ -371,7 +371,19 @@ fn submodule_external_diff_does_not_run_on_preview() {
     );
     // Move the submodule HEAD ahead of the superproject's recorded gitlink.
     fs::write(sub_dir.join("s.txt"), "two\n").unwrap();
-    git(&sub_dir, &["commit", "-q", "-am", "sub ahead"]);
+    git(
+        &sub_dir,
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "-q",
+            "-am",
+            "sub ahead",
+        ],
+    );
     git(root, &["config", "diff.submodule", "diff"]);
 
     // Baseline: plain outer `git diff` with diff.submodule=diff spawns an inner
