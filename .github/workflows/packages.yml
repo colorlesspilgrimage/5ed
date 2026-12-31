@@ -15,6 +15,12 @@ on:
 permissions:
   contents: read
 
+# Superseded package builds on the same ref are cancelled. The requested ref is part
+# of the group so a release's workflow_call run never cancels a branch push's run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.ref }}
+  cancel-in-progress: true
+
 jobs:
   metadata:
     name: Desktop and AppStream files
