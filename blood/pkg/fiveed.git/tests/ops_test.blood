@@ -1,6 +1,136 @@
+//! Port of crates/fiveed-git/tests/ops.rs.
+//!
+//! Everything that runs git through `fiveed.git.process.Runner` or the
+//! `fiveed.git.repo` task API is not in this file yet: on this branch those
+//! siblings are M4.1 stubs, and a fiveed.git test cannot `provide`
+//! `fiveed.proc.ProcSys` until the `fiveed.proc` dep carries `allow_ffi: true`
+//! (see `blood guide ffi`). What is here runs now: the pure `ignore_line` and
+//! `Op` rules, and the whole `.gitignore` write path through `ignore_file`
+//! (`std.sys.Fs` only).
 namespace fiveed.git.ops
 
 test "ignore_line anchors and escapes a path" {
     assert ignore_line("build/out") == "/build/out\n"
     assert ignore_line("a[1] b ") == "/a\\[1] b\\ \n"
+}
+
+test "ignore_line escapes globs, comment and negation markers" {
+    // The exact expectation of crates/fiveed-git/tests/ops.rs.
+    assert ignore_line("a*b?[c]#!\\ x ") == "/a\\*b\\?\\[c]\\#\\!\\\\ x\\ \n"
+    assert ignore_line("*") == "/\\*\n"
+    assert ignore_line("!x") == "/\\!x\n"
+    assert ignore_line("#y") == "/\\#y\n"
+    assert ignore_line("trail ") == "/trail\\ \n"
+    assert ignore_line("sub/[ab]") == "/sub/\\[ab]\n"
+}
+
+test "op names and skips" {
+    assert Op.Merge.name() == "merge"
+    assert Op.Rebase.name() == "rebase"
+    assert Op.CherryPick.name() == "cherry-pick"
+    assert Op.Revert.name() == "revert"
+    assert Op.Rebase.skips() && Op.CherryPick.skips()
+    assert !Op.Merge.skips() && !Op.Revert.skips()
+    // The marker order of the C++ panel: rebase first, then merge, pick, revert.
+    assert MARKS[0u64].0 == "rebase-merge" && MARKS[0u64].1 == Op.Rebase
+    assert MARKS[1u64].0 == "rebase-apply" && MARKS[1u64].1 == Op.Rebase
+    assert MARKS[2u64].0 == "MERGE_HEAD" && MARKS[2u64].1 == Op.Merge
+    assert MARKS[3u64].0 == "CHERRY_PICK_HEAD" && MARKS[3u64].1 == Op.CherryPick
+    assert MARKS[4u64].0 == "REVERT_HEAD" && MARKS[4u64].1 == Op.Revert
+}
+
+priv fn untracked(path: str) -> fiveed.git.model.Change {
+    fiveed.git.model.Change {
+        status: fiveed.git.model.Status.Untracked,
+        path: path.clone(),
+        original: Option.None,
+    }
+}
+
+priv fn tracked_modified(path: str) -> fiveed.git.model.Change {
+    fiveed.git.model.Change {
+        status: fiveed.git.model.Status.from_porcelain(32u8, 77u8),
+        path: path.clone(),
+        original: Option.None,
+    }
+}
+
+/// The error `ignore_file` failed with, or `None` when it succeeded.
+priv fn ignore_error(
+    root: str,
+    change: fiveed.git.model.Change,
+) -> Option<fiveed.git.process.GitError> needs { std.sys.Fs } {
+    let _: str = try { ignore_file(root, change)? } catch { e => return Option.Some(e) }
+    Option.None
+}
+
+test "ignore_file creates and appends to .gitignore" {
+    provide { std.sys.Host } {
+        let td = std.test.TempDir.with_prefix("fiveed-git-ops-ignore")?
+        defer std.test.TempDir.close_quiet(move td)
+        let root: str = std.path.resolve(std.test.TempDir.path(td))?
+        std.sys.Fs.write("${root}/fresh", b"x")?
+
+        // No .gitignore yet: the file is created with just the line.
+        let msg: str = ignore_file(root.clone(), untracked("fresh"))?
+        assert msg == "append fresh to .gitignore"
+        assert std.sys.Fs.read_text("${root}/.gitignore")? == "/fresh\n"
+
+        // With a trailing newline the next line follows directly.
+        let msg2: str = ignore_file(root.clone(), untracked("other"))?
+        assert msg2 == "append other to .gitignore"
+        assert std.sys.Fs.read_text("${root}/.gitignore")? == "/fresh\n/other\n"
+
+        // Without a trailing newline one is added first.
+        std.sys.Fs.write("${root}/.gitignore", b"build")?
+        let msg3: str = ignore_file(root.clone(), untracked("sub/a"))?
+        assert msg3 == "append sub/a to .gitignore"
+        assert std.sys.Fs.read_text("${root}/.gitignore")? == "build\n/sub/a\n"
+
+        // A path with glob characters is escaped, not quoted.
+        let _: str = ignore_file(root.clone(), untracked("a*b?[c]#!\\ x "))?
+        assert std.sys.Fs.read_text("${root}/.gitignore")?
+            == "build\n/sub/a\n/a\\*b\\?\\[c]\\#\\!\\\\ x\\ \n"
+    }
+}
+
+test "ignore_file refuses tracked files, newline paths and symbolic links" {
+    provide { std.sys.Host } {
+        let td = std.test.TempDir.with_prefix("fiveed-git-ops-ignore")?
+        defer std.test.TempDir.close_quiet(move td)
+        let root: str = std.path.resolve(std.test.TempDir.path(td))?
+        std.sys.Fs.write("${root}/.gitignore", b"build\n")?
+        std.sys.Fs.write("${root}/fresh", b"x")?
+
+        // A tracked file is refused before anything is written.
+        match ignore_error(root.clone(), tracked_modified("tracked")) {
+            .Some(e) => assert e is .TrackedFile,
+            .None => assert false,
+        }
+        assert std.sys.Fs.read_text("${root}/.gitignore")? == "build\n"
+
+        // A path with a newline cannot be one .gitignore line.
+        match ignore_error(root.clone(), untracked("a\nb")) {
+            .Some(e) => assert e is .IgnoreFailed,
+            .None => assert false,
+        }
+        assert std.sys.Fs.read_text("${root}/.gitignore")? == "build\n"
+
+        // A symbolic link is never followed: the target keeps its content.
+        std.sys.Fs.remove("${root}/.gitignore")?
+        std.sys.Fs.symlink("${root}/fresh", "${root}/.gitignore")?
+        match ignore_error(root.clone(), untracked("sub/a")) {
+            .Some(e) => assert e is .IgnoreFailed,
+            .None => assert false,
+        }
+        assert std.sys.Fs.read_text("${root}/fresh")? == "x"
+
+        // A directory standing at .gitignore is refused too.
+        std.sys.Fs.remove("${root}/.gitignore")?
+        std.sys.Fs.create_dir("${root}/.gitignore")?
+        match ignore_error(root.clone(), untracked("sub/a")) {
+            .Some(e) => assert e is .IgnoreFailed,
+            .None => assert false,
+        }
+    }
 }

@@ -1,7 +1,423 @@
+//! Port of crates/fiveed-git/tests/refs.rs.
+//!
+//! Everything that runs git through `fiveed.git.process.Runner` or the
+//! `fiveed.git.repo` task API is not in this file yet: on this branch those
+//! siblings are M4.1 stubs, and a fiveed.git test cannot `provide`
+//! `fiveed.proc.ProcSys` until the `fiveed.proc` dep carries `allow_ffi: true`
+//! (see `blood guide ffi`). What is here runs now and covers the pure rules the
+//! Rust tests assert: `Info` helpers, the status header, display labels,
+//! worktree and submodule row parsing, and every `RefAction` argument list
+//! including the refusals of option-like names and unsafe worktree paths.
 namespace fiveed.git.refs
 
-test "an empty ref info has no push remote" {
-    let info = Info.new()
-    assert Info.push_remote(info).is_none()
-    assert Info.split_remote(info, "origin/main").is_none()
+priv fn state_with(
+    root: str,
+    remotes: Vec<str>,
+    branches: Vec<str>,
+    worktrees: Vec<str>,
+) -> fiveed.git.model.Snapshot {
+    let info: Info = Info.new()
+    for r in remotes {
+        info.remotes.push(r.clone())
+    }
+    let lists: fiveed.git.model.Lists = fiveed.git.model.Lists.new()
+    for b in branches {
+        fiveed.git.model.Lists.push(
+            mut lists,
+            fiveed.git.model.ListKind.Branches,
+            fiveed.git.model.Row {
+                label: "",
+                item: fiveed.git.model.Item.Branch { name: b.clone() },
+                current: false,
+            },
+        )
+    }
+    for w in worktrees {
+        fiveed.git.model.Lists.push(
+            mut lists,
+            fiveed.git.model.ListKind.Worktrees,
+            fiveed.git.model.Row {
+                label: "",
+                item: fiveed.git.model.Item.Worktree { path: w.clone() },
+                current: false,
+            },
+        )
+    }
+    fiveed.git.model.Snapshot.new(
+        root.clone(),
+        lists,
+        false,
+        Vec.new(),
+        info,
+        fiveed.git.history.Info.new(),
+        Option.None,
+    )
+}
+
+priv fn empty_state(root: str) -> fiveed.git.model.Snapshot {
+    state_with(root, Vec.new(), Vec.new(), Vec.new())
+}
+
+priv fn joined(args: Vec<str>) -> str {
+    std.text.join(args, " ")
+}
+
+/// The argument list of one action, as one line for an assertion.
+priv fn args_of(
+    action: RefAction,
+    state: fiveed.git.model.Snapshot,
+) -> str fails { fiveed.git.process.GitError } {
+    joined(RefAction.args(action, state)?)
+}
+
+/// The error `RefAction.args` failed with, or `None` when it built arguments.
+priv fn args_error(
+    action: RefAction,
+    state: fiveed.git.model.Snapshot,
+) -> Option<fiveed.git.process.GitError> {
+    let _: Vec<str> = try { RefAction.args(action, state)? } catch { e => return Option.Some(e) }
+    Option.None
+}
+
+priv fn nul_join(fields: Vec<str>) -> str {
+    let out: str = ""
+    let first: bool = true
+    for f in fields {
+        if !first {
+            std.text.push_char(mut out, std.text.Char(0u32))
+        }
+        out.push(f.clone())
+        first = false
+    }
+    out
+}
+
+test "info new, push remote and split remote" {
+    let fresh: Info = Info.new()
+    assert fresh.branch is .None
+    assert fresh.upstream is .None
+    assert fresh.upstream_remote is .None
+    assert fresh.ahead == 0u64 && fresh.behind == 0u64
+    assert !fresh.gone
+    assert fresh.remotes.len() == 0u64
+    assert fresh.superproject is .None
+    assert fresh.uninitialized.len() == 0u64
+    assert Info.push_remote(fresh.clone()) is .None
+
+    // The upstream's remote wins over the first remote.
+    let both: Info = Info.new()
+    both.upstream_remote = Option.Some("fork")
+    both.remotes.push("origin")
+    both.remotes.push("fork")
+    assert Info.push_remote(both.clone()) is .Some("fork")
+
+    // Without an upstream remote the first remote is used.
+    let plain: Info = Info.new()
+    plain.remotes.push("origin")
+    assert Info.push_remote(plain.clone()) is .Some("origin")
+
+    // The longest matching remote name wins (remote names may hold '/').
+    let nested: Info = Info.new()
+    nested.remotes.push("or")
+    nested.remotes.push("or/igin")
+    nested.remotes.push("origin")
+    match Info.split_remote(nested.clone(), "or/igin/x/y") {
+        .Some(parts) => {
+            assert parts.0 == "or/igin"
+            assert parts.1 == "x/y"
+        },
+        .None => assert false,
+    }
+    match Info.split_remote(nested.clone(), "origin/feature") {
+        .Some(parts) => {
+            assert parts.0 == "origin"
+            assert parts.1 == "feature"
+        },
+        .None => assert false,
+    }
+    // A remote name alone, or one followed by nothing, is not a remote branch.
+    assert Info.split_remote(nested.clone(), "origin") is .None
+    assert Info.split_remote(nested.clone(), "origin/") is .None
+    assert Info.split_remote(nested.clone(), "upstream/x") is .None
+}
+
+test "status summary names upstream, ahead, behind and gone" {
+    let info: Info = Info.new()
+    assert Info.summary(info.clone()) == ""
+    info.branch = Option.Some("main")
+    assert Info.summary(info.clone()) == "main  (no upstream)"
+    info.upstream = Option.Some("origin/main")
+    assert Info.summary(info.clone()) == "main -> origin/main"
+    info.ahead = 1u64
+    assert Info.summary(info.clone()) == "main -> origin/main  (ahead 1, behind 0)"
+    info.behind = 2u64
+    assert Info.summary(info.clone()) == "main -> origin/main  (ahead 1, behind 2)"
+    info.gone = true
+    assert Info.summary(info.clone()) == "main -> origin/main  (gone)"
+}
+
+test "track counts parses ahead and behind" {
+    assert track_counts("") == (0u64, 0u64)
+    assert track_counts("ahead 2, behind 1") == (2u64, 1u64)
+    assert track_counts("behind 3") == (0u64, 3u64)
+    assert track_counts("ahead 4") == (4u64, 0u64)
+    assert track_counts("gone") == (0u64, 0u64)
+    assert track_counts("ahead x, behind y") == (0u64, 0u64)
+}
+
+test "display label sanitizes controls and truncates at a char boundary" {
+    // The status header keeps a branch name printable.
+    let bad: str = display_label("feat\u{9b}31m")
+    assert bad == "feat\u{fffd}31m"
+    assert display_label("a\x1b[31m") == "a\u{fffd}[31m"
+    // Newlines and tabs are escaped before the controls are cleaned.
+    assert display_label("a\nb\tc") == "a\\nb\\tc"
+
+    // A label longer than 4096 bytes is cut at a char boundary and ends in ….
+    let branch_parts: Vec<str> = Vec.new()
+    let i: u64 = 0u64
+    while i < 36u64 {
+        branch_parts.push(std.text.repeat("b", 100u64))
+        i = i + 1u64
+    }
+    let up_parts: Vec<str> = Vec.new()
+    let j: u64 = 0u64
+    while j < 5u64 {
+        up_parts.push(std.text.repeat("u", 100u64))
+        j = j + 1u64
+    }
+    let info: Info = Info.new()
+    info.branch = Option.Some(std.text.join(branch_parts, "/"))
+    info.upstream = Option.Some(std.text.join(up_parts, "/"))
+    let label: str = display_label(Info.summary(info.clone()))
+    assert label.ends_with("…")
+    assert label.len() <= 4099u64
+    for c in std.text.chars(label) {
+        assert c > 31u32
+        assert !(c >= 127u32 && c <= 159u32)
+    }
+    // Exactly 4096 bytes is kept whole, one more is cut.
+    let exact: str = display_label(std.text.repeat("x", 4096u64))
+    assert exact.len() == 4096u64
+    assert !exact.ends_with("…")
+    let over: str = display_label(std.text.repeat("x", 4097u64))
+    assert over.len() == 4099u64
+    assert over.ends_with("…")
+}
+
+test "worktree rows mark the current tree, detached, locked and missing" {
+    let text: str = nul_join([
+        "worktree /repo",
+        "HEAD 0123456789abcdef",
+        "branch refs/heads/main",
+        "",
+        "worktree /other",
+        "HEAD fedcba9876543210",
+        "detached",
+        "",
+        "worktree /gone",
+        "HEAD 1111111",
+        "branch refs/heads/x",
+        "locked",
+        "prunable",
+        "",
+    ])
+    let rows: Vec<fiveed.git.model.Row> = worktree_rows(text.clone(), "/repo")
+    assert rows.len() == 3u64
+    assert rows[0u64].label == "* /repo  main  0123456"
+    assert rows[0u64].current
+    assert rows[1u64].label == "  /other  (detached)  fedcba9"
+    assert !rows[1u64].current
+    assert rows[2u64].label == "  /gone  x  1111111  missing"
+    assert !rows[2u64].current
+    match rows[2u64].item {
+        .Worktree { path } => assert path == "/gone",
+        _ => assert false,
+    }
+    // A bare repository says so, and the panel's own tree is not in it.
+    let bare: str = nul_join(["worktree /bare", "HEAD abcdef1234567", "bare", ""])
+    let rows2: Vec<fiveed.git.model.Row> = worktree_rows(bare, "/repo")
+    assert rows2.len() == 1u64
+    assert rows2[0u64].label == "  /bare  (bare)  abcdef1"
+    assert !rows2[0u64].current
+    assert worktree_rows("", "/repo").len() == 0u64
+}
+
+test "submodule rows report state and the not initialized flag" {
+    // Not initialized: no checkout yet.
+    let missing: (Option<fiveed.git.model.Row>, bool) = submodule_row("-abc1234567890 sub mod")
+    assert missing.1
+    match missing.0 {
+        .Some(row) => {
+            assert row.label == "sub mod abc1234   not initialized"
+            match row.item {
+                .Submodule { path } => assert path == "sub mod",
+                _ => assert false,
+            }
+        },
+        .None => assert false,
+    }
+    // Modified in the worktree.
+    let modified: (Option<fiveed.git.model.Row>, bool) = submodule_row("+abc1234 sub")
+    assert !modified.1
+    match modified.0 {
+        .Some(row) => assert row.label == "sub abc1234   modified",
+        .None => assert false,
+    }
+    // Conflict.
+    let conflict_row: (Option<fiveed.git.model.Row>, bool) = submodule_row("U0000000 sub")
+    assert !conflict_row.1
+    match conflict_row.0 {
+        .Some(row) => assert row.label == "sub 0000000   conflict",
+        .None => assert false,
+    }
+    // A described commit: "sub (heads/main)" gives the describe text.
+    let described: (Option<fiveed.git.model.Row>, bool) = submodule_row(" abc1234 sub (heads/main)")
+    assert !described.1
+    match described.0 {
+        .Some(row) => {
+            assert row.label == "sub abc1234 heads/main"
+            match row.item {
+                .Submodule { path } => assert path == "sub",
+                _ => assert false,
+            }
+        },
+        .None => assert false,
+    }
+    // A line without a space after the hash is not a submodule line.
+    let bad: (Option<fiveed.git.model.Row>, bool) = submodule_row("-abc1234")
+    assert bad.0 is .None
+    assert !bad.1
+}
+
+test "ref args place names after the option terminator" {
+    let state: fiveed.git.model.Snapshot = state_with(
+        "/repo",
+        ["origin"],
+        ["main", "feature"],
+        ["/repo", "/wt"],
+    )
+    assert args_of(RefAction.Delete { name: "side" }, state.clone())? == "branch -d -- side"
+    assert args_of(RefAction.Switch { name: "main" }, state.clone())? == "switch -- main"
+    assert args_of(
+        RefAction.CreateBranch { name: "topic", base: "main" }, state.clone(),
+    )? == "switch -c topic main"
+    assert args_of(RefAction.Rename { from: "a", to: "b" }, state.clone())? == "branch -m -- a b"
+    assert args_of(RefAction.Fetch, state.clone())? == "fetch --all --prune"
+    assert args_of(RefAction.Pull, state.clone())? == "pull"
+    assert args_of(RefAction.Push, state.clone())? == "push"
+    assert args_of(RefAction.ForcePush, state.clone())? == "push --force-with-lease"
+    assert args_of(RefAction.ForceDelete { name: "side" }, state.clone())? == "branch -D -- side"
+    assert args_of(RefAction.DeleteTag { tag: "v1" }, state.clone())? == "tag -d -- v1"
+    assert args_of(RefAction.CheckoutTag { tag: "v1" }, state.clone())? == "checkout --detach refs/tags/v1 --"
+    assert args_of(
+        RefAction.Merge { name: "origin/feature" }, state.clone(),
+    )? == "merge --no-edit --end-of-options origin/feature"
+    assert args_of(RefAction.Rebase { name: "feature" }, state.clone())? == "rebase --end-of-options feature"
+    // The source is prefixed so a branch named `+forced` cannot be read as a
+    // force-push refspec.
+    assert args_of(
+        RefAction.PushNew { remote: "origin", branch: "+forced" }, state.clone(),
+    )? == "push --set-upstream -- origin refs/heads/+forced"
+    assert args_of(
+        RefAction.DeleteRemote { name: "origin/topic" }, state.clone(),
+    )? == "push --delete -- origin refs/heads/topic"
+    assert args_of(
+        RefAction.UpdateSubmodule { path: "sub mod" }, state.clone(),
+    )? == "submodule update --init -- sub mod"
+    assert args_of(
+        RefAction.AddWorktree { path: " ../wt " }, state.clone(),
+    )? == "worktree add -- ../wt"
+    assert args_of(
+        RefAction.RemoveWorktree { path: "/wt", force: false }, state.clone(),
+    )? == "worktree remove -- /wt"
+    assert args_of(
+        RefAction.RemoveWorktree { path: "/wt", force: true }, state.clone(),
+    )? == "worktree remove --force -- /wt"
+}
+
+test "checkout remote switches to a local branch when it exists" {
+    let fresh: fiveed.git.model.Snapshot = state_with("/repo", ["origin"], ["main"], [])
+    // No local `feature`: a new tracking branch.
+    assert args_of(
+        RefAction.CheckoutRemote { name: "origin/feature" }, fresh.clone(),
+    )? == "switch --track -- origin/feature"
+    // The local branch exists: switch to it instead of creating one.
+    let state: fiveed.git.model.Snapshot = state_with("/repo", ["origin"], ["main", "feature"], [])
+    assert args_of(
+        RefAction.CheckoutRemote { name: "origin/feature" }, state.clone(),
+    )? == "switch -- feature"
+    assert args_error(RefAction.CheckoutRemote { name: "origin/main" }, state.clone()) is .None
+    assert args_of(
+        RefAction.CheckoutRemote { name: "origin/main" }, state.clone(),
+    )? == "switch -- main"
+}
+
+test "ref args refuse option like names and unsafe worktree paths" {
+    let state: fiveed.git.model.Snapshot = state_with("/repo", ["origin"], ["main"], ["/wt"])
+    let bad: str = "--output=x"
+    let refusals: [RefAction; 8] = [
+        RefAction.DeleteTag { tag: bad.clone() },
+        RefAction.CheckoutTag { tag: bad.clone() },
+        RefAction.Merge { name: "-D" },
+        RefAction.Rebase { name: "-D" },
+        RefAction.ForceDelete { name: "-D" },
+        RefAction.PushNew { remote: "origin", branch: "-D" },
+        RefAction.PushNew { remote: "--receive-pack=x", branch: "main" },
+        RefAction.DeleteRemote { name: "origin/--force" },
+    ]
+    for action in refusals {
+        match args_error(action.clone(), state.clone()) {
+            .Some(e) => assert e is .InvalidReference,
+            .None => assert false,
+        }
+    }
+    // An empty or NUL name is refused too.
+    match args_error(RefAction.Delete { name: "" }, state.clone()) {
+        .Some(e) => assert e is .InvalidReference,
+        .None => assert false,
+    }
+    match args_error(RefAction.Switch { name: "a\nb" }, state.clone()) {
+        .None => (),
+        .Some(_) => assert false,
+    }
+    match args_error(RefAction.Delete { name: "a\u{0}b" }, state.clone()) {
+        .Some(e) => assert e is .InvalidReference,
+        .None => assert false,
+    }
+    // `--force` is a remote branch name, not a remote: not a remote branch.
+    match args_error(RefAction.CheckoutRemote { name: "--force" }, state.clone()) {
+        .Some(e) => assert e is .InvalidReference,
+        .None => assert false,
+    }
+    match args_error(RefAction.CheckoutRemote { name: "nope/x" }, state.clone()) {
+        .Some(e) => assert e is .NotRemoteBranch,
+        .None => assert false,
+    }
+    match args_error(RefAction.DeleteRemote { name: "nope/x" }, state.clone()) {
+        .Some(e) => assert e is .NotRemoteBranch,
+        .None => assert false,
+    }
+    // Git names the new branch after the folder, so a folder that starts with
+    // '-' is refused too.
+    let paths: [str; 6] = ["", "   ", "../", "..", "--detach", "../-b"]
+    for path in paths {
+        match args_error(RefAction.AddWorktree { path: path.clone() }, state.clone()) {
+            .Some(e) => assert e is .Failed,
+            .None => assert false,
+        }
+    }
+    match args_error(RefAction.AddWorktree { path: "-x/y" }, state.clone()) {
+        .Some(e) => assert e is .Failed,
+        .None => assert false,
+    }
+    // A worktree the panel is in, or one that is no longer listed, is refused.
+    match args_error(RefAction.RemoveWorktree { path: "/repo", force: false }, state.clone()) {
+        .Some(e) => assert e is .Failed,
+        .None => assert false,
+    }
+    match args_error(RefAction.RemoveWorktree { path: "/elsewhere", force: true }, state.clone()) {
+        .Some(e) => assert e is .Failed,
+        .None => assert false,
+    }
 }
