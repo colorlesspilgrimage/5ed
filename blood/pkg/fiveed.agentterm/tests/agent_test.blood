@@ -15,3 +15,64 @@ test "an agent keeps its configured fields" {
     assert a.env.len() == 0u64
     assert MAX_AGENT_NAME == 1024u64
 }
+
+test "configured reads agents in order with command, args, cwd and env" {
+    let src: str = "agents = { .shell = { .command = \"/bin/sh\", .args = {\"-c\", \"echo hi\"}, .cwd = \"sub\", .env = { .HELLO = \"ok\" } }, .a_b1 = { .command = \"/bin/cat\" } };"
+    let cfg: fiveed.config.parse.Config = fiveed.config.parse.Config.parse(src)?
+    let agents: Vec<Agent> = Agent.configured(cfg)
+    assert agents.len() == 2u64
+    assert agents[0u64].name == "shell"
+    assert agents[0u64].program == "/bin/sh"
+    assert agents[0u64].args.len() == 2u64
+    assert agents[0u64].args[0u64] == "-c"
+    assert agents[0u64].args[1u64] == "echo hi"
+    assert agents[0u64].cwd == "sub"
+    assert agents[0u64].env.len() == 1u64
+    assert agents[0u64].env[0u64].0 == "HELLO"
+    assert agents[0u64].env[0u64].1 == "ok"
+    assert agents[1u64].name == "a_b1"
+    assert agents[1u64].program == "/bin/cat"
+    assert agents[1u64].args.len() == 0u64
+    assert agents[1u64].cwd == ""
+    assert agents[1u64].env.len() == 0u64
+}
+
+test "configured returns no agents when agents is absent or not a list" {
+    let cfg: fiveed.config.parse.Config = fiveed.config.parse.Config.parse("")?
+    assert Agent.configured(cfg).len() == 0u64
+    let cfg2: fiveed.config.parse.Config = fiveed.config.parse.Config.parse("agents = 1;")?
+    assert Agent.configured(cfg2).len() == 0u64
+}
+
+test "configured skips unnamed and malformed agent entries" {
+    let src: str = "agents = { { .command = \"/bin/sh\" }, .empty = { .command = \"\" }, .nocommand = { .cwd = \"x\" }, .badcommand = { .command = 1 }, .badargs = { .command = \"/bin/sh\", .args = \"x\" }, .argitem = { .command = \"/bin/sh\", .args = { \"-c\", 1 } }, .badenv = { .command = \"/bin/sh\", .env = { .A = 1 } }, .envitem = { .command = \"/bin/sh\", .env = { \"v\" } }, .ok = { .command = \"/bin/true\" } };"
+    let cfg: fiveed.config.parse.Config = fiveed.config.parse.Config.parse(src)?
+    let agents: Vec<Agent> = Agent.configured(cfg)
+    assert agents.len() == 1u64
+    assert agents[0u64].name == "ok"
+    assert agents[0u64].program == "/bin/true"
+}
+
+test "configured keeps a maximum-length name and bounds longer names" {
+    let xs: str = std.text.repeat("x", 1024u64)
+    let src: str = "agents = { ."
+    src.push(xs)
+    src.push(" = { .command = \"/bin/sh\" } };")
+    let cfg: fiveed.config.parse.Config = fiveed.config.parse.Config.parse(src)?
+    let agents: Vec<Agent> = Agent.configured(cfg)
+    assert agents.len() == 1u64
+    assert agents[0u64].name == xs
+    assert agents[0u64].name.len() == MAX_AGENT_NAME
+
+    let long: str = std.text.repeat("x", 4096u64)
+    let cut: str = bounded_agent_name(long)
+    assert cut.len() == 1024u64
+    assert cut == xs
+    assert bounded_agent_name("shell") == "shell"
+
+    let split: str = std.text.concat(std.text.repeat("a", 1023u64), "é")
+    assert split.len() == 1025u64
+    let kept: str = bounded_agent_name(split)
+    assert kept.len() == 1023u64
+    assert kept == std.text.repeat("a", 1023u64)
+}

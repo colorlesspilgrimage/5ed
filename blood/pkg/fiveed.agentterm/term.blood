@@ -46,6 +46,28 @@ pub struct Terminal {
     priv sel: Selection,
 }
 
+/// Clamp a requested row count to the pane's supported range.
+priv fn clamp_rows(rows: u16) -> u16 {
+    if rows < MIN_ROWS {
+        MIN_ROWS
+    } else if rows.to_u64() > vt.MAX_ROWS {
+        vt.MAX_ROWS.to_u16()
+    } else {
+        rows
+    }
+}
+
+/// Clamp a requested column count to the pane's supported range.
+priv fn clamp_cols(cols: u16) -> u16 {
+    if cols < MIN_COLS {
+        MIN_COLS
+    } else if cols.to_u64() > vt.MAX_COLS {
+        vt.MAX_COLS.to_u16()
+    } else {
+        cols
+    }
+}
+
 /// The emulated screen (cells, scrollback, cursor) for drawing.
 pub fn Terminal.screen(t: Terminal) -> view vt.Terminal from { t } {
     t.emu
@@ -64,44 +86,173 @@ pub fn Terminal.scroll(mut t: Terminal, lines: i64) {
 
 /// Resize the pane now: clamp to at least `MIN_ROWS` x `MIN_COLS`, resize the pty and
 /// the emulator, and clear the selection when the column count changes.
-///
-/// Contract stub: M3.1 implements the body; this fails with ENOSYS.
 pub fn Terminal.resize(mut t: Terminal, rows: u16, cols: u16) needs { pty.PtySys } fails { std.sys.IoError } {
-    fail std.sys.io_of(std.os.ENOSYS, t.name)
+    let r: u16 = clamp_rows(rows)
+    let c: u16 = clamp_cols(cols)
+    t.pending_size = Option.None
+    let old: vt.GridSize = vt.Terminal.size(t.emu)
+    if old.rows != r.to_u64() || old.cols != c.to_u64() {
+        pty.Pty.resize(t.pty, pty.WinSize.new(r, c))?
+        if old.cols != c.to_u64() {
+            Terminal.select_clear(mut t)
+        }
+        vt.Terminal.resize(mut t.emu, r.to_u64(), c.to_u64())
+    }
 }
 
 /// Ask for a new size from the draw path. A size that keeps changing (a window or
 /// pane drag) is only recorded; it is applied once the same request arrives twice in
 /// a row. `resize` stays the immediate path.
-///
-/// Contract stub: M3.1 implements the body; this fails with ENOSYS.
 pub fn Terminal.request_size(mut t: Terminal, rows: u16, cols: u16) needs { pty.PtySys } fails { std.sys.IoError } {
-    fail std.sys.io_of(std.os.ENOSYS, t.name)
+    let r: u16 = clamp_rows(rows)
+    let c: u16 = clamp_cols(cols)
+    let size: vt.GridSize = vt.Terminal.size(t.emu)
+    if size.rows == r.to_u64() && size.cols == c.to_u64() {
+        t.pending_size = Option.None
+        return
+    }
+    match t.pending_size {
+        .Some(p) => {
+            if p.rows == r && p.cols == c {
+                t.pending_size = Option.None
+                Terminal.resize(mut t, r, c)?
+            } else {
+                t.pending_size = Option.Some(pty.WinSize.new(r, c))
+            }
+        },
+        .None => {
+            t.pending_size = Option.Some(pty.WinSize.new(r, c))
+        },
+    }
+}
+
+/// Write queued bytes to the pty until the queue is empty or the pty would block.
+priv fn flush_input(mut t: Terminal) needs { pty.PtySys, std.os.Libc } fails { std.sys.IoError } {
+    loop {
+        if t.carry.len() == 0u64 {
+            match std.sync.Channel.try_recv<Vec<u8>>(t.queue) {
+                .Ok(chunk) => {
+                    t.carry.push_bytes(chunk.view_of())
+                },
+                .Err(_) => break,
+            }
+        }
+        if t.carry.len() == 0u64 {
+            break
+        }
+        let got: std.Result<u64, std.sys.IoKind> = try {
+            .Ok(pty.Pty.write_some(mut t.pty, t.carry.view_of())?)
+        } catch {
+            std.sys.IoError { kind, .. } => .Err(kind),
+        }
+        let n: u64 = match got {
+            .Ok(v) => v,
+            .Err(kind) => {
+                if kind is .WouldBlock {
+                    break
+                }
+                fail std.sys.io(kind, t.name)
+            },
+        }
+        if n == 0u64 {
+            break
+        }
+        let len: u64 = t.carry.len()
+        if n >= len {
+            t.carry.clear()
+        } else {
+            let rest: std.bytes.Bytes = std.bytes.Bytes.new()
+            rest.push_bytes(t.carry.view_of()[n..len])
+            t.carry = rest
+        }
+        t.queued = t.queued.saturating_sub(n)
+    }
+}
+
+/// Split `bytes` into `READ_CHUNK`-sized chunks and enqueue them. Returns false when
+/// the channel refuses a chunk (it is full or closed).
+priv fn queue_chunks(mut t: Terminal, bytes: [u8]) -> bool {
+    let off: u64 = 0u64
+    let total: u64 = bytes.len()
+    while off < total {
+        let end: u64 = std.num.min(off + READ_CHUNK, total)
+        let chunk: Vec<u8> = bytes[off..end].to_vec()
+        match std.sync.Channel.try_send<Vec<u8>>(t.queue, move chunk) {
+            .Ok(()) => {
+                t.queued += end - off
+                off = end
+            },
+            .Err(_) => return false,
+        }
+    }
+    true
+}
+
+/// Queue a reply without failing when the cap is already reached (the reply is
+/// dropped, matching the Rust pane).
+priv fn queue_reply(mut t: Terminal, bytes: [u8]) {
+    if bytes.len() == 0u64 {
+        return
+    }
+    if t.queued.saturating_add(bytes.len()) > QUEUE_LIMIT {
+        return
+    }
+    let _ = queue_chunks(mut t, bytes)
+}
+
+/// Send one already-encoded input chunk to the child, resetting scrollback and
+/// selection like a user keystroke does.
+priv fn send_input(mut t: Terminal, bytes: [u8]) needs { pty.PtySys, std.os.Libc } fails { std.sys.IoError } {
+    if t.status is .Some(_) {
+        fail std.sys.io(std.sys.IoKind.BrokenPipe, "Terminal has exited")
+    }
+    if t.queued.saturating_add(bytes.len()) > QUEUE_LIMIT {
+        fail std.sys.io(std.sys.IoKind.WouldBlock, "Terminal input queue full")
+    }
+    vt.Terminal.scroll(mut t.emu, vt.ScrollTarget.Bottom)
+    Terminal.select_clear(mut t)
+    if !queue_chunks(mut t, bytes) {
+        fail std.sys.io(std.sys.IoKind.WouldBlock, "Terminal input queue full")
+    }
+    flush_input(mut t)?
 }
 
 /// Paste `text` to the child, bracketed when the program asked for it; the emulator
 /// sanitises control bytes (`vt.Terminal.encode_paste`).
-///
-/// Contract stub: M3.1 implements the body; this fails with ENOSYS.
 pub fn Terminal.paste(mut t: Terminal, text: str) needs { pty.PtySys, std.os.Libc } fails { std.sys.IoError } {
-    fail std.sys.io_of(std.os.ENOSYS, t.name)
+    let data: std.bytes.Bytes = vt.Terminal.encode_paste(t.emu, text)
+    send_input(mut t, data.view_of())?
 }
 
 /// Encode a key event for the child with the emulator's current modes
 /// (`vt.Terminal.encode_key`).
-///
-/// Contract stub: M3.1 implements the body; this fails with ENOSYS.
 pub fn Terminal.input(mut t: Terminal, ev: vt.KeyEvent) needs { pty.PtySys, std.os.Libc } fails { std.sys.IoError } {
-    fail std.sys.io_of(std.os.ENOSYS, t.name)
+    let data: std.bytes.Bytes = vt.Terminal.encode_key(t.emu, ev, vt.OptionAsAlt.None)
+    if data.len() == 0u64 {
+        return
+    }
+    send_input(mut t, data.view_of())?
 }
 
 /// Report a mouse event to the child when it asked for the mouse
 /// (`vt.Terminal.encode_mouse`). Returns false when the program does not want mouse
 /// reports, so the pane can use the event itself.
-///
-/// Contract stub: M3.1 implements the body; this fails with ENOSYS.
 pub fn Terminal.mouse(mut t: Terminal, ev: vt.MouseEvent) -> bool needs { pty.PtySys, std.os.Libc } fails { std.sys.IoError } {
-    fail std.sys.io_of(std.os.ENOSYS, t.name)
+    let data: std.bytes.Bytes = vt.Terminal.encode_mouse(t.emu, ev)
+    let modes: vt.Modes = vt.Terminal.modes(t.emu)
+    let wanted: bool = !(modes.mouse_tracking is .None)
+    if data.len() > 0u64 {
+        if t.status is .Some(_) {
+            return true
+        }
+        if t.queued.saturating_add(data.len()) > QUEUE_LIMIT {
+            return wanted
+        }
+        if queue_chunks(mut t, data.view_of()) {
+            flush_input(mut t)?
+        }
+    }
+    wanted
 }
 
 /// Read pty output into the emulator, at most `QUEUE_LIMIT` bytes.
@@ -111,10 +262,59 @@ pub fn Terminal.mouse(mut t: Terminal, ev: vt.MouseEvent) -> bool needs { pty.Pt
 /// `terminal.Screen.wait_deadline`. The read waits at most until it via
 /// `pty.Pty.read_within` and never sleeps in a loop. Returns whether anything
 /// changed (output read or status reaped) and how many bytes were read.
-///
-/// Contract stub: M3.1 implements the body; this fails with ENOSYS.
 pub fn Terminal.poll_read(mut t: Terminal, wait_deadline: u64) -> (bool, u64) needs { pty.PtySys, std.os.Libc } fails { std.sys.IoError } {
-    fail std.sys.io_of(std.os.ENOSYS, t.name)
+    if t.status is .Some(_) {
+        return (false, 0u64)
+    }
+    let count: u64 = 0u64
+    while count < QUEUE_LIMIT {
+        let timeout_ns: u64 = if count > 0u64 || wait_deadline == 0u64 {
+            0u64
+        } else {
+            let now: u64 = std.perf.now_ns()
+            if now >= wait_deadline { 0u64 } else { wait_deadline - now }
+        }
+        let buf: std.bytes.Bytes = std.bytes.Bytes.new()
+        let got: std.Result<u64, std.sys.IoKind> = try {
+            .Ok(pty.Pty.read_within(mut t.pty, mut buf, std.time.nanos(timeout_ns))?)
+        } catch {
+            std.sys.IoError { kind, .. } => .Err(kind),
+        }
+        let n: u64 = match got {
+            .Ok(v) => v,
+            .Err(kind) => {
+                if kind is .TimedOut {
+                    break
+                }
+                fail std.sys.io(kind, t.name)
+            },
+        }
+        if n == 0u64 {
+            break
+        }
+        vt.Terminal.feed(mut t.emu, buf.view_of())
+        count += n
+        let evs: Vec<vt.Event> = Vec.new<vt.Event>()
+        vt.Terminal.drain_events(mut t.emu, mut evs)
+        for ev in move evs {
+            match ev {
+                .Reply(bytes) => queue_reply(mut t, bytes.view_of()),
+                _ => {},
+            }
+        }
+    }
+    if count == 0u64 {
+        match pty.Pty.try_wait(mut t.pty) {
+            .Some(st) => t.status = Option.Some(st),
+            .None => {},
+        }
+    } else {
+        t.last_activity = Option.Some(std.perf.now_ns())
+    }
+    if t.status is .None {
+        flush_input(mut t)?
+    }
+    (count != 0u64 || t.status is .Some(_), count)
 }
 
 /// The pty master's wait handle.
@@ -138,8 +338,8 @@ pub fn Terminal.stop(move t: Terminal) -> pty.ExitStatus needs { pty.PtySys, std
 }
 
 /// Force-terminate the child (`SIGKILL`) and consume the pane. Blocks while the
-/// child is reaped (`pty.Pty.kill_and_close`); call it from a worker task when a UI
-/// event loop is running.
+/// child is reaped (`pty.Pty.kill_and_close`); call it from a worker task when a
+/// UI event loop is running.
 pub fn Terminal.kill(move t: Terminal) -> pty.ExitStatus needs { pty.PtySys, std.os.Libc } {
     std.sync.Channel.release<Vec<u8>>(move t.queue)
     pty.Pty.kill_and_close(move t.pty)
