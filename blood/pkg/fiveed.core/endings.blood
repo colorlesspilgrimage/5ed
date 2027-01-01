@@ -9,9 +9,68 @@ pub enum Endings {
     Crlf,
 }
 
+priv struct Scan {
+    balance: i64,
+    seen: u64,
+    pending_cr: bool,
+    binary: bool,
+}
+
+priv fn scan(mut s: Scan, part: [u8]) {
+    for c in part {
+        if s.seen >= 8192u64 { return }
+        s.seen += 1
+        if s.pending_cr {
+            if c != 10u8 {
+                s.binary = true
+                return
+            }
+            s.balance += 2
+            s.pending_cr = false
+        }
+        if c == 0u8 {
+            s.binary = true
+            return
+        }
+        if c == 13u8 {
+            s.pending_cr = true
+        } else if c == 10u8 {
+            s.balance -= 1
+        }
+    }
+}
+
+priv fn finish(s: Scan) -> Endings {
+    if s.binary || s.pending_cr {
+        Endings.Binary
+    } else if s.balance > 0 {
+        Endings.Crlf
+    } else {
+        Endings.Lf
+    }
+}
+
+priv fn detect_parts(left: [u8], right: [u8]) -> Endings {
+    let s = Scan { balance: 0, seen: 0, pending_cr: false, binary: false }
+    scan(mut s, left)
+    if !s.binary && s.seen < 8192u64 {
+        scan(mut s, right)
+    }
+    finish(s)
+}
+
+priv fn has_cr(data: [u8]) -> bool {
+    for c in data {
+        if c == 13u8 { return true }
+    }
+    false
+}
+
 /// Detect from the first 8192 bytes of `data`.
 pub fn Endings.detect(data: [u8]) -> Endings {
-    Endings.Lf
+    let s = Scan { balance: 0, seen: 0, pending_cr: false, binary: false }
+    scan(mut s, data)
+    finish(s)
 }
 
 /// The bytes written for a line break: `"\r\n"` for CRLF, `"\n"` otherwise.
@@ -25,11 +84,44 @@ pub fn Endings.newline(e: Endings) -> str {
 
 /// Detect from a buffer without joining its two segments.
 pub fn detect_endings(b: fiveed.core.buffer.Buffer) -> Endings {
-    Endings.Lf
+    let (left, right) = fiveed.core.buffer.Buffer.segments(b)
+    detect_parts(left, right)
 }
 
 /// Rewrite every line break to `mode`. A no-op for `Binary` and for an
 /// already-normalized buffer; the rewrite is one undoable whole-buffer step
 /// (`Buffer.set_returns`), remapping `views` and live anchors.
 pub fn normalize_endings(mut b: fiveed.core.buffer.Buffer, mode: Endings, mut views: [fiveed.core.buffer.View]) {
+    if mode is .Binary {
+        return
+    }
+    if mode is .Lf {
+        let (left, right) = fiveed.core.buffer.Buffer.segments(b)
+        if !has_cr(left) && !has_cr(right) {
+            return
+        }
+    }
+    let old: Vec<u64> = Vec.new()
+    let new: Vec<u64> = Vec.new()
+    let (left, right) = fiveed.core.buffer.Buffer.segments(b)
+    let pos: u64 = 0
+    for c in left {
+        if c == 13u8 {
+            old.push(pos)
+        } else if c == 10u8 && mode is .Crlf {
+            new.push(pos - old.len() + new.len())
+        }
+        pos += 1
+    }
+    for c in right {
+        if c == 13u8 {
+            old.push(pos)
+        } else if c == 10u8 && mode is .Crlf {
+            new.push(pos - old.len() + new.len())
+        }
+        pos += 1
+    }
+    if old != new {
+        b.set_returns(old, new, mut views)
+    }
 }

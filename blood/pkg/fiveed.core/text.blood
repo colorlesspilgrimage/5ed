@@ -3,64 +3,193 @@
 //! UTF-8; the TUI and editing commands call through here.
 namespace fiveed.core.text
 
+/// Caps for pathological single-line files: a huge line must not turn into an
+/// unbounded row list or an unbounded scan. Matches the reference wrapper.
+const MAX_WRAP_ROWS: u64 = 8192
+const MAX_WRAP_SCAN: u64 = 1 << 16
+
+/// Whether `b` is a UTF-8 continuation byte (`10xxxxxx`).
+priv fn is_cont(b: u8) -> bool {
+    b >= 128 && b <= 191
+}
+
 /// Byte length of the UTF-8 sequence starting at `data[pos]`: 1 for ASCII, an
 /// invalid or truncated sequence, or `pos` at the end.
 pub fn char_len(data: [u8], pos: u64) -> u64 {
+    if pos >= data.len() {
+        return 1
+    }
+    let b0 = data[pos]
+    if b0 < 128 {
+        return 1
+    }
+    if b0 >= 194 && b0 <= 223 {
+        if pos + 2 <= data.len() && is_cont(data[pos + 1]) {
+            return 2
+        }
+        return 1
+    }
+    if b0 >= 224 && b0 <= 239 {
+        if pos + 3 > data.len() {
+            return 1
+        }
+        let b1 = data[pos + 1]
+        if !is_cont(data[pos + 2]) {
+            return 1
+        }
+        let first_ok = if b0 == 224 {
+            b1 >= 160 && b1 <= 191
+        } else if b0 == 237 {
+            b1 >= 128 && b1 <= 159
+        } else {
+            is_cont(b1)
+        }
+        if first_ok {
+            return 3
+        }
+        return 1
+    }
+    if b0 >= 240 && b0 <= 244 {
+        if pos + 4 > data.len() {
+            return 1
+        }
+        let b1 = data[pos + 1]
+        if !is_cont(data[pos + 2]) || !is_cont(data[pos + 3]) {
+            return 1
+        }
+        let first_ok = if b0 == 240 {
+            b1 >= 144 && b1 <= 191
+        } else if b0 == 244 {
+            b1 >= 128 && b1 <= 143
+        } else {
+            is_cont(b1)
+        }
+        if first_ok {
+            return 4
+        }
+        return 1
+    }
     1
 }
 
 /// Whether `pos` starts a character boundary in `data`.
 pub fn is_char_boundary(data: [u8], pos: u64) -> bool {
-    pos == 0 || pos >= data.len()
+    pos == 0 || pos >= data.len() || !is_cont(data[pos])
 }
 
 /// Next character boundary after `pos`; a CRLF pair moves as one unit, as in
 /// `fiveed.core.buffer.Buffer.next`. Returns `data.len()` at the end.
 pub fn next_boundary(data: [u8], pos: u64) -> u64 {
-    data.len()
+    let len = data.len()
+    if pos >= len {
+        return len
+    }
+    if data[pos] == 13 && pos + 1 < len && data[pos + 1] == 10 {
+        return pos + 2
+    }
+    let to = pos + char_len(data, pos)
+    if to > len { len } else { to }
 }
 
 /// Previous character boundary before `pos`; 0 at the start.
 pub fn prev_boundary(data: [u8], pos: u64) -> u64 {
-    0
+    let len = data.len()
+    let end = if pos < len { pos } else { len }
+    let low = if end > 4 { end - 4 } else { 0 }
+    let at = low
+    while at < end {
+        if next_boundary(data, at) == end {
+            return at
+        }
+        at += 1
+    }
+    end
 }
 
 /// Whether `c` is part of an identifier: ASCII alphanumeric, `_`, or a
 /// non-ASCII byte (UTF-8 text counts as word characters).
 pub fn is_word(c: u8) -> bool {
-    c >= 128
+    (c >= 48 && c <= 57)
+        || (c >= 65 && c <= 90)
+        || (c >= 97 && c <= 122)
+        || c == 95
+        || c >= 128
 }
 
 /// Start of the run of word bytes containing `pos`.
 pub fn word_start(data: [u8], pos: u64) -> u64 {
-    0
+    let len = data.len()
+    let at = if pos < len { pos } else { len }
+    while at > 0 && is_word(data[at - 1]) {
+        at -= 1
+    }
+    at
 }
 
 /// End of the run of word bytes containing `pos`.
 pub fn word_end(data: [u8], pos: u64) -> u64 {
-    data.len()
+    let len = data.len()
+    let at = if pos < len { pos } else { len }
+    while at < len && is_word(data[at]) {
+        at += 1
+    }
+    at
 }
 
 /// Display width of `s` in cells.
 pub fn width(s: str) -> u64 {
-    0
+    std.text.str_width(s)
 }
 
 /// Display width of the character starting at `data[pos]`; an invalid byte
 /// takes one cell.
 pub fn byte_width(data: [u8], pos: u64) -> u64 {
-    1
+    if pos >= data.len() {
+        return 1
+    }
+    let n = char_len(data, pos)
+    if n == 1 && data[pos] >= 128 {
+        return 1
+    }
+    let s: str = std.text.from_utf8_slice(data[pos..pos + n]) ?? ""
+    if s.len() == 0 {
+        return 1
+    }
+    std.text.str_width(s)
 }
 
 /// Display width of `data[lo..hi]`.
 pub fn width_of(data: [u8], lo: u64, hi: u64) -> u64 {
-    0
+    let len = data.len()
+    let end = if hi > len { len } else { hi }
+    let start = if lo > end { end } else { lo }
+    if start >= end {
+        return 0
+    }
+    let s = std.text.from_utf8_lossy(data[start..end])
+    std.text.str_width(s)
 }
 
 /// Display column of `pos` within the line starting at `line_start`, with
 /// tabs advancing to the next multiple of `tab`.
 pub fn column(data: [u8], line_start: u64, pos: u64, tab: u64) -> u64 {
-    0
+    let len = data.len()
+    let end = if pos > len { len } else { pos }
+    let at = line_start
+    if at > end {
+        return 0
+    }
+    let col: u64 = 0
+    while at < end {
+        if data[at] == 9 {
+            col += if tab > 0 { tab - col % tab } else { 1 }
+            at += 1
+        } else {
+            col += byte_width(data, at)
+            at = next_boundary(data, at)
+        }
+    }
+    col
 }
 
 /// One visual row of a buffer line.
@@ -78,9 +207,92 @@ pub struct Row {
     pub wrapped: bool,
 }
 
+priv fn is_blank(c: u8) -> bool {
+    c == 32 || c == 9
+}
+
 /// Break the line `data[start..end]` into rows of at most `cols` cells,
 /// appending them to `out`. Returns the number of rows appended (at least 1).
 pub fn wrap_line(data: [u8], start: u64, end: u64, cols: u64, tab: u64, mut out: Vec<Row>) -> u64 {
-    out.push(Row { start, skip: start, end, indent: 0, wrapped: false })
-    1
+    let len = data.len()
+    let hi = if end > len { len } else { end }
+    let lo = if start > hi { hi } else { start }
+    let limit = if cols > 1 { cols - 1 } else { 1 }
+    let row = Row { start: lo, skip: lo, end: hi, indent: 0, wrapped: false }
+    let count: u64 = 0
+    let scanned: u64 = 0
+    let done = false
+    while !done {
+        if count >= MAX_WRAP_ROWS || scanned >= MAX_WRAP_SCAN {
+            out.push(Row {
+                start: row.start,
+                skip: row.skip,
+                end: hi,
+                indent: row.indent,
+                wrapped: false,
+            })
+            count += 1
+            done = true
+        } else {
+            let col = row.indent
+            let pos = row.skip
+            let best: Option<u64> = Option.None
+            let broke = false
+            let hit_scan = false
+            while pos < hi && !broke && !hit_scan {
+                if scanned >= MAX_WRAP_SCAN {
+                    hit_scan = true
+                } else {
+                    let c = data[pos]
+                    if !is_blank(c) && pos > row.skip && is_blank(data[pos - 1]) {
+                        best = Option.Some(pos)
+                    }
+                    let w = if c == 9 {
+                        if tab > 0 { tab - col % tab } else { 1 }
+                    } else {
+                        byte_width(data, pos)
+                    }
+                    if col + w > limit && pos > row.skip {
+                        let at = best ?? pos
+                        out.push(Row {
+                            start: row.start,
+                            skip: row.skip,
+                            end: at,
+                            indent: row.indent,
+                            wrapped: true,
+                        })
+                        count += 1
+                        row = Row {
+                            start: at,
+                            skip: at,
+                            end: hi,
+                            indent: 0,
+                            wrapped: false,
+                        }
+                        broke = true
+                    } else {
+                        col += w
+                        pos = next_boundary(data, pos)
+                        scanned += 1
+                    }
+                }
+            }
+            if hit_scan {
+                out.push(Row {
+                    start: row.start,
+                    skip: row.skip,
+                    end: hi,
+                    indent: row.indent,
+                    wrapped: false,
+                })
+                count += 1
+                done = true
+            } else if !broke {
+                out.push(row)
+                count += 1
+                done = true
+            }
+        }
+    }
+    count
 }
