@@ -1,0 +1,44 @@
+namespace fiveed.project.project
+
+test "project errors classify permission denied separately" {
+    let denied = ProjectError.PermissionDenied { message: "no".clone() }
+    assert ProjectError.kind(denied) == ProjectErrorKind.PermissionDenied
+    assert ProjectError.kind(ProjectError.Changed) == ProjectErrorKind.Other
+    assert ProjectError.message(ProjectError.Changed) == "Project file changed. Reload the project."
+}
+
+// M5.0 probe for the trust-check FFI choice: verify the four libc symbols in
+// `TrustSys` resolve and behave (geteuid; lstat/stat filling std.sys.CStat for
+// stat_uid/stat_mode; getxattr callable on a real file). M5.1 replaces this
+// probe with the ported trust-check tests.
+test "trust FFI probe: geteuid, lstat, stat and getxattr are callable" {
+    provide { std.sys.Host, std.mem.Arena, TrustSys } {
+        let uid: u32 = TrustSys.geteuid()
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("fiveed-trust-probe")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let path: str = std.r#test.TempDir.join(td, "project.5ed")?
+        std.sys.Fs.write(path, std.bytes.of_str("version(2);"))?
+        let cpath: std.ffi.CStr = std.ffi.CStr.from_str(path)?
+
+        let st: std.sys.CStat = std.sys.stat_of(0u16, 0i64)
+        let rc: i32 = TrustSys.lstat(cpath, mut st)?
+        assert rc == 0i32
+        assert std.sys.stat_uid(st) == uid
+        let meta = std.sys.Fs.lstat(path)?
+        assert meta.mode == std.sys.stat_mode(st)
+
+        let st2: std.sys.CStat = std.sys.stat_of(0u16, 0i64)
+        let rc2: i32 = TrustSys.stat(cpath, mut st2)?
+        assert rc2 == 0i32
+        assert std.sys.stat_uid(st2) == uid
+
+        let buf: Vec<u8> = Vec.filled(65536u64, 0u8)
+        let slice: [u8] = buf.items.slice_mut(0u64, 65536u64)
+        let name: std.ffi.CStr = std.ffi.cstr_static("system.posix_acl_access")
+        let res: Result<i64, std.os.Errno> = try TrustSys.getxattr(cpath, name, mut slice)
+        match res {
+            .Ok(n) => assert n >= 0i64,
+            .Err(error) => assert std.os.Errno.message(error).len() > 0u64,
+        }
+    }
+}

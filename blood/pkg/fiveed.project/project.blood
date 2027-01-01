@@ -1,0 +1,230 @@
+//! Project files (`project.5ed`), trust checks and command binding.
+//!
+//! M5.0 contract: public types and signatures are frozen for M5.1–M5.3.
+//! `Project.load`, `Project.reprint` and `Project.command` are compiling stubs
+//! (M5.1 fills them). `discover` is implemented so `fiveed.project.jobs` can
+//! build on it; the trust check itself is the M5.1 stub `untrusted_reason`
+//! (returns `None` until M5.1 lands the real uid/mode/ACL check).
+//!
+//! Trust check FFI choice (M5.0 probe): `std.sys.Stat` exposes `mode` but no
+//! uid; `std.os.Libc` has neither `getxattr` nor `geteuid`; and
+//! `std.os.BorrowedFd.has_extended_acl` only checks `system.posix_acl_default`,
+//! not the access ACL. So we take the narrow-FFI option (a): `TrustSys` binds
+//! the four libc symbols the Rust crate used (`geteuid`, `getxattr`, `lstat`,
+//! `stat`) and reads uid/mode from `std.sys.CStat` with `std.sys.stat_uid` /
+//! `std.sys.stat_mode`. Any failure in the check fails closed (untrusted).
+//!
+//! Kernel: fiveed.project.project
+//! Reference: crates/fiveed-project/src/lib.rs
+//! Test: blood/pkg/fiveed.project/tests/project_test.blood
+namespace fiveed.project.project
+
+/// Narrow Linux libc FFI for the trust check. The Rust crate used rustix for
+/// these same four operations (`geteuid`, `getxattr`, `lstat`, `stat`); the
+/// rest of the check (mode bits, canonical path) stays on `std.sys.Fs`.
+pub shareable extern service TrustSys {
+    @target(os: "linux")
+    fn geteuid() -> u32 = "geteuid";
+    @target(os: "linux")
+    fn getxattr(path: std.ffi.CStr, name: std.ffi.CStr, mut value: [u8]) -> i64 fails { std.os.Errno } = "getxattr";
+    @target(os: "linux")
+    fn lstat(path: std.ffi.CStr, mut st: std.sys.CStat) -> i32 fails { std.os.Errno } = "lstat";
+    @target(os: "linux")
+    fn stat(path: std.ffi.CStr, mut st: std.sys.CStat) -> i32 fails { std.os.Errno } = "stat";
+}
+
+/// Coarse error class matching Rust `io::ErrorKind` checks in the ported tests.
+@derive(Copy, Eq, Show)
+pub enum ProjectErrorKind {
+    PermissionDenied,
+    NotFound,
+    Other
+}
+
+/// Failure causes for project load, trust checks and build commands.
+@derive(Eq, Show)
+pub enum ProjectError {
+    PermissionDenied { message: str },
+    NotFound { message: str },
+    Changed,
+    Invalid { message: str },
+    Io { error: std.sys.IoError },
+    Config { error: fiveed.config.parse.ConfigError }
+}
+
+/// The Rust `io::ErrorKind` shape used by the ported tests.
+pub fn ProjectError.kind(error: ProjectError) -> ProjectErrorKind {
+    match error {
+        .PermissionDenied { .. } => ProjectErrorKind.PermissionDenied,
+        .NotFound { .. } => ProjectErrorKind.NotFound,
+        _ => ProjectErrorKind.Other,
+    }
+}
+
+/// The human message of a failure (Reference: `io::Error`'s `Display`).
+pub fn ProjectError.message(error: ProjectError) -> str {
+    match error {
+        .PermissionDenied { message } => message.clone(),
+        .NotFound { message } => message.clone(),
+        .Changed => "Project file changed. Reload the project.".clone(),
+        .Invalid { message } => message.clone(),
+        .Io { error: io } => "${io}",
+        .Config { error: config } => "line ${config.line}: ${config.message}",
+    }
+}
+
+/// Malformed POSIX ACL xattr value (treated as untrusted by the caller).
+@derive(Copy, Eq, Show)
+pub enum AclError {
+    Malformed
+}
+
+/// A parsed project file plus its command table, key bindings and approval.
+pub struct Project {
+    pub root: str,
+    pub name: str,
+    pub files: Vec<str>,
+    priv commands: Vec<(str, fiveed.project.jobs.Build)>,
+    priv keys: Map<str, str>,
+    priv approved: bool,
+    priv source: str
+}
+
+/// Load the nearest `project.5ed` at or above `from` and bind its commands
+/// against `settings`. Reference: `Project::load`.
+pub fn Project.load(
+    from: str,
+    settings: fiveed.config.parse.Config,
+) -> Project needs { std.sys.Fs, std.mem.Arena, TrustSys } fails { ProjectError } {
+    let _ = from
+    let _ = settings
+    fail ProjectError.Invalid { message: "M5.1 stub: Project.load" }
+}
+
+/// Command names in project-file order. Reference: `Project::names`.
+pub fn Project.names(p: Project) -> Vec<str> {
+    let out: Vec<str> = Vec.new<str>()
+    for (key, _) in p.commands {
+        out.push(key.clone())
+    }
+    out
+}
+
+/// Command bound to function key `key`, if any. Reference: `Project::binding`.
+pub fn Project.binding(p: Project, key: str) -> Option<str> {
+    p.keys.lookup(key)
+}
+
+/// Whether the user approved running this project's commands.
+pub fn Project.approved(p: Project) -> bool {
+    p.approved
+}
+
+/// Approve running this project's commands.
+pub fn Project.approve(mut p: Project) {
+    p.approved = true
+}
+
+/// Absolute path of the loaded `project.5ed`.
+pub fn Project.path(p: Project) -> str {
+    std.path.join(p.root, "project.5ed")
+}
+
+/// The loaded project in the latest project-file version. Refuses when the
+/// file is no longer trusted or no longer matches what was loaded, so external
+/// edits are never overwritten. Reference: `Project::reprint`.
+pub fn Project.reprint(
+    p: Project,
+) -> str needs { std.sys.Fs, std.mem.Arena, TrustSys } fails { ProjectError } {
+    let _ = p
+    fail ProjectError.Invalid { message: "M5.1 stub: Project.reprint" }
+}
+
+/// Record that the project file now holds `text`, the output of `reprint`.
+pub fn Project.rewritten(mut p: Project, text: str) {
+    p.source = text.clone()
+}
+
+/// The build specification for command `name`. Refuses until approved, when
+/// the file is untrusted, or when it changed since loading.
+pub fn Project.command(
+    p: Project,
+    name: str,
+) -> fiveed.project.jobs.Build needs { std.sys.Fs, std.mem.Arena, TrustSys } fails { ProjectError } {
+    let _ = p
+    let _ = name
+    fail ProjectError.Invalid { message: "M5.1 stub: Project.command" }
+}
+
+/// Parse a Linux POSIX ACL xattr value and report whether any non-owner entry
+/// grants write. Malformed values fail `AclError.Malformed` (treated as
+/// untrusted by the caller). Reference: `acl_has_write`.
+pub fn acl_has_write(data: [u8]) -> bool fails { AclError } {
+    let _ = data
+    fail AclError.Malformed
+}
+
+/// Why a project file or build script must not be used, matching the reference
+/// editor's wording. M5.1 replaces this stub with the real owner/mode/ACL and
+/// parent-folder check; it returns `None` now so `discover` works for M5.2.
+pub fn untrusted_reason(path: str) -> Option<str> needs { std.sys.Fs, std.mem.Arena, TrustSys } {
+    let _ = path
+    Option.None
+}
+
+/// Refuse `path` when it is untrusted, with the Rust message shape.
+pub fn trusted(path: str) -> () needs { std.sys.Fs, std.mem.Arena, TrustSys } fails { ProjectError } {
+    match untrusted_reason(path) {
+        .None => (),
+        .Some(reason) => fail ProjectError.PermissionDenied {
+            message: "Ignoring untrusted file ${path}: ${reason}"
+        },
+    }
+}
+
+/// Find the nearest `name` at or above `from`, checking trust on the first one
+/// found. Reference: `discover`.
+pub fn discover(
+    from: str,
+    name: str,
+) -> Option<str> needs { std.sys.Fs, std.mem.Arena, TrustSys } fails { ProjectError } {
+    let resolved: Result<str, std.sys.IoError> = try std.path.resolve(from)
+    let dir: str = match resolved {
+        .Ok(value) => value,
+        .Err(error) => fail ProjectError.Io { error },
+    }
+    while true {
+        let candidate: str = std.path.join(dir, name)
+        let present: bool = try {
+            let _: std.sys.Stat = std.sys.Fs.lstat(candidate)?
+            true
+        } catch {
+            error => {
+                if error.kind is .NotFound {
+                    false
+                } else {
+                    fail ProjectError.Io { error }
+                }
+            }
+        }
+        if present {
+            trusted(candidate)?
+            return Option.Some(candidate)
+        }
+        let parent: Option<str> = try {
+            Option.Some(std.path.parent(dir)?)
+        } catch {
+            _ => Option.None
+        }
+        match parent {
+            .Some(next) => {
+                if next == dir {
+                    return Option.None
+                }
+                dir = next
+            }
+            .None => return Option.None,
+        }
+    }
+    Option.None
+}

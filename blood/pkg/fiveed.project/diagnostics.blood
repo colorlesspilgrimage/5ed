@@ -1,0 +1,34 @@
+//! Compiler diagnostic line parser (pure string work).
+//!
+//! M5.0 contract: shapes frozen for M5.3; `Diagnostic.parse` is a compiling
+//! stub until M5.3 ports the Rust parser.
+//!
+//! Kernel: fiveed.project.diagnostics
+//! Reference: crates/fiveed-project/src/diagnostics.rs
+//! Test: blood/pkg/fiveed.project/tests/diagnostics_test.blood
+namespace fiveed.project.diagnostics
+
+/// Diagnostic severity, from the words in the raw line.
+@derive(Copy, Eq, Show)
+pub enum Severity {
+    Error,
+    Warning,
+    Other
+}
+
+/// A jumpable compiler message. Reference: `Diagnostic`.
+@derive(Eq, Show)
+pub struct Diagnostic {
+    pub path: str,
+    pub line: u64,
+    pub column: u64,
+    pub severity: Severity,
+    pub sub: bool
+}
+
+/// Parse one compiler output line into a jump target. Reference:
+/// `Diagnostic::parse`.
+pub fn Diagnostic.parse(raw: str) -> Option<Diagnostic> {
+    let _ = raw
+    Option.None
+}

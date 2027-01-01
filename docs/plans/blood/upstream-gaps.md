@@ -7,6 +7,33 @@ contributions for `anomalyco/blood` (std, pkg, tooling or docs).
 Format: what we needed · what other languages have · where the port hit it ·
 suggested upstream shape. Append new findings as milestones land.
 
+## Triage gate (apply before proposing anything upstream)
+
+Every row must pass three questions before it is treated as a contribution
+candidate; record the answers next to the row (`Triage: …`):
+
+1. **Core language/std feature, or library?** Reasonable in `std.sys`/`std` or
+   better as a `pkg/*` library?
+2. **Already being worked on?** Search `anomalyco/blood` open and closed
+   issues and PRs (and the `pkg/` manifests) for duplicates or existing work.
+3. **Aligned with Blood's contributing guidelines?** As of 2027-01-01
+   (`CONTRIBUTING.md` on `dev`):
+   - **Outside pull requests are not accepted** (they may be closed
+     automatically). Do **not** open PRs; open an issue using the matching
+     issue template instead (one issue per distinct problem).
+   - **Issue content = problem, version, minimal repro, expected vs actual.**
+     **No patches, diffs, or implementation prescriptions** — the maintainers
+     write clean-room fixes from scratch. So the "Suggested upstream shape"
+     column is for *our* planning only and must not be pasted into an issue.
+   - Search open and closed issues first; duplicates and unscoped feature
+     requests get closed; non-members are limited to 5 new issues/hour and
+     10/day; no automated bulk filing; security issues go through GitHub
+     Security Advisories, not public issues.
+
+Rows in the tables below were added before this gate (marked `untriaged` where
+not yet checked). Verify the guidelines again before filing — the policy can
+change during pre-alpha.
+
 ## std.sys / OS surface
 
 | Gap | Elsewhere | Hit in | Suggested upstream shape |
@@ -18,6 +45,10 @@ suggested upstream shape. Append new findings as milestones land.
 | No non-UTF-8 environment access (`Env.var` returns `str` only) | Rust `env::var_os` (`OsString`), Go `os.LookupEnv` (bytes are UTF-8 by convention), Python `os.environb` | `fiveed.config.paths` (non-UTF-8 env values silently ignored) | `Env.var_os(name) -> Option<OsString>`-style raw bytes variant |
 | `IoError.Malformed` exposes only the byte offset; no OS error number on `IoKind` | Rust `io::Error` carries `raw_os_error()`, Go `*os.PathError`/`syscall.Errno`, POSIX `errno` | `fiveed.config.paths` and `fiveed.core.file` error messages lost `(os error N)` detail | Keep `errno`/`raw` on `std.sys.IoError` (or an `Os { code, message }` variant) |
 | No random temp-name seed in `std.sys.Fs` (had to use `Fs.temp_seed` + counter + retry) | Rust `tempfile` (`O_TMPFILE`/random), Go `os.CreateTemp`, POSIX `mkstemp` | `fiveed.core.file` atomic save temp names | `Fs.create_temp(dir, prefix) -> (Fd, path)` (atomic, random, `O_EXCL`) |
+| `std.sys.Stat` exposes `mode` but no `uid` (and `CStat` fields are private; `std.sys.stat_of(0u16, 0i64)` is the only zero initializer), so the trust check needs raw `CStat` + `stat_uid`/`stat_mode` | Rust `MetadataExt::uid()`, Go `syscall.Stat_t.Uid`, POSIX `stat.st_uid` | `fiveed.project.project` trust check (`trusted_owner`) | `Stat.uid`/`Stat.gid` (and a public `CStat.new()`/`Default`); **Triage: core `std.sys` API** |
+| `std.os.Libc` / `FdAtSys` have neither `getxattr` nor `geteuid`; `BorrowedFd.has_extended_acl` checks only `system.posix_acl_default`, not `system.posix_acl_access`; `std.os.Errno` fields are private (only `.message()`), with no named `ENODATA`/`EOPNOTSUPP` constants | Rust `libc::getxattr`/`geteuid`, Go `unix.Getxattr`, Python `os.getxattr`; `nix` exposes `Errno::ENODATA` | `fiveed.project.project` trust check — had to declare `ffi: Ffi { symbols: ["geteuid","getxattr","lstat","stat"] }` with a `TrustSys` extern service | `Fs.get_xattr`/`Fs.set_xattr` (or `BorrowedFd.get_xattr`), `Sys.euid()`, `has_extended_acl` covering `system.posix_acl_access`, named `Errno` constants; **Triage: core `std.sys`/`std.os` API** |
+| Extern-service string parameters cannot be bare `str` — they require `std.ffi.CStr`, whose dynamic constructor (`CStr.from_str`) needs the `std.mem.Arena` service, so every FFI wrapper taking a path inherits an `Arena` need | Rust `CString::new` (no allocator service), Go `syscall.BytePtrFromString`, Zig `[:0]const u8` | `fiveed.project.project` (`Project.load`/`reprint`/`command`/`untrusted_reason` all need `std.mem.Arena`) | A scoped `std.ffi.cstr(s)` helper or a null-terminated string view built without a caller-supplied arena; **Triage: core `std.ffi` ergonomics** |
+| `std.path` has no lexical `absolute` counterpart to Rust `std::path::absolute` — only symlink-resolving `resolve` | Rust `std::path::absolute`, Go `filepath.Abs` (lexical), Python `os.path.abspath` | `fiveed.project.project.discover` (uses `resolve`, so symlinked roots differ from Rust) | `std.path.absolute` (lexical normalization) beside `resolve`; **Triage: core `std.path` API** |
 
 ## Test fakes (`std.sys.MemFs`)
 
