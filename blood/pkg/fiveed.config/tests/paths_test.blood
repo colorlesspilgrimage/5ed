@@ -1,9 +1,190 @@
 namespace fiveed.config.paths
 
+priv fn is_some_str(got: Option<str>, want: str) -> bool {
+    match got {
+        .Some(text) => text == want,
+        .None => false,
+    }
+}
+
+priv fn dirs_of(paths: [str]) -> Vec<str> {
+    let out = Vec.new<str>()
+    for dir in paths {
+        out.push(dir.clone())
+    }
+    out
+}
+
 test "paths holds its search directories" {
     let dirs = Vec.new<str>()
     dirs.push("/a")
     let p = Paths { dirs }
     assert p.dirs.len() == 1
     assert p.dirs[0] == "/a"
+}
+
+test "user directory follows user then XDG then HOME" {
+    provide { std.sys.Env.Test } {
+        assert is_some_str(Paths.user_directory(Option.Some("/custom")), "/custom")
+        assert Paths.user_directory(Option.None) is .None
+        std.sys.Env.Test.set("HOME", "/home/u")
+        assert is_some_str(Paths.user_directory(Option.None), "/home/u/.config/5ed")
+        // A relative XDG_CONFIG_HOME is ignored in favour of HOME.
+        std.sys.Env.Test.set("XDG_CONFIG_HOME", "relative")
+        assert is_some_str(Paths.user_directory(Option.None), "/home/u/.config/5ed")
+        std.sys.Env.Test.set("XDG_CONFIG_HOME", "/xdg")
+        assert is_some_str(Paths.user_directory(Option.None), "/xdg/5ed")
+        assert is_some_str(Paths.user_directory(Option.Some("/custom")), "/custom")
+        std.sys.Env.Test.unset("HOME")
+        std.sys.Env.Test.unset("XDG_CONFIG_HOME")
+        assert Paths.user_directory(Option.None) is .None
+    }
+}
+
+test "discover orders user, data and shipped directories" {
+    provide { std.sys.Env.Test } {
+        std.sys.Env.Test.set("HOME", "/home/u")
+        std.sys.Env.Test.set("XDG_CONFIG_HOME", "/cfg")
+        std.sys.Env.Test.set("XDG_DATA_HOME", "/data")
+        let p = Paths.discover(Option.None, "/ship")
+        assert p.dirs.len() == 3
+        assert p.dirs[0] == "/cfg/5ed"
+        assert p.dirs[1] == "/data/5ed"
+        assert p.dirs[2] == "/ship"
+        let q = Paths.discover(Option.Some("/custom"), "/ship")
+        assert q.dirs.len() == 3
+        assert q.dirs[0] == "/custom"
+        assert q.dirs[1] == "/data/5ed"
+        assert q.dirs[2] == "/ship"
+        // A relative XDG_DATA_HOME falls back to HOME/.local/share.
+        std.sys.Env.Test.set("XDG_DATA_HOME", "relative")
+        let r = Paths.discover(Option.Some("/custom"), "/ship")
+        assert r.dirs.len() == 3
+        assert r.dirs[1] == "/home/u/.local/share/5ed"
+        // Without HOME or XDG_DATA_HOME only the user and shipped dirs remain.
+        std.sys.Env.Test.unset("HOME")
+        std.sys.Env.Test.unset("XDG_DATA_HOME")
+        let s = Paths.discover(Option.Some("/custom"), "/ship")
+        assert s.dirs.len() == 2
+        assert s.dirs[0] == "/custom"
+        assert s.dirs[1] == "/ship"
+        std.sys.Env.Test.unset("XDG_CONFIG_HOME")
+        let t = Paths.discover(Option.None, "/ship")
+        assert t.dirs.len() == 1
+        assert t.dirs[0] == "/ship"
+    }
+}
+
+test "find returns the first existing regular file" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/a")?
+        std.sys.Fs.make_dir_all("/b")?
+        std.sys.Fs.write("/a/conf.5ed", b"x")?
+        std.sys.Fs.make_dir_all("/b/dir.5ed")?
+        let dirs = Vec.new<str>()
+        dirs.push("/missing")
+        dirs.push("/b")
+        dirs.push("/a")
+        let p = Paths { dirs }
+        assert is_some_str(p.find("conf.5ed"), "/a/conf.5ed")
+        // A directory with the requested name is not a regular file.
+        assert p.find("dir.5ed") is .None
+        assert p.find("missing.5ed") is .None
+        // The earlier directory wins once both hold a regular file.
+        std.sys.Fs.write("/b/conf.5ed", b"y")?
+        assert is_some_str(p.find("conf.5ed"), "/b/conf.5ed")
+    }
+}
+
+test "load reports missing files by requested name" {
+    provide { std.sys.MemFs } {
+        let dirs = dirs_of(["/cfg"])
+        let p = Paths { dirs }
+        let r = try Paths.load(p, "bindings.5ed")
+        assert r.is_err()
+        match r {
+            .Ok(_) => assert false,
+            .Err(e) => {
+                assert e.path == "bindings.5ed"
+                assert e.message == "missing bindings.5ed"
+            }
+        }
+    }
+}
+
+test "load rejects files over the byte cap" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/cfg")?
+        let at_cap = Vec.filled<u8>(fiveed.config.parse.MAX_CONFIG_BYTES + 1, 65u8)
+        std.sys.Fs.write("/cfg/at_cap.5ed", at_cap)?
+        let over_cap = Vec.filled<u8>(fiveed.config.parse.MAX_CONFIG_BYTES + 2, 65u8)
+        std.sys.Fs.write("/cfg/over_cap.5ed", over_cap)?
+        let dirs = dirs_of(["/cfg"])
+        let p = Paths { dirs }
+        let r = try Paths.load(p, "at_cap.5ed")
+        match r {
+            .Ok(_) => assert false,
+            .Err(e) => {
+                assert e.path == "/cfg/at_cap.5ed"
+                assert e.message == "file is too large"
+            }
+        }
+        let s = try Paths.load(p, "over_cap.5ed")
+        match s {
+            .Ok(_) => assert false,
+            .Err(e) => {
+                assert e.path == "/cfg/over_cap.5ed"
+                assert e.message == "file is too large"
+            }
+        }
+    }
+}
+
+test "load rejects non utf8 content" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/cfg")?
+        let bad = Vec.new<u8>()
+        bad.push(0xFFu8)
+        std.sys.Fs.write("/cfg/bad.5ed", bad)?
+        let dirs = dirs_of(["/cfg"])
+        let p = Paths { dirs }
+        let r = try Paths.load(p, "bad.5ed")
+        match r {
+            .Ok(_) => assert false,
+            .Err(e) => {
+                assert e.path == "/cfg/bad.5ed"
+                assert e.message == "invalid utf-8 at byte 0"
+            }
+        }
+    }
+}
+
+test "load wraps parse failures with the file path" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/cfg")?
+        std.sys.Fs.write("/cfg/bad.5ed", b"a = {")?
+        let dirs = dirs_of(["/cfg"])
+        let p = Paths { dirs }
+        let r = try Paths.load(p, "bad.5ed")
+        match r {
+            .Ok(_) => assert false,
+            .Err(e) => {
+                assert e.path == "/cfg/bad.5ed"
+                assert e.message.starts_with("line ")
+            }
+        }
+    }
+}
+
+test "load parses the first file found" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/a")?
+        std.sys.Fs.make_dir_all("/b")?
+        std.sys.Fs.write("/a/conf.5ed", b"version(1);")?
+        std.sys.Fs.write("/b/conf.5ed", b"version(2);")?
+        let dirs = dirs_of(["/a", "/b"])
+        let p = Paths { dirs }
+        let cfg = Paths.load(p, "conf.5ed")?
+        assert cfg.version is .Some(1)
+    }
 }

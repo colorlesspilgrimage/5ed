@@ -15,24 +15,113 @@ pub struct Paths {
     pub dirs: Vec<str>,
 }
 
+/// `$key/5ed` when `$key` is an absolute path, else `$HOME/<fallback>/5ed`.
+priv fn xdg(key: str, fallback: str) -> Option<str> needs { std.sys.Env } {
+    let flavor = std.path.host_flavor()
+    let from_key: Option<str> = match std.sys.Env.var(key) {
+        .Some(value) => {
+            if std.path.is_abs_in(flavor, value) {
+                Option.Some(value.clone())
+            } else {
+                Option.None
+            }
+        }
+        .None => Option.None,
+    }
+    match from_key {
+        .Some(base) => Option.Some(std.path.join_in(flavor, base, "5ed")),
+        .None => match std.sys.Env.var("HOME") {
+            .Some(home) => {
+                Option.Some(std.path.join_in(
+                    flavor,
+                    std.path.join_in(flavor, home, fallback),
+                    "5ed",
+                ))
+            }
+            .None => Option.None,
+        },
+    }
+}
+
 /// The user config directory: `user` when given, else
 /// `$XDG_CONFIG_HOME/5ed` (absolute only) or `$HOME/.config/5ed`.
-pub fn Paths.user_directory(_user: Option<str>) -> Option<str> needs { std.sys.Env } {
-    Option.None
+pub fn Paths.user_directory(user: Option<str>) -> Option<str> needs { std.sys.Env } {
+    match user {
+        .Some(dir) => Option.Some(dir.clone()),
+        .None => xdg("XDG_CONFIG_HOME", ".config"),
+    }
 }
 
 /// Search order: user config dir, `$XDG_DATA_HOME/5ed` (or
 /// `$HOME/.local/share/5ed`), then `shipped`.
-pub fn Paths.discover(_user: Option<str>, _shipped: str) -> Paths needs { std.sys.Env } {
-    Paths { dirs: Vec.new<str>() }
+pub fn Paths.discover(user: Option<str>, shipped: str) -> Paths needs { std.sys.Env } {
+    let dirs = Vec.new<str>()
+    match Paths.user_directory(user) {
+        .Some(dir) => dirs.push(dir),
+        .None => {}
+    }
+    match xdg("XDG_DATA_HOME", ".local/share") {
+        .Some(dir) => dirs.push(dir),
+        .None => {}
+    }
+    dirs.push(shipped.clone())
+    Paths { dirs }
 }
 
 /// First existing regular file named `name` in the search directories.
-pub fn Paths.find(_p: Paths, _name: str) -> Option<str> needs { std.sys.Fs } {
+pub fn Paths.find(p: Paths, name: str) -> Option<str> needs { std.sys.Fs } {
+    let flavor = std.path.host_flavor()
+    for dir in p.dirs {
+        let path = std.path.join_in(flavor, dir, name)
+        let st: Option<std.sys.Stat> =
+            try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))
+        match st {
+            .Some(s) => {
+                if s.kind is .File {
+                    return Option.Some(path)
+                }
+            }
+            .None => {}
+        }
+    }
     Option.None
 }
 
 /// Read and parse `name` from the first directory that holds it.
-pub fn Paths.load(_p: Paths, name: str) -> fiveed.config.parse.Config needs { std.sys.Fs } fails { LoadError } {
-    fail LoadError { path: name.clone(), message: "not implemented" }
+pub fn Paths.load(p: Paths, name: str) -> fiveed.config.parse.Config needs { std.sys.Fs } fails { LoadError } {
+    let path = match p.find(name) {
+        .Some(found) => found,
+        .None => fail LoadError { path: name.clone(), message: "missing ${name}" },
+    }
+    let bound = fiveed.config.parse.MAX_CONFIG_BYTES + 1
+    let read_result: Result<std.bytes.Bytes, std.sys.IoError> =
+        try std.sys.Fs.read_regular_bounded(path, bound)
+    let bytes = match read_result {
+        .Ok(b) => b,
+        .Err(e) => {
+            let st: Option<std.sys.Stat> =
+                try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))
+            if st is .Some(s)
+                && s.kind is .File
+                && s.len > fiveed.config.parse.MAX_CONFIG_BYTES
+            {
+                fail LoadError { path: path.clone(), message: "file is too large" }
+            }
+            fail LoadError { path: path.clone(), message: std.sys.IoKind.message(e.kind) }
+        }
+    }
+    if bytes.len() > fiveed.config.parse.MAX_CONFIG_BYTES {
+        fail LoadError { path: path.clone(), message: "file is too large" }
+    }
+    let text: str = try {
+        bytes.to_str()?
+    } catch {
+        e => fail LoadError { path: path.clone(), message: "invalid utf-8 at byte ${e.at}" }
+    }
+    let cfg: fiveed.config.parse.Config = try {
+        fiveed.config.parse.Config.parse(text)?
+    } catch {
+        e => fail LoadError { path: path.clone(), message: "line ${e.line}: ${e.message}" }
+    }
+    cfg
 }
