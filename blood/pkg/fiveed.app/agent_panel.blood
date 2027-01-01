@@ -1,0 +1,144 @@
+//! Agent panes: one terminal per configured agent (`docs/agents.md`).
+//!
+//! `AgentPanelState` is owned, `Storable` data; the live
+//! `fiveed.agentterm.Terminal` handles (pty + vt emulator) live in the run-loop
+//! session keyed by pane index, never inside `State`.
+namespace fiveed.app.agent_panel
+
+/// Lifecycle of one agent pane.
+@derive(Copy, Eq, Show)
+pub enum AgentStatus {
+    NotStarted,
+    Running,
+    Exited(i32),
+    Failed,
+}
+
+/// At most this many agent panes exist at once.
+pub const MAX_AGENT_PANES: u64 = 8u64
+
+/// One agent pane: name, program, size, status, scroll and the rendered rows.
+pub struct AgentPane {
+    pub name: str,
+    pub program: str,
+    pub rows: u16,
+    pub cols: u16,
+    pub status: AgentStatus,
+    pub follow: bool,
+    pub scroll: u64,
+    pub selected: bool,
+    pub lines: Vec<str>,
+}
+
+/// Agent panel state: open flag, active pane, panes and the configured agents.
+pub struct AgentPanelState {
+    pub open: bool,
+    pub active: Option<u64>,
+    pub panes: Vec<AgentPane>,
+    pub configured: Vec<fiveed.agentterm.Agent>,
+}
+
+/// A closed agent panel with no panes.
+pub fn AgentPanelState.new() -> AgentPanelState {
+    AgentPanelState {
+        open: false,
+        active: Option.None,
+        panes: Vec.new<AgentPane>(),
+        configured: Vec.new<fiveed.agentterm.Agent>(),
+    }
+}
+
+/// Store the agents configured by `agents` in config.5ed.
+pub fn AgentPanelState.configure(mut s: AgentPanelState, move agents: Vec<fiveed.agentterm.Agent>) {
+    s.configured = agents
+}
+
+/// Open (or focus) the pane for `name`; `None` if unknown or over the pane cap.
+pub fn AgentPanelState.open_pane(mut s: AgentPanelState, name: str) -> Option<u64> {
+    let n = s.panes.len()
+    let found: Option<u64> = Option.None
+    for i in 0..n {
+        match s.panes.get_view(i) {
+            .Some(p) => {
+                if p.name == name {
+                    found = Option.Some(i)
+                }
+            }
+            .None => (),
+        }
+    }
+    match found {
+        .Some(ix) => {
+            s.open = true
+            s.active = Option.Some(ix)
+            return Option.Some(ix)
+        }
+        .None => (),
+    }
+    if n >= MAX_AGENT_PANES {
+        return Option.None
+    }
+    let program: str = "".clone()
+    let m = s.configured.len()
+    for i in 0..m {
+        match s.configured.get_view(i) {
+            .Some(a) => {
+                if a.name == name {
+                    program = a.program.clone()
+                }
+            }
+            .None => (),
+        }
+    }
+    s.panes.push(AgentPane {
+        name: name.clone(),
+        program,
+        rows: 24u16,
+        cols: 80u16,
+        status: AgentStatus.NotStarted,
+        follow: false,
+        scroll: 0u64,
+        selected: false,
+        lines: Vec.new<str>(),
+    })
+    s.open = true
+    s.active = Option.Some(n)
+    Option.Some(n)
+}
+
+/// Close the agent panel without stopping the terminals.
+pub fn AgentPanelState.close(mut s: AgentPanelState) {
+    s.open = false
+}
+
+/// The active pane index, if the panel is open on one.
+pub fn AgentPanelState.visible(s: AgentPanelState) -> Option<u64> {
+    if s.open {
+        s.active
+    } else {
+        Option.None
+    }
+}
+
+/// Draw the agent panel: the pane's rendered terminal rows and the input line.
+pub fn draw(s: fiveed.app.state.State, mut v: tui.View<fiveed.app.state.Msg>) {
+    let title = match s.agents.active {
+        .Some(ix) => match s.agents.panes.get_view(ix) {
+            .Some(p) => fiveed.app.state.safe_text("Agent: ${p.name}"),
+            .None => "Agent".clone(),
+        },
+        .None => "Agent".clone(),
+    }
+    tui.kit.panel(mut v, "agent-panel", title, tui.Box { width: .Fill, height: .Fill }) { v =>
+        // M6.4 draws the vt rows, the selection highlight and the input cursor.
+        v.text("", .{ dim: true })
+    }
+}
+
+/// Panel-local key handling (`keys_agent` passes unmatched keys here).
+pub fn handle_key(mut s: fiveed.app.state.State, ev: terminal.Event) -> tui.Action {
+    let _ = ev
+    match s.agents.open {
+        _ => tui.Action.None,
+    }
+}

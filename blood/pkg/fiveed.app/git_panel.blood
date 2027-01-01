@@ -1,0 +1,107 @@
+//! Git panel: status, files, branches, commits and stash boxes plus the
+//! diff/log preview (`docs/git.md`).
+namespace fiveed.app.git_panel
+
+/// The five boxes of the git panel.
+@derive(Copy, Eq, Show)
+pub enum GitBox {
+    Status,
+    Files,
+    Branches,
+    Commits,
+    Stash,
+}
+
+/// Box index `0..5` (`1` to `5` keys).
+pub fn GitBox.index(b: GitBox) -> u64 {
+    match b {
+        .Status => 0u64,
+        .Files => 1u64,
+        .Branches => 2u64,
+        .Commits => 3u64,
+        .Stash => 4u64,
+    }
+}
+
+/// Boxes in key order.
+pub const BOXES: [GitBox; 5] = [GitBox.Status, GitBox.Files, GitBox.Branches, GitBox.Commits, GitBox.Stash]
+
+/// Git panel state: open flag, active box, cursors, filters and the last
+/// snapshot/preview read from `fiveed.git`.
+pub struct GitPanelState {
+    pub open: bool,
+    pub active: GitBox,
+    /// Files box list: 0 files, 1 submodules.
+    pub file_list: u64,
+    /// Branches box list: 0 branches, 1 remotes, 2 tags, 3 worktrees.
+    pub branch_list: u64,
+    /// One cursor per box, indexed by `GitBox.index`.
+    pub cursors: Vec<u64>,
+    pub scroll: u64,
+    pub filter: str,
+    pub snapshot: Option<fiveed.git.model.Snapshot>,
+    pub preview: Option<fiveed.git.model.Preview>,
+    pub preview_staged: bool,
+    pub preview_lines: Vec<str>,
+    pub error: str,
+    pub loading: bool,
+    pub command_log: str,
+}
+
+/// A closed git panel.
+pub fn GitPanelState.new() -> GitPanelState {
+    let cursors = Vec.new<u64>()
+    for _i in 0..5u64 {
+        cursors.push(0u64)
+    }
+    GitPanelState {
+        open: false,
+        active: GitBox.Status,
+        file_list: 0u64,
+        branch_list: 0u64,
+        cursors,
+        scroll: 0u64,
+        filter: "".clone(),
+        snapshot: Option.None,
+        preview: Option.None,
+        preview_staged: false,
+        preview_lines: Vec.new<str>(),
+        error: "".clone(),
+        loading: false,
+        command_log: "".clone(),
+    }
+}
+
+/// Close the panel and drop the snapshot.
+pub fn GitPanelState.close(mut s: GitPanelState) {
+    s.open = false
+    s.snapshot = Option.None
+    s.preview = Option.None
+    s.preview_lines.clear()
+    s.error = "".clone()
+}
+
+/// Whether the panel needs a repository read (open with no snapshot, or a refresh asked).
+pub fn GitPanelState.needs_refresh(s: GitPanelState) -> bool {
+    s.open && (s.snapshot is .None)
+}
+
+/// Draw the git panel (boxes on the left, diff/log preview on the right).
+pub fn draw(s: fiveed.app.state.State, mut v: tui.View<fiveed.app.state.Msg>) {
+    let title = match s.git.error.len() {
+        0u64 => "Git".clone(),
+        _ => fiveed.app.state.safe_text("Git: ${s.git.error}"),
+    }
+    tui.kit.panel(mut v, "git-panel", title, tui.Box { width: .Fill, height: .Fill }) { v =>
+        // M6.3 draws the five boxes, the preview and the command log here.
+        v.text("", .{ dim: true })
+    }
+}
+
+/// Panel-local key handling (`keys_git` passes unmatched keys here).
+pub fn handle_key(mut s: fiveed.app.state.State, ev: terminal.Event) -> tui.Action {
+    let _ = ev
+    match s.git.active {
+        _ => tui.Action.None,
+    }
+}

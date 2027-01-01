@@ -1,0 +1,66 @@
+//! M6.0 contract tests: build `State`, render one frame through `tui.TestApp`,
+//! compare it with `tui.golden_diff`, and route one command.
+namespace fiveed.app
+
+/// Build a shell state from the empty config (no config.5ed in the test cwd).
+fn empty_state() -> fiveed.app.state.State fails { fiveed.config.parse.ConfigError } {
+    let config = fiveed.config.parse.Config.parse("")?
+    fiveed.app.state.State.new(config)
+}
+
+test "app: State.new renders a frame through TestApp" {
+    let state = empty_state()?
+    let app = tui.TestApp.new<fiveed.app.state.Msg>(40, 8)
+    let painted = app.draw { mut v => fiveed.app.draw.draw(mut state, mut v) }
+    assert painted > 0u64
+    let frame = app.text()
+    assert frame.len() > 0u64
+    assert app.contains("5ed")
+    assert app.contains("Ln 1 Col 1")
+}
+
+test "app: frame matches the golden" {
+    provide { std.sys.Host } {
+        let state = empty_state()?
+        let app = tui.TestApp.new<fiveed.app.state.Msg>(40, 8)
+        let _ = app.draw { mut v => fiveed.app.draw.draw(mut state, mut v) }
+        let want = GOLDEN_EMPTY
+        let got = app.text()
+        match tui.golden_diff(want, got) {
+            .Some(d) => {
+                std.sys.Stdio.eprintln(got)
+                assert false
+            }
+            .None => (),
+        }
+    }
+}
+
+test "app: golden_diff reports a changed frame" {
+    let state = empty_state()?
+    let app = tui.TestApp.new<fiveed.app.state.Msg>(40, 8)
+    let _ = app.draw { mut v => fiveed.app.draw.draw(mut state, mut v) }
+    let before = app.text()
+    let other = empty_state()?
+    fiveed.app.state.State.note(mut other, "hello")
+    let _ = app.draw { mut v => fiveed.app.draw.draw(mut other, mut v) }
+    match tui.golden_diff(before, app.text()) {
+        .Some(d) => assert d.len() > 0u64,
+        .None => assert false,
+    }
+    match tui.golden_diff(before, before) {
+        .Some(d) => assert d.len() == 0u64,
+        .None => (),
+    }
+}
+
+test "app: Exit5ed command quits" {
+    let state = empty_state()?
+    let act = fiveed.app.keys.apply(mut state, fiveed.config.commands.Command.Exit5ed)
+    assert act is .Quit
+    assert state.quit
+}
+
+/// Golden frame for a fresh 40x8 shell: panel title row, the panel border row,
+/// four empty body rows, the message line and the status bar.
+const GOLDEN_EMPTY: str = " *scratch*\n ──────────────────────────────────────\n\n\n\n\n\n 5ed                         Ln 1 Col 1"

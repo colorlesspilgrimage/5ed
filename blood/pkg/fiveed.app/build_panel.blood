@@ -1,0 +1,81 @@
+//! Build panel: the output of the project build command and the diagnostics
+//! parsed from it (`docs/projects.md`, `docs/buffers-and-jumps.md`).
+namespace fiveed.app.build_panel
+
+/// State of the build job shown in the panel.
+@derive(Copy, Eq, Show)
+pub enum BuildStatus {
+    Idle,
+    Running,
+    Passed,
+    Failed,
+    /// The project has no build command (`project.5ed`).
+    Missing,
+}
+
+/// Build panel state: status, raw output lines, parsed diagnostics and scroll.
+pub struct BuildPanelState {
+    pub open: bool,
+    pub status: BuildStatus,
+    pub output: Vec<str>,
+    pub diagnostics: Vec<fiveed.project.diagnostics.Diagnostic>,
+    pub scroll: u64,
+    pub follow: bool,
+    pub target: str,
+    pub exit_code: Option<i32>,
+}
+
+/// A closed, idle build panel.
+pub fn BuildPanelState.new() -> BuildPanelState {
+    BuildPanelState {
+        open: false,
+        status: BuildStatus.Idle,
+        output: Vec.new<str>(),
+        diagnostics: Vec.new<fiveed.project.diagnostics.Diagnostic>(),
+        scroll: 0u64,
+        follow: true,
+        target: "*compilation*".clone(),
+        exit_code: Option.None,
+    }
+}
+
+/// Drop the previous output and diagnostics.
+pub fn BuildPanelState.clear(mut s: BuildPanelState) {
+    s.output.clear()
+    s.diagnostics.clear()
+    s.scroll = 0u64
+    s.exit_code = Option.None
+}
+
+/// Append one output line, sanitized for display, and parse it as a diagnostic.
+pub fn BuildPanelState.push_line(mut s: BuildPanelState, line: str) {
+    match fiveed.project.diagnostics.Diagnostic.parse(line) {
+        .Some(d) => s.diagnostics.push(d),
+        .None => (),
+    }
+    s.output.push(fiveed.app.state.safe_text(line))
+}
+
+/// Draw the build panel: status line plus the visible output rows.
+pub fn draw(s: fiveed.app.state.State, mut v: tui.View<fiveed.app.state.Msg>) {
+    let title = fiveed.app.state.safe_text(s.build.target.clone())
+    tui.kit.panel(mut v, "build-panel", title, tui.Box { width: .Fill, height: .Fill }) { v =>
+        // M6.3 draws the output rows, diagnostics and follow tail here.
+        let status = match s.build.status {
+            .Idle => "idle",
+            .Running => "running",
+            .Passed => "passed",
+            .Failed => "failed",
+            .Missing => "no build command",
+        }
+        v.text(status, .{ dim: true })
+    }
+}
+
+/// Panel-local key handling (`keys_file` passes unmatched keys here).
+pub fn handle_key(mut s: fiveed.app.state.State, ev: terminal.Event) -> tui.Action {
+    let _ = ev
+    match s.build.status {
+        _ => tui.Action.None,
+    }
+}

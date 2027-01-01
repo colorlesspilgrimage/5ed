@@ -1,0 +1,78 @@
+//! Editor pane: one `Document`, its cursor/mark `View` and scroll offsets.
+//!
+//! Reference: `docs/using.md` (panels, cursor and mark), `docs/notepad-mode.md`.
+namespace fiveed.app.editor
+
+/// One editor pane: a document, its cursor and mark, and the scroll offsets.
+pub struct EditorPane {
+    pub id: u64,
+    pub doc: fiveed.core.file.Document,
+    pub view: fiveed.core.buffer.View,
+    pub top: u64,
+    pub left: u64,
+}
+
+/// A scratch pane with an empty document.
+pub fn EditorPane.new(id: u64) -> EditorPane {
+    EditorPane {
+        id,
+        doc: fiveed.core.file.Document.scratch(id),
+        view: fiveed.core.buffer.View.new(0u64),
+        top: 0u64,
+        left: 0u64,
+    }
+}
+
+/// Buffer name: the file path, or `*scratch*`.
+pub fn EditorPane.title(p: EditorPane) -> str {
+    match p.doc.path() {
+        .Some(path) => path,
+        .None => "*scratch*".clone(),
+    }
+}
+
+/// Whether the buffer has unsaved changes.
+pub fn EditorPane.dirty(p: EditorPane) -> bool {
+    p.doc.buffer.is_dirty()
+}
+
+/// 0-based row of the cursor.
+pub fn EditorPane.cursor_row(p: EditorPane) -> u64 {
+    p.doc.buffer.row(p.view.cursor)
+}
+
+/// 0-based byte column of the cursor within its row.
+pub fn EditorPane.cursor_col(p: EditorPane) -> u64 {
+    let row = p.doc.buffer.row(p.view.cursor)
+    let start = p.doc.buffer.start(row)
+    p.view.cursor - start
+}
+
+/// Half-open row range `first..last` visible in a pane `height` rows tall.
+pub fn EditorPane.visible_rows(p: EditorPane, height: u64) -> (u64, u64) {
+    let total = p.doc.buffer.line_count()
+    let first = p.top
+    let want = first + height
+    let last = if want > total { total } else { want }
+    (first, last)
+}
+
+/// Cursor `(row, col)` of the active pane, for the status bar.
+pub fn cursor_position(s: fiveed.app.state.State) -> (u64, u64) {
+    match s.panels.get_view(fiveed.app.state.State.active_index(s)) {
+        .Some(pane) => (pane.cursor_row(), pane.cursor_col()),
+        .None => (0u64, 0u64),
+    }
+}
+
+/// Draw the editor panes (left/right split) into `v`.
+pub fn draw_pane(s: fiveed.app.state.State, mut v: tui.View<fiveed.app.state.Msg>) {
+    let title = match s.panels.get_view(fiveed.app.state.State.active_index(s)) {
+        .Some(pane) => fiveed.app.state.safe_text(pane.title()),
+        .None => "5ed".clone(),
+    }
+    tui.kit.panel(mut v, "editor", title, tui.Box { width: .Fill, height: .Fill }) { v =>
+        // M6.2 draws the visible rows, cursor, mark and highlights here.
+        v.text("", .{ dim: true })
+    }
+}

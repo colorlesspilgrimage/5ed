@@ -1,0 +1,65 @@
+//! Key routing: `terminal.Event` -> bindings map -> `Command` -> state action.
+//!
+//! `route` is the `Bindings::resolve -> Command` edge; `apply` is the
+//! `Command -> action` edge; `on_key` chains them for `tui.run`'s `on_event`.
+namespace fiveed.app.keys
+
+/// The binding map active for the current focus and buffer.
+///
+/// `keys_agent` in an agent pane, `keys_git` in the git panel, `keys_code` in
+/// a code buffer, otherwise `keys_file` (which chains to `keys_global`).
+pub fn map_for(s: fiveed.app.state.State) -> str {
+    match s.focus {
+        .Agent => "keys_agent".clone(),
+        .Git => "keys_git".clone(),
+        .Lister => "keys_global".clone(),
+        .Prompt => "keys_global".clone(),
+        .Build => "keys_file".clone(),
+        .Editor => "keys_file".clone(),
+    }
+}
+
+/// Translate a decoded key event into the `bindings.5ed` key name and modifier
+/// bits (`fiveed.config.bindings.{CONTROL,ALT,SHIFT,SUPER}`).
+pub fn key_name(ev: terminal.Event) -> Option<(str, u8)> {
+    match ev {
+        .Key { code, mods, kind, key: _, us_key: _ } => {
+            let _ = code
+            let _ = mods
+            let _ = kind
+            Option.None
+        }
+        _ => Option.None,
+    }
+}
+
+/// Resolve `key` with `mods` in the active binding map.
+pub fn route(s: fiveed.app.state.State, key: str, mods: u8) -> Option<fiveed.config.commands.Command> {
+    fiveed.config.bindings.Bindings.resolve(s.bindings, map_for(s), key, mods)
+}
+
+/// Apply a resolved command to the shell state.
+pub fn apply(mut s: fiveed.app.state.State, cmd: fiveed.config.commands.Command) -> tui.Action {
+    match cmd {
+        .Exit5ed => {
+            s.quit = true
+            tui.Action.Quit
+        }
+        _ => tui.Action.None,
+    }
+}
+
+/// Top-level key handler for events that no widget consumed.
+pub fn on_key(mut s: fiveed.app.state.State, ev: terminal.Event) -> tui.Action {
+    match key_name(ev) {
+        .Some(pair) => {
+            let name = pair.0
+            let mods = pair.1
+            match route(s, name, mods) {
+                .Some(cmd) => apply(mut s, cmd),
+                .None => tui.Action.None,
+            }
+        }
+        .None => tui.Action.None,
+    }
+}
