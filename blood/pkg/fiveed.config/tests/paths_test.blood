@@ -176,7 +176,6 @@ test "load wraps parse failures with the file path" {
     }
 }
 
-@skip("blocked on M1.1 fiveed.config.parse: Config.parse is a stub on this branch")
 test "load parses the first file found" {
     provide { std.sys.MemFs } {
         std.sys.Fs.make_dir_all("/a")?
