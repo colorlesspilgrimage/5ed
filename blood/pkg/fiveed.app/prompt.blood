@@ -1,0 +1,94 @@
+//! Minibox prompts, modal dialogs and toasts (`docs/using.md`, `docs/bindings.md`).
+namespace fiveed.app.prompt
+
+/// Which prompt a minibox is asking for.
+@derive(Copy, Eq, Show)
+pub enum PromptKind {
+    GotoLine,
+    Search,
+    ReverseSearch,
+    Replace,
+    BufferName,
+    Command,
+    Confirm,
+    GitCommit,
+    GitFilter,
+    GitNewBranch,
+}
+
+/// What a prompt answered.
+@derive(Copy, Eq, Show)
+pub enum PromptChoice {
+    Ok,
+    Cancel,
+}
+
+/// A transient message shown at the bottom of the frame.
+@derive(Eq, Show)
+pub struct Toast {
+    pub kind: tui.kit.ToastKind,
+    pub text: str,
+    /// `v.now() + toast_ms` when the toast goes away.
+    pub until_ns: u64,
+}
+
+/// Minibox state: the open prompt, its title, the primary input and the second
+/// input (replace-with, new branch name).
+pub struct PromptState {
+    pub open: bool,
+    pub kind: PromptKind,
+    pub title: str,
+    pub input: tui.TextInputState,
+    pub second: tui.TextInputState,
+}
+
+/// A closed prompt with empty inputs.
+pub fn PromptState.new() -> PromptState {
+    PromptState {
+        open: false,
+        kind: PromptKind.Command,
+        title: "".clone(),
+        input: tui.TextInputState.single_line(),
+        second: tui.TextInputState.single_line(),
+    }
+}
+
+/// Open the minibox on `kind` with `title` and `initial` input.
+pub fn PromptState.ask(mut s: PromptState, kind: PromptKind, title: str, initial: str) {
+    s.open = true
+    s.kind = kind
+    s.title = fiveed.app.state.safe_text(title)
+    s.input.set_text(initial.clone())
+    s.second.clear()
+}
+
+/// Close the minibox and clear its inputs.
+pub fn PromptState.close(mut s: PromptState) {
+    s.open = false
+    s.input.clear()
+    s.second.clear()
+}
+
+/// The text typed into the primary input.
+pub fn PromptState.text(s: PromptState) -> str {
+    s.input.text()
+}
+
+/// The text typed into the second input.
+pub fn PromptState.second_text(s: PromptState) -> str {
+    s.second.text()
+}
+
+/// Draw the toast (if any) and the open minibox as an overlay.
+pub fn draw(mut s: fiveed.app.state.State, mut v: tui.View<fiveed.app.state.Msg>) {
+    match s.toast {
+        .Some(t) => tui.kit.toast(mut v, "toast", t.kind, t.text),
+        .None => (),
+    }
+    if s.prompt.open {
+        let title = s.prompt.title.clone()
+        tui.kit.modal(mut v, "prompt", title, width: .fixed(60), height: .fixed(3), border: .Rounded, padding: .x(1)) { v =>
+            tui.text_input(mut v, "prompt-input", mut s.prompt.input, "", tui.TextInputOptions {})
+        }
+    }
+}

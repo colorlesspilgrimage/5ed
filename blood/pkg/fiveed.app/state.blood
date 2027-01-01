@@ -1,0 +1,194 @@
+//! Shell state: editor panes, panels, focus, editing mode and the `Msg` enum.
+//!
+//! One owned `State` describes everything the shell draws; `Msg` is the single
+//! `@derive(Copy)` message enum that widgets and background jobs send.
+//! Reference: deleted `crates/fiveed-ui` at git rev `2a3bf89` and `docs/*.md`.
+namespace fiveed.app.state
+
+/// A surface the window shows: the editor panes or one overlay panel.
+@derive(Copy, Eq, Hash, Show)
+pub enum Panel {
+    Editor,
+    Git,
+    Build,
+    Agent,
+}
+
+/// Which surface owns keyboard focus.
+@derive(Copy, Eq, Hash, Show)
+pub enum Focus {
+    Editor,
+    Git,
+    Build,
+    Agent,
+    Lister,
+    Prompt,
+}
+
+/// Editing mode (`mode` in config.5ed): cursor-and-mark or notepad-like.
+@derive(Copy, Eq, Hash, Show)
+pub enum EditMode {
+    Fiveed,
+    NotepadLike,
+}
+
+/// One shell message.
+///
+/// `Msg` is `Copy`: a background result travels as a job slot id and the
+/// payload is drained from that job's result channel when `JobReady` arrives.
+@derive(Copy, Eq, Show)
+pub enum Msg {
+    Noop,
+    Quit,
+    /// Focus an editor pane (`panels[i]`).
+    EditorFocus(u64),
+    /// A lister row was picked (`items[target]`); `ListerPick` carries the
+    /// item's `target` field.
+    ListerPick(u64),
+    ListerDismiss,
+    PromptSubmit,
+    PromptCancel,
+    /// The git panel selected a row (`GitBox` index in the high half, row in
+    /// the low half is resolved by git_panel.blood from its own cursors).
+    GitSelect(u64),
+    GitRefresh,
+    BuildRefresh,
+    /// Focus an agent pane (`agents.panes[i]`).
+    AgentFocus(u64),
+    AgentRestart,
+    ToastDismiss,
+    /// Background job `slot` finished; drain its result channel.
+    JobReady(u64),
+    /// The disk check found a changed file for document `id`.
+    DiskChanged(u64),
+}
+
+/// Background job kinds that run off the UI thread.
+@derive(Copy, Eq, Show)
+pub enum JobKind {
+    GitRefresh,
+    GitWrite,
+    Build,
+    Search,
+    Syntax,
+    AgentRead,
+    DiskCheck,
+}
+
+/// One background job slot, shown as `Running: <label>` in the status bar.
+@derive(Eq, Show)
+pub struct JobSlot {
+    pub id: u64,
+    pub kind: JobKind,
+    pub label: str,
+    pub running: bool,
+}
+
+/// The whole shell state.
+///
+/// Owned data only (no linear handles): `fiveed.agentterm.Terminal` handles
+/// live in the run-loop session (`fiveed.app`), keyed by pane id, so `State`
+/// stays `Storable` and `tui.TestApp` can build it headless.
+pub struct State {
+    pub root: str,
+    pub config: fiveed.config.parse.Config,
+    pub bindings: fiveed.config.bindings.Bindings,
+    pub mode: EditMode,
+    /// Editor panes, left then right. Always at least one.
+    pub panels: Vec<fiveed.app.editor.EditorPane>,
+    /// Index of the active editor pane.
+    pub active: u64,
+    pub focus: Focus,
+    /// Overlay panel drawn over the editor (git, build output, agent pane).
+    pub overlay: Option<Panel>,
+    /// Last line of `*messages*`, shown in the message line.
+    pub message: str,
+    pub toast: Option<fiveed.app.prompt.Toast>,
+    pub listers: fiveed.app.listers.ListerState,
+    pub git: fiveed.app.git_panel.GitPanelState,
+    pub build: fiveed.app.build_panel.BuildPanelState,
+    pub agents: fiveed.app.agent_panel.AgentPanelState,
+    pub prompt: fiveed.app.prompt.PromptState,
+    pub jobs: Vec<JobSlot>,
+    pub quit: bool,
+    /// Next document / pane id handed out.
+    pub next_id: u64,
+}
+
+/// A fresh shell with one scratch pane and the bindings loaded from `config`.
+pub fn State.new(config: fiveed.config.parse.Config) -> State {
+    let loaded = fiveed.config.bindings.Bindings.load(config)
+    let bindings = loaded.0
+    let _ = loaded.1
+    let panels = Vec.new<fiveed.app.editor.EditorPane>()
+    panels.push(fiveed.app.editor.EditorPane.new(1u64))
+    State {
+        root: ".".clone(),
+        config: config.clone(),
+        bindings,
+        mode: EditMode.Fiveed,
+        panels,
+        active: 0u64,
+        focus: Focus.Editor,
+        overlay: Option.None,
+        message: "".clone(),
+        toast: Option.None,
+        listers: fiveed.app.listers.ListerState.new(),
+        git: fiveed.app.git_panel.GitPanelState.new(),
+        build: fiveed.app.build_panel.BuildPanelState.new(),
+        agents: fiveed.app.agent_panel.AgentPanelState.new(),
+        prompt: fiveed.app.prompt.PromptState.new(),
+        jobs: Vec.new<JobSlot>(),
+        quit: false,
+        next_id: 2u64,
+    }
+}
+
+/// The shell built from an empty config (no config.5ed found).
+pub fn State.default_state() -> State fails { fiveed.config.parse.ConfigError } {
+    let config = fiveed.config.parse.Config.parse("")?
+    State.new(config)
+}
+
+/// The focused surface.
+pub fn State.active_panel(s: State) -> Panel {
+    match s.focus {
+        .Git => Panel.Git,
+        .Build => Panel.Build,
+        .Agent => Panel.Agent,
+        _ => Panel.Editor,
+    }
+}
+
+/// The active editor pane index, clamped to the panes that exist.
+pub fn State.active_index(s: State) -> u64 {
+    if s.panels.len() == 0u64 {
+        0u64
+    } else if s.active >= s.panels.len() {
+        s.panels.len() - 1u64
+    } else {
+        s.active
+    }
+}
+
+/// Record a line in the message line (`*messages*`), sanitized for display.
+pub fn State.note(mut s: State, text: str) {
+    s.message = safe_text(text)
+}
+
+/// Hand out the next id.
+pub fn State.allocate(mut s: State) -> u64 {
+    let id = s.next_id
+    s.next_id += 1u64
+    id
+}
+
+/// Sanitize an external string (file name, git output, build output) before it
+/// reaches `v.text`: clones clean input, escapes terminal hazards otherwise.
+pub fn safe_text(s: str) -> str {
+    if terminal.has_term_hazard(s) {
+        terminal.sanitize(s)
+    } else {
+        s.clone()
+    }
+}

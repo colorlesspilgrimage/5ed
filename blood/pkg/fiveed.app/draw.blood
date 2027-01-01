@@ -1,0 +1,57 @@
+//! Top-level frame: the active panel, the message line and the status bar,
+//! then the lister, prompt and toast overlays.
+namespace fiveed.app.draw
+
+/// Draw the whole shell frame from `s`.
+pub fn draw(mut s: fiveed.app.state.State, mut v: tui.View<fiveed.app.state.Msg>) {
+    v.col(tui.Box { width: .Fill, height: .Fill }) { mut v =>
+        v.box(tui.Box { width: .Fill, height: .Fill }) { mut v =>
+            match s.overlay {
+                .Some(p) => match p {
+                    .Git => fiveed.app.git_panel.draw(s, mut v),
+                    .Build => fiveed.app.build_panel.draw(s, mut v),
+                    .Agent => fiveed.app.agent_panel.draw(s, mut v),
+                    .Editor => fiveed.app.editor.draw_pane(s, mut v),
+                },
+                .None => fiveed.app.editor.draw_pane(s, mut v),
+            }
+        }
+        v.text_untrusted(s.message, .{ dim: true })
+        tui.kit.status_bar(mut v, "status", status_left(s), status_right(s))
+    }
+    if s.listers.open {
+        fiveed.app.listers.draw(mut s, mut v)
+    }
+    fiveed.app.prompt.draw(mut s, mut v)
+}
+
+/// Left side of the status bar: the program name and the focused surface.
+pub fn status_left(s: fiveed.app.state.State) -> str {
+    let out = std.text.with_capacity(48u64)
+    out.push("5ed")
+    match s.focus {
+        .Git => out.push(" [git]"),
+        .Build => out.push(" [build]"),
+        .Agent => out.push(" [agent]"),
+        .Lister => out.push(" [lister]"),
+        .Prompt => out.push(" [prompt]"),
+        .Editor => (),
+    }
+    if s.jobs.len() > 0u64 {
+        out.push(" (")
+        out.push_u64(s.jobs.len())
+        out.push(" jobs)")
+    }
+    out
+}
+
+/// Right side of the status bar: `Ln N Col M` of the active pane.
+pub fn status_right(s: fiveed.app.state.State) -> str {
+    let pos = fiveed.app.editor.cursor_position(s)
+    let out = std.text.with_capacity(32u64)
+    out.push("Ln ")
+    out.push_u64(pos.0 + 1u64)
+    out.push(" Col ")
+    out.push_u64(pos.1 + 1u64)
+    out
+}

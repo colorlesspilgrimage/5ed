@@ -1,0 +1,66 @@
+//! `tui.run` loop wiring: draw callback, message update and event dispatch.
+//!
+//! `draw_frame` / `on_msg` / `on_event` are the three callbacks `tui.run` takes.
+//! Background jobs (git, build, syntax) send a `Msg` to the run-loop inbox and
+//! wake the loop through `terminal.WakeChannel`; `on_msg` drains the job's
+//! result channel on `Msg.JobReady(slot)`.
+namespace fiveed.app
+
+/// `tui.run` draw callback.
+pub fn draw_frame(mut s: fiveed.app.state.State, mut v: tui.View<fiveed.app.state.Msg>) {
+    fiveed.app.draw.draw(mut s, mut v)
+}
+
+/// `tui.run` message callback: widget messages and job messages.
+pub fn on_msg(mut s: fiveed.app.state.State, msg: fiveed.app.state.Msg) -> tui.Action {
+    match msg {
+        .Quit => {
+            s.quit = true
+            tui.Action.Quit
+        }
+        .ListerDismiss => {
+            fiveed.app.listers.ListerState.close(mut s.listers)
+            s.focus = fiveed.app.state.Focus.Editor
+            tui.Action.Redraw
+        }
+        .PromptCancel => {
+            fiveed.app.prompt.PromptState.close(mut s.prompt)
+            s.focus = fiveed.app.state.Focus.Editor
+            tui.Action.Redraw
+        }
+        // M6.1 dispatches the remaining messages; the contract keeps the
+        // signature stable until then.
+        _ => tui.Action.None,
+    }
+}
+
+/// `tui.run` event callback: keys and bytes that no widget consumed.
+pub fn on_event(mut s: fiveed.app.state.State, ev: terminal.Event, bytes: [u8]) -> tui.Action {
+    let _ = bytes
+    match s.focus {
+        .Git => fiveed.app.git_panel.handle_key(mut s, ev),
+        .Build => fiveed.app.build_panel.handle_key(mut s, ev),
+        .Agent => fiveed.app.agent_panel.handle_key(mut s, ev),
+        _ => fiveed.app.keys.on_key(mut s, ev),
+    }
+}
+
+/// Run the shell on a hosted terminal until quit.
+pub fn run(
+    mut rt: tui.Runtime<fiveed.app.state.Msg>,
+    mut state: fiveed.app.state.State,
+    config: tui.RunConfig,
+    wake: terminal.WakeChannel,
+    inbox: std.sync.Channel<fiveed.app.state.Msg>,
+) -> i32 needs { terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup, std.sys.Env } {
+    tui.run(
+        mut rt,
+        mut state,
+        config,
+        wake,
+        inbox,
+        { mut s, mut v => fiveed.app.draw_frame(mut s, mut v) },
+        { mut s, move msg => fiveed.app.on_msg(mut s, msg) },
+        { mut s, ev, bytes => fiveed.app.on_event(mut s, ev, bytes) },
+    )
+}

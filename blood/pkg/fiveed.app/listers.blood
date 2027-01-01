@@ -1,0 +1,122 @@
+//! Listers: command lister, buffer lister, search results and jump lists.
+//!
+//! A lister is a filterable list (`docs/using.md`): type to filter, `Up`/`Down`
+//! move, `Return` picks, `Escape` leaves. Rows are virtualized with `tui.VList`.
+namespace fiveed.app.listers
+
+/// Which list a lister shows.
+@derive(Copy, Eq, Show)
+pub enum ListerKind {
+    Commands,
+    Buffers,
+    Locations,
+    ProjectCommands,
+    Agents,
+    Files,
+}
+
+/// One lister row. `target` is the row's payload (a command index, buffer id or
+/// jump position) and travels in `Msg.ListerPick(target)`.
+@derive(Eq, Show)
+pub struct ListerItem {
+    pub label: str,
+    pub detail: str,
+    pub target: u64,
+}
+
+/// Lister state: items, the filter input, the cursor and the row heights.
+pub struct ListerState {
+    pub open: bool,
+    pub kind: ListerKind,
+    pub items: Vec<ListerItem>,
+    pub selected: u64,
+    pub top: u64,
+    pub query: tui.TextInputState,
+    pub rows: tui.VList,
+}
+
+/// A closed lister with an empty list and a fresh filter input.
+pub fn ListerState.new() -> ListerState {
+    ListerState {
+        open: false,
+        kind: ListerKind.Commands,
+        items: Vec.new<ListerItem>(),
+        selected: 0u64,
+        top: 0u64,
+        query: tui.TextInputState.single_line(),
+        rows: tui.VList.new(64u64),
+    }
+}
+
+/// Replace the items and open the lister on `kind`.
+pub fn ListerState.set_items(mut s: ListerState, kind: ListerKind, move items: Vec<ListerItem>) {
+    s.kind = kind
+    s.items = items
+    s.selected = 0u64
+    s.top = 0u64
+    s.open = true
+    s.query.clear()
+    s.rows.clear()
+    let n = s.items.len()
+    for _i in 0..n {
+        let _ = s.rows.push(1i64)
+    }
+}
+
+/// Close the lister and drop its items.
+pub fn ListerState.close(mut s: ListerState) {
+    s.open = false
+    s.items.clear()
+    s.rows.clear()
+    s.selected = 0u64
+    s.top = 0u64
+}
+
+/// Move the selection by `delta` rows, clamped to the list.
+pub fn ListerState.move_by(mut s: ListerState, delta: i64) {
+    let n = s.items.len().to_i64()
+    if n <= 0i64 {
+        s.selected = 0u64
+        return
+    }
+    let want = s.selected.to_i64() + delta
+    let clamped = if want < 0i64 {
+        0i64
+    } else if want >= n {
+        n - 1i64
+    } else {
+        want
+    }
+    s.selected = clamped.to_u64()
+}
+
+/// The `target` of the selected row.
+pub fn ListerState.target(s: ListerState) -> Option<u64> {
+    match s.items.get_view(s.selected) {
+        .Some(item) => Option.Some(item.target),
+        .None => Option.None,
+    }
+}
+
+/// Title of the lister for `kind`.
+pub fn ListerState.title(s: ListerState) -> str {
+    match s.kind {
+        .Commands => "Commands".clone(),
+        .Buffers => "Buffers".clone(),
+        .Locations => "Locations".clone(),
+        .ProjectCommands => "Project commands".clone(),
+        .Agents => "Agents".clone(),
+        .Files => "Files".clone(),
+    }
+}
+
+/// Draw the open lister as a modal: filter input plus the visible rows.
+pub fn draw(mut s: fiveed.app.state.State, mut v: tui.View<fiveed.app.state.Msg>) {
+    let title = fiveed.app.listers.ListerState.title(s.listers)
+    tui.kit.modal(mut v, "lister", title, width: .fixed(60), height: .fixed(14), border: .Rounded, padding: .x(1)) { v =>
+        tui.text_input(mut v, "lister-query", mut s.listers.query, "filter", tui.TextInputOptions {})
+        // M6.3 mounts the filtered rows here: `s.listers.rows.visible_range(...)`
+        // with `s.listers.top` and `v.scroll`.
+        v.text("", .{ dim: true })
+    }
+}
