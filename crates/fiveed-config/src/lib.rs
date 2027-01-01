@@ -3,9 +3,6 @@ use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-pub mod host;
-pub mod text;
-
 /// Largest configuration, bindings or theme file read from disk.
 const MAX_CONFIG_BYTES: usize = 4 << 20;
 /// Largest number of top-level `key = value;` assignments one config, theme
