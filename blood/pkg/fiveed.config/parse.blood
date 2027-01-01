@@ -90,8 +90,45 @@ pub fn Config.parse(src: str) -> Config fails { ConfigError } {
 
 /// Parse with a smaller total value/node budget, for contexts such as theme
 /// auto-loading that have tighter aggregate limits.
-pub fn Config.parse_with_limit(_src: str, _max_values: u64) -> Config fails { ConfigError } {
-    fail ConfigError { line: 0, message: "not implemented" }
+pub fn Config.parse_with_limit(src: str, max_values: u64) -> Config fails { ConfigError } {
+    let p = Parser { src: src.clone(), pos: 0u64, values: max_values }
+    let config = Config {
+        version: Option.None,
+        assignments: Vec.new<(str, u32, Value)>(),
+        values: 0u64,
+        index: Map.new<u32, Map<str, u64>>(),
+    }
+    if p.eat("version") {
+        p.require("(")?
+        let version = p.number()?
+        config.version = Option.Some(version)
+        p.require(")")?
+        p.require(";")?
+    }
+    while true {
+        p.skip()
+        if p.pos >= p.src.len() {
+            break
+        }
+        if config.assignments.len() >= MAX_ASSIGNMENTS {
+            fail p.error("too many assignments")
+        }
+        let key = p.word()?
+        let index = p.index()?
+        p.require("=")?
+        let value = p.value(0u32)?
+        p.require(";")?
+        let pos = config.assignments.len()
+        config.assignments.push((key.clone(), index, value))
+        let inner = match config.index.remove(index) {
+            .Some(m) => m,
+            .None => Map.new<str, u64>(),
+        }
+        inner.insert(key.clone(), pos)
+        config.index.insert(index, inner)
+    }
+    config.values = max_values - p.values
+    config
 }
 
 /// Number of parsed values/nodes, for aggregate budgets.
@@ -113,27 +150,449 @@ pub fn Config.iter(c: Config) -> [(str, u32, Value)] from { c } {
     c.assignments.view_of()
 }
 
+/// Position in `assignments` of the last assignment for `(key, index)`.
+priv fn Config.position(c: Config, key: str, index: u32) -> Option<u64> {
+    match c.index.get_view(index) {
+        .Some(inner) => match inner.get_view(key) {
+            .Some(pos) => Option.Some(pos.clone()),
+            .None => Option.None,
+        },
+        .None => Option.None,
+    }
+}
+
+/// Value of the last assignment for `(key, index)` without following
+/// references.
+priv fn Config.lookup(c: Config, key: str, index: u32) -> Option<view Value> from { c } {
+    match Config.position(c, key, index) {
+        .Some(pos) => {
+            let items = c.assignments.view_of()
+            Option.Some(items[pos].2)
+        }
+        .None => Option.None,
+    }
+}
+
 /// Resolve `key` at index 0, following references up to `MAX_REF_HOPS`.
-pub fn Config.get(c: Config, _key: str) -> Option<view Value> from { c } {
+pub fn Config.get(c: Config, key: str) -> Option<view Value> from { c } {
+    let value: view Value = match Config.lookup(c, key, 0u32) {
+        .Some(v) => v,
+        .None => return Option.None,
+    }
+    let hops: u64 = 0u64
+    while hops < MAX_REF_HOPS {
+        match value {
+            .Reference(name, index) => match Config.lookup(c, name, index.clone()) {
+                .Some(v) => {
+                    value = v
+                    hops += 1u64
+                }
+                .None => return Option.None,
+            },
+            _ => return Option.Some(value),
+        }
+    }
     Option.None
 }
 
 /// String value of `key` after reference resolution.
-pub fn Config.string(c: Config, _key: str) -> Option<view str> from { c } {
-    Option.None
+pub fn Config.string(c: Config, key: str) -> Option<view str> from { c } {
+    match c.get(key) {
+        .Some(v) => match v {
+            .String(s) => Option.Some(s),
+            _ => Option.None,
+        },
+        .None => Option.None,
+    }
 }
 
 /// Integer value of `key` after reference resolution.
-pub fn Config.number(c: Config, _key: str) -> Option<u32> {
-    Option.None
+pub fn Config.number(c: Config, key: str) -> Option<u32> {
+    match c.get(key) {
+        .Some(v) => match v {
+            .Int(n) => Option.Some(n.clone()),
+            _ => Option.None,
+        },
+        .None => Option.None,
+    }
 }
 
 /// Theme color at `slot`: a scalar, named reference or cycling palette.
-pub fn Config.color(c: Config, _key: str, _slot: u64) -> Option<u32> {
+pub fn Config.color(c: Config, key: str, slot: u64) -> Option<u32> {
+    let value: view Value = match c.get(key) {
+        .Some(v) => v,
+        .None => return Option.None,
+    }
+    let hops: u64 = 0u64
+    while hops < MAX_REF_HOPS {
+        match value {
+            .Int(n) => return Option.Some(n.clone()),
+            .List(entries) => {
+                if entries.len() == 0 {
+                    return Option.None
+                }
+                value = entries[slot % entries.len()].1
+            }
+            .Reference(name, index) => match Config.lookup(c, name, index.clone()) {
+                .Some(v) => value = v,
+                .None => return Option.None,
+            },
+            _ => return Option.None,
+        }
+        hops += 1u64
+    }
     Option.None
 }
 
 /// Boolean value of `key`, or `default` when missing or not a bool.
-pub fn Config.flag(c: Config, _key: str, default: bool) -> bool {
-    default
+pub fn Config.flag(c: Config, key: str, default: bool) -> bool {
+    match c.get(key) {
+        .Some(v) => match v {
+            .Bool(b) => b.clone(),
+            _ => default,
+        },
+        .None => default,
+    }
+}
+
+/// Parser cursor over `src` plus the remaining value/node budget.
+priv struct Parser {
+    src: str,
+    pos: u64,
+    values: u64,
+}
+
+/// 1-based line of the current cursor position.
+priv fn Parser.line(p: Parser) -> u64 {
+    let i: u64 = 0u64
+    let lines: u64 = 0u64
+    while i < p.pos {
+        if p.src.byte(i) == 10u8 {
+            lines += 1u64
+        }
+        i += 1u64
+    }
+    lines + 1u64
+}
+
+priv fn Parser.error(p: Parser, message: str) -> ConfigError {
+    ConfigError { line: p.line(), message: message.clone() }
+}
+
+/// True for the ASCII whitespace bytes of the Unicode White_Space set.
+priv fn is_space(b: u8) -> bool {
+    b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8 || b == 11u8 || b == 12u8
+}
+
+/// Decoded code point at `p.pos` and its byte length, for non-ASCII bytes.
+priv fn char_at(p: Parser) -> (u32, u64) {
+    let b = p.src.byte(p.pos)
+    let len = utf8_len(b)
+    if len == 2u64 {
+        let c: u32 = ((b & 31u8).to_u32() << 6u32) | (p.src.byte(p.pos + 1u64) & 63u8).to_u32()
+        (c, len)
+    } else if len == 3u64 {
+        let c: u32 = ((b & 15u8).to_u32() << 12u32)
+            | ((p.src.byte(p.pos + 1u64) & 63u8).to_u32() << 6u32)
+            | (p.src.byte(p.pos + 2u64) & 63u8).to_u32()
+        (c, len)
+    } else {
+        let c: u32 = ((b & 7u8).to_u32() << 18u32)
+            | ((p.src.byte(p.pos + 1u64) & 63u8).to_u32() << 12u32)
+            | ((p.src.byte(p.pos + 2u64) & 63u8).to_u32() << 6u32)
+            | (p.src.byte(p.pos + 3u64) & 63u8).to_u32()
+        (c, len)
+    }
+}
+
+/// Byte length of the Unicode whitespace character at the cursor, or 0.
+/// Matches Rust `str::trim_start` (the Unicode White_Space set).
+priv fn Parser.space_len(p: Parser) -> u64 {
+    if p.pos >= p.src.len() {
+        return 0u64
+    }
+    let b = p.src.byte(p.pos)
+    if b < 128u8 {
+        if is_space(b) {
+            return 1u64
+        }
+        return 0u64
+    }
+    let (c, len) = char_at(p)
+    let is_ws = c == 0x85u32
+        || c == 0xA0u32
+        || c == 0x1680u32
+        || (c >= 0x2000u32 && c <= 0x200Au32)
+        || c == 0x2028u32
+        || c == 0x2029u32
+        || c == 0x202Fu32
+        || c == 0x205Fu32
+        || c == 0x3000u32
+    if is_ws {
+        len
+    } else {
+        0u64
+    }
+}
+
+/// True for an identifier byte: ASCII alphanumeric or `_`.
+priv fn is_word_byte(b: u8) -> bool {
+    (b >= 48u8 && b <= 57u8) || (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || b == 95u8
+}
+
+/// Length in bytes of the UTF-8 sequence that starts with `b`.
+priv fn utf8_len(b: u8) -> u64 {
+    if b < 128u8 {
+        1u64
+    } else if b < 224u8 {
+        2u64
+    } else if b < 240u8 {
+        3u64
+    } else {
+        4u64
+    }
+}
+
+/// Value of one hexadecimal digit byte.
+priv fn hex_digit(b: u8) -> Option<u32> {
+    if b >= 48u8 && b <= 57u8 {
+        Option.Some((b - 48u8).to_u32())
+    } else if b >= 65u8 && b <= 70u8 {
+        Option.Some((b - 65u8 + 10u8).to_u32())
+    } else if b >= 97u8 && b <= 102u8 {
+        Option.Some((b - 97u8 + 10u8).to_u32())
+    } else {
+        Option.None
+    }
+}
+
+/// Parse an identifier-shaped word as a `u32`: `0x`/`0X` hex or decimal.
+priv fn parse_number(word: str) -> Option<u32> {
+    if word.starts_with("0x") || word.starts_with("0X") {
+        let hex: view str = word[2..]
+        if hex.len() == 0u64 {
+            return Option.None
+        }
+        let acc: u64 = 0u64
+        let i: u64 = 0u64
+        while i < hex.len() {
+            match hex_digit(hex.byte(i)) {
+                .Some(d) => {
+                    acc = acc * 16u64 + d.to_u64()
+                    if acc > 4_294_967_295u64 {
+                        return Option.None
+                    }
+                }
+                .None => return Option.None,
+            }
+            i += 1u64
+        }
+        Option.Some(acc.to_u32())
+    } else {
+        if word.len() == 0u64 {
+            return Option.None
+        }
+        let acc: u64 = 0u64
+        let i: u64 = 0u64
+        while i < word.len() {
+            let b = word.byte(i)
+            if b < 48u8 || b > 57u8 {
+                return Option.None
+            }
+            acc = acc * 10u64 + (b - 48u8).to_u64()
+            if acc > 4_294_967_295u64 {
+                return Option.None
+            }
+            i += 1u64
+        }
+        Option.Some(acc.to_u32())
+    }
+}
+
+/// Skip whitespace and `//` line comments.
+priv fn Parser.skip(mut p: Parser) {
+    while true {
+        let step = p.space_len()
+        while step != 0u64 {
+            p.pos += step
+            step = p.space_len()
+        }
+        if p.pos + 1u64 < p.src.len() && p.src.byte(p.pos) == 47u8 && p.src.byte(p.pos + 1u64) == 47u8 {
+            while p.pos < p.src.len() {
+                let c = p.src.byte(p.pos)
+                p.pos += 1u64
+                if c == 10u8 {
+                    break
+                }
+            }
+        } else {
+            return
+        }
+    }
+}
+
+/// Skip whitespace/comments and consume `token` when it is next.
+priv fn Parser.eat(mut p: Parser, token: str) -> bool {
+    p.skip()
+    if std.text.matches_at(p.src, p.pos, token) {
+        p.pos += token.len()
+        true
+    } else {
+        false
+    }
+}
+
+/// Consume `token` or fail with `expected <token>`.
+priv fn Parser.require(mut p: Parser, token: str) fails { ConfigError } {
+    if !p.eat(token) {
+        fail p.error("expected $token")
+    }
+}
+
+/// Consume an identifier word: ASCII alphanumerics and `_`.
+priv fn Parser.word(mut p: Parser) -> str fails { ConfigError } {
+    p.skip()
+    let n: u64 = 0u64
+    let remaining = p.src.len() - p.pos
+    while n < remaining {
+        let c = p.src.byte(p.pos + n)
+        if is_word_byte(c) {
+            n += 1u64
+            if n > MAX_WORD_BYTES {
+                fail p.error("identifier is too long")
+            }
+        } else {
+            break
+        }
+    }
+    if n == 0u64 {
+        fail p.error("expected identifier")
+    }
+    let word: str = p.src[p.pos..p.pos + n].clone()
+    p.pos += n
+    word
+}
+
+/// Consume an optionally negative integer, wrapping on negation.
+priv fn Parser.number(mut p: Parser) -> u32 fails { ConfigError } {
+    let neg = p.eat("-")
+    let word = p.word()?
+    let value: u32 = match parse_number(word) {
+        .Some(v) => v,
+        .None => {
+            fail p.error("invalid integer")
+        }
+    }
+    if neg {
+        let wrapped: u64 = (4_294_967_296u64 - value.to_u64()) % 4_294_967_296u64
+        wrapped.to_u32()
+    } else {
+        value
+    }
+}
+
+/// Consume an optional `[n]` index suffix.
+priv fn Parser.index(mut p: Parser) -> u32 fails { ConfigError } {
+    if !p.eat("[") {
+        return 0u32
+    }
+    let index = p.number()?
+    p.require("]")?
+    index
+}
+
+/// Consume one value: list, quoted string, integer, bool or reference.
+priv fn Parser.value(mut p: Parser, depth: u32) -> Value fails { ConfigError } {
+    if depth > 64u32 {
+        fail p.error("nesting limit exceeded")
+    }
+    if p.values == 0u64 {
+        fail p.error("value limit exceeded")
+    }
+    p.values -= 1u64
+    if p.eat("{") {
+        let fields: Vec<(Option<str>, Value)> = Vec.new()
+        while !p.eat("}") {
+            if fields.len() >= MAX_LIST_ELEMENTS {
+                fail p.error("too many list elements")
+            }
+            let name: Option<str> = Option.None
+            if p.eat(".") {
+                let word = p.word()?
+                p.require("=")?
+                name = Option.Some(word)
+            }
+            let entry = p.value(depth + 1u32)?
+            fields.push((name, entry))
+            if !p.eat(",") {
+                p.require("}")?
+                break
+            }
+        }
+        return Value.List(fields)
+    }
+    if p.eat("\"") {
+        let s: str = ""
+        while true {
+            if p.pos >= p.src.len() {
+                fail p.error("unterminated string")
+            }
+            let c = p.src.byte(p.pos)
+            if c == 34u8 {
+                p.pos += 1u64
+                break
+            }
+            if c == 92u8 {
+                p.pos += 1u64
+                if p.pos >= p.src.len() {
+                    fail p.error("unterminated string")
+                }
+                let e = p.src.byte(p.pos)
+                if e == 110u8 {
+                    s.push("\n")
+                    p.pos += 1u64
+                } else if e == 116u8 {
+                    s.push("\t")
+                    p.pos += 1u64
+                } else if e == 114u8 {
+                    s.push("\r")
+                    p.pos += 1u64
+                } else if e == 48u8 {
+                    s.push_byte(0u8)
+                    p.pos += 1u64
+                } else if e == 34u8 {
+                    s.push("\"")
+                    p.pos += 1u64
+                } else if e == 92u8 {
+                    s.push("\\")
+                    p.pos += 1u64
+                } else {
+                    fail p.error("unknown escape")
+                }
+            } else {
+                let n = utf8_len(c)
+                let chunk: view str = p.src[p.pos..p.pos + n]
+                s.push(chunk)
+                p.pos += n
+            }
+        }
+        return Value.String(s)
+    }
+    p.skip()
+    if p.pos < p.src.len() {
+        let c = p.src.byte(p.pos)
+        if c == 45u8 || (c >= 48u8 && c <= 57u8) {
+            let n = p.number()?
+            return Value.Int(n)
+        }
+    }
+    let word = p.word()?
+    if word == "true" {
+        Value.Bool(true)
+    } else if word == "false" {
+        Value.Bool(false)
+    } else {
+        let index = p.index()?
+        Value.Reference(word, index)
+    }
 }

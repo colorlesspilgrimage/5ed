@@ -1,16 +1,161 @@
 namespace fiveed.config.parse
 
+// ---------------------------------------------------------------------------
+// Helpers ported from crates/fiveed-config/tests/compat.rs (dump/parse_file).
+// ---------------------------------------------------------------------------
+
+/// Push the Rust `{:?}` form of a string (ASCII/control escapes only).
+priv fn push_debug(mut out: str, s: str) {
+    let i: u64 = 0u64
+    while i < s.len() {
+        let b = s.byte(i)
+        if b == 34u8 {
+            out.push("\\\"")
+            i += 1u64
+        } else if b == 92u8 {
+            out.push("\\\\")
+            i += 1u64
+        } else if b == 10u8 {
+            out.push("\\n")
+            i += 1u64
+        } else if b == 13u8 {
+            out.push("\\r")
+            i += 1u64
+        } else if b == 9u8 {
+            out.push("\\t")
+            i += 1u64
+        } else if b == 0u8 {
+            out.push("\\0")
+            i += 1u64
+        } else if b < 128u8 {
+            out.push_byte(b)
+            i += 1u64
+        } else {
+            let n = utf8_len(b)
+            let chunk: view str = s[i..i + n]
+            out.push(chunk)
+            i += n
+        }
+    }
+}
+
+/// Push `n` as a signed 32-bit decimal (`n as i32`).
+priv fn push_i32(mut out: str, n: u32) {
+    if n >= 2_147_483_648u32 {
+        out.push("-")
+        std.text.push_u64(mut out, 4_294_967_296u64 - n.to_u64())
+    } else {
+        std.text.push_u64(mut out, n.to_u64())
+    }
+}
+
+/// Push `n` as 8 uppercase hex digits (`{n:08X}`).
+priv fn push_hex8(mut out: str, n: u32) {
+    let i: u64 = 0u64
+    while i < 8u64 {
+        let shift: u32 = ((7u64 - i) * 4u64).to_u32()
+        let d: u8 = ((n >> shift) & 15u32).to_u8()
+        if d < 10u8 {
+            out.push_byte(48u8 + d)
+        } else {
+            out.push_byte(55u8 + d)
+        }
+        i += 1u64
+    }
+}
+
+priv fn dump(value: Value, mut out: str, indent: u64) {
+    match value {
+        .String(s) => {
+            out.push("string \"")
+            push_debug(mut out, s)
+            out.push("\"")
+        }
+        .Int(n) => {
+            out.push("int ")
+            push_i32(mut out, n)
+            out.push(" (0x")
+            push_hex8(mut out, n)
+            out.push(")")
+        }
+        .Bool(b) => {
+            if b {
+                out.push("bool true")
+            } else {
+                out.push("bool false")
+            }
+        }
+        .Reference(k, i) => {
+            out.push("ref $k[$i]")
+        }
+        .List(fields) => {
+            out.push("compound ${fields.len()} {\n")
+            for (name, v) in fields {
+                out.push("  ".repeat(indent + 1u64))
+                match name {
+                    .Some(n) => out.push(".$n = "),
+                    .None => (),
+                }
+                dump(v, mut out, indent + 1u64)
+                out.push("\n")
+            }
+            out.push("  ".repeat(indent))
+            out.push("}")
+        }
+    }
+}
+
+priv fn parse_dump(name: str, src: str) -> str fails { ConfigError } {
+    let cfg = Config.parse(src)?
+    let version: str = match cfg.version {
+        .Some(n) => "$n",
+        .None => "none",
+    }
+    let out: str = "parse $name\n  version $version\n  errors 0\n  assignments ${cfg.len()}\n"
+    for (key, i, value) in cfg.iter() {
+        out.push("  $key[$i] = ")
+        dump(value, mut out, 1u64)
+        out.push("\n")
+    }
+    out
+}
+
+priv fn some_u32(o: Option<u32>, want: u32) -> bool {
+    match o {
+        .Some(v) => v == want,
+        .None => false,
+    }
+}
+
+priv fn some_str(o: Option<view str>, want: str) -> bool {
+    match o {
+        .Some(v) => v == want,
+        .None => false,
+    }
+}
+
+priv fn is_named(o: Option<str>, want: str) -> bool {
+    match o {
+        .Some(v) => v == want,
+        .None => false,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Inline lib.rs tests (parse, budgets, references, color/flag, iter/counts).
+// ---------------------------------------------------------------------------
+
 test "budgets and value accessors are defined" {
-    assert MAX_CONFIG_BYTES == 4_194_304
-    assert MAX_ASSIGNMENTS == 65_536
-    assert MAX_REF_HOPS == 64
-    assert MAX_VALUES == 262_144
-    assert MAX_LIST_ELEMENTS == 65_536
-    assert MAX_WORD_BYTES == 1024
-    let v = Value.Int(7)
+    assert MAX_CONFIG_BYTES == 4_194_304u64
+    assert MAX_ASSIGNMENTS == 65_536u64
+    assert MAX_REF_HOPS == 64u64
+    assert MAX_VALUES == 262_144u64
+    assert MAX_LIST_ELEMENTS == 65_536u64
+    assert MAX_WORD_BYTES == 1024u64
+    let v = Value.Int(7u32)
     assert v.string() is .None
     assert !v.flag("on")
-    assert v.members().len() == 0
+    assert v.members().len() == 0u64
     assert v.field("x") is .None
     let fields = Vec.new<(Option<str>, Value)>()
     fields.push((Option.Some("on"), Value.Bool(true)))
@@ -22,4 +167,609 @@ test "budgets and value accessors are defined" {
         .Some(text) => assert text == "hi",
         .None => assert false,
     }
+}
+
+test "cyclic reference with many fillers terminates fast" {
+    // Enough unrelated assignments that a quadratic lookup would spin for a
+    // long time; the reference cycle still terminates in constant work.
+    let src: str = "project_name=helper; helper=project_name;"
+    let i: u64 = 0u64
+    while i < 60_000u64 {
+        src.push("filler$i=$i;")
+        i += 1u64
+    }
+    let cfg = Config.parse(src)?
+    assert cfg.get("project_name") is .None
+    assert cfg.string("project_name") is .None
+    assert cfg.color("project_name", 0u64) is .None
+    // A reference after the fillers still resolves via the O(1) index.
+    let src2: str = "target=42;"
+    let j: u64 = 0u64
+    while j < 60_000u64 {
+        src2.push("filler$j=$j;")
+        j += 1u64
+    }
+    src2.push("alias=target;")
+    let cfg2 = Config.parse(src2)?
+    assert some_u32(cfg2.number("alias"), 42u32)
+}
+
+test "too many assignments is rejected" {
+    let src: str = ""
+    let i: u64 = 0u64
+    while i < MAX_ASSIGNMENTS {
+        src.push("k$i=1;")
+        i += 1u64
+    }
+    let cfg = Config.parse(src)?
+    assert cfg.len() == MAX_ASSIGNMENTS
+    assert some_u32(cfg.number("k${MAX_ASSIGNMENTS - 1u64}"), 1u32)
+    src.push("one=1;")
+    match (try Config.parse(src)) {
+        .Err(e) => assert e.message.contains("too many assignments"),
+        .Ok(_) => assert false,
+    }
+}
+
+test "value and list budgets bound tiny file amplification" {
+    match (try Config.parse_with_limit("a = {1, 2, 3};", 3u64)) {
+        .Err(e) => assert e.message.contains("value limit"),
+        .Ok(_) => assert false,
+    }
+    assert (try Config.parse("a = {1, 2, 3};")).is_ok()
+    let list: str = "defcolor_back = {"
+    let i: u64 = 0u64
+    while i <= MAX_LIST_ELEMENTS {
+        list.push("1,")
+        i += 1u64
+    }
+    list.push("};")
+    match (try Config.parse(list)) {
+        .Err(e) => assert e.message.contains("too many list elements"),
+        .Ok(_) => assert false,
+    }
+    // Nested lists under the per-list cap but over the total value budget.
+    let many: str = "a = {"
+    let j: u64 = 0u64
+    while j < 5u64 {
+        many.push("{")
+        let k: u64 = 0u64
+        while k < 60_000u64 {
+            many.push("1,")
+            k += 1u64
+        }
+        many.push("},")
+        j += 1u64
+    }
+    many.push("};")
+    match (try Config.parse(many)) {
+        .Err(e) => assert e.message.contains("value limit"),
+        .Ok(_) => assert false,
+    }
+}
+
+test "over long words are rejected without affecting normal keys" {
+    let long: str = ""
+    let i: u64 = 0u64
+    while i < MAX_WORD_BYTES + 1u64 {
+        long.push("x")
+        i += 1u64
+    }
+    match (try Config.parse("$long = 1;")) {
+        .Err(e) => assert e.message.contains("too long"),
+        .Ok(_) => assert false,
+    }
+    let ok: str = ""
+    let j: u64 = 0u64
+    while j < MAX_WORD_BYTES {
+        ok.push("x")
+        j += 1u64
+    }
+    let cfg = Config.parse("$ok = 1;")?
+    assert some_u32(cfg.number(ok), 1u32)
+}
+
+test "list members and named fields" {
+    let cfg = Config.parse("a = {1, .x = \"y\", .on = true, .off = false};")?
+    let value: Value = match cfg.get("a") {
+        .Some(v) => v.to_owned(),
+        .None => {
+            assert false
+            Value.Int(0u32)
+        }
+    }
+    let names = Vec.new<Option<str>>()
+    for (name, _) in value.members() {
+        names.push(name.clone())
+    }
+    assert names.len() == 4u64
+    assert names[0] is .None
+    assert is_named(names[1], "x")
+    assert is_named(names[2], "on")
+    assert is_named(names[3], "off")
+    match value.field("x") {
+        .Some(f) => assert some_str(f.string(), "y"),
+        .None => assert false,
+    }
+    assert value.flag("on")
+    assert !value.flag("off")
+    assert !value.flag("missing")
+    let scalar = Value.Int(1u32)
+    assert scalar.members().len() == 0u64
+    assert scalar.field("x") is .None
+    assert !scalar.flag("x")
+}
+
+// ---------------------------------------------------------------------------
+// Parser grammar, accessors and error reporting.
+// ---------------------------------------------------------------------------
+
+test "parse version comments strings escapes numbers and references" {
+    let src = "// header comment\nversion(3);\n// body\nname = \"hi\\nthere\\t\\r\\0\\\"\\\\\";\nhex = 0x1F;\nneg = -1;\nbig = 0xFFFFFFFF;\nref = name;\narr[2] = 7;\ncopy = arr[2];\nlist = {1, .a = 2, {3},};\n"
+    let cfg = Config.parse(src)?
+    assert some_u32(cfg.version, 3u32)
+    assert some_str(cfg.string("name"), "hi\nthere\t\r\0\"\\")
+    assert some_u32(cfg.number("hex"), 31u32)
+    assert some_u32(cfg.number("neg"), 4_294_967_295u32)
+    assert some_u32(cfg.number("big"), 4_294_967_295u32)
+    assert some_str(cfg.string("ref"), "hi\nthere\t\r\0\"\\")
+    assert some_u32(cfg.number("copy"), 7u32)
+    assert cfg.number("arr") is .None
+    match cfg.get("list") {
+        .Some(v) => assert v is .List(_),
+        .None => assert false,
+    }
+    assert cfg.len() == 8u64
+}
+
+test "iter len is_empty and value_count" {
+    let empty = Config.parse("")?
+    assert empty.len() == 0u64
+    assert empty.is_empty()
+    assert empty.value_count() == 0u64
+    assert empty.version is .None
+    let cfg = Config.parse("version(2);\na = 1;\nb = {1, {2, 3}};")?
+    assert some_u32(cfg.version, 2u32)
+    assert !cfg.is_empty()
+    assert cfg.len() == 2u64
+    // a=1 (1) + b list (1) + 1 (1) + nested list (1) + 2 (1) + 3 (1).
+    assert cfg.value_count() == 6u64
+    let keys = Vec.new<str>()
+    let indices = Vec.new<u32>()
+    for (key, i, value) in cfg.iter() {
+        keys.push(key.clone())
+        indices.push(i)
+        let _ = value
+    }
+    assert keys.len() == 2u64
+    assert keys[0] == "a"
+    assert keys[1] == "b"
+    assert indices[0] == 0u32
+    assert indices[1] == 0u32
+    // parse_with_limit reports the unused part of its budget.
+    let limited = Config.parse_with_limit("a = {1, 2};", 10u64)?
+    assert limited.value_count() == 3u64
+}
+
+test "duplicate assignments last wins and indices are separate keys" {
+    let cfg = Config.parse("a = 1; a = 2; a[1] = 3; a[0] = 4; r = a[1]; s = a;")?
+    assert cfg.len() == 6u64
+    assert some_u32(cfg.number("a"), 4u32)
+    assert some_u32(cfg.number("r"), 3u32)
+    assert some_u32(cfg.number("s"), 4u32)
+}
+
+test "string number flag accessors default on missing or wrong type" {
+    let cfg = Config.parse("s = \"x\"; n = 5; t = true; f = false; l = {1, 2}; r = n;")?
+    assert some_str(cfg.string("s"), "x")
+    assert cfg.string("n") is .None
+    assert some_u32(cfg.number("n"), 5u32)
+    assert some_u32(cfg.number("r"), 5u32)
+    assert cfg.number("s") is .None
+    assert cfg.flag("t", false)
+    assert !cfg.flag("f", true)
+    assert cfg.flag("missing", true)
+    assert !cfg.flag("missing", false)
+    assert cfg.flag("s", true)
+    assert cfg.get("missing") is .None
+}
+
+test "color resolves scalars references and cycling palettes" {
+    let cfg = Config.parse("scalar = 9; pal = {1, 2, 3}; alias = pal; pair = {pal}; cyc = {cyc}; empty = {}; str = \"x\";")?
+    assert some_u32(cfg.color("scalar", 0u64), 9u32)
+    assert some_u32(cfg.color("pal", 0u64), 1u32)
+    assert some_u32(cfg.color("pal", 1u64), 2u32)
+    assert some_u32(cfg.color("pal", 4u64), 2u32)
+    assert some_u32(cfg.color("alias", 2u64), 3u32)
+    assert some_u32(cfg.color("pair", 5u64), 3u32)
+    assert cfg.color("cyc", 0u64) is .None
+    assert cfg.color("empty", 0u64) is .None
+    assert cfg.color("str", 0u64) is .None
+    assert cfg.color("missing", 0u64) is .None
+}
+
+test "error messages carry the 1-based line number" {
+    match (try Config.parse("a = 1;\nb = ;")) {
+        .Err(e) => {
+            assert e.line == 2u64
+            assert e.message == "expected identifier"
+        }
+        .Ok(_) => assert false,
+    }
+    match (try Config.parse("a = 1;\n\nb")) {
+        .Err(e) => {
+            assert e.line == 3u64
+            assert e.message == "expected ="
+        }
+        .Ok(_) => assert false,
+    }
+    match (try Config.parse("a = 1;\nb = \"x")) {
+        .Err(e) => {
+            assert e.line == 2u64
+            assert e.message == "unterminated string"
+        }
+        .Ok(_) => assert false,
+    }
+    match (try Config.parse("a = 1;\nb = \"\\q\";")) {
+        .Err(e) => {
+            assert e.line == 2u64
+            assert e.message == "unknown escape"
+        }
+        .Ok(_) => assert false,
+    }
+    match (try Config.parse("a = 0xZZ;")) {
+        .Err(e) => {
+            assert e.line == 1u64
+            assert e.message == "invalid integer"
+        }
+        .Ok(_) => assert false,
+    }
+    match (try Config.parse("a = 99999999999999999999;")) {
+        .Err(e) => {
+            assert e.line == 1u64
+            assert e.message == "invalid integer"
+        }
+        .Ok(_) => assert false,
+    }
+    match (try Config.parse("version(2)")) {
+        .Err(e) => {
+            assert e.line == 1u64
+            assert e.message == "expected ;"
+        }
+        .Ok(_) => assert false,
+    }
+}
+
+test "unicode whitespace separates tokens like rust trim_start" {
+    let nbsp = std.text.from_scalar(160u32)
+    let ideographic = std.text.from_scalar(0x3000u32)
+    let src: str = "a"
+    src.push(nbsp)
+    src.push("=")
+    src.push(ideographic)
+    src.push("1;")
+    let cfg = Config.parse(src)?
+    assert some_u32(cfg.number("a"), 1u32)
+    // Non-whitespace non-ASCII bytes are not part of a word.
+    match (try Config.parse("aé = 1;")) {
+        .Err(e) => assert e.message == "expected =",
+        .Ok(_) => assert false,
+    }
+    // Unicode string contents round-trip byte for byte.
+    let s = Config.parse("t = \"éπ😀\";")?
+    assert some_str(s.string("t"), "éπ😀")
+}
+
+test "comments skip to end of line or end of input" {
+    let cfg = Config.parse("// one\n// two\na = 1; // trailing\n// end")?
+    assert cfg.len() == 1u64
+    assert some_u32(cfg.number("a"), 1u32)
+    // A comment without a trailing newline ends at EOF.
+    assert (try Config.parse("a = 1; //")).is_ok()
+    // A `//` inside a string is not a comment.
+    let s = Config.parse("a = \"http://x\";")?
+    assert some_str(s.string("a"), "http://x")
+}
+
+test "nesting limit is 64 levels" {
+    let ok: str = "a = "
+    let i: u64 = 0u64
+    while i < 64u64 {
+        ok.push("{")
+        i += 1u64
+    }
+    ok.push("1")
+    let j: u64 = 0u64
+    while j < 64u64 {
+        ok.push("}")
+        j += 1u64
+    }
+    ok.push(";")
+    // 64 nested lists put the innermost element at depth 64, which is allowed.
+    assert (try Config.parse(ok)).is_ok()
+    let bad: str = "a = "
+    let k: u64 = 0u64
+    while k < 65u64 {
+        bad.push("{")
+        k += 1u64
+    }
+    bad.push("1")
+    let l: u64 = 0u64
+    while l < 65u64 {
+        bad.push("}")
+        l += 1u64
+    }
+    bad.push(";")
+    match (try Config.parse(bad)) {
+        .Err(e) => assert e.message.contains("nesting limit"),
+        .Ok(_) => assert false,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// compat.rs: shipped_parse_trees_match_cpp (config.5ed vs golden/config.txt)
+// and malformed_or_cyclic_settings.
+// ---------------------------------------------------------------------------
+
+test "shipped config parse tree matches the golden file" {
+    provide { std.sys.SystemFs } {
+        let src = std.sys.Fs.read_text("../ship_files/config.5ed")?
+        let golden = std.sys.Fs.read_text("../src/custom/tests/golden/config.txt")?
+        let expected: str = match (try golden.find("messages:")) {
+            .Ok(at) => golden[..at].clone(),
+            .Err(_) => golden.clone(),
+        }
+        assert parse_dump("config.5ed", src)? == expected
+    }
+}
+
+test "malformed or cyclic settings" {
+    let texts = Vec.new<str>()
+    texts.push("a = {")
+    texts.push("version(2)")
+    texts.push("abc = 123")
+    texts.push("a = \"broken")
+    let deep: str = "a="
+    let i: u64 = 0u64
+    while i < 1000u64 {
+        deep.push("{")
+        i += 1u64
+    }
+    texts.push(deep)
+    for text in texts {
+        assert (try Config.parse(text)).is_err()
+    }
+    let c = Config.parse("a=b;b=a;c[1]=0xFFFFFFFF;d=c[1];")?
+    assert c.get("a") is .None
+    assert some_u32(c.number("d"), 4_294_967_295u32)
+}
+
+// ---------------------------------------------------------------------------
+// fuzz.rs: seeded random text, extreme nesting/quotes/numbers, cycles.
+// ---------------------------------------------------------------------------
+
+priv struct Rng {
+    s: u64,
+}
+
+@overflow(wrap)
+priv fn wrap_mul(a: u64, b: u64) -> u64 {
+    a * b
+}
+
+priv fn Rng.next(mut r: Rng) -> u32 {
+    let x = r.s
+    let y = x ^ (x << 13u64)
+    let z = y ^ (y >> 7u64)
+    let w = z ^ (z << 17u64)
+    r.s = w
+    (w >> 16u64).to_u32()
+}
+
+priv fn Rng.below(mut r: Rng, n: u32) -> u32 {
+    if n == 0u32 {
+        0u32
+    } else {
+        r.next() % n
+    }
+}
+
+priv fn token_at(i: u64) -> str {
+    match i {
+        0u64 => "a",
+        1u64 => "b",
+        2u64 => "version",
+        3u64 => "keys_global",
+        4u64 => "defcolor_back",
+        5u64 => "=",
+        6u64 => ";",
+        7u64 => "(",
+        8u64 => ")",
+        9u64 => "{",
+        10u64 => "}",
+        11u64 => "[",
+        12u64 => "]",
+        13u64 => ":",
+        14u64 => ",",
+        15u64 => ".",
+        16u64 => "\"",
+        17u64 => "\\",
+        18u64 => "n",
+        19u64 => "t",
+        20u64 => "0",
+        21u64 => "-",
+        22u64 => "0x",
+        23u64 => "FFFFFFFF",
+        24u64 => "99999999999999999999",
+        25u64 => "true",
+        26u64 => "false",
+        27u64 => "// comment\n",
+        28u64 => "\n",
+        29u64 => " ",
+        30u64 => std.text.from_scalar(0u32),
+        31u64 => "é",
+        32u64 => std.text.from_scalar(27u32),
+        33u64 => "😀",
+        34u64 => "π",
+        35u64 => "_",
+        _ => "00",
+    }
+}
+
+priv fn random_config(mut rng: Rng, tokens: u64) -> str {
+    let out: str = ""
+    let i: u64 = 0u64
+    while i < tokens {
+        let idx = rng.below(37u32).to_u64()
+        out.push(token_at(idx))
+        if rng.below(4u32) == 0u32 {
+            out.push(" ")
+        }
+        i += 1u64
+    }
+    out
+}
+
+priv fn exercise_key(i: u64) -> str {
+    match i {
+        0u64 => "a",
+        1u64 => "b",
+        2u64 => "version",
+        3u64 => "keys_global",
+        4u64 => "defcolor_back",
+        5u64 => "defcolor_back_cycle",
+        6u64 => "x",
+        _ => "missing",
+    }
+}
+
+priv fn exercise_map(i: u64) -> str {
+    match i {
+        0u64 => "keys_global",
+        1u64 => "keys_file",
+        2u64 => "keys_code",
+        3u64 => "keys_agent",
+        4u64 => "keys_git",
+        _ => "other",
+    }
+}
+
+priv fn exercise(cfg: Config) {
+    let i: u64 = 0u64
+    while i < 8u64 {
+        let key = exercise_key(i)
+        let _ = cfg.get(key)
+        let _ = cfg.string(key)
+        let _ = cfg.number(key)
+        let _ = cfg.flag(key, true)
+        let j: u64 = 0u64
+        while j < 4u64 {
+            let slot: u64 = if j == 0u64 {
+                0u64
+            } else if j == 1u64 {
+                1u64
+            } else if j == 2u64 {
+                7u64
+            } else {
+                18_446_744_073_709_551_615u64
+            }
+            let _ = cfg.color(key, slot)
+            j += 1u64
+        }
+        i += 1u64
+    }
+    let (bindings, errors) = fiveed.config.bindings.Bindings.load(cfg)
+    let _ = errors.len()
+    let m: u64 = 0u64
+    while m < 6u64 {
+        let map = exercise_map(m)
+        let _ = bindings.resolve(map, "A", fiveed.config.bindings.CONTROL)
+        let _ = bindings.chords(map, fiveed.config.commands.Command.CommandLister)
+        m += 1u64
+    }
+}
+
+test "seeded random config text never panics" {
+    let seed: u64 = 1u64
+    while seed <= 64u64 {
+        let rng = Rng { s: wrap_mul(seed, 0x9e37_79b9_7f4a_7c15u64) }
+        let n = 5u64 + rng.below(120u32).to_u64()
+        let text = random_config(mut rng, n)
+        match (try Config.parse(text)) {
+            .Ok(cfg) => exercise(cfg),
+            .Err(_) => (),
+        }
+        seed += 1u64
+    }
+}
+
+test "extreme nesting quotes and numbers are rejected cleanly" {
+    let texts = Vec.new<str>()
+    let braces: str = "a="
+    let i: u64 = 0u64
+    while i < 100_000u64 {
+        braces.push("{")
+        i += 1u64
+    }
+    braces.push(";")
+    texts.push(braces)
+    let quoted: str = "a="
+    let j: u64 = 0u64
+    while j < 50_000u64 {
+        quoted.push("{\"")
+        j += 1u64
+    }
+    quoted.push(";")
+    texts.push(quoted)
+    let escaped: str = "a=\""
+    let k: u64 = 0u64
+    while k < 50_000u64 {
+        escaped.push("\\\\")
+        k += 1u64
+    }
+    escaped.push("\";")
+    texts.push(escaped)
+    texts.push("a=9999999999999999999999999999999999999999;")
+    texts.push("a=0xFFFFFFFFFFFFFFFFFFFFFFFF;")
+    texts.push("a=-0xFFFFFFFF;")
+    let nul: str = "a=\""
+    nul.push_byte(0u8)
+    nul.push("\";")
+    texts.push(nul)
+    texts.push("version(4294967295);")
+    texts.push("a=b[4294967295];")
+    for text in texts {
+        match (try Config.parse(text)) {
+            .Ok(cfg) => exercise(cfg),
+            .Err(_) => (),
+        }
+    }
+    // Unterminated constructs at EOF are errors, not hangs.
+    let bad = Vec.new<str>()
+    bad.push("a=\"\\")
+    bad.push("a=\"")
+    bad.push("a={.")
+    bad.push("a={.x=")
+    bad.push("a={x")
+    bad.push("version(")
+    bad.push("a=//")
+    for text in bad {
+        assert (try Config.parse(text)).is_err()
+    }
+}
+
+test "references and color cycles terminate" {
+    let cfg = Config.parse("a=a; b=c; c=b; d[0]=1; d[1]=2; e={d,d,d}; f={\"x\"}; g=\"\\n\"; h={.a=1,.b={.c=2}};")?
+    assert cfg.get("a") is .None
+    assert cfg.get("b") is .None
+    assert cfg.get("c") is .None
+    assert some_u32(cfg.color("e", 18_446_744_073_709_551_615u64), 1u32)
+    assert cfg.flag("g", true)
+    match cfg.get("h") {
+        .Some(v) => assert v is .List(_),
+        .None => assert false,
+    }
+    // A self-referential palette entry must not loop forever either.
+    let cfg2 = Config.parse("p={q}; q={p}; p[0]={p};")?
+    assert cfg2.color("p", 0u64) is .None
 }
