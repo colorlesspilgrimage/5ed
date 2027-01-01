@@ -1,0 +1,72 @@
+# Blood upstream gaps found during the 5ed port
+
+Running ledger of things the Rust→Blood port needed that Blood (0.0.30) does
+not provide, where other major languages/ecosystems do. Candidate upstream
+contributions for `anomalyco/blood` (std, pkg, tooling or docs).
+
+Format: what we needed · what other languages have · where the port hit it ·
+suggested upstream shape. Append new findings as milestones land.
+
+## std.sys / OS surface
+
+| Gap | Elsewhere | Hit in | Suggested upstream shape |
+| --- | --- | --- | --- |
+| No process-group signalling: `std.sys.Process.kill` rejects group-signalling pids | Rust `nix`/`libc` `killpg`, Go `SysProcAttr.Setpgid`, POSIX `kill(-pgid)` | `fiveed.git`, `fiveed.project` builds, `fiveed.agentterm` (kill children + grandchildren on close/timeout) | `Process.group: GroupId` + `Group.signal(Signal)` / `Process.spawn_in_group`; or `kill_group(pid, sig)` in `std.sys` |
+| No xattr / POSIX ACL stat | Rust `xattr` crate / `libc::getxattr`, Go `golang.org/x/sys/unix`, Python `os.getxattr` | `fiveed.project` trust check (ACL-based trust decisions) | `Fs.get_xattr(path, name) -> Option<Bytes>` / `Fs.list_xattrs` (or a dedicated ACL helper) |
+| No chmod/chown, so atomic save cannot preserve owner/mode | Rust `std::fs::set_permissions` + `libc::fchown`, Go `os.Chmod`/`os.Chown`, POSIX `fchmod`/`fchown` | `fiveed.core.file` atomic save (Rust kept mode/ACL on the temp file; Blood port falls back to defaults) | `Fs.chmod(path, mode)`, `Fs.chown(path, uid, gid)`, or `Fs.set_permissions(Fd, mode)` on an open handle |
+| No `renameat2(RENAME_NOREPLACE)` | Rust `nix::fcntl::renameat2`, Go `unix.Renameat2`, Linux syscall | `fiveed.core.file` `Document.rename` (exists-check + rename has a TOCTOU window) | `Fs.rename_noreplace(old, new)` in `std.sys.Fs` |
+| No non-UTF-8 environment access (`Env.var` returns `str` only) | Rust `env::var_os` (`OsString`), Go `os.LookupEnv` (bytes are UTF-8 by convention), Python `os.environb` | `fiveed.config.paths` (non-UTF-8 env values silently ignored) | `Env.var_os(name) -> Option<OsString>`-style raw bytes variant |
+| `IoError.Malformed` exposes only the byte offset; no OS error number on `IoKind` | Rust `io::Error` carries `raw_os_error()`, Go `*os.PathError`/`syscall.Errno`, POSIX `errno` | `fiveed.config.paths` and `fiveed.core.file` error messages lost `(os error N)` detail | Keep `errno`/`raw` on `std.sys.IoError` (or an `Os { code, message }` variant) |
+| No random temp-name seed in `std.sys.Fs` (had to use `Fs.temp_seed` + counter + retry) | Rust `tempfile` (`O_TMPFILE`/random), Go `os.CreateTemp`, POSIX `mkstemp` | `fiveed.core.file` atomic save temp names | `Fs.create_temp(dir, prefix) -> (Fd, path)` (atomic, random, `O_EXCL`) |
+
+## Test fakes (`std.sys.MemFs`)
+
+| Gap | Elsewhere | Hit in | Suggested upstream shape |
+| --- | --- | --- | --- |
+| No FIFO/special-file creation in `MemFs` | Rust tests use `mkfifo`, Go `syscall.Mkfifo` | `fiveed.core.file` test for refusing FIFOs (had to test dir/symlink refusals instead) | A `MemFs` entry kind for FIFO/device that `open` refuses the same way as the real `Fs` |
+| No file modes in `MemFs` (mode/umask tests impossible) | Rust `std::os::unix::fs::PermissionsExt` in tempdir tests | `fiveed.core.file` `saves_keep_mode...` / `unwritable_targets` tests not ported | `MemFs.set_mode`/mode field on entries, and a matching `Fs.mode` |
+| No cheap large-file synthesis (a >256 MiB test would zero-fill memory) | Rust `File::set_len` sparse files, Go `Truncate` | `fiveed.core.file` MAX_FILE_BYTES refusal-before-read boundary test | `MemFs` sparse file (`set_len`) so size caps can be tested without allocating |
+
+## Language / stdlib
+
+| Gap | Elsewhere | Hit in | Suggested upstream shape |
+| --- | --- | --- | --- |
+| No `Range` type (had to use `(lo, hi)` tuples everywhere) | Rust `Range<usize>`, Go slices `a:b`, Python `slice` | every buffer/selection API in `fiveed.core` and `fiveed.syntax` | `std.range.Range { start, end }` + slicing sugar |
+| No `Cow` (copy-on-write borrowed-or-owned) — slice API had to split into `view_of` + `copy_to` | Rust `std::borrow::Cow`, Go `[]byte` views, Python memoryview | `fiveed.core.buffer.slice`, `fiveed.git` label/text cleaning | `std.bytes.Cow` / a `ViewOrOwned` type |
+| No weak references or `Drop` — anchors became a slot table with explicit `release`, cancellation explicit | Rust `Rc<Weak>` + `Drop`, C++ `weak_ptr` + RAII, Go finalizers (runtime), Java `WeakReference` | `fiveed.core.buffer` anchors, `fiveed.git` task cancellation | Documented slot-table pattern in `blood guide`, or an optional weak handle type |
+| No mutable process globals/statics — ids and counters must be passed in or kept in struct fields | Rust `AtomicU64`/`OnceLock`, Go package vars, Java statics | `Document.open(id, ...)` caller-owned ids; `Buffer.next_group()` per-buffer counter; `EditGroup` not process-global | `std.sync` atomic/static-cell example in the guide, or a `Global<T>` once-cell |
+| No type aliases (only refined types) — function-pointer type `fn([u8], [Token], u64, u64) -> Vec<u64>` repeated verbatim | Rust `type Indenter = fn(...)`, Go `type X = ...`, C `typedef` | `fiveed.syntax.index` `Indenter` | Allow `pub type Indenter = fn(...) -> ...;` aliases |
+| No enum→integer cast / discriminant introspection — had to hand-write `Kind.index` + `KINDS` table | Rust `as u8` + `Enum::ALL`, C enums, Go `iota` + slice | `fiveed.syntax.kind` 177-variant `Kind` | `@derive(Ordinal)` (index/from_index) or `Kind as u8` |
+| Structs cannot hold a borrowed view (`Parser.src` cloned the source) | Rust `struct Parser<'a> { src: &'a [u8] }`, C pointers | `fiveed.config.parse` copies the config source once | Allow a lifetime-free borrowed field (or document the clone as the idiom) |
+| No iterator protocol/trait — `Lexer.next` returns `Option`, `Index.enclosing` returns a bounded `Vec` | Rust `Iterator`, Python generators, Go `iter.Seq`, C# `IEnumerable` | `fiveed.syntax.lex`, `fiveed.config.parse.iter` returns a slice | An `Iter`/`for` protocol for user types (or document slices as the idiom) |
+| No `Default`-style constructor convention — needed `Index.new()` | Rust `Default`, Go zero values, Python `__init__` defaults | `fiveed.syntax.index`, `fiveed.core` types | `@derive(Default)` for structs of defaultable fields |
+| Linear value cannot be captured in `fork` — `Worker` had to stay non-linear and rely on inference | Rust `Send`/`Move` closures, Go captures anything | `fiveed.syntax.index` `Worker` handle used across `scope`/`fork` | Better diagnostics, or allow linear captures with ownership transfer into the task |
+| No codegen/build hook — command table generated by a committed script + checked-in `.blood` file; nothing enforces freshness | Rust `build.rs`, Go `go:generate`, Bazel/Cargo codegen | `fiveed.config.commands` from `commands.tsv` (`blood/scripts/gen_commands.py --check` run by hand) | `blood generate` / a manifest `build` step that runs a generator and fails `blood check` when stale |
+| `std.text.str_width` is display-width (CJK 2 cells, combining 0); editor code that wants codepoint/byte columns needs its own helper | Rust `unicode-width` vs `chars().count()`; Go `runewidth` vs `utf8.RuneCount` | `fiveed.core.text` width/column/wrap (differs from the Rust 1-cell-per-char reference) | Document the width model in `blood guide`, and offer `str_codepoints`/`str_bytes` alongside `str_width` |
+
+## Tooling / workflow
+
+| Gap | Elsewhere | Hit in | Suggested upstream shape |
+| --- | --- | --- | --- |
+| `blood` commands only work from the workspace root (`no Blood workspace or package found` elsewhere) | Cargo `--manifest-path`, Go modules anywhere under the root | running `blood check` from a repo root above `blood/` | `--workspace PATH` flag, or walk up to find `workspace.blood` |
+| Test results are cached and the summary hides fresh counts unless `BLOOD_NO_VERDICT_CACHE=1` | Go `go test -count=1`, Cargo `--offline`/fingerprint clarity | every M0–M2 gate run in this port | `blood test --no-cache` flag and a summary line that says `cached` per test |
+| No first-party CI action / install snippet for GitHub Actions | Rust `dtolnay/rust-toolchain`, Go `actions/setup-go` | 5ed CI has no Blood job yet (gates run locally) | A pinned setup action (toolchain download + cache) and a docs snippet |
+| `blood guide` has no `sys` topic listing every `std.sys` capability gap and platform caveat in one place | Rust std docs per-platform notes | discovering the process-group/xattr/chmod/renameat2 gaps took probing | A `blood guide sys` matrix (capability × OS support) |
+| Agent-instruction file (`AGENTS.md`) write guard blocks subagents creating package docs | n/a | M0.0 had to leave `blood/AGENTS.md` for the parent session | Fine as a safety rule; document it in the skill (already noted) |
+
+## Compiler quirks (not gaps, but worth reporting)
+
+- Clang 23.1.5 prints a loop-vectorization miscompile warning at `-O2/-O3`
+  (build still succeeds) — `pkg/tui`/`terminal` code in the spike.
+- `terminal.Decoder` is stateful (one per stream) — documented, easy to trip on.
+- Manifest `Dep`/`Grant` lines: `blood pkg add` prints them rather than
+  auto-writing; direct `Dep`s are needed for types used from a transitive
+  dependency, and a `Grant` naming a direct dependency is rejected.
+- `std.sys.Host` may only be provided in a `main`/`test` body.
+
+## How to append
+
+When a milestone uncovers a gap, add a row to the right table with the
+evidence (file:line or command output) and update `docs/plans/blood/port-plan.md`
+if the gap changes a milestone plan. Keep this file in sync with the
+`blood-lang` skill's pitfalls.
