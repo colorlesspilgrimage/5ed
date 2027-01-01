@@ -61,7 +61,9 @@ pub fn spawn_in_group(
 /// Send `sig` to every member of the group.
 pub fn Group.signal(g: Group, sig: i32) needs { ProcSys } {
     if g.pid is .Some(pid) {
-        let pgid: i32 = -pid.to_i32()
+        // `killpg(pgid, sig)` already negates its argument (POSIX: `kill(-pgid, sig)`),
+        // so pass the positive group id.
+        let pgid: i32 = pid.to_i32()
         let _: i32 = try { ProcSys.killpg(pgid, sig)? } catch { std.os.Errno { .. } => 0i32 }
     }
 }
