@@ -35,6 +35,10 @@ pub struct ListerState {
     pub rows: tui.VList,
 }
 
+/// Rows of the list viewport inside the modal (14 rows less border, title,
+/// divider and the filter input).
+pub const LIST_ROWS: u64 = 9u64
+
 /// A closed lister with an empty list and a fresh filter input.
 pub fn ListerState.new() -> ListerState {
     ListerState {
@@ -72,11 +76,162 @@ pub fn ListerState.close(mut s: ListerState) {
     s.top = 0u64
 }
 
-/// Move the selection by `delta` rows, clamped to the list.
+/// Score one item against `query`: the label first, then the detail with a
+/// small penalty, as the command lister does.
+priv fn item_score(query: str, label: str, detail: str) -> Option<i64> {
+    match tui.fuzzy_score(query, label) {
+        .Some(value) => Option.Some(value),
+        .None => match tui.fuzzy_score(query, detail) {
+            .Some(value) => Option.Some(value - 768i64),
+            .None => Option.None,
+        },
+    }
+}
+
+/// Stably sort `order` (indices into the score table) by descending score.
+priv fn sort_matches(mut order: Vec<u64>, scores: Vec<i64>) {
+    let m = order.len()
+    if m <= 1u64 {
+        return
+    }
+    let tmp = Vec.filled<u64>(m, 0u64)
+    let width: u64 = 1u64
+    while width < m {
+        let left: u64 = 0u64
+        while left < m {
+            let mid = left + width
+            let right = left + width + width
+            if mid > m {
+                mid = m
+            }
+            if right > m {
+                right = m
+            }
+            let i = left
+            let j = mid
+            let k = left
+            while i < mid && j < right {
+                if scores[order[j]] > scores[order[i]] {
+                    tmp[k] = order[j]
+                    j += 1u64
+                } else {
+                    tmp[k] = order[i]
+                    i += 1u64
+                }
+                k += 1u64
+            }
+            while i < mid {
+                tmp[k] = order[i]
+                i += 1u64
+                k += 1u64
+            }
+            while j < right {
+                tmp[k] = order[j]
+                j += 1u64
+                k += 1u64
+            }
+            left = right
+        }
+        for p in 0..m {
+            order[p] = tmp[p]
+        }
+        width *= 2u64
+    }
+}
+
+/// Indices into `items` of the rows the filter keeps, best match first. An
+/// empty query keeps every item in order.
+pub fn ListerState.matches(s: ListerState) -> Vec<u64> {
+    let out: Vec<u64> = Vec.new()
+    let n = s.items.len()
+    if n == 0u64 {
+        return out
+    }
+    let query = s.query.text()
+    if query.len() == 0u64 {
+        for i in 0..n {
+            out.push(i)
+        }
+        return out
+    }
+    let scores = Vec.filled<i64>(n, 0i64)
+    for i in 0..n {
+        match s.items.get_view(i) {
+            .Some(item) => match item_score(query, item.label, item.detail) {
+                .Some(value) => {
+                    scores[i] = value
+                    out.push(i)
+                }
+                .None => (),
+            },
+            .None => (),
+        }
+    }
+    sort_matches(mut out, scores)
+    out
+}
+
+/// Number of rows the current filter keeps.
+pub fn ListerState.count(s: ListerState) -> u64 {
+    s.matches().len()
+}
+
+/// The row under the cursor, if any.
+pub fn ListerState.selected_item(s: ListerState) -> Option<ListerItem> {
+    let m = s.matches()
+    if s.selected >= m.len() {
+        return Option.None
+    }
+    match s.items.get_view(m[s.selected]) {
+        .Some(item) => Option.Some(item.to_owned()),
+        .None => Option.None,
+    }
+}
+
+/// Replace the filter text, keeping the cursor on the first row.
+pub fn ListerState.set_query(mut s: ListerState, text: str) {
+    s.query.set_text(text.clone())
+    s.selected = 0u64
+    s.top = 0u64
+    sync_rows(mut s, LIST_ROWS)
+}
+
+/// Keep the row heights, the selection and `top` in step with the filter.
+/// Idempotent: draw calls it each frame.
+pub fn sync_rows(mut s: ListerState, viewport_h: u64) {
+    let n = s.matches().len()
+    if s.rows.len() != n {
+        s.rows.clear()
+        for _i in 0..n {
+            let _ = s.rows.push(1i64)
+        }
+    }
+    if n == 0u64 {
+        s.selected = 0u64
+        s.top = 0u64
+        return
+    }
+    if s.selected >= n {
+        s.selected = n - 1u64
+    }
+    let h = if viewport_h == 0u64 { 1u64 } else { viewport_h }
+    if s.selected < s.top {
+        s.top = s.selected
+    } else if s.selected >= s.top + h {
+        s.top = s.selected - h + 1u64
+    }
+    let last_top = if n > h { n - h } else { 0u64 }
+    if s.top > last_top {
+        s.top = last_top
+    }
+}
+
+/// Move the selection by `delta` rows, clamped to the filtered list.
 pub fn ListerState.move_by(mut s: ListerState, delta: i64) {
-    let n = s.items.len().to_i64()
+    let n = s.matches().len().to_i64()
     if n <= 0i64 {
         s.selected = 0u64
+        s.top = 0u64
         return
     }
     let want = s.selected.to_i64() + delta
@@ -88,11 +243,12 @@ pub fn ListerState.move_by(mut s: ListerState, delta: i64) {
         want
     }
     s.selected = clamped.to_u64()
+    sync_rows(mut s, LIST_ROWS)
 }
 
 /// The `target` of the selected row.
 pub fn ListerState.target(s: ListerState) -> Option<u64> {
-    match s.items.get_view(s.selected) {
+    match ListerState.selected_item(s) {
         .Some(item) => Option.Some(item.target),
         .None => Option.None,
     }
@@ -113,10 +269,42 @@ pub fn ListerState.title(s: ListerState) -> str {
 /// Draw the open lister as a modal: filter input plus the visible rows.
 pub fn draw(mut s: fiveed.app.state.State, mut v: tui.View<fiveed.app.state.Msg>) {
     let title = fiveed.app.listers.ListerState.title(s.listers)
-    tui.kit.modal(mut v, "lister", title, width: .fixed(60), height: .fixed(14), border: .Rounded, padding: .x(1)) { v =>
+    let total = s.listers.items.len()
+    sync_rows(mut s.listers, LIST_ROWS)
+    let shown = s.listers.rows.len()
+    let heading = if shown < total {
+        "${title} (${shown}/${total})"
+    } else {
+        title
+    }
+    tui.kit.modal(mut v, "lister", heading, width: .fixed(60), height: .fixed(14), border: .Rounded, padding: .x(1)) { v =>
         tui.text_input(mut v, "lister-query", mut s.listers.query, "filter", tui.TextInputOptions {})
-        // M6.3 mounts the filtered rows here: `s.listers.rows.visible_range(...)`
-        // with `s.listers.top` and `v.scroll`.
-        v.text("", .{ dim: true })
+        let m = s.listers.matches()
+        s.listers.rows.scroll_to(s.listers.top.to_i64(), LIST_ROWS.to_i64())
+        let vr = s.listers.rows.visible_range(LIST_ROWS.to_i64(), 0u64)
+        let offset = (vr.offset_y - vr.first_y).to_u32()
+        v.scroll("lister-rows", tui.Scroll { width: .Fill, height: .fixed(LIST_ROWS.to_u16()), offset_y: offset, scrollbar: false }) { v =>
+            let i = vr.first
+            while i < vr.end {
+                if i < m.len() {
+                    match s.listers.items.get_view(m[i]) {
+                        .Some(item) => {
+                            let label = fiveed.app.state.safe_text(item.label)
+                            let detail = fiveed.app.state.safe_text(item.detail)
+                            let picked = i == s.listers.selected
+                            let prefix = if picked { "> " } else { "  " }
+                            let line = if detail.len() > 0u64 {
+                                "${prefix}${label}  ${detail}"
+                            } else {
+                                "${prefix}${label}"
+                            }
+                            v.text(line, .{ bold: picked })
+                        }
+                        .None => (),
+                    }
+                }
+                i += 1u64
+            }
+        }
     }
 }

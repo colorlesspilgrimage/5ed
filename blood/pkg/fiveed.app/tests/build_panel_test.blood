@@ -1,0 +1,409 @@
+//! M6.3 build panel tests: status, diagnostics, frames, follow tail and jumps.
+namespace fiveed.app.build_panel_tests
+
+priv fn empty_state() -> fiveed.app.state.State fails { fiveed.config.parse.ConfigError } {
+    let config = fiveed.config.parse.Config.parse("")?
+    fiveed.app.state.State.new(config)
+}
+
+priv fn key(code: u32) -> terminal.Event {
+    terminal.Event.Key { code, mods: 0u8, kind: terminal.KEY_PRESS }
+}
+
+priv fn chord(code: u32, mods: u8) -> terminal.Event {
+    terminal.Event.Key { code, mods, kind: terminal.KEY_PRESS }
+}
+
+priv fn write_file(path: str, content: str) needs { std.sys.Fs } fails {
+    std.sys.IoError
+} {
+    std.sys.Fs.write(path, std.bytes.of_str(content))?
+}
+
+/// A state whose first pane holds the file at `path`.
+priv fn state_with_file(path: str) -> fiveed.app.state.State needs { std.sys.Fs } fails {
+    fiveed.config.parse.ConfigError, std.sys.IoError
+} {
+    let state = empty_state()?
+    let doc = fiveed.core.file.Document.open(1u64, path)?
+    state.panels[0u64] = fiveed.app.editor.EditorPane {
+        id: 1u64,
+        doc: move doc,
+        view: fiveed.core.buffer.View.new(0u64),
+        top: 0u64,
+        left: 0u64,
+    }
+    state
+}
+
+/// Open the build panel on the Build overlay with the given output lines.
+priv fn build_state(lines: Vec<str>) -> fiveed.app.state.State fails {
+    fiveed.config.parse.ConfigError
+} {
+    let state = empty_state()?
+    state.build.start("*compilation*")
+    for i in 0..lines.len() {
+        state.build.push_line(lines[i].clone())
+    }
+    state.build.finish(1i32)
+    state.build.open = true
+    state.overlay = Option.Some(fiveed.app.state.Panel.Build)
+    state.focus = fiveed.app.state.Focus.Build
+    state
+}
+
+priv fn joined_lines(lines: Vec<str>) -> str {
+    let b = std.text.Builder.new()
+    for i in 0..lines.len() {
+        if i > 0u64 {
+            b.push_str("|")
+        }
+        b.push_str(lines[i])
+    }
+    b.finish()
+}
+
+// ---------------------------------------------------------------------------
+// Pure state
+// ---------------------------------------------------------------------------
+
+test "build panel: new, start, clear, push_line and finish" {
+    let s = fiveed.app.build_panel.BuildPanelState.new()
+    assert !s.open
+    assert s.status is .Idle
+    assert s.output.len() == 0u64
+    assert s.diagnostics.len() == 0u64
+    assert s.follow
+    assert s.target == "*compilation*"
+    assert s.exit_code is .None
+
+    s.start("cargo build")
+    assert s.open
+    assert s.status is .Running
+    assert s.target == "cargo build"
+    assert s.follow
+    assert s.scroll == 0u64
+
+    s.push_line("compiling hello")
+    assert s.output.len() == 1u64
+    assert s.output[0u64] == "compiling hello"
+    assert s.diagnostics.len() == 0u64
+
+    s.push_line("hello.c:4:20: error: 'oops' undeclared")
+    assert s.output.len() == 2u64
+    assert s.diagnostics.len() == 1u64
+    let d = s.diagnostics[0u64]
+    assert d.path == "hello.c"
+    assert d.line == 4u64
+    assert d.column == 20u64
+    assert !d.sub
+    assert s.scroll == 1u64
+
+    s.push_line("  hello.c:2:5: note: declared here")
+    assert s.diagnostics.len() == 2u64
+    assert s.diagnostics[1u64].sub
+
+    s.finish(1i32)
+    assert s.status is .Failed
+    assert s.exit_code is .Some(1i32)
+    assert s.follow
+
+    s.start("cargo build")
+    assert s.output.len() == 0u64
+    assert s.diagnostics.len() == 0u64
+    assert s.scroll == 0u64
+    assert s.exit_code is .None
+    s.finish(0i32)
+    assert s.status is .Passed
+    assert s.exit_code is .Some(0i32)
+
+    s.missing()
+    assert s.open
+    assert s.status is .Missing
+    assert s.output.len() == 0u64
+    s.close()
+    assert !s.open
+}
+
+test "build panel: scroll_output clamps and stops following at the tail" {
+    let s = fiveed.app.build_panel.BuildPanelState.new()
+    s.start("cargo build")
+    for i in 0..10u64 {
+        s.push_line("line ${i}")
+    }
+    assert s.follow
+    assert s.scroll == 9u64
+    s.scroll_output(-3i64)
+    assert !s.follow
+    assert s.scroll == 6u64
+    s.scroll_output(-100i64)
+    assert s.scroll == 0u64
+    assert !s.follow
+    s.scroll_output(100i64)
+    assert s.scroll == 9u64
+    assert s.follow
+    s.scroll_output(-1i64)
+    assert s.scroll == 8u64
+    assert !s.follow
+    s.push_line("line 10")
+    // Scrolled away from the tail: the new line does not move the window.
+    assert s.scroll == 8u64
+    assert !s.follow
+    s.scroll_output(100i64)
+    assert s.follow
+    s.push_line("line 11")
+    assert s.scroll == 11u64
+}
+
+test "build panel: diagnostic_at maps output rows to diagnostics" {
+    let lines: Vec<str> = Vec.new()
+    lines.push("compiling hello")
+    lines.push("hello.c:2:3: error: one")
+    lines.push("  hello.c:2:5: note: declared here")
+    lines.push("hello.c:4:1: warning: two")
+    let s = build_state(lines)?
+    assert s.build.diagnostic_at(0u64) is .None
+    assert s.build.diagnostic_at(1u64) is .Some(0u64)
+    assert s.build.diagnostic_at(2u64) is .Some(1u64)
+    assert s.build.diagnostic_at(3u64) is .Some(2u64)
+    assert s.build.diagnostic_at(4u64) is .None
+}
+
+test "build panel: status_text names the state and the jump count" {
+    let s = fiveed.app.build_panel.BuildPanelState.new()
+    assert fiveed.app.build_panel.status_text(s) == "idle"
+    s.start("cargo build")
+    assert fiveed.app.build_panel.status_text(s) == "running"
+    s.push_line("a.c:1:1: error: bad")
+    assert fiveed.app.build_panel.status_text(s) == "running  1 jump"
+    s.push_line("a.c:2:1: error: worse")
+    assert fiveed.app.build_panel.status_text(s) == "running  2 jumps"
+    s.finish(2i32)
+    assert fiveed.app.build_panel.status_text(s) == "failed (exit 2)  2 jumps"
+    s.finish(0i32)
+    assert fiveed.app.build_panel.status_text(s) == "passed  2 jumps"
+    s.missing()
+    assert fiveed.app.build_panel.status_text(s) == "no build command"
+}
+
+// ---------------------------------------------------------------------------
+// Frames
+// ---------------------------------------------------------------------------
+
+test "build panel: frame shows the target, status and the output tail" {
+    let lines: Vec<str> = Vec.new()
+    for i in 0..20u64 {
+        lines.push("output line ${i}")
+    }
+    let state = build_state(lines)?
+    let app = tui.TestApp.new<fiveed.app.state.Msg>(80, 12)
+    let painted = app.draw { mut v => fiveed.app.build_panel.draw(state, mut v) }
+    assert painted > 0u64
+    assert app.contains("*compilation*")
+    assert app.contains("failed (exit 1)")
+    assert app.contains("output line 19")
+    assert app.contains("output line 13")
+    assert !app.contains("output line 0")
+    assert !app.contains("output line 12")
+}
+
+test "build panel: frame shows a parsed diagnostic and the jump count" {
+    let lines: Vec<str> = Vec.new()
+    lines.push("compiling hello")
+    lines.push("hello.c:4:20: error: 'oops' undeclared")
+    lines.push("  hello.c:2:5: note: declared here")
+    let state = build_state(lines)?
+    let app = tui.TestApp.new<fiveed.app.state.Msg>(80, 12)
+    let _ = app.draw { mut v => fiveed.app.build_panel.draw(state, mut v) }
+    assert app.contains("2 jumps")
+    assert app.contains("hello.c:4:20: error: 'oops' undeclared")
+    assert app.contains("note: declared here")
+}
+
+test "build panel: frame shows the scroll window when not following" {
+    let lines: Vec<str> = Vec.new()
+    for i in 0..20u64 {
+        lines.push("output line ${i}")
+    }
+    let state = build_state(lines)?
+    state.build.scroll_output(-100i64)
+    assert !state.build.follow
+    let app = tui.TestApp.new<fiveed.app.state.Msg>(80, 12)
+    let _ = app.draw { mut v => fiveed.app.build_panel.draw(state, mut v) }
+    assert app.contains("output line 0")
+    assert app.contains("output line 5")
+    assert !app.contains("output line 19")
+}
+
+test "build panel: hazard strings are sanitized in the frame" {
+    let lines: Vec<str> = Vec.new()
+    lines.push("bad \x1b[31moutput")
+    let state = build_state(lines)?
+    state.build.target = "t\x1b[2Jtarget"
+    let app = tui.TestApp.new<fiveed.app.state.Msg>(80, 12)
+    let _ = app.draw { mut v => fiveed.app.build_panel.draw(state, mut v) }
+    let frame = app.text()
+    assert !std.text.contains(frame, "\x1b")
+    assert app.contains("bad")
+    assert app.contains("output")
+}
+
+// ---------------------------------------------------------------------------
+// Jumps
+// ---------------------------------------------------------------------------
+
+priv fn jump_state(path: str) -> fiveed.app.state.State needs { std.sys.Fs } fails {
+    fiveed.config.parse.ConfigError, std.sys.IoError
+} {
+    let state = state_with_file(path)?
+    state.build.start("*compilation*")
+    state.build.push_line("compiling hello")
+    state.build.push_line("hello.c:2:3: error: one")
+    state.build.push_line("  hello.c:2:5: note: declared here")
+    state.build.push_line("hello.c:4:1: warning: two")
+    state.build.finish(1i32)
+    state.build.open = true
+    state.overlay = Option.Some(fiveed.app.state.Panel.Build)
+    state.focus = fiveed.app.state.Focus.Build
+    state
+}
+
+test "build panel: Alt+N walks the jumps and Alt+Shift+N walks back" {
+    provide { std.sys.Host } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("fiveed-app-build-jumps")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root: str = std.r#test.TempDir.path(td)
+        let path: str = std.path.join(root, "hello.c")
+        write_file(path, "alpha\nbeta\ngamma\ndelta\nepsilon\n")?
+        let state = jump_state(path)?
+
+        // Alt+N: the first jump (line 2, column 3 -> row 1, column 2).
+        assert fiveed.app.build_panel.handle_key(mut state, chord('n', terminal.MOD_ALT)) is .Redraw
+        assert state.panels[0u64].cursor_row() == 1u64
+        assert state.panels[0u64].cursor_col() == 2u64
+        assert state.focus is .Editor
+        assert state.overlay is .None
+        assert state.message == "hello.c:2:3"
+
+        // Alt+N again: skips the sub jump and lands on line 4.
+        assert fiveed.app.build_panel.handle_key(mut state, chord('n', terminal.MOD_ALT)) is .Redraw
+        assert state.panels[0u64].cursor_row() == 3u64
+        assert state.panels[0u64].cursor_col() == 0u64
+        assert state.message == "hello.c:4:1"
+
+        // No more jumps.
+        assert fiveed.app.build_panel.handle_key(mut state, chord('n', terminal.MOD_ALT)) is .None
+        assert state.panels[0u64].cursor_row() == 3u64
+        assert state.message == "No more jumps"
+
+        // Alt+Shift+N walks back to line 2.
+        assert fiveed.app.build_panel.handle_key(mut state, chord('N', terminal.MOD_ALT | terminal.MOD_SHIFT)) is .Redraw
+        assert state.panels[0u64].cursor_row() == 1u64
+        assert state.message == "hello.c:2:3"
+
+        // Move the cursor away, then Alt+Shift+M returns to the first jump.
+        state.panels[0u64].view = fiveed.core.buffer.View.new(0u64)
+        assert fiveed.app.build_panel.handle_key(mut state, chord('M', terminal.MOD_ALT | terminal.MOD_SHIFT)) is .Redraw
+        assert state.panels[0u64].cursor_row() == 1u64
+        assert state.message == "hello.c:2:3"
+    }
+}
+
+test "build panel: Return jumps to the diagnostic on the panel's current row" {
+    provide { std.sys.Host } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("fiveed-app-build-return")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root: str = std.r#test.TempDir.path(td)
+        let path: str = std.path.join(root, "hello.c")
+        write_file(path, "alpha\nbeta\ngamma\ndelta\nepsilon\n")?
+        let state = jump_state(path)?
+
+        // Row 0 is not a jump: Return does nothing.
+        state.build.follow = false
+        state.build.scroll = 0u64
+        assert fiveed.app.build_panel.handle_key(mut state, key(terminal.KEY_ENTER)) is .None
+        assert state.panels[0u64].cursor_row() == 0u64
+        assert state.message.len() == 0u64
+
+        // Row 3 is the second diagnostic.
+        state.build.scroll = 3u64
+        assert fiveed.app.build_panel.handle_key(mut state, key(terminal.KEY_ENTER)) is .Redraw
+        assert state.panels[0u64].cursor_row() == 3u64
+        assert state.message == "hello.c:4:1"
+    }
+}
+
+test "build panel: a jump to a file with no buffer leaves a message" {
+    provide { std.sys.Host } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("fiveed-app-build-missing")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root: str = std.r#test.TempDir.path(td)
+        let path: str = std.path.join(root, "hello.c")
+        write_file(path, "alpha\nbeta\n")?
+        let state = state_with_file(path)?
+        state.build.start("*compilation*")
+        state.build.push_line("other.c:7:9: error: elsewhere")
+        state.build.finish(1i32)
+        state.build.open = true
+        state.overlay = Option.Some(fiveed.app.state.Panel.Build)
+        state.focus = fiveed.app.state.Focus.Build
+        assert fiveed.app.build_panel.handle_key(mut state, chord('n', terminal.MOD_ALT)) is .None
+        assert state.message == "No buffer for other.c:7:9"
+        assert state.focus is .Build
+        assert state.panels[0u64].cursor_row() == 0u64
+    }
+}
+
+test "build panel: handle_key scrolls and ignores unhandled keys" {
+    let lines: Vec<str> = Vec.new()
+    for i in 0..30u64 {
+        lines.push("line ${i}")
+    }
+    let state = build_state(lines)?
+    // k / Up scroll up and stop following.
+    assert fiveed.app.build_panel.handle_key(mut state, key('k')) is .Redraw
+    assert state.build.scroll == 28u64
+    assert !state.build.follow
+    assert fiveed.app.build_panel.handle_key(mut state, key(terminal.KEY_UP)) is .Redraw
+    assert state.build.scroll == 27u64
+    // j / Down scroll back toward the tail and follow again.
+    assert fiveed.app.build_panel.handle_key(mut state, key('j')) is .Redraw
+    assert state.build.scroll == 28u64
+    assert fiveed.app.build_panel.handle_key(mut state, key(terminal.KEY_DOWN)) is .Redraw
+    assert state.build.scroll == 29u64
+    assert state.build.follow
+    // PageUp / PageDown move by ten.
+    assert fiveed.app.build_panel.handle_key(mut state, key(terminal.KEY_PAGE_UP)) is .Redraw
+    assert state.build.scroll == 19u64
+    assert !state.build.follow
+    assert fiveed.app.build_panel.handle_key(mut state, key(terminal.KEY_PAGE_DOWN)) is .Redraw
+    assert state.build.scroll == 29u64
+    assert state.build.follow
+    // Plain Alt+M is 5ed's build key, not a jump; other keys are ignored.
+    assert fiveed.app.build_panel.handle_key(mut state, chord('m', terminal.MOD_ALT)) is .None
+    assert fiveed.app.build_panel.handle_key(mut state, key('q')) is .None
+    assert fiveed.app.build_panel.handle_key(mut state, terminal.Event.None) is .None
+    assert fiveed.app.build_panel.handle_key(mut state, terminal.Event.Focus { gained: false }) is .None
+}
+
+test "build panel: golden frame with a diagnostic" {
+    provide { std.sys.Host } {
+        let lines: Vec<str> = Vec.new()
+        lines.push("compiling hello")
+        lines.push("hello.c:4:20: error: 'oops' undeclared")
+        lines.push("  hello.c:2:5: note: declared here")
+        let state = build_state(lines)?
+        let app = tui.TestApp.new<fiveed.app.state.Msg>(80, 12)
+        let _ = app.draw { mut v => fiveed.app.build_panel.draw(state, mut v) }
+        let got = app.text()
+        match tui.golden_diff(GOLDEN_BUILD_PANEL, got) {
+            .Some(d) => {
+                std.sys.Stdio.eprintln(got)
+                assert false
+            }
+            .None => (),
+        }
+    }
+}
+
+const GOLDEN_BUILD_PANEL: str = " *compilation*\n ──────────────────────────────────────────────────────────────────────────────\n failed (exit 1)  2 jumps\n compiling hello\n hello.c:4:20: error: 'oops' undeclared\n   hello.c:2:5: note: declared here\n\n\n\n\n\n"

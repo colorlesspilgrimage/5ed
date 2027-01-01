@@ -1,0 +1,224 @@
+//! M6.3 lister tests: filter, selection, VList scroll and frames.
+namespace fiveed.app.listers_tests
+
+priv fn empty_state() -> fiveed.app.state.State fails { fiveed.config.parse.ConfigError } {
+    let config = fiveed.config.parse.Config.parse("")?
+    fiveed.app.state.State.new(config)
+}
+
+priv fn item(label: str, detail: str, target: u64) -> fiveed.app.listers.ListerItem {
+    fiveed.app.listers.ListerItem { label: label.clone(), detail: detail.clone(), target }
+}
+
+priv fn sample() -> Vec<fiveed.app.listers.ListerItem> {
+    let items: Vec<fiveed.app.listers.ListerItem> = Vec.new()
+    items.push(item("Open file", "Control+O", 11u64))
+    items.push(item("Save file", "Control+S", 12u64))
+    items.push(item("Save all", "", 13u64))
+    items.push(item("Quit", "Control+Q", 14u64))
+    items
+}
+
+priv fn many(count: u64) -> Vec<fiveed.app.listers.ListerItem> {
+    let items: Vec<fiveed.app.listers.ListerItem> = Vec.new()
+    for i in 0..count {
+        items.push(item("Item ${i}", "", 100u64 + i))
+    }
+    items
+}
+
+test "listers: set_items opens with rows and the kind's title" {
+    let s = fiveed.app.listers.ListerState.new()
+    assert !s.open
+    s.set_items(fiveed.app.listers.ListerKind.Buffers, sample())
+    assert s.open
+    assert s.rows.len() == 4u64
+    assert s.title() == "Buffers"
+    assert s.selected == 0u64
+    assert s.target() is .Some(11u64)
+}
+
+test "listers: titles for every kind" {
+    let s = fiveed.app.listers.ListerState.new()
+    s.set_items(fiveed.app.listers.ListerKind.Commands, sample())
+    assert s.title() == "Commands"
+    s.set_items(fiveed.app.listers.ListerKind.Locations, sample())
+    assert s.title() == "Locations"
+    s.set_items(fiveed.app.listers.ListerKind.ProjectCommands, sample())
+    assert s.title() == "Project commands"
+    s.set_items(fiveed.app.listers.ListerKind.Agents, sample())
+    assert s.title() == "Agents"
+    s.set_items(fiveed.app.listers.ListerKind.Files, sample())
+    assert s.title() == "Files"
+}
+
+test "listers: fuzzy filter keeps matches and targets follow the filter" {
+    let s = fiveed.app.listers.ListerState.new()
+    s.set_items(fiveed.app.listers.ListerKind.Commands, sample())
+    s.set_query("sav")
+    assert s.count() == 2u64
+    assert s.rows.len() == 2u64
+    let m = s.matches()
+    assert m.len() == 2u64
+    assert s.selected == 0u64
+    assert s.target() is .Some(13u64)
+    s.move_by(1i64)
+    assert s.target() is .Some(12u64)
+    // `sf` matches "Save file" fuzzily, not "Save all".
+    s.set_query("sf")
+    assert s.count() == 1u64
+    assert s.target() is .Some(12u64)
+    // Nothing matches.
+    s.set_query("zzz")
+    assert s.count() == 0u64
+    assert s.rows.len() == 0u64
+    assert s.target() is .None
+    // Clearing the filter brings everything back.
+    s.set_query("")
+    assert s.count() == 4u64
+    assert s.rows.len() == 4u64
+    assert s.selected == 0u64
+}
+
+test "listers: a label match ranks above a detail match" {
+    let s = fiveed.app.listers.ListerState.new()
+    s.set_items(fiveed.app.listers.ListerKind.Commands, sample())
+    s.set_query("quit")
+    assert s.count() == 1u64
+    assert s.target() is .Some(14u64)
+    s.set_query("ctrl")
+    // Only details contain "ctrl": the three commands with a detail match.
+    let m = s.matches()
+    assert m.len() == 3u64
+    assert m[0u64] == 0u64
+    assert m[1u64] == 1u64
+    assert m[2u64] == 3u64
+    s.set_query("sav")
+    let m2 = s.matches()
+    assert m2.len() == 2u64
+    assert m2[0u64] != m2[1u64]
+    assert m2[0u64] == 1u64 || m2[0u64] == 2u64
+    assert m2[1u64] == 1u64 || m2[1u64] == 2u64
+}
+
+test "listers: move_by clamps to the filtered list and resets on set_query" {
+    let s = fiveed.app.listers.ListerState.new()
+    s.set_items(fiveed.app.listers.ListerKind.Commands, sample())
+    s.move_by(-5i64)
+    assert s.selected == 0u64
+    s.move_by(99i64)
+    assert s.selected == 3u64
+    assert s.target() is .Some(14u64)
+    s.set_query("sav")
+    s.move_by(99i64)
+    assert s.selected == 1u64
+    assert s.target() is .Some(12u64)
+    s.set_query("sav")
+    assert s.selected == 0u64
+    assert s.top == 0u64
+}
+
+test "listers: close drops the items and the rows" {
+    let s = fiveed.app.listers.ListerState.new()
+    s.set_items(fiveed.app.listers.ListerKind.Commands, sample())
+    s.move_by(2i64)
+    s.close()
+    assert !s.open
+    assert s.items.len() == 0u64
+    assert s.rows.len() == 0u64
+    assert s.selected == 0u64
+    assert s.target() is .None
+}
+
+test "listers: frame shows title, filter input and the selected row" {
+    let state = empty_state()?
+    state.listers.set_items(fiveed.app.listers.ListerKind.Commands, sample())
+    let app = tui.TestApp.new<fiveed.app.state.Msg>(70, 16)
+    let painted = app.draw { mut v => fiveed.app.listers.draw(mut state, mut v) }
+    assert painted > 0u64
+    assert app.contains("Commands")
+    assert app.contains("filter")
+    assert app.contains("> Open file  Control+O")
+    assert app.contains("  Save file  Control+S")
+    assert app.contains("  Quit  Control+Q")
+}
+
+test "listers: frame shows the filter count and only matching rows" {
+    let state = empty_state()?
+    state.listers.set_items(fiveed.app.listers.ListerKind.Commands, sample())
+    state.listers.set_query("sav")
+    let app = tui.TestApp.new<fiveed.app.state.Msg>(70, 16)
+    let _ = app.draw { mut v => fiveed.app.listers.draw(mut state, mut v) }
+    assert app.contains("Commands (2/4)")
+    assert app.contains("> Save all")
+    assert app.contains("  Save file  Control+S")
+    assert !app.contains("Open file")
+    assert !app.contains("Quit")
+}
+
+test "listers: frame scrolls with VList when the selection passes the viewport" {
+    let state = empty_state()?
+    state.listers.set_items(fiveed.app.listers.ListerKind.Commands, many(15u64))
+    state.listers.move_by(12i64)
+    assert state.listers.selected == 12u64
+    assert state.listers.top == 4u64
+    let app = tui.TestApp.new<fiveed.app.state.Msg>(70, 16)
+    let _ = app.draw { mut v => fiveed.app.listers.draw(mut state, mut v) }
+    assert app.contains("> Item 12")
+    assert app.contains("  Item 4")
+    assert !app.contains("Item 3")
+    assert !app.contains("Item 13")
+    assert app.contains("Commands")
+}
+
+test "listers: a hazard in a row is sanitized in the frame" {
+    let state = empty_state()?
+    let items: Vec<fiveed.app.listers.ListerItem> = Vec.new()
+    items.push(item("bad\x1b[31mname", "", 1u64))
+    state.listers.set_items(fiveed.app.listers.ListerKind.Files, items)
+    let app = tui.TestApp.new<fiveed.app.state.Msg>(70, 16)
+    let _ = app.draw { mut v => fiveed.app.listers.draw(mut state, mut v) }
+    let frame = app.text()
+    assert !std.text.contains(frame, "\x1b")
+    assert app.contains("bad")
+}
+
+test "listers: golden frame" {
+    provide { std.sys.Host } {
+        let state = empty_state()?
+        state.listers.set_items(fiveed.app.listers.ListerKind.Commands, sample())
+        state.listers.set_query("sav")
+        let app = tui.TestApp.new<fiveed.app.state.Msg>(70, 16)
+        let _ = app.draw { mut v => fiveed.app.listers.draw(mut state, mut v) }
+        let got = app.text()
+        match tui.golden_diff(GOLDEN_LISTER, got) {
+            .Some(d) => {
+                std.sys.Stdio.eprintln(got)
+                assert false
+            }
+            .None => (),
+        }
+    }
+}
+
+const GOLDEN_LISTER: str = "\n     ╭──────────────────────────────────────────────────────────╮\n     │ Commands (2/4)                                           │\n     │ ──────────────────────────────────────────────────────── │\n     │ sav                                                      │\n     │ > Save all                                               │\n     │   Save file  Control+S                                   │\n     │                                                          │\n     │                                                          │\n     │                                                          │\n     │                                                          │\n     │                                                          │\n     │                                                          │\n     │                                                          │\n     ╰──────────────────────────────────────────────────────────╯\n"
+
+test "listers: golden scrolled frame" {
+    provide { std.sys.Host } {
+        let state = empty_state()?
+        state.listers.set_items(fiveed.app.listers.ListerKind.Commands, many(15u64))
+        state.listers.move_by(12i64)
+        let app = tui.TestApp.new<fiveed.app.state.Msg>(70, 16)
+        let _ = app.draw { mut v => fiveed.app.listers.draw(mut state, mut v) }
+        let got = app.text()
+        match tui.golden_diff(GOLDEN_LISTER_SCROLL, got) {
+            .Some(d) => {
+                std.sys.Stdio.eprintln(got)
+                assert false
+            }
+            .None => (),
+        }
+    }
+}
+
+const GOLDEN_LISTER_SCROLL: str = "\n     ╭──────────────────────────────────────────────────────────╮\n     │ Commands                                                 │\n     │ ──────────────────────────────────────────────────────── │\n     │ filter                                                   │\n     │   Item 4                                                 │\n     │   Item 5                                                 │\n     │   Item 6                                                 │\n     │   Item 7                                                 │\n     │   Item 8                                                 │\n     │   Item 9                                                 │\n     │   Item 10                                                │\n     │   Item 11                                                │\n     │ > Item 12                                                │\n     ╰──────────────────────────────────────────────────────────╯\n"
