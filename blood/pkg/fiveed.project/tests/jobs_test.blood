@@ -337,7 +337,6 @@ test "merged output exit code and null stdin" {
     }
 }
 
-@skip("blocked on M5.1 trust check")
 test "spawn refuses an untrusted build script" {
     provide {
         std.sys.Host, std.mem.Arena,
@@ -363,7 +362,6 @@ test "spawn refuses an untrusted build script" {
     }
 }
 
-@skip("blocked on M5.1 trust check")
 test "trust failures stop build discovery" {
     provide { std.sys.Host, std.mem.Arena, fiveed.project.project.TrustSys } {
         let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("fiveed-jobs-trust-discover")?
@@ -389,7 +387,6 @@ test "trust failures stop build discovery" {
     }
 }
 
-@skip("blocked on M5.1 trust check")
 test "Build.discover refuses group-writable build scripts" {
     provide { std.sys.Host, std.mem.Arena, fiveed.project.project.TrustSys } {
         let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("fiveed-jobs-trust-mode")?

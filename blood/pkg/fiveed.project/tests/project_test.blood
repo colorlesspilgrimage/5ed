@@ -517,7 +517,6 @@ test "project loader refuses group writable sources" {
     }
 }
 
-@skip("blocked on M5.2 Build.discover")
 test "build loader refuses group writable sources" {
     provide { std.sys.Host, std.mem.Arena, TrustSys } {
         let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("fiveed-gw-build")?
@@ -552,7 +551,6 @@ test "trust failures stop project discovery" {
     }
 }
 
-@skip("blocked on M5.2 Build.discover")
 test "trust failures stop build discovery" {
     provide { std.sys.Host, std.mem.Arena, TrustSys } {
         let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("fiveed-trust-build")?
@@ -599,7 +597,6 @@ test "reprint refuses untrusted and changed files" {
     }
 }
 
-@skip("blocked on M5.3 reprint.print")
 test "reprint emits the canonical project text" {
     provide { std.sys.Host, std.mem.Arena, TrustSys } {
         let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("fiveed-reprint-text")?
