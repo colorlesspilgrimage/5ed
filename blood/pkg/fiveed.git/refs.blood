@@ -1,0 +1,117 @@
+//! Remote branches, tags, worktrees and submodules, plus merge, rebase and
+//! the push variants.
+//!
+//! Read/write split (M4 contract): `RefAction` is data; `Info::push_remote` and
+//! `Info::split_remote` are pure. Running a `RefAction` is a write on
+//! `std.sys.Process` (M4.2); refs that pkg/git can read use `git.refs`.
+//!
+//! Kernel: fiveed.git.refs
+//! Reference: crates/fiveed-git/src/refs.rs
+//! Test: blood/pkg/fiveed.git/tests/refs_test.blood
+namespace fiveed.git.refs
+
+@derive(Eq, Show)
+pub enum RefAction {
+    /// `git branch -d` for a merged local branch.
+    Delete { name: str },
+    /// Switch to a local branch (`git switch --`).
+    Switch { name: str },
+    /// Create a branch at a base and switch to it (`git switch -c`).
+    CreateBranch { name: str, base: str },
+    /// Rename a local branch (`git branch -m`).
+    Rename { from: str, to: str },
+    /// `git fetch --all --prune`.
+    Fetch,
+    Pull,
+    Push,
+    /// `git branch -D`, after `-d` refused an unmerged branch.
+    ForceDelete { name: str },
+    /// Check out a local branch for a remote branch (`origin/name`).
+    CheckoutRemote { name: str },
+    /// Delete a remote branch (`origin/name`) on its remote.
+    DeleteRemote { name: str },
+    /// Check out a tag; the head is detached.
+    CheckoutTag { tag: str },
+    DeleteTag { tag: str },
+    /// Merge a branch or remote branch into the current branch.
+    Merge { name: str },
+    /// Rebase the current branch onto a branch or remote branch.
+    Rebase { name: str },
+    /// Push the current branch to a remote and make it the upstream.
+    PushNew { remote: str, branch: str },
+    /// `git push --force-with-lease`.
+    ForcePush,
+    /// A new worktree at the path (relative to the repository root).
+    AddWorktree { path: str },
+    /// Remove a worktree; `force` also discards its uncommitted changes.
+    RemoveWorktree { path: str, force: bool },
+    /// `git submodule update --init` for one submodule.
+    UpdateSubmodule { path: str }
+}
+
+/// Extra state read with each refresh.
+@derive(Eq, Show)
+pub struct Info {
+    /// The checked out branch; `None` when the head is detached.
+    pub branch: Option<str>,
+    /// The upstream of the checked out branch, like `origin/main`.
+    pub upstream: Option<str>,
+    /// The remote of that upstream.
+    pub upstream_remote: Option<str>,
+    pub ahead: u64,
+    pub behind: u64,
+    /// The upstream branch was deleted on the remote.
+    pub gone: bool,
+    /// The names of the remotes, as `git remote` lists them.
+    pub remotes: Vec<str>,
+    /// The working tree of the repository this one is a submodule of.
+    pub superproject: Option<str>,
+    /// Submodules that are not initialized (no checkout yet).
+    pub uninitialized: Vec<str>
+}
+
+pub fn Info.new() -> Info {
+    Info {
+        branch: Option.None,
+        upstream: Option.None,
+        upstream_remote: Option.None,
+        ahead: 0u64,
+        behind: 0u64,
+        gone: false,
+        remotes: Vec.new(),
+        superproject: Option.None,
+        uninitialized: Vec.new(),
+    }
+}
+
+/// Where a branch without an upstream is pushed: the upstream's remote,
+/// else the first remote.
+pub fn Info.push_remote(info: Info) -> Option<str> {
+    if info.upstream_remote is .Some(remote) {
+        return Option.Some(remote.clone())
+    }
+    if info.remotes.len() > 0u64 {
+        Option.Some(info.remotes.view_of()[0].clone())
+    } else {
+        Option.None
+    }
+}
+
+/// Split `origin/feature` into remote and branch, choosing the longest
+/// remote name that matches (remote names may hold '/').
+pub fn Info.split_remote(info: Info, name: str) -> Option<(str, str)> {
+    let best: u64 = 0u64
+    for remote in info.remotes {
+        let n: u64 = remote.len()
+        if name.len() > n + 1u64 && std.text.starts_with(name, remote) && name.byte(n) == 47u8 {
+            if n > best {
+                best = n
+            }
+        }
+    }
+    if best > 0u64 {
+        Option.Some((name[0u64..best].clone(), name[best + 1u64..].clone()))
+    } else {
+        Option.None
+    }
+}

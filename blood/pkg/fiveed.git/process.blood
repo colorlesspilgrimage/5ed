@@ -1,0 +1,132 @@
+//! Bounded Git child processes, cancellation and process-group cleanup.
+//!
+//! Read/write split (M4 contract): `run_bounded` and `Runner.run`/`run_with`
+//! shell out through `std.sys.Process` (writes always; reads use `pkg/git`
+//! where parity holds and this runner for the remaining porcelain reads and
+//! for commands the read-only library cannot express). The child runs in its
+//! own process group; group signalling uses the narrow FFI in `fiveed.proc`.
+//!
+//! Kernel: fiveed.git.process
+//! Reference: crates/fiveed-git/src/process.rs
+//! Test: blood/pkg/fiveed.git/tests/process_test.blood
+namespace fiveed.git.process
+
+/// Typed failure causes for Git commands and repository operations.
+@derive(Eq, Show)
+pub enum GitError {
+    Cancelled,
+    TimedOut,
+    OutputLimit,
+    Failed { message: str },
+    Io { error: std.sys.IoError },
+    Repo { error: git.Error },
+    InvalidReference,
+    InvalidCommitName,
+    InvalidStatus,
+    MissingGitCommand,
+    NoWorkingTree,
+    CommitMessageEmpty,
+    StashChanged,
+    HistoryChanged,
+    ReflogChanged,
+    NoCommitMarked,
+    NoOperationInProgress,
+    CannotSkip { operation: str },
+    NotRemoteBranch,
+    TrackedFile,
+    IgnoreFailed,
+    TaskStopped
+}
+
+/// Whether a Git failure came from cancelling the command.
+pub fn is_cancelled(error: GitError) -> bool {
+    error is .Cancelled
+}
+
+pub fn GitError.is_cancelled(error: GitError) -> bool {
+    error is .Cancelled
+}
+
+/// Captured output and exit status of a bounded Git command.
+pub struct Output {
+    pub bytes: std.bytes.Bytes,
+    pub status: i32,
+    pub error: str
+}
+
+/// A write command a task runs.
+pub struct Running {
+    /// "git fetch", "git commit", ...
+    pub command: str,
+    /// Escape may stop it (network commands only).
+    pub cancellable: bool
+}
+
+/// The runner shared by one task. M4.1 adds the wake channel and running slot.
+pub struct Runner {
+    priv cancel: std.tasks.CancelSource
+}
+
+pub fn Runner.new(move cancel: std.tasks.CancelSource) -> Runner {
+    Runner { cancel }
+}
+
+pub fn Runner.close(move r: Runner) {
+    r.cancel.close()
+}
+
+pub fn Runner.cancel(r: Runner) {
+    r.cancel.cancel()
+}
+
+pub fn Runner.is_cancelled(r: Runner) -> bool {
+    r.cancel.is_cancelled()
+}
+
+/// Run an explicit command with bounded stdout/stderr and a timeout. The
+/// command runs in its own process group; on timeout, output overflow, read
+/// failure or cancellation, SIGTERM/SIGKILL the whole group and reap the child.
+pub fn run_bounded(
+    cmd: std.sys.Command,
+    timeout: std.time.Duration,
+    limit: u64,
+) -> Output needs { std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys } fails { GitError } {
+    let _ = cmd
+    let _ = timeout
+    let _ = limit
+    fail GitError.Failed { message: "M4.1 stub: run_bounded" }
+}
+
+/// Run one Git command with the runner's default budgets.
+pub fn Runner.run(
+    mut r: Runner,
+    dir: str,
+    args: [str],
+    input: Option<[u8]>,
+    write: bool,
+) -> Output needs { std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys } fails { GitError } {
+    let _ = r
+    let _ = dir
+    let _ = args
+    let _ = input
+    let _ = write
+    fail GitError.Failed { message: "M4.1 stub: Runner.run" }
+}
+
+/// `run` with extra environment variables, set after the defaults.
+pub fn Runner.run_with(
+    mut r: Runner,
+    dir: str,
+    args: [str],
+    input: Option<[u8]>,
+    write: bool,
+    env: [(str, str)],
+) -> Output needs { std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys } fails { GitError } {
+    let _ = r
+    let _ = dir
+    let _ = args
+    let _ = input
+    let _ = write
+    let _ = env
+    fail GitError.Failed { message: "M4.1 stub: Runner.run_with" }
+}

@@ -1,0 +1,238 @@
+namespace fiveed.git.parity_probe
+
+priv fn exit_ok(out: std.sys.Output) -> bool {
+    match out.status {
+        .Code { code } => code == 0u8,
+        _ => false,
+    }
+}
+
+priv fn git_out(root: str, args: [str]) -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd: std.sys.Command = std.sys.command("git")
+    std.sys.arg(mut cmd, "-C")
+    std.sys.arg(mut cmd, root)
+    for a in args {
+        std.sys.arg(mut cmd, a.clone())
+    }
+    std.sys.Process.run_status(cmd)?
+}
+
+priv fn delta_letter(k: git.diff.DeltaKind) -> str {
+    match k {
+        .Added => "A",
+        .Deleted => "D",
+        .Modified => "M",
+        .TypeChanged => "T",
+    }
+}
+
+priv fn setup_parity_repo(root: str) needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError } {
+    assert exit_ok(git_out(root, ["init", "-b", "main"])?)
+    assert exit_ok(git_out(root, ["config", "user.name", "Tests"])?)
+    assert exit_ok(git_out(root, ["config", "user.email", "tests@example.invalid"])?)
+    assert exit_ok(git_out(root, ["config", "commit.gpgsign", "false"])?)
+    assert exit_ok(git_out(root, ["config", "core.hooksPath", "/dev/null"])?)
+    std.sys.Fs.write("$root/.gitignore", b"ignored.txt\n")?
+    std.sys.Fs.write("$root/a.txt", b"one\n")?
+    assert exit_ok(git_out(root, ["add", ".gitignore", "a.txt"])?)
+    assert exit_ok(git_out(root, ["commit", "-m", "first"])?)
+    assert exit_ok(git_out(root, ["branch", "feature"])?)
+    std.sys.Fs.write("$root/a.txt", b"two\n")?
+    assert exit_ok(git_out(root, ["add", "a.txt"])?)
+    assert exit_ok(git_out(root, ["commit", "-m", "second"])?)
+    std.sys.Fs.write("$root/staged.txt", b"staged\n")?
+    assert exit_ok(git_out(root, ["add", "staged.txt"])?)
+    std.sys.Fs.write("$root/a.txt", b"three\n")?
+    std.sys.Fs.write("$root/untracked.txt", b"u\n")?
+    std.sys.Fs.write("$root/ignored.txt", b"i\n")?
+    assert exit_ok(git_out(root, ["tag", "v1"])?)
+}
+
+test "pkg/git parity probe: status, diff, log, refs, merge-base, ignore" {
+    provide { std.sys.Host } {
+    let td = std.test.TempDir.with_prefix("fiveed-git-probe")?
+    defer std.test.TempDir.close_quiet(move td)
+    let root: str = std.path.resolve(std.test.TempDir.path(td))?
+    setup_parity_repo(root)?
+
+    let repo: git.Repo = git.open(root)?
+    let store: git.object.Store = git.object.Store.open(repo)?
+
+    // status
+    let entries: Vec<git.status.Entry> = git.status.status(repo, git.status.Options.default())?
+    let got_lines: Vec<str> = []
+    for e in entries {
+        got_lines.push("${e.xy()} ${e.path}\n")
+    }
+    let got_status: str = std.text.join(got_lines, "")
+    let want_status: str = git_out(root, ["status", "--porcelain=v1"])?.stdout
+    dbg(got_status.clone())
+    assert got_status == want_status
+
+    // diff (staged: tree -> index; worktree: index -> worktree)
+    let head_oid: git.Oid = git.rev.rev_parse(repo, mut store, "HEAD")?
+    let head_tree: git.Oid = store.peel_to_tree(head_oid)?
+    let ix: git.index.Index = git.index.read_with(repo.git_dir, git.index.Options.all_with_oids())?
+    let staged_diffs: Vec<git.diff.FileDiff> = git.diff.diff_tree_to_index(
+        mut store, Option.Some(head_tree), ix, git.diff.TreeDiffOptions.default(),
+    )?
+    let got_staged: Vec<str> = []
+    for d in staged_diffs {
+        got_staged.push("${delta_letter(d.kind)}\t${d.path}\n")
+    }
+    let got_staged_s: str = std.text.join(got_staged, "")
+    let want_staged: str = git_out(root, ["diff", "--cached", "--name-status"])?.stdout
+    dbg(got_staged_s.clone())
+    assert got_staged_s == want_staged
+
+    let ix2: git.index.Index = git.index.read_with(repo.git_dir, git.index.Options.all_with_oids())?
+    let work_diffs: Vec<git.diff.FileDiff> = git.diff.diff_index_to_worktree(
+        repo, ix2, git.diff.TreeDiffOptions.default(),
+    )?
+    let got_work: Vec<str> = []
+    for d in work_diffs {
+        got_work.push("${delta_letter(d.kind)}\t${d.path}\n")
+    }
+    let got_work_s: str = std.text.join(got_work, "")
+    let want_work: str = git_out(root, ["diff", "--name-status"])?.stdout
+    dbg(got_work_s.clone())
+    assert got_work_s == want_work
+
+    // history/log
+    let walk: git.rev.Walk = git.rev.Walk.new(git.rev.WalkOptions { max_count: 10u64 })
+    git.rev.Walk.push(mut walk, head_oid)
+    let commits: Vec<git.rev.Entry> = git.rev.Walk.walk(walk, mut store)?
+    let got_log: str = ""
+    for c in commits {
+        std.text.push(mut got_log, "${c.commit.summary}\n")
+    }
+    let want_log: str = git_out(root, ["log", "--format=%s", "-10"])?.stdout
+    dbg(got_log.clone())
+    assert got_log == want_log
+
+    // refs / branches
+    let branch: Option<str> = git.refs.head_branch(repo)?
+    match branch {
+        .Some(name) => assert name == "main",
+        .None => assert false,
+    }
+    let refs: Vec<git.refs.Ref> = git.refs.list_refs(repo, "refs/heads/")?
+    let got_refs: Vec<str> = []
+    for r in refs {
+        got_refs.push("${r.name}\n")
+    }
+    let got_refs_s: str = std.text.join(got_refs, "")
+    let want_refs: str = git_out(root, ["for-each-ref", "--format=%(refname)", "refs/heads/"])?.stdout
+    dbg(got_refs_s.clone())
+    assert got_refs_s == want_refs
+
+    // merge-base
+    let feature_oid: git.Oid = git.rev.rev_parse(repo, mut store, "feature")?
+    let mb: Option<git.Oid> = git.rev.merge_base(mut store, head_oid, feature_oid)?
+    match mb {
+        .Some(oid) => {
+            let got_mb: str = oid.to_hex()
+            let want_mb: str = std.text.trim_end(git_out(root, ["merge-base", "main", "feature"])?.stdout)
+            dbg(got_mb.clone())
+            assert got_mb == want_mb
+        },
+        .None => assert false,
+    }
+
+    // ignore
+    let ignored: Vec<git.status.Entry> = git.status.status(
+        repo, git.status.Options { include_ignored: true },
+    )?
+    let got_ignored: str = ""
+    for e in ignored {
+        if e.path == "ignored.txt" {
+            std.text.push(mut got_ignored, "${e.xy()} ${e.path}\n")
+        }
+    }
+    dbg(got_ignored.clone())
+    assert got_ignored == "!! ignored.txt\n"
+    }
+}
+
+test "pkg/git limits probe: split-index, sparse-directory, reftable" {
+    provide { std.sys.Host } {
+    // split-index
+    let td1 = std.test.TempDir.with_prefix("fiveed-git-split")?
+    defer std.test.TempDir.close_quiet(move td1)
+    let r1: str = std.path.resolve(std.test.TempDir.path(td1))?
+    setup_parity_repo(r1)?
+    assert exit_ok(git_out(r1, ["update-index", "--split-index"])?)
+    let split_said: str = try {
+        let _ = git.index.open_with(r1, git.index.Options.all_with_oids())?
+        "opened"
+    } catch {
+        git.index.Error.UnsupportedExtension { code } => "UnsupportedExtension ${code}",
+        git.index.Error.BadExtension { at } => "BadExtension ${at}",
+        _ => "other error",
+    }
+    dbg(split_said.clone())
+    assert split_said.starts_with("UnsupportedExtension")
+
+    // sparse-directory (sparse index)
+    let td2 = std.test.TempDir.with_prefix("fiveed-git-sparse")?
+    defer std.test.TempDir.close_quiet(move td2)
+    let r2: str = std.path.resolve(std.test.TempDir.path(td2))?
+    assert exit_ok(git_out(r2, ["init", "-b", "main"])?)
+    assert exit_ok(git_out(r2, ["config", "user.name", "Tests"])?)
+    assert exit_ok(git_out(r2, ["config", "user.email", "tests@example.invalid"])?)
+    std.sys.Fs.create_dir("$r2/sub")?
+    std.sys.Fs.write("$r2/top.txt", b"top\n")?
+    std.sys.Fs.write("$r2/sub/in.txt", b"in\n")?
+    assert exit_ok(git_out(r2, ["add", "."])?)
+    assert exit_ok(git_out(r2, ["commit", "-m", "first"])?)
+    assert exit_ok(git_out(r2, ["sparse-checkout", "init", "--cone", "--sparse-index"])?)
+    let sparse_said: str = try {
+        let _ = git.index.open_with(r2, git.index.Options.all_with_oids())?
+        "opened"
+    } catch {
+        git.index.Error.UnsupportedExtension { code } => "UnsupportedExtension ${code}",
+        git.index.Error.BadExtension { at } => "BadExtension ${at}",
+        _ => "other error",
+    }
+    dbg(sparse_said.clone())
+    assert sparse_said.starts_with("UnsupportedExtension")
+
+    // reftable
+    let td3 = std.test.TempDir.with_prefix("fiveed-git-reftable")?
+    defer std.test.TempDir.close_quiet(move td3)
+    let r3: str = std.path.resolve(std.test.TempDir.path(td3))?
+    assert exit_ok(git_out(r3, ["init", "-b", "main", "--ref-format=reftable"])?)
+    assert exit_ok(git_out(r3, ["config", "user.name", "Tests"])?)
+    assert exit_ok(git_out(r3, ["config", "user.email", "tests@example.invalid"])?)
+    std.sys.Fs.write("$r3/a.txt", b"one\n")?
+    assert exit_ok(git_out(r3, ["add", "a.txt"])?)
+    assert exit_ok(git_out(r3, ["commit", "-m", "first"])?)
+    let open_said: str = try {
+        let repo3: git.Repo = git.open(r3)?
+        let refs3: Vec<git.refs.Ref> = git.refs.list_refs(repo3, "refs/heads/")?
+        let got_refs3: Vec<str> = []
+        for r in refs3 {
+            got_refs3.push("${r.name}\n")
+        }
+        let got_refs3_s: str = std.text.join(got_refs3, "")
+        let want_refs3: str = git_out(r3, ["for-each-ref", "--format=%(refname)", "refs/heads/"])?.stdout
+        "refs=${got_refs3_s} git=${want_refs3}"
+    } catch {
+        git.Error.NotARepo => "error: NotARepo",
+        git.Error.BadGitFile => "error: BadGitFile",
+        git.Error.ObjectNotFound => "error: ObjectNotFound",
+        git.Error.BadRevSpec => "error: BadRevSpec",
+        git.Error.UnsupportedFormat => "error: UnsupportedFormat",
+        git.Error.Index { .. } => "error: Index",
+        git.Error.PathNotFound => "error: PathNotFound",
+        git.Error.RefLoop => "error: RefLoop",
+        git.Error.RefNotFound => "error: RefNotFound",
+        git.Error.BadRef => "error: BadRef",
+        git.Error.InvalidOid => "error: InvalidOid",
+        std.sys.IoError { .. } => "error: IoError",
+        _ => "error: other",
+    }
+    dbg(open_said.clone())
+    assert open_said.starts_with("error:") || open_said == "refs= git=refs/heads/main\n"
+    }
+}

@@ -19,6 +19,8 @@ Status: active. Follows `docs/plans/blood/architecture.md` (C1),
 | F9 (View vs Anchor) | One position mechanism in the Blood design: `AnchorId` slot table in the buffer; `View` is plain cursor offsets, no second tracker. |
 | Toolchain | Pin Blood `0.0.30` in `blood/workspace.blood`; `blood update` bumps are deliberate, not automatic. |
 | M2 highlighter | Port the Rust `Lexer`/`Kind` faithfully (no `pkg/syntax` dependency; golden corpus stays the spec). Provisional: the decision card could not be delivered, so the default stated on the card was taken — revisit before M6 if `pkg/syntax` is preferred. |
+| M4 git reads | Split as architecture §2.4 recommends: reads on `pkg/git` + `pkg/diff` where parity holds (probe in `docs/plans/blood/m4-git-contract.md`: status, ignore, diff, log, refs, merge-base exact), porcelain fallback on `std.sys.Process` for reflog and non-UTF-8/split-index/sparse/reftable cases; all writes on `std.sys.Process`. Provisional: card undelivered (default). |
+| M4 process-group kill | Narrow FFI in `fiveed.proc` (`killpg`, `setpgid` via `ffi: Ffi { symbols: [...] }`), mirroring Rust `fiveed-proc`; `std.sys.Process.kill` cannot signal a group. Provisional: card undelivered (default). |
 
 ## Layout
 

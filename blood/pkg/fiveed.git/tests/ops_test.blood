@@ -1,0 +1,6 @@
+namespace fiveed.git.ops
+
+test "ignore_line anchors and escapes a path" {
+    assert ignore_line("build/out") == "/build/out\n"
+    assert ignore_line("a[1] b ") == "/a\\[1] b\\ \n"
+}

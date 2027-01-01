@@ -1,0 +1,6 @@
+namespace fiveed.git.process
+
+test "cancelled errors are recognised" {
+    assert is_cancelled(GitError.Cancelled)
+    assert !is_cancelled(GitError.TimedOut)
+}

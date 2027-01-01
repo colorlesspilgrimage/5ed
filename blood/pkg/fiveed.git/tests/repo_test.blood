@@ -1,0 +1,8 @@
+namespace fiveed.git.repo
+
+test "an empty task has no result and closes cleanly" {
+    let task: Task<u64> = Task.empty()
+    assert Task.poll(mut task).is_none()
+    assert Task.running(task).is_none()
+    Task.close(move task)
+}

@@ -1,0 +1,380 @@
+//! Status model, list kinds, rows and previews for the Git panel.
+//!
+//! Read/write split (M4 contract): model types and `clean` are pure; nothing in
+//! this module shells out. M4.1 fills the model/repo/process/lines bodies.
+//!
+//! Kernel: fiveed.git.model
+//! Reference: crates/fiveed-git/src/lib.rs
+//! Test: blood/pkg/fiveed.git/tests/model_test.blood
+namespace fiveed.git.model
+
+/// One porcelain column of a tracked path.
+@derive(Copy, Eq, Show)
+pub enum Stage {
+    Unchanged,
+    Modified,
+    Added,
+    Deleted,
+    Renamed,
+    Copied,
+    Unmerged,
+    Other { code: u8 }
+}
+
+pub fn Stage.from_byte(byte: u8) -> Stage {
+    match byte {
+        32u8 => Stage.Unchanged,
+        77u8 => Stage.Modified,
+        65u8 => Stage.Added,
+        68u8 => Stage.Deleted,
+        82u8 => Stage.Renamed,
+        67u8 => Stage.Copied,
+        85u8 => Stage.Unmerged,
+        other => Stage.Other { code: other },
+    }
+}
+
+pub fn Stage.code(stage: Stage) -> u8 {
+    match stage {
+        .Unchanged => 32u8,
+        .Modified => 77u8,
+        .Added => 65u8,
+        .Deleted => 68u8,
+        .Renamed => 82u8,
+        .Copied => 67u8,
+        .Unmerged => 85u8,
+        .Other { code } => code,
+    }
+}
+
+/// `??` or the index/worktree columns of a tracked path.
+@derive(Copy, Eq, Show)
+pub enum Status {
+    Untracked,
+    Tracked { index: Stage, worktree: Stage }
+}
+
+pub fn Status.from_porcelain(index: u8, worktree: u8) -> Status {
+    if index == 63u8 && worktree == 63u8 {
+        Status.Untracked
+    } else {
+        Status.Tracked { index: Stage.from_byte(index), worktree: Stage.from_byte(worktree) }
+    }
+}
+
+pub fn Status.staged(status: Status) -> bool {
+    match status {
+        .Tracked { index, .. } => index != Stage.Unchanged,
+        .Untracked => false,
+    }
+}
+
+pub fn Status.fully_staged(status: Status) -> bool {
+    match status {
+        .Tracked { index, worktree } => index != Stage.Unchanged && worktree == Stage.Unchanged,
+        .Untracked => false,
+    }
+}
+
+pub fn Status.conflicted(status: Status) -> bool {
+    match status {
+        .Tracked { index, worktree } => index == Stage.Unmerged
+            || worktree == Stage.Unmerged
+            || (index == Stage.Added && worktree == Stage.Added)
+            || (index == Stage.Deleted && worktree == Stage.Deleted),
+        .Untracked => false,
+    }
+}
+
+pub fn Status.index(status: Status) -> Stage {
+    match status {
+        .Tracked { index, .. } => index,
+        .Untracked => Stage.Unchanged,
+    }
+}
+
+pub fn Status.worktree(status: Status) -> Stage {
+    match status {
+        .Tracked { worktree, .. } => worktree,
+        .Untracked => Stage.Unchanged,
+    }
+}
+
+@derive(Eq, Show)
+pub struct Change {
+    pub status: Status,
+    pub path: str,
+    pub original: Option<str>
+}
+
+pub fn Change.staged(change: Change) -> bool {
+    change.status.staged()
+}
+
+pub fn Change.fully_staged(change: Change) -> bool {
+    change.status.fully_staged()
+}
+
+pub fn Change.conflicted(change: Change) -> bool {
+    change.status.conflicted()
+}
+
+@derive(Eq, Show)
+pub enum Item {
+    Head,
+    Operation { op: fiveed.git.ops.Op },
+    File { change: Change },
+    Branch { name: str },
+    Commit { id: str },
+    Stash { id: str },
+    Submodule { path: str },
+    Remote { name: str },
+    Tag { name: str },
+    Worktree { path: str }
+}
+
+/// A list of the Git panel.
+@derive(Copy, Eq, Show)
+pub enum ListKind {
+    Status,
+    Files,
+    Branches,
+    Commits,
+    Stash,
+    Submodules,
+    Remotes,
+    Tags,
+    Worktrees
+}
+
+pub const ALL: [ListKind; 9] = [
+    ListKind.Status,
+    ListKind.Files,
+    ListKind.Branches,
+    ListKind.Commits,
+    ListKind.Stash,
+    ListKind.Submodules,
+    ListKind.Remotes,
+    ListKind.Tags,
+    ListKind.Worktrees,
+]
+
+pub const COUNT: u64 = 9u64
+
+pub fn ListKind.index(kind: ListKind) -> u64 {
+    match kind {
+        .Status => 0u64,
+        .Files => 1u64,
+        .Branches => 2u64,
+        .Commits => 3u64,
+        .Stash => 4u64,
+        .Submodules => 5u64,
+        .Remotes => 6u64,
+        .Tags => 7u64,
+        .Worktrees => 8u64,
+    }
+}
+
+pub fn ListKind.title(kind: ListKind) -> str {
+    match kind {
+        .Status => "Status",
+        .Files => "Files",
+        .Branches => "Branches",
+        .Commits => "Commits",
+        .Stash => "Stash",
+        .Submodules => "Submodules",
+        .Remotes => "Remotes",
+        .Tags => "Tags",
+        .Worktrees => "Worktrees",
+    }
+}
+
+/// Panel tabs; each tab shows one of its lists at a time.
+pub const TABS: Vec<Vec<ListKind>> = [
+    [ListKind.Status],
+    [ListKind.Files, ListKind.Submodules],
+    [ListKind.Branches, ListKind.Remotes, ListKind.Tags, ListKind.Worktrees],
+    [ListKind.Commits],
+    [ListKind.Stash],
+]
+
+pub struct Row {
+    pub label: str,
+    pub item: Item,
+    /// A branch or worktree row that is the repository's checked-out one.
+    pub current: bool
+}
+
+pub struct Lists {
+    priv status: Vec<Row>,
+    priv files: Vec<Row>,
+    priv branches: Vec<Row>,
+    priv commits: Vec<Row>,
+    priv stash: Vec<Row>,
+    priv submodules: Vec<Row>,
+    priv remotes: Vec<Row>,
+    priv tags: Vec<Row>,
+    priv worktrees: Vec<Row>
+}
+
+pub fn Lists.new() -> Lists {
+    Lists {
+        status: Vec.new(),
+        files: Vec.new(),
+        branches: Vec.new(),
+        commits: Vec.new(),
+        stash: Vec.new(),
+        submodules: Vec.new(),
+        remotes: Vec.new(),
+        tags: Vec.new(),
+        worktrees: Vec.new(),
+    }
+}
+
+pub fn Lists.get(lists: Lists, kind: ListKind) -> [Row] {
+    match kind {
+        .Status => lists.status.view_of(),
+        .Files => lists.files.view_of(),
+        .Branches => lists.branches.view_of(),
+        .Commits => lists.commits.view_of(),
+        .Stash => lists.stash.view_of(),
+        .Submodules => lists.submodules.view_of(),
+        .Remotes => lists.remotes.view_of(),
+        .Tags => lists.tags.view_of(),
+        .Worktrees => lists.worktrees.view_of(),
+    }
+}
+
+pub fn Lists.is_empty(lists: Lists, kind: ListKind) -> bool {
+    match kind {
+        .Status => lists.status.len() == 0u64,
+        .Files => lists.files.len() == 0u64,
+        .Branches => lists.branches.len() == 0u64,
+        .Commits => lists.commits.len() == 0u64,
+        .Stash => lists.stash.len() == 0u64,
+        .Submodules => lists.submodules.len() == 0u64,
+        .Remotes => lists.remotes.len() == 0u64,
+        .Tags => lists.tags.len() == 0u64,
+        .Worktrees => lists.worktrees.len() == 0u64,
+    }
+}
+
+pub fn Lists.push(mut lists: Lists, kind: ListKind, row: Row) {
+    match kind {
+        .Status => lists.status.push(row.clone()),
+        .Files => lists.files.push(row.clone()),
+        .Branches => lists.branches.push(row.clone()),
+        .Commits => lists.commits.push(row.clone()),
+        .Stash => lists.stash.push(row.clone()),
+        .Submodules => lists.submodules.push(row.clone()),
+        .Remotes => lists.remotes.push(row.clone()),
+        .Tags => lists.tags.push(row.clone()),
+        .Worktrees => lists.worktrees.push(row.clone()),
+    }
+}
+
+pub fn Lists.set(mut lists: Lists, kind: ListKind, rows: Vec<Row>) {
+    match kind {
+        .Status => lists.status = rows.clone(),
+        .Files => lists.files = rows.clone(),
+        .Branches => lists.branches = rows.clone(),
+        .Commits => lists.commits = rows.clone(),
+        .Stash => lists.stash = rows.clone(),
+        .Submodules => lists.submodules = rows.clone(),
+        .Remotes => lists.remotes = rows.clone(),
+        .Tags => lists.tags = rows.clone(),
+        .Worktrees => lists.worktrees = rows.clone(),
+    }
+}
+
+pub struct Snapshot {
+    pub root: str,
+    pub lists: Lists,
+    pub unborn: bool,
+    priv stash_ids: Vec<(str, str)>,
+    pub refs: fiveed.git.refs.Info,
+    pub history: fiveed.git.history.Info,
+    pub in_progress: Option<fiveed.git.ops.Op>
+}
+
+pub fn Snapshot.new(
+    move root: str,
+    move lists: Lists,
+    unborn: bool,
+    move stash_ids: Vec<(str, str)>,
+    move refs: fiveed.git.refs.Info,
+    move history: fiveed.git.history.Info,
+    move in_progress: Option<fiveed.git.ops.Op>,
+) -> Snapshot {
+    Snapshot { root, lists, unborn, stash_ids, refs, history, in_progress }
+}
+
+pub enum Action {
+    Toggle { change: Change },
+    All,
+    Commit { message: str },
+    Amend,
+    Stash { message: str },
+    ApplyStash { key: str },
+    DropStash { key: str },
+    PopStash { key: str },
+    Patch { patch: std.bytes.Bytes, staged: bool },
+    Refs { action: fiveed.git.refs.RefAction },
+    History { edit: fiveed.git.history.Edit },
+    Op { action: fiveed.git.ops.OpAction }
+}
+
+pub struct Preview {
+    pub work: std.bytes.Bytes,
+    pub staged: std.bytes.Bytes
+}
+
+pub fn Preview.patch(preview: Preview, staged: bool) -> [u8] {
+    if staged {
+        preview.staged.view_of()
+    } else {
+        preview.work.view_of()
+    }
+}
+
+pub fn Preview.hunks(preview: Preview, staged: bool) -> Vec<u64> {
+    let _ = preview
+    let _ = staged
+    Vec.new()
+}
+
+pub fn Preview.hunk(preview: Preview, staged: bool, index: u64) -> Option<Action> {
+    let _ = preview
+    let _ = staged
+    let _ = index
+    Option.None
+}
+
+/// Replace control characters with U+FFFD; printable text is returned unchanged.
+pub fn clean(s: str) -> str {
+    let out: str = ""
+    for c in std.text.chars(s) {
+        if c <= 31u32 || (c >= 127u32 && c <= 159u32) {
+            std.text.push_char(mut out, std.text.Char(0xFFFDu32))
+        } else {
+            std.text.push_char(mut out, c)
+        }
+    }
+    out
+}
+
+/// Escape newlines/tabs, clean controls and truncate a display label. M4.1.
+priv fn label(s: str) -> str {
+    s.clone()
+}
+
+/// Truncate to `max` bytes at a char boundary, appending `…`. M4.1.
+priv fn truncate(s: str, max: u64) -> str {
+    let _ = max
+    s.clone()
+}
+
+/// Refuse empty, leading `-`, or NUL reference names. M4.1.
+priv fn clean_ref(reference: str) -> str {
+    reference.clone()
+}

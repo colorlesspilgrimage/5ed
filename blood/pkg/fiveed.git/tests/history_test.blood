@@ -1,0 +1,12 @@
+namespace fiveed.git.history
+
+test "undo_plan reads the reflog subject" {
+    match undo_plan("checkout: moving from main to feature") {
+        .Checkout { target } => assert target == "main",
+        _ => assert false,
+    }
+    match undo_plan("commit: fix") {
+        .Soft => (),
+        _ => assert false,
+    }
+}

@@ -1,0 +1,7 @@
+namespace fiveed.git.refs
+
+test "an empty ref info has no push remote" {
+    let info = Info.new()
+    assert Info.push_remote(info).is_none()
+    assert Info.split_remote(info, "origin/main").is_none()
+}

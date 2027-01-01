@@ -1,0 +1,6 @@
+namespace fiveed.git.model
+
+test "clean replaces control characters and keeps printable text" {
+    assert clean("ok") == "ok"
+    assert clean("a\nb\tc\x1b") == "a\u{fffd}b\u{fffd}c\u{fffd}"
+}

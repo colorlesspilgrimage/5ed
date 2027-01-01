@@ -1,0 +1,152 @@
+//! History editing: reword, drop, squash, fixup, edit, reorder, reset,
+//! cherry-pick, checkout of a commit and reflog undo.
+//!
+//! Read/write split (M4 contract): `undo_plan` is pure; history reads use
+//! `pkg/git` where parity holds (`git.rev`/`git.refs`) and the porcelain log
+//! stays on `std.sys.Process` (M4.3). Rebase edits write on `std.sys.Process`.
+//!
+//! Kernel: fiveed.git.history
+//! Reference: crates/fiveed-git/src/history.rs
+//! Test: blood/pkg/fiveed.git/tests/history_test.blood
+namespace fiveed.git.history
+
+/// What an interactive rebase does to the selected commit.
+@derive(Eq, Show)
+pub enum Step {
+    Drop,
+    /// Into the commit before it; the messages are combined.
+    Squash,
+    /// Into the commit before it; its message is dropped.
+    Fixup,
+    /// Stop the rebase at the commit.
+    Edit,
+    /// Replace the message.
+    Reword { message: str },
+    /// Swap with the next newer commit.
+    Newer,
+    /// Swap with the next older commit.
+    Older
+}
+
+@derive(Copy, Eq, Show)
+pub enum Reset {
+    Soft,
+    Mixed,
+    Hard
+}
+
+@derive(Eq, Show)
+pub enum Edit {
+    /// Check out the commit; the head is detached.
+    Checkout { commit: str },
+    Rebase { commit: str, step: Step },
+    /// Commit the staged changes as `fixup!` of the commit.
+    FixupStaged { commit: str },
+    Reset { commit: str, mode: Reset },
+    /// Revert, with `-m 1` for a merge.
+    Revert { commit: str },
+    /// Apply these commits, in order, on the current branch.
+    CherryPick { commits: Vec<str> },
+    /// Undo the last reflog entry, which must still have this subject.
+    Undo { subject: str }
+}
+
+/// A commit of the Commits list.
+@derive(Eq, Show)
+pub struct Commit {
+    pub hash: str,
+    pub short: str,
+    pub parents: u64,
+    /// `git log %D`: "HEAD -> main, tag: v1".
+    pub refs: str,
+    pub subject: str
+}
+
+/// Extra state read with each refresh.
+@derive(Eq, Show)
+pub struct Info {
+    /// The same order as the Commits list: `commits[i]` is that list's row `i`.
+    pub commits: Vec<Commit>,
+    /// Subject of the last entry of the HEAD reflog.
+    pub reflog: Option<str>
+}
+
+pub fn Info.new() -> Info {
+    Info { commits: Vec.new(), reflog: Option.None }
+}
+
+pub fn Info.find(info: Info, hash: str) -> Option<u64> {
+    let i: u64 = 0u64
+    for commit in info.commits {
+        if commit.hash == hash {
+            return Option.Some(i)
+        }
+        i = i + 1u64
+    }
+    Option.None
+}
+
+/// How `Edit::Undo` undoes a reflog entry.
+@derive(Eq, Show)
+pub enum Undo {
+    /// Check out the branch or commit the entry moved away from.
+    Checkout { target: str },
+    /// Move back, keeping the changes of the undone commit staged.
+    Soft,
+    /// `git reset --keep HEAD@{1}`.
+    Keep
+}
+
+pub fn undo_plan(subject: str) -> Undo {
+    let prefix: str = "checkout: moving from "
+    if std.text.starts_with(subject, prefix) {
+        let rest: str = subject[prefix.len()..].clone()
+        let target: str = match std.text.find_sub_in(rest, 0u64, rest.len(), " to ") {
+            .Some(at) => rest[0u64..at].clone(),
+            .None => rest,
+        }
+        Undo.Checkout { target }
+    } else if std.text.starts_with(subject, "commit") {
+        Undo.Soft
+    } else {
+        Undo.Keep
+    }
+}
+
+/// Files changed by one commit. M4.3.
+pub fn Snapshot.commit_files(
+    snapshot: fiveed.git.model.Snapshot,
+    commit: str,
+) -> fiveed.git.repo.Task<Vec<fiveed.git.model.Row>> needs {
+    std.tasks.Tasks, std.sys.Process, std.sys.Fs, fiveed.proc.ProcSys
+} {
+    let _ = snapshot
+    let _ = commit
+    fiveed.git.repo.Task.empty()
+}
+
+/// Diff of one file in one commit. M4.3.
+pub fn Snapshot.commit_file_diff(
+    snapshot: fiveed.git.model.Snapshot,
+    commit: str,
+    path: str,
+) -> fiveed.git.repo.Task<fiveed.git.model.Preview> needs {
+    std.tasks.Tasks, std.sys.Process, std.sys.Fs, fiveed.proc.ProcSys
+} {
+    let _ = snapshot
+    let _ = commit
+    let _ = path
+    fiveed.git.repo.Task.empty()
+}
+
+/// Full commit message. M4.3.
+pub fn Snapshot.commit_message(
+    snapshot: fiveed.git.model.Snapshot,
+    commit: str,
+) -> fiveed.git.repo.Task<str> needs {
+    std.tasks.Tasks, std.sys.Process, std.sys.Fs, fiveed.proc.ProcSys
+} {
+    let _ = snapshot
+    let _ = commit
+    fiveed.git.repo.Task.empty()
+}
