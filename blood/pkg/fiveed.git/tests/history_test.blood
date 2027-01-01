@@ -93,9 +93,11 @@ priv fn hash_of(s: fiveed.git.model.Snapshot, subject: str) -> str {
 
 /// `common::wait`: poll until the task reports (30 s budget, as in the
 /// reference), returning the outcome.
-priv fn wait<T: ?Discard + std.Portable>(
+priv fn wait<T: ?Discard + std.Portable + fiveed.git.repo.TaskFinish>(
     mut task: fiveed.git.repo.Task<T>,
-) -> Result<T, fiveed.git.process.GitError> needs { std.sys.Clock } {
+) -> Result<T, fiveed.git.process.GitError> needs {
+    std.sys.Clock, std.sys.Process, fiveed.proc.ProcSys
+} {
     let tries: u64 = 0u64
     while tries < 30000u64 {
         match fiveed.git.repo.Task.poll(mut task) {
@@ -421,7 +423,9 @@ priv fn repo_log_rows_align() -> bool needs {
 }
 
 test "log_rows_align_with_commit_info_under_a_graph" {
-    std.test.skip(REPO_STUB.clone())
+    provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
+        assert repo_log_rows_align()?
+    }
 }
 
 /// `drop_squash_fixup_and_move` of the reference.
@@ -451,7 +455,9 @@ priv fn repo_drop_squash_fixup_and_move() -> bool needs {
 }
 
 test "drop_squash_fixup_and_move" {
-    std.test.skip(REPO_STUB.clone())
+    provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
+        assert repo_drop_squash_fixup_and_move()?
+    }
 }
 
 /// `edit_stops_and_reword_keeps_shell_text_literal` of the reference.
@@ -463,9 +469,9 @@ priv fn repo_edit_stops_and_reword() -> bool needs {
     let root: str = four(d)?
     // Dirty trees are stashed around the rebase.
     std.sys.Fs.write("$root/d", std.bytes.of_str("dirty"))?
-    let message: str = r#"new $(touch pwned) `touch pwned` 'q" \n\n\nbody; touch pwned"#
-    let _ = rebase_step(root, "b", Step.Reword { message: message.clone() })?
-    assert subjects(root)? == r#"d c new $(touch pwned) `touch pwned` 'q" \n a "#
+    let message: str = "new $(touch pwned) `touch pwned` 'q\" \\n\n\nbody; touch pwned"
+    let _ = rebase_step(root, "b", Step.Reword { message: message.clone() })?;
+    assert subjects(root)? == "d c new $(touch pwned) `touch pwned` 'q\" \\n a "
     assert std.text.trim_end(git(root, ["log", "-1", "--format=%B", "HEAD~2"])?) == message
     assert !std.sys.Fs.exists("$root/pwned")?
     assert std.sys.Fs.read_text("$root/d")? == "dirty"
@@ -479,7 +485,9 @@ priv fn repo_edit_stops_and_reword() -> bool needs {
 }
 
 test "edit_stops_and_reword_keeps_shell_text_literal" {
-    std.test.skip(REPO_STUB.clone())
+    provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
+        assert repo_edit_stops_and_reword()?
+    }
 }
 
 /// `stale_snapshots_and_option_names_are_refused` of the reference.
@@ -524,7 +532,9 @@ priv fn repo_stale_and_option_names() -> bool needs {
 }
 
 test "stale_snapshots_and_option_names_are_refused" {
-    std.test.skip(REPO_STUB.clone())
+    provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
+        assert repo_stale_and_option_names()?
+    }
 }
 
 /// `reset_revert_checkout_and_fixup_staged` of the reference.
@@ -573,7 +583,9 @@ priv fn repo_reset_revert_checkout_fixup() -> bool needs {
 }
 
 test "reset_revert_checkout_and_fixup_staged" {
-    std.test.skip(REPO_STUB.clone())
+    provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
+        assert repo_reset_revert_checkout_fixup()?
+    }
 }
 
 /// `cherry_pick_and_undo` of the reference.
@@ -623,7 +635,9 @@ priv fn repo_cherry_pick_and_undo() -> bool needs {
 }
 
 test "cherry_pick_and_undo" {
-    std.test.skip(REPO_STUB.clone())
+    provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
+        assert repo_cherry_pick_and_undo()?
+    }
 }
 
 /// `files_diff_and_message_of_a_commit` of the reference.
@@ -683,5 +697,7 @@ priv fn repo_files_diff_and_message() -> bool needs {
 }
 
 test "files_diff_and_message_of_a_commit" {
-    std.test.skip(REPO_STUB.clone())
+    provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
+        assert repo_files_diff_and_message()?
+    }
 }

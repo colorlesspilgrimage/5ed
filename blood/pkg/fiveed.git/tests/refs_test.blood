@@ -430,15 +430,6 @@ test "ref args refuse option like names and unsafe worktree paths" {
 // merged and it is flipped to `true`. They compile and type-check now.
 // ---------------------------------------------------------------------------
 
-/// Flip to `true` once fiveed.git.repo and fiveed.git.process are real.
-priv fn repo_ready() -> bool {
-    false
-}
-
-priv fn skip_repo() needs { std.test.Asserts } {
-    std.test.skip("fiveed.git.repo / fiveed.git.process are M4.1 stubs on this branch")
-}
-
 priv fn git_out(
     root: str,
     args: [str],
@@ -525,10 +516,12 @@ priv fn deadline() -> u64 needs { std.sys.Clock } {
     std.sys.Clock.now() + 30_000_000_000u64
 }
 
-priv fn wait_task<T: ?Discard + std.Portable>(
+priv fn wait_task<T: std.Portable + fiveed.git.repo.TaskFinish>(
     move task: fiveed.git.repo.Task<T>,
     limit: u64,
-) -> Result<T, fiveed.git.process.GitError> needs { std.sys.Clock } {
+) -> Result<T, fiveed.git.process.GitError> needs {
+    std.sys.Clock, std.sys.Process, fiveed.proc.ProcSys
+} {
     match fiveed.git.repo.Task.poll(mut task) {
         .Some(result) => {
             fiveed.git.repo.Task.close(move task)
@@ -547,6 +540,7 @@ priv fn wait_task<T: ?Discard + std.Portable>(
 priv fn state_of(
     root: str,
 ) -> fiveed.git.model.Snapshot needs {
+    std.sys.Env,
     std.tasks.Tasks, std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
     let task: fiveed.git.repo.Task<fiveed.git.model.Snapshot> =
@@ -558,6 +552,7 @@ priv fn run_action(
     s: fiveed.git.model.Snapshot,
     action: RefAction,
 ) -> Result<str, fiveed.git.process.GitError> needs {
+    std.sys.Env,
     std.tasks.Tasks, std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
 } {
     let task: fiveed.git.repo.Task<str> =
@@ -569,6 +564,7 @@ priv fn run_history(
     s: fiveed.git.model.Snapshot,
     edit: fiveed.git.history.Edit,
 ) -> Result<str, fiveed.git.process.GitError> needs {
+    std.sys.Env,
     std.tasks.Tasks, std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
 } {
     let task: fiveed.git.repo.Task<str> =
@@ -580,6 +576,7 @@ priv fn preview_of(
     s: fiveed.git.model.Snapshot,
     item: fiveed.git.model.Item,
 ) -> Result<fiveed.git.model.Preview, fiveed.git.process.GitError> needs {
+    std.sys.Env,
     std.tasks.Tasks, std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
 } {
     let task: fiveed.git.repo.Task<fiveed.git.model.Preview> =
@@ -610,9 +607,6 @@ priv fn current(root: str) -> str needs { std.sys.Process } fails { std.sys.IoEr
 
 test "remotes tags and upstream header" {
     provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
-        if !repo_ready() {
-            skip_repo()
-        }
         let fx: Fixture = setup()?
         let _ = git(fx.up.clone(), ["branch", "feature"])?
         let _ = git(fx.up.clone(), ["tag", "-a", "v1", "-m", "release"])?
@@ -675,9 +669,6 @@ test "remotes tags and upstream header" {
 
 test "checkout remote tag merge and rebase" {
     provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
-        if !repo_ready() {
-            skip_repo()
-        }
         let fx: Fixture = setup()?
         let _ = git(fx.up.clone(), ["switch", "-q", "-c", "feature"])?
         commit(fx.up.clone(), "feature", "f")?
@@ -724,9 +715,6 @@ test "checkout remote tag merge and rebase" {
 
 test "delete unmerged branch needs force" {
     provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
-        if !repo_ready() {
-            skip_repo()
-        }
         let fx: Fixture = setup()?
         let _ = git(fx.clone.clone(), ["switch", "-q", "-c", "side"])?
         commit(fx.clone.clone(), "side", "s")?
@@ -744,9 +732,6 @@ test "delete unmerged branch needs force" {
 
 test "push new rejected force and delete on remote" {
     provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
-        if !repo_ready() {
-            skip_repo()
-        }
         let fx: Fixture = setup()?
         let _ = git(fx.clone.clone(), ["switch", "-q", "-c", "topic"])?
         commit(fx.clone.clone(), "topic", "1")?
@@ -786,9 +771,6 @@ test "push new rejected force and delete on remote" {
 
 test "worktrees add preview and remove" {
     provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
-        if !repo_ready() {
-            skip_repo()
-        }
         let fx: Fixture = setup()?
         let s: fiveed.git.model.Snapshot = state_of(fx.clone.clone())?
         match run_action(s.clone(), RefAction.AddWorktree { path: "../".clone() }) {
@@ -839,9 +821,6 @@ test "worktrees add preview and remove" {
 
 test "submodules update enter and superproject" {
     provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
-        if !repo_ready() {
-            skip_repo()
-        }
         let fx: Fixture = setup()?
         let _ = git(
             fx.clone.clone(),
@@ -881,9 +860,6 @@ test "submodules update enter and superproject" {
 
 test "push new branch with leading plus is not a force refspec" {
     provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
-        if !repo_ready() {
-            skip_repo()
-        }
         let fx: Fixture = setup()?
         let _ = git(fx.clone.clone(), ["switch", "-q", "-c", "+forced"])?
         commit(fx.clone.clone(), "plus", "1")?
@@ -900,9 +876,6 @@ test "push new branch with leading plus is not a force refspec" {
 
 test "previews do not run signature checks from repository config" {
     provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
-        if !repo_ready() {
-            skip_repo()
-        }
         let fx: Fixture = setup()?
         let marker: str = "${fx.base}/gpg-was-run"
         let script: str = "${fx.base}/fake-gpg"
@@ -942,9 +915,6 @@ test "previews do not run signature checks from repository config" {
 
 test "names that look like options are refused" {
     provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
-        if !repo_ready() {
-            skip_repo()
-        }
         let fx: Fixture = setup()?
         for r in ["refs/tags/--output=x", "refs/heads/-D", "refs/remotes/origin/--force"] {
             let _ = git(fx.clone.clone(), ["update-ref", r.clone(), "HEAD"])?
@@ -1000,9 +970,6 @@ test "names that look like options are refused" {
 
 test "status header sanitizes and bounds branch names" {
     provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
-        if !repo_ready() {
-            skip_repo()
-        }
         let fx: Fixture = setup()?
         let bad: str = "feat\u{9b}31m"
         let _ = git(fx.clone.clone(), ["switch", "-q", "-c", bad.clone()])?

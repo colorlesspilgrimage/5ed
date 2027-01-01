@@ -80,7 +80,7 @@ priv fn run_read(
     root: str,
     args: [str],
 ) -> std.bytes.Bytes needs {
-    std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
+    std.sys.Env, std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
     let out: fiveed.git.process.Output = fiveed.git.process.Runner.run(
         mut runner, root, args, Option.None, false,
@@ -97,7 +97,7 @@ priv fn run_write(
     root: str,
     args: [str],
 ) -> str needs {
-    std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
+    std.sys.Env, std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
     let out: fiveed.git.process.Output = fiveed.git.process.Runner.run(
         mut runner, root, args, Option.None, true,
@@ -137,6 +137,7 @@ pub fn detect_with_super(
     mut runner: fiveed.git.process.Runner,
     root: str,
 ) -> (Option<Op>, Option<str>) needs {
+    std.sys.Env,
     std.sys.Process, std.sys.Clock, std.sys.Fs, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
     let args: Vec<str> = Vec.new()
@@ -175,6 +176,7 @@ pub fn detect(
     mut runner: fiveed.git.process.Runner,
     root: str,
 ) -> Option<Op> needs {
+    std.sys.Env,
     std.sys.Process, std.sys.Clock, std.sys.Fs, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
     let detected: (Option<Op>, Option<str>) = detect_with_super(mut runner, root)?
@@ -187,6 +189,7 @@ pub fn read(
     root: str,
     mut state: fiveed.git.model.Snapshot,
 ) -> () needs {
+    std.sys.Env,
     std.sys.Process, std.sys.Clock, std.sys.Fs, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
     let detected: (Option<Op>, Option<str>) = detect_with_super(mut runner, root)?
@@ -219,6 +222,7 @@ pub fn OpAction.run(
     root: str,
     state: fiveed.git.model.Snapshot,
 ) -> str needs {
+    std.sys.Env,
     std.sys.Process, std.sys.Clock, std.sys.Fs, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
     match action {
@@ -236,6 +240,7 @@ priv fn run_flag(
     root: str,
     flag: str,
 ) -> str needs {
+    std.sys.Env,
     std.sys.Process, std.sys.Clock, std.sys.Fs, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
     let found: Option<Op> = detect(mut runner, root)?
@@ -261,6 +266,7 @@ priv fn discard(
     state: fiveed.git.model.Snapshot,
     c: fiveed.git.model.Change,
 ) -> str needs {
+    std.sys.Env,
     std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
     if c.status is .Untracked {
@@ -320,6 +326,7 @@ priv fn restore(
     root: str,
     path: str,
 ) -> str needs {
+    std.sys.Env,
     std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
     let args: Vec<str> = Vec.new()

@@ -47,6 +47,34 @@ pub fn GitError.is_cancelled(error: GitError) -> bool {
     error is .Cancelled
 }
 
+/// The human message of a failure (Reference: `Error`'s `Display`).
+pub fn GitError.message(error: GitError) -> str {
+    match error {
+        .Cancelled => "Cancelled",
+        .TimedOut => "Git timed out",
+        .OutputLimit => "Git output exceeds limit",
+        .Failed { message } => message.clone(),
+        .Io { error: io } => "${io}",
+        .Repo { error: repo } => "${repo}",
+        .InvalidReference => "That is not a branch or commit name",
+        .InvalidCommitName => "That is not a commit name",
+        .InvalidStatus => "Git returned an unexpected status",
+        .MissingGitCommand => "Missing Git command",
+        .NoWorkingTree => "That folder is not in a working tree",
+        .CommitMessageEmpty => "The summary is empty",
+        .StashChanged => "Stash changed. Refresh and select it again.",
+        .HistoryChanged => "The history changed. Refresh and try again",
+        .ReflogChanged => "The reflog changed. Refresh and try again",
+        .NoCommitMarked => "No commit is marked",
+        .NoOperationInProgress => "No merge, rebase, cherry-pick or revert is in progress",
+        .CannotSkip { operation } => "A ${operation} cannot be skipped",
+        .NotRemoteBranch => "That is not a remote branch",
+        .TrackedFile => "is tracked. Remove it from git first.",
+        .IgnoreFailed => "cannot append to .gitignore",
+        .TaskStopped => "The task stopped",
+    }
+}
+
 /// Captured output and exit status of a bounded Git command.
 pub struct Output {
     pub bytes: std.bytes.Bytes,
@@ -64,14 +92,16 @@ pub struct Running {
 
 /// The runner shared by one task.
 pub struct Runner {
-    priv cancel: std.tasks.CancelSource
+    priv cancel: std.tasks.CancelSource,
+    priv running: Option<Running>
 }
 
 pub fn Runner.new(move cancel: std.tasks.CancelSource) -> Runner {
-    Runner { cancel }
+    Runner { cancel, running: Option.None }
 }
 
 pub fn Runner.close(move r: Runner) {
+    let _ = r.running
     r.cancel.close()
 }
 
@@ -81,6 +111,151 @@ pub fn Runner.cancel(r: Runner) {
 
 pub fn Runner.is_cancelled(r: Runner) -> bool {
     r.cancel.is_cancelled()
+}
+
+/// The write command the runner is running now, or the last one it ran.
+pub fn Runner.running(r: Runner) -> Option<Running> {
+    r.running.clone()
+}
+
+/// A write child started ahead of the task that will wait for it.
+pub struct PendingChild {
+    priv child: std.sys.IoChild,
+    priv leader: u64,
+    priv cancel: Option<std.tasks.CancelSource>,
+    priv stoppable: bool,
+    priv timeout_ns: u64,
+    priv limit: u64
+}
+
+/// Start a write command without waiting. The caller waits with
+/// `PendingChild.wait` (which honours cancellation and the deadline) or
+/// releases it with `PendingChild.abort`.
+pub fn Runner.spawn_write(
+    mut r: Runner,
+    dir: str,
+    args: [str],
+) -> PendingChild needs {
+    std.sys.Process, std.sys.Clock, std.sys.Env, fiveed.proc.ProcSys
+} fails { GitError } {
+    if r.cancel.is_cancelled() {
+        fail GitError.Cancelled
+    }
+    if args.len() == 0u64 {
+        fail GitError.Failed { message: "Missing Git command" }
+    }
+    let name: str = args[0u64].clone()
+    let stoppable: bool = cancellable(name)
+    let timeout_secs: i64 = if name == "push" || name == "pull" || name == "fetch" || name == "submodule" {
+        120i64
+    } else {
+        60i64
+    }
+    let limit: u64 = 16u64 << 20u64
+    let vars: Vec<(str, str)> = Vec.new<(str, str)>()
+    vars.push(("LC_ALL".clone(), "C".clone()))
+    vars.push(("GIT_EDITOR".clone(), "true".clone()))
+    vars.push(("GIT_SEQUENCE_EDITOR".clone(), "true".clone()))
+    vars.push(("GIT_MERGE_AUTOEDIT".clone(), "no".clone()))
+    vars.push(("GIT_PAGER".clone(), "cat".clone()))
+    vars.push(("GIT_TERMINAL_PROMPT".clone(), "0".clone()))
+    let child_env: Vec<str> = overlay_env(vars.view_of())
+    let cmd: std.sys.Command = git_command(dir, child_env, args)
+    let program: str = cmd.program.clone()
+    let opts: std.sys.SpawnOptions = std.sys.SpawnOptions {
+        stdin: std.sys.StdinMode.Null,
+        stdout: std.sys.Stream.Capture,
+        stderr: std.sys.Stream.Capture,
+        own_group: true,
+        reset_sigpipe: false,
+        detached: false,
+    }
+    let spawned: Result<std.sys.IoChild, std.sys.IoError> = try std.sys.spawn_io(cmd, opts)
+    let child: std.sys.IoChild = match spawned {
+        .Ok(c) => c,
+        .Err(error) => {
+            if error.kind is .NotFound && error.path == program {
+                fail GitError.MissingGitCommand
+            }
+            fail GitError.Io { error }
+        },
+    }
+    let leader: u64 = child.pid().to_u64()
+    r.running = Option.Some(Running {
+        command: "git ${name}",
+        cancellable: stoppable,
+    })
+    let cancel: Option<std.tasks.CancelSource> = Option.Some(std.tasks.CancelSource.share(r.cancel))
+    PendingChild {
+        child,
+        leader,
+        cancel,
+        stoppable,
+        timeout_ns: duration_ns(std.time.seconds(timeout_secs)),
+        limit,
+    }
+}
+
+/// Wait for a child started by `Runner.spawn_write`, collecting its output
+/// within the limit and honouring cancellation and the deadline.
+pub fn PendingChild.wait(
+    move p: PendingChild,
+) -> Output needs { std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys } fails { GitError } {
+    let PendingChild { child, leader, cancel, stoppable, timeout_ns, limit } = move p
+    defer close_cancel(move cancel)
+    let out_bytes: std.bytes.Bytes = std.bytes.Bytes.new()
+    let err_bytes: std.bytes.Bytes = std.bytes.Bytes.new()
+    let end: LoopEnd = exec_loop(
+        mut child, leader, mut out_bytes, mut err_bytes,
+        limit, timeout_ns, stoppable, true, cancel,
+    )
+    match end {
+        .Exited { status, stopping, kill_group } => {
+            if stopping {
+                kill_group_now(leader)
+                std.sys.IoChild.abort(move child)
+                fail GitError.Cancelled
+            }
+            if kill_group {
+                kill_group_now(leader)
+                std.sys.IoChild.abort(move child)
+            } else {
+                let closed: Result<std.sys.Output, std.sys.IoError> = try std.sys.IoChild.close(move child)
+                match closed {
+                    .Ok(_) => (),
+                    .Err(error) => fail GitError.Io { error },
+                }
+            }
+            let error_text: str = std.text.from_utf8_lossy(err_bytes.view_of())
+            Output {
+                bytes: out_bytes,
+                status,
+                error: error_text.trim().clone(),
+            }
+        },
+        .Failed { error, mode } => {
+            match mode {
+                .TermZero => terminate_group(leader, move child, SIGTERM, std.time.millis(0i64)),
+                .TermGrace => terminate_group(leader, move child, SIGTERM, std.time.nanos(TERM_GRACE_NS)),
+                .KillOnly => {
+                    kill_group_now(leader)
+                    std.sys.IoChild.abort(move child)
+                },
+            }
+            fail error
+        },
+    }
+}
+
+/// Stop and release a child that will not be waited for.
+pub fn PendingChild.abort(move p: PendingChild) needs { std.sys.Process, fiveed.proc.ProcSys } {
+    let PendingChild { child, leader, cancel, stoppable, timeout_ns, limit } = move p
+    let _ = stoppable
+    let _ = timeout_ns
+    let _ = limit
+    kill_group_now(leader)
+    std.sys.IoChild.abort(move child)
+    close_cancel(move cancel)
 }
 
 /// How long a killed process group gets to exit after SIGTERM before SIGKILL.
@@ -134,6 +309,12 @@ pub fn Runner.run_with(
     }
     let name: str = args[0u64].clone()
     let stoppable: bool = !write || cancellable(name)
+    if write {
+        r.running = Option.Some(Running {
+            command: "git ${name}",
+            cancellable: stoppable,
+        })
+    }
     let timeout_secs: i64 = if name == "push" || name == "pull" || name == "fetch" || name == "submodule" {
         120i64
     } else if write {

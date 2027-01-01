@@ -286,7 +286,7 @@ priv fn read_bytes(
     root: str,
     args: [str],
 ) -> std.bytes.Bytes needs {
-    std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
+    std.sys.Env, std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
     let out: fiveed.git.process.Output = runner.run(root, args, Option.None, false)?
     let fiveed.git.process.Output { bytes, status, error } = out
@@ -319,7 +319,7 @@ priv fn write(
     args: [str],
     env: [(str, str)],
 ) -> str needs {
-    std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
+    std.sys.Env, std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
     let out: fiveed.git.process.Output = runner.run_with(root, args, Option.None, true, env)?
     let fiveed.git.process.Output { bytes, status, error } = out
@@ -345,6 +345,7 @@ pub fn log(
     graph: bool,
     mut rows: Vec<fiveed.git.model.Row>,
 ) -> Info needs {
+    std.sys.Env,
     std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
     let args: Vec<str> = Vec.new()
@@ -366,6 +367,7 @@ pub fn reflog_subject(
     mut runner: fiveed.git.process.Runner,
     root: str,
 ) -> str needs {
+    std.sys.Env,
     std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
     let args: Vec<str> = ["reflog", "--no-show-signature", "-n", "1", "--format=%gs"].to_vec()
@@ -379,7 +381,7 @@ pub fn latest_reflog(
     mut runner: fiveed.git.process.Runner,
     root: str,
     unborn: bool,
-) -> Option<str> needs { std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys } {
+) -> Option<str> needs { std.sys.Env, std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys } {
     if unborn {
         return Option.None
     }
@@ -403,6 +405,7 @@ priv fn rebase(
     commit: str,
     step: Step,
 ) -> str needs {
+    std.sys.Env,
     std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
     let commit: str = checked_commit(commit)?
@@ -538,6 +541,7 @@ pub fn Edit.run(
     root: str,
     state: fiveed.git.model.Snapshot,
 ) -> str needs {
+    std.sys.Env,
     std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
     match edit {
@@ -700,6 +704,7 @@ pub fn commit_files_work(
     root: str,
     commit: str,
 ) -> Vec<fiveed.git.model.Row> needs {
+    std.sys.Env,
     std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
     let name: str = checked_commit(commit)?
@@ -718,6 +723,7 @@ pub fn commit_file_diff_work(
     commit: str,
     path: str,
 ) -> fiveed.git.model.Preview needs {
+    std.sys.Env,
     std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
     let name: str = checked_commit(commit)?
@@ -735,6 +741,7 @@ pub fn commit_message_work(
     root: str,
     commit: str,
 ) -> str needs {
+    std.sys.Env,
     std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
     let name: str = checked_commit(commit)?
@@ -745,46 +752,54 @@ pub fn commit_message_work(
     std.text.trim_end(std.bytes.Bytes.into_str_lossy(move bytes))
 }
 
-/// Files changed by one commit. M4.3: the command and parsing are
-/// `commit_files_work`; the `Task` wrapper waits on a public worker
-/// constructor in `fiveed.git.repo` (the frozen `Task` exposes only
-/// `Task.empty`, which carries no result).
+/// Files changed by one commit.
 pub fn Snapshot.commit_files(
     snapshot: fiveed.git.model.Snapshot,
     commit: str,
 ) -> fiveed.git.repo.Task<Vec<fiveed.git.model.Row>> needs {
-    std.tasks.Tasks, std.sys.Process, std.sys.Fs, fiveed.proc.ProcSys
+    std.sys.Env, std.tasks.Tasks, std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
 } {
-    let _ = snapshot
-    let _ = commit
-    fiveed.git.repo.Task.empty()
+    let result: Result<Vec<fiveed.git.model.Row>, fiveed.git.process.GitError> = try {
+        let runner = fiveed.git.process.Runner.new(std.tasks.CancelSource.new())
+        defer fiveed.git.process.Runner.close(move runner)
+        Result.Ok(commit_files_work(mut runner, snapshot.root, commit)?)
+    } catch {
+        error => Result.Err(error),
+    }
+    fiveed.git.repo.Task.ready(move result)
 }
 
-/// Diff of one file in one commit. M4.3: the command is
-/// `commit_file_diff_work`; the `Task` wrapper is blocked on the same missing
-/// worker constructor.
+/// Diff of one file in one commit.
 pub fn Snapshot.commit_file_diff(
     snapshot: fiveed.git.model.Snapshot,
     commit: str,
     path: str,
 ) -> fiveed.git.repo.Task<fiveed.git.model.Preview> needs {
-    std.tasks.Tasks, std.sys.Process, std.sys.Fs, fiveed.proc.ProcSys
+    std.sys.Env, std.tasks.Tasks, std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
 } {
-    let _ = snapshot
-    let _ = commit
-    let _ = path
-    fiveed.git.repo.Task.empty()
+    let result: Result<fiveed.git.model.Preview, fiveed.git.process.GitError> = try {
+        let runner = fiveed.git.process.Runner.new(std.tasks.CancelSource.new())
+        defer fiveed.git.process.Runner.close(move runner)
+        Result.Ok(commit_file_diff_work(mut runner, snapshot.root, commit, path)?)
+    } catch {
+        error => Result.Err(error),
+    }
+    fiveed.git.repo.Task.ready(move result)
 }
 
-/// Full commit message. M4.3: the command is `commit_message_work`; the
-/// `Task` wrapper is blocked on the same missing worker constructor.
+/// Full commit message.
 pub fn Snapshot.commit_message(
     snapshot: fiveed.git.model.Snapshot,
     commit: str,
 ) -> fiveed.git.repo.Task<str> needs {
-    std.tasks.Tasks, std.sys.Process, std.sys.Fs, fiveed.proc.ProcSys
+    std.sys.Env, std.tasks.Tasks, std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
 } {
-    let _ = snapshot
-    let _ = commit
-    fiveed.git.repo.Task.empty()
+    let result: Result<str, fiveed.git.process.GitError> = try {
+        let runner = fiveed.git.process.Runner.new(std.tasks.CancelSource.new())
+        defer fiveed.git.process.Runner.close(move runner)
+        Result.Ok(commit_message_work(mut runner, snapshot.root, commit)?)
+    } catch {
+        error => Result.Err(error),
+    }
+    fiveed.git.repo.Task.ready(move result)
 }

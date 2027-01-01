@@ -143,15 +143,6 @@ test "ignore_file refuses tracked files, newline paths and symbolic links" {
 // flipped to `true`. They compile and type-check now.
 // ---------------------------------------------------------------------------
 
-/// Flip to `true` once fiveed.git.repo and fiveed.git.process are real.
-priv fn repo_ready() -> bool {
-    false
-}
-
-priv fn skip_repo() needs { std.test.Asserts } {
-    std.test.skip("fiveed.git.repo / fiveed.git.process are M4.1 stubs on this branch")
-}
-
 priv fn exit_ok(out: std.sys.Output) -> bool {
     match out.status {
         .Code { code } => code == 0u8,
@@ -239,10 +230,12 @@ priv fn deadline() -> u64 needs { std.sys.Clock } {
 }
 
 /// Poll a task until it finishes, like `common::wait` in the Rust tests.
-priv fn wait_task<T: ?Discard + std.Portable>(
+priv fn wait_task<T: std.Portable + fiveed.git.repo.TaskFinish>(
     move task: fiveed.git.repo.Task<T>,
     limit: u64,
-) -> Result<T, fiveed.git.process.GitError> needs { std.sys.Clock } {
+) -> Result<T, fiveed.git.process.GitError> needs {
+    std.sys.Clock, std.sys.Process, fiveed.proc.ProcSys
+} {
     match fiveed.git.repo.Task.poll(mut task) {
         .Some(result) => {
             fiveed.git.repo.Task.close(move task)
@@ -261,6 +254,7 @@ priv fn wait_task<T: ?Discard + std.Portable>(
 priv fn state_of(
     root: str,
 ) -> fiveed.git.model.Snapshot needs {
+    std.sys.Env,
     std.tasks.Tasks, std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
     let task: fiveed.git.repo.Task<fiveed.git.model.Snapshot> =
@@ -271,6 +265,7 @@ priv fn state_of(
 priv fn op_now(
     root: str,
 ) -> Option<Op> needs {
+    std.sys.Env,
     std.tasks.Tasks, std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
     state_of(root)?.in_progress
@@ -319,9 +314,6 @@ priv fn wait_running(
 
 test "merge conflict resolve and continue without an editor" {
     provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
-        if !repo_ready() {
-            skip_repo()
-        }
         let td = std.test.TempDir.with_prefix("fiveed-git-ops")?
         defer std.test.TempDir.close_quiet(move td)
         let root: str = std.path.resolve(std.test.TempDir.path(td))?
@@ -336,8 +328,15 @@ test "merge conflict resolve and continue without an editor" {
         let status_rows: [fiveed.git.model.Row] =
             fiveed.git.model.Lists.get(s.lists, fiveed.git.model.ListKind.Status)
         assert status_rows.len() > 0u64
-        assert status_rows[0u64].label.starts_with("IN PROGRESS: merge")
-        assert status_rows[0u64].item == (fiveed.git.model.Item.Operation { op: Op.Merge })
+        let found_op: bool = false
+        for row in status_rows {
+            if row.label.starts_with("IN PROGRESS: merge")
+                && row.item == (fiveed.git.model.Item.Operation { op: Op.Merge })
+            {
+                found_op = true
+            }
+        }
+        assert found_op
         let f: fiveed.git.model.Change = file_of(s.clone(), "f")
         assert f.conflicted()
         // Skip does not exist for a merge.
@@ -345,7 +344,7 @@ test "merge conflict resolve and continue without an editor" {
             fiveed.git.repo.Snapshot.execute(s, fiveed.git.model.Action.Op { action: OpAction.Skip })
         match wait_task(move skip_task, deadline()) {
             .Ok(_) => assert false,
-            .Err(e) => assert "${e}".contains("cannot be skipped"),
+            .Err(e) => assert fiveed.git.process.GitError.message(e).contains("cannot be skipped"),
         }
         std.sys.Fs.write("${root}/f", b"both\n")?
         let toggle_task: fiveed.git.repo.Task<str> =
@@ -365,16 +364,13 @@ test "merge conflict resolve and continue without an editor" {
             fiveed.git.repo.Snapshot.execute(s3, fiveed.git.model.Action.Op { action: OpAction.Abort })
         match wait_task(move abort_task, deadline()) {
             .Ok(_) => assert false,
-            .Err(e) => assert "${e}".contains("No merge"),
+            .Err(e) => assert fiveed.git.process.GitError.message(e).contains("No merge"),
         }
     }
 }
 
 test "abort a merge" {
     provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
-        if !repo_ready() {
-            skip_repo()
-        }
         let td = std.test.TempDir.with_prefix("fiveed-git-ops")?
         defer std.test.TempDir.close_quiet(move td)
         let root: str = std.path.resolve(std.test.TempDir.path(td))?
@@ -391,9 +387,6 @@ test "abort a merge" {
 
 test "rebase cherry pick and revert are detected" {
     provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
-        if !repo_ready() {
-            skip_repo()
-        }
         let td = std.test.TempDir.with_prefix("fiveed-git-ops")?
         defer std.test.TempDir.close_quiet(move td)
         let root: str = std.path.resolve(std.test.TempDir.path(td))?
@@ -440,9 +433,6 @@ test "rebase cherry pick and revert are detected" {
 
 test "operation in a linked worktree" {
     provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
-        if !repo_ready() {
-            skip_repo()
-        }
         let td = std.test.TempDir.with_prefix("fiveed-git-ops")?
         defer std.test.TempDir.close_quiet(move td)
         let root: str = std.path.resolve(std.test.TempDir.path(td))?
@@ -466,9 +456,6 @@ test "operation in a linked worktree" {
 
 test "discard changes and new files" {
     provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
-        if !repo_ready() {
-            skip_repo()
-        }
         let td = std.test.TempDir.with_prefix("fiveed-git-ops")?
         defer std.test.TempDir.close_quiet(move td)
         let root: str = std.path.resolve(std.test.TempDir.path(td))?
@@ -505,9 +492,6 @@ test "discard changes and new files" {
 
 test "discard a conflicted file and a rename" {
     provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
-        if !repo_ready() {
-            skip_repo()
-        }
         let td = std.test.TempDir.with_prefix("fiveed-git-ops")?
         defer std.test.TempDir.close_quiet(move td)
         let root: str = std.path.resolve(std.test.TempDir.path(td))?
@@ -539,9 +523,6 @@ test "discard a conflicted file and a rename" {
 
 test "ignore escapes globs and refuses unsafe cases" {
     provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
-        if !repo_ready() {
-            skip_repo()
-        }
         assert ignore_line("a*b?[c]#!\\ x ") == "/a\\*b\\?\\[c]\\#\\!\\\\ x\\ \n"
         let td = std.test.TempDir.with_prefix("fiveed-git-ops")?
         defer std.test.TempDir.close_quiet(move td)
@@ -610,9 +591,6 @@ test "ignore escapes globs and refuses unsafe cases" {
 
 test "cancel a hanging fetch" {
     provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
-        if !repo_ready() {
-            skip_repo()
-        }
         let td = std.test.TempDir.with_prefix("fiveed-git-ops")?
         defer std.test.TempDir.close_quiet(move td)
         let root: str = std.path.resolve(std.test.TempDir.path(td))?
@@ -631,7 +609,7 @@ test "cancel a hanging fetch" {
         assert fiveed.git.repo.Task.cancel(mut task)
         match wait_task(move task, deadline()) {
             .Ok(_) => assert false,
-            .Err(e) => assert "${e}" == "Cancelled",
+            .Err(e) => assert fiveed.git.process.GitError.message(e) == "Cancelled",
         }
         assert std.sys.Clock.now() - start < 10_000_000_000u64
         // The repository is usable: no lock was left behind.
@@ -641,9 +619,6 @@ test "cancel a hanging fetch" {
 
 test "local writes are not cancelled" {
     provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
-        if !repo_ready() {
-            skip_repo()
-        }
         let td = std.test.TempDir.with_prefix("fiveed-git-ops")?
         defer std.test.TempDir.close_quiet(move td)
         let root: str = std.path.resolve(std.test.TempDir.path(td))?

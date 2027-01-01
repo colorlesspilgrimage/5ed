@@ -26,7 +26,55 @@ pub struct Task<T> {
     priv rx: Option<std.sync.Receiver<T>>,
     priv cancel: std.tasks.CancelSource,
     priv hold: Option<std.sync.Channel<T>>,
-    priv err: Option<fiveed.git.process.GitError>
+    priv err: Option<fiveed.git.process.GitError>,
+    priv running: Option<fiveed.git.process.Running>,
+    priv pending: Option<AsyncPending>
+}
+
+/// A started write command that produces the task's result when waited for.
+priv struct AsyncPending {
+    child: fiveed.git.process.PendingChild,
+    name: str
+}
+
+/// How a finished asynchronous command's output becomes the task's value.
+/// Only `str` tasks (repository actions) start commands asynchronously.
+pub trait TaskFinish {
+    fn from_task_output(text: str) -> Option<Self>
+}
+
+impl TaskFinish for str {
+    fn from_task_output(text: str) -> Option<Self> {
+        Option.Some(text.clone())
+    }
+}
+
+impl TaskFinish for fiveed.git.model.Snapshot {
+    fn from_task_output(text: str) -> Option<Self> {
+        let _ = text
+        Option.None
+    }
+}
+
+impl TaskFinish for fiveed.git.model.Preview {
+    fn from_task_output(text: str) -> Option<Self> {
+        let _ = text
+        Option.None
+    }
+}
+
+impl TaskFinish for Vec<fiveed.git.model.Row> {
+    fn from_task_output(text: str) -> Option<Self> {
+        let _ = text
+        Option.None
+    }
+}
+
+impl TaskFinish for u64 {
+    fn from_task_output(text: str) -> Option<Self> {
+        let _ = text
+        Option.None
+    }
 }
 
 /// An already-finished empty task.
@@ -36,28 +84,68 @@ pub fn Task.empty<T: ?Discard + std.Portable>() -> Task<T> {
         cancel: std.tasks.CancelSource.new(),
         hold: Option.None,
         err: Option.None,
+        running: Option.None,
+        pending: Option.None,
     }
 }
 
 /// The write command running now, or the last one the task ran.
 pub fn Task.running<T: ?Discard + std.Portable>(task: Task<T>) -> Option<fiveed.git.process.Running> {
-    let _ = task
-    Option.None
+    task.running.clone()
 }
 
 /// Stop the task if what runs now may be stopped; returns whether it was.
 pub fn Task.cancel<T: ?Discard + std.Portable>(mut task: Task<T>) -> bool {
-    task.cancel.cancel()
-    true
+    let stoppable: bool = match task.running.clone() {
+        .Some(running) => running.cancellable,
+        .None => true,
+    }
+    if stoppable {
+        task.cancel.cancel()
+    }
+    stoppable
 }
 
 /// Poll for the result without blocking.
-pub fn Task.poll<T: ?Discard + std.Portable>(
+pub fn Task.poll<T: ?Discard + std.Portable + TaskFinish>(
     mut task: Task<T>,
-) -> Option<Result<T, fiveed.git.process.GitError>> {
+) -> Option<Result<T, fiveed.git.process.GitError>> needs {
+    std.sys.Process, fiveed.proc.ProcSys, std.sys.Clock
+} {
     let taken: Option<fiveed.git.process.GitError> = std.mem.replace(mut task.err, Option.None)
     match taken {
         .Some(error) => return Option.Some(Result.Err(error)),
+        .None => (),
+    }
+    let pending: Option<AsyncPending> = std.mem.replace(mut task.pending, Option.None)
+    match pending {
+        .Some(job) => {
+            let AsyncPending { child, name } = move job
+            let outcome: Result<fiveed.git.process.Output, fiveed.git.process.GitError> = try {
+                Result.Ok(fiveed.git.process.PendingChild.wait(move child)?)
+            } catch {
+                error => Result.Err(error),
+            }
+            match outcome {
+                .Err(error) => return Option.Some(Result.Err(error)),
+                .Ok(out) => {
+                    if out.status != 0i32 {
+                        let message: str = if out.error.len() > 0u64 {
+                            out.error.clone()
+                        } else {
+                            out.bytes.into_str_lossy()
+                        }
+                        return Option.Some(Result.Err(fiveed.git.process.GitError.Failed { message }))
+                    }
+                    let out_text: str = out.bytes.into_str_lossy()
+                    let line: str = first_nonempty_line(out_text, out.error)
+                    match TaskFinish.from_task_output<T>("git ${name}  ${line}") {
+                        .Some(value) => return Option.Some(Result.Ok(value)),
+                        .None => return Option.Some(Result.Err(fiveed.git.process.GitError.TaskStopped)),
+                    }
+                },
+            }
+        },
         .None => (),
     }
     match task.rx {
@@ -71,8 +159,10 @@ pub fn Task.poll<T: ?Discard + std.Portable>(
 }
 
 /// Release the channel and cancel source.
-pub fn Task.close<T: std.Portable>(move task: Task<T>) {
-    let Task { rx, cancel, hold, err } = move task
+pub fn Task.close<T: std.Portable>(move task: Task<T>) needs {
+    std.sys.Process, fiveed.proc.ProcSys
+} {
+    let Task { rx, cancel, hold, err, running, pending } = move task
     match move rx {
         .Some(receiver) => std.sync.Receiver.release(move receiver),
         .None => (),
@@ -82,6 +172,15 @@ pub fn Task.close<T: std.Portable>(move task: Task<T>) {
         .None => (),
     }
     let _ = err
+    let _ = running
+    match move pending {
+        .Some(job) => {
+            let AsyncPending { child, name } = move job
+            let _ = name
+            fiveed.git.process.PendingChild.abort(move child)
+        },
+        .None => (),
+    }
     cancel.close()
 }
 
@@ -107,6 +206,8 @@ priv fn task_done<T: std.Portable>(
                 cancel,
                 hold: Option.Some(ch),
                 err: Option.None,
+                running: Option.None,
+                pending: Option.None,
             }
         },
         .Err(error) => {
@@ -115,9 +216,19 @@ priv fn task_done<T: std.Portable>(
                 cancel,
                 hold: Option.None,
                 err: Option.Some(error),
+                running: Option.None,
+                pending: Option.None,
             }
         },
     }
+}
+
+/// Wrap an already-finished computation in a ready task.
+pub fn Task.ready<T: std.Portable>(
+    move result: Result<T, fiveed.git.process.GitError>,
+) -> Task<T> {
+    let cancel = std.tasks.CancelSource.new()
+    task_done(move result, move cancel)
 }
 
 pub struct Repository {
@@ -144,6 +255,7 @@ pub fn Repository.refresh(
     count: u64,
     graph: bool,
 ) -> fiveed.git.model.Snapshot needs {
+    std.sys.Env,
     std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
     let runner = fiveed.git.process.Runner.new(std.tasks.CancelSource.share(repo.cancel))
@@ -155,6 +267,7 @@ pub fn Repository.preview(
     repo: Repository,
     item: fiveed.git.model.Item,
 ) -> fiveed.git.model.Preview needs {
+    std.sys.Env,
     std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
     let runner = fiveed.git.process.Runner.new(std.tasks.CancelSource.share(repo.cancel))
@@ -167,6 +280,7 @@ pub fn Repository.execute(
     action: fiveed.git.model.Action,
     state: fiveed.git.model.Snapshot,
 ) -> str needs {
+    std.sys.Env,
     std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
     let runner = fiveed.git.process.Runner.new(std.tasks.CancelSource.share(repo.cancel))
@@ -176,6 +290,7 @@ pub fn Repository.execute(
 
 /// Refresh with `git log --graph` lanes in the commit labels if `graph`.
 pub fn refresh_graph(dir: str, count: u64, graph: bool) -> Task<fiveed.git.model.Snapshot> needs {
+    std.sys.Env,
     std.tasks.Tasks, std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
 } {
     let cancel = std.tasks.CancelSource.new()
@@ -196,6 +311,7 @@ pub fn Snapshot.preview(
     snapshot: fiveed.git.model.Snapshot,
     item: fiveed.git.model.Item,
 ) -> Task<fiveed.git.model.Preview> needs {
+    std.sys.Env,
     std.tasks.Tasks, std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
 } {
     let cancel = std.tasks.CancelSource.new()
@@ -215,19 +331,67 @@ pub fn Snapshot.execute(
     snapshot: fiveed.git.model.Snapshot,
     action: fiveed.git.model.Action,
 ) -> Task<str> needs {
+    std.sys.Env,
     std.tasks.Tasks, std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
 } {
+    let is_fetch: bool = match action.clone() {
+        .Refs { action: .Fetch } => true,
+        _ => false,
+    }
+    if is_fetch {
+        // Network writes may hang on a remote, so start the child at once
+        // and let the task wait for it (and stop it on cancel).
+        let cancel = std.tasks.CancelSource.new()
+        let runner = fiveed.git.process.Runner.new(std.tasks.CancelSource.share(cancel))
+        let started: Result<fiveed.git.process.PendingChild, fiveed.git.process.GitError> = try {
+            Result.Ok(fiveed.git.process.Runner.spawn_write(
+                mut runner, snapshot.root.clone(), ["fetch", "--all", "--prune"],
+            )?)
+        } catch {
+            error => Result.Err(error),
+        }
+        fiveed.git.process.Runner.close(move runner)
+        return match started {
+            .Ok(child) => Task {
+                rx: Option.None,
+                cancel,
+                hold: Option.None,
+                err: Option.None,
+                running: Option.Some(fiveed.git.process.Running {
+                    command: "git fetch",
+                    cancellable: true,
+                }),
+                pending: Option.Some(AsyncPending {
+                    child,
+                    name: "fetch",
+                }),
+            },
+            .Err(error) => Task {
+                rx: Option.None,
+                cancel,
+                hold: Option.None,
+                err: Option.Some(error),
+                running: Option.None,
+                pending: Option.None,
+            },
+        }
+    }
     let cancel = std.tasks.CancelSource.new()
+    let running: Option<fiveed.git.process.Running> = Option.None
     let result: Result<str, fiveed.git.process.GitError> = try {
         let runner = fiveed.git.process.Runner.new(std.tasks.CancelSource.share(cancel))
         defer fiveed.git.process.Runner.close(move runner)
         let repo = Repository { cancel: std.tasks.CancelSource.share(cancel), root: snapshot.root.clone() }
         defer Repository.close(move repo)
-        Result.Ok(repo_execute(repo, mut runner, action, snapshot)?)
+        let out: str = repo_execute(repo, mut runner, action, snapshot)?
+        running = fiveed.git.process.Runner.running(runner)
+        Result.Ok(out)
     } catch {
         error => Result.Err(error),
     }
-    task_done(move result, move cancel)
+    let task: Task<str> = task_done(move result, move cancel)
+    task.running = running
+    task
 }
 
 // ---------------------------------------------------------------------------
@@ -315,7 +479,7 @@ priv fn run_read(
     dir: str,
     args: [str],
 ) -> std.bytes.Bytes needs {
-    std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
+    std.sys.Env, std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
     let out = fiveed.git.process.Runner.run(mut runner, dir, args, Option.None, false)?
     if out.status != 0i32 {
@@ -329,6 +493,7 @@ priv fn run_read_text(
     dir: str,
     args: [str],
 ) -> str needs {
+    std.sys.Env,
     std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
     let bytes = run_read(mut runner, dir, args)?
@@ -341,7 +506,7 @@ priv fn run_write(
     args: [str],
     input: Option<std.bytes.Bytes>,
 ) -> str needs {
-    std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
+    std.sys.Env, std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
     let out = match input {
         .Some(bytes) => fiveed.git.process.Runner.run(
@@ -369,7 +534,7 @@ priv fn run_write_env(
     input: Option<std.bytes.Bytes>,
     env: [(str, str)],
 ) -> str needs {
-    std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
+    std.sys.Env, std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
     let out = match input {
         .Some(bytes) => fiveed.git.process.Runner.run_with(
@@ -405,6 +570,7 @@ priv fn first_nonempty_line(stdout: str, stderr: str) -> str {
 }
 
 priv fn discover(mut runner: fiveed.git.process.Runner, dir: str) -> str needs {
+    std.sys.Env,
     std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
     let root: str = run_read_text(mut runner, dir, ["rev-parse", "--show-toplevel"])?
@@ -424,6 +590,13 @@ priv fn discover(mut runner: fiveed.git.process.Runner, dir: str) -> str needs {
 priv fn pkg_status(root: str) -> Option<(str, bool, Vec<fiveed.git.model.Row>)> needs {
     std.sys.Fs
 } {
+    // pkg/git status only lstats gitlink entries; it does not compare a
+    // submodule's HEAD with the index, so a moved submodule would be missed.
+    // Let the bounded runner answer for repositories with submodules.
+    let has_modules: bool = std.sys.Fs.exists(std.path.join(root, ".gitmodules")) ?? false
+    if has_modules {
+        return Option.None
+    }
     let opened: Option<git.Repo> = try {
         Option.Some(git.open(root)?)
     } catch {
@@ -456,8 +629,11 @@ priv fn pkg_status(root: str) -> Option<(str, bool, Vec<fiveed.git.model.Row>)> 
     let rows: Vec<fiveed.git.model.Row> = Vec.new()
     for entry in entries {
         let xy: str = entry.xy()
-        if xy.byte(0u64) == 82u8 || xy.byte(0u64) == 67u8 {
-            // Rename/copy source is not exposed by pkg/git status.
+        let first: u8 = xy.byte(0u64)
+        // pkg/git status does not pair renames/copies, and the rename
+        // source is not exposed. A staged add or delete may be half of a
+        // rename, so let the bounded runner (git status) answer.
+        if first == 82u8 || first == 67u8 || first == 65u8 || first == 68u8 {
             return Option.None
         }
         let status = fiveed.git.model.Status.from_porcelain(xy.byte(0u64), xy.byte(1u64))
@@ -546,6 +722,7 @@ priv fn read_status(
     repo: Repository,
     mut runner: fiveed.git.process.Runner,
 ) -> (str, bool, Vec<fiveed.git.model.Row>) needs {
+    std.sys.Env,
     std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
     match pkg_status(repo.root) {
@@ -569,6 +746,7 @@ priv fn read_log(
     graph: bool,
     mut lists: fiveed.git.model.Lists,
 ) -> fiveed.git.history.Info needs {
+    std.sys.Env,
     std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
     let n: u64 = if count < 1u64 { 1u64 } else if count > 5000u64 { 5000u64 } else { count }
@@ -624,6 +802,7 @@ priv fn repo_refresh(
     count: u64,
     graph: bool,
 ) -> fiveed.git.model.Snapshot needs {
+    std.sys.Env,
     std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
     let (head, unborn, file_rows) = read_status(repo, mut runner)?
@@ -820,6 +999,7 @@ priv fn read_refs(
     mut runner: fiveed.git.process.Runner,
     mut state: fiveed.git.model.Snapshot,
 ) needs {
+    std.sys.Env,
     std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
     let info: fiveed.git.refs.Info = fiveed.git.refs.Info.new()
@@ -1034,6 +1214,7 @@ priv fn read_history(
     mut runner: fiveed.git.process.Runner,
     mut state: fiveed.git.model.Snapshot,
 ) needs {
+    std.sys.Env,
     std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
     if !state.unborn {
@@ -1057,6 +1238,7 @@ priv fn read_ops(
     mut runner: fiveed.git.process.Runner,
     mut state: fiveed.git.model.Snapshot,
 ) needs {
+    std.sys.Env,
     std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
     let (found, superproject) = detect_op_with_super(repo, mut runner)?
@@ -1084,6 +1266,7 @@ priv fn repo_preview(
     mut runner: fiveed.git.process.Runner,
     item: fiveed.git.model.Item,
 ) -> fiveed.git.model.Preview needs {
+    std.sys.Env,
     std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
     match item {
@@ -1137,7 +1320,7 @@ priv fn diff_change(
     change: fiveed.git.model.Change,
     staged: bool,
 ) -> std.bytes.Bytes needs {
-    std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
+    std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
     let args: Vec<str> = [
         "diff",
@@ -1185,6 +1368,7 @@ priv fn refs_preview(
     mut runner: fiveed.git.process.Runner,
     item: fiveed.git.model.Item,
 ) -> fiveed.git.model.Preview needs {
+    std.sys.Env,
     std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
     match item {
@@ -1238,7 +1422,7 @@ priv fn status_at(
     dir: str,
     heading: str,
 ) -> std.bytes.Bytes needs {
-    std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
+    std.sys.Env, std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
 } {
     let out: std.bytes.Bytes = std.bytes.Bytes.new()
     out.push_str("${heading}\n\n")
@@ -1279,6 +1463,7 @@ priv fn repo_execute(
     action: fiveed.git.model.Action,
     state: fiveed.git.model.Snapshot,
 ) -> str needs {
+    std.sys.Env,
     std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
     // Stash positions are mutable. Reject a selection that was displaced by a
@@ -1377,6 +1562,7 @@ priv fn check_stash_position(
     state: fiveed.git.model.Snapshot,
     key: str,
 ) needs {
+    std.sys.Env,
     std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
     let id_raw: str = run_read_text(
@@ -1400,6 +1586,7 @@ priv fn run_ref_action(
     state: fiveed.git.model.Snapshot,
     action: fiveed.git.refs.RefAction,
 ) -> str needs {
+    std.sys.Env,
     std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
     let args: Vec<str> = match action {
@@ -1521,6 +1708,7 @@ priv fn run_edit(
     state: fiveed.git.model.Snapshot,
     edit: fiveed.git.history.Edit,
 ) -> str needs {
+    std.sys.Env,
     std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
     match edit {
@@ -1589,6 +1777,7 @@ priv fn reflog_subject(
     repo: Repository,
     mut runner: fiveed.git.process.Runner,
 ) -> str needs {
+    std.sys.Env,
     std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
     let raw: str = run_read_text(
@@ -1604,6 +1793,7 @@ priv fn rebase_edit(
     commit: str,
     step: fiveed.git.history.Step,
 ) -> str needs {
+    std.sys.Env,
     std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
     let commit_hash: str = hash_name(commit)?
@@ -1691,14 +1881,20 @@ priv fn rebase_edit(
         .Edit => todo[at].0 = "edit",
         .Reword { .. } => todo[at].0 = "reword",
         .Newer => {
-            let saved: str = todo[at].0.clone()
+            let saved_action: str = todo[at].0.clone()
+            let saved_hash: str = todo[at].1.clone()
             todo[at].0 = todo[at + 1u64].0.clone()
-            todo[at + 1u64].0 = saved
+            todo[at].1 = todo[at + 1u64].1.clone()
+            todo[at + 1u64].0 = saved_action
+            todo[at + 1u64].1 = saved_hash
         },
         .Older => {
-            let saved: str = todo[at].0.clone()
+            let saved_action: str = todo[at].0.clone()
+            let saved_hash: str = todo[at].1.clone()
             todo[at].0 = todo[at - 1u64].0.clone()
-            todo[at - 1u64].0 = saved
+            todo[at].1 = todo[at - 1u64].1.clone()
+            todo[at - 1u64].0 = saved_action
+            todo[at - 1u64].1 = saved_hash
         },
     }
     let todo_text: str = ""
@@ -1735,6 +1931,7 @@ priv fn run_op_action(
     state: fiveed.git.model.Snapshot,
     action: fiveed.git.ops.OpAction,
 ) -> str needs {
+    std.sys.Env,
     std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
     match action {
@@ -1766,6 +1963,7 @@ priv fn detect_op(
     repo: Repository,
     mut runner: fiveed.git.process.Runner,
 ) -> Option<fiveed.git.ops.Op> needs {
+    std.sys.Env,
     std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
     let (found, _superproject) = detect_op_with_super(repo, mut runner)?
@@ -1776,6 +1974,7 @@ priv fn detect_op_with_super(
     repo: Repository,
     mut runner: fiveed.git.process.Runner,
 ) -> (Option<fiveed.git.ops.Op>, Option<str>) needs {
+    std.sys.Env,
     std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
     let args: Vec<str> = [
@@ -1831,6 +2030,7 @@ priv fn discard_change(
     state: fiveed.git.model.Snapshot,
     change: fiveed.git.model.Change,
 ) -> str needs {
+    std.sys.Env,
     std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
     if change.status is .Untracked {
@@ -1859,6 +2059,7 @@ priv fn restore_path(
     mut runner: fiveed.git.process.Runner,
     path: str,
 ) -> str needs {
+    std.sys.Env,
     std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
     run_write(
@@ -1892,21 +2093,26 @@ priv fn ignore_change(
         i = i + 1u64
     }
     let ignore_path: str = join_path(repo.root, ".gitignore")
-    let existing: str = try {
-        std.sys.Fs.read_text(ignore_path)?
+    // Never follow a symbolic link and never write into anything but a
+    // regular file (Reference: `ignore` in ops.rs).
+    let regular_or_missing: bool = try {
+        let st: std.sys.Stat = std.sys.Fs.lstat(ignore_path.clone())?
+        st.kind is .File
     } catch {
-        std.sys.IoError { kind: std.sys.IoKind.NotFound, .. } => "",
-        _ => fail fiveed.git.process.GitError.IgnoreFailed,
+        std.sys.IoError { kind: std.sys.IoKind.NotFound, .. } => true,
+        _ => false,
     }
-    let out: str = existing
-    if out.len() > 0u64 && out.byte(out.len() - 1u64) != 10u8 {
-        std.text.push(mut out, "\n")
+    if !regular_or_missing {
+        fail fiveed.git.process.GitError.Failed {
+            message: "cannot open .gitignore as a regular file",
+        }
     }
-    std.text.push(mut out, fiveed.git.ops.ignore_line(change.path))
     try {
-        std.sys.write_text(ignore_path, out)?
+        fiveed.git.ops.ignore_file(repo.root, change.clone())?
     } catch {
-        _ => fail fiveed.git.process.GitError.IgnoreFailed,
+        _ => fail fiveed.git.process.GitError.Failed {
+            message: "cannot append to .gitignore",
+        },
     }
     "append ${change.path} to .gitignore"
 }

@@ -12,18 +12,22 @@ namespace fiveed.git.repo
 // ---------------------------------------------------------------------------
 
 test "an empty task has no result and closes cleanly" {
-    let task: Task<u64> = Task.empty()
-    assert Task.poll(mut task).is_none()
-    assert Task.running(task).is_none()
-    Task.close(move task)
+    provide { std.sys.Host, fiveed.proc.ProcSys } {
+        let task: Task<u64> = Task.empty()
+        assert Task.poll(mut task).is_none()
+        assert Task.running(task).is_none()
+        Task.close(move task)
+    }
 }
 
 test "a task can be cancelled before it starts" {
-    let task: Task<u64> = Task.empty()
-    assert Task.cancel(mut task)
-    assert Task.cancel(mut task)
-    assert Task.poll(mut task).is_none()
-    Task.close(move task)
+    provide { std.sys.Host, fiveed.proc.ProcSys } {
+        let task: Task<u64> = Task.empty()
+        assert Task.cancel(mut task)
+        assert Task.cancel(mut task)
+        assert Task.poll(mut task).is_none()
+        Task.close(move task)
+    }
 }
 
 test "porcelain status parses tracked, renamed and untracked records" {
@@ -106,13 +110,12 @@ test "commit names are hexadecimal and bounded" {
 priv fn git(root: str, args: [str]) -> str needs { std.sys.Process } fails {
     std.sys.IoError, std.sys.Nonzero
 } {
-    let argv: Vec<str> = Vec.new()
-    argv.push("git")
+    let cmd: std.sys.Command = std.sys.command("git")
+    std.sys.arg(mut cmd, "-C")
+    std.sys.arg(mut cmd, root)
     for a in args {
-        argv.push(a.clone())
+        std.sys.arg(mut cmd, a.clone())
     }
-    let cmd = std.sys.argv_command(argv)
-    std.sys.in_dir(mut cmd, root)
     let out = std.sys.Process.run(cmd)?
     out.stdout
 }
@@ -134,8 +137,8 @@ priv fn write_file(path: str, content: str) needs { std.sys.Fs } fails {
     std.sys.Fs.write(path, std.bytes.Bytes.into_vec(move bytes))?
 }
 
-priv fn wait_task<T: std.Portable>(move task: Task<T>) -> T needs {
-    std.sys.Clock
+priv fn wait_task<T: std.Portable + fiveed.git.repo.TaskFinish>(move task: Task<T>) -> T needs {
+    std.sys.Clock, std.sys.Process, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
     let tries: u64 = 0u64
     let done: Option<Result<T, fiveed.git.process.GitError>> = Option.None
@@ -157,6 +160,7 @@ priv fn wait_task<T: std.Portable>(move task: Task<T>) -> T needs {
 }
 
 priv fn read(root: str) -> fiveed.git.model.Snapshot needs {
+    std.sys.Env,
     std.tasks.Tasks, std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
     let task = refresh_graph(root, 100u64, false)
@@ -668,3 +672,56 @@ priv fn ported_submodule_external_diff_does_not_run_on_preview() needs {
         assert !std.sys.Fs.exists(diff_marker)?
     }
 }
+
+// ---------------------------------------------------------------------------
+// Integration tests exposed after M4 integration
+// ---------------------------------------------------------------------------
+
+test "literal file operations and first commit" {
+    provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
+        ported_literal_file_operations_and_first_commit()?
+    }
+}
+
+test "stage and unstage the second hunk only" {
+    provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
+        ported_stage_and_unstage_the_second_hunk_only()?
+    }
+}
+
+test "branches stashes and history" {
+    provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
+        ported_branches_stashes_and_history()?
+    }
+}
+
+test "add one line of a replacement then unstage it" {
+    provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
+        ported_add_one_line_of_a_replacement_then_unstage_it()?
+    }
+}
+
+test "reject stale stash positions" {
+    provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
+        ported_reject_stale_stash_positions()?
+    }
+}
+
+test "panel refresh and previews do not run repository filters" {
+    provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
+        ported_panel_refresh_and_previews_do_not_run_repository_filters()?
+    }
+}
+
+test "submodule worktree filters do not run on refresh or preview" {
+    provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
+        ported_submodule_worktree_filters_do_not_run_on_refresh_or_preview()?
+    }
+}
+
+test "submodule external diff does not run on preview" {
+    provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
+        ported_submodule_external_diff_does_not_run_on_preview()?
+    }
+}
+
