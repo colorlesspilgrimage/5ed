@@ -1,5 +1,88 @@
 namespace fiveed.agentterm
 
+priv fn spawn_pane(program: str, args: Vec<str>, cwd: str, env: Vec<(str, str)>, base: str, rows: u16, cols: u16) -> Terminal needs { pty.PtySys, std.sys.Fs } fails { std.sys.IoError } {
+    Agent.spawn(Agent { name: "test", program: program.clone(), args: args.clone(), cwd: cwd.clone(), env: env.clone() }, base, rows, cols)?
+}
+
+priv fn pane_text(t: Terminal) -> str {
+    vt.Terminal.format_plain(Terminal.screen(t), 0u64)
+}
+
+priv fn poll_until_done(mut t: Terminal, budget_ms: i64) -> () needs { pty.PtySys, std.os.Libc } fails { std.sys.IoError } {
+    let deadline: u64 = std.perf.now_ns() + std.time.millis(budget_ms).ns.to_u64()
+    while t.status is .None {
+        if std.perf.now_ns() >= deadline {
+            break
+        }
+        let _ = Terminal.poll_read(mut t, deadline)?
+    }
+}
+
+priv fn wait_for_text(mut t: Terminal, needle: str, budget_ms: i64) -> bool needs { pty.PtySys, std.os.Libc } fails { std.sys.IoError } {
+    let deadline: u64 = std.perf.now_ns() + std.time.millis(budget_ms).ns.to_u64()
+    loop {
+        if pane_text(t).contains(needle) {
+            return true
+        }
+        if t.status is .Some(_) {
+            return pane_text(t).contains(needle)
+        }
+        let now: u64 = std.perf.now_ns()
+        if now >= deadline {
+            return false
+        }
+        let step: u64 = now + 25_000_000u64
+        let target: u64 = if step < deadline { step } else { deadline }
+        let _ = Terminal.poll_read(mut t, target)?
+    }
+}
+
+priv fn wait_for_mouse_mode(mut t: Terminal, budget_ms: i64) -> bool needs { pty.PtySys, std.os.Libc } fails { std.sys.IoError } {
+    let deadline: u64 = std.perf.now_ns() + std.time.millis(budget_ms).ns.to_u64()
+    loop {
+        let modes: vt.Modes = vt.Terminal.modes(Terminal.screen(t))
+        if !(modes.mouse_tracking is .None) {
+            return true
+        }
+        if t.status is .Some(_) {
+            return false
+        }
+        let now: u64 = std.perf.now_ns()
+        if now >= deadline {
+            return false
+        }
+        let step: u64 = now + 25_000_000u64
+        let target: u64 = if step < deadline { step } else { deadline }
+        let _ = Terminal.poll_read(mut t, target)?
+    }
+}
+
+priv fn wait_for_bracketed_paste(mut t: Terminal, budget_ms: i64) -> bool needs { pty.PtySys, std.os.Libc } fails { std.sys.IoError } {
+    let deadline: u64 = std.perf.now_ns() + std.time.millis(budget_ms).ns.to_u64()
+    loop {
+        let modes: vt.Modes = vt.Terminal.modes(Terminal.screen(t))
+        if modes.bracketed_paste {
+            return true
+        }
+        if t.status is .Some(_) {
+            return false
+        }
+        let now: u64 = std.perf.now_ns()
+        if now >= deadline {
+            return false
+        }
+        let step: u64 = now + 25_000_000u64
+        let target: u64 = if step < deadline { step } else { deadline }
+        let _ = Terminal.poll_read(mut t, target)?
+    }
+}
+
+priv fn proc_exists(pid: u32) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path: str = "/proc/"
+    std.text.push_u64(mut path, pid.to_u64())
+    std.sys.Fs.exists(path)?
+}
+
 test "a pane's queue and read budgets are bounded" {
     assert QUEUE_LIMIT == 1_048_576u64
     assert QUEUE_CHUNKS == 1024u64
@@ -8,4 +91,433 @@ test "a pane's queue and read budgets are bounded" {
     assert MIN_COLS == 2u16
     let q = std.sync.Channel.new<Vec<u8>>(QUEUE_CHUNKS)
     std.sync.Channel.release<Vec<u8>>(move q)
+}
+
+test "an interactive session has tty size, env, color and input" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("agentterm-interactive")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let base: str = std.r#test.TempDir.path(td)
+        let args: Vec<str> = Vec.new<str>()
+        args.push("-c")
+        args.push("test -t 0 && test -t 1 && stty size && echo $$TERM:$$HELLO && read response && printf '\\033[31m%s' \"$$response\"")
+        let env: Vec<(str, str)> = Vec.new<(str, str)>()
+        env.push(("HELLO", "ok"))
+        let t: Terminal = spawn_pane("/bin/sh", args, "", env, base, 24u16, 80u16)?
+        errdefer { let _ = Terminal.kill(move t) }
+        Terminal.input(mut t, vt.KeyEvent { key: .Char('A'), text: "works" })?
+        Terminal.input(mut t, vt.KeyEvent { key: .Enter })?
+        poll_until_done(mut t, 4000i64)?
+        let content: str = pane_text(t)
+        match t.status {
+            .Some(st) => assert st.is_success(),
+            .None => assert false,
+        }
+        assert content.contains("24 80")
+        assert content.contains("xterm-256color:ok")
+        let cur: vt.Cursor = vt.Terminal.cursor(Terminal.screen(t))
+        assert vt.Terminal.row_text(Terminal.screen(t), cur.row) == "works"
+        assert vt.Terminal.style_at(Terminal.screen(t), cur.row, 0u64).fg() == vt.Color.Indexed(1u8)
+        let _ = Terminal.stop(move t)
+    }
+}
+
+test "spawn resolves cwd against base and clamps tiny sizes to 2x2" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("agentterm-cwd")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let base: str = std.r#test.TempDir.path(td)
+        let sub: str = std.r#test.TempDir.join(td, "sub")?
+        std.sys.Fs.make_dir_all(sub)?
+        let args: Vec<str> = Vec.new<str>()
+        args.push("-c")
+        args.push("pwd")
+        {
+            let t: Terminal = spawn_pane("/bin/sh", args, "sub", Vec.new<(str, str)>(), base, 5u16, 200u16)?
+            errdefer { let _ = Terminal.kill(move t) }
+            poll_until_done(mut t, 4000i64)?
+            let resolved: str = std.sys.Fs.resolve(sub)?
+            assert t.cwd == resolved
+            assert pane_text(t).contains(resolved)
+            let _ = Terminal.stop(move t)
+        }
+
+        let args2: Vec<str> = Vec.new<str>()
+        args2.push("-c")
+        args2.push("exec sleep 30")
+        let small: Terminal = spawn_pane("/bin/sh", args2, "", Vec.new<(str, str)>(), base, 1u16, 1u16)?
+        errdefer { let _ = Terminal.kill(move small) }
+        let sz: vt.GridSize = vt.Terminal.size(Terminal.screen(small))
+        assert sz.rows == 2u64 && sz.cols == 2u64
+        let _ = Terminal.kill(move small)
+    }
+}
+
+test "spawn rejects a missing program with NotFound" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("agentterm-missing")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let base: str = std.r#test.TempDir.path(td)
+        let res: std.Result<Terminal, std.sys.IoError> = try {
+            .Ok(spawn_pane("/nonexistent-fiveed-agent", Vec.new<str>(), "", Vec.new<(str, str)>(), base, 4u16, 20u16)?)
+        } catch {
+            std.sys.IoError { kind, .. } => .Err(std.sys.io(kind, "spawn")),
+        }
+        match res {
+            .Err(std.sys.IoError { kind: .NotFound, .. }) => (),
+            .Err(_) => assert false,
+            .Ok(t) => {
+                let _ = Terminal.kill(move t)
+                assert false
+            },
+        }
+    }
+}
+
+test "poll_read reports the bytes it drains and records activity" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("agentterm-poll")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let base: str = std.r#test.TempDir.path(td)
+        let bytes: str = std.text.repeat("0123456789abcdef\n", 20_000u64)
+        bytes.push("last line")
+        let path: str = std.r#test.TempDir.join(td, "burst")?
+        std.sys.write_text(path, bytes)?
+        let args: Vec<str> = Vec.new<str>()
+        args.push("burst")
+        let t: Terminal = spawn_pane("/bin/cat", args, "", Vec.new<(str, str)>(), base, 8u16, 40u16)?
+        errdefer { let _ = Terminal.kill(move t) }
+        let start: u64 = std.perf.now_ns()
+        let limit: u64 = start + 20_000_000_000u64
+        let total: u64 = 0u64
+        let polls: u64 = 0u64
+        while t.status is .None {
+            assert std.perf.now_ns() < limit
+            let deadline: u64 = std.perf.now_ns() + 4_000_000u64
+            let res: (bool, u64) = Terminal.poll_read(mut t, deadline)?
+            let dirty: bool = res.0
+            let count: u64 = res.1
+            assert dirty == (count != 0u64 || t.status is .Some(_))
+            total += count
+            polls += 1
+        }
+        match t.status {
+            .Some(st) => assert st.is_success(),
+            .None => assert false,
+        }
+        assert total >= bytes.len()
+        assert polls > 1u64
+        assert pane_text(t).ends_with("last line")
+        assert t.last_activity is .Some(_)
+        let _ = Terminal.stop(move t)
+    }
+}
+
+test "poll_read returns quickly when a session is idle" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("agentterm-idle")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let base: str = std.r#test.TempDir.path(td)
+        let args: Vec<str> = Vec.new<str>()
+        args.push("-c")
+        args.push("echo ready; exec sleep 30")
+        let t: Terminal = spawn_pane("/bin/sh", args, "", Vec.new<(str, str)>(), base, 8u16, 40u16)?
+        errdefer { let _ = Terminal.kill(move t) }
+        assert wait_for_text(mut t, "ready", 4000i64)?
+        std.time.sleep(std.time.millis(20i64))
+        let start: u64 = std.perf.now_ns()
+        let deadline: u64 = start + 5_000_000u64
+        let res: (bool, u64) = Terminal.poll_read(mut t, deadline)?
+        assert !res.0
+        assert res.1 == 0u64
+        assert std.perf.now_ns() - start < 100_000_000u64
+        let _ = Terminal.kill(move t)
+    }
+}
+
+test "poll_read returns promptly after draining a burst" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("agentterm-burst")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let base: str = std.r#test.TempDir.path(td)
+        let args: Vec<str> = Vec.new<str>()
+        args.push("-c")
+        args.push("printf hello; exec sleep 30")
+        let t: Terminal = spawn_pane("/bin/sh", args, "", Vec.new<(str, str)>(), base, 8u16, 40u16)?
+        errdefer { let _ = Terminal.kill(move t) }
+        std.time.sleep(std.time.millis(40i64))
+        let start: u64 = std.perf.now_ns()
+        let res: (bool, u64) = Terminal.poll_read(mut t, start + 800_000_000u64)?
+        assert res.0
+        assert res.1 >= 5u64
+        assert std.perf.now_ns() - start < 300_000_000u64
+        assert pane_text(t).contains("hello")
+        let _ = Terminal.kill(move t)
+    }
+}
+
+test "a large burst reaches the final line before exit" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("agentterm-large")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let base: str = std.r#test.TempDir.path(td)
+        let bytes: str = std.text.repeat("0123456789abcdef\n", 70_000u64)
+        bytes.push("last line")
+        let path: str = std.r#test.TempDir.join(td, "burst")?
+        std.sys.write_text(path, bytes)?
+        let args: Vec<str> = Vec.new<str>()
+        args.push("burst")
+        let t: Terminal = spawn_pane("/bin/cat", args, "", Vec.new<(str, str)>(), base, 8u16, 40u16)?
+        errdefer { let _ = Terminal.kill(move t) }
+        let start: u64 = std.perf.now_ns()
+        let limit: u64 = start + 20_000_000_000u64
+        let chunks: u64 = 0u64
+        while t.status is .None {
+            assert std.perf.now_ns() < limit
+            let deadline: u64 = std.perf.now_ns() + 5_000_000u64
+            let res: (bool, u64) = Terminal.poll_read(mut t, deadline)?
+            if res.0 && t.status is .None {
+                chunks += 1u64
+            }
+        }
+        match t.status {
+            .Some(st) => assert st.is_success(),
+            .None => assert false,
+        }
+        assert chunks >= 2u64
+        assert pane_text(t).ends_with("last line")
+        let _ = Terminal.stop(move t)
+    }
+}
+
+test "mouse reports reach a program that asked for them" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("agentterm-mouse")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let base: str = std.r#test.TempDir.path(td)
+        let args: Vec<str> = Vec.new<str>()
+        args.push("-c")
+        args.push("printf '\\033[?1000h\\033[?1006h'; stty raw -echo; dd bs=1 count=18 2>/dev/null | od -An -c")
+        let t: Terminal = spawn_pane("/bin/sh", args, "", Vec.new<(str, str)>(), base, 24u16, 80u16)?
+        errdefer { let _ = Terminal.kill(move t) }
+        assert wait_for_mouse_mode(mut t, 4000i64)?
+        let press: vt.MouseEvent = vt.MouseEvent { button: .Left, action: .Press, mods: vt.KeyMods.none(), col: 4u64, row: 2u64, px_x: 0u32, px_y: 0u32 }
+        let release: vt.MouseEvent = vt.MouseEvent { button: .Left, action: .Release, mods: vt.KeyMods.none(), col: 4u64, row: 2u64, px_x: 0u32, px_y: 0u32 }
+        assert Terminal.mouse(mut t, press)?
+        assert Terminal.mouse(mut t, release)?
+        poll_until_done(mut t, 4000i64)?
+        let text: str = pane_text(t)
+        assert text.contains("033   [   <   0   ;   5   ;   3   M")
+        assert text.contains("m")
+        let _ = Terminal.stop(move t)
+    }
+}
+
+test "mouse is declined when the program did not ask for it" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("agentterm-mouse-off")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let base: str = std.r#test.TempDir.path(td)
+        let args: Vec<str> = Vec.new<str>()
+        args.push("-c")
+        args.push("exec sleep 30")
+        let t: Terminal = spawn_pane("/bin/sh", args, "", Vec.new<(str, str)>(), base, 8u16, 40u16)?
+        errdefer { let _ = Terminal.kill(move t) }
+        let ev: vt.MouseEvent = vt.MouseEvent { button: .Left, action: .Press, mods: vt.KeyMods.none(), col: 1u64, row: 1u64, px_x: 0u32, px_y: 0u32 }
+        assert !Terminal.mouse(mut t, ev)?
+        let _ = Terminal.kill(move t)
+    }
+}
+
+test "mouse reports never push the queue past its cap" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("agentterm-mouse-cap")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let base: str = std.r#test.TempDir.path(td)
+        let args: Vec<str> = Vec.new<str>()
+        args.push("-c")
+        args.push("exec sleep 30")
+        let t: Terminal = spawn_pane("/bin/sh", args, "", Vec.new<(str, str)>(), base, 4u16, 20u16)?
+        errdefer { let _ = Terminal.kill(move t) }
+        vt.Terminal.feed_str(mut t.emu, "\x1b[?1000h\x1b[?1006h")
+        assert !(vt.Terminal.modes(Terminal.screen(t)).mouse_tracking is .None)
+        t.carry.push_str(std.text.repeat("x", QUEUE_LIMIT - 4u64))
+        t.queued = QUEUE_LIMIT - 4u64
+        let ev: vt.MouseEvent = vt.MouseEvent { button: .Left, action: .Press, mods: vt.KeyMods.none(), col: 1u64, row: 1u64, px_x: 0u32, px_y: 0u32 }
+        assert Terminal.mouse(mut t, ev)?
+        assert t.queued <= QUEUE_LIMIT
+        assert t.carry.len() == QUEUE_LIMIT - 4u64
+        let _ = Terminal.kill(move t)
+    }
+}
+
+test "requested size is applied once stable and resize clamps to 2x2" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("agentterm-resize")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let base: str = std.r#test.TempDir.path(td)
+        let args: Vec<str> = Vec.new<str>()
+        args.push("-c")
+        args.push("exec sleep 30")
+        let t: Terminal = spawn_pane("/bin/sh", args, "", Vec.new<(str, str)>(), base, 5u16, 40u16)?
+        errdefer { let _ = Terminal.kill(move t) }
+        let s0: vt.GridSize = vt.Terminal.size(Terminal.screen(t))
+        assert s0.rows == 5u64 && s0.cols == 40u64
+        Terminal.request_size(mut t, 12u16, 24u16)?
+        let s1: vt.GridSize = vt.Terminal.size(Terminal.screen(t))
+        assert s1.rows == 5u64 && s1.cols == 40u64
+        Terminal.request_size(mut t, 10u16, 20u16)?
+        let s2: vt.GridSize = vt.Terminal.size(Terminal.screen(t))
+        assert s2.rows == 5u64 && s2.cols == 40u64
+        Terminal.request_size(mut t, 10u16, 20u16)?
+        let s3: vt.GridSize = vt.Terminal.size(Terminal.screen(t))
+        assert s3.rows == 10u64 && s3.cols == 20u64
+        Terminal.request_size(mut t, 14u16, 30u16)?
+        Terminal.request_size(mut t, 10u16, 20u16)?
+        Terminal.request_size(mut t, 10u16, 20u16)?
+        let s4: vt.GridSize = vt.Terminal.size(Terminal.screen(t))
+        assert s4.rows == 10u64 && s4.cols == 20u64
+        Terminal.resize(mut t, 1u16, 1u16)?
+        let s5: vt.GridSize = vt.Terminal.size(Terminal.screen(t))
+        assert s5.rows == 2u64 && s5.cols == 2u64
+        Terminal.resize(mut t, 12u16, 24u16)?
+        let s6: vt.GridSize = vt.Terminal.size(Terminal.screen(t))
+        assert s6.rows == 12u64 && s6.cols == 24u64
+        let _ = Terminal.kill(move t)
+    }
+}
+
+test "input encodes keys with the emulator modes" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("agentterm-keys")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let base: str = std.r#test.TempDir.path(td)
+        let args: Vec<str> = Vec.new<str>()
+        args.push("-c")
+        args.push("printf '\\033[?1h'; stty raw -echo; printf 'READY\\r\\n'; dd bs=1 count=4 2>/dev/null | od -An -v -t x1")
+        let t: Terminal = spawn_pane("/bin/sh", args, "", Vec.new<(str, str)>(), base, 8u16, 40u16)?
+        errdefer { let _ = Terminal.kill(move t) }
+        assert wait_for_text(mut t, "READY", 4000i64)?
+        Terminal.input(mut t, vt.KeyEvent { key: .Up })?
+        let ctrl: vt.KeyMods = vt.KeyMods { ctrl: true }
+        Terminal.input(mut t, vt.KeyEvent { key: .Char('a'), mods: ctrl, text: "a" })?
+        poll_until_done(mut t, 4000i64)?
+        let text: str = pane_text(t)
+        assert text.contains("1b 4f 41 01")
+        let _ = Terminal.stop(move t)
+    }
+}
+
+test "paste normalizes and sanitises controls when unbracketed" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("agentterm-paste")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let base: str = std.r#test.TempDir.path(td)
+        let args: Vec<str> = Vec.new<str>()
+        args.push("-c")
+        args.push("stty raw -echo; printf 'READY\\r\\n'; dd bs=1 count=6 2>/dev/null | od -An -v -t x1")
+        let t: Terminal = spawn_pane("/bin/sh", args, "", Vec.new<(str, str)>(), base, 8u16, 40u16)?
+        errdefer { let _ = Terminal.kill(move t) }
+        assert wait_for_text(mut t, "READY", 4000i64)?
+        Terminal.paste(mut t, "a\nb\x03c\r\n")?
+        poll_until_done(mut t, 4000i64)?
+        let text: str = pane_text(t)
+        assert text.contains("61 0d 62 20 63 0d")
+        let _ = Terminal.stop(move t)
+    }
+}
+
+test "paste is bracketed when the program asked for it" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("agentterm-paste-bracket")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let base: str = std.r#test.TempDir.path(td)
+        let args: Vec<str> = Vec.new<str>()
+        args.push("-c")
+        args.push("printf '\\033[?2004h'; stty raw -echo; printf 'READY\\r\\n'; dd bs=1 count=16 2>/dev/null | od -An -v -t x1")
+        let t: Terminal = spawn_pane("/bin/sh", args, "", Vec.new<(str, str)>(), base, 8u16, 40u16)?
+        errdefer { let _ = Terminal.kill(move t) }
+        assert wait_for_bracketed_paste(mut t, 4000i64)?
+        assert wait_for_text(mut t, "READY", 4000i64)?
+        Terminal.paste(mut t, "ab\x03\n")?
+        poll_until_done(mut t, 4000i64)?
+        let text: str = pane_text(t)
+        assert text.contains("1b 5b 32 30 30 7e 61 62 20 0a 1b 5b 32 30 31 7e")
+        let _ = Terminal.stop(move t)
+    }
+}
+
+test "terminal replies are queued back to the child" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("agentterm-reply")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let base: str = std.r#test.TempDir.path(td)
+        let args: Vec<str> = Vec.new<str>()
+        args.push("-c")
+        args.push("stty raw -echo; printf '\\033[6n'; dd bs=1 count=6 2>/dev/null | od -An -v -t x1")
+        let t: Terminal = spawn_pane("/bin/sh", args, "", Vec.new<(str, str)>(), base, 8u16, 40u16)?
+        errdefer { let _ = Terminal.kill(move t) }
+        poll_until_done(mut t, 4000i64)?
+        let text: str = pane_text(t)
+        assert text.contains("1b 5b 31 3b 31 52")
+        let _ = Terminal.stop(move t)
+    }
+}
+
+test "terminal feeds output through the emulator with wrapping" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("agentterm-stream")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let base: str = std.r#test.TempDir.path(td)
+        let args: Vec<str> = Vec.new<str>()
+        args.push("-c")
+        args.push("printf abcdef")
+        let t: Terminal = spawn_pane("/bin/sh", args, "", Vec.new<(str, str)>(), base, 3u16, 5u16)?
+        errdefer { let _ = Terminal.kill(move t) }
+        poll_until_done(mut t, 4000i64)?
+        assert vt.Terminal.row_text(Terminal.screen(t), 0u64) == "abcde"
+        assert vt.Terminal.row_text(Terminal.screen(t), 1u64) == "f"
+        let _ = Terminal.stop(move t)
+    }
+}
+
+test "stop terminates and reaps a live child" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("agentterm-stop")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let base: str = std.r#test.TempDir.path(td)
+        let args: Vec<str> = Vec.new<str>()
+        args.push("-c")
+        args.push("trap '' HUP; echo ready; exec sleep 30")
+        let t: Terminal = spawn_pane("/bin/sh", args, "", Vec.new<(str, str)>(), base, 5u16, 40u16)?
+        errdefer { let _ = Terminal.kill(move t) }
+        assert wait_for_text(mut t, "ready", 4000i64)?
+        let pid: u32 = pty.Pty.process_id(t.pty).raw()
+        let st: pty.ExitStatus = Terminal.stop(move t)
+        assert !st.is_success()
+        let gone: bool = proc_exists(pid) ?? false
+        assert !gone
+    }
+}
+
+test "kill force-terminates a live child" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("agentterm-kill")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let base: str = std.r#test.TempDir.path(td)
+        let args: Vec<str> = Vec.new<str>()
+        args.push("-c")
+        args.push("trap '' HUP TERM; echo ready; exec sleep 30")
+        let t: Terminal = spawn_pane("/bin/sh", args, "", Vec.new<(str, str)>(), base, 5u16, 40u16)?
+        errdefer { let _ = Terminal.kill(move t) }
+        assert wait_for_text(mut t, "ready", 4000i64)?
+        let pid: u32 = pty.Pty.process_id(t.pty).raw()
+        let st: pty.ExitStatus = Terminal.kill(move t)
+        match st {
+            .Signaled(sig) => assert sig == 9u32,
+            _ => assert false,
+        }
+        let gone: bool = proc_exists(pid) ?? false
+        assert !gone
+    }
 }

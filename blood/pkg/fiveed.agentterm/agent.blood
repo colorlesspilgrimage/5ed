@@ -21,6 +21,16 @@ pub struct Agent {
     pub env: Vec<(str, str)>,
 }
 
+/// Cut `name` to at most `MAX_AGENT_NAME` bytes on a UTF-8 character boundary.
+priv fn bounded_agent_name(name: str) -> str {
+    if name.len() > MAX_AGENT_NAME {
+        let end: u64 = std.text.floor_char_boundary(name, MAX_AGENT_NAME)
+        name[0u64..end].clone()
+    } else {
+        name.clone()
+    }
+}
+
 /// The configured agents, in `agents` list order.
 ///
 /// Reads `agents` from `config`: each entry is a named list with a non-empty
@@ -29,10 +39,95 @@ pub struct Agent {
 /// or `command`, or with a malformed `args`/`env`, are skipped. Names are cut to
 /// `MAX_AGENT_NAME` bytes on a UTF-8 boundary. Returns no agents when `agents` is
 /// absent or is not a list.
-///
-/// Contract stub: M3.1 implements the body.
 pub fn Agent.configured(config: fiveed.config.parse.Config) -> Vec<Agent> {
-    Vec.new<Agent>()
+    let top: fiveed.config.parse.Value = match config.get("agents") {
+        .Some(v) => v.to_owned(),
+        .None => return Vec.new<Agent>(),
+    }
+    let defs: Vec<(Option<str>, fiveed.config.parse.Value)> = match top {
+        .List(entries) => entries,
+        _ => return Vec.new<Agent>(),
+    }
+    let agents: Vec<Agent> = Vec.new<Agent>()
+    for (name_opt, value) in defs {
+        let name: str = match name_opt {
+            .Some(n) => bounded_agent_name(n),
+            .None => continue,
+        }
+        let entry: fiveed.config.parse.Value = value.clone()
+        let program: str = match fiveed.config.parse.Value.field(entry, "command") {
+            .Some(v) => match v.string() {
+                .Some(s) => s.to_owned(),
+                .None => continue,
+            },
+            .None => continue,
+        }
+        if program.len() == 0u64 {
+            continue
+        }
+        let cwd: str = match fiveed.config.parse.Value.field(entry, "cwd") {
+            .Some(v) => match v.string() {
+                .Some(s) => s.to_owned(),
+                .None => "".clone(),
+            },
+            .None => "".clone(),
+        }
+        let args: Vec<str> = match fiveed.config.parse.Value.field(entry, "args") {
+            .Some(v) => match v {
+                .List(items) => {
+                    let out: Vec<str> = Vec.new<str>()
+                    let ok: bool = true
+                    for (_, item) in items {
+                        match item.string() {
+                            .Some(s) => out.push(s.to_owned()),
+                            .None => {
+                                ok = false
+                                break
+                            },
+                        }
+                    }
+                    if !ok {
+                        continue
+                    }
+                    out
+                }
+                _ => continue,
+            },
+            .None => Vec.new<str>(),
+        }
+        let env: Vec<(str, str)> = match fiveed.config.parse.Value.field(entry, "env") {
+            .Some(v) => match v {
+                .List(items) => {
+                    let out: Vec<(str, str)> = Vec.new<(str, str)>()
+                    let ok: bool = true
+                    for (key_opt, item) in items {
+                        let key: str = match key_opt {
+                            .Some(k) => k,
+                            .None => {
+                                ok = false
+                                break
+                            },
+                        }
+                        match item.string() {
+                            .Some(s) => out.push((key.clone(), s.to_owned())),
+                            .None => {
+                                ok = false
+                                break
+                            },
+                        }
+                    }
+                    if !ok {
+                        continue
+                    }
+                    out
+                }
+                _ => continue,
+            },
+            .None => Vec.new<(str, str)>(),
+        }
+        agents.push(Agent { name, program, args, cwd, env })
+    }
+    agents
 }
 
 /// Spawn this agent on a new pseudo-terminal of `rows` x `cols`.
@@ -41,8 +136,40 @@ pub fn Agent.configured(config: fiveed.config.parse.Config) -> Vec<Agent> {
 /// the program with `TERM=xterm-256color`, `COLORTERM=truecolor` and `env` layered
 /// over the inherited environment (`pty.EnvPolicy`). The returned `Terminal` owns
 /// the pty, its emulator and its bounded input queue.
-///
-/// Contract stub: M3.1 implements the body; this fails with ENOSYS.
 pub fn Agent.spawn(a: Agent, base: str, rows: u16, cols: u16) -> Terminal needs { pty.PtySys, std.sys.Fs } fails { std.sys.IoError } {
-    fail std.sys.io_of(std.os.ENOSYS, a.program)
+    let r: u16 = clamp_rows(rows)
+    let c: u16 = clamp_cols(cols)
+    let joined: str = std.path.join(base, a.cwd)
+    let cwd: str = std.sys.Fs.resolve(joined)?
+    let envs: Vec<(str, str)> = Vec.new<(str, str)>()
+    for (k, v) in a.env {
+        envs.push((k.clone(), v.clone()))
+    }
+    envs.push(("TERM".clone(), "xterm-256color".clone()))
+    envs.push(("COLORTERM".clone(), "truecolor".clone()))
+    let opts: pty.SpawnOptions = pty.SpawnOptions {
+        cwd: cwd.clone(),
+        env: pty.EnvPolicy.Overlay { set: envs },
+        size: pty.WinSize.new(r, c),
+        raw_win_args: Option.None,
+    }
+    let child: pty.Pty = pty.Pty.spawn(a.program, a.args.view_of(), opts)?
+    let emu: vt.Terminal = vt.Terminal.with_config(vt.Config {
+        size: vt.GridSize.new(r.to_u64(), c.to_u64()),
+        scrollback: vt.Scrollback.Lines(5000u64),
+        color_scheme: vt.ColorScheme.Dark,
+    })
+    Terminal {
+        name: a.name.clone(),
+        cwd,
+        status: Option.None,
+        last_activity: Option.None,
+        pty: child,
+        emu,
+        queue: std.sync.Channel.new<Vec<u8>>(QUEUE_CHUNKS),
+        carry: std.bytes.Bytes.new(),
+        queued: 0u64,
+        pending_size: Option.None,
+        sel: Selection.new(),
+    }
 }

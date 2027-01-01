@@ -2,6 +2,7 @@ Package {
     name: "fiveed.agentterm"
     version: "0.1.0"
     caps: [.Clock, .Env, .Fs, .Process]
+    ffi: Ffi {}
     deps: [
         Dep { name: "fiveed.config", caps: [.Env, .Fs] }
         Dep { name: "pty", source: .Blood, allow_ffi: true }
