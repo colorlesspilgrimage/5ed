@@ -1,0 +1,160 @@
+//! Build specifications and running build jobs.
+//!
+//! M5.0 contract: `Build` and `Job` public shapes are frozen for M5.2.
+//! `Build.shell`, `Build.argv` and the host-mode policy are implemented;
+//! `Build.discover`, `Build.spawn` and the `Job` lifecycle are compiling stubs
+//! (M5.2 fills them over `std.sys.Process` + `fiveed.proc` group signalling).
+//!
+//! Kernel: fiveed.project.jobs
+//! Reference: crates/fiveed-project/src/jobs.rs
+//! Test: blood/pkg/fiveed.project/tests/jobs_test.blood
+namespace fiveed.project.jobs
+
+/// Environment variable that opts in to running commands on the host.
+pub const FLAG: str = "FIVEED_HOST_COMMANDS"
+
+/// Time a stopped command has to exit after SIGTERM before SIGKILL.
+pub const STOP_GRACE: std.time.Duration = std.time.seconds(2i64)
+
+/// A project command or a discovered build script. Reference: `Build`.
+pub struct Build {
+    pub root: str,
+    pub out: str,
+    pub footer: bool,
+    pub save: bool,
+    pub follow: bool,
+    priv program: str,
+    priv args: Vec<str>,
+    priv source: Option<str>
+}
+
+/// Find `build.sh` or `Makefile` at or above `dir`, checking trust on the
+/// script found. Reference: `Build::discover`.
+pub fn Build.discover(
+    dir: str,
+    save: bool,
+) -> Build needs {
+    std.sys.Fs, std.mem.Arena, fiveed.project.project.TrustSys
+} fails { fiveed.project.project.ProjectError } {
+    let _ = dir
+    let _ = save
+    fail fiveed.project.project.ProjectError.Invalid { message: "M5.2 stub: Build.discover" }
+}
+
+/// Run `script` through `/bin/sh -c` in `root`. Reference: `Build::shell`.
+pub fn Build.shell(root: str, script: str, out: str) -> Build {
+    let args: Vec<str> = Vec.new<str>()
+    args.push("-c".clone())
+    args.push(script.clone())
+    Build {
+        root: root.clone(),
+        out: out.clone(),
+        footer: false,
+        save: false,
+        follow: false,
+        program: "/bin/sh".clone(),
+        args,
+        source: Option.None,
+    }
+}
+
+/// The program and arguments to execute, wrapped for the Flatpak host when
+/// `host` is true. Reference: `Build::argv`.
+pub fn Build.argv(b: Build, host: bool) -> Vec<str> {
+    if host {
+        let options: Vec<str> = Vec.new<str>()
+        options.push("--directory=${b.root}")
+        fiveed.proc.host_argv(b.program, options.view_of(), b.args.view_of())
+    } else {
+        let argv: Vec<str> = Vec.new<str>()
+        argv.push(b.program.clone())
+        for arg in b.args {
+            argv.push(arg.clone())
+        }
+        argv
+    }
+}
+
+/// Start the command in its own process group with captured output.
+/// Reference: `Build::spawn`.
+pub fn Build.spawn(
+    b: Build,
+) -> Job needs {
+    std.sys.Process, std.sys.Fs, std.sys.Env,
+    std.mem.Arena, fiveed.project.project.TrustSys,
+} fails { fiveed.project.project.ProjectError } {
+    let _ = b
+    fail fiveed.project.project.ProjectError.Invalid { message: "M5.2 stub: Build.spawn" }
+}
+
+/// A running build job: the child, its process group and the stop deadline.
+/// Structurally linear because `std.sys.IoChild` is linear; finish with
+/// `Job.close(move job)` (the Rust `Drop` reaping behaviour).
+pub struct Job {
+    priv child: Option<std.sys.IoChild>,
+    priv group: fiveed.proc.Group,
+    priv kill_at: Option<u64>,
+    priv killed: bool
+}
+
+/// Ask the command's process group to end; `poll` escalates to SIGKILL after
+/// `STOP_GRACE`. Reference: `Job::stop`.
+pub fn Job.stop(mut job: Job) needs { fiveed.proc.ProcSys } {
+    let _ = job
+}
+
+/// Whether `stop` was called and the grace period is running.
+pub fn Job.stopping(job: Job) -> bool {
+    let _ = job
+    false
+}
+
+/// Whether the child has been reaped (or was never started).
+pub fn Job.finished(job: Job) -> bool {
+    let _ = job
+    true
+}
+
+/// Drain captured output and poll the child without blocking; returns the exit
+/// status once the job ends. Reference: `Job::poll`.
+pub fn Job.poll(
+    mut job: Job,
+    mut out: std.bytes.Bytes,
+) -> Option<std.sys.Exit> needs {
+    std.sys.Process, fiveed.proc.ProcSys
+} fails { fiveed.project.project.ProjectError } {
+    let _ = job
+    let _ = out
+    fail fiveed.project.project.ProjectError.Invalid { message: "M5.2 stub: Job.poll" }
+}
+
+/// Stop and reap the job when the editor drops it (Rust `impl Drop for Job`).
+pub fn Job.close(move job: Job) needs {
+    std.sys.Process, fiveed.proc.ProcSys
+} {
+    let Job { child, .. } = move job
+    match move child {
+        .Some(handle) => std.sys.IoChild.abort(move handle),
+        .None => (),
+    }
+}
+
+/// Host execution is opt-in: only the literal `FIVEED_HOST_COMMANDS=1` enables
+/// it. The Flatpak marker requirement is dropped with the Flatpak packaging
+/// (architecture §2.5), keeping the flag semantics of `fiveed-proc/host.rs`.
+pub fn host_mode(flag: Option<str>) -> bool {
+    match flag {
+        .Some(value) => value == "1",
+        .None => false,
+    }
+}
+
+/// `host_mode` evaluated against the current process environment.
+pub fn current_host_mode() -> bool needs { std.sys.Env } {
+    let flag: Option<str> = try {
+        std.sys.Env.var_strict(FLAG)?
+    } catch {
+        std.Malformed { .. } => Option.Some("".clone())
+    }
+    host_mode(flag)
+}

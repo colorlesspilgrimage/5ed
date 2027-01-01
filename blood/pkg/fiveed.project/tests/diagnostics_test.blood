@@ -1,0 +1,6 @@
+namespace fiveed.project.diagnostics
+
+test "diagnostic parse rejects an empty line" {
+    assert Diagnostic.parse("").is_none()
+    assert Severity.Warning != Severity.Error
+}

@@ -1,0 +1,21 @@
+namespace fiveed.project.jobs
+
+test "host mode opts in only on the literal one flag" {
+    assert host_mode(Option.Some("1"))
+    assert !host_mode(Option.Some("0"))
+    assert !host_mode(Option.Some("yes"))
+    assert !host_mode(Option.Some(""))
+    assert !host_mode(Option.None)
+    assert STOP_GRACE == std.time.seconds(2i64)
+}
+
+test "Build.argv wraps for the host and keeps the project directory" {
+    let build: Build = Build.shell("/work/p q", "make -j8", "*out*")
+    let plain: Vec<str> = Build.argv(build, false)
+    assert plain.len() == 3u64
+    assert plain[0u64] == "/bin/sh"
+    let host: Vec<str> = Build.argv(build, true)
+    assert host.len() == 8u64
+    assert host[0u64] == "flatpak-spawn"
+    assert host[3u64] == "--directory=/work/p q"
+}

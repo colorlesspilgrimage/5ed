@@ -1,0 +1,16 @@
+//! Canonical `project.5ed` reprinting (`config.5ed` round-trip).
+//!
+//! M5.0 contract: signature frozen for M5.3; `print` is a compiling stub
+//! until M5.3 ports the Rust re-emitter.
+//!
+//! Kernel: fiveed.project.reprint
+//! Reference: crates/fiveed-project/src/reprint.rs
+//! Test: blood/pkg/fiveed.project/tests/reprint_test.blood
+namespace fiveed.project.reprint
+
+/// Re-emit `config` as canonical `project.5ed` (newest version, Linux entries
+/// only, comments and unknown keys dropped). Reference: `reprint::print`.
+pub fn print(config: fiveed.config.parse.Config) -> str {
+    let _ = config
+    "".clone()
+}

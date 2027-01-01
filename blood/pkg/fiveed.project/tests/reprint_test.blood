@@ -1,0 +1,7 @@
+namespace fiveed.project.reprint
+
+test "reprint print is callable on a parsed config" {
+    let config = fiveed.config.parse.Config.parse("version(2);")?
+    let text: str = print(config)
+    assert text.len() >= 0u64
+}

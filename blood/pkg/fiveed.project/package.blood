@@ -1,0 +1,19 @@
+Package {
+    name: "fiveed.project"
+    version: "0.1.0"
+    caps: [.Clock, .Env, .Fs, .Process]
+    test_caps: [.Clock, .Env, .Fs, .Process, .Scheduler]
+    // Trust-check FFI (M5.0 probe): std.sys.Stat has no uid and std.os.Libc has
+    // neither getxattr nor geteuid; std.os.BorrowedFd.has_extended_acl only
+    // checks system.posix_acl_default, not system.posix_acl_access. These four
+    // libc symbols are the minimum needed for the Rust trust check:
+    // geteuid + stat/lstat (uid/mode via std.sys.CStat) + getxattr (POSIX ACLs).
+    ffi: Ffi { symbols: ["geteuid", "getxattr", "lstat", "stat"] }
+    deps: [
+        Dep { name: "fiveed.core", caps: [] }
+        Dep { name: "fiveed.config", caps: [.Env, .Fs] }
+        // allow_ffi so tests (here and in M5.2) can provide fiveed.proc.ProcSys
+        // for build-job process-group signalling.
+        Dep { name: "fiveed.proc", caps: [.Clock, .Env, .Fs, .Process], allow_ffi: true }
+    ]
+}
