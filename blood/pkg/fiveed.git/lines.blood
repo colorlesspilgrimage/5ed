@@ -1,0 +1,25 @@
+//! Partial-hunk patch construction for line-range staging.
+//!
+//! Read/write split (M4 contract): pure byte transformation over a
+//! `Preview`; no process or filesystem access. M4.1 fills `lines`.
+//!
+//! Kernel: fiveed.git.lines
+//! Reference: crates/fiveed-git/src/lines.rs
+//! Test: blood/pkg/fiveed.git/tests/lines_test.blood
+namespace fiveed.git.lines
+
+/// Construct a partial patch containing the hunks that touch the inclusive
+/// line-index range `first..=last` of the selected patch. Returns `None` when
+/// the patch has file creation/deletion or mode changes, or no hunk remains.
+pub fn Preview.lines(
+    preview: fiveed.git.model.Preview,
+    staged: bool,
+    first: u64,
+    last: u64,
+) -> Option<fiveed.git.model.Action> {
+    let _ = preview
+    let _ = staged
+    let _ = first
+    let _ = last
+    Option.None
+}

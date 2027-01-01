@@ -1,0 +1,7 @@
+Package {
+    name: "fiveed.proc"
+    version: "0.1.0"
+    caps: [.Clock, .Env, .Fs, .Process]
+    test_caps: [.Clock, .Env, .Fs, .Process, .Scheduler]
+    ffi: Ffi { symbols: ["killpg", "setpgid"] }
+}

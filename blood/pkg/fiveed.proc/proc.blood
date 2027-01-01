@@ -1,0 +1,182 @@
+//! Process-group signalling and Flatpak host-command policy.
+//!
+//! Kernel: fiveed.proc
+//! Reference: crates/fiveed-proc/src/lib.rs, crates/fiveed-proc/src/host.rs
+//! Test: blood/pkg/fiveed.proc/tests/proc_test.blood
+namespace fiveed.proc
+
+/// Narrow POSIX FFI used only for process-group signalling. `std.sys.Process.kill`
+/// refuses group pids; these two libc calls are the minimum the Rust crate used.
+pub shareable extern service ProcSys {
+    @target(os: "linux", os: "macos")
+    fn killpg(pgid: i32, sig: i32) -> i32 fails { std.os.Errno } = "killpg";
+    @target(os: "linux", os: "macos")
+    fn setpgid(pid: i32, pgid: i32) -> i32 fails { std.os.Errno } = "setpgid";
+}
+
+/// Environment variable that opts in to running commands on the Flatpak host.
+pub const FLAG: str = "FIVEED_HOST_COMMANDS"
+
+/// The process group of a child spawned in its own group (`own_group: true`).
+@derive(Copy, Eq, Show)
+pub struct Group {
+    priv pid: Option<u32>
+}
+
+pub fn Group.new(child: std.sys.IoChild) -> Group {
+    let pid: u32 = child.pid()
+    if pid > 0u32 && pid <= std.i32.MAX.to_u32() {
+        Group { pid: Option.Some(pid) }
+    } else {
+        Group { pid: Option.None }
+    }
+}
+
+/// Attach to the process group led by `pid`, making `pid` a group leader when
+/// the host allows it (errors are ignored, as a process already in a group or
+/// not a child reports an error that does not change the group we signal).
+pub fn Group.attach(pid: u32) -> Group needs { ProcSys } {
+    if pid > 0u32 && pid <= std.i32.MAX.to_u32() {
+        let p: i32 = pid.to_i32()
+        let _: i32 = try { ProcSys.setpgid(p, p)? } catch { std.os.Errno { .. } => 0i32 }
+        Group { pid: Option.Some(pid) }
+    } else {
+        Group { pid: Option.None }
+    }
+}
+
+pub fn Group.pid(g: Group) -> Option<u32> {
+    g.pid
+}
+
+/// Start `cmd` as the leader of a new process group.
+pub fn spawn_in_group(
+    cmd: std.sys.Command,
+    options: std.sys.SpawnOptions,
+) -> std.sys.IoChild needs { std.sys.Process } fails { std.sys.IoError } {
+    let opts: std.sys.SpawnOptions = std.sys.SpawnOptions { own_group: true, ..options.clone() }
+    std.sys.spawn_io(cmd, opts)?
+}
+
+/// Send `sig` to every member of the group.
+pub fn Group.signal(g: Group, sig: i32) needs { ProcSys } {
+    if g.pid is .Some(pid) {
+        let pgid: i32 = -pid.to_i32()
+        let _: i32 = try { ProcSys.killpg(pgid, sig)? } catch { std.os.Errno { .. } => 0i32 }
+    }
+}
+
+/// `SIGKILL` the whole group and the leader.
+pub fn Group.kill(g: Group, child: std.sys.IoChild) needs { ProcSys, std.sys.Process } {
+    g.signal(std.sys.SIGKILL)
+    let leader: u64 = child.pid().to_u64()
+    if leader > 0u64 {
+        let _: () = try { std.sys.Process.kill(leader, std.sys.SIGKILL)? } catch { std.os.Errno { .. } => () }
+    }
+}
+
+/// Signal the group, wait up to `grace` for the leader to exit, then `SIGKILL`
+/// any stragglers and reap the leader. The child is consumed because `IoChild`
+/// is linear; the reaped exit status is returned.
+pub fn Group.terminate(
+    g: Group,
+    move child: std.sys.IoChild,
+    sig: i32,
+    grace: std.time.Duration,
+) -> std.sys.Exit needs { ProcSys, std.sys.Process } fails { std.sys.IoError } {
+    g.signal(sig)
+    let grace_ns: u64 = if grace.ns > 0i64 { grace.ns.to_u64() } else { 0u64 }
+    if grace_ns > 0u64 {
+        let _: Option<std.sys.Exit> = try { child.wait_within(grace_ns)? } catch { std.sys.IoError { .. } => Option.None }
+    }
+    // Kill any process-group member left behind, even if the leader exited
+    // during the grace period.
+    g.signal(std.sys.SIGKILL)
+    let leader: u64 = child.pid().to_u64()
+    if leader > 0u64 {
+        let _: () = try { std.sys.Process.kill(leader, std.sys.SIGKILL)? } catch { std.os.Errno { .. } => () }
+    }
+    child.wait()?
+}
+
+/// Reap the group leader.
+pub fn Group.reap(g: Group, move child: std.sys.IoChild) -> std.sys.Exit needs { std.sys.Process } fails { std.sys.IoError } {
+    let _ = g
+    child.wait()?
+}
+
+/// Whether this process is running inside a Flatpak sandbox.
+pub fn in_flatpak() -> bool needs { std.sys.Env, std.sys.Fs } {
+    let id: Option<str> = try { std.sys.Env.var_strict("FLATPAK_ID")? } catch { std.Malformed { .. } => Option.Some("") }
+    let id_set: bool = match id {
+        .Some(_) => true,
+        .None => false,
+    }
+    if id_set {
+        return true
+    }
+    let marker: bool = try { std.sys.Fs.exists("/.flatpak-info")? } catch { std.sys.IoError { .. } => false }
+    marker
+}
+
+/// Host execution is opt-in only inside Flatpak: both the Flatpak marker
+/// (`flatpak_id`/`flatpak_info`) and an explicit `FIVEED_HOST_COMMANDS=1` are
+/// required. Without the opt-in, or with any other value, it stays off.
+pub fn host_mode(flag: Option<str>, flatpak_id: bool, flatpak_info: bool) -> bool {
+    let opted: bool = match flag {
+        .Some(v) => v == "1",
+        .None => false,
+    }
+    (flatpak_id || flatpak_info) && opted
+}
+
+/// `host_mode` evaluated against the current process environment.
+pub fn current_host_mode() -> bool needs { std.sys.Env, std.sys.Fs } {
+    let flag: Option<str> = try { std.sys.Env.var_strict(FLAG)? } catch { std.Malformed { .. } => Option.Some("") }
+    let id: Option<str> = try { std.sys.Env.var_strict("FLATPAK_ID")? } catch { std.Malformed { .. } => Option.Some("") }
+    let flatpak_id: bool = match id {
+        .Some(_) => true,
+        .None => false,
+    }
+    let flatpak_info: bool = try { std.sys.Fs.exists("/.flatpak-info")? } catch { std.sys.IoError { .. } => false }
+    host_mode(flag, flatpak_id, flatpak_info)
+}
+
+/// The `flatpak-spawn --env=NAME=VALUE` argument for one variable.
+pub fn env_arg(name: str, value: str) -> str {
+    let arg: str = "--env="
+    arg.push(name)
+    arg.push("=")
+    arg.push(value)
+    arg
+}
+
+/// The full argv for a command run through `flatpak-spawn --host`, including
+/// any options placed before `--` (such as `--directory=` or `--env=`).
+pub fn host_argv(program: str, options: [str], args: [str]) -> Vec<str> {
+    let out: Vec<str> = Vec.with_capacity(3u64 + options.len() + 2u64 + args.len())
+    out.push("flatpak-spawn")
+    out.push("--host")
+    out.push("--watch-bus")
+    for option in options {
+        out.push(option.clone())
+    }
+    out.push("--")
+    out.push(program.clone())
+    for arg in args {
+        out.push(arg.clone())
+    }
+    out
+}
+
+/// A `std.sys.Command` that runs `program` on the host through `flatpak-spawn`.
+pub fn host_command(program: str, options: [str]) -> std.sys.Command {
+    let argv: Vec<str> = host_argv(program, options, [])
+    let cmd: std.sys.Command = std.sys.command(argv[0])
+    let i: u64 = 1u64
+    while i < argv.len() {
+        std.sys.arg(mut cmd, argv[i])
+        i = i + 1u64
+    }
+    cmd
+}

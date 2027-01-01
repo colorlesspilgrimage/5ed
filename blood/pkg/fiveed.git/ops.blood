@@ -1,0 +1,64 @@
+//! Merge, rebase, cherry-pick and revert in progress; conflict actions.
+//!
+//! Read/write split (M4 contract): `ignore_line` is pure; `OpAction::Ignore`
+//! writes `<root>/.gitignore` through `std.sys.Fs` (M4.2).
+//!
+//! Kernel: fiveed.git.ops
+//! Reference: crates/fiveed-git/src/ops.rs
+//! Test: blood/pkg/fiveed.git/tests/ops_test.blood
+namespace fiveed.git.ops
+
+/// An operation that stopped half way, usually on a conflict.
+@derive(Copy, Eq, Show)
+pub enum Op {
+    Merge,
+    Rebase,
+    CherryPick,
+    Revert
+}
+
+pub fn Op.name(op: Op) -> str {
+    match op {
+        .Merge => "merge",
+        .Rebase => "rebase",
+        .CherryPick => "cherry-pick",
+        .Revert => "revert",
+    }
+}
+
+/// Whether `--skip` exists for it (not for merge and revert).
+pub fn Op.skips(op: Op) -> bool {
+    op is .Rebase | .CherryPick
+}
+
+@derive(Eq, Show)
+pub enum OpAction {
+    Continue,
+    Abort,
+    Skip,
+    /// Throw away the changes of a file; a new file is deleted.
+    Discard { change: fiveed.git.model.Change },
+    /// Append a new file to the top-level .gitignore.
+    Ignore { change: fiveed.git.model.Change }
+}
+
+/// One .gitignore line that matches exactly this path from the top: the glob
+/// characters and a trailing space are escaped.
+pub fn ignore_line(path: str) -> str {
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    out.push_byte(47u8)
+    let n: u64 = path.len()
+    let i: u64 = 0u64
+    while i < n {
+        let c: u8 = path.byte(i)
+        if c == 42u8 || c == 63u8 || c == 91u8 || c == 92u8 || c == 35u8 || c == 33u8
+            || (c == 32u8 && i + 1u64 == n)
+        {
+            out.push_byte(92u8)
+        }
+        out.push_byte(c)
+        i = i + 1u64
+    }
+    out.push_byte(10u8)
+    out.into_str_lossy()
+}

@@ -1,0 +1,9 @@
+namespace fiveed.git.lines
+
+test "lines on an empty preview selects nothing" {
+    let preview = fiveed.git.model.Preview {
+        work: std.bytes.Bytes.new(),
+        staged: std.bytes.Bytes.new(),
+    }
+    assert fiveed.git.lines.Preview.lines(preview, false, 0u64, 0u64).is_none()
+}

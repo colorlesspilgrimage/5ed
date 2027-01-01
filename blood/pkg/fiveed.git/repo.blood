@@ -1,0 +1,137 @@
+//! Repository entry points and task handles.
+//!
+//! Read/write split (M4 contract): `Repository.refresh`/`Snapshot.preview`
+//! read through `pkg/git` + `pkg/diff` where parity holds and fall back to the
+//! bounded `std.sys.Process` runner for porcelain reads pkg/git cannot express.
+//! `Repository.execute`/`Snapshot.execute` write through `std.sys.Process`
+//! (git CLI). `refresh_graph` and the Snapshot task methods run on
+//! `std.tasks.Tasks` and report through `std.sync.Channel` + a cancel token.
+//!
+//! Kernel: fiveed.git.repo
+//! Reference: crates/fiveed-git/src/lib.rs
+//! Test: blood/pkg/fiveed.git/tests/repo_test.blood
+namespace fiveed.git.repo
+
+/// A background Git task: a channel of one result plus a cancel source.
+pub struct Task<T> {
+    priv rx: Option<std.sync.Receiver<T>>,
+    priv cancel: std.tasks.CancelSource
+}
+
+/// An already-finished empty task. M4.1 replaces this with a real worker.
+pub fn Task.empty<T: ?Discard + std.Portable>() -> Task<T> {
+    Task { rx: Option.None, cancel: std.tasks.CancelSource.new() }
+}
+
+/// The write command running now, or the last one the task ran.
+pub fn Task.running<T: ?Discard + std.Portable>(task: Task<T>) -> Option<fiveed.git.process.Running> {
+    let _ = task
+    Option.None
+}
+
+/// Stop the task if what runs now may be stopped; returns whether it was.
+pub fn Task.cancel<T: ?Discard + std.Portable>(mut task: Task<T>) -> bool {
+    task.cancel.cancel()
+    true
+}
+
+/// Poll for the result without blocking.
+pub fn Task.poll<T: ?Discard + std.Portable>(
+    mut task: Task<T>,
+) -> Option<Result<T, fiveed.git.process.GitError>> {
+    let _ = task
+    Option.None
+}
+
+/// Release the channel and cancel source.
+pub fn Task.close<T: ?Discard + std.Portable>(move task: Task<T>) {
+    let Task { rx, cancel } = move task
+    match move rx {
+        .Some(receiver) => std.sync.Receiver.release(move receiver),
+        .None => (),
+    }
+    cancel.close()
+}
+
+pub struct Repository {
+    priv runner: fiveed.git.process.Runner,
+    priv root: str
+}
+
+pub fn Repository.open(dir: str) -> Repository needs {
+    std.sys.Process, std.sys.Fs, fiveed.proc.ProcSys
+} fails { fiveed.git.process.GitError } {
+    Repository {
+        runner: fiveed.git.process.Runner.new(std.tasks.CancelSource.new()),
+        root: dir.clone(),
+    }
+}
+
+pub fn Repository.refresh(
+    repo: Repository,
+    count: u64,
+    graph: bool,
+) -> fiveed.git.model.Snapshot needs {
+    std.sys.Process, std.sys.Fs, fiveed.proc.ProcSys
+} fails { fiveed.git.process.GitError } {
+    let _ = repo
+    let _ = count
+    let _ = graph
+    fail fiveed.git.process.GitError.Failed { message: "M4.1 stub: Repository.refresh" }
+}
+
+pub fn Repository.preview(
+    repo: Repository,
+    item: fiveed.git.model.Item,
+) -> fiveed.git.model.Preview needs {
+    std.sys.Process, std.sys.Fs, fiveed.proc.ProcSys
+} fails { fiveed.git.process.GitError } {
+    let _ = repo
+    let _ = item
+    fail fiveed.git.process.GitError.Failed { message: "M4.1 stub: Repository.preview" }
+}
+
+pub fn Repository.execute(
+    repo: Repository,
+    action: fiveed.git.model.Action,
+    state: fiveed.git.model.Snapshot,
+) -> str needs {
+    std.sys.Process, std.sys.Fs, fiveed.proc.ProcSys
+} fails { fiveed.git.process.GitError } {
+    let _ = repo
+    let _ = action
+    let _ = state
+    fail fiveed.git.process.GitError.Failed { message: "M4.1 stub: Repository.execute" }
+}
+
+/// Refresh with `git log --graph` lanes in the commit labels if `graph`.
+pub fn refresh_graph(dir: str, count: u64, graph: bool) -> Task<fiveed.git.model.Snapshot> needs {
+    std.tasks.Tasks, std.sys.Process, std.sys.Fs, fiveed.proc.ProcSys
+} {
+    let _ = dir
+    let _ = count
+    let _ = graph
+    Task.empty()
+}
+
+pub fn Snapshot.preview(
+    snapshot: fiveed.git.model.Snapshot,
+    item: fiveed.git.model.Item,
+) -> Task<fiveed.git.model.Preview> needs {
+    std.tasks.Tasks, std.sys.Process, std.sys.Fs, fiveed.proc.ProcSys
+} {
+    let _ = snapshot
+    let _ = item
+    Task.empty()
+}
+
+pub fn Snapshot.execute(
+    snapshot: fiveed.git.model.Snapshot,
+    action: fiveed.git.model.Action,
+) -> Task<str> needs {
+    std.tasks.Tasks, std.sys.Process, std.sys.Fs, fiveed.proc.ProcSys
+} {
+    let _ = snapshot
+    let _ = action
+    Task.empty()
+}

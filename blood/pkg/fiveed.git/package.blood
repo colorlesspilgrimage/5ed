@@ -1,0 +1,23 @@
+Package {
+    name: "fiveed.git"
+    version: "0.1.0"
+    caps: [.Clock, .Env, .Fs, .Process]
+    test_caps: [.Clock, .Env, .Fs, .Process, .Scheduler]
+    deps: [
+        Dep { name: "fiveed.core", caps: [] }
+        Dep { name: "fiveed.proc", caps: [.Clock, .Env, .Fs, .Process] }
+        Dep { name: "git", source: .Blood, caps: [.Env, .Fs], allow_ffi: true }
+        Dep {
+            name: "diff"
+            source: .Blood
+            caps: []
+            allow_ffi: true
+            allow_callbacks: [
+                "blood_diff_abi_version", "blood_diff_lines", "blood_diff_patch",
+                "blood_diff_unified", "blood_differ_free", "blood_differ_lines",
+                "blood_differ_new", "blood_differ_unified", "blood_edit_find",
+                "blood_edit_replace"
+            ]
+        }
+    ]
+}

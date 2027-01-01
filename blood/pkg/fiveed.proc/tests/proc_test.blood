@@ -1,0 +1,27 @@
+namespace fiveed.proc
+
+test "host_mode requires an explicit one inside Flatpak" {
+    assert host_mode(Option.Some("1"), true, false)
+    assert host_mode(Option.Some("1"), false, true)
+    assert host_mode(Option.Some("1"), true, true)
+    assert !host_mode(Option.Some("1"), false, false)
+    assert !host_mode(Option.Some("0"), true, true)
+    assert !host_mode(Option.None, true, true)
+}
+
+test "env_arg is one argument" {
+    assert env_arg("LC_ALL", "C") == "--env=LC_ALL=C"
+    assert env_arg("EMPTY", "") == "--env=EMPTY="
+}
+
+test "host_argv shares the wrapper prefix" {
+    let argv: Vec<str> = host_argv("git", ["--env=LC_ALL=C"], ["status"])
+    assert argv.len() == 7u64
+    assert argv[0u64] == "flatpak-spawn"
+    assert argv[1u64] == "--host"
+    assert argv[2u64] == "--watch-bus"
+    assert argv[3u64] == "--env=LC_ALL=C"
+    assert argv[4u64] == "--"
+    assert argv[5u64] == "git"
+    assert argv[6u64] == "status"
+}
