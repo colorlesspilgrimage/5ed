@@ -1,0 +1,6 @@
+namespace fiveed.core.endings
+
+test "newline bytes follow the ending" {
+    assert Endings.newline(Endings.Crlf) == "\r\n"
+    assert Endings.newline(Endings.Lf) == "\n"
+}

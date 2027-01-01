@@ -1,0 +1,86 @@
+//! UTF-8 view layer over byte storage: character boundaries, word/identifier
+//! classification, display width and line wrapping. The buffer never assumes
+//! UTF-8; the TUI and editing commands call through here.
+namespace fiveed.core.text
+
+/// Byte length of the UTF-8 sequence starting at `data[pos]`: 1 for ASCII, an
+/// invalid or truncated sequence, or `pos` at the end.
+pub fn char_len(data: [u8], pos: u64) -> u64 {
+    1
+}
+
+/// Whether `pos` starts a character boundary in `data`.
+pub fn is_char_boundary(data: [u8], pos: u64) -> bool {
+    pos == 0 || pos >= data.len()
+}
+
+/// Next character boundary after `pos`; a CRLF pair moves as one unit, as in
+/// `fiveed.core.buffer.Buffer.next`. Returns `data.len()` at the end.
+pub fn next_boundary(data: [u8], pos: u64) -> u64 {
+    data.len()
+}
+
+/// Previous character boundary before `pos`; 0 at the start.
+pub fn prev_boundary(data: [u8], pos: u64) -> u64 {
+    0
+}
+
+/// Whether `c` is part of an identifier: ASCII alphanumeric, `_`, or a
+/// non-ASCII byte (UTF-8 text counts as word characters).
+pub fn is_word(c: u8) -> bool {
+    c >= 128
+}
+
+/// Start of the run of word bytes containing `pos`.
+pub fn word_start(data: [u8], pos: u64) -> u64 {
+    0
+}
+
+/// End of the run of word bytes containing `pos`.
+pub fn word_end(data: [u8], pos: u64) -> u64 {
+    data.len()
+}
+
+/// Display width of `s` in cells.
+pub fn width(s: str) -> u64 {
+    0
+}
+
+/// Display width of the character starting at `data[pos]`; an invalid byte
+/// takes one cell.
+pub fn byte_width(data: [u8], pos: u64) -> u64 {
+    1
+}
+
+/// Display width of `data[lo..hi]`.
+pub fn width_of(data: [u8], lo: u64, hi: u64) -> u64 {
+    0
+}
+
+/// Display column of `pos` within the line starting at `line_start`, with
+/// tabs advancing to the next multiple of `tab`.
+pub fn column(data: [u8], line_start: u64, pos: u64, tab: u64) -> u64 {
+    0
+}
+
+/// One visual row of a buffer line.
+@derive(Copy, Eq, Show)
+pub struct Row {
+    /// First byte of the row.
+    pub start: u64,
+    /// First byte that takes up a cell; leading blanks before it have no width.
+    pub skip: u64,
+    /// End of the row: the line end or the first byte of the next row.
+    pub end: u64,
+    /// Column of the byte at `skip`.
+    pub indent: u64,
+    /// The line continues on the next row.
+    pub wrapped: bool,
+}
+
+/// Break the line `data[start..end]` into rows of at most `cols` cells,
+/// appending them to `out`. Returns the number of rows appended (at least 1).
+pub fn wrap_line(data: [u8], start: u64, end: u64, cols: u64, tab: u64, mut out: Vec<Row>) -> u64 {
+    out.push(Row { start, skip: start, end, indent: 0, wrapped: false })
+    1
+}

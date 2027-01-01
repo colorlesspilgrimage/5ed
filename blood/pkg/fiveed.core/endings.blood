@@ -1,0 +1,35 @@
+//! Line-ending detection and normalization. Detection reads at most the first
+//! 8192 bytes and treats NUL or a lone CR as binary.
+namespace fiveed.core.endings
+
+@derive(Copy, Eq, Show)
+pub enum Endings {
+    Binary,
+    Lf,
+    Crlf,
+}
+
+/// Detect from the first 8192 bytes of `data`.
+pub fn Endings.detect(data: [u8]) -> Endings {
+    Endings.Lf
+}
+
+/// The bytes written for a line break: `"\r\n"` for CRLF, `"\n"` otherwise.
+pub fn Endings.newline(e: Endings) -> str {
+    if e is .Crlf {
+        "\r\n"
+    } else {
+        "\n"
+    }
+}
+
+/// Detect from a buffer without joining its two segments.
+pub fn detect_endings(b: fiveed.core.buffer.Buffer) -> Endings {
+    Endings.Lf
+}
+
+/// Rewrite every line break to `mode`. A no-op for `Binary` and for an
+/// already-normalized buffer; the rewrite is one undoable whole-buffer step
+/// (`Buffer.set_returns`), remapping `views` and live anchors.
+pub fn normalize_endings(mut b: fiveed.core.buffer.Buffer, mode: Endings, mut views: [fiveed.core.buffer.View]) {
+}

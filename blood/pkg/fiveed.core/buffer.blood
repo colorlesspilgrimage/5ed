@@ -1,0 +1,295 @@
+//! Byte-oriented gap buffer with a split line index, undo/redo chain, anchor
+//! slot table and KMP search. Positions are byte offsets everywhere; file
+//! contents need not be valid UTF-8 (`fiveed.core.text` is the UTF-8 view).
+//!
+//! One position mechanism (F9): `Buffer` owns a slot table and hands out
+//! `AnchorId`; `View { cursor, mark }` is two plain byte offsets passed into
+//! every edit and is not a tracked object. No `Weak`/`Rc`, no globals.
+namespace fiveed.core.buffer
+
+/// Cursor and mark of one open pane, as byte offsets. Not tracked by the
+/// buffer: pass it into `edit`/`undo`/`redo`/`reload` to have it adjusted.
+@derive(Copy, Eq, Show)
+pub struct View {
+    pub cursor: u64,
+    pub mark: Option<u64>,
+}
+
+/// The selected byte range, `(lo, hi)`, when a mark is set.
+pub fn View.selection(v: View) -> Option<(u64, u64)> {
+    if v.mark is .Some(m) {
+        if m < v.cursor {
+            Option.Some((m, v.cursor))
+        } else {
+            Option.Some((v.cursor, m))
+        }
+    } else {
+        Option.None
+    }
+}
+
+/// A view with the cursor at `cursor` and no mark.
+pub fn View.new(cursor: u64) -> View {
+    View { cursor, mark: Option.None }
+}
+
+/// One replacement of the original bytes `lo..hi` with `text`. A transaction
+/// (`[Edit]`) may span several disjoint, ascending ranges; offsets always
+/// refer to the pre-edit snapshot.
+pub struct Edit {
+    pub lo: u64,
+    pub hi: u64,
+    pub text: Vec<u8>,
+}
+
+pub fn Edit.new(lo: u64, hi: u64, move text: Vec<u8>) -> Edit {
+    Edit { lo, hi, text }
+}
+
+/// An insertion at `at`.
+pub fn Edit.insert(at: u64, move text: Vec<u8>) -> Edit {
+    Edit { lo: at, hi: at, text }
+}
+
+/// A deletion of `lo..hi`.
+pub fn Edit.delete(lo: u64, hi: u64) -> Edit {
+    Edit { lo, hi, text: Vec.new() }
+}
+
+/// One applied change, in the order a mirror of an earlier revision applies it.
+@derive(Eq, Show)
+pub struct AppliedChange {
+    pub at: u64,
+    pub old: Vec<u8>,
+    pub new: Vec<u8>,
+}
+
+/// Share one ordered group across all buffers affected by a single command.
+/// The counter lives in the buffer/editor state, never in a process global.
+@derive(Copy, Eq, Ord, Show)
+pub struct EditGroup {
+    pub id: u64,
+}
+
+pub fn EditGroup.new(id: u64) -> EditGroup {
+    EditGroup { id }
+}
+
+/// Handle for a position attached to the text on its right, living in the
+/// buffer's slot table. Release it when the holder (jump list, ...) dies.
+@derive(Copy, Eq, Show)
+pub struct AnchorId {
+    pub slot: u32,
+}
+
+/// Why an edit batch was refused. Nothing is changed when an edit fails.
+@derive(Copy, Eq, Show)
+pub enum EditError {
+    /// Ranges overlap, are out of order, or `lo > hi`.
+    Overlapping,
+    /// A range lies outside the buffer.
+    OutOfRange,
+    /// M0.0 stub only: the body is not implemented yet. M0.1 removes this.
+    Unimplemented,
+}
+
+pub struct Buffer {
+    storage: Vec<u8>,
+    revision: u64,
+    saved: u64,
+    next_revision: u64,
+    group_counter: u64,
+    anchors: Vec<Option<u64>>,
+}
+
+/// A buffer holding `storage`. The buffer never assumes UTF-8.
+pub fn Buffer.new(move storage: Vec<u8>) -> Buffer {
+    Buffer {
+        storage,
+        revision: 0,
+        saved: 0,
+        next_revision: 1,
+        group_counter: 0,
+        anchors: Vec.new(),
+    }
+}
+
+/// Length in bytes.
+pub fn Buffer.len(b: Buffer) -> u64 {
+    b.storage.len()
+}
+
+pub fn Buffer.is_empty(b: Buffer) -> bool {
+    b.storage.len() == 0
+}
+
+/// Whether the text differs from the last saved or reloaded revision.
+pub fn Buffer.is_dirty(b: Buffer) -> bool {
+    b.saved != b.revision
+}
+
+/// Current revision id; `changes_from` replays from an earlier one.
+pub fn Buffer.revision(b: Buffer) -> u64 {
+    b.revision
+}
+
+/// Mark the current revision as saved (`Document.save`/`reload`).
+pub fn Buffer.mark_saved(mut b: Buffer) {
+    b.saved = b.revision
+}
+
+/// Number of lines; an empty buffer has one.
+pub fn Buffer.line_count(b: Buffer) -> u64 {
+    1
+}
+
+/// Line containing `pos` (0-based).
+pub fn Buffer.row(b: Buffer, pos: u64) -> u64 {
+    0
+}
+
+/// Byte offset where line `row` starts; `len()` past the last line.
+pub fn Buffer.start(b: Buffer, row: u64) -> u64 {
+    0
+}
+
+/// Byte range `(start, end)` of line `row`, excluding its terminator.
+pub fn Buffer.line(b: Buffer, row: u64) -> (u64, u64) {
+    (0, 0)
+}
+
+/// Byte at `pos`, or `None` at or past the end.
+pub fn Buffer.byte(b: Buffer, pos: u64) -> Option<u8> {
+    Option.None
+}
+
+/// Next editing position: one UTF-8 sequence, one invalid byte, or a CRLF pair.
+pub fn Buffer.next(b: Buffer, pos: u64) -> u64 {
+    b.storage.len()
+}
+
+/// Previous editing position.
+pub fn Buffer.prev(b: Buffer, pos: u64) -> u64 {
+    0
+}
+
+/// Search the logical text without joining the gap. Forward returns the first
+/// match starting at or after `from`, reverse the last match starting before
+/// it. Queries longer than 64 KiB are refused with `None`.
+pub fn Buffer.find(b: Buffer, query: [u8], from: u64, reverse: bool) -> Option<u64> {
+    Option.None
+}
+
+/// `Some` view of `lo..hi` when the range lies on one side of the gap.
+pub fn Buffer.view_of(b: Buffer, lo: u64, hi: u64) -> Option<[u8]> {
+    if lo <= hi && hi <= b.storage.len() {
+        Option.Some(b.storage.view_range(lo, hi))
+    } else {
+        Option.None
+    }
+}
+
+/// Append the whole text to `out`, one copy per side of the gap.
+pub fn Buffer.copy_to(b: Buffer, mut out: std.bytes.Bytes) {
+    out.push_bytes(b.storage.view_of())
+}
+
+/// Append `lo..hi` to `out`, even when the range straddles the gap.
+pub fn Buffer.slice_into(b: Buffer, lo: u64, hi: u64, mut out: std.bytes.Bytes) {
+    if lo <= hi && hi <= b.storage.len() {
+        out.push_bytes(b.storage.view_range(lo, hi))
+    }
+}
+
+/// Owned copy of the whole text.
+pub fn Buffer.bytes(b: Buffer) -> Vec<u8> {
+    b.storage.clone()
+}
+
+/// The two storage segments, left of the gap then right of it, without
+/// joining them. `len()` of both together is `Buffer.len`.
+pub fn Buffer.segments(b: Buffer) -> ([u8], [u8]) {
+    (b.storage.view_range(0, b.storage.len()), b.storage.view_range(b.storage.len(), b.storage.len()))
+}
+
+/// Apply one transaction. All edits are validated before any byte changes;
+/// they are applied from the end so every offset refers to the same snapshot.
+pub fn Buffer.edit(mut b: Buffer, edits: [Edit], mut views: [View]) fails { EditError } {
+    let group = b.next_group()
+    b.edit_in_group(edits, mut views, group)?
+}
+
+/// `edit` recorded under a caller-chosen group (shared across buffers).
+pub fn Buffer.edit_in_group(mut b: Buffer, edits: [Edit], mut views: [View], group: EditGroup) fails { EditError } {
+    fail .Unimplemented
+}
+
+/// A fresh edit group from this buffer's own counter.
+pub fn Buffer.next_group(mut b: Buffer) -> EditGroup {
+    let g = EditGroup { id: b.group_counter }
+    b.group_counter += 1
+    g
+}
+
+/// Undo the last transaction, adjusting `views`. `false` when nothing to undo.
+pub fn Buffer.undo(mut b: Buffer, mut views: [View]) -> bool {
+    false
+}
+
+/// Redo the last undone transaction. `false` when nothing to redo.
+pub fn Buffer.redo(mut b: Buffer, mut views: [View]) -> bool {
+    false
+}
+
+/// External changes form a single undoable edit, preserving anchors in the
+/// common prefix and suffix. A dirty buffer is left alone unless `force`.
+pub fn Buffer.reload(mut b: Buffer, data: [u8], force: bool, mut views: [View]) -> bool {
+    false
+}
+
+/// The text changes turning a mirror at revision `from` into the current
+/// text, or `None` when `from` is off the chain or the chain holds a
+/// non-text step.
+pub fn Buffer.changes_from(b: Buffer, from: u64) -> Option<Vec<AppliedChange>> {
+    Option.None
+}
+
+/// Group of the most recent undo (`redo = false`) or redo entry.
+pub fn Buffer.history_group(b: Buffer, redo: bool) -> Option<EditGroup> {
+    Option.None
+}
+
+/// Append to a read-only process buffer without keeping a second copy in undo.
+pub fn Buffer.append_output(mut b: Buffer, bytes: [u8]) {
+}
+
+/// End of the last replacement: `(at, old, new)`.
+pub fn Buffer.replacement(b: Buffer) -> Option<(u64, Vec<u8>, Vec<u8>)> {
+    Option.None
+}
+
+/// Byte offset just past the last replacement.
+pub fn Buffer.last_change(b: Buffer) -> Option<u64> {
+    Option.None
+}
+
+/// Allocate an anchor slot at `at` (clamped to `len()`).
+pub fn Buffer.anchor(mut b: Buffer, at: u64) -> AnchorId {
+    AnchorId { slot: 0 }
+}
+
+/// Current offset of a live anchor, or `None` when released.
+pub fn Buffer.anchor_offset(b: Buffer, id: AnchorId) -> Option<u64> {
+    Option.None
+}
+
+/// Release an anchor slot. `false` when it was already released.
+pub fn Buffer.release(mut b: Buffer, id: AnchorId) -> bool {
+    false
+}
+
+/// Whole-buffer fast path for a global CR/LF rewrite: `old` are the offsets
+/// of carriage returns to drop, `new` the offsets where one is inserted.
+/// Views and anchors are remapped through the same helpers as `apply`.
+pub fn Buffer.set_returns(mut b: Buffer, old: [u64], new: [u64], mut views: [View]) {
+}
