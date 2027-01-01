@@ -1,7 +1,6 @@
 //! Compiler diagnostic line parser (pure string work).
 //!
-//! M5.0 contract: shapes frozen for M5.3; `Diagnostic.parse` is a compiling
-//! stub until M5.3 ports the Rust parser.
+//! M5.3 port of `crates/fiveed-project/src/diagnostics.rs`.
 //!
 //! Kernel: fiveed.project.diagnostics
 //! Reference: crates/fiveed-project/src/diagnostics.rs
@@ -26,9 +25,289 @@ pub struct Diagnostic {
     pub sub: bool
 }
 
+priv fn is_ascii_digit(b: u8) -> bool {
+    b >= 48u8 && b <= 57u8
+}
+
+priv fn utf8_len(b: u8) -> u64 {
+    if b < 128u8 {
+        1u64
+    } else if b < 224u8 {
+        2u64
+    } else if b < 240u8 {
+        3u64
+    } else {
+        4u64
+    }
+}
+
+/// Decoded code point at `pos` and its byte length, for non-ASCII bytes.
+priv fn char_at(s: str, pos: u64) -> (u32, u64) {
+    let b = s.byte(pos)
+    let len = utf8_len(b)
+    if len == 2u64 {
+        let c: u32 = ((b & 31u8).to_u32() << 6u32) | (s.byte(pos + 1u64) & 63u8).to_u32()
+        (c, len)
+    } else if len == 3u64 {
+        let c: u32 = ((b & 15u8).to_u32() << 12u32)
+            | ((s.byte(pos + 1u64) & 63u8).to_u32() << 6u32)
+            | (s.byte(pos + 2u64) & 63u8).to_u32()
+        (c, len)
+    } else {
+        let c: u32 = ((b & 7u8).to_u32() << 18u32)
+            | ((s.byte(pos + 1u64) & 63u8).to_u32() << 12u32)
+            | ((s.byte(pos + 2u64) & 63u8).to_u32() << 6u32)
+            | (s.byte(pos + 3u64) & 63u8).to_u32()
+        (c, len)
+    }
+}
+
+/// Byte length of the Unicode whitespace character at `pos`, or 0. Matches
+/// Rust `str::trim_start` (the Unicode White_Space set).
+priv fn space_len(s: str, pos: u64) -> u64 {
+    if pos >= s.len() {
+        return 0u64
+    }
+    let b = s.byte(pos)
+    if b < 128u8 {
+        if b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8 || b == 11u8 || b == 12u8 {
+            return 1u64
+        }
+        return 0u64
+    }
+    let (c, len) = char_at(s, pos)
+    let is_ws = c == 0x85u32
+        || c == 0xA0u32
+        || c == 0x1680u32
+        || (c >= 0x2000u32 && c <= 0x200Au32)
+        || c == 0x2028u32
+        || c == 0x2029u32
+        || c == 0x202Fu32
+        || c == 0x205Fu32
+        || c == 0x3000u32
+    if is_ws {
+        len
+    } else {
+        0u64
+    }
+}
+
+/// Byte offset of the first non-whitespace byte (`str::trim_start`).
+priv fn trim_start_pos(s: str) -> u64 {
+    let pos: u64 = 0u64
+    while pos < s.len() {
+        let n = space_len(s, pos)
+        if n == 0u64 {
+            break
+        }
+        pos += n
+    }
+    pos
+}
+
+/// Owned `str::trim()` (Unicode whitespace on both ends).
+priv fn trim_both(s: str) -> str {
+    let start = trim_start_pos(s)
+    let end: u64 = start
+    let pos: u64 = start
+    while pos < s.len() {
+        let n = space_len(s, pos)
+        if n != 0u64 {
+            pos += n
+        } else {
+            let next = pos + utf8_len(s.byte(pos))
+            end = next
+            pos = next
+        }
+    }
+    s[start..end].clone()
+}
+
+priv fn all_digits(s: str) -> bool {
+    if s.len() == 0u64 {
+        return false
+    }
+    let i: u64 = 0u64
+    while i < s.len() {
+        if !is_ascii_digit(s.byte(i)) {
+            return false
+        }
+        i += 1u64
+    }
+    true
+}
+
+/// Byte offset of the last occurrence of `needle`, if any.
+priv fn find_last_byte(s: str, needle: u8) -> Option<u64> {
+    let found: Option<u64> = Option.None
+    let i: u64 = 0u64
+    while i < s.len() {
+        if s.byte(i) == needle {
+            found = Option.Some(i)
+        }
+        i += 1u64
+    }
+    found
+}
+
+/// Byte offset of the first occurrence of `needle`, if any.
+priv fn find_pair(s: str, needle: str) -> Option<u64> {
+    let i: u64 = 0u64
+    while i + needle.len() <= s.len() {
+        if std.text.matches_at(s, i, needle) {
+            return Option.Some(i)
+        }
+        i += 1u64
+    }
+    Option.None
+}
+
+/// `location`: `path(line,col):` paren form first, then `path:line[:col]`.
+/// Reference: `location` in diagnostics.rs.
+priv fn split_location(s: str) -> Option<(str, str, Option<str>)> {
+    let open: Option<u64> = find_last_byte(s, 40u8)
+    if open is .Some(idx) {
+        let rest: str = s[idx + 1u64..s.len()].clone()
+        let sep: Option<u64> = find_pair(rest, "):")
+        if sep is .Some(k) {
+            let pair: str = rest[0u64..k].clone()
+            let first_comma: Option<u64> = find_first_byte(pair, 44u8)
+            match first_comma {
+                .Some(c) => {
+                    let first: str = pair[0u64..c].clone()
+                    let tail: str = pair[c + 1u64..pair.len()].clone()
+                    let second: str = match find_first_byte(tail, 44u8) {
+                        .Some(c2) => tail[0u64..c2].clone(),
+                        .None => tail,
+                    }
+                    return Option.Some((s[0u64..idx].clone(), first, Option.Some(second)))
+                }
+                .None => return Option.Some((s[0u64..idx].clone(), pair, Option.None)),
+            }
+        }
+    }
+    let i: u64 = 0u64
+    while i < s.len() {
+        if s.byte(i) == 58u8 {
+            let start1 = i + 1u64
+            let end1: u64 = start1
+            while end1 < s.len() && s.byte(end1) != 58u8 {
+                end1 += 1u64
+            }
+            let seg1: str = s[start1..end1].clone()
+            if all_digits(seg1) {
+                let col: Option<str> = Option.None
+                if end1 < s.len() {
+                    let start2 = end1 + 1u64
+                    let end2: u64 = start2
+                    while end2 < s.len() && s.byte(end2) != 58u8 {
+                        end2 += 1u64
+                    }
+                    let seg2: str = s[start2..end2].clone()
+                    if all_digits(seg2) {
+                        col = Option.Some(seg2)
+                    }
+                }
+                return Option.Some((s[0u64..i].clone(), seg1, col))
+            }
+        }
+        i += 1u64
+    }
+    Option.None
+}
+
+priv fn find_first_byte(s: str, needle: u8) -> Option<u64> {
+    let i: u64 = 0u64
+    while i < s.len() {
+        if s.byte(i) == needle {
+            return Option.Some(i)
+        }
+        i += 1u64
+    }
+    Option.None
+}
+
+/// `usize::from_str`: optional leading `+`, one or more ASCII digits, checked
+/// for `u64` overflow.
+priv fn parse_usize(s: str) -> Option<u64> {
+    if s.len() == 0u64 {
+        return Option.None
+    }
+    let i: u64 = 0u64
+    if s.byte(0u64) == 43u8 {
+        if s.len() == 1u64 {
+            return Option.None
+        }
+        i = 1u64
+    }
+    let acc: u64 = 0u64
+    while i < s.len() {
+        let b = s.byte(i)
+        if !is_ascii_digit(b) {
+            return Option.None
+        }
+        let d: u64 = (b - 48u8).to_u64()
+        if acc > (18_446_744_073_709_551_615u64 - d) / 10u64 {
+            return Option.None
+        }
+        acc = acc * 10u64 + d
+        i += 1u64
+    }
+    Option.Some(acc)
+}
+
 /// Parse one compiler output line into a jump target. Reference:
 /// `Diagnostic::parse`.
 pub fn Diagnostic.parse(raw: str) -> Option<Diagnostic> {
-    let _ = raw
-    Option.None
+    let start = trim_start_pos(raw)
+    let trimmed: str = raw[start..raw.len()].clone()
+    let rust: bool = std.text.matches_at(trimmed, 0u64, "--> ")
+    let target: str = if rust {
+        trimmed[4u64..trimmed.len()].clone()
+    } else {
+        trimmed.clone()
+    }
+    let loc = split_location(target)
+    let (file_raw, line_s, col_opt) = match loc {
+        .Some(v) => v,
+        .None => return Option.None,
+    }
+    let file: str = trim_both(file_raw)
+    let line_opt = parse_usize(line_s)
+    let line: u64 = match line_opt {
+        .Some(n) => n,
+        .None => return Option.None,
+    }
+    if file.len() == 0u64 || line == 0u64 {
+        return Option.None
+    }
+    let col_str: str = match col_opt {
+        .Some(c) => c,
+        .None => "1".clone(),
+    }
+    let col_opt2 = parse_usize(col_str)
+    let col_parsed: u64 = match col_opt2 {
+        .Some(n) => n,
+        .None => return Option.None,
+    }
+    let column: u64 = if col_parsed < 1u64 {
+        1u64
+    } else {
+        col_parsed
+    }
+    let severity: Severity = if raw.contains("warning") {
+        Severity.Warning
+    } else if raw.contains("error") {
+        Severity.Error
+    } else {
+        Severity.Other
+    }
+    let sub: bool = !rust && (trimmed != raw || raw.contains(": note:"))
+    Option.Some(Diagnostic {
+        path: file,
+        line: line,
+        column: column,
+        severity: severity,
+        sub: sub,
+    })
 }

@@ -1,21 +1,541 @@
 namespace fiveed.project.jobs
 
+// ---------------------------------------------------------------------------
+// Host-mode policy (crates/fiveed-proc/src/host.rs, tests/lifecycle.rs)
+// ---------------------------------------------------------------------------
+
 test "host mode opts in only on the literal one flag" {
     assert host_mode(Option.Some("1"))
     assert !host_mode(Option.Some("0"))
     assert !host_mode(Option.Some("yes"))
+    assert !host_mode(Option.Some("true"))
+    assert !host_mode(Option.Some("2"))
     assert !host_mode(Option.Some(""))
     assert !host_mode(Option.None)
     assert STOP_GRACE == std.time.seconds(2i64)
 }
+
+test "current host mode reads the flag from the environment" {
+    provide { std.sys.Env.Test } {
+        assert !current_host_mode()
+        std.sys.Env.Test.set(FLAG, "0")
+        assert !current_host_mode()
+        std.sys.Env.Test.set(FLAG, "yes")
+        assert !current_host_mode()
+        std.sys.Env.Test.set(FLAG, "1")
+        assert current_host_mode()
+        std.sys.Env.Test.set(FLAG, "0")
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Build argv (tests/lifecycle.rs: host_commands_run_in_the_project_directory)
+// ---------------------------------------------------------------------------
 
 test "Build.argv wraps for the host and keeps the project directory" {
     let build: Build = Build.shell("/work/p q", "make -j8", "*out*")
     let plain: Vec<str> = Build.argv(build, false)
     assert plain.len() == 3u64
     assert plain[0u64] == "/bin/sh"
+    assert plain[1u64] == "-c"
+    assert plain[2u64] == "make -j8"
     let host: Vec<str> = Build.argv(build, true)
     assert host.len() == 8u64
     assert host[0u64] == "flatpak-spawn"
+    assert host[1u64] == "--host"
+    assert host[2u64] == "--watch-bus"
     assert host[3u64] == "--directory=/work/p q"
+    assert host[4u64] == "--"
+    assert host[5u64] == "/bin/sh"
+    assert host[6u64] == "-c"
+    assert host[7u64] == "make -j8"
+}
+
+// ---------------------------------------------------------------------------
+// Build.discover (crates/fiveed-project/src/jobs.rs: Build::discover)
+// ---------------------------------------------------------------------------
+
+test "Build.discover finds build.sh before Makefile and walks up" {
+    provide { std.sys.Host, std.mem.Arena, fiveed.project.project.TrustSys } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("fiveed-jobs-discover")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root: str = std.path.resolve(std.r#test.TempDir.path(td))?
+        let child: str = std.path.join(root, "nested")
+        std.sys.Fs.create_dir(child)?
+        std.sys.Fs.write(
+            std.path.join(root, "build.sh"),
+            std.bytes.of_str("#!/bin/sh\nexit 0\n"),
+        )?
+        std.sys.Fs.write(
+            std.path.join(root, "Makefile"),
+            std.bytes.of_str("all:\n\t@true\n"),
+        )?
+        let build: Build = Build.discover(child, true)?
+        assert build.root == root
+        assert build.out == "*compilation*"
+        assert build.footer
+        assert build.save
+        assert !build.follow
+        let argv: Vec<str> = Build.argv(build, false)
+        assert argv.len() == 1u64
+        assert argv[0u64] == std.path.join(root, "build.sh")
+    }
+}
+
+test "Build.discover falls back to Makefile with -f Makefile" {
+    provide { std.sys.Host, std.mem.Arena, fiveed.project.project.TrustSys } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("fiveed-jobs-makefile")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root: str = std.path.resolve(std.r#test.TempDir.path(td))?
+        std.sys.Fs.write(
+            std.path.join(root, "Makefile"),
+            std.bytes.of_str("all:\n\t@true\n"),
+        )?
+        let build: Build = Build.discover(root, false)?
+        assert build.root == root
+        assert build.out == "*compilation*"
+        assert build.footer
+        assert !build.save
+        assert !build.follow
+        let argv: Vec<str> = Build.argv(build, false)
+        assert argv.len() == 3u64
+        assert argv[0u64] == "make"
+        assert argv[1u64] == "-f"
+        assert argv[2u64] == "Makefile"
+        let host: Vec<str> = Build.argv(build, true)
+        assert host.len() == 8u64
+        assert host[0u64] == "flatpak-spawn"
+        assert host[3u64] == "--directory=${root}"
+        assert host[5u64] == "make"
+        assert host[6u64] == "-f"
+        assert host[7u64] == "Makefile"
+    }
+}
+
+test "Build.discover reports missing scripts" {
+    provide { std.sys.Host, std.mem.Arena, fiveed.project.project.TrustSys } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("fiveed-jobs-missing")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root: str = std.path.resolve(std.r#test.TempDir.path(td))?
+        let message: str = try {
+            let _: Build = Build.discover(root, true)?
+            ""
+        } catch {
+            error => fiveed.project.project.ProjectError.message(error),
+        }
+        assert message.contains("Could not find build.sh or Makefile")
+        let kind_ok: bool = try {
+            let _: Build = Build.discover(root, true)?
+            false
+        } catch {
+            error => fiveed.project.project.ProjectError.kind(error)
+                == fiveed.project.project.ProjectErrorKind.NotFound,
+        }
+        assert kind_ok
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Lifecycle helpers (tests/lifecycle.rs)
+// ---------------------------------------------------------------------------
+
+priv fn exit_ok(exit: std.sys.Exit) -> bool {
+    match exit {
+        .Code { code } => code == 0u8,
+        _ => false,
+    }
+}
+
+priv fn exit_code(exit: std.sys.Exit) -> Option<u8> {
+    match exit {
+        .Code { code } => Option.Some(code),
+        _ => Option.None,
+    }
+}
+
+priv fn exit_signal(exit: std.sys.Exit) -> Option<u8> {
+    match exit {
+        .Signal { number } => Option.Some(number),
+        _ => Option.None,
+    }
+}
+
+priv fn chmod_path(path: str, mode: str) needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd: std.sys.Command = std.sys.command("chmod")
+    std.sys.arg(mut cmd, mode)
+    std.sys.arg(mut cmd, path)
+    let out: std.sys.Output = std.sys.Process.run_status(cmd)?
+    assert exit_ok(out.status)
+}
+
+priv fn job(root: str, script: str) -> Job needs {
+    std.sys.Process, std.sys.Fs, std.sys.Env,
+    std.mem.Arena, fiveed.project.project.TrustSys,
+} fails { fiveed.project.project.ProjectError } {
+    let build: Build = Build.shell(root, script, "*out*")
+    Build.spawn(build)?
+}
+
+priv fn count_newlines(out: std.bytes.Bytes) -> u64 {
+    let text: str = std.text.from_utf8_lossy(out.view_of())
+    let n: u64 = 0u64
+    let i: u64 = 0u64
+    while i < text.len() {
+        if text.byte(i) == 10u8 {
+            n = n + 1u64
+        }
+        i = i + 1u64
+    }
+    n
+}
+
+/// Poll until the first `lines` lines of output arrive.
+priv fn pids(mut job: Job, mut out: std.bytes.Bytes, lines: u64) -> Vec<u32> needs {
+    std.sys.Process, fiveed.proc.ProcSys, std.sys.Clock
+} fails { fiveed.project.project.ProjectError } {
+    let start: u64 = std.perf.now_ns()
+    while count_newlines(out) < lines {
+        let status: Option<std.sys.Exit> = Job.poll(mut job, mut out)?
+        assert status.is_none()
+        assert std.perf.now_ns() - start < 3_000_000_000u64
+        std.time.sleep(std.time.millis(2i64))
+    }
+    let text: str = std.text.from_utf8_lossy(out.view_of())
+    let all: Vec<str> = text.lines()
+    let ids: Vec<u32> = Vec.new<u32>()
+    let i: u64 = 0u64
+    while i < lines && i < all.len() {
+        let parsed: u64 = try {
+            std.num.parse_u64(all[i].trim())?
+        } catch {
+            std.Malformed { .. } => 0u64,
+            std.Overflow {} => 0u64,
+        }
+        ids.push(parsed.to_u32())
+        i = i + 1u64
+    }
+    ids
+}
+
+/// A process is gone once it no longer exists or only remains as a zombie of
+/// a parent other than the editor.
+priv fn gone(pid: u32) -> bool needs { std.sys.Fs } {
+    let stat: Option<str> = try {
+        Option.Some(std.sys.Fs.read_text("/proc/${pid}/stat")?)
+    } catch {
+        std.sys.IoError { .. } => Option.None,
+        std.Malformed { .. } => Option.None,
+    }
+    match stat {
+        .None => true,
+        .Some(s) => {
+            let parts: Vec<str> = s.split(")")
+            let last: str = parts[parts.len() - 1u64]
+            last.trim().starts_with("Z")
+        }
+    }
+}
+
+/// A signal to the process group reaches every member, but a child may still
+/// be handling it when the shell's exit is seen. Allow it a moment to die.
+priv fn dead(pid: u32) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    let start: u64 = std.perf.now_ns()
+    while !gone(pid) {
+        if std.perf.now_ns() - start > 500_000_000u64 {
+            return false
+        }
+        std.time.sleep(std.time.millis(5i64))
+    }
+    true
+}
+
+priv fn wait_job(mut job: Job, limit_ns: u64) -> Option<std.sys.Exit> needs {
+    std.sys.Process, fiveed.proc.ProcSys, std.sys.Clock
+} fails { fiveed.project.project.ProjectError } {
+    let start: u64 = std.perf.now_ns()
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    while std.perf.now_ns() - start < limit_ns {
+        let status: Option<std.sys.Exit> = Job.poll(mut job, mut out)?
+        match status {
+            .Some(exit) => return Option.Some(exit),
+            .None => (),
+        }
+        std.time.sleep(std.time.millis(5i64))
+    }
+    Option.None
+}
+
+priv fn kill_pid(pid: u32) needs { std.sys.Process } {
+    if pid > 0u32 {
+        let _: () = try {
+            std.sys.Process.kill(pid.to_u64(), std.sys.SIGKILL)?
+        } catch {
+            std.os.Errno { .. } => (),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Spawn and Job lifecycle (tests/lifecycle.rs, tests/workflow.rs)
+// ---------------------------------------------------------------------------
+
+test "spawn failures name the problem" {
+    provide {
+        std.sys.Host, std.mem.Arena,
+        fiveed.project.project.TrustSys, fiveed.proc.ProcSys,
+    } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("fiveed-jobs-spawn-fail")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root: str = std.path.resolve(std.r#test.TempDir.path(td))?
+        let gone_dir: str = std.path.join(root, "gone")
+        let message: str = try {
+            let build: Build = Build.shell(gone_dir, "true", "*out*")
+            let job: Job = Build.spawn(build)?
+            Job.close(move job)
+            ""
+        } catch {
+            error => fiveed.project.project.ProjectError.message(error),
+        }
+        assert message.contains("Missing command directory")
+    }
+}
+
+test "merged output exit code and null stdin" {
+    provide {
+        std.sys.Host, std.mem.Arena,
+        fiveed.project.project.TrustSys, fiveed.proc.ProcSys,
+    } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("fiveed-jobs-merged")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root: str = std.path.resolve(std.r#test.TempDir.path(td))?
+        let script: str = std.path.join(root, "build.sh")
+        std.sys.Fs.write(
+            script,
+            std.bytes.of_str(
+                "#!/bin/sh\nread line && exit 1\nprintf A\nprintf B >&2\nhead -c 400000 /dev/zero\nprintf C\nexit 7\n",
+            ),
+        )?
+        chmod_path(script, "700")?
+        let build: Build = Build.discover(root, true)?
+        let job: Job = Build.spawn(build)?
+        defer Job.close(move job)
+        let out: std.bytes.Bytes = std.bytes.Bytes.new()
+        let start: u64 = std.perf.now_ns()
+        let status: std.sys.Exit = loop {
+            match Job.poll(mut job, mut out)? {
+                .Some(exit) => break exit,
+                .None => (),
+            }
+            assert std.perf.now_ns() - start < 5_000_000_000u64
+            std.time.sleep(std.time.millis(1i64))
+        }
+        assert exit_code(status) == Option.Some(7u8)
+        assert out.len() == 400003u64
+        let text: str = out.to_str()?
+        assert text.starts_with("AB")
+        assert text.ends_with("C")
+    }
+}
+
+test "spawn refuses an untrusted build script" {
+    provide {
+        std.sys.Host, std.mem.Arena,
+        fiveed.project.project.TrustSys, fiveed.proc.ProcSys,
+    } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("fiveed-jobs-trust-spawn")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root: str = std.path.resolve(std.r#test.TempDir.path(td))?
+        let script: str = std.path.join(root, "build.sh")
+        std.sys.Fs.write(script, std.bytes.of_str("#!/bin/sh\nexit 0\n"))?
+        chmod_path(script, "700")?
+        let build: Build = Build.discover(root, true)?
+        chmod_path(script, "777")?
+        let refused: bool = try {
+            let job: Job = Build.spawn(build)?
+            Job.close(move job)
+            false
+        } catch {
+            error => fiveed.project.project.ProjectError.kind(error)
+                == fiveed.project.project.ProjectErrorKind.PermissionDenied,
+        }
+        assert refused
+    }
+}
+
+test "trust failures stop build discovery" {
+    provide { std.sys.Host, std.mem.Arena, fiveed.project.project.TrustSys } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("fiveed-jobs-trust-discover")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root: str = std.path.resolve(std.r#test.TempDir.path(td))?
+        let child: str = std.path.join(root, "nested")
+        std.sys.Fs.create_dir(child)?
+        std.sys.Fs.write(
+            std.path.join(root, "build.sh"),
+            std.bytes.of_str("#!/bin/sh\nexit 0\n"),
+        )?
+        let script: str = std.path.join(child, "build.sh")
+        std.sys.Fs.write(script, std.bytes.of_str("#!/bin/sh\nexit 0\n"))?
+        chmod_path(script, "666")?
+        let refused: bool = try {
+            let _: Build = Build.discover(child, true)?
+            false
+        } catch {
+            error => fiveed.project.project.ProjectError.kind(error)
+                == fiveed.project.project.ProjectErrorKind.PermissionDenied,
+        }
+        assert refused
+    }
+}
+
+test "Build.discover refuses group-writable build scripts" {
+    provide { std.sys.Host, std.mem.Arena, fiveed.project.project.TrustSys } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("fiveed-jobs-trust-mode")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root: str = std.path.resolve(std.r#test.TempDir.path(td))?
+        let script: str = std.path.join(root, "build.sh")
+        std.sys.Fs.write(script, std.bytes.of_str("#!/bin/sh\nexit 0\n"))?
+        chmod_path(script, "660")?
+        let refused: bool = try {
+            let _: Build = Build.discover(root, false)?
+            false
+        } catch {
+            error => fiveed.project.project.ProjectError.kind(error)
+                == fiveed.project.project.ProjectErrorKind.PermissionDenied
+                && fiveed.project.project.ProjectError.message(error)
+                    .contains("other users can change it"),
+        }
+        assert refused
+        chmod_path(script, "755")?
+        let build: Build = Build.discover(root, false)?
+        assert build.root == root
+    }
+}
+
+test "stop is prompt for a command that honours terminate" {
+    provide {
+        std.sys.Host, std.mem.Arena,
+        fiveed.project.project.TrustSys, fiveed.proc.ProcSys,
+    } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("fiveed-jobs-stop")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root: str = std.path.resolve(std.r#test.TempDir.path(td))?
+        let job: Job = job(root, "echo $$; sleep 30 & echo $!; wait")?
+        defer Job.close(move job)
+        let out: std.bytes.Bytes = std.bytes.Bytes.new()
+        let ids: Vec<u32> = pids(mut job, mut out, 2u64)?
+        let start: u64 = std.perf.now_ns()
+        Job.stop(mut job)
+        assert Job.stopping(job)
+        match wait_job(mut job, 1_000_000_000u64)? {
+            .Some(status) => {
+                assert std.perf.now_ns() - start < STOP_GRACE.ns.to_u64()
+                assert !exit_ok(status)
+                assert Job.finished(job)
+                for pid in ids {
+                    assert dead(pid)
+                }
+            }
+            .None => assert false,
+        }
+    }
+}
+
+test "stop escalates to kill after the grace period" {
+    provide {
+        std.sys.Host, std.mem.Arena,
+        fiveed.project.project.TrustSys, fiveed.proc.ProcSys,
+    } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("fiveed-jobs-escalate")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root: str = std.path.resolve(std.r#test.TempDir.path(td))?
+        let job: Job = job(root, "trap '' TERM; echo $$; sleep 30 & echo $!; wait; wait")?
+        defer Job.close(move job)
+        let out: std.bytes.Bytes = std.bytes.Bytes.new()
+        let ids: Vec<u32> = pids(mut job, mut out, 2u64)?
+        let start: u64 = std.perf.now_ns()
+        Job.stop(mut job)
+        let half: u64 = STOP_GRACE.ns.to_u64() / 2u64
+        assert wait_job(mut job, half)?.is_none()
+        let limit: u64 = STOP_GRACE.ns.to_u64() * 2u64
+        match wait_job(mut job, limit)? {
+            .Some(status) => {
+                assert std.perf.now_ns() - start >= STOP_GRACE.ns.to_u64()
+                assert exit_signal(status) == Option.Some(std.sys.SIGKILL.to_u8())
+                for pid in ids {
+                    assert dead(pid)
+                }
+            }
+            .None => assert false,
+        }
+    }
+}
+
+test "a grandchild holding the pipe does not hold the job" {
+    provide {
+        std.sys.Host, std.mem.Arena,
+        fiveed.project.project.TrustSys, fiveed.proc.ProcSys,
+    } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("fiveed-jobs-grandchild")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root: str = std.path.resolve(std.r#test.TempDir.path(td))?
+        let job: Job = job(root, "sleep 31 & echo $!; exit 3")?
+        defer Job.close(move job)
+        let out: std.bytes.Bytes = std.bytes.Bytes.new()
+        let start: u64 = std.perf.now_ns()
+        let status: std.sys.Exit = loop {
+            match Job.poll(mut job, mut out)? {
+                .Some(exit) => break exit,
+                .None => (),
+            }
+            assert std.perf.now_ns() - start < 2_000_000_000u64
+            std.time.sleep(std.time.millis(5i64))
+        }
+        assert exit_code(status) == Option.Some(3u8)
+        let poll_failed: bool = try {
+            let _: Option<std.sys.Exit> = Job.poll(mut job, mut out)?
+            false
+        } catch {
+            _ => true,
+        }
+        assert poll_failed
+        let text: str = out.to_str()?
+        let orphan: u64 = try {
+            std.num.parse_u64(text.trim())?
+        } catch {
+            std.Malformed { .. } => 0u64,
+            std.Overflow {} => 0u64,
+        }
+        kill_pid(orphan.to_u32())
+    }
+}
+
+test "dropping a job reaps it even when it ignores terminate" {
+    provide {
+        std.sys.Host, std.mem.Arena,
+        fiveed.project.project.TrustSys, fiveed.proc.ProcSys,
+    } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("fiveed-jobs-drop")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root: str = std.path.resolve(std.r#test.TempDir.path(td))?
+        let job: Job = job(root, "trap '' TERM; echo $$; sleep 30 & echo $!; wait; wait")?
+        let out: std.bytes.Bytes = std.bytes.Bytes.new()
+        let collected: Option<Vec<u32>> = try {
+            Option.Some(pids(mut job, mut out, 2u64)?)
+        } catch {
+            _ => Option.None,
+        }
+        let ids: Vec<u32> = match collected {
+            .Some(value) => value,
+            .None => {
+                Job.close(move job)
+                assert false
+                return
+            }
+        }
+        let start: u64 = std.perf.now_ns()
+        Job.close(move job)
+        assert std.perf.now_ns() - start < 2_000_000_000u64
+        assert !std.sys.Fs.exists("/proc/${ids[0u64]}")?
+        assert dead(ids[1u64])
+    }
 }
