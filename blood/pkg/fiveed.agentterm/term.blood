@@ -1,0 +1,146 @@
+//! Live agent pane: a `pty.Pty`, the `vt.Terminal` its output feeds, and the host edge.
+//!
+//! The pane owns no `terminal.Screen`: the app draws `Terminal.screen(t)` into its
+//! own `terminal.Screen` grid and waits on the pane's pty through the host wake edge
+//! (`Terminal.extra_fd(t)` with `terminal.WakeChannel.wait_host`, deadline from
+//! `terminal.Screen.wait_deadline`), then calls `Terminal.poll_read(t, deadline)`.
+namespace fiveed.agentterm
+
+/// Cap on queued input bytes (keys, pastes and reply bytes) for the child program.
+pub const QUEUE_LIMIT: u64 = 1_048_576u64
+/// Cap on queued input chunks; each chunk is at most `READ_CHUNK` bytes.
+pub const QUEUE_CHUNKS: u64 = 1024u64
+/// Most bytes one pty read takes.
+pub const READ_CHUNK: u64 = 65_536u64
+/// Smallest row count a pane is resized to.
+pub const MIN_ROWS: u16 = 2u16
+/// Smallest column count a pane is resized to.
+pub const MIN_COLS: u16 = 2u16
+
+/// One agent pane.
+///
+/// Linear: it owns `pty.Pty` (and its bounded `std.sync.Channel` input queue), so it
+/// must be consumed by `Terminal.stop(move t)` or `Terminal.kill(move t)`.
+pub struct Terminal {
+    /// Agent name the pane was spawned from.
+    pub name: str,
+    /// Resolved working directory of the child.
+    pub cwd: str,
+    /// Exit status once the child has been reaped.
+    pub status: Option<pty.ExitStatus>,
+    /// Monotonic nanoseconds (`std.perf.now_ns`) of the last output read.
+    pub last_activity: Option<u64>,
+    /// The child's pseudo-terminal.
+    priv pty: pty.Pty,
+    /// The emulated screen the child's output feeds.
+    priv emu: vt.Terminal,
+    /// Bounded input queue toward the child (`std.sync.Channel`, cap `QUEUE_CHUNKS`).
+    priv queue: std.sync.Channel<Vec<u8>>,
+    /// Bytes accepted by `Pty.write_some` but not yet written (head of the queue).
+    priv carry: std.bytes.Bytes,
+    /// Bytes in `carry` plus `queue`; never above `QUEUE_LIMIT`.
+    priv queued: u64,
+    /// Latest size requested through `request_size`, applied once stable.
+    priv pending_size: Option<pty.WinSize>,
+    /// Selection state; the surface lives in `select.blood`.
+    priv sel: Selection,
+}
+
+/// The emulated screen (cells, scrollback, cursor) for drawing.
+pub fn Terminal.screen(t: Terminal) -> view vt.Terminal from { t } {
+    t.emu
+}
+
+/// Lines scrolled back from the live screen (`0` = live bottom).
+pub fn Terminal.scrollback(t: Terminal) -> u64 {
+    vt.Terminal.viewport_offset(t.emu)
+}
+
+/// Scroll the viewport by `lines` (`> 0` scrolls up into scrollback), clamped by
+/// the emulator.
+pub fn Terminal.scroll(mut t: Terminal, lines: i64) {
+    vt.Terminal.scroll(mut t.emu, vt.ScrollTarget.Delta(lines))
+}
+
+/// Resize the pane now: clamp to at least `MIN_ROWS` x `MIN_COLS`, resize the pty and
+/// the emulator, and clear the selection when the column count changes.
+///
+/// Contract stub: M3.1 implements the body; this fails with ENOSYS.
+pub fn Terminal.resize(mut t: Terminal, rows: u16, cols: u16) needs { pty.PtySys } fails { std.sys.IoError } {
+    fail std.sys.io_of(std.os.ENOSYS, t.name)
+}
+
+/// Ask for a new size from the draw path. A size that keeps changing (a window or
+/// pane drag) is only recorded; it is applied once the same request arrives twice in
+/// a row. `resize` stays the immediate path.
+///
+/// Contract stub: M3.1 implements the body; this fails with ENOSYS.
+pub fn Terminal.request_size(mut t: Terminal, rows: u16, cols: u16) needs { pty.PtySys } fails { std.sys.IoError } {
+    fail std.sys.io_of(std.os.ENOSYS, t.name)
+}
+
+/// Paste `text` to the child, bracketed when the program asked for it; the emulator
+/// sanitises control bytes (`vt.Terminal.encode_paste`).
+///
+/// Contract stub: M3.1 implements the body; this fails with ENOSYS.
+pub fn Terminal.paste(mut t: Terminal, text: str) needs { pty.PtySys, std.os.Libc } fails { std.sys.IoError } {
+    fail std.sys.io_of(std.os.ENOSYS, t.name)
+}
+
+/// Encode a key event for the child with the emulator's current modes
+/// (`vt.Terminal.encode_key`).
+///
+/// Contract stub: M3.1 implements the body; this fails with ENOSYS.
+pub fn Terminal.input(mut t: Terminal, ev: vt.KeyEvent) needs { pty.PtySys, std.os.Libc } fails { std.sys.IoError } {
+    fail std.sys.io_of(std.os.ENOSYS, t.name)
+}
+
+/// Report a mouse event to the child when it asked for the mouse
+/// (`vt.Terminal.encode_mouse`). Returns false when the program does not want mouse
+/// reports, so the pane can use the event itself.
+///
+/// Contract stub: M3.1 implements the body; this fails with ENOSYS.
+pub fn Terminal.mouse(mut t: Terminal, ev: vt.MouseEvent) -> bool needs { pty.PtySys, std.os.Libc } fails { std.sys.IoError } {
+    fail std.sys.io_of(std.os.ENOSYS, t.name)
+}
+
+/// Read pty output into the emulator, at most `QUEUE_LIMIT` bytes.
+///
+/// `wait_deadline` is an absolute monotonic-nanosecond deadline (`std.perf.now_ns()`
+/// base, `0` = poll once without waiting), the deadline the host loop passes to
+/// `terminal.Screen.wait_deadline`. The read waits at most until it via
+/// `pty.Pty.read_within` and never sleeps in a loop. Returns whether anything
+/// changed (output read or status reaped) and how many bytes were read.
+///
+/// Contract stub: M3.1 implements the body; this fails with ENOSYS.
+pub fn Terminal.poll_read(mut t: Terminal, wait_deadline: u64) -> (bool, u64) needs { pty.PtySys, std.os.Libc } fails { std.sys.IoError } {
+    fail std.sys.io_of(std.os.ENOSYS, t.name)
+}
+
+/// The pty master's wait handle.
+pub fn Terminal.wait_handle(t: Terminal) -> pty.WaitHandle {
+    pty.Pty.wait_handle(t.pty)
+}
+
+/// The pty master fd for `terminal.WakeChannel.wait_host(ch, h, extra_fd, ns)` on
+/// the UI thread; `None` where the pty has no pollable fd.
+pub fn Terminal.extra_fd(t: Terminal) -> Option<i32> {
+    pty.WaitHandle.as_raw_fd(pty.Pty.wait_handle(t.pty))
+}
+
+/// Terminate the child (hangup, grace, then kill), release the input queue and
+/// consume the pane. Blocks while the child exits (`pty.Pty.close`), so call it
+/// from a worker task when a UI event loop is running; the UI only sees the result
+/// message.
+pub fn Terminal.stop(move t: Terminal) -> pty.ExitStatus needs { pty.PtySys, std.os.Libc } {
+    std.sync.Channel.release<Vec<u8>>(move t.queue)
+    pty.Pty.close(move t.pty)
+}
+
+/// Force-terminate the child (`SIGKILL`) and consume the pane. Blocks while the
+/// child is reaped (`pty.Pty.kill_and_close`); call it from a worker task when a UI
+/// event loop is running.
+pub fn Terminal.kill(move t: Terminal) -> pty.ExitStatus needs { pty.PtySys, std.os.Libc } {
+    std.sync.Channel.release<Vec<u8>>(move t.queue)
+    pty.Pty.kill_and_close(move t.pty)
+}

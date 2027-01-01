@@ -1,0 +1,13 @@
+namespace fiveed.agentterm
+
+test "the directory watch limits match the ported watcher" {
+    assert MAX_DIRS == 4096u64
+    assert MAX_DEPTH == 32u64
+    assert MAX_FILE_SIZE == 2_097_152u64
+    assert NUL_SCAN_BYTES == 8192u64
+    assert MAX_PENDING == 1024u64
+    assert MAX_SCAN_ENTRIES == 65_536u64
+    assert MAX_PANE_FILES == 32u64
+    let q = std.sync.Channel.new<str>(MAX_PENDING)
+    std.sync.Channel.release<str>(move q)
+}

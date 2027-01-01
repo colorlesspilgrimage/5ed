@@ -1,0 +1,10 @@
+namespace fiveed.agentterm
+
+test "a selection position holds a row and a column" {
+    let p: Pos = Pos.new(3u64, 4u64)
+    assert p.row == 3u64
+    assert p.col == 4u64
+    let s: Selection = Selection.new()
+    assert !s.dragging
+    assert DOUBLE_CLICK == std.time.millis(400i64)
+}
