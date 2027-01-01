@@ -1,10 +1,8 @@
 //! Project files (`project.5ed`), trust checks and command binding.
 //!
 //! M5.0 contract: public types and signatures are frozen for M5.1–M5.3.
-//! `Project.load`, `Project.reprint` and `Project.command` are compiling stubs
-//! (M5.1 fills them). `discover` is implemented so `fiveed.project.jobs` can
-//! build on it; the trust check itself is the M5.1 stub `untrusted_reason`
-//! (returns `None` until M5.1 lands the real uid/mode/ACL check).
+//! M5.1 fills the trust check, `Project.load`, `Project.reprint` and
+//! `Project.command`. `discover` stays as implemented at M5.0.
 //!
 //! Trust check FFI choice (M5.0 probe): `std.sys.Stat` exposes `mode` but no
 //! uid; `std.os.Libc` has neither `getxattr` nor `geteuid`; and
@@ -90,15 +88,433 @@ pub struct Project {
     priv source: str
 }
 
+priv const MAX_PROJECT_BYTES: u64 = 4_194_304u64
+priv const MAX_PROJECT_FILES: u64 = 100_000u64
+priv const MAX_PROJECT_ENTRIES: u64 = 1_000_000u64
+priv const MAX_COMMAND_NAME_LEN: u64 = 256u64
+priv const MAX_PATTERNS: u64 = 1024u64
+priv const MAX_PATTERN_LEN: u64 = 255u64
+priv const MAX_ACL_BYTES: u64 = 65_536u64
+
+priv const MODE_WRITE_MASK: u16 = 0x12u16
+priv const FILE_TYPE_MASK: u16 = 0xF000u16
+priv const FILE_TYPE_REG: u16 = 0x8000u16
+priv const FILE_TYPE_LINK: u16 = 0xA000u16
+priv const ACL_USER_OBJ: u16 = 0x01u16
+priv const ACL_WRITE: u16 = 0x02u16
+// Linux errno values: ENODATA (no xattr) and EOPNOTSUPP (no xattr support).
+priv const LINUX_ENODATA: i32 = 61i32
+
+priv struct Glob {
+    segments: Vec<str>
+}
+
+priv struct Matcher {
+    globs: Vec<Glob>
+}
+
+priv struct Limits {
+    files: u64,
+    entries: u64
+}
+
+priv fn split_star(pattern: str) -> Vec<str> {
+    let segments: Vec<str> = Vec.new<str>()
+    let start: u64 = 0u64
+    let i: u64 = 0u64
+    while i < pattern.len() {
+        if pattern.byte(i) == 42u8 {
+            segments.push(pattern[start..i].clone())
+            start = i + 1u64
+        }
+        i += 1u64
+    }
+    segments.push(pattern[start..pattern.len()].clone())
+    segments
+}
+
+priv fn glob_new(pattern: str) -> Glob {
+    Glob { segments: split_star(pattern) }
+}
+
+priv fn starts_with_bytes(name: str, seg: str) -> bool {
+    if seg.len() > name.len() {
+        return false
+    }
+    let i: u64 = 0u64
+    while i < seg.len() {
+        if name.byte(i) != seg.byte(i) {
+            return false
+        }
+        i += 1u64
+    }
+    true
+}
+
+priv fn ends_with_bytes(name: str, seg: str) -> bool {
+    if seg.len() > name.len() {
+        return false
+    }
+    let off: u64 = name.len() - seg.len()
+    let i: u64 = 0u64
+    while i < seg.len() {
+        if name.byte(off + i) != seg.byte(i) {
+            return false
+        }
+        i += 1u64
+    }
+    true
+}
+
+priv fn find_segment(name: str, start: u64, end: u64, seg: str) -> Option<u64> {
+    if seg.len() == 0u64 {
+        return Option.Some(start)
+    }
+    if end < start || end - start < seg.len() {
+        return Option.None
+    }
+    let last: u64 = end - seg.len()
+    let i: u64 = start
+    while i <= last {
+        let j: u64 = 0u64
+        let matched: bool = true
+        while j < seg.len() {
+            if name.byte(i + j) != seg.byte(j) {
+                matched = false
+                break
+            }
+            j += 1u64
+        }
+        if matched {
+            return Option.Some(i - start)
+        }
+        i += 1u64
+    }
+    Option.None
+}
+
+priv fn glob_matches(g: Glob, name: str) -> bool {
+    if g.segments.len() == 1u64 {
+        let only: str = g.segments[0u64].clone()
+        return name.len() == only.len() && starts_with_bytes(name, only)
+    }
+    let first: str = g.segments[0u64].clone()
+    let last_idx: u64 = g.segments.len() - 1u64
+    let last: str = g.segments[last_idx].clone()
+    let pos: u64 = 0u64
+    if first.len() > 0u64 {
+        if !starts_with_bytes(name, first) {
+            return false
+        }
+        pos = first.len()
+    }
+    let end: u64 = name.len()
+    if last.len() > 0u64 {
+        if !ends_with_bytes(name, last) {
+            return false
+        }
+        end = name.len() - last.len()
+    }
+    let k: u64 = 1u64
+    while k < last_idx {
+        let seg: str = g.segments[k].clone()
+        if seg.len() > 0u64 {
+            if pos > end {
+                return false
+            }
+            match find_segment(name, pos, end, seg) {
+                .Some(off) => { pos += off + seg.len() }
+                .None => return false,
+            }
+        }
+        k += 1u64
+    }
+    true
+}
+
+priv fn matcher_new(globs: [Glob]) -> Matcher {
+    let out: Vec<Glob> = Vec.new<Glob>()
+    for g in globs {
+        out.push(g.clone())
+    }
+    Matcher { globs: out }
+}
+
+priv fn matcher_matches(m: Matcher, name: str) -> bool {
+    let i: u64 = 0u64
+    while i < m.globs.len() {
+        if glob_matches(m.globs[i], name) {
+            return true
+        }
+        i += 1u64
+    }
+    false
+}
+
+priv fn get_value(c: fiveed.config.parse.Config, key: str) -> Option<fiveed.config.parse.Value> {
+    match c.get(key) {
+        .Some(v) => Option.Some(v.to_owned()),
+        .None => Option.None,
+    }
+}
+
+priv fn opt_field(value: Option<fiveed.config.parse.Value>, key: str) -> Option<fiveed.config.parse.Value> {
+    match value {
+        .Some(v) => v.field(key),
+        .None => Option.None,
+    }
+}
+
+priv fn field_string(value: fiveed.config.parse.Value, key: str) -> Option<str> {
+    match value.field(key) {
+        .Some(field) => match field.string() {
+            .Some(s) => Option.Some(s.to_owned()),
+            .None => Option.None,
+        },
+        .None => Option.None,
+    }
+}
+
+priv fn opt_string(value: Option<fiveed.config.parse.Value>, key: str) -> Option<str> {
+    match value {
+        .Some(v) => field_string(v, key),
+        .None => Option.None,
+    }
+}
+
+priv fn members(value: Option<fiveed.config.parse.Value>) -> Vec<(Option<str>, fiveed.config.parse.Value)> {
+    match value {
+        .Some(v) => v.members(),
+        .None => Vec.new<(Option<str>, fiveed.config.parse.Value)>(),
+    }
+}
+
+priv fn enabled(value: fiveed.config.parse.Value, key: str) -> bool {
+    value.flag(key)
+}
+
+priv fn file_name_of(path: str) -> str {
+    try {
+        std.path.file_name(path)?
+    } catch {
+        _ => path.clone()
+    }
+}
+
+priv fn compiled_patterns(value: Option<fiveed.config.parse.Value>, key: str) -> Vec<Glob> fails { ProjectError } {
+    let list: Vec<(Option<str>, fiveed.config.parse.Value)> = members(value)
+    let out: Vec<Glob> = Vec.new<Glob>()
+    for (_, item) in list {
+        match item.string() {
+            .Some(text) => {
+                if text.len() > MAX_PATTERN_LEN {
+                    fail ProjectError.Invalid { message: "${key}: a pattern is too long" }
+                }
+                out.push(glob_new(text.to_owned()))
+                if out.len() > MAX_PATTERNS {
+                    fail ProjectError.Invalid { message: "${key}: too many patterns" }
+                }
+            }
+            .None => {}
+        }
+    }
+    out
+}
+
+priv fn scan_load_path(
+    entry: fiveed.config.parse.Value,
+    root: str,
+    patterns: [Glob],
+    blacklist: [Glob],
+    mut limits: Limits,
+) -> Vec<str> needs { std.sys.Fs } fails { ProjectError } {
+    let dir_text: str = match field_string(entry.clone(), "path") {
+        .Some(d) => d,
+        .None => return Vec.new<str>(),
+    }
+    let dir_raw: str = if enabled(entry.clone(), "relative") {
+        std.path.join(root, dir_text)
+    } else {
+        dir_text.clone()
+    }
+    let dir: str = std.path.normalize(dir_raw)
+    if !std.path.is_abs(dir) {
+        fail ProjectError.Invalid { message: "absolute load path required" }
+    }
+    let pat: Matcher = matcher_new(patterns)
+    let black: Matcher = matcher_new(blacklist)
+    let files: Vec<str> = Vec.new<str>()
+    let stack: Vec<str> = Vec.new<str>()
+    stack.push(dir.clone())
+    let recursive: bool = enabled(entry, "recursive")
+    while stack.len() > 0u64 {
+        let folder: str = match try stack.pop() {
+            .Ok(value) => value,
+            .Err(_) => break,
+        }
+        let items: Vec<std.sys.DirEntry> = match try std.sys.Fs.list(folder) {
+            .Ok(value) => value,
+            .Err(error) => fail ProjectError.Io { error },
+        }
+        for item in items {
+            if limits.entries == 0u64 {
+                fail ProjectError.Invalid { message: "Project scan exceeded its entry limit" }
+            }
+            limits.entries -= 1u64
+            if matcher_matches(black, item.name) {
+                continue
+            }
+            if item.kind is .File && matcher_matches(pat, item.name) {
+                if limits.files == 0u64 {
+                    fail ProjectError.Invalid { message: "Project scan exceeded its file limit" }
+                }
+                limits.files -= 1u64
+                files.push(std.path.join(folder, item.name))
+            } else if item.kind is .Dir && recursive {
+                stack.push(std.path.join(folder, item.name))
+            }
+        }
+    }
+    files
+}
+
+priv fn merge_keys(mut keys: Map<str, str>, tab: Option<fiveed.config.parse.Value>) {
+    let list: Vec<(Option<str>, fiveed.config.parse.Value)> = members(tab)
+    for (key_opt, val) in list {
+        match key_opt {
+            .Some(key) => match val.string() {
+                .Some(text) => { keys.insert(key.clone(), text.to_owned()) }
+                .None => {}
+            }
+            .None => {}
+        }
+    }
+}
+
+priv fn read_source(path: str) -> str needs { std.sys.Fs } fails { ProjectError } {
+    let bound: u64 = MAX_PROJECT_BYTES + 1u64
+    let bytes: std.bytes.Bytes = try {
+        std.sys.Fs.read_regular_bounded(path, bound)?
+    } catch {
+        error => {
+            let st: Option<std.sys.Stat> =
+                try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))
+            if st is .Some(s) && s.kind is .File && s.len > MAX_PROJECT_BYTES {
+                fail ProjectError.Invalid { message: "${file_name_of(path)} is too large" }
+            }
+            fail ProjectError.Io { error }
+        }
+    }
+    if bytes.len() > MAX_PROJECT_BYTES {
+        fail ProjectError.Invalid { message: "${file_name_of(path)} is too large" }
+    }
+    let text: str = try {
+        bytes.to_str()?
+    } catch {
+        _ => fail ProjectError.Invalid { message: "stream did not contain valid UTF-8" }
+    }
+    text
+}
+
 /// Load the nearest `project.5ed` at or above `from` and bind its commands
 /// against `settings`. Reference: `Project::load`.
 pub fn Project.load(
     from: str,
     settings: fiveed.config.parse.Config,
 ) -> Project needs { std.sys.Fs, std.mem.Arena, TrustSys } fails { ProjectError } {
-    let _ = from
-    let _ = settings
-    fail ProjectError.Invalid { message: "M5.1 stub: Project.load" }
+    let found: Option<str> = discover(from, "project.5ed")?
+    let path: str = match found {
+        .Some(p) => p,
+        .None => fail ProjectError.NotFound { message: "No project.5ed found" },
+    }
+    let root: str = try {
+        std.path.parent(path)?
+    } catch {
+        _ => fail ProjectError.Invalid { message: "project file has no parent folder" }
+    }
+    let source: str = read_source(path)?
+    let config: fiveed.config.parse.Config = try {
+        fiveed.config.parse.Config.parse(source)?
+    } catch {
+        error => fail ProjectError.Config { error: error }
+    }
+    let version_ok: bool = match config.version {
+        .Some(v) => v == 2u32,
+        .None => false,
+    }
+    if !version_ok {
+        fail ProjectError.Invalid { message: "project.5ed requires version(2)" }
+    }
+    let name: str = match config.string("project_name") {
+        .Some(text) => text.to_owned(),
+        .None => "5ed".clone(),
+    }
+    let patterns: Vec<Glob> = compiled_patterns(get_value(config, "patterns"), "patterns")?
+    let blacklist: Vec<Glob> = compiled_patterns(get_value(config, "blacklist_patterns"), "blacklist_patterns")?
+    let files: Vec<str> = Vec.new<str>()
+    let limits: Limits = Limits { files: MAX_PROJECT_FILES, entries: MAX_PROJECT_ENTRIES }
+    let load_paths: Option<fiveed.config.parse.Value> = opt_field(get_value(config, "load_paths"), "linux")
+    for (_, entry) in members(load_paths) {
+        let found_files: Vec<str> = scan_load_path(entry, root, patterns.view_of(), blacklist.view_of(), mut limits)?
+        for f in found_files {
+            files.push(f.clone())
+        }
+    }
+    files.sort()
+    files.dedup()
+
+    let commands: Vec<(str, fiveed.project.jobs.Build)> = Vec.new<(str, fiveed.project.jobs.Build)>()
+    for (key_opt, value) in members(get_value(config, "commands")) {
+        match key_opt {
+            .Some(key) => {
+                if key.len() > MAX_COMMAND_NAME_LEN {
+                    fail ProjectError.Invalid { message: "command name is too long" }
+                }
+                match field_string(value.clone(), "linux") {
+                    .Some(script) => {
+                        if script.len() > 0u64 {
+                            let out: str = match field_string(value.clone(), "out") {
+                                .Some(o) => if o.len() > 0u64 { o } else { "*dump*".clone() },
+                                .None => "*dump*".clone(),
+                            }
+                            let spec: fiveed.project.jobs.Build =
+                                fiveed.project.jobs.Build.shell(root, script, out)
+                            spec.save = enabled(value.clone(), "save_dirty_files")
+                            spec.footer = enabled(value.clone(), "footer_panel")
+                            spec.follow = enabled(value, "cursor_at_end")
+                            commands.push((key.clone(), spec))
+                        }
+                    }
+                    .None => {}
+                }
+            }
+            .None => {}
+        }
+    }
+
+    let user: str = match settings.string("user_name") {
+        .Some(text) => text.to_owned(),
+        .None => "not-set".clone(),
+    }
+    let keys: Map<str, str> = Map.new<str, str>()
+    let tab1: Option<fiveed.config.parse.Value> = get_value(config, "fkey_command")
+    let tab2: Option<fiveed.config.parse.Value> =
+        opt_field(get_value(config, "fkey_command_override"), user)
+    let tab3: Option<fiveed.config.parse.Value> =
+        opt_field(get_value(settings, "fkey_command_override"), user)
+    merge_keys(mut keys, tab1)
+    merge_keys(mut keys, tab2)
+    merge_keys(mut keys, tab3)
+
+    Project {
+        root: root.clone(),
+        name: name,
+        files: files,
+        commands: commands,
+        keys: keys,
+        approved: false,
+        source: source,
+    }
 }
 
 /// Command names in project-file order. Reference: `Project::names`.
@@ -136,8 +552,23 @@ pub fn Project.path(p: Project) -> str {
 pub fn Project.reprint(
     p: Project,
 ) -> str needs { std.sys.Fs, std.mem.Arena, TrustSys } fails { ProjectError } {
-    let _ = p
-    fail ProjectError.Invalid { message: "M5.1 stub: Project.reprint" }
+    let path: str = Project.path(p)
+    match untrusted_reason(path) {
+        .Some(reason) => fail ProjectError.PermissionDenied {
+            message: "Not rewriting ${path}: ${reason}."
+        },
+        .None => {}
+    }
+    let source: str = read_source(path)?
+    if source != p.source {
+        fail ProjectError.Changed
+    }
+    let config: fiveed.config.parse.Config = try {
+        fiveed.config.parse.Config.parse(p.source)?
+    } catch {
+        error => fail ProjectError.Config { error: error }
+    }
+    fiveed.project.reprint.print(config)
 }
 
 /// Record that the project file now holds `text`, the output of `reprint`.
@@ -151,24 +582,185 @@ pub fn Project.command(
     p: Project,
     name: str,
 ) -> fiveed.project.jobs.Build needs { std.sys.Fs, std.mem.Arena, TrustSys } fails { ProjectError } {
-    let _ = p
-    let _ = name
-    fail ProjectError.Invalid { message: "M5.1 stub: Project.command" }
+    if !p.approved {
+        fail ProjectError.PermissionDenied { message: "Project commands need approval" }
+    }
+    let path: str = Project.path(p)
+    trusted(path)?
+    let source: str = read_source(path)?
+    if source != p.source {
+        fail ProjectError.Changed
+    }
+    for (key, command) in p.commands {
+        if key == name {
+            return command.clone()
+        }
+    }
+    fail ProjectError.Invalid { message: "No matching command" }
 }
 
 /// Parse a Linux POSIX ACL xattr value and report whether any non-owner entry
 /// grants write. Malformed values fail `AclError.Malformed` (treated as
 /// untrusted by the caller). Reference: `acl_has_write`.
 pub fn acl_has_write(data: [u8]) -> bool fails { AclError } {
-    let _ = data
-    fail AclError.Malformed
+    if data.len() < 4u64 || (data.len() - 4u64) % 8u64 != 0u64 {
+        fail AclError.Malformed
+    }
+    let version: u32 = data[0u64].to_u32()
+        | (data[1u64].to_u32() << 8u32)
+        | (data[2u64].to_u32() << 16u32)
+        | (data[3u64].to_u32() << 24u32)
+    if version != 2u32 {
+        fail AclError.Malformed
+    }
+    let write: bool = false
+    let i: u64 = 4u64
+    while i < data.len() {
+        let tag: u16 = data[i].to_u16() | (data[i + 1u64].to_u16() << 8u16)
+        let perm: u16 = data[i + 2u64].to_u16() | (data[i + 3u64].to_u16() << 8u16)
+        let valid_tag: bool = tag == 0x01u16 || tag == 0x02u16 || tag == 0x04u16
+            || tag == 0x08u16 || tag == 0x10u16 || tag == 0x20u16
+        if !valid_tag {
+            fail AclError.Malformed
+        }
+        if tag != ACL_USER_OBJ && (perm & ACL_WRITE) != 0u16 {
+            write = true
+        }
+        i += 8u64
+    }
+    write
+}
+
+priv fn is_symlink(st: std.sys.CStat) -> bool {
+    (std.sys.stat_mode(st) & FILE_TYPE_MASK) == FILE_TYPE_LINK
+}
+
+priv fn is_file(st: std.sys.CStat) -> bool {
+    (std.sys.stat_mode(st) & FILE_TYPE_MASK) == FILE_TYPE_REG
+}
+
+priv fn trusted_owner(st: std.sys.CStat) -> bool needs { TrustSys } {
+    let uid: u32 = std.sys.stat_uid(st)
+    uid == 0u32 || uid == TrustSys.geteuid()
+}
+
+priv fn trusted_writers(st: std.sys.CStat) -> bool {
+    (std.sys.stat_mode(st) & MODE_WRITE_MASK) == 0u16
+}
+
+priv fn acl_allows_write(
+    cpath: std.ffi.CStr,
+    name: std.ffi.CStr,
+) -> Option<bool> needs { TrustSys } {
+    let buf: Vec<u8> = Vec.filled(MAX_ACL_BYTES, 0u8)
+    let slice: [u8] = buf.items.slice_mut(0u64, MAX_ACL_BYTES)
+    let res: Result<i64, std.os.Errno> = try TrustSys.getxattr(cpath, name, mut slice)
+    match res {
+        .Ok(n) => {
+            if n < 0i64 {
+                return Option.None
+            }
+            let got: u64 = n.to_u64()
+            if got > MAX_ACL_BYTES {
+                return Option.None
+            }
+            let data: [u8] = slice[0u64..got]
+            let parsed: Result<bool, AclError> = try acl_has_write(data)
+            match parsed {
+                .Ok(write) => Option.Some(write),
+                .Err(_) => Option.None,
+            }
+        }
+        .Err(error) => {
+            if error.code == LINUX_ENODATA || error.code == std.os.EOPNOTSUPP {
+                Option.Some(false)
+            } else {
+                Option.None
+            }
+        }
+    }
 }
 
 /// Why a project file or build script must not be used, matching the reference
-/// editor's wording. M5.1 replaces this stub with the real owner/mode/ACL and
-/// parent-folder check; it returns `None` now so `discover` works for M5.2.
+/// editor's wording. Every check failure fails closed (returns `Some`).
 pub fn untrusted_reason(path: str) -> Option<str> needs { std.sys.Fs, std.mem.Arena, TrustSys } {
-    let _ = path
+    let cpath: std.ffi.CStr = try {
+        std.ffi.CStr.from_str(path)?
+    } catch {
+        _ => return Option.Some("it cannot be read".clone())
+    }
+    let link_st: std.sys.CStat = std.sys.stat_of(0u16, 0i64)
+    let link_res: Result<i32, std.os.Errno> = try TrustSys.lstat(cpath, mut link_st)
+    match link_res {
+        .Ok(rc) => if rc != 0i32 {
+            return Option.Some("it cannot be read".clone())
+        },
+        .Err(_) => return Option.Some("it cannot be read".clone()),
+    }
+    if is_symlink(link_st) && !trusted_owner(link_st) {
+        return Option.Some("it is a link owned by another user".clone())
+    }
+    let file_st: std.sys.CStat = std.sys.stat_of(0u16, 0i64)
+    let file_res: Result<i32, std.os.Errno> = try TrustSys.stat(cpath, mut file_st)
+    match file_res {
+        .Ok(rc) => if rc != 0i32 {
+            return Option.Some("it cannot be read".clone())
+        },
+        .Err(_) => return Option.Some("it cannot be read".clone()),
+    }
+    if !is_file(file_st) {
+        return Option.Some("it is not a regular file".clone())
+    }
+    if !trusted_owner(file_st) {
+        return Option.Some("it is owned by another user".clone())
+    }
+    if !trusted_writers(file_st) {
+        return Option.Some("other users can change it".clone())
+    }
+    match acl_allows_write(cpath, std.ffi.cstr_static("system.posix_acl_access")) {
+        .Some(true) => return Option.Some("other users can change it".clone()),
+        .Some(false) => {}
+        .None => return Option.Some("its access list cannot be read".clone()),
+    }
+    let target: str = try {
+        std.sys.Fs.resolve(path)?
+    } catch {
+        _ => return Option.Some("its folder cannot be read".clone())
+    }
+    let parent: str = try {
+        std.path.parent(target)?
+    } catch {
+        _ => return Option.Some("its folder cannot be read".clone())
+    }
+    let pcpath: std.ffi.CStr = try {
+        std.ffi.CStr.from_str(parent)?
+    } catch {
+        _ => return Option.Some("its folder cannot be read".clone())
+    }
+    let parent_st: std.sys.CStat = std.sys.stat_of(0u16, 0i64)
+    let parent_res: Result<i32, std.os.Errno> = try TrustSys.stat(pcpath, mut parent_st)
+    match parent_res {
+        .Ok(rc) => if rc != 0i32 {
+            return Option.Some("its folder cannot be read".clone())
+        },
+        .Err(_) => return Option.Some("its folder cannot be read".clone()),
+    }
+    if !trusted_owner(parent_st) {
+        return Option.Some("its folder is owned by another user".clone())
+    }
+    if !trusted_writers(parent_st) {
+        return Option.Some("other users can replace it".clone())
+    }
+    match acl_allows_write(pcpath, std.ffi.cstr_static("system.posix_acl_access")) {
+        .Some(true) => return Option.Some("other users can replace it".clone()),
+        .Some(false) => {}
+        .None => return Option.Some("its folder cannot be read".clone()),
+    }
+    match acl_allows_write(pcpath, std.ffi.cstr_static("system.posix_acl_default")) {
+        .Some(true) => return Option.Some("other users can replace it".clone()),
+        .Some(false) => {}
+        .None => return Option.Some("its folder cannot be read".clone()),
+    }
     Option.None
 }
 
