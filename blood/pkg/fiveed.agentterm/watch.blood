@@ -1,0 +1,59 @@
+//! Report text files that a program finishes writing under its pane's directory.
+//!
+//! Replacement for the Rust inotify `DirWatch` (`crates/fiveed-terminal/src/watch.rs`)
+//! over `pkg/watch`: recursive, coalescing, deadline-exact `Watch`, filtered down to
+//! the files a pane reports. The filter keeps regular files of at most
+//! `MAX_FILE_SIZE` bytes with no NUL byte in the first `NUL_SCAN_BYTES` bytes whose
+//! name neither starts with `.` nor ends with `~`; directories whose name starts
+//! with `.`, or is `node_modules` or `__pycache__`, are not watched. A pane takes at
+//! most `MAX_PANE_FILES` files from its watcher per tick.
+namespace fiveed.agentterm
+
+/// Most directories watched under one pane's root.
+pub const MAX_DIRS: u64 = 4096u64
+/// Deepest directory level watched under the root.
+pub const MAX_DEPTH: u64 = 32u64
+/// Largest file reported as text (2 MiB).
+pub const MAX_FILE_SIZE: u64 = 2_097_152u64
+/// Bytes of a file's head scanned for a NUL byte.
+pub const NUL_SCAN_BYTES: u64 = 8192u64
+/// Most finished files queued before the watcher reports `truncated`.
+pub const MAX_PENDING: u64 = 1024u64
+/// Most directory entries inspected in one add/drain pass.
+pub const MAX_SCAN_ENTRIES: u64 = 65_536u64
+/// Most files one pane takes from its watcher per tick.
+pub const MAX_PANE_FILES: u64 = 32u64
+
+/// One pane's directory watch.
+///
+/// Linear: it owns a `watch.Watch` and a bounded `std.sync.Channel` of pending
+/// paths, so it must be consumed by `DirWatch.close(move w)`.
+pub struct DirWatch {
+    /// More than `MAX_DIRS` directories or `MAX_PENDING` files: some were dropped.
+    pub truncated: bool,
+    priv watch: watch.Watch,
+    priv pending: std.sync.Channel<str>,
+    priv root: str,
+}
+
+/// Watch `root` and the directories below it. Fails when no directory can be
+/// watched.
+///
+/// Contract stub: M3.2 implements the body; this fails with ENOSYS.
+pub fn DirWatch.open(root: str) -> DirWatch needs { std.sys.Fs, std.os.Libc, std.sys.Clock } fails { std.sys.IoError } {
+    fail std.sys.io_of(std.os.ENOSYS, root)
+}
+
+/// The next text file that was written or moved into place, if any. Drains what is
+/// ready without waiting; a pane calls it at most `MAX_PANE_FILES` times per tick.
+///
+/// Contract stub: M3.2 implements the body.
+pub fn DirWatch.next_file(mut w: DirWatch) -> Option<str> needs { std.sys.Fs, std.os.Libc, std.sys.Clock } fails { std.sys.IoError } {
+    Option.None
+}
+
+/// Close the watcher and release its queue, consuming the watch.
+pub fn DirWatch.close(move w: DirWatch) needs { std.sys.Fs, std.os.Libc } {
+    std.sync.Channel.release<str>(move w.pending)
+    watch.Watch.close(move w.watch)
+}

@@ -1,0 +1,11 @@
+namespace fiveed.agentterm
+
+test "a pane's queue and read budgets are bounded" {
+    assert QUEUE_LIMIT == 1_048_576u64
+    assert QUEUE_CHUNKS == 1024u64
+    assert READ_CHUNK == 65_536u64
+    assert MIN_ROWS == 2u16
+    assert MIN_COLS == 2u16
+    let q = std.sync.Channel.new<Vec<u8>>(QUEUE_CHUNKS)
+    std.sync.Channel.release<Vec<u8>>(move q)
+}

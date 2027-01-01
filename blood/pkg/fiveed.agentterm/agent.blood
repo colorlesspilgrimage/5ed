@@ -1,0 +1,48 @@
+//! Agent pane configuration and spawning.
+//!
+//! Port of `crates/fiveed-terminal/src/lib.rs` (`Agent`, `MAX_AGENT_NAME`).
+namespace fiveed.agentterm
+
+/// Longest configured agent name kept; longer names are cut back to a UTF-8 boundary.
+pub const MAX_AGENT_NAME: u64 = 1024u64
+
+/// One configured agent program.
+///
+/// `name` is the key under `agents`, `program` the `command` field, `args` the
+/// `args` list, `cwd` the `cwd` field relative to the pane's base directory, and
+/// `env` the `env` list of `(name, value)` pairs layered over the inherited
+/// environment.
+@derive(Eq, Show)
+pub struct Agent {
+    pub name: str,
+    pub program: str,
+    pub args: Vec<str>,
+    pub cwd: str,
+    pub env: Vec<(str, str)>,
+}
+
+/// The configured agents, in `agents` list order.
+///
+/// Reads `agents` from `config`: each entry is a named list with a non-empty
+/// `command` string, an optional `cwd` string, an optional `args` list of strings
+/// and an optional `env` list of `(name, value)` strings. Entries without a name
+/// or `command`, or with a malformed `args`/`env`, are skipped. Names are cut to
+/// `MAX_AGENT_NAME` bytes on a UTF-8 boundary. Returns no agents when `agents` is
+/// absent or is not a list.
+///
+/// Contract stub: M3.1 implements the body.
+pub fn Agent.configured(config: fiveed.config.parse.Config) -> Vec<Agent> {
+    Vec.new<Agent>()
+}
+
+/// Spawn this agent on a new pseudo-terminal of `rows` x `cols`.
+///
+/// Resolves `base` joined with `cwd`, clamps the size to at least 2x2, and starts
+/// the program with `TERM=xterm-256color`, `COLORTERM=truecolor` and `env` layered
+/// over the inherited environment (`pty.EnvPolicy`). The returned `Terminal` owns
+/// the pty, its emulator and its bounded input queue.
+///
+/// Contract stub: M3.1 implements the body; this fails with ENOSYS.
+pub fn Agent.spawn(a: Agent, base: str, rows: u16, cols: u16) -> Terminal needs { pty.PtySys, std.sys.Fs } fails { std.sys.IoError } {
+    fail std.sys.io_of(std.os.ENOSYS, a.program)
+}

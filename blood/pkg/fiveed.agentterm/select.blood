@@ -1,0 +1,127 @@
+//! Mouse text selection over a pane's emulated screen, by absolute row.
+//!
+//! Port of `crates/fiveed-terminal/src/select.rs`. The selection state lives on
+//! `Terminal.sel`; these methods are its surface. The selection spans rows in
+//! `vt.Terminal`'s absolute row space (scrollback included), like `vt.Selection`.
+namespace fiveed.agentterm
+
+/// Clicks closer together than this, on the same row, make a double click.
+pub const DOUBLE_CLICK: std.time.Duration = std.time.millis(400i64)
+
+/// A row and column: `row` is an absolute row in the emulator's row space
+/// (scrollback included), `col` a 0-based column.
+@derive(Copy, Eq, Hash, Show)
+pub struct Pos {
+    pub row: u64,
+    pub col: u64,
+}
+
+/// A cell position.
+pub fn Pos.new(row: u64, col: u64) -> Pos {
+    Pos { row, col }
+}
+
+/// Selection state for one pane, shared with `term.blood`.
+///
+/// Public only so tests and `term.blood` can hold it; the surface to use is the
+/// `Terminal.select_*` methods below.
+pub struct Selection {
+    priv active: bool,
+    priv dragging: bool,
+    priv a: Pos,
+    priv b: Pos,
+}
+
+/// An empty selection.
+pub fn Selection.new() -> Selection {
+    Selection {
+        active: false,
+        dragging: false,
+        a: Pos.new(0u64, 0u64),
+        b: Pos.new(0u64, 0u64),
+    }
+}
+
+/// The selected columns of the row `id`, widened over wide characters.
+///
+/// `ends` are the first and last selected cell (ordered by `(row, col)`). Returns
+/// the inclusive `(first, last)` column span when `id` lies between them, else
+/// `None`; an edge on the tail of a wide character is pulled out by one cell so
+/// both halves of the character are selected.
+pub fn selection_span(ends: (Pos, Pos), id: u64, cells: [vt.Cell]) -> Option<(u64, u64)> {
+    let (lo, hi) = ends
+    let lo_col: u64 = lo.col
+    let hi_col: u64 = hi.col
+    let width: u64 = cells.len()
+    if width == 0u64 || id < lo.row || id > hi.row {
+        return Option.None
+    }
+    let first: u64 = if id == lo.row { lo_col } else { 0u64 }
+    if first > width - 1u64 {
+        first = width - 1u64
+    }
+    let last: u64 = if id == hi.row { hi_col } else { width - 1u64 }
+    if last > width - 1u64 {
+        last = width - 1u64
+    }
+    if first > 0u64 && vt.Cell.width_bits(cells[first]) == vt.WIDE_TAIL {
+        first -= 1u64
+    }
+    if last + 1u64 < width && vt.Cell.width_bits(cells[last + 1u64]) == vt.WIDE_TAIL {
+        last += 1u64
+    }
+    if first <= last {
+        Option.Some((first, last))
+    } else {
+        Option.None
+    }
+}
+
+/// A press at a cell of the visible picture (`row` from the top of the viewport,
+/// `col` a 0-based column), at monotonic time `now` (`std.perf.now_ns()`). Clicks
+/// that follow within `DOUBLE_CLICK` on the same row cycle character, word and
+/// line.
+///
+/// Contract stub: M3.2 implements the body.
+pub fn Terminal.select_start(mut t: Terminal, row: u64, col: u64, now: u64) {
+}
+
+/// Move the end of the selection to a cell of the visible picture.
+///
+/// Contract stub: M3.2 implements the body.
+pub fn Terminal.select_extend(mut t: Terminal, row: u64, col: u64) {
+}
+
+/// The button went up. A click without a drag selects nothing.
+///
+/// Contract stub: M3.2 implements the body.
+pub fn Terminal.select_finish(mut t: Terminal) {
+}
+
+/// Clear the selection.
+///
+/// Contract stub: M3.2 implements the body.
+pub fn Terminal.select_clear(mut t: Terminal) {
+}
+
+/// A button is down that started a selection.
+///
+/// Contract stub: M3.2 implements the body.
+pub fn Terminal.selecting(t: Terminal) -> bool {
+    false
+}
+
+/// The first and last selected cell, unless the selection belongs to the other
+/// screen than the one showing.
+///
+/// Contract stub: M3.2 implements the body.
+pub fn Terminal.selection(t: Terminal) -> Option<(Pos, Pos)> {
+    Option.None
+}
+
+/// The selected text, if any.
+///
+/// Contract stub: M3.2 implements the body.
+pub fn Terminal.selected_text(t: Terminal) -> Option<str> {
+    Option.None
+}
