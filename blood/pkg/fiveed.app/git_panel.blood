@@ -23,6 +23,28 @@ pub fn GitBox.index(b: GitBox) -> u64 {
     }
 }
 
+/// The box at `index` (`0..5`), clamped to the last box.
+pub fn GitBox.from_index(index: u64) -> GitBox {
+    match index {
+        0u64 => GitBox.Status,
+        1u64 => GitBox.Files,
+        2u64 => GitBox.Branches,
+        3u64 => GitBox.Commits,
+        _ => GitBox.Stash,
+    }
+}
+
+/// Box title as the tab strip shows it.
+pub fn GitBox.title(b: GitBox) -> str {
+    match b {
+        .Status => "Status".clone(),
+        .Files => "Files".clone(),
+        .Branches => "Branches".clone(),
+        .Commits => "Commits".clone(),
+        .Stash => "Stash".clone(),
+    }
+}
+
 /// Boxes in key order.
 pub const BOXES: [GitBox; 5] = [GitBox.Status, GitBox.Files, GitBox.Branches, GitBox.Commits, GitBox.Stash]
 
@@ -72,6 +94,17 @@ pub fn GitPanelState.new() -> GitPanelState {
     }
 }
 
+/// Open the panel; the next `needs_refresh` asks for a repository read.
+pub fn GitPanelState.open_panel(mut s: GitPanelState) {
+    s.open = true
+    s.loading = true
+    s.error = "".clone()
+    s.snapshot = Option.None
+    s.preview = Option.None
+    s.preview_lines.clear()
+    s.scroll = 0u64
+}
+
 /// Close the panel and drop the snapshot.
 pub fn GitPanelState.close(mut s: GitPanelState) {
     s.open = false
@@ -79,29 +112,532 @@ pub fn GitPanelState.close(mut s: GitPanelState) {
     s.preview = Option.None
     s.preview_lines.clear()
     s.error = "".clone()
+    s.loading = false
 }
 
-/// Whether the panel needs a repository read (open with no snapshot, or a refresh asked).
+/// Whether the panel needs a repository read (open with no snapshot and no
+/// error, or a refresh asked).
 pub fn GitPanelState.needs_refresh(s: GitPanelState) -> bool {
-    s.open && (s.snapshot is .None)
+    s.open && (s.snapshot is .None) && s.error.len() == 0u64
 }
+
+/// Ask for a fresh repository read (`R`, `Ctrl+R`, a write command).
+pub fn GitPanelState.request_refresh(mut s: GitPanelState) {
+    s.snapshot = Option.None
+    s.loading = true
+    s.error = "".clone()
+    s.preview = Option.None
+    s.preview_lines.clear()
+    s.scroll = 0u64
+}
+
+/// The list the active box shows (`[` and `]` choose the sub-list).
+pub fn GitPanelState.list_kind(s: GitPanelState) -> fiveed.git.model.ListKind {
+    match s.active {
+        .Status => fiveed.git.model.ListKind.Status,
+        .Files => if s.file_list == 1u64 {
+            fiveed.git.model.ListKind.Submodules
+        } else {
+            fiveed.git.model.ListKind.Files
+        },
+        .Branches => match s.branch_list {
+            1u64 => fiveed.git.model.ListKind.Remotes,
+            2u64 => fiveed.git.model.ListKind.Tags,
+            3u64 => fiveed.git.model.ListKind.Worktrees,
+            _ => fiveed.git.model.ListKind.Branches,
+        },
+        .Commits => fiveed.git.model.ListKind.Commits,
+        .Stash => fiveed.git.model.ListKind.Stash,
+    }
+}
+
+/// Case-insensitive substring filter on a row label (`/`).
+priv fn keeps(label: str, filter: str) -> bool {
+    if filter.len() == 0u64 {
+        return true
+    }
+    let needle = std.text.ascii_lower_str(filter)
+    let hay = std.text.ascii_lower_str(label)
+    std.text.contains(hay, needle)
+}
+
+/// Rows of the active box after the box filter.
+pub fn GitPanelState.rows(s: GitPanelState) -> Vec<fiveed.git.model.Row> {
+    let out: Vec<fiveed.git.model.Row> = Vec.new()
+    match s.snapshot {
+        .Some(snap) => {
+            let all: [fiveed.git.model.Row] = fiveed.git.model.Lists.get(snap.lists.clone(), s.list_kind())
+            for i in 0..all.len() {
+                let row = all[i]
+                if keeps(row.label, s.filter) {
+                    out.push(row.clone())
+                }
+            }
+        }
+        .None => (),
+    }
+    out
+}
+
+/// The active box's cursor, clamped to the rows that exist.
+pub fn GitPanelState.cursor(s: GitPanelState) -> u64 {
+    let ix = GitBox.index(s.active)
+    let cur = if ix < s.cursors.len() { s.cursors[ix] } else { 0u64 }
+    let n = s.rows().len()
+    if n == 0u64 {
+        0u64
+    } else if cur >= n {
+        n - 1u64
+    } else {
+        cur
+    }
+}
+
+priv fn set_cursor(mut s: GitPanelState, value: u64) {
+    let ix = GitBox.index(s.active)
+    if ix < s.cursors.len() {
+        s.cursors[ix] = value
+    }
+}
+
+/// The row under the active box's cursor, if any.
+pub fn GitPanelState.selected(s: GitPanelState) -> Option<fiveed.git.model.Row> {
+    let rows = s.rows()
+    let cur = s.cursor()
+    if cur >= rows.len() {
+        return Option.None
+    }
+    Option.Some(rows[cur].clone())
+}
+
+/// Store a fresh snapshot from a repository read.
+pub fn GitPanelState.set_snapshot(mut s: GitPanelState, move snapshot: fiveed.git.model.Snapshot) {
+    s.snapshot = Option.Some(move snapshot)
+    s.error = "".clone()
+    s.loading = false
+    s.scroll = 0u64
+    clamp_cursor(mut s)
+}
+
+/// Record the error of the last repository read (not in a repository, git failed).
+pub fn GitPanelState.set_error(mut s: GitPanelState, message: str) {
+    s.error = fiveed.app.state.safe_text(message)
+    s.snapshot = Option.None
+    s.loading = false
+    s.preview = Option.None
+    s.preview_lines.clear()
+}
+
+priv fn clamp_cursor(mut s: GitPanelState) {
+    let n = s.rows().len()
+    let cur = s.cursor()
+    if n == 0u64 {
+        set_cursor(mut s, 0u64)
+    } else if cur >= n {
+        set_cursor(mut s, n - 1u64)
+    } else {
+        set_cursor(mut s, cur)
+    }
+}
+
+/// Replace the box filter text, resetting the cursor and the preview.
+pub fn GitPanelState.set_filter(mut s: GitPanelState, text: str) {
+    s.filter = fiveed.app.state.safe_text(text)
+    s.scroll = 0u64
+    s.preview = Option.None
+    s.preview_lines.clear()
+    clamp_cursor(mut s)
+}
+
+/// Switch to `box`, resetting the preview and the scroll.
+pub fn GitPanelState.set_box(mut s: GitPanelState, box: GitBox) {
+    s.active = box
+    s.scroll = 0u64
+    s.preview = Option.None
+    s.preview_lines.clear()
+    clamp_cursor(mut s)
+}
+
+/// Move the active box's cursor by `delta` rows, clamped.
+pub fn GitPanelState.move_cursor(mut s: GitPanelState, delta: i64) {
+    let n = s.rows().len().to_i64()
+    if n <= 0i64 {
+        set_cursor(mut s, 0u64)
+    } else {
+        let cur = s.cursor().to_i64()
+        let want = cur + delta
+        let clamped = if want < 0i64 {
+            0i64
+        } else if want >= n {
+            n - 1i64
+        } else {
+            want
+        }
+        set_cursor(mut s, clamped.to_u64())
+    }
+    s.scroll = 0u64
+    s.preview = Option.None
+    s.preview_lines.clear()
+}
+
+/// Tabs of a patch: one 4-space tab stop, sanitized for display.
+priv fn expand_tabs(line: str) -> str {
+    if !std.text.contains(line, "\t") {
+        return line.clone()
+    }
+    let parts = std.text.split(line, "\t")
+    let b = std.text.Builder.new()
+    for i in 0..parts.len() {
+        if i > 0u64 {
+            b.push_str("    ")
+        }
+        b.push_str(parts[i])
+    }
+    b.finish()
+}
+
+priv fn append_patch(mut out: Vec<str>, data: [u8]) {
+    let text: str = std.text.from_utf8_lossy(data)
+    for line in std.text.lines(text) {
+        out.push(fiveed.app.state.safe_text(expand_tabs(line)))
+    }
+}
+
+/// Lines of a preview for the right-hand box: the work-tree diff, then a
+/// `STAGED` header and the staged diff (`docs/git.md`).
+pub fn preview_text(preview: fiveed.git.model.Preview, staged_only: bool) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    let work: [u8] = preview.patch(false)
+    let staged: [u8] = preview.patch(true)
+    if !staged_only && work.len() > 0u64 {
+        append_patch(mut out, work)
+    }
+    if staged.len() > 0u64 {
+        if !staged_only && work.len() > 0u64 {
+            out.push("STAGED".clone())
+        }
+        append_patch(mut out, staged)
+    }
+    out
+}
+
+/// The lines the right-hand box shows: the preview, or the staged side of it.
+pub fn GitPanelState.preview_rows(s: GitPanelState) -> Vec<str> {
+    if s.preview_lines.len() > 0u64 {
+        return s.preview_lines.clone()
+    }
+    match s.preview {
+        .Some(p) => preview_text(p, s.preview_staged),
+        .None => Vec.new<str>(),
+    }
+}
+
+/// Store the preview of the selected row and its diff lines.
+pub fn GitPanelState.set_preview(mut s: GitPanelState, preview: fiveed.git.model.Preview) {
+    s.preview_lines = preview_text(preview.clone(), s.preview_staged)
+    s.preview = Option.Some(preview.clone())
+    s.scroll = 0u64
+}
+
+/// Show the staged side (`true`) or the unstaged side (`false`) of the preview.
+pub fn GitPanelState.set_preview_staged(mut s: GitPanelState, staged: bool) {
+    s.preview_staged = staged
+    match s.preview {
+        .Some(p) => {
+            s.preview_lines = preview_text(p.clone(), staged)
+        }
+        .None => (),
+    }
+    s.scroll = 0u64
+}
+
+/// Scroll the right-hand box by `delta` lines, clamped to the preview.
+pub fn GitPanelState.scroll_preview(mut s: GitPanelState, delta: i64) {
+    let n = s.preview_rows().len().to_i64()
+    if n <= 1i64 {
+        s.scroll = 0u64
+        return
+    }
+    let want = s.scroll.to_i64() + delta
+    let max = n - 1i64
+    let clamped = if want < 0i64 {
+        0i64
+    } else if want > max {
+        max
+    } else {
+        want
+    }
+    s.scroll = clamped.to_u64()
+}
+
+/// Put the key list in the right-hand box (`?`).
+pub fn GitPanelState.show_help(mut s: GitPanelState) {
+    s.preview_lines.clear()
+    s.preview = Option.None
+    s.scroll = 0u64
+    for line in std.text.lines(HELP_LINES) {
+        s.preview_lines.push(line.clone())
+    }
+}
+
+const HELP_LINES: str = "Keys\nj k Down Up    move in the box\n< > Home End   first and last line\nTab l Right    next box\nShift+Tab h Left  previous box\n[ ]            previous and next list\n1..5           go to a box\nPageDown/Up    scroll the box on the right\nEnter          stage by hunk / commit files\n/              filter the box\nEscape         clear the filter\nx              box menu\nCtrl+R R       read the repository again\n?              this list\nq              close the panel"
 
 /// Draw the git panel (boxes on the left, diff/log preview on the right).
 pub fn draw(s: fiveed.app.state.State, mut v: tui.View<fiveed.app.state.Msg>) {
-    let title = match s.git.error.len() {
+    let base = match s.git.error.len() {
         0u64 => "Git".clone(),
         _ => fiveed.app.state.safe_text("Git: ${s.git.error}"),
     }
+    let title = if s.git.filter.len() > 0u64 {
+        fiveed.app.state.safe_text("${base}  filter: ${s.git.filter}")
+    } else {
+        base
+    }
     tui.kit.panel(mut v, "git-panel", title, tui.Box { width: .Fill, height: .Fill }) { v =>
-        // M6.3 draws the five boxes, the preview and the command log here.
-        v.text("", .{ dim: true })
+        let view_h = v.height().to_u64()
+        let rows = s.git.rows()
+        let n = rows.len()
+        let cursor = s.git.cursor()
+        v.row_keyed("git-body", tui.Box { width: .Fill, height: .Fill, gap: 1 }) { v =>
+            v.col_keyed("git-left", tui.Box { width: .fixed(40), height: .Fill }) { v =>
+                let tabs: Vec<tui.kit.TabItem> = Vec.new()
+                for box in fiveed.app.git_panel.BOXES {
+                    tabs.push(tui.kit.TabItem { label: fiveed.app.git_panel.GitBox.title(box) })
+                }
+                tui.kit.tabs(mut v, "git-boxes", tabs, fiveed.app.git_panel.GitBox.index(s.git.active))
+                let list_h = if view_h > 5u64 { view_h - 5u64 } else { 1u64 }
+                let top = if cursor >= list_h { cursor - list_h + 1u64 } else { 0u64 }
+                let vl = tui.VList.new(n)
+                for _i in 0..n {
+                    let _ = vl.push(1i64)
+                }
+                vl.scroll_to(top.to_i64(), list_h.to_i64())
+                let vr = vl.visible_range(list_h.to_i64(), 0u64)
+                let off = (vr.offset_y - vr.first_y).to_u32()
+                v.scroll("git-rows", tui.Scroll { width: .Fill, height: .Fill, offset_y: off, scrollbar: false }) { v =>
+                    if n == 0u64 {
+                        if s.git.error.len() > 0u64 {
+                            v.text("not a repository", .{ dim: true })
+                        } else if s.git.loading {
+                            v.text("reading the repository...", .{ dim: true })
+                        } else {
+                            v.text("(empty)", .{ dim: true })
+                        }
+                    }
+                    let i = vr.first
+                    while i < vr.end {
+                        if i < n {
+                            let label = fiveed.app.state.safe_text(rows[i].label)
+                            let picked = i == cursor
+                            let line = if picked { "> ${label}" } else { "  ${label}" }
+                            v.text(line, .{ bold: picked })
+                        }
+                        i += 1u64
+                    }
+                }
+            }
+            v.col_keyed("git-right", tui.Box { width: .Fill, height: .Fill }) { v =>
+                let lines = s.git.preview_rows()
+                let m = lines.len()
+                let prev_h = if view_h > 8u64 { view_h - 8u64 } else { 1u64 }
+                let pl = tui.VList.new(m)
+                for _i in 0..m {
+                    let _ = pl.push(1i64)
+                }
+                pl.scroll_to(s.git.scroll.to_i64(), prev_h.to_i64())
+                let vr = pl.visible_range(prev_h.to_i64(), 0u64)
+                let off = (vr.offset_y - vr.first_y).to_u32()
+                v.scroll("git-preview", tui.Scroll { width: .Fill, height: .Fill, offset_y: off, scrollbar: false }) { v =>
+                    let i = vr.first
+                    while i < vr.end {
+                        if i < m {
+                            v.text(fiveed.app.state.safe_text(lines[i]), .{})
+                        }
+                        i += 1u64
+                    }
+                }
+                v.col_keyed("git-log", tui.Box { width: .Fill, height: .fixed(3) }) { v =>
+                    v.text("Command log", .{ dim: true })
+                    let log_lines = std.text.lines(s.git.command_log)
+                    let count = log_lines.len()
+                    let start = if count > 2u64 { count - 2u64 } else { 0u64 }
+                    for i in start..count {
+                        v.text(fiveed.app.state.safe_text(log_lines[i]), .{ dim: true })
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn close_panel(mut s: fiveed.app.state.State) {
+    fiveed.app.git_panel.GitPanelState.close(mut s.git)
+    match s.overlay {
+        .Some(.Git) => {
+            s.overlay = Option.None
+        }
+        _ => (),
+    }
+    match s.focus {
+        .Git => {
+            s.focus = fiveed.app.state.Focus.Editor
+        }
+        _ => (),
+    }
+}
+
+priv fn switch_box(mut s: fiveed.app.state.State, delta: i64) {
+    let i = fiveed.app.git_panel.GitBox.index(s.git.active).to_i64()
+    let next = if delta > 0i64 {
+        (i + 1i64) % 5i64
+    } else {
+        (i + 4i64) % 5i64
+    }
+    s.git.set_box(fiveed.app.git_panel.GitBox.from_index(next.to_u64()))
+}
+
+priv fn cycle_list(mut s: fiveed.app.state.State, delta: i64) {
+    match s.git.active {
+        .Files => {
+            let count = 2i64
+            let i = s.git.file_list.to_i64()
+            let next = if delta > 0i64 { (i + 1i64) % count } else { (i + count - 1i64) % count }
+            s.git.file_list = next.to_u64()
+            s.git.scroll = 0u64
+            s.git.preview = Option.None
+            s.git.preview_lines.clear()
+            s.git.move_cursor(0i64)
+        }
+        .Branches => {
+            let count = 4i64
+            let i = s.git.branch_list.to_i64()
+            let next = if delta > 0i64 { (i + 1i64) % count } else { (i + count - 1i64) % count }
+            s.git.branch_list = next.to_u64()
+            s.git.scroll = 0u64
+            s.git.preview = Option.None
+            s.git.preview_lines.clear()
+            s.git.move_cursor(0i64)
+        }
+        _ => switch_box(mut s, delta),
     }
 }
 
 /// Panel-local key handling (`keys_git` passes unmatched keys here).
 pub fn handle_key(mut s: fiveed.app.state.State, ev: terminal.Event) -> tui.Action {
-    let _ = ev
-    match s.git.active {
-        _ => tui.Action.None,
+    let code: u32 = 0u32
+    let mods: u8 = 0u8
+    let kind: u8 = 0u8
+    match ev {
+        terminal.Event.Key { code: c, mods: m, kind: k, key: _key, us_key: _us } => {
+            code = c
+            mods = m
+            kind = k
+        }
+        _ => return tui.Action.None,
     }
+    if kind == terminal.KEY_RELEASE {
+        return tui.Action.None
+    }
+    let alt = (mods & terminal.MOD_ALT) != 0u8
+    let ctrl = (mods & terminal.MOD_CTRL) != 0u8
+    let shift = (mods & terminal.MOD_SHIFT) != 0u8
+    if alt && (code == 'g' || code == 'G') {
+        close_panel(mut s)
+        return tui.Action.Redraw
+    }
+    if ctrl {
+        if code == 'r' {
+            s.git.request_refresh()
+            return tui.Action.Redraw
+        }
+        // Ctrl+K / Ctrl+J move a commit (M6.5); other chords belong to 5ed.
+        return tui.Action.None
+    }
+    if alt {
+        return tui.Action.None
+    }
+    if code == terminal.KEY_DOWN || (code == 'j' && !shift) {
+        s.git.move_cursor(1i64)
+        return tui.Action.Redraw
+    }
+    if code == terminal.KEY_UP || (code == 'k' && !shift) {
+        s.git.move_cursor(-1i64)
+        return tui.Action.Redraw
+    }
+    if code == terminal.KEY_HOME || code == '<' {
+        let back = -(s.git.cursor().to_i64())
+        s.git.move_cursor(back)
+        return tui.Action.Redraw
+    }
+    if code == terminal.KEY_END || code == '>' {
+        let n = s.git.rows().len().to_i64()
+        let want = if n > 0i64 { n - 1i64 - s.git.cursor().to_i64() } else { 0i64 }
+        s.git.move_cursor(want)
+        return tui.Action.Redraw
+    }
+    if code == terminal.KEY_PAGE_DOWN {
+        s.git.scroll_preview(15i64)
+        return tui.Action.Redraw
+    }
+    if code == terminal.KEY_PAGE_UP {
+        s.git.scroll_preview(-15i64)
+        return tui.Action.Redraw
+    }
+    if (shift && code == terminal.KEY_TAB) || code == 'h' || code == terminal.KEY_LEFT {
+        switch_box(mut s, -1i64)
+        return tui.Action.Redraw
+    }
+    if code == terminal.KEY_TAB || code == 'l' || code == terminal.KEY_RIGHT {
+        switch_box(mut s, 1i64)
+        return tui.Action.Redraw
+    }
+    if code == '[' {
+        cycle_list(mut s, -1i64)
+        return tui.Action.Redraw
+    }
+    if code == ']' {
+        cycle_list(mut s, 1i64)
+        return tui.Action.Redraw
+    }
+    if code >= '1' && code <= '5' {
+        let ix = (code - '1').to_u64()
+        s.git.set_box(fiveed.app.git_panel.GitBox.from_index(ix))
+        return tui.Action.Redraw
+    }
+    if code == '/' {
+        fiveed.app.prompt.PromptState.ask(mut s.prompt, fiveed.app.prompt.PromptKind.GitFilter, "Filter", s.git.filter.clone())
+        s.focus = fiveed.app.state.Focus.Prompt
+        return tui.Action.Redraw
+    }
+    if code == '?' {
+        s.git.show_help()
+        return tui.Action.Redraw
+    }
+    if code == 'R' {
+        if s.git.active is .Branches && s.git.branch_list == 0u64 {
+            let initial = match s.git.selected() {
+                .Some(row) => row.label.clone(),
+                .None => "".clone(),
+            }
+            fiveed.app.prompt.PromptState.ask(mut s.prompt, fiveed.app.prompt.PromptKind.GitNewBranch, "Rename branch to", initial)
+            s.focus = fiveed.app.state.Focus.Prompt
+        } else {
+            s.git.request_refresh()
+        }
+        return tui.Action.Redraw
+    }
+    if code == 'q' {
+        close_panel(mut s)
+        return tui.Action.Redraw
+    }
+    if code == terminal.KEY_ESCAPE {
+        if s.git.filter.len() > 0u64 {
+            s.git.set_filter("")
+            return tui.Action.Redraw
+        }
+        return tui.Action.None
+    }
+    // Write commands (space, Enter, a, c, A, d, i, e, s, n, M, r, f, p, P, m,
+    // g, t, C, V, z, u, F, x) run through the job layer (M6.5).
+    tui.Action.None
 }

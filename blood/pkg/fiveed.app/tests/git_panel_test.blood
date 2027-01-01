@@ -1,0 +1,537 @@
+//! M6.3 git panel tests: pure state, fixture-repo frames, preview, filter,
+//! handle_key and sanitization.
+namespace fiveed.app.git_panel_tests
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+priv fn empty_state() -> fiveed.app.state.State fails { fiveed.config.parse.ConfigError } {
+    let config = fiveed.config.parse.Config.parse("")?
+    fiveed.app.state.State.new(config)
+}
+
+priv fn key(code: u32) -> terminal.Event {
+    terminal.Event.Key { code, mods: 0u8, kind: terminal.KEY_PRESS }
+}
+
+priv fn chord(code: u32, mods: u8) -> terminal.Event {
+    terminal.Event.Key { code, mods, kind: terminal.KEY_PRESS }
+}
+
+priv fn git(root: str, args: [str]) -> str needs { std.sys.Process } fails {
+    std.sys.IoError, std.sys.Nonzero
+} {
+    let cmd: std.sys.Command = std.sys.command("git")
+    std.sys.arg(mut cmd, "-C")
+    std.sys.arg(mut cmd, root)
+    for a in args {
+        std.sys.arg(mut cmd, a.clone())
+    }
+    let out = std.sys.Process.run(cmd)?
+    out.stdout
+}
+
+priv fn init_repo(root: str) needs { std.sys.Process } fails {
+    std.sys.IoError, std.sys.Nonzero
+} {
+    let _ = git(root, ["init", "-b", "main"])?
+    let _ = git(root, ["config", "user.name", "Tests"])?
+    let _ = git(root, ["config", "user.email", "tests@example.invalid"])?
+    let _ = git(root, ["config", "commit.gpgsign", "false"])?
+    let _ = git(root, ["config", "core.hooksPath", "/dev/null"])?
+}
+
+priv fn write_file(path: str, content: str) needs { std.sys.Fs } fails {
+    std.sys.IoError
+} {
+    let bytes = std.text.into_bytes(move content.clone())
+    std.sys.Fs.write(path, std.bytes.Bytes.into_vec(move bytes))?
+}
+
+priv fn wait_task<T: std.Portable + fiveed.git.repo.TaskFinish>(move task: fiveed.git.repo.Task<T>) -> T needs {
+    std.sys.Clock, std.sys.Process, fiveed.proc.ProcSys
+} fails { fiveed.git.process.GitError } {
+    let tries: u64 = 0u64
+    let done: Option<Result<T, fiveed.git.process.GitError>> = Option.None
+    while tries < 6000u64 && done.is_none() {
+        done = fiveed.git.repo.Task.poll(mut task)
+        if done.is_none() {
+            std.time.sleep(std.time.millis(5i64))
+        }
+        tries = tries + 1u64
+    }
+    fiveed.git.repo.Task.close(move task)
+    match done {
+        .Some(result) => match result {
+            .Ok(value) => value,
+            .Err(error) => fail error,
+        },
+        .None => fail fiveed.git.process.GitError.TimedOut,
+    }
+}
+
+priv fn read(root: str) -> fiveed.git.model.Snapshot needs {
+    std.sys.Env,
+    std.tasks.Tasks, std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
+} fails { fiveed.git.process.GitError } {
+    let task = fiveed.git.repo.refresh_graph(root, 100u64, false)
+    wait_task(move task)?
+}
+
+/// A repository with one commit on `main`, a `feature` branch, an unstaged
+/// change (a.txt), a staged new file (b.txt) and an untracked file (c.txt).
+priv fn fixture(root: str) needs { std.sys.Process, std.sys.Fs } fails {
+    std.sys.IoError, std.sys.Nonzero
+} {
+    init_repo(root)?
+    write_file(std.path.join(root, "a.txt"), "one\ntwo\n")?
+    let _ = git(root, ["add", "a.txt"])?
+    let _ = git(root, ["commit", "-m", "initial"])?
+    let _ = git(root, ["branch", "feature"])?
+    write_file(std.path.join(root, "a.txt"), "one\ntwo\nthree\n")?
+    write_file(std.path.join(root, "b.txt"), "new file\n")?
+    let _ = git(root, ["add", "b.txt"])?
+    write_file(std.path.join(root, "c.txt"), "untracked\n")?
+}
+
+priv fn panel_state(root: str) -> fiveed.app.state.State needs {
+    std.sys.Env,
+    std.tasks.Tasks, std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
+} fails { fiveed.config.parse.ConfigError, fiveed.git.process.GitError } {
+    let config = fiveed.config.parse.Config.parse("")?
+    let state = fiveed.app.state.State.new(config)
+    let snap = read(root)?
+    state.git.open_panel()
+    state.git.set_snapshot(move snap)
+    state.overlay = Option.Some(fiveed.app.state.Panel.Git)
+    state.focus = fiveed.app.state.Focus.Git
+    state
+}
+
+priv fn joined(rows: Vec<fiveed.git.model.Row>) -> str {
+    let b = std.text.Builder.new()
+    for i in 0..rows.len() {
+        if i > 0u64 {
+            b.push_str("|")
+        }
+        b.push_str(rows[i].label)
+    }
+    b.finish()
+}
+
+priv fn file_item(snap: fiveed.git.model.Snapshot, name: str) -> Option<fiveed.git.model.Item> {
+    let rows = snap.lists.get(fiveed.git.model.ListKind.Files)
+    for i in 0..rows.len() {
+        match rows[i].item.clone() {
+            .File { change } => if change.path == name {
+                return Option.Some(rows[i].item.clone())
+            },
+            _ => (),
+        }
+    }
+    Option.None
+}
+
+priv fn preview_of(work: [u8], staged: [u8]) -> fiveed.git.model.Preview {
+    fiveed.git.model.Preview {
+        work: std.bytes.Bytes.from_vec(work.to_vec()),
+        staged: std.bytes.Bytes.from_vec(staged.to_vec()),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Pure state
+// ---------------------------------------------------------------------------
+
+test "git panel: new, open, needs_refresh and close" {
+    let s = fiveed.app.git_panel.GitPanelState.new()
+    assert !s.open
+    assert !s.needs_refresh()
+    assert s.cursors.len() == 5u64
+    assert s.active is .Status
+    assert s.cursors[0u64] == 0u64
+    s.open_panel()
+    assert s.open
+    assert s.loading
+    assert s.needs_refresh()
+    s.close()
+    assert !s.open
+    assert !s.needs_refresh()
+    assert s.snapshot is .None
+}
+
+test "git panel: box indexes and titles" {
+    let boxes = fiveed.app.git_panel.BOXES
+    assert boxes.len() == 5u64
+    assert boxes[0u64].index() == 0u64
+    assert boxes[1u64].index() == 1u64
+    assert boxes[2u64].index() == 2u64
+    assert boxes[3u64].index() == 3u64
+    assert boxes[4u64].index() == 4u64
+    assert boxes[0u64].title() == "Status"
+    assert boxes[1u64].title() == "Files"
+    assert boxes[2u64].title() == "Branches"
+    assert boxes[3u64].title() == "Commits"
+    assert boxes[4u64].title() == "Stash"
+    assert fiveed.app.git_panel.GitBox.from_index(2u64) is .Branches
+    assert fiveed.app.git_panel.GitBox.from_index(9u64) is .Stash
+}
+
+test "git panel: set_error records the message and clears the snapshot" {
+    let s = fiveed.app.git_panel.GitPanelState.new()
+    s.open_panel()
+    s.set_error("not a git repository")
+    assert s.error == "not a git repository"
+    assert !s.loading
+    assert !s.needs_refresh()
+    assert s.snapshot is .None
+    let state = empty_state()?
+    state.git.open_panel()
+    state.git.set_error("fatal: not a git repository")
+    let app = tui.TestApp.new<fiveed.app.state.Msg>(60, 10)
+    let _ = app.draw { mut v => fiveed.app.git_panel.draw(state, mut v) }
+    assert app.contains("Git: fatal: not a git repository")
+    assert app.contains("not a repository")
+}
+
+test "git panel: preview_text builds work lines then a STAGED header" {
+    let preview = preview_of(
+        b"diff --git a/a.txt b/a.txt\n-old\n+new\n",
+        b"diff --git a/b.txt b/b.txt\n+added\n",
+    )
+    let lines = fiveed.app.git_panel.preview_text(preview.clone(), false)
+    assert lines.len() == 6u64
+    assert lines[0u64] == "diff --git a/a.txt b/a.txt"
+    assert lines[1u64] == "-old"
+    assert lines[2u64] == "+new"
+    assert lines[3u64] == "STAGED"
+    assert lines[4u64] == "diff --git a/b.txt b/b.txt"
+    assert lines[5u64] == "+added"
+    let staged_only = fiveed.app.git_panel.preview_text(preview, true)
+    assert staged_only.len() == 2u64
+    assert staged_only[0u64] == "diff --git a/b.txt b/b.txt"
+}
+
+test "git panel: preview_text expands tabs and keeps empty previews empty" {
+    let preview = preview_of(b"+\tindented\n", b"")
+    let lines = fiveed.app.git_panel.preview_text(preview, false)
+    assert lines.len() == 1u64
+    assert lines[0u64] == "+    indented"
+    let none = preview_of(b"", b"")
+    assert fiveed.app.git_panel.preview_text(none, false).len() == 0u64
+}
+
+// ---------------------------------------------------------------------------
+// Fixture repository: snapshot, rows, frames, preview, keys
+// ---------------------------------------------------------------------------
+
+test "git panel: a fixture snapshot fills the five boxes" {
+    provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("fiveed-app-git-boxes")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root: str = std.r#test.TempDir.path(td)
+        fixture(root)?
+        let state = panel_state(root)?
+        assert !state.git.needs_refresh()
+        state.git.set_box(fiveed.app.git_panel.GitBox.Status)
+        let status = joined(state.git.rows())
+        assert std.text.contains(status, "main")
+        state.git.set_box(fiveed.app.git_panel.GitBox.Files)
+        let files = state.git.rows()
+        assert files.len() == 3u64
+        let labels = joined(files.clone())
+        assert std.text.contains(labels, " M a.txt")
+        assert std.text.contains(labels, "A  b.txt")
+        assert std.text.contains(labels, "?? c.txt")
+        state.git.set_box(fiveed.app.git_panel.GitBox.Branches)
+        let branches = joined(state.git.rows())
+        assert std.text.contains(branches, "main")
+        assert std.text.contains(branches, "feature")
+        state.git.set_box(fiveed.app.git_panel.GitBox.Commits)
+        let commits = joined(state.git.rows())
+        assert std.text.contains(commits, "initial")
+        state.git.set_box(fiveed.app.git_panel.GitBox.Stash)
+        assert state.git.rows().len() == 0u64
+        assert state.git.selected() is .None
+    }
+}
+
+test "git panel: frame shows the five tabs, rows and the command log" {
+    provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("fiveed-app-git-frame")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root: str = std.r#test.TempDir.path(td)
+        fixture(root)?
+        let state = panel_state(root)?
+        state.git.set_box(fiveed.app.git_panel.GitBox.Files)
+        state.git.command_log = "git --literal-pathspecs add -- b.txt\n"
+        let app = tui.TestApp.new<fiveed.app.state.Msg>(100, 30)
+        let painted = app.draw { mut v => fiveed.app.git_panel.draw(state, mut v) }
+        assert painted > 0u64
+        assert app.contains("Status")
+        assert app.contains("Files")
+        assert app.contains("Branches")
+        assert app.contains("Commits")
+        assert app.contains("Stash")
+        assert app.contains(">  M a.txt")
+        assert app.contains("A  b.txt")
+        assert app.contains("?? c.txt")
+        assert app.contains("Command log")
+        assert app.contains("git --literal-pathspecs add -- b.txt")
+    }
+}
+
+test "git panel: the preview shows the diff of the selected file" {
+    provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("fiveed-app-git-preview")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root: str = std.r#test.TempDir.path(td)
+        fixture(root)?
+        let state = panel_state(root)?
+        let snap = match state.git.snapshot {
+            .Some(s) => s.clone(),
+            .None => {
+                assert false
+                return
+            }
+        }
+        let item = match file_item(snap, "a.txt") {
+            .Some(it) => it,
+            .None => {
+                assert false
+                return
+            }
+        }
+        let task = fiveed.git.repo.Snapshot.preview(snap, item)
+        let preview = wait_task(move task)?
+        state.git.set_box(fiveed.app.git_panel.GitBox.Files)
+        state.git.set_preview(preview)
+        let joined_lines = joined_lines_of(state.git.preview_lines.clone())
+        assert std.text.contains(joined_lines, "diff --git a/a.txt b/a.txt")
+        assert std.text.contains(joined_lines, "+three")
+        let app = tui.TestApp.new<fiveed.app.state.Msg>(100, 30)
+        let _ = app.draw { mut v => fiveed.app.git_panel.draw(state, mut v) }
+        assert app.contains("+three")
+        assert app.contains("diff --git a/a.txt b/a.txt")
+        // Scrolling the preview moves the window.
+        state.git.scroll_preview(3i64)
+        assert state.git.scroll == 3u64
+        state.git.scroll_preview(-100i64)
+        assert state.git.scroll == 0u64
+    }
+}
+
+priv fn joined_lines_of(lines: Vec<str>) -> str {
+    let b = std.text.Builder.new()
+    for i in 0..lines.len() {
+        if i > 0u64 {
+            b.push_str("|")
+        }
+        b.push_str(lines[i])
+    }
+    b.finish()
+}
+
+test "git panel: filter keeps matching rows and shows in the title" {
+    provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("fiveed-app-git-filter")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root: str = std.r#test.TempDir.path(td)
+        fixture(root)?
+        let state = panel_state(root)?
+        state.git.set_box(fiveed.app.git_panel.GitBox.Files)
+        state.git.set_filter("B.TXT")
+        let rows = state.git.rows()
+        assert rows.len() == 1u64
+        assert std.text.contains(rows[0u64].label, "b.txt")
+        let app = tui.TestApp.new<fiveed.app.state.Msg>(100, 30)
+        let _ = app.draw { mut v => fiveed.app.git_panel.draw(state, mut v) }
+        assert app.contains("filter: B.TXT")
+        assert app.contains("b.txt")
+        assert !app.contains("a.txt")
+        state.git.set_filter("")
+        assert state.git.rows().len() == 3u64
+    }
+}
+
+test "git panel: handle_key moves, switches boxes and cycles lists" {
+    provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("fiveed-app-git-keys")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root: str = std.r#test.TempDir.path(td)
+        fixture(root)?
+        let state = panel_state(root)?
+        // 1..5 go to a box.
+        assert fiveed.app.git_panel.handle_key(mut state, key('2')) is .Redraw
+        assert state.git.active is .Files
+        // j/k/Down/Up move in the box.
+        assert fiveed.app.git_panel.handle_key(mut state, key('j')) is .Redraw
+        assert state.git.cursor() == 1u64
+        assert fiveed.app.git_panel.handle_key(mut state, key(terminal.KEY_DOWN)) is .Redraw
+        assert state.git.cursor() == 2u64
+        assert fiveed.app.git_panel.handle_key(mut state, key('j')) is .Redraw
+        assert state.git.cursor() == 2u64
+        assert fiveed.app.git_panel.handle_key(mut state, key('k')) is .Redraw
+        assert state.git.cursor() == 1u64
+        assert fiveed.app.git_panel.handle_key(mut state, key(terminal.KEY_UP)) is .Redraw
+        assert state.git.cursor() == 0u64
+        assert fiveed.app.git_panel.handle_key(mut state, key(terminal.KEY_END)) is .Redraw
+        assert state.git.cursor() == 2u64
+        assert fiveed.app.git_panel.handle_key(mut state, key(terminal.KEY_HOME)) is .Redraw
+        assert state.git.cursor() == 0u64
+        // Tab/l/Right and Shift+Tab/h/Left change box.
+        assert fiveed.app.git_panel.handle_key(mut state, key(terminal.KEY_TAB)) is .Redraw
+        assert state.git.active is .Branches
+        assert fiveed.app.git_panel.handle_key(mut state, key('l')) is .Redraw
+        assert state.git.active is .Commits
+        assert fiveed.app.git_panel.handle_key(mut state, key(terminal.KEY_RIGHT)) is .Redraw
+        assert state.git.active is .Stash
+        assert fiveed.app.git_panel.handle_key(mut state, key(terminal.KEY_TAB)) is .Redraw
+        assert state.git.active is .Status
+        assert fiveed.app.git_panel.handle_key(mut state, chord(terminal.KEY_TAB, terminal.MOD_SHIFT)) is .Redraw
+        assert state.git.active is .Stash
+        assert fiveed.app.git_panel.handle_key(mut state, key('h')) is .Redraw
+        assert state.git.active is .Commits
+        assert fiveed.app.git_panel.handle_key(mut state, key(terminal.KEY_LEFT)) is .Redraw
+        assert state.git.active is .Branches
+        // [ and ] cycle the branches lists, then wrap.
+        assert fiveed.app.git_panel.handle_key(mut state, key(']')) is .Redraw
+        assert state.git.branch_list == 1u64
+        assert state.git.list_kind() is .Remotes
+        assert fiveed.app.git_panel.handle_key(mut state, key(']')) is .Redraw
+        assert state.git.branch_list == 2u64
+        assert state.git.list_kind() is .Tags
+        assert fiveed.app.git_panel.handle_key(mut state, key(']')) is .Redraw
+        assert state.git.branch_list == 3u64
+        assert state.git.list_kind() is .Worktrees
+        assert fiveed.app.git_panel.handle_key(mut state, key(']')) is .Redraw
+        assert state.git.branch_list == 0u64
+        assert fiveed.app.git_panel.handle_key(mut state, key('[')) is .Redraw
+        assert state.git.branch_list == 3u64
+        assert state.git.list_kind() is .Worktrees
+        // In the files box [ and ] choose files or submodules.
+        assert fiveed.app.git_panel.handle_key(mut state, key('2')) is .Redraw
+        assert fiveed.app.git_panel.handle_key(mut state, key(']')) is .Redraw
+        assert state.git.file_list == 1u64
+        assert state.git.list_kind() is .Submodules
+        assert fiveed.app.git_panel.handle_key(mut state, key('[')) is .Redraw
+        assert state.git.file_list == 0u64
+        assert state.git.list_kind() is .Files
+        // ? shows the key list in the right-hand box.
+        assert fiveed.app.git_panel.handle_key(mut state, key('?')) is .Redraw
+        assert state.git.preview_lines.len() > 5u64
+        assert state.git.preview_lines[0u64] == "Keys"
+        // PageDown/PageUp scroll the right-hand box.
+        assert fiveed.app.git_panel.handle_key(mut state, key(terminal.KEY_PAGE_DOWN)) is .Redraw
+        assert state.git.scroll == state.git.preview_lines.len() - 1u64
+        assert fiveed.app.git_panel.handle_key(mut state, key(terminal.KEY_PAGE_UP)) is .Redraw
+        assert state.git.scroll == 0u64
+    }
+}
+
+test "git panel: handle_key opens the filter prompt, clears it, refreshes and closes" {
+    provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("fiveed-app-git-prompt")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root: str = std.r#test.TempDir.path(td)
+        fixture(root)?
+        let state = panel_state(root)?
+        state.git.set_box(fiveed.app.git_panel.GitBox.Files)
+        state.git.set_filter("a.txt")
+        // / opens the GitFilter prompt with the current text.
+        assert fiveed.app.git_panel.handle_key(mut state, key('/')) is .Redraw
+        assert state.prompt.open
+        assert state.prompt.kind is .GitFilter
+        assert state.focus is .Prompt
+        assert state.prompt.text() == "a.txt"
+        // Escape clears the box filter.
+        state.focus = fiveed.app.state.Focus.Git
+        fiveed.app.prompt.PromptState.close(mut state.prompt)
+        assert fiveed.app.git_panel.handle_key(mut state, key(terminal.KEY_ESCAPE)) is .Redraw
+        assert state.git.filter.len() == 0u64
+        // R reads the repository again; Ctrl+R too.
+        assert fiveed.app.git_panel.handle_key(mut state, key('R')) is .Redraw
+        assert state.git.needs_refresh()
+        state.git.set_snapshot(match state.git.snapshot {
+            .Some(s) => s.clone(),
+            .None => read(root)?,
+        })
+        let fresh = read(root)?
+        state.git.set_snapshot(move fresh)
+        assert !state.git.needs_refresh()
+        assert fiveed.app.git_panel.handle_key(mut state, chord('r', terminal.MOD_CTRL)) is .Redraw
+        assert state.git.needs_refresh()
+        // q closes the panel and gives the focus back to the editor.
+        assert fiveed.app.git_panel.handle_key(mut state, key('q')) is .Redraw
+        assert !state.git.open
+        assert state.overlay is .None
+        assert state.focus is .Editor
+        // Alt+G closes it too.
+        state.git.open_panel()
+        state.overlay = Option.Some(fiveed.app.state.Panel.Git)
+        state.focus = fiveed.app.state.Focus.Git
+        assert fiveed.app.git_panel.handle_key(mut state, chord('g', terminal.MOD_ALT)) is .Redraw
+        assert !state.git.open
+        assert state.overlay is .None
+        assert state.focus is .Editor
+    }
+}
+
+test "git panel: handle_key on R in the branches box asks to rename" {
+    provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("fiveed-app-git-rename")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root: str = std.r#test.TempDir.path(td)
+        fixture(root)?
+        let state = panel_state(root)?
+        state.git.set_box(fiveed.app.git_panel.GitBox.Branches)
+        assert fiveed.app.git_panel.handle_key(mut state, key('R')) is .Redraw
+        assert state.prompt.open
+        assert state.prompt.kind is .GitNewBranch
+        assert state.focus is .Prompt
+        assert !state.git.needs_refresh()
+    }
+}
+
+test "git panel: hazard strings are sanitized in the frame" {
+    provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("fiveed-app-git-hazard")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root: str = std.r#test.TempDir.path(td)
+        fixture(root)?
+        let state = panel_state(root)?
+        state.git.set_box(fiveed.app.git_panel.GitBox.Files)
+        state.git.command_log = "git add \x1b[2Jbad\n"
+        state.git.preview_lines.push("\x1b[31mred line")
+        let app = tui.TestApp.new<fiveed.app.state.Msg>(100, 30)
+        let _ = app.draw { mut v => fiveed.app.git_panel.draw(state, mut v) }
+        let frame = app.text()
+        assert !std.text.contains(frame, "\x1b")
+        assert app.contains("git add")
+        assert app.contains("red line")
+    }
+}
+
+test "git panel: golden frame from the fixture repository" {
+    provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("fiveed-app-git-golden")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root: str = std.r#test.TempDir.path(td)
+        fixture(root)?
+        let state = panel_state(root)?
+        state.git.set_box(fiveed.app.git_panel.GitBox.Files)
+        let app = tui.TestApp.new<fiveed.app.state.Msg>(80, 20)
+        let _ = app.draw { mut v => fiveed.app.git_panel.draw(state, mut v) }
+        let got = app.text()
+        match tui.golden_diff(GOLDEN_GIT_PANEL, got) {
+            .Some(d) => {
+                std.sys.Stdio.eprintln(got)
+                assert false
+            }
+            .None => (),
+        }
+    }
+}
+
+const GOLDEN_GIT_PANEL: str = " Git\n ──────────────────────────────────────────────────────────────────────────────\n  Status  Files  Branches Commits Stash\n >  M a.txt\n   A  b.txt\n   ?? c.txt\n\n\n\n\n\n\n\n\n\n\n\n                                          Command log\n\n"
