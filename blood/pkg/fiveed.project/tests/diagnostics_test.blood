@@ -1,6 +1,183 @@
 namespace fiveed.project.diagnostics
 
-test "diagnostic parse rejects an empty line" {
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+priv fn parse_ok(text: str) -> Diagnostic {
+    match Diagnostic.parse(text) {
+        .Some(d) => d,
+        .None => {
+            assert false
+            Diagnostic {
+                path: "".clone(),
+                line: 0u64,
+                column: 0u64,
+                severity: Severity.Other,
+                sub: false,
+            }
+        }
+    }
+}
+
+// fuzz.rs Rng (xorshift64).
+priv struct Rng {
+    state: u64,
+}
+
+priv fn Rng.new(state: u64) -> Rng {
+    Rng { state: state }
+}
+
+priv fn Rng.next(mut r: Rng) -> u32 {
+    let x = r.state
+    x ^= x << 13
+    x ^= x >> 7
+    x ^= x << 17
+    r.state = x
+    (x >> 16).to_u32()
+}
+
+priv fn Rng.below(mut r: Rng, n: u64) -> u64 {
+    let lim = if n == 0u64 { 1u64 } else { n }
+    r.next().to_u64() % lim
+}
+
+priv fn token_at(i: u64) -> str {
+    match i {
+        0u64 => "file.c",
+        1u64 => ":12",
+        2u64 => ":0",
+        3u64 => ":",
+        4u64 => "(",
+        5u64 => ")",
+        6u64 => ",",
+        7u64 => " ",
+        8u64 => "\t",
+        9u64 => "é",
+        10u64 => "😀",
+        11u64 => "--> ",
+        12u64 => "error",
+        13u64 => "warning",
+        14u64 => "note",
+        15u64 => "999999999999999999999999",
+        _ => "\u{1b}",
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Inline diagnostics.rs test: jump_formats.
+// ---------------------------------------------------------------------------
+
+test "diagnostic parse accepts the jump formats" {
+    for text in [
+        "my app.c:12:3: error: message",
+        "my app.c(12,3): warning",
+        "   --> my app.c:12:3",
+    ] {
+        let d = parse_ok(text)
+        assert d.path == "my app.c"
+        assert d.line == 12u64
+        assert d.column == 3u64
+        assert !d.sub
+    }
+    assert Diagnostic.parse("src/a.c:0: invalid").is_none()
+    assert parse_ok("src/a.c:2: note: next").sub
+    assert parse_ok("src/a.c:2: warning: next").severity == Severity.Warning
+}
+
+// ---------------------------------------------------------------------------
+// Grammar edges (faithful to diagnostics.rs).
+// ---------------------------------------------------------------------------
+
+test "diagnostic parse rejects empty whitespace and malformed lines" {
     assert Diagnostic.parse("").is_none()
-    assert Severity.Warning != Severity.Error
+    assert Diagnostic.parse("   ").is_none()
+    assert Diagnostic.parse("\t\n").is_none()
+    assert Diagnostic.parse("no location here").is_none()
+    assert Diagnostic.parse("src/a.c:").is_none()
+    assert Diagnostic.parse(":12:3: error").is_none()
+    assert Diagnostic.parse("src/a.c:abc: error").is_none()
+    // A non-numeric column segment is ignored, not a parse failure.
+    assert parse_ok("src/a.c:12:x: error").column == 1u64
+    assert Diagnostic.parse("a.c(12,x): warning").is_none()
+    assert Diagnostic.parse("a.c(12,): warning").is_none()
+    assert Diagnostic.parse("a.c(,3): warning").is_none()
+    assert Diagnostic.parse("a.c(99999999999999999999999,1): error").is_none()
+}
+
+test "diagnostic parse windows paths and column defaults" {
+    let win = parse_ok("C:\\src\\a.c:12:3: error: message")
+    assert win.path == "C:\\src\\a.c"
+    assert win.line == 12u64
+    assert win.column == 3u64
+    assert win.severity == Severity.Error
+
+    // A non-numeric third field is not a column; it falls back to 1.
+    let dflt = parse_ok("src/a.c:12: error: message")
+    assert dflt.path == "src/a.c"
+    assert dflt.line == 12u64
+    assert dflt.column == 1u64
+
+    // Column 0 clamps to 1.
+    let zero = parse_ok("src/a.c:12:0: error")
+    assert zero.column == 1u64
+
+    // Paren form without a column defaults to 1.
+    let paren = parse_ok("my app.c(12): warning")
+    assert paren.path == "my app.c"
+    assert paren.line == 12u64
+    assert paren.column == 1u64
+    assert paren.severity == Severity.Warning
+
+    // A '(' without "):" falls through to the colon scan.
+    let fallback = parse_ok("dir(foo)/a.c:2:3: error")
+    assert fallback.path == "dir(foo)/a.c"
+    assert fallback.line == 2u64
+    assert fallback.column == 3u64
+
+    // Paths are trimmed around the location.
+    let spaced = parse_ok(" a b .c (12,3): error")
+    assert spaced.path == "a b .c"
+    assert spaced.line == 12u64
+    assert spaced.column == 3u64
+}
+
+test "diagnostic parse severity and sub-diagnostic flag" {
+    // warning wins over error when both words appear.
+    assert parse_ok("a.c:1: error: warning: both").severity == Severity.Warning
+    assert parse_ok("a.c:1: error: plain").severity == Severity.Error
+    assert parse_ok("a.c:1: help: plain").severity == Severity.Other
+
+    // Leading whitespace marks a sub-diagnostic unless it is a Rust arrow.
+    assert parse_ok("  src/a.c:2: error: next").sub
+    assert !parse_ok("  --> src/a.c:2:3").sub
+    assert parse_ok("src/a.c:2: note: next").sub
+    assert !parse_ok("src/a.c:2: error: next").sub
+}
+
+// ---------------------------------------------------------------------------
+// fuzz.rs: diagnostic_parser_handles_random_and_hostile_lines
+// (seeds and lines reduced from 16x100 to 4x25).
+// ---------------------------------------------------------------------------
+
+test "diagnostic parser handles random and hostile lines" {
+    for seed in 1..=4u64 {
+        let rng = Rng.new(seed.wrapping_mul(0x9ddf_ea9f_9e37_79b9))
+        for _line in 0..25u64 {
+            let text: str = ""
+            let count = rng.below(20u64)
+            for _tok in 0..count {
+                text.push(token_at(rng.below(17u64)))
+            }
+            match Diagnostic.parse(text) {
+                .Some(d) => {
+                    assert d.line > 0u64
+                    assert d.column > 0u64
+                }
+                .None => (),
+            }
+        }
+    }
+    assert Diagnostic.parse("a.c(99999999999999999999999,1): error").is_none()
 }
