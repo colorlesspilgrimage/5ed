@@ -79,16 +79,46 @@ pub fn PromptState.second_text(s: PromptState) -> str {
     s.second.text()
 }
 
+/// Whether `kind` shows a second input (replace-with, new branch name).
+pub fn needs_second(kind: PromptKind) -> bool {
+    kind is .Replace || kind is .GitNewBranch
+}
+
 /// Draw the toast (if any) and the open minibox as an overlay.
+///
+/// `Confirm` draws a modal confirm dialog (OK/Cancel buttons send
+/// `Msg.PromptSubmit`/`Msg.PromptCancel`); other kinds draw a minibox with the
+/// primary input, plus a second input for `Replace` and `GitNewBranch`.
 pub fn draw(mut s: fiveed.app.state.State, mut v: tui.View<fiveed.app.state.Msg>) {
     match s.toast {
         .Some(t) => tui.kit.toast(mut v, "toast", t.kind, t.text),
         .None => (),
     }
     if s.prompt.open {
-        let title = s.prompt.title.clone()
-        tui.kit.modal(mut v, "prompt", title, width: .fixed(60), height: .fixed(3), border: .Rounded, padding: .x(1)) { v =>
-            tui.text_input(mut v, "prompt-input", mut s.prompt.input, "", tui.TextInputOptions {})
+        match s.prompt.kind {
+            .Confirm => {
+                let question = s.prompt.title.clone()
+                tui.kit.confirm_dialog<fiveed.app.state.Msg>(
+                    mut v,
+                    "prompt",
+                    "Confirm",
+                    question,
+                    fiveed.app.state.Msg.PromptSubmit,
+                    fiveed.app.state.Msg.PromptCancel,
+                )
+            }
+            _ => {
+                let title = s.prompt.title.clone()
+                let two = needs_second(s.prompt.kind)
+                let height: tui.Sizing = if two { tui.Sizing.fixed(7u16) } else { tui.Sizing.fixed(5u16) }
+                tui.kit.modal(mut v, "prompt", title, width: .fixed(60), height: height, border: .Rounded, padding: .x(1)) { v =>
+                    tui.text_input(mut v, "prompt-input", mut s.prompt.input, "", tui.TextInputOptions {})
+                    if two {
+                        let placeholder: str = if s.prompt.kind is .Replace { "with".clone() } else { "branch name".clone() }
+                        tui.text_input(mut v, "prompt-second", mut s.prompt.second, placeholder, tui.TextInputOptions {})
+                    }
+                }
+            }
         }
     }
 }

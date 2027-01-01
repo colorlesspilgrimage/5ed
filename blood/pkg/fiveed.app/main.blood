@@ -1,23 +1,107 @@
 //! 5ed: the Blood TUI shell entry point.
 namespace fiveed.app
 
-/// Parse the default config, build the shell state and run `tui.run`.
+pub const USAGE: str = "Usage: 5ed [OPTIONS] [FILE...]\n\nOptions:\n  -h, --help     Print help and exit\n  -V, --version  Print version and exit"
+
+/// What the command line asks for.
+pub enum Cli {
+    Run { files: Vec<str> },
+    Help,
+    Version,
+}
+
+/// Parse arguments after the program name. `--` ends option parsing; an
+/// unknown `-x` option is treated as a file name (the Rust CLI only recognises
+/// help/version flags).
+pub fn parse_args(args: Vec<str>) -> Cli {
+    let files = Vec.new<str>()
+    let options = true
+    for arg in args {
+        if options && arg == "--" {
+            options = false
+        } else if options && (arg == "--help" || arg == "-h") {
+            return Cli.Help
+        } else if options && (arg == "--version" || arg == "-V") {
+            return Cli.Version
+        } else {
+            files.push(arg.clone())
+        }
+    }
+    Cli.Run { files }
+}
+
+/// Open a file into a new editor pane; returns false and records the error in
+/// the message line when it cannot be read.
+pub fn open_file(mut s: fiveed.app.state.State, path: str) -> bool needs { std.sys.Fs } {
+    let id = fiveed.app.state.State.allocate(mut s)
+    match (try fiveed.core.file.Document.open(id, path)) {
+        .Ok(doc) => {
+            let pane = fiveed.app.editor.EditorPane.new(id)
+            s.panels.push(pane)
+            let ix = s.panels.len() - 1u64
+            s.panels[ix].doc = doc
+            s.active = ix
+            s.focus = fiveed.app.state.Focus.Editor
+            s.overlay = Option.None
+            true
+        }
+        .Err(error) => {
+            let _ = fiveed.app.state.State.note(
+                mut s,
+                "open ${path}: ${std.sys.IoKind.message(error.kind)}",
+            )
+            false
+        }
+    }
+}
+
+/// Entry point: parse args, load config/project, open the runtime and run.
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys } {
-        let state: fiveed.app.state.State = try {
-            fiveed.app.state.State.default_state()?
-        } catch {
-            _ => {
-                return 1u8
+    provide {
+        std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess,
+        std.sys.Env = std.sys.Env.Snapshot, std.sys.FsSys, std.mem.Arena, std.os.Libc, std.os.ExitCleanup,
+        terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys,
+        std.tasks.Tasks.Deterministic,
+        fiveed.project.project.TrustSys, fiveed.proc.ProcSys,
+    } {
+        let args = std.os.args()
+        let cli = fiveed.app.parse_args(args)
+        match cli {
+            .Help => {
+                std.os.print("${fiveed.app.USAGE}\n") ?? ()
+                return 0u8
+            }
+            .Version => {
+                std.os.print("5ed 0.1.0\n") ?? ()
+                return 0u8
+            }
+            .Run { files } => {
+                let state: fiveed.app.state.State = match (try fiveed.app.load_state()) {
+                    .Ok(s) => s,
+                    .Err(_) => {
+                        std.os.eprint("5ed: could not load config\n") ?? ()
+                        return 1u8
+                    }
+                }
+                let s = state
+                for file in files {
+                    let _ = fiveed.app.open_file(mut s, file)
+                }
+                let config = tui.RunConfig { title: "5ed".clone(), tick_ms: 250u64 }
+                let rt = tui.Runtime.new<fiveed.app.state.Msg>(
+                    80,
+                    24,
+                    ui.tokens.Theme.Dark,
+                    terminal.caps_from_env(),
+                    config,
+                )
+                let wake = terminal.WakeChannel.open()
+                defer terminal.WakeChannel.close(move wake)
+                let inbox = std.sync.Channel.new<fiveed.app.state.Msg>(16u64)
+                defer std.sync.Channel.release(inbox)
+                let status = fiveed.app.run(mut rt, mut s, config, wake, inbox)
+                if status == 0 { 0u8 } else { 1u8 }
             }
         }
-        let config = tui.RunConfig { title: "5ed".clone() }
-        let rt = tui.Runtime.new<fiveed.app.state.Msg>(80, 24, ui.tokens.Theme.Dark, terminal.caps_from_env(), config)
-        let wake = terminal.WakeChannel.open()
-        defer terminal.WakeChannel.close(move wake)
-        let inbox = std.sync.Channel.new<fiveed.app.state.Msg>(16)
-        defer std.sync.Channel.release(inbox)
-        let status = fiveed.app.run(mut rt, mut state, config, wake, inbox)
-        if status == 0 { 0 } else { 1 }
     }
 }
