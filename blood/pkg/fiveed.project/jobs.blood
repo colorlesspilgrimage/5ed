@@ -1,9 +1,9 @@
 //! Build specifications and running build jobs.
 //!
 //! M5.0 contract: `Build` and `Job` public shapes are frozen for M5.2.
-//! `Build.shell`, `Build.argv` and the host-mode policy are implemented;
-//! `Build.discover`, `Build.spawn` and the `Job` lifecycle are compiling stubs
-//! (M5.2 fills them over `std.sys.Process` + `fiveed.proc` group signalling).
+//! `Build.shell`, `Build.argv`, `Build.discover`, `Build.spawn`, the `Job`
+//! lifecycle and the host-mode policy are implemented over `std.sys.Process`
+//! and `fiveed.proc` group signalling.
 //!
 //! Kernel: fiveed.project.jobs
 //! Reference: crates/fiveed-project/src/jobs.rs
@@ -15,6 +15,9 @@ pub const FLAG: str = "FIVEED_HOST_COMMANDS"
 
 /// Time a stopped command has to exit after SIGTERM before SIGKILL.
 pub const STOP_GRACE: std.time.Duration = std.time.seconds(2i64)
+
+/// How long dropping a job waits after SIGTERM before SIGKILL.
+priv const EXIT_GRACE: std.time.Duration = std.time.millis(500i64)
 
 /// A project command or a discovered build script. Reference: `Build`.
 pub struct Build {
@@ -36,9 +39,48 @@ pub fn Build.discover(
 ) -> Build needs {
     std.sys.Fs, std.mem.Arena, fiveed.project.project.TrustSys
 } fails { fiveed.project.project.ProjectError } {
-    let _ = dir
-    let _ = save
-    fail fiveed.project.project.ProjectError.Invalid { message: "M5.2 stub: Build.discover" }
+    let files: [str; 2] = ["build.sh", "Makefile"]
+    for file in files {
+        let found: Option<str> = fiveed.project.project.discover(dir, file)?
+        match found {
+            .Some(path) => {
+                let parent: Option<str> = try {
+                    Option.Some(std.path.parent(path)?)
+                } catch {
+                    _ => Option.None,
+                }
+                match parent {
+                    .Some(root) => {
+                        let program: str = if file == "Makefile" {
+                            "make".clone()
+                        } else {
+                            path.clone()
+                        }
+                        let args: Vec<str> = Vec.new<str>()
+                        if file == "Makefile" {
+                            args.push("-f".clone())
+                            args.push("Makefile".clone())
+                        }
+                        return Build {
+                            root,
+                            out: "*compilation*".clone(),
+                            footer: true,
+                            save,
+                            follow: false,
+                            program,
+                            args,
+                            source: Option.Some(path),
+                        }
+                    }
+                    .None => (),
+                }
+            }
+            .None => (),
+        }
+    }
+    fail fiveed.project.project.ProjectError.NotFound {
+        message: "Could not find build.sh or Makefile".clone()
+    }
 }
 
 /// Run `script` through `/bin/sh -c` in `root`. Reference: `Build::shell`.
@@ -83,8 +125,67 @@ pub fn Build.spawn(
     std.sys.Process, std.sys.Fs, std.sys.Env,
     std.mem.Arena, fiveed.project.project.TrustSys,
 } fails { fiveed.project.project.ProjectError } {
-    let _ = b
-    fail fiveed.project.project.ProjectError.Invalid { message: "M5.2 stub: Build.spawn" }
+    match b.source {
+        .Some(path) => fiveed.project.project.trusted(path)?,
+        .None => (),
+    }
+    let is_dir: bool = try {
+        let st: std.sys.Stat = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(b.root))?
+        st.kind is std.sys.FileKind.Dir
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+    if !is_dir {
+        fail fiveed.project.project.ProjectError.NotFound {
+            message: "Missing command directory ${b.root}"
+        }
+    }
+    let host: bool = current_host_mode()
+    let argv: Vec<str> = Build.argv(b, host)
+    let cmd: std.sys.Command = std.sys.command(argv[0u64])
+    let i: u64 = 1u64
+    while i < argv.len() {
+        std.sys.arg(mut cmd, argv[i])
+        i = i + 1u64
+    }
+    if !host {
+        std.sys.in_dir(mut cmd, b.root)
+    }
+    let opts: std.sys.SpawnOptions = std.sys.SpawnOptions {
+        stdin: std.sys.StdinMode.Null,
+        stdout: std.sys.Stream.Capture,
+        stderr: std.sys.Stream.MergeStdout,
+        own_group: true,
+        reset_sigpipe: true,
+        detached: false,
+    }
+    let spawned: Result<std.sys.IoChild, std.sys.IoError> = try std.sys.spawn_io(cmd, opts)
+    let child: std.sys.IoChild = match spawned {
+        .Ok(c) => c,
+        .Err(error) => {
+            let name: str = argv[0u64].clone()
+            let why: str = match error.kind {
+                .NotFound => "not found".clone(),
+                .Denied => "permission denied".clone(),
+                .NotPermitted => "permission denied".clone(),
+                _ => "${error}",
+            }
+            let message: str = "Cannot run ${name}: ${why}"
+            match error.kind {
+                .NotFound => fail fiveed.project.project.ProjectError.NotFound { message },
+                .Denied => fail fiveed.project.project.ProjectError.PermissionDenied { message },
+                .NotPermitted => fail fiveed.project.project.ProjectError.PermissionDenied { message },
+                _ => fail fiveed.project.project.ProjectError.Invalid { message },
+            }
+        }
+    }
+    let group: fiveed.proc.Group = fiveed.proc.Group.new(child)
+    Job {
+        child: Option.Some(child),
+        group,
+        kill_at: Option.None,
+        killed: false,
+    }
 }
 
 /// A running build job: the child, its process group and the stop deadline.
@@ -100,19 +201,21 @@ pub struct Job {
 /// Ask the command's process group to end; `poll` escalates to SIGKILL after
 /// `STOP_GRACE`. Reference: `Job::stop`.
 pub fn Job.stop(mut job: Job) needs { fiveed.proc.ProcSys } {
-    let _ = job
+    if !Job.finished(job) && !Job.stopping(job) {
+        fiveed.proc.Group.signal(job.group, std.os.SIGCONT)
+        fiveed.proc.Group.signal(job.group, std.os.SIGTERM)
+        job.kill_at = Option.Some(std.perf.now_ns() + duration_ns(STOP_GRACE))
+    }
 }
 
 /// Whether `stop` was called and the grace period is running.
 pub fn Job.stopping(job: Job) -> bool {
-    let _ = job
-    false
+    job.kill_at.is_some()
 }
 
 /// Whether the child has been reaped (or was never started).
 pub fn Job.finished(job: Job) -> bool {
-    let _ = job
-    true
+    job.child.is_none()
 }
 
 /// Drain captured output and poll the child without blocking; returns the exit
@@ -123,19 +226,152 @@ pub fn Job.poll(
 ) -> Option<std.sys.Exit> needs {
     std.sys.Process, fiveed.proc.ProcSys
 } fails { fiveed.project.project.ProjectError } {
-    let _ = job
-    let _ = out
-    fail fiveed.project.project.ProjectError.Invalid { message: "M5.2 stub: Job.poll" }
+    let taken: Option<std.sys.IoChild> = Option.take(mut job.child)
+    let handle: std.sys.IoChild = match move taken {
+        .Some(value) => value,
+        .None => fail fiveed.project.project.ProjectError.Invalid {
+            message: "finished job".clone()
+        },
+    }
+    let drained: Result<(), std.sys.IoError> = drain_output(mut handle, mut out, 32u64, 262144u64)
+    match drained {
+        .Ok(_) => (),
+        .Err(error) => {
+            store_child(mut job, move handle)
+            fail fiveed.project.project.ProjectError.Io { error }
+        }
+    }
+    let waited: Result<Option<std.sys.Exit>, std.sys.IoError> = try {
+        Result.Ok(handle.try_wait()?)
+    } catch {
+        error => Result.Err(error),
+    }
+    match waited {
+        .Err(error) => {
+            store_child(mut job, move handle)
+            fail fiveed.project.project.ProjectError.Io { error }
+        }
+        .Ok(status) => match status {
+            .Some(exit) => {
+                if Job.stopping(job) {
+                    kill_job(mut job, handle)
+                }
+                let final_drained: Result<(), std.sys.IoError> =
+                    drain_output(mut handle, mut out, 128u64, 1048576u64)
+                discard_child(move handle)
+                match final_drained {
+                    .Ok(_) => (),
+                    .Err(error) => fail fiveed.project.project.ProjectError.Io { error },
+                }
+                Option.Some(exit)
+            }
+            .None => {
+                let due: bool = match job.kill_at {
+                    .Some(at) => std.perf.now_ns() >= at,
+                    .None => false,
+                }
+                if due {
+                    kill_job(mut job, handle)
+                }
+                store_child(mut job, move handle)
+                Option.None
+            }
+        }
+    }
 }
 
 /// Stop and reap the job when the editor drops it (Rust `impl Drop for Job`).
 pub fn Job.close(move job: Job) needs {
     std.sys.Process, fiveed.proc.ProcSys
 } {
-    let Job { child, .. } = move job
+    let Job { child, group, .. } = move job
     match move child {
-        .Some(handle) => std.sys.IoChild.abort(move handle),
+        .Some(handle) => {
+            fiveed.proc.Group.signal(group, std.os.SIGCONT)
+            let _: Result<std.sys.Exit, std.sys.IoError> = try {
+                Result.Ok(fiveed.proc.Group.terminate(
+                    group,
+                    move handle,
+                    std.os.SIGTERM,
+                    EXIT_GRACE,
+                )?)
+            } catch {
+                error => Result.Err(error),
+            }
+        }
         .None => (),
+    }
+}
+
+/// Nanoseconds in a non-negative `Duration`.
+priv fn duration_ns(d: std.time.Duration) -> u64 {
+    if d.ns > 0i64 { d.ns.to_u64() } else { 0u64 }
+}
+
+/// Drain ready output without waiting: a zero timeout polls the pipe once.
+priv fn drain_output(
+    mut handle: std.sys.IoChild,
+    mut out: std.bytes.Bytes,
+    max_rounds: u64,
+    max_bytes: u64,
+) -> Result<(), std.sys.IoError> {
+    let before: u64 = out.len()
+    let round: u64 = 0u64
+    while round < max_rounds {
+        let read: Result<u64, std.sys.IoError> = try {
+            Result.Ok(handle.read_stdout_within(mut out, 0u64)?)
+        } catch {
+            error => Result.Err(error),
+        }
+        match read {
+            .Ok(n) => {
+                if n == 0u64 {
+                    return Result.Ok(())
+                }
+                if out.len() - before >= max_bytes {
+                    return Result.Ok(())
+                }
+            }
+            .Err(error) => {
+                if error.kind is .TimedOut || error.kind is .WouldBlock {
+                    return Result.Ok(())
+                }
+                return Result.Err(error)
+            }
+        }
+        round = round + 1u64
+    }
+    Result.Ok(())
+}
+
+/// Kill the job's process group and leader once (Rust `Job::kill`).
+priv fn kill_job(mut job: Job, handle: std.sys.IoChild) needs {
+    fiveed.proc.ProcSys, std.sys.Process
+} {
+    if !job.killed {
+        job.killed = true
+        fiveed.proc.Group.kill(job.group, handle)
+    }
+}
+
+/// Put a live child back into its slot after a failed or incomplete poll.
+priv fn store_child(mut job: Job, move handle: std.sys.IoChild) needs { std.sys.Process } {
+    let old: Option<std.sys.IoChild> = std.mem.replace(mut job.child, Option.Some(move handle))
+    match move old {
+        .Some(previous) => std.sys.IoChild.abort(move previous),
+        .None => (),
+    }
+}
+
+/// Release a reaped child's pipes without waiting or killing its group.
+priv fn discard_child(move handle: std.sys.IoChild) needs { std.sys.Process } {
+    let detached: Result<u32, std.sys.IoDetachError> = std.sys.IoChild.detach(move handle)
+    match move detached {
+        .Ok(_) => (),
+        .Err(error) => {
+            let std.sys.IoDetachError { child, .. } = move error
+            std.sys.IoChild.abort(move child)
+        }
     }
 }
 
