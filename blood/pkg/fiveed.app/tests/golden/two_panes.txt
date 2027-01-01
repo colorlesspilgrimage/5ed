@@ -1,0 +1,10 @@
+ *scratch*           *scratch*
+ ──────────────────  ──────────────────
+  1 │ left            1 │ right
+  2 │ line            2 │ pane
+  3 │
+
+
+
+
+ 5ed                         Ln 1 Col 1

@@ -1,0 +1,276 @@
+//! M6.2 editor pane and top-level frame tests: golden frames through
+//! `tui.TestApp` plus behavioural checks for cursor/mark, wrapping, scroll,
+//! line numbers and config flags.
+namespace fiveed.app
+
+priv fn vec_of(s: str) -> Vec<u8> {
+    let b: [u8] = s
+    let v = Vec.with_capacity<u8>(b.len())
+    v.push_bytes(b)
+    v
+}
+
+priv fn golden_text(name: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    std.sys.Fs.read_text("pkg/fiveed.app/tests/golden/${name}")?
+}
+
+priv fn state_cfg(
+    src: str,
+    content: str,
+    cursor: u64,
+    mark: Option<u64>,
+) -> fiveed.app.state.State fails { fiveed.config.parse.ConfigError } {
+    let config = fiveed.config.parse.Config.parse(src)?
+    let st = fiveed.app.state.State.new(config)
+    let ps = st.panels.view_of_mut()
+    ps[0].doc.buffer = fiveed.core.buffer.Buffer.new(vec_of(content))
+    ps[0].view = fiveed.core.buffer.View { cursor, mark }
+    st
+}
+
+priv fn state_with(content: str, cursor: u64, mark: Option<u64>) -> fiveed.app.state.State fails { fiveed.config.parse.ConfigError } {
+    state_cfg("", content, cursor, mark)?
+}
+
+priv fn render(
+    mut state: fiveed.app.state.State,
+    cols: u16,
+    rows: u16,
+) -> tui.TestApp<fiveed.app.state.Msg> {
+    let app = tui.TestApp.new<fiveed.app.state.Msg>(cols, rows)
+    let _ = app.draw { mut v => fiveed.app.draw.draw(mut state, mut v) }
+    app
+}
+
+priv fn assert_golden(name: str, got: str) needs { std.sys.Stdio, std.sys.Fs } {
+    let want = golden_text(name) ?? "MISSING GOLDEN ${name}\n"
+    match tui.golden_diff(want, got) {
+        .Some(d) => {
+            std.sys.Stdio.eprintln(got)
+            std.sys.Stdio.eprintln(d)
+            assert false
+        }
+        .None => (),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Golden frames
+// ---------------------------------------------------------------------------
+
+test "editor: empty buffer golden" {
+    provide { std.sys.Host } {
+        let state = state_with("", 0u64, Option.None)?
+        let app = render(mut state, 40, 8)
+        assert_golden("empty.txt", app.text())
+    }
+}
+
+test "editor: file with cursor and mark golden" {
+    provide { std.sys.Host } {
+        let state = state_with("alpha\nbeta\ngamma\ndelta", 8u64, Option.Some(6u64))?
+        let app = render(mut state, 40, 10)
+        assert_golden("cursor_mark.txt", app.text())
+        // Cursor cell (row 3, col 8 = 't' of beta) is reverse; mark cell
+        // (row 3, col 6 = 'b') is underlined.
+        let cur_attr = terminal.cell_style(app.rt.grid, 8u64, 3u64).attr.bits
+        assert (cur_attr & ui.tokens.ATTR_REVERSE) != 0u16
+        let mark_attr = terminal.cell_style(app.rt.grid, 6u64, 3u64).attr.bits
+        assert (mark_attr & ui.tokens.ATTR_UNDERLINE) != 0u16
+    }
+}
+
+test "editor: two panes golden" {
+    provide { std.sys.Host } {
+        let state = state_with("left\nline\n", 0u64, Option.None)?
+        state.panels.push(fiveed.app.editor.EditorPane.new(2u64))
+        let ps = state.panels.view_of_mut()
+        ps[0].doc.buffer = fiveed.core.buffer.Buffer.new(vec_of("left\nline\n"))
+        ps[1].doc.buffer = fiveed.core.buffer.Buffer.new(vec_of("right\npane"))
+        let app = render(mut state, 40, 10)
+        assert_golden("two_panes.txt", app.text())
+        assert app.contains("left")
+        assert app.contains("right")
+    }
+}
+
+test "editor: notepad mode golden" {
+    provide { std.sys.Host } {
+        let state = state_cfg("mode = \"notepad-like\";", "hello world", 5u64, Option.Some(0u64))?
+        state.mode = fiveed.app.state.EditMode.NotepadLike
+        let app = render(mut state, 40, 8)
+        assert_golden("notepad.txt", app.text())
+        // Selection background differs from the plain background.
+        let sel = terminal.cell_style(app.rt.grid, 6u64, 2u64)
+        let plain = terminal.cell_style(app.rt.grid, 12u64, 2u64)
+        assert sel.bg != plain.bg
+    }
+}
+
+test "editor: wrapped output golden" {
+    provide { std.sys.Host } {
+        let state = state_cfg(
+            "enable_output_wrapping = true;",
+            "abcdefghijklmnopqrstuvwxyz0123456789",
+            0u64,
+            Option.None,
+        )?
+        let app = render(mut state, 40, 8)
+        assert_golden("wrapped_output.txt", app.text())
+        assert app.contains("\\")
+    }
+}
+
+test "editor: hazard string golden" {
+    provide { std.sys.Host } {
+        let state = state_with("safe \x1b[31mred\x1b[0m end\nok", 0u64, Option.None)?
+        fiveed.app.state.State.note(mut state, "\x1b[31mboom\x1b[0m")
+        let app = render(mut state, 40, 8)
+        assert_golden("hazard.txt", app.text())
+        let got = app.text()
+        assert !got.contains("\u{1b}")
+        assert got.contains("safe red end")
+        assert got.contains("boom")
+    }
+}
+
+test "editor: line number margin golden" {
+    provide { std.sys.Host } {
+        let state = state_with("one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten\neleven\ntwelve", 0u64, Option.None)?
+        let app = render(mut state, 40, 10)
+        assert_golden("line_numbers.txt", app.text())
+        assert app.contains(" 1 │ one")
+        assert app.contains(" 6 │ six")
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Behaviour
+// ---------------------------------------------------------------------------
+
+test "editor: cursor_position and visible_rows" {
+    let state = state_with("ab\ncde", 4u64, Option.None)?
+    let pos = fiveed.app.editor.cursor_position(state)
+    assert pos.0 == 1u64
+    assert pos.1 == 1u64
+    let state2 = state_with("a\nb\nc\nd\ne", 0u64, Option.None)?
+    let ps = state2.panels.view_of_mut()
+    ps[0].top = 1u64
+    let pane = match state2.panels.get_view(0u64) {
+        .Some(p) => p,
+        .None => {
+            assert false
+            return
+        }
+    }
+    let (first, last) = pane.visible_rows(2u64)
+    assert first == 1u64
+    assert last == 3u64
+}
+
+test "editor: wrapping follows enable_output_wrapping" {
+    let content = "abcdefghijklmnopqrstuvwxyz0123456789"
+    let off = state_cfg("", content, 0u64, Option.None)?
+    let app_off = render(mut off, 40, 8)
+    let on = state_cfg("enable_output_wrapping = true;", content, 0u64, Option.None)?
+    let app_on = render(mut on, 40, 8)
+    assert app_off.text() != app_on.text()
+    assert !app_off.contains("\\")
+    assert app_on.contains("\\")
+}
+
+test "editor: horizontal scroll keeps cursor visible" {
+    let state = state_with("0123456789abcdefghijklmnopqrstuvwxyz", 20u64, Option.None)?
+    let ps = state.panels.view_of_mut()
+    ps[0].left = 10u64
+    let app = render(mut state, 40, 8)
+    assert app.contains("│ abcdefghij")
+    assert !app.contains("0123456789")
+}
+
+test "editor: highlight_line_at_cursor changes the frame" {
+    let content = "one\ntwo\nthree"
+    let off = state_cfg("", content, 0u64, Option.None)?
+    let app_off = render(mut off, 40, 8)
+    let on = state_cfg("highlight_line_at_cursor = true;", content, 0u64, Option.None)?
+    let app_on = render(mut on, 40, 8)
+    assert app_off.text() == app_on.text()
+    assert app_off.ansi_str() != app_on.ansi_str()
+}
+
+test "editor: error highlight follows use_error_highlight" {
+    let content = "one\ntwo\nthree"
+    let on = state_with(content, 0u64, Option.None)?
+    on.build.diagnostics.push(fiveed.project.diagnostics.Diagnostic {
+        path: "*scratch*".clone(),
+        line: 2u64,
+        column: 1u64,
+        severity: fiveed.project.diagnostics.Severity.Error,
+        sub: false,
+    })
+    let app_on = render(mut on, 40, 8)
+    let off = state_cfg("use_error_highlight = false;", content, 0u64, Option.None)?
+    off.build.diagnostics.push(fiveed.project.diagnostics.Diagnostic {
+        path: "*scratch*".clone(),
+        line: 2u64,
+        column: 1u64,
+        severity: fiveed.project.diagnostics.Severity.Error,
+        sub: false,
+    })
+    let app_off = render(mut off, 40, 8)
+    assert app_on.text() == app_off.text()
+    assert app_on.ansi_str() != app_off.ansi_str()
+}
+
+test "editor: line numbers can be turned off" {
+    let content = "one\ntwo"
+    let off = state_cfg("show_line_number_margins = false;", content, 0u64, Option.None)?
+    let app_off = render(mut off, 40, 8)
+    assert app_off.contains("one")
+    assert !app_off.contains("│")
+    let on = state_with(content, 0u64, Option.None)?
+    let app_on = render(mut on, 40, 8)
+    assert app_on.contains("│ one")
+}
+
+test "editor: notepad cursor is distinct" {
+    let state = state_cfg("mode = \"notepad-like\";", "hello world", 5u64, Option.Some(0u64))?
+    state.mode = fiveed.app.state.EditMode.NotepadLike
+    let app = render(mut state, 40, 8)
+    // Cursor at the space after "hello" (grid col 11, row 2) is reverse.
+    let attr = terminal.cell_style(app.rt.grid, 11u64, 2u64).attr.bits
+    assert (attr & ui.tokens.ATTR_REVERSE) != 0u16
+}
+
+test "editor: dirty buffer marks the title" {
+    let state = state_with("abc", 0u64, Option.None)?
+    let views = Vec.new<fiveed.core.buffer.View>()
+    let ps = state.panels.view_of_mut()
+    views.push(ps[0].view)
+    match (try ps[0].doc.buffer.edit(
+        [fiveed.core.buffer.Edit.insert(0u64, vec_of("x"))],
+        mut views.view_of_mut(),
+    )) {
+        .Ok(_) => (),
+        .Err(_) => assert false,
+    }
+    let pane = match state.panels.get_view(0u64) {
+        .Some(p) => p,
+        .None => {
+            assert false
+            return
+        }
+    }
+    assert pane.dirty()
+    let app = render(mut state, 40, 8)
+    assert app.contains("*scratch* *")
+}
+
+test "editor: draw is repeatable" {
+    let a = state_with("alpha\nbeta", 2u64, Option.Some(0u64))?
+    let b = state_with("alpha\nbeta", 2u64, Option.Some(0u64))?
+    let app_a = render(mut a, 40, 8)
+    let app_b = render(mut b, 40, 8)
+    assert app_a.text() == app_b.text()
+    assert app_a.ansi_str() == app_b.ansi_str()
+}

@@ -1,6 +1,7 @@
 //! Editor pane: one `Document`, its cursor/mark `View` and scroll offsets.
 //!
-//! Reference: `docs/using.md` (panels, cursor and mark), `docs/notepad-mode.md`.
+//! Reference: `docs/using.md` (panels, cursor and mark), `docs/notepad-mode.md`,
+//! `crates/fiveed-ui/src/draw/panes.rs` at rev `2a3bf89`.
 namespace fiveed.app.editor
 
 /// One editor pane: a document, its cursor and mark, and the scroll offsets.
@@ -51,7 +52,13 @@ pub fn EditorPane.cursor_col(p: EditorPane) -> u64 {
 /// Half-open row range `first..last` visible in a pane `height` rows tall.
 pub fn EditorPane.visible_rows(p: EditorPane, height: u64) -> (u64, u64) {
     let total = p.doc.buffer.line_count()
-    let first = p.top
+    let first = if total == 0u64 {
+        0u64
+    } else if p.top >= total {
+        total - 1u64
+    } else {
+        p.top
+    }
     let want = first + height
     let last = if want > total { total } else { want }
     (first, last)
@@ -65,14 +72,509 @@ pub fn cursor_position(s: fiveed.app.state.State) -> (u64, u64) {
     }
 }
 
-/// Draw the editor panes (left/right split) into `v`.
-pub fn draw_pane(s: fiveed.app.state.State, mut v: tui.View<fiveed.app.state.Msg>) {
-    let title = match s.panels.get_view(fiveed.app.state.State.active_index(s)) {
-        .Some(pane) => fiveed.app.state.safe_text(pane.title()),
+// ---------------------------------------------------------------------------
+// Small string / geometry helpers
+// ---------------------------------------------------------------------------
+
+priv fn spaces(n: u64) -> str {
+    let out = std.text.with_capacity(n)
+    for _i in 0..n {
+        out.push(" ")
+    }
+    out
+}
+
+priv fn digits(n: u64) -> u64 {
+    let x = if n == 0u64 { 1u64 } else { n }
+    let d = 0u64
+    loop {
+        d += 1u64
+        x = x / 10u64
+        if x == 0u64 {
+            break
+        }
+    }
+    d
+}
+
+priv fn pad_left(s: str, w: u64) -> str {
+    let out = std.text.with_capacity(w)
+    if s.len() < w {
+        let n = w - s.len()
+        for _i in 0..n {
+            out.push(" ")
+        }
+    }
+    out.push(s)
+    out
+}
+
+/// Keep `pos` inside a window of `size` starting at `top` (Rust `keep_visible`).
+priv fn keep_visible(top: u64, pos: u64, size: u64) -> u64 {
+    if size == 0u64 {
+        return top
+    }
+    let a = if top < pos { top } else { pos }
+    let floor = if pos + 1u64 > size { pos + 1u64 - size } else { 0u64 }
+    if a > floor { a } else { floor }
+}
+
+/// Output buffers (`*compilation*`, `*messages*`, ...) follow
+/// `enable_output_wrapping`; every other buffer wraps (code wrapping defaults on).
+priv fn pane_wraps(s: fiveed.app.state.State, p: EditorPane) -> bool {
+    let title = p.title()
+    let output = p.doc.path() is .None
+        && title.len() >= 2u64
+        && title.byte(0u64) == 42u8
+        && title.byte(title.len() - 1u64) == 42u8
+    if output {
+        s.config.flag("enable_output_wrapping", false)
+    } else {
+        s.config.flag("enable_code_wrapping", true)
+    }
+}
+
+priv fn tab_width(s: fiveed.app.state.State) -> u64 {
+    let w = match s.config.number("default_tab_width") {
+        .Some(n) => n.to_u64(),
+        .None => 4u64,
+    }
+    if w < 1u64 {
+        1u64
+    } else if w > 64u64 {
+        64u64
+    } else {
+        w
+    }
+}
+
+/// 0 none, 1 error, 2 warning, 3 other: the diagnostic severity of 1-based
+/// `row` in the buffer titled `title`, when `use_error_highlight` is on.
+priv fn diagnostic_severity(s: fiveed.app.state.State, title: str, row1: u64) -> u64 {
+    if !s.config.flag("use_error_highlight", true) {
+        return 0u64
+    }
+    let n = s.build.diagnostics.len()
+    for i in 0..n {
+        match s.build.diagnostics.get_view(i) {
+            .Some(d) => {
+                if d.line == row1 && d.path == title {
+                    match d.severity {
+                        .Error => return 1u64,
+                        .Warning => return 2u64,
+                        .Other => return 3u64,
+                    }
+                }
+            }
+            .None => (),
+        }
+    }
+    0u64
+}
+
+// ---------------------------------------------------------------------------
+// Row drawing
+// ---------------------------------------------------------------------------
+
+priv fn cell_style(
+    th: tui.Theme,
+    line_bg: ui.tokens.PackedColor,
+    notepad: bool,
+    sel_local: Option<(u64, u64)>,
+    mark_local: Option<u64>,
+    has_cursor: bool,
+    cursor_local: u64,
+    pos: u64,
+) -> tui.Style {
+    let st = tui.Style {
+        foreground: th.text.foreground,
+        background: line_bg,
+        attributes: th.text.attributes,
+    }
+    if notepad {
+        match sel_local {
+            .Some(pair) => {
+                if pos >= pair.0 && pos < pair.1 {
+                    st.background = th.selected
+                }
+            }
+            .None => (),
+        }
+    }
+    if !notepad {
+        match mark_local {
+            .Some(m) => {
+                if m == pos {
+                    st.underline = true
+                }
+            }
+            .None => (),
+        }
+    }
+    if has_cursor && cursor_local == pos {
+        st.reverse = true
+    }
+    st
+}
+
+priv fn render_row(
+    mut v: tui.View<fiveed.app.state.Msg>,
+    th: tui.Theme,
+    data: [u8],
+    row: fiveed.core.text.Row,
+    cursor_local: u64,
+    has_cursor: bool,
+    mark_local: Option<u64>,
+    sel_local: Option<(u64, u64)>,
+    notepad: bool,
+    margin: str,
+    margin_style: tui.Style,
+    tab: u64,
+    cols_avail: u64,
+    left: u64,
+    line_bg: ui.tokens.PackedColor,
+    wrapped: bool,
+    is_last: bool,
+) {
+    v.rich { mut v =>
+        let painted = false
+        if margin.len() > 0u64 {
+            v.span(margin, margin_style)
+            painted = true
+        }
+        let pos = row.skip
+        let col = row.indent
+        let view_end = left + cols_avail
+        let done = false
+        while pos < row.end && !done {
+            let b = data[pos]
+            let glyph = std.text.with_capacity(8)
+            let next = pos + 1u64
+            let w = 0u64
+            if b == 9u8 {
+                w = if tab > 0u64 { tab - col % tab } else { 1u64 }
+                for _i in 0..w {
+                    glyph.push(" ")
+                }
+            } else {
+                let n = fiveed.core.text.char_len(data, pos)
+                let stop = if pos + n > data.len() { data.len() } else { pos + n }
+                let slice: [u8] = data[pos..stop]
+                glyph.push(std.text.from_utf8_lossy(slice))
+                w = fiveed.core.text.byte_width(data, pos)
+                next = stop
+            }
+            if col + w > left && col < view_end {
+                if col >= left && col + w <= view_end {
+                    let st = cell_style(th, line_bg, notepad, sel_local, mark_local, has_cursor, cursor_local, pos)
+                    v.span(glyph, st)
+                    painted = true
+                } else if b == 9u8 {
+                    let start_col = if col < left { left } else { col }
+                    let end_col = if col + w > view_end { view_end } else { col + w }
+                    if end_col > start_col {
+                        let st = cell_style(th, line_bg, notepad, sel_local, mark_local, has_cursor, cursor_local, pos)
+                        v.span(spaces(end_col - start_col), st)
+                        painted = true
+                    }
+                }
+            }
+            col += w
+            pos = next
+            if col >= view_end {
+                done = true
+            }
+        }
+        if is_last && row.end == data.len() {
+            let at_end = has_cursor && cursor_local >= data.len()
+            let mark_at_end = match mark_local {
+                .Some(m) => m >= data.len(),
+                .None => false,
+            }
+            let sel_end = match sel_local {
+                .Some(pair) => notepad && pair.1 >= data.len() && pair.0 < data.len() && pair.1 > pair.0,
+                .None => false,
+            }
+            if (at_end || mark_at_end || sel_end) && col >= left && col < view_end {
+                let st = tui.Style {
+                    foreground: th.text.foreground,
+                    background: line_bg,
+                    attributes: th.text.attributes,
+                }
+                if sel_end {
+                    st.background = th.selected
+                }
+                if mark_at_end && !notepad {
+                    st.underline = true
+                }
+                if at_end {
+                    st.reverse = true
+                }
+                v.span(" ", st)
+                painted = true
+            }
+        }
+        if wrapped && cols_avail > 1u64 {
+            let ghost = tui.Style {
+                foreground: th.faint.foreground,
+                attributes: th.faint.attributes,
+            }
+            v.span("\\", ghost)
+            painted = true
+        }
+        if !painted {
+            let base = tui.Style {
+                foreground: th.text.foreground,
+                background: line_bg,
+                attributes: th.text.attributes,
+            }
+            v.span(" ", base)
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// One pane
+// ---------------------------------------------------------------------------
+
+priv fn draw_pane_body(
+    s: fiveed.app.state.State,
+    mut v: tui.View<fiveed.app.state.Msg>,
+    ix: u64,
+    content_w: u64,
+    body_h: u64,
+) {
+    if body_h == 0u64 || content_w == 0u64 {
+        return
+    }
+    let pane = match s.panels.get_view(ix) {
+        .Some(p) => p,
+        .None => return,
+    }
+    let th = v.theme()
+    let active = ix == fiveed.app.state.State.active_index(s)
+    let notepad = s.mode is fiveed.app.state.EditMode.NotepadLike
+    let b = pane.doc.buffer
+    let line_count = b.line_count()
+    let cursor_row = pane.cursor_row()
+    let tab = tab_width(s)
+    let wrap_on = pane_wraps(s, pane)
+    let raw_title = pane.title()
+    let show_margin = s.config.flag("show_line_number_margins", true) && !b.is_empty()
+    let margin_w = if show_margin {
+        let d = digits(line_count)
+        let w = if d < 2u64 { 2u64 } else { d }
+        w + 3u64
+    } else {
+        0u64
+    }
+    let cols_avail = if content_w > margin_w { content_w - margin_w } else { 1u64 }
+
+    // Scroll so the cursor stays visible; the stored offsets are the scroll
+    // position, not rewritten during draw so repeated draws are identical.
+    let top = keep_visible(pane.top, cursor_row, body_h)
+    let left = if wrap_on {
+        0u64
+    } else {
+        let tmp = std.bytes.Bytes.new()
+        let (cs, ce) = b.line(cursor_row)
+        fiveed.core.buffer.Buffer.slice_into(b, cs, ce, mut tmp)
+        let line = tmp.view_of()
+        let cur_col = fiveed.core.text.column(line, 0u64, pane.cursor_col(), tab)
+        keep_visible(pane.left, cur_col, cols_avail)
+    }
+    let blank_margin = spaces(margin_w)
+    let highlight_cursor_line = active && s.config.flag("highlight_line_at_cursor", false)
+    let sel = pane.view.selection()
+
+    let emitted = 0u64
+    let n = top
+    loop {
+        if emitted >= body_h || n >= line_count {
+            break
+        }
+        let (line_start, line_end) = b.line(n)
+        let lb = std.bytes.Bytes.new()
+        fiveed.core.buffer.Buffer.slice_into(b, line_start, line_end, mut lb)
+        let raw = std.text.from_utf8_lossy(lb.view_of())
+        let clean = fiveed.app.state.safe_text(raw)
+        let cb: [u8] = clean
+        let db = std.bytes.Bytes.new()
+        db.push_bytes(cb)
+        let data = db.view_of()
+
+        let cur_abs = pane.view.cursor
+        let has_cursor = active && cur_abs >= line_start && cur_abs <= line_end
+        let cur_local = if has_cursor {
+            let d = cur_abs - line_start
+            if d > data.len() { data.len() } else { d }
+        } else {
+            0u64
+        }
+        let mark_local: Option<u64> = match pane.view.mark {
+            .Some(m) => {
+                if m >= line_start && m <= line_end {
+                    let d = m - line_start
+                    Option.Some(if d > data.len() { data.len() } else { d })
+                } else {
+                    Option.None
+                }
+            }
+            .None => Option.None,
+        }
+        let sel_local: Option<(u64, u64)> = match sel {
+            .Some(pair) => {
+                if pair.1 > line_start && pair.0 < line_end {
+                    let l = if pair.0 > line_start { pair.0 - line_start } else { 0u64 }
+                    let h = if pair.1 < line_end { pair.1 - line_start } else { data.len() }
+                    if h > data.len() { h = data.len() }
+                    Option.Some((l, h))
+                } else {
+                    Option.None
+                }
+            }
+            .None => Option.None,
+        }
+
+        let rows = Vec.new<fiveed.core.text.Row>()
+        if wrap_on {
+            let _ = fiveed.core.text.wrap_line(data, 0u64, data.len(), cols_avail, tab, mut rows)
+        } else {
+            rows.push(fiveed.core.text.Row {
+                start: 0u64,
+                skip: 0u64,
+                end: data.len(),
+                indent: 0u64,
+                wrapped: false,
+            })
+        }
+
+        let sev = diagnostic_severity(s, raw_title, n + 1u64)
+        let line_bg = if sev == 1u64 {
+            th.danger.foreground
+        } else if sev == 2u64 {
+            th.warn.foreground
+        } else if sev == 3u64 {
+            th.accent.foreground
+        } else if highlight_cursor_line && n == cursor_row {
+            th.selected
+        } else {
+            ui.tokens.PackedColor.default()
+        }
+        let is_cur_line = active && n == cursor_row
+        let margin_style = if is_cur_line {
+            tui.Style { foreground: th.accent.foreground, attributes: th.accent.attributes, bold: true }
+        } else {
+            tui.Style { foreground: th.quiet.foreground, attributes: th.quiet.attributes }
+        }
+        let num_text = std.text.with_capacity(8)
+        num_text.push_u64(n + 1u64)
+        let num_margin = "".clone()
+        if show_margin {
+            let m = pad_left(num_text, margin_w - 3u64)
+            m.push(" │ ")
+            num_margin = m
+        }
+
+        let rn = rows.len()
+        for k in 0..rn {
+            if emitted >= body_h {
+                break
+            }
+            let row = rows[k]
+            let is_first = k == 0u64
+            let is_last = k + 1u64 == rn
+            let margin = if show_margin {
+                if is_first { num_margin.clone() } else { blank_margin.clone() }
+            } else {
+                "".clone()
+            }
+            let ms = if is_first {
+                margin_style
+            } else {
+                tui.Style { foreground: th.quiet.foreground, attributes: th.quiet.attributes }
+            }
+            render_row(
+                mut v,
+                th,
+                data,
+                row,
+                cur_local,
+                has_cursor,
+                mark_local,
+                sel_local,
+                notepad,
+                margin,
+                ms,
+                tab,
+                cols_avail,
+                left,
+                line_bg,
+                wrap_on && row.wrapped,
+                is_last,
+            )
+            emitted += 1
+        }
+        n += 1u64
+    }
+}
+
+priv fn pane_key(ix: u64, count: u64) -> str {
+    if count <= 1u64 {
+        "editor".clone()
+    } else {
+        let out = std.text.with_capacity(16)
+        out.push("editor-")
+        out.push_u64(ix)
+        out
+    }
+}
+
+priv fn pane_title(pane: EditorPane) -> str {
+    let out = std.text.with_capacity(64)
+    out.push(fiveed.app.state.safe_text(pane.title()))
+    if pane.dirty() {
+        out.push(" *")
+    }
+    out
+}
+
+priv fn draw_one(
+    s: fiveed.app.state.State,
+    mut v: tui.View<fiveed.app.state.Msg>,
+    ix: u64,
+    count: u64,
+) {
+    let title = match s.panels.get_view(ix) {
+        .Some(pane) => pane_title(pane),
         .None => "5ed".clone(),
     }
-    tui.kit.panel(mut v, "editor", title, tui.Box { width: .Fill, height: .Fill }) { v =>
-        // M6.2 draws the visible rows, cursor, mark and highlights here.
-        v.text("", .{ dim: true })
+    let key = pane_key(ix, count)
+    let cols = v.width().to_u64()
+    let rows = v.height().to_u64()
+    let pw = if count == 0u64 {
+        cols
+    } else {
+        cols / count + (if ix < cols % count { 1u64 } else { 0u64 })
+    }
+    let content_w = if pw > 2u64 { pw - 2u64 } else { 0u64 }
+    let body_h = if rows > 4u64 { rows - 4u64 } else { 0u64 }
+    let clipped_title = ui.tokens.fit(title, content_w, .Right)
+    tui.kit.panel(mut v, key, clipped_title, tui.Box { width: .Fill, height: .Fill }) { mut v =>
+        draw_pane_body(s, mut v, ix, content_w, body_h)
+    }
+}
+
+/// Draw the editor panes (left/right split) into `v`.
+pub fn draw_pane(s: fiveed.app.state.State, mut v: tui.View<fiveed.app.state.Msg>) {
+    let count = s.panels.len()
+    if count <= 1u64 {
+        draw_one(s, mut v, 0u64, 1u64)
+        return
+    }
+    v.row(tui.Box { width: .Fill, height: .Fill }) { mut v =>
+        for i in 0..count {
+            draw_one(s, mut v, i, count)
+        }
     }
 }

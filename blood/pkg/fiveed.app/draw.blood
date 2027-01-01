@@ -17,7 +17,9 @@ pub fn draw(mut s: fiveed.app.state.State, mut v: tui.View<fiveed.app.state.Msg>
             }
         }
         v.text_untrusted(s.message, .{ dim: true })
-        tui.kit.status_bar(mut v, "status", status_left(s), status_right(s))
+        let left = fiveed.app.state.safe_text(status_left(s))
+        let right = fiveed.app.state.safe_text(status_right(s))
+        tui.kit.status_bar(mut v, "status", left, right)
     }
     if s.listers.open {
         fiveed.app.listers.draw(mut s, mut v)
