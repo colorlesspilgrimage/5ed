@@ -1,3 +1,5 @@
+> **Historical record (point-in-time).** This scoping note was written before the TUI pivot removed `fiveed-ui`, `fiveed-app`, `fiveed-render` and `fiveed-platform`; references to those crates describe the former graphical editor. See [README](README.md) and [docs](docs/README.md) for the current tree.
+
 # 5ed mobile companion — scoping and architecture note
 
 Status: scoping only. No protocol, client or server is implemented. This note

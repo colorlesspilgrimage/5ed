@@ -61,15 +61,15 @@ The state of a few settings can also be toggled while 5ed runs with the commands
 
 | Key | Shipped value | Meaning |
 | --- | --- | --- |
-| `default_theme_name` | `"command-deck"` | The theme to start with. It is the file name of a theme in a `themes/` folder, without `.5ed`. `"navy"` and `"theme-navy"` both find `themes/theme-navy.5ed`. See [Themes](themes.md). When no theme has that name, 5ed keeps its built-in colors. |
-| `default_font_name` | `"MartianMono-Condensed.ttf"` | The font file. 5ed looks for it as a path, then in the `fonts/` folder of the places in [Getting started](getting-started.md#where-files-live). The shipped fonts are in `ship_files/fonts`: `MartianMono-Condensed.ttf` (narrow), `adwaita-mono.ttf`, `Inconsolata-Regular.ttf` and `liberation-mono.ttf`. Without a config file, 5ed uses `adwaita-mono.ttf`. |
-| `default_font_size` | `13` | Size in points. `-f` on the command line overrides it. |
-| `default_font_hinting` | `false` | Use font hinting. `-h` on the command line forces it. |
-| `ui_font_name` | `"Inter-SemiBold.ttf"` | The font file for the interface: the file bar, the status bar and the query bars. 5ed looks for it as `default_font_name` does. Empty (`""`) uses the code font. The shipped interface font is `Inter-SemiBold.ttf`; `BarlowCondensed-Medium.ttf`, `BarlowCondensed-SemiBold.ttf` and `BarlowCondensed-Bold.ttf` remain as condensed alternatives, and `MartianMono-Condensed.ttf` is a narrow code font. When the file is not found, 5ed prints a message and the interface uses the code font. |
-| `ui_font_size` | `12` | Size of the interface font in points. Inter is a little taller and wider than the code font, so the shipped value is one point below the code size. `0` uses the size of the code font. `-f` on the command line sets this size too. |
-| `show_key_hints` | `true` | With the command deck theme, a row along the bottom of the window shows the keys of whatever has the focus: an editor panel, a query bar, a lister, the git panel, an agent pane or the build panel. The keys come from the active bindings, so a rebinding shows at once. The git panel's key line moves into this row. `false` hides it, and the git panel draws its key line itself again. Other themes do not draw the row. |
+| `default_theme_name` | `"command-deck"` | The theme to start with. It is the file name of a theme in a `themes/` folder, without `.5ed`. `"navy"` and `"theme-navy"` both find `themes/theme-navy.5ed`. When no theme has that name, 5ed keeps its built-in colors. |
+| `default_font_name` | `"MartianMono-Condensed.ttf"` | The font file. 5ed looks for it as a path, then in the `fonts/` folder of the places in [Getting started](getting-started.md#where-files-live). Without a config file, 5ed uses `adwaita-mono.ttf`. |
+| `default_font_size` | `13` | Size in points. |
+| `default_font_hinting` | `false` | Use font hinting. |
+| `ui_font_name` | `"Inter-SemiBold.ttf"` | The font file for the interface: the file bar, the status bar and the query bars. 5ed looks for it as `default_font_name` does. Empty (`""`) uses the code font. When the file is not found, 5ed prints a message and the interface uses the code font. |
+| `ui_font_size` | `12` | Size of the interface font in points. `0` uses the size of the code font. |
+| `show_key_hints` | `true` | A row along the bottom of the window shows the keys of whatever has the focus: an editor panel, a query bar, a lister, the git panel, an agent pane or the build panel. The keys come from the active bindings, so a rebinding shows at once. `false` hides the row. |
 | `default_font_aa_mode` | `"8bit"` | `"8bit"` draws glyphs with 256 opacity levels. `"1bit"` draws them with on or off pixels. |
-| `animation_idle_timeout` | `120` | Seconds with no input before a theme that animates (such as Navy's moving background) stops. A key, a click, the wheel or a mouse move over the window starts it again. `"never"` or `0` keeps it moving for as long as the window has focus. Whatever the value, the animation stops while another window has the focus, so an idle 5ed costs no CPU. A config without the key uses 120. |
+| `animation_idle_timeout` | `120` | Seconds with no input before a theme that animates stops. A key, a click, the wheel or a mouse move over the window starts it again. `"never"` or `0` keeps it moving for as long as the window has focus. Whatever the value, the animation stops while another window has the focus, so an idle 5ed costs no CPU. A config without the key uses 120. |
 
 ## Git panel
 
@@ -77,7 +77,7 @@ The state of a few settings can also be toggled while 5ed runs with the commands
 | --- | --- | --- |
 | `git_panel_commit_count` | `300` | How many commits the Commits box lists, from 1 to 5000. A larger number makes each refresh slower in a big repository. |
 | `git_panel_graph` | `true` | Draws the branch graph (`*`, `\|`, `/`) in front of each commit in the Commits box. Turn it off for a plain list. |
-| `git_panel_width_percent` | `85` | How much of the window the panel takes when it opens, from 30 to 95. With the framed chrome (`style_workspace_chrome = 2`, the default) the panel fills the work area and this setting applies to the other themes. See [Git panel](git.md). |
+| `git_panel_width_percent` | `85` | How much of the window the panel takes when it opens, from 30 to 95. See [Git panel](git.md). |
 
 ## Agents
 
