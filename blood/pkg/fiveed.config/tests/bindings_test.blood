@@ -1,12 +1,383 @@
+namespace fiveed.config.parse
+
+// Test-only Config builders. `Config.parse` is implemented by M1.1 in a
+// parallel branch, so these build the frozen `Config` shape directly and
+// parse the restricted `keys_* = { { "cmd", "key", "Mod", ... }, ... };`
+// subset used by the binding fixtures.
+
+pub fn test_config(assignments: Vec<(str, u32, Value)>) -> Config {
+    let index: Map<u32, Map<str, u64>> = Map.new()
+    let count = assignments.len()
+    let pos: u64 = 0
+    for (key, idx, _value) in assignments {
+        let inner = match index.lookup(idx) {
+            .Some(m) => m,
+            .None => Map.new(),
+        }
+        inner.insert(key.clone(), pos)
+        index.insert(idx, inner)
+        pos = pos + 1
+    }
+    Config {
+        version: Option.None,
+        assignments: assignments.clone(),
+        values: count,
+        index,
+    }
+}
+
+priv fn skip_ws(src: str, start: u64) -> u64 {
+    loop (i: u64 = start) {
+        if i >= src.len() {
+            break i
+        }
+        let c = src.byte(i)
+        if c == 32u8 || c == 10u8 || c == 9u8 || c == 13u8 {
+            continue(i + 1)
+        }
+        break i
+    }
+}
+
+priv fn parse_string(src: str, start: u64) -> (str, u64) {
+    loop (i: u64 = start + 1) {
+        if i >= src.len() {
+            break (src[start + 1..i].clone(), i)
+        }
+        if src.byte(i) == 34u8 {
+            break (src[start + 1..i].clone(), i + 1)
+        }
+        continue(i + 1)
+    }
+}
+
+priv fn parse_binding_list(src: str, start: u64) -> (Vec<(Option<str>, Value)>, u64) {
+    let entries = Vec.new<(Option<str>, Value)>()
+    let after_open = skip_ws(src, start + 1)
+    let end = loop (i: u64 = after_open) {
+        if i >= src.len() {
+            break i
+        }
+        if src.byte(i) == 125u8 {
+            break i + 1
+        }
+        let inner_start = skip_ws(src, i + 1)
+        let fields = Vec.new<(Option<str>, Value)>()
+        let inner_end = loop (j: u64 = inner_start) {
+            if j >= src.len() {
+                break j
+            }
+            if src.byte(j) == 125u8 {
+                break j + 1
+            }
+            let (text, next) = parse_string(src, j)
+            fields.push((Option.None, fiveed.config.parse.Value.String(text)))
+            let k = skip_ws(src, next)
+            if k < src.len() && src.byte(k) == 44u8 {
+                continue(skip_ws(src, k + 1))
+            }
+            continue(k)
+        }
+        entries.push((Option.None, fiveed.config.parse.Value.List(fields)))
+        let m = skip_ws(src, inner_end)
+        if m < src.len() && src.byte(m) == 44u8 {
+            continue(skip_ws(src, m + 1))
+        }
+        continue(m)
+    }
+    (entries, end)
+}
+
+priv fn parse_assignments(src: str) -> Vec<(str, u32, Value)> {
+    let out = Vec.new<(str, u32, Value)>()
+    let first = skip_ws(src, 0)
+    let _end = loop (i: u64 = first) {
+        if i >= src.len() {
+            break i
+        }
+        let start = i
+        let key_end = loop (j: u64 = i) {
+            if j >= src.len() {
+                break j
+            }
+            let c = src.byte(j)
+            if (c >= 48u8 && c <= 57u8)
+                || (c >= 65u8 && c <= 90u8)
+                || (c >= 97u8 && c <= 122u8)
+                || c == 95u8
+            {
+                continue(j + 1)
+            }
+            break j
+        }
+        let key = src[start..key_end].clone()
+        let eq = skip_ws(src, key_end)
+        let brace = skip_ws(src, eq + 1)
+        let (entries, after_list) = parse_binding_list(src, brace)
+        out.push((key, 0u32, fiveed.config.parse.Value.List(entries)))
+        let semi = skip_ws(src, after_list)
+        if semi < src.len() && src.byte(semi) == 59u8 {
+            continue(skip_ws(src, semi + 1))
+        }
+        continue(semi)
+    }
+    out
+}
+
+pub fn test_config_from_source(src: str) -> Config {
+    test_config(parse_assignments(src))
+}
+
 namespace fiveed.config.bindings
+
+priv fn is_cmd(
+    got: Option<fiveed.config.commands.Command>,
+    want: fiveed.config.commands.Command,
+) -> bool {
+    match got {
+        .Some(cmd) => cmd == want,
+        .None => false,
+    }
+}
+
+priv fn is_chord(got: Option<(str, u8)>, key: str, mods: u8) -> bool {
+    match got {
+        .Some(chord) => chord.0 == key && chord.1 == mods,
+        .None => false,
+    }
+}
+
+priv fn binding_item(fields: Vec<fiveed.config.parse.Value>) -> fiveed.config.parse.Value {
+    let out = Vec.new<(Option<str>, fiveed.config.parse.Value)>()
+    for field in fields {
+        out.push((Option.None, field.clone()))
+    }
+    fiveed.config.parse.Value.List(out)
+}
+
+priv fn config_with_items(map_name: str, items: Vec<fiveed.config.parse.Value>) -> fiveed.config.parse.Config {
+    let outer = Vec.new<(Option<str>, fiveed.config.parse.Value)>()
+    for item in items {
+        outer.push((Option.None, item.clone()))
+    }
+    let assignments = Vec.new<(str, u32, fiveed.config.parse.Value)>()
+    assignments.push((map_name.clone(), 0u32, fiveed.config.parse.Value.List(outer)))
+    fiveed.config.parse.test_config(assignments)
+}
 
 test "modifier bits are defined" {
     assert CONTROL == 1
     assert ALT == 2
     assert SHIFT == 4
     assert SUPER == 8
-    let b = Bindings {}
+    let cfg = fiveed.config.parse.test_config_from_source("")
+    let (b, errors) = Bindings.load(cfg)
+    assert errors.len() == 0
     assert b.resolve("keys_global", "S", CONTROL) is .None
     assert b.key_for("keys_global", fiveed.config.commands.Command.Save) is .None
     assert b.chords("keys_global", fiveed.config.commands.Command.Save).len() == 0
+}
+
+test "binding chain maps fallbacks" {
+    let code = chain("keys_code")
+    assert code.len() == 3
+    assert code[0] == "keys_code"
+    assert code[1] == "keys_file"
+    assert code[2] == "keys_global"
+    let file = chain("keys_file")
+    assert file.len() == 2
+    assert file[0] == "keys_file"
+    assert file[1] == "keys_global"
+    let agent = chain("keys_agent")
+    assert agent.len() == 1
+    assert agent[0] == "keys_agent"
+    let other = chain("other")
+    assert other.len() == 1
+    assert other[0] == "other"
+}
+
+test "binding fallback chain and chord lookup" {
+    let cfg = fiveed.config.parse.test_config_from_source(r#"
+        keys_global = {
+            { "save", "S", "Control" },
+            { "undo", "Z", "Control" },
+        };
+        keys_file = {
+            { "save", "S", "Control", "Shift" },
+            { "copy", "C", "Control" },
+        };
+        keys_code = {
+            { "copy", "C", "Alt" },
+            { "undo", "C", "Control" },
+        };
+        "#)
+    let (keys, errors) = Bindings.load(cfg)
+    assert errors.len() == 0
+    // Own map first, then the fallback chain; code-only bindings do not leak
+    // into the file or global maps.
+    assert is_cmd(keys.resolve("keys_code", "S", CONTROL), fiveed.config.commands.Command.Save)
+    assert is_cmd(
+        keys.resolve("keys_code", "S", CONTROL | SHIFT),
+        fiveed.config.commands.Command.Save,
+    )
+    assert keys.resolve("keys_file", "C", ALT) is .None
+    assert is_cmd(keys.resolve("keys_file", "C", CONTROL), fiveed.config.commands.Command.Copy)
+    assert is_cmd(keys.resolve("keys_code", "C", ALT), fiveed.config.commands.Command.Copy)
+    // A key bound to another command in the active map hides the fallback.
+    assert is_cmd(keys.resolve("keys_code", "C", CONTROL), fiveed.config.commands.Command.Undo)
+    assert is_cmd(keys.resolve("keys_file", "C", CONTROL), fiveed.config.commands.Command.Copy)
+    assert keys.resolve("keys_agent", "S", CONTROL) is .None
+    // Chords: own map before fallbacks, fewest modifiers first within a map,
+    // deduplicated, and filtered by what the key resolves to.
+    let save_chords = keys.chords("keys_code", fiveed.config.commands.Command.Save)
+    assert save_chords.len() == 2
+    assert save_chords[0].0 == "S" && save_chords[0].1 == (CONTROL | SHIFT)
+    assert save_chords[1].0 == "S" && save_chords[1].1 == CONTROL
+    let copy_chords = keys.chords("keys_code", fiveed.config.commands.Command.Copy)
+    assert copy_chords.len() == 1
+    assert copy_chords[0].0 == "C" && copy_chords[0].1 == ALT
+    let file_copy_chords = keys.chords("keys_file", fiveed.config.commands.Command.Copy)
+    assert file_copy_chords.len() == 1
+    assert file_copy_chords[0].0 == "C" && file_copy_chords[0].1 == CONTROL
+    assert keys.chords("keys_agent", fiveed.config.commands.Command.Save).len() == 0
+    // key_for follows file order within the chain.
+    assert is_chord(
+        keys.key_for("keys_code", fiveed.config.commands.Command.Save),
+        "S",
+        CONTROL | SHIFT,
+    )
+    assert is_chord(
+        keys.key_for("keys_file", fiveed.config.commands.Command.Copy),
+        "C",
+        CONTROL,
+    )
+    assert is_chord(
+        keys.key_for("keys_code", fiveed.config.commands.Command.Copy),
+        "C",
+        ALT,
+    )
+    assert keys.key_for("keys_agent", fiveed.config.commands.Command.Save) is .None
+}
+
+test "duplicate key and modifier keeps the last command" {
+    let cfg = fiveed.config.parse.test_config_from_source(r#"
+        keys_global = {
+            { "save", "S", "Control" },
+            { "undo", "S", "Control" },
+        };
+        "#)
+    let (keys, errors) = Bindings.load(cfg)
+    assert errors.len() == 0
+    assert is_cmd(keys.resolve("keys_global", "S", CONTROL), fiveed.config.commands.Command.Undo)
+    assert keys.key_for("keys_global", fiveed.config.commands.Command.Save) is .None
+    assert is_chord(
+        keys.key_for("keys_global", fiveed.config.commands.Command.Undo),
+        "S",
+        CONTROL,
+    )
+}
+
+test "command modifier maps to SUPER" {
+    let cfg = fiveed.config.parse.test_config_from_source(r#"
+        keys_global = {
+            { "copy", "C", "Command" },
+        };
+        "#)
+    let (keys, errors) = Bindings.load(cfg)
+    assert errors.len() == 0
+    assert is_cmd(keys.resolve("keys_global", "C", SUPER), fiveed.config.commands.Command.Copy)
+    assert is_chord(
+        keys.key_for("keys_global", fiveed.config.commands.Command.Copy),
+        "C",
+        SUPER,
+    )
+}
+
+test "load reports binding warnings and skips bad entries" {
+    let items = Vec.new<fiveed.config.parse.Value>()
+    items.push(fiveed.config.parse.Value.Int(1))
+    let bad_cmd = Vec.new<fiveed.config.parse.Value>()
+    bad_cmd.push(fiveed.config.parse.Value.String("nope"))
+    bad_cmd.push(fiveed.config.parse.Value.String("X"))
+    items.push(binding_item(bad_cmd))
+    let nonstring_cmd = Vec.new<fiveed.config.parse.Value>()
+    nonstring_cmd.push(fiveed.config.parse.Value.Int(2))
+    nonstring_cmd.push(fiveed.config.parse.Value.String("X"))
+    items.push(binding_item(nonstring_cmd))
+    let missing = Vec.new<fiveed.config.parse.Value>()
+    missing.push(fiveed.config.parse.Value.String("save"))
+    items.push(binding_item(missing))
+    let bad_key = Vec.new<fiveed.config.parse.Value>()
+    bad_key.push(fiveed.config.parse.Value.String("save"))
+    bad_key.push(fiveed.config.parse.Value.Int(3))
+    items.push(binding_item(bad_key))
+    let bad_mod = Vec.new<fiveed.config.parse.Value>()
+    bad_mod.push(fiveed.config.parse.Value.String("save"))
+    bad_mod.push(fiveed.config.parse.Value.String("S"))
+    bad_mod.push(fiveed.config.parse.Value.String("Meta"))
+    items.push(binding_item(bad_mod))
+    let nonstring_mod = Vec.new<fiveed.config.parse.Value>()
+    nonstring_mod.push(fiveed.config.parse.Value.String("save"))
+    nonstring_mod.push(fiveed.config.parse.Value.String("S"))
+    nonstring_mod.push(fiveed.config.parse.Value.Int(4))
+    items.push(binding_item(nonstring_mod))
+    let good = Vec.new<fiveed.config.parse.Value>()
+    good.push(fiveed.config.parse.Value.String("save"))
+    good.push(fiveed.config.parse.Value.String("S"))
+    good.push(fiveed.config.parse.Value.String("Control"))
+    items.push(binding_item(good))
+    let cfg = config_with_items("keys_global", items)
+    let (keys, errors) = Bindings.load(cfg)
+    assert errors.len() == 7
+    assert errors[0] == "keys_global: expected key binding"
+    assert errors[1] == "keys_global: invalid command"
+    assert errors[2] == "keys_global: invalid command"
+    assert errors[3] == "keys_global: missing key"
+    assert errors[4] == "keys_global: missing key"
+    assert errors[5] == "keys_global: invalid modifier"
+    assert errors[6] == "keys_global: invalid modifier"
+    assert is_cmd(keys.resolve("keys_global", "S", CONTROL), fiveed.config.commands.Command.Save)
+}
+
+test "shipped bindings golden check" {
+    provide { std.sys.Host } {
+        let src = std.sys.Fs.read_text("../ship_files/bindings.5ed")?
+        let cfg = fiveed.config.parse.test_config_from_source(src)
+        let (keys, errors) = Bindings.load(cfg)
+        assert errors.len() == 0
+        assert is_cmd(keys.resolve("keys_code", "S", CONTROL), fiveed.config.commands.Command.Save)
+        assert is_cmd(
+            keys.resolve("keys_code", "O", CONTROL),
+            fiveed.config.commands.Command.InteractiveOpenOrNew,
+        )
+        assert is_cmd(
+            keys.resolve("keys_code", "W", CONTROL),
+            fiveed.config.commands.Command.JumpToDefinitionAtCursor,
+        )
+        assert is_cmd(
+            keys.resolve("keys_global", "U", CONTROL),
+            fiveed.config.commands.Command.KeyboardMacroStartRecording,
+        )
+        assert is_cmd(
+            keys.resolve("keys_file", "S", CONTROL | SHIFT),
+            fiveed.config.commands.Command.SaveAllDirtyBuffers,
+        )
+        assert keys.resolve("keys_agent", "S", CONTROL) is .None
+        assert is_cmd(
+            keys.resolve("keys_agent", "W", CONTROL | SHIFT),
+            fiveed.config.commands.Command.AgentClose,
+        )
+        assert is_cmd(
+            keys.resolve("keys_git", "X", ALT),
+            fiveed.config.commands.Command.CommandLister,
+        )
+        assert is_chord(
+            keys.key_for("keys_code", fiveed.config.commands.Command.Save),
+            "S",
+            CONTROL,
+        )
+        let save_chords = keys.chords("keys_code", fiveed.config.commands.Command.Save)
+        assert save_chords.len() == 1
+        assert save_chords[0].0 == "S" && save_chords[0].1 == CONTROL
+    }
 }
