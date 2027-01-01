@@ -53,6 +53,13 @@ const NO_PARENT: u32 = u32::MAX;
 const MAX_NESTS: usize = 500_000;
 const MAX_SYMBOLS: usize = 500_000;
 const MAX_SYMBOL_BYTES: usize = 8 << 20;
+/// Token preallocation ceiling: 256K tokens (3 MB at 12 bytes each). Larger
+/// sources grow fallibly through `push_bounded` instead of reserving up to
+/// `MAX_TOKENS` up front.
+const MAX_PREALLOC_TOKENS: usize = 256 << 10;
+/// Smallest capacity kept when shrinking a retired index, so tiny files do
+/// not reallocate on every parse.
+const RETAIN_FLOOR: usize = 256;
 /// Bound on the scope nesting chain returned by [`Index::enclosing`]. A
 /// hostile file can nest hundreds of thousands of delimiters; the UI must not
 /// walk or draw them all on one frame.
@@ -76,6 +83,14 @@ fn push_bounded<T>(v: &mut Vec<T>, item: T, limit: usize) -> bool {
     }
     v.push(item);
     true
+}
+/// Shrink a retired vector when it retains more than four times the capacity
+/// its live elements need, keeping a small floor to avoid churn.
+fn shrink_retained<T>(v: &mut Vec<T>) {
+    let keep = v.len().saturating_mul(4).max(RETAIN_FLOOR);
+    if v.capacity() > keep {
+        v.shrink_to(keep);
+    }
 }
 fn make_symbol(src: &[u8], name: Token, kind: SymbolKind, remaining: &mut usize) -> Option<Symbol> {
     let bytes = &src[name.at()..name.end()];
@@ -105,7 +120,7 @@ impl Index {
     pub fn parse_into(src: &[u8], out: &mut Index) {
         let mut tokens = std::mem::take(&mut out.tokens);
         tokens.clear();
-        let want = (src.len() / 3).clamp(16, MAX_TOKENS);
+        let want = (src.len() / 3).clamp(16, MAX_PREALLOC_TOKENS);
         if tokens.capacity() < want {
             let _ = tokens.try_reserve(want - tokens.len());
         }
@@ -329,6 +344,7 @@ pub enum Job {
 }
 
 /// Indentation columns of every line from its text, tokens and settings.
+/// [`indent_columns`](crate::indent_columns) is the built-in implementation.
 pub type Indenter = fn(&[u8], &[Token], usize, usize) -> Vec<usize>;
 
 /// One worker with bounded in-flight snapshots. The event loop never waits
@@ -529,10 +545,16 @@ impl Worker {
     }
     /// Take a replaced index back for the next parse, reusing its token,
     /// symbol and scope buffers instead of allocating and faulting them in
-    /// again. Keeps at most one spare index alive.
-    pub fn retire(&self, index: Index) {
+    /// again. Keeps at most one spare index alive and releases capacity that
+    /// is far beyond what the last parse actually used, so opening one large
+    /// file does not pin its peak capacity for the session.
+    pub fn retire(&self, mut index: Index) {
         let mut slot = lock(&self.recycle);
         if slot.is_none() {
+            shrink_retained(&mut index.tokens);
+            shrink_retained(&mut index.symbols);
+            shrink_retained(&mut index.declarations);
+            shrink_retained(&mut index.nests);
             *slot = Some(index);
         } else {
             drop(slot);
@@ -731,7 +753,42 @@ fn parse_into_reuses_the_index_buffers() {
     assert_eq!(reused.symbols, fresh.symbols);
     assert_eq!(reused.nests, fresh.nests);
     assert_eq!(reused.declarations, fresh.declarations);
-    assert!(reused.tokens.capacity() >= tokens_cap);
+    // Buffers are reused without shrinking on every parse, while retained
+    // capacity stays bounded by the preallocation cap (excess is released by
+    // `Worker::retire`, not by churning on every parse).
+    assert!(reused.tokens.capacity() >= reused.tokens.len());
+    assert!(reused.tokens.capacity() <= MAX_PREALLOC_TOKENS.max(tokens_cap));
+}
+
+#[test]
+fn parse_into_caps_token_preallocation_for_large_sources() {
+    // One identifier token plus Eof: the old preallocation reserved up to
+    // MAX_TOKENS for a source this large; the cap keeps it at 256K.
+    let src = vec![b'a'; 12 << 20];
+    let index = Index::parse(&src);
+    assert_eq!(index.tokens.len(), 2);
+    assert!(
+        index.tokens.capacity() <= MAX_PREALLOC_TOKENS * 2,
+        "capacity {} exceeds the preallocation cap",
+        index.tokens.capacity()
+    );
+}
+
+#[test]
+fn retiring_an_oversized_index_releases_retained_capacity() {
+    let mut big = Index::parse(&b"a ".repeat(300_000));
+    let huge_cap = big.tokens.capacity();
+    assert!(huge_cap > 100_000);
+    Index::parse_into(b"int a;", &mut big);
+    let small_len = big.tokens.len();
+    assert!(big.tokens.capacity() > small_len * 4);
+    let worker = Worker::spawn(|_, _, _, _| vec![]);
+    worker.retire(big);
+    let slot = lock(&worker.recycle);
+    let retained = slot.as_ref().expect("retired index kept as spare");
+    assert_eq!(retained.tokens.len(), small_len);
+    assert!(retained.tokens.capacity() < huge_cap);
+    assert!(retained.tokens.capacity() <= small_len.saturating_mul(4).max(RETAIN_FLOOR));
 }
 
 #[test]
