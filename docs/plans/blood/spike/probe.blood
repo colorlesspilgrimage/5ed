@@ -1,0 +1,135 @@
+namespace spike.probe
+
+priv fn say(s: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out(s)?
+    std.sys.Stdio.write_out("\n")?
+}
+
+priv fn probe_tty() needs { std.sys.Stdio, std.sys.Tty, std.os.Libc } fails { std.sys.IoError } {
+    let fd: std.os.Fd = std.os.from_raw(0i32)
+    let is_tty: bool = std.sys.Stdio.is_tty(0)
+    let size_res: Result<std.sys.Winsize, std.sys.IoError> = try std.sys.Tty.winsize(fd)
+    let size_text: str = if size_res is .Ok(ws) {
+        "winsize=${ws.cols}x${ws.rows}"
+    } else {
+        "winsize unavailable (not a terminal)"
+    }
+    let mode_res: Result<std.sys.TtyMode, std.sys.IoError> = try std.sys.Tty.raw_mode(fd)
+    let raw_text: str = if mode_res is .Ok(mode) {
+        let _ = try std.sys.Tty.restore(fd, mode)
+        "raw_mode + restore ok"
+    } else {
+        "raw_mode unavailable (not a terminal)"
+    }
+    let _ = std.os.into_raw(move fd)
+    say("tty: isatty=${is_tty} ${size_text}")?
+    say("tty: ${raw_text}")?
+}
+
+priv fn probe_keys() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let up_bytes: Vec<u8> = std.bytes.of_str("\u{1b}[A")
+    let d1: terminal.Decoder = terminal.decoder()
+    let up: terminal.Event = terminal.next_event(up_bytes.view_of(), mut d1, true)
+    say("keys: ESC[A -> ${up}")?
+    let a_bytes: Vec<u8> = std.bytes.of_str("a")
+    let d2: terminal.Decoder = terminal.decoder()
+    let a: terminal.Event = terminal.next_event(a_bytes.view_of(), mut d2, true)
+    say("keys: a -> ${a}")?
+    let ctrl_c_bytes: Vec<u8> = std.bytes.of_str("\u{3}")
+    let d3: terminal.Decoder = terminal.decoder()
+    let ctrl_c: terminal.Event = terminal.next_event(ctrl_c_bytes.view_of(), mut d3, true)
+    say("keys: Ctrl-C -> ${ctrl_c}")?
+    let paste_bytes: Vec<u8> = std.bytes.of_str("\u{1b}[200~hi\u{1b}[201~")
+    let d4: terminal.Decoder = terminal.decoder()
+    let paste: terminal.Event = terminal.next_event(paste_bytes.view_of(), mut d4, true)
+    say("keys: bracketed paste -> ${paste}")?
+}
+
+priv fn probe_ansi() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("\u{1b}[31mansi-red\u{1b}[0m \u{1b}[1;1H\u{1b}[2K")?
+    say("")?
+    say("ansi: wrote SGR color, cursor move and erase escapes")?
+}
+
+priv fn probe_process() needs { std.sys.Process, std.sys.Env, std.sys.Stdio } fails { std.sys.IoError } {
+    let cmd: std.sys.Command = std.sys.shell_command("printf process-ok")
+    let out: std.sys.BytesOutput = std.sys.run_bytes(cmd, 4096u64)?
+    let text: str = std.text.from_utf8_lossy(out.stdout.view_of())
+    say("process: stdout=${text}")?
+}
+
+priv fn probe_pty() needs { pty.PtySys, std.os.Libc, std.sys.Stdio } fails { std.sys.IoError } {
+    let opts: pty.SpawnOptions = pty.SpawnOptions.new(pty.WinSize.new(24u16, 80u16))
+    let p: pty.Pty = pty.Pty.spawn("/bin/sh", ["-c", "printf pty-ok; stty size"], opts)?
+    let buf: std.bytes.Bytes = std.bytes.Bytes.new()
+    let eof: bool = false
+    while !eof {
+        let r: Result<u64, std.sys.IoError> = try p.read_within(mut buf, std.time.millis(1000i64))
+        if r is .Ok(got) {
+            if got == 0u64 { eof = true }
+        } else {
+            eof = true
+        }
+    }
+    let text: str = buf.to_str() ?? ""
+    let status: pty.ExitStatus = pty.Pty.close(move p)
+    say("pty: output=${text.trim()} exit_ok=${status.is_success()}")?
+}
+
+priv fn probe_watch() needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.os.Libc, std.sys.Stdio } fails { std.sys.IoError } {
+    let tmp: str = std.sys.Env.var("TMPDIR") ?? "."
+    let dir: str = std.path.join(tmp, "blood-watch-probe")
+    std.sys.Fs.make_dir_all(dir)?
+    let cfg: watch.Config = watch.Config.new()
+    cfg.coalesce_ms = 0u64
+    let w: watch.Watch = watch.Watch.open(move cfg)?
+    defer watch.Watch.close(move w)
+    let root: Option<u32> = w.attach(dir)
+    let file: str = std.path.join(dir, "watched.txt")
+    std.sys.write_text(file, "hi")?
+    let batch: Vec<watch.Event> = Vec.new()
+    let n: u64 = w.next_batch(mut batch, 500u64)?
+    say("watch: attached=${root.is_some()} events=${n}")?
+    for e in batch {
+        let kind: str = match e.kind {
+            .Create => "Create",
+            .Update => "Update",
+            .Delete => "Delete",
+        }
+        say("watch: kind=${kind} path=${e.path}")?
+    }
+}
+
+priv fn probe_width() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    say("width: ascii=${std.text.str_width("hello")} cjk=${std.text.str_width("漢字")} emoji=${std.text.str_width("👍")} combining=${std.text.str_width("e\u{301}")}")?
+}
+
+priv fn probe_time() needs { std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    let t: std.time.Timer = std.time.Timer.start()
+    std.time.sleep(std.time.millis(50i64))
+    say("time: sleep(50ms) elapsed_ms=${t.elapsed_ms()}")?
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.os.Libc, pty.PtySys, std.sys.ProcSys } {
+        match (try run_probes()) {
+            .Ok(()) => 0u8,
+            .Err(e) => {
+                let _ = try std.sys.Stdio.write_out("probe failed\n")
+                dbg(e)
+                1u8
+            }
+        }
+    }
+}
+
+priv fn run_probes() needs { std.sys.Stdio, std.sys.Tty, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, pty.PtySys, std.os.Libc } fails { std.sys.IoError } {
+    probe_tty()?
+    probe_keys()?
+    probe_ansi()?
+    probe_process()?
+    probe_pty()?
+    probe_watch()?
+    probe_width()?
+    probe_time()?
+}
