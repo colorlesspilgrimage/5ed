@@ -19,7 +19,7 @@ The state of a few settings can also be toggled while 5ed runs with the commands
 
 | Key | Shipped value | Meaning | Toggle command |
 | --- | --- | --- | --- |
-| `use_file_bars` | `true` | Panels have a bar on top with the file name and cursor position. | `toggle_filebar` |
+| `use_file_bars` | `true` | Panels have a bar on top with the file name and cursor position. | |
 | `hide_file_bar_in_ui` | `true` | Hides that bar in listers. | |
 | `use_error_highlight` | `true` | Highlights the lines of other buffers that the compiler output in `*compilation*` names. | |
 | `use_jump_highlight` | `true` | Highlights the lines that the locked jump list (a search result list, for example) names. | |

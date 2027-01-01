@@ -88,7 +88,6 @@ fn exercise(cfg: &Config) {
     }
     let (bindings, errors) = Bindings::load(cfg);
     let _ = errors.len();
-    let _ = bindings.count();
     for map in [
         "keys_global",
         "keys_file",

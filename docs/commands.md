@@ -5,7 +5,7 @@ The test `check-docs` fails when it is out of date.
 
 Every command can be run by name from the command lister (`Alt+X`). The third column shows its keys in the shipped `bindings.5ed`.
 
-252 commands.
+225 commands.
 
 | Command | Default keys | What it does |
 | --- | --- | --- |
@@ -27,7 +27,6 @@ Every command can be run by name from the command lister (`Alt+X`). The third co
 | `backspace_alpha_numeric_boundary` | `Control+Backspace` | Delete characters between the cursor position and the first alphanumeric boundary to the left. |
 | `backspace_char` | `Backspace` | Deletes the character to the left of the cursor. |
 | `basic_change_active_panel` |  | Makes the panel with the next higher view_id the active panel, build panel included. change_active_panel does the same but skips the build panel. |
-| `begin_clipboard_collection_mode` |  | Lets you copy several strings in other applications and then switch back to 5ed and paste them all. |
 | `build_in_build_panel` | `Alt+M` | Looks for a build.sh or makefile in the current and parent directories.  Runs the first that it finds and prints the output to *compilation*.  Puts the *compilation* buffer in a panel at the footer of the current view. |
 | `build_search` |  | Looks for a build.sh or makefile in the current and parent directories.  Runs the first that it finds and prints the output to *compilation*. |
 | `center_view` | `Control+E` | Centers the view vertically on the line on which the cursor sits. |
@@ -36,13 +35,7 @@ Every command can be run by name from the command lister (`Alt+X`). The third co
 | `change_to_build_panel` | `Alt+Period` | If the special build panel is open, makes the build panel the active panel. |
 | `clean_all_lines` |  | Removes trailing whitespace from all lines and removes all blank lines in the current buffer. |
 | `clean_trailing_whitespace` |  | Removes trailing whitespace from all lines in the current buffer. |
-| `clear_all_themes` |  | Removes every theme from the theme list. |
 | `clear_clipboard` |  | Clears the clipboard history. |
-| `click_set_cursor` |  | Sets the cursor position to the mouse position. |
-| `click_set_cursor_and_mark` |  | Sets the cursor position and mark to the mouse position. |
-| `click_set_cursor_if_lbutton` |  | If the mouse left button is pressed, sets the cursor position to the mouse position. |
-| `click_set_mark` |  | Sets the mark position to the mouse position. |
-| `clipboard_record_clip` |  | Saves a text that another application copied onto the clipboard history. 5ed runs this itself when the clipboard changes. |
 | `close_all_code` |  | Closes any buffer with a filename ending with an extension configured to be recognized as a code file type. |
 | `close_build_panel` | `Alt+Comma` | If the special build panel is open, closes it. |
 | `close_panel` |  | Closes the currently active panel if it is not the only panel open. |
@@ -52,7 +45,6 @@ Every command can be run by name from the command lister (`Alt+X`). The third co
 | `copy` | `Control+C` | Copy the text in the range from the cursor to the mark onto the clipboard. |
 | `cursor_mark_swap` | `Control+M` | Swaps the position of the cursor and the mark. |
 | `cut` | `Control+X` | Cut the text in the range from the cursor to the mark onto the clipboard. |
-| `decrease_face_size` |  | Decrease the size of the face used by the current buffer. |
 | `default_file_externally_modified` |  | Responds to a file that changed on disk: reloads its buffer when the buffer has no unsaved changes and reload_changed_files is true, and otherwise prints a message. |
 | `default_startup` |  | Runs when 5ed starts: loads the themes, opens the files named on the command line in two panels, and loads the project of the hot directory when automatically_load_project is true. |
 | `default_try_exit` |  | Runs when the window is closed: asks first when a buffer has unsaved changes, then exits. |
@@ -80,12 +72,9 @@ Every command can be run by name from the command lister (`Alt+X`). The third co
 | `goto_next_jump_no_skips` |  | If a buffer containing jump locations has been locked in, goes to the next jump in the buffer, and does not skip sub jump locations. |
 | `goto_prev_jump` | `Alt+Shift+N` | If a buffer containing jump locations has been locked in, goes to the previous jump in the buffer, skipping sub jump locations. |
 | `goto_prev_jump_no_skips` |  | If a buffer containing jump locations has been locked in, goes to the previous jump in the buffer, and does not skip sub jump locations. |
-| `hide_filebar` |  | Sets the current view to hide its filebar. |
-| `hide_scrollbar` |  | Sets the current view to hide its scrollbar. |
 | `if0_off` | `Alt+I` | Surrounds the range between the cursor and the mark with '#if 0' and '#endif'. |
 | `if_read_only_goto_position` | `Return` | If the buffer in the active view is writable, inserts a character, otherwise performs goto_jump_at_cursor. |
 | `if_read_only_goto_position_same_panel` | `Shift+Return` | If the buffer in the active view is writable, inserts a character, otherwise performs goto_jump_at_cursor_same_panel. |
-| `increase_face_size` |  | Increase the size of the face used by the current buffer. |
 | `interactive_kill_buffer` | `Control+K` | Interactively kill an open buffer. |
 | `interactive_new` | `Control+N` | Interactively creates a new file. |
 | `interactive_open` |  | Interactively opens a file. |
@@ -114,12 +103,7 @@ Every command can be run by name from the command lister (`Alt+X`). The third co
 | `list_all_substring_locations` |  | Queries the user for a string and lists all case-sensitive substring matches found in all open buffers. |
 | `list_all_substring_locations_case_insensitive` | `Alt+F` | Queries the user for a string and lists all case-insensitive substring matches found in all open buffers. |
 | `load_project` |  | Looks for a project.5ed file in the current directory and tries to load it.  Looks in parent directories until a project file is found or there are no more parents. |
-| `load_theme_current_buffer` |  | Parse the current buffer as a theme file and add the theme to the theme list. If the buffer has a .5ed postfix in its name, it is removed when the name is saved. |
-| `load_themes_default_folder` |  | Loads all the theme files in the default theme folder. |
-| `load_themes_hot_directory` |  | Loads all the theme files in the current hot directory. |
 | `make_directory_query` |  | Queries the user for a name and creates a new directory with the given name. |
-| `mouse_wheel_change_face_size` |  | Reads the state of the mouse wheel and uses it to either increase or decrease the face size. |
-| `mouse_wheel_scroll` |  | Reads the scroll wheel value from the mouse state and scrolls accordingly. |
 | `move_down` | `Down` | Moves the cursor down one line. |
 | `move_down_10` |  | Moves the cursor down ten lines. |
 | `move_down_textual` |  | Moves down to the next line of actual text, regardless of line wrapping. |
@@ -219,29 +203,19 @@ Every command can be run by name from the command lister (`Alt+X`). The third co
 | `set_eol_mode_to_binary` |  | Puts the buffer in bin line ending mode. |
 | `set_eol_mode_to_crlf` |  | Puts the buffer in crlf line ending mode. |
 | `set_eol_mode_to_lf` |  | Puts the buffer in lf line ending mode. |
-| `set_face_size` |  | Set face size of the face used by the current buffer. |
-| `set_face_size_this_buffer` |  | Set face size of the face used by the current buffer; if any other buffers are using the same face a new face is created so that only this buffer is affected |
 | `set_mark` | `Control+Space` | Sets the mark to the current position of the cursor. |
 | `set_mode_to_notepad_like` |  | Sets the edit mode to Notepad like. |
 | `set_mode_to_original` |  | Sets the edit mode to 5ed original. |
-| `show_filebar` |  | Sets the current view to show its filebar. |
-| `show_scrollbar` |  | Sets the current view to show its scrollbar. |
 | `snipe_backward_whitespace_or_token_boundary` | `Alt+Backspace` | Delete a single, whole token on or to the left of the cursor and post it to the clipboard. |
 | `snipe_forward_whitespace_or_token_boundary` | `Alt+Delete` | Delete a single, whole token on or to the right of the cursor and post it to the clipboard. |
 | `snippet_lister` | `Control+J` | Opens a snippet lister for inserting whole pre-written snippets of text. |
-| `suppress_mouse` |  | Hides the mouse and causes all mouse input (clicks, position, wheel) to be ignored. |
 | `swap_panels` | `Control+2` | Swaps the active panel with its sibling. |
-| `theme_lister` |  | Opens an interactive list of all registered themes. |
 | `to_lowercase` |  | Converts all ascii text in the range between the cursor and the mark to lowercase. |
 | `to_uppercase` |  | Converts all ascii text in the range between the cursor and the mark to uppercase. |
-| `toggle_filebar` | `Alt+B` | Toggles the visibility status of the current view's filebar. |
-| `toggle_fps_meter` |  | Toggles the visibility of the FPS performance meter |
-| `toggle_fullscreen` |  | Toggle fullscreen mode on or off.  The change(s) do not take effect until the next frame. |
 | `toggle_highlight_enclosing_scopes` |  | In code files scopes surrounding the cursor are highlighted with distinguishing colors. |
 | `toggle_highlight_line_at_cursor` |  | Toggles the line highlight at the cursor. |
 | `toggle_line_numbers` |  | Toggles the left margin line numbers. |
 | `toggle_line_wrap` |  | Toggles the line wrap setting on this buffer. |
-| `toggle_mouse` |  | Toggles the mouse suppression mode, see suppress_mouse and allow_mouse. |
 | `toggle_paren_matching_helper` |  | In code files matching parentheses pairs are colored with distinguishing colors. |
 | `toggle_show_whitespace` |  | Toggles the current buffer's whitespace visibility status. |
 | `toggle_virtual_whitespace` |  | Toggles virtual whitespace for all files. |
@@ -251,7 +225,6 @@ Every command can be run by name from the command lister (`Alt+X`). The third co
 | `view_buffer_other_panel` | `Control+1` | Set the other non-active panel to view the buffer that the active panel views, and switch to that panel. |
 | `view_jump_list_with_lister` | `Control+Shift+Period` | When executed on a buffer with jumps, creates a persistent lister for all the jumps |
 | `word_complete` | `Tab` | Iteratively tries completing the word to the left of the cursor with other words in open buffers that have the same prefix string. |
-| `word_complete_drop_down` | `Shift+Control+Tab` | Word complete with drop down menu. |
 | `write_block` | `Alt+R` | At the cursor, insert a block comment. |
 | `write_hack` |  | At the cursor, insert a '// HACK' comment, includes user name if it was specified in config.5ed. |
 | `write_note` | `Alt+Y` | At the cursor, insert a '// NOTE' comment, includes user name if it was specified in config.5ed. |
