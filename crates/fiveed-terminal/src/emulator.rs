@@ -2,9 +2,10 @@
 //! so both implementations share one golden file and one set of recorded
 //! program streams. It keeps an xterm-like screen, a reflowing scrollback,
 //! the status replies programs ask for, and the key and mouse encodings.
-use crate::cell::{Cell, Row, WIDE_TAIL, WRAPPED, blank_rows, line_text};
+use crate::cell::{Cell, Row, WIDE_TAIL, WRAPPED, blank_rows, clear_wide_edges, line_text};
 use crate::parser::{MAX_PARAMS, State};
 use crate::screen::Saved;
+use crate::select::selection_span;
 use std::collections::VecDeque;
 
 /// Largest grid an emulator will allocate, matching the PTY's clamp in
@@ -176,7 +177,7 @@ impl Emulator {
     }
     /// The text from `(id0, col0)` to `(id1, col1)`, both included. A line
     /// the program wrapped is joined to the next one.
-    pub fn select_text(&self, mut a: (i64, usize), mut b: (i64, usize)) -> String {
+    pub(crate) fn select_text(&self, mut a: (i64, usize), mut b: (i64, usize)) -> String {
         if b < a {
             std::mem::swap(&mut a, &mut b)
         }
@@ -196,16 +197,8 @@ impl Emulator {
             let mut joined = false;
             if let Some(cells) = self.line_by_id(id).filter(|c| !c.is_empty()) {
                 let width = cells.len();
-                let mut first = if id == a.0 { a.1 } else { 0 }.min(width - 1);
-                let mut last = if id == b.0 { b.1 } else { width - 1 }.min(width - 1);
-                if first > 0 && cells[first].wide_tail() {
-                    first -= 1
-                }
-                if last + 1 < width && cells[last + 1].wide_tail() {
-                    last += 1
-                }
-                joined = id < to && last == width - 1 && cells[width - 1].attr & WRAPPED != 0;
-                if first <= last {
+                if let Some((first, last)) = selection_span((a, b), id, cells) {
+                    joined = id < to && last == width - 1 && cells[width - 1].attr & WRAPPED != 0;
                     out += &line_text(&cells[first..=last], joined)
                 }
             }
@@ -298,12 +291,7 @@ impl Emulator {
             attr: self.cur_attr,
         };
         let row = &mut self.screen_mut()[y];
-        if x > 0 && row[x].wide_tail() {
-            row[x - 1] = blank;
-        }
-        if end < row.len() && row[end].wide_tail() {
-            row[end] = blank;
-        }
+        clear_wide_edges(row, x, end, blank);
         for (cell, &byte) in row[x..end].iter_mut().zip(bytes) {
             *cell = Cell {
                 ch: u32::from(byte),
@@ -407,6 +395,31 @@ impl Emulator {
         }
         out
     }
+}
+
+#[test]
+fn selected_text_clamps_scrollback_and_wide_characters() {
+    let mut t = Emulator::new(3, 10, 5);
+    t.process(b"one\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix");
+    assert_eq!(t.select_text((1, 1), (4, 1)), "wo\nthree\nfour\nfi");
+    assert_eq!(t.select_text((4, 1), (1, 1)), "wo\nthree\nfour\nfi");
+
+    let mut t = Emulator::new(4, 6, 0);
+    t.process(b"ab cdef  ghij\r\nnext");
+    assert_eq!(t.select_text((0, 0), (3, 3)), "ab cdef  ghij\nnext");
+    assert_eq!(t.select_text((0, 3), (1, 3)), "cdef  g");
+
+    let mut t = Emulator::new(2, 12, 0);
+    t.process("ab \u{4e2d} cd/ef g".as_bytes());
+    assert_eq!(t.select_text((0, 4), (0, 4)), "\u{4e2d}");
+}
+
+#[test]
+fn extremal_selection_range_stays_bounded() {
+    let mut t = Emulator::new(4, 10, 5);
+    t.process(b"hello\r\nworld");
+    let text = t.select_text((i64::MIN, 0), (i64::MAX, 0));
+    assert!(text.len() < 1024, "{}", text.len());
 }
 
 #[test]

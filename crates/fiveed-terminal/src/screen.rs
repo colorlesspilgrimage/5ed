@@ -116,24 +116,16 @@ impl Emulator {
         let (top, bot) = (top as usize, bot as usize);
         if up && save && !self.using_alt && top == 0 {
             let cols = cols as usize;
-            let old: Vec<Row> = {
-                let rows = self.screen_mut();
-                rows[top..=bot].rotate_left(n);
-                rows[bot + 1 - n..=bot]
-                    .iter_mut()
-                    .map(std::mem::take)
-                    .collect()
-            };
-            let mut blanks = Vec::with_capacity(n);
-            for row in old {
+            self.main[top..=bot].rotate_left(n);
+            // Take each top line in order, recycle it through scrollback and
+            // put the blank it returns straight back into its old slot. No
+            // temporary vectors are allocated per scrolled line.
+            for idx in bot + 1 - n..=bot {
+                let row = std::mem::take(&mut self.main[idx]);
                 let mut recycled = self.sb_push(row).unwrap_or_default();
                 recycled.resize(cols, blank);
                 recycled.fill(blank);
-                blanks.push(recycled);
-            }
-            let rows = self.screen_mut();
-            for (dst, row) in rows[bot + 1 - n..=bot].iter_mut().zip(blanks) {
-                *dst = row
+                self.main[idx] = recycled;
             }
         } else if up {
             let rows = self.screen_mut();

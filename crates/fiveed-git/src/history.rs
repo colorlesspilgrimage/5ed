@@ -158,7 +158,7 @@ pub(crate) fn log(
             format!("({refs}) ")
         };
         rows.push(Row {
-            label: label(format!("{lanes}{short} {decorated}{subject}")),
+            label: label(&format!("{lanes}{short} {decorated}{subject}")),
             item: Item::Commit(full.into()),
             current: false,
         });
@@ -166,27 +166,26 @@ pub(crate) fn log(
             hash: full.into(),
             short: short.into(),
             parents: parents.split_whitespace().count(),
-            refs: truncate(&clean(refs), 4096),
-            subject: truncate(&clean(subject), 4096),
+            refs: truncate(&clean(refs), 4096).into_owned(),
+            subject: truncate(&clean(subject), 4096).into_owned(),
         });
     }
     Ok(info)
 }
 
+const REFLOG_ARGS: [&str; 5] = ["reflog", "--no-show-signature", "-n", "1", "--format=%gs"];
+
+/// The subject of the latest HEAD reflog entry, trimmed.
+fn reflog_subject(repo: &Repository) -> io::Result<String> {
+    let args = REFLOG_ARGS.iter().map(OsString::from).collect();
+    let bytes = repo.read(args)?;
+    Ok(text(&bytes).trim().to_owned())
+}
+
 /// Called at the end of each refresh to add rows and fill `Info`.
 pub(crate) fn read(repo: &Repository, state: &mut Snapshot) -> io::Result<()> {
     if !state.unborn {
-        state.history.reflog = repo
-            .read(args![
-                "reflog",
-                "--no-show-signature",
-                "-n",
-                "1",
-                "--format=%gs"
-            ])
-            .ok()
-            .map(|b| text(&b).trim().to_owned())
-            .filter(|s| !s.is_empty());
+        state.history.reflog = reflog_subject(repo).ok().filter(|s| !s.is_empty());
     }
     Ok(())
 }
@@ -254,7 +253,7 @@ fn files(repo: &Repository, commit: &str) -> io::Result<Vec<Row>> {
             Some(old) => format!("{}  {} -> {}", x as char, old.display(), path.display()),
             None => format!("{}  {}", x as char, path.display()),
         };
-        let label = label(text_label);
+        let label = label(&text_label);
         rows.push(Row {
             label,
             item: Item::File(Change {
@@ -271,30 +270,11 @@ fn files(repo: &Repository, commit: &str) -> io::Result<Vec<Row>> {
 const SEQUENCE_EDITOR: &str = r#"printf '%s' "$FIVEED_GIT_TODO" >"#;
 const MESSAGE_EDITOR: &str = r#"printf '%s\n' "$FIVEED_GIT_MESSAGE" >"#;
 
-fn run(repo: &Repository, args: Vec<OsString>, env: &[(&str, &OsStr)]) -> io::Result<String> {
-    let result = repo.runner.run_with(&repo.root, &args, None, true, env)?;
-    if result.status != 0 {
-        return Err(Error::other(if result.error.is_empty() {
-            text(&result.bytes)
-        } else {
-            result.error
-        }));
-    }
-    let out = text(&result.bytes);
-    Ok(format!(
-        "git {}  {}",
-        args[0].to_string_lossy(),
-        out.lines()
-            .chain(result.error.lines())
-            .find(|l| !l.trim().is_empty())
-            .unwrap_or("")
-    ))
-}
-
 fn rebase(repo: &Repository, state: &Snapshot, commit: &str, step: Step) -> io::Result<String> {
     let commit = hash(commit)?;
     let changed = || Error::other("The history changed. Refresh and try again");
-    let head = text(&repo.read(args!["rev-parse", "--verify", "HEAD"])?);
+    let head_bytes = repo.read(args!["rev-parse", "--verify", "HEAD"])?;
+    let head = text(&head_bytes);
     let commits = &state.history.commits;
     if commits.first().map(|c| c.hash.as_str()) != Some(head.trim()) {
         return Err(changed());
@@ -380,7 +360,7 @@ fn rebase(repo: &Repository, state: &Snapshot, commit: &str, step: Step) -> io::
         env.push(("GIT_EDITOR", MESSAGE_EDITOR.as_ref()));
         env.push(("FIVEED_GIT_MESSAGE", message.as_ref()));
     }
-    let log = run(repo, args, &env)?;
+    let log = repo.write_env(args, None, &env)?;
     if step == Step::Edit {
         return Ok(
             "The rebase stopped at the commit. Change it, then continue the rebase (m)".into(),
@@ -428,14 +408,7 @@ impl Edit {
                 args
             }
             Edit::Undo(expected) => {
-                let now = repo.read(args![
-                    "reflog",
-                    "--no-show-signature",
-                    "-n",
-                    "1",
-                    "--format=%gs"
-                ])?;
-                if text(&now).trim() != expected {
+                if reflog_subject(repo)? != expected {
                     return Err(Error::other("The reflog changed. Refresh and try again"));
                 }
                 match undo_plan(&expected) {

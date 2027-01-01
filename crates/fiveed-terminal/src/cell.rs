@@ -128,6 +128,17 @@ pub(crate) fn char_width(c: u32) -> i32 {
     }
 }
 
+/// Clear a wide-character partner when an overwrite starts or ends on half of
+/// it, so no orphaned half survives outside the overwritten range.
+pub(crate) fn clear_wide_edges(row: &mut [Cell], start: usize, end: usize, blank: Cell) {
+    if start > 0 && row[start].wide_tail() {
+        row[start - 1] = blank;
+    }
+    if end < row.len() && row[end].wide_tail() {
+        row[end] = blank;
+    }
+}
+
 pub(crate) fn fix_row(row: &mut [Cell], blank: Cell) {
     let cols = row.len();
     for c in 0..cols {

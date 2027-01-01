@@ -125,8 +125,6 @@ fn selection() {
     assert_eq!((t.line_id(0, 0), t.line_id(1, 1)), (3, 3));
     assert_eq!(t.line_by_id(0).unwrap()[0].ch, u32::from('o'));
     assert!(t.line_by_id(-1).is_none() && t.line_by_id(6).is_none());
-    assert_eq!(t.select_text((1, 1), (4, 1)), "wo\nthree\nfour\nfi");
-    assert_eq!(t.select_text((4, 1), (1, 1)), "wo\nthree\nfour\nfi");
     feed(&mut t, "\r\nseven\r\neight\r\nnine\r\nten\r\neleven");
     assert!(t.line_by_id(0).is_none());
     feed(&mut t, "\x1b[?1049h\x1b[Halt");
@@ -135,15 +133,13 @@ fn selection() {
 
     let mut t = Emulator::new(4, 6, 0);
     feed(&mut t, "ab cdef  ghij\r\nnext");
-    assert_eq!(t.select_text((0, 0), (3, 3)), "ab cdef  ghij\nnext");
-    assert_eq!(t.select_text((0, 3), (1, 3)), "cdef  g");
+    let line = t.line_by_id(0).unwrap();
+    assert_eq!(word_range(line, 2), (2, 2));
 
     let mut t = Emulator::new(2, 12, 0);
     feed(&mut t, "ab \u{4e2d} cd/ef g");
-    assert_eq!(t.select_text((0, 4), (0, 4)), "\u{4e2d}");
     let line = t.line_by_id(0).unwrap();
     assert_eq!(word_range(line, 7), (6, 10));
-    assert_eq!(word_range(line, 2), (2, 2));
 }
 
 #[test]

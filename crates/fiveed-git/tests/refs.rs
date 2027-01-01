@@ -1,7 +1,7 @@
 mod common;
 
 use common::{git, wait};
-use fiveed_git::{Action, Item, ListKind, Snapshot, refresh_graph, refs::RefAction};
+use fiveed_git::{Action, Item, ListKind, Snapshot, history::Edit, refresh_graph, refs::RefAction};
 use std::{
     ffi::OsString,
     fs, io,
@@ -163,7 +163,7 @@ fn delete_unmerged_branch_needs_force() {
     commit(&clone, "side", "s");
     git(&clone, &["switch", "-q", "main"]);
     let s = read(&clone);
-    let e = wait(s.execute(Action::Delete("side".into()))).unwrap_err();
+    let e = run(&s, RefAction::Delete("side".into())).unwrap_err();
     assert!(e.to_string().contains("not fully merged"), "{e}");
     run(&s, RefAction::ForceDelete("side".into())).unwrap();
     assert_eq!(names(&read(&clone), ListKind::Branches), ["main"]);
@@ -184,7 +184,7 @@ fn push_new_rejected_force_and_delete_on_remote() {
     // Rewrite history: a plain push is rejected, the force push works.
     git(&clone, &["commit", "-q", "--amend", "-m", "rewritten"]);
     let s = read(&clone);
-    let e = wait(s.execute(Action::Push)).unwrap_err().to_string();
+    let e = run(&s, RefAction::Push).unwrap_err().to_string();
     assert!(
         e.contains("rejected") || e.contains("non-fast-forward"),
         "{e}"
@@ -378,7 +378,7 @@ fn names_that_look_like_options_are_refused() {
         assert!(run(&s, a.clone()).is_err(), "{a:?}");
     }
     assert!(wait(s.preview(Item::Tag(bad))).is_err());
-    assert!(wait(s.execute(Action::Revert("HEAD".into()))).is_err());
+    assert!(wait(s.execute(Action::History(Edit::Revert("HEAD".into())))).is_err());
     assert!(!clone.join("x").exists());
     // The remote branch `origin/--force` checks out to a local branch named
     // `--force` only by refusing: the switch is never run.

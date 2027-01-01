@@ -1,11 +1,12 @@
 use super::{discover, trusted};
+use fiveed_proc::{Group, host};
 use rustix::{
     fs::{OFlags, fcntl_setfl},
     pipe::{PipeFlags, pipe_with},
-    process::{Pid, Signal, kill_process_group},
+    process::Signal,
 };
 use std::{
-    ffi::{OsStr, OsString},
+    ffi::OsString,
     fs::File,
     io::{self, Read},
     os::unix::process::CommandExt,
@@ -70,21 +71,16 @@ impl Build {
     /// editor runs inside a Flatpak sandbox. The sandbox working directory
     /// does not exist on the host, so it is passed explicitly.
     pub fn argv(&self, host: bool) -> Vec<OsString> {
-        let mut argv = vec![];
+        let args = self.args.clone();
         if host {
             let mut dir = OsString::from("--directory=");
             dir.push(&self.root);
-            argv.extend([
-                "flatpak-spawn".into(),
-                "--host".into(),
-                "--watch-bus".into(),
-            ]);
-            argv.push(dir);
-            argv.push("--".into());
+            host::host_argv(&self.program, &[dir], &args)
+        } else {
+            let mut argv = vec![self.program.clone()];
+            argv.extend(args);
+            argv
         }
-        argv.push(self.program.clone());
-        argv.extend(self.args.iter().cloned());
-        argv
     }
     pub fn spawn(&self) -> io::Result<Job> {
         if let Some(path) = &self.source {
@@ -96,11 +92,7 @@ impl Build {
                 format!("Missing command directory {}", self.root.display()),
             ));
         }
-        let host = host_mode(
-            std::env::var_os("FIVEED_HOST_COMMANDS").as_deref(),
-            std::env::var_os("FLATPAK_ID").is_some(),
-            Path::new("/.flatpak-info").exists(),
-        );
+        let host = host::current_host_mode();
         let argv = self.argv(host);
         let mut cmd = Command::new(&argv[0]);
         cmd.args(&argv[1..]);
@@ -124,20 +116,15 @@ impl Build {
                 };
                 io::Error::new(e.kind(), format!("Cannot run {name}: {why}"))
             })?;
+        let group = Group::new(&child);
         Ok(Job {
             child: Some(child),
+            group,
             reader: read.into(),
             kill_at: None,
             killed: false,
         })
     }
-}
-
-/// Host execution is opt-in only inside Flatpak: both the Flatpak marker
-/// (`flatpak_id`/`flatpak_info`) and an explicit `FIVEED_HOST_COMMANDS=1` are
-/// required. Without the opt-in, or with any other value, it stays off.
-pub fn host_mode(flag: Option<&OsStr>, flatpak_id: bool, flatpak_info: bool) -> bool {
-    (flatpak_id || flatpak_info) && flag == Some(OsStr::new("1"))
 }
 
 /// Time a stopped command has to exit after SIGTERM before SIGKILL.
@@ -147,26 +134,18 @@ const EXIT_GRACE: Duration = Duration::from_millis(500);
 
 pub struct Job {
     child: Option<Child>,
+    group: Group,
     reader: File,
     kill_at: Option<Instant>,
     killed: bool,
 }
 impl Job {
-    fn signal(&self, signal: Signal) {
-        if let Some(pid) = self
-            .child
-            .as_ref()
-            .and_then(|c| Pid::from_raw(c.id() as i32))
-        {
-            let _ = kill_process_group(pid, signal);
-        }
-    }
     /// Ask the command's process group to end. Flatpak-spawn forwards SIGTERM
     /// to the host command; `poll` escalates to SIGKILL after `STOP_GRACE`.
     pub fn stop(&mut self) {
         if self.child.is_some() && self.kill_at.is_none() {
-            self.signal(Signal::CONT);
-            self.signal(Signal::TERM);
+            self.group.signal(Signal::CONT);
+            self.group.signal(Signal::TERM);
             self.kill_at = Some(Instant::now() + STOP_GRACE);
         }
     }
@@ -179,9 +158,9 @@ impl Job {
     fn kill(&mut self) {
         if !self.killed {
             self.killed = true;
-            self.signal(Signal::KILL);
-            if let Some(child) = &mut self.child {
-                let _ = child.kill();
+            match &mut self.child {
+                Some(child) => self.group.kill(child),
+                None => self.group.signal(Signal::KILL),
             }
         }
     }
@@ -235,20 +214,10 @@ impl Job {
 }
 impl Drop for Job {
     fn drop(&mut self) {
-        if self.child.is_none() {
+        let Some(child) = self.child.as_mut() else {
             return;
-        }
-        self.stop();
-        let deadline = Instant::now() + EXIT_GRACE;
-        while Instant::now() < deadline {
-            if let Some(Ok(Some(_))) = self.child.as_mut().map(Child::try_wait) {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        self.kill();
-        if let Some(mut child) = self.child.take() {
-            let _ = child.wait();
-        }
+        };
+        self.group.signal(Signal::CONT);
+        self.group.terminate(child, Signal::TERM, EXIT_GRACE);
     }
 }

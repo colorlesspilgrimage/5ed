@@ -6,6 +6,7 @@ use fiveed_git::{
     Action, Change, Item, ListKind, Snapshot, Status,
     ops::{Op, OpAction, ignore_line},
     refresh_graph,
+    refs::RefAction,
 };
 use std::{
     fs,
@@ -270,7 +271,7 @@ fn cancel_a_hanging_fetch() {
     git(root, &["config", "protocol.ext.allow", "always"]);
     git(root, &["remote", "add", "origin", "ext::sleep 60"]);
     let s = read(root);
-    let task = s.execute(Action::Fetch);
+    let task = s.execute(Action::Refs(RefAction::Fetch));
     let start = Instant::now();
     while task.running().is_none() {
         assert!(start.elapsed() < Duration::from_secs(10));

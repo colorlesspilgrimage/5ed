@@ -1,9 +1,10 @@
 //! A Linux pseudo-terminal with a bounded input queue and scrollback.
 #![forbid(unsafe_code)]
 use fiveed_config::{Config, Value};
+use fiveed_proc::{Group, host};
 use rustix::{
     fs::{OFlags, fcntl_setfl},
-    process::{Pid, Signal, kill_process_group},
+    process::Signal,
     pty::{self, OpenptFlags},
     termios::{Winsize, tcsetwinsize},
 };
@@ -113,20 +114,17 @@ impl Agent {
         let (rows, cols) = dimensions(rows, cols);
         tcsetwinsize(&master, winsize(rows, cols))?;
         let cwd = base.join(&self.cwd).canonicalize()?;
-        let host = host_mode(
-            std::env::var_os("FIVEED_HOST_COMMANDS").as_deref(),
-            std::env::var_os("FLATPAK_ID").is_some(),
-            Path::new("/.flatpak-info").exists(),
-        );
+        let host = host::current_host_mode();
         let mut command = if host {
-            let mut host = Command::new("flatpak-spawn");
-            host.args(["--host", "--watch-bus", "--", "setsid"]);
+            let mut host = host::host_command(OsStr::new("setsid"), &[]);
+            host.args(["--ctty", "--"]);
             host
         } else {
-            Command::new("setsid")
+            let mut direct = Command::new("setsid");
+            direct.args(["--ctty", "--"]);
+            direct
         };
         let child = command
-            .args(["--ctty", "--"])
             .arg(&self.program)
             .args(&self.args)
             .current_dir(&cwd)
@@ -137,11 +135,14 @@ impl Agent {
             .stdout(slave.try_clone()?)
             .stderr(slave)
             .spawn()?;
+        let group = Group::new(&child);
         Ok(Terminal {
             child,
+            group,
             master: master.into(),
             parser: Emulator::new(rows, cols, 5000),
             offset: 0,
+            pending_size: None,
             pending: VecDeque::new(),
             status: None,
             last_activity: None,
@@ -153,15 +154,11 @@ impl Agent {
     }
 }
 
-/// Host command execution is opt-in inside a Flatpak sandbox: only an explicit
-/// `FIVEED_HOST_COMMANDS=1` runs commands through `flatpak-spawn --host`.
-/// Outside Flatpak the child already runs directly on the host.
-fn host_mode(flag: Option<&OsStr>, flatpak_id: bool, flatpak_info: bool) -> bool {
-    (flatpak_id || flatpak_info) && flag == Some(OsStr::new("1"))
-}
-
 fn dimensions(rows: u16, cols: u16) -> (u16, u16) {
-    (rows.clamp(2, 512), cols.clamp(2, 1024))
+    (
+        rows.clamp(2, emulator::MAX_ROWS as u16),
+        cols.clamp(2, emulator::MAX_COLS as u16),
+    )
 }
 fn winsize(rows: u16, cols: u16) -> Winsize {
     Winsize {
@@ -177,10 +174,13 @@ const QUEUE_LIMIT: usize = 1024 * 1024;
 
 pub struct Terminal {
     child: Child,
+    group: Group,
     master: File,
     parser: Emulator,
     /// Lines scrolled back from the live screen.
     offset: usize,
+    /// Latest size requested through `request_size`, applied once stable.
+    pending_size: Option<(u16, u16)>,
     pending: VecDeque<u8>,
     pub status: Option<ExitStatus>,
     pub last_activity: Option<Instant>,
@@ -200,6 +200,7 @@ impl Terminal {
     }
     pub fn resize(&mut self, rows: u16, cols: u16) -> io::Result<()> {
         let (rows, cols) = dimensions(rows, cols);
+        self.pending_size = None;
         if self.parser.size() != (rows, cols) {
             tcsetwinsize(&self.master, winsize(rows, cols))?;
             if self.parser.size().1 != cols {
@@ -207,6 +208,24 @@ impl Terminal {
             }
             self.parser.resize(rows, cols)
         }
+        Ok(())
+    }
+    /// Ask for a new size from the draw path. A size that keeps changing (a
+    /// window or pane drag) is only recorded; it is applied once the same
+    /// request arrives twice in a row, so a drag does not reflow the whole
+    /// scrollback every frame. [`Terminal::resize`] remains the immediate
+    /// path used by tests and the PTY's own resize handler.
+    pub fn request_size(&mut self, rows: u16, cols: u16) -> io::Result<()> {
+        let (rows, cols) = dimensions(rows, cols);
+        if self.parser.size() == (rows, cols) {
+            self.pending_size = None;
+            return Ok(());
+        }
+        if self.pending_size == Some((rows, cols)) {
+            self.pending_size = None;
+            return self.resize(rows, cols);
+        }
+        self.pending_size = Some((rows, cols));
         Ok(())
     }
     pub fn scroll(&mut self, lines: isize) {
@@ -322,15 +341,15 @@ impl Terminal {
         }
         let mut count = 0;
         let start = Instant::now();
-        while count < 1024 * 1024 && (count == 0 || start.elapsed() < budget) {
-            let request = self.read_buf.len().min(1024 * 1024 - count);
+        while count < QUEUE_LIMIT && (count == 0 || start.elapsed() < budget) {
+            let request = self.read_buf.len().min(QUEUE_LIMIT - count);
             match self.master.read(&mut self.read_buf[..request]) {
                 Ok(0) => break,
                 Ok(n) => {
                     self.parser.process(&self.read_buf[..n]);
                     // Status replies queue behind the user's input.
                     let reply = self.parser.take_reply();
-                    if self.pending.len() + reply.len() <= 1024 * 1024 {
+                    if self.pending.len() + reply.len() <= QUEUE_LIMIT {
                         self.pending.extend(reply)
                     }
                     count += n;
@@ -390,18 +409,8 @@ impl Drop for Terminal {
         if self.status.is_some() {
             return;
         }
-        if let Some(pid) = Pid::from_raw(self.child.id() as i32) {
-            let _ = kill_process_group(pid, Signal::HUP);
-            for _ in 0..20 {
-                if let Ok(Some(_)) = self.child.try_wait() {
-                    return;
-                }
-                std::thread::sleep(Duration::from_millis(10))
-            }
-            let _ = kill_process_group(pid, Signal::KILL);
-        }
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        self.group
+            .terminate(&mut self.child, Signal::HUP, Duration::from_millis(200));
     }
 }
 
@@ -595,25 +604,24 @@ fn mouse_reports_reach_a_program_that_asked_for_them() {
 }
 
 #[test]
-fn flatpak_host_commands_require_explicit_opt_in() {
-    let one = OsStr::new("1");
-    assert!(host_mode(Some(one), true, true));
-    assert!(host_mode(Some(one), true, false));
-    assert!(host_mode(Some(one), false, true));
-    for flag in [
-        None,
-        Some(OsStr::new("")),
-        Some(OsStr::new("0")),
-        Some(OsStr::new("yes")),
-        Some(OsStr::new("true")),
-        Some(OsStr::new("2")),
-    ] {
-        assert!(!host_mode(flag, true, true));
-        assert!(!host_mode(flag, true, false));
-        assert!(!host_mode(flag, false, true));
-        assert!(!host_mode(flag, false, false));
-    }
-    assert!(!host_mode(Some(one), false, false));
+fn requested_size_is_applied_once_stable() {
+    let c = Config::parse(r#"agents={.wait={.command="/bin/sh",.args={"-c","exec sleep 30"}}};"#)
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let mut term = Agent::configured(&c)[0].spawn(dir.path(), 5, 40).unwrap();
+    assert_eq!(term.screen().size(), (5, 40));
+    term.request_size(12, 24).unwrap();
+    assert_eq!(term.screen().size(), (5, 40));
+    term.request_size(10, 20).unwrap();
+    assert_eq!(term.screen().size(), (5, 40));
+    // The final size of a drag is repeated on the next frame and applied.
+    term.request_size(10, 20).unwrap();
+    assert_eq!(term.screen().size(), (10, 20));
+    // A request equal to the current size clears any pending change.
+    term.request_size(14, 30).unwrap();
+    term.request_size(10, 20).unwrap();
+    term.request_size(10, 20).unwrap();
+    assert_eq!(term.screen().size(), (10, 20));
 }
 
 #[test]

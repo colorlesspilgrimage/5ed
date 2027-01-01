@@ -136,9 +136,6 @@ fn extremal_view_and_selection_queries_stay_bounded() {
     let _ = term.view_line(usize::MAX, usize::MAX);
     let _ = term.view_line(0, usize::MAX);
     let _ = term.view_line(usize::MAX, 0);
-    // A selection range spanning the whole id space is clamped to real lines.
-    let text = term.select_text((i64::MIN, 0), (i64::MAX, 0));
-    assert!(text.len() < 1024, "{}", text.len());
     assert_eq!(fiveed_terminal::word_range(&[], 0), (0, 0));
 }
 
