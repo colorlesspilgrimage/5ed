@@ -1,9 +1,21 @@
 //! History editing: reword, drop, squash, fixup, edit, reorder, reset,
 //! cherry-pick, checkout of a commit and reflog undo.
 //!
-//! Read/write split (M4 contract): `undo_plan` is pure; history reads use
-//! `pkg/git` where parity holds (`git.rev`/`git.refs`) and the porcelain log
-//! stays on `std.sys.Process` (M4.3). Rebase edits write on `std.sys.Process`.
+//! Interactive rebases never run an editor. The todo list is generated here
+//! from `git rev-list` and handed to git through the environment: the
+//! sequence editor is the fixed shell text `printf '%s' "$FIVEED_GIT_TODO" >`,
+//! which git runs as `sh -c '<editor> "$@"' <editor> <todo file>`. The todo
+//! (and, for reword, the message) is expanded from a variable inside double
+//! quotes, so neither its content nor any path is ever parsed by the shell.
+//! Every commit named on a command line is a hexadecimal object name (checked
+//! by `valid_commit`), so it can never be read as an option; `git reset`,
+//! `revert` and `cherry-pick` do not honour `--end-of-options` on git 2.43.
+//!
+//! Read/write split (M4 contract): `undo_plan`, `valid_commit`, `parse_log`,
+//! `parse_diff_tree` and the label/ref checks are pure. Reflog subjects are not
+//! available in `pkg/git` (docs/plans/blood/m4-git-contract.md), so the
+//! porcelain reads (`log`, `reflog`) and every rebase write go through
+//! `fiveed.git.process.Runner` (`std.sys.Process`).
 //!
 //! Kernel: fiveed.git.history
 //! Reference: crates/fiveed-git/src/history.rs
@@ -113,7 +125,630 @@ pub fn undo_plan(subject: str) -> Undo {
     }
 }
 
-/// Files changed by one commit. M4.3.
+/// The fixed editors git runs for an interactive rebase. Neither reads
+/// anything but the environment variable git was given, so a todo line or a
+/// message is never parsed by the shell.
+const SEQUENCE_EDITOR: str = r#"printf '%s' "$FIVEED_GIT_TODO" >"#
+const MESSAGE_EDITOR: str = r#"printf '%s\n' "$FIVEED_GIT_MESSAGE" >"#
+
+/// `git log` format: lane prefix, then full hash, short hash, refs, parents
+/// and subject separated by 0x1f.
+const LOG_FORMAT: str = "--format=%x1f%H%x1f%h%x1f%D%x1f%P%x1f%s"
+
+/// A full or abbreviated object name: hexadecimal only, so never an option.
+pub fn valid_commit(commit: str) -> bool {
+    let n: u64 = commit.len()
+    if n < 4u64 || n > 64u64 {
+        return false
+    }
+    let i: u64 = 0u64
+    while i < n {
+        let b: u8 = std.text.byte(commit, i)
+        let hex: bool = (b >= 48u8 && b <= 57u8)
+            || (b >= 97u8 && b <= 102u8)
+            || (b >= 65u8 && b <= 70u8)
+        if !hex {
+            return false
+        }
+        i = i + 1u64
+    }
+    true
+}
+
+/// `hash` in the reference: the commit name, or `InvalidCommitName`.
+priv fn checked_commit(commit: str) -> str fails { fiveed.git.process.GitError } {
+    if !valid_commit(commit) {
+        fail fiveed.git.process.GitError.InvalidCommitName
+    }
+    commit.clone()
+}
+
+/// Refuse empty, leading `-`, or NUL reference names.
+priv fn clean_ref(reference: str) -> str fails { fiveed.git.process.GitError } {
+    if reference.len() == 0u64 || std.text.starts_with(reference, "-") || has_byte(reference, 0u8) {
+        fail fiveed.git.process.GitError.InvalidReference
+    }
+    reference.clone()
+}
+
+/// Whether any byte of `s` equals `want`.
+priv fn has_byte(s: str, want: u8) -> bool {
+    let n: u64 = s.len()
+    let i: u64 = 0u64
+    while i < n {
+        if std.text.byte(s, i) == want {
+            return true
+        }
+        i = i + 1u64
+    }
+    false
+}
+
+/// Escape newlines/tabs, clean controls and truncate a display label.
+/// `fiveed.git.model.label` is private to its namespace, so history keeps its
+/// own copy of the rule (Reference: lib.rs `label`).
+priv fn label(s: str) -> str {
+    let escaped: str = if std.text.contains(s, "\n") || std.text.contains(s, "\t") {
+        std.text.replace(std.text.replace(s, "\n", "\\n"), "\t", "\\t")
+    } else {
+        s.clone()
+    }
+    truncate(fiveed.git.model.clean(escaped), 4096u64)
+}
+
+/// Truncate to `max` bytes at a char boundary, appending `…`.
+priv fn truncate(s: str, max: u64) -> str {
+    if s.len() <= max {
+        return s.clone()
+    }
+    let end: u64 = s.floor_char_boundary(max)
+    "${s[0u64..end]}…"
+}
+
+/// One ASCII byte as text (diff-tree status letters).
+priv fn byte_text(b: u8) -> str {
+    let s: str = ""
+    if b < 128u8 {
+        std.text.push_byte(mut s, b)
+    } else {
+        std.text.push(mut s, "?")
+    }
+    s
+}
+
+/// `splitn` in the reference: at most `max` parts, the last one holding the
+/// remainder.
+priv fn splitn(s: str, sep: str, max: u64) -> Vec<str> {
+    let parts: Vec<str> = Vec.new()
+    if max == 0u64 {
+        return parts
+    }
+    let n: u64 = s.len()
+    let at: u64 = 0u64
+    while parts.len() + 1u64 < max {
+        match std.text.find_sub_in(s, at, n, sep) {
+            .Some(hit) => {
+                parts.push(s[at..hit].clone())
+                at = hit + sep.len()
+            },
+            .None => break,
+        }
+    }
+    parts.push(s[at..n].clone())
+    parts
+}
+
+/// The pure part of `log`: parse `git log --format=%x1f%H%x1f%h%x1f%D%x1f%P%x1f%s`
+/// output into `rows` and the commit list. Lines of the graph alone (no 0x1f)
+/// carry no commit; skipping them keeps rows and `info.commits` aligned.
+pub fn parse_log(bytes: [u8], mut rows: Vec<fiveed.git.model.Row>) -> Info {
+    let info: Info = Info.new()
+    let body: str = std.text.from_utf8_lossy(bytes)
+    for line in body.lines() {
+        let sep: u64 = match std.text.find_sub_in(line, 0u64, line.len(), "\x1f") {
+            .Some(at) => at,
+            .None => continue,
+        }
+        let lanes: str = line[0u64..sep].clone()
+        let rest: str = line[sep + 1u64..].clone()
+        let fields: Vec<str> = splitn(rest, "\x1f", 5u64)
+        if fields.len() < 5u64 {
+            continue
+        }
+        let full: str = fields[0].clone()
+        let short: str = fields[1].clone()
+        let refs: str = fields[2].clone()
+        let parents: str = fields[3].clone()
+        let subject: str = fields[4].clone()
+        if full.len() == 0u64 {
+            continue
+        }
+        let decorated: str = if refs.len() == 0u64 { "" } else { "(${refs}) " }
+        rows.push(fiveed.git.model.Row {
+            label: label("${lanes}${short} ${decorated}${subject}"),
+            item: fiveed.git.model.Item.Commit { id: full.clone() },
+            current: false,
+        })
+        info.commits.push(Commit {
+            hash: full.clone(),
+            short: short.clone(),
+            parents: std.text.split_whitespace(parents).len(),
+            refs: truncate(fiveed.git.model.clean(refs), 4096u64),
+            subject: truncate(fiveed.git.model.clean(subject), 4096u64),
+        })
+    }
+    info
+}
+
+/// Run one read command and return its stdout bytes.
+priv fn read_bytes(
+    mut runner: fiveed.git.process.Runner,
+    root: str,
+    args: [str],
+) -> std.bytes.Bytes needs {
+    std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
+} fails { fiveed.git.process.GitError } {
+    let out: fiveed.git.process.Output = runner.run(root, args, Option.None, false)?
+    let fiveed.git.process.Output { bytes, status, error } = out
+    if status != 0 {
+        fail fiveed.git.process.GitError.Failed { message: error }
+    }
+    bytes
+}
+
+/// The first non-blank line of `out`, else of `err`, else empty.
+priv fn first_line(out: str, err: str) -> str {
+    for line in out.lines() {
+        if std.text.trim(line).len() > 0u64 {
+            return line.clone()
+        }
+    }
+    for line in err.lines() {
+        if std.text.trim(line).len() > 0u64 {
+            return line.clone()
+        }
+    }
+    ""
+}
+
+/// Run one command that may change the repository and summarize it for the
+/// log: `git <subcommand>  <first line of output>`.
+priv fn write(
+    mut runner: fiveed.git.process.Runner,
+    root: str,
+    args: [str],
+    env: [(str, str)],
+) -> str needs {
+    std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
+} fails { fiveed.git.process.GitError } {
+    let out: fiveed.git.process.Output = runner.run_with(root, args, Option.None, true, env)?
+    let fiveed.git.process.Output { bytes, status, error } = out
+    if status != 0 {
+        if error.len() == 0u64 {
+            fail fiveed.git.process.GitError.Failed {
+                message: std.bytes.Bytes.into_str_lossy(move bytes)
+            }
+        }
+        fail fiveed.git.process.GitError.Failed { message: error }
+    }
+    let out_text: str = std.bytes.Bytes.into_str_lossy(move bytes)
+    let line: str = first_line(out_text, error)
+    let command: str = if args.len() > 0u64 { args[0].clone() } else { "" }
+    "git ${command}  ${line}"
+}
+
+/// Read the commit list (`git log`, with graph lanes if `graph`) into `rows`.
+pub fn log(
+    mut runner: fiveed.git.process.Runner,
+    root: str,
+    count: u64,
+    graph: bool,
+    mut rows: Vec<fiveed.git.model.Row>,
+) -> Info needs {
+    std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
+} fails { fiveed.git.process.GitError } {
+    let args: Vec<str> = Vec.new()
+    args.push("log")
+    args.push("--no-show-signature")
+    args.push("-${std.num.clamp(count, 1u64, 5000u64)}")
+    if graph {
+        args.push("--graph")
+    }
+    args.push(LOG_FORMAT.clone())
+    args.push("HEAD")
+    args.push("--")
+    let bytes: std.bytes.Bytes = read_bytes(mut runner, root, args)?
+    parse_log(bytes.view_of(), mut rows)
+}
+
+/// The subject of the latest HEAD reflog entry, trimmed.
+pub fn reflog_subject(
+    mut runner: fiveed.git.process.Runner,
+    root: str,
+) -> str needs {
+    std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
+} fails { fiveed.git.process.GitError } {
+    let args: Vec<str> = ["reflog", "--no-show-signature", "-n", "1", "--format=%gs"].to_vec()
+    let bytes: std.bytes.Bytes = read_bytes(mut runner, root, args)?
+    std.text.trim(std.bytes.Bytes.into_str_lossy(move bytes))
+}
+
+/// `Info.reflog` for a refresh: `None` when the repository is unborn, when
+/// the reflog cannot be read, or when the subject is empty.
+pub fn latest_reflog(
+    mut runner: fiveed.git.process.Runner,
+    root: str,
+    unborn: bool,
+) -> Option<str> needs { std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys } {
+    if unborn {
+        return Option.None
+    }
+    let subject: Option<str> = try {
+        Option.Some(reflog_subject(mut runner, root)?)
+    } catch {
+        _ => Option.None,
+    }
+    match subject {
+        .Some(s) => if s.len() == 0u64 { Option.None } else { Option.Some(s) },
+        .None => Option.None,
+    }
+}
+
+/// One interactive rebase step on `commit` (`state` is the snapshot the row
+/// was picked from; a stale one is refused).
+priv fn rebase(
+    mut runner: fiveed.git.process.Runner,
+    root: str,
+    state: fiveed.git.model.Snapshot,
+    commit: str,
+    step: Step,
+) -> str needs {
+    std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
+} fails { fiveed.git.process.GitError } {
+    let commit: str = checked_commit(commit)?
+    let head_bytes: std.bytes.Bytes = read_bytes(
+        mut runner, root, ["rev-parse", "--verify", "HEAD"].to_vec(),
+    )?
+    let head: str = std.text.trim(std.bytes.Bytes.into_str_lossy(move head_bytes))
+    let newest: Option<str> = match state.history.commits.get_cloned(0u64) {
+        .Some(c) => Option.Some(c.hash),
+        .None => Option.None,
+    }
+    match newest {
+        .Some(h) => if h != head {
+            fail fiveed.git.process.GitError.HistoryChanged
+        },
+        .None => fail fiveed.git.process.GitError.HistoryChanged,
+    }
+    let index: u64 = match Info.find(state.history, commit) {
+        .Some(i) => i,
+        .None => fail fiveed.git.process.GitError.HistoryChanged,
+    }
+    if step is .Newer && index == 0u64 {
+        fail fiveed.git.process.GitError.Failed { message: "That is the newest commit" }
+    }
+    let is_reword: bool = false
+    let message: str = ""
+    match step {
+        .Reword { message: m } => {
+            is_reword = true
+            message = m.clone()
+        },
+        _ => (),
+    }
+    if is_reword {
+        if std.text.trim(message).len() == 0u64 {
+            fail fiveed.git.process.GitError.CommitMessageEmpty
+        }
+        if has_byte(message, 0u8) {
+            fail fiveed.git.process.GitError.Failed { message: "The message contains a NUL byte" }
+        }
+    }
+    // Walk from HEAD by first parents and refuse merges: a rebase would
+    // flatten them.
+    let walk_args: Vec<str> = ["rev-list", "--parents", "-n${index + 2u64}", "HEAD", "--"].to_vec()
+    let walk_bytes: std.bytes.Bytes = read_bytes(mut runner, root, walk_args)?
+    let walk_text: str = std.bytes.Bytes.into_str_lossy(move walk_bytes)
+    let walk: Vec<Vec<str>> = Vec.new()
+    for line in walk_text.lines() {
+        let words: Vec<str> = std.text.split_whitespace(line)
+        if words.len() > 0u64 {
+            walk.push(words)
+        }
+    }
+    let older: bool = step is .Squash | .Fixup | .Older
+    let oldest: u64 = index + if older { 1u64 } else { 0u64 }
+    if walk.len() <= index || walk[index][0] != commit {
+        fail fiveed.git.process.GitError.HistoryChanged
+    }
+    if older && walk[index].len() < 2u64 {
+        fail fiveed.git.process.GitError.Failed { message: "There is no older commit" }
+    }
+    if walk.len() <= oldest {
+        fail fiveed.git.process.GitError.HistoryChanged
+    }
+    let i: u64 = 0u64
+    while i <= oldest {
+        if walk[i].len() > 2u64 {
+            fail fiveed.git.process.GitError.Failed {
+                message: "There is a merge commit in the way: a rebase would flatten it. Use the shell for this"
+            }
+        }
+        if i < oldest && (walk[i].len() < 2u64 || walk[i][1] != walk[i + 1u64][0]) {
+            fail fiveed.git.process.GitError.HistoryChanged
+        }
+        i = i + 1u64
+    }
+    let todo: Vec<str> = Vec.new()
+    let j: u64 = oldest + 1u64
+    while j > 0u64 {
+        j = j - 1u64
+        todo.push("pick ${walk[j][0]}")
+    }
+    let at: u64 = oldest - index
+    if step is .Newer {
+        todo.swap(at, at + 1u64)
+    } else if step is .Older {
+        todo.swap(at, at - 1u64)
+    } else {
+        let verb: str = match step {
+            .Drop => "drop",
+            .Squash => "squash",
+            .Fixup => "fixup",
+            .Edit => "edit",
+            .Reword { message: _ } => "reword",
+            _ => "pick",
+        }
+        todo[at] = "${verb} ${commit}"
+    }
+    let todo_text: str = ""
+    for line in todo {
+        std.text.push(mut todo_text, line.clone())
+        std.text.push(mut todo_text, "\n")
+    }
+    let args: Vec<str> = Vec.new()
+    args.push("rebase")
+    args.push("-i")
+    args.push("--autostash")
+    args.push("--no-autosquash")
+    if walk[oldest].len() > 1u64 {
+        args.push(checked_commit(walk[oldest][1])?)
+    } else {
+        args.push("--root")
+    }
+    let env: Vec<(str, str)> = Vec.new()
+    env.push(("GIT_SEQUENCE_EDITOR", SEQUENCE_EDITOR.clone()))
+    env.push(("FIVEED_GIT_TODO", todo_text.clone()))
+    if is_reword {
+        env.push(("GIT_EDITOR", MESSAGE_EDITOR.clone()))
+        env.push(("FIVEED_GIT_MESSAGE", message.clone()))
+    }
+    let log_line: str = write(mut runner, root, args, env)?
+    if step is .Edit {
+        return "The rebase stopped at the commit. Change it, then continue the rebase (m)"
+    }
+    log_line
+}
+
+/// Run one history edit (Reference: `Edit::run`). `state` is the snapshot the
+/// action was picked from; a stale one is refused.
+pub fn Edit.run(
+    edit: Edit,
+    mut runner: fiveed.git.process.Runner,
+    root: str,
+    state: fiveed.git.model.Snapshot,
+) -> str needs {
+    std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
+} fails { fiveed.git.process.GitError } {
+    match edit {
+        .Rebase { commit, step } => rebase(mut runner, root, state, commit, step)?,
+        .Checkout { commit } => {
+            let name: str = checked_commit(commit)?
+            let args: Vec<str> = ["switch", "--detach", "--", name].to_vec()
+            let env: Vec<(str, str)> = Vec.new()
+            write(mut runner, root, args, env)?
+        },
+        .FixupStaged { commit } => {
+            let name: str = checked_commit(commit)?
+            let args: Vec<str> = ["commit", "-q", "--fixup=${name}"].to_vec()
+            let env: Vec<(str, str)> = Vec.new()
+            write(mut runner, root, args, env)?
+        },
+        .Reset { commit, mode } => {
+            let name: str = checked_commit(commit)?
+            let flag: str = match mode {
+                .Soft => "--soft",
+                .Mixed => "--mixed",
+                .Hard => "--hard",
+            }
+            let args: Vec<str> = ["reset", flag, name, "--"].to_vec()
+            let env: Vec<(str, str)> = Vec.new()
+            write(mut runner, root, args, env)?
+        },
+        .Revert { commit } => {
+            let name: str = checked_commit(commit)?
+            let parents: std.bytes.Bytes = read_bytes(
+                mut runner, root, ["rev-list", "--parents", "-n1", name.clone(), "--"].to_vec(),
+            )?
+            let count: u64 = std.text.split_whitespace(
+                std.bytes.Bytes.into_str_lossy(move parents),
+            ).len()
+            let args: Vec<str> = Vec.new()
+            args.push("revert")
+            args.push("--no-edit")
+            if count > 2u64 {
+                args.push("-m")
+                args.push("1")
+            }
+            args.push(name)
+            let env: Vec<(str, str)> = Vec.new()
+            write(mut runner, root, args, env)?
+        },
+        .CherryPick { commits } => {
+            if commits.len() == 0u64 {
+                fail fiveed.git.process.GitError.NoCommitMarked
+            }
+            let args: Vec<str> = Vec.new()
+            args.push("cherry-pick")
+            for c in commits {
+                args.push(checked_commit(c.clone())?)
+            }
+            let env: Vec<(str, str)> = Vec.new()
+            write(mut runner, root, args, env)?
+        },
+        .Undo { subject } => {
+            let latest: str = reflog_subject(mut runner, root)?
+            if latest != subject {
+                fail fiveed.git.process.GitError.ReflogChanged
+            }
+            let args: Vec<str> = match undo_plan(subject) {
+                .Checkout { target } => {
+                    let name: str = clean_ref(target)?
+                    ["checkout", name, "--"].to_vec()
+                },
+                .Soft => ["reset", "--soft", "HEAD@{1}"].to_vec(),
+                .Keep => ["reset", "--keep", "HEAD@{1}"].to_vec(),
+            }
+            let env: Vec<(str, str)> = Vec.new()
+            write(mut runner, root, args, env)?
+        },
+    }
+}
+
+/// Offsets of the NUL-separated segments of `bytes`, as `split(|b| b == 0)`
+/// yields them: a trailing NUL leaves a final empty segment.
+priv fn split_zero(bytes: [u8]) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = Vec.new()
+    let n: u64 = bytes.len()
+    let start: u64 = 0u64
+    let i: u64 = 0u64
+    while i < n {
+        if bytes[i] == 0u8 {
+            out.push((start, i))
+            start = i + 1u64
+        }
+        i = i + 1u64
+    }
+    out.push((start, n))
+    out
+}
+
+/// The pure part of `files`: parse `git diff-tree -r -z --name-status` output
+/// into rows. Non-UTF-8 paths are decoded lossily, as `fiveed.git.model`
+/// paths are `str`.
+pub fn parse_diff_tree(bytes: [u8]) -> Vec<fiveed.git.model.Row> {
+    let rows: Vec<fiveed.git.model.Row> = Vec.new()
+    let segs: Vec<(u64, u64)> = split_zero(bytes)
+    let k: u64 = 0u64
+    while k < segs.len() {
+        let status_seg: (u64, u64) = segs[k]
+        k = k + 1u64
+        if status_seg.1 == status_seg.0 {
+            continue
+        }
+        let x: u8 = bytes[status_seg.0]
+        if k >= segs.len() {
+            break
+        }
+        let first: (u64, u64) = segs[k]
+        k = k + 1u64
+        let has_old: bool = false
+        let old_text: str = ""
+        let path: str = ""
+        if x == 82u8 || x == 67u8 {
+            if k >= segs.len() {
+                break
+            }
+            let second: (u64, u64) = segs[k]
+            k = k + 1u64
+            has_old = true
+            old_text = std.text.from_utf8_lossy(bytes[first.0..first.1])
+            path = std.text.from_utf8_lossy(bytes[second.0..second.1])
+        } else {
+            path = std.text.from_utf8_lossy(bytes[first.0..first.1])
+        }
+        let text_label: str = byte_text(x)
+        std.text.push(mut text_label, "  ")
+        if has_old {
+            std.text.push(mut text_label, old_text.clone())
+            std.text.push(mut text_label, " -> ")
+        }
+        std.text.push(mut text_label, path.clone())
+        let original: Option<str> = if has_old {
+            Option.Some(old_text.clone())
+        } else {
+            Option.None
+        }
+        rows.push(fiveed.git.model.Row {
+            label: label(text_label),
+            item: fiveed.git.model.Item.File {
+                change: fiveed.git.model.Change {
+                    status: fiveed.git.model.Status.from_porcelain(x, 32u8),
+                    path,
+                    original,
+                },
+            },
+            current: false,
+        })
+    }
+    rows
+}
+
+/// The files a commit changes (against its first parent), as rows.
+pub fn commit_files_work(
+    mut runner: fiveed.git.process.Runner,
+    root: str,
+    commit: str,
+) -> Vec<fiveed.git.model.Row> needs {
+    std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
+} fails { fiveed.git.process.GitError } {
+    let name: str = checked_commit(commit)?
+    let args: Vec<str> = [
+        "diff-tree", "-r", "-z", "--name-status", "--no-commit-id", "--root", "-m", "-M",
+        "--first-parent", name,
+    ].to_vec()
+    let bytes: std.bytes.Bytes = read_bytes(mut runner, root, args)?
+    parse_diff_tree(bytes.view_of())
+}
+
+/// The diff of one file of a commit.
+pub fn commit_file_diff_work(
+    mut runner: fiveed.git.process.Runner,
+    root: str,
+    commit: str,
+    path: str,
+) -> fiveed.git.model.Preview needs {
+    std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
+} fails { fiveed.git.process.GitError } {
+    let name: str = checked_commit(commit)?
+    let args: Vec<str> = [
+        "show", "--no-show-signature", "--no-ext-diff", "--no-textconv", "--no-color",
+        "--format=", "-m", "--first-parent", name, "--", path.clone(),
+    ].to_vec()
+    let bytes: std.bytes.Bytes = read_bytes(mut runner, root, args)?
+    fiveed.git.model.Preview { work: bytes, staged: std.bytes.Bytes.new() }
+}
+
+/// The full message of a commit, for reword.
+pub fn commit_message_work(
+    mut runner: fiveed.git.process.Runner,
+    root: str,
+    commit: str,
+) -> str needs {
+    std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
+} fails { fiveed.git.process.GitError } {
+    let name: str = checked_commit(commit)?
+    let args: Vec<str> = [
+        "log", "--no-show-signature", "-n", "1", "--format=%B", name, "--",
+    ].to_vec()
+    let bytes: std.bytes.Bytes = read_bytes(mut runner, root, args)?
+    std.text.trim_end(std.bytes.Bytes.into_str_lossy(move bytes))
+}
+
+/// Files changed by one commit. M4.3: the command and parsing are
+/// `commit_files_work`; the `Task` wrapper waits on a public worker
+/// constructor in `fiveed.git.repo` (the frozen `Task` exposes only
+/// `Task.empty`, which carries no result).
 pub fn Snapshot.commit_files(
     snapshot: fiveed.git.model.Snapshot,
     commit: str,
@@ -125,7 +760,9 @@ pub fn Snapshot.commit_files(
     fiveed.git.repo.Task.empty()
 }
 
-/// Diff of one file in one commit. M4.3.
+/// Diff of one file in one commit. M4.3: the command is
+/// `commit_file_diff_work`; the `Task` wrapper is blocked on the same missing
+/// worker constructor.
 pub fn Snapshot.commit_file_diff(
     snapshot: fiveed.git.model.Snapshot,
     commit: str,
@@ -139,7 +776,8 @@ pub fn Snapshot.commit_file_diff(
     fiveed.git.repo.Task.empty()
 }
 
-/// Full commit message. M4.3.
+/// Full commit message. M4.3: the command is `commit_message_work`; the
+/// `Task` wrapper is blocked on the same missing worker constructor.
 pub fn Snapshot.commit_message(
     snapshot: fiveed.git.model.Snapshot,
     commit: str,
