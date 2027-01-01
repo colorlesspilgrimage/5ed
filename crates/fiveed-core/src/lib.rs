@@ -1,4 +1,10 @@
 //! Editing positions are byte offsets. File contents need not be valid UTF-8.
+//!
+//! Two position mechanisms coexist and are not interchangeable: [`View`] holds
+//! the cursor and mark of an open pane and is passed into every edit, while
+//! [`Anchor`] holds positions that must outlive a pane (such as jump lists)
+//! and is adjusted by the buffer itself. Use views for cursors and anchors for
+//! detached positions.
 #![forbid(unsafe_code)]
 
 mod endings;
@@ -6,6 +12,21 @@ pub use endings::Endings;
 mod file;
 pub use file::{DiskRead, Document, MAX_FILE_BYTES, Stamp, read_disk};
 use std::{borrow::Cow, ops::Range};
+
+/// Move a byte position across an edit that replaces `range` with `inserted`
+/// bytes. Positions inside the range collapse to its start. A position exactly
+/// at `range.end` collapses for views (a cursor/mark at the end of a replaced
+/// selection) but follows the inserted text for anchors (`after_end`), because
+/// an anchor is attached to the text on its right.
+fn shift(pos: usize, range: Range<usize>, inserted: usize, after_end: bool) -> usize {
+    if pos < range.start {
+        pos
+    } else if pos > range.end || (after_end && pos == range.end) {
+        pos - range.len() + inserted
+    } else {
+        range.start
+    }
+}
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct View {
@@ -17,18 +38,12 @@ impl View {
     pub fn selection(&self) -> Option<Range<usize>> {
         self.mark.map(|m| m.min(self.cursor)..m.max(self.cursor))
     }
+    fn remap(&mut self, map: impl Fn(usize) -> usize) {
+        self.cursor = map(self.cursor);
+        self.mark = self.mark.map(map);
+    }
     fn adjust(&mut self, range: Range<usize>, inserted: usize) {
-        let shift = |pos: usize| {
-            if pos < range.start {
-                pos
-            } else if pos <= range.end {
-                range.start
-            } else {
-                pos - range.len() + inserted
-            }
-        };
-        self.mark = self.mark.map(shift);
-        self.cursor = shift(self.cursor);
+        self.remap(|pos| shift(pos, range.clone(), inserted, false));
     }
 }
 
@@ -69,7 +84,13 @@ struct Transaction {
 }
 enum Operation {
     Text(Vec<Change>),
-    Returns { old: Vec<usize>, new: Vec<usize> },
+    /// Bulk line-ending rewrite. `set_returns` is the whole-buffer fast path
+    /// for a global CR/LF transformation and remaps views and anchors through
+    /// the same helpers as the ordinary `apply` path.
+    Returns {
+        old: Vec<usize>,
+        new: Vec<usize>,
+    },
 }
 impl Transaction {
     fn last_change(&self) -> Option<&Change> {
@@ -215,36 +236,37 @@ fn common_ends(left: &[u8], right: &[u8], data: &[u8]) -> (usize, usize) {
 
 /// Largest search query whose prefix table the buffer will allocate. A
 /// caller passing a huge selection/identifier query gets `None` instead of
-/// an unbounded 8-bytes-per-byte allocation.
+/// an unbounded 4-bytes-per-byte allocation.
 const MAX_QUERY_BYTES: usize = 64 << 10;
 
-fn prefix_table(pattern: &[u8]) -> Option<Vec<usize>> {
+fn prefix_table(pattern: &[u8]) -> Option<Vec<u32>> {
     let mut table = Vec::new();
     table.try_reserve_exact(pattern.len()).ok()?;
     table.resize(pattern.len(), 0);
-    let mut k = 0;
+    let mut k = 0usize;
     for i in 1..pattern.len() {
         while k > 0 && pattern[i] != pattern[k] {
-            k = table[k - 1];
+            k = table[k - 1] as usize;
         }
         if pattern[i] == pattern[k] {
             k += 1;
         }
-        table[i] = k;
+        table[i] = k as u32;
     }
     Some(table)
 }
 /// Linear-time substring search over `hay[lo..hi]` match-start positions.
+/// Bytes that cannot start a match are skipped with a slice scan, so the KMP
+/// fallback loop only runs at candidate positions.
 fn find_match(
     hay: &[u8],
-    needle: &[u8],
-    table: &[usize],
-    reversed: Option<(&[u8], &[usize])>,
+    pattern: &[u8],
+    table: &[u32],
     lo: usize,
     hi: usize,
     reverse: bool,
 ) -> Option<usize> {
-    let q = needle.len();
+    let q = pattern.len();
     if q == 0 || hay.len() < q {
         return None;
     }
@@ -256,36 +278,54 @@ fn find_match(
     }
     let end = hi - 1 + q;
     let region = &hay[lo..end];
-    let mut k = 0;
+    let mut k = 0usize;
     let found = if reverse {
-        let (pattern, table) = reversed?;
+        let mut i = region.len();
         let mut found = None;
-        for (i, &b) in region.iter().rev().enumerate() {
+        while i > 0 {
+            if k == 0 {
+                match region[..i].iter().rposition(|&b| b == pattern[0]) {
+                    Some(pos) => i = pos + 1,
+                    None => break,
+                }
+            }
+            let idx = i - 1;
+            let b = region[idx];
             while k > 0 && b != pattern[k] {
-                k = table[k - 1];
+                k = table[k - 1] as usize;
             }
             if b == pattern[k] {
                 k += 1;
             }
             if k == q {
-                found = Some(region.len() - 1 - i);
+                found = Some(idx);
                 break;
             }
+            i -= 1;
         }
         found
     } else {
+        let mut i = 0usize;
         let mut found = None;
-        for (i, &b) in region.iter().enumerate() {
-            while k > 0 && b != needle[k] {
-                k = table[k - 1];
+        while i < region.len() {
+            if k == 0 {
+                match region[i..].iter().position(|&b| b == pattern[0]) {
+                    Some(off) => i += off,
+                    None => break,
+                }
             }
-            if b == needle[k] {
+            let b = region[i];
+            while k > 0 && b != pattern[k] {
+                k = table[k - 1] as usize;
+            }
+            if b == pattern[k] {
                 k += 1;
             }
             if k == q {
                 found = Some(i + 1 - q);
                 break;
             }
+            i += 1;
         }
         found
     };
@@ -387,7 +427,8 @@ impl Buffer {
             )
         }
     }
-    /// Append the whole text to `out` with one copy per side of the gap.
+    /// Append the whole text to `out` with one copy per side of the gap. Kept
+    /// as the cheap snapshot for a worker mirror.
     pub fn copy_to(&self, out: &mut Vec<u8>) {
         out.extend_from_slice(&self.storage[..self.gap.start]);
         out.extend_from_slice(&self.storage[self.gap.end..]);
@@ -437,19 +478,16 @@ impl Buffer {
         let left = &self.storage[..self.gap.start];
         let right = &self.storage[self.gap.end..];
         let lt = left.len();
-        let table = prefix_table(query)?;
         let reversed = if reverse {
             let mut pattern = Vec::new();
             pattern.try_reserve_exact(q).ok()?;
             pattern.extend(query.iter().rev().copied());
-            let table = prefix_table(&pattern)?;
-            Some((pattern, table))
+            Some(pattern)
         } else {
             None
         };
-        let rev = reversed
-            .as_ref()
-            .map(|(pattern, table)| (pattern.as_slice(), table.as_slice()));
+        let pattern: &[u8] = reversed.as_deref().unwrap_or(query);
+        let table = prefix_table(pattern)?;
         let mut best: Option<usize> = None;
         let mut consider = |p: usize| {
             if reverse {
@@ -461,21 +499,21 @@ impl Buffer {
             }
         };
         if reverse {
-            if let Some(i) = find_match(left, query, &table, rev, 0, from, true) {
+            if let Some(i) = find_match(left, pattern, &table, 0, from, true) {
                 consider(i);
             }
             if from > lt
-                && let Some(i) = find_match(right, query, &table, rev, 0, from - lt, true)
+                && let Some(i) = find_match(right, pattern, &table, 0, from - lt, true)
             {
                 consider(lt + i);
             }
         } else {
-            if let Some(i) = find_match(left, query, &table, rev, from, lt, false) {
+            if let Some(i) = find_match(left, pattern, &table, from, lt, false) {
                 consider(i);
             }
             let lo = from.saturating_sub(lt);
             if lo < right.len()
-                && let Some(i) = find_match(right, query, &table, rev, lo, right.len(), false)
+                && let Some(i) = find_match(right, pattern, &table, lo, right.len(), false)
             {
                 consider(lt + i);
             }
@@ -492,14 +530,13 @@ impl Buffer {
             let base = lt - tail;
             let found = if reverse {
                 (from > base)
-                    .then(|| find_match(&boundary, query, &table, rev, 0, from - base, true))
+                    .then(|| find_match(&boundary, pattern, &table, 0, from - base, true))
                     .flatten()
             } else {
                 find_match(
                     &boundary,
-                    query,
+                    pattern,
                     &table,
-                    rev,
                     from.saturating_sub(base),
                     boundary.len(),
                     false,
@@ -525,6 +562,16 @@ impl Buffer {
         }
         self.gap = at..at + n;
     }
+    /// Re-map every live anchor through `map`, dropping dead weak references.
+    fn adjust_anchors(&mut self, map: impl Fn(usize) -> usize) {
+        self.anchors.retain(|weak| {
+            let Some(anchor) = weak.upgrade() else {
+                return false;
+            };
+            anchor.set(map(anchor.get()));
+            true
+        });
+    }
     fn apply(&mut self, at: usize, removed: usize, text: &[u8], views: &mut [View]) {
         let old_len = self.len();
         let end = at + removed;
@@ -542,20 +589,10 @@ impl Buffer {
         self.storage[at..at + text.len()].copy_from_slice(text);
         self.gap.start += text.len();
 
-        self.anchors.retain(|weak| {
-            let Some(anchor) = weak.upgrade() else {
-                return false;
-            };
-            let pos = anchor.get();
-            if pos >= end {
-                anchor.set(pos - removed + text.len())
-            } else if pos >= at {
-                anchor.set(at)
-            }
-            true
-        });
+        let range = at..end;
+        self.adjust_anchors(|pos| shift(pos, range.clone(), text.len(), true));
         for view in views {
-            view.adjust(at..end, text.len());
+            view.adjust(range.clone(), text.len());
         }
     }
 

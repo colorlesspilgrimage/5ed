@@ -62,18 +62,34 @@ impl Buffer {
 
     /// Record only the offsets of carriage returns. Applying one ordinary
     /// edit per line would repeatedly shift all subsequent line starts.
+    /// Scans the two storage segments directly so the common no-op path never
+    /// copies the buffer; the rewrite itself is `set_returns`, the shared
+    /// whole-buffer fast path.
     pub fn normalize_endings(&mut self, mode: Endings, views: &mut [View]) {
         if mode == Endings::Binary {
             return;
         }
-        let data = self.bytes();
+        if mode == Endings::Lf
+            && !self.storage[..self.gap.start].contains(&b'\r')
+            && !self.storage[self.gap.end..].contains(&b'\r')
+        {
+            return;
+        }
         let mut old = vec![];
         let mut new = vec![];
-        for (i, &c) in data.iter().enumerate() {
-            if c == b'\r' {
-                old.push(i);
-            } else if c == b'\n' && mode == Endings::Crlf {
-                new.push(i - old.len() + new.len());
+        {
+            let left = &self.storage[..self.gap.start];
+            let right = &self.storage[self.gap.end..];
+            let mut pos = 0usize;
+            for part in [left, right] {
+                for &c in part {
+                    if c == b'\r' {
+                        old.push(pos);
+                    } else if c == b'\n' && mode == Endings::Crlf {
+                        new.push(pos - old.len() + new.len());
+                    }
+                    pos += 1;
+                }
             }
         }
         if old != new {
@@ -105,16 +121,9 @@ impl Buffer {
             plain + logical.partition_point(|&p| p < plain)
         };
         for view in views {
-            view.cursor = translate(view.cursor);
-            view.mark = view.mark.map(translate);
+            view.remap(translate);
         }
-        self.anchors.retain(|weak| {
-            let Some(anchor) = weak.upgrade() else {
-                return false;
-            };
-            anchor.set(translate(anchor.get()));
-            true
-        });
+        self.adjust_anchors(translate);
         self.starts = super::Starts::from_bytes(&data);
         self.gap = data.len()..data.len();
         self.storage = data;

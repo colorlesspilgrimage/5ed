@@ -1,8 +1,10 @@
 //! Byte lexer for the C/C++ code buffers. Includes 5ed's historical token
 //! boundaries, even on unfinished tokens typed into an editor.
 #![forbid(unsafe_code)]
+mod indent;
 pub mod index;
 mod kind;
+pub use indent::indent_columns;
 pub use kind::{Category, Kind};
 use kind::{KINDS, Kind::*, directives, keywords};
 
