@@ -1,6 +1,372 @@
+//! Process runner tests: bounded output, timeouts, cancellation and filter
+//! neutralization. Ported from crates/fiveed-git/src/process.rs inline tests.
 namespace fiveed.git.process
+
+priv fn exit_ok(out: std.sys.Output) -> bool {
+    match out.status {
+        .Code { code } => code == 0u8,
+        _ => false,
+    }
+}
+
+/// Run `git -C root <args>` directly (not through the runner under test) and
+/// assert it succeeded.
+priv fn git_ok(root: str, args: [str]) needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd: std.sys.Command = std.sys.command("git")
+    std.sys.arg(mut cmd, "-C")
+    std.sys.arg(mut cmd, root)
+    for a in args {
+        std.sys.arg(mut cmd, a.clone())
+    }
+    let out: std.sys.Output = std.sys.Process.run_status(cmd)?
+    assert exit_ok(out)
+}
+
+/// A fresh repository with a committer identity and no hooks.
+priv fn setup_repo(root: str) needs { std.sys.Process } fails { std.sys.IoError } {
+    git_ok(root, ["init", "-q", "-b", "main"])?
+    git_ok(root, ["config", "user.name", "Tests"])?
+    git_ok(root, ["config", "user.email", "tests@example.invalid"])?
+    git_ok(root, ["config", "commit.gpgsign", "false"])?
+    git_ok(root, ["config", "core.hooksPath", "/dev/null"])?
+}
+
+/// A repository whose local config and attributes make every clean, smudge
+/// and process filter touch a marker file. Returns [clean, smudge, process].
+priv fn hostile_filters(root: str, marker: str) -> Vec<str> needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.create_dir(marker)?
+    std.sys.Fs.write("${root}/.gitattributes", b"*.txt filter=evil\n*.ptxt filter=proc\n")?
+    std.sys.Fs.write("${root}/a.txt", b"one\n")?
+    std.sys.Fs.write("${root}/b.ptxt", b"one\n")?
+    git_ok(root, ["add", "."])?
+    git_ok(root, ["commit", "-q", "-m", "base"])?
+    std.sys.Fs.write("${root}/a.txt", b"two\n")?
+    git_ok(root, ["stash", "push", "-q", "-m", "wip"])?
+    std.sys.Fs.write("${root}/a.txt", b"three\n")?
+    std.sys.Fs.write("${root}/b.ptxt", b"three\n")?
+    let markers: Vec<str> = Vec.new<str>()
+    markers.push("${marker}/clean")
+    markers.push("${marker}/smudge")
+    markers.push("${marker}/process")
+    git_ok(root, ["config", "filter.evil.clean", "touch '${markers[0u64]}'; cat"])?
+    git_ok(root, ["config", "filter.evil.smudge", "touch '${markers[1u64]}'; cat"])?
+    git_ok(root, ["config", "filter.evil.required", "true"])?
+    git_ok(root, ["config", "filter.proc.process", "touch '${markers[2u64]}'; cat"])?
+    git_ok(root, ["config", "filter.proc.required", "true"])?
+    markers
+}
 
 test "cancelled errors are recognised" {
     assert is_cancelled(GitError.Cancelled)
     assert !is_cancelled(GitError.TimedOut)
+}
+
+test "git errors are typed with stable names" {
+    // The Rust test maps io::Error back to GitError and checks the Display
+    // strings that into_io gives each variant. Blood's GitError is the enum
+    // itself (no io::Error wrapper), so the ported check is the predicate
+    // pair plus the derived Show name for each cancellation-class variant.
+    let cancelled: GitError = GitError.Cancelled
+    assert is_cancelled(cancelled)
+    assert cancelled.is_cancelled()
+    assert std.text.show(cancelled) == "GitError.Cancelled"
+
+    let timeout: GitError = GitError.TimedOut
+    assert !is_cancelled(timeout)
+    assert !timeout.is_cancelled()
+    assert std.text.show(timeout) == "GitError.TimedOut"
+
+    let limit: GitError = GitError.OutputLimit
+    assert !is_cancelled(limit)
+    assert !limit.is_cancelled()
+    assert std.text.show(limit) == "GitError.OutputLimit"
+
+    let io: GitError = GitError.Io {
+        error: std.sys.IoError { kind: std.sys.IoKind.TimedOut, path: "git" }
+    }
+    assert !is_cancelled(io)
+    assert !io.is_cancelled()
+
+    let other: GitError = GitError.Failed { message: "something else" }
+    assert !is_cancelled(other)
+    assert !other.is_cancelled()
+}
+
+test "read-only commands neutralize repository filters" {
+    provide { std.sys.Host, fiveed.proc.ProcSys } {
+    let td = std.test.TempDir.with_prefix("fiveed-git-filters")?
+    defer std.test.TempDir.close_quiet(move td)
+    let root: str = std.path.resolve(std.test.TempDir.path(td))?
+    setup_repo(root)?
+    let markers: Vec<str> = hostile_filters(root, "${root}/marker")?
+    for m in markers {
+        assert !std.sys.Fs.exists(m)?
+    }
+    let r: Runner = Runner.new(std.tasks.CancelSource.new())
+    defer Runner.close(move r)
+    let cases: Vec<Vec<str>> = []
+    cases.push(["status".clone(), "--porcelain=v1".clone(), "--branch".clone(), "-z".clone(), "--untracked-files=all".clone()])
+    cases.push(["diff".clone(), "--no-ext-diff".clone(), "--no-textconv".clone(), "--no-color".clone(), "--no-renames".clone(), "--".clone(), "a.txt".clone()])
+    cases.push(["diff".clone(), "--no-ext-diff".clone(), "--no-textconv".clone(), "--no-color".clone(), "--no-renames".clone(), "--".clone(), "b.ptxt".clone()])
+    cases.push(["log".clone(), "--no-show-signature".clone(), "--oneline".clone(), "-5".clone()])
+    cases.push(["stash".clone(), "show".clone(), "--no-show-signature".clone(), "--no-ext-diff".clone(), "--no-textconv".clone(), "-p".clone(), "stash@{0}".clone()])
+    for args in cases {
+        let out: Output = r.run(root, args.view_of(), Option.None, false)?
+        assert out.status == 0i32
+        assert out.bytes.len() > 0u64
+        for m in markers {
+            assert !std.sys.Fs.exists(m)?
+        }
+    }
+    // Explicit writes still use the repository's filters (documented
+    // residual); only read-only invocations are neutralized.
+    let out: Output = r.run(root, ["add", "--", "a.txt"], Option.None, true)?
+    assert out.status == 0i32
+    assert std.sys.Fs.exists(markers[0u64])?
+    }
+}
+
+test "read-only commands neutralize worktree filters" {
+    provide { std.sys.Host, fiveed.proc.ProcSys } {
+    let td = std.test.TempDir.with_prefix("fiveed-git-worktree-filters")?
+    defer std.test.TempDir.close_quiet(move td)
+    let root: str = std.path.resolve(std.test.TempDir.path(td))?
+    setup_repo(root)?
+    std.sys.Fs.write("${root}/.gitattributes", b"*.txt filter=evil\n")?
+    std.sys.Fs.write("${root}/a.txt", b"one\n")?
+    git_ok(root, ["add", "."])?
+    git_ok(root, ["commit", "-q", "-m", "base"])?
+    git_ok(root, ["config", "extensions.worktreeConfig", "true"])?
+    let marker: str = "${root}/worktree-marker"
+    git_ok(root, ["config", "--worktree", "filter.evil.clean", "touch '${marker}'; cat"])?
+    git_ok(root, ["config", "--worktree", "filter.evil.required", "true"])?
+    std.sys.Fs.write("${root}/a.txt", b"two\n")?
+    let r: Runner = Runner.new(std.tasks.CancelSource.new())
+    defer Runner.close(move r)
+    let out: Output = r.run(
+        root,
+        ["diff".clone(), "--no-ext-diff".clone(), "--no-textconv".clone(), "--no-color".clone(), "--".clone(), "a.txt".clone()],
+        Option.None,
+        false,
+    )?
+    assert out.status == 0i32
+    assert std.text.contains(out.bytes.to_str() ?? "", "+two")
+    assert !std.sys.Fs.exists(marker)?
+    }
+}
+
+test "filter cache revalidates when config changes" {
+    // The Rust runner caches filter names keyed by config file stamps. The
+    // Blood runner queries on every read (no process-wide cache, no Fs), so
+    // a config change is picked up on the very next command; the same
+    // scenario still proves a stale filter set never runs a clean filter.
+    provide { std.sys.Host, fiveed.proc.ProcSys } {
+    let td = std.test.TempDir.with_prefix("fiveed-git-filter-cache")?
+    defer std.test.TempDir.close_quiet(move td)
+    let root: str = std.path.resolve(std.test.TempDir.path(td))?
+    setup_repo(root)?
+    let r: Runner = Runner.new(std.tasks.CancelSource.new())
+    defer Runner.close(move r)
+    let status: Vec<str> = ["status".clone(), "--porcelain=v1".clone()]
+    let first: Output = r.run(root, status.view_of(), Option.None, false)?
+    assert first.status == 0i32
+    std.sys.Fs.write("${root}/.gitattributes", b"*.txt filter=late\n")?
+    std.sys.Fs.write("${root}/a.txt", b"one\n")?
+    git_ok(root, ["add", ".gitattributes", "a.txt"])?
+    git_ok(root, ["commit", "-q", "-m", "base"])?
+    let marker: str = "${root}/cache-marker"
+    git_ok(root, ["config", "filter.late.clean", "touch '${marker}'; cat"])?
+    git_ok(root, ["config", "filter.late.required", "true"])?
+    std.sys.Fs.write("${root}/a.txt", b"two\n")?
+    let out: Output = r.run(root, status.view_of(), Option.None, false)?
+    assert out.status == 0i32
+    assert !std.sys.Fs.exists(marker)?
+    }
+}
+
+test "cancelled runner returns a typed cancellation" {
+    provide { std.sys.Host, fiveed.proc.ProcSys } {
+    let td = std.test.TempDir.with_prefix("fiveed-git-cancel")?
+    defer std.test.TempDir.close_quiet(move td)
+    let root: str = std.path.resolve(std.test.TempDir.path(td))?
+    setup_repo(root)?
+    let cancel: std.tasks.CancelSource = std.tasks.CancelSource.new()
+    cancel.cancel()
+    let r: Runner = Runner.new(move cancel)
+    defer Runner.close(move r)
+    let cancelled: bool = try {
+        let _: Output = r.run(root, ["status"], Option.None, false)?
+        false
+    } catch {
+        GitError.Cancelled => true,
+        _ => false,
+    }
+    assert cancelled
+    assert r.is_cancelled()
+    // A cancelled runner refuses a network write too.
+    let write_cancelled: bool = try {
+        let _: Output = r.run(root, ["fetch", "origin"], Option.None, true)?
+        false
+    } catch {
+        GitError.Cancelled => true,
+        _ => false,
+    }
+    assert write_cancelled
+    }
+}
+
+test "empty command args are rejected without panicking" {
+    provide { std.sys.Host, fiveed.proc.ProcSys } {
+    let r: Runner = Runner.new(std.tasks.CancelSource.new())
+    defer Runner.close(move r)
+    let args: Vec<str> = Vec.new<str>()
+    let message: str = try {
+        let _: Output = r.run(".", args.view_of(), Option.None, false)?
+        ""
+    } catch {
+        GitError.Failed { message } => message.clone(),
+        _ => "other",
+    }
+    assert std.text.contains(message, "Missing Git command")
+    }
+}
+
+test "missing git command is reported as MissingGitCommand" {
+    provide { std.sys.Host, fiveed.proc.ProcSys } {
+    let cmd: std.sys.Command = std.sys.command("/nonexistent/fiveed-no-such-git")
+    let missing: bool = try {
+        let _: Output = run_bounded(cmd, std.time.seconds(1i64), 1024u64)?
+        false
+    } catch {
+        GitError.MissingGitCommand => true,
+        _ => false,
+    }
+    assert missing
+    }
+}
+
+test "bounded runner times out and kills the whole group" {
+    provide { std.sys.Host, fiveed.proc.ProcSys } {
+    let td = std.test.TempDir.with_prefix("fiveed-git-timeout")?
+    defer std.test.TempDir.close_quiet(move td)
+    let dir: str = std.path.resolve(std.test.TempDir.path(td))?
+    let pid_file: str = "${dir}/grandchild.pid"
+    let cmd: std.sys.Command = std.sys.command("/bin/sh")
+    std.sys.arg(mut cmd, "-c")
+    std.sys.arg(mut cmd, "sleep 30 & echo $$! > '${pid_file}'; wait")
+    let started: u64 = std.sys.Clock.now()
+    let timed_out: bool = try {
+        let _: Output = run_bounded(cmd, std.time.millis(150i64), 1u64 << 20u64)?
+        false
+    } catch {
+        GitError.TimedOut => true,
+        _ => false,
+    }
+    assert timed_out
+    assert std.sys.Clock.now() - started < 2_000_000_000u64
+    let pid_text: str = std.sys.Fs.read_text(pid_file)?
+    let pid: u64 = std.text.parse_u64(std.text.trim(pid_text)) ?? 0u64
+    assert pid > 0u64
+    assert wait_gone(pid)
+    }
+}
+
+test "bounded runner rejects hostile output with typed limit" {
+    provide { std.sys.Host, fiveed.proc.ProcSys } {
+    let cmd: std.sys.Command = std.sys.command("/bin/sh")
+    std.sys.arg(mut cmd, "-c")
+    std.sys.arg(mut cmd, "head -c 300000 /dev/zero | tr '\\0' x")
+    let limited: bool = try {
+        let _: Output = run_bounded(cmd, std.time.seconds(5i64), 1024u64)?
+        false
+    } catch {
+        GitError.OutputLimit => true,
+        _ => false,
+    }
+    assert limited
+
+    let ok: std.sys.Command = std.sys.command("/bin/sh")
+    std.sys.arg(mut ok, "-c")
+    std.sys.arg(mut ok, "printf hello")
+    let out: Output = run_bounded(ok, std.time.seconds(5i64), 1024u64)?
+    assert out.status == 0i32
+    assert out.bytes.len() == 5u64
+    assert (out.bytes.to_str() ?? "") == "hello"
+    }
+}
+
+test "runner run_with layers extra environment over defaults" {
+    provide { std.sys.Host, fiveed.proc.ProcSys } {
+    let td = std.test.TempDir.with_prefix("fiveed-git-env")?
+    defer std.test.TempDir.close_quiet(move td)
+    let root: str = std.path.resolve(std.test.TempDir.path(td))?
+    setup_repo(root)?
+    let r: Runner = Runner.new(std.tasks.CancelSource.new())
+    defer Runner.close(move r)
+    let def: Output = r.run(root, ["var", "GIT_EDITOR"], Option.None, false)?
+    assert def.status == 0i32
+    assert (def.bytes.to_str() ?? "") == "true\n"
+    let extra: Vec<(str, str)> = [("GIT_EDITOR".clone(), "vi".clone())]
+    let over: Output = r.run_with(root, ["var", "GIT_EDITOR"], Option.None, false, extra.view_of())?
+    assert over.status == 0i32
+    assert (over.bytes.to_str() ?? "") == "vi\n"
+    }
+}
+
+test "runner delivers stdin input" {
+    provide { std.sys.Host, fiveed.proc.ProcSys } {
+    let td = std.test.TempDir.with_prefix("fiveed-git-input")?
+    defer std.test.TempDir.close_quiet(move td)
+    let root: str = std.path.resolve(std.test.TempDir.path(td))?
+    setup_repo(root)?
+    let r: Runner = Runner.new(std.tasks.CancelSource.new())
+    defer Runner.close(move r)
+    let input: Vec<u8> = b"hello\n"
+    let out: Output = r.run(root, ["hash-object", "--stdin"], Option.Some(input.view_of()), false)?
+    assert out.status == 0i32
+    assert (out.bytes.to_str() ?? "") == "ce013625030ba8dba906f756967f9e9ca394464a\n"
+    }
+}
+
+test "runner reports nonzero status and trimmed stderr" {
+    provide { std.sys.Host, fiveed.proc.ProcSys } {
+    let td = std.test.TempDir.with_prefix("fiveed-git-status")?
+    defer std.test.TempDir.close_quiet(move td)
+    let root: str = std.path.resolve(std.test.TempDir.path(td))?
+    setup_repo(root)?
+    let r: Runner = Runner.new(std.tasks.CancelSource.new())
+    defer Runner.close(move r)
+    let out: Output = r.run(root, ["rev-parse", "--verify", "refs/heads/nope"], Option.None, false)?
+    assert out.status != 0i32
+    assert out.error.starts_with("fatal:")
+    assert !out.error.ends_with("\n")
+    }
+}
+
+priv fn gone(pid: u64) -> bool needs { std.sys.Fs } {
+    let text: str = try {
+        std.sys.Fs.read_text("/proc/${pid}/stat")?
+    } catch {
+        std.sys.IoError { .. } => "",
+        std.Malformed => "",
+    }
+    if text.len() == 0u64 {
+        return true
+    }
+    let pair: Result<std.text.Pair, std.NotFound> = try std.text.rsplit_once(text, ")")
+    match pair {
+        .Ok(p) => std.text.trim_start(p.after).starts_with("Z"),
+        .Err(_) => false,
+    }
+}
+
+priv fn wait_gone(pid: u64) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    let start: u64 = std.sys.Clock.now()
+    while !gone(pid) {
+        if std.sys.Clock.now() - start > 1_500_000_000u64 {
+            return false
+        }
+        std.sys.Clock.sleep(std.time.millis(5i64))
+    }
+    true
 }
