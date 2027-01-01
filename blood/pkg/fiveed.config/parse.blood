@@ -1,0 +1,139 @@
+//! config.5ed parser, value tree and resource budgets. Pure parsing: no
+//! capabilities are needed by this module.
+namespace fiveed.config.parse
+
+/// Largest configuration, bindings or theme file read from disk (4 MiB).
+pub const MAX_CONFIG_BYTES: u64 = 4_194_304
+/// Largest number of top-level `key = value;` assignments one config, theme
+/// or bindings file may hold.
+pub const MAX_ASSIGNMENTS: u64 = 65_536
+/// Largest number of reference or palette hops `get` and `color` follow
+/// before giving up.
+pub const MAX_REF_HOPS: u64 = 64
+/// Largest parsed value/node count in one config, including nested list
+/// fields.
+pub const MAX_VALUES: u64 = 262_144
+/// Largest number of elements in a single list value.
+pub const MAX_LIST_ELEMENTS: u64 = 65_536
+/// Longest unquoted identifier or number accepted by the parser.
+pub const MAX_WORD_BYTES: u64 = 1024
+
+/// Parse failure: 1-based `line` and the message without the `line N:` prefix.
+@derive(Eq, Show)
+pub struct ConfigError {
+    pub line: u64,
+    pub message: str,
+}
+
+/// A parsed config value.
+@derive(Eq, Show)
+pub enum Value {
+    String(str),
+    Int(u32),
+    Bool(bool),
+    Reference(str, u32),
+    List(Vec<(Option<str>, Value)>),
+}
+
+/// The string payload of `Value.String`, or `None` for any other value.
+pub fn Value.string(v: Value) -> Option<view str> {
+    match v {
+        .String(s) => Option.Some(s),
+        _ => Option.None,
+    }
+}
+
+/// Fields of a list value as `(name, value)` pairs; unnamed entries have
+/// `None`. Non-list values yield an empty vector.
+pub fn Value.members(v: Value) -> Vec<(Option<str>, Value)> {
+    match v {
+        .List(fields) => fields.clone(),
+        _ => Vec.new(),
+    }
+}
+
+/// The value of the named field of a list value.
+pub fn Value.field(v: Value, key: str) -> Option<Value> {
+    match v {
+        .List(fields) => {
+            for (name, value) in fields {
+                if name is .Some(n) && n == key {
+                    return Option.Some(value.clone())
+                }
+            }
+            Option.None
+        }
+        _ => Option.None,
+    }
+}
+
+/// True when this is a list value whose named field is the boolean `true`.
+pub fn Value.flag(v: Value, key: str) -> bool {
+    match v.field(key) {
+        .Some(x) => x is .Bool(true),
+        .None => false,
+    }
+}
+
+/// A parsed config: `version`, assignments and a lookup index.
+pub struct Config {
+    pub version: Option<u32>,
+    priv assignments: Vec<(str, u32, Value)>,
+    priv values: u64,
+    priv index: Map<u32, Map<str, u64>>,
+}
+
+/// Parse `src` with the default `MAX_VALUES` value/node budget.
+pub fn Config.parse(src: str) -> Config fails { ConfigError } {
+    Config.parse_with_limit(src, MAX_VALUES)?
+}
+
+/// Parse with a smaller total value/node budget, for contexts such as theme
+/// auto-loading that have tighter aggregate limits.
+pub fn Config.parse_with_limit(_src: str, _max_values: u64) -> Config fails { ConfigError } {
+    fail ConfigError { line: 0, message: "not implemented" }
+}
+
+/// Number of parsed values/nodes, for aggregate budgets.
+pub fn Config.value_count(c: Config) -> u64 {
+    c.values
+}
+
+/// Number of top-level assignments.
+pub fn Config.len(c: Config) -> u64 {
+    c.assignments.len()
+}
+
+pub fn Config.is_empty(c: Config) -> bool {
+    c.assignments.len() == 0
+}
+
+/// All top-level assignments in file order: `(key, index, value)`.
+pub fn Config.iter(c: Config) -> [(str, u32, Value)] from { c } {
+    c.assignments.view_of()
+}
+
+/// Resolve `key` at index 0, following references up to `MAX_REF_HOPS`.
+pub fn Config.get(c: Config, _key: str) -> Option<view Value> from { c } {
+    Option.None
+}
+
+/// String value of `key` after reference resolution.
+pub fn Config.string(c: Config, _key: str) -> Option<view str> from { c } {
+    Option.None
+}
+
+/// Integer value of `key` after reference resolution.
+pub fn Config.number(c: Config, _key: str) -> Option<u32> {
+    Option.None
+}
+
+/// Theme color at `slot`: a scalar, named reference or cycling palette.
+pub fn Config.color(c: Config, _key: str, _slot: u64) -> Option<u32> {
+    Option.None
+}
+
+/// Boolean value of `key`, or `default` when missing or not a bool.
+pub fn Config.flag(c: Config, _key: str, default: bool) -> bool {
+    default
+}

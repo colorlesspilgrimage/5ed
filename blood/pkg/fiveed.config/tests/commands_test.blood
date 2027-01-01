@@ -1,0 +1,14 @@
+namespace fiveed.config.commands
+
+test "generated command table is populated and contains save" {
+    assert COMMANDS.len() > 0
+    let found = false
+    for entry in COMMANDS {
+        assert entry.name.len() > 0
+        assert entry.description.len() > 0
+        if entry.name == "save" && entry.id == Command.Save {
+            found = true
+        }
+    }
+    assert found
+}

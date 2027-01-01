@@ -1,0 +1,38 @@
+//! Config and bindings file discovery and loading.
+namespace fiveed.config.paths
+
+/// A path search, read or parse failure from `Paths.load`.
+@derive(Eq, Show)
+pub struct LoadError {
+    /// The file path, or the requested name when no file was found.
+    pub path: str,
+    /// The failure detail without the path prefix.
+    pub message: str,
+}
+
+/// Directories searched for config and bindings files, in lookup order.
+pub struct Paths {
+    pub dirs: Vec<str>,
+}
+
+/// The user config directory: `user` when given, else
+/// `$XDG_CONFIG_HOME/5ed` (absolute only) or `$HOME/.config/5ed`.
+pub fn Paths.user_directory(_user: Option<str>) -> Option<str> needs { std.sys.Env } {
+    Option.None
+}
+
+/// Search order: user config dir, `$XDG_DATA_HOME/5ed` (or
+/// `$HOME/.local/share/5ed`), then `shipped`.
+pub fn Paths.discover(_user: Option<str>, _shipped: str) -> Paths needs { std.sys.Env } {
+    Paths { dirs: Vec.new<str>() }
+}
+
+/// First existing regular file named `name` in the search directories.
+pub fn Paths.find(_p: Paths, _name: str) -> Option<str> needs { std.sys.Fs } {
+    Option.None
+}
+
+/// Read and parse `name` from the first directory that holds it.
+pub fn Paths.load(_p: Paths, name: str) -> fiveed.config.parse.Config needs { std.sys.Fs } fails { LoadError } {
+    fail LoadError { path: name.clone(), message: "not implemented" }
+}
