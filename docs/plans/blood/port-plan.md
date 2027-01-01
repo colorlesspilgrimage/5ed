@@ -18,6 +18,7 @@ Status: active. Follows `docs/plans/blood/architecture.md` (C1),
 | Port testing | Re-express each crate's Rust tests as Blood tests phase by phase — they are the spec. |
 | F9 (View vs Anchor) | One position mechanism in the Blood design: `AnchorId` slot table in the buffer; `View` is plain cursor offsets, no second tracker. |
 | Toolchain | Pin Blood `0.0.30` in `blood/workspace.blood`; `blood update` bumps are deliberate, not automatic. |
+| M2 highlighter | Port the Rust `Lexer`/`Kind` faithfully (no `pkg/syntax` dependency; golden corpus stays the spec). Provisional: the decision card could not be delivered, so the default stated on the card was taken — revisit before M6 if `pkg/syntax` is preferred. |
 
 ## Layout
 
