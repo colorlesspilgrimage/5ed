@@ -1,5 +1,60 @@
 namespace fiveed.core.file
 
+priv fn same_bytes(got: Vec<u8>, want: [u8]) -> bool {
+    std.bytes.cmp(got, want) is .Equal
+}
+
+priv fn leftovers(dir: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<str> = Vec.new()
+    let entries: Vec<std.sys.DirEntry> = std.sys.Fs.list(dir)?
+    for e in entries {
+        if e.name.starts_with(".5ed-save.") {
+            out.push(e.name.clone())
+        }
+    }
+    out
+}
+
+priv fn insert(mut d: Document, at: u64, text: [u8]) needs { std.test.Asserts } fails { fiveed.core.buffer.EditError } {
+    if !buffer_ready() {
+        std.test.skip("fiveed.core.buffer edit/reload is still the M0.0 stub")
+        return
+    }
+    let edits: [fiveed.core.buffer.Edit; 1] = [
+        fiveed.core.buffer.Edit.insert(at, text.to_vec()),
+    ]
+    let views: [fiveed.core.buffer.View; 0] = []
+    d.buffer.edit(edits, mut views)?
+}
+
+priv fn delete(mut d: Document, lo: u64, hi: u64) fails { fiveed.core.buffer.EditError } {
+    let edits: [fiveed.core.buffer.Edit; 1] = [
+        fiveed.core.buffer.Edit.delete(lo, hi),
+    ]
+    let views: [fiveed.core.buffer.View; 0] = []
+    d.buffer.edit(edits, mut views)?
+}
+
+priv fn buffer_ready() -> bool {
+    let b = fiveed.core.buffer.Buffer.new(Vec.new())
+    let edits: [fiveed.core.buffer.Edit; 1] = [
+        fiveed.core.buffer.Edit.insert(0, b"x".to_vec()),
+    ]
+    let views: [fiveed.core.buffer.View; 0] = []
+    let r: Result<(), fiveed.core.buffer.EditError> = try b.edit(edits, mut views)
+    let edited: bool = match r {
+        .Ok(_) => true,
+        .Err(_) => false,
+    }
+    if !edited {
+        return false
+    }
+    let c = fiveed.core.buffer.Buffer.new(Vec.new())
+    let cviews: [fiveed.core.buffer.View; 0] = []
+    let reloaded = c.reload(b"x", false, mut cviews)
+    reloaded && same_bytes(fiveed.core.buffer.Buffer.bytes(c), b"x")
+}
+
 test "a scratch document keeps its id" {
     let d = Document.scratch(7)
     assert Document.id(d) == 7
@@ -10,5 +65,382 @@ test "fs wiring: read_disk refuses a missing file under MemFs" {
     provide { std.sys.MemFs } {
         let r = try read_disk("/missing")
         assert r.is_err()
+    }
+}
+
+test "save_new rename and delete move the document path" {
+    provide { std.sys.MemFs } {
+        let d = Document.scratch(1)
+        d.save_new("/new")?
+        match Document.path(d) {
+            .Some(p) => assert p == "/new",
+            .None => assert false,
+        }
+        assert std.sys.Fs.exists("/new")?
+        assert std.sys.Fs.stat("/new")?.len == 0
+        // save_new refuses to clobber an existing file.
+        std.sys.Fs.write("/exists", b"old")?
+        let s = Document.scratch(2)
+        assert (try s.save_new("/exists")).is_err()
+        assert same_bytes(std.sys.Fs.read("/exists")?, b"old")
+        // save_new into a missing directory is an error and leaves no temp.
+        assert (try s.save_new("/missing/file")).is_err()
+
+        std.sys.Fs.write("/a", b"abc")?
+        let e = Document.open(3, "/a")?
+        e.rename("/b")?
+        assert !(std.sys.Fs.exists("/a")?)
+        assert same_bytes(std.sys.Fs.read("/b")?, b"abc")
+        match Document.path(e) {
+            .Some(p) => assert p == "/b",
+            .None => assert false,
+        }
+        // rename refuses to clobber an existing target.
+        std.sys.Fs.write("/c", b"c")?
+        assert (try e.rename("/c")).is_err()
+        assert same_bytes(std.sys.Fs.read("/b")?, b"abc")
+        assert same_bytes(std.sys.Fs.read("/c")?, b"c")
+        e.delete()?
+        assert !(std.sys.Fs.exists("/b")?)
+        assert Document.path(e).is_none()
+        assert leftovers("/")?.len() == 0
+    }
+}
+
+test "open of a missing path starts empty" {
+    provide { std.sys.MemFs } {
+        let d = Document.open(1, "/missing")?
+        assert Document.path(d) is .Some("/missing")
+        assert fiveed.core.buffer.Buffer.len(d.buffer) == 0
+        assert !d.buffer.is_dirty()
+    }
+}
+
+test "save replaces the inode and leaves no temporary files" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write("/f.c", b"old")?
+        let before = std.sys.Fs.stat("/f.c")?.inode
+        let d = Document.open(1, "/f.c")?
+        insert(mut d, 3, b" new")?
+        d.save()?
+        assert same_bytes(std.sys.Fs.read("/f.c")?, b"old new")
+        assert std.sys.Fs.stat("/f.c")?.inode != before
+        assert leftovers("/")?.len() == 0
+        // Saving a clean buffer does not touch the file.
+        let stamp = std.sys.Fs.stat("/f.c")?.inode
+        d.save()?
+        assert std.sys.Fs.stat("/f.c")?.inode == stamp
+    }
+}
+
+test "failed saves keep the original and clean up" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write("/f", b"original")?
+        let d = Document.open(1, "/f")?
+        insert(mut d, 0, b"mine ")?
+        // Changed on disk: refuse.
+        std.sys.Fs.write("/f", b"theirs")?
+        assert (try d.save()).is_err()
+        assert same_bytes(std.sys.Fs.read("/f")?, b"theirs")
+        assert d.buffer.is_dirty()
+        // Replaced by a directory: refuse without touching it.
+        std.sys.Fs.remove("/f")?
+        std.sys.Fs.create_dir("/f")?
+        assert (try d.save()).is_err()
+        assert std.sys.Fs.stat("/f")?.kind is .Dir
+        std.sys.Fs.remove("/f")?
+        // Parent directory gone: an error, not a crash, and edits stay.
+        std.sys.Fs.create_dir("/sub")?
+        std.sys.Fs.write("/sub/g", b"x")?
+        let e = Document.open(2, "/sub/g")?
+        insert(mut e, 0, b"y")?
+        std.sys.Fs.remove_tree("/sub")?
+        assert (try e.save()).is_err()
+        assert e.buffer.is_dirty()
+        assert same_bytes(e.buffer.bytes(), b"yx")
+        assert leftovers("/")?.len() == 0
+    }
+}
+
+test "links are kept and never followed destructively" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write("/real", b"abc")?
+        std.sys.Fs.symlink("real", "/link")?
+        let d = Document.open(1, "/link")?
+        insert(mut d, 3, b"d")?
+        d.save()?
+        assert std.sys.Fs.stat("/link")?.kind is .Symlink
+        assert same_bytes(std.sys.Fs.read("/real")?, b"abcd")
+        // Rename and delete act on the directory entry, which is a link here.
+        assert (try d.rename("/moved")).is_err()
+        assert (try d.delete()).is_err()
+        assert std.sys.Fs.stat("/real")?.kind is .File
+        assert std.sys.Fs.stat("/link")?.kind is .Symlink
+        // A dangling link is not silently replaced by a regular file.
+        std.sys.Fs.symlink("nowhere/file", "/dangling")?
+        assert (try Document.open(2, "/dangling")).is_err()
+        assert leftovers("/")?.len() == 0
+    }
+}
+
+test "directories and links to directories are refused" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.create_dir("/dir")?
+        assert (try Document.open(1, "/dir")).is_err()
+        assert Stamp.read("/dir") is .None
+        std.sys.Fs.symlink("/dir", "/dirlink")?
+        assert (try Document.open(2, "/dirlink")).is_err()
+        // A file replaced by a directory is refused on save and force reload.
+        std.sys.Fs.write("/real", b"x")?
+        let d = Document.open(3, "/real")?
+        insert(mut d, 0, b"y")?
+        std.sys.Fs.remove("/real")?
+        std.sys.Fs.create_dir("/real")?
+        let views: [fiveed.core.buffer.View; 0] = []
+        assert (try d.save()).is_err()
+        assert (try d.reload(true, mut views)).is_err()
+        assert same_bytes(d.buffer.bytes(), b"yx")
+    }
+}
+
+test "reload follows truncation replacement deletion and binary data" {
+    if !buffer_ready() {
+        std.test.skip("fiveed.core.buffer edit/reload is still the M0.0 stub")
+        return
+    }
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write("/f", b"line one\nline two\n")?
+        let d = Document.open(1, "/f")?
+        let views: [fiveed.core.buffer.View; 1] = [
+            fiveed.core.buffer.View { cursor: 14, mark: Option.Some(18) },
+        ]
+        // Truncated in place.
+        let fd = std.sys.Fs.open("/f", std.sys.OpenHow.WriteOnly)?
+        defer std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.truncate(fd, 4)?
+        assert d.reload(false, mut views)?
+        assert same_bytes(d.buffer.bytes(), b"line")
+        assert views[0].cursor <= 4
+        assert (views[0].mark ?? 999u64) <= 4
+        // Replaced by a new inode with binary content.
+        std.sys.Fs.write("/t", b"\0\xff\r\x80")?
+        std.sys.Fs.rename("/t", "/f")?
+        assert d.reload(false, mut views)?
+        assert same_bytes(d.buffer.bytes(), b"\0\xff\r\x80")
+        // Deleted: the buffer stays, then follows the file when it returns.
+        std.sys.Fs.remove("/f")?
+        assert (try d.reload(false, mut views)).is_err()
+        assert same_bytes(d.buffer.bytes(), b"\0\xff\r\x80")
+        std.sys.Fs.write("/f", b"back")?
+        assert d.reload(false, mut views)?
+        assert same_bytes(d.buffer.bytes(), b"back")
+        // Each reload is one undoable step and the buffer counts as clean.
+        assert !d.buffer.is_dirty()
+        assert d.buffer.undo(mut views)
+        assert same_bytes(d.buffer.bytes(), b"\0\xff\r\x80")
+    }
+}
+
+priv fn round_trip_sample(path: str, sample: Vec<u8>) needs { std.sys.Fs, std.test.Asserts } fails { std.sys.IoError, fiveed.core.buffer.EditError } {
+    std.sys.Fs.write(path, sample)?
+    let d = Document.open(1, path)?
+    // An edit pair that leaves the same bytes makes the buffer dirty, so the
+    // identical bytes are written through a real save.
+    insert(mut d, 0, b"!")?
+    delete(mut d, 0, 1)?
+    d.save()?
+    assert same_bytes(std.sys.Fs.read(path)?, sample)
+    let again = Document.open(2, path)?
+    assert same_bytes(again.buffer.bytes(), sample)
+    let views: [fiveed.core.buffer.View; 0] = []
+    assert !(again.reload(false, mut views)?)
+}
+
+test "line endings and raw bytes round trip byte exact" {
+    provide { std.sys.MemFs } {
+        let s0: Vec<u8> = b"a\r\nb\r\nc"
+        round_trip_sample("/s0", s0)?
+        let s1: Vec<u8> = b"a\nb\n"
+        round_trip_sample("/s1", s1)?
+        let s2: Vec<u8> = b"mixed\r\nlf\nlone\rcr\r\n"
+        round_trip_sample("/s2", s2)?
+        let s3: Vec<u8> = b"\0\xff\xfe\xc3\x28 invalid utf8\r"
+        round_trip_sample("/s3", s3)?
+        let s4: Vec<u8> = b""
+        round_trip_sample("/s4", s4)?
+    }
+}
+
+test "large files save and reload exactly" {
+    provide { std.sys.MemFs } {
+        let data: Vec<u8> = Vec.with_capacity(24u64 << 20)
+        let x: u32 = 7u32
+        while data.len() < (24u64 << 20) {
+            x ^= x << 13u32
+            x ^= x >> 17u32
+            x ^= x << 5u32
+            if x % 61u32 == 0u32 {
+                data.push(10u8)
+            } else {
+                data.push(x.to_u8())
+            }
+        }
+        std.sys.Fs.write("/big", data)?
+        let d = Document.open(1, "/big")?
+        assert fiveed.core.buffer.Buffer.len(d.buffer) == data.len()
+        let mid: u64 = data.len() / 2u64
+        insert(mut d, mid, b"<inserted>")?
+        d.save()?
+        let got: Vec<u8> = std.sys.Fs.read("/big")?
+        assert got.len() == data.len() + 10u64
+        assert std.bytes.cmp(got[0..mid], data[0..mid]) is .Equal
+        assert same_bytes(got[mid..mid + 10u64].to_vec(), b"<inserted>")
+        assert std.bytes.cmp(got[mid + 10u64..], data[mid..]) is .Equal
+        assert leftovers("/")?.len() == 0
+    }
+}
+
+test "background read applies like reload" {
+    if !buffer_ready() {
+        std.test.skip("fiveed.core.buffer edit/reload is still the M0.0 stub")
+        return
+    }
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write("/f", b"one\ntwo\n")?
+        let d = Document.open(1, "/f")?
+        assert !(d.needs_reload()?)
+        let views: [fiveed.core.buffer.View; 1] = [
+            fiveed.core.buffer.View { cursor: 4, mark: Option.None },
+        ]
+        std.sys.Fs.write("/f", b"one\nTWO\nthree\n")?
+        assert d.needs_reload()?
+        let read = read_disk("/f")?
+        let (applied, data) = d.apply_read(read, mut views)
+        assert applied
+        assert same_bytes(data, b"one\nTWO\nthree\n")
+        assert same_bytes(d.buffer.bytes(), b"one\nTWO\nthree\n")
+        assert !d.buffer.is_dirty()
+        assert !(d.needs_reload()?)
+        // A stale read of an already applied state changes nothing.
+        let again = read_disk("/f")?
+        let (stale, _) = d.apply_read(again, mut views)
+        assert !stale
+        // Missing files are an error, as for reload.
+        std.sys.Fs.remove("/f")?
+        assert d.needs_reload()?
+        assert (try read_disk("/f")).is_err()
+        let scratch = Document.scratch(2)
+        assert !(scratch.needs_reload()?)
+        assert d.buffer.undo(mut views)
+        assert same_bytes(d.buffer.bytes(), b"one\ntwo\n")
+    }
+}
+
+test "background read is discarded after edits or rename" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write("/f", b"abc")?
+        let d = Document.open(1, "/f")?
+        std.sys.Fs.write("/f", b"abcdef")?
+        let read = read_disk("/f")?
+        insert(mut d, 0, b"x")?
+        assert !(d.needs_reload()?)
+        let views: [fiveed.core.buffer.View; 0] = []
+        let (applied, data) = d.apply_read(read, mut views)
+        assert !applied
+        assert same_bytes(data, b"abcdef")
+        assert same_bytes(d.buffer.bytes(), b"xabc")
+        // The newer disk state stays detectable once the edit is saved over it.
+        assert (try d.save()).is_err()
+
+        std.sys.Fs.write("/f", b"abc")?
+        let d2 = Document.open(2, "/f")?
+        std.sys.Fs.write("/f", b"changed")?
+        let read2 = read_disk("/f")?
+        // Another file with its own state never takes the read.
+        std.sys.Fs.write("/g", b"other")?
+        let dg = Document.open(3, "/g")?
+        let (applied2, _) = dg.apply_read(read2, mut views)
+        assert !applied2
+        assert same_bytes(dg.buffer.bytes(), b"other")
+        // Renamed while the read was in flight.
+        let read3 = read_disk("/f")?
+        assert d2.reload(true, mut views)?
+        d2.rename("/h")?
+        std.sys.Fs.write("/h", b"newer")?
+        let (applied3, _) = d2.apply_read(read3, mut views)
+        assert !applied3
+        assert same_bytes(d2.buffer.bytes(), b"changed")
+        assert d2.needs_reload()?
+    }
+}
+
+test "MAX_FILE_BYTES cap is 256 MiB and small files open and reload" {
+    assert MAX_FILE_BYTES == 268_435_456u64
+    if !buffer_ready() {
+        std.test.skip("fiveed.core.buffer edit/reload is still the M0.0 stub")
+        return
+    }
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write("/small", b"ok")?
+        let d = Document.open(1, "/small")?
+        assert same_bytes(d.buffer.bytes(), b"ok")
+        std.sys.Fs.write("/small", b"ok again")?
+        let views: [fiveed.core.buffer.View; 0] = []
+        assert d.reload(true, mut views)?
+        assert same_bytes(d.buffer.bytes(), b"ok again")
+    }
+}
+
+test "sync reload uses the same policy as background reads" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write("/f", b"one")?
+        let d = Document.open(1, "/f")?
+        let views: [fiveed.core.buffer.View; 0] = []
+        // Clean and unchanged: neither path reloads, force always does.
+        assert !(d.needs_reload()?)
+        assert !(d.reload(false, mut views)?)
+        assert d.reload(true, mut views)?
+        assert !(d.needs_reload()?)
+        // Dirty buffers ignore unforced reloads and background reads.
+        insert(mut d, 0, b"x")?
+        std.sys.Fs.write("/f", b"two")?
+        assert !(d.needs_reload()?)
+        assert !(d.reload(false, mut views)?)
+        let read = read_disk("/f")?
+        let (applied, data) = d.apply_read(read, mut views)
+        assert !applied
+        assert same_bytes(data, b"two")
+        // A dirty buffer does not even stat the file on an unforced reload.
+        std.sys.Fs.write("/g", b"abc")?
+        let dirty = Document.open(2, "/g")?
+        insert(mut dirty, 0, b"x")?
+        std.sys.Fs.remove("/g")?
+        assert !(dirty.needs_reload()?)
+        assert !(dirty.reload(false, mut views)?)
+        // Force reload applies and clears the dirty state; missing files then
+        // make the clean buffer stale and an unforced sync reload an error.
+        assert d.reload(true, mut views)?
+        assert same_bytes(d.buffer.bytes(), b"two")
+        assert !d.buffer.is_dirty()
+        std.sys.Fs.remove("/f")?
+        assert d.needs_reload()?
+        assert (try d.reload(false, mut views)).is_err()
+    }
+}
+
+test "reads accept the first edits at start middle and end" {
+    provide { std.sys.MemFs } {
+        let data: Vec<u8> = Vec.filled(100_000u64, 97u8)
+        std.sys.Fs.write("/f", data)?
+        let d = Document.open(1, "/f")?
+        assert fiveed.core.buffer.Buffer.len(d.buffer) == 100_000u64
+        insert(mut d, 0, b"x")?
+        insert(mut d, 500, b"x")?
+        insert(mut d, 99_000, b"x")?
+        assert fiveed.core.buffer.Buffer.len(d.buffer) == 100_003u64
+        let bytes = d.buffer.bytes()
+        assert bytes[0] == 120u8
+        assert bytes[500] == 120u8
+        assert bytes[99_000] == 120u8
     }
 }
