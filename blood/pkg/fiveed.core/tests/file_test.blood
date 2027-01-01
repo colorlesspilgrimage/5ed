@@ -16,10 +16,6 @@ priv fn leftovers(dir: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoE
 }
 
 priv fn insert(mut d: Document, at: u64, text: [u8]) needs { std.test.Asserts } fails { fiveed.core.buffer.EditError } {
-    if !buffer_ready() {
-        std.test.skip("fiveed.core.buffer edit/reload is still the M0.0 stub")
-        return
-    }
     let edits: [fiveed.core.buffer.Edit; 1] = [
         fiveed.core.buffer.Edit.insert(at, text.to_vec()),
     ]
@@ -33,26 +29,6 @@ priv fn delete(mut d: Document, lo: u64, hi: u64) fails { fiveed.core.buffer.Edi
     ]
     let views: [fiveed.core.buffer.View; 0] = []
     d.buffer.edit(edits, mut views)?
-}
-
-priv fn buffer_ready() -> bool {
-    let b = fiveed.core.buffer.Buffer.new(Vec.new())
-    let edits: [fiveed.core.buffer.Edit; 1] = [
-        fiveed.core.buffer.Edit.insert(0, b"x".to_vec()),
-    ]
-    let views: [fiveed.core.buffer.View; 0] = []
-    let r: Result<(), fiveed.core.buffer.EditError> = try b.edit(edits, mut views)
-    let edited: bool = match r {
-        .Ok(_) => true,
-        .Err(_) => false,
-    }
-    if !edited {
-        return false
-    }
-    let c = fiveed.core.buffer.Buffer.new(Vec.new())
-    let cviews: [fiveed.core.buffer.View; 0] = []
-    let reloaded = c.reload(b"x", false, mut cviews)
-    reloaded && same_bytes(fiveed.core.buffer.Buffer.bytes(c), b"x")
 }
 
 test "a scratch document keeps its id" {
@@ -204,10 +180,6 @@ test "directories and links to directories are refused" {
 }
 
 test "reload follows truncation replacement deletion and binary data" {
-    if !buffer_ready() {
-        std.test.skip("fiveed.core.buffer edit/reload is still the M0.0 stub")
-        return
-    }
     provide { std.sys.MemFs } {
         std.sys.Fs.write("/f", b"line one\nline two\n")?
         let d = Document.open(1, "/f")?
@@ -301,10 +273,6 @@ test "large files save and reload exactly" {
 }
 
 test "background read applies like reload" {
-    if !buffer_ready() {
-        std.test.skip("fiveed.core.buffer edit/reload is still the M0.0 stub")
-        return
-    }
     provide { std.sys.MemFs } {
         std.sys.Fs.write("/f", b"one\ntwo\n")?
         let d = Document.open(1, "/f")?
@@ -376,10 +344,6 @@ test "background read is discarded after edits or rename" {
 
 test "MAX_FILE_BYTES cap is 256 MiB and small files open and reload" {
     assert MAX_FILE_BYTES == 268_435_456u64
-    if !buffer_ready() {
-        std.test.skip("fiveed.core.buffer edit/reload is still the M0.0 stub")
-        return
-    }
     provide { std.sys.MemFs } {
         std.sys.Fs.write("/small", b"ok")?
         let d = Document.open(1, "/small")?
