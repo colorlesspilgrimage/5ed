@@ -1,6 +1,409 @@
 namespace fiveed.core.text
 
+priv fn row_text(data: [u8], row: Row) -> str {
+    std.text.from_utf8_lossy(data[row.skip..row.end])
+}
+
 test "non-ASCII bytes are word bytes and ASCII takes one byte" {
     assert is_word(200)
     assert char_len(b"a", 0) == 1
+}
+
+test "char_len reads valid UTF-8 sequence lengths" {
+    let two = std.bytes.of_str("é")
+    assert two.len() == 2
+    assert char_len(two, 0) == 2
+    assert char_len(two, 1) == 1
+    assert char_len(two, 2) == 1
+    let three = std.bytes.of_str("漢")
+    assert three.len() == 3
+    assert char_len(three, 0) == 3
+    let four = std.bytes.of_str("😀")
+    assert four.len() == 4
+    assert char_len(four, 0) == 4
+    assert char_len(b"a", 0) == 1
+    assert char_len(b"a", 1) == 1
+}
+
+test "char_len rejects invalid and truncated UTF-8" {
+    let invalid: Vec<u8> = [255u8, 128u8, 192u8, 193u8].to_vec()
+    assert char_len(invalid, 0) == 1
+    assert char_len(invalid, 1) == 1
+    assert char_len(invalid, 2) == 1
+    assert char_len(invalid, 3) == 1
+    let truncated2: Vec<u8> = [195u8].to_vec()
+    assert char_len(truncated2, 0) == 1
+    let bad_cont: Vec<u8> = [195u8, 97u8].to_vec()
+    assert char_len(bad_cont, 0) == 1
+    let truncated3: Vec<u8> = [230u8, 188u8].to_vec()
+    assert char_len(truncated3, 0) == 1
+    let truncated4: Vec<u8> = [240u8, 159u8].to_vec()
+    assert char_len(truncated4, 0) == 1
+    let surrogate: Vec<u8> = [237u8, 160u8, 128u8].to_vec()
+    assert char_len(surrogate, 0) == 1
+    let overlong3: Vec<u8> = [224u8, 128u8, 128u8].to_vec()
+    assert char_len(overlong3, 0) == 1
+    let valid3: Vec<u8> = [224u8, 160u8, 128u8].to_vec()
+    assert char_len(valid3, 0) == 3
+    let too_high: Vec<u8> = [244u8, 144u8, 128u8, 128u8].to_vec()
+    assert char_len(too_high, 0) == 1
+    let valid4: Vec<u8> = [240u8, 144u8, 128u8, 128u8].to_vec()
+    assert char_len(valid4, 0) == 4
+}
+
+test "is_char_boundary finds UTF-8 character starts" {
+    let data = std.bytes.of_str("aé")
+    assert data.len() == 3
+    assert is_char_boundary(data, 0)
+    assert is_char_boundary(data, 1)
+    assert !is_char_boundary(data, 2)
+    assert is_char_boundary(data, 3)
+    assert is_char_boundary(data, 4)
+    let ascii = b"abc"
+    assert is_char_boundary(ascii, 0)
+    assert is_char_boundary(ascii, 3)
+    assert is_char_boundary(ascii, 9)
+}
+
+test "next_boundary steps UTF-8 characters and CRLF as one unit" {
+    let data = std.bytes.of_str("aé")
+    assert next_boundary(data, 0) == 1
+    assert next_boundary(data, 1) == 3
+    assert next_boundary(data, 3) == 3
+    assert next_boundary(data, 99) == 3
+    let crlf = b"a\r\nb"
+    assert crlf.len() == 4
+    assert next_boundary(crlf, 0) == 1
+    assert next_boundary(crlf, 1) == 3
+    assert next_boundary(crlf, 2) == 3
+    assert next_boundary(crlf, 3) == 4
+    assert next_boundary(crlf, 4) == 4
+    let cr = b"\r"
+    assert next_boundary(cr, 0) == 1
+    let crcrlf = b"\r\r\n"
+    assert next_boundary(crcrlf, 0) == 1
+    assert next_boundary(crcrlf, 1) == 3
+    let invalid: Vec<u8> = [255u8, 97u8].to_vec()
+    assert next_boundary(invalid, 0) == 1
+    assert next_boundary(invalid, 1) == 2
+    assert next_boundary(invalid, 2) == 2
+}
+
+test "prev_boundary steps back over UTF-8 characters and CRLF" {
+    let data = std.bytes.of_str("aé")
+    assert prev_boundary(data, 3) == 1
+    assert prev_boundary(data, 1) == 0
+    assert prev_boundary(data, 0) == 0
+    assert prev_boundary(data, 2) == 2
+    assert prev_boundary(data, 99) == 1
+    let crlf = b"a\r\nb"
+    assert prev_boundary(crlf, 4) == 3
+    assert prev_boundary(crlf, 3) == 1
+    assert prev_boundary(crlf, 2) == 2
+    assert prev_boundary(crlf, 1) == 0
+    let e = std.bytes.of_str("è")
+    assert prev_boundary(e, 1) == 1
+    assert next_boundary(e, 1) <= e.len()
+    assert !is_char_boundary(e, 1)
+}
+
+test "is_word accepts identifiers and non-ASCII bytes" {
+    assert is_word(48)
+    assert is_word(57)
+    assert !is_word(47)
+    assert !is_word(58)
+    assert is_word(65)
+    assert is_word(90)
+    assert !is_word(64)
+    assert !is_word(91)
+    assert is_word(97)
+    assert is_word(122)
+    assert !is_word(96)
+    assert !is_word(123)
+    assert is_word(95)
+    assert is_word(128)
+    assert is_word(255)
+    assert !is_word(32)
+    assert !is_word(10)
+    assert !is_word(45)
+}
+
+test "word_start and word_end span the identifier run" {
+    let data = b"foo_bar baz123"
+    assert data.len() == 14
+    assert word_start(data, 3) == 0
+    assert word_end(data, 3) == 7
+    assert word_start(data, 0) == 0
+    assert word_end(data, 0) == 7
+    assert word_start(data, 7) == 0
+    assert word_end(data, 7) == 7
+    assert word_start(data, 8) == 8
+    assert word_end(data, 8) == 14
+    assert word_start(data, 14) == 8
+    assert word_end(data, 14) == 14
+    assert word_start(data, 99) == 8
+    assert word_end(data, 99) == 14
+    assert word_start(b"", 0) == 0
+    assert word_end(b"", 0) == 0
+    let unicode = std.bytes.of_str("é x")
+    assert unicode.len() == 4
+    assert word_start(unicode, 1) == 0
+    assert word_end(unicode, 0) == 2
+    assert word_start(unicode, 3) == 3
+    assert word_end(unicode, 3) == 4
+}
+
+test "width measures display cells with std.text.str_width" {
+    assert width("") == 0
+    assert width("hello") == 5
+    assert width("漢字") == 4
+    assert width("👍") == 2
+    assert width("e\u{301}") == 1
+    assert width("\t") == 0
+    let family = "👨\u{200d}👩\u{200d}👧\u{200d}👦"
+    assert width(family) == 2
+}
+
+test "byte_width measures one character and invalid bytes take one cell" {
+    let data = std.bytes.of_str("aé漢😀")
+    assert data.len() == 10
+    assert byte_width(data, 0) == 1
+    assert byte_width(data, 1) == 1
+    assert byte_width(data, 3) == 2
+    assert byte_width(data, 6) == 2
+    assert byte_width(data, 10) == 1
+    let invalid: Vec<u8> = [255u8, 128u8].to_vec()
+    assert byte_width(invalid, 0) == 1
+    assert byte_width(invalid, 1) == 1
+    let truncated: Vec<u8> = [195u8].to_vec()
+    assert byte_width(truncated, 0) == 1
+    assert byte_width(b"\t", 0) == 0
+}
+
+test "width_of sums display cells over a byte range" {
+    let data = std.bytes.of_str("aé漢😀")
+    assert width_of(data, 0, 10) == 6
+    assert width_of(data, 0, 1) == 1
+    assert width_of(data, 1, 3) == 1
+    assert width_of(data, 3, 6) == 2
+    assert width_of(data, 6, 10) == 2
+    assert width_of(data, 2, 2) == 0
+    assert width_of(data, 0, 0) == 0
+    let invalid: Vec<u8> = [255u8, 254u8].to_vec()
+    assert width_of(invalid, 0, 2) == 2
+    let comb = std.bytes.of_str("e\u{301}")
+    assert width_of(comb, 0, comb.len()) == 1
+    let family = "👨\u{200d}👩\u{200d}👧\u{200d}👦"
+    let fam = std.bytes.of_str(family)
+    assert width_of(fam, 0, fam.len()) == width(family)
+    let cjk = std.bytes.of_str("漢")
+    assert width_of(cjk, 0, 1) == 1
+    assert width_of(cjk, 0, 2) == 1
+}
+
+test "column counts cells with tab stops" {
+    let abc = b"abc"
+    assert column(abc, 0, 0, 4) == 0
+    assert column(abc, 0, 3, 4) == 3
+    assert column(abc, 0, 99, 4) == 3
+    let tabs = b"a\tb"
+    assert column(tabs, 0, 1, 4) == 1
+    assert column(tabs, 0, 2, 4) == 4
+    assert column(tabs, 0, 3, 4) == 5
+    assert column(tabs, 0, 2, 8) == 8
+    assert column(tabs, 0, 3, 8) == 9
+    let lead = b"\tb"
+    assert column(lead, 0, 1, 4) == 4
+    assert column(lead, 0, 2, 4) == 5
+    let uni = std.bytes.of_str("aé漢")
+    assert uni.len() == 6
+    assert column(uni, 0, 1, 4) == 1
+    assert column(uni, 0, 3, 4) == 2
+    assert column(uni, 0, 6, 4) == 4
+    let mixed = std.bytes.of_str("é\tb")
+    assert mixed.len() == 4
+    assert column(mixed, 0, 2, 4) == 1
+    assert column(mixed, 0, 3, 4) == 4
+    assert column(mixed, 0, 4, 4) == 5
+    let lines = b"one\ntwo"
+    assert column(lines, 4, 4, 4) == 0
+    assert column(lines, 4, 7, 4) == 3
+    assert column(lines, 4, 2, 4) == 0
+}
+
+test "unwrapped lines are single rows" {
+    let data = b"one two three\nfour"
+    let rows = Vec.new<Row>()
+    let n = wrap_line(data, 0, 13, 40, 4, mut rows)
+    assert n == 1
+    assert rows.len() == 1
+    assert rows[0].start == 0
+    assert rows[0].skip == 0
+    assert rows[0].end == 13
+    assert rows[0].indent == 0
+    assert !rows[0].wrapped
+    assert row_text(data, rows[0]) == "one two three"
+    let rows2 = Vec.new<Row>()
+    let n2 = wrap_line(data, 14, 18, 40, 4, mut rows2)
+    assert n2 == 1
+    assert row_text(data, rows2[0]) == "four"
+    assert column(data, 14, 16, 4) == 2
+}
+
+test "wrapping breaks at word boundaries" {
+    let data = b"alpha beta gamma delta"
+    let rows = Vec.new<Row>()
+    let n = wrap_line(data, 0, 22, 12, 4, mut rows)
+    assert n == 2
+    assert rows.len() == 2
+    assert rows[0].start == 0
+    assert rows[0].skip == 0
+    assert rows[0].end == 11
+    assert rows[0].indent == 0
+    assert rows[0].wrapped
+    assert row_text(data, rows[0]) == "alpha beta "
+    assert rows[1].start == 11
+    assert rows[1].skip == 11
+    assert rows[1].end == 22
+    assert rows[1].indent == 0
+    assert !rows[1].wrapped
+    assert row_text(data, rows[1]) == "gamma delta"
+    assert column(data, 0, 10, 4) == 10
+    assert column(data, 0, 11, 4) == 11
+}
+
+test "long words break inside the word" {
+    let data = b"abcdefghij"
+    let rows = Vec.new<Row>()
+    let n = wrap_line(data, 0, 10, 5, 4, mut rows)
+    assert n == 3
+    assert row_text(data, rows[0]) == "abcd"
+    assert row_text(data, rows[1]) == "efgh"
+    assert row_text(data, rows[2]) == "ij"
+    assert rows[0].wrapped && rows[1].wrapped && !rows[2].wrapped
+    assert rows[0].start == 0 && rows[0].end == 4
+    assert rows[1].start == 4 && rows[1].end == 8
+    assert rows[2].start == 8 && rows[2].end == 10
+}
+
+test "without tokens wrapping breaks at the last blank boundary" {
+    let data = b"call(first, second + third + fourth)"
+    let rows = Vec.new<Row>()
+    let n = wrap_line(data, 0, data.len(), 32, 4, mut rows)
+    assert n == 2
+    assert row_text(data, rows[0]) == "call(first, second + third + "
+    assert row_text(data, rows[1]) == "fourth)"
+}
+
+test "wrapping a long trivia-heavy line stays bounded" {
+    let line = std.text.concat(std.text.repeat("/**/ ", 13106), "/**/")
+    let data = std.bytes.of_str(line)
+    assert data.len() == 65534
+    let rows = Vec.new<Row>()
+    let n = wrap_line(data, 0, data.len(), 75, 4, mut rows)
+    assert n == rows.len()
+    assert n >= 800
+    assert rows[0].start == 0
+    assert rows[n - 1].end == data.len()
+    assert !rows[n - 1].wrapped
+}
+
+test "wrapping counts display cells of wide characters" {
+    let data = std.bytes.of_str("ééé éééé 中中中")
+    assert data.len() == 25
+    let rows = Vec.new<Row>()
+    let n = wrap_line(data, 0, 25, 5, 4, mut rows)
+    assert n == 5
+    assert row_text(data, rows[0]) == "ééé "
+    assert row_text(data, rows[1]) == "éééé"
+    assert row_text(data, rows[2]) == " "
+    assert row_text(data, rows[3]) == "中中"
+    assert row_text(data, rows[4]) == "中"
+    assert rows[0].wrapped && rows[1].wrapped && rows[2].wrapped && rows[3].wrapped && !rows[4].wrapped
+}
+
+test "wrapping expands tabs to the next tab stop" {
+    let data = b"a\tb"
+    let rows = Vec.new<Row>()
+    let n = wrap_line(data, 0, 3, 5, 4, mut rows)
+    assert n == 2
+    assert row_text(data, rows[0]) == "a\t"
+    assert row_text(data, rows[1]) == "b"
+    assert rows[0].wrapped
+}
+
+test "wrap_line leaves leading blanks in the first row and continues at column zero" {
+    let blank = b"    foo"
+    let rows = Vec.new<Row>()
+    let n = wrap_line(blank, 0, 7, 20, 4, mut rows)
+    assert n == 1
+    assert rows[0].skip == 0
+    assert rows[0].indent == 0
+    assert row_text(blank, rows[0]) == "    foo"
+    let data = b"aaaa bbbb cccc dddd"
+    let wrapped = Vec.new<Row>()
+    let m = wrap_line(data, 0, 19, 12, 4, mut wrapped)
+    assert m == 2
+    assert row_text(data, wrapped[0]) == "aaaa bbbb "
+    assert row_text(data, wrapped[1]) == "cccc dddd"
+    assert wrapped[1].indent == 0
+    assert wrapped[1].skip == wrapped[1].start
+}
+
+test "wrapped row count matches the reference split" {
+    let data = b"aaaa bbbb cccc"
+    let rows = Vec.new<Row>()
+    let n = wrap_line(data, 0, 14, 6, 4, mut rows)
+    assert n == 3
+    assert row_text(data, rows[0]) == "aaaa "
+    assert row_text(data, rows[1]) == "bbbb "
+    assert row_text(data, rows[2]) == "cccc"
+}
+
+test "wrap_line always emits at least one row" {
+    let empty: Vec<u8> = Vec.new()
+    let rows = Vec.new<Row>()
+    let n = wrap_line(empty, 0, 0, 10, 4, mut rows)
+    assert n == 1
+    assert rows.len() == 1
+    assert rows[0].start == 0 && rows[0].skip == 0 && rows[0].end == 0
+    assert rows[0].indent == 0 && !rows[0].wrapped
+    let data = b"abc"
+    let mid = Vec.new<Row>()
+    let m = wrap_line(data, 1, 1, 10, 4, mut mid)
+    assert m == 1
+    assert mid[0].start == 1 && mid[0].end == 1 && !mid[0].wrapped
+    let narrow = Vec.new<Row>()
+    let k = wrap_line(data, 0, 3, 0, 4, mut narrow)
+    assert k == 3
+    assert row_text(data, narrow[0]) == "a"
+    assert row_text(data, narrow[1]) == "b"
+    assert row_text(data, narrow[2]) == "c"
+}
+
+test "wrap_line appends to an existing row list and returns the rows added" {
+    let data = b"one two\nthree four"
+    let rows = Vec.new<Row>()
+    let first = wrap_line(data, 0, 7, 20, 4, mut rows)
+    let second = wrap_line(data, 8, 18, 20, 4, mut rows)
+    assert first == 1
+    assert second == 1
+    assert rows.len() == 2
+    assert row_text(data, rows[0]) == "one two"
+    assert row_text(data, rows[1]) == "three four"
+}
+
+test "wrap_line caps pathological rows and scan length" {
+    let line = std.text.repeat("x", 9000)
+    let data = std.bytes.of_str(line)
+    assert data.len() == 9000
+    let rows = Vec.new<Row>()
+    let n = wrap_line(data, 0, data.len(), 2, 4, mut rows)
+    assert n == 8193
+    assert rows.len() == 8193
+    assert rows[0].wrapped
+    assert rows[8191].wrapped
+    assert !rows[8192].wrapped
+    assert rows[8192].start == 8192
+    assert rows[8192].end == 9000
 }
