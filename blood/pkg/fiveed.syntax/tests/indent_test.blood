@@ -1,6 +1,85 @@
+//! Port of the `indent.rs` unit tests.
 namespace fiveed.syntax.indent
+
+/// Tokenize `src` with the lexer under test.
+priv fn lex(src: [u8]) -> Vec<fiveed.syntax.lex.Token> {
+    let out = Vec.new<fiveed.syntax.lex.Token>()
+    let lexer = fiveed.syntax.lex.Lexer.new(src)
+    let running = true
+    while running {
+        match fiveed.syntax.lex.Lexer.next(mut lexer) {
+            .Some(t) => out.push(t),
+            .None => break,
+        }
+    }
+    out
+}
+
+/// Compare the computed columns against the expected list.
+priv fn expect(got: Vec<u64>, want: Vec<u64>) {
+    assert got.len() == want.len()
+    let i: u64 = 0u64
+    while i < got.len() {
+        assert got[i] == want[i]
+        i = i + 1u64
+    }
+}
 
 test "indent_columns returns bounded columns" {
     let cols: Vec<u64> = indent_columns(b"", [], 4u64, 4u64)
     assert cols.len() <= 65_536u64
+}
+
+test "indentation columns follow braces parens and preprocessor lines" {
+    let src: [u8] = b"int f() {\nreturn 1;\n}\n"
+    let want = Vec.new<u64>()
+    want.push(0u64)
+    want.push(4u64)
+    want.push(0u64)
+    want.push(0u64)
+    expect(indent_columns(src, lex(src), 4u64, 4u64), want)
+
+    let src: [u8] = b"#define X \\\n  1\nint g(int a,\n      int b)\n{\n  return a;\n}\n"
+    let want = Vec.new<u64>()
+    want.push(0u64)
+    want.push(0u64)
+    want.push(0u64)
+    want.push(6u64)
+    want.push(0u64)
+    want.push(4u64)
+    want.push(0u64)
+    want.push(0u64)
+    expect(indent_columns(src, lex(src), 4u64, 4u64), want)
+}
+
+test "indentation is bounded for huge inputs" {
+    let lines = Vec.new<u8>()
+    let i: u64 = 0u64
+    while i < 1_000_000u64 {
+        lines.push(10u8)
+        i = i + 1u64
+    }
+    let out = indent_columns(lines, [], 4u64, 4u64)
+    assert out.len() <= 65_536u64
+    assert out.len() > 0u64
+    // A single long line is capped at the scan bound without panicking.
+    let long = Vec.new<u8>()
+    let j: u64 = 0u64
+    while j < 65_636u64 {
+        long.push(32u8)
+        j = j + 1u64
+    }
+    long.push(120u8)
+    let want = Vec.new<u64>()
+    want.push(0u64)
+    expect(indent_columns(long, lex(long), 4u64, 4u64), want)
+}
+
+test "tabs and multibyte characters advance columns like the editor" {
+    let src: [u8] = b"int f() {\n\t\xc3\xa9(\n"
+    let want = Vec.new<u64>()
+    want.push(0u64)
+    want.push(4u64)
+    want.push(6u64)
+    expect(indent_columns(src, lex(src), 4u64, 4u64), want)
 }

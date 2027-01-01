@@ -72,6 +72,21 @@ pub struct Nest {
 /// draw them all on one frame.
 pub const MAX_ENCLOSING_DEPTH: u64 = 256
 
+/// Parent index meaning "no enclosing nest".
+priv const NO_PARENT: u32 = 4_294_967_295
+
+/// Hard limits on index structures for hostile or pathological sources. Normal
+/// source files stay far below these; a capped parse returns a valid prefix.
+priv const MAX_NESTS: u64 = 500_000
+priv const MAX_SYMBOLS: u64 = 500_000
+priv const MAX_SYMBOL_BYTES: u64 = 8_388_608
+/// Token preallocation ceiling: 256K tokens. Larger sources grow through
+/// `push_bounded` instead of reserving up to `MAX_TOKENS` up front.
+priv const MAX_PREALLOC_TOKENS: u64 = 262_144
+/// Smallest capacity kept when shrinking a retired index, so tiny files do
+/// not reallocate on every parse.
+priv const RETAIN_FLOOR: u64 = 256
+
 /// Tokens, symbols, declarations and delimiter nests for one source snapshot.
 @derive(Eq, Show)
 pub struct Index {
@@ -91,34 +106,307 @@ pub fn Index.new() -> Index {
     }
 }
 
-/// Parse `src` into a fresh index. Stub for M2.2.
-pub fn Index.parse(src: [u8]) -> Index {
-    let _ = src
-    Index.new()
+/// Push under a fixed limit. Returns false when the limit is reached, so the
+/// caller can stop cleanly (Blood allocation traps rather than failing).
+priv fn push_bounded<T>(mut v: Vec<T>, move item: T, limit: u64) -> bool {
+    if v.len() >= limit {
+        return false
+    }
+    v.push(item)
+    true
 }
 
-/// Rebuild `out` in place, reusing its allocations. Stub for M2.2.
+/// Shrink a retired vector when it retains more than four times the capacity
+/// its live elements need, keeping a small floor to avoid churn. Blood has no
+/// `shrink_to`, so the elements are moved into a right-sized buffer.
+priv fn shrink_retained<T>(move v: Vec<T>) -> Vec<T> {
+    let keep = {
+        let four = v.len().saturating_mul(4u64)
+        if four > RETAIN_FLOOR { four } else { RETAIN_FLOOR }
+    }
+    if std.Vec.cap(v) <= keep {
+        return v
+    }
+    let out = std.Vec.with_capacity<T>(keep)
+    for x in move v {
+        out.push(x)
+    }
+    out
+}
+
+/// Copy a token's bytes into an owned symbol name, charging the shared
+/// `remaining` budget. Returns `None` when the budget is exhausted.
+priv fn make_symbol(src: [u8], name: fiveed.syntax.lex.Token, kind: SymbolKind, mut remaining: u64) -> Option<Symbol> {
+    let at = name.at()
+    let end = name.end()
+    if at > src.len() || end > src.len() || at > end {
+        return Option.None
+    }
+    let bytes = src[at..end]
+    if bytes.len() > remaining {
+        return Option.None
+    }
+    let owned = Vec.new<u8>()
+    owned.push_bytes(bytes)
+    remaining = remaining - bytes.len()
+    Option.Some(Symbol { kind, name: owned, offset: at })
+}
+
+/// Parse `src` into a fresh index.
+pub fn Index.parse(src: [u8]) -> Index {
+    let index = Index.new()
+    Index.parse_into(src, mut index)
+    index
+}
+
+/// Rebuild `out` in place, reusing its allocations. Structures are bounded;
+/// pathological input yields a valid prefix instead of exhausting memory.
 pub fn Index.parse_into(src: [u8], mut out: Index) {
-    let _ = src
     out.tokens.clear()
+    let want = {
+        let raw = src.len() / 3u64
+        if raw < 16u64 {
+            16u64
+        } else if raw > MAX_PREALLOC_TOKENS {
+            MAX_PREALLOC_TOKENS
+        } else {
+            raw
+        }
+    }
+    if std.Vec.cap(out.tokens) < want {
+        std.Vec.reserve(mut out.tokens, want - out.tokens.len())
+    }
     out.symbols.clear()
     out.declarations.clear()
     out.nests.clear()
+    let enclosing: Option<u64> = Option.None
+    let pending = Vec.new<fiveed.syntax.kind.Kind>()
+    let typedef: Option<u64> = Option.None
+    let braces: u64 = 0u64
+    let prev: fiveed.syntax.kind.Kind = .Eof
+    let potential: Option<fiveed.syntax.lex.Token> = Option.None
+    let function: Option<fiveed.syntax.lex.Token> = Option.None
+    let depth: u64 = 0u64
+    let symbol_bytes: u64 = MAX_SYMBOL_BYTES
+    let lexer = fiveed.syntax.lex.Lexer.new(src)
+    let stop = false
+    while !stop {
+        let t = match fiveed.syntax.lex.Lexer.next(mut lexer) {
+            .Some(t) => t,
+            .None => break,
+        }
+        if out.tokens.len() >= fiveed.syntax.lex.MAX_TOKENS {
+            break
+        }
+        out.tokens.push(t)
+        let kind = t.kind()
+        if kind.category() is .Whitespace | .Comment {
+            continue
+        }
+        if kind is .Identifier && prev is .Struct | .Class | .Union | .Enum | .PPDefine {
+            let sk: SymbolKind = if prev is .PPDefine {
+                SymbolKind.Macro
+            } else {
+                SymbolKind.Type
+            }
+            match make_symbol(src, t, sk, mut symbol_bytes) {
+                .Some(sym) => {
+                    if !push_bounded(mut out.symbols, sym, MAX_SYMBOLS) {
+                        break
+                    }
+                }
+                .None => break,
+            }
+        }
+        if !t.preprocessor() {
+            if kind is .BraceOp | .ParenOp | .BrackOp {
+                let parent: u32 = match enclosing {
+                    .Some(i) => i.to_u32(),
+                    .None => NO_PARENT,
+                }
+                let i = out.nests.len()
+                let nest = Nest {
+                    open: t.at(),
+                    close: NestClose { bits: NEST_NONE },
+                    brace: kind is .BraceOp,
+                    parent,
+                }
+                if !push_bounded(mut out.nests, nest, MAX_NESTS) {
+                    break
+                }
+                enclosing = Option.Some(i)
+                if !push_bounded(mut pending, kind, MAX_NESTS) {
+                    break
+                }
+            } else if (kind is .BraceCl | .ParenCl | .BrackCl) && pending_matches(pending, kind) {
+                match enclosing {
+                    .Some(index) => {
+                        if index < out.nests.len() {
+                            let parent = out.nests[index].parent
+                            out.nests[index].close = NestClose.at(t.at())
+                            enclosing = if parent == NO_PARENT {
+                                Option.None
+                            } else {
+                                Option.Some(parent.to_u64())
+                            }
+                        }
+                    }
+                    .None => {}
+                }
+                let _ = std.Vec.try_pop(mut pending)
+            }
+            if kind is .Typedef {
+                typedef = Option.Some(braces)
+            } else if kind is .ParenOp {
+                if depth == 0u64 {
+                    function = potential
+                }
+                depth = depth + 1u64
+            } else if kind is .ParenCl {
+                depth = depth.saturating_sub(1u64)
+            } else if kind is .BraceOp {
+                braces = braces + 1u64
+                if depth == 0u64 && function is .Some(name) {
+                    function = Option.None
+                    match make_symbol(src, name, SymbolKind.Function, mut symbol_bytes) {
+                        .Some(sym) => {
+                            if !push_bounded(mut out.symbols, sym, MAX_SYMBOLS) {
+                                break
+                            }
+                        }
+                        .None => break,
+                    }
+                }
+            } else if kind is .BraceCl {
+                braces = braces.saturating_sub(1u64)
+                if depth == 0u64 {
+                    function = Option.None
+                }
+            } else if kind is .Semicolon && depth == 0u64 {
+                if typedef is .Some(braces) {
+                    if potential is .Some(name) {
+                        match make_symbol(src, name, SymbolKind.Type, mut symbol_bytes) {
+                            .Some(sym) => {
+                                if !push_bounded(mut out.symbols, sym, MAX_SYMBOLS) {
+                                    break
+                                }
+                            }
+                            .None => break,
+                        }
+                    }
+                    typedef = Option.None
+                } else if function is .Some(name) && braces == 0u64 {
+                    match make_symbol(src, name, SymbolKind.Declaration, mut symbol_bytes) {
+                        .Some(sym) => {
+                            let limit = MAX_SYMBOLS.saturating_sub(out.symbols.len())
+                            if !push_bounded(mut out.declarations, sym, limit) {
+                                break
+                            }
+                        }
+                        .None => break,
+                    }
+                }
+                function = Option.None
+            } else if kind is .Eq && depth == 0u64 {
+                function = Option.None
+            }
+            potential = if kind is .Identifier {
+                Option.Some(t)
+            } else {
+                Option.None
+            }
+        }
+        prev = kind
+    }
+}
+
+/// True when the last unmatched opener in `pending` pairs with `closer`.
+priv fn pending_matches(pending: Vec<fiveed.syntax.kind.Kind>, closer: fiveed.syntax.kind.Kind) -> bool {
+    if pending.len() == 0u64 {
+        return false
+    }
+    let last = pending[pending.len() - 1u64]
+    (last is .BraceOp && closer is .BraceCl)
+        || (last is .ParenOp && closer is .ParenCl)
+        || (last is .BrackOp && closer is .BrackCl)
+}
+
+/// Number of leading nests whose `open` is at or before `pos`.
+priv fn nest_partition(nests: [Nest], pos: u64) -> u64 {
+    let lo: u64 = 0u64
+    let hi: u64 = nests.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2u64
+        if nests[mid].open <= pos {
+            lo = mid + 1u64
+        } else {
+            hi = mid
+        }
+    }
+    lo
+}
+
+/// Number of leading tokens whose `end` is at or before `pos`.
+priv fn token_partition(tokens: [fiveed.syntax.lex.Token], pos: u64) -> u64 {
+    let lo: u64 = 0u64
+    let hi: u64 = tokens.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2u64
+        if tokens[mid].end() <= pos {
+            lo = mid + 1u64
+        } else {
+            hi = mid
+        }
+    }
+    lo
 }
 
 /// Nests enclosing `pos`, innermost first, capped at `MAX_ENCLOSING_DEPTH`.
 /// (Rust returns an iterator of `&Nest`; Blood returns the bounded `Vec`.)
 pub fn Index.enclosing(i: Index, pos: u64) -> Vec<Nest> {
-    let _ = i
-    let _ = pos
-    Vec.new()
+    let out = Vec.new<Nest>()
+    let count = nest_partition(i.nests.view_of(), pos)
+    let current: Option<u64> = if count == 0u64 {
+        Option.None
+    } else {
+        Option.Some(count - 1u64)
+    }
+    let steps: u64 = 0u64
+    let returned: u64 = 0u64
+    while current is .Some(id) {
+        if steps >= MAX_ENCLOSING_DEPTH || returned >= MAX_ENCLOSING_DEPTH {
+            break
+        }
+        steps = steps + 1u64
+        if id >= i.nests.len() {
+            break
+        }
+        let nest = i.nests[id]
+        current = if nest.parent == NO_PARENT {
+            Option.None
+        } else {
+            Option.Some(nest.parent.to_u64())
+        }
+        if nest.close.is_some() && nest.close.unwrap() >= pos {
+            returned = returned + 1u64
+            out.push(nest.clone())
+        }
+    }
+    out
 }
 
 /// The token covering `pos`, if any.
 pub fn Index.at(i: Index, pos: u64) -> Option<fiveed.syntax.lex.Token> {
-    let _ = i
-    let _ = pos
-    Option.None
+    let index = token_partition(i.tokens.view_of(), pos)
+    if index >= i.tokens.len() {
+        return Option.None
+    }
+    let t = i.tokens[index]
+    if t.at() <= pos {
+        Option.Some(t)
+    } else {
+        Option.None
+    }
 }
 
 /// Identity of the snapshot a worker job or result belongs to.
@@ -159,74 +447,379 @@ pub struct Finished {
 // `fn([u8], [Token], u64, u64) -> Vec<u64>` (Rust's `usize` is `u64`).
 // Use the type directly in signatures.
 
+/// One worker with bounded in-flight snapshots. The event loop never waits
+/// for the lexer, even when an entire project opens in one frame.
+priv const WORK_QUEUE_CAPACITY: u64 = 2
+
+/// Shared queue state behind the worker handle and the forked loop.
+struct QueueState {
+    jobs: Vec<(Snapshot, Job)>,
+    forgets: Vec<u64>,
+    /// Closed buffer keys. Kept until the worker processes the matching
+    /// forget (which also purges any queued jobs for that key), then removed
+    /// so the set cannot grow without bound over a session.
+    dead: Set<u64>,
+    closed: bool,
+    /// Retired index handed back for the next parse.
+    recycle: Option<Index>,
+    /// Mirrors currently held by the loop (Rust's `live_mirrors`).
+    live: u64,
+}
+
+/// What the loop should do next, decided under the state lock.
+enum Next {
+    Forget(u64),
+    Job(Snapshot, Job),
+    Idle,
+    Exit,
+}
+
 /// One worker with bounded in-flight snapshots.
 pub struct Worker {
-    /// Placeholder channel so the handle is linear by inference in M2.0.
-    priv gate: std.sync.Sink<u8>,
-    priv id: u64,
+    state: std.sync.Shared<std.sync.Mutex<QueueState>>,
+    /// Wakes the loop: one token per `submit`/`forget`, closed by `cancel`.
+    wake: std.sync.Channel<u8>,
+    /// Bounded results channel (capacity 2), like Rust's `sync_channel(2)`.
+    finished: std.sync.Channel<Finished>,
+    /// Recycled mirror buffers handed back to `spare`.
+    spare: std.sync.Channel<Vec<u8>>,
 }
 
 /// Create the worker handle and channels. The owning scope starts the loop
-/// with `fork { worker.run() }`; `spawn` itself does not fork.
+/// with `fork { Worker.run(w, indenter) }`; `spawn` itself does not fork.
+///
+/// The indenter is not stored in the handle: Blood `fn` pointers are neither
+/// `Portable` nor `Shareable`, so a `Worker` holding one could not be captured
+/// by a `fork`. `spawn` accepts it to keep the frozen signature and `run`
+/// takes it at the fork site.
 pub fn Worker.spawn(indenter: fn([u8], [fiveed.syntax.lex.Token], u64, u64) -> Vec<u64>) -> Worker {
     let _ = indenter
-    let ch = std.sync.Channel.new<u8>(2u64)
-    let gate = ch.sink()
-    std.sync.Channel.release(move ch)
-    Worker { gate, id: 0u64 }
+    let state = std.sync.Shared.new_mutex(QueueState {
+        jobs: Vec.new<(Snapshot, Job)>(),
+        forgets: Vec.new<u64>(),
+        dead: Set.new<u64>(),
+        closed: false,
+        recycle: Option.None,
+        live: 0u64,
+    })
+    let wake = std.sync.Channel.new<u8>(0u64)
+    let finished = std.sync.Channel.new<Finished>(2u64)
+    let spare = std.sync.Channel.new<Vec<u8>>(0u64)
+    Worker { state, wake, finished, spare }
+}
+
+/// Wake the loop without blocking (the wake channel is unbounded).
+priv fn wake_loop(w: Worker) {
+    let r = std.sync.Channel.try_send(w.wake, 1u8)
+    match r {
+        .Ok(_) => (),
+        .Err(_) => (),
+    }
+}
+
+/// Hand a dead mirror buffer back to `spare` (ignoring a closed channel).
+priv fn recycle_bytes(w: Worker, move bytes: Vec<u8>) {
+    let r = std.sync.Channel.try_send(w.spare, bytes)
+    match r {
+        .Ok(_) => (),
+        .Err(_) => (),
+    }
+}
+
+/// Adjust the live mirror count.
+priv fn adjust_live(w: Worker, delta: i64) {
+    std.sync.Shared.with_mutex(w.state) { mut st =>
+        let live = st.live.to_i64() + delta
+        st.live = if live < 0i64 { 0u64 } else { live.to_u64() }
+    }
+}
+
+/// Drop the mirror kept for `key`, recycling its buffer.
+priv fn drop_mirror(mut mirrors: Map<u64, Vec<u8>>, w: Worker, key: u64) {
+    if std.Map.contains(mirrors, key) {
+        let bytes = std.Map.take_or(mut mirrors, key, Vec.new<u8>())
+        adjust_live(w, -1i64)
+        recycle_bytes(w, move bytes)
+    }
+}
+
+/// Apply one replacement to a mirror buffer, matching Rust's single tail move.
+priv fn replace_range(mut bytes: Vec<u8>, at: u64, old_len: u64, new: [u8]) -> bool {
+    let end = at + old_len
+    if end > bytes.len() {
+        return false
+    }
+    let old_total = bytes.len()
+    let tail = Vec.new<u8>()
+    tail.push_bytes(bytes[end..old_total])
+    std.Vec.truncate(mut bytes, at)
+    bytes.push_bytes(new)
+    bytes.push_bytes(tail.view_of())
+    true
 }
 
 /// The worker loop body. Run inside the owning `scope`'s `fork`; returns when
-/// the job channel is closed/cancelled. Stub for M2.2.
-pub fn Worker.run(w: Worker) {
-    let _ = w.id
+/// the job channel is closed/cancelled.
+pub fn Worker.run(w: Worker, indenter: fn([u8], [fiveed.syntax.lex.Token], u64, u64) -> Vec<u64>) {
+    let mirrors = std.Map.new<u64, Vec<u8>>()
+    let running = true
+    while running {
+        let next = std.sync.Shared.with_mutex(w.state) { mut st =>
+            if st.forgets.len() > 0u64 {
+                // Drop queued work for the closed key before releasing the
+                // dead marker; keys are never reused, so nothing legitimate
+                // can recreate this mirror afterwards.
+                let key = match st.forgets.try_remove(0u64) {
+                    .Some(k) => k,
+                    .None => 0u64,
+                }
+                let old = std.mem.replace(mut st.jobs, Vec.new<(Snapshot, Job)>())
+                for item in move old {
+                    if item.0.key != key {
+                        st.jobs.push(item)
+                    }
+                }
+                let _ = st.dead.remove(key)
+                Next.Forget(key)
+            } else if st.jobs.len() > 0u64 {
+                match st.jobs.try_remove(0u64) {
+                    .Some(item) => Next.Job(item.0, item.1),
+                    .None => Next.Idle,
+                }
+            } else if st.closed {
+                Next.Exit
+            } else {
+                Next.Idle
+            }
+        }
+        match next {
+            .Exit => break,
+            .Idle => {
+                let r = try std.sync.Channel.recv(w.wake)
+                match r {
+                    .Ok(_) => (),
+                    .Err(_) => (),
+                }
+            }
+            .Forget(key) => {
+                drop_mirror(mut mirrors, w, key)
+            }
+            .Job(id, job) => {
+                let dead = std.sync.Shared.with_mutex(w.state) { st => st.dead.contains(id.key) }
+                if dead {
+                    drop_mirror(mut mirrors, w, id.key)
+                    continue
+                }
+                let ok = true
+                match job {
+                    .Full(bytes) => {
+                        let old = std.Map.replace(mut mirrors, id.key, move bytes)
+                        match old {
+                            .Some(prev) => recycle_bytes(w, move prev),
+                            .None => adjust_live(w, 1i64),
+                        }
+                    }
+                    .Changes(changes) => {
+                        if std.Map.contains(mirrors, id.key) {
+                            let bytes = std.Map.take_or(mut mirrors, id.key, Vec.new<u8>())
+                            for change in move changes {
+                                let at = change.0
+                                let old = change.1
+                                let new = change.2
+                                let end = at.saturating_add(old.len())
+                                if end > bytes.len() || at > end {
+                                    ok = false
+                                } else if !bytes.view_range(at, end).eq(old.view_of()) {
+                                    ok = false
+                                } else {
+                                    ok = replace_range(mut bytes, at, old.len(), new.view_of())
+                                }
+                                if !ok {
+                                    break
+                                }
+                            }
+                            if ok {
+                                std.Map.put(mut mirrors, id.key, move bytes)
+                            } else {
+                                adjust_live(w, -1i64)
+                                recycle_bytes(w, move bytes)
+                            }
+                        } else {
+                            ok = false
+                        }
+                    }
+                }
+                if !ok {
+                    // Tell the editor the mirror is gone so it sends a full copy.
+                    let fin = Finished {
+                        snapshot: id,
+                        index: Option.None,
+                        columns: Option.None,
+                    }
+                    match std.sync.Channel.send(w.finished, fin) {
+                        .Ok(_) => (),
+                        .Err(_) => break,
+                    }
+                    continue
+                }
+                if !std.Map.contains(mirrors, id.key) {
+                    let fin = Finished {
+                        snapshot: id,
+                        index: Option.None,
+                        columns: Option.None,
+                    }
+                    match std.sync.Channel.send(w.finished, fin) {
+                        .Ok(_) => (),
+                        .Err(_) => break,
+                    }
+                    continue
+                }
+                let bytes = std.Map.take_or(mut mirrors, id.key, Vec.new<u8>())
+                let recycled = std.sync.Shared.with_mutex(w.state) { mut st =>
+                    std.mem.replace(mut st.recycle, Option.None)
+                }
+                let index = match recycled {
+                    .Some(r) => r,
+                    .None => Index.new(),
+                }
+                Index.parse_into(std.Vec.view_of(bytes), mut index)
+                let columns: Option<Vec<u64>> = match id.indents {
+                    .Some(settings) => {
+                        let regular = settings.0
+                        let tab = settings.1
+                        let tokens: [fiveed.syntax.lex.Token] = std.Vec.view_of(index.tokens)
+                        Option.Some(indenter(std.Vec.view_of(bytes), tokens, regular, tab))
+                    }
+                    .None => Option.None,
+                }
+                std.Map.put(mut mirrors, id.key, move bytes)
+                let fin = Finished {
+                    snapshot: id,
+                    index: Option.Some(index),
+                    columns,
+                }
+                match std.sync.Channel.send(w.finished, fin) {
+                    .Ok(_) => (),
+                    .Err(_) => break,
+                }
+            }
+        }
+    }
+    adjust_live(w, 0i64)
+    std.sync.Shared.with_mutex(w.state) { mut st =>
+        st.live = 0u64
+    }
 }
 
-/// Drop the mirror kept for a closed buffer. Stub for M2.2.
+/// Drop the mirror kept for a closed buffer. Reliable even while the job
+/// queue is full: forgets have their own pending list and wake the worker.
 pub fn Worker.forget(w: Worker, key: u64) {
-    let _ = w.id
-    let _ = key
+    let accepted = std.sync.Shared.with_mutex(w.state) { mut st =>
+        if st.closed {
+            false
+        } else {
+            let _ = st.dead.insert(key)
+            st.forgets.push(key)
+            true
+        }
+    }
+    if accepted {
+        wake_loop(w)
+    }
 }
 
-/// Take a replaced index back for the next parse, reusing its buffers.
-/// Stub for M2.2.
-pub fn Worker.retire(w: Worker, index: Index) {
-    let _ = w.id
-    let _ = index
+/// Take a replaced index back for the next parse, reusing its token, symbol
+/// and scope buffers instead of allocating them again. Keeps at most one
+/// spare index alive and releases capacity far beyond what the last parse
+/// used, so opening one large file does not pin its peak capacity.
+pub fn Worker.retire(w: Worker, move index: Index) {
+    // Shrink before taking the lock: a large shrink is long work, and holding
+    // the queue lock across it would stall the worker (and can deadlock a
+    // deterministic scheduler that switches away inside the critical
+    // section). Doing the work first costs at most a wasted shrink when the
+    // slot is already full.
+    let trimmed = Index {
+        tokens: shrink_retained(move index.tokens),
+        symbols: shrink_retained(move index.symbols),
+        declarations: shrink_retained(move index.declarations),
+        nests: shrink_retained(move index.nests),
+    }
+    std.sync.Shared.with_mutex(w.state) { mut st =>
+        if st.recycle is .None {
+            st.recycle = Option.Some(trimmed)
+        }
+    }
 }
 
 /// An empty buffer for the next snapshot, reusing a finished one if any.
-/// Stub for M2.2.
 pub fn Worker.spare(w: Worker) -> Vec<u8> {
-    let _ = w.id
-    Vec.new()
+    let bytes = Vec.new<u8>()
+    let done = false
+    while !done {
+        match std.sync.Channel.try_recv(w.spare) {
+            .Ok(item) => {
+                bytes = item
+            }
+            .Err(_) => break,
+        }
+    }
+    bytes.clear()
+    bytes
 }
 
 /// Submit a job; false when the worker is closed or its bounded queue is full.
-/// Stub for M2.2.
-pub fn Worker.submit(w: Worker, id: Snapshot, job: Job) -> bool {
-    let _ = w.id
-    let _ = id
-    let _ = job
-    false
+pub fn Worker.submit(w: Worker, id: Snapshot, move job: Job) -> bool {
+    let accepted = std.sync.Shared.with_mutex(w.state) { mut st =>
+        if st.closed || st.jobs.len() >= WORK_QUEUE_CAPACITY {
+            false
+        } else {
+            st.jobs.push((id, job))
+            true
+        }
+    }
+    if accepted {
+        wake_loop(w)
+    }
+    accepted
 }
 
-/// Drain finished snapshots without blocking. Stub for M2.2.
+/// Drain finished snapshots without blocking.
 pub fn Worker.ready(w: Worker) -> Vec<Finished> {
-    let _ = w.id
-    Vec.new()
+    let out = Vec.new<Finished>()
+    let done = false
+    while !done {
+        match std.sync.Channel.try_recv(w.finished) {
+            .Ok(item) => out.push(item),
+            .Err(_) => break,
+        }
+    }
+    out
 }
 
 /// Request stop: close the job channel and wake the loop. The owner then
 /// joins the forked task and calls `close(move w)`.
 pub fn Worker.cancel(w: Worker) {
-    std.sync.Sink.close(w.gate)
+    // Close the result channels first so a worker blocked sending a finished
+    // snapshot wakes up and exits instead of deadlocking the join.
+    std.sync.Channel.close(w.finished)
+    std.sync.Channel.close(w.spare)
+    std.sync.Shared.with_mutex(w.state) { mut st =>
+        st.closed = true
+        st.jobs.clear()
+        st.forgets.clear()
+        st.dead.clear()
+    }
+    std.sync.Channel.close(w.wake)
 }
 
 /// Consume the handle and release its channel references. Explicit: Blood has
 /// no `Drop`, so this is the worker's only teardown.
 pub fn Worker.close(move w: Worker) {
-    let Worker { gate, id } = move w
-    let _ = id
-    std.sync.Sink.release(move gate)
+    let Worker { state, wake, finished, spare } = move w
+    std.sync.Channel.release(move finished)
+    std.sync.Channel.release(move spare)
+    std.sync.Channel.release(move wake)
+    std.sync.Shared.release_mutex_with(move state) { move v =>
+        let _ = v
+    }
 }

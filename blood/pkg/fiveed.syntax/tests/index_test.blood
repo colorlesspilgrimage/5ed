@@ -1,4 +1,134 @@
+//! Port of the `index.rs` unit tests and the `fuzz.rs` index cases.
+//!
+//! Worker tests run the loop in a `scope`'s `fork` under
+//! `std.tasks.Tasks.Deterministic` (virtual time, no capability needed) and
+//! always cancel and close the handle before the scope ends.
+//!
+//! `golden.rs` only digests the lexer (`lex_test` covers it); it makes no
+//! index assertions. `fiveed.syntax` declares no filesystem test capability,
+//! so the corpus cannot be read from a test here.
 namespace fiveed.syntax.index
+
+/// Indenter used by the worker tests: reports what the worker handed it.
+priv fn columns(bytes: [u8], tokens: [fiveed.syntax.lex.Token], regular: u64, tab: u64) -> Vec<u64> {
+    let out = Vec.new<u64>()
+    out.push(bytes.len())
+    out.push(tokens.len())
+    out.push(regular)
+    out.push(tab)
+    out
+}
+
+/// Indenter reporting only the requested settings.
+priv fn pair_columns(bytes: [u8], tokens: [fiveed.syntax.lex.Token], regular: u64, tab: u64) -> Vec<u64> {
+    let _ = bytes
+    let _ = tokens
+    let out = Vec.new<u64>()
+    out.push(regular)
+    out.push(tab)
+    out
+}
+
+/// Snapshot with an explicit revision.
+priv fn snap_rev(ticket: u64, revision: u64, key: u64, indents: Option<(u64, u64)>) -> Snapshot {
+    Snapshot { ticket, revision, indents, key }
+}
+
+/// Snapshot with revision equal to its ticket.
+priv fn snap(ticket: u64, key: u64, indents: Option<(u64, u64)>) -> Snapshot {
+    Snapshot { ticket, revision: ticket, indents, key }
+}
+
+/// Wait up to 2000 virtual sleeps for one finished snapshot.
+priv fn take(w: Worker) -> Option<Finished> needs { std.tasks.Tasks } {
+    let i: u64 = 0u64
+    while i < 2000u64 {
+        let got = Worker.ready(w)
+        match std.Vec.try_pop(mut got) {
+            .Some(fin) => return Option.Some(fin),
+            .None => (),
+        }
+        std.tasks.sleep(std.time.millis(2i64)) ?? ()
+        i = i + 1u64
+    }
+    Option.None
+}
+
+/// Wait for one finished snapshot; traps when the worker never answered.
+priv fn take_or_trap(w: Worker) -> Finished needs { std.tasks.Tasks } {
+    match take(w) {
+        .Some(f) => f,
+        .None => {
+            assert false
+            Finished { snapshot: snap(0u64, 0u64, Option.None), index: Option.None, columns: Option.None }
+        }
+    }
+}
+
+/// Wait for a finished snapshot and take its index; traps when it is `None`.
+priv fn index_or_trap(w: Worker) -> Index needs { std.tasks.Tasks } {
+    let fin = take_or_trap(w)
+    match fin.index {
+        .Some(i) => i,
+        .None => {
+            assert false
+            Index.new()
+        }
+    }
+}
+
+/// Wait for a finished snapshot and take its columns; traps when `None`.
+priv fn columns_or_trap(w: Worker) -> Vec<u64> needs { std.tasks.Tasks } {
+    let fin = take_or_trap(w)
+    match fin.columns {
+        .Some(c) => c,
+        .None => {
+            assert false
+            Vec.new<u64>()
+        }
+    }
+}
+
+/// Drain every result that arrives over `rounds` virtual sleeps.
+priv fn settle(w: Worker, rounds: u64) -> Vec<Finished> needs { std.tasks.Tasks } {
+    let out = Vec.new<Finished>()
+    let i: u64 = 0u64
+    while i < rounds {
+        let got = Worker.ready(w)
+        for item in move got {
+            out.push(item)
+        }
+        std.tasks.sleep(std.time.millis(2i64)) ?? ()
+        i = i + 1u64
+    }
+    out
+}
+
+/// Owned copy of a byte literal.
+priv fn piece(bytes: [u8]) -> Vec<u8> {
+    let out = Vec.new<u8>()
+    out.push_bytes(bytes)
+    out
+}
+
+/// One `Job.Changes` entry.
+priv fn change(at: u64, old: [u8], new: [u8]) -> (u64, Vec<u8>, Vec<u8>) {
+    let old_bytes = Vec.new<u8>()
+    old_bytes.push_bytes(old)
+    let new_bytes = Vec.new<u8>()
+    new_bytes.push_bytes(new)
+    (at, old_bytes, new_bytes)
+}
+
+/// One `Job.Changes` job.
+priv fn changes(move items: Vec<(u64, Vec<u8>, Vec<u8>)>) -> Job {
+    Job.Changes(items)
+}
+
+/// True when a symbol is named `want`.
+priv fn named(s: Symbol, want: [u8]) -> bool {
+    std.bytes.eq(s.name, want)
+}
 
 test "index constants and empty parse are available" {
     assert MAX_ENCLOSING_DEPTH == 256u64
@@ -9,4 +139,829 @@ test "index constants and empty parse are available" {
     let parsed = Index.parse(b"")
     assert parsed.nests.len() == 0u64
     assert parsed.symbols.len() == 0u64
+}
+
+test "declarations are not definitions" {
+    let src: [u8] = b"#define A 5\nstruct Point {}; void f(); /* void g(){} */ int h(int a){return a;}"
+    let index = Index.parse(src)
+    assert index.symbols.len() == 3u64
+    assert named(index.symbols[0], b"A")
+    assert named(index.symbols[1], b"Point")
+    assert named(index.symbols[2], b"h")
+    assert index.symbols[0].kind == SymbolKind.Macro
+    assert index.symbols[1].kind == SymbolKind.Type
+    assert index.symbols[2].kind == SymbolKind.Function
+    // `void f();` is a declaration, not a definition.
+    assert index.declarations.len() == 1u64
+    assert named(index.declarations[0], b"f")
+    assert index.declarations[0].kind == SymbolKind.Declaration
+    match Index.at(index, 8u64) {
+        .Some(t) => assert t.kind() == fiveed.syntax.kind.Kind.Identifier,
+        .None => assert false,
+    }
+}
+
+test "nested pairs exclude literals macros and comments" {
+    let src: [u8] = b"#define OPEN {\nvoid g(){ outer(inner(\"(\"), /* ] */ 2); }"
+    let index = Index.parse(src)
+    let pos: u64 = 0u64
+    let i: u64 = 0u64
+    while i < src.len() {
+        if src[i] == 34u8 {
+            pos = i
+            break
+        }
+        i = i + 1u64
+    }
+    let nests = Index.enclosing(index, pos)
+    assert nests.len() == 3u64
+    // Innermost first: two parens inside one brace.
+    assert src[nests[0].open] == 40u8
+    assert src[nests[1].open] == 40u8
+    assert src[nests[2].open] == 123u8
+    assert nests[2].brace
+    assert Index.enclosing(index, src.len()).len() == 0u64
+}
+
+test "worker computes requested columns beside the index" {
+    provide { std.tasks.Tasks.Deterministic } {
+        scope {
+            let w = Worker.spawn(columns)
+            let t = fork { Worker.run(w, columns) }
+            let src = Vec.new<u8>()
+            src.push_bytes(b"int a;\nint b;")
+            let src_len = src.len()
+            assert Worker.submit(w, snap_rev(1u64, 7u64, 1u64, Option.Some((4u64, 8u64))), Job.Full(src.clone()))
+            let fin = take_or_trap(w)
+            assert fin.snapshot.ticket == 1u64
+            assert fin.snapshot.revision == 7u64
+            let index = match fin.index {
+                .Some(i) => i,
+                .None => {
+                    assert false
+                    Index.new()
+                }
+            }
+            let cols = match fin.columns {
+                .Some(c) => c,
+                .None => {
+                    assert false
+                    Vec.new<u64>()
+                }
+            }
+            assert cols.len() == 4u64
+            assert cols[0] == src_len
+            assert cols[1] == index.tokens.len()
+            assert cols[2] == 4u64
+            assert cols[3] == 8u64
+            assert Worker.submit(w, snap_rev(2u64, 7u64, 1u64, Option.None), Job.Full(src))
+            let second = take_or_trap(w)
+            assert second.index is .Some(_)
+            assert second.columns is .None
+            Worker.cancel(w)
+            std.tasks.Task.join_ok(move t)
+            Worker.close(move w)
+        }
+    }
+}
+
+test "worker applies mirrored changes and requests a full copy when lost" {
+    provide { std.tasks.Tasks.Deterministic } {
+        scope {
+            let w = Worker.spawn(pair_columns)
+            let t = fork { Worker.run(w, pair_columns) }
+            let src = Vec.new<u8>()
+            src.push_bytes(b"int a;\nint b;")
+            let at = src.len()
+            assert Worker.submit(w, snap(1u64, 9u64, Option.Some((4u64, 4u64))), Job.Full(src.clone()))
+            let first = index_or_trap(w)
+            assert first.tokens.len() == Index.parse(src).tokens.len()
+            // Append "\nint c;" through the mirror.
+            let edits = Vec.new<(u64, Vec<u8>, Vec<u8>)>()
+            edits.push(change(at, b"", b"\nint c;"))
+            assert Worker.submit(w, snap(2u64, 9u64, Option.Some((4u64, 4u64))), changes(move edits))
+            let second = index_or_trap(w)
+            let changed = Vec.new<u8>()
+            changed.push_bytes(b"int a;\nint b;")
+            changed.push_bytes(b"\nint c;")
+            let expected = Index.parse(changed)
+            assert second.tokens.len() == expected.tokens.len()
+            let i: u64 = 0u64
+            while i < second.tokens.len() {
+                assert second.tokens[i].at() == expected.tokens[i].at()
+                assert second.tokens[i].end() == expected.tokens[i].end()
+                i = i + 1u64
+            }
+            // A change whose old bytes do not match drops the mirror and reports it.
+            let bad = Vec.new<(u64, Vec<u8>, Vec<u8>)>()
+            bad.push(change(0u64, b"xx", b"yy"))
+            assert Worker.submit(w, snap(3u64, 9u64, Option.Some((4u64, 4u64))), changes(move bad))
+            let lost = take_or_trap(w)
+            assert lost.index is .None
+            // A full copy re-creates the mirror.
+            let fresh = Vec.new<u8>()
+            fresh.push_bytes(b"int d;")
+            assert Worker.submit(w, snap(4u64, 9u64, Option.Some((4u64, 4u64))), Job.Full(fresh))
+            let back = take_or_trap(w)
+            assert back.index is .Some(_)
+            Worker.cancel(w)
+            std.tasks.Task.join_ok(move t)
+            Worker.close(move w)
+        }
+    }
+}
+
+test "tokens stay small enough for huge files" {
+    assert std.mem.size_of<fiveed.syntax.lex.Token>() == 12u64
+}
+
+test "parse_into reuses the index buffers" {
+    let first: [u8] = b"int a; void f(int x){ return; }"
+    let second: [u8] = b"struct P { int x; }; void g(){ f(1); }"
+    let reused = Index.new()
+    Index.parse_into(first, mut reused)
+    let fresh_first = Index.parse(first)
+    assert reused.tokens.len() == fresh_first.tokens.len()
+    let tokens_cap = std.Vec.cap(reused.tokens)
+    let symbols_cap = std.Vec.cap(reused.symbols)
+    let nests_cap = std.Vec.cap(reused.nests)
+    Index.parse_into(first, mut reused)
+    assert std.Vec.cap(reused.tokens) == tokens_cap
+    assert std.Vec.cap(reused.symbols) == symbols_cap
+    assert std.Vec.cap(reused.nests) == nests_cap
+    Index.parse_into(second, mut reused)
+    let fresh = Index.parse(second)
+    assert reused.tokens.len() == fresh.tokens.len()
+    assert reused.symbols.len() == fresh.symbols.len()
+    assert reused.nests.len() == fresh.nests.len()
+    assert reused.declarations.len() == fresh.declarations.len()
+    let i: u64 = 0u64
+    while i < reused.tokens.len() {
+        assert reused.tokens[i].at() == fresh.tokens[i].at()
+        assert reused.tokens[i].kind() == fresh.tokens[i].kind()
+        i = i + 1u64
+    }
+    let s: u64 = 0u64
+    while s < reused.symbols.len() {
+        assert named(reused.symbols[s], fresh.symbols[s].name)
+        s = s + 1u64
+    }
+    let n: u64 = 0u64
+    while n < reused.nests.len() {
+        assert reused.nests[n].open == fresh.nests[n].open
+        assert reused.nests[n].brace == fresh.nests[n].brace
+        n = n + 1u64
+    }
+    // Buffers are reused without shrinking on every parse, while retained
+    // capacity stays bounded by the preallocation cap.
+    assert std.Vec.cap(reused.tokens) >= reused.tokens.len()
+    let cap_limit = if tokens_cap > 262_144u64 { tokens_cap } else { 262_144u64 }
+    assert std.Vec.cap(reused.tokens) <= cap_limit
+}
+
+test "parse_into caps token preallocation for large sources" {
+    // One identifier token plus Eof: a source this large must not reserve
+    // capacity up to MAX_TOKENS.
+    let src = Vec.new<u8>()
+    let i: u64 = 0u64
+    while i < 12u64 * 1_048_576u64 {
+        src.push(97u8)
+        i = i + 1u64
+    }
+    let index = Index.parse(src)
+    assert index.tokens.len() == 2u64
+    assert std.Vec.cap(index.tokens) <= 262_144u64 * 2u64
+}
+
+test "retiring an oversized index releases retained capacity" {
+    let big_src = Vec.new<u8>()
+    let i: u64 = 0u64
+    while i < 30_000u64 {
+        big_src.push_bytes(b"a ")
+        i = i + 1u64
+    }
+    let big = Index.parse(big_src)
+    let huge_cap = std.Vec.cap(big.tokens)
+    assert huge_cap > 1_000u64
+    Index.parse_into(b"int a;", mut big)
+    let small_len = big.tokens.len()
+    assert std.Vec.cap(big.tokens) > small_len * 4u64
+    provide { std.tasks.Tasks.Deterministic } {
+        scope {
+            let w = Worker.spawn(pair_columns)
+            let t = fork { Worker.run(w, pair_columns) }
+            Worker.retire(w, move big)
+            // The retired index comes back through the worker with its
+            // capacity shrunk to at most four times its live length.
+            let src = Vec.new<u8>()
+            src.push_bytes(b"int a;")
+            assert Worker.submit(w, snap(1u64, 1u64, Option.None), Job.Full(src))
+            let index = index_or_trap(w)
+            assert index.tokens.len() == small_len
+            let keep = if small_len * 4u64 > 256u64 { small_len * 4u64 } else { 256u64 }
+            assert std.Vec.cap(index.tokens) <= keep
+            assert std.Vec.cap(index.tokens) < huge_cap
+            Worker.cancel(w)
+            std.tasks.Task.join_ok(move t)
+            Worker.close(move w)
+        }
+    }
+}
+
+test "a retired index comes back through the worker" {
+    provide { std.tasks.Tasks.Deterministic } {
+        scope {
+            let w = Worker.spawn(pair_columns)
+            let t = fork { Worker.run(w, pair_columns) }
+            let src = Vec.new<u8>()
+            src.push_bytes(b"int a;\nint f(int x) { return x; }\n")
+            let expected = Index.parse(src)
+            assert Worker.submit(w, snap_rev(1u64, 5u64, 1u64, Option.None), Job.Full(src.clone()))
+            let first = index_or_trap(w)
+            assert first.tokens.len() == expected.tokens.len()
+            Worker.retire(w, move first)
+            assert Worker.submit(w, snap_rev(2u64, 5u64, 1u64, Option.None), Job.Full(src))
+            let second = index_or_trap(w)
+            assert second.tokens.len() == expected.tokens.len()
+            assert second.symbols.len() == expected.symbols.len()
+            assert second.nests.len() == expected.nests.len()
+            Worker.cancel(w)
+            std.tasks.Task.join_ok(move t)
+            Worker.close(move w)
+        }
+    }
+}
+
+test "delimiter heavy sources are bounded and compact" {
+    let normal: [u8] = b"int main(void) { struct P { int x; }; return f(g(1)); }"
+    let fresh = Index.parse(normal)
+    let reused = Index.new()
+    Index.parse_into(normal, mut reused)
+    assert reused.tokens.len() == fresh.tokens.len()
+    assert reused.symbols.len() == fresh.symbols.len()
+    assert reused.declarations.len() == fresh.declarations.len()
+    assert reused.nests.len() == fresh.nests.len()
+    assert std.mem.size_of<Nest>() <= 24u64
+    let src = Vec.new<u8>()
+    let i: u64 = 0u64
+    while i < 550_000u64 {
+        src.push(40u8)
+        i = i + 1u64
+    }
+    let index = Index.parse(src)
+    assert index.tokens.len() <= 4_000_000u64
+    assert index.nests.len() == 500_000u64
+    assert index.tokens.len() < src.len()
+    let positions = Vec.new<u64>()
+    positions.push(0u64)
+    positions.push(src.len() / 2u64)
+    positions.push(src.len())
+    for pos in positions {
+        match Index.at(index, pos) {
+            .Some(t) => assert t.end() <= src.len(),
+            .None => (),
+        }
+        let walked = Index.enclosing(index, pos).len()
+        assert walked <= MAX_ENCLOSING_DEPTH
+    }
+}
+
+test "worker keeps a bounded index for pathological input" {
+    provide { std.tasks.Tasks.Deterministic } {
+        scope {
+            let w = Worker.spawn(pair_columns)
+            let t = fork { Worker.run(w, pair_columns) }
+            let src = Vec.new<u8>()
+            let i: u64 = 0u64
+            while i < 40_000u64 {
+                src.push(40u8)
+                i = i + 1u64
+            }
+            assert Worker.submit(w, snap(1u64, 1u64, Option.None), Job.Full(src))
+            let index = index_or_trap(w)
+            assert index.nests.len() == 40_000u64
+            Worker.cancel(w)
+            std.tasks.Task.join_ok(move t)
+            Worker.close(move w)
+        }
+    }
+}
+
+test "worker changes of every shape match a fresh parse" {
+    provide { std.tasks.Tasks.Deterministic } {
+        scope {
+            let w = Worker.spawn(pair_columns)
+            let t = fork { Worker.run(w, pair_columns) }
+            let text = Vec.new<u8>()
+            text.push_bytes(b"int a; void f(int x){ return x; }\n")
+            assert Worker.submit(w, snap(1u64, 7u64, Option.None), Job.Full(text.clone()))
+            let _ = take_or_trap(w)
+            // (position, old length, new bytes); u64 max means "append".
+            let positions = Vec.new<u64>()
+            positions.push(0u64)
+            positions.push(4u64)
+            positions.push(18_446_744_073_709_551_615u64)
+            positions.push(7u64)
+            positions.push(3u64)
+            let lengths = Vec.new<u64>()
+            lengths.push(0u64)
+            lengths.push(2u64)
+            lengths.push(0u64)
+            lengths.push(9u64)
+            lengths.push(1u64)
+            let replacements = Vec.new<Vec<u8>>()
+            replacements.push(piece(b"// head\n"))
+            replacements.push(piece(b"long_name;\nstruct S { int y; };"))
+            replacements.push(piece(b"\nend"))
+            replacements.push(piece(b""))
+            replacements.push(piece(b" int m;\n"))
+            let ticket: u64 = 2u64
+            let j: u64 = 0u64
+            while j < positions.len() {
+                let at = if positions[j] < text.len() { positions[j] } else { text.len() }
+                let old_len = if lengths[j] < text.len() - at { lengths[j] } else { text.len() - at }
+                let edits = Vec.new<(u64, Vec<u8>, Vec<u8>)>()
+                edits.push(change(at, text[at..at + old_len], replacements[j]))
+                assert Worker.submit(w, snap(ticket, 7u64, Option.None), changes(move edits))
+                let got = index_or_trap(w)
+                // Apply the same splice to `text`.
+                let next = Vec.new<u8>()
+                next.push_bytes(text[0..at])
+                next.push_bytes(replacements[j])
+                next.push_bytes(text[at + old_len..text.len()])
+                let want = Index.parse(next)
+                assert got.tokens.len() == want.tokens.len()
+                assert got.symbols.len() == want.symbols.len()
+                assert got.declarations.len() == want.declarations.len()
+                assert got.nests.len() == want.nests.len()
+                let k: u64 = 0u64
+                while k < got.tokens.len() {
+                    assert got.tokens[k].at() == want.tokens[k].at()
+                    assert got.tokens[k].end() == want.tokens[k].end()
+                    assert got.tokens[k].kind() == want.tokens[k].kind()
+                    k = k + 1u64
+                }
+                let s: u64 = 0u64
+                while s < got.symbols.len() {
+                    assert named(got.symbols[s], want.symbols[s].name)
+                    assert got.symbols[s].kind == want.symbols[s].kind
+                    assert got.symbols[s].offset == want.symbols[s].offset
+                    s = s + 1u64
+                }
+                let n: u64 = 0u64
+                while n < got.nests.len() {
+                    assert got.nests[n].open == want.nests[n].open
+                    assert got.nests[n].close.is_some() == want.nests[n].close.is_some()
+                    assert got.nests[n].brace == want.nests[n].brace
+                    n = n + 1u64
+                }
+                text.clear()
+                text.push_bytes(next.view_of())
+                ticket = ticket + 1u64
+                j = j + 1u64
+            }
+            Worker.cancel(w)
+            std.tasks.Task.join_ok(move t)
+            Worker.close(move w)
+        }
+    }
+}
+
+test "enclosing walk is capped and malformed delimiters do not panic" {
+    let src = Vec.new<u8>()
+    let i: u64 = 0u64
+    while i < 2000u64 {
+        src.push(123u8)
+        i = i + 1u64
+    }
+    src.push(120u8)
+    let j: u64 = 0u64
+    while j < 2000u64 {
+        src.push(125u8)
+        j = j + 1u64
+    }
+    let index = Index.parse(src)
+    let count = Index.enclosing(index, 2000u64).len()
+    assert count > 0u64
+    assert count <= MAX_ENCLOSING_DEPTH
+    // Unclosed deep nesting is bounded in work even though it yields no scope.
+    let unclosed = Vec.new<u8>()
+    let u: u64 = 0u64
+    while u < 500_010u64 {
+        unclosed.push(40u8)
+        u = u + 1u64
+    }
+    let deep = Index.parse(unclosed)
+    assert Index.enclosing(deep, unclosed.len()).len() == 0u64
+    // Stray closers and an empty source parse without panicking.
+    let stray = Index.parse(b"}}))]")
+    assert Index.enclosing(stray, 0u64).len() == 0u64
+    assert Index.enclosing(Index.parse(b""), 18_446_744_073_709_551_615u64).len() == 0u64
+}
+
+test "lexer honors an explicit token budget" {
+    let src = Vec.new<u8>()
+    let i: u64 = 0u64
+    while i < 100u64 {
+        src.push_bytes(b"a;")
+        i = i + 1u64
+    }
+    let lexer = fiveed.syntax.lex.Lexer.with_limit(src, 10u64)
+    let limited = Vec.new<fiveed.syntax.lex.Token>()
+    let running = true
+    while running {
+        match fiveed.syntax.lex.Lexer.next(mut lexer) {
+            .Some(t) => limited.push(t),
+            .None => break,
+        }
+    }
+    assert limited.len() == 10u64
+    let all = Vec.new<fiveed.syntax.lex.Token>()
+    let full = fiveed.syntax.lex.Lexer.new(src)
+    let more = true
+    while more {
+        match fiveed.syntax.lex.Lexer.next(mut full) {
+            .Some(t) => all.push(t),
+            .None => break,
+        }
+    }
+    assert all.len() > 10u64
+}
+
+test "worker releases forgotten mirrors and drops queued work" {
+    provide { std.tasks.Tasks.Deterministic } {
+        scope {
+            let w = Worker.spawn(columns)
+            let t = fork { Worker.run(w, columns) }
+            let one = Vec.new<u8>()
+            one.push_bytes(b"int a;")
+            let two = Vec.new<u8>()
+            two.push_bytes(b"int b;")
+            let three = Vec.new<u8>()
+            three.push_bytes(b"int c;")
+            // The bounded queue holds two snapshots; a third is refused.
+            assert Worker.submit(w, snap(1u64, 1u64, Option.Some((4u64, 4u64))), Job.Full(one))
+            assert Worker.submit(w, snap(2u64, 2u64, Option.Some((4u64, 4u64))), Job.Full(two))
+            assert !Worker.submit(w, snap(3u64, 3u64, Option.Some((4u64, 4u64))), Job.Full(three))
+            // Forgets are reliable even while the job queue is full, and they
+            // purge the queued jobs of the forgotten keys.
+            Worker.forget(w, 1u64)
+            Worker.forget(w, 2u64)
+            assert settle(w, 20u64).len() == 0u64
+            // A forgotten mirror is gone: a change request reports a lost mirror.
+            let four = Vec.new<u8>()
+            four.push_bytes(b"int d;")
+            assert Worker.submit(w, snap(4u64, 4u64, Option.Some((4u64, 4u64))), Job.Full(four))
+            let held = take_or_trap(w)
+            assert held.index is .Some(_)
+            Worker.forget(w, 4u64)
+            assert settle(w, 5u64).len() == 0u64
+            let edits = Vec.new<(u64, Vec<u8>, Vec<u8>)>()
+            edits.push(change(0u64, b"int", b"int"))
+            assert Worker.submit(w, snap(5u64, 4u64, Option.Some((4u64, 4u64))), changes(move edits))
+            let gone = take_or_trap(w)
+            assert gone.index is .None
+            // The key can be filled again with a full copy.
+            let again = Vec.new<u8>()
+            again.push_bytes(b"int e;")
+            assert Worker.submit(w, snap(6u64, 4u64, Option.Some((4u64, 4u64))), Job.Full(again))
+            let back = take_or_trap(w)
+            assert back.index is .Some(_)
+            Worker.cancel(w)
+            std.tasks.Task.join_ok(move t)
+            Worker.close(move w)
+        }
+    }
+}
+
+test "worker cancel stops the loop and close releases the handle" {
+    provide { std.tasks.Tasks.Deterministic } {
+        scope {
+            let w = Worker.spawn(columns)
+            let t = fork { Worker.run(w, columns) }
+            let src = Vec.new<u8>()
+            src.push_bytes(b"int a;")
+            assert Worker.submit(w, snap(1u64, 1u64, Option.Some((4u64, 4u64))), Job.Full(src.clone()))
+            let _ = take_or_trap(w)
+            // Replacing the mirror recycles the old buffer for `spare`.
+            let next = Vec.new<u8>()
+            next.push_bytes(b"int b;")
+            assert Worker.submit(w, snap(2u64, 1u64, Option.Some((4u64, 4u64))), Job.Full(next))
+            let _ = take_or_trap(w)
+            let spare = Worker.spare(w)
+            assert spare.len() == 0u64
+            assert std.Vec.cap(spare) >= 6u64
+            // Cancel stops the loop; a cancelled worker refuses new work.
+            Worker.cancel(w)
+            let late = Vec.new<u8>()
+            late.push_bytes(b"int c;")
+            assert !Worker.submit(w, snap(3u64, 1u64, Option.None), Job.Full(late))
+            Worker.forget(w, 1u64)
+            std.tasks.Task.join_ok(move t)
+            assert Worker.ready(w).len() == 0u64
+            Worker.close(move w)
+        }
+    }
+}
+
+/// Deterministic xorshift generator (fuzz.rs `Rng`).
+struct Rng {
+    state: u64,
+}
+
+priv fn Rng.new(seed: u64) -> Rng {
+    Rng { state: seed }
+}
+
+priv fn Rng.next(mut r: Rng) -> u32 {
+    let x = r.state
+    x = x ^ (x << 13u64)
+    x = x ^ (x >> 7u64)
+    x = x ^ (x << 17u64)
+    r.state = x
+    (x >> 16u64).to_u32()
+}
+
+priv fn Rng.below(mut r: Rng, n: u32) -> u32 {
+    let d = if n < 1u32 { 1u32 } else { n }
+    Rng.next(mut r) % d
+}
+
+/// The hostile-input piece table from fuzz.rs.
+priv fn pieces() -> Vec<Vec<u8>> {
+    let out = Vec.new<Vec<u8>>()
+    let one = Vec.new<u8>()
+    one.push_bytes(b"int")
+    out.push(one)
+    let one = Vec.new<u8>()
+    one.push_bytes(b"x")
+    out.push(one)
+    let one = Vec.new<u8>()
+    one.push_bytes(b"(")
+    out.push(one)
+    let one = Vec.new<u8>()
+    one.push_bytes(b")")
+    out.push(one)
+    let one = Vec.new<u8>()
+    one.push_bytes(b"{")
+    out.push(one)
+    let one = Vec.new<u8>()
+    one.push_bytes(b"}")
+    out.push(one)
+    let one = Vec.new<u8>()
+    one.push_bytes(b"[")
+    out.push(one)
+    let one = Vec.new<u8>()
+    one.push_bytes(b"]")
+    out.push(one)
+    let one = Vec.new<u8>()
+    one.push_bytes(b";")
+    out.push(one)
+    let one = Vec.new<u8>()
+    one.push_bytes(b"\"")
+    out.push(one)
+    let one = Vec.new<u8>()
+    one.push_bytes(b"'")
+    out.push(one)
+    let one = Vec.new<u8>()
+    one.push_bytes(b"\\")
+    out.push(one)
+    let one = Vec.new<u8>()
+    one.push_bytes(b"/*")
+    out.push(one)
+    let one = Vec.new<u8>()
+    one.push_bytes(b"*/")
+    out.push(one)
+    let one = Vec.new<u8>()
+    one.push_bytes(b"//")
+    out.push(one)
+    let one = Vec.new<u8>()
+    one.push_bytes(b"\n")
+    out.push(one)
+    let one = Vec.new<u8>()
+    one.push_bytes(b"#define")
+    out.push(one)
+    let one = Vec.new<u8>()
+    one.push_bytes(b"#include")
+    out.push(one)
+    let one = Vec.new<u8>()
+    one.push_bytes(b"<stdio.h>")
+    out.push(one)
+    let one = Vec.new<u8>()
+    one.push_bytes(b"R\"delim(raw)delim\"")
+    out.push(one)
+    let one = Vec.new<u8>()
+    one.push_bytes(b"L\"wide\"")
+    out.push(one)
+    let one = Vec.new<u8>()
+    one.push_bytes(b"u8\"utf\"")
+    out.push(one)
+    let one = Vec.new<u8>()
+    one.push_bytes(b"U'c'")
+    out.push(one)
+    let one = Vec.new<u8>()
+    one.push_bytes(b"0x")
+    out.push(one)
+    let one = Vec.new<u8>()
+    one.push_bytes(b"0b")
+    out.push(one)
+    let one = Vec.new<u8>()
+    one.push_bytes(b"123")
+    out.push(one)
+    let one = Vec.new<u8>()
+    one.push_bytes(b"1.2e-3f")
+    out.push(one)
+    let one = Vec.new<u8>()
+    one.push_bytes(b"\\\n")
+    out.push(one)
+    let one = Vec.new<u8>()
+    one.push_bytes(b"\0")
+    out.push(one)
+    let one = Vec.new<u8>()
+    one.push_bytes(b"\xff")
+    out.push(one)
+    let one = Vec.new<u8>()
+    one.push_bytes(b"\xc3\xa9")
+    out.push(one)
+    let one = Vec.new<u8>()
+    one.push_bytes(b" ")
+    out.push(one)
+    let one = Vec.new<u8>()
+    one.push_bytes(b"\t")
+    out.push(one)
+    let one = Vec.new<u8>()
+    one.push_bytes(b"'unterminated")
+    out.push(one)
+    let one = Vec.new<u8>()
+    one.push_bytes(b"\"unterminated")
+    out.push(one)
+    let one = Vec.new<u8>()
+    one.push_bytes(b"/*unterminated")
+    out.push(one)
+    let one = Vec.new<u8>()
+    one.push_bytes(b"R\"x(")
+    out.push(one)
+    let one = Vec.new<u8>()
+    one.push_bytes(b"$")
+    out.push(one)
+    out
+}
+
+priv fn random_source(mut rng: Rng, len: u64) -> Vec<u8> {
+    let table = pieces()
+    let out = Vec.new<u8>()
+    let i: u64 = 0u64
+    while i < len {
+        if Rng.below(mut rng, 5u32) == 0u32 {
+            out.push((Rng.next(mut rng) % 256u32).to_u8())
+        } else {
+            let pick = Rng.below(mut rng, table.len().to_u32()).to_u64()
+            out.push_bytes(table[pick].view_of())
+        }
+        i = i + 1u64
+    }
+    out
+}
+
+/// Check token bounds, index lookups and symbol offsets for one source.
+priv fn exercise(src: [u8]) {
+    let tokens = Vec.new<fiveed.syntax.lex.Token>()
+    let lexer = fiveed.syntax.lex.Lexer.new(src)
+    let running = true
+    while running {
+        match fiveed.syntax.lex.Lexer.next(mut lexer) {
+            .Some(t) => tokens.push(t),
+            .None => break,
+        }
+    }
+    let last: u64 = 0u64
+    let i: u64 = 0u64
+    while i < tokens.len() {
+        let t = tokens[i]
+        assert t.at() <= t.end() && t.end() <= src.len()
+        assert t.at() >= last
+        last = t.end()
+        let _ = t.kind().category()
+        i = i + 1u64
+    }
+    let index = Index.parse(src)
+    let positions = Vec.new<u64>()
+    positions.push(0u64)
+    positions.push(src.len() / 2u64)
+    positions.push(src.len())
+    positions.push(18_446_744_073_709_551_615u64)
+    for pos in positions {
+        let _ = Index.at(index, pos)
+        assert Index.enclosing(index, pos).len() <= 64u64
+    }
+    let s: u64 = 0u64
+    while s < index.symbols.len() {
+        assert index.symbols[s].offset <= src.len()
+        s = s + 1u64
+    }
+    let d: u64 = 0u64
+    while d < index.declarations.len() {
+        assert index.declarations[d].offset <= src.len()
+        d = d + 1u64
+    }
+}
+
+test "seeded random sources never panic" {
+    let seed: u64 = 1u64
+    while seed <= 48u64 {
+        let mixed = std.u64.wrapping_mul(seed, 11_400_714_819_323_198_485u64)
+        let rng = Rng.new(mixed)
+        let src = random_source(mut rng, 80u64)
+        exercise(src)
+        seed = seed + 1u64
+    }
+}
+
+test "pathological sources are linear and bounded" {
+    let cases = Vec.new<Vec<u8>>()
+    let one = Vec.new<u8>()
+    let i: u64 = 0u64
+    while i < 100_000u64 {
+        one.push(40u8)
+        i = i + 1u64
+    }
+    cases.push(one)
+    let two = Vec.new<u8>()
+    let i: u64 = 0u64
+    while i < 100_000u64 {
+        two.push(123u8)
+        i = i + 1u64
+    }
+    cases.push(two)
+    let three = Vec.new<u8>()
+    let i: u64 = 0u64
+    while i < 50_000u64 {
+        three.push_bytes(b"/*")
+        i = i + 1u64
+    }
+    cases.push(three)
+    let four = Vec.new<u8>()
+    let i: u64 = 0u64
+    while i < 100_000u64 {
+        four.push(34u8)
+        i = i + 1u64
+    }
+    cases.push(four)
+    let five = Vec.new<u8>()
+    let i: u64 = 0u64
+    while i < 100_000u64 {
+        five.push(255u8)
+        i = i + 1u64
+    }
+    cases.push(five)
+    let six = Vec.new<u8>()
+    let i: u64 = 0u64
+    while i < 10_000u64 {
+        six.push_bytes(b"#include <")
+        i = i + 1u64
+    }
+    cases.push(six)
+    let seven = Vec.new<u8>()
+    let i: u64 = 0u64
+    while i < 50_000u64 {
+        seven.push_bytes(b"R\"")
+        i = i + 1u64
+    }
+    cases.push(seven)
+    let eight = Vec.new<u8>()
+    let i: u64 = 0u64
+    while i < 20_000u64 {
+        eight.push_bytes(b"int ")
+        i = i + 1u64
+    }
+    eight.push_bytes(b";")
+    cases.push(eight)
+    for src in move cases {
+        exercise(src)
+    }
+}
+
+test "unclosed and giant tokens stay in bounds" {
+    let src: [u8] = b"\"unterminated string with \\ escape and \0 nul and \xff bytes; // comment"
+    let tokens = Vec.new<fiveed.syntax.lex.Token>()
+    let lexer = fiveed.syntax.lex.Lexer.new(src)
+    let running = true
+    while running {
+        match fiveed.syntax.lex.Lexer.next(mut lexer) {
+            .Some(t) => tokens.push(t),
+            .None => break,
+        }
+    }
+    let i: u64 = 0u64
+    while i < tokens.len() {
+        assert tokens[i].end() <= src.len()
+        i = i + 1u64
+    }
+    let index = Index.parse(src)
+    assert Index.at(index, src.len()) is .None
+    let t: u64 = 0u64
+    while t < index.tokens.len() {
+        let _ = index.tokens[t].kind().category()
+        t = t + 1u64
+    }
 }
