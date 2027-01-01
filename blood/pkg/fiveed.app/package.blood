@@ -8,6 +8,8 @@ Package {
     deps: [
         Dep { name: "tui", source: .Blood, caps: [.Env], allow_ffi: true }
         Dep { name: "terminal", source: .Blood, caps: [.Env], allow_ffi: true }
+        Dep { name: "pty", source: .Blood, allow_ffi: true }
+        Dep { name: "vt", source: .Blood }
         Dep { name: "ui.tokens", source: .Blood }
         Dep { name: "fiveed.core", caps: [] }
         Dep { name: "fiveed.config", caps: [.Env, .Fs] }
