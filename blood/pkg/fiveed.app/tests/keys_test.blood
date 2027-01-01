@@ -1,0 +1,826 @@
+//! M6.1 tests: key names, map selection, shipped bindings, exhaustive `apply`
+//! arms and the `State` invariants those commands keep.
+namespace fiveed.app
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+priv fn keys_empty_state() -> fiveed.app.state.State fails { fiveed.config.parse.ConfigError } {
+    fiveed.app.state.State.default_state()?
+}
+
+priv fn shipped_config() -> fiveed.config.parse.Config needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, fiveed.config.parse.ConfigError } {
+    let src = std.sys.Fs.read_text("../ship_files/bindings.5ed")?
+    fiveed.config.parse.Config.parse(src)?
+}
+
+priv fn opened_state(path: str) -> fiveed.app.state.State needs { std.sys.Fs } fails { std.sys.IoError, fiveed.config.parse.ConfigError } {
+    let state = fiveed.app.state.State.default_state()?
+    let doc = fiveed.core.file.Document.open(1u64, path)?
+    state.panels[0].doc = doc
+    state
+}
+
+priv fn key_event(code: u32, key: u32, us_key: Option<u32>, mods: u8) -> terminal.Event {
+    terminal.Event.Key { code, mods, kind: terminal.KEY_PRESS, key, us_key }
+}
+
+priv fn press(code: u32, mods: u8) -> terminal.Event {
+    key_event(code, code, Option.None, mods)
+}
+
+priv fn expect_key(ev: terminal.Event, name: str, mods: u8) {
+    match fiveed.app.keys.key_name(ev) {
+        .Some(pair) => {
+            assert pair.0 == name
+            assert pair.1 == mods
+        }
+        .None => assert false,
+    }
+}
+
+priv fn expect_none(ev: terminal.Event) {
+    match fiveed.app.keys.key_name(ev) {
+        .Some(_) => assert false,
+        .None => (),
+    }
+}
+
+priv fn is_cmd(
+    got: Option<fiveed.config.commands.Command>,
+    want: fiveed.config.commands.Command,
+) -> bool {
+    match got {
+        .Some(cmd) => cmd == want,
+        .None => false,
+    }
+}
+
+/// Assert the invariants every `apply` arm must keep.
+priv fn check_invariants(s: fiveed.app.state.State) {
+    assert s.panels.len() >= 1u64
+    assert s.active < s.panels.len()
+    assert fiveed.app.state.State.active_index(s) < s.panels.len()
+    assert !terminal.has_term_hazard(s.message)
+    let n = s.panels.len()
+    for i in 0..n {
+        let pane = s.panels[i]
+        assert pane.id < s.next_id
+        let len = fiveed.core.buffer.Buffer.len(pane.doc.buffer)
+        assert pane.view.cursor <= len
+        match pane.view.mark {
+            .Some(m) => assert m <= len,
+            .None => (),
+        }
+        for j in (i + 1u64)..n {
+            assert s.panels[j].id != pane.id
+        }
+    }
+}
+
+/// Replace the active pane's text (the pane starts empty in these tests).
+priv fn set_text(mut s: fiveed.app.state.State, text: str) -> bool {
+    let data = std.bytes.of_str(text)
+    let views = Vec.new<fiveed.core.buffer.View>()
+    views.push(s.panels[0].view)
+    let ok: bool = try {
+        s.panels[0].doc.buffer.edit(
+            [fiveed.core.buffer.Edit { lo: 0u64, hi: 0u64, text: data }],
+            mut views.view_of_mut(),
+        )?
+        true
+    } catch {
+        fiveed.core.buffer.EditError.Overlapping => false,
+        fiveed.core.buffer.EditError.OutOfRange => false,
+    }
+    if ok {
+        s.panels[0].view = views[0]
+    }
+    ok
+}
+
+priv fn cursor_at(s: fiveed.app.state.State, at: u64) {
+    assert s.panels[0].view.cursor == at
+}
+
+priv fn active_len(s: fiveed.app.state.State) -> u64 {
+    fiveed.core.buffer.Buffer.len(s.panels[0].doc.buffer)
+}
+
+// ---------------------------------------------------------------------------
+// key_name
+// ---------------------------------------------------------------------------
+
+test "keys: key_name maps letters, digits and punctuation" {
+    // Letters type uppercase key names; the typed character is already the
+    // shifted scalar in `code`.
+    let lower: u32 = 97u32
+    let i: u32 = 0u32
+    while i < 26u32 {
+        let c = lower + i
+        let upper = c - 32u32
+        let want = std.text.with_capacity(4u64)
+        std.text.push_char(mut want, std.text.Char(upper))
+        expect_key(press(c, 0u8), want, 0u8)
+        expect_key(press(upper, 0u8), want, 0u8)
+        i += 1u32
+    }
+    let digit: u32 = 48u32
+    let d: u32 = 0u32
+    while d < 10u32 {
+        let c = digit + d
+        let want = std.text.with_capacity(4u64)
+        std.text.push_char(mut want, std.text.Char(c))
+        expect_key(press(c, 0u8), want, 0u8)
+        d += 1u32
+    }
+    expect_key(press(44u32, 0u8), "Comma", 0u8)
+    expect_key(press(46u32, 0u8), "Period", 0u8)
+    expect_key(press(59u32, 0u8), "Semicolon", 0u8)
+    expect_key(press(39u32, 0u8), "Quote", 0u8)
+    expect_key(press(96u32, 0u8), "Tick", 0u8)
+    expect_key(press(45u32, 0u8), "Minus", 0u8)
+    expect_key(press(61u32, 0u8), "Equal", 0u8)
+    expect_key(press(91u32, 0u8), "LeftBracket", 0u8)
+    expect_key(press(93u32, 0u8), "RightBracket", 0u8)
+    expect_key(press(47u32, 0u8), "ForwardSlash", 0u8)
+    expect_key(press(92u32, 0u8), "BackwardSlash", 0u8)
+    expect_key(press(32u32, 0u8), "Space", 0u8)
+    // Shifted US symbols map back to their base key name.
+    expect_key(press(60u32, 0u8), "Comma", 0u8)
+    expect_key(press(63u32, 0u8), "ForwardSlash", 0u8)
+    expect_key(press(95u32, 0u8), "Minus", 0u8)
+    expect_key(press(126u32, 0u8), "Tick", 0u8)
+    expect_key(press(33u32, 0u8), "1", 0u8)
+}
+
+test "keys: key_name maps special keys and translates modifiers" {
+    expect_key(press(ui.tokens.KEY_TAB, 0u8), "Tab", 0u8)
+    expect_key(press(ui.tokens.KEY_ENTER, 0u8), "Return", 0u8)
+    expect_key(press(ui.tokens.KEY_ESCAPE, 0u8), "Escape", 0u8)
+    expect_key(press(ui.tokens.KEY_BACKSPACE, 0u8), "Backspace", 0u8)
+    expect_key(press(8u32, 0u8), "Backspace", 0u8)
+    expect_key(press(ui.tokens.KEY_INSERT, 0u8), "Insert", 0u8)
+    expect_key(press(ui.tokens.KEY_DELETE, 0u8), "Delete", 0u8)
+    expect_key(press(ui.tokens.KEY_LEFT, 0u8), "Left", 0u8)
+    expect_key(press(ui.tokens.KEY_RIGHT, 0u8), "Right", 0u8)
+    expect_key(press(ui.tokens.KEY_UP, 0u8), "Up", 0u8)
+    expect_key(press(ui.tokens.KEY_DOWN, 0u8), "Down", 0u8)
+    expect_key(press(ui.tokens.KEY_PAGE_UP, 0u8), "PageUp", 0u8)
+    expect_key(press(ui.tokens.KEY_PAGE_DOWN, 0u8), "PageDown", 0u8)
+    expect_key(press(ui.tokens.KEY_HOME, 0u8), "Home", 0u8)
+    expect_key(press(ui.tokens.KEY_END, 0u8), "End", 0u8)
+    expect_key(press(ui.tokens.KEY_MENU, 0u8), "Menu", 0u8)
+    // F1..F24.
+    let f: u32 = 0u32
+    while f < 24u32 {
+        let code = ui.tokens.KEY_F1 + f
+        let want = std.text.with_capacity(8u64)
+        want.push("F")
+        std.text.push_u64(mut want, (f + 1u32).to_u64())
+        expect_key(press(code, 0u8), want, 0u8)
+        f += 1u32
+    }
+    // Keypad and extra keys.
+    expect_key(press(57399u32, 0u8), "NumPad0", 0u8)
+    expect_key(press(57408u32, 0u8), "NumPad9", 0u8)
+    expect_key(press(57409u32, 0u8), "NumPadDot", 0u8)
+    expect_key(press(57410u32, 0u8), "NumPadSlash", 0u8)
+    expect_key(press(57411u32, 0u8), "NumPadStar", 0u8)
+    expect_key(press(57412u32, 0u8), "NumPadMinus", 0u8)
+    expect_key(press(57413u32, 0u8), "NumPadPlus", 0u8)
+    expect_key(press(57414u32, 0u8), "Return", 0u8)
+    expect_key(press(57428u32, 0u8), "Ex0", 0u8)
+    expect_key(press(57440u32, 0u8), "Ex12", 0u8)
+    expect_key(press(57358u32, 0u8), "CapsLock", 0u8)
+    expect_key(press(57360u32, 0u8), "NumLock", 0u8)
+    expect_key(press(57359u32, 0u8), "ScrollLock", 0u8)
+    expect_key(press(57362u32, 0u8), "Pause", 0u8)
+    // Modifier-only keys and release events are not chords.
+    expect_none(press(57441u32, 0u8))
+    expect_none(press(57454u32, 0u8))
+    expect_none(terminal.Event.Key { code: 97u32, mods: 0u8, kind: terminal.KEY_RELEASE, key: 97u32, us_key: Option.None })
+    expect_none(terminal.Event.None)
+
+    // Modifier bit translation: terminal Shift=1 Ctrl=4 -> bindings Ctrl=1 Shift=4.
+    expect_key(press(97u32, terminal.MOD_CTRL), "A", fiveed.config.bindings.CONTROL)
+    expect_key(press(97u32, terminal.MOD_SHIFT), "A", fiveed.config.bindings.SHIFT)
+    expect_key(press(97u32, terminal.MOD_ALT), "A", fiveed.config.bindings.ALT)
+    expect_key(press(97u32, terminal.MOD_SUPER), "A", fiveed.config.bindings.SUPER)
+    expect_key(
+        press(44u32, terminal.MOD_CTRL | terminal.MOD_SHIFT),
+        "Comma",
+        fiveed.config.bindings.CONTROL | fiveed.config.bindings.SHIFT,
+    )
+    expect_key(
+        press(44u32, terminal.MOD_CTRL | terminal.MOD_ALT | terminal.MOD_SHIFT | terminal.MOD_SUPER),
+        "Comma",
+        fiveed.config.bindings.CONTROL
+            | fiveed.config.bindings.ALT
+            | fiveed.config.bindings.SHIFT
+            | fiveed.config.bindings.SUPER,
+    )
+}
+
+test "keys: key_name handles physical keys and AltGr" {
+    // The key types ',' (44) at the US place 'w' (119).
+    let ev = key_event(44u32, 44u32, Option.Some(119u32), 0u8)
+    match fiveed.app.keys.key_name(ev) {
+        .Some(pair) => assert pair.0 == "Comma",
+        .None => assert false,
+    }
+    match fiveed.app.keys.key_name_with(ev, true, false) {
+        .Some(pair) => {
+            assert pair.0 == "W"
+            assert pair.1 == 0u8
+        }
+        .None => assert false,
+    }
+    // AltGr: Ctrl+Alt is stripped when lalt_lctrl_is_altgr is on.
+    let altgr_ev = press(64u32, terminal.MOD_CTRL | terminal.MOD_ALT)
+    match fiveed.app.keys.key_name_with(altgr_ev, false, false) {
+        .Some(pair) => {
+            assert pair.0 == "2"
+            assert pair.1 == (fiveed.config.bindings.CONTROL | fiveed.config.bindings.ALT)
+        }
+        .None => assert false,
+    }
+    match fiveed.app.keys.key_name_with(altgr_ev, false, true) {
+        .Some(pair) => {
+            assert pair.0 == "2"
+            assert pair.1 == 0u8
+        }
+        .None => assert false,
+    }
+}
+
+test "keys: key_name_for reads bind_by_physical_key and lalt_lctrl_is_altgr" {
+    let cfg = fiveed.config.parse.Config.parse(
+        "bind_by_physical_key = true; lalt_lctrl_is_altgr = true;",
+    )?
+    let state = fiveed.app.state.State.new(cfg)
+    let ev = key_event(44u32, 44u32, Option.Some(119u32), 0u8)
+    match fiveed.app.keys.key_name_for(state, ev) {
+        .Some(pair) => {
+            assert pair.0 == "W"
+            assert pair.1 == 0u8
+        }
+        .None => assert false,
+    }
+    let altgr_ev = press(64u32, terminal.MOD_CTRL | terminal.MOD_ALT)
+    match fiveed.app.keys.key_name_for(state, altgr_ev) {
+        .Some(pair) => {
+            assert pair.0 == "2"
+            assert pair.1 == 0u8
+        }
+        .None => assert false,
+    }
+    // With the default config both flags are off.
+    let plain = keys_empty_state()?
+    match fiveed.app.keys.key_name_for(plain, ev) {
+        .Some(pair) => assert pair.0 == "Comma",
+        .None => assert false,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// map_for and shipped bindings
+// ---------------------------------------------------------------------------
+
+test "keys: map_for follows focus and treat_as_code" {
+    provide { std.sys.SystemFs } {
+        let state = keys_empty_state()?
+        assert fiveed.app.keys.map_for(state) == "keys_file"
+        state.focus = fiveed.app.state.Focus.Build
+        assert fiveed.app.keys.map_for(state) == "keys_file"
+        state.focus = fiveed.app.state.Focus.Git
+        assert fiveed.app.keys.map_for(state) == "keys_git"
+        state.focus = fiveed.app.state.Focus.Agent
+        assert fiveed.app.keys.map_for(state) == "keys_agent"
+        state.focus = fiveed.app.state.Focus.Lister
+        assert fiveed.app.keys.map_for(state) == "keys_global"
+        state.focus = fiveed.app.state.Focus.Prompt
+        assert fiveed.app.keys.map_for(state) == "keys_global"
+
+        let code_state = opened_state("../src/custom/5ed_managed_ids.h")?
+        assert fiveed.app.keys.map_for(code_state) == "keys_code"
+        let text_state = opened_state("../ship_files/config.5ed")?
+        assert fiveed.app.keys.map_for(text_state) == "keys_file"
+
+        // treat_as_code excludes .h, so the buffer falls back to keys_file.
+        let cfg = fiveed.config.parse.Config.parse("treat_as_code = \".cpp\";")?
+        let excluded = fiveed.app.state.State.new(cfg)
+        excluded.panels[0].doc = fiveed.core.file.Document.open(
+            1u64,
+            "../src/custom/5ed_managed_ids.h",
+        )?
+        assert fiveed.app.keys.map_for(excluded) == "keys_file"
+    }
+}
+
+test "keys: shipped bindings resolve documented commands" {
+    provide { std.sys.SystemFs } {
+        let config = shipped_config()?
+        let loaded = fiveed.config.bindings.Bindings.load(config)
+        let bindings = loaded.0
+        assert loaded.1.len() == 0u64
+
+        // Every chord the shipped maps expose resolves back to its command.
+        let maps = ["keys_global", "keys_file", "keys_code", "keys_agent", "keys_git"]
+        let total: u64 = 0u64
+        for map in maps {
+            for entry in fiveed.config.commands.COMMANDS {
+                let list = fiveed.config.bindings.Bindings.chords(bindings, map, entry.id)
+                total += list.len()
+                for chord in list {
+                    let got = fiveed.config.bindings.Bindings.resolve(
+                        bindings,
+                        map,
+                        chord.0,
+                        chord.1,
+                    )
+                    assert is_cmd(got, entry.id)
+                }
+            }
+        }
+        assert total > 100u64
+
+        let state = fiveed.app.state.State.new(config.clone())
+        let ctrl = fiveed.config.bindings.CONTROL
+        let alt = fiveed.config.bindings.ALT
+        let shift = fiveed.config.bindings.SHIFT
+
+        // Editor on a text buffer: keys_file with keys_global fallback.
+        assert is_cmd(fiveed.app.keys.route(state, "S", ctrl), fiveed.config.commands.Command.Save)
+        assert is_cmd(fiveed.app.keys.route(state, "C", ctrl), fiveed.config.commands.Command.Copy)
+        assert is_cmd(fiveed.app.keys.route(state, "Comma", ctrl), fiveed.config.commands.Command.ChangeActivePanel)
+        assert is_cmd(fiveed.app.keys.route(state, "Comma", ctrl | shift), fiveed.config.commands.Command.ChangeActivePanelBackwards)
+        assert is_cmd(fiveed.app.keys.route(state, "O", alt), fiveed.config.commands.Command.OpenInOther)
+        assert is_cmd(fiveed.app.keys.route(state, "F4", alt), fiveed.config.commands.Command.Exit5ed)
+        assert is_cmd(fiveed.app.keys.route(state, "F1", 0u8), fiveed.config.commands.Command.ProjectFkeyCommand)
+        assert is_cmd(fiveed.app.keys.route(state, "S", ctrl | shift), fiveed.config.commands.Command.SaveAllDirtyBuffers)
+        assert is_cmd(fiveed.app.keys.route(state, "Delete", 0u8), fiveed.config.commands.Command.DeleteChar)
+        assert is_cmd(fiveed.app.keys.route(state, "Backspace", 0u8), fiveed.config.commands.Command.BackspaceChar)
+        assert is_cmd(fiveed.app.keys.route(state, "Up", 0u8), fiveed.config.commands.Command.MoveUp)
+        assert is_cmd(fiveed.app.keys.route(state, "Space", ctrl), fiveed.config.commands.Command.SetMark)
+
+        // Git panel: keys_git only.
+        let git_state = fiveed.app.state.State.new(config.clone())
+        git_state.focus = fiveed.app.state.Focus.Git
+        assert is_cmd(fiveed.app.keys.route(git_state, "A", alt), fiveed.config.commands.Command.AgentOpen)
+        assert is_cmd(fiveed.app.keys.route(git_state, "G", alt), fiveed.config.commands.Command.GitOpen)
+        assert is_cmd(fiveed.app.keys.route(git_state, "Comma", ctrl), fiveed.config.commands.Command.ChangeActivePanel)
+        assert is_cmd(fiveed.app.keys.route(git_state, "BackwardSlash", alt), fiveed.config.commands.Command.QuickSwapBuffer)
+        assert is_cmd(fiveed.app.keys.route(git_state, "F4", alt), fiveed.config.commands.Command.Exit5ed)
+        assert is_cmd(fiveed.app.keys.route(git_state, "X", alt), fiveed.config.commands.Command.CommandLister)
+
+        // Agent pane: keys_agent.
+        let agent_state = fiveed.app.state.State.new(config.clone())
+        agent_state.focus = fiveed.app.state.Focus.Agent
+        assert is_cmd(fiveed.app.keys.route(agent_state, "C", ctrl | shift), fiveed.config.commands.Command.AgentCopyScreen)
+        assert is_cmd(fiveed.app.keys.route(agent_state, "F", ctrl | shift), fiveed.config.commands.Command.AgentFollowToggle)
+        assert is_cmd(fiveed.app.keys.route(agent_state, "W", ctrl | shift), fiveed.config.commands.Command.AgentClose)
+        assert is_cmd(fiveed.app.keys.route(agent_state, "PageUp", shift), fiveed.config.commands.Command.AgentScrollPageUp)
+        assert is_cmd(fiveed.app.keys.route(agent_state, "PageDown", shift), fiveed.config.commands.Command.AgentScrollPageDown)
+        assert is_cmd(fiveed.app.keys.route(agent_state, "Comma", ctrl), fiveed.config.commands.Command.ChangeActivePanel)
+        assert is_cmd(fiveed.app.keys.route(agent_state, "F4", alt), fiveed.config.commands.Command.Exit5ed)
+
+        // Code buffer: keys_code with keys_file -> keys_global fallback.
+        let code_state = fiveed.app.state.State.new(config.clone())
+        code_state.panels[0].doc = fiveed.core.file.Document.open(
+            1u64,
+            "../src/custom/5ed_managed_ids.h",
+        )?
+        assert fiveed.app.keys.map_for(code_state) == "keys_code"
+        assert is_cmd(fiveed.app.keys.route(code_state, "Left", ctrl), fiveed.config.commands.Command.MoveLeftAlphaNumericBoundary)
+        assert is_cmd(fiveed.app.keys.route(code_state, "Tab", 0u8), fiveed.config.commands.Command.WordComplete)
+        assert is_cmd(fiveed.app.keys.route(code_state, "Semicolon", ctrl), fiveed.config.commands.Command.CommentLineToggle)
+        assert is_cmd(fiveed.app.keys.route(code_state, "D", alt), fiveed.config.commands.Command.ListAllLocationsOfTypeDefinition)
+        assert is_cmd(fiveed.app.keys.route(code_state, "S", ctrl), fiveed.config.commands.Command.Save)
+        assert is_cmd(fiveed.app.keys.route(code_state, "Left", 0u8), fiveed.config.commands.Command.MoveLeft)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// apply: exhaustive table and invariants
+// ---------------------------------------------------------------------------
+
+test "keys: every COMMANDS entry has an apply arm" {
+    let n = fiveed.config.commands.COMMANDS.len()
+    assert n == 225u64
+    for entry in fiveed.config.commands.COMMANDS {
+        let state = keys_empty_state()?
+        let _act = fiveed.app.keys.apply(mut state, entry.id)
+        check_invariants(state)
+    }
+}
+
+test "keys: deferred commands are explicit no-ops" {
+    let cmds = [
+        fiveed.config.commands.Command.KeyboardMacroStartRecording,
+        fiveed.config.commands.Command.KeyboardMacroFinishRecording,
+        fiveed.config.commands.Command.KeyboardMacroReplay,
+        fiveed.config.commands.Command.SnippetLister,
+        fiveed.config.commands.Command.ProjectReprint,
+        fiveed.config.commands.Command.ToggleLineNumbers,
+        fiveed.config.commands.Command.Copy,
+        fiveed.config.commands.Command.WriteBlock,
+    ]
+    for cmd in cmds {
+        let state = keys_empty_state()?
+        let before = state.panels.len()
+        let act = fiveed.app.keys.apply(mut state, cmd)
+        assert act is .None
+        assert state.panels.len() == before
+        assert state.message.len() == 0u64
+        check_invariants(state)
+    }
+}
+
+test "keys: split, close, swap and open keep State invariants" {
+    let state = keys_empty_state()?
+    check_invariants(state)
+
+    let act = fiveed.app.keys.apply(mut state, fiveed.config.commands.Command.OpenPanelVsplit)
+    assert act is .Redraw
+    assert state.panels.len() == 2u64
+    assert state.panels[0].id != state.panels[1].id
+    check_invariants(state)
+
+    let _ = fiveed.app.keys.apply(mut state, fiveed.config.commands.Command.OpenPanelHsplit)
+    assert state.panels.len() == 3u64
+    check_invariants(state)
+
+    let a0 = state.active
+    let _ = fiveed.app.keys.apply(mut state, fiveed.config.commands.Command.ChangeActivePanel)
+    assert state.active == (a0 + 1u64) % 3u64
+    let _ = fiveed.app.keys.apply(mut state, fiveed.config.commands.Command.ChangeActivePanelBackwards)
+    assert state.active == a0
+    let _ = fiveed.app.keys.apply(mut state, fiveed.config.commands.Command.BasicChangeActivePanel)
+    assert state.active == (a0 + 1u64) % 3u64
+    let _ = fiveed.app.keys.apply(mut state, fiveed.config.commands.Command.ChangeActivePanelBackwards)
+    assert state.active == a0
+
+    let _ = fiveed.app.keys.apply(mut state, fiveed.config.commands.Command.SwapPanels)
+    assert state.active == (a0 + 1u64) % 3u64
+    check_invariants(state)
+
+    let cur = state.active
+    let _ = fiveed.app.keys.apply(mut state, fiveed.config.commands.Command.QuickSwapBuffer)
+    assert state.active == cur
+    check_invariants(state)
+
+    let _ = fiveed.app.keys.apply(mut state, fiveed.config.commands.Command.ViewBufferOtherPanel)
+    assert state.panels.len() == 3u64
+    check_invariants(state)
+
+    let _ = fiveed.app.keys.apply(mut state, fiveed.config.commands.Command.ClosePanel)
+    assert state.panels.len() == 2u64
+    check_invariants(state)
+    let _ = fiveed.app.keys.apply(mut state, fiveed.config.commands.Command.ClosePanel)
+    assert state.panels.len() == 1u64
+    assert state.active == 0u64
+    check_invariants(state)
+    let act_last = fiveed.app.keys.apply(mut state, fiveed.config.commands.Command.ClosePanel)
+    assert act_last is .None
+    assert state.panels.len() == 1u64
+    assert state.message == "Cannot close the last panel"
+    check_invariants(state)
+
+    let _ = fiveed.app.keys.apply(mut state, fiveed.config.commands.Command.InteractiveNew)
+    assert state.panels.len() == 2u64
+    assert state.active == 1u64
+    check_invariants(state)
+
+    // ViewBufferOtherPanel from a single panel copies the bytes and view.
+    let single = keys_empty_state()?
+    assert set_text(mut single, "hello\n")
+    let _ = fiveed.app.keys.apply(mut single, fiveed.config.commands.Command.GotoBeginningOfFile)
+    let _ = fiveed.app.keys.apply(mut single, fiveed.config.commands.Command.ViewBufferOtherPanel)
+    assert single.panels.len() == 2u64
+    assert active_len(single) == 6u64
+    assert fiveed.core.buffer.Buffer.len(single.panels[1].doc.buffer) == 6u64
+    check_invariants(single)
+
+    // Split copies the active buffer's bytes and view into the new pane.
+    let copy = keys_empty_state()?
+    assert set_text(mut copy, "hi")
+    let _ = fiveed.app.keys.apply(mut copy, fiveed.config.commands.Command.OpenPanelVsplit)
+    assert copy.panels.len() == 2u64
+    assert fiveed.core.buffer.Buffer.len(copy.panels[1].doc.buffer) == 2u64
+    check_invariants(copy)
+
+    // KillBuffer from one panel replaces it with a fresh scratch buffer.
+    let lone = keys_empty_state()?
+    let old_id = lone.panels[0].id
+    let _ = fiveed.app.keys.apply(mut lone, fiveed.config.commands.Command.KillBuffer)
+    assert lone.panels.len() == 1u64
+    assert lone.panels[0].id != old_id
+    check_invariants(lone)
+    let two = keys_empty_state()?
+    let _ = fiveed.app.keys.apply(mut two, fiveed.config.commands.Command.OpenPanelVsplit)
+    let _ = fiveed.app.keys.apply(mut two, fiveed.config.commands.Command.KillBuffer)
+    assert two.panels.len() == 1u64
+    check_invariants(two)
+
+    // Splits stop at the 16-panel limit.
+    let many = keys_empty_state()?
+    let k: u64 = 0u64
+    while k < 20u64 {
+        let _ = fiveed.app.keys.apply(mut many, fiveed.config.commands.Command.OpenPanelVsplit)
+        k += 1u64
+    }
+    assert many.panels.len() == 16u64
+    assert many.message == "All 16 panels are in use"
+    check_invariants(many)
+}
+
+test "keys: editing and movement commands keep buffer invariants" {
+    let state = keys_empty_state()?
+    let _ = fiveed.app.keys.apply(mut state, fiveed.config.commands.Command.WriteSpace)
+    assert active_len(state) == 1u64
+    assert fiveed.core.buffer.Buffer.is_dirty(state.panels[0].doc.buffer)
+    let _ = fiveed.app.keys.apply(mut state, fiveed.config.commands.Command.WriteUnderscore)
+    assert active_len(state) == 2u64
+    let _ = fiveed.app.keys.apply(mut state, fiveed.config.commands.Command.GotoEndOfFile)
+    let _ = fiveed.app.keys.apply(mut state, fiveed.config.commands.Command.BackspaceChar)
+    assert active_len(state) == 1u64
+    let _ = fiveed.app.keys.apply(mut state, fiveed.config.commands.Command.GotoBeginningOfFile)
+    let _ = fiveed.app.keys.apply(mut state, fiveed.config.commands.Command.DeleteChar)
+    assert active_len(state) == 0u64
+    check_invariants(state)
+
+    // Undo / redo.
+    let u = keys_empty_state()?
+    assert set_text(mut u, "abc")
+    let _ = fiveed.app.keys.apply(mut u, fiveed.config.commands.Command.GotoEndOfFile)
+    let _ = fiveed.app.keys.apply(mut u, fiveed.config.commands.Command.WriteSpace)
+    assert active_len(u) == 4u64
+    let _ = fiveed.app.keys.apply(mut u, fiveed.config.commands.Command.Undo)
+    assert active_len(u) == 3u64
+    let _ = fiveed.app.keys.apply(mut u, fiveed.config.commands.Command.Redo)
+    assert active_len(u) == 4u64
+    let _ = fiveed.app.keys.apply(mut u, fiveed.config.commands.Command.UndoAllBuffers)
+    assert active_len(u) == 3u64
+    let _ = fiveed.app.keys.apply(mut u, fiveed.config.commands.Command.RedoAllBuffers)
+    assert active_len(u) == 4u64
+    check_invariants(u)
+
+    // Movement on three lines: "ab\ncd\nef\n" (len 9).
+    let m = keys_empty_state()?
+    assert set_text(mut m, "ab\ncd\nef\n")
+    let _ = fiveed.app.keys.apply(mut m, fiveed.config.commands.Command.GotoBeginningOfFile)
+    cursor_at(m, 0u64)
+    let _ = fiveed.app.keys.apply(mut m, fiveed.config.commands.Command.MoveRight)
+    cursor_at(m, 1u64)
+    let _ = fiveed.app.keys.apply(mut m, fiveed.config.commands.Command.MoveDown)
+    cursor_at(m, 4u64)
+    let _ = fiveed.app.keys.apply(mut m, fiveed.config.commands.Command.MoveDown)
+    cursor_at(m, 7u64)
+    let _ = fiveed.app.keys.apply(mut m, fiveed.config.commands.Command.MoveUp)
+    cursor_at(m, 4u64)
+    let _ = fiveed.app.keys.apply(mut m, fiveed.config.commands.Command.MoveLeft)
+    cursor_at(m, 3u64)
+    let _ = fiveed.app.keys.apply(mut m, fiveed.config.commands.Command.SeekEndOfLine)
+    cursor_at(m, 5u64)
+    let _ = fiveed.app.keys.apply(mut m, fiveed.config.commands.Command.SeekBeginningOfLine)
+    cursor_at(m, 3u64)
+    let _ = fiveed.app.keys.apply(mut m, fiveed.config.commands.Command.GotoEndOfFile)
+    cursor_at(m, 9u64)
+    let _ = fiveed.app.keys.apply(mut m, fiveed.config.commands.Command.PageUp)
+    cursor_at(m, 0u64)
+    let _ = fiveed.app.keys.apply(mut m, fiveed.config.commands.Command.PageDown)
+    cursor_at(m, 9u64)
+    let _ = fiveed.app.keys.apply(mut m, fiveed.config.commands.Command.MoveUp10)
+    cursor_at(m, 0u64)
+    let _ = fiveed.app.keys.apply(mut m, fiveed.config.commands.Command.MoveDown10)
+    cursor_at(m, 9u64)
+    let _ = fiveed.app.keys.apply(mut m, fiveed.config.commands.Command.GotoBeginningOfFile)
+    cursor_at(m, 0u64)
+    let _ = fiveed.app.keys.apply(mut m, fiveed.config.commands.Command.MoveDownTextual)
+    cursor_at(m, 3u64)
+    check_invariants(m)
+
+    // Mark / selection / delete.
+    let sel = keys_empty_state()?
+    assert set_text(mut sel, "abc")
+    let _ = fiveed.app.keys.apply(mut sel, fiveed.config.commands.Command.GotoBeginningOfFile)
+    let _ = fiveed.app.keys.apply(mut sel, fiveed.config.commands.Command.SetMark)
+    assert sel.panels[0].view.mark is .Some(0u64)
+    let _ = fiveed.app.keys.apply(mut sel, fiveed.config.commands.Command.MoveRight)
+    let _ = fiveed.app.keys.apply(mut sel, fiveed.config.commands.Command.MoveRight)
+    cursor_at(sel, 2u64)
+    let _ = fiveed.app.keys.apply(mut sel, fiveed.config.commands.Command.CursorMarkSwap)
+    cursor_at(sel, 0u64)
+    assert sel.panels[0].view.mark is .Some(2u64)
+    let _ = fiveed.app.keys.apply(mut sel, fiveed.config.commands.Command.DeleteRange)
+    assert active_len(sel) == 1u64
+    check_invariants(sel)
+
+    let all = keys_empty_state()?
+    assert set_text(mut all, "abc")
+    let _ = fiveed.app.keys.apply(mut all, fiveed.config.commands.Command.SelectAll)
+    assert all.panels[0].view.mark is .Some(0u64)
+    cursor_at(all, 3u64)
+    let _ = fiveed.app.keys.apply(mut all, fiveed.config.commands.Command.Cut)
+    assert active_len(all) == 0u64
+    check_invariants(all)
+
+    // DeleteLine and DuplicateLine.
+    let lines = keys_empty_state()?
+    assert set_text(mut lines, "ab\ncd\nef\n")
+    let _ = fiveed.app.keys.apply(mut lines, fiveed.config.commands.Command.GotoBeginningOfFile)
+    let _ = fiveed.app.keys.apply(mut lines, fiveed.config.commands.Command.DeleteLine)
+    assert active_len(lines) == 6u64
+    let _ = fiveed.app.keys.apply(mut lines, fiveed.config.commands.Command.DuplicateLine)
+    assert active_len(lines) == 9u64
+    check_invariants(lines)
+}
+
+test "keys: save, prompt, lister and panel commands" {
+    provide { std.sys.SystemFs } {
+        let scratch = keys_empty_state()?
+        let act = fiveed.app.keys.apply(mut scratch, fiveed.config.commands.Command.Save)
+        assert act is .Redraw
+        assert scratch.focus is .Prompt
+        assert scratch.prompt.open
+        assert scratch.prompt.kind is .BufferName
+        check_invariants(scratch)
+
+        let state = opened_state("../ship_files/config.5ed")?
+        let _ = fiveed.app.keys.apply(mut state, fiveed.config.commands.Command.GotoEndOfFile)
+        let _ = fiveed.app.keys.apply(mut state, fiveed.config.commands.Command.WriteSpace)
+        assert fiveed.core.buffer.Buffer.is_dirty(state.panels[0].doc.buffer)
+        let _ = fiveed.app.keys.apply(mut state, fiveed.config.commands.Command.Save)
+        assert !fiveed.core.buffer.Buffer.is_dirty(state.panels[0].doc.buffer)
+        assert state.message == "Saved"
+        let _ = fiveed.app.keys.apply(mut state, fiveed.config.commands.Command.WriteSpace)
+        assert fiveed.core.buffer.Buffer.is_dirty(state.panels[0].doc.buffer)
+        let _ = fiveed.app.keys.apply(mut state, fiveed.config.commands.Command.SaveAllDirtyBuffers)
+        assert !fiveed.core.buffer.Buffer.is_dirty(state.panels[0].doc.buffer)
+        assert state.message.contains("Saved")
+        check_invariants(state)
+
+        // Prompt kinds.
+        let p = keys_empty_state()?
+        let _ = fiveed.app.keys.apply(mut p, fiveed.config.commands.Command.GotoLine)
+        assert p.focus is .Prompt
+        assert p.prompt.kind is .GotoLine
+        let p2 = keys_empty_state()?
+        let _ = fiveed.app.keys.apply(mut p2, fiveed.config.commands.Command.Search)
+        assert p2.prompt.kind is .Search
+        let p3 = keys_empty_state()?
+        let _ = fiveed.app.keys.apply(mut p3, fiveed.config.commands.Command.ReverseSearch)
+        assert p3.prompt.kind is .ReverseSearch
+        let p4 = keys_empty_state()?
+        let _ = fiveed.app.keys.apply(mut p4, fiveed.config.commands.Command.QueryReplace)
+        assert p4.prompt.kind is .Replace
+        let p5 = keys_empty_state()?
+        let _ = fiveed.app.keys.apply(mut p5, fiveed.config.commands.Command.OpenInOther)
+        assert p5.prompt.kind is .BufferName
+        let p6 = keys_empty_state()?
+        let _ = fiveed.app.keys.apply(mut p6, fiveed.config.commands.Command.RenameFileQuery)
+        assert p6.prompt.kind is .BufferName
+
+        // Listers.
+        let l = keys_empty_state()?
+        let _ = fiveed.app.keys.apply(mut l, fiveed.config.commands.Command.CommandLister)
+        assert l.focus is .Lister
+        assert l.listers.open
+        assert l.listers.kind is .Commands
+        assert l.listers.items.len() == fiveed.config.commands.COMMANDS.len()
+        assert l.listers.items[0].target == 0u64
+        check_invariants(l)
+
+        let b = keys_empty_state()?
+        let _ = fiveed.app.keys.apply(mut b, fiveed.config.commands.Command.InteractiveSwitchBuffer)
+        assert b.listers.kind is .Buffers
+        assert b.listers.items.len() == 1u64
+        let b2 = keys_empty_state()?
+        let _ = fiveed.app.keys.apply(mut b2, fiveed.config.commands.Command.InteractiveKillBuffer)
+        assert b2.listers.kind is .Buffers
+        let a = keys_empty_state()?
+        let _ = fiveed.app.keys.apply(mut a, fiveed.config.commands.Command.AgentOpen)
+        assert a.listers.kind is .Agents
+        let loc = keys_empty_state()?
+        let _ = fiveed.app.keys.apply(mut loc, fiveed.config.commands.Command.ListAllLocations)
+        assert loc.listers.kind is .Locations
+        let pc = keys_empty_state()?
+        let _ = fiveed.app.keys.apply(mut pc, fiveed.config.commands.Command.ProjectCommandLister)
+        assert pc.listers.kind is .ProjectCommands
+
+        // Panels.
+        let g = keys_empty_state()?
+        let _ = fiveed.app.keys.apply(mut g, fiveed.config.commands.Command.GitOpen)
+        assert g.focus is .Git
+        assert g.git.open
+        match g.overlay {
+            .Some(panel) => assert panel == fiveed.app.state.Panel.Git,
+            .None => assert false,
+        }
+        check_invariants(g)
+
+        let build = keys_empty_state()?
+        let _ = fiveed.app.keys.apply(mut build, fiveed.config.commands.Command.ChangeToBuildPanel)
+        assert build.focus is .Build
+        assert build.build.open
+        match build.overlay {
+            .Some(panel) => assert panel == fiveed.app.state.Panel.Build,
+            .None => assert false,
+        }
+        let _ = fiveed.app.keys.apply(mut build, fiveed.config.commands.Command.CloseBuildPanel)
+        assert build.focus is .Editor
+        assert !build.build.open
+        match build.overlay {
+            .Some(_) => assert false,
+            .None => (),
+        }
+        check_invariants(build)
+
+        let bm = keys_empty_state()?
+        let _ = fiveed.app.keys.apply(mut bm, fiveed.config.commands.Command.BuildInBuildPanel)
+        assert bm.focus is .Build
+        assert bm.build.open
+        assert bm.message == "Build started"
+
+        // Modes.
+        let mode = keys_empty_state()?
+        let _ = fiveed.app.keys.apply(mut mode, fiveed.config.commands.Command.SetModeToNotepadLike)
+        assert mode.mode is .NotepadLike
+        let _ = fiveed.app.keys.apply(mut mode, fiveed.config.commands.Command.SetModeToOriginal)
+        assert mode.mode is .Fiveed
+
+        // New buffer command.
+        let nb = keys_empty_state()?
+        let _ = fiveed.app.keys.apply(mut nb, fiveed.config.commands.Command.InteractiveNew)
+        assert nb.panels.len() == 2u64
+        assert nb.active == 1u64
+        assert nb.focus is .Editor
+        check_invariants(nb)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// on_key
+// ---------------------------------------------------------------------------
+
+test "keys: on_key routes through the focused map" {
+    provide { std.sys.SystemFs } {
+        let state = fiveed.app.state.State.new(shipped_config()?)
+        let act = fiveed.app.keys.on_key(
+            mut state,
+            press(57367u32, terminal.MOD_ALT), // Alt+F4
+        )
+        assert act is .Quit
+        assert state.quit
+
+        let cycle = fiveed.app.state.State.new(shipped_config()?)
+        let _ = fiveed.app.keys.apply(mut cycle, fiveed.config.commands.Command.OpenPanelVsplit)
+        let before = cycle.active
+        let act2 = fiveed.app.keys.on_key(
+            mut cycle,
+            press(44u32, terminal.MOD_CTRL), // Ctrl+Comma
+        )
+        assert act2 is .Redraw
+        assert cycle.active != before
+
+        let newb = fiveed.app.state.State.new(shipped_config()?)
+        let act3 = fiveed.app.keys.on_key(
+            mut newb,
+            press(110u32, terminal.MOD_CTRL), // Ctrl+N
+        )
+        assert act3 is .Redraw
+        assert newb.panels.len() == 2u64
+        check_invariants(newb)
+
+        let save = fiveed.app.state.State.new(shipped_config()?)
+        let act4 = fiveed.app.keys.on_key(
+            mut save,
+            press(115u32, terminal.MOD_CTRL), // Ctrl+S on scratch
+        )
+        assert act4 is .Redraw
+        assert save.focus is .Prompt
+        assert save.prompt.open
+        assert save.prompt.kind is .BufferName
+
+        let act5 = fiveed.app.keys.on_key(
+            mut save,
+            press(113u32, 0u8), // unbound 'q'
+        )
+        assert act5 is .None
+
+        // Shift+Comma (types '<') with Control resolves Comma like the old
+        // chord table; only the modifier bits differ.
+        let back = fiveed.app.state.State.new(shipped_config()?)
+        let _ = fiveed.app.keys.apply(mut back, fiveed.config.commands.Command.OpenPanelVsplit)
+        let a0 = back.active
+        let act6 = fiveed.app.keys.on_key(
+            mut back,
+            press(60u32, terminal.MOD_CTRL | terminal.MOD_SHIFT),
+        )
+        assert act6 is .Redraw
+        assert back.active != a0
+        check_invariants(back)
+    }
+}
