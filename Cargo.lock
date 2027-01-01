@@ -46,8 +46,16 @@ dependencies = [
 name = "fiveed-git"
 version = "2.0.1"
 dependencies = [
+ "fiveed-proc",
  "rustix",
  "tempfile",
+]
+
+[[package]]
+name = "fiveed-proc"
+version = "2.0.1"
+dependencies = [
+ "rustix",
 ]
 
 [[package]]
@@ -55,6 +63,7 @@ name = "fiveed-project"
 version = "2.0.1"
 dependencies = [
  "fiveed-config",
+ "fiveed-proc",
  "rustix",
  "tempfile",
 ]
@@ -68,6 +77,7 @@ name = "fiveed-terminal"
 version = "2.0.1"
 dependencies = [
  "fiveed-config",
+ "fiveed-proc",
  "rustix",
  "tempfile",
 ]

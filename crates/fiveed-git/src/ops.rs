@@ -7,7 +7,7 @@ use std::{
     fs::File,
     io::{self, Error, Write},
     os::unix::{ffi::OsStrExt, fs::FileExt},
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 /// An operation that stopped half way, usually on a conflict.
@@ -53,26 +53,42 @@ const MARKS: [(&str, Op); 5] = [
     ("REVERT_HEAD", Op::Revert),
 ];
 
-/// Find the operation in progress. `--git-path` resolves the markers in the
-/// right Git directory, also in a linked worktree.
-fn detect(repo: &Repository) -> io::Result<Option<Op>> {
+/// Find the operation in progress and the superproject working tree in one
+/// `rev-parse` call. `--git-path` resolves the markers in the right Git
+/// directory, also in a linked worktree.
+fn detect_with_super(repo: &Repository) -> io::Result<(Option<Op>, Option<PathBuf>)> {
     let mut args = args!["rev-parse"];
     for (mark, _) in MARKS {
         args.extend(args!["--git-path", mark]);
     }
+    args.push("--show-superproject-working-tree".into());
     let out = repo.read(args)?;
-    for ((_, op), line) in MARKS.iter().zip(out.split(|&b| b == b'\n')) {
+    let lines: Vec<&[u8]> = out.split(|&b| b == b'\n').collect();
+    let mut found = None;
+    for ((_, op), line) in MARKS.iter().zip(lines.iter()) {
         let path = Path::new(OsStr::from_bytes(line));
         if !line.is_empty() && repo.root.join(path).symlink_metadata().is_ok() {
-            return Ok(Some(*op));
+            found = Some(*op);
+            break;
         }
     }
-    Ok(None)
+    let superproject = lines
+        .get(MARKS.len())
+        .copied()
+        .filter(|line| !line.is_empty())
+        .map(|line| PathBuf::from(OsStr::from_bytes(line)));
+    Ok((found, superproject))
+}
+
+fn detect(repo: &Repository) -> io::Result<Option<Op>> {
+    Ok(detect_with_super(repo)?.0)
 }
 
 /// Called at the end of each refresh to add rows and record the operation.
 pub(crate) fn read(repo: &Repository, state: &mut Snapshot) -> io::Result<()> {
-    state.in_progress = detect(repo)?;
+    let (in_progress, superproject) = detect_with_super(repo)?;
+    state.in_progress = in_progress;
+    state.refs.superproject = superproject;
     if let Some(op) = state.in_progress {
         let skip = if op.skips() { ", skip" } else { "" };
         state.lists[ListKind::Status].push(Row {

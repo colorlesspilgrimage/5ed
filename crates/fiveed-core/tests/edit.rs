@@ -439,3 +439,98 @@ fn ending_detection_crosses_the_gap_without_joining() {
         }
     }
 }
+
+#[test]
+fn positions_at_edit_boundaries_follow_view_and_anchor_rules() {
+    let mut b = Buffer::new(b"abcdef".to_vec());
+    let start = b.anchor(1);
+    let inside = b.anchor(2);
+    let end = b.anchor(4);
+    let after = b.anchor(5);
+    let mut views = [View {
+        cursor: 1,
+        mark: Some(4),
+    }];
+    b.edit(
+        &[Edit {
+            range: 1..4,
+            text: b"XY",
+        }],
+        &mut views,
+    )
+    .unwrap();
+    assert_eq!(b.bytes().as_ref(), b"aXYef");
+    assert_eq!(start.offset(), 1);
+    assert_eq!(inside.offset(), 1);
+    // An anchor at the end of the replaced range follows the inserted text,
+    // while a view mark there collapses to the edit start.
+    assert_eq!(end.offset(), 3);
+    assert_eq!(after.offset(), 4);
+    assert_eq!(views[0].cursor, 1);
+    assert_eq!(views[0].mark, Some(1));
+}
+
+#[test]
+fn normalize_endings_scans_both_gap_segments_and_skips_noops() {
+    let text = b"a\r\nb\nc\r\n".to_vec();
+    for mode in [Endings::Lf, Endings::Crlf] {
+        let mut reference = Buffer::new(text.clone());
+        reference.normalize_endings(mode, &mut []);
+        for gap in 0..=text.len() {
+            let mut b = Buffer::new(text.clone());
+            place_gap(&mut b, gap);
+            let mut views = [View {
+                cursor: gap,
+                mark: None,
+            }];
+            let anchor = b.anchor(gap);
+            b.normalize_endings(mode, &mut views);
+            assert_eq!(b.bytes(), reference.bytes(), "gap {gap} mode {mode:?}");
+            assert_eq!(views[0].cursor, anchor.offset(), "gap {gap} mode {mode:?}");
+            assert!(anchor.offset() <= b.len());
+            b.undo(&mut views);
+            assert_eq!(b.bytes().as_ref(), text.as_slice(), "gap {gap}");
+            assert_eq!(views[0].cursor, anchor.offset(), "gap {gap} mode {mode:?}");
+            assert!(anchor.offset() <= b.len());
+            assert!(views[0].cursor <= b.len());
+        }
+    }
+    // An already-LF buffer with the gap mid-buffer is a true no-op: no copy,
+    // no transaction, no view or anchor movement.
+    let mut b = Buffer::new(b"one\ntwo\nthree\n".to_vec());
+    place_gap(&mut b, 5);
+    let revision = b.revision();
+    let anchor = b.anchor(6);
+    let mut views = [View {
+        cursor: 7,
+        mark: Some(2),
+    }];
+    b.normalize_endings(Endings::Lf, &mut views);
+    assert_eq!(b.revision(), revision);
+    assert_eq!(anchor.offset(), 6);
+    assert_eq!(
+        views[0],
+        View {
+            cursor: 7,
+            mark: Some(2)
+        }
+    );
+}
+
+#[test]
+fn search_skips_non_matching_bytes_and_handles_overlaps() {
+    let mut text = vec![b'x'; 100_000];
+    text.extend_from_slice(b"aaab");
+    text.extend_from_slice(&vec![b'y'; 50_000]);
+    let b = Buffer::new(text);
+    assert_eq!(b.find(b"aab", 0, false), Some(100_001));
+    assert_eq!(b.find(b"aab", b.len(), true), Some(100_001));
+    assert_eq!(b.find(b"aab", 100_001, true), None);
+    assert_eq!(b.find(b"aab", 100_002, true), Some(100_001));
+    assert_eq!(b.find(b"zzz", 0, false), None);
+    assert_eq!(b.find(b"zzz", b.len(), true), None);
+    // First-byte skips must not hide a match whose first byte repeats later.
+    let b = Buffer::new(b"baaaaaab".to_vec());
+    assert_eq!(b.find(b"aaab", 0, false), Some(4));
+    assert_eq!(b.find(b"aaab", b.len(), true), Some(4));
+}

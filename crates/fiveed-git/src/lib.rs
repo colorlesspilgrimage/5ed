@@ -2,6 +2,7 @@
 use process::Runner;
 pub use process::{GitError, Output, Running, is_cancelled, run_bounded};
 use std::{
+    borrow::Cow,
     ffi::{OsStr, OsString},
     io::{self, Error, Write as _},
     ops::{Index, IndexMut},
@@ -31,33 +32,40 @@ mod lines;
 pub mod ops;
 pub mod process;
 pub mod refs;
-pub(crate) fn text(bytes: &[u8]) -> String {
-    String::from_utf8_lossy(bytes).into_owned()
+pub(crate) fn text(bytes: &[u8]) -> Cow<'_, str> {
+    String::from_utf8_lossy(bytes)
 }
 /// Replace control characters in untrusted repository text (file names,
 /// commit subjects, refs) before it is shown in the editor UI. Tabs and
 /// newlines in labels keep their visible `\t` / `\n` escapes.
-pub fn clean(s: &str) -> String {
+pub fn clean(s: &str) -> Cow<'_, str> {
     if !s.chars().any(char::is_control) {
-        return s.to_owned();
+        return Cow::Borrowed(s);
     }
-    s.chars()
-        .map(|c| if c.is_control() { '\u{fffd}' } else { c })
-        .collect()
+    Cow::Owned(
+        s.chars()
+            .map(|c| if c.is_control() { '\u{fffd}' } else { c })
+            .collect(),
+    )
 }
-pub(crate) fn label(s: String) -> String {
-    let escaped = s.replace('\n', "\\n").replace('\t', "\\t");
-    truncate(&clean(&escaped), 4096)
+pub(crate) fn label(s: &str) -> String {
+    let escaped = if s.bytes().any(|b| b == b'\n' || b == b'\t') {
+        Cow::Owned(s.replace('\n', "\\n").replace('\t', "\\t"))
+    } else {
+        Cow::Borrowed(s)
+    };
+    let cleaned = clean(&escaped);
+    truncate(&cleaned, 4096).into_owned()
 }
-pub(crate) fn truncate(s: &str, max: usize) -> String {
+pub(crate) fn truncate(s: &str, max: usize) -> Cow<'_, str> {
     if s.len() <= max {
-        return s.to_owned();
+        return Cow::Borrowed(s);
     }
     let mut end = max;
     while end > 0 && !s.is_char_boundary(end) {
         end -= 1;
     }
-    format!("{}…", &s[..end])
+    Cow::Owned(format!("{}…", &s[..end]))
 }
 pub(crate) fn clean_ref(reference: &OsStr) -> io::Result<&OsStr> {
     let bytes = reference.as_bytes();
@@ -312,18 +320,18 @@ fn changes(status: &[u8]) -> io::Result<(String, Vec<Row>)> {
         } else {
             None
         };
-        let raw_label = if let Some(old) = &original {
-            format!(
+        let raw_label: Cow<'_, str> = if let Some(old) = &original {
+            Cow::Owned(format!(
                 "{}{} {} -> {}",
                 status.index().code() as char,
                 status.worktree().code() as char,
                 old.display(),
                 path.display()
-            )
+            ))
         } else {
             text(line)
         };
-        let label = label(raw_label);
+        let label = label(&raw_label);
         files.push(Row {
             label,
             item: Item::File(Change {
@@ -334,7 +342,7 @@ fn changes(status: &[u8]) -> io::Result<(String, Vec<Row>)> {
             current: false,
         });
     }
-    Ok((text(head), files))
+    Ok((text(head).into_owned(), files))
 }
 
 #[derive(Clone, Debug)]
@@ -344,18 +352,9 @@ pub enum Action {
     Commit(String),
     Amend,
     Stash(String),
-    Switch(OsString),
-    CreateBranch(String, OsString),
-    Rename(OsString, String),
-    Delete(OsString),
     ApplyStash(String),
     DropStash(String),
     PopStash(String),
-    Revert(String),
-
-    Fetch,
-    Pull,
-    Push,
     Patch(Vec<u8>, bool),
     Refs(refs::RefAction),
     History(history::Edit),
@@ -395,7 +394,7 @@ impl Repository {
         ])?;
         let (head, files) = changes(&status)?;
         let unborn = unborn(&head);
-        let head = label(head);
+        let head = label(&head);
         let mut lists = Lists::default();
         lists[ListKind::Status].push(Row {
             label: head,
@@ -416,7 +415,7 @@ impl Repository {
             {
                 stash_ids.push((key.into(), hash.into()));
                 lists[ListKind::Stash].push(Row {
-                    label: label(format!("{key} {stash_label}")),
+                    label: label(&format!("{key} {stash_label}")),
                     item: Item::Stash(key.into()),
                     current: false,
                 })
@@ -571,28 +570,9 @@ impl Repository {
             }
             Action::Amend => args!["commit", "--amend", "--no-edit"],
             Action::Stash(message) => args!["stash", "push", "--include-untracked", "-m", message],
-            Action::Switch(branch) => args!["switch", "--", clean_ref(&branch)?],
-            Action::CreateBranch(name, base) => {
-                args!["switch", "-c", clean_ref(name.as_ref())?, clean_ref(&base)?]
-            }
-            Action::Rename(old, new) => args![
-                "branch",
-                "-m",
-                "--",
-                clean_ref(&old)?,
-                clean_ref(new.as_ref())?
-            ],
-            Action::Delete(branch) => args!["branch", "-d", "--", clean_ref(&branch)?],
             Action::ApplyStash(key) => args!["stash", "apply", clean_ref(key.as_ref())?],
             Action::PopStash(key) => args!["stash", "pop", clean_ref(key.as_ref())?],
             Action::DropStash(key) => args!["stash", "drop", clean_ref(key.as_ref())?],
-            Action::Revert(hash) => {
-                args!["revert", "--no-edit", history::hash(hash.as_ref())?]
-            }
-
-            Action::Fetch => args!["fetch", "--all", "--prune"],
-            Action::Pull => args!["pull"],
-            Action::Push => args!["push"],
             Action::Patch(bytes, reverse) => {
                 input = Some(bytes);
                 let mut args = args!["apply", "--cached", "--recount", "--whitespace=nowarn"];
@@ -607,16 +587,31 @@ impl Repository {
     }
     /// Run a command that may change the repository and summarize it for the log.
     pub(crate) fn write(&self, args: Vec<OsString>, input: Option<&[u8]>) -> io::Result<String> {
-        let result = self.runner.run(&self.root, &args, input, true)?;
+        self.write_env(args, input, &[])
+    }
+    /// [`Repository::write`] with extra environment variables, set after the
+    /// runner defaults so history editing can replace the editors.
+    pub(crate) fn write_env(
+        &self,
+        args: Vec<OsString>,
+        input: Option<&[u8]>,
+        env: &[(&str, &OsStr)],
+    ) -> io::Result<String> {
+        let result = self.runner.run_with(&self.root, &args, input, true, env)?;
         if result.status != 0 {
-            return Err(Error::other(result.error));
+            return Err(Error::other(if result.error.is_empty() {
+                text(&result.bytes).into_owned()
+            } else {
+                result.error
+            }));
         }
-        let line = text(&result.bytes);
-        Ok(format!(
-            "git {}  {}",
-            args[0].to_string_lossy(),
-            line.lines().next().unwrap_or(&result.error)
-        ))
+        let out = text(&result.bytes);
+        let line = out
+            .lines()
+            .chain(result.error.lines())
+            .find(|l| !l.trim().is_empty())
+            .unwrap_or("");
+        Ok(format!("git {}  {}", args[0].to_string_lossy(), line))
     }
 }
 
@@ -634,28 +629,6 @@ impl Preview {
     }
     pub fn patch(&self, staged: bool) -> &[u8] {
         if staged { &self.staged } else { &self.work }
-    }
-    pub fn hunks(&self, staged: bool) -> Vec<usize> {
-        let bytes = self.patch(staged);
-        let mut offset = 0;
-        let mut hunks = vec![];
-        for line in bytes.split_inclusive(|&b| b == b'\n') {
-            if line.starts_with(b"@@ ") {
-                hunks.push(offset)
-            }
-            offset += line.len()
-        }
-        hunks
-    }
-    pub fn hunk(&self, staged: bool, index: usize) -> Option<Action> {
-        let patch = self.patch(staged);
-        let offsets = self.hunks(staged);
-        let start = *offsets.get(index)?;
-        let end = offsets.get(index + 1).copied().unwrap_or(patch.len());
-        Some(Action::Patch(
-            [&patch[..offsets[0]], &patch[start..end]].concat(),
-            staged,
-        ))
     }
 }
 
@@ -797,9 +770,11 @@ mod tests {
         assert!(rows[2].label.contains("\\t"));
         assert_eq!(rows[0].label, "?? evil\u{fffd}[31m");
         // Labels escape newline and tab and replace other controls.
-        assert_eq!(label("a\nb\tc\x1b".into()), "a\\nb\\tc\u{fffd}");
-        assert_eq!(clean("ok"), "ok");
-        let long = label("x".repeat(10_000));
+        assert_eq!(label("a\nb\tc\x1b"), "a\\nb\\tc\u{fffd}");
+        assert_eq!(clean("ok").as_ref(), "ok");
+        assert!(matches!(clean("ok"), Cow::Borrowed(_)));
+        assert!(matches!(text(b"ok"), Cow::Borrowed(_)));
+        let long = label(&"x".repeat(10_000));
         assert!(long.len() <= 4099 && long.ends_with('…'), "{}", long.len());
     }
 }

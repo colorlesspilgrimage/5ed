@@ -17,6 +17,18 @@ use std::{
 
 #[derive(Clone, Debug)]
 pub enum RefAction {
+    /// `git branch -d` for a merged local branch.
+    Delete(OsString),
+    /// Switch to a local branch (`git switch --`).
+    Switch(OsString),
+    /// Create a branch at a base and switch to it (`git switch -c`).
+    CreateBranch(String, OsString),
+    /// Rename a local branch (`git branch -m`).
+    Rename(OsString, String),
+    /// `git fetch --all --prune`.
+    Fetch,
+    Pull,
+    Push,
     /// `git branch -D`, after `-d` refused an unmerged branch.
     ForceDelete(OsString),
     /// Check out a local branch for a remote branch (`origin/name`): the
@@ -99,6 +111,13 @@ fn records(bytes: &[u8]) -> impl Iterator<Item = Vec<&[u8]>> {
 fn field<'a>(f: &[&'a [u8]], i: usize) -> &'a [u8] {
     f.get(i).copied().unwrap_or_default()
 }
+/// A unix timestamp field; missing or malformed dates sort last.
+fn unix(f: &[u8]) -> i64 {
+    std::str::from_utf8(f)
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0)
+}
 /// "ahead 2, behind 1" into (2, 1).
 fn track(t: &str) -> (usize, usize) {
     let mut ab = (0, 0);
@@ -122,54 +141,96 @@ pub(crate) fn read(repo: &Repository, state: &mut Snapshot) -> io::Result<()> {
         .map(|l| OsStr::from_bytes(l).to_owned())
         .collect();
 
-    let heads = repo.read(args![
+    let refs = repo.read(args![
         "for-each-ref",
-        "--sort=-HEAD",
-        "--format=%(HEAD)%00%(refname:strip=2)%00%(upstream:short)%00%(upstream:track,nobracket)%00%(upstream:remotename)%00%(objectname:short)%00%(contents:subject)",
-        "refs/heads"
+        "--format=%(refname)%00%(HEAD)%00%(refname:strip=2)%00%(upstream:short)%00%(upstream:track,nobracket)%00%(upstream:remotename)%00%(objectname:short)%00%(contents:subject)%00%(symref)%00%(committerdate:relative)%00%(creatordate:relative)%00%(committerdate:unix)%00%(creatordate:unix)",
+        "refs/heads",
+        "refs/remotes",
+        "refs/tags"
     ])?;
-    let mut branches = vec![];
-    for f in records(&heads) {
-        let name = field(&f, 1);
+    let mut branches: Vec<(bool, Vec<u8>, Row)> = vec![];
+    let mut remotes: Vec<(i64, Vec<u8>, Row)> = vec![];
+    let mut tags: Vec<(i64, Vec<u8>, Row)> = vec![];
+    for f in records(&refs) {
+        let full = field(&f, 0);
+        let name = field(&f, 2);
         if name.is_empty() {
             continue;
         }
-        let head = field(&f, 0) == b"*";
-        let upstream = text(field(&f, 2));
-        let tracking = text(field(&f, 3));
-        if head {
-            info.branch = Some(OsStr::from_bytes(name).to_owned());
+        if full.starts_with(b"refs/heads/") {
+            let head = field(&f, 1) == b"*";
+            let upstream = text(field(&f, 3));
+            let tracking = text(field(&f, 4));
+            if head {
+                info.branch = Some(OsStr::from_bytes(name).to_owned());
+                if !upstream.is_empty() {
+                    info.upstream = Some(upstream.to_string());
+                    let remote = field(&f, 5);
+                    info.upstream_remote =
+                        (!remote.is_empty()).then(|| OsStr::from_bytes(remote).to_owned());
+                }
+                info.gone = tracking == "gone";
+                (info.ahead, info.behind) = track(&tracking);
+            }
+            let mut s = format!("{} {}", if head { '*' } else { ' ' }, text(name));
             if !upstream.is_empty() {
-                info.upstream = Some(upstream.clone());
-                let remote = field(&f, 4);
-                info.upstream_remote =
-                    (!remote.is_empty()).then(|| OsStr::from_bytes(remote).to_owned());
+                s += &format!("  -> {upstream}");
+                if !tracking.is_empty() {
+                    s += &format!(" [{tracking}]");
+                }
             }
-            info.gone = tracking == "gone";
-            (info.ahead, info.behind) = track(&tracking);
-        }
-        let mut s = format!("{} {}", if head { '*' } else { ' ' }, text(name));
-        if !upstream.is_empty() {
-            s += &format!("  -> {upstream}");
-            if !tracking.is_empty() {
-                s += &format!(" [{tracking}]");
+            s += &format!("  {}  {}", text(field(&f, 6)), text(field(&f, 7)));
+            let row = Row {
+                label: label(&s),
+                item: Item::Branch(OsStr::from_bytes(name).to_owned()),
+                current: head,
+            };
+            branches.push((!head, full.to_vec(), row));
+        } else if full.starts_with(b"refs/remotes/") {
+            // `origin/HEAD` is a pointer to another remote branch.
+            if !field(&f, 8).is_empty() || !name.contains(&b'/') {
+                continue;
             }
+            let row = Row {
+                label: label(&format!(
+                    "{}  {}  {}  {}",
+                    text(name),
+                    text(field(&f, 6)),
+                    text(field(&f, 9)),
+                    text(field(&f, 7))
+                )),
+                item: Item::Remote(OsStr::from_bytes(name).to_owned()),
+                current: false,
+            };
+            remotes.push((unix(field(&f, 11)), full.to_vec(), row));
+        } else if full.starts_with(b"refs/tags/") {
+            let row = Row {
+                label: label(&format!(
+                    "{}  {}  {}  {}",
+                    text(name),
+                    text(field(&f, 6)),
+                    text(field(&f, 10)),
+                    text(field(&f, 7))
+                )),
+                item: Item::Tag(OsStr::from_bytes(name).to_owned()),
+                current: false,
+            };
+            tags.push((unix(field(&f, 12)), full.to_vec(), row));
         }
-        s += &format!("  {}  {}", text(field(&f, 5)), text(field(&f, 6)));
-        branches.push(Row {
-            label: label(s),
-            item: Item::Branch(OsStr::from_bytes(name).to_owned()),
-            current: head,
-        });
     }
-    state.lists[ListKind::Branches] = branches;
+    branches.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    state.lists[ListKind::Branches] = branches.into_iter().map(|(_, _, row)| row).collect();
+    remotes.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    state.lists[ListKind::Remotes] = remotes.into_iter().map(|(_, _, row)| row).collect();
+    tags.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    state.lists[ListKind::Tags] = tags.into_iter().map(|(_, _, row)| row).collect();
 
     if let Some(branch) = &info.branch
         && !state.unborn
         && let Some(row) = state.lists[ListKind::Status].first_mut()
     {
         let name = branch.to_string_lossy();
-        row.label = label(match &info.upstream {
+        let summary = match &info.upstream {
             None => format!("{name}  (no upstream)"),
             Some(up) if info.gone => format!("{name} -> {up}  (gone)"),
             Some(up) if info.ahead + info.behind > 0 => format!(
@@ -177,56 +238,8 @@ pub(crate) fn read(repo: &Repository, state: &mut Snapshot) -> io::Result<()> {
                 info.ahead, info.behind
             ),
             Some(up) => format!("{name} -> {up}"),
-        });
-    }
-
-    let remote = repo.read(args![
-        "for-each-ref",
-        "--sort=-committerdate",
-        "--format=%(refname:strip=2)%00%(symref)%00%(objectname:short)%00%(committerdate:relative)%00%(contents:subject)",
-        "refs/remotes"
-    ])?;
-    for f in records(&remote) {
-        let name = field(&f, 0);
-        // `origin/HEAD` is a pointer to another remote branch.
-        if name.is_empty() || !field(&f, 1).is_empty() || !name.contains(&b'/') {
-            continue;
-        }
-        state.lists[ListKind::Remotes].push(Row {
-            label: label(format!(
-                "{}  {}  {}  {}",
-                text(name),
-                text(field(&f, 2)),
-                text(field(&f, 3)),
-                text(field(&f, 4))
-            )),
-            item: Item::Remote(OsStr::from_bytes(name).to_owned()),
-            current: false,
-        });
-    }
-
-    let tags = repo.read(args![
-        "for-each-ref",
-        "--sort=-creatordate",
-        "--format=%(refname:strip=2)%00%(objectname:short)%00%(creatordate:relative)%00%(contents:subject)",
-        "refs/tags"
-    ])?;
-    for f in records(&tags) {
-        let name = field(&f, 0);
-        if name.is_empty() {
-            continue;
-        }
-        state.lists[ListKind::Tags].push(Row {
-            label: label(format!(
-                "{}  {}  {}  {}",
-                text(name),
-                text(field(&f, 1)),
-                text(field(&f, 2)),
-                text(field(&f, 3))
-            )),
-            item: Item::Tag(OsStr::from_bytes(name).to_owned()),
-            current: false,
-        });
+        };
+        row.label = label(&summary);
     }
 
     // Worktrees, submodules and the superproject are optional extras: a
@@ -247,12 +260,6 @@ pub(crate) fn read(repo: &Repository, state: &mut Snapshot) -> io::Result<()> {
             }
         }
     }
-    if let Ok(path) = repo.read(args!["rev-parse", "--show-superproject-working-tree"]) {
-        let path = path.strip_suffix(b"\n").unwrap_or(&path);
-        if !path.is_empty() {
-            info.superproject = Some(PathBuf::from(OsStr::from_bytes(path)))
-        }
-    }
     state.refs = info;
     Ok(())
 }
@@ -270,7 +277,7 @@ fn worktrees(bytes: &[u8], root: &Path) -> Vec<Row> {
                 s += &format!("  {mark}")
             }
             rows.push(Row {
-                label: label(s),
+                label: label(&s),
                 item: Item::Worktree(path),
                 current,
             })
@@ -289,9 +296,9 @@ fn worktrees(bytes: &[u8], root: &Path) -> Vec<Row> {
         }
         let Some(c) = &mut current else { continue };
         if let Some(h) = f.strip_prefix(b"HEAD ") {
-            c.1 = text(&h[..h.len().min(7)])
+            c.1 = text(&h[..h.len().min(7)]).into_owned()
         } else if let Some(b) = f.strip_prefix(b"branch ") {
-            c.2 = text(b.strip_prefix(b"refs/heads/").unwrap_or(b))
+            c.2 = text(b.strip_prefix(b"refs/heads/").unwrap_or(b)).into_owned()
         } else if f == b"detached" {
             c.2 = "(detached)".into()
         } else if f == b"bare" {
@@ -331,7 +338,7 @@ fn submodule(line: &[u8]) -> (Option<Row>, bool) {
     };
     let s = format!("{} {} {}{mark}", text(path), text(hash), text(described));
     let row = Row {
-        label: label(s),
+        label: label(&s),
         item: Item::Submodule(PathBuf::from(OsStr::from_bytes(path))),
         current: false,
     };
@@ -341,6 +348,21 @@ fn submodule(line: &[u8]) -> (Option<Row>, bool) {
 impl RefAction {
     pub(crate) fn run(self, repo: &Repository, state: &Snapshot) -> io::Result<String> {
         let args = match self {
+            RefAction::Delete(b) => args!["branch", "-d", "--", clean_ref(&b)?],
+            RefAction::Switch(b) => args!["switch", "--", clean_ref(&b)?],
+            RefAction::CreateBranch(name, base) => {
+                args!["switch", "-c", clean_ref(name.as_ref())?, clean_ref(&base)?]
+            }
+            RefAction::Rename(old, new) => args![
+                "branch",
+                "-m",
+                "--",
+                clean_ref(&old)?,
+                clean_ref(new.as_ref())?
+            ],
+            RefAction::Fetch => args!["fetch", "--all", "--prune"],
+            RefAction::Pull => args!["pull"],
+            RefAction::Push => args!["push"],
             RefAction::ForceDelete(b) => args!["branch", "-D", "--", clean_ref(&b)?],
             RefAction::CheckoutRemote(name) => {
                 clean_ref(&name)?;

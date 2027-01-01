@@ -46,6 +46,25 @@ impl Value {
             None
         }
     }
+    /// Fields of a list value as `(name, value)` pairs; unnamed entries have
+    /// `None` for the name. Non-list values yield an empty iterator.
+    pub fn members(&self) -> impl Iterator<Item = (Option<&str>, &Value)> {
+        let fields = match self {
+            Self::List(fields) => fields.as_slice(),
+            _ => &[],
+        };
+        fields.iter().map(|(name, value)| (name.as_deref(), value))
+    }
+    /// The value of the named field of a list value.
+    pub fn field(&self, key: &str) -> Option<&Value> {
+        self.members()
+            .find(|(name, _)| *name == Some(key))
+            .map(|(_, value)| value)
+    }
+    /// True when this is a list value whose named field is the boolean `true`.
+    pub fn flag(&self, key: &str) -> bool {
+        matches!(self.field(key), Some(Value::Bool(true)))
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -306,11 +325,25 @@ impl<'a> Parser<'a> {
 
 type Chord = (String, u8);
 type ChordMap = HashMap<Box<str>, Vec<(u8, Command)>>;
+
+/// A binding map followed by the maps it falls back to, in lookup order.
+fn chain(map: &str) -> [Option<&str>; 3] {
+    match map {
+        "keys_code" => [Some("keys_code"), Some("keys_file"), Some("keys_global")],
+        "keys_file" => [Some("keys_file"), Some("keys_global"), None],
+        _ => [Some(map), None, None],
+    }
+}
+
 #[derive(Default)]
 pub struct Bindings(
     HashMap<String, ChordMap>,
     // Each map's bindings in file order, for showing the first key of a command.
     HashMap<String, Vec<(Command, Chord)>>,
+    // Precomputed per map and command: the chords in display order.
+    HashMap<String, HashMap<Command, Vec<Chord>>>,
+    // Precomputed per map and command: the first chord in file order.
+    HashMap<String, HashMap<Command, Chord>>,
 );
 pub const CONTROL: u8 = 1;
 pub const ALT: u8 = 2;
@@ -374,73 +407,84 @@ impl Bindings {
                 }
             }
         }
+        bindings.build_index();
         (bindings, errors)
     }
+    /// Build the per-map lookup tables once, after every map has been loaded,
+    /// so `key_for` and `chords` do not scan and sort the whole table per call.
+    fn build_index(&mut self) {
+        for map in [
+            "keys_global",
+            "keys_file",
+            "keys_code",
+            "keys_agent",
+            "keys_git",
+        ] {
+            let mut keys: HashMap<Command, Chord> = HashMap::new();
+            let mut chords: HashMap<Command, Vec<Chord>> = HashMap::new();
+            let fallbacks = chain(map);
+            for name in fallbacks.into_iter().flatten() {
+                let Some(order) = self.1.get(name) else {
+                    continue;
+                };
+                for (id, chord) in order {
+                    if self.resolve(map, &chord.0, chord.1) == Some(*id) {
+                        keys.entry(*id).or_insert_with(|| chord.clone());
+                    }
+                }
+            }
+            for name in fallbacks.into_iter().flatten() {
+                let Some(chord_map) = self.0.get(name) else {
+                    continue;
+                };
+                let mut found: HashMap<Command, Vec<(&str, u8)>> = HashMap::new();
+                for (key, entries) in chord_map {
+                    for &(mods, id) in entries {
+                        found.entry(id).or_default().push((key.as_ref(), mods));
+                    }
+                }
+                for (id, mut list) in found {
+                    list.sort_by_key(|&(key, mods)| (mods.count_ones(), mods, key));
+                    let entry = chords.entry(id).or_default();
+                    for (key, mods) in list {
+                        let chord = (key.to_owned(), mods);
+                        if !entry.contains(&chord) && self.resolve(map, key, mods) == Some(id) {
+                            entry.push(chord);
+                        }
+                    }
+                }
+            }
+            self.2.insert(map.to_owned(), chords);
+            self.3.insert(map.to_owned(), keys);
+        }
+    }
     pub fn resolve(&self, map: &str, key: &str, mods: u8) -> Option<Command> {
-        let lookup = |m: &str| {
+        chain(map).into_iter().flatten().find_map(|m| {
             self.0
                 .get(m)?
                 .get(key)?
                 .iter()
                 .find(|(bits, _)| *bits == mods)
                 .map(|(_, id)| *id)
-        };
-        lookup(map).or_else(|| match map {
-            "keys_code" => lookup("keys_file").or_else(|| lookup("keys_global")),
-            "keys_file" => lookup("keys_global"),
-            _ => None,
         })
     }
     /// The first chord in `map` (or a map it falls back to) that still runs `command`.
     pub fn key_for(&self, map: &str, command: Command) -> Option<(String, u8)> {
-        let chain: &[&str] = match map {
-            "keys_code" => &["keys_code", "keys_file", "keys_global"],
-            "keys_file" => &["keys_file", "keys_global"],
-            _ => &[map],
-        };
-        chain.iter().find_map(|m| {
-            self.1.get(*m)?.iter().find_map(|(id, chord)| {
-                (*id == command && self.resolve(map, &chord.0, chord.1) == Some(command))
-                    .then(|| chord.clone())
-            })
-        })
+        self.3.get(map)?.get(&command).cloned()
     }
     /// The chords that run `cmd` from `map`, the map's own before those of the maps it falls back
     /// to; within a map the fewest modifiers first, then by key name.
     pub fn chords(&self, map: &str, cmd: Command) -> Vec<(&str, u8)> {
-        let chain: &[&str] = match map {
-            "keys_code" => &["keys_code", "keys_file", "keys_global"],
-            "keys_file" => &["keys_file", "keys_global"],
-            _ => std::slice::from_ref(&map),
-        };
-        let mut result = vec![];
-        for m in chain {
-            let mut found: Vec<_> = self
-                .0
-                .get(*m)
-                .into_iter()
-                .flatten()
-                .flat_map(|(key, chords)| {
-                    chords
-                        .iter()
-                        .filter(move |(_, id)| *id == cmd)
-                        .map(move |&(mods, _)| (key.as_ref(), mods))
-                })
-                .collect();
-            found.sort_by_key(|&(key, mods)| (mods.count_ones(), mods, key));
-            for chord in found {
-                if !result.contains(&chord) && self.resolve(map, chord.0, chord.1) == Some(cmd) {
-                    result.push(chord)
-                }
-            }
-        }
-        result
-    }
-    pub fn count(&self) -> usize {
-        self.0
-            .values()
-            .map(|m| m.values().map(Vec::len).sum::<usize>())
-            .sum()
+        self.2
+            .get(map)
+            .and_then(|commands| commands.get(&cmd))
+            .map(|chords| {
+                chords
+                    .iter()
+                    .map(|(key, mods)| (key.as_str(), *mods))
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 }
 
@@ -562,5 +606,35 @@ mod tests {
         let ok = "x".repeat(MAX_WORD_BYTES);
         let cfg = Config::parse(&format!("{ok} = 1;")).unwrap();
         assert_eq!(cfg.number(&ok), Some(1));
+    }
+
+    #[test]
+    fn list_members_and_named_fields() {
+        let cfg = Config::parse("a = {1, .x = \"y\", .on = true, .off = false};").unwrap();
+        let value = cfg.get("a").unwrap();
+        let names: Vec<_> = value.members().map(|(name, _)| name).collect();
+        assert_eq!(names, [None, Some("x"), Some("on"), Some("off")]);
+        assert_eq!(value.field("x").and_then(Value::string), Some("y"));
+        assert!(value.flag("on"));
+        assert!(!value.flag("off"));
+        assert!(!value.flag("missing"));
+        let scalar = Value::Int(1);
+        assert_eq!(scalar.members().count(), 0);
+        assert!(scalar.field("x").is_none());
+        assert!(!scalar.flag("x"));
+    }
+
+    #[test]
+    fn binding_chain_maps_fallbacks() {
+        assert_eq!(
+            chain("keys_code"),
+            [Some("keys_code"), Some("keys_file"), Some("keys_global")]
+        );
+        assert_eq!(
+            chain("keys_file"),
+            [Some("keys_file"), Some("keys_global"), None]
+        );
+        assert_eq!(chain("keys_agent"), [Some("keys_agent"), None, None]);
+        assert_eq!(chain("other"), [Some("other"), None, None]);
     }
 }

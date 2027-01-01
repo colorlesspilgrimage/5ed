@@ -389,3 +389,41 @@ fn oversized_files_are_refused_before_reading_their_body() {
     assert!(d.reload(true, &mut []).unwrap());
     assert_eq!(&*d.buffer.bytes(), b"ok again");
 }
+
+#[test]
+fn sync_reload_uses_the_same_policy_as_background_reads() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path().join("f");
+    fs::write(&p, b"one").unwrap();
+    let mut d = Document::open(&p).unwrap();
+    // Clean and unchanged: neither path reloads, force always does.
+    assert!(!d.needs_reload().unwrap());
+    assert!(!d.reload(false, &mut []).unwrap());
+    assert!(d.reload(true, &mut []).unwrap());
+    assert!(!d.needs_reload().unwrap());
+    // Dirty buffers ignore unforced reloads and background reads.
+    insert(&mut d, 0, b"x");
+    fs::write(&p, b"two").unwrap();
+    assert!(!d.needs_reload().unwrap());
+    assert!(!d.reload(false, &mut []).unwrap());
+    let read = read_disk(&p).unwrap();
+    let (applied, data) = d.apply_read(read, &mut []);
+    assert!(!applied);
+    assert_eq!(data, b"two");
+    // A dirty buffer does not even stat the file on an unforced reload.
+    let q = dir.path().join("g");
+    fs::write(&q, b"abc").unwrap();
+    let mut dirty = Document::open(&q).unwrap();
+    insert(&mut dirty, 0, b"x");
+    fs::remove_file(&q).unwrap();
+    assert!(!dirty.needs_reload().unwrap());
+    assert!(!dirty.reload(false, &mut []).unwrap());
+    // Force reload applies and clears the dirty state; missing files then
+    // make the clean buffer stale and an unforced sync reload an error.
+    assert!(d.reload(true, &mut []).unwrap());
+    assert_eq!(&*d.buffer.bytes(), b"two");
+    assert!(!d.buffer.is_dirty());
+    fs::remove_file(&p).unwrap();
+    assert!(d.needs_reload().unwrap());
+    assert!(d.reload(false, &mut []).is_err());
+}

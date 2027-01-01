@@ -1,7 +1,7 @@
 mod common;
 
 use common::{git, init, wait};
-use fiveed_git::{Action, Change, Item, ListKind, Snapshot, refresh_graph};
+use fiveed_git::{Action, Change, Item, ListKind, Snapshot, refresh_graph, refs::RefAction};
 use std::{
     fs,
     path::Path,
@@ -54,6 +54,18 @@ fn literal_file_operations_and_first_commit() {
 }
 #[test]
 fn stage_and_unstage_the_second_hunk_only() {
+    fn hunk_range(patch: &[u8], index: usize) -> std::ops::RangeInclusive<usize> {
+        let lines: Vec<&[u8]> = patch.split_inclusive(|&b| b == b'\n').collect();
+        let starts: Vec<usize> = lines
+            .iter()
+            .enumerate()
+            .filter(|(_, line)| line.starts_with(b"@@ "))
+            .map(|(i, _)| i)
+            .collect();
+        let start = starts[index];
+        let end = starts.get(index + 1).copied().unwrap_or(lines.len());
+        start..=end - 1
+    }
     let d = init();
     let root = d.path();
     let f = root.join("a file");
@@ -70,12 +82,21 @@ fn stage_and_unstage_the_second_hunk_only() {
     .unwrap();
     let s = read(root);
     let preview = wait(s.preview(s.lists[ListKind::Files][0].item.clone())).unwrap();
-    assert_eq!(preview.hunks(false).len(), 2);
-    wait(s.execute(preview.hunk(false, 1).unwrap())).unwrap();
+    assert_eq!(
+        preview
+            .patch(false)
+            .split_inclusive(|&b| b == b'\n')
+            .filter(|line| line.starts_with(b"@@ "))
+            .count(),
+        2
+    );
+    let range = hunk_range(preview.patch(false), 1);
+    wait(s.execute(preview.lines(false, range).unwrap())).unwrap();
     let staged = git(root, &["diff", "--cached"]);
     assert!(staged.contains("+second") && !staged.contains("+first"));
     let preview = wait(s.preview(s.lists[ListKind::Files][0].item.clone())).unwrap();
-    wait(s.execute(preview.hunk(true, 0).unwrap())).unwrap();
+    let range = hunk_range(preview.patch(true), 0);
+    wait(s.execute(preview.lines(true, range).unwrap())).unwrap();
     assert!(git(root, &["diff", "--cached"]).is_empty())
 }
 #[test]
@@ -87,17 +108,27 @@ fn branches_stashes_and_history() {
     git(root, &["commit", "-m", "demo"]);
     let s = read(root);
     assert_eq!(s.lists[ListKind::Commits].len(), 1);
-    wait(s.execute(Action::CreateBranch("topic".into(), "main".into()))).unwrap();
+    wait(s.execute(Action::Refs(RefAction::CreateBranch(
+        "topic".into(),
+        "main".into(),
+    ))))
+    .unwrap();
     assert_eq!(git(root, &["branch", "--show-current"]).trim(), "topic");
+    wait(s.execute(Action::Refs(RefAction::Rename(
+        "topic".into(),
+        "renamed".into(),
+    ))))
+    .unwrap();
+    assert_eq!(git(root, &["branch", "--show-current"]).trim(), "renamed");
     fs::write(root.join("one"), "two").unwrap();
     wait(s.execute(Action::Stash("WIP".into()))).unwrap();
     let stashed = read(root);
     assert_eq!(stashed.lists[ListKind::Stash].len(), 1);
-    wait(stashed.execute(Action::Switch("main".into()))).unwrap();
+    wait(stashed.execute(Action::Refs(RefAction::Switch("main".into())))).unwrap();
     assert_eq!(git(root, &["branch", "--show-current"]).trim(), "main");
     wait(stashed.execute(Action::PopStash("stash@{0}".into()))).unwrap();
     assert_eq!(fs::read_to_string(root.join("one")).unwrap(), "two");
-    assert!(wait(s.execute(Action::Switch("-".into()))).is_err())
+    assert!(wait(s.execute(Action::Refs(RefAction::Switch("-".into())))).is_err())
 }
 
 #[test]

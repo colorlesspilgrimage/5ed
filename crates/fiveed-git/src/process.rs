@@ -4,25 +4,28 @@
 //! except network writes (fetch, pull, push): those get SIGTERM on their
 //! process group, so Git can remove its lock files, and SIGKILL after a grace
 //! period. A local write is never interrupted half way.
+use fiveed_proc::{Group, host};
 use rustix::{
     event::{PollFd, PollFlags, Timespec, poll},
     fs::{OFlags, fcntl_setfl},
     io::Errno,
-    process::{Pid, Signal, kill_process_group},
+    process::Signal,
 };
 use std::{
     collections::HashMap,
     ffi::{OsStr, OsString},
+    fs,
     io::{self, Read, Seek, Write},
     os::unix::{
         ffi::{OsStrExt, OsStringExt},
+        fs::MetadataExt,
         net::UnixStream,
         process::CommandExt,
     },
     path::{Component, Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, OnceLock,
         atomic::{AtomicBool, Ordering},
     },
     thread,
@@ -77,8 +80,80 @@ pub(crate) struct Runner {
     pub running: Arc<Mutex<Option<Running>>>,
     /// Wakes `exec` from `poll` when a task is cancelled.
     wake: Option<Arc<UnixStream>>,
-    /// Filter overrides discovered for each repository root this runner used.
-    filters: Mutex<HashMap<PathBuf, FilterOverrides>>,
+}
+
+/// A file's identity at the time filter overrides were discovered. Any
+/// rewrite of the repository config, worktree config or `.gitmodules`
+/// invalidates the shared cache; ctime and inode catch same-size rewrites.
+#[derive(Clone, PartialEq, Eq)]
+struct Stamp {
+    len: u64,
+    mtime: (i64, i64),
+    ctime: (i64, i64),
+    ino: u64,
+}
+
+struct CachedFilters {
+    overrides: FilterOverrides,
+    paths: Vec<PathBuf>,
+    stamps: Vec<(PathBuf, Option<Stamp>)>,
+}
+
+/// Filter overrides shared by every task, keyed by repository root and
+/// revalidated against the config files' metadata on each lookup.
+fn filter_cache() -> &'static Mutex<HashMap<PathBuf, CachedFilters>> {
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, CachedFilters>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn stamp(path: &Path) -> Option<Stamp> {
+    let meta = fs::metadata(path).ok()?;
+    Some(Stamp {
+        len: meta.len(),
+        mtime: (meta.mtime(), meta.mtime_nsec()),
+        ctime: (meta.ctime(), meta.ctime_nsec()),
+        ino: meta.ino(),
+    })
+}
+
+fn file_stamps(paths: &[PathBuf]) -> Vec<(PathBuf, Option<Stamp>)> {
+    paths
+        .iter()
+        .map(|path| (path.clone(), stamp(path)))
+        .collect()
+}
+
+/// Config files Git consults for repository and per-worktree filters, plus
+/// `.gitmodules` for the submodule list. Handles a linked worktree whose
+/// `.git` is a `gitdir:` file and its `commondir`.
+fn filter_config_paths(dir: &Path) -> Vec<PathBuf> {
+    let mut paths = vec![dir.join(".gitmodules")];
+    let dotgit = dir.join(".git");
+    let gitdir = if dotgit.is_dir() {
+        Some(dotgit)
+    } else {
+        fs::read_to_string(&dotgit).ok().and_then(|s| {
+            let raw = s.trim().strip_prefix("gitdir:")?.trim();
+            let p = PathBuf::from(raw);
+            Some(if p.is_absolute() { p } else { dir.join(p) })
+        })
+    };
+    if let Some(gitdir) = gitdir {
+        paths.push(gitdir.join("config"));
+        paths.push(gitdir.join("config.worktree"));
+        if let Ok(common) = fs::read_to_string(gitdir.join("commondir")) {
+            let common = PathBuf::from(common.trim());
+            let common = if common.is_absolute() {
+                common
+            } else {
+                gitdir.join(common)
+            };
+            paths.push(common.join("config"));
+        }
+    }
+    paths.sort();
+    paths.dedup();
+    paths
 }
 /// A write command a task runs.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -106,19 +181,20 @@ const TERM_GRACE: Duration = Duration::from_millis(100);
 /// is terminated and the child reaped if the runner returns early.
 struct Guard {
     child: Child,
+    group: Group,
     finished: bool,
 }
 impl Guard {
     fn new(child: Child) -> Self {
+        let group = Group::new(&child);
         Self {
             child,
+            group,
             finished: false,
         }
     }
     fn kill_group(&self) {
-        if let Some(pid) = Pid::from_raw(self.child.id() as i32) {
-            let _ = kill_process_group(pid, Signal::KILL);
-        }
+        self.group.signal(Signal::KILL);
     }
     /// SIGTERM the group, wait up to `grace` for the leader, then SIGKILL the
     /// whole group and reap the leader.
@@ -126,29 +202,7 @@ impl Guard {
         if self.finished {
             return;
         }
-        let group = Pid::from_raw(self.child.id() as i32);
-        if let Some(pid) = group {
-            let _ = kill_process_group(pid, Signal::TERM);
-        }
-        if !grace.is_zero() {
-            let deadline = Instant::now() + grace;
-            loop {
-                match self.child.try_wait() {
-                    Ok(Some(_)) => break,
-                    Ok(None) if Instant::now() < deadline => {
-                        thread::sleep(Duration::from_millis(5));
-                    }
-                    _ => break,
-                }
-            }
-        }
-        // Kill any process-group member left behind, even if the leader exited
-        // during the grace period.
-        if let Some(pid) = group {
-            let _ = kill_process_group(pid, Signal::KILL);
-        }
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        self.group.terminate(&mut self.child, Signal::TERM, grace);
         self.finished = true;
     }
 }
@@ -197,22 +251,6 @@ fn drain_wake(wake: &UnixStream) -> bool {
         }
     }
 }
-/// The `flatpak-spawn --env=NAME=VALUE` argument for one variable.
-pub(crate) fn flatpak_env(name: &OsStr, value: &OsStr) -> OsString {
-    let mut arg = OsString::from("--env=");
-    arg.push(name);
-    arg.push("=");
-    arg.push(value);
-    arg
-}
-
-/// Flatpak host execution is opt-in: enabled only inside Flatpak and only when
-/// `FIVEED_HOST_COMMANDS=1`. Matching the project and terminal agents keeps a
-/// sandboxed Flatpak build from silently escaping to the host by default.
-pub(crate) fn host_mode(flag: Option<&OsStr>, flatpak_id: bool, flatpak_info: bool) -> bool {
-    flag == Some(OsStr::new("1")) && (flatpak_id || flatpak_info)
-}
-
 fn git_command(
     dir: &Path,
     vars: &[(OsString, OsString)],
@@ -222,11 +260,8 @@ fn git_command(
     let mut cmd = if host {
         // The host command does not inherit this process's environment,
         // so every variable travels as an `--env=` argument.
-        let mut c = Command::new("flatpak-spawn");
-        c.args(["--host", "--watch-bus"]);
-        c.args(vars.iter().map(|(k, v)| flatpak_env(k, v)));
-        c.args(["--", "git"]);
-        c
+        let options: Vec<OsString> = vars.iter().map(|(k, v)| host::env_arg(k, v)).collect();
+        host::host_command(OsStr::new("git"), &options)
     } else {
         let mut c = Command::new("git");
         c.envs(vars.iter().map(|(k, v)| (k, v)));
@@ -450,9 +485,7 @@ fn run_exec(mut cmd: Command, opts: Exec<'_>) -> io::Result<Output> {
             }
             match grace {
                 None => {
-                    if let Some(pid) = Pid::from_raw(guard.child.id() as i32) {
-                        let _ = kill_process_group(pid, Signal::TERM);
-                    }
+                    guard.group.signal(Signal::TERM);
                     grace = Some(now + Duration::from_secs(3));
                 }
                 // The guard kills what is left.
@@ -523,7 +556,6 @@ impl Runner {
                 cancel,
                 running,
                 wake,
-                filters: Mutex::new(HashMap::new()),
             },
             signal,
         )
@@ -537,18 +569,27 @@ impl Runner {
     /// `.git/config` otherwise executes them during `status` or `diff`,
     /// merely by opening the panel. Environment config entries are inherited
     /// by git processes git itself spawns inside submodules. Explicit writes
-    /// keep the repository's filters (documented residual). The cache lives
-    /// only for this `Runner` (one task).
+    /// keep the repository's filters (documented residual). The cache is
+    /// shared across tasks and revalidated whenever any config file changes.
     fn filter_vars(
         &self,
         dir: &Path,
         host: bool,
         vars: &[(OsString, OsString)],
     ) -> io::Result<FilterOverrides> {
-        if let Ok(cache) = self.filters.lock()
-            && let Some(found) = cache.get(dir)
+        let cached = filter_cache().lock().ok().and_then(|cache| {
+            cache.get(dir).map(|entry| {
+                (
+                    entry.overrides.clone(),
+                    entry.paths.clone(),
+                    entry.stamps.clone(),
+                )
+            })
+        });
+        if let Some((overrides, paths, stamps)) = cached
+            && file_stamps(&paths) == stamps
         {
-            return Ok(found.clone());
+            return Ok(overrides);
         }
         let query: Vec<OsString> = [
             "config",
@@ -563,6 +604,7 @@ impl Runner {
         .map(OsString::from)
         .collect();
         let mut names = self.local_filter_names(dir, host, vars, &query)?;
+        let mut paths = filter_config_paths(dir);
         for sub_dir in self.initialized_submodules(dir, host, vars) {
             if let Ok(sub_names) = self.local_filter_names(&sub_dir, host, vars, &query) {
                 for name in sub_names {
@@ -571,10 +613,21 @@ impl Runner {
                     }
                 }
             }
+            paths.extend(filter_config_paths(&sub_dir));
         }
+        paths.sort();
+        paths.dedup();
         let overrides = Arc::new(filter_env(&names));
-        if let Ok(mut cache) = self.filters.lock() {
-            cache.insert(dir.to_owned(), overrides.clone());
+        let stamps = file_stamps(&paths);
+        if let Ok(mut cache) = filter_cache().lock() {
+            cache.insert(
+                dir.to_owned(),
+                CachedFilters {
+                    overrides: overrides.clone(),
+                    paths,
+                    stamps,
+                },
+            );
         }
         Ok(overrides)
     }
@@ -607,6 +660,9 @@ impl Runner {
         vars: &[(OsString, OsString)],
     ) -> Vec<PathBuf> {
         const MAX_SUBMODULES: usize = 64;
+        if !dir.join(".gitmodules").exists() {
+            return vec![];
+        }
         let query: Vec<OsString> = [
             "config",
             "--file",
@@ -733,11 +789,7 @@ impl Runner {
             vars.push(("GIT_OPTIONAL_LOCKS".into(), "0".into()));
         }
         vars.extend(env.iter().map(|(k, v)| ((*k).into(), (*v).to_owned())));
-        let host = host_mode(
-            std::env::var_os("FIVEED_HOST_COMMANDS").as_deref(),
-            std::env::var_os("FLATPAK_ID").is_some(),
-            Path::new("/.flatpak-info").exists(),
-        );
+        let host = host::current_host_mode();
         if !write {
             let overrides = self.filter_vars(dir, host, &vars)?;
             vars.extend(overrides.iter().cloned());
@@ -768,21 +820,15 @@ impl Runner {
 
 #[cfg(test)]
 mod tests {
-    use super::{GitError, Runner, flatpak_env, host_mode, is_cancelled, run_bounded};
+    use super::{GitError, Runner, is_cancelled, run_bounded};
     use std::{
-        ffi::{OsStr, OsString},
+        ffi::OsString,
         fs,
         path::{Path, PathBuf},
         process::Command,
         sync::{Arc, Mutex, atomic::AtomicBool},
         time::{Duration, Instant},
     };
-
-    #[test]
-    fn flatpak_env_is_one_argument() {
-        let arg = flatpak_env(OsStr::new("GIT_EDITOR"), OsStr::new("a b=c\n--host"));
-        assert_eq!(arg, OsStr::new("--env=GIT_EDITOR=a b=c\n--host"));
-    }
 
     fn git(root: &Path, args: &[&str]) -> String {
         let out = Command::new("git")
@@ -971,6 +1017,34 @@ mod tests {
         assert!(!marker.exists());
     }
 
+    #[test]
+    fn filter_cache_revalidates_when_config_changes() {
+        let d = repo();
+        let root = d.path();
+        let runner = runner();
+        let status: Vec<OsString> = vec!["status".into(), "--porcelain=v1".into()];
+        let out = runner.run(root, &status, None, false).unwrap();
+        assert_eq!(out.status, 0, "{}", out.error);
+        fs::write(root.join(".gitattributes"), "*.txt filter=late\n").unwrap();
+        fs::write(root.join("a.txt"), "one\n").unwrap();
+        git(root, &["add", ".gitattributes", "a.txt"]);
+        git(root, &["commit", "-q", "-m", "base"]);
+        let marker = root.join("cache-marker");
+        git(
+            root,
+            &[
+                "config",
+                "filter.late.clean",
+                &format!("touch '{}'; cat", marker.display()),
+            ],
+        );
+        git(root, &["config", "filter.late.required", "true"]);
+        fs::write(root.join("a.txt"), "two\n").unwrap();
+        let out = runner.run(root, &status, None, false).unwrap();
+        assert_eq!(out.status, 0, "{}", out.error);
+        assert!(!marker.exists(), "stale filter cache ran clean");
+    }
+
     fn gone(pid: u32) -> bool {
         match fs::read_to_string(format!("/proc/{pid}/stat")) {
             Err(_) => true,
@@ -1032,19 +1106,6 @@ mod tests {
         let args: Vec<OsString> = vec![];
         let err = runner.run(Path::new("."), &args, None, false).unwrap_err();
         assert!(err.to_string().contains("Missing Git command"));
-    }
-
-    #[test]
-    fn flatpak_host_mode_defaults_off_and_requires_explicit_one() {
-        assert!(!host_mode(None, false, false));
-        assert!(!host_mode(None, true, false));
-        assert!(!host_mode(None, false, true));
-        assert!(!host_mode(Some(OsStr::new("0")), true, true));
-        assert!(!host_mode(Some(OsStr::new("")), true, true));
-        assert!(!host_mode(Some(OsStr::new("yes")), true, true));
-        assert!(!host_mode(Some(OsStr::new("1")), false, false));
-        assert!(host_mode(Some(OsStr::new("1")), true, false));
-        assert!(host_mode(Some(OsStr::new("1")), false, true));
     }
 
     #[test]

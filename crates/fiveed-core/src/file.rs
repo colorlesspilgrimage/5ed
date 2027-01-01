@@ -170,35 +170,58 @@ impl Document {
             buffer: Buffer::new(data),
         })
     }
+    /// Single reload policy shared by synchronous reloads, the poll check and
+    /// background reads: a clean document accepts a disk state whose stamp
+    /// differs from the one it last loaded; `force` overrides both checks.
+    fn accepts(&self, disk: Option<Stamp>, force: bool) -> bool {
+        force || (!self.buffer.is_dirty() && self.disk != disk)
+    }
+    fn apply_disk(&mut self, data: &[u8], stamp: Stamp, force: bool, views: &mut [View]) {
+        self.buffer.reload(data, force, views);
+        self.disk = Some(stamp);
+    }
     pub fn reload(&mut self, force: bool, views: &mut [View]) -> io::Result<bool> {
-        let Some(path) = self.path() else {
+        let Some(path) = self.path().map(Path::to_owned) else {
             return Ok(false);
         };
-        if !force && (self.buffer.is_dirty() || stamp(path)? == self.disk) {
-            return Ok(false);
+        if !force {
+            // Keep the short-circuit order: a dirty buffer never stats the
+            // file on an unforced reload.
+            if self.buffer.is_dirty() || !self.accepts(stamp(&path)?, false) {
+                return Ok(false);
+            }
         }
-        let (data, s) = read(path)?;
-        self.buffer.reload(&data, force, views);
-        self.disk = Some(s);
-        Ok(true)
+        let (applied, data) = self.apply_read_inner(read_disk(&path)?, force, views);
+        drop(data);
+        Ok(applied)
     }
     /// Whether an unforced `reload` would read the file.
     pub fn needs_reload(&self) -> io::Result<bool> {
         let Some(path) = self.path() else {
             return Ok(false);
         };
-        Ok(!self.buffer.is_dirty() && stamp(path)? != self.disk)
+        if self.buffer.is_dirty() {
+            return Ok(false);
+        }
+        Ok(self.accepts(stamp(path)?, false))
     }
     /// Apply a read made by `read_disk` like an unforced `reload`, unless the
     /// document was renamed, edited or already reloaded in the meantime. The
     /// data comes back to be freed elsewhere; the flag says it was applied.
     pub fn apply_read(&mut self, read: DiskRead, views: &mut [View]) -> (bool, Vec<u8>) {
+        self.apply_read_inner(read, false, views)
+    }
+    fn apply_read_inner(
+        &mut self,
+        read: DiskRead,
+        force: bool,
+        views: &mut [View],
+    ) -> (bool, Vec<u8>) {
         let DiskRead { path, data, stamp } = read;
-        if self.path() != Some(&path) || self.buffer.is_dirty() || self.disk == Some(stamp) {
+        if self.path() != Some(&path) || !self.accepts(Some(stamp), force) {
             return (false, data);
         }
-        self.buffer.reload(&data, false, views);
-        self.disk = Some(stamp);
+        self.apply_disk(&data, stamp, force, views);
         (true, data)
     }
     // Use the directory entry itself. Never turn operations on a symlink

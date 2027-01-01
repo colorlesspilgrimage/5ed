@@ -5,7 +5,8 @@ mod jobs;
 mod reprint;
 pub use diagnostics::{Diagnostic, Severity};
 use fiveed_config::{Config, Value};
-pub use jobs::{Build, Job, STOP_GRACE, host_mode};
+pub use fiveed_proc::host::host_mode;
+pub use jobs::{Build, Job, STOP_GRACE};
 use rustix::fs::{getxattr, getxattr_query};
 use rustix::io::Errno;
 use rustix::process::geteuid;
@@ -221,6 +222,50 @@ impl Glob {
         }
         true
     }
+    /// For patterns of the form `*<literal>` whose literal ends in an
+    /// extension, the suffix used to bucket candidates for a quick lookup.
+    fn extension_key(&self) -> Option<&[u8]> {
+        let segs = &self.segments;
+        if segs.len() != 2 || !segs[0].is_empty() || segs[1].is_empty() {
+            return None;
+        }
+        let last = &segs[1];
+        let dot = last.iter().rposition(|&b| b == b'.')?;
+        Some(&last[dot..])
+    }
+}
+
+/// Buckets `*<literal>` patterns by their literal's final extension and keeps
+/// exact names and multi-star patterns in a general list, so each directory
+/// entry tests one extension lookup plus only the general patterns.
+struct Matcher<'a> {
+    by_extension: HashMap<Vec<u8>, Vec<&'a Glob>>,
+    general: Vec<&'a Glob>,
+}
+impl<'a> Matcher<'a> {
+    fn new(globs: &'a [Glob]) -> Self {
+        let mut by_extension: HashMap<Vec<u8>, Vec<&'a Glob>> = HashMap::new();
+        let mut general = Vec::new();
+        for glob in globs {
+            match glob.extension_key() {
+                Some(ext) => by_extension.entry(ext.to_vec()).or_default().push(glob),
+                None => general.push(glob),
+            }
+        }
+        Self {
+            by_extension,
+            general,
+        }
+    }
+    fn matches(&self, name: &[u8]) -> bool {
+        if let Some(dot) = name.iter().rposition(|&b| b == b'.')
+            && let Some(bucket) = self.by_extension.get(&name[dot..])
+            && bucket.iter().any(|g| g.matches(name))
+        {
+            return true;
+        }
+        self.general.iter().any(|g| g.matches(name))
+    }
 }
 
 /// First position of `needle` in `hay`. Sizes are bounded by the pattern and
@@ -296,6 +341,8 @@ fn scan_load_path(
     if !dir.is_absolute() {
         return Err(Error::other("absolute load path required"));
     }
+    let patterns = Matcher::new(patterns);
+    let blacklist = Matcher::new(blacklist);
     let mut files = vec![];
     let mut stack = vec![dir];
     while let Some(folder) = stack.pop() {
@@ -307,11 +354,11 @@ fn scan_load_path(
             limits.1 -= 1;
             let name = item.file_name();
             let name = name.as_encoded_bytes();
-            if blacklist.iter().any(|g| g.matches(name)) {
+            if blacklist.matches(name) {
                 continue;
             }
             let kind = item.file_type()?;
-            if kind.is_file() && patterns.iter().any(|g| g.matches(name)) {
+            if kind.is_file() && patterns.matches(name) {
                 if limits.0 == 0 {
                     return Err(Error::other("Project scan exceeded its file limit"));
                 }
@@ -571,6 +618,39 @@ mod tests {
         assert!(!m("post", "pre*post"));
         // A hostile, non-UTF-8-ish filename is matched byte-for-byte.
         assert!(m("x\x00y", "x*\x00y"));
+        let patterns = [
+            "*.rs", "*.tar.gz", "*foo.rs", "*", "exact", "a*b*c", "*name", ".*", "*.",
+        ];
+        let globs: Vec<Glob> = patterns.iter().map(|p| Glob::new(p)).collect();
+        let matcher = Matcher::new(&globs);
+        for name in [
+            "app.rs",
+            "main.c",
+            "x.tar.gz",
+            "x.gz",
+            "foo.rs",
+            "xfoo.rs",
+            "xfoo.rs.bak",
+            "exact",
+            "exactly",
+            "aXbYc",
+            "pre-mid-post",
+            "somename",
+            "name",
+            ".hidden",
+            "visible",
+            "",
+            "a.b.c",
+            "x.",
+            "x.rs.",
+        ] {
+            let expected = globs.iter().any(|g| g.matches(name.as_bytes()));
+            assert_eq!(
+                matcher.matches(name.as_bytes()),
+                expected,
+                "bucketed matcher disagrees for {name:?}"
+            );
+        }
     }
 
     #[test]

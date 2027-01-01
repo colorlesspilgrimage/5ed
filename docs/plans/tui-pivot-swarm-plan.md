@@ -62,3 +62,19 @@ after A merges and B reports are reviewed.
   `fiveed-config` 566; `fiveed-platform` 529.
 - Default branch: `master`; CI: `rust.yml` (lint, test, scripts, smoke),
   `packages.yml`, `release.yml`, `nightly.yml`.
+
+## Final status
+
+### Wave A/B/C (PR #134, merged to master at 87da0e6)
+- Wave A `feat/tui-prune` e5d679e — deleted four GUI crates, assets, packaging, bench, design docs, GUI CI jobs; kept six core crates.
+- Wave B `feat/audit-opt` ab03f4e, `feat/audit-dedup` 128aba2, `feat/audit-overlap` 273d3b1 — reports under `docs/plans/analysis/`.
+- Wave C `feat/blood-arch` 3cbc2cc, `feat/blood-feas` c4c5b68 — reports and spike under `docs/plans/blood/`.
+- Gates: fmt, clippy -D warnings, workspace tests, docs checks, script/workflow tests — green locally and in CI.
+
+### Wave D remediation (branch `feat/core-remediation`)
+- `feat/fix-config` 6411017 — F1 (27 GUI-only commands pruned, bindings + generated docs in lockstep), dedup #5, optimization #9, F16 (`Bindings::count` removed), shared `Value` accessors.
+- `feat/fix-proc` 225e7a1 — new `fiveed-proc` leaf (process-group `Group`, `host` policy); optimization #1/#2/#6/#7/#8; dedup #1/#2/#3/#4/#6/#10; feature-overlap F2/F4/F6/F8/F10/F13/F14.
+- `feat/fix-core` 32673dc — optimization #3 (token cap + shrink), #4 (KMP single table), #5 (`normalize_endings` fast path); feature-overlap F3/F5/F7/F9/F16; dedup #11.
+- Merge reconciliation: dropped the unused `fiveed_config::host` / `fiveed_config::text` exports so `fiveed_proc::host` is the single host-escape policy.
+- Gates: fmt, clippy -D warnings, workspace tests, docs checks, script/workflow tests — green.
+- Skipped by design: larger perf refactors (need profiling), incremental syntax re-lex, F9 View/Anchor merge.
