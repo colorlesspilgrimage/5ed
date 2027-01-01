@@ -75,9 +75,29 @@ suggested upstream shape. Append new findings as milestones land.
   dependency, and a `Grant` naming a direct dependency is rejected.
 - `std.sys.Host` may only be provided in a `main`/`test` body.
 
+## Triage before proposing a contribution
+
+A gap is only a contribution candidate once it passes three questions. Answer
+them in the row (or a `Triage` note next to it):
+
+1. **Core language feature or library?** Is this a reasonable core language /
+   `std.sys` feature, or should it be a package/library (`pkg/*`) instead?
+   (e.g. a `Range` type is core; a fuzzy matcher is a package.)
+2. **Is upstream already working on it?** Check `github.com/anomalyco/blood`
+   issues and PRs, and the existing `pkg/` READMEs/manifests, for existing or
+   in-progress work before proposing anything.
+3. **Does it align with Blood's contributing guidelines?** Read
+   `CONTRIBUTING.md` in the upstream repo (and `AGENTS.md` / `skills/blood`)
+   and check the proposal fits the project's scope, API style and process.
+
+A gap that fails triage stays a local workaround note (keep the evidence),
+not a contribution candidate. Record the answer next to the row so we don't
+re-triage it later. Rows in the tables above were added before this gate and
+are untriaged — run the three questions on a row before proposing it upstream.
+
 ## How to append
 
 When a milestone uncovers a gap, add a row to the right table with the
-evidence (file:line or command output) and update `docs/plans/blood/port-plan.md`
-if the gap changes a milestone plan. Keep this file in sync with the
-`blood-lang` skill's pitfalls.
+evidence (file:line or command output), run the triage questions above, and
+update `docs/plans/blood/port-plan.md` if the gap changes a milestone plan.
+Keep this file in sync with the `blood-lang` skill's pitfalls.
