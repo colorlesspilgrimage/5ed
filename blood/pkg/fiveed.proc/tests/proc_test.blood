@@ -1,27 +1,307 @@
 namespace fiveed.proc
 
+priv fn bytes_text(b: std.bytes.Bytes) -> str {
+    let text: str = try { b.to_str()? } catch { std.Malformed { .. } => "" }
+    text
+}
+
+priv fn read_stdout_step(mut child: std.sys.IoChild, mut out: std.bytes.Bytes, step: u64) -> u64 {
+    let n: u64 = try { child.read_stdout_within(mut out, step)? } catch { std.sys.IoError { .. } => 0u64 }
+    n
+}
+
+/// Read the first line of `child`'s stdout, mirroring the Rust tests'
+/// `BufReader::new(child.stdout.take()).read_line(..)` helper.
+priv fn first_line(mut child: std.sys.IoChild) -> str {
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    let deadline: u64 = std.perf.now_ns() + 2_000_000_000u64
+    loop {
+        let now: u64 = std.perf.now_ns()
+        if now >= deadline {
+            break
+        }
+        let n: u64 = read_stdout_step(mut child, mut out, deadline - now)
+        let text: str = bytes_text(out)
+        if text.contains("\n") {
+            break
+        }
+        if n == 0u64 {
+            break
+        }
+    }
+    let text: str = bytes_text(out)
+    let lines: Vec<str> = text.lines()
+    if lines.len() == 0u64 {
+        return ""
+    }
+    lines[0u64].trim()
+}
+
+priv fn first_pid(mut child: std.sys.IoChild) -> u32 {
+    let line: str = first_line(mut child)
+    let parsed: u64 = try { std.num.parse_u64(line)? } catch {
+        std.Malformed { .. } => 0u64,
+        std.Overflow {} => 0u64,
+    }
+    parsed.to_u32()
+}
+
+priv fn pid_of(g: Group) -> u32 {
+    match Group.pid(g) {
+        .Some(pid) => pid,
+        .None => 0u32,
+    }
+}
+
+/// Mirrors the Rust `gone`: a pid whose `/proc/<pid>/stat` is gone or a zombie.
+priv fn gone(pid: u32) -> bool needs { std.sys.Fs } {
+    let path: str = "/proc/${pid}/stat"
+    let stat: Option<str> = try { Option.Some(std.sys.Fs.read_text(path)?) } catch {
+        std.sys.IoError { .. } => Option.None,
+        std.Malformed { .. } => Option.None,
+    }
+    match stat {
+        .None => true,
+        .Some(s) => {
+            let parts: Vec<str> = s.split(")")
+            let last: str = parts[parts.len() - 1u64]
+            last.trim().starts_with("Z")
+        }
+    }
+}
+
+priv fn wait_gone(pid: u32) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    let start: u64 = std.perf.now_ns()
+    while !gone(pid) {
+        if std.perf.now_ns() - start > 1_500_000_000u64 {
+            return false
+        }
+        std.time.sleep(std.time.millis(5i64))
+    }
+    true
+}
+
+priv fn spawn_shell(script: str) -> std.sys.IoChild needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd: std.sys.Command = std.sys.command("/bin/sh")
+    std.sys.arg(mut cmd, "-c")
+    std.sys.arg(mut cmd, script)
+    spawn_in_group(cmd, std.sys.SpawnOptions.piped())?
+}
+
+priv fn count_byte(s: str, b: u8) -> u64 {
+    let n: u64 = 0u64
+    let i: u64 = 0u64
+    while i < s.len() {
+        if s.byte(i) == b {
+            n = n + 1u64
+        }
+        i = i + 1u64
+    }
+    n
+}
+
+test "terminate escalates after grace and kills the whole group" {
+    provide { std.sys.Host, ProcSys } {
+        // The shell and its child both ignore SIGTERM, so only the SIGKILL
+        // escalation can end them.
+        let child: std.sys.IoChild = spawn_shell("trap '' TERM; sleep 30 & echo $!; wait")?
+        let grandchild: u32 = first_pid(mut child)
+        let leader: u32 = std.sys.IoChild.pid(child)
+        let group: Group = Group.new(child)
+        let start: u64 = std.perf.now_ns()
+        let exit: std.sys.Exit = Group.terminate(group, move child, std.os.SIGTERM, std.time.millis(100i64))?
+        let elapsed: u64 = std.perf.now_ns() - start
+        assert grandchild > 0u32
+        assert pid_of(group) == leader
+        assert elapsed >= 100_000_000u64
+        match exit {
+            .Signal { number } => assert number == std.sys.SIGKILL.to_u8(),
+            _ => assert false,
+        }
+        assert wait_gone(grandchild)
+    }
+}
+
+test "terminate reaps a child that exits before grace ends" {
+    provide { std.sys.Host, ProcSys } {
+        let child: std.sys.IoChild = spawn_shell("echo ready; exec sleep 0.05")?
+        let line: str = first_line(mut child)
+        std.time.sleep(std.time.millis(100i64))
+        let group: Group = Group.new(child)
+        let start: u64 = std.perf.now_ns()
+        let exit: std.sys.Exit = Group.terminate(group, move child, std.os.SIGTERM, std.time.seconds(2i64))?
+        let elapsed: u64 = std.perf.now_ns() - start
+        assert line == "ready"
+        assert elapsed < 1_000_000_000u64
+        match exit {
+            .Code { code } => assert code == 0u8,
+            _ => assert false,
+        }
+    }
+}
+
+test "terminate stops early when the signal ends the child" {
+    provide { std.sys.Host, ProcSys } {
+        let child: std.sys.IoChild = spawn_shell("exec sleep 30")?
+        let group: Group = Group.new(child)
+        let start: u64 = std.perf.now_ns()
+        let exit: std.sys.Exit = Group.terminate(group, move child, std.os.SIGTERM, std.time.seconds(2i64))?
+        let elapsed: u64 = std.perf.now_ns() - start
+        assert elapsed < 1_000_000_000u64
+        match exit {
+            .Signal { number } => assert number == std.os.SIGTERM.to_u8(),
+            _ => assert false,
+        }
+    }
+}
+
+test "signal reaches a spawned child and reap returns its exit" {
+    provide { std.sys.Host, ProcSys } {
+        let child: std.sys.IoChild = spawn_shell("exec sleep 30")?
+        let leader: u32 = std.sys.IoChild.pid(child)
+        let group: Group = Group.new(child)
+        Group.signal(group, std.os.SIGTERM)
+        let exit: std.sys.Exit = Group.reap(group, move child)?
+        assert pid_of(group) == leader
+        match exit {
+            .Signal { number } => assert number == std.os.SIGTERM.to_u8(),
+            _ => assert false,
+        }
+    }
+}
+
+test "kill SIGKILLs the group and reap reaps the leader" {
+    provide { std.sys.Host, ProcSys } {
+        let child: std.sys.IoChild = spawn_shell("exec sleep 30")?
+        let group: Group = Group.new(child)
+        Group.kill(group, child)
+        let exit: std.sys.Exit = Group.reap(group, move child)?
+        match exit {
+            .Signal { number } => assert number == std.sys.SIGKILL.to_u8(),
+            _ => assert false,
+        }
+    }
+}
+
+test "attach rejects out-of-range pids and attaches a real child" {
+    provide { std.sys.Host, ProcSys } {
+        let zero: u32 = pid_of(Group.attach(0u32))
+        let too_big: u32 = pid_of(Group.attach(std.i32.MAX.to_u32() + 1u32))
+        let cmd: std.sys.Command = std.sys.command("/bin/sh")
+        std.sys.arg(mut cmd, "-c")
+        std.sys.arg(mut cmd, "exec sleep 30")
+        let opts: std.sys.SpawnOptions = std.sys.SpawnOptions { own_group: false, ..std.sys.SpawnOptions.piped() }
+        let child: std.sys.IoChild = std.sys.spawn_io(cmd, opts)?
+        let pid: u32 = std.sys.IoChild.pid(child)
+        let group: Group = Group.attach(pid)
+        Group.kill(group, child)
+        let exit: std.sys.Exit = Group.reap(group, move child)?
+        assert zero == 0u32
+        assert too_big == 0u32
+        assert pid_of(group) == pid
+        match exit {
+            .Signal { number } => assert number == std.sys.SIGKILL.to_u8(),
+            _ => assert false,
+        }
+    }
+}
+
 test "host_mode requires an explicit one inside Flatpak" {
     assert host_mode(Option.Some("1"), true, false)
     assert host_mode(Option.Some("1"), false, true)
     assert host_mode(Option.Some("1"), true, true)
     assert !host_mode(Option.Some("1"), false, false)
-    assert !host_mode(Option.Some("0"), true, true)
     assert !host_mode(Option.None, true, true)
+    assert !host_mode(Option.None, true, false)
+    assert !host_mode(Option.None, false, true)
+    assert !host_mode(Option.None, false, false)
+    let flags: [Option<str>; 5] = [
+        Option.Some(""),
+        Option.Some("0"),
+        Option.Some("yes"),
+        Option.Some("true"),
+        Option.Some("2"),
+    ]
+    for flag in flags {
+        assert !host_mode(flag, true, true)
+        assert !host_mode(flag, true, false)
+        assert !host_mode(flag, false, true)
+        assert !host_mode(flag, false, false)
+    }
+}
+
+test "in_flatpak and current_host_mode follow env and flag" {
+    provide { std.sys.Env.Test, std.sys.MemFs } {
+        std.sys.Env.Test.unset("FLATPAK_ID")
+        std.sys.Env.Test.unset(FLAG)
+        assert !in_flatpak()
+        assert !current_host_mode()
+        std.sys.Env.Test.set(FLAG, "1")
+        assert !current_host_mode()
+        std.sys.Env.Test.set("FLATPAK_ID", "org.example.FiveEd")
+        assert in_flatpak()
+        assert current_host_mode()
+        std.sys.Env.Test.set(FLAG, "0")
+        assert !current_host_mode()
+        std.sys.Env.Test.unset("FLATPAK_ID")
+        std.sys.Env.Test.set(FLAG, "1")
+        assert !in_flatpak()
+        assert !current_host_mode()
+        std.sys.Fs.write("/.flatpak-info", b"[Application]\n")?
+        assert in_flatpak()
+        assert current_host_mode()
+    }
 }
 
 test "env_arg is one argument" {
     assert env_arg("LC_ALL", "C") == "--env=LC_ALL=C"
-    assert env_arg("EMPTY", "") == "--env=EMPTY="
+    let empty: str = env_arg("EMPTY", "")
+    assert empty == "--env=EMPTY="
+    assert count_byte(empty, 61u8) == 2u64
 }
 
-test "host_argv shares the wrapper prefix" {
-    let argv: Vec<str> = host_argv("git", ["--env=LC_ALL=C"], ["status"])
-    assert argv.len() == 7u64
+test "host_argv and host_command share the wrapper prefix" {
+    let options: Vec<str> = Vec.new<str>()
+    options.push("--directory=/work/p q")
+    options.push(env_arg("LC_ALL", "C"))
+    let args: Vec<str> = Vec.new<str>()
+    args.push("-c")
+    args.push("make -j8")
+    let argv: Vec<str> = host_argv("/bin/sh", options, args)
+    let expected: [str; 9] = [
+        "flatpak-spawn",
+        "--host",
+        "--watch-bus",
+        "--directory=/work/p q",
+        "--env=LC_ALL=C",
+        "--",
+        "/bin/sh",
+        "-c",
+        "make -j8",
+    ]
+    assert argv.len() == 9u64
+    let i: u64 = 0u64
+    while i < 9u64 {
+        assert argv[i] == expected[i]
+        i = i + 1u64
+    }
+    let command: std.sys.Command = host_command("git", options)
+    let want: std.sys.Command = std.sys.command("flatpak-spawn")
+    std.sys.arg(mut want, "--host")
+    std.sys.arg(mut want, "--watch-bus")
+    std.sys.arg(mut want, "--directory=/work/p q")
+    std.sys.arg(mut want, "--env=LC_ALL=C")
+    std.sys.arg(mut want, "--")
+    std.sys.arg(mut want, "git")
+    assert command == want
+}
+
+test "host_argv with no options or args still wraps the program" {
+    let argv: Vec<str> = host_argv("git", [], [])
+    assert argv.len() == 5u64
     assert argv[0u64] == "flatpak-spawn"
     assert argv[1u64] == "--host"
     assert argv[2u64] == "--watch-bus"
-    assert argv[3u64] == "--env=LC_ALL=C"
-    assert argv[4u64] == "--"
-    assert argv[5u64] == "git"
-    assert argv[6u64] == "status"
+    assert argv[3u64] == "--"
+    assert argv[4u64] == "git"
 }

@@ -1,9 +1,174 @@
 namespace fiveed.git.lines
 
-test "lines on an empty preview selects nothing" {
-    let preview = fiveed.git.model.Preview {
-        work: std.bytes.Bytes.new(),
-        staged: std.bytes.Bytes.new(),
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+priv fn preview_of(work: [u8], staged: [u8]) -> fiveed.git.model.Preview {
+    fiveed.git.model.Preview {
+        work: std.bytes.Bytes.from_vec(work.to_vec()),
+        staged: std.bytes.Bytes.from_vec(staged.to_vec()),
     }
-    assert fiveed.git.lines.Preview.lines(preview, false, 0u64, 0u64).is_none()
+}
+
+priv fn expect_patch(action: Option<fiveed.git.model.Action>, want: [u8], want_staged: bool) {
+    match action {
+        .Some(.Patch { patch, staged }) => {
+            assert staged == want_staged
+            assert std.bytes.eq(patch.view_of(), want)
+        },
+        _ => assert false,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Empty and trivial previews
+// ---------------------------------------------------------------------------
+
+test "lines on an empty preview selects nothing" {
+    let preview = preview_of(b"", b"")
+    assert Preview.lines(preview, false, 0u64, 0u64).is_none()
+}
+
+test "lines without a hunk selects nothing" {
+    let patch: [u8] = b"diff --git a/a b/a\n--- a/a\n+++ b/a\n"
+    let preview = preview_of(patch, b"")
+    assert Preview.lines(preview, false, 0u64, 0u64).is_none()
+    assert Preview.lines(preview, false, 0u64, 3u64).is_none()
+    assert Preview.lines(preview, false, 99u64, 99u64).is_none()
+}
+
+// ---------------------------------------------------------------------------
+// Partial staging of a replacement (repo.rs
+// add_one_line_of_a_replacement_then_unstage_it, as pure patch surgery)
+// ---------------------------------------------------------------------------
+
+test "lines keeps the selected added line and projects the removed one" {
+    let patch: [u8] = b"diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1,3 +1,3 @@\n first\n-old\n+new\n last\n"
+    let preview = preview_of(patch, b"")
+    // Line 6 is "+new": the removed line becomes context, so the old line
+    // stays in the file and the new line is added.
+    expect_patch(
+        Preview.lines(preview, false, 6u64, 6u64),
+        b"diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1,3 +1,3 @@\n first\n old\n+new\n last\n",
+        false,
+    )
+}
+
+test "lines keeps the selected removed line and drops the added one" {
+    let patch: [u8] = b"diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1,3 +1,3 @@\n first\n-old\n+new\n last\n"
+    let preview = preview_of(patch, b"")
+    // Line 5 is "-old": the unselected "+new" is left out entirely.
+    expect_patch(
+        Preview.lines(preview, false, 5u64, 5u64),
+        b"diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1,3 +1,3 @@\n first\n-old\n last\n",
+        false,
+    )
+}
+
+test "lines range is inclusive on both ends" {
+    let patch: [u8] = b"diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1,3 +1,3 @@\n first\n-old\n+new\n last\n"
+    let preview = preview_of(patch, b"")
+    expect_patch(
+        Preview.lines(preview, false, 5u64, 6u64),
+        b"diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1,3 +1,3 @@\n first\n-old\n+new\n last\n",
+        false,
+    )
+    // Reversed bounds select nothing.
+    assert Preview.lines(preview, false, 6u64, 5u64).is_none()
+    // Context lines cannot be selected.
+    assert Preview.lines(preview, false, 4u64, 4u64).is_none()
+    assert Preview.lines(preview, false, 99u64, 99u64).is_none()
+}
+
+test "lines on the staged side projects unselected added lines to context" {
+    let patch: [u8] = b"diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1,3 +1,3 @@\n first\n-old\n+new\n last\n"
+    let preview = preview_of(b"", patch)
+    // Staged direction: the unselected "+new" becomes context, so unstaging
+    // "-old" leaves the added line in place.
+    expect_patch(
+        Preview.lines(preview, true, 5u64, 5u64),
+        b"diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1,3 +1,3 @@\n first\n-old\n new\n last\n",
+        true,
+    )
+}
+
+test "lines on a staged addition keeps the whole hunk" {
+    let patch: [u8] = b"diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1,3 +1,4 @@\n first\n old\n+new\n last\n"
+    let preview = preview_of(b"", patch)
+    expect_patch(Preview.lines(preview, true, 6u64, 6u64), patch, true)
+}
+
+test "lines reads the selected preview side" {
+    let work: [u8] = b"diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1,3 +1,4 @@\n first\n old\n+work\n last\n"
+    let staged: [u8] = b"diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1,3 +1,3 @@\n first\n-old\n+new\n last\n"
+    let preview = preview_of(work, staged)
+    // Staged side line 5 is "-old"; work side line 5 is " old".
+    expect_patch(
+        Preview.lines(preview, true, 5u64, 5u64),
+        b"diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1,3 +1,3 @@\n first\n-old\n new\n last\n",
+        true,
+    )
+    expect_patch(
+        Preview.lines(preview, false, 6u64, 6u64),
+        b"diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1,3 +1,4 @@\n first\n old\n+work\n last\n",
+        false,
+    )
+}
+
+// ---------------------------------------------------------------------------
+// Hunk selection (repo.rs stage_and_unstage_the_second_hunk_only)
+// ---------------------------------------------------------------------------
+
+test "lines drops earlier hunks and keeps only the touched one" {
+    let patch: [u8] = b"diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1,3 +1,3 @@\n line0\n-line1\n+first\n line2\n@@ -4,3 +4,3 @@\n line45\n-line46\n+second\n line47\n"
+    let preview = preview_of(patch, b"")
+    // Line 11 is "+second" in the second hunk. The first hunk has no selected
+    // line, so it is dropped along with its projected edits.
+    expect_patch(
+        Preview.lines(preview, false, 11u64, 11u64),
+        b"diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -4,3 +4,3 @@\n line45\n line46\n+second\n line47\n",
+        false,
+    )
+}
+
+// ---------------------------------------------------------------------------
+// "\ No newline at end of file" marker handling
+// ---------------------------------------------------------------------------
+
+test "lines keeps the no-newline marker only when its line is included" {
+    let patch: [u8] = b"diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1,2 +1,2 @@\n first\n-old\n\\ No newline at end of file\n+new\n\\ No newline at end of file\n"
+    let preview = preview_of(patch, b"")
+    // Selecting "+new" (line 7) projects "-old" to context and keeps both
+    // markers.
+    expect_patch(
+        Preview.lines(preview, false, 7u64, 7u64),
+        b"diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1,2 +1,2 @@\n first\n old\n\\ No newline at end of file\n+new\n\\ No newline at end of file\n",
+        false,
+    )
+    // Selecting "-old" (line 5) drops the unselected "+new" and its marker.
+    expect_patch(
+        Preview.lines(preview, false, 5u64, 5u64),
+        b"diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1,2 +1,2 @@\n first\n-old\n\\ No newline at end of file\n",
+        false,
+    )
+}
+
+// ---------------------------------------------------------------------------
+// File creation, deletion and mode changes stay whole-file staged
+// ---------------------------------------------------------------------------
+
+test "lines refuses new files, deleted files and mode changes" {
+    let new_file: [u8] = b"diff --git a/new b/new\nnew file mode 100644\nindex 0000000..e69de29\n--- /dev/null\n+++ b/new\n@@ -0,0 +1 @@\n+hi\n"
+    let deleted: [u8] = b"diff --git a/a b/a\ndeleted file mode 100644\nindex e69de29..0000000\n--- a/a\n+++ /dev/null\n@@ -1 +0,0 @@\n-hi\n"
+    let old_mode: [u8] = b"diff --git a/a b/a\nold mode 100644\nnew mode 100755\n@@ -1 +1 @@\n-old\n+new\n"
+    let new_mode: [u8] = b"diff --git a/a b/a\nnew mode 100755\n@@ -1 +1 @@\n-old\n+new\n"
+    let new_preview = preview_of(new_file, b"")
+    assert Preview.lines(new_preview, false, 6u64, 6u64).is_none()
+    let deleted_preview = preview_of(deleted, b"")
+    assert Preview.lines(deleted_preview, false, 6u64, 6u64).is_none()
+    let mode_preview = preview_of(old_mode, b"")
+    assert Preview.lines(mode_preview, false, 6u64, 6u64).is_none()
+    let mode2_preview = preview_of(new_mode, b"")
+    assert Preview.lines(mode2_preview, false, 6u64, 6u64).is_none()
 }

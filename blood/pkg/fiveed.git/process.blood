@@ -47,6 +47,34 @@ pub fn GitError.is_cancelled(error: GitError) -> bool {
     error is .Cancelled
 }
 
+/// The human message of a failure (Reference: `Error`'s `Display`).
+pub fn GitError.message(error: GitError) -> str {
+    match error {
+        .Cancelled => "Cancelled",
+        .TimedOut => "Git timed out",
+        .OutputLimit => "Git output exceeds limit",
+        .Failed { message } => message.clone(),
+        .Io { error: io } => "${io}",
+        .Repo { error: repo } => "${repo}",
+        .InvalidReference => "That is not a branch or commit name",
+        .InvalidCommitName => "That is not a commit name",
+        .InvalidStatus => "Git returned an unexpected status",
+        .MissingGitCommand => "Missing Git command",
+        .NoWorkingTree => "That folder is not in a working tree",
+        .CommitMessageEmpty => "The summary is empty",
+        .StashChanged => "Stash changed. Refresh and select it again.",
+        .HistoryChanged => "The history changed. Refresh and try again",
+        .ReflogChanged => "The reflog changed. Refresh and try again",
+        .NoCommitMarked => "No commit is marked",
+        .NoOperationInProgress => "No merge, rebase, cherry-pick or revert is in progress",
+        .CannotSkip { operation } => "A ${operation} cannot be skipped",
+        .NotRemoteBranch => "That is not a remote branch",
+        .TrackedFile => "is tracked. Remove it from git first.",
+        .IgnoreFailed => "cannot append to .gitignore",
+        .TaskStopped => "The task stopped",
+    }
+}
+
 /// Captured output and exit status of a bounded Git command.
 pub struct Output {
     pub bytes: std.bytes.Bytes,
@@ -57,21 +85,23 @@ pub struct Output {
 /// A write command a task runs.
 pub struct Running {
     /// "git fetch", "git commit", ...
-    pub command: str,
+    pub command: str
     /// Escape may stop it (network commands only).
     pub cancellable: bool
 }
 
-/// The runner shared by one task. M4.1 adds the wake channel and running slot.
+/// The runner shared by one task.
 pub struct Runner {
-    priv cancel: std.tasks.CancelSource
+    priv cancel: std.tasks.CancelSource,
+    priv running: Option<Running>
 }
 
 pub fn Runner.new(move cancel: std.tasks.CancelSource) -> Runner {
-    Runner { cancel }
+    Runner { cancel, running: Option.None }
 }
 
 pub fn Runner.close(move r: Runner) {
+    let _ = r.running
     r.cancel.close()
 }
 
@@ -83,6 +113,162 @@ pub fn Runner.is_cancelled(r: Runner) -> bool {
     r.cancel.is_cancelled()
 }
 
+/// The write command the runner is running now, or the last one it ran.
+pub fn Runner.running(r: Runner) -> Option<Running> {
+    r.running.clone()
+}
+
+/// A write child started ahead of the task that will wait for it.
+pub struct PendingChild {
+    priv child: std.sys.IoChild,
+    priv leader: u64,
+    priv cancel: Option<std.tasks.CancelSource>,
+    priv stoppable: bool,
+    priv timeout_ns: u64,
+    priv limit: u64
+}
+
+/// Start a write command without waiting. The caller waits with
+/// `PendingChild.wait` (which honours cancellation and the deadline) or
+/// releases it with `PendingChild.abort`.
+pub fn Runner.spawn_write(
+    mut r: Runner,
+    dir: str,
+    args: [str],
+) -> PendingChild needs {
+    std.sys.Process, std.sys.Clock, std.sys.Env, fiveed.proc.ProcSys
+} fails { GitError } {
+    if r.cancel.is_cancelled() {
+        fail GitError.Cancelled
+    }
+    if args.len() == 0u64 {
+        fail GitError.Failed { message: "Missing Git command" }
+    }
+    let name: str = args[0u64].clone()
+    let stoppable: bool = cancellable(name)
+    let timeout_secs: i64 = if name == "push" || name == "pull" || name == "fetch" || name == "submodule" {
+        120i64
+    } else {
+        60i64
+    }
+    let limit: u64 = 16u64 << 20u64
+    let vars: Vec<(str, str)> = Vec.new<(str, str)>()
+    vars.push(("LC_ALL".clone(), "C".clone()))
+    vars.push(("GIT_EDITOR".clone(), "true".clone()))
+    vars.push(("GIT_SEQUENCE_EDITOR".clone(), "true".clone()))
+    vars.push(("GIT_MERGE_AUTOEDIT".clone(), "no".clone()))
+    vars.push(("GIT_PAGER".clone(), "cat".clone()))
+    vars.push(("GIT_TERMINAL_PROMPT".clone(), "0".clone()))
+    let child_env: Vec<str> = overlay_env(vars.view_of())
+    let cmd: std.sys.Command = git_command(dir, child_env, args)
+    let program: str = cmd.program.clone()
+    let opts: std.sys.SpawnOptions = std.sys.SpawnOptions {
+        stdin: std.sys.StdinMode.Null,
+        stdout: std.sys.Stream.Capture,
+        stderr: std.sys.Stream.Capture,
+        own_group: true,
+        reset_sigpipe: false,
+        detached: false,
+    }
+    let spawned: Result<std.sys.IoChild, std.sys.IoError> = try std.sys.spawn_io(cmd, opts)
+    let child: std.sys.IoChild = match spawned {
+        .Ok(c) => c,
+        .Err(error) => {
+            if error.kind is .NotFound && error.path == program {
+                fail GitError.MissingGitCommand
+            }
+            fail GitError.Io { error }
+        },
+    }
+    let leader: u64 = child.pid().to_u64()
+    r.running = Option.Some(Running {
+        command: "git ${name}",
+        cancellable: stoppable,
+    })
+    let cancel: Option<std.tasks.CancelSource> = Option.Some(std.tasks.CancelSource.share(r.cancel))
+    PendingChild {
+        child,
+        leader,
+        cancel,
+        stoppable,
+        timeout_ns: duration_ns(std.time.seconds(timeout_secs)),
+        limit,
+    }
+}
+
+/// Wait for a child started by `Runner.spawn_write`, collecting its output
+/// within the limit and honouring cancellation and the deadline.
+pub fn PendingChild.wait(
+    move p: PendingChild,
+) -> Output needs { std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys } fails { GitError } {
+    let PendingChild { child, leader, cancel, stoppable, timeout_ns, limit } = move p
+    defer close_cancel(move cancel)
+    let out_bytes: std.bytes.Bytes = std.bytes.Bytes.new()
+    let err_bytes: std.bytes.Bytes = std.bytes.Bytes.new()
+    let end: LoopEnd = exec_loop(
+        mut child, leader, mut out_bytes, mut err_bytes,
+        limit, timeout_ns, stoppable, true, cancel,
+    )
+    match end {
+        .Exited { status, stopping, kill_group } => {
+            if stopping {
+                kill_group_now(leader)
+                std.sys.IoChild.abort(move child)
+                fail GitError.Cancelled
+            }
+            if kill_group {
+                kill_group_now(leader)
+                std.sys.IoChild.abort(move child)
+            } else {
+                let closed: Result<std.sys.Output, std.sys.IoError> = try std.sys.IoChild.close(move child)
+                match closed {
+                    .Ok(_) => (),
+                    .Err(error) => fail GitError.Io { error },
+                }
+            }
+            let error_text: str = std.text.from_utf8_lossy(err_bytes.view_of())
+            Output {
+                bytes: out_bytes,
+                status,
+                error: error_text.trim().clone(),
+            }
+        },
+        .Failed { error, mode } => {
+            match mode {
+                .TermZero => terminate_group(leader, move child, SIGTERM, std.time.millis(0i64)),
+                .TermGrace => terminate_group(leader, move child, SIGTERM, std.time.nanos(TERM_GRACE_NS)),
+                .KillOnly => {
+                    kill_group_now(leader)
+                    std.sys.IoChild.abort(move child)
+                },
+            }
+            fail error
+        },
+    }
+}
+
+/// Stop and release a child that will not be waited for.
+pub fn PendingChild.abort(move p: PendingChild) needs { std.sys.Process, fiveed.proc.ProcSys } {
+    let PendingChild { child, leader, cancel, stoppable, timeout_ns, limit } = move p
+    let _ = stoppable
+    let _ = timeout_ns
+    let _ = limit
+    kill_group_now(leader)
+    std.sys.IoChild.abort(move child)
+    close_cancel(move cancel)
+}
+
+/// How long a killed process group gets to exit after SIGTERM before SIGKILL.
+priv const TERM_GRACE_NS: u64 = 100_000_000u64
+/// How long a cancelled network write gets after SIGTERM before SIGKILL.
+priv const CANCEL_GRACE_NS: u64 = 3_000_000_000u64
+/// Longest a poll waits before rechecking exit, deadline and cancellation.
+priv const POLL_CAP_NS: u64 = 20_000_000u64
+/// Byte budget for stderr (stdout uses the caller's limit).
+priv const STDERR_LIMIT: u64 = 1u64 << 20u64
+/// SIGTERM (std.sys exposes SIGKILL only).
+priv const SIGTERM: i32 = 15i32
+
 /// Run an explicit command with bounded stdout/stderr and a timeout. The
 /// command runs in its own process group; on timeout, output overflow, read
 /// failure or cancellation, SIGTERM/SIGKILL the whole group and reap the child.
@@ -91,10 +277,7 @@ pub fn run_bounded(
     timeout: std.time.Duration,
     limit: u64,
 ) -> Output needs { std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys } fails { GitError } {
-    let _ = cmd
-    let _ = timeout
-    let _ = limit
-    fail GitError.Failed { message: "M4.1 stub: run_bounded" }
+    run_exec(cmd, Option.None, timeout, limit, false, false, Option.None)?
 }
 
 /// Run one Git command with the runner's default budgets.
@@ -104,13 +287,9 @@ pub fn Runner.run(
     args: [str],
     input: Option<[u8]>,
     write: bool,
-) -> Output needs { std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys } fails { GitError } {
-    let _ = r
-    let _ = dir
-    let _ = args
-    let _ = input
-    let _ = write
-    fail GitError.Failed { message: "M4.1 stub: Runner.run" }
+) -> Output needs { std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys, std.sys.Env } fails { GitError } {
+    let env: Vec<(str, str)> = Vec.new<(str, str)>()
+    r.run_with(dir, args, input, write, env.view_of())?
 }
 
 /// `run` with extra environment variables, set after the defaults.
@@ -121,12 +300,820 @@ pub fn Runner.run_with(
     input: Option<[u8]>,
     write: bool,
     env: [(str, str)],
+) -> Output needs { std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys, std.sys.Env } fails { GitError } {
+    if r.cancel.is_cancelled() {
+        fail GitError.Cancelled
+    }
+    if args.len() == 0u64 {
+        fail GitError.Failed { message: "Missing Git command" }
+    }
+    let name: str = args[0u64].clone()
+    let stoppable: bool = !write || cancellable(name)
+    if write {
+        r.running = Option.Some(Running {
+            command: "git ${name}",
+            cancellable: stoppable,
+        })
+    }
+    let timeout_secs: i64 = if name == "push" || name == "pull" || name == "fetch" || name == "submodule" {
+        120i64
+    } else if write {
+        60i64
+    } else if name == "status" {
+        10i64
+    } else {
+        5i64
+    }
+    let limit: u64 = if name == "diff" || name == "show" {
+        2u64 << 20u64
+    } else {
+        16u64 << 20u64
+    }
+    let vars: Vec<(str, str)> = Vec.new<(str, str)>()
+    vars.push(("LC_ALL".clone(), "C".clone()))
+    vars.push(("GIT_EDITOR".clone(), "true".clone()))
+    vars.push(("GIT_SEQUENCE_EDITOR".clone(), "true".clone()))
+    vars.push(("GIT_MERGE_AUTOEDIT".clone(), "no".clone()))
+    vars.push(("GIT_PAGER".clone(), "cat".clone()))
+    vars.push(("GIT_TERMINAL_PROMPT".clone(), "0".clone()))
+    if !write {
+        vars.push(("GIT_OPTIONAL_LOCKS".clone(), "0".clone()))
+    }
+    for (k, v) in env {
+        vars.push((k.clone(), v.clone()))
+    }
+    if !write {
+        let overrides: Vec<(str, str)> = filter_overrides(dir, vars.view_of(), r.cancel)?
+        for (k, v) in overrides {
+            vars.push((k.clone(), v.clone()))
+        }
+    }
+    let child_env: Vec<str> = overlay_env(vars.view_of())
+    let cancel_handle: Option<std.tasks.CancelSource> = Option.Some(std.tasks.CancelSource.share(r.cancel))
+    let timeout: std.time.Duration = std.time.seconds(timeout_secs)
+    if write {
+        let cmd: std.sys.Command = git_command(dir, child_env, args)
+        run_exec(cmd, input, timeout, limit, stoppable, write, cancel_handle)?
+    } else {
+        // `-c` values are exported in GIT_CONFIG_PARAMETERS and inherited by
+        // inner `git diff` processes spawned for submodule gitlinks; `short`
+        // prevents those from running submodule external diff drivers or
+        // textconv commands.
+        let read_args: Vec<str> = Vec.new<str>()
+        read_args.push("-c".clone())
+        read_args.push("diff.submodule=short".clone())
+        for a in args {
+            read_args.push(a.clone())
+        }
+        let cmd: std.sys.Command = git_command(dir, child_env, read_args.view_of())
+        run_exec(cmd, input, timeout, limit, stoppable, write, cancel_handle)?
+    }
+}
+
+/// Network writes, which may hang on a remote and are safe to stop.
+priv fn cancellable(name: str) -> bool {
+    name == "fetch" || name == "pull" || name == "push"
+}
+
+priv fn duration_ns(d: std.time.Duration) -> u64 {
+    if d.ns > 0i64 {
+        d.ns.to_u64()
+    } else {
+        0u64
+    }
+}
+
+/// How a failed command's process group is torn down.
+priv enum KillMode {
+    /// SIGTERM the group, no grace, SIGKILL, reap.
+    TermZero,
+    /// SIGTERM the group, wait the TERM grace, SIGKILL, reap.
+    TermGrace,
+    /// SIGKILL the group and the leader without waiting.
+    KillOnly
+}
+
+/// How the poll loop stopped.
+priv enum LoopEnd {
+    Exited { status: i32, stopping: bool, kill_group: bool },
+    Failed { error: GitError, mode: KillMode }
+}
+
+/// How a non-blocking drain of one pipe ended.
+priv enum DrainEnd {
+    Open,
+    Closed,
+    Limit,
+    Failed { error: std.sys.IoError }
+}
+
+priv fn close_cancel(move cancel: Option<std.tasks.CancelSource>) {
+    match move cancel {
+        .Some(c) => std.tasks.CancelSource.close(move c),
+        .None => (),
+    }
+}
+
+priv fn cancelled(cancel: Option<std.tasks.CancelSource>) -> bool {
+    match cancel {
+        .Some(c) => std.tasks.CancelSource.is_cancelled(c),
+        .None => false,
+    }
+}
+
+priv fn exit_code(exit: std.sys.Exit) -> i32 {
+    match exit {
+        .Code { code } => code.to_i32(),
+        .Signal { .. } => -1i32,
+        .Unknown => -1i32,
+    }
+}
+
+/// Send `sig` to the process group led by `pid`. C `killpg(2)` takes a
+/// positive pgid (it negates internally), so the leader's pid is passed as is.
+/// (`fiveed.proc.Group.signal` passes `-pid`, which reaches only the leader.)
+priv fn signal_group(pid: u64, sig: i32) needs { fiveed.proc.ProcSys } {
+    if pid > 0u64 {
+        let _: Result<i32, std.os.Errno> = try fiveed.proc.ProcSys.killpg(pid.to_i32(), sig)
+    }
+}
+
+/// SIGKILL the group led by `pid` and the leader itself.
+priv fn kill_group_now(pid: u64) needs { fiveed.proc.ProcSys, std.sys.Process } {
+    signal_group(pid, std.sys.SIGKILL)
+    if pid > 0u64 {
+        let _: Result<(), std.os.Errno> = try std.sys.Process.kill(pid, std.sys.SIGKILL)
+    }
+}
+
+/// SIGTERM the group, wait up to `grace` for the leader, SIGKILL the group
+/// and the leader, then reap. The child is consumed; a reap failure is
+/// dropped because the caller already has the failure that stopped the
+/// command.
+priv fn terminate_group(
+    pid: u64,
+    move child: std.sys.IoChild,
+    sig: i32,
+    grace: std.time.Duration,
+) needs { fiveed.proc.ProcSys, std.sys.Process } {
+    signal_group(pid, sig)
+    let grace_ns: u64 = duration_ns(grace)
+    if grace_ns > 0u64 {
+        let _: Result<Option<std.sys.Exit>, std.sys.IoError> = try std.sys.IoChild.wait_within(mut child, grace_ns)
+    }
+    kill_group_now(pid)
+    let _: Result<std.sys.Exit, std.sys.IoError> = try std.sys.IoChild.wait(move child)
+}
+
+/// Run a child to completion with bounded output, a deadline and cancellation.
+/// Every path consumes the child (or reports how to tear its group down).
+priv fn run_exec(
+    cmd: std.sys.Command,
+    input: Option<[u8]>,
+    timeout: std.time.Duration,
+    limit: u64,
+    stoppable: bool,
+    write: bool,
+    move cancel: Option<std.tasks.CancelSource>,
 ) -> Output needs { std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys } fails { GitError } {
-    let _ = r
-    let _ = dir
-    let _ = args
-    let _ = input
-    let _ = write
-    let _ = env
-    fail GitError.Failed { message: "M4.1 stub: Runner.run_with" }
+    defer close_cancel(move cancel)
+    let program: str = cmd.program.clone()
+    let has_input: bool = match input {
+        .Some(_) => true,
+        .None => false,
+    }
+    let opts: std.sys.SpawnOptions = std.sys.SpawnOptions {
+        stdin: if has_input { std.sys.StdinMode.Pipe } else { std.sys.StdinMode.Null },
+        stdout: std.sys.Stream.Capture,
+        stderr: std.sys.Stream.Capture,
+        own_group: true,
+        reset_sigpipe: false,
+        detached: false,
+    }
+    let spawned: Result<std.sys.IoChild, std.sys.IoError> = try std.sys.spawn_io(cmd, opts)
+    let child: std.sys.IoChild = match spawned {
+        .Ok(c) => c,
+        .Err(error) => {
+            if error.kind is .NotFound && error.path == program {
+                fail GitError.MissingGitCommand
+            }
+            fail GitError.Io { error }
+        },
+    }
+    let leader: u64 = child.pid().to_u64()
+    let out_bytes: std.bytes.Bytes = std.bytes.Bytes.new()
+    let err_bytes: std.bytes.Bytes = std.bytes.Bytes.new()
+    let input_failed: Option<std.sys.IoError> = Option.None
+    match input {
+        .Some(data) => {
+            let wr: Result<(), std.sys.IoError> = try std.sys.IoChild.write_all(mut child, data)
+            match wr {
+                .Ok(()) => (),
+                .Err(error) => {
+                    // The child may exit before reading all input (for example
+                    // a rejected commit); its exit status and stderr carry the
+                    // outcome, so a closed pipe is not an error here.
+                    if !(error.kind is .BrokenPipe) {
+                        input_failed = Option.Some(error)
+                    }
+                },
+            }
+        },
+        .None => (),
+    }
+    std.sys.IoChild.close_stdin(mut child)
+    let end: LoopEnd = match input_failed {
+        .Some(error) => LoopEnd.Failed { error: GitError.Io { error }, mode: KillMode.TermZero },
+        .None => exec_loop(
+            mut child, leader, mut out_bytes, mut err_bytes,
+            limit, duration_ns(timeout), stoppable, write, cancel,
+        ),
+    }
+    match end {
+        .Exited { status, stopping, kill_group } => {
+            if stopping {
+                kill_group_now(leader)
+                std.sys.IoChild.abort(move child)
+                fail GitError.Cancelled
+            }
+            if kill_group {
+                // Cancellation was requested, or a grandchild inherited the
+                // pipes and kept them open after the direct child exited. Do
+                // not wait for EOF; kill the remaining group instead.
+                kill_group_now(leader)
+                std.sys.IoChild.abort(move child)
+            } else {
+                let closed: Result<std.sys.Output, std.sys.IoError> = try std.sys.IoChild.close(move child)
+                match closed {
+                    .Ok(_) => (),
+                    .Err(error) => fail GitError.Io { error },
+                }
+            }
+            let error_text: str = std.text.from_utf8_lossy(err_bytes.view_of())
+            Output {
+                bytes: out_bytes,
+                status,
+                error: error_text.trim().clone(),
+            }
+        },
+        .Failed { error, mode } => {
+            match mode {
+                .TermZero => terminate_group(leader, move child, SIGTERM, std.time.millis(0i64)),
+                .TermGrace => terminate_group(leader, move child, SIGTERM, std.time.nanos(TERM_GRACE_NS)),
+                .KillOnly => {
+                    kill_group_now(leader)
+                    std.sys.IoChild.abort(move child)
+                },
+            }
+            fail error
+        },
+    }
+}
+
+/// Poll loop: drains both pipes within their limits, notices exit, deadline
+/// and cancellation, and reports how to tear the group down on every exit.
+priv fn exec_loop(
+    mut child: std.sys.IoChild,
+    leader: u64,
+    mut out_bytes: std.bytes.Bytes,
+    mut err_bytes: std.bytes.Bytes,
+    limit: u64,
+    timeout_ns: u64,
+    stoppable: bool,
+    write: bool,
+    cancel: Option<std.tasks.CancelSource>,
+) -> LoopEnd needs { std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys } {
+    let scratch: std.bytes.Bytes = std.bytes.Bytes.new()
+    let deadline: u64 = std.sys.Clock.now() + timeout_ns
+    let grace: Option<u64> = Option.None
+    let out_open: bool = true
+    let err_open: bool = true
+    let end: LoopEnd = LoopEnd.Failed {
+        error: GitError.Failed { message: "unreachable" },
+        mode: KillMode.TermZero,
+    }
+    loop {
+        if out_open {
+            match drain_out(mut child, mut scratch, mut out_bytes, limit) {
+                .Open => (),
+                .Closed => out_open = false,
+                .Limit => {
+                    end = LoopEnd.Failed { error: GitError.OutputLimit, mode: KillMode.TermZero }
+                    break
+                },
+                .Failed { error } => {
+                    end = LoopEnd.Failed { error: GitError.Io { error }, mode: KillMode.TermZero }
+                    break
+                },
+            }
+        }
+        if err_open {
+            match drain_err(mut child, mut scratch, mut err_bytes, STDERR_LIMIT) {
+                .Open => (),
+                .Closed => err_open = false,
+                .Limit => {
+                    end = LoopEnd.Failed { error: GitError.OutputLimit, mode: KillMode.TermZero }
+                    break
+                },
+                .Failed { error } => {
+                    end = LoopEnd.Failed { error: GitError.Io { error }, mode: KillMode.TermZero }
+                    break
+                },
+            }
+        }
+        let waited: Result<Option<std.sys.Exit>, std.sys.IoError> = try std.sys.IoChild.try_wait(mut child)
+        let exited: Option<std.sys.Exit> = Option.None
+        match waited {
+            .Err(error) => {
+                end = LoopEnd.Failed { error: GitError.Io { error }, mode: KillMode.TermZero }
+                break
+            },
+            .Ok(found) => exited = found,
+        }
+        match exited {
+            .Some(exit) => {
+                let stopping: bool = grace is .Some(_)
+                let drain_failed: Option<GitError> = Option.None
+                if out_open {
+                    match drain_out(mut child, mut scratch, mut out_bytes, limit) {
+                        .Open => (),
+                        .Closed => out_open = false,
+                        .Limit => drain_failed = Option.Some(GitError.OutputLimit),
+                        .Failed { error } => drain_failed = Option.Some(GitError.Io { error }),
+                    }
+                }
+                if err_open && drain_failed is .None {
+                    match drain_err(mut child, mut scratch, mut err_bytes, STDERR_LIMIT) {
+                        .Open => (),
+                        .Closed => err_open = false,
+                        .Limit => drain_failed = Option.Some(GitError.OutputLimit),
+                        .Failed { error } => drain_failed = Option.Some(GitError.Io { error }),
+                    }
+                }
+                match drain_failed {
+                    .Some(error) => {
+                        end = LoopEnd.Failed { error, mode: KillMode.KillOnly }
+                    },
+                    .None => {
+                        end = LoopEnd.Exited {
+                            status: exit_code(exit),
+                            stopping,
+                            kill_group: stopping || out_open || err_open,
+                        }
+                    },
+                }
+                break
+            },
+            .None => (),
+        }
+        let now: u64 = std.sys.Clock.now()
+        if now >= deadline {
+            end = LoopEnd.Failed { error: GitError.TimedOut, mode: KillMode.TermGrace }
+            break
+        }
+        if stoppable && cancelled(cancel) {
+            if !write {
+                end = LoopEnd.Failed { error: GitError.Cancelled, mode: KillMode.TermZero }
+                break
+            }
+            match grace {
+                .None => {
+                    signal_group(leader, SIGTERM)
+                    grace = Option.Some(now + CANCEL_GRACE_NS)
+                },
+                .Some(limit_at) => {
+                    if now >= limit_at {
+                        end = LoopEnd.Failed { error: GitError.Cancelled, mode: KillMode.TermZero }
+                        break
+                    }
+                },
+            }
+        }
+        let until: u64 = deadline
+        match grace {
+            .Some(limit_at) => {
+                if limit_at < until {
+                    until = limit_at
+                }
+            },
+            .None => (),
+        }
+        let wait_ns: u64 = if until > now { until - now } else { 0u64 }
+        if wait_ns > POLL_CAP_NS {
+            wait_ns = POLL_CAP_NS
+        }
+        if out_open {
+            scratch.clear()
+            let r: Result<u64, std.sys.IoError> = try std.sys.IoChild.read_stdout_within(mut child, mut scratch, wait_ns)
+            match r {
+                .Ok(n) => {
+                    if n == 0u64 {
+                        out_open = false
+                    } else if n > limit - out_bytes.len() {
+                        end = LoopEnd.Failed { error: GitError.OutputLimit, mode: KillMode.TermZero }
+                        break
+                    } else {
+                        out_bytes.push_bytes(scratch.view_of())
+                    }
+                },
+                .Err(error) => {
+                    if !(error.kind is .TimedOut | .WouldBlock) {
+                        end = LoopEnd.Failed { error: GitError.Io { error }, mode: KillMode.TermZero }
+                        break
+                    }
+                },
+            }
+        } else if err_open {
+            scratch.clear()
+            let r: Result<u64, std.sys.IoError> = try std.sys.IoChild.read_stderr_within(mut child, mut scratch, wait_ns)
+            match r {
+                .Ok(n) => {
+                    if n == 0u64 {
+                        err_open = false
+                    } else if n > STDERR_LIMIT - err_bytes.len() {
+                        end = LoopEnd.Failed { error: GitError.OutputLimit, mode: KillMode.TermZero }
+                        break
+                    } else {
+                        err_bytes.push_bytes(scratch.view_of())
+                    }
+                },
+                .Err(error) => {
+                    if !(error.kind is .TimedOut | .WouldBlock) {
+                        end = LoopEnd.Failed { error: GitError.Io { error }, mode: KillMode.TermZero }
+                        break
+                    }
+                },
+            }
+        } else {
+            std.sys.Clock.sleep(std.time.nanos(wait_ns))
+        }
+    }
+    end
+}
+
+/// Read what is available now from stdout without blocking.
+priv fn drain_out(
+    mut child: std.sys.IoChild,
+    mut scratch: std.bytes.Bytes,
+    mut out: std.bytes.Bytes,
+    limit: u64,
+) -> DrainEnd needs { std.sys.Process } {
+    let done: bool = false
+    let end: DrainEnd = DrainEnd.Open
+    while !done {
+        scratch.clear()
+        let r: Result<u64, std.sys.IoError> = try std.sys.IoChild.read_stdout_within(mut child, mut scratch, 0u64)
+        match r {
+            .Ok(n) => {
+                if n == 0u64 {
+                    end = DrainEnd.Closed
+                    done = true
+                } else if n > limit - out.len() {
+                    end = DrainEnd.Limit
+                    done = true
+                } else {
+                    out.push_bytes(scratch.view_of())
+                }
+            },
+            .Err(error) => {
+                if !(error.kind is .TimedOut | .WouldBlock) {
+                    end = DrainEnd.Failed { error }
+                }
+                done = true
+            },
+        }
+    }
+    end
+}
+
+/// Read what is available now from stderr without blocking.
+priv fn drain_err(
+    mut child: std.sys.IoChild,
+    mut scratch: std.bytes.Bytes,
+    mut out: std.bytes.Bytes,
+    limit: u64,
+) -> DrainEnd needs { std.sys.Process } {
+    let done: bool = false
+    let end: DrainEnd = DrainEnd.Open
+    while !done {
+        scratch.clear()
+        let r: Result<u64, std.sys.IoError> = try std.sys.IoChild.read_stderr_within(mut child, mut scratch, 0u64)
+        match r {
+            .Ok(n) => {
+                if n == 0u64 {
+                    end = DrainEnd.Closed
+                    done = true
+                } else if n > limit - out.len() {
+                    end = DrainEnd.Limit
+                    done = true
+                } else {
+                    out.push_bytes(scratch.view_of())
+                }
+            },
+            .Err(error) => {
+                if !(error.kind is .TimedOut | .WouldBlock) {
+                    end = DrainEnd.Failed { error }
+                }
+                done = true
+            },
+        }
+    }
+    end
+}
+
+/// Config environment overrides for every filter driver configured in the
+/// repository's local or per-worktree config (including the files they
+/// include) and in initialized submodules' local or per-worktree configs.
+/// Read-only commands must not run repository-configured clean/smudge/process
+/// commands: a hostile `.gitattributes` plus `.git/config` otherwise executes
+/// them during `status` or `diff`, merely by opening the panel. Environment
+/// config entries are inherited by git processes git itself spawns inside
+/// submodules. Explicit writes keep the repository's filters (documented
+/// residual).
+priv fn filter_overrides(
+    dir: str,
+    vars: [(str, str)],
+    cancel: std.tasks.CancelSource,
+) -> Vec<(str, str)> needs { std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys, std.sys.Env } fails { GitError } {
+    let names: Vec<str> = local_filter_names(dir, vars, cancel)?
+    let subs: Vec<str> = initialized_submodules(dir, vars, cancel)
+    for sub_dir in subs {
+        let sub_names: Result<Vec<str>, GitError> = try local_filter_names(sub_dir, vars, cancel)
+        match sub_names {
+            .Ok(list) => {
+                for name in list {
+                    if !contains_str(names.view_of(), name) {
+                        names.push(name.clone())
+                    }
+                }
+            },
+            .Err(_) => (),
+        }
+    }
+    filter_env(names)
+}
+
+/// Names from `git config --show-scope --null --name-only --get-regexp`,
+/// keeping only repository-local and per-worktree entries (including the
+/// files they include); user/system filters stay in force.
+priv fn local_filter_names(
+    dir: str,
+    vars: [(str, str)],
+    cancel: std.tasks.CancelSource,
+) -> Vec<str> needs { std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys, std.sys.Env } fails { GitError } {
+    let query: Vec<str> = Vec.new<str>()
+    query.push("config".clone())
+    query.push("--includes".clone())
+    query.push("--show-scope".clone())
+    query.push("--null".clone())
+    query.push("--name-only".clone())
+    query.push("--get-regexp".clone())
+    query.push(r#"^filter\."#.clone())
+    let out: Output = run_read_query(dir, vars, query.view_of(), cancel)?
+    // Exit 1 means no matching keys; other failures (for example not
+    // a repository or a config Git itself cannot parse) leave the
+    // main command to fail without running any filter either.
+    if out.status == 0 {
+        filter_names(out.bytes)
+    } else {
+        Vec.new<str>()
+    }
+}
+
+/// Initialized submodule working directories listed in `.gitmodules`,
+/// without invoking git subcommands that could touch submodule filters.
+priv fn initialized_submodules(
+    dir: str,
+    vars: [(str, str)],
+    cancel: std.tasks.CancelSource,
+) -> Vec<str> needs { std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys, std.sys.Env } {
+    let dirs: Vec<str> = Vec.new<str>()
+    let query: Vec<str> = Vec.new<str>()
+    query.push("config".clone())
+    query.push("--file".clone())
+    query.push(".gitmodules".clone())
+    query.push("--no-includes".clone())
+    query.push("--null".clone())
+    query.push("--get-regexp".clone())
+    query.push(r#"^submodule\..*\.path$"#.clone())
+    let result: Result<Output, GitError> = try run_read_query(dir, vars, query.view_of(), cancel)
+    let out: Output = match result {
+        .Ok(o) => o,
+        .Err(_) => return dirs,
+    }
+    if out.status != 0 {
+        return dirs
+    }
+    let data: [u8] = out.bytes.view_of()
+    let pos: u64 = 0u64
+    while pos < data.len() {
+        if dirs.len() >= 64u64 {
+            break
+        }
+        let end: u64 = find_nul(data, pos)
+        let record: [u8] = data[pos..end]
+        pos = if end < data.len() { end + 1u64 } else { data.len() }
+        match find_byte(record, 10u8) {
+            .Some(nl) => {
+                let rel_bytes: [u8] = record[nl + 1u64..record.len()]
+                let rel: str = std.text.from_utf8_lossy(rel_bytes)
+                if safe_relative(rel) {
+                    dirs.push(std.path.join(dir, rel))
+                }
+            },
+            .None => (),
+        }
+    }
+    dirs
+}
+
+/// `.gitmodules` is untrusted: never leave the repository root.
+priv fn safe_relative(rel: str) -> bool {
+    if rel.len() == 0u64 {
+        return false
+    }
+    if rel.starts_with("/") {
+        return false
+    }
+    let parts: Vec<str> = rel.split("/")
+    for p in parts {
+        if p == ".." {
+            return false
+        }
+    }
+    true
+}
+
+priv fn run_read_query(
+    dir: str,
+    vars: [(str, str)],
+    args: [str],
+    cancel: std.tasks.CancelSource,
+) -> Output needs { std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys, std.sys.Env } fails { GitError } {
+    let cmd: std.sys.Command = git_command(dir, overlay_env(vars), args)
+    let handle: Option<std.tasks.CancelSource> = Option.Some(std.tasks.CancelSource.share(cancel))
+    run_exec(cmd, Option.None, std.time.seconds(5i64), 1u64 << 20u64, true, false, handle)?
+}
+
+/// Environment configuration entries (`GIT_CONFIG_COUNT` and friends)
+/// rather than `-c KEY=VALUE`, which cannot carry a filter name containing
+/// `=` (git splits `-c` at the first `=`).
+priv fn filter_env(names: Vec<str>) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = Vec.new<(str, str)>()
+    let count: u64 = names.len() * 4u64
+    if count == 0u64 {
+        return out
+    }
+    out.push(("GIT_CONFIG_COUNT".clone(), "${count}"))
+    let index: u64 = 0u64
+    for name in names {
+        out.push(("GIT_CONFIG_KEY_${index}".clone(), "filter.${name}.process".clone()))
+        out.push(("GIT_CONFIG_VALUE_${index}".clone(), "".clone()))
+        index = index + 1u64
+        out.push(("GIT_CONFIG_KEY_${index}".clone(), "filter.${name}.clean".clone()))
+        out.push(("GIT_CONFIG_VALUE_${index}".clone(), "cat".clone()))
+        index = index + 1u64
+        out.push(("GIT_CONFIG_KEY_${index}".clone(), "filter.${name}.smudge".clone()))
+        out.push(("GIT_CONFIG_VALUE_${index}".clone(), "cat".clone()))
+        index = index + 1u64
+        out.push(("GIT_CONFIG_KEY_${index}".clone(), "filter.${name}.required".clone()))
+        out.push(("GIT_CONFIG_VALUE_${index}".clone(), "false".clone()))
+        index = index + 1u64
+    }
+    out
+}
+
+priv fn filter_names(output: std.bytes.Bytes) -> Vec<str> {
+    let names: Vec<str> = Vec.new<str>()
+    let data: [u8] = output.view_of()
+    let pos: u64 = 0u64
+    while pos < data.len() {
+        let scope_end: u64 = find_nul(data, pos)
+        if scope_end >= data.len() {
+            break
+        }
+        let scope_bytes: [u8] = data[pos..scope_end]
+        pos = scope_end + 1u64
+        let key_end: u64 = find_nul(data, pos)
+        if key_end >= data.len() {
+            break
+        }
+        let key_bytes: [u8] = data[pos..key_end]
+        pos = key_end + 1u64
+        let scope: str = std.text.from_utf8_lossy(scope_bytes)
+        if scope == "local" || scope == "worktree" {
+            let key: str = std.text.from_utf8_lossy(key_bytes)
+            if key.starts_with("filter.") {
+                let rest: str = key[7u64..key.len()].clone()
+                match last_dot(rest) {
+                    .Some(dot) => {
+                        if dot > 0u64 {
+                            let name: str = rest[0u64..dot].clone()
+                            if !contains_str(names.view_of(), name) {
+                                names.push(name)
+                            }
+                        }
+                    },
+                    .None => (),
+                }
+            }
+        }
+    }
+    names
+}
+
+/// The `git` command for one invocation: literal pathspecs, no fsmonitor, no
+/// colour, no signature decoration, then the caller's arguments.
+priv fn git_command(dir: str, move env: Vec<str>, args: [str]) -> std.sys.Command {
+    let cmd: std.sys.Command = std.sys.command("git")
+    std.sys.in_dir(mut cmd, dir)
+    cmd.env = Option.Some(env)
+    std.sys.arg(mut cmd, "--literal-pathspecs")
+    std.sys.arg(mut cmd, "-c")
+    std.sys.arg(mut cmd, "core.fsmonitor=false")
+    std.sys.arg(mut cmd, "-c")
+    std.sys.arg(mut cmd, "color.ui=false")
+    std.sys.arg(mut cmd, "-c")
+    std.sys.arg(mut cmd, "log.showSignature=false")
+    for a in args {
+        std.sys.arg(mut cmd, a.clone())
+    }
+    cmd
+}
+
+/// The inherited environment with `extra` layered over it, one `KEY=VALUE`
+/// entry each. `Command.env` replaces the whole environment, so the parent's
+/// entries are copied first and each override replaces its key in place.
+priv fn overlay_env(extra: [(str, str)]) -> Vec<str> needs { std.sys.Env } {
+    let entries: Vec<str> = Vec.new<str>()
+    for (k, v) in std.sys.Env.vars() {
+        entries.push("${k}=${v}")
+    }
+    for (k, v) in extra {
+        let entry: str = "${k}=${v}"
+        match find_entry(entries.view_of(), k) {
+            .Some(i) => {
+                let fallback: str = entry.clone()
+                let _: str = std.Vec.replace(mut entries, i, entry) ?? fallback
+            },
+            .None => entries.push(entry),
+        }
+    }
+    entries
+}
+
+priv fn find_entry(entries: [str], key: str) -> Option<u64> {
+    let i: u64 = 0u64
+    while i < entries.len() {
+        let entry = entries[i]
+        if entry.starts_with(key) && entry.len() > key.len() && entry.byte(key.len()) == 61u8 {
+            return Option.Some(i)
+        }
+        i = i + 1u64
+    }
+    Option.None
+}
+
+priv fn contains_str(items: [str], needle: str) -> bool {
+    let i: u64 = 0u64
+    while i < items.len() {
+        if items[i] == needle {
+            return true
+        }
+        i = i + 1u64
+    }
+    false
+}
+
+priv fn find_nul(data: [u8], from: u64) -> u64 {
+    let i: u64 = from
+    while i < data.len() {
+        if data[i] == 0u8 {
+            return i
+        }
+        i = i + 1u64
+    }
+    data.len()
+}
+
+priv fn find_byte(data: [u8], needle: u8) -> Option<u64> {
+    let i: u64 = 0u64
+    while i < data.len() {
+        if data[i] == needle {
+            return Option.Some(i)
+        }
+        i = i + 1u64
+    }
+    Option.None
+}
+
+priv fn last_dot(s: str) -> Option<u64> {
+    let i: u64 = s.len()
+    while i > 0u64 {
+        i = i - 1u64
+        if s.byte(i) == 46u8 {
+            return Option.Some(i)
+        }
+    }
+    Option.None
 }

@@ -1,12 +1,703 @@
+//! Port of `crates/fiveed-git/tests/history.rs`.
+//!
+//! The reference tests build real repositories with the `git` CLI and drive
+//! them through `refresh_graph` / `Snapshot.execute` / `Snapshot.commit_*`.
+//! On this branch `fiveed.git.repo` and `fiveed.git.process` are still M4.1
+//! stubs (`Repository.refresh`, `Repository.execute` and `Runner.run` fail,
+//! and `repo.Task` has no worker constructor), so the seven repository tests
+//! are guarded with `std.test.skip` and the integrator un-skips them after the
+//! M4.1 merge. The pure parts of the reference (`undo_plan`, `Info.find`,
+//! `valid_commit`, the log and diff-tree parsers, the label and ref rules)
+//! run here now.
 namespace fiveed.git.history
+
+/// Why the repository tests are guarded on this branch.
+const REPO_STUB: str = "fiveed.git.repo/process are M4.1 stubs on this branch (refresh_graph, Snapshot.execute, Runner.run, Task worker)"
+
+priv fn exit_ok(out: std.sys.Output) -> bool {
+    match out.status {
+        .Code { code } => code == 0u8,
+        _ => false,
+    }
+}
+
+priv fn git_out(
+    root: str,
+    args: [str],
+) -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd: std.sys.Command = std.sys.command("git")
+    std.sys.arg(mut cmd, "-C")
+    std.sys.arg(mut cmd, root)
+    for a in args {
+        std.sys.arg(mut cmd, a.clone())
+    }
+    std.sys.Process.run_status(cmd)?
+}
+
+/// `common::git`: run `git` in `root`, assert success and return stdout.
+priv fn git(root: str, args: [str]) -> str needs { std.sys.Process } fails { std.sys.IoError } {
+    let out: std.sys.Output = git_out(root, args)?
+    assert exit_ok(out)
+    out.stdout.clone()
+}
+
+/// `common::init`: a repository on `main` with fixed identity in `d`.
+priv fn init(
+    d: std.test.TempDir,
+) -> str needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let root: str = std.path.resolve(std.test.TempDir.path(d))?
+    assert exit_ok(git_out(root, ["init", "-b", "main"])?)
+    assert exit_ok(git_out(root, ["config", "user.name", "Tests"])?)
+    assert exit_ok(git_out(root, ["config", "user.email", "tests@example.invalid"])?)
+    assert exit_ok(git_out(root, ["config", "commit.gpgsign", "false"])?)
+    assert exit_ok(git_out(root, ["config", "core.hooksPath", "/dev/null"])?)
+    root
+}
+
+/// Commit a file `name` with `content`, message `name`.
+priv fn commit(
+    root: str,
+    name: str,
+    content: str,
+) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    std.sys.Fs.write("$root/$name", std.bytes.of_str(content))?
+    assert exit_ok(git_out(root, ["add", "--", name.clone()])?)
+    assert exit_ok(git_out(root, ["commit", "-q", "-m", name.clone()])?)
+}
+
+/// Commits "a" (oldest) to "d" (newest), one file each, in `d`.
+priv fn four(
+    d: std.test.TempDir,
+) -> str needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let root: str = init(d)?
+    commit(root, "a", "a")?
+    commit(root, "b", "b")?
+    commit(root, "c", "c")?
+    commit(root, "d", "d")?
+    root
+}
+
+priv fn subjects(root: str) -> str needs { std.sys.Process } fails { std.sys.IoError } {
+    std.text.replace(git(root, ["log", "--format=%s"])?, "\n", " ")
+}
+
+priv fn hash_of(s: fiveed.git.model.Snapshot, subject: str) -> str {
+    for c in s.history.commits {
+        if c.subject == subject {
+            return c.hash.clone()
+        }
+    }
+    assert false
+    ""
+}
+
+/// `common::wait`: poll until the task reports (30 s budget, as in the
+/// reference), returning the outcome.
+priv fn wait<T: ?Discard + std.Portable + fiveed.git.repo.TaskFinish>(
+    mut task: fiveed.git.repo.Task<T>,
+) -> Result<T, fiveed.git.process.GitError> needs {
+    std.sys.Clock, std.sys.Process, fiveed.proc.ProcSys
+} {
+    let tries: u64 = 0u64
+    while tries < 30000u64 {
+        match fiveed.git.repo.Task.poll(mut task) {
+            .Some(result) => return result,
+            .None => std.time.sleep(std.time.millis(1i64)),
+        }
+        tries = tries + 1u64
+    }
+    Result.Err(fiveed.git.process.GitError.TimedOut)
+}
+
+/// `read` in the reference: a fresh snapshot of `root`.
+priv fn read(
+    root: str,
+    graph: bool,
+) -> Result<fiveed.git.model.Snapshot, fiveed.git.process.GitError> needs {
+    std.sys.Env, std.tasks.Tasks, std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
+} {
+    let task: fiveed.git.repo.Task<fiveed.git.model.Snapshot> = fiveed.git.repo.refresh_graph(
+        root, 100u64, graph,
+    )
+    let result: Result<fiveed.git.model.Snapshot, fiveed.git.process.GitError> = wait(mut task)
+    fiveed.git.repo.Task.close(move task)
+    result
+}
+
+/// `edit` in the reference: `s.execute(Action::History(e))`.
+priv fn edit(
+    s: fiveed.git.model.Snapshot,
+    move e: Edit,
+) -> Result<str, fiveed.git.process.GitError> needs {
+    std.sys.Env, std.tasks.Tasks, std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
+} {
+    let task: fiveed.git.repo.Task<str> = fiveed.git.repo.Snapshot.execute(
+        s, fiveed.git.model.Action.History { edit: e },
+    )
+    let result: Result<str, fiveed.git.process.GitError> = wait(mut task)
+    fiveed.git.repo.Task.close(move task)
+    result
+}
+
+/// `rebase` in the reference: read a snapshot, find `subject`, run the step.
+priv fn rebase_step(
+    root: str,
+    subject: str,
+    move step: Step,
+) -> Result<str, fiveed.git.process.GitError> needs {
+    std.sys.Env, std.tasks.Tasks, std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
+} {
+    match read(root, false) {
+        .Ok(s) => {
+            let h: str = hash_of(s, subject)
+            edit(s, Edit.Rebase { commit: h, step })
+        },
+        .Err(e) => Result.Err(e),
+    }
+}
+
+/// Whether a refused edit is a `Failed` carrying `needle`.
+priv fn refused_with(result: Result<str, fiveed.git.process.GitError>, needle: str) -> bool {
+    match result {
+        .Err(e) => match e {
+            .Failed { message } => std.text.contains(message, needle),
+            _ => false,
+        },
+        .Ok(_) => false,
+    }
+}
+
+/// Whether `clean_ref` accepts `name`.
+priv fn ref_ok(name: str) -> bool {
+    let out: str = try { clean_ref(name)? } catch { _ => "" }
+    name.len() > 0u64 && out == name
+}
+
+// ---------------------------------------------------------------------------
+// Pure parts of the reference.
+// ---------------------------------------------------------------------------
 
 test "undo_plan reads the reflog subject" {
     match undo_plan("checkout: moving from main to feature") {
         .Checkout { target } => assert target == "main",
         _ => assert false,
     }
+    // A reflog entry that moved from an option-like name stays a checkout
+    // target; `clean_ref` refuses it when the undo runs.
+    match undo_plan("checkout: moving from -x to main") {
+        .Checkout { target } => assert target == "-x",
+        _ => assert false,
+    }
+    match undo_plan("checkout: moving from abc123") {
+        .Checkout { target } => assert target == "abc123",
+        _ => assert false,
+    }
     match undo_plan("commit: fix") {
         .Soft => (),
         _ => assert false,
+    }
+    match undo_plan("commit (amend): fix") {
+        .Soft => (),
+        _ => assert false,
+    }
+    match undo_plan("rebase -i (finish): returning to refs/heads/main") {
+        .Keep => (),
+        _ => assert false,
+    }
+}
+
+test "Info.find reports the row of a commit" {
+    let empty: Info = Info.new()
+    assert empty.commits.len() == 0u64
+    assert empty.reflog.is_none()
+    assert Info.find(empty, "aaaa") is .None
+    let commits: Vec<Commit> = Vec.new()
+    commits.push(Commit {
+        hash: "aaaa", short: "aaaa", parents: 0u64, refs: "", subject: "a",
+    })
+    commits.push(Commit {
+        hash: "bbbb", short: "bbbb", parents: 1u64, refs: "HEAD -> main", subject: "b",
+    })
+    let info: Info = Info { commits, reflog: Option.Some("commit: b") }
+    match Info.find(info, "aaaa") {
+        .Some(i) => assert i == 0u64,
+        .None => assert false,
+    }
+    match Info.find(info, "bbbb") {
+        .Some(i) => assert i == 1u64,
+        .None => assert false,
+    }
+    assert Info.find(info, "cccc") is .None
+    match info.reflog {
+        .Some(r) => assert r == "commit: b",
+        .None => assert false,
+    }
+}
+
+test "valid_commit accepts only hexadecimal object names" {
+    assert valid_commit("abcd")
+    assert valid_commit("0123456789abcdef0123456789abcdef01234567")
+    assert valid_commit("ABCDEF0123")
+    assert valid_commit(std.text.repeat("a", 64u64))
+    assert !valid_commit("")
+    assert !valid_commit("abc")
+    assert !valid_commit(std.text.repeat("a", 65u64))
+    assert !valid_commit("abcg")
+    for bad in ["-x", "--orphan=x", "HEAD", "--hard", "main"] {
+        assert !valid_commit(bad)
+    }
+}
+
+test "clean_ref refuses empty, option-like and NUL names" {
+    assert ref_ok("main")
+    assert ref_ok("HEAD@{1}")
+    assert !ref_ok("")
+    assert !ref_ok("-x")
+    assert !ref_ok("--orphan=y")
+    assert !ref_ok("a\x00b")
+}
+
+test "labels escape newlines and tabs and truncate at a char boundary" {
+    assert label("a\tb\nc") == "a\\tb\\nc"
+    assert label("ok") == "ok"
+    assert label("a\x1bb") == "a\u{fffd}b"
+    assert truncate("abcdef", 3u64) == "abc…"
+    assert truncate("abc", 3u64) == "abc"
+    assert truncate("a…b", 2u64) == "a…"
+}
+
+test "parse_log aligns rows with commit info and skips graph-only lines" {
+    let full1: str = "1111111111111111111111111111111111111111"
+    let full2: str = "2222222222222222222222222222222222222222"
+    let full3: str = "3333333333333333333333333333333333333333"
+    let log_text: str = ""
+    std.text.push(mut log_text, "* \x1f${full1}\x1f1111111\x1fHEAD -> main, tag: v1\x1f${full2} ${full3}\x1fmerge side\n")
+    std.text.push(mut log_text, "|\\\n")
+    std.text.push(mut log_text, "| * \x1f${full2}\x1f2222222\x1f\x1f${full3}\x1fside\twith\ttabs\n")
+    std.text.push(mut log_text, "|/\n")
+    std.text.push(mut log_text, "* \x1f${full3}\x1f3333333\x1f\x1f\x1fbase\n")
+    std.text.push(mut log_text, "\x1f\n")
+    let rows: Vec<fiveed.git.model.Row> = Vec.new()
+    let info: Info = parse_log(std.bytes.of_str(log_text), mut rows)
+    assert rows.len() == 3u64
+    assert info.commits.len() == 3u64
+    assert rows[0u64].label == "* 1111111 (HEAD -> main, tag: v1) merge side"
+    match rows[0u64].item {
+        .Commit { id } => assert id == full1,
+        _ => assert false,
+    }
+    assert info.commits[0u64].hash == full1
+    assert info.commits[0u64].short == "1111111"
+    assert info.commits[0u64].parents == 2u64
+    assert info.commits[0u64].refs == "HEAD -> main, tag: v1"
+    assert info.commits[0u64].subject == "merge side"
+    assert rows[1u64].label == "| * 2222222 side\\twith\\ttabs"
+    match rows[1u64].item {
+        .Commit { id } => assert id == full2,
+        _ => assert false,
+    }
+    assert info.commits[1u64].parents == 1u64
+    assert info.commits[1u64].refs == ""
+    // `clean` replaces control characters in the parsed subject; the label
+    // escapes them instead.
+    assert info.commits[1u64].subject == "side\u{fffd}with\u{fffd}tabs"
+    assert rows[2u64].label == "* 3333333 base"
+    assert info.commits[2u64].parents == 0u64
+    assert info.reflog.is_none()
+}
+
+test "parse_diff_tree reads modified, renamed and truncated entries" {
+    let bytes: Vec<u8> = std.bytes.of_str(
+        "M\x00a.txt\x00R100\x00c\x00-renamed\tc\x00D\x00gone\x00",
+    )
+    let rows: Vec<fiveed.git.model.Row> = parse_diff_tree(bytes)
+    assert rows.len() == 3u64
+    assert rows[0u64].label == "M  a.txt"
+    match rows[0u64].item {
+        .File { change } => {
+            assert change.path == "a.txt"
+            assert change.original.is_none()
+            assert change.status.index() == fiveed.git.model.Stage.Modified
+            assert change.status.worktree() == fiveed.git.model.Stage.Unchanged
+        },
+        _ => assert false,
+    }
+    assert rows[1u64].label == "R  c -> -renamed\\tc"
+    match rows[1u64].item {
+        .File { change } => {
+            assert change.path == "-renamed\tc"
+            match change.original {
+                .Some(old) => assert old == "c",
+                .None => assert false,
+            }
+            assert change.status.index() == fiveed.git.model.Stage.Renamed
+        },
+        _ => assert false,
+    }
+    assert rows[2u64].label == "D  gone"
+    match rows[2u64].item {
+        .File { change } => assert change.status.index() == fiveed.git.model.Stage.Deleted,
+        _ => assert false,
+    }
+    // A status with no path ends the parse; a bare status token is skipped.
+    let short: Vec<u8> = std.bytes.of_str("M")
+    let none: Vec<fiveed.git.model.Row> = parse_diff_tree(short)
+    assert none.len() == 0u64
+    let trailing: Vec<u8> = std.bytes.of_str("M\x00")
+    let one: Vec<fiveed.git.model.Row> = parse_diff_tree(trailing)
+    assert one.len() == 1u64
+    assert one[0u64].label == "M  "
+}
+
+
+// ---------------------------------------------------------------------------
+// Repository tests (crates/fiveed-git/tests/history.rs).
+//
+// Each body lives in a `repo_*` function because it needs `fiveed.proc.ProcSys`
+// (via `refresh_graph` / `Snapshot.execute` / `commit_*`), and on this branch
+// `package.blood` declares neither `ffi: Ffi {}` nor `allow_ffi: true` on the
+// `fiveed.proc` edge, so a test body cannot `provide { fiveed.proc.ProcSys }`
+// yet. Once the integrator adds those two lines to `package.blood` and the
+// M4.1 repo/process stubs land, un-skip a test by replacing its body with
+//
+//     provide { std.sys.Host, std.tasks.PoolTasks, fiveed.proc.ProcSys } {
+//         assert repo_<name>()?
+//     }
+//
+// and deleting the `std.test.skip` line.
+// ---------------------------------------------------------------------------
+
+/// `log_rows_align_with_commit_info_under_a_graph` of the reference.
+priv fn repo_log_rows_align() -> bool needs {
+    std.sys.Env, std.tasks.Tasks, std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
+} fails { std.sys.IoError, std.Malformed, fiveed.git.process.GitError } {
+    let d: std.test.TempDir = std.test.TempDir.with_prefix("fiveed-git-history-graph")?
+    defer std.test.TempDir.close_quiet(move d)
+    let root: str = init(d)?
+    commit(root, "base", "x")?
+    assert exit_ok(git_out(root, ["switch", "-q", "-c", "side"])?)
+    commit(root, "side", "x")?
+    assert exit_ok(git_out(root, ["switch", "-q", "main"])?)
+    commit(root, "main", "x")?
+    assert exit_ok(git_out(root, ["merge", "-q", "--no-edit", "side"])?)
+    assert exit_ok(git_out(root, ["tag", "v1"])?)
+    let s: fiveed.git.model.Snapshot = read(root, true)?
+    let rows: [fiveed.git.model.Row] = fiveed.git.model.Lists.get(
+        s.lists, fiveed.git.model.ListKind.Commits,
+    )
+    assert rows.len() == 4u64
+    assert s.history.commits.len() == 4u64
+    let i: u64 = 0u64
+    while i < rows.len() {
+        match rows[i].item {
+            .Commit { id } => assert id == s.history.commits[i].hash,
+            _ => assert false,
+        }
+        assert std.text.contains(rows[i].label, s.history.commits[i].short)
+        assert std.text.contains(rows[i].label, s.history.commits[i].subject)
+        i = i + 1u64
+    }
+    assert std.text.starts_with(rows[0u64].label, "*")
+    assert std.text.contains(rows[0u64].label, "(HEAD -> main, tag: v1)")
+    let branched: bool = false
+    for r in rows {
+        if std.text.starts_with(r.label, "| *") {
+            branched = true
+        }
+    }
+    assert branched
+    assert s.history.commits[0u64].parents == 2u64
+    assert s.history.commits[3u64].parents == 0u64
+    let plain: fiveed.git.model.Snapshot = read(root, false)?
+    let plain_rows: [fiveed.git.model.Row] = fiveed.git.model.Lists.get(
+        plain.lists, fiveed.git.model.ListKind.Commits,
+    )
+    assert std.text.starts_with(plain_rows[0u64].label, plain.history.commits[0u64].short)
+    match plain.history.reflog {
+        .Some(r) => assert std.text.starts_with(r, "merge side"),
+        .None => assert false,
+    }
+    // A rebase across the merge is refused.
+    assert refused_with(rebase_step(root, "base", Step.Drop), "merge")
+    true
+}
+
+test "log_rows_align_with_commit_info_under_a_graph" {
+    provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
+        assert repo_log_rows_align()?
+    }
+}
+
+/// `drop_squash_fixup_and_move` of the reference.
+priv fn repo_drop_squash_fixup_and_move() -> bool needs {
+    std.sys.Env, std.tasks.Tasks, std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
+} fails { std.sys.IoError, std.Malformed, fiveed.git.process.GitError } {
+    let d: std.test.TempDir = std.test.TempDir.with_prefix("fiveed-git-history-drop")?
+    defer std.test.TempDir.close_quiet(move d)
+    let root: str = four(d)?
+    let _ = rebase_step(root, "b", Step.Drop)?
+    assert subjects(root)? == "d c a "
+    assert !std.sys.Fs.exists("$root/b")?
+    let _ = rebase_step(root, "c", Step.Newer)?
+    assert subjects(root)? == "c d a "
+    let _ = rebase_step(root, "c", Step.Older)?
+    assert subjects(root)? == "d c a "
+    let _ = rebase_step(root, "c", Step.Fixup)?
+    assert subjects(root)? == "d a "
+    assert git(root, ["show", "HEAD~1:c"])? == "c"
+    let _ = rebase_step(root, "d", Step.Squash)?
+    assert git(root, ["log", "--format=%s"])?.lines().len() == 1u64
+    let body: str = git(root, ["log", "-1", "--format=%B"])?
+    assert std.text.contains(body, "a") && std.text.contains(body, "d")
+    assert refused_with(rebase_step(root, "a", Step.Fixup), "no older commit")
+    assert refused_with(rebase_step(root, "a", Step.Newer), "newest")
+    true
+}
+
+test "drop_squash_fixup_and_move" {
+    provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
+        assert repo_drop_squash_fixup_and_move()?
+    }
+}
+
+/// `edit_stops_and_reword_keeps_shell_text_literal` of the reference.
+priv fn repo_edit_stops_and_reword() -> bool needs {
+    std.sys.Env, std.tasks.Tasks, std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
+} fails { std.sys.IoError, std.Malformed, fiveed.git.process.GitError } {
+    let d: std.test.TempDir = std.test.TempDir.with_prefix("fiveed-git-history-reword")?
+    defer std.test.TempDir.close_quiet(move d)
+    let root: str = four(d)?
+    // Dirty trees are stashed around the rebase.
+    std.sys.Fs.write("$root/d", std.bytes.of_str("dirty"))?
+    let message: str = "new $(touch pwned) `touch pwned` 'q\" \\n\n\nbody; touch pwned"
+    let _ = rebase_step(root, "b", Step.Reword { message: message.clone() })?;
+    assert subjects(root)? == "d c new $(touch pwned) `touch pwned` 'q\" \\n a "
+    assert std.text.trim_end(git(root, ["log", "-1", "--format=%B", "HEAD~2"])?) == message
+    assert !std.sys.Fs.exists("$root/pwned")?
+    assert std.sys.Fs.read_text("$root/d")? == "dirty"
+    assert rebase_step(root, "c", Step.Reword { message: " \n" }).is_err()
+    std.sys.Fs.write("$root/d", std.bytes.of_str("d"))?
+    let log_line: str = rebase_step(root, "c", Step.Edit)?
+    assert std.text.contains(log_line, "stopped")
+    assert std.sys.Fs.exists("$root/.git/rebase-merge")?
+    assert exit_ok(git_out(root, ["rebase", "--abort"])?)
+    true
+}
+
+test "edit_stops_and_reword_keeps_shell_text_literal" {
+    provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
+        assert repo_edit_stops_and_reword()?
+    }
+}
+
+/// `stale_snapshots_and_option_names_are_refused` of the reference.
+priv fn repo_stale_and_option_names() -> bool needs {
+    std.sys.Env, std.tasks.Tasks, std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
+} fails { std.sys.IoError, std.Malformed, fiveed.git.process.GitError } {
+    let d: std.test.TempDir = std.test.TempDir.with_prefix("fiveed-git-history-stale")?
+    defer std.test.TempDir.close_quiet(move d)
+    let root: str = four(d)?
+    let old: fiveed.git.model.Snapshot = read(root, false)?
+    let b: str = hash_of(old, "b")
+    commit(root, "e", "e")?
+    assert edit(old, Edit.Rebase { commit: b.clone(), step: Step.Drop }).is_err()
+    let s: fiveed.git.model.Snapshot = read(root, false)?
+    for bad in ["-x", "--orphan=x", "HEAD", "--hard", "main"] {
+        assert edit(s, Edit.Checkout { commit: bad.clone() }).is_err()
+        assert edit(s, Edit.Reset { commit: bad.clone(), mode: Reset.Soft }).is_err()
+        assert edit(s, Edit.Revert { commit: bad.clone() }).is_err()
+        assert edit(s, Edit.FixupStaged { commit: bad.clone() }).is_err()
+        let picks: Vec<str> = [b.clone(), bad.clone()].to_vec()
+        assert edit(s, Edit.CherryPick { commits: picks }).is_err()
+        assert edit(s, Edit.Rebase { commit: bad.clone(), step: Step.Drop }).is_err()
+    }
+    assert subjects(root)? == "e d c b a "
+    assert !std.sys.Fs.exists("$root/x")?
+    // A reflog entry that moved from an option-like name is not run.
+    match undo_plan("checkout: moving from -x to main") {
+        .Checkout { target } => assert target == "-x",
+        _ => assert false,
+    }
+    assert exit_ok(git_out(root, [
+        "update-ref", "-m", "checkout: moving from --orphan=y to main", "HEAD", "HEAD",
+    ])?)
+    let s2: fiveed.git.model.Snapshot = read(root, false)?
+    let what: str = match s2.history.reflog {
+        .Some(r) => r.clone(),
+        .None => "",
+    }
+    assert edit(s2, Edit.Undo { subject: what }).is_err()
+    assert edit(s2, Edit.Undo { subject: "commit: other" }).is_err()
+    true
+}
+
+test "stale_snapshots_and_option_names_are_refused" {
+    provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
+        assert repo_stale_and_option_names()?
+    }
+}
+
+/// `reset_revert_checkout_and_fixup_staged` of the reference.
+priv fn repo_reset_revert_checkout_fixup() -> bool needs {
+    std.sys.Env, std.tasks.Tasks, std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
+} fails { std.sys.IoError, std.Malformed, fiveed.git.process.GitError } {
+    let d: std.test.TempDir = std.test.TempDir.with_prefix("fiveed-git-history-reset")?
+    defer std.test.TempDir.close_quiet(move d)
+    let root: str = four(d)?
+    let s: fiveed.git.model.Snapshot = read(root, false)?
+    let b: str = hash_of(s, "b")
+    let _ = edit(s, Edit.Reset { commit: b.clone(), mode: Reset.Soft })?
+    assert subjects(root)? == "b a "
+    assert std.text.contains(git(root, ["diff", "--cached", "--name-only"])?, "c")
+    let s2: fiveed.git.model.Snapshot = read(root, false)?
+    let _ = edit(s2, Edit.Reset { commit: b.clone(), mode: Reset.Mixed })?
+    assert git(root, ["diff", "--cached"])? == ""
+    assert exit_ok(git_out(root, ["add", "-A"])?)
+    assert exit_ok(git_out(root, ["commit", "-q", "-m", "cd"])?)
+    let s3: fiveed.git.model.Snapshot = read(root, false)?
+    let _ = edit(s3, Edit.Reset { commit: b.clone(), mode: Reset.Hard })?
+    assert !std.sys.Fs.exists("$root/c")?
+    let s4: fiveed.git.model.Snapshot = read(root, false)?
+    let _ = edit(s4, Edit.Revert { commit: hash_of(s4, "b") })?
+    assert !std.sys.Fs.exists("$root/b")?
+    // Revert of a merge uses the first parent.
+    assert exit_ok(git_out(root, ["switch", "-q", "-c", "side", "HEAD~1"])?)
+    commit(root, "s", "s")?
+    assert exit_ok(git_out(root, ["switch", "-q", "main"])?)
+    assert exit_ok(git_out(root, ["merge", "-q", "--no-edit", "side"])?)
+    let s5: fiveed.git.model.Snapshot = read(root, false)?
+    let _ = edit(s5, Edit.Revert { commit: s5.history.commits[0u64].hash.clone() })?
+    assert !std.sys.Fs.exists("$root/s")?
+    // Fixup of the staged changes.
+    std.sys.Fs.write("$root/a", std.bytes.of_str("fixed"))?
+    assert exit_ok(git_out(root, ["add", "a"])?)
+    let s6: fiveed.git.model.Snapshot = read(root, false)?
+    let _ = edit(s6, Edit.FixupStaged { commit: hash_of(s6, "a") })?
+    assert std.text.trim(git(root, ["log", "-1", "--format=%s"])?) == "fixup! a"
+    let s7: fiveed.git.model.Snapshot = read(root, false)?
+    let a: str = hash_of(s7, "a")
+    let _ = edit(s7, Edit.Checkout { commit: a.clone() })?
+    assert std.text.trim(git(root, ["rev-parse", "HEAD"])?) == a
+    assert std.text.trim(git(root, ["branch", "--show-current"])?) == ""
+    true
+}
+
+test "reset_revert_checkout_and_fixup_staged" {
+    provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
+        assert repo_reset_revert_checkout_fixup()?
+    }
+}
+
+/// `cherry_pick_and_undo` of the reference.
+priv fn repo_cherry_pick_and_undo() -> bool needs {
+    std.sys.Env, std.tasks.Tasks, std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
+} fails { std.sys.IoError, std.Malformed, fiveed.git.process.GitError } {
+    let d: std.test.TempDir = std.test.TempDir.with_prefix("fiveed-git-history-undo")?
+    defer std.test.TempDir.close_quiet(move d)
+    let root: str = four(d)?
+    assert exit_ok(git_out(root, ["switch", "-q", "-c", "other", "HEAD~2"])?)
+    let s: fiveed.git.model.Snapshot = read(root, false)?
+    // Undo of a checkout goes back to the branch it left.
+    let what: str = match s.history.reflog {
+        .Some(r) => r.clone(),
+        .None => "",
+    }
+    match undo_plan(what) {
+        .Checkout { target } => assert target == "main",
+        _ => assert false,
+    }
+    let _ = edit(s, Edit.Undo { subject: what })?
+    assert std.text.trim(git(root, ["branch", "--show-current"])?) == "main"
+    assert exit_ok(git_out(root, ["switch", "-q", "other"])?)
+    let main_log: str = git(root, ["rev-list", "--reverse", "main~2..main"])?
+    let picks: Vec<str> = Vec.new()
+    for line in main_log.lines() {
+        picks.push(line.clone())
+    }
+    let s2: fiveed.git.model.Snapshot = read(root, false)?
+    let _ = edit(s2, Edit.CherryPick { commits: picks })?
+    assert subjects(root)? == "d c b a "
+    // Undo of a commit keeps its changes staged.
+    commit(root, "e", "e")?
+    let s3: fiveed.git.model.Snapshot = read(root, false)?
+    let what2: str = match s3.history.reflog {
+        .Some(r) => r.clone(),
+        .None => "",
+    }
+    match undo_plan(what2) {
+        .Soft => (),
+        _ => assert false,
+    }
+    let _ = edit(s3, Edit.Undo { subject: what2 })?
+    assert subjects(root)? == "d c b a "
+    assert std.text.trim(git(root, ["diff", "--cached", "--name-only"])?) == "e"
+    true
+}
+
+test "cherry_pick_and_undo" {
+    provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
+        assert repo_cherry_pick_and_undo()?
+    }
+}
+
+/// `files_diff_and_message_of_a_commit` of the reference.
+priv fn repo_files_diff_and_message() -> bool needs {
+    std.sys.Env, std.tasks.Tasks, std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
+} fails { std.sys.IoError, std.Malformed, fiveed.git.process.GitError } {
+    let d: std.test.TempDir = std.test.TempDir.with_prefix("fiveed-git-history-files")?
+    defer std.test.TempDir.close_quiet(move d)
+    let root: str = four(d)?
+    assert exit_ok(git_out(root, ["mv", "--", "c", "-renamed\tc"])?)
+    std.sys.Fs.write("$root/d", std.bytes.of_str("changed"))?
+    assert exit_ok(git_out(root, ["commit", "-q", "-am", "summary\n\ndescription"])?)
+    let s: fiveed.git.model.Snapshot = read(root, false)?
+    let head: str = s.history.commits[0u64].hash.clone()
+    let files_task: fiveed.git.repo.Task<Vec<fiveed.git.model.Row>> =
+        fiveed.git.history.Snapshot.commit_files(s, head.clone())
+    let files_result: Result<Vec<fiveed.git.model.Row>, fiveed.git.process.GitError> = wait(
+        mut files_task,
+    )
+    fiveed.git.repo.Task.close(move files_task)
+    let rows: Vec<fiveed.git.model.Row> = files_result?
+    assert rows.len() == 2u64
+    match rows[0u64].item {
+        .File { change } => {
+            assert change.path == "-renamed\tc"
+            match change.original {
+                .Some(old) => assert old == "c",
+                .None => assert false,
+            }
+        },
+        _ => assert false,
+    }
+    let path: str = match rows[1u64].item {
+        .File { change } => change.path.clone(),
+        _ => "",
+    }
+    let diff_task: fiveed.git.repo.Task<fiveed.git.model.Preview> =
+        fiveed.git.history.Snapshot.commit_file_diff(s, head.clone(), path)
+    let diff_result: Result<fiveed.git.model.Preview, fiveed.git.process.GitError> = wait(
+        mut diff_task,
+    )
+    fiveed.git.repo.Task.close(move diff_task)
+    let diff_preview: fiveed.git.model.Preview = diff_result?
+    let diff: str = std.text.from_utf8_lossy(diff_preview.work.view_of())
+    assert std.text.contains(diff, "+changed") && !std.text.contains(diff, "renamed")
+    let message_task: fiveed.git.repo.Task<str> = fiveed.git.history.Snapshot.commit_message(s, head.clone())
+    let message_result: Result<str, fiveed.git.process.GitError> = wait(mut message_task)
+    fiveed.git.repo.Task.close(move message_task)
+    assert message_result? == "summary\n\ndescription"
+    let bad_task: fiveed.git.repo.Task<Vec<fiveed.git.model.Row>> = fiveed.git.history.Snapshot.commit_files(s, "--root")
+    let bad_result: Result<Vec<fiveed.git.model.Row>, fiveed.git.process.GitError> = wait(
+        mut bad_task,
+    )
+    fiveed.git.repo.Task.close(move bad_task)
+    assert bad_result.is_err()
+    true
+}
+
+test "files_diff_and_message_of_a_commit" {
+    provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
+        assert repo_files_diff_and_message()?
     }
 }
