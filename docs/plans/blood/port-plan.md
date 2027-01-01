@@ -1,6 +1,8 @@
 # Blood port execution plan
 
-Status: active. Follows `docs/plans/blood/architecture.md` (C1),
+Status: complete — M0–M7 landed; the Rust crates were retired at M7
+(`crates/`, `Cargo.toml`, `rust-toolchain.toml` deleted; golden fixtures and
+`commands.tsv` moved under `blood/`). Follows `docs/plans/blood/architecture.md` (C1),
 `docs/plans/blood/feasibility.md` (C2) and the decision cards settled
 2027-01-01.
 
@@ -23,6 +25,7 @@ Status: active. Follows `docs/plans/blood/architecture.md` (C1),
 | M4 process-group kill | Narrow FFI in `fiveed.proc` (`killpg`, `setpgid` via `ffi: Ffi { symbols: [...] }`), mirroring Rust `fiveed-proc`; `std.sys.Process.kill` cannot signal a group. Provisional: card undelivered (default). |
 | M5 project trust check | Narrow FFI in `fiveed.project` — `ffi: Ffi { symbols: ["geteuid", "getxattr", "lstat", "stat"] }` via a `TrustSys` extern service (std.sys.Stat has no uid; std.os.Libc has no getxattr/geteuid; has_extended_acl checks only the default ACL, not `system.posix_acl_access`). Any failure in the check fails closed (untrusted / refusal message). Architecture §2.5 fallback (refuse to load without the check) is the fallback if this FFI ever stops being acceptable. Provisional: card undelivered (default). |
 | M6 app shell manifest | `fiveed.app` declares `ffi: Ffi {}` (needed to `provide { std.os.Libc }`), `Dep { name: "tui", caps: [.Env], allow_ffi: true }` plus `allow_ffi: true` on `terminal`, `fiveed.git`, `fiveed.project`, `fiveed.agentterm`, and `ui.tokens` direct (for `Theme.Dark`). **No workspace `Grant` is needed** for locked-package deps (`tui`/`terminal` are locked packages, not workspace members) — architecture §2.7's `Grant { via: ["tui","terminal"], … }` is not required. Binary: `blood build fiveed.app.main -o <out>`. `main` provides `std.sys.Env = std.sys.Env.Snapshot` (Host's `SystemEnv` is not `Shareable`, so `fork` workers cannot use it). |
+| M7 cutover | Delete `crates/`, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `deny.toml`, `src/`; move the fixtures Blood tests read to `blood/fixtures/{syntax,app,config}/` and `commands.tsv` to `blood/pkg/fiveed.config/data/`; CI is `.github/workflows/blood.yml` (+ `nightly.yml` for `--tag slow`) installing Blood 0.0.30 from the pinned GitHub release tarball (`sha256 634709a5…`, no pipe-to-shell) with jobs check/test, build, and scripts/docs/workflow tests. `scripts/gen-docs.sh` reads the moved `commands.tsv`. |
 
 ## Layout
 
