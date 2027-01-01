@@ -1,11 +1,62 @@
 namespace fiveed.syntax.kind
 
+// Expected category of the kind at discriminant `i`, transcribed from the
+// `define_kinds!` table in crates/fiveed-syntax/src/kind.rs.
+priv fn expected_category(i: u64) -> Category {
+    if i == 0u64 {
+        Category.Eof
+    } else if i == 1u64 {
+        Category.Whitespace
+    } else if i == 2u64 {
+        Category.LexError
+    } else if i == 3u64 || i == 4u64 {
+        Category.Comment
+    } else if i == 5u64 {
+        Category.Whitespace
+    } else if i >= 6u64 && i <= 23u64 {
+        Category.LiteralInteger
+    } else if i == 24u64 || i == 25u64 {
+        Category.LiteralFloat
+    } else if i >= 26u64 && i <= 42u64 {
+        Category.LiteralString
+    } else if i == 43u64 {
+        Category.Keyword
+    } else if i == 44u64 {
+        Category.ScopeOpen
+    } else if i == 45u64 {
+        Category.ScopeClose
+    } else if i == 46u64 || i == 47u64 {
+        Category.ParentheticalOpen
+    } else if i == 48u64 || i == 49u64 {
+        Category.ParentheticalClose
+    } else if i == 50u64 || i == 51u64 {
+        Category.StatementClose
+    } else if i >= 52u64 && i <= 89u64 {
+        Category.Operator
+    } else if i == 90u64 || i == 91u64 || i == 92u64 {
+        Category.StatementClose
+    } else if i >= 93u64 && i <= 156u64 {
+        Category.Keyword
+    } else if i == 157u64 || i == 158u64 {
+        Category.LiteralInteger
+    } else if i == 159u64 {
+        Category.Identifier
+    } else if i >= 160u64 && i <= 174u64 {
+        Category.Preprocessor
+    } else if i == 175u64 {
+        Category.LexError
+    } else {
+        Category.Keyword
+    }
+}
+
 test "kind table matches categories and discriminants" {
     assert KINDS.len() == 177u64
     assert Kind.index(Kind.Eof) == 0u8
     assert Kind.index(Kind.PPDefined) == 176u8
     for i in 0..177u64 {
         assert Kind.index(KINDS[i]) == i.to_u8()
+        assert Kind.category(KINDS[i]) == expected_category(i)
     }
     assert Kind.category(Kind.Eof) is .Eof
     assert Kind.category(Kind.BraceOp) is .ScopeOpen
@@ -13,4 +64,25 @@ test "kind table matches categories and discriminants" {
     assert Kind.category(Kind.LiteralStringUTF8Raw) is .LiteralString
     assert Kind.category(Kind.LiteralIntegerHexULL) is .LiteralInteger
     assert Kind.category(Kind.PPUnknown) is .LexError
+    assert Kind.category(Kind.PPDefined) is .Keyword
+    assert Kind.category(Kind.KeywordGeneric) is .Keyword
+    assert Kind.category(Kind.Backslash) is .Whitespace
+    assert Kind.category(Kind.Comma) is .StatementClose
+    assert Kind.category(Kind.PPConcat) is .StatementClose
+}
+
+test "boundary variants sit at their discriminant positions" {
+    assert KINDS[0] == Kind.Eof
+    assert KINDS[1] == Kind.Whitespace
+    assert KINDS[2] == Kind.LexError
+    assert KINDS[43] == Kind.KeywordGeneric
+    assert KINDS[44] == Kind.BraceOp
+    assert KINDS[52] == Kind.DotDotDot
+    assert KINDS[89] == Kind.RightRightEq
+    assert KINDS[90] == Kind.Comma
+    assert KINDS[93] == Kind.Void
+    assert KINDS[159] == Kind.Identifier
+    assert KINDS[160] == Kind.PPInclude
+    assert KINDS[175] == Kind.PPUnknown
+    assert KINDS[176] == Kind.PPDefined
 }
