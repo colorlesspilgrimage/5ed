@@ -1,5 +1,502 @@
 namespace fiveed.syntax.lex
 
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+priv fn kinds_of(src: [u8]) -> Vec<fiveed.syntax.kind.Kind> {
+    let out = Vec.new<fiveed.syntax.kind.Kind>()
+    let l = Lexer.new(src)
+    while true {
+        match Lexer.next(mut l) {
+            .Some(t) => out.push(Token.kind(t)),
+            .None => break,
+        }
+    }
+    out
+}
+
+priv fn same_kinds(src: [u8], want: [fiveed.syntax.kind.Kind]) -> bool {
+    let got = kinds_of(src)
+    if got.len() != want.len() {
+        return false
+    }
+    let i = 0u64
+    while i < want.len() {
+        if got[i] != want[i] {
+            return false
+        }
+        i += 1u64
+    }
+    true
+}
+
+priv fn tokens_of(src: [u8]) -> Vec<Token> {
+    let out = Vec.new<Token>()
+    let l = Lexer.new(src)
+    while true {
+        match Lexer.next(mut l) {
+            .Some(t) => out.push(t),
+            .None => break,
+        }
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------
+// Token kinds (kind.rs keywords/directives, lib.rs operators/numbers/strings)
+// ---------------------------------------------------------------------------
+
+test "every keyword maps to its kind" {
+    assert same_kinds(b"alignas", [fiveed.syntax.kind.Kind.AlignAs, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"alignof", [fiveed.syntax.kind.Kind.AlignOf, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"asm", [fiveed.syntax.kind.Kind.Asm, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"bool", [fiveed.syntax.kind.Kind.Bool, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"break", [fiveed.syntax.kind.Kind.Break, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"case", [fiveed.syntax.kind.Kind.Case, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"catch", [fiveed.syntax.kind.Kind.Catch, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"char", [fiveed.syntax.kind.Kind.Char, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"class", [fiveed.syntax.kind.Kind.Class, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"const", [fiveed.syntax.kind.Kind.Const, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"const_cast", [fiveed.syntax.kind.Kind.ConstCast, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"continue", [fiveed.syntax.kind.Kind.Continue, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"decltype", [fiveed.syntax.kind.Kind.DeclType, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"default", [fiveed.syntax.kind.Kind.Default, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"delete", [fiveed.syntax.kind.Kind.Delete, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"do", [fiveed.syntax.kind.Kind.Do, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"double", [fiveed.syntax.kind.Kind.Double, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"dynamic_cast", [fiveed.syntax.kind.Kind.DynamicCast, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"else", [fiveed.syntax.kind.Kind.Else, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"enum", [fiveed.syntax.kind.Kind.Enum, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"explicit", [fiveed.syntax.kind.Kind.Explicit, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"export", [fiveed.syntax.kind.Kind.Export, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"extern", [fiveed.syntax.kind.Kind.Extern, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"false", [fiveed.syntax.kind.Kind.LiteralFalse, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"float", [fiveed.syntax.kind.Kind.Float, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"for", [fiveed.syntax.kind.Kind.For, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"friend", [fiveed.syntax.kind.Kind.Friend, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"goto", [fiveed.syntax.kind.Kind.Goto, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"if", [fiveed.syntax.kind.Kind.If, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"inline", [fiveed.syntax.kind.Kind.Inline, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"int", [fiveed.syntax.kind.Kind.Int, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"long", [fiveed.syntax.kind.Kind.Long, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"namespace", [fiveed.syntax.kind.Kind.Namespace, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"new", [fiveed.syntax.kind.Kind.New, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"noexcept", [fiveed.syntax.kind.Kind.NoExcept, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"nullptr", [fiveed.syntax.kind.Kind.NullPtr, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"operator", [fiveed.syntax.kind.Kind.Operator, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"private", [fiveed.syntax.kind.Kind.Private, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"protected", [fiveed.syntax.kind.Kind.Protected, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"public", [fiveed.syntax.kind.Kind.Public, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"register", [fiveed.syntax.kind.Kind.Register, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"reinterpret_cast", [fiveed.syntax.kind.Kind.ReinterpretCast, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"return", [fiveed.syntax.kind.Kind.Return, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"short", [fiveed.syntax.kind.Kind.Short, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"signed", [fiveed.syntax.kind.Kind.Signed, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"sizeof", [fiveed.syntax.kind.Kind.SizeOf, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"static", [fiveed.syntax.kind.Kind.Static, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"static_assert", [fiveed.syntax.kind.Kind.StaticAssert, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"static_cast", [fiveed.syntax.kind.Kind.StaticCast, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"struct", [fiveed.syntax.kind.Kind.Struct, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"switch", [fiveed.syntax.kind.Kind.Switch, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"template", [fiveed.syntax.kind.Kind.Template, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"this", [fiveed.syntax.kind.Kind.This, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"thread_local", [fiveed.syntax.kind.Kind.ThreadLocal, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"true", [fiveed.syntax.kind.Kind.LiteralTrue, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"try", [fiveed.syntax.kind.Kind.Try, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"typedef", [fiveed.syntax.kind.Kind.Typedef, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"typeid", [fiveed.syntax.kind.Kind.TypeID, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"typename", [fiveed.syntax.kind.Kind.Typename, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"union", [fiveed.syntax.kind.Kind.Union, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"unsigned", [fiveed.syntax.kind.Kind.Unsigned, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"using", [fiveed.syntax.kind.Kind.Using, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"virtual", [fiveed.syntax.kind.Kind.Virtual, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"void", [fiveed.syntax.kind.Kind.Void, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"volatile", [fiveed.syntax.kind.Kind.Volatile, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"while", [fiveed.syntax.kind.Kind.While, fiveed.syntax.kind.Kind.Eof])
+    // Non-keywords stay identifiers.
+    assert same_kinds(b"foo", [fiveed.syntax.kind.Kind.Identifier, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"generic", [fiveed.syntax.kind.Kind.Identifier, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"$", [fiveed.syntax.kind.Kind.Identifier, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"a$b", [fiveed.syntax.kind.Kind.Identifier, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"\xff", [fiveed.syntax.kind.Kind.Identifier, fiveed.syntax.kind.Kind.Eof])
+}
+
+test "directive names map to preprocessor kinds" {
+    assert same_kinds(b"#include", [fiveed.syntax.kind.Kind.PPInclude, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"#version", [fiveed.syntax.kind.Kind.PPVersion, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"#define", [fiveed.syntax.kind.Kind.PPDefine, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"#undef", [fiveed.syntax.kind.Kind.PPUndef, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"#if", [fiveed.syntax.kind.Kind.PPIf, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"#ifdef", [fiveed.syntax.kind.Kind.PPIfDef, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"#ifndef", [fiveed.syntax.kind.Kind.PPIfNDef, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"#else", [fiveed.syntax.kind.Kind.PPElse, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"#elif", [fiveed.syntax.kind.Kind.PPElIf, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"#endif", [fiveed.syntax.kind.Kind.PPEndIf, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"#error", [fiveed.syntax.kind.Kind.PPError, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"#import", [fiveed.syntax.kind.Kind.PPImport, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"#using", [fiveed.syntax.kind.Kind.PPUsing, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"#line", [fiveed.syntax.kind.Kind.PPLine, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"#pragma", [fiveed.syntax.kind.Kind.PPPragma, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"#unknown", [fiveed.syntax.kind.Kind.PPUnknown, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"# define", [fiveed.syntax.kind.Kind.PPDefine, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"#\tinclude", [fiveed.syntax.kind.Kind.PPInclude, fiveed.syntax.kind.Kind.Eof])
+    // A bare # or non-word after it is a lex error; #1 is an unknown directive.
+    assert same_kinds(b"#", [fiveed.syntax.kind.Kind.LexError, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"#1", [fiveed.syntax.kind.Kind.PPUnknown, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"#!", [fiveed.syntax.kind.Kind.LexError, fiveed.syntax.kind.Kind.Not, fiveed.syntax.kind.Kind.Eof])
+}
+
+test "operators and punctuation map to their kinds" {
+    assert same_kinds(b"{", [fiveed.syntax.kind.Kind.BraceOp, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"}", [fiveed.syntax.kind.Kind.BraceCl, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"(", [fiveed.syntax.kind.Kind.ParenOp, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b")", [fiveed.syntax.kind.Kind.ParenCl, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"[", [fiveed.syntax.kind.Kind.BrackOp, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"]", [fiveed.syntax.kind.Kind.BrackCl, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b";", [fiveed.syntax.kind.Kind.Semicolon, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b":", [fiveed.syntax.kind.Kind.Colon, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"...", [fiveed.syntax.kind.Kind.DotDotDot, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"::", [fiveed.syntax.kind.Kind.ColonColon, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"++", [fiveed.syntax.kind.Kind.PlusPlus, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"--", [fiveed.syntax.kind.Kind.MinusMinus, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b".", [fiveed.syntax.kind.Kind.Dot, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"->", [fiveed.syntax.kind.Kind.Arrow, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"+", [fiveed.syntax.kind.Kind.Plus, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"-", [fiveed.syntax.kind.Kind.Minus, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"!", [fiveed.syntax.kind.Kind.Not, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"~", [fiveed.syntax.kind.Kind.Tilde, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"*", [fiveed.syntax.kind.Kind.Star, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"&", [fiveed.syntax.kind.Kind.And, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b".*", [fiveed.syntax.kind.Kind.DotStar, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"->*", [fiveed.syntax.kind.Kind.ArrowStar, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"/", [fiveed.syntax.kind.Kind.Div, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"%", [fiveed.syntax.kind.Kind.Mod, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"<<", [fiveed.syntax.kind.Kind.LeftLeft, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b">>", [fiveed.syntax.kind.Kind.RightRight, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"<=>", [fiveed.syntax.kind.Kind.Compare, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"<", [fiveed.syntax.kind.Kind.Less, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"<=", [fiveed.syntax.kind.Kind.LessEq, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b">", [fiveed.syntax.kind.Kind.Grtr, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b">=", [fiveed.syntax.kind.Kind.GrtrEq, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"==", [fiveed.syntax.kind.Kind.EqEq, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"!=", [fiveed.syntax.kind.Kind.NotEq, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"^", [fiveed.syntax.kind.Kind.Xor, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"|", [fiveed.syntax.kind.Kind.Or, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"&&", [fiveed.syntax.kind.Kind.AndAnd, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"||", [fiveed.syntax.kind.Kind.OrOr, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"?", [fiveed.syntax.kind.Kind.Ternary, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"=", [fiveed.syntax.kind.Kind.Eq, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"+=", [fiveed.syntax.kind.Kind.PlusEq, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"-=", [fiveed.syntax.kind.Kind.MinusEq, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"*=", [fiveed.syntax.kind.Kind.StarEq, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"/=", [fiveed.syntax.kind.Kind.DivEq, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"%=", [fiveed.syntax.kind.Kind.ModEq, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"<<=", [fiveed.syntax.kind.Kind.LeftLeftEq, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b">>=", [fiveed.syntax.kind.Kind.RightRightEq, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b",", [fiveed.syntax.kind.Kind.Comma, fiveed.syntax.kind.Kind.Eof])
+    // `..` is the historical lex error; a single `.` is Dot.
+    assert same_kinds(b"..", [fiveed.syntax.kind.Kind.LexError, fiveed.syntax.kind.Kind.Eof])
+}
+
+test "numeric literals and suffixes" {
+    assert same_kinds(b"0", [fiveed.syntax.kind.Kind.LiteralInteger, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"123", [fiveed.syntax.kind.Kind.LiteralInteger, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"1u", [fiveed.syntax.kind.Kind.LiteralIntegerU, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"1U", [fiveed.syntax.kind.Kind.LiteralIntegerU, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"1l", [fiveed.syntax.kind.Kind.LiteralIntegerL, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"1L", [fiveed.syntax.kind.Kind.LiteralIntegerL, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"1ul", [fiveed.syntax.kind.Kind.LiteralIntegerUL, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"1lu", [fiveed.syntax.kind.Kind.LiteralIntegerUL, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"1LL", [fiveed.syntax.kind.Kind.LiteralIntegerLL, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"1ll", [fiveed.syntax.kind.Kind.LiteralIntegerLL, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"1ULL", [fiveed.syntax.kind.Kind.LiteralIntegerULL, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"1llu", [fiveed.syntax.kind.Kind.LiteralIntegerULL, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"0x1F", [fiveed.syntax.kind.Kind.LiteralIntegerHex, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"0X1f", [fiveed.syntax.kind.Kind.LiteralIntegerHex, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"0x1Fu", [fiveed.syntax.kind.Kind.LiteralIntegerHexU, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"0x1FL", [fiveed.syntax.kind.Kind.LiteralIntegerHexL, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"0x1FUL", [fiveed.syntax.kind.Kind.LiteralIntegerHexUL, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"0x1FLL", [fiveed.syntax.kind.Kind.LiteralIntegerHexLL, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"0x1FULL", [fiveed.syntax.kind.Kind.LiteralIntegerHexULL, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"012", [fiveed.syntax.kind.Kind.LiteralIntegerOct, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"012u", [fiveed.syntax.kind.Kind.LiteralIntegerOctU, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"012L", [fiveed.syntax.kind.Kind.LiteralIntegerOctL, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"012UL", [fiveed.syntax.kind.Kind.LiteralIntegerOctUL, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"012LL", [fiveed.syntax.kind.Kind.LiteralIntegerOctLL, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"012ULL", [fiveed.syntax.kind.Kind.LiteralIntegerOctULL, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"1.0", [fiveed.syntax.kind.Kind.LiteralFloat64, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"1.", [fiveed.syntax.kind.Kind.LiteralFloat64, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b".5", [fiveed.syntax.kind.Kind.LiteralFloat64, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"1e5", [fiveed.syntax.kind.Kind.LiteralFloat64, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"1e+5", [fiveed.syntax.kind.Kind.LiteralFloat64, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"1e-5", [fiveed.syntax.kind.Kind.LiteralFloat64, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"1.5f", [fiveed.syntax.kind.Kind.LiteralFloat32, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"1.5F", [fiveed.syntax.kind.Kind.LiteralFloat32, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"1e5f", [fiveed.syntax.kind.Kind.LiteralFloat32, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"1.5L", [fiveed.syntax.kind.Kind.LiteralFloat64, fiveed.syntax.kind.Kind.Eof])
+    // Invalid hex is a lex error; 08 splits into two integer tokens.
+    assert same_kinds(b"0x", [fiveed.syntax.kind.Kind.LexError, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"0xg", [fiveed.syntax.kind.Kind.LexError, fiveed.syntax.kind.Kind.Identifier, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"08", [fiveed.syntax.kind.Kind.LiteralInteger, fiveed.syntax.kind.Kind.LiteralInteger, fiveed.syntax.kind.Kind.Eof])
+}
+
+test "strings, characters and raw literals" {
+    assert same_kinds(b"\"abc\"", [fiveed.syntax.kind.Kind.LiteralString, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"'c'", [fiveed.syntax.kind.Kind.LiteralCharacter, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"L\"wide\"", [fiveed.syntax.kind.Kind.LiteralStringWide, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"u8\"utf\"", [fiveed.syntax.kind.Kind.LiteralStringUTF8, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"u\"utf\"", [fiveed.syntax.kind.Kind.LiteralStringUTF16, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"U\"utf\"", [fiveed.syntax.kind.Kind.LiteralStringUTF32, fiveed.syntax.kind.Kind.Eof])
+    // Rust only applies prefixes to string quotes; L'c' splits into L and 'c'.
+    assert same_kinds(b"L'c'", [fiveed.syntax.kind.Kind.Identifier, fiveed.syntax.kind.Kind.LiteralCharacter, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"u8'c'", [fiveed.syntax.kind.Kind.Identifier, fiveed.syntax.kind.Kind.LiteralCharacter, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"u'c'", [fiveed.syntax.kind.Kind.Identifier, fiveed.syntax.kind.Kind.LiteralCharacter, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"U'c'", [fiveed.syntax.kind.Kind.Identifier, fiveed.syntax.kind.Kind.LiteralCharacter, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"R\"(raw)\"", [fiveed.syntax.kind.Kind.LiteralStringRaw, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"R\"delim(raw)delim\"", [fiveed.syntax.kind.Kind.LiteralStringRaw, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"LR\"(raw)\"", [fiveed.syntax.kind.Kind.LiteralStringWideRaw, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"u8R\"(raw)\"", [fiveed.syntax.kind.Kind.LiteralStringUTF8Raw, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"uR\"(raw)\"", [fiveed.syntax.kind.Kind.LiteralStringUTF16Raw, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"UR\"(raw)\"", [fiveed.syntax.kind.Kind.LiteralStringUTF32Raw, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"\"unterminated", [fiveed.syntax.kind.Kind.LexError, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"'", [fiveed.syntax.kind.Kind.LexError, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"R\"(raw", [fiveed.syntax.kind.Kind.LexError, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"R\"x(raw)x\"", [fiveed.syntax.kind.Kind.LiteralStringRaw, fiveed.syntax.kind.Kind.Eof])
+    // Escapes inside quotes, and a newline terminates an unfinished literal.
+    assert same_kinds(b"\"a\\\"b\"", [fiveed.syntax.kind.Kind.LiteralString, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"\"a\nb\"", [fiveed.syntax.kind.Kind.LexError, fiveed.syntax.kind.Kind.Whitespace, fiveed.syntax.kind.Kind.Identifier, fiveed.syntax.kind.Kind.LexError, fiveed.syntax.kind.Kind.Eof])
+}
+
+test "whitespace, comments and backslash continuations" {
+    assert same_kinds(b" \t\r\n\x0b\x0c", [fiveed.syntax.kind.Kind.Whitespace, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"// x\n", [fiveed.syntax.kind.Kind.LineComment, fiveed.syntax.kind.Kind.Whitespace, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"// no newline", [fiveed.syntax.kind.Kind.LineComment, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"/* x */", [fiveed.syntax.kind.Kind.BlockComment, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"/* x", [fiveed.syntax.kind.Kind.BlockComment, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"/**/", [fiveed.syntax.kind.Kind.BlockComment, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"/**", [fiveed.syntax.kind.Kind.BlockComment, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"/* *", [fiveed.syntax.kind.Kind.BlockComment, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"\\\n", [fiveed.syntax.kind.Kind.Backslash, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"\\\r\n", [fiveed.syntax.kind.Kind.Backslash, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"\\", [fiveed.syntax.kind.Kind.Backslash, fiveed.syntax.kind.Kind.Eof])
+    // A line comment ending in a backslash at EOF finishes the lexer without
+    // emitting the comment token (lib.rs `finished`).
+    assert kinds_of(b"// \\").len() == 0u64
+    assert kinds_of(b"// \\\r").len() == 0u64
+    assert same_kinds(b"x // \\", [fiveed.syntax.kind.Kind.Identifier, fiveed.syntax.kind.Kind.Whitespace])
+}
+
+test "unexpected bytes become lex errors" {
+    assert same_kinds(b"@", [fiveed.syntax.kind.Kind.LexError, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"`", [fiveed.syntax.kind.Kind.LexError, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"\x00", [fiveed.syntax.kind.Kind.LexError, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"\x01", [fiveed.syntax.kind.Kind.LexError, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"\x7f", [fiveed.syntax.kind.Kind.LexError, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"@ $ ` ?", [fiveed.syntax.kind.Kind.LexError, fiveed.syntax.kind.Kind.Whitespace, fiveed.syntax.kind.Kind.Identifier, fiveed.syntax.kind.Kind.Whitespace, fiveed.syntax.kind.Kind.LexError, fiveed.syntax.kind.Kind.Whitespace, fiveed.syntax.kind.Kind.Ternary, fiveed.syntax.kind.Kind.Eof])
+}
+
+test "token accessors and byte ranges" {
+    let toks = tokens_of(b"int a;")
+    assert toks.len() == 5u64
+    assert Token.at(toks[0]) == 0u64
+    assert Token.end(toks[0]) == 3u64
+    assert Token.kind(toks[0]) == fiveed.syntax.kind.Kind.Int
+    assert !Token.preprocessor(toks[0])
+    assert Token.at(toks[1]) == 3u64
+    assert Token.end(toks[1]) == 4u64
+    assert Token.kind(toks[1]) == fiveed.syntax.kind.Kind.Whitespace
+    assert Token.at(toks[2]) == 4u64
+    assert Token.end(toks[2]) == 5u64
+    assert Token.kind(toks[2]) == fiveed.syntax.kind.Kind.Identifier
+    assert Token.at(toks[3]) == 5u64
+    assert Token.end(toks[3]) == 6u64
+    assert Token.kind(toks[3]) == fiveed.syntax.kind.Kind.Semicolon
+    assert Token.at(toks[4]) == 6u64
+    assert Token.end(toks[4]) == 6u64
+    assert Token.kind(toks[4]) == fiveed.syntax.kind.Kind.Eof
+    assert !Token.preprocessor(toks[4])
+}
+
+// ---------------------------------------------------------------------------
+// Preprocessor and include handling
+// ---------------------------------------------------------------------------
+
+test "preprocessor flag is set until a newline ends the directive" {
+    let toks = tokens_of(b"#define A 1\nint b;")
+    assert toks.len() == 11u64
+    assert Token.kind(toks[0]) == fiveed.syntax.kind.Kind.PPDefine
+    assert Token.preprocessor(toks[0])
+    assert Token.kind(toks[1]) == fiveed.syntax.kind.Kind.Whitespace
+    assert Token.preprocessor(toks[1])
+    assert Token.kind(toks[2]) == fiveed.syntax.kind.Kind.Identifier
+    assert Token.preprocessor(toks[2])
+    assert Token.kind(toks[3]) == fiveed.syntax.kind.Kind.Whitespace
+    assert Token.preprocessor(toks[3])
+    assert Token.kind(toks[4]) == fiveed.syntax.kind.Kind.LiteralInteger
+    assert Token.preprocessor(toks[4])
+    // The newline whitespace token has already reset pp.
+    assert Token.kind(toks[5]) == fiveed.syntax.kind.Kind.Whitespace
+    assert !Token.preprocessor(toks[5])
+    assert Token.kind(toks[6]) == fiveed.syntax.kind.Kind.Int
+    assert !Token.preprocessor(toks[6])
+    assert Token.kind(toks[10]) == fiveed.syntax.kind.Kind.Eof
+    assert !Token.preprocessor(toks[10])
+}
+
+test "defined and ## inside directives" {
+    let toks = tokens_of(b"#if defined(X)\n")
+    assert Token.kind(toks[0]) == fiveed.syntax.kind.Kind.PPIf
+    assert Token.kind(toks[2]) == fiveed.syntax.kind.Kind.PPDefined
+    assert Token.preprocessor(toks[2])
+    assert Token.kind(toks[3]) == fiveed.syntax.kind.Kind.ParenOp
+    assert Token.kind(toks[4]) == fiveed.syntax.kind.Kind.Identifier
+    assert Token.kind(toks[5]) == fiveed.syntax.kind.Kind.ParenCl
+    assert Token.kind(toks[6]) == fiveed.syntax.kind.Kind.Whitespace
+    assert !Token.preprocessor(toks[6])
+    // `defined` outside a directive is an ordinary identifier.
+    assert same_kinds(b"defined", [fiveed.syntax.kind.Kind.Identifier, fiveed.syntax.kind.Kind.Eof])
+    // `#` in a directive is stringify, `##` is concat.
+    assert same_kinds(b"#define A # b", [fiveed.syntax.kind.Kind.PPDefine, fiveed.syntax.kind.Kind.Whitespace, fiveed.syntax.kind.Kind.Identifier, fiveed.syntax.kind.Kind.Whitespace, fiveed.syntax.kind.Kind.PPStringify, fiveed.syntax.kind.Kind.Whitespace, fiveed.syntax.kind.Kind.Identifier, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"#define A a ## b", [fiveed.syntax.kind.Kind.PPDefine, fiveed.syntax.kind.Kind.Whitespace, fiveed.syntax.kind.Kind.Identifier, fiveed.syntax.kind.Kind.Whitespace, fiveed.syntax.kind.Kind.Identifier, fiveed.syntax.kind.Kind.Whitespace, fiveed.syntax.kind.Kind.PPConcat, fiveed.syntax.kind.Kind.Whitespace, fiveed.syntax.kind.Kind.Identifier, fiveed.syntax.kind.Kind.Eof])
+}
+
+test "include lines and #error payloads" {
+    assert same_kinds(b"#include <a.h>", [fiveed.syntax.kind.Kind.PPInclude, fiveed.syntax.kind.Kind.Whitespace, fiveed.syntax.kind.Kind.PPIncludeFile, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"#include \"a.h\"", [fiveed.syntax.kind.Kind.PPInclude, fiveed.syntax.kind.Kind.Whitespace, fiveed.syntax.kind.Kind.PPIncludeFile, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"#include <", [fiveed.syntax.kind.Kind.PPInclude, fiveed.syntax.kind.Kind.Whitespace, fiveed.syntax.kind.Kind.LexError, fiveed.syntax.kind.Kind.Eof])
+    assert same_kinds(b"#include \"", [fiveed.syntax.kind.Kind.PPInclude, fiveed.syntax.kind.Kind.Whitespace, fiveed.syntax.kind.Kind.LexError, fiveed.syntax.kind.Kind.Eof])
+    // The include state persists across whitespace on the same line.
+    assert same_kinds(b"#include <a.h> <b.h>", [fiveed.syntax.kind.Kind.PPInclude, fiveed.syntax.kind.Kind.Whitespace, fiveed.syntax.kind.Kind.PPIncludeFile, fiveed.syntax.kind.Kind.Whitespace, fiveed.syntax.kind.Kind.PPIncludeFile, fiveed.syntax.kind.Kind.Eof])
+    // A newline clears include state.
+    assert same_kinds(b"#include <a.h>\n<", [fiveed.syntax.kind.Kind.PPInclude, fiveed.syntax.kind.Kind.Whitespace, fiveed.syntax.kind.Kind.PPIncludeFile, fiveed.syntax.kind.Kind.Whitespace, fiveed.syntax.kind.Kind.Less, fiveed.syntax.kind.Kind.Eof])
+
+    let err = tokens_of(b"#error x\n")
+    assert Token.kind(err[0]) == fiveed.syntax.kind.Kind.PPError
+    assert Token.preprocessor(err[0])
+    assert Token.kind(err[1]) == fiveed.syntax.kind.Kind.PPErrorMessage
+    assert Token.preprocessor(err[1])
+    assert Token.at(err[1]) == 6u64
+    assert Token.end(err[1]) == 8u64
+    assert Token.kind(err[2]) == fiveed.syntax.kind.Kind.Whitespace
+    assert !Token.preprocessor(err[2])
+
+    let err_eof = tokens_of(b"#error")
+    assert Token.kind(err_eof[0]) == fiveed.syntax.kind.Kind.PPError
+    assert Token.kind(err_eof[1]) == fiveed.syntax.kind.Kind.Eof
+    assert Token.preprocessor(err_eof[1])
+
+    // A backslash-newline does not end the directive.
+    let cont = tokens_of(b"#define A \\\n 1\nint b;")
+    assert Token.kind(cont[0]) == fiveed.syntax.kind.Kind.PPDefine
+    assert Token.preprocessor(cont[0])
+    // cont[1] whitespace, cont[2] A, cont[3] whitespace, cont[4] Backslash,
+    // cont[5] whitespace, cont[6] 1, cont[7] newline whitespace.
+    assert Token.kind(cont[4]) == fiveed.syntax.kind.Kind.Backslash
+    assert Token.preprocessor(cont[4])
+    assert Token.kind(cont[6]) == fiveed.syntax.kind.Kind.LiteralInteger
+    assert Token.preprocessor(cont[6])
+    assert Token.kind(cont[7]) == fiveed.syntax.kind.Kind.Whitespace
+    assert !Token.preprocessor(cont[7])
+    assert Token.kind(cont[8]) == fiveed.syntax.kind.Kind.Int
+}
+
+// ---------------------------------------------------------------------------
+// saw_end, limits and construction
+// ---------------------------------------------------------------------------
+
+test "saw_end reports lookahead at the end of the source" {
+    // Before the first pull nothing has been peeked.
+    let l = Lexer.new(b"")
+    assert !Lexer.saw_end(l)
+    assert Lexer.next(mut l) is .Some(_)
+    assert Lexer.saw_end(l)
+    assert Lexer.next(mut l) is .None
+
+    // A self-delimiting token clears peeked.
+    let paren = Lexer.new(b"(")
+    let t = Lexer.next(mut paren)
+    assert t is .Some(_)
+    assert !Lexer.saw_end(paren)
+    let eof = Lexer.next(mut paren)
+    assert eof is .Some(_)
+    assert Lexer.saw_end(paren)
+
+    // A word/number/whitespace token that needed lookahead ends a chunk.
+    let word = Lexer.new(b"a")
+    assert Lexer.next(mut word) is .Some(_)
+    assert Lexer.saw_end(word)
+
+    let space = Lexer.new(b" ")
+    assert Lexer.next(mut space) is .Some(_)
+    assert Lexer.saw_end(space)
+
+    let num = Lexer.new(b"1")
+    assert Lexer.next(mut num) is .Some(_)
+    assert Lexer.saw_end(num)
+
+    let float = Lexer.new(b"1.5")
+    assert Lexer.next(mut float) is .Some(_)
+    assert Lexer.saw_end(float)
+
+    let float_f = Lexer.new(b"1.5f")
+    assert Lexer.next(mut float_f) is .Some(_)
+    assert !Lexer.saw_end(float_f)
+
+    let ull = Lexer.new(b"1ULL")
+    assert Lexer.next(mut ull) is .Some(_)
+    assert !Lexer.saw_end(ull)
+
+    let str = Lexer.new(b"\"x\"")
+    assert Lexer.next(mut str) is .Some(_)
+    assert !Lexer.saw_end(str)
+
+    let comment = Lexer.new(b"// x")
+    assert Lexer.next(mut comment) is .Some(_)
+    assert Lexer.saw_end(comment)
+
+    let closed = Lexer.new(b"/* x */")
+    assert Lexer.next(mut closed) is .Some(_)
+    assert !Lexer.saw_end(closed)
+
+    let open = Lexer.new(b"/* x")
+    assert Lexer.next(mut open) is .Some(_)
+    assert Lexer.saw_end(open)
+}
+
+test "lexer honors an explicit token budget" {
+    let src = repeat_bytes(b"a;", 100u64)
+    let limited = Lexer.with_limit(src, 10u64)
+    let tokens = Vec.new<Token>()
+    while true {
+        match Lexer.next(mut limited) {
+            .Some(t) => tokens.push(t),
+            .None => break,
+        }
+    }
+    assert tokens.len() == 10u64
+    let all = tokens_of(src)
+    assert all.len() > 10u64
+    assert all.len() == 201u64
+
+    let zero = Lexer.with_limit(b"a", 0u64)
+    assert Lexer.next(mut zero) is .None
+
+    let one = Lexer.with_limit(b"a", 1u64)
+    assert Lexer.next(mut one) is .Some(_)
+    assert Lexer.next(mut one) is .None
+
+    let two = Lexer.with_limit(b"a", 2u64)
+    assert Lexer.next(mut two) is .Some(_)
+    let last = Lexer.next(mut two)
+    assert last is .Some(_)
+    match last {
+        .Some(t) => assert Token.kind(t) == fiveed.syntax.kind.Kind.Eof,
+        .None => assert false,
+    }
+    assert Lexer.next(mut two) is .None
+}
+
 test "lexer constants and constructors are available" {
     assert MAX_TOKENS == 4_000_000u64
     let l = Lexer.new(b"int a;")
@@ -7,5 +504,707 @@ test "lexer constants and constructors are available" {
     let limited = Lexer.with_limit(b"int a;", 2u64)
     assert !Lexer.saw_end(limited)
     let t: Option<Token> = Lexer.next(mut l)
-    assert t is .None
+    assert t is .Some(_)
+    // Default limit and explicit MAX_TOKENS behave the same on small input.
+    let a = kinds_of(b"int a;")
+    let b = Vec.new<fiveed.syntax.kind.Kind>()
+    let src = b"int a;"
+    let explicit = Lexer.with_limit(src, MAX_TOKENS)
+    while true {
+        match Lexer.next(mut explicit) {
+            .Some(tok) => b.push(Token.kind(tok)),
+            .None => break,
+        }
+    }
+    assert a.len() == b.len()
+    let i = 0u64
+    while i < a.len() {
+        assert a[i] == b[i]
+        i += 1u64
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Helpers for fuzz/golden tests
+// ---------------------------------------------------------------------------
+
+priv fn repeat_bytes(pat: [u8], n: u64) -> Vec<u8> {
+    let v = Vec.with_capacity<u8>(pat.len() * n)
+    let i = 0u64
+    while i < n {
+        v.push_bytes(pat)
+        i += 1u64
+    }
+    v
+}
+
+// ---------------------------------------------------------------------------
+// fuzz.rs lexer cases
+// ---------------------------------------------------------------------------
+
+priv struct FRng {
+    s: u64,
+}
+
+priv fn FRng.next(mut r: FRng) -> u32 {
+    let x0 = r.s
+    let x1 = x0 ^ (x0 << 13u64)
+    let x2 = x1 ^ (x1 >> 7u64)
+    let x3 = x2 ^ (x2 << 17u64)
+    r.s = x3
+    (x3 >> 16u64).to_u32()
+}
+
+priv fn FRng.below(mut r: FRng, n: u32) -> u32 {
+    let m = if n == 0u32 { 1u32 } else { n }
+    r.next() % m
+}
+
+priv fn push_fuzz_piece(mut out: Vec<u8>, i: u64) {
+    match i {
+        0u64 => out.push_bytes(b"int"),
+        1u64 => out.push_bytes(b"x"),
+        2u64 => out.push_bytes(b"("),
+        3u64 => out.push_bytes(b")"),
+        4u64 => out.push_bytes(b"{"),
+        5u64 => out.push_bytes(b"}"),
+        6u64 => out.push_bytes(b"["),
+        7u64 => out.push_bytes(b"]"),
+        8u64 => out.push_bytes(b";"),
+        9u64 => out.push_bytes(b"\""),
+        10u64 => out.push_bytes(b"'"),
+        11u64 => out.push_bytes(b"\\"),
+        12u64 => out.push_bytes(b"/*"),
+        13u64 => out.push_bytes(b"*/"),
+        14u64 => out.push_bytes(b"//"),
+        15u64 => out.push_bytes(b"\n"),
+        16u64 => out.push_bytes(b"#define"),
+        17u64 => out.push_bytes(b"#include"),
+        18u64 => out.push_bytes(b"<stdio.h>"),
+        19u64 => out.push_bytes(b"R\"delim(raw)delim\""),
+        20u64 => out.push_bytes(b"L\"wide\""),
+        21u64 => out.push_bytes(b"u8\"utf\""),
+        22u64 => out.push_bytes(b"U'c'"),
+        23u64 => out.push_bytes(b"0x"),
+        24u64 => out.push_bytes(b"0b"),
+        25u64 => out.push_bytes(b"123"),
+        26u64 => out.push_bytes(b"1.2e-3f"),
+        27u64 => out.push_bytes(b"\\\n"),
+        28u64 => out.push_bytes(b"\0"),
+        29u64 => out.push_bytes(b"\xff"),
+        30u64 => out.push_bytes(b"\xc3\xa9"),
+        31u64 => out.push_bytes(b" "),
+        32u64 => out.push_bytes(b"\t"),
+        33u64 => out.push_bytes(b"'unterminated"),
+        34u64 => out.push_bytes(b"\"unterminated"),
+        35u64 => out.push_bytes(b"/*unterminated"),
+        36u64 => out.push_bytes(b"R\"x("),
+        _ => out.push_bytes(b"$"),
+    }
+}
+
+priv fn fuzz_source(mut r: FRng, len: u64) -> Vec<u8> {
+    let out = Vec.new<u8>()
+    let i = 0u64
+    while i < len {
+        if r.below(5u32) == 0u32 {
+            out.push_byte((r.next() & 255u32).to_u8())
+        } else {
+            let idx = r.below(38u32).to_u64()
+            push_fuzz_piece(mut out, idx)
+        }
+        i += 1u64
+    }
+    out
+}
+
+priv fn exercise_lex(src: [u8]) {
+    let l = Lexer.new(src)
+    let last = 0u64
+    while true {
+        match Lexer.next(mut l) {
+            .Some(t) => {
+                let at = Token.at(t)
+                let end = Token.end(t)
+                assert at <= end
+                assert end <= src.len()
+                assert at >= last
+                last = end
+                let _ = fiveed.syntax.kind.Kind.category(Token.kind(t))
+            }
+            .None => break,
+        }
+    }
+}
+
+test "seeded random sources never panic" {
+    let seed = 1u64
+    while seed <= 48u64 {
+        let r = FRng { s: seed.wrapping_mul(0x9e37_79b9_7f4a_7c15u64) }
+        let src = fuzz_source(mut r, 80u64)
+        exercise_lex(src)
+        seed += 1u64
+    }
+}
+
+test "pathological sources are linear and bounded" {
+    let cases = Vec.new<Vec<u8>>()
+    cases.push(repeat_byte(40u8, 100_000u64))
+    cases.push(repeat_byte(123u8, 100_000u64))
+    cases.push(repeat_bytes(b"/*", 50_000u64))
+    cases.push(repeat_bytes(b"\"", 100_000u64))
+    cases.push(repeat_byte(0xffu8, 100_000u64))
+    cases.push(repeat_bytes(b"#include <", 10_000u64))
+    cases.push(repeat_bytes(b"R\"", 50_000u64))
+    let ints = repeat_bytes(b"int ", 20_000u64)
+    ints.push_byte(59u8)
+    cases.push(ints)
+    for src in cases {
+        exercise_lex(src)
+    }
+}
+
+priv fn repeat_byte(b: u8, n: u64) -> Vec<u8> {
+    let v = Vec.with_capacity<u8>(n)
+    let i = 0u64
+    while i < n {
+        v.push_byte(b)
+        i += 1u64
+    }
+    v
+}
+
+test "unclosed and giant tokens stay in bounds" {
+    let src = b"\"unterminated string with \\ escape and \0 nul and \xff bytes; // comment"
+    let tokens = tokens_of(src)
+    assert tokens.len() == 2u64
+    for t in tokens {
+        assert Token.end(t) <= src.len()
+        let _ = fiveed.syntax.kind.Kind.category(Token.kind(t))
+    }
+    assert Token.kind(tokens[0]) == fiveed.syntax.kind.Kind.LexError
+    assert Token.end(tokens[0]) == src.len()
+    assert Token.kind(tokens[1]) == fiveed.syntax.kind.Kind.Eof
+}
+
+// ---------------------------------------------------------------------------
+// golden.rs: frozen 5ed token digests
+// ---------------------------------------------------------------------------
+
+priv const BASIS: u64 = 0xcbf29ce484222325u64
+
+@overflow(wrap)
+priv fn wrap_add(a: u64, b: u64) -> u64 {
+    a + b
+}
+@overflow(wrap)
+priv fn wrap_mul(a: u64, b: u64) -> u64 {
+    a * b
+}
+
+priv fn feed(mut h: u64, bytes: [u8]) -> u64 {
+    let i = 0u64
+    while i < bytes.len() {
+        h = wrap_mul(h ^ bytes[i].to_u64(), 0x100000001b3u64)
+        i += 1u64
+    }
+    h
+}
+
+priv fn feed_u64(mut h: u64, n: u64) -> u64 {
+    let i = 0u64
+    while i < 8u64 {
+        let b = ((n >> (i * 8u64)) & 255u64).to_u8()
+        h = wrap_mul(h ^ b.to_u64(), 0x100000001b3u64)
+        i += 1u64
+    }
+    h
+}
+
+priv fn category_index(c: fiveed.syntax.kind.Category) -> u64 {
+    match c {
+        .Eof => 0u64,
+        .Whitespace => 1u64,
+        .LexError => 2u64,
+        .Comment => 3u64,
+        .Keyword => 4u64,
+        .Preprocessor => 5u64,
+        .Identifier => 6u64,
+        .Operator => 7u64,
+        .LiteralInteger => 8u64,
+        .LiteralFloat => 9u64,
+        .LiteralString => 10u64,
+        .ScopeOpen => 11u64,
+        .ScopeClose => 12u64,
+        .ParentheticalOpen => 13u64,
+        .ParentheticalClose => 14u64,
+        .StatementClose => 15u64,
+    }
+}
+
+priv fn push_soup_fragment(mut out: Vec<u8>, i: u64) {
+    match i {
+        0u64 => out.push_bytes(b" "),
+        1u64 => out.push_bytes(b"  "),
+        2u64 => out.push_bytes(b"\t"),
+        3u64 => out.push_bytes(b"\n"),
+        4u64 => out.push_bytes(b"\r\n"),
+        5u64 => out.push_bytes(b"\r"),
+        6u64 => out.push_bytes(b"\x0b"),
+        7u64 => out.push_bytes(b"\x0c"),
+        8u64 => out.push_bytes(b"\\"),
+        9u64 => out.push_bytes(b"\\\n"),
+        10u64 => out.push_bytes(b"\\\r\n"),
+        11u64 => out.push_bytes(b"\\\r"),
+        12u64 => out.push_bytes(b"a"),
+        13u64 => out.push_bytes(b"x"),
+        14u64 => out.push_bytes(b"_"),
+        15u64 => out.push_bytes(b"$"),
+        16u64 => out.push_bytes(b"id"),
+        17u64 => out.push_bytes(b"L"),
+        18u64 => out.push_bytes(b"R"),
+        19u64 => out.push_bytes(b"U"),
+        20u64 => out.push_bytes(b"u"),
+        21u64 => out.push_bytes(b"u8"),
+        22u64 => out.push_bytes(b"LR"),
+        23u64 => out.push_bytes(b"uR"),
+        24u64 => out.push_bytes(b"UR"),
+        25u64 => out.push_bytes(b"u8R"),
+        26u64 => out.push_bytes(b"Lx"),
+        27u64 => out.push_bytes(b"int"),
+        28u64 => out.push_bytes(b"if"),
+        29u64 => out.push_bytes(b"else"),
+        30u64 => out.push_bytes(b"return"),
+        31u64 => out.push_bytes(b"static_assert"),
+        32u64 => out.push_bytes(b"thread_local"),
+        33u64 => out.push_bytes(b"true"),
+        34u64 => out.push_bytes(b"false"),
+        35u64 => out.push_bytes(b"defined"),
+        36u64 => out.push_bytes(b"nullptr"),
+        37u64 => out.push_bytes(b"sizeof"),
+        38u64 => out.push_bytes(b"alignas"),
+        39u64 => out.push_bytes(b"typeid"),
+        40u64 => out.push_bytes(b"decltype"),
+        41u64 => out.push_bytes(b"operator"),
+        42u64 => out.push_bytes(b"delete"),
+        43u64 => out.push_bytes(b"0"),
+        44u64 => out.push_bytes(b"1"),
+        45u64 => out.push_bytes(b"9"),
+        46u64 => out.push_bytes(b"00"),
+        47u64 => out.push_bytes(b"07"),
+        48u64 => out.push_bytes(b"08"),
+        49u64 => out.push_bytes(b"0x"),
+        50u64 => out.push_bytes(b"0X"),
+        51u64 => out.push_bytes(b"0x1F"),
+        52u64 => out.push_bytes(b"0xg"),
+        53u64 => out.push_bytes(b"012"),
+        54u64 => out.push_bytes(b"123"),
+        55u64 => out.push_bytes(b"1'0"),
+        56u64 => out.push_bytes(b"u"),
+        57u64 => out.push_bytes(b"U"),
+        58u64 => out.push_bytes(b"l"),
+        59u64 => out.push_bytes(b"L"),
+        60u64 => out.push_bytes(b"ul"),
+        61u64 => out.push_bytes(b"LL"),
+        62u64 => out.push_bytes(b"llu"),
+        63u64 => out.push_bytes(b"ULL"),
+        64u64 => out.push_bytes(b"uLL"),
+        65u64 => out.push_bytes(b"Lu"),
+        66u64 => out.push_bytes(b"lU"),
+        67u64 => out.push_bytes(b"."),
+        68u64 => out.push_bytes(b".."),
+        69u64 => out.push_bytes(b"..."),
+        70u64 => out.push_bytes(b".5"),
+        71u64 => out.push_bytes(b"1."),
+        72u64 => out.push_bytes(b"1.5"),
+        73u64 => out.push_bytes(b"e"),
+        74u64 => out.push_bytes(b"E"),
+        75u64 => out.push_bytes(b"e+"),
+        76u64 => out.push_bytes(b"e-"),
+        77u64 => out.push_bytes(b"1e5"),
+        78u64 => out.push_bytes(b"f"),
+        79u64 => out.push_bytes(b"F"),
+        80u64 => out.push_bytes(b"\""),
+        81u64 => out.push_bytes(b"'"),
+        82u64 => out.push_bytes(b"\"abc\""),
+        83u64 => out.push_bytes(b"'c'"),
+        84u64 => out.push_bytes(b"\\\""),
+        85u64 => out.push_bytes(b"\\'"),
+        86u64 => out.push_bytes(b"\\\\"),
+        87u64 => out.push_bytes(b"\\x41"),
+        88u64 => out.push_bytes(b"\\101"),
+        89u64 => out.push_bytes(b"\\u00e9"),
+        90u64 => out.push_bytes(b"\\U0001F600"),
+        91u64 => out.push_bytes(b"R\"("),
+        92u64 => out.push_bytes(b")\""),
+        93u64 => out.push_bytes(b"R\"d("),
+        94u64 => out.push_bytes(b")d\""),
+        95u64 => out.push_bytes(b")d"),
+        96u64 => out.push_bytes(b"("),
+        97u64 => out.push_bytes(b")"),
+        98u64 => out.push_bytes(b"d"),
+        99u64 => out.push_bytes(b"R\""),
+        100u64 => out.push_bytes(b"\"("),
+        101u64 => out.push_bytes(b"/*"),
+        102u64 => out.push_bytes(b"*/"),
+        103u64 => out.push_bytes(b"*"),
+        104u64 => out.push_bytes(b"/"),
+        105u64 => out.push_bytes(b"//"),
+        106u64 => out.push_bytes(b"/**/"),
+        107u64 => out.push_bytes(b"#"),
+        108u64 => out.push_bytes(b"##"),
+        109u64 => out.push_bytes(b"#include"),
+        110u64 => out.push_bytes(b"#include <a.h>"),
+        111u64 => out.push_bytes(b"#include \"a.h\""),
+        112u64 => out.push_bytes(b"<"),
+        113u64 => out.push_bytes(b">"),
+        114u64 => out.push_bytes(b"#define"),
+        115u64 => out.push_bytes(b"#if"),
+        116u64 => out.push_bytes(b"#error"),
+        117u64 => out.push_bytes(b"#pragma"),
+        118u64 => out.push_bytes(b"#elif"),
+        119u64 => out.push_bytes(b"#endif"),
+        120u64 => out.push_bytes(b"#ifdef"),
+        121u64 => out.push_bytes(b"#undef"),
+        122u64 => out.push_bytes(b"#line"),
+        123u64 => out.push_bytes(b"#import"),
+        124u64 => out.push_bytes(b"#using"),
+        125u64 => out.push_bytes(b"#version"),
+        126u64 => out.push_bytes(b"#unknown"),
+        127u64 => out.push_bytes(b"# define"),
+        128u64 => out.push_bytes(b"#\tinclude"),
+        129u64 => out.push_bytes(b"#1"),
+        130u64 => out.push_bytes(b"{"),
+        131u64 => out.push_bytes(b"}"),
+        132u64 => out.push_bytes(b"["),
+        133u64 => out.push_bytes(b"]"),
+        134u64 => out.push_bytes(b";"),
+        135u64 => out.push_bytes(b":"),
+        136u64 => out.push_bytes(b"::"),
+        137u64 => out.push_bytes(b","),
+        138u64 => out.push_bytes(b"?"),
+        139u64 => out.push_bytes(b"~"),
+        140u64 => out.push_bytes(b"!"),
+        141u64 => out.push_bytes(b"!="),
+        142u64 => out.push_bytes(b"="),
+        143u64 => out.push_bytes(b"=="),
+        144u64 => out.push_bytes(b"+"),
+        145u64 => out.push_bytes(b"++"),
+        146u64 => out.push_bytes(b"+="),
+        147u64 => out.push_bytes(b"-"),
+        148u64 => out.push_bytes(b"--"),
+        149u64 => out.push_bytes(b"-="),
+        150u64 => out.push_bytes(b"->"),
+        151u64 => out.push_bytes(b"->*"),
+        152u64 => out.push_bytes(b".*"),
+        153u64 => out.push_bytes(b"&"),
+        154u64 => out.push_bytes(b"&&"),
+        155u64 => out.push_bytes(b"|"),
+        156u64 => out.push_bytes(b"||"),
+        157u64 => out.push_bytes(b"^"),
+        158u64 => out.push_bytes(b"%"),
+        159u64 => out.push_bytes(b"%="),
+        160u64 => out.push_bytes(b"*="),
+        161u64 => out.push_bytes(b"/="),
+        162u64 => out.push_bytes(b"<<"),
+        163u64 => out.push_bytes(b">>"),
+        164u64 => out.push_bytes(b"<="),
+        165u64 => out.push_bytes(b">="),
+        166u64 => out.push_bytes(b"<=>"),
+        167u64 => out.push_bytes(b"<<="),
+        168u64 => out.push_bytes(b">>="),
+        169u64 => out.push_bytes(b"@"),
+        170u64 => out.push_bytes(b"`"),
+        171u64 => out.push_bytes(b"\x7f"),
+        172u64 => out.push_bytes(b"\x01"),
+        173u64 => out.push_bytes(b"\x00"),
+        174u64 => out.push_bytes(b"\xc3\xa9"),
+        175u64 => out.push_bytes(b"\xe2\x82\xac"),
+        _ => out.push_bytes(b"\xff"),
+    }
+}
+
+priv fn push_edge_input(mut out: Vec<u8>, i: u64) {
+    match i {
+        0u64 => out.push_bytes(b""),
+        1u64 => out.push_bytes(b" "),
+        2u64 => out.push_bytes(b"\n"),
+        3u64 => out.push_bytes(b"\r\n\r\n"),
+        4u64 => out.push_bytes(b"x"),
+        5u64 => out.push_bytes(b"/*"),
+        6u64 => out.push_bytes(b"/* unterminated"),
+        7u64 => out.push_bytes(b"// no newline"),
+        8u64 => out.push_bytes(b"\"unterminated"),
+        9u64 => out.push_bytes(b"'"),
+        10u64 => out.push_bytes(b"'\\"),
+        11u64 => out.push_bytes(b"\"\\"),
+        12u64 => out.push_bytes(b"R\"(raw"),
+        13u64 => out.push_bytes(b"R\"x(raw)x\" tail"),
+        14u64 => out.push_bytes(b"0x"),
+        15u64 => out.push_bytes(b"1e"),
+        16u64 => out.push_bytes(b"1e+"),
+        17u64 => out.push_bytes(b".5"),
+        18u64 => out.push_bytes(b"#"),
+        19u64 => out.push_bytes(b"#define"),
+        20u64 => out.push_bytes(b"#define A \\\n  1 \\\n  2\nint b;"),
+        21u64 => out.push_bytes(b"\\"),
+        22u64 => out.push_bytes(b"\t\t  \t"),
+        23u64 => out.push_bytes(b"@ $ ` ?"),
+        24u64 => out.push_bytes(b"(((((((((("),
+        25u64 => out.push_bytes(b"}}}}}}}}"),
+        26u64 => out.push_bytes(b"<<=>>= ->* .* ::"),
+        27u64 => out.push_bytes(b"// \\"),
+        28u64 => out.push_bytes(b"// \\\r"),
+        29u64 => out.push_bytes(b"// \\\r\r"),
+        30u64 => out.push_bytes(b"x // \\"),
+        31u64 => out.push_bytes(b"#error"),
+        32u64 => out.push_bytes(b"#error x"),
+        33u64 => out.push_bytes(b"#include"),
+        34u64 => out.push_bytes(b"#include <"),
+        35u64 => out.push_bytes(b"#include \""),
+        36u64 => out.push_bytes(b"R\""),
+        37u64 => out.push_bytes(b"R\"("),
+        38u64 => out.push_bytes(b"R\"()"),
+        39u64 => out.push_bytes(b"R\")"),
+        40u64 => out.push_bytes(b"u8"),
+        41u64 => out.push_bytes(b"u8R\"("),
+        42u64 => out.push_bytes(b".."),
+        43u64 => out.push_bytes(b"'a' \"b\""),
+        44u64 => out.push_bytes(b"0x1 1u"),
+        45u64 => out.push_bytes(b"L1 \"x\""),
+        46u64 => out.push_bytes(b"#if defined"),
+        47u64 => out.push_bytes(b"/**"),
+        48u64 => out.push_bytes(b"/* *"),
+        _ => out.push_bytes(b"#include <a.h> <b.h>"),
+    }
+}
+
+priv struct GRng {
+    s: u64,
+}
+
+priv fn GRng.next(mut r: GRng) -> u64 {
+    r.s = wrap_add(r.s, 0x9e3779b97f4a7c15u64)
+    let z0 = r.s
+    let z1 = wrap_mul(z0 ^ (z0 >> 30u64), 0xbf58476d1ce4e5b9u64)
+    let z2 = wrap_mul(z1 ^ (z1 >> 27u64), 0x94d049bb133111ebu64)
+    z2 ^ (z2 >> 31u64)
+}
+
+priv fn GRng.pick(mut r: GRng, n: u64) -> u64 {
+    r.next() % n
+}
+
+priv fn GRng.chunk(mut r: GRng) -> u64 {
+    let p = r.pick(6u64)
+    if p == 0u64 {
+        1u64
+    } else if p == 1u64 {
+        2u64
+    } else if p == 2u64 {
+        3u64
+    } else if p == 3u64 {
+        1u64 + r.pick(16u64)
+    } else if p == 4u64 {
+        1u64 + r.pick(1000u64)
+    } else {
+        1u64 + r.pick(5u64)
+    }
+}
+
+priv fn splice_vec(v: Vec<u8>, at: u64, remove: u64, insert: [u8]) -> Vec<u8> {
+    let out = Vec.with_capacity<u8>(v.len() - remove + insert.len())
+    out.push_bytes(v[0u64..at])
+    out.push_bytes(insert)
+    out.push_bytes(v[at + remove..v.len()])
+    out
+}
+
+priv fn GRng.text(mut r: GRng, kind: u64, files: [Vec<u8>]) -> Vec<u8> {
+    let text = Vec.new<u8>()
+    if kind == 0u64 {
+        let n = r.pick(64u64)
+        let i = 0u64
+        while i < n {
+            text.push_byte((r.next() & 255u64).to_u8())
+            i += 1u64
+        }
+    } else if kind == 1u64 {
+        let alphabet = b"abxzLRUuel09_$ \t\n\r\x0b\x0c#<>(){}[];,.+-*/%&|^!~=?:\"'\\@`xXeEfF"
+        let n = r.pick(64u64)
+        let i = 0u64
+        while i < n {
+            text.push_byte(alphabet[r.pick(alphabet.len())])
+            i += 1u64
+        }
+    } else if kind == 2u64 {
+        let n = r.pick(24u64)
+        let i = 0u64
+        while i < n {
+            push_soup_fragment(mut text, r.pick(177u64))
+            i += 1u64
+        }
+    } else {
+        let source = files[r.pick(files.len())]
+        let len = r.pick(512u64)
+        let start = r.pick(source.len() + 1u64)
+        let end = min_u64(start + len, source.len())
+        text.push_bytes(source[start..end])
+        if kind == 4u64 {
+            let count = 1u64 + r.pick(8u64)
+            let j = 0u64
+            while j < count {
+                let at = r.pick(text.len() + 1u64)
+                let choice = r.pick(5u64)
+                if choice == 0u64 {
+                    if at < text.len() {
+                        let b = (r.next() & 255u64).to_u8()
+                        std.bytes.set_byte(mut text, at, b)
+                    }
+                } else if choice == 1u64 {
+                    let frag = Vec.new<u8>()
+                    push_soup_fragment(mut frag, r.pick(177u64))
+                    text = splice_vec(text, at, 0u64, frag.view_of())
+                } else if choice == 2u64 {
+                    let end2 = min_u64(at + r.pick(16u64), text.len())
+                    text = splice_vec(text, at, end2 - at, b"")
+                } else if choice == 3u64 {
+                    let part_count = r.pick(32u64)
+                    let i = r.pick(text.len() + 1u64)
+                    let end3 = min_u64(i + part_count, text.len())
+                    let part = Vec.new<u8>()
+                    part.push_bytes(text[i..end3])
+                    text = splice_vec(text, at, 0u64, part.view_of())
+                } else {
+                    text.truncate(at)
+                }
+                j += 1u64
+            }
+        }
+    }
+    text
+}
+
+priv fn min_u64(a: u64, b: u64) -> u64 {
+    if a < b { a } else { b }
+}
+
+priv fn digest(h0: u64, src: [u8], seed: u64) -> u64 {
+    let rng = GRng { s: seed }
+    let tokens = Vec.new<Token>()
+    let results = Vec.new<u8>()
+    let lexer = Lexer.new(src)
+    let left = rng.chunk()
+    while true {
+        match Lexer.next(mut lexer) {
+            .Some(token) => {
+                tokens.push(token)
+                if Token.kind(token) == fiveed.syntax.kind.Kind.Eof {
+                    break
+                }
+                left -= 1u64
+                if left == 0u64 && !Lexer.saw_end(lexer) {
+                    results.push_byte(0u8)
+                    left = rng.chunk()
+                }
+            }
+            .None => break,
+        }
+    }
+    results.push_byte(1u8)
+    let h = h0
+    let round = 0u64
+    while round < 2u64 {
+        h = feed_u64(mut h, tokens.len())
+        for t in tokens {
+            let at = Token.at(t)
+            h = feed_u64(mut h, at)
+            h = feed_u64(mut h, Token.end(t) - at)
+            h = feed_u64(mut h, category_index(fiveed.syntax.kind.Kind.category(Token.kind(t))))
+            let pp = if Token.preprocessor(t) { 1u64 } else { 0u64 }
+            h = feed_u64(mut h, pp)
+            h = feed_u64(mut h, fiveed.syntax.kind.Kind.index(Token.kind(t)).to_u64())
+            h = feed_u64(mut h, 0u64)
+        }
+        round += 1u64
+    }
+    feed(mut h, results)
+}
+
+test "cpp golden corpus and seeded inputs" {
+    provide { std.sys.SystemFs } {
+        let expected = std.sys.Fs.read_text("../src/base/tests/lexer_golden.txt")?
+        let actual: str = ""
+        let files = Vec.new<Vec<u8>>()
+        let names = Vec.new<str>()
+        names.push("base_types.h.txt")
+        names.push("bindings.5ed")
+        names.push("code_index.cpp.txt")
+        names.push("config.5ed")
+        names.push("config.cpp.txt")
+        names.push("linux_5ed.cpp.txt")
+        names.push("project.5ed")
+        names.push("theme-5ed.5ed")
+        names.push("torture.cpp.txt")
+        for name in names {
+            let path: str = "../src/base/tests/lexer_data/"
+            path.push(name)
+            let file = std.sys.Fs.read(path)?
+            let h = BASIS
+            let k = 1u64
+            while k <= 4u64 {
+                h = digest(h, file, k)
+                k += 1u64
+            }
+            let line: str = "file "
+            line.push(name)
+            line.push(" ")
+            std.text.push_hex_u64(mut line, h, 16u64)
+            line.push("\n")
+            actual.push(line)
+            files.push(file)
+        }
+
+        let edge_h = BASIS
+        let ei = 0u64
+        while ei < 50u64 {
+            let src = Vec.new<u8>()
+            push_edge_input(mut src, ei)
+            let k = 1u64
+            while k <= 8u64 {
+                edge_h = digest(edge_h, src, k)
+                k += 1u64
+            }
+            ei += 1u64
+        }
+        edge_h = digest(edge_h, b"int a\0b;", 3u64)
+        let edge_line: str = "edge "
+        std.text.push_hex_u64(mut edge_line, edge_h, 16u64)
+        edge_line.push("\n")
+        actual.push(edge_line)
+
+        let kind = 0u64
+        while kind < 5u64 {
+            let h = BASIS
+            let rng = GRng { s: 1000u64 + kind }
+            let n = 0u64
+            while n < 30000u64 {
+                let input = rng.text(kind, files)
+                let seed = wrap_add(rng.next(), 1u64)
+                h = digest(h, input, seed)
+                n += 1u64
+            }
+            let line: str = "fuzz "
+            std.text.push_u64(mut line, kind)
+            line.push(" ")
+            std.text.push_u64(mut line, 1000u64 + kind)
+            line.push(" 30000 ")
+            std.text.push_hex_u64(mut line, h, 16u64)
+            line.push("\n")
+            actual.push(line)
+            kind += 1u64
+        }
+
+        assert actual == expected
+    }
 }

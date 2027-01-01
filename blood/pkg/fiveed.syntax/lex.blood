@@ -79,8 +79,603 @@ pub fn Lexer.saw_end(l: Lexer) -> bool {
     l.peeked && l.at == l.source.len()
 }
 
+// ---------------------------------------------------------------------------
+// Byte classes and keyword/directive tables (from kind.rs)
+// ---------------------------------------------------------------------------
+
+priv fn is_digit(c: u8) -> bool {
+    c >= 48u8 && c <= 57u8
+}
+
+priv fn is_octal(c: u8) -> bool {
+    c >= 48u8 && c <= 55u8
+}
+
+priv fn is_hex(c: u8) -> bool {
+    is_digit(c) || (c >= 65u8 && c <= 70u8) || (c >= 97u8 && c <= 102u8)
+}
+
+priv fn is_alpha(c: u8) -> bool {
+    (c >= 65u8 && c <= 90u8) || (c >= 97u8 && c <= 122u8)
+}
+
+priv fn is_word(c: u8) -> bool {
+    is_alpha(c) || is_digit(c) || c == 95u8
+}
+
+// Rust's `u8::is_ascii_whitespace()` plus the vertical tab 0x0b.
+priv fn is_space(c: u8) -> bool {
+    c == 32u8 || c == 9u8 || c == 10u8 || c == 13u8 || c == 11u8 || c == 12u8
+}
+
+priv fn keywords(word: [u8]) -> fiveed.syntax.kind.Kind {
+    let n = word.len()
+    if n == 2u64 {
+        if std.bytes.eq(word, b"do") { return fiveed.syntax.kind.Kind.Do }
+        if std.bytes.eq(word, b"if") { return fiveed.syntax.kind.Kind.If }
+    } else if n == 3u64 {
+        if std.bytes.eq(word, b"asm") { return fiveed.syntax.kind.Kind.Asm }
+        if std.bytes.eq(word, b"for") { return fiveed.syntax.kind.Kind.For }
+        if std.bytes.eq(word, b"int") { return fiveed.syntax.kind.Kind.Int }
+        if std.bytes.eq(word, b"new") { return fiveed.syntax.kind.Kind.New }
+        if std.bytes.eq(word, b"try") { return fiveed.syntax.kind.Kind.Try }
+    } else if n == 4u64 {
+        if std.bytes.eq(word, b"bool") { return fiveed.syntax.kind.Kind.Bool }
+        if std.bytes.eq(word, b"case") { return fiveed.syntax.kind.Kind.Case }
+        if std.bytes.eq(word, b"char") { return fiveed.syntax.kind.Kind.Char }
+        if std.bytes.eq(word, b"else") { return fiveed.syntax.kind.Kind.Else }
+        if std.bytes.eq(word, b"enum") { return fiveed.syntax.kind.Kind.Enum }
+        if std.bytes.eq(word, b"goto") { return fiveed.syntax.kind.Kind.Goto }
+        if std.bytes.eq(word, b"long") { return fiveed.syntax.kind.Kind.Long }
+        if std.bytes.eq(word, b"this") { return fiveed.syntax.kind.Kind.This }
+        if std.bytes.eq(word, b"true") { return fiveed.syntax.kind.Kind.LiteralTrue }
+        if std.bytes.eq(word, b"void") { return fiveed.syntax.kind.Kind.Void }
+    } else if n == 5u64 {
+        if std.bytes.eq(word, b"break") { return fiveed.syntax.kind.Kind.Break }
+        if std.bytes.eq(word, b"catch") { return fiveed.syntax.kind.Kind.Catch }
+        if std.bytes.eq(word, b"class") { return fiveed.syntax.kind.Kind.Class }
+        if std.bytes.eq(word, b"const") { return fiveed.syntax.kind.Kind.Const }
+        if std.bytes.eq(word, b"false") { return fiveed.syntax.kind.Kind.LiteralFalse }
+        if std.bytes.eq(word, b"float") { return fiveed.syntax.kind.Kind.Float }
+        if std.bytes.eq(word, b"short") { return fiveed.syntax.kind.Kind.Short }
+        if std.bytes.eq(word, b"union") { return fiveed.syntax.kind.Kind.Union }
+        if std.bytes.eq(word, b"using") { return fiveed.syntax.kind.Kind.Using }
+        if std.bytes.eq(word, b"while") { return fiveed.syntax.kind.Kind.While }
+    } else if n == 6u64 {
+        if std.bytes.eq(word, b"delete") { return fiveed.syntax.kind.Kind.Delete }
+        if std.bytes.eq(word, b"double") { return fiveed.syntax.kind.Kind.Double }
+        if std.bytes.eq(word, b"export") { return fiveed.syntax.kind.Kind.Export }
+        if std.bytes.eq(word, b"extern") { return fiveed.syntax.kind.Kind.Extern }
+        if std.bytes.eq(word, b"friend") { return fiveed.syntax.kind.Kind.Friend }
+        if std.bytes.eq(word, b"inline") { return fiveed.syntax.kind.Kind.Inline }
+        if std.bytes.eq(word, b"public") { return fiveed.syntax.kind.Kind.Public }
+        if std.bytes.eq(word, b"return") { return fiveed.syntax.kind.Kind.Return }
+        if std.bytes.eq(word, b"signed") { return fiveed.syntax.kind.Kind.Signed }
+        if std.bytes.eq(word, b"sizeof") { return fiveed.syntax.kind.Kind.SizeOf }
+        if std.bytes.eq(word, b"static") { return fiveed.syntax.kind.Kind.Static }
+        if std.bytes.eq(word, b"struct") { return fiveed.syntax.kind.Kind.Struct }
+        if std.bytes.eq(word, b"switch") { return fiveed.syntax.kind.Kind.Switch }
+        if std.bytes.eq(word, b"typeid") { return fiveed.syntax.kind.Kind.TypeID }
+    } else if n == 7u64 {
+        if std.bytes.eq(word, b"alignas") { return fiveed.syntax.kind.Kind.AlignAs }
+        if std.bytes.eq(word, b"alignof") { return fiveed.syntax.kind.Kind.AlignOf }
+        if std.bytes.eq(word, b"default") { return fiveed.syntax.kind.Kind.Default }
+        if std.bytes.eq(word, b"nullptr") { return fiveed.syntax.kind.Kind.NullPtr }
+        if std.bytes.eq(word, b"private") { return fiveed.syntax.kind.Kind.Private }
+        if std.bytes.eq(word, b"typedef") { return fiveed.syntax.kind.Kind.Typedef }
+        if std.bytes.eq(word, b"virtual") { return fiveed.syntax.kind.Kind.Virtual }
+    } else if n == 8u64 {
+        if std.bytes.eq(word, b"continue") { return fiveed.syntax.kind.Kind.Continue }
+        if std.bytes.eq(word, b"decltype") { return fiveed.syntax.kind.Kind.DeclType }
+        if std.bytes.eq(word, b"explicit") { return fiveed.syntax.kind.Kind.Explicit }
+        if std.bytes.eq(word, b"noexcept") { return fiveed.syntax.kind.Kind.NoExcept }
+        if std.bytes.eq(word, b"operator") { return fiveed.syntax.kind.Kind.Operator }
+        if std.bytes.eq(word, b"register") { return fiveed.syntax.kind.Kind.Register }
+        if std.bytes.eq(word, b"template") { return fiveed.syntax.kind.Kind.Template }
+        if std.bytes.eq(word, b"typename") { return fiveed.syntax.kind.Kind.Typename }
+        if std.bytes.eq(word, b"unsigned") { return fiveed.syntax.kind.Kind.Unsigned }
+        if std.bytes.eq(word, b"volatile") { return fiveed.syntax.kind.Kind.Volatile }
+    } else if n == 9u64 {
+        if std.bytes.eq(word, b"namespace") { return fiveed.syntax.kind.Kind.Namespace }
+        if std.bytes.eq(word, b"protected") { return fiveed.syntax.kind.Kind.Protected }
+    } else if n == 10u64 {
+        if std.bytes.eq(word, b"const_cast") { return fiveed.syntax.kind.Kind.ConstCast }
+    } else if n == 11u64 {
+        if std.bytes.eq(word, b"static_cast") { return fiveed.syntax.kind.Kind.StaticCast }
+    } else if n == 12u64 {
+        if std.bytes.eq(word, b"dynamic_cast") { return fiveed.syntax.kind.Kind.DynamicCast }
+        if std.bytes.eq(word, b"thread_local") { return fiveed.syntax.kind.Kind.ThreadLocal }
+    } else if n == 13u64 {
+        if std.bytes.eq(word, b"static_assert") { return fiveed.syntax.kind.Kind.StaticAssert }
+    } else if n == 16u64 {
+        if std.bytes.eq(word, b"reinterpret_cast") { return fiveed.syntax.kind.Kind.ReinterpretCast }
+    }
+    fiveed.syntax.kind.Kind.Identifier
+}
+
+priv fn directives(word: [u8]) -> fiveed.syntax.kind.Kind {
+    let n = word.len()
+    if n == 2u64 {
+        if std.bytes.eq(word, b"if") { return fiveed.syntax.kind.Kind.PPIf }
+    } else if n == 4u64 {
+        if std.bytes.eq(word, b"else") { return fiveed.syntax.kind.Kind.PPElse }
+        if std.bytes.eq(word, b"elif") { return fiveed.syntax.kind.Kind.PPElIf }
+        if std.bytes.eq(word, b"line") { return fiveed.syntax.kind.Kind.PPLine }
+    } else if n == 5u64 {
+        if std.bytes.eq(word, b"undef") { return fiveed.syntax.kind.Kind.PPUndef }
+        if std.bytes.eq(word, b"ifdef") { return fiveed.syntax.kind.Kind.PPIfDef }
+        if std.bytes.eq(word, b"endif") { return fiveed.syntax.kind.Kind.PPEndIf }
+        if std.bytes.eq(word, b"error") { return fiveed.syntax.kind.Kind.PPError }
+        if std.bytes.eq(word, b"using") { return fiveed.syntax.kind.Kind.PPUsing }
+    } else if n == 6u64 {
+        if std.bytes.eq(word, b"define") { return fiveed.syntax.kind.Kind.PPDefine }
+        if std.bytes.eq(word, b"ifndef") { return fiveed.syntax.kind.Kind.PPIfNDef }
+        if std.bytes.eq(word, b"import") { return fiveed.syntax.kind.Kind.PPImport }
+        if std.bytes.eq(word, b"pragma") { return fiveed.syntax.kind.Kind.PPPragma }
+    } else if n == 7u64 {
+        if std.bytes.eq(word, b"include") { return fiveed.syntax.kind.Kind.PPInclude }
+        if std.bytes.eq(word, b"version") { return fiveed.syntax.kind.Kind.PPVersion }
+    }
+    fiveed.syntax.kind.Kind.PPUnknown
+}
+
+// ---------------------------------------------------------------------------
+// Lexer helpers
+// ---------------------------------------------------------------------------
+
+priv fn Lexer.peek(l: Lexer) -> u8 {
+    if l.at < l.source.len() {
+        l.source[l.at]
+    } else {
+        0u8
+    }
+}
+
+priv fn Lexer.eat(mut l: Lexer, c: u8) -> bool {
+    if l.at < l.source.len() && l.source[l.at] == c {
+        l.at += 1u64
+        true
+    } else {
+        false
+    }
+}
+
+priv fn Lexer.pair(mut l: Lexer, c: u8, yes: fiveed.syntax.kind.Kind, no: fiveed.syntax.kind.Kind) -> fiveed.syntax.kind.Kind {
+    if l.eat(c) {
+        l.peeked = false;
+        yes
+    } else {
+        no
+    }
+}
+
+priv fn Lexer.skip_digits(mut l: Lexer) {
+    while l.at < l.source.len() && is_digit(l.source[l.at]) {
+        l.at += 1u64
+    }
+}
+
+priv fn Lexer.skip_octal(mut l: Lexer) {
+    while l.at < l.source.len() && is_octal(l.source[l.at]) {
+        l.at += 1u64
+    }
+}
+
+priv fn Lexer.skip_hex(mut l: Lexer) {
+    while l.at < l.source.len() && is_hex(l.source[l.at]) {
+        l.at += 1u64
+    }
+}
+
+priv fn Lexer.skip_space(mut l: Lexer) {
+    while l.at < l.source.len() && is_space(l.source[l.at]) {
+        l.at += 1u64
+    }
+}
+
+priv fn Lexer.skip_cr(mut l: Lexer) {
+    while l.at < l.source.len() && l.source[l.at] == 13u8 {
+        l.at += 1u64
+    }
+}
+
+priv fn Lexer.skip_stars(mut l: Lexer) {
+    while l.at < l.source.len() && l.source[l.at] == 42u8 {
+        l.at += 1u64
+    }
+}
+
+priv fn Lexer.skip_not_newline(mut l: Lexer) {
+    while l.at < l.source.len() && l.source[l.at] != 10u8 {
+        l.at += 1u64
+    }
+}
+
+priv fn Lexer.skip_pp_space(mut l: Lexer) {
+    while l.at < l.source.len() {
+        let b = l.source[l.at]
+        if b == 32u8 || b == 9u8 || b == 11u8 || b == 12u8 {
+            l.at += 1u64
+        } else {
+            break
+        }
+    }
+}
+
+priv fn Lexer.skip_word(mut l: Lexer) {
+    while l.at < l.source.len() {
+        let b = l.source[l.at]
+        if is_word(b) || b == 36u8 || b >= 128u8 {
+            l.at += 1u64
+        } else {
+            break
+        }
+    }
+}
+
+priv fn Lexer.skip_plain_word(mut l: Lexer) {
+    while l.at < l.source.len() && is_word(l.source[l.at]) {
+        l.at += 1u64
+    }
+}
+
+priv fn Lexer.skip_include(mut l: Lexer, opener: u8, close: u8) {
+    while l.at < l.source.len() {
+        let ch = l.source[l.at]
+        if ch >= 32u8 && ch <= 125u8 && ch != close && ch != 96u8 && !(opener == 60u8 && ch == 60u8) {
+            l.at += 1u64
+        } else {
+            break
+        }
+    }
+}
+
+priv fn Lexer.contains_newline(l: Lexer, start: u64, end: u64) -> bool {
+    let i = start
+    while i < end {
+        if l.source[i] == 10u8 {
+            return true
+        }
+        i += 1u64
+    }
+    false
+}
+
+priv fn Lexer.number(mut l: Lexer, first: u8) -> fiveed.syntax.kind.Kind {
+    let base = fiveed.syntax.kind.Kind.LiteralInteger
+    if first == 48u8 && is_octal(l.peek()) {
+        l.skip_octal();
+        base = fiveed.syntax.kind.Kind.LiteralIntegerOct;
+    } else if first == 48u8 && (l.eat(120u8) || l.eat(88u8)) {
+        if !is_hex(l.peek()) {
+            return fiveed.syntax.kind.Kind.LexError
+        }
+        l.skip_hex();
+        base = fiveed.syntax.kind.Kind.LiteralIntegerHex;
+    } else {
+        if first != 48u8 && first != 46u8 {
+            l.skip_digits()
+        }
+        let dot = first == 46u8 || l.eat(46u8)
+        if dot {
+            l.skip_digits()
+        }
+        let exp = l.eat(101u8) || l.eat(69u8)
+        if exp {
+            if l.peek() == 45u8 || l.peek() == 43u8 {
+                l.at += 1u64
+            }
+            l.skip_digits()
+        }
+        if exp || dot {
+            if l.eat(102u8) || l.eat(70u8) {
+                l.peeked = false;
+                return fiveed.syntax.kind.Kind.LiteralFloat32
+            }
+            if l.eat(108u8) || l.eat(76u8) {
+                l.peeked = false
+            }
+            return fiveed.syntax.kind.Kind.LiteralFloat64
+        }
+    }
+    let unsigned = l.eat(117u8) || l.eat(85u8)
+    let suffix: u64 = if unsigned { 1u64 } else { 0u64 }
+    let letter = l.peek()
+    if letter == 108u8 || letter == 76u8 {
+        l.at += 1u64
+        let double = l.eat(letter)
+        suffix += if double { 4u64 } else { 2u64 }
+        if !unsigned && (l.eat(117u8) || l.eat(85u8)) {
+            suffix += 1u64;
+            l.peeked = false
+        }
+        if unsigned && double {
+            l.peeked = false
+        }
+    }
+    fiveed.syntax.kind.KINDS[fiveed.syntax.kind.Kind.index(base).to_u64() + suffix]
+}
+
+priv fn Lexer.quoted(mut l: Lexer, delimiter: u8, prefix: u64) -> fiveed.syntax.kind.Kind {
+    while l.at < l.source.len() && l.peek() != 10u8 {
+        let c = l.peek()
+        l.at += 1u64
+        if c == 92u8 {
+            if l.at < l.source.len() {
+                l.at += 1u64
+            }
+        } else if c == delimiter {
+            l.peeked = false;
+            let kind = if c == 39u8 {
+                fiveed.syntax.kind.Kind.LiteralCharacter
+            } else {
+                fiveed.syntax.kind.Kind.LiteralString
+            }
+            return fiveed.syntax.kind.KINDS[fiveed.syntax.kind.Kind.index(kind).to_u64() + prefix]
+        }
+    }
+    fiveed.syntax.kind.Kind.LexError
+}
+
+priv fn Lexer.raw(mut l: Lexer, prefix: u64) -> fiveed.syntax.kind.Kind {
+    let start = l.at
+    while l.at < l.source.len() && l.peek() != 40u8 {
+        l.at += 1u64
+        let prev = l.source[l.at - 1u64]
+        if prev == 32u8 || prev == 41u8 || prev == 92u8 {
+            l.peeked = false;
+            return fiveed.syntax.kind.Kind.LexError
+        }
+    }
+    let delim_start = start
+    let delim_end = l.at
+    if !l.eat(40u8) {
+        return fiveed.syntax.kind.Kind.LexError
+    }
+    while l.at < l.source.len() {
+        if !l.eat(41u8) {
+            l.at += 1u64;
+            continue
+        }
+        let all = true
+        let di = delim_start
+        while di < delim_end {
+            let b = l.source[di]
+            if !l.eat(b) {
+                all = false;
+                break
+            }
+            di += 1u64
+        }
+        if all && l.eat(34u8) {
+            l.peeked = false;
+            return fiveed.syntax.kind.KINDS[fiveed.syntax.kind.Kind.index(fiveed.syntax.kind.Kind.LiteralStringRaw).to_u64() + prefix]
+        }
+    }
+    fiveed.syntax.kind.Kind.LexError
+}
+
+priv fn Lexer.token(mut l: Lexer, start: u64, c: u8) -> fiveed.syntax.kind.Kind {
+    if c == 10u8 || c == 32u8 || c == 9u8 || c == 13u8 || c == 11u8 || c == 12u8 {
+        if c != 10u8 && l.error {
+            l.skip_not_newline();
+            return fiveed.syntax.kind.Kind.PPErrorMessage
+        }
+        l.skip_space();
+        if l.contains_newline(start, l.at) {
+            l.pp = false;
+            l.include = false;
+            l.error = false
+        }
+        return fiveed.syntax.kind.Kind.Whitespace
+    }
+    if c == 92u8 {
+        l.skip_cr();
+        return l.pair(10u8, fiveed.syntax.kind.Kind.Backslash, fiveed.syntax.kind.Kind.Backslash)
+    }
+    if c == 33u8 {
+        return l.pair(61u8, fiveed.syntax.kind.Kind.NotEq, fiveed.syntax.kind.Kind.Not)
+    }
+    if c == 37u8 {
+        return l.pair(61u8, fiveed.syntax.kind.Kind.ModEq, fiveed.syntax.kind.Kind.Mod)
+    }
+    if c == 42u8 {
+        return l.pair(61u8, fiveed.syntax.kind.Kind.StarEq, fiveed.syntax.kind.Kind.Star)
+    }
+    if c == 61u8 {
+        return l.pair(61u8, fiveed.syntax.kind.Kind.EqEq, fiveed.syntax.kind.Kind.Eq)
+    }
+    if c == 38u8 {
+        return l.pair(38u8, fiveed.syntax.kind.Kind.AndAnd, fiveed.syntax.kind.Kind.And)
+    }
+    if c == 124u8 {
+        return l.pair(124u8, fiveed.syntax.kind.Kind.OrOr, fiveed.syntax.kind.Kind.Or)
+    }
+    if c == 58u8 {
+        return l.pair(58u8, fiveed.syntax.kind.Kind.ColonColon, fiveed.syntax.kind.Kind.Colon)
+    }
+    if c == 43u8 {
+        if l.peek() != 43u8 {
+            return l.pair(61u8, fiveed.syntax.kind.Kind.PlusEq, fiveed.syntax.kind.Kind.Plus)
+        }
+        return l.pair(43u8, fiveed.syntax.kind.Kind.PlusPlus, fiveed.syntax.kind.Kind.Plus)
+    }
+    if c == 45u8 {
+        if l.eat(62u8) {
+            return l.pair(42u8, fiveed.syntax.kind.Kind.ArrowStar, fiveed.syntax.kind.Kind.Arrow)
+        }
+        if l.peek() == 45u8 {
+            return l.pair(45u8, fiveed.syntax.kind.Kind.MinusMinus, fiveed.syntax.kind.Kind.Minus)
+        }
+        return l.pair(61u8, fiveed.syntax.kind.Kind.MinusEq, fiveed.syntax.kind.Kind.Minus)
+    }
+    if (c == 60u8 || c == 34u8) && l.include {
+        let close = if c == 60u8 { 62u8 } else { 34u8 }
+        l.skip_include(c, close);
+        return l.pair(close, fiveed.syntax.kind.Kind.PPIncludeFile, fiveed.syntax.kind.Kind.LexError)
+    }
+    if c == 60u8 {
+        if l.eat(60u8) {
+            return l.pair(61u8, fiveed.syntax.kind.Kind.LeftLeftEq, fiveed.syntax.kind.Kind.LeftLeft)
+        }
+        if l.eat(61u8) {
+            return l.pair(62u8, fiveed.syntax.kind.Kind.Compare, fiveed.syntax.kind.Kind.LessEq)
+        }
+        return fiveed.syntax.kind.Kind.Less
+    }
+    if c == 62u8 {
+        if l.eat(62u8) {
+            return l.pair(61u8, fiveed.syntax.kind.Kind.RightRightEq, fiveed.syntax.kind.Kind.RightRight)
+        }
+        return l.pair(61u8, fiveed.syntax.kind.Kind.GrtrEq, fiveed.syntax.kind.Kind.Grtr)
+    }
+    if c == 46u8 {
+        if is_digit(l.peek()) {
+            return l.number(c)
+        }
+        if l.eat(46u8) {
+            return l.pair(46u8, fiveed.syntax.kind.Kind.DotDotDot, fiveed.syntax.kind.Kind.LexError)
+        }
+        return l.pair(42u8, fiveed.syntax.kind.Kind.DotStar, fiveed.syntax.kind.Kind.Dot)
+    }
+    if c == 47u8 {
+        if l.eat(42u8) {
+            while l.at < l.source.len() {
+                if l.eat(10u8) {
+                    l.pp = false;
+                    l.include = false
+                } else if l.eat(42u8) {
+                    l.skip_stars();
+                    if l.eat(47u8) {
+                        l.peeked = false;
+                        break
+                    }
+                    if l.at < l.source.len() {
+                        l.at += 1u64
+                    }
+                } else {
+                    l.at += 1u64
+                }
+            }
+            return fiveed.syntax.kind.Kind.BlockComment
+        }
+        if l.eat(47u8) {
+            while l.at < l.source.len() && l.peek() != 10u8 {
+                if l.eat(92u8) {
+                    l.skip_cr();
+                    if l.at == l.source.len() {
+                        l.finished = true;
+                        break
+                    }
+                }
+                l.at += 1u64
+            }
+            return fiveed.syntax.kind.Kind.LineComment
+        }
+        return l.pair(61u8, fiveed.syntax.kind.Kind.DivEq, fiveed.syntax.kind.Kind.Div)
+    }
+    if c == 35u8 {
+        if l.pp {
+            return l.pair(35u8, fiveed.syntax.kind.Kind.PPConcat, fiveed.syntax.kind.Kind.PPStringify)
+        }
+        l.skip_pp_space();
+        if !is_word(l.peek()) {
+            return fiveed.syntax.kind.Kind.LexError
+        }
+        l.pp = true;
+        let name = l.at
+        l.skip_plain_word();
+        let word = l.source[name..l.at]
+        let kind = directives(word)
+        if kind == fiveed.syntax.kind.Kind.PPInclude {
+            l.include = true
+        }
+        if kind == fiveed.syntax.kind.Kind.PPError {
+            l.error = true
+        }
+        return kind
+    }
+    if c == 34u8 || c == 39u8 {
+        return l.quoted(c, 0u64)
+    }
+    if is_digit(c) {
+        return l.number(c)
+    }
+    if is_word(c) || c == 36u8 || c >= 128u8 {
+        let prefix: u64 = 0u64
+        if c == 76u8 {
+            prefix = 1u64
+        } else if c == 117u8 && l.eat(56u8) {
+            prefix = 2u64
+        } else if c == 117u8 {
+            prefix = 3u64
+        } else if c == 85u8 {
+            prefix = 4u64
+        }
+        if prefix != 0u64 && l.eat(34u8) {
+            return l.quoted(34u8, prefix)
+        }
+        let raw_matched = false
+        if c == 82u8 {
+            raw_matched = true
+        } else if prefix != 0u64 {
+            if l.eat(82u8) {
+                raw_matched = true
+            }
+        }
+        if raw_matched && l.eat(34u8) {
+            return l.raw(prefix)
+        }
+        l.skip_word();
+        let name = l.source[start..l.at]
+        if l.pp && std.bytes.eq(name, b"defined") {
+            return fiveed.syntax.kind.Kind.PPDefined
+        }
+        return keywords(name)
+    }
+    l.peeked = false;
+    if c == 40u8 { return fiveed.syntax.kind.Kind.ParenOp }
+    if c == 41u8 { return fiveed.syntax.kind.Kind.ParenCl }
+    if c == 91u8 { return fiveed.syntax.kind.Kind.BrackOp }
+    if c == 93u8 { return fiveed.syntax.kind.Kind.BrackCl }
+    if c == 123u8 { return fiveed.syntax.kind.Kind.BraceOp }
+    if c == 125u8 { return fiveed.syntax.kind.Kind.BraceCl }
+    if c == 59u8 { return fiveed.syntax.kind.Kind.Semicolon }
+    if c == 44u8 { return fiveed.syntax.kind.Kind.Comma }
+    if c == 63u8 { return fiveed.syntax.kind.Kind.Ternary }
+    if c == 94u8 { return fiveed.syntax.kind.Kind.Xor }
+    if c == 126u8 { return fiveed.syntax.kind.Kind.Tilde }
+    fiveed.syntax.kind.Kind.LexError
+}
+
 /// Next token, or `None` once finished or the token limit is reached.
 pub fn Lexer.next(mut l: Lexer) -> Option<Token> {
-    let _ = l
-    Option.None
+    if l.finished {
+        return Option.None
+    }
+    if l.produced >= l.limit {
+        l.finished = true;
+        return Option.None
+    }
+    l.produced += 1u64;
+    let at = l.at
+    l.peeked = true
+    let kind = if at < l.source.len() {
+        let c = l.source[at]
+        l.at += 1u64
+        let k = l.token(at, c)
+        if l.finished {
+            return Option.None
+        }
+        k
+    } else {
+        l.finished = true
+        fiveed.syntax.kind.Kind.Eof
+    }
+    Option.Some(Token {
+        at: at.to_u32(),
+        end: l.at.to_u32(),
+        kind,
+        preprocessor: l.pp,
+    })
 }
