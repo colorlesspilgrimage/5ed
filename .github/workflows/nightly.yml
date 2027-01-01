@@ -22,11 +22,5 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: nightly
-      - name: Install build dependencies
-        run: |
-          scripts/ci-apt-update.sh
-          sudo apt-get install -y --no-install-recommends \
-            g++ cmake make pkg-config libfreetype-dev libwayland-dev wayland-protocols \
-            libxkbcommon-dev libegl-dev libopengl-dev
       - name: Run ignored heavy tests
         run: cargo test --workspace --locked -- --ignored

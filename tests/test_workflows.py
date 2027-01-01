@@ -1,4 +1,4 @@
-"""Lint the repository's workflow and packaging safety invariants."""
+"""Lint the repository's workflow and repository safety invariants."""
 from pathlib import Path
 import re
 import unittest
@@ -6,10 +6,8 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
-PACKAGES = (WORKFLOWS / "packages.yml").read_text(encoding="utf8")
-RELEASE = (WORKFLOWS / "release.yml").read_text(encoding="utf8")
-MANIFEST = (ROOT / "packaging" / "flatpak" /
-            "io.github.colorlesspilgrimage.FiveEd.yml").read_text(encoding="utf8")
+RUST = (WORKFLOWS / "rust.yml").read_text(encoding="utf8")
+NIGHTLY = (WORKFLOWS / "nightly.yml").read_text(encoding="utf8")
 
 
 def job_block(text, name):
@@ -25,6 +23,10 @@ def job_block(text, name):
 
 
 class WorkflowSafety(unittest.TestCase):
+    def test_only_core_workflows_remain(self):
+        self.assertEqual({p.name for p in WORKFLOWS.iterdir()},
+                         {"rust.yml", "nightly.yml"})
+
     def test_no_downloaded_script_is_piped_to_a_shell(self):
         pipe_to_shell = re.compile(
             r"\b(?:curl|wget)\b[^|\n]*\|\s*(?:env\s+\S+\s+)?(?:sudo\s+)?"
@@ -35,43 +37,55 @@ class WorkflowSafety(unittest.TestCase):
                     pipe_to_shell.search(line),
                     f"{path.name}:{number} pipes a download into a shell: {line}")
 
-    def test_rustup_bootstrap_is_pinned_and_checksummed(self):
-        self.assertNotIn("sh.rustup.rs", PACKAGES)
-        self.assertEqual(PACKAGES.count("rustup/archive/1.29.4/x86_64-unknown-linux-gnu/rustup-init"), 2)
-        checksum = "dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13"
-        self.assertEqual(PACKAGES.count(checksum), 2)
-        self.assertEqual(PACKAGES.count("sha256sum --check --status"), 2)
-        self.assertNotRegex(PACKAGES, r"curl[^\n]*\|\s*sh\b")
+    def test_every_action_is_pinned_to_a_commit_sha(self):
+        uses = re.compile(r"^\s*-?\s*uses:\s*(\S+)")
+        for path in sorted(WORKFLOWS.glob("*.yml")):
+            for number, line in enumerate(path.read_text(encoding="utf8").splitlines(), 1):
+                match = uses.search(line)
+                if not match:
+                    continue
+                action = match.group(1)
+                if action.startswith("./"):
+                    continue
+                self.assertIn("@", action, f"{path.name}:{number}")
+                ref = action.rsplit("@", 1)[1]
+                self.assertRegex(ref, r"^[0-9a-f]{40}$",
+                                 f"{path.name}:{number} is not pinned: {action}")
 
-    def test_flatpak_manifest_is_confined_by_default(self):
-        self.assertNotIn("--filesystem=host", MANIFEST)
-        self.assertNotIn("org.freedesktop.Flatpak", MANIFEST)
-        self.assertIn("--socket=wayland", MANIFEST)
-        self.assertIn("--device=dri", MANIFEST)
+    def test_permissions_are_read_only(self):
+        for path in sorted(WORKFLOWS.glob("*.yml")):
+            text = path.read_text(encoding="utf8")
+            self.assertIn("permissions:\n  contents: read", text, path.name)
 
-    def test_flatpak_job_is_guarded_and_asserts_permissions(self):
-        flatpak = job_block(PACKAGES, "flatpak")
-        self.assertIn(
-            "github.event_name != 'pull_request' || "
-            "github.event.pull_request.head.repo.full_name == github.repository",
-            flatpak)
-        self.assertIn("--privileged", flatpak)
-        self.assertIn("flatpak info --user --show-permissions", flatpak)
-        self.assertIn("grep -Eq", flatpak)
-        self.assertIn("org\\.freedesktop\\.Flatpak", flatpak)
-        self.assertIn("exit 1", flatpak)
+    def test_rust_workflow_jobs_and_checks(self):
+        jobs = {line.strip()[:-1] for line in RUST.splitlines()
+                if line.startswith("  ") and not line.startswith("   ")
+                and line.rstrip().endswith(":")}
+        self.assertEqual(jobs, {"lint", "test", "scripts", "dependencies"})
+        self.assertIn("cargo fmt --all --check", RUST)
+        self.assertIn("cargo clippy --workspace --all-targets --locked -- -D warnings", RUST)
+        self.assertIn("cargo test --workspace --locked", RUST)
+        scripts = job_block(RUST, "scripts")
+        self.assertIn("python3 tests/test_scripts.py", scripts)
+        self.assertIn("python3 tests/test_workflows.py", scripts)
+        self.assertIn('scripts/check-docs.sh "$PWD"', scripts)
+        self.assertIn('scripts/test-check-docs.sh "$PWD"', scripts)
 
-        collect = job_block(RELEASE, "collect")
-        self.assertIn("github.event.pull_request.head.repo.full_name == github.repository", collect)
-        self.assertIn("missing Flatpak bundle artifact", collect)
+    def test_rust_workflow_has_no_gui_or_bench_jobs(self):
+        lower = RUST.lower()
+        for gone in ("test_bench", "smoke-rust", "smoke-package", "sway",
+                     "wl_keys", "cmake", "libfreetype", "wayland", "xkbcommon",
+                     "libegl", "opengl"):
+            self.assertNotIn(gone, lower)
 
     def test_nightly_workflow_runs_ignored_heavy_tests(self):
-        nightly = (WORKFLOWS / "nightly.yml").read_text(encoding="utf8")
-        self.assertIn("schedule:", nightly)
-        self.assertIn("cron:", nightly)
-        self.assertIn("workflow_dispatch:", nightly)
-        self.assertIn("cargo test --workspace --locked -- --ignored", nightly)
-        self.assertIn("permissions:\n  contents: read", nightly)
+        self.assertIn("schedule:", NIGHTLY)
+        self.assertIn("cron:", NIGHTLY)
+        self.assertIn("workflow_dispatch:", NIGHTLY)
+        self.assertIn("cargo test --workspace --locked -- --ignored", NIGHTLY)
+        self.assertNotIn("apt-get", NIGHTLY)
+        self.assertNotIn("freetype", NIGHTLY.lower())
+        self.assertNotIn("wayland", NIGHTLY.lower())
 
     def test_gitignore_covers_build_rust(self):
         lines = (ROOT / ".gitignore").read_text(encoding="utf8").splitlines()

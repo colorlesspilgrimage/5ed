@@ -54,15 +54,6 @@ fn shipped_parse_trees_match_cpp() {
             expected.split_once("messages:").unwrap().0
         );
     }
-    let mut themes = fs::read_dir(root.join("ship_files/themes"))
-        .unwrap()
-        .map(|e| e.unwrap().path())
-        .filter(|p| p.extension().is_some_and(|e| e == "5ed"))
-        .collect::<Vec<_>>();
-    themes.sort();
-    let actual = themes.iter().map(|p| parse_file(p)).collect::<String>();
-    let expected = fs::read_to_string(golden.join("themes.txt")).unwrap();
-    assert_eq!(actual, expected.split_once("color ids ").unwrap().0);
 }
 
 #[test]

@@ -1,3 +1,5 @@
+> **Historical record (point-in-time).** This audit was written before the TUI pivot removed the graphical editor crates (`fiveed-ui`, `fiveed-render`, `fiveed-platform`, `fiveed-app`); references to them describe the former tree. See [README](../../README.md) and [docs](../README.md) for the current tree.
+
 # Code Quality Audit — 5ed Rust Workspace
 
 **Date:** 2026-12-24

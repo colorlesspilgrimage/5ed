@@ -1,3 +1,5 @@
+> **Historical record (point-in-time).** This resolution record was written before the TUI pivot removed the graphical editor crates (`fiveed-ui`, `fiveed-render`, `fiveed-platform`, `fiveed-app`). See [README](../../README.md) and [docs](../README.md) for the current tree.
+
 # Audit resolution status (2026-12-24)
 
 All findings from the four audit reports were implemented or explicitly scoped

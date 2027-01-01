@@ -6,7 +6,7 @@ This page explains the ideas behind the default keys. The keys themselves are in
 
 Every action is a command. `Alt+X` (`command_lister`) lists all commands. Type to filter the list and press `Return` to run the chosen one. A command that has no key is still reachable this way. `Alt+Shift+X` (`project_command_lister`) does the same for the commands of the loaded [project](projects.md).
 
-A **lister** is a list you filter by typing. 5ed uses one for commands, buffers (`Control+I`), files (`Control+O`), themes (`theme_lister`), snippets (`Control+J`), and the results of a search over all buffers. `Up`, `Down` and `PageUp` move in it, `Return` or `Tab` picks, `Escape` leaves.
+A **lister** is a list you filter by typing. 5ed uses one for commands, buffers (`Control+I`), files (`Control+O`), snippets (`Control+J`), and the results of a search over all buffers. `Up`, `Down` and `PageUp` move in it, `Return` or `Tab` picks, `Escape` leaves.
 
 ## Cursor and mark
 

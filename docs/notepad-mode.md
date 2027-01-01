@@ -18,7 +18,7 @@ To change it while 5ed runs, use the command lister (`Alt+X`) and run `set_mode_
 
 - **The mark follows the cursor.** After each command the mark moves to the cursor, so there is no selection. A command that moves the cursor keeps the mark where it was when you hold `Shift`. That makes a selection. `Shift+Right`, `Shift+Left`, `Shift+Down`, `Shift+Up`, `Shift+Home`, `Shift+End` and the other move commands with `Shift` all select this way.
 - **The mouse selects.** A left click puts the cursor and the mark at the pointer. Dragging with the left button moves only the cursor, so the text between is selected.
-- **The selection is drawn as a block** in the `defcolor_highlight` color, with the text in `defcolor_at_highlight`, and the cursor is a thin vertical bar (the I-bar) in the cursor color. In `5ed` mode the cursor is a block and the mark is an outlined box.
+- **The selection is drawn as a block** in the highlight color, with the text in the at-highlight color, and the cursor is a thin vertical bar (the I-bar) in the cursor color. In `5ed` mode the cursor is a block and the mark is an outlined box.
 - **Typing and deleting replace the selection.** A typed character, `Return`, `Delete`, `Backspace` and paste (`Control+V`) first delete the selected text.
 - **Copy and cut work on the selection** as before: `Control+C` and `Control+X`, with no need to set the mark first.
 
@@ -32,4 +32,4 @@ With `mode = "notepad-like";`, open a file that holds `hello`. Press `Shift+Righ
 
 - Commands that act on "the range from the cursor to the mark" (for example `to_uppercase` and `to_lowercase`) use the selection. Without one the range is empty.
 - `Control+Space` (`set_mark`) puts the mark at the cursor, which is where it already is, so it has no effect in this mode.
-- The theme colors that matter are `defcolor_highlight`, `defcolor_at_highlight` and `defcolor_cursor`; see [Themes](themes.md).
+- The theme colors that matter are the highlight, at-highlight and cursor colors.

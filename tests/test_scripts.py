@@ -1,4 +1,4 @@
-"""Safety checks for work-dir handling in the screenshot scripts."""
+"""Checks for the surviving repository scripts."""
 from pathlib import Path
 import os
 import subprocess
@@ -9,143 +9,114 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "scripts"
 
-CASES = {
-    "compare-screens.sh": {
-        "default_work": "5ed-compare-work",
-        "marker": ".5ed-compare-work",
-        "override": "FIVEED_COMPARE_WORK",
-        "env": {"WL_KEYS": "/bin/true"},
-        "args": ["/bin/true", "OUT"],
-    },
-    "docs-screenshots.sh": {
-        "default_work": "5ed-docs-shots",
-        "marker": ".5ed-docs-shots-work",
-        "override": "FIVEED_DOCS_WORK",
-        "env": {"EXE": "/bin/true", "KEYS": "/bin/true"},
-        "args": ["OUT"],
-    },
+SURVIVING = {
+    "check-docs.sh",
+    "ci-apt-update.sh",
+    "count-rust-lines.sh",
+    "gen-docs.sh",
+    "test-check-docs.sh",
 }
+REMOVED = [
+    "bench.sh",
+    "bench-median.py",
+    "bench-reference.sh",
+    "bench-rust.sh",
+    "compare-screens.sh",
+    "docs-screenshots.sh",
+    "make-icon.py",
+    "package.sh",
+    "check-package.sh",
+    "smoke-package.sh",
+    "smoke-rust.sh",
+    "update-flatpak-cargo-sources.sh",
+    "screens",
+]
 
 
-def clean_env(temporary, extra=None):
-    env = os.environ.copy()
-    for key in ("FIVEED_COMPARE_WORK", "FIVEED_DOCS_WORK", "WL_KEYS", "EXE", "KEYS", "ROOT"):
-        env.pop(key, None)
-    env["TMPDIR"] = str(temporary)
-    env.update(extra or {})
-    return env
-
-
-def invoke(script, temporary, out, extra_env=None):
-    case = CASES[script]
-    env = clean_env(temporary, {**case["env"], **(extra_env or {})})
-    args = [str(out) if arg == "OUT" else arg for arg in case["args"]]
+def run(script, *args, env=None):
     return subprocess.run([str(SCRIPTS / script), *args], capture_output=True,
                           text=True, env=env)
 
 
-class WorkDirSafety(unittest.TestCase):
-    def test_symlink_workdir_is_refused_without_touching_target(self):
-        for script, case in CASES.items():
-            with self.subTest(script=script), tempfile.TemporaryDirectory() as directory:
-                root = Path(directory)
-                tmp = root / "tmp"
-                tmp.mkdir()
-                victim = root / "victim"
-                victim.mkdir()
-                sentinel = victim / "keep"
-                sentinel.write_text("keep", encoding="utf8")
-                work = root / "work"
-                work.symlink_to(victim)
+class Layout(unittest.TestCase):
+    def test_only_core_scripts_remain(self):
+        self.assertEqual({p.name for p in SCRIPTS.iterdir()}, SURVIVING)
+        for name in REMOVED:
+            self.assertFalse((SCRIPTS / name).exists(), name)
 
-                result = invoke(script, tmp, root / "out",
-                                {case["override"]: str(work)})
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn("symlink", result.stderr)
-                self.assertEqual(sentinel.read_text(encoding="utf8"), "keep")
-                self.assertTrue(work.is_symlink())
+    def test_scripts_are_executable(self):
+        for name in SURVIVING:
+            self.assertTrue(os.access(SCRIPTS / name, os.X_OK), name)
 
-    def test_predictable_default_symlink_is_refused(self):
-        for script, case in CASES.items():
-            with self.subTest(script=script), tempfile.TemporaryDirectory() as directory:
-                root = Path(directory)
-                tmp = root / "tmp"
-                tmp.mkdir()
-                victim = root / "victim"
-                victim.mkdir()
-                sentinel = victim / "keep"
-                sentinel.write_text("keep", encoding="utf8")
-                link = tmp / case["default_work"]
-                link.symlink_to(victim)
+    def test_shell_syntax(self):
+        for name in sorted(SURVIVING):
+            path = SCRIPTS / name
+            shebang = path.read_text(encoding="utf8").splitlines()[0]
+            shell = "sh" if shebang.endswith("/sh") else "bash"
+            result = subprocess.run([shell, "-n", str(path)], capture_output=True,
+                                    text=True)
+            self.assertEqual(result.returncode, 0, f"{name}: {result.stderr}")
 
-                result = invoke(script, tmp, root / "out")
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn("symlink", result.stderr)
-                self.assertEqual(sentinel.read_text(encoding="utf8"), "keep")
-                self.assertTrue(link.is_symlink())
 
-    def test_default_unmarked_directory_is_not_deleted(self):
-        for script, case in CASES.items():
-            with self.subTest(script=script), tempfile.TemporaryDirectory() as directory:
-                root = Path(directory)
-                tmp = root / "tmp"
-                tmp.mkdir()
-                work = tmp / case["default_work"]
-                work.mkdir()
-                sentinel = work / "keep"
-                sentinel.write_text("keep", encoding="utf8")
+class GeneratedDocs(unittest.TestCase):
+    def test_generated_pages_match_the_committed_docs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory) / "out"
+            tmp = Path(directory) / "tmp"
+            tmp.mkdir()
+            env = {**os.environ, "TMPDIR": str(tmp)}
+            result = run("gen-docs.sh", str(ROOT), str(out), env=env)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            for page in ("keys.md", "commands.md"):
+                self.assertEqual((out / page).read_text(encoding="utf8"),
+                                 (ROOT / "docs" / page).read_text(encoding="utf8"),
+                                 page)
+            self.assertEqual(list(tmp.iterdir()), [])
 
-                result = invoke(script, tmp, root / "out")
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn("refusing to remove", result.stderr)
-                self.assertEqual(sentinel.read_text(encoding="utf8"), "keep")
+    def test_gen_docs_refuses_bad_arguments(self):
+        result = run("gen-docs.sh")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("usage", result.stdout)
+        result = run("gen-docs.sh", str(ROOT / "no-such-root"))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("does not exist", result.stdout)
 
-    def test_symlink_marker_is_refused(self):
-        for script, case in CASES.items():
-            with self.subTest(script=script), tempfile.TemporaryDirectory() as directory:
-                root = Path(directory)
-                tmp = root / "tmp"
-                tmp.mkdir()
-                work = tmp / case["default_work"]
-                work.mkdir()
-                sentinel = work / "keep"
-                sentinel.write_text("keep", encoding="utf8")
-                victim = root / "victim"
-                victim.write_text("keep", encoding="utf8")
-                (work / case["marker"]).symlink_to(victim)
+    def test_check_docs_requires_a_source_root(self):
+        result = run("check-docs.sh")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("usage", result.stdout)
+        result = run("check-docs.sh", str(ROOT / "no-such-root"))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("does not exist", result.stdout)
 
-                result = invoke(script, tmp, root / "out")
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn("refusing to remove", result.stderr)
-                self.assertEqual(victim.read_text(encoding="utf8"), "keep")
-                self.assertEqual(sentinel.read_text(encoding="utf8"), "keep")
+    def test_check_docs_passes_on_this_tree(self):
+        with tempfile.TemporaryDirectory() as directory:
+            env = {**os.environ, "TMPDIR": directory}
+            result = run("check-docs.sh", str(ROOT), env=env)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("PASS: check-docs", result.stdout)
+            self.assertEqual(list(Path(directory).iterdir()), [])
 
-    @unittest.skipUnless(os.geteuid() == 0, "requires root to create an other-uid work dir")
-    def test_other_owner_workdir_is_refused(self):
-        for script, case in CASES.items():
-            with self.subTest(script=script), tempfile.TemporaryDirectory() as directory:
-                root = Path(directory)
-                tmp = root / "tmp"
-                tmp.mkdir()
-                work = tmp / case["default_work"]
-                work.mkdir()
-                (work / case["marker"]).write_text("", encoding="utf8")
-                os.chown(work, 65534, 65534)
 
-                result = invoke(script, tmp, root / "out")
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn("refusing to remove", result.stderr)
-                self.assertTrue(work.is_dir())
+class RustLineCount(unittest.TestCase):
+    def test_counts_only_surviving_crates(self):
+        result = run("count-rust-lines.sh", str(ROOT))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("TOTAL", result.stdout)
+        for crate in ("fiveed-core", "fiveed-config", "fiveed-git",
+                      "fiveed-project", "fiveed-syntax", "fiveed-terminal"):
+            self.assertIn(crate, result.stdout)
+        for crate in ("fiveed-ui", "fiveed-render", "fiveed-platform",
+                      "fiveed-app"):
+            self.assertNotIn(crate, result.stdout)
 
-    def test_scripts_create_the_final_workdir_without_parents_flag(self):
-        for script in CASES:
-            with self.subTest(script=script):
-                text = (SCRIPTS / script).read_text(encoding="utf8")
-                self.assertIn('mkdir -- "$work"', text)
-                self.assertNotIn('mkdir -p -- "$work"', text)
-                self.assertIn('-O "$work"', text)
-                self.assertIn('-O "$work/$marker"', text)
-                self.assertIn("set -o noclobber", text)
+
+class AptUpdateScript(unittest.TestCase):
+    def test_only_drops_the_microsoft_source(self):
+        text = (SCRIPTS / "ci-apt-update.sh").read_text(encoding="utf8")
+        self.assertIn("packages\\.microsoft\\.com", text)
+        self.assertNotIn("curl", text)
+        self.assertNotIn("wget", text)
 
 
 if __name__ == "__main__":

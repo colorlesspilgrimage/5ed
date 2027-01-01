@@ -444,8 +444,8 @@ impl Bindings {
     }
 }
 
-/// These directories also supply fonts and themes. Project settings must
-/// never be used to populate the list of executable agents.
+/// These directories supply the config and bindings files. Project settings
+/// must never be used to populate the list of executable agents.
 pub struct Paths(pub Vec<PathBuf>);
 impl Paths {
     pub fn user_directory(user: Option<PathBuf>) -> Option<PathBuf> {
