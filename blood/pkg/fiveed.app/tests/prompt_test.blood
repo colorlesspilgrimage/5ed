@@ -1,0 +1,166 @@
+//! M6.4 prompt/toast/confirm tests: frames through `tui.TestApp` and text
+//! input behaviour (`tui.TextInputState.handle_key`).
+namespace fiveed.app
+
+/// Build a shell state from the empty config.
+fn prompt_state() -> fiveed.app.state.State fails { fiveed.config.parse.ConfigError } {
+    let config = fiveed.config.parse.Config.parse("")?
+    fiveed.app.state.State.new(config)
+}
+
+test "prompt: minibox frame shows the title and the initial text" {
+    let state = prompt_state()?
+    fiveed.app.prompt.PromptState.ask(mut state.prompt, fiveed.app.prompt.PromptKind.GotoLine, "Go to line", "12")
+    assert state.prompt.open
+    assert fiveed.app.prompt.PromptState.text(state.prompt) == "12"
+    let app = tui.TestApp.new<fiveed.app.state.Msg>(60, 14)
+    let _ = app.draw { mut v => fiveed.app.draw.draw(mut state, mut v) }
+    assert app.contains("Go to line")
+    assert app.contains("12")
+    fiveed.app.prompt.PromptState.close(mut state.prompt)
+    assert !state.prompt.open
+    assert fiveed.app.prompt.PromptState.text(state.prompt) == ""
+}
+
+test "prompt: typing and backspace update the minibox frame" {
+    let state = prompt_state()?
+    fiveed.app.prompt.PromptState.ask(mut state.prompt, fiveed.app.prompt.PromptKind.Search, "Search", "")
+    let app = tui.TestApp.new<fiveed.app.state.Msg>(60, 14)
+    let _ = app.draw { mut v => fiveed.app.draw.draw(mut state, mut v) }
+    assert !app.contains("needle")
+    let keys: [u32; 6] = [110u32, 101u32, 101u32, 100u32, 108u32, 101u32]
+    for code in keys {
+        let act = tui.TextInputState.handle_key(mut state.prompt.input, tui.KeyEvent { code: code, mods: 0u8, kind: terminal.KEY_PRESS })
+        assert act is .Changed
+    }
+    assert fiveed.app.prompt.PromptState.text(state.prompt) == "needle"
+    let _ = app.draw { mut v => fiveed.app.draw.draw(mut state, mut v) }
+    assert app.contains("needle")
+    // Backspace removes the last character.
+    let act = tui.TextInputState.handle_key(mut state.prompt.input, tui.KeyEvent { code: terminal.KEY_BACKSPACE, mods: 0u8, kind: terminal.KEY_PRESS })
+    assert act is .Changed
+    assert fiveed.app.prompt.PromptState.text(state.prompt) == "needl"
+    let _ = app.draw { mut v => fiveed.app.draw.draw(mut state, mut v) }
+    assert app.contains("needl")
+    assert !app.contains("needle")
+    // Escape cancels the input.
+    let esc = tui.TextInputState.handle_key(mut state.prompt.input, tui.KeyEvent { code: terminal.KEY_ESCAPE, mods: 0u8, kind: terminal.KEY_PRESS })
+    assert esc is .Cancel
+}
+
+test "prompt: replace and new-branch prompts draw a second input" {
+    assert fiveed.app.prompt.needs_second(fiveed.app.prompt.PromptKind.Replace)
+    assert fiveed.app.prompt.needs_second(fiveed.app.prompt.PromptKind.GitNewBranch)
+    assert !fiveed.app.prompt.needs_second(fiveed.app.prompt.PromptKind.Search)
+    assert !fiveed.app.prompt.needs_second(fiveed.app.prompt.PromptKind.GitCommit)
+    let state = prompt_state()?
+    fiveed.app.prompt.PromptState.ask(mut state.prompt, fiveed.app.prompt.PromptKind.Replace, "Replace", "foo")
+    tui.TextInputState.set_text(mut state.prompt.second, "bar")
+    assert fiveed.app.prompt.PromptState.second_text(state.prompt) == "bar"
+    let app = tui.TestApp.new<fiveed.app.state.Msg>(60, 14)
+    let _ = app.draw { mut v => fiveed.app.draw.draw(mut state, mut v) }
+    assert app.contains("Replace")
+    assert app.contains("foo")
+    assert app.contains("bar")
+    // A single-input kind does not show the second input.
+    fiveed.app.prompt.PromptState.close(mut state.prompt)
+    assert fiveed.app.prompt.PromptState.second_text(state.prompt) == ""
+    fiveed.app.prompt.PromptState.ask(mut state.prompt, fiveed.app.prompt.PromptKind.GitCommit, "Commit message", "fix")
+    let _ = app.draw { mut v => fiveed.app.draw.draw(mut state, mut v) }
+    assert app.contains("Commit message")
+    assert app.contains("fix")
+}
+
+test "prompt: confirm draws a modal confirm dialog" {
+    let state = prompt_state()?
+    fiveed.app.prompt.PromptState.ask(mut state.prompt, fiveed.app.prompt.PromptKind.Confirm, "Delete file?", "")
+    let app = tui.TestApp.new<fiveed.app.state.Msg>(60, 14)
+    let _ = app.draw { mut v => fiveed.app.draw.draw(mut state, mut v) }
+    assert app.contains("Confirm")
+    assert app.contains("Delete file?")
+    assert app.contains("OK")
+    assert app.contains("Cancel")
+}
+
+test "prompt: confirm dialog buttons route PromptSubmit and PromptCancel" {
+    let state = prompt_state()?
+    fiveed.app.prompt.PromptState.ask(mut state.prompt, fiveed.app.prompt.PromptKind.Confirm, "Delete file?", "")
+    let app = tui.TestApp.new<fiveed.app.state.Msg>(60, 14)
+    let _ = app.draw { mut v => fiveed.app.draw.draw(mut state, mut v) }
+    // Find the button labels in the painted frame and click them.
+    let cancel_col: Option<u16> = Option.None
+    let cancel_row: Option<u16> = Option.None
+    let ok_col: Option<u16> = Option.None
+    let ok_row: Option<u16> = Option.None
+    for r in 0..14u64 {
+        let line = app.row(r)
+        match std.text.find_sub_in(line, 0u64, line.len(), "Cancel") {
+            .Some(at) => {
+                cancel_col = Option.Some(at.to_u16())
+                cancel_row = Option.Some(r.to_u16())
+            }
+            .None => (),
+        }
+        match std.text.find_sub_in(line, 0u64, line.len(), "OK") {
+            .Some(at) => {
+                ok_col = Option.Some(at.to_u16())
+                ok_row = Option.Some(r.to_u16())
+            }
+            .None => (),
+        }
+    }
+    let (cc, cr): (u16, u16) = match (cancel_col, cancel_row) {
+        (.Some(c), .Some(r)) => (c, r),
+        _ => {
+            assert false
+            (0u16, 0u16)
+        }
+    }
+    match app.click(cc, cr) {
+        .Some(ix) => assert app.rt.view.msgs[ix.to_u64()] is .PromptCancel,
+        .None => assert false,
+    }
+    let (oc, orow): (u16, u16) = match (ok_col, ok_row) {
+        (.Some(c), .Some(r)) => (c, r),
+        _ => {
+            assert false
+            (0u16, 0u16)
+        }
+    }
+    match app.click(oc, orow) {
+        .Some(ix) => assert app.rt.view.msgs[ix.to_u64()] is .PromptSubmit,
+        .None => assert false,
+    }
+}
+
+test "prompt: toast renders its text and kind in the frame" {
+    let state = prompt_state()?
+    let app = tui.TestApp.new<fiveed.app.state.Msg>(60, 10)
+    state.toast = Option.Some(fiveed.app.prompt.Toast { kind: tui.kit.ToastKind.Info, text: "saved file", until_ns: 1_000_000_000u64 })
+    let _ = app.draw { mut v => fiveed.app.draw.draw(mut state, mut v) }
+    assert app.contains("saved file")
+    state.toast = Option.Some(fiveed.app.prompt.Toast { kind: tui.kit.ToastKind.Ok, text: "build ok", until_ns: 1_000_000_000u64 })
+    let _ = app.draw { mut v => fiveed.app.draw.draw(mut state, mut v) }
+    assert app.contains("build ok")
+    assert !app.contains("saved file")
+    state.toast = Option.Some(fiveed.app.prompt.Toast { kind: tui.kit.ToastKind.Warn, text: "careful", until_ns: 1_000_000_000u64 })
+    let _ = app.draw { mut v => fiveed.app.draw.draw(mut state, mut v) }
+    assert app.contains("careful")
+    state.toast = Option.Some(fiveed.app.prompt.Toast { kind: tui.kit.ToastKind.Danger, text: "it broke", until_ns: 1_000_000_000u64 })
+    let _ = app.draw { mut v => fiveed.app.draw.draw(mut state, mut v) }
+    assert app.contains("it broke")
+    state.toast = Option.None
+    let _ = app.draw { mut v => fiveed.app.draw.draw(mut state, mut v) }
+    assert !app.contains("it broke")
+}
+
+test "prompt: ask sanitizes a hazardous title" {
+    let state = prompt_state()?
+    let raw = "Go \x1b[31mred\x1b[0m"
+    fiveed.app.prompt.PromptState.ask(mut state.prompt, fiveed.app.prompt.PromptKind.Command, raw, "")
+    assert fiveed.app.state.safe_text(raw) == "Go red"
+    let app = tui.TestApp.new<fiveed.app.state.Msg>(60, 14)
+    let _ = app.draw { mut v => fiveed.app.draw.draw(mut state, mut v) }
+    assert app.contains("Go red")
+    assert !app.contains("[31m")
+}

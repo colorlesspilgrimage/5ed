@@ -2,7 +2,17 @@
 //!
 //! `AgentPanelState` is owned, `Storable` data; the live
 //! `fiveed.agentterm.Terminal` handles (pty + vt emulator) live in the run-loop
-//! session keyed by pane index, never inside `State`.
+//! session (`fiveed.app.session`), keyed by pane name, never inside `State`.
+//!
+//! `draw` renders the active pane's rows (already sanitized by
+//! `safe_text` when the session copied the screen), the input cursor cell and
+//! a footer line: exit status, scrollback position or follow indicator.
+//!
+//! `handle_key` handles the 5ed-owned pane actions (Shift+PageUp/PageDown
+//! scroll, Control+Shift+F follow toggle, Control+Shift+W close pane, Enter to
+//! restart an exited program) and returns `Action.None` for keys the program
+//! should receive; the run loop forwards those through
+//! `fiveed.app.session.Session.forward_key`.
 namespace fiveed.app.agent_panel
 
 /// Lifecycle of one agent pane.
@@ -28,6 +38,12 @@ pub struct AgentPane {
     pub scroll: u64,
     pub selected: bool,
     pub lines: Vec<str>,
+    /// Input cursor row inside the screen (from the emulator).
+    pub cursor_row: u16 = 0u16,
+    /// Input cursor column inside the screen (from the emulator).
+    pub cursor_col: u16 = 0u16,
+    /// Whether the program shows the cursor.
+    pub cursor_visible: bool = false,
 }
 
 /// Agent panel state: open flag, active pane, panes and the configured agents.
@@ -100,6 +116,9 @@ pub fn AgentPanelState.open_pane(mut s: AgentPanelState, name: str) -> Option<u6
         scroll: 0u64,
         selected: false,
         lines: Vec.new<str>(),
+        cursor_row: 0u16,
+        cursor_col: 0u16,
+        cursor_visible: false,
     })
     s.open = true
     s.active = Option.Some(n)
@@ -120,6 +139,97 @@ pub fn AgentPanelState.visible(s: AgentPanelState) -> Option<u64> {
     }
 }
 
+/// Set pane `ix`'s terminal geometry (clamped to at least 2x2); the session
+/// resizes the live terminal on the next `sync`.
+pub fn AgentPanelState.resize_pane(mut s: AgentPanelState, ix: u64, rows: u16, cols: u16) {
+    if ix < s.panes.len() {
+        s.panes[ix].rows = if rows < 2u16 { 2u16 } else { rows }
+        s.panes[ix].cols = if cols < 2u16 { 2u16 } else { cols }
+    }
+}
+
+/// Footer text for a pane: exit line, scrollback position or follow indicator.
+pub fn status_line(p: AgentPane) -> str {
+    match p.status {
+        .Exited(code) => {
+            let out = std.text.with_capacity(48u64)
+            out.push("Exited (")
+            out.push_i64(code.to_i64())
+            out.push(") - Enter restarts")
+            out
+        }
+        .Failed => "Failed to start - Enter restarts".clone(),
+        .NotStarted => "Not started".clone(),
+        .Running => {
+            if p.scroll > 0u64 {
+                let out = std.text.with_capacity(32u64)
+                out.push_u64(p.scroll)
+                out.push(" lines back")
+                out
+            } else if p.follow {
+                "FOLLOW".clone()
+            } else {
+                "TERMINAL".clone()
+            }
+        }
+    }
+}
+
+/// Split `s` at cell column `col` into (before, cell, after); pads with spaces
+/// when the line ends before `col`.
+priv fn cell_split(s: str, col: u64) -> (str, str, str) {
+    let len: u64 = s.len()
+    let pos: u64 = 0u64
+    let cur: u64 = 0u64
+    let done: bool = false
+    while pos < len && !done {
+        let cl = std.text.cluster_bounded(s, pos, len)
+        let w: u64 = if cl.width == 0u64 { 1u64 } else { cl.width }
+        if cur + w > col {
+            done = true
+        } else {
+            cur += w
+            pos = cl.end
+        }
+    }
+    if pos >= len {
+        let before = s[0u64..pos].clone()
+        if cur < col {
+            for _ in cur..col {
+                before.push(" ")
+            }
+        }
+        return (before, " ".clone(), "".clone())
+    }
+    let before = s[0u64..pos].clone()
+    let cl2 = std.text.cluster_bounded(s, pos, len)
+    let cell = s[pos..cl2.end].clone()
+    let after = s[cl2.end..len].clone()
+    (before, cell, after)
+}
+
+/// Draw one pane's rows and footer into the panel body.
+priv fn draw_pane(mut v: tui.View<fiveed.app.state.Msg>, p: AgentPane) {
+    let n = p.lines.len()
+    let show_cursor: bool = (p.status is .Running) && p.cursor_visible && p.scroll == 0u64
+    let crow: u64 = p.cursor_row.to_u64()
+    let ccol: u64 = p.cursor_col.to_u64()
+    for i in 0..n {
+        let line = p.lines[i]
+        if show_cursor && i == crow {
+            let (before, cell, after) = cell_split(line, ccol)
+            v.rich(tui.TextOptions { width: .Fill, height: .fixed(1) }) { v =>
+                v.span(before, tui.Style {})
+                v.span(cell, tui.Style { reverse: true, bold: true })
+                v.span(after, tui.Style {})
+            }
+        } else {
+            v.text_untrusted(line, tui.TextOptions {})
+        }
+    }
+    v.text_untrusted(status_line(p), tui.TextOptions { dim: true })
+}
+
 /// Draw the agent panel: the pane's rendered terminal rows and the input line.
 pub fn draw(s: fiveed.app.state.State, mut v: tui.View<fiveed.app.state.Msg>) {
     let title = match s.agents.active {
@@ -130,15 +240,122 @@ pub fn draw(s: fiveed.app.state.State, mut v: tui.View<fiveed.app.state.Msg>) {
         .None => "Agent".clone(),
     }
     tui.kit.panel(mut v, "agent-panel", title, tui.Box { width: .Fill, height: .Fill }) { v =>
-        // M6.4 draws the vt rows, the selection highlight and the input cursor.
-        v.text("", .{ dim: true })
+        match s.agents.active {
+            .Some(ix) => match s.agents.panes.get_view(ix) {
+                .Some(p) => draw_pane(mut v, p),
+                .None => v.text_untrusted("No agent pane", tui.TextOptions { dim: true }),
+            },
+            .None => v.text_untrusted("No agent pane", tui.TextOptions { dim: true }),
+        }
+    }
+}
+
+/// Close pane `ix`: remove it, focus a neighbour, close the panel when empty.
+priv fn close_pane(mut s: fiveed.app.state.State, ix: u64) {
+    let removed: Option<AgentPane> = try {
+        Option.Some(s.agents.panes.remove(ix)?)
+    } catch {
+        std.NotFound { .. } => Option.None,
+    }
+    match move removed {
+        .Some(p) => {
+            let _ = p
+        }
+        .None => (),
+    }
+    let n = s.agents.panes.len()
+    if n == 0u64 {
+        s.agents.active = Option.None
+        s.agents.open = false
+    } else if ix >= n {
+        s.agents.active = Option.Some(n - 1u64)
+    } else {
+        s.agents.active = Option.Some(ix)
     }
 }
 
 /// Panel-local key handling (`keys_agent` passes unmatched keys here).
 pub fn handle_key(mut s: fiveed.app.state.State, ev: terminal.Event) -> tui.Action {
-    let _ = ev
-    match s.agents.open {
+    if !s.agents.open {
+        return tui.Action.None
+    }
+    let ix: u64 = match s.agents.active {
+        .Some(i) => i,
+        .None => return tui.Action.None,
+    }
+    if ix >= s.agents.panes.len() {
+        return tui.Action.None
+    }
+    match ev {
+        .Key { code, mods, kind, .. } => {
+            if kind == terminal.KEY_RELEASE {
+                return tui.Action.None
+            }
+            let ctrl: bool = (mods & terminal.MOD_CTRL) != 0u8
+            let shift: bool = (mods & terminal.MOD_SHIFT) != 0u8
+            let lower: u32 = if code >= 65u32 && code <= 90u32 { code + 32u32 } else { code }
+            if ctrl && shift && lower == 102u32 {
+                // Control+Shift+F: follow toggle.
+                s.agents.panes[ix].follow = !s.agents.panes[ix].follow
+                return tui.Action.Redraw
+            }
+            if ctrl && shift && lower == 119u32 {
+                // Control+Shift+W: close the pane (the session stops its terminal).
+                close_pane(mut s, ix)
+                return tui.Action.Redraw
+            }
+            if shift && code == terminal.KEY_PAGE_UP {
+                let page: u64 = if s.agents.panes[ix].rows > 1u16 {
+                    s.agents.panes[ix].rows.to_u64() - 1u64
+                } else {
+                    1u64
+                }
+                s.agents.panes[ix].scroll = s.agents.panes[ix].scroll + page
+                return tui.Action.Redraw
+            }
+            if shift && code == terminal.KEY_PAGE_DOWN {
+                let page: u64 = if s.agents.panes[ix].rows > 1u16 {
+                    s.agents.panes[ix].rows.to_u64() - 1u64
+                } else {
+                    1u64
+                }
+                let cur: u64 = s.agents.panes[ix].scroll
+                s.agents.panes[ix].scroll = if cur > page { cur - page } else { 0u64 }
+                return tui.Action.Redraw
+            }
+            match s.agents.panes[ix].status {
+                .Exited(_) => {
+                    if code == terminal.KEY_ENTER {
+                        s.agents.panes[ix].status = AgentStatus.NotStarted
+                        s.agents.panes[ix].lines.clear()
+                        s.agents.panes[ix].scroll = 0u64
+                        s.agents.panes[ix].cursor_row = 0u16
+                        s.agents.panes[ix].cursor_col = 0u16
+                        s.agents.panes[ix].cursor_visible = false
+                        return tui.Action.Redraw
+                    }
+                }
+                .Failed => {
+                    if code == terminal.KEY_ENTER {
+                        s.agents.panes[ix].status = AgentStatus.NotStarted
+                        s.agents.panes[ix].lines.clear()
+                        s.agents.panes[ix].scroll = 0u64
+                        s.agents.panes[ix].cursor_row = 0u16
+                        s.agents.panes[ix].cursor_col = 0u16
+                        s.agents.panes[ix].cursor_visible = false
+                        return tui.Action.Redraw
+                    }
+                }
+                .Running => (),
+                .NotStarted => (),
+            }
+            // Typing takes the pane back to the end of its output.
+            if s.agents.panes[ix].scroll != 0u64 {
+                s.agents.panes[ix].scroll = 0u64
+                return tui.Action.Redraw
+            }
+            tui.Action.None
+        }
         _ => tui.Action.None,
     }
 }
