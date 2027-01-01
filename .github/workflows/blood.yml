@@ -1,0 +1,81 @@
+name: Blood
+on: [push, pull_request]
+permissions:
+  contents: read
+
+# A new push on the same ref supersedes the previous run; do not keep building it.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Check and test
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Install Blood 0.0.30
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/blood.tar.gz" \
+            https://github.com/anomalyco/blood/releases/download/v0.0.30/blood-0.0.30-linux-x86_64.tar.gz
+          echo "634709a5df3dcea0b6922ad6d48c426cfe92987f1457c4a13e678ab4915cf1ab  $RUNNER_TEMP/blood.tar.gz" | sha256sum -c -
+          mkdir -p "$HOME/.blood/toolchains/v0.0.30" "$HOME/.blood/bin"
+          tar -xzf "$RUNNER_TEMP/blood.tar.gz" -C "$HOME/.blood/toolchains/v0.0.30"
+          ln -sfn "toolchains/v0.0.30" "$HOME/.blood/default"
+          ln -sfn "../default/blood" "$HOME/.blood/bin/blood"
+          ln -sfn "../default/blood-dev" "$HOME/.blood/bin/blood-dev"
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+          "$HOME/.blood/bin/blood" --version
+          clang --version
+      - name: Check the workspace
+        working-directory: blood
+        run: blood check
+      - name: Test the workspace
+        working-directory: blood
+        run: BLOOD_NO_VERDICT_CACHE=1 blood test
+
+  build:
+    name: Build the 5ed binary
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Install Blood 0.0.30
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/blood.tar.gz" \
+            https://github.com/anomalyco/blood/releases/download/v0.0.30/blood-0.0.30-linux-x86_64.tar.gz
+          echo "634709a5df3dcea0b6922ad6d48c426cfe92987f1457c4a13e678ab4915cf1ab  $RUNNER_TEMP/blood.tar.gz" | sha256sum -c -
+          mkdir -p "$HOME/.blood/toolchains/v0.0.30" "$HOME/.blood/bin"
+          tar -xzf "$RUNNER_TEMP/blood.tar.gz" -C "$HOME/.blood/toolchains/v0.0.30"
+          ln -sfn "toolchains/v0.0.30" "$HOME/.blood/default"
+          ln -sfn "../default/blood" "$HOME/.blood/bin/blood"
+          ln -sfn "../default/blood-dev" "$HOME/.blood/bin/blood-dev"
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+          "$HOME/.blood/bin/blood" --version
+          clang --version
+      - name: Build and smoke-test the binary
+        working-directory: blood
+        run: |
+          blood build fiveed.app.main -o "$RUNNER_TEMP/5ed"
+          "$RUNNER_TEMP/5ed" --version
+
+  scripts:
+    name: Scripts, workflows and docs
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Check the generated command table
+        run: python3 blood/scripts/gen_commands.py --check
+      - name: Test script and workflow validation
+        run: |
+          python3 tests/test_scripts.py
+          python3 tests/test_workflows.py
+      - name: Check the docs
+        run: |
+          bash scripts/check-docs.sh "$PWD"
+          bash scripts/test-check-docs.sh "$PWD"

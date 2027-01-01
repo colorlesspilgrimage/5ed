@@ -1133,7 +1133,7 @@ priv fn digest(h0: u64, src: [u8], seed: u64) -> u64 {
 
 test "cpp golden corpus and seeded inputs" {
     provide { std.sys.SystemFs } {
-        let expected = std.sys.Fs.read_text("../src/base/tests/lexer_golden.txt")?
+        let expected = std.sys.Fs.read_text("fixtures/syntax/lexer_golden.txt")?
         let actual: str = ""
         let files = Vec.new<Vec<u8>>()
         let names = Vec.new<str>()
@@ -1147,7 +1147,7 @@ test "cpp golden corpus and seeded inputs" {
         names.push("theme-5ed.5ed")
         names.push("torture.cpp.txt")
         for name in names {
-            let path: str = "../src/base/tests/lexer_data/"
+            let path: str = "fixtures/syntax/lexer_data/"
             path.push(name)
             let file = std.sys.Fs.read(path)?
             let h = BASIS

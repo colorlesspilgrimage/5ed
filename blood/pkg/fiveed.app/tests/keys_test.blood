@@ -303,7 +303,7 @@ test "keys: map_for follows focus and treat_as_code" {
         state.focus = fiveed.app.state.Focus.Prompt
         assert fiveed.app.keys.map_for(state) == "keys_global"
 
-        let code_state = opened_state("../src/custom/5ed_managed_ids.h")?
+        let code_state = opened_state("fixtures/app/5ed_managed_ids.h")?
         assert fiveed.app.keys.map_for(code_state) == "keys_code"
         let text_state = opened_state("../ship_files/config.5ed")?
         assert fiveed.app.keys.map_for(text_state) == "keys_file"
@@ -313,7 +313,7 @@ test "keys: map_for follows focus and treat_as_code" {
         let excluded = fiveed.app.state.State.new(cfg)
         excluded.panels[0].doc = fiveed.core.file.Document.open(
             1u64,
-            "../src/custom/5ed_managed_ids.h",
+            "fixtures/app/5ed_managed_ids.h",
         )?
         assert fiveed.app.keys.map_for(excluded) == "keys_file"
     }
@@ -390,7 +390,7 @@ test "keys: shipped bindings resolve documented commands" {
         let code_state = fiveed.app.state.State.new(config.clone())
         code_state.panels[0].doc = fiveed.core.file.Document.open(
             1u64,
-            "../src/custom/5ed_managed_ids.h",
+            "fixtures/app/5ed_managed_ids.h",
         )?
         assert fiveed.app.keys.map_for(code_state) == "keys_code"
         assert is_cmd(fiveed.app.keys.route(code_state, "Left", ctrl), fiveed.config.commands.Command.MoveLeftAlphaNumericBoundary)

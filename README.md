@@ -2,20 +2,22 @@
 
 A keyboard-driven code editor for Linux with split panes, built-in Git, and terminals for shells and coding agents.
 
-5ed is pivoting to a terminal UI. The graphical editor crates (`fiveed-ui`, `fiveed-render`, `fiveed-platform`, `fiveed-app`), their fonts, shaders, themes, packaging and design records were removed in the TUI pivot; the reusable core crates remain and the TUI itself is a later wave.
+5ed is written in Blood. The Rust crates that served as the reference implementation during the port were retired at the cutover; the editor now lives in the `blood/` workspace.
 
 [Getting started](docs/getting-started.md) · [Documentation](docs/README.md)
 
-## Core crates
+## Packages
 
-| Crate | What it holds |
+| Package | What it holds |
 | --- | --- |
-| `fiveed-core` | Buffers, file loading, sessions and editing primitives |
-| `fiveed-config` | The `.5ed` parser, settings, bindings and command metadata |
-| `fiveed-git` | Git command execution and parsing |
-| `fiveed-project` | Project files, build commands and diagnostics |
-| `fiveed-syntax` | C/C++ lexer and code index |
-| `fiveed-terminal` | Terminal emulator and PTY handling |
+| `fiveed.core` | Buffers, file loading, sessions and editing primitives |
+| `fiveed.config` | The `.5ed` parser, settings, bindings and command metadata |
+| `fiveed.git` | Git command execution and parsing |
+| `fiveed.project` | Project files, build commands and diagnostics |
+| `fiveed.syntax` | C/C++ lexer and code index |
+| `fiveed.agentterm` | Terminal emulator, PTY handling and agent panes |
+| `fiveed.proc` | Process-group and signal helpers |
+| `fiveed.app` | Terminal UI shell and the `5ed` binary |
 
 ## Features
 
@@ -28,18 +30,23 @@ A keyboard-driven code editor for Linux with split panes, built-in Git, and term
 
 ## Build and test
 
-Install Rust from [rustup](https://rustup.rs); rustup installs the toolchain pinned in `rust-toolchain.toml`. Then, from the source directory:
+Install the Blood toolchain pinned in `blood/workspace.blood` (0.0.30) from [blood-lang.org](https://blood-lang.org/). Then, from the source directory:
 
-    cargo build --workspace --locked
-    cargo test --workspace --locked
+    cd blood
+    blood check
+    blood test
+    blood build fiveed.app.main -o 5ed
 
 The checks are:
 
-    cargo fmt --all --check
-    cargo clippy --workspace --all-targets --locked -- -D warnings
-    cargo test --workspace --locked
-    scripts/check-docs.sh "$PWD"
-    scripts/test-check-docs.sh "$PWD"
+    cd blood
+    blood check
+    BLOOD_NO_VERDICT_CACHE=1 blood test
+    blood build fiveed.app.main -o /tmp/5ed
+    cd ..
+    python3 blood/scripts/gen_commands.py --check
+    bash scripts/check-docs.sh "$PWD"
+    bash scripts/test-check-docs.sh "$PWD"
     python3 tests/test_scripts.py
     python3 tests/test_workflows.py
 

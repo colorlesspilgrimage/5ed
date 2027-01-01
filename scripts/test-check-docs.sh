@@ -23,7 +23,9 @@ fail_test() {
 new_tree() {
     rm -rf "$WORK/tree"
     mkdir -p "$WORK/tree"
-    cp -r "$ROOT/docs" "$ROOT/ship_files" "$ROOT/scripts" "$ROOT/crates" "$WORK/tree/"
+    cp -r "$ROOT/docs" "$ROOT/ship_files" "$ROOT/scripts" "$WORK/tree/"
+    mkdir -p "$WORK/tree/blood/pkg/fiveed.config/data"
+    cp "$ROOT/blood/pkg/fiveed.config/data/commands.tsv" "$WORK/tree/blood/pkg/fiveed.config/data/"
     cp "$ROOT/README.md" "$ROOT/FEATURES.md" "$ROOT/MOBILE.md" "$ROOT/LICENSE" "$WORK/tree/"
 }
 
@@ -53,8 +55,8 @@ expect_fail "a changed binding makes docs/keys.md stale" "docs/keys.md is out of
 
 new_tree
 awk -F '\t' -v OFS='\t' '$1 == "allow_mouse" { $3 = "Another text." } { print }' \
-    "$WORK/tree/crates/fiveed-config/data/commands.tsv" > "$WORK/tree/commands.new"
-mv "$WORK/tree/commands.new" "$WORK/tree/crates/fiveed-config/data/commands.tsv"
+    "$WORK/tree/blood/pkg/fiveed.config/data/commands.tsv" > "$WORK/tree/commands.new"
+mv "$WORK/tree/commands.new" "$WORK/tree/blood/pkg/fiveed.config/data/commands.tsv"
 expect_fail "a changed description makes docs/commands.md stale" "docs/commands.md is out of date"
 
 new_tree
