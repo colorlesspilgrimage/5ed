@@ -1,5 +1,44 @@
 namespace fiveed.agentterm
 
+priv layer WatchHost = {
+    std.os.Libc, std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Live
+}
+
+/// Write `bytes` to `path` directly (create, truncate, close), the way the Rust
+/// tests' `fs::write` does, so the kernel reports a close-write event.
+priv fn put(path: str, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .Truncate)?
+    errdefer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, bytes)?
+    std.sys.Fs.close_quiet(move fd)
+}
+
+/// Drain the watcher's ready files, sorted, as base names.
+priv fn collect(mut w: DirWatch) -> Vec<str> needs { std.sys.Fs, std.os.Libc, std.sys.Clock } fails { std.sys.IoError } {
+    let names: Vec<str> = Vec.new<str>()
+    loop {
+        match DirWatch.next_file(mut w)? {
+            .Some(p) => names.push(leaf(p)),
+            .None => break,
+        }
+    }
+    names.sort()
+    names
+}
+
+/// Whether `DirWatch.open(path)` succeeds; the watch is closed again.
+priv fn opens(path: str) -> bool needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let w: DirWatch = try {
+        DirWatch.open(path)?
+    } catch {
+        std.sys.IoError { .. } => {
+            return false
+        },
+    }
+    DirWatch.close(move w)
+    true
+}
+
 test "the directory watch limits match the ported watcher" {
     assert MAX_DIRS == 4096u64
     assert MAX_DEPTH == 32u64
@@ -10,4 +49,266 @@ test "the directory watch limits match the ported watcher" {
     assert MAX_PANE_FILES == 32u64
     let q = std.sync.Channel.new<str>(MAX_PENDING)
     std.sync.Channel.release<str>(move q)
+}
+
+@target(os: "linux")
+test "reports written and renamed text files only" {
+    provide { WatchHost } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let root: str = std.path.resolve(std.test.TempDir.path(dir))?
+        std.sys.Fs.create_dir("$root/sub")?
+        std.sys.Fs.create_dir("$root/.git")?
+        std.sys.Fs.create_dir("$root/node_modules")?
+        put("$root/before.txt", b"old")?
+        let w: DirWatch = DirWatch.open(root)?
+        defer DirWatch.close(move w)
+        assert (DirWatch.next_file(mut w)?) is .None
+        put("$root/new.rs", b"fn main() {}")?
+        put("$root/sub/deep.c", b"int x;")?
+        put("$root/.hidden", b"x")?
+        put("$root/backup~", b"x")?
+        put("$root/binary", b"a\x00b")?
+        let big: Vec<u8> = std.Vec.filled<u8>(3u64 * 1024u64 * 1024u64, 97u8)
+        put("$root/big", big.view_of())?
+        put("$root/.git/HEAD", b"ref")?
+        put("$root/node_modules/x.js", b"x")?
+        // A rename across filesystems would copy, so stage in the same tree.
+        std.sys.Fs.create_dir("$root/.staging")?
+        put("$root/.staging/t", b"moved")?
+        std.sys.Fs.rename("$root/.staging/t", "$root/renamed.md")?
+        let names: Vec<str> = collect(mut w)?
+        assert names.len() == 3u64
+        assert names[0] == "deep.c"
+        assert names[1] == "new.rs"
+        assert names[2] == "renamed.md"
+    }
+}
+
+@target(os: "linux")
+test "a directory with too many files is bounded and reported" {
+    provide { WatchHost } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let root: str = std.path.resolve(std.test.TempDir.path(dir))?
+        let w: DirWatch = DirWatch.open(root)?
+        defer DirWatch.close(move w)
+        let made: str = "$root/flood"
+        std.sys.Fs.create_dir(made)?
+        let i: u64 = 0u64
+        while i < MAX_PENDING + 64u64 {
+            put("$made/f$i.txt", b"x")?
+            i += 1u64
+        }
+        let count: u64 = 0u64
+        loop {
+            match DirWatch.next_file(mut w)? {
+                .Some(_) => {
+                    count += 1u64
+                    assert count <= MAX_PENDING
+                },
+                .None => break,
+            }
+        }
+        assert count == MAX_PENDING
+        assert w.truncated
+        assert (DirWatch.next_file(mut w)?) is .None
+    }
+}
+
+@target(os: "linux")
+test "the directory budget is checked before pushing entries" {
+    provide { WatchHost } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let root: str = std.path.resolve(std.test.TempDir.path(dir))?
+        let tree: str = "$root/tree"
+        std.sys.Fs.create_dir(tree)?
+        std.sys.Fs.create_dir("$tree/a")?
+        std.sys.Fs.create_dir("$tree/b")?
+        // One directory of room is left for `tree`; its first child fills the
+        // budget and the second child is dropped with `truncated` set.
+        let (dirs, truncated) = scan_dir(tree, 2u64, MAX_DEPTH, MAX_SCAN_ENTRIES)
+        assert truncated
+        assert std.Set.len(dirs) == 2u64
+        assert std.Set.contains(dirs, tree)
+        assert std.Set.contains(dirs, "$tree/a")
+    }
+}
+
+@target(os: "linux")
+test "scanning entries stops at the budget" {
+    provide { WatchHost } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let root: str = std.path.resolve(std.test.TempDir.path(dir))?
+        let tree: str = "$root/tree"
+        std.sys.Fs.create_dir(tree)?
+        std.sys.Fs.create_dir("$tree/a")?
+        std.sys.Fs.create_dir("$tree/b")?
+        // `tree` itself is inspected for two entries: one fits the budget, the
+        // second stops the scan with `truncated` set.
+        let (dirs, truncated) = scan_dir(tree, MAX_DIRS, MAX_DEPTH, 1u64)
+        assert truncated
+        assert std.Set.len(dirs) == 1u64
+        assert std.Set.contains(dirs, tree)
+        let (all, complete) = scan_dir(tree, MAX_DIRS, MAX_DEPTH, 2u64)
+        assert !complete
+        assert std.Set.len(all) == 3u64
+    }
+}
+
+@target(os: "linux")
+test "a tree with more than MAX_DIRS directories is truncated" {
+    provide { WatchHost } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let root: str = std.path.resolve(std.test.TempDir.path(dir))?
+        let i: u64 = 0u64
+        while i < MAX_DIRS {
+            std.sys.Fs.create_dir("$root/d$i")?
+            i += 1u64
+        }
+        let w: DirWatch = DirWatch.open(root)?
+        defer DirWatch.close(move w)
+        assert w.truncated
+        put("$root/top.txt", b"x")?
+        let names: Vec<str> = collect(mut w)?
+        assert names.len() == 1u64
+        assert names[0] == "top.txt"
+    }
+}
+
+@target(os: "linux")
+test "a new directory is watched and its files reported" {
+    provide { WatchHost } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let root: str = std.path.resolve(std.test.TempDir.path(dir))?
+        let w: DirWatch = DirWatch.open(root)?
+        defer DirWatch.close(move w)
+        std.sys.Fs.create_dir("$root/made")?
+        put("$root/made/early.txt", b"a")?
+        let all: Vec<str> = collect(mut w)?
+        put("$root/made/late.txt", b"b")?
+        let more: Vec<str> = collect(mut w)?
+        for name in move more {
+            all.push(name)
+        }
+        all.sort()
+        all.dedup()
+        assert all.len() == 2u64
+        assert all[0] == "early.txt"
+        assert all[1] == "late.txt"
+    }
+}
+
+@target(os: "linux")
+test "directories deeper than MAX_DEPTH are not reported" {
+    provide { WatchHost } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let root: str = std.path.resolve(std.test.TempDir.path(dir))?
+        let chain: str = "$root"
+        let i: u64 = 0u64
+        while i < MAX_DEPTH + 1u64 {
+            chain = "$chain/d$i"
+            i += 1u64
+        }
+        std.os.mkdir_all(chain)?
+        let w: DirWatch = DirWatch.open(root)?
+        defer DirWatch.close(move w)
+        // `chain` is at depth MAX_DEPTH + 1: its parent (depth MAX_DEPTH) is
+        // watched, the directory itself is not.
+        let at_cap: str = std.path.parent_in(std.path.host_flavor(), chain) ?? ""
+        put("$at_cap/at-cap.txt", b"x")?
+        put("$chain/too-deep.txt", b"x")?
+        let names: Vec<str> = collect(mut w)?
+        assert names.len() == 1u64
+        assert names[0] == "at-cap.txt"
+    }
+}
+
+@target(os: "linux")
+test "a pane takes at most MAX_PANE_FILES per tick" {
+    provide { WatchHost } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let root: str = std.path.resolve(std.test.TempDir.path(dir))?
+        let w: DirWatch = DirWatch.open(root)?
+        defer DirWatch.close(move w)
+        let i: u64 = 0u64
+        while i < MAX_PANE_FILES + 8u64 {
+            put("$root/f$i.txt", b"x")?
+            i += 1u64
+        }
+        let first: u64 = 0u64
+        while first < MAX_PANE_FILES {
+            match DirWatch.next_file(mut w)? {
+                .Some(_) => first += 1u64,
+                .None => break,
+            }
+        }
+        assert first == MAX_PANE_FILES
+        // The pane's next tick takes the rest.
+        let second: u64 = 0u64
+        loop {
+            match DirWatch.next_file(mut w)? {
+                .Some(_) => second += 1u64,
+                .None => break,
+            }
+        }
+        assert second == 8u64
+        assert (DirWatch.next_file(mut w)?) is .None
+    }
+}
+
+@target(os: "linux")
+test "the text file filter rejects dots, backups, binary, oversize and non-directories" {
+    provide { WatchHost } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let root: str = std.path.resolve(std.test.TempDir.path(dir))?
+        put("$root/.hidden", b"x")?
+        put("$root/backup~", b"x")?
+        put("$root/binary", b"a\x00b")?
+        put("$root/exact", b"x")?
+        put("$root/over", b"x")?
+        std.sys.Fs.create_dir("$root/adir")?
+        assert !is_text_file("$root/.hidden")
+        assert !is_text_file("$root/backup~")
+        assert !is_text_file("$root/binary")
+        assert !is_text_file("$root/adir")
+        assert !is_text_file("$root/missing")
+        assert is_text_file("$root/exact")
+        // A NUL at or past NUL_SCAN_BYTES is outside the scanned head.
+        let in_head: Vec<u8> = std.Vec.filled<u8>(NUL_SCAN_BYTES - 1u64, 97u8)
+        in_head.push(0u8)
+        put("$root/nul-in-head", in_head.view_of())?
+        assert !is_text_file("$root/nul-in-head")
+        let past_head: Vec<u8> = std.Vec.filled<u8>(NUL_SCAN_BYTES, 97u8)
+        past_head.push(0u8)
+        put("$root/nul-past-head", past_head.view_of())?
+        assert is_text_file("$root/nul-past-head")
+        // Size limit: exactly MAX_FILE_SIZE is text, one byte more is not.
+        let exact: Vec<u8> = std.Vec.filled<u8>(MAX_FILE_SIZE, 97u8)
+        put("$root/exact-size", exact.view_of())?
+        assert is_text_file("$root/exact-size")
+        let over: Vec<u8> = std.Vec.filled<u8>(MAX_FILE_SIZE + 1u64, 97u8)
+        put("$root/over-size", over.view_of())?
+        assert !is_text_file("$root/over-size")
+    }
+}
+
+@target(os: "linux")
+test "opening a path that is not a directory fails" {
+    provide { WatchHost } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let root: str = std.path.resolve(std.test.TempDir.path(dir))?
+        put("$root/file.txt", b"x")?
+        assert opens(root)
+        assert !opens("$root/file.txt")
+        assert !opens("$root/missing")
+    }
 }

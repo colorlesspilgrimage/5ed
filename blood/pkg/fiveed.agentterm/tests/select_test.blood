@@ -1,5 +1,29 @@
 namespace fiveed.agentterm
 
+priv fn sel_term(rows: u64, cols: u64) -> vt.Terminal {
+    vt.Terminal.with_config(vt.Config {
+        size: vt.GridSize { rows, cols },
+        scrollback: .Disabled,
+    })
+}
+
+/// The Rust `select.rs` test screen: 4 rows, 20 columns, 50 lines of scrollback.
+priv fn sel_screen() -> vt.Terminal {
+    let e = vt.Terminal.with_config(vt.Config {
+        size: vt.GridSize { rows: 4u64, cols: 20u64 },
+        scrollback: vt.Scrollback.Lines(50u64),
+    })
+    e.feed_str("alpha beta gamma\r\nsecond line\r\nthird\r\n中x tail")
+    e
+}
+
+priv fn sel_text(s: Selection, e: vt.Terminal) -> str {
+    match Selection.text(s, e) {
+        .Some(out) => out,
+        .None => "",
+    }
+}
+
 test "a selection position holds a row and a column" {
     let p: Pos = Pos.new(3u64, 4u64)
     assert p.row == 3u64
@@ -7,4 +31,162 @@ test "a selection position holds a row and a column" {
     let s: Selection = Selection.new()
     assert !s.dragging
     assert DOUBLE_CLICK == std.time.millis(400i64)
+}
+
+test "drag selects characters in either direction" {
+    let e = sel_screen()
+    let t: u64 = 1_000_000_000u64
+    let s: Selection = Selection.new()
+    Selection.start(mut s, e, 0u64, 6u64, t)
+    assert s.dragging
+    Selection.extend(mut s, e, 1u64, 2u64)
+    Selection.finish(mut s)
+    assert !s.dragging
+    assert sel_text(s, e) == "beta gamma\nsec"
+    Selection.start(mut s, e, 1u64, 2u64, t + 5_000_000_000u64)
+    Selection.extend(mut s, e, 0u64, 6u64)
+    assert Selection.ends(s, false) == Option.Some((Pos.new(0u64, 6u64), Pos.new(1u64, 2u64)))
+    assert sel_text(s, e) == "beta gamma\nsec"
+}
+
+test "a click without a drag clears the selection" {
+    let e = sel_screen()
+    let s: Selection = Selection.new()
+    Selection.start(mut s, e, 0u64, 3u64, 1_000_000_000u64)
+    Selection.finish(mut s)
+    assert Selection.text(s, e) is .None && !s.dragging
+    assert Selection.ends(s, false) is .None
+}
+
+test "clicks cycle character word and line" {
+    let e = sel_screen()
+    let t: u64 = 1_000_000_000u64
+    let s: Selection = Selection.new()
+    Selection.start(mut s, e, 0u64, 7u64, t)
+    Selection.finish(mut s)
+    Selection.start(mut s, e, 0u64, 8u64, t + 100_000_000u64)
+    assert sel_text(s, e) == "beta"
+    Selection.finish(mut s)
+    // One column away still counts; the third click takes the line.
+    Selection.start(mut s, e, 0u64, 7u64, t + 200_000_000u64)
+    Selection.finish(mut s)
+    assert sel_text(s, e) == "alpha beta gamma"
+    Selection.start(mut s, e, 0u64, 7u64, t + 300_000_000u64)
+    // The fourth click starts over with a plain click.
+    Selection.finish(mut s)
+    assert Selection.text(s, e) is .None
+    // Too slow, another line or too far away restarts at one.
+    Selection.start(mut s, e, 0u64, 7u64, t + 900_000_000u64)
+    Selection.finish(mut s)
+    assert Selection.text(s, e) is .None
+    Selection.start(mut s, e, 1u64, 7u64, t + 1_000_000_000u64)
+    Selection.start(mut s, e, 1u64, 12u64, t + 1_100_000_000u64)
+    Selection.finish(mut s)
+    assert Selection.text(s, e) is .None
+}
+
+test "dragging after a double click goes by word" {
+    let e = sel_screen()
+    let t: u64 = 1_000_000_000u64
+    let s: Selection = Selection.new()
+    Selection.start(mut s, e, 0u64, 7u64, t)
+    Selection.finish(mut s)
+    Selection.start(mut s, e, 0u64, 7u64, t + 50_000_000u64)
+    Selection.extend(mut s, e, 0u64, 13u64)
+    assert sel_text(s, e) == "beta gamma"
+    Selection.extend(mut s, e, 0u64, 2u64)
+    assert sel_text(s, e) == "alpha beta"
+    Selection.extend(mut s, e, 1u64, 1u64)
+    assert sel_text(s, e) == "beta gamma\nsecond"
+}
+
+test "dragging after a triple click goes by line" {
+    let e = sel_screen()
+    let t: u64 = 1_000_000_000u64
+    let s: Selection = Selection.new()
+    let i: u64 = 0u64
+    while i < 3u64 {
+        Selection.start(mut s, e, 1u64, 2u64, t + i * 50_000_000u64)
+        Selection.finish(mut s)
+        i += 1u64
+    }
+    assert sel_text(s, e) == "second line"
+    Selection.extend(mut s, e, 2u64, 0u64)
+    assert sel_text(s, e) == "second line\nthird"
+    Selection.extend(mut s, e, 0u64, 19u64)
+    assert sel_text(s, e) == "alpha beta gamma\nsecond line"
+}
+
+test "a selection follows lines into scrollback and drops on the other screen" {
+    let e = sel_screen()
+    let s: Selection = Selection.new()
+    Selection.start(mut s, e, 1u64, 0u64, 1_000_000_000u64)
+    Selection.extend(mut s, e, 1u64, 5u64)
+    Selection.finish(mut s)
+    assert sel_text(s, e) == "second"
+    e.feed_str("\r\nmore\r\nmore")
+    assert vt.Terminal.scrollback_len(e) > 0u64
+    assert sel_text(s, e) == "second"
+    e.feed_str("\x1b[?1049h")
+    assert Selection.text(s, e) is .None
+    e.feed_str("\x1b[?1049l")
+    assert sel_text(s, e) == "second"
+}
+
+test "selection_span covers wide characters" {
+    let e = sel_screen()
+    let cells: Vec<vt.Cell> = abs_cells(e, 3u64)
+    assert cells.len() == 20u64
+    let c: [vt.Cell] = cells.view_of()
+    assert selection_span((Pos.new(3u64, 1u64), Pos.new(3u64, 1u64)), 3u64, c) == Option.Some((0u64, 1u64))
+    assert selection_span((Pos.new(2u64, 4u64), Pos.new(4u64, 2u64)), 3u64, c) == Option.Some((0u64, 19u64))
+    assert selection_span((Pos.new(2u64, 4u64), Pos.new(4u64, 2u64)), 5u64, c) is .None
+    assert selection_span((Pos.new(3u64, 5u64), Pos.new(3u64, 2u64)), 3u64, c) is .None
+}
+
+test "word_range follows the Rust cell classes" {
+    let e = sel_term(2u64, 16u64)
+    e.feed_str("a.b=c d")
+    let cells: Vec<vt.Cell> = abs_cells(e, 0u64)
+    let c: [vt.Cell] = cells.view_of()
+    assert word_range(c, 0u64) == (0u64, 2u64)
+    assert word_range(c, 3u64) == (3u64, 3u64)
+    assert word_range(c, 4u64) == (4u64, 4u64)
+    assert word_range(c, 5u64) == (5u64, 5u64)
+    assert word_range(c, 6u64) == (6u64, 6u64)
+    let w = sel_term(2u64, 16u64)
+    w.feed_str("x~y_-/z")
+    let wide: Vec<vt.Cell> = abs_cells(w, 0u64)
+    assert word_range(wide.view_of(), 0u64) == (0u64, 6u64)
+    // A wide character and its tail belong to the same word run.
+    let s = sel_screen()
+    let row: Vec<vt.Cell> = abs_cells(s, 3u64)
+    assert word_range(row.view_of(), 0u64) == (0u64, 2u64)
+    assert word_range(row.view_of(), 4u64) == (4u64, 7u64)
+}
+
+test "selected text trims trailing spaces" {
+    let e = sel_term(3u64, 12u64)
+    e.feed_str("hello   \r\nworld")
+    let s: Selection = Selection.new()
+    Selection.start(mut s, e, 0u64, 0u64, 1_000_000_000u64)
+    Selection.extend(mut s, e, 0u64, 4u64)
+    assert sel_text(s, e) == "hello"
+    Selection.extend(mut s, e, 0u64, 7u64)
+    assert sel_text(s, e) == "hello"
+    Selection.extend(mut s, e, 1u64, 2u64)
+    assert sel_text(s, e) == "hello\nwor"
+}
+
+test "clearing the selection forgets it" {
+    let e = sel_screen()
+    let s: Selection = Selection.new()
+    Selection.start(mut s, e, 0u64, 0u64, 1_000_000_000u64)
+    Selection.extend(mut s, e, 0u64, 4u64)
+    Selection.finish(mut s)
+    assert Selection.text(s, e) is .Some("alpha")
+    Selection.clear(mut s)
+    assert !s.active && !s.dragging
+    assert Selection.ends(s, false) is .None
+    assert Selection.text(s, e) is .None
 }

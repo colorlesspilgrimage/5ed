@@ -7,6 +7,15 @@
 //! name neither starts with `.` nor ends with `~`; directories whose name starts
 //! with `.`, or is `node_modules` or `__pycache__`, are not watched. A pane takes at
 //! most `MAX_PANE_FILES` files from its watcher per tick.
+//!
+//! `pkg/watch` attaches a whole tree and has no directory, depth or entry budget
+//! of its own (upstream gap: watch caps). The caps are enforced here, at the
+//! caller-facing edge: `DirWatch.open` scans the tree under the same budgets the
+//! Rust watcher used and keeps the set of directories that were admitted; events
+//! for files under any other directory are dropped, and a directory that appears
+//! after the watch started is admitted (and its existing text files reported) only
+//! while the budget allows. `truncated` is set whenever the budget or the pending
+//! queue dropped something.
 namespace fiveed.agentterm
 
 /// Most directories watched under one pane's root.
@@ -34,26 +43,338 @@ pub struct DirWatch {
     priv watch: watch.Watch,
     priv pending: std.sync.Channel<str>,
     priv root: str,
+    priv dirs: std.Set<str>,
 }
 
 /// Watch `root` and the directories below it. Fails when no directory can be
 /// watched.
-///
-/// Contract stub: M3.2 implements the body; this fails with ENOSYS.
 pub fn DirWatch.open(root: str) -> DirWatch needs { std.sys.Fs, std.os.Libc, std.sys.Clock } fails { std.sys.IoError } {
-    fail std.sys.io_of(std.os.ENOSYS, root)
+    let st: std.sys.Stat = std.sys.Fs.lstat(root)?
+    if !(st.kind is std.sys.FileKind.Dir) {
+        fail std.sys.io_of(std.os.ENOTDIR, root)
+    }
+    let (dirs, truncated) = scan_dir(root, MAX_DIRS, MAX_DEPTH, MAX_SCAN_ENTRIES)
+    let ignore: Vec<str> = Vec.new<str>()
+    ignore.push("node_modules")
+    ignore.push("__pycache__")
+    ignore.push(".git")
+    ignore.push(".*")
+    let cfg = watch.Config {
+        ignore,
+        coalesce_ms: 0u64,
+        gitignore: false,
+    }
+    let w: watch.Watch = watch.Watch.open(move cfg)?
+    let attached: Option<u32> = w.attach(root)
+    if attached is .None {
+        watch.Watch.close(move w)
+        fail std.sys.io_of(std.os.EACCES, root)
+    }
+    let pending: std.sync.Channel<str> = std.sync.Channel.new<str>(MAX_PENDING)
+    DirWatch {
+        truncated,
+        watch: move w,
+        pending,
+        root: root.clone(),
+        dirs: move dirs,
+    }
 }
 
 /// The next text file that was written or moved into place, if any. Drains what is
 /// ready without waiting; a pane calls it at most `MAX_PANE_FILES` times per tick.
-///
-/// Contract stub: M3.2 implements the body.
 pub fn DirWatch.next_file(mut w: DirWatch) -> Option<str> needs { std.sys.Fs, std.os.Libc, std.sys.Clock } fails { std.sys.IoError } {
-    Option.None
+    if std.sync.Channel.len(w.pending) == 0u64 {
+        drain(mut w)?
+    }
+    match std.sync.Channel.try_recv(w.pending) {
+        .Ok(path) => Option.Some(path),
+        .Err(_) => Option.None,
+    }
 }
 
 /// Close the watcher and release its queue, consuming the watch.
 pub fn DirWatch.close(move w: DirWatch) needs { std.sys.Fs, std.os.Libc } {
     std.sync.Channel.release<str>(move w.pending)
     watch.Watch.close(move w.watch)
+}
+
+/// Pump every event `pkg/watch` has ready into `w.pending`, coalesced.
+///
+/// Mirrors the Rust `DirWatch::drain`: at most `MAX_SCAN_ENTRIES` events are
+/// inspected per pass, and files beyond `MAX_PENDING` are dropped with
+/// `truncated` set. `next_batch` is called with `wait_ms = 0` and a zero coalesce
+/// window, so a pass never waits for a timer.
+priv fn drain(mut w: DirWatch) -> () needs { std.sys.Fs, std.os.Libc, std.sys.Clock } fails { std.sys.IoError } {
+    let inspected: u64 = 0u64
+    loop {
+        let batch: Vec<watch.Event> = Vec.new<watch.Event>()
+        let n: u64 = watch.Watch.next_batch(mut w.watch, mut batch, 0u64)?
+        if n == 0u64 {
+            return
+        }
+        for ev in move batch {
+            if inspected >= MAX_SCAN_ENTRIES {
+                w.truncated = true
+                return
+            }
+            inspected += 1u64
+            absorb(mut w, move ev)
+        }
+    }
+}
+
+/// Apply one event: admit new directories, report new or rewritten text files.
+priv fn absorb(mut w: DirWatch, move ev: watch.Event) needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if ev.kind is watch.Kind.Delete {
+        return
+    }
+    let st: std.sys.Stat = try {
+        std.sys.Fs.lstat(ev.path)?
+    } catch {
+        std.sys.IoError { .. } => {
+            return
+        },
+    }
+    if st.kind is std.sys.FileKind.Dir {
+        if ev.kind is watch.Kind.Create {
+            admit_dir(mut w, ev.path)
+        }
+        return
+    }
+    if !(st.kind is std.sys.FileKind.File) {
+        return
+    }
+    let parent: str = std.path.parent_in(std.path.host_flavor(), ev.path) ?? ""
+    if !std.Set.contains(w.dirs, parent) {
+        return
+    }
+    if !is_text_file(ev.path) {
+        return
+    }
+    enqueue(mut w, move ev.path)
+}
+
+/// Admit a directory that appeared after the watch started and report the text
+/// files already inside it, like the Rust watcher's `add_with_budget(report_files)`.
+priv fn admit_dir(mut w: DirWatch, path: str) needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let name: str = leaf(path)
+    if skip_dir(name) {
+        return
+    }
+    let depth: u64 = depth_under(w.root, path)
+    if depth == 0u64 || depth > MAX_DEPTH {
+        return
+    }
+    let parent: str = std.path.parent_in(std.path.host_flavor(), path) ?? ""
+    if !std.Set.contains(w.dirs, parent) {
+        return
+    }
+    if std.Set.len(w.dirs) >= MAX_DIRS {
+        w.truncated = true
+        return
+    }
+    let stack: Vec<(str, u64)> = Vec.new<(str, u64)>()
+    stack.push((path.clone(), depth))
+    let inspected: u64 = 0u64
+    while stack.len() > 0u64 {
+        let frame = stack.pop() ?? ("", 0u64)
+        let dir: str = frame.0
+        let level: u64 = frame.1
+        if std.Set.len(w.dirs) >= MAX_DIRS {
+            w.truncated = true
+            return
+        }
+        if std.Set.contains(w.dirs, dir) {
+            continue
+        }
+        std.Set.insert(mut w.dirs, dir.clone())
+        let entries: Vec<std.sys.DirEntry> = try {
+            std.sys.Fs.list(dir)?
+        } catch {
+            std.sys.IoError { .. } => Vec.new<std.sys.DirEntry>(),
+        }
+        for e in entries {
+            if inspected >= MAX_SCAN_ENTRIES {
+                w.truncated = true
+                return
+            }
+            inspected += 1u64
+            let child: str = std.path.join(dir, e.name)
+            if e.kind is std.sys.FileKind.Dir {
+                if !skip_dir(e.name) && level < MAX_DEPTH {
+                    if std.Set.len(w.dirs) + stack.len() >= MAX_DIRS {
+                        w.truncated = true
+                    } else {
+                        stack.push((child, level + 1u64))
+                    }
+                }
+            } else if e.kind is std.sys.FileKind.File {
+                if is_text_file(child) {
+                    enqueue(mut w, move child)
+                }
+            }
+        }
+    }
+}
+
+/// Queue `path` unless `MAX_PENDING` files are already waiting.
+priv fn enqueue(mut w: DirWatch, move path: str) {
+    if std.sync.Channel.len(w.pending) >= MAX_PENDING {
+        w.truncated = true
+        return
+    }
+    match std.sync.Channel.try_send(w.pending, move path) {
+        .Ok(_) => (),
+        .Err(_) => {
+            w.truncated = true
+        },
+    }
+}
+
+/// Scan `root` and its subdirectories the way the Rust watcher admits them:
+/// `max_dirs` directories at most (the root counts), descending only from
+/// directories above `max_depth`, and inspecting at most `max_entries` entries.
+/// Returns the admitted directory set and whether a budget dropped something.
+priv fn scan_dir(root: str, max_dirs: u64, max_depth: u64, max_entries: u64) -> (std.Set<str>, bool) needs { std.sys.Fs } {
+    let dirs: std.Set<str> = std.Set.new<str>()
+    let truncated: bool = false
+    let inspected: u64 = 0u64
+    let stack: Vec<(str, u64)> = Vec.new<(str, u64)>()
+    stack.push((root.clone(), 0u64))
+    while stack.len() > 0u64 {
+        let frame = stack.pop() ?? ("", 0u64)
+        let dir: str = frame.0
+        let depth: u64 = frame.1
+        if std.Set.len(dirs) >= max_dirs {
+            truncated = true
+            return (move dirs, truncated)
+        }
+        if std.Set.contains(dirs, dir) {
+            continue
+        }
+        std.Set.insert(mut dirs, dir.clone())
+        let entries: Vec<std.sys.DirEntry> = try {
+            std.sys.Fs.list(dir)?
+        } catch {
+            std.sys.IoError { .. } => Vec.new<std.sys.DirEntry>(),
+        }
+        for e in entries {
+            if inspected >= max_entries {
+                truncated = true
+                return (move dirs, truncated)
+            }
+            inspected += 1u64
+            if e.kind is std.sys.FileKind.Dir {
+                if !skip_dir(e.name) && depth < max_depth {
+                    if std.Set.len(dirs) + stack.len() >= max_dirs {
+                        truncated = true
+                    } else {
+                        stack.push((std.path.join(dir, e.name), depth + 1u64))
+                    }
+                }
+            }
+        }
+    }
+    (move dirs, truncated)
+}
+
+/// Dot directories, `node_modules` and `__pycache__` are not watched.
+priv fn skip_dir(name: str) -> bool {
+    if std.text.starts_with(name, ".") {
+        return true
+    }
+    name == "node_modules" || name == "__pycache__"
+}
+
+/// A regular file of at most `MAX_FILE_SIZE` with no NUL byte in its first
+/// `NUL_SCAN_BYTES` bytes; names that start with `.` or end with `~` are left out.
+priv fn is_text_file(path: str) -> bool needs { std.sys.Fs } {
+    let name: str = leaf(path)
+    if name.len() == 0u64 {
+        return false
+    }
+    if std.text.starts_with(name, ".") || std.text.ends_with(name, "~") {
+        return false
+    }
+    let fd: std.os.Fd = try {
+        std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+    } catch {
+        std.sys.IoError { .. } => {
+            return false
+        },
+    }
+    let ok: bool = head_is_text(fd)
+    std.sys.Fs.close_quiet(move fd)
+    ok
+}
+
+/// Whether an open file is regular, at most `MAX_FILE_SIZE` bytes, and has no
+/// NUL byte in its first `NUL_SCAN_BYTES` bytes.
+priv fn head_is_text(fd: std.os.Fd) -> bool needs { std.sys.Fs } {
+    let st: std.sys.Stat = try {
+        std.sys.Fs.stat_fd(fd)?
+    } catch {
+        std.sys.IoError { .. } => {
+            return false
+        },
+    }
+    if !(st.kind is std.sys.FileKind.File) || st.len > MAX_FILE_SIZE {
+        return false
+    }
+    let want: u64 = if st.len < NUL_SCAN_BYTES {
+        st.len
+    } else {
+        NUL_SCAN_BYTES
+    }
+    let head: std.bytes.Bytes = std.bytes.Bytes.new()
+    let _ = try {
+        std.sys.Fs.read_at(fd, 0u64, want, mut head)?
+    } catch {
+        std.sys.IoError { .. } => {
+            return false
+        },
+    }
+    let n: u64 = std.bytes.Bytes.len(head)
+    let i: u64 = 0u64
+    while i < n {
+        if std.bytes.Bytes.byte(head, i) == 0u8 {
+            return false
+        }
+        i += 1u64
+    }
+    true
+}
+
+/// The last path component of `p`.
+priv fn leaf(p: str) -> str {
+    if !std.text.contains(p, "/") {
+        return p.clone()
+    }
+    let at: u64 = std.text.rfind(p, "/") ?? 0u64
+    p[at + 1u64..p.len()].clone()
+}
+
+/// How many directory levels `path` lies below `root` (0 for `root` itself).
+priv fn depth_under(root: str, path: str) -> u64 {
+    let base: u64 = root.len()
+    if path.len() <= base {
+        return 0u64
+    }
+    let start: u64 = if std.text.starts_with(path, root) {
+        base
+    } else {
+        0u64
+    }
+    let n: u64 = 0u64
+    let i: u64 = start
+    let len: u64 = path.len()
+    while i < len {
+        let at: u64 = std.text.find_byte_in(path, i, len, 47u8)
+        if at >= len {
+            return n
+        }
+        n += 1u64
+        i = at + 1u64
+    }
+    n
 }
