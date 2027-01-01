@@ -69,7 +69,8 @@ fn command_metadata_and_bindings() {
     let cfg = Config::parse(include_str!("../../../ship_files/bindings.5ed")).unwrap();
     let (keys, errors) = Bindings::load(&cfg);
     assert!(errors.is_empty(), "{errors:?}");
-    assert_eq!(keys.count(), 157);
+    assert!(!COMMANDS.iter().any(|c| c.name == "toggle_filebar"));
+    assert!(!COMMANDS.iter().any(|c| c.name == "word_complete_drop_down"));
     assert_eq!(keys.resolve("keys_code", "S", CONTROL), Some(Command::Save));
     assert_eq!(
         keys.resolve("keys_code", "O", CONTROL),
@@ -80,6 +81,69 @@ fn command_metadata_and_bindings() {
         keys.resolve("keys_git", "X", ALT),
         Some(Command::CommandLister)
     );
+}
+
+#[test]
+fn binding_fallback_chain_and_chord_lookup() {
+    let cfg = Config::parse(
+        r#"
+        keys_global = {
+            { "save", "S", "Control" },
+            { "undo", "Z", "Control" },
+        };
+        keys_file = {
+            { "save", "S", "Control", "Shift" },
+            { "copy", "C", "Control" },
+        };
+        keys_code = {
+            { "copy", "C", "Alt" },
+            { "undo", "C", "Control" },
+        };
+        "#,
+    )
+    .unwrap();
+    let (keys, errors) = Bindings::load(&cfg);
+    assert!(errors.is_empty(), "{errors:?}");
+    // Own map first, then the fallback chain; code-only bindings do not leak
+    // into the file or global maps.
+    assert_eq!(keys.resolve("keys_code", "S", CONTROL), Some(Command::Save));
+    assert_eq!(
+        keys.resolve("keys_code", "S", CONTROL | SHIFT),
+        Some(Command::Save)
+    );
+    assert_eq!(keys.resolve("keys_file", "C", ALT), None);
+    assert_eq!(keys.resolve("keys_file", "C", CONTROL), Some(Command::Copy));
+    assert_eq!(keys.resolve("keys_code", "C", ALT), Some(Command::Copy));
+    // A key bound to another command in the active map hides the fallback.
+    assert_eq!(keys.resolve("keys_code", "C", CONTROL), Some(Command::Undo));
+    assert_eq!(keys.resolve("keys_file", "C", CONTROL), Some(Command::Copy));
+    assert_eq!(keys.resolve("keys_agent", "S", CONTROL), None);
+    // Chords: own map before fallbacks, fewest modifiers first within a map,
+    // deduplicated, and filtered by what the key resolves to.
+    assert_eq!(
+        keys.chords("keys_code", Command::Save),
+        vec![("S", CONTROL | SHIFT), ("S", CONTROL)]
+    );
+    assert_eq!(keys.chords("keys_code", Command::Copy), vec![("C", ALT)]);
+    assert_eq!(
+        keys.chords("keys_file", Command::Copy),
+        vec![("C", CONTROL)]
+    );
+    assert_eq!(keys.chords("keys_agent", Command::Save), vec![]);
+    // key_for follows file order within the chain.
+    assert_eq!(
+        keys.key_for("keys_code", Command::Save),
+        Some(("S".to_owned(), CONTROL | SHIFT))
+    );
+    assert_eq!(
+        keys.key_for("keys_file", Command::Copy),
+        Some(("C".to_owned(), CONTROL))
+    );
+    assert_eq!(
+        keys.key_for("keys_code", Command::Copy),
+        Some(("C".to_owned(), ALT))
+    );
+    assert_eq!(keys.key_for("keys_agent", Command::Save), None);
 }
 #[test]
 fn malformed_or_cyclic_settings() {

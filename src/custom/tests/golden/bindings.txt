@@ -2,7 +2,7 @@ parse bindings.5ed
   version none
   errors 0
   assignments 5
-  keys_global[0] = compound 45 {
+  keys_global[0] = compound 44 {
     compound 3 {
       string "keyboard_macro_start_recording"
       string "U"
@@ -97,11 +97,6 @@ parse bindings.5ed
       string "M"
       string "Alt"
       string "Shift"
-    }
-    compound 3 {
-      string "toggle_filebar"
-      string "B"
-      string "Alt"
     }
     compound 3 {
       string "execute_any_cli"
@@ -508,7 +503,7 @@ parse bindings.5ed
       string "Shift"
     }
   }
-  keys_code[0] = compound 30 {
+  keys_code[0] = compound 29 {
     compound 3 {
       string "move_left_alpha_numeric_boundary"
       string "Left"
@@ -547,12 +542,6 @@ parse bindings.5ed
       string "auto_indent_line_at_cursor"
       string "Tab"
       string "Shift"
-    }
-    compound 4 {
-      string "word_complete_drop_down"
-      string "Tab"
-      string "Shift"
-      string "Control"
     }
     compound 3 {
       string "write_block"

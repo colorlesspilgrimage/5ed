@@ -30,7 +30,6 @@ Works in every view, also in a lister or the build panel.
 | `Alt+Shift+N` | `goto_prev_jump` | If a buffer containing jump locations has been locked in, goes to the previous jump in the buffer, skipping sub jump locations. |
 | `Alt+M` | `build_in_build_panel` | Looks for a build.sh or makefile in the current and parent directories.  Runs the first that it finds and prints the output to *compilation*.  Puts the *compilation* buffer in a panel at the footer of the current view. |
 | `Alt+Shift+M` | `goto_first_jump` | If a buffer containing jump locations has been locked in, goes to the first jump in the buffer. |
-| `Alt+B` | `toggle_filebar` | Toggles the visibility status of the current view's filebar. |
 | `Alt+Z` | `execute_any_cli` | Queries for an output buffer name and system command, runs the system command as a CLI and prints the output to the specified buffer. |
 | `Alt+Shift+Z` | `execute_previous_cli` | If the command execute_any_cli has already been used, this will execute a CLI reusing the most recent buffer name and command. |
 | `Alt+A` | `agent_open` | Opens an interactive list of the agents in config.5ed and starts the one you choose in a panel on the right. An agent that is already running is shown again, not started twice. |
@@ -136,7 +135,6 @@ Works in a buffer whose file extension is in `treat_as_code`. It also has everyt
 | `Tab` | `word_complete` | Iteratively tries completing the word to the left of the cursor with other words in open buffers that have the same prefix string. |
 | `Control+Tab` | `auto_indent_range` | Auto-indents the range between the cursor and the mark. |
 | `Shift+Tab` | `auto_indent_line_at_cursor` | Auto-indents the line on which the cursor sits. |
-| `Shift+Control+Tab` | `word_complete_drop_down` | Word complete with drop down menu. |
 | `Alt+R` | `write_block` | At the cursor, insert a block comment. |
 | `Alt+T` | `write_todo` | At the cursor, insert a '// TODO' comment, includes user name if it was specified in config.5ed. |
 | `Alt+Y` | `write_note` | At the cursor, insert a '// NOTE' comment, includes user name if it was specified in config.5ed. |
