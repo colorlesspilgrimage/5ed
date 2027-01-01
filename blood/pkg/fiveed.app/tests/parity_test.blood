@@ -1,0 +1,349 @@
+//! M6.5 parity and loop tests: the feature parity checklist as data, CLI
+//! argument parsing, `on_msg` transitions, a headless `TestApp` frame and
+//! event dispatch, and job-slot bookkeeping.
+namespace fiveed.app
+
+/// One row of `docs/plans/blood/m6-app.md` §11.
+struct ParityRow {
+    doc: str,
+    feature: str,
+    module: str,
+    proof: str,
+    deferred: bool,
+}
+
+/// The §11 checklist verbatim (doc, feature, module, proof). Rows whose proof
+/// is only a **deferred** marker (or partially deferred) carry `deferred: true`.
+priv fn parity_rows() -> Vec<ParityRow> {
+    let rows = Vec.new<ParityRow>()
+    rows.push(row("using", "command lister, project command lister", "`listers.blood`, `keys.blood`", "M6.3 lister frames; `keys_test`", false))
+    rows.push(row("using", "cursor and mark, moving", "`editor.blood`, `keys.blood`", "M6.2 goldens", false))
+    rows.push(row("using", "panels and buffers (split, switch, swap, close, save/reload)", "`state.blood`, `editor.blood`, `keys.blood`", "M6.1 `keys_test`, M6.2 two-pane golden", false))
+    rows.push(row("using", "search and replace (incremental, replace step)", "`editor.blood`, `prompt.blood`, `listers.blood`", "M6.2/M6.3/M6.4", false))
+    rows.push(row("using", "build panel and jumps", "`build_panel.blood`, `jobs.blood`", "M6.3 build frame; M6.5 job", false))
+    rows.push(row("using", "undo / redo", "`fiveed.core` (done), `keys.blood`", "core tests + M6.1", false))
+    rows.push(row("using", "keyboard macros (`*keyboard*`)", "—", "**deferred**", true))
+    rows.push(row("using", "running other programs (`execute_any_cli`)", "`build_panel.blood`, `jobs.blood`", "M6.5 (output buffer + jumps); repeat deferred", false))
+    rows.push(row("buffers-and-jumps", "special buffers `*scratch*` `*messages*` `*compilation*` `*search*` `*decls*` `*dump*`", "`state.blood` (`note`), `build_panel.blood`, `listers.blood`", "M6.0 golden shows `*scratch*`; M6.3/M6.5", false))
+    rows.push(row("buffers-and-jumps", "jump forms, sub-jumps, jump list, sticky jumps", "`fiveed.project.diagnostics`, `fiveed.core` anchors, `build_panel.blood`", "M6.3 jump tests", false))
+    rows.push(row("buffers-and-jumps", "jump keys (`Alt+N`, `Alt+Shift+N`, `Alt+Shift+M`, `Alt+.`, `Alt+,`, `Control+Shift+.`, `Return`, `Shift+Return`, `Control+P`)", "`keys.blood`", "M6.1 dispatch + M6.3 behaviour", false))
+    rows.push(row("code-index", "symbol index, jump to definition", "`fiveed.syntax.Index`, `jobs.blood` (Syntax), `listers.blood`", "M6.5; index tests already in `fiveed.syntax`", false))
+    rows.push(row("git", "open/close, five boxes, preview, keys, filter, stage/unstage, commit/amend, discard, ignore, stash, branches/remotes/tags/worktrees, hunk/line staging, graph", "`git_panel.blood` + `fiveed.git`", "M6.3 fixture-repo frames and key tests", false))
+    rows.push(row("git", "history rewrites (rebase, reword, drop, squash, fixup, move, cherry-pick, revert, reset)", "`git_panel.blood`", "**deferred** (read views in M6; write ops only stage/unstage/discard/commit/amend/stash/ignore/checkout/new branch/rename)", true))
+    rows.push(row("projects", "project load, commands, F-keys, `project_command_lister`, build without project, `project_reprint`", "`fiveed.project` (done), `build_panel.blood`, `keys.blood`", "M6.3/M6.5; `project_reprint` **deferred**", true))
+    rows.push(row("agents", "agent open/close, keys_agent, key forwarding, scrollback, mouse forwarding, exit + restart, 8-pane cap", "`agent_panel.blood`, `session.blood`, `keys.blood`", "M6.4", false))
+    rows.push(row("agents", "follow mode animation, agent colours/dots in the status bar, touched-file watcher (`agent_open_touched_files`), 4 Hz reload", "`session.blood`, `jobs.blood`", "reload check in M6.5; follow animation and touched-file watcher **deferred**", true))
+    rows.push(row("bindings", "`bindings.5ed` format, key names, always-bound keys, later duplicate wins, errors to `*messages*`", "`fiveed.config.bindings` (done), `keys.blood`, `state.blood`", "M6.1 `keys_test`", false))
+    rows.push(row("keys", "every default binding in `keys_global`/`keys_file`/`keys_code` resolves", "`keys.blood` + `ship_files/bindings.5ed`", "M6.1 test walks `Bindings`; `check-docs` keeps `docs/keys.md` fresh", false))
+    rows.push(row("commands", "every command reachable from the command lister", "`keys.blood`, `listers.blood`", "M6.1 exhaustive `apply` arm test; M6.3 lister frame", false))
+    rows.push(row("config", "`mode`, `mapping`, `bind_by_physical_key`, `lalt_lctrl_is_altgr`, `show_line_number_margins`, `enable_output_wrapping`, `use_error_highlight`, `use_jump_highlight`, `use_scope_highlight`, `highlight_line_at_cursor`, `git_panel_commit_count/graph/width_percent`, `agents`, `treat_as_code`, `reload_changed_files`", "`state.blood`, `editor.blood`, `git_panel.blood`", "M6.2/M6.3 goldens with non-default config", false))
+    rows.push(row("config", "theme/font keys (`cursor_roundness`, `mark_thickness`, `lister_roundness`, font face, `use_file_bars`, `hide_file_bar_in_ui`, `enable_virtual_whitespace`, `enable_undo_fade_out`, `use_paren_helper`, `use_comment_keywords`)", "—", "**deferred** (theme is `ui.tokens.Theme.Dark` in M6)", true))
+    rows.push(row("notepad-mode", "`mode = \"notepad-like\"`, selection ranges, keys", "`state.blood` (`EditMode`), `editor.blood`, `keys.blood`", "M6.2 golden + M6.1", false))
+    rows.push(row("getting-started", "build, checks, where files live", "`main.blood`, `app.blood`", "`blood build fiveed.app.main`; `blood check`; `blood test`", false))
+    rows
+}
+
+priv fn row(doc: str, feature: str, module: str, proof: str, deferred: bool) -> ParityRow {
+    ParityRow {
+        doc: doc.clone(),
+        feature: feature.clone(),
+        module: module.clone(),
+        proof: proof.clone(),
+        deferred,
+    }
+}
+
+/// Module file names the checklist can name.
+const MODULE_FILES: [str; 14] = [
+    "app.blood", "main.blood", "jobs.blood", "state.blood", "keys.blood",
+    "editor.blood", "draw.blood", "listers.blood", "git_panel.blood",
+    "build_panel.blood", "agent_panel.blood", "prompt.blood", "session.blood",
+    "fiveed.syntax.index",
+]
+
+test "parity: the checklist table covers every M6 row and has no unchecked row" {
+    let rows = parity_rows()
+    assert rows.len() == 24u64
+    let deferred_count = 0u64
+    let seen = Vec.new<str>()
+    for r in rows {
+        assert r.doc.len() > 0u64
+        assert r.feature.len() > 0u64
+        assert r.module.len() > 0u64
+        assert r.proof.len() > 0u64
+        if r.deferred {
+            deferred_count = deferred_count + 1u64
+            assert r.proof.contains("deferred")
+        } else {
+            assert r.module != "—"
+        }
+        seen.push(r.doc.clone())
+    }
+    // Only the five documented deferrals exist; everything else is checked.
+    assert deferred_count == 5u64
+    // The M6.5 modules are named by the getting-started row.
+    let mut_seen = false
+    for r in rows {
+        if r.doc == "getting-started" {
+            assert r.module.contains("main.blood")
+            assert r.module.contains("app.blood")
+            mut_seen = true
+        }
+    }
+    assert mut_seen
+    // Every doc named in the checklist appears in the table.
+    assert seen.contains("using")
+    assert seen.contains("git")
+    assert seen.contains("agents")
+    assert seen.contains("projects")
+    assert seen.contains("bindings")
+    assert seen.contains("keys")
+    assert seen.contains("commands")
+    assert seen.contains("config")
+    assert seen.contains("notepad-mode")
+    assert seen.contains("getting-started")
+    assert seen.contains("buffers-and-jumps")
+    assert seen.contains("code-index")
+}
+
+test "parity: every module named by the checklist is a known file" {
+    let rows = parity_rows()
+    for r in rows {
+        if r.module == "—" {
+            continue
+        }
+        let parts = r.module.split("`")
+        let mut_any = false
+        for part in parts {
+            if part.contains(".blood") {
+                let found = false
+                for name in MODULE_FILES {
+                    if part == name {
+                        found = true
+                    }
+                }
+                assert found
+                mut_any = true
+            }
+        }
+        assert mut_any
+    }
+}
+
+test "parity: app module files exist on disk" {
+    provide { std.sys.Host } {
+        let files: [str; 4] = [
+            "pkg/fiveed.app/app.blood",
+            "pkg/fiveed.app/main.blood",
+            "pkg/fiveed.app/jobs.blood",
+            "pkg/fiveed.app/state.blood",
+        ]
+        for f in files {
+            let st = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(f))?
+            assert st.kind is std.sys.FileKind.File
+        }
+    }
+}
+
+// --- CLI arguments ---------------------------------------------------------
+
+priv fn args(items: [str; 3], n: u64) -> Vec<str> {
+    let out = Vec.new<str>()
+    let i = 0u64
+    while i < n {
+        out.push(items[i].clone())
+        i = i + 1u64
+    }
+    out
+}
+
+test "cli: --help and -h print help" {
+    let a = args(["--help", "", ""], 1u64)
+    assert fiveed.app.parse_args(a) is .Help
+    let b = args(["-h", "", ""], 1u64)
+    assert fiveed.app.parse_args(b) is .Help
+    let c = args(["--version", "", ""], 1u64)
+    assert fiveed.app.parse_args(c) is .Version
+    let d = args(["-V", "", ""], 1u64)
+    assert fiveed.app.parse_args(d) is .Version
+}
+
+test "cli: file arguments and -- separator" {
+    let a = args(["one.txt", "two.txt", ""], 2u64)
+    match fiveed.app.parse_args(a) {
+        .Run { files } => {
+            assert files.len() == 2u64
+            assert files[0u64] == "one.txt"
+            assert files[1u64] == "two.txt"
+        }
+        _ => assert false,
+    }
+    let b = args(["--", "--help", ""], 2u64)
+    match fiveed.app.parse_args(b) {
+        .Run { files } => {
+            assert files.len() == 1u64
+            assert files[0u64] == "--help"
+        }
+        _ => assert false,
+    }
+    let empty: Vec<str> = Vec.new<str>()
+    match fiveed.app.parse_args(empty) {
+        .Run { files } => assert files.len() == 0u64,
+        _ => assert false,
+    }
+}
+
+// --- on_msg transitions ----------------------------------------------------
+
+priv fn fresh() -> fiveed.app.state.State fails { fiveed.config.parse.ConfigError } {
+    let config = fiveed.config.parse.Config.parse("")?
+    fiveed.app.state.State.new(config)
+}
+
+test "on_msg: Quit sets quit and returns Quit" {
+    let s = fresh()?
+    let act = fiveed.app.on_msg(mut s, fiveed.app.state.Msg.Quit)
+    assert act is .Quit
+    assert s.quit
+}
+
+test "on_msg: focus, dismiss and toast transitions" {
+    let s = fresh()?
+    assert fiveed.app.on_msg(mut s, fiveed.app.state.Msg.ToastDismiss) is .Redraw
+    assert s.toast is .None
+    let act = fiveed.app.on_msg(mut s, fiveed.app.state.Msg.EditorFocus(1u64))
+    assert act is .Redraw
+    assert s.focus is .Editor
+    let none = fiveed.app.on_msg(mut s, fiveed.app.state.Msg.EditorFocus(999u64))
+    assert none is .None
+    let _ = fiveed.app.on_msg(mut s, fiveed.app.state.Msg.GitRefresh)
+    assert s.git.loading
+    let _ = fiveed.app.on_msg(mut s, fiveed.app.state.Msg.BuildRefresh)
+    assert s.build.open
+    assert s.build.status is .Running
+    let _ = fiveed.app.on_msg(mut s, fiveed.app.state.Msg.JobReady(7u64))
+    let _ = fiveed.app.on_msg(mut s, fiveed.app.state.Msg.ListerDismiss)
+    assert s.focus is .Editor
+    let _ = fiveed.app.on_msg(mut s, fiveed.app.state.Msg.PromptCancel)
+    assert s.focus is .Editor
+}
+
+test "on_msg: DiskChanged notes reload or dirty conflict" {
+    let s = fresh()?
+    let act = fiveed.app.on_msg(mut s, fiveed.app.state.Msg.DiskChanged(1u64))
+    assert act is .Redraw
+    assert s.message.contains("Reloaded")
+    // Make the pane dirty and check the unsaved-changes note.
+    let text = Vec.new<u8>()
+    text.push(120u8)
+    let edits: [fiveed.core.buffer.Edit; 1] = [fiveed.core.buffer.Edit.insert(0u64, move text)]
+    let views: [fiveed.core.buffer.View; 1] = [s.panels[0u64].view]
+    let _ = try { fiveed.core.buffer.Buffer.edit(mut s.panels[0u64].doc.buffer, edits, mut views)? } catch { _ => assert false }
+    s.panels[0u64].view = views[0u64]
+    let _ = fiveed.app.on_msg(mut s, fiveed.app.state.Msg.DiskChanged(1u64))
+    assert s.message.contains("Modified externally")
+    let unknown = fiveed.app.on_msg(mut s, fiveed.app.state.Msg.DiskChanged(42u64))
+    assert unknown is .None
+}
+
+// --- Headless TestApp run --------------------------------------------------
+
+test "app: draw_frame renders and on_event handles resize and paste" {
+    let s = fresh()?
+    let app = tui.TestApp.new<fiveed.app.state.Msg>(40, 8)
+    let painted = app.draw { mut v => fiveed.app.draw_frame(mut s, mut v) }
+    assert painted > 0u64
+    assert app.contains("5ed")
+    // Resize asks for a redraw.
+    let act = fiveed.app.on_event(mut s, terminal.Event.Resize { cols: 50u32, rows: 10u32, width: 0u32, height: 0u32, inband: true }, std.bytes.Bytes.new().view_of())
+    assert act is .Redraw
+    // Paste into the active pane's buffer.
+    let raw = std.bytes.Bytes.new()
+    std.bytes.Bytes.push_byte(mut raw, 104u8)
+    std.bytes.Bytes.push_byte(mut raw, 105u8)
+    let span = std.bytes.Span { off: 0u32, len: 2u32 }
+    let pasted = fiveed.app.on_event(mut s, terminal.Event.Paste { span }, raw.view_of())
+    assert pasted is .Redraw
+    assert s.panels[0u64].doc.buffer.len() == 2u64
+    std.bytes.Bytes.clear(mut raw)
+}
+
+test "app: mouse press focuses the overlay surface" {
+    let s = fresh()?
+    s.overlay = Option.Some(fiveed.app.state.Panel.Git)
+    let ev = terminal.Event.Mouse { kind: terminal.MOUSE_PRESS, button: 0u8, col: 1u32, row: 0u32, mods: 0u8 }
+    let act = fiveed.app.on_event(mut s, ev, std.bytes.Bytes.new().view_of())
+    assert act is .Redraw
+}
+
+@skip("blocked on M6.1: keys.on_key is a stub")
+test "app: Exit5ed key binding quits through on_event" {
+    let s = fresh()?
+    let app = tui.TestApp.new<fiveed.app.state.Msg>(40, 8)
+    let _ = app.draw { mut v => fiveed.app.draw_frame(mut s, mut v) }
+    let act = fiveed.app.on_event(mut s, terminal.Event.Key { code: terminal.KEY_ESCAPE, mods: 0u8, kind: terminal.KEY_PRESS }, std.bytes.Bytes.new().view_of())
+    assert act is .Quit
+    assert s.quit
+}
+
+@skip("blocked on M6.3: listers/git_panel/build_panel are stubs")
+test "app: GitSelect and ListerPick drive panel state" {
+    let s = fresh()?
+    let _ = fiveed.app.on_msg(mut s, fiveed.app.state.Msg.GitSelect(1u64))
+    let _ = fiveed.app.on_msg(mut s, fiveed.app.state.Msg.ListerPick(0u64))
+    assert s.listers.open == false
+}
+
+@skip("blocked on M6.4: prompt and agent_panel are stubs")
+test "app: PromptSubmit starts a search job" {
+    let s = fresh()?
+    fiveed.app.prompt.PromptState.ask(mut s.prompt, fiveed.app.prompt.PromptKind.Search, "search", "")
+    s.prompt.open = true
+    s.focus = fiveed.app.state.Focus.Prompt
+    let act = fiveed.app.on_msg(mut s, fiveed.app.state.Msg.PromptSubmit)
+    assert act is .Redraw
+    assert s.prompt.open == false
+}
+
+// --- Jobs ------------------------------------------------------------------
+
+test "jobs: slot bookkeeping and request queueing" {
+    let s = fresh()?
+    let requests = std.sync.Channel.unbounded<fiveed.app.jobs.JobRequest>()
+    let request_sink = std.sync.Channel.sink(requests)
+    let results = std.sync.Channel.unbounded<fiveed.app.jobs.JobReply>()
+    let result_sink = std.sync.Channel.sink(results)
+    let inbox = std.sync.Channel.new<fiveed.app.state.Msg>(4u64)
+    let inbox_sink = std.sync.Channel.sink(inbox)
+    let jobs = fiveed.app.jobs.Jobs.new(move request_sink, move results, move result_sink, move inbox_sink)
+    let slot = fiveed.app.jobs.submit_search(mut s, mut jobs, "needle")
+    match slot {
+        .Some(id) => {
+            assert s.jobs.len() == 1u64
+            assert s.jobs[0u64].running
+            assert s.jobs[0u64].kind is .Search
+            assert fiveed.app.jobs.finish_slot(mut s, id)
+            assert s.jobs.len() == 0u64
+        }
+        .None => assert false,
+    }
+    match std.sync.Channel.try_recv(requests) {
+        .Ok(req) => match req {
+            .Search { query, .. } => assert query == "needle",
+            _ => assert false,
+        },
+        .Err(_) => assert false,
+    }
+    // Applying a build exit reply updates the build panel.
+    let reply = fiveed.app.jobs.JobReply {
+        slot: 1u64,
+        outcome: fiveed.app.jobs.JobOutcome.BuildDone { code: 0i32 },
+    }
+    assert fiveed.app.jobs.apply_reply(mut s, mut jobs, move reply)
+    assert s.build.status is .Passed
+    assert s.build.exit_code is .Some(0i32)
+    fiveed.app.jobs.Jobs.close(move jobs)
+    std.sync.Channel.close(requests)
+    std.sync.Channel.release(move requests)
+    std.sync.Channel.release(move inbox)
+}

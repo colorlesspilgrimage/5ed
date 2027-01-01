@@ -1,0 +1,720 @@
+//! Background jobs: slot table, worker tasks, and result application.
+//!
+//! `Jobs` is the run-loop session side: request channels, the shared result
+//! channel and the inbox sink the workers post `Msg.JobReady(slot)` to. Each
+//! job runs on a worker task (`scope`/`fork` under `PoolTasks`) and wakes the
+//! UI through `terminal.Waker`. When only a single-threaded scheduler is
+//! available (`Tasks.width() == 1`, e.g. `Tasks.Deterministic`), submissions run
+//! inline on the calling thread and post the same replies.
+namespace fiveed.app.jobs
+
+/// One request handled by a worker task.
+pub enum JobRequest {
+    Git { slot: u64, root: str, count: u64, graph: bool },
+    Build { slot: u64, root: str },
+    Search { slot: u64, query: str, docs: Vec<(u64, str, Vec<u8>)> },
+    Syntax { slot: u64, doc: u64, key: u64, revision: u64, text: Vec<u8> },
+}
+
+/// One result drained on `Msg.JobReady(slot)`.
+pub enum JobOutcome {
+    Git { snapshot: Option<fiveed.git.model.Snapshot>, error: str },
+    BuildLine { line: str },
+    BuildDone { code: i32 },
+    BuildFailed { message: str },
+    Search { items: Vec<fiveed.app.listers.ListerItem> },
+    Syntax { doc: u64, index: fiveed.syntax.index.Index },
+    Disk { reads: Vec<(u64, fiveed.core.file.DiskRead)> },
+}
+
+/// A result tagged with the slot that asked for it (`0` for the disk check).
+pub struct JobReply {
+    pub slot: u64,
+    pub outcome: JobOutcome,
+}
+
+/// Latest document snapshot handed to the disk-check worker.
+pub struct DiskRequest {
+    pub docs: Vec<(u64, fiveed.core.file.Document)>,
+}
+
+/// Run-loop job session.
+pub struct Jobs {
+    priv request_sink: std.sync.Sink<JobRequest>,
+    priv results: std.sync.Channel<JobReply>,
+    priv result_sink: std.sync.Sink<JobReply>,
+    priv inbox: std.sync.Sink<fiveed.app.state.Msg>,
+    /// Latest syntax index per document id (session-side; `EditorPane` has no
+    /// index field yet).
+    pub indexes: Vec<(u64, fiveed.syntax.index.Index)>,
+}
+
+/// Open the job session. The handles are the base (unshared) ones the worker
+/// tasks get shares of before `tui.run`.
+pub fn Jobs.new(
+    move request_sink: std.sync.Sink<JobRequest>,
+    move results: std.sync.Channel<JobReply>,
+    move result_sink: std.sync.Sink<JobReply>,
+    move inbox: std.sync.Sink<fiveed.app.state.Msg>,
+) -> Jobs {
+    Jobs {
+        request_sink,
+        results,
+        result_sink,
+        inbox,
+        indexes: Vec.new<(u64, fiveed.syntax.index.Index)>(),
+    }
+}
+
+/// Close request channels (workers exit) and release every handle.
+pub fn Jobs.close(move jobs: Jobs) {
+    let Jobs { request_sink, results, result_sink, inbox, .. } = move jobs
+    std.sync.Sink.release(move request_sink)
+    std.sync.Sink.release(move result_sink)
+    std.sync.Sink.release(move inbox)
+    std.sync.Channel.close(results)
+    std.sync.Channel.release(move results)
+}
+
+/// Draw-side disk-check driver: keeps the worker's document snapshot fresh,
+/// or runs the inline check when no worker runs.
+pub struct Ticker {
+    priv disk_sink: std.sync.Sink<DiskRequest>,
+    priv last_sig: u64,
+    priv checked: bool,
+}
+
+pub fn Ticker.new(
+    move disk_sink: std.sync.Sink<DiskRequest>,
+) -> Ticker {
+    Ticker {
+        disk_sink,
+        last_sig: 0u64,
+        checked: false,
+    }
+}
+
+pub fn Ticker.close(move t: Ticker) {
+    let Ticker { disk_sink, .. } = move t
+    std.sync.Sink.release(move disk_sink)
+}
+
+/// Allocate a slot for a running job.
+pub fn start_slot(mut s: fiveed.app.state.State, kind: fiveed.app.state.JobKind, label: str) -> u64 {
+    let id = fiveed.app.state.State.allocate(mut s)
+    s.jobs.push(fiveed.app.state.JobSlot {
+        id,
+        kind,
+        label: fiveed.app.state.safe_text(label),
+        running: true,
+    })
+    id
+}
+
+/// Remove the slot for a finished job; returns whether it was running.
+pub fn finish_slot(mut s: fiveed.app.state.State, id: u64) -> bool {
+    let n = s.jobs.len()
+    let at: Option<u64> = Option.None
+    for i in 0..n {
+        if s.jobs[i].id == id && at.is_none() {
+            at = Option.Some(i)
+        }
+    }
+    match at {
+        .Some(i) => {
+            let _ = try s.jobs.remove(i)
+            true
+        }
+        .None => false,
+    }
+}
+
+/// Post a reply, `Msg.JobReady(slot)` and wake the UI loop.
+fn emit(
+    res: std.sync.Sink<JobReply>,
+    inbox: std.sync.Sink<fiveed.app.state.Msg>,
+    waker: terminal.Waker,
+    move reply: JobReply,
+) needs { terminal.TermWakeSys } {
+    let slot = reply.slot
+    let _ = std.sync.Sink.try_send(res, move reply)
+    let _ = std.sync.Sink.try_send(inbox, fiveed.app.state.Msg.JobReady(slot))
+    let _ = terminal.Waker.wake(waker)
+}
+
+/// Worker task: pull requests and run them one at a time.
+pub fn worker_loop(
+    requests: std.sync.Channel<JobRequest>,
+    res: std.sync.Sink<JobReply>,
+    inbox: std.sync.Sink<fiveed.app.state.Msg>,
+    waker: terminal.Waker,
+) needs {
+    std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock,
+    std.mem.Arena, fiveed.project.project.TrustSys, fiveed.proc.ProcSys,
+    terminal.TermWakeSys,
+} {
+    loop {
+        let got = try std.sync.Channel.recv(requests)
+        match got {
+            .Ok(req) => handle_request(req, res, inbox, waker),
+            .Err(_) => break,
+        }
+    }
+}
+
+/// Run one request to completion, emitting its reply/replies.
+fn handle_request(
+    req: JobRequest,
+    res: std.sync.Sink<JobReply>,
+    inbox: std.sync.Sink<fiveed.app.state.Msg>,
+    waker: terminal.Waker,
+) needs {
+    std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock,
+    std.mem.Arena, fiveed.project.project.TrustSys, fiveed.proc.ProcSys,
+    terminal.TermWakeSys,
+} {
+    match req {
+        .Git { slot, root, count, graph } => {
+            let outcome = run_git(root, count, graph)
+            emit(res, inbox, waker, JobReply { slot, outcome })
+        }
+        .Build { slot, root } => {
+            match (try fiveed.project.jobs.Build.discover(root, false)) {
+                .Ok(spec) => run_build(slot, spec, res, inbox, waker),
+                .Err(error) => emit(res, inbox, waker, JobReply {
+                    slot,
+                    outcome: JobOutcome.BuildFailed {
+                        message: fiveed.project.project.ProjectError.message(error),
+                    },
+                }),
+            }
+        }
+        .Search { slot, query, docs } => {
+            let outcome = run_search(query, docs)
+            emit(res, inbox, waker, JobReply { slot, outcome })
+        }
+        .Syntax { slot, doc, key, revision, text } => {
+            let _ = (key, revision)
+            let outcome = JobOutcome.Syntax { doc, index: fiveed.syntax.index.Index.parse(text) }
+            emit(res, inbox, waker, JobReply { slot, outcome })
+        }
+    }
+}
+
+/// Read a git snapshot off the UI thread.
+fn run_git(
+    root: str,
+    count: u64,
+    graph: bool,
+) -> JobOutcome needs {
+    std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys,
+} {
+    let opened = try fiveed.git.repo.Repository.open(root)
+    match opened {
+        .Ok(repo) => {
+            let refreshed = try fiveed.git.repo.Repository.refresh(repo, count, graph)
+            fiveed.git.repo.Repository.close(move repo)
+            match refreshed {
+                .Ok(snapshot) => JobOutcome.Git { snapshot: Option.Some(snapshot), error: "" },
+                .Err(error) => JobOutcome.Git {
+                    snapshot: Option.None,
+                    error: fiveed.git.process.GitError.message(error),
+                },
+            }
+        }
+        .Err(error) => JobOutcome.Git {
+            snapshot: Option.None,
+            error: fiveed.git.process.GitError.message(error),
+        },
+    }
+}
+
+/// Spawn and poll a build job, streaming output lines.
+fn run_build(
+    slot: u64,
+    spec: fiveed.project.jobs.Build,
+    res: std.sync.Sink<JobReply>,
+    inbox: std.sync.Sink<fiveed.app.state.Msg>,
+    waker: terminal.Waker,
+) needs {
+    std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock,
+    std.mem.Arena, fiveed.project.project.TrustSys, fiveed.proc.ProcSys,
+    terminal.TermWakeSys,
+} {
+    let spawned = try fiveed.project.jobs.Build.spawn(spec)
+    match spawned {
+        .Err(error) => emit(res, inbox, waker, JobReply {
+            slot,
+            outcome: JobOutcome.BuildFailed { message: fiveed.project.project.ProjectError.message(error) },
+        }),
+        .Ok(job) => {
+            let out = std.bytes.Bytes.new()
+            let line = std.bytes.Bytes.new()
+            let finished = false
+            let failure: Option<str> = Option.None
+            let exit_code: i32 = 0i32
+            while !finished {
+                let polled: Option<std.sys.Exit> = match (try fiveed.project.jobs.Job.poll(mut job, mut out)) {
+                    .Ok(v) => v,
+                    .Err(error) => {
+                        failure = Option.Some(fiveed.project.project.ProjectError.message(error))
+                        finished = true
+                        Option.None
+                    }
+                }
+                if finished {
+                    break
+                }
+                let total = out.len()
+                let i = 0u64
+                while i < total {
+                    let b = out.byte(i)
+                    if b == 10u8 {
+                        let text = std.bytes.Bytes.into_str_lossy(move line)
+                        line = std.bytes.Bytes.new()
+                        let trimmed = strip_cr(text)
+                        if trimmed.len() > 0u64 {
+                            emit(res, inbox, waker, JobReply {
+                                slot,
+                                outcome: JobOutcome.BuildLine { line: trimmed },
+                            })
+                        }
+                    } else {
+                        std.bytes.Bytes.push_byte(mut line, b)
+                    }
+                    i = i + 1u64
+                }
+                out.consume(total)
+                match polled {
+                    .Some(exit) => {
+                        if line.len() > 0u64 {
+                            let text = std.bytes.Bytes.into_str_lossy(move line)
+                            line = std.bytes.Bytes.new()
+                            emit(res, inbox, waker, JobReply {
+                                slot,
+                                outcome: JobOutcome.BuildLine { line: strip_cr(text) },
+                            })
+                        }
+                        exit_code = match exit {
+                            .Code { code } => code.to_i32(),
+                            .Signal { number } => 128i32 + number.to_i32(),
+                            .Unknown => -1i32,
+                        }
+                        finished = true
+                    }
+                    .None => std.time.sleep(std.time.millis(10i64)),
+                }
+            }
+            std.bytes.Bytes.clear(mut line)
+            std.bytes.Bytes.clear(mut out)
+            fiveed.project.jobs.Job.close(move job)
+            match failure {
+                .Some(message) => emit(res, inbox, waker, JobReply {
+                    slot,
+                    outcome: JobOutcome.BuildFailed { message },
+                }),
+                .None => emit(res, inbox, waker, JobReply {
+                    slot,
+                    outcome: JobOutcome.BuildDone { code: exit_code },
+                }),
+            }
+        }
+    }
+}
+
+priv fn strip_cr(text: str) -> str {
+    if text.len() > 0u64 && text.byte(text.len() - 1u64) == 13u8 {
+        text[0u64..text.len() - 1u64].clone()
+    } else {
+        text.clone()
+    }
+}
+
+/// Search the supplied document texts for `query`.
+fn run_search(query: str, docs: Vec<(u64, str, Vec<u8>)>) -> JobOutcome {
+    let items = Vec.new<fiveed.app.listers.ListerItem>()
+    if query.len() == 0u64 {
+        return JobOutcome.Search { items }
+    }
+    for (id, name, bytes) in docs {
+        let line_no = 1u64
+        let start = 0u64
+        let i = 0u64
+        let n = bytes.len()
+        while i <= n {
+            if i == n || bytes[i] == 10u8 {
+                let line = line_text(bytes, start, i)
+                if line.contains(query) {
+                    let label = std.text.with_capacity(64u64)
+                    label.push(name.clone())
+                    label.push(":")
+                    label.push_u64(line_no)
+                    items.push(fiveed.app.listers.ListerItem {
+                        label: label,
+                        detail: line,
+                        target: (id << 32u64) | line_no,
+                    })
+                }
+                line_no = line_no + 1u64
+                start = i + 1u64
+            }
+            i = i + 1u64
+        }
+    }
+    JobOutcome.Search { items }
+}
+
+priv fn line_text(bytes: Vec<u8>, lo: u64, hi: u64) -> str {
+    let b = std.bytes.Bytes.new()
+    let i = lo
+    while i < hi {
+        std.bytes.Bytes.push_byte(mut b, bytes[i])
+        i = i + 1u64
+    }
+    std.bytes.Bytes.into_str_lossy(move b)
+}
+
+/// Worker task: 4 Hz stat of open documents, woken by new snapshots.
+pub fn disk_loop(
+    reqs: std.sync.Channel<DiskRequest>,
+    res: std.sync.Sink<JobReply>,
+    inbox: std.sync.Sink<fiveed.app.state.Msg>,
+    waker: terminal.Waker,
+) needs { std.sys.Fs, terminal.TermWakeSys } {
+    let docs: Vec<(u64, fiveed.core.file.Document)> = Vec.new()
+    let running = true
+    while running {
+        let tick = std.sync.Channel.recv_timeout(reqs, 250_000_000u64)
+        match move tick {
+            .Ok(req) => {
+                std.Vec.clear(mut docs)
+                let n = req.docs.len()
+                for i in 0..n {
+                    docs.push((req.docs[i].0, req.docs[i].1.clone()))
+                }
+                check_docs(docs.clone(), res, inbox, waker)
+            }
+            .Err(.Timeout) => {
+                if docs.len() > 0u64 {
+                    check_docs(docs.clone(), res, inbox, waker)
+                }
+            }
+            .Err(.Closed) => { running = false }
+        }
+    }
+}
+
+fn check_docs(
+    docs: Vec<(u64, fiveed.core.file.Document)>,
+    res: std.sync.Sink<JobReply>,
+    inbox: std.sync.Sink<fiveed.app.state.Msg>,
+    waker: terminal.Waker,
+) needs { std.sys.Fs, terminal.TermWakeSys } {
+    let reads = Vec.new<(u64, fiveed.core.file.DiskRead)>()
+    for (id, doc) in docs {
+        let path: Option<str> = doc.path()
+        match path {
+            .Some(p) => {
+                let changed: bool = match (try fiveed.core.file.Document.needs_reload(doc)) {
+                    .Ok(v) => v,
+                    .Err(_) => false,
+                }
+                if changed {
+                    match (try fiveed.core.file.read_disk(p)) {
+                        .Ok(r) => reads.push((id, r)),
+                        .Err(_) => (),
+                    }
+                }
+            }
+            .None => (),
+        }
+    }
+    if reads.len() > 0u64 {
+        emit(res, inbox, waker, JobReply { slot: 0u64, outcome: JobOutcome.Disk { reads } })
+    }
+}
+
+/// Signature of the open documents (id, revision, dirty, path).
+priv fn docs_signature(s: fiveed.app.state.State) -> u64 {
+    let h = 0xcbf29ce484222325u64
+    for pane in s.panels {
+        h = (h ^ pane.id) * 0x100000001b3u64
+        h = (h ^ pane.doc.buffer.revision()) * 0x100000001b3u64
+        h = (h ^ if pane.dirty() { 1u64 } else { 0u64 }) * 0x100000001b3u64
+    }
+    h
+}
+
+/// Snapshot the open documents for the disk worker.
+priv fn docs_snapshot(s: fiveed.app.state.State) -> Vec<(u64, fiveed.core.file.Document)> {
+    let docs = Vec.new<(u64, fiveed.core.file.Document)>()
+    for pane in s.panels {
+        docs.push((pane.id, pane.doc.clone()))
+    }
+    docs
+}
+
+/// Called from the draw closure each frame/tick: keep the disk worker's
+/// document snapshot fresh (pure: only clones and sends).
+pub fn Ticker.tick(mut t: Ticker, s: fiveed.app.state.State) -> bool {
+    let sig = docs_signature(s)
+    if sig != t.last_sig || !t.checked {
+        t.last_sig = sig
+        t.checked = true
+        let _ = std.sync.Sink.try_send(t.disk_sink, DiskRequest { docs: docs_snapshot(s) })
+    }
+    false
+}
+
+/// Drain the result channel and apply every available reply.
+pub fn on_ready(mut s: fiveed.app.state.State, mut jobs: Jobs, slot: u64) -> tui.Action {
+    let dirty = false
+    loop {
+        match std.sync.Channel.try_recv(jobs.results) {
+            .Ok(reply) => {
+                if apply_reply(mut s, mut jobs, move reply) {
+                    dirty = true
+                }
+            }
+            .Err(_) => break,
+        }
+    }
+    let _ = slot
+    if dirty { tui.Action.Redraw } else { tui.Action.None }
+}
+
+/// Apply one reply to the shell state. Pure (no host services).
+pub fn apply_reply(
+    mut s: fiveed.app.state.State,
+    mut jobs: Jobs,
+    move reply: JobReply,
+) -> bool {
+    let slot = reply.slot
+    match reply.outcome {
+        .Git { snapshot, error } => {
+            match snapshot {
+                .Some(snap) => {
+                    s.git.snapshot = Option.Some(snap)
+                    s.git.error = "".clone()
+                    s.git.loading = false
+                    fiveed.app.state.State.note(mut s, "Git refreshed")
+                }
+                .None => {
+                    s.git.snapshot = Option.None
+                    s.git.error = fiveed.app.state.safe_text(error.clone())
+                    s.git.loading = false
+                    fiveed.app.state.State.note(mut s, "Git: ${error}")
+                }
+            }
+            let _ = finish_slot(mut s, slot)
+            true
+        }
+        .BuildLine { line } => {
+            s.build.push_line(line)
+            true
+        }
+        .BuildDone { code } => {
+            s.build.exit_code = Option.Some(code)
+            s.build.status = if code == 0i32 {
+                fiveed.app.build_panel.BuildStatus.Passed
+            } else {
+                fiveed.app.build_panel.BuildStatus.Failed
+            }
+            s.build.follow = true
+            fiveed.app.state.State.note(mut s, if code == 0i32 { "Build passed".clone() } else { "Build failed (${code})" })
+            let _ = finish_slot(mut s, slot)
+            true
+        }
+        .BuildFailed { message } => {
+            s.build.status = fiveed.app.build_panel.BuildStatus.Failed
+            s.build.exit_code = Option.None
+            fiveed.app.state.State.note(mut s, "Build: ${message}")
+            let _ = finish_slot(mut s, slot)
+            true
+        }
+        .Search { items } => {
+            let count = items.len()
+            s.listers.set_items(fiveed.app.listers.ListerKind.Locations, move items)
+            s.focus = fiveed.app.state.Focus.Lister
+            fiveed.app.state.State.note(mut s, "${count} matches")
+            let _ = finish_slot(mut s, slot)
+            true
+        }
+        .Syntax { doc, index } => {
+            let n = jobs.indexes.len()
+            let at: Option<u64> = Option.None
+            for i in 0..n {
+                if jobs.indexes[i].0 == doc && at.is_none() {
+                    at = Option.Some(i)
+                }
+            }
+            match at {
+                .Some(i) => { jobs.indexes[i] = (doc, index) }
+                .None => jobs.indexes.push((doc, index)),
+            }
+            let _ = finish_slot(mut s, slot)
+            true
+        }
+        .Disk { reads } => {
+            let pending = reads
+            loop {
+                if pending.len() == 0u64 {
+                    break
+                }
+                match (try pending.remove(0u64)) {
+                    .Ok(item) => {
+                        let (id, read) = item
+                        let _ = apply_disk_read(mut s, id, move read)
+                    }
+                    .Err(_) => break,
+                }
+            }
+            true
+        }
+    }
+}
+
+/// Apply one disk read to the pane whose document has `id`.
+pub fn apply_disk_read(
+    mut s: fiveed.app.state.State,
+    id: u64,
+    move read: fiveed.core.file.DiskRead,
+) -> bool {
+    let n = s.panels.len()
+    for i in 0..n {
+        if s.panels[i].id == id {
+            let views: [fiveed.core.buffer.View; 1] = [s.panels[i].view]
+            let (applied, data) = fiveed.core.file.Document.apply_read(
+                mut s.panels[i].doc,
+                move read,
+                mut views,
+            )
+            let _ = data
+            s.panels[i].view = views[0u64]
+            if applied {
+                let title = fiveed.app.state.safe_text(s.panels[i].title())
+                fiveed.app.state.State.note(mut s, "Reloaded ${title}")
+                return true
+            }
+            fiveed.app.state.State.note(mut s, "Modified externally, and has unsaved changes")
+            return false
+        }
+    }
+    false
+}
+
+// ---------------------------------------------------------------------------
+// Submission (pure: allocate a slot and queue the request).
+
+/// Submit a git refresh job.
+pub fn submit_git(
+    mut s: fiveed.app.state.State,
+    mut jobs: Jobs,
+    root: str,
+    count: u64,
+    graph: bool,
+) -> Option<u64> {
+    let slot = start_slot(mut s, fiveed.app.state.JobKind.GitRefresh, "git refresh")
+    s.git.loading = true
+    let sent = std.sync.Sink.try_send(jobs.request_sink, JobRequest.Git {
+        slot,
+        root: root.clone(),
+        count,
+        graph,
+    })
+    match sent {
+        .Ok(_) => Option.Some(slot),
+        .Err(_) => {
+            s.git.loading = false
+            let _ = finish_slot(mut s, slot)
+            fiveed.app.state.State.note(mut s, "Git job queue closed")
+            Option.None
+        }
+    }
+}
+
+/// Submit a build job.
+pub fn submit_build(
+    mut s: fiveed.app.state.State,
+    mut jobs: Jobs,
+    root: str,
+) -> Option<u64> {
+    let slot = start_slot(mut s, fiveed.app.state.JobKind.Build, "build")
+    s.build.open = true
+    s.build.status = fiveed.app.build_panel.BuildStatus.Running
+    s.build.clear()
+    let sent = std.sync.Sink.try_send(jobs.request_sink, JobRequest.Build {
+        slot,
+        root: root.clone(),
+    })
+    match sent {
+        .Ok(_) => Option.Some(slot),
+        .Err(_) => {
+            s.build.status = fiveed.app.build_panel.BuildStatus.Failed
+            let _ = finish_slot(mut s, slot)
+            fiveed.app.state.State.note(mut s, "Build job queue closed")
+            Option.None
+        }
+    }
+}
+
+/// Submit a buffer search job.
+pub fn submit_search(
+    mut s: fiveed.app.state.State,
+    mut jobs: Jobs,
+    query: str,
+) -> Option<u64> {
+    let slot = start_slot(mut s, fiveed.app.state.JobKind.Search, "search")
+    let docs = search_docs(s)
+    let sent = std.sync.Sink.try_send(jobs.request_sink, JobRequest.Search {
+        slot,
+        query: query.clone(),
+        docs,
+    })
+    match sent {
+        .Ok(_) => Option.Some(slot),
+        .Err(_) => {
+            let _ = finish_slot(mut s, slot)
+            Option.None
+        }
+    }
+}
+
+priv fn search_docs(s: fiveed.app.state.State) -> Vec<(u64, str, Vec<u8>)> {
+    let docs = Vec.new<(u64, str, Vec<u8>)>()
+    for pane in s.panels {
+        let title = fiveed.app.state.safe_text(pane.title())
+        docs.push((pane.id, title, pane.doc.buffer.bytes()))
+    }
+    docs
+}
+
+/// Submit a syntax index job for one pane.
+pub fn submit_syntax(
+    mut s: fiveed.app.state.State,
+    mut jobs: Jobs,
+    index: u64,
+) -> Option<u64> {
+    if index >= s.panels.len() {
+        return Option.None
+    }
+    let slot = start_slot(mut s, fiveed.app.state.JobKind.Syntax, "syntax")
+    let doc = s.panels[index].id
+    let key = doc
+    let revision = s.panels[index].doc.buffer.revision()
+    let text = s.panels[index].doc.buffer.bytes()
+    let sent = std.sync.Sink.try_send(jobs.request_sink, JobRequest.Syntax {
+        slot,
+        doc,
+        key,
+        revision,
+        text,
+    })
+    match sent {
+        .Ok(_) => Option.Some(slot),
+        .Err(_) => {
+            let _ = finish_slot(mut s, slot)
+            Option.None
+        }
+    }
+}
