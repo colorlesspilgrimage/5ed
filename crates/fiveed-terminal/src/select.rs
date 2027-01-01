@@ -125,13 +125,19 @@ pub fn selection_span(ends: (Pos, Pos), id: i64, cells: &[Cell]) -> Option<(usiz
     }
     let mut first = if id == lo { lo_col } else { 0 }.min(width - 1);
     let mut last = if id == hi { hi_col } else { width - 1 }.min(width - 1);
-    if first > 0 && cells[first].wide_tail() {
-        first -= 1
-    }
-    if last + 1 < width && cells[last + 1].wide_tail() {
-        last += 1
-    }
+    widen(cells, &mut first, &mut last);
     (first <= last).then_some((first, last))
+}
+
+/// Pull a selection span out by one cell when either edge lands on the tail
+/// of a wide character, so both halves of the character are selected.
+pub(crate) fn widen(cells: &[Cell], first: &mut usize, last: &mut usize) {
+    if *first > 0 && cells[*first].wide_tail() {
+        *first -= 1
+    }
+    if *last + 1 < cells.len() && cells[*last + 1].wide_tail() {
+        *last += 1
+    }
 }
 
 #[cfg(test)]
