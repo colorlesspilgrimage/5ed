@@ -1,0 +1,6 @@
+namespace fiveed.core.text
+
+test "non-ASCII bytes are word bytes and ASCII takes one byte" {
+    assert is_word(200)
+    assert char_len(b"a", 0) == 1
+}

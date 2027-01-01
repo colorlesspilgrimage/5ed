@@ -1,0 +1,8 @@
+namespace fiveed.core.buffer
+
+test "a new buffer is empty and clean" {
+    let b = Buffer.new(Vec.new())
+    assert Buffer.is_empty(b)
+    assert !Buffer.is_dirty(b)
+    assert Buffer.line_count(b) >= 1
+}

@@ -1,0 +1,14 @@
+namespace fiveed.core.file
+
+test "a scratch document keeps its id" {
+    let d = Document.scratch(7)
+    assert Document.id(d) == 7
+    assert Document.path(d).is_none()
+}
+
+test "fs wiring: read_disk refuses a missing file under MemFs" {
+    provide { std.sys.MemFs } {
+        let r = try read_disk("/missing")
+        assert r.is_err()
+    }
+}

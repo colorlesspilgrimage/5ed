@@ -1,0 +1,5 @@
+Package {
+    name: "fiveed.core"
+    version: "0.1.0"
+    caps: []
+}
