@@ -16,6 +16,7 @@ Package {
         Dep { name: "fiveed.syntax", caps: [] }
         Dep { name: "fiveed.git", caps: [.Clock, .Env, .Fs, .Process], allow_ffi: true }
         Dep { name: "fiveed.project", caps: [.Clock, .Env, .Fs, .Process], allow_ffi: true }
+        Dep { name: "fiveed.proc", caps: [.Clock, .Env, .Fs, .Process], allow_ffi: true }
         Dep { name: "fiveed.agentterm", caps: [.Clock, .Env, .Fs, .Process], allow_ffi: true }
     ]
 }
