@@ -89,12 +89,46 @@ pub enum EditError {
     Overlapping,
     /// A range lies outside the buffer.
     OutOfRange,
-    /// M0.0 stub only: the body is not implemented yet. M0.1 removes this.
-    Unimplemented,
+}
+
+struct Change {
+    at: u64,
+    old: Vec<u8>,
+    new: Vec<u8>,
+}
+
+enum Operation {
+    Text(Vec<Change>),
+    Returns {
+        old: Vec<u64>,
+        new: Vec<u64>,
+    },
+}
+
+struct Transaction {
+    group: EditGroup,
+    before: u64,
+    after: u64,
+    operation: Operation,
+}
+
+enum ChainResult {
+    Found(Vec<Vec<Change>>),
+    Missing,
+    Broken,
 }
 
 pub struct Buffer {
     storage: Vec<u8>,
+    gap_start: u64,
+    gap_end: u64,
+    /// Line starts left of the gap (absolute, ascending).
+    left: Vec<u64>,
+    /// `len - start` for starts right of the gap (ascending, so text order is
+    /// reversed).
+    right: Vec<u64>,
+    undo: Vec<Transaction>,
+    redo: Vec<Transaction>,
     revision: u64,
     saved: u64,
     next_revision: u64,
@@ -102,25 +136,568 @@ pub struct Buffer {
     anchors: Vec<Option<u64>>,
 }
 
-/// A buffer holding `storage`. The buffer never assumes UTF-8.
-pub fn Buffer.new(move storage: Vec<u8>) -> Buffer {
-    Buffer {
-        storage,
-        revision: 0,
-        saved: 0,
-        next_revision: 1,
-        group_counter: 0,
-        anchors: Vec.new(),
+/// Largest search query whose prefix table the buffer will allocate.
+const MAX_QUERY_BYTES: u64 = 65536
+
+/// Move a byte position across an edit that replaces `start..end` with
+/// `inserted` bytes. Positions inside the range collapse to its start. A
+/// position exactly at `end` collapses for views but follows the inserted text
+/// for anchors (`after_end`).
+priv fn shift(pos: u64, start: u64, end: u64, inserted: u64, after_end: bool) -> u64 {
+    if pos < start {
+        pos
+    } else if pos > end || (after_end && pos == end) {
+        pos - (end - start) + inserted
+    } else {
+        start
     }
+}
+
+/// Number of elements in sorted `v` that are `<= x`.
+priv fn count_le(v: [u64], x: u64) -> u64 {
+    loop (lo: u64 = 0, hi: u64 = v.len()) {
+        if lo >= hi {
+            break lo
+        } else {
+            let mid = lo + (hi - lo) / 2
+            if v[mid] <= x {
+                continue(mid + 1, hi)
+            } else {
+                continue(lo, mid)
+            }
+        }
+    }
+}
+
+/// Number of elements in sorted `v` that are `< x`.
+priv fn count_lt(v: [u64], x: u64) -> u64 {
+    loop (lo: u64 = 0, hi: u64 = v.len()) {
+        if lo >= hi {
+            break lo
+        } else {
+            let mid = lo + (hi - lo) / 2
+            if v[mid] < x {
+                continue(mid + 1, hi)
+            } else {
+                continue(lo, mid)
+            }
+        }
+    }
+}
+
+/// Build the split line index for `bytes`: all starts in `left`, empty `right`.
+priv fn init_starts(bytes: [u8]) -> (Vec<u64>, Vec<u64>) {
+    let left = Vec.with_capacity<u64>(1)
+    left.push(0)
+    for i in 0..bytes.len() {
+        if bytes[i] == 10 {
+            left.push(i + 1)
+        }
+    }
+    (left, Vec.new<u64>())
+}
+
+priv fn starts_row(left: [u64], right: [u64], len: u64, pos: u64) -> u64 {
+    let l = count_le(left, pos)
+    let threshold = if pos >= len { 0 } else { len - pos }
+    let rcut = count_lt(right, threshold)
+    let r = right.len() - rcut
+    l + r - 1
+}
+
+priv fn starts_start(left: [u64], right: [u64], len: u64, row: u64) -> Option<u64> {
+    if row < left.len() {
+        Option.Some(left[row])
+    } else {
+        let k = row - left.len()
+        if k >= right.len() {
+            Option.None
+        } else {
+            let idx = right.len() - (k + 1)
+            let d = right[idx]
+            if d <= len {
+                Option.Some(len - d)
+            } else {
+                Option.None
+            }
+        }
+    }
+}
+
+/// Rebuild the split index from `bytes` and place the gap at the end.
+priv fn Buffer.reset_index(mut b: Buffer, move data: Vec<u8>) {
+    let (left, right) = init_starts(data.view_of())
+    let end = data.len()
+    b.left = left
+    b.right = right
+    b.gap_start = end
+    b.gap_end = end
+    b.storage = data
+}
+
+/// Move starts across the gap boundary when the gap moves from `old` to `at`.
+priv fn Buffer.reclassify(mut b: Buffer, len: u64, old: u64, at: u64) {
+    if at > old {
+        let threshold = len - at
+        let cut = count_lt(b.right.view_of(), threshold)
+        if cut < b.right.len() {
+            let k = b.right.len()
+            while k > cut {
+                k -= 1
+                let d = b.right[k]
+                b.left.push(len - d)
+            }
+            b.right.truncate(cut)
+        }
+    } else if at < old {
+        let cut = count_le(b.left.view_of(), at)
+        if cut < b.left.len() {
+            let k = b.left.len()
+            while k > cut {
+                k -= 1
+                let s = b.left[k]
+                b.right.push(len - s)
+            }
+            b.left.truncate(cut)
+        }
+    }
+}
+
+/// Drop starts inside the replaced range and append the new text's lines.
+priv fn Buffer.starts_replace(mut b: Buffer, len: u64, at: u64, end: u64, text: [u8]) {
+    let threshold = if end >= len { 0 } else { len - end }
+    let cut = count_lt(b.right.view_of(), threshold)
+    b.right.truncate(cut)
+    for i in 0..text.len() {
+        if text[i] == 10 {
+            b.left.push(at + i + 1)
+        }
+    }
+}
+
+priv fn Buffer.move_gap(mut b: Buffer, at: u64) {
+    let n = b.gap_end - b.gap_start
+    let len = b.len()
+    let old = b.gap_start
+    if at < old {
+        b.storage.copy_within(at + n, at, old - at)
+    } else if at > old {
+        b.storage.copy_within(old, b.gap_end, at - old)
+    }
+    if at != old {
+        b.reclassify(len, old, at)
+    }
+    b.gap_start = at
+    b.gap_end = at + n
+}
+
+priv fn Buffer.adjust_anchors_text(mut b: Buffer, start: u64, end: u64, inserted: u64) {
+    for i in 0..b.anchors.len() {
+        let cur = b.anchors[i]
+        if cur is .Some(pos) {
+            b.anchors[i] = Option.Some(shift(pos, start, end, inserted, true))
+        }
+    }
+}
+
+/// The buffer and anchor part of one replacement (no view adjustment).
+priv fn Buffer.apply_raw(mut b: Buffer, at: u64, removed: u64, text: [u8]) {
+    let old_len = b.len()
+    let end = at + removed
+    b.move_gap(at)
+    b.starts_replace(old_len, at, end, text)
+    b.gap_end += removed
+    let gl = b.gap_end - b.gap_start
+    if gl < text.len() {
+        let diff = text.len() - gl
+        let extra = if diff > 4096 { diff } else { 4096 }
+        let storage_len = b.storage.len()
+        b.storage.resize_u8(storage_len + extra, 0)
+        b.storage.copy_within(b.gap_end + extra, b.gap_end, storage_len - b.gap_end)
+        b.gap_end += extra
+    }
+    b.storage.copy_from_slice(at, text, 0, text.len())
+    b.gap_start += text.len()
+    b.adjust_anchors_text(at, end, text.len())
+}
+
+priv fn Buffer.apply(mut b: Buffer, at: u64, removed: u64, text: [u8], mut views: [View]) {
+    b.apply_raw(at, removed, text)
+    let end = at + removed
+    let inserted = text.len()
+    for i in 0..views.len() {
+        views[i].cursor = shift(views[i].cursor, at, end, inserted, false)
+        if views[i].mark is .Some(m) {
+            views[i].mark = Option.Some(shift(m, at, end, inserted, false))
+        }
+    }
+}
+
+/// Apply one transaction. All edits are validated before any byte changes;
+/// they are applied from the end so every offset refers to the same snapshot.
+pub fn Buffer.edit(mut b: Buffer, edits: [Edit], mut views: [View]) fails { EditError } {
+    let group = b.next_group()
+    b.edit_in_group(edits, mut views, group)?
+}
+
+/// `edit` recorded under a caller-chosen group (shared across buffers).
+pub fn Buffer.edit_in_group(mut b: Buffer, edits: [Edit], mut views: [View], group: EditGroup) fails { EditError } {
+    let end: u64 = 0
+    for i in 0..edits.len() {
+        let lo = edits[i].lo
+        let hi = edits[i].hi
+        if lo < end || lo > hi {
+            fail .Overlapping
+        }
+        if hi > b.len() {
+            fail .OutOfRange
+        }
+        end = hi
+    }
+    let changes = Vec.new<Change>()
+    loop (idx: u64 = edits.len()) {
+        if idx == 0 {
+            break
+        }
+        let i = idx - 1
+        let at = edits[i].lo
+        let hi = edits[i].hi
+        let old = Buffer.slice_vec(b, at, hi)
+        if !std.bytes.eq(old.view_of(), edits[i].text.view_of()) {
+            let old_len = old.len()
+            b.apply(at, old_len, edits[i].text.view_of(), mut views)
+            let new_text = edits[i].text.clone()
+            changes.push(Change { at, old, new: new_text })
+        }
+        continue(i)
+    }
+    if changes.len() > 0 {
+        b.record(group, move Operation.Text(changes))
+    }
+}
+
+/// A fresh edit group from this buffer's own counter.
+pub fn Buffer.next_group(mut b: Buffer) -> EditGroup {
+    let g = EditGroup { id: b.group_counter }
+    b.group_counter += 1
+    g
+}
+
+priv fn Buffer.record(mut b: Buffer, group: EditGroup, move operation: Operation) {
+    let before = b.revision
+    let after = b.next_revision
+    b.undo.push(Transaction { group, before, after, operation })
+    b.redo.clear()
+    b.revision = after
+    b.next_revision = after + 1
+}
+
+/// Undo the last transaction, adjusting `views`. `false` when nothing to undo.
+pub fn Buffer.undo(mut b: Buffer, mut views: [View]) -> bool {
+    match b.undo.try_pop() {
+        .Some(t) => {
+            b.apply_history_step(t, false, mut views)
+            b.revision = t.before
+            b.redo.push(t)
+            true
+        }
+        .None => false,
+    }
+}
+
+/// Redo the last undone transaction. `false` when nothing to redo.
+pub fn Buffer.redo(mut b: Buffer, mut views: [View]) -> bool {
+    match b.redo.try_pop() {
+        .Some(t) => {
+            b.apply_history_step(t, true, mut views)
+            b.revision = t.after
+            b.undo.push(t)
+            true
+        }
+        .None => false,
+    }
+}
+
+priv fn Buffer.apply_history_step(mut b: Buffer, step: Transaction, redo: bool, mut views: [View]) {
+    match step.operation {
+        .Text(changes) => {
+            if redo {
+                for c in changes {
+                    b.apply(c.at, c.old.len(), c.new.view_of(), mut views)
+                }
+            } else {
+                loop (idx: u64 = changes.len()) {
+                    if idx == 0 {
+                        break
+                    }
+                    let i = idx - 1
+                    b.apply(changes[i].at, changes[i].new.len(), changes[i].old.view_of(), mut views)
+                    continue(i)
+                }
+            }
+        }
+        .Returns { old, new } => {
+            if redo {
+                b.apply_returns(old.view_of(), new.view_of(), mut views)
+            } else {
+                b.apply_returns(new.view_of(), old.view_of(), mut views)
+            }
+        }
+    }
+}
+
+/// External changes form a single undoable edit, preserving anchors in the
+/// common prefix and suffix. A dirty buffer is left alone unless `force`.
+pub fn Buffer.reload(mut b: Buffer, data: [u8], force: bool, mut views: [View]) -> bool {
+    if b.is_dirty() && !force {
+        return false
+    }
+    let left = b.storage.view_range(0, b.gap_start)
+    let right = b.storage.view_range(b.gap_end, b.storage.len())
+    let (prefix, suffix) = common_ends(left, right, data)
+    let len = b.len()
+    let edit = Edit {
+        lo: prefix,
+        hi: len - suffix,
+        text: data[prefix..data.len() - suffix].to_vec(),
+    }
+    let ok = try {
+        b.edit([edit], mut views)?
+        true
+    } catch {
+        EditError.Overlapping => false,
+        EditError.OutOfRange => false,
+    }
+    if !ok {
+        return false
+    }
+    b.saved = b.revision
+    true
+}
+
+/// The text changes turning a mirror at revision `from` into the current
+/// text, or `None` when `from` is off the chain or the chain holds a
+/// non-text step.
+pub fn Buffer.changes_from(b: Buffer, from: u64) -> Option<Vec<AppliedChange>> {
+    if from == b.revision {
+        return Option.Some(Vec.new())
+    }
+    match Buffer.chain_from(b.undo.view_of(), b.revision, from, true) {
+        .Found(path) => return Option.Some(flatten_changes(path, false)),
+        .Broken => return Option.None,
+        .Missing => (),
+    }
+    match Buffer.chain_from(b.redo.view_of(), b.revision, from, false) {
+        .Found(path) => Option.Some(flatten_changes(path, true)),
+        .Broken => Option.None,
+        .Missing => Option.None,
+    }
+}
+
+/// Walk `entries` from the current state back to `from`, collecting only
+/// text changes. `Broken` is a broken link or non-text step, `Missing` the
+/// end of the chain without reaching `from`.
+priv fn Buffer.chain_from(entries: [Transaction], state0: u64, from: u64, undo: bool) -> ChainResult {
+    let state = state0
+    let path = Vec.new<Vec<Change>>()
+    loop (idx: u64 = entries.len()) {
+        if idx == 0 {
+            break ChainResult.Missing
+        }
+        let i = idx - 1
+        let t = entries[i]
+        let near = if undo { t.after } else { t.before }
+        let far = if undo { t.before } else { t.after }
+        if near != state {
+            break ChainResult.Broken
+        }
+        match t.operation {
+            .Text(changes) => path.push(changes.clone()),
+            .Returns { .. } => break ChainResult.Broken,
+        }
+        state = far
+        if state == from {
+            break ChainResult.Found(path)
+        }
+        continue(i)
+    }
+}
+
+priv fn flatten_changes(path: Vec<Vec<Change>>, redo: bool) -> Vec<AppliedChange> {
+    let out = Vec.new<AppliedChange>()
+    loop (idx: u64 = path.len()) {
+        if idx == 0 {
+            break
+        }
+        let pi = idx - 1
+        let changes = path[pi]
+        if redo {
+            loop (j: u64 = changes.len()) {
+                if j == 0 {
+                    break
+                }
+                let cj = j - 1
+                let c = changes[cj]
+                out.push(AppliedChange { at: c.at, old: c.new.clone(), new: c.old.clone() })
+                continue(cj)
+            }
+        } else {
+            for k in 0..changes.len() {
+                let c = changes[k]
+                out.push(AppliedChange { at: c.at, old: c.old.clone(), new: c.new.clone() })
+            }
+        }
+        continue(pi)
+    }
+    out
+}
+
+/// Group of the most recent undo (`redo = false`) or redo entry.
+pub fn Buffer.history_group(b: Buffer, redo: bool) -> Option<EditGroup> {
+    if redo {
+        if b.redo.len() == 0 {
+            Option.None
+        } else {
+            Option.Some(b.redo[b.redo.len() - 1].group)
+        }
+    } else {
+        if b.undo.len() == 0 {
+            Option.None
+        } else {
+            Option.Some(b.undo[b.undo.len() - 1].group)
+        }
+    }
+}
+
+/// Append to a read-only process buffer without keeping a second copy in undo.
+pub fn Buffer.append_output(mut b: Buffer, bytes: [u8]) {
+    assert (b.undo.len() == 0 && b.redo.len() == 0)
+    let at = b.len()
+    b.apply_raw(at, 0, bytes)
+    b.revision = b.next_revision
+    b.next_revision += 1
+    b.saved = b.revision
+}
+
+/// End of the last replacement: `(at, old, new)`.
+pub fn Buffer.replacement(b: Buffer) -> Option<(u64, Vec<u8>, Vec<u8>)> {
+    if b.undo.len() == 0 {
+        return Option.None
+    }
+    let t = b.undo[b.undo.len() - 1]
+    match t.operation {
+        .Text(changes) => {
+            if changes.len() == 0 {
+                Option.None
+            } else {
+                let c = changes[changes.len() - 1]
+                Option.Some((c.at, c.old.clone(), c.new.clone()))
+            }
+        }
+        .Returns { .. } => Option.None,
+    }
+}
+
+/// Byte offset just past the last replacement.
+pub fn Buffer.last_change(b: Buffer) -> Option<u64> {
+    if b.undo.len() == 0 {
+        return Option.None
+    }
+    let t = b.undo[b.undo.len() - 1]
+    match t.operation {
+        .Text(changes) => {
+            if changes.len() == 0 {
+                Option.None
+            } else {
+                let c = changes[changes.len() - 1]
+                Option.Some(c.at + c.new.len())
+            }
+        }
+        .Returns { .. } => Option.None,
+    }
+}
+
+/// Allocate an anchor slot at `at` (clamped to `len()`).
+pub fn Buffer.anchor(mut b: Buffer, at: u64) -> AnchorId {
+    let len = b.len()
+    let clamped = if at > len { len } else { at }
+    for i in 0..b.anchors.len() {
+        let cur = b.anchors[i]
+        if cur is .None {
+            b.anchors[i] = Option.Some(clamped)
+            return AnchorId { slot: i.to_u32() }
+        }
+    }
+    let slot = b.anchors.len()
+    b.anchors.push(Option.Some(clamped))
+    AnchorId { slot: slot.to_u32() }
+}
+
+/// Current offset of a live anchor, or `None` when released.
+pub fn Buffer.anchor_offset(b: Buffer, id: AnchorId) -> Option<u64> {
+    let slot = id.slot.to_u64()
+    if slot >= b.anchors.len() {
+        return Option.None
+    }
+    match b.anchors[slot] {
+        .Some(off) => Option.Some(off),
+        .None => Option.None,
+    }
+}
+
+/// Release an anchor slot. `false` when it was already released.
+pub fn Buffer.release(mut b: Buffer, id: AnchorId) -> bool {
+    let slot = id.slot.to_u64()
+    if slot >= b.anchors.len() {
+        return false
+    }
+    match b.anchors[slot] {
+        .Some(_) => {
+            b.anchors[slot] = Option.None
+            true
+        }
+        .None => false,
+    }
+}
+
+/// Append `lo..hi` to `out`, even when the range straddles the gap.
+pub fn Buffer.slice_into(b: Buffer, lo: u64, hi: u64, mut out: std.bytes.Bytes) {
+    if lo <= hi && hi <= b.len() {
+        let n = b.gap_end - b.gap_start
+        if hi <= b.gap_start {
+            out.push_bytes(b.storage.view_range(lo, hi))
+        } else if lo >= b.gap_start {
+            out.push_bytes(b.storage.view_range(lo + n, hi + n))
+        } else {
+            out.push_bytes(b.storage.view_range(lo, b.gap_start))
+            out.push_bytes(b.storage.view_range(b.gap_end, hi + n))
+        }
+    }
+}
+
+/// Owned copy of `lo..hi`, even when the range straddles the gap.
+priv fn Buffer.slice_vec(b: Buffer, lo: u64, hi: u64) -> Vec<u8> {
+    let out = Vec.with_capacity<u8>(hi - lo)
+    if hi <= b.gap_start {
+        out.push_bytes(b.storage.view_range(lo, hi))
+    } else if lo >= b.gap_start {
+        let n = b.gap_end - b.gap_start
+        out.push_bytes(b.storage.view_range(lo + n, hi + n))
+    } else {
+        let n = b.gap_end - b.gap_start
+        out.push_bytes(b.storage.view_range(lo, b.gap_start))
+        out.push_bytes(b.storage.view_range(b.gap_end, hi + n))
+    }
+    out
 }
 
 /// Length in bytes.
 pub fn Buffer.len(b: Buffer) -> u64 {
-    b.storage.len()
+    b.storage.len() - (b.gap_end - b.gap_start)
 }
 
 pub fn Buffer.is_empty(b: Buffer) -> bool {
-    b.storage.len() == 0
+    b.len() == 0
 }
 
 /// Whether the text differs from the last saved or reloaded revision.
@@ -140,50 +717,375 @@ pub fn Buffer.mark_saved(mut b: Buffer) {
 
 /// Number of lines; an empty buffer has one.
 pub fn Buffer.line_count(b: Buffer) -> u64 {
-    1
+    b.left.len() + b.right.len()
 }
 
 /// Line containing `pos` (0-based).
 pub fn Buffer.row(b: Buffer, pos: u64) -> u64 {
-    0
+    starts_row(b.left.view_of(), b.right.view_of(), b.len(), pos)
 }
 
 /// Byte offset where line `row` starts; `len()` past the last line.
 pub fn Buffer.start(b: Buffer, row: u64) -> u64 {
-    0
+    match starts_start(b.left.view_of(), b.right.view_of(), b.len(), row) {
+        .Some(x) => x,
+        .None => b.len(),
+    }
 }
 
 /// Byte range `(start, end)` of line `row`, excluding its terminator.
 pub fn Buffer.line(b: Buffer, row: u64) -> (u64, u64) {
-    (0, 0)
+    let start = b.start(row)
+    let end = if row + 1 < b.line_count() {
+        b.prev(b.start(row + 1))
+    } else {
+        b.len()
+    }
+    (start, end)
 }
 
 /// Byte at `pos`, or `None` at or past the end.
 pub fn Buffer.byte(b: Buffer, pos: u64) -> Option<u8> {
-    Option.None
+    if pos >= b.len() {
+        return Option.None
+    }
+    let idx = if pos < b.gap_start { pos } else { pos + (b.gap_end - b.gap_start) }
+    Option.Some(b.storage[idx])
+}
+
+/// Validate the multi-byte UTF-8 sequence of `width` bytes at `pos`.
+priv fn Buffer.valid_utf8_seq(b: Buffer, pos: u64, width: u64) -> bool {
+    let first = match b.byte(pos) {
+        .Some(x) => x,
+        .None => return false,
+    }
+    if width == 2 {
+        let b1 = match b.byte(pos + 1) {
+            .Some(x) => x,
+            .None => return false,
+        }
+        b1 >= 0x80 && b1 <= 0xbf
+    } else if width == 3 {
+        let b1 = match b.byte(pos + 1) {
+            .Some(x) => x,
+            .None => return false,
+        }
+        let b2 = match b.byte(pos + 2) {
+            .Some(x) => x,
+            .None => return false,
+        }
+        if b2 < 0x80 || b2 > 0xbf {
+            false
+        } else if first == 0xe0 {
+            b1 >= 0xa0 && b1 <= 0xbf
+        } else if first == 0xed {
+            b1 >= 0x80 && b1 <= 0x9f
+        } else {
+            b1 >= 0x80 && b1 <= 0xbf
+        }
+    } else {
+        let b1 = match b.byte(pos + 1) {
+            .Some(x) => x,
+            .None => return false,
+        }
+        let b2 = match b.byte(pos + 2) {
+            .Some(x) => x,
+            .None => return false,
+        }
+        let b3 = match b.byte(pos + 3) {
+            .Some(x) => x,
+            .None => return false,
+        }
+        if b2 < 0x80 || b2 > 0xbf || b3 < 0x80 || b3 > 0xbf {
+            false
+        } else if first == 0xf0 {
+            b1 >= 0x90 && b1 <= 0xbf
+        } else if first == 0xf4 {
+            b1 >= 0x80 && b1 <= 0x8f
+        } else {
+            b1 >= 0x80 && b1 <= 0xbf
+        }
+    }
 }
 
 /// Next editing position: one UTF-8 sequence, one invalid byte, or a CRLF pair.
 pub fn Buffer.next(b: Buffer, pos: u64) -> u64 {
-    b.storage.len()
+    let len = b.len()
+    let first = match b.byte(pos) {
+        .Some(x) => x,
+        .None => return len,
+    }
+    if first == 13 {
+        if b.byte(pos + 1) is .Some(nl) {
+            if nl == 10 {
+                return pos + 2
+            }
+        }
+    }
+    let width: u64 = if first >= 0xc2 && first <= 0xdf {
+        2
+    } else if first >= 0xe0 && first <= 0xef {
+        3
+    } else if first >= 0xf0 && first <= 0xf4 {
+        4
+    } else {
+        1
+    }
+    if width > 1 && pos + width <= len && b.valid_utf8_seq(pos, width) {
+        pos + width
+    } else {
+        pos + 1
+    }
 }
 
 /// Previous editing position.
 pub fn Buffer.prev(b: Buffer, pos: u64) -> u64 {
-    0
+    let len = b.len()
+    let end = if pos < len { pos } else { len }
+    let lo = if end > 4 { end - 4 } else { 0 }
+    loop (i: u64 = lo) {
+        if i >= end {
+            break end
+        } else if b.next(i) == end {
+            break i
+        } else {
+            continue(i + 1)
+        }
+    }
 }
 
 /// Search the logical text without joining the gap. Forward returns the first
 /// match starting at or after `from`, reverse the last match starting before
 /// it. Queries longer than 64 KiB are refused with `None`.
 pub fn Buffer.find(b: Buffer, query: [u8], from: u64, reverse: bool) -> Option<u64> {
-    Option.None
+    let q = query.len()
+    let total = b.len()
+    if q == 0 || q > MAX_QUERY_BYTES || from > total || q > total {
+        return Option.None
+    }
+    if reverse {
+        let pattern = reverse_bytes(query)
+        b.find_with(pattern.view_of(), from, true)
+    } else {
+        b.find_with(query, from, false)
+    }
+}
+
+priv fn reverse_bytes(query: [u8]) -> Vec<u8> {
+    let out = Vec.with_capacity<u8>(query.len())
+    let i = query.len()
+    while i > 0 {
+        i -= 1
+        out.push_byte(query[i])
+    }
+    out
+}
+
+priv fn prefix_table(pattern: [u8]) -> Vec<u32> {
+    let table = Vec.with_capacity<u32>(pattern.len())
+    for _ in 0..pattern.len() {
+        table.push(0u32)
+    }
+    let k: u64 = 0
+    for i in 1..pattern.len() {
+        while k > 0 && pattern[i] != pattern[k] {
+            k = table[k - 1].to_u64()
+        }
+        if pattern[i] == pattern[k] {
+            k += 1
+        }
+        table[i] = k.to_u32()
+    }
+    table
+}
+
+priv fn consider(best: Option<u64>, p: u64, from: u64, reverse: bool) -> Option<u64> {
+    if reverse {
+        if p < from {
+            match best {
+                .Some(b) => {
+                    if p > b { Option.Some(p) } else { Option.Some(b) }
+                }
+                .None => Option.Some(p),
+            }
+        } else {
+            best
+        }
+    } else {
+        if p >= from {
+            match best {
+                .Some(b) => {
+                    if p < b { Option.Some(p) } else { Option.Some(b) }
+                }
+                .None => Option.Some(p),
+            }
+        } else {
+            best
+        }
+    }
+}
+
+priv fn Buffer.find_with(b: Buffer, pattern: [u8], from: u64, reverse: bool) -> Option<u64> {
+    let q = pattern.len()
+    let lt = b.gap_start
+    let left = b.storage.view_range(0, b.gap_start)
+    let right = b.storage.view_range(b.gap_end, b.storage.len())
+    let table = prefix_table(pattern)
+    let best: Option<u64> = Option.None
+    if reverse {
+        match find_match(left, pattern, table.view_of(), 0, from, true) {
+            .Some(i) => {
+                best = consider(best, i, from, true)
+            }
+            .None => (),
+        }
+        if from > lt {
+            match find_match(right, pattern, table.view_of(), 0, from - lt, true) {
+                .Some(i) => {
+                    best = consider(best, lt + i, from, true)
+                }
+                .None => (),
+            }
+        }
+    } else {
+        match find_match(left, pattern, table.view_of(), from, lt, false) {
+            .Some(i) => {
+                best = consider(best, i, from, false)
+            }
+            .None => (),
+        }
+        let lo = if from > lt { from - lt } else { 0 }
+        if lo < right.len() {
+            match find_match(right, pattern, table.view_of(), lo, right.len(), false) {
+                .Some(i) => {
+                    best = consider(best, lt + i, from, false)
+                }
+                .None => (),
+            }
+        }
+    }
+    let tail = if q - 1 < lt { q - 1 } else { lt }
+    let head = if q - 1 < right.len() { q - 1 } else { right.len() }
+    if tail > 0 && head > 0 {
+        let boundary = Vec.with_capacity<u8>(tail + head)
+        boundary.push_bytes(left[lt - tail..])
+        boundary.push_bytes(right[..head])
+        let base = lt - tail
+        let found: Option<u64> = if reverse {
+            if from > base {
+                match find_match(boundary.view_of(), pattern, table.view_of(), 0, from - base, true) {
+                    .Some(i) => Option.Some(base + i),
+                    .None => Option.None,
+                }
+            } else {
+                Option.None
+            }
+        } else {
+            let flo = if from > base { from - base } else { 0 }
+            match find_match(boundary.view_of(), pattern, table.view_of(), flo, boundary.len(), false) {
+                .Some(i) => Option.Some(base + i),
+                .None => Option.None,
+            }
+        }
+        if found is .Some(p) {
+            best = consider(best, p, from, reverse)
+        }
+    }
+    best
+}
+
+/// Linear-time substring search over `hay[lo..hi]` match-start positions.
+/// Bytes that cannot start a match are skipped with a slice scan, so the KMP
+/// fallback loop only runs at candidate positions.
+priv fn find_match(hay: [u8], pattern: [u8], table: [u32], lo: u64, hi: u64, reverse: bool) -> Option<u64> {
+    let q = pattern.len()
+    if q == 0 || hay.len() < q {
+        return Option.None
+    }
+    let starts = hay.len() - q + 1
+    let hi2 = if hi < starts { hi } else { starts }
+    let lo2 = if lo < hi2 { lo } else { hi2 }
+    if lo2 >= hi2 {
+        return Option.None
+    }
+    let end = hi2 - 1 + q
+    let hay_part = hay[lo2..end]
+    let k: u64 = 0
+    let found: Option<u64> = Option.None
+    if reverse {
+        let i: u64 = hay_part.len()
+        while i > 0 {
+            if k == 0 {
+                let j: u64 = i
+                let pos: Option<u64> = Option.None
+                while j > 0 {
+                    j -= 1
+                    if hay_part[j] == pattern[0] {
+                        pos = Option.Some(j)
+                        break
+                    }
+                }
+                if pos is .Some(p) {
+                    i = p + 1
+                } else {
+                    break
+                }
+            }
+            let idx = i - 1
+            let byte = hay_part[idx]
+            while k > 0 && byte != pattern[k] {
+                k = table[k - 1].to_u64()
+            }
+            if byte == pattern[k] {
+                k += 1
+            }
+            if k == q {
+                found = Option.Some(idx)
+                break
+            }
+            i -= 1
+        }
+    } else {
+        let i: u64 = 0
+        while i < hay_part.len() {
+            if k == 0 {
+                let pos = std.bytes.find_byte(hay_part, i, hay_part.len(), pattern[0])
+                if pos >= hay_part.len() {
+                    break
+                }
+                i = pos
+            }
+            let byte = hay_part[i]
+            while k > 0 && byte != pattern[k] {
+                k = table[k - 1].to_u64()
+            }
+            if byte == pattern[k] {
+                k += 1
+            }
+            if k == q {
+                found = Option.Some(i + 1 - q)
+                break
+            }
+            i += 1
+        }
+    }
+    match found {
+        .Some(i) => Option.Some(lo2 + i),
+        .None => Option.None,
+    }
 }
 
 /// `Some` view of `lo..hi` when the range lies on one side of the gap.
 pub fn Buffer.view_of(b: Buffer, lo: u64, hi: u64) -> Option<[u8]> {
-    if lo <= hi && hi <= b.storage.len() {
-        Option.Some(b.storage.view_range(lo, hi))
+    if lo <= hi && hi <= b.len() {
+        if hi <= b.gap_start {
+            Option.Some(b.storage.view_range(lo, hi))
+        } else if lo >= b.gap_start {
+            let n = b.gap_end - b.gap_start
+            Option.Some(b.storage.view_range(lo + n, hi + n))
+        } else {
+            Option.None
+        }
     } else {
         Option.None
     }
@@ -191,105 +1093,179 @@ pub fn Buffer.view_of(b: Buffer, lo: u64, hi: u64) -> Option<[u8]> {
 
 /// Append the whole text to `out`, one copy per side of the gap.
 pub fn Buffer.copy_to(b: Buffer, mut out: std.bytes.Bytes) {
-    out.push_bytes(b.storage.view_of())
-}
-
-/// Append `lo..hi` to `out`, even when the range straddles the gap.
-pub fn Buffer.slice_into(b: Buffer, lo: u64, hi: u64, mut out: std.bytes.Bytes) {
-    if lo <= hi && hi <= b.storage.len() {
-        out.push_bytes(b.storage.view_range(lo, hi))
-    }
+    out.push_bytes(b.storage.view_range(0, b.gap_start))
+    out.push_bytes(b.storage.view_range(b.gap_end, b.storage.len()))
 }
 
 /// Owned copy of the whole text.
 pub fn Buffer.bytes(b: Buffer) -> Vec<u8> {
-    b.storage.clone()
+    Buffer.slice_vec(b, 0, b.len())
 }
 
 /// The two storage segments, left of the gap then right of it, without
 /// joining them. `len()` of both together is `Buffer.len`.
 pub fn Buffer.segments(b: Buffer) -> ([u8], [u8]) {
-    (b.storage.view_range(0, b.storage.len()), b.storage.view_range(b.storage.len(), b.storage.len()))
+    (
+        b.storage.view_range(0, b.gap_start),
+        b.storage.view_range(b.gap_end, b.storage.len()),
+    )
 }
 
-/// Apply one transaction. All edits are validated before any byte changes;
-/// they are applied from the end so every offset refers to the same snapshot.
-pub fn Buffer.edit(mut b: Buffer, edits: [Edit], mut views: [View]) fails { EditError } {
-    let group = b.next_group()
-    b.edit_in_group(edits, mut views, group)?
+/// Prefix length shared by `a` and `b`.
+priv fn common_prefix(a: [u8], b: [u8]) -> u64 {
+    let n = if a.len() < b.len() { a.len() } else { b.len() }
+    loop (i: u64 = 0) {
+        if i >= n {
+            break i
+        } else if a[i] == b[i] {
+            continue(i + 1)
+        } else {
+            break i
+        }
+    }
 }
 
-/// `edit` recorded under a caller-chosen group (shared across buffers).
-pub fn Buffer.edit_in_group(mut b: Buffer, edits: [Edit], mut views: [View], group: EditGroup) fails { EditError } {
-    fail .Unimplemented
+/// Suffix length shared by `a` and `b`.
+priv fn common_suffix(a: [u8], b: [u8]) -> u64 {
+    let n = if a.len() < b.len() { a.len() } else { b.len() }
+    loop (i: u64 = 0) {
+        if i >= n {
+            break i
+        } else if a[a.len() - 1 - i] == b[b.len() - 1 - i] {
+            continue(i + 1)
+        } else {
+            break i
+        }
+    }
 }
 
-/// A fresh edit group from this buffer's own counter.
-pub fn Buffer.next_group(mut b: Buffer) -> EditGroup {
-    let g = EditGroup { id: b.group_counter }
-    b.group_counter += 1
-    g
+/// Common prefix and suffix of `left + right` and `data`, without
+/// overlapping, comparing both sides of a gap in place.
+priv fn common_ends(left: [u8], right: [u8], data: [u8]) -> (u64, u64) {
+    let prefix = common_prefix(left, data)
+    let p = if prefix == left.len() {
+        prefix + common_prefix(right, data[prefix..])
+    } else {
+        prefix
+    }
+    let total = left.len() + right.len()
+    let limit = (if total < data.len() { total } else { data.len() }) - p
+    let s0 = common_suffix(right, data)
+    let suffix = if s0 < limit { s0 } else { limit }
+    let s = if suffix == right.len() && suffix < limit {
+        let extra = common_suffix(left, data[..data.len() - suffix])
+        let room = limit - suffix
+        suffix + (if extra < room { extra } else { room })
+    } else {
+        suffix
+    }
+    (p, s)
 }
 
-/// Undo the last transaction, adjusting `views`. `false` when nothing to undo.
-pub fn Buffer.undo(mut b: Buffer, mut views: [View]) -> bool {
-    false
+/// Whether two offset lists are identical.
+priv fn same_offsets(a: [u64], b: [u64]) -> bool {
+    if a.len() != b.len() {
+        return false
+    }
+    for i in 0..a.len() {
+        if a[i] != b[i] {
+            return false
+        }
+    }
+    true
 }
 
-/// Redo the last undone transaction. `false` when nothing to redo.
-pub fn Buffer.redo(mut b: Buffer, mut views: [View]) -> bool {
-    false
+priv fn returns_translate(offset: u64, old: [u64], logical: [u64]) -> u64 {
+    let plain = offset - count_lt(old, offset)
+    plain + count_lt(logical, plain)
 }
 
-/// External changes form a single undoable edit, preserving anchors in the
-/// common prefix and suffix. A dirty buffer is left alone unless `force`.
-pub fn Buffer.reload(mut b: Buffer, data: [u8], force: bool, mut views: [View]) -> bool {
-    false
-}
-
-/// The text changes turning a mirror at revision `from` into the current
-/// text, or `None` when `from` is off the chain or the chain holds a
-/// non-text step.
-pub fn Buffer.changes_from(b: Buffer, from: u64) -> Option<Vec<AppliedChange>> {
-    Option.None
-}
-
-/// Group of the most recent undo (`redo = false`) or redo entry.
-pub fn Buffer.history_group(b: Buffer, redo: bool) -> Option<EditGroup> {
-    Option.None
-}
-
-/// Append to a read-only process buffer without keeping a second copy in undo.
-pub fn Buffer.append_output(mut b: Buffer, bytes: [u8]) {
-}
-
-/// End of the last replacement: `(at, old, new)`.
-pub fn Buffer.replacement(b: Buffer) -> Option<(u64, Vec<u8>, Vec<u8>)> {
-    Option.None
-}
-
-/// Byte offset just past the last replacement.
-pub fn Buffer.last_change(b: Buffer) -> Option<u64> {
-    Option.None
-}
-
-/// Allocate an anchor slot at `at` (clamped to `len()`).
-pub fn Buffer.anchor(mut b: Buffer, at: u64) -> AnchorId {
-    AnchorId { slot: 0 }
-}
-
-/// Current offset of a live anchor, or `None` when released.
-pub fn Buffer.anchor_offset(b: Buffer, id: AnchorId) -> Option<u64> {
-    Option.None
-}
-
-/// Release an anchor slot. `false` when it was already released.
-pub fn Buffer.release(mut b: Buffer, id: AnchorId) -> bool {
-    false
+/// Apply a global CR/LF rewrite without recording history.
+priv fn Buffer.apply_returns(mut b: Buffer, old: [u64], new: [u64], mut views: [View]) {
+    let total = b.len()
+    let cap = total - old.len() + new.len()
+    let data = Vec.with_capacity<u8>(cap)
+    let target: u64 = 0
+    let left_len = b.gap_start
+    let right_start = b.gap_end
+    let storage_len = b.storage.len()
+    let i: u64 = 0
+    while i < left_len {
+        let c = b.storage[i]
+        if c != 13 {
+            while target < new.len() && new[target] == data.len() {
+                data.push_byte(13)
+                target += 1
+            }
+            data.push_byte(c)
+        }
+        i += 1
+    }
+    i = right_start
+    while i < storage_len {
+        let c = b.storage[i]
+        if c != 13 {
+            while target < new.len() && new[target] == data.len() {
+                data.push_byte(13)
+                target += 1
+            }
+            data.push_byte(c)
+        }
+        i += 1
+    }
+    while target < new.len() {
+        data.push_byte(13)
+        target += 1
+    }
+    let logical = Vec.with_capacity<u64>(new.len())
+    for i in 0..new.len() {
+        logical.push(new[i] - i)
+    }
+    for i in 0..views.len() {
+        views[i].cursor = returns_translate(views[i].cursor, old, logical.view_of())
+        if views[i].mark is .Some(m) {
+            views[i].mark = Option.Some(returns_translate(m, old, logical.view_of()))
+        }
+    }
+    for i in 0..b.anchors.len() {
+        let cur = b.anchors[i]
+        if cur is .Some(pos) {
+            b.anchors[i] = Option.Some(returns_translate(pos, old, logical.view_of()))
+        }
+    }
+    b.reset_index(move data)
 }
 
 /// Whole-buffer fast path for a global CR/LF rewrite: `old` are the offsets
 /// of carriage returns to drop, `new` the offsets where one is inserted.
 /// Views and anchors are remapped through the same helpers as `apply`.
 pub fn Buffer.set_returns(mut b: Buffer, old: [u64], new: [u64], mut views: [View]) {
+    if same_offsets(old, new) {
+        return
+    }
+    b.apply_returns(old, new, mut views)
+    let group = b.next_group()
+    let old_copy = old.to_vec()
+    let new_copy = new.to_vec()
+    b.record(group, move Operation.Returns { old: old_copy, new: new_copy })
+}
+
+/// A buffer holding `storage`. The buffer never assumes UTF-8.
+pub fn Buffer.new(move storage: Vec<u8>) -> Buffer {
+    let (left, right) = init_starts(storage.view_of())
+    let end = storage.len()
+    Buffer {
+        storage,
+        gap_start: end,
+        gap_end: end,
+        left,
+        right,
+        undo: Vec.new(),
+        redo: Vec.new(),
+        revision: 0,
+        saved: 0,
+        next_revision: 1,
+        group_counter: 0,
+        anchors: Vec.new(),
+    }
 }
