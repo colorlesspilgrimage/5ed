@@ -1,5 +1,1097 @@
 namespace fiveed.core.buffer
 
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+priv fn vec_of(d: [u8]) -> Vec<u8> {
+    let v = Vec.with_capacity<u8>(d.len())
+    v.push_bytes(d)
+    v
+}
+
+priv fn repeat_byte(b: u8, n: u64) -> Vec<u8> {
+    let v = Vec.with_capacity<u8>(n)
+    for _i in 0..n {
+        v.push_byte(b)
+    }
+    v
+}
+
+priv fn repeat_bytes(pat: [u8], n: u64) -> Vec<u8> {
+    let v = Vec.with_capacity<u8>(pat.len() * n)
+    for _i in 0..n {
+        v.push_bytes(pat)
+    }
+    v
+}
+
+priv fn splice_bytes(move v: Vec<u8>, at: u64, old_len: u64, text: [u8]) -> Vec<u8> {
+    let out = Vec.with_capacity<u8>(v.len() - old_len + text.len())
+    out.push_bytes(v.view_of()[..at])
+    out.push_bytes(text)
+    out.push_bytes(v.view_of()[at + old_len..])
+    out
+}
+
+priv fn bytes_are(b: Buffer, want: [u8]) -> bool {
+    let got = Buffer.bytes(b)
+    std.bytes.eq(got.view_of(), want)
+}
+
+priv fn edit_plain(mut b: Buffer, lo: u64, hi: u64, text: [u8]) fails { EditError } {
+    let vs = Vec.new<View>()
+    b.edit([Edit { lo, hi, text: vec_of(text) }], mut vs.view_of_mut())?
+}
+
+priv fn edit_with(mut b: Buffer, mut views: [View], lo: u64, hi: u64, text: [u8]) fails { EditError } {
+    b.edit([Edit { lo, hi, text: vec_of(text) }], mut views)?
+}
+
+priv fn undo_plain(mut b: Buffer) -> bool {
+    let vs = Vec.new<View>()
+    Buffer.undo(mut b, mut vs.view_of_mut())
+}
+
+priv fn redo_plain(mut b: Buffer) -> bool {
+    let vs = Vec.new<View>()
+    Buffer.redo(mut b, mut vs.view_of_mut())
+}
+
+priv fn reload_plain(mut b: Buffer, data: [u8], force: bool) -> bool {
+    let vs = Vec.new<View>()
+    Buffer.reload(mut b, data, force, mut vs.view_of_mut())
+}
+
+priv fn place_gap(mut b: Buffer, at: u64) fails { EditError } {
+    edit_plain(mut b, at, at, [0xa5u8])?
+    edit_plain(mut b, at, at + 1, b"")?
+}
+
+priv fn anchor_at(b: Buffer, id: AnchorId) -> u64 {
+    match Buffer.anchor_offset(b, id) {
+        .Some(off) => off,
+        .None => 0,
+    }
+}
+
+// Deterministic RNG used by the edit, fuzz and session tests.
+struct Rng {
+    state: u64,
+}
+
+priv fn Rng.new(seed: u64) -> Rng {
+    Rng { state: seed }
+}
+
+// edit.rs LCG: state = state * 6364136223846793005 + 1; (state >> 32) % limit
+priv fn Rng.pick(mut r: Rng, limit: u64) -> u64 {
+    r.state = r.state.wrapping_mul(6364136223846793005).wrapping_add(1)
+    (r.state >> 32) % limit
+}
+
+// fuzz.rs xorshift.
+priv fn Rng.xnext(mut r: Rng) -> u32 {
+    let x = r.state
+    x ^= x << 13
+    x ^= x >> 7
+    x ^= x << 17
+    r.state = x
+    (x >> 16).to_u32()
+}
+
+priv fn Rng.below(mut r: Rng, n: u64) -> u64 {
+    let lim = if n == 0 { 1 } else { n }
+    r.xnext().to_u64() % lim
+}
+
+priv fn Rng.fuzz_bytes(mut r: Rng, max: u64) -> Vec<u8> {
+    let alphabet: [u8; 15] = [10, 13, 9, 32, 0, 255, 0xc3, 0xa9, 97, 98, 99, 123, 125, 40, 41]
+    let n = r.below(max + 1)
+    let out = Vec.with_capacity<u8>(n)
+    for _i in 0..n {
+        if r.below(3) == 0 {
+            let idx = r.below(15)
+            out.push_byte(alphabet[idx])
+        } else {
+            out.push_byte((r.xnext() & 0xff).to_u8())
+        }
+    }
+    out
+}
+
+// session.rs LCG: state = state * 6364136223846793005 + 1442695040888963407;
+// (state >> 33) % limit.max(1)
+priv fn Rng.sbelow(mut r: Rng, limit: u64) -> u64 {
+    r.state = r.state
+        .wrapping_mul(6364136223846793005)
+        .wrapping_add(1442695040888963407)
+    let lim = if limit == 0 { 1 } else { limit }
+    (r.state >> 33) % lim
+}
+
+priv fn Rng.stext(mut r: Rng, max: u64) -> Vec<u8> {
+    let alphabet: [u8; 11] = [10, 13, 0, 97, 98, 99, 32, 255, 0xe2, 0x82, 0xac]
+    let n = r.sbelow(max + 1)
+    let out = Vec.with_capacity<u8>(n)
+    for _i in 0..n {
+        let idx = r.sbelow(11)
+        out.push_byte(alphabet[idx])
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------
+// Inline lib.rs tests: line index and diff helpers
+// ---------------------------------------------------------------------------
+
+test "edits_near_the_top_keep_the_tail_relative_and_queries_exact" {
+    let original = repeat_bytes(b"0123456789\n", 200_000)
+    let b = Buffer.new(original.clone())
+    let views = Vec.new<View>()
+    views.push(View.new(0))
+    assert Buffer.line_count(b) == 200_001
+    assert b.right.len() == 0
+    for _i in 0..1000 {
+        edit_with(mut b, mut views.view_of_mut(), 2, 2, b"x")?
+        assert b.left.len() <= 2
+        assert b.right.len() >= 199_999
+    }
+    assert Buffer.len(b) == original.len() + 1000
+    assert Buffer.line_count(b) == 200_001
+    assert Buffer.start(b, 0) == 0
+    assert Buffer.start(b, 1) == 1011
+    assert Buffer.start(b, 200_000) == Buffer.len(b)
+    assert Buffer.row(b, 1010) == 0
+    assert Buffer.row(b, 1011) == 1
+    assert Buffer.row(b, Buffer.len(b) - 1) == 199_999
+    edit_with(mut b, mut views.view_of_mut(), 1000, 1020, b"\n\nz")?
+    let xs = repeat_byte(120, 1000)
+    let m1 = splice_bytes(original.clone(), 2, 0, xs.view_of())
+    let m2 = splice_bytes(m1.clone(), 1000, 20, b"\n\nz")
+    assert bytes_are(b, m2.view_of())
+    assert undo_plain(mut b)
+    assert bytes_are(b, m1.view_of())
+    assert Buffer.start(b, 1) == 1011
+    assert Buffer.row(b, 1011) == 1
+    assert Buffer.line_count(b) == 200_001
+}
+
+test "block_comparison_matches_bytewise" {
+    let base = Vec.with_capacity<u8>(20000)
+    for i in 0..20000u64 {
+        base.push_byte(((i * 7) % 251).to_u8())
+    }
+    let positions: [u64; 10] = [0, 1, 255, 256, 4095, 4096, 4097, 8192, 12000, 19999]
+    for i in 0..positions.len() {
+        let at = positions[i]
+        let other = base.clone()
+        other[at] = other[at] ^ 1
+        assert common_prefix(base.view_of(), other.view_of()) == at
+        assert common_suffix(base.view_of(), other.view_of()) == base.len() - at - 1
+    }
+    assert common_prefix(base.view_of(), base.view_of()[..5000]) == 5000
+    assert common_suffix(base.view_of(), base.view_of()[15000..]) == 5000
+    assert common_prefix(base.view_of(), base.view_of()) == base.len()
+    assert common_suffix(b"", b"abc") == 0
+}
+
+test "changes_from_replay_matches_the_buffer" {
+    let b = Buffer.new(vec_of(b"one\ntwo\nthree\n"))
+    let snapshots = Vec.new<Vec<u8>>()
+    snapshots.push(Buffer.bytes(b))
+    let views = Vec.new<View>()
+    views.push(View.new(0))
+    edit_with(mut b, mut views.view_of_mut(), 0, 0, b"zero\n")?
+    snapshots.push(Buffer.bytes(b))
+    edit_with(mut b, mut views.view_of_mut(), 9, 12, b"2")?
+    snapshots.push(Buffer.bytes(b))
+    edit_with(mut b, mut views.view_of_mut(), 13, 13, b"!")?
+    snapshots.push(Buffer.bytes(b))
+    assert Buffer.undo(mut b, mut views.view_of_mut())
+    snapshots.push(Buffer.bytes(b))
+    assert Buffer.undo(mut b, mut views.view_of_mut())
+    snapshots.push(Buffer.bytes(b))
+    assert Buffer.redo(mut b, mut views.view_of_mut())
+    snapshots.push(Buffer.bytes(b))
+    edit_with(mut b, mut views.view_of_mut(), 0, 4, b"ONE")?
+    snapshots.push(Buffer.bytes(b))
+    assert Buffer.undo(mut b, mut views.view_of_mut())
+    snapshots.push(Buffer.bytes(b))
+    let states: [u64; 9] = [0, 1, 2, 3, 2, 1, 2, 4, 2]
+    for i in 0..states.len() {
+        let from = states[i]
+        match Buffer.changes_from(b, from) {
+            .Some(changes) => {
+                let copy = snapshots[i].clone()
+                let cur = copy
+                for ci in 0..changes.len() {
+                    let c = changes[ci]
+                    let got = cur.view_of()
+                    assert std.bytes.eq(got[c.at..c.at + c.old.len()], c.old.view_of())
+                    cur = splice_bytes(move cur, c.at, c.old.len(), c.new.view_of())
+                }
+                let now = Buffer.bytes(b)
+                assert std.bytes.eq(cur.view_of(), now.view_of())
+            }
+            .None => (),
+        }
+    }
+    assert Buffer.changes_from(b, 6) is .None
+}
+
+test "oversized_search_queries_are_rejected" {
+    let b = Buffer.new(repeat_byte(97, 100))
+    assert Buffer.find(b, b"aa", 0, false) == Option.Some(0u64)
+    let huge = repeat_byte(97, 65537)
+    assert Buffer.find(b, huge.view_of(), 0, false) is .None
+    assert Buffer.find(b, huge.view_of(), 0, true) is .None
+}
+
+test "ends_across_a_gap_match_the_joined_text" {
+    let base = Vec.with_capacity<u8>(9000)
+    for i in 0..9000u64 {
+        base.push_byte(((i * 13) % 7).to_u8())
+    }
+    let edits: [u64; 10] = [0, 0, 10, 10, 4096, 5000, 8000, 8300, 8999, 9000]
+    let gaps: [u64; 6] = [0, 1, 4096, 4500, 8999, 9000]
+    let big_insert = repeat_byte(9, 5000)
+    for gi in 0..gaps.len() {
+        let gap = gaps[gi]
+        let left = base.view_of()[..gap]
+        let right = base.view_of()[gap..]
+        for ei in 0..5u64 {
+            let from = edits[ei * 2]
+            let to = edits[ei * 2 + 1]
+            // Three insert cases: empty, "x", and 5000 bytes of 9.
+            for ins in 0..3 {
+                let data = if ins == 0 {
+                    splice_bytes(base.clone(), from, to - from, b"")
+                } else if ins == 1 {
+                    splice_bytes(base.clone(), from, to - from, b"x")
+                } else {
+                    splice_bytes(base.clone(), from, to - from, big_insert.view_of())
+                }
+                let np = common_prefix(base.view_of(), data.view_of())
+                let ns = common_suffix(base.view_of()[np..], data.view_of()[np..])
+                let got = common_ends(left, right, data.view_of())
+                assert got.0 == np && got.1 == ns
+            }
+        }
+    }
+    let a = common_ends(b"ab", b"cd", b"abcd")
+    assert a.0 == 4 && a.1 == 0
+    let c = common_ends(b"ab", b"cd", b"")
+    assert c.0 == 0 && c.1 == 0
+    let d = common_ends(b"", b"", b"abc")
+    assert d.0 == 0 && d.1 == 0
+}
+
+// ---------------------------------------------------------------------------
+// edit.rs buffer tests
+// ---------------------------------------------------------------------------
+
+test "random_byte_edits_match_flat_model" {
+    let rng = Rng.new(137)
+    let flat = vec_of(b"a\r\nb\xff")
+    let b = Buffer.new(flat.clone())
+    let alphabet: [u8; 7] = [0, 10, 13, 97, 98, 99, 255]
+    for _i in 0..5000 {
+        let pos = rng.pick(flat.len() + 1)
+        let end = pos + rng.pick(flat.len() - pos + 1)
+        let n = rng.pick(24)
+        let text = Vec.with_capacity<u8>(n)
+        for _j in 0..n {
+            let idx = rng.pick(7)
+            text.push_byte(alphabet[idx])
+        }
+        let before = flat.clone()
+        flat = splice_bytes(move flat, pos, end - pos, text.view_of())
+        let none = Vec.new<View>()
+        b.edit([Edit { lo: pos, hi: end, text }], mut none.view_of_mut())?
+        assert bytes_are(b, flat.view_of())
+        let starts = Vec.new<u64>()
+        starts.push(0)
+        for k in 0..flat.len() {
+            if flat[k] == 10 {
+                starts.push(k + 1)
+            }
+        }
+        assert Buffer.line_count(b) == starts.len()
+        for row in 0..starts.len() {
+            assert Buffer.start(b, row) == starts[row]
+            assert Buffer.row(b, starts[row]) == row
+        }
+        if !std.bytes.eq(before.view_of(), flat.view_of()) {
+            assert undo_plain(mut b)
+            assert bytes_are(b, before.view_of())
+            assert redo_plain(mut b)
+            assert bytes_are(b, flat.view_of())
+        }
+    }
+}
+
+test "batch_is_atomic_and_adjusts_both_views" {
+    let b = Buffer.new(vec_of(b"a\nb\nc\nd"))
+    let views = Vec.new<View>()
+    views.push(View { cursor: 3, mark: Option.Some(0) })
+    views.push(View { cursor: 7, mark: Option.Some(6) })
+    let bad = try {
+        b.edit([
+            Edit { lo: 1, hi: 4, text: vec_of(b"") },
+            Edit { lo: 2, hi: 3, text: vec_of(b"bad") },
+        ], mut views.view_of_mut())?
+        false
+    } catch {
+        EditError.Overlapping => true,
+        EditError.OutOfRange => true,
+    }
+    assert bad
+    assert !Buffer.is_dirty(b)
+    b.edit([
+        Edit { lo: 1, hi: 4, text: vec_of(b"") },
+        Edit { lo: 5, hi: 6, text: vec_of(b"XX") },
+    ], mut views.view_of_mut())?
+    assert bytes_are(b, b"acXXd")
+    assert views[0].cursor == 1 && views[0].mark == Option.Some(0u64)
+    assert views[1].cursor == 5 && views[1].mark == Option.Some(2u64)
+    assert Buffer.undo(mut b, mut views.view_of_mut())
+    assert bytes_are(b, b"a\nb\nc\nd")
+    assert !Buffer.is_dirty(b)
+    assert Buffer.redo(mut b, mut views.view_of_mut())
+    assert bytes_are(b, b"acXXd")
+}
+
+test "boundaries_and_search" {
+    let b = Buffer.new(vec_of(b"a\xc3\xa9\r\n\xff\n"))
+    edit_plain(mut b, 2, 3, b"\xa8")?
+    let offsets: [u64; 6] = [0, 1, 3, 5, 6, 7]
+    for i in 0..offsets.len() - 1 {
+        assert Buffer.next(b, offsets[i]) == offsets[i + 1]
+        assert Buffer.prev(b, offsets[i + 1]) == offsets[i]
+    }
+    let l0 = Buffer.line(b, 0)
+    assert l0.0 == 0 && l0.1 == 3
+    let l2 = Buffer.line(b, 2)
+    assert l2.0 == 7 && l2.1 == 7
+    assert Buffer.find(b, b"\xc3\xa8", 0, false) == Option.Some(1u64)
+    assert Buffer.find(b, b"\n", 7, true) == Option.Some(6u64)
+}
+
+test "preserve_clean_state_across_branching_and_reloads" {
+    let b = Buffer.new(vec_of(b"abc"))
+    let v = Vec.new<View>()
+    v.push(View { cursor: 3, mark: Option.None })
+    assert Buffer.reload(mut b, b"aXYc", false, mut v.view_of_mut())
+    assert v[0].cursor == 4
+    assert !Buffer.is_dirty(b)
+    assert Buffer.undo(mut b, mut v.view_of_mut())
+    assert Buffer.is_dirty(b)
+    assert !Buffer.reload(mut b, b"lost", false, mut v.view_of_mut())
+    b.edit([Edit { lo: 0, hi: 1, text: vec_of(b"B") }], mut v.view_of_mut())?
+    assert !Buffer.redo(mut b, mut v.view_of_mut())
+    assert Buffer.is_dirty(b)
+    assert bytes_are(b, b"Bbc")
+}
+
+priv fn naive_find(data: [u8], query: [u8], from: u64, reverse: bool) -> Option<u64> {
+    let q = query.len()
+    if q == 0 || from > data.len() {
+        return Option.None
+    }
+    let count = if data.len() >= q { data.len() - q + 1 } else { 0 }
+    if reverse {
+        let start = if from < count { from } else { count }
+        let i = start
+        while i > 0 {
+            i -= 1
+            if match_at(data, i, query) {
+                return Option.Some(i)
+            }
+        }
+        Option.None
+    } else {
+        let i = from
+        while i < count {
+            if match_at(data, i, query) {
+                return Option.Some(i)
+            }
+            i += 1
+        }
+        Option.None
+    }
+}
+
+priv fn match_at(data: [u8], at: u64, query: [u8]) -> bool {
+    for j in 0..query.len() {
+        if data[at + j] != query[j] {
+            return false
+        }
+    }
+    true
+}
+
+test "find_matches_the_model_for_every_gap_position" {
+    let text = vec_of(b"abracadabra\r\nabcab\nabracadabra")
+    let queries = Vec.new<Vec<u8>>()
+    queries.push(vec_of(b"a"))
+    queries.push(vec_of(b"ab"))
+    queries.push(vec_of(b"abc"))
+    queries.push(vec_of(b"abra"))
+    queries.push(vec_of(b"bra\r"))
+    queries.push(vec_of(b"\r\n"))
+    queries.push(vec_of(b"\n"))
+    queries.push(vec_of(b"adabra\r\nabc"))
+    queries.push(vec_of(b"za"))
+    queries.push(vec_of(b"abracadabra"))
+    queries.push(vec_of(b"abracadabra\r\nabcab\nabracadabra"))
+    for gap in 0..=text.len() {
+        let b = Buffer.new(text.clone())
+        place_gap(mut b, gap)?
+        assert bytes_are(b, text.view_of())
+        for qi in 0..queries.len() {
+            let query = queries[qi].view_of()
+            for from in 0..=text.len() {
+                assert Buffer.find(b, query, from, false) == naive_find(text.view_of(), query, from, false)
+                assert Buffer.find(b, query, from, true) == naive_find(text.view_of(), query, from, true)
+            }
+        }
+    }
+}
+
+test "find_crosses_the_gap_after_edits_and_undo" {
+    let b = Buffer.new(vec_of(b"hello world\nhello"))
+    let views = Vec.new<View>()
+    views.push(View.new(0))
+    edit_with(mut b, mut views.view_of_mut(), 5, 5, b" big")?
+    assert Buffer.find(b, b"big world", 0, false) == Option.Some(6u64)
+    assert Buffer.find(b, b"big world", 7, false) is .None
+    assert Buffer.find(b, b"big world", 7, true) == Option.Some(6u64)
+    assert Buffer.find(b, b"world\nhello", 0, false) == Option.Some(10u64)
+    assert Buffer.undo(mut b, mut views.view_of_mut())
+    assert Buffer.find(b, b"world\nhello", 0, false) == Option.Some(6u64)
+    assert Buffer.find(b, b"world\nhello", 7, true) == Option.Some(6u64)
+}
+
+test "positions_at_edit_boundaries_follow_view_and_anchor_rules" {
+    let b = Buffer.new(vec_of(b"abcdef"))
+    let start = Buffer.anchor(mut b, 1)
+    let inside = Buffer.anchor(mut b, 2)
+    let end = Buffer.anchor(mut b, 4)
+    let after = Buffer.anchor(mut b, 5)
+    let views = Vec.new<View>()
+    views.push(View { cursor: 1, mark: Option.Some(4) })
+    edit_with(mut b, mut views.view_of_mut(), 1, 4, b"XY")?
+    assert bytes_are(b, b"aXYef")
+    assert anchor_at(b, start) == 1
+    assert anchor_at(b, inside) == 1
+    assert anchor_at(b, end) == 3
+    assert anchor_at(b, after) == 4
+    assert views[0].cursor == 1
+    assert views[0].mark == Option.Some(1u64)
+}
+
+test "search_skips_non_matching_bytes_and_handles_overlaps" {
+    let text = Vec.with_capacity<u8>(150_004)
+    for _i in 0..100_000 {
+        text.push_byte(120)
+    }
+    text.push_bytes(b"aaab")
+    for _i in 0..50_000 {
+        text.push_byte(121)
+    }
+    let b = Buffer.new(text)
+    assert Buffer.find(b, b"aab", 0, false) == Option.Some(100_001u64)
+    assert Buffer.find(b, b"aab", Buffer.len(b), true) == Option.Some(100_001u64)
+    assert Buffer.find(b, b"aab", 100_001, true) is .None
+    assert Buffer.find(b, b"aab", 100_002, true) == Option.Some(100_001u64)
+    assert Buffer.find(b, b"zzz", 0, false) is .None
+    assert Buffer.find(b, b"zzz", Buffer.len(b), true) is .None
+    let b2 = Buffer.new(vec_of(b"baaaaaab"))
+    assert Buffer.find(b2, b"aaab", 0, false) == Option.Some(4u64)
+    assert Buffer.find(b2, b"aaab", Buffer.len(b2), true) == Option.Some(4u64)
+}
+
+// ---------------------------------------------------------------------------
+// fuzz.rs buffer tests
+// ---------------------------------------------------------------------------
+
+test "seeded_random_edits_undo_redo_and_reload_stay_consistent" {
+    for seed in 1..=24u64 {
+        let rng = Rng.new(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15))
+        let initial = rng.fuzz_bytes(200)
+        let b = Buffer.new(initial)
+        let views = Vec.new<View>()
+        views.push(View { cursor: 0, mark: Option.None })
+        views.push(View { cursor: Buffer.len(b), mark: Option.Some(0) })
+        for _step in 0..80 {
+            let op = rng.below(6)
+            if op == 0 || op == 1 {
+                let len = Buffer.len(b)
+                let a = rng.below(len + 1)
+                let z = a + rng.below(len - a + 1)
+                let text = rng.fuzz_bytes(20)
+                let _ignored = try {
+                    b.edit([Edit { lo: a, hi: z, text }], mut views.view_of_mut())?
+                    true
+                } catch {
+                    EditError.Overlapping => false,
+                    EditError.OutOfRange => false,
+                }
+            } else if op == 2 {
+                let _ignored = Buffer.undo(mut b, mut views.view_of_mut())
+            } else if op == 3 {
+                let _ignored = Buffer.redo(mut b, mut views.view_of_mut())
+            } else if op == 4 {
+                let data = rng.fuzz_bytes(200)
+                let _ignored = Buffer.reload(mut b, data, true, mut views.view_of_mut())
+            } else {
+                let query = rng.fuzz_bytes(4)
+                let from = rng.below(Buffer.len(b) + 1)
+                match Buffer.find(b, query.view_of(), from, false) {
+                    .Some(at) => assert at + query.len() <= Buffer.len(b),
+                    .None => (),
+                }
+                match Buffer.find(b, query.view_of(), from, true) {
+                    .Some(at) => assert at + query.len() <= Buffer.len(b),
+                    .None => (),
+                }
+            }
+            let len = Buffer.len(b)
+            for vi in 0..views.len() {
+                assert views[vi].cursor <= len
+                if views[vi].mark is .Some(m) {
+                    assert m <= len
+                }
+            }
+            let pos = rng.below(len + 1)
+            assert Buffer.row(b, pos) < Buffer.line_count(b)
+            let ln = Buffer.line(b, Buffer.row(b, pos))
+            assert ln.0 <= ln.1 && ln.1 <= len
+            let next = Buffer.next(b, pos)
+            let prev = Buffer.prev(b, next)
+            assert next >= pos && next <= len
+            assert prev <= next
+        }
+    }
+}
+
+test "pathological_buffers_stay_addressable" {
+    let cases = Vec.new<Vec<u8>>()
+    cases.push(Vec.new())
+    cases.push(repeat_byte(97, 1u64 << 20))
+    cases.push(repeat_byte(9, 1u64 << 18))
+    cases.push(repeat_bytes(b"e\xcc\x81", 50_000))
+    cases.push(repeat_byte(0, 100_000))
+    cases.push(repeat_bytes(b"\r\n", 50_000))
+    cases.push(repeat_byte(255, 100_000))
+    for ci in 0..cases.len() {
+        let data = cases[ci].clone()
+        let b = Buffer.new(data.clone())
+        let views = Vec.new<View>()
+        views.push(View.new(0))
+        let len = data.len()
+        let positions: [u64; 3] = [0, len / 2, len]
+        for pi in 0..positions.len() {
+            let pos = positions[pi]
+            assert Buffer.row(b, pos) < Buffer.line_count(b)
+            let _n = Buffer.next(b, pos)
+            let _p = Buffer.prev(b, pos)
+            let _f = Buffer.find(b, b"a", pos, false)
+            let _r = Buffer.find(b, b"a", pos, true)
+        }
+        b.edit([Edit { lo: 0, hi: Buffer.len(b), text: vec_of(b"x") }], mut views.view_of_mut())?
+        assert bytes_are(b, b"x")
+        assert Buffer.undo(mut b, mut views.view_of_mut())
+        assert bytes_are(b, data.view_of())
+        let _ignored = Buffer.reload(mut b, b"", true, mut views.view_of_mut())
+        assert Buffer.is_empty(b)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// session.rs buffer tests
+// ---------------------------------------------------------------------------
+
+struct Model {
+    buffer: Buffer,
+    states: Vec<Vec<u8>>,
+    at: u64,
+    saved: Option<u64>,
+    views: Vec<View>,
+    anchors: Vec<AnchorId>,
+}
+
+priv fn Model.new(bytes: [u8]) -> Model {
+    let states = Vec.new<Vec<u8>>()
+    states.push(vec_of(bytes))
+    let views = Vec.new<View>()
+    views.push(View.new(0))
+    views.push(View.new(0))
+    Model {
+        buffer: Buffer.new(vec_of(bytes)),
+        states,
+        at: 0,
+        saved: Option.Some(0),
+        views,
+        anchors: Vec.new(),
+    }
+}
+
+priv fn model_current(m: Model) -> [u8] {
+    m.states[m.at].view_of()
+}
+
+priv fn Model.push(mut m: Model, move bytes: Vec<u8>) {
+    let same = std.bytes.eq(bytes.view_of(), model_current(m))
+    if same {
+        return
+    }
+    m.states.truncate(m.at + 1)
+    if m.saved is .Some(s) {
+        if s > m.at {
+            m.saved = Option.None
+        }
+    }
+    m.states.push(move bytes)
+    m.at += 1
+}
+
+priv fn Model.random_edits(mut m: Model, mut rng: Rng) -> (Vec<Edit>, Vec<u8>) {
+    let len = Buffer.len(m.buffer)
+    let pairs = rng.sbelow(4)
+    let cuts = Vec.new<u64>()
+    for _i in 0..(pairs * 2) {
+        cuts.push(rng.sbelow(len + 1))
+    }
+    cuts.sort()
+    let edits = Vec.new<Edit>()
+    let ci: u64 = 0
+    while ci + 1 < cuts.len() {
+        let lo = cuts[ci]
+        let hi = cuts[ci + 1]
+        let text = rng.stext(12)
+        edits.push(Edit { lo, hi, text })
+        ci += 2
+    }
+    if edits.len() == 0 {
+        let at = rng.sbelow(len + 1)
+        let text = rng.stext(12)
+        edits.push(Edit { lo: at, hi: at, text })
+    }
+    let next = Buffer.bytes(m.buffer)
+    loop (idx: u64 = edits.len()) {
+        if idx == 0 {
+            break
+        }
+        let i = idx - 1
+        let e = edits[i]
+        let text = e.text.view_of()
+        next = splice_bytes(move next, e.lo, e.hi - e.lo, text)
+        continue(i)
+    }
+    (edits, next)
+}
+
+priv fn Model.undo_step(mut m: Model) -> bool {
+    let can = m.at > 0
+    let did = Buffer.undo(mut m.buffer, mut m.views.view_of_mut())
+    assert did == can
+    if did {
+        m.at -= 1
+    }
+    did
+}
+
+priv fn Model.redo_step(mut m: Model) -> bool {
+    let can = m.at + 1 < m.states.len()
+    let did = Buffer.redo(mut m.buffer, mut m.views.view_of_mut())
+    assert did == can
+    if did {
+        m.at += 1
+    }
+    did
+}
+
+priv fn Model.check(m: Model) {
+    let bytes = Buffer.bytes(m.buffer)
+    let cur = model_current(m)
+    assert std.bytes.eq(bytes.view_of(), cur)
+    let dirty = Buffer.is_dirty(m.buffer)
+    let saved_now = match m.saved {
+        .Some(s) => s == m.at,
+        .None => false,
+    }
+    assert dirty == !saved_now
+    let len = bytes.len()
+    let starts = Vec.new<u64>()
+    starts.push(0)
+    for i in 0..len {
+        if bytes[i] == 10 {
+            starts.push(i + 1)
+        }
+    }
+    assert Buffer.line_count(m.buffer) == starts.len()
+    let row: u64 = 0
+    while row < starts.len() {
+        assert Buffer.start(m.buffer, row) == starts[row]
+        assert Buffer.row(m.buffer, starts[row]) == row
+        row += 7
+    }
+    for vi in 0..m.views.len() {
+        let v = m.views[vi]
+        assert v.cursor <= len
+        if v.mark is .Some(mk) {
+            assert mk <= len
+        }
+    }
+    for ai in 0..m.anchors.len() {
+        match Buffer.anchor_offset(m.buffer, m.anchors[ai]) {
+            .Some(off) => assert off <= len,
+            .None => assert false,
+        }
+    }
+}
+
+priv fn Model.unwind(mut m: Model) {
+    while true {
+        let did = Buffer.undo(mut m.buffer, mut m.views.view_of_mut())
+        if !did {
+            break
+        }
+        m.at -= 1
+        let bytes = Buffer.bytes(m.buffer)
+        let cur = m.states[m.at].clone()
+        assert std.bytes.eq(bytes.view_of(), cur.view_of())
+    }
+    assert m.at == 0
+    while true {
+        let did = Buffer.redo(mut m.buffer, mut m.views.view_of_mut())
+        if !did {
+            break
+        }
+        m.at += 1
+    }
+    Model.check(m)
+}
+
+priv fn session(seed: u64, steps: u64) fails { EditError } {
+    let rng = Rng.new(seed)
+    let models = Vec.new<Model>()
+    models.push(Model.new(b"int main()\r\n{\n}\n"))
+    models.push(Model.new(b""))
+    models.push(Model.new(b"\xff\xfe\0binary\r"))
+    for step in 0..steps {
+        let which = rng.sbelow(models.len())
+        let op = rng.sbelow(20)
+        if op <= 8 {
+            let result = models[which].random_edits(mut rng)
+            let edits = result.0
+            let next = result.1
+            models[which].buffer.edit(edits, mut models[which].views.view_of_mut())?
+            Model.push(mut models[which], move next)
+        } else if op == 9 {
+            let group = Buffer.next_group(mut models[0].buffer)
+            for mi in 0..models.len() {
+                let result = models[mi].random_edits(mut rng)
+                let edits = result.0
+                let next = result.1
+                models[mi].buffer.edit_in_group(edits, mut models[mi].views.view_of_mut(), group)?
+                Model.push(mut models[mi], move next)
+            }
+        } else if op <= 12 {
+            let _ignored = Model.undo_step(mut models[which])
+        } else if op <= 14 {
+            let _ignored = Model.redo_step(mut models[which])
+        } else if op == 15 {
+            let result = models[which].random_edits(mut rng)
+            let data = result.1
+            let force = rng.sbelow(4) == 0
+            let dirty = Buffer.is_dirty(models[which].buffer)
+            let reloaded = Buffer.reload(mut models[which].buffer, data, force, mut models[which].views.view_of_mut())
+            assert reloaded == (force || !dirty)
+            if reloaded {
+                Model.push(mut models[which], move data)
+                models[which].saved = Option.Some(models[which].at)
+            }
+        } else if op == 16 {
+            let len = Buffer.len(models[which].buffer)
+            let v = rng.sbelow(models[which].views.len())
+            let cursor = rng.sbelow(len + 1)
+            let mark: Option<u64> = if rng.sbelow(2) == 0 {
+                Option.Some(rng.sbelow(len + 1))
+            } else {
+                Option.None
+            }
+            models[which].views[v] = View { cursor, mark }
+        } else if op == 17 {
+            let len = Buffer.len(models[which].buffer)
+            let at = rng.sbelow(len + 1)
+            let id = Buffer.anchor(mut models[which].buffer, at)
+            models[which].anchors.push(id)
+            if models[which].anchors.len() > 32 {
+                let ri = rng.sbelow(32)
+                match models[which].anchors.try_remove(ri) {
+                    .Some(old) => {
+                        let _r = Buffer.release(mut models[which].buffer, old)
+                    }
+                    .None => (),
+                }
+            }
+        } else if op == 18 {
+            if !Buffer.is_dirty(models[which].buffer) {
+                let data = Buffer.bytes(models[which].buffer)
+                assert Buffer.reload(mut models[which].buffer, data, false, mut models[which].views.view_of_mut())
+                models[which].saved = Option.Some(models[which].at)
+            }
+        } else {
+            let len = Buffer.len(models[which].buffer)
+            let at = rng.sbelow(len + 1)
+            let prev = at
+            for _i in 0..4 {
+                prev = Buffer.prev(models[which].buffer, prev)
+            }
+            assert prev <= at
+            assert Buffer.next(models[which].buffer, at) <= len
+        }
+        for mi in 0..models.len() {
+            let cur = Buffer.bytes(models[mi].buffer)
+            if cur.len() > 4096 {
+                let first = cur.view_of()[..1024]
+                models[mi] = Model.new(first)
+            }
+        }
+        if step % 16 == 0 {
+            for mi in 0..models.len() {
+                Model.check(models[mi])
+            }
+        }
+    }
+    for mi in 0..models.len() {
+        Model.check(models[mi])
+    }
+    for mi in 0..models.len() {
+        Model.unwind(mut models[mi])
+    }
+}
+
+test "long_mixed_session_matches_model" {
+    for seed in 1..=4u64 {
+        session(seed, 10_000)?
+    }
+}
+
+@tag("slow")
+test "very_long_mixed_session_matches_model" {
+    for seed in 10..40u64 {
+        session(seed, 50_000)?
+    }
+}
+
+test "many_dropped_anchors_do_not_accumulate" {
+    let b = Buffer.new(vec_of(b"abc"))
+    let keep = Buffer.anchor(mut b, 2)
+    assert keep.slot == 0
+    for i in 0..200_000u64 {
+        let a = Buffer.anchor(mut b, i % 4)
+        assert Buffer.release(mut b, a)
+    }
+    let reused = Buffer.anchor(mut b, 0)
+    assert reused.slot == 1
+    assert Buffer.release(mut b, reused)
+    edit_plain(mut b, 0, 0, b"xy")?
+    assert anchor_at(b, keep) == 4
+}
+
+// ---------------------------------------------------------------------------
+// Additional buffer contract tests: groups, output, copy views, set_returns
+// ---------------------------------------------------------------------------
+
+test "line_conversion_keeps_views_marks_and_anchors_in_sync" {
+    let b = Buffer.new(vec_of(b"0\n12\r\n3\n4"))
+    let views = Vec.new<View>()
+    views.push(View { cursor: 2, mark: Option.Some(8) })
+    views.push(View { cursor: 6, mark: Option.None })
+    let anchor = Buffer.anchor(mut b, 6)
+    Buffer.set_returns(mut b, [4u64], [1u64, 5, 8], mut views.view_of_mut())
+    assert bytes_are(b, b"0\r\n12\r\n3\r\n4")
+    assert views[0].cursor == 3 && views[0].mark == Option.Some(10u64)
+    assert views[1].cursor == 7
+    assert anchor_at(b, anchor) == 7
+    // Re-applying the same offsets is a no-op (already normalized).
+    let rev = Buffer.revision(b)
+    Buffer.set_returns(mut b, [1u64, 5, 8], [1u64, 5, 8], mut views.view_of_mut())
+    assert Buffer.revision(b) == rev
+    assert bytes_are(b, b"0\r\n12\r\n3\r\n4")
+    assert anchor_at(b, anchor) == 7
+    assert Buffer.undo(mut b, mut views.view_of_mut())
+    assert bytes_are(b, b"0\n12\r\n3\n4")
+    assert views[0].cursor == 2 && views[0].mark == Option.Some(8u64)
+    assert anchor_at(b, anchor) == 6
+    assert !Buffer.is_dirty(b)
+    assert Buffer.redo(mut b, mut views.view_of_mut())
+    assert anchor_at(b, anchor) == 7
+    Buffer.set_returns(mut b, [1u64, 5, 8], [], mut views.view_of_mut())
+    assert bytes_are(b, b"0\n12\n3\n4")
+    assert Buffer.start(b, 3) == 7
+    assert anchor_at(b, anchor) == 5
+}
+
+test "view_copy_and_segments_cover_both_gap_sides" {
+    let b = Buffer.new(vec_of(b"hello world"))
+    place_gap(mut b, 5)?
+    assert Buffer.len(b) == 11
+    match Buffer.view_of(b, 0, 5) {
+        .Some(v) => assert std.bytes.eq(v, b"hello"),
+        .None => assert false,
+    }
+    match Buffer.view_of(b, 5, 11) {
+        .Some(v) => assert std.bytes.eq(v, b" world"),
+        .None => assert false,
+    }
+    assert Buffer.view_of(b, 3, 8) is .None
+    assert Buffer.view_of(b, 0, 11) is .None
+    assert Buffer.view_of(b, 5, 4) is .None
+    assert Buffer.view_of(b, 0, 12) is .None
+    let whole = std.bytes.Bytes.new()
+    Buffer.copy_to(b, mut whole)
+    assert std.bytes.eq(whole.view_of(), b"hello world")
+    let mid = std.bytes.Bytes.new()
+    Buffer.slice_into(b, 3, 8, mut mid)
+    assert std.bytes.eq(mid.view_of(), b"lo wo")
+    let left_only = std.bytes.Bytes.new()
+    Buffer.slice_into(b, 0, 5, mut left_only)
+    assert std.bytes.eq(left_only.view_of(), b"hello")
+    let right_only = std.bytes.Bytes.new()
+    Buffer.slice_into(b, 5, 11, mut right_only)
+    assert std.bytes.eq(right_only.view_of(), b" world")
+    assert bytes_are(b, b"hello world")
+    let segs = Buffer.segments(b)
+    assert std.bytes.eq(segs.0, b"hello")
+    assert std.bytes.eq(segs.1, b" world")
+    assert segs.0.len() + segs.1.len() == Buffer.len(b)
+}
+
+test "append_output_extends_without_history" {
+    let b = Buffer.new(vec_of(b"head"))
+    Buffer.append_output(mut b, b"tail")
+    assert bytes_are(b, b"headtail")
+    assert !Buffer.is_dirty(b)
+    assert !undo_plain(mut b)
+    Buffer.append_output(mut b, b"!")
+    assert bytes_are(b, b"headtail!")
+    assert Buffer.line_count(b) == 1
+    assert !Buffer.is_dirty(b)
+    assert !undo_plain(mut b)
+}
+
+test "replacement_and_last_change_track_latest_edit" {
+    let b = Buffer.new(vec_of(b"abcdef"))
+    edit_plain(mut b, 1, 3, b"XY")?
+    match Buffer.replacement(b) {
+        .Some(r) => {
+            assert r.0 == 1
+            assert std.bytes.eq(r.1.view_of(), b"bc")
+            assert std.bytes.eq(r.2.view_of(), b"XY")
+        }
+        .None => assert false,
+    }
+    assert Buffer.last_change(b) == Option.Some(3u64)
+    edit_plain(mut b, 5, 5, b"!")?
+    match Buffer.replacement(b) {
+        .Some(r) => {
+            assert r.0 == 5
+            assert r.1.len() == 0
+            assert std.bytes.eq(r.2.view_of(), b"!")
+        }
+        .None => assert false,
+    }
+    assert Buffer.last_change(b) == Option.Some(6u64)
+    assert undo_plain(mut b)
+    match Buffer.replacement(b) {
+        .Some(r) => assert r.0 == 1,
+        .None => assert false,
+    }
+    assert Buffer.last_change(b) == Option.Some(3u64)
+}
+
+test "edit_groups_share_history_group_ids" {
+    let b1 = Buffer.new(vec_of(b"aaa"))
+    let b2 = Buffer.new(vec_of(b"bbb"))
+    let group = Buffer.next_group(mut b1)
+    assert group.id == 0
+    let v1 = Vec.new<View>()
+    let v2 = Vec.new<View>()
+    b1.edit_in_group([Edit { lo: 0, hi: 1, text: vec_of(b"X") }], mut v1.view_of_mut(), group)?
+    b2.edit_in_group([Edit { lo: 0, hi: 1, text: vec_of(b"Y") }], mut v2.view_of_mut(), group)?
+    assert Buffer.history_group(b1, false) == Option.Some(group)
+    assert Buffer.history_group(b2, false) == Option.Some(group)
+    assert undo_plain(mut b1)
+    assert Buffer.history_group(b1, true) == Option.Some(group)
+    assert Buffer.history_group(b1, false) is .None
+    assert redo_plain(mut b1)
+    assert Buffer.history_group(b1, false) == Option.Some(group)
+    assert Buffer.history_group(b1, true) is .None
+    let next = Buffer.next_group(mut b1)
+    assert next.id == 1
+}
+
+test "changes_from_rejects_returns_steps_and_replacement_ignores_them" {
+    let b = Buffer.new(vec_of(b"0\n1"))
+    let vs = Vec.new<View>()
+    Buffer.set_returns(mut b, [], [1u64], mut vs.view_of_mut())
+    assert bytes_are(b, b"0\r\n1")
+    assert Buffer.revision(b) == 1
+    assert Buffer.changes_from(b, 0) is .None
+    match Buffer.changes_from(b, 1) {
+        .Some(changes) => assert changes.len() == 0,
+        .None => assert false,
+    }
+    assert Buffer.replacement(b) is .None
+    assert Buffer.last_change(b) is .None
+    assert Buffer.history_group(b, false) is .Some(_)
+    assert undo_plain(mut b)
+    assert bytes_are(b, b"0\n1")
+    assert redo_plain(mut b)
+    assert bytes_are(b, b"0\r\n1")
+}
+
+test "reload_diff_preserves_prefix_and_suffix_anchors" {
+    let b = Buffer.new(vec_of(b"abcdef"))
+    let a1 = Buffer.anchor(mut b, 1)
+    let a3 = Buffer.anchor(mut b, 3)
+    let a5 = Buffer.anchor(mut b, 5)
+    assert reload_plain(mut b, b"abXYef", false)
+    assert bytes_are(b, b"abXYef")
+    assert anchor_at(b, a1) == 1
+    assert anchor_at(b, a3) == 2
+    assert anchor_at(b, a5) == 5
+    assert !Buffer.is_dirty(b)
+    // Force reloading the same text on a dirty buffer marks it clean.
+    edit_plain(mut b, 0, 1, b"A")?
+    assert Buffer.is_dirty(b)
+    assert reload_plain(mut b, b"AbXYef", true)
+    assert bytes_are(b, b"AbXYef")
+    assert !Buffer.is_dirty(b)
+}
+
+test "anchor_release_and_anchor_offset_lifecycle" {
+    let b = Buffer.new(vec_of(b"abcd"))
+    let a = Buffer.anchor(mut b, 99)
+    assert anchor_at(b, a) == 4
+    assert Buffer.anchor_offset(b, a) == Option.Some(4u64)
+    assert Buffer.release(mut b, a)
+    assert Buffer.anchor_offset(b, a) is .None
+    assert !Buffer.release(mut b, a)
+    let bad = AnchorId { slot: 999 }
+    assert Buffer.anchor_offset(b, bad) is .None
+    assert !Buffer.release(mut b, bad)
+    // A released slot is reused instead of growing the table.
+    let again = Buffer.anchor(mut b, 1)
+    assert again.slot == a.slot
+    assert anchor_at(b, again) == 1
+}
+
 test "a new buffer is empty and clean" {
     let b = Buffer.new(Vec.new())
     assert Buffer.is_empty(b)
