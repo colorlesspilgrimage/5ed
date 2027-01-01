@@ -1,7 +1,8 @@
-name: Nightly heavy tests
+name: Nightly slow tests
 
-# Runs the long tests marked #[ignore = "heavy: run with --ignored"] outside
-# per-push CI. Regular workspace tests still run in Rust CI.
+# Runs the tests tagged @tag("slow") outside per-push CI. The default blood
+# test suite also runs them; this is a separate scheduled signal for the long
+# buffer model tests.
 on:
   schedule:
     - cron: '17 3 * * *'
@@ -11,16 +12,27 @@ permissions:
   contents: read
 
 jobs:
-  ignored:
-    name: Ignored heavy tests
+  slow:
+    name: Slow-tagged tests
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          key: nightly
-      - name: Run ignored heavy tests
-        run: cargo test --workspace --locked -- --ignored
+      - name: Install Blood 0.0.30
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/blood.tar.gz" \
+            https://github.com/anomalyco/blood/releases/download/v0.0.30/blood-0.0.30-linux-x86_64.tar.gz
+          echo "634709a5df3dcea0b6922ad6d48c426cfe92987f1457c4a13e678ab4915cf1ab  $RUNNER_TEMP/blood.tar.gz" | sha256sum -c -
+          mkdir -p "$HOME/.blood/toolchains/v0.0.30" "$HOME/.blood/bin"
+          tar -xzf "$RUNNER_TEMP/blood.tar.gz" -C "$HOME/.blood/toolchains/v0.0.30"
+          ln -sfn "toolchains/v0.0.30" "$HOME/.blood/default"
+          ln -sfn "../default/blood" "$HOME/.blood/bin/blood"
+          ln -sfn "../default/blood-dev" "$HOME/.blood/bin/blood-dev"
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+          "$HOME/.blood/bin/blood" --version
+          clang --version
+      - name: Run slow tests
+        working-directory: blood
+        run: BLOOD_NO_VERDICT_CACHE=1 blood test --tag slow

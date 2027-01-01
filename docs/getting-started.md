@@ -2,22 +2,27 @@
 
 ## Build
 
-5ed is written in Rust. You need a Rust toolchain from [rustup](https://rustup.rs), which installs the version that `rust-toolchain.toml` pins. The core crates need no C or graphics development packages.
+5ed is written in Blood. Install the Blood toolchain pinned in `blood/workspace.blood` (0.0.30) from [blood-lang.org](https://blood-lang.org/). No C or graphics development packages are needed.
 
 From the source directory:
 
-    cargo build --workspace --locked
-    cargo test --workspace --locked
+    cd blood
+    blood check
+    blood test
+    blood build fiveed.app.main -o 5ed
 
-The graphical editor binary and its packaging were removed in the TUI pivot; this tree contains the core crates only, and the terminal UI is a later wave.
+The `blood build` command produces the `5ed` editor binary.
 
 ## Checks
 
-    cargo fmt --all --check
-    cargo clippy --workspace --all-targets --locked -- -D warnings
-    cargo test --workspace --locked
-    scripts/check-docs.sh "$PWD"
-    scripts/test-check-docs.sh "$PWD"
+    cd blood
+    blood check
+    BLOOD_NO_VERDICT_CACHE=1 blood test
+    blood build fiveed.app.main -o /tmp/5ed
+    cd ..
+    python3 blood/scripts/gen_commands.py --check
+    bash scripts/check-docs.sh "$PWD"
+    bash scripts/test-check-docs.sh "$PWD"
     python3 tests/test_scripts.py
     python3 tests/test_workflows.py
 

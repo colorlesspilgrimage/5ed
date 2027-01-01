@@ -48,7 +48,7 @@ if [ "$missing" -eq 0 ]; then
     pass "config-keys"
 fi
 
-cut -f1 "$ROOT/crates/fiveed-config/data/commands.tsv" > "$TMP/known"
+cut -f1 "$ROOT/blood/pkg/fiveed.config/data/commands.tsv" > "$TMP/known"
 cat "$TMP/config-keys" >> "$TMP/known"
 cat >> "$TMP/known" <<'LIST'
 use_comment_keyword

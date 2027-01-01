@@ -514,7 +514,7 @@ test "nesting limit is 64 levels" {
 test "shipped config parse tree matches the golden file" {
     provide { std.sys.SystemFs } {
         let src = std.sys.Fs.read_text("../ship_files/config.5ed")?
-        let golden = std.sys.Fs.read_text("../src/custom/tests/golden/config.txt")?
+        let golden = std.sys.Fs.read_text("fixtures/config/config.txt")?
         let expected: str = match (try golden.find("messages:")) {
             .Ok(at) => golden[..at].clone(),
             .Err(_) => golden.clone(),

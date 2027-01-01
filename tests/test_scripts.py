@@ -12,12 +12,12 @@ SCRIPTS = ROOT / "scripts"
 SURVIVING = {
     "check-docs.sh",
     "ci-apt-update.sh",
-    "count-rust-lines.sh",
     "gen-docs.sh",
     "test-check-docs.sh",
 }
 REMOVED = [
     "bench.sh",
+    "count-rust-lines.sh",
     "bench-median.py",
     "bench-reference.sh",
     "bench-rust.sh",
@@ -98,17 +98,13 @@ class GeneratedDocs(unittest.TestCase):
             self.assertEqual(list(Path(directory).iterdir()), [])
 
 
-class RustLineCount(unittest.TestCase):
-    def test_counts_only_surviving_crates(self):
-        result = run("count-rust-lines.sh", str(ROOT))
+class GeneratedCommands(unittest.TestCase):
+    def test_generated_commands_match_the_tsv(self):
+        result = subprocess.run(
+            ["python3", str(ROOT / "blood" / "scripts" / "gen_commands.py"), "--check"],
+            capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("TOTAL", result.stdout)
-        for crate in ("fiveed-core", "fiveed-config", "fiveed-git",
-                      "fiveed-project", "fiveed-syntax", "fiveed-terminal"):
-            self.assertIn(crate, result.stdout)
-        for crate in ("fiveed-ui", "fiveed-render", "fiveed-platform",
-                      "fiveed-app"):
-            self.assertNotIn(crate, result.stdout)
+        self.assertIn("is up to date", result.stdout)
 
 
 class AptUpdateScript(unittest.TestCase):

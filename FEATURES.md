@@ -1,10 +1,10 @@
 # Features
 
-5ed is a keyboard-driven text editor for Linux. The editor is written in Rust;
-the graphical editor crates were removed in the TUI pivot, leaving the core
-crates (`fiveed-core`, `fiveed-config`, `fiveed-git`, `fiveed-project`,
-`fiveed-syntax`, `fiveed-terminal`). The legacy C++ editor was retired after
-release 1.1.0.
+5ed is a keyboard-driven text editor for Linux. The editor is written in
+Blood, in the packages under `blood/pkg/` (`fiveed.core`, `fiveed.config`,
+`fiveed.git`, `fiveed.project`, `fiveed.syntax`, `fiveed.agentterm`,
+`fiveed.proc`, `fiveed.app`). The Rust crates used as the reference during the
+port and the legacy C++ editor were retired at the cutover.
 
 ## Highlights
 
@@ -28,20 +28,25 @@ release 1.1.0.
 
 ## Build and test
 
-Install Rust from [rustup](https://rustup.rs); rustup installs the toolchain
-pinned in `rust-toolchain.toml`. No C or graphics development packages are
-needed for the core crates.
+Install the Blood toolchain pinned in `blood/workspace.blood` (0.0.30) from
+[blood-lang.org](https://blood-lang.org/). No C or graphics development
+packages are needed.
 
-    cargo build --workspace --locked
-    cargo test --workspace --locked
+    cd blood
+    blood check
+    blood test
+    blood build fiveed.app.main -o 5ed
 
 Run the checks:
 
-    cargo fmt --all --check
-    cargo clippy --workspace --all-targets --locked -- -D warnings
-    cargo test --workspace --locked
-    scripts/check-docs.sh "$PWD"
-    scripts/test-check-docs.sh "$PWD"
+    cd blood
+    blood check
+    BLOOD_NO_VERDICT_CACHE=1 blood test
+    blood build fiveed.app.main -o /tmp/5ed
+    cd ..
+    python3 blood/scripts/gen_commands.py --check
+    bash scripts/check-docs.sh "$PWD"
+    bash scripts/test-check-docs.sh "$PWD"
     python3 tests/test_scripts.py
     python3 tests/test_workflows.py
 
