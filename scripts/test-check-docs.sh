@@ -74,8 +74,8 @@ rm "$WORK/tree/docs/projects.md"
 expect_fail "a missing page" "docs/projects.md is missing"
 
 new_tree
-printf '\nUse `style_no_such_style` now.\n' >> "$WORK/tree/docs/themes.md"
-expect_fail "an unknown style name in a page" "style_no_such_style"
+printf '\nUse `style_no_such_style` now.\n' >> "$WORK/tree/docs/notepad-mode.md"
+expect_fail "an unknown name in a page" "style_no_such_style"
 
 new_tree
 printf '\nRun `no_such_feature_setting` now.\n' >> "$WORK/tree/FEATURES.md"

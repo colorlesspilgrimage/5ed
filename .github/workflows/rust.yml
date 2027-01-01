@@ -19,13 +19,6 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: lint
-      - name: Install build dependencies
-        run: |
-          scripts/ci-apt-update.sh
-          sudo apt-get install -y --no-install-recommends \
-            g++ cmake make pkg-config libfreetype-dev libwayland-dev wayland-protocols \
-            libxkbcommon-dev libegl-dev libopengl-dev libgl1-mesa-dri libegl1 \
-            libegl1-mesa-dev libgles2 xkb-data
       - name: Check the pinned toolchain, style and lints
         run: |
           rustc --version
@@ -42,13 +35,6 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: test
-      - name: Install build dependencies
-        run: |
-          scripts/ci-apt-update.sh
-          sudo apt-get install -y --no-install-recommends \
-            g++ cmake make pkg-config libfreetype-dev libwayland-dev wayland-protocols \
-            libxkbcommon-dev libegl-dev libopengl-dev libgl1-mesa-dri libegl1 \
-            libegl1-mesa-dev libgles2 xkb-data
       - name: Test the workspace and compare the frozen fixtures
         run: cargo test --workspace --locked
 
@@ -59,68 +45,14 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - name: Test benchmark, script and workflow validation
+      - name: Test script and workflow validation
         run: |
-          python3 tests/test_bench.py
           python3 tests/test_scripts.py
           python3 tests/test_workflows.py
       - name: Check the docs
         run: |
           scripts/check-docs.sh "$PWD"
           scripts/test-check-docs.sh "$PWD"
-
-  smoke:
-    name: Debug smoke test under Sway
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          persist-credentials: false
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          key: smoke
-      - name: Install Wayland and graphics dependencies
-        run: |
-          scripts/ci-apt-update.sh
-          sudo apt-get install -y --no-install-recommends \
-            g++ cmake make pkg-config libfreetype-dev libwayland-dev wayland-protocols \
-            libxkbcommon-dev libegl-dev libopengl-dev libgl1-mesa-dri libegl1 \
-            libegl1-mesa-dev libgles2 xkb-data sway wl-clipboard grim
-      - name: Build and exercise the debug profile under Sway
-        run: |
-          cmake -S . -B build
-          cmake --build build --target wl_keys
-          cargo build --workspace --locked
-          scripts/smoke-rust.sh target/debug/5ed-rs build/wl_keys
-
-  # The release profile is still compiled on every push by packages.yml (deb, tar,
-  # rpm and Flatpak are all release builds). Running its Sway smoke test on master
-  # pushes only keeps that coverage without a second full build on every branch
-  # push and pull request.
-  smoke-release:
-    name: Release smoke test under Sway
-    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          persist-credentials: false
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          key: smoke-release
-      - name: Install Wayland and graphics dependencies
-        run: |
-          scripts/ci-apt-update.sh
-          sudo apt-get install -y --no-install-recommends \
-            g++ cmake make pkg-config libfreetype-dev libwayland-dev wayland-protocols \
-            libxkbcommon-dev libegl-dev libopengl-dev libgl1-mesa-dri libegl1 \
-            libegl1-mesa-dev libgles2 xkb-data sway wl-clipboard grim
-      - name: Build and exercise the release profile under Sway
-        run: |
-          cmake -S . -B build
-          cmake --build build --target wl_keys
-          cargo build --workspace --release --locked
-          scripts/smoke-rust.sh target/release/5ed-rs build/wl_keys
 
   dependencies:
     runs-on: ubuntu-24.04

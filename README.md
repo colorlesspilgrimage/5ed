@@ -2,46 +2,47 @@
 
 A keyboard-driven code editor for Linux with split panes, built-in Git, and terminals for shells and coding agents.
 
-[Download 5ed](https://github.com/colorlesspilgrimage/5ed/releases/latest) · [Getting started](docs/getting-started.md) · [Documentation](docs/README.md)
+5ed is pivoting to a terminal UI. The graphical editor crates (`fiveed-ui`, `fiveed-render`, `fiveed-platform`, `fiveed-app`), their fonts, shaders, themes, packaging and design records were removed in the TUI pivot; the reusable core crates remain and the TUI itself is a later wave.
 
-![5ed editing two C++ files side by side in the command deck theme](docs/screenshots/split-editor.png)
+[Getting started](docs/getting-started.md) · [Documentation](docs/README.md)
+
+## Core crates
+
+| Crate | What it holds |
+| --- | --- |
+| `fiveed-core` | Buffers, file loading, sessions and editing primitives |
+| `fiveed-config` | The `.5ed` parser, settings, bindings and command metadata |
+| `fiveed-git` | Git command execution and parsing |
+| `fiveed-project` | Project files, build commands and diagnostics |
+| `fiveed-syntax` | C/C++ lexer and code index |
+| `fiveed-terminal` | Terminal emulator and PTY handling |
 
 ## Features
 
-- **Edit in split panes.** Keep related files in view, jump to definitions, and search across open buffers.
-- **Build and fix errors.** Run a project build and jump from compiler errors to the relevant line.
-- **Work with Git.** Review diffs, stage individual hunks, commit, and switch branches in the [Git panel](docs/git.md).
-- **Run tools beside your code.** Open a shell, Claude Code, or Codex in a [terminal pane](docs/agents.md). Open files without unsaved edits reload when a tool changes them on disk.
-- **Make it yours.** Set your own [key bindings](docs/bindings.md) and switch [themes](docs/themes.md) from the editor.
+- **Command-driven editing.** Every action is a command, reachable by name and rebindable in `bindings.5ed`. See [Default keys](docs/keys.md) and [Commands](docs/commands.md).
+- **Split panes and jumps.** Edit several files side by side, follow compiler diagnostics from the build panel to source, and keep a sticky jump list. See [Using 5ed](docs/using.md) and [Special buffers and jumps](docs/buffers-and-jumps.md).
+- **Code tools.** Syntax highlighting, code indexing, definition jumps, search/replace and auto-indentation. See [Code index](docs/code-index.md).
+- **Projects and builds.** Command-driven project files (`project.5ed`), discovered `build.sh` or builds, compiler output captured in `*compilation*`, and build commands that open diagnostics. See [Projects](docs/projects.md).
+- **Git panel.** Status, diffs, staging, branches, commits and stashes without leaving the editor. See [Git panel](docs/git.md).
+- **Terminal and agent panes.** Run a shell, Claude Code, Codex or another tool in a pane next to the editor. See [Agent panes](docs/agents.md).
 
-## Screenshots
+## Build and test
 
-![The Git panel showing changed files, branches, recent commits, and a diff beside the source](docs/screenshots/git-panel.png)
+Install Rust from [rustup](https://rustup.rs); rustup installs the toolchain pinned in `rust-toolchain.toml`. Then, from the source directory:
 
-*Review a diff and see recent commits with the Git panel.*
+    cargo build --workspace --locked
+    cargo test --workspace --locked
 
-![An agent pane showing a session's output beside two source files](docs/screenshots/agent-pane.png)
+The checks are:
 
-*Run a build or an agent while keeping the source in view.*
+    cargo fmt --all --check
+    cargo clippy --workspace --all-targets --locked -- -D warnings
+    cargo test --workspace --locked
+    scripts/check-docs.sh "$PWD"
+    scripts/test-check-docs.sh "$PWD"
+    python3 tests/test_scripts.py
+    python3 tests/test_workflows.py
 
-![The command lister showing command ids, key-chord badges and the selected command's description](docs/screenshots/command-lister.png)
-
-*Find any command by name, with its key chord beside it.*
-
-![The theme picker with palette swatches per row and a live preview of the selected theme](docs/screenshots/theme-picker.png)
-
-*Preview a theme's chrome and syntax colours before choosing it.*
-
-![A failed build: the verdict line over the compiler output, and the lines it names marked in the code](docs/screenshots/build-failure.png)
-
-*Jump from a failed build to the lines it names.*
-
-![The start screen with recent projects, primary actions and recent commits](docs/screenshots/start-screen.png)
-
-*Open a recent project or a file from the start screen.*
-
-## Install
-
-5ed runs on Linux (x86-64) with Wayland. [GitHub Releases](https://github.com/colorlesspilgrimage/5ed/releases/latest) has DEB, RPM, Flatpak, and standalone tarball downloads. See [Getting started](docs/getting-started.md) for install instructions or [build from source](docs/getting-started.md#build) with Cargo. 5ed 2.0 is written in Rust. The last C++ release, 1.1.0, remains on the [releases page](https://github.com/colorlesspilgrimage/5ed/releases) as the rollback point.
+See [Getting started](docs/getting-started.md) for build details and where files live, and [Documentation](docs/README.md) for the user guide.
 
 5ed is an [MIT-licensed](LICENSE) fork of [4coder](https://github.com/4coder-archive/4coder) by Allen Webster, with contributions to 4coder from Casey Muratori, Alex “insofaras” Baines, Yuval Dolev, and Ryan Fleury.

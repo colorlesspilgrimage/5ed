@@ -68,13 +68,6 @@ keys_code
 keys_agent
 keys_git
 LIST
-sed -n 's/^\(defcolor_[a-z_0-9]*\) *=.*/\1/p' "$ROOT/ship_files/themes/theme-5ed.5ed" >> "$TMP/known"
-# Style names come from the shipped themes and the Rust UI source, not from
-# legacy C++ headers.
-{
-    sed -n 's/^\(style_[a-z_0-9]*\) *=.*/\1/p' "$ROOT"/ship_files/themes/*.5ed
-    grep -rhoE --include='*.rs' '"style_[a-z_0-9]+"' "$ROOT/crates" | tr -d '"' || true
-} | sort -u >> "$TMP/known"
 sort -u "$TMP/known" -o "$TMP/known"
 bad=0
 pages=(
@@ -85,7 +78,6 @@ pages=(
     "$ROOT/docs/using.md"
     "$ROOT/docs/config.md"
     "$ROOT/docs/bindings.md"
-    "$ROOT/docs/themes.md"
     "$ROOT/docs/projects.md"
     "$ROOT/docs/agents.md"
     "$ROOT/docs/git.md"
