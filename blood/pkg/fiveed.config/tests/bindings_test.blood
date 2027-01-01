@@ -1,0 +1,12 @@
+namespace fiveed.config.bindings
+
+test "modifier bits are defined" {
+    assert CONTROL == 1
+    assert ALT == 2
+    assert SHIFT == 4
+    assert SUPER == 8
+    let b = Bindings {}
+    assert b.resolve("keys_global", "S", CONTROL) is .None
+    assert b.key_for("keys_global", fiveed.config.commands.Command.Save) is .None
+    assert b.chords("keys_global", fiveed.config.commands.Command.Save).len() == 0
+}

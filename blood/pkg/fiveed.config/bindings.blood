@@ -1,0 +1,32 @@
+//! Key chord tables and command resolution over `bindings.5ed`.
+namespace fiveed.config.bindings
+
+/// Modifier bits stored with a chord.
+pub const CONTROL: u8 = 1
+pub const ALT: u8 = 2
+pub const SHIFT: u8 = 4
+pub const SUPER: u8 = 8
+
+/// Loaded binding maps plus the per-map lookup tables.
+pub struct Bindings {
+}
+
+/// Load every `keys_*` map from `cfg`, returning the bindings and any errors.
+pub fn Bindings.load(_cfg: fiveed.config.parse.Config) -> (Bindings, Vec<str>) {
+    (Bindings {}, Vec.new())
+}
+
+/// The command bound to `key` with `mods` in `map` (or a fallback map).
+pub fn Bindings.resolve(_b: Bindings, _map: str, _key: str, _mods: u8) -> Option<fiveed.config.commands.Command> {
+    Option.None
+}
+
+/// The first chord in `map` (or a fallback map) that still runs `command`.
+pub fn Bindings.key_for(_b: Bindings, _map: str, _command: fiveed.config.commands.Command) -> Option<(str, u8)> {
+    Option.None
+}
+
+/// The chords that run `cmd` from `map`, the map's own before its fallbacks.
+pub fn Bindings.chords(_b: Bindings, _map: str, _cmd: fiveed.config.commands.Command) -> Vec<(str, u8)> {
+    Vec.new()
+}

@@ -1,0 +1,9 @@
+namespace fiveed.config.paths
+
+test "paths holds its search directories" {
+    let dirs = Vec.new<str>()
+    dirs.push("/a")
+    let p = Paths { dirs }
+    assert p.dirs.len() == 1
+    assert p.dirs[0] == "/a"
+}
