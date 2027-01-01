@@ -1,12 +1,37 @@
 //! Partial-hunk patch construction for line-range staging.
 //!
 //! Read/write split (M4 contract): pure byte transformation over a
-//! `Preview`; no process or filesystem access. M4.1 fills `lines`.
+//! `Preview`; no process or filesystem access.
 //!
 //! Kernel: fiveed.git.lines
 //! Reference: crates/fiveed-git/src/lines.rs
 //! Test: blood/pkg/fiveed.git/tests/lines_test.blood
 namespace fiveed.git.lines
+
+/// End of the line at `at`, including its `\n` when present (Rust
+/// `split_inclusive`).
+priv fn line_end(d: [u8], at: u64) -> u64 {
+    let stop: u64 = std.bytes.find_byte(d, at, d.len(), 10u8)
+    if stop < d.len() {
+        stop + 1u64
+    } else {
+        d.len()
+    }
+}
+
+/// True when the bytes contain at least one `@@ ` hunk header line.
+priv fn has_hunk(d: [u8]) -> bool {
+    let at: u64 = 0u64
+    let n: u64 = d.len()
+    while at < n {
+        let end: u64 = line_end(d, at)
+        if std.bytes.starts_with(d[at..end], b"@@ ") {
+            return true
+        }
+        at = end
+    }
+    false
+}
 
 /// Construct a partial patch containing the hunks that touch the inclusive
 /// line-index range `first..=last` of the selected patch. Returns `None` when
@@ -17,9 +42,67 @@ pub fn Preview.lines(
     first: u64,
     last: u64,
 ) -> Option<fiveed.git.model.Action> {
-    let _ = preview
-    let _ = staged
-    let _ = first
-    let _ = last
-    Option.None
+    let source: [u8] = preview.patch(staged)
+    let patch: std.bytes.Bytes = std.bytes.Bytes.new()
+    let hunk: std.bytes.Bytes = std.bytes.Bytes.new()
+    let changed: bool = false
+    let include_marker: bool = false
+    let at: u64 = 0u64
+    let i: u64 = 0u64
+    let n: u64 = source.len()
+    while at < n {
+        let end: u64 = line_end(source, at)
+        let line: [u8] = source[at..end]
+        if std.bytes.starts_with(line, b"@@ ") {
+            if changed {
+                patch.push_bytes(hunk.view_of())
+            }
+            hunk.clear()
+            changed = false
+            hunk.push_bytes(line)
+        } else if hunk.is_empty() {
+            // A partial deletion or creation would have different file
+            // metadata. Leave these and mode changes to whole-file staging.
+            if std.bytes.starts_with(line, b"deleted file ")
+                || std.bytes.starts_with(line, b"new file ")
+                || std.bytes.starts_with(line, b"old mode ")
+                || std.bytes.starts_with(line, b"new mode ")
+            {
+                return Option.None
+            }
+            patch.push_bytes(line)
+        } else if line[0] == 92u8 {
+            if include_marker {
+                hunk.push_bytes(line)
+            }
+        } else {
+            include_marker = true
+            let handled: bool = false
+            if line[0] == 43u8 || line[0] == 45u8 {
+                if i >= first && i <= last {
+                    changed = true
+                } else if (line[0] == 45u8) != staged {
+                    hunk.push_byte(32u8)
+                    hunk.push_bytes(line[1u64..])
+                    handled = true
+                } else {
+                    include_marker = false
+                    handled = true
+                }
+            }
+            if !handled {
+                hunk.push_bytes(line)
+            }
+        }
+        at = end
+        i = i + 1u64
+    }
+    if changed {
+        patch.push_bytes(hunk.view_of())
+    }
+    if has_hunk(patch.view_of()) {
+        Option.Some(fiveed.git.model.Action.Patch { patch, staged })
+    } else {
+        Option.None
+    }
 }

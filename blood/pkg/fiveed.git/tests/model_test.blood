@@ -1,6 +1,275 @@
 namespace fiveed.git.model
 
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+priv fn has_control(s: str) -> bool {
+    for c in std.text.chars(s) {
+        if c <= 31u32 || (c >= 127u32 && c <= 159u32) {
+            return true
+        }
+    }
+    false
+}
+
+// ---------------------------------------------------------------------------
+// Stage / Status / Change (lib.rs porcelain_status_maps_to_typed_flags)
+// ---------------------------------------------------------------------------
+
+test "porcelain status maps to typed flags" {
+    assert Status.from_porcelain(63u8, 63u8) == Status.Untracked
+    let added = Status.from_porcelain(65u8, 32u8)
+    assert added.staged() && added.fully_staged() && !added.conflicted()
+    let mixed = Status.from_porcelain(77u8, 77u8)
+    assert mixed.staged() && !mixed.fully_staged()
+    let unstaged = Status.from_porcelain(32u8, 77u8)
+    assert !unstaged.staged()
+    assert Status.from_porcelain(85u8, 85u8).conflicted()
+    assert Status.from_porcelain(65u8, 65u8).conflicted()
+    assert Status.from_porcelain(68u8, 68u8).conflicted()
+    assert added.index() == Stage.Added
+    assert added.worktree() == Stage.Unchanged
+    assert added.index().code() == 65u8
+}
+
+test "stage codes round-trip through from_byte" {
+    assert Stage.from_byte(32u8) == Stage.Unchanged
+    assert Stage.from_byte(77u8) == Stage.Modified
+    assert Stage.from_byte(65u8) == Stage.Added
+    assert Stage.from_byte(68u8) == Stage.Deleted
+    assert Stage.from_byte(82u8) == Stage.Renamed
+    assert Stage.from_byte(67u8) == Stage.Copied
+    assert Stage.from_byte(85u8) == Stage.Unmerged
+    assert Stage.from_byte(33u8) == Stage.Other { code: 33u8 }
+    assert Stage.Other { code: 33u8 }.code() == 33u8
+    assert Status.Untracked.index() == Stage.Unchanged
+    assert Status.Untracked.worktree() == Stage.Unchanged
+    assert !Status.Untracked.staged()
+    assert !Status.Untracked.fully_staged()
+    assert !Status.Untracked.conflicted()
+}
+
+test "change forwards status flags" {
+    let change = Change {
+        status: Status.Tracked { index: Stage.Added, worktree: Stage.Unchanged },
+        path: "a.txt",
+        original: Option.None,
+    }
+    assert change.staged() && change.fully_staged() && !change.conflicted()
+    let mixed = Change {
+        status: Status.from_porcelain(77u8, 77u8),
+        path: "b.txt",
+        original: Option.Some("old.txt"),
+    }
+    assert mixed.staged() && !mixed.fully_staged() && !mixed.conflicted()
+}
+
+// ---------------------------------------------------------------------------
+// List kinds and tabs (lib.rs tabs_cover_every_list_once)
+// ---------------------------------------------------------------------------
+
+test "tabs cover every list once" {
+    let listed: Vec<ListKind> = Vec.new<ListKind>()
+    for tab in TABS {
+        for kind in tab {
+            listed.push(kind)
+        }
+    }
+    for kind in ALL {
+        let count: u64 = 0u64
+        for k in listed {
+            if k == kind {
+                count = count + 1u64
+            }
+        }
+        assert count == 1u64
+        assert !ListKind.title(kind).is_empty()
+    }
+    assert listed.len() == COUNT
+    assert COUNT == 9u64
+    assert ListKind.index(ListKind.Status) == 0u64
+    assert ListKind.index(ListKind.Worktrees) == 8u64
+}
+
+// ---------------------------------------------------------------------------
+// clean_ref (lib.rs invalid_refs_are_refused)
+// ---------------------------------------------------------------------------
+
+test "invalid refs are refused" {
+    assert clean_ref("").is_none()
+    assert clean_ref("-x").is_none()
+    assert clean_ref("--help").is_none()
+    assert clean_ref("bad\0ref").is_none()
+    let ok: str = clean_ref("origin/main") ?? ""
+    assert ok == "origin/main"
+}
+
+// ---------------------------------------------------------------------------
+// clean / label / truncate / changes
+// (lib.rs hostile_paths_and_subjects_have_controls_removed)
+// ---------------------------------------------------------------------------
+
 test "clean replaces control characters and keeps printable text" {
     assert clean("ok") == "ok"
     assert clean("a\nb\tc\x1b") == "a\u{fffd}b\u{fffd}c\u{fffd}"
+    assert clean("\x7f\u{80}\u{9f}") == "\u{fffd}\u{fffd}\u{fffd}"
+    assert clean("héllo") == "héllo"
+}
+
+test "hostile paths and subjects have controls removed" {
+    let raw: [u8] = b"## main\0?? evil\x1b[31m\0?? \x07bell\0 M tab\there\0"
+    let (head, rows) = changes(raw)?
+    assert !has_control(head)
+    assert rows.len() == 3u64
+    for row in rows {
+        assert !has_control(row.label)
+    }
+    assert rows[0].label.contains("\u{fffd}")
+    assert rows[1].label.contains("\u{fffd}")
+    assert rows[2].label.contains("\\t")
+    assert rows[0].label == "?? evil\u{fffd}[31m"
+    // Labels escape newline and tab and replace other controls.
+    assert label("a\nb\tc\x1b") == "a\\nb\\tc\u{fffd}"
+    assert std.text.from_utf8_lossy(b"ok") == "ok"
+    let long: str = label(std.text.repeat("x", 10_000u64))
+    assert long.len() <= 4099u64 && long.ends_with("…")
+}
+
+test "changes parses head, records, renames and ignores trailing empties" {
+    let raw: [u8] = b"## main\0 M a.txt\0A  staged.txt\0?? untracked.txt\0\0"
+    let (head, rows) = changes(raw)?
+    assert head == "main"
+    assert rows.len() == 3u64
+    assert rows[0].label == " M a.txt"
+    assert rows[1].label == "A  staged.txt"
+    assert rows[2].label == "?? untracked.txt"
+    if rows[0].item is .File { change } {
+        assert change.status == Status.from_porcelain(32u8, 77u8)
+        assert change.path == "a.txt"
+        assert change.original.is_none()
+    } else {
+        assert false
+    }
+    if rows[1].item is .File { change } {
+        assert change.path == "staged.txt"
+        assert change.fully_staged()
+    } else {
+        assert false
+    }
+    if rows[2].item is .File { change } {
+        assert change.status == Status.Untracked
+        assert change.path == "untracked.txt"
+    } else {
+        assert false
+    }
+
+    let renamed: [u8] = b"## main\0R  new.txt\0old.txt\0"
+    let (_, moved) = changes(renamed)?
+    assert moved.len() == 1u64
+    assert moved[0].label == "R  old.txt -> new.txt"
+    if moved[0].item is .File { change } {
+        assert change.original == Option.Some("old.txt")
+        assert change.path == "new.txt"
+    } else {
+        assert false
+    }
+}
+
+test "changes rejects malformed records" {
+    let header = try {
+        changes(b"main")?
+        false
+    } catch {
+        StatusError.Header => true,
+        StatusError.Record => false,
+        StatusError.Rename => false,
+    }
+    assert header
+    let record = try {
+        changes(b"## main\0X a.txt\0")?
+        false
+    } catch {
+        StatusError.Header => false,
+        StatusError.Record => true,
+        StatusError.Rename => false,
+    }
+    assert record
+    let rename = try {
+        changes(b"## main\0R  new.txt\0")?
+        false
+    } catch {
+        StatusError.Header => false,
+        StatusError.Record => false,
+        StatusError.Rename => true,
+    }
+    assert rename
+}
+
+test "unborn headers are recognised" {
+    assert unborn("No commits yet on main")
+    assert unborn("Initial commit on main")
+    assert !unborn("main")
+    assert !unborn("main...origin/main")
+}
+
+test "truncate keeps a char boundary and appends an ellipsis" {
+    assert truncate("abc", 3u64) == "abc"
+    assert truncate("abcd", 3u64) == "abc…"
+    // "é" is two bytes: cutting at 3 must stop at the boundary (2).
+    assert truncate("éé", 3u64) == "é…"
+    assert truncate("abc", 0u64) == "…"
+}
+
+// ---------------------------------------------------------------------------
+// Lists / Row / Snapshot / Preview::patch / hunks / hunk
+// ---------------------------------------------------------------------------
+
+test "lists hold rows per kind" {
+    let lists = Lists.new()
+    assert Lists.is_empty(lists, ListKind.Status)
+    assert Lists.get(lists, ListKind.Files).len() == 0u64
+    let row = Row { label: "head", item: Item.Head, current: false }
+    Lists.push(mut lists, ListKind.Status, row.clone())
+    assert !Lists.is_empty(lists, ListKind.Status)
+    assert Lists.get(lists, ListKind.Status).len() == 1u64
+    assert Lists.get(lists, ListKind.Status)[0].label == "head"
+    Lists.set(mut lists, ListKind.Status, Vec.new<Row>())
+    assert Lists.is_empty(lists, ListKind.Status)
+}
+
+test "preview patch picks the side and hunks report offsets" {
+    let patch: [u8] = b"diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1 +1 @@\n-old\n+new\n@@ -4 +4 @@\n-four\n+five\n"
+    let preview = Preview {
+        work: std.bytes.Bytes.new(),
+        staged: std.bytes.Bytes.from_vec(patch.to_vec()),
+    }
+    assert preview.patch(false).len() == 0u64
+    assert std.bytes.eq(preview.patch(true), patch)
+    let offsets = preview.hunks(true)
+    assert offsets.len() == 2u64
+    assert offsets[0] == 35u64
+    assert offsets[1] == 57u64
+    assert preview.hunks(false).len() == 0u64
+}
+
+test "preview hunk keeps the header and one hunk" {
+    let patch: [u8] = b"diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1 +1 @@\n-old\n+new\n@@ -4 +4 @@\n-four\n+five\n"
+    let preview = Preview {
+        work: std.bytes.Bytes.from_vec(patch.to_vec()),
+        staged: std.bytes.Bytes.new(),
+    }
+    let second = preview.hunk(false, 1u64)
+    assert second.is_some()
+    let action = second ?? Action.All
+    let expected: [u8] = b"diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -4 +4 @@\n-four\n+five\n"
+    match action {
+        .Patch { patch: bytes, staged } => {
+            assert !staged
+            assert std.bytes.eq(bytes.view_of(), expected)
+        },
+        _ => assert false,
+    }
+    assert preview.hunk(false, 2u64).is_none()
+    assert preview.hunk(true, 0u64).is_none()
 }
