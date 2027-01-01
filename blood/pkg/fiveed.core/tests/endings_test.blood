@@ -1,6 +1,129 @@
 namespace fiveed.core.endings
 
+priv fn same_bytes(got: Vec<u8>, want: [u8]) -> bool {
+    std.bytes.cmp(got, want) is .Equal
+}
+
+priv fn buffer_of(data: [u8]) -> fiveed.core.buffer.Buffer {
+    fiveed.core.buffer.Buffer.new(data.to_vec())
+}
+
+priv fn returns_ready() -> bool {
+    let b = buffer_of(b"a\rb")
+    let views: [fiveed.core.buffer.View; 0] = []
+    let old: [u64; 1] = [1u64]
+    let new: [u64; 0] = []
+    b.set_returns(old, new, mut views)
+    same_bytes(fiveed.core.buffer.Buffer.bytes(b), b"ab")
+}
+
 test "newline bytes follow the ending" {
     assert Endings.newline(Endings.Crlf) == "\r\n"
     assert Endings.newline(Endings.Lf) == "\n"
+}
+
+test "detect classifies LF, CRLF and binary input" {
+    assert Endings.detect(b"a\nb\n") is .Lf
+    assert Endings.detect(b"abc") is .Lf
+    assert Endings.detect(b"") is .Lf
+    assert Endings.detect(b"a\r\nb\r\n") is .Crlf
+    // Equal CRLF and LF counts: balance 0 is LF.
+    assert Endings.detect(b"a\r\nb\n") is .Lf
+    // One more CRLF than LF.
+    assert Endings.detect(b"a\r\nb\r\nc\n") is .Crlf
+    // NUL and lone CR are binary.
+    assert Endings.detect(b"a\0b") is .Binary
+    assert Endings.detect(b"a\rb") is .Binary
+    assert Endings.detect(b"a\r") is .Binary
+}
+
+test "detect only reads the first 8192 bytes" {
+    let late: Vec<u8> = Vec.with_capacity(8194u64)
+    for _ in 0..8192u64 {
+        late.push(97u8)
+    }
+    late.push(13u8)
+    late.push(10u8)
+    assert Endings.detect(late) is .Lf
+
+    let split: Vec<u8> = Vec.with_capacity(8194u64)
+    for _ in 0..8191u64 {
+        split.push(97u8)
+    }
+    split.push(13u8)
+    split.push(10u8)
+    assert Endings.detect(split) is .Binary
+}
+
+test "detect_endings reads the buffer segments" {
+    let crlf = buffer_of(b"a\r\nb\r\n")
+    assert detect_endings(crlf) is .Crlf
+    let lf = buffer_of(b"a\nb\n")
+    assert detect_endings(lf) is .Lf
+    let bin = buffer_of(b"a\0b")
+    assert detect_endings(bin) is .Binary
+}
+
+test "normalize is a no-op for binary and already-normalized buffers" {
+    let bin = buffer_of(b"a\r\nb")
+    let views: [fiveed.core.buffer.View; 0] = []
+    normalize_endings(mut bin, Endings.Binary, mut views)
+    assert same_bytes(fiveed.core.buffer.Buffer.bytes(bin), b"a\r\nb")
+    assert fiveed.core.buffer.Buffer.revision(bin) == 0
+
+    // LF fast path: no carriage return anywhere, nothing recorded.
+    let lf = buffer_of(b"a\nb\n")
+    let lf_views: [fiveed.core.buffer.View; 0] = []
+    normalize_endings(mut lf, Endings.Lf, mut lf_views)
+    assert same_bytes(fiveed.core.buffer.Buffer.bytes(lf), b"a\nb\n")
+    assert fiveed.core.buffer.Buffer.revision(lf) == 0
+
+    // CRLF already normalized: old and new offsets match, nothing recorded.
+    let crlf = buffer_of(b"a\r\nb\r\n")
+    let crlf_views: [fiveed.core.buffer.View; 0] = []
+    normalize_endings(mut crlf, Endings.Crlf, mut crlf_views)
+    assert same_bytes(fiveed.core.buffer.Buffer.bytes(crlf), b"a\r\nb\r\n")
+    assert fiveed.core.buffer.Buffer.revision(crlf) == 0
+}
+
+test "normalize rewrites CRLF to LF and remaps views in one undo step" {
+    if !returns_ready() {
+        std.test.skip("fiveed.core.buffer.set_returns is still the M0.0 stub")
+        return
+    }
+    let b = buffer_of(b"a\r\nb\r\nc")
+    let views: [fiveed.core.buffer.View; 1] = [
+        fiveed.core.buffer.View { cursor: 3, mark: Option.Some(5) },
+    ]
+    normalize_endings(mut b, Endings.Lf, mut views)
+    assert same_bytes(fiveed.core.buffer.Buffer.bytes(b), b"a\nb\nc")
+    assert views[0].cursor == 2
+    assert views[0].mark is .Some(3)
+    assert b.undo(mut views)
+    assert same_bytes(fiveed.core.buffer.Buffer.bytes(b), b"a\r\nb\r\nc")
+}
+
+test "normalize rewrites LF to CRLF" {
+    if !returns_ready() {
+        std.test.skip("fiveed.core.buffer.set_returns is still the M0.0 stub")
+        return
+    }
+    let b = buffer_of(b"a\nb\n")
+    let views: [fiveed.core.buffer.View; 1] = [
+        fiveed.core.buffer.View { cursor: 2, mark: Option.None },
+    ]
+    normalize_endings(mut b, Endings.Crlf, mut views)
+    assert same_bytes(fiveed.core.buffer.Buffer.bytes(b), b"a\r\nb\r\n")
+    assert views[0].cursor == 3
+}
+
+test "normalize handles mixed endings" {
+    if !returns_ready() {
+        std.test.skip("fiveed.core.buffer.set_returns is still the M0.0 stub")
+        return
+    }
+    let b = buffer_of(b"mixed\r\nlf\nlone\rcr\r\n")
+    let views: [fiveed.core.buffer.View; 0] = []
+    normalize_endings(mut b, Endings.Lf, mut views)
+    assert same_bytes(fiveed.core.buffer.Buffer.bytes(b), b"mixed\nlf\nlonecr\n")
 }
