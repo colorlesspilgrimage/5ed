@@ -1,0 +1,11 @@
+namespace fiveed.syntax.lex
+
+test "lexer constants and constructors are available" {
+    assert MAX_TOKENS == 4_000_000u64
+    let l = Lexer.new(b"int a;")
+    assert !Lexer.saw_end(l)
+    let limited = Lexer.with_limit(b"int a;", 2u64)
+    assert !Lexer.saw_end(limited)
+    let t: Option<Token> = Lexer.next(mut l)
+    assert t is .None
+}

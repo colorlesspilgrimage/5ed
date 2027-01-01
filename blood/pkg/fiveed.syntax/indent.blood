@@ -1,0 +1,16 @@
+//! Indentation columns derived from text and its token stream, ported from
+//! `crates/fiveed-syntax/src/indent.rs`.
+namespace fiveed.syntax.indent
+
+/// Indentation column of every line of `bytes`. This is the built-in
+/// `Indenter` implementation: `fn([u8], [Token], u64, u64) -> Vec<u64>`.
+/// Only the first 4 MiB and 65,536 lines are examined; columns are brace depth
+/// times `width`, aligned to the last open parenthesis/bracket, with
+/// preprocessor lines at column 0. Stub for M2.2.
+pub fn indent_columns(bytes: [u8], tokens: [fiveed.syntax.lex.Token], width: u64, tab: u64) -> Vec<u64> {
+    let _ = bytes
+    let _ = tokens
+    let _ = width
+    let _ = tab
+    Vec.new()
+}
