@@ -1,0 +1,8 @@
+ *scratch*
+ ──────────────────────────────────────
+  1 │ safe red end
+  2 │ ok
+
+
+boom
+ 5ed                         Ln 1 Col 1
