@@ -1,9 +1,9 @@
 //! `tui.run` loop wiring: draw callback, message update and event dispatch.
 //!
 //! `draw_frame` / `on_msg` / `on_event` are the three callbacks `tui.run` takes.
-//! Background jobs (git, build, syntax) send a `Msg` to the run-loop inbox and
-//! wake the loop through `terminal.WakeChannel`; `on_msg` drains the job's
-//! result channel on `Msg.JobReady(slot)`.
+//! Background jobs (git, build, search, syntax, disk) send a `Msg` to the
+//! run-loop inbox and wake the loop through `terminal.WakeChannel`; `on_msg`
+//! drains the job's result channel on `Msg.JobReady(slot)`.
 namespace fiveed.app
 
 /// `tui.run` draw callback.
@@ -18,6 +18,29 @@ pub fn on_msg(mut s: fiveed.app.state.State, msg: fiveed.app.state.Msg) -> tui.A
             s.quit = true
             tui.Action.Quit
         }
+        .Noop => tui.Action.None,
+        .EditorFocus(id) => {
+            let n = s.panels.len()
+            for i in 0..n {
+                if s.panels[i].id == id {
+                    s.active = i
+                    s.focus = fiveed.app.state.Focus.Editor
+                    s.overlay = Option.None
+                    return tui.Action.Redraw
+                }
+            }
+            tui.Action.None
+        }
+        .AgentFocus(id) => {
+            if id < s.agents.panes.len() {
+                s.agents.active = Option.Some(id)
+                s.agents.open = true
+                s.focus = fiveed.app.state.Focus.Agent
+                s.overlay = Option.Some(fiveed.app.state.Panel.Agent)
+                return tui.Action.Redraw
+            }
+            tui.Action.None
+        }
         .ListerDismiss => {
             fiveed.app.listers.ListerState.close(mut s.listers)
             s.focus = fiveed.app.state.Focus.Editor
@@ -28,39 +51,309 @@ pub fn on_msg(mut s: fiveed.app.state.State, msg: fiveed.app.state.Msg) -> tui.A
             s.focus = fiveed.app.state.Focus.Editor
             tui.Action.Redraw
         }
-        // M6.1 dispatches the remaining messages; the contract keeps the
-        // signature stable until then.
+        .ToastDismiss => {
+            s.toast = Option.None
+            tui.Action.Redraw
+        }
+        .GitRefresh => {
+            s.git.loading = true
+            tui.Action.Redraw
+        }
+        .BuildRefresh => {
+            s.build.open = true
+            s.build.status = fiveed.app.build_panel.BuildStatus.Running
+            tui.Action.Redraw
+        }
+        .JobReady(_) => tui.Action.Redraw,
+        .DiskChanged(id) => {
+            let n = s.panels.len()
+            for i in 0..n {
+                if s.panels[i].id == id {
+                    if s.panels[i].dirty() {
+                        fiveed.app.state.State.note(
+                            mut s,
+                            "Modified externally, and has unsaved changes",
+                        )
+                    } else {
+                        let title = fiveed.app.state.safe_text(s.panels[i].title())
+                        fiveed.app.state.State.note(mut s, "Reloaded ${title}")
+                    }
+                    return tui.Action.Redraw
+                }
+            }
+            tui.Action.None
+        }
+        // M6.3/M6.4 own the pick/submit/select/restart transitions.
         _ => tui.Action.None,
     }
 }
 
-/// `tui.run` event callback: keys and bytes that no widget consumed.
+/// `tui.run` event callback: keys, mouse, paste and resize.
 pub fn on_event(mut s: fiveed.app.state.State, ev: terminal.Event, bytes: [u8]) -> tui.Action {
-    let _ = bytes
-    match s.focus {
-        .Git => fiveed.app.git_panel.handle_key(mut s, ev),
-        .Build => fiveed.app.build_panel.handle_key(mut s, ev),
-        .Agent => fiveed.app.agent_panel.handle_key(mut s, ev),
-        _ => fiveed.app.keys.on_key(mut s, ev),
+    match ev {
+        .Key { .. } => match s.focus {
+            .Git => fiveed.app.git_panel.handle_key(mut s, ev),
+            .Build => fiveed.app.build_panel.handle_key(mut s, ev),
+            .Agent => fiveed.app.agent_panel.handle_key(mut s, ev),
+            _ => fiveed.app.keys.on_key(mut s, ev),
+        },
+        .Mouse { kind, button, col, row, mods } => {
+            let _ = (button, mods)
+            if kind == terminal.MOUSE_PRESS {
+                let want = match s.overlay {
+                    .Some(.Git) => fiveed.app.state.Focus.Git,
+                    .Some(.Build) => fiveed.app.state.Focus.Build,
+                    .Some(.Agent) => fiveed.app.state.Focus.Agent,
+                    _ => fiveed.app.state.Focus.Editor,
+                }
+                let _ = (col, row)
+                if s.focus != want {
+                    s.focus = want
+                    return tui.Action.Redraw
+                }
+                tui.Action.None
+            } else if kind == terminal.MOUSE_SCROLL_UP {
+                scroll(mut s, false)
+            } else if kind == terminal.MOUSE_SCROLL_DOWN {
+                scroll(mut s, true)
+            } else {
+                tui.Action.None
+            }
+        }
+        .Paste { span } => paste(mut s, bytes, span.off.to_u64(), span.len.to_u64()),
+        .Resize { .. } => tui.Action.Redraw,
+        _ => tui.Action.None,
     }
 }
 
-/// Run the shell on a hosted terminal until quit.
+priv fn scroll(mut s: fiveed.app.state.State, down: bool) -> tui.Action {
+    match s.focus {
+        .Git => {
+            if down {
+                s.git.scroll = s.git.scroll + 1u64
+            } else if s.git.scroll > 0u64 {
+                s.git.scroll = s.git.scroll - 1u64
+            }
+            tui.Action.Redraw
+        }
+        .Build => {
+            if down {
+                s.build.scroll = s.build.scroll + 1u64
+                s.build.follow = false
+            } else if s.build.scroll > 0u64 {
+                s.build.scroll = s.build.scroll - 1u64
+            }
+            tui.Action.Redraw
+        }
+        .Agent => {
+            match s.agents.active {
+                .Some(i) => {
+                    if i < s.agents.panes.len() {
+                        if down {
+                            s.agents.panes[i].scroll = s.agents.panes[i].scroll + 1u64
+                            s.agents.panes[i].follow = false
+                        } else if s.agents.panes[i].scroll > 0u64 {
+                            s.agents.panes[i].scroll = s.agents.panes[i].scroll - 1u64
+                        }
+                    }
+                }
+                .None => (),
+            }
+            tui.Action.Redraw
+        }
+        _ => {
+            let i = fiveed.app.state.State.active_index(s)
+            if i < s.panels.len() {
+                if down {
+                    s.panels[i].top = s.panels[i].top + 1u64
+                } else if s.panels[i].top > 0u64 {
+                    s.panels[i].top = s.panels[i].top - 1u64
+                }
+            }
+            tui.Action.Redraw
+        }
+    }
+}
+
+priv fn paste(mut s: fiveed.app.state.State, bytes: [u8], off: u64, len: u64) -> tui.Action {
+    if off > bytes.len() || len > bytes.len() - off || len == 0u64 {
+        return tui.Action.None
+    }
+    let i = fiveed.app.state.State.active_index(s)
+    if i >= s.panels.len() {
+        return tui.Action.None
+    }
+    let text = Vec.new<u8>()
+    let k = off
+    while k < off + len {
+        text.push(bytes[k])
+        k = k + 1u64
+    }
+    let cursor = s.panels[i].view.cursor
+    let edits: [fiveed.core.buffer.Edit; 1] = [fiveed.core.buffer.Edit.insert(cursor, move text)]
+    let views: [fiveed.core.buffer.View; 1] = [s.panels[i].view]
+    let done = try {
+        fiveed.core.buffer.Buffer.edit(mut s.panels[i].doc.buffer, edits, mut views)?
+    } catch {
+        _ => return tui.Action.None
+    }
+    let _ = done
+    s.panels[i].view = views[0u64]
+    tui.Action.Redraw
+}
+
+/// Load config.5ed, bindings and project.5ed into a fresh shell; load errors
+/// go to the message line (`*messages*`).
+pub fn load_state() -> fiveed.app.state.State needs {
+    std.sys.Env, std.sys.Fs, std.sys.FsSys, std.mem.Arena,
+    fiveed.project.project.TrustSys,
+} fails { fiveed.config.parse.ConfigError } {
+    let user: Option<str> = fiveed.config.paths.Paths.user_directory(Option.None)
+    let paths = fiveed.config.paths.Paths.discover(user, "/usr/share/5ed")
+    let s = fiveed.app.state.State.default_state()?
+    let config_result = try fiveed.config.paths.Paths.load(paths, "config.5ed")
+    let s = match config_result {
+        .Ok(config) => fiveed.app.state.State.new(config),
+        .Err(error) => {
+            let e = fiveed.app.state.State.note(mut s, "config: ${error.message}")
+            let _ = e
+            s
+        }
+    }
+    let cwd: str = match (try std.sys.cwd()) {
+        .Ok(v) => v,
+        .Err(_) => ".".clone(),
+    }
+    match (try fiveed.project.project.Project.load(cwd, s.config)) {
+        .Ok(project) => {
+            let path = fiveed.project.project.Project.path(project)
+            match (try std.path.parent(path)) {
+                .Ok(root) => s.root = root,
+                .Err(_) => (),
+            }
+        }
+        .Err(error) => {
+            s.root = cwd.clone()
+            let _ = fiveed.app.state.State.note(
+                mut s,
+                "project: ${fiveed.project.project.ProjectError.message(error)}",
+            )
+        }
+    }
+    s
+}
+
+/// Run the shell on a hosted terminal until quit, with the background job
+/// workers (git/build/search/syntax on task workers, disk check at 4 Hz).
 pub fn run(
     mut rt: tui.Runtime<fiveed.app.state.Msg>,
     mut state: fiveed.app.state.State,
     config: tui.RunConfig,
     wake: terminal.WakeChannel,
     inbox: std.sync.Channel<fiveed.app.state.Msg>,
-) -> i32 needs { terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup, std.sys.Env } {
-    tui.run(
-        mut rt,
-        mut state,
-        config,
-        wake,
-        inbox,
-        { mut s, mut v => fiveed.app.draw_frame(mut s, mut v) },
-        { mut s, move msg => fiveed.app.on_msg(mut s, msg) },
-        { mut s, ev, bytes => fiveed.app.on_event(mut s, ev, bytes) },
+) -> i32 needs {
+    terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup,
+    std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.mem.Arena,
+    fiveed.project.project.TrustSys, fiveed.proc.ProcSys, std.tasks.Tasks,
+    terminal.TermWakeSys,
+} {
+    let workers = std.tasks.Tasks.width() > 1u64
+    let requests = std.sync.Channel.unbounded<fiveed.app.jobs.JobRequest>()
+    let request_sink = std.sync.Channel.sink(requests)
+    let results = std.sync.Channel.unbounded<fiveed.app.jobs.JobReply>()
+    let result_sink = std.sync.Channel.sink(results)
+    let inbox_sink = std.sync.Channel.sink(inbox)
+    let waker = terminal.WakeChannel.waker(wake)
+    let disk_req = std.sync.Channel.unbounded<fiveed.app.jobs.DiskRequest>()
+    let disk_sink = std.sync.Channel.sink(disk_req)
+    let jobs = fiveed.app.jobs.Jobs.new(
+        move request_sink,
+        move results,
+        move result_sink,
+        move inbox_sink,
     )
+    let ticker = fiveed.app.jobs.Ticker.new(move disk_sink)
+    let status = scope {
+        let rs1 = std.sync.Sink.share(jobs.result_sink)
+        let is1 = std.sync.Sink.share(jobs.inbox)
+        let rs2 = std.sync.Sink.share(jobs.result_sink)
+        let is2 = std.sync.Sink.share(jobs.inbox)
+        let rsd = std.sync.Sink.share(jobs.result_sink)
+        let isd = std.sync.Sink.share(jobs.inbox)
+        let t1 = fork { fiveed.app.jobs.worker_loop(requests, rs1, is1, waker) }
+        let t2 = fork { fiveed.app.jobs.worker_loop(requests, rs2, is2, waker) }
+        let td = fork { fiveed.app.jobs.disk_loop(disk_req, rsd, isd, waker) }
+        let st = tui.run(
+            mut rt,
+            mut state,
+            config,
+            wake,
+            inbox,
+            { mut s, mut v => {
+                let _ = ticker.tick(s)
+                fiveed.app.draw_frame(mut s, mut v)
+            } },
+            { mut s, move msg => handle_msg(mut s, mut jobs, msg) },
+            { mut s, ev, bytes => fiveed.app.on_event(mut s, ev, bytes) },
+        )
+        std.sync.Channel.close(requests)
+        std.sync.Channel.close(disk_req)
+        let _ = std.tasks.Task.join_ok(move t1)
+        let _ = std.tasks.Task.join_ok(move t2)
+        let _ = std.tasks.Task.join_ok(move td)
+        std.sync.Sink.release(move rs1)
+        std.sync.Sink.release(move is1)
+        std.sync.Sink.release(move rs2)
+        std.sync.Sink.release(move is2)
+        std.sync.Sink.release(move rsd)
+        std.sync.Sink.release(move isd)
+        st
+    }
+    fiveed.app.jobs.Ticker.close(move ticker)
+    fiveed.app.jobs.Jobs.close(move jobs)
+    std.sync.Channel.release(move requests)
+    std.sync.Channel.release(move disk_req)
+    status
+}
+
+/// Message update with the job session: submits jobs and drains replies.
+pub fn handle_msg(
+    mut s: fiveed.app.state.State,
+    mut jobs: fiveed.app.jobs.Jobs,
+    move msg: fiveed.app.state.Msg,
+) -> tui.Action {
+    match msg {
+        .JobReady(slot) => {
+            let a = fiveed.app.jobs.on_ready(mut s, mut jobs, slot)
+            match a {
+                .Redraw => tui.Action.Redraw,
+                _ => tui.Action.None,
+            }
+        }
+        .GitRefresh => {
+            let _ = fiveed.app.on_msg(mut s, msg)
+            let root = s.root.clone()
+            let _ = fiveed.app.jobs.submit_git(mut s, mut jobs, root, 100u64, false)
+            tui.Action.Redraw
+        }
+        .BuildRefresh => {
+            let _ = fiveed.app.on_msg(mut s, msg)
+            let root = s.root.clone()
+            let _ = fiveed.app.jobs.submit_build(mut s, mut jobs, root)
+            tui.Action.Redraw
+        }
+        .PromptSubmit => {
+            if s.prompt.open && s.prompt.kind == fiveed.app.prompt.PromptKind.Search {
+                let query = fiveed.app.prompt.PromptState.text(s.prompt)
+                fiveed.app.prompt.PromptState.close(mut s.prompt)
+                s.focus = fiveed.app.state.Focus.Editor
+                if query.len() > 0u64 {
+                    let _ = fiveed.app.jobs.submit_search(mut s, mut jobs, query)
+                }
+                return tui.Action.Redraw
+            }
+            fiveed.app.on_msg(mut s, msg)
+        }
+        _ => fiveed.app.on_msg(mut s, msg),
+    }
 }
