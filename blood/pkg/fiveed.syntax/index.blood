@@ -1,0 +1,232 @@
+//! Symbol/nesting/indent index and its worker, ported from
+//! `crates/fiveed-syntax/src/index.rs`.
+//!
+//! The worker maps to Blood `scope { fork { .. } }` plus `std.sync.Channel`s:
+//! the owning scope forks `Worker.run` and the handle side calls `submit`,
+//! `ready`, `forget`, `retire` and `spare`. Blood has no `Drop`, so
+//! cancellation is explicit: `Worker.cancel` closes the job channel and wakes
+//! the loop, then the owner joins the task and consumes the handle with
+//! `Worker.close`. Worker contains channel handles, so it is linear by
+//! inference and must be closed; it is not declared `linear` because Blood
+//! forbids capturing a declared-linear value in `fork`.
+namespace fiveed.syntax.index
+
+/// What a symbol name refers to.
+@derive(Copy, Eq, Show)
+pub enum SymbolKind {
+    Type,
+    Macro,
+    Function,
+    Declaration,
+}
+
+/// A named symbol found by the index.
+@derive(Eq, Show)
+pub struct Symbol {
+    pub kind: SymbolKind,
+    pub name: Vec<u8>,
+    pub offset: u64,
+}
+
+/// Closing offset of a [`Nest`], stored as a 32-bit offset with a sentinel so
+/// a nest stays compact even for delimiter-heavy input.
+@derive(Copy, Eq, Show)
+pub struct NestClose {
+    bits: u32,
+}
+
+/// The sentinel value meaning "no closing delimiter".
+priv const NEST_NONE: u32 = 4_294_967_295
+
+/// Build a `NestClose` at `offset` (private: the index builds these).
+priv fn NestClose.at(offset: u64) -> NestClose {
+    NestClose { bits: offset.to_u32() }
+}
+
+/// The closing offset; 0 when absent (callers check `is_some`).
+pub fn NestClose.unwrap(c: NestClose) -> u64 {
+    if c.is_some() { c.bits.to_u64() } else { 0u64 }
+}
+
+/// True when the nest has a closing delimiter.
+pub fn NestClose.is_some(c: NestClose) -> bool {
+    c.bits != NEST_NONE
+}
+
+/// True when the nest closes and the predicate accepts the closing offset.
+pub fn NestClose.is_some_and(c: NestClose, f: u64 -> bool) -> bool {
+    c.is_some() && f(c.bits.to_u64())
+}
+
+/// One open/close delimiter pair. `parent` is the enclosing nest's index.
+@derive(Eq, Show)
+pub struct Nest {
+    pub open: u64,
+    pub close: NestClose,
+    pub brace: bool,
+    parent: u32,
+}
+
+/// Bound on the scope nesting chain returned by `Index.enclosing`. A hostile
+/// file can nest hundreds of thousands of delimiters; the UI must not walk or
+/// draw them all on one frame.
+pub const MAX_ENCLOSING_DEPTH: u64 = 256
+
+/// Tokens, symbols, declarations and delimiter nests for one source snapshot.
+@derive(Eq, Show)
+pub struct Index {
+    pub tokens: Vec<fiveed.syntax.lex.Token>,
+    pub symbols: Vec<Symbol>,
+    pub declarations: Vec<Symbol>,
+    pub nests: Vec<Nest>,
+}
+
+/// An empty index (replaces Rust's `Index::default()`).
+pub fn Index.new() -> Index {
+    Index {
+        tokens: Vec.new(),
+        symbols: Vec.new(),
+        declarations: Vec.new(),
+        nests: Vec.new(),
+    }
+}
+
+/// Parse `src` into a fresh index. Stub for M2.2.
+pub fn Index.parse(src: [u8]) -> Index {
+    let _ = src
+    Index.new()
+}
+
+/// Rebuild `out` in place, reusing its allocations. Stub for M2.2.
+pub fn Index.parse_into(src: [u8], mut out: Index) {
+    let _ = src
+    out.tokens.clear()
+    out.symbols.clear()
+    out.declarations.clear()
+    out.nests.clear()
+}
+
+/// Nests enclosing `pos`, innermost first, capped at `MAX_ENCLOSING_DEPTH`.
+/// (Rust returns an iterator of `&Nest`; Blood returns the bounded `Vec`.)
+pub fn Index.enclosing(i: Index, pos: u64) -> Vec<Nest> {
+    let _ = i
+    let _ = pos
+    Vec.new()
+}
+
+/// The token covering `pos`, if any.
+pub fn Index.at(i: Index, pos: u64) -> Option<fiveed.syntax.lex.Token> {
+    let _ = i
+    let _ = pos
+    Option.None
+}
+
+/// Identity of the snapshot a worker job or result belongs to.
+@derive(Copy, Eq, Show)
+pub struct Snapshot {
+    pub ticket: u64,
+    pub revision: u64,
+    /// Settings (regular indent, tab width) for the indentation columns that
+    /// the worker computes beside the index, if any.
+    pub indents: Option<(u64, u64)>,
+    /// Stable identity of the buffer whose text the worker keeps mirrored.
+    pub key: u64,
+}
+
+/// The text the worker should parse for a snapshot.
+@derive(Eq, Show)
+pub enum Job {
+    /// Replace the mirrored text with a full copy.
+    Full(Vec<u8>),
+    /// Apply these changes (offset, old bytes, new bytes) to the mirror.
+    Changes(Vec<(u64, Vec<u8>, Vec<u8>)>),
+}
+
+/// The item `Worker.ready` yields, matching Rust's private `Finished` tuple
+/// `(Snapshot, Option<Index>, Option<Vec<usize>>)`: `index` is `None` when the
+/// worker lost the mirror and the caller must send `Job.Full`; `columns` is
+/// `Some` iff `snapshot.indents` was `Some`.
+@derive(Eq, Show)
+pub struct Finished {
+    pub snapshot: Snapshot,
+    pub index: Option<Index>,
+    pub columns: Option<Vec<u64>>,
+}
+
+// Indentation columns of every line from its text, tokens and settings.
+// `fiveed.syntax.indent.indent_columns` is the built-in implementation.
+// Blood has no type aliases: `Indenter` is the fn pointer type
+// `fn([u8], [Token], u64, u64) -> Vec<u64>` (Rust's `usize` is `u64`).
+// Use the type directly in signatures.
+
+/// One worker with bounded in-flight snapshots.
+pub struct Worker {
+    /// Placeholder channel so the handle is linear by inference in M2.0.
+    priv gate: std.sync.Sink<u8>,
+    priv id: u64,
+}
+
+/// Create the worker handle and channels. The owning scope starts the loop
+/// with `fork { worker.run() }`; `spawn` itself does not fork.
+pub fn Worker.spawn(indenter: fn([u8], [fiveed.syntax.lex.Token], u64, u64) -> Vec<u64>) -> Worker {
+    let _ = indenter
+    let ch = std.sync.Channel.new<u8>(2u64)
+    let gate = ch.sink()
+    std.sync.Channel.release(move ch)
+    Worker { gate, id: 0u64 }
+}
+
+/// The worker loop body. Run inside the owning `scope`'s `fork`; returns when
+/// the job channel is closed/cancelled. Stub for M2.2.
+pub fn Worker.run(w: Worker) {
+    let _ = w.id
+}
+
+/// Drop the mirror kept for a closed buffer. Stub for M2.2.
+pub fn Worker.forget(w: Worker, key: u64) {
+    let _ = w.id
+    let _ = key
+}
+
+/// Take a replaced index back for the next parse, reusing its buffers.
+/// Stub for M2.2.
+pub fn Worker.retire(w: Worker, index: Index) {
+    let _ = w.id
+    let _ = index
+}
+
+/// An empty buffer for the next snapshot, reusing a finished one if any.
+/// Stub for M2.2.
+pub fn Worker.spare(w: Worker) -> Vec<u8> {
+    let _ = w.id
+    Vec.new()
+}
+
+/// Submit a job; false when the worker is closed or its bounded queue is full.
+/// Stub for M2.2.
+pub fn Worker.submit(w: Worker, id: Snapshot, job: Job) -> bool {
+    let _ = w.id
+    let _ = id
+    let _ = job
+    false
+}
+
+/// Drain finished snapshots without blocking. Stub for M2.2.
+pub fn Worker.ready(w: Worker) -> Vec<Finished> {
+    let _ = w.id
+    Vec.new()
+}
+
+/// Request stop: close the job channel and wake the loop. The owner then
+/// joins the forked task and calls `close(move w)`.
+pub fn Worker.cancel(w: Worker) {
+    std.sync.Sink.close(w.gate)
+}
+
+/// Consume the handle and release its channel references. Explicit: Blood has
+/// no `Drop`, so this is the worker's only teardown.
+pub fn Worker.close(move w: Worker) {
+    let Worker { gate, id } = move w
+    let _ = id
+    std.sync.Sink.release(move gate)
+}

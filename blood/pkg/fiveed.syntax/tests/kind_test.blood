@@ -1,0 +1,16 @@
+namespace fiveed.syntax.kind
+
+test "kind table matches categories and discriminants" {
+    assert KINDS.len() == 177u64
+    assert Kind.index(Kind.Eof) == 0u8
+    assert Kind.index(Kind.PPDefined) == 176u8
+    for i in 0..177u64 {
+        assert Kind.index(KINDS[i]) == i.to_u8()
+    }
+    assert Kind.category(Kind.Eof) is .Eof
+    assert Kind.category(Kind.BraceOp) is .ScopeOpen
+    assert Kind.category(Kind.PPInclude) is .Preprocessor
+    assert Kind.category(Kind.LiteralStringUTF8Raw) is .LiteralString
+    assert Kind.category(Kind.LiteralIntegerHexULL) is .LiteralInteger
+    assert Kind.category(Kind.PPUnknown) is .LexError
+}

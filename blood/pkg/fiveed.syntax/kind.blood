@@ -1,0 +1,746 @@
+//! Token kinds for the C/C++ byte lexer, ported from
+//! `crates/fiveed-syntax/src/kind.rs`. Variant order and categories match the
+//! Rust reference; keep them in the order used by the frozen 5ed token digests.
+namespace fiveed.syntax.kind
+
+/// Coarse token category. Order matches `kind.rs` (`#[repr(u8)]`).
+@derive(Copy, Eq, Show)
+pub enum Category {
+    Eof,
+    Whitespace,
+    LexError,
+    Comment,
+    Keyword,
+    Preprocessor,
+    Identifier,
+    Operator,
+    LiteralInteger,
+    LiteralFloat,
+    LiteralString,
+    ScopeOpen,
+    ScopeClose,
+    ParentheticalOpen,
+    ParentheticalClose,
+    StatementClose,
+}
+
+/// One token kind. The order below is the single source for the frozen token
+/// digests; `Kind.index` returns the `u8` discriminant and `KINDS` is the
+/// index-addressed table (Blood has no enum casts).
+@derive(Copy, Eq, Show)
+pub enum Kind {
+    Eof,
+    Whitespace,
+    LexError,
+    BlockComment,
+    LineComment,
+    Backslash,
+    LiteralInteger,
+    LiteralIntegerU,
+    LiteralIntegerL,
+    LiteralIntegerUL,
+    LiteralIntegerLL,
+    LiteralIntegerULL,
+    LiteralIntegerHex,
+    LiteralIntegerHexU,
+    LiteralIntegerHexL,
+    LiteralIntegerHexUL,
+    LiteralIntegerHexLL,
+    LiteralIntegerHexULL,
+    LiteralIntegerOct,
+    LiteralIntegerOctU,
+    LiteralIntegerOctL,
+    LiteralIntegerOctUL,
+    LiteralIntegerOctLL,
+    LiteralIntegerOctULL,
+    LiteralFloat32,
+    LiteralFloat64,
+    LiteralString,
+    LiteralStringWide,
+    LiteralStringUTF8,
+    LiteralStringUTF16,
+    LiteralStringUTF32,
+    LiteralStringRaw,
+    LiteralStringWideRaw,
+    LiteralStringUTF8Raw,
+    LiteralStringUTF16Raw,
+    LiteralStringUTF32Raw,
+    LiteralCharacter,
+    LiteralCharacterWide,
+    LiteralCharacterUTF8,
+    LiteralCharacterUTF16,
+    LiteralCharacterUTF32,
+    PPIncludeFile,
+    PPErrorMessage,
+    KeywordGeneric,
+    BraceOp,
+    BraceCl,
+    ParenOp,
+    BrackOp,
+    ParenCl,
+    BrackCl,
+    Semicolon,
+    Colon,
+    DotDotDot,
+    ColonColon,
+    PlusPlus,
+    MinusMinus,
+    Dot,
+    Arrow,
+    Plus,
+    Minus,
+    Not,
+    Tilde,
+    Star,
+    And,
+    DotStar,
+    ArrowStar,
+    Div,
+    Mod,
+    LeftLeft,
+    RightRight,
+    Compare,
+    Less,
+    LessEq,
+    Grtr,
+    GrtrEq,
+    EqEq,
+    NotEq,
+    Xor,
+    Or,
+    AndAnd,
+    OrOr,
+    Ternary,
+    Eq,
+    PlusEq,
+    MinusEq,
+    StarEq,
+    DivEq,
+    ModEq,
+    LeftLeftEq,
+    RightRightEq,
+    Comma,
+    PPStringify,
+    PPConcat,
+    Void,
+    Bool,
+    Char,
+    Int,
+    Float,
+    Double,
+    Long,
+    Short,
+    Unsigned,
+    Signed,
+    Const,
+    Volatile,
+    Asm,
+    Break,
+    Case,
+    Catch,
+    Continue,
+    Default,
+    Do,
+    Else,
+    For,
+    Goto,
+    If,
+    Return,
+    Switch,
+    Try,
+    While,
+    StaticAssert,
+    ConstCast,
+    DynamicCast,
+    ReinterpretCast,
+    StaticCast,
+    Class,
+    Enum,
+    Struct,
+    Typedef,
+    Union,
+    Template,
+    Typename,
+    Friend,
+    Namespace,
+    Private,
+    Protected,
+    Public,
+    Using,
+    Extern,
+    Export,
+    Inline,
+    Static,
+    Virtual,
+    AlignAs,
+    Explicit,
+    NoExcept,
+    NullPtr,
+    Operator,
+    Register,
+    This,
+    ThreadLocal,
+    SizeOf,
+    AlignOf,
+    DeclType,
+    TypeID,
+    New,
+    Delete,
+    LiteralTrue,
+    LiteralFalse,
+    Identifier,
+    PPInclude,
+    PPVersion,
+    PPDefine,
+    PPUndef,
+    PPIf,
+    PPIfDef,
+    PPIfNDef,
+    PPElse,
+    PPElIf,
+    PPEndIf,
+    PPError,
+    PPImport,
+    PPUsing,
+    PPLine,
+    PPPragma,
+    PPUnknown,
+    PPDefined,
+}
+
+/// The variant table in discriminant order (`KINDS[kind.index()] == kind`).
+pub const KINDS: [Kind; 177] = [
+    Kind.Eof,
+    Kind.Whitespace,
+    Kind.LexError,
+    Kind.BlockComment,
+    Kind.LineComment,
+    Kind.Backslash,
+    Kind.LiteralInteger,
+    Kind.LiteralIntegerU,
+    Kind.LiteralIntegerL,
+    Kind.LiteralIntegerUL,
+    Kind.LiteralIntegerLL,
+    Kind.LiteralIntegerULL,
+    Kind.LiteralIntegerHex,
+    Kind.LiteralIntegerHexU,
+    Kind.LiteralIntegerHexL,
+    Kind.LiteralIntegerHexUL,
+    Kind.LiteralIntegerHexLL,
+    Kind.LiteralIntegerHexULL,
+    Kind.LiteralIntegerOct,
+    Kind.LiteralIntegerOctU,
+    Kind.LiteralIntegerOctL,
+    Kind.LiteralIntegerOctUL,
+    Kind.LiteralIntegerOctLL,
+    Kind.LiteralIntegerOctULL,
+    Kind.LiteralFloat32,
+    Kind.LiteralFloat64,
+    Kind.LiteralString,
+    Kind.LiteralStringWide,
+    Kind.LiteralStringUTF8,
+    Kind.LiteralStringUTF16,
+    Kind.LiteralStringUTF32,
+    Kind.LiteralStringRaw,
+    Kind.LiteralStringWideRaw,
+    Kind.LiteralStringUTF8Raw,
+    Kind.LiteralStringUTF16Raw,
+    Kind.LiteralStringUTF32Raw,
+    Kind.LiteralCharacter,
+    Kind.LiteralCharacterWide,
+    Kind.LiteralCharacterUTF8,
+    Kind.LiteralCharacterUTF16,
+    Kind.LiteralCharacterUTF32,
+    Kind.PPIncludeFile,
+    Kind.PPErrorMessage,
+    Kind.KeywordGeneric,
+    Kind.BraceOp,
+    Kind.BraceCl,
+    Kind.ParenOp,
+    Kind.BrackOp,
+    Kind.ParenCl,
+    Kind.BrackCl,
+    Kind.Semicolon,
+    Kind.Colon,
+    Kind.DotDotDot,
+    Kind.ColonColon,
+    Kind.PlusPlus,
+    Kind.MinusMinus,
+    Kind.Dot,
+    Kind.Arrow,
+    Kind.Plus,
+    Kind.Minus,
+    Kind.Not,
+    Kind.Tilde,
+    Kind.Star,
+    Kind.And,
+    Kind.DotStar,
+    Kind.ArrowStar,
+    Kind.Div,
+    Kind.Mod,
+    Kind.LeftLeft,
+    Kind.RightRight,
+    Kind.Compare,
+    Kind.Less,
+    Kind.LessEq,
+    Kind.Grtr,
+    Kind.GrtrEq,
+    Kind.EqEq,
+    Kind.NotEq,
+    Kind.Xor,
+    Kind.Or,
+    Kind.AndAnd,
+    Kind.OrOr,
+    Kind.Ternary,
+    Kind.Eq,
+    Kind.PlusEq,
+    Kind.MinusEq,
+    Kind.StarEq,
+    Kind.DivEq,
+    Kind.ModEq,
+    Kind.LeftLeftEq,
+    Kind.RightRightEq,
+    Kind.Comma,
+    Kind.PPStringify,
+    Kind.PPConcat,
+    Kind.Void,
+    Kind.Bool,
+    Kind.Char,
+    Kind.Int,
+    Kind.Float,
+    Kind.Double,
+    Kind.Long,
+    Kind.Short,
+    Kind.Unsigned,
+    Kind.Signed,
+    Kind.Const,
+    Kind.Volatile,
+    Kind.Asm,
+    Kind.Break,
+    Kind.Case,
+    Kind.Catch,
+    Kind.Continue,
+    Kind.Default,
+    Kind.Do,
+    Kind.Else,
+    Kind.For,
+    Kind.Goto,
+    Kind.If,
+    Kind.Return,
+    Kind.Switch,
+    Kind.Try,
+    Kind.While,
+    Kind.StaticAssert,
+    Kind.ConstCast,
+    Kind.DynamicCast,
+    Kind.ReinterpretCast,
+    Kind.StaticCast,
+    Kind.Class,
+    Kind.Enum,
+    Kind.Struct,
+    Kind.Typedef,
+    Kind.Union,
+    Kind.Template,
+    Kind.Typename,
+    Kind.Friend,
+    Kind.Namespace,
+    Kind.Private,
+    Kind.Protected,
+    Kind.Public,
+    Kind.Using,
+    Kind.Extern,
+    Kind.Export,
+    Kind.Inline,
+    Kind.Static,
+    Kind.Virtual,
+    Kind.AlignAs,
+    Kind.Explicit,
+    Kind.NoExcept,
+    Kind.NullPtr,
+    Kind.Operator,
+    Kind.Register,
+    Kind.This,
+    Kind.ThreadLocal,
+    Kind.SizeOf,
+    Kind.AlignOf,
+    Kind.DeclType,
+    Kind.TypeID,
+    Kind.New,
+    Kind.Delete,
+    Kind.LiteralTrue,
+    Kind.LiteralFalse,
+    Kind.Identifier,
+    Kind.PPInclude,
+    Kind.PPVersion,
+    Kind.PPDefine,
+    Kind.PPUndef,
+    Kind.PPIf,
+    Kind.PPIfDef,
+    Kind.PPIfNDef,
+    Kind.PPElse,
+    Kind.PPElIf,
+    Kind.PPEndIf,
+    Kind.PPError,
+    Kind.PPImport,
+    Kind.PPUsing,
+    Kind.PPLine,
+    Kind.PPPragma,
+    Kind.PPUnknown,
+    Kind.PPDefined,
+]
+
+/// Discriminant of a kind, matching `kind.rs`'s `#[repr(u8)]` order.
+pub fn Kind.index(k: Kind) -> u8 {
+    match k {
+        .Eof => 0u8,
+        .Whitespace => 1u8,
+        .LexError => 2u8,
+        .BlockComment => 3u8,
+        .LineComment => 4u8,
+        .Backslash => 5u8,
+        .LiteralInteger => 6u8,
+        .LiteralIntegerU => 7u8,
+        .LiteralIntegerL => 8u8,
+        .LiteralIntegerUL => 9u8,
+        .LiteralIntegerLL => 10u8,
+        .LiteralIntegerULL => 11u8,
+        .LiteralIntegerHex => 12u8,
+        .LiteralIntegerHexU => 13u8,
+        .LiteralIntegerHexL => 14u8,
+        .LiteralIntegerHexUL => 15u8,
+        .LiteralIntegerHexLL => 16u8,
+        .LiteralIntegerHexULL => 17u8,
+        .LiteralIntegerOct => 18u8,
+        .LiteralIntegerOctU => 19u8,
+        .LiteralIntegerOctL => 20u8,
+        .LiteralIntegerOctUL => 21u8,
+        .LiteralIntegerOctLL => 22u8,
+        .LiteralIntegerOctULL => 23u8,
+        .LiteralFloat32 => 24u8,
+        .LiteralFloat64 => 25u8,
+        .LiteralString => 26u8,
+        .LiteralStringWide => 27u8,
+        .LiteralStringUTF8 => 28u8,
+        .LiteralStringUTF16 => 29u8,
+        .LiteralStringUTF32 => 30u8,
+        .LiteralStringRaw => 31u8,
+        .LiteralStringWideRaw => 32u8,
+        .LiteralStringUTF8Raw => 33u8,
+        .LiteralStringUTF16Raw => 34u8,
+        .LiteralStringUTF32Raw => 35u8,
+        .LiteralCharacter => 36u8,
+        .LiteralCharacterWide => 37u8,
+        .LiteralCharacterUTF8 => 38u8,
+        .LiteralCharacterUTF16 => 39u8,
+        .LiteralCharacterUTF32 => 40u8,
+        .PPIncludeFile => 41u8,
+        .PPErrorMessage => 42u8,
+        .KeywordGeneric => 43u8,
+        .BraceOp => 44u8,
+        .BraceCl => 45u8,
+        .ParenOp => 46u8,
+        .BrackOp => 47u8,
+        .ParenCl => 48u8,
+        .BrackCl => 49u8,
+        .Semicolon => 50u8,
+        .Colon => 51u8,
+        .DotDotDot => 52u8,
+        .ColonColon => 53u8,
+        .PlusPlus => 54u8,
+        .MinusMinus => 55u8,
+        .Dot => 56u8,
+        .Arrow => 57u8,
+        .Plus => 58u8,
+        .Minus => 59u8,
+        .Not => 60u8,
+        .Tilde => 61u8,
+        .Star => 62u8,
+        .And => 63u8,
+        .DotStar => 64u8,
+        .ArrowStar => 65u8,
+        .Div => 66u8,
+        .Mod => 67u8,
+        .LeftLeft => 68u8,
+        .RightRight => 69u8,
+        .Compare => 70u8,
+        .Less => 71u8,
+        .LessEq => 72u8,
+        .Grtr => 73u8,
+        .GrtrEq => 74u8,
+        .EqEq => 75u8,
+        .NotEq => 76u8,
+        .Xor => 77u8,
+        .Or => 78u8,
+        .AndAnd => 79u8,
+        .OrOr => 80u8,
+        .Ternary => 81u8,
+        .Eq => 82u8,
+        .PlusEq => 83u8,
+        .MinusEq => 84u8,
+        .StarEq => 85u8,
+        .DivEq => 86u8,
+        .ModEq => 87u8,
+        .LeftLeftEq => 88u8,
+        .RightRightEq => 89u8,
+        .Comma => 90u8,
+        .PPStringify => 91u8,
+        .PPConcat => 92u8,
+        .Void => 93u8,
+        .Bool => 94u8,
+        .Char => 95u8,
+        .Int => 96u8,
+        .Float => 97u8,
+        .Double => 98u8,
+        .Long => 99u8,
+        .Short => 100u8,
+        .Unsigned => 101u8,
+        .Signed => 102u8,
+        .Const => 103u8,
+        .Volatile => 104u8,
+        .Asm => 105u8,
+        .Break => 106u8,
+        .Case => 107u8,
+        .Catch => 108u8,
+        .Continue => 109u8,
+        .Default => 110u8,
+        .Do => 111u8,
+        .Else => 112u8,
+        .For => 113u8,
+        .Goto => 114u8,
+        .If => 115u8,
+        .Return => 116u8,
+        .Switch => 117u8,
+        .Try => 118u8,
+        .While => 119u8,
+        .StaticAssert => 120u8,
+        .ConstCast => 121u8,
+        .DynamicCast => 122u8,
+        .ReinterpretCast => 123u8,
+        .StaticCast => 124u8,
+        .Class => 125u8,
+        .Enum => 126u8,
+        .Struct => 127u8,
+        .Typedef => 128u8,
+        .Union => 129u8,
+        .Template => 130u8,
+        .Typename => 131u8,
+        .Friend => 132u8,
+        .Namespace => 133u8,
+        .Private => 134u8,
+        .Protected => 135u8,
+        .Public => 136u8,
+        .Using => 137u8,
+        .Extern => 138u8,
+        .Export => 139u8,
+        .Inline => 140u8,
+        .Static => 141u8,
+        .Virtual => 142u8,
+        .AlignAs => 143u8,
+        .Explicit => 144u8,
+        .NoExcept => 145u8,
+        .NullPtr => 146u8,
+        .Operator => 147u8,
+        .Register => 148u8,
+        .This => 149u8,
+        .ThreadLocal => 150u8,
+        .SizeOf => 151u8,
+        .AlignOf => 152u8,
+        .DeclType => 153u8,
+        .TypeID => 154u8,
+        .New => 155u8,
+        .Delete => 156u8,
+        .LiteralTrue => 157u8,
+        .LiteralFalse => 158u8,
+        .Identifier => 159u8,
+        .PPInclude => 160u8,
+        .PPVersion => 161u8,
+        .PPDefine => 162u8,
+        .PPUndef => 163u8,
+        .PPIf => 164u8,
+        .PPIfDef => 165u8,
+        .PPIfNDef => 166u8,
+        .PPElse => 167u8,
+        .PPElIf => 168u8,
+        .PPEndIf => 169u8,
+        .PPError => 170u8,
+        .PPImport => 171u8,
+        .PPUsing => 172u8,
+        .PPLine => 173u8,
+        .PPPragma => 174u8,
+        .PPUnknown => 175u8,
+        .PPDefined => 176u8,
+    }
+}
+
+/// Coarse category of a kind, matching `kind.rs`'s `define_kinds!` table.
+pub fn Kind.category(k: Kind) -> Category {
+    match k {
+        .Eof => .Eof,
+        .Whitespace | .Backslash => .Whitespace,
+        .LexError | .PPUnknown => .LexError,
+        .BlockComment | .LineComment => .Comment,
+        .KeywordGeneric
+        | .Void
+        | .Bool
+        | .Char
+        | .Int
+        | .Float
+        | .Double
+        | .Long
+        | .Short
+        | .Unsigned
+        | .Signed
+        | .Const
+        | .Volatile
+        | .Asm
+        | .Break
+        | .Case
+        | .Catch
+        | .Continue
+        | .Default
+        | .Do
+        | .Else
+        | .For
+        | .Goto
+        | .If
+        | .Return
+        | .Switch
+        | .Try
+        | .While
+        | .StaticAssert
+        | .ConstCast
+        | .DynamicCast
+        | .ReinterpretCast
+        | .StaticCast
+        | .Class
+        | .Enum
+        | .Struct
+        | .Typedef
+        | .Union
+        | .Template
+        | .Typename
+        | .Friend
+        | .Namespace
+        | .Private
+        | .Protected
+        | .Public
+        | .Using
+        | .Extern
+        | .Export
+        | .Inline
+        | .Static
+        | .Virtual
+        | .AlignAs
+        | .Explicit
+        | .NoExcept
+        | .NullPtr
+        | .Operator
+        | .Register
+        | .This
+        | .ThreadLocal
+        | .SizeOf
+        | .AlignOf
+        | .DeclType
+        | .TypeID
+        | .New
+        | .Delete
+        | .PPDefined => .Keyword,
+        .PPInclude
+        | .PPVersion
+        | .PPDefine
+        | .PPUndef
+        | .PPIf
+        | .PPIfDef
+        | .PPIfNDef
+        | .PPElse
+        | .PPElIf
+        | .PPEndIf
+        | .PPError
+        | .PPImport
+        | .PPUsing
+        | .PPLine
+        | .PPPragma => .Preprocessor,
+        .Identifier => .Identifier,
+        .DotDotDot
+        | .ColonColon
+        | .PlusPlus
+        | .MinusMinus
+        | .Dot
+        | .Arrow
+        | .Plus
+        | .Minus
+        | .Not
+        | .Tilde
+        | .Star
+        | .And
+        | .DotStar
+        | .ArrowStar
+        | .Div
+        | .Mod
+        | .LeftLeft
+        | .RightRight
+        | .Compare
+        | .Less
+        | .LessEq
+        | .Grtr
+        | .GrtrEq
+        | .EqEq
+        | .NotEq
+        | .Xor
+        | .Or
+        | .AndAnd
+        | .OrOr
+        | .Ternary
+        | .Eq
+        | .PlusEq
+        | .MinusEq
+        | .StarEq
+        | .DivEq
+        | .ModEq
+        | .LeftLeftEq
+        | .RightRightEq => .Operator,
+        .LiteralInteger
+        | .LiteralIntegerU
+        | .LiteralIntegerL
+        | .LiteralIntegerUL
+        | .LiteralIntegerLL
+        | .LiteralIntegerULL
+        | .LiteralIntegerHex
+        | .LiteralIntegerHexU
+        | .LiteralIntegerHexL
+        | .LiteralIntegerHexUL
+        | .LiteralIntegerHexLL
+        | .LiteralIntegerHexULL
+        | .LiteralIntegerOct
+        | .LiteralIntegerOctU
+        | .LiteralIntegerOctL
+        | .LiteralIntegerOctUL
+        | .LiteralIntegerOctLL
+        | .LiteralIntegerOctULL
+        | .LiteralTrue
+        | .LiteralFalse => .LiteralInteger,
+        .LiteralFloat32 | .LiteralFloat64 => .LiteralFloat,
+        .LiteralString
+        | .LiteralStringWide
+        | .LiteralStringUTF8
+        | .LiteralStringUTF16
+        | .LiteralStringUTF32
+        | .LiteralStringRaw
+        | .LiteralStringWideRaw
+        | .LiteralStringUTF8Raw
+        | .LiteralStringUTF16Raw
+        | .LiteralStringUTF32Raw
+        | .LiteralCharacter
+        | .LiteralCharacterWide
+        | .LiteralCharacterUTF8
+        | .LiteralCharacterUTF16
+        | .LiteralCharacterUTF32
+        | .PPIncludeFile
+        | .PPErrorMessage => .LiteralString,
+        .BraceOp => .ScopeOpen,
+        .BraceCl => .ScopeClose,
+        .ParenOp | .BrackOp => .ParentheticalOpen,
+        .ParenCl | .BrackCl => .ParentheticalClose,
+        .Semicolon | .Colon | .Comma | .PPStringify | .PPConcat => .StatementClose,
+    }
+}

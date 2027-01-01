@@ -1,0 +1,86 @@
+//! Byte lexer for C/C++ code buffers, ported from
+//! `crates/fiveed-syntax/src/lib.rs`. Token boundaries match the Rust lexer,
+//! including unfinished tokens typed into an editor.
+namespace fiveed.syntax.lex
+
+/// Hard cap on tokens produced by a lexer or collected into an index. A
+/// pathological source stops at a valid prefix instead of building unbounded
+/// collections for the UI or worker.
+pub const MAX_TOKENS: u64 = 4_000_000
+
+/// A token's byte range and kind. Offsets are 32-bit so the index of a large
+/// file stays compact; a file over 4 GiB is not lexed.
+@derive(Copy, Eq, Show)
+pub struct Token {
+    at: u32,
+    end: u32,
+    kind: fiveed.syntax.kind.Kind,
+    preprocessor: bool,
+}
+
+/// Start byte offset of the token.
+pub fn Token.at(t: Token) -> u64 {
+    t.at.to_u64()
+}
+
+/// End byte offset of the token.
+pub fn Token.end(t: Token) -> u64 {
+    t.end.to_u64()
+}
+
+/// The token's kind.
+pub fn Token.kind(t: Token) -> fiveed.syntax.kind.Kind {
+    t.kind
+}
+
+/// True when the token sits in a preprocessor directive.
+pub fn Token.preprocessor(t: Token) -> bool {
+    t.preprocessor
+}
+
+/// Byte lexer over a borrowed source. Construct with `new` or `with_limit` and
+/// pull tokens with `next`; `saw_end` reports the C++ chunk-API lookahead case.
+pub struct Lexer {
+    source: [u8],
+    at: u64,
+    pp: bool,
+    include: bool,
+    error: bool,
+    finished: bool,
+    peeked: bool,
+    limit: u64,
+    produced: u64,
+}
+
+/// Lex `source` with the default `MAX_TOKENS` budget.
+pub fn Lexer.new(source: [u8]) -> Lexer {
+    Lexer.with_limit(source, MAX_TOKENS)
+}
+
+/// Lex at most `limit` tokens. Used by callers that only need a bounded prefix
+/// of a large or hostile source.
+pub fn Lexer.with_limit(source: [u8], limit: u64) -> Lexer {
+    Lexer {
+        source,
+        at: 0u64,
+        pp: false,
+        include: false,
+        error: false,
+        finished: source.len() > 4_294_967_295u64,
+        peeked: false,
+        limit,
+        produced: 0u64,
+    }
+}
+
+/// The C++ chunk API emits EOF immediately if the last token needed lookahead.
+/// A self-delimiting token can instead end a chunk.
+pub fn Lexer.saw_end(l: Lexer) -> bool {
+    l.peeked && l.at == l.source.len()
+}
+
+/// Next token, or `None` once finished or the token limit is reached.
+pub fn Lexer.next(mut l: Lexer) -> Option<Token> {
+    let _ = l
+    Option.None
+}

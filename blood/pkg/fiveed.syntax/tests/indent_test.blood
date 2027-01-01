@@ -1,0 +1,6 @@
+namespace fiveed.syntax.indent
+
+test "indent_columns returns bounded columns" {
+    let cols: Vec<u64> = indent_columns(b"", [], 4u64, 4u64)
+    assert cols.len() <= 65_536u64
+}
