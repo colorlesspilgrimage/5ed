@@ -1,16 +1,248 @@
 //! Canonical `project.5ed` reprinting (`config.5ed` round-trip).
 //!
-//! M5.0 contract: signature frozen for M5.3; `print` is a compiling stub
-//! until M5.3 ports the Rust re-emitter.
+//! M5.3 port of `crates/fiveed-project/src/reprint.rs`.
 //!
 //! Kernel: fiveed.project.reprint
 //! Reference: crates/fiveed-project/src/reprint.rs
 //! Test: blood/pkg/fiveed.project/tests/reprint_test.blood
 namespace fiveed.project.reprint
 
+/// The newest project-file version this editor writes.
+const VERSION: u32 = 2u32
+const OS: str = "linux"
+
+priv fn utf8_len(b: u8) -> u64 {
+    if b < 128u8 {
+        1u64
+    } else if b < 224u8 {
+        2u64
+    } else if b < 240u8 {
+        3u64
+    } else {
+        4u64
+    }
+}
+
+/// Escape the characters the reference parser understands. Anything else,
+/// including a carriage return, is written as is.
+priv fn escape(text: str) -> str {
+    let out: str = ""
+    let i: u64 = 0u64
+    while i < text.len() {
+        let c = text.byte(i)
+        if c == 92u8 {
+            out.push("\\\\")
+            i += 1u64
+        } else if c == 34u8 {
+            out.push("\\\"")
+            i += 1u64
+        } else if c == 10u8 {
+            out.push("\\n")
+            i += 1u64
+        } else if c == 9u8 {
+            out.push("\\t")
+            i += 1u64
+        } else if c == 0u8 {
+            out.push("\\0")
+            i += 1u64
+        } else {
+            let n = utf8_len(c)
+            let chunk: view str = text[i..i + n]
+            out.push(chunk)
+            i += n
+        }
+    }
+    out
+}
+
+/// The reference reads any value as a string. Booleans and integers keep
+/// their spelling. References were resolved while parsing.
+priv fn text(value: Option<fiveed.config.parse.Value>) -> str {
+    match value {
+        .Some(v) => match v {
+            .String(s) => s.clone(),
+            .Bool(b) => bool_text(b),
+            .Int(n) => "${n}",
+            _ => "".clone(),
+        },
+        .None => "".clone(),
+    }
+}
+
+priv fn bool_text(b: bool) -> str {
+    if b {
+        "true".clone()
+    } else {
+        "false".clone()
+    }
+}
+
+priv fn flag(value: fiveed.config.parse.Value, key: str) -> bool {
+    match value.field(key) {
+        .Some(f) => match f {
+            .Bool(b) => b,
+            .String(s) => s == "true",
+            .Int(n) => n != 0u32,
+            _ => false,
+        },
+        .None => false,
+    }
+}
+
+priv fn keyed(
+    value: Option<fiveed.config.parse.Value>,
+) -> Vec<(str, fiveed.config.parse.Value)> {
+    let out: Vec<(str, fiveed.config.parse.Value)> = Vec.new()
+    match value {
+        .Some(v) => {
+            for (k, item) in v.members() {
+                match k {
+                    .Some(name) => {
+                        if name.len() > 0u64 {
+                            out.push((name.clone(), item.clone()))
+                        }
+                    }
+                    .None => (),
+                }
+            }
+        }
+        .None => (),
+    }
+    out
+}
+
+priv fn strings(mut out: str, name: str, value: fiveed.config.parse.Value) {
+    out.push("${name} = {\n")
+    for (_, item) in value.members() {
+        let item_text: str = text(Option.Some(item.clone()))
+        if item_text.len() > 0u64 {
+            out.push("\"")
+            out.push(escape(item_text))
+            out.push("\",\n")
+        }
+    }
+    out.push("};\n")
+}
+
+priv fn pairs(mut out: str, value: fiveed.config.parse.Value) {
+    for (key, name) in keyed(Option.Some(value.clone())) {
+        out.push(".${key} = \"")
+        out.push(escape(text(Option.Some(name.clone()))))
+        out.push("\",\n")
+    }
+}
+
+/// Resolve and clone `key` out of `config` (Reference `config.get`).
+priv fn get_owned(
+    config: fiveed.config.parse.Config,
+    key: str,
+) -> Option<fiveed.config.parse.Value> {
+    match config.get(key) {
+        .Some(v) => Option.Some(v.to_owned()),
+        .None => Option.None,
+    }
+}
+
 /// Re-emit `config` as canonical `project.5ed` (newest version, Linux entries
 /// only, comments and unknown keys dropped). Reference: `reprint::print`.
 pub fn print(config: fiveed.config.parse.Config) -> str {
-    let _ = config
-    "".clone()
+    let out: str = ""
+    let raw_version: u32 = match config.version {
+        .Some(n) => n,
+        .None => 0u32,
+    }
+    let version: u32 = if raw_version > VERSION {
+        raw_version
+    } else {
+        VERSION
+    }
+    out.push("version(${version});\n")
+    let name: str = text(get_owned(config, "project_name"))
+    if name.len() > 0u64 {
+        out.push("project_name = \"")
+        out.push(escape(name))
+        out.push("\";\n")
+    }
+    out.push("\n")
+    for key in ["patterns", "blacklist_patterns"] {
+        match get_owned(config, key) {
+            .Some(value) => strings(mut out, key, value),
+            .None => (),
+        }
+    }
+    out.push("\n")
+
+    match get_owned(config, "load_paths") {
+        .Some(paths) => {
+            out.push("load_paths = {\n")
+            match paths.field(OS) {
+                .Some(entries) => {
+                    out.push(".${OS} = {\n")
+                    for (_, entry) in entries.members() {
+                        out.push("{ .path = \"")
+                        out.push(escape(text(entry.field("path"))))
+                        out.push("\", .recursive = ")
+                        out.push(bool_text(flag(entry, "recursive")))
+                        out.push(", .relative = ")
+                        out.push(bool_text(flag(entry, "relative")))
+                        out.push(", },\n")
+                    }
+                    out.push("},\n")
+                }
+                .None => (),
+            }
+            out.push("};\n\n")
+        }
+        .None => (),
+    }
+
+    match get_owned(config, "commands") {
+        .Some(commands) => {
+            out.push("commands = {\n")
+            for (name, command) in keyed(Option.Some(commands)) {
+                out.push(".${name} = {\n")
+                match command.field(OS) {
+                    .Some(script) => {
+                        out.push(".${OS} = \"")
+                        out.push(escape(text(Option.Some(script))))
+                        out.push("\",\n")
+                    }
+                    .None => (),
+                }
+                out.push(".out = \"")
+                out.push(escape(text(command.field("out"))))
+                out.push("\",\n")
+                for key in ["footer_panel", "save_dirty_files", "cursor_at_end"] {
+                    out.push(".${key} = ")
+                    out.push(bool_text(flag(command, key)))
+                    out.push(",\n")
+                }
+                out.push("},\n")
+            }
+            out.push("};\n\n")
+        }
+        .None => (),
+    }
+
+    match get_owned(config, "fkey_command") {
+        .Some(keys) => {
+            out.push("fkey_command = {\n")
+            pairs(mut out, keys)
+            out.push("};\n\n")
+        }
+        .None => (),
+    }
+    match get_owned(config, "fkey_command_override") {
+        .Some(users) => {
+            out.push("fkey_command_override = {\n")
+            for (user, keys) in keyed(Option.Some(users)) {
+                out.push(".${user} = {\n")
+                pairs(mut out, keys)
+                out.push("},\n")
+            }
+            out.push("};\n\n")
+        }
+        .None => (),
+    }
+    out
 }

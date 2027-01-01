@@ -1,7 +1,224 @@
 namespace fiveed.project.reprint
 
-test "reprint print is callable on a parsed config" {
-    let config = fiveed.config.parse.Config.parse("version(2);")?
+// ---------------------------------------------------------------------------
+// Helpers (fuzz.rs Rng and TOKENS).
+// ---------------------------------------------------------------------------
+
+priv struct Rng {
+    state: u64,
+}
+
+priv fn Rng.new(state: u64) -> Rng {
+    Rng { state: state }
+}
+
+priv fn Rng.next(mut r: Rng) -> u32 {
+    let x = r.state
+    x ^= x << 13
+    x ^= x >> 7
+    x ^= x << 17
+    r.state = x
+    (x >> 16).to_u32()
+}
+
+priv fn Rng.below(mut r: Rng, n: u64) -> u64 {
+    let lim = if n == 0u64 { 1u64 } else { n }
+    r.next().to_u64() % lim
+}
+
+priv fn token_at(i: u64) -> str {
+    match i {
+        0u64 => "version",
+        1u64 => "(",
+        2u64 => "2",
+        3u64 => ")",
+        4u64 => ";",
+        5u64 => "project_name",
+        6u64 => "=",
+        7u64 => "\"",
+        8u64 => "x",
+        9u64 => "\"",
+        10u64 => "{",
+        11u64 => "}",
+        12u64 => "[",
+        13u64 => "]",
+        14u64 => ".",
+        15u64 => "load_paths",
+        16u64 => "linux",
+        17u64 => "path",
+        18u64 => "relative",
+        19u64 => "true",
+        20u64 => "false",
+        21u64 => "recursive",
+        22u64 => "patterns",
+        23u64 => "blacklist_patterns",
+        24u64 => "*",
+        25u64 => "/*",
+        26u64 => "commands",
+        27u64 => "out",
+        28u64 => "save_dirty_files",
+        29u64 => "footer_panel",
+        30u64 => "cursor_at_end",
+        31u64 => "fkey_command",
+        32u64 => "user_name",
+        33u64 => "\\0",
+        34u64 => "\\n",
+        35u64 => "a",
+        36u64 => " ",
+        37u64 => "0x",
+        38u64 => "-1",
+        39u64 => "99999999999999999999",
+        40u64 => "//c\n",
+        41u64 => "é",
+        _ => "\u{1b}",
+    }
+}
+
+priv fn some_u32(o: Option<u32>, want: u32) -> bool {
+    match o {
+        .Some(v) => v == want,
+        .None => false,
+    }
+}
+
+priv fn some_str(o: Option<view str>, want: str) -> bool {
+    match o {
+        .Some(v) => v == want,
+        .None => false,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Inline reprint.rs test: rewrites_the_shipped_layout.
+// ---------------------------------------------------------------------------
+
+test "reprint rewrites the shipped layout" {
+    let src = r#"version(2);
+// dropped
+project_name = "a \"q\" \\ b";
+extra = 1;
+patterns = { "*.rs", "", "tab\there" };
+paths = { .linux = { { .path = "src", .relative = true } }, .windows = { { .path = "c:" } } };
+load_paths = paths;
+commands = {
+ .build = { .linux = "make\n-j", .out = "*compilation*", .footer_panel = true, .windows = "x" },
+ .win = { .windows = "dir" },
+};
+fkey_command = { .F1 = "build" };
+fkey_command_override = { .sam = { .F2 = "win" } };
+"#
+    let expected = r#"version(2);
+project_name = "a \"q\" \\ b";
+
+patterns = {
+"*.rs",
+"tab\there",
+};
+
+load_paths = {
+.linux = {
+{ .path = "src", .recursive = false, .relative = true, },
+},
+};
+
+commands = {
+.build = {
+.linux = "make\n-j",
+.out = "*compilation*",
+.footer_panel = true,
+.save_dirty_files = false,
+.cursor_at_end = false,
+},
+.win = {
+.out = "",
+.footer_panel = false,
+.save_dirty_files = false,
+.cursor_at_end = false,
+},
+};
+
+fkey_command = {
+.F1 = "build",
+};
+
+fkey_command_override = {
+.sam = {
+.F2 = "win",
+},
+};
+
+"#
+    let config = fiveed.config.parse.Config.parse(src)?
     let text: str = print(config)
-    assert text.len() >= 0u64
+    assert text == expected
+    // The output parses to the same project and is a fixed point.
+    let again = fiveed.config.parse.Config.parse(text)?
+    assert some_u32(again.version, 2u32)
+    assert some_str(again.string("project_name"), "a \"q\" \\ b")
+    assert some_str(config.string("project_name"), "a \"q\" \\ b")
+    let text2: str = print(again)
+    assert text2 == text
+}
+
+// ---------------------------------------------------------------------------
+// Inline reprint.rs test: minimal_project_and_control_characters.
+// ---------------------------------------------------------------------------
+
+test "reprint minimal project and control characters" {
+    let config = fiveed.config.parse.Config.parse("version(2);")?
+    assert print(config) == "version(2);\n\n\n"
+    assert escape("a\0b\r") == "a\\0b\r"
+}
+
+// ---------------------------------------------------------------------------
+// Round-trip of the hostile project fixture (fuzz.rs fixture, pure parse/print).
+// ---------------------------------------------------------------------------
+
+test "reprint round-trips the hostile fixture name" {
+    let text = r#"version(2);
+        project_name = "hostile\0name";
+        load_paths = {.linux = {{.path = "src", .relative = true, .recursive = true}}};
+        patterns = {"*.cpp", "*.h"};
+        blacklist_patterns = {"*.tmp"};
+        commands = {.build = {.linux = "echo ok", .out = "*out*"}};
+    "#
+    let config = fiveed.config.parse.Config.parse(text)?
+    let out: str = print(config)
+    let again = fiveed.config.parse.Config.parse(out)?
+    assert some_str(again.string("project_name"), "hostile\0name")
+    assert print(again) == out
+}
+
+// ---------------------------------------------------------------------------
+// fuzz.rs: seeded_project_files_never_panic, kept to pure parse/print with
+// inline fixture text (seeds reduced from 40 to 8, tokens from 40/60 to 20).
+// ---------------------------------------------------------------------------
+
+test "seeded project files parse and reprint without panics" {
+    for seed in 1..=8u64 {
+        let rng = Rng.new(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15))
+        let body: str = if seed % 2u64 == 0u64 {
+            let text: str = "version(2);"
+            for _tok in 0..20u64 {
+                text.push(token_at(rng.below(43u64)))
+            }
+            text
+        } else {
+            let text: str = ""
+            for _tok in 0..30u64 {
+                text.push(token_at(rng.below(43u64)))
+            }
+            text
+        }
+        match (try fiveed.config.parse.Config.parse(body)) {
+            .Ok(config) => {
+                let text: str = print(config)
+                // The reprint path re-parses and re-serializes the same source.
+                let again = fiveed.config.parse.Config.parse(text)?
+                let text2: str = print(again)
+                assert text2 == text
+            }
+            .Err(_) => (),
+        }
+    }
 }
