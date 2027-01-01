@@ -134,3 +134,529 @@ test "ignore_file refuses tracked files, newline paths and symbolic links" {
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// The rest of crates/fiveed-git/tests/ops.rs: these run real git commands
+// through `fiveed.git.repo.refresh_graph` / `Snapshot.execute` and the
+// `fiveed.git.process.Runner`. Both are M4.1 stubs on this branch, so
+// `repo_ready()` skips them until the sibling branches are merged and it is
+// flipped to `true`. They compile and type-check now.
+// ---------------------------------------------------------------------------
+
+/// Flip to `true` once fiveed.git.repo and fiveed.git.process are real.
+priv fn repo_ready() -> bool {
+    false
+}
+
+priv fn skip_repo() needs { std.test.Asserts } {
+    std.test.skip("fiveed.git.repo / fiveed.git.process are M4.1 stubs on this branch")
+}
+
+priv fn exit_ok(out: std.sys.Output) -> bool {
+    match out.status {
+        .Code { code } => code == 0u8,
+        _ => false,
+    }
+}
+
+priv fn git_out(
+    root: str,
+    args: [str],
+) -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd: std.sys.Command = std.sys.command("git")
+    std.sys.arg(mut cmd, "-C")
+    std.sys.arg(mut cmd, root)
+    for a in args {
+        std.sys.arg(mut cmd, a.clone())
+    }
+    std.sys.Process.run_status(cmd)?
+}
+
+/// A Git command expected to succeed; its standard output.
+priv fn git(root: str, args: [str]) -> str needs { std.sys.Process } fails { std.sys.IoError } {
+    let out: std.sys.Output = git_out(root, args)?
+    match out.status {
+        .Code { code } => assert code == 0u8,
+        _ => assert false,
+    }
+    out.stdout
+}
+
+/// A Git command expected to stop on a conflict.
+priv fn conflict(
+    root: str,
+    args: [str],
+) needs { std.sys.Process } fails { std.sys.IoError } {
+    let out: std.sys.Output = git_out(root, args)?
+    match out.status {
+        .Code { code } => assert code != 0u8,
+        _ => (),
+    }
+}
+
+priv fn configure(root: str) needs { std.sys.Process } fails { std.sys.IoError } {
+    let _ = git(root.clone(), ["config", "user.name", "Tests"])?
+    let _ = git(root.clone(), ["config", "user.email", "tests@example.invalid"])?
+    let _ = git(root.clone(), ["config", "commit.gpgsign", "false"])?
+    let _ = git(root.clone(), ["config", "core.hooksPath", "/dev/null"])?
+    let _ = git(root.clone(), ["config", "protocol.file.allow", "always"])?
+}
+
+/// `git init -b main` in an existing directory, with the test identity.
+priv fn init_repo(
+    root: str,
+) needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError } {
+    let _ = git(root.clone(), ["init", "-q", "-b", "main"])?
+    configure(root)?
+}
+
+priv fn commit(
+    root: str,
+    name: str,
+    text: str,
+    message: str,
+) needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write("${root}/${name}", std.bytes.of_str(text))?
+    let _ = git(root.clone(), ["add", "--", name.clone()])?
+    let _ = git(root.clone(), ["commit", "-q", "-m", message.clone()])?
+}
+
+/// main and topic both change `f`; HEAD is main.
+priv fn diverged(
+    root: str,
+) needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError } {
+    init_repo(root.clone())?
+    commit(root.clone(), "f", "base\n", "base")?
+    let _ = git(root.clone(), ["switch", "-q", "-c", "topic"])?
+    commit(root.clone(), "f", "topic\n", "topic")?
+    commit(root.clone(), "g", "second\n", "topic 2")?
+    let _ = git(root.clone(), ["switch", "-q", "main"])?
+    commit(root.clone(), "f", "main\n", "main")?
+}
+
+priv fn deadline() -> u64 needs { std.sys.Clock } {
+    std.sys.Clock.now() + 30_000_000_000u64
+}
+
+/// Poll a task until it finishes, like `common::wait` in the Rust tests.
+priv fn wait_task<T: ?Discard + std.Portable>(
+    move task: fiveed.git.repo.Task<T>,
+    limit: u64,
+) -> Result<T, fiveed.git.process.GitError> needs { std.sys.Clock } {
+    match fiveed.git.repo.Task.poll(mut task) {
+        .Some(result) => {
+            fiveed.git.repo.Task.close(move task)
+            result
+        },
+        .None => if std.sys.Clock.now() >= limit {
+            fiveed.git.repo.Task.close(move task)
+            Result.Err(fiveed.git.process.GitError.TimedOut)
+        } else {
+            std.time.sleep(std.time.Duration { ns: 5_000_000i64 })
+            wait_task(move task, limit)
+        },
+    }
+}
+
+priv fn state_of(
+    root: str,
+) -> fiveed.git.model.Snapshot needs {
+    std.tasks.Tasks, std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
+} fails { fiveed.git.process.GitError } {
+    let task: fiveed.git.repo.Task<fiveed.git.model.Snapshot> =
+        fiveed.git.repo.refresh_graph(root.clone(), 100u64, false)
+    wait_task(move task, deadline())?
+}
+
+priv fn op_now(
+    root: str,
+) -> Option<Op> needs {
+    std.tasks.Tasks, std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
+} fails { fiveed.git.process.GitError } {
+    state_of(root)?.in_progress
+}
+
+/// The `Change` of one path in the Files list.
+priv fn file_of(s: fiveed.git.model.Snapshot, name: str) -> fiveed.git.model.Change {
+    let rows: [fiveed.git.model.Row] =
+        fiveed.git.model.Lists.get(s.lists, fiveed.git.model.ListKind.Files)
+    for r in rows {
+        match r.item {
+            .File { change } => if change.path == name { return change.clone() },
+            _ => (),
+        }
+    }
+    assert false
+}
+
+priv fn file_names(s: fiveed.git.model.Snapshot) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    let rows: [fiveed.git.model.Row] =
+        fiveed.git.model.Lists.get(s.lists, fiveed.git.model.ListKind.Files)
+    for r in rows {
+        match r.item {
+            .File { change } => out.push(change.path.clone()),
+            _ => (),
+        }
+    }
+    out
+}
+
+/// Wait for the first write command a task reports running.
+priv fn wait_running(
+    task: fiveed.git.repo.Task<str>,
+) -> fiveed.git.process.Running needs { std.sys.Clock } {
+    let start: u64 = std.sys.Clock.now()
+    loop {
+        match fiveed.git.repo.Task.running(task) {
+            .Some(running) => return running,
+            .None => (),
+        }
+        assert std.sys.Clock.now() - start < 10_000_000_000u64
+        std.time.sleep(std.time.Duration { ns: 5_000_000i64 })
+    }
+}
+
+test "merge conflict resolve and continue without an editor" {
+    provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
+        if !repo_ready() {
+            skip_repo()
+        }
+        let td = std.test.TempDir.with_prefix("fiveed-git-ops")?
+        defer std.test.TempDir.close_quiet(move td)
+        let root: str = std.path.resolve(std.test.TempDir.path(td))?
+        diverged(root.clone())?
+        assert op_now(root.clone())? is .None
+        conflict(root.clone(), ["merge", "topic"])?
+        let s: fiveed.git.model.Snapshot = state_of(root.clone())?
+        match s.in_progress {
+            .Some(op) => assert op == Op.Merge,
+            .None => assert false,
+        }
+        let status_rows: [fiveed.git.model.Row] =
+            fiveed.git.model.Lists.get(s.lists, fiveed.git.model.ListKind.Status)
+        assert status_rows.len() > 0u64
+        assert status_rows[0u64].label.starts_with("IN PROGRESS: merge")
+        assert status_rows[0u64].item == (fiveed.git.model.Item.Operation { op: Op.Merge })
+        let f: fiveed.git.model.Change = file_of(s.clone(), "f")
+        assert f.conflicted()
+        // Skip does not exist for a merge.
+        let skip_task: fiveed.git.repo.Task<str> =
+            fiveed.git.repo.Snapshot.execute(s, fiveed.git.model.Action.Op { action: OpAction.Skip })
+        match wait_task(move skip_task, deadline()) {
+            .Ok(_) => assert false,
+            .Err(e) => assert "${e}".contains("cannot be skipped"),
+        }
+        std.sys.Fs.write("${root}/f", b"both\n")?
+        let toggle_task: fiveed.git.repo.Task<str> =
+            fiveed.git.repo.Snapshot.execute(s, fiveed.git.model.Action.Toggle { change: f.clone() })
+        let _ = wait_task(move toggle_task, deadline())?
+        let s2: fiveed.git.model.Snapshot = state_of(root.clone())?
+        assert !file_of(s2.clone(), "f").conflicted()
+        let start: u64 = std.sys.Clock.now()
+        let continue_task: fiveed.git.repo.Task<str> =
+            fiveed.git.repo.Snapshot.execute(s2, fiveed.git.model.Action.Op { action: OpAction.Continue })
+        let _ = wait_task(move continue_task, deadline())?
+        assert std.sys.Clock.now() - start < 10_000_000_000u64
+        assert op_now(root.clone())? is .None
+        assert git(root.clone(), ["rev-list", "--count", "--merges", "HEAD"])?.trim() == "1"
+        let s3: fiveed.git.model.Snapshot = state_of(root.clone())?
+        let abort_task: fiveed.git.repo.Task<str> =
+            fiveed.git.repo.Snapshot.execute(s3, fiveed.git.model.Action.Op { action: OpAction.Abort })
+        match wait_task(move abort_task, deadline()) {
+            .Ok(_) => assert false,
+            .Err(e) => assert "${e}".contains("No merge"),
+        }
+    }
+}
+
+test "abort a merge" {
+    provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
+        if !repo_ready() {
+            skip_repo()
+        }
+        let td = std.test.TempDir.with_prefix("fiveed-git-ops")?
+        defer std.test.TempDir.close_quiet(move td)
+        let root: str = std.path.resolve(std.test.TempDir.path(td))?
+        diverged(root.clone())?
+        conflict(root.clone(), ["merge", "topic"])?
+        let s: fiveed.git.model.Snapshot = state_of(root.clone())?
+        let abort_task: fiveed.git.repo.Task<str> =
+            fiveed.git.repo.Snapshot.execute(s, fiveed.git.model.Action.Op { action: OpAction.Abort })
+        let _ = wait_task(move abort_task, deadline())?
+        assert op_now(root.clone())? is .None
+        assert std.sys.Fs.read_text("${root}/f")? == "main\n"
+    }
+}
+
+test "rebase cherry pick and revert are detected" {
+    provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
+        if !repo_ready() {
+            skip_repo()
+        }
+        let td = std.test.TempDir.with_prefix("fiveed-git-ops")?
+        defer std.test.TempDir.close_quiet(move td)
+        let root: str = std.path.resolve(std.test.TempDir.path(td))?
+        diverged(root.clone())?
+        let main: str = git(root.clone(), ["rev-parse", "main"])?.trim()
+        conflict(root.clone(), ["rebase", "topic"])?
+        match op_now(root.clone())? {
+            .Some(op) => assert op == Op.Rebase,
+            .None => assert false,
+        }
+        // Skip drops main's commit; the rebase then ends.
+        let s: fiveed.git.model.Snapshot = state_of(root.clone())?
+        let skip_task: fiveed.git.repo.Task<str> =
+            fiveed.git.repo.Snapshot.execute(s, fiveed.git.model.Action.Op { action: OpAction.Skip })
+        let _ = wait_task(move skip_task, deadline())?
+        assert op_now(root.clone())? is .None
+        let _ = git(root.clone(), ["reset", "-q", "--hard", main])?
+        let topic: str = git(root.clone(), ["rev-parse", "topic~1"])?.trim()
+        conflict(root.clone(), ["cherry-pick", topic])?
+        match op_now(root.clone())? {
+            .Some(op) => assert op == Op.CherryPick,
+            .None => assert false,
+        }
+        let s2: fiveed.git.model.Snapshot = state_of(root.clone())?
+        let abort_task: fiveed.git.repo.Task<str> =
+            fiveed.git.repo.Snapshot.execute(s2, fiveed.git.model.Action.Op { action: OpAction.Abort })
+        let _ = wait_task(move abort_task, deadline())?
+        assert op_now(root.clone())? is .None
+
+        commit(root.clone(), "f", "later\n", "later")?
+        conflict(root.clone(), ["revert", "--no-edit", "HEAD~1"])?
+        match op_now(root.clone())? {
+            .Some(op) => assert op == Op.Revert,
+            .None => assert false,
+        }
+        assert !Op.Revert.skips() && !Op.Merge.skips()
+        let s3: fiveed.git.model.Snapshot = state_of(root.clone())?
+        let abort2: fiveed.git.repo.Task<str> =
+            fiveed.git.repo.Snapshot.execute(s3, fiveed.git.model.Action.Op { action: OpAction.Abort })
+        let _ = wait_task(move abort2, deadline())?
+        assert op_now(root.clone())? is .None
+    }
+}
+
+test "operation in a linked worktree" {
+    provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
+        if !repo_ready() {
+            skip_repo()
+        }
+        let td = std.test.TempDir.with_prefix("fiveed-git-ops")?
+        defer std.test.TempDir.close_quiet(move td)
+        let root: str = std.path.resolve(std.test.TempDir.path(td))?
+        diverged(root.clone())?
+        let tree: str = "${root}/../fiveed-git-ops-tree-${std.sys.Clock.now()}"
+        let _ = git(root.clone(), ["worktree", "add", "-q", "-b", "side", tree.clone(), "main"])?
+        conflict(tree.clone(), ["merge", "topic"])?
+        match op_now(tree.clone())? {
+            .Some(op) => assert op == Op.Merge,
+            .None => assert false,
+        }
+        // The main worktree has nothing in progress.
+        assert op_now(root.clone())? is .None
+        let s: fiveed.git.model.Snapshot = state_of(tree.clone())?
+        let abort_task: fiveed.git.repo.Task<str> =
+            fiveed.git.repo.Snapshot.execute(s, fiveed.git.model.Action.Op { action: OpAction.Abort })
+        let _ = wait_task(move abort_task, deadline())?
+        assert op_now(tree.clone())? is .None
+    }
+}
+
+test "discard changes and new files" {
+    provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
+        if !repo_ready() {
+            skip_repo()
+        }
+        let td = std.test.TempDir.with_prefix("fiveed-git-ops")?
+        defer std.test.TempDir.close_quiet(move td)
+        let root: str = std.path.resolve(std.test.TempDir.path(td))?
+        init_repo(root.clone())?
+        for name in ["-f", "tracked", ":(glob)*"] {
+            commit(root.clone(), name.clone(), "base\n", name.clone())?
+        }
+        for name in ["-f", "tracked"] {
+            std.sys.Fs.write("${root}/${name}", b"changed\n")?
+        }
+        let _ = git(root.clone(), ["add", "--", "tracked"])?
+        std.sys.Fs.write("${root}/--force", b"new\n")?
+        std.sys.Fs.write("${root}/added", b"new\n")?
+        let _ = git(root.clone(), ["add", "--", "added"])?
+        std.sys.Fs.write("${root}/keep", b"new\n")?
+        let s: fiveed.git.model.Snapshot = state_of(root.clone())?
+        for name in ["-f", "tracked", "--force", "added"] {
+            let change: fiveed.git.model.Change = file_of(s.clone(), name.clone())
+            let task: fiveed.git.repo.Task<str> = fiveed.git.repo.Snapshot.execute(s, 
+                fiveed.git.model.Action.Op { action: OpAction.Discard { change: change.clone() } },
+            )
+            let _ = wait_task(move task, deadline())?
+        }
+        assert std.sys.Fs.read_text("${root}/-f")? == "base\n"
+        assert std.sys.Fs.read_text("${root}/tracked")? == "base\n"
+        assert std.sys.Fs.read_text("${root}/:(glob)*")? == "base\n"
+        assert !std.sys.Fs.exists("${root}/--force")?
+        assert !std.sys.Fs.exists("${root}/added")?
+        let s2: fiveed.git.model.Snapshot = state_of(root.clone())?
+        assert file_names(s2.clone()).len() == 1u64
+        let _ = file_of(s2.clone(), "keep")
+    }
+}
+
+test "discard a conflicted file and a rename" {
+    provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
+        if !repo_ready() {
+            skip_repo()
+        }
+        let td = std.test.TempDir.with_prefix("fiveed-git-ops")?
+        defer std.test.TempDir.close_quiet(move td)
+        let root: str = std.path.resolve(std.test.TempDir.path(td))?
+        diverged(root.clone())?
+        conflict(root.clone(), ["merge", "topic"])?
+        let s: fiveed.git.model.Snapshot = state_of(root.clone())?
+        let f: fiveed.git.model.Change = file_of(s.clone(), "f")
+        let task: fiveed.git.repo.Task<str> = fiveed.git.repo.Snapshot.execute(s, 
+            fiveed.git.model.Action.Op { action: OpAction.Discard { change: f.clone() } },
+        )
+        let _ = wait_task(move task, deadline())?
+        assert std.sys.Fs.read_text("${root}/f")? == "main\n"
+        let _ = git(root.clone(), ["merge", "--abort"])?
+        let _ = git(root.clone(), ["mv", "f", "moved"])?
+        let s2: fiveed.git.model.Snapshot = state_of(root.clone())?
+        let moved: fiveed.git.model.Change = file_of(s2.clone(), "moved")
+        let task2: fiveed.git.repo.Task<str> = fiveed.git.repo.Snapshot.execute(s2, 
+            fiveed.git.model.Action.Op { action: OpAction.Discard { change: moved.clone() } },
+        )
+        let _ = wait_task(move task2, deadline())?
+        assert !std.sys.Fs.exists("${root}/moved")?
+        assert std.sys.Fs.read_text("${root}/f")? == "main\n"
+        assert fiveed.git.model.Lists.is_empty(
+            state_of(root.clone())?.lists,
+            fiveed.git.model.ListKind.Files,
+        )
+    }
+}
+
+test "ignore escapes globs and refuses unsafe cases" {
+    provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
+        if !repo_ready() {
+            skip_repo()
+        }
+        assert ignore_line("a*b?[c]#!\\ x ") == "/a\\*b\\?\\[c]\\#\\!\\\\ x\\ \n"
+        let td = std.test.TempDir.with_prefix("fiveed-git-ops")?
+        defer std.test.TempDir.close_quiet(move td)
+        let root: str = std.path.resolve(std.test.TempDir.path(td))?
+        init_repo(root.clone())?
+        commit(root.clone(), "tracked", "t\n", "t")?
+        std.sys.Fs.write("${root}/.gitignore", b"build")?
+        let _ = git(root.clone(), ["add", ".gitignore"])?
+        let _ = git(root.clone(), ["commit", "-q", "-m", "ignore"])?
+        std.sys.Fs.create_dir("${root}/sub")?
+        for name in ["*", "!x", "#y", "trail ", "sub/[ab]", "a", "sub/a"] {
+            std.sys.Fs.write("${root}/${name}", b"x")?
+        }
+        for name in ["*", "!x", "#y", "trail ", "sub/[ab]"] {
+            let s: fiveed.git.model.Snapshot = state_of(root.clone())?
+            let change: fiveed.git.model.Change = file_of(s.clone(), name.clone())
+            let task: fiveed.git.repo.Task<str> = fiveed.git.repo.Snapshot.execute(s, 
+                fiveed.git.model.Action.Op { action: OpAction.Ignore { change: change.clone() } },
+            )
+            let _ = wait_task(move task, deadline())?
+        }
+        let gitignore: str = std.sys.Fs.read_text("${root}/.gitignore")?
+        assert gitignore.starts_with("build\n/\\*\n")
+        // Only the files that were ignored went away; `*` did not hide others.
+        let s: fiveed.git.model.Snapshot = state_of(root.clone())?
+        assert std.text.join(file_names(s.clone()), ",") == ".gitignore,a,sub/a"
+        let tracked: fiveed.git.model.Change = fiveed.git.model.Change {
+            status: fiveed.git.model.Status.from_porcelain(32u8, 77u8),
+            path: "tracked".clone(),
+            original: Option.None,
+        }
+        let tracked_task: fiveed.git.repo.Task<str> = fiveed.git.repo.Snapshot.execute(s, 
+            fiveed.git.model.Action.Op { action: OpAction.Ignore { change: tracked.clone() } },
+        )
+        match wait_task(move tracked_task, deadline()) {
+            .Ok(_) => assert false,
+            .Err(_) => (),
+        }
+        let newline: fiveed.git.model.Change = fiveed.git.model.Change {
+            status: fiveed.git.model.Status.Untracked,
+            path: "a\nb".clone(),
+            original: Option.None,
+        }
+        let newline_task: fiveed.git.repo.Task<str> = fiveed.git.repo.Snapshot.execute(s, 
+            fiveed.git.model.Action.Op { action: OpAction.Ignore { change: newline.clone() } },
+        )
+        match wait_task(move newline_task, deadline()) {
+            .Ok(_) => assert false,
+            .Err(_) => (),
+        }
+        // A symbolic link is never followed.
+        std.sys.Fs.remove("${root}/.gitignore")?
+        std.sys.Fs.symlink("${root}/a", "${root}/.gitignore")?
+        let s2: fiveed.git.model.Snapshot = state_of(root.clone())?
+        let sub_a: fiveed.git.model.Change = file_of(s2.clone(), "sub/a")
+        let link_task: fiveed.git.repo.Task<str> = fiveed.git.repo.Snapshot.execute(s2, 
+            fiveed.git.model.Action.Op { action: OpAction.Ignore { change: sub_a.clone() } },
+        )
+        match wait_task(move link_task, deadline()) {
+            .Ok(_) => assert false,
+            .Err(e) => assert "${e}".contains("regular file"),
+        }
+        assert std.sys.Fs.read_text("${root}/a")? == "x"
+    }
+}
+
+test "cancel a hanging fetch" {
+    provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
+        if !repo_ready() {
+            skip_repo()
+        }
+        let td = std.test.TempDir.with_prefix("fiveed-git-ops")?
+        defer std.test.TempDir.close_quiet(move td)
+        let root: str = std.path.resolve(std.test.TempDir.path(td))?
+        init_repo(root.clone())?
+        commit(root.clone(), "f", "x\n", "x")?
+        let _ = git(root.clone(), ["config", "protocol.ext.allow", "always"])?
+        let _ = git(root.clone(), ["remote", "add", "origin", "ext::sleep 60"])?
+        let s: fiveed.git.model.Snapshot = state_of(root.clone())?
+        let task: fiveed.git.repo.Task<str> =
+            fiveed.git.repo.Snapshot.execute(s, fiveed.git.model.Action.Refs { action: fiveed.git.refs.RefAction.Fetch })
+        let start: u64 = std.sys.Clock.now()
+        let running: fiveed.git.process.Running = wait_running(task)
+        assert running.command == "git fetch"
+        assert running.cancellable
+        std.time.sleep(std.time.Duration { ns: 200_000_000i64 })
+        assert fiveed.git.repo.Task.cancel(mut task)
+        match wait_task(move task, deadline()) {
+            .Ok(_) => assert false,
+            .Err(e) => assert "${e}" == "Cancelled",
+        }
+        assert std.sys.Clock.now() - start < 10_000_000_000u64
+        // The repository is usable: no lock was left behind.
+        commit(root.clone(), "f", "y\n", "y")?
+    }
+}
+
+test "local writes are not cancelled" {
+    provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
+        if !repo_ready() {
+            skip_repo()
+        }
+        let td = std.test.TempDir.with_prefix("fiveed-git-ops")?
+        defer std.test.TempDir.close_quiet(move td)
+        let root: str = std.path.resolve(std.test.TempDir.path(td))?
+        init_repo(root.clone())?
+        std.sys.Fs.write("${root}/f", b"x")?
+        let s: fiveed.git.model.Snapshot = state_of(root.clone())?
+        let task: fiveed.git.repo.Task<str> =
+            fiveed.git.repo.Snapshot.execute(s, fiveed.git.model.Action.All)
+        let running: fiveed.git.process.Running = wait_running(task)
+        assert !running.cancellable
+        assert !fiveed.git.repo.Task.cancel(mut task)
+        let _ = wait_task(move task, deadline())?
+        let s2: fiveed.git.model.Snapshot = state_of(root.clone())?
+        assert file_of(s2.clone(), "f").fully_staged()
+    }
+}

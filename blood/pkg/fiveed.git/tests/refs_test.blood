@@ -421,3 +421,632 @@ test "ref args refuse option like names and unsafe worktree paths" {
         .None => assert false,
     }
 }
+
+// ---------------------------------------------------------------------------
+// The rest of crates/fiveed-git/tests/refs.rs: these run real git commands
+// through `fiveed.git.repo.refresh_graph` / `Snapshot.execute` /
+// `Snapshot.preview` and the `fiveed.git.process.Runner`. Both are M4.1 stubs
+// on this branch, so `repo_ready()` skips them until the sibling branches are
+// merged and it is flipped to `true`. They compile and type-check now.
+// ---------------------------------------------------------------------------
+
+/// Flip to `true` once fiveed.git.repo and fiveed.git.process are real.
+priv fn repo_ready() -> bool {
+    false
+}
+
+priv fn skip_repo() needs { std.test.Asserts } {
+    std.test.skip("fiveed.git.repo / fiveed.git.process are M4.1 stubs on this branch")
+}
+
+priv fn git_out(
+    root: str,
+    args: [str],
+) -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd: std.sys.Command = std.sys.command("git")
+    std.sys.arg(mut cmd, "-C")
+    std.sys.arg(mut cmd, root)
+    for a in args {
+        std.sys.arg(mut cmd, a.clone())
+    }
+    std.sys.Process.run_status(cmd)?
+}
+
+priv fn git(root: str, args: [str]) -> str needs { std.sys.Process } fails { std.sys.IoError } {
+    let out: std.sys.Output = git_out(root, args)?
+    match out.status {
+        .Code { code } => assert code == 0u8,
+        _ => assert false,
+    }
+    out.stdout
+}
+
+/// A Git command that may fail; whether it succeeded.
+priv fn git_ok(root: str, args: [str]) -> bool needs { std.sys.Process } fails { std.sys.IoError } {
+    let out: std.sys.Output = git_out(root, args)?
+    match out.status {
+        .Code { code } => code == 0u8,
+        _ => false,
+    }
+}
+
+priv fn configure(root: str) needs { std.sys.Process } fails { std.sys.IoError } {
+    let _ = git(root.clone(), ["config", "user.name", "Tests"])?
+    let _ = git(root.clone(), ["config", "user.email", "tests@example.invalid"])?
+    let _ = git(root.clone(), ["config", "commit.gpgsign", "false"])?
+    let _ = git(root.clone(), ["config", "tag.gpgsign", "false"])?
+    let _ = git(root.clone(), ["config", "core.hooksPath", "/dev/null"])?
+    let _ = git(root.clone(), ["config", "protocol.file.allow", "always"])?
+    let _ = git(root.clone(), ["config", "push.negotiate", "false"])?
+}
+
+priv fn init_at(
+    root: str,
+) needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.create_dir(root)?
+    let _ = git(root.clone(), ["init", "-q", "-b", "main"])?
+    configure(root)?
+}
+
+priv fn commit(
+    root: str,
+    file: str,
+    content: str,
+) needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write("${root}/${file}", std.bytes.of_str(content))?
+    let _ = git(root.clone(), ["add", "."])?
+    let _ = git(root.clone(), ["commit", "-q", "-m", file.clone()])?
+}
+
+/// `up` (a repository with one commit) and `clone`, a clone of it, under one
+/// temporary directory.
+struct Fixture {
+    base: str,
+    up: str,
+    clone: str
+}
+
+priv fn setup() -> Fixture needs {
+    std.sys.Process, std.sys.Fs, std.sys.Env
+} fails { std.sys.IoError } {
+    let td = std.test.TempDir.with_prefix("fiveed-git-refs")?
+    // Kept: the fixture paths outlive the handle for the rest of the test.
+    let base: str = std.test.TempDir.keep(move td)
+    let up: str = "${base}/up"
+    let clone: str = "${base}/clone"
+    init_at(up.clone())?
+    commit(up.clone(), "one", "one")?
+    let _ = git(base.clone(), ["clone", "-q", "up", "clone"])?
+    configure(clone.clone())?
+    Fixture { base, up, clone }
+}
+
+priv fn deadline() -> u64 needs { std.sys.Clock } {
+    std.sys.Clock.now() + 30_000_000_000u64
+}
+
+priv fn wait_task<T: ?Discard + std.Portable>(
+    move task: fiveed.git.repo.Task<T>,
+    limit: u64,
+) -> Result<T, fiveed.git.process.GitError> needs { std.sys.Clock } {
+    match fiveed.git.repo.Task.poll(mut task) {
+        .Some(result) => {
+            fiveed.git.repo.Task.close(move task)
+            result
+        },
+        .None => if std.sys.Clock.now() >= limit {
+            fiveed.git.repo.Task.close(move task)
+            Result.Err(fiveed.git.process.GitError.TimedOut)
+        } else {
+            std.time.sleep(std.time.Duration { ns: 5_000_000i64 })
+            wait_task(move task, limit)
+        },
+    }
+}
+
+priv fn state_of(
+    root: str,
+) -> fiveed.git.model.Snapshot needs {
+    std.tasks.Tasks, std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
+} fails { fiveed.git.process.GitError } {
+    let task: fiveed.git.repo.Task<fiveed.git.model.Snapshot> =
+        fiveed.git.repo.refresh_graph(root.clone(), 100u64, false)
+    wait_task(move task, deadline())?
+}
+
+priv fn run_action(
+    s: fiveed.git.model.Snapshot,
+    action: RefAction,
+) -> Result<str, fiveed.git.process.GitError> needs {
+    std.tasks.Tasks, std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
+} {
+    let task: fiveed.git.repo.Task<str> =
+        fiveed.git.repo.Snapshot.execute(s, fiveed.git.model.Action.Refs { action: action.clone() })
+    wait_task(move task, deadline())
+}
+
+priv fn run_history(
+    s: fiveed.git.model.Snapshot,
+    edit: fiveed.git.history.Edit,
+) -> Result<str, fiveed.git.process.GitError> needs {
+    std.tasks.Tasks, std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
+} {
+    let task: fiveed.git.repo.Task<str> =
+        fiveed.git.repo.Snapshot.execute(s, fiveed.git.model.Action.History { edit: edit.clone() })
+    wait_task(move task, deadline())
+}
+
+priv fn preview_of(
+    s: fiveed.git.model.Snapshot,
+    item: fiveed.git.model.Item,
+) -> Result<fiveed.git.model.Preview, fiveed.git.process.GitError> needs {
+    std.tasks.Tasks, std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
+} {
+    let task: fiveed.git.repo.Task<fiveed.git.model.Preview> =
+        fiveed.git.repo.Snapshot.preview(s, item.clone())
+    wait_task(move task, deadline())
+}
+
+/// The item names of one list, in order.
+priv fn names(s: fiveed.git.model.Snapshot, kind: fiveed.git.model.ListKind) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    let rows: [fiveed.git.model.Row] = fiveed.git.model.Lists.get(s.lists, kind)
+    for r in rows {
+        match r.item {
+            .Branch { name } => out.push(name.clone()),
+            .Remote { name } => out.push(name.clone()),
+            .Tag { name } => out.push(name.clone()),
+            .Worktree { path } => out.push(path.clone()),
+            .Submodule { path } => out.push(path.clone()),
+            _ => out.push(""),
+        }
+    }
+    out
+}
+
+priv fn current(root: str) -> str needs { std.sys.Process } fails { std.sys.IoError } {
+    git(root.clone(), ["branch", "--show-current"])?.trim()
+}
+
+test "remotes tags and upstream header" {
+    provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
+        if !repo_ready() {
+            skip_repo()
+        }
+        let fx: Fixture = setup()?
+        let _ = git(fx.up.clone(), ["branch", "feature"])?
+        let _ = git(fx.up.clone(), ["tag", "-a", "v1", "-m", "release"])?
+        let _ = git(fx.clone.clone(), ["fetch", "-q", "--tags"])?
+        commit(fx.clone.clone(), "two", "two")?
+        let s: fiveed.git.model.Snapshot = state_of(fx.clone.clone())?
+        match s.refs.branch {
+            .Some(b) => assert b == "main",
+            .None => assert false,
+        }
+        match s.refs.upstream {
+            .Some(u) => assert u == "origin/main",
+            .None => assert false,
+        }
+        assert s.refs.ahead == 1u64 && s.refs.behind == 0u64
+        match Info.push_remote(s.refs) {
+            .Some(r) => assert r == "origin",
+            .None => assert false,
+        }
+        let status_rows: [fiveed.git.model.Row] =
+            fiveed.git.model.Lists.get(s.lists, fiveed.git.model.ListKind.Status)
+        assert status_rows[0u64].label.contains("origin/main")
+        assert status_rows[0u64].label.contains("ahead 1")
+        let branch_rows: [fiveed.git.model.Row] =
+            fiveed.git.model.Lists.get(s.lists, fiveed.git.model.ListKind.Branches)
+        assert branch_rows[0u64].label.starts_with("* main  -> origin/main")
+        assert branch_rows[0u64].current
+        let remotes: Vec<str> = names(s.clone(), fiveed.git.model.ListKind.Remotes)
+        remotes.sort_by { a, b => std.text.cmp(a, b) }
+        assert std.text.join(remotes, ",") == "origin/feature,origin/main"
+        assert std.text.join(names(s.clone(), fiveed.git.model.ListKind.Tags), ",") == "v1"
+        let tag_rows: [fiveed.git.model.Row] =
+            fiveed.git.model.Lists.get(s.lists, fiveed.git.model.ListKind.Tags)
+        assert tag_rows[0u64].label.contains("release")
+        let wt_rows: [fiveed.git.model.Row] =
+            fiveed.git.model.Lists.get(s.lists, fiveed.git.model.ListKind.Worktrees)
+        assert wt_rows.len() == 1u64
+        assert wt_rows[0u64].label.starts_with("*")
+        assert wt_rows[0u64].current
+        assert s.refs.superproject is .None
+        let p: fiveed.git.model.Preview =
+            preview_of(s.clone(), fiveed.git.model.Item.Tag { name: "v1".clone() })?
+        assert p.work.into_str_lossy().contains("one")
+        let p2: fiveed.git.model.Preview =
+            preview_of(s.clone(), fiveed.git.model.Item.Remote { name: "origin/feature".clone() })?
+        assert p2.work.into_str_lossy().contains("one")
+
+        // Remote names with '/' split on the longest matching remote.
+        let _ = git(fx.clone.clone(), ["remote", "add", "or/igin", "../up"])?
+        let s2: fiveed.git.model.Snapshot = state_of(fx.clone.clone())?
+        match Info.split_remote(s2.refs, "or/igin/x/y") {
+            .Some(parts) => {
+                assert parts.0 == "or/igin"
+                assert parts.1 == "x/y"
+            },
+            .None => assert false,
+        }
+    }
+}
+
+test "checkout remote tag merge and rebase" {
+    provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
+        if !repo_ready() {
+            skip_repo()
+        }
+        let fx: Fixture = setup()?
+        let _ = git(fx.up.clone(), ["switch", "-q", "-c", "feature"])?
+        commit(fx.up.clone(), "feature", "f")?
+        let _ = git(fx.up.clone(), ["switch", "-q", "main"])?
+        let _ = git(fx.up.clone(), ["tag", "v1"])?
+        let _ = git(fx.clone.clone(), ["fetch", "-q", "--tags"])?
+        let s: fiveed.git.model.Snapshot = state_of(fx.clone.clone())?
+        let _ = run_action(s.clone(), RefAction.CheckoutRemote { name: "origin/feature".clone() })?
+        assert current(fx.clone.clone())? == "feature"
+        assert git(fx.clone.clone(), ["rev-parse", "--abbrev-ref", "@{u}"])?.trim() == "origin/feature"
+        let _ = git(fx.clone.clone(), ["switch", "-q", "main"])?
+        // The local branch exists now: switch to it instead of a new one.
+        let s2: fiveed.git.model.Snapshot = state_of(fx.clone.clone())?
+        let _ = run_action(s2.clone(), RefAction.CheckoutRemote { name: "origin/feature".clone() })?
+        assert current(fx.clone.clone())? == "feature"
+
+        let s3: fiveed.git.model.Snapshot = state_of(fx.clone.clone())?
+        let _ = run_action(s3.clone(), RefAction.CheckoutTag { tag: "v1".clone() })?
+        assert current(fx.clone.clone())? == ""
+        let s4: fiveed.git.model.Snapshot = state_of(fx.clone.clone())?
+        assert s4.refs.branch is .None
+
+        let _ = git(fx.clone.clone(), ["switch", "-q", "main"])?
+        let s5: fiveed.git.model.Snapshot = state_of(fx.clone.clone())?
+        let _ = run_action(s5.clone(), RefAction.Merge { name: "origin/feature".clone() })?
+        assert std.sys.Fs.exists("${fx.clone}/feature")?
+
+        let _ = git(fx.clone.clone(), ["switch", "-q", "-c", "topic", "v1"])?
+        commit(fx.clone.clone(), "topic", "t")?
+        let s6: fiveed.git.model.Snapshot = state_of(fx.clone.clone())?
+        let _ = run_action(s6.clone(), RefAction.Rebase { name: "feature".clone() })?
+        assert std.sys.Fs.exists("${fx.clone}/feature")? && std.sys.Fs.exists("${fx.clone}/topic")?
+        assert git(fx.clone.clone(), ["rev-parse", "HEAD~1"])?
+            == git(fx.clone.clone(), ["rev-parse", "feature"])?
+
+        let s7: fiveed.git.model.Snapshot = state_of(fx.clone.clone())?
+        let _ = run_action(s7.clone(), RefAction.DeleteTag { tag: "v1".clone() })?
+        assert fiveed.git.model.Lists.is_empty(
+            state_of(fx.clone.clone())?.lists,
+            fiveed.git.model.ListKind.Tags,
+        )
+    }
+}
+
+test "delete unmerged branch needs force" {
+    provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
+        if !repo_ready() {
+            skip_repo()
+        }
+        let fx: Fixture = setup()?
+        let _ = git(fx.clone.clone(), ["switch", "-q", "-c", "side"])?
+        commit(fx.clone.clone(), "side", "s")?
+        let _ = git(fx.clone.clone(), ["switch", "-q", "main"])?
+        let s: fiveed.git.model.Snapshot = state_of(fx.clone.clone())?
+        match run_action(s.clone(), RefAction.Delete { name: "side".clone() }) {
+            .Ok(_) => assert false,
+            .Err(e) => assert "${e}".contains("not fully merged"),
+        }
+        let _ = run_action(s.clone(), RefAction.ForceDelete { name: "side".clone() })?
+        let s2: fiveed.git.model.Snapshot = state_of(fx.clone.clone())?
+        assert std.text.join(names(s2.clone(), fiveed.git.model.ListKind.Branches), ",") == "main"
+    }
+}
+
+test "push new rejected force and delete on remote" {
+    provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
+        if !repo_ready() {
+            skip_repo()
+        }
+        let fx: Fixture = setup()?
+        let _ = git(fx.clone.clone(), ["switch", "-q", "-c", "topic"])?
+        commit(fx.clone.clone(), "topic", "1")?
+        let s: fiveed.git.model.Snapshot = state_of(fx.clone.clone())?
+        assert s.refs.upstream is .None
+        let status_rows: [fiveed.git.model.Row] =
+            fiveed.git.model.Lists.get(s.lists, fiveed.git.model.ListKind.Status)
+        assert status_rows[0u64].label.contains("no upstream")
+        let _ = run_action(
+            s.clone(),
+            RefAction.PushNew { remote: "origin".clone(), branch: "topic".clone() },
+        )?
+        let s2: fiveed.git.model.Snapshot = state_of(fx.clone.clone())?
+        match s2.refs.upstream {
+            .Some(u) => assert u == "origin/topic",
+            .None => assert false,
+        }
+
+        // Rewrite history: a plain push is rejected, the force push works.
+        let _ = git(fx.clone.clone(), ["commit", "-q", "--amend", "-m", "rewritten"])?
+        let s3: fiveed.git.model.Snapshot = state_of(fx.clone.clone())?
+        match run_action(s3.clone(), RefAction.Push) {
+            .Ok(_) => assert false,
+            .Err(e) => {
+                let msg: str = "${e}"
+                assert msg.contains("rejected") || msg.contains("non-fast-forward")
+            },
+        }
+        let _ = run_action(s3.clone(), RefAction.ForcePush)?
+        assert git(fx.up.clone(), ["log", "-1", "--format=%s", "topic"])?.trim() == "rewritten"
+
+        let s4: fiveed.git.model.Snapshot = state_of(fx.clone.clone())?
+        let _ = run_action(s4.clone(), RefAction.DeleteRemote { name: "origin/topic".clone() })?
+        assert !git(fx.up.clone(), ["branch"])?.contains("topic")
+    }
+}
+
+test "worktrees add preview and remove" {
+    provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
+        if !repo_ready() {
+            skip_repo()
+        }
+        let fx: Fixture = setup()?
+        let s: fiveed.git.model.Snapshot = state_of(fx.clone.clone())?
+        match run_action(s.clone(), RefAction.AddWorktree { path: "../".clone() }) {
+            .Ok(_) => assert false,
+            .Err(_) => (),
+        }
+        let _ = run_action(s.clone(), RefAction.AddWorktree { path: " ../wt ".clone() })?
+        let wt: str = "${fx.base}/wt"
+        let s2: fiveed.git.model.Snapshot = state_of(fx.clone.clone())?
+        let wt_rows: [fiveed.git.model.Row] =
+            fiveed.git.model.Lists.get(s2.lists, fiveed.git.model.ListKind.Worktrees)
+        assert wt_rows.len() == 2u64
+        assert std.text.join(names(s2.clone(), fiveed.git.model.ListKind.Branches), ",").contains("wt")
+        let item: fiveed.git.model.Item = wt_rows[1u64].item.clone()
+        assert item == (fiveed.git.model.Item.Worktree { path: wt.clone() })
+        std.sys.Fs.write("${wt}/new", b"x")?
+        let p: fiveed.git.model.Preview = preview_of(s2.clone(), item.clone())?
+        assert p.work.into_str_lossy().contains("?? new")
+
+        // The worktree's own panel sees the main one as another worktree.
+        let other: fiveed.git.model.Snapshot = state_of(wt.clone())?
+        let other_rows: [fiveed.git.model.Row] =
+            fiveed.git.model.Lists.get(other.lists, fiveed.git.model.ListKind.Worktrees)
+        assert other_rows[1u64].label.starts_with("*")
+        assert other_rows[1u64].current
+        assert !other_rows[0u64].current
+        match run_action(other.clone(), RefAction.RemoveWorktree { path: wt.clone(), force: false }) {
+            .Ok(_) => assert false,
+            .Err(_) => (),
+        }
+        match run_action(s2.clone(), RefAction.RemoveWorktree { path: fx.clone.clone(), force: false }) {
+            .Ok(_) => assert false,
+            .Err(_) => (),
+        }
+        match run_action(s2.clone(), RefAction.RemoveWorktree { path: wt.clone(), force: false }) {
+            .Ok(_) => assert false,
+            .Err(_) => (),
+        }
+        let _ = run_action(s2.clone(), RefAction.RemoveWorktree { path: wt.clone(), force: true })?
+        assert !std.sys.Fs.exists(wt.clone())?
+        // A path that is not a listed worktree is refused.
+        match run_action(s2.clone(), RefAction.RemoveWorktree { path: "/".clone(), force: true }) {
+            .Ok(_) => assert false,
+            .Err(_) => (),
+        }
+    }
+}
+
+test "submodules update enter and superproject" {
+    provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
+        if !repo_ready() {
+            skip_repo()
+        }
+        let fx: Fixture = setup()?
+        let _ = git(
+            fx.clone.clone(),
+            ["-c", "protocol.file.allow=always", "submodule", "add", "-q", fx.up.clone(), "sub mod"],
+        )?
+        let _ = git(fx.clone.clone(), ["commit", "-q", "-m", "submodule"])?
+        // Deinitialized, the submodule's repository stays in .git/modules, so
+        // the update below needs no clone over the file transport.
+        let _ = git(fx.clone.clone(), ["submodule", "deinit", "-q", "-f", "sub mod"])?
+        let s: fiveed.git.model.Snapshot = state_of(fx.clone.clone())?
+        assert std.text.join(names(s.clone(), fiveed.git.model.ListKind.Submodules), ",") == "sub mod"
+        let sub_rows: [fiveed.git.model.Row] =
+            fiveed.git.model.Lists.get(s.lists, fiveed.git.model.ListKind.Submodules)
+        assert sub_rows[0u64].label.contains("not initialized")
+        assert std.text.join(s.refs.uninitialized, ",") == "sub mod"
+        let p: fiveed.git.model.Preview =
+            preview_of(s.clone(), fiveed.git.model.Item.Submodule { path: "sub mod".clone() })?
+        assert p.work.into_str_lossy().contains("Not initialized")
+
+        let _ = run_action(s.clone(), RefAction.UpdateSubmodule { path: "sub mod".clone() })?
+        let s2: fiveed.git.model.Snapshot = state_of(fx.clone.clone())?
+        assert s2.refs.uninitialized.len() == 0u64
+        let sub_rows2: [fiveed.git.model.Row] =
+            fiveed.git.model.Lists.get(s2.lists, fiveed.git.model.ListKind.Submodules)
+        assert !sub_rows2[0u64].label.contains("not initialized")
+        let p2: fiveed.git.model.Preview =
+            preview_of(s2.clone(), fiveed.git.model.Item.Submodule { path: "sub mod".clone() })?
+        assert p2.work.into_str_lossy().contains("Submodule sub mod")
+
+        let inner: fiveed.git.model.Snapshot = state_of("${fx.clone}/sub mod")?
+        match inner.refs.superproject {
+            .Some(path) => assert path == fx.clone,
+            .None => assert false,
+        }
+    }
+}
+
+test "push new branch with leading plus is not a force refspec" {
+    provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
+        if !repo_ready() {
+            skip_repo()
+        }
+        let fx: Fixture = setup()?
+        let _ = git(fx.clone.clone(), ["switch", "-q", "-c", "+forced"])?
+        commit(fx.clone.clone(), "plus", "1")?
+        let s: fiveed.git.model.Snapshot = state_of(fx.clone.clone())?
+        let _ = run_action(
+            s.clone(),
+            RefAction.PushNew { remote: "origin".clone(), branch: "+forced".clone() },
+        )?
+        let heads: str = git(fx.up.clone(), ["for-each-ref", "--format=%(refname)", "refs/heads"])?
+        assert heads.contains("refs/heads/+forced")
+        assert !heads.contains("refs/heads/forced")
+    }
+}
+
+test "previews do not run signature checks from repository config" {
+    provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
+        if !repo_ready() {
+            skip_repo()
+        }
+        let fx: Fixture = setup()?
+        let marker: str = "${fx.base}/gpg-was-run"
+        let script: str = "${fx.base}/fake-gpg"
+        std.sys.Fs.write(
+            script.clone(),
+            std.bytes.of_str("#!/bin/sh\ntouch '${marker}'\nexit 1\n"),
+        )?
+        // chmod through the shell: the script must be executable.
+        let cmd: std.sys.Command = std.sys.command("chmod")
+        std.sys.arg(mut cmd, "755")
+        std.sys.arg(mut cmd, script.clone())
+        let _ = std.sys.Process.run_status(cmd)?
+        let _ = git(fx.clone.clone(), ["config", "log.showSignature", "true"])?
+        let _ = git(fx.clone.clone(), ["config", "gpg.program", script.clone()])?
+        let tree: str = git(fx.clone.clone(), ["rev-parse", "HEAD^{tree}"])?.trim()
+        let parent: str = git(fx.clone.clone(), ["rev-parse", "HEAD"])?.trim()
+        let raw: str = "tree ${tree}\nparent ${parent}\nauthor Tests <tests@example.invalid> 1700000000 +0000\ncommitter Tests <tests@example.invalid> 1700000000 +0000\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n ZmFrZQ==\n -----END PGP SIGNATURE-----\n\nsigned subject\n"
+        let raw_path: str = "${fx.base}/raw-commit"
+        std.sys.Fs.write(raw_path.clone(), std.bytes.of_str(raw))?
+        let hash: str = git(
+            fx.clone.clone(),
+            ["hash-object", "-t", "commit", "-w", "--", raw_path.clone()],
+        )?.trim()
+        let _ = git(fx.clone.clone(), ["update-ref", "refs/heads/main", hash.clone()])?
+        let s: fiveed.git.model.Snapshot = state_of(fx.clone.clone())?
+        assert !std.sys.Fs.exists(marker.clone())?
+        let p: fiveed.git.model.Preview =
+            preview_of(s.clone(), fiveed.git.model.Item.Commit { id: hash.clone() })?
+        assert p.work.into_str_lossy().contains("signed subject")
+        assert !std.sys.Fs.exists(marker.clone())?
+        let p2: fiveed.git.model.Preview =
+            preview_of(s.clone(), fiveed.git.model.Item.Branch { name: "main".clone() })?
+        assert p2.work.into_str_lossy().contains("signed subject")
+        assert !std.sys.Fs.exists(marker.clone())?
+    }
+}
+
+test "names that look like options are refused" {
+    provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
+        if !repo_ready() {
+            skip_repo()
+        }
+        let fx: Fixture = setup()?
+        for r in ["refs/tags/--output=x", "refs/heads/-D", "refs/remotes/origin/--force"] {
+            let _ = git(fx.clone.clone(), ["update-ref", r.clone(), "HEAD"])?
+        }
+        let s: fiveed.git.model.Snapshot = state_of(fx.clone.clone())?
+        assert std.text.join(names(s.clone(), fiveed.git.model.ListKind.Tags), ",").contains("--output=x")
+        assert std.text.join(names(s.clone(), fiveed.git.model.ListKind.Branches), ",").contains("-D")
+        let bad: str = "--output=x"
+        let refusals: [RefAction; 8] = [
+            RefAction.DeleteTag { tag: bad.clone() },
+            RefAction.CheckoutTag { tag: bad.clone() },
+            RefAction.Merge { name: "-D".clone() },
+            RefAction.Rebase { name: "-D".clone() },
+            RefAction.ForceDelete { name: "-D".clone() },
+            RefAction.PushNew { remote: "origin".clone(), branch: "-D".clone() },
+            RefAction.PushNew { remote: "--receive-pack=x".clone(), branch: "main".clone() },
+            RefAction.DeleteRemote { name: "origin/--force".clone() },
+        ]
+        for action in refusals {
+            match run_action(s.clone(), action.clone()) {
+                .Ok(_) => assert false,
+                .Err(_) => (),
+            }
+        }
+        match preview_of(s.clone(), fiveed.git.model.Item.Tag { name: bad.clone() }) {
+            .Ok(_) => assert false,
+            .Err(_) => (),
+        }
+        match run_history(s.clone(), fiveed.git.history.Edit.Revert { commit: "HEAD".clone() }) {
+            .Ok(_) => assert false,
+            .Err(_) => (),
+        }
+        assert !std.sys.Fs.exists("${fx.clone}/x")?
+        // The remote branch `origin/--force` checks out to a local branch named
+        // `--force` only by refusing: the switch is never run.
+        match run_action(s.clone(), RefAction.CheckoutRemote { name: "--force".clone() }) {
+            .Ok(_) => assert false,
+            .Err(_) => (),
+        }
+        // Git names the new branch after the folder, so a folder that starts
+        // with '-' is refused too.
+        for path in ["--detach", "../-b", "-x/y"] {
+            match run_action(s.clone(), RefAction.AddWorktree { path: path.clone() }) {
+                .Ok(_) => assert false,
+                .Err(_) => (),
+            }
+        }
+        assert !std.sys.Fs.exists("${fx.clone}/--detach")?
+        let s2: fiveed.git.model.Snapshot = state_of(fx.clone.clone())?
+        assert names(s2.clone(), fiveed.git.model.ListKind.Worktrees).len() == 1u64
+    }
+}
+
+test "status header sanitizes and bounds branch names" {
+    provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
+        if !repo_ready() {
+            skip_repo()
+        }
+        let fx: Fixture = setup()?
+        let bad: str = "feat\u{9b}31m"
+        let _ = git(fx.clone.clone(), ["switch", "-q", "-c", bad.clone()])?
+        let s: fiveed.git.model.Snapshot = state_of(fx.clone.clone())?
+        let status_rows: [fiveed.git.model.Row] =
+            fiveed.git.model.Lists.get(s.lists, fiveed.git.model.ListKind.Status)
+        let label: str = status_rows[0u64].label.clone()
+        for c in std.text.chars(label.clone()) {
+            assert !(c <= 31u32) && !(c >= 127u32 && c <= 159u32)
+        }
+        assert label.contains("feat") && label.contains("\u{fffd}31m")
+
+        let _ = git(fx.clone.clone(), ["switch", "-q", "main"])?
+        let branch_parts: Vec<str> = Vec.new()
+        let i: u64 = 0u64
+        while i < 36u64 {
+            branch_parts.push(std.text.repeat("b", 100u64))
+            i = i + 1u64
+        }
+        let long_branch: str = std.text.join(branch_parts, "/")
+        let up_parts: Vec<str> = Vec.new()
+        let j: u64 = 0u64
+        while j < 5u64 {
+            up_parts.push(std.text.repeat("u", 100u64))
+            j = j + 1u64
+        }
+        let long_upstream: str = std.text.join(up_parts, "/")
+        let _ = git(fx.clone.clone(), ["switch", "-q", "-c", long_branch.clone()])?
+        let _ = git(
+            fx.clone.clone(),
+            ["config", "branch.${long_branch}.remote", "origin"],
+        )?
+        let _ = git(
+            fx.clone.clone(),
+            ["config", "branch.${long_branch}.merge", "refs/heads/${long_upstream}"],
+        )?
+        let s2: fiveed.git.model.Snapshot = state_of(fx.clone.clone())?
+        let status_rows2: [fiveed.git.model.Row] =
+            fiveed.git.model.Lists.get(s2.lists, fiveed.git.model.ListKind.Status)
+        let label2: str = status_rows2[0u64].label.clone()
+        for c in std.text.chars(label2.clone()) {
+            assert !(c <= 31u32) && !(c >= 127u32 && c <= 159u32)
+        }
+        assert label2.ends_with("…")
+        assert label2.len() <= 4099u64
+    }
+}
