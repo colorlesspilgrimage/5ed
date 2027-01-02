@@ -618,22 +618,19 @@ priv fn run_exec(
     let out_bytes: std.bytes.Bytes = std.bytes.Bytes.new()
     let err_bytes: std.bytes.Bytes = std.bytes.Bytes.new()
     let input_failed: Option<std.sys.IoError> = Option.None
-    match input {
-        .Some(data) => {
-            let wr: Result<(), std.sys.IoError> = try std.sys.IoChild.write_all(mut child, data)
-            match wr {
-                .Ok(()) => (),
-                .Err(error) => {
-                    // The child may exit before reading all input (for example
-                    // a rejected commit); its exit status and stderr carry the
-                    // outcome, so a closed pipe is not an error here.
-                    if !(error.kind is .BrokenPipe) {
-                        input_failed = Option.Some(error)
-                    }
-                },
-            }
-        },
-        .None => (),
+    if input is .Some(data) {
+        let wr: Result<(), std.sys.IoError> = try std.sys.IoChild.write_all(mut child, data)
+        match wr {
+            .Ok(()) => (),
+            .Err(error) => {
+                // The child may exit before reading all input (for example
+                // a rejected commit); its exit status and stderr carry the
+                // outcome, so a closed pipe is not an error here.
+                if !(error.kind is .BrokenPipe) {
+                    input_failed = Option.Some(error)
+                }
+            },
+        }
     }
     std.sys.IoChild.close_stdin(mut child)
     let end: LoopEnd = match input_failed {
@@ -764,17 +761,14 @@ priv fn exec_loop(
                         .Failed { error } => drain_failed = Option.Some(GitError.Io { error }),
                     }
                 }
-                match drain_failed {
-                    .Some(error) => {
-                        end = LoopEnd.Failed { error, mode: KillMode.KillOnly }
-                    },
-                    .None => {
-                        end = LoopEnd.Exited {
-                            status: exit_code(exit),
-                            stopping,
-                            kill_group: stopping || out_open || err_open,
-                        }
-                    },
+                if drain_failed is .Some(error) {
+                    end = LoopEnd.Failed { error, mode: KillMode.KillOnly }
+                } else {
+                    end = LoopEnd.Exited {
+                        status: exit_code(exit),
+                        stopping,
+                        kill_group: stopping || out_open || err_open,
+                    }
                 }
                 break
             },
@@ -804,13 +798,10 @@ priv fn exec_loop(
             }
         }
         let until: u64 = deadline
-        match grace {
-            .Some(limit_at) => {
-                if limit_at < until {
-                    until = limit_at
-                }
-            },
-            .None => (),
+        if grace is .Some(limit_at) {
+            if limit_at < until {
+                until = limit_at
+            }
         }
         let wait_ns: u64 = if until > now { until - now } else { 0u64 }
         if wait_ns > POLL_CAP_NS {
@@ -1027,15 +1018,12 @@ priv fn initialized_submodules(
         let end: u64 = std.bytes.find_byte(data, pos, data.len(), 0u8)
         let record: [u8] = data[pos..end]
         pos = if end < data.len() { end + 1u64 } else { data.len() }
-        match std.bytes.find_byte_opt(record, 10u8) {
-            .Some(nl) => {
-                let rel_bytes: [u8] = record[nl + 1u64..record.len()]
-                let rel: str = std.text.from_utf8_lossy(rel_bytes)
-                if safe_relative(rel) {
-                    dirs.push(std.path.join(dir, rel))
-                }
-            },
-            .None => (),
+        if std.bytes.find_byte_opt(record, 10u8) is .Some(nl) {
+            let rel_bytes: [u8] = record[nl + 1u64..record.len()]
+            let rel: str = std.text.from_utf8_lossy(rel_bytes)
+            if safe_relative(rel) {
+                dirs.push(std.path.join(dir, rel))
+            }
         }
     }
     dirs
@@ -1119,16 +1107,13 @@ priv fn filter_names(output: std.bytes.Bytes) -> Vec<str> {
             let key: str = std.text.from_utf8_lossy(key_bytes)
             if key.starts_with("filter.") {
                 let rest: str = key[7u64..key.len()].clone()
-                match std.bytes.rfind_byte(rest, 46u8) {
-                    .Some(dot) => {
-                        if dot > 0u64 {
-                            let name: str = rest[0u64..dot].clone()
-                            if !std.slice.any(names.view_of(), { it => it == name }) {
-                                names.push(name)
-                            }
+                if std.bytes.rfind_byte(rest, 46u8) is .Some(dot) {
+                    if dot > 0u64 {
+                        let name: str = rest[0u64..dot].clone()
+                        if !std.slice.any(names.view_of(), { it => it == name }) {
+                            names.push(name)
                         }
-                    },
-                    .None => (),
+                    }
                 }
             }
         }
