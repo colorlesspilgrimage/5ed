@@ -337,6 +337,21 @@ test "input: lister keys filter, move, pick and dismiss" {
     assert s.focus is .Editor
 }
 
+test "input: cell size from a resize report is clamped" {
+    let g = fiveed.app.gfx.Gfx.new()
+    fiveed.app.gfx.Gfx.note_size(mut g, 10u32, 20u32, 1000u32, 2000u32)
+    assert g.cell_w == 100u32
+    assert g.cell_h == 100u32
+    // A hostile report asking for megapixel cells clamps to MAX_CELL_PX.
+    fiveed.app.gfx.Gfx.note_size(mut g, 1u32, 1u32, 60000u32, 60000u32)
+    assert g.cell_w == fiveed.app.gfx.MAX_CELL_PX
+    assert g.cell_h == fiveed.app.gfx.MAX_CELL_PX
+    // Zero cols/rows keeps the previous size.
+    fiveed.app.gfx.Gfx.note_size(mut g, 0u32, 20u32, 1u32, 1u32)
+    assert g.cell_w == fiveed.app.gfx.MAX_CELL_PX
+    assert g.cell_h == fiveed.app.gfx.MAX_CELL_PX
+}
+
 test "input: graphics reply only accepted as a whole kitty frame" {
     let s = input_state()?
     let reply = "\x1b_Gi=31337;OK\x1b\\"
