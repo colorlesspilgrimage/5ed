@@ -19,57 +19,7 @@ pub fn char_len(data: [u8], pos: u64) -> u64 {
     if pos >= data.len() {
         return 1
     }
-    let b0 = data[pos]
-    if b0 < 128 {
-        return 1
-    }
-    if b0 >= 194 && b0 <= 223 {
-        if pos + 2 <= data.len() && is_cont(data[pos + 1]) {
-            return 2
-        }
-        return 1
-    }
-    if b0 >= 224 && b0 <= 239 {
-        if pos + 3 > data.len() {
-            return 1
-        }
-        let b1 = data[pos + 1]
-        if !is_cont(data[pos + 2]) {
-            return 1
-        }
-        let first_ok = if b0 == 224 {
-            b1 >= 160 && b1 <= 191
-        } else if b0 == 237 {
-            b1 >= 128 && b1 <= 159
-        } else {
-            is_cont(b1)
-        }
-        if first_ok {
-            return 3
-        }
-        return 1
-    }
-    if b0 >= 240 && b0 <= 244 {
-        if pos + 4 > data.len() {
-            return 1
-        }
-        let b1 = data[pos + 1]
-        if !is_cont(data[pos + 2]) || !is_cont(data[pos + 3]) {
-            return 1
-        }
-        let first_ok = if b0 == 240 {
-            b1 >= 144 && b1 <= 191
-        } else if b0 == 244 {
-            b1 >= 128 && b1 <= 143
-        } else {
-            is_cont(b1)
-        }
-        if first_ok {
-            return 4
-        }
-        return 1
-    }
-    1
+    std.bytes.utf8_step(data, pos) ?? 1
 }
 
 /// Whether `pos` starts a character boundary in `data`.
