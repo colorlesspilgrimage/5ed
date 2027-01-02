@@ -96,9 +96,10 @@ pub fn Task.running<T: ?Discard + std.Portable>(task: Task<T>) -> Option<fiveed.
 
 /// Stop the task if what runs now may be stopped; returns whether it was.
 pub fn Task.cancel<T: ?Discard + std.Portable>(mut task: Task<T>) -> bool {
-    let stoppable: bool = match task.running.clone() {
-        .Some(running) => running.cancellable,
-        .None => true,
+    let stoppable: bool = if task.running is .Some(running) {
+        running.cancellable
+    } else {
+        true
     }
     if stoppable {
         task.cancel.cancel()
@@ -113,48 +114,44 @@ pub fn Task.poll<T: ?Discard + std.Portable + TaskFinish>(
     std.sys.Process, fiveed.proc.ProcSys, std.sys.Clock
 } {
     let taken: Option<fiveed.git.process.GitError> = std.mem.replace(mut task.err, Option.None)
-    match taken {
-        .Some(error) => return Option.Some(Result.Err(error)),
-        .None => (),
+    if taken is .Some(error) {
+        return Option.Some(Result.Err(move error))
     }
     let pending: Option<AsyncPending> = std.mem.replace(mut task.pending, Option.None)
-    match pending {
-        .Some(job) => {
-            let AsyncPending { child, name } = move job
-            let outcome: Result<fiveed.git.process.Output, fiveed.git.process.GitError> = try {
-                Result.Ok(fiveed.git.process.PendingChild.wait(move child)?)
-            } catch {
-                error => Result.Err(error),
-            }
-            match outcome {
-                .Err(error) => return Option.Some(Result.Err(error)),
-                .Ok(out) => {
-                    if out.status != 0i32 {
-                        let message: str = if out.error.len() > 0u64 {
-                            out.error.clone()
-                        } else {
-                            out.bytes.into_str_lossy()
-                        }
-                        return Option.Some(Result.Err(fiveed.git.process.GitError.Failed { message }))
+    if move pending is .Some(job) {
+        let AsyncPending { child, name } = move job
+        let outcome: Result<fiveed.git.process.Output, fiveed.git.process.GitError> = try {
+            Result.Ok(fiveed.git.process.PendingChild.wait(move child)?)
+        } catch {
+            error => Result.Err(error),
+        }
+        match outcome {
+            .Err(error) => return Option.Some(Result.Err(error)),
+            .Ok(out) => {
+                if out.status != 0i32 {
+                    let message: str = if out.error.len() > 0u64 {
+                        out.error.clone()
+                    } else {
+                        out.bytes.into_str_lossy()
                     }
-                    let out_text: str = out.bytes.into_str_lossy()
-                    let line: str = fiveed.git.process.first_line(out_text, out.error)
-                    match TaskFinish.from_task_output<T>("git ${name}  ${line}") {
-                        .Some(value) => return Option.Some(Result.Ok(value)),
-                        .None => return Option.Some(Result.Err(fiveed.git.process.GitError.TaskStopped)),
-                    }
-                },
-            }
-        },
-        .None => (),
+                    return Option.Some(Result.Err(fiveed.git.process.GitError.Failed { message }))
+                }
+                let out_text: str = out.bytes.into_str_lossy()
+                let line: str = fiveed.git.process.first_line(out_text, out.error)
+                match TaskFinish.from_task_output<T>("git ${name}  ${line}") {
+                    .Some(value) => return Option.Some(Result.Ok(value)),
+                    .None => return Option.Some(Result.Err(fiveed.git.process.GitError.TaskStopped)),
+                }
+            },
+        }
     }
-    match task.rx {
-        .None => Option.None,
-        .Some(receiver) => match std.sync.Receiver.try_recv(receiver) {
-            .Ok(value) => Option.Some(Result.Ok(value)),
-            .Err(.Empty) => Option.None,
-            .Err(.Closed) => Option.Some(Result.Err(fiveed.git.process.GitError.TaskStopped)),
-        },
+    let .Some(receiver) = task.rx else {
+        return Option.None
+    }
+    match std.sync.Receiver.try_recv(receiver) {
+        .Ok(value) => Option.Some(Result.Ok(value)),
+        .Err(.Empty) => Option.None,
+        .Err(.Closed) => Option.Some(Result.Err(fiveed.git.process.GitError.TaskStopped)),
     }
 }
 
@@ -163,23 +160,18 @@ pub fn Task.close<T: std.Portable>(move task: Task<T>) needs {
     std.sys.Process, fiveed.proc.ProcSys
 } {
     let Task { rx, cancel, hold, err, running, pending } = move task
-    match move rx {
-        .Some(receiver) => std.sync.Receiver.release(move receiver),
-        .None => (),
+    if move rx is .Some(receiver) {
+        std.sync.Receiver.release(move receiver)
     }
-    match move hold {
-        .Some(channel) => std.sync.Channel.release(move channel),
-        .None => (),
+    if move hold is .Some(channel) {
+        std.sync.Channel.release(move channel)
     }
     let _ = err
     let _ = running
-    match move pending {
-        .Some(job) => {
-            let AsyncPending { child, name } = move job
-            let _ = name
-            fiveed.git.process.PendingChild.abort(move child)
-        },
-        .None => (),
+    if move pending is .Some(job) {
+        let AsyncPending { child, name } = move job
+        let _ = name
+        fiveed.git.process.PendingChild.abort(move child)
     }
     cancel.close()
 }
@@ -421,9 +413,8 @@ priv fn pkg_status(root: str) -> Option<(str, bool, Vec<fiveed.git.model.Row>)> 
     } catch {
         _ => Option.None,
     }
-    let git_repo: git.Repo = match opened {
-        .Some(repo) => repo,
-        .None => return Option.None,
+    let .Some(git_repo) = move opened else {
+        return Option.None
     }
     let head_oid: Option<git.Oid> = try {
         git.refs.resolve_head(git_repo)?
@@ -471,14 +462,16 @@ priv fn pkg_status(root: str) -> Option<(str, bool, Vec<fiveed.git.model.Row>)> 
     }
     let unborn: bool = head_oid is .None
     let head: str = if unborn {
-        match branch {
-            .Some(name) => "No commits yet on ${name}",
-            .None => "No commits yet",
+        if branch is .Some(name) {
+            "No commits yet on ${name}"
+        } else {
+            "No commits yet"
         }
     } else {
-        match branch {
-            .Some(name) => name,
-            .None => "HEAD (no branch)",
+        if branch is .Some(name) {
+            name.clone()
+        } else {
+            "HEAD (no branch)"
         }
     }
     Option.Some((head, unborn, rows))
@@ -518,9 +511,10 @@ priv fn parse_porcelain_status(raw: str) -> (str, Vec<fiveed.git.model.Row>) fai
             original = Option.Some(parts[i].clone())
             i = i + 1u64
         }
-        let raw_label: str = match original {
-            .Some(old) => "${std.text.from_scalar(status.index().code().to_u32())}${std.text.from_scalar(status.worktree().code().to_u32())} ${old} -> ${path}",
-            .None => line.clone(),
+        let raw_label: str = if original is .Some(old) {
+            "${std.text.from_scalar(status.index().code().to_u32())}${std.text.from_scalar(status.worktree().code().to_u32())} ${old} -> ${path}"
+        } else {
+            line.clone()
         }
         rows.push(fiveed.git.model.Row {
             label: fiveed.git.model.display_label(raw_label),
@@ -537,18 +531,16 @@ priv fn read_status(
     repo: Repository,
     mut runner: fiveed.git.process.Runner,
 ) -> (str, bool, Vec<fiveed.git.model.Row>) needs { fiveed.git.process.GitSys, std.sys.Fs } fails { fiveed.git.process.GitError } {
-    match pkg_status(repo.root) {
-        .Some(found) => found,
-        .None => {
-            let raw: str = fiveed.git.process.run_read_text(
-                mut runner,
-                repo.root,
-                ["status", "--porcelain=v1", "--branch", "-z", "--untracked-files=all"],
-            )?
-            let (head, rows) = parse_porcelain_status(raw)?
-            (head, fiveed.git.model.unborn(head), rows)
-        },
+    let .Some(found) = pkg_status(repo.root) else {
+        let raw: str = fiveed.git.process.run_read_text(
+            mut runner,
+            repo.root,
+            ["status", "--porcelain=v1", "--branch", "-z", "--untracked-files=all"],
+        )?
+        let (head, rows) = parse_porcelain_status(raw)?
+        return (head, fiveed.git.model.unborn(head), rows)
     }
+    found
 }
 
 priv fn read_log(
@@ -592,9 +584,8 @@ pub fn read_log_traced(
     let info: fiveed.git.history.Info = fiveed.git.history.Info.new()
     for line in std.text.lines(raw) {
         let sep: Option<u64> = std.text.find_sub_in(line, 0u64, line.len(), "\x1f")
-        let at: u64 = match sep {
-            .Some(found) => found,
-            .None => continue,
+        let .Some(at) = sep else {
+            continue
         }
         let lanes: str = line[0u64..at].clone()
         let rest: str = line[at + 1u64..].clone()
@@ -784,9 +775,8 @@ priv fn refs_submodule(line: str) -> Option<fiveed.git.model.Row> {
     let state: u8 = line.byte(0u64)
     let rest: str = line[1u64..].clone()
     let space_opt: Option<u64> = std.text.find_sub_in(rest, 0u64, rest.len(), " ")
-    let space: u64 = match space_opt {
-        .Some(found) => found,
-        .None => return Option.None,
+    let .Some(space) = space_opt else {
+        return Option.None
     }
     let hash_end: u64 = if space < 7u64 { space } else { 7u64 }
     let hash: str = rest[0u64..hash_end].clone()
@@ -952,9 +942,10 @@ priv fn read_refs(
     mut state: fiveed.git.model.Snapshot,
 ) needs { fiveed.git.process.GitSys, std.sys.Fs } fails { fiveed.git.process.GitError } {
     let now_s: i64 = std.time.wall_ns() / 1_000_000_000i64
-    let info: fiveed.git.refs.Info = match fiveed.git.refs.pkg_read(repo.root.clone(), now_s) {
-        .Some(p) => fiveed.git.refs.apply_pkg(mut state, p),
-        .None => read_refs_porcelain(repo, mut runner, mut state)?,
+    let info: fiveed.git.refs.Info = if fiveed.git.refs.pkg_read(repo.root.clone(), now_s) is .Some(p) {
+        fiveed.git.refs.apply_pkg(mut state, p)
+    } else {
+        read_refs_porcelain(repo, mut runner, mut state)?
     }
 
     let branch_opt: Option<str> = info.branch.clone()
@@ -1152,9 +1143,8 @@ pub fn pkg_diff_change(
         } catch {
             _ => Option.None,
         }
-        let st: std.sys.Stat = match st_opt {
-            .Some(s) => s,
-            .None => return Option.Some(std.bytes.Bytes.new()),
+        let .Some(st) = move st_opt else {
+            return Option.Some(std.bytes.Bytes.new())
         }
         if !(st.kind is .File) {
             return Option.Some(std.bytes.Bytes.new())
@@ -1163,14 +1153,12 @@ pub fn pkg_diff_change(
             return Option.None
         }
         let opened: Option<git.Repo> = fiveed.git.pkgread.open_repo(root.clone())
-        let repo: git.Repo = match opened {
-            .Some(r) => r,
-            .None => return Option.None,
+        let .Some(repo) = move opened else {
+            return Option.None
         }
         let cfg_opt: Option<fiveed.git.pkgread.Config> = fiveed.git.pkgread.read_effective_config(repo)
-        let cfg: fiveed.git.pkgread.Config = match cfg_opt {
-            .Some(c) => c,
-            .None => return Option.None,
+        let .Some(cfg) = move cfg_opt else {
+            return Option.None
         }
         if !cfg.ok_diff() {
             return Option.None
@@ -1179,23 +1167,23 @@ pub fn pkg_diff_change(
             return Option.None
         }
         let store_opt: Option<git.object.Store> = fiveed.git.pkgread.open_store(repo)
-        let store: git.object.Store = match store_opt {
-            .Some(s) => s,
-            .None => return Option.None,
+        let .Some(store) = move store_opt else {
+            return Option.None
         }
         let abbrev_opt: Option<u64> = fiveed.git.pkgread.abbrev_len(store)
-        match abbrev_opt {
-            .Some(a) => if a != 7u64 { return Option.None },
-            .None => return Option.None,
+        let .Some(a) = abbrev_opt else {
+            return Option.None
+        }
+        if a != 7u64 {
+            return Option.None
         }
         let raw_opt: Option<std.bytes.Bytes> = try {
             Option.Some(std.sys.Fs.read_regular_bounded(full.clone(), MAX_WORKTREE_DIFF_BYTES)?)
         } catch {
             _ => Option.None,
         }
-        let raw: std.bytes.Bytes = match raw_opt {
-            .Some(b) => b,
-            .None => return Option.None,
+        let .Some(raw) = move raw_opt else {
+            return Option.None
         }
         let new_oid: git.Oid = git.Oid.hash_object(store.format, .Blob, raw.view_of())
         if !fiveed.git.pkgread.short_ok_any(store, new_oid.clone(), 7u64) {
@@ -1216,17 +1204,15 @@ pub fn pkg_diff_change(
         return Option.None
     }
     let opened: Option<git.Repo> = fiveed.git.pkgread.open_repo(root.clone())
-    let repo: git.Repo = match opened {
-        .Some(r) => r,
-        .None => return Option.None,
+    let .Some(repo) = move opened else {
+        return Option.None
     }
     if repo.bare {
         return Option.None
     }
     let cfg_opt: Option<fiveed.git.pkgread.Config> = fiveed.git.pkgread.read_effective_config(repo)
-    let cfg: fiveed.git.pkgread.Config = match cfg_opt {
-        .Some(c) => c,
-        .None => return Option.None,
+    let .Some(cfg) = move cfg_opt else {
+        return Option.None
     }
     if !cfg.ok_diff() {
         return Option.None
@@ -1238,23 +1224,23 @@ pub fn pkg_diff_change(
         return Option.None
     }
     let store_opt: Option<git.object.Store> = fiveed.git.pkgread.open_store(repo)
-    let store: git.object.Store = match store_opt {
-        .Some(s) => s,
-        .None => return Option.None,
+    let .Some(store) = move store_opt else {
+        return Option.None
     }
     let abbrev_opt: Option<u64> = fiveed.git.pkgread.abbrev_len(store)
-    match abbrev_opt {
-        .Some(a) => if a != 7u64 { return Option.None },
-        .None => return Option.None,
+    let .Some(a) = abbrev_opt else {
+        return Option.None
+    }
+    if a != 7u64 {
+        return Option.None
     }
     let ix_opt: Option<git.index.Index> = try {
         Option.Some(git.index.read_with(repo.git_dir.clone(), git.index.Options.all_with_oids())?)
     } catch {
         _ => Option.None,
     }
-    let ix: git.index.Index = match ix_opt {
-        .Some(i) => i,
-        .None => return Option.None,
+    let .Some(ix) = move ix_opt else {
+        return Option.None
     }
     if ix.has_conflicts() {
         return Option.None
@@ -1268,19 +1254,18 @@ pub fn pkg_diff_change(
         } catch {
             _ => return Option.None,
         }
-        let old_tree: Option<git.Oid> = match head_opt {
-            .Some(h) => {
-                let peeled_opt: Option<(git.Oid, git.object.Commit)> = try {
-                    Option.Some(store.peel_to_commit(h)?)
-                } catch {
-                    _ => return Option.None,
-                }
-                match peeled_opt {
-                    .Some(pc) => Option.Some(pc.1.tree),
-                    .None => return Option.None,
-                }
-            },
-            .None => Option.None,
+        let old_tree: Option<git.Oid> = if head_opt is .Some(h) {
+            let peeled_opt: Option<(git.Oid, git.object.Commit)> = try {
+                Option.Some(store.peel_to_commit(h.clone())?)
+            } catch {
+                _ => return Option.None,
+            }
+            let .Some(pc) = move peeled_opt else {
+                return Option.None
+            }
+            Option.Some(pc.1.tree)
+        } else {
+            Option.None
         }
         try {
             git.diff.diff_tree_to_index(
@@ -1330,22 +1315,24 @@ pub fn pkg_diff_change(
                 return Option.None
             }
         }
-        let old_buf: Vec<u8> = match old_oid.clone() {
-            .Some(id) => try {
-                store.read_blob(id)?
+        let old_buf: Vec<u8> = if old_oid is .Some(id) {
+            try {
+                store.read_blob(id.clone())?
             } catch {
                 _ => return Option.None,
-            },
-            .None => Vec.new(),
+            }
+        } else {
+            Vec.new()
         }
         let new_buf: Vec<u8> = if staged {
-            match new_oid.clone() {
-                .Some(id) => try {
-                    store.read_blob(id)?
+            if new_oid is .Some(id) {
+                try {
+                    store.read_blob(id.clone())?
                 } catch {
                     _ => return Option.None,
-                },
-                .None => Vec.new(),
+                }
+            } else {
+                Vec.new()
             }
         } else if d.new_mode == 0u32 {
             Vec.new()
@@ -1361,14 +1348,15 @@ pub fn pkg_diff_change(
             } catch {
                 _ => Option.None,
             }
-            let raw: std.bytes.Bytes = match raw_opt {
-                .Some(b) => b,
-                .None => return Option.None,
+            let .Some(raw) = move raw_opt else {
+                return Option.None
             }
             let woid: git.Oid = git.Oid.hash_object(store.format, .Blob, raw.view_of())
-            match new_oid.clone() {
-                .Some(expected) => if expected != woid { return Option.None },
-                .None => return Option.None,
+            let .Some(expected) = new_oid.clone() else {
+                return Option.None
+            }
+            if expected != woid {
+                return Option.None
             }
             raw.into_vec()
         }
@@ -1635,9 +1623,8 @@ priv fn run_ref_action(
         .CheckoutRemote { name } => {
             fiveed.git.model.check_ref(name)?
             let split: Option<(str, str)> = state.refs.split_remote(name)
-            let pair: (str, str) = match split {
-                .Some(p) => p,
-                .None => fail fiveed.git.process.GitError.NotRemoteBranch,
+            let .Some(pair) = move split else {
+                fail fiveed.git.process.GitError.NotRemoteBranch
             }
             let short: str = pair.1
             let local: bool = false
@@ -1659,9 +1646,8 @@ priv fn run_ref_action(
         },
         .DeleteRemote { name } => {
             let split: Option<(str, str)> = state.refs.split_remote(name)
-            let pair: (str, str) = match split {
-                .Some(p) => p,
-                .None => fail fiveed.git.process.GitError.NotRemoteBranch,
+            let .Some(pair) = move split else {
+                fail fiveed.git.process.GitError.NotRemoteBranch
             }
             let remote: str = pair.0
             let branch: str = pair.1
@@ -1815,9 +1801,8 @@ priv fn rebase_edit(
         fail fiveed.git.process.GitError.HistoryChanged
     }
     let found: Option<u64> = fiveed.git.history.Info.find(state.history, commit_hash)
-    let index: u64 = match found {
-        .Some(i) => i,
-        .None => fail fiveed.git.process.GitError.HistoryChanged,
+    let .Some(index) = found else {
+        fail fiveed.git.process.GitError.HistoryChanged
     }
     let is_newer: bool = step is .Newer
     let is_older: bool = step is .Squash | .Fixup | .Older
@@ -1945,9 +1930,8 @@ priv fn run_op_action(
     match action {
         .Continue | .Abort | .Skip => {
             let detected: Option<fiveed.git.ops.Op> = detect_op(repo, mut runner)?
-            let op: fiveed.git.ops.Op = match detected {
-                .Some(found) => found,
-                .None => fail fiveed.git.process.GitError.NoOperationInProgress,
+            let .Some(op) = move detected else {
+                fail fiveed.git.process.GitError.NoOperationInProgress
             }
             let flag: str = match action {
                 .Continue => "--continue",
@@ -2047,10 +2031,10 @@ priv fn discard_change(
     let index_stage = change.status.index()
     if index_stage is .Added | .Copied || (index_stage is .Renamed && change.original is .Some(_)) {
         let log: str = fiveed.git.process.run_write(mut runner, repo.root, ["rm", "-f", "-q", "--", change.path.clone()], Option.None)?
-        match change.original {
-            .Some(original) => restore_path(repo, mut runner, original.clone())?,
-            .None => log,
+        let .Some(original) = change.original else {
+            return log
         }
+        restore_path(repo, mut runner, original.clone())?
     } else {
         restore_path(repo, mut runner, change.path.clone())?
     }
