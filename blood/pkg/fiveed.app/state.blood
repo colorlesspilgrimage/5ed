@@ -11,7 +11,6 @@ pub enum Panel {
     Editor,
     Git,
     Build,
-    Agent,
 }
 
 /// Which surface owns keyboard focus.
@@ -20,7 +19,6 @@ pub enum Focus {
     Editor,
     Git,
     Build,
-    Agent,
     Lister,
     Prompt,
 }
@@ -33,11 +31,14 @@ pub enum EditStyle {
 }
 
 /// Keyboard mode for editor focus: Command (keys go through the binding maps;
-/// `Space` opens the leader) or Insert (printable keys type into the buffer).
+/// `Space` opens the leader), Insert (printable keys type into the buffer) or
+/// Visual (vim-style selection: motions grow the range, `Space` opens the
+/// `keys_visual` copy/cut/paste leader).
 @derive(Copy, Eq, Hash, Show)
 pub enum EditMode {
     Command,
     Insert,
+    Visual,
 }
 
 /// One shell message.
@@ -61,9 +62,6 @@ pub enum Msg {
     GitSelect(u64),
     GitRefresh,
     BuildRefresh,
-    /// Focus an agent pane (`agents.panes[i]`).
-    AgentFocus(u64),
-    AgentRestart,
     ToastDismiss,
     /// Background job `slot` finished; drain its result channel.
     JobReady(u64),
@@ -377,16 +375,14 @@ priv fn clamp(v: u32, lo: u32, hi: u32) -> u32 {
     }
 }
 
-/// Input queued by `on_event` for the run loop's live agent `Session`.
+/// Input queued for the run loop's live agent `Session`.
 ///
-/// `on_event` is a plain `tui.run` callback that cannot hold the linear
-/// `Session`; it records the agent-pane input here and the draw closure flushes
-/// it through `Session.forward_key` / `forward_paste` / `mouse_event`.
+/// `on_event`/`submit_prompt` are plain callbacks that cannot hold the linear
+/// `Session`; a message for the agent is queued here and the draw closure
+/// flushes it through `Session.send_line`.
 pub enum AgentInput {
-    Key { code: u32, mods: u8, kind: u8, key: u32, us_key: Option<u32> },
-    Mouse { kind: u8, button: u8, col: u32, row: u32, mods: u8, sub_x: u8, sub_y: u8, col_local: i64, row_local: i64 },
-    Paste(str),
-    Copy,
+    /// One line of text to write to the agent's stdin, followed by Return.
+    Line(str),
 }
 
 /// One background job slot, shown as `Running: <label>` in the status bar.
@@ -412,6 +408,9 @@ pub struct State {
     pub edit_mode: EditMode,
     /// True while the Command-mode space leader waits for its second key.
     pub space_pending: bool,
+    /// The first-level leader group letter (`"f"` … `"r"`), empty at the first
+    /// level (and when the leader is closed).
+    pub space_group: str,
     /// Clock stamps for the stepped motion: when the mode changed, when the
     /// space leader opened, when the last save landed, when the lister opened
     /// and when the toast appeared (0 = never).
@@ -420,12 +419,15 @@ pub struct State {
     pub saved_ns: u64,
     pub lister_ns: u64,
     pub toast_ns: u64,
+    /// Live reveal animations (wipe, curtain, bloom) and the frame signature
+    /// they were started against.
+    pub motion: fiveed.app.motion.Motion,
     /// Editor panes, left then right. Always at least one.
     pub panels: Vec<fiveed.app.editor.EditorPane>,
     /// Index of the active editor pane.
     pub active: u64,
     pub focus: Focus,
-    /// Overlay panel drawn over the editor (git, build output, agent pane).
+    /// Overlay panel drawn over the editor (git, build output).
     pub overlay: Option<Panel>,
     /// Last line of `*messages*`, shown in the message line.
     pub message: str,
@@ -454,7 +456,7 @@ pub struct State {
     pub last_cli: Option<CliSpec>,
     /// The loaded `project.5ed`, when one was found at startup.
     pub project: Option<fiveed.project.project.Project>,
-    /// Input queued for the agent pane's live terminal (`Session.forward_*`).
+    /// Input queued for the agent's live terminal (`Session.send_line`).
     pub agent_input: Vec<AgentInput>,
     /// Last text copied from an agent pane (no system clipboard service yet).
     pub clipboard: str,
@@ -469,7 +471,7 @@ pub struct State {
     pub multi_paste: Option<MultiPasteState>,
     /// Per-pane EOL mode set by `set_eol_mode_*`, applied on save/newline.
     pub eol_modes: Vec<(u64, fiveed.core.endings.Endings)>,
-    /// Jump back-stack (`Control+P`): the places earlier jumps left, newest
+    /// Jump back-stack (`Space n p`): the places earlier jumps left, newest
     /// last (`docs/buffers-and-jumps.md`).
     pub jumps: Vec<fiveed.app.jumps.JumpPoint>,
     /// The active jump list: the build output (`*compilation*`) or a generated
@@ -525,11 +527,13 @@ pub fn State.new(config: fiveed.config.parse.Config) -> State {
         edit_style: EditStyle.Fiveed,
         edit_mode: EditMode.Command,
         space_pending: false,
+        space_group: "".clone(),
         mode_ns: 0u64,
         leader_ns: 0u64,
         saved_ns: 0u64,
         lister_ns: 0u64,
         toast_ns: 0u64,
+        motion: fiveed.app.motion.Motion.new(),
         panels,
         active: 0u64,
         focus: Focus.Editor,
@@ -612,7 +616,6 @@ pub fn State.active_panel(s: State) -> Panel {
     match s.focus {
         .Git => Panel.Git,
         .Build => Panel.Build,
-        .Agent => Panel.Agent,
         _ => Panel.Editor,
     }
 }

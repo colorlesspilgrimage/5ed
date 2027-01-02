@@ -9,7 +9,9 @@ port and the legacy C++ editor were retired at the cutover.
 ## Highlights
 
 - **Command-driven editing.** Every action is a command, reachable by name from
-  the command lister (`Alt+X`) and rebindable in `bindings.5ed`. See
+  the command lister (`Space x`) or through the two-level Space leader (`Space`
+  then a group letter then the command key), and rebindable in `bindings.5ed`.
+  No Control, Alt or function-key chords. See
   [Default keys](docs/keys.md) and [Commands](docs/commands.md).
 - **Split panes and jumps.** Edit several files side by side, follow compiler
   diagnostics from the build panel to source, and keep a sticky jump list. See
@@ -21,8 +23,9 @@ port and the legacy C++ editor were retired at the cutover.
   and build commands that open diagnostics. See [Projects](docs/projects.md).
 - **Git panel.** Status, diffs, staging, branches, commits and stashes without
   leaving the editor. See [Git panel](docs/git.md).
-- **Terminal and agent panes.** Run a shell, Claude Code, Codex or another tool
-  in a pane next to the editor. See [Agent panes](docs/agents.md).
+- **Agents.** Run Claude Code, Codex or another tool in the background, message
+  it from a prompt, and read its output in the `*agent*` buffer. See
+  [Agents](docs/agents.md).
 - **Editing modes.** The cursor-and-mark mode and a notepad-like edit mode. See
   [Notepad-like mode](docs/notepad-mode.md).
 

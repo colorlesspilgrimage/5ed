@@ -56,14 +56,24 @@ map != "" && /^[ \t]*\{ *"/ {
     echo "This file is generated from \`ship_files/bindings.5ed\` by \`scripts/gen-docs.sh\`. Do not edit it."
     echo "The test \`check-docs\` fails when it is out of date."
     echo
-    echo "A key is written as the modifiers and then the key name, for example \`Control+Shift+S\`."
+    echo "A key is written as the modifiers and then the key name, for example \`Shift+O\`."
     echo "The names are the ones \`bindings.5ed\` uses (see [bindings](bindings.md))."
-    for map in keys_global keys_file keys_code keys_space; do
+    echo
+    echo "Every command is reached through the two-level Space leader: \`Space\` then a"
+    echo "group letter (\`f\` file, \`e\` edit, \`s\` search, \`n\` navigate, \`v\` view,"
+    echo "\`c\` code, \`g\` git, \`p\` project, \`a\` agent, \`m\` macro, \`r\` run), or a"
+    echo "direct key (\`x\` command lister, \`q\` quit), then the command key. In visual"
+    echo "mode \`Space\` opens \`keys_visual\` (\`c\` copy, \`x\` cut, \`p\` paste). There"
+    echo "are no Control, Alt or F-key bindings."
+    for map in $(awk '/^[a-z_]+ = \{/ { print $1 }' "$BINDINGS"); do
         case $map in
             keys_global) title="Global map (\`keys_global\`)"; text="Works in every view, also in a lister or the build panel." ;;
             keys_file) title="File map (\`keys_file\`)"; text="Works in a text view. It also has everything in the global map." ;;
             keys_code) title="Code map (\`keys_code\`)"; text="Works in a buffer whose file extension is in \`treat_as_code\`. It also has everything in the file map." ;;
-            keys_space) title="Space leader map (\`keys_space\`)"; text="Works in command mode after pressing \`Space\`: the next key runs the command in this map." ;;
+            keys_space) title="Space leader map (\`keys_space\`)"; text="Works in command mode after pressing \`Space\`: the next key runs the command in this map or opens a group." ;;
+            keys_visual) title="Visual mode leader map (\`keys_visual\`)"; text="Works in visual mode after pressing \`Space\`: the next key copies, cuts or pastes the selection." ;;
+            keys_space_*) letter=${map#keys_space_}; title="Space group \`$letter\` (\`$map\`)"; text="Second level after \`Space\` and the group letter \`$letter\`." ;;
+            *) title="Map (\`$map\`)"; text="Works in this map." ;;
         esac
         echo
         echo "## $title"
@@ -87,7 +97,7 @@ map != "" && /^[ \t]*\{ *"/ {
     echo "This file is generated from \`blood/pkg/fiveed.config/data/commands.tsv\` and \`ship_files/bindings.5ed\` by \`scripts/gen-docs.sh\`. Do not edit it."
     echo "The test \`check-docs\` fails when it is out of date."
     echo
-    echo "Every command can be run by name from the command lister (\`Alt+X\`). The third column shows its keys in the shipped \`bindings.5ed\`."
+    echo "Every command can be run by name from the command lister (\`Space x\`). The third column shows its keys in the shipped \`bindings.5ed\`."
     echo
     printf "%s commands.\n" "$(wc -l < "$TMP/commands.tsv" | tr -d ' ')"
     echo

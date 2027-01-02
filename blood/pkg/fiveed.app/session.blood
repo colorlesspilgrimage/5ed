@@ -1,57 +1,37 @@
-//! Run-loop-owned live agent terminals (M6.4).
+//! Run-loop-owned live agent terminal.
 //!
 //! `State` stays owned `Storable` data; the linear `fiveed.agentterm.Terminal`
-//! handles (pty + vt emulator) live here, one slot per open agent pane, keyed
-//! by the pane's agent name (`AgentPanelState.open_pane` keeps names unique).
+//! handle (pty + vt emulator) lives here, one slot for the active agent,
+//! keyed by its agent name.
 //!
 //! The run loop owns one `Session` for its whole life and consumes it with
-//! `Session.close(move s)` on exit (the drop path closes every terminal).
+//! `Session.close(move s)` on exit (the drop path closes the terminal).
 //!
-//! Wiring for `fiveed.app.run` (M6.5):
+//! Wiring for `fiveed.app.run`:
 //!   let sess = fiveed.app.session.Session.new(state.root.clone())
 //!   fiveed.app.session.Session.set_waker(mut sess, wake.waker())
 //!   each loop turn:
-//!     fiveed.app.session.Session.sync(mut sess, mut state)   // spawn on first draw,
-//!                                                            // resize, scroll, rows
-//!     let fd = fiveed.app.session.Session.wait_fd(sess, state, active)  // extra_fd
+//!     fiveed.app.session.Session.sync(mut sess, mut state)   // spawn/stop
 //!     ... terminal.WakeChannel.wait_host(wake, host, fd, deadline_ns) ...
 //!     fiveed.app.session.Session.poll(mut sess, mut state, deadline_ns)
+//!     fiveed.app.session.Session.send_line(mut sess, mut state, text)
 //!     draw(mut state, mut view)
-//!     on_event: 5ed chords -> keys.route; everything else ->
-//!       fiveed.app.session.Session.forward_key / forward_paste / forward_mouse
-//!     after on_event: fiveed.app.session.Session.sync(mut sess, mut state)
-//!       (applies scroll changes made by agent_panel.handle_key, stops closed panes)
 //!   exit: fiveed.app.session.Session.close(move sess)
 //!
-//! Public API:
-//!   Session.new(base: str) -> Session
-//!   Session.set_waker(mut s: Session, w: terminal.Waker)
-//!   Session.sync(mut s: Session, mut st: State) -> ()
-//!       needs { pty.PtySys, std.sys.Fs, std.os.Libc, std.sys.Threads, terminal.TermWakeSys }
-//!       (set pane.rows/cols from the panel layout before the first sync so the
-//!        program spawns at its real size; later changes resize the terminal)
-//!   Session.poll(mut s: Session, mut st: State, deadline_ns: u64) -> bool
-//!       needs { pty.PtySys, std.os.Libc }
-//!   Session.forward_key(mut s: Session, mut st: State, pane: u64, ev: terminal.Event) -> bool
-//!   Session.forward_paste(mut s: Session, mut st: State, pane: u64, text: str) -> bool
-//!   Session.forward_mouse(mut s: Session, mut st: State, pane: u64, ev: terminal.Event,
-//!                         col: u32, row: u32) -> bool
-//!   Session.scroll(mut s: Session, mut st: State, pane: u64, lines: i64) -> bool
-//!   Session.wait_fd(s: Session, st: State, pane: u64) -> Option<i32>
-//!   Session.any_fd(s: Session) -> Option<i32>
-//!   Session.stop_pane(mut s: Session, st: State, pane: u64) -> bool
-//!       needs { std.sys.Threads, pty.PtySys, std.os.Libc, terminal.TermWakeSys }
-//!   Session.kill_pane(mut s: Session, st: State, pane: u64) -> bool
-//!       needs { std.sys.Threads, pty.PtySys, std.os.Libc, terminal.TermWakeSys }
-//!   Session.close(move s: Session) needs { pty.PtySys, std.os.Libc }
-//!   copy_screen(mut pane: AgentPane, screen: view vt.Terminal)
-//!
-//! `stop_pane`/`kill_pane` hand the terminal to a `std.sys.Thread` worker (a
+//! `sync` spawns the active agent when its status is `NotStarted` and hands a
+//! terminal whose agent was closed or replaced to a `std.sys.Thread` worker (a
 //! program that ignores hangup makes `pty.Pty.close` block up to its grace);
 //! the worker reaps it, sends `(name, generation, exit_code)` on the session's
 //! done channel and calls the registered `terminal.Waker`, so the UI loop never
-//! blocks. A result for a pane that was restarted or closed is ignored.
+//! blocks. A result for a slot that was restarted is ignored.
 namespace fiveed.app.session
+
+/// Fixed terminal grid (there is no pane to size it from).
+pub const AGENT_ROWS: u16 = 200u16;
+/// Fixed terminal columns.
+pub const AGENT_COLS: u16 = 240u16;
+/// Scrollback rows mirrored into the `*agent*` buffer.
+pub const OUTPUT_HISTORY: u64 = 5000u64;
 
 /// One live terminal slot: agent name, generation, terminal and wait fd.
 priv struct Slot {
@@ -71,7 +51,7 @@ priv struct StopJob {
     priv kill: bool,
 }
 
-/// Watched-tree state for one running agent pane.
+/// Watched-tree state for the running agent.
 priv struct WatchSlot {
     priv name: str,
     priv watch: Option<fiveed.agentterm.DirWatch>,
@@ -81,13 +61,13 @@ priv struct WatchSlot {
     priv told_trunc: bool,
 }
 
-/// How often the touched-file watcher scans a pane's tree.
-pub const TOUCH_INTERVAL_NS: u64 = 50_000_000u64
+/// How often the touched-file watcher scans the agent's tree.
+pub const TOUCH_INTERVAL_NS: u64 = 50_000_000u64;
 
-/// Live agent terminals and their completion channel, owned by the run loop.
+/// Live agent terminal and its completion channel, owned by the run loop.
 ///
-/// Linear: it owns the `Terminal`s, the worker `Thread`s and the directory
-/// watches; consume it with `Session.close(move s)`.
+/// Linear: it owns the `Terminal`, the worker `Thread`s and the directory
+/// watch; consume it with `Session.close(move s)`.
 pub struct Session {
     priv base: str,
     priv waker: Option<terminal.Waker>,
@@ -100,7 +80,7 @@ pub struct Session {
     priv touched_next_ns: u64,
 }
 
-/// A fresh session with no terminals; `base` is the directory agent `cwd`s are
+/// A fresh session with no terminal; `base` is the directory agent `cwd`s are
 /// resolved against.
 pub fn Session.new(base: str) -> Session {
     let done = std.sync.Channel.new<(str, u64, i32)>(64u64)
@@ -123,7 +103,7 @@ pub fn Session.set_waker(mut s: Session, w: terminal.Waker) {
     s.waker = Option.Some(w)
 }
 
-/// Convert a child exit status to the pane's exit code (signals report 128+n,
+/// Convert a child exit status to an exit code (signals report 128+n,
 /// unknown reports -1).
 priv fn exit_code(st: pty.ExitStatus) -> i32 {
     match st {
@@ -133,106 +113,7 @@ priv fn exit_code(st: pty.ExitStatus) -> i32 {
     }
 }
 
-priv fn clamp_u16(x: u64) -> u16 {
-    if x > 65535u64 { 65535u16 } else { x.to_u16() }
-}
-
-/// Copy the visible screen, cursor and scrollback offset of a vt terminal into
-/// `pane`: `lines` gets one sanitized string per row, `scroll` the lines back.
-pub fn copy_screen(mut pane: fiveed.app.agent_panel.AgentPane, screen: view vt.Terminal) {
-    let rows: u64 = vt.Terminal.rows(screen)
-    let cols: u64 = vt.Terminal.cols(screen)
-    let cur: vt.Cursor = vt.Terminal.cursor(screen)
-    let alt: bool = vt.Terminal.is_alt_screen(screen)
-    if pane.alt_screen != alt {
-        // A change of screen (the program started or left a full screen)
-        // clears the selection.
-        pane.sel_rows.clear()
-        pane.alt_screen = alt
-    }
-    pane.rows = clamp_u16(rows)
-    pane.cols = clamp_u16(cols)
-    pane.cursor_row = clamp_u16(cur.row)
-    pane.cursor_col = clamp_u16(cur.col)
-    pane.cursor_visible = cur.visible
-    pane.scroll = vt.Terminal.viewport_offset(screen)
-    pane.lines.clear()
-    for r in 0..rows {
-        pane.lines.push(fiveed.app.state.safe_text(vt.Terminal.row_text(screen, r)))
-    }
-}
-
-/// Copy the terminal's selection spans (visible rows, 0-based columns) into
-/// `pane.sel_rows` for reverse-video drawing.
-pub fn capture_selection(mut pane: fiveed.app.agent_panel.AgentPane, t: fiveed.agentterm.Terminal) {
-    pane.sel_rows.clear()
-    let ends = fiveed.agentterm.Terminal.selection(t)
-    let (a, b) = match ends {
-        .Some(pair) => pair,
-        .None => return,
-    }
-    let screen: view vt.Terminal = fiveed.agentterm.Terminal.screen(t)
-    let rows: u64 = vt.Terminal.rows(screen)
-    let cols: u64 = vt.Terminal.cols(screen)
-    let alt: bool = vt.Terminal.is_alt_screen(screen)
-    if cols == 0u64 {
-        return
-    }
-    for r in 0..rows {
-        let id: u64 = if alt {
-            vt.Screen.viewport_abs_row(screen.alt, r)
-        } else {
-            vt.Screen.viewport_abs_row(screen.primary, r)
-        }
-        if id >= a.row && id <= b.row {
-            let first: u64 = if id == a.row { a.col } else { 0u64 }
-            let last: u64 = if id == b.row { b.col } else { cols - 1u64 }
-            let lo: u64 = if first >= cols { cols - 1u64 } else { first }
-            let hi: u64 = if last >= cols { cols - 1u64 } else { last }
-            if lo <= hi {
-                pane.sel_rows.push(fiveed.app.agent_panel.SelSpan {
-                    row: clamp_u16(r),
-                    first: clamp_u16(lo),
-                    last: clamp_u16(hi),
-                })
-            }
-        }
-    }
-}
-
-/// Copy rows, cursor, scroll and exit status of a live terminal into `pane`.
-priv fn capture_terminal(mut pane: fiveed.app.agent_panel.AgentPane, t: fiveed.agentterm.Terminal) {
-    copy_screen(mut pane, fiveed.agentterm.Terminal.screen(t))
-    capture_selection(mut pane, t)
-    match t.last_activity {
-        .Some(ns) => pane.last_output_ns = ns,
-        .None => (),
-    }
-    match t.status {
-        .Some(st) => {
-            pane.status = fiveed.app.agent_panel.AgentStatus.Exited(exit_code(st))
-        }
-        .None => (),
-    }
-}
-
-/// Index of the pane named `name`, if it is open.
-priv fn find_pane(st: fiveed.app.state.State, name: str) -> Option<u64> {
-    let n = st.agents.panes.len()
-    for i in 0..n {
-        match st.agents.panes.get_view(i) {
-            .Some(p) => {
-                if p.name == name {
-                    return Option.Some(i)
-                }
-            }
-            .None => (),
-        }
-    }
-    Option.None
-}
-
-/// Index of the slot named `name`, if it is open.
+/// Index of the slot named `name`, if it exists.
 priv fn find_slot(s: Session, name: str) -> Option<u64> {
     let items = s.slots.view_linear()
     for i in 0..items.len() {
@@ -243,47 +124,36 @@ priv fn find_slot(s: Session, name: str) -> Option<u64> {
     Option.None
 }
 
-/// Spawn the configured agent for pane `ix`; sets `Running` or `Failed`.
-priv fn spawn_pane_terminal(mut st: fiveed.app.state.State, ix: u64) -> Option<fiveed.agentterm.Terminal> needs { pty.PtySys, std.sys.Fs } {
-    let name: str = st.agents.panes[ix].name.clone()
-    let m = st.agents.configured.len()
-    let found: Option<u64> = Option.None
-    for i in 0..m {
-        match st.agents.configured.get_view(i) {
-            .Some(a) => {
-                if a.name == name {
-                    found = Option.Some(i)
-                }
-            }
-            .None => (),
+/// Spawn the active configured agent; sets `Running` or `Failed`.
+priv fn spawn_active(mut st: fiveed.app.state.State) -> Option<fiveed.agentterm.Terminal> needs { pty.PtySys, std.sys.Fs } {
+    let name: str = match st.agents.active {
+        .Some(n) => n.clone(),
+        .None => return Option.None,
+    }
+    let ai: u64 = match fiveed.app.agent_panel.configured_index(st.agents, name.clone()) {
+        .Some(i) => i,
+        .None => {
+            st.agents.status = fiveed.app.agent_panel.AgentStatus.Failed
+            fiveed.app.state.State.note(mut st, "agent ${name}: not configured")
+            return Option.None
         }
     }
-    match found {
-        .Some(ai) => {
-            let rows: u16 = st.agents.panes[ix].rows
-            let cols: u16 = st.agents.panes[ix].cols
-            let base: str = st.root.clone()
-            let a = st.agents.configured[ai]
-            let spawned: Option<fiveed.agentterm.Terminal> = try {
-                Option.Some(fiveed.agentterm.Agent.spawn(a, base, rows, cols)?)
-            } catch {
-                std.sys.IoError { .. } => Option.None,
-            }
-            match move spawned {
-                .Some(t) => {
-                    st.agents.panes[ix].status = fiveed.app.agent_panel.AgentStatus.Running
-                    Option.Some(t)
-                }
-                .None => {
-                    st.agents.panes[ix].status = fiveed.app.agent_panel.AgentStatus.Failed
-                    fiveed.app.state.State.note(mut st, "agent ${name}: failed to start")
-                    Option.None
-                }
-            }
+    let base: str = st.root.clone()
+    let a = st.agents.configured[ai]
+    let spawned: Option<fiveed.agentterm.Terminal> = try {
+        Option.Some(fiveed.agentterm.Agent.spawn(a, base, AGENT_ROWS, AGENT_COLS)?)
+    } catch {
+        std.sys.IoError { .. } => Option.None,
+    }
+    match move spawned {
+        .Some(t) => {
+            st.agents.status = fiveed.app.agent_panel.AgentStatus.Running
+            st.agents.last_output_ns = 0u64
+            Option.Some(t)
         }
         .None => {
-            st.agents.panes[ix].status = fiveed.app.agent_panel.AgentStatus.Failed
-            fiveed.app.state.State.note(mut st, "agent ${name}: not configured")
+            st.agents.status = fiveed.app.agent_panel.AgentStatus.Failed
+            fiveed.app.state.State.note(mut st, "agent ${name}: failed to start")
             Option.None
         }
     }
@@ -353,83 +223,84 @@ priv fn reap_threads(mut s: Session) {
     }
 }
 
-/// Reconcile the session with `st`: spawn a terminal for every pane that has
-/// not started (first draw), resize changed panes, apply scroll changes made by
-/// `agent_panel.handle_key`, copy rows into `AgentPane.lines`, and stop
-/// terminals whose pane was closed.
+/// Trim trailing blank lines (and spaces on the last line) from terminal text
+/// and end it with one newline when it has any content.
+priv fn trim_output(raw: str) -> str {
+    let end: u64 = raw.len()
+    let i: u64 = end
+    while i > 0u64 {
+        let b: u8 = raw.byte(i - 1u64)
+        if b == 10u8 || b == 13u8 || b == 32u8 || b == 9u8 {
+            i -= 1u64
+        } else {
+            break
+        }
+    }
+    if i == 0u64 {
+        return "".clone()
+    }
+    let out = std.text.with_capacity(i + 1u64)
+    out.push(raw[0u64..i].clone())
+    out.push("\n")
+    out
+}
+
+/// Read the terminal's status and text into `st`: update `last_output_ns`,
+/// record an exit and mirror the plain text into the `*agent*` buffer.
+priv fn capture_agent(mut st: fiveed.app.state.State, t: fiveed.agentterm.Terminal) {
+    let name: str = t.name.clone()
+    match t.last_activity {
+        .Some(ns) => st.agents.last_output_ns = ns,
+        .None => (),
+    }
+    let text: str = trim_output(fiveed.agentterm.Terminal.plain_text(t, OUTPUT_HISTORY))
+    fiveed.app.agent_panel.mirror_output(mut st, text)
+    match t.status {
+        .Some(exit) => {
+            let was_running: bool = st.agents.status is .Running
+            let code: i32 = exit_code(exit)
+            st.agents.status = fiveed.app.agent_panel.AgentStatus.Exited(code)
+            if was_running {
+                fiveed.app.state.State.note(mut st, "agent ${name} exited (${code})")
+            }
+        }
+        .None => (),
+    }
+}
+
+/// Reconcile the session with `st`: spawn the active agent when its status is
+/// `NotStarted`, capture output of the running terminal, and stop terminals
+/// whose agent was closed or replaced.
 pub fn Session.sync(mut s: Session, mut st: fiveed.app.state.State) needs { pty.PtySys, std.sys.Fs, std.os.Libc, std.sys.Threads, terminal.TermWakeSys } {
     let out = Vec.new_linear<Slot>()
     let orphans = Vec.new_linear<fiveed.agentterm.Terminal>()
+    let wanted: Option<str> = match st.agents.active {
+        .Some(n) => Option.Some(n.clone()),
+        .None => Option.None,
+    }
     let mut_gen: u64 = s.next_gen
     Vec.drain_with<Slot>(move s.slots, |move slot: Slot| {
         let Slot { name, gen, term, fd } = move slot
-        match find_pane(st, name) {
-            .Some(ix) => {
-                let restart: bool = st.agents.panes[ix].status is .NotStarted
-                let mut_term: Option<fiveed.agentterm.Terminal> = term
-                if restart {
-                    // Enter on an exited pane restarted it: the old terminal is already
-                    // reaped, so closing it is immediate.
-                    match move mut_term {
-                        .Some(t) => {
-                            let _ = fiveed.agentterm.Terminal.stop(move t)
-                        }
-                        .None => (),
-                    }
-                    mut_term = Option.None
-                }
-                match move mut_term {
-                    .Some(t) => {
-                        let want_rows: u16 = st.agents.panes[ix].rows
-                        let want_cols: u16 = st.agents.panes[ix].cols
-                        let size: vt.GridSize = vt.Terminal.size(fiveed.agentterm.Terminal.screen(t))
-                        if size.rows != want_rows.to_u64() || size.cols != want_cols.to_u64() {
-                            let ok: bool = try {
-                                fiveed.agentterm.Terminal.resize(mut t, want_rows, want_cols)?
-                                true
-                            } catch {
-                                std.sys.IoError { .. } => false,
-                            }
-                            if !ok {
-                                st.agents.panes[ix].status = fiveed.app.agent_panel.AgentStatus.Failed
-                                fiveed.app.state.State.note(mut st, "agent ${name}: resize failed")
-                            }
-                        }
-                        let have: u64 = fiveed.agentterm.Terminal.scrollback(t)
-                        let want: u64 = st.agents.panes[ix].scroll
-                        if want != have {
-                            let delta: i64 = want.to_i64() - have.to_i64()
-                            fiveed.agentterm.Terminal.scroll(mut t, delta)
-                        }
-                        capture_terminal(mut st.agents.panes[ix], t)
-                        let next_fd: Option<i32> = match t.status {
-                            .Some(_) => Option.None,
-                            .None => fiveed.agentterm.Terminal.extra_fd(t),
-                        }
-                        out.push_linear(Slot { name, gen, term: Option.Some(t), fd: next_fd })
-                    }
-                    .None => {
-                        if st.agents.panes[ix].status is .NotStarted {
-                            match spawn_pane_terminal(mut st, ix) {
-                                .Some(t) => {
-                                    let g: u64 = mut_gen
-                                    mut_gen += 1u64
-                                    let next_fd: Option<i32> = fiveed.agentterm.Terminal.extra_fd(t)
-                                    out.push_linear(Slot { name, gen: g, term: Option.Some(t), fd: next_fd })
-                                }
-                                .None => {
-                                    out.push_linear(Slot { name, gen, term: Option.None, fd: Option.None })
-                                }
-                            }
-                        } else {
-                            out.push_linear(Slot { name, gen, term: Option.None, fd: Option.None })
-                        }
+        let same: bool = match wanted {
+            .Some(w) => w == name,
+            .None => false,
+        }
+        if !same {
+            match move term {
+                .Some(t) => {
+                    if t.status is .Some(_) {
+                        let _ = fiveed.agentterm.Terminal.stop(move t)
+                    } else {
+                        orphans.push_linear(t)
                     }
                 }
+                .None => (),
             }
-            .None => {
-                // The pane was closed: hand its terminal to a worker.
-                match move term {
+        } else {
+            let restart: bool = st.agents.status is .NotStarted || st.agents.status is .Failed
+            let mut_term: Option<fiveed.agentterm.Terminal> = term
+            if restart {
+                match move mut_term {
                     .Some(t) => {
                         if t.status is .Some(_) {
                             let _ = fiveed.agentterm.Terminal.stop(move t)
@@ -439,37 +310,65 @@ pub fn Session.sync(mut s: Session, mut st: fiveed.app.state.State) needs { pty.
                     }
                     .None => (),
                 }
+                mut_term = Option.None
+            }
+            match move mut_term {
+                .Some(t) => {
+                    capture_agent(mut st, t)
+                    let next_fd: Option<i32> = match t.status {
+                        .Some(_) => Option.None,
+                        .None => fiveed.agentterm.Terminal.extra_fd(t),
+                    }
+                    out.push_linear(Slot { name, gen, term: Option.Some(t), fd: next_fd })
+                }
+                .None => {
+                    if st.agents.status is .NotStarted {
+                        match spawn_active(mut st) {
+                            .Some(t) => {
+                                let g: u64 = mut_gen
+                                mut_gen += 1u64
+                                let next_fd: Option<i32> = fiveed.agentterm.Terminal.extra_fd(t)
+                                out.push_linear(Slot { name, gen: g, term: Option.Some(t), fd: next_fd })
+                            }
+                            .None => {
+                                out.push_linear(Slot { name, gen, term: Option.None, fd: Option.None })
+                            }
+                        }
+                    } else {
+                        out.push_linear(Slot { name, gen, term: Option.None, fd: Option.None })
+                    }
+                }
             }
         }
     })
     s.slots = out
     s.next_gen = mut_gen
-    // Stop orphaned terminals off the UI thread (no pane carries "" as a name).
+    // Stop orphaned terminals off the UI thread (no slot carries "" as a name).
     Vec.drain_with<fiveed.agentterm.Terminal>(move orphans, |move t: fiveed.agentterm.Terminal| {
         let _ = offload(mut s, "".clone(), 0u64, false, move t)
     })
-    // Panes opened since the last sync.
-    let panes_n = st.agents.panes.len()
-    for ix in 0..panes_n {
-        if st.agents.panes[ix].status is .NotStarted && find_slot(s, st.agents.panes[ix].name) is .None {
-            match spawn_pane_terminal(mut st, ix) {
-                .Some(t) => {
-                    let g: u64 = s.next_gen
-                    s.next_gen += 1u64
-                    let pname: str = st.agents.panes[ix].name.clone()
-                    let next_fd: Option<i32> = fiveed.agentterm.Terminal.extra_fd(t)
-                    s.slots.push_linear(Slot { name: pname, gen: g, term: Option.Some(t), fd: next_fd })
+    // The active agent was selected since the last sync: start it.
+    match wanted {
+        .Some(w) => {
+            if st.agents.status is .NotStarted && find_slot(s, w) is .None {
+                match spawn_active(mut st) {
+                    .Some(t) => {
+                        let g: u64 = s.next_gen
+                        s.next_gen += 1u64
+                        let next_fd: Option<i32> = fiveed.agentterm.Terminal.extra_fd(t)
+                        s.slots.push_linear(Slot { name: w, gen: g, term: Option.Some(t), fd: next_fd })
+                    }
+                    .None => (),
                 }
-                .None => (),
             }
         }
+        .None => (),
     }
 }
 
-/// Poll every running terminal until `deadline_ns` (an absolute monotonic
-/// deadline, `0` = poll once), split across the running terminals, reap exit
-/// statuses and worker results, and copy changed rows into the panes. Returns
-/// whether anything changed.
+/// Poll the live terminal until `deadline_ns` (an absolute monotonic deadline,
+/// `0` = poll once), reap exit statuses and worker results, and mirror changed
+/// output into the `*agent*` buffer. Returns whether anything changed.
 pub fn Session.poll(mut s: Session, mut st: fiveed.app.state.State, deadline_ns: u64) -> bool needs { pty.PtySys, std.os.Libc } {
     let changed: bool = false
     reap_threads(mut s)
@@ -477,22 +376,26 @@ pub fn Session.poll(mut s: Session, mut st: fiveed.app.state.State, deadline_ns:
         match std.sync.Channel.try_recv<(str, u64, i32)>(s.done) {
             .Ok(msg) => {
                 let (name, gen, code) = msg
-                match find_pane(st, name) {
-                    .Some(ix) => {
-                        // Ignore a result for a slot that was restarted under the same name.
-                        let stale: bool = match find_slot(s, name) {
-                            .Some(si) => {
-                                let items = s.slots.view_linear()
-                                items[si].gen != gen
+                let active_name: Option<str> = match st.agents.active {
+                    .Some(n) => Option.Some(n.clone()),
+                    .None => Option.None,
+                }
+                let current: bool = match active_name {
+                    .Some(an) => an == name,
+                    .None => false,
+                }
+                if current {
+                    match find_slot(s, name) {
+                        .Some(si) => {
+                            let items = s.slots.view_linear()
+                            if items[si].gen == gen && st.agents.status is .Running {
+                                st.agents.status = fiveed.app.agent_panel.AgentStatus.Exited(code)
+                                fiveed.app.state.State.note(mut st, "agent ${name} exited (${code})")
+                                changed = true
                             }
-                            .None => false,
                         }
-                        if !stale {
-                            st.agents.panes[ix].status = fiveed.app.agent_panel.AgentStatus.Exited(code)
-                            changed = true
-                        }
+                        .None => (),
                     }
-                    .None => (),
                 }
             }
             .Err(_) => break,
@@ -500,16 +403,6 @@ pub fn Session.poll(mut s: Session, mut st: fiveed.app.state.State, deadline_ns:
     }
     let now: u64 = std.perf.now_ns()
     let budget: u64 = if deadline_ns == 0u64 || deadline_ns <= now { 0u64 } else { deadline_ns - now }
-    let running: u64 = 0u64
-    {
-        let items = s.slots.view_linear()
-        for i in 0..items.len() {
-            if items[i].fd is .Some(_) {
-                running += 1u64
-            }
-        }
-    }
-    let share: u64 = if running > 0u64 { budget / running } else { 0u64 }
     let out = Vec.new_linear<Slot>()
     Vec.drain_with<Slot>(move s.slots, |move slot: Slot| {
         let Slot { name, gen, term, fd } = move slot
@@ -518,7 +411,7 @@ pub fn Session.poll(mut s: Session, mut st: fiveed.app.state.State, deadline_ns:
                 let mut_t = t
                 let mut_did: bool = false
                 if mut_t.status is .None {
-                    let dl: u64 = if share == 0u64 { 0u64 } else { std.perf.now_ns() + share }
+                    let dl: u64 = if budget == 0u64 { 0u64 } else { std.perf.now_ns() + budget }
                     let failed: bool = try {
                         let (did, _n) = fiveed.agentterm.Terminal.poll_read(mut mut_t, dl)?
                         mut_did = did
@@ -527,25 +420,15 @@ pub fn Session.poll(mut s: Session, mut st: fiveed.app.state.State, deadline_ns:
                         std.sys.IoError { .. } => true,
                     }
                     if failed {
-                        match find_pane(st, name) {
-                            .Some(ix) => {
-                                st.agents.panes[ix].status = fiveed.app.agent_panel.AgentStatus.Failed
-                                fiveed.app.state.State.note(mut st, "agent ${name}: read failed")
-                                changed = true
-                            }
-                            .None => (),
-                        }
+                        st.agents.status = fiveed.app.agent_panel.AgentStatus.Failed
+                        fiveed.app.state.State.note(mut st, "agent ${name}: read failed")
+                        changed = true
                     }
                 }
                 let exited: bool = mut_t.status is .Some(_)
                 if mut_did || exited {
-                    match find_pane(st, name) {
-                        .Some(ix) => {
-                            capture_terminal(mut st.agents.panes[ix], mut_t)
-                            changed = true
-                        }
-                        .None => (),
-                    }
+                    capture_agent(mut st, mut_t)
+                    changed = true
                 }
                 let next_fd: Option<i32> = match mut_t.status {
                     .Some(_) => Option.None,
@@ -562,344 +445,58 @@ pub fn Session.poll(mut s: Session, mut st: fiveed.app.state.State, deadline_ns:
     changed
 }
 
-/// Modifier bits (`terminal.MOD_*`) to vt key modifiers.
-priv fn key_mods(mods: u8) -> vt.KeyMods {
-    vt.KeyMods {
-        shift: (mods & terminal.MOD_SHIFT) != 0u8,
-        alt: (mods & terminal.MOD_ALT) != 0u8,
-        ctrl: (mods & terminal.MOD_CTRL) != 0u8,
-        super_key: (mods & terminal.MOD_SUPER) != 0u8,
+/// A Return key event for the child.
+priv fn enter_key() -> vt.KeyEvent {
+    vt.KeyEvent {
+        key: vt.Key.Enter,
+        mods: vt.KeyMods { shift: false, alt: false, ctrl: false, super_key: false },
+        action: vt.KeyAction.Press,
+        text: "".clone(),
+        shifted_key: Option.None,
+        base_layout_key: Option.None,
     }
 }
 
-priv fn key_action(kind: u8) -> vt.KeyAction {
-    if kind == terminal.KEY_RELEASE {
-        vt.KeyAction.Release
-    } else if kind == terminal.KEY_REPEAT {
-        vt.KeyAction.Repeat
-    } else {
-        vt.KeyAction.Press
-    }
-}
-
-/// Translate a host key event to the emulator's key event.
-priv fn to_vt_key(ev: terminal.Event) -> Option<vt.KeyEvent> {
-    match ev {
-        .Key { code, mods, kind, key, us_key } => {
-            let vk: Option<vt.Key> = if code == terminal.KEY_ENTER {
-                Option.Some(vt.Key.Enter)
-            } else if code == terminal.KEY_TAB {
-                Option.Some(vt.Key.Tab)
-            } else if code == terminal.KEY_ESCAPE {
-                Option.Some(vt.Key.Escape)
-            } else if code == terminal.KEY_BACKSPACE {
-                Option.Some(vt.Key.Backspace)
-            } else if code == terminal.KEY_INSERT {
-                Option.Some(vt.Key.Insert)
-            } else if code == terminal.KEY_DELETE {
-                Option.Some(vt.Key.Delete)
-            } else if code == terminal.KEY_LEFT {
-                Option.Some(vt.Key.Left)
-            } else if code == terminal.KEY_RIGHT {
-                Option.Some(vt.Key.Right)
-            } else if code == terminal.KEY_UP {
-                Option.Some(vt.Key.Up)
-            } else if code == terminal.KEY_DOWN {
-                Option.Some(vt.Key.Down)
-            } else if code == terminal.KEY_PAGE_UP {
-                Option.Some(vt.Key.PageUp)
-            } else if code == terminal.KEY_PAGE_DOWN {
-                Option.Some(vt.Key.PageDown)
-            } else if code == terminal.KEY_HOME {
-                Option.Some(vt.Key.Home)
-            } else if code == terminal.KEY_END {
-                Option.Some(vt.Key.End)
-            } else if code == terminal.KEY_KP_BEGIN {
-                Option.Some(vt.Key.Keypad(vt.KeypadKey.Begin))
-            } else if code >= terminal.KEY_F1 && code < terminal.KEY_F1 + 20u32 {
-                Option.Some(vt.Key.F((code - terminal.KEY_F1 + 1u32).to_u8()))
-            } else if code >= 32u32 && code < 57344u32 && code != 127u32 {
-                Option.Some(vt.Key.Char(code))
-            } else {
-                Option.None
-            }
-            match vk {
-                .Some(k) => {
-                    let text: str = match k {
-                        .Char(cp) => std.text.from_scalar(cp),
-                        _ => "".clone(),
-                    }
-                    let base: Option<u32> = match us_key {
-                        .Some(u) => Option.Some(u),
-                        .None => if key != 0u32 { Option.Some(key) } else { Option.None },
-                    }
-                    Option.Some(vt.KeyEvent {
-                        key: k,
-                        mods: key_mods(mods),
-                        action: key_action(kind),
-                        text,
-                        shifted_key: Option.None,
-                        base_layout_key: base,
-                    })
-                }
-                .None => Option.None,
-            }
-        }
-        _ => Option.None,
-    }
-}
-
-priv fn mouse_button(button: u8) -> vt.MouseButton {
-    if button == 0u8 {
-        vt.MouseButton.Left
-    } else if button == 1u8 {
-        vt.MouseButton.Middle
-    } else if button == 2u8 {
-        vt.MouseButton.Right
-    } else if button >= 4u8 {
-        vt.MouseButton.Extra(button - 4u8)
-    } else {
-        vt.MouseButton.None
-    }
-}
-
-/// Translate a host mouse event at pane-local cell `(col, row)`.
-priv fn to_vt_mouse(ev: terminal.Event, col: u32, row: u32) -> Option<vt.MouseEvent> {
-    match ev {
-        .Mouse { kind, button, mods, .. } => {
-            let mb: vt.MouseButton = if kind == terminal.MOUSE_SCROLL_UP {
-                vt.MouseButton.WheelUp
-            } else if kind == terminal.MOUSE_SCROLL_DOWN {
-                vt.MouseButton.WheelDown
-            } else if kind == terminal.MOUSE_SCROLL_LEFT {
-                vt.MouseButton.WheelLeft
-            } else if kind == terminal.MOUSE_SCROLL_RIGHT {
-                vt.MouseButton.WheelRight
-            } else if kind == terminal.MOUSE_MOVE {
-                vt.MouseButton.None
-            } else {
-                mouse_button(button)
-            }
-            let action: vt.MouseAction = if kind == terminal.MOUSE_RELEASE {
-                vt.MouseAction.Release
-            } else if kind == terminal.MOUSE_DRAG || kind == terminal.MOUSE_MOVE {
-                vt.MouseAction.Move
-            } else {
-                vt.MouseAction.Press
-            }
-            Option.Some(vt.MouseEvent {
-                button: mb,
-                action,
-                mods: key_mods(mods),
-                col: col.to_u64(),
-                row: row.to_u64(),
-            })
-        }
-        _ => Option.None,
-    }
-}
-
-/// Forward a key event to pane `pane`'s program. Returns whether it was sent.
-pub fn Session.forward_key(mut s: Session, mut st: fiveed.app.state.State, pane: u64, ev: terminal.Event) -> bool needs { pty.PtySys, std.os.Libc } {
-    let kev: vt.KeyEvent = match to_vt_key(ev) {
-        .Some(k) => k,
+/// Write one line of text and Return to the active agent's stdin. Returns
+/// false when no running terminal holds the active agent.
+pub fn Session.send_line(mut s: Session, st: fiveed.app.state.State, text: str) -> bool needs { pty.PtySys, std.os.Libc } {
+    let name: str = match st.agents.active {
+        .Some(n) => n.clone(),
         .None => return false,
     }
-    let name: str = match st.agents.panes.get_view(pane) {
-        .Some(p) => p.name.clone(),
+    let idx: u64 = match find_slot(s, name) {
+        .Some(i) => i,
         .None => return false,
     }
-    let sent: bool = false
     let out = Vec.new_linear<Slot>()
+    let sent: bool = false
     Vec.drain_with<Slot>(move s.slots, |move slot: Slot| {
         let Slot { name: sn, gen, term, fd } = move slot
-        if sn == name {
-            match move term {
-                .Some(t) => {
-                    let mut_t = t
-                    if mut_t.status is .None {
-                        let ok: bool = try {
-                            fiveed.agentterm.Terminal.input(mut mut_t, kev)?
-                            true
-                        } catch {
-                            std.sys.IoError { .. } => false,
-                        }
-                        sent = ok
-                        if ok {
-                            // Typing takes the pane to the end of its output.
-                            match find_pane(st, sn) {
-                                .Some(ix) => capture_terminal(mut st.agents.panes[ix], mut_t),
-                                .None => (),
-                            }
-                        }
+        match move term {
+            .Some(t) => {
+                let mut_t = t
+                if sn == name && mut_t.status is .None {
+                    let ok: bool = try {
+                        fiveed.agentterm.Terminal.paste(mut mut_t, text.clone())?
+                        fiveed.agentterm.Terminal.input(mut mut_t, enter_key())?
+                        true
+                    } catch {
+                        std.sys.IoError { .. } => false,
                     }
-                    out.push_linear(Slot { name: sn, gen, term: Option.Some(mut_t), fd })
+                    if ok {
+                        sent = true
+                    }
                 }
-                .None => out.push_linear(Slot { name: sn, gen, term: Option.None, fd }),
+                out.push_linear(Slot { name: sn, gen, term: Option.Some(mut_t), fd })
             }
-        } else {
-            out.push_linear(Slot { name: sn, gen, term, fd })
+            .None => out.push_linear(Slot { name: sn, gen, term: Option.None, fd }),
         }
     })
     s.slots = out
     sent
 }
 
-/// Forward a paste to pane `pane`'s program (bracketed when it asked).
-pub fn Session.forward_paste(mut s: Session, mut st: fiveed.app.state.State, pane: u64, text: str) -> bool needs { pty.PtySys, std.os.Libc } {
-    let name: str = match st.agents.panes.get_view(pane) {
-        .Some(p) => p.name.clone(),
-        .None => return false,
-    }
-    let sent: bool = false
-    let out = Vec.new_linear<Slot>()
-    Vec.drain_with<Slot>(move s.slots, |move slot: Slot| {
-        let Slot { name: sn, gen, term, fd } = move slot
-        if sn == name {
-            match move term {
-                .Some(t) => {
-                    let mut_t = t
-                    if mut_t.status is .None {
-                        let ok: bool = try {
-                            fiveed.agentterm.Terminal.paste(mut mut_t, text)?
-                            true
-                        } catch {
-                            std.sys.IoError { .. } => false,
-                        }
-                        sent = ok
-                    }
-                    out.push_linear(Slot { name: sn, gen, term: Option.Some(mut_t), fd })
-                }
-                .None => out.push_linear(Slot { name: sn, gen, term: Option.None, fd }),
-            }
-        } else {
-            out.push_linear(Slot { name: sn, gen, term, fd })
-        }
-    })
-    s.slots = out
-    sent
-}
-
-/// Forward a mouse event at pane-local cell `(col, row)`: to the program when
-/// it asked for the mouse; otherwise a wheel step scrolls the pane's history.
-/// Returns whether the event was used.
-pub fn Session.forward_mouse(mut s: Session, mut st: fiveed.app.state.State, pane: u64, ev: terminal.Event, col: u32, row: u32) -> bool needs { pty.PtySys, std.os.Libc } {
-    let mev: vt.MouseEvent = match to_vt_mouse(ev, col, row) {
-        .Some(m) => m,
-        .None => return false,
-    }
-    let name: str = match st.agents.panes.get_view(pane) {
-        .Some(p) => p.name.clone(),
-        .None => return false,
-    }
-    let wheel: i64 = match ev {
-        .Mouse { kind, .. } => {
-            if kind == terminal.MOUSE_SCROLL_UP {
-                3i64
-            } else if kind == terminal.MOUSE_SCROLL_DOWN {
-                -3i64
-            } else {
-                0i64
-            }
-        }
-        _ => 0i64,
-    }
-    let handled: bool = false
-    let out = Vec.new_linear<Slot>()
-    Vec.drain_with<Slot>(move s.slots, |move slot: Slot| {
-        let Slot { name: sn, gen, term, fd } = move slot
-        if sn == name {
-            match move term {
-                .Some(t) => {
-                    let mut_t = t
-                    if mut_t.status is .None {
-                        let wanted: bool = try {
-                            fiveed.agentterm.Terminal.mouse(mut mut_t, mev)?
-                        } catch {
-                            std.sys.IoError { .. } => false,
-                        }
-                        if wanted {
-                            handled = true
-                        } else if wheel != 0i64 {
-                            if vt.Terminal.is_alt_screen(fiveed.agentterm.Terminal.screen(mut_t)) {
-                                // A full-screen program has no history: the wheel sends arrows.
-                                send_arrows(mut mut_t, wheel > 0i64, 3u64)
-                            } else {
-                                fiveed.agentterm.Terminal.scroll(mut mut_t, wheel)
-                            }
-                            handled = true
-                            match find_pane(st, sn) {
-                                .Some(ix) => capture_terminal(mut st.agents.panes[ix], mut_t),
-                                .None => (),
-                            }
-                        }
-                    }
-                    out.push_linear(Slot { name: sn, gen, term: Option.Some(mut_t), fd })
-                }
-                .None => out.push_linear(Slot { name: sn, gen, term: Option.None, fd }),
-            }
-        } else {
-            out.push_linear(Slot { name: sn, gen, term, fd })
-        }
-    })
-    s.slots = out
-    handled
-}
-
-/// Scroll pane `pane`'s history by `lines` (`> 0` up into scrollback) and copy
-/// the new rows into the pane.
-pub fn Session.scroll(mut s: Session, mut st: fiveed.app.state.State, pane: u64, lines: i64) -> bool needs { pty.PtySys, std.os.Libc } {
-    let name: str = match st.agents.panes.get_view(pane) {
-        .Some(p) => p.name.clone(),
-        .None => return false,
-    }
-    let did: bool = false
-    let out = Vec.new_linear<Slot>()
-    Vec.drain_with<Slot>(move s.slots, |move slot: Slot| {
-        let Slot { name: sn, gen, term, fd } = move slot
-        if sn == name {
-            match move term {
-                .Some(t) => {
-                    let mut_t = t
-                    if mut_t.status is .None {
-                        fiveed.agentterm.Terminal.scroll(mut mut_t, lines)
-                        match find_pane(st, sn) {
-                            .Some(ix) => {
-                                capture_terminal(mut st.agents.panes[ix], mut_t)
-                                did = true
-                            }
-                            .None => (),
-                        }
-                    }
-                    out.push_linear(Slot { name: sn, gen, term: Option.Some(mut_t), fd })
-                }
-                .None => out.push_linear(Slot { name: sn, gen, term: Option.None, fd }),
-            }
-        } else {
-            out.push_linear(Slot { name: sn, gen, term, fd })
-        }
-    })
-    s.slots = out
-    did
-}
-
-/// The wait fd of pane `pane`'s running terminal (for `wait_host`'s `extra_fd`).
-pub fn Session.wait_fd(s: Session, st: fiveed.app.state.State, pane: u64) -> Option<i32> {
-    match st.agents.panes.get_view(pane) {
-        .Some(p) => {
-            let items = s.slots.view_linear()
-            for i in 0..items.len() {
-                if items[i].name == p.name {
-                    return items[i].fd
-                }
-            }
-            Option.None
-        }
-        .None => Option.None,
-    }
-}
-
-/// The wait fd of the first running terminal.
+/// The wait fd of the running terminal.
 pub fn Session.any_fd(s: Session) -> Option<i32> {
     let items = s.slots.view_linear()
     for i in 0..items.len() {
@@ -911,64 +508,7 @@ pub fn Session.any_fd(s: Session) -> Option<i32> {
     Option.None
 }
 
-/// Stop pane `pane`'s terminal on a worker (hangup, grace, kill); the pane
-/// reports `Exited(code)` when the worker finishes. Returns whether a terminal
-/// was handed off.
-pub fn Session.stop_pane(mut s: Session, st: fiveed.app.state.State, pane: u64) -> bool needs { std.sys.Threads, pty.PtySys, std.os.Libc, terminal.TermWakeSys } {
-    let name: str = match st.agents.panes.get_view(pane) {
-        .Some(p) => p.name.clone(),
-        .None => return false,
-    }
-    let idx: u64 = match find_slot(s, name) {
-        .Some(i) => i,
-        .None => return false,
-    }
-    let removed: Option<Slot> = try {
-        Option.Some(s.slots.remove(idx)?)
-    } catch {
-        std.NotFound { .. } => Option.None,
-    }
-    match move removed {
-        .Some(slot) => {
-            let Slot { name: sn, gen, term, .. } = move slot
-            match move term {
-                .Some(t) => offload(mut s, sn, gen, false, move t),
-                .None => false,
-            }
-        }
-        .None => false,
-    }
-}
-
-/// Kill pane `pane`'s terminal at once on a worker (SIGKILL); the pane reports
-/// `Exited(code)` when the worker finishes.
-pub fn Session.kill_pane(mut s: Session, st: fiveed.app.state.State, pane: u64) -> bool needs { std.sys.Threads, pty.PtySys, std.os.Libc, terminal.TermWakeSys } {
-    let name: str = match st.agents.panes.get_view(pane) {
-        .Some(p) => p.name.clone(),
-        .None => return false,
-    }
-    let idx: u64 = match find_slot(s, name) {
-        .Some(i) => i,
-        .None => return false,
-    }
-    let removed: Option<Slot> = try {
-        Option.Some(s.slots.remove(idx)?)
-    } catch {
-        std.NotFound { .. } => Option.None,
-    }
-    match move removed {
-        .Some(slot) => {
-            let Slot { name: sn, gen, term, .. } = move slot
-            match move term {
-                .Some(t) => offload(mut s, sn, gen, true, move t),
-                .None => false,
-            }
-        }
-        .None => false,
-    }
-}
-
-/// Close every terminal and join every worker (the drop path). Consumes the
+/// Close the terminal and join every worker (the drop path). Consumes the
 /// session; call it when the run loop exits.
 pub fn Session.close(move s: Session) needs { pty.PtySys, std.os.Libc, std.sys.Fs } {
     let Session { slots, done, sink, threads, watchers, .. } = move s
@@ -1026,7 +566,7 @@ priv fn path_open(st: fiveed.app.state.State, path: str) -> bool {
     false
 }
 
-/// Resolve the working directory of the agent pane named `name`.
+/// Resolve the working directory of the agent named `name`.
 priv fn pane_cwd(s: Session, st: fiveed.app.state.State, name: str) -> str needs { std.sys.Fs } {
     let c = st.agents.configured.len()
     for i in 0..c {
@@ -1045,7 +585,7 @@ priv fn pane_cwd(s: Session, st: fiveed.app.state.State, name: str) -> str needs
     std.sys.Fs.resolve(s.base) ?? s.base.clone()
 }
 
-/// Drain at most `MAX_PANE_FILES` ready files for one pane, opening each new
+/// Drain at most `MAX_PANE_FILES` ready files for the agent, opening each new
 /// text file as a buffer without taking a panel. Returns whether anything
 /// opened and the updated watcher bookkeeping.
 priv fn take_touched(
@@ -1077,7 +617,7 @@ priv fn take_touched(
                 c_more = true
                 fiveed.app.state.State.note(
                     mut st,
-                    "agent: it wrote more files than the pane opens (32). The rest are not opened.",
+                    "agent: it wrote more files than the agent opens (32). The rest are not opened.",
                 )
                 c_changed = true
             }
@@ -1151,7 +691,15 @@ priv fn take_touched(
     (opened, c_count, c_more, c_trunc, c_changed)
 }
 
-/// Poll the touched-file watchers: ensure one watch per running agent pane's
+/// Whether the active agent named `name` is running.
+priv fn agent_running(st: fiveed.app.state.State, name: str) -> bool {
+    match st.agents.active {
+        .Some(n) => n == name && st.agents.status is .Running,
+        .None => false,
+    }
+}
+
+/// Poll the touched-file watchers: ensure one watch for the running agent's
 /// resolved cwd, open finished text files, and note the caps. `now_ns` is a
 /// monotonic deadline: the scan runs at most once per `TOUCH_INTERVAL_NS`, so
 /// the loop does not busy-spin. Returns whether anything changed.
@@ -1177,20 +725,11 @@ pub fn Session.poll_touched(mut s: Session, mut st: fiveed.app.state.State, now_
     fiveed.app.agent_panel.ensure_config(mut st)
     s.touched_next_ns = now_ns + TOUCH_INTERVAL_NS
     let changed: bool = false
-    let any_running: bool = false
-    let pn = st.agents.panes.len()
-    for i in 0..pn {
-        if st.agents.panes[i].status is .Running {
-            any_running = true
-        }
-    }
+    let any_running: bool = st.agents.status is .Running && st.agents.active is .Some(_)
     let out = Vec.new_linear<WatchSlot>()
     Vec.drain_with<WatchSlot>(move s.watchers, |move w: WatchSlot| {
         let WatchSlot { name, watch, opened, count, told_more, told_trunc } = move w
-        let running: bool = match find_pane(st, name) {
-            .Some(ix) => st.agents.panes[ix].status is .Running,
-            .None => false,
-        }
+        let running: bool = agent_running(st, name)
         match move watch {
             .Some(dw) => {
                 if running {
@@ -1214,12 +753,12 @@ pub fn Session.poll_touched(mut s: Session, mut st: fiveed.app.state.State, now_
         }
     })
     s.watchers = out
-    // Open watches for running panes that do not have one yet.
-    for i in 0..pn {
-        if !(st.agents.panes[i].status is .Running) {
-            continue
+    // Open a watch for the running agent when it does not have one yet.
+    if any_running {
+        let name: str = match st.agents.active {
+            .Some(n) => n.clone(),
+            .None => "".clone(),
         }
-        let name: str = st.agents.panes[i].name.clone()
         let have: bool = false
         let items = s.watchers.view_linear()
         for k in 0..items.len() {
@@ -1227,27 +766,26 @@ pub fn Session.poll_touched(mut s: Session, mut st: fiveed.app.state.State, now_
                 have = true
             }
         }
-        if have {
-            continue
-        }
-        let cwd: str = pane_cwd(s, st, name)
-        let opened: Option<fiveed.agentterm.DirWatch> = try {
-            Option.Some(fiveed.agentterm.DirWatch.open(cwd)?)
-        } catch {
-            std.sys.IoError { .. } => Option.None,
-        }
-        match move opened {
-            .Some(dw) => {
-                s.watchers.push_linear(WatchSlot {
-                    name,
-                    watch: Option.Some(dw),
-                    opened: Vec.new<str>(),
-                    count: 0u64,
-                    told_more: false,
-                    told_trunc: false,
-                })
+        if !have {
+            let cwd: str = pane_cwd(s, st, name.clone())
+            let opened: Option<fiveed.agentterm.DirWatch> = try {
+                Option.Some(fiveed.agentterm.DirWatch.open(cwd)?)
+            } catch {
+                std.sys.IoError { .. } => Option.None,
             }
-            .None => (),
+            match move opened {
+                .Some(dw) => {
+                    s.watchers.push_linear(WatchSlot {
+                        name,
+                        watch: Option.Some(dw),
+                        opened: Vec.new<str>(),
+                        count: 0u64,
+                        told_more: false,
+                        told_trunc: false,
+                    })
+                }
+                .None => (),
+            }
         }
     }
     if !any_running && s.watchers.len_linear() == 0u64 {
@@ -1256,8 +794,8 @@ pub fn Session.poll_touched(mut s: Session, mut st: fiveed.app.state.State, now_
     changed
 }
 
-/// Next time `poll_touched` should run (absolute monotonic ns), or `0` when no
-/// pane is watched.
+/// Next time `poll_touched` should run (absolute monotonic ns), or `0` when
+/// nothing is watched.
 pub fn Session.touched_deadline(s: Session) -> u64 {
     let items = s.watchers.view_linear()
     for i in 0..items.len() {
@@ -1266,196 +804,4 @@ pub fn Session.touched_deadline(s: Session) -> u64 {
         }
     }
     0u64
-}
-
-// ---------------------------------------------------------------------------
-// Mouse selection, copy and full-screen wheel
-// ---------------------------------------------------------------------------
-
-priv fn arrow_key(up: bool) -> vt.KeyEvent {
-    vt.KeyEvent {
-        key: if up { vt.Key.Up } else { vt.Key.Down },
-        mods: vt.KeyMods { shift: false, alt: false, ctrl: false, super_key: false },
-        action: vt.KeyAction.Press,
-        text: "".clone(),
-        shifted_key: Option.None,
-        base_layout_key: Option.None,
-    }
-}
-
-/// Send `count` arrow keys to the program (wheel over a full-screen program).
-priv fn send_arrows(mut t: fiveed.agentterm.Terminal, up: bool, count: u64) needs { pty.PtySys, std.os.Libc } {
-    let n: u64 = if count > 12u64 { 12u64 } else { count }
-    for _i in 0..n {
-        let ok: bool = try {
-            fiveed.agentterm.Terminal.input(mut t, arrow_key(up))?
-            true
-        } catch {
-            std.sys.IoError { .. } => false,
-        }
-        if !ok {
-            break
-        }
-    }
-}
-
-/// Handle a mouse event in pane `pane` at pane-local cell `(col, row)` (row may
-/// be negative or past the pane while dragging, to scroll the output). A
-/// program that asked for the mouse gets it unless `Shift` is held; otherwise
-/// left-drag selects, double/triple clicks select word/line, release finishes,
-/// and a click without a drag clears. The wheel scrolls history, or sends arrow
-/// keys to a full-screen program. Returns whether the event was used.
-pub fn Session.mouse_event(
-    mut s: Session,
-    mut st: fiveed.app.state.State,
-    pane: u64,
-    ev: terminal.Event,
-    col: i64,
-    row: i64,
-    now_ns: u64,
-) -> bool needs { pty.PtySys, std.os.Libc } {
-    let kind: u8 = match ev {
-        .Mouse { kind, .. } => kind,
-        _ => return false,
-    }
-    let button: u8 = match ev {
-        .Mouse { button, .. } => button,
-        _ => 0u8,
-    }
-    let mods: u8 = match ev {
-        .Mouse { mods, .. } => mods,
-        _ => 0u8,
-    }
-    let shift: bool = (mods & terminal.MOD_SHIFT) != 0u8
-    let name: str = match st.agents.panes.get_view(pane) {
-        .Some(p) => p.name.clone(),
-        .None => return false,
-    }
-    let handled: bool = false
-    let out = Vec.new_linear<Slot>()
-    Vec.drain_with<Slot>(move s.slots, |move slot: Slot| {
-        let Slot { name: sn, gen, term, fd } = move slot
-        if sn == name {
-            match move term {
-                .Some(t) => {
-                    let mut_t = t
-                    if mut_t.status is .None {
-                        let screen: view vt.Terminal = fiveed.agentterm.Terminal.screen(mut_t)
-                        let rows: u64 = vt.Terminal.rows(screen)
-                        let cols: u64 = vt.Terminal.cols(screen)
-                        let alt: bool = vt.Terminal.is_alt_screen(screen)
-                        // Program mouse request (ignored with Shift).
-                        let wanted: bool = false
-                        if !shift {
-                            let c: i64 = if col < 0i64 { 0i64 } else if col.to_u64() >= cols { cols.saturating_sub(1u64).to_i64() } else { col }
-                            let r: i64 = if row < 0i64 { 0i64 } else if row.to_u64() >= rows { rows.saturating_sub(1u64).to_i64() } else { row }
-                            let mev: Option<vt.MouseEvent> = to_vt_mouse(ev, c.to_u32(), r.to_u32())
-                            match mev {
-                                .Some(m) => {
-                                    wanted = try {
-                                        fiveed.agentterm.Terminal.mouse(mut mut_t, m)?
-                                    } catch {
-                                        std.sys.IoError { .. } => false,
-                                    }
-                                }
-                                .None => (),
-                            }
-                        }
-                        if wanted {
-                            handled = true
-                            match find_pane(st, sn) {
-                                .Some(ix) => capture_selection(mut st.agents.panes[ix], mut_t),
-                                .None => (),
-                            }
-                        } else if kind == terminal.MOUSE_SCROLL_UP || kind == terminal.MOUSE_SCROLL_DOWN {
-                            let up: bool = kind == terminal.MOUSE_SCROLL_UP
-                            if alt {
-                                send_arrows(mut mut_t, up, 3u64)
-                            } else {
-                                fiveed.agentterm.Terminal.scroll(mut mut_t, if up { 3i64 } else { -3i64 })
-                            }
-                            match find_pane(st, sn) {
-                                .Some(ix) => capture_terminal(mut st.agents.panes[ix], mut_t),
-                                .None => (),
-                            }
-                            handled = true
-                        } else if kind == terminal.MOUSE_PRESS && button == 0u8 {
-                            if row >= 0i64 && row.to_u64() < rows {
-                                let c: u64 = if col < 0i64 { 0u64 } else if col.to_u64() >= cols { cols - 1u64 } else { col.to_u64() }
-                                fiveed.agentterm.Terminal.select_start(mut mut_t, row.to_u64(), c, now_ns)
-                                match find_pane(st, sn) {
-                                    .Some(ix) => capture_selection(mut st.agents.panes[ix], mut_t),
-                                    .None => (),
-                                }
-                            }
-                            handled = true
-                        } else if kind == terminal.MOUSE_DRAG {
-                            if fiveed.agentterm.Terminal.selecting(mut_t) {
-                                let mut_r: i64 = row
-                                if mut_r < 0i64 {
-                                    fiveed.agentterm.Terminal.scroll(mut mut_t, 1i64)
-                                    mut_r = 0i64
-                                } else if mut_r.to_u64() >= rows {
-                                    fiveed.agentterm.Terminal.scroll(mut mut_t, -1i64)
-                                    mut_r = rows.saturating_sub(1u64).to_i64()
-                                }
-                                let c: u64 = if col < 0i64 { 0u64 } else if col.to_u64() >= cols { cols - 1u64 } else { col.to_u64() }
-                                fiveed.agentterm.Terminal.select_extend(mut mut_t, mut_r.to_u64(), c)
-                                match find_pane(st, sn) {
-                                    .Some(ix) => {
-                                        capture_screen_and_selection(mut st.agents.panes[ix], mut_t)
-                                    }
-                                    .None => (),
-                                }
-                            }
-                            handled = true
-                        } else if kind == terminal.MOUSE_RELEASE {
-                            if fiveed.agentterm.Terminal.selecting(mut_t) || fiveed.agentterm.Terminal.selection(mut_t) is .Some(_) {
-                                fiveed.agentterm.Terminal.select_finish(mut mut_t)
-                                match find_pane(st, sn) {
-                                    .Some(ix) => capture_selection(mut st.agents.panes[ix], mut_t),
-                                    .None => (),
-                                }
-                            }
-                            handled = true
-                        }
-                    }
-                    let next_fd: Option<i32> = match mut_t.status {
-                        .Some(_) => Option.None,
-                        .None => fiveed.agentterm.Terminal.extra_fd(mut_t),
-                    }
-                    out.push_linear(Slot { name: sn, gen, term: Option.Some(mut_t), fd: next_fd })
-                }
-                .None => out.push_linear(Slot { name: sn, gen, term: Option.None, fd }),
-            }
-        } else {
-            out.push_linear(Slot { name: sn, gen, term, fd })
-        }
-    })
-    s.slots = out
-    handled
-}
-
-/// Copy the screen rows and selection spans of a terminal into `pane`.
-priv fn capture_screen_and_selection(mut pane: fiveed.app.agent_panel.AgentPane, t: fiveed.agentterm.Terminal) {
-    copy_screen(mut pane, fiveed.agentterm.Terminal.screen(t))
-    capture_selection(mut pane, t)
-}
-
-/// The selected text of pane `pane`'s terminal, if any.
-pub fn Session.copy_selection(s: Session, st: fiveed.app.state.State, pane: u64) -> Option<str> {
-    let name: str = match st.agents.panes.get_view(pane) {
-        .Some(p) => p.name.clone(),
-        .None => return Option.None,
-    }
-    let items = s.slots.view_linear()
-    for i in 0..items.len() {
-        if items[i].name == name {
-            match items[i].term {
-                .Some(t) => return fiveed.agentterm.Terminal.selected_text(t),
-                .None => return Option.None,
-            }
-        }
-    }
-    Option.None
 }

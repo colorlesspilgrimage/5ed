@@ -124,8 +124,42 @@ priv fn parse_assignments(src: str) -> Vec<(str, u32, Value)> {
     out
 }
 
+/// Drop `//` line comments that are not inside a string literal.
+priv fn strip_comments(src: str) -> str {
+    let out = std.text.with_capacity(src.len())
+    let n = src.len()
+    let i = 0u64
+    let in_str = false
+    while i < n {
+        let c = src.byte(i)
+        if in_str {
+            if c == 34u8 {
+                in_str = false
+            }
+            std.text.push_char(mut out, std.text.Char(c.to_u32()))
+            i += 1u64
+            continue
+        }
+        if c == 34u8 {
+            in_str = true
+            std.text.push_char(mut out, std.text.Char(c.to_u32()))
+            i += 1u64
+            continue
+        }
+        if c == 47u8 && i + 1u64 < n && src.byte(i + 1u64) == 47u8 {
+            while i < n && src.byte(i) != 10u8 {
+                i += 1u64
+            }
+            continue
+        }
+        std.text.push_char(mut out, std.text.Char(c.to_u32()))
+        i += 1u64
+    }
+    out
+}
+
 pub fn test_config_from_source(src: str) -> Config {
-    test_config(parse_assignments(src))
+    test_config(parse_assignments(strip_comments(src)))
 }
 
 namespace fiveed.config.bindings
@@ -375,51 +409,97 @@ test "shipped bindings golden check" {
         let cfg = fiveed.config.parse.test_config_from_source(src)
         let (keys, errors) = Bindings.load(cfg)
         assert errors.len() == 0
-        assert is_cmd(keys.resolve("keys_code", "S", CONTROL), fiveed.config.commands.Command.Save)
+        // Plain keys only: arrows and the line ends in the file map, Tab in
+        // the code map, Return for the read-only position jump.
+        assert is_cmd(keys.resolve("keys_file", "Up", 0u8), fiveed.config.commands.Command.MoveUp)
+        assert is_cmd(keys.resolve("keys_file", "Return", 0u8), fiveed.config.commands.Command.IfReadOnlyGotoPosition)
+        assert is_cmd(keys.resolve("keys_code", "Tab", 0u8), fiveed.config.commands.Command.WordComplete)
         assert is_cmd(
-            keys.resolve("keys_code", "O", CONTROL),
+            keys.resolve("keys_code", "Tab", SHIFT),
+            fiveed.config.commands.Command.AutoIndentLineAtCursor,
+        )
+        // The first level: only the two direct commands.
+        assert is_cmd(keys.resolve("keys_space", "X", 0u8), fiveed.config.commands.Command.CommandLister)
+        assert is_cmd(keys.resolve("keys_space", "Q", 0u8), fiveed.config.commands.Command.Exit5ed)
+        assert keys.resolve("keys_space", "S", 0u8) is .None
+        // Second level: `space f s` saves, `space f O` opens or creates,
+        // `space e /` comments, `space g o` opens git.
+        assert is_cmd(keys.resolve("keys_space_f", "S", 0u8), fiveed.config.commands.Command.Save)
+        assert is_cmd(
+            keys.resolve("keys_space_f", "O", SHIFT),
             fiveed.config.commands.Command.InteractiveOpenOrNew,
         )
+        assert is_cmd(keys.resolve("keys_space_f", "O", 0u8), fiveed.config.commands.Command.InteractiveOpen)
+        assert keys.resolve("keys_space_f", "S", SHIFT) is .None
         assert is_cmd(
-            keys.resolve("keys_code", "W", CONTROL),
-            fiveed.config.commands.Command.JumpToDefinitionAtCursor,
+            keys.resolve("keys_space_e", "ForwardSlash", 0u8),
+            fiveed.config.commands.Command.CommentLineToggle,
         )
+        assert is_cmd(keys.resolve("keys_space_g", "O", 0u8), fiveed.config.commands.Command.GitOpen)
+        // Visual mode leader.
+        assert is_cmd(keys.resolve("keys_visual", "C", 0u8), fiveed.config.commands.Command.Copy)
+        assert is_cmd(keys.resolve("keys_visual", "X", 0u8), fiveed.config.commands.Command.Cut)
         assert is_cmd(
-            keys.resolve("keys_global", "U", CONTROL),
-            fiveed.config.commands.Command.KeyboardMacroStartRecording,
+            keys.resolve("keys_visual", "P", 0u8),
+            fiveed.config.commands.Command.PasteAndIndent,
         )
-        assert is_cmd(
-            keys.resolve("keys_file", "S", CONTROL | SHIFT),
-            fiveed.config.commands.Command.SaveAllDirtyBuffers,
-        )
-        assert keys.resolve("keys_agent", "S", CONTROL) is .None
-        assert is_cmd(
-            keys.resolve("keys_agent", "W", CONTROL | SHIFT),
-            fiveed.config.commands.Command.AgentClose,
-        )
-        assert is_cmd(
-            keys.resolve("keys_git", "X", ALT),
-            fiveed.config.commands.Command.CommandLister,
-        )
-        assert is_cmd(
-            keys.resolve("keys_space", "F", 0u8),
-            fiveed.config.commands.Command.InteractiveOpen,
-        )
-        assert is_cmd(
-            keys.resolve("keys_space", "ForwardSlash", 0u8),
-            fiveed.config.commands.Command.Search,
-        )
-        assert is_cmd(
-            keys.resolve("keys_space", "S", 0u8),
-            fiveed.config.commands.Command.Save,
-        )
-        assert is_chord(
-            keys.key_for("keys_code", fiveed.config.commands.Command.Save),
-            "S",
-            CONTROL,
-        )
-        let save_chords = keys.chords("keys_code", fiveed.config.commands.Command.Save)
-        assert save_chords.len() == 1
-        assert save_chords[0].0 == "S" && save_chords[0].1 == CONTROL
+        // Undo, redo and the F-key project commands are unbound everywhere.
+        for map in keys.map_names() {
+            assert keys.resolve(map, "Z", CONTROL) is .None
+            assert keys.resolve(map, "Y", CONTROL) is .None
+            assert keys.resolve(map, "F1", 0u8) is .None
+        }
     }
+}
+
+test "shipped bindings have no Control or Alt chords" {
+    provide { std.sys.Host } {
+        let src = std.sys.Fs.read_text("../ship_files/bindings.5ed")?
+        let cfg = fiveed.config.parse.test_config_from_source(src)
+        let (keys, errors) = Bindings.load(cfg)
+        assert errors.len() == 0
+        for map in keys.map_names() {
+            for entry in keys.map_entries(map) {
+                let (cmd, chord) = entry
+                let (key, mods) = chord
+                assert (mods & (CONTROL | ALT | SUPER)) == 0u8
+                // No function keys either: F1..F24.
+                assert !(key.len() >= 2u64 && key.byte(0u64) == 70u8 && key.byte(1u64) >= 49u8 && key.byte(1u64) <= 57u8)
+                let _ = cmd
+            }
+        }
+        // The walk really visits the maps.
+        assert keys.map_entries("keys_space_f").len() == 13
+        assert keys.map_entries("keys_visual").len() == 3
+        assert keys.map_entries("keys_space").len() == 2
+    }
+}
+
+test "every keys_space_* map loads without naming it" {
+    let cfg = fiveed.config.parse.test_config_from_source(r#"
+        keys_space_f = {
+            { "save", "S" },
+        };
+        keys_space_q = {
+            { "exit_5ed", "Q" },
+        };
+        keys_visual = {
+            { "copy", "C" },
+        };
+        "#)
+    let (keys, errors) = Bindings.load(cfg)
+    assert errors.len() == 0
+    assert is_cmd(keys.resolve("keys_space_f", "S", 0u8), fiveed.config.commands.Command.Save)
+    assert is_cmd(keys.resolve("keys_space_q", "Q", 0u8), fiveed.config.commands.Command.Exit5ed)
+    assert is_cmd(keys.resolve("keys_visual", "C", 0u8), fiveed.config.commands.Command.Copy)
+    // A group map does not chain to keys_space or keys_file.
+    assert keys.resolve("keys_space_f", "C", 0u8) is .None
+    // map_entries keeps file order.
+    let entries = keys.map_entries("keys_space_f")
+    assert entries.len() == 1
+    let first = entries[0u64]
+    assert first.0 == fiveed.config.commands.Command.Save
+    assert first.1.0 == "S"
+    assert first.1.1 == 0u8
+    assert keys.map_entries("keys_space_z").len() == 0
 }

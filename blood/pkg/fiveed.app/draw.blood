@@ -11,13 +11,20 @@ pub fn draw(mut s: fiveed.app.state.State, mut v: tui.View<fiveed.app.state.Msg>
 
 priv fn draw_themed(mut s: fiveed.app.state.State, mut v: tui.View<fiveed.app.state.Msg>) {
     fiveed.app.agent_panel.ensure_config(mut s)
+    fiveed.app.motion.Motion.observe(
+        mut s.motion,
+        fiveed.app.draw.panel_ids(s),
+        fiveed.app.draw.panel_docs(s),
+        s.listers.open,
+        s.prompt.open,
+        s.agents.clock_ns,
+    )
     v.col(tui.Box { width: .Fill, height: .Fill }) { mut v =>
         v.box(tui.Box { width: .Fill, height: .Fill }) { mut v =>
             match s.overlay {
                 .Some(p) => match p {
                     .Git => fiveed.app.git_panel.draw(s, mut v),
                     .Build => fiveed.app.build_panel.draw(s, mut v),
-                    .Agent => fiveed.app.agent_panel.draw(s, mut v),
                     .Editor => fiveed.app.editor.draw_pane(s, mut v),
                 },
                 .None => fiveed.app.editor.draw_pane(s, mut v),
@@ -26,6 +33,7 @@ priv fn draw_themed(mut s: fiveed.app.state.State, mut v: tui.View<fiveed.app.st
         v.text_untrusted(s.message, .{ dim: true })
         draw_status(s, mut v)
     }
+    fiveed.app.motion.draw_pane_masks(s, mut v)
     if s.listers.open {
         fiveed.app.listers.draw(mut s, mut v)
     }
@@ -33,50 +41,135 @@ priv fn draw_themed(mut s: fiveed.app.state.State, mut v: tui.View<fiveed.app.st
     if s.space_pending && s.focus is fiveed.app.state.Focus.Editor {
         draw_space_hint(s, mut v)
     }
+    fiveed.app.motion.draw_bloom_mask(s, mut v)
 }
 
-/// Command-mode space leader hint: the shipped `keys_space` keycaps, popping
-/// in one key at a time (30 ms apart) when the leader opens.
+/// Pane ids in draw order, for the motion watcher.
+pub fn panel_ids(s: fiveed.app.state.State) -> Vec<u64> {
+    let ids = Vec.new<u64>()
+    for i in 0..s.panels.len() {
+        ids.push(s.panels[i].id)
+    }
+    ids
+}
+
+/// Document id each pane shows, aligned with `panel_ids`.
+pub fn panel_docs(s: fiveed.app.state.State) -> Vec<u64> {
+    let docs = Vec.new<u64>()
+    for i in 0..s.panels.len() {
+        docs.push(fiveed.core.file.Document.id(s.panels[i].doc))
+    }
+    docs
+}
+
+/// Command-mode space leader hint. First level: the group letters (`f` file,
+/// `e` edit …) plus the direct `x` commands and `q` quit; second level: the
+/// group's own map; visual mode: the `keys_visual` copy/cut/paste map. Keys
+/// pop in one at a time (30 ms apart) when the leader opens, and the modal
+/// hugs the keycap grid.
 priv fn draw_space_hint(s: fiveed.app.state.State, mut v: tui.View<fiveed.app.state.Msg>) {
     let now_ns: u64 = s.agents.clock_ns
     let elapsed: u64 = if now_ns > s.leader_ns { now_ns - s.leader_ns } else { 0u64 }
     // A zero stamp (headless tests, first frame) shows every key at once.
     let visible: u64 = if s.leader_ns == 0u64 { 99u64 } else { elapsed / 30_000_000u64 }
+    let items = Vec<(str, str)>.new()
+    let title = std.text.with_capacity(32u64)
+    title.push("Space")
+    if s.edit_mode is fiveed.app.state.EditMode.Visual {
+        title.push(" · visual")
+        hint_map_items(s, "keys_visual", mut items)
+    } else if s.space_group.len() > 0u64 {
+        title.push(" · ")
+        title.push(space_group_label(s.space_group))
+        hint_map_items(s, fiveed.app.keys.space_group_map(s.space_group), mut items)
+    } else {
+        for group in fiveed.app.keys.space_groups() {
+            items.push((group.key.clone(), group.label.clone()))
+        }
+        hint_map_items(s, "keys_space", mut items)
+    }
     tui.kit.modal(
         mut v,
         "space-hint",
-        "Space leader",
-        width: .fixed(68),
-        height: .fixed(8),
+        title.clone(),
         border: .Rounded,
         padding: .x(1),
     ) { v =>
         let th = v.theme()
-        v.rich { mut v =>
-            key_hint_item(mut v, th, 0u64, "f", "open", visible)
-            key_hint_item(mut v, th, 1u64, "n", "new", visible)
-            key_hint_item(mut v, th, 2u64, "b", "buffers", visible)
-            key_hint_item(mut v, th, 3u64, "k", "kill", visible)
-            key_hint_item(mut v, th, 4u64, "g", "git", visible)
+        hint_grid(mut v, th, items, visible)
+    }
+}
+
+/// The one-word title of a group letter (`"f"` -> `"file"`), else the letter.
+priv fn space_group_label(key: str) -> str {
+    for group in fiveed.app.keys.space_groups() {
+        if group.key == key {
+            return group.label.clone()
         }
-        v.rich { mut v =>
-            key_hint_item(mut v, th, 5u64, "s", "save", visible)
-            key_hint_item(mut v, th, 6u64, "a", "save all", visible)
-            key_hint_item(mut v, th, 7u64, "x", "commands", visible)
-            key_hint_item(mut v, th, 8u64, "/", "search", visible)
+    }
+    key.clone()
+}
+
+/// Append `(keycap, label)` pairs for the commands bound in `map`, in file
+/// order.
+priv fn hint_map_items(
+    s: fiveed.app.state.State,
+    map: str,
+    mut out: Vec<(str, str)>,
+) {
+    for entry in fiveed.config.bindings.Bindings.map_entries(s.bindings, map) {
+        let (cmd, chord) = entry
+        let (key, mods) = chord
+        out.push((hint_key(key, mods), fiveed.app.keys.space_label(cmd)))
+    }
+}
+
+/// The keycap text for a bound chord: a plain letter shows lowercase, a
+/// shifted letter uppercase, named punctuation shows its character.
+priv fn hint_key(key: str, mods: u8) -> str {
+    if key == "ForwardSlash" { return "/".clone() }
+    if key == "Semicolon" { return ";".clone() }
+    if key == "LeftBracket" { return "[".clone() }
+    if key == "RightBracket" { return "]".clone() }
+    if key == "Minus" { return "-".clone() }
+    if key == "BackwardSlash" { return "\\".clone() }
+    if key == "Quote" { return "'".clone() }
+    if key == "Comma" { return ",".clone() }
+    if key == "Period" { return ".".clone() }
+    if key == "Equal" { return "=".clone() }
+    if key == "Tick" { return "`".clone() }
+    if key.len() == 1u64 {
+        let b = key.byte(0u64)
+        if b >= 65u8 && b <= 90u8 && (mods & fiveed.config.bindings.SHIFT) == 0u8 {
+            let out = std.text.with_capacity(1u64)
+            std.text.push_char(mut out, std.text.Char((b + 32u8).to_u32()))
+            return out
         }
+    }
+    key.clone()
+}
+
+/// Lay the keycaps out in rows of four; the modal hugs the widest row.
+priv fn hint_grid(
+    mut v: tui.View<fiveed.app.state.Msg>,
+    th: tui.Theme,
+    items: Vec<(str, str)>,
+    visible: u64,
+) {
+    let per_row: u64 = 4u64
+    let total = items.len()
+    let start = 0u64
+    while start < total {
         v.rich { mut v =>
-            key_hint_item(mut v, th, 9u64, "r", "replace", visible)
-            key_hint_item(mut v, th, 10u64, "l", "goto line", visible)
-            key_hint_item(mut v, th, 11u64, "p", "project", visible)
-            key_hint_item(mut v, th, 12u64, "t", "agent", visible)
+            let c = 0u64
+            while c < per_row && start + c < total {
+                let ix = start + c
+                let item = items[ix]
+                key_hint_item(mut v, th, ix, item.0, item.1, visible)
+                c += 1u64
+            }
         }
-        v.rich { mut v =>
-            key_hint_item(mut v, th, 13u64, "v", "vsplit", visible)
-            key_hint_item(mut v, th, 14u64, "h", "hsplit", visible)
-            key_hint_item(mut v, th, 15u64, "w", "change panel", visible)
-            key_hint_item(mut v, th, 16u64, "e", "run cli", visible)
-        }
+        start += per_row
     }
 }
 
@@ -119,6 +212,7 @@ priv fn draw_status(s: fiveed.app.state.State, mut v: tui.View<fiveed.app.state.
     let now_ns: u64 = s.agents.clock_ns
     let tk: u64 = fiveed.app.pixels.tick(now_ns)
     let insert: bool = s.edit_mode is fiveed.app.state.EditMode.Insert
+    let visual: bool = s.edit_mode is fiveed.app.state.EditMode.Visual
     let accent = th.accent.foreground
     let on_accent = ui.tokens.PackedColor.hex(pal.on_accent)
     let right = fiveed.app.state.safe_text(status_right(s))
@@ -131,7 +225,7 @@ priv fn draw_status(s: fiveed.app.state.State, mut v: tui.View<fiveed.app.state.
     let focus = status_focus(s)
     let title = status_title(s)
     let budget: u64 = if cols > right.len() + 3u64 { cols - right.len() - 3u64 } else { 0u64 }
-    let mode_w: u64 = if insert { 8u64 } else { 7u64 }
+    let mode_w: u64 = if insert || visual { 8u64 } else { 7u64 }
     let used: u64 = 5u64 + 1u64 + mode_w
     let show_follow: bool = s.agents.follow && used + 3u64 + 8u64 <= budget
     if show_follow {
@@ -147,32 +241,45 @@ priv fn draw_status(s: fiveed.app.state.State, mut v: tui.View<fiveed.app.state.
     if show_jobs {
         used += 3u64 + 1u64 + job_text.len()
     }
-    // Agents: 2 = comet + name + working, 1 = comet + name, 0 = dot + name.
-    let agent_fit = Vec<u64>.new()
-    let n = s.agents.panes.len()
-    let i = 0u64
-    while i < n {
-        let p = s.agents.panes[i]
-        if p.status is .Running {
-            let working = fiveed.app.agent_panel.pane_working(p, now_ns)
-            let name_len = fiveed.app.state.safe_text(p.name).len()
-            let full_w: u64 = 3u64 + 5u64 + 1u64 + name_len + 1u64 + 7u64
-            let comet_w: u64 = 3u64 + 5u64 + 1u64 + name_len
-            let dot_w: u64 = 3u64 + 2u64 + name_len
-            if working && used + full_w <= budget {
-                used += full_w
-                agent_fit.push(2u64)
-            } else if working && used + comet_w <= budget {
-                used += comet_w
-                agent_fit.push(1u64)
+    // Active agent: 2 = comet + name + working, 1 = comet + name,
+    // 0 = dot + name, 9 = does not fit. `agent_fit` is 0 when there is no
+    // running agent to show.
+    let agent_fit: u64 = 0u64
+    let agent_name: str = match s.agents.active {
+        .Some(n) => fiveed.app.state.safe_text(n.clone()),
+        .None => "".clone(),
+    }
+    let agent_working: bool = agent_name.len() > 0u64 && fiveed.app.agent_panel.agent_working(s.agents, now_ns)
+    let agent_exited: bool = agent_name.len() > 0u64 && s.agents.status is .Exited(_)
+    let agent_failed: bool = agent_name.len() > 0u64 && s.agents.status is .Failed
+    if agent_name.len() > 0u64 && (s.agents.status is .Running || agent_exited || agent_failed) {
+        let name_len = agent_name.len()
+        let full_w: u64 = 3u64 + 5u64 + 1u64 + name_len + 1u64 + 7u64
+        let comet_w: u64 = 3u64 + 5u64 + 1u64 + name_len
+        let dot_w: u64 = 3u64 + 2u64 + name_len
+        let dot_label_w: u64 = 3u64 + 2u64 + name_len + 1u64 + 6u64
+        if agent_working && used + full_w <= budget {
+            used += full_w
+            agent_fit = 2u64
+        } else if agent_working && used + comet_w <= budget {
+            used += comet_w
+            agent_fit = 1u64
+        } else if agent_exited || agent_failed {
+            if used + dot_label_w <= budget {
+                used += dot_label_w
+                agent_fit = 4u64
             } else if used + dot_w <= budget {
                 used += dot_w
-                agent_fit.push(0u64)
+                agent_fit = 0u64
             } else {
-                agent_fit.push(9u64)
+                agent_fit = 9u64
             }
+        } else if used + dot_w <= budget {
+            used += dot_w
+            agent_fit = 0u64
+        } else {
+            agent_fit = 9u64
         }
-        i += 1u64
     }
     let show_focus: bool = used + 3u64 + focus.len() <= budget
     if show_focus {
@@ -183,9 +290,13 @@ priv fn draw_status(s: fiveed.app.state.State, mut v: tui.View<fiveed.app.state.
         v.rich { mut v =>
             v.span(" 5ED ", tui.Style { foreground: on_accent, background: pill_bg, bold: true })
             v.span(" ", tui.Style { foreground: th.quiet.foreground })
-            if insert {
+            if insert || visual {
                 let bg = if mode_pop { accent.tint(ui.tokens.PackedColor.hex(pal.text), 80u8) } else { accent }
-                v.span(" insert ", tui.Style { foreground: on_accent, background: bg, bold: true })
+                if visual {
+                    v.span(" visual ", tui.Style { foreground: on_accent, background: bg, bold: true })
+                } else {
+                    v.span(" insert ", tui.Style { foreground: on_accent, background: bg, bold: true })
+                }
             } else {
                 let fg = if mode_pop { accent } else { th.quiet.foreground }
                 v.span("command", tui.Style { foreground: fg })
@@ -207,34 +318,35 @@ priv fn draw_status(s: fiveed.app.state.State, mut v: tui.View<fiveed.app.state.
                 fiveed.app.pixels.draw_spinner(mut v, th, tk)
                 v.span(job_text.clone(), tui.Style { foreground: th.quiet.foreground })
             }
-            let k = 0u64
-            let j = 0u64
-            while j < n {
-                let p = s.agents.panes[j]
-                if p.status is .Running {
-                    let fit = agent_fit[k]
-                    k += 1u64
-                    if fit != 9u64 {
-                        let name = fiveed.app.state.safe_text(p.name)
-                        v.span(" · ", tui.Style { foreground: th.faint.foreground })
-                        if fit > 0u64 {
-                            fiveed.app.pixels.draw_orbit(mut v, th, tk, th.overlay)
-                            v.span(" ", tui.Style { foreground: th.quiet.foreground })
-                            v.span(name.clone(), tui.Style { foreground: th.text.foreground, bold: true })
-                            if fit == 2u64 {
-                                v.span(" ", tui.Style { foreground: th.quiet.foreground })
-                                fiveed.app.pixels.draw_shimmer(mut v, th, "working", tk)
-                            }
-                        } else {
-                            let kind = fiveed.app.agent_panel.agent_kind(p.name, p.program)
-                            let col = fiveed.app.agent_panel.agent_color(kind)
-                            v.span("●", tui.Style { foreground: col, dim: true })
-                            v.span(" ", tui.Style { foreground: th.quiet.foreground })
-                            v.span(name.clone(), tui.Style { foreground: th.quiet.foreground, dim: true })
-                        }
+            if agent_fit != 9u64 && agent_name.len() > 0u64 && (s.agents.status is .Running || agent_exited || agent_failed) {
+                v.span(" · ", tui.Style { foreground: th.faint.foreground })
+                if agent_fit > 0u64 && agent_fit != 4u64 {
+                    fiveed.app.pixels.draw_orbit(mut v, th, tk, th.overlay)
+                    v.span(" ", tui.Style { foreground: th.quiet.foreground })
+                    v.span(agent_name.clone(), tui.Style { foreground: th.text.foreground, bold: true })
+                    if agent_fit == 2u64 {
+                        v.span(" ", tui.Style { foreground: th.quiet.foreground })
+                        fiveed.app.pixels.draw_shimmer(mut v, th, "working", tk)
                     }
+                } else if agent_fit == 4u64 {
+                    let col = if agent_failed {
+                        th.warn.foreground
+                    } else {
+                        th.quiet.foreground
+                    }
+                    v.span("●", tui.Style { foreground: col, dim: true })
+                    v.span(" ", tui.Style { foreground: th.quiet.foreground })
+                    v.span(agent_name.clone(), tui.Style { foreground: th.quiet.foreground, dim: true })
+                    v.span(" ", tui.Style { foreground: th.quiet.foreground })
+                    let label = if agent_failed { "failed" } else { "exited" }
+                    v.span(label.clone(), tui.Style { foreground: th.quiet.foreground, dim: true })
+                } else {
+                    let kind = fiveed.app.agent_panel.agent_kind(agent_name.clone(), "".clone())
+                    let col = fiveed.app.agent_panel.agent_color(kind)
+                    v.span("●", tui.Style { foreground: col, dim: true })
+                    v.span(" ", tui.Style { foreground: th.quiet.foreground })
+                    v.span(agent_name.clone(), tui.Style { foreground: th.quiet.foreground, dim: true })
                 }
-                j += 1u64
             }
         }
         v.spacer(.Fill, .fixed(1))
@@ -247,7 +359,6 @@ pub fn status_focus(s: fiveed.app.state.State) -> str {
     match s.focus {
         .Git => "git".clone(),
         .Build => "build".clone(),
-        .Agent => "agent".clone(),
         .Lister => "lister".clone(),
         .Prompt => "prompt".clone(),
         .Editor => "editor".clone(),
@@ -285,6 +396,8 @@ pub fn status_left(s: fiveed.app.state.State) -> str {
     out.push("5ED · ")
     if s.edit_mode is fiveed.app.state.EditMode.Insert {
         out.push("insert")
+    } else if s.edit_mode is fiveed.app.state.EditMode.Visual {
+        out.push("visual")
     } else {
         out.push("command")
     }

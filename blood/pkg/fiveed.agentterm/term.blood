@@ -328,6 +328,13 @@ pub fn Terminal.extra_fd(t: Terminal) -> Option<i32> {
     pty.WaitHandle.as_raw_fd(pty.Pty.wait_handle(t.pty))
 }
 
+/// The terminal's text with ANSI styling stripped: the last
+/// `max_scrollback_rows` of history followed by the active screen
+/// (`vt.Terminal.format_plain`).
+pub fn Terminal.plain_text(t: Terminal, max_scrollback_rows: u64) -> str {
+    vt.Terminal.format_plain(t.emu, max_scrollback_rows)
+}
+
 /// Terminate the child (hangup, grace, then kill), release the input queue and
 /// consume the pane. Blocks while the child exits (`pty.Pty.close`), so call it
 /// from a worker task when a UI event loop is running; the UI only sees the result

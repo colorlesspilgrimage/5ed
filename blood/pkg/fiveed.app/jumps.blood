@@ -7,7 +7,7 @@
 //! build panel), so the jump list is the build panel's output: a build, a
 //! shell command, a project command and the generated `*decls*`/`*search*`
 //! lists all print there, and `State.jump_list` is the hit table over its
-//! output lines. Jump commands work from the editor (`Alt+N` …) and from the
+//! output lines. Jump commands work from the editor (`space n j` / `k` / `h`) and from the
 //! build panel (`build_panel.handle_key`), sharing `State.jumps`.
 namespace fiveed.app.jumps
 
@@ -228,7 +228,7 @@ priv fn set_current(mut s: fiveed.app.state.State, index: u64) {
 }
 
 // ---------------------------------------------------------------------------
-// The jump stack (`Control+P`)
+// The jump stack (`Space n p`)
 // ---------------------------------------------------------------------------
 
 /// A place left by a jump: the pane, the file it showed and where the cursor was.
@@ -263,7 +263,7 @@ pub fn push_jump(mut s: fiveed.app.state.State) {
     })
 }
 
-/// `Control+P` (`jump_to_last_point`): go back to the place the last jump
+/// `Space n p` (`jump_to_last_point`): go back to the place the last jump
 /// left. Repeating goes further back; with an empty stack nothing happens.
 pub fn pop_jump(mut s: fiveed.app.state.State) -> bool {
     let n = s.jumps.len()
@@ -549,7 +549,7 @@ pub fn mode_include_sub(m: JumpMode) -> bool {
     }
 }
 
-/// `Alt+N` and friends: move to the next, previous or first jump of the list.
+/// `goto_next_jump` and friends: move to the next, previous or first jump of the list.
 pub fn next_jump(mut s: fiveed.app.state.State, mode: JumpMode) -> bool {
     let list = match active(s) {
         .Some(l) => l,
@@ -709,7 +709,7 @@ pub fn bytes_to_str(bytes: Vec<u8>) -> str {
 // Jump to definition (`docs/code-index.md`)
 // ---------------------------------------------------------------------------
 
-/// `Control+W` (`jump_to_definition_at_cursor`): the identifier under the
+/// `Space c g` (`jump_to_definition_at_cursor`): the identifier under the
 /// cursor, then the first definition with that name in the open buffers (in
 /// pane order). Saves the place left on the jump stack.
 pub fn definition_at_cursor(mut s: fiveed.app.state.State) -> bool {
@@ -992,7 +992,7 @@ pub fn definition_lister(mut s: fiveed.app.state.State) -> bool {
     true
 }
 
-/// `list_all_functions_current_buffer_lister` (`Control+Shift+I`) and
+/// `list_all_functions_current_buffer_lister` (`Space s F`) and
 /// `list_all_functions_all_buffers_lister`: the function definitions and
 /// declarations of this buffer (`all` false) or every buffer, in a lister.
 pub fn function_lister(mut s: fiveed.app.state.State, all: bool) -> bool {
@@ -1025,7 +1025,7 @@ pub fn function_list(mut s: fiveed.app.state.State, all: bool) -> bool {
     true
 }
 
-/// `view_jump_list_with_lister` (`Control+Shift+.`): the jumps of the active
+/// `view_jump_list_with_lister` (`Space s j`): the jumps of the active
 /// jump list in a lister.
 pub fn jump_lister(mut s: fiveed.app.state.State) -> bool {
     let list = match active(s) {

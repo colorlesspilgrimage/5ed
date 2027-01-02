@@ -1,6 +1,6 @@
 # The git panel
 
-`Alt+G` (`git_open`) opens a git panel next to the editor. It is modelled on [LazyGit](https://github.com/jesseduffield/lazygit): boxes for the status, the changed files, the branches, the commits and the stashes on the left, and on the right a box that shows the diff or the log of the selected line. The keys are LazyGit's, so `j` and `k` move, `Tab` changes box, and `q` closes the panel.
+`Space g o` (`git_open`) opens a git panel next to the editor. It is modelled on [LazyGit](https://github.com/jesseduffield/lazygit): boxes for the status, the changed files, the branches, the commits and the stashes on the left, and on the right a box that shows the diff or the log of the selected line. The keys are LazyGit's, so `j` and `k` move, `Tab` changes box, and `q` closes the panel.
 
 5ed draws the panel itself, so it uses your font, your theme and your mouse. It reads the repository by running the `git` program, so what you see is what `git` reports, with your own git configuration, hooks and attributes. `git` must be installed. Two settings in the repository's configuration are not used, because they run programs when the panel only reads: `core.fsmonitor` is turned off, and diffs are shown without external diff programs or `textconv` drivers. Hooks still run on commit and the other commands that change the repository, and clean and smudge filters (such as Git LFS) still run. Like `git`, the panel refuses a repository that another user owns unless `safe.directory` allows it.
 
@@ -8,8 +8,8 @@ The panel shows the repository, stages and unstages files, discards changes, com
 
 ## Open and close
 
-- `Alt+G` opens the panel for the repository of the file you are editing. With no file, it uses the project directory. The panel fills the work area like a pane, or draws at `git_panel_width_percent` of the window.
-- `Alt+G` in the panel closes it. So does `q`.
+- `Space g o` opens the panel for the repository of the file you are editing. With no file, it uses the project directory. The panel fills the work area like a pane, or draws at `git_panel_width_percent` of the window.
+- `q` or `Escape` closes the panel. The shipped bindings have no Alt chord for it.
 - Not in a repository: the panel says so and shows the error from `git`.
 - The panel reads the repository again each time you come back to it from another panel, so a commit made in a terminal shows up. `R` reads it again at any time.
 
@@ -43,10 +43,10 @@ The two letters in front of a file are the same as in `git status --short`: the 
 | `/` | Filter the box. A box asks for the text; `Enter` keeps only the lines that have it (the case does not matter), and the title of the box shows the filter. `Escape` clears the filter of the box. Each box keeps its own filter. While a filter hides lines, the stage-all key (`a`), moving a commit and cherry-pick ask you to clear it first, because they act on the whole list. The graph is not drawn in a filtered list. |
 | `-` | Go back to the repository above, when the panel is in a submodule. |
 | `x` | A menu of the commands of the box: `j` and `k` choose, `Enter` does it |
-| `Ctrl+R`, `R` | Read the repository again (`R` in the branches box renames the branch) |
+| `R` | Read the repository again (`R` in the branches box renames the branch) |
 | `?` | Show the key list in the box on the right |
 | `q` | Close the panel |
-| `Ctrl+,` | Move to the next panel (the panel passes this and `Alt+A` and `Alt+F4` on to 5ed) |
+| `K`, `J` | In the commits box: move the selected commit newer or older by one place |
 
 ## Changing files and committing
 
@@ -56,7 +56,7 @@ These keys work in the files box (`2`). Every command that changes something is 
 | --- | --- |
 | `space` | Stage the file. A file that is fully staged is unstaged instead. A file with both staged and unstaged changes (`MM`) is staged first. |
 | `a` | Stage everything. When everything is staged already, unstage everything. |
-| `c` | Commit what is staged. A box asks for the summary line; `Tab` goes to the description, where `Enter` starts a new line. `Enter` in the summary, or `Ctrl+Enter` in either field, commits. `Ctrl+V` pastes. `Escape` cancels. |
+| `c` | Commit what is staged. A box asks for the summary line; `Tab` goes to the description, where `Enter` starts a new line. `Enter` in the summary, or `Enter` in the description, commits. `Escape` cancels. |
 | `A` | Amend: put what is staged into the last commit and keep its message (asks first). |
 | `d` | Discard the changes of the file, staged and in the work tree. A new file is deleted. It asks first, and it cannot be undone. |
 | `i` | Add a new file to `.gitignore` at the top of the repository. |
@@ -123,12 +123,12 @@ These keys work in the commits box (`4`). Commits are named by their hash, so a 
 | --- | --- |
 | `space` | Check out the commit. The head is detached; make a branch with `n` to keep working there. |
 | `n` | New branch that starts at the commit. |
-| `r` | Reword: a box with the summary and the description of the commit; `Enter` or `Ctrl+Enter` saves. |
+| `r` | Reword: a box with the summary and the description of the commit; `Enter` saves. |
 | `d` | Drop the commit from the branch (asks first). |
 | `s` | Squash the commit into the commit before it (older). The two messages are joined (asks first). |
 | `f` | Fix up: the same, and the message of the older commit stays (asks first). |
 | `e` | Edit: the rebase stops at the commit. Change it (amend with `A` in the files box, or make more commits), then press `m` and `c` to continue. |
-| `Ctrl+K`, `Ctrl+J` | Move the commit up (newer) or down (older) by one place. |
+| `K`, `J` | Move the commit up (newer) or down (older) by one place. |
 | `F` | Commit what is staged as `fixup! ...` of this commit. Later `git rebase -i --autosquash` folds it in. |
 | `g` | Reset the branch to the commit: `s` soft (the changes stay staged), `m` mixed (the changes stay in the work tree), `h` hard (asks again, because uncommitted changes are lost). |
 | `t` | Revert the commit: a new commit that undoes it (asks first). |

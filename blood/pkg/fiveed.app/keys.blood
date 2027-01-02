@@ -304,20 +304,241 @@ priv fn key_from_code(code: u32) -> Option<str> {
 // Map selection
 // ---------------------------------------------------------------------------
 
+/// One first-level Space leader group: the key letter, the one-word title and
+/// the binding map its second level resolves in.
+pub struct SpaceGroup {
+    pub key: str,
+    pub label: str,
+    pub map: str,
+}
+
+/// The first-level Space leader groups (`docs/bindings.md`): `f` file,
+/// `e` edit, `s` search, `n` navigate, `v` view, `c` code, `g` git,
+/// `p` project, `a` agent, `m` macro, `r` run. The hint panel and the resolver
+/// both read this table.
+pub fn space_groups() -> Vec<SpaceGroup> {
+    let out = Vec.new<SpaceGroup>()
+    out.push(space_group("f", "file", "keys_space_f"))
+    out.push(space_group("e", "edit", "keys_space_e"))
+    out.push(space_group("s", "search", "keys_space_s"))
+    out.push(space_group("n", "navigate", "keys_space_n"))
+    out.push(space_group("v", "view", "keys_space_v"))
+    out.push(space_group("c", "code", "keys_space_c"))
+    out.push(space_group("g", "git", "keys_space_g"))
+    out.push(space_group("p", "project", "keys_space_p"))
+    out.push(space_group("a", "agent", "keys_space_a"))
+    out.push(space_group("m", "macro", "keys_space_m"))
+    out.push(space_group("r", "run", "keys_space_r"))
+    out
+}
+
+priv fn space_group(key: str, label: str, map: str) -> SpaceGroup {
+    SpaceGroup { key: key.clone(), label: label.clone(), map: map.clone() }
+}
+
+/// The map name for a group letter: `"f"` -> `"keys_space_f"`.
+pub fn space_group_map(group: str) -> str {
+    let out = std.text.with_capacity(16u64)
+    out.push("keys_space_")
+    out.push(group)
+    out
+}
+
+/// The group whose letter matches `key` (case-insensitive: a plain letter
+/// arrives as the uppercase key name, e.g. `"F"`).
+pub fn space_group_for(key: str) -> Option<SpaceGroup> {
+    let lower = ascii_lower(key)
+    for group in space_groups() {
+        if group.key == lower {
+            return Option.Some(space_group(group.key.clone(), group.label.clone(), group.map.clone()))
+        }
+    }
+    Option.None
+}
+
+/// ASCII lowercase copy (`"F"` -> `"f"`); other bytes are kept.
+priv fn ascii_lower(s: str) -> str {
+    let out = std.text.with_capacity(s.len())
+    let n = s.len()
+    let i = 0u64
+    while i < n {
+        let b = s.byte(i)
+        if b >= 65u8 && b <= 90u8 {
+            std.text.push_char(mut out, std.text.Char((b + 32u8).to_u32()))
+        } else {
+            std.text.push_char(mut out, std.text.Char(b.to_u32()))
+        }
+        i += 1u64
+    }
+    out
+}
+
+/// Short label for a command in the Space leader hint panel, or `None` when
+/// the command has no entry (the caller falls back to its snake name).
+priv fn short_label(cmd: fiveed.config.commands.Command) -> Option<str> {
+    match cmd {
+        // keys_space direct
+        .CommandLister => Option.Some("commands".clone()),
+        .Exit5ed => Option.Some("quit".clone()),
+        // keys_visual
+        .Copy => Option.Some("copy".clone()),
+        .Cut => Option.Some("cut".clone()),
+        .PasteAndIndent => Option.Some("paste".clone()),
+        // keys_space_f
+        .InteractiveOpen => Option.Some("open".clone()),
+        .InteractiveNew => Option.Some("new".clone()),
+        .InteractiveOpenOrNew => Option.Some("open or new".clone()),
+        .Save => Option.Some("save".clone()),
+        .SaveAllDirtyBuffers => Option.Some("save all".clone()),
+        .Reopen => Option.Some("reopen".clone()),
+        .InteractiveSwitchBuffer => Option.Some("buffers".clone()),
+        .InteractiveKillBuffer => Option.Some("kill".clone()),
+        .QuickSwapBuffer => Option.Some("swap buffer".clone()),
+        .OpenInOther => Option.Some("other panel".clone()),
+        .ViewBufferOtherPanel => Option.Some("view other".clone()),
+        .SwapPanels => Option.Some("swap panels".clone()),
+        .ProjectGoToRootDirectory => Option.Some("project root".clone()),
+        // keys_space_e
+        .DeleteLine => Option.Some("delete line".clone()),
+        .DuplicateLine => Option.Some("duplicate line".clone()),
+        .CommentLineToggle => Option.Some("comment".clone()),
+        .AutoIndentLineAtCursor => Option.Some("indent line".clone()),
+        .AutoIndentRange => Option.Some("indent range".clone()),
+        .WordComplete => Option.Some("complete".clone()),
+        .SetMark => Option.Some("mark".clone()),
+        .CursorMarkSwap => Option.Some("swap mark".clone()),
+        .SelectAll => Option.Some("select all".clone()),
+        .ReplaceInRange => Option.Some("replace range".clone()),
+        // keys_space_s
+        .Search => Option.Some("search".clone()),
+        .ReverseSearch => Option.Some("reverse search".clone()),
+        .SearchIdentifier => Option.Some("search word".clone()),
+        .QueryReplace => Option.Some("replace".clone()),
+        .QueryReplaceIdentifier => Option.Some("replace word".clone()),
+        .QueryReplaceSelection => Option.Some("replace selection".clone()),
+        .ListAllLocations => Option.Some("locations".clone()),
+        .ListAllSubstringLocationsCaseInsensitive => Option.Some("locations ignore case".clone()),
+        .ListAllLocationsOfSelection => Option.Some("locations of selection".clone()),
+        .ListAllLocationsOfIdentifier => Option.Some("locations of word".clone()),
+        .ListAllFunctionsCurrentBufferLister => Option.Some("functions".clone()),
+        .ViewJumpListWithLister => Option.Some("jump list".clone()),
+        .ListAllLocationsOfTypeDefinition => Option.Some("type locations".clone()),
+        .ListAllLocationsOfTypeDefinitionOfIdentifier => Option.Some("type locations of word".clone()),
+        // keys_space_n
+        .GotoLine => Option.Some("goto line".clone()),
+        .GotoBeginningOfFile => Option.Some("file start".clone()),
+        .GotoEndOfFile => Option.Some("file end".clone()),
+        .JumpToLastPoint => Option.Some("last point".clone()),
+        .GotoNextJump => Option.Some("next jump".clone()),
+        .GotoPrevJump => Option.Some("prev jump".clone()),
+        .GotoFirstJump => Option.Some("first jump".clone()),
+        .MoveRightAlphaNumericBoundary => Option.Some("word right".clone()),
+        .MoveLeftAlphaNumericBoundary => Option.Some("word left".clone()),
+        .MoveRightAlphaNumericOrCamelBoundary => Option.Some("camel right".clone()),
+        .MoveLeftAlphaNumericOrCamelBoundary => Option.Some("camel left".clone()),
+        .MoveRightWhitespaceBoundary => Option.Some("space right".clone()),
+        .MoveLeftWhitespaceBoundary => Option.Some("space left".clone()),
+        .MoveUpToBlankLineEnd => Option.Some("blank up".clone()),
+        .MoveDownToBlankLineEnd => Option.Some("blank down".clone()),
+        .MoveLineUp => Option.Some("line up".clone()),
+        .MoveLineDown => Option.Some("line down".clone()),
+        .BackspaceAlphaNumericBoundary => Option.Some("del word left".clone()),
+        .DeleteAlphaNumericBoundary => Option.Some("del word right".clone()),
+        .SnipeBackwardWhitespaceOrTokenBoundary => Option.Some("snipe back".clone()),
+        .SnipeForwardWhitespaceOrTokenBoundary => Option.Some("snipe forward".clone()),
+        // keys_space_v
+        .OpenPanelVsplit => Option.Some("vsplit".clone()),
+        .OpenPanelHsplit => Option.Some("hsplit".clone()),
+        .ChangeActivePanel => Option.Some("next panel".clone()),
+        .ChangeActivePanelBackwards => Option.Some("prev panel".clone()),
+        .CenterView => Option.Some("center".clone()),
+        .LeftAdjustView => Option.Some("left adjust".clone()),
+        .PageUp => Option.Some("page up".clone()),
+        .PageDown => Option.Some("page down".clone()),
+        // keys_space_c
+        .SelectSurroundingScope => Option.Some("scope".clone()),
+        .SelectSurroundingScopeMaximal => Option.Some("outer scope".clone()),
+        .SelectPrevScopeAbsolute => Option.Some("prev scope".clone()),
+        .SelectPrevTopMostScope => Option.Some("top scope".clone()),
+        .SelectNextScopeAbsolute => Option.Some("next scope".clone()),
+        .SelectNextScopeAfterCurrent => Option.Some("scope after".clone()),
+        .PlaceInScope => Option.Some("in scope".clone()),
+        .DeleteCurrentScope => Option.Some("delete scope".clone()),
+        .WriteBlock => Option.Some("block".clone()),
+        .If0Off => Option.Some("if 0 off".clone()),
+        .OpenFileInQuotes => Option.Some("file in quotes".clone()),
+        .OpenMatchingFileCpp => Option.Some("matching file".clone()),
+        .OpenLongBraces => Option.Some("braces".clone()),
+        .OpenLongBracesSemicolon => Option.Some("braces ;".clone()),
+        .OpenLongBracesBreak => Option.Some("braces break".clone()),
+        .WriteZeroStruct => Option.Some("= {};".clone()),
+        .WriteTodo => Option.Some("todo".clone()),
+        .WriteNote => Option.Some("note".clone()),
+        .JumpToDefinitionAtCursor => Option.Some("definition".clone()),
+        // keys_space_g, keys_space_p
+        .GitOpen => Option.Some("open git".clone()),
+        .ProjectCommandLister => Option.Some("project commands".clone()),
+        // keys_space_a
+        .AgentMessage => Option.Some("message".clone()),
+        .AgentOpen => Option.Some("agents".clone()),
+        .AgentClose => Option.Some("close agent".clone()),
+        .AgentFollowToggle => Option.Some("follow".clone()),
+        // keys_space_m
+        .KeyboardMacroStartRecording => Option.Some("record".clone()),
+        .KeyboardMacroFinishRecording => Option.Some("stop recording".clone()),
+        .KeyboardMacroReplay => Option.Some("replay".clone()),
+        .SnippetLister => Option.Some("snippets".clone()),
+        // keys_space_r
+        .ExecuteAnyCli => Option.Some("run shell".clone()),
+        .ExecutePreviousCli => Option.Some("run again".clone()),
+        _ => Option.None,
+    }
+}
+
+/// The hint-panel label for `cmd`: the short table entry, else the command's
+/// snake name.
+pub fn space_label(cmd: fiveed.config.commands.Command) -> str {
+    match short_label(cmd) {
+        .Some(label) => label,
+        .None => name_of(cmd),
+    }
+}
+
+/// True when `cmd` has an explicit short label in the Space leader table.
+pub fn space_label_known(cmd: fiveed.config.commands.Command) -> bool {
+    match short_label(cmd) {
+        .Some(_) => true,
+        .None => false,
+    }
+}
+
 /// The binding map active for the current focus and buffer.
 ///
-/// `keys_agent` in an agent pane, `keys_git` in the git panel, `keys_code` in
-/// a code buffer, otherwise `keys_file` (which chains to `keys_global`).
+/// `keys_git` in the git panel, `keys_code` in
+/// a code buffer, otherwise `keys_file` (which chains to `keys_global`). In
+/// the editor a pending leader switches to `keys_space` (first level),
+/// `keys_space_<group>` (second level) or `keys_visual` in visual mode.
 pub fn map_for(s: fiveed.app.state.State) -> str {
     match s.focus {
-        .Agent => "keys_agent".clone(),
         .Git => "keys_git".clone(),
         .Lister => "keys_global".clone(),
         .Prompt => "keys_global".clone(),
         .Build => "keys_file".clone(),
         .Editor => {
-            if s.space_pending {
-                "keys_space".clone()
+            if s.edit_mode is fiveed.app.state.EditMode.Visual {
+                if s.space_pending {
+                    "keys_visual".clone()
+                } else if is_code_buffer(s) {
+                    "keys_code".clone()
+                } else {
+                    "keys_file".clone()
+                }
+            } else if s.space_pending {
+                if s.space_group.len() > 0u64 {
+                    space_group_map(s.space_group)
+                } else {
+                    "keys_space".clone()
+                }
             } else if is_code_buffer(s) {
                 "keys_code".clone()
             } else {
@@ -432,27 +653,16 @@ priv fn active_ix(s: fiveed.app.state.State) -> u64 {
     fiveed.app.state.State.active_index(s)
 }
 
-/// Leave an overlay panel (agent, git, build) back to the editor; false when
+/// Leave an overlay panel (git, build) back to the editor; false when
 /// the focus is already an editor or a modal surface.
 priv fn leave_overlay(mut s: fiveed.app.state.State) -> bool {
     match s.focus {
-        .Agent | .Git | .Build => {
+        .Git | .Build => {
             s.focus = fiveed.app.state.Focus.Editor
             s.overlay = Option.None
             true
         }
         _ => false,
-    }
-}
-
-/// Whether the agent panel is open on an existing pane.
-priv fn agent_active_valid(s: fiveed.app.state.State) -> bool {
-    if !s.agents.open {
-        return false
-    }
-    match s.agents.active {
-        .Some(ix) => ix < s.agents.panes.len(),
-        .None => false,
     }
 }
 
@@ -612,6 +822,9 @@ priv fn duplicate_line(mut s: fiveed.app.state.State) -> bool {
 }
 
 priv fn insert_text(mut s: fiveed.app.state.State, move text: Vec<u8>) -> bool {
+    if active_read_only(s) {
+        return false
+    }
     let i = active_ix(s)
     let at = s.panels[i].view.cursor
     let added = text.len()
@@ -753,7 +966,7 @@ priv fn view_buffer_other(mut s: fiveed.app.state.State) -> bool {
     ok
 }
 
-/// `new_buffer` (Ctrl+N state form): append a fresh scratch pane and focus it.
+/// `new_buffer` (the `new_buffer` state form): append a fresh scratch pane and focus it.
 priv fn new_buffer(mut s: fiveed.app.state.State) -> u64 {
     let id = fiveed.app.state.State.allocate(mut s)
     let pane = fiveed.app.editor.EditorPane.new(id)
@@ -1102,6 +1315,24 @@ priv fn open_buffer_lister(mut s: fiveed.app.state.State) -> tui.Action {
                 target: pane.id,
             }),
             .None => (),
+        }
+    }
+    // The hidden `*agent*` output buffer is listed too (picking it shows it in
+    // the active panel).
+    let oid = s.agents.output_id
+    if oid != 0u64 {
+        let shown = false
+        for i in 0..n {
+            if s.panels[i].id == oid {
+                shown = true
+            }
+        }
+        if !shown {
+            items.push(fiveed.app.listers.ListerItem {
+                label: "*agent*".clone(),
+                detail: "buffer",
+                target: oid,
+            })
         }
     }
     open_lister(mut s, fiveed.app.listers.ListerKind.Buffers, move items)
@@ -2165,7 +2396,9 @@ priv fn open_build_panel(mut s: fiveed.app.state.State, running: bool) -> tui.Ac
     tui.Action.Redraw
 }
 
-priv fn close_build_panel(mut s: fiveed.app.state.State) -> tui.Action {
+/// Close the build panel (`q` / Escape inside it, or `close_build_panel`):
+/// back to Editor focus, the build output stays in `s.build`.
+pub fn close_build_panel(mut s: fiveed.app.state.State) -> tui.Action {
     s.build.open = false
     match s.overlay {
         .Some(p) => match p {
@@ -2191,17 +2424,8 @@ priv fn open_agent_at(mut s: fiveed.app.state.State, index: u64) -> tui.Action {
     match s.agents.configured.get_view(index) {
         .Some(agent) => {
             let name = agent.name.clone()
-            match fiveed.app.agent_panel.AgentPanelState.open_pane(mut s.agents, name) {
-                .Some(_) => {
-                    s.overlay = Option.Some(fiveed.app.state.Panel.Agent)
-                    s.focus = fiveed.app.state.Focus.Agent
-                    tui.Action.Redraw
-                }
-                .None => {
-                    fiveed.app.state.State.note(mut s, "No free agent pane (limit 8)")
-                    tui.Action.Redraw
-                }
-            }
+            let _ = fiveed.app.agent_panel.AgentPanelState.select(mut s.agents, name)
+            open_prompt(mut s, fiveed.app.prompt.PromptKind.AgentMessage, "Message agent")
         }
         .None => {
             fiveed.app.state.State.note(mut s, "No agent configured")
@@ -2211,61 +2435,20 @@ priv fn open_agent_at(mut s: fiveed.app.state.State, index: u64) -> tui.Action {
 }
 
 priv fn close_agent_panel(mut s: fiveed.app.state.State) -> tui.Action {
-    // Control+Shift+W closes the pane itself: removing it from `panes` makes
-    // the next `Session.sync` stop its terminal and report the exit.
-    if s.agents.open {
-        match s.agents.active {
-            .Some(ix) => {
-                if ix < s.agents.panes.len() {
-                    fiveed.app.agent_panel.close_pane(mut s, ix)
-                }
-            }
-            .None => (),
-        }
-    }
+    let had: bool = s.agents.active is .Some(_)
+    // Clearing the active agent makes the next `Session.sync` stop its terminal.
     fiveed.app.agent_panel.AgentPanelState.close(mut s.agents)
-    match s.overlay {
-        .Some(p) => match p {
-            .Agent => s.overlay = Option.None,
-            _ => (),
-        },
-        .None => (),
-    }
-    if s.focus is .Agent {
-        s.focus = fiveed.app.state.Focus.Editor
+    if had {
+        fiveed.app.state.State.note(mut s, "Agent closed")
     }
     tui.Action.Redraw
 }
 
 priv fn agent_follow_toggle(mut s: fiveed.app.state.State) -> tui.Action {
-    // Follow is global (docs/agents.md): read config once, flip it, sync panes.
+    // Follow is global (docs/agents.md): read config once, flip it.
     fiveed.app.agent_panel.ensure_config(mut s)
     fiveed.app.agent_panel.toggle_follow(mut s)
     tui.Action.Redraw
-}
-
-priv fn agent_scroll(mut s: fiveed.app.state.State, down: bool) -> tui.Action {
-    match s.agents.active {
-        .Some(ix) => {
-            if ix < s.agents.panes.len() {
-                let total = s.agents.panes[ix].lines.len()
-                let cur = s.agents.panes[ix].scroll
-                let rows = s.agents.panes[ix].rows
-                let page: u64 = if rows > 1u16 { rows.to_u64() - 1u64 } else { 1u64 }
-                let next = if down {
-                    let want = cur + page
-                    if want > total { total } else { want }
-                } else {
-                    if cur <= page { 0u64 } else { cur - page }
-                }
-                s.agents.panes[ix].scroll = next
-                tui.Action.Redraw
-            } else {
-                tui.Action.None
-            }
-        }
-        .None => tui.Action.None,
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -2485,12 +2668,27 @@ pub fn apply(mut s: fiveed.app.state.State, cmd: fiveed.config.commands.Command)
         }
         .Cut => {
             let copied = copy_active(mut s)
+            let visual = s.edit_mode is fiveed.app.state.EditMode.Visual
             if delete_selection(mut s) {
-                fiveed.app.state.State.note(mut s, "Deleted range")
+                if visual {
+                    let n = clipboard_top(s).len()
+                    fiveed.app.state.State.note(mut s, "Cut ${n} bytes")
+                    leave_visual(mut s)
+                } else {
+                    fiveed.app.state.State.note(mut s, "Deleted range")
+                }
                 tui.Action.Redraw
             } else if copied {
+                if visual {
+                    let n = clipboard_top(s).len()
+                    fiveed.app.state.State.note(mut s, "Cut ${n} bytes")
+                    leave_visual(mut s)
+                }
                 tui.Action.Redraw
             } else {
+                if visual {
+                    leave_visual(mut s)
+                }
                 tui.Action.None
             }
         }
@@ -2611,6 +2809,7 @@ pub fn apply(mut s: fiveed.app.state.State, cmd: fiveed.config.commands.Command)
         .ProjectCommandLister => open_project_lister(mut s),
         .InteractiveSwitchBuffer | .InteractiveKillBuffer => open_buffer_lister(mut s),
         .AgentOpen => open_agent_lister(mut s),
+        .AgentMessage => open_prompt(mut s, fiveed.app.prompt.PromptKind.AgentMessage, "Message agent"),
         .ViewJumpListWithLister => {
             if fiveed.app.jumps.jump_lister(mut s) { tui.Action.Redraw } else { tui.Action.None }
         }
@@ -2654,24 +2853,6 @@ pub fn apply(mut s: fiveed.app.state.State, cmd: fiveed.config.commands.Command)
         .AgentOpen4 => open_agent_at(mut s, 3u64),
         .AgentClose => close_agent_panel(mut s),
         .AgentFollowToggle => agent_follow_toggle(mut s),
-        .AgentScrollPageUp => agent_scroll(mut s, false),
-        .AgentScrollPageDown => agent_scroll(mut s, true),
-        .AgentCopyScreen => {
-            if agent_active_valid(s) {
-                s.agent_input.push(fiveed.app.state.AgentInput.Copy)
-                tui.Action.Redraw
-            } else {
-                tui.Action.None
-            }
-        }
-        .AgentPaste => {
-            if s.clipboard.len() > 0u64 && agent_active_valid(s) {
-                s.agent_input.push(fiveed.app.state.AgentInput.Paste(s.clipboard.clone()))
-                tui.Action.Redraw
-            } else {
-                tui.Action.None
-            }
-        }
 
         // --- keyboard macros (`*keyboard*`, docs/using.md) --------------------
         .KeyboardMacroStartRecording => {
@@ -2902,13 +3083,27 @@ pub fn apply(mut s: fiveed.app.state.State, cmd: fiveed.config.commands.Command)
             tui.Action.Redraw
         }
         .Copy => {
-            if copy_active(mut s) { tui.Action.Redraw } else { tui.Action.None }
+            let copied = copy_active(mut s)
+            if s.edit_mode is fiveed.app.state.EditMode.Visual {
+                let n = clipboard_top(s).len()
+                fiveed.app.state.State.note(mut s, "Copied ${n} bytes")
+                leave_visual(mut s)
+                tui.Action.Redraw
+            } else if copied { tui.Action.Redraw } else { tui.Action.None }
         }
         .Paste => {
             if paste_apply(mut s, 0u64, false) { tui.Action.Redraw } else { tui.Action.None }
         }
         .PasteAndIndent => {
-            if paste_apply(mut s, 0u64, true) { tui.Action.Redraw } else { tui.Action.None }
+            let pasted = paste_apply(mut s, 0u64, true)
+            if s.edit_mode is fiveed.app.state.EditMode.Visual {
+                if pasted {
+                    let n = clipboard_top(s).len()
+                    fiveed.app.state.State.note(mut s, "Pasted ${n} bytes")
+                }
+                leave_visual(mut s)
+                tui.Action.Redraw
+            } else if pasted { tui.Action.Redraw } else { tui.Action.None }
         }
         .PasteNext => {
             if paste_apply(mut s, 1u64, false) { tui.Action.Redraw } else { tui.Action.None }
@@ -3290,8 +3485,6 @@ pub fn on_key(mut s: fiveed.app.state.State, ev: terminal.Event) -> tui.Action {
 
 /// Like `on_key`, also reporting whether the key resolved to a command.
 ///
-/// The agent pane routes `keys_agent` first: a chord bound there belongs to
-/// 5ed even when its command is a no-op (it must not reach the program).
 /// The character a key press types: a printable scalar with no Control, Alt,
 /// Super or Hyper/Meta modifier (Shift and CapsLock are already folded into
 /// `code` by the decoder). Same predicate as `TextInputState.handle_key`.
@@ -3371,13 +3564,66 @@ priv fn plain_space(ev: terminal.Event) -> bool {
     }
 }
 
-/// No editor pane is read-only in the Blood shell yet (`*messages*` and the
-/// build output live in the build panel, whose `handle_key` owns Return), so
-/// Command-mode Enter always enters Insert mode here; a read-only pane would
-/// keep its `if_read_only_goto_position` binding instead.
+/// The `*agent*` output buffer is read-only: Command-mode Enter keeps its
+/// `if_read_only_goto_position` binding and typed text does not edit it.
 priv fn active_read_only(s: fiveed.app.state.State) -> bool {
-    let _ = s
-    false
+    let i = active_ix(s)
+    if i >= s.panels.len() {
+        return false
+    }
+    s.panels[i].read_only
+}
+
+/// True when `ev` is a plain (unmodified) `v` press: enters or leaves visual
+/// mode.
+priv fn plain_v(ev: terminal.Event) -> bool {
+    match ev {
+        .Key { code, mods, kind, key: _, us_key: _ } => {
+            kind != terminal.KEY_RELEASE && code == 118u32 && mods == 0u8
+        }
+        _ => false,
+    }
+}
+
+/// Enter visual mode: drop the mark on the cursor so motions grow the
+/// selection.
+priv fn enter_visual(mut s: fiveed.app.state.State) {
+    let i = active_ix(s)
+    let cursor = s.panels[i].view.cursor
+    s.edit_mode = fiveed.app.state.EditMode.Visual
+    s.panels[i].view.mark = Option.Some(cursor)
+    s.space_pending = false
+    s.space_group = ""
+    s.mode_ns = s.agents.clock_ns
+}
+
+/// Leave visual mode: clear the mark and return to Command mode.
+priv fn leave_visual(mut s: fiveed.app.state.State) {
+    let i = active_ix(s)
+    s.edit_mode = fiveed.app.state.EditMode.Command
+    s.panels[i].view.mark = Option.None
+    s.space_pending = false
+    s.space_group = ""
+    s.mode_ns = s.agents.clock_ns
+}
+
+/// Run a matched command: record it for a keyboard macro, remember the key,
+/// type text for the write-text commands, otherwise `apply`.
+priv fn run_command(
+    mut s: fiveed.app.state.State,
+    cmd: fiveed.config.commands.Command,
+    name: str,
+    ev: terminal.Event,
+) -> tui.Action {
+    if s.macro_recording && !is_macro_command(cmd) {
+        s.keyboard.push(name_of(cmd))
+    }
+    s.last_key = name.clone()
+    if cmd is fiveed.config.commands.Command.WriteTextInput
+        || cmd is fiveed.config.commands.Command.WriteTextAndAutoIndent {
+        return type_text(mut s, ev)
+    }
+    apply(mut s, cmd)
 }
 
 pub fn on_key_matched(mut s: fiveed.app.state.State, ev: terminal.Event) -> (bool, tui.Action) {
@@ -3388,9 +3634,9 @@ pub fn on_key_matched(mut s: fiveed.app.state.State, ev: terminal.Event) -> (boo
         return (pair.0, action)
     }
     // Mode gating applies only to Editor focus; leaving the editor cancels a
-    // pending space leader.
+    // pending space leader (and visual mode).
     if s.focus is fiveed.app.state.Focus.Editor {
-        if s.edit_mode is fiveed.app.state.EditMode.Command {
+        if s.edit_mode is fiveed.app.state.EditMode.Visual {
             if s.space_pending {
                 s.space_pending = false
                 if plain_escape(ev) {
@@ -3402,31 +3648,19 @@ pub fn on_key_matched(mut s: fiveed.app.state.State, ev: terminal.Event) -> (boo
                         let mods = pair.1
                         match fiveed.config.bindings.Bindings.resolve(
                             s.bindings,
-                            "keys_space",
+                            "keys_visual",
                             name,
                             mods,
                         ) {
-                            .Some(cmd) => {
-                                if s.macro_recording && !is_macro_command(cmd) {
-                                    s.keyboard.push(name_of(cmd))
-                                }
-                                s.last_key = name.clone()
-                                if cmd is fiveed.config.commands.Command.WriteTextInput
-                                    || cmd is fiveed.config.commands.Command.WriteTextAndAutoIndent {
-                                    return (true, type_text(mut s, ev))
-                                }
-                                return (true, apply(mut s, cmd))
-                            }
+                            .Some(cmd) => return (true, run_command(mut s, cmd, name.clone(), ev)),
                             .None => return (true, tui.Action.Redraw),
                         }
                     }
                     .None => return (true, tui.Action.Redraw),
                 }
             }
-            if plain_enter(ev) && !active_read_only(s) {
-                s.edit_mode = fiveed.app.state.EditMode.Insert
-                s.space_pending = false
-                s.mode_ns = s.agents.clock_ns
+            if plain_escape(ev) || plain_v(ev) {
+                leave_visual(mut s)
                 return (true, tui.Action.Redraw)
             }
             if plain_space(ev) {
@@ -3434,17 +3668,105 @@ pub fn on_key_matched(mut s: fiveed.app.state.State, ev: terminal.Event) -> (boo
                 s.leader_ns = s.agents.clock_ns
                 return (true, tui.Action.Redraw)
             }
+            // Motions and commands keep the mark; fall through to the maps.
+        } else if s.edit_mode is fiveed.app.state.EditMode.Command {
+            if s.space_pending {
+                if plain_escape(ev) {
+                    s.space_pending = false
+                    s.space_group = ""
+                    return (true, tui.Action.Redraw)
+                }
+                match key_name_for(s, ev) {
+                    .Some(pair) => {
+                        let name = pair.0
+                        let mods = pair.1
+                        if s.space_group.len() == 0u64 {
+                            // Level 1: a direct command, else a group letter.
+                            match fiveed.config.bindings.Bindings.resolve(
+                                s.bindings,
+                                "keys_space",
+                                name,
+                                mods,
+                            ) {
+                                .Some(cmd) => {
+                                    s.space_pending = false
+                                    s.space_group = ""
+                                    return (true, run_command(mut s, cmd, name.clone(), ev))
+                                }
+                                .None => match space_group_for(name) {
+                                    .Some(group) => {
+                                        s.space_group = group.key.clone()
+                                        s.leader_ns = s.agents.clock_ns
+                                        return (true, tui.Action.Redraw)
+                                    }
+                                    .None => {
+                                        s.space_pending = false
+                                        s.space_group = ""
+                                        return (true, tui.Action.Redraw)
+                                    }
+                                },
+                            }
+                        }
+                        // Level 2: the group's own map.
+                        let map = space_group_map(s.space_group)
+                        match fiveed.config.bindings.Bindings.resolve(
+                            s.bindings,
+                            map,
+                            name,
+                            mods,
+                        ) {
+                            .Some(cmd) => {
+                                s.space_pending = false
+                                s.space_group = ""
+                                return (true, run_command(mut s, cmd, name.clone(), ev))
+                            }
+                            .None => {
+                                s.space_pending = false
+                                s.space_group = ""
+                                return (true, tui.Action.Redraw)
+                            }
+                        }
+                    }
+                    .None => {
+                        s.space_pending = false
+                        s.space_group = ""
+                        return (true, tui.Action.Redraw)
+                    }
+                }
+            }
+            if plain_enter(ev) && !active_read_only(s) {
+                s.edit_mode = fiveed.app.state.EditMode.Insert
+                s.space_pending = false
+                s.space_group = ""
+                s.mode_ns = s.agents.clock_ns
+                return (true, tui.Action.Redraw)
+            }
+            if plain_space(ev) {
+                s.space_pending = true
+                s.space_group = ""
+                s.leader_ns = s.agents.clock_ns
+                return (true, tui.Action.Redraw)
+            }
+            if plain_v(ev) {
+                enter_visual(mut s)
+                return (true, tui.Action.Redraw)
+            }
         } else {
             // Insert mode: Escape returns to Command mode.
             if plain_escape(ev) {
                 s.edit_mode = fiveed.app.state.EditMode.Command
                 s.space_pending = false
+                s.space_group = ""
                 s.mode_ns = s.agents.clock_ns
                 return (true, tui.Action.Redraw)
             }
         }
     } else {
         s.space_pending = false
+        s.space_group = ""
+        if s.edit_mode is fiveed.app.state.EditMode.Visual {
+            leave_visual(mut s)
+        }
     }
     match key_name_for(s, ev) {
         .Some(pair) => {

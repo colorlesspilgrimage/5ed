@@ -1,6 +1,6 @@
-//! M6.4 agent pane tests: frames rendered from scripted `vt.Terminal` screens
-//! (no pty), key handling, sanitization, and one real pty round-trip through
-//! `fiveed.app.session`.
+//! Background agent tests: the Message agent prompt, the read-only `*agent*`
+//! output buffer, status-bar `working`, exit notes, the Agents lister and a
+//! real pty round-trip through `fiveed.app.session`.
 namespace fiveed.app
 
 /// Build a shell state from the empty config.
@@ -20,360 +20,266 @@ fn agent_def(name: str, program: str, move args: Vec<str>) -> fiveed.agentterm.A
     }
 }
 
-/// A state with one agent pane open, focused and sized `rows x cols`.
-fn agent_with(name: str, program: str, move args: Vec<str>, rows: u16, cols: u16) -> fiveed.app.state.State fails { fiveed.config.parse.ConfigError } {
+/// A state with one configured agent selected as the active one (not started).
+fn agent_with(name: str, program: str, move args: Vec<str>) -> fiveed.app.state.State fails { fiveed.config.parse.ConfigError } {
     let st = agent_state()?
     let agents = Vec.new<fiveed.agentterm.Agent>()
     agents.push(agent_def(name, program, move args))
     fiveed.app.agent_panel.AgentPanelState.configure(mut st.agents, move agents)
-    let ix: u64 = fiveed.app.agent_panel.AgentPanelState.open_pane(mut st.agents, name) ?? 0u64
-    st.agents.panes[ix].rows = rows
-    st.agents.panes[ix].cols = cols
-    st.overlay = Option.Some(fiveed.app.state.Panel.Agent)
-    st.focus = fiveed.app.state.Focus.Agent
+    let _ = fiveed.app.agent_panel.AgentPanelState.select(mut st.agents, name)
     st
 }
 
-/// Feed `count` numbered lines into a scrollback-enabled vt screen of `rows x cols`.
-fn vt_lines(rows: u64, cols: u64, count: u64) -> vt.Terminal {
-    let t = vt.Terminal.with_config(vt.Config {
-        size: vt.GridSize.new(rows, cols),
-        scrollback: vt.Scrollback.Lines(200u64),
-        color_scheme: vt.ColorScheme.Dark,
-    })
-    let text = std.text.with_capacity(512u64)
-    for i in 0..count {
-        text.push("line ")
-        text.push_u64(i)
-        text.push("\r\n")
+/// A `sh -c <script>` arg vector.
+fn sh_args(script: str) -> Vec<str> {
+    let args = Vec.new<str>()
+    args.push("-c".clone())
+    args.push(script.clone())
+    args
+}
+
+test "agent: agent_message opens the Message agent prompt and submitting queues the line" {
+    let state = agent_with("claude", "cat", Vec.new<str>())?
+    assert fiveed.app.keys.apply(mut state, fiveed.config.commands.Command.AgentMessage) is .Redraw
+    assert state.prompt.open
+    assert state.prompt.kind is fiveed.app.prompt.PromptKind.AgentMessage
+    assert state.prompt.title == "Message agent"
+    assert state.focus is fiveed.app.state.Focus.Prompt
+    let app = tui.TestApp.new<fiveed.app.state.Msg>(60, 14)
+    let _ = app.draw { mut v => fiveed.app.draw.draw(mut state, mut v) }
+    assert app.contains("Message agent")
+    fiveed.app.prompt.PromptState.ask(
+        mut state.prompt,
+        fiveed.app.prompt.PromptKind.AgentMessage,
+        "Message agent",
+        "hello",
+    )
+    let requests = std.sync.Channel.unbounded<fiveed.app.jobs.JobRequest>()
+    let request_sink = std.sync.Channel.sink(requests)
+    let results = std.sync.Channel.unbounded<fiveed.app.jobs.JobReply>()
+    let result_sink = std.sync.Channel.sink(results)
+    let inbox = std.sync.Channel.new<fiveed.app.state.Msg>(4u64)
+    let inbox_sink = std.sync.Channel.sink(inbox)
+    let jobs = fiveed.app.jobs.Jobs.new(move request_sink, move results, move result_sink, move inbox_sink)
+    assert fiveed.app.submit_prompt(mut state, mut jobs) is .Redraw
+    assert !state.prompt.open
+    assert state.focus is fiveed.app.state.Focus.Editor
+    assert state.agent_input.len() == 1u64
+    match state.agent_input[0u64] {
+        .Line(text) => assert text == "hello",
     }
-    vt.Terminal.feed_str(mut t, text)
-    t
+    assert std.text.contains(state.message, "Message sent to claude")
+    fiveed.app.jobs.Jobs.close(move jobs)
+    std.sync.Channel.close(requests)
+    std.sync.Channel.release(move requests)
+    std.sync.Channel.release(move inbox)
 }
 
-test "agent: pane frame renders scripted vt rows, title and status" {
-    let state = agent_with("claude", "claude", Vec.new<str>(), 4u16, 20u16)?
-    let t = vt.Terminal.new(4u64, 20u64)
-    vt.Terminal.feed_str(mut t, "hello\r\nworld")
-    fiveed.app.session.copy_screen(mut state.agents.panes[0], t)
-    state.agents.panes[0].status = fiveed.app.agent_panel.AgentStatus.Running
-    assert state.agents.panes[0].lines.len() == 4u64
-    assert state.agents.panes[0].lines[0] == "hello"
-    assert state.agents.panes[0].lines[1] == "world"
-    assert state.agents.panes[0].cursor_row == 1u16
-    assert state.agents.panes[0].cursor_col == 5u16
-    assert state.agents.panes[0].cursor_visible
-    let app = tui.TestApp.new<fiveed.app.state.Msg>(50, 14)
-    let _ = app.draw { mut v => fiveed.app.draw.draw(mut state, mut v) }
-    assert app.contains("Agent: claude")
-    assert app.contains("hello")
-    assert app.contains("world")
-    assert app.contains("TERMINAL")
+test "agent: submitting with no agent selected picks the first configured one" {
+    let state = agent_state()?
+    let agents = Vec.new<fiveed.agentterm.Agent>()
+    agents.push(agent_def("claude", "cat", Vec.new<str>()))
+    fiveed.app.agent_panel.AgentPanelState.configure(mut state.agents, move agents)
+    assert state.agents.active is .None
+    fiveed.app.prompt.PromptState.ask(
+        mut state.prompt,
+        fiveed.app.prompt.PromptKind.AgentMessage,
+        "Message agent",
+        "ping",
+    )
+    state.focus = fiveed.app.state.Focus.Prompt
+    let requests = std.sync.Channel.unbounded<fiveed.app.jobs.JobRequest>()
+    let request_sink = std.sync.Channel.sink(requests)
+    let results = std.sync.Channel.unbounded<fiveed.app.jobs.JobReply>()
+    let result_sink = std.sync.Channel.sink(results)
+    let inbox = std.sync.Channel.new<fiveed.app.state.Msg>(4u64)
+    let inbox_sink = std.sync.Channel.sink(inbox)
+    let jobs = fiveed.app.jobs.Jobs.new(move request_sink, move results, move result_sink, move inbox_sink)
+    let _ = fiveed.app.submit_prompt(mut state, mut jobs)
+    assert state.agents.active is .Some("claude")
+    assert state.agents.status is .NotStarted
+    assert state.agent_input.len() == 1u64
+    assert std.text.contains(state.message, "Message sent to claude")
+    fiveed.app.jobs.Jobs.close(move jobs)
+    std.sync.Channel.close(requests)
+    std.sync.Channel.release(move requests)
+    std.sync.Channel.release(move inbox)
 }
 
-test "agent: scrollback indicator, follow indicator and scroll priority" {
-    let state = agent_with("claude", "claude", Vec.new<str>(), 4u16, 20u16)?
-    let t = vt_lines(4u64, 20u64, 30u64)
-    assert vt.Terminal.scrollback_len(t) > 0u64
-    fiveed.app.session.copy_screen(mut state.agents.panes[0], t)
-    assert state.agents.panes[0].scroll == 0u64
-    assert state.agents.panes[0].lines[0] == "line 27"
-    // Scroll 5 lines back into history.
-    vt.Terminal.scroll(mut t, vt.ScrollTarget.Delta(5i64))
-    fiveed.app.session.copy_screen(mut state.agents.panes[0], t)
-    assert state.agents.panes[0].scroll == 5u64
-    assert state.agents.panes[0].lines[0] == "line 22"
-    state.agents.panes[0].status = fiveed.app.agent_panel.AgentStatus.Running
-    let app = tui.TestApp.new<fiveed.app.state.Msg>(50, 14)
-    let _ = app.draw { mut v => fiveed.app.draw.draw(mut state, mut v) }
-    assert app.contains("5 lines back")
-    assert app.contains("line 22")
-    // Follow indicator at the live bottom.
-    state.agents.panes[0].follow = true
-    state.agents.panes[0].scroll = 0u64
-    vt.Terminal.scroll(mut t, vt.ScrollTarget.Bottom)
-    fiveed.app.session.copy_screen(mut state.agents.panes[0], t)
-    assert state.agents.panes[0].scroll == 0u64
-    let _ = app.draw { mut v => fiveed.app.draw.draw(mut state, mut v) }
-    assert app.contains("FOLLOW")
-    // Scrollback position wins over follow while scrolled back.
-    vt.Terminal.scroll(mut t, vt.ScrollTarget.Delta(3i64))
-    fiveed.app.session.copy_screen(mut state.agents.panes[0], t)
-    let _ = app.draw { mut v => fiveed.app.draw.draw(mut state, mut v) }
-    assert app.contains("3 lines back")
-    assert !app.contains("FOLLOW")
+test "agent: *agent* buffer is read-only, titled *agent* and listed in the buffers lister" {
+    let state = agent_state()?
+    fiveed.app.agent_panel.mirror_output(mut state, "hello\nworld\n".clone())
+    assert state.agents.output_id != 0u64
+    assert fiveed.app.agent_panel.output_text(state) == "hello\nworld\n"
+    assert fiveed.app.agent_panel.show_output(mut state)
+    let i = fiveed.app.state.State.active_index(state)
+    assert state.panels[i].title() == "*agent*"
+    assert state.panels[i].read_only
+    // Typing does not edit the read-only buffer.
+    let before = fiveed.app.agent_panel.output_text(state)
+    state.edit_mode = fiveed.app.state.EditMode.Insert
+    let _ = fiveed.app.keys.on_key(mut state, terminal.Event.Key { code: 120u32, mods: 0u8, kind: terminal.KEY_PRESS })
+    assert fiveed.app.agent_panel.output_text(state) == before
+    // The buffers lister lists `*agent*` once even while hidden.
+    let st2 = agent_state()?
+    fiveed.app.agent_panel.mirror_output(mut st2, "out\n".clone())
+    assert fiveed.app.keys.apply(mut st2, fiveed.config.commands.Command.InteractiveSwitchBuffer) is .Redraw
+    assert st2.listers.open
+    assert st2.listers.kind is fiveed.app.listers.ListerKind.Buffers
+    let n = st2.listers.items.len()
+    let seen = false
+    for k in 0..n {
+        if st2.listers.items[k].label == "*agent*" {
+            seen = true
+        }
+    }
+    assert seen
 }
 
-test "agent: exit line shows the exit code and Enter restarts" {
-    let state = agent_with("claude", "claude", Vec.new<str>(), 4u16, 20u16)?
-    let t = vt.Terminal.new(4u64, 20u64)
-    vt.Terminal.feed_str(mut t, "bye")
-    fiveed.app.session.copy_screen(mut state.agents.panes[0], t)
-    state.agents.panes[0].status = fiveed.app.agent_panel.AgentStatus.Exited(3)
-    let app = tui.TestApp.new<fiveed.app.state.Msg>(50, 14)
-    let _ = app.draw { mut v => fiveed.app.draw.draw(mut state, mut v) }
-    assert app.contains("Exited (3)")
-    assert app.contains("Enter restarts")
-    assert app.contains("bye")
-    let act = fiveed.app.agent_panel.handle_key(mut state, terminal.Event.Key { code: terminal.KEY_ENTER, mods: 0u8, kind: terminal.KEY_PRESS })
-    assert act is .Redraw
-    assert state.agents.panes[0].status is .NotStarted
-    assert state.agents.panes[0].lines.len() == 0u64
-    assert state.agents.panes[0].scroll == 0u64
-    let _ = app.draw { mut v => fiveed.app.draw.draw(mut state, mut v) }
-    assert !app.contains("Exited")
-    assert !app.contains("bye")
+test "agent: status bar shows the agent working while the pty runs" {
+    if std.os.target() == .Wasm {
+        return
+    }
+    provide { std.sys.Host, pty.PtySys, std.os.Libc, terminal.TermWakeSys, std.sys.Threads = std.sys.Threads.Live } {
+        let state = agent_with("claude", "sh", sh_args("printf hi; sleep 30".clone()))?
+        let sess = fiveed.app.session.Session.new("/tmp".clone())
+        fiveed.app.session.Session.sync(mut sess, mut state)
+        assert state.agents.status is .Running
+        let deadline: u64 = std.perf.now_ns() + 15_000_000_000u64
+        while std.perf.now_ns() < deadline && state.agents.last_output_ns == 0u64 {
+            let _ = fiveed.app.session.Session.poll(mut sess, mut state, std.perf.now_ns() + 50_000_000u64)
+        }
+        assert std.text.contains(fiveed.app.agent_panel.output_text(state), "hi")
+        let now = std.perf.now_ns()
+        state.agents.clock_ns = now
+        let app = tui.TestApp.new<fiveed.app.state.Msg>(70, 14)
+        let _ = app.draw { mut v => fiveed.app.draw.draw(mut state, mut v) }
+        assert app.contains("claude")
+        assert app.contains("working")
+        assert app.contains("5ED")
+        fiveed.app.session.Session.close(move sess)
+    }
 }
 
-test "agent: failed pane shows the failed line and Enter restarts" {
-    let state = agent_with("claude", "no-such-program", Vec.new<str>(), 4u16, 20u16)?
-    state.agents.panes[0].status = fiveed.app.agent_panel.AgentStatus.Failed
-    let app = tui.TestApp.new<fiveed.app.state.Msg>(50, 14)
-    let _ = app.draw { mut v => fiveed.app.draw.draw(mut state, mut v) }
-    assert app.contains("Failed to start")
-    let act = fiveed.app.agent_panel.handle_key(mut state, terminal.Event.Key { code: terminal.KEY_ENTER, mods: 0u8, kind: terminal.KEY_PRESS })
-    assert act is .Redraw
-    assert state.agents.panes[0].status is .NotStarted
-    let _ = app.draw { mut v => fiveed.app.draw.draw(mut state, mut v) }
-    assert !app.contains("Failed to start")
+test "agent: exit shows the exited status, stops the comet and notes the code" {
+    if std.os.target() == .Wasm {
+        return
+    }
+    provide { std.sys.Host, pty.PtySys, std.os.Libc, terminal.TermWakeSys, std.sys.Threads = std.sys.Threads.Live } {
+        let state = agent_with("hi", "sh", sh_args("printf hi".clone()))?
+        let sess = fiveed.app.session.Session.new("/tmp".clone())
+        fiveed.app.session.Session.sync(mut sess, mut state)
+        let deadline: u64 = std.perf.now_ns() + 15_000_000_000u64
+        while std.perf.now_ns() < deadline && !(state.agents.status is .Exited(_)) {
+            let _ = fiveed.app.session.Session.poll(mut sess, mut state, std.perf.now_ns() + 50_000_000u64)
+        }
+        assert state.agents.status is .Exited(0)
+        assert std.text.contains(state.message, "agent hi exited (0)")
+        assert std.text.contains(fiveed.app.agent_panel.output_text(state), "hi")
+        let now = std.perf.now_ns()
+        state.agents.clock_ns = now
+        assert !fiveed.app.agent_panel.agent_working(state.agents, now)
+        let app = tui.TestApp.new<fiveed.app.state.Msg>(70, 14)
+        let _ = app.draw { mut v => fiveed.app.draw.draw(mut state, mut v) }
+        assert app.contains("hi")
+        assert app.contains("exited")
+        assert !app.contains("working")
+        fiveed.app.session.Session.close(move sess)
+    }
 }
 
-test "agent: cursor cell is painted differently from plain text" {
-    let state = agent_with("claude", "claude", Vec.new<str>(), 3u16, 10u16)?
-    let t = vt.Terminal.new(3u64, 10u64)
-    vt.Terminal.feed_str(mut t, "ab")
-    fiveed.app.session.copy_screen(mut state.agents.panes[0], t)
-    state.agents.panes[0].status = fiveed.app.agent_panel.AgentStatus.Running
-    let app = tui.TestApp.new<fiveed.app.state.Msg>(50, 14)
-    let _ = app.draw { mut v => fiveed.app.draw.draw(mut state, mut v) }
-    assert app.contains("ab")
-    let with_cursor = app.ansi_str()
-    // Hide the cursor and redraw: the painted bytes change.
-    state.agents.panes[0].cursor_visible = false
-    let _ = app.draw { mut v => fiveed.app.draw.draw(mut state, mut v) }
-    let without_cursor = app.ansi_str()
-    assert with_cursor != without_cursor
-    // Scrolled back: the cursor is not drawn at the bottom row.
-    state.agents.panes[0].cursor_visible = true
-    state.agents.panes[0].scroll = 1u64
-    let _ = app.draw { mut v => fiveed.app.draw.draw(mut state, mut v) }
-    let scrolled = app.ansi_str()
-    assert scrolled != with_cursor
+test "agent: sending a message reaches the program through send_line" {
+    if std.os.target() == .Wasm {
+        return
+    }
+    provide { std.sys.Host, pty.PtySys, std.os.Libc, terminal.TermWakeSys, std.sys.Threads = std.sys.Threads.Live } {
+        let state = agent_with("echo", "sh", sh_args("while read x; do echo \"got $$x\"; done".clone()))?
+        let sess = fiveed.app.session.Session.new("/tmp".clone())
+        fiveed.app.session.Session.sync(mut sess, mut state)
+        assert state.agents.status is .Running
+        // Give the shell a moment to install its `read` loop.
+        let warm: u64 = std.perf.now_ns() + 150_000_000u64
+        while std.perf.now_ns() < warm {
+            let _ = fiveed.app.session.Session.poll(mut sess, mut state, std.perf.now_ns() + 20_000_000u64)
+        }
+        state.agent_input.push(fiveed.app.state.AgentInput.Line("hello".clone()))
+        assert fiveed.app.flush_agent_input(mut sess, mut state)
+        let deadline: u64 = std.perf.now_ns() + 15_000_000_000u64
+        while std.perf.now_ns() < deadline && !std.text.contains(fiveed.app.agent_panel.output_text(state), "got hello") {
+            let _ = fiveed.app.session.Session.poll(mut sess, mut state, std.perf.now_ns() + 50_000_000u64)
+        }
+        assert std.text.contains(fiveed.app.agent_panel.output_text(state), "got hello")
+        fiveed.app.session.Session.close(move sess)
+    }
+}
+
+test "agent: agent_close stops the session and clears the status" {
+    if std.os.target() == .Wasm {
+        return
+    }
+    provide { std.sys.Host, pty.PtySys, std.os.Libc, terminal.TermWakeSys, std.sys.Threads = std.sys.Threads.Live } {
+        let state = agent_with("hold", "cat", Vec.new<str>())?
+        let sess = fiveed.app.session.Session.new("/tmp".clone())
+        fiveed.app.session.Session.sync(mut sess, mut state)
+        assert state.agents.status is .Running
+        assert fiveed.app.session.Session.any_fd(sess) is .Some(_)
+        assert fiveed.app.keys.apply(mut state, fiveed.config.commands.Command.AgentClose) is .Redraw
+        assert state.agents.active is .None
+        assert state.agents.status is .NotStarted
+        assert std.text.contains(state.message, "Agent closed")
+        fiveed.app.session.Session.sync(mut sess, mut state)
+        assert fiveed.app.session.Session.any_fd(sess) is .None
+        fiveed.app.session.Session.close(move sess)
+    }
+}
+
+test "agent: the Agents lister lists configured agents and picking one opens the prompt" {
+    let state = agent_state()?
+    let agents = Vec.new<fiveed.agentterm.Agent>()
+    agents.push(agent_def("claude", "claude", Vec.new<str>()))
+    agents.push(agent_def("codex", "codex", Vec.new<str>()))
+    fiveed.app.agent_panel.AgentPanelState.configure(mut state.agents, move agents)
+    assert fiveed.app.keys.apply(mut state, fiveed.config.commands.Command.AgentOpen) is .Redraw
+    assert state.listers.open
+    assert state.listers.kind is fiveed.app.listers.ListerKind.Agents
+    assert state.listers.items.len() == 2u64
+    assert fiveed.app.pick_lister(mut state, 1u64) is .Redraw
+    assert state.agents.active is .Some("codex")
+    assert state.agents.status is .NotStarted
+    assert state.prompt.open
+    assert state.prompt.kind is fiveed.app.prompt.PromptKind.AgentMessage
+    assert state.prompt.title == "Message agent"
 }
 
 test "agent: hazardous output and agent name are sanitized" {
-    let state = agent_with("bad\x1b[31mname", "claude", Vec.new<str>(), 3u16, 20u16)?
-    let t = vt.Terminal.new(3u64, 20u64)
-    vt.Terminal.feed_str(mut t, "\x1b[31mred\x1b[0m \u{202E}txet")
-    fiveed.app.session.copy_screen(mut state.agents.panes[0], t)
-    let row0 = state.agents.panes[0].lines[0].clone()
-    assert row0 == "red txet"
-    assert !std.text.contains(row0, "\u{202E}")
-    state.agents.panes[0].status = fiveed.app.agent_panel.AgentStatus.Running
-    let app = tui.TestApp.new<fiveed.app.state.Msg>(50, 14)
+    let state = agent_with("bad\x1b[31mname", "claude", Vec.new<str>())?
+    state.agents.status = fiveed.app.agent_panel.AgentStatus.Running
+    state.agents.last_output_ns = 1u64
+    state.agents.clock_ns = 2u64
+    fiveed.app.agent_panel.mirror_output(mut state, "\x1b[31mred\x1b[0m \u{202E}txet\n".clone())
+    assert std.text.contains(fiveed.app.agent_panel.output_text(state), "red")
+    assert !std.text.contains(fiveed.app.agent_panel.output_text(state), "[31m")
+    assert !std.text.contains(fiveed.app.agent_panel.output_text(state), "\u{202E}")
+    assert fiveed.app.agent_panel.show_output(mut state)
+    let app = tui.TestApp.new<fiveed.app.state.Msg>(70, 14)
     let _ = app.draw { mut v => fiveed.app.draw.draw(mut state, mut v) }
-    assert app.contains("red txet")
-    assert app.contains("Agent: badname")
+    assert app.contains("red")
+    assert app.contains("badname")
     assert !app.contains("\u{202E}")
     assert !app.contains("[31m")
 }
 
-test "agent: handle_key scrolls pages, toggles follow, closes and forwards the rest" {
-    let state = agent_with("claude", "claude", Vec.new<str>(), 5u16, 20u16)?
-    state.agents.panes[0].status = fiveed.app.agent_panel.AgentStatus.Running
-    let up = terminal.Event.Key { code: terminal.KEY_PAGE_UP, mods: terminal.MOD_SHIFT, kind: terminal.KEY_PRESS }
-    let down = terminal.Event.Key { code: terminal.KEY_PAGE_DOWN, mods: terminal.MOD_SHIFT, kind: terminal.KEY_PRESS }
-    let act = fiveed.app.agent_panel.handle_key(mut state, up)
-    assert act is .Redraw
-    assert state.agents.panes[0].scroll == 4u64
-    let _ = fiveed.app.agent_panel.handle_key(mut state, up)
-    assert state.agents.panes[0].scroll == 8u64
-    let _ = fiveed.app.agent_panel.handle_key(mut state, down)
-    assert state.agents.panes[0].scroll == 4u64
-    let _ = fiveed.app.agent_panel.handle_key(mut state, down)
-    assert state.agents.panes[0].scroll == 0u64
-    // Typing at the bottom is forwarded to the program.
-    let plain = fiveed.app.agent_panel.handle_key(mut state, terminal.Event.Key { code: 97u32, mods: 0u8, kind: terminal.KEY_PRESS })
-    assert plain is .None
-    // Unshifted PageUp is the program's key, not a 5ed scroll.
-    let page = fiveed.app.agent_panel.handle_key(mut state, terminal.Event.Key { code: terminal.KEY_PAGE_UP, mods: 0u8, kind: terminal.KEY_PRESS })
-    assert page is .None
-    // Typing while scrolled back returns to the end instead of forwarding.
-    state.agents.panes[0].scroll = 6u64
-    let back = fiveed.app.agent_panel.handle_key(mut state, terminal.Event.Key { code: 97u32, mods: 0u8, kind: terminal.KEY_PRESS })
-    assert back is .Redraw
-    assert state.agents.panes[0].scroll == 0u64
-    // Control+Shift+F toggles follow.
-    let follow_key = terminal.Event.Key { code: 102u32, mods: terminal.MOD_CTRL | terminal.MOD_SHIFT, kind: terminal.KEY_PRESS }
-    let act = fiveed.app.agent_panel.handle_key(mut state, follow_key)
-    assert act is .Redraw
-    assert state.agents.panes[0].follow
-    let _ = fiveed.app.agent_panel.handle_key(mut state, follow_key)
-    assert !state.agents.panes[0].follow
-    // Release events never act.
-    let release = terminal.Event.Key { code: terminal.KEY_PAGE_UP, mods: terminal.MOD_SHIFT, kind: terminal.KEY_RELEASE }
-    let act = fiveed.app.agent_panel.handle_key(mut state, release)
-    assert act is .None
-    // Control+Shift+W closes the pane and the empty panel.
-    let close_key = terminal.Event.Key { code: 119u32, mods: terminal.MOD_CTRL | terminal.MOD_SHIFT, kind: terminal.KEY_PRESS }
-    let act = fiveed.app.agent_panel.handle_key(mut state, close_key)
-    assert act is .Redraw
-    assert state.agents.panes.len() == 0u64
-    assert state.agents.active is .None
-    assert !state.agents.open
-    assert fiveed.app.agent_panel.AgentPanelState.visible(state.agents) is .None
-}
-
-test "agent: open_pane reuses an open pane and caps at eight" {
-    let st = agent_state()?
-    let agents = Vec.new<fiveed.agentterm.Agent>()
-    for i in 0..9u64 {
-        let name = std.text.with_capacity(16u64)
-        name.push("a")
-        name.push_u64(i)
-        agents.push(agent_def(name, "cat", Vec.new<str>()))
-    }
-    fiveed.app.agent_panel.AgentPanelState.configure(mut st.agents, move agents)
-    let first = fiveed.app.agent_panel.AgentPanelState.open_pane(mut st.agents, "a0")
-    assert first is .Some(0)
-    let again = fiveed.app.agent_panel.AgentPanelState.open_pane(mut st.agents, "a0")
-    assert again is .Some(0)
-    assert st.agents.panes.len() == 1u64
-    for i in 1..8u64 {
-        let name = std.text.with_capacity(16u64)
-        name.push("a")
-        name.push_u64(i)
-        let opened = fiveed.app.agent_panel.AgentPanelState.open_pane(mut st.agents, name)
-        match opened {
-            .Some(ix) => assert ix == i,
-            .None => assert false,
-        }
-    }
-    assert st.agents.panes.len() == 8u64
-    let over = fiveed.app.agent_panel.AgentPanelState.open_pane(mut st.agents, "a8")
-    assert over is .None
-    assert st.agents.panes.len() == 8u64
-    // Close hides the panel but keeps the panes and their terminals.
-    fiveed.app.agent_panel.AgentPanelState.close(mut st.agents)
-    assert !st.agents.open
-    assert fiveed.app.agent_panel.AgentPanelState.visible(st.agents) is .None
-    assert st.agents.panes.len() == 8u64
-}
-
-test "agent: stop_pane and kill_pane offload the close and report the exit" {
-    if std.os.target() == .Wasm {
-        return
-    }
-    provide { std.sys.Host, pty.PtySys, std.os.Libc, terminal.TermWakeSys, std.sys.Threads = std.sys.Threads.Live } {
-        let state = agent_state()?
-        let agents = Vec.new<fiveed.agentterm.Agent>()
-        agents.push(agent_def("cat", "cat", Vec.new<str>()))
-        agents.push(agent_def("hold", "cat", Vec.new<str>()))
-        fiveed.app.agent_panel.AgentPanelState.configure(mut state.agents, move agents)
-        let c_ix: u64 = fiveed.app.agent_panel.AgentPanelState.open_pane(mut state.agents, "cat") ?? 0u64
-        let _ = fiveed.app.agent_panel.AgentPanelState.open_pane(mut state.agents, "hold")
-        state.agents.panes[c_ix].rows = 4u16
-        state.agents.panes[c_ix].cols = 20u16
-        state.overlay = Option.Some(fiveed.app.state.Panel.Agent)
-        state.focus = fiveed.app.state.Focus.Agent
-        let sess = fiveed.app.session.Session.new("/tmp".clone())
-        fiveed.app.session.Session.sync(mut sess, mut state)
-        assert state.agents.panes[c_ix].status is .Running
-        assert state.agents.panes[1u64].status is .Running
-        assert fiveed.app.session.Session.wait_fd(sess, state, c_ix) is .Some(_)
-        // stop_pane hands the terminal to a worker and returns at once.
-        let stopped = fiveed.app.session.Session.stop_pane(mut sess, state, c_ix)
-        assert stopped
-        assert fiveed.app.session.Session.wait_fd(sess, state, c_ix) is .None
-        let deadline: u64 = std.perf.now_ns() + 3_000_000_000u64
-        while std.perf.now_ns() < deadline && !(state.agents.panes[c_ix].status is .Exited(_)) {
-            let _ = fiveed.app.session.Session.poll(mut sess, mut state, std.perf.now_ns() + 20_000_000u64)
-        }
-        assert state.agents.panes[c_ix].status is .Exited(_)
-        // Restart (Enter) and kill it at once with SIGKILL.
-        state.agents.panes[c_ix].status = fiveed.app.agent_panel.AgentStatus.NotStarted
-        fiveed.app.session.Session.sync(mut sess, mut state)
-        assert state.agents.panes[c_ix].status is .Running
-        assert fiveed.app.session.Session.wait_fd(sess, state, c_ix) is .Some(_)
-        let killed = fiveed.app.session.Session.kill_pane(mut sess, state, c_ix)
-        assert killed
-        let deadline2: u64 = std.perf.now_ns() + 3_000_000_000u64
-        while std.perf.now_ns() < deadline2 && !(state.agents.panes[c_ix].status is .Exited(_)) {
-            let _ = fiveed.app.session.Session.poll(mut sess, mut state, std.perf.now_ns() + 20_000_000u64)
-        }
-        assert state.agents.panes[c_ix].status is .Exited(_)
-        // The other pane is still running and untouched.
-        assert state.agents.panes[1u64].status is .Running
-        fiveed.app.session.Session.close(move sess)
-    }
-}
-
-test "agent: forwarded keys, paste and wheel reach the running program" {
-    if std.os.target() == .Wasm {
-        return
-    }
-    provide { std.sys.Host, pty.PtySys, std.os.Libc, terminal.TermWakeSys, std.sys.Threads = std.sys.Threads.Live } {
-        let state = agent_with("cat", "cat", Vec.new<str>(), 4u16, 20u16)?
-        let sess = fiveed.app.session.Session.new("/tmp".clone())
-        fiveed.app.session.Session.sync(mut sess, mut state)
-        assert state.agents.panes[0].status is .Running
-        let sent = fiveed.app.session.Session.forward_key(mut sess, mut state, 0u64, terminal.Event.Key { code: 104u32, mods: 0u8, kind: terminal.KEY_PRESS })
-        assert sent
-        let pasted = fiveed.app.session.Session.forward_paste(mut sess, mut state, 0u64, "i")
-        assert pasted
-        let enter = fiveed.app.session.Session.forward_key(mut sess, mut state, 0u64, terminal.Event.Key { code: terminal.KEY_ENTER, mods: 0u8, kind: terminal.KEY_PRESS })
-        assert enter
-        // An unknown pane index is refused.
-        let missing = fiveed.app.session.Session.forward_key(mut sess, mut state, 7u64, terminal.Event.Key { code: 104u32, mods: 0u8, kind: terminal.KEY_PRESS })
-        assert !missing
-        let deadline: u64 = std.perf.now_ns() + 2_000_000_000u64
-        let all = std.text.with_capacity(256u64)
-        while std.perf.now_ns() < deadline {
-            let _ = fiveed.app.session.Session.poll(mut sess, mut state, std.perf.now_ns() + 20_000_000u64)
-            all.clear()
-            for line in state.agents.panes[0].lines {
-                all.push(line)
-            }
-            if std.text.contains(all, "hi") {
-                break
-            }
-        }
-        assert std.text.contains(all, "hi")
-        // The wheel scrolls the pane history when the program did not ask for the mouse.
-        let wheel = fiveed.app.session.Session.forward_mouse(mut sess, mut state, 0u64, terminal.Event.Mouse { kind: terminal.MOUSE_SCROLL_UP, button: 0u8, col: 0u32, row: 0u32, mods: 0u8 }, 0u32, 0u32)
-        assert wheel
-        assert fiveed.app.session.Session.scroll(mut sess, mut state, 0u64, -1i64)
-        assert !fiveed.app.session.Session.scroll(mut sess, mut state, 7u64, 1i64)
-        fiveed.app.session.Session.close(move sess)
-    }
-}
-
-test "agent: pty round-trip runs a program through the session" {
-    if std.os.target() == .Wasm {
-        return
-    }
-    provide { std.sys.Host, pty.PtySys, std.os.Libc, terminal.TermWakeSys, std.sys.Threads = std.sys.Threads.Live } {
-        let sh_args = Vec.new<str>()
-        sh_args.push("-c".clone())
-        sh_args.push("printf hi".clone())
-        let state = agent_with("hi", "sh", move sh_args, 4u16, 20u16)?
-        let sess = fiveed.app.session.Session.new("/tmp".clone())
-        fiveed.app.session.Session.sync(mut sess, mut state)
-        assert state.agents.panes[0].status is .Running
-        assert fiveed.app.session.Session.wait_fd(sess, state, 0u64) is .Some(_)
-        let deadline: u64 = std.perf.now_ns() + 2_000_000_000u64
-        while std.perf.now_ns() < deadline {
-            let _ = fiveed.app.session.Session.poll(mut sess, mut state, std.perf.now_ns() + 50_000_000u64)
-            if state.agents.panes[0].lines.len() > 0u64 && std.text.contains(state.agents.panes[0].lines[0], "hi") {
-                break
-            }
-        }
-        assert state.agents.panes[0].lines.len() > 0u64
-        assert std.text.contains(state.agents.panes[0].lines[0], "hi")
-        while std.perf.now_ns() < deadline && !(state.agents.panes[0].status is .Exited(_)) {
-            let _ = fiveed.app.session.Session.poll(mut sess, mut state, std.perf.now_ns() + 50_000_000u64)
-        }
-        assert state.agents.panes[0].status is .Exited(0)
-        fiveed.app.session.Session.close(move sess)
-    }
+test "agent: follow toggle and follow playback state stay on the background model" {
+    let state = agent_with("claude", "claude", Vec.new<str>())?
+    assert !state.agents.follow
+    assert fiveed.app.keys.apply(mut state, fiveed.config.commands.Command.AgentFollowToggle) is .Redraw
+    assert state.agents.follow
+    assert fiveed.app.draw.status_left(state) == "5ED · command · editor · *scratch* · ● Follow"
+    assert fiveed.app.keys.apply(mut state, fiveed.config.commands.Command.AgentFollowToggle) is .Redraw
+    assert !state.agents.follow
+    assert fiveed.app.agent_panel.agent_working(state.agents, 5u64) == false
+    state.agents.status = fiveed.app.agent_panel.AgentStatus.Running
+    state.agents.last_output_ns = 3u64
+    assert fiveed.app.agent_panel.agent_working(state.agents, 4u64)
+    assert !fiveed.app.agent_panel.agent_working(state.agents, 3u64 + fiveed.app.agent_panel.IDLE_NS)
 }

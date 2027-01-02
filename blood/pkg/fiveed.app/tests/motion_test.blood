@@ -1,0 +1,185 @@
+//! Frame reveal motion tests: step arithmetic, the frame watcher that starts
+//! reveals for new panes, buffer switches, the lister and the prompt, and the
+//! masks that hide what has not been revealed yet.
+namespace fiveed.app
+
+priv fn mvec_of(s: str) -> Vec<u8> {
+    let b: [u8] = s
+    let v = Vec.with_capacity<u8>(b.len())
+    v.push_bytes(b)
+    v
+}
+
+priv fn mstate_with(content: str) -> fiveed.app.state.State fails { fiveed.config.parse.ConfigError } {
+    let config = fiveed.config.parse.Config.parse("")?
+    let st = fiveed.app.state.State.new(config)
+    let ps = st.panels.view_of_mut()
+    ps[0].doc.buffer = fiveed.core.buffer.Buffer.new(mvec_of(content))
+    st
+}
+
+priv fn mrender(mut state: fiveed.app.state.State, cols: u16, rows: u16) -> tui.TestApp<fiveed.app.state.Msg> {
+    let app = tui.TestApp.new<fiveed.app.state.Msg>(cols, rows)
+    let _ = app.draw { mut v => fiveed.app.draw.draw(mut state, mut v) }
+    app
+}
+
+test "motion: step climbs 0 to 8 over the reveal, then reads finished" {
+    let m = fiveed.app.motion.Motion.new()
+    fiveed.app.motion.Motion.start(mut m, fiveed.app.motion.Kind.Wipe, "pane:1", 1_000u64)
+    assert fiveed.app.motion.Motion.step(m, "pane:1", 1_000u64) == 0u64
+    assert fiveed.app.motion.Motion.step(m, "pane:1", 1_000u64 + fiveed.app.motion.WIPE_NS / 2u64) == 4u64
+    assert fiveed.app.motion.Motion.step(m, "pane:1", 1_000u64 + fiveed.app.motion.WIPE_NS) == fiveed.app.motion.STEPS
+    // An unknown target is always finished, and a zero clock never animates.
+    assert fiveed.app.motion.Motion.step(m, "pane:9", 1_100u64) == fiveed.app.motion.STEPS
+    assert fiveed.app.motion.Motion.step(m, "pane:1", 0u64) == fiveed.app.motion.STEPS
+    assert fiveed.app.motion.Motion.active(m, 1_000u64 + fiveed.app.motion.WIPE_NS - 1u64)
+    assert !fiveed.app.motion.Motion.active(m, 1_000u64 + fiveed.app.motion.WIPE_NS)
+    fiveed.app.motion.Motion.prune(mut m, 1_000u64 + fiveed.app.motion.WIPE_NS)
+    assert m.reveals.len() == 0u64
+}
+
+test "motion: the same target is not restarted while it is still revealing" {
+    let m = fiveed.app.motion.Motion.new()
+    fiveed.app.motion.Motion.start(mut m, fiveed.app.motion.Kind.Wipe, "pane:1", 1_000u64)
+    fiveed.app.motion.Motion.start(mut m, fiveed.app.motion.Kind.Wipe, "pane:1", 1_100u64)
+    assert m.reveals.len() == 1u64
+    assert fiveed.app.motion.Motion.step(m, "pane:1", 1_100u64) == 0u64
+}
+
+test "motion: a wipe masks the pane until the last step" {
+    let st = mstate_with("HELLO MOTION")?
+    st.agents.clock_ns = 1_000u64
+    fiveed.app.motion.Motion.start(mut st.motion, fiveed.app.motion.Kind.Wipe, "pane:1", 1_000u64)
+    let app0 = mrender(mut st, 40u16, 10u16)
+    assert !app0.contains("HELLO MOTION")
+    st.agents.clock_ns = 1_000u64 + fiveed.app.motion.WIPE_NS
+    let app1 = mrender(mut st, 40u16, 10u16)
+    assert app1.contains("HELLO MOTION")
+}
+
+test "motion: a wipe of the right pane leaves the left pane readable" {
+    let st = mstate_with("LEFT PANE")?
+    st.panels.push(fiveed.app.editor.EditorPane.new(2u64))
+    let ps = st.panels.view_of_mut()
+    ps[0].doc.buffer = fiveed.core.buffer.Buffer.new(mvec_of("LEFT PANE"))
+    ps[1].doc.buffer = fiveed.core.buffer.Buffer.new(mvec_of("RIGHT PANE"))
+    st.agents.clock_ns = 2_000u64
+    fiveed.app.motion.Motion.start(mut st.motion, fiveed.app.motion.Kind.Wipe, "pane:2", 2_000u64)
+    let app0 = mrender(mut st, 40u16, 10u16)
+    assert app0.contains("LEFT PANE")
+    assert !app0.contains("RIGHT PANE")
+    st.agents.clock_ns = 2_000u64 + fiveed.app.motion.WIPE_NS
+    let app1 = mrender(mut st, 40u16, 10u16)
+    assert app1.contains("LEFT PANE")
+    assert app1.contains("RIGHT PANE")
+}
+
+test "motion: the lister drops open like a curtain" {
+    let st = mstate_with("HELLO MOTION")?
+    let items: Vec<fiveed.app.listers.ListerItem> = Vec.new()
+    for i in 0..8u64 {
+        items.push(fiveed.app.listers.ListerItem { label: "Row ${i}".clone(), detail: "".clone(), target: 10u64 + i })
+    }
+    st.listers.set_items(fiveed.app.listers.ListerKind.Buffers, items)
+    st.agents.clock_ns = 5_000u64
+    fiveed.app.motion.Motion.start(mut st.motion, fiveed.app.motion.Kind.Curtain, "lister", 5_000u64)
+    let app0 = mrender(mut st, 60u16, 20u16)
+    assert !app0.contains("Buffers")
+    st.agents.clock_ns = 5_000u64 + fiveed.app.motion.CURTAIN_NS / 2u64
+    let app1 = mrender(mut st, 60u16, 20u16)
+    assert app1.contains("Buffers")
+    assert app1.contains("Row 0")
+    // Halfway the box is seven rows tall, so the tail of the list is clipped.
+    assert !app1.contains("Row 7")
+    st.agents.clock_ns = 5_000u64 + fiveed.app.motion.CURTAIN_NS
+    let app2 = mrender(mut st, 60u16, 20u16)
+    assert app2.contains("Row 7")
+}
+
+test "motion: the prompt drops open like a curtain" {
+    let st = mstate_with("HELLO MOTION")?
+    fiveed.app.prompt.PromptState.ask(
+        mut st.prompt,
+        fiveed.app.prompt.PromptKind.AgentMessage,
+        "Message agent",
+        "hi",
+    )
+    st.agents.clock_ns = 6_000u64
+    fiveed.app.motion.Motion.start(mut st.motion, fiveed.app.motion.Kind.Curtain, "prompt", 6_000u64)
+    let app0 = mrender(mut st, 60u16, 20u16)
+    assert !app0.contains("Message agent")
+    st.agents.clock_ns = 6_000u64 + fiveed.app.motion.CURTAIN_NS
+    let app1 = mrender(mut st, 60u16, 20u16)
+    assert app1.contains("Message agent")
+}
+
+test "motion: the opening bloom reveals the frame from the centre out" {
+    let st = mstate_with("HELLO MOTION")?
+    st.agents.clock_ns = 9_000u64
+    fiveed.app.motion.Motion.start(mut st.motion, fiveed.app.motion.Kind.Bloom, "app", 9_000u64)
+    let app0 = mrender(mut st, 60u16, 16u16)
+    assert !app0.contains("HELLO MOTION")
+    // The middle of the frame is the status bar; it shows before the sides do.
+    let mid = mrender(mut st, 60u16, 16u16).row(15u64)
+    st.agents.clock_ns = 9_000u64 + fiveed.app.motion.BLOOM_NS / 2u64
+    let half = mrender(mut st, 60u16, 16u16)
+    assert half.row(15u64) != mid
+    st.agents.clock_ns = 9_000u64 + fiveed.app.motion.BLOOM_NS
+    let app1 = mrender(mut st, 60u16, 16u16)
+    assert app1.contains("HELLO MOTION")
+}
+
+test "motion: observe wipes a new pane, a buffer switch, and curtains overlays" {
+    let t1 = 1_000_000_000u64
+    let m = fiveed.app.motion.Motion.new()
+    let p1 = Vec.new<u64>()
+    p1.push(1u64)
+    let d1 = Vec.new<u64>()
+    d1.push(10u64)
+    // First frame only primes the watcher.
+    fiveed.app.motion.Motion.observe(mut m, move p1, move d1, false, false, t1)
+    assert m.reveals.len() == 0u64
+
+    let p2 = Vec.new<u64>()
+    p2.push(1u64)
+    p2.push(2u64)
+    let d2 = Vec.new<u64>()
+    d2.push(10u64)
+    d2.push(11u64)
+    fiveed.app.motion.Motion.observe(mut m, move p2, move d2, false, false, t1 + 1_000_000u64)
+    assert fiveed.app.motion.Motion.step(m, "pane:2", t1 + 1_000_000u64) == 0u64
+    assert fiveed.app.motion.Motion.step(m, "pane:1", t1 + 1_000_000u64) == fiveed.app.motion.STEPS
+
+    let p3 = Vec.new<u64>()
+    p3.push(1u64)
+    p3.push(2u64)
+    let d3 = Vec.new<u64>()
+    d3.push(12u64)
+    d3.push(11u64)
+    let t3 = t1 + 1_000_000_000u64
+    fiveed.app.motion.Motion.observe(mut m, move p3, move d3, true, false, t3)
+    assert fiveed.app.motion.Motion.step(m, "pane:1", t3) == 0u64
+    assert fiveed.app.motion.Motion.step(m, "pane:2", t3) == fiveed.app.motion.STEPS
+    assert fiveed.app.motion.Motion.step(m, "lister", t3) == 0u64
+
+    let p4 = Vec.new<u64>()
+    p4.push(1u64)
+    p4.push(2u64)
+    let d4 = Vec.new<u64>()
+    d4.push(12u64)
+    d4.push(11u64)
+    fiveed.app.motion.Motion.observe(mut m, move p4, move d4, true, true, t3 + 1_000_000u64)
+    assert fiveed.app.motion.Motion.step(m, "prompt", t3 + 1_000_000u64) == 0u64
+    // The lister's own curtain is not restarted while it is still opening.
+    assert fiveed.app.motion.Motion.step(m, "lister", t3 + 1_000_000u64) == 0u64
+}
+
+test "motion: a zero clock never animates a frame" {
+    let st = mstate_with("HELLO MOTION")?
+    let app = mrender(mut st, 40u16, 10u16)
+    assert app.contains("HELLO MOTION")
+    st.listers.set_items(fiveed.app.listers.ListerKind.Buffers, Vec.new<fiveed.app.listers.ListerItem>())
+    let open = mrender(mut st, 80u16, 20u16)
+    assert open.contains("Buffers")
+}

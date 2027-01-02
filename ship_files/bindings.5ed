@@ -1,51 +1,24 @@
+// 5ed key bindings: plain keys and the two-level Space leader.
+//
+// Every command is reached through `Space` (groups) or through a plain key
+// (arrows, Home, End, PageUp, PageDown, Backspace, Delete, Tab, Shift+Tab,
+// Return, Escape). There are no Control or Alt chords and no F1..F16 keys.
+//
+// `Space` opens the first level: a group letter (f file, e edit, s search,
+// n navigate, v view, c code, g git, p project, a agent, m macro, r run) or
+// a direct key (x command_lister, q exit_5ed). The second key picks the
+// command from `keys_space_<group>`. In visual mode (`v` in the editor)
+// `Space` opens `keys_visual`: c copy, x cut, p paste.
+//
+// `docs/keys.md` is generated from this file: run `scripts/gen-docs.sh`.
 
+// Global keys: the Space leader covers every command, so nothing is bound
+// outside the editor's own maps.
 keys_global = {
-    { "keyboard_macro_start_recording", "U", "Control" },
-    { "keyboard_macro_finish_recording", "U", "Control", "Shift" },
-    { "keyboard_macro_replay",           "U", "Alt" },
-    { "change_active_panel",           "Comma", "Control" },
-    { "change_active_panel_backwards", "Comma", "Control", "Shift" },
-    { "interactive_new",               "N", "Control" },
-    { "interactive_open_or_new",       "O", "Control" },
-    { "open_in_other",                 "O", "Alt" },
-    { "interactive_kill_buffer",       "K", "Control" },
-    { "interactive_switch_buffer",     "I", "Control" },
-    { "project_go_to_root_directory",  "H", "Control" },
-    { "save_all_dirty_buffers",        "S", "Control", "Shift" },
-    { "change_to_build_panel",         "Period", "Alt" },
-    { "close_build_panel",             "Comma", "Alt" },
-    { "goto_next_jump",                "N", "Alt" },
-    { "goto_prev_jump",                "N", "Alt", "Shift" },
-    { "build_in_build_panel",          "M", "Alt" },
-    { "goto_first_jump",               "M", "Alt", "Shift" },
-    { "execute_any_cli",               "Z", "Alt" },
-    { "execute_previous_cli",          "Z", "Alt", "Shift" },
-    { "agent_open",                    "A", "Alt" },
-    { "git_open",                      "G", "Alt" },
-    { "command_lister",                "X", "Alt" },
-    { "project_command_lister",        "X", "Alt", "Shift" },
-    { "quick_swap_buffer",             "BackwardSlash", "Alt" },
-    { "jump_to_last_point",            "P", "Control" },
-    { "list_all_functions_current_buffer_lister", "I", "Control", "Shift" },
-    { "exit_5ed",          "F4", "Alt" },
-    { "project_fkey_command", "F1" },
-    { "project_fkey_command", "F2" },
-    { "project_fkey_command", "F3" },
-    { "project_fkey_command", "F4" },
-    { "project_fkey_command", "F5" },
-    { "project_fkey_command", "F6" },
-    { "project_fkey_command", "F7" },
-    { "project_fkey_command", "F8" },
-    { "project_fkey_command", "F9" },
-    { "project_fkey_command", "F10" },
-    { "project_fkey_command", "F11" },
-    { "project_fkey_command", "F12" },
-    { "project_fkey_command", "F13" },
-    { "project_fkey_command", "F14" },
-    { "project_fkey_command", "F15" },
-    { "project_fkey_command", "F16" },
 };
 
+// Plain keys in text buffers. `Return` opens Insert mode; the bindings below
+// are the read-only position jump the shared key path expects.
 keys_file = {
     { "delete_char",            "Delete" },
     { "backspace_char",         "Backspace" },
@@ -57,134 +30,176 @@ keys_file = {
     { "seek_beginning_of_line", "Home" },
     { "page_up",                "PageUp" },
     { "page_down",              "PageDown" },
-    { "goto_beginning_of_file", "PageUp", "Control" },
-    { "goto_end_of_file",       "PageDown", "Control" },
-    { "move_up_to_blank_line_end",        "Up", "Control" },
-    { "move_down_to_blank_line_end",      "Down", "Control" },
-    { "move_left_whitespace_boundary",    "Left", "Control" },
-    { "move_right_whitespace_boundary",   "Right", "Control" },
-    { "move_line_up",                     "Up", "Alt" },
-    { "move_line_down",                   "Down", "Alt" },
-    { "backspace_alpha_numeric_boundary", "Backspace", "Control" },
-    { "delete_alpha_numeric_boundary",    "Delete", "Control" },
-    { "snipe_backward_whitespace_or_token_boundary", "Backspace", "Alt" },
-    { "snipe_forward_whitespace_or_token_boundary",  "Delete", "Alt" },
-    { "set_mark",                    "Space", "Control" },
-    { "replace_in_range",            "A", "Control" },
-    { "copy",                        "C", "Control" },
-    { "delete_range",                "D", "Control" },
-    { "delete_line",                 "D", "Control", "Shift" },
-    { "center_view",                 "E", "Control" },
-    { "left_adjust_view",            "E", "Control", "Shift" },
-    { "search",                      "F", "Control" },
-    { "list_all_locations",          "F", "Control", "Shift" },
-    { "list_all_substring_locations_case_insensitive", "F", "Alt" },
-    { "goto_line",                   "G", "Control" },
-    { "list_all_locations_of_selection",  "G", "Control", "Shift" },
-    { "snippet_lister",              "J", "Control" },
-    { "kill_buffer",                 "K", "Control", "Shift" },
-    { "duplicate_line",              "L", "Control" },
-    { "cursor_mark_swap",            "M", "Control" },
-    { "reopen",                      "O", "Control", "Shift" },
-    { "query_replace",               "Q", "Control" },
-    { "query_replace_identifier",    "Q", "Control", "Shift" },
-    { "query_replace_selection",     "Q", "Alt" },
-    { "reverse_search",              "R", "Control" },
-    { "save",                        "S", "Control" },
-    { "save_all_dirty_buffers",      "S", "Control", "Shift" },
-    { "search_identifier",           "T", "Control" },
-    { "list_all_locations_of_identifier", "T", "Control", "Shift" },
-    { "paste_and_indent",            "V", "Control" },
-    { "paste_next_and_indent",       "V", "Control", "Shift" },
-    { "cut",                         "X", "Control" },
-    { "redo",                        "Y", "Control" },
-    { "undo",                        "Z", "Control" },
-    { "view_buffer_other_panel",     "1", "Control" },
-    { "swap_panels",                 "2", "Control" },
-    { "if_read_only_goto_position",  "Return" },
+    { "if_read_only_goto_position",            "Return" },
     { "if_read_only_goto_position_same_panel", "Return", "Shift" },
-    { "view_jump_list_with_lister",  "Period", "Control", "Shift" },
 };
 
+// Plain keys in code buffers (chains to keys_file for the rest).
 keys_code = {
-    { "move_left_alpha_numeric_boundary",           "Left", "Control" },
-    { "move_right_alpha_numeric_boundary",          "Right", "Control" },
-    { "move_left_alpha_numeric_or_camel_boundary",  "Left", "Alt" },
-    { "move_right_alpha_numeric_or_camel_boundary", "Right", "Alt" },
-    { "comment_line_toggle",        "Semicolon", "Control" },
+    { "move_left",                  "Left" },
+    { "move_right",                 "Right" },
+    { "move_up",                    "Up" },
+    { "move_down",                  "Down" },
+    { "delete_char",                "Delete" },
+    { "backspace_char",             "Backspace" },
+    { "seek_end_of_line",           "End" },
+    { "seek_beginning_of_line",     "Home" },
+    { "page_up",                    "PageUp" },
+    { "page_down",                  "PageDown" },
     { "word_complete",              "Tab" },
-    { "auto_indent_range",          "Tab", "Control" },
     { "auto_indent_line_at_cursor", "Tab", "Shift" },
-    { "write_block",                "R", "Alt" },
-    { "write_todo",                 "T", "Alt" },
-    { "write_note",                 "Y", "Alt" },
-    { "list_all_locations_of_type_definition",               "D", "Alt" },
-    { "list_all_locations_of_type_definition_of_identifier", "T", "Alt", "Shift" },
-    { "open_long_braces",           "LeftBracket", "Control" },
-    { "open_long_braces_semicolon", "LeftBracket", "Control", "Shift" },
-    { "open_long_braces_break",     "RightBracket", "Control", "Shift" },
-    { "select_surrounding_scope",   "LeftBracket", "Alt" },
-    { "select_surrounding_scope_maximal", "LeftBracket", "Alt", "Shift" },
-    { "select_prev_scope_absolute", "RightBracket", "Alt" },
-    { "select_prev_top_most_scope", "RightBracket", "Alt", "Shift" },
-    { "select_next_scope_absolute", "Quote", "Alt" },
-    { "select_next_scope_after_current", "Quote", "Alt", "Shift" },
-    { "place_in_scope",             "ForwardSlash", "Alt" },
-    { "delete_current_scope",       "Minus", "Alt" },
-    { "if0_off",                    "I", "Alt" },
-    { "open_file_in_quotes",        "1", "Alt" },
-    { "open_matching_file_cpp",     "2", "Alt" },
-    { "write_zero_struct",          "0", "Control" },
-    { "jump_to_definition_at_cursor", "W", "Control" },
 };
 
-keys_agent = {
-    { "change_active_panel",           "Comma", "Control" },
-    { "change_active_panel_backwards", "Comma", "Control", "Shift" },
-    { "agent_copy_screen",             "C", "Control", "Shift" },
-    { "agent_follow_toggle",           "F", "Control", "Shift" },
-    { "agent_paste",                   "V", "Control", "Shift" },
-    { "agent_paste",                   "Insert", "Shift" },
-    { "agent_scroll_page_up",          "PageUp", "Shift" },
-    { "agent_scroll_page_down",        "PageDown", "Shift" },
-    { "agent_close",                   "W", "Control", "Shift" },
-    { "agent_open",                    "A", "Alt" },
-    { "git_open",                      "G", "Alt" },
-    { "command_lister",                "X", "Alt" },
-    { "project_command_lister",        "X", "Alt", "Shift" },
-    { "open_in_other",                 "O", "Alt" },
-    { "quick_swap_buffer",             "BackwardSlash", "Alt" },
-    { "exit_5ed",                      "F4", "Alt" },
-};
-
-keys_git = {
-    { "change_active_panel",           "Comma", "Control" },
-    { "change_active_panel_backwards", "Comma", "Control", "Shift" },
-    { "agent_open",                    "A", "Alt" },
-    { "git_open",                      "G", "Alt" },
-    { "command_lister",                "X", "Alt" },
-    { "project_command_lister",        "X", "Alt", "Shift" },
-    { "open_in_other",                 "O", "Alt" },
-    { "quick_swap_buffer",             "BackwardSlash", "Alt" },
-    { "exit_5ed",                      "F4", "Alt" },
-};
-
+// First level: direct commands only. Everything else is a group letter.
 keys_space = {
-    { "interactive_open",          "F" },
-    { "interactive_new",           "N" },
-    { "interactive_switch_buffer", "B" },
-    { "interactive_kill_buffer",   "K" },
-    { "git_open",                  "G" },
-    { "save",                      "S" },
-    { "save_all_dirty_buffers",    "A" },
-    { "command_lister",            "X" },
-    { "search",                    "ForwardSlash" },
-    { "query_replace",             "R" },
-    { "goto_line",                 "L" },
-    { "project_command_lister",    "P" },
-    { "agent_open",                "T" },
-    { "open_panel_vsplit",         "V" },
-    { "open_panel_hsplit",         "H" },
-    { "change_active_panel",       "W" },
-    { "execute_any_cli",           "E" },
+    { "command_lister", "X" },
+    { "exit_5ed",       "Q" },
+};
+
+// f — file & buffers
+keys_space_f = {
+    { "interactive_open",             "O" },
+    { "interactive_new",              "N" },
+    { "interactive_open_or_new",      "O", "Shift" },
+    { "save",                         "S" },
+    { "save_all_dirty_buffers",       "A" },
+    { "reopen",                       "R" },
+    { "interactive_switch_buffer",    "B" },
+    { "interactive_kill_buffer",      "K" },
+    { "quick_swap_buffer",            "Q" },
+    { "open_in_other",                "T" },
+    { "view_buffer_other_panel",      "V" },
+    { "swap_panels",                  "W" },
+    { "project_go_to_root_directory", "H" },
+};
+
+// e — edit
+keys_space_e = {
+    { "delete_line",                "D" },
+    { "duplicate_line",             "L" },
+    { "comment_line_toggle",        "ForwardSlash" },
+    { "auto_indent_line_at_cursor", "I" },
+    { "auto_indent_range",          "I", "Shift" },
+    { "word_complete",              "T" },
+    { "set_mark",                   "M" },
+    { "cursor_mark_swap",           "M", "Shift" },
+    { "select_all",                 "A" },
+    { "replace_in_range",           "R" },
+};
+
+// s — search, replace, locations
+keys_space_s = {
+    { "search",                                     "S" },
+    { "reverse_search",                             "S", "Shift" },
+    { "search_identifier",                          "I" },
+    { "query_replace",                              "R" },
+    { "query_replace_identifier",                   "R", "Shift" },
+    { "query_replace_selection",                    "Q" },
+    { "list_all_locations",                         "L" },
+    { "list_all_substring_locations_case_insensitive", "L", "Shift" },
+    { "list_all_locations_of_selection",            "O" },
+    { "list_all_locations_of_identifier",           "D" },
+    { "list_all_functions_current_buffer_lister",   "F" },
+    { "view_jump_list_with_lister",                 "J" },
+    { "list_all_locations_of_type_definition",      "T" },
+    { "list_all_locations_of_type_definition_of_identifier", "T", "Shift" },
+};
+
+// n — navigate
+keys_space_n = {
+    { "goto_line",                                   "L" },
+    { "goto_beginning_of_file",                      "G" },
+    { "goto_end_of_file",                            "G", "Shift" },
+    { "jump_to_last_point",                          "P" },
+    { "goto_next_jump",                              "J" },
+    { "goto_prev_jump",                              "K" },
+    { "goto_first_jump",                             "H" },
+    { "move_right_alpha_numeric_boundary",           "W" },
+    { "move_left_alpha_numeric_boundary",            "W", "Shift" },
+    { "move_right_alpha_numeric_or_camel_boundary",  "E" },
+    { "move_left_alpha_numeric_or_camel_boundary",   "E", "Shift" },
+    { "move_right_whitespace_boundary",              "T" },
+    { "move_left_whitespace_boundary",               "T", "Shift" },
+    { "move_up_to_blank_line_end",                   "U" },
+    { "move_down_to_blank_line_end",                 "D" },
+    { "move_line_up",                                "Y" },
+    { "move_line_down",                              "Y", "Shift" },
+    { "backspace_alpha_numeric_boundary",            "B" },
+    { "delete_alpha_numeric_boundary",               "X" },
+    { "snipe_backward_whitespace_or_token_boundary", "B", "Shift" },
+    { "snipe_forward_whitespace_or_token_boundary",  "X", "Shift" },
+};
+
+// v — view & panels
+keys_space_v = {
+    { "open_panel_vsplit",             "V" },
+    { "open_panel_hsplit",             "H" },
+    { "change_active_panel",           "W" },
+    { "change_active_panel_backwards", "W", "Shift" },
+    { "center_view",                   "C" },
+    { "left_adjust_view",              "E" },
+    { "page_up",                       "U" },
+    { "page_down",                     "D" },
+};
+
+// c — code
+keys_space_c = {
+    { "select_surrounding_scope",          "S" },
+    { "select_surrounding_scope_maximal",  "S", "Shift" },
+    { "select_prev_scope_absolute",        "P" },
+    { "select_prev_top_most_scope",        "P", "Shift" },
+    { "select_next_scope_absolute",        "N" },
+    { "select_next_scope_after_current",   "N", "Shift" },
+    { "place_in_scope",                    "F" },
+    { "delete_current_scope",              "D" },
+    { "write_block",                       "B" },
+    { "if0_off",                           "I" },
+    { "open_file_in_quotes",               "O" },
+    { "open_matching_file_cpp",            "M" },
+    { "open_long_braces",                  "L" },
+    { "open_long_braces_semicolon",        "L", "Shift" },
+    { "open_long_braces_break",            "B", "Shift" },
+    { "write_zero_struct",                 "Z" },
+    { "write_todo",                        "T" },
+    { "write_note",                        "Y" },
+    { "jump_to_definition_at_cursor",      "G" },
+};
+
+// g — git
+keys_space_g = {
+    { "git_open", "O" },
+};
+
+// p — project
+keys_space_p = {
+    { "project_command_lister", "P" },
+};
+
+// a — agent
+keys_space_a = {
+    { "agent_message",       "M" },
+    { "agent_open",          "L" },
+    { "agent_close",         "K" },
+    { "agent_follow_toggle", "F" },
+};
+
+// m — macros & snippets
+keys_space_m = {
+    { "keyboard_macro_start_recording",  "R" },
+    { "keyboard_macro_finish_recording", "F" },
+    { "keyboard_macro_replay",           "P" },
+    { "snippet_lister",                  "S" },
+};
+
+// r — run (shell)
+keys_space_r = {
+    { "execute_any_cli",      "R" },
+    { "execute_previous_cli", "R", "Shift" },
+};
+
+// Inside visual mode (`v` in the editor): Space then one of these.
+keys_visual = {
+    { "copy",             "C" },
+    { "cut",              "X" },
+    { "paste_and_indent", "P" },
 };

@@ -59,12 +59,8 @@ priv fn fw_pane_state(root: str, open_touched: bool, follow: bool) -> fiveed.app
         env: Vec.new<(str, str)>(),
     })
     fiveed.app.agent_panel.AgentPanelState.configure(mut st.agents, move agents)
-    let ix: u64 = fiveed.app.agent_panel.AgentPanelState.open_pane(mut st.agents, "claude") ?? 0u64
-    st.agents.panes[ix].status = fiveed.app.agent_panel.AgentStatus.Running
-    st.agents.panes[ix].rows = 4u16
-    st.agents.panes[ix].cols = 20u16
-    st.overlay = Option.Some(fiveed.app.state.Panel.Agent)
-    st.focus = fiveed.app.state.Focus.Agent
+    let _ = fiveed.app.agent_panel.AgentPanelState.select(mut st.agents, "claude")
+    st.agents.status = fiveed.app.agent_panel.AgentStatus.Running
     st
 }
 
@@ -81,11 +77,7 @@ priv fn fw_pty_state(name: str, program: str, move args: Vec<str>, rows: u16, co
         env: Vec.new<(str, str)>(),
     })
     fiveed.app.agent_panel.AgentPanelState.configure(mut st.agents, move agents)
-    let ix: u64 = fiveed.app.agent_panel.AgentPanelState.open_pane(mut st.agents, name) ?? 0u64
-    st.agents.panes[ix].rows = rows
-    st.agents.panes[ix].cols = cols
-    st.overlay = Option.Some(fiveed.app.state.Panel.Agent)
-    st.focus = fiveed.app.state.Focus.Agent
+    let _ = fiveed.app.agent_panel.AgentPanelState.select(mut st.agents, name)
     st
 }
 
@@ -167,7 +159,7 @@ test "watch: caps a pane at 32 files and says so" {
         let _ = fiveed.app.session.Session.poll_touched(mut sess, mut state, 2_000_000_000u64)
         let _ = fiveed.app.session.Session.poll_touched(mut sess, mut state, 2_000_000_000u64 + fiveed.app.session.TOUCH_INTERVAL_NS + 1u64)
         assert state.agents.touched_buffers.len() == 32u64
-        assert std.text.contains(state.message, "more files than the pane opens (32)")
+        assert std.text.contains(state.message, "more files than the agent opens (32)")
         fiveed.app.session.Session.close(move sess)
     }
 }
@@ -361,57 +353,43 @@ test "follow: agent kind by name then command, and tag/status text" {
 // Status-bar dots
 // ---------------------------------------------------------------------------
 
-test "status: follow indicator, working/idle agents and narrow width" {
+test "status: follow indicator, working/idle agent and narrow width" {
     let st = fw_pane_state("/tmp".clone(), false, true)?
     fiveed.app.agent_panel.ensure_config(mut st)
-    let agents = Vec.new<fiveed.agentterm.Agent>()
-    agents.push(fiveed.agentterm.Agent {
-        name: "claude".clone(), program: "claude".clone(), args: Vec.new<str>(),
-        cwd: "".clone(), env: Vec.new<(str, str)>(),
-    })
-    agents.push(fiveed.agentterm.Agent {
-        name: "codex".clone(), program: "codex".clone(), args: Vec.new<str>(),
-        cwd: "".clone(), env: Vec.new<(str, str)>(),
-    })
-    fiveed.app.agent_panel.AgentPanelState.configure(mut st.agents, move agents)
-    let i2: u64 = fiveed.app.agent_panel.AgentPanelState.open_pane(mut st.agents, "codex") ?? 1u64
-    st.agents.panes[0u64].status = fiveed.app.agent_panel.AgentStatus.Running
-    st.agents.panes[i2].status = fiveed.app.agent_panel.AgentStatus.Running
     let now: u64 = 5_000_000_000u64
     st.agents.clock_ns = now
-    st.agents.panes[0u64].last_output_ns = now - 100_000_000u64
-    st.agents.panes[i2].last_output_ns = now - 2_000_000_000u64
-    assert fiveed.app.agent_panel.pane_working(st.agents.panes[0u64], now)
-    assert !fiveed.app.agent_panel.pane_working(st.agents.panes[i2], now)
+    st.agents.last_output_ns = now - 100_000_000u64
+    assert fiveed.app.agent_panel.agent_working(st.agents, now)
     let wide = fiveed.app.agent_panel.status_prefix(st.agents, 200u64, now)
     assert std.text.contains(wide, "● Follow")
     assert std.text.contains(wide, "● claude working")
-    assert std.text.contains(wide, "● codex")
-    assert !std.text.contains(wide, "codex working")
     let segs = fiveed.app.agent_panel.status_segments(st.agents, 200u64, now)
-    let dim_codex: bool = true
     let bright_claude: bool = false
     for i in 0..segs.len() {
-        if segs[i].text == " codex" {
-            dim_codex = segs[i].dim
-        }
         if segs[i].text == " claude working" {
             bright_claude = !segs[i].dim
         }
     }
-    assert dim_codex
     assert bright_claude
     // Narrow panels drop names that do not fit.
     let narrow = fiveed.app.agent_panel.status_prefix(st.agents, 12u64, now)
     assert std.text.contains(narrow, "Follow")
     assert !std.text.contains(narrow, "claude")
-    assert !std.text.contains(narrow, "codex")
-    // The frame shows the same dots and follow indicator in every panel.
+    // The frame shows the same indicator and comet.
     let app = tui.TestApp.new<fiveed.app.state.Msg>(80, 14)
     let _ = app.draw { mut v => fiveed.app.draw.draw(mut st, mut v) }
     assert app.contains("● Follow")
     assert app.contains("claude working")
-    assert app.contains("codex")
+    // After 1.5 s of silence the agent is idle: dot, no working label.
+    st.agents.last_output_ns = now - 2_000_000_000u64
+    assert !fiveed.app.agent_panel.agent_working(st.agents, now)
+    let idle = fiveed.app.agent_panel.status_prefix(st.agents, 200u64, now)
+    assert std.text.contains(idle, "● claude")
+    assert !std.text.contains(idle, "claude working")
+    let app2 = tui.TestApp.new<fiveed.app.state.Msg>(80, 14)
+    let _ = app2.draw { mut v => fiveed.app.draw.draw(mut st, mut v) }
+    assert app2.contains("claude")
+    assert !app2.contains("claude working")
 }
 
 test "status: hostile agent name is sanitized in the status bar" {
@@ -422,10 +400,10 @@ test "status: hostile agent name is sanitized in the status bar" {
         cwd: "".clone(), env: Vec.new<(str, str)>(),
     })
     fiveed.app.agent_panel.AgentPanelState.configure(mut st.agents, move agents)
-    let _ = fiveed.app.agent_panel.AgentPanelState.open_pane(mut st.agents, "bad\x1b[31mname")
-    st.agents.panes[0u64].status = fiveed.app.agent_panel.AgentStatus.Running
+    let _ = fiveed.app.agent_panel.AgentPanelState.select(mut st.agents, "bad\x1b[31mname")
+    st.agents.status = fiveed.app.agent_panel.AgentStatus.Running
     st.agents.clock_ns = 5_000_000_000u64
-    st.agents.panes[0u64].last_output_ns = 5_000_000_000u64
+    st.agents.last_output_ns = 5_000_000_000u64
     let app = tui.TestApp.new<fiveed.app.state.Msg>(80, 14)
     let _ = app.draw { mut v => fiveed.app.draw.draw(mut st, mut v) }
     assert app.contains("bad")
@@ -433,165 +411,7 @@ test "status: hostile agent name is sanitized in the status bar" {
 }
 
 // ---------------------------------------------------------------------------
-// Selection rendering and mouse selection
-// ---------------------------------------------------------------------------
-
-test "selection: spans are painted in reverse video" {
-    let st = fw_pane_state("/tmp".clone(), false, false)?
-    assert st.overlay is .Some(.Agent)
-    st.agents.panes[0u64].lines.clear()
-    st.agents.panes[0u64].lines.push("hello world".clone())
-    st.agents.panes[0u64].lines.push("second line".clone())
-    st.agents.panes[0u64].cursor_visible = false
-    let app0 = tui.TestApp.new<fiveed.app.state.Msg>(50, 12)
-    let _ = app0.draw { mut v => fiveed.app.draw.draw(mut st, mut v) }
-    assert app0.contains("hello world")
-    // Without a selection there is no reverse cell (cursor hidden).
-    let plain: bool = true
-    for y in 0..12u64 {
-        for x in 0..50u64 {
-            if (terminal.cell_style(app0.rt.grid, x, y).attr.bits & ui.tokens.ATTR_REVERSE) != 0u16 {
-                plain = false
-            }
-        }
-    }
-    assert plain
-    // Selecting columns 0..4 of row 0 paints those cells reverse.
-    st.agents.panes[0u64].sel_rows.push(fiveed.app.agent_panel.SelSpan { row: 0u16, first: 0u16, last: 4u16 })
-    let app1 = tui.TestApp.new<fiveed.app.state.Msg>(50, 12)
-    let _ = app1.draw { mut v => fiveed.app.draw.draw(mut st, mut v) }
-    let rev: u64 = 0u64
-    for y in 0..12u64 {
-        for x in 0..50u64 {
-            if (terminal.cell_style(app1.rt.grid, x, y).attr.bits & ui.tokens.ATTR_REVERSE) != 0u16 {
-                rev += 1u64
-            }
-        }
-    }
-    assert rev == 5u64
-}
-
-/// Poll until `pred` holds (pty tests).
-priv fn fw_wait_lines(mut sess: fiveed.app.session.Session, mut st: fiveed.app.state.State, want: str) needs { std.os.Libc, pty.PtySys } {
-    let deadline: u64 = std.perf.now_ns() + 15_000_000_000u64
-    while std.perf.now_ns() < deadline {
-        let _ = fiveed.app.session.Session.poll(mut sess, mut st, std.perf.now_ns() + 20_000_000u64)
-        let all = std.text.with_capacity(256u64)
-        for line in st.agents.panes[0u64].lines {
-            all.push(line)
-            all.push("\n")
-        }
-        if std.text.contains(all, want) {
-            break
-        }
-    }
-}
-
-@target(os: "linux")
-test "mouse: drag, click-clear, double word, triple line and copy" {
-    provide { std.sys.Host, pty.PtySys, std.os.Libc, terminal.TermWakeSys, std.sys.Threads = std.sys.Threads.Live } {
-        let sh_args = Vec.new<str>()
-        sh_args.push("-c".clone())
-        sh_args.push("stty -echo; cat".clone())
-        let st = fw_pty_state("cat", "sh", sh_args, 4u16, 20u16)?
-        let sess = fiveed.app.session.Session.new("/tmp".clone())
-        fiveed.app.session.Session.sync(mut sess, mut st)
-        assert st.agents.panes[0u64].status is .Running
-        let _ = fiveed.app.session.Session.forward_paste(mut sess, mut st, 0u64, "hello world\nfoo bar\n")
-        fw_wait_lines(mut sess, mut st, "foo bar")
-        // Drag from col 0 to col 4 of row 0 selects "hello".
-        let now: u64 = 1_000_000_000u64
-        let _ = fiveed.app.session.Session.mouse_event(mut sess, mut st, 0u64, terminal.Event.Mouse { kind: terminal.MOUSE_PRESS, button: 0u8, col: 0u32, row: 0u32, mods: 0u8 }, 0i64, 0i64, now)
-        let _ = fiveed.app.session.Session.mouse_event(mut sess, mut st, 0u64, terminal.Event.Mouse { kind: terminal.MOUSE_DRAG, button: 0u8, col: 4u32, row: 0u32, mods: 0u8 }, 4i64, 0i64, now + 1u64)
-        let _ = fiveed.app.session.Session.mouse_event(mut sess, mut st, 0u64, terminal.Event.Mouse { kind: terminal.MOUSE_RELEASE, button: 0u8, col: 4u32, row: 0u32, mods: 0u8 }, 4i64, 0i64, now + 2u64)
-        assert st.agents.panes[0u64].sel_rows.len() >= 1u64
-        let sel = fiveed.app.session.Session.copy_selection(sess, st, 0u64)
-        match sel {
-            .Some(t) => assert t == "hello",
-            .None => assert false,
-        }
-        // A click without a drag clears the selection.
-        let _ = fiveed.app.session.Session.mouse_event(mut sess, mut st, 0u64, terminal.Event.Mouse { kind: terminal.MOUSE_PRESS, button: 0u8, col: 2u32, row: 0u32, mods: 0u8 }, 2i64, 0i64, now + 10u64)
-        let _ = fiveed.app.session.Session.mouse_event(mut sess, mut st, 0u64, terminal.Event.Mouse { kind: terminal.MOUSE_RELEASE, button: 0u8, col: 2u32, row: 0u32, mods: 0u8 }, 2i64, 0i64, now + 11u64)
-        assert st.agents.panes[0u64].sel_rows.len() == 0u64
-        assert fiveed.app.session.Session.copy_selection(sess, st, 0u64) is .None
-        // Double click selects a word.
-        let d: u64 = 5_000_000_000u64
-        for k in 0..2u64 {
-            let _ = fiveed.app.session.Session.mouse_event(mut sess, mut st, 0u64, terminal.Event.Mouse { kind: terminal.MOUSE_PRESS, button: 0u8, col: 2u32, row: 0u32, mods: 0u8 }, 2i64, 0i64, d + k * 50_000_000u64)
-            let _ = fiveed.app.session.Session.mouse_event(mut sess, mut st, 0u64, terminal.Event.Mouse { kind: terminal.MOUSE_RELEASE, button: 0u8, col: 2u32, row: 0u32, mods: 0u8 }, 2i64, 0i64, d + k * 50_000_000u64 + 1u64)
-        }
-        match fiveed.app.session.Session.copy_selection(sess, st, 0u64) {
-            .Some(t) => assert t == "hello",
-            .None => assert false,
-        }
-        // Triple click selects the whole line without trailing spaces.
-        let t3: u64 = 9_000_000_000u64
-        for k in 0..3u64 {
-            let _ = fiveed.app.session.Session.mouse_event(mut sess, mut st, 0u64, terminal.Event.Mouse { kind: terminal.MOUSE_PRESS, button: 0u8, col: 2u32, row: 0u32, mods: 0u8 }, 2i64, 0i64, t3 + k * 50_000_000u64)
-            let _ = fiveed.app.session.Session.mouse_event(mut sess, mut st, 0u64, terminal.Event.Mouse { kind: terminal.MOUSE_RELEASE, button: 0u8, col: 2u32, row: 0u32, mods: 0u8 }, 2i64, 0i64, t3 + k * 50_000_000u64 + 1u64)
-        }
-        match fiveed.app.session.Session.copy_selection(sess, st, 0u64) {
-            .Some(t) => assert t == "hello world",
-            .None => assert false,
-        }
-        // Typing clears the selection.
-        let _ = fiveed.app.session.Session.forward_key(mut sess, mut st, 0u64, terminal.Event.Key { code: 120u32, mods: 0u8, kind: terminal.KEY_PRESS })
-        assert st.agents.panes[0u64].sel_rows.len() == 0u64
-        fiveed.app.session.Session.close(move sess)
-    }
-}
-
-@target(os: "linux")
-test "mouse: wrapped line is copied joined; Shift ignores program mouse request" {
-    provide { std.sys.Host, pty.PtySys, std.os.Libc, terminal.TermWakeSys, std.sys.Threads = std.sys.Threads.Live } {
-        // Wrapped line: 20 chars in 10 columns becomes two rows.
-        let sh_args = Vec.new<str>()
-        sh_args.push("-c".clone())
-        sh_args.push("printf 'abcdefghijklmnopqrst'; sleep 3".clone())
-        let st = fw_pty_state("wrap", "sh", move sh_args, 4u16, 10u16)?
-        let sess = fiveed.app.session.Session.new("/tmp".clone())
-        fiveed.app.session.Session.sync(mut sess, mut st)
-        fw_wait_lines(mut sess, mut st, "klmnopqrst")
-        let now: u64 = 1_000_000_000u64
-        let _ = fiveed.app.session.Session.mouse_event(mut sess, mut st, 0u64, terminal.Event.Mouse { kind: terminal.MOUSE_PRESS, button: 0u8, col: 0u32, row: 0u32, mods: 0u8 }, 0i64, 0i64, now)
-        let _ = fiveed.app.session.Session.mouse_event(mut sess, mut st, 0u64, terminal.Event.Mouse { kind: terminal.MOUSE_DRAG, button: 0u8, col: 9u32, row: 1u32, mods: 0u8 }, 9i64, 1i64, now + 1u64)
-        let _ = fiveed.app.session.Session.mouse_event(mut sess, mut st, 0u64, terminal.Event.Mouse { kind: terminal.MOUSE_RELEASE, button: 0u8, col: 9u32, row: 1u32, mods: 0u8 }, 9i64, 1i64, now + 2u64)
-        match fiveed.app.session.Session.copy_selection(sess, st, 0u64) {
-            .Some(t) => assert t == "abcdefghijklmnopqrst",
-            .None => assert false,
-        }
-        fiveed.app.session.Session.close(move sess)
-    }
-    provide { std.sys.Host, pty.PtySys, std.os.Libc, terminal.TermWakeSys, std.sys.Threads = std.sys.Threads.Live } {
-        // Program asks for the mouse; without Shift it gets the click, with
-        // Shift the click selects text instead.
-        let sh_args = Vec.new<str>()
-        sh_args.push("-c".clone())
-        sh_args.push("printf '\\033[?1000h'; printf 'select me'; sleep 3".clone())
-        let st = fw_pty_state("mouseprog", "sh", move sh_args, 4u16, 20u16)?
-        let sess = fiveed.app.session.Session.new("/tmp".clone())
-        fiveed.app.session.Session.sync(mut sess, mut st)
-        fw_wait_lines(mut sess, mut st, "select me")
-        let now: u64 = 1_000_000_000u64
-        let _ = fiveed.app.session.Session.mouse_event(mut sess, mut st, 0u64, terminal.Event.Mouse { kind: terminal.MOUSE_PRESS, button: 0u8, col: 0u32, row: 0u32, mods: 0u8 }, 0i64, 0i64, now)
-        let _ = fiveed.app.session.Session.mouse_event(mut sess, mut st, 0u64, terminal.Event.Mouse { kind: terminal.MOUSE_RELEASE, button: 0u8, col: 0u32, row: 0u32, mods: 0u8 }, 0i64, 0i64, now + 1u64)
-        assert st.agents.panes[0u64].sel_rows.len() == 0u64
-        let sh_now: u64 = 5_000_000_000u64
-        let _ = fiveed.app.session.Session.mouse_event(mut sess, mut st, 0u64, terminal.Event.Mouse { kind: terminal.MOUSE_PRESS, button: 0u8, col: 0u32, row: 0u32, mods: terminal.MOD_SHIFT }, 0i64, 0i64, sh_now)
-        let _ = fiveed.app.session.Session.mouse_event(mut sess, mut st, 0u64, terminal.Event.Mouse { kind: terminal.MOUSE_DRAG, button: 0u8, col: 5u32, row: 0u32, mods: terminal.MOD_SHIFT }, 5i64, 0i64, sh_now + 1u64)
-        let _ = fiveed.app.session.Session.mouse_event(mut sess, mut st, 0u64, terminal.Event.Mouse { kind: terminal.MOUSE_RELEASE, button: 0u8, col: 5u32, row: 0u32, mods: terminal.MOD_SHIFT }, 5i64, 0i64, sh_now + 2u64)
-        assert st.agents.panes[0u64].sel_rows.len() >= 1u64
-        match fiveed.app.session.Session.copy_selection(sess, st, 0u64) {
-            .Some(t) => assert t == "select",
-            .None => assert false,
-        }
-        fiveed.app.session.Session.close(move sess)
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Golden frames: follow playback tag + status bar, and selection
+// Golden frame: follow playback tag + status bar
 // ---------------------------------------------------------------------------
 
 priv fn fw_golden_text(name: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
@@ -620,10 +440,8 @@ priv fn fw_assert_golden(name: str, got: str) needs { std.sys.Stdio, std.sys.Fs,
 test "golden: follow playback frame with agent tag and status dots" {
     provide { std.sys.Host } {
         let st = fw_pane_state("/tmp".clone(), false, true)?
-        st.overlay = Option.None
-        st.focus = fiveed.app.state.Focus.Editor
         st.agents.clock_ns = 1_012_500_000u64
-        st.agents.panes[0u64].last_output_ns = 1_000_000_000u64
+        st.agents.last_output_ns = 1_000_000_000u64
         let old: [u8] = "line one\nline two\n"
         let new: [u8] = "line one\nline TWO\n"
         let ok = fiveed.app.agent_panel.start_replay(
@@ -642,22 +460,5 @@ test "golden: follow playback frame with agent tag and status dots" {
         assert app.contains("● Follow")
         assert app.contains("claude working")
         fw_assert_golden("follow_playback.txt", app.text())
-    }
-}
-
-test "golden: agent selection frame" {
-    provide { std.sys.Host } {
-        let st = fw_pane_state("/tmp".clone(), false, true)?
-        st.agents.clock_ns = 5_000_000_000u64
-        st.agents.panes[0u64].last_output_ns = 5_000_000_000u64
-        st.agents.panes[0u64].lines.clear()
-        st.agents.panes[0u64].lines.push("hello world".clone())
-        st.agents.panes[0u64].lines.push("second line".clone())
-        st.agents.panes[0u64].cursor_visible = false
-        st.agents.panes[0u64].sel_rows.push(fiveed.app.agent_panel.SelSpan { row: 0u16, first: 0u16, last: 4u16 })
-        let app = tui.TestApp.new<fiveed.app.state.Msg>(50, 10)
-        let _ = app.draw { mut v => fiveed.app.draw.draw(mut st, mut v) }
-        assert app.contains("hello world")
-        fw_assert_golden("agent_selection.txt", app.text())
     }
 }
