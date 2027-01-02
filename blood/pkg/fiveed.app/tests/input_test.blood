@@ -337,6 +337,21 @@ test "input: lister keys filter, move, pick and dismiss" {
     assert s.focus is .Editor
 }
 
+test "input: paste sanitizes control bytes before they reach the buffer" {
+    let s = input_state()?
+    let raw = "a\x1b[31mred\x1b[0m\nb"
+    let bytes = std.bytes.of_str(raw)
+    let span = std.bytes.Span { off: 0u32, len: bytes.len().to_u32() }
+    let _ = fiveed.app.on_event(mut s, terminal.Event.Paste { span }, bytes)
+    assert input_text(s) == "ared\nb"
+    // Clean text (including tabs) is stored unchanged.
+    let s2 = input_state()?
+    let clean = std.bytes.of_str("plain\ttext")
+    let span2 = std.bytes.Span { off: 0u32, len: clean.len().to_u32() }
+    let _ = fiveed.app.on_event(mut s2, terminal.Event.Paste { span: span2 }, clean)
+    assert input_text(s2) == "plain\ttext"
+}
+
 test "input: hostile key names in the space hint are sanitized" {
     let src = "version(1);\nkeys_space_f = {\n    { \"toggle_line_numbers\", \"\x1b[31mX\" },\n};\n"
     let cfg = fiveed.config.parse.Config.parse(src)?

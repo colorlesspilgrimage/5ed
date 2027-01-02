@@ -406,6 +406,29 @@ priv fn scroll(mut s: fiveed.app.state.State, down: bool) -> tui.Action {
     }
 }
 
+/// Sanitise untrusted clipboard text for the editor: strips ESC/CSI/OSC/APC
+/// and other control hazards, keeps LF and TAB (terminal.push_sanitized maps
+/// TAB to a space, so tabs are split out and rejoined).
+priv fn paste_sanitize(raw: str) -> str {
+    if !terminal.has_term_hazard(raw) {
+        return raw.clone()
+    }
+    let out = std.bytes.Bytes.with_capacity(raw.len())
+    let seg_start = 0u64
+    let at = 0u64
+    while at <= raw.len() {
+        if at == raw.len() || raw.byte(at) == 9u8 {
+            terminal.push_sanitized(mut out, raw[seg_start..at], true)
+            if at < raw.len() {
+                out.push_byte(9u8)
+            }
+            seg_start = at + 1u64
+        }
+        at += 1u64
+    }
+    std.bytes.Bytes.into_str_lossy(move out)
+}
+
 priv fn paste(mut s: fiveed.app.state.State, bytes: [u8], off: u64, len: u64) -> tui.Action {
     if off > bytes.len() || len > bytes.len() - off || len == 0u64 {
         return tui.Action.None
@@ -417,12 +440,12 @@ priv fn paste(mut s: fiveed.app.state.State, bytes: [u8], off: u64, len: u64) ->
     if s.panels[i].read_only {
         return tui.Action.None
     }
-    let text = Vec.new<u8>()
-    let k = off
-    while k < off + len {
-        text.push(bytes[k])
-        k = k + 1u64
-    }
+    // Clipboard text is untrusted: sanitise hazards before the bytes enter
+    // the buffer (mirrors tui.TextInputState.paste), keeping newlines and tabs.
+    let clean = paste_sanitize(std.text.from_utf8_lossy(bytes[off..off + len]))
+    let cb: [u8] = clean
+    let text = Vec.with_capacity<u8>(cb.len())
+    text.push_bytes(cb)
     let cursor = s.panels[i].view.cursor
     let edits: [fiveed.core.buffer.Edit; 1] = [fiveed.core.buffer.Edit.insert(cursor, move text)]
     let views: [fiveed.core.buffer.View; 1] = [s.panels[i].view]
