@@ -194,3 +194,36 @@ report is the audit trail; the diff is the proof.
 `blood check` ok, `blood test` all green, binary builds, docs/script gates
 pass, PTY smoke probe (`scratch/smoke_audit3.py` pattern) green.
 
+## Final status (pass 2)
+
+Base `d08e425` → `audit/pass2`. 64 files, +3,335 / −4,967 (**net −1,632**).
+
+Leftover wave: SEC-03 + IDM-08 (gfx worker hands whole-frame chunks to the
+render thread over a channel; the draw closure writes them with `Stdio`, one
+call per chunk; `gfx.blood` no longer needs `std.os.Libc`; new wire test),
+SEC-13 (`CreateNew` lock before rename/save_new + test), SEC-14
+(`untrusted_reason` re-run immediately before `spawn_io`), CLN-06 (git-panel
+preview wired: `GitPreview` job, `Repository.preview`, selection path, test),
+CLN-07 (7 inert toggle commands deleted, `commands.blood` 222 → 215, docs
+regenerated), CLN-08 (`ThemeConfig` projection deleted, `Config` read
+directly), IDM-07 (`mode_ns/leader_ns/saved_ns/lister_ns/toast_ns` are
+`Option<u64>`; no golden changed), IDM-06 (`pub layer GitSys`, 65 `needs`
+lists collapsed), IDM-01 finished in app and git (no two-arm Option match
+left in either), `fiveed.agentterm/select.blood` + `Terminal.select_*` +
+their 11 tests deleted, `model.clean_ref` deleted once its last test went.
+
+Test review (`docs/audit/test-review-{app,git,core}.md`): 41 tests deleted of
+630 → **589** (app 258 → 246, git/proc/agentterm −14, core/syntax/project/
+config/gl/gfx −15). Plus the 11 select tests and 3 new tests from the leftover
+wave: 638 → 589 overall. Patterns: golden duplicates, smoke tests whose claim
+is `painted > 0` / `returned Some`, accessor and constructor round-trips,
+constant-literal tests, flag set/read round-trips, tests whose name promises a
+behaviour they never assert, and tests of a private helper already covered
+through its public caller.
+
+SEC-09 stays an upstream gap (the app never constructs a `Decoder`; recorded
+in `docs/plans/blood/upstream-gaps.md`). Verified after the pass: `blood check`
+ok, 589/589, binary `5ed 0.1.0`, docs/script gates pass, PTY smoke green, and
+the shader edge still lights up in kitty (burst capture shows the rail glow).
+
+

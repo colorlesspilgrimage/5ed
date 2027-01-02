@@ -417,15 +417,6 @@ pub fn check_ref(reference: str) -> str fails { fiveed.git.process.GitError } {
     reference.clone()
 }
 
-/// Refuse empty, leading `-`, or NUL reference names.
-priv fn clean_ref(reference: str) -> Option<str> {
-    if reference.is_empty() || reference.starts_with("-") || reference.contains("\x00") {
-        Option.None
-    } else {
-        Option.Some(reference.clone())
-    }
-}
-
 /// End of the line at `at`, including its `\n` when present (Rust
 /// `split_inclusive`).
 pub fn line_end(d: [u8], at: u64) -> u64 {
