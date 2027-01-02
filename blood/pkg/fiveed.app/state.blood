@@ -78,6 +78,20 @@ pub enum Msg {
     ReloadFromDisk,
     /// Queued by `apply` for `reopen` (same forced reload as the reference).
     Reopen,
+    /// Queued by `apply` when files must be read (`open_file_in_quotes`,
+    /// `open_matching_file_cpp`, a jump to a file that is not open): the
+    /// `Open` job reads `s.opening`.
+    OpenRun,
+    /// Queued by `apply` for `load_project`.
+    ProjectLoad,
+    /// Queued by `apply` for `project_command_f1..f16` and
+    /// `project_fkey_command`; the command name is in `s.project_command`.
+    ProjectCommand,
+    /// Queued by `apply` for `go_to_user_directory`.
+    GoToUserDirectory,
+    /// Queued by `apply` for `open_all_code` / `open_all_code_recursive`
+    /// (`s.opening_recursive` says which).
+    OpenAllCode,
 }
 
 /// Background job kinds that run off the UI thread.
@@ -96,6 +110,12 @@ pub enum JobKind {
     ProjectPrint,
     /// `reload_from_disk` / `reopen` forced disk read.
     Reload,
+    /// `open_*` / jump follow: read files into panes.
+    Open,
+    /// `load_project` / project commands.
+    Project,
+    /// `go_to_user_directory`.
+    UserDir,
 }
 
 /// Active word-completion cycle (`word_complete`), keyed to the pane id,
@@ -426,6 +446,33 @@ pub struct State {
     pub multi_paste: Option<MultiPasteState>,
     /// Per-pane EOL mode set by `set_eol_mode_*`, applied on save/newline.
     pub eol_modes: Vec<(u64, fiveed.core.endings.Endings)>,
+    /// Jump back-stack (`Control+P`): the places earlier jumps left, newest
+    /// last (`docs/buffers-and-jumps.md`).
+    pub jumps: Vec<fiveed.app.jumps.JumpPoint>,
+    /// The active jump list: the build output (`*compilation*`) or a generated
+    /// `*decls*`/`*search*` list. Jump commands act on it.
+    pub jump_list: Option<fiveed.app.jumps.JumpList>,
+    /// Syntax indexes from the Syntax job, newest last.
+    pub indexes: Vec<fiveed.app.jumps.Indexed>,
+    /// `(doc, revision)` pairs with a Syntax job in flight.
+    pub index_pending: Vec<(u64, u64)>,
+    /// A code-index command ran: keep `State.indexes` fresh with Syntax jobs.
+    pub index_wanted: bool,
+    /// Files waiting for the `Open` job (`Msg.OpenRun`).
+    pub opening: Vec<fiveed.app.jumps.OpenSpec>,
+    /// `open_all_code_recursive`: the recursive flag for `Msg.OpenAllCode`.
+    pub opening_recursive: bool,
+    /// The project command waiting for `Msg.ProjectCommand`.
+    pub project_command: Option<str>,
+    /// The project command waiting for the approval prompt's answer.
+    pub project_confirm: Option<str>,
+    /// `default_try_exit` asked for confirmation in the prompt.
+    pub exit_confirm: bool,
+    /// `allow_mouse`: when false, mouse events are ignored.
+    pub mouse: bool,
+    /// Key name of the key being dispatched (`project_fkey_command` reads it
+    /// to find which F-key was pressed).
+    pub last_key: str,
 }
 
 /// A fresh shell with one scratch pane and the bindings loaded from `config`.
@@ -473,6 +520,18 @@ pub fn State.new(config: fiveed.config.parse.Config) -> State {
         completion: Option.None,
         multi_paste: Option.None,
         eol_modes: Vec.new<(u64, fiveed.core.endings.Endings)>(),
+        jumps: Vec.new<fiveed.app.jumps.JumpPoint>(),
+        jump_list: Option.None,
+        indexes: Vec.new<fiveed.app.jumps.Indexed>(),
+        index_pending: Vec.new<(u64, u64)>(),
+        index_wanted: false,
+        opening: Vec.new<fiveed.app.jumps.OpenSpec>(),
+        opening_recursive: false,
+        project_command: Option.None,
+        project_confirm: Option.None,
+        exit_confirm: false,
+        mouse: true,
+        last_key: "".clone(),
     }
 }
 

@@ -103,6 +103,20 @@ pub fn on_msg(mut s: fiveed.app.state.State, msg: fiveed.app.state.Msg) -> tui.A
                     }
                     tui.Action.Redraw
                 }
+                .Jumps => {
+                    // The jump list / code index lister: `target` is the hit
+                    // index in `State.jump_list` (`jumps.follow`).
+                    let _ = fiveed.app.jumps.pick_lister(mut s, target)
+                    tui.Action.Redraw
+                }
+                .ProjectCommands => {
+                    let _ = fiveed.app.keys.pick_project_command(mut s, target)
+                    tui.Action.Redraw
+                }
+                .Files => {
+                    let _ = fiveed.app.keys.pick_file(mut s, target)
+                    tui.Action.Redraw
+                }
                 _ => tui.Action.Redraw,
             }
         }
@@ -732,6 +746,39 @@ pub fn handle_msg(
             tui.Action.Redraw
         }
         .PromptSubmit => {
+            // The shared `Confirm` dialog answers two flows of this stream:
+            // `default_try_exit` (quit anyway) and project command approval
+            // (`build.rs::approve_project`).
+            if s.prompt.open && s.prompt.kind == fiveed.app.prompt.PromptKind.Confirm {
+                if s.exit_confirm {
+                    s.exit_confirm = false
+                    fiveed.app.prompt.PromptState.close(mut s.prompt)
+                    s.focus = fiveed.app.state.Focus.Editor
+                    s.quit = true
+                    return tui.Action.Quit
+                }
+                if s.project_confirm is .Some(_) {
+                    let name: str = match s.project_confirm {
+                        .Some(n) => n.clone(),
+                        .None => "".clone(),
+                    }
+                    s.project_confirm = Option.None
+                    fiveed.app.prompt.PromptState.close(mut s.prompt)
+                    s.focus = fiveed.app.state.Focus.Editor
+                    match s.project {
+                        .Some(p) => {
+                            let next = p.clone()
+                            fiveed.project.project.Project.approve(mut next)
+                            s.project = Option.Some(next)
+                            s.project_command = Option.Some(name)
+                            s.pending.push(fiveed.app.state.Msg.ProjectCommand)
+                        }
+                        .None => (),
+                    }
+                    let _ = drain_pending(mut s, mut jobs)
+                    return tui.Action.Redraw
+                }
+            }
             if fiveed.app.git_panel.submit_prompt(mut s) {
                 let _ = drain_pending(mut s, mut jobs)
                 return tui.Action.Redraw
@@ -785,6 +832,11 @@ pub fn handle_msg(
             let _ = fiveed.app.on_msg(mut s, msg)
             let _ = submit_previous_cli(mut s, mut jobs)
             tui.Action.Redraw
+        }
+        .PromptCancel => {
+            s.exit_confirm = false
+            s.project_confirm = Option.None
+            fiveed.app.on_msg(mut s, msg)
         }
         _ => fiveed.app.on_msg(mut s, msg),
     }
@@ -852,6 +904,26 @@ priv fn run_queued(
             .Some(_) => true,
             .None => false,
         },
+        .OpenRun => match (fiveed.app.jobs.submit_open(mut s, mut jobs)) {
+            .Some(_) => true,
+            .None => false,
+        },
+        .ProjectLoad => match (fiveed.app.jobs.submit_project_load(mut s, mut jobs)) {
+            .Some(_) => true,
+            .None => false,
+        },
+        .ProjectCommand => match (fiveed.app.jobs.submit_project_command(mut s, mut jobs)) {
+            .Some(_) => true,
+            .None => false,
+        },
+        .GoToUserDirectory => match (fiveed.app.jobs.submit_user_dir(mut s, mut jobs)) {
+            .Some(_) => true,
+            .None => false,
+        },
+        .OpenAllCode => match (fiveed.app.jobs.submit_open_all(mut s, mut jobs)) {
+            .Some(_) => true,
+            .None => false,
+        },
         _ => false,
     }
 }
@@ -875,5 +947,38 @@ priv fn drain_pending(
             .None => break,
         }
     }
+    fiveed.app.ensure_indexes(mut s, mut jobs)
     any
+}
+
+/// Submit a `Syntax` job for every pane whose buffer revision has no fresh
+/// index in `State.indexes` yet, at most one job per revision in flight. The
+/// code index commands (`jump_to_definition`, the function listers, the scope
+/// scans) read `State.indexes`, so this keeps them current as buffers change.
+pub fn ensure_indexes(mut s: fiveed.app.state.State, mut jobs: fiveed.app.jobs.Jobs) {
+    if !s.index_wanted {
+        return
+    }
+    let n = s.panels.len()
+    for i in 0..n {
+        let pane = s.panels[i].clone()
+        let rev = pane.doc.buffer.revision()
+        if fiveed.app.jumps.fresh_slot(s, pane.id, rev) is .Some(_) {
+            continue
+        }
+        let pending = s.index_pending.len()
+        let busy = false
+        for k in 0..pending {
+            if s.index_pending[k].0 == pane.id && s.index_pending[k].1 == rev {
+                busy = true
+            }
+        }
+        if busy {
+            continue
+        }
+        match (fiveed.app.jobs.submit_syntax(mut s, mut jobs, i)) {
+            .Some(_) => s.index_pending.push((pane.id, rev)),
+            .None => (),
+        }
+    }
 }

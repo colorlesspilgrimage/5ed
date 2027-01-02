@@ -1,0 +1,1281 @@
+//! Catch-up tests: scopes, the jump list and jump stack, the code index
+//! (`jump_to_definition`, function listers), project load and commands,
+//! `open_file_in_quotes` / `open_matching_file_cpp` and the default handlers.
+namespace fiveed.app
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+priv fn jt_state() -> fiveed.app.state.State fails { fiveed.config.parse.ConfigError } {
+    fiveed.app.state.State.default_state()?
+}
+
+/// Replace the active pane's text.
+priv fn jt_set(mut s: fiveed.app.state.State, text: str) -> bool {
+    let data = std.bytes.of_str(text)
+    let views = Vec.new<fiveed.core.buffer.View>()
+    views.push(s.panels[0].view)
+    let ok: bool = try {
+        s.panels[0].doc.buffer.edit(
+            [fiveed.core.buffer.Edit { lo: 0u64, hi: 0u64, text: data }],
+            mut views.view_of_mut(),
+        )?
+        true
+    } catch {
+        fiveed.core.buffer.EditError.Overlapping => false,
+        fiveed.core.buffer.EditError.OutOfRange => false,
+    }
+    if ok {
+        s.panels[0].view = views[0]
+    }
+    ok
+}
+
+/// The active pane's text.
+priv fn jt_text(s: fiveed.app.state.State) -> str {
+    let buf = s.panels[0].doc.buffer
+    let len = fiveed.core.buffer.Buffer.len(buf)
+    let out = std.bytes.Bytes.new()
+    fiveed.core.buffer.Buffer.slice_into(buf, 0u64, len, mut out)
+    std.bytes.Bytes.into_str_lossy(move out)
+}
+
+/// Put the cursor (and drop the mark) in the active pane.
+priv fn jt_cursor(mut s: fiveed.app.state.State, at: u64) {
+    let next = s.panels[0].clone()
+    next.view.cursor = at
+    next.view.mark = Option.None
+    s.panels[0] = next
+}
+
+/// The active pane's selection, `(0, 0)` when there is none.
+priv fn jt_selection(s: fiveed.app.state.State) -> (u64, u64) {
+    match fiveed.core.buffer.View.selection(s.panels[0].view) {
+        .Some(sel) => sel,
+        .None => (0u64, 0u64),
+    }
+}
+
+/// Index the active pane at its current revision, as the `Syntax` job does.
+priv fn jt_index(mut s: fiveed.app.state.State) {
+    let pane = s.panels[0].clone()
+    let rev = pane.doc.buffer.revision()
+    let index = fiveed.syntax.index.Index.parse(jt_text(s))
+    fiveed.app.jumps.remember_index(mut s, pane.id, rev, move index)
+}
+
+/// Offset of the `n`-th (0-based) occurrence of `needle` in `text`.
+priv fn jt_find(text: str, needle: str, n: u64) -> u64 {
+    let seen = 0u64
+    let i = 0u64
+    let found = 0u64
+    while i + needle.len() <= text.len() {
+        if std.text.matches_at(text, i, needle) {
+            if seen == n {
+                found = i
+                break
+            }
+            seen = seen + 1u64
+        }
+        i = i + 1u64
+    }
+    found
+}
+
+/// A C-like buffer with nested braces.
+const C_SRC: str = "int main() {\n    if (x) {\n        y();\n    }\n}\n"
+
+/// `keys.apply` plus the state invariants every arm must keep.
+priv fn jt_apply(mut s: fiveed.app.state.State, cmd: fiveed.config.commands.Command) -> tui.Action {
+    let act = fiveed.app.keys.apply(mut s, cmd)
+    assert s.panels.len() >= 1u64
+    assert s.active < s.panels.len()
+    assert !terminal.has_term_hazard(s.message)
+    act
+}
+
+// ---------------------------------------------------------------------------
+// Scopes
+// ---------------------------------------------------------------------------
+
+test "jumps: select_surrounding_scope selects the innermost brace pair" {
+    let s = jt_state()?
+    let _ = jt_set(mut s, C_SRC)
+    let inner = jt_find(C_SRC, "{", 1u64)
+    let inner_close = jt_find(C_SRC, "}", 0u64) + 1u64
+    let y = jt_find(C_SRC, "y()", 0u64)
+    jt_cursor(mut s, y)
+    let act = jt_apply(mut s, fiveed.config.commands.Command.SelectSurroundingScope)
+    assert act is .Redraw
+    let (lo, hi) = jt_selection(s)
+    assert lo == inner
+    assert hi == inner_close
+    assert s.panels[0].view.cursor == lo
+}
+
+test "jumps: select_surrounding_scope_maximal selects the outermost pair" {
+    let s = jt_state()?
+    let _ = jt_set(mut s, C_SRC)
+    let y = jt_find(C_SRC, "y()", 0u64)
+    jt_cursor(mut s, y)
+    let act = jt_apply(mut s, fiveed.config.commands.Command.SelectSurroundingScopeMaximal)
+    assert act is .Redraw
+    let (lo, hi) = jt_selection(s)
+    assert lo == jt_find(C_SRC, "{", 0u64)
+    assert hi == jt_find(C_SRC, "}", 1u64) + 1u64
+}
+
+/// Two sibling blocks inside `main`.
+const SIBLINGS: str = "int main() {\n    if (x) {\n        y();\n    }\n    if (z) {\n        w();\n    }\n}\n"
+
+test "jumps: select_next and prev scope move between pairs" {
+    let s = jt_state()?
+    let _ = jt_set(mut s, SIBLINGS)
+    let outer_open = jt_find(SIBLINGS, "{", 0u64)
+    let first_open = jt_find(SIBLINGS, "{", 1u64)
+    let second_open = jt_find(SIBLINGS, "{", 2u64)
+    let second_close = jt_find(SIBLINGS, "}", 1u64) + 1u64
+    let outer_close = jt_find(SIBLINGS, "}", 2u64) + 1u64
+    // Cursor before both braces: the next scope is the outer pair.
+    jt_cursor(mut s, 0u64)
+    let _ = jt_apply(mut s, fiveed.config.commands.Command.SelectNextScopeAbsolute)
+    let (lo, hi) = jt_selection(s)
+    assert lo == outer_open
+    assert hi == outer_close
+    // From the first inner block, `select_next_scope_after_current` picks the
+    // sibling after it.
+    jt_cursor(mut s, jt_find(SIBLINGS, "y()", 0u64))
+    let _ = jt_apply(mut s, fiveed.config.commands.Command.SelectSurroundingScope)
+    let (in_lo, _in_hi) = jt_selection(s)
+    assert in_lo == first_open
+    let _ = jt_apply(mut s, fiveed.config.commands.Command.SelectNextScopeAfterCurrent)
+    let (lo2, hi2) = jt_selection(s)
+    assert lo2 == second_open
+    assert hi2 == second_close
+    // From inside the first inner block the previous absolute pair is the
+    // first one.
+    jt_cursor(mut s, jt_find(SIBLINGS, "y()", 0u64))
+    let _ = jt_apply(mut s, fiveed.config.commands.Command.SelectPrevScopeAbsolute)
+    let (lo3, _hi3) = jt_selection(s)
+    assert lo3 == first_open
+    // `select_prev_top_most_scope` goes one level up from the innermost pair
+    // around the cursor.
+    jt_cursor(mut s, jt_find(SIBLINGS, "y()", 0u64))
+    let _ = jt_apply(mut s, fiveed.config.commands.Command.SelectPrevTopMostScope)
+    let (lo4, hi4) = jt_selection(s)
+    assert lo4 == outer_open
+    assert hi4 == outer_close
+}
+
+test "jumps: delete_current_scope removes the braces and keeps the body" {
+    let s = jt_state()?
+    let _ = jt_set(mut s, C_SRC)
+    jt_cursor(mut s, jt_find(C_SRC, "y()", 0u64))
+    let _ = jt_apply(mut s, fiveed.config.commands.Command.SelectSurroundingScope)
+    let act = jt_apply(mut s, fiveed.config.commands.Command.DeleteCurrentScope)
+    assert act is .Redraw
+    // The `{` shares its line with `if (x)`, so only the brace goes; the `}`
+    // stands alone on its line and the whole line goes. The body stays.
+    let want: str = "int main() {\n    if (x) \n        y();\n}\n"
+    assert jt_text(s) == want
+    assert s.message.len() == 0u64
+}
+
+test "jumps: place_in_scope wraps the cursor's line in braces" {
+    let s = jt_state()?
+    let _ = jt_set(mut s, "y();\n")
+    jt_cursor(mut s, 2u64)
+    let act = jt_apply(mut s, fiveed.config.commands.Command.PlaceInScope)
+    assert act is .Redraw
+    assert jt_text(s) == "{\ny();\n}\n"
+    // The cursor stays inside the braces, one line down.
+    assert s.panels[0].view.cursor == 4u64
+}
+
+test "jumps: scope commands on a buffer with no braces change nothing" {
+    let s = jt_state()?
+    let _ = jt_set(mut s, "int x = 1;\n")
+    jt_cursor(mut s, 3u64)
+    let act = jt_apply(mut s, fiveed.config.commands.Command.SelectSurroundingScope)
+    assert act is .None
+    assert s.panels[0].view.mark is .None
+    let act2 = jt_apply(mut s, fiveed.config.commands.Command.DeleteCurrentScope)
+    assert act2 is .None
+    assert jt_text(s) == "int x = 1;\n"
+}
+
+// ---------------------------------------------------------------------------
+// Jump list and jump stack
+// ---------------------------------------------------------------------------
+
+/// Open `path` in the active pane.
+priv fn jt_open(
+    path: str,
+) -> fiveed.app.state.State needs { std.sys.Fs } fails { std.sys.IoError, fiveed.config.parse.ConfigError } {
+    let state = fiveed.app.state.State.default_state()?
+    let doc = fiveed.core.file.Document.open(1u64, path)?
+    state.panels[0].doc = doc
+    state
+}
+
+/// Print `lines` into the build panel and make it the jump list, as a build or
+/// a project command does when its output arrives.
+priv fn jt_build(mut s: fiveed.app.state.State, lines: Vec<str>) {
+    s.build.clear()
+    s.build.open = true
+    s.build.target = "*compilation*".clone()
+    let n = lines.len()
+    for i in 0..n {
+        s.build.push_line(lines[i].clone())
+    }
+    fiveed.app.jumps.begin(mut s)
+}
+
+/// A temp dir with `a.c` holding `text` and the state showing it.
+priv fn jt_case_a(text: str) -> fiveed.app.state.State needs {
+    std.sys.Fs, std.sys.Env, std.mem.Arena,
+} fails { std.sys.IoError, fiveed.config.parse.ConfigError, std.Malformed } {
+    let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("fiveed-jumps")?
+    defer std.r#test.TempDir.close_quiet(move td)
+    let path: str = std.r#test.TempDir.join(td, "a.c")?
+    std.sys.Fs.write(path.clone(), std.bytes.of_str(text))?
+    let s = jt_open(path)?
+    s
+}
+
+test "jumps: jump list forms, sub-jumps and sticky navigation" {
+    provide { std.sys.Host, std.mem.Arena } {
+        let s = jt_case_a("one\ntwo\nthree\nfour\n")?
+        let path: str = match s.panels[0].doc.path() {
+            .Some(p) => p.clone(),
+            .None => "".clone(),
+        }
+        let lines = Vec.new<str>()
+        lines.push("${path}:2:1: error: first".clone())
+        // Indented: a sub jump.
+        lines.push("    ${path}:3:1: note: sub".clone())
+        lines.push("${path}:4:1: error: second".clone())
+        jt_build(mut s, lines)
+        let list = fiveed.app.jumps.active(s)
+        match list {
+            .Some(l) => {
+                assert l.hits.len() == 3u64
+                assert !l.hits[0u64].sub
+                assert l.hits[1u64].sub
+                assert !l.hits[2u64].sub
+                assert l.hits[2u64].line == 4u64
+            }
+            .None => assert false,
+        }
+        // `goto_next_jump` skips the sub jump and records the place left.
+        let act = jt_apply(mut s, fiveed.config.commands.Command.GotoNextJump)
+        assert act is .Redraw
+        assert s.panels[0].view.cursor == 4u64
+        assert s.jumps.len() == 1u64
+        assert s.build.scroll == 0u64
+        let _ = jt_apply(mut s, fiveed.config.commands.Command.GotoNextJump)
+        assert s.panels[0].view.cursor == 14u64
+        assert s.jumps.len() == 2u64
+        assert s.build.scroll == 2u64
+        // No non-sub jump is left; the message says so.
+        let act3 = jt_apply(mut s, fiveed.config.commands.Command.GotoNextJump)
+        assert act3 is .None
+        assert s.message == "No more jumps"
+        // `goto_prev_jump` walks back, `goto_first_jump` jumps to the top.
+        let _ = jt_apply(mut s, fiveed.config.commands.Command.GotoPrevJump)
+        assert s.panels[0].view.cursor == 4u64
+        let _ = jt_apply(mut s, fiveed.config.commands.Command.GotoFirstJump)
+        assert s.panels[0].view.cursor == 4u64
+        // `goto_next_jump_no_skips` visits the sub jump too.
+        let _ = jt_apply(mut s, fiveed.config.commands.Command.GotoFirstJump)
+        let _ = jt_apply(mut s, fiveed.config.commands.Command.GotoNextJumpNoSkips)
+        assert s.panels[0].view.cursor == 8u64
+        let _ = jt_apply(mut s, fiveed.config.commands.Command.GotoPrevJumpNoSkips)
+        assert s.panels[0].view.cursor == 4u64
+    }
+}
+
+test "jumps: jump_to_last_point returns to the place the jump left" {
+    provide { std.sys.Host, std.mem.Arena } {
+        let s = jt_case_a("one\ntwo\nthree\nfour\n")?
+        let path: str = match s.panels[0].doc.path() {
+            .Some(p) => p.clone(),
+            .None => "".clone(),
+        }
+        let lines = Vec.new<str>()
+        lines.push("${path}:2:1: error: first".clone())
+        lines.push("${path}:4:1: error: second".clone())
+        jt_build(mut s, lines)
+        jt_cursor(mut s, 2u64)
+        let _ = jt_apply(mut s, fiveed.config.commands.Command.GotoNextJump)
+        assert s.panels[0].view.cursor == 4u64
+        let _ = jt_apply(mut s, fiveed.config.commands.Command.GotoNextJump)
+        assert s.panels[0].view.cursor == 14u64
+        // Back to line 2, then back to where the first jump started.
+        let act = jt_apply(mut s, fiveed.config.commands.Command.JumpToLastPoint)
+        assert act is .Redraw
+        assert s.panels[0].view.cursor == 4u64
+        let _ = jt_apply(mut s, fiveed.config.commands.Command.JumpToLastPoint)
+        assert s.panels[0].view.cursor == 2u64
+        assert s.jumps.len() == 0u64
+        // An empty stack does nothing.
+        let act2 = jt_apply(mut s, fiveed.config.commands.Command.JumpToLastPoint)
+        assert act2 is .None
+    }
+}
+
+test "jumps: goto_jump_at_cursor parses a jump line that is not in the list" {
+    provide { std.sys.Host, std.mem.Arena } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("fiveed-jump-cursor")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let target: str = std.r#test.TempDir.join(td, "t.c")?
+        std.sys.Fs.write(target.clone(), std.bytes.of_str("aaa\nbbb\nccc\n"))?
+        let log: str = std.r#test.TempDir.join(td, "log.txt")?
+        let text = "note\n${target}:3:2: error: boom\nend\n"
+        std.sys.Fs.write(log.clone(), std.bytes.of_str(text))?
+        let s = jt_open(log.clone())?
+        // Cursor on the jump line (row 1 starts at 5).
+        jt_cursor(mut s, 5u64)
+        let act = jt_apply(mut s, fiveed.config.commands.Command.GotoJumpAtCursorSamePanel)
+        assert act is .Redraw
+        // One pane: `same_panel` follows in place and opens the target file.
+        assert s.opening.len() == 1u64
+        let spec = s.opening[0u64].clone()
+        assert spec.paths[0u64] == target
+        assert spec.line == 3u64
+        assert spec.column == 2u64
+        assert s.jumps.len() == 1u64
+        // A line that is not a jump reports it.
+        let s2 = jt_open(log)?
+        jt_cursor(mut s2, 0u64)
+        let act2 = jt_apply(mut s2, fiveed.config.commands.Command.GotoJumpAtCursorSamePanel)
+        assert act2 is .None
+        assert s2.message == "No jump on this line"
+    }
+}
+
+test "jumps: goto_jump_at_cursor_same_panel opens the hit in the same pane" {
+    provide { std.sys.Host, std.mem.Arena } {
+        let s = jt_case_a("one\ntwo\nthree\nfour\n")?
+        let path: str = match s.panels[0].doc.path() {
+            .Some(p) => p.clone(),
+            .None => "".clone(),
+        }
+        // The hit names another file, so the jump is queued for the `Open` job.
+        let lines = Vec.new<str>()
+        lines.push("/nowhere/other.c:2:1: error: far".clone())
+        jt_build(mut s, lines)
+        let _ = jt_apply(mut s, fiveed.config.commands.Command.GotoJumpAtCursorSamePanel)
+        // No hit on row 0 of a.c? The cursor is on row 0, and the list's hit
+        // is on row 0 too, so the list hit is followed.
+        assert s.opening.len() == 1u64
+        assert s.opening[0u64].pane == fiveed.app.jumps.OPEN_ACTIVE
+        let _ = path
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Code index: jump to definition, function listers
+// ---------------------------------------------------------------------------
+
+/// A C file with one definition and one call.
+const DEF_SRC: str = "int helper(void) {\n    return 1;\n}\n\nint main() {\n    return helper();\n}\n"
+
+test "jumps: jump_to_definition_at_cursor jumps to the definition" {
+    let s = jt_state()?
+    let _ = jt_set(mut s, DEF_SRC)
+    jt_index(mut s)
+    let call = jt_find(DEF_SRC, "helper();", 0u64)
+    let def = jt_find(DEF_SRC, "helper(void)", 0u64)
+    jt_cursor(mut s, call + 2u64)
+    let act = jt_apply(mut s, fiveed.config.commands.Command.JumpToDefinitionAtCursor)
+    assert act is .Redraw
+    assert s.panels[0].view.cursor == def
+    assert s.jumps.len() == 1u64
+    // `jump_to_last_point` returns to the call.
+    let _ = jt_apply(mut s, fiveed.config.commands.Command.JumpToLastPoint)
+    assert s.panels[0].view.cursor == call + 2u64
+    // Without an index there is nothing to resolve; the command asks for one.
+    let s2 = jt_state()?
+    let _ = jt_set(mut s2, DEF_SRC)
+    jt_cursor(mut s2, call + 2u64)
+    let act2 = jt_apply(mut s2, fiveed.config.commands.Command.JumpToDefinitionAtCursor)
+    assert act2 is .None
+    assert s2.message == "Indexing; try again"
+}
+
+test "jumps: function lister lists the functions and a pick jumps" {
+    let s = jt_state()?
+    let _ = jt_set(mut s, DEF_SRC)
+    jt_index(mut s)
+    jt_cursor(mut s, 0u64)
+    let act = jt_apply(mut s, fiveed.config.commands.Command.ListAllFunctionsCurrentBufferLister)
+    assert act is .Redraw
+    assert s.listers.open
+    assert s.listers.kind is .Jumps
+    assert s.listers.items.len() == 2u64
+    // Picking the second row (`main`) jumps to it and closes the lister.
+    let _ = fiveed.app.on_msg(mut s, fiveed.app.state.Msg.ListerPick(1u64))
+    assert !s.listers.open
+    let main_at = jt_find(DEF_SRC, "main()", 0u64)
+    assert s.panels[0].view.cursor == main_at
+    assert s.jumps.len() == 1u64
+    assert s.message.contains(":5")
+}
+
+test "jumps: list_all_functions_current_buffer prints the list as the jump list" {
+    let s = jt_state()?
+    let _ = jt_set(mut s, DEF_SRC)
+    jt_index(mut s)
+    let act = jt_apply(mut s, fiveed.config.commands.Command.ListAllFunctionsCurrentBuffer)
+    assert act is .Redraw
+    assert s.build.output.len() == 2u64
+    let list = fiveed.app.jumps.active(s)
+    match list {
+        .Some(l) => assert l.hits.len() == 2u64,
+        .None => assert false,
+    }
+    // The printed line names the file, the line and the kind.
+    let first = match s.build.output.get_view(0u64) {
+        .Some(v) => v.to_owned(),
+        .None => "".clone(),
+    }
+    assert first.contains(":1:5: function int helper")
+    // An empty buffer with an index has no functions to list.
+    let s2 = jt_state()?
+    jt_index(mut s2)
+    let act2 = jt_apply(mut s2, fiveed.config.commands.Command.ListAllFunctionsCurrentBuffer)
+    assert act2 is .None
+    assert s2.message == "No matches"
+    // Before the index lands the command asks for one instead.
+    let s3 = jt_state()?
+    let act3 = jt_apply(mut s3, fiveed.config.commands.Command.ListAllFunctionsCurrentBuffer)
+    assert act3 is .None
+    assert s3.message == "Indexing; try again"
+}
+
+test "jumps: jump_to_definition lists every definition in the lister" {
+    let s = jt_state()?
+    let _ = jt_set(mut s, DEF_SRC)
+    jt_index(mut s)
+    let act = jt_apply(mut s, fiveed.config.commands.Command.JumpToDefinition)
+    assert act is .Redraw
+    assert s.listers.open
+    assert s.listers.items.len() >= 2u64
+    // The first row is the first definition (`helper`), which is the cursor's
+    // own position: picking it leaves the cursor there.
+    let _ = fiveed.app.on_msg(mut s, fiveed.app.state.Msg.ListerPick(0u64))
+    assert s.panels[0].view.cursor == jt_find(DEF_SRC, "helper(void)", 0u64)
+}
+
+test "jumps: view_jump_list_with_lister lists the hits of the jump list" {
+    provide { std.sys.Host, std.mem.Arena } {
+        let s = jt_case_a("one\ntwo\nthree\nfour\n")?
+        let path: str = match s.panels[0].doc.path() {
+            .Some(p) => p.clone(),
+            .None => "".clone(),
+        }
+        let lines = Vec.new<str>()
+        lines.push("${path}:2:1: error: first".clone())
+        lines.push("${path}:4:1: error: second".clone())
+        jt_build(mut s, lines)
+        let act = jt_apply(mut s, fiveed.config.commands.Command.ViewJumpListWithLister)
+        assert act is .Redraw
+        assert s.listers.open
+        assert s.listers.kind is .Jumps
+        assert s.listers.items.len() == 2u64
+        let _ = fiveed.app.on_msg(mut s, fiveed.app.state.Msg.ListerPick(1u64))
+        assert s.panels[0].view.cursor == 14u64
+        // No jump list: the message says so.
+        let s2 = jt_state()?
+        let act2 = jt_apply(mut s2, fiveed.config.commands.Command.ViewJumpListWithLister)
+        assert act2 is .None
+        assert s2.message == "No jump list"
+    }
+}
+
+// ---------------------------------------------------------------------------
+// close_all_code / open_all_code
+// ---------------------------------------------------------------------------
+
+/// Replace pane `ix`'s text with `text`.
+priv fn jt_edit(mut s: fiveed.app.state.State, ix: u64, text: str) -> bool {
+    let data = std.bytes.of_str(text)
+    let views = Vec.new<fiveed.core.buffer.View>()
+    views.push(s.panels[ix].view)
+    let ok: bool = try {
+        s.panels[ix].doc.buffer.edit(
+            [fiveed.core.buffer.Edit { lo: 0u64, hi: 0u64, text: data }],
+            mut views.view_of_mut(),
+        )?
+        true
+    } catch {
+        fiveed.core.buffer.EditError.Overlapping => false,
+        fiveed.core.buffer.EditError.OutOfRange => false,
+    }
+    if ok {
+        let next = s.panels[ix].clone()
+        next.view = views[0]
+        s.panels[ix] = next
+    }
+    ok
+}
+
+test "jumps: close_all_code closes clean code buffers and keeps dirty ones" {
+    provide { std.sys.Host, std.mem.Arena } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("fiveed-close-code")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let clean: str = std.r#test.TempDir.join(td, "clean.c")?
+        let dirty: str = std.r#test.TempDir.join(td, "dirty.c")?
+        std.sys.Fs.write(clean.clone(), std.bytes.of_str("int x;\n"))?
+        std.sys.Fs.write(dirty.clone(), std.bytes.of_str("int y;\n"))?
+        let s = jt_open(clean)?
+        // A second pane with an edited (unsaved) code file.
+        let second = fiveed.app.editor.EditorPane.new(2u64)
+        second.doc = fiveed.core.file.Document.open(2u64, dirty.clone())?
+        s.panels.push(second)
+        assert jt_edit(mut s, 1u64, "int y; // edited\n")
+        assert s.panels[1u64].doc.buffer.is_dirty()
+        let act = jt_apply(mut s, fiveed.config.commands.Command.CloseAllCode)
+        assert act is .Redraw
+        // The clean buffer is closed, the dirty one stays and is reported.
+        assert s.panels.len() == 1u64
+        match s.panels[0u64].doc.path() {
+            .Some(p) => assert p == dirty,
+            .None => assert false,
+        }
+        assert s.message == "Kept 1 unsaved buffers open"
+        // A non-code buffer is left alone.
+        let s2 = jt_state()?
+        let _ = jt_set(mut s2, "notes\n")
+        let act2 = jt_apply(mut s2, fiveed.config.commands.Command.CloseAllCode)
+        assert act2 is .Redraw
+        assert s2.panels.len() == 1u64
+    }
+}
+
+test "jumps: open_all_code queues the scan and opens what it found" {
+    provide { std.sys.Host, std.mem.Arena } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("fiveed-open-all")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root: str = std.path.resolve(std.r#test.TempDir.path(td))?
+        let a: str = std.r#test.TempDir.join(td, "a.c")?
+        let b: str = std.r#test.TempDir.join(td, "b.txt")?
+        std.sys.Fs.write(a.clone(), std.bytes.of_str("int a;\n"))?
+        std.sys.Fs.write(b.clone(), std.bytes.of_str("text\n"))?
+        let s = jt_state()?
+        s.root = root.clone()
+        let requests = std.sync.Channel.unbounded<fiveed.app.jobs.JobRequest>()
+        let request_sink = std.sync.Channel.sink(requests)
+        let results = std.sync.Channel.unbounded<fiveed.app.jobs.JobReply>()
+        let result_sink = std.sync.Channel.sink(results)
+        let inbox = std.sync.Channel.new<fiveed.app.state.Msg>(4u64)
+        let inbox_sink = std.sync.Channel.sink(inbox)
+        let jobs = fiveed.app.jobs.Jobs.new(move request_sink, move results, move result_sink, move inbox_sink)
+        let act = jt_apply(mut s, fiveed.config.commands.Command.OpenAllCode)
+        assert act is .Redraw
+        assert s.pending.len() == 1u64
+        let act2 = fiveed.app.handle_msg(mut s, mut jobs, fiveed.app.state.Msg.Noop)
+        assert act2 is .Redraw
+        assert s.jobs.len() == 1u64
+        assert s.jobs[0u64].kind is .Open
+        let slot = s.jobs[0u64].id
+        match std.sync.Channel.try_recv(requests) {
+            .Ok(req) => match req {
+                .OpenAll { slot: req_slot, root: from, exts, recursive } => {
+                    assert req_slot == slot
+                    assert from == root
+                    assert !recursive
+                    assert fiveed.app.jumps.has_extension("a.c".clone(), exts.clone())
+                    assert !fiveed.app.jumps.has_extension("b.txt".clone(), exts)
+                }
+                _ => assert false,
+            },
+            .Err(_) => assert false,
+        }
+        // The scan found `a.c`: its open is queued and the `Open` job runs.
+        let found = Vec.new<str>()
+        found.push(a.clone())
+        let _ = fiveed.app.jobs.apply_reply(mut s, mut jobs, fiveed.app.jobs.JobReply {
+            slot,
+            outcome: fiveed.app.jobs.JobOutcome.OpenAll { files: found, message: "".clone() },
+        })
+        assert s.opening.len() == 1u64
+        assert s.opening[0u64].paths[0u64] == a
+        let act3 = fiveed.app.handle_msg(mut s, mut jobs, fiveed.app.state.Msg.Noop)
+        assert act3 is .Redraw
+        assert s.jobs.len() == 1u64
+        assert s.jobs[0u64].kind is .Open
+        fiveed.app.jobs.Jobs.close(move jobs)
+        std.sync.Channel.close(requests)
+        std.sync.Channel.release(move requests)
+        std.sync.Channel.release(move inbox)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Project load, commands and F-keys
+// ---------------------------------------------------------------------------
+
+/// Load `project.5ed` from `from`, `None` when the load is refused.
+priv fn jt_try_load(
+    from: str,
+    config: fiveed.config.parse.Config,
+) -> Option<fiveed.project.project.Project> needs {
+    std.sys.Fs, std.mem.Arena, fiveed.project.project.TrustSys,
+} {
+    match (try fiveed.project.project.Project.load(from, config)) {
+        .Ok(project) => Option.Some(project),
+        .Err(_) => Option.None,
+    }
+}
+
+/// The message `Project.load` refuses `from` with, empty when it loads.
+priv fn jt_load_reason(
+    from: str,
+    config: fiveed.config.parse.Config,
+) -> str needs { std.sys.Fs, std.mem.Arena, fiveed.project.project.TrustSys } {
+    match (try fiveed.project.project.Project.load(from, config)) {
+        .Ok(_) => "".clone(),
+        .Err(error) => fiveed.project.project.ProjectError.message(error),
+    }
+}
+
+/// Approve `project`, resolve `name` and run the configured command the way
+/// the worker does: `(output, exit was zero)`.
+priv fn jt_run_build(
+    project: fiveed.project.project.Project,
+    name: str,
+) -> (str, bool) needs {
+    std.sys.Process, std.sys.Fs, std.sys.Env, std.mem.Arena,
+    fiveed.project.project.TrustSys, fiveed.proc.ProcSys, std.sys.Clock,
+} fails { fiveed.project.project.ProjectError } {
+    let p = project.clone()
+    fiveed.project.project.Project.approve(mut p)
+    let spec = fiveed.project.project.Project.command(p, name)?
+    let job = fiveed.project.jobs.Build.spawn(spec)?
+    defer fiveed.project.jobs.Job.close(move job)
+    let out = std.bytes.Bytes.new()
+    let start = std.perf.now_ns()
+    let exit = loop {
+        match fiveed.project.jobs.Job.poll(mut job, mut out)? {
+            .Some(e) => break e,
+            .None => (),
+        }
+        assert std.perf.now_ns() - start < 5_000_000_000u64
+        std.time.sleep(std.time.millis(2i64))
+    }
+    let ok: bool = match exit {
+        .Code { code } => code == 0u8,
+        _ => false,
+    }
+    (std.bytes.Bytes.into_str_lossy(move out), ok)
+}
+
+/// Read the first candidate of `spec` the way the `Open` worker does.
+priv fn jt_read_open(spec: fiveed.app.jumps.OpenSpec) -> Option<fiveed.app.jumps.OpenedItem> needs {
+    std.sys.Fs,
+} {
+    let n = spec.paths.len()
+    for i in 0..n {
+        match (try fiveed.core.file.read_disk(spec.paths[i].clone())) {
+            .Ok(read) => {
+                return Option.Some(fiveed.app.jumps.OpenedItem {
+                    path: read.path.clone(),
+                    pane: spec.pane,
+                    line: spec.line,
+                    column: spec.column,
+                    jump: spec.jump,
+                    has_read: true,
+                    data: read.data,
+                    stamp: read.stamp,
+                    error: "".clone(),
+                })
+            }
+            .Err(_) => (),
+        }
+    }
+    Option.None
+}
+
+const PROJECT_SRC: str = r#"version(2);
+project_name="demo";
+patterns={"*.c"};
+load_paths={.linux={{.path=".",.recursive=false,.relative=true}}};
+commands={.build={.linux="echo built",.out="*compilation*"}};
+fkey_command={.F5="build"};
+"#
+
+test "jumps: load_project queues the job and applies the loaded project" {
+    provide { std.sys.Host, std.mem.Arena, fiveed.project.project.TrustSys } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("fiveed-load")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root: str = std.path.resolve(std.r#test.TempDir.path(td))?
+        std.sys.Fs.write(std.r#test.TempDir.join(td, "project.5ed")?, std.bytes.of_str(PROJECT_SRC))?
+        std.sys.Fs.write(std.r#test.TempDir.join(td, "a.c")?, std.bytes.of_str("int x;\n"))?
+        let settings: fiveed.config.parse.Config = fiveed.config.parse.Config.parse("")?
+        let s = fiveed.app.state.State.new(settings)
+        s.root = root.clone()
+        let requests = std.sync.Channel.unbounded<fiveed.app.jobs.JobRequest>()
+        let request_sink = std.sync.Channel.sink(requests)
+        let results = std.sync.Channel.unbounded<fiveed.app.jobs.JobReply>()
+        let result_sink = std.sync.Channel.sink(results)
+        let inbox = std.sync.Channel.new<fiveed.app.state.Msg>(4u64)
+        let inbox_sink = std.sync.Channel.sink(inbox)
+        let jobs = fiveed.app.jobs.Jobs.new(move request_sink, move results, move result_sink, move inbox_sink)
+        let act = jt_apply(mut s, fiveed.config.commands.Command.LoadProject)
+        assert act is .Redraw
+        assert s.pending.len() == 1u64
+        let act2 = fiveed.app.handle_msg(mut s, mut jobs, fiveed.app.state.Msg.Noop)
+        assert act2 is .Redraw
+        assert s.jobs.len() == 1u64
+        assert s.jobs[0u64].kind is .Project
+        let slot = s.jobs[0u64].id
+        match std.sync.Channel.try_recv(requests) {
+            .Ok(req) => match req {
+                .ProjectLoad { slot: req_slot, from, config } => {
+                    assert req_slot == slot
+                    assert from == root
+                    // Load the project the way the worker does and apply it.
+                    let loaded = jt_try_load(from.clone(), config)
+                    match loaded {
+                        .Some(project) => {
+                            let files = project.files.clone()
+                            assert files.len() == 1u64
+                            let _ = fiveed.app.jobs.apply_reply(mut s, mut jobs, fiveed.app.jobs.JobReply {
+                                slot,
+                                outcome: fiveed.app.jobs.JobOutcome.Project {
+                                    ok: true,
+                                    project: Option.Some(project),
+                                    files,
+                                    message: "".clone(),
+                                },
+                            })
+                        }
+                        .None => assert false,
+                    }
+                }
+                _ => assert false,
+            },
+            .Err(_) => assert false,
+        }
+        assert s.project is .Some(_)
+        assert s.root == root
+        assert s.message == "Loaded demo (opened 1)"
+        // The project's files are queued for the `Open` job.
+        assert s.opening.len() == 1u64
+        let act3 = fiveed.app.handle_msg(mut s, mut jobs, fiveed.app.state.Msg.Noop)
+        assert act3 is .Redraw
+        assert s.jobs.len() == 1u64
+        assert s.jobs[0u64].kind is .Open
+        fiveed.app.jobs.Jobs.close(move jobs)
+        std.sync.Channel.close(requests)
+        std.sync.Channel.release(move requests)
+        std.sync.Channel.release(move inbox)
+    }
+}
+
+test "jumps: load_project refuses an untrusted project into *messages*" {
+    provide { std.sys.Host, std.mem.Arena, fiveed.project.project.TrustSys } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("fiveed-untrusted")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root: str = std.path.resolve(std.r#test.TempDir.path(td))?
+        // A folder named `project.5ed` is not a regular file: untrusted.
+        std.sys.Fs.create_dir(std.r#test.TempDir.join(td, "project.5ed")?)?
+        let settings: fiveed.config.parse.Config = fiveed.config.parse.Config.parse("")?
+        let s = fiveed.app.state.State.new(settings)
+        s.root = root.clone()
+        let requests = std.sync.Channel.unbounded<fiveed.app.jobs.JobRequest>()
+        let request_sink = std.sync.Channel.sink(requests)
+        let results = std.sync.Channel.unbounded<fiveed.app.jobs.JobReply>()
+        let result_sink = std.sync.Channel.sink(results)
+        let inbox = std.sync.Channel.new<fiveed.app.state.Msg>(4u64)
+        let inbox_sink = std.sync.Channel.sink(inbox)
+        let jobs = fiveed.app.jobs.Jobs.new(move request_sink, move results, move result_sink, move inbox_sink)
+        let _ = jt_apply(mut s, fiveed.config.commands.Command.LoadProject)
+        let _ = fiveed.app.handle_msg(mut s, mut jobs, fiveed.app.state.Msg.Noop)
+        let slot = s.jobs[0u64].id
+        match std.sync.Channel.try_recv(requests) {
+            .Ok(req) => match req {
+                .ProjectLoad { from, config, .. } => {
+                    let reason = jt_load_reason(from.clone(), config)
+                    assert reason.contains("Ignoring untrusted file")
+                    let _ = fiveed.app.jobs.apply_reply(mut s, mut jobs, fiveed.app.jobs.JobReply {
+                        slot,
+                        outcome: fiveed.app.jobs.JobOutcome.Project {
+                            ok: false,
+                            project: Option.None,
+                            files: Vec.new<str>(),
+                            message: reason,
+                        },
+                    })
+                }
+                _ => assert false,
+            },
+            .Err(_) => assert false,
+        }
+        // The refusal is the message; no project is loaded.
+        assert s.project is .None
+        assert s.message.contains("Ignoring untrusted file")
+        assert s.opening.len() == 0u64
+        fiveed.app.jobs.Jobs.close(move jobs)
+        std.sync.Channel.close(requests)
+        std.sync.Channel.release(move requests)
+        std.sync.Channel.release(move inbox)
+    }
+}
+
+test "jumps: project F5 asks for approval then runs the configured command" {
+    provide {
+        std.sys.Host, std.mem.Arena,
+        fiveed.project.project.TrustSys, fiveed.proc.ProcSys,
+    } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("fiveed-fkey")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root: str = std.path.resolve(std.r#test.TempDir.path(td))?
+        std.sys.Fs.write(std.r#test.TempDir.join(td, "project.5ed")?, std.bytes.of_str(PROJECT_SRC))?
+        let settings: fiveed.config.parse.Config = fiveed.config.parse.Config.parse("")?
+        let project = fiveed.project.project.Project.load(root.clone(), settings)?
+        let s = fiveed.app.state.State.new(settings)
+        s.root = root.clone()
+        s.project = Option.Some(project)
+        let requests = std.sync.Channel.unbounded<fiveed.app.jobs.JobRequest>()
+        let request_sink = std.sync.Channel.sink(requests)
+        let results = std.sync.Channel.unbounded<fiveed.app.jobs.JobReply>()
+        let result_sink = std.sync.Channel.sink(results)
+        let inbox = std.sync.Channel.new<fiveed.app.state.Msg>(4u64)
+        let inbox_sink = std.sync.Channel.sink(inbox)
+        let jobs = fiveed.app.jobs.Jobs.new(move request_sink, move results, move result_sink, move inbox_sink)
+        // F5 names `build`; an unapproved project asks first.
+        let act = jt_apply(mut s, fiveed.config.commands.Command.ProjectCommandF5)
+        assert act is .Redraw
+        assert s.prompt.open
+        assert s.prompt.kind is .Confirm
+        match s.project_confirm {
+            .Some(name) => assert name == "build",
+            .None => assert false,
+        }
+        // Return approves and queues the command.
+        let act2 = fiveed.app.handle_msg(mut s, mut jobs, fiveed.app.state.Msg.PromptSubmit)
+        assert act2 is .Redraw
+        assert !s.prompt.open
+        assert s.jobs.len() == 1u64
+        assert s.jobs[0u64].kind is .Project
+        let slot = s.jobs[0u64].id
+        let mut_project = match s.project {
+            .Some(p) => p.clone(),
+            .None => assert false,
+        }
+        assert fiveed.project.project.Project.approved(mut_project)
+        match std.sync.Channel.try_recv(requests) {
+            .Ok(req) => match req {
+                .ProjectCommand { slot: req_slot, project: queued, name } => {
+                    assert req_slot == slot
+                    assert name == "build"
+                    // Run the command the way the worker does: the configured
+                    // shell line runs in the project folder.
+                    let ran: Option<(str, bool)> = try {
+                        Option.Some(jt_run_build(queued.clone(), name.clone())?)
+                    } catch {
+                        _ => Option.None,
+                    }
+                    match ran {
+                        .Some((text, ok)) => {
+                            assert text.contains("built")
+                            assert ok
+                        }
+                        .None => assert false,
+                    }
+                }
+                _ => assert false,
+            },
+            .Err(_) => assert false,
+        }
+        // The command's output lands in the build panel and becomes the jump
+        // list, as the worker's `BuildLine`/`BuildDone` replies do.
+        let _ = fiveed.app.jobs.apply_reply(mut s, mut jobs, fiveed.app.jobs.JobReply {
+            slot,
+            outcome: fiveed.app.jobs.JobOutcome.BuildLine { line: "built".clone() },
+        })
+        let _ = fiveed.app.jobs.apply_reply(mut s, mut jobs, fiveed.app.jobs.JobReply {
+            slot,
+            outcome: fiveed.app.jobs.JobOutcome.BuildDone { code: 0i32 },
+        })
+        assert s.build.output.len() == 1u64
+        assert s.message == "Build passed"
+        match fiveed.app.jumps.active(s) {
+            .Some(_) => (),
+            .None => assert false,
+        }
+        fiveed.app.jobs.Jobs.close(move jobs)
+        std.sync.Channel.close(requests)
+        std.sync.Channel.release(move requests)
+        std.sync.Channel.release(move inbox)
+    }
+}
+
+test "jumps: project fkey refuses without a project or a binding" {
+    let s = jt_state()?
+    let act = jt_apply(mut s, fiveed.config.commands.Command.ProjectCommandF1)
+    assert act is .None
+    assert s.message == "Load a project first"
+    let act2 = jt_apply(mut s, fiveed.config.commands.Command.ProjectFkeyCommand)
+    assert act2 is .None
+    assert s.message == "Load a project first"
+}
+
+test "jumps: project_fkey_command resolves the key through the project binding" {
+    provide { std.sys.Host, std.mem.Arena, fiveed.project.project.TrustSys } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("fiveed-fkey-bind")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root: str = std.path.resolve(std.r#test.TempDir.path(td))?
+        std.sys.Fs.write(std.r#test.TempDir.join(td, "project.5ed")?, std.bytes.of_str(PROJECT_SRC))?
+        let settings: fiveed.config.parse.Config = fiveed.config.parse.Config.parse("")?
+        let project = fiveed.project.project.Project.load(root, settings)?
+        let s = fiveed.app.state.State.new(settings)
+        s.project = Option.Some(project.clone())
+        // The dispatcher records the key that ran; F5 is bound to `build`.
+        s.last_key = "F5".clone()
+        let act = jt_apply(mut s, fiveed.config.commands.Command.ProjectFkeyCommand)
+        assert act is .Redraw
+        assert s.prompt.open
+        match s.project_confirm {
+            .Some(name) => assert name == "build",
+            .None => assert false,
+        }
+        // An unbound key says so and asks nothing.
+        let s2 = fiveed.app.state.State.new(settings)
+        s2.project = Option.Some(project.clone())
+        s2.last_key = "F12".clone()
+        let act2 = jt_apply(mut s2, fiveed.config.commands.Command.ProjectFkeyCommand)
+        assert act2 is .None
+        assert s2.message == "No command for this function key"
+    }
+}
+
+test "jumps: project_command_lister lists the commands and a pick asks to approve" {
+    provide { std.sys.Host, std.mem.Arena, fiveed.project.project.TrustSys } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("fiveed-cmd-lister")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root: str = std.path.resolve(std.r#test.TempDir.path(td))?
+        std.sys.Fs.write(std.r#test.TempDir.join(td, "project.5ed")?, std.bytes.of_str(PROJECT_SRC))?
+        let settings: fiveed.config.parse.Config = fiveed.config.parse.Config.parse("")?
+        let project = fiveed.project.project.Project.load(root, settings)?
+        let s = fiveed.app.state.State.new(settings)
+        s.project = Option.Some(project)
+        let act = jt_apply(mut s, fiveed.config.commands.Command.ProjectCommandLister)
+        assert act is .Redraw
+        assert s.listers.open
+        assert s.listers.kind is .ProjectCommands
+        assert s.listers.items.len() == 1u64
+        let _ = fiveed.app.on_msg(mut s, fiveed.app.state.Msg.ListerPick(0u64))
+        assert !s.listers.open
+        // Picking an unapproved project's command opens the approval prompt.
+        assert s.prompt.open
+        assert s.prompt.kind is .Confirm
+    }
+}
+
+test "jumps: project_go_to_root_directory and go_to_user_directory set the hot directory" {
+    provide { std.sys.Host, std.mem.Arena, fiveed.project.project.TrustSys } {
+        let none = jt_state()?
+        let act = jt_apply(mut none, fiveed.config.commands.Command.ProjectGoToRootDirectory)
+        assert act is .None
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("fiveed-root-dir")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root: str = std.path.resolve(std.r#test.TempDir.path(td))?
+        std.sys.Fs.write(std.r#test.TempDir.join(td, "project.5ed")?, std.bytes.of_str(PROJECT_SRC))?
+        let settings: fiveed.config.parse.Config = fiveed.config.parse.Config.parse("")?
+        let project = fiveed.project.project.Project.load(root.clone(), settings)?
+        let s = fiveed.app.state.State.new(settings)
+        s.root = "/elsewhere".clone()
+        s.project = Option.Some(project)
+        let act2 = jt_apply(mut s, fiveed.config.commands.Command.ProjectGoToRootDirectory)
+        assert act2 is .Redraw
+        assert s.root == root
+        assert s.message == root
+    }
+    provide { std.sys.Host, std.mem.Arena } {
+        let s = jt_state()?
+        let requests = std.sync.Channel.unbounded<fiveed.app.jobs.JobRequest>()
+        let request_sink = std.sync.Channel.sink(requests)
+        let results = std.sync.Channel.unbounded<fiveed.app.jobs.JobReply>()
+        let result_sink = std.sync.Channel.sink(results)
+        let inbox = std.sync.Channel.new<fiveed.app.state.Msg>(4u64)
+        let inbox_sink = std.sync.Channel.sink(inbox)
+        let jobs = fiveed.app.jobs.Jobs.new(move request_sink, move results, move result_sink, move inbox_sink)
+        let act = jt_apply(mut s, fiveed.config.commands.Command.GoToUserDirectory)
+        assert act is .Redraw
+        let act2 = fiveed.app.handle_msg(mut s, mut jobs, fiveed.app.state.Msg.Noop)
+        assert act2 is .Redraw
+        assert s.jobs.len() == 1u64
+        assert s.jobs[0u64].kind is .UserDir
+        let slot = s.jobs[0u64].id
+        match std.sync.Channel.try_recv(requests) {
+            .Ok(req) => match req {
+                .UserDir { slot: req_slot } => assert req_slot == slot,
+                _ => assert false,
+            },
+            .Err(_) => assert false,
+        }
+        let _ = fiveed.app.jobs.apply_reply(mut s, mut jobs, fiveed.app.jobs.JobReply {
+            slot,
+            outcome: fiveed.app.jobs.JobOutcome.UserDir {
+                path: "/home/samh/.config/5ed".clone(),
+                message: "".clone(),
+            },
+        })
+        assert s.root == "/home/samh/.config/5ed"
+        assert s.message == "/home/samh/.config/5ed"
+        // A refusal is the message and the hot directory stays put.
+        let act3 = jt_apply(mut s, fiveed.config.commands.Command.GoToUserDirectory)
+        assert act3 is .Redraw
+        let _ = fiveed.app.handle_msg(mut s, mut jobs, fiveed.app.state.Msg.Noop)
+        let slot2 = s.jobs[0u64].id
+        let _ = fiveed.app.jobs.apply_reply(mut s, mut jobs, fiveed.app.jobs.JobReply {
+            slot: slot2,
+            outcome: fiveed.app.jobs.JobOutcome.UserDir {
+                path: "".clone(),
+                message: "No user configuration directory".clone(),
+            },
+        })
+        assert s.root == "/home/samh/.config/5ed"
+        assert s.message == "No user configuration directory"
+        fiveed.app.jobs.Jobs.close(move jobs)
+        std.sync.Channel.close(requests)
+        std.sync.Channel.release(move requests)
+        std.sync.Channel.release(move inbox)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// open_file_in_quotes / open_matching_file_cpp
+// ---------------------------------------------------------------------------
+
+test "jumps: open_file_in_quotes queues the quoted path for the other pane" {
+    provide { std.sys.Host, std.mem.Arena } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("fiveed-quotes")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let header: str = std.r#test.TempDir.join(td, "inc.h")?
+        std.sys.Fs.write(header.clone(), std.bytes.of_str("int h;\n"))?
+        let src: str = std.r#test.TempDir.join(td, "main.c")?
+        let text = "/* see \"inc.h\" */\nint main(void) { return 0; }\n"
+        std.sys.Fs.write(src.clone(), std.bytes.of_str(text))?
+        let s = jt_open(src)?
+        // Cursor inside the quotes.
+        jt_cursor(mut s, 9u64)
+        let act = jt_apply(mut s, fiveed.config.commands.Command.OpenFileInQuotes)
+        assert act is .Redraw
+        assert s.opening.len() == 1u64
+        let spec = s.opening[0u64].clone()
+        assert spec.paths[0u64] == header
+        assert spec.pane == fiveed.app.jumps.OPEN_OTHER
+        // Outside the quotes there is nothing to open.
+        jt_cursor(mut s, 20u64)
+        let act2 = jt_apply(mut s, fiveed.config.commands.Command.OpenFileInQuotes)
+        assert act2 is .None
+        assert s.message == "Place the cursor inside a quoted filename"
+    }
+}
+
+test "jumps: open_file_in_quotes reply opens the file in a second pane" {
+    provide { std.sys.Host, std.mem.Arena } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("fiveed-quotes-job")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let header: str = std.r#test.TempDir.join(td, "inc.h")?
+        std.sys.Fs.write(header.clone(), std.bytes.of_str("int h;\n"))?
+        let src: str = std.r#test.TempDir.join(td, "main.c")?
+        std.sys.Fs.write(src.clone(), std.bytes.of_str("\"inc.h\"\n"))?
+        let s = jt_open(src)?
+        jt_cursor(mut s, 3u64)
+        let requests = std.sync.Channel.unbounded<fiveed.app.jobs.JobRequest>()
+        let request_sink = std.sync.Channel.sink(requests)
+        let results = std.sync.Channel.unbounded<fiveed.app.jobs.JobReply>()
+        let result_sink = std.sync.Channel.sink(results)
+        let inbox = std.sync.Channel.new<fiveed.app.state.Msg>(4u64)
+        let inbox_sink = std.sync.Channel.sink(inbox)
+        let jobs = fiveed.app.jobs.Jobs.new(move request_sink, move results, move result_sink, move inbox_sink)
+        let _ = jt_apply(mut s, fiveed.config.commands.Command.OpenFileInQuotes)
+        let act = fiveed.app.handle_msg(mut s, mut jobs, fiveed.app.state.Msg.Noop)
+        assert act is .Redraw
+        assert s.jobs.len() == 1u64
+        assert s.jobs[0u64].kind is .Open
+        let slot = s.jobs[0u64].id
+        match std.sync.Channel.try_recv(requests) {
+            .Ok(req) => match req {
+                .Open { slot: req_slot, items } => {
+                    assert req_slot == slot
+                    assert items.len() == 1u64
+                    let spec = items[0u64].clone()
+                    let out = Vec.new<fiveed.app.jumps.OpenedItem>()
+                    match jt_read_open(spec) {
+                        .Some(item) => out.push(item),
+                        .None => assert false,
+                    }
+                    let _ = fiveed.app.jobs.apply_reply(mut s, mut jobs, fiveed.app.jobs.JobReply {
+                        slot,
+                        outcome: fiveed.app.jobs.JobOutcome.Opened { items: out },
+                    })
+                }
+                _ => assert false,
+            },
+            .Err(_) => assert false,
+        }
+        // One pane before, two after: the quoted file opened beside the source.
+        assert s.panels.len() == 2u64
+        match s.panels[1u64].doc.path() {
+            .Some(p) => assert p == header,
+            .None => assert false,
+        }
+        fiveed.app.jobs.Jobs.close(move jobs)
+        std.sync.Channel.close(requests)
+        std.sync.Channel.release(move requests)
+        std.sync.Channel.release(move inbox)
+    }
+}
+
+test "jumps: open_matching_file_cpp tries the header then the source" {
+    provide { std.sys.Host, std.mem.Arena } {
+        let cands = fiveed.app.jumps.cpp_candidates("/p/foo.c".clone())
+        assert cands.len() == 4u64
+        assert cands[0u64] == "/p/foo.h"
+        assert cands[1u64] == "/p/foo.hpp"
+        let back = fiveed.app.jumps.cpp_candidates("/p/bar.h".clone())
+        assert back[0u64] == "/p/bar.cpp"
+        assert back[1u64] == "/p/bar.c"
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("fiveed-cpp")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let source: str = std.r#test.TempDir.join(td, "foo.c")?
+        let header: str = std.r#test.TempDir.join(td, "foo.h")?
+        std.sys.Fs.write(source.clone(), std.bytes.of_str("int f(void) { return 1; }\n"))?
+        std.sys.Fs.write(header.clone(), std.bytes.of_str("int f(void);\n"))?
+        let s = jt_open(source)?
+        let act = jt_apply(mut s, fiveed.config.commands.Command.OpenMatchingFileCpp)
+        assert act is .Redraw
+        assert s.opening.len() == 1u64
+        let spec = s.opening[0u64].clone()
+        assert spec.paths[0u64] == header
+        assert spec.pane == fiveed.app.jumps.OPEN_OTHER
+        assert spec.on_fail == "No matching source or header"
+        // A scratch buffer has no file to match.
+        let s2 = jt_state()?
+        let act2 = jt_apply(mut s2, fiveed.config.commands.Command.OpenMatchingFileCpp)
+        assert act2 is .None
+        assert s2.message == "No matching source or header"
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Default handlers
+// ---------------------------------------------------------------------------
+
+test "jumps: default_startup opens the file list" {
+    provide { std.sys.Host, std.mem.Arena } {
+        let s = jt_state()?
+        let act = jt_apply(mut s, fiveed.config.commands.Command.DefaultStartup)
+        assert act is .Redraw
+        assert s.listers.open
+        assert s.listers.kind is .Files
+        assert s.listers.items.len() == 0u64
+        assert s.panels.len() == 1u64
+    }
+}
+
+test "jumps: default_file_externally_modified reports unsaved changes" {
+    let s = jt_state()?
+    let _ = jt_set(mut s, "text\n")
+    let act = jt_apply(mut s, fiveed.config.commands.Command.DefaultFileExternallyModified)
+    assert act is .None
+    assert s.message == "Modified externally, and has unsaved changes"
+    // A clean scratch buffer has nothing to reload.
+    let s2 = jt_state()?
+    let act2 = jt_apply(mut s2, fiveed.config.commands.Command.DefaultFileExternallyModified)
+    assert act2 is .None
+}
+
+test "jumps: default_try_exit quits when clean and asks when a buffer is dirty" {
+    provide { std.sys.Host, std.mem.Arena } {
+        let s = jt_state()?
+        let act = jt_apply(mut s, fiveed.config.commands.Command.DefaultTryExit)
+        assert act is .Quit
+        assert s.quit
+        // A dirty buffer asks first.
+        let s2 = jt_state()?
+        let _ = jt_set(mut s2, "changed\n")
+        let act2 = jt_apply(mut s2, fiveed.config.commands.Command.DefaultTryExit)
+        assert act2 is .Redraw
+        assert s2.prompt.open
+        assert s2.prompt.kind is .Confirm
+        assert s2.exit_confirm
+        assert !s2.quit
+        // Escape cancels the question and leaves the shell running.
+        let s3 = jt_state()?
+        let _ = jt_set(mut s3, "changed\n")
+        let _ = jt_apply(mut s3, fiveed.config.commands.Command.DefaultTryExit)
+        // Return on the confirm dialog quits.
+        let requests = std.sync.Channel.unbounded<fiveed.app.jobs.JobRequest>()
+        let request_sink = std.sync.Channel.sink(requests)
+        let results = std.sync.Channel.unbounded<fiveed.app.jobs.JobReply>()
+        let result_sink = std.sync.Channel.sink(results)
+        let inbox = std.sync.Channel.new<fiveed.app.state.Msg>(4u64)
+        let inbox_sink = std.sync.Channel.sink(inbox)
+        let jobs = fiveed.app.jobs.Jobs.new(move request_sink, move results, move result_sink, move inbox_sink)
+        let act3 = fiveed.app.handle_msg(mut s2, mut jobs, fiveed.app.state.Msg.PromptSubmit)
+        assert act3 is .Quit
+        assert s2.quit
+        assert !s2.prompt.open
+        // Escape cancels the question and leaves the shell running.
+        let act4 = fiveed.app.handle_msg(mut s3, mut jobs, fiveed.app.state.Msg.PromptCancel)
+        assert !s3.quit
+        assert !s3.exit_confirm
+        fiveed.app.jobs.Jobs.close(move jobs)
+        std.sync.Channel.close(requests)
+        std.sync.Channel.release(move requests)
+        std.sync.Channel.release(move inbox)
+    }
+}
+
+test "jumps: allow_mouse and default_view_input_handler" {
+    let s = jt_state()?
+    s.mouse = false
+    let act = jt_apply(mut s, fiveed.config.commands.Command.AllowMouse)
+    assert act is .Redraw
+    assert s.mouse
+    let act2 = jt_apply(mut s, fiveed.config.commands.Command.DefaultViewInputHandler)
+    assert act2 is .None
+}
+
+test "jumps: build panel diagnostic jumps record the jump stack" {
+    provide { std.sys.Host, std.mem.Arena } {
+        let s = jt_case_a("one\ntwo\nthree\nfour\n")?
+        let path: str = match s.panels[0].doc.path() {
+            .Some(p) => p.clone(),
+            .None => "".clone(),
+        }
+        let lines = Vec.new<str>()
+        lines.push("${path}:2:1: error: first".clone())
+        lines.push("${path}:4:1: error: second".clone())
+        jt_build(mut s, lines)
+        // The build panel's own key handler still jumps and now records the
+        // jump stack and the jump list's current hit.
+        let act = fiveed.app.build_panel.jump_next(mut s)
+        assert act is .Redraw
+        assert s.panels[0].view.cursor == 4u64
+        assert s.jumps.len() == 1u64
+        match s.jump_list {
+            .Some(l) => match l.current {
+                .Some(i) => assert i == 0u64,
+                .None => assert false,
+            },
+            .None => assert false,
+        }
+        let act2 = fiveed.app.build_panel.jump_next(mut s)
+        assert act2 is .Redraw
+        assert s.panels[0].view.cursor == 14u64
+        assert s.jumps.len() == 2u64
+        // `jump_to_last_point` goes back to the place the build jump left.
+        let _ = jt_apply(mut s, fiveed.config.commands.Command.JumpToLastPoint)
+        assert s.panels[0].view.cursor == 4u64
+    }
+}

@@ -20,22 +20,23 @@ priv fn parity_rows() -> Vec<ParityRow> {
     rows.push(row("using", "cursor and mark, moving", "`editor.blood`, `keys.blood`", "M6.2 goldens", false))
     rows.push(row("using", "panels and buffers (split, switch, swap, close, save/reload)", "`state.blood`, `editor.blood`, `keys.blood`", "M6.1 `keys_test`, M6.2 two-pane golden", false))
     rows.push(row("using", "search and replace (incremental, replace step)", "`editor.blood`, `prompt.blood`, `listers.blood`", "M6.2/M6.3/M6.4", false))
-    rows.push(row("using", "build panel and jumps", "`build_panel.blood`, `jobs.blood`", "M6.3 build frame; M6.5 job", false))
+    rows.push(row("using", "build panel and jumps", "`build_panel.blood`, `jumps.blood`, `jobs.blood`", "M6.3 build frame; M6.5 job; catch-up: build-panel jumps record the jump stack (`jumps_test`)", false))
     rows.push(row("using", "undo / redo", "`fiveed.core` (done), `keys.blood`", "core tests + M6.1", false))
     rows.push(row("using", "keyboard macros (`*keyboard*`)", "`state.blood`, `keys.blood`", "catch-up: record/replay in `keys_test`", false))
     rows.push(row("using", "running other programs (`execute_any_cli`)", "`build_panel.blood`, `jobs.blood`", "M6.5 (output buffer + jumps); repeat in catch-up", false))
     rows.push(row("buffers-and-jumps", "special buffers `*scratch*` `*messages*` `*compilation*` `*search*` `*decls*` `*dump*`", "`state.blood` (`note`), `build_panel.blood`, `listers.blood`", "M6.0 golden shows `*scratch*`; M6.3/M6.5", false))
-    rows.push(row("buffers-and-jumps", "jump forms, sub-jumps, jump list, sticky jumps", "`fiveed.project.diagnostics`, `fiveed.core` anchors, `build_panel.blood`", "M6.3 jump tests", false))
-    rows.push(row("buffers-and-jumps", "jump keys (`Alt+N`, `Alt+Shift+N`, `Alt+Shift+M`, `Alt+.`, `Alt+,`, `Control+Shift+.`, `Return`, `Shift+Return`, `Control+P`)", "`keys.blood`", "M6.1 dispatch + M6.3 behaviour", false))
-    rows.push(row("code-index", "symbol index, jump to definition", "`fiveed.syntax.Index`, `jobs.blood` (Syntax), `listers.blood`", "M6.5; index tests already in `fiveed.syntax`", false))
+    rows.push(row("buffers-and-jumps", "jump forms, sub-jumps, jump list, sticky jumps", "`fiveed.project.diagnostics`, `fiveed.core` anchors, `build_panel.blood`, `jumps.blood`", "M6.3 jump tests; catch-up: jump list forms/sub-jumps/sticky walk, jump stack and `jump_to_last_point` (`jumps_test`)", false))
+    rows.push(row("buffers-and-jumps", "jump keys (`Alt+N`, `Alt+Shift+N`, `Alt+Shift+M`, `Alt+.`, `Alt+,`, `Control+Shift+.`, `Return`, `Shift+Return`, `Control+P`)", "`keys.blood`, `jumps.blood`", "M6.1 dispatch; catch-up: `goto_*_jump*`, `jump_to_last_point`, `goto_jump_at_cursor[_same_panel]`, `if_read_only_goto_position[_same_panel]`, `view_jump_list_with_lister` (`jumps_test`)", false))
+    rows.push(row("code-index", "symbol index, jump to definition", "`fiveed.syntax.Index`, `jobs.blood` (Syntax), `jumps.blood`, `listers.blood`", "M6.5; catch-up: `State.indexes` from `JobOutcome.Syntax` (`ensure_indexes`), `jump_to_definition[_at_cursor]`, function listers (`jumps_test`); index tests already in `fiveed.syntax`", false))
+    rows.push(row("scopes", "scope select/place/delete, `close_all_code`, `open_all_code[_recursive]`", "`scopes.blood`, `jumps.blood`, `keys.blood`, `jobs.blood`", "catch-up: brace-pair scans over `fiveed.syntax.lex`, selection, brace/line deletion, `place_in_scope`, clean/dirty close, open-all scan (`jumps_test`)", false))
     rows.push(row("git", "open/close, five boxes, preview, keys, filter, stage/unstage, commit/amend, discard, ignore, stash, branches/remotes/tags/worktrees, hunk/line staging, graph", "`git_panel.blood` + `fiveed.git`", "M6.3 fixture-repo frames and key tests", false))
     rows.push(row("git", "history rewrites (rebase, reword, drop, squash, fixup, edit, move, cherry-pick, revert, reset, in-progress continue/abort/skip, reflog undo)", "`git_panel.blood`, `jobs.blood`, `fiveed.git.history`", "M6.5 `git_panel_test` fixture repos: reword/drop/squash/fixup/edit/move, merge refusal, conflict stop + m a, cherry-pick, revert, reset, undo, filter refusals; `keys_test` dispatch", false))
-    rows.push(row("projects", "project load, commands, F-keys, `project_command_lister`, build without project, `project_reprint`", "`fiveed.project` (done), `build_panel.blood`, `keys.blood`, `jobs.blood`", "M6.3/M6.5; `project_reprint` catch-up in `parity_test`", false))
+    rows.push(row("projects", "project load, commands, F-keys, `project_command_lister`, build without project, `project_reprint`, `project_go_to_root_directory`, `go_to_user_directory`, `open_file_in_quotes`, `open_matching_file_cpp`, default handlers", "`fiveed.project` (done), `build_panel.blood`, `keys.blood`, `jobs.blood`, `jumps.blood`", "M6.3/M6.5; catch-up: `project_reprint` job rewrites the project file via `Project.reprint`, refusals to `*messages*` (`parity_test`); `load_project` job + untrusted refusal, F-key approval prompt + real command run, command lister, root/user directory, quoted and matching-file opens, `default_*` handlers (`jumps_test`)", false))
     rows.push(row("agents", "agent open/close, keys_agent, key forwarding, scrollback, mouse forwarding, exit + restart, 8-pane cap", "`agent_panel.blood`, `session.blood`, `keys.blood`", "M6.4", false))
     rows.push(row("agents", "follow mode animation, agent colours/dots in the status bar, touched-file watcher (`agent_open_touched_files`), 4 Hz reload", "`session.blood`, `jobs.blood`", "catch-up: follow tick/reload and touched watcher wired into `run`; `wire_test`, `follow_test`", false))
     rows.push(row("bindings", "`bindings.5ed` format, key names, always-bound keys, later duplicate wins, errors to `*messages*`", "`fiveed.config.bindings` (done), `keys.blood`, `state.blood`", "M6.1 `keys_test`", false))
     rows.push(row("keys", "every default binding in `keys_global`/`keys_file`/`keys_code` resolves", "`keys.blood` + `ship_files/bindings.5ed`", "M6.1 test walks `Bindings`; `check-docs` keeps `docs/keys.md` fresh", false))
-    rows.push(row("commands", "every command reachable from the command lister", "`keys.blood`, `listers.blood`", "M6.1 exhaustive `apply` arm test; M6.3 lister frame", false))
+    rows.push(row("commands", "every command reachable from the command lister", "`keys.blood`, `listers.blood`", "M6.1 exhaustive `apply` arm test; M6.3 lister frame; only `write_text_input`/`write_text_and_auto_indent` remain explicit no-ops", false))
     rows.push(row("config", "`mode`, `mapping`, `bind_by_physical_key`, `lalt_lctrl_is_altgr`, `show_line_number_margins`, `enable_output_wrapping`, `use_error_highlight`, `use_jump_highlight`, `use_scope_highlight`, `highlight_line_at_cursor`, `git_panel_commit_count/graph/width_percent`, `agents`, `treat_as_code`, `reload_changed_files`", "`state.blood`, `editor.blood`, `git_panel.blood`", "M6.2/M6.3 goldens with non-default config", false))
     rows.push(row("config", "theme/font keys (`cursor_roundness`, `mark_thickness`, `lister_roundness`, font face, `use_file_bars`, `hide_file_bar_in_ui`, `enable_virtual_whitespace`, `enable_undo_fade_out`, `use_paren_helper`, `use_comment_keywords`)", "`state.blood` (`ThemeConfig`), `keys.blood`", "catch-up: parsed and stored on `State.theme`; terminal no-op for font/AA rendering (theme is `ui.tokens.Theme.Dark`)", false))
     rows.push(row("notepad-mode", "`mode = \"notepad-like\"`, selection ranges, keys", "`state.blood` (`EditMode`), `editor.blood`, `keys.blood`", "M6.2 golden + M6.1", false))
@@ -54,16 +55,16 @@ priv fn row(doc: str, feature: str, module: str, proof: str, deferred: bool) -> 
 }
 
 /// Module file names the checklist can name.
-const MODULE_FILES: [str; 14] = [
+const MODULE_FILES: [str; 16] = [
     "app.blood", "main.blood", "jobs.blood", "state.blood", "keys.blood",
     "editor.blood", "draw.blood", "listers.blood", "git_panel.blood",
     "build_panel.blood", "agent_panel.blood", "prompt.blood", "session.blood",
-    "fiveed.syntax.index",
+    "jumps.blood", "scopes.blood", "fiveed.syntax.index",
 ]
 
 test "parity: the checklist table covers every M6 row and has no unchecked row" {
     let rows = parity_rows()
-    assert rows.len() == 24u64
+    assert rows.len() == 25u64
     let deferred_count = 0u64
     let seen = Vec.new<str>()
     for r in rows {
@@ -132,11 +133,13 @@ test "parity: every module named by the checklist is a known file" {
 
 test "parity: app module files exist on disk" {
     provide { std.sys.Host } {
-        let files: [str; 4] = [
+        let files: [str; 6] = [
             "pkg/fiveed.app/app.blood",
             "pkg/fiveed.app/main.blood",
             "pkg/fiveed.app/jobs.blood",
             "pkg/fiveed.app/state.blood",
+            "pkg/fiveed.app/jumps.blood",
+            "pkg/fiveed.app/scopes.blood",
         ]
         for f in files {
             let st = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(f))?

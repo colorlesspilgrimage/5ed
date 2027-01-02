@@ -850,7 +850,7 @@ priv fn open_prompt(
     tui.Action.Redraw
 }
 
-priv fn open_lister(
+pub fn open_lister(
     mut s: fiveed.app.state.State,
     kind: fiveed.app.listers.ListerKind,
     move items: Vec<fiveed.app.listers.ListerItem>,
@@ -866,6 +866,162 @@ priv fn open_empty_lister(
 ) -> tui.Action {
     let items = Vec.new<fiveed.app.listers.ListerItem>()
     open_lister(mut s, kind, move items)
+}
+
+/// `project_command_*` / `project_fkey_command`: the command `key` names in
+/// the loaded project (`Project.binding`). Refuses without a project or a
+/// binding for that key.
+priv fn project_key_command(mut s: fiveed.app.state.State, key: str) -> tui.Action {
+    match s.project {
+        .None => {
+            fiveed.app.state.State.note(mut s, "Load a project first")
+            tui.Action.None
+        }
+        .Some(p) => match fiveed.project.project.Project.binding(p.clone(), key.clone()) {
+            .Some(name) => project_command(mut s, name),
+            .None => {
+                fiveed.app.state.State.note(mut s, "No command for this function key")
+                tui.Action.None
+            }
+        },
+    }
+}
+
+/// `project_command`: run `name`; an unapproved project asks first
+/// (`build.rs::project_command`, `Query::ProjectApproval`).
+pub fn project_command(mut s: fiveed.app.state.State, name: str) -> tui.Action {
+    match s.project {
+        .None => {
+            fiveed.app.state.State.note(mut s, "Load a project first")
+            tui.Action.None
+        }
+        .Some(p) => {
+            if !fiveed.project.project.Project.approved(p.clone()) {
+                s.project_confirm = Option.Some(name.clone())
+                fiveed.app.prompt.PromptState.ask(
+                    mut s.prompt,
+                    fiveed.app.prompt.PromptKind.Confirm,
+                    "Run project command ${name}?",
+                    "",
+                )
+                s.focus = fiveed.app.state.Focus.Prompt
+                tui.Action.Redraw
+            } else {
+                s.project_command = Option.Some(name.clone())
+                s.pending.push(fiveed.app.state.Msg.ProjectCommand)
+                tui.Action.Redraw
+            }
+        }
+    }
+}
+
+/// The function-key name of the key that ran `project_fkey_command`
+/// (`input.rs`: "0" -> F10, "1".."9" -> F1..F9, anything else as typed).
+priv fn fkey_for(key: str) -> str {
+    if key == "0" {
+        "F10".clone()
+    } else if key.len() == 1u64 && key.byte(0u64) >= 49u8 && key.byte(0u64) <= 57u8 {
+        "F${key}"
+    } else {
+        key.clone()
+    }
+}
+
+/// `project_command_lister`: the loaded project's command names in a lister.
+pub fn open_project_lister(mut s: fiveed.app.state.State) -> tui.Action {
+    let items = Vec.new<fiveed.app.listers.ListerItem>()
+    let names: Vec<str> = match s.project {
+        .Some(p) => fiveed.project.project.Project.names(p.clone()),
+        .None => Vec.new<str>(),
+    }
+    let n = names.len()
+    for i in 0..n {
+        items.push(fiveed.app.listers.ListerItem {
+            label: names[i].clone(),
+            detail: "project command".clone(),
+            target: i,
+        })
+    }
+    open_lister(mut s, fiveed.app.listers.ListerKind.ProjectCommands, move items)
+}
+
+/// A `ProjectCommands` lister row was picked: run that command.
+pub fn pick_project_command(mut s: fiveed.app.state.State, target: u64) -> bool {
+    let names: Vec<str> = match s.project {
+        .Some(p) => fiveed.project.project.Project.names(p.clone()),
+        .None => Vec.new<str>(),
+    }
+    if target >= names.len() {
+        return false
+    }
+    let name = names[target].clone()
+    let _ = project_command(mut s, name)
+    true
+}
+
+/// `default_startup`: the file list of the loaded project (empty without one);
+/// the editor's scratch pane is kept when there is no project file list.
+priv fn open_file_lister(mut s: fiveed.app.state.State) -> tui.Action {
+    let items = Vec.new<fiveed.app.listers.ListerItem>()
+    let files: Vec<str> = match s.project {
+        .Some(p) => p.files.clone(),
+        .None => Vec.new<str>(),
+    }
+    let n = files.len()
+    for i in 0..n {
+        let path = files[i].clone()
+        let label: str = match (try std.path.file_name(path.clone())) {
+            .Ok(v) => v,
+            .Err(_) => path.clone(),
+        }
+        items.push(fiveed.app.listers.ListerItem {
+            label,
+            detail: path,
+            target: i,
+        })
+    }
+    open_lister(mut s, fiveed.app.listers.ListerKind.Files, move items)
+}
+
+/// A `Files` lister row was picked: open that project file.
+pub fn pick_file(mut s: fiveed.app.state.State, target: u64) -> bool {
+    let files: Vec<str> = match s.project {
+        .Some(p) => p.files.clone(),
+        .None => Vec.new<str>(),
+    }
+    if target >= files.len() {
+        return false
+    }
+    let path = files[target].clone()
+    fiveed.app.jumps.queue_open(mut s, fiveed.app.jumps.OpenSpec {
+        paths: fiveed.app.jumps.one(path),
+        pane: fiveed.app.jumps.OPEN_ACTIVE,
+        line: 0u64,
+        column: 0u64,
+        jump: false,
+        on_fail: "File not found".clone(),
+    })
+    true
+}
+
+/// Number of panes with unsaved changes (`default_try_exit`).
+priv fn dirty_count(s: fiveed.app.state.State) -> u64 {
+    let count = 0u64
+    let n = s.panels.len()
+    for i in 0..n {
+        if s.panels[i].dirty() {
+            count = count + 1u64
+        }
+    }
+    count
+}
+
+/// `Return` in a writable buffer: insert the document's line ending at the
+/// cursor (`editing.rs::editing_command` -> `newline()`).
+priv fn insert_newline(mut s: fiveed.app.state.State) -> bool {
+    let i = active_ix(s)
+    let nl = newline_bytes(s, i)
+    insert_text(mut s, nl)
 }
 
 priv fn open_command_lister(mut s: fiveed.app.state.State) -> tui.Action {
@@ -2396,17 +2552,29 @@ pub fn apply(mut s: fiveed.app.state.State, cmd: fiveed.config.commands.Command)
 
         // --- listers ---------------------------------------------------------
         .CommandLister => open_command_lister(mut s),
-        .ProjectCommandLister => {
-            open_empty_lister(mut s, fiveed.app.listers.ListerKind.ProjectCommands)
-        }
+        .ProjectCommandLister => open_project_lister(mut s),
         .InteractiveSwitchBuffer | .InteractiveKillBuffer => open_buffer_lister(mut s),
         .AgentOpen => open_agent_lister(mut s),
-        .ViewJumpListWithLister
-        | .ListAllFunctionsAllBuffers
-        | .ListAllFunctionsAllBuffersLister
-        | .ListAllFunctionsCurrentBuffer
-        | .ListAllFunctionsCurrentBufferLister
-        | .ListAllLocations
+        .ViewJumpListWithLister => {
+            if fiveed.app.jumps.jump_lister(mut s) { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .ListAllFunctionsAllBuffers => {
+            fiveed.app.jumps.want_index(mut s)
+            if fiveed.app.jumps.function_list(mut s, true) { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .ListAllFunctionsAllBuffersLister => {
+            fiveed.app.jumps.want_index(mut s)
+            if fiveed.app.jumps.function_lister(mut s, true) { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .ListAllFunctionsCurrentBuffer => {
+            fiveed.app.jumps.want_index(mut s)
+            if fiveed.app.jumps.function_list(mut s, false) { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .ListAllFunctionsCurrentBufferLister => {
+            fiveed.app.jumps.want_index(mut s)
+            if fiveed.app.jumps.function_lister(mut s, false) { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .ListAllLocations
         | .ListAllLocationsCaseInsensitive
         | .ListAllLocationsOfIdentifier
         | .ListAllLocationsOfIdentifierCaseInsensitive
@@ -2505,25 +2673,44 @@ pub fn apply(mut s: fiveed.app.state.State, cmd: fiveed.config.commands.Command)
         }
 
         // --- project load/commands (M6.5; m6-app.md §11) ---------------------
-        .LoadProject
-        | .ProjectCommandF1
-        | .ProjectCommandF2
-        | .ProjectCommandF3
-        | .ProjectCommandF4
-        | .ProjectCommandF5
-        | .ProjectCommandF6
-        | .ProjectCommandF7
-        | .ProjectCommandF8
-        | .ProjectCommandF9
-        | .ProjectCommandF10
-        | .ProjectCommandF11
-        | .ProjectCommandF12
-        | .ProjectCommandF13
-        | .ProjectCommandF14
-        | .ProjectCommandF15
-        | .ProjectCommandF16
-        | .ProjectFkeyCommand
-        | .ProjectGoToRootDirectory => tui.Action.None,
+        // `Project.load`, `Project.command` and the project's shell command
+        // need `std.sys.Fs`/`Process`; `apply` is pure, so it queues the work
+        // in `s.pending` for `handle_msg` to submit as a job.
+        .LoadProject => {
+            s.pending.push(fiveed.app.state.Msg.ProjectLoad)
+            tui.Action.Redraw
+        }
+        .ProjectCommandF1 => project_key_command(mut s, "F1"),
+        .ProjectCommandF2 => project_key_command(mut s, "F2"),
+        .ProjectCommandF3 => project_key_command(mut s, "F3"),
+        .ProjectCommandF4 => project_key_command(mut s, "F4"),
+        .ProjectCommandF5 => project_key_command(mut s, "F5"),
+        .ProjectCommandF6 => project_key_command(mut s, "F6"),
+        .ProjectCommandF7 => project_key_command(mut s, "F7"),
+        .ProjectCommandF8 => project_key_command(mut s, "F8"),
+        .ProjectCommandF9 => project_key_command(mut s, "F9"),
+        .ProjectCommandF10 => project_key_command(mut s, "F10"),
+        .ProjectCommandF11 => project_key_command(mut s, "F11"),
+        .ProjectCommandF12 => project_key_command(mut s, "F12"),
+        .ProjectCommandF13 => project_key_command(mut s, "F13"),
+        .ProjectCommandF14 => project_key_command(mut s, "F14"),
+        .ProjectCommandF15 => project_key_command(mut s, "F15"),
+        .ProjectCommandF16 => project_key_command(mut s, "F16"),
+        .ProjectFkeyCommand => project_key_command(mut s, fkey_for(s.last_key.clone())),
+        .ProjectGoToRootDirectory => {
+            // "Changes 5ed's hot directory to the root directory of the
+            // currently loaded project. With no loaded project nothing
+            // happens." (docs/commands.md)
+            match s.project {
+                .Some(p) => {
+                    let root = p.root.clone()
+                    s.root = root.clone()
+                    fiveed.app.state.State.note(mut s, root)
+                    tui.Action.Redraw
+                }
+                .None => tui.Action.None,
+            }
+        }
         // `project_reprint` rewrites the project file through `Project.reprint`
         // and `Document.save`, which need `std.sys.Fs`/`Arena`; `apply` is pure,
         // so it queues the work for `handle_msg` to submit as a job.
@@ -2553,7 +2740,10 @@ pub fn apply(mut s: fiveed.app.state.State, cmd: fiveed.config.commands.Command)
                 }
             }
         }
-        .GoToUserDirectory => tui.Action.None,
+        .GoToUserDirectory => {
+            s.pending.push(fiveed.app.state.Msg.GoToUserDirectory)
+            tui.Action.Redraw
+        }
 
         // --- git panel actions live in git_panel.handle_key (M6.3) -----------
         // (no command variants here; history rewrites run from the panel)
@@ -2590,12 +2780,65 @@ pub fn apply(mut s: fiveed.app.state.State, cmd: fiveed.config.commands.Command)
             tui.Action.Redraw
         }
 
-        // --- deferred: display/theme/font keys (m6-app.md §11) --------------
-        .AllowMouse
-        | .DefaultFileExternallyModified
-        | .DefaultStartup
-        | .DefaultTryExit
-        | .DefaultViewInputHandler => tui.Action.None,
+        // --- default handlers and mouse (`docs/commands.md`) ------------------
+        .AllowMouse => {
+            s.mouse = true
+            tui.Action.Redraw
+        }
+        .DefaultFileExternallyModified => {
+            // "Responds to a file that changed on disk: reloads its buffer when
+            // the buffer has no unsaved changes and reload_changed_files is
+            // true, and otherwise prints a message."
+            let i = active_ix(s)
+            if s.panels[i].dirty() {
+                fiveed.app.state.State.note(mut s, "Modified externally, and has unsaved changes")
+                tui.Action.None
+            } else if s.config.flag("reload_changed_files", true) {
+                match s.panels[i].doc.path() {
+                    .Some(_) => {
+                        s.pending.push(fiveed.app.state.Msg.ReloadFromDisk)
+                        tui.Action.Redraw
+                    }
+                    .None => tui.Action.None,
+                }
+            } else {
+                tui.Action.None
+            }
+        }
+        .DefaultStartup => {
+            // "Runs when 5ed starts": with no pane at all, start on a scratch
+            // buffer, then show the file list of the loaded project.
+            if s.panels.len() == 0u64 {
+                let id = fiveed.app.state.State.allocate(mut s)
+                s.panels.push(fiveed.app.editor.EditorPane.new(id))
+            }
+            open_file_lister(mut s)
+        }
+        .DefaultTryExit => {
+            // "Runs when the window is closed: asks first when a buffer has
+            // unsaved changes, then exits."
+            let dirty = dirty_count(s)
+            if dirty == 0u64 {
+                s.quit = true
+                tui.Action.Quit
+            } else {
+                s.exit_confirm = true
+                fiveed.app.prompt.PromptState.ask(
+                    mut s.prompt,
+                    fiveed.app.prompt.PromptKind.Confirm,
+                    "${dirty} buffer(s) have unsaved changes. Quit anyway?",
+                    "",
+                )
+                s.focus = fiveed.app.state.Focus.Prompt
+                tui.Action.Redraw
+            }
+        }
+        .DefaultViewInputHandler => {
+            // "Reads the keys, the mouse and the typed text and runs the
+            // command bound to them." The event loop already routes input to
+            // the focused surface, so this is the normal editor input.
+            tui.Action.None
+        }
 
         // --- clipboard (state-level; no system clipboard service yet) ---------
         .ClearClipboard => {
@@ -2778,35 +3021,146 @@ pub fn apply(mut s: fiveed.app.state.State, cmd: fiveed.config.commands.Command)
             tui.Action.Redraw
         }
 
-        // --- deferred: scopes and file-in-quotes (next stream) ---------------
-        .CloseAllCode
-        | .DeleteCurrentScope
-        | .OpenAllCode
-        | .OpenAllCodeRecursive
-        | .OpenFileInQuotes
-        | .OpenMatchingFileCpp
-        | .PlaceInScope
-        | .SelectNextScopeAbsolute
-        | .SelectNextScopeAfterCurrent
-        | .SelectPrevScopeAbsolute
-        | .SelectPrevTopMostScope
-        | .SelectSurroundingScope
-        | .SelectSurroundingScopeMaximal => tui.Action.None,
+        // --- scopes and file-in-quotes (docs/commands.md) ---------------------
+        .CloseAllCode => {
+            if fiveed.app.scopes.close_all_code(mut s) { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .DeleteCurrentScope => {
+            fiveed.app.jumps.want_index(mut s)
+            if fiveed.app.scopes.delete(mut s) { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .OpenAllCode => {
+            fiveed.app.scopes.queue_open_all(mut s, false)
+            tui.Action.Redraw
+        }
+        .OpenAllCodeRecursive => {
+            fiveed.app.scopes.queue_open_all(mut s, true)
+            tui.Action.Redraw
+        }
+        .PlaceInScope => {
+            fiveed.app.jumps.want_index(mut s)
+            if fiveed.app.scopes.place(mut s) { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .SelectSurroundingScope => {
+            fiveed.app.jumps.want_index(mut s)
+            if fiveed.app.scopes.select(mut s, fiveed.app.scopes.Select.Surrounding) { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .SelectSurroundingScopeMaximal => {
+            fiveed.app.jumps.want_index(mut s)
+            if fiveed.app.scopes.select(mut s, fiveed.app.scopes.Select.SurroundingMaximal) { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .SelectNextScopeAbsolute => {
+            fiveed.app.jumps.want_index(mut s)
+            if fiveed.app.scopes.select(mut s, fiveed.app.scopes.Select.NextAbsolute) { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .SelectNextScopeAfterCurrent => {
+            fiveed.app.jumps.want_index(mut s)
+            if fiveed.app.scopes.select(mut s, fiveed.app.scopes.Select.NextAfterCurrent) { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .SelectPrevScopeAbsolute => {
+            fiveed.app.jumps.want_index(mut s)
+            if fiveed.app.scopes.select(mut s, fiveed.app.scopes.Select.PrevAbsolute) { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .SelectPrevTopMostScope => {
+            fiveed.app.jumps.want_index(mut s)
+            if fiveed.app.scopes.select(mut s, fiveed.app.scopes.Select.PrevTopMost) { tui.Action.Redraw } else { tui.Action.None }
+        }
+        // `open_file_in_quotes` / `open_matching_file_cpp` open in the other
+        // pane (`buffers.rs::related_file`); the reads go through the `Open`
+        // job, so `apply` only queues the spec.
+        .OpenFileInQuotes => {
+            let i = active_ix(s)
+            match fiveed.app.jumps.quoted_path(s, i) {
+                .Some(path) => {
+                    fiveed.app.jumps.queue_open(mut s, fiveed.app.jumps.OpenSpec {
+                        paths: fiveed.app.jumps.one(path),
+                        pane: fiveed.app.jumps.OPEN_OTHER,
+                        line: 0u64,
+                        column: 0u64,
+                        jump: false,
+                        on_fail: "File not found".clone(),
+                    })
+                    tui.Action.Redraw
+                }
+                .None => {
+                    fiveed.app.state.State.note(mut s, "Place the cursor inside a quoted filename")
+                    tui.Action.None
+                }
+            }
+        }
+        .OpenMatchingFileCpp => {
+            let i = active_ix(s)
+            match s.panels[i].doc.path() {
+                .Some(path) => {
+                    let candidates = fiveed.app.jumps.cpp_candidates(path.clone())
+                    if candidates.len() == 0u64 {
+                        fiveed.app.state.State.note(mut s, "No matching source or header")
+                        tui.Action.None
+                    } else {
+                        fiveed.app.jumps.queue_open(mut s, fiveed.app.jumps.OpenSpec {
+                            paths: candidates,
+                            pane: fiveed.app.jumps.OPEN_OTHER,
+                            line: 0u64,
+                            column: 0u64,
+                            jump: false,
+                            on_fail: "No matching source or header".clone(),
+                        })
+                        tui.Action.Redraw
+                    }
+                }
+                .None => {
+                    fiveed.app.state.State.note(mut s, "No matching source or header")
+                    tui.Action.None
+                }
+            }
+        }
 
-        // --- deferred: jumps and code index (M6.3/M6.5) ----------------------
-        .GotoFirstJump
-        | .GotoFirstJumpSamePanelSticky
-        | .GotoJumpAtCursor
-        | .GotoJumpAtCursorSamePanel
-        | .GotoNextJump
-        | .GotoNextJumpNoSkips
-        | .GotoPrevJump
-        | .GotoPrevJumpNoSkips
-        | .IfReadOnlyGotoPosition
-        | .IfReadOnlyGotoPositionSamePanel
-        | .JumpToDefinition
-        | .JumpToDefinitionAtCursor
-        | .JumpToLastPoint => tui.Action.None,
+        // --- jumps and code index (docs/buffers-and-jumps.md) ----------------
+        .GotoFirstJump => {
+            if fiveed.app.jumps.next_jump(mut s, fiveed.app.jumps.JumpMode.First) { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .GotoFirstJumpSamePanelSticky => {
+            if fiveed.app.jumps.next_jump(mut s, fiveed.app.jumps.JumpMode.FirstSticky) { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .GotoNextJump => {
+            if fiveed.app.jumps.next_jump(mut s, fiveed.app.jumps.JumpMode.Next) { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .GotoNextJumpNoSkips => {
+            if fiveed.app.jumps.next_jump(mut s, fiveed.app.jumps.JumpMode.NextAll) { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .GotoPrevJump => {
+            if fiveed.app.jumps.next_jump(mut s, fiveed.app.jumps.JumpMode.Prev) { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .GotoPrevJumpNoSkips => {
+            if fiveed.app.jumps.next_jump(mut s, fiveed.app.jumps.JumpMode.PrevAll) { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .GotoJumpAtCursor => {
+            if fiveed.app.jumps.jump_at_cursor(mut s, false) { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .GotoJumpAtCursorSamePanel => {
+            if fiveed.app.jumps.jump_at_cursor(mut s, true) { tui.Action.Redraw } else { tui.Action.None }
+        }
+        // No pane is read-only in the Blood shell (the jump list is the build
+        // panel, where `Enter` is `build_panel.handle_key`), so Return inserts
+        // a newline as in the reference's `editing_command`
+        // (`editing.rs`: writable buffer -> `newline()`).
+        .IfReadOnlyGotoPosition => {
+            if insert_newline(mut s) { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .IfReadOnlyGotoPositionSamePanel => {
+            if insert_newline(mut s) { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .JumpToDefinition => {
+            fiveed.app.jumps.want_index(mut s)
+            if fiveed.app.jumps.definition_lister(mut s) { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .JumpToDefinitionAtCursor => {
+            fiveed.app.jumps.want_index(mut s)
+            if fiveed.app.jumps.definition_at_cursor(mut s) { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .JumpToLastPoint => {
+            if fiveed.app.jumps.pop_jump(mut s) { tui.Action.Redraw } else { tui.Action.None }
+        }
 
         // --- reload / reopen: queue a forced disk read (app/jobs) ------------
         .ReloadFromDisk => {
@@ -2898,6 +3252,7 @@ pub fn on_key_matched(mut s: fiveed.app.state.State, ev: terminal.Event) -> (boo
                     if s.macro_recording && !is_macro_command(cmd) {
                         s.keyboard.push(name_of(cmd))
                     }
+                    s.last_key = name.clone()
                     (true, apply(mut s, cmd))
                 }
                 .None => (false, tui.Action.None),

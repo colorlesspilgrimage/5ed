@@ -432,15 +432,11 @@ test "keys: every COMMANDS entry has an apply arm" {
 }
 
 test "keys: deferred commands are explicit no-ops" {
+    // Only the two write-text commands (they need the TUI's text input) stay
+    // explicit no-ops; every other command is implemented.
     let cmds = [
-        fiveed.config.commands.Command.SelectSurroundingScope,
-        fiveed.config.commands.Command.OpenAllCode,
-        fiveed.config.commands.Command.OpenFileInQuotes,
-        fiveed.config.commands.Command.JumpToDefinition,
-        fiveed.config.commands.Command.ProjectFkeyCommand,
-        fiveed.config.commands.Command.LoadProject,
-        fiveed.config.commands.Command.GoToUserDirectory,
         fiveed.config.commands.Command.WriteTextInput,
+        fiveed.config.commands.Command.WriteTextAndAutoIndent,
     ]
     for cmd in cmds {
         let state = keys_empty_state()?
