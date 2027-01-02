@@ -395,6 +395,33 @@ pub fn route(s: fiveed.app.state.State, key: str, mods: u8) -> Option<fiveed.con
     fiveed.config.bindings.Bindings.resolve(s.bindings, map_for(s), key, mods)
 }
 
+/// The config name of `cmd` (`commands.tsv`), or `""` when unknown. Used by
+/// keyboard macro recording, which stores command names as `*keyboard*` lines.
+pub fn name_of(cmd: fiveed.config.commands.Command) -> str {
+    for entry in fiveed.config.commands.COMMANDS {
+        if entry.id == cmd {
+            return entry.name.clone()
+        }
+    }
+    "".clone()
+}
+
+/// Look up a command by its config name (`docs/commands.md`).
+pub fn command_by_name(name: str) -> Option<fiveed.config.commands.Command> {
+    for entry in fiveed.config.commands.COMMANDS {
+        if entry.name == name {
+            return Option.Some(entry.id)
+        }
+    }
+    Option.None
+}
+
+priv fn is_macro_command(cmd: fiveed.config.commands.Command) -> bool {
+    cmd is .KeyboardMacroStartRecording
+        || cmd is .KeyboardMacroFinishRecording
+        || cmd is .KeyboardMacroReplay
+}
+
 // ---------------------------------------------------------------------------
 // State helpers (kept here so `apply` is a single command table)
 // ---------------------------------------------------------------------------
@@ -841,6 +868,120 @@ priv fn open_agent_lister(mut s: fiveed.app.state.State) -> tui.Action {
         }
     }
     open_lister(mut s, fiveed.app.listers.ListerKind.Agents, move items)
+}
+
+/// `snippet_lister`: open a lister of the shell's snippet table (`s.snippets`).
+priv fn open_snippet_lister(mut s: fiveed.app.state.State) -> tui.Action {
+    let items = Vec.new<fiveed.app.listers.ListerItem>()
+    let n = s.snippets.len()
+    for i in 0..n {
+        match s.snippets.get_view(i) {
+            .Some(snip) => items.push(fiveed.app.listers.ListerItem {
+                label: fiveed.app.state.safe_text(snip.name.clone()),
+                detail: fiveed.app.state.safe_text(std.text.replace(snip.text.clone(), "\n", " ")),
+                target: i,
+            }),
+            .None => (),
+        }
+    }
+    open_lister(mut s, fiveed.app.listers.ListerKind.Snippets, move items)
+}
+
+priv fn indent_unit(config: fiveed.config.parse.Config) -> Vec<u8> {
+    let out = Vec.new<u8>()
+    if config.flag("indent_with_tabs", false) {
+        out.push(9u8)
+    } else {
+        let width = match config.number("indent_width") {
+            .Some(n) => if n < 1u32 { 1u32 } else if n > 64u32 { 64u32 } else { n },
+            .None => 4u32,
+        }
+        let k = 0u32
+        while k < width {
+            out.push(32u8)
+            k += 1u32
+        }
+    }
+    out
+}
+
+/// Expand snippet `index` at the active pane's cursor. The line's leading
+/// whitespace is re-emitted after every newline, plus one indent unit per
+/// open brace, and the view lands on the snippet's cursor and mark offsets
+/// (reference: `completion.rs::expand`). Pure: one `Buffer.edit`.
+pub fn expand_snippet(mut s: fiveed.app.state.State, index: u64) -> bool {
+    if index >= s.snippets.len() {
+        return false
+    }
+    let snip = match s.snippets.get_view(index) {
+        .Some(v) => v.clone(),
+        .None => return false,
+    }
+    let i = active_ix(s)
+    let pos = s.panels[i].view.cursor
+    let row = s.panels[i].doc.buffer.row(pos)
+    let line = s.panels[i].doc.buffer.line(row)
+    let lead = line.0
+    let scanning = true
+    while scanning && lead < pos && lead < line.1 {
+        match s.panels[i].doc.buffer.byte(lead) {
+            .Some(b) => {
+                if b == 32u8 || b == 9u8 {
+                    lead = lead + 1u64
+                } else {
+                    scanning = false
+                }
+            }
+            .None => scanning = false,
+        }
+    }
+    let base = Vec.new<u8>()
+    match s.panels[i].doc.buffer.view_of(line.0, lead) {
+        .Some(bytes) => base.push_bytes(bytes),
+        .None => (),
+    }
+    let unit = indent_unit(s.config)
+    let text = snip.text.clone()
+    let tlen = text.len()
+    let bytes = Vec.new<u8>()
+    let offsets = Vec.new<u64>()
+    let depth = 0u64
+    let k = 0u64
+    while k < tlen {
+        let c = text.byte(k)
+        if c == 125u8 && depth > 0u64 {
+            depth = depth - 1u64
+        }
+        if k > 0u64 && text.byte(k - 1u64) == 10u8 {
+            bytes.push_bytes(base.view_of())
+            let d = 0u64
+            while d < depth {
+                bytes.push_bytes(unit.view_of())
+                d = d + 1u64
+            }
+        }
+        offsets.push(bytes.len())
+        if c == 10u8 {
+            bytes.push_byte(10u8)
+        } else {
+            bytes.push_byte(c)
+        }
+        if c == 123u8 {
+            depth = depth + 1u64
+        }
+        k = k + 1u64
+    }
+    offsets.push(bytes.len())
+    let ci = if snip.cursor < tlen { snip.cursor } else { tlen }
+    let mi = if snip.mark < tlen { snip.mark } else { tlen }
+    let cursor_off = offsets[ci]
+    let mark_off = offsets[mi]
+    if !edit_active(mut s, pos, pos, move bytes) {
+        return false
+    }
+    s.panels[i].view.cursor = pos + cursor_off
+    s.panels[i].view.mark = Option.Some(pos + mark_off)
+    true
 }
 
 priv fn open_git_panel(mut s: fiveed.app.state.State) -> tui.Action {
@@ -1308,15 +1449,61 @@ pub fn apply(mut s: fiveed.app.state.State, cmd: fiveed.config.commands.Command)
         .AgentScrollPageUp => agent_scroll(mut s, false),
         .AgentScrollPageDown => agent_scroll(mut s, true),
 
-        // --- deferred: keyboard macros (m6-app.md §1, §11) -------------------
-        .KeyboardMacroStartRecording
-        | .KeyboardMacroFinishRecording
-        | .KeyboardMacroReplay => tui.Action.None,
+        // --- keyboard macros (`*keyboard*`, docs/using.md) --------------------
+        .KeyboardMacroStartRecording => {
+            if s.macro_recording {
+                tui.Action.None
+            } else {
+                s.macro_recording = true
+                s.keyboard.clear()
+                fiveed.app.state.State.note(mut s, "Recording macro")
+                tui.Action.Redraw
+            }
+        }
+        .KeyboardMacroFinishRecording => {
+            if !s.macro_recording {
+                tui.Action.None
+            } else {
+                s.macro_recording = false
+                let n = s.keyboard.len()
+                fiveed.app.state.State.note(mut s, "Recorded ${n} events")
+                tui.Action.Redraw
+            }
+        }
+        .KeyboardMacroReplay => {
+            if s.macro_recording || s.keyboard.len() == 0u64 {
+                tui.Action.None
+            } else {
+                let names = Vec.new<str>()
+                for line in s.keyboard {
+                    names.push(line.clone())
+                }
+                let n = names.len()
+                let ran = false
+                for i in 0..n {
+                    if s.quit {
+                        break
+                    }
+                    match command_by_name(names[i].clone()) {
+                        .Some(cmd) => {
+                            if !is_macro_command(cmd) {
+                                let _ = apply(mut s, cmd)
+                                ran = true
+                            }
+                        }
+                        .None => (),
+                    }
+                }
+                if ran { tui.Action.Redraw } else { tui.Action.None }
+            }
+        }
 
-        // --- deferred: snippets / word completion (m6-app.md §1, §11) --------
-        .SnippetLister | .WordComplete => tui.Action.None,
+        // --- snippets (docs/using.md, docs/config.md) ------------------------
+        .SnippetLister => open_snippet_lister(mut s),
+        // Word completion is owned by the code stream; no completion state yet.
+        .WordComplete => tui.Action.None,
 
-        // --- deferred: project load/commands/reprint (M6.5; m6-app.md §11) ---
+        // --- project load/commands (M6.5; m6-app.md §11) ---------------------
         .LoadProject
         | .ProjectCommandF1
         | .ProjectCommandF2
@@ -1335,28 +1522,79 @@ pub fn apply(mut s: fiveed.app.state.State, cmd: fiveed.config.commands.Command)
         | .ProjectCommandF15
         | .ProjectCommandF16
         | .ProjectFkeyCommand
-        | .ProjectGoToRootDirectory
-        | .ProjectReprint => tui.Action.None,
+        | .ProjectGoToRootDirectory => tui.Action.None,
+        // `project_reprint` rewrites the project file through `Project.reprint`
+        // and `Document.save`, which need `std.sys.Fs`/`Arena`; `apply` is pure,
+        // so it queues the work for `handle_msg` to submit as a job.
+        .ProjectReprint => {
+            if s.project is .None {
+                fiveed.app.state.State.note(mut s, "Load a project first")
+                tui.Action.None
+            } else {
+                s.pending.push(fiveed.app.state.Msg.ProjectReprint)
+                tui.Action.Redraw
+            }
+        }
 
-        // --- deferred: shell execution (M6.5; repeat explicitly deferred) ----
-        .ExecuteAnyCli | .ExecutePreviousCli | .GoToUserDirectory => tui.Action.None,
+        // --- shell execution (docs/using.md) ---------------------------------
+        .ExecuteAnyCli => {
+            open_prompt(mut s, fiveed.app.prompt.PromptKind.ExecuteCli, "Output buffer")
+        }
+        .ExecutePreviousCli => {
+            match s.last_cli {
+                .Some(_) => {
+                    s.pending.push(fiveed.app.state.Msg.ExecutePreviousCli)
+                    tui.Action.Redraw
+                }
+                .None => {
+                    fiveed.app.state.State.note(mut s, "No previous CLI command")
+                    tui.Action.None
+                }
+            }
+        }
+        .GoToUserDirectory => tui.Action.None,
 
         // --- deferred: git panel actions live in git_panel.handle_key (M6.3) -
         // (no command variants here; history rewrites are deferred in §11)
+
+        // --- interface toggles: flip the stored `State.theme` field ----------
+        // The terminal renderer hook lives in editor.blood / draw.blood; these
+        // arms keep the state in step so the toggle commands are real.
+        .ToggleHighlightEnclosingScopes => {
+            s.theme.use_scope_highlight = !s.theme.use_scope_highlight
+            tui.Action.Redraw
+        }
+        .ToggleHighlightLineAtCursor => {
+            s.theme.highlight_line_at_cursor = !s.theme.highlight_line_at_cursor
+            tui.Action.Redraw
+        }
+        .ToggleLineNumbers => {
+            s.theme.show_line_number_margins = !s.theme.show_line_number_margins
+            tui.Action.Redraw
+        }
+        .ToggleLineWrap => {
+            s.theme.enable_output_wrapping = !s.theme.enable_output_wrapping
+            tui.Action.Redraw
+        }
+        .ToggleParenMatchingHelper => {
+            s.theme.use_paren_helper = !s.theme.use_paren_helper
+            tui.Action.Redraw
+        }
+        .ToggleShowWhitespace => {
+            s.theme.show_whitespace = !s.theme.show_whitespace
+            tui.Action.Redraw
+        }
+        .ToggleVirtualWhitespace => {
+            s.theme.enable_virtual_whitespace = !s.theme.enable_virtual_whitespace
+            tui.Action.Redraw
+        }
 
         // --- deferred: display/theme/font keys (m6-app.md §11) --------------
         .AllowMouse
         | .DefaultFileExternallyModified
         | .DefaultStartup
         | .DefaultTryExit
-        | .DefaultViewInputHandler
-        | .ToggleHighlightEnclosingScopes
-        | .ToggleHighlightLineAtCursor
-        | .ToggleLineNumbers
-        | .ToggleLineWrap
-        | .ToggleParenMatchingHelper
-        | .ToggleShowWhitespace
-        | .ToggleVirtualWhitespace => tui.Action.None,
+        | .DefaultViewInputHandler => tui.Action.None,
 
         // --- deferred: clipboard / multi-paste / agent clipboard (M6.4) ------
         .AgentCopyScreen | .AgentPaste | .ClearClipboard | .Copy | .Paste
@@ -1448,13 +1686,23 @@ pub fn apply(mut s: fiveed.app.state.State, cmd: fiveed.config.commands.Command)
 }
 
 /// Top-level key handler for events that no widget consumed.
+///
+/// While a keyboard macro is recording, each key that resolves to a command
+/// (other than the macro commands themselves) appends that command's config
+/// name to `s.keyboard` (`*keyboard*`), one command per line; replay feeds
+/// those names back through `apply`.
 pub fn on_key(mut s: fiveed.app.state.State, ev: terminal.Event) -> tui.Action {
     match key_name_for(s, ev) {
         .Some(pair) => {
             let name = pair.0
             let mods = pair.1
             match route(s, name, mods) {
-                .Some(cmd) => apply(mut s, cmd),
+                .Some(cmd) => {
+                    if s.macro_recording && !is_macro_command(cmd) {
+                        s.keyboard.push(name_of(cmd))
+                    }
+                    apply(mut s, cmd)
+                }
                 .None => tui.Action.None,
             }
         }

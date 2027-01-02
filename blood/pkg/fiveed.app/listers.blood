@@ -13,6 +13,7 @@ pub enum ListerKind {
     ProjectCommands,
     Agents,
     Files,
+    Snippets,
 }
 
 /// One lister row. `target` is the row's payload (a command index, buffer id or
@@ -263,6 +264,7 @@ pub fn ListerState.title(s: ListerState) -> str {
         .ProjectCommands => "Project commands".clone(),
         .Agents => "Agents".clone(),
         .Files => "Files".clone(),
+        .Snippets => "Snippets".clone(),
     }
 }
 

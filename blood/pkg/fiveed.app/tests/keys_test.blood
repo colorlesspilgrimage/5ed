@@ -108,6 +108,21 @@ priv fn active_len(s: fiveed.app.state.State) -> u64 {
     fiveed.core.buffer.Buffer.len(s.panels[0].doc.buffer)
 }
 
+/// The active pane's text as a string.
+priv fn buffer_text(s: fiveed.app.state.State) -> str {
+    let buf = s.panels[0].doc.buffer
+    let len = fiveed.core.buffer.Buffer.len(buf)
+    let out = std.bytes.Bytes.new()
+    fiveed.core.buffer.Buffer.slice_into(buf, 0u64, len, mut out)
+    std.bytes.Bytes.into_str_lossy(move out)
+}
+
+/// A minimal valid `project.5ed` body for load/reprint tests.
+const MIN_PROJECT: str = r#"version(2);
+project_name="demo";
+load_paths={.linux={{.path=".",.recursive=false,.relative=true}}};
+"#
+
 // ---------------------------------------------------------------------------
 // key_name
 // ---------------------------------------------------------------------------
@@ -418,14 +433,12 @@ test "keys: every COMMANDS entry has an apply arm" {
 
 test "keys: deferred commands are explicit no-ops" {
     let cmds = [
-        fiveed.config.commands.Command.KeyboardMacroStartRecording,
-        fiveed.config.commands.Command.KeyboardMacroFinishRecording,
-        fiveed.config.commands.Command.KeyboardMacroReplay,
-        fiveed.config.commands.Command.SnippetLister,
-        fiveed.config.commands.Command.ProjectReprint,
-        fiveed.config.commands.Command.ToggleLineNumbers,
         fiveed.config.commands.Command.Copy,
         fiveed.config.commands.Command.WriteBlock,
+        fiveed.config.commands.Command.AllowMouse,
+        fiveed.config.commands.Command.WordComplete,
+        fiveed.config.commands.Command.LoadProject,
+        fiveed.config.commands.Command.GoToUserDirectory,
     ]
     for cmd in cmds {
         let state = keys_empty_state()?
@@ -822,5 +835,265 @@ test "keys: on_key routes through the focused map" {
         assert act6 is .Redraw
         assert back.active != a0
         check_invariants(back)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// keyboard macros (`*keyboard*`, docs/using.md)
+// ---------------------------------------------------------------------------
+
+test "keys: keyboard macro records command lines and replays them" {
+    provide { std.sys.SystemFs } {
+        let state = fiveed.app.state.State.new(shipped_config()?)
+        let start = fiveed.app.keys.on_key(mut state, press(117u32, terminal.MOD_CTRL)) // Ctrl+U
+        assert start is .Redraw
+        assert state.macro_recording
+        assert state.message == "Recording macro"
+        // Starting again while recording does nothing (docs/keys.md).
+        let again = fiveed.app.keys.on_key(mut state, press(117u32, terminal.MOD_CTRL))
+        assert again is .None
+        assert state.keyboard.len() == 0u64
+
+        let _ = fiveed.app.keys.on_key(mut state, press(110u32, terminal.MOD_CTRL)) // Ctrl+N
+        let _ = fiveed.app.keys.on_key(mut state, press(44u32, terminal.MOD_CTRL)) // Ctrl+Comma
+        assert state.keyboard.len() == 2u64
+        assert state.keyboard[0u64] == "interactive_new"
+        assert state.keyboard[1u64] == "change_active_panel"
+
+        let stop = fiveed.app.keys.on_key(
+            mut state,
+            press(117u32, terminal.MOD_CTRL | terminal.MOD_SHIFT),
+        )
+        assert stop is .Redraw
+        assert !state.macro_recording
+        assert state.message == "Recorded 2 events"
+        assert state.keyboard.len() == 2u64
+
+        let panels_before = state.panels.len()
+        let replay = fiveed.app.keys.on_key(mut state, press(117u32, terminal.MOD_ALT)) // Alt+U
+        assert replay is .Redraw
+        assert state.panels.len() == panels_before + 1u64
+        // Replaying did not record itself.
+        assert state.keyboard.len() == 2u64
+        check_invariants(state)
+
+        // Stopping when not recording and replaying nothing are no-ops.
+        let stop2 = fiveed.app.keys.on_key(
+            mut state,
+            press(117u32, terminal.MOD_CTRL | terminal.MOD_SHIFT),
+        )
+        assert stop2 is .None
+        let empty = keys_empty_state()?
+        let none = fiveed.app.keys.apply(
+            mut empty,
+            fiveed.config.commands.Command.KeyboardMacroReplay,
+        )
+        assert none is .None
+        // The command table maps names both ways.
+        assert fiveed.app.keys.name_of(fiveed.config.commands.Command.Save) == "save"
+        match fiveed.app.keys.command_by_name("project_reprint") {
+            .Some(cmd) => assert cmd == fiveed.config.commands.Command.ProjectReprint,
+            .None => assert false,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// snippets (`snippet_lister`, docs/using.md)
+// ---------------------------------------------------------------------------
+
+test "keys: snippet lister opens the snippet table and expands a snippet" {
+    let state = keys_empty_state()?
+    let act = fiveed.app.keys.apply(mut state, fiveed.config.commands.Command.SnippetLister)
+    assert act is .Redraw
+    assert state.focus is .Lister
+    assert state.listers.open
+    assert state.listers.kind is .Snippets
+    assert state.listers.items.len() == 19u64
+    assert state.listers.items[0u64].label == "if"
+    assert state.listers.items[0u64].target == 0u64
+    // A newline in the snippet text is flattened in the detail column.
+    assert !state.listers.items[0u64].detail.contains("\n")
+
+    // Expand "if" after four spaces: the leading indent is re-emitted plus one
+    // indent unit for the open brace, and the view lands on cursor/mark.
+    let expanded = keys_empty_state()?
+    let _ = set_text(mut expanded, "    ")
+    expanded.panels[0].view.cursor = 4u64
+    assert fiveed.app.keys.expand_snippet(mut expanded, 0u64)
+    assert buffer_text(expanded) == "    if (){\n        \n    }\n"
+    assert expanded.panels[0].view.cursor == 8u64
+    match expanded.panels[0].view.mark {
+        .Some(m) => assert m == 19u64,
+        .None => assert false,
+    }
+    check_invariants(expanded)
+
+    // An out-of-range index changes nothing.
+    let none = keys_empty_state()?
+    assert !fiveed.app.keys.expand_snippet(mut none, 99u64)
+    assert buffer_text(none) == ""
+}
+
+test "keys: a config snippets list replaces the built-in table" {
+    let cfg = fiveed.config.parse.Config.parse(
+        "snippets={.greet={.text=\"hello\\n\",.cursor=5}};",
+    )?
+    let state = fiveed.app.state.State.new(cfg)
+    assert state.snippets.len() == 1u64
+    assert state.snippets[0u64].name == "greet"
+    assert state.snippets[0u64].cursor == 5u64
+    assert state.snippets[0u64].mark == 6u64
+    let _ = fiveed.app.keys.expand_snippet(mut state, 0u64)
+    assert buffer_text(state) == "hello\n"
+    assert state.panels[0].view.cursor == 5u64
+}
+
+// ---------------------------------------------------------------------------
+// theme/font keys and interface toggles
+// ---------------------------------------------------------------------------
+
+test "keys: theme and font config keys are parsed and stored" {
+    let cfg = fiveed.config.parse.Config.parse(
+        "cursor_roundness=10;mark_thickness=3;lister_roundness=20;default_font_name=\"FiraCode.ttf\";default_font_size=16;default_font_hinting=true;ui_font_name=\"Inter.ttf\";ui_font_size=14;default_font_aa_mode=\"1bit\";default_theme_name=\"navy\";animation_idle_timeout=0;use_file_bars=false;hide_file_bar_in_ui=false;enable_virtual_whitespace=false;virtual_whitespace_regular_indent=2;enable_undo_fade_out=false;use_paren_helper=false;use_comment_keyword=false;show_line_number_margins=false;enable_output_wrapping=true;highlight_line_at_cursor=true;use_error_highlight=false;use_jump_highlight=false;use_scope_highlight=false;",
+    )?
+    let s = fiveed.app.state.State.new(cfg)
+    assert s.theme.cursor_roundness == 10u32
+    assert s.theme.mark_thickness == 3u32
+    assert s.theme.lister_roundness == 20u32
+    assert s.theme.font_name == "FiraCode.ttf"
+    assert s.theme.font_size == 16u32
+    assert s.theme.font_hinting
+    assert s.theme.ui_font_name == "Inter.ttf"
+    assert s.theme.ui_font_size == 14u32
+    assert s.theme.font_aa_mode == "1bit"
+    assert s.theme.theme_name == "navy"
+    assert s.theme.animation_idle_timeout == 0u32
+    assert !s.theme.use_file_bars
+    assert !s.theme.hide_file_bar_in_ui
+    assert !s.theme.enable_virtual_whitespace
+    assert s.theme.virtual_whitespace_regular_indent == 2u32
+    assert !s.theme.enable_undo_fade_out
+    assert !s.theme.use_paren_helper
+    assert !s.theme.use_comment_keywords
+    assert !s.theme.show_line_number_margins
+    assert s.theme.enable_output_wrapping
+    assert s.theme.highlight_line_at_cursor
+    assert !s.theme.use_error_highlight
+    assert !s.theme.use_jump_highlight
+    assert !s.theme.use_scope_highlight
+
+    // Roundness clamps to 0..50 per docs/config.md.
+    let clamped = fiveed.config.parse.Config.parse(
+        "cursor_roundness=99;lister_roundness=80;",
+    )?
+    let c = fiveed.app.state.State.new(clamped)
+    assert c.theme.cursor_roundness == 50u32
+    assert c.theme.lister_roundness == 50u32
+
+    // Defaults from docs/config.md.
+    let d = keys_empty_state()?
+    assert d.theme.cursor_roundness == 45u32
+    assert d.theme.mark_thickness == 2u32
+    assert d.theme.lister_roundness == 12u32
+    assert d.theme.font_name == "adwaita-mono.ttf"
+    assert d.theme.font_size == 13u32
+    assert d.theme.ui_font_name == "Inter-SemiBold.ttf"
+    assert d.theme.ui_font_size == 12u32
+    assert d.theme.font_aa_mode == "8bit"
+    assert d.theme.theme_name == "command-deck"
+    assert d.theme.use_file_bars
+    assert d.theme.hide_file_bar_in_ui
+    assert d.theme.enable_virtual_whitespace
+    assert d.theme.virtual_whitespace_regular_indent == 4u32
+    assert d.theme.enable_undo_fade_out
+    assert d.theme.use_paren_helper
+    assert d.theme.use_comment_keywords
+    assert d.theme.show_line_number_margins
+    assert !d.theme.enable_output_wrapping
+    assert !d.theme.highlight_line_at_cursor
+
+    // The toggle commands flip the stored State fields.
+    let t = keys_empty_state()?
+    let _ = fiveed.app.keys.apply(mut t, fiveed.config.commands.Command.ToggleVirtualWhitespace)
+    assert !t.theme.enable_virtual_whitespace
+    let _ = fiveed.app.keys.apply(mut t, fiveed.config.commands.Command.ToggleParenMatchingHelper)
+    assert !t.theme.use_paren_helper
+    let _ = fiveed.app.keys.apply(mut t, fiveed.config.commands.Command.ToggleLineNumbers)
+    assert !t.theme.show_line_number_margins
+    let _ = fiveed.app.keys.apply(mut t, fiveed.config.commands.Command.ToggleHighlightLineAtCursor)
+    assert t.theme.highlight_line_at_cursor
+    let _ = fiveed.app.keys.apply(mut t, fiveed.config.commands.Command.ToggleHighlightEnclosingScopes)
+    assert !t.theme.use_scope_highlight
+    let _ = fiveed.app.keys.apply(mut t, fiveed.config.commands.Command.ToggleShowWhitespace)
+    assert t.theme.show_whitespace
+    let _ = fiveed.app.keys.apply(mut t, fiveed.config.commands.Command.ToggleLineWrap)
+    assert t.theme.enable_output_wrapping
+    check_invariants(t)
+}
+
+// ---------------------------------------------------------------------------
+// execute_any_cli / execute_previous_cli
+// ---------------------------------------------------------------------------
+
+test "keys: execute_any_cli opens the two-input prompt and previous cli queues" {
+    let state = keys_empty_state()?
+    let act = fiveed.app.keys.apply(mut state, fiveed.config.commands.Command.ExecuteAnyCli)
+    assert act is .Redraw
+    assert state.focus is .Prompt
+    assert state.prompt.open
+    assert state.prompt.kind is .ExecuteCli
+    assert state.prompt.title == "Output buffer"
+    assert fiveed.app.prompt.needs_second(state.prompt.kind)
+
+    let prev = fiveed.app.keys.apply(mut state, fiveed.config.commands.Command.ExecutePreviousCli)
+    assert prev is .None
+    assert state.message == "No previous CLI command"
+    assert state.pending.len() == 0u64
+
+    state.last_cli = Option.Some(fiveed.app.state.CliSpec {
+        out: "*dump*".clone(),
+        command: "ls".clone(),
+    })
+    let prev2 = fiveed.app.keys.apply(mut state, fiveed.config.commands.Command.ExecutePreviousCli)
+    assert prev2 is .Redraw
+    assert state.pending.len() == 1u64
+    match state.pending[0u64] {
+        .ExecutePreviousCli => (),
+        _ => assert false,
+    }
+    check_invariants(state)
+}
+
+// ---------------------------------------------------------------------------
+// project_reprint
+// ---------------------------------------------------------------------------
+
+test "keys: project_reprint needs a project and queues when loaded" {
+    let none = keys_empty_state()?
+    let act = fiveed.app.keys.apply(mut none, fiveed.config.commands.Command.ProjectReprint)
+    assert act is .None
+    assert none.message == "Load a project first"
+    assert none.pending.len() == 0u64
+
+    provide { std.sys.Host, std.mem.Arena, fiveed.project.project.TrustSys } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("fiveed-reprint")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root: str = std.r#test.TempDir.path(td)
+        let path: str = std.r#test.TempDir.join(td, "project.5ed")?
+        std.sys.Fs.write(path, std.bytes.of_str(MIN_PROJECT))?
+        let settings: fiveed.config.parse.Config = fiveed.config.parse.Config.parse("")?
+        let project = fiveed.project.project.Project.load(root, settings)?
+        let s = fiveed.app.state.State.new(settings)
+        s.root = root.clone()
+        s.project = Option.Some(project)
+        let queued = fiveed.app.keys.apply(mut s, fiveed.config.commands.Command.ProjectReprint)
+        assert queued is .Redraw
+        assert s.pending.len() == 1u64
+        match s.pending[0u64] {
+            .ProjectReprint => (),
+            _ => assert false,
+        }
+        check_invariants(s)
     }
 }

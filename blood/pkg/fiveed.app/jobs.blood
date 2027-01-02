@@ -14,6 +14,11 @@ pub enum JobRequest {
     Build { slot: u64, root: str },
     Search { slot: u64, query: str, docs: Vec<(u64, str, Vec<u8>)> },
     Syntax { slot: u64, doc: u64, key: u64, revision: u64, text: Vec<u8> },
+    /// `execute_any_cli` / `execute_previous_cli`: run `script` under
+    /// `/bin/sh -c` in `root` and stream its output to buffer `out`.
+    Shell { slot: u64, root: str, script: str, out: str },
+    /// `project_reprint`: rewrite the loaded `project.5ed` canonically.
+    Reprint { slot: u64, project: fiveed.project.project.Project },
 }
 
 /// One result drained on `Msg.JobReady(slot)`.
@@ -25,6 +30,10 @@ pub enum JobOutcome {
     Search { items: Vec<fiveed.app.listers.ListerItem> },
     Syntax { doc: u64, index: fiveed.syntax.index.Index },
     Disk { reads: Vec<(u64, fiveed.core.file.DiskRead)> },
+    /// `project_reprint` finished: `ok` false carries the refusal or write
+    /// failure in `message` (goes to `*messages*`); `ok` true carries the new
+    /// canonical text for `Project.rewritten`.
+    ProjectReprint { path: str, text: str, message: str, ok: bool },
 }
 
 /// A result tagged with the slot that asked for it (`0` for the disk check).
@@ -198,7 +207,77 @@ fn handle_request(
             let outcome = JobOutcome.Syntax { doc, index: fiveed.syntax.index.Index.parse(text) }
             emit(res, inbox, waker, JobReply { slot, outcome })
         }
+        .Shell { slot, root, script, out } => {
+            let spec = fiveed.project.jobs.Build.shell(root, script, out)
+            run_build(slot, spec, res, inbox, waker)
+        }
+        .Reprint { slot, project } => {
+            let outcome = reprint_project(slot, project)
+            emit(res, inbox, waker, JobReply { slot, outcome })
+        }
     }
+}
+
+/// Run one `project_reprint`: canonical text from `Project.reprint`, then an
+/// atomic rewrite of the project file through `Document` (temp + rename,
+/// following an owned link). Refusals (untrusted, changed) and write failures
+/// come back in the outcome's `message`.
+pub fn reprint_project(
+    slot: u64,
+    project: fiveed.project.project.Project,
+) -> JobOutcome needs {
+    std.sys.Fs, std.mem.Arena, fiveed.project.project.TrustSys,
+} {
+    let _ = slot
+    let path = fiveed.project.project.Project.path(project.clone())
+    match (try fiveed.project.project.Project.reprint(project)) {
+        .Err(error) => JobOutcome.ProjectReprint {
+            path,
+            text: "".clone(),
+            message: fiveed.project.project.ProjectError.message(error),
+            ok: false,
+        },
+        .Ok(text) => match (try write_project_text(path.clone(), text.clone())) {
+            .Ok(_) => JobOutcome.ProjectReprint {
+                path,
+                text,
+                message: "".clone(),
+                ok: true,
+            },
+            .Err(_) => JobOutcome.ProjectReprint {
+                path: path.clone(),
+                text: "".clone(),
+                message: "Cannot write ${path}".clone(),
+                ok: false,
+            },
+        },
+    }
+}
+
+priv fn write_project_text(
+    path: str,
+    text: str,
+) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let doc = fiveed.core.file.Document.open(0u64, path)?
+    let len = fiveed.core.buffer.Buffer.len(doc.buffer)
+    let views = Vec.new<fiveed.core.buffer.View>()
+    views.push(fiveed.core.buffer.View.new(0u64))
+    let data = std.bytes.of_str(text)
+    let edited: bool = try {
+        doc.buffer.edit(
+            [fiveed.core.buffer.Edit { lo: 0u64, hi: len, text: data }],
+            mut views.view_of_mut(),
+        )?
+        true
+    } catch {
+        fiveed.core.buffer.EditError.Overlapping => false,
+        fiveed.core.buffer.EditError.OutOfRange => false,
+    }
+    if !edited {
+        return false
+    }
+    doc.save()?
+    true
 }
 
 /// Read a git snapshot off the UI thread.
@@ -571,6 +650,23 @@ pub fn apply_reply(
             }
             true
         }
+        .ProjectReprint { path, text, message, ok } => {
+            if ok {
+                match s.project {
+                    .Some(p) => {
+                        let updated = p.clone()
+                        fiveed.project.project.Project.rewritten(mut updated, text.clone())
+                        s.project = Option.Some(updated)
+                    }
+                    .None => (),
+                }
+                fiveed.app.state.State.note(mut s, "Reprinted ${path}")
+            } else {
+                fiveed.app.state.State.note(mut s, message)
+            }
+            let _ = finish_slot(mut s, slot)
+            true
+        }
     }
 }
 
@@ -714,6 +810,61 @@ pub fn submit_syntax(
         .Ok(_) => Option.Some(slot),
         .Err(_) => {
             let _ = finish_slot(mut s, slot)
+            Option.None
+        }
+    }
+}
+
+/// Submit an `execute_any_cli` shell command: its output streams into the
+/// build panel under the requested buffer name (`docs/using.md`).
+pub fn submit_cli(
+    mut s: fiveed.app.state.State,
+    mut jobs: Jobs,
+    out: str,
+    command: str,
+) -> Option<u64> {
+    let slot = start_slot(mut s, fiveed.app.state.JobKind.Shell, "shell")
+    fiveed.app.build_panel.BuildPanelState.start(mut s.build, out)
+    s.overlay = Option.Some(fiveed.app.state.Panel.Build)
+    s.focus = fiveed.app.state.Focus.Build
+    let root = s.root.clone()
+    let sent = std.sync.Sink.try_send(jobs.request_sink, JobRequest.Shell {
+        slot,
+        root,
+        script: command.clone(),
+        out: out.clone(),
+    })
+    match sent {
+        .Ok(_) => Option.Some(slot),
+        .Err(_) => {
+            s.build.status = fiveed.app.build_panel.BuildStatus.Failed
+            let _ = finish_slot(mut s, slot)
+            fiveed.app.state.State.note(mut s, "Shell job queue closed")
+            Option.None
+        }
+    }
+}
+
+/// Submit a `project_reprint` job for the loaded project. Without a loaded
+/// project the message line says so and nothing is queued.
+pub fn submit_reprint(
+    mut s: fiveed.app.state.State,
+    mut jobs: Jobs,
+) -> Option<u64> {
+    let project = match s.project {
+        .Some(p) => p.clone(),
+        .None => {
+            fiveed.app.state.State.note(mut s, "Load a project first")
+            return Option.None
+        }
+    }
+    let slot = start_slot(mut s, fiveed.app.state.JobKind.ProjectPrint, "project reprint")
+    let sent = std.sync.Sink.try_send(jobs.request_sink, JobRequest.Reprint { slot, project })
+    match sent {
+        .Ok(_) => Option.Some(slot),
+        .Err(_) => {
+            let _ = finish_slot(mut s, slot)
+            fiveed.app.state.State.note(mut s, "Reprint job queue closed")
             Option.None
         }
     }
