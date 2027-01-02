@@ -129,3 +129,13 @@ test "gl: left band masks left of the edge" {
         c.close()
     }
 }
+
+test "gl: open rejects zero and absurd sizes without touching EGL" {
+    provide { GlSys, std.os.Libc, std.mem.Arena, std.Unsafe } {
+        assert Context.open(0u32, 32u32) is .None
+        assert Context.open(64u32, 0u32) is .None
+        assert Context.open(MAX_DIM + 1u32, 32u32) is .None
+        assert Context.open(64u32, MAX_DIM + 1u32) is .None
+        assert Context.open(4_000_000_000u32, 32u32) is .None
+    }
+}
