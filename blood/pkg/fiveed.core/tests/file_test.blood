@@ -83,6 +83,38 @@ test "save_new rename and delete move the document path" {
     }
 }
 
+test "rename and save_new refuse an existing target with Exists" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write("/a", b"abc")?
+        let d = Document.open(1, "/a")?
+        std.sys.Fs.write("/taken", b"keep")?
+        let ino = std.sys.Fs.stat("/taken")?.inode
+        let rename_exists: bool = try {
+            let _ = d.rename("/taken")?
+            false
+        } catch {
+            e => e.kind == std.sys.IoKind.Exists
+        }
+        assert rename_exists
+        assert same_bytes(std.sys.Fs.read("/taken")?, b"keep")
+        assert std.sys.Fs.stat("/taken")?.inode == ino
+        assert same_bytes(std.sys.Fs.read("/a")?, b"abc")
+        assert Document.path(d) is .Some(_)
+        let n = Document.scratch(2)
+        let save_exists: bool = try {
+            n.save_new("/taken")?
+            false
+        } catch {
+            e => e.kind == std.sys.IoKind.Exists
+        }
+        assert save_exists
+        assert same_bytes(std.sys.Fs.read("/taken")?, b"keep")
+        assert std.sys.Fs.stat("/taken")?.inode == ino
+        assert Document.path(n).is_none()
+        assert leftovers("/")?.len() == 0
+    }
+}
+
 test "open of a missing path starts empty" {
     provide { std.sys.MemFs } {
         let d = Document.open(1, "/missing")?
