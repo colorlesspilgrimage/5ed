@@ -175,6 +175,45 @@ test "motion: observe wipes a new pane, a buffer switch, and curtains overlays" 
     assert fiveed.app.motion.Motion.step(m, "lister", t3 + 1_000_000u64) == 0u64
 }
 
+test "motion: the glow fades in, holds and fades out" {
+    let m = fiveed.app.motion.Motion.new()
+    fiveed.app.motion.Motion.start(mut m, fiveed.app.motion.Kind.Wipe, "pane:1", 1_000u64)
+    let d = fiveed.app.motion.WIPE_NS
+    // Dark at the first instant and after the reveal; unknown targets and a
+    // stopped clock never light anything.
+    assert fiveed.app.motion.Motion.level(m, "pane:1", 1_000u64) == 0u64
+    assert fiveed.app.motion.Motion.level(m, "pane:1", 1_000u64 + d) == 0u64
+    assert fiveed.app.motion.Motion.level(m, "pane:9", 1_000u64 + d / 2u64) == 0u64
+    assert fiveed.app.motion.Motion.level(m, "pane:1", 0u64) == 0u64
+    // Full through the middle, dimmer on the way in and on the way out.
+    assert fiveed.app.motion.Motion.level(m, "pane:1", 1_000u64 + d / 2u64) == 255u64
+    let early = fiveed.app.motion.Motion.level(m, "pane:1", 1_000u64 + d / 20u64)
+    let late = fiveed.app.motion.Motion.level(m, "pane:1", 1_000u64 + d * 95u64 / 100u64)
+    assert early > 0u64 && early < 255u64
+    assert late > 0u64 && late < 255u64
+    assert early > late
+}
+
+test "motion: the edge drags a dimmer trail behind it" {
+    // The edge column is at the full glow; every cell behind it is dimmer and
+    // the trail dies to nothing at its far end.
+    assert fiveed.app.motion.trail_level(255u64, 0u64, 8u64) == 255u64
+    assert fiveed.app.motion.trail_level(255u64, 8u64, 8u64) == 0u64
+    assert fiveed.app.motion.trail_level(255u64, 4u64, 8u64) == 63u64
+    let prev = 255u64
+    let d = 1u64
+    while d < 8u64 {
+        let v = fiveed.app.motion.trail_level(255u64, d, 8u64)
+        assert v < prev
+        prev = v
+        d += 1u64
+    }
+    // An eighth of the span, clamped at both ends.
+    assert fiveed.app.motion.trail_span(80u64) == 10u64
+    assert fiveed.app.motion.trail_span(8u64) == 3u64
+    assert fiveed.app.motion.trail_span(4000u64) == 24u64
+}
+
 test "motion: a zero clock never animates a frame" {
     let st = mstate_with("HELLO MOTION")?
     let app = mrender(mut st, 40u16, 10u16)

@@ -2,6 +2,11 @@
 //! and a bloom when the app opens. Stepped, never eased, so every frame is one
 //! of a handful of discrete shapes, at a step per frame of the 120 fps loop.
 //!
+//! The glow edge fades: it ramps up over the first sixth of the reveal and
+//! decays over the last third, and a per-column trail of cells behind the edge
+//! dims quadratically to the background so a coarse frame cadence reads as a
+//! sweep instead of a jump from one step to the next.
+//!
 //! A reveal is a clock stamp plus a duration; `step` turns that into one of
 //! `STEPS` levels. Drawing code asks for the level and hides what has not been
 //! reached yet: panes by painting a mask over the columns right of the edge,
@@ -17,6 +22,15 @@ pub const WIPE_NS: u64 = 224_000_000u64
 pub const CURTAIN_NS: u64 = 128_000_000u64
 /// 24 steps of 16 ms: the opening bloom is the slowest of the three.
 pub const BLOOM_NS: u64 = 384_000_000u64
+
+/// Trail width behind a reveal edge, in cells: an eighth of the revealed
+/// extent, clamped so it stays a narrow band on both tiny and huge panes.
+pub const TRAIL_MIN: u64 = 3u64
+pub const TRAIL_MAX: u64 = 24u64
+/// Fade-in span of the glow, in 0..=255 of the reveal (the first sixth).
+pub const FADE_IN: u64 = 40u64
+/// Fade-out span of the glow (the last third).
+pub const FADE_OUT: u64 = 90u64
 
 pub enum Kind {
     Wipe,
@@ -115,6 +129,52 @@ pub fn Motion.active(m: Motion, now_ns: u64) -> bool {
     false
 }
 
+/// Glow intensity 0..=255 for `what` at `now_ns`: it ramps up over the first
+/// `FADE_IN` of the reveal, holds, and decays over the last `FADE_OUT`. Zero
+/// when there is no reveal, it has finished, or the clock is not running.
+pub fn Motion.level(m: Motion, what: str, now_ns: u64) -> u64 {
+    if now_ns == 0u64 {
+        return 0u64
+    }
+    for i in 0..m.reveals.len() {
+        let r = m.reveals[i]
+        if r.what == what {
+            let el: u64 = if now_ns > r.start_ns { now_ns - r.start_ns } else { 0u64 }
+            if el >= r.dur_ns {
+                return 0u64
+            }
+            let p: u64 = el * 255u64 / r.dur_ns
+            let up: u64 = p * 255u64 / FADE_IN
+            let down: u64 = (255u64 - p) * 255u64 / FADE_OUT
+            let lv: u64 = if up < down { up } else { down }
+            return if lv > 255u64 { 255u64 } else { lv }
+        }
+    }
+    0u64
+}
+
+/// Cells of trail behind an edge that sweeps an `extent`-cell span.
+pub fn trail_span(extent: u64) -> u64 {
+    let s: u64 = extent / 8u64
+    if s < TRAIL_MIN {
+        return TRAIL_MIN
+    }
+    if s > TRAIL_MAX {
+        return TRAIL_MAX
+    }
+    s
+}
+
+/// Glow of the cell `d` (0 is the edge column) behind an edge at `level` with
+/// a `span`-cell trail: quadratic falloff, so the tail dies like a comet's.
+pub fn trail_level(level: u64, d: u64, span: u64) -> u64 {
+    if span == 0u64 || d >= span {
+        return 0u64
+    }
+    let w: u64 = span - d
+    level * w * w / (span * span)
+}
+
 pub fn Motion.prune(mut m: Motion, now_ns: u64) {
     if now_ns == 0u64 {
         return
@@ -176,6 +236,13 @@ pub fn Motion.observe(mut m: Motion, move panels: Vec<u64>, move docs: Vec<u64>,
 }
 
 /// Solid block painted over cells that have not been revealed yet.
+/// Accent faded by `level` (0..=255): 255 is the full edge glow, 0 leaves
+/// the base colour so the trail dies into the background.
+priv fn glow_tint(accent: ui.tokens.PackedColor, base: ui.tokens.PackedColor, level: u64) -> ui.tokens.PackedColor {
+    let amt: u64 = 255u64 - 145u64 * level / 255u64
+    accent.tint(base, amt.to_u8())
+}
+
 priv fn mask<Msg>(
     mut v: tui.View<Msg>,
     key: str,
@@ -222,20 +289,33 @@ pub fn draw_pane_masks(mut s: fiveed.app.state.State, mut v: tui.View<fiveed.app
         return
     }
     let th = v.theme()
-    let edge = th.accent.foreground.tint(th.base, 110u8)
+    let accent = th.accent.foreground
     let x = 0u64
     for i in 0..n {
         let pw = cols / n + (if i < cols % n { 1u64 } else { 0u64 })
         let id = s.panels[i].id
-        let step = fiveed.app.motion.Motion.step(s.motion, "pane:${id}", now)
+        let what = "pane:${id}"
+        let step = fiveed.app.motion.Motion.step(s.motion, what, now)
         if step < STEPS {
             let vis = pw * step / STEPS
             if vis < pw {
                 mask(mut v, "wipe:${i}", x + vis, 0u64, pw - vis, body_h, th.base)
             }
             if vis > 0u64 && vis < pw {
-                mask(mut v, "wipe-edge:${i}", x + vis - 1u64, 0u64, 1u64, body_h, edge)
-                fiveed.app.gfx.Gfx.push_v(mut s.gfx, x + vis, body_h)
+                let lv = fiveed.app.motion.Motion.level(s.motion, what, now)
+                if lv > 0u64 {
+                    let span = fiveed.app.motion.trail_span(pw)
+                    // One bar per column behind the edge, dimming quadratically
+                    // away from it: the swept span reads as a gradient instead
+                    // of a jump from one step to the next.
+                    let d = 0u64
+                    while d < span && d < vis {
+                        let tl = fiveed.app.motion.trail_level(lv, d, span)
+                        mask(mut v, "wipe-trail:${i}:${d}", x + vis - 1u64 - d, 0u64, 1u64, body_h, glow_tint(accent, th.base, tl))
+                        d += 1u64
+                    }
+                    fiveed.app.gfx.Gfx.push_v(mut s.gfx, x + vis, body_h, lv)
+                }
             }
         }
         x += pw
@@ -258,30 +338,56 @@ pub fn draw_bloom_mask(mut s: fiveed.app.state.State, mut v: tui.View<fiveed.app
         return
     }
     let th = v.theme()
-    let edge = th.accent.foreground.tint(th.base, 110u8)
+    let accent = th.accent.foreground
     let half = cols / 2u64
     let r = half * step / STEPS
     let left_w = if half > r { half - r } else { 0u64 }
     let right_x = half + (cols % 2u64) + r
+    let lv = fiveed.app.motion.Motion.level(s.motion, "app", now)
+    if lv == 0u64 {
+        // Faded out at the end of the bloom: the masks still hide what has
+        // not been reached, but no edge or trail is lit.
+        if left_w > 0u64 {
+            mask(mut v, "bloom-left", 0u64, 0u64, left_w, rows, th.base)
+        }
+        if right_x < cols {
+            mask(mut v, "bloom-right", right_x, 0u64, cols - right_x, rows, th.base)
+        }
+        return
+    }
+    let span = fiveed.app.motion.trail_span(cols)
     if left_w > 0u64 {
         mask(mut v, "bloom-left", 0u64, 0u64, left_w, rows, th.base)
-        mask(mut v, "bloom-edge-left", left_w - 1u64, 0u64, 1u64, rows, edge)
-        fiveed.app.gfx.Gfx.push_v(mut s.gfx, left_w, rows)
+        let d = 0u64
+        while d < span && left_w + d < cols {
+            let tl = fiveed.app.motion.trail_level(lv, d, span)
+            mask(mut v, "bloom-trail-left:${d}", left_w + d, 0u64, 1u64, rows, glow_tint(accent, th.base, tl))
+            d += 1u64
+        }
+        fiveed.app.gfx.Gfx.push_v(mut s.gfx, left_w, rows, lv)
     }
     if right_x < cols {
         mask(mut v, "bloom-right", right_x, 0u64, cols - right_x, rows, th.base)
-        mask(mut v, "bloom-edge-right", right_x, 0u64, 1u64, rows, edge)
-        fiveed.app.gfx.Gfx.push_v(mut s.gfx, right_x, rows)
+        let d = 0u64
+        while d < span && right_x > d {
+            let tl = fiveed.app.motion.trail_level(lv, d, span)
+            mask(mut v, "bloom-trail-right:${d}", right_x - 1u64 - d, 0u64, 1u64, rows, glow_tint(accent, th.base, tl))
+            d += 1u64
+        }
+        fiveed.app.gfx.Gfx.push_v(mut s.gfx, right_x, rows, lv)
     }
 }
 
 /// Glow edges for a curtain box that is still opening: one line on the top
 /// edge of the box and one on its bottom edge, where the cell rows stop.
 pub fn curtain_glow(
+    mut v: tui.View<fiveed.app.state.Msg>,
     mut s: fiveed.app.state.State,
     cols: u64,
     rows: u64,
     box_w: u64,
+    full: u64,
+    what: str,
     rows_open: u64,
     off_y: i16,
 ) {
@@ -299,8 +405,22 @@ pub fn curtain_glow(
         raw.to_u64()
     }
     let ox = (cols - ow) / 2u64
-    fiveed.app.gfx.Gfx.push_h(mut s.gfx, ox, oy, ow)
-    fiveed.app.gfx.Gfx.push_h(mut s.gfx, ox, oy + rows_open, ow)
+    let now = s.agents.clock_ns
+    let lv = fiveed.app.motion.Motion.level(s.motion, what, now)
+    if lv == 0u64 {
+        return
+    }
+    fiveed.app.gfx.Gfx.push_h(mut s.gfx, ox, oy, ow, lv)
+    fiveed.app.gfx.Gfx.push_h(mut s.gfx, ox, oy + rows_open, ow, lv)
+    let th = v.theme()
+    let accent = th.accent.foreground
+    let span = fiveed.app.motion.trail_span(full)
+    let d = 0u64
+    while d < span && d < rows_open {
+        let tl = fiveed.app.motion.trail_level(lv, d, span)
+        mask(mut v, "curtain-trail:${what}:${d}", ox, oy + rows_open - 1u64 - d, ow, 1u64, glow_tint(accent, th.base, tl))
+        d += 1u64
+    }
 }
 
 /// Rows a curtain has opened of a `full`-row overlay box, and the offset that
