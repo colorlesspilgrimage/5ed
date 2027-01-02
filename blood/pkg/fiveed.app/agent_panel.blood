@@ -133,13 +133,10 @@ pub fn AgentPanelState.configure(mut s: AgentPanelState, move agents: Vec<fiveed
 pub fn configured_index(s: AgentPanelState, name: str) -> Option<u64> {
     let n = s.configured.len()
     for i in 0..n {
-        match s.configured.get_view(i) {
-            .Some(a) => {
-                if a.name == name {
-                    return Option.Some(i)
-                }
+        if s.configured.get_view(i) is .Some(a) {
+            if a.name == name {
+                return Option.Some(i)
             }
-            .None => (),
         }
     }
     Option.None
@@ -147,10 +144,8 @@ pub fn configured_index(s: AgentPanelState, name: str) -> Option<u64> {
 
 /// The program of the configured agent named `name`.
 pub fn program_of(s: AgentPanelState, name: str) -> str {
-    match configured_index(s, name) {
-        .Some(i) => s.configured[i].program.clone(),
-        .None => "".clone(),
-    }
+    let .Some(i) = configured_index(s, name) else { return "".clone() }
+    s.configured[i].program.clone()
 }
 
 /// Select the configured agent `name` as the active one. Keeping the current
@@ -159,9 +154,10 @@ pub fn AgentPanelState.select(mut s: AgentPanelState, name: str) -> bool {
     if configured_index(s, name) is .None {
         return false
     }
-    let same_running: bool = match s.active {
-        .Some(cur) => cur == name && s.status is .Running,
-        .None => false,
+    let same_running: bool = if s.active is .Some(cur) {
+        cur == name && s.status is .Running
+    } else {
+        false
     }
     if same_running {
         return true
@@ -236,33 +232,29 @@ pub fn mirror_output(mut st: fiveed.app.state.State, text: str) {
     // Output is external text: strip terminal hazards before it can be drawn.
     let text = fiveed.app.state.safe_text(text)
     let id = st.agents.output_id
-    match output_panel(st, id) {
-        .Some(i) => {
-            let data = Vec.new<u8>()
-            data.push_bytes(std.bytes.of_str(text).view_of())
-            st.panels[i].doc.buffer = fiveed.core.buffer.Buffer.new(move data)
-            st.panels[i].view.cursor = 0u64
-            st.panels[i].view.mark = Option.None
-            st.panels[i].top = 0u64
-            st.panels[i].left = 0u64
-        }
-        .None => match output_hidden(st, id) {
-            .Some(i) => {
-                let data = Vec.new<u8>()
-                data.push_bytes(std.bytes.of_str(text).view_of())
-                st.agents.touched_buffers[i].doc.buffer = fiveed.core.buffer.Buffer.new(move data)
-                st.agents.touched_buffers[i].view.cursor = 0u64
-                st.agents.touched_buffers[i].view.mark = Option.None
-                st.agents.touched_buffers[i].top = 0u64
-                st.agents.touched_buffers[i].left = 0u64
-            }
-            .None => {
-                let pane = fiveed.app.editor.EditorPane.new_buffer(id, "*agent*".clone(), true)
-                st.agents.touched_buffers.push(move pane)
-                mirror_output(mut st, text)
-            }
-        },
+    if output_panel(st, id) is .Some(i) {
+        let data = Vec.new<u8>()
+        data.push_bytes(std.bytes.of_str(text).view_of())
+        st.panels[i].doc.buffer = fiveed.core.buffer.Buffer.new(move data)
+        st.panels[i].view.cursor = 0u64
+        st.panels[i].view.mark = Option.None
+        st.panels[i].top = 0u64
+        st.panels[i].left = 0u64
+        return
     }
+    if output_hidden(st, id) is .Some(i) {
+        let data = Vec.new<u8>()
+        data.push_bytes(std.bytes.of_str(text).view_of())
+        st.agents.touched_buffers[i].doc.buffer = fiveed.core.buffer.Buffer.new(move data)
+        st.agents.touched_buffers[i].view.cursor = 0u64
+        st.agents.touched_buffers[i].view.mark = Option.None
+        st.agents.touched_buffers[i].top = 0u64
+        st.agents.touched_buffers[i].left = 0u64
+        return
+    }
+    let pane = fiveed.app.editor.EditorPane.new_buffer(id, "*agent*".clone(), true)
+    st.agents.touched_buffers.push(move pane)
+    mirror_output(mut st, text)
 }
 
 /// The text currently in the `*agent*` buffer (empty when it does not exist).
@@ -271,19 +263,15 @@ pub fn output_text(st: fiveed.app.state.State) -> str {
     if id == 0u64 {
         return "".clone()
     }
-    match output_panel(st, id) {
-        .Some(i) => {
-            let data = fiveed.core.buffer.Buffer.bytes(st.panels[i].doc.buffer)
-            std.text.from_utf8_lossy(data.view_of())
-        }
-        .None => match output_hidden(st, id) {
-            .Some(i) => {
-                let data = fiveed.core.buffer.Buffer.bytes(st.agents.touched_buffers[i].doc.buffer)
-                std.text.from_utf8_lossy(data.view_of())
-            }
-            .None => "".clone(),
-        },
+    if output_panel(st, id) is .Some(i) {
+        let data = fiveed.core.buffer.Buffer.bytes(st.panels[i].doc.buffer)
+        return std.text.from_utf8_lossy(data.view_of())
     }
+    if output_hidden(st, id) is .Some(i) {
+        let data = fiveed.core.buffer.Buffer.bytes(st.agents.touched_buffers[i].doc.buffer)
+        return std.text.from_utf8_lossy(data.view_of())
+    }
+    "".clone()
 }
 
 /// Show the `*agent*` buffer in the active panel (swapping the old pane into
@@ -293,45 +281,38 @@ pub fn show_output(mut st: fiveed.app.state.State) -> bool {
     if id == 0u64 {
         return false
     }
-    match output_panel(st, id) {
-        .Some(i) => {
-            st.active = i
-            st.focus = fiveed.app.state.Focus.Editor
-            true
-        }
-        .None => {
-            let bi: u64 = match output_hidden(st, id) {
-                .Some(i) => i,
-                .None => return false,
-            }
-            let buf: fiveed.app.editor.EditorPane = try {
-                st.agents.touched_buffers.remove(bi)?
-            } catch {
-                std.NotFound { .. } => return false,
-            }
-            let dest: u64 = fiveed.app.state.State.active_index(st)
-            let old: fiveed.app.editor.EditorPane = try {
-                st.panels.remove(dest)?
-            } catch {
-                std.NotFound { .. } => {
-                    st.agents.touched_buffers.push(move buf)
-                    return false
-                }
-            }
-            st.agents.touched_buffers.push(move old)
-            let inserted: bool = try {
-                st.panels.insert(dest, move buf)?
-                true
-            } catch {
-                std.NotFound { .. } => false,
-            }
-            if inserted {
-                st.active = dest
-                st.focus = fiveed.app.state.Focus.Editor
-            }
-            inserted
+    if output_panel(st, id) is .Some(i) {
+        st.active = i
+        st.focus = fiveed.app.state.Focus.Editor
+        return true
+    }
+    let .Some(bi) = output_hidden(st, id) else { return false }
+    let buf: fiveed.app.editor.EditorPane = try {
+        st.agents.touched_buffers.remove(bi)?
+    } catch {
+        std.NotFound { .. } => return false,
+    }
+    let dest: u64 = fiveed.app.state.State.active_index(st)
+    let old: fiveed.app.editor.EditorPane = try {
+        st.panels.remove(dest)?
+    } catch {
+        std.NotFound { .. } => {
+            st.agents.touched_buffers.push(move buf)
+            return false
         }
     }
+    st.agents.touched_buffers.push(move old)
+    let inserted: bool = try {
+        st.panels.insert(dest, move buf)?
+        true
+    } catch {
+        std.NotFound { .. } => false,
+    }
+    if inserted {
+        st.active = dest
+        st.focus = fiveed.app.state.Focus.Editor
+    }
+    inserted
 }
 
 // ---------------------------------------------------------------------------
@@ -435,10 +416,7 @@ pub fn status_segments(s: AgentPanelState, max_width: u64, now_ns: u64) -> Vec<S
     if !(s.status is .Running) {
         return out
     }
-    let name: str = match s.active {
-        .Some(n) => n.clone(),
-        .None => return out,
-    }
+    let .Some(name) = s.active.clone() else { return out }
     let working: bool = agent_working(s, now_ns)
     let name_w: u64 = name.len()
     let label_w: u64 = name_w + if working { 8u64 } else { 0u64 }
@@ -652,10 +630,7 @@ pub fn start_replay(
     agent: str,
     now_ns: u64,
 ) -> bool {
-    let d: ReplayDiff = match replay_diff(old, new) {
-        .Some(d) => d,
-        .None => return false,
-    }
+    let .Some(d) = replay_diff(old, new) else { return false }
     let oldv: Vec<u8> = Vec.new<u8>()
     oldv.push_bytes(old)
     let newv: Vec<u8> = Vec.new<u8>()
@@ -711,13 +686,11 @@ priv fn base_name(path: str) -> str {
 pub fn guess_agent(st: fiveed.app.state.State, path: str) -> str {
     let base: str = base_name(path)
     let _ = base
-    match cwd_agent(st.agents, path) {
-        .Some(n) => return n,
-        .None => (),
+    if cwd_agent(st.agents, path) is .Some(n) {
+        return n.clone()
     }
-    match st.agents.active {
-        .Some(n) => return n.clone(),
-        .None => (),
+    if st.agents.active is .Some(n) {
+        return n.clone()
     }
     let c = st.agents.configured.len()
     if c > 0u64 {
@@ -743,10 +716,7 @@ pub fn follow_on_reload(
     if st.agents.last_editor_id == 0u64 {
         st.agents.last_editor_id = id
     }
-    let file: str = match st.panels[ix].doc.path() {
-        .Some(p) => p,
-        .None => "".clone(),
-    }
+    let file: str = st.panels[ix].doc.path() ?? "".clone()
     let agent: str = guess_agent(st, file)
     let dest: u64 = follow_destination(st) ?? ix
     let dest_id: u64 = st.panels[dest].id
@@ -767,19 +737,13 @@ pub fn show_touched(mut st: fiveed.app.state.State, path: str) -> bool {
     let n = st.agents.touched_buffers.len()
     let found: Option<u64> = Option.None
     for i in 0..n {
-        match st.agents.touched_buffers[i].doc.path() {
-            .Some(p) => {
-                if p == path {
-                    found = Option.Some(i)
-                }
+        if st.agents.touched_buffers[i].doc.path() is .Some(p) {
+            if p == path {
+                found = Option.Some(i)
             }
-            .None => (),
         }
     }
-    let bi: u64 = match found {
-        .Some(i) => i,
-        .None => return false,
-    }
+    let .Some(bi) = found else { return false }
     let buf: fiveed.app.editor.EditorPane = try {
         st.agents.touched_buffers.remove(bi)?
     } catch {
@@ -810,50 +774,49 @@ pub fn show_touched(mut st: fiveed.app.state.State, path: str) -> bool {
 /// Frame to draw instead of the buffer for pane `pane_id`, if follow playback
 /// targets it.
 pub fn replay_frame_for(st: fiveed.app.state.State, pane_id: u64) -> Option<ReplayFrame> {
-    match st.agents.replay {
-        .Some(r) => {
-            if r.pane_id != pane_id {
-                return Option.None
-            }
-            // Only show on the pane that holds the file (or a scratch pane when
-            // the replay came from a buffer without a path).
-            let n = st.panels.len()
-            for i in 0..n {
-                let p = st.panels[i]
-                if p.id == pane_id {
-                    if r.file.len() == 0u64 {
+    if st.agents.replay is .Some(r) {
+        if r.pane_id != pane_id {
+            return Option.None
+        }
+        // Only show on the pane that holds the file (or a scratch pane when
+        // the replay came from a buffer without a path).
+        let n = st.panels.len()
+        for i in 0..n {
+            let p = st.panels[i]
+            if p.id == pane_id {
+                if r.file.len() == 0u64 {
+                    return Option.Some(replay_frame(r, st.agents.clock_ns))
+                }
+                if p.doc.path() is .Some(path) {
+                    if path == r.file {
                         return Option.Some(replay_frame(r, st.agents.clock_ns))
                     }
-                    match p.doc.path() {
-                        .Some(path) => {
-                            if path == r.file {
-                                return Option.Some(replay_frame(r, st.agents.clock_ns))
-                            }
-                        }
-                        .None => return Option.Some(replay_frame(r, st.agents.clock_ns)),
-                    }
+                } else {
+                    return Option.Some(replay_frame(r, st.agents.clock_ns))
                 }
             }
-            Option.None
         }
-        .None => Option.None,
+        return Option.None
     }
+    Option.None
 }
 
 /// Advance the follow animation clock; clears a finished replay. Returns
 /// whether the caller should redraw.
 pub fn advance(mut s: AgentPanelState, now_ns: u64) -> bool {
     s.clock_ns = now_ns
-    match s.replay {
-        .Some(r) => {
-            if now_ns != 0u64 && r.started_ns != 0u64 && now_ns >= r.started_ns + replay_total_ns(r) {
-                s.replay = Option.None
-                return true
-            }
-            true
-        }
-        .None => false,
+    let done = if s.replay is .Some(r) {
+        now_ns != 0u64 && r.started_ns != 0u64 && now_ns >= r.started_ns + replay_total_ns(r)
+    } else {
+        false
     }
+    if s.replay is .None {
+        return false
+    }
+    if done {
+        s.replay = Option.None
+    }
+    true
 }
 
 /// Run-loop tick: read config once and advance follow playback. The integrator
@@ -865,14 +828,10 @@ pub fn tick(mut st: fiveed.app.state.State, now_ns: u64) -> bool {
 
 /// Next animation deadline (absolute monotonic ns) while follow playback runs.
 pub fn next_deadline(st: fiveed.app.state.State, now_ns: u64) -> Option<u64> {
-    match st.agents.replay {
-        .Some(r) => {
-            if now_ns == 0u64 || r.started_ns == 0u64 || now_ns < r.started_ns + replay_total_ns(r) {
-                Option.Some(now_ns + TICK_NS)
-            } else {
-                Option.None
-            }
+    if st.agents.replay is .Some(r) {
+        if now_ns == 0u64 || r.started_ns == 0u64 || now_ns < r.started_ns + replay_total_ns(r) {
+            return Option.Some(now_ns + TICK_NS)
         }
-        .None => Option.None,
     }
+    Option.None
 }

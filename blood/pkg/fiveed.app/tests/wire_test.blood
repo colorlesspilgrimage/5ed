@@ -276,3 +276,57 @@ test "wire: run_step spawns, opens the touched watch, ticks replay and poll_dead
         fiveed.app.session.Session.close(move sess)
     }
 }
+
+/// Captures each `write_out` call as one chunk; `broken` makes writes fail like
+/// a closed stdout (EPIPE).
+priv layer WireGfxStdio(sink: std.sync.Shared<std.sync.Mutex<Vec<Vec<u8>>>>, broken: bool): std.sys.Stdio {
+    fn read_in(mut _into: std.bytes.Bytes) -> u64 fails { std.sys.IoError } { 0 }
+    fn write_out(bytes: [u8]) fails { std.sys.IoError } {
+        if broken {
+            fail std.sys.io(std.sys.IoKind.BrokenPipe, "<stdout>")
+        }
+        let copy: Vec<u8> = bytes.to_vec()
+        std.sync.Shared.with_mutex<Vec<Vec<u8>>, ()>(sink) { mut chunks: Vec<Vec<u8>> => chunks.push(move copy) }
+    }
+    fn write_err_bytes(_bytes: [u8]) fails { std.sys.IoError } { () }
+    fn eprintln(_s: str) { () }
+    fn is_tty(_fd: i32) -> bool { false }
+}
+
+test "wire: gfx drain writes each queued chunk once in order and shuts down on write failure" {
+    let sink: std.sync.Shared<std.sync.Mutex<Vec<Vec<u8>>>> = std.sync.Shared.new_mutex<Vec<Vec<u8>>>(Vec.new<Vec<u8>>())
+    defer std.sync.Shared.release_mutex<Vec<Vec<u8>>>(move sink)
+    let ch = std.sync.Channel.unbounded<Vec<u8>>()
+    let ch_sink = std.sync.Channel.sink(ch)
+    let first: Vec<u8> = b"\x1b_Ga=t\x1b\\".to_vec()
+    let second: Vec<u8> = b"frame2".to_vec()
+    let _ = std.sync.Sink.try_send(ch_sink, move first)
+    let _ = std.sync.Sink.try_send(ch_sink, move second)
+    let ok = provide { WireGfxStdio(sink, false) } { fiveed.app.gfx.drain(ch) }
+    assert ok
+    // One write_out per chunk, each chunk written exactly once, in order.
+    let got: Vec<Vec<u8>> = std.sync.Shared.with_mutex<Vec<Vec<u8>>, Vec<Vec<u8>>>(sink) { mut chunks: Vec<Vec<u8>> => chunks.clone() }
+    assert got.len() == 2u64
+    assert got[0u64].len() == 8u64
+    assert got[0u64][0u64] == 27u8
+    assert got[1u64].len() == 6u64
+    assert got[1u64][0u64] == 102u8
+    // Nothing is left in the channel: a second drain writes nothing.
+    let ok2 = provide { WireGfxStdio(sink, false) } { fiveed.app.gfx.drain(ch) }
+    assert ok2
+    let count: u64 = std.sync.Shared.with_mutex<Vec<Vec<u8>>, u64>(sink) { mut chunks: Vec<Vec<u8>> => chunks.len() }
+    assert count == 2u64
+    // A failing write (EPIPE) shuts the output down and closes the channel so
+    // the worker's next send is refused.
+    let third: Vec<u8> = b"late".to_vec()
+    let _ = std.sync.Sink.try_send(ch_sink, move third)
+    let failed = provide { WireGfxStdio(sink, true) } { fiveed.app.gfx.drain(ch) }
+    assert !failed
+    let fourth: Vec<u8> = b"after".to_vec()
+    match std.sync.Sink.try_send(ch_sink, move fourth) {
+        .Ok(()) => assert false,
+        .Err(_) => (),
+    }
+    std.sync.Sink.release(move ch_sink)
+    std.sync.Channel.release(move ch)
+}

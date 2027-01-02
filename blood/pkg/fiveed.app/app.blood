@@ -129,21 +129,18 @@ pub fn pick_lister(mut s: fiveed.app.state.State, target: u64) -> tui.Action {
             // The lister's target is an index into `agents.configured`: select
             // that agent as the active one (started in the background by the
             // next sync) and ask for the message to send it.
-            match s.agents.configured.get_view(target) {
-                .Some(agent) => {
-                    let name = agent.name.clone()
-                    let _ = fiveed.app.agent_panel.AgentPanelState.select(mut s.agents, name)
-                    fiveed.app.prompt.PromptState.ask(
-                        mut s.prompt,
-                        fiveed.app.prompt.PromptKind.AgentMessage,
-                        "Message agent",
-                        "",
-                    )
-                    s.focus = fiveed.app.state.Focus.Prompt
-                }
-                .None => {
-                    fiveed.app.state.State.note(mut s, "No agent configured")
-                }
+            if s.agents.configured.get_view(target) is .Some(agent) {
+                let name = agent.name.clone()
+                let _ = fiveed.app.agent_panel.AgentPanelState.select(mut s.agents, name)
+                fiveed.app.prompt.PromptState.ask(
+                    mut s.prompt,
+                    fiveed.app.prompt.PromptKind.AgentMessage,
+                    "Message agent",
+                    "",
+                )
+                s.focus = fiveed.app.state.Focus.Prompt
+            } else {
+                fiveed.app.state.State.note(mut s, "No agent configured")
             }
             tui.Action.Redraw
         }
@@ -343,10 +340,10 @@ priv fn lister_key(mut s: fiveed.app.state.State, ev: terminal.Event) -> tui.Act
                 return tui.Action.Redraw
             }
             if (code == terminal.KEY_ENTER || code == terminal.KEY_TAB) && plain {
-                match fiveed.app.listers.ListerState.target(mut s.listers) {
-                    .Some(target) => return pick_lister(mut s, target),
-                    .None => return tui.Action.None,
+                let .Some(target) = fiveed.app.listers.ListerState.target(mut s.listers) else {
+                    return tui.Action.None
                 }
+                return pick_lister(mut s, target)
             }
             let action = s.listers.query.handle_key(tui.KeyEvent { code, mods, kind })
             match action {
@@ -473,15 +470,13 @@ pub fn flush_agent_input(mut sess: fiveed.app.session.Session, mut s: fiveed.app
         } catch {
             std.NotFound { .. } => Option.None,
         }
-        match move item {
-            .Some(input) => match move input {
-                .Line(text) => {
-                    if fiveed.app.session.Session.send_line(mut sess, s, text) {
-                        any = true
-                    }
+        let .Some(input) = item else { break }
+        match move input {
+            .Line(text) => {
+                if fiveed.app.session.Session.send_line(mut sess, s, text) {
+                    any = true
                 }
-            },
-            .None => break,
+            }
         }
     }
     any
@@ -515,10 +510,7 @@ pub fn run_step(
 /// Next instant the loop has work: min of the follow animation deadline and
 /// the touched-file watcher deadline (0 when neither is armed).
 pub fn poll_deadline(s: fiveed.app.state.State, sess: fiveed.app.session.Session, now_ns: u64) -> u64 {
-    let a: u64 = match fiveed.app.agent_panel.next_deadline(s, now_ns) {
-        .Some(d) => d,
-        .None => 0u64,
-    }
+    let a: u64 = fiveed.app.agent_panel.next_deadline(s, now_ns) ?? 0u64
     let b: u64 = fiveed.app.session.Session.touched_deadline(sess)
     if a == 0u64 {
         b
@@ -546,16 +538,17 @@ pub fn load_state() -> fiveed.app.state.State needs {
             // `bindings.5ed` replaces every key binding except the always-bound
             // ones (docs/bindings.md); layer it over the config assignments so
             // `Bindings.load` sees its `keys_*` entries.
-            let with_bindings = match paths.find("bindings.5ed") {
-                .Some(_) => match (try fiveed.config.paths.Paths.load(paths, "bindings.5ed")) {
+            let with_bindings = if paths.find("bindings.5ed") is .Some(_) {
+                match (try fiveed.config.paths.Paths.load(paths, "bindings.5ed")) {
                     .Ok(bindings) => fiveed.config.parse.Config.appended(config, bindings),
                     .Err(error) => {
                         let e = fiveed.app.state.State.note(mut s, "bindings: ${error.message}")
                         let _ = e
                         config
                     }
-                },
-                .None => config,
+                }
+            } else {
+                config
             }
             fiveed.app.state.State.new(with_bindings)
         }
@@ -731,11 +724,15 @@ pub fn run(
     fiveed.project.project.TrustSys, fiveed.proc.ProcSys, std.tasks.Tasks,
     // std.Unsafe stays: fiveed.gl.GlSys is @indirect and requires it.
     terminal.TermWakeSys, pty.PtySys, std.sys.Threads, fiveed.gl.GlSys, std.Unsafe,
+    std.sys.Stdio,
 } {
     let workers = std.tasks.Tasks.width() > 1u64
     let gfx_ch = std.sync.Channel.unbounded<fiveed.app.gfx.Frame>()
     let gfx_base = std.sync.Channel.sink(gfx_ch)
     let gfx_sink = std.sync.Sink.share(gfx_base)
+    let gfx_out = std.sync.Channel.unbounded<Vec<u8>>()
+    let gfx_out_base = std.sync.Channel.sink(gfx_out)
+    let gfx_out_sink = std.sync.Sink.share(gfx_out_base)
     let requests = std.sync.Channel.unbounded<fiveed.app.jobs.JobRequest>()
     let request_sink = std.sync.Channel.sink(requests)
     let results = std.sync.Channel.unbounded<fiveed.app.jobs.JobReply>()
@@ -763,7 +760,7 @@ pub fn run(
         let rsd = std.sync.Sink.share(jobs.result_sink)
         let isd = std.sync.Sink.share(jobs.inbox)
         let ev_inbox = std.sync.Sink.share(jobs.inbox)
-        let tg = fork { fiveed.app.gfx.worker(gfx_ch) }
+        let tg = fork { fiveed.app.gfx.worker(gfx_ch, gfx_out_sink) }
         let t1 = fork { fiveed.app.jobs.worker_loop(requests, rs1, is1, waker) }
         let t2 = fork { fiveed.app.jobs.worker_loop(requests, rs2, is2, waker) }
         let td = fork { fiveed.app.jobs.disk_loop(disk_req, rsd, isd, waker) }
@@ -783,14 +780,18 @@ pub fn run(
                 if fiveed.app.gfx.Gfx.frame(mut s.gfx) is .Some(f) {
                     let _ = std.sync.Sink.try_send(gfx_sink, move f)
                 }
+                // Graphics chunks encoded by the worker are written here, on
+                // the render thread, after the frame: one writer to fd 1.
+                let _ = fiveed.app.gfx.drain(gfx_out)
             } },
             { mut s, move msg => handle_msg(mut s, mut jobs, msg) },
             { mut s, ev, bytes => {
                 let act = fiveed.app.on_event(mut s, ev, bytes)
                 // A key binding can queue work in `s.pending` (project_reprint,
                 // execute_previous_cli); post a no-op so the loop runs
-                // `handle_msg` and submits the job.
-                if s.pending.len() > 0u64 {
+                // `handle_msg` and submits the job. The git panel selection
+                // also posts one so `drain_pending` reads the row's preview.
+                if s.pending.len() > 0u64 || s.git.preview_pending {
                     let _ = std.sync.Sink.try_send(ev_inbox, fiveed.app.state.Msg.Noop)
                 }
                 act
@@ -799,8 +800,10 @@ pub fn run(
         std.sync.Channel.close(requests)
         std.sync.Channel.close(disk_req)
         std.sync.Channel.close(gfx_ch)
+        std.sync.Channel.close(gfx_out)
         let _ = std.tasks.Task.join_ok(move tg)
         std.sync.Channel.release(move gfx_ch)
+        std.sync.Channel.release(move gfx_out)
         let _ = std.tasks.Task.join_ok(move t1)
         let _ = std.tasks.Task.join_ok(move t2)
         let _ = std.tasks.Task.join_ok(move td)
@@ -813,6 +816,8 @@ pub fn run(
         std.sync.Sink.release(move ev_inbox)
         std.sync.Sink.release(move gfx_sink)
         std.sync.Sink.release(move gfx_base)
+        std.sync.Sink.release(move gfx_out_sink)
+        std.sync.Sink.release(move gfx_out_base)
         st
     }
     fiveed.app.session.Session.close(move sess)
@@ -838,23 +843,15 @@ pub fn confirm_prompt(mut s: fiveed.app.state.State) -> tui.Action {
         return tui.Action.Quit
     }
     if s.project_confirm is .Some(_) {
-        let name: str = match s.project_confirm {
-            .Some(n) => n.clone(),
-            .None => "".clone(),
-        }
+        let name: str = s.project_confirm.clone() ?? "".clone()
         s.project_confirm = Option.None
         fiveed.app.prompt.PromptState.close(mut s.prompt)
         s.focus = fiveed.app.state.Focus.Editor
-        match s.project {
-            .Some(p) => {
-                let next = p.clone()
-                fiveed.project.project.Project.approve(mut next)
-                s.project = Option.Some(next)
-                s.project_command = Option.Some(name)
-                s.pending.push(fiveed.app.state.Msg.ProjectCommand)
-            }
-            .None => (),
-        }
+        let .Some(next) = s.project.clone() else { return tui.Action.Redraw }
+        fiveed.project.project.Project.approve(mut next)
+        s.project = Option.Some(next)
+        s.project_command = Option.Some(name)
+        s.pending.push(fiveed.app.state.Msg.ProjectCommand)
         // `Msg.ProjectCommand` is queued; the caller's `drain_pending` (or the
         // loop's no-op round after a key) submits it with `jobs` in hand.
         return tui.Action.Redraw
@@ -939,13 +936,11 @@ pub fn submit_prompt(
         fiveed.app.prompt.PromptState.close(mut s.prompt)
         s.focus = fiveed.app.state.Focus.Editor
         let name = std.text.trim(raw)
-        match fiveed.app.keys.command_by_name(name.clone()) {
-            .Some(cmd) => return fiveed.app.keys.apply(mut s, cmd),
-            .None => {
-                fiveed.app.state.State.note(mut s, "Unknown command: ${name}")
-                return tui.Action.Redraw
-            }
+        let .Some(cmd) = fiveed.app.keys.command_by_name(name.clone()) else {
+            fiveed.app.state.State.note(mut s, "Unknown command: ${name}")
+            return tui.Action.Redraw
         }
+        return fiveed.app.keys.apply(mut s, cmd)
     }
     if s.prompt.open && s.prompt.kind is fiveed.app.prompt.PromptKind.Replace {
         let find = fiveed.app.prompt.PromptState.text(s.prompt)
@@ -1000,24 +995,16 @@ pub fn submit_prompt(
             return tui.Action.Redraw
         }
         fiveed.app.agent_panel.ensure_config(mut s)
-        let name: str = match s.agents.active {
-            .Some(n) => n.clone(),
-            .None => {
-                let first: Option<str> = match s.agents.configured.get_view(0u64) {
-                    .Some(a) => Option.Some(a.name.clone()),
-                    .None => Option.None,
-                }
-                match first {
-                    .Some(n) => {
-                        let _ = fiveed.app.agent_panel.AgentPanelState.select(mut s.agents, n.clone())
-                        n
-                    }
-                    .None => {
-                        fiveed.app.state.State.note(mut s, "No agent configured")
-                        return tui.Action.Redraw
-                    }
-                }
+        let name: str = if s.agents.active is .Some(n) {
+            n.clone()
+        } else {
+            let .Some(a) = s.agents.configured.get_view(0u64) else {
+                fiveed.app.state.State.note(mut s, "No agent configured")
+                return tui.Action.Redraw
             }
+            let n = a.name.clone()
+            let _ = fiveed.app.agent_panel.AgentPanelState.select(mut s.agents, n.clone())
+            n
         }
         // An exited or failed agent is started again before the line is sent.
         if s.agents.status is .Exited(_) || s.agents.status is .Failed {
@@ -1117,13 +1104,12 @@ priv fn submit_previous_cli(
     mut s: fiveed.app.state.State,
     mut jobs: fiveed.app.jobs.Jobs,
 ) -> Option<u64> {
-    match s.last_cli {
-        .Some(spec) => {
-            let out = spec.out.clone()
-            let command = spec.command.clone()
-            fiveed.app.jobs.submit_cli(mut s, mut jobs, out, command)
-        }
-        .None => Option.None,
+    if s.last_cli is .Some(spec) {
+        let out = spec.out.clone()
+        let command = spec.command.clone()
+        fiveed.app.jobs.submit_cli(mut s, mut jobs, out, command)
+    } else {
+        Option.None
     }
 }
 
@@ -1133,76 +1119,35 @@ priv fn run_queued(
     queued: fiveed.app.state.Msg,
 ) -> bool {
     match queued {
-        .ProjectReprint => match (fiveed.app.jobs.submit_reprint(mut s, mut jobs)) {
-            .Some(_) => true,
-            .None => false,
-        },
-        .ExecutePreviousCli => match (submit_previous_cli(mut s, mut jobs)) {
-            .Some(_) => true,
-            .None => false,
-        },
+        .ProjectReprint => fiveed.app.jobs.submit_reprint(mut s, mut jobs) is .Some(_),
+        .ExecutePreviousCli => submit_previous_cli(mut s, mut jobs) is .Some(_),
         .GitRun => {
-            let action_opt = s.git.pending.clone()
+            let .Some(action) = s.git.pending.clone() else { return false }
             s.git.pending = Option.None
-            match action_opt {
-                .Some(action) => match (fiveed.app.jobs.submit_git_write(mut s, mut jobs, action)) {
-                    .Some(_) => true,
-                    .None => false,
-                },
-                .None => false,
-            }
+            fiveed.app.jobs.submit_git_write(mut s, mut jobs, action) is .Some(_)
         }
         .GitRefresh => {
-            let root = match s.git.snapshot {
-                .Some(snap) => snap.root.clone(),
-                .None => s.root.clone(),
+            let root = if s.git.snapshot is .Some(snap) {
+                snap.root.clone()
+            } else {
+                s.root.clone()
             }
             let count = fiveed.app.jobs.git_commit_count(s.config.clone())
             let graph = fiveed.app.jobs.git_graph(s.config.clone())
-            match (fiveed.app.jobs.submit_git(mut s, mut jobs, root, count, graph)) {
-                .Some(_) => true,
-                .None => false,
-            }
+            fiveed.app.jobs.submit_git(mut s, mut jobs, root, count, graph) is .Some(_)
         }
         .GitLoadMessage => {
-            let commit_opt = s.git.load_message.clone()
+            let .Some(commit) = s.git.load_message.clone() else { return false }
             s.git.load_message = Option.None
-            match commit_opt {
-                .Some(commit) => match (fiveed.app.jobs.submit_git_message(mut s, mut jobs, commit)) {
-                    .Some(_) => true,
-                    .None => false,
-                },
-                .None => false,
-            }
+            fiveed.app.jobs.submit_git_message(mut s, mut jobs, commit) is .Some(_)
         }
-        .ReloadFromDisk | .Reopen => match (fiveed.app.jobs.submit_reload(mut s, mut jobs)) {
-            .Some(_) => true,
-            .None => false,
-        },
-        .OpenRun => match (fiveed.app.jobs.submit_open(mut s, mut jobs)) {
-            .Some(_) => true,
-            .None => false,
-        },
-        .ProjectLoad => match (fiveed.app.jobs.submit_project_load(mut s, mut jobs)) {
-            .Some(_) => true,
-            .None => false,
-        },
-        .ProjectCommand => match (fiveed.app.jobs.submit_project_command(mut s, mut jobs)) {
-            .Some(_) => true,
-            .None => false,
-        },
-        .GoToUserDirectory => match (fiveed.app.jobs.submit_user_dir(mut s, mut jobs)) {
-            .Some(_) => true,
-            .None => false,
-        },
-        .OpenAllCode => match (fiveed.app.jobs.submit_open_all(mut s, mut jobs)) {
-            .Some(_) => true,
-            .None => false,
-        },
-        .PromptSubmit => match (submit_prompt(mut s, mut jobs)) {
-            .None => false,
-            _ => true,
-        },
+        .ReloadFromDisk | .Reopen => fiveed.app.jobs.submit_reload(mut s, mut jobs) is .Some(_),
+        .OpenRun => fiveed.app.jobs.submit_open(mut s, mut jobs) is .Some(_),
+        .ProjectLoad => fiveed.app.jobs.submit_project_load(mut s, mut jobs) is .Some(_),
+        .ProjectCommand => fiveed.app.jobs.submit_project_command(mut s, mut jobs) is .Some(_),
+        .GoToUserDirectory => fiveed.app.jobs.submit_user_dir(mut s, mut jobs) is .Some(_),
+        .OpenAllCode => fiveed.app.jobs.submit_open_all(mut s, mut jobs) is .Some(_),
+        .PromptSubmit => !(submit_prompt(mut s, mut jobs) is .None),
         _ => false,
     }
 }
@@ -1217,16 +1162,22 @@ priv fn drain_pending(
         if s.pending.len() == 0u64 {
             break
         }
-        match s.pending.try_remove(0u64) {
-            .Some(queued) => {
-                if run_queued(mut s, mut jobs, queued) {
-                    any = true
-                }
-            }
-            .None => break,
+        let .Some(queued) = s.pending.try_remove(0u64) else { break }
+        if run_queued(mut s, mut jobs, queued) {
+            any = true
         }
     }
     fiveed.app.ensure_indexes(mut s, mut jobs)
+    // The git panel selection changed (or a fresh snapshot arrived): read
+    // the selected row's preview unless one is already loaded or in flight.
+    if s.git.preview_pending {
+        s.git.preview_pending = false
+        if fiveed.app.git_panel.preview_wanted(s) {
+            if fiveed.app.jobs.submit_git_preview(mut s, mut jobs) is .Some(_) {
+                any = true
+            }
+        }
+    }
     any
 }
 
@@ -1255,9 +1206,8 @@ pub fn ensure_indexes(mut s: fiveed.app.state.State, mut jobs: fiveed.app.jobs.J
         if busy {
             continue
         }
-        match (fiveed.app.jobs.submit_syntax(mut s, mut jobs, i)) {
-            .Some(_) => s.index_pending.push((pane.id, rev)),
-            .None => (),
+        if fiveed.app.jobs.submit_syntax(mut s, mut jobs, i) is .Some(_) {
+            s.index_pending.push((pane.id, rev))
         }
     }
 }

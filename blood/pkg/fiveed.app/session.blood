@@ -126,17 +126,11 @@ priv fn find_slot(s: Session, name: str) -> Option<u64> {
 
 /// Spawn the active configured agent; sets `Running` or `Failed`.
 priv fn spawn_active(mut st: fiveed.app.state.State) -> Option<fiveed.agentterm.Terminal> needs { pty.PtySys, std.sys.Fs } {
-    let name: str = match st.agents.active {
-        .Some(n) => n.clone(),
-        .None => return Option.None,
-    }
-    let ai: u64 = match fiveed.app.agent_panel.configured_index(st.agents, name.clone()) {
-        .Some(i) => i,
-        .None => {
-            st.agents.status = fiveed.app.agent_panel.AgentStatus.Failed
-            fiveed.app.state.State.note(mut st, "agent ${name}: not configured")
-            return Option.None
-        }
+    let .Some(name) = st.agents.active.clone() else { return Option.None }
+    let .Some(ai) = fiveed.app.agent_panel.configured_index(st.agents, name.clone()) else {
+        st.agents.status = fiveed.app.agent_panel.AgentStatus.Failed
+        fiveed.app.state.State.note(mut st, "agent ${name}: not configured")
+        return Option.None
     }
     let base: str = st.root.clone()
     let a = st.agents.configured[ai]
@@ -145,18 +139,14 @@ priv fn spawn_active(mut st: fiveed.app.state.State) -> Option<fiveed.agentterm.
     } catch {
         std.sys.IoError { .. } => Option.None,
     }
-    match move spawned {
-        .Some(t) => {
-            st.agents.status = fiveed.app.agent_panel.AgentStatus.Running
-            st.agents.last_output_ns = 0u64
-            Option.Some(t)
-        }
-        .None => {
-            st.agents.status = fiveed.app.agent_panel.AgentStatus.Failed
-            fiveed.app.state.State.note(mut st, "agent ${name}: failed to start")
-            Option.None
-        }
+    let .Some(t) = spawned else {
+        st.agents.status = fiveed.app.agent_panel.AgentStatus.Failed
+        fiveed.app.state.State.note(mut st, "agent ${name}: failed to start")
+        return Option.None
     }
+    st.agents.status = fiveed.app.agent_panel.AgentStatus.Running
+    st.agents.last_output_ns = 0u64
+    Option.Some(t)
 }
 
 /// Hand a terminal to a worker thread that stops (hangup, grace, kill) or kills
@@ -211,12 +201,8 @@ priv fn reap_threads(mut s: Session) {
             } catch {
                 std.NotFound { .. } => Option.None,
             }
-            match move removed {
-                .Some(th) => {
-                    let _ = std.sys.Thread.join<i32>(move th)
-                }
-                .None => (),
-            }
+            let .Some(th) = removed else { continue }
+            let _ = std.sys.Thread.join<i32>(move th)
         } else {
             i += 1u64
         }
@@ -249,22 +235,18 @@ priv fn trim_output(raw: str) -> str {
 /// record an exit and mirror the plain text into the `*agent*` buffer.
 priv fn capture_agent(mut st: fiveed.app.state.State, t: fiveed.agentterm.Terminal) {
     let name: str = t.name.clone()
-    match t.last_activity {
-        .Some(ns) => st.agents.last_output_ns = ns,
-        .None => (),
+    if t.last_activity is .Some(ns) {
+        st.agents.last_output_ns = ns
     }
     let text: str = trim_output(fiveed.agentterm.Terminal.plain_text(t, OUTPUT_HISTORY))
     fiveed.app.agent_panel.mirror_output(mut st, text)
-    match t.status {
-        .Some(exit) => {
-            let was_running: bool = st.agents.status is .Running
-            let code: i32 = exit_code(exit)
-            st.agents.status = fiveed.app.agent_panel.AgentStatus.Exited(code)
-            if was_running {
-                fiveed.app.state.State.note(mut st, "agent ${name} exited (${code})")
-            }
+    if t.status is .Some(exit) {
+        let was_running: bool = st.agents.status is .Running
+        let code: i32 = exit_code(exit)
+        st.agents.status = fiveed.app.agent_panel.AgentStatus.Exited(code)
+        if was_running {
+            fiveed.app.state.State.note(mut st, "agent ${name} exited (${code})")
         }
-        .None => (),
     }
 }
 
@@ -274,69 +256,52 @@ priv fn capture_agent(mut st: fiveed.app.state.State, t: fiveed.agentterm.Termin
 pub fn Session.sync(mut s: Session, mut st: fiveed.app.state.State) needs { pty.PtySys, std.sys.Fs, std.os.Libc, std.sys.Threads, terminal.TermWakeSys } {
     let out = Vec.new_linear<Slot>()
     let orphans = Vec.new_linear<fiveed.agentterm.Terminal>()
-    let wanted: Option<str> = match st.agents.active {
-        .Some(n) => Option.Some(n.clone()),
-        .None => Option.None,
-    }
+    let wanted: Option<str> = st.agents.active.clone()
     let mut_gen: u64 = s.next_gen
     Vec.drain_with<Slot>(move s.slots, |move slot: Slot| {
         let Slot { name, gen, term, fd } = move slot
-        let same: bool = match wanted {
-            .Some(w) => w == name,
-            .None => false,
-        }
+        let same: bool = if wanted is .Some(w) { w == name } else { false }
         if !same {
-            match move term {
-                .Some(t) => {
+            if move term is .Some(t) {
+                if t.status is .Some(_) {
+                    let _ = fiveed.agentterm.Terminal.stop(move t)
+                } else {
+                    orphans.push_linear(t)
+                }
+            }
+        } else {
+            let restart: bool = st.agents.status is .NotStarted || st.agents.status is .Failed
+            let mut_term: Option<fiveed.agentterm.Terminal> = term
+            if restart {
+                if move mut_term is .Some(t) {
                     if t.status is .Some(_) {
                         let _ = fiveed.agentterm.Terminal.stop(move t)
                     } else {
                         orphans.push_linear(t)
                     }
                 }
-                .None => (),
-            }
-        } else {
-            let restart: bool = st.agents.status is .NotStarted || st.agents.status is .Failed
-            let mut_term: Option<fiveed.agentterm.Terminal> = term
-            if restart {
-                match move mut_term {
-                    .Some(t) => {
-                        if t.status is .Some(_) {
-                            let _ = fiveed.agentterm.Terminal.stop(move t)
-                        } else {
-                            orphans.push_linear(t)
-                        }
-                    }
-                    .None => (),
-                }
                 mut_term = Option.None
             }
-            match move mut_term {
-                .Some(t) => {
-                    capture_agent(mut st, t)
-                    let next_fd: Option<i32> = match t.status {
-                        .Some(_) => Option.None,
-                        .None => fiveed.agentterm.Terminal.extra_fd(t),
-                    }
-                    out.push_linear(Slot { name, gen, term: Option.Some(t), fd: next_fd })
+            if move mut_term is .Some(t) {
+                capture_agent(mut st, t)
+                let next_fd: Option<i32> = if t.status is .Some(_) {
+                    Option.None
+                } else {
+                    fiveed.agentterm.Terminal.extra_fd(t)
                 }
-                .None => {
-                    if st.agents.status is .NotStarted {
-                        match spawn_active(mut st) {
-                            .Some(t) => {
-                                let g: u64 = mut_gen
-                                mut_gen += 1u64
-                                let next_fd: Option<i32> = fiveed.agentterm.Terminal.extra_fd(t)
-                                out.push_linear(Slot { name, gen: g, term: Option.Some(t), fd: next_fd })
-                            }
-                            .None => {
-                                out.push_linear(Slot { name, gen, term: Option.None, fd: Option.None })
-                            }
-                        }
-                    } else {
+                out.push_linear(Slot { name, gen, term: Option.Some(t), fd: next_fd })
+            } else {
+                if st.agents.status is .NotStarted {
+                    let .Some(t) = spawn_active(mut st) else {
                         out.push_linear(Slot { name, gen, term: Option.None, fd: Option.None })
+                        return
                     }
+                    let g: u64 = mut_gen
+                    mut_gen += 1u64
+                    let next_fd: Option<i32> = fiveed.agentterm.Terminal.extra_fd(t)
+                    out.push_linear(Slot { name, gen: g, term: Option.Some(t), fd: next_fd })
+                } else {
+                    out.push_linear(Slot { name, gen, term: Option.None, fd: Option.None })
                 }
             }
         }
@@ -348,21 +313,14 @@ pub fn Session.sync(mut s: Session, mut st: fiveed.app.state.State) needs { pty.
         let _ = offload(mut s, "".clone(), 0u64, false, move t)
     })
     // The active agent was selected since the last sync: start it.
-    match wanted {
-        .Some(w) => {
-            if st.agents.status is .NotStarted && find_slot(s, w) is .None {
-                match spawn_active(mut st) {
-                    .Some(t) => {
-                        let g: u64 = s.next_gen
-                        s.next_gen += 1u64
-                        let next_fd: Option<i32> = fiveed.agentterm.Terminal.extra_fd(t)
-                        s.slots.push_linear(Slot { name: w, gen: g, term: Option.Some(t), fd: next_fd })
-                    }
-                    .None => (),
-                }
-            }
+    if wanted is .Some(w) {
+        if st.agents.status is .NotStarted && find_slot(s, w) is .None {
+            let .Some(t) = spawn_active(mut st) else { return }
+            let g: u64 = s.next_gen
+            s.next_gen += 1u64
+            let next_fd: Option<i32> = fiveed.agentterm.Terminal.extra_fd(t)
+            s.slots.push_linear(Slot { name: w.clone(), gen: g, term: Option.Some(t), fd: next_fd })
         }
-        .None => (),
     }
 }
 
@@ -376,25 +334,16 @@ pub fn Session.poll(mut s: Session, mut st: fiveed.app.state.State, deadline_ns:
         match std.sync.Channel.try_recv<(str, u64, i32)>(s.done) {
             .Ok(msg) => {
                 let (name, gen, code) = msg
-                let active_name: Option<str> = match st.agents.active {
-                    .Some(n) => Option.Some(n.clone()),
-                    .None => Option.None,
-                }
-                let current: bool = match active_name {
-                    .Some(an) => an == name,
-                    .None => false,
-                }
+                let active_name: Option<str> = st.agents.active.clone()
+                let current: bool = if active_name is .Some(an) { an == name } else { false }
                 if current {
-                    match find_slot(s, name) {
-                        .Some(si) => {
-                            let items = s.slots.view_linear()
-                            if items[si].gen == gen && st.agents.status is .Running {
-                                st.agents.status = fiveed.app.agent_panel.AgentStatus.Exited(code)
-                                fiveed.app.state.State.note(mut st, "agent ${name} exited (${code})")
-                                changed = true
-                            }
+                    if find_slot(s, name) is .Some(si) {
+                        let items = s.slots.view_linear()
+                        if items[si].gen == gen && st.agents.status is .Running {
+                            st.agents.status = fiveed.app.agent_panel.AgentStatus.Exited(code)
+                            fiveed.app.state.State.note(mut st, "agent ${name} exited (${code})")
+                            changed = true
                         }
-                        .None => (),
                     }
                 }
             }
@@ -406,39 +355,37 @@ pub fn Session.poll(mut s: Session, mut st: fiveed.app.state.State, deadline_ns:
     let out = Vec.new_linear<Slot>()
     Vec.drain_with<Slot>(move s.slots, |move slot: Slot| {
         let Slot { name, gen, term, fd } = move slot
-        match move term {
-            .Some(t) => {
-                let mut_t = t
-                let mut_did: bool = false
-                if mut_t.status is .None {
-                    let dl: u64 = if budget == 0u64 { 0u64 } else { std.perf.now_ns() + budget }
-                    let failed: bool = try {
-                        let (did, _n) = fiveed.agentterm.Terminal.poll_read(mut mut_t, dl)?
-                        mut_did = did
-                        false
-                    } catch {
-                        std.sys.IoError { .. } => true,
-                    }
-                    if failed {
-                        st.agents.status = fiveed.app.agent_panel.AgentStatus.Failed
-                        fiveed.app.state.State.note(mut st, "agent ${name}: read failed")
-                        changed = true
-                    }
+        if move term is .Some(t) {
+            let mut_t = t
+            let mut_did: bool = false
+            if mut_t.status is .None {
+                let dl: u64 = if budget == 0u64 { 0u64 } else { std.perf.now_ns() + budget }
+                let failed: bool = try {
+                    let (did, _n) = fiveed.agentterm.Terminal.poll_read(mut mut_t, dl)?
+                    mut_did = did
+                    false
+                } catch {
+                    std.sys.IoError { .. } => true,
                 }
-                let exited: bool = mut_t.status is .Some(_)
-                if mut_did || exited {
-                    capture_agent(mut st, mut_t)
+                if failed {
+                    st.agents.status = fiveed.app.agent_panel.AgentStatus.Failed
+                    fiveed.app.state.State.note(mut st, "agent ${name}: read failed")
                     changed = true
                 }
-                let next_fd: Option<i32> = match mut_t.status {
-                    .Some(_) => Option.None,
-                    .None => fiveed.agentterm.Terminal.extra_fd(mut_t),
-                }
-                out.push_linear(Slot { name, gen, term: Option.Some(mut_t), fd: next_fd })
             }
-            .None => {
-                out.push_linear(Slot { name, gen, term: Option.None, fd })
+            let exited: bool = mut_t.status is .Some(_)
+            if mut_did || exited {
+                capture_agent(mut st, mut_t)
+                changed = true
             }
+            let next_fd: Option<i32> = if mut_t.status is .Some(_) {
+                Option.None
+            } else {
+                fiveed.agentterm.Terminal.extra_fd(mut_t)
+            }
+            out.push_linear(Slot { name, gen, term: Option.Some(mut_t), fd: next_fd })
+        } else {
+            out.push_linear(Slot { name, gen, term: Option.None, fd })
         }
     })
     s.slots = out
@@ -460,36 +407,29 @@ priv fn enter_key() -> vt.KeyEvent {
 /// Write one line of text and Return to the active agent's stdin. Returns
 /// false when no running terminal holds the active agent.
 pub fn Session.send_line(mut s: Session, st: fiveed.app.state.State, text: str) -> bool needs { pty.PtySys, std.os.Libc } {
-    let name: str = match st.agents.active {
-        .Some(n) => n.clone(),
-        .None => return false,
-    }
-    let idx: u64 = match find_slot(s, name) {
-        .Some(i) => i,
-        .None => return false,
-    }
+    let .Some(name) = st.agents.active.clone() else { return false }
+    let .Some(idx) = find_slot(s, name) else { return false }
     let out = Vec.new_linear<Slot>()
     let sent: bool = false
     Vec.drain_with<Slot>(move s.slots, |move slot: Slot| {
         let Slot { name: sn, gen, term, fd } = move slot
-        match move term {
-            .Some(t) => {
-                let mut_t = t
-                if sn == name && mut_t.status is .None {
-                    let ok: bool = try {
-                        fiveed.agentterm.Terminal.paste(mut mut_t, text.clone())?
-                        fiveed.agentterm.Terminal.input(mut mut_t, enter_key())?
-                        true
-                    } catch {
-                        std.sys.IoError { .. } => false,
-                    }
-                    if ok {
-                        sent = true
-                    }
+        if move term is .Some(t) {
+            let mut_t = t
+            if sn == name && mut_t.status is .None {
+                let ok: bool = try {
+                    fiveed.agentterm.Terminal.paste(mut mut_t, text.clone())?
+                    fiveed.agentterm.Terminal.input(mut mut_t, enter_key())?
+                    true
+                } catch {
+                    std.sys.IoError { .. } => false,
                 }
-                out.push_linear(Slot { name: sn, gen, term: Option.Some(mut_t), fd })
+                if ok {
+                    sent = true
+                }
             }
-            .None => out.push_linear(Slot { name: sn, gen, term: Option.None, fd }),
+            out.push_linear(Slot { name: sn, gen, term: Option.Some(mut_t), fd })
+        } else {
+            out.push_linear(Slot { name: sn, gen, term: Option.None, fd })
         }
     })
     s.slots = out
@@ -500,9 +440,8 @@ pub fn Session.send_line(mut s: Session, st: fiveed.app.state.State, text: str) 
 pub fn Session.any_fd(s: Session) -> Option<i32> {
     let items = s.slots.view_linear()
     for i in 0..items.len() {
-        match items[i].fd {
-            .Some(fd) => return Option.Some(fd),
-            .None => (),
+        if items[i].fd is .Some(fd) {
+            return Option.Some(fd)
         }
     }
     Option.None
@@ -514,18 +453,14 @@ pub fn Session.close(move s: Session) needs { pty.PtySys, std.os.Libc, std.sys.F
     let Session { slots, done, sink, threads, watchers, .. } = move s
     Vec.drain_with<WatchSlot>(move watchers, |move w: WatchSlot| {
         let WatchSlot { watch, .. } = move w
-        match move watch {
-            .Some(dw) => fiveed.agentterm.DirWatch.close(move dw),
-            .None => (),
+        if move watch is .Some(dw) {
+            fiveed.agentterm.DirWatch.close(move dw)
         }
     })
     Vec.drain_with<Slot>(move slots, |move slot: Slot| {
         let Slot { term, .. } = move slot
-        match move term {
-            .Some(t) => {
-                let _ = fiveed.agentterm.Terminal.stop(move t)
-            }
-            .None => (),
+        if move term is .Some(t) {
+            let _ = fiveed.agentterm.Terminal.stop(move t)
         }
     })
     Vec.drain_with<std.sys.Thread<i32>>(move threads, |move th: std.sys.Thread<i32>| {
@@ -543,24 +478,18 @@ pub fn Session.close(move s: Session) needs { pty.PtySys, std.os.Libc, std.sys.F
 priv fn path_open(st: fiveed.app.state.State, path: str) -> bool {
     let n = st.panels.len()
     for i in 0..n {
-        match st.panels[i].doc.path() {
-            .Some(p) => {
-                if p == path {
-                    return true
-                }
+        if st.panels[i].doc.path() is .Some(p) {
+            if p == path {
+                return true
             }
-            .None => (),
         }
     }
     let m = st.agents.touched_buffers.len()
     for i in 0..m {
-        match st.agents.touched_buffers[i].doc.path() {
-            .Some(p) => {
-                if p == path {
-                    return true
-                }
+        if st.agents.touched_buffers[i].doc.path() is .Some(p) {
+            if p == path {
+                return true
             }
-            .None => (),
         }
     }
     false
@@ -628,10 +557,7 @@ priv fn take_touched(
         } catch {
             std.sys.IoError { .. } => Option.None,
         }
-        let path: str = match got {
-            .Some(p) => p,
-            .None => break,
-        }
+        let .Some(path) = got else { break }
         per_tick += 1u64
         if dw.truncated && !c_trunc {
             c_trunc = true
@@ -659,25 +585,22 @@ priv fn take_touched(
         } catch {
             std.sys.IoError { .. } => Option.None,
         }
-        match move doc {
-            .Some(d) => {
-                let buf = fiveed.app.editor.EditorPane.new(id)
-                buf.doc = d
-                st.agents.touched_buffers.push(buf)
-                opened.push(path.clone())
-                c_count += 1u64
-                fiveed.app.state.State.note(mut st, "agent ${name}: opened ${path}")
-                c_changed = true
-                if st.agents.follow {
-                    let shown = fiveed.app.agent_panel.show_touched(mut st, path)
-                    let _ = shown
-                }
+        if move doc is .Some(d) {
+            let buf = fiveed.app.editor.EditorPane.new(id)
+            buf.doc = d
+            st.agents.touched_buffers.push(buf)
+            opened.push(path.clone())
+            c_count += 1u64
+            fiveed.app.state.State.note(mut st, "agent ${name}: opened ${path}")
+            c_changed = true
+            if st.agents.follow {
+                let shown = fiveed.app.agent_panel.show_touched(mut st, path)
+                let _ = shown
             }
-            .None => {
-                fiveed.app.state.State.note(mut st, "agent ${name}: cannot open ${path}")
-                opened.push(path.clone())
-                c_changed = true
-            }
+        } else {
+            fiveed.app.state.State.note(mut st, "agent ${name}: cannot open ${path}")
+            opened.push(path.clone())
+            c_changed = true
         }
     }
     if dw.truncated && !c_trunc {
@@ -693,9 +616,10 @@ priv fn take_touched(
 
 /// Whether the active agent named `name` is running.
 priv fn agent_running(st: fiveed.app.state.State, name: str) -> bool {
-    match st.agents.active {
-        .Some(n) => n == name && st.agents.status is .Running,
-        .None => false,
+    if st.agents.active is .Some(n) {
+        n == name && st.agents.status is .Running
+    } else {
+        false
     }
 }
 
@@ -709,9 +633,8 @@ pub fn Session.poll_touched(mut s: Session, mut st: fiveed.app.state.State, now_
         if any {
             Vec.drain_with<WatchSlot>(move s.watchers, |move w: WatchSlot| {
                 let WatchSlot { watch, .. } = move w
-                match move watch {
-                    .Some(dw) => fiveed.agentterm.DirWatch.close(move dw),
-                    .None => (),
+                if move watch is .Some(dw) {
+                    fiveed.agentterm.DirWatch.close(move dw)
                 }
             })
             s.watchers = Vec.new_linear<WatchSlot>()
@@ -730,35 +653,29 @@ pub fn Session.poll_touched(mut s: Session, mut st: fiveed.app.state.State, now_
     Vec.drain_with<WatchSlot>(move s.watchers, |move w: WatchSlot| {
         let WatchSlot { name, watch, opened, count, told_more, told_trunc } = move w
         let running: bool = agent_running(st, name)
-        match move watch {
-            .Some(dw) => {
-                if running {
-                    let (o2, c2, m2, t2, ch) = take_touched(
-                        mut dw, name.clone(), move opened, count, told_more, told_trunc, mut st, changed,
-                    )
-                    changed = ch
-                    out.push_linear(WatchSlot {
-                        name,
-                        watch: Option.Some(dw),
-                        opened: o2,
-                        count: c2,
-                        told_more: m2,
-                        told_trunc: t2,
-                    })
-                } else {
-                    fiveed.agentterm.DirWatch.close(move dw)
-                }
+        if move watch is .Some(dw) {
+            if running {
+                let (o2, c2, m2, t2, ch) = take_touched(
+                    mut dw, name.clone(), move opened, count, told_more, told_trunc, mut st, changed,
+                )
+                changed = ch
+                out.push_linear(WatchSlot {
+                    name,
+                    watch: Option.Some(dw),
+                    opened: o2,
+                    count: c2,
+                    told_more: m2,
+                    told_trunc: t2,
+                })
+            } else {
+                fiveed.agentterm.DirWatch.close(move dw)
             }
-            .None => (),
         }
     })
     s.watchers = out
     // Open a watch for the running agent when it does not have one yet.
     if any_running {
-        let name: str = match st.agents.active {
-            .Some(n) => n.clone(),
-            .None => "".clone(),
-        }
+        let name: str = st.agents.active.clone() ?? "".clone()
         let have: bool = false
         let items = s.watchers.view_linear()
         for k in 0..items.len() {
@@ -773,18 +690,15 @@ pub fn Session.poll_touched(mut s: Session, mut st: fiveed.app.state.State, now_
             } catch {
                 std.sys.IoError { .. } => Option.None,
             }
-            match move opened {
-                .Some(dw) => {
-                    s.watchers.push_linear(WatchSlot {
-                        name,
-                        watch: Option.Some(dw),
-                        opened: Vec.new<str>(),
-                        count: 0u64,
-                        told_more: false,
-                        told_trunc: false,
-                    })
-                }
-                .None => (),
+            if move opened is .Some(dw) {
+                s.watchers.push_linear(WatchSlot {
+                    name,
+                    watch: Option.Some(dw),
+                    opened: Vec.new<str>(),
+                    count: 0u64,
+                    told_more: false,
+                    told_trunc: false,
+                })
             }
         }
     }

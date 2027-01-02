@@ -29,6 +29,9 @@ pub enum JobRequest {
     },
     /// `r` in the Commits box: read the full message of `commit`.
     GitMessage { slot: u64, root: str, commit: str },
+    /// The git panel selection changed: read the work and staged diff of
+    /// `item` for the right-hand preview box.
+    GitPreview { slot: u64, root: str, item: fiveed.git.model.Item },
     /// `reload_from_disk` / `reopen`: forced read of the pane's file.
     Reload { slot: u64, pane: u64, path: str },
     /// `Msg.OpenRun`: read the queued `OpenSpec`s (quoted paths, related
@@ -62,6 +65,12 @@ pub enum JobOutcome {
     GitWrite { message: str, error: str },
     /// The full message of `commit` for the reword prompt.
     GitMessage { commit: str, message: Option<str>, error: str },
+    /// The preview of `item` for the git panel's right-hand box.
+    GitPreview {
+        item: fiveed.git.model.Item,
+        preview: Option<fiveed.git.model.Preview>,
+        error: str,
+    },
     /// `reload_from_disk` / `reopen`: the fresh disk read for `pane`, or
     /// `has_read` false when the read failed (`path` is for the message).
     Reload {
@@ -184,13 +193,9 @@ pub fn finish_slot(mut s: fiveed.app.state.State, id: u64) -> bool {
             at = Option.Some(i)
         }
     }
-    match at {
-        .Some(i) => {
-            let _ = try s.jobs.remove(i)
-            true
-        }
-        .None => false,
-    }
+    let .Some(i) = at else { return false }
+    let _ = try s.jobs.remove(i)
+    true
 }
 
 /// Post a reply, `Msg.JobReady(slot)` and wake the UI loop.
@@ -282,6 +287,10 @@ fn handle_request(
             let outcome = run_git_message(root, commit)
             emit(res, inbox, waker, JobReply { slot, outcome })
         }
+        .GitPreview { slot, root, item } => {
+            let outcome = run_git_preview(root, item)
+            emit(res, inbox, waker, JobReply { slot, outcome })
+        }
         .Reload { slot, pane, path } => {
             let outcome = match (try fiveed.core.file.read_disk(path.clone())) {
                 .Ok(read) => JobOutcome.Reload {
@@ -316,9 +325,10 @@ fn handle_request(
                 let m = spec.paths.len()
                 let k = 0u64
                 while k < m && got.is_none() {
-                    let candidate: str = match spec.paths.get_view(k) {
-                        .Some(v) => v.to_owned(),
-                        .None => "".clone(),
+                    let candidate: str = if spec.paths.get_view(k) is .Some(v) {
+                        v.to_owned()
+                    } else {
+                        "".clone()
                     }
                     match (try fiveed.core.file.read_disk(candidate)) {
                         .Ok(read) => got = Option.Some(read),
@@ -326,39 +336,37 @@ fn handle_request(
                     }
                     k = k + 1u64
                 }
-                match got {
-                    .Some(read) => {
-                        let fiveed.core.file.DiskRead { path, data, stamp } = move read
-                        out.push(fiveed.app.jumps.OpenedItem {
-                            path,
-                            pane: spec.pane,
-                            line: spec.line,
-                            column: spec.column,
-                            jump: spec.jump,
-                            has_read: true,
-                            data,
-                            stamp,
-                            error: "".clone(),
-                        })
+                let .Some(read) = got else {
+                    let first: str = if spec.paths.get_view(0u64) is .Some(v) {
+                        v.to_owned()
+                    } else {
+                        "".clone()
                     }
-                    .None => {
-                        let first: str = match spec.paths.get_view(0u64) {
-                            .Some(v) => v.to_owned(),
-                            .None => "".clone(),
-                        }
-                        out.push(fiveed.app.jumps.OpenedItem {
-                            path: first,
-                            pane: spec.pane,
-                            line: spec.line,
-                            column: spec.column,
-                            jump: spec.jump,
-                            has_read: false,
-                            data: Vec.new<u8>(),
-                            stamp: fiveed.app.jumps.no_stamp(),
-                            error: spec.on_fail.clone(),
-                        })
-                    }
+                    out.push(fiveed.app.jumps.OpenedItem {
+                        path: first,
+                        pane: spec.pane,
+                        line: spec.line,
+                        column: spec.column,
+                        jump: spec.jump,
+                        has_read: false,
+                        data: Vec.new<u8>(),
+                        stamp: fiveed.app.jumps.no_stamp(),
+                        error: spec.on_fail.clone(),
+                    })
+                    continue
                 }
+                let fiveed.core.file.DiskRead { path, data, stamp } = move read
+                out.push(fiveed.app.jumps.OpenedItem {
+                    path,
+                    pane: spec.pane,
+                    line: spec.line,
+                    column: spec.column,
+                    jump: spec.jump,
+                    has_read: true,
+                    data,
+                    stamp,
+                    error: "".clone(),
+                })
             }
             emit(res, inbox, waker, JobReply { slot, outcome: JobOutcome.Opened { items: out } })
         }
@@ -408,36 +416,37 @@ fn handle_request(
             }
         }
         .UserDir { slot } => {
-            match fiveed.config.paths.Paths.user_directory(Option.None) {
-                .Some(dir) => match (try std.sys.Fs.make_dir_all(dir.clone())) {
-                    .Ok(_) => {
-                        let flavor = std.path.host_flavor()
-                        let abs: str = if std.path.is_abs_in(flavor, dir.clone()) {
-                            dir.clone()
-                        } else {
-                            match (try std.sys.Fs.resolve(".")) {
-                                .Ok(base) => "${std.path.join_in(flavor, base, dir.clone())}",
-                                .Err(_) => dir.clone(),
-                            }
-                        }
-                        emit(res, inbox, waker, JobReply {
-                            slot,
-                            outcome: JobOutcome.UserDir { path: abs, message: "".clone() },
-                        })
-                    }
-                    .Err(_) => emit(res, inbox, waker, JobReply {
-                        slot,
-                        outcome: JobOutcome.UserDir {
-                            path: "".clone(),
-                            message: "Cannot create ${dir}".clone(),
-                        },
-                    }),
-                },
-                .None => emit(res, inbox, waker, JobReply {
+            let .Some(dir) = fiveed.config.paths.Paths.user_directory(Option.None) else {
+                emit(res, inbox, waker, JobReply {
                     slot,
                     outcome: JobOutcome.UserDir {
                         path: "".clone(),
                         message: "No user configuration directory".clone(),
+                    },
+                })
+                return
+            }
+            match (try std.sys.Fs.make_dir_all(dir.clone())) {
+                .Ok(_) => {
+                    let flavor = std.path.host_flavor()
+                    let abs: str = if std.path.is_abs_in(flavor, dir.clone()) {
+                        dir.clone()
+                    } else {
+                        match (try std.sys.Fs.resolve(".")) {
+                            .Ok(base) => "${std.path.join_in(flavor, base, dir.clone())}",
+                            .Err(_) => dir.clone(),
+                        }
+                    }
+                    emit(res, inbox, waker, JobReply {
+                        slot,
+                        outcome: JobOutcome.UserDir { path: abs, message: "".clone() },
+                    })
+                }
+                .Err(_) => emit(res, inbox, waker, JobReply {
+                    slot,
+                    outcome: JobOutcome.UserDir {
+                        path: "".clone(),
+                        message: "Cannot create ${dir}".clone(),
                     },
                 }),
             }
@@ -533,6 +542,36 @@ pub fn run_git_message(root: str, commit: str) -> JobOutcome needs {
         .Err(error) => JobOutcome.GitMessage {
             commit: commit.clone(),
             message: Option.None,
+            error: fiveed.git.process.GitError.message(error),
+        },
+    }
+}
+
+/// Read the work-tree and staged diff of `item` for the git panel preview.
+pub fn run_git_preview(root: str, item: fiveed.git.model.Item) -> JobOutcome needs {
+    std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys,
+} {
+    let opened = try fiveed.git.repo.Repository.open(root)
+    match opened {
+        .Ok(repo) => {
+            let read = try fiveed.git.repo.Repository.preview(repo, item.clone())
+            fiveed.git.repo.Repository.close(move repo)
+            match read {
+                .Ok(preview) => JobOutcome.GitPreview {
+                    item: item.clone(),
+                    preview: Option.Some(preview),
+                    error: "".clone(),
+                },
+                .Err(error) => JobOutcome.GitPreview {
+                    item: item.clone(),
+                    preview: Option.None,
+                    error: fiveed.git.process.GitError.message(error),
+                },
+            }
+        }
+        .Err(error) => JobOutcome.GitPreview {
+            item: item.clone(),
+            preview: Option.None,
             error: fiveed.git.process.GitError.message(error),
         },
     }
@@ -684,39 +723,39 @@ fn run_build(
                     i = i + 1u64
                 }
                 out.consume(total)
-                match polled {
-                    .Some(exit) => {
-                        if line.len() > 0u64 {
-                            let text = std.bytes.Bytes.into_str_lossy(move line)
-                            line = std.bytes.Bytes.new()
-                            emit(res, inbox, waker, JobReply {
-                                slot,
-                                outcome: JobOutcome.BuildLine { line: strip_cr(text) },
-                            })
-                        }
-                        exit_code = match exit {
-                            .Code { code } => code.to_i32(),
-                            .Signal { number } => 128i32 + number.to_i32(),
-                            .Unknown => -1i32,
-                        }
-                        finished = true
-                    }
-                    .None => std.time.sleep(std.time.millis(10i64)),
+                let .Some(exit) = polled else {
+                    std.time.sleep(std.time.millis(10i64))
+                    continue
                 }
+                if line.len() > 0u64 {
+                    let text = std.bytes.Bytes.into_str_lossy(move line)
+                    line = std.bytes.Bytes.new()
+                    emit(res, inbox, waker, JobReply {
+                        slot,
+                        outcome: JobOutcome.BuildLine { line: strip_cr(text) },
+                    })
+                }
+                exit_code = match exit {
+                    .Code { code } => code.to_i32(),
+                    .Signal { number } => 128i32 + number.to_i32(),
+                    .Unknown => -1i32,
+                }
+                finished = true
             }
             std.bytes.Bytes.clear(mut line)
             std.bytes.Bytes.clear(mut out)
             fiveed.project.jobs.Job.close(move job)
-            match failure {
-                .Some(message) => emit(res, inbox, waker, JobReply {
-                    slot,
-                    outcome: JobOutcome.BuildFailed { message },
-                }),
-                .None => emit(res, inbox, waker, JobReply {
+            let .Some(message) = failure else {
+                emit(res, inbox, waker, JobReply {
                     slot,
                     outcome: JobOutcome.BuildDone { code: exit_code },
-                }),
+                })
+                return
             }
+            emit(res, inbox, waker, JobReply {
+                slot,
+                outcome: JobOutcome.BuildFailed { message },
+            })
         }
     }
 }
@@ -821,20 +860,17 @@ fn check_docs(
     let reads = Vec.new<(u64, fiveed.core.file.DiskRead)>()
     for (id, doc) in docs {
         let path: Option<str> = doc.path()
-        match path {
-            .Some(p) => {
-                let changed: bool = match (try fiveed.core.file.Document.needs_reload(doc)) {
-                    .Ok(v) => v,
-                    .Err(_) => false,
-                }
-                if changed {
-                    match (try fiveed.core.file.read_disk(p)) {
-                        .Ok(r) => reads.push((id, r)),
-                        .Err(_) => (),
-                    }
+        if path is .Some(p) {
+            let changed: bool = match (try fiveed.core.file.Document.needs_reload(doc)) {
+                .Ok(v) => v,
+                .Err(_) => false,
+            }
+            if changed {
+                match (try fiveed.core.file.read_disk(p)) {
+                    .Ok(r) => reads.push((id, r)),
+                    .Err(_) => (),
                 }
             }
-            .None => (),
         }
     }
     if reads.len() > 0u64 {
@@ -902,31 +938,34 @@ pub fn apply_reply(
     let slot = reply.slot
     match reply.outcome {
         .Git { snapshot, error } => {
-            match snapshot {
-                .Some(snap) => {
-                    let in_progress = snap.in_progress.clone()
-                    s.git.snapshot = Option.Some(snap)
-                    s.git.error = "".clone()
-                    s.git.loading = false
-                    fiveed.app.state.State.note(mut s, "Git refreshed")
-                    if s.git.stopped {
-                        match in_progress {
-                            .Some(op) => fiveed.app.state.State.note(
-                                mut s,
-                                "The ${fiveed.git.ops.Op.name(op)} stopped. Fix the conflicts in the files, stage them, then press m",
-                            ),
-                            .None => (),
-                        }
-                        s.git.stopped = false
-                    }
-                }
-                .None => {
-                    s.git.snapshot = Option.None
-                    s.git.error = fiveed.app.state.safe_text(error.clone())
-                    s.git.loading = false
-                    fiveed.app.state.State.note(mut s, "Git: ${error}")
-                }
+            let .Some(snap) = snapshot else {
+                s.git.snapshot = Option.None
+                s.git.error = fiveed.app.state.safe_text(error.clone())
+                s.git.loading = false
+                fiveed.app.state.State.note(mut s, "Git: ${error}")
+                fiveed.app.git_panel.request_preview(mut s)
+                let _ = finish_slot(mut s, slot)
+                return true
             }
+            let in_progress = snap.in_progress.clone()
+            s.git.snapshot = Option.Some(snap)
+            s.git.error = "".clone()
+            s.git.loading = false
+            s.git.preview = Option.None
+            s.git.preview_item = Option.None
+            s.git.preview_lines.clear()
+            s.git.stage_open = false
+            fiveed.app.state.State.note(mut s, "Git refreshed")
+            if s.git.stopped {
+                if in_progress is .Some(op) {
+                    fiveed.app.state.State.note(
+                        mut s,
+                        "The ${fiveed.git.ops.Op.name(op)} stopped. Fix the conflicts in the files, stage them, then press m",
+                    )
+                }
+                s.git.stopped = false
+            }
+            fiveed.app.git_panel.request_preview(mut s)
             let _ = finish_slot(mut s, slot)
             true
         }
@@ -976,9 +1015,10 @@ pub fn apply_reply(
                     at = Option.Some(i)
                 }
             }
-            match at {
-                .Some(i) => { jobs.indexes[i] = (doc, index.clone()) }
-                .None => jobs.indexes.push((doc, index.clone())),
+            if at is .Some(i) {
+                jobs.indexes[i] = (doc, index.clone())
+            } else {
+                jobs.indexes.push((doc, index.clone()))
             }
             // The shell reads the index from `State.indexes` (jump to
             // definition, the function listers, scope scans).
@@ -1013,13 +1053,10 @@ pub fn apply_reply(
         }
         .ProjectReprint { path, text, message, ok } => {
             if ok {
-                match s.project {
-                    .Some(p) => {
-                        let updated = p.clone()
-                        fiveed.project.project.Project.rewritten(mut updated, text.clone())
-                        s.project = Option.Some(updated)
-                    }
-                    .None => (),
+                if s.project is .Some(p) {
+                    let updated = p.clone()
+                    fiveed.project.project.Project.rewritten(mut updated, text.clone())
+                    s.project = Option.Some(updated)
                 }
                 fiveed.app.state.State.note(mut s, "Reprinted ${path}")
             } else {
@@ -1043,17 +1080,17 @@ pub fn apply_reply(
                 s.git.stopped = true
                 let running = s.git.running.clone()
                 s.git.running = Option.None
-                match running {
-                    .Some(action) => fiveed.app.git_panel.failed(mut s, action, error.clone()),
-                    .None => (),
+                if running is .Some(action) {
+                    fiveed.app.git_panel.failed(mut s, action, error.clone())
                 }
             }
             let _ = finish_slot(mut s, slot)
             // Read the repository again so the boxes show the result (or the
             // stopped operation's `IN PROGRESS` row).
-            let root = match s.git.snapshot {
-                .Some(snap) => snap.root.clone(),
-                .None => s.root.clone(),
+            let root = if s.git.snapshot is .Some(snap) {
+                snap.root.clone()
+            } else {
+                s.root.clone()
             }
             let count = git_commit_count(s.config.clone())
             let graph = git_graph(s.config.clone())
@@ -1062,15 +1099,32 @@ pub fn apply_reply(
             true
         }
         .GitMessage { commit, message, error } => {
-            match message {
-                .Some(text) => fiveed.app.git_panel.open_reword(mut s, commit, text),
-                .None => {
-                    let why = if error.len() > 0u64 {
-                        error
-                    } else {
-                        "Cannot read the commit message".clone()
-                    }
-                    fiveed.app.git_panel.log(mut s, why)
+            let .Some(text) = message else {
+                let why = if error.len() > 0u64 {
+                    error
+                } else {
+                    "Cannot read the commit message".clone()
+                }
+                fiveed.app.git_panel.log(mut s, why)
+                let _ = finish_slot(mut s, slot)
+                return true
+            }
+            fiveed.app.git_panel.open_reword(mut s, commit, text)
+            let _ = finish_slot(mut s, slot)
+            true
+        }
+        .GitPreview { item, preview, error } => {
+            // Only apply when the selection still points at `item`.
+            let same = if s.git.selected_item() is .Some(current) {
+                std.Eq.eq(current, item)
+            } else {
+                false
+            }
+            if same && s.git.open {
+                if preview is .Some(p) {
+                    s.git.set_preview(p)
+                } else if error.len() > 0u64 {
+                    fiveed.app.git_panel.log(mut s, "git preview: ${error}")
                 }
             }
             let _ = finish_slot(mut s, slot)
@@ -1145,35 +1199,36 @@ pub fn apply_reply(
             true
         }
         .Project { ok, project, files, message } => {
-            if ok {
-                match project {
-                    .Some(p) => {
-                        let root = p.root.clone()
-                        let name = p.name.clone()
-                        s.project = Option.Some(p)
-                        s.root = root
-                        let opened = if files.len() < 32u64 { files.len() } else { 32u64 }
-                        for i in 0..opened {
-                            let path: str = match files.get_view(i) {
-                                .Some(v) => v.to_owned(),
-                                .None => "".clone(),
-                            }
-                            fiveed.app.jumps.queue_open(mut s, fiveed.app.jumps.OpenSpec {
-                                paths: fiveed.app.jumps.single(path),
-                                pane: fiveed.app.jumps.OPEN_NEW,
-                                line: 0u64,
-                                column: 0u64,
-                                jump: false,
-                                on_fail: "File not found".clone(),
-                            })
-                        }
-                        fiveed.app.state.State.note(mut s, "Loaded ${name} (opened ${opened})")
-                    }
-                    .None => (),
-                }
-            } else {
+            if !ok {
                 fiveed.app.state.State.note(mut s, message)
+                let _ = finish_slot(mut s, slot)
+                return true
             }
+            let .Some(p) = project else {
+                let _ = finish_slot(mut s, slot)
+                return true
+            }
+            let root = p.root.clone()
+            let name = p.name.clone()
+            s.project = Option.Some(p)
+            s.root = root
+            let opened = if files.len() < 32u64 { files.len() } else { 32u64 }
+            for i in 0..opened {
+                let path: str = if files.get_view(i) is .Some(v) {
+                    v.to_owned()
+                } else {
+                    "".clone()
+                }
+                fiveed.app.jumps.queue_open(mut s, fiveed.app.jumps.OpenSpec {
+                    paths: fiveed.app.jumps.single(path),
+                    pane: fiveed.app.jumps.OPEN_NEW,
+                    line: 0u64,
+                    column: 0u64,
+                    jump: false,
+                    on_fail: "File not found".clone(),
+                })
+            }
+            fiveed.app.state.State.note(mut s, "Loaded ${name} (opened ${opened})")
             let _ = finish_slot(mut s, slot)
             true
         }
@@ -1205,9 +1260,10 @@ pub fn apply_reply(
             }
             let opened = files.len()
             for i in 0..opened {
-                let path: str = match files.get_view(i) {
-                    .Some(v) => v.to_owned(),
-                    .None => "".clone(),
+                let path: str = if files.get_view(i) is .Some(v) {
+                    v.to_owned()
+                } else {
+                    "".clone()
                 }
                 fiveed.app.jumps.queue_open(mut s, fiveed.app.jumps.OpenSpec {
                     paths: fiveed.app.jumps.single(path),
@@ -1236,10 +1292,7 @@ pub fn apply_opened(
         let want = item.pane.to_u64()
         if want < n { want } else { n }
     } else if item.pane == fiveed.app.jumps.OPEN_OTHER {
-        match fiveed.app.jumps.other_ix(s) {
-            .Some(ix) => ix,
-            .None => n,
-        }
+        fiveed.app.jumps.other_ix(s) ?? n
     } else if item.pane == fiveed.app.jumps.OPEN_NEW {
         n
     } else {
@@ -1478,12 +1531,9 @@ pub fn submit_reprint(
     mut s: fiveed.app.state.State,
     mut jobs: Jobs,
 ) -> Option<u64> {
-    let project = match s.project {
-        .Some(p) => p.clone(),
-        .None => {
-            fiveed.app.state.State.note(mut s, "Load a project first")
-            return Option.None
-        }
+    let .Some(project) = s.project.clone() else {
+        fiveed.app.state.State.note(mut s, "Load a project first")
+        return Option.None
     }
     let slot = start_slot(mut s, fiveed.app.state.JobKind.ProjectPrint, "project reprint")
     let sent = std.sync.Sink.try_send(jobs.request_sink, JobRequest.Reprint { slot, project })
@@ -1504,14 +1554,9 @@ pub fn submit_reload(
     mut jobs: Jobs,
 ) -> Option<u64> {
     let i = fiveed.app.state.State.active_index(s)
-    let pane = match s.panels.get_view(i) {
-        .Some(p) => p.id,
-        .None => return Option.None,
-    }
-    let path = match s.panels[i].doc.path() {
-        .Some(p) => p.clone(),
-        .None => return Option.None,
-    }
+    let .Some(p) = s.panels.get_view(i) else { return Option.None }
+    let pane: u64 = p.id
+    let .Some(path) = s.panels[i].doc.path() else { return Option.None }
     let slot = start_slot(mut s, fiveed.app.state.JobKind.Reload, "reload")
     let sent = std.sync.Sink.try_send(jobs.request_sink, JobRequest.Reload { slot, pane, path })
     match sent {
@@ -1534,10 +1579,8 @@ pub fn submit_open(mut s: fiveed.app.state.State, mut jobs: Jobs) -> Option<u64>
         if s.opening.len() == 0u64 {
             break
         }
-        match s.opening.try_remove(0u64) {
-            .Some(spec) => items.push(spec),
-            .None => break,
-        }
+        let .Some(spec) = s.opening.try_remove(0u64) else { break }
+        items.push(spec)
     }
     let slot = start_slot(mut s, fiveed.app.state.JobKind.Open, "open")
     let sent = std.sync.Sink.try_send(jobs.request_sink, JobRequest.Open { slot, items })
@@ -1576,18 +1619,12 @@ pub fn submit_project_command(
     mut s: fiveed.app.state.State,
     mut jobs: Jobs,
 ) -> Option<u64> {
-    let name = match s.project_command {
-        .Some(n) => n.clone(),
-        .None => return Option.None,
-    };
+    let .Some(name) = s.project_command.clone() else { return Option.None }
     s.project_command = Option.None
-    let project = match s.project {
-        .Some(p) => p.clone(),
-        .None => {
-            fiveed.app.state.State.note(mut s, "Load a project first")
-            return Option.None
-        }
-    };
+    let .Some(project) = s.project.clone() else {
+        fiveed.app.state.State.note(mut s, "Load a project first")
+        return Option.None
+    }
     let slot = start_slot(mut s, fiveed.app.state.JobKind.Project, "project command")
     let sent = std.sync.Sink.try_send(jobs.request_sink, JobRequest.ProjectCommand { slot, project, name })
     match sent {
@@ -1639,18 +1676,14 @@ pub fn submit_open_all(
 
 /// `git_panel_commit_count` (`docs/config.md`): 300 by default, 1 to 5000.
 pub fn git_commit_count(config: fiveed.config.parse.Config) -> u64 {
-    match config.number("git_panel_commit_count") {
-        .Some(v) => {
-            let n = v.to_u64()
-            if n < 1u64 {
-                1u64
-            } else if n > 5000u64 {
-                5000u64
-            } else {
-                n
-            }
-        }
-        .None => 300u64,
+    let .Some(v) = config.number("git_panel_commit_count") else { return 300u64 }
+    let n = v.to_u64()
+    if n < 1u64 {
+        1u64
+    } else if n > 5000u64 {
+        5000u64
+    } else {
+        n
     }
 }
 
@@ -1666,12 +1699,9 @@ pub fn submit_git_write(
     mut jobs: Jobs,
     action: fiveed.git.model.Action,
 ) -> Option<u64> {
-    let snapshot = match s.git.snapshot {
-        .Some(snap) => snap.clone(),
-        .None => {
-            fiveed.app.state.State.note(mut s, "The repository has not been read yet")
-            return Option.None
-        }
+    let .Some(snapshot) = s.git.snapshot.clone() else {
+        fiveed.app.state.State.note(mut s, "The repository has not been read yet")
+        return Option.None
     }
     let root = snapshot.root.clone()
     let slot = start_slot(mut s, fiveed.app.state.JobKind.GitWrite, "git write")
@@ -1699,9 +1729,10 @@ pub fn submit_git_message(
     mut jobs: Jobs,
     commit: str,
 ) -> Option<u64> {
-    let root = match s.git.snapshot {
-        .Some(snap) => snap.root.clone(),
-        .None => s.root.clone(),
+    let root = if s.git.snapshot is .Some(snap) {
+        snap.root.clone()
+    } else {
+        s.root.clone()
     }
     let slot = start_slot(mut s, fiveed.app.state.JobKind.GitWrite, "git message")
     let sent = std.sync.Sink.try_send(jobs.request_sink, JobRequest.GitMessage {
@@ -1712,6 +1743,44 @@ pub fn submit_git_message(
     match sent {
         .Ok(_) => Option.Some(slot),
         .Err(_) => {
+            let _ = finish_slot(mut s, slot)
+            fiveed.app.state.State.note(mut s, "Git job queue closed")
+            Option.None
+        }
+    }
+}
+
+/// Submit a preview read for the row selected in the git panel.
+pub fn submit_git_preview(
+    mut s: fiveed.app.state.State,
+    mut jobs: Jobs,
+) -> Option<u64> {
+    if !s.git.open {
+        return Option.None
+    }
+    let .Some(snapshot) = s.git.snapshot.clone() else { return Option.None }
+    let .Some(item) = s.git.selected_item() else { return Option.None }
+    // The preview of this row is already loaded or being read.
+    let same = if s.git.preview_item is .Some(current) {
+        std.Eq.eq(current, item)
+    } else {
+        false
+    }
+    if same {
+        return Option.None
+    }
+    let slot = start_slot(mut s, fiveed.app.state.JobKind.GitRefresh, "git preview")
+    s.git.preview_item = Option.Some(item.clone())
+    s.git.set_preview_staged(false)
+    let sent = std.sync.Sink.try_send(jobs.request_sink, JobRequest.GitPreview {
+        slot,
+        root: snapshot.root.clone(),
+        item: item.clone(),
+    })
+    match sent {
+        .Ok(_) => Option.Some(slot),
+        .Err(_) => {
+            s.git.preview_item = Option.None
             let _ = finish_slot(mut s, slot)
             fiveed.app.state.State.note(mut s, "Git job queue closed")
             Option.None
