@@ -1046,19 +1046,6 @@ priv fn common_ends(left: [u8], right: [u8], data: [u8]) -> (u64, u64) {
     (p, s)
 }
 
-/// Whether two offset lists are identical.
-priv fn same_offsets(a: [u64], b: [u64]) -> bool {
-    if a.len() != b.len() {
-        return false
-    }
-    for i in 0..a.len() {
-        if a[i] != b[i] {
-            return false
-        }
-    }
-    true
-}
-
 priv fn returns_translate(offset: u64, old: [u64], logical: [u64]) -> u64 {
     let plain = offset - count_lt(old, offset)
     plain + count_lt(logical, plain)
@@ -1124,7 +1111,7 @@ priv fn Buffer.apply_returns(mut b: Buffer, old: [u64], new: [u64], mut views: [
 /// of carriage returns to drop, `new` the offsets where one is inserted.
 /// Views and anchors are remapped through the same helpers as `apply`.
 pub fn Buffer.set_returns(mut b: Buffer, old: [u64], new: [u64], mut views: [View]) {
-    if same_offsets(old, new) {
+    if std.slice.eq(old, new) {
         return
     }
     b.apply_returns(old, new, mut views)

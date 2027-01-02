@@ -25,10 +25,6 @@ pub struct Diagnostic {
     pub sub: bool
 }
 
-priv fn is_ascii_digit(b: u8) -> bool {
-    b >= 48u8 && b <= 57u8
-}
-
 /// Byte offset of the first non-whitespace byte (`str::trim_start`).
 priv fn trim_start_pos(s: str) -> u64 {
     let pos: u64 = 0u64
@@ -61,59 +57,31 @@ priv fn trim_both(s: str) -> str {
 }
 
 priv fn all_digits(s: str) -> bool {
-    if s.len() == 0u64 {
-        return false
-    }
-    let i: u64 = 0u64
-    while i < s.len() {
-        if !is_ascii_digit(s.byte(i)) {
-            return false
-        }
-        i += 1u64
-    }
-    true
+    s.len() > 0u64 && std.text.skip_bytes(s, 0u64, std.text.is_ascii_digit) == s.len()
 }
 
-/// Byte offset of the last occurrence of `needle`, if any.
-priv fn find_last_byte(s: str, needle: u8) -> Option<u64> {
-    let found: Option<u64> = Option.None
-    let i: u64 = 0u64
-    while i < s.len() {
-        if s.byte(i) == needle {
-            found = Option.Some(i)
-        }
-        i += 1u64
-    }
-    found
-}
-
-/// Byte offset of the first occurrence of `needle`, if any.
-priv fn find_pair(s: str, needle: str) -> Option<u64> {
-    let i: u64 = 0u64
-    while i + needle.len() <= s.len() {
-        if std.text.matches_at(s, i, needle) {
-            return Option.Some(i)
-        }
-        i += 1u64
-    }
-    Option.None
+/// `usize::from_str`: optional leading `+`, one or more ASCII digits, checked
+/// for `u64` overflow.
+priv fn parse_usize(s: str) -> Option<u64> {
+    let n: Option<u64> = try std.num.parse_u64(s)
+    n
 }
 
 /// `location`: `path(line,col):` paren form first, then `path:line[:col]`.
 /// Reference: `location` in diagnostics.rs.
 priv fn split_location(s: str) -> Option<(str, str, Option<str>)> {
-    let open: Option<u64> = find_last_byte(s, 40u8)
+    let open: Option<u64> = std.bytes.rfind_byte(s, 40u8)
     if open is .Some(idx) {
         let rest: str = s[idx + 1u64..s.len()].clone()
-        let sep: Option<u64> = find_pair(rest, "):")
+        let sep: Option<u64> = std.text.find_sub_in(rest, 0u64, rest.len(), "):")
         if sep is .Some(k) {
             let pair: str = rest[0u64..k].clone()
-            let first_comma: Option<u64> = find_first_byte(pair, 44u8)
+            let first_comma: Option<u64> = std.bytes.find_byte_opt(pair, 44u8)
             match first_comma {
                 .Some(c) => {
                     let first: str = pair[0u64..c].clone()
                     let tail: str = pair[c + 1u64..pair.len()].clone()
-                    let second: str = match find_first_byte(tail, 44u8) {
+                    let second: str = match std.bytes.find_byte_opt(tail, 44u8) {
                         .Some(c2) => tail[0u64..c2].clone(),
                         .None => tail,
                     }
@@ -151,46 +119,6 @@ priv fn split_location(s: str) -> Option<(str, str, Option<str>)> {
         i += 1u64
     }
     Option.None
-}
-
-priv fn find_first_byte(s: str, needle: u8) -> Option<u64> {
-    let i: u64 = 0u64
-    while i < s.len() {
-        if s.byte(i) == needle {
-            return Option.Some(i)
-        }
-        i += 1u64
-    }
-    Option.None
-}
-
-/// `usize::from_str`: optional leading `+`, one or more ASCII digits, checked
-/// for `u64` overflow.
-priv fn parse_usize(s: str) -> Option<u64> {
-    if s.len() == 0u64 {
-        return Option.None
-    }
-    let i: u64 = 0u64
-    if s.byte(0u64) == 43u8 {
-        if s.len() == 1u64 {
-            return Option.None
-        }
-        i = 1u64
-    }
-    let acc: u64 = 0u64
-    while i < s.len() {
-        let b = s.byte(i)
-        if !is_ascii_digit(b) {
-            return Option.None
-        }
-        let d: u64 = (b - 48u8).to_u64()
-        if acc > (18_446_744_073_709_551_615u64 - d) / 10u64 {
-            return Option.None
-        }
-        acc = acc * 10u64 + d
-        i += 1u64
-    }
-    Option.Some(acc)
 }
 
 /// Parse one compiler output line into a jump target. Reference:

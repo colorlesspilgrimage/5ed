@@ -166,33 +166,6 @@ priv fn ends_with_bytes(name: str, seg: str) -> bool {
     true
 }
 
-priv fn find_segment(name: str, start: u64, end: u64, seg: str) -> Option<u64> {
-    if seg.len() == 0u64 {
-        return Option.Some(start)
-    }
-    if end < start || end - start < seg.len() {
-        return Option.None
-    }
-    let last: u64 = end - seg.len()
-    let i: u64 = start
-    while i <= last {
-        let j: u64 = 0u64
-        let matched: bool = true
-        while j < seg.len() {
-            if name.byte(i + j) != seg.byte(j) {
-                matched = false
-                break
-            }
-            j += 1u64
-        }
-        if matched {
-            return Option.Some(i - start)
-        }
-        i += 1u64
-    }
-    Option.None
-}
-
 priv fn glob_matches(g: Glob, name: str) -> bool {
     if g.segments.len() == 1u64 {
         let only: str = g.segments[0u64].clone()
@@ -222,10 +195,11 @@ priv fn glob_matches(g: Glob, name: str) -> bool {
             if pos > end {
                 return false
             }
-            match find_segment(name, pos, end, seg) {
-                .Some(off) => { pos += off + seg.len() }
-                .None => return false,
+            let at = std.bytes.find(name, pos, end, seg)
+            if at >= end {
+                return false
             }
+            pos = at + seg.len()
         }
         k += 1u64
     }

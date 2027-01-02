@@ -314,59 +314,30 @@ priv fn Parser.error(p: Parser, message: str) -> ConfigError {
     ConfigError { line: p.line(), message: message.clone() }
 }
 
-/// Value of one hexadecimal digit byte.
-priv fn hex_digit(b: u8) -> Option<u32> {
-    if b >= 48u8 && b <= 57u8 {
-        Option.Some((b - 48u8).to_u32())
-    } else if b >= 65u8 && b <= 70u8 {
-        Option.Some((b - 65u8 + 10u8).to_u32())
-    } else if b >= 97u8 && b <= 102u8 {
-        Option.Some((b - 97u8 + 10u8).to_u32())
-    } else {
-        Option.None
-    }
-}
-
 /// Parse an identifier-shaped word as a `u32`: `0x`/`0X` hex or decimal.
 priv fn parse_number(word: str) -> Option<u32> {
     if word.starts_with("0x") || word.starts_with("0X") {
         let hex: view str = word[2..]
-        if hex.len() == 0u64 {
+        if hex.len() == 0u64 || hex.byte(0u64) == 43u8 {
             return Option.None
         }
-        let acc: u64 = 0u64
-        let i: u64 = 0u64
-        while i < hex.len() {
-            match hex_digit(hex.byte(i)) {
-                .Some(d) => {
-                    acc = acc * 16u64 + d.to_u64()
-                    if acc > 4_294_967_295u64 {
-                        return Option.None
-                    }
+        let n: Option<u64> = try std.num.parse_u64_radix(hex, 16u8)
+        match n {
+            .Some(v) => {
+                if v > 4_294_967_295u64 {
+                    Option.None
+                } else {
+                    Option.Some(v.to_u32())
                 }
-                .None => return Option.None,
             }
-            i += 1u64
+            .None => Option.None,
         }
-        Option.Some(acc.to_u32())
     } else {
-        if word.len() == 0u64 {
+        if word.len() == 0u64 || !std.text.is_ascii_digit(word.byte(0u64)) {
             return Option.None
         }
-        let acc: u64 = 0u64
-        let i: u64 = 0u64
-        while i < word.len() {
-            let b = word.byte(i)
-            if b < 48u8 || b > 57u8 {
-                return Option.None
-            }
-            acc = acc * 10u64 + (b - 48u8).to_u64()
-            if acc > 4_294_967_295u64 {
-                return Option.None
-            }
-            i += 1u64
-        }
-        Option.Some(acc.to_u32())
+        let n: Option<u32> = try std.num.parse_u32(word)
+        n
     }
 }
 
