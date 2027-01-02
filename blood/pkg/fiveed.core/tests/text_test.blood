@@ -154,14 +154,14 @@ test "word_start and word_end span the identifier run" {
 }
 
 test "width measures display cells with std.text.str_width" {
-    assert width("") == 0
-    assert width("hello") == 5
-    assert width("漢字") == 4
-    assert width("👍") == 2
-    assert width("e\u{301}") == 1
-    assert width("\t") == 0
+    assert std.text.str_width("") == 0
+    assert std.text.str_width("hello") == 5
+    assert std.text.str_width("漢字") == 4
+    assert std.text.str_width("👍") == 2
+    assert std.text.str_width("e\u{301}") == 1
+    assert std.text.str_width("\t") == 0
     let family = "👨\u{200d}👩\u{200d}👧\u{200d}👦"
-    assert width(family) == 2
+    assert std.text.str_width(family) == 2
 }
 
 test "byte_width measures one character and invalid bytes take one cell" {
@@ -195,7 +195,7 @@ test "width_of sums display cells over a byte range" {
     assert width_of(comb, 0, comb.len()) == 1
     let family = "👨\u{200d}👩\u{200d}👧\u{200d}👦"
     let fam = std.bytes.of_str(family)
-    assert width_of(fam, 0, fam.len()) == width(family)
+    assert width_of(fam, 0, fam.len()) == std.text.str_width(family)
     let cjk = std.bytes.of_str("漢")
     assert width_of(cjk, 0, 1) == 1
     assert width_of(cjk, 0, 2) == 1

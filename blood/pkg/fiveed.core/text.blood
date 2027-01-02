@@ -180,11 +180,6 @@ pub fn word_end(data: [u8], pos: u64) -> u64 {
     at
 }
 
-/// Display width of `s` in cells.
-pub fn width(s: str) -> u64 {
-    std.text.str_width(s)
-}
-
 /// Display width of the character starting at `data[pos]`; an invalid byte
 /// takes one cell.
 pub fn byte_width(data: [u8], pos: u64) -> u64 {

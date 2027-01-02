@@ -263,10 +263,6 @@ priv fn members(value: Option<fiveed.config.parse.Value>) -> Vec<(Option<str>, f
     }
 }
 
-priv fn enabled(value: fiveed.config.parse.Value, key: str) -> bool {
-    value.flag(key)
-}
-
 priv fn file_name_of(path: str) -> str {
     try {
         std.path.file_name(path)?
@@ -306,7 +302,7 @@ priv fn scan_load_path(
         .Some(d) => d,
         .None => return Vec.new<str>(),
     }
-    let dir_raw: str = if enabled(entry.clone(), "relative") {
+    let dir_raw: str = if entry.clone().flag("relative") {
         std.path.join(root, dir_text)
     } else {
         dir_text.clone()
@@ -320,7 +316,7 @@ priv fn scan_load_path(
     let files: Vec<str> = Vec.new<str>()
     let stack: Vec<str> = Vec.new<str>()
     stack.push(dir.clone())
-    let recursive: bool = enabled(entry, "recursive")
+    let recursive: bool = entry.flag("recursive")
     while stack.len() > 0u64 {
         let folder: str = match try stack.pop() {
             .Ok(value) => value,
@@ -453,9 +449,9 @@ pub fn Project.load(
                             }
                             let spec: fiveed.project.jobs.Build =
                                 fiveed.project.jobs.Build.shell(root, script, out)
-                            spec.save = enabled(value.clone(), "save_dirty_files")
-                            spec.footer = enabled(value.clone(), "footer_panel")
-                            spec.follow = enabled(value, "cursor_at_end")
+                            spec.save = value.clone().flag("save_dirty_files")
+                            spec.footer = value.clone().flag("footer_panel")
+                            spec.follow = value.flag("cursor_at_end")
                             commands.push((key.clone(), spec))
                         }
                     }
