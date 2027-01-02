@@ -68,7 +68,7 @@ The state of a few settings can also be toggled while 5ed runs with the commands
 | `default_font_hinting` | `false` | Use font hinting. |
 | `ui_font_name` | `"Inter-SemiBold.ttf"` | The font file for the interface: the file bar, the status bar and the query bars. 5ed looks for it as `default_font_name` does. Empty (`""`) uses the code font. When the file is not found, 5ed prints a message and the interface uses the code font. |
 | `ui_font_size` | `12` | Size of the interface font in points. `0` uses the size of the code font. |
-| `show_key_hints` | `true` | A row along the bottom of the window shows the keys of whatever has the focus: an editor panel, a query bar, a lister, the git panel, an agent pane or the build panel. The keys come from the active bindings, so a rebinding shows at once. `false` hides the row. |
+| `show_key_hints` | `true` | A row along the bottom of the window shows the keys of whatever has the focus: an editor panel, a query bar, a lister, the git panel or the build panel. The keys come from the active bindings, so a rebinding shows at once. `false` hides the row. |
 | `default_font_aa_mode` | `"8bit"` | `"8bit"` draws glyphs with 256 opacity levels. `"1bit"` draws them with on or off pixels. |
 | `animation_idle_timeout` | `120` | Seconds with no input before a theme that animates stops. A key, a click, the wheel or a mouse move over the window starts it again. `"never"` or `0` keeps it moving for as long as the window has focus. Whatever the value, the animation stops while another window has the focus, so an idle 5ed costs no CPU. A config without the key uses 120. |
 

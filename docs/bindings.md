@@ -11,7 +11,6 @@ The file has one list for each **map**. A map is a set of keys that is active in
 | `keys_global` | Every view. The shipped file leaves it empty: the Space leader covers every command. |
 | `keys_file` | A text view. It also has everything in `keys_global`. |
 | `keys_code` | A buffer whose extension is in `treat_as_code`. It also has everything in `keys_file`. |
-| `keys_agent` | An [agent pane](agents.md). The shipped file defines no `keys_agent` map: every key goes to the program. |
 | `keys_git` | The [git panel](git.md). The shipped file defines no `keys_git` map: the panel reads its own keys. |
 | `keys_space` | The first level of the Space leader: the key after `Space` in command mode. The shipped file binds only `x` (command lister) and `q` (quit) here. |
 | `keys_space_f`, `keys_space_e`, `keys_space_s`, `keys_space_n`, `keys_space_v`, `keys_space_c`, `keys_space_g`, `keys_space_p`, `keys_space_a`, `keys_space_m`, `keys_space_r` | The second level of the Space leader: the key after `Space` and the group letter. |
@@ -57,9 +56,9 @@ The editor has three keyboard modes. It starts in **command** mode:
 - In command mode, `Space` opens the **Space leader** at its first level: the next key is looked up in `keys_space`. The shipped `keys_space` has two direct commands, `x` and `q`; any other letter is a group letter. `Space` then a group letter keeps the leader open at its second level: the next key is looked up in `keys_space_<group>`. `Escape`, an unbound key, or leaving the editor cancels the leader at either level without running anything. A hint overlay lists the keys of the current level while it waits: the groups and the direct keys at the first level, the commands of the group at the second.
 - `v` in command mode enters **visual** mode: the cursor becomes the mark and motions extend the selection. `v` again or `Escape` leaves it. In visual mode the arrows, `Home`, `End`, `PageUp`, `PageDown` and `Tab` work as in command mode, and `Space` opens the leader in `keys_visual`: `c` copies, `x` cuts, `p` pastes over the selection; each of them leaves visual mode.
 
-The mode is per application, not per pane. Prompts, listers, the git panel, the build panel and agent panes keep their own key handling and are not affected by the mode; leaving a prompt or lister for the editor keeps the current mode. The status bar shows a `5ED` pill with the mode beside it: `insert` on an amber pill in insert mode, `visual` on the accent pill in visual mode, `command` in quiet text in command mode. Insert mode also draws a bar cursor instead of a block, and the background ambience warms to amber.
+The mode is per application, not per pane. Prompts, listers, the git panel and the build panel keep their own key handling and are not affected by the mode; leaving a prompt or lister for the editor keeps the current mode. The status bar shows a `5ED` pill with the mode beside it: `insert` on an amber pill in insert mode, `visual` on the accent pill in visual mode, `command` in quiet text in command mode. Insert mode also draws a bar cursor instead of a block, and the background ambience warms to amber.
 
-A read-only buffer keeps `Return` on its `if_read_only_goto_position` binding instead of entering insert mode. (The Blood shell has no read-only editor pane yet; the build output lives in the build panel.)
+A read-only buffer (such as `*agent*`, see [Agents](agents.md)) keeps `Return` on its `if_read_only_goto_position` binding instead of entering insert mode.
 
 ## What is always bound
 

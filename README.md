@@ -15,7 +15,7 @@ A keyboard-driven code editor for Linux with split panes, built-in Git, and term
 | `fiveed.git` | Git command execution and parsing |
 | `fiveed.project` | Project files, build commands and diagnostics |
 | `fiveed.syntax` | C/C++ lexer and code index |
-| `fiveed.agentterm` | Terminal emulator, PTY handling and agent panes |
+| `fiveed.agentterm` | Terminal emulator and PTY handling for the background agent |
 | `fiveed.proc` | Process-group and signal helpers |
 | `fiveed.app` | Terminal UI shell and the `5ed` binary |
 
@@ -26,7 +26,7 @@ A keyboard-driven code editor for Linux with split panes, built-in Git, and term
 - **Code tools.** Syntax highlighting, code indexing, definition jumps, search/replace and auto-indentation. See [Code index](docs/code-index.md).
 - **Projects and builds.** Command-driven project files (`project.5ed`), discovered `build.sh` or builds, compiler output captured in `*compilation*`, and build commands that open diagnostics. See [Projects](docs/projects.md).
 - **Git panel.** Status, diffs, staging, branches, commits and stashes without leaving the editor. See [Git panel](docs/git.md).
-- **Terminal and agent panes.** Run a shell, Claude Code, Codex or another tool in a pane next to the editor. See [Agent panes](docs/agents.md).
+- **Agents.** Run Claude Code, Codex or another tool in the background, message it from a prompt, and read its output in the `*agent*` buffer. See [Agents](docs/agents.md).
 
 ## Build and test
 

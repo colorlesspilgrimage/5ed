@@ -23,8 +23,9 @@ port and the legacy C++ editor were retired at the cutover.
   and build commands that open diagnostics. See [Projects](docs/projects.md).
 - **Git panel.** Status, diffs, staging, branches, commits and stashes without
   leaving the editor. See [Git panel](docs/git.md).
-- **Terminal and agent panes.** Run a shell, Claude Code, Codex or another tool
-  in a pane next to the editor. See [Agent panes](docs/agents.md).
+- **Agents.** Run Claude Code, Codex or another tool in the background, message
+  it from a prompt, and read its output in the `*agent*` buffer. See
+  [Agents](docs/agents.md).
 - **Editing modes.** The cursor-and-mark mode and a notepad-like edit mode. See
   [Notepad-like mode](docs/notepad-mode.md).
 
