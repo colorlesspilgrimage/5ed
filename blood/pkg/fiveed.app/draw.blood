@@ -21,13 +21,14 @@ priv fn draw_themed(mut s: fiveed.app.state.State, mut v: tui.View<fiveed.app.st
     )
     v.col(tui.Box { width: .Fill, height: .Fill }) { mut v =>
         v.box(tui.Box { width: .Fill, height: .Fill }) { mut v =>
-            match s.overlay {
-                .Some(p) => match p {
+            if s.overlay is .Some(p) {
+                match p {
                     .Git => fiveed.app.git_panel.draw(s, mut v),
                     .Build => fiveed.app.build_panel.draw(s, mut v),
                     .Editor => fiveed.app.editor.draw_pane(s, mut v),
-                },
-                .None => fiveed.app.editor.draw_pane(s, mut v),
+                }
+            } else {
+                fiveed.app.editor.draw_pane(s, mut v)
             }
         }
         v.text_untrusted(s.message, .{ dim: true })
@@ -249,9 +250,10 @@ priv fn draw_status(s: fiveed.app.state.State, mut v: tui.View<fiveed.app.state.
     // 0 = dot + name, 9 = does not fit. `agent_fit` is 0 when there is no
     // running agent to show.
     let agent_fit: u64 = 0u64
-    let agent_name: str = match s.agents.active {
-        .Some(n) => fiveed.app.state.safe_text(n.clone()),
-        .None => "".clone(),
+    let agent_name: str = if s.agents.active is .Some(n) {
+        fiveed.app.state.safe_text(n.clone())
+    } else {
+        "".clone()
     }
     let agent_working: bool = agent_name.len() > 0u64 && fiveed.app.agent_panel.agent_working(s.agents, now_ns)
     let agent_exited: bool = agent_name.len() > 0u64 && s.agents.status is .Exited(_)
@@ -374,18 +376,17 @@ pub fn status_title(s: fiveed.app.state.State) -> str {
     if !(s.focus is fiveed.app.state.Focus.Editor) {
         return "".clone()
     }
-    match s.panels.get_view(fiveed.app.state.State.active_index(s)) {
-        .Some(pane) => {
-            let full = fiveed.app.state.safe_text(pane.title())
-            let n = full.len()
-            let start = match std.bytes.rfind_byte(full, 47u8) {
-                .Some(at) => at + 1u64,
-                .None => 0u64,
-            }
-            full[start..n].clone()
-        }
-        .None => "".clone(),
+    let .Some(pane) = s.panels.get_view(fiveed.app.state.State.active_index(s)) else {
+        return "".clone()
     }
+    let full = fiveed.app.state.safe_text(pane.title())
+    let n = full.len()
+    let start = if std.bytes.rfind_byte(full, 47u8) is .Some(at) {
+        at + 1u64
+    } else {
+        0u64
+    }
+    full[start..n].clone()
 }
 
 /// Left side of the status bar as plain text: `5ED · mode · focus · title`
