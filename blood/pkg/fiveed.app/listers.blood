@@ -94,13 +94,13 @@ pub fn ListerState.close(mut s: ListerState) {
 /// Score one item against `query`: the label first, then the detail with a
 /// small penalty, as the command lister does.
 priv fn item_score(query: str, label: str, detail: str) -> Option<i64> {
-    match tui.fuzzy_score(query, label) {
-        .Some(value) => Option.Some(value),
-        .None => match tui.fuzzy_score(query, detail) {
-            .Some(value) => Option.Some(value - 768i64),
-            .None => Option.None,
-        },
+    if tui.fuzzy_score(query, label) is .Some(value) {
+        return Option.Some(value)
     }
+    if tui.fuzzy_score(query, detail) is .Some(value) {
+        return Option.Some(value - 768i64)
+    }
+    Option.None
 }
 
 /// Stably sort `order` (indices into the score table) by descending score.
@@ -139,15 +139,11 @@ pub fn ListerState.matches(mut s: ListerState) -> Vec<u64> {
     }
     let scores = Vec.filled<i64>(n, 0i64)
     for i in 0..n {
-        match s.items.get_view(i) {
-            .Some(item) => match item_score(query, item.label, item.detail) {
-                .Some(value) => {
-                    scores[i] = value
-                    out.push(i)
-                }
-                .None => (),
-            },
-            .None => (),
+        if s.items.get_view(i) is .Some(item) {
+            if item_score(query, item.label, item.detail) is .Some(value) {
+                scores[i] = value
+                out.push(i)
+            }
         }
     }
     out = sort_matches(move out, scores)
@@ -169,10 +165,10 @@ pub fn ListerState.selected_item(mut s: ListerState) -> Option<ListerItem> {
     if s.selected >= m.len() {
         return Option.None
     }
-    match s.items.get_view(m[s.selected]) {
-        .Some(item) => Option.Some(item.to_owned()),
-        .None => Option.None,
+    if s.items.get_view(m[s.selected]) is .Some(item) {
+        return Option.Some(item.to_owned())
     }
+    Option.None
 }
 
 /// Replace the filter text, keeping the cursor on the first row.
@@ -236,10 +232,10 @@ pub fn ListerState.move_by(mut s: ListerState, delta: i64) {
 
 /// The `target` of the selected row.
 pub fn ListerState.target(mut s: ListerState) -> Option<u64> {
-    match ListerState.selected_item(mut s) {
-        .Some(item) => Option.Some(item.target),
-        .None => Option.None,
+    if ListerState.selected_item(mut s) is .Some(item) {
+        return Option.Some(item.target)
     }
+    Option.None
 }
 
 /// Title of the lister for `kind`.
@@ -303,20 +299,17 @@ pub fn draw(mut s: fiveed.app.state.State, mut v: tui.View<fiveed.app.state.Msg>
             let i = vr.first
             while i < vr.end {
                 if i < m.len() {
-                    match s.listers.items.get_view(m[i]) {
-                        .Some(item) => {
-                            let label = fiveed.app.state.safe_text(item.label)
-                            let detail = fiveed.app.state.safe_text(item.detail)
-                            let picked = i == s.listers.selected
-                            let prefix = if picked { "> " } else { "  " }
-                            let line = if detail.len() > 0u64 {
-                                "${prefix}${label}  ${detail}"
-                            } else {
-                                "${prefix}${label}"
-                            }
-                            v.text(line, .{ bold: picked })
+                    if s.listers.items.get_view(m[i]) is .Some(item) {
+                        let label = fiveed.app.state.safe_text(item.label)
+                        let detail = fiveed.app.state.safe_text(item.detail)
+                        let picked = i == s.listers.selected
+                        let prefix = if picked { "> " } else { "  " }
+                        let line = if detail.len() > 0u64 {
+                            "${prefix}${label}  ${detail}"
+                        } else {
+                            "${prefix}${label}"
                         }
-                        .None => (),
+                        v.text(line, .{ bold: picked })
                     }
                 }
                 i += 1u64
