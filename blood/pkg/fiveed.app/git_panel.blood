@@ -67,7 +67,8 @@ pub struct GitPanelState {
     pub preview_lines: Vec<str>,
     pub error: str,
     pub loading: bool,
-    pub command_log: str,
+    /// Ring of the last `MAX_COMMAND_LOG_LINES` command/error lines.
+    pub command_log: Vec<str>,
     /// Commits marked with `C` for cherry-pick (`V`), in marking order.
     pub marked: Vec<str>,
     /// A write queued by a panel key for the job layer (`Msg.GitRun`).
@@ -127,7 +128,7 @@ pub fn GitPanelState.new() -> GitPanelState {
         preview_lines: Vec.new<str>(),
         error: "".clone(),
         loading: false,
-        command_log: "".clone(),
+        command_log: Vec.new<str>(),
         marked: Vec.new<str>(),
         pending: Option.None,
         confirm: Option.None,
@@ -571,11 +572,10 @@ pub fn draw(s: fiveed.app.state.State, mut v: tui.View<fiveed.app.state.Msg>) {
                 }
                 v.col_keyed("git-log", tui.Box { width: .Fill, height: .fixed(3) }) { v =>
                     v.text("Command log", .{ dim: true })
-                    let log_lines = std.text.lines(s.git.command_log)
-                    let count = log_lines.len()
+                    let count = s.git.command_log.len()
                     let start = if count > 2u64 { count - 2u64 } else { 0u64 }
                     for i in start..count {
-                        v.text(fiveed.app.state.safe_text(log_lines[i]), .{ dim: true })
+                        v.text(fiveed.app.state.safe_text(s.git.command_log[i]), .{ dim: true })
                     }
                 }
             }
@@ -635,16 +635,84 @@ priv fn cycle_list(mut s: fiveed.app.state.State, delta: i64) {
     }
 }
 
+/// Most lines kept in the git command log ring.
+pub const MAX_COMMAND_LOG_LINES: u64 = 200u64
+
+/// Redact URL userinfo (`://user:token@`) from git error text before it is
+/// stored or shown, so credentials embedded in a remote URL stay off screen.
+pub fn scrub_userinfo(text: str) -> str {
+    if !std.text.contains(text, "://") {
+        return text.clone()
+    }
+    let out = std.text.Builder.new()
+    let n = text.len()
+    let i = 0u64
+    let copied = 0u64
+    while i + 3u64 <= n {
+        if text.byte(i) == 58u8 && text.byte(i + 1u64) == 47u8 && text.byte(i + 2u64) == 47u8 {
+            let j = i + 3u64
+            let at = n
+            while j < n {
+                let b = text.byte(j)
+                if b == 64u8 {
+                    at = j
+                    break
+                }
+                if b == 47u8 || b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8 || b == 34u8 || b == 39u8 {
+                    break
+                }
+                j += 1u64
+            }
+            if at < n {
+                out.push_str(text[copied..i + 3u64])
+                copied = at + 1u64
+                i = at + 1u64
+                continue
+            }
+            i = i + 3u64
+        } else {
+            i += 1u64
+        }
+    }
+    out.push_str(text[copied..n])
+    out.finish()
+}
+
+/// Append one line to the command log ring, dropping the oldest past the cap.
+pub fn GitPanelState.push_log(mut s: GitPanelState, line: str) {
+    s.command_log.push(line.clone())
+    while s.command_log.len() > MAX_COMMAND_LOG_LINES {
+        let _ = s.command_log.try_remove(0u64)
+    }
+}
+
+/// The command log joined by newlines (tests and diagnostics).
+pub fn GitPanelState.log_text(s: GitPanelState) -> str {
+    let out = std.text.Builder.new()
+    for i in 0..s.command_log.len() {
+        if i > 0u64 {
+            out.push_str("\n")
+        }
+        out.push_str(s.command_log[i])
+    }
+    out.finish()
+}
+
 /// Append a line to the command log and show it in the message line.
 pub fn log(mut s: fiveed.app.state.State, text: str) {
-    s.git.command_log = "${s.git.command_log}${text}\n"
-    fiveed.app.state.State.note(mut s, text)
+    let clean = scrub_userinfo(text)
+    GitPanelState.push_log(mut s.git, clean.clone())
+    fiveed.app.state.State.note(mut s, clean)
 }
 
 /// Append the output of a finished git command to the command log.
 pub fn record(mut s: fiveed.app.state.State, text: str) {
     if text.len() > 0u64 {
-        s.git.command_log = "${s.git.command_log}${text}\n"
+        let clean = scrub_userinfo(text)
+        let lines = std.text.lines(clean)
+        for i in 0..lines.len() {
+            GitPanelState.push_log(mut s.git, lines[i].clone())
+        }
     }
 }
 

@@ -1047,8 +1047,9 @@ pub fn apply_reply(
                 s.git.stopped = false
                 s.git.running = Option.None
             } else {
-                fiveed.app.git_panel.record(mut s, "git failed: ${error}")
-                fiveed.app.state.State.note(mut s, "git failed: ${error}")
+                let clean = fiveed.app.git_panel.scrub_userinfo("git failed: ${error}")
+                fiveed.app.git_panel.record(mut s, clean.clone())
+                fiveed.app.state.State.note(mut s, clean)
                 s.git.stopped = true
                 let running = s.git.running.clone()
                 s.git.running = Option.None
