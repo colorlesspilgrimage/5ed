@@ -394,28 +394,24 @@ priv fn Buffer.record(mut b: Buffer, group: EditGroup, move operation: Operation
 
 /// Undo the last transaction, adjusting `views`. `false` when nothing to undo.
 pub fn Buffer.undo(mut b: Buffer, mut views: [View]) -> bool {
-    match b.undo.try_pop() {
-        .Some(t) => {
-            b.apply_history_step(t, false, mut views)
-            b.revision = t.before
-            b.redo.push(t)
-            true
-        }
-        .None => false,
+    let .Some(t) = b.undo.try_pop() else {
+        return false
     }
+    b.apply_history_step(t, false, mut views)
+    b.revision = t.before
+    b.redo.push(t)
+    true
 }
 
 /// Redo the last undone transaction. `false` when nothing to redo.
 pub fn Buffer.redo(mut b: Buffer, mut views: [View]) -> bool {
-    match b.redo.try_pop() {
-        .Some(t) => {
-            b.apply_history_step(t, true, mut views)
-            b.revision = t.after
-            b.undo.push(t)
-            true
-        }
-        .None => false,
+    let .Some(t) = b.redo.try_pop() else {
+        return false
     }
+    b.apply_history_step(t, true, mut views)
+    b.revision = t.after
+    b.undo.push(t)
+    true
 }
 
 priv fn Buffer.apply_history_step(mut b: Buffer, step: Transaction, redo: bool, mut views: [View]) {
@@ -639,10 +635,7 @@ pub fn Buffer.anchor_offset(b: Buffer, id: AnchorId) -> Option<u64> {
     if slot >= b.anchors.len() {
         return Option.None
     }
-    match b.anchors[slot] {
-        .Some(off) => Option.Some(off),
-        .None => Option.None,
-    }
+    b.anchors[slot]
 }
 
 /// Release an anchor slot. `false` when it was already released.
@@ -651,13 +644,11 @@ pub fn Buffer.release(mut b: Buffer, id: AnchorId) -> bool {
     if slot >= b.anchors.len() {
         return false
     }
-    match b.anchors[slot] {
-        .Some(_) => {
-            b.anchors[slot] = Option.None
-            true
-        }
-        .None => false,
+    if b.anchors[slot] is .Some(_) {
+        b.anchors[slot] = Option.None
+        return true
     }
+    false
 }
 
 /// Append `lo..hi` to `out`, even when the range straddles the gap.
@@ -727,10 +718,7 @@ pub fn Buffer.row(b: Buffer, pos: u64) -> u64 {
 
 /// Byte offset where line `row` starts; `len()` past the last line.
 pub fn Buffer.start(b: Buffer, row: u64) -> u64 {
-    match starts_start(b.left.view_of(), b.right.view_of(), b.len(), row) {
-        .Some(x) => x,
-        .None => b.len(),
-    }
+    starts_start(b.left.view_of(), b.right.view_of(), b.len(), row) ?? b.len()
 }
 
 /// Byte range `(start, end)` of line `row`, excluding its terminator.
@@ -869,22 +857,20 @@ pub fn Buffer.find(b: Buffer, query: [u8], from: u64, reverse: bool) -> Option<u
 priv fn consider(best: Option<u64>, p: u64, from: u64, reverse: bool) -> Option<u64> {
     if reverse {
         if p < from {
-            match best {
-                .Some(b) => {
-                    if p > b { Option.Some(p) } else { Option.Some(b) }
-                }
-                .None => Option.Some(p),
+            if best is .Some(b) {
+                if p > b { Option.Some(p) } else { Option.Some(b) }
+            } else {
+                Option.Some(p)
             }
         } else {
             best
         }
     } else {
         if p >= from {
-            match best {
-                .Some(b) => {
-                    if p < b { Option.Some(p) } else { Option.Some(b) }
-                }
-                .None => Option.Some(p),
+            if best is .Some(b) {
+                if p < b { Option.Some(p) } else { Option.Some(b) }
+            } else {
+                Option.Some(p)
             }
         } else {
             best
