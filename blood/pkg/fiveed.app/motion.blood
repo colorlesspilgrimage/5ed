@@ -154,11 +154,12 @@ pub fn Motion.observe(mut m: Motion, move panels: Vec<u64>, move docs: Vec<u64>,
         for i in 0..panels.len() {
             let id = panels[i]
             let doc = if i < docs.len() { docs[i] } else { 0u64 }
-            match old_index(m, id) {
-                .None => m.start(.Wipe, "pane:${id}", now_ns),
-                .Some(j) => if j < m.docs.len() && m.docs[j] != doc {
+            if old_index(m, id) is .Some(j) {
+                if j < m.docs.len() && m.docs[j] != doc {
                     m.start(.Wipe, "pane:${id}", now_ns)
-                },
+                }
+            } else {
+                m.start(.Wipe, "pane:${id}", now_ns)
             }
         }
     }

@@ -38,7 +38,7 @@ priv fn parity_rows() -> Vec<ParityRow> {
     rows.push(row("keys", "every default binding in `keys_global`/`keys_file`/`keys_code`/`keys_space`/`keys_space_<group>`/`keys_visual` resolves; Command mode gates printable input, `Space` opens the leader and `v` enters visual mode", "`keys.blood` + `ship_files/bindings.5ed`", "M6.1 test walks `Bindings`; `keys_test` `map_for`/`route` for `keys_space`, the group table and `keys_visual`; `input_test` mode and leader tests; `check-docs` keeps `docs/keys.md` fresh", false))
     rows.push(row("commands", "every command reachable from the command lister; `keys_space` binds only existing commands", "`keys.blood`, `listers.blood`, `app.blood`", "M6.1 exhaustive `apply` arm test; M6.3 lister frame; every bound command is live (audit below); `write_text_input`/`write_text_and_auto_indent` are dispatched through `on_key_matched`/`type_text` (`input_test`); leader commands run via `keys_space` and `keys_space_<group>` (`input_test`, `keys_test`)", false))
     rows.push(row("config", "`mode`, `mapping`, `bind_by_physical_key`, `lalt_lctrl_is_altgr`, `show_line_number_margins`, `enable_output_wrapping`, `use_error_highlight`, `use_jump_highlight`, `use_scope_highlight`, `highlight_line_at_cursor`, `git_panel_commit_count/graph/width_percent`, `agents`, `treat_as_code`, `reload_changed_files`", "`state.blood`, `editor.blood`, `git_panel.blood`", "M6.2/M6.3 goldens with non-default config", false))
-    rows.push(row("config", "theme/font keys (`cursor_roundness`, `mark_thickness`, `lister_roundness`, font face, `use_file_bars`, `hide_file_bar_in_ui`, `enable_virtual_whitespace`, `enable_undo_fade_out`, `use_paren_helper`, `use_comment_keywords`)", "`state.blood` (`ThemeConfig`), `keys.blood`", "catch-up: parsed and stored on `State.theme`; terminal no-op for font/AA rendering (theme is `ui.tokens.Theme.Dark`)", false))
+    rows.push(row("config", "theme/font keys (`cursor_roundness`, `mark_thickness`, `lister_roundness`, font face, `use_file_bars`, `hide_file_bar_in_ui`, `enable_virtual_whitespace`, `enable_undo_fade_out`, `use_paren_helper`, `use_comment_keywords`)", "`state.blood`, `theme.blood`, `ambient.blood`, `keys.blood`", "config keys stay parseable; live readers read `Config` directly (`theme.configured` / `ambient.configured`, flags in `editor.blood`); font/AA/rounding keys are terminal no-ops (theme is `ui.tokens.Theme.Dark`)", false))
     rows.push(row("notepad-mode", "`mode = \"notepad-like\"`, selection ranges, keys", "`state.blood` (`EditStyle`), `editor.blood`, `keys.blood`", "M6.2 golden + M6.1", false))
     rows.push(row("getting-started", "build, checks, where files live", "`main.blood`, `app.blood`", "`blood build fiveed.app.main`; `blood check`; `blood test`", false))
     rows
@@ -55,11 +55,12 @@ priv fn row(doc: str, feature: str, module: str, proof: str, deferred: bool) -> 
 }
 
 /// Module file names the checklist can name.
-const MODULE_FILES: [str; 16] = [
+const MODULE_FILES: [str; 18] = [
     "app.blood", "main.blood", "jobs.blood", "state.blood", "keys.blood",
     "editor.blood", "draw.blood", "listers.blood", "git_panel.blood",
     "build_panel.blood", "agent_panel.blood", "prompt.blood", "session.blood",
-    "jumps.blood", "scopes.blood", "fiveed.syntax.index",
+    "jumps.blood", "scopes.blood", "theme.blood", "ambient.blood",
+    "fiveed.syntax.index",
 ]
 
 test "parity: the checklist table covers every M6 row and has no unchecked row" {

@@ -131,6 +131,9 @@ test "input: space types in insert mode and opens the leader in command mode" {
         assert s.space_pending
         assert s.edit_mode is .Command
         assert input_text(s) == ""
+        // IDM-07: a leader opened at the headless zero clock is frame 0 of its
+        // pop animation, so advance the clock to let every group appear.
+        s.agents.clock_ns = s.agents.clock_ns + 1_000_000_000u64
         let app = tui.TestApp.new<fiveed.app.state.Msg>(80, 24)
         let _ = app.draw { mut v => fiveed.app.draw.draw(mut s, mut v) }
         // First level: the group letters and the two direct keys.
@@ -144,6 +147,7 @@ test "input: space types in insert mode and opens the leader in command mode" {
         assert group is .Redraw
         assert s.space_pending
         assert s.space_group == "f"
+        s.agents.clock_ns = s.agents.clock_ns + 1_000_000_000u64
         let app2 = tui.TestApp.new<fiveed.app.state.Msg>(80, 24)
         let _ = app2.draw { mut v => fiveed.app.draw.draw(mut s, mut v) }
         assert app2.contains("Space · file")
@@ -312,7 +316,7 @@ test "input: lister keys filter, move, pick and dismiss" {
     assert s.listers.open
     let total = s.listers.count()
     assert total > 5u64
-    let typed = "toggle_line_numbers"
+    let typed = "set_mode_to_notepad_like"
     for i in 0..typed.len() {
         let ch = typed.byte(i).to_u32()
         let _ = fiveed.app.on_event(mut s, input_key(ch, 0u8), empty.view_of())
@@ -324,8 +328,8 @@ test "input: lister keys filter, move, pick and dismiss" {
     assert act is .Redraw
     assert !s.listers.open
     assert s.focus is .Editor
-    // The pick ran the command: line numbers were on and are now off.
-    assert !s.theme.show_line_number_margins
+    // The pick ran the command: the edit style switched to notepad-like.
+    assert s.edit_style is .NotepadLike
     // Down and Up move the selection; Escape leaves the lister.
     let _ = fiveed.app.keys.apply(mut s, fiveed.config.commands.Command.CommandLister)
     let _ = fiveed.app.on_event(mut s, input_key(terminal.KEY_DOWN, 0u8), empty.view_of())
@@ -353,7 +357,7 @@ test "input: paste sanitizes control bytes before they reach the buffer" {
 }
 
 test "input: hostile key names in the space hint are sanitized" {
-    let src = "version(1);\nkeys_space_f = {\n    { \"toggle_line_numbers\", \"\x1b[31mX\" },\n};\n"
+    let src = "version(1);\nkeys_space_f = {\n    { \"set_mode_to_notepad_like\", \"\x1b[31mX\" },\n};\n"
     let cfg = fiveed.config.parse.Config.parse(src)?
     let state = fiveed.app.state.State.new(cfg)
     state.space_pending = true

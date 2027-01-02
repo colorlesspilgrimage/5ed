@@ -45,12 +45,12 @@ pub fn EditorPane.new_buffer(id: u64, name: str, read_only: bool) -> EditorPane 
 
 /// Buffer name: the file path, the buffer's `*name*`, or `*scratch*`.
 pub fn EditorPane.title(p: EditorPane) -> str {
-    match p.doc.path() {
-        .Some(path) => path,
-        .None => match p.name {
-            .Some(n) => n.clone(),
-            .None => "*scratch*".clone(),
-        },
+    if p.doc.path() is .Some(path) {
+        path
+    } else if p.name is .Some(n) {
+        n.clone()
+    } else {
+        "*scratch*".clone()
     }
 }
 
@@ -88,9 +88,10 @@ pub fn EditorPane.visible_rows(p: EditorPane, height: u64) -> (u64, u64) {
 
 /// Cursor `(row, col)` of the active pane, for the status bar.
 pub fn cursor_position(s: fiveed.app.state.State) -> (u64, u64) {
-    match s.panels.get_view(fiveed.app.state.State.active_index(s)) {
-        .Some(pane) => (pane.cursor_row(), pane.cursor_col()),
-        .None => (0u64, 0u64),
+    if s.panels.get_view(fiveed.app.state.State.active_index(s)) is .Some(pane) {
+        (pane.cursor_row(), pane.cursor_col())
+    } else {
+        (0u64, 0u64)
     }
 }
 
@@ -188,17 +189,14 @@ priv fn diagnostic_severity(s: fiveed.app.state.State, title: str, row1: u64) ->
     }
     let n = s.build.diagnostics.len()
     for i in 0..n {
-        match s.build.diagnostics.get_view(i) {
-            .Some(d) => {
-                if d.line == row1 && d.path == title {
-                    match d.severity {
-                        .Error => return 1u64,
-                        .Warning => return 2u64,
-                        .Other => return 3u64,
-                    }
+        if s.build.diagnostics.get_view(i) is .Some(d) {
+            if d.line == row1 && d.path == title {
+                match d.severity {
+                    .Error => return 1u64,
+                    .Warning => return 2u64,
+                    .Other => return 3u64,
                 }
             }
-            .None => (),
         }
     }
     0u64
@@ -225,23 +223,17 @@ priv fn cell_style(
         attributes: th.text.attributes,
     }
     if notepad {
-        match sel_local {
-            .Some(pair) => {
-                if pos >= pair.0 && pos < pair.1 {
-                    st.background = th.selected
-                }
+        if sel_local is .Some(pair) {
+            if pos >= pair.0 && pos < pair.1 {
+                st.background = th.selected
             }
-            .None => (),
         }
     }
     if !notepad {
-        match mark_local {
-            .Some(m) => {
-                if m == pos {
-                    st.underline = true
-                }
+        if mark_local is .Some(m) {
+            if m == pos {
+                st.underline = true
             }
-            .None => (),
         }
     }
     if has_cursor && cursor_local == pos {
@@ -391,13 +383,11 @@ priv fn render_row(
         }
         if is_last && row.end == data.len() {
             let at_end = has_cursor && cursor_local >= data.len()
-            let mark_at_end = match mark_local {
-                .Some(m) => m >= data.len(),
-                .None => false,
-            }
-            let sel_end = match sel_local {
-                .Some(pair) => notepad && pair.1 >= data.len() && pair.0 < data.len() && pair.1 > pair.0,
-                .None => false,
+            let mark_at_end = if mark_local is .Some(m) { m >= data.len() } else { false }
+            let sel_end = if sel_local is .Some(pair) {
+                notepad && pair.1 >= data.len() && pair.0 < data.len() && pair.1 > pair.0
+            } else {
+                false
             }
             if (at_end || mark_at_end || sel_end) && col >= left && col < view_end {
                 let st = tui.Style {
@@ -477,9 +467,9 @@ priv fn draw_pane_body(
     let insert = active && s.edit_mode is fiveed.app.state.EditMode.Insert
     // Ambience: one pixel per cell, painted as the cell background so the
     // code stays on top. Insert mode warms the tint to amber.
-    let pal = fiveed.app.theme.palette(fiveed.app.theme.parse(s.theme.theme_name))
+    let pal = fiveed.app.theme.palette(fiveed.app.theme.configured(s))
     let amb = fiveed.app.ambient.field(
-        fiveed.app.ambient.parse(s.theme.ambient_effect),
+        fiveed.app.ambient.configured(s),
         s.edit_mode is fiveed.app.state.EditMode.Insert,
         s.agents.clock_ns,
         content_w,
@@ -545,29 +535,27 @@ priv fn draw_pane_body(
         } else {
             0u64
         }
-        let mark_local: Option<u64> = match pane.view.mark {
-            .Some(m) => {
-                if m >= line_start && m <= line_end {
-                    let d = m - line_start
-                    Option.Some(if d > data.len() { data.len() } else { d })
-                } else {
-                    Option.None
-                }
+        let mark_local: Option<u64> = if pane.view.mark is .Some(m) {
+            if m >= line_start && m <= line_end {
+                let d = m - line_start
+                Option.Some(if d > data.len() { data.len() } else { d })
+            } else {
+                Option.None
             }
-            .None => Option.None,
+        } else {
+            Option.None
         }
-        let sel_local: Option<(u64, u64)> = match sel {
-            .Some(pair) => {
-                if pair.1 > line_start && pair.0 < line_end {
-                    let l = if pair.0 > line_start { pair.0 - line_start } else { 0u64 }
-                    let h = if pair.1 < line_end { pair.1 - line_start } else { data.len() }
-                    if h > data.len() { h = data.len() }
-                    Option.Some((l, h))
-                } else {
-                    Option.None
-                }
+        let sel_local: Option<(u64, u64)> = if sel is .Some(pair) {
+            if pair.1 > line_start && pair.0 < line_end {
+                let l = if pair.0 > line_start { pair.0 - line_start } else { 0u64 }
+                let h = if pair.1 < line_end { pair.1 - line_start } else { data.len() }
+                if h > data.len() { h = data.len() }
+                Option.Some((l, h))
+            } else {
+                Option.None
             }
-            .None => Option.None,
+        } else {
+            Option.None
         }
 
         let rows = Vec.new<fiveed.core.text.Row>()
@@ -936,13 +924,11 @@ pub fn leading(b: fiveed.core.buffer.Buffer, line: (u64, u64)) -> u64 {
     let stop = if line.1 < cap { line.1 } else { cap }
     let i = line.0
     while i < stop {
-        match b.byte(i) {
-            .Some(c) => {
-                if c != 32u8 && c != 9u8 {
-                    return i
-                }
-            }
-            .None => return stop,
+        let .Some(c) = b.byte(i) else {
+            return stop
+        }
+        if c != 32u8 && c != 9u8 {
+            return i
         }
         i = i + 1u64
     }
@@ -954,13 +940,11 @@ pub fn line_blank(b: fiveed.core.buffer.Buffer, row: u64) -> bool {
     let line = b.line(row)
     let i = line.0
     while i < line.1 {
-        match b.byte(i) {
-            .Some(c) => {
-                if !is_ascii_space(c) {
-                    return false
-                }
-            }
-            .None => return true,
+        let .Some(c) = b.byte(i) else {
+            return true
+        }
+        if !is_ascii_space(c) {
+            return false
         }
         i = i + 1u64
     }
@@ -1002,9 +986,8 @@ pub fn boundary(b: fiveed.core.buffer.Buffer, pos: u64, right: bool, alpha: bool
         if to == p {
             break
         }
-        let ch = match b.byte(if to < p { to } else { p }) {
-            .Some(c) => c,
-            .None => break,
+        let .Some(ch) = b.byte(if to < p { to } else { p }) else {
+            break
         }
         let included = if alpha {
             (ch >= 48u8 && ch <= 57u8) || (ch >= 65u8 && ch <= 90u8) || (ch >= 97u8 && ch <= 122u8)
@@ -1036,9 +1019,8 @@ pub fn token_boundary(b: fiveed.core.buffer.Buffer, pos: u64, right: bool) -> u6
     let tokens = Vec.new<fiveed.syntax.lex.Token>()
     let lexer = fiveed.syntax.lex.Lexer.with_limit(prefix.view_of(), MAX_SYNC_TOKENS + 1u64)
     while tokens.len() <= MAX_SYNC_TOKENS {
-        let t = match fiveed.syntax.lex.Lexer.next(mut lexer) {
-            .Some(t) => t,
-            .None => break,
+        let .Some(t) = fiveed.syntax.lex.Lexer.next(mut lexer) else {
+            break
         }
         tokens.push(t)
     }
@@ -1122,9 +1104,8 @@ pub fn advance_column(b: fiveed.core.buffer.Buffer, at: u64, end: u64, tab: u64,
     let i = at
     let len = b.len()
     while i < end && i < len {
-        let ch = match b.byte(i) {
-            .Some(x) => x,
-            .None => break,
+        let .Some(ch) = b.byte(i) else {
+            break
         }
         if ch == 9u8 {
             c = c + (t - c % t)
@@ -1143,9 +1124,8 @@ pub fn indent_layout(b: fiveed.core.buffer.Buffer, prefix_end: u64, width: u64, 
     let tokens = Vec.new<fiveed.syntax.lex.Token>()
     let lexer = fiveed.syntax.lex.Lexer.with_limit(prefix.view_of(), MAX_SYNC_TOKENS + 1u64)
     while tokens.len() <= MAX_SYNC_TOKENS {
-        let t = match fiveed.syntax.lex.Lexer.next(mut lexer) {
-            .Some(t) => t,
-            .None => break,
+        let .Some(t) = fiveed.syntax.lex.Lexer.next(mut lexer) else {
+            break
         }
         tokens.push(t)
     }
@@ -1166,9 +1146,8 @@ pub fn position(b: fiveed.core.buffer.Buffer, row: u64, col: u64, tab: u64) -> u
     let at = line.0
     let x = 0u64
     while at < line.1 && at < stop && x < col {
-        let ch = match b.byte(at) {
-            .Some(c) => c,
-            .None => break,
+        let .Some(ch) = b.byte(at) else {
+            break
         }
         if ch == 9u8 {
             x = x + (t - x % t)

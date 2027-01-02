@@ -210,43 +210,44 @@ priv fn snippet(name: str, text: str, cursor: u64, mark: u64) -> Snippet {
 /// non-empty, otherwise the built-in table.
 pub fn snippets_for(config: fiveed.config.parse.Config) -> Vec<Snippet> {
     let out = Vec.new<Snippet>()
-    match config.get("snippets") {
-        .Some(v) => match v {
+    if config.get("snippets") is .Some(v) {
+        match v {
             .List(entries) => {
                 for (name_opt, value) in entries {
-                    let name: str = match name_opt {
-                        .Some(n) => n.clone(),
-                        .None => continue,
+                    let .Some(n) = name_opt else {
+                        continue
                     }
+                    let name: str = n.clone()
                     let entry: fiveed.config.parse.Value = value.clone()
-                    let text: str = match fiveed.config.parse.Value.field(entry, "text") {
-                        .Some(v) => match v.string() {
-                            .Some(s) => s.to_owned(),
-                            .None => continue,
-                        },
-                        .None => continue,
+                    let .Some(text_value) = fiveed.config.parse.Value.field(entry, "text") else {
+                        continue
                     }
+                    let .Some(s) = text_value.string() else {
+                        continue
+                    }
+                    let text: str = s.to_owned()
                     let len = text.len()
-                    let cursor: u64 = match fiveed.config.parse.Value.field(entry, "cursor") {
-                        .Some(v) => match v {
+                    let cursor: u64 = if fiveed.config.parse.Value.field(entry, "cursor") is .Some(v) {
+                        match v {
                             .Int(n) => if n.to_u64() > len { len } else { n.to_u64() },
                             _ => len,
-                        },
-                        .None => len,
+                        }
+                    } else {
+                        len
                     }
-                    let mark: u64 = match fiveed.config.parse.Value.field(entry, "mark") {
-                        .Some(v) => match v {
+                    let mark: u64 = if fiveed.config.parse.Value.field(entry, "mark") is .Some(v) {
+                        match v {
                             .Int(n) => if n.to_u64() > len { len } else { n.to_u64() },
                             _ => len,
-                        },
-                        .None => len,
+                        }
+                    } else {
+                        len
                     }
                     out.push(Snippet { name, text, cursor, mark })
                 }
             }
             _ => (),
-        },
-        .None => (),
+        }
     }
     if out.len() == 0u64 {
         return builtin_snippets()
@@ -261,116 +262,6 @@ pub struct CliSpec {
     pub out: str,
     /// Shell command passed to `/bin/sh -c` in the project root.
     pub command: str,
-}
-
-/// Theme, font and interface settings read once from `config.5ed`
-/// (`docs/config.md` §Interface, §Code, §Theme and font).
-///
-/// A terminal UI can honour the text-level flags (`use_file_bars`,
-/// `hide_file_bar_in_ui`, `enable_virtual_whitespace`, `use_paren_helper`,
-/// `use_comment_keywords`, the `toggle_*` commands below flip these fields);
-/// the renderer hooks live in `editor.blood` / `draw.blood` (another stream).
-/// The pixel-level keys (`cursor_roundness`, `mark_thickness`,
-/// `lister_roundness`, `default_font_*`, `ui_font_*`, `default_font_aa_mode`,
-/// `animation_idle_timeout`) and `default_theme_name` are stored so `State`
-/// carries the whole config; they are terminal no-ops because a terminal cell
-/// has no corner radius, pixel thickness, font face or theme animation, and
-/// the terminal palette is `ui.tokens.Theme.Dark`.
-pub struct ThemeConfig {
-    pub theme_name: str,
-    pub font_name: str,
-    pub font_size: u32,
-    pub font_hinting: bool,
-    pub ui_font_name: str,
-    pub ui_font_size: u32,
-    pub font_aa_mode: str,
-    pub animation_idle_timeout: u32,
-    pub cursor_roundness: u32,
-    pub mark_thickness: u32,
-    pub lister_roundness: u32,
-    pub use_file_bars: bool,
-    pub hide_file_bar_in_ui: bool,
-    pub use_error_highlight: bool,
-    pub use_jump_highlight: bool,
-    pub use_scope_highlight: bool,
-    pub use_paren_helper: bool,
-    pub use_comment_keywords: bool,
-    pub highlight_line_at_cursor: bool,
-    pub show_line_number_margins: bool,
-    pub enable_output_wrapping: bool,
-    pub enable_undo_fade_out: bool,
-    pub enable_virtual_whitespace: bool,
-    pub virtual_whitespace_regular_indent: u32,
-    pub enable_code_wrapping: bool,
-    pub show_whitespace: bool,
-    /// `ambient_effect` (`dither` default, `stars`, `lattice`, `off`).
-    pub ambient_effect: str,
-}
-
-/// Read the theme/font keys from `config` with the `docs/config.md` defaults.
-pub fn ThemeConfig.from_config(config: fiveed.config.parse.Config) -> ThemeConfig {
-    let theme_name = text_or(config, "default_theme_name", "ink")
-    let font_name = text_or(config, "default_font_name", "adwaita-mono.ttf")
-    let ui_font_name = text_or(config, "ui_font_name", "Inter-SemiBold.ttf")
-    let font_aa_mode = text_or(config, "default_font_aa_mode", "8bit")
-    let comment_keywords = if config.flag("use_comment_keywords", false) {
-        true
-    } else {
-        config.flag("use_comment_keyword", true)
-    }
-    ThemeConfig {
-        theme_name,
-        font_name,
-        font_size: number_or(config, "default_font_size", 13u32),
-        font_hinting: config.flag("default_font_hinting", false),
-        ui_font_name,
-        ui_font_size: number_or(config, "ui_font_size", 12u32),
-        font_aa_mode,
-        animation_idle_timeout: number_or(config, "animation_idle_timeout", 120u32),
-        cursor_roundness: clamp(number_or(config, "cursor_roundness", 45u32), 0u32, 50u32),
-        mark_thickness: number_or(config, "mark_thickness", 2u32),
-        lister_roundness: clamp(number_or(config, "lister_roundness", 12u32), 0u32, 50u32),
-        use_file_bars: config.flag("use_file_bars", true),
-        hide_file_bar_in_ui: config.flag("hide_file_bar_in_ui", true),
-        use_error_highlight: config.flag("use_error_highlight", true),
-        use_jump_highlight: config.flag("use_jump_highlight", true),
-        use_scope_highlight: config.flag("use_scope_highlight", true),
-        use_paren_helper: config.flag("use_paren_helper", true),
-        use_comment_keywords: comment_keywords,
-        highlight_line_at_cursor: config.flag("highlight_line_at_cursor", false),
-        show_line_number_margins: config.flag("show_line_number_margins", true),
-        enable_output_wrapping: config.flag("enable_output_wrapping", false),
-        enable_undo_fade_out: config.flag("enable_undo_fade_out", true),
-        enable_virtual_whitespace: config.flag("enable_virtual_whitespace", true),
-        virtual_whitespace_regular_indent: number_or(config, "virtual_whitespace_regular_indent", 4u32),
-        enable_code_wrapping: config.flag("enable_code_wrapping", true),
-        show_whitespace: config.flag("show_whitespace", false),
-        ambient_effect: text_or(config, "ambient_effect", "dither"),
-    }
-}
-
-priv fn text_or(config: fiveed.config.parse.Config, key: str, fallback: str) -> str {
-    match config.string(key) {
-        .Some(v) => v.to_owned(),
-        .None => fallback.clone(),
-    }
-}
-
-priv fn number_or(config: fiveed.config.parse.Config, key: str, fallback: u32) -> u32 {
-    match config.number(key) {
-        .Some(v) => v,
-        .None => fallback,
-    }
-}
-
-priv fn clamp(v: u32, lo: u32, hi: u32) -> u32 {
-    if v < lo {
-        lo
-    } else if v > hi {
-        hi
-    } else {
-        v
-    }
 }
 
 /// Input queued for the run loop's live agent `Session`.
@@ -411,12 +302,12 @@ pub struct State {
     pub space_group: str,
     /// Clock stamps for the stepped motion: when the mode changed, when the
     /// space leader opened, when the last save landed, when the lister opened
-    /// and when the toast appeared (0 = never).
-    pub mode_ns: u64,
-    pub leader_ns: u64,
-    pub saved_ns: u64,
-    pub lister_ns: u64,
-    pub toast_ns: u64,
+    /// and when the toast appeared (`None` = never).
+    pub mode_ns: Option<u64>,
+    pub leader_ns: Option<u64>,
+    pub saved_ns: Option<u64>,
+    pub lister_ns: Option<u64>,
+    pub toast_ns: Option<u64>,
     /// Live reveal animations (wipe, curtain, bloom) and the frame signature
     /// they were started against.
     pub motion: fiveed.app.motion.Motion,
@@ -442,8 +333,6 @@ pub struct State {
     pub quit: bool,
     /// Next document / pane id handed out.
     pub next_id: u64,
-    /// Theme, font and interface settings from `config.5ed`.
-    pub theme: ThemeConfig,
     /// Snippet table (config `snippets` or the built-in set).
     pub snippets: Vec<Snippet>,
     /// `*keyboard*`: command names recorded by a keyboard macro, one per line.
@@ -516,7 +405,6 @@ pub fn State.new(config: fiveed.config.parse.Config) -> State {
     let _ = loaded.1
     let panels = Vec.new<fiveed.app.editor.EditorPane>()
     panels.push(fiveed.app.editor.EditorPane.new(1u64))
-    let theme = fiveed.app.state.ThemeConfig.from_config(config)
     let snippets = fiveed.app.state.snippets_for(config)
     let configured_agents = fiveed.agentterm.Agent.configured(config.clone())
     let agents = fiveed.app.agent_panel.AgentPanelState.new()
@@ -529,11 +417,11 @@ pub fn State.new(config: fiveed.config.parse.Config) -> State {
         edit_mode: EditMode.Command,
         space_pending: false,
         space_group: "".clone(),
-        mode_ns: 0u64,
-        leader_ns: 0u64,
-        saved_ns: 0u64,
-        lister_ns: 0u64,
-        toast_ns: 0u64,
+        mode_ns: Option.None,
+        leader_ns: Option.None,
+        saved_ns: Option.None,
+        lister_ns: Option.None,
+        toast_ns: Option.None,
         motion: fiveed.app.motion.Motion.new(),
         gfx: fiveed.app.gfx.Gfx.new(),
         panels,
@@ -550,7 +438,6 @@ pub fn State.new(config: fiveed.config.parse.Config) -> State {
         jobs: Vec.new<JobSlot>(),
         quit: false,
         next_id: 2u64,
-        theme,
         snippets,
         keyboard: Vec.new<str>(),
         macro_recording: false,
@@ -636,7 +523,7 @@ pub fn State.toast(mut s: State, kind: tui.kit.ToastKind, text: str, ms: u64) {
         text: safe_text(text),
         until_ns: s.agents.clock_ns + ms * 1_000_000u64,
     })
-    s.toast_ns = s.agents.clock_ns
+    s.toast_ns = Option.Some(s.agents.clock_ns)
 }
 
 /// Hand out the next id.

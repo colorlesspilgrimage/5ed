@@ -23,13 +23,13 @@ The state of a few settings can also be toggled while 5ed runs with the commands
 | `hide_file_bar_in_ui` | `true` | Hides that bar in listers. | |
 | `use_error_highlight` | `true` | Highlights the lines of other buffers that the compiler output in `*compilation*` names. | |
 | `use_jump_highlight` | `true` | Highlights the lines that the locked jump list (a search result list, for example) names. | |
-| `use_scope_highlight` | `true` | Tints the scopes around the cursor in code. | `toggle_highlight_enclosing_scopes` |
-| `use_paren_helper` | `true` | Colors matching parentheses in code. | `toggle_paren_matching_helper` |
+| `use_scope_highlight` | `true` | Tints the scopes around the cursor in code. | |
+| `use_paren_helper` | `true` | Colors matching parentheses in code. | |
 | `use_comment_keywords` | `true` | Highlights `NOTE` and `TODO` in comments. The old spelling `use_comment_keyword` still works. | |
-| `highlight_line_at_cursor` | not set | Highlights the line of the cursor. | `toggle_highlight_line_at_cursor` |
+| `highlight_line_at_cursor` | not set | Highlights the line of the cursor. | |
 | `lister_whole_word_backspace_when_modified` | `true` | In a lister, `Backspace` deletes a whole word when `Control` or `Alt` is held. | |
-| `show_line_number_margins` | `true` | Shows line numbers in the left margin. | `toggle_line_numbers` |
-| `enable_output_wrapping` | `false` | Wraps long lines in `*compilation*` and other output buffers. | `toggle_line_wrap` (current buffer) |
+| `show_line_number_margins` | `true` | Shows line numbers in the left margin. | |
+| `enable_output_wrapping` | `false` | Wraps long lines in `*compilation*` and other output buffers. | |
 | `enable_undo_fade_out` | `true` | Shows undone text in a short fade. | |
 | `cursor_roundness` | `45` | Corner radius of the cursor, 0 to 50, in percent of its width. 50 makes each side a half circle. | |
 | `mark_thickness` | `2` | Width of the mark box, in pixels. | |
@@ -40,7 +40,7 @@ The state of a few settings can also be toggled while 5ed runs with the commands
 | Key | Shipped value | Meaning | Toggle command |
 | --- | --- | --- | --- |
 | `treat_as_code` | `".cpp.c.hpp.h.cc.cs.java.rs.glsl.m.mm"` | The file extensions that count as code. Write them one after the other, each with its dot. Only `.cpp`, `.h`, `.c`, `.hpp` and `.cc` buffers get the lexer, the syntax colors, `keys_code` and the [code index](code-index.md); the other extensions only matter to `open_all_code` and `close_all_code`. | |
-| `enable_virtual_whitespace` | `true` | Shows wrapped lines of code at their indentation without changing the file. | `toggle_virtual_whitespace` |
+| `enable_virtual_whitespace` | `true` | Shows wrapped lines of code at their indentation without changing the file. | |
 | `virtual_whitespace_regular_indent` | `4` | The extra indentation of a wrapped line, in spaces. | |
 | `enable_code_wrapping` | `true` | Wraps long lines of code. | |
 | `automatically_indent_text_on_save` | `true` | Auto-indents a code buffer when you save it. It applies only to code in code-wrapping mode with virtual whitespace. Plain text does not use it. | |
