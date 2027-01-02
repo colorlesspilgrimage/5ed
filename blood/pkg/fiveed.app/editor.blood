@@ -224,6 +224,48 @@ priv fn cell_style(
     st
 }
 
+/// Background for a cell at `x` in body row `y`: the ambient field unless
+/// the cell already carries an explicit background (selection, diagnostic
+/// line, cursor line highlight).
+priv fn cell_bg(amb: fiveed.app.ambient.Field, st: tui.Style, x: u64, y: u64) -> ui.tokens.PackedColor {
+    if st.background.raw() == ui.tokens.PackedColor.default().raw() {
+        amb.bg(x, y)
+    } else {
+        st.background
+    }
+}
+
+/// Emit `width` empty cells from column `x0` in body row `y` with the
+/// ambient background, merging runs of equal colour into one span.
+priv fn emit_ambient_fill(
+    mut v: tui.View<fiveed.app.state.Msg>,
+    amb: fiveed.app.ambient.Field,
+    x0: u64,
+    width: u64,
+    y: u64,
+) {
+    if width == 0u64 {
+        return
+    }
+    let x = x0
+    let end = x0 + width
+    while x < end {
+        let col = amb.bg(x, y)
+        let run = std.text.with_capacity(16u64)
+        run.push(" ")
+        x += 1u64
+        while x < end {
+            let next = amb.bg(x, y)
+            if next.raw() != col.raw() {
+                break
+            }
+            run.push(" ")
+            x += 1u64
+        }
+        v.span(run, tui.Style { background: col })
+    }
+}
+
 priv fn render_row(
     mut v: tui.View<fiveed.app.state.Msg>,
     th: tui.Theme,
@@ -237,17 +279,35 @@ priv fn render_row(
     notepad: bool,
     margin: str,
     margin_style: tui.Style,
+    margin_w: u64,
     tab: u64,
     cols_avail: u64,
     left: u64,
     line_bg: ui.tokens.PackedColor,
     wrapped: bool,
     is_last: bool,
+    amb: fiveed.app.ambient.Field,
+    row_y: u64,
+    row_w: u64,
 ) {
     v.rich { mut v =>
         let painted = false
-        if margin.len() > 0u64 {
-            v.span(margin, margin_style)
+        let drawn: u64 = 0u64
+        if margin_w > 0u64 {
+            // Margin glyphs carry the ambient background cell by cell.
+            let mlen: u64 = margin.len()
+            let mpos: u64 = 0u64
+            let mx: u64 = 0u64
+            while mpos < mlen && mx < margin_w {
+                let cl = std.text.cluster_bounded(margin, mpos, mlen)
+                let glyph = margin[mpos..cl.end]
+                let gw: u64 = if cl.width == 0u64 { 1u64 } else { cl.width }
+                let st = margin_style
+                st.background = cell_bg(amb, st, mx, row_y)
+                v.span(glyph.clone(), st)
+                mpos = cl.end
+                mx += gw
+            }
             painted = true
         }
         let pos = row.skip
@@ -275,15 +335,19 @@ priv fn render_row(
             if col + w > left && col < view_end {
                 if col >= left && col + w <= view_end {
                     let st = cell_style(th, line_bg, notepad, sel_local, mark_local, has_cursor, cursor_local, insert, pos)
+                    st.background = cell_bg(amb, st, margin_w + col - left, row_y)
                     v.span(glyph, st)
                     painted = true
+                    drawn += w
                 } else if b == 9u8 {
                     let start_col = if col < left { left } else { col }
                     let end_col = if col + w > view_end { view_end } else { col + w }
                     if end_col > start_col {
                         let st = cell_style(th, line_bg, notepad, sel_local, mark_local, has_cursor, cursor_local, insert, pos)
+                        st.background = cell_bg(amb, st, margin_w + start_col - left, row_y)
                         v.span(spaces(end_col - start_col), st)
                         painted = true
+                        drawn += end_col - start_col
                     }
                 }
             }
@@ -323,8 +387,10 @@ priv fn render_row(
                         st.reverse = true
                     }
                 }
+                st.background = cell_bg(amb, st, margin_w + col - left, row_y)
                 v.span(" ", st)
                 painted = true
+                drawn += 1u64
             }
         }
         if wrapped && cols_avail > 1u64 {
@@ -332,7 +398,15 @@ priv fn render_row(
                 foreground: th.faint.foreground,
                 attributes: th.faint.attributes,
             }
+            ghost.background = amb.bg(margin_w + drawn, row_y)
             v.span("\\", ghost)
+            painted = true
+            drawn += 1u64
+        }
+        // Fill the rest of the row with the ambience.
+        let used_cells = margin_w + drawn
+        if row_w > used_cells {
+            emit_ambient_fill(mut v, amb, used_cells, row_w - used_cells, row_y)
             painted = true
         }
         if !painted {
@@ -375,6 +449,19 @@ priv fn draw_pane_body(
     let active = ix == fiveed.app.state.State.active_index(s)
     let notepad = s.edit_style is fiveed.app.state.EditStyle.NotepadLike
     let insert = active && s.edit_mode is fiveed.app.state.EditMode.Insert
+    // Ambience: one pixel per cell, painted as the cell background so the
+    // code stays on top. Insert mode warms the tint to amber.
+    let pal = fiveed.app.theme.palette(fiveed.app.theme.parse(s.theme.theme_name))
+    let amb = fiveed.app.ambient.field(
+        fiveed.app.ambient.parse(s.theme.ambient_effect),
+        s.edit_mode is fiveed.app.state.EditMode.Insert,
+        s.agents.clock_ns,
+        content_w,
+        body_h,
+        th.raised,
+        ui.tokens.PackedColor.hex(pal.accent),
+        ui.tokens.PackedColor.hex(pal.accent2),
+    )
     let b = pane.doc.buffer
     let line_count = b.line_count()
     let cursor_row = pane.cursor_row()
@@ -528,16 +615,27 @@ priv fn draw_pane_body(
                 notepad,
                 margin,
                 ms,
+                margin_w,
                 tab,
                 cols_avail,
                 left,
                 line_bg,
                 wrap_on && row.wrapped,
                 is_last,
+                amb,
+                emitted,
+                content_w,
             )
             emitted += 1
         }
         n += 1u64
+    }
+    // Blank rows below the last line still carry the ambience.
+    while emitted < body_h {
+        v.rich { mut v =>
+            emit_ambient_fill(mut v, amb, 0u64, content_w, emitted)
+        }
+        emitted += 1u64
     }
 }
 
@@ -582,7 +680,8 @@ priv fn draw_one(
     let content_w = if pw > 2u64 { pw - 2u64 } else { 0u64 }
     let body_h = if rows > 4u64 { rows - 4u64 } else { 0u64 }
     let clipped_title = ui.tokens.fit(title, content_w, .Right)
-    tui.kit.panel(mut v, key, clipped_title, tui.Box { width: .Fill, height: .Fill }) { mut v =>
+    let th = v.theme()
+    tui.kit.panel(mut v, key, clipped_title, tui.Box { width: .Fill, height: .Fill, background: th.raised }) { mut v =>
         draw_pane_body(s, mut v, ix, content_w, body_h)
     }
 }

@@ -1,7 +1,7 @@
 parse config.5ed
   version none
   errors 0
-  assignments 45
+  assignments 46
   mapping[0] = string ""
   mode[0] = string "5ed"
   bind_by_physical_key[0] = bool false
@@ -30,7 +30,8 @@ parse config.5ed
   indent_with_tabs[0] = bool false
   indent_width[0] = int 4 (0x00000004)
   default_tab_width[0] = int 4 (0x00000004)
-  default_theme_name[0] = string "command-deck"
+  default_theme_name[0] = string "ink"
+  ambient_effect[0] = string "dither"
   animation_idle_timeout[0] = int 120 (0x00000078)
   default_font_name[0] = string "MartianMono-Condensed.ttf"
   default_font_size[0] = int 13 (0x0000000D)

@@ -598,7 +598,14 @@ priv fn fw_golden_text(name: str) -> str needs { std.sys.Fs } fails { std.sys.Io
     std.sys.Fs.read_text("pkg/fiveed.app/tests/golden/${name}")?
 }
 
-priv fn fw_assert_golden(name: str, got: str) needs { std.sys.Stdio, std.sys.Fs } {
+priv fn fw_assert_golden(name: str, got: str) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
+    match std.sys.Env.var_non_empty("BLESS_GOLDEN") {
+        .Some(_) => {
+            try { std.sys.Fs.write("pkg/fiveed.app/tests/golden/${name}", std.bytes.of_str(got.clone()))? } catch { std.sys.IoError { .. } => () }
+            return
+        }
+        .None => (),
+    }
     let want = fw_golden_text(name) ?? "MISSING GOLDEN ${name}\n"
     match tui.golden_diff(want, got) {
         .Some(d) => {

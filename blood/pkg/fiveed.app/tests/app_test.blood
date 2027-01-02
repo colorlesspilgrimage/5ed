@@ -15,7 +15,7 @@ test "app: State.new renders a frame through TestApp" {
     assert painted > 0u64
     let frame = app.text()
     assert frame.len() > 0u64
-    assert app.contains("5ed")
+    assert app.contains("5ED")
     assert app.contains("Ln 1 Col 1")
 }
 
@@ -63,4 +63,4 @@ test "app: Exit5ed command quits" {
 
 /// Golden frame for a fresh 40x8 shell: panel title row, the panel border row,
 /// four empty body rows, the message line and the status bar.
-const GOLDEN_EMPTY: str = " *scratch*\n ──────────────────────────────────────\n\n\n\n\n\n 5ed [command]               Ln 1 Col 1"
+const GOLDEN_EMPTY: str = " *scratch*\n ──────────────────────────────────────\n\n\n\n\n\n  5ED  command · editor      Ln 1 Col 1"

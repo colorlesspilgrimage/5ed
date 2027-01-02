@@ -512,14 +512,27 @@ test "nesting limit is 64 levels" {
 // ---------------------------------------------------------------------------
 
 test "shipped config parse tree matches the golden file" {
-    provide { std.sys.SystemFs } {
+    provide { std.sys.SystemFs, std.sys.Env.Snapshot } {
         let src = std.sys.Fs.read_text("../ship_files/config.5ed")?
         let golden = std.sys.Fs.read_text("fixtures/config/config.txt")?
         let expected: str = match (try golden.find("messages:")) {
             .Ok(at) => golden[..at].clone(),
             .Err(_) => golden.clone(),
         }
-        assert parse_dump("config.5ed", src)? == expected
+        let dump = parse_dump("config.5ed", src)?
+        // BLESS_CONFIG_FIXTURE=1 rewrites the dump half of the golden file.
+        match std.sys.Env.var_non_empty("BLESS_CONFIG_FIXTURE") {
+            .Some(_) => {
+                let tail: str = match (try golden.find("messages:")) {
+                    .Ok(at) => golden[at..].clone(),
+                    .Err(_) => "messages:\n".clone(),
+                }
+                try { std.sys.Fs.write("fixtures/config/config.txt", std.bytes.of_str("${dump}${tail}"))? } catch { std.sys.IoError { .. } => () }
+                return
+            }
+            .None => (),
+        }
+        assert dump == expected
     }
 }
 

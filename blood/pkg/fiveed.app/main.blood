@@ -96,6 +96,9 @@ pub fn main() -> u8 {
                     terminal.caps_from_env(),
                     config,
                 )
+                let depth = rt.theme().depth
+                let palette = fiveed.app.theme.parse(s.theme.theme_name)
+                rt.set_theme(fiveed.app.theme.tui_theme(palette, false, depth))
                 let wake = terminal.WakeChannel.open()
                 defer terminal.WakeChannel.close(move wake)
                 let inbox = std.sync.Channel.new<fiveed.app.state.Msg>(16u64)

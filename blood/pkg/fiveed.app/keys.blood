@@ -908,6 +908,7 @@ pub fn open_lister(
     move items: Vec<fiveed.app.listers.ListerItem>,
 ) -> tui.Action {
     fiveed.app.listers.ListerState.set_items(mut s.listers, kind, move items)
+    s.lister_ns = s.agents.clock_ns
     s.focus = fiveed.app.state.Focus.Lister
     tui.Action.Redraw
 }
@@ -3425,10 +3426,12 @@ pub fn on_key_matched(mut s: fiveed.app.state.State, ev: terminal.Event) -> (boo
             if plain_enter(ev) && !active_read_only(s) {
                 s.edit_mode = fiveed.app.state.EditMode.Insert
                 s.space_pending = false
+                s.mode_ns = s.agents.clock_ns
                 return (true, tui.Action.Redraw)
             }
             if plain_space(ev) {
                 s.space_pending = true
+                s.leader_ns = s.agents.clock_ns
                 return (true, tui.Action.Redraw)
             }
         } else {
@@ -3436,6 +3439,7 @@ pub fn on_key_matched(mut s: fiveed.app.state.State, ev: terminal.Event) -> (boo
             if plain_escape(ev) {
                 s.edit_mode = fiveed.app.state.EditMode.Command
                 s.space_pending = false
+                s.mode_ns = s.agents.clock_ns
                 return (true, tui.Action.Redraw)
             }
         }

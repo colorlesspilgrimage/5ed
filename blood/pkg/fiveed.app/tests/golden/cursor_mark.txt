@@ -7,4 +7,4 @@
 
 
 
- 5ed [command]               Ln 2 Col 3
+  5ED  command · editor      Ln 2 Col 3

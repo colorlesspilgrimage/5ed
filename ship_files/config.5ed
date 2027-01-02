@@ -62,8 +62,11 @@ indent_with_tabs = false;
 indent_width = 4;
 default_tab_width = 4;
 
-// Theme
-default_theme_name = "command-deck";
+// Theme: "ink" (default), "slate" or "paper". An unknown name uses "ink".
+default_theme_name = "ink";
+
+// Background ambience behind the text: "dither" (default), "stars", "lattice" or "off".
+ambient_effect = "dither";
 
 // A theme that animates (Navy's background) moves only while the window has
 // focus, and stops after this many seconds with no key, click, scroll or

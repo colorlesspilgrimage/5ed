@@ -2,9 +2,9 @@
  ────────────────────────────────────────────────
  hello world
  second line
- FOLLOW
+ ▀▀▀▀▀  working
+ ▀▀▀▀▀  FOLLOW
 
 
 
-
- ● Follow 5ed [agent] ● claude working Ln 1 Col 1
+  5ED  command · ● Follow · ● claude   Ln 1 Col 1

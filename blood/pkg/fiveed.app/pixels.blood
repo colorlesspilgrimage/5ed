@@ -1,0 +1,328 @@
+//! Pixel motion pieces: the agent orbit comet, the shimmer sweep and the
+//! block loading bars. Everything steps at ~10 fps on whole cells so the
+//! terminal repaints only what changed.
+namespace fiveed.app.pixels
+
+pub const TICK_NS: u64 = 100_000_000u64
+
+/// Alpha of the unlit ring outline of the big orbit (the comet is brighter).
+pub const OUTLINE_ALPHA: u8 = 44u8
+
+/// Quantised animation step (10 fps) for `now_ns`.
+pub fn tick(now_ns: u64) -> u64 {
+    now_ns / TICK_NS
+}
+
+// ---------------------------------------------------------------------------
+// Agent orbit comet
+// ---------------------------------------------------------------------------
+
+/// Brightness levels of the 5×2 orbit ring (top row, bottom row), 0..=3.
+/// One bright head walks the ring clockwise; three trailing pixels fade.
+pub fn orbit_levels(t: u64) -> ([u64; 5], [u64; 5]) {
+    let head = t % 10u64
+    let top: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64]
+    let bot: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64]
+    let i = 0u64
+    while i < 10u64 {
+        let d = (head + 10u64 - i) % 10u64
+        let lvl: u64 = if d == 0u64 {
+            3u64
+        } else if d == 1u64 {
+            2u64
+        } else if d == 2u64 {
+            1u64
+        } else {
+            0u64
+        }
+        if i < 5u64 {
+            top[i] = lvl
+        } else {
+            bot[9u64 - i] = lvl
+        }
+        i += 1u64
+    }
+    (top, bot)
+}
+
+/// Brightness levels of the 5×4 orbit ring (four pixel rows), used by the
+/// bigger widget in the agent panel.
+pub fn orbit_big_levels(t: u64) -> ([u64; 5], [u64; 5], [u64; 5], [u64; 5]) {
+    let head = t % 14u64
+    let r0: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64]
+    let r1: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64]
+    let r2: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64]
+    let r3: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64]
+    let i = 0u64
+    while i < 14u64 {
+        let d = (head + 14u64 - i) % 14u64
+        let lvl: u64 = if d == 0u64 {
+            3u64
+        } else if d == 1u64 {
+            2u64
+        } else if d == 2u64 {
+            1u64
+        } else {
+            0u64
+        }
+        // clockwise: top row 0..4, right 1..2, bottom 4..0, left 2..1
+        if i < 5u64 {
+            r0[i] = lvl
+        } else if i == 5u64 {
+            r1[4] = lvl
+        } else if i == 6u64 {
+            r2[4] = lvl
+        } else if i < 12u64 {
+            r3[11u64 - i] = lvl
+        } else if i == 12u64 {
+            r2[0] = lvl
+        } else {
+            r1[0] = lvl
+        }
+        i += 1u64
+    }
+    (r0, r1, r2, r3)
+}
+
+/// Alpha (0..=255) for a pixel level: 0 is the dim field, 3 the bright head.
+pub fn level_alpha(level: u64) -> u8 {
+    if level == 3u64 {
+        255u8
+    } else if level == 2u64 {
+        190u8
+    } else if level == 1u64 {
+        125u8
+    } else {
+        64u8
+    }
+}
+
+/// Emit the 5-cell orbit comet: each cell is a half block (`▀`) whose
+/// foreground is the top pixel and background the bottom pixel, so one
+/// status row holds a 5×2 pixel field.
+pub fn draw_orbit<Msg>(mut v: tui.View<Msg>, th: tui.Theme, t: u64, bg: ui.tokens.PackedColor) {
+    let (top, bot) = orbit_levels(t)
+    let accent = th.accent.foreground
+    let i = 0u64
+    while i < 5u64 {
+        let fg = bg.tint(accent, level_alpha(top[i]))
+        let b = bg.tint(accent, level_alpha(bot[i]))
+        v.span("▀", tui.Style { foreground: fg, background: b })
+        i += 1u64
+    }
+}
+
+/// Emit the bigger 5×4 orbit as two rows of five half-block cells. The
+/// caller adds one `v.row` per returned row.
+pub fn draw_orbit_big_row<Msg>(mut v: tui.View<Msg>, th: tui.Theme, t: u64, bg: ui.tokens.PackedColor, row: u64) {
+    let (r0, r1, r2, r3) = orbit_big_levels(t)
+    let accent = th.accent.foreground
+    let top: [u64; 5] = if row == 0u64 { r0 } else { r2 }
+    let bot: [u64; 5] = if row == 0u64 { r1 } else { r3 }
+    let i = 0u64
+    while i < 5u64 {
+        // Ring outline: pixel rows 0 and 3 are solid, rows 1 and 2 only the
+        // ends; the 3x2 inside stays the pane background so the loop reads.
+        let top_ring: bool = if row == 0u64 { true } else { i == 0u64 || i == 4u64 }
+        let bot_ring: bool = if row == 0u64 { i == 0u64 || i == 4u64 } else { true }
+        let ta: u8 = if top[i] > 0u64 {
+            level_alpha(top[i])
+        } else if top_ring {
+            OUTLINE_ALPHA
+        } else {
+            0u8
+        }
+        let ba: u8 = if bot[i] > 0u64 {
+            level_alpha(bot[i])
+        } else if bot_ring {
+            OUTLINE_ALPHA
+        } else {
+            0u8
+        }
+        let fg = bg.tint(accent, ta)
+        let b = bg.tint(accent, ba)
+        v.span("▀", tui.Style { foreground: fg, background: b })
+        i += 1u64
+    }
+}
+
+/// Emit `text` with a light band sweeping across it every ~1.4 s: letters
+/// near the band are bright accent, the rest quiet.
+pub fn draw_shimmer<Msg>(mut v: tui.View<Msg>, th: tui.Theme, text: str, t: u64) {
+    let n: u64 = text.len()
+    let pos = (t % 14u64).to_f64() - 2.0
+    let i = 0u64
+    while i < n {
+        let stop = if i + 1u64 > n { n } else { i + 1u64 }
+        let glyph = text[i..stop]
+        let d = (i.to_f64() - pos).abs()
+        let a: u8 = if d < 0.7 {
+            255u8
+        } else if d < 1.6 {
+            150u8
+        } else {
+            60u8
+        }
+        let fg = th.quiet.foreground.tint(th.accent.foreground, a)
+        v.span(glyph.clone(), tui.Style { foreground: fg })
+        i += 1u64
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Loading bars
+// ---------------------------------------------------------------------------
+
+/// Glyph for a bar cell at `level` (0 dim, 3 bright).
+pub fn level_glyph(level: u64) -> str {
+    if level == 3u64 {
+        "█".clone()
+    } else if level == 2u64 {
+        "▓".clone()
+    } else if level == 1u64 {
+        "▒".clone()
+    } else {
+        "░".clone()
+    }
+}
+
+/// Marching-window level for cell `x` of a `total`-cell bar at step `t`: a
+/// four-cell head that walks left to right and wraps.
+pub fn march_level(t: u64, total: u64, x: u64) -> u64 {
+    let span = total + 4u64
+    let head = t % span
+    let d = (head + span - x) % span
+    if d == 0u64 {
+        3u64
+    } else if d == 1u64 {
+        2u64
+    } else if d == 2u64 {
+        1u64
+    } else {
+        0u64
+    }
+}
+
+/// Emit an indeterminate marching bar of `total` cells.
+pub fn draw_march<Msg>(mut v: tui.View<Msg>, th: tui.Theme, t: u64, total: u64) {
+    let i = 0u64
+    while i < total {
+        let lvl = march_level(t, total, i)
+        let col = if lvl == 0u64 {
+            th.faint.foreground
+        } else if lvl == 3u64 {
+            th.accent.foreground
+        } else {
+            th.quiet.foreground
+        }
+        v.span(level_glyph(lvl), tui.Style { foreground: col })
+        i += 1u64
+    }
+}
+
+/// Emit a determinate bar: `filled` bright cells of `total`, the rest faint.
+pub fn draw_bar<Msg>(mut v: tui.View<Msg>, th: tui.Theme, filled: u64, total: u64) {
+    let i = 0u64
+    while i < total {
+        if i < filled {
+            v.span("█", tui.Style { foreground: th.accent.foreground })
+        } else {
+            v.span("░", tui.Style { foreground: th.faint.foreground })
+        }
+        i += 1u64
+    }
+}
+
+/// Emit a segmented bar: `total` two-cell segments separated by a space; the
+/// first `filled` are bright, the next is the amber head, the rest dim.
+pub fn draw_segments<Msg>(mut v: tui.View<Msg>, th: tui.Theme, filled: u64, total: u64) {
+    let i = 0u64
+    while i < total {
+        let st: tui.Style = if i < filled {
+            tui.Style { foreground: th.accent.foreground }
+        } else if i == filled {
+            tui.Style { foreground: th.warn.foreground }
+        } else {
+            tui.Style { foreground: th.faint.foreground }
+        }
+        let pair: str = if i < filled || i == filled { "██".clone() } else { "░░".clone() }
+        v.span(pair, st)
+        if i + 1u64 < total {
+            v.span(" ", tui.Style { foreground: th.quiet.foreground })
+        }
+        i += 1u64
+    }
+}
+
+/// One-cell pixel spinner: a single bright block rotating through the four
+/// quadrants (`▖▘▝▗`).
+pub fn spinner_glyph(t: u64) -> str {
+    let f = t % 4u64
+    if f == 0u64 {
+        "▖".clone()
+    } else if f == 1u64 {
+        "▘".clone()
+    } else if f == 2u64 {
+        "▝".clone()
+    } else {
+        "▗".clone()
+    }
+}
+
+pub fn draw_spinner<Msg>(mut v: tui.View<Msg>, th: tui.Theme, t: u64) {
+    v.span(spinner_glyph(t), tui.Style { foreground: th.accent.foreground })
+}
+
+/// Barber-pole glyph for cell `x` at step `t`: the four block densities
+/// sliding one cell per step.
+pub fn barber_level(t: u64, x: u64) -> u64 {
+    let pat = (x + 3u64 - t % 4u64) % 4u64
+    if pat == 0u64 {
+        3u64
+    } else if pat == 1u64 {
+        2u64
+    } else if pat == 2u64 {
+        1u64
+    } else {
+        0u64
+    }
+}
+
+/// Emit a barber-pole fill of `total` cells.
+pub fn draw_barber<Msg>(mut v: tui.View<Msg>, th: tui.Theme, t: u64, total: u64) {
+    let i = 0u64
+    while i < total {
+        let lvl = barber_level(t, i)
+        let col = if lvl == 3u64 {
+            th.accent.foreground
+        } else if lvl == 2u64 {
+            th.quiet.foreground
+        } else if lvl == 1u64 {
+            th.faint.foreground
+        } else {
+            th.faint.foreground
+        }
+        v.span(level_glyph(lvl), tui.Style { foreground: col })
+        i += 1u64
+    }
+}
+
+/// Sweep level (0..=3) for status-bar column `x` after a save: a three-cell
+/// band travels the width once over `frames` steps.
+pub fn sweep_level(since: u64, frames: u64, x: u64, total: u64) -> u64 {
+    if since >= frames || total == 0u64 {
+        return 0u64
+    }
+    let span = total + 3u64
+    let head = (since * span) / frames
+    let d = (head + span - x) % span
+    if d == 0u64 {
+        3u64
+    } else if d == 1u64 {
+        2u64
+    } else if d == 2u64 {
+        1u64
+    } else {
+        0u64
+    }
+}

@@ -485,7 +485,8 @@ pub fn draw(s: fiveed.app.state.State, mut v: tui.View<fiveed.app.state.Msg>) {
     } else {
         base
     }
-    tui.kit.panel(mut v, "git-panel", title, tui.Box { width: .Fill, height: .Fill }) { v =>
+    let th = v.theme()
+    tui.kit.panel(mut v, "git-panel", title, tui.Box { width: .Fill, height: .Fill, background: th.raised }) { v =>
         let view_h = v.height().to_u64()
         let rows = s.git.rows()
         let n = rows.len()
@@ -511,7 +512,12 @@ pub fn draw(s: fiveed.app.state.State, mut v: tui.View<fiveed.app.state.Msg>) {
                         if s.git.error.len() > 0u64 {
                             v.text("not a repository", .{ dim: true })
                         } else if s.git.loading {
-                            v.text("reading the repository...", .{ dim: true })
+                            let tk = fiveed.app.pixels.tick(s.agents.clock_ns)
+                            let th = v.theme()
+                            v.rich { mut v =>
+                                fiveed.app.pixels.draw_march(mut v, th, tk, 12u64)
+                                v.span(" reading the repository", tui.Style { foreground: th.quiet.foreground })
+                            }
                         } else {
                             v.text("(empty)", .{ dim: true })
                         }

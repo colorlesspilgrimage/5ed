@@ -5,4 +5,4 @@
 
 
 
- 5ed [command]               Ln 1 Col 6
+  5ED  command · editor      Ln 1 Col 6

@@ -262,7 +262,7 @@ test "app: draw_frame renders and on_event handles resize and paste" {
     let app = tui.TestApp.new<fiveed.app.state.Msg>(40, 8)
     let painted = app.draw { mut v => fiveed.app.draw_frame(mut s, mut v) }
     assert painted > 0u64
-    assert app.contains("5ed")
+    assert app.contains("5ED")
     // Resize asks for a redraw.
     let act = fiveed.app.on_event(mut s, terminal.Event.Resize { cols: 50u32, rows: 10u32, width: 0u32, height: 0u32, inband: true }, std.bytes.Bytes.new().view_of())
     assert act is .Redraw

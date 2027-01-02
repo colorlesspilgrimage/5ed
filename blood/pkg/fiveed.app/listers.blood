@@ -282,6 +282,10 @@ pub fn draw(mut s: fiveed.app.state.State, mut v: tui.View<fiveed.app.state.Msg>
     } else {
         title
     }
+    let now_ns: u64 = s.agents.clock_ns
+    let elapsed: u64 = if now_ns > s.lister_ns { now_ns - s.lister_ns } else { 0u64 }
+    // Rows step in 16 ms apart; a zero stamp shows the whole list at once.
+    let visible_rows: u64 = if s.lister_ns == 0u64 { 99u64 } else { elapsed / 16_000_000u64 }
     tui.kit.modal(mut v, "lister", heading, width: .fixed(60), height: .fixed(14), border: .Rounded, padding: .x(1)) { v =>
         tui.text_input(mut v, "lister-query", mut s.listers.query, "filter", tui.TextInputOptions {})
         let m = s.listers.matches()
@@ -291,7 +295,7 @@ pub fn draw(mut s: fiveed.app.state.State, mut v: tui.View<fiveed.app.state.Msg>
         v.scroll("lister-rows", tui.Scroll { width: .Fill, height: .fixed(LIST_ROWS.to_u16()), offset_y: offset, scrollbar: false }) { v =>
             let i = vr.first
             while i < vr.end {
-                if i < m.len() {
+                if i < m.len() && (i - vr.first) <= visible_rows {
                     match s.listers.items.get_view(m[i]) {
                         .Some(item) => {
                             let label = fiveed.app.state.safe_text(item.label)

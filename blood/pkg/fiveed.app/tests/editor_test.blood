@@ -42,7 +42,15 @@ priv fn render(
     app
 }
 
-priv fn assert_golden(name: str, got: str) needs { std.sys.Stdio, std.sys.Fs } {
+priv fn assert_golden(name: str, got: str) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
+    // BLESS_GOLDEN=1 rewrites the snapshot from the current render.
+    match std.sys.Env.var_non_empty("BLESS_GOLDEN") {
+        .Some(_) => {
+            try { std.sys.Fs.write("pkg/fiveed.app/tests/golden/${name}", std.bytes.of_str(got.clone()))? } catch { std.sys.IoError { .. } => () }
+            return
+        }
+        .None => (),
+    }
     let want = golden_text(name) ?? "MISSING GOLDEN ${name}\n"
     match tui.golden_diff(want, got) {
         .Some(d) => {
@@ -246,15 +254,15 @@ test "editor: insert mode status and bar cursor" {
     provide { std.sys.Host } {
         let state = state_with("hello", 5u64, Option.None)?
         let app = render(mut state, 40, 8)
-        assert app.contains("5ed [command]")
-        assert fiveed.app.draw.status_left(state) == "5ed [command]"
+        assert app.contains("5ED")
+        assert fiveed.app.draw.status_left(state) == "5ED · command · editor · *scratch*"
         let cur_attr = terminal.cell_style(app.rt.grid, 11u64, 2u64).attr.bits
         assert (cur_attr & ui.tokens.ATTR_REVERSE) != 0u16
         // Insert mode: status marker changes and the cursor is a bar, not a block.
         state.edit_mode = fiveed.app.state.EditMode.Insert
         let ins = render(mut state, 40, 8)
-        assert ins.contains("5ed [insert]")
-        assert fiveed.app.draw.status_left(state) == "5ed [insert]"
+        assert ins.contains("insert")
+        assert fiveed.app.draw.status_left(state) == "5ED · insert · editor · *scratch*"
         let bar = terminal.cell_style(ins.rt.grid, 11u64, 2u64).attr.bits
         assert (bar & ui.tokens.ATTR_UNDERLINE) != 0u16
         assert (bar & ui.tokens.ATTR_REVERSE) == 0u16

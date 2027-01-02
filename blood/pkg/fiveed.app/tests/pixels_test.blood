@@ -1,0 +1,114 @@
+//! Agent motion pieces: the 5x2 status orbit comet, the 5x4 pane orbit, the
+//! shimmer sweep and the loading-bar levels.
+namespace fiveed.app
+
+test "pixels: orbit comet walks the 5x2 ring with a three-pixel tail" {
+    let t = 0u64
+    while t < 10u64 {
+        let (top, bot) = fiveed.app.pixels.orbit_levels(t)
+        // Ring order: top row left to right, bottom row right to left.
+        let ring = Vec<u64>.new()
+        for i in 0..5u64 {
+            ring.push(top[i])
+        }
+        for i in 0..5u64 {
+            ring.push(bot[4u64 - i])
+        }
+        let head = t % 10u64
+        for i in 0..10u64 {
+            let d = (head + 10u64 - i) % 10u64
+            let want: u64 = if d == 0u64 {
+                3u64
+            } else if d == 1u64 {
+                2u64
+            } else if d == 2u64 {
+                1u64
+            } else {
+                0u64
+            }
+            assert ring[i] == want
+        }
+        t += 1u64
+    }
+}
+
+test "pixels: big orbit walks the 5x4 ring in the same direction" {
+    let t = 0u64
+    while t < 14u64 {
+        let (r0, r1, r2, r3) = fiveed.app.pixels.orbit_big_levels(t)
+        let ring = Vec<u64>.new()
+        for i in 0..5u64 {
+            ring.push(r0[i])
+        }
+        ring.push(r1[4])
+        ring.push(r2[4])
+        for i in 0..5u64 {
+            ring.push(r3[4u64 - i])
+        }
+        ring.push(r2[0])
+        ring.push(r1[0])
+        assert ring.len() == 14u64
+        let head = t % 14u64
+        for i in 0..14u64 {
+            let d = (head + 14u64 - i) % 14u64
+            let want: u64 = if d == 0u64 {
+                3u64
+            } else if d == 1u64 {
+                2u64
+            } else if d == 2u64 {
+                1u64
+            } else {
+                0u64
+            }
+            assert ring[i] == want
+        }
+        t += 1u64
+    }
+}
+
+test "pixels: level alpha is a visible ramp and the tail never vanishes" {
+    let a0 = fiveed.app.pixels.level_alpha(0u64)
+    let a1 = fiveed.app.pixels.level_alpha(1u64)
+    let a2 = fiveed.app.pixels.level_alpha(2u64)
+    let a3 = fiveed.app.pixels.level_alpha(3u64)
+    assert a0 > 0u8
+    assert a1 > a0
+    assert a2 > a1
+    assert a3 == 255u8
+}
+
+test "pixels: tick quantises the clock to 10 fps" {
+    assert fiveed.app.pixels.tick(0u64) == 0u64
+    assert fiveed.app.pixels.tick(99_999_999u64) == 0u64
+    assert fiveed.app.pixels.tick(100_000_000u64) == 1u64
+    assert fiveed.app.pixels.tick(1_250_000_000u64) == 12u64
+}
+
+test "pixels: spinner rotates through the four quadrants" {
+    assert fiveed.app.pixels.spinner_glyph(0u64) == "▖"
+    assert fiveed.app.pixels.spinner_glyph(1u64) == "▘"
+    assert fiveed.app.pixels.spinner_glyph(2u64) == "▝"
+    assert fiveed.app.pixels.spinner_glyph(3u64) == "▗"
+    assert fiveed.app.pixels.spinner_glyph(4u64) == "▖"
+}
+
+test "pixels: march head walks the bar and wraps" {
+    let total = 8u64
+    let t = 0u64
+    while t < 24u64 {
+        let head = t % (total + 4u64)
+        let lit = Vec<u64>.new()
+        for x in 0..total {
+            if fiveed.app.pixels.march_level(t, total, x) > 0u64 {
+                lit.push(x)
+            }
+        }
+        // Never more than the three-pixel head, and the head cell is bright.
+        assert lit.len() <= 3u64
+        let hx = head % total
+        if head < total {
+            assert fiveed.app.pixels.march_level(t, total, hx) == 3u64
+        }
+        t += 1u64
+    }
+}

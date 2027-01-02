@@ -1049,7 +1049,7 @@ test "keys: theme and font config keys are parsed and stored" {
     assert d.theme.ui_font_name == "Inter-SemiBold.ttf"
     assert d.theme.ui_font_size == 12u32
     assert d.theme.font_aa_mode == "8bit"
-    assert d.theme.theme_name == "command-deck"
+    assert d.theme.theme_name == "ink"
     assert d.theme.use_file_bars
     assert d.theme.hide_file_bar_in_ui
     assert d.theme.enable_virtual_whitespace
