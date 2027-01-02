@@ -958,27 +958,6 @@ pub fn reflog_subject(
     std.text.trim(std.bytes.Bytes.into_str_lossy(move bytes))
 }
 
-/// `Info.reflog` for a refresh: `None` when the repository is unborn, when
-/// the reflog cannot be read, or when the subject is empty.
-pub fn latest_reflog(
-    mut runner: fiveed.git.process.Runner,
-    root: str,
-    unborn: bool,
-) -> Option<str> needs { std.sys.Env, std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys } {
-    if unborn {
-        return Option.None
-    }
-    let subject: Option<str> = try {
-        Option.Some(reflog_subject(mut runner, root)?)
-    } catch {
-        _ => Option.None,
-    }
-    match subject {
-        .Some(s) => if s.len() == 0u64 { Option.None } else { Option.Some(s) },
-        .None => Option.None,
-    }
-}
-
 /// One interactive rebase step on `commit` (`state` is the snapshot the row
 /// was picked from; a stale one is refused).
 priv fn rebase(

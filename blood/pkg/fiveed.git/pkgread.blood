@@ -14,7 +14,6 @@
 //! Test: blood/pkg/fiveed.git/tests/parity_reads_test.blood
 namespace fiveed.git.pkgread
 
-pub const SHORT_LEN: u64 = 7u64
 const MAX_CONFIG_BYTES: u64 = 1_048_576u64
 
 /// Whether `s` carries a U+FFFD replacement character (bytes EF BF BD), i.e.
@@ -347,12 +346,6 @@ priv fn read_config_file(path: str) -> Option<Config> needs { std.sys.Fs } {
     parse_config_text(text)
 }
 
-/// Reads the repository's local config file (the common one). `None` when it
-/// cannot be read or contains anything this parser does not reproduce exactly.
-pub fn read_config(repo: git.Repo) -> Option<Config> needs { std.sys.Fs } {
-    read_config_file(std.path.join(repo.common_dir, "config"))
-}
-
 /// Reads one config file by path (`None` when unreadable or unparseable).
 pub fn read_config_at(path: str) -> Option<Config> needs { std.sys.Fs } {
     read_config_file(path)
@@ -648,53 +641,6 @@ pub fn exists_regular(path: str) -> bool needs { std.sys.Fs } {
         _ => false,
     }
     present
-}
-
-// ---------------------------------------------------------------------------
-// Small git helpers shared by the read paths
-// ---------------------------------------------------------------------------
-
-/// Resolves `spec` to a commit, returning the commit object. `None` on any
-/// resolution or parse failure (caller falls back to porcelain).
-pub fn resolve_commit(
-    repo: git.Repo,
-    mut store: git.object.Store,
-    spec: str,
-) -> Option<git.object.Commit> needs { std.sys.Fs } {
-    let commit: Option<git.object.Commit> = try {
-        let oid: git.Oid = git.rev.rev_parse(repo, mut store, spec)?
-        let peeled: (git.Oid, git.object.Commit) = store.peel_to_commit(oid)?
-        Option.Some(peeled.1)
-    } catch {
-        _ => Option.None,
-    }
-    commit
-}
-
-/// Whether any commit reachable from `oid` has more than one parent. Ordering
-/// of merge commits can differ from `git log` when commit timestamps tie, so
-/// the log walks fall back to porcelain for merge history.
-pub fn has_merge(
-    mut store: git.object.Store,
-    oid: git.Oid,
-    limit: u64,
-) -> bool needs { std.sys.Fs } {
-    let walk: git.rev.Walk = git.rev.Walk.new(git.rev.WalkOptions {
-        max_count: limit,
-        max_visited: 1_000_000u64,
-    })
-    git.rev.Walk.push(mut walk, oid)
-    let entries: Vec<git.rev.Entry> = try {
-        git.rev.Walk.walk(walk, mut store)?
-    } catch {
-        _ => return true,
-    }
-    for e in entries {
-        if e.commit.parents.len() > 1u64 {
-            return true
-        }
-    }
-    false
 }
 
 // ---------------------------------------------------------------------------
