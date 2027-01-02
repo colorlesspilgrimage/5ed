@@ -154,14 +154,14 @@ test "word_start and word_end span the identifier run" {
 }
 
 test "width measures display cells with std.text.str_width" {
-    assert width("") == 0
-    assert width("hello") == 5
-    assert width("漢字") == 4
-    assert width("👍") == 2
-    assert width("e\u{301}") == 1
-    assert width("\t") == 0
+    assert std.text.str_width("") == 0
+    assert std.text.str_width("hello") == 5
+    assert std.text.str_width("漢字") == 4
+    assert std.text.str_width("👍") == 2
+    assert std.text.str_width("e\u{301}") == 1
+    assert std.text.str_width("\t") == 0
     let family = "👨\u{200d}👩\u{200d}👧\u{200d}👦"
-    assert width(family) == 2
+    assert std.text.str_width(family) == 2
 }
 
 test "byte_width measures one character and invalid bytes take one cell" {
@@ -195,7 +195,7 @@ test "width_of sums display cells over a byte range" {
     assert width_of(comb, 0, comb.len()) == 1
     let family = "👨\u{200d}👩\u{200d}👧\u{200d}👦"
     let fam = std.bytes.of_str(family)
-    assert width_of(fam, 0, fam.len()) == width(family)
+    assert width_of(fam, 0, fam.len()) == std.text.str_width(family)
     let cjk = std.bytes.of_str("漢")
     assert width_of(cjk, 0, 1) == 1
     assert width_of(cjk, 0, 2) == 1
@@ -406,4 +406,35 @@ test "wrap_line caps pathological rows and scan length" {
     assert !rows[8192].wrapped
     assert rows[8192].start == 8192
     assert rows[8192].end == 9000
+}
+
+test "shared text primitives: utf8_len char_at space_len is_space is_word_byte leading advance_column" {
+    // utf8_len and char_at decode valid UTF-8 and fall back to one raw byte.
+    let euro = "€x"
+    let bytes = std.bytes.of_str(euro)
+    assert utf8_len(bytes, 0u64) == 3u64
+    assert utf8_len(bytes, 3u64) == 1u64
+    assert char_at(bytes, 0u64) == (0x20ACu32, 3u64)
+    assert char_at(bytes, 3u64) == (120u32, 1u64)
+    assert char_at(bytes, 4u64) == (0u32, 0u64)
+    let bad: [u8] = b"\xffa"
+    assert utf8_len(bad, 0u64) == 1u64
+    assert char_at(bad, 0u64) == (255u32, 1u64)
+    // space_len covers the Unicode White_Space table and keeps VT.
+    assert is_space(11u8) && is_space(32u8) && !is_space(65u8)
+    let spaces = std.bytes.of_str(" \u{00a0}\u{3000}x")
+    assert space_len(spaces, 0u64) == 1u64
+    assert space_len(spaces, 1u64) == 2u64
+    assert space_len(spaces, 3u64) == 3u64
+    assert space_len(spaces, 6u64) == 0u64
+    assert space_len(spaces, spaces.len()) == 0u64
+    // is_word_byte excludes non-ASCII, unlike is_word.
+    assert is_word_byte(95u8) && is_word_byte(65u8) && !is_word_byte(200u8)
+    assert is_word(200u8)
+    // leading stops at the first non-blank byte; advance_column counts tabs.
+    let line = std.bytes.of_str("  \tx y")
+    assert leading(line, 0u64, line.len()) == 3u64
+    assert leading(line, 0u64, 2u64) == 2u64
+    assert advance_column(line, 0u64, 4u64, 4u64, 0u64) == 5u64
+    assert advance_column(line, 0u64, line.len(), 4u64, 0u64) == 7u64
 }

@@ -2,4 +2,6 @@ Package {
     name: "fiveed.core"
     version: "0.1.0"
     caps: []
+    // The save-mode test writes real files through SystemFs in a temp dir.
+    test_caps: [.Env, .Fs]
 }

@@ -32,15 +32,13 @@ pub fn Stamp.from_stat(s: std.sys.Stat) -> Stamp {
 /// path is not a regular file.
 pub fn Stamp.read(path: str) -> Option<Stamp> needs { std.sys.Fs } {
     let st: Option<std.sys.Stat> = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path));
-    match st {
-        .Some(s) => {
-            if s.kind is .File {
-                Option.Some(Stamp.from_stat(s))
-            } else {
-                Option.None
-            }
-        },
-        .None => Option.None,
+    let .Some(s) = st else {
+        return Option.None
+    }
+    if s.kind is .File {
+        Option.Some(Stamp.from_stat(s))
+    } else {
+        Option.None
     }
 }
 
@@ -213,9 +211,10 @@ priv fn Document.apply_read_inner(
     mut views: [fiveed.core.buffer.View],
 ) -> (bool, Vec<u8>) {
     let DiskRead { path, data, stamp } = move read;
-    let same: bool = match d.path.clone() {
-        .Some(p) => p == path,
-        .None => false,
+    let same: bool = if d.path.clone() is .Some(p) {
+        p == path
+    } else {
+        false
     };
     if !same || !d.accepts(Option.Some(stamp), force) {
         return (false, data)
@@ -231,9 +230,8 @@ pub fn Document.reload(
     force: bool,
     mut views: [fiveed.core.buffer.View],
 ) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
-    let path: str = match d.path.clone() {
-        .Some(p) => p,
-        .None => return false,
+    let .Some(path) = d.path.clone() else {
+        return false
     };
     if !force {
         // Keep the short-circuit order: a dirty buffer never stats the file
@@ -250,9 +248,8 @@ pub fn Document.reload(
 
 /// Whether an unforced `reload` would read the file.
 pub fn Document.needs_reload(d: Document) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
-    let path: str = match d.path.clone() {
-        .Some(p) => p,
-        .None => return false,
+    let .Some(path) = d.path.clone() else {
+        return false
     };
     if d.buffer.is_dirty() {
         return false
@@ -274,9 +271,8 @@ pub fn Document.apply_read(
 // Use the directory entry itself. Never turn operations on a symlink into a
 // destructive operation on the file it points to.
 priv fn Document.unchanged_entry(d: Document) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
-    let path: str = match d.path.clone() {
-        .Some(p) => p,
-        .None => fail std.sys.io(std.sys.IoKind.Invalid, ""),
+    let .Some(path) = d.path.clone() else {
+        fail std.sys.io(std.sys.IoKind.Invalid, "")
     };
     let entry: std.sys.Stat = std.sys.Fs.stat(path)?
     let is_file: bool = entry.kind is .File
@@ -310,9 +306,8 @@ pub fn Document.delete(mut d: Document) needs { std.sys.Fs } fails { std.sys.IoE
 /// Shared validation for `save`: unchanged disk stamp, clean no-op, and the
 /// canonical target for an existing file.
 priv fn Document.preflight(d: Document) -> Option<(str, Option<Stamp>)> needs { std.sys.Fs } fails { std.sys.IoError } {
-    let path: str = match d.path.clone() {
-        .Some(p) => p,
-        .None => fail std.sys.io(std.sys.IoKind.Invalid, ""),
+    let .Some(path) = d.path.clone() else {
+        fail std.sys.io(std.sys.IoKind.Invalid, "")
     };
     let current: Option<Stamp> = stamp(path)?
     if current is .Some(c) && d.disk != Option.Some(c) {
@@ -332,12 +327,9 @@ priv fn Document.preflight(d: Document) -> Option<(str, Option<Stamp>)> needs { 
 /// Atomic save: unchanged disk stamp, clean no-op, temp file + rename.
 pub fn Document.save(mut d: Document) needs { std.sys.Fs } fails { std.sys.IoError } {
     let pre: Option<(str, Option<Stamp>)> = d.preflight()?
-    match pre {
-        .None => (),
-        .Some(pair) => {
-            let (target, current) = pair
-            d.persist(target, current)?
-        },
+    if pre is .Some(pair) {
+        let (target, current) = pair
+        d.persist(target, current)?
     }
 }
 
@@ -348,12 +340,34 @@ pub fn Document.save_new(mut d: Document, path: str) needs { std.sys.Fs } fails 
     d.path = Option.Some(abs)
 }
 
-priv fn create_temp(parent: str, leaf: str) -> (str, std.os.Fd) needs { std.sys.Fs } fails { std.sys.IoError } {
+/// Permission bits the saved file must have: the existing target's mode, or
+/// 0600 for a new file. Also re-checks the original's stamp through an
+/// `O_NOFOLLOW` descriptor before anything is written.
+priv fn save_mode(target: str, current: Option<Stamp>) -> u32 needs { std.sys.Fs } fails { std.sys.IoError } {
+    if current is .Some(expected) {
+        let original: std.os.Fd = std.sys.Fs.open(target, std.sys.OpenHow.WriteOnlyNoFollow)?
+        defer std.sys.Fs.close_quiet(move original)
+        let ost: std.sys.Stat = std.sys.Fs.stat_fd(original)?
+        if Stamp.from_stat(ost) != expected {
+            fail std.sys.io(std.sys.IoKind.Invalid, target.clone())
+        }
+        if ost.mode != 0u16 {
+            return (ost.mode & 0o7777u16).to_u32()
+        }
+    }
+    0o600u32
+}
+
+priv fn create_temp(parent: str, leaf: str, mode: u32) -> (str, std.os.Fd) needs { std.sys.Fs } fails { std.sys.IoError } {
     let (pid, nonce) = std.sys.Fs.temp_seed(leaf)
     let flavor = std.path.host_flavor()
     loop (n: u64 = 0) {
         let path: str = std.path.join_in(flavor, parent, ".5ed-save.${pid}-${nonce}-${n}")
-        let opened: Result<std.os.Fd, std.sys.IoError> = try std.sys.Fs.open(path, std.sys.OpenHow.CreateNew)
+        let opened: Result<std.os.Fd, std.sys.IoError> = try std.sys.Fs.open_mode_os(
+            std.path.OsPath.from_str(path),
+            std.sys.OpenHow.CreateNew,
+            mode,
+        )
         match opened {
             .Ok(fd) => break (path, fd),
             .Err(e) => {
@@ -425,20 +439,12 @@ priv fn Document.persist(
     } catch {
         _ => target.clone()
     };
-    let (temp, fd) = create_temp(parent, leaf)?
+    let mode: u32 = save_mode(target, current)?
+    let (temp, fd) = create_temp(parent, leaf, mode)?
     errdefer remove_quiet(temp.clone())
     let new_stamp: Stamp = write_temp(temp, move fd, d)?
-    if current is .Some(expected) {
-        let original: std.os.Fd = std.sys.Fs.open(target, std.sys.OpenHow.WriteOnlyNoFollow)?
-        defer std.sys.Fs.close_quiet(move original)
-        let ost: std.sys.Stat = std.sys.Fs.stat_fd(original)?
-        if Stamp.from_stat(ost) != expected {
-            fail std.sys.io(std.sys.IoKind.Invalid, target.clone())
-        }
-        // Owner, mode and POSIX ACL copying has no std.sys.Fs operation;
-        // SystemFs.write preserves mode bits, but the manual temp+rename path
-        // here cannot. Reported as a contract gap.
-    }
+    // Owner and POSIX ACL copying has no std.sys.Fs operation; the mode is
+    // carried by creating the temp file with the original's bits.
     if current is .Some(_) {
         if stamp(target)? != current {
             fail std.sys.io(std.sys.IoKind.Invalid, target.clone())

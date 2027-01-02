@@ -69,9 +69,10 @@ pub fn Value.field(v: Value, key: str) -> Option<Value> {
 
 /// True when this is a list value whose named field is the boolean `true`.
 pub fn Value.flag(v: Value, key: str) -> bool {
-    match v.field(key) {
-        .Some(x) => x is .Bool(true),
-        .None => false,
+    if v.field(key) is .Some(x) {
+        x is .Bool(true)
+    } else {
+        false
     }
 }
 
@@ -120,10 +121,7 @@ pub fn Config.parse_with_limit(src: str, max_values: u64) -> Config fails { Conf
         p.require(";")?
         let pos = config.assignments.len()
         config.assignments.push((key.clone(), index, value))
-        let inner = match config.index.remove(index) {
-            .Some(m) => m,
-            .None => Map.new<str, u64>(),
-        }
+        let inner = config.index.remove(index) ?? Map.new<str, u64>()
         inner.insert(key.clone(), pos)
         config.index.insert(index, inner)
     }
@@ -164,10 +162,7 @@ pub fn Config.appended(base: Config, extra: Config) -> Config {
         let (key, index, value) = entry
         let pos = out.assignments.len()
         out.assignments.push((key.clone(), index, value.clone()))
-        let inner = match out.index.remove(index) {
-            .Some(m) => m,
-            .None => Map.new<str, u64>(),
-        }
+        let inner = out.index.remove(index) ?? Map.new<str, u64>()
         inner.insert(key.clone(), pos)
         out.index.insert(index, inner)
     }
@@ -175,10 +170,7 @@ pub fn Config.appended(base: Config, extra: Config) -> Config {
         let (key, index, value) = entry
         let pos = out.assignments.len()
         out.assignments.push((key.clone(), index, value.clone()))
-        let inner = match out.index.remove(index) {
-            .Some(m) => m,
-            .None => Map.new<str, u64>(),
-        }
+        let inner = out.index.remove(index) ?? Map.new<str, u64>()
         inner.insert(key.clone(), pos)
         out.index.insert(index, inner)
     }
@@ -199,13 +191,11 @@ priv fn Config.position(c: Config, key: str, index: u32) -> Option<u64> {
 /// Value of the last assignment for `(key, index)` without following
 /// references.
 priv fn Config.lookup(c: Config, key: str, index: u32) -> Option<view Value> from { c } {
-    match Config.position(c, key, index) {
-        .Some(pos) => {
-            let items = c.assignments.view_of()
-            Option.Some(items[pos].2)
-        }
-        .None => Option.None,
+    let .Some(pos) = Config.position(c, key, index) else {
+        return Option.None
     }
+    let items = c.assignments.view_of()
+    Option.Some(items[pos].2)
 }
 
 /// Resolve `key` at index 0, following references up to `MAX_REF_HOPS`.
@@ -314,143 +304,38 @@ priv fn Parser.error(p: Parser, message: str) -> ConfigError {
     ConfigError { line: p.line(), message: message.clone() }
 }
 
-/// True for the ASCII whitespace bytes of the Unicode White_Space set.
-priv fn is_space(b: u8) -> bool {
-    b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8 || b == 11u8 || b == 12u8
-}
-
-/// Decoded code point at `p.pos` and its byte length, for non-ASCII bytes.
-priv fn char_at(p: Parser) -> (u32, u64) {
-    let b = p.src.byte(p.pos)
-    let len = utf8_len(b)
-    if len == 2u64 {
-        let c: u32 = ((b & 31u8).to_u32() << 6u32) | (p.src.byte(p.pos + 1u64) & 63u8).to_u32()
-        (c, len)
-    } else if len == 3u64 {
-        let c: u32 = ((b & 15u8).to_u32() << 12u32)
-            | ((p.src.byte(p.pos + 1u64) & 63u8).to_u32() << 6u32)
-            | (p.src.byte(p.pos + 2u64) & 63u8).to_u32()
-        (c, len)
-    } else {
-        let c: u32 = ((b & 7u8).to_u32() << 18u32)
-            | ((p.src.byte(p.pos + 1u64) & 63u8).to_u32() << 12u32)
-            | ((p.src.byte(p.pos + 2u64) & 63u8).to_u32() << 6u32)
-            | (p.src.byte(p.pos + 3u64) & 63u8).to_u32()
-        (c, len)
-    }
-}
-
-/// Byte length of the Unicode whitespace character at the cursor, or 0.
-/// Matches Rust `str::trim_start` (the Unicode White_Space set).
-priv fn Parser.space_len(p: Parser) -> u64 {
-    if p.pos >= p.src.len() {
-        return 0u64
-    }
-    let b = p.src.byte(p.pos)
-    if b < 128u8 {
-        if is_space(b) {
-            return 1u64
-        }
-        return 0u64
-    }
-    let (c, len) = char_at(p)
-    let is_ws = c == 0x85u32
-        || c == 0xA0u32
-        || c == 0x1680u32
-        || (c >= 0x2000u32 && c <= 0x200Au32)
-        || c == 0x2028u32
-        || c == 0x2029u32
-        || c == 0x202Fu32
-        || c == 0x205Fu32
-        || c == 0x3000u32
-    if is_ws {
-        len
-    } else {
-        0u64
-    }
-}
-
-/// True for an identifier byte: ASCII alphanumeric or `_`.
-priv fn is_word_byte(b: u8) -> bool {
-    (b >= 48u8 && b <= 57u8) || (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || b == 95u8
-}
-
-/// Length in bytes of the UTF-8 sequence that starts with `b`.
-priv fn utf8_len(b: u8) -> u64 {
-    if b < 128u8 {
-        1u64
-    } else if b < 224u8 {
-        2u64
-    } else if b < 240u8 {
-        3u64
-    } else {
-        4u64
-    }
-}
-
-/// Value of one hexadecimal digit byte.
-priv fn hex_digit(b: u8) -> Option<u32> {
-    if b >= 48u8 && b <= 57u8 {
-        Option.Some((b - 48u8).to_u32())
-    } else if b >= 65u8 && b <= 70u8 {
-        Option.Some((b - 65u8 + 10u8).to_u32())
-    } else if b >= 97u8 && b <= 102u8 {
-        Option.Some((b - 97u8 + 10u8).to_u32())
-    } else {
-        Option.None
-    }
-}
-
 /// Parse an identifier-shaped word as a `u32`: `0x`/`0X` hex or decimal.
 priv fn parse_number(word: str) -> Option<u32> {
     if word.starts_with("0x") || word.starts_with("0X") {
         let hex: view str = word[2..]
-        if hex.len() == 0u64 {
+        if hex.len() == 0u64 || hex.byte(0u64) == 43u8 {
             return Option.None
         }
-        let acc: u64 = 0u64
-        let i: u64 = 0u64
-        while i < hex.len() {
-            match hex_digit(hex.byte(i)) {
-                .Some(d) => {
-                    acc = acc * 16u64 + d.to_u64()
-                    if acc > 4_294_967_295u64 {
-                        return Option.None
-                    }
-                }
-                .None => return Option.None,
-            }
-            i += 1u64
+        let n: Option<u64> = try std.num.parse_u64_radix(hex, 16u8)
+        let .Some(v) = n else {
+            return Option.None
         }
-        Option.Some(acc.to_u32())
+        if v > 4_294_967_295u64 {
+            Option.None
+        } else {
+            Option.Some(v.to_u32())
+        }
     } else {
-        if word.len() == 0u64 {
+        if word.len() == 0u64 || !std.text.is_ascii_digit(word.byte(0u64)) {
             return Option.None
         }
-        let acc: u64 = 0u64
-        let i: u64 = 0u64
-        while i < word.len() {
-            let b = word.byte(i)
-            if b < 48u8 || b > 57u8 {
-                return Option.None
-            }
-            acc = acc * 10u64 + (b - 48u8).to_u64()
-            if acc > 4_294_967_295u64 {
-                return Option.None
-            }
-            i += 1u64
-        }
-        Option.Some(acc.to_u32())
+        let n: Option<u32> = try std.num.parse_u32(word)
+        n
     }
 }
 
 /// Skip whitespace and `//` line comments.
 priv fn Parser.skip(mut p: Parser) {
     while true {
-        let step = p.space_len()
+        let step = fiveed.core.text.space_len(p.src, p.pos)
         while step != 0u64 {
             p.pos += step
-            step = p.space_len()
+            step = fiveed.core.text.space_len(p.src, p.pos)
         }
         if p.pos + 1u64 < p.src.len() && p.src.byte(p.pos) == 47u8 && p.src.byte(p.pos + 1u64) == 47u8 {
             while p.pos < p.src.len() {
@@ -491,7 +376,7 @@ priv fn Parser.word(mut p: Parser) -> str fails { ConfigError } {
     let remaining = p.src.len() - p.pos
     while n < remaining {
         let c = p.src.byte(p.pos + n)
-        if is_word_byte(c) {
+        if fiveed.core.text.is_word_byte(c) {
             n += 1u64
             if n > MAX_WORD_BYTES {
                 fail p.error("identifier is too long")
@@ -512,11 +397,8 @@ priv fn Parser.word(mut p: Parser) -> str fails { ConfigError } {
 priv fn Parser.number(mut p: Parser) -> u32 fails { ConfigError } {
     let neg = p.eat("-")
     let word = p.word()?
-    let value: u32 = match parse_number(word) {
-        .Some(v) => v,
-        .None => {
-            fail p.error("invalid integer")
-        }
+    let .Some(value) = parse_number(word) else {
+        fail p.error("invalid integer")
     }
     if neg {
         let wrapped: u64 = (4_294_967_296u64 - value.to_u64()) % 4_294_967_296u64
@@ -605,7 +487,7 @@ priv fn Parser.value(mut p: Parser, depth: u32) -> Value fails { ConfigError } {
                     fail p.error("unknown escape")
                 }
             } else {
-                let n = utf8_len(c)
+                let n = fiveed.core.text.utf8_len(p.src, p.pos)
                 let chunk: view str = p.src[p.pos..p.pos + n]
                 s.push(chunk)
                 p.pos += n
@@ -622,12 +504,9 @@ priv fn Parser.value(mut p: Parser, depth: u32) -> Value fails { ConfigError } {
         }
     }
     let word = p.word()?
-    if word == "true" {
-        Value.Bool(true)
-    } else if word == "false" {
-        Value.Bool(false)
-    } else {
-        let index = p.index()?
-        Value.Reference(word, index)
+    match word {
+        "true" => Value.Bool(true),
+        "false" => Value.Bool(false),
+        _ => Value.Reference(word, p.index()?),
     }
 }

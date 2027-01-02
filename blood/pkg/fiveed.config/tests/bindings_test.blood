@@ -531,3 +531,42 @@ test "every keys_space_* map loads without naming it" {
     assert first.1.1 == 0u8
     assert keys.map_entries("keys_space_z").len() == 0
 }
+
+test "a large binding set loads in one pass and resolves" {
+    // SEC-06: binding load used to scan every assignment per map lookup and
+    // dedupe names linearly. 2000 maps is the shape that used to hang startup.
+    let assignments = Vec.new<(str, u32, fiveed.config.parse.Value)>()
+    for i in 0..2000u64 {
+        let name = std.text.with_capacity(32u64)
+        name.push("keys_bulk_")
+        name.push_u64(i)
+        let items = Vec.new<fiveed.config.parse.Value>()
+        items.push(binding_item([
+            fiveed.config.parse.Value.String("save"),
+            fiveed.config.parse.Value.String("S"),
+        ]))
+        let outer = Vec.new<(Option<str>, fiveed.config.parse.Value)>()
+        for item in items {
+            outer.push((Option.None, item.clone()))
+        }
+        assignments.push((name, 0u32, fiveed.config.parse.Value.List(outer)))
+    }
+    // A repeated map name is loaded once, from its last assignment.
+    let dup_items = Vec.new<fiveed.config.parse.Value>()
+    dup_items.push(binding_item([
+        fiveed.config.parse.Value.String("undo"),
+        fiveed.config.parse.Value.String("U"),
+    ]))
+    let dup_outer = Vec.new<(Option<str>, fiveed.config.parse.Value)>()
+    for item in dup_items {
+        dup_outer.push((Option.None, item.clone()))
+    }
+    assignments.push(("keys_bulk_0", 0u32, fiveed.config.parse.Value.List(dup_outer)))
+    let cfg = fiveed.config.parse.test_config(assignments)
+    let (keys, errors) = Bindings.load(cfg)
+    assert errors.len() == 0u64
+    assert Bindings.map_names(keys).len() == 2000u64
+    assert is_cmd(keys.resolve("keys_bulk_1999", "S", 0u8), fiveed.config.commands.Command.Save)
+    assert is_cmd(keys.resolve("keys_bulk_0", "U", 0u8), fiveed.config.commands.Command.Undo)
+    assert keys.resolve("keys_bulk_0", "S", 0u8) is .None
+}

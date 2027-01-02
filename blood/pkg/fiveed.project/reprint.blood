@@ -11,18 +11,6 @@ namespace fiveed.project.reprint
 const VERSION: u32 = 2u32
 const OS: str = "linux"
 
-priv fn utf8_len(b: u8) -> u64 {
-    if b < 128u8 {
-        1u64
-    } else if b < 224u8 {
-        2u64
-    } else if b < 240u8 {
-        3u64
-    } else {
-        4u64
-    }
-}
-
 /// Escape the characters the reference parser understands. Anything else,
 /// including a carriage return, is written as is.
 priv fn escape(text: str) -> str {
@@ -46,7 +34,7 @@ priv fn escape(text: str) -> str {
             out.push("\\0")
             i += 1u64
         } else {
-            let n = utf8_len(c)
+            let n = fiveed.core.text.utf8_len(text, i)
             let chunk: view str = text[i..i + n]
             out.push(chunk)
             i += n
@@ -93,20 +81,14 @@ priv fn keyed(
     value: Option<fiveed.config.parse.Value>,
 ) -> Vec<(str, fiveed.config.parse.Value)> {
     let out: Vec<(str, fiveed.config.parse.Value)> = Vec.new()
-    match value {
-        .Some(v) => {
-            for (k, item) in v.members() {
-                match k {
-                    .Some(name) => {
-                        if name.len() > 0u64 {
-                            out.push((name.clone(), item.clone()))
-                        }
-                    }
-                    .None => (),
+    if value is .Some(v) {
+        for (k, item) in v.members() {
+            if k is .Some(name) {
+                if name.len() > 0u64 {
+                    out.push((name.clone(), item.clone()))
                 }
             }
         }
-        .None => (),
     }
     out
 }
@@ -137,9 +119,10 @@ priv fn get_owned(
     config: fiveed.config.parse.Config,
     key: str,
 ) -> Option<fiveed.config.parse.Value> {
-    match config.get(key) {
-        .Some(v) => Option.Some(v.to_owned()),
-        .None => Option.None,
+    if config.get(key) is .Some(v) {
+        Option.Some(v.to_owned())
+    } else {
+        Option.None
     }
 }
 
@@ -147,10 +130,7 @@ priv fn get_owned(
 /// only, comments and unknown keys dropped). Reference: `reprint::print`.
 pub fn print(config: fiveed.config.parse.Config) -> str {
     let out: str = ""
-    let raw_version: u32 = match config.version {
-        .Some(n) => n,
-        .None => 0u32,
-    }
+    let raw_version: u32 = config.version ?? 0u32
     let version: u32 = if raw_version > VERSION {
         raw_version
     } else {
@@ -165,84 +145,65 @@ pub fn print(config: fiveed.config.parse.Config) -> str {
     }
     out.push("\n")
     for key in ["patterns", "blacklist_patterns"] {
-        match get_owned(config, key) {
-            .Some(value) => strings(mut out, key, value),
-            .None => (),
+        if get_owned(config, key) is .Some(value) {
+            strings(mut out, key, value)
         }
     }
     out.push("\n")
 
-    match get_owned(config, "load_paths") {
-        .Some(paths) => {
-            out.push("load_paths = {\n")
-            match paths.field(OS) {
-                .Some(entries) => {
-                    out.push(".${OS} = {\n")
-                    for (_, entry) in entries.members() {
-                        out.push("{ .path = \"")
-                        out.push(escape(text(entry.field("path"))))
-                        out.push("\", .recursive = ")
-                        out.push(bool_text(flag(entry, "recursive")))
-                        out.push(", .relative = ")
-                        out.push(bool_text(flag(entry, "relative")))
-                        out.push(", },\n")
-                    }
-                    out.push("},\n")
-                }
-                .None => (),
+    if get_owned(config, "load_paths") is .Some(paths) {
+        out.push("load_paths = {\n")
+        if paths.field(OS) is .Some(entries) {
+            out.push(".${OS} = {\n")
+            for (_, entry) in entries.members() {
+                out.push("{ .path = \"")
+                out.push(escape(text(entry.field("path"))))
+                out.push("\", .recursive = ")
+                out.push(bool_text(flag(entry, "recursive")))
+                out.push(", .relative = ")
+                out.push(bool_text(flag(entry, "relative")))
+                out.push(", },\n")
             }
-            out.push("};\n\n")
+            out.push("},\n")
         }
-        .None => (),
+        out.push("};\n\n")
     }
 
-    match get_owned(config, "commands") {
-        .Some(commands) => {
-            out.push("commands = {\n")
-            for (name, command) in keyed(Option.Some(commands)) {
-                out.push(".${name} = {\n")
-                match command.field(OS) {
-                    .Some(script) => {
-                        out.push(".${OS} = \"")
-                        out.push(escape(text(Option.Some(script))))
-                        out.push("\",\n")
-                    }
-                    .None => (),
-                }
-                out.push(".out = \"")
-                out.push(escape(text(command.field("out"))))
+    if get_owned(config, "commands") is .Some(commands) {
+        out.push("commands = {\n")
+        for (name, command) in keyed(Option.Some(commands)) {
+            out.push(".${name} = {\n")
+            if command.field(OS) is .Some(script) {
+                out.push(".${OS} = \"")
+                out.push(escape(text(Option.Some(script))))
                 out.push("\",\n")
-                for key in ["footer_panel", "save_dirty_files", "cursor_at_end"] {
-                    out.push(".${key} = ")
-                    out.push(bool_text(flag(command, key)))
-                    out.push(",\n")
-                }
-                out.push("},\n")
             }
-            out.push("};\n\n")
+            out.push(".out = \"")
+            out.push(escape(text(command.field("out"))))
+            out.push("\",\n")
+            for key in ["footer_panel", "save_dirty_files", "cursor_at_end"] {
+                out.push(".${key} = ")
+                out.push(bool_text(flag(command, key)))
+                out.push(",\n")
+            }
+            out.push("},\n")
         }
-        .None => (),
+        out.push("};\n\n")
     }
 
-    match get_owned(config, "fkey_command") {
-        .Some(keys) => {
-            out.push("fkey_command = {\n")
-            pairs(mut out, keys)
-            out.push("};\n\n")
-        }
-        .None => (),
+    if get_owned(config, "fkey_command") is .Some(keys) {
+        out.push("fkey_command = {\n")
+        pairs(mut out, keys)
+        out.push("};\n\n")
     }
-    match get_owned(config, "fkey_command_override") {
-        .Some(users) => {
-            out.push("fkey_command_override = {\n")
-            for (user, keys) in keyed(Option.Some(users)) {
-                out.push(".${user} = {\n")
-                pairs(mut out, keys)
-                out.push("},\n")
-            }
-            out.push("};\n\n")
+    if get_owned(config, "fkey_command_override") is .Some(users) {
+        out.push("fkey_command_override = {\n")
+        for (user, keys) in keyed(Option.Some(users)) {
+            out.push(".${user} = {\n")
+            pairs(mut out, keys)
+            out.push("},\n")
         }
-        .None => (),
+        out.push("};\n\n")
     }
     out
 }

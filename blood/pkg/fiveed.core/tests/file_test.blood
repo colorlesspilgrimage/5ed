@@ -408,3 +408,33 @@ test "reads accept the first edits at start middle and end" {
         assert bytes[99_000] == 120u8
     }
 }
+
+test "save keeps the file mode and new files default to 0600" {
+    provide { std.sys.SystemFs, std.sys.Env.Snapshot } {
+        std.test.with_temp_dir("fiveed-save-mode") { dir =>
+            let secret = std.path.join(dir, "secret.env")
+            let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(secret), std.sys.OpenHow.CreateNew, 0o600u32)?
+            try {
+                std.sys.Fs.write_all(fd, b"old")?
+            } catch {
+                e => {
+                    std.sys.Fs.close_quiet(move fd)
+                    fail e
+                }
+            }
+            std.sys.Fs.close_quiet(move fd)
+            assert (std.sys.Fs.stat(secret)?.mode & 0o7777u16) == 0o600u16
+            let d = Document.open(1, secret)?
+            insert(mut d, 3, b" new")?
+            d.save()?
+            assert same_bytes(std.sys.Fs.read(secret)?, b"old new")
+            assert (std.sys.Fs.stat(secret)?.mode & 0o7777u16) == 0o600u16
+            // A brand new file is private by default.
+            let fresh = std.path.join(dir, "fresh.txt")
+            let n = Document.scratch(2)
+            n.save_new(fresh)?
+            assert (std.sys.Fs.stat(fresh)?.mode & 0o7777u16) == 0o600u16
+            assert leftovers(dir)?.len() == 0
+        }?
+    }
+}
