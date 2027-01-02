@@ -298,12 +298,11 @@ priv fn collect_decorations(
             } catch {
                 _ => return Option.None,
             }
-            match peeled_opt {
-                .Some(pc) => decos.push((
+            if peeled_opt is .Some(pc) {
+                decos.push((
                     pc.0.to_hex(), 3u64, pc.1.committer.timestamp,
                     "refs/stash".clone(), "refs/stash".clone(),
-                )),
-                .None => (),
+                ))
             }
         },
         .None => (),
@@ -805,13 +804,15 @@ pub fn pkg_commit_file_diff(
         }
         let old_oid: Option<git.Oid> = d.old_oid.clone()
         let new_oid: Option<git.Oid> = d.new_oid.clone()
-        match old_oid.clone() {
-            .Some(id) => if !fiveed.git.pkgread.short_ok(store, id, 7u64) { return Option.None },
-            .None => (),
+        if old_oid is .Some(id) {
+            if !fiveed.git.pkgread.short_ok(store, id.clone(), 7u64) {
+                return Option.None
+            }
         }
-        match new_oid.clone() {
-            .Some(id) => if !fiveed.git.pkgread.short_ok(store, id, 7u64) { return Option.None },
-            .None => (),
+        if new_oid is .Some(id) {
+            if !fiveed.git.pkgread.short_ok(store, id.clone(), 7u64) {
+                return Option.None
+            }
         }
         let old_buf: Vec<u8> = match old_oid.clone() {
             .Some(id) => try {
@@ -911,10 +912,8 @@ pub fn log_traced(
     std.sys.Env,
     std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
-    let pkg: Option<Info> = pkg_log(root, count, graph, mut rows)
-    match pkg {
-        .Some(info) => return (info, true),
-        .None => (),
+    if pkg_log(root, count, graph, mut rows) is .Some(info) {
+        return (info, true)
     }
     let args: Vec<str> = Vec.new()
     args.push("log")
@@ -1270,9 +1269,8 @@ pub fn commit_files_work(
     std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
     let name: str = checked_commit(commit)?
-    match pkg_commit_files(root, name.clone()) {
-        .Some(rows) => return rows,
-        .None => (),
+    if pkg_commit_files(root, name.clone()) is .Some(rows) {
+        return rows
     }
     let args: Vec<str> = [
         "diff-tree", "-r", "-z", "--name-status", "--no-commit-id", "--root", "-m", "-M",
@@ -1293,9 +1291,8 @@ pub fn commit_file_diff_work(
     std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
     let name: str = checked_commit(commit)?
-    match pkg_commit_file_diff(root, name.clone(), path.clone()) {
-        .Some(bytes) => return fiveed.git.model.Preview { work: bytes, staged: std.bytes.Bytes.new() },
-        .None => (),
+    if pkg_commit_file_diff(root, name.clone(), path.clone()) is .Some(bytes) {
+        return fiveed.git.model.Preview { work: bytes, staged: std.bytes.Bytes.new() }
     }
     let args: Vec<str> = [
         "show", "--no-show-signature", "--no-ext-diff", "--no-textconv", "--no-color",
@@ -1315,9 +1312,8 @@ pub fn commit_message_work(
     std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
     let name: str = checked_commit(commit)?
-    match pkg_commit_message(root, name.clone()) {
-        .Some(message) => return message,
-        .None => (),
+    if pkg_commit_message(root, name.clone()) is .Some(message) {
+        return message
     }
     let args: Vec<str> = [
         "log", "--no-show-signature", "-n", "1", "--format=%B", name, "--",
