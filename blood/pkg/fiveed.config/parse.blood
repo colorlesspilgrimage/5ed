@@ -69,9 +69,10 @@ pub fn Value.field(v: Value, key: str) -> Option<Value> {
 
 /// True when this is a list value whose named field is the boolean `true`.
 pub fn Value.flag(v: Value, key: str) -> bool {
-    match v.field(key) {
-        .Some(x) => x is .Bool(true),
-        .None => false,
+    if v.field(key) is .Some(x) {
+        x is .Bool(true)
+    } else {
+        false
     }
 }
 
@@ -199,13 +200,11 @@ priv fn Config.position(c: Config, key: str, index: u32) -> Option<u64> {
 /// Value of the last assignment for `(key, index)` without following
 /// references.
 priv fn Config.lookup(c: Config, key: str, index: u32) -> Option<view Value> from { c } {
-    match Config.position(c, key, index) {
-        .Some(pos) => {
-            let items = c.assignments.view_of()
-            Option.Some(items[pos].2)
-        }
-        .None => Option.None,
+    let .Some(pos) = Config.position(c, key, index) else {
+        return Option.None
     }
+    let items = c.assignments.view_of()
+    Option.Some(items[pos].2)
 }
 
 /// Resolve `key` at index 0, following references up to `MAX_REF_HOPS`.
@@ -322,15 +321,13 @@ priv fn parse_number(word: str) -> Option<u32> {
             return Option.None
         }
         let n: Option<u64> = try std.num.parse_u64_radix(hex, 16u8)
-        match n {
-            .Some(v) => {
-                if v > 4_294_967_295u64 {
-                    Option.None
-                } else {
-                    Option.Some(v.to_u32())
-                }
-            }
-            .None => Option.None,
+        let .Some(v) = n else {
+            return Option.None
+        }
+        if v > 4_294_967_295u64 {
+            Option.None
+        } else {
+            Option.Some(v.to_u32())
         }
     } else {
         if word.len() == 0u64 || !std.text.is_ascii_digit(word.byte(0u64)) {
