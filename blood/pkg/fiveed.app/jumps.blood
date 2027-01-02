@@ -462,11 +462,8 @@ pub fn follow(mut s: fiveed.app.state.State, index: u64) -> bool {
         place_cursor(mut s, ix, off)
         s.active = ix
         s.focus = fiveed.app.state.Focus.Editor
-        match s.overlay {
-            .Some(.Build) => {
-                s.overlay = Option.None
-            }
-            _ => (),
+        if s.overlay is .Some(.Build) {
+            s.overlay = Option.None
         }
         s.note("${hit.path}:${hit.line}:${hit.column}")
         true
