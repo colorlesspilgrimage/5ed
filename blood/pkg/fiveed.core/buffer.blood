@@ -863,40 +863,7 @@ pub fn Buffer.find(b: Buffer, query: [u8], from: u64, reverse: bool) -> Option<u
     if q == 0 || q > MAX_QUERY_BYTES || from > total || q > total {
         return Option.None
     }
-    if reverse {
-        let pattern = reverse_bytes(query)
-        b.find_with(pattern.view_of(), from, true)
-    } else {
-        b.find_with(query, from, false)
-    }
-}
-
-priv fn reverse_bytes(query: [u8]) -> Vec<u8> {
-    let out = Vec.with_capacity<u8>(query.len())
-    let i = query.len()
-    while i > 0 {
-        i -= 1
-        out.push_byte(query[i])
-    }
-    out
-}
-
-priv fn prefix_table(pattern: [u8]) -> Vec<u32> {
-    let table = Vec.with_capacity<u32>(pattern.len())
-    for _ in 0..pattern.len() {
-        table.push(0u32)
-    }
-    let k: u64 = 0
-    for i in 1..pattern.len() {
-        while k > 0 && pattern[i] != pattern[k] {
-            k = table[k - 1].to_u64()
-        }
-        if pattern[i] == pattern[k] {
-            k += 1
-        }
-        table[i] = k.to_u32()
-    }
-    table
+    b.find_with(query, from, reverse)
 }
 
 priv fn consider(best: Option<u64>, p: u64, from: u64, reverse: bool) -> Option<u64> {
@@ -925,42 +892,41 @@ priv fn consider(best: Option<u64>, p: u64, from: u64, reverse: bool) -> Option<
     }
 }
 
+/// First match starting at or after `from`, or the last one starting before
+/// it, over the buffer's two segments without joining them. Each segment is
+/// searched with `std.bytes.find`/`rfind`; a match straddling the gap is
+/// found in the `q - 1` bytes either side of it. Reverse windows are padded
+/// by `q - 1` start positions because a match may run past `from`.
 priv fn Buffer.find_with(b: Buffer, pattern: [u8], from: u64, reverse: bool) -> Option<u64> {
     let q = pattern.len()
     let lt = b.gap_start
     let left = b.storage.view_range(0, b.gap_start)
     let right = b.storage.view_range(b.gap_end, b.storage.len())
-    let table = prefix_table(pattern)
     let best: Option<u64> = Option.None
     if reverse {
-        match find_match(left, pattern, table.view_of(), 0, from, true) {
-            .Some(i) => {
-                best = consider(best, i, from, true)
-            }
-            .None => (),
+        let lim_left = if from > lt { lt } else { from + q - 1 }
+        let wl = if lim_left < lt { lim_left } else { lt }
+        if std.bytes.rfind(left[0..wl], pattern) is .Some(p) {
+            best = consider(best, p, from, true)
         }
         if from > lt {
-            match find_match(right, pattern, table.view_of(), 0, from - lt, true) {
-                .Some(i) => {
-                    best = consider(best, lt + i, from, true)
-                }
-                .None => (),
+            let lim_right = from - lt + q - 1
+            let wr = if lim_right < right.len() { lim_right } else { right.len() }
+            if std.bytes.rfind(right[0..wr], pattern) is .Some(r) {
+                best = consider(best, lt + r, from, true)
             }
         }
     } else {
-        match find_match(left, pattern, table.view_of(), from, lt, false) {
-            .Some(i) => {
-                best = consider(best, i, from, false)
-            }
-            .None => (),
+        let lo_l = if from < lt { from } else { lt }
+        let a = std.bytes.find(left, lo_l, lt, pattern)
+        if a < lt {
+            best = consider(best, a, from, false)
         }
-        let lo = if from > lt { from - lt } else { 0 }
-        if lo < right.len() {
-            match find_match(right, pattern, table.view_of(), lo, right.len(), false) {
-                .Some(i) => {
-                    best = consider(best, lt + i, from, false)
-                }
-                .None => (),
+        let lo_r = if from > lt { from - lt } else { 0 }
+        if lo_r < right.len() {
+            let c = std.bytes.find(right, lo_r, right.len(), pattern)
+            if c < right.len() {
+                best = consider(best, lt + c, from, false)
             }
         }
     }
@@ -970,109 +936,27 @@ priv fn Buffer.find_with(b: Buffer, pattern: [u8], from: u64, reverse: bool) -> 
         let boundary = Vec.with_capacity<u8>(tail + head)
         boundary.push_bytes(left[lt - tail..])
         boundary.push_bytes(right[..head])
+        let bv: [u8] = boundary.view_of()
         let base = lt - tail
-        let found: Option<u64> = if reverse {
+        if reverse {
             if from > base {
-                match find_match(boundary.view_of(), pattern, table.view_of(), 0, from - base, true) {
-                    .Some(i) => Option.Some(base + i),
-                    .None => Option.None,
+                let lim = from - base + q - 1
+                let wb = if lim < bv.len() { lim } else { bv.len() }
+                if std.bytes.rfind(bv[0..wb], pattern) is .Some(i) {
+                    best = consider(best, base + i, from, true)
                 }
-            } else {
-                Option.None
             }
         } else {
             let flo = if from > base { from - base } else { 0 }
-            match find_match(boundary.view_of(), pattern, table.view_of(), flo, boundary.len(), false) {
-                .Some(i) => Option.Some(base + i),
-                .None => Option.None,
+            if flo < bv.len() {
+                let i = std.bytes.find(bv, flo, bv.len(), pattern)
+                if i < bv.len() {
+                    best = consider(best, base + i, from, false)
+                }
             }
-        }
-        if found is .Some(p) {
-            best = consider(best, p, from, reverse)
         }
     }
     best
-}
-
-/// Linear-time substring search over `hay[lo..hi]` match-start positions.
-/// Bytes that cannot start a match are skipped with a slice scan, so the KMP
-/// fallback loop only runs at candidate positions.
-priv fn find_match(hay: [u8], pattern: [u8], table: [u32], lo: u64, hi: u64, reverse: bool) -> Option<u64> {
-    let q = pattern.len()
-    if q == 0 || hay.len() < q {
-        return Option.None
-    }
-    let starts = hay.len() - q + 1
-    let hi2 = if hi < starts { hi } else { starts }
-    let lo2 = if lo < hi2 { lo } else { hi2 }
-    if lo2 >= hi2 {
-        return Option.None
-    }
-    let end = hi2 - 1 + q
-    let hay_part = hay[lo2..end]
-    let k: u64 = 0
-    let found: Option<u64> = Option.None
-    if reverse {
-        let i: u64 = hay_part.len()
-        while i > 0 {
-            if k == 0 {
-                let j: u64 = i
-                let pos: Option<u64> = Option.None
-                while j > 0 {
-                    j -= 1
-                    if hay_part[j] == pattern[0] {
-                        pos = Option.Some(j)
-                        break
-                    }
-                }
-                if pos is .Some(p) {
-                    i = p + 1
-                } else {
-                    break
-                }
-            }
-            let idx = i - 1
-            let byte = hay_part[idx]
-            while k > 0 && byte != pattern[k] {
-                k = table[k - 1].to_u64()
-            }
-            if byte == pattern[k] {
-                k += 1
-            }
-            if k == q {
-                found = Option.Some(idx)
-                break
-            }
-            i -= 1
-        }
-    } else {
-        let i: u64 = 0
-        while i < hay_part.len() {
-            if k == 0 {
-                let pos = std.bytes.find_byte(hay_part, i, hay_part.len(), pattern[0])
-                if pos >= hay_part.len() {
-                    break
-                }
-                i = pos
-            }
-            let byte = hay_part[i]
-            while k > 0 && byte != pattern[k] {
-                k = table[k - 1].to_u64()
-            }
-            if byte == pattern[k] {
-                k += 1
-            }
-            if k == q {
-                found = Option.Some(i + 1 - q)
-                break
-            }
-            i += 1
-        }
-    }
-    match found {
-        .Some(i) => Option.Some(lo2 + i),
-        .None => Option.None,
-    }
 }
 
 /// `Some` view of `lo..hi` when the range lies on one side of the gap.
