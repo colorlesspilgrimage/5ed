@@ -1236,7 +1236,7 @@ pub fn RefAction.args(
             }
             // Git names the new branch after the folder and passes it on to
             // `git branch`, so neither may look like an option.
-            let folder: str = folder_of(trimmed.clone())
+            let folder: str = std.path.file_name(trimmed.clone()) ?? ""
             if trimmed.byte(0u64) == 45u8 || (!folder.is_empty() && folder.byte(0u64) == 45u8) {
                 fail fiveed.git.process.GitError.Failed {
                     message: "5ed does not pass git a name that starts with '-'",
@@ -1289,27 +1289,6 @@ pub fn RefAction.run(
 } fails { fiveed.git.process.GitError } {
     let args: Vec<str> = RefAction.args(action, state)?
     fiveed.git.process.run_write(mut runner, root, args.view_of(), Option.None)?
-}
-
-/// The last path component, or "" when there is none (`/`, `.`, `..`).
-priv fn folder_of(path: str) -> str {
-    let p: str = fiveed.git.model.trim_trailing_slash(path)
-    let n: u64 = p.len()
-    let i: u64 = n
-    let start: u64 = 0u64
-    while i > 0u64 {
-        if p.byte(i - 1u64) == 47u8 {
-            start = i
-            break
-        }
-        i = i - 1u64
-    }
-    let name: str = p[start..n].clone()
-    if name == "." || name == ".." {
-        ""
-    } else {
-        name
-    }
 }
 
 priv fn has_branch(lists: fiveed.git.model.Lists, name: str) -> bool {

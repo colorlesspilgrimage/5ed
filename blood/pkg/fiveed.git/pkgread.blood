@@ -59,23 +59,17 @@ priv fn is_ws(b: u8) -> bool {
 }
 
 priv fn trim_right_ws(s: str) -> str {
-    let end: u64 = s.len()
-    while end > 0u64 && is_ws(s.byte(end - 1u64)) {
-        end = end - 1u64
-    }
+    let end: u64 = std.text.rskip_bytes(s, s.len(), is_ws)
     s[0u64..end].clone()
 }
 
 priv fn trim_left_ws(s: str) -> str {
-    let at: u64 = 0u64
-    while at < s.len() && is_ws(s.byte(at)) {
-        at = at + 1u64
-    }
+    let at: u64 = std.text.skip_bytes(s, 0u64, is_ws)
     s[at..].clone()
 }
 
 priv fn trim_ws(s: str) -> str {
-    trim_right_ws(trim_left_ws(s))
+    std.text.trim_bytes(s, is_ws)
 }
 
 /// `%(contents:subject)`: the first paragraph, lines folded with one space,
