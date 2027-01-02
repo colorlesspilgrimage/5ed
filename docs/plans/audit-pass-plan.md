@@ -60,4 +60,56 @@ builds and links only libm/libc.
 
 ## Final status
 
-(filled in by the merger)
+Wave 1 (audits, `ebfac1e`): `docs/audit/blood-security.md` (18 findings:
+1 high, 6 medium, 11 low), `docs/audit/blood-cleanup.md` (15 findings,
+21 dead pub decls, 22 duplicate pairs, 831 net LOC do-now), `docs/audit/blood-idiom.md`
+(12 findings, ~2,900 lines affected, ~1,600 net LOC estimated, 3 new upstream gaps).
+
+Wave 2 (fixes), merged into `audit/swarm-pass`:
+
+| stream | files | insertions | deletions | net | new tests |
+| --- | --- | --- | --- | --- | --- |
+| `fix/audit-git` (git, proc, agentterm) | 14 | 610 | 1,293 | −683 | 0 (cases added to existing tests) |
+| `fix/audit-core` (core, config, syntax, project, gl, gfx) | 24 | 789 | 1,225 | −436 | +4 |
+| `fix/audit-app` (app) | 23 | 769 | 722 | +47 | +10 |
+
+Whole pass vs `353af58`: 61 files, +2,168 / −3,240 (**net −1,072**), 67 commits.
+Gate: `blood check` ok; `blood test` 638/638 (624 baseline + 14 new); binary
+builds and reports `5ed 0.1.0`; docs and script gates pass; smoke-tested in a
+PTY (startup, Space leader, `Space x` lister filter, `Space v V` split and the
+lister `vsplit` command all work, clean `Space q` exit).
+
+Security fixes landed: SEC-01 (reword prompt sanitised), SEC-02 (atomic save
+keeps the file mode, new files 0600), SEC-04/05/07 (bounded search hits, build
+output, git log), SEC-06 (bindings load linear), SEC-08 (strict whole-frame
+graphics reply with image id 31337), SEC-10/11/18 (gfx buffers reused, size
+clamp, write retry + EPIPE shutdown), SEC-12, SEC-15, SEC-16, SEC-17.
+
+Deferred, with reasons:
+
+- **SEC-03** — the gfx worker writes fd 1 concurrently with the TUI runtime's
+  writer; fixing needs an architecture decision (route the bytes through the
+  render loop, or a write lock the runtime does not expose).
+- **SEC-09** — upstream `terminal.Decoder` `max_string_bytes` default (128)
+  caps reply size; not fixable in this repo.
+- **SEC-13 / SEC-14** — TOCTOU items (`renameat2` gap, spawn re-check); need a
+  std op or a design pass.
+- **CLN-06** — the git-panel preview setters were dead because no preview job
+  exists at all; the "No diff to stage" product bug stays open.
+- **CLN-07 / CLN-08** — inert `Toggle*` arms and unread `ThemeConfig` keys:
+  product decision.
+- **CLN-15** — structural: `fiveed.git pkg_*` (object-store) vs porcelain read
+  paths is intentional parity duplication (`parity_reads_test.blood`).
+- **IDM-01** — ~145 of 247 two-arm Option matches still unconverted
+  (`fiveed.app`: ~110 sites in jumps/jobs/git_panel/app/agent_panel/session/keys;
+  `fiveed.git`: ~35); purely mechanical, per-file, safe to resume.
+- **IDM-06** — the composite-`needs` layer was applied only in
+  `fiveed.project` (`ProjectSys`); the rest was skipped as checker-risky.
+- **IDM-07** — clock sentinels need a golden re-bless.
+- `fiveed.agentterm/select.blood` and `Terminal.select_*` — test-only; wire or
+  delete is a product decision.
+
+Upstream gaps added to `docs/plans/blood/upstream-gaps.md`: `std.text.trim` is
+ASCII-only, no flavor-free `std.path.trim_dir`, `std.os.Libc` cascading from
+first-party service ops into pure callers, and the updated save row (mode is
+now preserved; owner/ACL still not).
