@@ -5,4 +5,4 @@
 
 
 boom
- 5ed                         Ln 1 Col 1
+ 5ed [command]               Ln 1 Col 1

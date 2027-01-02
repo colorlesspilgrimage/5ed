@@ -177,31 +177,36 @@ pub fn pick_lister(mut s: fiveed.app.state.State, target: u64) -> tui.Action {
 /// flushed by `flush_agent_input` inside the draw closure.
 pub fn on_event(mut s: fiveed.app.state.State, ev: terminal.Event, bytes: [u8]) -> tui.Action {
     match ev {
-        .Key { .. } => match s.focus {
-            .Git => {
-                // Panel-local keys first, then the `keys_git` map.
-                let act = fiveed.app.git_panel.handle_key(mut s, ev)
-                if act is .None {
-                    fiveed.app.keys.on_key(mut s, ev)
-                } else {
-                    act
-                }
+        .Key { .. } => {
+            if !(s.focus is fiveed.app.state.Focus.Editor) {
+                s.space_pending = false
             }
-            .Build => {
-                let act = fiveed.app.build_panel.handle_key(mut s, ev)
-                if act is .None {
-                    fiveed.app.keys.on_key(mut s, ev)
-                } else {
-                    act
+            match s.focus {
+                .Git => {
+                    // Panel-local keys first, then the `keys_git` map.
+                    let act = fiveed.app.git_panel.handle_key(mut s, ev)
+                    if act is .None {
+                        fiveed.app.keys.on_key(mut s, ev)
+                    } else {
+                        act
+                    }
                 }
-            }
-            .Agent => agent_key(mut s, ev),
-            .Prompt => prompt_key(mut s, ev),
-            .Lister => lister_key(mut s, ev),
-            .Editor => {
-                note_editor_active(mut s)
-                let _ = fiveed.app.agent_panel.note_editor_input(mut s)
-                fiveed.app.keys.on_key(mut s, ev)
+                .Build => {
+                    let act = fiveed.app.build_panel.handle_key(mut s, ev)
+                    if act is .None {
+                        fiveed.app.keys.on_key(mut s, ev)
+                    } else {
+                        act
+                    }
+                }
+                .Agent => agent_key(mut s, ev),
+                .Prompt => prompt_key(mut s, ev),
+                .Lister => lister_key(mut s, ev),
+                .Editor => {
+                    note_editor_active(mut s)
+                    let _ = fiveed.app.agent_panel.note_editor_input(mut s)
+                    fiveed.app.keys.on_key(mut s, ev)
+                }
             }
         },
         .Mouse { kind, button, col, row, mods } => {
@@ -215,6 +220,7 @@ pub fn on_event(mut s: fiveed.app.state.State, ev: terminal.Event, bytes: [u8]) 
                 }
                 if s.focus != want {
                     s.focus = want
+                    s.space_pending = false
                     if want is .Editor {
                         note_editor_active(mut s)
                         let _ = fiveed.app.agent_panel.note_editor_input(mut s)

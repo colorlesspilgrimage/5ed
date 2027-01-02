@@ -6,6 +6,14 @@ priv fn input_state() -> fiveed.app.state.State fails { fiveed.config.parse.Conf
     fiveed.app.state.State.default_state()?
 }
 
+priv fn input_bound_state() -> fiveed.app.state.State needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, fiveed.config.parse.ConfigError } {
+    let cfg = fiveed.config.parse.Config.parse("version(1);\nmapping = \"\";\n")?
+    let src = std.sys.Fs.read_text("../ship_files/bindings.5ed")?
+    let bindings = fiveed.config.parse.Config.parse(src)?
+    let merged = fiveed.config.parse.Config.appended(cfg, bindings)
+    fiveed.app.state.State.new(merged)
+}
+
 priv fn input_key(code: u32, mods: u8) -> terminal.Event {
     terminal.Event.Key { code, mods, kind: terminal.KEY_PRESS, key: code, us_key: Option.None }
 }
@@ -58,9 +66,13 @@ test "input: shipped bindings layer over config and bind the command lister" {
     }
 }
 
-test "input: unbound printable keys type into the editor buffer" {
+test "input: insert mode types printable keys into the editor buffer" {
     let s = input_state()?
     let empty = std.bytes.Bytes.new()
+    assert s.edit_mode is .Command
+    let enter = fiveed.app.on_event(mut s, input_key(terminal.KEY_ENTER, 0u8), empty.view_of())
+    assert enter is .Redraw
+    assert s.edit_mode is .Insert
     let a = fiveed.app.on_event(mut s, input_key(97u32, 0u8), empty.view_of())
     assert a is .Redraw
     assert input_text(s) == "a"
@@ -75,6 +87,125 @@ test "input: unbound printable keys type into the editor buffer" {
     let rel = terminal.Event.Key { code: 99u32, mods: 0u8, kind: terminal.KEY_RELEASE, key: 99u32, us_key: Option.None }
     let _ = fiveed.app.on_event(mut s, rel, empty.view_of())
     assert input_text(s) == "ab"
+}
+
+test "input: default mode is command; enter enters insert and escape exits" {
+    let s = input_state()?
+    assert s.edit_mode is .Command
+    assert !s.space_pending
+    let empty = std.bytes.Bytes.new()
+    let enter = fiveed.app.on_event(mut s, input_key(terminal.KEY_ENTER, 0u8), empty.view_of())
+    assert enter is .Redraw
+    assert s.edit_mode is .Insert
+    let esc = fiveed.app.on_event(mut s, input_key(terminal.KEY_ESCAPE, 0u8), empty.view_of())
+    assert esc is .Redraw
+    assert s.edit_mode is .Command
+    assert input_text(s) == ""
+}
+
+test "input: command mode printable keys do not edit the buffer" {
+    let s = input_state()?
+    let empty = std.bytes.Bytes.new()
+    let act = fiveed.app.on_event(mut s, input_key(97u32, 0u8), empty.view_of())
+    assert act is .None
+    assert input_text(s) == ""
+    assert s.panels[0].view.cursor == 0u64
+    assert s.edit_mode is .Command
+}
+
+test "input: space types in insert mode and opens the leader in command mode" {
+    provide { std.sys.SystemFs } {
+        let s = input_bound_state()?
+        let empty = std.bytes.Bytes.new()
+        // Command mode: Space opens the leader and leaves the buffer alone.
+        let open = fiveed.app.on_event(mut s, input_key(32u32, 0u8), empty.view_of())
+        assert open is .Redraw
+        assert s.space_pending
+        assert s.edit_mode is .Command
+        assert input_text(s) == ""
+        let app = tui.TestApp.new<fiveed.app.state.Msg>(80, 24)
+        let _ = app.draw { mut v => fiveed.app.draw.draw(mut s, mut v) }
+        assert app.contains("Space leader")
+        assert app.contains("f open")
+        // Leader + Escape cancels.
+        let cancel = fiveed.app.on_event(mut s, input_key(terminal.KEY_ESCAPE, 0u8), empty.view_of())
+        assert cancel is .Redraw
+        assert !s.space_pending
+        assert input_text(s) == ""
+        // Leader + unbound key cancels without typing or running the normal map.
+        let _ = fiveed.app.on_event(mut s, input_key(32u32, 0u8), empty.view_of())
+        assert s.space_pending
+        let unbound = fiveed.app.on_event(mut s, input_key(113u32, 0u8), empty.view_of())
+        assert unbound is .Redraw
+        assert !s.space_pending
+        assert input_text(s) == ""
+        // Leader + Return cancels too: it does not enter insert mode.
+        let _ = fiveed.app.on_event(mut s, input_key(32u32, 0u8), empty.view_of())
+        let ret = fiveed.app.on_event(mut s, input_key(terminal.KEY_ENTER, 0u8), empty.view_of())
+        assert ret is .Redraw
+        assert !s.space_pending
+        assert s.edit_mode is .Command
+        assert input_text(s) == ""
+        // Insert mode: Space inserts a space, never the leader.
+        let _ = fiveed.app.on_event(mut s, input_key(terminal.KEY_ENTER, 0u8), empty.view_of())
+        assert s.edit_mode is .Insert
+        let _ = fiveed.app.on_event(mut s, input_key(32u32, 0u8), empty.view_of())
+        assert !s.space_pending
+        assert input_text(s) == " "
+        assert s.panels[0].view.cursor == 1u64
+    }
+}
+
+test "input: space leader runs a keys_space command" {
+    provide { std.sys.SystemFs } {
+        let s = input_bound_state()?
+        let empty = std.bytes.Bytes.new()
+        let _ = fiveed.app.on_event(mut s, input_key(32u32, 0u8), empty.view_of())
+        assert s.space_pending
+        let act = fiveed.app.on_event(mut s, input_key(102u32, 0u8), empty.view_of()) // space f
+        assert act is .Redraw
+        assert !s.space_pending
+        assert s.prompt.open
+        assert s.prompt.kind is .BufferName
+        assert s.focus is .Prompt
+        // Escape leaves the prompt; the editor mode is unchanged.
+        let _ = fiveed.app.on_event(mut s, input_key(terminal.KEY_ESCAPE, 0u8), empty.view_of())
+        assert s.focus is .Editor
+        assert s.edit_mode is .Command
+        // space x opens the command lister.
+        let _ = fiveed.app.on_event(mut s, input_key(32u32, 0u8), empty.view_of())
+        let x = fiveed.app.on_event(mut s, input_key(120u32, 0u8), empty.view_of())
+        assert x is .Redraw
+        assert !s.space_pending
+        assert s.listers.open
+        assert s.listers.kind is .Commands
+        assert s.focus is .Lister
+    }
+}
+
+test "input: prompt and lister keep the editor mode" {
+    let s = input_state()?
+    let empty = std.bytes.Bytes.new()
+    let _ = fiveed.app.on_event(mut s, input_key(terminal.KEY_ENTER, 0u8), empty.view_of())
+    assert s.edit_mode is .Insert
+    let _ = fiveed.app.keys.apply(mut s, fiveed.config.commands.Command.GotoLine)
+    assert s.focus is .Prompt
+    let _ = fiveed.app.on_event(mut s, input_key('3', 0u8), empty.view_of())
+    assert s.prompt.text() == "3"
+    let _ = fiveed.app.on_event(mut s, input_key(terminal.KEY_ESCAPE, 0u8), empty.view_of())
+    assert s.focus is .Editor
+    assert s.edit_mode is .Insert
+    // Back in command mode, lister keys still type into the filter.
+    let _ = fiveed.app.on_event(mut s, input_key(terminal.KEY_ESCAPE, 0u8), empty.view_of())
+    assert s.edit_mode is .Command
+    let _ = fiveed.app.keys.apply(mut s, fiveed.config.commands.Command.CommandLister)
+    assert s.listers.open
+    let _ = fiveed.app.on_event(mut s, input_key('t', 0u8), empty.view_of())
+    assert s.listers.query.text() == "t"
+    assert s.listers.count() >= 1u64
+    let _ = fiveed.app.on_event(mut s, input_key(terminal.KEY_ESCAPE, 0u8), empty.view_of())
+    assert s.focus is .Editor
+    assert s.edit_mode is .Command
 }
 
 test "input: prompt keys type, cancel and queue the submit" {

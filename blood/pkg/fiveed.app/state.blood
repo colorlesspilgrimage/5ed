@@ -25,11 +25,19 @@ pub enum Focus {
     Prompt,
 }
 
-/// Editing mode (`mode` in config.5ed): cursor-and-mark or notepad-like.
+/// Editing style (`mode` in config.5ed): cursor-and-mark or notepad-like.
 @derive(Copy, Eq, Hash, Show)
-pub enum EditMode {
+pub enum EditStyle {
     Fiveed,
     NotepadLike,
+}
+
+/// Keyboard mode for editor focus: Command (keys go through the binding maps;
+/// `Space` opens the leader) or Insert (printable keys type into the buffer).
+@derive(Copy, Eq, Hash, Show)
+pub enum EditMode {
+    Command,
+    Insert,
 }
 
 /// One shell message.
@@ -396,7 +404,11 @@ pub struct State {
     pub root: str,
     pub config: fiveed.config.parse.Config,
     pub bindings: fiveed.config.bindings.Bindings,
-    pub mode: EditMode,
+    pub edit_style: EditStyle,
+    /// Keyboard mode for editor focus (Command by default).
+    pub edit_mode: EditMode,
+    /// True while the Command-mode space leader waits for its second key.
+    pub space_pending: bool,
     /// Editor panes, left then right. Always at least one.
     pub panels: Vec<fiveed.app.editor.EditorPane>,
     /// Index of the active editor pane.
@@ -499,7 +511,9 @@ pub fn State.new(config: fiveed.config.parse.Config) -> State {
         root: ".".clone(),
         config: config.clone(),
         bindings,
-        mode: EditMode.Fiveed,
+        edit_style: EditStyle.Fiveed,
+        edit_mode: EditMode.Command,
+        space_pending: false,
         panels,
         active: 0u64,
         focus: Focus.Editor,

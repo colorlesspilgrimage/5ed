@@ -67,6 +67,7 @@ keys_file
 keys_code
 keys_agent
 keys_git
+keys_space
 LIST
 sort -u "$TMP/known" -o "$TMP/known"
 bad=0

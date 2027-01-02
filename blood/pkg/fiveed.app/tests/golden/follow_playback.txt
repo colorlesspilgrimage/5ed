@@ -7,4 +7,4 @@
 
 
 
- ● Follow 5ed ● claude working                   Ln 1 Col 1
+ ● Follow 5ed [command] ● claude working         Ln 1 Col 1

@@ -12,7 +12,7 @@ Every command can be run by name from the command lister (`Alt+X`). The third co
 | `agent_close` | `Control+Shift+W` | Closes the agent pane that is active: ends its program and closes its panel and buffer. |
 | `agent_copy_screen` | `Control+Shift+C` | In an agent pane, copies the text you selected with the mouse to the clipboard. With no selection it copies the text on the screen: the lines you see, which is the history if you scrolled back. |
 | `agent_follow_toggle` | `Control+Shift+F` | Turns follow mode on or off. With follow on, the editor panel shows the file an agent changed last, at the change, until you press a key or click in an editor panel. |
-| `agent_open` | `Alt+A`, `Alt+A`, `Alt+A` | Opens an interactive list of the agents in config.5ed and starts the one you choose in a panel on the right. An agent that is already running is shown again, not started twice. |
+| `agent_open` | `Alt+A`, `Alt+A`, `Alt+A`, `T` | Opens an interactive list of the agents in config.5ed and starts the one you choose in a panel on the right. An agent that is already running is shown again, not started twice. |
 | `agent_open_1` |  | Opens the first agent of config.5ed in a panel, as agent_open does, without the list. |
 | `agent_open_2` |  | Opens the second agent of config.5ed in a panel, as agent_open does, without the list. |
 | `agent_open_3` |  | Opens the third agent of config.5ed in a panel, as agent_open does, without the list. |
@@ -30,7 +30,7 @@ Every command can be run by name from the command lister (`Alt+X`). The third co
 | `build_in_build_panel` | `Alt+M` | Looks for a build.sh or makefile in the current and parent directories.  Runs the first that it finds and prints the output to *compilation*.  Puts the *compilation* buffer in a panel at the footer of the current view. |
 | `build_search` |  | Looks for a build.sh or makefile in the current and parent directories.  Runs the first that it finds and prints the output to *compilation*. |
 | `center_view` | `Control+E` | Centers the view vertically on the line on which the cursor sits. |
-| `change_active_panel` | `Control+Comma`, `Control+Comma`, `Control+Comma` | Change the currently active panel, moving to the panel with the next highest view_id. |
+| `change_active_panel` | `Control+Comma`, `Control+Comma`, `Control+Comma`, `W` | Change the currently active panel, moving to the panel with the next highest view_id. |
 | `change_active_panel_backwards` | `Control+Shift+Comma`, `Control+Shift+Comma`, `Control+Shift+Comma` | Change the currently active panel, moving to the panel with the next lowest view_id. |
 | `change_to_build_panel` | `Alt+Period` | If the special build panel is open, makes the build panel the active panel. |
 | `clean_all_lines` |  | Removes trailing whitespace from all lines and removes all blank lines in the current buffer. |
@@ -39,7 +39,7 @@ Every command can be run by name from the command lister (`Alt+X`). The third co
 | `close_all_code` |  | Closes any buffer with a filename ending with an extension configured to be recognized as a code file type. |
 | `close_build_panel` | `Alt+Comma` | If the special build panel is open, closes it. |
 | `close_panel` |  | Closes the currently active panel if it is not the only panel open. |
-| `command_lister` | `Alt+X`, `Alt+X`, `Alt+X` | Opens an interactive list of all registered commands. |
+| `command_lister` | `Alt+X`, `Alt+X`, `Alt+X`, `X` | Opens an interactive list of all registered commands. |
 | `comment_line` |  | Insert '//' at the beginning of the line after leading whitespace. |
 | `comment_line_toggle` | `Control+Semicolon` | Turns uncommented lines into commented lines and vice versa for comments starting with '//'. |
 | `copy` | `Control+C` | Copy the text in the range from the cursor to the mark onto the clipboard. |
@@ -56,10 +56,10 @@ Every command can be run by name from the command lister (`Alt+X`). The third co
 | `delete_line` | `Control+Shift+D` | Delete the line the on which the cursor sits. |
 | `delete_range` | `Control+D` | Deletes the text in the range between the cursor and the mark. |
 | `duplicate_line` | `Control+L` | Create a copy of the line on which the cursor sits. |
-| `execute_any_cli` | `Alt+Z` | Queries for an output buffer name and system command, runs the system command as a CLI and prints the output to the specified buffer. |
+| `execute_any_cli` | `Alt+Z`, `E` | Queries for an output buffer name and system command, runs the system command as a CLI and prints the output to the specified buffer. |
 | `execute_previous_cli` | `Alt+Shift+Z` | If the command execute_any_cli has already been used, this will execute a CLI reusing the most recent buffer name and command. |
 | `exit_5ed` | `Alt+F4`, `Alt+F4`, `Alt+F4` | Attempts to close 5ed. |
-| `git_open` | `Alt+G`, `Alt+G`, `Alt+G` | Opens the git panel for the repository that holds the file you are editing (or the project directory), in a panel on the right: boxes for the status, files, branches, commits and stashes, and the diff or log of the selected line. j and k move, Tab and 1 to 5 change box, Enter opens a file, R reads the repository again, ? lists the keys and q closes it. Used in the panel, it closes it. |
+| `git_open` | `Alt+G`, `Alt+G`, `Alt+G`, `G` | Opens the git panel for the repository that holds the file you are editing (or the project directory), in a panel on the right: boxes for the status, files, branches, commits and stashes, and the diff or log of the selected line. j and k move, Tab and 1 to 5 change box, Enter opens a file, R reads the repository again, ? lists the keys and q closes it. Used in the panel, it closes it. |
 | `go_to_user_directory` |  | Makes the 5ed config directory the hot directory. Creates the directory when it is missing. |
 | `goto_beginning_of_file` | `Control+PageUp` | Sets the cursor to the beginning of the file. |
 | `goto_end_of_file` | `Control+PageDown` | Sets the cursor to the end of the file. |
@@ -67,7 +67,7 @@ Every command can be run by name from the command lister (`Alt+X`). The third co
 | `goto_first_jump_same_panel_sticky` |  | If a buffer containing jump locations has been locked in, goes to the first jump in the buffer and views the buffer in the panel where the jump list was. |
 | `goto_jump_at_cursor` |  | If the cursor is found to be on a jump location, parses the jump location and brings up the file and position in another view and changes the active panel to the view containing the jump. |
 | `goto_jump_at_cursor_same_panel` |  | If the cursor is found to be on a jump location, parses the jump location and brings up the file and position in this view, losing the compilation output or jump list. |
-| `goto_line` | `Control+G` | Queries the user for a number, and jumps the cursor to the corresponding line. |
+| `goto_line` | `Control+G`, `L` | Queries the user for a number, and jumps the cursor to the corresponding line. |
 | `goto_next_jump` | `Alt+N` | If a buffer containing jump locations has been locked in, goes to the next jump in the buffer, skipping sub jump locations. |
 | `goto_next_jump_no_skips` |  | If a buffer containing jump locations has been locked in, goes to the next jump in the buffer, and does not skip sub jump locations. |
 | `goto_prev_jump` | `Alt+Shift+N` | If a buffer containing jump locations has been locked in, goes to the previous jump in the buffer, skipping sub jump locations. |
@@ -75,11 +75,11 @@ Every command can be run by name from the command lister (`Alt+X`). The third co
 | `if0_off` | `Alt+I` | Surrounds the range between the cursor and the mark with '#if 0' and '#endif'. |
 | `if_read_only_goto_position` | `Return` | If the buffer in the active view is writable, inserts a character, otherwise performs goto_jump_at_cursor. |
 | `if_read_only_goto_position_same_panel` | `Shift+Return` | If the buffer in the active view is writable, inserts a character, otherwise performs goto_jump_at_cursor_same_panel. |
-| `interactive_kill_buffer` | `Control+K` | Interactively kill an open buffer. |
-| `interactive_new` | `Control+N` | Interactively creates a new file. |
-| `interactive_open` |  | Interactively opens a file. |
+| `interactive_kill_buffer` | `Control+K`, `K` | Interactively kill an open buffer. |
+| `interactive_new` | `Control+N`, `N` | Interactively creates a new file. |
+| `interactive_open` | `F` | Interactively opens a file. |
 | `interactive_open_or_new` | `Control+O` | Interactively open a file out of the file system. |
-| `interactive_switch_buffer` | `Control+I` | Interactively switch to an open buffer. |
+| `interactive_switch_buffer` | `Control+I`, `B` | Interactively switch to an open buffer. |
 | `jump_to_definition` |  | List all definitions in the code index and jump to one chosen by the user. |
 | `jump_to_definition_at_cursor` | `Control+W` | Jump to the first definition in the code index matching an identifier at the cursor |
 | `jump_to_last_point` | `Control+P` | Jumps back to the place you jumped from last. Repeating it goes back through the places before that. |
@@ -140,8 +140,8 @@ Every command can be run by name from the command lister (`Alt+X`). The third co
 | `open_long_braces_break` | `Control+Shift+RightBracket` | At the cursor, insert a '{' and '}break;' separated by a blank line. |
 | `open_long_braces_semicolon` | `Control+Shift+LeftBracket` | At the cursor, insert a '{' and '};' separated by a blank line. |
 | `open_matching_file_cpp` | `Alt+2` | If the current file is a *.cpp or *.h, attempts to open the corresponding *.h or *.cpp file in the other view. |
-| `open_panel_hsplit` |  | Create a new panel by horizontally splitting the active panel. |
-| `open_panel_vsplit` |  | Create a new panel by vertically splitting the active panel. |
+| `open_panel_hsplit` | `H` | Create a new panel by horizontally splitting the active panel. |
+| `open_panel_vsplit` | `V` | Create a new panel by vertically splitting the active panel. |
 | `page_down` | `PageDown` | Scrolls the view down one view height and moves the cursor down one view height. |
 | `page_up` | `PageUp` | Scrolls the view up one view height and moves the cursor up one view height. |
 | `paste` |  | At the cursor, insert the text at the top of the clipboard. |
@@ -165,11 +165,11 @@ Every command can be run by name from the command lister (`Alt+X`). The third co
 | `project_command_F7` |  | Runs the command that fkey_command names for F7, in the project file or in config.5ed. An fkey_command_override for your user_name wins. |
 | `project_command_F8` |  | Runs the command that fkey_command names for F8, in the project file or in config.5ed. An fkey_command_override for your user_name wins. |
 | `project_command_F9` |  | Runs the command that fkey_command names for F9, in the project file or in config.5ed. An fkey_command_override for your user_name wins. |
-| `project_command_lister` | `Alt+Shift+X`, `Alt+Shift+X`, `Alt+Shift+X` | Open a lister of all commands in the currently loaded project. |
+| `project_command_lister` | `Alt+Shift+X`, `Alt+Shift+X`, `Alt+Shift+X`, `P` | Open a lister of all commands in the currently loaded project. |
 | `project_fkey_command` | `F1`, `F2`, `F3`, `F4`, `F5`, `F6`, `F7`, `F8`, `F9`, `F10`, `F11`, `F12`, `F13`, `F14`, `F15`, `F16` | Run an 'fkey command' configured in a project.5ed file.  Determines the index of the 'fkey command' by which function key or numeric key was pressed to trigger the command. |
 | `project_go_to_root_directory` | `Control+H` | Changes 5ed's hot directory to the root directory of the currently loaded project. With no loaded project nothing happens. |
 | `project_reprint` |  | Prints the current project to the file it was loaded from; prints in the most recent project file version |
-| `query_replace` | `Control+Q` | Queries the user for two strings, and incrementally replaces every occurrence of the first string with the second string. |
+| `query_replace` | `Control+Q`, `R` | Queries the user for two strings, and incrementally replaces every occurrence of the first string with the second string. |
 | `query_replace_identifier` | `Control+Shift+Q` | Queries the user for a string, and incrementally replace every occurrence of the word or token found at the cursor with the specified string. |
 | `query_replace_selection` | `Alt+Q` | Queries the user for a string, and incrementally replace every occurrence of the string found in the selected range with the specified string. |
 | `quick_swap_buffer` | `Alt+BackwardSlash`, `Alt+BackwardSlash`, `Alt+BackwardSlash` | Change to the most recently used buffer in this view - or to the top of the buffer stack if the most recent doesn't exist anymore |
@@ -183,10 +183,10 @@ Every command can be run by name from the command lister (`Alt+X`). The third co
 | `replace_in_range` | `Control+A` | Queries the user for a needle and string. Replaces all occurrences of needle with string in the range between cursor and the mark in the active buffer. |
 | `reverse_search` | `Control+R` | Begins an incremental search up through the current buffer for a user specified string. |
 | `reverse_search_identifier` |  | Begins an incremental search up through the current buffer for the word or token under the cursor. |
-| `save` | `Control+S` | Saves the current buffer. |
-| `save_all_dirty_buffers` | `Control+Shift+S`, `Control+Shift+S` | Saves all buffers marked dirty (showing the '*' indicator). |
+| `save` | `Control+S`, `S` | Saves the current buffer. |
+| `save_all_dirty_buffers` | `Control+Shift+S`, `Control+Shift+S`, `A` | Saves all buffers marked dirty (showing the '*' indicator). |
 | `save_to_query` |  | Queries the user for a file name and saves the contents of the current buffer, altering the buffer's name too. |
-| `search` | `Control+F` | Begins an incremental search down through the current buffer for a user specified string. |
+| `search` | `Control+F`, `ForwardSlash` | Begins an incremental search down through the current buffer for a user specified string. |
 | `search_identifier` | `Control+T` | Begins an incremental search down through the current buffer for the word or token under the cursor. |
 | `seek_beginning_of_line` | `Home` | Seeks the cursor to the beginning of the visual line. |
 | `seek_beginning_of_textual_line` |  | Seeks the cursor to the beginning of the line across all text. |

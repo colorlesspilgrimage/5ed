@@ -24,6 +24,26 @@ pub fn draw(mut s: fiveed.app.state.State, mut v: tui.View<fiveed.app.state.Msg>
         fiveed.app.listers.draw(mut s, mut v)
     }
     fiveed.app.prompt.draw(mut s, mut v)
+    if s.space_pending && s.focus is fiveed.app.state.Focus.Editor {
+        draw_space_hint(mut v)
+    }
+}
+
+/// Command-mode space leader hint: the shipped `keys_space` keycaps.
+priv fn draw_space_hint(mut v: tui.View<fiveed.app.state.Msg>) {
+    tui.kit.modal(
+        mut v,
+        "space-hint",
+        "Space leader",
+        width: .fixed(76),
+        height: .fixed(7),
+        border: .Rounded,
+        padding: .x(1),
+    ) { v =>
+        v.text("f open  n new  b buffers  k kill  g git  s save  a save all  x commands")
+        v.text("/ search  r replace  l goto line  p project  t agent")
+        v.text("v vsplit  h hsplit  w change panel  e run cli")
+    }
 }
 
 /// Status bar: follow dot + `Follow` at the left, then the focused surface,
@@ -94,7 +114,13 @@ pub fn status_left(s: fiveed.app.state.State) -> str {
         .Agent => out.push(" [agent]"),
         .Lister => out.push(" [lister]"),
         .Prompt => out.push(" [prompt]"),
-        .Editor => (),
+        .Editor => {
+            if s.edit_mode is fiveed.app.state.EditMode.Insert {
+                out.push(" [insert]")
+            } else {
+                out.push(" [command]")
+            }
+        }
     }
     if s.jobs.len() > 0u64 {
         out.push(" (")

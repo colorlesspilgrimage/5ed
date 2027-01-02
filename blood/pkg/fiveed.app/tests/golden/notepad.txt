@@ -5,4 +5,4 @@
 
 
 
- 5ed                         Ln 1 Col 6
+ 5ed [command]               Ln 1 Col 6

@@ -58,11 +58,12 @@ map != "" && /^[ \t]*\{ *"/ {
     echo
     echo "A key is written as the modifiers and then the key name, for example \`Control+Shift+S\`."
     echo "The names are the ones \`bindings.5ed\` uses (see [bindings](bindings.md))."
-    for map in keys_global keys_file keys_code; do
+    for map in keys_global keys_file keys_code keys_space; do
         case $map in
             keys_global) title="Global map (\`keys_global\`)"; text="Works in every view, also in a lister or the build panel." ;;
             keys_file) title="File map (\`keys_file\`)"; text="Works in a text view. It also has everything in the global map." ;;
             keys_code) title="Code map (\`keys_code\`)"; text="Works in a buffer whose file extension is in \`treat_as_code\`. It also has everything in the file map." ;;
+            keys_space) title="Space leader map (\`keys_space\`)"; text="Works in command mode after pressing \`Space\`: the next key runs the command in this map." ;;
         esac
         echo
         echo "## $title"

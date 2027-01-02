@@ -339,6 +339,36 @@ test "load reports binding warnings and skips bad entries" {
     assert is_cmd(keys.resolve("keys_global", "S", CONTROL), fiveed.config.commands.Command.Save)
 }
 
+test "keys_space map loads and honours modifiers" {
+    let cfg = fiveed.config.parse.test_config_from_source(r#"
+        keys_space = {
+            { "save", "S" },
+            { "save_all_dirty_buffers", "S", "Control", "Shift" },
+        };
+        keys_file = {
+            { "copy", "C", "Control" },
+        };
+        "#)
+    let (keys, errors) = Bindings.load(cfg)
+    assert errors.len() == 0
+    assert is_cmd(keys.resolve("keys_space", "S", 0u8), fiveed.config.commands.Command.Save)
+    assert is_cmd(
+        keys.resolve("keys_space", "S", CONTROL | SHIFT),
+        fiveed.config.commands.Command.SaveAllDirtyBuffers,
+    )
+    assert keys.resolve("keys_space", "S", CONTROL) is .None
+    // keys_space does not chain to keys_file or keys_global.
+    assert keys.resolve("keys_space", "C", CONTROL) is .None
+    assert is_cmd(keys.resolve("keys_file", "C", CONTROL), fiveed.config.commands.Command.Copy)
+    match keys.key_for("keys_space", fiveed.config.commands.Command.Save) {
+        .Some(pair) => {
+            assert pair.0 == "S"
+            assert pair.1 == 0u8
+        }
+        .None => assert false,
+    }
+}
+
 test "shipped bindings golden check" {
     provide { std.sys.Host } {
         let src = std.sys.Fs.read_text("../ship_files/bindings.5ed")?
@@ -370,6 +400,18 @@ test "shipped bindings golden check" {
         assert is_cmd(
             keys.resolve("keys_git", "X", ALT),
             fiveed.config.commands.Command.CommandLister,
+        )
+        assert is_cmd(
+            keys.resolve("keys_space", "F", 0u8),
+            fiveed.config.commands.Command.InteractiveOpen,
+        )
+        assert is_cmd(
+            keys.resolve("keys_space", "ForwardSlash", 0u8),
+            fiveed.config.commands.Command.Search,
+        )
+        assert is_cmd(
+            keys.resolve("keys_space", "S", 0u8),
+            fiveed.config.commands.Command.Save,
         )
         assert is_chord(
             keys.key_for("keys_code", fiveed.config.commands.Command.Save),
