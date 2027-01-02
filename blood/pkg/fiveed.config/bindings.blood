@@ -100,12 +100,38 @@ priv fn config_value(
     resolve_at(cfg, key, 0u32)
 }
 
+/// Every `keys_*` map name in `cfg` at index 0, in file order, deduplicated.
+priv fn binding_map_names(cfg: fiveed.config.parse.Config) -> Vec<str> {
+    let out = Vec.new<str>()
+    for entry in cfg.iter() {
+        let (name, index, _value) = entry
+        if index != 0u32 || !name.starts_with("keys_") {
+            continue
+        }
+        let exists = false
+        for seen in out {
+            if seen == name {
+                exists = true
+                break
+            }
+        }
+        if !exists {
+            out.push(name.clone())
+        }
+    }
+    out
+}
+
 /// Load every `keys_*` map from `cfg`, returning the bindings and any errors.
+///
+/// The map list is discovered from the config itself, so `keys_space_f` …
+/// `keys_space_r`, `keys_visual` and any user map load without a code change.
 pub fn Bindings.load(cfg: fiveed.config.parse.Config) -> (Bindings, Vec<str>) {
     let b = empty_bindings()
     let errors = Vec.new<str>()
-    for name in ["keys_global", "keys_file", "keys_code", "keys_agent", "keys_git", "keys_space"] {
-        let value = match config_value(cfg, name) {
+    let names = binding_map_names(cfg)
+    for name in names {
+        let value = match config_value(cfg, name.clone()) {
             .Some(v) => v,
             .None => continue,
         }
@@ -209,7 +235,11 @@ pub fn Bindings.load(cfg: fiveed.config.parse.Config) -> (Bindings, Vec<str>) {
 /// Build the per-map lookup tables once, after every map has been loaded,
 /// so `key_for` and `chords` do not scan and sort the whole table per call.
 priv fn Bindings.build_index(mut b: Bindings) {
-    for map in ["keys_global", "keys_file", "keys_code", "keys_agent", "keys_git", "keys_space"] {
+    let map_names = Vec.new<str>()
+    for (name, _m) in b.maps.entries() {
+        map_names.push(name.clone())
+    }
+    for map in map_names {
         let keys: Map<fiveed.config.commands.Command, (str, u8)> = Map.new()
         let chords: Map<fiveed.config.commands.Command, Vec<(str, u8)>> = Map.new()
         for name in chain(map) {
@@ -313,6 +343,27 @@ pub fn Bindings.key_for(
             .None => Option.None,
         },
         .None => Option.None,
+    }
+}
+
+/// Every loaded map name, in config order.
+pub fn Bindings.map_names(b: Bindings) -> Vec<str> {
+    let out = Vec.new<str>()
+    for (name, _m) in b.maps.entries() {
+        out.push(name.clone())
+    }
+    out
+}
+
+/// The bindings of `map` in file order: `(command, (key, mods))`. The Space
+/// leader hint panel walks this so it lists a group's keys as written.
+pub fn Bindings.map_entries(
+    b: Bindings,
+    map: str,
+) -> Vec<(fiveed.config.commands.Command, (str, u8))> {
+    match b.order.lookup_str(map) {
+        .Some(v) => v,
+        .None => Vec.new(),
     }
 }
 

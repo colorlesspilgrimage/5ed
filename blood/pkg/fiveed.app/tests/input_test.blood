@@ -53,15 +53,23 @@ test "input: shipped bindings layer over config and bind the command lister" {
         let bindings = fiveed.config.parse.Config.parse(src)?
         let merged = fiveed.config.parse.Config.appended(cfg, bindings)
         let state = fiveed.app.state.State.new(merged)
-        assert fiveed.app.keys.route(state, "X", terminal.MOD_ALT)
+        // No Control or Alt chord: `space x` opens the command lister.
+        assert fiveed.app.keys.route(state, "X", terminal.MOD_ALT) is .None
+        assert fiveed.app.keys.route(state, "X", 0u8) is .None
+        state.space_pending = true
+        assert fiveed.app.keys.route(state, "X", 0u8)
             is .Some(fiveed.config.commands.Command.CommandLister)
-        let act = fiveed.app.keys.on_key(mut state, input_key(120u32, terminal.MOD_ALT))
+        state.space_pending = false
+        let _ = fiveed.app.keys.on_key(mut state, input_key(32u32, 0u8))
+        assert state.space_pending
+        let act = fiveed.app.keys.on_key(mut state, input_key(120u32, 0u8))
         assert act is .Redraw
         assert state.listers.open
         assert state.listers.kind is .Commands
         assert state.focus is .Lister
-        // A bare config binds nothing: the lister chord is dead without the file.
+        // A bare config binds nothing: the lister key is dead without the file.
         let bare = input_state()?
+        assert fiveed.app.keys.route(bare, "X", 0u8) is .None
         assert fiveed.app.keys.route(bare, "X", terminal.MOD_ALT) is .None
     }
 }
@@ -125,17 +133,31 @@ test "input: space types in insert mode and opens the leader in command mode" {
         assert input_text(s) == ""
         let app = tui.TestApp.new<fiveed.app.state.Msg>(80, 24)
         let _ = app.draw { mut v => fiveed.app.draw.draw(mut s, mut v) }
-        assert app.contains("Space leader")
-        assert app.contains("f open")
-        // Leader + Escape cancels.
+        // First level: the group letters and the two direct keys.
+        assert app.contains("Space")
+        assert app.contains("file")
+        assert app.contains("navigate")
+        assert app.contains("commands")
+        assert app.contains("quit")
+        // Leader + group letter opens the second level: `Space · file`.
+        let group = fiveed.app.on_event(mut s, input_key(102u32, 0u8), empty.view_of())
+        assert group is .Redraw
+        assert s.space_pending
+        assert s.space_group == "f"
+        let app2 = tui.TestApp.new<fiveed.app.state.Msg>(80, 24)
+        let _ = app2.draw { mut v => fiveed.app.draw.draw(mut s, mut v) }
+        assert app2.contains("Space · file")
+        assert app2.contains("save")
+        // Leader + Escape cancels the second level too.
         let cancel = fiveed.app.on_event(mut s, input_key(terminal.KEY_ESCAPE, 0u8), empty.view_of())
         assert cancel is .Redraw
         assert !s.space_pending
+        assert s.space_group == ""
         assert input_text(s) == ""
         // Leader + unbound key cancels without typing or running the normal map.
         let _ = fiveed.app.on_event(mut s, input_key(32u32, 0u8), empty.view_of())
         assert s.space_pending
-        let unbound = fiveed.app.on_event(mut s, input_key(113u32, 0u8), empty.view_of())
+        let unbound = fiveed.app.on_event(mut s, input_key(122u32, 0u8), empty.view_of())
         assert unbound is .Redraw
         assert !s.space_pending
         assert input_text(s) == ""
@@ -156,15 +178,20 @@ test "input: space types in insert mode and opens the leader in command mode" {
     }
 }
 
-test "input: space leader runs a keys_space command" {
+test "input: space leader runs a second-level command" {
     provide { std.sys.SystemFs } {
         let s = input_bound_state()?
         let empty = std.bytes.Bytes.new()
+        // `space f o` is interactive_open: a buffer name prompt.
         let _ = fiveed.app.on_event(mut s, input_key(32u32, 0u8), empty.view_of())
         assert s.space_pending
-        let act = fiveed.app.on_event(mut s, input_key(102u32, 0u8), empty.view_of()) // space f
+        let _ = fiveed.app.on_event(mut s, input_key(102u32, 0u8), empty.view_of())
+        assert s.space_pending
+        assert s.space_group == "f"
+        let act = fiveed.app.on_event(mut s, input_key(111u32, 0u8), empty.view_of())
         assert act is .Redraw
         assert !s.space_pending
+        assert s.space_group == ""
         assert s.prompt.open
         assert s.prompt.kind is .BufferName
         assert s.focus is .Prompt
@@ -172,6 +199,13 @@ test "input: space leader runs a keys_space command" {
         let _ = fiveed.app.on_event(mut s, input_key(terminal.KEY_ESCAPE, 0u8), empty.view_of())
         assert s.focus is .Editor
         assert s.edit_mode is .Command
+        // A second-level key that is not bound cancels both levels.
+        let _ = fiveed.app.on_event(mut s, input_key(32u32, 0u8), empty.view_of())
+        let _ = fiveed.app.on_event(mut s, input_key(102u32, 0u8), empty.view_of())
+        let miss = fiveed.app.on_event(mut s, input_key(122u32, 0u8), empty.view_of())
+        assert miss is .Redraw
+        assert !s.space_pending
+        assert s.space_group == ""
         // space x opens the command lister.
         let _ = fiveed.app.on_event(mut s, input_key(32u32, 0u8), empty.view_of())
         let x = fiveed.app.on_event(mut s, input_key(120u32, 0u8), empty.view_of())
@@ -262,9 +296,11 @@ test "input: opening the git panel queues the repository read" {
     assert s.git.loading
     assert s.pending.len() == 1u64
     assert s.pending[0u64] is .GitRefresh
-    // Ctrl+R in the panel asks for a fresh read.
+    // `R` in the panel asks for a fresh read (no Control chord).
     let empty = std.bytes.Bytes.new()
     let _ = fiveed.app.on_event(mut s, input_key('r', terminal.MOD_CTRL), empty.view_of())
+    assert s.pending.len() == 1u64
+    let _ = fiveed.app.on_event(mut s, input_key('R', 0u8), empty.view_of())
     assert s.pending.len() == 2u64
     assert s.pending[1u64] is .GitRefresh
 }

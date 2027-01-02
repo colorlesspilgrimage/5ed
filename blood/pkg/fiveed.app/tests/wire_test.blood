@@ -115,16 +115,21 @@ test "wire: agent keys, mouse and copy route through on_event and flush to Sessi
         let _ = fiveed.app.run_step(mut sess, mut st, 1_000_000_000u64)
         assert st.agents.panes[0u64].status is .Running
         let empty = std.bytes.Bytes.new()
-        // A 5ed chord bound in keys_agent does not reach the program.
-        let leave = fiveed.app.on_event(mut st, wire_press(44u32, terminal.MOD_CTRL), empty.view_of())
+        // The pane's own close chord (Control+Shift+W) closes it and gives the
+        // focus back to the editor; the chord does not reach the program.
+        let leave = fiveed.app.on_event(mut st, wire_press(87u32, terminal.MOD_CTRL | terminal.MOD_SHIFT), empty.view_of())
         assert leave is .Redraw
         assert st.agent_input.len() == 0u64
+        assert st.agents.panes.len() == 0u64
         assert st.focus is .Editor
         assert st.overlay is .None
-        // Opening the running agent again focuses its pane without a new pane.
+        // Opening the agent again spawns a fresh pane and focuses it.
         let _ = fiveed.app.keys.apply(mut st, fiveed.config.commands.Command.AgentOpen1)
         assert st.agents.panes.len() == 1u64
         assert st.focus is .Agent
+        fiveed.app.fit_agent_pane(mut st, 60u64, 14u64)
+        let _ = fiveed.app.run_step(mut sess, mut st, 1_005_000_000u64)
+        assert st.agents.panes[0u64].status is .Running
         // An unbound key is queued, then forwarded by the next run step.
         let kh = fiveed.app.on_event(mut st, wire_press(104u32, 0u8), empty.view_of())
         assert kh is .Redraw

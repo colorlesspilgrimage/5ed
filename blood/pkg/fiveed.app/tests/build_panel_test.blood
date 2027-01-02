@@ -252,23 +252,44 @@ test "build panel: hazard strings are sanitized in the frame" {
 // Jumps
 // ---------------------------------------------------------------------------
 
-priv fn jump_state(path: str) -> fiveed.app.state.State needs { std.sys.Fs } fails {
-    fiveed.config.parse.ConfigError, std.sys.IoError
+/// A state on `path` with the shipped `bindings.5ed`, so the editor's
+/// `space n j` / `space n k` / `space n h` resolve.
+priv fn shipped_state_with_file(path: str) -> fiveed.app.state.State needs { std.sys.Fs } fails {
+    fiveed.config.parse.ConfigError, std.sys.IoError, std.Malformed
 } {
-    let state = state_with_file(path)?
+    let src = std.sys.Fs.read_text("../ship_files/bindings.5ed")?
+    let config = fiveed.config.parse.Config.parse(src)?
+    let state = fiveed.app.state.State.new(config)
+    let doc = fiveed.core.file.Document.open(1u64, path)?
+    state.panels[0u64] = fiveed.app.editor.EditorPane {
+        id: 1u64,
+        doc: move doc,
+        view: fiveed.core.buffer.View.new(0u64),
+        top: 0u64,
+        left: 0u64,
+    }
+    state
+}
+
+priv fn jump_state(path: str) -> fiveed.app.state.State needs { std.sys.Fs } fails {
+    fiveed.config.parse.ConfigError, std.sys.IoError, std.Malformed
+} {
+    let state = shipped_state_with_file(path)?
     state.build.start("*compilation*")
     state.build.push_line("compiling hello")
     state.build.push_line("hello.c:2:3: error: one")
     state.build.push_line("  hello.c:2:5: note: declared here")
     state.build.push_line("hello.c:4:1: warning: two")
     state.build.finish(1i32)
+    // The job layer syncs the jump list as the build output arrives.
+    fiveed.app.jumps.sync(mut state)
     state.build.open = true
     state.overlay = Option.Some(fiveed.app.state.Panel.Build)
     state.focus = fiveed.app.state.Focus.Build
     state
 }
 
-test "build panel: Alt+N walks the jumps and Alt+Shift+N walks back" {
+test "build panel: no Alt chords; the editor leader walks the jumps" {
     provide { std.sys.Host } {
         let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("fiveed-app-build-jumps")?
         defer std.r#test.TempDir.close_quiet(move td)
@@ -277,33 +298,51 @@ test "build panel: Alt+N walks the jumps and Alt+Shift+N walks back" {
         write_file(path, "alpha\nbeta\ngamma\ndelta\nepsilon\n")?
         let state = jump_state(path)?
 
-        // Alt+N: the first jump (line 2, column 3 -> row 1, column 2).
-        assert fiveed.app.build_panel.handle_key(mut state, chord('n', terminal.MOD_ALT)) is .Redraw
+        // The panel has no Alt keys of its own: jumps are the editor's
+        // `space n j` / `space n k` / `space n h`.
+        assert fiveed.app.build_panel.handle_key(mut state, chord('n', terminal.MOD_ALT)) is .None
+        assert fiveed.app.build_panel.handle_key(mut state, chord('N', terminal.MOD_ALT | terminal.MOD_SHIFT)) is .None
+        assert fiveed.app.build_panel.handle_key(mut state, chord('M', terminal.MOD_ALT | terminal.MOD_SHIFT)) is .None
+        assert state.focus is .Build
+        assert state.panels[0u64].cursor_row() == 0u64
+
+        // Back in the editor, `space n j` takes the first jump (line 2, column 3 -> row 1, column 2).
+        state.focus = fiveed.app.state.Focus.Editor
+        state.overlay = Option.None
+        let _ = fiveed.app.keys.on_key(mut state, chord(32u32, 0u8))
+        let _ = fiveed.app.keys.on_key(mut state, chord(110u32, 0u8))
+        assert fiveed.app.keys.on_key(mut state, chord(106u32, 0u8)) is .Redraw
         assert state.panels[0u64].cursor_row() == 1u64
         assert state.panels[0u64].cursor_col() == 2u64
-        assert state.focus is .Editor
-        assert state.overlay is .None
         assert state.message == "hello.c:2:3"
 
-        // Alt+N again: skips the sub jump and lands on line 4.
-        assert fiveed.app.build_panel.handle_key(mut state, chord('n', terminal.MOD_ALT)) is .Redraw
+        // `space n j` again: skips the sub jump and lands on line 4.
+        let _ = fiveed.app.keys.on_key(mut state, chord(32u32, 0u8))
+        let _ = fiveed.app.keys.on_key(mut state, chord(110u32, 0u8))
+        assert fiveed.app.keys.on_key(mut state, chord(106u32, 0u8)) is .Redraw
         assert state.panels[0u64].cursor_row() == 3u64
         assert state.panels[0u64].cursor_col() == 0u64
         assert state.message == "hello.c:4:1"
 
         // No more jumps.
-        assert fiveed.app.build_panel.handle_key(mut state, chord('n', terminal.MOD_ALT)) is .None
+        let _ = fiveed.app.keys.on_key(mut state, chord(32u32, 0u8))
+        let _ = fiveed.app.keys.on_key(mut state, chord(110u32, 0u8))
+        assert fiveed.app.keys.on_key(mut state, chord(106u32, 0u8)) is .None
         assert state.panels[0u64].cursor_row() == 3u64
         assert state.message == "No more jumps"
 
-        // Alt+Shift+N walks back to line 2.
-        assert fiveed.app.build_panel.handle_key(mut state, chord('N', terminal.MOD_ALT | terminal.MOD_SHIFT)) is .Redraw
+        // `space n k` walks back to line 2.
+        let _ = fiveed.app.keys.on_key(mut state, chord(32u32, 0u8))
+        let _ = fiveed.app.keys.on_key(mut state, chord(110u32, 0u8))
+        assert fiveed.app.keys.on_key(mut state, chord(107u32, 0u8)) is .Redraw
         assert state.panels[0u64].cursor_row() == 1u64
         assert state.message == "hello.c:2:3"
 
-        // Move the cursor away, then Alt+Shift+M returns to the first jump.
+        // Move the cursor away, then `space n h` returns to the first jump.
         state.panels[0u64].view = fiveed.core.buffer.View.new(0u64)
-        assert fiveed.app.build_panel.handle_key(mut state, chord('M', terminal.MOD_ALT | terminal.MOD_SHIFT)) is .Redraw
+        let _ = fiveed.app.keys.on_key(mut state, chord(32u32, 0u8))
+        let _ = fiveed.app.keys.on_key(mut state, chord(110u32, 0u8))
+        assert fiveed.app.keys.on_key(mut state, chord(104u32, 0u8)) is .Redraw
         assert state.panels[0u64].cursor_row() == 1u64
         assert state.message == "hello.c:2:3"
     }
@@ -333,23 +372,32 @@ test "build panel: Return jumps to the diagnostic on the panel's current row" {
     }
 }
 
-test "build panel: a jump to a file with no buffer leaves a message" {
+test "build panel: a jump to a file that is not open queues an Open" {
     provide { std.sys.Host } {
         let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("fiveed-app-build-missing")?
         defer std.r#test.TempDir.close_quiet(move td)
         let root: str = std.r#test.TempDir.path(td)
         let path: str = std.path.join(root, "hello.c")
         write_file(path, "alpha\nbeta\n")?
-        let state = state_with_file(path)?
+        let state = shipped_state_with_file(path)?
         state.build.start("*compilation*")
         state.build.push_line("other.c:7:9: error: elsewhere")
         state.build.finish(1i32)
+        fiveed.app.jumps.sync(mut state)
         state.build.open = true
         state.overlay = Option.Some(fiveed.app.state.Panel.Build)
         state.focus = fiveed.app.state.Focus.Build
         assert fiveed.app.build_panel.handle_key(mut state, chord('n', terminal.MOD_ALT)) is .None
-        assert state.message == "No buffer for other.c:7:9"
         assert state.focus is .Build
+        assert state.panels[0u64].cursor_row() == 0u64
+        // From the editor, `space n j` follows the jump to other.c, which is
+        // not open: the Open job is queued for it and the cursor stays put.
+        state.focus = fiveed.app.state.Focus.Editor
+        state.overlay = Option.None
+        let _ = fiveed.app.keys.on_key(mut state, chord(32u32, 0u8))
+        let _ = fiveed.app.keys.on_key(mut state, chord(110u32, 0u8))
+        assert fiveed.app.keys.on_key(mut state, chord(106u32, 0u8)) is .Redraw
+        assert state.opening.len() == 1u64
         assert state.panels[0u64].cursor_row() == 0u64
     }
 }
@@ -379,11 +427,24 @@ test "build panel: handle_key scrolls and ignores unhandled keys" {
     assert fiveed.app.build_panel.handle_key(mut state, key(terminal.KEY_PAGE_DOWN)) is .Redraw
     assert state.build.scroll == 29u64
     assert state.build.follow
-    // Plain Alt+M is 5ed's build key, not a jump; other keys are ignored.
+    // The panel has no Alt chords; `q` closes it and returns to the editor.
     assert fiveed.app.build_panel.handle_key(mut state, chord('m', terminal.MOD_ALT)) is .None
-    assert fiveed.app.build_panel.handle_key(mut state, key('q')) is .None
     assert fiveed.app.build_panel.handle_key(mut state, terminal.Event.None) is .None
     assert fiveed.app.build_panel.handle_key(mut state, terminal.Event.Focus { gained: false }) is .None
+    assert fiveed.app.build_panel.handle_key(mut state, key('q')) is .Redraw
+    assert !state.build.open
+    assert state.focus is .Editor
+    assert state.overlay is .None
+}
+
+test "build panel: Escape closes the panel" {
+    let lines: Vec<str> = Vec.new()
+    lines.push("compiling hello")
+    let state = build_state(lines)?
+    assert fiveed.app.build_panel.handle_key(mut state, key(terminal.KEY_ESCAPE)) is .Redraw
+    assert !state.build.open
+    assert state.focus is .Editor
+    assert state.overlay is .None
 }
 
 test "build panel: golden frame with a diagnostic" {

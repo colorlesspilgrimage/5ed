@@ -30,11 +30,11 @@ Only the `config.5ed` of the user counts. A `project.5ed` cannot add an agent, b
 
 ## Open and close a pane
 
-`Alt+A` (`agent_open`) lists the agents. Pick one. 5ed splits the active panel, shows the agent on the right and moves the focus to it. The program starts when the pane is first drawn, so it knows the size of the pane from its first line of output. An agent that is already open is shown again. It is not started a second time.
+`Space a m` (`agent_open`) lists the agents. Pick one. 5ed splits the active panel, shows the agent on the right and moves the focus to it. The program starts when the pane is first drawn, so it knows the size of the pane from its first line of output. An agent that is already open is shown again. It is not started a second time.
 
 `agent_open_1` to `agent_open_4` open the first to fourth agent of the file without the list. They have no key. Bind them in `bindings.5ed` if you want one (see [Key bindings](bindings.md)).
 
-`Control+Shift+W` (`agent_close`) ends the program, then closes the panel and the buffer. Killing the buffer (`kill_buffer`) does the same. The program gets a hangup, which is the normal way to ask a terminal program to quit. A program that ignores it is killed after a fifth of a second. Quitting 5ed ends every agent the same way.
+`Space a k` (`agent_close`) ends the program, then closes the panel and the buffer. Killing the buffer (`kill_buffer`) does the same. The program gets a hangup, which is the normal way to ask a terminal program to quit. A program that ignores it is killed after a fifth of a second. Quitting 5ed ends every agent the same way.
 
 At most 8 agent panes are open at once.
 
@@ -42,26 +42,15 @@ The buffer of a pane is named `*agent: NAME*`. It has no text. You cannot edit i
 
 ## Work in the pane
 
-The pane sends every key to the program: letters, `Control` and `Alt` combinations, the arrow keys, `F1` to `F20`, `Escape`, `Tab`. A few chords belong to 5ed. They are the map `keys_agent` in `bindings.5ed`:
+The pane sends every key to the program: letters, `Control` and `Alt` combinations, the arrow keys, `Escape`, `Tab`. The shipped `keys_agent` map in `bindings.5ed` is empty, so no 5ed key stays in the pane. The pane itself keeps only three keys:
 
-| Key | Command | Does |
-| --- | --- | --- |
-| `Control+,` | `change_active_panel` | Moves the focus to the next panel. This is how you leave the pane. |
-| `Control+Shift+,` | `change_active_panel_backwards` | Moves the focus to the previous panel. |
-| `Control+Shift+V`, `Shift+Insert` | `agent_paste` | Pastes the clipboard. |
-| `Control+Shift+C` | `agent_copy_screen` | Copies the selected text. With nothing selected, it copies the text of the screen. |
-| `Control+Shift+F` | `agent_follow_toggle` | Turns follow mode on or off (see below). |
-| `Shift+PageUp`, `Shift+PageDown` | `agent_scroll_page_up`, `agent_scroll_page_down` | Scroll through the output the program already wrote. |
-| `Control+Shift+W` | `agent_close` | Closes the pane. |
-| `Alt+A` | `agent_open` | Opens an agent. |
-| `Alt+G` | `git_open` | Opens the git panel. |
-| `Alt+X` | `command_lister` | Lists every command, so any command works while the pane has the focus. |
-| `Alt+Shift+X` | `project_command_lister` | Lists the commands of the project. |
-| `Alt+O` | `open_in_other` | Opens a file in another panel. |
-| `Alt+\` | `quick_swap_buffer` | Swaps to the last buffer. |
-| `Alt+F4` | `exit_5ed` | Quits 5ed. |
+| Key | Does |
+| --- | --- |
+| `Control+Shift+F` | Turns follow mode on or off (see below). |
+| `Shift+PageUp`, `Shift+PageDown` | Scroll through the output the program already wrote. |
+| `Control+Shift+W` | Closes the pane and returns to the editor. |
 
-The map has no other keys. In particular, `Control+K`, `Control+U`, `Control+R` and the other keys that a shell or an agent uses go to the program. The `Alt` chords above are the ones a shell or an agent does not use. Use `Alt+X` to run any other command from the pane, or `Control+,` to get back to your files, and the usual keys work there. A command that acts on the active buffer acts on the pane's buffer, so run it from an editor panel. To give a chord to 5ed or to the program, edit `keys_agent` in `bindings.5ed`.
+In particular, `Control+K`, `Control+U`, `Control+R` and the other keys that a shell or an agent uses go to the program. Every other command runs from the editor, through the Space leader: `Space a m` opens an agent, `Space a k` closes it, `Space a f` toggles follow. A command that acts on the active buffer acts on the pane's buffer, so run it from an editor panel. To give a chord to 5ed or to the program, edit `keys_agent` in `bindings.5ed`.
 
 The mouse wheel scrolls the output back. A line shows how many lines back you are. Typing a key takes you to the end. When the program draws a full screen of its own (an editor, a pager), there is no history to scroll, and the wheel sends the arrow keys to the program instead. A program that asked for the mouse gets the wheel instead (see below).
 
@@ -77,7 +66,7 @@ When the program has not asked for the mouse, the mouse selects text:
 - A double click selects a word: letters, digits and `_ - . / ~`. Drag after it to extend by words.
 - A triple click selects a line. Drag after it to extend by lines.
 - A click without a drag removes the selection, and so does typing a key into the program or a change of screen (the program started or left a full screen).
-- `Control+Shift+C` (`agent_copy_screen`) copies the selection to the clipboard. The selection is not copied when you release the button, so it does not replace the clipboard unless you ask. With no selection, the command copies the screen.
+- `agent_copy_screen` copies the selection to the clipboard (run it from the command lister, `Space x`). The selection is not copied when you release the button, so it does not replace the clipboard unless you ask. With no selection, the command copies the screen.
 
 The selection follows the text when new output scrolls the picture, and it can reach into the scrollback. The text is copied line by line, without the spaces at the end of a line. A long line that the program wrapped at the edge of the pane is copied as one line, with no break where it wrapped.
 
@@ -91,7 +80,7 @@ The agent edits your files on disk. 5ed checks the open files four times a secon
 
 - The reload changes only the part of the text that differs. A cursor before the change stays where it is, and the lines after the change move with it.
 - The changed lines fade in a highlight for a second and a half.
-- The reload is one edit. `Control+Z` (undo) takes it back, and redo brings it again.
+- The reload is one edit. `undo` takes it back, and `redo` brings it again.
 - The buffer is marked as saved, because it has the text of the file.
 
 A buffer that has unsaved changes is never touched. 5ed prints "Modified externally, and it has unsaved changes" to `*messages*` and leaves the text and the `!` mark on the buffer. You choose what happens:
@@ -113,7 +102,7 @@ Set `agent_open_touched_files = true;` in `config.5ed` and 5ed opens a text file
 
 ### Follow mode
 
-With follow on, the editor panel jumps to the file the agent changed last and plays the change as if the agent were typing it. Text the agent removed stays on screen struck through, and the agent erases it from the end. Then the new text appears and the cursor moves through it to the end. Each new character fades in over about a sixth of a second. New text comes in at 80 characters a second and removed text goes at 120, faster for a long change. New text never takes longer than 3 seconds, and removed text never longer than 2. The panel scrolls to keep the cursor in view. A change that only removes or only adds whole lines plays line by line. A file that the agent newly created is not animated. If another change arrives, or you press a key or click, the change finishes at once. Follow is off by default. `Control+Shift+F` (`agent_follow_toggle`) turns it on, and `agent_follow_edits = true;` in `config.5ed` starts 5ed with it on.
+With follow on, the editor panel jumps to the file the agent changed last and plays the change as if the agent were typing it. Text the agent removed stays on screen struck through, and the agent erases it from the end. Then the new text appears and the cursor moves through it to the end. Each new character fades in over about a sixth of a second. New text comes in at 80 characters a second and removed text goes at 120, faster for a long change. New text never takes longer than 3 seconds, and removed text never longer than 2. The panel scrolls to keep the cursor in view. A change that only removes or only adds whole lines plays line by line. A file that the agent newly created is not animated. If another change arrives, or you press a key or click, the change finishes at once. Follow is off by default. `Space a f` (`agent_follow_toggle`) turns it on, and `agent_follow_edits = true;` in `config.5ed` starts 5ed with it on.
 
 While the change plays, a tag with the name of the agent that made it sits right of the cursor (above it, near the right edge), and the cursor is a small pixel figure for that agent. It is the orange Claude mascot when the agent's name contains `claude`, and a light blob with a `>_` when it contains `codex`. When the name contains neither, its command decides. Other agents keep the normal cursor. 5ed cannot see which program wrote a file, so it guesses. It picks the agent whose pane shows the name of the file (Claude Code prints `Update(demo.c)`, and Codex names the files it patches). If that does not settle it, it picks an agent whose directory holds the file. If there is still a tie, it picks the agent that printed last.
 
@@ -125,7 +114,7 @@ Follow is for watching. When you press a key or click in an editor panel, follow
 
 ## When the program ends
 
-The pane stays, with the last output and a line saying the exit code. `Enter` starts the program again with the same settings. `Control+Shift+W` closes the pane.
+The pane stays, with the last output and a line saying the exit code. `Enter` starts the program again with the same settings. `Space a k` closes the pane.
 
 If the program cannot be run (it is not installed, or the directory is wrong), the pane says so in the same way.
 

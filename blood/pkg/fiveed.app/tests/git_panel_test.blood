@@ -450,7 +450,7 @@ test "git panel: handle_key opens the filter prompt, clears it, refreshes and cl
         fiveed.app.prompt.PromptState.close(mut state.prompt)
         assert fiveed.app.git_panel.handle_key(mut state, key(terminal.KEY_ESCAPE)) is .Redraw
         assert state.git.filter.len() == 0u64
-        // R reads the repository again; Ctrl+R too.
+        // R reads the repository again; a Control chord is ignored.
         assert fiveed.app.git_panel.handle_key(mut state, key('R')) is .Redraw
         assert state.git.needs_refresh()
         state.git.set_snapshot(match state.git.snapshot {
@@ -460,18 +460,24 @@ test "git panel: handle_key opens the filter prompt, clears it, refreshes and cl
         let fresh = read(root)?
         state.git.set_snapshot(move fresh)
         assert !state.git.needs_refresh()
-        assert fiveed.app.git_panel.handle_key(mut state, chord('r', terminal.MOD_CTRL)) is .Redraw
-        assert state.git.needs_refresh()
+        assert fiveed.app.git_panel.handle_key(mut state, chord('r', terminal.MOD_CTRL)) is .None
+        assert !state.git.needs_refresh()
         // q closes the panel and gives the focus back to the editor.
         assert fiveed.app.git_panel.handle_key(mut state, key('q')) is .Redraw
         assert !state.git.open
         assert state.overlay is .None
         assert state.focus is .Editor
-        // Alt+G closes it too.
+        // The panel has no Alt+G: the chord is ignored and the panel stays.
         state.git.open_panel()
         state.overlay = Option.Some(fiveed.app.state.Panel.Git)
         state.focus = fiveed.app.state.Focus.Git
-        assert fiveed.app.git_panel.handle_key(mut state, chord('g', terminal.MOD_ALT)) is .Redraw
+        assert fiveed.app.git_panel.handle_key(mut state, chord('g', terminal.MOD_ALT)) is .None
+        assert state.git.open
+        // Escape only clears a filter; with none it does nothing.
+        assert fiveed.app.git_panel.handle_key(mut state, key(terminal.KEY_ESCAPE)) is .None
+        assert state.git.open
+        // q closes the panel again.
+        assert fiveed.app.git_panel.handle_key(mut state, key('q')) is .Redraw
         assert !state.git.open
         assert state.overlay is .None
         assert state.focus is .Editor
@@ -700,7 +706,7 @@ test "git history: reword loads the message, prompts and rewrites the commit" {
         assert state.prompt.open
         assert state.prompt.kind is .GitReword
         assert state.focus is .Prompt
-        assert state.prompt.title == "Reword   /   Tab description    Ctrl+Enter save"
+        assert state.prompt.title == "Reword   /   Tab description    Enter save"
         assert state.prompt.text() == "second"
         assert state.prompt.second_text() == "old body"
         assert state.git.reword_commit == commit_hash
@@ -960,7 +966,7 @@ test "git history: edit stops the rebase, shows IN PROGRESS and m c continues" {
     }
 }
 
-test "git history: Ctrl+K and Ctrl+J move a commit, with boundary messages" {
+test "git history: K and J move a commit, with boundary messages" {
     provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
         let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("fiveed-app-git-move")?
         defer std.r#test.TempDir.close_quiet(move td)
@@ -969,7 +975,7 @@ test "git history: Ctrl+K and Ctrl+J move a commit, with boundary messages" {
         let state = panel_state(root)?
         state.git.set_box(fiveed.app.git_panel.GitBox.Commits)
         state.git.move_cursor(subject_index(snapshot_of(state), "second").to_i64())
-        assert fiveed.app.git_panel.handle_key(mut state, chord('k', terminal.MOD_CTRL)) is .Redraw
+        assert fiveed.app.git_panel.handle_key(mut state, key('K')) is .Redraw
         assert state.git.cursor() == 0u64
         let newer = match take_pending(mut state) {
             .Some(a) => a,
@@ -989,16 +995,16 @@ test "git history: Ctrl+K and Ctrl+J move a commit, with boundary messages" {
         let after_newer = read(root)?
         assert subjects(after_newer.clone()) == "second|third|first|base"
 
-        // At the newest commit Ctrl+K refuses.
+        // At the newest commit K refuses.
         state.git.set_snapshot(move after_newer)
         state.git.move_cursor(-10i64)
-        assert fiveed.app.git_panel.handle_key(mut state, chord('k', terminal.MOD_CTRL)) is .Redraw
+        assert fiveed.app.git_panel.handle_key(mut state, key('K')) is .Redraw
         assert state.message == "That is the newest commit"
         assert state.git.pending is .None
 
         // Moving "first" older swaps it with "base".
         state.git.move_cursor(subject_index(snapshot_of(state), "first").to_i64())
-        assert fiveed.app.git_panel.handle_key(mut state, chord('j', terminal.MOD_CTRL)) is .Redraw
+        assert fiveed.app.git_panel.handle_key(mut state, key('J')) is .Redraw
         let older = match take_pending(mut state) {
             .Some(a) => a,
             .None => {
@@ -1017,10 +1023,10 @@ test "git history: Ctrl+K and Ctrl+J move a commit, with boundary messages" {
         let after_older = read(root)?
         assert subjects(after_older.clone()) == "second|third|base|first"
 
-        // At the oldest commit Ctrl+J refuses.
+        // At the oldest commit J refuses.
         state.git.set_snapshot(move after_older)
         state.git.move_cursor(10i64)
-        assert fiveed.app.git_panel.handle_key(mut state, chord('j', terminal.MOD_CTRL)) is .Redraw
+        assert fiveed.app.git_panel.handle_key(mut state, key('J')) is .Redraw
         assert state.message == "That is the oldest commit that is shown"
         assert state.git.pending is .None
     }
@@ -1563,7 +1569,7 @@ test "git history: filters must be cleared first for stage-all, move and cherry-
         let state = panel_state(root)?
         state.git.set_box(fiveed.app.git_panel.GitBox.Commits)
         state.git.set_filter("third")
-        assert fiveed.app.git_panel.handle_key(mut state, chord('k', terminal.MOD_CTRL)) is .Redraw
+        assert fiveed.app.git_panel.handle_key(mut state, key('K')) is .Redraw
         assert state.message == "The filter hides commits. Clear it first (Escape)"
         assert state.git.pending is .None
         assert state.git.cursor() == 0u64
@@ -1814,7 +1820,7 @@ test "git write: commit prompt, amend and failed commit keeps the prompt" {
         assert state.prompt.open
         assert state.prompt.kind is .GitCommit
         assert state.focus is .Prompt
-        assert state.prompt.title == "Commit   /   Tab description    Ctrl+Enter commit"
+        assert state.prompt.title == "Commit   /   Tab description    Enter commit"
         tui.TextInputState.set_text(mut state.prompt.input, "second")
         tui.TextInputState.set_text(mut state.prompt.second, "body text")
         assert fiveed.app.git_panel.submit_prompt(mut state)
@@ -2506,10 +2512,7 @@ test "git write: stage-all is refused while the filter hides files" {
         state.git.set_box(fiveed.app.git_panel.GitBox.Commits)
         state.git.set_filter("initial".clone())
         assert fiveed.app.git_panel.handle_key(mut state, key('j')) is .Redraw
-        assert fiveed.app.git_panel.handle_key(
-            mut state,
-            terminal.Event.Key { code: 'k', mods: terminal.MOD_CTRL, kind: terminal.KEY_PRESS },
-        ) is .Redraw
+        assert fiveed.app.git_panel.handle_key(mut state, key('J')) is .Redraw
         assert state.message == "The filter hides commits. Clear it first (Escape)"
         assert state.git.pending is .None
     }

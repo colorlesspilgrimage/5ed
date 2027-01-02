@@ -50,7 +50,7 @@ else
 fi
 
 new_tree
-sed -i 's/"Control"/"Alt"/' "$WORK/tree/ship_files/bindings.5ed"
+sed -i 's/"Shift"/"Super"/' "$WORK/tree/ship_files/bindings.5ed"
 expect_fail "a changed binding makes docs/keys.md stale" "docs/keys.md is out of date"
 
 new_tree

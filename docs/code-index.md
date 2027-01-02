@@ -13,12 +13,12 @@
 
 | Key | Command | What it does |
 | --- | --- | --- |
-| `Control+W` | `jump_to_definition_at_cursor` | Takes the identifier under the cursor and jumps to the first definition with that name. |
-| none | `jump_to_definition` | Lists every definition of all open buffers in a lister, with its kind (`type`, `function` or `macro`). Type to filter, `Return` jumps. Run it from the command lister (`Alt+X`). |
-| `Control+Shift+I` | `list_all_functions_current_buffer_lister` | Lists the functions of this buffer in a lister. |
-| `Control+P` | `jump_to_last_point` | Goes back to where you jumped from. |
+| `Space c g` | `jump_to_definition_at_cursor` | Takes the identifier under the cursor and jumps to the first definition with that name. |
+| none | `jump_to_definition` | Lists every definition of all open buffers in a lister, with its kind (`type`, `function` or `macro`). Type to filter, `Return` jumps. Run it from the command lister (`Space x`). |
+| `Space s F` | `list_all_functions_current_buffer_lister` | Lists the functions of this buffer in a lister. |
+| `Space n p` | `jump_to_last_point` | Goes back to where you jumped from. |
 
-`jump_to_definition_at_cursor` looks through the open buffers in the order they were opened and takes the first match. With no match nothing happens and no message is shown. Before it jumps it saves your place, so `Control+P` brings you back, and repeating `Control+P` goes back through the earlier places.
+`jump_to_definition_at_cursor` looks through the open buffers in the order they were opened and takes the first match. With no match nothing happens and no message is shown. Before it jumps it saves your place, so `Space n p` brings you back, and repeating it goes back through the earlier places.
 
 If the name has several definitions (a function in two files, a type and a macro of the same name), use `jump_to_definition` and pick the one you want from the lister.
 
@@ -27,9 +27,9 @@ If the name has several definitions (a function in two files, a type and a macro
 These do not use the index. They search the text of the buffers, so they find code the index missed, and they find declarations too:
 
 - `list_all_functions_current_buffer` and `list_all_functions_all_buffers` print a jump list (`*decls*`) of the lines that look like function definitions or declarations. The `_lister` versions show them in a lister.
-- `list_all_locations_of_type_definition` (`Alt+D`) and `list_all_locations_of_type_definition_of_identifier` (`Alt+Shift+T`) list the places that look like the definition of a type.
-- `list_all_locations_of_identifier` (`Control+Shift+T`) lists every place the word under the cursor appears. See [special buffers and jumps](buffers-and-jumps.md) for how to use such a list.
+- `list_all_locations_of_type_definition` (`Space s t`) and `list_all_locations_of_type_definition_of_identifier` (`Space s T`) list the places that look like the definition of a type.
+- `list_all_locations_of_identifier` (`Space s d`) lists every place the word under the cursor appears. See [special buffers and jumps](buffers-and-jumps.md) for how to use such a list.
 
 ## Example
 
-Open `a.c` and `b.c` from one directory, or open one and run `open_all_code`. Put the cursor on a call to `parse` in `a.c` and press `Control+W`. The cursor goes to `parse` in `b.c`. Press `Control+P` to return to the call.
+Open `a.c` and `b.c` from one directory, or open one and run `open_all_code`. Put the cursor on a call to `parse` in `a.c` and press `Space c g`. The cursor goes to `parse` in `b.c`. Press `Space n p` to return to the call.

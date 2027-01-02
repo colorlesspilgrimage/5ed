@@ -371,7 +371,7 @@ priv fn prev_jump_index(diags: Vec<fiveed.project.diagnostics.Diagnostic>, befor
     Option.None
 }
 
-/// `Alt+N` (`goto_next_jump`): the next non-sub jump after the cursor.
+/// `goto_next_jump` (from `space n j` in the editor): the next non-sub jump after the cursor.
 pub fn jump_next(mut s: fiveed.app.state.State) -> tui.Action {
     let start = match current_index(s) {
         .Some(i) => i + 1u64,
@@ -386,7 +386,7 @@ pub fn jump_next(mut s: fiveed.app.state.State) -> tui.Action {
     }
 }
 
-/// `Alt+Shift+N` (`goto_prev_jump`): the previous non-sub jump.
+/// `goto_prev_jump` (from `space n k` in the editor): the previous non-sub jump.
 pub fn jump_prev(mut s: fiveed.app.state.State) -> tui.Action {
     let before = match current_index(s) {
         .Some(i) => i,
@@ -401,7 +401,7 @@ pub fn jump_prev(mut s: fiveed.app.state.State) -> tui.Action {
     }
 }
 
-/// `Alt+Shift+M` (`goto_first_jump`): the first jump of the list.
+/// `goto_first_jump` (from `space n h` in the editor): the first jump of the list.
 pub fn jump_first(mut s: fiveed.app.state.State) -> tui.Action {
     match next_jump_index(s.build.diagnostics.clone(), 0u64) {
         .Some(ix) => follow(mut s, ix),
@@ -438,23 +438,13 @@ pub fn handle_key(mut s: fiveed.app.state.State, ev: terminal.Event) -> tui.Acti
         return tui.Action.None
     }
     let alt = (mods & terminal.MOD_ALT) != 0u8
-    let shift = (mods & terminal.MOD_SHIFT) != 0u8
     if alt {
-        let lower = if code >= 65u32 && code <= 90u32 { code + 32u32 } else { code }
-        if lower == 'm' {
-            if shift {
-                return jump_first(mut s)
-            }
-            // Alt+M is `build_in_build_panel`, handled by 5ed's keys.
-            return tui.Action.None
-        }
-        if lower == 'n' {
-            if shift {
-                return jump_prev(mut s)
-            }
-            return jump_next(mut s)
-        }
         return tui.Action.None
+    }
+    if code == 'q' || code == terminal.KEY_ESCAPE {
+        // `q` / Escape close the panel and return to the editor; the panel
+        // opens on its own when a project command starts a build.
+        return fiveed.app.keys.close_build_panel(mut s)
     }
     if code == terminal.KEY_ENTER {
         return jump_at_cursor(mut s)

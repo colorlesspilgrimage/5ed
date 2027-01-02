@@ -33,11 +33,14 @@ pub enum EditStyle {
 }
 
 /// Keyboard mode for editor focus: Command (keys go through the binding maps;
-/// `Space` opens the leader) or Insert (printable keys type into the buffer).
+/// `Space` opens the leader), Insert (printable keys type into the buffer) or
+/// Visual (vim-style selection: motions grow the range, `Space` opens the
+/// `keys_visual` copy/cut/paste leader).
 @derive(Copy, Eq, Hash, Show)
 pub enum EditMode {
     Command,
     Insert,
+    Visual,
 }
 
 /// One shell message.
@@ -412,6 +415,9 @@ pub struct State {
     pub edit_mode: EditMode,
     /// True while the Command-mode space leader waits for its second key.
     pub space_pending: bool,
+    /// The first-level leader group letter (`"f"` … `"r"`), empty at the first
+    /// level (and when the leader is closed).
+    pub space_group: str,
     /// Clock stamps for the stepped motion: when the mode changed, when the
     /// space leader opened, when the last save landed, when the lister opened
     /// and when the toast appeared (0 = never).
@@ -469,7 +475,7 @@ pub struct State {
     pub multi_paste: Option<MultiPasteState>,
     /// Per-pane EOL mode set by `set_eol_mode_*`, applied on save/newline.
     pub eol_modes: Vec<(u64, fiveed.core.endings.Endings)>,
-    /// Jump back-stack (`Control+P`): the places earlier jumps left, newest
+    /// Jump back-stack (`Space n p`): the places earlier jumps left, newest
     /// last (`docs/buffers-and-jumps.md`).
     pub jumps: Vec<fiveed.app.jumps.JumpPoint>,
     /// The active jump list: the build output (`*compilation*`) or a generated
@@ -525,6 +531,7 @@ pub fn State.new(config: fiveed.config.parse.Config) -> State {
         edit_style: EditStyle.Fiveed,
         edit_mode: EditMode.Command,
         space_pending: false,
+        space_group: "".clone(),
         mode_ns: 0u64,
         leader_ns: 0u64,
         saved_ns: 0u64,

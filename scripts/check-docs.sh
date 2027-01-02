@@ -68,6 +68,18 @@ keys_code
 keys_agent
 keys_git
 keys_space
+keys_space_f
+keys_space_e
+keys_space_s
+keys_space_n
+keys_space_v
+keys_space_c
+keys_space_g
+keys_space_p
+keys_space_a
+keys_space_m
+keys_space_r
+keys_visual
 LIST
 sort -u "$TMP/known" -o "$TMP/known"
 bad=0

@@ -334,41 +334,75 @@ test "keys: map_for follows focus and treat_as_code" {
     }
 }
 
-test "keys: keys_space resolves through route with modifiers" {
+test "keys: space leader route follows the group table" {
     provide { std.sys.SystemFs } {
         let state = fiveed.app.state.State.new(shipped_config()?)
         assert fiveed.app.keys.map_for(state) == "keys_file"
         state.space_pending = true
         assert fiveed.app.keys.map_for(state) == "keys_space"
+        // First level: the two direct commands only.
         assert is_cmd(
-            fiveed.app.keys.route(state, "F", 0u8),
-            fiveed.config.commands.Command.InteractiveOpen,
+            fiveed.app.keys.route(state, "X", 0u8),
+            fiveed.config.commands.Command.CommandLister,
         )
         assert is_cmd(
-            fiveed.app.keys.route(state, "ForwardSlash", 0u8),
-            fiveed.config.commands.Command.Search,
+            fiveed.app.keys.route(state, "Q", 0u8),
+            fiveed.config.commands.Command.Exit5ed,
         )
+        assert fiveed.app.keys.route(state, "F", 0u8) is .None
+        // Second level: `space f s` saves, `space f O` opens or creates.
+        state.space_group = "f"
+        assert fiveed.app.keys.map_for(state) == "keys_space_f"
         assert is_cmd(
             fiveed.app.keys.route(state, "S", 0u8),
             fiveed.config.commands.Command.Save,
         )
         assert is_cmd(
-            fiveed.app.keys.route(state, "W", 0u8),
-            fiveed.config.commands.Command.ChangeActivePanel,
+            fiveed.app.keys.route(state, "O", 0u8),
+            fiveed.config.commands.Command.InteractiveOpen,
         )
-        // keys_space has no fallback map: an unbound modifier chord misses.
-        assert fiveed.app.keys.route(state, "F", fiveed.config.bindings.CONTROL) is .None
-        // A non-editor focus never uses keys_space.
+        assert is_cmd(
+            fiveed.app.keys.route(state, "O", fiveed.config.bindings.SHIFT),
+            fiveed.config.commands.Command.InteractiveOpenOrNew,
+        )
+        // A group map has no fallback: a Control chord or an unbound key misses.
+        assert fiveed.app.keys.route(state, "S", fiveed.config.bindings.CONTROL) is .None
+        assert fiveed.app.keys.route(state, "X", 0u8) is .None
+        // Visual mode: the leader map is keys_visual.
+        state.space_group = ""
+        state.space_pending = false
+        state.edit_mode = fiveed.app.state.EditMode.Visual
+        assert fiveed.app.keys.map_for(state) == "keys_file"
+        state.space_pending = true
+        assert fiveed.app.keys.map_for(state) == "keys_visual"
+        assert is_cmd(
+            fiveed.app.keys.route(state, "C", 0u8),
+            fiveed.config.commands.Command.Copy,
+        )
+        assert is_cmd(
+            fiveed.app.keys.route(state, "X", 0u8),
+            fiveed.config.commands.Command.Cut,
+        )
+        assert is_cmd(
+            fiveed.app.keys.route(state, "P", 0u8),
+            fiveed.config.commands.Command.PasteAndIndent,
+        )
+        // A non-editor focus never uses the leader maps.
+        state.edit_mode = fiveed.app.state.EditMode.Command
+        state.space_pending = true
+        state.space_group = "f"
         state.focus = fiveed.app.state.Focus.Git
         assert fiveed.app.keys.map_for(state) == "keys_git"
-        assert fiveed.app.keys.route(state, "F", 0u8) is .None
+        assert fiveed.app.keys.route(state, "S", 0u8) is .None
         state.focus = fiveed.app.state.Focus.Editor
         state.space_pending = false
+        state.space_group = ""
         assert fiveed.app.keys.map_for(state) == "keys_file"
         assert is_cmd(
-            fiveed.app.keys.route(state, "S", fiveed.config.bindings.CONTROL),
-            fiveed.config.commands.Command.Save,
+            fiveed.app.keys.route(state, "Up", 0u8),
+            fiveed.config.commands.Command.MoveUp,
         )
+        assert fiveed.app.keys.route(state, "S", fiveed.config.bindings.CONTROL) is .None
     }
 }
 
@@ -380,9 +414,8 @@ test "keys: shipped bindings resolve documented commands" {
         assert loaded.1.len() == 0u64
 
         // Every chord the shipped maps expose resolves back to its command.
-        let maps = ["keys_global", "keys_file", "keys_code", "keys_agent", "keys_git", "keys_space"]
         let total: u64 = 0u64
-        for map in maps {
+        for map in fiveed.config.bindings.Bindings.map_names(bindings) {
             for entry in fiveed.config.commands.COMMANDS {
                 let list = fiveed.config.bindings.Bindings.chords(bindings, map, entry.id)
                 total += list.len()
@@ -404,40 +437,51 @@ test "keys: shipped bindings resolve documented commands" {
         let alt = fiveed.config.bindings.ALT
         let shift = fiveed.config.bindings.SHIFT
 
-        // Editor on a text buffer: keys_file with keys_global fallback.
-        assert is_cmd(fiveed.app.keys.route(state, "S", ctrl), fiveed.config.commands.Command.Save)
-        assert is_cmd(fiveed.app.keys.route(state, "C", ctrl), fiveed.config.commands.Command.Copy)
-        assert is_cmd(fiveed.app.keys.route(state, "Comma", ctrl), fiveed.config.commands.Command.ChangeActivePanel)
-        assert is_cmd(fiveed.app.keys.route(state, "Comma", ctrl | shift), fiveed.config.commands.Command.ChangeActivePanelBackwards)
-        assert is_cmd(fiveed.app.keys.route(state, "O", alt), fiveed.config.commands.Command.OpenInOther)
-        assert is_cmd(fiveed.app.keys.route(state, "F4", alt), fiveed.config.commands.Command.Exit5ed)
-        assert is_cmd(fiveed.app.keys.route(state, "F1", 0u8), fiveed.config.commands.Command.ProjectFkeyCommand)
-        assert is_cmd(fiveed.app.keys.route(state, "S", ctrl | shift), fiveed.config.commands.Command.SaveAllDirtyBuffers)
+        // Editor on a text buffer: plain keys only.
         assert is_cmd(fiveed.app.keys.route(state, "Delete", 0u8), fiveed.config.commands.Command.DeleteChar)
         assert is_cmd(fiveed.app.keys.route(state, "Backspace", 0u8), fiveed.config.commands.Command.BackspaceChar)
         assert is_cmd(fiveed.app.keys.route(state, "Up", 0u8), fiveed.config.commands.Command.MoveUp)
-        assert is_cmd(fiveed.app.keys.route(state, "Space", ctrl), fiveed.config.commands.Command.SetMark)
+        assert is_cmd(fiveed.app.keys.route(state, "Home", 0u8), fiveed.config.commands.Command.SeekBeginningOfLine)
+        assert is_cmd(fiveed.app.keys.route(state, "Return", 0u8), fiveed.config.commands.Command.IfReadOnlyGotoPosition)
+        // No Control, Alt or F-key chord survives.
+        assert fiveed.app.keys.route(state, "S", ctrl) is .None
+        assert fiveed.app.keys.route(state, "C", ctrl) is .None
+        assert fiveed.app.keys.route(state, "Z", ctrl) is .None
+        assert fiveed.app.keys.route(state, "Comma", ctrl) is .None
+        assert fiveed.app.keys.route(state, "O", alt) is .None
+        assert fiveed.app.keys.route(state, "F1", 0u8) is .None
+        assert fiveed.app.keys.route(state, "F4", alt) is .None
 
-        // Git panel: keys_git only.
+        // The two-level leader in the editor: `space f s` saves, `space e /`
+        // comments, `space v v` splits, `space g o` opens git.
+        state.space_pending = true
+        assert is_cmd(fiveed.app.keys.route(state, "X", 0u8), fiveed.config.commands.Command.CommandLister)
+        state.space_group = "f"
+        assert is_cmd(fiveed.app.keys.route(state, "S", 0u8), fiveed.config.commands.Command.Save)
+        assert is_cmd(fiveed.app.keys.route(state, "O", shift), fiveed.config.commands.Command.InteractiveOpenOrNew)
+        state.space_group = "e"
+        assert is_cmd(fiveed.app.keys.route(state, "ForwardSlash", 0u8), fiveed.config.commands.Command.CommentLineToggle)
+        state.space_group = "v"
+        assert is_cmd(fiveed.app.keys.route(state, "V", 0u8), fiveed.config.commands.Command.OpenPanelVsplit)
+        state.space_group = "g"
+        assert is_cmd(fiveed.app.keys.route(state, "O", 0u8), fiveed.config.commands.Command.GitOpen)
+        state.space_pending = false
+        state.space_group = ""
+
+        // Git panel: keys_git is gone; the panel reads its own plain keys.
         let git_state = fiveed.app.state.State.new(config.clone())
         git_state.focus = fiveed.app.state.Focus.Git
-        assert is_cmd(fiveed.app.keys.route(git_state, "A", alt), fiveed.config.commands.Command.AgentOpen)
-        assert is_cmd(fiveed.app.keys.route(git_state, "G", alt), fiveed.config.commands.Command.GitOpen)
-        assert is_cmd(fiveed.app.keys.route(git_state, "Comma", ctrl), fiveed.config.commands.Command.ChangeActivePanel)
-        assert is_cmd(fiveed.app.keys.route(git_state, "BackwardSlash", alt), fiveed.config.commands.Command.QuickSwapBuffer)
-        assert is_cmd(fiveed.app.keys.route(git_state, "F4", alt), fiveed.config.commands.Command.Exit5ed)
-        assert is_cmd(fiveed.app.keys.route(git_state, "X", alt), fiveed.config.commands.Command.CommandLister)
+        assert fiveed.app.keys.map_for(git_state) == "keys_git"
+        assert fiveed.app.keys.route(git_state, "X", alt) is .None
+        assert fiveed.app.keys.route(git_state, "G", alt) is .None
+        assert fiveed.app.keys.route(git_state, "F4", alt) is .None
 
-        // Agent pane: keys_agent.
+        // Agent pane: keys_agent is gone.
         let agent_state = fiveed.app.state.State.new(config.clone())
         agent_state.focus = fiveed.app.state.Focus.Agent
-        assert is_cmd(fiveed.app.keys.route(agent_state, "C", ctrl | shift), fiveed.config.commands.Command.AgentCopyScreen)
-        assert is_cmd(fiveed.app.keys.route(agent_state, "F", ctrl | shift), fiveed.config.commands.Command.AgentFollowToggle)
-        assert is_cmd(fiveed.app.keys.route(agent_state, "W", ctrl | shift), fiveed.config.commands.Command.AgentClose)
-        assert is_cmd(fiveed.app.keys.route(agent_state, "PageUp", shift), fiveed.config.commands.Command.AgentScrollPageUp)
-        assert is_cmd(fiveed.app.keys.route(agent_state, "PageDown", shift), fiveed.config.commands.Command.AgentScrollPageDown)
-        assert is_cmd(fiveed.app.keys.route(agent_state, "Comma", ctrl), fiveed.config.commands.Command.ChangeActivePanel)
-        assert is_cmd(fiveed.app.keys.route(agent_state, "F4", alt), fiveed.config.commands.Command.Exit5ed)
+        assert fiveed.app.keys.route(agent_state, "F", ctrl | shift) is .None
+        assert fiveed.app.keys.route(agent_state, "W", ctrl | shift) is .None
+        assert fiveed.app.keys.route(agent_state, "F4", alt) is .None
 
         // Code buffer: keys_code with keys_file -> keys_global fallback.
         let code_state = fiveed.app.state.State.new(config.clone())
@@ -446,12 +490,315 @@ test "keys: shipped bindings resolve documented commands" {
             "fixtures/app/5ed_managed_ids.h",
         )?
         assert fiveed.app.keys.map_for(code_state) == "keys_code"
-        assert is_cmd(fiveed.app.keys.route(code_state, "Left", ctrl), fiveed.config.commands.Command.MoveLeftAlphaNumericBoundary)
         assert is_cmd(fiveed.app.keys.route(code_state, "Tab", 0u8), fiveed.config.commands.Command.WordComplete)
-        assert is_cmd(fiveed.app.keys.route(code_state, "Semicolon", ctrl), fiveed.config.commands.Command.CommentLineToggle)
-        assert is_cmd(fiveed.app.keys.route(code_state, "D", alt), fiveed.config.commands.Command.ListAllLocationsOfTypeDefinition)
-        assert is_cmd(fiveed.app.keys.route(code_state, "S", ctrl), fiveed.config.commands.Command.Save)
+        assert is_cmd(fiveed.app.keys.route(code_state, "Tab", shift), fiveed.config.commands.Command.AutoIndentLineAtCursor)
         assert is_cmd(fiveed.app.keys.route(code_state, "Left", 0u8), fiveed.config.commands.Command.MoveLeft)
+        assert is_cmd(fiveed.app.keys.route(code_state, "Up", 0u8), fiveed.config.commands.Command.MoveUp)
+        assert fiveed.app.keys.route(code_state, "Semicolon", ctrl) is .None
+        assert fiveed.app.keys.route(code_state, "D", alt) is .None
+        assert fiveed.app.keys.route(code_state, "Left", ctrl) is .None
+    }
+}
+
+test "keys: group table covers every keys_space_* map" {
+    provide { std.sys.SystemFs } {
+        let loaded = fiveed.config.bindings.Bindings.load(shipped_config()?)
+        let bindings = loaded.0
+        let seen: u64 = 0u64
+        for map in fiveed.config.bindings.Bindings.map_names(bindings) {
+            if map.starts_with("keys_space_") {
+                let letter = map[11u64..map.len()].clone()
+                match fiveed.app.keys.space_group_for(letter) {
+                    .Some(group) => {
+                        assert group.key == letter
+                        assert group.map == map
+                        assert group.label.len() > 0u64
+                    }
+                    .None => assert false,
+                }
+                seen += 1u64
+            }
+        }
+        assert seen == 11u64
+        // Every group of the table has its map, with the same name.
+        for group in fiveed.app.keys.space_groups() {
+            assert group.map == fiveed.app.keys.space_group_map(group.key.clone())
+            assert fiveed.config.bindings.Bindings.map_entries(bindings, group.map.clone()).len() > 0u64
+        }
+        // The lookup is case-insensitive: a plain letter arrives uppercase.
+        match fiveed.app.keys.space_group_for("F") {
+            .Some(group) => assert group.key == "f",
+            .None => assert false,
+        }
+        assert fiveed.app.keys.space_group_for("z") is .None
+        assert fiveed.app.keys.space_group_for("Space") is .None
+    }
+}
+
+test "keys: keys_space holds only the two direct commands" {
+    provide { std.sys.SystemFs } {
+        let loaded = fiveed.config.bindings.Bindings.load(shipped_config()?)
+        let bindings = loaded.0
+        let entries = fiveed.config.bindings.Bindings.map_entries(bindings, "keys_space")
+        assert entries.len() == 2u64
+        assert is_cmd(
+            fiveed.config.bindings.Bindings.resolve(bindings, "keys_space", "X", 0u8),
+            fiveed.config.commands.Command.CommandLister,
+        )
+        assert is_cmd(
+            fiveed.config.bindings.Bindings.resolve(bindings, "keys_space", "Q", 0u8),
+            fiveed.config.commands.Command.Exit5ed,
+        )
+    }
+}
+
+test "keys: every leader command has a short label" {
+    provide { std.sys.SystemFs } {
+        let loaded = fiveed.config.bindings.Bindings.load(shipped_config()?)
+        let bindings = loaded.0
+        let maps = Vec.new<str>()
+        maps.push("keys_space".clone())
+        maps.push("keys_visual".clone())
+        for group in fiveed.app.keys.space_groups() {
+            maps.push(group.map.clone())
+        }
+        let checked: u64 = 0u64
+        for map in maps {
+            for entry in fiveed.config.bindings.Bindings.map_entries(bindings, map) {
+                let (cmd, _chord) = entry
+                assert fiveed.app.keys.space_label_known(cmd)
+                assert fiveed.app.keys.space_label(cmd).len() > 0u64
+                checked += 1u64
+            }
+        }
+        assert checked >= 100u64
+        // The fallback: a command with no short label uses its snake name.
+        assert !fiveed.app.keys.space_label_known(fiveed.config.commands.Command.Undo)
+        assert fiveed.app.keys.space_label(fiveed.config.commands.Command.Undo) == "undo"
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Two-level leader and visual mode through on_key_matched
+// ---------------------------------------------------------------------------
+
+test "keys: space then a group letter opens the second level" {
+    provide { std.sys.SystemFs } {
+        let state = fiveed.app.state.State.new(shipped_config()?)
+        assert set_text(mut state, "abc\n")
+        // Space opens the first level.
+        let a1 = fiveed.app.keys.on_key_matched(mut state, press(32u32, 0u8))
+        assert a1.0
+        assert a1.1 is .Redraw
+        assert state.space_pending
+        assert state.space_group == ""
+        // `e` is a group letter: the leader stays open on level two.
+        let a2 = fiveed.app.keys.on_key_matched(mut state, press(101u32, 0u8))
+        assert a2.0
+        assert state.space_pending
+        assert state.space_group == "e"
+        // `a` is select_all: it runs and closes the leader.
+        let a3 = fiveed.app.keys.on_key_matched(mut state, press(97u32, 0u8))
+        assert a3.0
+        assert !state.space_pending
+        assert state.space_group == ""
+        assert state.panels[0].view.mark is .Some(_)
+        assert state.panels[0].view.cursor == 4u64
+        check_invariants(state)
+    }
+}
+
+test "keys: the leader cancels on Escape and on unknown keys" {
+    provide { std.sys.SystemFs } {
+        let state = fiveed.app.state.State.new(shipped_config()?)
+        assert set_text(mut state, "abc\n")
+        // Escape at the first level.
+        let _ = fiveed.app.keys.on_key_matched(mut state, press(32u32, 0u8))
+        let e1 = fiveed.app.keys.on_key_matched(mut state, press(ui.tokens.KEY_ESCAPE, 0u8))
+        assert e1.0
+        assert !state.space_pending
+        assert state.space_group == ""
+        // An unknown key at the first level cancels both.
+        let _ = fiveed.app.keys.on_key_matched(mut state, press(32u32, 0u8))
+        let e2 = fiveed.app.keys.on_key_matched(mut state, press(122u32, 0u8))
+        assert e2.0
+        assert !state.space_pending
+        assert state.space_group == ""
+        assert state.panels[0].view.cursor == 0u64
+        // Escape at the second level.
+        let _ = fiveed.app.keys.on_key_matched(mut state, press(32u32, 0u8))
+        let _ = fiveed.app.keys.on_key_matched(mut state, press(102u32, 0u8))
+        assert state.space_group == "f"
+        let e3 = fiveed.app.keys.on_key_matched(mut state, press(ui.tokens.KEY_ESCAPE, 0u8))
+        assert e3.0
+        assert !state.space_pending
+        assert state.space_group == ""
+        // An unknown key at the second level cancels both without running.
+        let _ = fiveed.app.keys.on_key_matched(mut state, press(32u32, 0u8))
+        let _ = fiveed.app.keys.on_key_matched(mut state, press(102u32, 0u8))
+        let e4 = fiveed.app.keys.on_key_matched(mut state, press(122u32, 0u8))
+        assert e4.0
+        assert !state.space_pending
+        assert state.space_group == ""
+        assert active_len(state) == 4u64
+        // Leaving the editor clears the pending leader and the group.
+        let _ = fiveed.app.keys.on_key_matched(mut state, press(32u32, 0u8))
+        let _ = fiveed.app.keys.on_key_matched(mut state, press(101u32, 0u8))
+        state.focus = fiveed.app.state.Focus.Lister
+        let _ = fiveed.app.keys.on_key_matched(mut state, press(97u32, 0u8))
+        assert !state.space_pending
+        assert state.space_group == ""
+        check_invariants(state)
+    }
+}
+
+test "keys: second-level Shift keys and group commands run" {
+    provide { std.sys.SystemFs } {
+        let state = fiveed.app.state.State.new(shipped_config()?)
+        assert set_text(mut state, "abc\ndef\n")
+        // `space n G` (Shift+G) is goto_end_of_file.
+        let _ = fiveed.app.keys.on_key_matched(mut state, press(32u32, 0u8))
+        let _ = fiveed.app.keys.on_key_matched(mut state, press(110u32, 0u8))
+        assert state.space_group == "n"
+        let g = fiveed.app.keys.on_key_matched(mut state, press(71u32, terminal.MOD_SHIFT))
+        assert g.0
+        assert !state.space_pending
+        assert state.space_group == ""
+        assert state.panels[0].view.cursor > 0u64
+        // `space n l` opens the goto line prompt.
+        let _ = fiveed.app.keys.on_key_matched(mut state, press(32u32, 0u8))
+        let _ = fiveed.app.keys.on_key_matched(mut state, press(110u32, 0u8))
+        let l = fiveed.app.keys.on_key_matched(mut state, press(108u32, 0u8))
+        assert l.0
+        assert state.focus is fiveed.app.state.Focus.Prompt
+        assert state.prompt.open
+        check_invariants(state)
+    }
+}
+
+test "keys: visual mode enters on v, extends with a motion, copies and exits" {
+    provide { std.sys.SystemFs } {
+        let state = fiveed.app.state.State.new(shipped_config()?)
+        assert set_text(mut state, "hello world\n")
+        // `v` enters visual mode with the mark on the cursor.
+        let v = fiveed.app.keys.on_key_matched(mut state, press(118u32, 0u8))
+        assert v.0
+        assert state.edit_mode is fiveed.app.state.EditMode.Visual
+        assert state.panels[0].view.mark is .Some(_)
+        match state.panels[0].view.mark {
+            .Some(m) => assert m == 0u64,
+            .None => assert false,
+        }
+        // A motion moves the cursor and keeps the mark: the selection grows.
+        let r1 = fiveed.app.keys.on_key_matched(mut state, press(ui.tokens.KEY_RIGHT, 0u8))
+        assert r1.0
+        let r2 = fiveed.app.keys.on_key_matched(mut state, press(ui.tokens.KEY_RIGHT, 0u8))
+        assert r2.0
+        let r3 = fiveed.app.keys.on_key_matched(mut state, press(ui.tokens.KEY_RIGHT, 0u8))
+        assert r3.0
+        assert state.panels[0].view.cursor == 3u64
+        assert state.edit_mode is fiveed.app.state.EditMode.Visual
+        // A plain printable key does nothing in visual mode.
+        let p = fiveed.app.keys.on_key_matched(mut state, press(120u32, 0u8))
+        assert !p.0
+        assert active_len(state) == 12u64
+        // Space opens keys_visual; `c` copies and leaves visual mode.
+        let _ = fiveed.app.keys.on_key_matched(mut state, press(32u32, 0u8))
+        assert state.space_pending
+        assert fiveed.app.keys.map_for(state) == "keys_visual"
+        let c = fiveed.app.keys.on_key_matched(mut state, press(99u32, 0u8))
+        assert c.0
+        assert state.clipboard == "hel"
+        assert state.message == "Copied 3 bytes"
+        assert state.edit_mode is fiveed.app.state.EditMode.Command
+        assert state.panels[0].view.mark is .None
+        assert !state.space_pending
+        assert active_len(state) == 12u64
+        check_invariants(state)
+    }
+}
+
+test "keys: visual cut deletes the selection and paste inserts it" {
+    provide { std.sys.SystemFs } {
+        let state = fiveed.app.state.State.new(shipped_config()?)
+        assert set_text(mut state, "hello world\n")
+        let _ = fiveed.app.keys.on_key_matched(mut state, press(118u32, 0u8))
+        let _ = fiveed.app.keys.on_key_matched(mut state, press(ui.tokens.KEY_RIGHT, 0u8))
+        let _ = fiveed.app.keys.on_key_matched(mut state, press(ui.tokens.KEY_RIGHT, 0u8))
+        let _ = fiveed.app.keys.on_key_matched(mut state, press(32u32, 0u8))
+        let x = fiveed.app.keys.on_key_matched(mut state, press(120u32, 0u8))
+        assert x.0
+        assert state.clipboard == "he"
+        assert state.message == "Cut 2 bytes"
+        assert state.edit_mode is fiveed.app.state.EditMode.Command
+        assert state.panels[0].view.mark is .None
+        assert buffer_text(state) == "llo world\n"
+        // Paste in visual mode inserts the clip and leaves visual mode.
+        let _ = fiveed.app.keys.on_key_matched(mut state, press(118u32, 0u8))
+        let _ = fiveed.app.keys.on_key_matched(mut state, press(32u32, 0u8))
+        let p = fiveed.app.keys.on_key_matched(mut state, press(112u32, 0u8))
+        assert p.0
+        assert state.message == "Pasted 2 bytes"
+        assert state.edit_mode is fiveed.app.state.EditMode.Command
+        assert state.panels[0].view.mark is .None
+        assert buffer_text(state) == "hello world\n"
+        check_invariants(state)
+    }
+}
+
+test "keys: visual mode leaves on v and Escape and on leaving the editor" {
+    provide { std.sys.SystemFs } {
+        let state = fiveed.app.state.State.new(shipped_config()?)
+        assert set_text(mut state, "abc\n")
+        let _ = fiveed.app.keys.on_key_matched(mut state, press(118u32, 0u8))
+        assert state.edit_mode is fiveed.app.state.EditMode.Visual
+        // `v` again leaves visual mode.
+        let v2 = fiveed.app.keys.on_key_matched(mut state, press(118u32, 0u8))
+        assert v2.0
+        assert state.edit_mode is fiveed.app.state.EditMode.Command
+        assert state.panels[0].view.mark is .None
+        // Escape leaves visual mode.
+        let _ = fiveed.app.keys.on_key_matched(mut state, press(118u32, 0u8))
+        assert state.edit_mode is fiveed.app.state.EditMode.Visual
+        let esc = fiveed.app.keys.on_key_matched(mut state, press(ui.tokens.KEY_ESCAPE, 0u8))
+        assert esc.0
+        assert state.edit_mode is fiveed.app.state.EditMode.Command
+        assert state.panels[0].view.mark is .None
+        // Space then Escape in visual mode cancels the leader but stays visual.
+        let _ = fiveed.app.keys.on_key_matched(mut state, press(118u32, 0u8))
+        let _ = fiveed.app.keys.on_key_matched(mut state, press(32u32, 0u8))
+        let esc2 = fiveed.app.keys.on_key_matched(mut state, press(ui.tokens.KEY_ESCAPE, 0u8))
+        assert esc2.0
+        assert !state.space_pending
+        assert state.edit_mode is fiveed.app.state.EditMode.Visual
+        // Leaving the editor focus leaves visual mode too.
+        state.focus = fiveed.app.state.Focus.Lister
+        let _ = fiveed.app.keys.on_key_matched(mut state, press(97u32, 0u8))
+        assert state.edit_mode is fiveed.app.state.EditMode.Command
+        assert state.panels[0].view.mark is .None
+        check_invariants(state)
+    }
+}
+
+test "keys: Insert mode Escape returns to command and v types" {
+    provide { std.sys.SystemFs } {
+        let state = fiveed.app.state.State.new(shipped_config()?)
+        assert set_text(mut state, "")
+        // Return enters insert mode.
+        let enter = fiveed.app.keys.on_key_matched(mut state, press(ui.tokens.KEY_ENTER, 0u8))
+        assert enter.0
+        assert state.edit_mode is fiveed.app.state.EditMode.Insert
+        // `v` types into the buffer in insert mode (no visual mode).
+        let v = fiveed.app.keys.on_key_matched(mut state, press(118u32, 0u8))
+        assert v.0
+        assert state.edit_mode is fiveed.app.state.EditMode.Insert
+        assert buffer_text(state) == "v"
+        assert state.panels[0].view.mark is .None
+        // Escape returns to command mode.
+        let esc = fiveed.app.keys.on_key_matched(mut state, press(ui.tokens.KEY_ESCAPE, 0u8))
+        assert esc.0
+        assert state.edit_mode is fiveed.app.state.EditMode.Command
+        check_invariants(state)
     }
 }
 
@@ -829,57 +1176,55 @@ test "keys: save, prompt, lister and panel commands" {
 test "keys: on_key routes through the focused map" {
     provide { std.sys.SystemFs } {
         let state = fiveed.app.state.State.new(shipped_config()?)
-        let act = fiveed.app.keys.on_key(
-            mut state,
-            press(57367u32, terminal.MOD_ALT), // Alt+F4
-        )
+        // `space q` quits.
+        let _ = fiveed.app.keys.on_key(mut state, press(32u32, 0u8))
+        let act = fiveed.app.keys.on_key(mut state, press(113u32, 0u8))
         assert act is .Quit
         assert state.quit
 
+        // `space v w` changes the active panel.
         let cycle = fiveed.app.state.State.new(shipped_config()?)
         let _ = fiveed.app.keys.apply(mut cycle, fiveed.config.commands.Command.OpenPanelVsplit)
         let before = cycle.active
-        let act2 = fiveed.app.keys.on_key(
-            mut cycle,
-            press(44u32, terminal.MOD_CTRL), // Ctrl+Comma
-        )
+        let _ = fiveed.app.keys.on_key(mut cycle, press(32u32, 0u8))
+        let _ = fiveed.app.keys.on_key(mut cycle, press(118u32, 0u8))
+        let act2 = fiveed.app.keys.on_key(mut cycle, press(119u32, 0u8))
         assert act2 is .Redraw
         assert cycle.active != before
 
+        // `space f n` opens a new buffer.
         let newb = fiveed.app.state.State.new(shipped_config()?)
-        let act3 = fiveed.app.keys.on_key(
-            mut newb,
-            press(110u32, terminal.MOD_CTRL), // Ctrl+N
-        )
+        let _ = fiveed.app.keys.on_key(mut newb, press(32u32, 0u8))
+        let _ = fiveed.app.keys.on_key(mut newb, press(102u32, 0u8))
+        let act3 = fiveed.app.keys.on_key(mut newb, press(110u32, 0u8))
         assert act3 is .Redraw
         assert newb.panels.len() == 2u64
         check_invariants(newb)
 
+        // `space f s` on a scratch buffer asks for a file name.
         let save = fiveed.app.state.State.new(shipped_config()?)
-        let act4 = fiveed.app.keys.on_key(
-            mut save,
-            press(115u32, terminal.MOD_CTRL), // Ctrl+S on scratch
-        )
+        let _ = fiveed.app.keys.on_key(mut save, press(32u32, 0u8))
+        let _ = fiveed.app.keys.on_key(mut save, press(102u32, 0u8))
+        let act4 = fiveed.app.keys.on_key(mut save, press(115u32, 0u8))
         assert act4 is .Redraw
         assert save.focus is .Prompt
         assert save.prompt.open
         assert save.prompt.kind is .BufferName
 
+        // A plain unbound key does nothing in command mode.
         let act5 = fiveed.app.keys.on_key(
             mut save,
             press(113u32, 0u8), // unbound 'q'
         )
         assert act5 is .None
 
-        // Shift+Comma (types '<') with Control resolves Comma like the old
-        // chord table; only the modifier bits differ.
+        // `space v W` (Shift+W) changes the panel backwards.
         let back = fiveed.app.state.State.new(shipped_config()?)
         let _ = fiveed.app.keys.apply(mut back, fiveed.config.commands.Command.OpenPanelVsplit)
         let a0 = back.active
-        let act6 = fiveed.app.keys.on_key(
-            mut back,
-            press(60u32, terminal.MOD_CTRL | terminal.MOD_SHIFT),
-        )
+        let _ = fiveed.app.keys.on_key(mut back, press(32u32, 0u8))
+        let _ = fiveed.app.keys.on_key(mut back, press(118u32, 0u8))
+        let act6 = fiveed.app.keys.on_key(mut back, press(87u32, terminal.MOD_SHIFT))
         assert act6 is .Redraw
         assert back.active != a0
         check_invariants(back)
@@ -893,32 +1238,46 @@ test "keys: on_key routes through the focused map" {
 test "keys: keyboard macro records command lines and replays them" {
     provide { std.sys.SystemFs } {
         let state = fiveed.app.state.State.new(shipped_config()?)
-        let start = fiveed.app.keys.on_key(mut state, press(117u32, terminal.MOD_CTRL)) // Ctrl+U
+        // `space m r` starts recording.
+        let _ = fiveed.app.keys.on_key(mut state, press(32u32, 0u8))
+        let _ = fiveed.app.keys.on_key(mut state, press(109u32, 0u8))
+        let start = fiveed.app.keys.on_key(mut state, press(114u32, 0u8))
         assert start is .Redraw
         assert state.macro_recording
         assert state.message == "Recording macro"
         // Starting again while recording does nothing (docs/keys.md).
-        let again = fiveed.app.keys.on_key(mut state, press(117u32, terminal.MOD_CTRL))
+        let _ = fiveed.app.keys.on_key(mut state, press(32u32, 0u8))
+        let _ = fiveed.app.keys.on_key(mut state, press(109u32, 0u8))
+        let again = fiveed.app.keys.on_key(mut state, press(114u32, 0u8))
         assert again is .None
         assert state.keyboard.len() == 0u64
 
-        let _ = fiveed.app.keys.on_key(mut state, press(110u32, terminal.MOD_CTRL)) // Ctrl+N
-        let _ = fiveed.app.keys.on_key(mut state, press(44u32, terminal.MOD_CTRL)) // Ctrl+Comma
+        // `space f n` then `space v w` are recorded by command name; the
+        // leader presses themselves are not.
+        let _ = fiveed.app.keys.on_key(mut state, press(32u32, 0u8))
+        let _ = fiveed.app.keys.on_key(mut state, press(102u32, 0u8))
+        let _ = fiveed.app.keys.on_key(mut state, press(110u32, 0u8))
+        let _ = fiveed.app.keys.on_key(mut state, press(32u32, 0u8))
+        let _ = fiveed.app.keys.on_key(mut state, press(118u32, 0u8))
+        let _ = fiveed.app.keys.on_key(mut state, press(119u32, 0u8))
         assert state.keyboard.len() == 2u64
         assert state.keyboard[0u64] == "interactive_new"
         assert state.keyboard[1u64] == "change_active_panel"
 
-        let stop = fiveed.app.keys.on_key(
-            mut state,
-            press(117u32, terminal.MOD_CTRL | terminal.MOD_SHIFT),
-        )
+        // `space m f` stops.
+        let _ = fiveed.app.keys.on_key(mut state, press(32u32, 0u8))
+        let _ = fiveed.app.keys.on_key(mut state, press(109u32, 0u8))
+        let stop = fiveed.app.keys.on_key(mut state, press(102u32, 0u8))
         assert stop is .Redraw
         assert !state.macro_recording
         assert state.message == "Recorded 2 events"
         assert state.keyboard.len() == 2u64
 
+        // `space m p` replays.
         let panels_before = state.panels.len()
-        let replay = fiveed.app.keys.on_key(mut state, press(117u32, terminal.MOD_ALT)) // Alt+U
+        let _ = fiveed.app.keys.on_key(mut state, press(32u32, 0u8))
+        let _ = fiveed.app.keys.on_key(mut state, press(109u32, 0u8))
+        let replay = fiveed.app.keys.on_key(mut state, press(112u32, 0u8))
         assert replay is .Redraw
         assert state.panels.len() == panels_before + 1u64
         // Replaying did not record itself.
@@ -926,10 +1285,9 @@ test "keys: keyboard macro records command lines and replays them" {
         check_invariants(state)
 
         // Stopping when not recording and replaying nothing are no-ops.
-        let stop2 = fiveed.app.keys.on_key(
-            mut state,
-            press(117u32, terminal.MOD_CTRL | terminal.MOD_SHIFT),
-        )
+        let _ = fiveed.app.keys.on_key(mut state, press(32u32, 0u8))
+        let _ = fiveed.app.keys.on_key(mut state, press(109u32, 0u8))
+        let stop2 = fiveed.app.keys.on_key(mut state, press(102u32, 0u8))
         assert stop2 is .None
         let empty = keys_empty_state()?
         let none = fiveed.app.keys.apply(

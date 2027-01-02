@@ -35,48 +35,114 @@ priv fn draw_themed(mut s: fiveed.app.state.State, mut v: tui.View<fiveed.app.st
     }
 }
 
-/// Command-mode space leader hint: the shipped `keys_space` keycaps, popping
-/// in one key at a time (30 ms apart) when the leader opens.
+/// Command-mode space leader hint. First level: the group letters (`f` file,
+/// `e` edit …) plus the direct `x` commands and `q` quit; second level: the
+/// group's own map; visual mode: the `keys_visual` copy/cut/paste map. Keys
+/// pop in one at a time (30 ms apart) when the leader opens, and the modal
+/// hugs the keycap grid.
 priv fn draw_space_hint(s: fiveed.app.state.State, mut v: tui.View<fiveed.app.state.Msg>) {
     let now_ns: u64 = s.agents.clock_ns
     let elapsed: u64 = if now_ns > s.leader_ns { now_ns - s.leader_ns } else { 0u64 }
     // A zero stamp (headless tests, first frame) shows every key at once.
     let visible: u64 = if s.leader_ns == 0u64 { 99u64 } else { elapsed / 30_000_000u64 }
+    let items = Vec<(str, str)>.new()
+    let title = std.text.with_capacity(32u64)
+    title.push("Space")
+    if s.edit_mode is fiveed.app.state.EditMode.Visual {
+        title.push(" · visual")
+        hint_map_items(s, "keys_visual", mut items)
+    } else if s.space_group.len() > 0u64 {
+        title.push(" · ")
+        title.push(space_group_label(s.space_group))
+        hint_map_items(s, fiveed.app.keys.space_group_map(s.space_group), mut items)
+    } else {
+        for group in fiveed.app.keys.space_groups() {
+            items.push((group.key.clone(), group.label.clone()))
+        }
+        hint_map_items(s, "keys_space", mut items)
+    }
     tui.kit.modal(
         mut v,
         "space-hint",
-        "Space leader",
-        width: .fixed(68),
-        height: .fixed(8),
+        title.clone(),
         border: .Rounded,
         padding: .x(1),
     ) { v =>
         let th = v.theme()
-        v.rich { mut v =>
-            key_hint_item(mut v, th, 0u64, "f", "open", visible)
-            key_hint_item(mut v, th, 1u64, "n", "new", visible)
-            key_hint_item(mut v, th, 2u64, "b", "buffers", visible)
-            key_hint_item(mut v, th, 3u64, "k", "kill", visible)
-            key_hint_item(mut v, th, 4u64, "g", "git", visible)
+        hint_grid(mut v, th, items, visible)
+    }
+}
+
+/// The one-word title of a group letter (`"f"` -> `"file"`), else the letter.
+priv fn space_group_label(key: str) -> str {
+    for group in fiveed.app.keys.space_groups() {
+        if group.key == key {
+            return group.label.clone()
         }
-        v.rich { mut v =>
-            key_hint_item(mut v, th, 5u64, "s", "save", visible)
-            key_hint_item(mut v, th, 6u64, "a", "save all", visible)
-            key_hint_item(mut v, th, 7u64, "x", "commands", visible)
-            key_hint_item(mut v, th, 8u64, "/", "search", visible)
+    }
+    key.clone()
+}
+
+/// Append `(keycap, label)` pairs for the commands bound in `map`, in file
+/// order.
+priv fn hint_map_items(
+    s: fiveed.app.state.State,
+    map: str,
+    mut out: Vec<(str, str)>,
+) {
+    for entry in fiveed.config.bindings.Bindings.map_entries(s.bindings, map) {
+        let (cmd, chord) = entry
+        let (key, mods) = chord
+        out.push((hint_key(key, mods), fiveed.app.keys.space_label(cmd)))
+    }
+}
+
+/// The keycap text for a bound chord: a plain letter shows lowercase, a
+/// shifted letter uppercase, named punctuation shows its character.
+priv fn hint_key(key: str, mods: u8) -> str {
+    if key == "ForwardSlash" { return "/".clone() }
+    if key == "Semicolon" { return ";".clone() }
+    if key == "LeftBracket" { return "[".clone() }
+    if key == "RightBracket" { return "]".clone() }
+    if key == "Minus" { return "-".clone() }
+    if key == "BackwardSlash" { return "\\".clone() }
+    if key == "Quote" { return "'".clone() }
+    if key == "Comma" { return ",".clone() }
+    if key == "Period" { return ".".clone() }
+    if key == "Equal" { return "=".clone() }
+    if key == "Tick" { return "`".clone() }
+    if key.len() == 1u64 {
+        let b = key.byte(0u64)
+        if b >= 65u8 && b <= 90u8 && (mods & fiveed.config.bindings.SHIFT) == 0u8 {
+            let out = std.text.with_capacity(1u64)
+            std.text.push_char(mut out, std.text.Char((b + 32u8).to_u32()))
+            return out
         }
+    }
+    key.clone()
+}
+
+/// Lay the keycaps out in rows of four; the modal hugs the widest row.
+priv fn hint_grid(
+    mut v: tui.View<fiveed.app.state.Msg>,
+    th: tui.Theme,
+    items: Vec<(str, str)>,
+    visible: u64,
+) {
+    let per_row: u64 = 4u64
+    let total = items.len()
+    let start = 0u64
+    while start < total {
         v.rich { mut v =>
-            key_hint_item(mut v, th, 9u64, "r", "replace", visible)
-            key_hint_item(mut v, th, 10u64, "l", "goto line", visible)
-            key_hint_item(mut v, th, 11u64, "p", "project", visible)
-            key_hint_item(mut v, th, 12u64, "t", "agent", visible)
+            let c = 0u64
+            while c < per_row && start + c < total {
+                let ix = start + c
+                let item = items[ix]
+                key_hint_item(mut v, th, ix, item.0, item.1, visible)
+                c += 1u64
+            }
         }
-        v.rich { mut v =>
-            key_hint_item(mut v, th, 13u64, "v", "vsplit", visible)
-            key_hint_item(mut v, th, 14u64, "h", "hsplit", visible)
-            key_hint_item(mut v, th, 15u64, "w", "change panel", visible)
-            key_hint_item(mut v, th, 16u64, "e", "run cli", visible)
-        }
+        start += per_row
     }
 }
 
@@ -119,6 +185,7 @@ priv fn draw_status(s: fiveed.app.state.State, mut v: tui.View<fiveed.app.state.
     let now_ns: u64 = s.agents.clock_ns
     let tk: u64 = fiveed.app.pixels.tick(now_ns)
     let insert: bool = s.edit_mode is fiveed.app.state.EditMode.Insert
+    let visual: bool = s.edit_mode is fiveed.app.state.EditMode.Visual
     let accent = th.accent.foreground
     let on_accent = ui.tokens.PackedColor.hex(pal.on_accent)
     let right = fiveed.app.state.safe_text(status_right(s))
@@ -131,7 +198,7 @@ priv fn draw_status(s: fiveed.app.state.State, mut v: tui.View<fiveed.app.state.
     let focus = status_focus(s)
     let title = status_title(s)
     let budget: u64 = if cols > right.len() + 3u64 { cols - right.len() - 3u64 } else { 0u64 }
-    let mode_w: u64 = if insert { 8u64 } else { 7u64 }
+    let mode_w: u64 = if insert || visual { 8u64 } else { 7u64 }
     let used: u64 = 5u64 + 1u64 + mode_w
     let show_follow: bool = s.agents.follow && used + 3u64 + 8u64 <= budget
     if show_follow {
@@ -183,9 +250,13 @@ priv fn draw_status(s: fiveed.app.state.State, mut v: tui.View<fiveed.app.state.
         v.rich { mut v =>
             v.span(" 5ED ", tui.Style { foreground: on_accent, background: pill_bg, bold: true })
             v.span(" ", tui.Style { foreground: th.quiet.foreground })
-            if insert {
+            if insert || visual {
                 let bg = if mode_pop { accent.tint(ui.tokens.PackedColor.hex(pal.text), 80u8) } else { accent }
-                v.span(" insert ", tui.Style { foreground: on_accent, background: bg, bold: true })
+                if visual {
+                    v.span(" visual ", tui.Style { foreground: on_accent, background: bg, bold: true })
+                } else {
+                    v.span(" insert ", tui.Style { foreground: on_accent, background: bg, bold: true })
+                }
             } else {
                 let fg = if mode_pop { accent } else { th.quiet.foreground }
                 v.span("command", tui.Style { foreground: fg })
@@ -285,6 +356,8 @@ pub fn status_left(s: fiveed.app.state.State) -> str {
     out.push("5ED · ")
     if s.edit_mode is fiveed.app.state.EditMode.Insert {
         out.push("insert")
+    } else if s.edit_mode is fiveed.app.state.EditMode.Visual {
+        out.push("visual")
     } else {
         out.push("command")
     }

@@ -199,7 +199,7 @@ pub fn GitPanelState.needs_refresh(s: GitPanelState) -> bool {
     s.open && (s.snapshot is .None) && s.error.len() == 0u64
 }
 
-/// Ask for a fresh repository read (`R`, `Ctrl+R`, a write command).
+/// Ask for a fresh repository read (`R`, a write command).
 pub fn GitPanelState.request_refresh(mut s: GitPanelState) {
     s.snapshot = Option.None
     s.loading = true
@@ -472,7 +472,7 @@ pub fn GitPanelState.show_help(mut s: GitPanelState) {
     }
 }
 
-const HELP_LINES: str = "Keys\nj k Down Up    move in the box\n< > Home End   first and last line\nTab l Right    next box\nShift+Tab h Left  previous box\n[ ]            previous and next list\n1..5           go to a box\nPageDown/Up    scroll the box on the right\nEnter          stage by hunk / commit files\n/              filter the box\nEscape         clear the filter\nx              box menu\nCtrl+R R       read the repository again\n?              this list\nq              close the panel"
+const HELP_LINES: str = "Keys\nj k Down Up    move in the box\n< > Home End   first and last line\nTab l Right    next box\nShift+Tab h Left  previous box\n[ ]            previous and next list\n1..5           go to a box\nPageDown/Up    scroll the box on the right\nEnter          stage by hunk / commit files\n/              filter the box\nEscape         clear the filter\nx              box menu\nR              read the repository again\nK J            move the commit newer / older\n?              this list\nq              close the panel"
 
 /// Draw the git panel (boxes on the left, diff/log preview on the right).
 pub fn draw(s: fiveed.app.state.State, mut v: tui.View<fiveed.app.state.Msg>) {
@@ -773,7 +773,8 @@ priv fn refuses_filter(mut s: fiveed.app.state.State) -> bool {
     }
 }
 
-/// `Ctrl+K` / `Ctrl+J`: swap the selected commit with the newer or older one.
+/// `K` / `J` in the commits box: swap the selected commit with the newer or
+/// older one.
 priv fn move_commit(mut s: fiveed.app.state.State, newer: bool) {
     if refuses_filter(mut s) {
         return
@@ -977,7 +978,7 @@ pub fn open_reword(mut s: fiveed.app.state.State, commit: str, message: str) {
     fiveed.app.prompt.PromptState.ask(
         mut s.prompt,
         fiveed.app.prompt.PromptKind.GitReword,
-        "Reword   /   Tab description    Ctrl+Enter save",
+        "Reword   /   Tab description    Enter save",
         summary,
     )
     tui.TextInputState.set_text(mut s.prompt.second, description)
@@ -1515,7 +1516,7 @@ priv fn ask_commit(mut s: fiveed.app.state.State) {
     fiveed.app.prompt.PromptState.ask(
         mut s.prompt,
         fiveed.app.prompt.PromptKind.GitCommit,
-        "Commit   /   Tab description    Ctrl+Enter commit",
+        "Commit   /   Tab description    Enter commit",
         "",
     )
     s.focus = fiveed.app.state.Focus.Prompt
@@ -2003,7 +2004,7 @@ pub fn failed(
             fiveed.app.prompt.PromptState.ask(
                 mut s.prompt,
                 fiveed.app.prompt.PromptKind.GitCommit,
-                "Commit   /   Tab description    Ctrl+Enter commit",
+                "Commit   /   Tab description    Enter commit",
                 parts.0,
             )
             tui.TextInputState.set_text(mut s.prompt.second, parts.1)
@@ -2086,7 +2087,7 @@ pub fn failed(
     }
 }
 
-/// Panel-local key handling (`keys_git` passes unmatched keys here).
+/// Panel-local key handling: plain keys only (no Control or Alt chords).
 pub fn handle_key(mut s: fiveed.app.state.State, ev: terminal.Event) -> tui.Action {
     let code: u32 = 0u32
     let mods: u8 = 0u8
@@ -2105,28 +2106,8 @@ pub fn handle_key(mut s: fiveed.app.state.State, ev: terminal.Event) -> tui.Acti
     let alt = (mods & terminal.MOD_ALT) != 0u8
     let ctrl = (mods & terminal.MOD_CTRL) != 0u8
     let shift = (mods & terminal.MOD_SHIFT) != 0u8
-    if alt && (code == 'g' || code == 'G') {
-        close_panel(mut s)
-        return tui.Action.Redraw
-    }
-    if ctrl {
-        if code == 'r' {
-            s.git.request_refresh()
-            s.pending.push(fiveed.app.state.Msg.GitRefresh)
-            return tui.Action.Redraw
-        }
-        if s.git.active is .Commits && (code == 'k' || code == 'K') {
-            move_commit(mut s, true)
-            return tui.Action.Redraw
-        }
-        if s.git.active is .Commits && (code == 'j' || code == 'J') {
-            move_commit(mut s, false)
-            return tui.Action.Redraw
-        }
-        // Other chords belong to 5ed.
-        return tui.Action.None
-    }
-    if alt {
+    if alt || ctrl {
+        // Chords belong to 5ed; the panel has no Control/Alt keys of its own.
         return tui.Action.None
     }
     if menu_key(mut s, code) {
@@ -2356,6 +2337,15 @@ pub fn handle_key(mut s: fiveed.app.state.State, ev: terminal.Event) -> tui.Acti
         }
         if code == 'g' && !shift {
             ask_reset(mut s)
+            return tui.Action.Redraw
+        }
+        // `K` / `J` swap the selected commit with the newer or older one.
+        if code == 'K' {
+            move_commit(mut s, true)
+            return tui.Action.Redraw
+        }
+        if code == 'J' {
+            move_commit(mut s, false)
             return tui.Action.Redraw
         }
         if code == 'r' && !shift {

@@ -9,7 +9,9 @@ port and the legacy C++ editor were retired at the cutover.
 ## Highlights
 
 - **Command-driven editing.** Every action is a command, reachable by name from
-  the command lister (`Alt+X`) and rebindable in `bindings.5ed`. See
+  the command lister (`Space x`) or through the two-level Space leader (`Space`
+  then a group letter then the command key), and rebindable in `bindings.5ed`.
+  No Control, Alt or function-key chords. See
   [Default keys](docs/keys.md) and [Commands](docs/commands.md).
 - **Split panes and jumps.** Edit several files side by side, follow compiler
   diagnostics from the build panel to source, and keep a sticky jump list. See

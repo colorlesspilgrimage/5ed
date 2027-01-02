@@ -485,6 +485,19 @@ pub fn handle_key(mut s: fiveed.app.state.State, ev: terminal.Event) -> tui.Acti
             if ctrl && shift && lower == 119u32 {
                 // Control+Shift+W: close the pane (the session stops its terminal).
                 close_pane(mut s, ix)
+                if !s.agents.open {
+                    // The last pane is gone: back to the editor, like agent_close.
+                    match s.overlay {
+                        .Some(p) => match p {
+                            .Agent => s.overlay = Option.None,
+                            _ => (),
+                        },
+                        .None => (),
+                    }
+                    if s.focus is .Agent {
+                        s.focus = fiveed.app.state.Focus.Editor
+                    }
+                }
                 return tui.Action.Redraw
             }
             if shift && code == terminal.KEY_PAGE_UP {
