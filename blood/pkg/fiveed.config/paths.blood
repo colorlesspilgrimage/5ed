@@ -46,23 +46,21 @@ priv fn xdg(key: str, fallback: str) -> Option<str> needs { std.sys.Env } {
 /// The user config directory: `user` when given, else
 /// `$XDG_CONFIG_HOME/5ed` (absolute only) or `$HOME/.config/5ed`.
 pub fn Paths.user_directory(user: Option<str>) -> Option<str> needs { std.sys.Env } {
-    match user {
-        .Some(dir) => Option.Some(dir.clone()),
-        .None => xdg("XDG_CONFIG_HOME", ".config"),
+    if user is .Some(dir) {
+        return Option.Some(dir.clone())
     }
+    xdg("XDG_CONFIG_HOME", ".config")
 }
 
 /// Search order: user config dir, `$XDG_DATA_HOME/5ed` (or
 /// `$HOME/.local/share/5ed`), then `shipped`.
 pub fn Paths.discover(user: Option<str>, shipped: str) -> Paths needs { std.sys.Env } {
     let dirs = Vec.new<str>()
-    match Paths.user_directory(user) {
-        .Some(dir) => dirs.push(dir),
-        .None => {}
+    if Paths.user_directory(user) is .Some(dir) {
+        dirs.push(dir)
     }
-    match xdg("XDG_DATA_HOME", ".local/share") {
-        .Some(dir) => dirs.push(dir),
-        .None => {}
+    if xdg("XDG_DATA_HOME", ".local/share") is .Some(dir) {
+        dirs.push(dir)
     }
     dirs.push(shipped.clone())
     Paths { dirs }
@@ -75,13 +73,8 @@ pub fn Paths.find(p: Paths, name: str) -> Option<str> needs { std.sys.Fs } {
         let path = std.path.join_in(flavor, dir, name)
         let st: Option<std.sys.Stat> =
             try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))
-        match st {
-            .Some(s) => {
-                if s.kind is .File {
-                    return Option.Some(path)
-                }
-            }
-            .None => {}
+        if st is .Some(s) && s.kind is .File {
+            return Option.Some(path)
         }
     }
     Option.None
