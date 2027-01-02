@@ -12,13 +12,19 @@ A **lister** is a list you filter by typing. 5ed uses one for commands (`Space x
 
 ## Motion
 
-Nothing pops in. A frame that changes is drawn in over a few stepped frames (the steps are discrete, not eased) and the clock that drives them is the same one the ambience uses, so an idle window does nothing.
+Nothing pops in. A frame that changes is drawn in over a few stepped frames (the steps are discrete, not eased) and the clock that drives them is the same one the ambience uses, so an idle window does nothing. That clock ticks at 120 frames a second, and a reveal takes 24 steps of it.
 
 - A **wipe** opens a large pane: when a pane splits open, or a pane switches to another buffer, the pane fills from left to right. The columns right of the edge are left blank and the edge column is lit.
 - A **curtain** drops a small overlay open: the command and buffer listers and the prompts start as one row under their top edge and grow downward, one row at a time, until the whole box is there. The list inside is clipped to the open rows.
 - A **bloom** opens the application: the first frame is revealed outward from the centre columns, with the same lit edge, until the whole window is drawn.
 
-The three shapes share one step count (eight). A wipe takes about a quarter of a second, a curtain about an eighth, and the opening bloom about two fifths.
+The three shapes share one step count (24). A wipe takes about a quarter of a second, a curtain about an eighth, and the opening bloom about two fifths.
+
+### Shader edges
+
+At startup 5ed asks the terminal whether it can display images (the graphics protocol, `a=q`). Any terminal that answers OK gets the lit edge drawn by an OpenGL shader instead of by cell masks: the edge is a small RGBA band rendered offscreen with EGL + GLES2, uploaded once per cell size, and placed under the text at the reveal front, so it is smooth instead of one cell wide. Terminals that do not answer keep the cell-mask edge, and 5ed starts either way — EGL and GLES are loaded at run time, not linked.
+
+Which terminal it is does not matter: the only thing consulted is the answer to that query.
 
 ## Modes
 

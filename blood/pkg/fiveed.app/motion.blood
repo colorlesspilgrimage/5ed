@@ -1,6 +1,6 @@
 //! Frame reveal motion: a wipe for large panes, a curtain for small overlays
 //! and a bloom when the app opens. Stepped, never eased, so every frame is one
-//! of a handful of discrete shapes.
+//! of a handful of discrete shapes, at a step per frame of the 120 fps loop.
 //!
 //! A reveal is a clock stamp plus a duration; `step` turns that into one of
 //! `STEPS` levels. Drawing code asks for the level and hides what has not been
@@ -10,12 +10,12 @@
 
 namespace fiveed.app.motion
 
-pub const STEPS: u64 = 8u64
-/// 8 steps of 28 ms: a large pane wipes in over a quarter of a second.
+pub const STEPS: u64 = 24u64
+/// 24 steps of ~9 ms: a large pane wipes in over a quarter of a second.
 pub const WIPE_NS: u64 = 224_000_000u64
-/// 8 steps of 16 ms: one row per tick, so a small overlay drops in a frame at a time.
+/// 24 steps of ~5 ms: a small overlay drops in a row at a time.
 pub const CURTAIN_NS: u64 = 128_000_000u64
-/// 8 steps of 48 ms: the opening bloom is the slowest of the three.
+/// 24 steps of 16 ms: the opening bloom is the slowest of the three.
 pub const BLOOM_NS: u64 = 384_000_000u64
 
 pub enum Kind {
@@ -205,7 +205,7 @@ priv fn mask<Msg>(
 
 /// Wipe masks for panes that are still revealing: the columns right of the
 /// edge are painted with the app background and the edge column is lit.
-pub fn draw_pane_masks(s: fiveed.app.state.State, mut v: tui.View<fiveed.app.state.Msg>) {
+pub fn draw_pane_masks(mut s: fiveed.app.state.State, mut v: tui.View<fiveed.app.state.Msg>) {
     let now = s.agents.clock_ns
     if now == 0u64 {
         return
@@ -234,6 +234,7 @@ pub fn draw_pane_masks(s: fiveed.app.state.State, mut v: tui.View<fiveed.app.sta
             }
             if vis > 0u64 && vis < pw {
                 mask(mut v, "wipe-edge:${i}", x + vis - 1u64, 0u64, 1u64, body_h, edge)
+                fiveed.app.gfx.Gfx.push_v(mut s.gfx, x + vis, body_h)
             }
         }
         x += pw
@@ -241,7 +242,7 @@ pub fn draw_pane_masks(s: fiveed.app.state.State, mut v: tui.View<fiveed.app.sta
 }
 
 /// Opening bloom: the frame is revealed outward from its centre columns.
-pub fn draw_bloom_mask(s: fiveed.app.state.State, mut v: tui.View<fiveed.app.state.Msg>) {
+pub fn draw_bloom_mask(mut s: fiveed.app.state.State, mut v: tui.View<fiveed.app.state.Msg>) {
     let now = s.agents.clock_ns
     if now == 0u64 {
         return
@@ -264,11 +265,41 @@ pub fn draw_bloom_mask(s: fiveed.app.state.State, mut v: tui.View<fiveed.app.sta
     if left_w > 0u64 {
         mask(mut v, "bloom-left", 0u64, 0u64, left_w, rows, th.base)
         mask(mut v, "bloom-edge-left", left_w - 1u64, 0u64, 1u64, rows, edge)
+        fiveed.app.gfx.Gfx.push_v(mut s.gfx, left_w, rows)
     }
     if right_x < cols {
         mask(mut v, "bloom-right", right_x, 0u64, cols - right_x, rows, th.base)
         mask(mut v, "bloom-edge-right", right_x, 0u64, 1u64, rows, edge)
+        fiveed.app.gfx.Gfx.push_v(mut s.gfx, right_x, rows)
     }
+}
+
+/// Glow edges for a curtain box that is still opening: one line on the top
+/// edge of the box and one on its bottom edge, where the cell rows stop.
+pub fn curtain_glow(
+    mut s: fiveed.app.state.State,
+    cols: u64,
+    rows: u64,
+    box_w: u64,
+    rows_open: u64,
+    off_y: i16,
+) {
+    if rows_open == 0u64 {
+        return
+    }
+    let ow = if box_w < cols { box_w } else { cols }
+    let max_oy = if rows > rows_open { rows - rows_open } else { 0u64 }
+    let raw = (max_oy / 2u64).to_i64() + off_y.to_i64()
+    let oy = if raw < 0i64 {
+        0u64
+    } else if raw.to_u64() > max_oy {
+        max_oy
+    } else {
+        raw.to_u64()
+    }
+    let ox = (cols - ow) / 2u64
+    fiveed.app.gfx.Gfx.push_h(mut s.gfx, ox, oy, ow)
+    fiveed.app.gfx.Gfx.push_h(mut s.gfx, ox, oy + rows_open, ow)
 }
 
 /// Rows a curtain has opened of a `full`-row overlay box, and the offset that

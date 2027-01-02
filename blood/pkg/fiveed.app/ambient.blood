@@ -40,8 +40,8 @@ pub fn name_of(e: Effect) -> str {
     }
 }
 
-/// Ambience steps every 80 ms (~12.5 fps).
-pub const STEP_NS: u64 = 80_000_000u64
+/// Ambience steps on every frame (~120 fps): the field drifts continuously.
+pub const STEP_NS: u64 = 8_333_333u64
 
 pub fn step(now_ns: u64) -> u64 {
     now_ns / STEP_NS
@@ -49,7 +49,7 @@ pub fn step(now_ns: u64) -> u64 {
 
 /// Seconds for a quantised step index.
 pub fn seconds(t: u64) -> f64 {
-    t.to_f64() * 0.08
+    t.to_f64() * 0.008_333_333
 }
 
 const BAYER: [u64; 16] = [0u64, 8u64, 2u64, 10u64, 12u64, 4u64, 14u64, 6u64, 3u64, 11u64, 1u64, 9u64, 15u64, 7u64, 13u64, 5u64]

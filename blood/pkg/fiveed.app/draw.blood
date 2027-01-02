@@ -33,7 +33,9 @@ priv fn draw_themed(mut s: fiveed.app.state.State, mut v: tui.View<fiveed.app.st
         v.text_untrusted(s.message, .{ dim: true })
         draw_status(s, mut v)
     }
-    fiveed.app.motion.draw_pane_masks(s, mut v)
+    let th = v.theme()
+    fiveed.app.gfx.Gfx.set_glow(mut s.gfx, th.accent.foreground.tint(th.base, 110u8))
+    fiveed.app.motion.draw_pane_masks(mut s, mut v)
     if s.listers.open {
         fiveed.app.listers.draw(mut s, mut v)
     }
@@ -41,7 +43,7 @@ priv fn draw_themed(mut s: fiveed.app.state.State, mut v: tui.View<fiveed.app.st
     if s.space_pending && s.focus is fiveed.app.state.Focus.Editor {
         draw_space_hint(s, mut v)
     }
-    fiveed.app.motion.draw_bloom_mask(s, mut v)
+    fiveed.app.motion.draw_bloom_mask(mut s, mut v)
 }
 
 /// Pane ids in draw order, for the motion watcher.

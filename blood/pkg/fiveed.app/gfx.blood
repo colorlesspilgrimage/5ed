@@ -1,0 +1,342 @@
+//! Shader effects tier. When the terminal answers the graphics query, the
+//! moving edge of every reveal is a GL-rendered glow sprite placed under the
+//! text at pixel resolution; when it does not, the cell masks alone carry the
+//! animation and nothing here runs.
+//!
+//! Two sprites cover every reveal: a vertical glow (panes wiping, the bloom
+//! opening) and a horizontal glow (curtains dropping in). They are rendered
+//! once per cell size by `fiveed.gl` and then only repositioned, so an
+//! animation frame costs a few hundred bytes of escape stream.
+//!
+//! The frame encoder cannot call services, so `Gfx` here is plain data: the
+//! draw closure fills it, `Gfx.frame` packs one `Frame`, and the `worker`
+//! thread (which holds the GL context and the terminal fd) does the drawing.
+
+namespace fiveed.app.gfx
+
+/// Image ids on the terminal side: one per sprite.
+pub const SPRITE_V: u32 = 1u32
+pub const SPRITE_H: u32 = 2u32
+
+/// Cells a vertical glow sprite is wide; its centre column is the edge.
+pub const V_COLS: u32 = 3u32
+/// Cells a horizontal glow sprite is tall; its centre row is the edge.
+pub const H_ROWS: u32 = 2u32
+/// Most edges one frame can show (a split view wiping plus a curtain).
+pub const MAX_BANDS: u64 = 8u64
+
+/// One glow edge: the sprite is centred on the boundary at column `col`
+/// (vertical glow) or row `row` (horizontal glow).
+@derive(Copy)
+pub struct Band {
+    pub sprite: u32,
+    pub col: u32,
+    pub row: u32,
+    pub cols: u32,
+    pub rows: u32,
+}
+
+/// One frame of edges, as handed to the worker thread.
+pub struct Frame {
+    /// First frame of the session: the worker sends the capability query.
+    pub hello: bool,
+    pub live: bool,
+    pub cell_w: u32,
+    pub cell_h: u32,
+    pub glow: [u8; 4],
+    pub n: u32,
+    pub bands: [Band; 8],
+}
+
+/// Shader tier state owned by `State`: capability, cell size and this frame's
+/// edges. Pure data so the draw closure can touch it.
+pub struct Gfx {
+    /// The terminal answered the graphics query OK: it can show our images.
+    pub graphics: bool,
+    /// Cell size in pixels, from the terminal's own size report.
+    pub cell_w: u32,
+    pub cell_h: u32,
+    /// Glow colour for the sprite (accent, resolved from the theme).
+    pub glow: [u8; 4],
+    /// Edges to show this frame, filled by the draw code.
+    pub bands: Vec<Band>,
+    /// The last frame sent to the worker had edges (so the worker is showing
+    /// images that an empty frame must take down).
+    pub emitted: bool,
+    /// The capability query has been handed to the worker.
+    pub asked: bool,
+}
+
+pub fn Gfx.new() -> Gfx {
+    Gfx {
+        graphics: false,
+        cell_w: 0u32,
+        cell_h: 0u32,
+        glow: [230u8, 230u8, 230u8, 255u8],
+        bands: Vec.new<Band>(),
+        emitted: false,
+        asked: false,
+    }
+}
+
+/// Watch the terminal's replies: a graphics query answered OK switches the
+/// shader tier on. Any terminal that speaks the protocol qualifies.
+pub fn Gfx.note_reply(mut g: Gfx, bytes: [u8]) {
+    if g.graphics {
+        return
+    }
+    if fiveed.gfx.reply_ok(bytes) {
+        g.graphics = true
+    }
+}
+
+/// Take the cell size from a resize report (`width`/`height` are the text
+/// area in pixels; zero when the terminal does not report them).
+pub fn Gfx.note_size(mut g: Gfx, cols: u32, rows: u32, px_w: u32, px_h: u32) {
+    if cols == 0u32 || rows == 0u32 {
+        return
+    }
+    g.cell_w = px_w / cols
+    g.cell_h = px_h / rows
+}
+
+/// The accent colour the cell masks draw their edge column with.
+pub fn Gfx.set_glow(mut g: Gfx, c: ui.tokens.PackedColor) {
+    let raw = c.raw()
+    if c.tag() == ui.tokens.COLOR_TAG_RGB {
+        g.glow = [
+            ((raw >> 16u32) & 255u32).to_u8(),
+            ((raw >> 8u32) & 255u32).to_u8(),
+            (raw & 255u32).to_u8(),
+            255u8,
+        ]
+    }
+}
+
+/// Queue a vertical glow edge at cell column `col`, `rows` tall.
+pub fn Gfx.push_v(mut g: Gfx, col: u64, rows: u64) {
+    if g.bands.len() >= MAX_BANDS {
+        return
+    }
+    g.bands.push(Band { sprite: SPRITE_V, col: col.to_u32(), row: 0u32, cols: 0u32, rows: rows.to_u32() })
+}
+
+/// Queue a horizontal glow edge at cell row `row`, `cols` wide from `col`.
+pub fn Gfx.push_h(mut g: Gfx, col: u64, row: u64, cols: u64) {
+    if g.bands.len() >= MAX_BANDS {
+        return
+    }
+    g.bands.push(Band { sprite: SPRITE_H, col: col.to_u32(), row: row.to_u32(), cols: cols.to_u32(), rows: 0u32 })
+}
+
+/// Pack this frame for the worker, when there is something to show or
+/// something to take down. Needs-free: the draw closure calls it.
+pub fn Gfx.frame(mut g: Gfx) -> Option<Frame> {
+    let n = g.bands.len()
+    let live = g.graphics && g.cell_w > 0u32 && g.cell_h > 0u32
+    let hello = !g.asked
+    if n == 0u64 && !g.emitted && !hello {
+        return Option.None
+    }
+    g.asked = true
+    let f = Frame {
+        hello,
+        live,
+        cell_w: g.cell_w,
+        cell_h: g.cell_h,
+        glow: g.glow,
+        n: if live { n.to_u32() } else { 0u32 },
+        bands: [Band { sprite: 0u32, col: 0u32, row: 0u32, cols: 0u32, rows: 0u32 }; 8],
+    }
+    let i = 0u64
+    while i < n && i < MAX_BANDS {
+        f.bands[i] = g.bands[i]
+        i += 1u64
+    }
+    g.bands.clear()
+    g.emitted = live && n > 0u64
+    Option.Some(f)
+}
+
+/// Worker thread: owns the GL context and writes the escape stream.
+pub fn worker(ch: std.sync.Channel<Frame>) needs { std.os.Libc, fiveed.gl.GlSys } {
+    let gl = Gl.new()
+    loop {
+        let got = try std.sync.Channel.recv(ch)
+        match got {
+            .Ok(f) => {
+                if f.hello {
+                    // Ask the terminal whether it can display images. Any terminal
+                    // that speaks the graphics protocol answers OK; the reply comes
+                    // back as input and flips the tier on in `note_reply`.
+                    write_all(GRAPHICS_QUERY)
+                }
+                show(mut gl, f)
+            },
+            .Err(_) => break,
+        }
+    }
+}
+
+/// The capability question: a 1x1 query image with an id we recognise in the
+/// reply. Same shape `terminal.write_caps_probe_extended` sends.
+const GRAPHICS_QUERY: [u8; 38] = b"\x1b_Gi=31337,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\"
+
+/// Worker-side state: the GL context, what is on the terminal, and the cell
+/// size the sprites were rendered for.
+priv struct Gl {
+    ctx: Option<fiveed.gl.Context>,
+    sent_w: u32,
+    sent_h: u32,
+    no_gl: bool,
+    shown: bool,
+}
+
+priv fn Gl.new() -> Gl {
+    Gl { ctx: Option.None, sent_w: 0u32, sent_h: 0u32, no_gl: false, shown: false }
+}
+
+priv fn write_all(bytes: [u8]) needs { std.os.Libc } {
+    let at = 0u64
+    while at < bytes.len() {
+        let n: i64 = std.os.Libc.write(1, bytes[at..bytes.len()]) ?? -1
+        if n <= 0i64 {
+            return
+        }
+        at += n.to_u64()
+    }
+}
+
+/// Write a batch of complete escape frames, never more than about a kilobyte
+/// per write so a concurrent frame write from the render loop can only land
+/// between whole frames, never inside one.
+priv fn write_frames(bytes: [u8]) needs { std.os.Libc } {
+    let at = 0u64
+    let start = 0u64
+    while at < bytes.len() {
+        let end = std.bytes.find(bytes, at, bytes.len(), b"\x1b\\")
+        if end >= bytes.len() {
+            break
+        }
+        at = end + 2u64
+        if at - start >= 1024u64 || at == bytes.len() {
+            write_all(bytes[start..at])
+            start = at
+        }
+    }
+    if start < bytes.len() {
+        write_all(bytes[start..bytes.len()])
+    }
+}
+
+/// Open the GL context and render+send both sprites for the cell size.
+priv fn send_sprites(mut gl: Gl, cell_w: u32, cell_h: u32, glow: [u8; 4]) -> bool needs { std.os.Libc, fiveed.gl.GlSys } {
+    if gl.no_gl {
+        return false
+    }
+    if gl.ctx is .None {
+        match fiveed.gl.Context.open(4u32 * cell_w, 4u32 * cell_h) {
+            .Some(c) => gl.ctx = Option.Some(c),
+            .None => {
+                gl.no_gl = true
+                return false
+            },
+        }
+    }
+    let c = match gl.ctx {
+        .Some(c) => c,
+        .None => return false,
+    }
+    let out = std.bytes.Bytes.new()
+
+    // Vertical glow: V_COLS wide, 4 rows tall, lit along its centre column.
+    let vw = V_COLS * cell_w
+    let vh = 4u32 * cell_h
+    let vneed = vw.to_u64() * vh.to_u64() * 4u64
+    if vneed > 262144u64 {
+        gl.no_gl = true
+        return false
+    }
+    let vbuf: [u8; 262144] = [0u8; 262144]
+    let vband = fiveed.gl.Band {
+        w: vw,
+        h: vh,
+        edge: vw.to_f32() * 0.5f32,
+        which: fiveed.gl.Edge.Glow,
+        mask: [0u8, 0u8, 0u8, 0u8],
+        glow,
+        soft: cell_w.to_f32() * 0.7f32,
+    }
+    if !c.render(vband, mut vbuf[0u64..vneed]) {
+        gl.no_gl = true
+        return false
+    }
+    fiveed.gfx.transmit(mut out, SPRITE_V, vw, vh, vbuf[0u64..vneed])
+
+    // Horizontal glow: 4 columns wide, H_ROWS tall, lit along its centre row.
+    let hw = 4u32 * cell_w
+    let hh = H_ROWS * cell_h
+    let hneed = hw.to_u64() * hh.to_u64() * 4u64
+    if hneed > 262144u64 {
+        gl.no_gl = true
+        return false
+    }
+    let hbuf: [u8; 262144] = [0u8; 262144]
+    let hband = fiveed.gl.Band {
+        w: hw,
+        h: hh,
+        edge: hh.to_f32() * 0.5f32,
+        which: fiveed.gl.Edge.Row,
+        mask: [0u8, 0u8, 0u8, 0u8],
+        glow,
+        soft: cell_h.to_f32() * 0.55f32,
+    }
+    if !c.render(hband, mut hbuf[0u64..hneed]) {
+        gl.no_gl = true
+        return false
+    }
+    fiveed.gfx.transmit(mut out, SPRITE_H, hw, hh, hbuf[0u64..hneed])
+
+    write_frames(out.view_of())
+    gl.sent_w = cell_w
+    gl.sent_h = cell_h
+    true
+}
+
+/// Show one frame's edges, or take the last frame's images down.
+priv fn show(mut gl: Gl, f: Frame) needs { std.os.Libc, fiveed.gl.GlSys } {
+    if !f.live || f.n == 0u32 {
+        if gl.shown {
+            let out = std.bytes.Bytes.new()
+            fiveed.gfx.delete(mut out, SPRITE_V)
+            fiveed.gfx.delete(mut out, SPRITE_H)
+            write_frames(out.view_of())
+            gl.shown = false
+        }
+        return
+    }
+    if !gl.shown || gl.sent_w != f.cell_w || gl.sent_h != f.cell_h {
+        if !send_sprites(mut gl, f.cell_w, f.cell_h, f.glow) {
+            return
+        }
+    }
+    let out = std.bytes.Bytes.new()
+    let i = 0u32
+    while i < f.n {
+        let b = f.bands[i.to_u64()]
+        let pid = i + 1u32
+        if b.sprite == SPRITE_V {
+            let col = if b.col > 0u32 { b.col - 1u32 } else { 0u32 }
+            fiveed.gfx.at(mut out, col, b.row)
+            fiveed.gfx.place(mut out, SPRITE_V, pid, V_COLS, b.rows, 0u32, 0u32, fiveed.gfx.Z_UNDER_TEXT)
+        } else {
+            let row = if b.row > 0u32 { b.row - 1u32 } else { 0u32 }
+            fiveed.gfx.at(mut out, b.col, row)
+            fiveed.gfx.place(mut out, SPRITE_H, pid, b.cols, H_ROWS, 0u32, 0u32, fiveed.gfx.Z_UNDER_TEXT)
+        }
+        i += 1u32
+    }
+    fiveed.gfx.back(mut out)
+    write_frames(out.view_of())
+    gl.shown = true
+}
