@@ -1,0 +1,653 @@
+//! Follow mode, touched-file watcher, agent status-bar dots and agent
+//! selection/mouse tests (`docs/agents.md`).
+namespace fiveed.app
+
+priv layer FwWatchHost = {
+    std.os.Libc, std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Live, pty.PtySys
+}
+
+/// Write `bytes` to `path` directly (create, truncate, close).
+priv fn fw_put(path: str, bytes: [u8]) needs { std.sys.Fs } {
+    let ok: bool = try {
+        let fd = std.sys.Fs.open(path, .Truncate)?
+        errdefer std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.write_all(fd, bytes)?
+        std.sys.Fs.close_quiet(move fd)
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+    assert ok
+}
+
+priv fn fw_vec_of(s: str) -> Vec<u8> {
+    let b: [u8] = s
+    let v = Vec.with_capacity<u8>(b.len())
+    v.push_bytes(b)
+    v
+}
+
+/// Config source with one `claude` agent running in `root`.
+priv fn fw_cfg_text(root: str, open_touched: bool, follow: bool) -> str {
+    let out = std.text.with_capacity(256u64)
+    out.push("agents = { .claude = { .command = \"claude\", .cwd = \"")
+    out.push(root)
+    out.push("\" } };\n")
+    if open_touched {
+        out.push("agent_open_touched_files = true;\n")
+    } else {
+        out.push("agent_open_touched_files = false;\n")
+    }
+    if follow {
+        out.push("agent_follow_edits = true;\n")
+    } else {
+        out.push("agent_follow_edits = false;\n")
+    }
+    out
+}
+
+/// A state with one running `claude` pane whose cwd is `root`.
+priv fn fw_pane_state(root: str, open_touched: bool, follow: bool) -> fiveed.app.state.State fails { fiveed.config.parse.ConfigError } {
+    let config = fiveed.config.parse.Config.parse(fw_cfg_text(root, open_touched, follow))?
+    let st = fiveed.app.state.State.new(config)
+    let agents = Vec.new<fiveed.agentterm.Agent>()
+    agents.push(fiveed.agentterm.Agent {
+        name: "claude".clone(),
+        program: "claude".clone(),
+        args: Vec.new<str>(),
+        cwd: root.clone(),
+        env: Vec.new<(str, str)>(),
+    })
+    fiveed.app.agent_panel.AgentPanelState.configure(mut st.agents, move agents)
+    let ix: u64 = fiveed.app.agent_panel.AgentPanelState.open_pane(mut st.agents, "claude") ?? 0u64
+    st.agents.panes[ix].status = fiveed.app.agent_panel.AgentStatus.Running
+    st.agents.panes[ix].rows = 4u16
+    st.agents.panes[ix].cols = 20u16
+    st.overlay = Option.Some(fiveed.app.state.Panel.Agent)
+    st.focus = fiveed.app.state.Focus.Agent
+    st
+}
+
+/// State with one configured agent (for pty tests).
+priv fn fw_pty_state(name: str, program: str, move args: Vec<str>, rows: u16, cols: u16) -> fiveed.app.state.State fails { fiveed.config.parse.ConfigError } {
+    let config = fiveed.config.parse.Config.parse("")?
+    let st = fiveed.app.state.State.new(config)
+    let agents = Vec.new<fiveed.agentterm.Agent>()
+    agents.push(fiveed.agentterm.Agent {
+        name: name.clone(),
+        program: program.clone(),
+        args,
+        cwd: "".clone(),
+        env: Vec.new<(str, str)>(),
+    })
+    fiveed.app.agent_panel.AgentPanelState.configure(mut st.agents, move agents)
+    let ix: u64 = fiveed.app.agent_panel.AgentPanelState.open_pane(mut st.agents, name) ?? 0u64
+    st.agents.panes[ix].rows = rows
+    st.agents.panes[ix].cols = cols
+    st.overlay = Option.Some(fiveed.app.state.Panel.Agent)
+    st.focus = fiveed.app.state.Focus.Agent
+    st
+}
+
+// ---------------------------------------------------------------------------
+// Touched-file watcher
+// ---------------------------------------------------------------------------
+
+@target(os: "linux")
+test "watch: opens finished text files only, notes them and takes no panel" {
+    provide { FwWatchHost } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let root: str = std.path.resolve(std.test.TempDir.path(dir))?
+        std.sys.Fs.create_dir("$root/sub")?
+        std.sys.Fs.create_dir("$root/.git")?
+        std.sys.Fs.create_dir("$root/node_modules")?
+        let state = fw_pane_state(root, true, false)?
+        let sess = fiveed.app.session.Session.new(root.clone())
+        // First poll opens the watch on the pane's resolved cwd.
+        let _ = fiveed.app.session.Session.poll_touched(mut sess, mut state, 1_000_000_000u64)
+        assert fiveed.app.session.Session.touched_deadline(sess) != 0u64
+        fw_put("$root/good.rs", b"fn main() {}\n")
+        fw_put("$root/sub/deep.c", b"int x;\n")
+        fw_put("$root/.hidden", b"x")
+        fw_put("$root/backup~", b"x")
+        fw_put("$root/binary", b"a\x00b")
+        let big: Vec<u8> = std.Vec.filled<u8>(3u64 * 1024u64 * 1024u64, 97u8)
+        fw_put("$root/big", big.view_of())
+        fw_put("$root/.git/HEAD", b"ref")
+        fw_put("$root/node_modules/x.js", b"x")
+        let _ = fiveed.app.session.Session.poll_touched(mut sess, mut state, 1_000_000_000u64 + fiveed.app.session.TOUCH_INTERVAL_NS + 1u64)
+        // Only the two text files opened; no panel was taken.
+        assert state.agents.touched_buffers.len() == 2u64
+        assert state.panels.len() == 1u64
+        assert state.active == 0u64
+        assert std.text.contains(state.message, "agent claude: opened")
+        assert std.text.contains(state.message, "$root/good.rs") || std.text.contains(state.message, "$root/sub/deep.c")
+        // A second poll inside the interval does not rescan (no busy loop).
+        assert !fiveed.app.session.Session.poll_touched(mut sess, mut state, 1_000_000_000u64 + 2u64)
+        // A file opened once is not opened again after it is closed.
+        let removed: Option<fiveed.app.editor.EditorPane> = try {
+            Option.Some(state.agents.touched_buffers.remove(0u64)?)
+        } catch {
+            std.NotFound { .. } => Option.None,
+        }
+        match move removed {
+            .Some(b) => {
+                let _ = b
+            }
+            .None => assert false,
+        }
+        fw_put("$root/good.rs", b"fn main() { let _ = 1; }\n")
+        fw_put("$root/again.txt", b"new\n")
+        let _ = fiveed.app.session.Session.poll_touched(mut sess, mut state, 2_000_000_000u64)
+        let _ = fiveed.app.session.Session.poll_touched(mut sess, mut state, 2_000_000_000u64 + fiveed.app.session.TOUCH_INTERVAL_NS + 1u64)
+        // good.rs was already opened (not reopened); again.txt opened.
+        assert state.agents.touched_buffers.len() == 2u64
+        fiveed.app.session.Session.close(move sess)
+    }
+}
+
+@target(os: "linux")
+test "watch: caps a pane at 32 files and says so" {
+    provide { FwWatchHost } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let root: str = std.path.resolve(std.test.TempDir.path(dir))?
+        let state = fw_pane_state(root, true, false)?
+        let sess = fiveed.app.session.Session.new(root.clone())
+        let _ = fiveed.app.session.Session.poll_touched(mut sess, mut state, 1_000_000_000u64)
+        for i in 0..40u64 {
+            let name = std.text.with_capacity(24u64)
+            name.push("f")
+            name.push_u64(i)
+            name.push(".txt")
+            fw_put(std.path.join_in(std.path.host_flavor(), root, name), b"x\n")
+        }
+        let _ = fiveed.app.session.Session.poll_touched(mut sess, mut state, 1_000_000_000u64 + fiveed.app.session.TOUCH_INTERVAL_NS + 1u64)
+        let _ = fiveed.app.session.Session.poll_touched(mut sess, mut state, 2_000_000_000u64)
+        let _ = fiveed.app.session.Session.poll_touched(mut sess, mut state, 2_000_000_000u64 + fiveed.app.session.TOUCH_INTERVAL_NS + 1u64)
+        assert state.agents.touched_buffers.len() == 32u64
+        assert std.text.contains(state.message, "more files than the pane opens (32)")
+        fiveed.app.session.Session.close(move sess)
+    }
+}
+
+@target(os: "linux")
+test "watch: follow shows a newly created file without animating it" {
+    provide { FwWatchHost } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let root: str = std.path.resolve(std.test.TempDir.path(dir))?
+        let state = fw_pane_state(root, true, true)?
+        let sess = fiveed.app.session.Session.new(root.clone())
+        let _ = fiveed.app.session.Session.poll_touched(mut sess, mut state, 1_000_000_000u64)
+        fw_put("$root/new.rs", b"fn new() {}\n")
+        let _ = fiveed.app.session.Session.poll_touched(mut sess, mut state, 1_000_000_000u64 + fiveed.app.session.TOUCH_INTERVAL_NS + 1u64)
+        assert state.message != ""
+        match state.panels[0u64].doc.path() {
+            .Some(p) => assert p == "$root/new.rs",
+            .None => assert false,
+        }
+        assert state.agents.replay is .None
+        assert state.agents.touched_buffers.len() == 0u64
+        fiveed.app.session.Session.close(move sess)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Follow playback (pure)
+// ---------------------------------------------------------------------------
+
+priv fn fw_mk_replay(old_s: str, new_s: str, start_ns: u64) -> fiveed.app.agent_panel.FollowReplay {
+    let old: [u8] = old_s
+    let new: [u8] = new_s
+    let d = fiveed.app.agent_panel.replay_diff(old, new) ?? fiveed.app.agent_panel.ReplayDiff {
+        prefix: 0u64, removed: 0u64, inserted: 0u64, line_mode: false,
+    }
+    fiveed.app.agent_panel.FollowReplay {
+        pane_id: 1u64,
+        file: "demo.c".clone(),
+        agent: "claude".clone(),
+        old: fw_vec_of(old_s),
+        new: fw_vec_of(new_s),
+        prefix: d.prefix,
+        removed: d.removed,
+        inserted: d.inserted,
+        line_mode: d.line_mode,
+        started_ns: start_ns,
+    }
+}
+
+test "follow: diff finds prefix, removed/inserted and whole-line mode" {
+    let old: [u8] = "hello\nworld\n"
+    let new: [u8] = "hello\nWORLD\n"
+    let d = fiveed.app.agent_panel.replay_diff(old, new) ?? fiveed.app.agent_panel.ReplayDiff {
+        prefix: 0u64, removed: 0u64, inserted: 0u64, line_mode: false,
+    }
+    assert d.prefix == 6u64
+    assert d.removed == 5u64
+    assert d.inserted == 5u64
+    assert !d.line_mode
+    let add: [u8] = "a\nb\nc\n"
+    let base: [u8] = "a\nb\n"
+    let da = fiveed.app.agent_panel.replay_diff(base, add) ?? fiveed.app.agent_panel.ReplayDiff {
+        prefix: 0u64, removed: 0u64, inserted: 0u64, line_mode: false,
+    }
+    assert da.removed == 0u64 && da.inserted == 2u64 && da.line_mode
+    let dr = fiveed.app.agent_panel.replay_diff(add, base) ?? fiveed.app.agent_panel.ReplayDiff {
+        prefix: 0u64, removed: 0u64, inserted: 0u64, line_mode: false,
+    }
+    assert dr.removed == 2u64 && dr.inserted == 0u64 && dr.line_mode
+    // Unchanged images have no playback; oversized changes bail out.
+    let same = fiveed.app.agent_panel.replay_diff(base, base)
+    assert same is .None
+    let huge: Vec<u8> = std.Vec.filled<u8>(40_000u64, 97u8)
+    let huge2: Vec<u8> = std.Vec.filled<u8>(40_000u64, 98u8)
+    let over = fiveed.app.agent_panel.replay_diff(huge.view_of(), huge2.view_of())
+    assert over is .None
+}
+
+test "follow: rates, caps, strike-through and fade" {
+    // 60 removed chars (0.5 s) then 80 new (1 s): total 1.5 s.
+    let old_s = std.text.with_capacity(120u64)
+    let new_s = std.text.with_capacity(140u64)
+    for _i in 0..120u64 {
+        old_s.push("a")
+    }
+    for _i in 0..60u64 {
+        new_s.push("a")
+    }
+    for _i in 0..80u64 {
+        new_s.push("b")
+    }
+    let r = fw_mk_replay(old_s, new_s, 1_000_000_000u64)
+    let total = fiveed.app.agent_panel.replay_total_ns(r)
+    assert total == 1_500_000_000u64
+    // Quarter way: 30 of the 60 removed chars are struck through, cursor at the edge.
+    let mid = fiveed.app.agent_panel.replay_frame(r, 1_250_000_000u64)
+    assert !mid.done
+    assert mid.struck_hi > mid.struck_lo
+    assert mid.struck_hi - mid.struck_lo == 30u64
+    assert mid.cursor == 60u64 + 30u64
+    assert mid.cursor == mid.struck_hi
+    assert std.text.contains(mid.tag, "claude")
+    assert mid.agent_kind is .Claude
+    // Halfway through typing: new text shown, cursor through it, fade window non-empty.
+    let typing = fiveed.app.agent_panel.replay_frame(r, 2_000_000_000u64)
+    assert !typing.done
+    assert typing.struck_lo == typing.struck_hi
+    assert typing.cursor == 60u64 + 40u64
+    assert typing.fade_hi == typing.cursor
+    assert typing.fade_hi > typing.fade_lo
+    // At the end the final image is the new text, no tag.
+    let done = fiveed.app.agent_panel.replay_frame(r, 2_500_000_000u64)
+    assert done.done
+    assert done.image.len() == r.new.len()
+    assert done.tag.len() == 0u64
+    assert done.struck_lo == done.struck_hi
+    // Never ticked (now = 0) degrades to the final frame.
+    let never = fiveed.app.agent_panel.replay_frame(r, 0u64)
+    assert never.done && never.image.len() == r.new.len()
+    // Long changes are capped: 1000 removed (8.3 s -> 2 s) and 1000 new (12.5 s -> 3 s).
+    let long_old = std.text.with_capacity(1000u64)
+    let long_new = std.text.with_capacity(1000u64)
+    for _i in 0..1000u64 {
+        long_old.push("x")
+        long_new.push("y")
+    }
+    let big = fw_mk_replay(long_old, long_new, 1_000_000_000u64)
+    assert fiveed.app.agent_panel.replay_total_ns(big) == 5_000_000_000u64
+    let cap = fiveed.app.agent_panel.replay_frame(big, 1_000_000_000u64 + 4_999_999_999u64)
+    assert !cap.done
+    let cap_done = fiveed.app.agent_panel.replay_frame(big, 1_000_000_000u64 + 5_000_000_000u64)
+    assert cap_done.done
+}
+
+test "follow: whole-line change plays line by line" {
+    let r = fw_mk_replay("aa\nbb\n", "aa\nbb\ncc\n", 1_000_000_000u64)
+    assert r.line_mode
+    let total = fiveed.app.agent_panel.replay_total_ns(r)
+    assert total == 37_500_000u64
+    // Part-way into the new line, nothing of it is shown yet.
+    let mid = fiveed.app.agent_panel.replay_frame(r, 1_000_000_000u64 + 25_000_000u64)
+    assert mid.image.len() == 6u64
+    assert !std.text.contains(std.text.from_utf8_lossy(mid.image.view_of()), "cc")
+    // At the line's time the whole line appears at once.
+    let line = fiveed.app.agent_panel.replay_frame(r, 1_000_000_000u64 + 37_500_000u64)
+    assert line.done
+    assert std.text.contains(std.text.from_utf8_lossy(line.image.view_of()), "cc\n")
+}
+
+test "follow: starting a new change replaces the old one; editor input turns follow off" {
+    let st = fw_pane_state("/tmp".clone(), false, true)?
+    fiveed.app.agent_panel.ensure_config(mut st)
+    assert st.agents.follow
+    let old: [u8] = "one\ntwo\n"
+    let new: [u8] = "one\nTWO\n"
+    let started = fiveed.app.agent_panel.start_replay(mut st.agents, 1u64, "demo.c".clone(), old, new, "claude".clone(), 1_000_000_000u64)
+    assert started
+    let old2: [u8] = "one\nTWO\n"
+    let new2: [u8] = "one\nTHREE\n"
+    let started2 = fiveed.app.agent_panel.start_replay(mut st.agents, 1u64, "demo.c".clone(), old2, new2, "codex".clone(), 1_100_000_000u64)
+    assert started2
+    match st.agents.replay {
+        .Some(r) => assert r.agent == "codex",
+        .None => assert false,
+    }
+    // A key/click in an editor panel finishes and turns follow off with a message.
+    let off = fiveed.app.agent_panel.note_editor_input(mut st)
+    assert off
+    assert !st.agents.follow
+    assert st.agents.replay is .None
+    assert std.text.contains(st.message, "Follow mode off")
+    // Keys in the agent pane do not call note_editor_input: follow stays on.
+    fiveed.app.agent_panel.set_follow(mut st, true)
+    assert st.agents.follow
+}
+
+test "follow: agent kind by name then command, and tag/status text" {
+    assert fiveed.app.agent_panel.agent_kind("claude", "x") is .Claude
+    assert fiveed.app.agent_panel.agent_kind("my-codex", "x") is .Codex
+    assert fiveed.app.agent_panel.agent_kind("bot", "claude") is .Claude
+    assert fiveed.app.agent_panel.agent_kind("bot", "codex") is .Codex
+    assert fiveed.app.agent_panel.agent_kind("bot", "sh") is .Other
+    let c1 = fiveed.app.agent_panel.agent_color(.Claude)
+    let c2 = fiveed.app.agent_panel.agent_color(.Codex)
+    let c3 = fiveed.app.agent_panel.agent_color(.Other)
+    assert c1.raw() != c2.raw() && c2.raw() != c3.raw() && c1.raw() != c3.raw()
+}
+
+// ---------------------------------------------------------------------------
+// Status-bar dots
+// ---------------------------------------------------------------------------
+
+test "status: follow indicator, working/idle agents and narrow width" {
+    let st = fw_pane_state("/tmp".clone(), false, true)?
+    fiveed.app.agent_panel.ensure_config(mut st)
+    let agents = Vec.new<fiveed.agentterm.Agent>()
+    agents.push(fiveed.agentterm.Agent {
+        name: "claude".clone(), program: "claude".clone(), args: Vec.new<str>(),
+        cwd: "".clone(), env: Vec.new<(str, str)>(),
+    })
+    agents.push(fiveed.agentterm.Agent {
+        name: "codex".clone(), program: "codex".clone(), args: Vec.new<str>(),
+        cwd: "".clone(), env: Vec.new<(str, str)>(),
+    })
+    fiveed.app.agent_panel.AgentPanelState.configure(mut st.agents, move agents)
+    let i2: u64 = fiveed.app.agent_panel.AgentPanelState.open_pane(mut st.agents, "codex") ?? 1u64
+    st.agents.panes[0u64].status = fiveed.app.agent_panel.AgentStatus.Running
+    st.agents.panes[i2].status = fiveed.app.agent_panel.AgentStatus.Running
+    let now: u64 = 5_000_000_000u64
+    st.agents.clock_ns = now
+    st.agents.panes[0u64].last_output_ns = now - 100_000_000u64
+    st.agents.panes[i2].last_output_ns = now - 2_000_000_000u64
+    assert fiveed.app.agent_panel.pane_working(st.agents.panes[0u64], now)
+    assert !fiveed.app.agent_panel.pane_working(st.agents.panes[i2], now)
+    let wide = fiveed.app.agent_panel.status_prefix(st.agents, 200u64, now)
+    assert std.text.contains(wide, "● Follow")
+    assert std.text.contains(wide, "● claude working")
+    assert std.text.contains(wide, "● codex")
+    assert !std.text.contains(wide, "codex working")
+    let segs = fiveed.app.agent_panel.status_segments(st.agents, 200u64, now)
+    let dim_codex: bool = true
+    let bright_claude: bool = false
+    for i in 0..segs.len() {
+        if segs[i].text == " codex" {
+            dim_codex = segs[i].dim
+        }
+        if segs[i].text == " claude working" {
+            bright_claude = !segs[i].dim
+        }
+    }
+    assert dim_codex
+    assert bright_claude
+    // Narrow panels drop names that do not fit.
+    let narrow = fiveed.app.agent_panel.status_prefix(st.agents, 12u64, now)
+    assert std.text.contains(narrow, "Follow")
+    assert !std.text.contains(narrow, "claude")
+    assert !std.text.contains(narrow, "codex")
+    // The frame shows the same dots and follow indicator in every panel.
+    let app = tui.TestApp.new<fiveed.app.state.Msg>(80, 14)
+    let _ = app.draw { mut v => fiveed.app.draw.draw(mut st, mut v) }
+    assert app.contains("● Follow")
+    assert app.contains("claude working")
+    assert app.contains("codex")
+}
+
+test "status: hostile agent name is sanitized in the status bar" {
+    let st = fw_pane_state("/tmp".clone(), false, true)?
+    let agents = Vec.new<fiveed.agentterm.Agent>()
+    agents.push(fiveed.agentterm.Agent {
+        name: "bad\x1b[31mname".clone(), program: "claude".clone(), args: Vec.new<str>(),
+        cwd: "".clone(), env: Vec.new<(str, str)>(),
+    })
+    fiveed.app.agent_panel.AgentPanelState.configure(mut st.agents, move agents)
+    let _ = fiveed.app.agent_panel.AgentPanelState.open_pane(mut st.agents, "bad\x1b[31mname")
+    st.agents.panes[0u64].status = fiveed.app.agent_panel.AgentStatus.Running
+    st.agents.clock_ns = 5_000_000_000u64
+    st.agents.panes[0u64].last_output_ns = 5_000_000_000u64
+    let app = tui.TestApp.new<fiveed.app.state.Msg>(80, 14)
+    let _ = app.draw { mut v => fiveed.app.draw.draw(mut st, mut v) }
+    assert app.contains("bad")
+    assert !app.contains("[31m")
+}
+
+// ---------------------------------------------------------------------------
+// Selection rendering and mouse selection
+// ---------------------------------------------------------------------------
+
+test "selection: spans are painted in reverse video" {
+    let st = fw_pane_state("/tmp".clone(), false, false)?
+    assert st.overlay is .Some(.Agent)
+    st.agents.panes[0u64].lines.clear()
+    st.agents.panes[0u64].lines.push("hello world".clone())
+    st.agents.panes[0u64].lines.push("second line".clone())
+    st.agents.panes[0u64].cursor_visible = false
+    let app0 = tui.TestApp.new<fiveed.app.state.Msg>(50, 12)
+    let _ = app0.draw { mut v => fiveed.app.draw.draw(mut st, mut v) }
+    assert app0.contains("hello world")
+    // Without a selection there is no reverse cell (cursor hidden).
+    let plain: bool = true
+    for y in 0..12u64 {
+        for x in 0..50u64 {
+            if (terminal.cell_style(app0.rt.grid, x, y).attr.bits & ui.tokens.ATTR_REVERSE) != 0u16 {
+                plain = false
+            }
+        }
+    }
+    assert plain
+    // Selecting columns 0..4 of row 0 paints those cells reverse.
+    st.agents.panes[0u64].sel_rows.push(fiveed.app.agent_panel.SelSpan { row: 0u16, first: 0u16, last: 4u16 })
+    let app1 = tui.TestApp.new<fiveed.app.state.Msg>(50, 12)
+    let _ = app1.draw { mut v => fiveed.app.draw.draw(mut st, mut v) }
+    let rev: u64 = 0u64
+    for y in 0..12u64 {
+        for x in 0..50u64 {
+            if (terminal.cell_style(app1.rt.grid, x, y).attr.bits & ui.tokens.ATTR_REVERSE) != 0u16 {
+                rev += 1u64
+            }
+        }
+    }
+    assert rev == 5u64
+}
+
+/// Poll until `pred` holds (pty tests).
+priv fn fw_wait_lines(mut sess: fiveed.app.session.Session, mut st: fiveed.app.state.State, want: str) needs { std.os.Libc, pty.PtySys } {
+    let deadline: u64 = std.perf.now_ns() + 3_000_000_000u64
+    while std.perf.now_ns() < deadline {
+        let _ = fiveed.app.session.Session.poll(mut sess, mut st, std.perf.now_ns() + 20_000_000u64)
+        let all = std.text.with_capacity(256u64)
+        for line in st.agents.panes[0u64].lines {
+            all.push(line)
+            all.push("\n")
+        }
+        if std.text.contains(all, want) {
+            break
+        }
+    }
+}
+
+@target(os: "linux")
+test "mouse: drag, click-clear, double word, triple line and copy" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc, terminal.TermWakeSys, std.sys.Threads = std.sys.Threads.Live } {
+        let st = fw_pty_state("cat", "cat", Vec.new<str>(), 4u16, 20u16)?
+        let sess = fiveed.app.session.Session.new("/tmp".clone())
+        fiveed.app.session.Session.sync(mut sess, mut st)
+        assert st.agents.panes[0u64].status is .Running
+        let _ = fiveed.app.session.Session.forward_paste(mut sess, mut st, 0u64, "hello world\nfoo bar\n")
+        fw_wait_lines(mut sess, mut st, "foo bar")
+        // Drag from col 0 to col 4 of row 0 selects "hello".
+        let now: u64 = 1_000_000_000u64
+        let _ = fiveed.app.session.Session.mouse_event(mut sess, mut st, 0u64, terminal.Event.Mouse { kind: terminal.MOUSE_PRESS, button: 0u8, col: 0u32, row: 0u32, mods: 0u8 }, 0i64, 0i64, now)
+        let _ = fiveed.app.session.Session.mouse_event(mut sess, mut st, 0u64, terminal.Event.Mouse { kind: terminal.MOUSE_DRAG, button: 0u8, col: 4u32, row: 0u32, mods: 0u8 }, 4i64, 0i64, now + 1u64)
+        let _ = fiveed.app.session.Session.mouse_event(mut sess, mut st, 0u64, terminal.Event.Mouse { kind: terminal.MOUSE_RELEASE, button: 0u8, col: 4u32, row: 0u32, mods: 0u8 }, 4i64, 0i64, now + 2u64)
+        assert st.agents.panes[0u64].sel_rows.len() >= 1u64
+        let sel = fiveed.app.session.Session.copy_selection(sess, st, 0u64)
+        match sel {
+            .Some(t) => assert t == "hello",
+            .None => assert false,
+        }
+        // A click without a drag clears the selection.
+        let _ = fiveed.app.session.Session.mouse_event(mut sess, mut st, 0u64, terminal.Event.Mouse { kind: terminal.MOUSE_PRESS, button: 0u8, col: 2u32, row: 0u32, mods: 0u8 }, 2i64, 0i64, now + 10u64)
+        let _ = fiveed.app.session.Session.mouse_event(mut sess, mut st, 0u64, terminal.Event.Mouse { kind: terminal.MOUSE_RELEASE, button: 0u8, col: 2u32, row: 0u32, mods: 0u8 }, 2i64, 0i64, now + 11u64)
+        assert st.agents.panes[0u64].sel_rows.len() == 0u64
+        assert fiveed.app.session.Session.copy_selection(sess, st, 0u64) is .None
+        // Double click selects a word.
+        let d: u64 = 5_000_000_000u64
+        for k in 0..2u64 {
+            let _ = fiveed.app.session.Session.mouse_event(mut sess, mut st, 0u64, terminal.Event.Mouse { kind: terminal.MOUSE_PRESS, button: 0u8, col: 2u32, row: 0u32, mods: 0u8 }, 2i64, 0i64, d + k * 50_000_000u64)
+            let _ = fiveed.app.session.Session.mouse_event(mut sess, mut st, 0u64, terminal.Event.Mouse { kind: terminal.MOUSE_RELEASE, button: 0u8, col: 2u32, row: 0u32, mods: 0u8 }, 2i64, 0i64, d + k * 50_000_000u64 + 1u64)
+        }
+        match fiveed.app.session.Session.copy_selection(sess, st, 0u64) {
+            .Some(t) => assert t == "hello",
+            .None => assert false,
+        }
+        // Triple click selects the whole line without trailing spaces.
+        let t3: u64 = 9_000_000_000u64
+        for k in 0..3u64 {
+            let _ = fiveed.app.session.Session.mouse_event(mut sess, mut st, 0u64, terminal.Event.Mouse { kind: terminal.MOUSE_PRESS, button: 0u8, col: 2u32, row: 0u32, mods: 0u8 }, 2i64, 0i64, t3 + k * 50_000_000u64)
+            let _ = fiveed.app.session.Session.mouse_event(mut sess, mut st, 0u64, terminal.Event.Mouse { kind: terminal.MOUSE_RELEASE, button: 0u8, col: 2u32, row: 0u32, mods: 0u8 }, 2i64, 0i64, t3 + k * 50_000_000u64 + 1u64)
+        }
+        match fiveed.app.session.Session.copy_selection(sess, st, 0u64) {
+            .Some(t) => assert t == "hello world",
+            .None => assert false,
+        }
+        // Typing clears the selection.
+        let _ = fiveed.app.session.Session.forward_key(mut sess, mut st, 0u64, terminal.Event.Key { code: 120u32, mods: 0u8, kind: terminal.KEY_PRESS })
+        assert st.agents.panes[0u64].sel_rows.len() == 0u64
+        fiveed.app.session.Session.close(move sess)
+    }
+}
+
+@target(os: "linux")
+test "mouse: wrapped line is copied joined; Shift ignores program mouse request" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc, terminal.TermWakeSys, std.sys.Threads = std.sys.Threads.Live } {
+        // Wrapped line: 20 chars in 10 columns becomes two rows.
+        let sh_args = Vec.new<str>()
+        sh_args.push("-c".clone())
+        sh_args.push("printf 'abcdefghijklmnopqrst'; sleep 3".clone())
+        let st = fw_pty_state("wrap", "sh", move sh_args, 4u16, 10u16)?
+        let sess = fiveed.app.session.Session.new("/tmp".clone())
+        fiveed.app.session.Session.sync(mut sess, mut st)
+        fw_wait_lines(mut sess, mut st, "klmnopqrst")
+        let now: u64 = 1_000_000_000u64
+        let _ = fiveed.app.session.Session.mouse_event(mut sess, mut st, 0u64, terminal.Event.Mouse { kind: terminal.MOUSE_PRESS, button: 0u8, col: 0u32, row: 0u32, mods: 0u8 }, 0i64, 0i64, now)
+        let _ = fiveed.app.session.Session.mouse_event(mut sess, mut st, 0u64, terminal.Event.Mouse { kind: terminal.MOUSE_DRAG, button: 0u8, col: 9u32, row: 1u32, mods: 0u8 }, 9i64, 1i64, now + 1u64)
+        let _ = fiveed.app.session.Session.mouse_event(mut sess, mut st, 0u64, terminal.Event.Mouse { kind: terminal.MOUSE_RELEASE, button: 0u8, col: 9u32, row: 1u32, mods: 0u8 }, 9i64, 1i64, now + 2u64)
+        match fiveed.app.session.Session.copy_selection(sess, st, 0u64) {
+            .Some(t) => assert t == "abcdefghijklmnopqrst",
+            .None => assert false,
+        }
+        fiveed.app.session.Session.close(move sess)
+    }
+    provide { std.sys.Host, pty.PtySys, std.os.Libc, terminal.TermWakeSys, std.sys.Threads = std.sys.Threads.Live } {
+        // Program asks for the mouse; without Shift it gets the click, with
+        // Shift the click selects text instead.
+        let sh_args = Vec.new<str>()
+        sh_args.push("-c".clone())
+        sh_args.push("printf '\\033[?1000h'; printf 'select me'; sleep 3".clone())
+        let st = fw_pty_state("mouseprog", "sh", move sh_args, 4u16, 20u16)?
+        let sess = fiveed.app.session.Session.new("/tmp".clone())
+        fiveed.app.session.Session.sync(mut sess, mut st)
+        fw_wait_lines(mut sess, mut st, "select me")
+        let now: u64 = 1_000_000_000u64
+        let _ = fiveed.app.session.Session.mouse_event(mut sess, mut st, 0u64, terminal.Event.Mouse { kind: terminal.MOUSE_PRESS, button: 0u8, col: 0u32, row: 0u32, mods: 0u8 }, 0i64, 0i64, now)
+        let _ = fiveed.app.session.Session.mouse_event(mut sess, mut st, 0u64, terminal.Event.Mouse { kind: terminal.MOUSE_RELEASE, button: 0u8, col: 0u32, row: 0u32, mods: 0u8 }, 0i64, 0i64, now + 1u64)
+        assert st.agents.panes[0u64].sel_rows.len() == 0u64
+        let sh_now: u64 = 5_000_000_000u64
+        let _ = fiveed.app.session.Session.mouse_event(mut sess, mut st, 0u64, terminal.Event.Mouse { kind: terminal.MOUSE_PRESS, button: 0u8, col: 0u32, row: 0u32, mods: terminal.MOD_SHIFT }, 0i64, 0i64, sh_now)
+        let _ = fiveed.app.session.Session.mouse_event(mut sess, mut st, 0u64, terminal.Event.Mouse { kind: terminal.MOUSE_DRAG, button: 0u8, col: 5u32, row: 0u32, mods: terminal.MOD_SHIFT }, 5i64, 0i64, sh_now + 1u64)
+        let _ = fiveed.app.session.Session.mouse_event(mut sess, mut st, 0u64, terminal.Event.Mouse { kind: terminal.MOUSE_RELEASE, button: 0u8, col: 5u32, row: 0u32, mods: terminal.MOD_SHIFT }, 5i64, 0i64, sh_now + 2u64)
+        assert st.agents.panes[0u64].sel_rows.len() >= 1u64
+        match fiveed.app.session.Session.copy_selection(sess, st, 0u64) {
+            .Some(t) => assert t == "select",
+            .None => assert false,
+        }
+        fiveed.app.session.Session.close(move sess)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Golden frames: follow playback tag + status bar, and selection
+// ---------------------------------------------------------------------------
+
+priv fn fw_golden_text(name: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    std.sys.Fs.read_text("pkg/fiveed.app/tests/golden/${name}")?
+}
+
+priv fn fw_assert_golden(name: str, got: str) needs { std.sys.Stdio, std.sys.Fs } {
+    let want = fw_golden_text(name) ?? "MISSING GOLDEN ${name}\n"
+    match tui.golden_diff(want, got) {
+        .Some(d) => {
+            std.sys.Stdio.eprintln(got)
+            std.sys.Stdio.eprintln(d)
+            assert false
+        }
+        .None => (),
+    }
+}
+
+test "golden: follow playback frame with agent tag and status dots" {
+    provide { std.sys.Host } {
+        let st = fw_pane_state("/tmp".clone(), false, true)?
+        st.overlay = Option.None
+        st.focus = fiveed.app.state.Focus.Editor
+        st.agents.clock_ns = 1_012_500_000u64
+        st.agents.panes[0u64].last_output_ns = 1_000_000_000u64
+        let old: [u8] = "line one\nline two\n"
+        let new: [u8] = "line one\nline TWO\n"
+        let ok = fiveed.app.agent_panel.start_replay(
+            mut st.agents,
+            st.panels[0u64].id,
+            "demo.c".clone(),
+            old,
+            new,
+            "claude".clone(),
+            1_000_000_000u64,
+        )
+        assert ok
+        st.agents.clock_ns = 1_012_500_000u64
+        let app = tui.TestApp.new<fiveed.app.state.Msg>(60, 10)
+        let _ = app.draw { mut v => fiveed.app.draw.draw(mut st, mut v) }
+        assert app.contains("● Follow")
+        assert app.contains("claude working")
+        fw_assert_golden("follow_playback.txt", app.text())
+    }
+}
+
+test "golden: agent selection frame" {
+    provide { std.sys.Host } {
+        let st = fw_pane_state("/tmp".clone(), false, true)?
+        st.agents.clock_ns = 5_000_000_000u64
+        st.agents.panes[0u64].last_output_ns = 5_000_000_000u64
+        st.agents.panes[0u64].lines.clear()
+        st.agents.panes[0u64].lines.push("hello world".clone())
+        st.agents.panes[0u64].lines.push("second line".clone())
+        st.agents.panes[0u64].cursor_visible = false
+        st.agents.panes[0u64].sel_rows.push(fiveed.app.agent_panel.SelSpan { row: 0u16, first: 0u16, last: 4u16 })
+        let app = tui.TestApp.new<fiveed.app.state.Msg>(50, 10)
+        let _ = app.draw { mut v => fiveed.app.draw.draw(mut st, mut v) }
+        assert app.contains("hello world")
+        fw_assert_golden("agent_selection.txt", app.text())
+    }
+}

@@ -71,10 +71,23 @@ priv struct StopJob {
     priv kill: bool,
 }
 
+/// Watched-tree state for one running agent pane.
+priv struct WatchSlot {
+    priv name: str,
+    priv watch: Option<fiveed.agentterm.DirWatch>,
+    priv opened: Vec<str>,
+    priv count: u64,
+    priv told_more: bool,
+    priv told_trunc: bool,
+}
+
+/// How often the touched-file watcher scans a pane's tree.
+pub const TOUCH_INTERVAL_NS: u64 = 50_000_000u64
+
 /// Live agent terminals and their completion channel, owned by the run loop.
 ///
-/// Linear: it owns the `Terminal`s and the worker `Thread`s; consume it with
-/// `Session.close(move s)`.
+/// Linear: it owns the `Terminal`s, the worker `Thread`s and the directory
+/// watches; consume it with `Session.close(move s)`.
 pub struct Session {
     priv base: str,
     priv waker: Option<terminal.Waker>,
@@ -83,6 +96,8 @@ pub struct Session {
     priv sink: std.sync.Sink<(str, u64, i32)>,
     priv threads: Vec<std.sys.Thread<i32>>,
     priv next_gen: u64,
+    priv watchers: Vec<WatchSlot>,
+    priv touched_next_ns: u64,
 }
 
 /// A fresh session with no terminals; `base` is the directory agent `cwd`s are
@@ -98,6 +113,8 @@ pub fn Session.new(base: str) -> Session {
         sink,
         threads: Vec.new_linear<std.sys.Thread<i32>>(),
         next_gen: 1u64,
+        watchers: Vec.new_linear<WatchSlot>(),
+        touched_next_ns: 0u64,
     }
 }
 
@@ -126,6 +143,13 @@ pub fn copy_screen(mut pane: fiveed.app.agent_panel.AgentPane, screen: view vt.T
     let rows: u64 = vt.Terminal.rows(screen)
     let cols: u64 = vt.Terminal.cols(screen)
     let cur: vt.Cursor = vt.Terminal.cursor(screen)
+    let alt: bool = vt.Terminal.is_alt_screen(screen)
+    if pane.alt_screen != alt {
+        // A change of screen (the program started or left a full screen)
+        // clears the selection.
+        pane.sel_rows.clear()
+        pane.alt_screen = alt
+    }
     pane.rows = clamp_u16(rows)
     pane.cols = clamp_u16(cols)
     pane.cursor_row = clamp_u16(cur.row)
@@ -138,9 +162,52 @@ pub fn copy_screen(mut pane: fiveed.app.agent_panel.AgentPane, screen: view vt.T
     }
 }
 
+/// Copy the terminal's selection spans (visible rows, 0-based columns) into
+/// `pane.sel_rows` for reverse-video drawing.
+pub fn capture_selection(mut pane: fiveed.app.agent_panel.AgentPane, t: fiveed.agentterm.Terminal) {
+    pane.sel_rows.clear()
+    let ends = fiveed.agentterm.Terminal.selection(t)
+    let (a, b) = match ends {
+        .Some(pair) => pair,
+        .None => return,
+    }
+    let screen: view vt.Terminal = fiveed.agentterm.Terminal.screen(t)
+    let rows: u64 = vt.Terminal.rows(screen)
+    let cols: u64 = vt.Terminal.cols(screen)
+    let alt: bool = vt.Terminal.is_alt_screen(screen)
+    if cols == 0u64 {
+        return
+    }
+    for r in 0..rows {
+        let id: u64 = if alt {
+            vt.Screen.viewport_abs_row(screen.alt, r)
+        } else {
+            vt.Screen.viewport_abs_row(screen.primary, r)
+        }
+        if id >= a.row && id <= b.row {
+            let first: u64 = if id == a.row { a.col } else { 0u64 }
+            let last: u64 = if id == b.row { b.col } else { cols - 1u64 }
+            let lo: u64 = if first >= cols { cols - 1u64 } else { first }
+            let hi: u64 = if last >= cols { cols - 1u64 } else { last }
+            if lo <= hi {
+                pane.sel_rows.push(fiveed.app.agent_panel.SelSpan {
+                    row: clamp_u16(r),
+                    first: clamp_u16(lo),
+                    last: clamp_u16(hi),
+                })
+            }
+        }
+    }
+}
+
 /// Copy rows, cursor, scroll and exit status of a live terminal into `pane`.
 priv fn capture_terminal(mut pane: fiveed.app.agent_panel.AgentPane, t: fiveed.agentterm.Terminal) {
     copy_screen(mut pane, fiveed.agentterm.Terminal.screen(t))
+    capture_selection(mut pane, t)
+    match t.last_activity {
+        .Some(ns) => pane.last_output_ns = ns,
+        .None => (),
+    }
     match t.status {
         .Some(st) => {
             pane.status = fiveed.app.agent_panel.AgentStatus.Exited(exit_code(st))
@@ -754,7 +821,12 @@ pub fn Session.forward_mouse(mut s: Session, mut st: fiveed.app.state.State, pan
                         if wanted {
                             handled = true
                         } else if wheel != 0i64 {
-                            fiveed.agentterm.Terminal.scroll(mut mut_t, wheel)
+                            if vt.Terminal.is_alt_screen(fiveed.agentterm.Terminal.screen(mut_t)) {
+                                // A full-screen program has no history: the wheel sends arrows.
+                                send_arrows(mut mut_t, wheel > 0i64, 3u64)
+                            } else {
+                                fiveed.agentterm.Terminal.scroll(mut mut_t, wheel)
+                            }
                             handled = true
                             match find_pane(st, sn) {
                                 .Some(ix) => capture_terminal(mut st.agents.panes[ix], mut_t),
@@ -898,8 +970,15 @@ pub fn Session.kill_pane(mut s: Session, st: fiveed.app.state.State, pane: u64) 
 
 /// Close every terminal and join every worker (the drop path). Consumes the
 /// session; call it when the run loop exits.
-pub fn Session.close(move s: Session) needs { pty.PtySys, std.os.Libc } {
-    let Session { slots, done, sink, threads, .. } = move s
+pub fn Session.close(move s: Session) needs { pty.PtySys, std.os.Libc, std.sys.Fs } {
+    let Session { slots, done, sink, threads, watchers, .. } = move s
+    Vec.drain_with<WatchSlot>(move watchers, |move w: WatchSlot| {
+        let WatchSlot { watch, .. } = move w
+        match move watch {
+            .Some(dw) => fiveed.agentterm.DirWatch.close(move dw),
+            .None => (),
+        }
+    })
     Vec.drain_with<Slot>(move slots, |move slot: Slot| {
         let Slot { term, .. } = move slot
         match move term {
@@ -914,4 +993,469 @@ pub fn Session.close(move s: Session) needs { pty.PtySys, std.os.Libc } {
     })
     std.sync.Sink.release<(str, u64, i32)>(move sink)
     std.sync.Channel.release<(str, u64, i32)>(move done)
+}
+
+// ---------------------------------------------------------------------------
+// Touched-file watcher (`agent_open_touched_files`)
+// ---------------------------------------------------------------------------
+
+/// Whether `path` is already open in a panel or a touched buffer.
+priv fn path_open(st: fiveed.app.state.State, path: str) -> bool {
+    let n = st.panels.len()
+    for i in 0..n {
+        match st.panels[i].doc.path() {
+            .Some(p) => {
+                if p == path {
+                    return true
+                }
+            }
+            .None => (),
+        }
+    }
+    let m = st.agents.touched_buffers.len()
+    for i in 0..m {
+        match st.agents.touched_buffers[i].doc.path() {
+            .Some(p) => {
+                if p == path {
+                    return true
+                }
+            }
+            .None => (),
+        }
+    }
+    false
+}
+
+/// Resolve the working directory of the agent pane named `name`.
+priv fn pane_cwd(s: Session, st: fiveed.app.state.State, name: str) -> str needs { std.sys.Fs } {
+    let c = st.agents.configured.len()
+    for i in 0..c {
+        let a = st.agents.configured[i]
+        if a.name == name {
+            if a.cwd.len() > 0u64 {
+                let flavor = std.path.host_flavor()
+                if std.path.is_abs_in(flavor, a.cwd) {
+                    return std.sys.Fs.resolve(a.cwd) ?? a.cwd.clone()
+                }
+                return std.sys.Fs.resolve(std.path.join_in(flavor, s.base, a.cwd)) ?? std.path.join_in(flavor, s.base, a.cwd)
+            }
+            break
+        }
+    }
+    std.sys.Fs.resolve(s.base) ?? s.base.clone()
+}
+
+/// Drain at most `MAX_PANE_FILES` ready files for one pane, opening each new
+/// text file as a buffer without taking a panel. Returns whether anything
+/// opened and the updated watcher bookkeeping.
+priv fn take_touched(
+    mut dw: fiveed.agentterm.DirWatch,
+    name: str,
+    move opened: Vec<str>,
+    count: u64,
+    told_more: bool,
+    told_trunc: bool,
+    mut st: fiveed.app.state.State,
+    changed: bool,
+) -> (Vec<str>, u64, bool, bool, bool) needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let c_count: u64 = count
+    let c_more: bool = told_more
+    let c_trunc: bool = told_trunc
+    let c_changed: bool = changed
+    if dw.truncated && !c_trunc {
+        c_trunc = true
+        fiveed.app.state.State.note(
+            mut st,
+            "agent: there are too many directories to watch. Files in some of them are not opened.",
+        )
+        c_changed = true
+    }
+    let per_tick: u64 = 0u64
+    while per_tick < fiveed.agentterm.MAX_PANE_FILES {
+        if c_count >= fiveed.app.agent_panel.MAX_TOUCHED {
+            if !c_more {
+                c_more = true
+                fiveed.app.state.State.note(
+                    mut st,
+                    "agent: it wrote more files than the pane opens (32). The rest are not opened.",
+                )
+                c_changed = true
+            }
+            break
+        }
+        let got: Option<str> = try {
+            fiveed.agentterm.DirWatch.next_file(mut dw)?
+        } catch {
+            std.sys.IoError { .. } => Option.None,
+        }
+        let path: str = match got {
+            .Some(p) => p,
+            .None => break,
+        }
+        per_tick += 1u64
+        if dw.truncated && !c_trunc {
+            c_trunc = true
+            fiveed.app.state.State.note(
+                mut st,
+                "agent: there are too many directories to watch. Files in some of them are not opened.",
+            )
+            c_changed = true
+        }
+        // Never open the same file twice, and never re-open a closed one.
+        let seen: bool = path_open(st, path)
+        let was_opened: bool = false
+        let on = opened.len()
+        for i in 0..on {
+            if opened[i] == path {
+                was_opened = true
+            }
+        }
+        if seen || was_opened {
+            continue
+        }
+        let id: u64 = fiveed.app.state.State.allocate(mut st)
+        let doc: Option<fiveed.core.file.Document> = try {
+            Option.Some(fiveed.core.file.Document.open(id, path)?)
+        } catch {
+            std.sys.IoError { .. } => Option.None,
+        }
+        match move doc {
+            .Some(d) => {
+                let buf = fiveed.app.editor.EditorPane.new(id)
+                buf.doc = d
+                st.agents.touched_buffers.push(buf)
+                opened.push(path.clone())
+                c_count += 1u64
+                fiveed.app.state.State.note(mut st, "agent ${name}: opened ${path}")
+                c_changed = true
+                if st.agents.follow {
+                    let shown = fiveed.app.agent_panel.show_touched(mut st, path)
+                    let _ = shown
+                }
+            }
+            .None => {
+                fiveed.app.state.State.note(mut st, "agent ${name}: cannot open ${path}")
+                opened.push(path.clone())
+                c_changed = true
+            }
+        }
+    }
+    if dw.truncated && !c_trunc {
+        c_trunc = true
+        fiveed.app.state.State.note(
+            mut st,
+            "agent: there are too many directories to watch. Files in some of them are not opened.",
+        )
+        c_changed = true
+    }
+    (opened, c_count, c_more, c_trunc, c_changed)
+}
+
+/// Poll the touched-file watchers: ensure one watch per running agent pane's
+/// resolved cwd, open finished text files, and note the caps. `now_ns` is a
+/// monotonic deadline: the scan runs at most once per `TOUCH_INTERVAL_NS`, so
+/// the loop does not busy-spin. Returns whether anything changed.
+pub fn Session.poll_touched(mut s: Session, mut st: fiveed.app.state.State, now_ns: u64) -> bool needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if !st.config.flag("agent_open_touched_files", false) {
+        let any = s.watchers.len_linear() > 0u64
+        if any {
+            Vec.drain_with<WatchSlot>(move s.watchers, |move w: WatchSlot| {
+                let WatchSlot { watch, .. } = move w
+                match move watch {
+                    .Some(dw) => fiveed.agentterm.DirWatch.close(move dw),
+                    .None => (),
+                }
+            })
+            s.watchers = Vec.new_linear<WatchSlot>()
+        }
+        s.touched_next_ns = 0u64
+        return false
+    }
+    if s.touched_next_ns != 0u64 && now_ns < s.touched_next_ns {
+        return false
+    }
+    fiveed.app.agent_panel.ensure_config(mut st)
+    s.touched_next_ns = now_ns + TOUCH_INTERVAL_NS
+    let changed: bool = false
+    let any_running: bool = false
+    let pn = st.agents.panes.len()
+    for i in 0..pn {
+        if st.agents.panes[i].status is .Running {
+            any_running = true
+        }
+    }
+    let out = Vec.new_linear<WatchSlot>()
+    Vec.drain_with<WatchSlot>(move s.watchers, |move w: WatchSlot| {
+        let WatchSlot { name, watch, opened, count, told_more, told_trunc } = move w
+        let running: bool = match find_pane(st, name) {
+            .Some(ix) => st.agents.panes[ix].status is .Running,
+            .None => false,
+        }
+        match move watch {
+            .Some(dw) => {
+                if running {
+                    let (o2, c2, m2, t2, ch) = take_touched(
+                        mut dw, name.clone(), move opened, count, told_more, told_trunc, mut st, changed,
+                    )
+                    changed = ch
+                    out.push_linear(WatchSlot {
+                        name,
+                        watch: Option.Some(dw),
+                        opened: o2,
+                        count: c2,
+                        told_more: m2,
+                        told_trunc: t2,
+                    })
+                } else {
+                    fiveed.agentterm.DirWatch.close(move dw)
+                }
+            }
+            .None => (),
+        }
+    })
+    s.watchers = out
+    // Open watches for running panes that do not have one yet.
+    for i in 0..pn {
+        if !(st.agents.panes[i].status is .Running) {
+            continue
+        }
+        let name: str = st.agents.panes[i].name.clone()
+        let have: bool = false
+        let items = s.watchers.view_linear()
+        for k in 0..items.len() {
+            if items[k].name == name {
+                have = true
+            }
+        }
+        if have {
+            continue
+        }
+        let cwd: str = pane_cwd(s, st, name)
+        let opened: Option<fiveed.agentterm.DirWatch> = try {
+            Option.Some(fiveed.agentterm.DirWatch.open(cwd)?)
+        } catch {
+            std.sys.IoError { .. } => Option.None,
+        }
+        match move opened {
+            .Some(dw) => {
+                s.watchers.push_linear(WatchSlot {
+                    name,
+                    watch: Option.Some(dw),
+                    opened: Vec.new<str>(),
+                    count: 0u64,
+                    told_more: false,
+                    told_trunc: false,
+                })
+            }
+            .None => (),
+        }
+    }
+    if !any_running && s.watchers.len_linear() == 0u64 {
+        s.touched_next_ns = 0u64
+    }
+    changed
+}
+
+/// Next time `poll_touched` should run (absolute monotonic ns), or `0` when no
+/// pane is watched.
+pub fn Session.touched_deadline(s: Session) -> u64 {
+    let items = s.watchers.view_linear()
+    for i in 0..items.len() {
+        if items[i].watch is .Some(_) {
+            return s.touched_next_ns
+        }
+    }
+    0u64
+}
+
+// ---------------------------------------------------------------------------
+// Mouse selection, copy and full-screen wheel
+// ---------------------------------------------------------------------------
+
+priv fn arrow_key(up: bool) -> vt.KeyEvent {
+    vt.KeyEvent {
+        key: if up { vt.Key.Up } else { vt.Key.Down },
+        mods: vt.KeyMods { shift: false, alt: false, ctrl: false, super_key: false },
+        action: vt.KeyAction.Press,
+        text: "".clone(),
+        shifted_key: Option.None,
+        base_layout_key: Option.None,
+    }
+}
+
+/// Send `count` arrow keys to the program (wheel over a full-screen program).
+priv fn send_arrows(mut t: fiveed.agentterm.Terminal, up: bool, count: u64) needs { pty.PtySys, std.os.Libc } {
+    let n: u64 = if count > 12u64 { 12u64 } else { count }
+    for _i in 0..n {
+        let ok: bool = try {
+            fiveed.agentterm.Terminal.input(mut t, arrow_key(up))?
+            true
+        } catch {
+            std.sys.IoError { .. } => false,
+        }
+        if !ok {
+            break
+        }
+    }
+}
+
+/// Handle a mouse event in pane `pane` at pane-local cell `(col, row)` (row may
+/// be negative or past the pane while dragging, to scroll the output). A
+/// program that asked for the mouse gets it unless `Shift` is held; otherwise
+/// left-drag selects, double/triple clicks select word/line, release finishes,
+/// and a click without a drag clears. The wheel scrolls history, or sends arrow
+/// keys to a full-screen program. Returns whether the event was used.
+pub fn Session.mouse_event(
+    mut s: Session,
+    mut st: fiveed.app.state.State,
+    pane: u64,
+    ev: terminal.Event,
+    col: i64,
+    row: i64,
+    now_ns: u64,
+) -> bool needs { pty.PtySys, std.os.Libc } {
+    let kind: u8 = match ev {
+        .Mouse { kind, .. } => kind,
+        _ => return false,
+    }
+    let button: u8 = match ev {
+        .Mouse { button, .. } => button,
+        _ => 0u8,
+    }
+    let mods: u8 = match ev {
+        .Mouse { mods, .. } => mods,
+        _ => 0u8,
+    }
+    let shift: bool = (mods & terminal.MOD_SHIFT) != 0u8
+    let name: str = match st.agents.panes.get_view(pane) {
+        .Some(p) => p.name.clone(),
+        .None => return false,
+    }
+    let handled: bool = false
+    let out = Vec.new_linear<Slot>()
+    Vec.drain_with<Slot>(move s.slots, |move slot: Slot| {
+        let Slot { name: sn, gen, term, fd } = move slot
+        if sn == name {
+            match move term {
+                .Some(t) => {
+                    let mut_t = t
+                    if mut_t.status is .None {
+                        let screen: view vt.Terminal = fiveed.agentterm.Terminal.screen(mut_t)
+                        let rows: u64 = vt.Terminal.rows(screen)
+                        let cols: u64 = vt.Terminal.cols(screen)
+                        let alt: bool = vt.Terminal.is_alt_screen(screen)
+                        // Program mouse request (ignored with Shift).
+                        let wanted: bool = false
+                        if !shift {
+                            let c: i64 = if col < 0i64 { 0i64 } else if col.to_u64() >= cols { cols.saturating_sub(1u64).to_i64() } else { col }
+                            let r: i64 = if row < 0i64 { 0i64 } else if row.to_u64() >= rows { rows.saturating_sub(1u64).to_i64() } else { row }
+                            let mev: Option<vt.MouseEvent> = to_vt_mouse(ev, c.to_u32(), r.to_u32())
+                            match mev {
+                                .Some(m) => {
+                                    wanted = try {
+                                        fiveed.agentterm.Terminal.mouse(mut mut_t, m)?
+                                    } catch {
+                                        std.sys.IoError { .. } => false,
+                                    }
+                                }
+                                .None => (),
+                            }
+                        }
+                        if wanted {
+                            handled = true
+                            match find_pane(st, sn) {
+                                .Some(ix) => capture_selection(mut st.agents.panes[ix], mut_t),
+                                .None => (),
+                            }
+                        } else if kind == terminal.MOUSE_SCROLL_UP || kind == terminal.MOUSE_SCROLL_DOWN {
+                            let up: bool = kind == terminal.MOUSE_SCROLL_UP
+                            if alt {
+                                send_arrows(mut mut_t, up, 3u64)
+                            } else {
+                                fiveed.agentterm.Terminal.scroll(mut mut_t, if up { 3i64 } else { -3i64 })
+                            }
+                            match find_pane(st, sn) {
+                                .Some(ix) => capture_terminal(mut st.agents.panes[ix], mut_t),
+                                .None => (),
+                            }
+                            handled = true
+                        } else if kind == terminal.MOUSE_PRESS && button == 0u8 {
+                            if row >= 0i64 && row.to_u64() < rows {
+                                let c: u64 = if col < 0i64 { 0u64 } else if col.to_u64() >= cols { cols - 1u64 } else { col.to_u64() }
+                                fiveed.agentterm.Terminal.select_start(mut mut_t, row.to_u64(), c, now_ns)
+                                match find_pane(st, sn) {
+                                    .Some(ix) => capture_selection(mut st.agents.panes[ix], mut_t),
+                                    .None => (),
+                                }
+                            }
+                            handled = true
+                        } else if kind == terminal.MOUSE_DRAG {
+                            if fiveed.agentterm.Terminal.selecting(mut_t) {
+                                let mut_r: i64 = row
+                                if mut_r < 0i64 {
+                                    fiveed.agentterm.Terminal.scroll(mut mut_t, 1i64)
+                                    mut_r = 0i64
+                                } else if mut_r.to_u64() >= rows {
+                                    fiveed.agentterm.Terminal.scroll(mut mut_t, -1i64)
+                                    mut_r = rows.saturating_sub(1u64).to_i64()
+                                }
+                                let c: u64 = if col < 0i64 { 0u64 } else if col.to_u64() >= cols { cols - 1u64 } else { col.to_u64() }
+                                fiveed.agentterm.Terminal.select_extend(mut mut_t, mut_r.to_u64(), c)
+                                match find_pane(st, sn) {
+                                    .Some(ix) => {
+                                        capture_screen_and_selection(mut st.agents.panes[ix], mut_t)
+                                    }
+                                    .None => (),
+                                }
+                            }
+                            handled = true
+                        } else if kind == terminal.MOUSE_RELEASE {
+                            if fiveed.agentterm.Terminal.selecting(mut_t) || fiveed.agentterm.Terminal.selection(mut_t) is .Some(_) {
+                                fiveed.agentterm.Terminal.select_finish(mut mut_t)
+                                match find_pane(st, sn) {
+                                    .Some(ix) => capture_selection(mut st.agents.panes[ix], mut_t),
+                                    .None => (),
+                                }
+                            }
+                            handled = true
+                        }
+                    }
+                    let next_fd: Option<i32> = match mut_t.status {
+                        .Some(_) => Option.None,
+                        .None => fiveed.agentterm.Terminal.extra_fd(mut_t),
+                    }
+                    out.push_linear(Slot { name: sn, gen, term: Option.Some(mut_t), fd: next_fd })
+                }
+                .None => out.push_linear(Slot { name: sn, gen, term: Option.None, fd }),
+            }
+        } else {
+            out.push_linear(Slot { name: sn, gen, term, fd })
+        }
+    })
+    s.slots = out
+    handled
+}
+
+/// Copy the screen rows and selection spans of a terminal into `pane`.
+priv fn capture_screen_and_selection(mut pane: fiveed.app.agent_panel.AgentPane, t: fiveed.agentterm.Terminal) {
+    copy_screen(mut pane, fiveed.agentterm.Terminal.screen(t))
+    capture_selection(mut pane, t)
+}
+
+/// The selected text of pane `pane`'s terminal, if any.
+pub fn Session.copy_selection(s: Session, st: fiveed.app.state.State, pane: u64) -> Option<str> {
+    let name: str = match st.agents.panes.get_view(pane) {
+        .Some(p) => p.name.clone(),
+        .None => return Option.None,
+    }
+    let items = s.slots.view_linear()
+    for i in 0..items.len() {
+        if items[i].name == name {
+            match items[i].term {
+                .Some(t) => return fiveed.agentterm.Terminal.selected_text(t),
+                .None => return Option.None,
+            }
+        }
+    }
+    Option.None
 }
