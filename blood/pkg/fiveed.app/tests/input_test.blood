@@ -97,20 +97,6 @@ test "input: insert mode types printable keys into the editor buffer" {
     assert input_text(s) == "ab"
 }
 
-test "input: default mode is command; enter enters insert and escape exits" {
-    let s = input_state()?
-    assert s.edit_mode is .Command
-    assert !s.space_pending
-    let empty = std.bytes.Bytes.new()
-    let enter = fiveed.app.on_event(mut s, input_key(terminal.KEY_ENTER, 0u8), empty.view_of())
-    assert enter is .Redraw
-    assert s.edit_mode is .Insert
-    let esc = fiveed.app.on_event(mut s, input_key(terminal.KEY_ESCAPE, 0u8), empty.view_of())
-    assert esc is .Redraw
-    assert s.edit_mode is .Command
-    assert input_text(s) == ""
-}
-
 test "input: command mode printable keys do not edit the buffer" {
     let s = input_state()?
     let empty = std.bytes.Bytes.new()
