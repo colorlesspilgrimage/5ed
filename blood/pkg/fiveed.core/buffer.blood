@@ -743,24 +743,20 @@ pub fn Buffer.byte(b: Buffer, pos: u64) -> Option<u8> {
 
 /// Validate the multi-byte UTF-8 sequence of `width` bytes at `pos`.
 priv fn Buffer.valid_utf8_seq(b: Buffer, pos: u64, width: u64) -> bool {
-    let first = match b.byte(pos) {
-        .Some(x) => x,
-        .None => return false,
+    let .Some(first) = b.byte(pos) else {
+        return false
     }
     if width == 2 {
-        let b1 = match b.byte(pos + 1) {
-            .Some(x) => x,
-            .None => return false,
+        let .Some(b1) = b.byte(pos + 1) else {
+            return false
         }
         b1 >= 0x80 && b1 <= 0xbf
     } else if width == 3 {
-        let b1 = match b.byte(pos + 1) {
-            .Some(x) => x,
-            .None => return false,
+        let .Some(b1) = b.byte(pos + 1) else {
+            return false
         }
-        let b2 = match b.byte(pos + 2) {
-            .Some(x) => x,
-            .None => return false,
+        let .Some(b2) = b.byte(pos + 2) else {
+            return false
         }
         if b2 < 0x80 || b2 > 0xbf {
             false
@@ -772,17 +768,14 @@ priv fn Buffer.valid_utf8_seq(b: Buffer, pos: u64, width: u64) -> bool {
             b1 >= 0x80 && b1 <= 0xbf
         }
     } else {
-        let b1 = match b.byte(pos + 1) {
-            .Some(x) => x,
-            .None => return false,
+        let .Some(b1) = b.byte(pos + 1) else {
+            return false
         }
-        let b2 = match b.byte(pos + 2) {
-            .Some(x) => x,
-            .None => return false,
+        let .Some(b2) = b.byte(pos + 2) else {
+            return false
         }
-        let b3 = match b.byte(pos + 3) {
-            .Some(x) => x,
-            .None => return false,
+        let .Some(b3) = b.byte(pos + 3) else {
+            return false
         }
         if b2 < 0x80 || b2 > 0xbf || b3 < 0x80 || b3 > 0xbf {
             false
@@ -799,9 +792,8 @@ priv fn Buffer.valid_utf8_seq(b: Buffer, pos: u64, width: u64) -> bool {
 /// Next editing position: one UTF-8 sequence, one invalid byte, or a CRLF pair.
 pub fn Buffer.next(b: Buffer, pos: u64) -> u64 {
     let len = b.len()
-    let first = match b.byte(pos) {
-        .Some(x) => x,
-        .None => return len,
+    let .Some(first) = b.byte(pos) else {
+        return len
     }
     if first == 13 {
         if b.byte(pos + 1) is .Some(nl) {
