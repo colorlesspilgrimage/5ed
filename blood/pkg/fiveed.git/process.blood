@@ -370,6 +370,120 @@ pub fn Runner.run_with(
     }
 }
 
+/// Run one read command; a non-zero exit becomes `GitError.Failed`.
+pub fn run_read(
+    mut runner: Runner,
+    dir: str,
+    args: [str],
+) -> std.bytes.Bytes needs {
+    std.sys.Env, std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
+} fails { GitError } {
+    let out: Output = Runner.run(mut runner, dir, args, Option.None, false)?
+    if out.status != 0i32 {
+        fail GitError.Failed { message: out.error }
+    }
+    out.bytes
+}
+
+/// `run_read` as lossy UTF-8 text.
+pub fn run_read_text(
+    mut runner: Runner,
+    dir: str,
+    args: [str],
+) -> str needs {
+    std.sys.Env, std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
+} fails { GitError } {
+    let bytes: std.bytes.Bytes = run_read(mut runner, dir, args)?
+    bytes.into_str_lossy()
+}
+
+/// Like `run_read`, but a failure of any kind gives `Option.None`: used for
+/// the optional extras (worktrees, submodule status) that must not fail a
+/// refresh.
+pub fn read_optional(
+    mut runner: Runner,
+    dir: str,
+    args: [str],
+) -> Option<std.bytes.Bytes> needs {
+    std.sys.Env, std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
+} {
+    let res: Result<Output, GitError> = try Runner.run(mut runner, dir, args, Option.None, false)
+    match res {
+        .Ok(out) => if out.status == 0i32 { Option.Some(out.bytes) } else { Option.None },
+        .Err(_) => Option.None,
+    }
+}
+
+/// Run one write command and summarize its first output line for the log.
+pub fn run_write(
+    mut runner: Runner,
+    dir: str,
+    args: [str],
+    input: Option<std.bytes.Bytes>,
+) -> str needs {
+    std.sys.Env, std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
+} fails { GitError } {
+    let out: Output = match input {
+        .Some(bytes) => Runner.run(mut runner, dir, args, Option.Some(bytes.view_of()), true)?,
+        .None => Runner.run(mut runner, dir, args, Option.None, true)?,
+    }
+    if out.status != 0i32 {
+        let message: str = if out.error.len() > 0u64 {
+            out.error.clone()
+        } else {
+            out.bytes.into_str_lossy()
+        }
+        fail GitError.Failed { message }
+    }
+    let out_text: str = out.bytes.into_str_lossy()
+    let line: str = first_line(out_text, out.error)
+    "git ${args[0]}  ${line}"
+}
+
+/// `run_write` with extra environment variables.
+pub fn run_write_env(
+    mut runner: Runner,
+    dir: str,
+    args: [str],
+    input: Option<std.bytes.Bytes>,
+    env: [(str, str)],
+) -> str needs {
+    std.sys.Env, std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
+} fails { GitError } {
+    let out: Output = match input {
+        .Some(bytes) => Runner.run_with(
+            mut runner, dir, args, Option.Some(bytes.view_of()), true, env,
+        )?,
+        .None => Runner.run_with(mut runner, dir, args, Option.None, true, env)?,
+    }
+    if out.status != 0i32 {
+        let message: str = if out.error.len() > 0u64 {
+            out.error.clone()
+        } else {
+            out.bytes.into_str_lossy()
+        }
+        fail GitError.Failed { message }
+    }
+    let out_text: str = out.bytes.into_str_lossy()
+    let line: str = first_line(out_text, out.error)
+    "git ${args[0]}  ${line}"
+}
+
+/// The first non-blank line of `out`, else of `err`, else empty.
+pub fn first_line(out: str, err: str) -> str {
+    for line in std.text.lines(out) {
+        if std.text.trim(line).len() > 0u64 {
+            return line.clone()
+        }
+    }
+    for line in std.text.lines(err) {
+        if std.text.trim(line).len() > 0u64 {
+            return line.clone()
+        }
+    }
+    ""
+}
+
 /// Network writes, which may hang on a remote and are safe to stop.
 priv fn cancellable(name: str) -> bool {
     name == "fetch" || name == "pull" || name == "push"

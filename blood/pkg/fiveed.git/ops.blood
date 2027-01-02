@@ -74,55 +74,6 @@ pub fn ignore_line(path: str) -> str {
     out.into_str_lossy()
 }
 
-/// Run one read command; a non-zero exit becomes `GitError.Failed`.
-priv fn run_read(
-    mut runner: fiveed.git.process.Runner,
-    root: str,
-    args: [str],
-) -> std.bytes.Bytes needs {
-    std.sys.Env, std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
-} fails { fiveed.git.process.GitError } {
-    let out: fiveed.git.process.Output = fiveed.git.process.Runner.run(
-        mut runner, root, args, Option.None, false,
-    )?
-    if out.status != 0i32 {
-        fail fiveed.git.process.GitError.Failed { message: out.error }
-    }
-    out.bytes
-}
-
-/// Run one write command and summarize its first output line for the log.
-priv fn run_write(
-    mut runner: fiveed.git.process.Runner,
-    root: str,
-    args: [str],
-) -> str needs {
-    std.sys.Env, std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
-} fails { fiveed.git.process.GitError } {
-    let out: fiveed.git.process.Output = fiveed.git.process.Runner.run(
-        mut runner, root, args, Option.None, true,
-    )?
-    if out.status != 0i32 {
-        let message: str = if out.error.is_empty() { out.bytes.into_str_lossy() } else { out.error }
-        fail fiveed.git.process.GitError.Failed { message }
-    }
-    let stdout_text: str = out.bytes.into_str_lossy()
-    let line: str = first_line(stdout_text)
-    let summary: str = if line.is_empty() { first_line(out.error) } else { line }
-    "git ${args[0]}  ${summary}"
-}
-
-/// The first line that is not blank, as git prints it.
-priv fn first_line(text: str) -> str {
-    let lines: Vec<str> = text.split("\n")
-    for line in lines {
-        if !line.trim().is_empty() {
-            return line.clone()
-        }
-    }
-    ""
-}
-
 /// Whether `path` (relative to `root`, or absolute) stands in the Git directory.
 priv fn marker_exists(root: str, path: str) -> bool needs { std.sys.Fs } {
     let full: str = if path.starts_with("/") { path.clone() } else { "${root}/${path}" }
@@ -139,7 +90,7 @@ priv fn pkg_superproject(repo: git.Repo) -> Option<Option<str>> needs { std.sys.
     if repo.git_dir != repo.common_dir {
         return Option.None
     }
-    let gd: str = trim_trailing_slash(repo.git_dir.clone())
+    let gd: str = fiveed.git.model.trim_trailing_slash(repo.git_dir.clone())
     let needle: str = "/modules/"
     let at: Option<u64> = Option.None
     let pos: u64 = 0u64
@@ -210,14 +161,6 @@ priv fn last_slash(path: str) -> Option<u64> {
     Option.None
 }
 
-priv fn trim_trailing_slash(path: str) -> str {
-    let end: u64 = path.len()
-    while end > 1u64 && path.byte(end - 1u64) == 47u8 {
-        end = end - 1u64
-    }
-    path[0u64..end].clone()
-}
-
 /// `pkg/git` path for `detect_with_super`: operation markers in the Git
 /// directory plus the superproject working tree. `None` falls back to the
 /// porcelain `rev-parse` call (bare repo, linked worktree, unusual layout).
@@ -270,7 +213,7 @@ pub fn detect_with_super(
         k = k + 1u64
     }
     args.push("--show-superproject-working-tree")
-    let out: std.bytes.Bytes = run_read(mut runner, root, args.view_of())?
+    let out: std.bytes.Bytes = fiveed.git.process.run_read(mut runner, root, args.view_of())?
     let text: str = out.into_str_lossy()
     let lines: Vec<str> = text.split("\n")
     let found: Option<Op> = Option.None
@@ -374,7 +317,7 @@ priv fn run_flag(
             let args: Vec<str> = Vec.new()
             args.push(op.name())
             args.push(flag.clone())
-            run_write(mut runner, root, args.view_of())?
+            fiveed.git.process.run_write(mut runner, root, args.view_of(), Option.None)?
         }
     }
 }
@@ -397,7 +340,7 @@ priv fn discard(
         args.push("-q")
         args.push("--")
         args.push(c.path.clone())
-        return run_write(mut runner, root, args.view_of())?
+        return fiveed.git.process.run_write(mut runner, root, args.view_of(), Option.None)?
     }
     if state.unborn {
         let args: Vec<str> = Vec.new()
@@ -406,7 +349,7 @@ priv fn discard(
         args.push("-q")
         args.push("--")
         args.push(c.path.clone())
-        return run_write(mut runner, root, args.view_of())?
+        return fiveed.git.process.run_write(mut runner, root, args.view_of(), Option.None)?
     }
     if c.conflicted() {
         let args: Vec<str> = Vec.new()
@@ -414,7 +357,7 @@ priv fn discard(
         args.push("HEAD")
         args.push("--")
         args.push(c.path.clone())
-        return run_write(mut runner, root, args.view_of())?
+        return fiveed.git.process.run_write(mut runner, root, args.view_of(), Option.None)?
     }
     let index: fiveed.git.model.Stage = c.status.index()
     let added_like: bool = match index {
@@ -432,7 +375,7 @@ priv fn discard(
         args.push("-q")
         args.push("--")
         args.push(c.path.clone())
-        let log: str = run_write(mut runner, root, args.view_of())?
+        let log: str = fiveed.git.process.run_write(mut runner, root, args.view_of(), Option.None)?
         match c.original {
             .Some(original) => return restore(mut runner, root, original.clone())?,
             .None => return log,
@@ -457,7 +400,7 @@ priv fn restore(
     args.push("--worktree")
     args.push("--")
     args.push(path.clone())
-    run_write(mut runner, root, args.view_of())?
+    fiveed.git.process.run_write(mut runner, root, args.view_of(), Option.None)?
 }
 
 /// Port of `git_op_ignore`: append to `<root>/.gitignore`, never through a

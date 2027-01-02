@@ -138,7 +138,7 @@ pub fn Task.poll<T: ?Discard + std.Portable + TaskFinish>(
                         return Option.Some(Result.Err(fiveed.git.process.GitError.Failed { message }))
                     }
                     let out_text: str = out.bytes.into_str_lossy()
-                    let line: str = first_nonempty_line(out_text, out.error)
+                    let line: str = fiveed.git.process.first_line(out_text, out.error)
                     match TaskFinish.from_task_output<T>("git ${name}  ${line}") {
                         .Some(value) => return Option.Some(Result.Ok(value)),
                         .None => return Option.Some(Result.Err(fiveed.git.process.GitError.TaskStopped)),
@@ -394,47 +394,6 @@ pub fn Snapshot.execute(
     task
 }
 
-// ---------------------------------------------------------------------------
-// Text, labels and validation
-// ---------------------------------------------------------------------------
-
-priv fn escape_label(s: str) -> str {
-    let escaped: str = std.text.replace(s, "\n", "\\n")
-    let escaped: str = std.text.replace(escaped, "\t", "\\t")
-    let cleaned: str = fiveed.git.model.clean(escaped)
-    truncate_text(cleaned, 4096u64)
-}
-
-priv fn truncate_text(s: str, max: u64) -> str {
-    if s.len() <= max {
-        return s.clone()
-    }
-    let end: u64 = max
-    while end > 0u64 && !std.text.is_char_boundary(s, end) {
-        end = end - 1u64
-    }
-    let head: str = s[0u64..end].clone()
-    "${head}…"
-}
-
-priv fn clean_ref_text(reference: str) -> str fails { fiveed.git.process.GitError } {
-    if reference.len() == 0u64 {
-        fail fiveed.git.process.GitError.InvalidReference
-    }
-    if reference.byte(0u64) == 45u8 {
-        fail fiveed.git.process.GitError.InvalidReference
-    }
-    let n: u64 = reference.len()
-    let i: u64 = 0u64
-    while i < n {
-        if reference.byte(i) == 0u8 {
-            fail fiveed.git.process.GitError.InvalidReference
-        }
-        i = i + 1u64
-    }
-    reference.clone()
-}
-
 priv fn hash_name(h: str) -> str fails { fiveed.git.process.GitError } {
     let n: u64 = h.len()
     if n < 4u64 || n > 64u64 {
@@ -458,122 +417,11 @@ priv fn join_path(base: str, child: str) -> str {
     std.path.join(base, child)
 }
 
-priv fn trim_trailing_slashes(s: str) -> str {
-    let end: u64 = s.len()
-    while end > 0u64 && s.byte(end - 1u64) == 47u8 {
-        end = end - 1u64
-    }
-    if end == s.len() {
-        s.clone()
-    } else {
-        s[0u64..end].clone()
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Runner helpers
-// ---------------------------------------------------------------------------
-
-priv fn run_read(
-    mut runner: fiveed.git.process.Runner,
-    dir: str,
-    args: [str],
-) -> std.bytes.Bytes needs {
-    std.sys.Env, std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
-} fails { fiveed.git.process.GitError } {
-    let out = fiveed.git.process.Runner.run(mut runner, dir, args, Option.None, false)?
-    if out.status != 0i32 {
-        fail fiveed.git.process.GitError.Failed { message: out.error.clone() }
-    }
-    out.bytes
-}
-
-priv fn run_read_text(
-    mut runner: fiveed.git.process.Runner,
-    dir: str,
-    args: [str],
-) -> str needs {
-    std.sys.Env,
-    std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
-} fails { fiveed.git.process.GitError } {
-    let bytes = run_read(mut runner, dir, args)?
-    bytes.into_str_lossy()
-}
-
-priv fn run_write(
-    mut runner: fiveed.git.process.Runner,
-    dir: str,
-    args: [str],
-    input: Option<std.bytes.Bytes>,
-) -> str needs {
-    std.sys.Env, std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
-} fails { fiveed.git.process.GitError } {
-    let out = match input {
-        .Some(bytes) => fiveed.git.process.Runner.run(
-            mut runner, dir, args, Option.Some(bytes.view_of()), true,
-        )?,
-        .None => fiveed.git.process.Runner.run(mut runner, dir, args, Option.None, true)?,
-    }
-    if out.status != 0i32 {
-        let message: str = if out.error.len() > 0u64 {
-            out.error.clone()
-        } else {
-            out.bytes.into_str_lossy()
-        }
-        fail fiveed.git.process.GitError.Failed { message }
-    }
-    let out_text: str = out.bytes.into_str_lossy()
-    let line: str = first_nonempty_line(out_text, out.error)
-    "git ${args[0]}  ${line}"
-}
-
-priv fn run_write_env(
-    mut runner: fiveed.git.process.Runner,
-    dir: str,
-    args: [str],
-    input: Option<std.bytes.Bytes>,
-    env: [(str, str)],
-) -> str needs {
-    std.sys.Env, std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
-} fails { fiveed.git.process.GitError } {
-    let out = match input {
-        .Some(bytes) => fiveed.git.process.Runner.run_with(
-            mut runner, dir, args, Option.Some(bytes.view_of()), true, env,
-        )?,
-        .None => fiveed.git.process.Runner.run_with(mut runner, dir, args, Option.None, true, env)?,
-    }
-    if out.status != 0i32 {
-        let message: str = if out.error.len() > 0u64 {
-            out.error.clone()
-        } else {
-            out.bytes.into_str_lossy()
-        }
-        fail fiveed.git.process.GitError.Failed { message }
-    }
-    let out_text: str = out.bytes.into_str_lossy()
-    let line: str = first_nonempty_line(out_text, out.error)
-    "git ${args[0]}  ${line}"
-}
-
-priv fn first_nonempty_line(stdout: str, stderr: str) -> str {
-    for line in std.text.lines(stdout) {
-        if std.text.trim(line).len() > 0u64 {
-            return line.clone()
-        }
-    }
-    for line in std.text.lines(stderr) {
-        if std.text.trim(line).len() > 0u64 {
-            return line.clone()
-        }
-    }
-    ""
-}
-
 priv fn discover(mut runner: fiveed.git.process.Runner, dir: str) -> str needs {
     std.sys.Env,
     std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
-    let root: str = run_read_text(mut runner, dir, ["rev-parse", "--show-toplevel"])?
+    let root: str = fiveed.git.process.run_read_text(mut runner, dir, ["rev-parse", "--show-toplevel"])?
     if root.len() > 0u64 && root.byte(root.len() - 1u64) == 10u8 {
         root = root[0u64..root.len() - 1u64].clone()
     }
@@ -637,7 +485,7 @@ priv fn pkg_status(root: str) -> Option<(str, bool, Vec<fiveed.git.model.Row>)> 
             return Option.None
         }
         let status = fiveed.git.model.Status.from_porcelain(xy.byte(0u64), xy.byte(1u64))
-        let label: str = escape_label("${xy} ${entry.path}")
+        let label: str = fiveed.git.model.display_label("${xy} ${entry.path}")
         rows.push(fiveed.git.model.Row {
             label,
             item: fiveed.git.model.Item.File {
@@ -704,7 +552,7 @@ priv fn parse_porcelain_status(raw: str) -> (str, Vec<fiveed.git.model.Row>) fai
             .None => line.clone(),
         }
         rows.push(fiveed.git.model.Row {
-            label: escape_label(raw_label),
+            label: fiveed.git.model.display_label(raw_label),
             item: fiveed.git.model.Item.File {
                 change: fiveed.git.model.Change { status, path, original },
             },
@@ -728,7 +576,7 @@ priv fn read_status(
     match pkg_status(repo.root) {
         .Some(found) => found,
         .None => {
-            let raw: str = run_read_text(
+            let raw: str = fiveed.git.process.run_read_text(
                 mut runner,
                 repo.root,
                 ["status", "--porcelain=v1", "--branch", "-z", "--untracked-files=all"],
@@ -786,7 +634,7 @@ pub fn read_log_traced(
     args.push("--format=%x1f%H%x1f%h%x1f%D%x1f%P%x1f%s")
     args.push("HEAD")
     args.push("--")
-    let raw: str = run_read_text(mut runner, repo.root, args)?
+    let raw: str = fiveed.git.process.run_read_text(mut runner, repo.root, args)?
     let info: fiveed.git.history.Info = fiveed.git.history.Info.new()
     for line in std.text.lines(raw) {
         let sep: Option<u64> = std.text.find_sub_in(line, 0u64, line.len(), "\x1f")
@@ -810,7 +658,7 @@ pub fn read_log_traced(
         }
         let decorated: str = if refs.len() == 0u64 { "" } else { "(${refs}) " }
         lists.push(fiveed.git.model.ListKind.Commits, fiveed.git.model.Row {
-            label: escape_label("${lanes}${short} ${decorated}${subject}"),
+            label: fiveed.git.model.display_label("${lanes}${short} ${decorated}${subject}"),
             item: fiveed.git.model.Item.Commit { id: full.clone() },
             current: false,
         })
@@ -818,8 +666,8 @@ pub fn read_log_traced(
             hash: full,
             short,
             parents: std.text.split_whitespace(parents).len(),
-            refs: truncate_text(fiveed.git.model.clean(refs), 4096u64),
-            subject: truncate_text(fiveed.git.model.clean(subject), 4096u64),
+            refs: fiveed.git.model.truncate(fiveed.git.model.clean(refs), 4096u64),
+            subject: fiveed.git.model.truncate(fiveed.git.model.clean(subject), 4096u64),
         })
     }
     (info, false)
@@ -837,7 +685,7 @@ priv fn repo_refresh(
     let (head, unborn, file_rows) = read_status(repo, mut runner)?
     let lists: fiveed.git.model.Lists = fiveed.git.model.Lists.new()
     lists.push(fiveed.git.model.ListKind.Status, fiveed.git.model.Row {
-        label: escape_label(head),
+        label: fiveed.git.model.display_label(head),
         item: fiveed.git.model.Item.Head,
         current: false,
     })
@@ -847,7 +695,7 @@ priv fn repo_refresh(
     } else {
         read_log(repo, mut runner, count, graph, mut lists)?
     }
-    let stash_out: str = run_read_text(
+    let stash_out: str = fiveed.git.process.run_read_text(
         mut runner, repo.root, ["stash", "list", "--format=%gd%x00%H%x00%gs"],
     )?
     let stash_ids: Vec<(str, str)> = Vec.new()
@@ -859,7 +707,7 @@ priv fn repo_refresh(
             let stash_label: str = fields[2].clone()
             stash_ids.push((key.clone(), hash))
             lists.push(fiveed.git.model.ListKind.Stash, fiveed.git.model.Row {
-                label: escape_label("${key} ${stash_label}"),
+                label: fiveed.git.model.display_label("${key} ${stash_label}"),
                 item: fiveed.git.model.Item.Stash { id: key },
                 current: false,
             })
@@ -936,7 +784,7 @@ priv fn refs_worktrees(raw: str, root: str) -> Vec<fiveed.git.model.Row> {
                 let star: str = if current { "*" } else { " " }
                 let suffix: str = if mark.len() > 0u64 { "  ${mark}" } else { "" }
                 rows.push(fiveed.git.model.Row {
-                    label: escape_label("${star} ${path}  ${head}  ${hash}${suffix}"),
+                    label: fiveed.git.model.display_label("${star} ${path}  ${head}  ${hash}${suffix}"),
                     item: fiveed.git.model.Item.Worktree { path: path.clone() },
                     current,
                 })
@@ -970,7 +818,7 @@ priv fn refs_worktrees(raw: str, root: str) -> Vec<fiveed.git.model.Row> {
         let star: str = if current { "*" } else { " " }
         let suffix: str = if mark.len() > 0u64 { "  ${mark}" } else { "" }
         rows.push(fiveed.git.model.Row {
-            label: escape_label("${star} ${path}  ${head}  ${hash}${suffix}"),
+            label: fiveed.git.model.display_label("${star} ${path}  ${head}  ${hash}${suffix}"),
             item: fiveed.git.model.Item.Worktree { path: path.clone() },
             current,
         })
@@ -1017,7 +865,7 @@ priv fn refs_submodule(line: str) -> Option<fiveed.git.model.Row> {
         ""
     }
     Option.Some(fiveed.git.model.Row {
-        label: escape_label("${path} ${hash} ${described}${mark}"),
+        label: fiveed.git.model.display_label("${path} ${hash} ${described}${mark}"),
         item: fiveed.git.model.Item.Submodule { path: path.clone() },
         current: false,
     })
@@ -1033,13 +881,13 @@ priv fn read_refs_porcelain(
     std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
     let info: fiveed.git.refs.Info = fiveed.git.refs.Info.new()
-    let remotes_raw: str = run_read_text(mut runner, repo.root, ["remote"])?
+    let remotes_raw: str = fiveed.git.process.run_read_text(mut runner, repo.root, ["remote"])?
     for line in std.text.lines(remotes_raw) {
         if line.len() > 0u64 {
             info.remotes.push(line.clone())
         }
     }
-    let refs_raw: str = run_read_text(
+    let refs_raw: str = fiveed.git.process.run_read_text(
         mut runner,
         repo.root,
         [
@@ -1091,7 +939,7 @@ priv fn read_refs_porcelain(
             }
             s = "${s}  ${text_field(f.clone(), 6u64)}  ${text_field(f.clone(), 7u64)}"
             branch_rows.push((head, full.clone(), fiveed.git.model.Row {
-                label: escape_label(s),
+                label: fiveed.git.model.display_label(s),
                 item: fiveed.git.model.Item.Branch { name: name.clone() },
                 current: head,
             }))
@@ -1101,14 +949,14 @@ priv fn read_refs_porcelain(
             }
             let s: str = "${name}  ${text_field(f.clone(), 6u64)}  ${text_field(f.clone(), 9u64)}  ${text_field(f.clone(), 7u64)}"
             remote_rows.push((parse_unix(text_field(f.clone(), 11u64)), full.clone(), fiveed.git.model.Row {
-                label: escape_label(s),
+                label: fiveed.git.model.display_label(s),
                 item: fiveed.git.model.Item.Remote { name: name.clone() },
                 current: false,
             }))
         } else if std.text.starts_with(full, "refs/tags/") {
             let s: str = "${name}  ${text_field(f.clone(), 6u64)}  ${text_field(f.clone(), 10u64)}  ${text_field(f.clone(), 7u64)}"
             tag_rows.push((parse_unix(text_field(f.clone(), 12u64)), full.clone(), fiveed.git.model.Row {
-                label: escape_label(s),
+                label: fiveed.git.model.display_label(s),
                 item: fiveed.git.model.Item.Tag { name: name.clone() },
                 current: false,
             }))
@@ -1189,7 +1037,7 @@ priv fn read_refs(
                     let first = existing[0u64].clone()
                     let copy: Vec<fiveed.git.model.Row> = Vec.new()
                     copy.push(fiveed.git.model.Row {
-                        label: escape_label(summary),
+                        label: fiveed.git.model.display_label(summary),
                         item: first.item.clone(),
                         current: first.current,
                     })
@@ -1206,7 +1054,7 @@ priv fn read_refs(
     }
 
     let list_opt: Option<str> = try {
-        Option.Some(run_read_text(mut runner, repo.root, ["worktree", "list", "--porcelain", "-z"])?)
+        Option.Some(fiveed.git.process.run_read_text(mut runner, repo.root, ["worktree", "list", "--porcelain", "-z"])?)
     } catch {
         _ => Option.None,
     }
@@ -1224,7 +1072,7 @@ priv fn read_refs(
     }
     if has_modules {
         let status_opt: Option<str> = try {
-            Option.Some(run_read_text(mut runner, repo.root, ["submodule", "status"])?)
+            Option.Some(fiveed.git.process.run_read_text(mut runner, repo.root, ["submodule", "status"])?)
         } catch {
             _ => Option.None,
         }
@@ -1265,7 +1113,7 @@ priv fn read_history(
 } fails { fiveed.git.process.GitError } {
     if !state.unborn {
         let subject_opt: Option<str> = try {
-            let raw: str = run_read_text(
+            let raw: str = fiveed.git.process.run_read_text(
                 mut runner,
                 repo.root,
                 ["reflog", "--no-show-signature", "-n", "1", "--format=%gs"],
@@ -1294,7 +1142,7 @@ priv fn read_ops(
         .Some(op) => {
             let skip: str = if op.skips() { ", skip" } else { "" }
             state.lists.push(fiveed.git.model.ListKind.Status, fiveed.git.model.Row {
-                label: escape_label("IN PROGRESS: ${op.name()}   m  continue, abort${skip}"),
+                label: fiveed.git.model.display_label("IN PROGRESS: ${op.name()}   m  continue, abort${skip}"),
                 item: fiveed.git.model.Item.Operation { op },
                 current: false,
             })
@@ -1326,7 +1174,7 @@ priv fn repo_preview(
         },
         .Head | .Operation { .. } => (),
         .Branch { name } => {
-            let target: str = clean_ref_text(name)?
+            let target: str = fiveed.git.model.check_ref(name)?
             match fiveed.git.history.pkg_oneline(repo.root.clone(), target.clone()) {
                 .Some(work) => return fiveed.git.model.Preview { work, staged: std.bytes.Bytes.new() },
                 .None => (),
@@ -1337,7 +1185,7 @@ priv fn repo_preview(
             }
             args.push(target)
             args.push("--")
-            let work = run_read(mut runner, repo.root, args)?
+            let work = fiveed.git.process.run_read(mut runner, repo.root, args)?
             return fiveed.git.model.Preview { work, staged: std.bytes.Bytes.new() }
         },
         .Commit { id } => {
@@ -1345,9 +1193,9 @@ priv fn repo_preview(
             for flag in SHOW_FLAGS {
                 args.push(flag.clone())
             }
-            args.push(clean_ref_text(id)?)
+            args.push(fiveed.git.model.check_ref(id)?)
             args.push("--")
-            let work = run_read(mut runner, repo.root, args)?
+            let work = fiveed.git.process.run_read(mut runner, repo.root, args)?
             return fiveed.git.model.Preview { work, staged: std.bytes.Bytes.new() }
         },
         .Stash { id } => {
@@ -1356,12 +1204,12 @@ priv fn repo_preview(
             args.push(SHOW_FLAGS[1].clone())
             args.push(SHOW_FLAGS[2].clone())
             args.push("-p")
-            args.push(clean_ref_text(id)?)
-            let work = run_read(mut runner, repo.root, args)?
+            args.push(fiveed.git.model.check_ref(id)?)
+            let work = fiveed.git.process.run_read(mut runner, repo.root, args)?
             return fiveed.git.model.Preview { work, staged: std.bytes.Bytes.new() }
         },
     }
-    let work = run_read(mut runner, repo.root, ["status", "--short", "--branch"])?
+    let work = fiveed.git.process.run_read(mut runner, repo.root, ["status", "--short", "--branch"])?
     fiveed.git.model.Preview { work, staged: std.bytes.Bytes.new() }
 }
 
@@ -1674,7 +1522,7 @@ priv fn diff_change(
     }
     args.push("--")
     args.push(change.path.clone())
-    run_read(mut runner, repo.root, args)?
+    fiveed.git.process.run_read(mut runner, repo.root, args)?
 }
 
 priv fn refs_preview(
@@ -1689,7 +1537,7 @@ priv fn refs_preview(
         .Remote { name } | .Tag { name } => {
             let tag: bool = item is .Tag { .. }
             let prefix: str = if tag { "refs/tags/" } else { "refs/remotes/" }
-            let target: str = "${prefix}${clean_ref_text(name)?}"
+            let target: str = "${prefix}${fiveed.git.model.check_ref(name)?}"
             match fiveed.git.history.pkg_oneline(repo.root.clone(), target.clone()) {
                 .Some(work) => return fiveed.git.model.Preview { work, staged: std.bytes.Bytes.new() },
                 .None => (),
@@ -1701,12 +1549,12 @@ priv fn refs_preview(
             args.push("--end-of-options")
             args.push(target)
             args.push("--")
-            let work = run_read(mut runner, repo.root, args)?
+            let work = fiveed.git.process.run_read(mut runner, repo.root, args)?
             fiveed.git.model.Preview { work, staged: std.bytes.Bytes.new() }
         },
         .Worktree { path } => {
-            let work: std.bytes.Bytes = status_at(
-                repo, mut runner, path, "Worktree ${path}",
+            let work: std.bytes.Bytes = fiveed.git.refs.status_at(
+                mut runner, path, "Worktree ${path}",
             )
             fiveed.git.model.Preview { work, staged: std.bytes.Bytes.new() }
         },
@@ -1723,7 +1571,7 @@ priv fn refs_preview(
                 b.push_str(text)
                 b
             } else {
-                status_at(repo, mut runner, dir, "Submodule ${path}")
+                fiveed.git.refs.status_at(mut runner, dir, "Submodule ${path}")
             }
             fiveed.git.model.Preview { work, staged: std.bytes.Bytes.new() }
         },
@@ -1731,43 +1579,6 @@ priv fn refs_preview(
             work: std.bytes.Bytes.new(),
             staged: std.bytes.Bytes.new(),
         },
-    }
-}
-
-priv fn status_at(
-    repo: Repository,
-    mut runner: fiveed.git.process.Runner,
-    dir: str,
-    heading: str,
-) -> std.bytes.Bytes needs {
-    std.sys.Env, std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
-} {
-    let out: std.bytes.Bytes = std.bytes.Bytes.new()
-    out.push_str("${heading}\n\n")
-    let result: Result<std.bytes.Bytes, fiveed.git.process.GitError> = try {
-        let r = fiveed.git.process.Runner.run(
-            mut runner, dir, ["status", "--short", "--branch"], Option.None, false,
-        )?
-        if r.status == 0i32 {
-            Result.Ok(r.bytes)
-        } else {
-            let b = std.bytes.Bytes.new()
-            b.push_str("git: ${r.error}\n")
-            Result.Ok(b)
-        }
-    } catch {
-        error => {
-            let b = std.bytes.Bytes.new()
-            b.push_str("git: ${error}\n")
-            Result.Ok(b)
-        },
-    }
-    match result {
-        .Ok(bytes) => {
-            out.push_bytes(bytes.view_of())
-            out
-        },
-        .Err(_) => out,
     }
 }
 
@@ -1813,7 +1624,7 @@ priv fn repo_execute(
                 }
             }
             args.push(change.path.clone())
-            run_write(mut runner, repo.root, args, Option.None)?
+            fiveed.git.process.run_write(mut runner, repo.root, args, Option.None)?
         },
         .All => {
             let rows: [fiveed.git.model.Row] = state.lists.get(fiveed.git.model.ListKind.Files)
@@ -1840,7 +1651,7 @@ priv fn repo_execute(
             } else {
                 ["add", "-A", "--", "."]
             }
-            run_write(mut runner, repo.root, args, Option.None)?
+            fiveed.git.process.run_write(mut runner, repo.root, args, Option.None)?
         },
         .Commit { message } => {
             if std.text.trim(message).len() == 0u64 {
@@ -1848,20 +1659,20 @@ priv fn repo_execute(
             }
             let input: std.bytes.Bytes = std.bytes.Bytes.new()
             input.push_str(message)
-            run_write(mut runner, repo.root, ["commit", "-F", "-"], Option.Some(input))?
+            fiveed.git.process.run_write(mut runner, repo.root, ["commit", "-F", "-"], Option.Some(input))?
         },
-        .Amend => run_write(mut runner, repo.root, ["commit", "--amend", "--no-edit"], Option.None)?,
-        .Stash { message } => run_write(
+        .Amend => fiveed.git.process.run_write(mut runner, repo.root, ["commit", "--amend", "--no-edit"], Option.None)?,
+        .Stash { message } => fiveed.git.process.run_write(
             mut runner, repo.root, ["stash", "push", "--include-untracked", "-m", message.clone()], Option.None,
         )?,
-        .ApplyStash { key } => run_write(
-            mut runner, repo.root, ["stash", "apply", clean_ref_text(key)?], Option.None,
+        .ApplyStash { key } => fiveed.git.process.run_write(
+            mut runner, repo.root, ["stash", "apply", fiveed.git.model.check_ref(key)?], Option.None,
         )?,
-        .PopStash { key } => run_write(
-            mut runner, repo.root, ["stash", "pop", clean_ref_text(key)?], Option.None,
+        .PopStash { key } => fiveed.git.process.run_write(
+            mut runner, repo.root, ["stash", "pop", fiveed.git.model.check_ref(key)?], Option.None,
         )?,
-        .DropStash { key } => run_write(
-            mut runner, repo.root, ["stash", "drop", clean_ref_text(key)?], Option.None,
+        .DropStash { key } => fiveed.git.process.run_write(
+            mut runner, repo.root, ["stash", "drop", fiveed.git.model.check_ref(key)?], Option.None,
         )?,
         .Patch { patch, staged } => {
             let args: Vec<str> = ["apply", "--cached", "--recount", "--whitespace=nowarn"]
@@ -1869,7 +1680,7 @@ priv fn repo_execute(
                 args.push("--reverse")
             }
             args.push("-")
-            run_write(mut runner, repo.root, args, Option.Some(patch.clone()))?
+            fiveed.git.process.run_write(mut runner, repo.root, args, Option.Some(patch.clone()))?
         },
     }
 }
@@ -1883,8 +1694,8 @@ priv fn check_stash_position(
     std.sys.Env,
     std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
-    let id_raw: str = run_read_text(
-        mut runner, repo.root, ["rev-parse", "--verify", "--end-of-options", clean_ref_text(key)?],
+    let id_raw: str = fiveed.git.process.run_read_text(
+        mut runner, repo.root, ["rev-parse", "--verify", "--end-of-options", fiveed.git.model.check_ref(key)?],
     )?
     let id: str = std.text.trim(id_raw)
     let found: bool = false
@@ -1908,20 +1719,20 @@ priv fn run_ref_action(
     std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
     let args: Vec<str> = match action {
-        .Delete { name } => ["branch", "-d", "--", clean_ref_text(name)?],
-        .Switch { name } => ["switch", "--", clean_ref_text(name)?],
+        .Delete { name } => ["branch", "-d", "--", fiveed.git.model.check_ref(name)?],
+        .Switch { name } => ["switch", "--", fiveed.git.model.check_ref(name)?],
         .CreateBranch { name, base } => [
-            "switch", "-c", clean_ref_text(name)?, clean_ref_text(base)?,
+            "switch", "-c", fiveed.git.model.check_ref(name)?, fiveed.git.model.check_ref(base)?,
         ],
         .Rename { from, to } => [
-            "branch", "-m", "--", clean_ref_text(from)?, clean_ref_text(to)?,
+            "branch", "-m", "--", fiveed.git.model.check_ref(from)?, fiveed.git.model.check_ref(to)?,
         ],
         .Fetch => ["fetch", "--all", "--prune"],
         .Pull => ["pull"],
         .Push => ["push"],
-        .ForceDelete { name } => ["branch", "-D", "--", clean_ref_text(name)?],
+        .ForceDelete { name } => ["branch", "-D", "--", fiveed.git.model.check_ref(name)?],
         .CheckoutRemote { name } => {
-            clean_ref_text(name)?
+            fiveed.git.model.check_ref(name)?
             let split: Option<(str, str)> = state.refs.split_remote(name)
             let pair: (str, str) = match split {
                 .Some(p) => p,
@@ -1940,7 +1751,7 @@ priv fn run_ref_action(
                 }
             }
             if local {
-                ["switch", "--", clean_ref_text(short)?]
+                ["switch", "--", fiveed.git.model.check_ref(short)?]
             } else {
                 ["switch", "--track", "--", name.clone()]
             }
@@ -1953,24 +1764,24 @@ priv fn run_ref_action(
             }
             let remote: str = pair.0
             let branch: str = pair.1
-            let target: str = "refs/heads/${clean_ref_text(branch)?}"
-            ["push", "--delete", "--", clean_ref_text(remote)?, target]
+            let target: str = "refs/heads/${fiveed.git.model.check_ref(branch)?}"
+            ["push", "--delete", "--", fiveed.git.model.check_ref(remote)?, target]
         },
         .CheckoutTag { tag } => {
-            let target: str = "refs/tags/${clean_ref_text(tag)?}"
+            let target: str = "refs/tags/${fiveed.git.model.check_ref(tag)?}"
             ["checkout", "--detach", target, "--"]
         },
-        .DeleteTag { tag } => ["tag", "-d", "--", clean_ref_text(tag)?],
-        .Merge { name } => ["merge", "--no-edit", "--end-of-options", clean_ref_text(name)?],
-        .Rebase { name } => ["rebase", "--end-of-options", clean_ref_text(name)?],
+        .DeleteTag { tag } => ["tag", "-d", "--", fiveed.git.model.check_ref(tag)?],
+        .Merge { name } => ["merge", "--no-edit", "--end-of-options", fiveed.git.model.check_ref(name)?],
+        .Rebase { name } => ["rebase", "--end-of-options", fiveed.git.model.check_ref(name)?],
         .PushNew { remote, branch } => {
-            let source: str = "refs/heads/${clean_ref_text(branch)?}"
-            ["push", "--set-upstream", "--", clean_ref_text(remote)?, source]
+            let source: str = "refs/heads/${fiveed.git.model.check_ref(branch)?}"
+            ["push", "--set-upstream", "--", fiveed.git.model.check_ref(remote)?, source]
         },
         .ForcePush => ["push", "--force-with-lease"],
         .AddWorktree { path } => {
             let trimmed: str = std.text.trim(path)
-            if trimmed.len() == 0u64 || trim_trailing_slashes(trimmed) == ".." {
+            if trimmed.len() == 0u64 || fiveed.git.model.trim_trailing_slash(trimmed) == ".." {
                 fail fiveed.git.process.GitError.Failed { message: "Type the folder of the new worktree" }
             }
             let folder: str = try {
@@ -2017,7 +1828,7 @@ priv fn run_ref_action(
         },
         .UpdateSubmodule { path } => ["submodule", "update", "--init", "--", path.clone()],
     }
-    run_write(mut runner, repo.root, args, Option.None)?
+    fiveed.git.process.run_write(mut runner, repo.root, args, Option.None)?
 }
 
 priv fn run_edit(
@@ -2031,10 +1842,10 @@ priv fn run_edit(
 } fails { fiveed.git.process.GitError } {
     match edit {
         .Rebase { commit, step } => rebase_edit(repo, mut runner, state, commit, step)?,
-        .Checkout { commit } => run_write(
+        .Checkout { commit } => fiveed.git.process.run_write(
             mut runner, repo.root, ["switch", "--detach", "--", hash_name(commit)?], Option.None,
         )?,
-        .FixupStaged { commit } => run_write(
+        .FixupStaged { commit } => fiveed.git.process.run_write(
             mut runner, repo.root, ["commit", "-q", "--fixup=${hash_name(commit)?}"], Option.None,
         )?,
         .Reset { commit, mode } => {
@@ -2043,13 +1854,13 @@ priv fn run_edit(
                 .Mixed => "--mixed",
                 .Hard => "--hard",
             }
-            run_write(
+            fiveed.git.process.run_write(
                 mut runner, repo.root, ["reset", flag, hash_name(commit)?, "--"], Option.None,
             )?
         },
         .Revert { commit } => {
             let c: str = hash_name(commit)?
-            let parents: str = run_read_text(
+            let parents: str = fiveed.git.process.run_read_text(
                 mut runner, repo.root, ["rev-list", "--parents", "-n1", c.clone(), "--"],
             )?
             let args: Vec<str> = ["revert", "--no-edit"]
@@ -2058,7 +1869,7 @@ priv fn run_edit(
                 args.push("1")
             }
             args.push(c)
-            run_write(mut runner, repo.root, args, Option.None)?
+            fiveed.git.process.run_write(mut runner, repo.root, args, Option.None)?
         },
         .CherryPick { commits } => {
             if commits.len() == 0u64 {
@@ -2068,40 +1879,27 @@ priv fn run_edit(
             for c in commits {
                 args.push(hash_name(c)?)
             }
-            run_write(mut runner, repo.root, args, Option.None)?
+            fiveed.git.process.run_write(mut runner, repo.root, args, Option.None)?
         },
         .Undo { subject } => {
-            let current: str = reflog_subject(repo, mut runner)?
+            let current: str = fiveed.git.history.reflog_subject(mut runner, repo.root)?
             if current != subject {
                 fail fiveed.git.process.GitError.ReflogChanged
             }
             let plan: fiveed.git.history.Undo = fiveed.git.history.undo_plan(subject)
             match plan {
-                .Checkout { target } => run_write(
-                    mut runner, repo.root, ["checkout", clean_ref_text(target)?, "--"], Option.None,
+                .Checkout { target } => fiveed.git.process.run_write(
+                    mut runner, repo.root, ["checkout", fiveed.git.model.check_ref(target)?, "--"], Option.None,
                 )?,
-                .Soft => run_write(
+                .Soft => fiveed.git.process.run_write(
                     mut runner, repo.root, ["reset", "--soft", "HEAD@{1}"], Option.None,
                 )?,
-                .Keep => run_write(
+                .Keep => fiveed.git.process.run_write(
                     mut runner, repo.root, ["reset", "--keep", "HEAD@{1}"], Option.None,
                 )?,
             }
         },
     }
-}
-
-priv fn reflog_subject(
-    repo: Repository,
-    mut runner: fiveed.git.process.Runner,
-) -> str needs {
-    std.sys.Env,
-    std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
-} fails { fiveed.git.process.GitError } {
-    let raw: str = run_read_text(
-        mut runner, repo.root, ["reflog", "--no-show-signature", "-n", "1", "--format=%gs"],
-    )?
-    std.text.trim(raw)
 }
 
 priv fn rebase_edit(
@@ -2115,7 +1913,7 @@ priv fn rebase_edit(
     std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
     let commit_hash: str = hash_name(commit)?
-    let head_raw: str = run_read_text(mut runner, repo.root, ["rev-parse", "--verify", "HEAD"])?
+    let head_raw: str = fiveed.git.process.run_read_text(mut runner, repo.root, ["rev-parse", "--verify", "HEAD"])?
     let head: str = std.text.trim(head_raw)
     let commits: Vec<fiveed.git.history.Commit> = state.history.commits
     if commits.len() == 0u64 || commits[0].hash != head {
@@ -2148,7 +1946,7 @@ priv fn rebase_edit(
         },
         _ => "",
     }
-    let walk_raw: str = run_read_text(
+    let walk_raw: str = fiveed.git.process.run_read_text(
         mut runner,
         repo.root,
         ["rev-list", "--parents", "-n${index + 2u64}", "HEAD", "--"],
@@ -2236,7 +2034,7 @@ priv fn rebase_edit(
         },
         _ => (),
     }
-    let log: str = run_write_env(mut runner, repo.root, args, Option.None, env)?
+    let log: str = fiveed.git.process.run_write_env(mut runner, repo.root, args, Option.None, env)?
     if step is .Edit {
         return "The rebase stopped at the commit. Change it, then continue the rebase (m)"
     }
@@ -2270,7 +2068,7 @@ priv fn run_op_action(
                     }
                 },
             }
-            run_write(mut runner, repo.root, [op.name(), flag], Option.None)?
+            fiveed.git.process.run_write(mut runner, repo.root, [op.name(), flag], Option.None)?
         },
         .Discard { change } => discard_change(repo, mut runner, state, change)?,
         .Ignore { change } => ignore_change(repo, change)?,
@@ -2308,7 +2106,7 @@ priv fn detect_op_with_super(
         "--git-path", "REVERT_HEAD",
         "--show-superproject-working-tree",
     ]
-    let out: str = run_read_text(mut runner, repo.root, args)?
+    let out: str = fiveed.git.process.run_read_text(mut runner, repo.root, args)?
     let lines: Vec<str> = std.text.split(out, "\n")
     let marks: [str; 5] = [
         "rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD",
@@ -2356,17 +2154,17 @@ priv fn discard_change(
     std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
     if change.status is .Untracked {
-        return run_write(mut runner, repo.root, ["clean", "-f", "-q", "--", change.path.clone()], Option.None)?
+        return fiveed.git.process.run_write(mut runner, repo.root, ["clean", "-f", "-q", "--", change.path.clone()], Option.None)?
     }
     if state.unborn {
-        return run_write(mut runner, repo.root, ["rm", "-f", "-q", "--", change.path.clone()], Option.None)?
+        return fiveed.git.process.run_write(mut runner, repo.root, ["rm", "-f", "-q", "--", change.path.clone()], Option.None)?
     }
     if change.conflicted() {
-        return run_write(mut runner, repo.root, ["checkout", "HEAD", "--", change.path.clone()], Option.None)?
+        return fiveed.git.process.run_write(mut runner, repo.root, ["checkout", "HEAD", "--", change.path.clone()], Option.None)?
     }
     let index_stage = change.status.index()
     if index_stage is .Added | .Copied || (index_stage is .Renamed && change.original is .Some(_)) {
-        let log: str = run_write(mut runner, repo.root, ["rm", "-f", "-q", "--", change.path.clone()], Option.None)?
+        let log: str = fiveed.git.process.run_write(mut runner, repo.root, ["rm", "-f", "-q", "--", change.path.clone()], Option.None)?
         match change.original {
             .Some(original) => restore_path(repo, mut runner, original.clone())?,
             .None => log,
@@ -2384,7 +2182,7 @@ priv fn restore_path(
     std.sys.Env,
     std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
-    run_write(
+    fiveed.git.process.run_write(
         mut runner,
         repo.root,
         ["restore", "--source=HEAD", "--staged", "--worktree", "--", path.clone()],
