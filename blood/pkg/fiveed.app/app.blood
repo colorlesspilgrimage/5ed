@@ -242,7 +242,18 @@ pub fn on_event(mut s: fiveed.app.state.State, ev: terminal.Event, bytes: [u8]) 
             }
             paste(mut s, bytes, span.off.to_u64(), span.len.to_u64())
         }
-        .Resize { .. } => tui.Action.Redraw,
+        .Resize { cols, rows, width, height, .. } => {
+            fiveed.app.gfx.Gfx.note_size(mut s.gfx, cols, rows, width, height)
+            tui.Action.Redraw
+        }
+        .Unknown { span } => {
+            let off = span.off.to_u64()
+            let end = off + span.len.to_u64()
+            if end <= bytes.len() {
+                fiveed.app.gfx.Gfx.note_reply(mut s.gfx, bytes[off..end])
+            }
+            tui.Action.None
+        }
         _ => tui.Action.None,
     }
 }
@@ -688,9 +699,12 @@ pub fn run(
     terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup,
     std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.mem.Arena,
     fiveed.project.project.TrustSys, fiveed.proc.ProcSys, std.tasks.Tasks,
-    terminal.TermWakeSys, pty.PtySys, std.sys.Threads,
+    terminal.TermWakeSys, pty.PtySys, std.sys.Threads, fiveed.gl.GlSys, std.Unsafe,
 } {
     let workers = std.tasks.Tasks.width() > 1u64
+    let gfx_ch = std.sync.Channel.unbounded<fiveed.app.gfx.Frame>()
+    let gfx_base = std.sync.Channel.sink(gfx_ch)
+    let gfx_sink = std.sync.Sink.share(gfx_base)
     let requests = std.sync.Channel.unbounded<fiveed.app.jobs.JobRequest>()
     let request_sink = std.sync.Channel.sink(requests)
     let results = std.sync.Channel.unbounded<fiveed.app.jobs.JobReply>()
@@ -718,6 +732,7 @@ pub fn run(
         let rsd = std.sync.Sink.share(jobs.result_sink)
         let isd = std.sync.Sink.share(jobs.inbox)
         let ev_inbox = std.sync.Sink.share(jobs.inbox)
+        let tg = fork { fiveed.app.gfx.worker(gfx_ch) }
         let t1 = fork { fiveed.app.jobs.worker_loop(requests, rs1, is1, waker) }
         let t2 = fork { fiveed.app.jobs.worker_loop(requests, rs2, is2, waker) }
         let td = fork { fiveed.app.jobs.disk_loop(disk_req, rsd, isd, waker) }
@@ -734,6 +749,9 @@ pub fn run(
                 let _ = ticker.tick(s)
                 let _ = fiveed.app.flush_file_ops(mut s)
                 fiveed.app.draw_frame(mut s, mut v)
+                if fiveed.app.gfx.Gfx.frame(mut s.gfx) is .Some(f) {
+                    let _ = std.sync.Sink.try_send(gfx_sink, move f)
+                }
             } },
             { mut s, move msg => handle_msg(mut s, mut jobs, msg) },
             { mut s, ev, bytes => {
@@ -749,6 +767,9 @@ pub fn run(
         )
         std.sync.Channel.close(requests)
         std.sync.Channel.close(disk_req)
+        std.sync.Channel.close(gfx_ch)
+        let _ = std.tasks.Task.join_ok(move tg)
+        std.sync.Channel.release(move gfx_ch)
         let _ = std.tasks.Task.join_ok(move t1)
         let _ = std.tasks.Task.join_ok(move t2)
         let _ = std.tasks.Task.join_ok(move td)
@@ -759,6 +780,8 @@ pub fn run(
         std.sync.Sink.release(move rsd)
         std.sync.Sink.release(move isd)
         std.sync.Sink.release(move ev_inbox)
+        std.sync.Sink.release(move gfx_sink)
+        std.sync.Sink.release(move gfx_base)
         st
     }
     fiveed.app.session.Session.close(move sess)

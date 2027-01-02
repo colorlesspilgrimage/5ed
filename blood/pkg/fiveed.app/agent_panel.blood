@@ -33,8 +33,8 @@ pub const REMOVE_RATE: u64 = 120u64
 pub const MAX_NEW_NS: u64 = 3_000_000_000u64
 /// Cap on the removed-text phase of follow playback.
 pub const MAX_REMOVED_NS: u64 = 2_000_000_000u64
-/// Animation tick interval (60 Hz) for `next_deadline`.
-pub const TICK_NS: u64 = 16_666_667u64
+/// Animation tick interval (120 Hz) for `next_deadline`.
+pub const TICK_NS: u64 = 8_333_333u64
 
 /// Which agent family an agent belongs to, by name then command.
 @derive(Copy, Eq, Show)

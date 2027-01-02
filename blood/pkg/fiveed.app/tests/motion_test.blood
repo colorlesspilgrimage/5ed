@@ -24,11 +24,11 @@ priv fn mrender(mut state: fiveed.app.state.State, cols: u16, rows: u16) -> tui.
     app
 }
 
-test "motion: step climbs 0 to 8 over the reveal, then reads finished" {
+test "motion: step climbs 0 to STEPS over the reveal, then reads finished" {
     let m = fiveed.app.motion.Motion.new()
     fiveed.app.motion.Motion.start(mut m, fiveed.app.motion.Kind.Wipe, "pane:1", 1_000u64)
     assert fiveed.app.motion.Motion.step(m, "pane:1", 1_000u64) == 0u64
-    assert fiveed.app.motion.Motion.step(m, "pane:1", 1_000u64 + fiveed.app.motion.WIPE_NS / 2u64) == 4u64
+    assert fiveed.app.motion.Motion.step(m, "pane:1", 1_000u64 + fiveed.app.motion.WIPE_NS / 2u64) == fiveed.app.motion.STEPS / 2u64
     assert fiveed.app.motion.Motion.step(m, "pane:1", 1_000u64 + fiveed.app.motion.WIPE_NS) == fiveed.app.motion.STEPS
     // An unknown target is always finished, and a zero clock never animates.
     assert fiveed.app.motion.Motion.step(m, "pane:9", 1_100u64) == fiveed.app.motion.STEPS

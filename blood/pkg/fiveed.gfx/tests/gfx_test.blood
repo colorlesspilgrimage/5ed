@@ -1,0 +1,86 @@
+namespace fiveed.gfx
+
+test "gfx: reply_ok reads a graphics OK frame out of a reply burst" {
+    let ok: [u8] = b"\x1b_Gi=31337;OK\x1b\\\x1b[?62;52;c"
+    assert reply_ok(ok)
+    let no: [u8] = b"\x1b_Gi=31337;EINVAL:bad\x1b\\\x1b[?62;4c"
+    assert !reply_ok(no)
+    let da1_only: [u8] = b"\x1b[?62;4;22;28;52c"
+    assert !reply_ok(da1_only)
+}
+
+test "gfx: transmit frames the header, chunks the payload and ends with ST" {
+    let px: [u8; 16] = [1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8]
+    let out = std.bytes.Bytes.new()
+    transmit(mut out, 7u32, 2u32, 2u32, px)
+    let text = out.view_of()
+    // one frame, no chunking needed for 16 bytes
+    let first = std.bytes.find(text, 0u64, text.len(), b"\x1b_G")
+    assert first == 0u64
+    let head = std.bytes.find(text, 0u64, text.len(), b";")
+    let header = text[3u64..head]
+    assert std.bytes.eq(header, b"i=7,a=t,f=32,s=2,v=2,t=d,q=2")
+    // payload is base64 of the 16 bytes: AQIDBAUGBwgJCgsMDQ4PEA==
+    let payload = text[head + 1u64..text.len() - 2u64]
+    assert std.bytes.eq(payload, b"AQIDBAUGBwgJCgsMDQ4PEA==")
+    // no m= key on a single-frame transmission
+    assert std.bytes.find(text, 0u64, text.len(), b"m=") == text.len()
+}
+
+test "gfx: a payload over the chunk limit continues with m=1 frames" {
+    let n: u64 = CHUNK_RAW * 2u64 + 12u64
+    let px: [u8; 6156] = [0u8; 6156]
+    assert px.len() == n
+    let out = std.bytes.Bytes.new()
+    transmit(mut out, 1u32, 100u32, 100u32, px[0u64..n])
+    let text = out.view_of()
+    // three frames: two with m=1, one last with m=0
+    let at = 0u64
+    let frames = 0u64
+    let first_has_header = false
+    while at < text.len() {
+        let start = std.bytes.find(text, at, text.len(), b"\x1b_G")
+        assert start == at
+        let end = std.bytes.find(text, start, text.len(), b"\x1b\\")
+        assert end < text.len()
+        let body = text[start + 3u64..end]
+        // a continuation frame's control data never starts with a comma
+        assert body[0u64] != 44u8
+        if frames == 0u64 {
+            assert std.bytes.find(body, 0u64, body.len(), b"a=t") < body.len()
+            first_has_header = true
+        } else {
+            assert std.bytes.find(body, 0u64, body.len(), b"a=t") == body.len()
+        }
+        let semi = std.bytes.find(body, 0u64, body.len(), b";")
+        let more = std.bytes.find(body, 0u64, semi, b"m=1") < semi
+        if frames < 2u64 {
+            assert more
+        } else {
+            assert !more
+        }
+        // every chunk's payload is a multiple of 4 and at most CHUNK_CHARS
+        let pay = end - (start + semi + 4u64)
+        assert pay <= CHUNK_CHARS
+        assert pay % 4u64 == 0u64
+        frames += 1u64
+        at = end + 2u64
+    }
+    assert frames == 3u64
+    assert first_has_header
+}
+
+test "gfx: place and delete carry the keys the terminal needs" {
+    let out = std.bytes.Bytes.new()
+    place(mut out, 5u32, 3u32, 4u32, 9u32, 2u32, 1u32, Z_UNDER_TEXT)
+    delete(mut out, 5u32)
+    let text = out.view_of()
+    assert std.bytes.eq(text, b"\x1b_Gi=5,p=3,a=p,c=4,r=9,X=2,Y=1,z=-1,C=1,q=2\x1b\\\x1b_Ga=d,d=i,i=5,q=2\x1b\\")
+}
+
+test "gfx: at saves the cursor, moves and restores" {
+    let out = std.bytes.Bytes.new()
+    at(mut out, 3u32, 5u32)
+    back(mut out)
+    assert std.bytes.eq(out.view_of(), b"\x1b7\x1b[6;4H\x1b8")
+}

@@ -313,6 +313,30 @@ pub fn Bindings.resolve(
     key: str,
     mods: u8,
 ) -> Option<fiveed.config.commands.Command> {
+    match lookup_chord(b, map, key, mods) {
+        .Some(cmd) => Option.Some(cmd),
+        .None => {
+            // A letter key name is already the uppercase letter, so a
+            // Kitty-protocol terminal that reports Shift as a modifier bit on
+            // a shifted letter (`{ "open_panel_vsplit", "V" }` carries no
+            // Shift) still resolves: retry the chord without Shift.
+            let letter = key.len() == 1u64 && key.byte(0u64) >= 65u8 && key.byte(0u64) <= 90u8
+            if letter && (mods & fiveed.config.bindings.SHIFT) != 0u8 {
+                lookup_chord(b, map, key, mods - fiveed.config.bindings.SHIFT)
+            } else {
+                Option.None
+            }
+        },
+    }
+}
+
+/// The chord bound to exactly `key` + `mods` in `map` or a fallback map.
+priv fn lookup_chord(
+    b: Bindings,
+    map: str,
+    key: str,
+    mods: u8,
+) -> Option<fiveed.config.commands.Command> {
     for name in chain(map) {
         let chord_map = match b.maps.lookup_str(name) {
             .Some(v) => v,

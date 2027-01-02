@@ -1,0 +1,447 @@
+//! Offscreen OpenGL ES 2 rendering for the motion tier: an EGL context with no
+//! window (surfaceless, falling back to a pbuffer), one shader program that
+//! draws a reveal edge with a soft glow, and an RGBA readback into caller
+//! memory. Everything the terminal sees is the RGBA buffer this module fills.
+namespace fiveed.gl
+
+/// EGL + GLES2 entry points (libEGL, libGLESv2).
+/// libc loader: the GL stack is opened at run time, so the binary never
+/// depends on libEGL/libGLESv2 being installed (a terminal without them, or
+/// another platform entirely, simply keeps the cell-mask tier).
+pub shareable extern service GlSys {
+    fn dlopen(name: std.ffi.CStr, flags: i32) -> u64 = "dlopen";
+    fn dlsym(handle: u64, name: std.ffi.CStr) -> u64 = "dlsym";
+    @indirect priv fn eglGetPlatformDisplay(fp: u64, platform: u32, native: u64, attrib: u64) -> u64;
+    @indirect priv fn eglGetDisplay(fp: u64, native: u64) -> u64;
+    @indirect priv fn eglInitialize(fp: u64, dpy: u64, mut major: i32, mut minor: i32) -> i32;
+    @indirect priv fn eglBindAPI(fp: u64, api: u32) -> i32;
+    @indirect priv fn eglChooseConfig(fp: u64, dpy: u64, @ptr attrib: [i32], @ptr configs: [u64], size: i32, mut num: i32) -> i32;
+    @indirect priv fn eglCreateContext(fp: u64, dpy: u64, cfg: u64, share: u64, @ptr attrib: [i32]) -> u64;
+    @indirect priv fn eglCreatePbufferSurface(fp: u64, dpy: u64, cfg: u64, @ptr attrib: [i32]) -> u64;
+    @indirect priv fn eglMakeCurrent(fp: u64, dpy: u64, draw: u64, read: u64, ctx: u64) -> i32;
+    @indirect priv fn eglDestroySurface(fp: u64, dpy: u64, s: u64) -> i32;
+    @indirect priv fn eglDestroyContext(fp: u64, dpy: u64, c: u64) -> i32;
+    @indirect priv fn eglTerminate(fp: u64, dpy: u64) -> i32;
+    @indirect priv fn glCreateShader(fp: u64, kind: u32) -> u32;
+    @indirect priv fn glShaderSource(fp: u64, shader: u32, count: i32, @ptr strings: [u64], lengths: u64);
+    @indirect priv fn glCompileShader(fp: u64, shader: u32);
+    @indirect priv fn glGetShaderiv(fp: u64, shader: u32, pname: u32, mut value: i32);
+    @indirect priv fn glCreateProgram(fp: u64) -> u32;
+    @indirect priv fn glAttachShader(fp: u64, prog: u32, shader: u32);
+    @indirect priv fn glLinkProgram(fp: u64, prog: u32);
+    @indirect priv fn glGetProgramiv(fp: u64, prog: u32, pname: u32, mut value: i32);
+    @indirect priv fn glUseProgram(fp: u64, prog: u32);
+    @indirect priv fn glDeleteShader(fp: u64, shader: u32);
+    @indirect priv fn glDeleteProgram(fp: u64, prog: u32);
+    @indirect priv fn glGetAttribLocation(fp: u64, prog: u32, name: std.ffi.CStr) -> i32;
+    @indirect priv fn glGetUniformLocation(fp: u64, prog: u32, name: std.ffi.CStr) -> i32;
+    @indirect priv fn glUniform1f(fp: u64, loc: i32, v: f32);
+    @indirect priv fn glUniform2f(fp: u64, loc: i32, a: f32, b: f32);
+    @indirect priv fn glUniform4f(fp: u64, loc: i32, a: f32, b: f32, c: f32, d: f32);
+    @indirect priv fn glGenBuffers(fp: u64, count: i32, @ptr mut ids: [u32]);
+    @indirect priv fn glBindBuffer(fp: u64, target: u32, id: u32);
+    @indirect priv fn glBufferData(fp: u64, target: u32, size: u64, @ptr data: [f32], usage: u32);
+    @indirect priv fn glDeleteBuffers(fp: u64, count: i32, @ptr ids: [u32]);
+    @indirect priv fn glEnableVertexAttribArray(fp: u64, loc: u32);
+    @indirect priv fn glVertexAttribPointer(fp: u64, loc: u32, size: i32, kind: u32, normalized: i32, stride: i32, offset: u64);
+    @indirect priv fn glViewport(fp: u64, x: i32, y: i32, w: i32, h: i32);
+    @indirect priv fn glDrawArrays(fp: u64, mode: u32, first: i32, count: i32);
+    @indirect priv fn glReadPixels(fp: u64, x: i32, y: i32, w: i32, h: i32, fmt: u32, typ: u32, @ptr mut pixels: [u8]);
+    @indirect priv fn glPixelStorei(fp: u64, pname: u32, param: i32);
+    @indirect priv fn glFinish(fp: u64);
+    @indirect priv fn glGetError(fp: u64) -> u32;
+}
+
+/// Resolved entry points for one loaded GL stack (0 = missing).
+@derive(Copy)
+pub struct Lib {
+    pub eglGetPlatformDisplay: u64,
+    pub eglGetDisplay: u64,
+    pub eglInitialize: u64,
+    pub eglBindAPI: u64,
+    pub eglChooseConfig: u64,
+    pub eglCreateContext: u64,
+    pub eglCreatePbufferSurface: u64,
+    pub eglMakeCurrent: u64,
+    pub eglDestroySurface: u64,
+    pub eglDestroyContext: u64,
+    pub eglTerminate: u64,
+    pub glCreateShader: u64,
+    pub glShaderSource: u64,
+    pub glCompileShader: u64,
+    pub glGetShaderiv: u64,
+    pub glCreateProgram: u64,
+    pub glAttachShader: u64,
+    pub glLinkProgram: u64,
+    pub glGetProgramiv: u64,
+    pub glUseProgram: u64,
+    pub glDeleteShader: u64,
+    pub glDeleteProgram: u64,
+    pub glGetAttribLocation: u64,
+    pub glGetUniformLocation: u64,
+    pub glUniform1f: u64,
+    pub glUniform2f: u64,
+    pub glUniform4f: u64,
+    pub glGenBuffers: u64,
+    pub glBindBuffer: u64,
+    pub glBufferData: u64,
+    pub glDeleteBuffers: u64,
+    pub glEnableVertexAttribArray: u64,
+    pub glVertexAttribPointer: u64,
+    pub glViewport: u64,
+    pub glDrawArrays: u64,
+    pub glReadPixels: u64,
+    pub glPixelStorei: u64,
+    pub glFinish: u64,
+    pub glGetError: u64,
+}
+
+/// Open libEGL and libGLESv2 (any common spelling) and resolve every entry
+/// point. `None` when the platform has no usable GL stack.
+pub fn Lib.load() -> Option<Lib> needs { GlSys } {
+    let egl = open_lib(EGL_NAMES)
+    if egl == 0u64 { return Option.None }
+    let gl = open_lib(GLES_NAMES)
+    if gl == 0u64 { return Option.None }
+    let lib = Lib {
+        eglGetPlatformDisplay: GlSys.dlsym(egl, c"eglGetPlatformDisplay"),
+        eglGetDisplay: GlSys.dlsym(egl, c"eglGetDisplay"),
+        eglInitialize: GlSys.dlsym(egl, c"eglInitialize"),
+        eglBindAPI: GlSys.dlsym(egl, c"eglBindAPI"),
+        eglChooseConfig: GlSys.dlsym(egl, c"eglChooseConfig"),
+        eglCreateContext: GlSys.dlsym(egl, c"eglCreateContext"),
+        eglCreatePbufferSurface: GlSys.dlsym(egl, c"eglCreatePbufferSurface"),
+        eglMakeCurrent: GlSys.dlsym(egl, c"eglMakeCurrent"),
+        eglDestroySurface: GlSys.dlsym(egl, c"eglDestroySurface"),
+        eglDestroyContext: GlSys.dlsym(egl, c"eglDestroyContext"),
+        eglTerminate: GlSys.dlsym(egl, c"eglTerminate"),
+        glCreateShader: GlSys.dlsym(gl, c"glCreateShader"),
+        glShaderSource: GlSys.dlsym(gl, c"glShaderSource"),
+        glCompileShader: GlSys.dlsym(gl, c"glCompileShader"),
+        glGetShaderiv: GlSys.dlsym(gl, c"glGetShaderiv"),
+        glCreateProgram: GlSys.dlsym(gl, c"glCreateProgram"),
+        glAttachShader: GlSys.dlsym(gl, c"glAttachShader"),
+        glLinkProgram: GlSys.dlsym(gl, c"glLinkProgram"),
+        glGetProgramiv: GlSys.dlsym(gl, c"glGetProgramiv"),
+        glUseProgram: GlSys.dlsym(gl, c"glUseProgram"),
+        glDeleteShader: GlSys.dlsym(gl, c"glDeleteShader"),
+        glDeleteProgram: GlSys.dlsym(gl, c"glDeleteProgram"),
+        glGetAttribLocation: GlSys.dlsym(gl, c"glGetAttribLocation"),
+        glGetUniformLocation: GlSys.dlsym(gl, c"glGetUniformLocation"),
+        glUniform1f: GlSys.dlsym(gl, c"glUniform1f"),
+        glUniform2f: GlSys.dlsym(gl, c"glUniform2f"),
+        glUniform4f: GlSys.dlsym(gl, c"glUniform4f"),
+        glGenBuffers: GlSys.dlsym(gl, c"glGenBuffers"),
+        glBindBuffer: GlSys.dlsym(gl, c"glBindBuffer"),
+        glBufferData: GlSys.dlsym(gl, c"glBufferData"),
+        glDeleteBuffers: GlSys.dlsym(gl, c"glDeleteBuffers"),
+        glEnableVertexAttribArray: GlSys.dlsym(gl, c"glEnableVertexAttribArray"),
+        glVertexAttribPointer: GlSys.dlsym(gl, c"glVertexAttribPointer"),
+        glViewport: GlSys.dlsym(gl, c"glViewport"),
+        glDrawArrays: GlSys.dlsym(gl, c"glDrawArrays"),
+        glReadPixels: GlSys.dlsym(gl, c"glReadPixels"),
+        glPixelStorei: GlSys.dlsym(gl, c"glPixelStorei"),
+        glFinish: GlSys.dlsym(gl, c"glFinish"),
+        glGetError: GlSys.dlsym(gl, c"glGetError"),
+    }
+    if lib.eglInitialize == 0u64 || lib.eglCreateContext == 0u64 || lib.eglMakeCurrent == 0u64 { return Option.None }
+    if lib.glCreateShader == 0u64 || lib.glDrawArrays == 0u64 || lib.glReadPixels == 0u64 { return Option.None }
+    Option.Some(lib)
+}
+
+priv const EGL_NAMES: [std.ffi.CStr; 4] = [c"libEGL.so.1", c"libEGL.so", c"libEGL.dylib", c"libEGL.1.dylib"]
+priv const GLES_NAMES: [std.ffi.CStr; 4] = [c"libGLESv2.so.2", c"libGLESv2.so", c"libGLESv2.dylib", c"libGLESv2.2.dylib"]
+
+/// RTLD_NOW: resolve everything up front so a broken driver fails at load, not mid-frame.
+priv const RTLD_NOW: i32 = 2i32
+
+priv fn open_lib(names: [std.ffi.CStr; 4]) -> u64 needs { GlSys } {
+    let i = 0u64
+    while i < 4u64 {
+        let h = GlSys.dlopen(names[i], RTLD_NOW)
+        if h != 0u64 { return h }
+        i += 1u64
+    }
+    0u64
+}
+
+pub const EGL_PLATFORM_SURFACELESS_MESA: u32 = 0x31DDu32
+pub const EGL_OPENGL_ES_API: u32 = 0x30A0u32
+pub const EGL_OPENGL_ES2_BIT: i32 = 0x0004i32
+pub const EGL_SURFACE_TYPE: i32 = 0x3033i32
+pub const EGL_PBUFFER_BIT: i32 = 0x0001i32
+pub const EGL_RENDERABLE_TYPE: i32 = 0x3040i32
+pub const EGL_RED_SIZE: i32 = 0x3024i32
+pub const EGL_GREEN_SIZE: i32 = 0x3023i32
+pub const EGL_BLUE_SIZE: i32 = 0x3022i32
+pub const EGL_ALPHA_SIZE: i32 = 0x3021i32
+pub const EGL_NONE: i32 = 0x3038i32
+pub const EGL_WIDTH: i32 = 0x3057i32
+pub const EGL_HEIGHT: i32 = 0x3056i32
+pub const EGL_CONTEXT_CLIENT_VERSION: i32 = 0x3098i32
+
+pub const GL_FRAGMENT_SHADER: u32 = 0x8B30u32
+pub const GL_VERTEX_SHADER: u32 = 0x8B31u32
+pub const GL_COMPILE_STATUS: u32 = 0x8B81u32
+pub const GL_LINK_STATUS: u32 = 0x8B82u32
+pub const GL_ARRAY_BUFFER: u32 = 0x8892u32
+pub const GL_STATIC_DRAW: u32 = 0x88E4u32
+pub const GL_FLOAT: u32 = 0x1406u32
+pub const GL_TRIANGLE_STRIP: u32 = 0x0005u32
+pub const GL_RGBA: u32 = 0x1908u32
+pub const GL_UNSIGNED_BYTE: u32 = 0x1401u32
+pub const GL_PACK_ALIGNMENT: u32 = 0x0D05u32
+
+/// Which side of the edge the solid mask covers. `Glow` draws the edge line
+/// only (no mask), which is what the curtain needs.
+pub enum Edge {
+    /// Mask to the right of `edge` (a pane wipe, or the right half of the bloom).
+    Right,
+    /// Mask to the left of `edge` (the left half of the bloom).
+    Left,
+    /// A horizontal edge: `edge` is a row, the glow is symmetric around it.
+    Row,
+    /// A vertical edge line with no mask.
+    Glow,
+}
+
+/// One band to render: `w` x `h` pixels, an edge at `edge` pixels along the
+/// sweep axis, the mask colour (alpha 0 turns the mask off) and the glow colour.
+pub struct Band {
+    pub w: u32,
+    pub h: u32,
+    pub edge: f32,
+    pub which: Edge,
+    pub mask: [u8; 4],
+    pub glow: [u8; 4],
+    pub soft: f32,
+}
+
+const VERT: std.ffi.CStr = c"attribute vec2 a_pos;\nvarying vec2 v_uv;\nvoid main() {\n    v_uv = a_pos;\n    gl_Position = vec4(a_pos.x * 2.0 - 1.0, 1.0 - a_pos.y * 2.0, 0.0, 1.0);\n}\n"
+
+const FRAG: std.ffi.CStr = c"precision mediump float;\nuniform vec2 u_size;\nuniform float u_edge;\nuniform float u_axis;\nuniform float u_soft;\nuniform vec4 u_mask;\nuniform vec4 u_glow;\nvarying vec2 v_uv;\nvoid main() {\n    vec2 p = v_uv * u_size;\n    float d;\n    if (u_axis < 0.5) {\n        d = p.x - u_edge;\n    } else if (u_axis < 1.5) {\n        d = p.y - u_edge;\n    } else if (u_axis < 2.5) {\n        d = u_edge - p.x;\n    } else {\n        d = p.x - u_edge;\n    }\n    float cov = clamp(d + 0.5, 0.0, 1.0) * u_mask.a;\n    float g = exp(-abs(d) / max(u_soft, 0.5));\n    float ga = clamp(g * 0.85, 0.0, 1.0) * u_glow.a;\n    float a = cov + ga * (1.0 - cov);\n    vec3 rgb = (u_mask.rgb * cov + u_glow.rgb * ga * (1.0 - cov)) / max(a, 0.001);\n    gl_FragColor = vec4(rgb, a);\n}\n"
+
+/// A live offscreen GLES2 context with the reveal shader compiled and bound.
+pub struct Context {
+    lib: Lib,
+    dpy: u64,
+    ctx: u64,
+    surf: u64,
+    prog: u32,
+    vbo: u32,
+    attr_pos: i32,
+    u_size: i32,
+    u_edge: i32,
+    u_axis: i32,
+    u_soft: i32,
+    u_mask: i32,
+    u_glow: i32,
+    max_w: u32,
+    max_h: u32,
+}
+
+/// Compile one shader stage; 0 on failure.
+priv fn compile(kind: u32, src: std.ffi.CStr, lib: Lib) -> u32 needs { GlSys } {
+    let ptrs: [u64; 1] = [std.ffi.CStr.as_ptr(src)]
+    let sh = GlSys.glCreateShader(lib.glCreateShader, kind)
+    if sh == 0u32 {
+        return 0u32
+    }
+    GlSys.glShaderSource(lib.glShaderSource, sh, 1i32, ptrs, 0u64)
+    GlSys.glCompileShader(lib.glCompileShader, sh)
+    let ok = 0i32
+    GlSys.glGetShaderiv(lib.glGetShaderiv, sh, GL_COMPILE_STATUS, mut ok)
+    if ok == 0i32 {
+        GlSys.glDeleteShader(lib.glDeleteShader, sh)
+        return 0u32
+    }
+    sh
+}
+
+/// Open an offscreen context that can render bands up to `max_w` x `max_h`
+/// pixels. `None` when the platform has no usable EGL (no driver, no display)
+/// or the shader does not compile: callers keep the cell masks.
+pub fn Context.open(max_w: u32, max_h: u32) -> Option<Context> needs { GlSys } {
+    let lib = match Lib.load() {
+        .Some(l) => l,
+        .None => return Option.None,
+    }
+    let dpy: u64 = GlSys.eglGetPlatformDisplay(lib.eglGetPlatformDisplay, EGL_PLATFORM_SURFACELESS_MESA, 0u64, 0u64)
+    let d = if dpy != 0u64 { dpy } else { GlSys.eglGetDisplay(lib.eglGetDisplay, 0u64) }
+    if d == 0u64 {
+        return Option.None
+    }
+    let major = 0i32
+    let minor = 0i32
+    if GlSys.eglInitialize(lib.eglInitialize, d, mut major, mut minor) == 0i32 {
+        return Option.None
+    }
+    let _ = GlSys.eglBindAPI(lib.eglBindAPI, EGL_OPENGL_ES_API)
+    let attrs: [i32; 13] = [
+        EGL_SURFACE_TYPE, EGL_PBUFFER_BIT,
+        EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT,
+        EGL_RED_SIZE, 8i32,
+        EGL_GREEN_SIZE, 8i32,
+        EGL_BLUE_SIZE, 8i32,
+        EGL_ALPHA_SIZE, 8i32,
+        EGL_NONE,
+    ]
+    let configs: [u64; 1] = [0u64]
+    let num = 0i32
+    if GlSys.eglChooseConfig(lib.eglChooseConfig, d, attrs, configs, 1i32, mut num) == 0i32 || num < 1i32 {
+        let _ = GlSys.eglTerminate(lib.eglTerminate, d)
+        return Option.None
+    }
+    let cfg = configs[0u64]
+    let ctx_attrs: [i32; 3] = [EGL_CONTEXT_CLIENT_VERSION, 2i32, EGL_NONE]
+    let ctx = GlSys.eglCreateContext(lib.eglCreateContext, d, cfg, 0u64, ctx_attrs)
+    if ctx == 0u64 {
+        let _ = GlSys.eglTerminate(lib.eglTerminate, d)
+        return Option.None
+    }
+    let pb: [i32; 5] = [EGL_WIDTH, max_w.to_i32(), EGL_HEIGHT, max_h.to_i32(), EGL_NONE]
+    let surf = GlSys.eglCreatePbufferSurface(lib.eglCreatePbufferSurface, d, cfg, pb)
+    if surf == 0u64 {
+        let _ = GlSys.eglDestroyContext(lib.eglDestroyContext, d, ctx)
+        let _ = GlSys.eglTerminate(lib.eglTerminate, d)
+        return Option.None
+    }
+    if GlSys.eglMakeCurrent(lib.eglMakeCurrent, d, surf, surf, ctx) == 0i32 {
+        let _ = GlSys.eglDestroySurface(lib.eglDestroySurface, d, surf)
+        let _ = GlSys.eglDestroyContext(lib.eglDestroyContext, d, ctx)
+        let _ = GlSys.eglTerminate(lib.eglTerminate, d)
+        return Option.None
+    }
+    let vs = compile(GL_VERTEX_SHADER, VERT, lib)
+    let fs = compile(GL_FRAGMENT_SHADER, FRAG, lib)
+    if vs == 0u32 || fs == 0u32 {
+        let _ = GlSys.eglMakeCurrent(lib.eglMakeCurrent, d, 0u64, 0u64, 0u64)
+        let _ = GlSys.eglDestroySurface(lib.eglDestroySurface, d, surf)
+        let _ = GlSys.eglDestroyContext(lib.eglDestroyContext, d, ctx)
+        let _ = GlSys.eglTerminate(lib.eglTerminate, d)
+        return Option.None
+    }
+    let prog = GlSys.glCreateProgram(lib.glCreateProgram)
+    GlSys.glAttachShader(lib.glAttachShader, prog, vs)
+    GlSys.glAttachShader(lib.glAttachShader, prog, fs)
+    GlSys.glLinkProgram(lib.glLinkProgram, prog)
+    let linked = 0i32
+    GlSys.glGetProgramiv(lib.glGetProgramiv, prog, GL_LINK_STATUS, mut linked)
+    GlSys.glDeleteShader(lib.glDeleteShader, vs)
+    GlSys.glDeleteShader(lib.glDeleteShader, fs)
+    if linked == 0i32 {
+        GlSys.glDeleteProgram(lib.glDeleteProgram, prog)
+        let _ = GlSys.eglMakeCurrent(lib.eglMakeCurrent, d, 0u64, 0u64, 0u64)
+        let _ = GlSys.eglDestroySurface(lib.eglDestroySurface, d, surf)
+        let _ = GlSys.eglDestroyContext(lib.eglDestroyContext, d, ctx)
+        let _ = GlSys.eglTerminate(lib.eglTerminate, d)
+        return Option.None
+    }
+    GlSys.glUseProgram(lib.glUseProgram, prog)
+    let quad: [f32; 8] = [0.0f32, 0.0f32, 1.0f32, 0.0f32, 0.0f32, 1.0f32, 1.0f32, 1.0f32]
+    let ids: [u32; 1] = [0u32]
+    GlSys.glGenBuffers(lib.glGenBuffers, 1i32, mut ids)
+    GlSys.glBindBuffer(lib.glBindBuffer, GL_ARRAY_BUFFER, ids[0u64])
+    GlSys.glBufferData(lib.glBufferData, GL_ARRAY_BUFFER, 32u64, quad, GL_STATIC_DRAW)
+    let attr = GlSys.glGetAttribLocation(lib.glGetAttribLocation, prog, c"a_pos")
+    if attr >= 0i32 {
+        GlSys.glEnableVertexAttribArray(lib.glEnableVertexAttribArray, attr.to_u32())
+        GlSys.glVertexAttribPointer(lib.glVertexAttribPointer, attr.to_u32(), 2i32, GL_FLOAT, 0i32, 0i32, 0u64)
+    }
+    Option.Some(Context {
+        lib,
+        dpy: d,
+        ctx,
+        surf,
+        prog,
+        vbo: ids[0u64],
+        attr_pos: attr,
+        u_size: GlSys.glGetUniformLocation(lib.glGetUniformLocation, prog, c"u_size"),
+        u_edge: GlSys.glGetUniformLocation(lib.glGetUniformLocation, prog, c"u_edge"),
+        u_axis: GlSys.glGetUniformLocation(lib.glGetUniformLocation, prog, c"u_axis"),
+        u_soft: GlSys.glGetUniformLocation(lib.glGetUniformLocation, prog, c"u_soft"),
+        u_mask: GlSys.glGetUniformLocation(lib.glGetUniformLocation, prog, c"u_mask"),
+        u_glow: GlSys.glGetUniformLocation(lib.glGetUniformLocation, prog, c"u_glow"),
+        max_w,
+        max_h,
+    })
+}
+
+pub fn Context.close(c: Context) needs { GlSys } {
+    let lib = c.lib
+    let ids: [u32; 1] = [c.vbo]
+    GlSys.glDeleteBuffers(lib.glDeleteBuffers, 1i32, ids)
+    GlSys.glDeleteProgram(lib.glDeleteProgram, c.prog)
+    let _ = GlSys.eglMakeCurrent(lib.eglMakeCurrent, c.dpy, 0u64, 0u64, 0u64)
+    let _ = GlSys.eglDestroySurface(lib.eglDestroySurface, c.dpy, c.surf)
+    let _ = GlSys.eglDestroyContext(lib.eglDestroyContext, c.dpy, c.ctx)
+    let _ = GlSys.eglTerminate(lib.eglTerminate, c.dpy)
+}
+
+/// Render one band and read it back as top-down RGBA rows (row 0 is the top).
+pub fn Context.render(c: Context, band: Band, mut out: [u8]) -> bool needs { GlSys } {
+    Context.render_err(c, band, mut out) == 0u32
+}
+
+/// `render`, returning the GL error code (0 = ok, 1 = bad band size, 2 = short buffer).
+pub fn Context.render_err(c: Context, band: Band, mut out: [u8]) -> u32 needs { GlSys } {
+    let lib = c.lib
+    if band.w == 0u32 || band.h == 0u32 || band.w > c.max_w || band.h > c.max_h {
+        return 1u32
+    }
+    let need = band.w.to_u64() * band.h.to_u64() * 4u64
+    if out.len() < need {
+        return 2u32
+    }
+    let axis: f32 = match band.which {
+        .Right => 0.0f32,
+        .Row => 1.0f32,
+        .Left => 2.0f32,
+        .Glow => 3.0f32,
+    }
+    GlSys.glUseProgram(lib.glUseProgram, c.prog)
+    GlSys.glViewport(lib.glViewport, 0i32, 0i32, band.w.to_i32(), band.h.to_i32())
+    GlSys.glUniform2f(lib.glUniform2f, c.u_size, band.w.to_f32(), band.h.to_f32())
+    GlSys.glUniform1f(lib.glUniform1f, c.u_edge, band.edge)
+    GlSys.glUniform1f(lib.glUniform1f, c.u_axis, axis)
+    GlSys.glUniform1f(lib.glUniform1f, c.u_soft, band.soft)
+    GlSys.glUniform4f(lib.glUniform4f, 
+        c.u_mask,
+        band.mask[0u64].to_f32() / 255.0f32,
+        band.mask[1u64].to_f32() / 255.0f32,
+        band.mask[2u64].to_f32() / 255.0f32,
+        band.mask[3u64].to_f32() / 255.0f32,
+    )
+    GlSys.glUniform4f(lib.glUniform4f, 
+        c.u_glow,
+        band.glow[0u64].to_f32() / 255.0f32,
+        band.glow[1u64].to_f32() / 255.0f32,
+        band.glow[2u64].to_f32() / 255.0f32,
+        band.glow[3u64].to_f32() / 255.0f32,
+    )
+    GlSys.glDrawArrays(lib.glDrawArrays, GL_TRIANGLE_STRIP, 0i32, 4i32)
+    GlSys.glFinish(lib.glFinish)
+    GlSys.glPixelStorei(lib.glPixelStorei, GL_PACK_ALIGNMENT, 1i32)
+    GlSys.glReadPixels(lib.glReadPixels, 0i32, 0i32, band.w.to_i32(), band.h.to_i32(), GL_RGBA, GL_UNSIGNED_BYTE, mut out)
+    let err: u32 = GlSys.glGetError(lib.glGetError)
+    if err != 0u32 {
+        return err
+    }
+    // glReadPixels hands back bottom-up rows; flip them to top-down.
+    let stride = band.w.to_u64() * 4u64
+    let rows = band.h.to_u64()
+    let r = 0u64
+    while r < rows / 2u64 {
+        let a = r * stride
+        let b = (rows - 1u64 - r) * stride
+        let i = 0u64
+        while i < stride {
+            let t = out[a + i]
+            out[a + i] = out[b + i]
+            out[b + i] = t
+            i += 1u64
+        }
+        r += 1u64
+    }
+    0u32
+}

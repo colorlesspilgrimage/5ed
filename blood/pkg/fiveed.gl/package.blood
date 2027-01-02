@@ -1,0 +1,18 @@
+/// `fiveed.gl`: offscreen OpenGL ES 2 rendering for the motion tier (EGL
+/// surfaceless/pbuffer context, shader program, RGBA readback).
+///
+/// The GL stack is opened at run time with `dlopen`/`dlsym`, so the binary
+/// carries no link-time dependency on libEGL or libGLESv2: on a platform or a
+/// machine without them `Lib.load` answers `None` and the caller stays on the
+/// cell-mask tier.
+Package {
+    name: "fiveed.gl"
+    version: "0.1.0"
+    caps: []
+    test_caps: [.Stdio]
+    ffi: Ffi {
+        // "@indirect" is not a C symbol: the checker files every `@indirect fn`
+        // (resolved through the `dlsym` table at run time) under that name.
+        symbols: ["dlopen", "dlsym", "@indirect"]
+    }
+}

@@ -3483,6 +3483,14 @@ pub fn on_key(mut s: fiveed.app.state.State, ev: terminal.Event) -> tui.Action {
     (on_key_matched(mut s, ev)).1
 }
 
+/// A key-release report (as opposed to a press or a repeat).
+priv fn is_key_release(ev: terminal.Event) -> bool {
+    match ev {
+        .Key { code: _, mods: _, kind, key: _, us_key: _ } => kind == terminal.KEY_RELEASE,
+        _ => false,
+    }
+}
+
 /// Like `on_key`, also reporting whether the key resolved to a command.
 ///
 /// The character a key press types: a printable scalar with no Control, Alt,
@@ -3627,6 +3635,12 @@ priv fn run_command(
 }
 
 pub fn on_key_matched(mut s: fiveed.app.state.State, ev: terminal.Event) -> (bool, tui.Action) {
+    // Terminals that report key releases (the Kitty keyboard protocol's
+    // event-type flag) send one after every press. A release is never a
+    // command, and letting it through closes a pending Space leader at once.
+    if is_key_release(ev) {
+        return (false, tui.Action.None)
+    }
     // An interactive multi-paste owns the keyboard until Return/Escape.
     if s.multi_paste is .Some(_) {
         let pair = multi_paste_key(mut s, ev)

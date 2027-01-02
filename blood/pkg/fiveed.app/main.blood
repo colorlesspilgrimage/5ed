@@ -76,6 +76,7 @@ pub fn main() -> u8 {
         pty.PtySys, std.sys.Threads = std.sys.Threads.Live,
         std.tasks.PoolTasks,
         fiveed.project.project.TrustSys, fiveed.proc.ProcSys,
+        fiveed.gl.GlSys, std.Unsafe,
     } {
         let args = std.os.args()
         let cli = fiveed.app.parse_args(args)
@@ -100,7 +101,7 @@ pub fn main() -> u8 {
                 for file in files {
                     let _ = fiveed.app.open_file(mut s, file)
                 }
-                let config = tui.RunConfig { title: "5ed".clone(), tick_ms: 16u64 }
+                let config = tui.RunConfig { title: "5ed".clone(), tick_ms: 8u64 }
                 let rt = tui.Runtime.new<fiveed.app.state.Msg>(
                     80,
                     24,

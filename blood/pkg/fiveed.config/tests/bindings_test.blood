@@ -293,6 +293,32 @@ test "binding fallback chain and chord lookup" {
     assert keys.key_for("keys_agent", fiveed.config.commands.Command.Save) is .None
 }
 
+test "a shifted letter resolves to the unshifted letter chord" {
+    let cfg = fiveed.config.parse.test_config_from_source(r#"
+        keys_global = {
+            { "save", "S" },
+            { "interactive_open", "O" },
+            { "interactive_open_or_new", "O", "Shift" },
+        };
+        "#)
+    let (keys, errors) = Bindings.load(cfg)
+    assert errors.len() == 0
+    // A Kitty-protocol terminal reports Shift as a bit on a shifted letter.
+    assert is_cmd(keys.resolve("keys_global", "S", SHIFT), fiveed.config.commands.Command.Save)
+    assert is_cmd(keys.resolve("keys_global", "S", 0u8), fiveed.config.commands.Command.Save)
+    // An explicit Shift chord still wins over the fallback.
+    assert is_cmd(
+        keys.resolve("keys_global", "O", SHIFT),
+        fiveed.config.commands.Command.InteractiveOpenOrNew,
+    )
+    assert is_cmd(
+        keys.resolve("keys_global", "O", 0u8),
+        fiveed.config.commands.Command.InteractiveOpen,
+    )
+    // Only Shift is forgiven; another modifier stays unbound.
+    assert keys.resolve("keys_global", "S", CONTROL | SHIFT) is .None
+}
+
 test "duplicate key and modifier keeps the last command" {
     let cfg = fiveed.config.parse.test_config_from_source(r#"
         keys_global = {
@@ -430,7 +456,9 @@ test "shipped bindings golden check" {
             fiveed.config.commands.Command.InteractiveOpenOrNew,
         )
         assert is_cmd(keys.resolve("keys_space_f", "O", 0u8), fiveed.config.commands.Command.InteractiveOpen)
-        assert keys.resolve("keys_space_f", "S", SHIFT) is .None
+        // No Shift+S chord is defined; a Kitty-protocol terminal that reports
+        // Shift on a shifted letter still reaches the plain `S` chord.
+        assert is_cmd(keys.resolve("keys_space_f", "S", SHIFT), fiveed.config.commands.Command.Save)
         assert is_cmd(
             keys.resolve("keys_space_e", "ForwardSlash", 0u8),
             fiveed.config.commands.Command.CommentLineToggle,
