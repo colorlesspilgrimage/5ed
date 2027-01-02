@@ -997,7 +997,7 @@ pub fn apply_reply(
         .Search { items, truncated } => {
             let count = items.len()
             s.listers.set_items(fiveed.app.listers.ListerKind.Locations, move items)
-            s.lister_ns = s.agents.clock_ns
+            s.lister_ns = Option.Some(s.agents.clock_ns)
             s.focus = fiveed.app.state.Focus.Lister
             if truncated {
                 fiveed.app.state.State.note(mut s, "${count} matches (truncated)")

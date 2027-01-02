@@ -606,7 +606,7 @@ pub fn flush_file_ops(mut s: fiveed.app.state.State) -> bool needs { std.sys.Fs 
                 }
                 if ok {
                     fiveed.app.state.State.note(mut s, "Saved")
-                    s.saved_ns = s.agents.clock_ns
+                    s.saved_ns = Option.Some(s.agents.clock_ns)
                     fiveed.app.state.State.toast(mut s, .Ok, "Saved", 1200u64)
                     any = true
                 }
@@ -632,7 +632,7 @@ pub fn flush_file_ops(mut s: fiveed.app.state.State) -> bool needs { std.sys.Fs 
                 }
                 if ok {
                     fiveed.app.state.State.note(mut s, "Saved")
-                    s.saved_ns = s.agents.clock_ns
+                    s.saved_ns = Option.Some(s.agents.clock_ns)
                     fiveed.app.state.State.toast(mut s, .Ok, "Saved", 1200u64)
                     any = true
                 }
