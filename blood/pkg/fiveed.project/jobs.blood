@@ -40,40 +40,36 @@ pub fn Build.discover(
     let files: [str; 2] = ["build.sh", "Makefile"]
     for file in files {
         let found: Option<str> = fiveed.project.project.discover(dir, file)?
-        match found {
-            .Some(path) => {
-                let parent: Option<str> = try {
-                    Option.Some(std.path.parent(path)?)
-                } catch {
-                    _ => Option.None,
-                }
-                match parent {
-                    .Some(root) => {
-                        let program: str = if file == "Makefile" {
-                            "make".clone()
-                        } else {
-                            path.clone()
-                        }
-                        let args: Vec<str> = Vec.new<str>()
-                        if file == "Makefile" {
-                            args.push("-f".clone())
-                            args.push("Makefile".clone())
-                        }
-                        return Build {
-                            root,
-                            out: "*compilation*".clone(),
-                            footer: true,
-                            save,
-                            follow: false,
-                            program,
-                            args,
-                            source: Option.Some(path),
-                        }
-                    }
-                    .None => (),
-                }
-            }
-            .None => (),
+        let .Some(path) = found else {
+            continue
+        }
+        let parent: Option<str> = try {
+            Option.Some(std.path.parent(path)?)
+        } catch {
+            _ => Option.None,
+        }
+        let .Some(root) = parent else {
+            continue
+        }
+        let program: str = if file == "Makefile" {
+            "make".clone()
+        } else {
+            path.clone()
+        }
+        let args: Vec<str> = Vec.new<str>()
+        if file == "Makefile" {
+            args.push("-f".clone())
+            args.push("Makefile".clone())
+        }
+        return Build {
+            root,
+            out: "*compilation*".clone(),
+            footer: true,
+            save,
+            follow: false,
+            program,
+            args,
+            source: Option.Some(path),
         }
     }
     fail fiveed.project.project.ProjectError.NotFound {
@@ -123,9 +119,8 @@ pub fn Build.spawn(
     std.sys.Process, std.sys.Fs, std.sys.Env,
     std.mem.Arena, fiveed.project.project.TrustSys,
 } fails { fiveed.project.project.ProjectError } {
-    match b.source {
-        .Some(path) => fiveed.project.project.trusted(path)?,
-        .None => (),
+    if b.source is .Some(path) {
+        fiveed.project.project.trusted(path)?
     }
     let is_dir: bool = try {
         let st: std.sys.Stat = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(b.root))?
@@ -355,9 +350,8 @@ priv fn kill_job(mut job: Job, handle: std.sys.IoChild) needs {
 /// Put a live child back into its slot after a failed or incomplete poll.
 priv fn store_child(mut job: Job, move handle: std.sys.IoChild) needs { std.sys.Process } {
     let old: Option<std.sys.IoChild> = std.mem.replace(mut job.child, Option.Some(move handle))
-    match move old {
-        .Some(previous) => std.sys.IoChild.abort(move previous),
-        .None => (),
+    if move old is .Some(previous) {
+        std.sys.IoChild.abort(move previous)
     }
 }
 
@@ -377,9 +371,10 @@ priv fn discard_child(move handle: std.sys.IoChild) needs { std.sys.Process } {
 /// it. The Flatpak marker requirement is dropped with the Flatpak packaging
 /// (architecture §2.5), keeping the flag semantics of `fiveed-proc/host.rs`.
 pub fn host_mode(flag: Option<str>) -> bool {
-    match flag {
-        .Some(value) => value == "1",
-        .None => false,
+    if flag is .Some(value) {
+        value == "1"
+    } else {
+        false
     }
 }
 
