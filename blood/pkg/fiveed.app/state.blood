@@ -210,43 +210,44 @@ priv fn snippet(name: str, text: str, cursor: u64, mark: u64) -> Snippet {
 /// non-empty, otherwise the built-in table.
 pub fn snippets_for(config: fiveed.config.parse.Config) -> Vec<Snippet> {
     let out = Vec.new<Snippet>()
-    match config.get("snippets") {
-        .Some(v) => match v {
+    if config.get("snippets") is .Some(v) {
+        match v {
             .List(entries) => {
                 for (name_opt, value) in entries {
-                    let name: str = match name_opt {
-                        .Some(n) => n.clone(),
-                        .None => continue,
+                    let .Some(n) = name_opt else {
+                        continue
                     }
+                    let name: str = n.clone()
                     let entry: fiveed.config.parse.Value = value.clone()
-                    let text: str = match fiveed.config.parse.Value.field(entry, "text") {
-                        .Some(v) => match v.string() {
-                            .Some(s) => s.to_owned(),
-                            .None => continue,
-                        },
-                        .None => continue,
+                    let .Some(text_value) = fiveed.config.parse.Value.field(entry, "text") else {
+                        continue
                     }
+                    let .Some(s) = text_value.string() else {
+                        continue
+                    }
+                    let text: str = s.to_owned()
                     let len = text.len()
-                    let cursor: u64 = match fiveed.config.parse.Value.field(entry, "cursor") {
-                        .Some(v) => match v {
+                    let cursor: u64 = if fiveed.config.parse.Value.field(entry, "cursor") is .Some(v) {
+                        match v {
                             .Int(n) => if n.to_u64() > len { len } else { n.to_u64() },
                             _ => len,
-                        },
-                        .None => len,
+                        }
+                    } else {
+                        len
                     }
-                    let mark: u64 = match fiveed.config.parse.Value.field(entry, "mark") {
-                        .Some(v) => match v {
+                    let mark: u64 = if fiveed.config.parse.Value.field(entry, "mark") is .Some(v) {
+                        match v {
                             .Int(n) => if n.to_u64() > len { len } else { n.to_u64() },
                             _ => len,
-                        },
-                        .None => len,
+                        }
+                    } else {
+                        len
                     }
                     out.push(Snippet { name, text, cursor, mark })
                 }
             }
             _ => (),
-        },
-        .None => (),
+        }
     }
     if out.len() == 0u64 {
         return builtin_snippets()
