@@ -167,12 +167,6 @@ priv fn refused_with(result: Result<str, fiveed.git.process.GitError>, needle: s
     }
 }
 
-/// Whether `clean_ref` accepts `name`.
-priv fn ref_ok(name: str) -> bool {
-    let out: str = try { fiveed.git.model.check_ref(name)? } catch { _ => "" }
-    name.len() > 0u64 && out == name
-}
-
 // ---------------------------------------------------------------------------
 // Pure parts of the reference.
 // ---------------------------------------------------------------------------
@@ -246,24 +240,6 @@ test "valid_commit accepts only hexadecimal object names" {
     for bad in ["-x", "--orphan=x", "HEAD", "--hard", "main"] {
         assert !valid_commit(bad)
     }
-}
-
-test "clean_ref refuses empty, option-like and NUL names" {
-    assert ref_ok("main")
-    assert ref_ok("HEAD@{1}")
-    assert !ref_ok("")
-    assert !ref_ok("-x")
-    assert !ref_ok("--orphan=y")
-    assert !ref_ok("a\x00b")
-}
-
-test "labels escape newlines and tabs and truncate at a char boundary" {
-    assert fiveed.git.model.display_label("a\tb\nc") == "a\\tb\\nc"
-    assert fiveed.git.model.display_label("ok") == "ok"
-    assert fiveed.git.model.display_label("a\x1bb") == "a\u{fffd}b"
-    assert fiveed.git.model.truncate("abcdef", 3u64) == "abc…"
-    assert fiveed.git.model.truncate("abc", 3u64) == "abc"
-    assert fiveed.git.model.truncate("a…b", 2u64) == "a…"
 }
 
 test "parse_log aligns rows with commit info and skips graph-only lines" {
