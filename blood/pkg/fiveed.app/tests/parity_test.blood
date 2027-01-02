@@ -32,7 +32,7 @@ priv fn parity_rows() -> Vec<ParityRow> {
     rows.push(row("git", "history rewrites (rebase, reword, drop, squash, fixup, move, cherry-pick, revert, reset)", "`git_panel.blood`", "**deferred** (read views in M6; write ops only stage/unstage/discard/commit/amend/stash/ignore/checkout/new branch/rename)", true))
     rows.push(row("projects", "project load, commands, F-keys, `project_command_lister`, build without project, `project_reprint`", "`fiveed.project` (done), `build_panel.blood`, `keys.blood`, `jobs.blood`", "M6.3/M6.5; `project_reprint` catch-up in `parity_test`", false))
     rows.push(row("agents", "agent open/close, keys_agent, key forwarding, scrollback, mouse forwarding, exit + restart, 8-pane cap", "`agent_panel.blood`, `session.blood`, `keys.blood`", "M6.4", false))
-    rows.push(row("agents", "follow mode animation, agent colours/dots in the status bar, touched-file watcher (`agent_open_touched_files`), 4 Hz reload", "`session.blood`, `jobs.blood`", "reload check in M6.5; follow animation and touched-file watcher **deferred**", true))
+    rows.push(row("agents", "follow mode animation, agent colours/dots in the status bar, touched-file watcher (`agent_open_touched_files`), 4 Hz reload", "`session.blood`, `jobs.blood`", "catch-up: follow tick/reload and touched watcher wired into `run`; `wire_test`, `follow_test`", false))
     rows.push(row("bindings", "`bindings.5ed` format, key names, always-bound keys, later duplicate wins, errors to `*messages*`", "`fiveed.config.bindings` (done), `keys.blood`, `state.blood`", "M6.1 `keys_test`", false))
     rows.push(row("keys", "every default binding in `keys_global`/`keys_file`/`keys_code` resolves", "`keys.blood` + `ship_files/bindings.5ed`", "M6.1 test walks `Bindings`; `check-docs` keeps `docs/keys.md` fresh", false))
     rows.push(row("commands", "every command reachable from the command lister", "`keys.blood`, `listers.blood`", "M6.1 exhaustive `apply` arm test; M6.3 lister frame", false))
@@ -81,7 +81,7 @@ test "parity: the checklist table covers every M6 row and has no unchecked row" 
     }
     // Only the two documented deferrals remain (git history rewrites and the
     // agent follow-mode/touched-file watcher); everything else is checked.
-    assert deferred_count == 2u64
+    assert deferred_count == 1u64
     // The M6.5 modules are named by the getting-started row.
     let mut_seen = false
     for r in rows {

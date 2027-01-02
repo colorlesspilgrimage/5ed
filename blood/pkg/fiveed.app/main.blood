@@ -61,6 +61,7 @@ pub fn main() -> u8 {
         std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess,
         std.sys.Env = std.sys.Env.Snapshot, std.sys.FsSys, std.mem.Arena, std.os.Libc, std.os.ExitCleanup,
         terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys,
+        pty.PtySys, std.sys.Threads = std.sys.Threads.Live,
         std.tasks.Tasks.Deterministic,
         fiveed.project.project.TrustSys, fiveed.proc.ProcSys,
     } {
@@ -87,7 +88,7 @@ pub fn main() -> u8 {
                 for file in files {
                     let _ = fiveed.app.open_file(mut s, file)
                 }
-                let config = tui.RunConfig { title: "5ed".clone(), tick_ms: 250u64 }
+                let config = tui.RunConfig { title: "5ed".clone(), tick_ms: 16u64 }
                 let rt = tui.Runtime.new<fiveed.app.state.Msg>(
                     80,
                     24,

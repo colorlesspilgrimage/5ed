@@ -527,7 +527,7 @@ signatures.
 | git | history rewrites (rebase, reword, drop, squash, fixup, move, cherry-pick, revert, reset) | `git_panel.blood` | **deferred** (read views in M6; write ops only stage/unstage/discard/commit/amend/stash/ignore/checkout/new branch/rename) |
 | projects | project load, commands, F-keys, `project_command_lister`, build without project, `project_reprint` | `fiveed.project` (done), `build_panel.blood`, `keys.blood`, `jobs.blood` | M6.3/M6.5; catch-up: `project_reprint` job rewrites the project file via `Project.reprint`, refusals to `*messages*` (`parity_test`) |
 | agents | agent open/close, keys_agent, key forwarding, scrollback, mouse forwarding, exit + restart, 8-pane cap | `agent_panel.blood`, `session.blood`, `keys.blood` | M6.4 |
-| agents | follow mode animation, agent colours/dots in the status bar, touched-file watcher (`agent_open_touched_files`), 4 Hz reload | `session.blood`, `agent_panel.blood`, `editor.blood`, `draw.blood`, `jobs.blood` | reload check in M6.5; catch-up: `follow_test` (watcher filters/caps/open-once, replay timing/caps/line-by-line/strike/fade, agent dots/working/idle, pty selection click/double/triple/drag/copy, follow and selection goldens) |
+| agents | follow mode animation, agent colours/dots in the status bar, touched-file watcher (`agent_open_touched_files`), 4 Hz reload | `session.blood`, `agent_panel.blood`, `editor.blood`, `draw.blood`, `jobs.blood`, `app.blood` | reload check in M6.5; catch-up: `follow_test` (watcher filters/caps/open-once, replay timing/caps/line-by-line/strike/fade, agent dots/working/idle, pty selection click/double/triple/drag/copy, follow and selection goldens) and `wire_test` (Session wired into `run`: spawn, ticks, watcher poll, key/mouse/copy/paste routing, follow toggle, disk-reload replay) |
 | bindings | `bindings.5ed` format, key names, always-bound keys, later duplicate wins, errors to `*messages*` | `fiveed.config.bindings` (done), `keys.blood`, `state.blood` | M6.1 `keys_test` |
 | keys | every default binding in `keys_global`/`keys_file`/`keys_code` resolves | `keys.blood` + `ship_files/bindings.5ed` | M6.1 test walks `Bindings`; `check-docs` keeps `docs/keys.md` fresh |
 | commands | every command reachable from the command lister | `keys.blood`, `listers.blood` | M6.1 exhaustive `apply` arm test; M6.3 lister frame |
@@ -571,3 +571,13 @@ signatures.
   `ui.tokens` needed a `ref: refs/tags/v0.0.30` line added by the lock update.
 - Every build prints the Clang 23.1.5 loop-vectorization warning (toolchain
   warning, not a project issue).
+- `tui.run` takes no extra-fd or per-turn deadline parameter (and its
+  `run_with_host` is private), so the live agent `Session` cannot be woken by
+  its pty fd or set the loop's poll deadline: the draw callback calls
+  `run_step` (sync + nonblocking `poll(0)` + touched watcher) every 16 ms and
+  `poll_deadline` (min of follow tick and touched deadline) is only a tested
+  helper. Wiring the fd needs an upstream `tui.run` hook.
+- There is no clipboard service for app code: `AgentCopyScreen` copies through
+  `Session.copy_selection` into `State.clipboard` (falling back to the visible
+  screen text) and `AgentPaste` pastes that back; the system clipboard is not
+  written (the terminal package has OSC 52 output but no app-facing API).

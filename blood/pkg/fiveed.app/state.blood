@@ -297,6 +297,18 @@ priv fn clamp(v: u32, lo: u32, hi: u32) -> u32 {
     }
 }
 
+/// Input queued by `on_event` for the run loop's live agent `Session`.
+///
+/// `on_event` is a plain `tui.run` callback that cannot hold the linear
+/// `Session`; it records the agent-pane input here and the draw closure flushes
+/// it through `Session.forward_key` / `forward_paste` / `mouse_event`.
+pub enum AgentInput {
+    Key { code: u32, mods: u8, kind: u8, key: u32, us_key: Option<u32> },
+    Mouse { kind: u8, button: u8, col: u32, row: u32, mods: u8, sub_x: u8, sub_y: u8, col_local: i64, row_local: i64 },
+    Paste(str),
+    Copy,
+}
+
 /// One background job slot, shown as `Running: <label>` in the status bar.
 @derive(Eq, Show)
 pub struct JobSlot {
@@ -350,6 +362,10 @@ pub struct State {
     pub last_cli: Option<CliSpec>,
     /// The loaded `project.5ed`, when one was found at startup.
     pub project: Option<fiveed.project.project.Project>,
+    /// Input queued for the agent pane's live terminal (`Session.forward_*`).
+    pub agent_input: Vec<AgentInput>,
+    /// Last text copied from an agent pane (no system clipboard service yet).
+    pub clipboard: str,
 }
 
 /// A fresh shell with one scratch pane and the bindings loaded from `config`.
@@ -361,6 +377,9 @@ pub fn State.new(config: fiveed.config.parse.Config) -> State {
     panels.push(fiveed.app.editor.EditorPane.new(1u64))
     let theme = fiveed.app.state.ThemeConfig.from_config(config)
     let snippets = fiveed.app.state.snippets_for(config)
+    let configured_agents = fiveed.agentterm.Agent.configured(config.clone())
+    let agents = fiveed.app.agent_panel.AgentPanelState.new()
+    fiveed.app.agent_panel.AgentPanelState.configure(mut agents, move configured_agents)
     State {
         root: ".".clone(),
         config: config.clone(),
@@ -375,7 +394,7 @@ pub fn State.new(config: fiveed.config.parse.Config) -> State {
         listers: fiveed.app.listers.ListerState.new(),
         git: fiveed.app.git_panel.GitPanelState.new(),
         build: fiveed.app.build_panel.BuildPanelState.new(),
-        agents: fiveed.app.agent_panel.AgentPanelState.new(),
+        agents,
         prompt: fiveed.app.prompt.PromptState.new(),
         jobs: Vec.new<JobSlot>(),
         quit: false,
@@ -387,6 +406,8 @@ pub fn State.new(config: fiveed.config.parse.Config) -> State {
         pending: Vec.new<Msg>(),
         last_cli: Option.None,
         project: Option.None,
+        agent_input: Vec.new<AgentInput>(),
+        clipboard: "".clone(),
     }
 }
 

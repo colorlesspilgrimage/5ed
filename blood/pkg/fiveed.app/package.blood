@@ -2,7 +2,7 @@ Package {
     name: "fiveed.app"
     version: "0.1.0"
     entry: "fiveed.app.main"
-    caps: [.Clock, .Env, .Fs, .Process]
+    caps: [.Clock, .Env, .Fs, .Process, .Scheduler]
     test_caps: [.Clock, .Env, .Fs, .Process, .Scheduler, .Stdio]
     ffi: Ffi {}
     deps: [
