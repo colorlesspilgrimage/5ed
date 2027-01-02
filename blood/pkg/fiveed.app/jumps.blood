@@ -697,12 +697,7 @@ pub fn jump_at_cursor(mut s: fiveed.app.state.State, same: bool) -> bool {
 
 /// Bytes to a lossy `str` (`String::from_utf8_lossy`).
 pub fn bytes_to_str(bytes: Vec<u8>) -> str {
-    let b = std.bytes.Bytes.new()
-    let n = bytes.len()
-    for i in 0..n {
-        std.bytes.Bytes.push_byte(mut b, bytes[i])
-    }
-    std.bytes.Bytes.into_str_lossy(move b)
+    std.text.from_utf8_lossy(bytes.view_of())
 }
 
 // ---------------------------------------------------------------------------

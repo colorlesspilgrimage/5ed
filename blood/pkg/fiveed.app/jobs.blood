@@ -751,7 +751,7 @@ fn run_search(query: str, docs: Vec<(u64, str, Vec<u8>)>) -> JobOutcome {
         let n = bytes.len()
         while i <= n {
             if i == n || bytes[i] == 10u8 {
-                let line = line_text(bytes, start, i)
+                let line = std.text.from_utf8_lossy(bytes[start..i])
                 if line.contains(query) {
                     if items.len() >= MAX_SEARCH_HITS {
                         truncated = true
@@ -780,16 +780,6 @@ fn run_search(query: str, docs: Vec<(u64, str, Vec<u8>)>) -> JobOutcome {
         }
     }
     JobOutcome.Search { items, truncated }
-}
-
-priv fn line_text(bytes: Vec<u8>, lo: u64, hi: u64) -> str {
-    let b = std.bytes.Bytes.new()
-    let i = lo
-    while i < hi {
-        std.bytes.Bytes.push_byte(mut b, bytes[i])
-        i = i + 1u64
-    }
-    std.bytes.Bytes.into_str_lossy(move b)
 }
 
 /// Worker task: 4 Hz stat of open documents, woken by new snapshots.
