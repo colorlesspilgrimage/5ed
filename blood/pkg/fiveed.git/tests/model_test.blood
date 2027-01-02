@@ -130,9 +130,9 @@ test "hostile paths and subjects have controls removed" {
     assert rows[2].label.contains("\\t")
     assert rows[0].label == "?? evil\u{fffd}[31m"
     // Labels escape newline and tab and replace other controls.
-    assert label("a\nb\tc\x1b") == "a\\nb\\tc\u{fffd}"
+    assert display_label("a\nb\tc\x1b") == "a\\nb\\tc\u{fffd}"
     assert std.text.from_utf8_lossy(b"ok") == "ok"
-    let long: str = label(std.text.repeat("x", 10_000u64))
+    let long: str = display_label(std.text.repeat("x", 10_000u64))
     assert long.len() <= 4099u64 && long.ends_with("…")
 }
 
@@ -218,6 +218,11 @@ test "truncate keeps a char boundary and appends an ellipsis" {
     assert truncate("abcd", 3u64) == "abc…"
     // "é" is two bytes: cutting at 3 must stop at the boundary (2).
     assert truncate("éé", 3u64) == "é…"
+    // A continuation byte at the cut point steps back to the scalar start.
+    assert truncate("\u{80}x", 2u64) == "\u{80}…"
+    // A 4-byte scalar straddling the cut is not split.
+    assert truncate("😀x", 3u64) == "…"
+    assert truncate("😀x", 4u64) == "😀…"
     assert truncate("abc", 0u64) == "…"
 }
 

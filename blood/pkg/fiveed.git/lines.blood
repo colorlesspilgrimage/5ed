@@ -8,23 +8,12 @@
 //! Test: blood/pkg/fiveed.git/tests/lines_test.blood
 namespace fiveed.git.lines
 
-/// End of the line at `at`, including its `\n` when present (Rust
-/// `split_inclusive`).
-priv fn line_end(d: [u8], at: u64) -> u64 {
-    let stop: u64 = std.bytes.find_byte(d, at, d.len(), 10u8)
-    if stop < d.len() {
-        stop + 1u64
-    } else {
-        d.len()
-    }
-}
-
 /// True when the bytes contain at least one `@@ ` hunk header line.
 priv fn has_hunk(d: [u8]) -> bool {
     let at: u64 = 0u64
     let n: u64 = d.len()
     while at < n {
-        let end: u64 = line_end(d, at)
+        let end: u64 = fiveed.git.model.line_end(d, at)
         if std.bytes.starts_with(d[at..end], b"@@ ") {
             return true
         }
@@ -51,7 +40,7 @@ pub fn Preview.lines(
     let i: u64 = 0u64
     let n: u64 = source.len()
     while at < n {
-        let end: u64 = line_end(source, at)
+        let end: u64 = fiveed.git.model.line_end(source, at)
         let line: [u8] = source[at..end]
         if std.bytes.starts_with(line, b"@@ ") {
             if changed {

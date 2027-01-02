@@ -167,11 +167,11 @@ test "track counts parses ahead and behind" {
 
 test "display label sanitizes controls and truncates at a char boundary" {
     // The status header keeps a branch name printable.
-    let bad: str = display_label("feat\u{9b}31m")
+    let bad: str = fiveed.git.model.display_label("feat\u{9b}31m")
     assert bad == "feat\u{fffd}31m"
-    assert display_label("a\x1b[31m") == "a\u{fffd}[31m"
+    assert fiveed.git.model.display_label("a\x1b[31m") == "a\u{fffd}[31m"
     // Newlines and tabs are escaped before the controls are cleaned.
-    assert display_label("a\nb\tc") == "a\\nb\\tc"
+    assert fiveed.git.model.display_label("a\nb\tc") == "a\\nb\\tc"
 
     // A label longer than 4096 bytes is cut at a char boundary and ends in ….
     let branch_parts: Vec<str> = Vec.new()
@@ -189,7 +189,7 @@ test "display label sanitizes controls and truncates at a char boundary" {
     let info: Info = Info.new()
     info.branch = Option.Some(std.text.join(branch_parts, "/"))
     info.upstream = Option.Some(std.text.join(up_parts, "/"))
-    let label: str = display_label(Info.summary(info.clone()))
+    let label: str = fiveed.git.model.display_label(Info.summary(info.clone()))
     assert label.ends_with("…")
     assert label.len() <= 4099u64
     for c in std.text.chars(label) {
@@ -197,10 +197,10 @@ test "display label sanitizes controls and truncates at a char boundary" {
         assert !(c >= 127u32 && c <= 159u32)
     }
     // Exactly 4096 bytes is kept whole, one more is cut.
-    let exact: str = display_label(std.text.repeat("x", 4096u64))
+    let exact: str = fiveed.git.model.display_label(std.text.repeat("x", 4096u64))
     assert exact.len() == 4096u64
     assert !exact.ends_with("…")
-    let over: str = display_label(std.text.repeat("x", 4097u64))
+    let over: str = fiveed.git.model.display_label(std.text.repeat("x", 4097u64))
     assert over.len() == 4099u64
     assert over.ends_with("…")
 }

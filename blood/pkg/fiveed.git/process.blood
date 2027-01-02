@@ -370,6 +370,120 @@ pub fn Runner.run_with(
     }
 }
 
+/// Run one read command; a non-zero exit becomes `GitError.Failed`.
+pub fn run_read(
+    mut runner: Runner,
+    dir: str,
+    args: [str],
+) -> std.bytes.Bytes needs {
+    std.sys.Env, std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
+} fails { GitError } {
+    let out: Output = Runner.run(mut runner, dir, args, Option.None, false)?
+    if out.status != 0i32 {
+        fail GitError.Failed { message: out.error }
+    }
+    out.bytes
+}
+
+/// `run_read` as lossy UTF-8 text.
+pub fn run_read_text(
+    mut runner: Runner,
+    dir: str,
+    args: [str],
+) -> str needs {
+    std.sys.Env, std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
+} fails { GitError } {
+    let bytes: std.bytes.Bytes = run_read(mut runner, dir, args)?
+    bytes.into_str_lossy()
+}
+
+/// Like `run_read`, but a failure of any kind gives `Option.None`: used for
+/// the optional extras (worktrees, submodule status) that must not fail a
+/// refresh.
+pub fn read_optional(
+    mut runner: Runner,
+    dir: str,
+    args: [str],
+) -> Option<std.bytes.Bytes> needs {
+    std.sys.Env, std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
+} {
+    let res: Result<Output, GitError> = try Runner.run(mut runner, dir, args, Option.None, false)
+    match res {
+        .Ok(out) => if out.status == 0i32 { Option.Some(out.bytes) } else { Option.None },
+        .Err(_) => Option.None,
+    }
+}
+
+/// Run one write command and summarize its first output line for the log.
+pub fn run_write(
+    mut runner: Runner,
+    dir: str,
+    args: [str],
+    input: Option<std.bytes.Bytes>,
+) -> str needs {
+    std.sys.Env, std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
+} fails { GitError } {
+    let out: Output = match input {
+        .Some(bytes) => Runner.run(mut runner, dir, args, Option.Some(bytes.view_of()), true)?,
+        .None => Runner.run(mut runner, dir, args, Option.None, true)?,
+    }
+    if out.status != 0i32 {
+        let message: str = if out.error.len() > 0u64 {
+            out.error.clone()
+        } else {
+            out.bytes.into_str_lossy()
+        }
+        fail GitError.Failed { message }
+    }
+    let out_text: str = out.bytes.into_str_lossy()
+    let line: str = first_line(out_text, out.error)
+    "git ${args[0]}  ${line}"
+}
+
+/// `run_write` with extra environment variables.
+pub fn run_write_env(
+    mut runner: Runner,
+    dir: str,
+    args: [str],
+    input: Option<std.bytes.Bytes>,
+    env: [(str, str)],
+) -> str needs {
+    std.sys.Env, std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
+} fails { GitError } {
+    let out: Output = match input {
+        .Some(bytes) => Runner.run_with(
+            mut runner, dir, args, Option.Some(bytes.view_of()), true, env,
+        )?,
+        .None => Runner.run_with(mut runner, dir, args, Option.None, true, env)?,
+    }
+    if out.status != 0i32 {
+        let message: str = if out.error.len() > 0u64 {
+            out.error.clone()
+        } else {
+            out.bytes.into_str_lossy()
+        }
+        fail GitError.Failed { message }
+    }
+    let out_text: str = out.bytes.into_str_lossy()
+    let line: str = first_line(out_text, out.error)
+    "git ${args[0]}  ${line}"
+}
+
+/// The first non-blank line of `out`, else of `err`, else empty.
+pub fn first_line(out: str, err: str) -> str {
+    for line in std.text.lines(out) {
+        if std.text.trim(line).len() > 0u64 {
+            return line.clone()
+        }
+    }
+    for line in std.text.lines(err) {
+        if std.text.trim(line).len() > 0u64 {
+            return line.clone()
+        }
+    }
+    ""
+}
+
 /// Network writes, which may hang on a remote and are safe to stop.
 priv fn cancellable(name: str) -> bool {
     name == "fetch" || name == "pull" || name == "push"
@@ -504,22 +618,19 @@ priv fn run_exec(
     let out_bytes: std.bytes.Bytes = std.bytes.Bytes.new()
     let err_bytes: std.bytes.Bytes = std.bytes.Bytes.new()
     let input_failed: Option<std.sys.IoError> = Option.None
-    match input {
-        .Some(data) => {
-            let wr: Result<(), std.sys.IoError> = try std.sys.IoChild.write_all(mut child, data)
-            match wr {
-                .Ok(()) => (),
-                .Err(error) => {
-                    // The child may exit before reading all input (for example
-                    // a rejected commit); its exit status and stderr carry the
-                    // outcome, so a closed pipe is not an error here.
-                    if !(error.kind is .BrokenPipe) {
-                        input_failed = Option.Some(error)
-                    }
-                },
-            }
-        },
-        .None => (),
+    if input is .Some(data) {
+        let wr: Result<(), std.sys.IoError> = try std.sys.IoChild.write_all(mut child, data)
+        match wr {
+            .Ok(()) => (),
+            .Err(error) => {
+                // The child may exit before reading all input (for example
+                // a rejected commit); its exit status and stderr carry the
+                // outcome, so a closed pipe is not an error here.
+                if !(error.kind is .BrokenPipe) {
+                    input_failed = Option.Some(error)
+                }
+            },
+        }
     }
     std.sys.IoChild.close_stdin(mut child)
     let end: LoopEnd = match input_failed {
@@ -650,17 +761,14 @@ priv fn exec_loop(
                         .Failed { error } => drain_failed = Option.Some(GitError.Io { error }),
                     }
                 }
-                match drain_failed {
-                    .Some(error) => {
-                        end = LoopEnd.Failed { error, mode: KillMode.KillOnly }
-                    },
-                    .None => {
-                        end = LoopEnd.Exited {
-                            status: exit_code(exit),
-                            stopping,
-                            kill_group: stopping || out_open || err_open,
-                        }
-                    },
+                if drain_failed is .Some(error) {
+                    end = LoopEnd.Failed { error, mode: KillMode.KillOnly }
+                } else {
+                    end = LoopEnd.Exited {
+                        status: exit_code(exit),
+                        stopping,
+                        kill_group: stopping || out_open || err_open,
+                    }
                 }
                 break
             },
@@ -690,13 +798,10 @@ priv fn exec_loop(
             }
         }
         let until: u64 = deadline
-        match grace {
-            .Some(limit_at) => {
-                if limit_at < until {
-                    until = limit_at
-                }
-            },
-            .None => (),
+        if grace is .Some(limit_at) {
+            if limit_at < until {
+                until = limit_at
+            }
         }
         let wait_ns: u64 = if until > now { until - now } else { 0u64 }
         if wait_ns > POLL_CAP_NS {
@@ -842,7 +947,7 @@ priv fn filter_overrides(
         match sub_names {
             .Ok(list) => {
                 for name in list {
-                    if !contains_str(names.view_of(), name) {
+                    if !std.slice.any(names.view_of(), { it => it == name }) {
                         names.push(name.clone())
                     }
                 }
@@ -910,18 +1015,15 @@ priv fn initialized_submodules(
         if dirs.len() >= 64u64 {
             break
         }
-        let end: u64 = find_nul(data, pos)
+        let end: u64 = std.bytes.find_byte(data, pos, data.len(), 0u8)
         let record: [u8] = data[pos..end]
         pos = if end < data.len() { end + 1u64 } else { data.len() }
-        match find_byte(record, 10u8) {
-            .Some(nl) => {
-                let rel_bytes: [u8] = record[nl + 1u64..record.len()]
-                let rel: str = std.text.from_utf8_lossy(rel_bytes)
-                if safe_relative(rel) {
-                    dirs.push(std.path.join(dir, rel))
-                }
-            },
-            .None => (),
+        if std.bytes.find_byte_opt(record, 10u8) is .Some(nl) {
+            let rel_bytes: [u8] = record[nl + 1u64..record.len()]
+            let rel: str = std.text.from_utf8_lossy(rel_bytes)
+            if safe_relative(rel) {
+                dirs.push(std.path.join(dir, rel))
+            }
         }
     }
     dirs
@@ -988,13 +1090,13 @@ priv fn filter_names(output: std.bytes.Bytes) -> Vec<str> {
     let data: [u8] = output.view_of()
     let pos: u64 = 0u64
     while pos < data.len() {
-        let scope_end: u64 = find_nul(data, pos)
+        let scope_end: u64 = std.bytes.find_byte(data, pos, data.len(), 0u8)
         if scope_end >= data.len() {
             break
         }
         let scope_bytes: [u8] = data[pos..scope_end]
         pos = scope_end + 1u64
-        let key_end: u64 = find_nul(data, pos)
+        let key_end: u64 = std.bytes.find_byte(data, pos, data.len(), 0u8)
         if key_end >= data.len() {
             break
         }
@@ -1005,16 +1107,13 @@ priv fn filter_names(output: std.bytes.Bytes) -> Vec<str> {
             let key: str = std.text.from_utf8_lossy(key_bytes)
             if key.starts_with("filter.") {
                 let rest: str = key[7u64..key.len()].clone()
-                match last_dot(rest) {
-                    .Some(dot) => {
-                        if dot > 0u64 {
-                            let name: str = rest[0u64..dot].clone()
-                            if !contains_str(names.view_of(), name) {
-                                names.push(name)
-                            }
+                if std.bytes.rfind_byte(rest, 46u8) is .Some(dot) {
+                    if dot > 0u64 {
+                        let name: str = rest[0u64..dot].clone()
+                        if !std.slice.any(names.view_of(), { it => it == name }) {
+                            names.push(name)
                         }
-                    },
-                    .None => (),
+                    }
                 }
             }
         }
@@ -1051,7 +1150,7 @@ priv fn overlay_env(extra: [(str, str)]) -> Vec<str> needs { std.sys.Env } {
     }
     for (k, v) in extra {
         let entry: str = "${k}=${v}"
-        match find_entry(entries.view_of(), k) {
+        match std.slice.find_index(entries.view_of(), { e => e.starts_with(k) && e.len() > k.len() && e.byte(k.len()) == 61u8 }) {
             .Some(i) => {
                 let fallback: str = entry.clone()
                 let _: str = std.Vec.replace(mut entries, i, entry) ?? fallback
@@ -1060,60 +1159,4 @@ priv fn overlay_env(extra: [(str, str)]) -> Vec<str> needs { std.sys.Env } {
         }
     }
     entries
-}
-
-priv fn find_entry(entries: [str], key: str) -> Option<u64> {
-    let i: u64 = 0u64
-    while i < entries.len() {
-        let entry = entries[i]
-        if entry.starts_with(key) && entry.len() > key.len() && entry.byte(key.len()) == 61u8 {
-            return Option.Some(i)
-        }
-        i = i + 1u64
-    }
-    Option.None
-}
-
-priv fn contains_str(items: [str], needle: str) -> bool {
-    let i: u64 = 0u64
-    while i < items.len() {
-        if items[i] == needle {
-            return true
-        }
-        i = i + 1u64
-    }
-    false
-}
-
-priv fn find_nul(data: [u8], from: u64) -> u64 {
-    let i: u64 = from
-    while i < data.len() {
-        if data[i] == 0u8 {
-            return i
-        }
-        i = i + 1u64
-    }
-    data.len()
-}
-
-priv fn find_byte(data: [u8], needle: u8) -> Option<u64> {
-    let i: u64 = 0u64
-    while i < data.len() {
-        if data[i] == needle {
-            return Option.Some(i)
-        }
-        i = i + 1u64
-    }
-    Option.None
-}
-
-priv fn last_dot(s: str) -> Option<u64> {
-    let i: u64 = s.len()
-    while i > 0u64 {
-        i = i - 1u64
-        if s.byte(i) == 46u8 {
-            return Option.Some(i)
-        }
-    }
-    Option.None
 }

@@ -40,51 +40,51 @@ priv fn bounded_agent_name(name: str) -> str {
 /// `MAX_AGENT_NAME` bytes on a UTF-8 boundary. Returns no agents when `agents` is
 /// absent or is not a list.
 pub fn Agent.configured(config: fiveed.config.parse.Config) -> Vec<Agent> {
-    let top: fiveed.config.parse.Value = match config.get("agents") {
-        .Some(v) => v.to_owned(),
-        .None => return Vec.new<Agent>(),
+    let .Some(found) = config.get("agents") else {
+        return Vec.new<Agent>()
     }
+    let top: fiveed.config.parse.Value = found.to_owned()
     let defs: Vec<(Option<str>, fiveed.config.parse.Value)> = match top {
         .List(entries) => entries,
         _ => return Vec.new<Agent>(),
     }
     let agents: Vec<Agent> = Vec.new<Agent>()
     for (name_opt, value) in defs {
-        let name: str = match name_opt {
-            .Some(n) => bounded_agent_name(n),
-            .None => continue,
+        let .Some(n) = name_opt else {
+            continue
         }
+        let name: str = bounded_agent_name(n)
         let entry: fiveed.config.parse.Value = value.clone()
-        let program: str = match fiveed.config.parse.Value.field(entry, "command") {
-            .Some(v) => match v.string() {
-                .Some(s) => s.to_owned(),
-                .None => continue,
-            },
-            .None => continue,
+        let .Some(v) = fiveed.config.parse.Value.field(entry, "command") else {
+            continue
         }
+        let .Some(s) = v.string() else {
+            continue
+        }
+        let program: str = s.to_owned()
         if program.len() == 0u64 {
             continue
         }
-        let cwd: str = match fiveed.config.parse.Value.field(entry, "cwd") {
-            .Some(v) => match v.string() {
-                .Some(s) => s.to_owned(),
-                .None => "".clone(),
-            },
-            .None => "".clone(),
+        let cwd: str = if fiveed.config.parse.Value.field(entry, "cwd") is .Some(v) {
+            if v.string() is .Some(s) {
+                s.to_owned()
+            } else {
+                ""
+            }
+        } else {
+            ""
         }
-        let args: Vec<str> = match fiveed.config.parse.Value.field(entry, "args") {
-            .Some(v) => match v {
+        let args: Vec<str> = if fiveed.config.parse.Value.field(entry, "args") is .Some(v) {
+            match v {
                 .List(items) => {
                     let out: Vec<str> = Vec.new<str>()
                     let ok: bool = true
                     for (_, item) in items {
-                        match item.string() {
-                            .Some(s) => out.push(s.to_owned()),
-                            .None => {
-                                ok = false
-                                break
-                            },
+                        let .Some(s) = item.string() else {
+                            ok = false
+                            break
                         }
+                        out.push(s.to_owned())
                     }
                     if !ok {
                         continue
@@ -92,29 +92,25 @@ pub fn Agent.configured(config: fiveed.config.parse.Config) -> Vec<Agent> {
                     out
                 }
                 _ => continue,
-            },
-            .None => Vec.new<str>(),
+            }
+        } else {
+            Vec.new<str>()
         }
-        let env: Vec<(str, str)> = match fiveed.config.parse.Value.field(entry, "env") {
-            .Some(v) => match v {
+        let env: Vec<(str, str)> = if fiveed.config.parse.Value.field(entry, "env") is .Some(v) {
+            match v {
                 .List(items) => {
                     let out: Vec<(str, str)> = Vec.new<(str, str)>()
                     let ok: bool = true
                     for (key_opt, item) in items {
-                        let key: str = match key_opt {
-                            .Some(k) => k,
-                            .None => {
-                                ok = false
-                                break
-                            },
+                        let .Some(key) = key_opt else {
+                            ok = false
+                            break
                         }
-                        match item.string() {
-                            .Some(s) => out.push((key.clone(), s.to_owned())),
-                            .None => {
-                                ok = false
-                                break
-                            },
+                        let .Some(s) = item.string() else {
+                            ok = false
+                            break
                         }
+                        out.push((key.clone(), s.to_owned()))
                     }
                     if !ok {
                         continue
@@ -122,8 +118,9 @@ pub fn Agent.configured(config: fiveed.config.parse.Config) -> Vec<Agent> {
                     out
                 }
                 _ => continue,
-            },
-            .None => Vec.new<(str, str)>(),
+            }
+        } else {
+            Vec.new<(str, str)>()
         }
         agents.push(Agent { name, program, args, cwd, env })
     }
