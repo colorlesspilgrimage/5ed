@@ -148,9 +148,10 @@ pub fn tui_theme(n: Name, insert: bool, depth: std.sys.ColorDepth) -> tui.Theme 
 
 /// The configured palette name (`default_theme_name`, default `ink`).
 pub fn configured(s: fiveed.app.state.State) -> Name {
-    match s.config.string("default_theme_name") {
-        .Some(v) => parse(v.to_owned()),
-        .None => Name.Ink,
+    if s.config.string("default_theme_name") is .Some(v) {
+        parse(v.to_owned())
+    } else {
+        Name.Ink
     }
 }
 
