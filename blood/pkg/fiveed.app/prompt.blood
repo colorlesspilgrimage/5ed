@@ -28,13 +28,6 @@ pub enum PromptKind {
     MultiPasteCount,
 }
 
-/// What a prompt answered.
-@derive(Copy, Eq, Show)
-pub enum PromptChoice {
-    Ok,
-    Cancel,
-}
-
 /// A transient message shown at the bottom of the frame.
 @derive(Eq, Show)
 pub struct Toast {

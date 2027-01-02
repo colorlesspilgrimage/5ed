@@ -613,15 +613,6 @@ pub fn State.default_state() -> State fails { fiveed.config.parse.ConfigError } 
     State.new(config)
 }
 
-/// The focused surface.
-pub fn State.active_panel(s: State) -> Panel {
-    match s.focus {
-        .Git => Panel.Git,
-        .Build => Panel.Build,
-        _ => Panel.Editor,
-    }
-}
-
 /// The active editor pane index, clamped to the panes that exist.
 pub fn State.active_index(s: State) -> u64 {
     if s.panels.len() == 0u64 {

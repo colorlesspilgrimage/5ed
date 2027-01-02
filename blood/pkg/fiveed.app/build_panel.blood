@@ -348,22 +348,6 @@ priv fn next_jump_index(diags: Vec<fiveed.project.diagnostics.Diagnostic>, start
     Option.None
 }
 
-/// Last non-sub diagnostic before `before`.
-priv fn prev_jump_index(diags: Vec<fiveed.project.diagnostics.Diagnostic>, before: u64) -> Option<u64> {
-    let i = if before > diags.len() { diags.len() } else { before }
-    while i > 0u64 {
-        let ix = i - 1u64
-        match diags.get_view(ix) {
-            .Some(d) => if !d.sub {
-                return Option.Some(ix)
-            },
-            .None => (),
-        }
-        i = ix
-    }
-    Option.None
-}
-
 /// `goto_next_jump` (from `space n j` in the editor): the next non-sub jump after the cursor.
 pub fn jump_next(mut s: fiveed.app.state.State) -> tui.Action {
     let start = match current_index(s) {
@@ -371,32 +355,6 @@ pub fn jump_next(mut s: fiveed.app.state.State) -> tui.Action {
         .None => 0u64,
     }
     match next_jump_index(s.build.diagnostics.clone(), start) {
-        .Some(ix) => follow(mut s, ix),
-        .None => {
-            s.note("No more jumps")
-            tui.Action.None
-        }
-    }
-}
-
-/// `goto_prev_jump` (from `space n k` in the editor): the previous non-sub jump.
-pub fn jump_prev(mut s: fiveed.app.state.State) -> tui.Action {
-    let before = match current_index(s) {
-        .Some(i) => i,
-        .None => s.build.diagnostics.len(),
-    }
-    match prev_jump_index(s.build.diagnostics.clone(), before) {
-        .Some(ix) => follow(mut s, ix),
-        .None => {
-            s.note("No more jumps")
-            tui.Action.None
-        }
-    }
-}
-
-/// `goto_first_jump` (from `space n h` in the editor): the first jump of the list.
-pub fn jump_first(mut s: fiveed.app.state.State) -> tui.Action {
-    match next_jump_index(s.build.diagnostics.clone(), 0u64) {
         .Some(ix) => follow(mut s, ix),
         .None => {
             s.note("No more jumps")
