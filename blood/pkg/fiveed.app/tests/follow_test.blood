@@ -490,7 +490,10 @@ priv fn fw_wait_lines(mut sess: fiveed.app.session.Session, mut st: fiveed.app.s
 @target(os: "linux")
 test "mouse: drag, click-clear, double word, triple line and copy" {
     provide { std.sys.Host, pty.PtySys, std.os.Libc, terminal.TermWakeSys, std.sys.Threads = std.sys.Threads.Live } {
-        let st = fw_pty_state("cat", "cat", Vec.new<str>(), 4u16, 20u16)?
+        let sh_args = Vec.new<str>()
+        sh_args.push("-c".clone())
+        sh_args.push("stty -echo; cat".clone())
+        let st = fw_pty_state("cat", "sh", sh_args, 4u16, 20u16)?
         let sess = fiveed.app.session.Session.new("/tmp".clone())
         fiveed.app.session.Session.sync(mut sess, mut st)
         assert st.agents.panes[0u64].status is .Running
