@@ -25,10 +25,10 @@ pub fn reply_ok(bytes: [u8]) -> bool {
     if !std.bytes.starts_with(bytes, b"\x1b_G") || !std.bytes.ends_with(bytes, b"\x1b\\") {
         return false
     }
-    match terminal.parse_kitty_apc_reply(bytes) {
-        .Some(reply) => reply.status is .Ok && reply.image_id == QUERY_ID,
-        .None => false,
+    let .Some(reply) = terminal.parse_kitty_apc_reply(bytes) else {
+        return false
     }
+    reply.status is .Ok && reply.image_id == QUERY_ID
 }
 
 /// Send RGBA pixels (`w` x `h`, row 0 at the top) as image `id`, stored on
