@@ -10,7 +10,10 @@
 //!
 //! The frame encoder cannot call services, so `Gfx` here is plain data: the
 //! draw closure fills it, `Gfx.frame` packs one `Frame`, and the `worker`
-//! thread (which holds the GL context and the terminal fd) does the drawing.
+//! thread (which holds the GL context) renders the sprites and encodes the
+//! escape chunks. The worker never writes to the terminal: the chunks come
+//! back through a channel and the render thread's `drain` writes them, so the
+//! graphics stream and the TUI runtime's frame writer are the same thread.
 
 namespace fiveed.app.gfx
 
@@ -165,9 +168,13 @@ pub fn Gfx.frame(mut g: Gfx) -> Option<Frame> {
     Option.Some(f)
 }
 
-/// Worker thread: owns the GL context and writes the escape stream. Returns
-/// when the channel closes or the terminal goes away (EPIPE).
-pub fn worker(ch: std.sync.Channel<Frame>) needs { std.os.Libc, fiveed.gl.GlSys } {
+/// Worker thread: owns the GL context and encodes the escape stream into
+/// chunks for the render thread to write. Returns when the input channel
+/// closes or the output sink refuses a chunk (the terminal went away).
+pub fn worker(
+    ch: std.sync.Channel<Frame>,
+    sink: std.sync.Sink<Vec<u8>>,
+) needs { fiveed.gl.GlSys } {
     let gl = Gl.new()
     loop {
         let got = try std.sync.Channel.recv(ch)
@@ -177,17 +184,46 @@ pub fn worker(ch: std.sync.Channel<Frame>) needs { std.os.Libc, fiveed.gl.GlSys 
                     // Ask the terminal whether it can display images. Any terminal
                     // that speaks the graphics protocol answers OK; the reply comes
                     // back as input and flips the tier on in `note_reply`.
-                    if !write_all(GRAPHICS_QUERY) {
+                    if !emit_frames(GRAPHICS_QUERY, sink) {
                         break
                     }
                 }
-                if !show(mut gl, f) {
+                if !show(mut gl, f, sink) {
                     break
                 }
             },
             .Err(_) => break,
         }
     }
+}
+
+/// Render-thread side: drain every finished chunk from the worker and write
+/// it to stdout with one `Stdio.write_out` call per chunk. Runs in `tui.run`'s
+/// draw closure after the frame is drawn, so all terminal writes happen on
+/// one thread. Returns false once a write fails (EPIPE included), closing the
+/// channel so the worker stops encoding.
+pub fn drain(out: std.sync.Channel<Vec<u8>>) -> bool needs { std.sys.Stdio } {
+    let ok = true
+    loop {
+        match std.sync.Channel.try_recv(out) {
+            .Ok(chunk) => {
+                if ok {
+                    let wrote: bool = try {
+                        std.sys.Stdio.write_out(chunk.view_of())?
+                        true
+                    } catch {
+                        std.sys.IoError { .. } => false,
+                    }
+                    if !wrote {
+                        ok = false
+                        std.sync.Channel.close(out)
+                    }
+                }
+            }
+            .Err(_) => break,
+        }
+    }
+    ok
 }
 
 /// The capability question: a 1x1 query image with an id we recognise in the
@@ -222,35 +258,19 @@ priv fn Gl.new() -> Gl {
     }
 }
 
-/// Write every byte, retrying short writes and EINTR/EAGAIN. Returns false
-/// when the terminal is gone (EPIPE or any other error), which shuts the
-/// worker down instead of leaving a partial frame on screen.
-priv fn write_all(bytes: [u8]) -> bool needs { std.os.Libc } {
-    let at = 0u64
-    while at < bytes.len() {
-        let res: Result<i64, std.os.Errno> = try std.os.Libc.write(1, bytes[at..bytes.len()])
-        match res {
-            .Ok(n) => {
-                if n <= 0i64 {
-                    return false
-                }
-                at += n.to_u64()
-            }
-            .Err(e) => {
-                if e.code == std.os.EINTR || e.code == std.os.EAGAIN {
-                    continue
-                }
-                return false
-            }
-        }
+/// Send one chunk to the render thread. Returns false when the channel is
+/// closed (the terminal is gone), which shuts the worker down.
+priv fn send_chunk(bytes: [u8], sink: std.sync.Sink<Vec<u8>>) -> bool {
+    let chunk: Vec<u8> = bytes.to_vec()
+    match std.sync.Sink.try_send(sink, move chunk) {
+        .Ok(()) => true,
+        .Err(_) => false,
     }
-    true
 }
 
-/// Write a batch of complete escape frames, never more than about a kilobyte
-/// per write so a concurrent frame write from the render loop can only land
-/// between whole frames, never inside one.
-priv fn write_frames(bytes: [u8]) -> bool needs { std.os.Libc } {
+/// Hand a batch of complete escape frames to the render thread as chunks,
+/// never more than about a kilobyte each and cut only between whole frames.
+priv fn emit_frames(bytes: [u8], sink: std.sync.Sink<Vec<u8>>) -> bool {
     let at = 0u64
     let start = 0u64
     while at < bytes.len() {
@@ -260,14 +280,14 @@ priv fn write_frames(bytes: [u8]) -> bool needs { std.os.Libc } {
         }
         at = end + 2u64
         if at - start >= 1024u64 || at == bytes.len() {
-            if !write_all(bytes[start..at]) {
+            if !send_chunk(bytes[start..at], sink) {
                 return false
             }
             start = at
         }
     }
     if start < bytes.len() {
-        if !write_all(bytes[start..bytes.len()]) {
+        if !send_chunk(bytes[start..bytes.len()], sink) {
             return false
         }
     }
@@ -275,7 +295,7 @@ priv fn write_frames(bytes: [u8]) -> bool needs { std.os.Libc } {
 }
 
 /// Open the GL context and render+send both sprites for the cell size.
-priv fn send_sprites(mut gl: Gl, cell_w: u32, cell_h: u32, glow: [u8; 4]) -> bool needs { std.os.Libc, fiveed.gl.GlSys } {
+priv fn send_sprites(mut gl: Gl, cell_w: u32, cell_h: u32, glow: [u8; 4], sink: std.sync.Sink<Vec<u8>>) -> bool needs { fiveed.gl.GlSys } {
     if gl.no_gl {
         return false
     }
@@ -340,7 +360,7 @@ priv fn send_sprites(mut gl: Gl, cell_w: u32, cell_h: u32, glow: [u8; 4]) -> boo
     }
     fiveed.gfx.transmit(mut out, SPRITE_H, hw, hh, gl.hbuf.view_range(0u64, hneed))
 
-    if !write_frames(out.view_of()) {
+    if !emit_frames(out.view_of(), sink) {
         gl.gone = true
         return false
     }
@@ -351,13 +371,13 @@ priv fn send_sprites(mut gl: Gl, cell_w: u32, cell_h: u32, glow: [u8; 4]) -> boo
 
 /// Show one frame's edges, or take the last frame's images down. Returns
 /// false when the terminal is gone.
-priv fn show(mut gl: Gl, f: Frame) -> bool needs { std.os.Libc, fiveed.gl.GlSys } {
+priv fn show(mut gl: Gl, f: Frame, sink: std.sync.Sink<Vec<u8>>) -> bool needs { fiveed.gl.GlSys } {
     if !f.live || f.n == 0u32 {
         if gl.shown {
             let out = std.bytes.Bytes.new()
             fiveed.gfx.delete(mut out, SPRITE_V)
             fiveed.gfx.delete(mut out, SPRITE_H)
-            if !write_frames(out.view_of()) {
+            if !emit_frames(out.view_of(), sink) {
                 return false
             }
             gl.shown = false
@@ -365,7 +385,7 @@ priv fn show(mut gl: Gl, f: Frame) -> bool needs { std.os.Libc, fiveed.gl.GlSys 
         return true
     }
     if !gl.shown || gl.sent_w != f.cell_w || gl.sent_h != f.cell_h {
-        if !send_sprites(mut gl, f.cell_w, f.cell_h, f.glow) {
+        if !send_sprites(mut gl, f.cell_w, f.cell_h, f.glow, sink) {
             return !gl.gone
         }
     }
@@ -386,7 +406,7 @@ priv fn show(mut gl: Gl, f: Frame) -> bool needs { std.os.Libc, fiveed.gl.GlSys 
         i += 1u32
     }
     fiveed.gfx.back(mut out)
-    if !write_frames(out.view_of()) {
+    if !emit_frames(out.view_of(), sink) {
         return false
     }
     gl.shown = true
