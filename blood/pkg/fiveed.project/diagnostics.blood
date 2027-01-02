@@ -81,9 +81,10 @@ priv fn split_location(s: str) -> Option<(str, str, Option<str>)> {
                 .Some(c) => {
                     let first: str = pair[0u64..c].clone()
                     let tail: str = pair[c + 1u64..pair.len()].clone()
-                    let second: str = match std.bytes.find_byte_opt(tail, 44u8) {
-                        .Some(c2) => tail[0u64..c2].clone(),
-                        .None => tail,
+                    let second: str = if std.bytes.find_byte_opt(tail, 44u8) is .Some(c2) {
+                        tail[0u64..c2].clone()
+                    } else {
+                        tail
                     }
                     return Option.Some((s[0u64..idx].clone(), first, Option.Some(second)))
                 }
@@ -133,27 +134,21 @@ pub fn Diagnostic.parse(raw: str) -> Option<Diagnostic> {
         trimmed.clone()
     }
     let loc = split_location(target)
-    let (file_raw, line_s, col_opt) = match loc {
-        .Some(v) => v,
-        .None => return Option.None,
+    let .Some((file_raw, line_s, col_opt)) = loc else {
+        return Option.None
     }
     let file: str = trim_both(file_raw)
     let line_opt = parse_usize(line_s)
-    let line: u64 = match line_opt {
-        .Some(n) => n,
-        .None => return Option.None,
+    let .Some(line) = line_opt else {
+        return Option.None
     }
     if file.len() == 0u64 || line == 0u64 {
         return Option.None
     }
-    let col_str: str = match col_opt {
-        .Some(c) => c,
-        .None => "1".clone(),
-    }
+    let col_str: str = col_opt ?? "1".clone()
     let col_opt2 = parse_usize(col_str)
-    let col_parsed: u64 = match col_opt2 {
-        .Some(n) => n,
-        .None => return Option.None,
+    let .Some(col_parsed) = col_opt2 else {
+        return Option.None
     }
     let column: u64 = if col_parsed < 1u64 {
         1u64

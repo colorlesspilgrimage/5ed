@@ -57,13 +57,15 @@ pub fn indent_columns(bytes: [u8], tokens: [fiveed.syntax.lex.Token], width: u64
         } else {
             Option.None
         }
-        let outdent = match first {
-            .Some(t) => t.kind() is .BraceCl | .Case | .Default,
-            .None => false,
+        let outdent = if first is .Some(t) {
+            t.kind() is .BraceCl | .Case | .Default
+        } else {
+            false
         }
-        let pre = match first {
-            .Some(t) => t.preprocessor() || t.kind().category() is .Preprocessor,
-            .None => false,
+        let pre = if first is .Some(t) {
+            t.preprocessor() || t.kind().category() is .Preprocessor
+        } else {
+            false
         }
         let cols: u64 = if pre {
             0u64
