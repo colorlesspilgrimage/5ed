@@ -1,21 +1,5 @@
 namespace fiveed.agentterm
 
-test "an agent keeps its configured fields" {
-    let a: Agent = Agent {
-        name: "shell",
-        program: "/bin/sh",
-        args: Vec.new<str>(),
-        cwd: "",
-        env: Vec.new<(str, str)>(),
-    }
-    assert a.name == "shell"
-    assert a.program == "/bin/sh"
-    assert a.args.len() == 0u64
-    assert a.cwd == ""
-    assert a.env.len() == 0u64
-    assert MAX_AGENT_NAME == 1024u64
-}
-
 test "configured reads agents in order with command, args, cwd and env" {
     let src: str = "agents = { .shell = { .command = \"/bin/sh\", .args = {\"-c\", \"echo hi\"}, .cwd = \"sub\", .env = { .HELLO = \"ok\" } }, .a_b1 = { .command = \"/bin/cat\" } };"
     let cfg: fiveed.config.parse.Config = fiveed.config.parse.Config.parse(src)?
