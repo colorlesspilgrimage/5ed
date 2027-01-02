@@ -99,9 +99,11 @@ class WorkflowSafety(unittest.TestCase):
         self.assertNotIn("freetype", NIGHTLY.lower())
         self.assertNotIn("wayland", NIGHTLY.lower())
 
-    def test_gitignore_covers_build_rust(self):
+    def test_gitignore_has_no_rust_entries(self):
         lines = (ROOT / ".gitignore").read_text(encoding="utf8").splitlines()
-        self.assertIn("/build-rust/", lines)
+        self.assertNotIn("/build-rust/", lines)
+        self.assertNotIn("/target/", lines)
+        self.assertIn("build/", lines)
 
 
 if __name__ == "__main__":
