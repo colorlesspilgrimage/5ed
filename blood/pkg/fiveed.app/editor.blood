@@ -156,7 +156,7 @@ priv fn pane_wraps(s: fiveed.app.state.State, p: EditorPane) -> bool {
     }
 }
 
-priv fn tab_width(s: fiveed.app.state.State) -> u64 {
+pub fn tab_width(s: fiveed.app.state.State) -> u64 {
     let w = match s.config.number("default_tab_width") {
         .Some(n) => n.to_u64(),
         .None => 4u64,
@@ -168,6 +168,26 @@ priv fn tab_width(s: fiveed.app.state.State) -> u64 {
     } else {
         w
     }
+}
+
+/// Spaces per indent level (`indent_width`, clamped 1..64, default 4).
+pub fn indent_width(s: fiveed.app.state.State) -> u64 {
+    match s.config.number("indent_width") {
+        .Some(n) => {
+            let v = n.to_u64()
+            if v < 1u64 { 1u64 } else if v > 64u64 { 64u64 } else { v }
+        }
+        .None => 4u64,
+    }
+}
+
+/// Newline bytes for pane `i`: its EOL mode if set, else detected.
+pub fn newline_bytes(s: fiveed.app.state.State, i: u64) -> Vec<u8> {
+    let mode = match fiveed.app.state.State.eol_mode(s, s.panels[i].id) {
+        .Some(m) => m,
+        .None => fiveed.core.endings.detect_endings(s.panels[i].doc.buffer),
+    }
+    std.bytes.of_str(fiveed.core.endings.Endings.newline(mode))
 }
 
 /// 0 none, 1 error, 2 warning, 3 other: the diagnostic severity of 1-based

@@ -1300,7 +1300,7 @@ priv fn dirty_count(s: fiveed.app.state.State) -> u64 {
 /// cursor (`editing.rs::editing_command` -> `newline()`).
 priv fn insert_newline(mut s: fiveed.app.state.State) -> bool {
     let i = active_ix(s)
-    let nl = newline_bytes(s, i)
+    let nl = fiveed.app.editor.newline_bytes(s, i)
     insert_text(mut s, nl)
 }
 
@@ -1507,37 +1507,8 @@ priv fn edit_many(mut s: fiveed.app.state.State, move edits: Vec<fiveed.core.buf
     ok
 }
 
-priv fn indent_width_of(s: fiveed.app.state.State) -> u64 {
-    match s.config.number("indent_width") {
-        .Some(n) => {
-            let v = n.to_u64()
-            if v < 1u64 { 1u64 } else if v > 64u64 { 64u64 } else { v }
-        }
-        .None => 4u64,
-    }
-}
-
-priv fn tab_width_of(s: fiveed.app.state.State) -> u64 {
-    match s.config.number("default_tab_width") {
-        .Some(n) => {
-            let v = n.to_u64()
-            if v < 1u64 { 1u64 } else if v > 64u64 { 64u64 } else { v }
-        }
-        .None => 4u64,
-    }
-}
-
 priv fn indent_tabs_of(s: fiveed.app.state.State) -> bool {
     s.config.flag("indent_with_tabs", false)
-}
-
-/// Newline bytes for the active pane: its EOL mode if set, else detected.
-priv fn newline_bytes(s: fiveed.app.state.State, i: u64) -> Vec<u8> {
-    let mode = match fiveed.app.state.State.eol_mode(s, s.panels[i].id) {
-        .Some(m) => m,
-        .None => fiveed.core.endings.detect_endings(s.panels[i].doc.buffer),
-    }
-    std.bytes.of_str(fiveed.core.endings.Endings.newline(mode))
 }
 
 /// Rows touched by the selection (or the cursor row): inclusive `first..last`.
@@ -1615,9 +1586,9 @@ priv fn auto_indent(mut s: fiveed.app.state.State, mode: u64) -> bool {
     } else {
         (view.cursor, view.cursor)
     }
-    let width = indent_width_of(s)
+    let width = fiveed.app.editor.indent_width(s)
     let tabs = indent_tabs_of(s)
-    let tab = tab_width_of(s)
+    let tab = fiveed.app.editor.tab_width(s)
     let last = b.row(span.1)
     let prefix_end = b.start(last + 1u64)
     if prefix_end > fiveed.app.editor.MAX_SYNC_INDENT_BYTES {
@@ -1777,12 +1748,12 @@ priv fn open_long_braces(mut s: fiveed.app.state.State, close: str) -> bool {
     let lead = fiveed.app.editor.leading(b, line)
     let cut = if lead < pos { lead } else { pos }
     let prefix = fiveed.app.editor.slice_bytes(b, line.0, cut)
-    let nl = newline_bytes(s, i)
+    let nl = fiveed.app.editor.newline_bytes(s, i)
     let data = Vec.new<u8>()
     data.push(123u8)
     data.push_bytes(nl.view_of())
     data.push_bytes(prefix.view_of())
-    fiveed.app.editor.push_indent_unit(indent_width_of(s), indent_tabs_of(s), mut data)
+    fiveed.app.editor.push_indent_unit(fiveed.app.editor.indent_width(s), indent_tabs_of(s), mut data)
     let offset = data.len()
     data.push_bytes(nl.view_of())
     data.push_bytes(prefix.view_of())
@@ -1807,7 +1778,7 @@ priv fn enclose_lines(mut s: fiveed.app.state.State, open: str, close: str) -> b
     }
     let a = b.start(b.row(range.0))
     let z = b.line(b.row(range.1)).1
-    let nl = newline_bytes(s, i)
+    let nl = fiveed.app.editor.newline_bytes(s, i)
     let open_text = Vec.new<u8>()
     open_text.push_bytes(std.bytes.of_str(open).view_of())
     open_text.push_bytes(nl.view_of())

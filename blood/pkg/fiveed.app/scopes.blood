@@ -296,15 +296,6 @@ priv fn is_space(c: u8) -> bool {
     c == 32u8 || c == 9u8 || c == 10u8 || c == 13u8 || c == 11u8 || c == 12u8
 }
 
-/// The pane's line ending (`Endings.newline` for the pane's EOL mode).
-priv fn newline_bytes(s: fiveed.app.state.State, i: u64) -> Vec<u8> {
-    let mode = match fiveed.app.state.State.eol_mode(s, s.panels[i].id) {
-        .Some(m) => m,
-        .None => fiveed.core.endings.detect_endings(s.panels[i].doc.buffer),
-    }
-    std.bytes.of_str(fiveed.core.endings.Endings.newline(mode))
-}
-
 /// `place_in_scope`: put `{` above and `}` below the selected lines (or the
 /// cursor's line) and leave the cursor inside (`editing.rs::write_code`,
 /// `WriteCode::Enclose { open: "{", close: "}" }`).
@@ -322,7 +313,7 @@ pub fn place(mut s: fiveed.app.state.State) -> bool {
     let b = s.panels[i].doc.buffer
     let a = b.start(b.row(range.0))
     let z = b.line(b.row(range.1)).1
-    let nl = newline_bytes(s, i)
+    let nl = fiveed.app.editor.newline_bytes(s, i)
     let open = std.bytes.of_str("{")
     let close = std.bytes.of_str("}")
     let head = Vec.new<u8>()
