@@ -620,3 +620,26 @@ test "app: picking a command from the command lister runs it" {
     assert !s.listers.open
     assert s.panels.len() == before + 1u64
 }
+
+// --- Regression guards for the shipped binary ------------------------------
+
+test "app: main provides PoolTasks so the run loop's forks use worker threads" {
+    provide { std.sys.SystemFs } {
+        let src = file_text("pkg/fiveed.app/main.blood")?
+        assert std.text.contains(src, "std.tasks.PoolTasks")
+        assert !std.text.contains(src, "Tasks.Deterministic")
+    }
+}
+
+test "app: ticker document hash wraps without trapping on an open pane" {
+    provide { std.sys.SystemFs } {
+        let s = fresh_bound()?
+        assert fiveed.app.open_file(mut s, "README.md")
+        let disk = std.sync.Channel.unbounded<fiveed.app.jobs.DiskRequest>()
+        let sink = std.sync.Channel.sink(disk)
+        let t = fiveed.app.jobs.Ticker.new(move sink)
+        let _ = fiveed.app.jobs.Ticker.tick(mut t, s)
+        fiveed.app.jobs.Ticker.close(move t)
+        std.sync.Channel.release(move disk)
+    }
+}

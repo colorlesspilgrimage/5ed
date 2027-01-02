@@ -833,7 +833,9 @@ fn check_docs(
     }
 }
 
-/// Signature of the open documents (id, revision, dirty, path).
+/// Signature of the open documents (id, revision, dirty, path). FNV-1a hash:
+/// the multiply is meant to wrap.
+@overflow(wrap)
 priv fn docs_signature(s: fiveed.app.state.State) -> u64 {
     let h = 0xcbf29ce484222325u64
     for pane in s.panels {
