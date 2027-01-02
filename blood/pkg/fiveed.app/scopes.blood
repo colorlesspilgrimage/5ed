@@ -274,11 +274,11 @@ priv fn trim_is(bytes: Vec<u8>, text: str) -> bool {
     let n = bytes.len()
     let m = want.len()
     let lo = 0u64
-    while lo < n && is_space(bytes[lo]) {
+    while lo < n && fiveed.app.editor.is_ascii_space(bytes[lo]) {
         lo = lo + 1u64
     }
     let hi = n
-    while hi > lo && is_space(bytes[hi - 1u64]) {
+    while hi > lo && fiveed.app.editor.is_ascii_space(bytes[hi - 1u64]) {
         hi = hi - 1u64
     }
     if hi - lo != m {
@@ -290,10 +290,6 @@ priv fn trim_is(bytes: Vec<u8>, text: str) -> bool {
         }
     }
     true
-}
-
-priv fn is_space(c: u8) -> bool {
-    c == 32u8 || c == 9u8 || c == 10u8 || c == 13u8 || c == 11u8 || c == 12u8
 }
 
 /// `place_in_scope`: put `{` above and `}` below the selected lines (or the
