@@ -81,7 +81,7 @@ pub fn PromptState.ask(mut s: PromptState, kind: PromptKind, title: str, initial
         s.input = tui.TextInputState.single_line()
         s.second = tui.TextInputState.single_line()
     }
-    s.input.set_text(initial.clone())
+    s.input.set_text(fiveed.app.state.safe_text(initial))
     s.second.clear()
     s.active_second = false
 }

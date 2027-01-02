@@ -981,7 +981,7 @@ pub fn open_reword(mut s: fiveed.app.state.State, commit: str, message: str) {
         "Reword   /   Tab description    Enter save",
         summary,
     )
-    tui.TextInputState.set_text(mut s.prompt.second, description)
+    tui.TextInputState.set_text(mut s.prompt.second, fiveed.app.state.safe_text(description))
     s.git.reword_commit = commit.clone()
     s.focus = fiveed.app.state.Focus.Prompt
 }
@@ -2007,7 +2007,7 @@ pub fn failed(
                 "Commit   /   Tab description    Enter commit",
                 parts.0,
             )
-            tui.TextInputState.set_text(mut s.prompt.second, parts.1)
+            tui.TextInputState.set_text(mut s.prompt.second, fiveed.app.state.safe_text(parts.1))
             s.focus = fiveed.app.state.Focus.Prompt
             return
         }
