@@ -612,7 +612,15 @@ priv fn duplicate_line(mut s: fiveed.app.state.State) -> bool {
 priv fn insert_text(mut s: fiveed.app.state.State, move text: Vec<u8>) -> bool {
     let i = active_ix(s)
     let at = s.panels[i].view.cursor
-    edit_active(mut s, at, at, move text)
+    let added = text.len()
+    if edit_active(mut s, at, at, move text) {
+        // `Buffer.apply` leaves a cursor sitting on the insertion point before
+        // the new bytes; typed text and newlines go after them.
+        s.panels[i].view.cursor = at + added
+        true
+    } else {
+        false
+    }
 }
 
 priv fn undo_active(mut s: fiveed.app.state.State, redo: bool) -> bool {
@@ -801,13 +809,14 @@ priv fn normalize_pane_eol(mut s: fiveed.app.state.State, i: u64) {
     }
 }
 
+/// Queue the active pane for the run loop's `flush_file_ops`, which has the
+/// file capabilities `apply` lacks; a scratch pane asks for a path first.
 priv fn save_active(mut s: fiveed.app.state.State) -> bool {
     let i = active_ix(s)
     match s.panels[i].doc.path() {
         .Some(_) => {
             normalize_pane_eol(mut s, i)
-            fiveed.core.buffer.Buffer.mark_saved(mut s.panels[i].doc.buffer)
-            fiveed.app.state.State.note(mut s, "Saved")
+            s.file_saves.push(s.panels[i].id)
             true
         }
         .None => {
@@ -828,16 +837,57 @@ priv fn save_all_dirty(mut s: fiveed.app.state.State) -> u64 {
         }
         if dirty && has_path {
             normalize_pane_eol(mut s, i)
-            fiveed.core.buffer.Buffer.mark_saved(mut s.panels[i].doc.buffer)
+            s.file_saves.push(s.panels[i].id)
             saved += 1u64
+        } else if dirty && !has_path {
+            let _ = open_prompt(mut s, fiveed.app.prompt.PromptKind.BufferName, "Save as")
+            return saved
         }
     }
     if saved == 0u64 {
         fiveed.app.state.State.note(mut s, "No changed buffers")
-    } else {
-        fiveed.app.state.State.note(mut s, "Saved ${saved} buffers")
     }
     saved
+}
+
+/// Replace every non-overlapping occurrence of `find` with `repl` in the
+/// active buffer, left to right. Returns how many were replaced.
+pub fn replace_all_active(mut s: fiveed.app.state.State, find: str, repl: str) -> u64 {
+    if find.len() == 0u64 || s.panels.len() == 0u64 {
+        return 0u64
+    }
+    let i = active_ix(s)
+    let text = s.panels[i].doc.buffer.bytes()
+    let needle = std.bytes.of_str(find.clone())
+    let flen = needle.len()
+    let hay = text.len()
+    let hits = Vec.new<u64>()
+    let at: u64 = 0u64
+    while at + flen <= hay {
+        let match_here = true
+        for k in 0..flen {
+            if text[at + k] != needle[k] {
+                match_here = false
+                break
+            }
+        }
+        if match_here {
+            hits.push(at)
+            at += flen
+        } else {
+            at += 1u64
+        }
+    }
+    let count = hits.len()
+    let back: u64 = 0u64
+    while back < count {
+        let h = hits[count - 1u64 - back]
+        let data = Vec.new<u8>()
+        data.push_bytes(std.bytes.of_str(repl.clone()).view_of())
+        let _ = edit_active(mut s, h, h + flen, move data)
+        back += 1u64
+    }
+    count
 }
 
 priv fn open_prompt(
@@ -2093,8 +2143,11 @@ priv fn complete_word(mut s: fiveed.app.state.State) -> bool {
 
 priv fn open_git_panel(mut s: fiveed.app.state.State) -> tui.Action {
     s.git.open = true
+    s.git.loading = true
     s.overlay = Option.Some(fiveed.app.state.Panel.Git)
     s.focus = fiveed.app.state.Focus.Git
+    // The repository read is a job; the run loop submits it from `pending`.
+    s.pending.push(fiveed.app.state.Msg.GitRefresh)
     tui.Action.Redraw
 }
 
@@ -2941,8 +2994,8 @@ pub fn apply(mut s: fiveed.app.state.State, cmd: fiveed.config.commands.Command)
             if insert_text(mut s, std.bytes.of_str(" = {};")) { tui.Action.Redraw } else { tui.Action.None }
         }
         // The reference rev (`command.rs`) gives these two the default
-        // `CommandSpec`: no action (the 4coder text-input dispatch is not
-        // modelled yet). Kept as explicit no-ops for the parity audit.
+        // `CommandSpec`: no action. Typed characters reach the buffer through
+        // `on_key_matched` (which calls `type_text`), not through `apply`.
         .WriteTextInput | .WriteTextAndAutoIndent => tui.Action.None,
         .MoveLeftAlphaNumericBoundary => {
             let _ = boundary_move(mut s, false, 0u64, false)
@@ -3236,6 +3289,51 @@ pub fn on_key(mut s: fiveed.app.state.State, ev: terminal.Event) -> tui.Action {
 ///
 /// The agent pane routes `keys_agent` first: a chord bound there belongs to
 /// 5ed even when its command is a no-op (it must not reach the program).
+/// The character a key press types: a printable scalar with no Control, Alt,
+/// Super or Hyper/Meta modifier (Shift and CapsLock are already folded into
+/// `code` by the decoder). Same predicate as `TextInputState.handle_key`.
+priv fn typed_scalar(ev: terminal.Event) -> Option<u32> {
+    match ev {
+        .Key { code, mods, kind, key: _, us_key: _ } => {
+            if kind == terminal.KEY_RELEASE {
+                return Option.None
+            }
+            let extra_mods = tui.engine.KEY_EXTRA_MODS
+            if code >= 32u32 && code != 127u32 && code <= 0x10FFFFu32
+                && !(code >= 0x80u32 && code <= 0x9Fu32)
+                && !(code >= 0xD800u32 && code <= 0xDFFFu32)
+                && !(code >= 0xE000u32 && code <= 0xF8FFu32)
+                && !terminal.is_term_hazard(code)
+                && (mods & (terminal.MOD_CTRL | extra_mods)) == 0 {
+                Option.Some(code)
+            } else {
+                Option.None
+            }
+        }
+        _ => Option.None,
+    }
+}
+
+/// Insert the character `ev` types at the cursor: `write_text_input` /
+/// `write_text_and_auto_indent`, and the always-bound text input that any
+/// printable key no binding claims gets (docs/bindings.md).
+pub fn type_text(mut s: fiveed.app.state.State, ev: terminal.Event) -> tui.Action {
+    match typed_scalar(ev) {
+        .Some(code) => {
+            if s.panels.len() == 0u64 {
+                return tui.Action.None
+            }
+            let ch = std.text.from_scalar(code)
+            if insert_text(mut s, std.bytes.of_str(ch)) {
+                tui.Action.Redraw
+            } else {
+                tui.Action.None
+            }
+        }
+        .None => tui.Action.None,
+    }
+}
+
 pub fn on_key_matched(mut s: fiveed.app.state.State, ev: terminal.Event) -> (bool, tui.Action) {
     // An interactive multi-paste owns the keyboard until Return/Escape.
     if s.multi_paste is .Some(_) {
@@ -3253,11 +3351,30 @@ pub fn on_key_matched(mut s: fiveed.app.state.State, ev: terminal.Event) -> (boo
                         s.keyboard.push(name_of(cmd))
                     }
                     s.last_key = name.clone()
+                    if cmd is fiveed.config.commands.Command.WriteTextInput
+                        || cmd is fiveed.config.commands.Command.WriteTextAndAutoIndent {
+                        return (true, type_text(mut s, ev))
+                    }
                     (true, apply(mut s, cmd))
                 }
-                .None => (false, tui.Action.None),
+                .None => {
+                    // Always-bound text input: an unbound printable key in the
+                    // editor writes itself into the buffer.
+                    if s.focus is fiveed.app.state.Focus.Editor && typed_scalar(ev) is .Some(_) {
+                        (true, type_text(mut s, ev))
+                    } else {
+                        (false, tui.Action.None)
+                    }
+                }
             }
         }
-        .None => (false, tui.Action.None),
+        .None => {
+            // Characters with no key name (non-US layouts, emoji) still type.
+            if s.focus is fiveed.app.state.Focus.Editor && typed_scalar(ev) is .Some(_) {
+                (true, type_text(mut s, ev))
+            } else {
+                (false, tui.Action.None)
+            }
+        }
     }
 }

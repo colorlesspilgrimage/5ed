@@ -150,6 +150,41 @@ pub fn Config.iter(c: Config) -> [(str, u32, Value)] from { c } {
     c.assignments.view_of()
 }
 
+/// Copy `base` with every assignment of `extra` appended after it, so `extra`
+/// wins for any `(key, index)` it assigns. Used to layer `bindings.5ed` over
+/// `config.5ed` into the one `Config` that `Bindings.load` reads.
+pub fn Config.appended(base: Config, extra: Config) -> Config {
+    let out = Config {
+        version: base.version,
+        assignments: Vec.new<(str, u32, Value)>(),
+        values: base.values + extra.values,
+        index: Map.new<u32, Map<str, u64>>(),
+    }
+    for entry in base.iter() {
+        let (key, index, value) = entry
+        let pos = out.assignments.len()
+        out.assignments.push((key.clone(), index, value.clone()))
+        let inner = match out.index.remove(index) {
+            .Some(m) => m,
+            .None => Map.new<str, u64>(),
+        }
+        inner.insert(key.clone(), pos)
+        out.index.insert(index, inner)
+    }
+    for entry in extra.iter() {
+        let (key, index, value) = entry
+        let pos = out.assignments.len()
+        out.assignments.push((key.clone(), index, value.clone()))
+        let inner = match out.index.remove(index) {
+            .Some(m) => m,
+            .None => Map.new<str, u64>(),
+        }
+        inner.insert(key.clone(), pos)
+        out.index.insert(index, inner)
+    }
+    out
+}
+
 /// Position in `assignments` of the last assignment for `(key, index)`.
 priv fn Config.position(c: Config, key: str, index: u32) -> Option<u64> {
     match c.index.get_view(index) {

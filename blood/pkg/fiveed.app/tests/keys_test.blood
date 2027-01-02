@@ -650,7 +650,7 @@ test "keys: editing and movement commands keep buffer invariants" {
 }
 
 test "keys: save, prompt, lister and panel commands" {
-    provide { std.sys.SystemFs } {
+    provide { std.sys.Host, std.tasks.Tasks.Deterministic } {
         let scratch = keys_empty_state()?
         let act = fiveed.app.keys.apply(mut scratch, fiveed.config.commands.Command.Save)
         assert act is .Redraw
@@ -659,18 +659,30 @@ test "keys: save, prompt, lister and panel commands" {
         assert scratch.prompt.kind is .BufferName
         check_invariants(scratch)
 
-        let state = opened_state("../ship_files/config.5ed")?
+        // Save writes the file: `apply` queues the pane and `flush_file_ops`
+        // (the run loop, which has the file capabilities) does the write.
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("fiveed-app-save")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let path = std.path.join(std.r#test.TempDir.path(td), "saved.txt")
+        let bytes = std.text.into_bytes(move "one\n".clone())
+        std.sys.Fs.write(path.clone(), std.bytes.Bytes.into_vec(move bytes))?
+        let state = opened_state(path)?
         let _ = fiveed.app.keys.apply(mut state, fiveed.config.commands.Command.GotoEndOfFile)
         let _ = fiveed.app.keys.apply(mut state, fiveed.config.commands.Command.WriteSpace)
         assert fiveed.core.buffer.Buffer.is_dirty(state.panels[0].doc.buffer)
         let _ = fiveed.app.keys.apply(mut state, fiveed.config.commands.Command.Save)
+        assert state.file_saves.len() == 1u64
+        assert fiveed.app.flush_file_ops(mut state)
         assert !fiveed.core.buffer.Buffer.is_dirty(state.panels[0].doc.buffer)
         assert state.message == "Saved"
+        assert std.sys.Fs.read_text(path.clone())? == "one\n "
         let _ = fiveed.app.keys.apply(mut state, fiveed.config.commands.Command.WriteSpace)
         assert fiveed.core.buffer.Buffer.is_dirty(state.panels[0].doc.buffer)
         let _ = fiveed.app.keys.apply(mut state, fiveed.config.commands.Command.SaveAllDirtyBuffers)
+        assert fiveed.app.flush_file_ops(mut state)
         assert !fiveed.core.buffer.Buffer.is_dirty(state.panels[0].doc.buffer)
-        assert state.message.contains("Saved")
+        assert state.message == "Saved"
+        assert std.sys.Fs.read_text(path.clone())? == "one\n  "
         check_invariants(state)
 
         // Prompt kinds.
@@ -1106,6 +1118,11 @@ test "keys: git panel history keys dispatch through on_event" {
     assert act is .Redraw
     assert state.focus is .Git
     assert state.overlay is .Some(.Git)
+    // Opening the panel queues the repository read; drop it so the queued
+    // message counts below only see the keys under test.
+    assert state.pending.len() == 1u64
+    assert state.pending[0u64] is .GitRefresh
+    state.pending.clear()
     // A synthetic snapshot is enough to route the Commits box keys.
     let hash = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
     let lists = fiveed.git.model.Lists.new()
@@ -1273,7 +1290,7 @@ test "keys: open_long_braces, if0_off and text writers insert templates" {
     let _ = fiveed.app.keys.apply(mut u, fiveed.config.commands.Command.WriteTodo)
     assert buffer_text(u) == "// TODO: abc\n"
     let _ = fiveed.app.keys.apply(mut u, fiveed.config.commands.Command.WriteZeroStruct)
-    assert buffer_text(u) == " = {};// TODO: abc\n"
+    assert buffer_text(u) == "// TODO:  = {};abc\n"
     check_invariants(u)
 }
 

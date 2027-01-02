@@ -473,6 +473,14 @@ pub struct State {
     /// Key name of the key being dispatched (`project_fkey_command` reads it
     /// to find which F-key was pressed).
     pub last_key: str,
+    /// File work queued by `apply` (which has no capabilities) for the run
+    /// loop's `flush_file_ops`: pane ids to save, `(pane, path)` save-as and
+    /// rename pairs, pane ids to delete, and directories to make.
+    pub file_saves: Vec<u64>,
+    pub file_save_as: Vec<(u64, str)>,
+    pub file_renames: Vec<(u64, str)>,
+    pub file_deletes: Vec<u64>,
+    pub file_mkdirs: Vec<str>,
 }
 
 /// A fresh shell with one scratch pane and the bindings loaded from `config`.
@@ -532,6 +540,11 @@ pub fn State.new(config: fiveed.config.parse.Config) -> State {
         exit_confirm: false,
         mouse: true,
         last_key: "".clone(),
+        file_saves: Vec.new<u64>(),
+        file_save_as: Vec.new<(u64, str)>(),
+        file_renames: Vec.new<(u64, str)>(),
+        file_deletes: Vec.new<u64>(),
+        file_mkdirs: Vec.new<str>(),
     }
 }
 

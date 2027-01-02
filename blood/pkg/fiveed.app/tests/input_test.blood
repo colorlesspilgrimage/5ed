@@ -1,0 +1,171 @@
+//! Input wiring tests: `bindings.5ed` layered over `config.5ed`, the
+//! always-bound text input, and the key handling of the prompt and lister.
+namespace fiveed.app
+
+priv fn input_state() -> fiveed.app.state.State fails { fiveed.config.parse.ConfigError } {
+    fiveed.app.state.State.default_state()?
+}
+
+priv fn input_key(code: u32, mods: u8) -> terminal.Event {
+    terminal.Event.Key { code, mods, kind: terminal.KEY_PRESS, key: code, us_key: Option.None }
+}
+
+priv fn input_text(s: fiveed.app.state.State) -> str {
+    let buf = s.panels[0].doc.buffer
+    let len = fiveed.core.buffer.Buffer.len(buf)
+    let out = std.bytes.Bytes.new()
+    fiveed.core.buffer.Buffer.slice_into(buf, 0u64, len, mut out)
+    std.bytes.Bytes.into_str_lossy(move out)
+}
+
+priv fn input_set(mut s: fiveed.app.state.State, text: str) -> bool {
+    let data = std.bytes.of_str(text)
+    let views = Vec.new<fiveed.core.buffer.View>()
+    views.push(s.panels[0].view)
+    let ok: bool = try {
+        s.panels[0].doc.buffer.edit(
+            [fiveed.core.buffer.Edit { lo: 0u64, hi: 0u64, text: data }],
+            mut views.view_of_mut(),
+        )?
+        true
+    } catch {
+        fiveed.core.buffer.EditError.Overlapping => false,
+        fiveed.core.buffer.EditError.OutOfRange => false,
+    }
+    if ok {
+        s.panels[0].view = views[0]
+    }
+    ok
+}
+
+test "input: shipped bindings layer over config and bind the command lister" {
+    provide { std.sys.SystemFs } {
+        let cfg = fiveed.config.parse.Config.parse("version(1);\nmapping = \"\";\n")?
+        let src = std.sys.Fs.read_text("../ship_files/bindings.5ed")?
+        let bindings = fiveed.config.parse.Config.parse(src)?
+        let merged = fiveed.config.parse.Config.appended(cfg, bindings)
+        let state = fiveed.app.state.State.new(merged)
+        assert fiveed.app.keys.route(state, "X", terminal.MOD_ALT)
+            is .Some(fiveed.config.commands.Command.CommandLister)
+        let act = fiveed.app.keys.on_key(mut state, input_key(120u32, terminal.MOD_ALT))
+        assert act is .Redraw
+        assert state.listers.open
+        assert state.listers.kind is .Commands
+        assert state.focus is .Lister
+        // A bare config binds nothing: the lister chord is dead without the file.
+        let bare = input_state()?
+        assert fiveed.app.keys.route(bare, "X", terminal.MOD_ALT) is .None
+    }
+}
+
+test "input: unbound printable keys type into the editor buffer" {
+    let s = input_state()?
+    let empty = std.bytes.Bytes.new()
+    let a = fiveed.app.on_event(mut s, input_key(97u32, 0u8), empty.view_of())
+    assert a is .Redraw
+    assert input_text(s) == "a"
+    assert s.panels[0].view.cursor == 1u64
+    let _ = fiveed.app.on_event(mut s, input_key(98u32, 0u8), empty.view_of())
+    assert input_text(s) == "ab"
+    assert s.panels[0].view.cursor == 2u64
+    // A bound chord is not text.
+    let _ = fiveed.app.on_event(mut s, input_key(97u32, terminal.MOD_CTRL), empty.view_of())
+    assert input_text(s) == "ab"
+    // A release event types nothing.
+    let rel = terminal.Event.Key { code: 99u32, mods: 0u8, kind: terminal.KEY_RELEASE, key: 99u32, us_key: Option.None }
+    let _ = fiveed.app.on_event(mut s, rel, empty.view_of())
+    assert input_text(s) == "ab"
+}
+
+test "input: prompt keys type, cancel and queue the submit" {
+    let s = input_state()?
+    let empty = std.bytes.Bytes.new()
+    let _ = fiveed.app.keys.apply(mut s, fiveed.config.commands.Command.GotoLine)
+    assert s.focus is .Prompt
+    let _ = fiveed.app.on_event(mut s, input_key('3', 0u8), empty.view_of())
+    let _ = fiveed.app.on_event(mut s, input_key('1', 0u8), empty.view_of())
+    assert s.prompt.text() == "31"
+    let _ = fiveed.app.on_event(mut s, input_key(terminal.KEY_BACKSPACE, 0u8), empty.view_of())
+    assert s.prompt.text() == "3"
+    let act = fiveed.app.on_event(mut s, input_key(terminal.KEY_ENTER, 0u8), empty.view_of())
+    assert act is .Redraw
+    assert s.pending.len() == 1u64
+    assert s.pending[0u64] is .PromptSubmit
+    assert s.prompt.open
+    // Escape closes the prompt, returns focus to the editor and submits nothing.
+    let _ = fiveed.app.keys.apply(mut s, fiveed.config.commands.Command.GotoLine)
+    let _ = fiveed.app.on_event(mut s, input_key(terminal.KEY_ESCAPE, 0u8), empty.view_of())
+    assert !s.prompt.open
+    assert s.focus is .Editor
+    assert s.pending.len() == 1u64
+}
+
+test "input: go-to-line submit moves the cursor to that line" {
+    let s = input_state()?
+    assert input_set(mut s, "a\nb\nc\nd\n")
+    let _ = fiveed.app.keys.apply(mut s, fiveed.config.commands.Command.GotoLine)
+    let empty = std.bytes.Bytes.new()
+    let _ = fiveed.app.on_event(mut s, input_key('3', 0u8), empty.view_of())
+    let _ = fiveed.app.on_event(mut s, input_key(terminal.KEY_ENTER, 0u8), empty.view_of())
+    let requests = std.sync.Channel.unbounded<fiveed.app.jobs.JobRequest>()
+    let request_sink = std.sync.Channel.sink(requests)
+    let results = std.sync.Channel.unbounded<fiveed.app.jobs.JobReply>()
+    let result_sink = std.sync.Channel.sink(results)
+    let inbox = std.sync.Channel.new<fiveed.app.state.Msg>(4u64)
+    let inbox_sink = std.sync.Channel.sink(inbox)
+    let jobs = fiveed.app.jobs.Jobs.new(move request_sink, move results, move result_sink, move inbox_sink)
+    assert fiveed.app.handle_msg(mut s, mut jobs, fiveed.app.state.Msg.Noop) is .Redraw
+    assert s.pending.len() == 0u64
+    assert !s.prompt.open
+    assert s.focus is .Editor
+    assert s.panels[0].view.cursor == 4u64
+    fiveed.app.jobs.Jobs.close(move jobs)
+    std.sync.Channel.release(move requests)
+    std.sync.Channel.release(move inbox)
+}
+
+test "input: opening the git panel queues the repository read" {
+    let s = input_state()?
+    let _ = fiveed.app.keys.apply(mut s, fiveed.config.commands.Command.GitOpen)
+    assert s.git.open
+    assert s.git.loading
+    assert s.pending.len() == 1u64
+    assert s.pending[0u64] is .GitRefresh
+    // Ctrl+R in the panel asks for a fresh read.
+    let empty = std.bytes.Bytes.new()
+    let _ = fiveed.app.on_event(mut s, input_key('r', terminal.MOD_CTRL), empty.view_of())
+    assert s.pending.len() == 2u64
+    assert s.pending[1u64] is .GitRefresh
+}
+
+test "input: lister keys filter, move, pick and dismiss" {
+    let s = input_state()?
+    let empty = std.bytes.Bytes.new()
+    let _ = fiveed.app.keys.apply(mut s, fiveed.config.commands.Command.CommandLister)
+    assert s.listers.open
+    let total = s.listers.count()
+    assert total > 5u64
+    let typed = "toggle_line_numbers"
+    for i in 0..typed.len() {
+        let ch = typed.byte(i).to_u32()
+        let _ = fiveed.app.on_event(mut s, input_key(ch, 0u8), empty.view_of())
+    }
+    let filtered = s.listers.count()
+    assert filtered >= 1u64
+    assert filtered < total
+    let act = fiveed.app.on_event(mut s, input_key(terminal.KEY_ENTER, 0u8), empty.view_of())
+    assert act is .Redraw
+    assert !s.listers.open
+    assert s.focus is .Editor
+    // The pick ran the command: line numbers were on and are now off.
+    assert !s.theme.show_line_number_margins
+    // Down and Up move the selection; Escape leaves the lister.
+    let _ = fiveed.app.keys.apply(mut s, fiveed.config.commands.Command.CommandLister)
+    let _ = fiveed.app.on_event(mut s, input_key(terminal.KEY_DOWN, 0u8), empty.view_of())
+    assert s.listers.selected == 1u64
+    let _ = fiveed.app.on_event(mut s, input_key(terminal.KEY_UP, 0u8), empty.view_of())
+    assert s.listers.selected == 0u64
+    let _ = fiveed.app.on_event(mut s, input_key(terminal.KEY_ESCAPE, 0u8), empty.view_of())
+    assert !s.listers.open
+    assert s.focus is .Editor
+}
