@@ -602,17 +602,13 @@ pub fn read_log_traced(
     std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
     let pkg_rows: Vec<fiveed.git.model.Row> = Vec.new()
-    let pkg_opt: Option<fiveed.git.history.Info> = fiveed.git.history.pkg_log(
+    if fiveed.git.history.pkg_log(
         repo.root.clone(), count, graph, mut pkg_rows,
-    )
-    match pkg_opt {
-        .Some(info) => {
-            for r in pkg_rows {
-                lists.push(fiveed.git.model.ListKind.Commits, r)
-            }
-            return (info, true)
-        },
-        .None => (),
+    ) is .Some(info) {
+        for r in pkg_rows {
+            lists.push(fiveed.git.model.ListKind.Commits, r)
+        }
+        return (info, true)
     }
     let n: u64 = if count < 1u64 { 1u64 } else if count > 5000u64 { 5000u64 } else { count }
     let args: Vec<str> = ["log", "--no-show-signature", "-${n}"]
@@ -835,12 +831,9 @@ priv fn refs_submodule(line: str) -> Option<fiveed.git.model.Row> {
         } catch {
             _ => Option.None,
         }
-        match open {
-            .Some(at) => {
-                described = path[at + 2u64..path.len() - 1u64].clone()
-                path = path[0u64..at].clone()
-            },
-            .None => (),
+        if open is .Some(at) {
+            described = path[at + 2u64..path.len() - 1u64].clone()
+            path = path[0u64..at].clone()
         }
     }
     let mark: str = if state == 45u8 {
@@ -1004,41 +997,37 @@ priv fn read_refs(
     }
 
     let branch_opt: Option<str> = info.branch.clone()
-    match branch_opt {
-        .Some(branch) => {
-            if !state.unborn {
-                let summary: str = match info.upstream.clone() {
-                    .None => "${branch}  (no upstream)",
-                    .Some(up) => {
-                        if info.gone {
-                            "${branch} -> ${up}  (gone)"
-                        } else if info.ahead + info.behind > 0u64 {
-                            "${branch} -> ${up}  (ahead ${info.ahead}, behind ${info.behind})"
-                        } else {
-                            "${branch} -> ${up}"
-                        }
-                    },
+    if branch_opt is .Some(branch) {
+        if !state.unborn {
+            let summary: str = if info.upstream.clone() is .Some(up) {
+                if info.gone {
+                    "${branch} -> ${up}  (gone)"
+                } else if info.ahead + info.behind > 0u64 {
+                    "${branch} -> ${up}  (ahead ${info.ahead}, behind ${info.behind})"
+                } else {
+                    "${branch} -> ${up}"
                 }
-                let existing = state.lists.get(fiveed.git.model.ListKind.Status)
-                let count: u64 = existing.len()
-                if count > 0u64 {
-                    let first = existing[0u64].clone()
-                    let copy: Vec<fiveed.git.model.Row> = Vec.new()
-                    copy.push(fiveed.git.model.Row {
-                        label: fiveed.git.model.display_label(summary),
-                        item: first.item.clone(),
-                        current: first.current,
-                    })
-                    let i: u64 = 1u64
-                    while i < count {
-                        copy.push(existing[i].clone())
-                        i = i + 1u64
-                    }
-                    state.lists.set(fiveed.git.model.ListKind.Status, copy)
-                }
+            } else {
+                "${branch}  (no upstream)"
             }
-        },
-        .None => (),
+            let existing = state.lists.get(fiveed.git.model.ListKind.Status)
+            let count: u64 = existing.len()
+            if count > 0u64 {
+                let first = existing[0u64].clone()
+                let copy: Vec<fiveed.git.model.Row> = Vec.new()
+                copy.push(fiveed.git.model.Row {
+                    label: fiveed.git.model.display_label(summary),
+                    item: first.item.clone(),
+                    current: first.current,
+                })
+                let i: u64 = 1u64
+                while i < count {
+                    copy.push(existing[i].clone())
+                    i = i + 1u64
+                }
+                state.lists.set(fiveed.git.model.ListKind.Status, copy)
+            }
+        }
     }
 
     let list_opt: Option<str> = try {
@@ -1046,12 +1035,9 @@ priv fn read_refs(
     } catch {
         _ => Option.None,
     }
-    match list_opt {
-        .Some(list) => {
-            let rows: Vec<fiveed.git.model.Row> = refs_worktrees(list, repo.root)
-            state.lists.set(fiveed.git.model.ListKind.Worktrees, rows)
-        },
-        .None => (),
+    if list_opt is .Some(list) {
+        let rows: Vec<fiveed.git.model.Row> = refs_worktrees(list, repo.root)
+        state.lists.set(fiveed.git.model.ListKind.Worktrees, rows)
     }
     let has_modules: bool = try {
         std.sys.Fs.exists(std.path.join(repo.root, ".gitmodules"))?
@@ -1064,28 +1050,22 @@ priv fn read_refs(
         } catch {
             _ => Option.None,
         }
-        match status_opt {
-            .Some(status) => {
-                for line in std.text.lines(status) {
-                    if line.len() > 2u64 {
-                        match refs_submodule(line.clone()) {
-                            .Some(row) => {
-                                match row.item.clone() {
-                                    .Submodule { path } => {
-                                        if std.text.starts_with(line, "-") {
-                                            info.uninitialized.push(path)
-                                        }
-                                    },
-                                    _ => (),
+        if status_opt is .Some(status) {
+            for line in std.text.lines(status) {
+                if line.len() > 2u64 {
+                    if refs_submodule(line.clone()) is .Some(row) {
+                        match row.item.clone() {
+                            .Submodule { path } => {
+                                if std.text.starts_with(line, "-") {
+                                    info.uninitialized.push(path)
                                 }
-                                state.lists.push(fiveed.git.model.ListKind.Submodules, row)
                             },
-                            .None => (),
+                            _ => (),
                         }
+                        state.lists.push(fiveed.git.model.ListKind.Submodules, row)
                     }
                 }
-            },
-            .None => (),
+            }
         }
     }
     state.refs = info
@@ -1126,16 +1106,13 @@ priv fn read_ops(
     let (found, superproject) = detect_op_with_super(repo, mut runner)?
     state.in_progress = found
     state.refs.superproject = superproject
-    match found {
-        .Some(op) => {
-            let skip: str = if op.skips() { ", skip" } else { "" }
-            state.lists.push(fiveed.git.model.ListKind.Status, fiveed.git.model.Row {
-                label: fiveed.git.model.display_label("IN PROGRESS: ${op.name()}   m  continue, abort${skip}"),
-                item: fiveed.git.model.Item.Operation { op },
-                current: false,
-            })
-        },
-        .None => (),
+    if found is .Some(op) {
+        let skip: str = if op.skips() { ", skip" } else { "" }
+        state.lists.push(fiveed.git.model.ListKind.Status, fiveed.git.model.Row {
+            label: fiveed.git.model.display_label("IN PROGRESS: ${op.name()}   m  continue, abort${skip}"),
+            item: fiveed.git.model.Item.Operation { op },
+            current: false,
+        })
     }
 }
 
@@ -1163,9 +1140,8 @@ priv fn repo_preview(
         .Head | .Operation { .. } => (),
         .Branch { name } => {
             let target: str = fiveed.git.model.check_ref(name)?
-            match fiveed.git.history.pkg_oneline(repo.root.clone(), target.clone()) {
-                .Some(work) => return fiveed.git.model.Preview { work, staged: std.bytes.Bytes.new() },
-                .None => (),
+            if fiveed.git.history.pkg_oneline(repo.root.clone(), target.clone()) is .Some(work) {
+                return fiveed.git.model.Preview { work, staged: std.bytes.Bytes.new() }
             }
             let args: Vec<str> = ["log"]
             for flag in LOG_ONELINE {
@@ -1392,13 +1368,15 @@ pub fn pkg_diff_change(
         }
         let old_oid: Option<git.Oid> = d.old_oid.clone()
         let new_oid: Option<git.Oid> = d.new_oid.clone()
-        match old_oid.clone() {
-            .Some(id) => if !fiveed.git.pkgread.short_ok(store, id, 7u64) { return Option.None },
-            .None => (),
+        if old_oid is .Some(id) {
+            if !fiveed.git.pkgread.short_ok(store, id.clone(), 7u64) {
+                return Option.None
+            }
         }
-        match new_oid.clone() {
-            .Some(id) => if !fiveed.git.pkgread.short_ok_any(store, id, 7u64) { return Option.None },
-            .None => (),
+        if new_oid is .Some(id) {
+            if !fiveed.git.pkgread.short_ok_any(store, id.clone(), 7u64) {
+                return Option.None
+            }
         }
         let old_buf: Vec<u8> = match old_oid.clone() {
             .Some(id) => try {
@@ -1468,9 +1446,8 @@ priv fn diff_change(
 ) -> std.bytes.Bytes needs {
     std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
-    match pkg_diff_change(repo.root.clone(), change.clone(), staged) {
-        .Some(bytes) => return bytes,
-        .None => (),
+    if pkg_diff_change(repo.root.clone(), change.clone(), staged) is .Some(bytes) {
+        return bytes
     }
     let args: Vec<str> = [
         "diff",
@@ -1526,9 +1503,8 @@ priv fn refs_preview(
             let tag: bool = item is .Tag { .. }
             let prefix: str = if tag { "refs/tags/" } else { "refs/remotes/" }
             let target: str = "${prefix}${fiveed.git.model.check_ref(name)?}"
-            match fiveed.git.history.pkg_oneline(repo.root.clone(), target.clone()) {
-                .Some(work) => return fiveed.git.model.Preview { work, staged: std.bytes.Bytes.new() },
-                .None => (),
+            if fiveed.git.history.pkg_oneline(repo.root.clone(), target.clone()) is .Some(work) {
+                return fiveed.git.model.Preview { work, staged: std.bytes.Bytes.new() }
             }
             let args: Vec<str> = ["log"]
             for flag in LOG_ONELINE {
@@ -1606,9 +1582,8 @@ priv fn repo_execute(
                 ["add", "--"]
             }
             if change.fully_staged() && change.status.index() is .Renamed {
-                match change.original {
-                    .Some(original) => args.push(original.clone()),
-                    .None => (),
+                if change.original is .Some(original) {
+                    args.push(original.clone())
                 }
             }
             args.push(change.path.clone())
@@ -2081,9 +2056,8 @@ priv fn detect_op_with_super(
     std.sys.Env,
     std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
-    match fiveed.git.ops.pkg_detect(repo.root.clone()) {
-        .Some(found) => return found,
-        .None => (),
+    if fiveed.git.ops.pkg_detect(repo.root.clone()) is .Some(found) {
+        return found
     }
     let args: Vec<str> = [
         "rev-parse",
