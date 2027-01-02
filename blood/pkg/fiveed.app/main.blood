@@ -70,7 +70,7 @@ pub fn open_file(mut s: fiveed.app.state.State, path: str) -> bool needs { std.s
 /// Entry point: parse args, load config/project, open the runtime and run.
 pub fn main() -> u8 {
     provide {
-        std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess,
+        std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.SystemStdio,
         std.sys.Env = std.sys.Env.Snapshot, std.sys.FsSys, std.mem.Arena, std.os.Libc, std.os.ExitCleanup,
         terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys,
         pty.PtySys, std.sys.Threads = std.sys.Threads.Live,
@@ -83,18 +83,20 @@ pub fn main() -> u8 {
         let cli = fiveed.app.parse_args(args)
         match cli {
             .Help => {
-                std.os.print("${fiveed.app.USAGE}\n") ?? ()
+                let usage: [u8] = "${fiveed.app.USAGE}\n"
+                std.sys.Stdio.write_out(usage) ?? ()
                 return 0u8
             }
             .Version => {
-                std.os.print("5ed 0.1.0\n") ?? ()
+                let version: [u8] = "5ed 0.1.0\n"
+                std.sys.Stdio.write_out(version) ?? ()
                 return 0u8
             }
             .Run { files } => {
                 let state: fiveed.app.state.State = match (try fiveed.app.load_state()) {
                     .Ok(s) => s,
                     .Err(_) => {
-                        std.os.eprint("5ed: could not load config\n") ?? ()
+                        std.sys.Stdio.eprintln("5ed: could not load config")
                         return 1u8
                     }
                 }
