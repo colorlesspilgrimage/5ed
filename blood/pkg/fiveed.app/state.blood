@@ -73,6 +73,11 @@ pub enum Msg {
     /// Queued by the git panel for `r`: `handle_msg` loads the commit message
     /// in `s.git.load_message` and opens the reword prompt.
     GitLoadMessage,
+    /// Queued by `apply` for `reload_from_disk`: `handle_msg` submits a
+    /// forced disk read for the active pane's document.
+    ReloadFromDisk,
+    /// Queued by `apply` for `reopen` (same forced reload as the reference).
+    Reopen,
 }
 
 /// Background job kinds that run off the UI thread.
@@ -89,6 +94,44 @@ pub enum JobKind {
     Shell,
     /// `project_reprint` job.
     ProjectPrint,
+    /// `reload_from_disk` / `reopen` forced disk read.
+    Reload,
+}
+
+/// Active word-completion cycle (`word_complete`), keyed to the pane id,
+/// buffer revision and replaced range (`completion.rs::Completion`).
+@derive(Eq, Show)
+pub struct CompletionState {
+    pub pane_id: u64,
+    pub revision: u64,
+    pub lo: u64,
+    pub hi: u64,
+    pub candidates: Vec<str>,
+    pub index: u64,
+}
+
+/// The range of the last clipboard paste, used by `paste_next` / `multi_paste`
+/// to replace the same text (`clipboard.rs::PasteRange`).
+@derive(Copy, Eq, Show)
+pub struct PasteMark {
+    pub pane_id: u64,
+    pub revision: u64,
+    pub lo: u64,
+    pub hi: u64,
+    pub index: u64,
+}
+
+/// An interactive multi-paste in progress (`clipboard.rs::Multi`): the range
+/// it owns in the active pane, how many clips and their order.
+@derive(Eq, Show)
+pub struct MultiPasteState {
+    pub pane_id: u64,
+    pub has_revision: bool,
+    pub revision: u64,
+    pub lo: u64,
+    pub hi: u64,
+    pub count: u64,
+    pub old_to_new: bool,
 }
 
 /// One snippet row: a name, its expansion text and the cursor and mark
@@ -372,6 +415,17 @@ pub struct State {
     pub agent_input: Vec<AgentInput>,
     /// Last text copied from an agent pane (no system clipboard service yet).
     pub clipboard: str,
+    /// Clipboard history, oldest first; the top clip is the last entry (or
+    /// `clipboard` when it was set externally by agent copy).
+    pub clipboard_history: Vec<str>,
+    /// Range of the last paste, for `paste_next` / `multi_paste`.
+    pub paste_last: Option<PasteMark>,
+    /// Active word-completion cycle.
+    pub completion: Option<CompletionState>,
+    /// Interactive multi-paste session, when one owns the keyboard.
+    pub multi_paste: Option<MultiPasteState>,
+    /// Per-pane EOL mode set by `set_eol_mode_*`, applied on save/newline.
+    pub eol_modes: Vec<(u64, fiveed.core.endings.Endings)>,
 }
 
 /// A fresh shell with one scratch pane and the bindings loaded from `config`.
@@ -414,7 +468,35 @@ pub fn State.new(config: fiveed.config.parse.Config) -> State {
         project: Option.None,
         agent_input: Vec.new<AgentInput>(),
         clipboard: "".clone(),
+        clipboard_history: Vec.new<str>(),
+        paste_last: Option.None,
+        completion: Option.None,
+        multi_paste: Option.None,
+        eol_modes: Vec.new<(u64, fiveed.core.endings.Endings)>(),
     }
+}
+
+/// EOL mode set for the pane with `pane_id`, if any.
+pub fn State.eol_mode(s: State, pane_id: u64) -> Option<fiveed.core.endings.Endings> {
+    let n = s.eol_modes.len()
+    for i in 0..n {
+        if s.eol_modes[i].0 == pane_id {
+            return Option.Some(s.eol_modes[i].1)
+        }
+    }
+    Option.None
+}
+
+/// Record the EOL mode for `pane_id`.
+pub fn State.set_eol_mode(mut s: State, pane_id: u64, mode: fiveed.core.endings.Endings) {
+    let n = s.eol_modes.len()
+    for i in 0..n {
+        if s.eol_modes[i].0 == pane_id {
+            s.eol_modes[i] = (pane_id, mode)
+            return
+        }
+    }
+    s.eol_modes.push((pane_id, mode))
 }
 
 /// The shell built from an empty config (no config.5ed found).

@@ -753,3 +753,288 @@ priv fn draw_replay_body(
         r += 1u64
     }
 }
+
+// ---------------------------------------------------------------------------
+// Code-aware editing primitives (reference: `crates/fiveed-ui/src/editing.rs`
+// and `code.rs` at rev `2a3bf89`). All scans are capped like the reference.
+// ---------------------------------------------------------------------------
+
+/// Upper bound on a single-line whitespace/column scan.
+pub const MAX_SCAN: u64 = 65_536u64
+/// Largest prefix `indent_span` will lex synchronously.
+pub const MAX_SYNC_INDENT_BYTES: u64 = 65_536u64
+/// Token cap for the synchronous indent lexer.
+pub const MAX_SYNC_TOKENS: u64 = 131_072u64
+/// Rows a whole-file indent pass will consider.
+pub const MAX_INDENT_LINES: u64 = 65_536u64
+/// Tokens one line's layout pass will consume.
+pub const MAX_INDENT_TOKENS: u64 = 1_000_000u64
+/// Largest column a computed indent can reach.
+pub const MAX_INDENT_COLUMN: u64 = 4096u64
+
+/// Owned copy of `lo..hi` of a buffer.
+pub fn slice_bytes(b: fiveed.core.buffer.Buffer, lo: u64, hi: u64) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    fiveed.core.buffer.Buffer.slice_into(b, lo, hi, mut out)
+    out.into_vec()
+}
+
+/// Identifier byte for completion/case (`ident.rs::is_word`).
+pub fn is_word_byte(c: u8) -> bool {
+    (c >= 48u8 && c <= 57u8) || (c >= 65u8 && c <= 90u8) || (c >= 97u8 && c <= 122u8) || c == 95u8 || c >= 128u8
+}
+
+/// ASCII whitespace as `u8::is_ascii_whitespace`.
+pub fn is_ascii_space(c: u8) -> bool {
+    c == 32u8 || c == 9u8 || c == 10u8 || c == 13u8 || c == 11u8 || c == 12u8
+}
+
+/// End of the leading space/tab run of a line, capped at `MAX_SCAN`.
+pub fn leading(b: fiveed.core.buffer.Buffer, line: (u64, u64)) -> u64 {
+    let cap = line.0 + MAX_SCAN
+    let stop = if line.1 < cap { line.1 } else { cap }
+    let i = line.0
+    while i < stop {
+        match b.byte(i) {
+            .Some(c) => {
+                if c != 32u8 && c != 9u8 {
+                    return i
+                }
+            }
+            .None => return stop,
+        }
+        i = i + 1u64
+    }
+    if stop < line.1 { stop } else { line.1 }
+}
+
+/// True when the row is empty or only ASCII whitespace.
+pub fn line_blank(b: fiveed.core.buffer.Buffer, row: u64) -> bool {
+    let line = b.line(row)
+    let i = line.0
+    while i < line.1 {
+        match b.byte(i) {
+            .Some(c) => {
+                if !is_ascii_space(c) {
+                    return false
+                }
+            }
+            .None => return true,
+        }
+        i = i + 1u64
+    }
+    true
+}
+
+/// Next row in `forward` direction that starts a non-blank stretch, skipping
+/// the blank run the cursor row is in (`editing.rs::blank_row`).
+pub fn blank_row(b: fiveed.core.buffer.Buffer, row: u64, forward: bool) -> u64 {
+    let last = if b.line_count() > 0u64 { b.line_count() - 1u64 } else { 0u64 }
+    let r = row
+    while blank_next(last, r, forward) != r && line_blank(b, r) {
+        r = blank_next(last, r, forward)
+    }
+    while blank_next(last, r, forward) != r && !line_blank(b, r) {
+        r = blank_next(last, r, forward)
+    }
+    r
+}
+
+priv fn blank_next(last: u64, r: u64, forward: bool) -> u64 {
+    if forward {
+        if r < last { r + 1u64 } else { last }
+    } else if r > 0u64 {
+        r - 1u64
+    } else {
+        0u64
+    }
+}
+
+/// Word/whitespace boundary seek (`editing.rs::boundary`).
+pub fn boundary(b: fiveed.core.buffer.Buffer, pos: u64, right: bool, alpha: bool, camel: bool) -> u64 {
+    let len = b.len()
+    let p = if pos > len { len } else { pos }
+    let started = false
+    let scanned = 0u64
+    while scanned < MAX_SCAN && (if right { p < len } else { p > 0u64 }) {
+        let to = if right { b.next(p) } else { b.prev(p) }
+        if to == p {
+            break
+        }
+        let ch = match b.byte(if to < p { to } else { p }) {
+            .Some(c) => c,
+            .None => break,
+        }
+        let included = if alpha {
+            (ch >= 48u8 && ch <= 57u8) || (ch >= 65u8 && ch <= 90u8) || (ch >= 97u8 && ch <= 122u8)
+        } else {
+            !is_ascii_space(ch)
+        }
+        if started && (!included || (right && camel && ch >= 65u8 && ch <= 90u8)) {
+            break
+        }
+        started = started || included
+        p = to
+        scanned = scanned + 1u64
+        if !right && camel && ch >= 65u8 && ch <= 90u8 {
+            break
+        }
+    }
+    p
+}
+
+/// Token boundary over a bounded lex of the buffer; falls back to the
+/// whitespace boundary past the sync cap or when no token applies.
+pub fn token_boundary(b: fiveed.core.buffer.Buffer, pos: u64, right: bool) -> u64 {
+    let len = b.len()
+    let cap = if len < MAX_SYNC_INDENT_BYTES { len } else { MAX_SYNC_INDENT_BYTES }
+    if pos > cap {
+        return boundary(b, pos, right, false, false)
+    }
+    let prefix = slice_bytes(b, 0u64, cap)
+    let tokens = Vec.new<fiveed.syntax.lex.Token>()
+    let lexer = fiveed.syntax.lex.Lexer.with_limit(prefix.view_of(), MAX_SYNC_TOKENS + 1u64)
+    while tokens.len() <= MAX_SYNC_TOKENS {
+        let t = match fiveed.syntax.lex.Lexer.next(mut lexer) {
+            .Some(t) => t,
+            .None => break,
+        }
+        tokens.push(t)
+    }
+    if right {
+        let i = 0u64
+        while i < tokens.len() {
+            let t = tokens[i]
+            if t.end() > pos && t.kind().category() != fiveed.syntax.kind.Category.Whitespace && t.at() < t.end() {
+                return t.end()
+            }
+            i = i + 1u64
+        }
+        len
+    } else {
+        let res = 0u64
+        let i = 0u64
+        while i < tokens.len() {
+            let t = tokens[i]
+            if t.at() < pos && t.kind().category() != fiveed.syntax.kind.Category.Whitespace && t.at() < t.end() {
+                res = t.at()
+            }
+            i = i + 1u64
+        }
+        res
+    }
+}
+
+/// Whitespace-or-token boundary: the closer of the two seeks.
+pub fn whitespace_or_token_boundary(b: fiveed.core.buffer.Buffer, pos: u64, right: bool) -> u64 {
+    let space = boundary(b, pos, right, false, false)
+    let token = token_boundary(b, pos, right)
+    if right {
+        if space < token { space } else { token }
+    } else if space > token {
+        space
+    } else {
+        token
+    }
+}
+
+/// Indent bytes for `cols` columns: tabs then spaces (`code.rs::indent_bytes`).
+pub fn indent_bytes(cols: u64, tabs: bool, tab: u64) -> Vec<u8> {
+    let out = Vec.new<u8>()
+    let t = if tab < 1u64 { 1u64 } else { tab }
+    if tabs {
+        let n = cols / t
+        let i = 0u64
+        while i < n {
+            out.push(9u8)
+            i = i + 1u64
+        }
+    }
+    let used = if tabs { (cols / t) * t } else { 0u64 }
+    let spaces = cols - used
+    let j = 0u64
+    while j < spaces {
+        out.push(32u8)
+        j = j + 1u64
+    }
+    out
+}
+
+/// Append one indent unit (`editing.rs::push_indent_unit`).
+pub fn push_indent_unit(width: u64, tabs: bool, mut out: Vec<u8>) {
+    if tabs {
+        out.push(9u8)
+    } else {
+        let w = if width < 1u64 { 1u64 } else if width > 64u64 { 64u64 } else { width }
+        let i = 0u64
+        while i < w {
+            out.push(32u8)
+            i = i + 1u64
+        }
+    }
+}
+
+/// Column after advancing from `at` to `end` with tab stops of `tab`.
+pub fn advance_column(b: fiveed.core.buffer.Buffer, at: u64, end: u64, tab: u64, col: u64) -> u64 {
+    let t = if tab < 1u64 { 1u64 } else { tab }
+    let c = col
+    let i = at
+    let len = b.len()
+    while i < end && i < len {
+        let ch = match b.byte(i) {
+            .Some(x) => x,
+            .None => break,
+        }
+        if ch == 9u8 {
+            c = c + (t - c % t)
+        } else {
+            c = c + 1u64
+        }
+        i = b.next(i)
+    }
+    c
+}
+
+/// Per-row indent plan: `(columns, inside_comment)` for rows `0..=last`
+/// (`code.rs::layout_from_tokens`).
+pub fn indent_layout(b: fiveed.core.buffer.Buffer, prefix_end: u64, width: u64, tab: u64) -> Vec<(u64, bool)> {
+    let prefix = slice_bytes(b, 0u64, prefix_end)
+    let tokens = Vec.new<fiveed.syntax.lex.Token>()
+    let lexer = fiveed.syntax.lex.Lexer.with_limit(prefix.view_of(), MAX_SYNC_TOKENS + 1u64)
+    while tokens.len() <= MAX_SYNC_TOKENS {
+        let t = match fiveed.syntax.lex.Lexer.next(mut lexer) {
+            .Some(t) => t,
+            .None => break,
+        }
+        tokens.push(t)
+    }
+    let cols_vec = fiveed.syntax.indent.indent_columns(prefix.view_of(), tokens.view_of(), width, tab)
+    let plan = Vec.new<(u64, bool)>()
+    for c in cols_vec {
+        plan.push((c, false))
+    }
+    plan
+}
+
+/// Column of `pos` in its row (`editing.rs::position`), capped.
+pub fn position(b: fiveed.core.buffer.Buffer, row: u64, col: u64, tab: u64) -> u64 {
+    let line = b.line(row)
+    let cap = line.0 + MAX_SCAN
+    let stop = if line.1 < cap { line.1 } else { cap }
+    let t = if tab < 1u64 { 1u64 } else { tab }
+    let at = line.0
+    let x = 0u64
+    while at < line.1 && at < stop && x < col {
+        let ch = match b.byte(at) {
+            .Some(c) => c,
+            .None => break,
+        }
+        if ch == 9u8 {
+            x = x + (t - x % t)
+        } else {
+            x = x + 1u64
+        }
+        at = b.next(at)
+    }
+    at
+}

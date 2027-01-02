@@ -22,6 +22,8 @@ pub enum PromptKind {
     GitReword,
     /// `execute_any_cli`: output buffer name then shell command.
     ExecuteCli,
+    /// `multi_paste_interactive_quick`: "How many slots to paste".
+    MultiPasteCount,
 }
 
 /// What a prompt answered.

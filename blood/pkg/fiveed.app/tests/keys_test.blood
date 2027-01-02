@@ -433,12 +433,14 @@ test "keys: every COMMANDS entry has an apply arm" {
 
 test "keys: deferred commands are explicit no-ops" {
     let cmds = [
-        fiveed.config.commands.Command.Copy,
-        fiveed.config.commands.Command.WriteBlock,
-        fiveed.config.commands.Command.AllowMouse,
-        fiveed.config.commands.Command.WordComplete,
+        fiveed.config.commands.Command.SelectSurroundingScope,
+        fiveed.config.commands.Command.OpenAllCode,
+        fiveed.config.commands.Command.OpenFileInQuotes,
+        fiveed.config.commands.Command.JumpToDefinition,
+        fiveed.config.commands.Command.ProjectFkeyCommand,
         fiveed.config.commands.Command.LoadProject,
         fiveed.config.commands.Command.GoToUserDirectory,
+        fiveed.config.commands.Command.WriteTextInput,
     ]
     for cmd in cmds {
         let state = keys_empty_state()?
@@ -1156,4 +1158,312 @@ test "keys: git panel history keys dispatch through on_event" {
         _ => assert false,
     }
     check_invariants(state)
+}
+
+// ---------------------------------------------------------------------------
+// Code-aware editing, clipboard, EOL and reload
+// ---------------------------------------------------------------------------
+
+priv fn select(mut s: fiveed.app.state.State, mark: u64, cursor: u64) {
+    s.panels[0].view.mark = Option.Some(mark)
+    s.panels[0].view.cursor = cursor
+}
+
+test "keys: comment_line_toggle adds and removes comment prefixes" {
+    let s = keys_empty_state()?
+    assert set_text(mut s, "alpha\nbeta\ngamma\n")
+    s.panels[0].view.cursor = 2u64
+    let act = fiveed.app.keys.apply(mut s, fiveed.config.commands.Command.CommentLineToggle)
+    assert act is .Redraw
+    assert buffer_text(s) == "//alpha\nbeta\ngamma\n"
+    assert s.panels[0].view.cursor == 4u64
+    check_invariants(s)
+
+    // Selection across the first two lines adds `//` to both (not all lines
+    // are commented yet), then a second toggle removes them again.
+    select(mut s, 0u64, 10u64)
+    let _ = fiveed.app.keys.apply(mut s, fiveed.config.commands.Command.CommentLineToggle)
+    assert buffer_text(s) == "//alpha\n//beta\ngamma\n"
+    let _ = fiveed.app.keys.apply(mut s, fiveed.config.commands.Command.CommentLineToggle)
+    assert buffer_text(s) == "alpha\nbeta\ngamma\n"
+
+    // CommentLine always adds; UncommentLine removes the prefix.
+    select(mut s, 0u64, 2u64)
+    let _ = fiveed.app.keys.apply(mut s, fiveed.config.commands.Command.CommentLine)
+    assert buffer_text(s) == "//alpha\nbeta\ngamma\n"
+    let _ = fiveed.app.keys.apply(mut s, fiveed.config.commands.Command.UncommentLine)
+    assert buffer_text(s) == "alpha\nbeta\ngamma\n"
+    check_invariants(s)
+}
+
+test "keys: auto_indent_line_at_cursor and whole file follow brace nesting" {
+    let s = keys_empty_state()?
+    assert set_text(mut s, "int f() {\n    if (x) {\n    y();\n    }\n}\n")
+    s.panels[0].view.cursor = 17u64
+    let _ = fiveed.app.keys.apply(mut s, fiveed.config.commands.Command.AutoIndentLineAtCursor)
+    assert buffer_text(s) == "int f() {\n    if (x) {\n        y();\n    }\n}\n"
+    check_invariants(s)
+
+    let t = keys_empty_state()?
+    assert set_text(mut t, "int f() {\nx;\n}\n")
+    let _ = fiveed.app.keys.apply(mut t, fiveed.config.commands.Command.AutoIndentWholeFile)
+    assert buffer_text(t) == "int f() {\n    x;\n}\n"
+    check_invariants(t)
+}
+
+test "keys: move_line_up and move_line_down swap the cursor row" {
+    let s = keys_empty_state()?
+    assert set_text(mut s, "one\ntwo\nthree\n")
+    s.panels[0].view.cursor = 4u64
+    let act = fiveed.app.keys.apply(mut s, fiveed.config.commands.Command.MoveLineUp)
+    assert act is .Redraw
+    assert buffer_text(s) == "two\none\nthree\n"
+    assert s.panels[0].view.cursor == 0u64
+    // First line cannot move up.
+    let up = fiveed.app.keys.apply(mut s, fiveed.config.commands.Command.MoveLineUp)
+    assert up is .None
+    assert buffer_text(s) == "two\none\nthree\n"
+    // Move down swaps back.
+    let down = fiveed.app.keys.apply(mut s, fiveed.config.commands.Command.MoveLineDown)
+    assert down is .Redraw
+    assert buffer_text(s) == "one\ntwo\nthree\n"
+    check_invariants(s)
+}
+
+test "keys: to_uppercase and to_lowercase convert selection or word" {
+    let s = keys_empty_state()?
+    assert set_text(mut s, "hello World\n")
+    select(mut s, 0u64, 5u64)
+    let _ = fiveed.app.keys.apply(mut s, fiveed.config.commands.Command.ToUppercase)
+    assert buffer_text(s) == "HELLO World\n"
+    // No selection: the word at the cursor (after the space, "World").
+    s.panels[0].view.mark = Option.None
+    s.panels[0].view.cursor = 8u64
+    let _ = fiveed.app.keys.apply(mut s, fiveed.config.commands.Command.ToLowercase)
+    assert buffer_text(s) == "HELLO world\n"
+    check_invariants(s)
+}
+
+test "keys: clean_trailing_whitespace and clean_all_lines" {
+    let s = keys_empty_state()?
+    assert set_text(mut s, "a  \n   \nb\t\n")
+    s.panels[0].view.cursor = 0u64
+    let _ = fiveed.app.keys.apply(mut s, fiveed.config.commands.Command.CleanTrailingWhitespace)
+    assert buffer_text(s) == "a\n   \nb\n"
+    let _ = fiveed.app.keys.apply(mut s, fiveed.config.commands.Command.CleanAllLines)
+    assert buffer_text(s) == "a\n\nb\n"
+    check_invariants(s)
+}
+
+test "keys: open_long_braces, if0_off and text writers insert templates" {
+    let s = keys_empty_state()?
+    assert set_text(mut s, "    if (x) ")
+    s.panels[0].view.cursor = 11u64
+    let act = fiveed.app.keys.apply(mut s, fiveed.config.commands.Command.OpenLongBraces)
+    assert act is .Redraw
+    assert buffer_text(s) == "    if (x) {\n        \n    }"
+    check_invariants(s)
+
+    let t = keys_empty_state()?
+    assert set_text(mut t, "line\n")
+    select(mut t, 0u64, 4u64)
+    let _ = fiveed.app.keys.apply(mut t, fiveed.config.commands.Command.If0Off)
+    assert buffer_text(t) == "#if 0\nline\n#endif\n"
+    check_invariants(t)
+
+    let u = keys_empty_state()?
+    assert set_text(mut u, "abc\n")
+    u.panels[0].view.cursor = 0u64
+    let _ = fiveed.app.keys.apply(mut u, fiveed.config.commands.Command.WriteTodo)
+    assert buffer_text(u) == "// TODO: abc\n"
+    let _ = fiveed.app.keys.apply(mut u, fiveed.config.commands.Command.WriteZeroStruct)
+    assert buffer_text(u) == " = {};// TODO: abc\n"
+    check_invariants(u)
+}
+
+test "keys: word_complete cycles buffer words with the prefix" {
+    let s = keys_empty_state()?
+    assert set_text(mut s, "foobar foobaz foo\n")
+    s.panels[0].view.cursor = 3u64
+    let act = fiveed.app.keys.apply(mut s, fiveed.config.commands.Command.WordComplete)
+    assert act is .Redraw
+    assert buffer_text(s) == "foobazbar foobaz foo\n"
+    assert s.panels[0].view.cursor == 6u64
+    check_invariants(s)
+}
+
+test "keys: boundary motions, snipe and blank-line moves" {
+    let s = keys_empty_state()?
+    assert set_text(mut s, "foo barBaz_1 (x)\n\nnext\n")
+    // Alpha-numeric boundary left from inside "barBaz_1".
+    s.panels[0].view.cursor = 7u64
+    let _ = fiveed.app.keys.apply(mut s, fiveed.config.commands.Command.MoveLeftAlphaNumericBoundary)
+    assert s.panels[0].view.cursor == 4u64
+    // Camel boundary left splits at B.
+    s.panels[0].view.cursor = 9u64
+    let _ = fiveed.app.keys.apply(mut s, fiveed.config.commands.Command.MoveLeftAlphaNumericOrCamelBoundary)
+    assert s.panels[0].view.cursor == 7u64
+    // Whitespace boundary right from 0 reaches end of "foo".
+    s.panels[0].view.cursor = 0u64
+    let _ = fiveed.app.keys.apply(mut s, fiveed.config.commands.Command.MoveRightWhitespaceBoundary)
+    assert s.panels[0].view.cursor == 3u64
+    // Whitespace-or-token right from 0 lands after "foo" (or after space).
+    s.panels[0].view.cursor = 0u64
+    let _ = fiveed.app.keys.apply(mut s, fiveed.config.commands.Command.MoveRightWhitespaceOrTokenBoundary)
+    assert s.panels[0].view.cursor > 0u64
+    // Snipe forward whitespace-or-token removes a word.
+    let t = keys_empty_state()?
+    assert set_text(mut t, "one two three\n")
+    t.panels[0].view.cursor = 0u64
+    let _ = fiveed.app.keys.apply(mut t, fiveed.config.commands.Command.SnipeForwardWhitespaceOrTokenBoundary)
+    assert buffer_text(t) == " two three\n"
+    // Blank-line motion down jumps to the blank row.
+    let u = keys_empty_state()?
+    assert set_text(mut u, "first\n\nthird\n")
+    u.panels[0].view.cursor = 0u64
+    let _ = fiveed.app.keys.apply(mut u, fiveed.config.commands.Command.MoveDownToBlankLine)
+    assert u.panels[0].view.cursor == 6u64
+    check_invariants(u)
+}
+
+test "keys: clipboard copy, paste, paste_next, multi_paste and clear" {
+    let s = keys_empty_state()?
+    assert set_text(mut s, "hello world\n")
+    select(mut s, 0u64, 5u64)
+    let _ = fiveed.app.keys.apply(mut s, fiveed.config.commands.Command.Copy)
+    assert s.clipboard == "hello"
+    assert s.clipboard_history.len() == 1u64
+    s.panels[0].view.mark = Option.None
+    s.panels[0].view.cursor = 11u64
+    let act = fiveed.app.keys.apply(mut s, fiveed.config.commands.Command.Paste)
+    assert act is .Redraw
+    assert buffer_text(s) == "hello worldhello\n"
+    // Copy a second, different clip and paste it at offset 11.
+    select(mut s, 6u64, 11u64)
+    let _ = fiveed.app.keys.apply(mut s, fiveed.config.commands.Command.Copy)
+    assert s.clipboard_history.len() == 2u64
+    s.panels[0].view.mark = Option.None
+    s.panels[0].view.cursor = 11u64
+    let _ = fiveed.app.keys.apply(mut s, fiveed.config.commands.Command.Paste)
+    assert buffer_text(s) == "hello worldworldhello\n"
+    // PasteNext replaces the last paste with the older clip.
+    let _ = fiveed.app.keys.apply(mut s, fiveed.config.commands.Command.PasteNext)
+    assert buffer_text(s) == "hello worldhellohello\n"
+    let _ = fiveed.app.keys.apply(mut s, fiveed.config.commands.Command.ClearClipboard)
+    assert s.clipboard.len() == 0u64
+    assert s.clipboard_history.len() == 0u64
+    check_invariants(s)
+}
+
+test "keys: EOL mode commands set the pane mode and normalize on save" {
+    provide { std.sys.Host, std.mem.Arena } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("fiveed-eol")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let path: str = std.r#test.TempDir.join(td, "eol.txt")?
+        std.sys.Fs.write(path.clone(), std.bytes.of_str("first\nsecond\r\n"))?
+        let s = opened_state(path)?
+        let _ = fiveed.app.keys.apply(mut s, fiveed.config.commands.Command.SetEolModeToCrlf)
+        match fiveed.app.state.State.eol_mode(s, s.panels[0].id) {
+            .Some(m) => assert m is .Crlf,
+            .None => assert false,
+        }
+        // Save rewrites the buffer to CRLF.
+        let _ = fiveed.app.keys.apply(mut s, fiveed.config.commands.Command.Save)
+        assert buffer_text(s) == "first\r\nsecond\r\n"
+        let _ = fiveed.app.keys.apply(mut s, fiveed.config.commands.Command.SetEolModeFromContents)
+        match fiveed.app.state.State.eol_mode(s, s.panels[0].id) {
+            .Some(m) => assert m is .Crlf,
+            .None => assert false,
+        }
+        let _ = fiveed.app.keys.apply(mut s, fiveed.config.commands.Command.SetEolModeToLf)
+        let _ = fiveed.app.keys.apply(mut s, fiveed.config.commands.Command.Save)
+        assert buffer_text(s) == "first\nsecond\n"
+        let _ = fiveed.app.keys.apply(mut s, fiveed.config.commands.Command.SetEolModeToBinary)
+        match fiveed.app.state.State.eol_mode(s, s.panels[0].id) {
+            .Some(m) => assert m is .Binary,
+            .None => assert false,
+        }
+        check_invariants(s)
+    }
+}
+
+test "keys: reload_from_disk and reopen queue the reload message" {
+    provide { std.sys.Host, std.mem.Arena } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("fiveed-reload")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let path: str = std.r#test.TempDir.join(td, "reload.txt")?
+        std.sys.Fs.write(path.clone(), std.bytes.of_str("old\n"))?
+        let s = opened_state(path)?
+        let act = fiveed.app.keys.apply(mut s, fiveed.config.commands.Command.ReloadFromDisk)
+        assert act is .Redraw
+        assert s.pending.len() == 1u64
+        match s.pending[0u64] {
+            .ReloadFromDisk => (),
+            _ => assert false,
+        }
+        s.pending.clear()
+        let act2 = fiveed.app.keys.apply(mut s, fiveed.config.commands.Command.Reopen)
+        assert act2 is .Redraw
+        assert s.pending.len() == 1u64
+        match s.pending[0u64] {
+            .Reopen => (),
+            _ => assert false,
+        }
+        check_invariants(s)
+    }
+}
+
+test "keys: jobs.submit_reload and Reload reply refresh the pane" {
+    provide { std.sys.Host, std.mem.Arena } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("fiveed-reload-job")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let path: str = std.r#test.TempDir.join(td, "reload.txt")?
+        std.sys.Fs.write(path.clone(), std.bytes.of_str("old\n"))?
+        let s = opened_state(path.clone())?
+        std.sys.Fs.write(path.clone(), std.bytes.of_str("new\n"))?
+        let requests = std.sync.Channel.unbounded<fiveed.app.jobs.JobRequest>()
+        let request_sink = std.sync.Channel.sink(requests)
+        let results = std.sync.Channel.unbounded<fiveed.app.jobs.JobReply>()
+        let result_sink = std.sync.Channel.sink(results)
+        let inbox = std.sync.Channel.new<fiveed.app.state.Msg>(4u64)
+        let inbox_sink = std.sync.Channel.sink(inbox)
+        let jobs = fiveed.app.jobs.Jobs.new(move request_sink, move results, move result_sink, move inbox_sink)
+        let _ = fiveed.app.keys.apply(mut s, fiveed.config.commands.Command.ReloadFromDisk)
+        let act = fiveed.app.handle_msg(mut s, mut jobs, fiveed.app.state.Msg.Noop)
+        assert act is .Redraw
+        assert s.jobs.len() == 1u64
+        assert s.jobs[0u64].kind is .Reload
+        match std.sync.Channel.try_recv(requests) {
+            .Ok(req) => match req {
+                .Reload { slot, pane, path: p } => {
+                    let read_opt: Option<fiveed.core.file.DiskRead> = try {
+                        Option.Some(fiveed.core.file.read_disk(p.clone())?)
+                    } catch {
+                        _ => Option.None,
+                    }
+                    match read_opt {
+                        .Some(read) => {
+                            let outcome = fiveed.app.jobs.JobOutcome.Reload {
+                                pane,
+                                path: p,
+                                has_read: true,
+                                data: read.data,
+                                stamp: read.stamp,
+                            }
+                            let _ = fiveed.app.jobs.apply_reply(mut s, mut jobs, fiveed.app.jobs.JobReply { slot, outcome })
+                        }
+                        .None => assert false,
+                    }
+                }
+                _ => assert false,
+            },
+            .Err(_) => assert false,
+        }
+        assert buffer_text(s) == "new\n"
+        check_invariants(s)
+        fiveed.app.jobs.Jobs.close(move jobs)
+        std.sync.Channel.close(requests)
+        std.sync.Channel.release(move requests)
+        std.sync.Channel.release(move inbox)
+    }
 }

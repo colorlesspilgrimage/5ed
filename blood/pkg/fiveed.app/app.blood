@@ -762,6 +762,18 @@ pub fn handle_msg(
                 }
                 return tui.Action.Redraw
             }
+            if s.prompt.open && s.prompt.kind == fiveed.app.prompt.PromptKind.MultiPasteCount {
+                let raw = fiveed.app.prompt.PromptState.text(s.prompt)
+                fiveed.app.prompt.PromptState.close(mut s.prompt)
+                s.focus = fiveed.app.state.Focus.Editor
+                let count: u64 = try {
+                    std.text.parse_u64(std.text.trim(raw))?
+                } catch {
+                    _ => 0u64,
+                }
+                let _ = fiveed.app.keys.start_multi_paste(mut s, count)
+                return tui.Action.Redraw
+            }
             fiveed.app.on_msg(mut s, msg)
         }
         .ProjectReprint => {
@@ -836,6 +848,10 @@ priv fn run_queued(
                 .None => false,
             }
         }
+        .ReloadFromDisk | .Reopen => match (fiveed.app.jobs.submit_reload(mut s, mut jobs)) {
+            .Some(_) => true,
+            .None => false,
+        },
         _ => false,
     }
 }

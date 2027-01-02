@@ -29,6 +29,8 @@ pub enum JobRequest {
     },
     /// `r` in the Commits box: read the full message of `commit`.
     GitMessage { slot: u64, root: str, commit: str },
+    /// `reload_from_disk` / `reopen`: forced read of the pane's file.
+    Reload { slot: u64, pane: u64, path: str },
 }
 
 /// One result drained on `Msg.JobReady(slot)`.
@@ -49,6 +51,15 @@ pub enum JobOutcome {
     GitWrite { message: str, error: str },
     /// The full message of `commit` for the reword prompt.
     GitMessage { commit: str, message: Option<str>, error: str },
+    /// `reload_from_disk` / `reopen`: the fresh disk read for `pane`, or
+    /// `has_read` false when the read failed (`path` is for the message).
+    Reload {
+        pane: u64,
+        path: str,
+        has_read: bool,
+        data: Vec<u8>,
+        stamp: fiveed.core.file.Stamp,
+    },
 }
 
 /// A result tagged with the slot that asked for it (`0` for the disk check).
@@ -236,6 +247,31 @@ fn handle_request(
         }
         .GitMessage { slot, root, commit } => {
             let outcome = run_git_message(root, commit)
+            emit(res, inbox, waker, JobReply { slot, outcome })
+        }
+        .Reload { slot, pane, path } => {
+            let outcome = match (try fiveed.core.file.read_disk(path.clone())) {
+                .Ok(read) => JobOutcome.Reload {
+                    pane,
+                    path: path.clone(),
+                    has_read: true,
+                    data: read.data,
+                    stamp: read.stamp,
+                },
+                .Err(_) => JobOutcome.Reload {
+                    pane,
+                    path: path.clone(),
+                    has_read: false,
+                    data: Vec.new<u8>(),
+                    stamp: fiveed.core.file.Stamp {
+                        dev: 0u64,
+                        inode: 0u64,
+                        inode_hi: 0u64,
+                        len: 0u64,
+                        modified_ns: 0i64,
+                    },
+                },
+            }
             emit(res, inbox, waker, JobReply { slot, outcome })
         }
     }
@@ -799,9 +835,63 @@ pub fn apply_reply(
             let _ = finish_slot(mut s, slot)
             true
         }
+        .Reload { pane, path, has_read, data, stamp } => {
+            let n = s.panels.len()
+            let found = false
+            for i in 0..n {
+                if s.panels[i].id == pane && !found {
+                    found = true
+                    if has_read {
+                        let views: [fiveed.core.buffer.View; 1] = [s.panels[i].view]
+                        let dirty = fiveed.core.buffer.Buffer.is_dirty(s.panels[i].doc.buffer)
+                        if dirty {
+                            // `reload_from_disk` forces over unsaved changes
+                            // (`Document.reload(force: true)`).
+                            let _ = fiveed.core.buffer.Buffer.reload(
+                                mut s.panels[i].doc.buffer,
+                                data.view_of(),
+                                true,
+                                mut views,
+                            )
+                            s.panels[i].view = views[0u64]
+                            let title = fiveed.app.state.safe_text(s.panels[i].title())
+                            fiveed.app.state.State.note(mut s, "Reloaded ${title}")
+                        } else {
+                            let old = fiveed.core.buffer.Buffer.bytes(s.panels[i].doc.buffer)
+                            let read = fiveed.core.file.DiskRead {
+                                path: path.clone(),
+                                data: data.clone(),
+                                stamp,
+                            }
+                            let (applied, applied_data) = fiveed.core.file.Document.apply_read(
+                                mut s.panels[i].doc,
+                                move read,
+                                mut views,
+                            )
+                            s.panels[i].view = views[0u64]
+                            if applied {
+                                let _ = fiveed.app.agent_panel.follow_on_reload(
+                                    mut s,
+                                    i,
+                                    old.view_of(),
+                                    applied_data.view_of(),
+                                    s.agents.clock_ns,
+                                )
+                            }
+                            let title = fiveed.app.state.safe_text(s.panels[i].title())
+                            fiveed.app.state.State.note(mut s, "Reloaded ${title}")
+                        }
+                    } else {
+                        let safe = fiveed.app.state.safe_text(path.clone())
+                        fiveed.app.state.State.note(mut s, "Cannot reload ${safe}")
+                    }
+                }
+            }
+            let _ = finish_slot(mut s, slot)
+            true
+        }
     }
 }
-
 /// Apply one disk read to the pane whose document has `id`.
 pub fn apply_disk_read(
     mut s: fiveed.app.state.State,
@@ -1006,6 +1096,33 @@ pub fn submit_reprint(
         .Err(_) => {
             let _ = finish_slot(mut s, slot)
             fiveed.app.state.State.note(mut s, "Reprint job queue closed")
+            Option.None
+        }
+    }
+}
+
+/// Submit a forced reload of the active pane's file (`reload_from_disk` /
+/// `reopen`).
+pub fn submit_reload(
+    mut s: fiveed.app.state.State,
+    mut jobs: Jobs,
+) -> Option<u64> {
+    let i = fiveed.app.state.State.active_index(s)
+    let pane = match s.panels.get_view(i) {
+        .Some(p) => p.id,
+        .None => return Option.None,
+    }
+    let path = match s.panels[i].doc.path() {
+        .Some(p) => p.clone(),
+        .None => return Option.None,
+    }
+    let slot = start_slot(mut s, fiveed.app.state.JobKind.Reload, "reload")
+    let sent = std.sync.Sink.try_send(jobs.request_sink, JobRequest.Reload { slot, pane, path })
+    match sent {
+        .Ok(_) => Option.Some(slot),
+        .Err(_) => {
+            let _ = finish_slot(mut s, slot)
+            fiveed.app.state.State.note(mut s, "Reload job queue closed")
             Option.None
         }
     }

@@ -537,36 +537,35 @@ signatures.
 | notepad-mode | `mode = "notepad-like"`, selection ranges, keys | `state.blood` (`EditMode`), `editor.blood`, `keys.blood` | M6.2 golden + M6.1 |
 | getting-started | build, checks, where files live | `main.blood`, `app.blood` | `blood build fiveed.app.main`; `blood check`; `blood test` |
 
-### Remaining no-op `apply` arms (audit 2027-01-01, 49 of 120 bound commands)
+### Remaining no-op `apply` arms (audit 2027-01-01, after editor catch-up)
 
 `keys.blood` keeps exhaustive arms for every command in `commands.tsv`; the
-following documented, **bound** commands still return `tui.Action.None`
+editor catch-up implemented the code-aware editing, clipboard, EOL and
+reload/reopen commands (see `keys_test`: comments, auto-indent, line move, case,
+trailing whitespace, long braces, `if0_off`, tags/text writers, word complete,
+all boundary motions and snipes, blank-line motions, clipboard history /
+paste_next / multi-paste, `set_eol_mode_*`, `reload_from_disk` / `reopen`).
+The following documented, **bound** commands still return `tui.Action.None`
 (groups match the comments in `apply`):
 
-- **Code-aware editing** (fiveed.syntax): `comment_line_toggle`, `comment_line`,
-  `uncomment_line`, `auto_indent_line_at_cursor`, `auto_indent_range`,
-  `auto_indent_whole_file`, `move_line_up`, `move_line_down`, `to_uppercase`,
-  `to_lowercase`, `clean_trailing_whitespace`, `clean_all_lines`,
-  `open_long_braces`, `open_long_braces_break`, `open_long_braces_semicolon`,
-  `if0_off`, `word_complete`, the boundary motions
-  (`move_*_alpha_numeric[_or_camel]_boundary`, `move_*_whitespace_boundary`,
-  `move_*_blank_line[_end]`, `backspace/delete_alpha_numeric_boundary`,
-  `snipe_*_whitespace_or_token_boundary`), and the 4coder text writers
-  (`write_block`, `write_note`, `write_todo`, `write_zero_struct`,
-  `write_text_and_auto_indent`, `write_text_input`, `write_hack`).
 - **Scopes**: `select_surrounding_scope[_maximal]`, `select_next_scope_*`,
   `select_prev_scope_*`, `place_in_scope`, `delete_current_scope`,
   `close_all_code`, `open_all_code[_recursive]`.
-- **Clipboard**: `copy`, `paste`, `paste_and_indent`, `paste_next*`,
-  `multi_paste*`, `clear_clipboard` (no system clipboard service; `State.clipboard`
-  exists for agent copy/paste).
 - **Jumps / code index**: `goto_first_jump`, `goto_next_jump`, `goto_prev_jump`,
   `goto_next_jump_no_skips`, `goto_prev_jump_no_skips`, `goto_jump_at_cursor[_same_panel]`,
   `if_read_only_goto_position[_same_panel]`, `jump_to_definition`,
   `jump_to_definition_at_cursor`, `jump_to_last_point`.
-- **File / project**: `reload_from_disk`, `reopen`, `project_fkey_command`,
-  `project_go_to_root_directory`, `open_file_in_quotes`, `open_matching_file_cpp`,
-  `set_eol_mode_*`, `allow_mouse`, `default_*` handlers.
+- **File / project**: `project_fkey_command`, `project_go_to_root_directory`,
+  `open_file_in_quotes`, `open_matching_file_cpp`, `load_project`,
+  `project_command_f1..f16`, `go_to_user_directory`, `allow_mouse`,
+  `default_*` handlers.
+- **4coder text input**: `write_text_input`, `write_text_and_auto_indent` are
+  explicit no-ops because the reference rev `2a3bf89` gives them the default
+  `CommandSpec` (no action); the interactive 4coder text-input dispatch is not
+  modelled.
+- **Clipboard**: the history/paste commands use `State.clipboard`; there is no
+  system clipboard service, so the OS clipboard is not written (parity gap
+  noted in §13).
 
 ## 12. Decisions recorded for the parent
 
