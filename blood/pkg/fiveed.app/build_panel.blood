@@ -240,56 +240,12 @@ pub fn draw(s: fiveed.app.state.State, mut v: tui.View<fiveed.app.state.Msg>) {
     }
 }
 
-/// Whether `pane_path` (an absolute path) names `diag_path` (a path as the
-/// compiler printed it, often relative to the build directory).
-priv fn path_matches(pane_path: str, diag_path: str) -> bool {
-    if pane_path == diag_path {
-        return true
-    }
-    let n = diag_path.len()
-    let m = pane_path.len()
-    if n == 0u64 || n > m {
-        return false
-    }
-    if pane_path[m - n..m] != diag_path {
-        return false
-    }
-    if n == m {
-        return true
-    }
-    pane_path.byte(m - n - 1u64) == '/' || diag_path.byte(0u64) == '/'
-}
-
-/// Byte offset of `line` (1-based) and `column` (1-based) in the pane's buffer.
-priv fn offset_for(pane: fiveed.app.editor.EditorPane, line: u64, column: u64) -> u64 {
-    let b = pane.doc.buffer
-    let total = b.line_count()
-    if total == 0u64 {
-        return 0u64
-    }
-    let row = if line == 0u64 {
-        0u64
-    } else if line - 1u64 >= total {
-        total - 1u64
-    } else {
-        line - 1u64
-    }
-    let (start, end) = b.line(row)
-    let col = if column == 0u64 { 0u64 } else { column - 1u64 }
-    let at = start + col
-    if at > end {
-        end
-    } else {
-        at
-    }
-}
-
 /// The pane showing `path`, preferring the active pane.
 priv fn find_pane(s: fiveed.app.state.State, path: str) -> Option<u64> {
     let active = fiveed.app.state.State.active_index(s)
     match s.panels.get_view(active) {
         .Some(pane) => match pane.doc.path() {
-            .Some(pp) => if path_matches(pp, path) {
+            .Some(pp) => if fiveed.app.jumps.path_matches(pp, path) {
                 return Option.Some(active)
             },
             .None => (),
@@ -299,7 +255,7 @@ priv fn find_pane(s: fiveed.app.state.State, path: str) -> Option<u64> {
     for i in 0..s.panels.len() {
         match s.panels.get_view(i) {
             .Some(pane) => match pane.doc.path() {
-                .Some(pp) => if path_matches(pp, path) {
+                .Some(pp) => if fiveed.app.jumps.path_matches(pp, path) {
                     return Option.Some(i)
                 },
                 .None => (),
@@ -324,7 +280,7 @@ priv fn current_index(s: fiveed.app.state.State) -> Option<u64> {
             let i = 0u64
             while i < n {
                 match s.build.diagnostics.get_view(i) {
-                    .Some(d) => if d.line == row + 1u64 && path_matches(path, d.path) {
+                    .Some(d) => if d.line == row + 1u64 && fiveed.app.jumps.path_matches(path, d.path) {
                         return Option.Some(i)
                     },
                     .None => (),
@@ -347,7 +303,7 @@ priv fn follow(mut s: fiveed.app.state.State, index: u64) -> tui.Action {
         .Some(ix) => {
             fiveed.app.jumps.record_follow(mut s, d.path.clone(), d.line, d.column)
             let pane = s.panels[ix].clone()
-            let off = offset_for(pane, d.line, d.column)
+            let off = fiveed.app.jumps.offset_for(pane.doc.buffer, d.line, d.column)
             let row = pane.doc.buffer.row(off)
             let next = pane.clone()
             next.view.cursor = off

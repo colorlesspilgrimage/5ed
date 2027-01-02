@@ -358,7 +358,7 @@ pub fn place_cursor(mut s: fiveed.app.state.State, ix: u64, off: u64) {
 }
 
 /// Whether `pane_path` names `hit_path`: equal, or `pane_path` ends with
-/// `hit_path` at a path boundary (`build_panel.path_matches`).
+/// `hit_path` at a path boundary.
 pub fn path_matches(pane_path: str, hit_path: str) -> bool {
     if pane_path == hit_path {
         return true
