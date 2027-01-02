@@ -20,6 +20,8 @@ Nothing pops in. A frame that changes is drawn in over a few stepped frames (the
 
 The three shapes share one step count (24). A wipe takes about a quarter of a second, a curtain about an eighth, and the opening bloom about two fifths.
 
+The edge fades as well as moves. It lights up over the first sixth of the reveal and dims over the last third, and a trail of cells behind it steps down to the background (an eighth of the span, at most 24 cells), so the content comes out of the trail rather than appearing at a hard line and a coarse frame cadence reads as one sweep.
+
 ### Shader edges
 
 At startup 5ed asks the terminal whether it can display images (the graphics protocol, `a=q`). Any terminal that answers OK gets the lit edge drawn by an OpenGL shader instead of by cell masks: the edge is a small RGBA band rendered offscreen with EGL + GLES2, uploaded once per cell size, and placed under the text at the reveal front, so it is smooth instead of one cell wide. Terminals that do not answer keep the cell-mask edge, and 5ed starts either way — EGL and GLES are loaded at run time, not linked.

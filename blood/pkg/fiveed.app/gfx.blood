@@ -17,19 +17,35 @@
 
 namespace fiveed.app.gfx
 
-/// Image ids on the terminal side: one per sprite.
+/// Image ids on the terminal side: one per sprite and fade level. Vertical
+/// levels start at `SPRITE_V`, horizontal at `SPRITE_H`.
 pub const SPRITE_V: u32 = 1u32
-pub const SPRITE_H: u32 = 2u32
+pub const SPRITE_H: u32 = 16u32
+/// Fade levels each glow sprite is rendered at. A band's `fade` picks one, so
+/// the edge can ramp in and decay without rendering a new image per frame.
+pub const FADE_LEVELS: u32 = 6u32
+
+/// Fade level 0..`FADE_LEVELS` for a glow intensity 0..=255.
+pub fn fade_level(fade: u8) -> u32 {
+    let lv = fade.to_u32() * FADE_LEVELS / 256u32
+    if lv >= FADE_LEVELS { FADE_LEVELS - 1u32 } else { lv }
+}
+
+/// Terminal image id for a sprite drawn at a fade intensity.
+pub fn sprite_id(sprite: u32, fade: u8) -> u32 {
+    sprite + fade_level(fade)
+}
 
 /// Cells a vertical glow sprite is wide; its centre column is the edge.
 pub const V_COLS: u32 = 3u32
 /// Cells a horizontal glow sprite is tall; its centre row is the edge.
 pub const H_ROWS: u32 = 2u32
 /// Most edges one frame can show (a split view wiping plus a curtain).
-pub const MAX_BANDS: u64 = 8u64
+pub const MAX_BANDS: u64 = 16u64
 
 /// One glow edge: the sprite is centred on the boundary at column `col`
-/// (vertical glow) or row `row` (horizontal glow).
+/// (vertical glow) or row `row` (horizontal glow). `fade` is the glow
+/// intensity 0..=255, picking the sprite's fade level.
 @derive(Copy)
 pub struct Band {
     pub sprite: u32,
@@ -37,6 +53,7 @@ pub struct Band {
     pub row: u32,
     pub cols: u32,
     pub rows: u32,
+    pub fade: u8,
 }
 
 /// One frame of edges, as handed to the worker thread.
@@ -48,7 +65,7 @@ pub struct Frame {
     pub cell_h: u32,
     pub glow: [u8; 4],
     pub n: u32,
-    pub bands: [Band; 8],
+    pub bands: [Band; 16],
 }
 
 /// Shader tier state owned by `State`: capability, cell size and this frame's
@@ -123,20 +140,30 @@ pub fn Gfx.set_glow(mut g: Gfx, c: ui.tokens.PackedColor) {
     }
 }
 
-/// Queue a vertical glow edge at cell column `col`, `rows` tall.
-pub fn Gfx.push_v(mut g: Gfx, col: u64, rows: u64) {
+/// Queue a vertical glow edge at cell column `col`, `rows` tall, at glow
+/// intensity `fade` (0..=255).
+pub fn Gfx.push_v(mut g: Gfx, col: u64, rows: u64, fade: u64) {
     if g.bands.len() >= MAX_BANDS {
         return
     }
-    g.bands.push(Band { sprite: SPRITE_V, col: col.to_u32(), row: 0u32, cols: 0u32, rows: rows.to_u32() })
+    let f = if fade > 255u64 { 255u64 } else { fade }
+    if f == 0u64 {
+        return
+    }
+    g.bands.push(Band { sprite: SPRITE_V, col: col.to_u32(), row: 0u32, cols: 0u32, rows: rows.to_u32(), fade: f.to_u8() })
 }
 
-/// Queue a horizontal glow edge at cell row `row`, `cols` wide from `col`.
-pub fn Gfx.push_h(mut g: Gfx, col: u64, row: u64, cols: u64) {
+/// Queue a horizontal glow edge at cell row `row`, `cols` wide from `col`, at
+/// glow intensity `fade` (0..=255).
+pub fn Gfx.push_h(mut g: Gfx, col: u64, row: u64, cols: u64, fade: u64) {
     if g.bands.len() >= MAX_BANDS {
         return
     }
-    g.bands.push(Band { sprite: SPRITE_H, col: col.to_u32(), row: row.to_u32(), cols: cols.to_u32(), rows: 0u32 })
+    let f = if fade > 255u64 { 255u64 } else { fade }
+    if f == 0u64 {
+        return
+    }
+    g.bands.push(Band { sprite: SPRITE_H, col: col.to_u32(), row: row.to_u32(), cols: cols.to_u32(), rows: 0u32, fade: f.to_u8() })
 }
 
 /// Pack this frame for the worker, when there is something to show or
@@ -156,7 +183,7 @@ pub fn Gfx.frame(mut g: Gfx) -> Option<Frame> {
         cell_h: g.cell_h,
         glow: g.glow,
         n: if live { n.to_u32() } else { 0u32 },
-        bands: [Band { sprite: 0u32, col: 0u32, row: 0u32, cols: 0u32, rows: 0u32 }; 8],
+        bands: [Band { sprite: 0u32, col: 0u32, row: 0u32, cols: 0u32, rows: 0u32, fade: 0u8 }; 16],
     }
     let i = 0u64
     while i < n && i < MAX_BANDS {
@@ -313,7 +340,8 @@ priv fn send_sprites(mut gl: Gl, cell_w: u32, cell_h: u32, glow: [u8; 4], sink: 
     let .Some(c) = gl.ctx else { return false }
     let out = std.bytes.Bytes.new()
 
-    // Vertical glow: V_COLS wide, 4 rows tall, lit along its centre column.
+    // Vertical glow: V_COLS wide, 4 rows tall, lit along its centre column,
+    // rendered once per fade level.
     let vw = V_COLS * cell_w
     let vh = 4u32 * cell_h
     let vneed = vw.to_u64() * vh.to_u64() * 4u64
@@ -321,20 +349,25 @@ priv fn send_sprites(mut gl: Gl, cell_w: u32, cell_h: u32, glow: [u8; 4], sink: 
         gl.no_gl = true
         return false
     }
-    let vband = fiveed.gl.Band {
-        w: vw,
-        h: vh,
-        edge: vw.to_f32() * 0.5f32,
-        which: fiveed.gl.Edge.Glow,
-        mask: [0u8, 0u8, 0u8, 0u8],
-        glow,
-        soft: cell_w.to_f32() * 0.7f32,
+    let lv = 0u32
+    while lv < FADE_LEVELS {
+        let alpha = (255u32 * (lv + 1u32) / FADE_LEVELS).to_u8()
+        let vband = fiveed.gl.Band {
+            w: vw,
+            h: vh,
+            edge: vw.to_f32() * 0.5f32,
+            which: fiveed.gl.Edge.Glow,
+            mask: [0u8, 0u8, 0u8, 0u8],
+            glow: [glow[0], glow[1], glow[2], alpha],
+            soft: cell_w.to_f32() * 0.7f32,
+        }
+        if !c.render(vband, mut gl.vbuf.slice_mut(0u64, vneed)) {
+            gl.no_gl = true
+            return false
+        }
+        fiveed.gfx.transmit(mut out, SPRITE_V + lv, vw, vh, gl.vbuf.view_range(0u64, vneed))
+        lv += 1u32
     }
-    if !c.render(vband, mut gl.vbuf.slice_mut(0u64, vneed)) {
-        gl.no_gl = true
-        return false
-    }
-    fiveed.gfx.transmit(mut out, SPRITE_V, vw, vh, gl.vbuf.view_range(0u64, vneed))
 
     // Horizontal glow: 4 columns wide, H_ROWS tall, lit along its centre row.
     let hw = 4u32 * cell_w
@@ -344,20 +377,25 @@ priv fn send_sprites(mut gl: Gl, cell_w: u32, cell_h: u32, glow: [u8; 4], sink: 
         gl.no_gl = true
         return false
     }
-    let hband = fiveed.gl.Band {
-        w: hw,
-        h: hh,
-        edge: hh.to_f32() * 0.5f32,
-        which: fiveed.gl.Edge.Row,
-        mask: [0u8, 0u8, 0u8, 0u8],
-        glow,
-        soft: cell_h.to_f32() * 0.55f32,
+    let hl = 0u32
+    while hl < FADE_LEVELS {
+        let alpha = (255u32 * (hl + 1u32) / FADE_LEVELS).to_u8()
+        let hband = fiveed.gl.Band {
+            w: hw,
+            h: hh,
+            edge: hh.to_f32() * 0.5f32,
+            which: fiveed.gl.Edge.Row,
+            mask: [0u8, 0u8, 0u8, 0u8],
+            glow: [glow[0], glow[1], glow[2], alpha],
+            soft: cell_h.to_f32() * 0.55f32,
+        }
+        if !c.render(hband, mut gl.hbuf.slice_mut(0u64, hneed)) {
+            gl.no_gl = true
+            return false
+        }
+        fiveed.gfx.transmit(mut out, SPRITE_H + hl, hw, hh, gl.hbuf.view_range(0u64, hneed))
+        hl += 1u32
     }
-    if !c.render(hband, mut gl.hbuf.slice_mut(0u64, hneed)) {
-        gl.no_gl = true
-        return false
-    }
-    fiveed.gfx.transmit(mut out, SPRITE_H, hw, hh, gl.hbuf.view_range(0u64, hneed))
 
     if !emit_frames(out.view_of(), sink) {
         gl.gone = true
@@ -374,8 +412,12 @@ priv fn show(mut gl: Gl, f: Frame, sink: std.sync.Sink<Vec<u8>>) -> bool needs {
     if !f.live || f.n == 0u32 {
         if gl.shown {
             let out = std.bytes.Bytes.new()
-            fiveed.gfx.delete(mut out, SPRITE_V)
-            fiveed.gfx.delete(mut out, SPRITE_H)
+            let lv = 0u32
+            while lv < FADE_LEVELS {
+                fiveed.gfx.delete(mut out, SPRITE_V + lv)
+                fiveed.gfx.delete(mut out, SPRITE_H + lv)
+                lv += 1u32
+            }
             if !emit_frames(out.view_of(), sink) {
                 return false
             }
@@ -393,14 +435,15 @@ priv fn show(mut gl: Gl, f: Frame, sink: std.sync.Sink<Vec<u8>>) -> bool needs {
     while i < f.n {
         let b = f.bands[i.to_u64()]
         let pid = i + 1u32
+        let id = fiveed.app.gfx.sprite_id(b.sprite, b.fade)
         if b.sprite == SPRITE_V {
             let col = if b.col > 0u32 { b.col - 1u32 } else { 0u32 }
             fiveed.gfx.at(mut out, col, b.row)
-            fiveed.gfx.place(mut out, SPRITE_V, pid, V_COLS, b.rows, 0u32, 0u32, fiveed.gfx.Z_UNDER_TEXT)
+            fiveed.gfx.place(mut out, id, pid, V_COLS, b.rows, 0u32, 0u32, fiveed.gfx.Z_UNDER_TEXT)
         } else {
             let row = if b.row > 0u32 { b.row - 1u32 } else { 0u32 }
             fiveed.gfx.at(mut out, b.col, row)
-            fiveed.gfx.place(mut out, SPRITE_H, pid, b.cols, H_ROWS, 0u32, 0u32, fiveed.gfx.Z_UNDER_TEXT)
+            fiveed.gfx.place(mut out, id, pid, b.cols, H_ROWS, 0u32, 0u32, fiveed.gfx.Z_UNDER_TEXT)
         }
         i += 1u32
     }

@@ -195,16 +195,6 @@ pub fn draw(mut s: fiveed.app.state.State, mut v: tui.View<fiveed.app.state.Msg>
                 if rows_open == 0u64 {
                     return
                 }
-                if rows_open < full {
-                    fiveed.app.motion.curtain_glow(
-                        mut s,
-                        v.width().to_u64(),
-                        v.height().to_u64(),
-                        60u64,
-                        rows_open,
-                        opened.1,
-                    )
-                }
                 let height: tui.Sizing = tui.Sizing.fixed(rows_open.to_u16())
                 tui.kit.modal(
                     mut v,
@@ -236,6 +226,20 @@ pub fn draw(mut s: fiveed.app.state.State, mut v: tui.View<fiveed.app.state.Msg>
                         }
                         tui.text_input(mut v, "prompt-second", mut s.prompt.second, placeholder, tui.TextInputOptions {})
                     }
+                }
+                // The trail sits on top of the box, so it is declared after it.
+                if rows_open < full {
+                    fiveed.app.motion.curtain_glow(
+                        mut v,
+                        mut s,
+                        v.width().to_u64(),
+                        v.height().to_u64(),
+                        60u64,
+                        full,
+                        "prompt",
+                        rows_open,
+                        opened.1,
+                    )
                 }
             }
         }
