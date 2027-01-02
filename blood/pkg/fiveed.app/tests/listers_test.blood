@@ -223,6 +223,60 @@ test "listers: golden frame" {
 
 const GOLDEN_LISTER: str = "\n     ╭──────────────────────────────────────────────────────────╮\n     │ Commands (2/4)                                           │\n     │ ──────────────────────────────────────────────────────── │\n     │ sav                                                      │\n     │ > Save all                                               │\n     │   Save file  Control+S                                   │\n     │                                                          │\n     │                                                          │\n     │                                                          │\n     │                                                          │\n     │                                                          │\n     │                                                          │\n     │                                                          │\n     ╰──────────────────────────────────────────────────────────╯\n"
 
+test "listers: matches cache follows item count and query revision" {
+    let s = fiveed.app.listers.ListerState.new()
+    s.set_items(fiveed.app.listers.ListerKind.Commands, sample())
+    s.set_query("sav")
+    assert s.count() == 2u64
+    assert s.cache_valid
+    // Same result from the cache.
+    let again = s.matches()
+    assert again.len() == 2u64
+    // Editing the query input directly (not via set_query) invalidates the key.
+    s.query.set_text("quit")
+    assert s.count() == 1u64
+    assert s.target() is .Some(14u64)
+    // Replacing items with a different list of the same length invalidates.
+    let other: Vec<fiveed.app.listers.ListerItem> = Vec.new()
+    other.push(item("Open file", "Control+O", 11u64))
+    other.push(item("Save file", "Control+S", 12u64))
+    other.push(item("Save all", "", 13u64))
+    other.push(item("Quit", "Control+Q", 14u64))
+    s.set_items(fiveed.app.listers.ListerKind.Commands, other)
+    assert s.count() == 4u64
+}
+
+test "search: hits are capped and detail is truncated" {
+    let bytes = Vec.new<u8>()
+    let long_line = std.text.with_capacity(300u64)
+    long_line.push("needle ")
+    for _i in 0..400u64 {
+        long_line.push("x")
+    }
+    long_line.push("\n")
+    let lb: [u8] = long_line
+    for _i in 0..10_001u64 {
+        bytes.push_bytes(lb)
+    }
+    let docs = Vec.new<(u64, str, Vec<u8>)>()
+    docs.push((7u64, "big".clone(), bytes))
+    match fiveed.app.jobs.run_search("needle", docs) {
+        .Search { items, truncated } => {
+            assert truncated
+            assert items.len() == fiveed.app.jobs.MAX_SEARCH_HITS
+            let first = items.get_view(0u64)
+            match first {
+                .Some(item) => {
+                    assert item.detail.len() == fiveed.app.jobs.MAX_SEARCH_DETAIL_BYTES
+                    assert item.target == (7u64 << 32u64) | 1u64
+                }
+                .None => assert false,
+            }
+        }
+        _ => assert false,
+    }
+}
+
 test "listers: golden scrolled frame" {
     provide { std.sys.Host } {
         let state = empty_state()?

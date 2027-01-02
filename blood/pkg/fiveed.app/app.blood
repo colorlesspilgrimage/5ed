@@ -336,7 +336,7 @@ priv fn lister_key(mut s: fiveed.app.state.State, ev: terminal.Event) -> tui.Act
                 return tui.Action.Redraw
             }
             if (code == terminal.KEY_ENTER || code == terminal.KEY_TAB) && plain {
-                match fiveed.app.listers.ListerState.target(s.listers) {
+                match fiveed.app.listers.ListerState.target(mut s.listers) {
                     .Some(target) => return pick_lister(mut s, target),
                     .None => return tui.Action.None,
                 }

@@ -36,6 +36,12 @@ pub struct ListerState {
     pub top: u64,
     pub query: tui.TextInputState,
     pub rows: tui.VList,
+    /// Cached `matches()` result, valid while the item count and the query
+    /// text match `cache_items` / `cache_query`.
+    pub match_cache: Vec<u64>,
+    pub cache_items: u64,
+    pub cache_query: str,
+    pub cache_valid: bool,
 }
 
 /// Rows of the list viewport inside the modal (14 rows less border, title,
@@ -52,6 +58,10 @@ pub fn ListerState.new() -> ListerState {
         top: 0u64,
         query: tui.TextInputState.single_line(),
         rows: tui.VList.new(64u64),
+        match_cache: Vec.new<u64>(),
+        cache_items: 0u64,
+        cache_query: "".clone(),
+        cache_valid: false,
     }
 }
 
@@ -63,6 +73,7 @@ pub fn ListerState.set_items(mut s: ListerState, kind: ListerKind, move items: V
     s.top = 0u64
     s.open = true
     s.query.clear()
+    s.cache_valid = false
     s.rows.clear()
     let n = s.items.len()
     for _i in 0..n {
@@ -75,6 +86,7 @@ pub fn ListerState.close(mut s: ListerState) {
     s.open = false
     s.items.clear()
     s.rows.clear()
+    s.cache_valid = false
     s.selected = 0u64
     s.top = 0u64
 }
@@ -143,18 +155,30 @@ priv fn sort_matches(mut order: Vec<u64>, scores: Vec<i64>) {
 }
 
 /// Indices into `items` of the rows the filter keeps, best match first. An
-/// empty query keeps every item in order.
-pub fn ListerState.matches(s: ListerState) -> Vec<u64> {
+/// empty query keeps every item in order. Cached on the item count and the
+/// query text: the draw path asks several times per frame.
+pub fn ListerState.matches(mut s: ListerState) -> Vec<u64> {
+    let query = s.query.text()
+    if s.cache_valid && s.cache_items == s.items.len() && s.cache_query == query {
+        return s.match_cache.clone()
+    }
     let out: Vec<u64> = Vec.new()
     let n = s.items.len()
     if n == 0u64 {
+        s.match_cache = out.clone()
+        s.cache_items = n
+        s.cache_query = query
+        s.cache_valid = true
         return out
     }
-    let query = s.query.text()
     if query.len() == 0u64 {
         for i in 0..n {
             out.push(i)
         }
+        s.match_cache = out.clone()
+        s.cache_items = n
+        s.cache_query = query
+        s.cache_valid = true
         return out
     }
     let scores = Vec.filled<i64>(n, 0i64)
@@ -171,16 +195,20 @@ pub fn ListerState.matches(s: ListerState) -> Vec<u64> {
         }
     }
     sort_matches(mut out, scores)
+    s.match_cache = out.clone()
+    s.cache_items = n
+    s.cache_query = query
+    s.cache_valid = true
     out
 }
 
 /// Number of rows the current filter keeps.
-pub fn ListerState.count(s: ListerState) -> u64 {
+pub fn ListerState.count(mut s: ListerState) -> u64 {
     s.matches().len()
 }
 
 /// The row under the cursor, if any.
-pub fn ListerState.selected_item(s: ListerState) -> Option<ListerItem> {
+pub fn ListerState.selected_item(mut s: ListerState) -> Option<ListerItem> {
     let m = s.matches()
     if s.selected >= m.len() {
         return Option.None
@@ -194,6 +222,7 @@ pub fn ListerState.selected_item(s: ListerState) -> Option<ListerItem> {
 /// Replace the filter text, keeping the cursor on the first row.
 pub fn ListerState.set_query(mut s: ListerState, text: str) {
     s.query.set_text(text.clone())
+    s.cache_valid = false
     s.selected = 0u64
     s.top = 0u64
     sync_rows(mut s, LIST_ROWS)
@@ -250,8 +279,8 @@ pub fn ListerState.move_by(mut s: ListerState, delta: i64) {
 }
 
 /// The `target` of the selected row.
-pub fn ListerState.target(s: ListerState) -> Option<u64> {
-    match ListerState.selected_item(s) {
+pub fn ListerState.target(mut s: ListerState) -> Option<u64> {
+    match ListerState.selected_item(mut s) {
         .Some(item) => Option.Some(item.target),
         .None => Option.None,
     }
