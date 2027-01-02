@@ -378,14 +378,9 @@ pub fn status_title(s: fiveed.app.state.State) -> str {
         .Some(pane) => {
             let full = fiveed.app.state.safe_text(pane.title())
             let n = full.len()
-            let i = n
-            let start = 0u64
-            while i > 0u64 {
-                i -= 1u64
-                if full[i..i + 1u64] == "/" {
-                    start = i + 1u64
-                    break
-                }
+            let start = match std.bytes.rfind_byte(full, 47u8) {
+                .Some(at) => at + 1u64,
+                .None => 0u64,
             }
             full[start..n].clone()
         }

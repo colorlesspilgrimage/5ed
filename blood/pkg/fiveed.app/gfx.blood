@@ -291,10 +291,7 @@ priv fn send_sprites(mut gl: Gl, cell_w: u32, cell_h: u32, glow: [u8; 4]) -> boo
             },
         }
     }
-    let c = match gl.ctx {
-        .Some(c) => c,
-        .None => return false,
-    }
+    let .Some(c) = gl.ctx else { return false }
     let out = std.bytes.Bytes.new()
 
     // Vertical glow: V_COLS wide, 4 rows tall, lit along its centre column.
