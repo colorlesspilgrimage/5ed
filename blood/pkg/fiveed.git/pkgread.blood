@@ -183,10 +183,6 @@ priv fn is_section_byte(b: u8) -> bool {
         || (b >= 48u8 && b <= 57u8) || b == 45u8
 }
 
-priv fn is_key_byte(b: u8) -> bool {
-    is_section_byte(b)
-}
-
 priv fn lower_ascii(s: str) -> str {
     let out: str = ""
     let i: u64 = 0u64
@@ -511,7 +507,7 @@ pub fn parse_config_text(text: str) -> Option<Config> {
             }
             let k: u64 = 0u64
             while k < key_t.len() {
-                if !is_key_byte(key_t.byte(k)) {
+                if !is_section_byte(key_t.byte(k)) {
                     return Option.None
                 }
                 k = k + 1u64

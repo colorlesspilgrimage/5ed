@@ -409,14 +409,6 @@ priv fn hash_name(h: str) -> str fails { fiveed.git.process.GitError } {
     h.clone()
 }
 
-priv fn byte_char(code: u8) -> str {
-    std.text.from_scalar(code.to_u32())
-}
-
-priv fn join_path(base: str, child: str) -> str {
-    std.path.join(base, child)
-}
-
 priv fn discover(mut runner: fiveed.git.process.Runner, dir: str) -> str needs {
     std.sys.Env,
     std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
@@ -548,7 +540,7 @@ priv fn parse_porcelain_status(raw: str) -> (str, Vec<fiveed.git.model.Row>) fai
             i = i + 1u64
         }
         let raw_label: str = match original {
-            .Some(old) => "${byte_char(status.index().code())}${byte_char(status.worktree().code())} ${old} -> ${path}",
+            .Some(old) => "${std.text.from_scalar(status.index().code().to_u32())}${std.text.from_scalar(status.worktree().code().to_u32())} ${old} -> ${path}",
             .None => line.clone(),
         }
         rows.push(fiveed.git.model.Row {
@@ -560,10 +552,6 @@ priv fn parse_porcelain_status(raw: str) -> (str, Vec<fiveed.git.model.Row>) fai
         })
     }
     (head, rows)
-}
-
-priv fn head_is_unborn(head: str) -> bool {
-    std.text.starts_with(head, "No commits yet on ") || std.text.starts_with(head, "Initial commit on ")
 }
 
 priv fn read_status(
@@ -582,7 +570,7 @@ priv fn read_status(
                 ["status", "--porcelain=v1", "--branch", "-z", "--untracked-files=all"],
             )?
             let (head, rows) = parse_porcelain_status(raw)?
-            (head, head_is_unborn(head), rows)
+            (head, fiveed.git.model.unborn(head), rows)
         },
     }
 }
@@ -1066,7 +1054,7 @@ priv fn read_refs(
         .None => (),
     }
     let has_modules: bool = try {
-        std.sys.Fs.exists(join_path(repo.root, ".gitmodules"))?
+        std.sys.Fs.exists(std.path.join(repo.root, ".gitmodules"))?
     } catch {
         _ => false,
     }
@@ -1230,7 +1218,7 @@ pub fn pkg_diff_change(
         if staged {
             return Option.Some(std.bytes.Bytes.new())
         }
-        let full: str = join_path(root.clone(), change.path.clone())
+        let full: str = std.path.join(root.clone(), change.path.clone())
         let st_opt: Option<std.sys.Stat> = try {
             Option.Some(std.sys.Fs.lstat(full.clone())?)
         } catch {
@@ -1437,7 +1425,7 @@ pub fn pkg_diff_change(
                 // stream the worktree file.
                 return Option.None
             }
-            let full: str = join_path(root.clone(), d.path.clone())
+            let full: str = std.path.join(root.clone(), d.path.clone())
             let raw_opt: Option<std.bytes.Bytes> = try {
                 Option.Some(std.sys.Fs.read_regular_bounded(full.clone(), MAX_WORKTREE_DIFF_BYTES)?)
             } catch {
@@ -1500,7 +1488,7 @@ priv fn diff_change(
         if staged {
             return std.bytes.Bytes.new()
         }
-        let full: str = join_path(repo.root, change.path)
+        let full: str = std.path.join(repo.root, change.path)
         let is_file: bool = try {
             let st = std.sys.Fs.lstat(full)?
             st.kind is .File
@@ -1559,9 +1547,9 @@ priv fn refs_preview(
             fiveed.git.model.Preview { work, staged: std.bytes.Bytes.new() }
         },
         .Submodule { path } => {
-            let dir: str = join_path(repo.root, path)
+            let dir: str = std.path.join(repo.root, path)
             let initialized: bool = try {
-                std.sys.Fs.exists(join_path(dir, ".git"))?
+                std.sys.Fs.exists(std.path.join(dir, ".git"))?
             } catch {
                 _ => false,
             }
@@ -2123,7 +2111,7 @@ priv fn detect_op_with_super(
     while i < 5u64 && found is .None {
         let line: str = if i < lines.len() { lines[i].clone() } else { "" }
         if line.len() > 0u64 {
-            let path: str = join_path(repo.root, line)
+            let path: str = std.path.join(repo.root, line)
             let exists: bool = try {
                 let _st = std.sys.Fs.lstat(path)?
                 true
@@ -2212,7 +2200,7 @@ priv fn ignore_change(
         }
         i = i + 1u64
     }
-    let ignore_path: str = join_path(repo.root, ".gitignore")
+    let ignore_path: str = std.path.join(repo.root, ".gitignore")
     // Never follow a symbolic link and never write into anything but a
     // regular file (Reference: `ignore` in ops.rs).
     let regular_or_missing: bool = try {

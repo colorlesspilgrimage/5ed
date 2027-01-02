@@ -63,9 +63,9 @@ test "porcelain status detects an unborn branch" {
     let parsed = parse_porcelain_status("## No commits yet on main\0?? a\0")?
     assert parsed.0 == "No commits yet on main"
     assert parsed.1.len() == 1u64
-    assert head_is_unborn(parsed.0)
-    assert head_is_unborn("Initial commit on main")
-    assert !head_is_unborn("main...origin/main")
+    assert fiveed.git.model.unborn(parsed.0)
+    assert fiveed.git.model.unborn("Initial commit on main")
+    assert !fiveed.git.model.unborn("main...origin/main")
 }
 
 test "labels escape controls and truncate on a character boundary" {

@@ -452,7 +452,7 @@ pub fn trim_trailing_slash(s: str) -> str {
 
 /// Git writes this header instead of a branch name while `HEAD` is unborn.
 /// Spaces are not allowed in ref names, so a real branch cannot spell it.
-priv fn unborn(head: str) -> bool {
+pub fn unborn(head: str) -> bool {
     head.starts_with("No commits yet on ") || head.starts_with("Initial commit on ")
 }
 
