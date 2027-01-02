@@ -418,9 +418,10 @@ pub fn run_write(
     args: [str],
     input: Option<std.bytes.Bytes>,
 ) -> str needs { GitSys } fails { GitError } {
-    let out: Output = match input {
-        .Some(bytes) => Runner.run(mut runner, dir, args, Option.Some(bytes.view_of()), true)?,
-        .None => Runner.run(mut runner, dir, args, Option.None, true)?,
+    let out: Output = if input is .Some(bytes) {
+        Runner.run(mut runner, dir, args, Option.Some(bytes.view_of()), true)?
+    } else {
+        Runner.run(mut runner, dir, args, Option.None, true)?
     }
     if out.status != 0i32 {
         let message: str = if out.error.len() > 0u64 {
@@ -443,11 +444,12 @@ pub fn run_write_env(
     input: Option<std.bytes.Bytes>,
     env: [(str, str)],
 ) -> str needs { GitSys } fails { GitError } {
-    let out: Output = match input {
-        .Some(bytes) => Runner.run_with(
+    let out: Output = if input is .Some(bytes) {
+        Runner.run_with(
             mut runner, dir, args, Option.Some(bytes.view_of()), true, env,
-        )?,
-        .None => Runner.run_with(mut runner, dir, args, Option.None, true, env)?,
+        )?
+    } else {
+        Runner.run_with(mut runner, dir, args, Option.None, true, env)?
     }
     if out.status != 0i32 {
         let message: str = if out.error.len() > 0u64 {
@@ -515,16 +517,17 @@ priv enum DrainEnd {
 }
 
 priv fn close_cancel(move cancel: Option<std.tasks.CancelSource>) {
-    match move cancel {
-        .Some(c) => std.tasks.CancelSource.close(move c),
-        .None => (),
+    let .Some(c) = move cancel else {
+        return
     }
+    std.tasks.CancelSource.close(move c)
 }
 
 priv fn cancelled(cancel: Option<std.tasks.CancelSource>) -> bool {
-    match cancel {
-        .Some(c) => std.tasks.CancelSource.is_cancelled(c),
-        .None => false,
+    if cancel is .Some(c) {
+        std.tasks.CancelSource.is_cancelled(c)
+    } else {
+        false
     }
 }
 
@@ -585,10 +588,7 @@ priv fn run_exec(
 ) -> Output needs { std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys } fails { GitError } {
     defer close_cancel(move cancel)
     let program: str = cmd.program.clone()
-    let has_input: bool = match input {
-        .Some(_) => true,
-        .None => false,
-    }
+    let has_input: bool = input.is_some()
     let opts: std.sys.SpawnOptions = std.sys.SpawnOptions {
         stdin: if has_input { std.sys.StdinMode.Pipe } else { std.sys.StdinMode.Null },
         stdout: std.sys.Stream.Capture,
@@ -626,12 +626,13 @@ priv fn run_exec(
         }
     }
     std.sys.IoChild.close_stdin(mut child)
-    let end: LoopEnd = match input_failed {
-        .Some(error) => LoopEnd.Failed { error: GitError.Io { error }, mode: KillMode.TermZero },
-        .None => exec_loop(
+    let end: LoopEnd = if input_failed is .Some(error) {
+        LoopEnd.Failed { error: GitError.Io { error }, mode: KillMode.TermZero }
+    } else {
+        exec_loop(
             mut child, leader, mut out_bytes, mut err_bytes,
             limit, duration_ns(timeout), stoppable, write, cancel,
-        ),
+        )
     }
     match end {
         .Exited { status, stopping, kill_group } => {
@@ -734,38 +735,35 @@ priv fn exec_loop(
             },
             .Ok(found) => exited = found,
         }
-        match exited {
-            .Some(exit) => {
-                let stopping: bool = grace is .Some(_)
-                let drain_failed: Option<GitError> = Option.None
-                if out_open {
-                    match drain_out(mut child, mut scratch, mut out_bytes, limit) {
-                        .Open => (),
-                        .Closed => out_open = false,
-                        .Limit => drain_failed = Option.Some(GitError.OutputLimit),
-                        .Failed { error } => drain_failed = Option.Some(GitError.Io { error }),
-                    }
+        if exited is .Some(exit) {
+            let stopping: bool = grace is .Some(_)
+            let drain_failed: Option<GitError> = Option.None
+            if out_open {
+                match drain_out(mut child, mut scratch, mut out_bytes, limit) {
+                    .Open => (),
+                    .Closed => out_open = false,
+                    .Limit => drain_failed = Option.Some(GitError.OutputLimit),
+                    .Failed { error } => drain_failed = Option.Some(GitError.Io { error }),
                 }
-                if err_open && drain_failed is .None {
-                    match drain_err(mut child, mut scratch, mut err_bytes, STDERR_LIMIT) {
-                        .Open => (),
-                        .Closed => err_open = false,
-                        .Limit => drain_failed = Option.Some(GitError.OutputLimit),
-                        .Failed { error } => drain_failed = Option.Some(GitError.Io { error }),
-                    }
+            }
+            if err_open && drain_failed is .None {
+                match drain_err(mut child, mut scratch, mut err_bytes, STDERR_LIMIT) {
+                    .Open => (),
+                    .Closed => err_open = false,
+                    .Limit => drain_failed = Option.Some(GitError.OutputLimit),
+                    .Failed { error } => drain_failed = Option.Some(GitError.Io { error }),
                 }
-                if drain_failed is .Some(error) {
-                    end = LoopEnd.Failed { error, mode: KillMode.KillOnly }
-                } else {
-                    end = LoopEnd.Exited {
-                        status: exit_code(exit),
-                        stopping,
-                        kill_group: stopping || out_open || err_open,
-                    }
+            }
+            if drain_failed is .Some(error) {
+                end = LoopEnd.Failed { error, mode: KillMode.KillOnly }
+            } else {
+                end = LoopEnd.Exited {
+                    status: exit_code(exit),
+                    stopping,
+                    kill_group: stopping || out_open || err_open,
                 }
-                break
-            },
-            .None => (),
+            }
+            break
         }
         let now: u64 = std.sys.Clock.now()
         if now >= deadline {
@@ -777,17 +775,14 @@ priv fn exec_loop(
                 end = LoopEnd.Failed { error: GitError.Cancelled, mode: KillMode.TermZero }
                 break
             }
-            match grace {
-                .None => {
-                    signal_group(leader, SIGTERM)
-                    grace = Option.Some(now + CANCEL_GRACE_NS)
-                },
-                .Some(limit_at) => {
-                    if now >= limit_at {
-                        end = LoopEnd.Failed { error: GitError.Cancelled, mode: KillMode.TermZero }
-                        break
-                    }
-                },
+            if grace is .Some(limit_at) {
+                if now >= limit_at {
+                    end = LoopEnd.Failed { error: GitError.Cancelled, mode: KillMode.TermZero }
+                    break
+                }
+            } else {
+                signal_group(leader, SIGTERM)
+                grace = Option.Some(now + CANCEL_GRACE_NS)
             }
         }
         let until: u64 = deadline
