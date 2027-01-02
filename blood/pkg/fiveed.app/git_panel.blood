@@ -639,11 +639,8 @@ pub fn draw(s: fiveed.app.state.State, mut v: tui.View<fiveed.app.state.Msg>) {
 
 priv fn close_panel(mut s: fiveed.app.state.State) {
     fiveed.app.git_panel.GitPanelState.close(mut s.git)
-    match s.overlay {
-        .Some(.Git) => {
-            s.overlay = Option.None
-        }
-        _ => (),
+    if s.overlay is .Some(.Git) {
+        s.overlay = Option.None
     }
     match s.focus {
         .Git => {
@@ -1568,9 +1565,10 @@ priv fn selected_item(s: fiveed.app.state.State) -> Option<fiveed.git.model.Item
 }
 
 priv fn selected_file(s: fiveed.app.state.State) -> Option<fiveed.git.model.Change> {
-    match selected_item(s) {
-        .Some(.File { change }) => Option.Some(change),
-        _ => Option.None,
+    if selected_item(s) is .Some(.File { change }) {
+        Option.Some(change.clone())
+    } else {
+        Option.None
     }
 }
 
