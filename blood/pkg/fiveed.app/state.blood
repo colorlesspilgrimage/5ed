@@ -108,8 +108,6 @@ pub enum JobKind {
     Build,
     Search,
     Syntax,
-    AgentRead,
-    DiskCheck,
     /// `execute_any_cli` / `execute_previous_cli` shell command.
     Shell,
     /// `project_reprint` job.
