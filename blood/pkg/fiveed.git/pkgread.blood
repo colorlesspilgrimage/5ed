@@ -403,46 +403,35 @@ pub fn read_effective_config(repo: git.Repo) -> Option<Config> needs { std.sys.F
         .None => {
             let home_opt: Option<str> = std.sys.Env.var("HOME")
             let xdg: Option<str> = std.sys.Env.var("XDG_CONFIG_HOME")
-            match xdg {
-                .Some(dir) => {
-                    if dir.len() > 0u64 {
-                        match load_config_file(out, "${dir}/git/config") {
-                            .Some(next) => out = next,
-                            .None => return Option.None,
-                        }
+            if xdg is .Some(dir) {
+                if dir.len() > 0u64 {
+                    let .Some(next) = load_config_file(out, "${dir}/git/config") else {
+                        return Option.None
                     }
-                },
-                .None => {
-                    match home_opt {
-                        .Some(home) => {
-                            if home.len() > 0u64 {
-                                match load_config_file(out, "${home}/.config/git/config") {
-                                    .Some(next) => out = next,
-                                    .None => return Option.None,
-                                }
-                            }
-                        },
-                        .None => (),
+                    out = next
+                }
+            } else if home_opt is .Some(home) {
+                if home.len() > 0u64 {
+                    let .Some(next) = load_config_file(out, "${home}/.config/git/config") else {
+                        return Option.None
                     }
-                },
+                    out = next
+                }
             }
-            match home_opt {
-                .Some(home) => {
-                    if home.len() > 0u64 {
-                        match load_config_file(out, "${home}/.gitconfig") {
-                            .Some(next) => out = next,
-                            .None => return Option.None,
-                        }
+            if home_opt is .Some(home) {
+                if home.len() > 0u64 {
+                    let .Some(next) = load_config_file(out, "${home}/.gitconfig") else {
+                        return Option.None
                     }
-                },
-                .None => (),
+                    out = next
+                }
             }
         },
     }
-    match load_config_file(out, std.path.join(repo.common_dir, "config")) {
-        .Some(next) => out = next,
-        .None => return Option.None,
+    let .Some(next) = load_config_file(out, std.path.join(repo.common_dir, "config")) else {
+        return Option.None
     }
+    out = next
     Option.Some(Config { entries: out })
 }
 
@@ -604,22 +593,16 @@ pub fn attributes_present(repo: git.Repo, path: str) -> bool needs { std.sys.Fs,
     // Global attributes file: $XDG_CONFIG_HOME/git/attributes or
     // ~/.config/git/attributes.
     let xdg: Option<str> = std.sys.Env.var("XDG_CONFIG_HOME")
-    match xdg {
-        .Some(dir) => {
-            if dir.len() > 0u64 && exists_regular("${dir}/git/attributes") {
-                return true
-            }
-        },
-        .None => (),
+    if xdg is .Some(dir) {
+        if dir.len() > 0u64 && exists_regular("${dir}/git/attributes") {
+            return true
+        }
     }
     let home: Option<str> = std.sys.Env.var("HOME")
-    match home {
-        .Some(dir) => {
-            if dir.len() > 0u64 && exists_regular("${dir}/.config/git/attributes") {
-                return true
-            }
-        },
-        .None => (),
+    if home is .Some(dir) {
+        if dir.len() > 0u64 && exists_regular("${dir}/.config/git/attributes") {
+            return true
+        }
     }
     false
 }
@@ -712,14 +695,11 @@ pub fn unique_short(store: git.object.Store, id: git.Oid, abbrev: u64) -> Option
             git.Error.AmbiguousPrefix => Option.None,
             _ => return Option.None,
         }
-        match resolved {
-            .Some(got) => {
-                if got == id {
-                    return Option.Some(cand)
-                }
-                return Option.None
-            },
-            .None => (),
+        if resolved is .Some(got) {
+            if got == id {
+                return Option.Some(cand)
+            }
+            return Option.None
         }
         at = at + 1u64
     }
