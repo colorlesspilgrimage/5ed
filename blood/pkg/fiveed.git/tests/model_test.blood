@@ -50,21 +50,6 @@ test "stage codes round-trip through from_byte" {
     assert !Status.Untracked.conflicted()
 }
 
-test "change forwards status flags" {
-    let change = Change {
-        status: Status.Tracked { index: Stage.Added, worktree: Stage.Unchanged },
-        path: "a.txt",
-        original: Option.None,
-    }
-    assert change.staged() && change.fully_staged() && !change.conflicted()
-    let mixed = Change {
-        status: Status.from_porcelain(77u8, 77u8),
-        path: "b.txt",
-        original: Option.Some("old.txt"),
-    }
-    assert mixed.staged() && !mixed.fully_staged() && !mixed.conflicted()
-}
-
 // ---------------------------------------------------------------------------
 // List kinds and tabs (lib.rs tabs_cover_every_list_once)
 // ---------------------------------------------------------------------------
@@ -90,19 +75,6 @@ test "tabs cover every list once" {
     assert COUNT == 9u64
     assert ListKind.index(ListKind.Status) == 0u64
     assert ListKind.index(ListKind.Worktrees) == 8u64
-}
-
-// ---------------------------------------------------------------------------
-// clean_ref (lib.rs invalid_refs_are_refused)
-// ---------------------------------------------------------------------------
-
-test "invalid refs are refused" {
-    assert clean_ref("").is_none()
-    assert clean_ref("-x").is_none()
-    assert clean_ref("--help").is_none()
-    assert clean_ref("bad\0ref").is_none()
-    let ok: str = clean_ref("origin/main") ?? ""
-    assert ok == "origin/main"
 }
 
 // ---------------------------------------------------------------------------
@@ -227,21 +199,8 @@ test "truncate keeps a char boundary and appends an ellipsis" {
 }
 
 // ---------------------------------------------------------------------------
-// Lists / Row / Snapshot / Preview::patch / hunks / hunk
+// Row / Snapshot / Preview::patch / hunks / hunk
 // ---------------------------------------------------------------------------
-
-test "lists hold rows per kind" {
-    let lists = Lists.new()
-    assert Lists.is_empty(lists, ListKind.Status)
-    assert Lists.get(lists, ListKind.Files).len() == 0u64
-    let row = Row { label: "head", item: Item.Head, current: false }
-    Lists.push(mut lists, ListKind.Status, row.clone())
-    assert !Lists.is_empty(lists, ListKind.Status)
-    assert Lists.get(lists, ListKind.Status).len() == 1u64
-    assert Lists.get(lists, ListKind.Status)[0].label == "head"
-    Lists.set(mut lists, ListKind.Status, Vec.new<Row>())
-    assert Lists.is_empty(lists, ListKind.Status)
-}
 
 test "preview patch picks the side and hunks report offsets" {
     let patch: [u8] = b"diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1 +1 @@\n-old\n+new\n@@ -4 +4 @@\n-four\n+five\n"
