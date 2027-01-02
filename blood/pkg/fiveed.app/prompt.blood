@@ -109,52 +109,49 @@ pub fn needs_second(kind: PromptKind) -> bool {
 /// `Msg.PromptSubmit`/`Msg.PromptCancel`); other kinds draw a minibox with the
 /// primary input, plus a second input for `Replace` and `GitNewBranch`.
 pub fn draw(mut s: fiveed.app.state.State, mut v: tui.View<fiveed.app.state.Msg>) {
-    match s.toast {
-        .Some(t) => {
-            let th = v.theme()
-            let pal = fiveed.app.theme.palette(fiveed.app.theme.configured(s))
-            let now_ns: u64 = s.agents.clock_ns
-            let age: u64 = if now_ns > s.toast_ns { now_ns - s.toast_ns } else { 0u64 }
-            // Pop: two bright frames before it settles on the raised bar.
-            let step: u64 = if s.toast_ns == 0u64 { 9u64 } else { age / fiveed.app.pixels.TICK_NS }
-            let pen = match t.kind {
-                .Info => th.accent.foreground,
-                .Ok => th.ok.foreground,
-                .Warn => th.warn.foreground,
-                .Danger => th.danger.foreground,
-            }
-            let bg = if step == 0u64 {
-                pen
-            } else if step == 1u64 {
-                pen.tint(th.raised, 120u8)
-            } else {
-                th.raised
-            }
-            let fg = if step == 0u64 { ui.tokens.PackedColor.hex(pal.on_accent) } else { pen }
-            // A toast floats over the frame (bottom-right, just above the
-            // message line) so the layout under it never moves; a row in the
-            // root view would collapse the frame.
-            let tw = ui.tokens.str_width_with(t.text, v.width_method)
-            let vw = v.width().to_u64()
-            let vh = v.height().to_u64()
-            let ox = if vw > tw + 4u64 { vw - tw - 4u64 } else { 0u64 }
-            let oy = if vh > 3u64 { vh - 3u64 } else { 0u64 }
-            v.overlay("toast", tui.Overlay {
-                background: bg,
-                border: .None,
-                padding: .x(1),
-                width: .Hug,
-                height: .fixed(1),
-                anchor: .Absolute,
-                offset_x: ox.to_i16(),
-                offset_y: oy.to_i16(),
-                backdrop: false,
-                trap_focus: false,
-            }) { v =>
-                v.text_untrusted(t.text, foreground: fg, background: bg, bold: true)
-            }
+    if s.toast is .Some(t) {
+        let th = v.theme()
+        let pal = fiveed.app.theme.palette(fiveed.app.theme.configured(s))
+        let now_ns: u64 = s.agents.clock_ns
+        let age: u64 = if now_ns > s.toast_ns { now_ns - s.toast_ns } else { 0u64 }
+        // Pop: two bright frames before it settles on the raised bar.
+        let step: u64 = if s.toast_ns == 0u64 { 9u64 } else { age / fiveed.app.pixels.TICK_NS }
+        let pen = match t.kind {
+            .Info => th.accent.foreground,
+            .Ok => th.ok.foreground,
+            .Warn => th.warn.foreground,
+            .Danger => th.danger.foreground,
         }
-        .None => (),
+        let bg = if step == 0u64 {
+            pen
+        } else if step == 1u64 {
+            pen.tint(th.raised, 120u8)
+        } else {
+            th.raised
+        }
+        let fg = if step == 0u64 { ui.tokens.PackedColor.hex(pal.on_accent) } else { pen }
+        // A toast floats over the frame (bottom-right, just above the
+        // message line) so the layout under it never moves; a row in the
+        // root view would collapse the frame.
+        let tw = ui.tokens.str_width_with(t.text, v.width_method)
+        let vw = v.width().to_u64()
+        let vh = v.height().to_u64()
+        let ox = if vw > tw + 4u64 { vw - tw - 4u64 } else { 0u64 }
+        let oy = if vh > 3u64 { vh - 3u64 } else { 0u64 }
+        v.overlay("toast", tui.Overlay {
+            background: bg,
+            border: .None,
+            padding: .x(1),
+            width: .Hug,
+            height: .fixed(1),
+            anchor: .Absolute,
+            offset_x: ox.to_i16(),
+            offset_y: oy.to_i16(),
+            backdrop: false,
+            trap_focus: false,
+        }) { v =>
+            v.text_untrusted(t.text, foreground: fg, background: bg, bold: true)
+        }
     }
     if s.prompt.open {
         match s.prompt.kind {
