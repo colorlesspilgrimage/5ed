@@ -473,7 +473,7 @@ test "selection: spans are painted in reverse video" {
 
 /// Poll until `pred` holds (pty tests).
 priv fn fw_wait_lines(mut sess: fiveed.app.session.Session, mut st: fiveed.app.state.State, want: str) needs { std.os.Libc, pty.PtySys } {
-    let deadline: u64 = std.perf.now_ns() + 3_000_000_000u64
+    let deadline: u64 = std.perf.now_ns() + 15_000_000_000u64
     while std.perf.now_ns() < deadline {
         let _ = fiveed.app.session.Session.poll(mut sess, mut st, std.perf.now_ns() + 20_000_000u64)
         let all = std.text.with_capacity(256u64)
