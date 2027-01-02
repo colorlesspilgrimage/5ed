@@ -111,10 +111,10 @@ for file in "$ROOT"/*.md; do
     [ -e "$file" ] || continue
     rel=${file#"$ROOT"/}
     case $rel in
-        README.md|FEATURES.md|MOBILE.md) continue ;;
+        README.md|FEATURES.md) continue ;;
     esac
     if ! head -n 12 "$file" | grep -q 'Historical record'; then
-        fail_check "root doc $rel is not an active doc (README.md, FEATURES.md or MOBILE.md) and has no historical banner"
+        fail_check "root doc $rel is not an active doc (README.md or FEATURES.md) and has no historical banner"
         badroot=1
     fi
 done
@@ -123,7 +123,7 @@ if [ "$badroot" -eq 0 ]; then
 fi
 
 badlinks=0
-for file in "$ROOT"/docs/*.md "$ROOT/README.md" "$ROOT/FEATURES.md" "$ROOT/MOBILE.md"; do
+for file in "$ROOT"/docs/*.md "$ROOT/README.md" "$ROOT/FEATURES.md"; do
     dir=$(dirname "$file")
     grep -o ']([^)]*)' "$file" | sed 's/^](//; s/)$//' | while IFS= read -r link; do
         case $link in
