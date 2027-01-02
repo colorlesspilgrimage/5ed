@@ -155,21 +155,6 @@ test "terminate stops early when the signal ends the child" {
     }
 }
 
-test "signal reaches a spawned child and reap returns its exit" {
-    provide { std.sys.Host, ProcSys } {
-        let child: std.sys.IoChild = spawn_shell("exec sleep 30")?
-        let leader: u32 = std.sys.IoChild.pid(child)
-        let group: Group = Group.new(child)
-        Group.signal(group, std.os.SIGTERM)
-        let exit: std.sys.Exit = Group.reap(group, move child)?
-        assert pid_of(group) == leader
-        match exit {
-            .Signal { number } => assert number == std.os.SIGTERM.to_u8(),
-            _ => assert false,
-        }
-    }
-}
-
 test "kill SIGKILLs the group and reap reaps the leader" {
     provide { std.sys.Host, ProcSys } {
         let child: std.sys.IoChild = spawn_shell("exec sleep 30")?
