@@ -13,20 +13,20 @@ pub const CHUNK_RAW: u64 = 3072u64
 /// Z-index for images that sit above cell backgrounds and below the text.
 pub const Z_UNDER_TEXT: i32 = -1i32
 
-/// Did a capability reply frame contain a graphics query answered OK? Any
-/// terminal that supports the graphics protocol replies `ESC _ G i=..;OK ESC \`.
+/// The graphics query image id (`fiveed.app.gfx.GRAPHICS_QUERY` sends `i=31337`).
+pub const QUERY_ID: u32 = 31337u32
+
+/// Did a capability reply frame contain our graphics query answered OK? Any
+/// terminal that supports the graphics protocol replies
+/// `ESC _ G i=31337;OK ESC \`. The span must be exactly one such frame with
+/// `QUERY_ID`, so an unrelated OK reply or bytes around the frame cannot turn
+/// the shader tier on.
 pub fn reply_ok(bytes: [u8]) -> bool {
-    let at = std.bytes.find(bytes, 0u64, bytes.len(), b"\x1b_G")
-    if at >= bytes.len() {
+    if !std.bytes.starts_with(bytes, b"\x1b_G") || !std.bytes.ends_with(bytes, b"\x1b\\") {
         return false
     }
-    let end = std.bytes.find(bytes, at, bytes.len(), b"\x1b\\")
-    if end >= bytes.len() {
-        return false
-    }
-    let frame = bytes[at..end + 2u64]
-    match terminal.parse_kitty_apc_reply(frame) {
-        .Some(reply) => reply.status is .Ok,
+    match terminal.parse_kitty_apc_reply(bytes) {
+        .Some(reply) => reply.status is .Ok && reply.image_id == QUERY_ID,
         .None => false,
     }
 }
