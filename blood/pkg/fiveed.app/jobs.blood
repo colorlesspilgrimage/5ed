@@ -679,15 +679,24 @@ pub fn apply_disk_read(
     let n = s.panels.len()
     for i in 0..n {
         if s.panels[i].id == id {
+            let old = fiveed.core.buffer.Buffer.bytes(s.panels[i].doc.buffer)
             let views: [fiveed.core.buffer.View; 1] = [s.panels[i].view]
             let (applied, data) = fiveed.core.file.Document.apply_read(
                 mut s.panels[i].doc,
                 move read,
                 mut views,
             )
-            let _ = data
             s.panels[i].view = views[0u64]
             if applied {
+                // Follow mode plays the change the agent just wrote (the run
+                // loop's tick keeps `clock_ns` current; 0 before the first tick).
+                let _ = fiveed.app.agent_panel.follow_on_reload(
+                    mut s,
+                    i,
+                    old.view_of(),
+                    data.view_of(),
+                    s.agents.clock_ns,
+                )
                 let title = fiveed.app.state.safe_text(s.panels[i].title())
                 fiveed.app.state.State.note(mut s, "Reloaded ${title}")
                 return true

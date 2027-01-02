@@ -401,7 +401,7 @@ pub fn draw(s: fiveed.app.state.State, mut v: tui.View<fiveed.app.state.Msg>) {
 }
 
 /// Close pane `ix`: remove it, focus a neighbour, close the panel when empty.
-priv fn close_pane(mut s: fiveed.app.state.State, ix: u64) {
+pub fn close_pane(mut s: fiveed.app.state.State, ix: u64) {
     let removed: Option<AgentPane> = try {
         Option.Some(s.agents.panes.remove(ix)?)
     } catch {
