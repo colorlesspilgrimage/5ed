@@ -336,3 +336,25 @@ test "input: lister keys filter, move, pick and dismiss" {
     assert !s.listers.open
     assert s.focus is .Editor
 }
+
+test "input: graphics reply only accepted as a whole kitty frame" {
+    let s = input_state()?
+    let reply = "\x1b_Gi=31337;OK\x1b\\"
+    let bytes = std.bytes.of_str(reply)
+    let span = std.bytes.Span { off: 0u32, len: bytes.len().to_u32() }
+    let ev = terminal.Event.Unknown { span }
+    let _ = fiveed.app.on_event(mut s, ev, bytes)
+    assert s.gfx.graphics
+    // A reply span that does not cover the whole frame is ignored.
+    let s2 = input_state()?
+    let framed = std.bytes.of_str("x\x1b_Gi=31337;OK\x1b\\")
+    let tail = std.bytes.Span { off: 1u32, len: (framed.len() - 1u64).to_u32() }
+    let _ = fiveed.app.on_event(mut s2, terminal.Event.Unknown { span: tail }, framed)
+    assert !s2.gfx.graphics
+    // Whole-frame bytes that are not a kitty APC reply are ignored too.
+    let s3 = input_state()?
+    let junk = std.bytes.of_str("\x1b[999;999;999;999z")
+    let jspan = std.bytes.Span { off: 0u32, len: junk.len().to_u32() }
+    let _ = fiveed.app.on_event(mut s3, terminal.Event.Unknown { span: jspan }, junk)
+    assert !s3.gfx.graphics
+}

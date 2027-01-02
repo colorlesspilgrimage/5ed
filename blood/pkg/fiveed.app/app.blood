@@ -247,10 +247,17 @@ pub fn on_event(mut s: fiveed.app.state.State, ev: terminal.Event, bytes: [u8]) 
             tui.Action.Redraw
         }
         .Unknown { span } => {
+            // Only trust a kitty graphics reply that is the whole input frame:
+            // an overflowing or truncated `Unknown` span, or one mixed with
+            // other input, is dropped instead of flipping the shader tier.
             let off = span.off.to_u64()
             let end = off + span.len.to_u64()
-            if end <= bytes.len() {
-                fiveed.app.gfx.Gfx.note_reply(mut s.gfx, bytes[off..end])
+            if off == 0u64 && end == bytes.len() && end >= 5u64 {
+                let whole = bytes[0u64..end]
+                if whole[0u64] == 27u8 && whole[1u64] == 95u8 && whole[2u64] == 71u8
+                    && whole[end - 2u64] == 27u8 && whole[end - 1u64] == 92u8 {
+                    fiveed.app.gfx.Gfx.note_reply(mut s.gfx, whole)
+                }
             }
             tui.Action.None
         }
