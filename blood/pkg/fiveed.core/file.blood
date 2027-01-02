@@ -211,9 +211,10 @@ priv fn Document.apply_read_inner(
     mut views: [fiveed.core.buffer.View],
 ) -> (bool, Vec<u8>) {
     let DiskRead { path, data, stamp } = move read;
-    let same: bool = match d.path.clone() {
-        .Some(p) => p == path,
-        .None => false,
+    let same: bool = if d.path.clone() is .Some(p) {
+        p == path
+    } else {
+        false
     };
     if !same || !d.accepts(Option.Some(stamp), force) {
         return (false, data)
@@ -229,9 +230,8 @@ pub fn Document.reload(
     force: bool,
     mut views: [fiveed.core.buffer.View],
 ) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
-    let path: str = match d.path.clone() {
-        .Some(p) => p,
-        .None => return false,
+    let .Some(path) = d.path.clone() else {
+        return false
     };
     if !force {
         // Keep the short-circuit order: a dirty buffer never stats the file
@@ -248,9 +248,8 @@ pub fn Document.reload(
 
 /// Whether an unforced `reload` would read the file.
 pub fn Document.needs_reload(d: Document) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
-    let path: str = match d.path.clone() {
-        .Some(p) => p,
-        .None => return false,
+    let .Some(path) = d.path.clone() else {
+        return false
     };
     if d.buffer.is_dirty() {
         return false
@@ -272,9 +271,8 @@ pub fn Document.apply_read(
 // Use the directory entry itself. Never turn operations on a symlink into a
 // destructive operation on the file it points to.
 priv fn Document.unchanged_entry(d: Document) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
-    let path: str = match d.path.clone() {
-        .Some(p) => p,
-        .None => fail std.sys.io(std.sys.IoKind.Invalid, ""),
+    let .Some(path) = d.path.clone() else {
+        fail std.sys.io(std.sys.IoKind.Invalid, "")
     };
     let entry: std.sys.Stat = std.sys.Fs.stat(path)?
     let is_file: bool = entry.kind is .File
@@ -308,10 +306,9 @@ pub fn Document.delete(mut d: Document) needs { std.sys.Fs } fails { std.sys.IoE
 /// Shared validation for `save`: unchanged disk stamp, clean no-op, and the
 /// canonical target for an existing file.
 priv fn Document.preflight(d: Document) -> Option<(str, Option<Stamp>)> needs { std.sys.Fs } fails { std.sys.IoError } {
-    let path: str = match d.path.clone() {
-        .Some(p) => p,
-        .None => fail std.sys.io(std.sys.IoKind.Invalid, ""),
-    }
+    let .Some(path) = d.path.clone() else {
+        fail std.sys.io(std.sys.IoKind.Invalid, "")
+    };
     let current: Option<Stamp> = stamp(path)?
     if current is .Some(c) && d.disk != Option.Some(c) {
         fail std.sys.io(std.sys.IoKind.Invalid, path.clone())
