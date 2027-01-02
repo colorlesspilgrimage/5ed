@@ -13,12 +13,19 @@ pub enum BuildStatus {
     Missing,
 }
 
+/// Most output lines the panel keeps; the oldest half is dropped in one batch
+/// when the buffer overflows (diagnostics follow their lines, so they stay
+/// bounded by the same cap).
+pub const MAX_BUILD_LINES: u64 = 20_000u64
+
 /// Build panel state: status, raw output lines, parsed diagnostics and scroll.
 pub struct BuildPanelState {
     pub open: bool,
     pub status: BuildStatus,
     pub output: Vec<str>,
     pub diagnostics: Vec<fiveed.project.diagnostics.Diagnostic>,
+    /// Output row of each entry in `diagnostics`, parallel to it and ascending.
+    pub diag_rows: Vec<u64>,
     pub scroll: u64,
     pub follow: bool,
     pub target: str,
@@ -32,6 +39,7 @@ pub fn BuildPanelState.new() -> BuildPanelState {
         status: BuildStatus.Idle,
         output: Vec.new<str>(),
         diagnostics: Vec.new<fiveed.project.diagnostics.Diagnostic>(),
+        diag_rows: Vec.new<u64>(),
         scroll: 0u64,
         follow: true,
         target: "*compilation*".clone(),
@@ -43,6 +51,7 @@ pub fn BuildPanelState.new() -> BuildPanelState {
 pub fn BuildPanelState.clear(mut s: BuildPanelState) {
     s.output.clear()
     s.diagnostics.clear()
+    s.diag_rows.clear()
     s.scroll = 0u64
     s.exit_code = Option.None
 }
@@ -81,11 +90,44 @@ pub fn BuildPanelState.finish(mut s: BuildPanelState, exit_code: i32) {
 
 /// Append one output line, sanitized for display, and parse it as a diagnostic.
 pub fn BuildPanelState.push_line(mut s: BuildPanelState, line: str) {
+    let row = s.output.len()
     match fiveed.project.diagnostics.Diagnostic.parse(line) {
-        .Some(d) => s.diagnostics.push(d),
+        .Some(d) => {
+            s.diagnostics.push(d)
+            s.diag_rows.push(row)
+        }
         .None => (),
     }
     s.output.push(fiveed.app.state.safe_text(line))
+    if s.output.len() > MAX_BUILD_LINES {
+        // Drop the oldest half in one batch: amortised O(1) per line and the
+        // buffer settles at MAX_BUILD_LINES / 2 ..= MAX_BUILD_LINES lines.
+        let drop_n = MAX_BUILD_LINES / 2u64
+        for _i in 0..drop_n {
+            let _ = s.output.try_remove(0u64)
+        }
+        if s.scroll >= drop_n {
+            s.scroll -= drop_n
+        } else {
+            s.scroll = 0u64
+        }
+        // Diagnostics whose output row was dropped go with their line.
+        let keep = Vec.new<fiveed.project.diagnostics.Diagnostic>()
+        let keep_rows = Vec.new<u64>()
+        let nd = s.diagnostics.len()
+        for i in 0..nd {
+            let drow = s.diag_rows[i]
+            if drow >= drop_n {
+                match s.diagnostics.get_view(i) {
+                    .Some(d) => keep.push(d.to_owned()),
+                    .None => (),
+                }
+                keep_rows.push(drow - drop_n)
+            }
+        }
+        s.diagnostics = keep
+        s.diag_rows = keep_rows
+    }
     if s.follow && s.output.len() > 0u64 {
         s.scroll = s.output.len() - 1u64
     }
@@ -117,20 +159,15 @@ pub fn BuildPanelState.diagnostic_at(s: BuildPanelState, row: u64) -> Option<u64
     if row >= s.output.len() {
         return Option.None
     }
-    let count = 0u64
+    let n = s.diag_rows.len()
     let i = 0u64
-    while i <= row {
-        match s.output.get_view(i) {
-            .Some(line) => match fiveed.project.diagnostics.Diagnostic.parse(line.clone()) {
-                .Some(_) => {
-                    if i == row {
-                        return Option.Some(count)
-                    }
-                    count += 1u64
-                }
-                .None => (),
-            },
-            .None => (),
+    while i < n {
+        let drow = s.diag_rows[i]
+        if drow == row {
+            return Option.Some(i)
+        }
+        if drow > row {
+            return Option.None
         }
         i += 1u64
     }
