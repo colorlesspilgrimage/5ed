@@ -121,10 +121,7 @@ pub fn Config.parse_with_limit(src: str, max_values: u64) -> Config fails { Conf
         p.require(";")?
         let pos = config.assignments.len()
         config.assignments.push((key.clone(), index, value))
-        let inner = match config.index.remove(index) {
-            .Some(m) => m,
-            .None => Map.new<str, u64>(),
-        }
+        let inner = config.index.remove(index) ?? Map.new<str, u64>()
         inner.insert(key.clone(), pos)
         config.index.insert(index, inner)
     }
@@ -165,10 +162,7 @@ pub fn Config.appended(base: Config, extra: Config) -> Config {
         let (key, index, value) = entry
         let pos = out.assignments.len()
         out.assignments.push((key.clone(), index, value.clone()))
-        let inner = match out.index.remove(index) {
-            .Some(m) => m,
-            .None => Map.new<str, u64>(),
-        }
+        let inner = out.index.remove(index) ?? Map.new<str, u64>()
         inner.insert(key.clone(), pos)
         out.index.insert(index, inner)
     }
@@ -176,10 +170,7 @@ pub fn Config.appended(base: Config, extra: Config) -> Config {
         let (key, index, value) = entry
         let pos = out.assignments.len()
         out.assignments.push((key.clone(), index, value.clone()))
-        let inner = match out.index.remove(index) {
-            .Some(m) => m,
-            .None => Map.new<str, u64>(),
-        }
+        let inner = out.index.remove(index) ?? Map.new<str, u64>()
         inner.insert(key.clone(), pos)
         out.index.insert(index, inner)
     }
@@ -406,11 +397,8 @@ priv fn Parser.word(mut p: Parser) -> str fails { ConfigError } {
 priv fn Parser.number(mut p: Parser) -> u32 fails { ConfigError } {
     let neg = p.eat("-")
     let word = p.word()?
-    let value: u32 = match parse_number(word) {
-        .Some(v) => v,
-        .None => {
-            fail p.error("invalid integer")
-        }
+    let .Some(value) = parse_number(word) else {
+        fail p.error("invalid integer")
     }
     if neg {
         let wrapped: u64 = (4_294_967_296u64 - value.to_u64()) % 4_294_967_296u64
