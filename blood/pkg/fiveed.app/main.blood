@@ -76,6 +76,7 @@ pub fn main() -> u8 {
         pty.PtySys, std.sys.Threads = std.sys.Threads.Live,
         std.tasks.PoolTasks,
         fiveed.project.project.TrustSys, fiveed.proc.ProcSys,
+        // std.Unsafe stays: fiveed.gl.GlSys is @indirect and requires it.
         fiveed.gl.GlSys, std.Unsafe,
     } {
         let args = std.os.args()

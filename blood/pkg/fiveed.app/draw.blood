@@ -194,10 +194,12 @@ priv fn key_hint_item(
     v.span(" ", tui.Style { foreground: th.quiet.foreground })
     let kc = std.text.with_capacity(8u64)
     kc.push(" ")
-    kc.push(key)
+    // Key names and labels can come from the user's config; sanitize before
+    // drawing them with the trusted span.
+    kc.push(fiveed.app.state.safe_text(key))
     v.span(kc, tui.Style { foreground: fg, background: bg, bold: true })
     v.span(" ", tui.Style { foreground: th.quiet.foreground })
-    v.span(label.clone(), tui.Style { foreground: th.quiet.foreground })
+    v.span(fiveed.app.state.safe_text(label), tui.Style { foreground: th.quiet.foreground })
     v.span("  ", tui.Style { foreground: th.quiet.foreground })
 }
 

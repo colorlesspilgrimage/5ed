@@ -706,6 +706,7 @@ pub fn run(
     terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup,
     std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.mem.Arena,
     fiveed.project.project.TrustSys, fiveed.proc.ProcSys, std.tasks.Tasks,
+    // std.Unsafe stays: fiveed.gl.GlSys is @indirect and requires it.
     terminal.TermWakeSys, pty.PtySys, std.sys.Threads, fiveed.gl.GlSys, std.Unsafe,
 } {
     let workers = std.tasks.Tasks.width() > 1u64

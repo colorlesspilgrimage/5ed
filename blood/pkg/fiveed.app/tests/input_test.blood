@@ -337,6 +337,19 @@ test "input: lister keys filter, move, pick and dismiss" {
     assert s.focus is .Editor
 }
 
+test "input: hostile key names in the space hint are sanitized" {
+    let src = "version(1);\nkeys_space_f = {\n    { \"toggle_line_numbers\", \"\x1b[31mX\" },\n};\n"
+    let cfg = fiveed.config.parse.Config.parse(src)?
+    let state = fiveed.app.state.State.new(cfg)
+    state.space_pending = true
+    state.space_group = "f".clone()
+    let app = tui.TestApp.new<fiveed.app.state.Msg>(60u16, 20u16)
+    let _ = app.draw { mut v => fiveed.app.draw.draw(mut state, mut v) }
+    let got = app.text()
+    assert !std.text.contains(got, "[31m")
+    assert app.contains("X")
+}
+
 test "input: cell size from a resize report is clamped" {
     let g = fiveed.app.gfx.Gfx.new()
     fiveed.app.gfx.Gfx.note_size(mut g, 10u32, 20u32, 1000u32, 2000u32)
