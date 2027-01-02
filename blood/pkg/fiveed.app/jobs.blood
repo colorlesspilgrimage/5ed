@@ -336,40 +336,37 @@ fn handle_request(
                     }
                     k = k + 1u64
                 }
-                match got {
-                    .Some(read) => {
-                        let fiveed.core.file.DiskRead { path, data, stamp } = move read
-                        out.push(fiveed.app.jumps.OpenedItem {
-                            path,
-                            pane: spec.pane,
-                            line: spec.line,
-                            column: spec.column,
-                            jump: spec.jump,
-                            has_read: true,
-                            data,
-                            stamp,
-                            error: "".clone(),
-                        })
+                let .Some(read) = got else {
+                    let first: str = if spec.paths.get_view(0u64) is .Some(v) {
+                        v.to_owned()
+                    } else {
+                        "".clone()
                     }
-                    .None => {
-                        let first: str = if spec.paths.get_view(0u64) is .Some(v) {
-                            v.to_owned()
-                        } else {
-                            "".clone()
-                        }
-                        out.push(fiveed.app.jumps.OpenedItem {
-                            path: first,
-                            pane: spec.pane,
-                            line: spec.line,
-                            column: spec.column,
-                            jump: spec.jump,
-                            has_read: false,
-                            data: Vec.new<u8>(),
-                            stamp: fiveed.app.jumps.no_stamp(),
-                            error: spec.on_fail.clone(),
-                        })
-                    }
+                    out.push(fiveed.app.jumps.OpenedItem {
+                        path: first,
+                        pane: spec.pane,
+                        line: spec.line,
+                        column: spec.column,
+                        jump: spec.jump,
+                        has_read: false,
+                        data: Vec.new<u8>(),
+                        stamp: fiveed.app.jumps.no_stamp(),
+                        error: spec.on_fail.clone(),
+                    })
+                    continue
                 }
+                let fiveed.core.file.DiskRead { path, data, stamp } = move read
+                out.push(fiveed.app.jumps.OpenedItem {
+                    path,
+                    pane: spec.pane,
+                    line: spec.line,
+                    column: spec.column,
+                    jump: spec.jump,
+                    has_read: true,
+                    data,
+                    stamp,
+                    error: "".clone(),
+                })
             }
             emit(res, inbox, waker, JobReply { slot, outcome: JobOutcome.Opened { items: out } })
         }
