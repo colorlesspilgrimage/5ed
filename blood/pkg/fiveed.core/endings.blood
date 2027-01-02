@@ -88,6 +88,19 @@ pub fn detect_endings(b: fiveed.core.buffer.Buffer) -> Endings {
     detect_parts(left, right)
 }
 
+/// Collect CR positions into `old` and LF positions into `new` for one
+/// segment, advancing the running byte offset.
+priv fn collect_returns(part: [u8], mode: Endings, mut pos: u64, mut old: Vec<u64>, mut new: Vec<u64>) {
+    for c in part {
+        if c == 13u8 {
+            old.push(pos)
+        } else if c == 10u8 && mode is .Crlf {
+            new.push(pos - old.len() + new.len())
+        }
+        pos += 1
+    }
+}
+
 /// Rewrite every line break to `mode`. A no-op for `Binary` and for an
 /// already-normalized buffer; the rewrite is one undoable whole-buffer step
 /// (`Buffer.set_returns`), remapping `views` and live anchors.
@@ -105,22 +118,8 @@ pub fn normalize_endings(mut b: fiveed.core.buffer.Buffer, mode: Endings, mut vi
     let new: Vec<u64> = Vec.new()
     let (left, right) = fiveed.core.buffer.Buffer.segments(b)
     let pos: u64 = 0
-    for c in left {
-        if c == 13u8 {
-            old.push(pos)
-        } else if c == 10u8 && mode is .Crlf {
-            new.push(pos - old.len() + new.len())
-        }
-        pos += 1
-    }
-    for c in right {
-        if c == 13u8 {
-            old.push(pos)
-        } else if c == 10u8 && mode is .Crlf {
-            new.push(pos - old.len() + new.len())
-        }
-        pos += 1
-    }
+    collect_returns(left, mode, mut pos, mut old, mut new)
+    collect_returns(right, mode, mut pos, mut old, mut new)
     if old != new {
         b.set_returns(old, new, mut views)
     }
