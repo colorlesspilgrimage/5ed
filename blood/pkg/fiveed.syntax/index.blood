@@ -53,11 +53,6 @@ pub fn NestClose.is_some(c: NestClose) -> bool {
     c.bits != NEST_NONE
 }
 
-/// True when the nest closes and the predicate accepts the closing offset.
-pub fn NestClose.is_some_and(c: NestClose, f: u64 -> bool) -> bool {
-    c.is_some() && f(c.bits.to_u64())
-}
-
 /// One open/close delimiter pair. `parent` is the enclosing nest's index.
 @derive(Eq, Show)
 pub struct Nest {
