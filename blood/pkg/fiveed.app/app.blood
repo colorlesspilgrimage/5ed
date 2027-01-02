@@ -1147,10 +1147,7 @@ priv fn run_queued(
         .ProjectCommand => fiveed.app.jobs.submit_project_command(mut s, mut jobs) is .Some(_),
         .GoToUserDirectory => fiveed.app.jobs.submit_user_dir(mut s, mut jobs) is .Some(_),
         .OpenAllCode => fiveed.app.jobs.submit_open_all(mut s, mut jobs) is .Some(_),
-        .PromptSubmit => match (submit_prompt(mut s, mut jobs)) {
-            .None => false,
-            _ => true,
-        },
+        .PromptSubmit => !(submit_prompt(mut s, mut jobs) is .None),
         _ => false,
     }
 }
