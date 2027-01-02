@@ -62,7 +62,7 @@ pub fn main() -> u8 {
         std.sys.Env = std.sys.Env.Snapshot, std.sys.FsSys, std.mem.Arena, std.os.Libc, std.os.ExitCleanup,
         terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys,
         pty.PtySys, std.sys.Threads = std.sys.Threads.Live,
-        std.tasks.Tasks.Deterministic,
+        std.tasks.PoolTasks,
         fiveed.project.project.TrustSys, fiveed.proc.ProcSys,
     } {
         let args = std.os.args()
