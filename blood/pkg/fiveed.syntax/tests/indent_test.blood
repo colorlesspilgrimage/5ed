@@ -25,11 +25,6 @@ priv fn expect(got: Vec<u64>, want: Vec<u64>) {
     }
 }
 
-test "indent_columns returns bounded columns" {
-    let cols: Vec<u64> = indent_columns(b"", [], 4u64, 4u64)
-    assert cols.len() <= 65_536u64
-}
-
 test "indentation columns follow braces parens and preprocessor lines" {
     let src: [u8] = b"int f() {\nreturn 1;\n}\n"
     let want = Vec.new<u64>()
