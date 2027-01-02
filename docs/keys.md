@@ -216,10 +216,10 @@ Second level after `Space` and the group letter `a`.
 
 | Key | Command | What it does |
 | --- | --- | --- |
-| `M` | `agent_open` | Opens an interactive list of the agents in config.5ed and starts the one you choose in a panel on the right. An agent that is already running is shown again, not started twice. |
-| `K` | `agent_close` | Closes the agent pane that is active: ends its program and closes its panel and buffer. |
-| `F` | `agent_follow_toggle` | Turns follow mode on or off. With follow on, the editor panel shows the file an agent changed last, at the change, until you press a key or click in an editor panel. |
-| `L` | `agent_open` | Opens an interactive list of the agents in config.5ed and starts the one you choose in a panel on the right. An agent that is already running is shown again, not started twice. |
+| `M` | `agent_message` | Opens the Message agent prompt. The text you type is written to the active agent's input, followed by Return; when no agent is running the first configured agent is started first. Output appears in the read-only *agent* buffer. |
+| `L` | `agent_open` | Opens an interactive list of the agents in config.5ed. The one you choose becomes the active agent, starts in the background and asks for a message to send it. |
+| `K` | `agent_close` | Stops the active agent: ends its program and clears its status from the status bar. |
+| `F` | `agent_follow_toggle` | Turns follow mode on or off. With follow on, the editor panel shows the file the agent changed last, at the change, until you press a key or click in an editor panel. |
 
 ## Space group `m` (`keys_space_m`)
 

@@ -5,21 +5,18 @@ The test `check-docs` fails when it is out of date.
 
 Every command can be run by name from the command lister (`Space x`). The third column shows its keys in the shipped `bindings.5ed`.
 
-225 commands.
+222 commands.
 
 | Command | Default keys | What it does |
 | --- | --- | --- |
-| `agent_close` | `K` | Closes the agent pane that is active: ends its program and closes its panel and buffer. |
-| `agent_copy_screen` |  | In an agent pane, copies the text you selected with the mouse to the clipboard. With no selection it copies the text on the screen: the lines you see, which is the history if you scrolled back. |
-| `agent_follow_toggle` | `F` | Turns follow mode on or off. With follow on, the editor panel shows the file an agent changed last, at the change, until you press a key or click in an editor panel. |
-| `agent_open` | `M`, `L` | Opens an interactive list of the agents in config.5ed and starts the one you choose in a panel on the right. An agent that is already running is shown again, not started twice. |
-| `agent_open_1` |  | Opens the first agent of config.5ed in a panel, as agent_open does, without the list. |
-| `agent_open_2` |  | Opens the second agent of config.5ed in a panel, as agent_open does, without the list. |
-| `agent_open_3` |  | Opens the third agent of config.5ed in a panel, as agent_open does, without the list. |
-| `agent_open_4` |  | Opens the fourth agent of config.5ed in a panel, as agent_open does, without the list. |
-| `agent_paste` |  | In an agent pane, pastes the clipboard to the program. The program gets it as a paste if it asked for that. |
-| `agent_scroll_page_down` |  | In an agent pane, scrolls the output one screen toward the newest line. |
-| `agent_scroll_page_up` |  | In an agent pane, scrolls the output one screen back into its history. |
+| `agent_close` | `K` | Stops the active agent: ends its program and clears its status from the status bar. |
+| `agent_follow_toggle` | `F` | Turns follow mode on or off. With follow on, the editor panel shows the file the agent changed last, at the change, until you press a key or click in an editor panel. |
+| `agent_message` | `M` | Opens the Message agent prompt. The text you type is written to the active agent's input, followed by Return; when no agent is running the first configured agent is started first. Output appears in the read-only *agent* buffer. |
+| `agent_open` | `L` | Opens an interactive list of the agents in config.5ed. The one you choose becomes the active agent, starts in the background and asks for a message to send it. |
+| `agent_open_1` |  | Selects the first agent of config.5ed in the background, as agent_open does, without the list, and asks for a message to send it. |
+| `agent_open_2` |  | Selects the second agent of config.5ed in the background, as agent_open does, without the list, and asks for a message to send it. |
+| `agent_open_3` |  | Selects the third agent of config.5ed in the background, as agent_open does, without the list, and asks for a message to send it. |
+| `agent_open_4` |  | Selects the fourth agent of config.5ed in the background, as agent_open does, without the list, and asks for a message to send it. |
 | `allow_mouse` |  | Shows the mouse and causes all mouse input to be processed normally. |
 | `auto_indent_line_at_cursor` | `Shift+Tab`, `I` | Auto-indents the line on which the cursor sits. |
 | `auto_indent_range` | `Shift+I` | Auto-indents the range between the cursor and the mark. |
@@ -48,7 +45,7 @@ Every command can be run by name from the command lister (`Space x`). The third 
 | `default_file_externally_modified` |  | Responds to a file that changed on disk: reloads its buffer when the buffer has no unsaved changes and reload_changed_files is true, and otherwise prints a message. |
 | `default_startup` |  | Runs when 5ed starts: loads the themes, opens the files named on the command line in two panels, and loads the project of the hot directory when automatically_load_project is true. |
 | `default_try_exit` |  | Runs when the window is closed: asks first when a buffer has unsaved changes, then exits. |
-| `default_view_input_handler` |  | Runs for each view. Reads the keys, the mouse and the typed text and runs the command bound to them. In an agent pane it sends them to the program. |
+| `default_view_input_handler` |  | Runs for each view. Reads the keys, the mouse and the typed text and runs the command bound to them. |
 | `delete_alpha_numeric_boundary` | `X` | Delete characters between the cursor position and the first alphanumeric boundary to the right. |
 | `delete_char` | `Delete`, `Delete` | Deletes the character to the right of the cursor. |
 | `delete_current_scope` | `D` | Deletes the braces surrounding the currently selected scope.  Leaves the contents within the scope. |

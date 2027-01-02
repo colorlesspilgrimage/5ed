@@ -17,7 +17,6 @@ priv fn draw_themed(mut s: fiveed.app.state.State, mut v: tui.View<fiveed.app.st
                 .Some(p) => match p {
                     .Git => fiveed.app.git_panel.draw(s, mut v),
                     .Build => fiveed.app.build_panel.draw(s, mut v),
-                    .Agent => fiveed.app.agent_panel.draw(s, mut v),
                     .Editor => fiveed.app.editor.draw_pane(s, mut v),
                 },
                 .None => fiveed.app.editor.draw_pane(s, mut v),
@@ -214,32 +213,45 @@ priv fn draw_status(s: fiveed.app.state.State, mut v: tui.View<fiveed.app.state.
     if show_jobs {
         used += 3u64 + 1u64 + job_text.len()
     }
-    // Agents: 2 = comet + name + working, 1 = comet + name, 0 = dot + name.
-    let agent_fit = Vec<u64>.new()
-    let n = s.agents.panes.len()
-    let i = 0u64
-    while i < n {
-        let p = s.agents.panes[i]
-        if p.status is .Running {
-            let working = fiveed.app.agent_panel.pane_working(p, now_ns)
-            let name_len = fiveed.app.state.safe_text(p.name).len()
-            let full_w: u64 = 3u64 + 5u64 + 1u64 + name_len + 1u64 + 7u64
-            let comet_w: u64 = 3u64 + 5u64 + 1u64 + name_len
-            let dot_w: u64 = 3u64 + 2u64 + name_len
-            if working && used + full_w <= budget {
-                used += full_w
-                agent_fit.push(2u64)
-            } else if working && used + comet_w <= budget {
-                used += comet_w
-                agent_fit.push(1u64)
+    // Active agent: 2 = comet + name + working, 1 = comet + name,
+    // 0 = dot + name, 9 = does not fit. `agent_fit` is 0 when there is no
+    // running agent to show.
+    let agent_fit: u64 = 0u64
+    let agent_name: str = match s.agents.active {
+        .Some(n) => fiveed.app.state.safe_text(n.clone()),
+        .None => "".clone(),
+    }
+    let agent_working: bool = agent_name.len() > 0u64 && fiveed.app.agent_panel.agent_working(s.agents, now_ns)
+    let agent_exited: bool = agent_name.len() > 0u64 && s.agents.status is .Exited(_)
+    let agent_failed: bool = agent_name.len() > 0u64 && s.agents.status is .Failed
+    if agent_name.len() > 0u64 && (s.agents.status is .Running || agent_exited || agent_failed) {
+        let name_len = agent_name.len()
+        let full_w: u64 = 3u64 + 5u64 + 1u64 + name_len + 1u64 + 7u64
+        let comet_w: u64 = 3u64 + 5u64 + 1u64 + name_len
+        let dot_w: u64 = 3u64 + 2u64 + name_len
+        let dot_label_w: u64 = 3u64 + 2u64 + name_len + 1u64 + 6u64
+        if agent_working && used + full_w <= budget {
+            used += full_w
+            agent_fit = 2u64
+        } else if agent_working && used + comet_w <= budget {
+            used += comet_w
+            agent_fit = 1u64
+        } else if agent_exited || agent_failed {
+            if used + dot_label_w <= budget {
+                used += dot_label_w
+                agent_fit = 4u64
             } else if used + dot_w <= budget {
                 used += dot_w
-                agent_fit.push(0u64)
+                agent_fit = 0u64
             } else {
-                agent_fit.push(9u64)
+                agent_fit = 9u64
             }
+        } else if used + dot_w <= budget {
+            used += dot_w
+            agent_fit = 0u64
+        } else {
+            agent_fit = 9u64
         }
-        i += 1u64
     }
     let show_focus: bool = used + 3u64 + focus.len() <= budget
     if show_focus {
@@ -278,34 +290,35 @@ priv fn draw_status(s: fiveed.app.state.State, mut v: tui.View<fiveed.app.state.
                 fiveed.app.pixels.draw_spinner(mut v, th, tk)
                 v.span(job_text.clone(), tui.Style { foreground: th.quiet.foreground })
             }
-            let k = 0u64
-            let j = 0u64
-            while j < n {
-                let p = s.agents.panes[j]
-                if p.status is .Running {
-                    let fit = agent_fit[k]
-                    k += 1u64
-                    if fit != 9u64 {
-                        let name = fiveed.app.state.safe_text(p.name)
-                        v.span(" · ", tui.Style { foreground: th.faint.foreground })
-                        if fit > 0u64 {
-                            fiveed.app.pixels.draw_orbit(mut v, th, tk, th.overlay)
-                            v.span(" ", tui.Style { foreground: th.quiet.foreground })
-                            v.span(name.clone(), tui.Style { foreground: th.text.foreground, bold: true })
-                            if fit == 2u64 {
-                                v.span(" ", tui.Style { foreground: th.quiet.foreground })
-                                fiveed.app.pixels.draw_shimmer(mut v, th, "working", tk)
-                            }
-                        } else {
-                            let kind = fiveed.app.agent_panel.agent_kind(p.name, p.program)
-                            let col = fiveed.app.agent_panel.agent_color(kind)
-                            v.span("●", tui.Style { foreground: col, dim: true })
-                            v.span(" ", tui.Style { foreground: th.quiet.foreground })
-                            v.span(name.clone(), tui.Style { foreground: th.quiet.foreground, dim: true })
-                        }
+            if agent_fit != 9u64 && agent_name.len() > 0u64 && (s.agents.status is .Running || agent_exited || agent_failed) {
+                v.span(" · ", tui.Style { foreground: th.faint.foreground })
+                if agent_fit > 0u64 && agent_fit != 4u64 {
+                    fiveed.app.pixels.draw_orbit(mut v, th, tk, th.overlay)
+                    v.span(" ", tui.Style { foreground: th.quiet.foreground })
+                    v.span(agent_name.clone(), tui.Style { foreground: th.text.foreground, bold: true })
+                    if agent_fit == 2u64 {
+                        v.span(" ", tui.Style { foreground: th.quiet.foreground })
+                        fiveed.app.pixels.draw_shimmer(mut v, th, "working", tk)
                     }
+                } else if agent_fit == 4u64 {
+                    let col = if agent_failed {
+                        th.warn.foreground
+                    } else {
+                        th.quiet.foreground
+                    }
+                    v.span("●", tui.Style { foreground: col, dim: true })
+                    v.span(" ", tui.Style { foreground: th.quiet.foreground })
+                    v.span(agent_name.clone(), tui.Style { foreground: th.quiet.foreground, dim: true })
+                    v.span(" ", tui.Style { foreground: th.quiet.foreground })
+                    let label = if agent_failed { "failed" } else { "exited" }
+                    v.span(label.clone(), tui.Style { foreground: th.quiet.foreground, dim: true })
+                } else {
+                    let kind = fiveed.app.agent_panel.agent_kind(agent_name.clone(), "".clone())
+                    let col = fiveed.app.agent_panel.agent_color(kind)
+                    v.span("●", tui.Style { foreground: col, dim: true })
+                    v.span(" ", tui.Style { foreground: th.quiet.foreground })
+                    v.span(agent_name.clone(), tui.Style { foreground: th.quiet.foreground, dim: true })
                 }
-                j += 1u64
             }
         }
         v.spacer(.Fill, .fixed(1))
@@ -318,7 +331,6 @@ pub fn status_focus(s: fiveed.app.state.State) -> str {
     match s.focus {
         .Git => "git".clone(),
         .Build => "build".clone(),
-        .Agent => "agent".clone(),
         .Lister => "lister".clone(),
         .Prompt => "prompt".clone(),
         .Editor => "editor".clone(),

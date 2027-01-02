@@ -11,7 +11,6 @@ pub enum Panel {
     Editor,
     Git,
     Build,
-    Agent,
 }
 
 /// Which surface owns keyboard focus.
@@ -20,7 +19,6 @@ pub enum Focus {
     Editor,
     Git,
     Build,
-    Agent,
     Lister,
     Prompt,
 }
@@ -64,9 +62,6 @@ pub enum Msg {
     GitSelect(u64),
     GitRefresh,
     BuildRefresh,
-    /// Focus an agent pane (`agents.panes[i]`).
-    AgentFocus(u64),
-    AgentRestart,
     ToastDismiss,
     /// Background job `slot` finished; drain its result channel.
     JobReady(u64),
@@ -380,16 +375,14 @@ priv fn clamp(v: u32, lo: u32, hi: u32) -> u32 {
     }
 }
 
-/// Input queued by `on_event` for the run loop's live agent `Session`.
+/// Input queued for the run loop's live agent `Session`.
 ///
-/// `on_event` is a plain `tui.run` callback that cannot hold the linear
-/// `Session`; it records the agent-pane input here and the draw closure flushes
-/// it through `Session.forward_key` / `forward_paste` / `mouse_event`.
+/// `on_event`/`submit_prompt` are plain callbacks that cannot hold the linear
+/// `Session`; a message for the agent is queued here and the draw closure
+/// flushes it through `Session.send_line`.
 pub enum AgentInput {
-    Key { code: u32, mods: u8, kind: u8, key: u32, us_key: Option<u32> },
-    Mouse { kind: u8, button: u8, col: u32, row: u32, mods: u8, sub_x: u8, sub_y: u8, col_local: i64, row_local: i64 },
-    Paste(str),
-    Copy,
+    /// One line of text to write to the agent's stdin, followed by Return.
+    Line(str),
 }
 
 /// One background job slot, shown as `Running: <label>` in the status bar.
@@ -431,7 +424,7 @@ pub struct State {
     /// Index of the active editor pane.
     pub active: u64,
     pub focus: Focus,
-    /// Overlay panel drawn over the editor (git, build output, agent pane).
+    /// Overlay panel drawn over the editor (git, build output).
     pub overlay: Option<Panel>,
     /// Last line of `*messages*`, shown in the message line.
     pub message: str,
@@ -460,7 +453,7 @@ pub struct State {
     pub last_cli: Option<CliSpec>,
     /// The loaded `project.5ed`, when one was found at startup.
     pub project: Option<fiveed.project.project.Project>,
-    /// Input queued for the agent pane's live terminal (`Session.forward_*`).
+    /// Input queued for the agent's live terminal (`Session.send_line`).
     pub agent_input: Vec<AgentInput>,
     /// Last text copied from an agent pane (no system clipboard service yet).
     pub clipboard: str,
@@ -619,7 +612,6 @@ pub fn State.active_panel(s: State) -> Panel {
     match s.focus {
         .Git => Panel.Git,
         .Build => Panel.Build,
-        .Agent => Panel.Agent,
         _ => Panel.Editor,
     }
 }

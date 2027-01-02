@@ -311,8 +311,6 @@ test "keys: map_for follows focus and treat_as_code" {
         assert fiveed.app.keys.map_for(state) == "keys_file"
         state.focus = fiveed.app.state.Focus.Git
         assert fiveed.app.keys.map_for(state) == "keys_git"
-        state.focus = fiveed.app.state.Focus.Agent
-        assert fiveed.app.keys.map_for(state) == "keys_agent"
         state.focus = fiveed.app.state.Focus.Lister
         assert fiveed.app.keys.map_for(state) == "keys_global"
         state.focus = fiveed.app.state.Focus.Prompt
@@ -475,13 +473,6 @@ test "keys: shipped bindings resolve documented commands" {
         assert fiveed.app.keys.route(git_state, "X", alt) is .None
         assert fiveed.app.keys.route(git_state, "G", alt) is .None
         assert fiveed.app.keys.route(git_state, "F4", alt) is .None
-
-        // Agent pane: keys_agent is gone.
-        let agent_state = fiveed.app.state.State.new(config.clone())
-        agent_state.focus = fiveed.app.state.Focus.Agent
-        assert fiveed.app.keys.route(agent_state, "F", ctrl | shift) is .None
-        assert fiveed.app.keys.route(agent_state, "W", ctrl | shift) is .None
-        assert fiveed.app.keys.route(agent_state, "F4", alt) is .None
 
         // Code buffer: keys_code with keys_file -> keys_global fallback.
         let code_state = fiveed.app.state.State.new(config.clone())
@@ -808,7 +799,7 @@ test "keys: Insert mode Escape returns to command and v types" {
 
 test "keys: every COMMANDS entry has an apply arm" {
     let n = fiveed.config.commands.COMMANDS.len()
-    assert n == 225u64
+    assert n == 222u64
     for entry in fiveed.config.commands.COMMANDS {
         let state = keys_empty_state()?
         let _act = fiveed.app.keys.apply(mut state, entry.id)

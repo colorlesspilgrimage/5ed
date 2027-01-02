@@ -176,12 +176,11 @@ keys_space_p = {
 };
 
 // a — agent
-// agent: m becomes agent_message when the agent branch merges
 keys_space_a = {
-    { "agent_open",          "M" },
+    { "agent_message",       "M" },
+    { "agent_open",          "L" },
     { "agent_close",         "K" },
     { "agent_follow_toggle", "F" },
-    { "agent_open",          "L" },
 };
 
 // m — macros & snippets

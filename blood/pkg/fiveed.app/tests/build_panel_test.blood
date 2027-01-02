@@ -32,6 +32,8 @@ priv fn state_with_file(path: str) -> fiveed.app.state.State needs { std.sys.Fs 
         view: fiveed.core.buffer.View.new(0u64),
         top: 0u64,
         left: 0u64,
+        name: Option.None,
+        read_only: false,
     }
     state
 }
@@ -267,6 +269,8 @@ priv fn shipped_state_with_file(path: str) -> fiveed.app.state.State needs { std
         view: fiveed.core.buffer.View.new(0u64),
         top: 0u64,
         left: 0u64,
+        name: Option.None,
+        read_only: false,
     }
     state
 }

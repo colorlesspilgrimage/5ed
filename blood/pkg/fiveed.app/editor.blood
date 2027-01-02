@@ -11,6 +11,10 @@ pub struct EditorPane {
     pub view: fiveed.core.buffer.View,
     pub top: u64,
     pub left: u64,
+    /// Buffer name for a buffer without a path (`*agent*`, `*messages*`).
+    pub name: Option<str>,
+    /// Read-only buffer: Command-mode keys still work, editing keys do not.
+    pub read_only: bool,
 }
 
 /// A scratch pane with an empty document.
@@ -21,14 +25,32 @@ pub fn EditorPane.new(id: u64) -> EditorPane {
         view: fiveed.core.buffer.View.new(0u64),
         top: 0u64,
         left: 0u64,
+        name: Option.None,
+        read_only: false,
     }
 }
 
-/// Buffer name: the file path, or `*scratch*`.
+/// A read-only buffer with no path and a fixed `*name*` title.
+pub fn EditorPane.new_buffer(id: u64, name: str, read_only: bool) -> EditorPane {
+    EditorPane {
+        id,
+        doc: fiveed.core.file.Document.scratch(id),
+        view: fiveed.core.buffer.View.new(0u64),
+        top: 0u64,
+        left: 0u64,
+        name: Option.Some(name.clone()),
+        read_only,
+    }
+}
+
+/// Buffer name: the file path, the buffer's `*name*`, or `*scratch*`.
 pub fn EditorPane.title(p: EditorPane) -> str {
     match p.doc.path() {
         .Some(path) => path,
-        .None => "*scratch*".clone(),
+        .None => match p.name {
+            .Some(n) => n.clone(),
+            .None => "*scratch*".clone(),
+        },
     }
 }
 

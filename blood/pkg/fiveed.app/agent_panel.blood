@@ -1,21 +1,16 @@
-//! Agent panes: one terminal per configured agent (`docs/agents.md`).
+//! Background agent state: the active agent, its status, the `*agent*` output
+//! buffer and follow mode (`docs/agents.md`).
 //!
 //! `AgentPanelState` is owned, `Storable` data; the live
-//! `fiveed.agentterm.Terminal` handles (pty + vt emulator) live in the run-loop
-//! session (`fiveed.app.session`), keyed by pane name, never inside `State`.
+//! `fiveed.agentterm.Terminal` handle (pty + vt emulator) lives in the run-loop
+//! session (`fiveed.app.session`), never inside `State`.
 //!
-//! `draw` renders the active pane's rows (already sanitized by
-//! `safe_text` when the session copied the screen), the input cursor cell and
-//! a footer line: exit status, scrollback position or follow indicator.
-//!
-//! `handle_key` handles the 5ed-owned pane actions (Shift+PageUp/PageDown
-//! scroll, Control+Shift+F follow toggle, Control+Shift+W close pane, Enter to
-//! restart an exited program) and returns `Action.None` for keys the program
-//! should receive; the run loop forwards those through
-//! `fiveed.app.session.Session.forward_key`.
+//! There is no agent pane: the program runs in the background, its output is
+//! mirrored into the read-only `*agent*` buffer, and the status bar shows the
+//! active agent's orbit comet and `working` label while it prints.
 namespace fiveed.app.agent_panel
 
-/// Lifecycle of one agent pane.
+/// Lifecycle of the active agent.
 @derive(Copy, Eq, Show)
 pub enum AgentStatus {
     NotStarted,
@@ -24,9 +19,7 @@ pub enum AgentStatus {
     Failed,
 }
 
-/// At most this many agent panes exist at once.
-pub const MAX_AGENT_PANES: u64 = 8u64
-/// Most touched files one pane opens.
+/// Most touched files the watcher opens.
 pub const MAX_TOUCHED: u64 = 32u64
 /// An agent that printed nothing for this long is idle (dim dot).
 pub const IDLE_NS: u64 = 1_500_000_000u64
@@ -43,15 +36,7 @@ pub const MAX_REMOVED_NS: u64 = 2_000_000_000u64
 /// Animation tick interval (60 Hz) for `next_deadline`.
 pub const TICK_NS: u64 = 16_666_667u64
 
-/// A selected column span on one visible row of an agent pane.
-@derive(Copy, Eq, Show)
-pub struct SelSpan {
-    pub row: u16,
-    pub first: u16,
-    pub last: u16,
-}
-
-/// Which agent family a pane belongs to, by name then command.
+/// Which agent family an agent belongs to, by name then command.
 @derive(Copy, Eq, Show)
 pub enum AgentKind {
     Claude,
@@ -59,42 +44,20 @@ pub enum AgentKind {
     Other,
 }
 
-/// One agent pane: name, program, size, status, scroll and the rendered rows.
-pub struct AgentPane {
-    pub name: str,
-    pub program: str,
-    pub rows: u16,
-    pub cols: u16,
-    pub status: AgentStatus,
-    pub follow: bool,
-    pub scroll: u64,
-    pub selected: bool,
-    pub lines: Vec<str>,
-    /// Input cursor row inside the screen (from the emulator).
-    pub cursor_row: u16 = 0u16,
-    /// Input cursor column inside the screen (from the emulator).
-    pub cursor_col: u16 = 0u16,
-    /// Whether the program shows the cursor.
-    pub cursor_visible: bool = false,
-    /// Monotonic ns of the last output read (`0` = never printed).
-    pub last_output_ns: u64 = 0u64,
-    /// Whether the emulator is on the alternate screen (full-screen program).
-    pub alt_screen: bool = false,
-    /// Selected column spans of the visible rows, for reverse-video drawing.
-    pub sel_rows: Vec<SelSpan>,
-}
-
-/// Agent panel state: open flag, active pane, panes and the configured agents.
+/// Background agent state: the active agent, its status, the configured
+/// agents, follow mode and the `*agent*` output buffer.
 pub struct AgentPanelState {
-    pub open: bool,
-    pub active: Option<u64>,
-    pub panes: Vec<AgentPane>,
+    /// Name of the selected agent (the one started and messaged), if any.
+    pub active: Option<str>,
+    /// Status of the active agent's session.
+    pub status: AgentStatus,
     pub configured: Vec<fiveed.agentterm.Agent>,
     /// Global follow mode (`agent_follow_edits` starts it on).
     pub follow: bool,
     /// Config was read into `follow` (once, lazily by draw/tick).
     pub follow_initialized: bool,
-    /// Touched files opened without taking a panel (a buffer registry).
+    /// Touched files and hidden buffers opened without taking a panel (a
+    /// buffer registry; the `*agent*` output buffer lives here until shown).
     pub touched_buffers: Vec<fiveed.app.editor.EditorPane>,
     /// Follow playback of the last agent change, if any.
     pub replay: Option<FollowReplay>,
@@ -102,6 +65,10 @@ pub struct AgentPanelState {
     pub clock_ns: u64,
     /// Id of the editor panel used last (follow destination).
     pub last_editor_id: u64,
+    /// Monotonic ns of the last output read (`0` = never printed).
+    pub last_output_ns: u64,
+    /// Id of the read-only `*agent*` output buffer (`0` = not created yet).
+    pub output_id: u64,
 }
 
 /// The contiguous difference between an old and a new file image.
@@ -142,12 +109,11 @@ pub struct ReplayFrame {
     pub total_ns: u64,
 }
 
-/// A closed agent panel with no panes.
+/// A fresh agent state with no active agent and no output buffer.
 pub fn AgentPanelState.new() -> AgentPanelState {
     AgentPanelState {
-        open: false,
         active: Option.None,
-        panes: Vec.new<AgentPane>(),
+        status: AgentStatus.NotStarted,
         configured: Vec.new<fiveed.agentterm.Agent>(),
         follow: false,
         follow_initialized: false,
@@ -155,6 +121,8 @@ pub fn AgentPanelState.new() -> AgentPanelState {
         replay: Option.None,
         clock_ns: 0u64,
         last_editor_id: 0u64,
+        last_output_ns: 0u64,
+        output_id: 0u64,
     }
 }
 
@@ -163,401 +131,213 @@ pub fn AgentPanelState.configure(mut s: AgentPanelState, move agents: Vec<fiveed
     s.configured = agents
 }
 
-/// Open (or focus) the pane for `name`; `None` if unknown or over the pane cap.
-pub fn AgentPanelState.open_pane(mut s: AgentPanelState, name: str) -> Option<u64> {
-    let n = s.panes.len()
-    let found: Option<u64> = Option.None
+/// Index of the configured agent named `name`, if any.
+pub fn configured_index(s: AgentPanelState, name: str) -> Option<u64> {
+    let n = s.configured.len()
     for i in 0..n {
-        match s.panes.get_view(i) {
-            .Some(p) => {
-                if p.name == name {
-                    found = Option.Some(i)
-                }
-            }
-            .None => (),
-        }
-    }
-    match found {
-        .Some(ix) => {
-            s.open = true
-            s.active = Option.Some(ix)
-            return Option.Some(ix)
-        }
-        .None => (),
-    }
-    if n >= MAX_AGENT_PANES {
-        return Option.None
-    }
-    let program: str = "".clone()
-    let m = s.configured.len()
-    for i in 0..m {
         match s.configured.get_view(i) {
             .Some(a) => {
                 if a.name == name {
-                    program = a.program.clone()
+                    return Option.Some(i)
                 }
             }
             .None => (),
         }
     }
-    s.panes.push(AgentPane {
-        name: name.clone(),
-        program,
-        rows: 24u16,
-        cols: 80u16,
-        status: AgentStatus.NotStarted,
-        follow: false,
-        scroll: 0u64,
-        selected: false,
-        lines: Vec.new<str>(),
-        cursor_row: 0u16,
-        cursor_col: 0u16,
-        cursor_visible: false,
-        last_output_ns: 0u64,
-        alt_screen: false,
-        sel_rows: Vec.new<SelSpan>(),
-    })
-    s.open = true
-    s.active = Option.Some(n)
-    Option.Some(n)
+    Option.None
 }
 
-/// Close the agent panel without stopping the terminals.
+/// The program of the configured agent named `name`.
+pub fn program_of(s: AgentPanelState, name: str) -> str {
+    match configured_index(s, name) {
+        .Some(i) => s.configured[i].program.clone(),
+        .None => "".clone(),
+    }
+}
+
+/// Select the configured agent `name` as the active one. Keeping the current
+/// running agent leaves its session alone; anything else starts fresh.
+pub fn AgentPanelState.select(mut s: AgentPanelState, name: str) -> bool {
+    if configured_index(s, name) is .None {
+        return false
+    }
+    let same_running: bool = match s.active {
+        .Some(cur) => cur == name && s.status is .Running,
+        .None => false,
+    }
+    if same_running {
+        return true
+    }
+    s.active = Option.Some(name.clone())
+    s.status = AgentStatus.NotStarted
+    s.last_output_ns = 0u64
+    true
+}
+
+/// Stop the active agent: the session stops its terminal on the next sync and
+/// the status bar drops the agent.
 pub fn AgentPanelState.close(mut s: AgentPanelState) {
-    s.open = false
+    s.active = Option.None
+    s.status = AgentStatus.NotStarted
+    s.last_output_ns = 0u64
 }
 
-/// The active pane index, if the panel is open on one.
-pub fn AgentPanelState.visible(s: AgentPanelState) -> Option<u64> {
-    if s.open {
-        s.active
-    } else {
-        Option.None
-    }
-}
-
-/// Set pane `ix`'s terminal geometry (clamped to at least 2x2); the session
-/// resizes the live terminal on the next `sync`.
-pub fn AgentPanelState.resize_pane(mut s: AgentPanelState, ix: u64, rows: u16, cols: u16) {
-    if ix < s.panes.len() {
-        s.panes[ix].rows = if rows < 2u16 { 2u16 } else { rows }
-        s.panes[ix].cols = if cols < 2u16 { 2u16 } else { cols }
-    }
-}
-
-/// Footer text for a pane: exit line, scrollback position or follow indicator.
-pub fn status_line(p: AgentPane) -> str {
-    match p.status {
-        .Exited(code) => {
-            let out = std.text.with_capacity(48u64)
-            out.push("Exited (")
-            out.push_i64(code.to_i64())
-            out.push(") - Enter restarts")
-            out
-        }
-        .Failed => "Failed to start - Enter restarts".clone(),
-        .NotStarted => "Not started".clone(),
-        .Running => {
-            if p.scroll > 0u64 {
-                let out = std.text.with_capacity(32u64)
-                out.push_u64(p.scroll)
-                out.push(" lines back")
-                out
-            } else if p.follow {
-                "FOLLOW".clone()
-            } else {
-                "TERMINAL".clone()
-            }
+/// Index of the configured agent whose `cwd` holds `path`, if any.
+pub fn cwd_agent(s: AgentPanelState, path: str) -> Option<str> {
+    let c = s.configured.len()
+    for i in 0..c {
+        let a = s.configured[i]
+        if a.cwd.len() > 0u64 && std.text.contains(path, a.cwd) {
+            return Option.Some(a.name.clone())
         }
     }
+    Option.None
 }
 
-/// Split `s` at cell column `col` into (before, cell, after); pads with spaces
-/// when the line ends before `col`.
-priv fn cell_split(s: str, col: u64) -> (str, str, str) {
-    let len: u64 = s.len()
-    let pos: u64 = 0u64
-    let cur: u64 = 0u64
-    let done: bool = false
-    while pos < len && !done {
-        let cl = std.text.cluster_bounded(s, pos, len)
-        let w: u64 = if cl.width == 0u64 { 1u64 } else { cl.width }
-        if cur + w > col {
-            done = true
-        } else {
-            cur += w
-            pos = cl.end
+// ---------------------------------------------------------------------------
+// `*agent*` output buffer
+// ---------------------------------------------------------------------------
+
+/// Index of the panel holding the `*agent*` buffer, if it is shown.
+priv fn output_panel(st: fiveed.app.state.State, id: u64) -> Option<u64> {
+    let n = st.panels.len()
+    for i in 0..n {
+        if st.panels[i].id == id {
+            return Option.Some(i)
         }
     }
-    if pos >= len {
-        let before = s[0u64..pos].clone()
-        if cur < col {
-            for _ in cur..col {
-                before.push(" ")
-            }
-        }
-        return (before, " ".clone(), "".clone())
-    }
-    let before = s[0u64..pos].clone()
-    let cl2 = std.text.cluster_bounded(s, pos, len)
-    let cell = s[pos..cl2.end].clone()
-    let after = s[cl2.end..len].clone()
-    (before, cell, after)
+    Option.None
 }
 
-/// Whether a selection span covers cell column `col` on `row`.
-priv fn selected_at(p: AgentPane, row: u16, col: u64) -> bool {
-    let n = p.sel_rows.len()
-    for k in 0..n {
-        let s = p.sel_rows[k]
-        if s.row == row && col >= s.first.to_u64() && col <= s.last.to_u64() {
-            return true
+/// Index of the hidden `*agent*` buffer in `touched_buffers`.
+priv fn output_hidden(st: fiveed.app.state.State, id: u64) -> Option<u64> {
+    let n = st.agents.touched_buffers.len()
+    for i in 0..n {
+        if st.agents.touched_buffers[i].id == id {
+            return Option.Some(i)
         }
     }
-    false
+    Option.None
 }
 
-/// Rightmost selected column on `row` plus one, or 0.
-priv fn selected_end(p: AgentPane, row: u16) -> u64 {
-    let out: u64 = 0u64
-    let n = p.sel_rows.len()
-    for k in 0..n {
-        let s = p.sel_rows[k]
-        if s.row == row {
-            let e: u64 = s.last.to_u64() + 1u64
-            if e > out {
-                out = e
-            }
-        }
-    }
-    out
-}
-
-/// Draw one agent row with reverse-video selection spans and the input cursor.
-priv fn draw_row(mut v: tui.View<fiveed.app.state.Msg>, p: AgentPane, row: u16, raw: str) {
-    let clean: str = fiveed.app.state.safe_text(raw)
-    let line: str = clean
-    let show_cursor: bool = (p.status is .Running) && p.cursor_visible && p.scroll == 0u64
-        && row.to_u64() == p.cursor_row.to_u64()
-    let ccol: u64 = p.cursor_col.to_u64()
-    let sel_end: u64 = selected_end(p, row)
-    let has_sel: bool = sel_end > 0u64
-    if !show_cursor && !has_sel {
-        v.text_untrusted(line, tui.TextOptions {})
+/// Create the hidden read-only `*agent*` buffer once (no panel).
+pub fn ensure_output_buffer(mut st: fiveed.app.state.State) {
+    if st.agents.output_id != 0u64 {
         return
     }
-    let len: u64 = line.len()
-    let pos: u64 = 0u64
-    let col: u64 = 0u64
-    v.rich { mut v =>
-        while pos < len {
-            let cl = std.text.cluster_bounded(line, pos, len)
-            let glyph = line[pos..cl.end].clone()
-            let w: u64 = if cl.width == 0u64 { 1u64 } else { cl.width }
-            let sel: bool = selected_at(p, row, col)
-            let cur: bool = show_cursor && ccol >= col && ccol < col + w
-            let st = tui.Style { reverse: sel || cur, bold: cur }
-            v.span(glyph, st)
-            pos = cl.end
-            col += w
-        }
-        let pad_to: u64 = if show_cursor && ccol + 1u64 > sel_end { ccol + 1u64 } else { sel_end }
-        while col < pad_to {
-            let sel: bool = selected_at(p, row, col)
-            let cur: bool = show_cursor && col == ccol
-            v.span(" ", tui.Style { reverse: sel || cur, bold: cur })
-            col += 1u64
-        }
-    }
+    let id = fiveed.app.state.State.allocate(mut st)
+    let pane = fiveed.app.editor.EditorPane.new_buffer(id, "*agent*".clone(), true)
+    st.agents.touched_buffers.push(move pane)
+    st.agents.output_id = id
 }
 
-/// Draw one pane's rows and footer into the panel body.
-priv fn draw_pane(s: fiveed.app.state.State, mut v: tui.View<fiveed.app.state.Msg>, p: AgentPane) {
-    let th = v.theme()
-    let now_ns: u64 = s.agents.clock_ns
-    let working: bool = fiveed.app.agent_panel.pane_working(p, now_ns)
-    // The footer rows take the last rows of the pane; drop that many log
-    // rows so the footer stays visible when the screen is full.
-    let foot_rows: u64 = if working { 2u64 } else { 1u64 }
-    let n = p.lines.len()
-    // The terminal screen fills the pane, so the footer overlays its last
-    // rows; tiny panes (a handful of rows) keep every line and add the
-    // footer below them instead.
-    let shown: u64 = if n >= 4u64 { n - foot_rows } else { n }
-    for i in 0..shown {
-        draw_row(mut v, p, i.to_u16(), p.lines[i])
-    }
-    if working {
-        // Working: a 5x4 pixel orbit (two rows of half blocks) with the
-        // shimmering `working` label on the top row and the pane status on
-        // the bottom row.
-        let tk = fiveed.app.pixels.tick(now_ns)
-        v.row(tui.Box { width: .Fill, height: .fixed(1) }) { mut v =>
-            v.rich { mut v =>
-                fiveed.app.pixels.draw_orbit_big_row(mut v, th, tk, th.raised, 0u64)
-                v.span("  ", tui.Style { foreground: th.quiet.foreground })
-                fiveed.app.pixels.draw_shimmer(mut v, th, "working", tk)
-            }
+/// Replace the `*agent*` buffer's text with `text` (never dirty: a new clean
+/// buffer replaces the old one).
+pub fn mirror_output(mut st: fiveed.app.state.State, text: str) {
+    ensure_output_buffer(mut st)
+    // Output is external text: strip terminal hazards before it can be drawn.
+    let text = fiveed.app.state.safe_text(text)
+    let id = st.agents.output_id
+    match output_panel(st, id) {
+        .Some(i) => {
+            let data = Vec.new<u8>()
+            data.push_bytes(std.bytes.of_str(text).view_of())
+            st.panels[i].doc.buffer = fiveed.core.buffer.Buffer.new(move data)
+            st.panels[i].view.cursor = 0u64
+            st.panels[i].view.mark = Option.None
+            st.panels[i].top = 0u64
+            st.panels[i].left = 0u64
         }
-        v.row(tui.Box { width: .Fill, height: .fixed(1) }) { mut v =>
-            v.rich { mut v =>
-                fiveed.app.pixels.draw_orbit_big_row(mut v, th, tk, th.raised, 1u64)
-                v.span("  ", tui.Style { foreground: th.quiet.foreground })
-                v.span(status_line(p), tui.Style { foreground: th.quiet.foreground })
+        .None => match output_hidden(st, id) {
+            .Some(i) => {
+                let data = Vec.new<u8>()
+                data.push_bytes(std.bytes.of_str(text).view_of())
+                st.agents.touched_buffers[i].doc.buffer = fiveed.core.buffer.Buffer.new(move data)
+                st.agents.touched_buffers[i].view.cursor = 0u64
+                st.agents.touched_buffers[i].view.mark = Option.None
+                st.agents.touched_buffers[i].top = 0u64
+                st.agents.touched_buffers[i].left = 0u64
             }
-        }
-    } else {
-        v.text_untrusted(status_line(p), tui.TextOptions { dim: true })
-    }
-}
-
-/// Draw the agent panel: the pane's rendered terminal rows and the input line.
-pub fn draw(s: fiveed.app.state.State, mut v: tui.View<fiveed.app.state.Msg>) {
-    let title = match s.agents.active {
-        .Some(ix) => match s.agents.panes.get_view(ix) {
-            .Some(p) => fiveed.app.state.safe_text("Agent: ${p.name}"),
-            .None => "Agent".clone(),
+            .None => {
+                let pane = fiveed.app.editor.EditorPane.new_buffer(id, "*agent*".clone(), true)
+                st.agents.touched_buffers.push(move pane)
+                mirror_output(mut st, text)
+            }
         },
-        .None => "Agent".clone(),
-    }
-    let th = v.theme()
-    tui.kit.panel(mut v, "agent-panel", title, tui.Box { width: .Fill, height: .Fill, background: th.raised }) { v =>
-        match s.agents.active {
-            .Some(ix) => match s.agents.panes.get_view(ix) {
-                .Some(p) => draw_pane(s, mut v, p),
-                .None => v.text_untrusted("No agent pane", tui.TextOptions { dim: true }),
-            },
-            .None => v.text_untrusted("No agent pane", tui.TextOptions { dim: true }),
-        }
     }
 }
 
-/// Close pane `ix`: remove it, focus a neighbour, close the panel when empty.
-pub fn close_pane(mut s: fiveed.app.state.State, ix: u64) {
-    let removed: Option<AgentPane> = try {
-        Option.Some(s.agents.panes.remove(ix)?)
-    } catch {
-        std.NotFound { .. } => Option.None,
+/// The text currently in the `*agent*` buffer (empty when it does not exist).
+pub fn output_text(st: fiveed.app.state.State) -> str {
+    let id = st.agents.output_id
+    if id == 0u64 {
+        return "".clone()
     }
-    match move removed {
-        .Some(p) => {
-            let _ = p
+    match output_panel(st, id) {
+        .Some(i) => {
+            let data = fiveed.core.buffer.Buffer.bytes(st.panels[i].doc.buffer)
+            std.text.from_utf8_lossy(data.view_of())
         }
-        .None => (),
-    }
-    let n = s.agents.panes.len()
-    if n == 0u64 {
-        s.agents.active = Option.None
-        s.agents.open = false
-    } else if ix >= n {
-        s.agents.active = Option.Some(n - 1u64)
-    } else {
-        s.agents.active = Option.Some(ix)
+        .None => match output_hidden(st, id) {
+            .Some(i) => {
+                let data = fiveed.core.buffer.Buffer.bytes(st.agents.touched_buffers[i].doc.buffer)
+                std.text.from_utf8_lossy(data.view_of())
+            }
+            .None => "".clone(),
+        },
     }
 }
 
-/// Panel-local key handling (`keys_agent` passes unmatched keys here).
-pub fn handle_key(mut s: fiveed.app.state.State, ev: terminal.Event) -> tui.Action {
-    if !s.agents.open {
-        return tui.Action.None
+/// Show the `*agent*` buffer in the active panel (swapping the old pane into
+/// the buffer registry). Returns false when there is no output buffer.
+pub fn show_output(mut st: fiveed.app.state.State) -> bool {
+    let id = st.agents.output_id
+    if id == 0u64 {
+        return false
     }
-    let ix: u64 = match s.agents.active {
-        .Some(i) => i,
-        .None => return tui.Action.None,
-    }
-    if ix >= s.agents.panes.len() {
-        return tui.Action.None
-    }
-    match ev {
-        .Key { code, mods, kind, .. } => {
-            if kind == terminal.KEY_RELEASE {
-                return tui.Action.None
-            }
-            let ctrl: bool = (mods & terminal.MOD_CTRL) != 0u8
-            let shift: bool = (mods & terminal.MOD_SHIFT) != 0u8
-            let lower: u32 = if code >= 65u32 && code <= 90u32 { code + 32u32 } else { code }
-            if ctrl && shift && lower == 102u32 {
-                // Control+Shift+F: follow toggle (global, synced to the pane footer).
-                ensure_config(mut s)
-                toggle_follow(mut s)
-                return tui.Action.Redraw
-            }
-            if ctrl && shift && lower == 119u32 {
-                // Control+Shift+W: close the pane (the session stops its terminal).
-                close_pane(mut s, ix)
-                if !s.agents.open {
-                    // The last pane is gone: back to the editor, like agent_close.
-                    match s.overlay {
-                        .Some(p) => match p {
-                            .Agent => s.overlay = Option.None,
-                            _ => (),
-                        },
-                        .None => (),
-                    }
-                    if s.focus is .Agent {
-                        s.focus = fiveed.app.state.Focus.Editor
-                    }
-                }
-                return tui.Action.Redraw
-            }
-            if shift && code == terminal.KEY_PAGE_UP {
-                let page: u64 = if s.agents.panes[ix].rows > 1u16 {
-                    s.agents.panes[ix].rows.to_u64() - 1u64
-                } else {
-                    1u64
-                }
-                s.agents.panes[ix].scroll = s.agents.panes[ix].scroll + page
-                return tui.Action.Redraw
-            }
-            if shift && code == terminal.KEY_PAGE_DOWN {
-                let page: u64 = if s.agents.panes[ix].rows > 1u16 {
-                    s.agents.panes[ix].rows.to_u64() - 1u64
-                } else {
-                    1u64
-                }
-                let cur: u64 = s.agents.panes[ix].scroll
-                s.agents.panes[ix].scroll = if cur > page { cur - page } else { 0u64 }
-                return tui.Action.Redraw
-            }
-            match s.agents.panes[ix].status {
-                .Exited(_) => {
-                    if code == terminal.KEY_ENTER {
-                        s.agents.panes[ix].status = AgentStatus.NotStarted
-                        s.agents.panes[ix].lines.clear()
-                        s.agents.panes[ix].scroll = 0u64
-                        s.agents.panes[ix].cursor_row = 0u16
-                        s.agents.panes[ix].cursor_col = 0u16
-                        s.agents.panes[ix].cursor_visible = false
-                        return tui.Action.Redraw
-                    }
-                }
-                .Failed => {
-                    if code == terminal.KEY_ENTER {
-                        s.agents.panes[ix].status = AgentStatus.NotStarted
-                        s.agents.panes[ix].lines.clear()
-                        s.agents.panes[ix].scroll = 0u64
-                        s.agents.panes[ix].cursor_row = 0u16
-                        s.agents.panes[ix].cursor_col = 0u16
-                        s.agents.panes[ix].cursor_visible = false
-                        return tui.Action.Redraw
-                    }
-                }
-                .Running => (),
-                .NotStarted => (),
-            }
-            // Typing takes the pane back to the end of its output.
-            if s.agents.panes[ix].scroll != 0u64 {
-                s.agents.panes[ix].scroll = 0u64
-                return tui.Action.Redraw
-            }
-            tui.Action.None
+    match output_panel(st, id) {
+        .Some(i) => {
+            st.active = i
+            st.focus = fiveed.app.state.Focus.Editor
+            true
         }
-        _ => tui.Action.None,
+        .None => {
+            let bi: u64 = match output_hidden(st, id) {
+                .Some(i) => i,
+                .None => return false,
+            }
+            let buf: fiveed.app.editor.EditorPane = try {
+                st.agents.touched_buffers.remove(bi)?
+            } catch {
+                std.NotFound { .. } => return false,
+            }
+            let dest: u64 = fiveed.app.state.State.active_index(st)
+            let old: fiveed.app.editor.EditorPane = try {
+                st.panels.remove(dest)?
+            } catch {
+                std.NotFound { .. } => {
+                    st.agents.touched_buffers.push(move buf)
+                    return false
+                }
+            }
+            st.agents.touched_buffers.push(move old)
+            let inserted: bool = try {
+                st.panels.insert(dest, move buf)?
+                true
+            } catch {
+                std.NotFound { .. } => false,
+            }
+            if inserted {
+                st.active = dest
+                st.focus = fiveed.app.state.Focus.Editor
+            }
+            inserted
+        }
     }
 }
 
 // ---------------------------------------------------------------------------
-// Follow mode, agent kinds and status-bar dots
+// Follow mode, agent kinds and status-bar segments
 // ---------------------------------------------------------------------------
 
 /// Read `agent_follow_edits` into the global follow flag once.
@@ -566,26 +346,18 @@ pub fn ensure_config(mut s: fiveed.app.state.State) {
         let on: bool = s.config.flag("agent_follow_edits", false)
         s.agents.follow = on
         s.agents.follow_initialized = true
-        let n = s.agents.panes.len()
-        for i in 0..n {
-            s.agents.panes[i].follow = on
-        }
     }
 }
 
-/// Set follow mode on or off and keep the pane footers in step.
+/// Set follow mode on or off.
 pub fn set_follow(mut s: fiveed.app.state.State, on: bool) {
     s.agents.follow = on
-    let n = s.agents.panes.len()
-    for i in 0..n {
-        s.agents.panes[i].follow = on
-    }
     if !on {
         s.agents.replay = Option.None
     }
 }
 
-/// Toggle follow mode (Control+Shift+F).
+/// Toggle follow mode.
 pub fn toggle_follow(mut s: fiveed.app.state.State) {
     set_follow(mut s, !s.agents.follow)
 }
@@ -606,7 +378,7 @@ pub fn note_editor_used(mut s: AgentPanelState, id: u64) {
     s.last_editor_id = id
 }
 
-/// Which agent family a pane belongs to: name first, then command.
+/// Which agent family an agent belongs to: name first, then command.
 pub fn agent_kind(name: str, command: str) -> AgentKind {
     if std.text.contains(name, "claude") || std.text.contains(name, "Claude") {
         AgentKind.Claude
@@ -630,12 +402,13 @@ pub fn agent_color(k: AgentKind) -> ui.tokens.PackedColor {
     }
 }
 
-/// Whether pane `p` is printing: running and printed within the last 1.5 s.
-pub fn pane_working(p: AgentPane, now_ns: u64) -> bool {
-    if !(p.status is .Running) || now_ns == 0u64 || p.last_output_ns == 0u64 {
+/// Whether the active agent is printing: running and printed within the last
+/// 1.5 s.
+pub fn agent_working(s: AgentPanelState, now_ns: u64) -> bool {
+    if !(s.status is .Running) || now_ns == 0u64 || s.last_output_ns == 0u64 {
         return false
     }
-    now_ns >= p.last_output_ns && now_ns - p.last_output_ns < IDLE_NS
+    now_ns >= s.last_output_ns && now_ns - s.last_output_ns < IDLE_NS
 }
 
 /// One status-bar segment (a coloured dot, a label, or both).
@@ -646,9 +419,9 @@ pub struct StatusSegment {
     pub bold: bool,
 }
 
-/// Status-bar segments: `● Follow` when follow is on, then every running agent
-/// with its coloured dot (`working` while printing, dim after 1.5 s idle).
-/// Names that do not fit in `max_width` cells are left out.
+/// Status-bar segments: `● Follow` when follow is on, then the active running
+/// agent with its coloured dot (`working` while printing, dim after 1.5 s
+/// idle). Names that do not fit in `max_width` cells are left out.
 pub fn status_segments(s: AgentPanelState, max_width: u64, now_ns: u64) -> Vec<StatusSegment> {
     let out: Vec<StatusSegment> = Vec.new<StatusSegment>()
     let used: u64 = 0u64
@@ -663,41 +436,39 @@ pub fn status_segments(s: AgentPanelState, max_width: u64, now_ns: u64) -> Vec<S
             used += 8u64
         }
     }
-    let n = s.panes.len()
-    for i in 0..n {
-        let p = s.panes[i]
-        if !(p.status is .Running) {
-            continue
-        }
-        let working: bool = pane_working(p, now_ns)
-        let name_w: u64 = p.name.len()
-        let label_w: u64 = name_w + if working { 8u64 } else { 0u64 }
-        // " ● name" / " ● name working"
-        let seg_w: u64 = 3u64 + label_w
-        if used + seg_w > max_width {
-            continue
-        }
-        let kind: AgentKind = agent_kind(p.name, p.program)
-        out.push(StatusSegment {
-            text: " ●".clone(),
-            color: agent_color(kind),
-            dim: !working,
-            bold: false,
-        })
-        let label = std.text.with_capacity(name_w + 16u64)
-        label.push(" ")
-        label.push(p.name)
-        if working {
-            label.push(" working")
-        }
-        out.push(StatusSegment {
-            text: label,
-            color: ui.tokens.PackedColor.default(),
-            dim: !working,
-            bold: working,
-        })
-        used += seg_w
+    if !(s.status is .Running) {
+        return out
     }
+    let name: str = match s.active {
+        .Some(n) => n.clone(),
+        .None => return out,
+    }
+    let working: bool = agent_working(s, now_ns)
+    let name_w: u64 = name.len()
+    let label_w: u64 = name_w + if working { 8u64 } else { 0u64 }
+    let seg_w: u64 = 3u64 + label_w
+    if used + seg_w > max_width {
+        return out
+    }
+    let kind: AgentKind = agent_kind(name.clone(), program_of(s, name.clone()))
+    out.push(StatusSegment {
+        text: " ●".clone(),
+        color: agent_color(kind),
+        dim: !working,
+        bold: false,
+    })
+    let label = std.text.with_capacity(name_w + 16u64)
+    label.push(" ")
+    label.push(name)
+    if working {
+        label.push(" working")
+    }
+    out.push(StatusSegment {
+        text: label,
+        color: ui.tokens.PackedColor.default(),
+        dim: !working,
+        bold: working,
+    })
     out
 }
 
@@ -947,53 +718,24 @@ priv fn base_name(path: str) -> str {
     path.clone()
 }
 
-/// Guess which agent wrote `path`: one whose pane shows its name, else one
-/// whose configured cwd holds the file, else the one that printed last.
+/// Guess which agent wrote `path`: one whose configured cwd holds the file,
+/// else the active agent, else the first configured agent.
 pub fn guess_agent(st: fiveed.app.state.State, path: str) -> str {
     let base: str = base_name(path)
-    let n = st.agents.panes.len()
-    let best: u64 = 0u64
-    let best_name: str = "".clone()
-    let mut_ok: bool = false
-    if base.len() > 0u64 {
-        for i in 0..n {
-            let p = st.agents.panes[i]
-            let m = p.lines.len()
-            for k in 0..m {
-                if std.text.contains(p.lines[k], base) {
-                    if !mut_ok || p.last_output_ns >= best {
-                        mut_ok = true
-                        best = p.last_output_ns
-                        best_name = p.name.clone()
-                    }
-                    break
-                }
-            }
-        }
+    let _ = base
+    match cwd_agent(st.agents, path) {
+        .Some(n) => return n,
+        .None => (),
     }
-    if mut_ok {
-        return best_name
+    match st.agents.active {
+        .Some(n) => return n.clone(),
+        .None => (),
     }
     let c = st.agents.configured.len()
-    for i in 0..c {
-        let a = st.agents.configured[i]
-        if a.cwd.len() > 0u64 && std.text.contains(path, a.cwd) {
-            return a.name.clone()
-        }
+    if c > 0u64 {
+        return st.agents.configured[0u64].name.clone()
     }
-    // Tie-break: the pane that printed last.
-    let newest: u64 = 0u64
-    let newest_name: str = "".clone()
-    let any: bool = false
-    for i in 0..n {
-        let p = st.agents.panes[i]
-        if !any || p.last_output_ns > newest {
-            any = true
-            newest = p.last_output_ns
-            newest_name = p.name.clone()
-        }
-    }
-    newest_name
+    "".clone()
 }
 
 /// Start follow playback on editor panel `ix` after a disk reload if follow is
@@ -1084,10 +826,6 @@ pub fn replay_frame_for(st: fiveed.app.state.State, pane_id: u64) -> Option<Repl
         .Some(r) => {
             if r.pane_id != pane_id {
                 return Option.None
-            }
-            match st.panels.get_view(fiveed.app.state.State.active_index(st)) {
-                .Some(_) => (),
-                .None => (),
             }
             // Only show on the pane that holds the file (or a scratch pane when
             // the replay came from a buffer without a path).
