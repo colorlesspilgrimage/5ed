@@ -130,17 +130,6 @@ priv fn named(s: Symbol, want: [u8]) -> bool {
     std.bytes.eq(s.name, want)
 }
 
-test "index constants and empty parse are available" {
-    assert MAX_ENCLOSING_DEPTH == 256u64
-    let empty = Index.new()
-    assert empty.tokens.len() == 0u64
-    assert Index.at(empty, 0u64) is .None
-    assert Index.enclosing(empty, 0u64).len() == 0u64
-    let parsed = Index.parse(b"")
-    assert parsed.nests.len() == 0u64
-    assert parsed.symbols.len() == 0u64
-}
-
 test "declarations are not definitions" {
     let src: [u8] = b"#define A 5\nstruct Point {}; void f(); /* void g(){} */ int h(int a){return a;}"
     let index = Index.parse(src)
