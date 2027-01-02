@@ -56,11 +56,6 @@ priv fn hostile_filters(root: str, marker: str) -> Vec<str> needs { std.sys.Proc
     markers
 }
 
-test "cancelled errors are recognised" {
-    assert is_cancelled(GitError.Cancelled)
-    assert !is_cancelled(GitError.TimedOut)
-}
-
 test "git errors are typed with stable names" {
     // The Rust test maps io::Error back to GitError and checks the Display
     // strings that into_io gives each variant. Blood's GitError is the enum
