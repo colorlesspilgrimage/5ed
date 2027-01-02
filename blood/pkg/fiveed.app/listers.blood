@@ -104,54 +104,10 @@ priv fn item_score(query: str, label: str, detail: str) -> Option<i64> {
 }
 
 /// Stably sort `order` (indices into the score table) by descending score.
-priv fn sort_matches(mut order: Vec<u64>, scores: Vec<i64>) {
-    let m = order.len()
-    if m <= 1u64 {
-        return
-    }
-    let tmp = Vec.filled<u64>(m, 0u64)
-    let width: u64 = 1u64
-    while width < m {
-        let left: u64 = 0u64
-        while left < m {
-            let mid = left + width
-            let right = left + width + width
-            if mid > m {
-                mid = m
-            }
-            if right > m {
-                right = m
-            }
-            let i = left
-            let j = mid
-            let k = left
-            while i < mid && j < right {
-                if scores[order[j]] > scores[order[i]] {
-                    tmp[k] = order[j]
-                    j += 1u64
-                } else {
-                    tmp[k] = order[i]
-                    i += 1u64
-                }
-                k += 1u64
-            }
-            while i < mid {
-                tmp[k] = order[i]
-                i += 1u64
-                k += 1u64
-            }
-            while j < right {
-                tmp[k] = order[j]
-                j += 1u64
-                k += 1u64
-            }
-            left = right
-        }
-        for p in 0..m {
-            order[p] = tmp[p]
-        }
-        width *= 2u64
-    }
+priv fn sort_matches(move order: Vec<u64>, scores: Vec<i64>) -> Vec<u64> {
+    // sorted_by_key is stable and the key is negated so higher scores come
+    // first; equal scores keep their original (ascending index) order.
+    std.Vec.sorted_by_key(move order, |i| 0i64 - scores[i])
 }
 
 /// Indices into `items` of the rows the filter keeps, best match first. An
@@ -194,7 +150,7 @@ pub fn ListerState.matches(mut s: ListerState) -> Vec<u64> {
             .None => (),
         }
     }
-    sort_matches(mut out, scores)
+    out = sort_matches(move out, scores)
     s.match_cache = out.clone()
     s.cache_items = n
     s.cache_query = query
