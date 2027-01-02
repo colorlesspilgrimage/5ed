@@ -186,9 +186,8 @@ pub fn Index.parse_into(src: [u8], mut out: Index) {
     let lexer = fiveed.syntax.lex.Lexer.new(src)
     let stop = false
     while !stop {
-        let t = match fiveed.syntax.lex.Lexer.next(mut lexer) {
-            .Some(t) => t,
-            .None => break,
+        let .Some(t) = fiveed.syntax.lex.Lexer.next(mut lexer) else {
+            break
         }
         if out.tokens.len() >= fiveed.syntax.lex.MAX_TOKENS {
             break
@@ -554,10 +553,7 @@ pub fn Worker.run(w: Worker, indenter: fn([u8], [fiveed.syntax.lex.Token], u64, 
                 // Drop queued work for the closed key before releasing the
                 // dead marker; keys are never reused, so nothing legitimate
                 // can recreate this mirror afterwards.
-                let key = match st.forgets.try_remove(0u64) {
-                    .Some(k) => k,
-                    .None => 0u64,
-                }
+                let key = st.forgets.try_remove(0u64) ?? 0u64
                 let old = std.mem.replace(mut st.jobs, Vec.new<(Snapshot, Job)>())
                 for item in move old {
                     if item.0.key != key {
@@ -665,19 +661,15 @@ pub fn Worker.run(w: Worker, indenter: fn([u8], [fiveed.syntax.lex.Token], u64, 
                 let recycled = std.sync.Shared.with_mutex(w.state) { mut st =>
                     std.mem.replace(mut st.recycle, Option.None)
                 }
-                let index = match recycled {
-                    .Some(r) => r,
-                    .None => Index.new(),
-                }
+                let index = recycled ?? Index.new()
                 Index.parse_into(std.Vec.view_of(bytes), mut index)
-                let columns: Option<Vec<u64>> = match id.indents {
-                    .Some(settings) => {
-                        let regular = settings.0
-                        let tab = settings.1
-                        let tokens: [fiveed.syntax.lex.Token] = std.Vec.view_of(index.tokens)
-                        Option.Some(indenter(std.Vec.view_of(bytes), tokens, regular, tab))
-                    }
-                    .None => Option.None,
+                let columns: Option<Vec<u64>> = if id.indents is .Some(settings) {
+                    let regular = settings.0
+                    let tab = settings.1
+                    let tokens: [fiveed.syntax.lex.Token] = std.Vec.view_of(index.tokens)
+                    Option.Some(indenter(std.Vec.view_of(bytes), tokens, regular, tab))
+                } else {
+                    Option.None
                 }
                 std.Map.put(mut mirrors, id.key, move bytes)
                 let fin = Finished {

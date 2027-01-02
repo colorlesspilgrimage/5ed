@@ -220,12 +220,12 @@ pub fn Job.poll(
     std.sys.Process, fiveed.proc.ProcSys
 } fails { fiveed.project.project.ProjectError } {
     let taken: Option<std.sys.IoChild> = Option.take(mut job.child)
-    let handle: std.sys.IoChild = match move taken {
-        .Some(value) => value,
-        .None => fail fiveed.project.project.ProjectError.Invalid {
+    let .Some(value) = move taken else {
+        fail fiveed.project.project.ProjectError.Invalid {
             message: "finished job".clone()
-        },
+        }
     }
+    let handle: std.sys.IoChild = value
     let drained: Result<(), std.sys.IoError> = drain_output(mut handle, mut out, 32u64, 262144u64)
     match drained {
         .Ok(_) => (),
@@ -259,9 +259,10 @@ pub fn Job.poll(
                 Option.Some(exit)
             }
             .None => {
-                let due: bool = match job.kill_at {
-                    .Some(at) => std.perf.now_ns() >= at,
-                    .None => false,
+                let due: bool = if job.kill_at is .Some(at) {
+                    std.perf.now_ns() >= at
+                } else {
+                    false
                 }
                 if due {
                     kill_job(mut job, handle)
