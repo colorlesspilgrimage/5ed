@@ -302,12 +302,12 @@ pub struct State {
     pub space_group: str,
     /// Clock stamps for the stepped motion: when the mode changed, when the
     /// space leader opened, when the last save landed, when the lister opened
-    /// and when the toast appeared (0 = never).
-    pub mode_ns: u64,
-    pub leader_ns: u64,
-    pub saved_ns: u64,
-    pub lister_ns: u64,
-    pub toast_ns: u64,
+    /// and when the toast appeared (`None` = never).
+    pub mode_ns: Option<u64>,
+    pub leader_ns: Option<u64>,
+    pub saved_ns: Option<u64>,
+    pub lister_ns: Option<u64>,
+    pub toast_ns: Option<u64>,
     /// Live reveal animations (wipe, curtain, bloom) and the frame signature
     /// they were started against.
     pub motion: fiveed.app.motion.Motion,
@@ -417,11 +417,11 @@ pub fn State.new(config: fiveed.config.parse.Config) -> State {
         edit_mode: EditMode.Command,
         space_pending: false,
         space_group: "".clone(),
-        mode_ns: 0u64,
-        leader_ns: 0u64,
-        saved_ns: 0u64,
-        lister_ns: 0u64,
-        toast_ns: 0u64,
+        mode_ns: Option.None,
+        leader_ns: Option.None,
+        saved_ns: Option.None,
+        lister_ns: Option.None,
+        toast_ns: Option.None,
         motion: fiveed.app.motion.Motion.new(),
         gfx: fiveed.app.gfx.Gfx.new(),
         panels,
@@ -523,7 +523,7 @@ pub fn State.toast(mut s: State, kind: tui.kit.ToastKind, text: str, ms: u64) {
         text: safe_text(text),
         until_ns: s.agents.clock_ns + ms * 1_000_000u64,
     })
-    s.toast_ns = s.agents.clock_ns
+    s.toast_ns = Option.Some(s.agents.clock_ns)
 }
 
 /// Hand out the next id.

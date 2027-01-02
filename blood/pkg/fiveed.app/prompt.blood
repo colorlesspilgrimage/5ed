@@ -113,9 +113,13 @@ pub fn draw(mut s: fiveed.app.state.State, mut v: tui.View<fiveed.app.state.Msg>
         let th = v.theme()
         let pal = fiveed.app.theme.palette(fiveed.app.theme.configured(s))
         let now_ns: u64 = s.agents.clock_ns
-        let age: u64 = if now_ns > s.toast_ns { now_ns - s.toast_ns } else { 0u64 }
         // Pop: two bright frames before it settles on the raised bar.
-        let step: u64 = if s.toast_ns == 0u64 { 9u64 } else { age / fiveed.app.pixels.TICK_NS }
+        let step: u64 = if s.toast_ns is .Some(stamp) {
+            let age: u64 = if now_ns > stamp { now_ns - stamp } else { 0u64 }
+            age / fiveed.app.pixels.TICK_NS
+        } else {
+            9u64
+        }
         let pen = match t.kind {
             .Info => th.accent.foreground,
             .Ok => th.ok.foreground,

@@ -131,6 +131,9 @@ test "input: space types in insert mode and opens the leader in command mode" {
         assert s.space_pending
         assert s.edit_mode is .Command
         assert input_text(s) == ""
+        // IDM-07: a leader opened at the headless zero clock is frame 0 of its
+        // pop animation, so advance the clock to let every group appear.
+        s.agents.clock_ns = s.agents.clock_ns + 1_000_000_000u64
         let app = tui.TestApp.new<fiveed.app.state.Msg>(80, 24)
         let _ = app.draw { mut v => fiveed.app.draw.draw(mut s, mut v) }
         // First level: the group letters and the two direct keys.
@@ -144,6 +147,7 @@ test "input: space types in insert mode and opens the leader in command mode" {
         assert group is .Redraw
         assert s.space_pending
         assert s.space_group == "f"
+        s.agents.clock_ns = s.agents.clock_ns + 1_000_000_000u64
         let app2 = tui.TestApp.new<fiveed.app.state.Msg>(80, 24)
         let _ = app2.draw { mut v => fiveed.app.draw.draw(mut s, mut v) }
         assert app2.contains("Space · file")

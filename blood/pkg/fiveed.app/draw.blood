@@ -72,9 +72,13 @@ pub fn panel_docs(s: fiveed.app.state.State) -> Vec<u64> {
 /// hugs the keycap grid.
 priv fn draw_space_hint(s: fiveed.app.state.State, mut v: tui.View<fiveed.app.state.Msg>) {
     let now_ns: u64 = s.agents.clock_ns
-    let elapsed: u64 = if now_ns > s.leader_ns { now_ns - s.leader_ns } else { 0u64 }
-    // A zero stamp (headless tests, first frame) shows every key at once.
-    let visible: u64 = if s.leader_ns == 0u64 { 99u64 } else { elapsed / 30_000_000u64 }
+    // A missing stamp (headless tests, first frame) shows every key at once.
+    let visible: u64 = if s.leader_ns is .Some(stamp) {
+        let elapsed: u64 = if now_ns > stamp { now_ns - stamp } else { 0u64 }
+        elapsed / 30_000_000u64
+    } else {
+        99u64
+    }
     let items = Vec<(str, str)>.new()
     let title = std.text.with_capacity(32u64)
     title.push("Space")
@@ -221,12 +225,20 @@ priv fn draw_status(s: fiveed.app.state.State, mut v: tui.View<fiveed.app.state.
     let accent = th.accent.foreground
     let on_accent = ui.tokens.PackedColor.hex(pal.on_accent)
     let right = fiveed.app.state.safe_text(status_right(s))
-    // Save: the pill flashes amber for six 100 ms steps.
-    let since_save: u64 = if now_ns > s.saved_ns { now_ns - s.saved_ns } else { 0u64 }
-    let pill_flash: bool = since_save < 6u64 * fiveed.app.pixels.TICK_NS && (since_save / fiveed.app.pixels.TICK_NS) % 2u64 == 0u64
+    // Save: the pill flashes amber for six 100 ms steps after a save lands.
+    let pill_flash: bool = if s.saved_ns is .Some(stamp) {
+        let since_save: u64 = if now_ns > stamp { now_ns - stamp } else { 0u64 }
+        since_save < 6u64 * fiveed.app.pixels.TICK_NS && (since_save / fiveed.app.pixels.TICK_NS) % 2u64 == 0u64
+    } else {
+        false
+    }
     let pill_bg = if pill_flash { ui.tokens.PackedColor.hex(pal.accent2) } else { accent }
     // Mode change: the new mode pill pops brighter for its first 90 ms.
-    let mode_pop: bool = now_ns > s.mode_ns && now_ns - s.mode_ns < 90_000_000u64
+    let mode_pop: bool = if s.mode_ns is .Some(stamp) {
+        now_ns > stamp && now_ns - stamp < 90_000_000u64
+    } else {
+        false
+    }
     let focus = status_focus(s)
     let title = status_title(s)
     let budget: u64 = if cols > right.len() + 3u64 { cols - right.len() - 3u64 } else { 0u64 }

@@ -1114,7 +1114,7 @@ pub fn open_lister(
     move items: Vec<fiveed.app.listers.ListerItem>,
 ) -> tui.Action {
     fiveed.app.listers.ListerState.set_items(mut s.listers, kind, move items)
-    s.lister_ns = s.agents.clock_ns
+    s.lister_ns = Option.Some(s.agents.clock_ns)
     s.focus = fiveed.app.state.Focus.Lister
     tui.Action.Redraw
 }
@@ -3492,7 +3492,7 @@ priv fn enter_visual(mut s: fiveed.app.state.State) {
     s.panels[i].view.mark = Option.Some(cursor)
     s.space_pending = false
     s.space_group = ""
-    s.mode_ns = s.agents.clock_ns
+    s.mode_ns = Option.Some(s.agents.clock_ns)
 }
 
 /// Leave visual mode: clear the mark and return to Command mode.
@@ -3502,7 +3502,7 @@ priv fn leave_visual(mut s: fiveed.app.state.State) {
     s.panels[i].view.mark = Option.None
     s.space_pending = false
     s.space_group = ""
-    s.mode_ns = s.agents.clock_ns
+    s.mode_ns = Option.Some(s.agents.clock_ns)
 }
 
 /// Run a matched command: record it for a keyboard macro, remember the key,
@@ -3567,7 +3567,7 @@ pub fn on_key_matched(mut s: fiveed.app.state.State, ev: terminal.Event) -> (boo
             }
             if plain_space(ev) {
                 s.space_pending = true
-                s.leader_ns = s.agents.clock_ns
+                s.leader_ns = Option.Some(s.agents.clock_ns)
                 return (true, tui.Action.Redraw)
             }
             // Motions and commands keep the mark; fall through to the maps.
@@ -3598,7 +3598,7 @@ pub fn on_key_matched(mut s: fiveed.app.state.State, ev: terminal.Event) -> (boo
                         return (true, run_command(mut s, cmd, name.clone(), ev))
                     } else if space_group_for(name) is .Some(group) {
                         s.space_group = group.key.clone()
-                        s.leader_ns = s.agents.clock_ns
+                        s.leader_ns = Option.Some(s.agents.clock_ns)
                         return (true, tui.Action.Redraw)
                     } else {
                         s.space_pending = false
@@ -3627,13 +3627,13 @@ pub fn on_key_matched(mut s: fiveed.app.state.State, ev: terminal.Event) -> (boo
                 s.edit_mode = fiveed.app.state.EditMode.Insert
                 s.space_pending = false
                 s.space_group = ""
-                s.mode_ns = s.agents.clock_ns
+                s.mode_ns = Option.Some(s.agents.clock_ns)
                 return (true, tui.Action.Redraw)
             }
             if plain_space(ev) {
                 s.space_pending = true
                 s.space_group = ""
-                s.leader_ns = s.agents.clock_ns
+                s.leader_ns = Option.Some(s.agents.clock_ns)
                 return (true, tui.Action.Redraw)
             }
             if plain_v(ev) {
@@ -3646,7 +3646,7 @@ pub fn on_key_matched(mut s: fiveed.app.state.State, ev: terminal.Event) -> (boo
                 s.edit_mode = fiveed.app.state.EditMode.Command
                 s.space_pending = false
                 s.space_group = ""
-                s.mode_ns = s.agents.clock_ns
+                s.mode_ns = Option.Some(s.agents.clock_ns)
                 return (true, tui.Action.Redraw)
             }
         }
