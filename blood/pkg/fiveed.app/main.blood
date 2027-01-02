@@ -37,10 +37,22 @@ pub fn open_file(mut s: fiveed.app.state.State, path: str) -> bool needs { std.s
     match (try fiveed.core.file.Document.open(id, path)) {
         .Ok(doc) => {
             let pane = fiveed.app.editor.EditorPane.new(id)
-            s.panels.push(pane)
-            let ix = s.panels.len() - 1u64
-            s.panels[ix].doc = doc
-            s.active = ix
+            // `5ed file` reuses the starting `*scratch*` pane instead of
+            // leaving it beside the file as an empty split.
+            let pristine = s.panels.len() == 1u64
+                && s.panels[0u64].doc.path is .None
+                && s.panels[0u64].doc.buffer.is_empty()
+                && !s.panels[0u64].doc.buffer.is_dirty()
+            if pristine {
+                s.panels[0u64] = pane
+                s.panels[0u64].doc = doc
+                s.active = 0u64
+            } else {
+                s.panels.push(pane)
+                let ix = s.panels.len() - 1u64
+                s.panels[ix].doc = doc
+                s.active = ix
+            }
             s.focus = fiveed.app.state.Focus.Editor
             s.overlay = Option.None
             true

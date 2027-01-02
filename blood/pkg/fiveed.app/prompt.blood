@@ -136,7 +136,26 @@ pub fn draw(mut s: fiveed.app.state.State, mut v: tui.View<fiveed.app.state.Msg>
                 th.raised
             }
             let fg = if step == 0u64 { ui.tokens.PackedColor.hex(pal.on_accent) } else { pen }
-            v.row_keyed("toast", width: .Fill, height: .fixed(1), background: bg, padding: .x(1)) { v =>
+            // A toast floats over the frame (bottom-right, just above the
+            // message line) so the layout under it never moves; a row in the
+            // root view would collapse the frame.
+            let tw = ui.tokens.str_width_with(t.text, v.width_method)
+            let vw = v.width().to_u64()
+            let vh = v.height().to_u64()
+            let ox = if vw > tw + 4u64 { vw - tw - 4u64 } else { 0u64 }
+            let oy = if vh > 3u64 { vh - 3u64 } else { 0u64 }
+            v.overlay("toast", tui.Overlay {
+                background: bg,
+                border: .None,
+                padding: .x(1),
+                width: .Hug,
+                height: .fixed(1),
+                anchor: .Absolute,
+                offset_x: ox.to_i16(),
+                offset_y: oy.to_i16(),
+                backdrop: false,
+                trap_focus: false,
+            }) { v =>
                 v.text_untrusted(t.text, foreground: fg, background: bg, bold: true)
             }
         }
@@ -146,14 +165,29 @@ pub fn draw(mut s: fiveed.app.state.State, mut v: tui.View<fiveed.app.state.Msg>
         match s.prompt.kind {
             .Confirm => {
                 let question = s.prompt.title.clone()
-                tui.kit.confirm_dialog<fiveed.app.state.Msg>(
+                // OK is declared before Cancel so it takes the focus trap's
+                // first slot: the runtime hands Enter/Space to the focused
+                // button before the minibox key handler sees them, and with
+                // Cancel first Return cancelled the dialog. Escape still goes
+                // to `prompt_key` and cancels.
+                tui.kit.modal(
                     mut v,
                     "prompt",
                     "Confirm",
-                    question,
-                    fiveed.app.state.Msg.PromptSubmit,
-                    fiveed.app.state.Msg.PromptCancel,
-                )
+                    width: .fixed(44),
+                    height: .Hug,
+                    border: .Rounded,
+                    padding: .xy(1, 0),
+                    trap_focus: true,
+                ) { v =>
+                    v.box(width: .Fill, height: .Hug, min_height: 0, clip: true) { v =>
+                        v.text(question, width: .Fill, wrap: true)
+                    }
+                    v.row(width: .Fill, min_height: 1, gap: 2, justify: .End) { v =>
+                        v.button("ok", "OK", fiveed.app.state.Msg.PromptSubmit, width: .fixed(4), emphasis: .Primary)
+                        v.button("cancel", "Cancel", fiveed.app.state.Msg.PromptCancel, width: .fixed(8))
+                    }
+                }
             }
             _ => {
                 let title = s.prompt.title.clone()
