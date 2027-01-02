@@ -108,12 +108,12 @@ priv fn pkg_superproject(repo: git.Repo) -> Option<Option<str>> needs { std.sys.
         .None => return Option.Some(Option.None),
     }
     let parent_gd: str = gd[0u64..hit].clone()
-    let base: str = match last_slash(parent_gd.clone()) {
+    let base: str = match std.bytes.rfind_byte(parent_gd, 47u8) {
         .Some(i) => parent_gd[i + 1u64..parent_gd.len()].clone(),
         .None => parent_gd.clone(),
     }
     let super_raw: str = if base == ".git" {
-        match last_slash(parent_gd.clone()) {
+        match std.bytes.rfind_byte(parent_gd, 47u8) {
             .Some(i) => parent_gd[0u64..i].clone(),
             .None => return Option.None,
         }
@@ -148,17 +148,6 @@ priv fn pkg_superproject(repo: git.Repo) -> Option<Option<str>> needs { std.sys.
         .Some(p) => Option.Some(Option.Some(p)),
         .None => Option.None,
     }
-}
-
-priv fn last_slash(path: str) -> Option<u64> {
-    let i: u64 = path.len()
-    while i > 0u64 {
-        if path.byte(i - 1u64) == 47u8 {
-            return Option.Some(i - 1u64)
-        }
-        i = i - 1u64
-    }
-    Option.None
 }
 
 /// `pkg/git` path for `detect_with_super`: operation markers in the Git

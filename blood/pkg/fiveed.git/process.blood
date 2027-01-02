@@ -956,7 +956,7 @@ priv fn filter_overrides(
         match sub_names {
             .Ok(list) => {
                 for name in list {
-                    if !contains_str(names.view_of(), name) {
+                    if !std.slice.any(names.view_of(), { it => it == name }) {
                         names.push(name.clone())
                     }
                 }
@@ -1024,10 +1024,10 @@ priv fn initialized_submodules(
         if dirs.len() >= 64u64 {
             break
         }
-        let end: u64 = find_nul(data, pos)
+        let end: u64 = std.bytes.find_byte(data, pos, data.len(), 0u8)
         let record: [u8] = data[pos..end]
         pos = if end < data.len() { end + 1u64 } else { data.len() }
-        match find_byte(record, 10u8) {
+        match std.bytes.find_byte_opt(record, 10u8) {
             .Some(nl) => {
                 let rel_bytes: [u8] = record[nl + 1u64..record.len()]
                 let rel: str = std.text.from_utf8_lossy(rel_bytes)
@@ -1102,13 +1102,13 @@ priv fn filter_names(output: std.bytes.Bytes) -> Vec<str> {
     let data: [u8] = output.view_of()
     let pos: u64 = 0u64
     while pos < data.len() {
-        let scope_end: u64 = find_nul(data, pos)
+        let scope_end: u64 = std.bytes.find_byte(data, pos, data.len(), 0u8)
         if scope_end >= data.len() {
             break
         }
         let scope_bytes: [u8] = data[pos..scope_end]
         pos = scope_end + 1u64
-        let key_end: u64 = find_nul(data, pos)
+        let key_end: u64 = std.bytes.find_byte(data, pos, data.len(), 0u8)
         if key_end >= data.len() {
             break
         }
@@ -1119,11 +1119,11 @@ priv fn filter_names(output: std.bytes.Bytes) -> Vec<str> {
             let key: str = std.text.from_utf8_lossy(key_bytes)
             if key.starts_with("filter.") {
                 let rest: str = key[7u64..key.len()].clone()
-                match last_dot(rest) {
+                match std.bytes.rfind_byte(rest, 46u8) {
                     .Some(dot) => {
                         if dot > 0u64 {
                             let name: str = rest[0u64..dot].clone()
-                            if !contains_str(names.view_of(), name) {
+                            if !std.slice.any(names.view_of(), { it => it == name }) {
                                 names.push(name)
                             }
                         }
@@ -1165,7 +1165,7 @@ priv fn overlay_env(extra: [(str, str)]) -> Vec<str> needs { std.sys.Env } {
     }
     for (k, v) in extra {
         let entry: str = "${k}=${v}"
-        match find_entry(entries.view_of(), k) {
+        match std.slice.find_index(entries.view_of(), { e => e.starts_with(k) && e.len() > k.len() && e.byte(k.len()) == 61u8 }) {
             .Some(i) => {
                 let fallback: str = entry.clone()
                 let _: str = std.Vec.replace(mut entries, i, entry) ?? fallback
@@ -1174,60 +1174,4 @@ priv fn overlay_env(extra: [(str, str)]) -> Vec<str> needs { std.sys.Env } {
         }
     }
     entries
-}
-
-priv fn find_entry(entries: [str], key: str) -> Option<u64> {
-    let i: u64 = 0u64
-    while i < entries.len() {
-        let entry = entries[i]
-        if entry.starts_with(key) && entry.len() > key.len() && entry.byte(key.len()) == 61u8 {
-            return Option.Some(i)
-        }
-        i = i + 1u64
-    }
-    Option.None
-}
-
-priv fn contains_str(items: [str], needle: str) -> bool {
-    let i: u64 = 0u64
-    while i < items.len() {
-        if items[i] == needle {
-            return true
-        }
-        i = i + 1u64
-    }
-    false
-}
-
-priv fn find_nul(data: [u8], from: u64) -> u64 {
-    let i: u64 = from
-    while i < data.len() {
-        if data[i] == 0u8 {
-            return i
-        }
-        i = i + 1u64
-    }
-    data.len()
-}
-
-priv fn find_byte(data: [u8], needle: u8) -> Option<u64> {
-    let i: u64 = 0u64
-    while i < data.len() {
-        if data[i] == needle {
-            return Option.Some(i)
-        }
-        i = i + 1u64
-    }
-    Option.None
-}
-
-priv fn last_dot(s: str) -> Option<u64> {
-    let i: u64 = s.len()
-    while i > 0u64 {
-        i = i - 1u64
-        if s.byte(i) == 46u8 {
-            return Option.Some(i)
-        }
-    }
-    Option.None
 }
