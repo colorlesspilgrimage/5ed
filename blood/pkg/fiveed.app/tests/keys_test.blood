@@ -311,8 +311,6 @@ test "keys: map_for follows focus and treat_as_code" {
         assert fiveed.app.keys.map_for(state) == "keys_file"
         state.focus = fiveed.app.state.Focus.Git
         assert fiveed.app.keys.map_for(state) == "keys_git"
-        state.focus = fiveed.app.state.Focus.Agent
-        assert fiveed.app.keys.map_for(state) == "keys_agent"
         state.focus = fiveed.app.state.Focus.Lister
         assert fiveed.app.keys.map_for(state) == "keys_global"
         state.focus = fiveed.app.state.Focus.Prompt
@@ -356,6 +354,10 @@ test "keys: keys_space resolves through route with modifiers" {
             fiveed.app.keys.route(state, "W", 0u8),
             fiveed.config.commands.Command.ChangeActivePanel,
         )
+        assert is_cmd(
+            fiveed.app.keys.route(state, "T", 0u8),
+            fiveed.config.commands.Command.AgentMessage,
+        )
         // keys_space has no fallback map: an unbound modifier chord misses.
         assert fiveed.app.keys.route(state, "F", fiveed.config.bindings.CONTROL) is .None
         // A non-editor focus never uses keys_space.
@@ -380,7 +382,7 @@ test "keys: shipped bindings resolve documented commands" {
         assert loaded.1.len() == 0u64
 
         // Every chord the shipped maps expose resolves back to its command.
-        let maps = ["keys_global", "keys_file", "keys_code", "keys_agent", "keys_git", "keys_space"]
+        let maps = ["keys_global", "keys_file", "keys_code", "keys_git", "keys_space"]
         let total: u64 = 0u64
         for map in maps {
             for entry in fiveed.config.commands.COMMANDS {
@@ -428,17 +430,6 @@ test "keys: shipped bindings resolve documented commands" {
         assert is_cmd(fiveed.app.keys.route(git_state, "F4", alt), fiveed.config.commands.Command.Exit5ed)
         assert is_cmd(fiveed.app.keys.route(git_state, "X", alt), fiveed.config.commands.Command.CommandLister)
 
-        // Agent pane: keys_agent.
-        let agent_state = fiveed.app.state.State.new(config.clone())
-        agent_state.focus = fiveed.app.state.Focus.Agent
-        assert is_cmd(fiveed.app.keys.route(agent_state, "C", ctrl | shift), fiveed.config.commands.Command.AgentCopyScreen)
-        assert is_cmd(fiveed.app.keys.route(agent_state, "F", ctrl | shift), fiveed.config.commands.Command.AgentFollowToggle)
-        assert is_cmd(fiveed.app.keys.route(agent_state, "W", ctrl | shift), fiveed.config.commands.Command.AgentClose)
-        assert is_cmd(fiveed.app.keys.route(agent_state, "PageUp", shift), fiveed.config.commands.Command.AgentScrollPageUp)
-        assert is_cmd(fiveed.app.keys.route(agent_state, "PageDown", shift), fiveed.config.commands.Command.AgentScrollPageDown)
-        assert is_cmd(fiveed.app.keys.route(agent_state, "Comma", ctrl), fiveed.config.commands.Command.ChangeActivePanel)
-        assert is_cmd(fiveed.app.keys.route(agent_state, "F4", alt), fiveed.config.commands.Command.Exit5ed)
-
         // Code buffer: keys_code with keys_file -> keys_global fallback.
         let code_state = fiveed.app.state.State.new(config.clone())
         code_state.panels[0].doc = fiveed.core.file.Document.open(
@@ -461,7 +452,7 @@ test "keys: shipped bindings resolve documented commands" {
 
 test "keys: every COMMANDS entry has an apply arm" {
     let n = fiveed.config.commands.COMMANDS.len()
-    assert n == 225u64
+    assert n == 222u64
     for entry in fiveed.config.commands.COMMANDS {
         let state = keys_empty_state()?
         let _act = fiveed.app.keys.apply(mut state, entry.id)

@@ -32,7 +32,7 @@ Works in every view, also in a lister or the build panel.
 | `Alt+Shift+M` | `goto_first_jump` | If a buffer containing jump locations has been locked in, goes to the first jump in the buffer. |
 | `Alt+Z` | `execute_any_cli` | Queries for an output buffer name and system command, runs the system command as a CLI and prints the output to the specified buffer. |
 | `Alt+Shift+Z` | `execute_previous_cli` | If the command execute_any_cli has already been used, this will execute a CLI reusing the most recent buffer name and command. |
-| `Alt+A` | `agent_open` | Opens an interactive list of the agents in config.5ed and starts the one you choose in a panel on the right. An agent that is already running is shown again, not started twice. |
+| `Alt+A` | `agent_open` | Opens an interactive list of the agents in config.5ed. The one you choose becomes the active agent, starts in the background and asks for a message to send it. |
 | `Alt+G` | `git_open` | Opens the git panel for the repository that holds the file you are editing (or the project directory), in a panel on the right: boxes for the status, files, branches, commits and stashes, and the diff or log of the selected line. j and k move, Tab and 1 to 5 change box, Enter opens a file, R reads the repository again, ? lists the keys and q closes it. Used in the panel, it closes it. |
 | `Alt+X` | `command_lister` | Opens an interactive list of all registered commands. |
 | `Alt+Shift+X` | `project_command_lister` | Open a lister of all commands in the currently loaded project. |
@@ -175,7 +175,7 @@ Works in command mode after pressing `Space`: the next key runs the command in t
 | `R` | `query_replace` | Queries the user for two strings, and incrementally replaces every occurrence of the first string with the second string. |
 | `L` | `goto_line` | Queries the user for a number, and jumps the cursor to the corresponding line. |
 | `P` | `project_command_lister` | Open a lister of all commands in the currently loaded project. |
-| `T` | `agent_open` | Opens an interactive list of the agents in config.5ed and starts the one you choose in a panel on the right. An agent that is already running is shown again, not started twice. |
+| `T` | `agent_message` | Opens the Message agent prompt. The text you type is written to the active agent's input, followed by Return; when no agent is running the first configured agent is started first. Output appears in the read-only *agent* buffer. |
 | `V` | `open_panel_vsplit` | Create a new panel by vertically splitting the active panel. |
 | `H` | `open_panel_hsplit` | Create a new panel by horizontally splitting the active panel. |
 | `W` | `change_active_panel` | Change the currently active panel, moving to the panel with the next highest view_id. |

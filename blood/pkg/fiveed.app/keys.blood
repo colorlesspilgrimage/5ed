@@ -306,11 +306,10 @@ priv fn key_from_code(code: u32) -> Option<str> {
 
 /// The binding map active for the current focus and buffer.
 ///
-/// `keys_agent` in an agent pane, `keys_git` in the git panel, `keys_code` in
+/// `keys_git` in the git panel, `keys_code` in
 /// a code buffer, otherwise `keys_file` (which chains to `keys_global`).
 pub fn map_for(s: fiveed.app.state.State) -> str {
     match s.focus {
-        .Agent => "keys_agent".clone(),
         .Git => "keys_git".clone(),
         .Lister => "keys_global".clone(),
         .Prompt => "keys_global".clone(),
@@ -432,27 +431,16 @@ priv fn active_ix(s: fiveed.app.state.State) -> u64 {
     fiveed.app.state.State.active_index(s)
 }
 
-/// Leave an overlay panel (agent, git, build) back to the editor; false when
+/// Leave an overlay panel (git, build) back to the editor; false when
 /// the focus is already an editor or a modal surface.
 priv fn leave_overlay(mut s: fiveed.app.state.State) -> bool {
     match s.focus {
-        .Agent | .Git | .Build => {
+        .Git | .Build => {
             s.focus = fiveed.app.state.Focus.Editor
             s.overlay = Option.None
             true
         }
         _ => false,
-    }
-}
-
-/// Whether the agent panel is open on an existing pane.
-priv fn agent_active_valid(s: fiveed.app.state.State) -> bool {
-    if !s.agents.open {
-        return false
-    }
-    match s.agents.active {
-        .Some(ix) => ix < s.agents.panes.len(),
-        .None => false,
     }
 }
 
@@ -612,6 +600,9 @@ priv fn duplicate_line(mut s: fiveed.app.state.State) -> bool {
 }
 
 priv fn insert_text(mut s: fiveed.app.state.State, move text: Vec<u8>) -> bool {
+    if active_read_only(s) {
+        return false
+    }
     let i = active_ix(s)
     let at = s.panels[i].view.cursor
     let added = text.len()
@@ -1102,6 +1093,24 @@ priv fn open_buffer_lister(mut s: fiveed.app.state.State) -> tui.Action {
                 target: pane.id,
             }),
             .None => (),
+        }
+    }
+    // The hidden `*agent*` output buffer is listed too (picking it shows it in
+    // the active panel).
+    let oid = s.agents.output_id
+    if oid != 0u64 {
+        let shown = false
+        for i in 0..n {
+            if s.panels[i].id == oid {
+                shown = true
+            }
+        }
+        if !shown {
+            items.push(fiveed.app.listers.ListerItem {
+                label: "*agent*".clone(),
+                detail: "buffer",
+                target: oid,
+            })
         }
     }
     open_lister(mut s, fiveed.app.listers.ListerKind.Buffers, move items)
@@ -2191,17 +2200,8 @@ priv fn open_agent_at(mut s: fiveed.app.state.State, index: u64) -> tui.Action {
     match s.agents.configured.get_view(index) {
         .Some(agent) => {
             let name = agent.name.clone()
-            match fiveed.app.agent_panel.AgentPanelState.open_pane(mut s.agents, name) {
-                .Some(_) => {
-                    s.overlay = Option.Some(fiveed.app.state.Panel.Agent)
-                    s.focus = fiveed.app.state.Focus.Agent
-                    tui.Action.Redraw
-                }
-                .None => {
-                    fiveed.app.state.State.note(mut s, "No free agent pane (limit 8)")
-                    tui.Action.Redraw
-                }
-            }
+            let _ = fiveed.app.agent_panel.AgentPanelState.select(mut s.agents, name)
+            open_prompt(mut s, fiveed.app.prompt.PromptKind.AgentMessage, "Message agent")
         }
         .None => {
             fiveed.app.state.State.note(mut s, "No agent configured")
@@ -2211,61 +2211,20 @@ priv fn open_agent_at(mut s: fiveed.app.state.State, index: u64) -> tui.Action {
 }
 
 priv fn close_agent_panel(mut s: fiveed.app.state.State) -> tui.Action {
-    // Control+Shift+W closes the pane itself: removing it from `panes` makes
-    // the next `Session.sync` stop its terminal and report the exit.
-    if s.agents.open {
-        match s.agents.active {
-            .Some(ix) => {
-                if ix < s.agents.panes.len() {
-                    fiveed.app.agent_panel.close_pane(mut s, ix)
-                }
-            }
-            .None => (),
-        }
-    }
+    let had: bool = s.agents.active is .Some(_)
+    // Clearing the active agent makes the next `Session.sync` stop its terminal.
     fiveed.app.agent_panel.AgentPanelState.close(mut s.agents)
-    match s.overlay {
-        .Some(p) => match p {
-            .Agent => s.overlay = Option.None,
-            _ => (),
-        },
-        .None => (),
-    }
-    if s.focus is .Agent {
-        s.focus = fiveed.app.state.Focus.Editor
+    if had {
+        fiveed.app.state.State.note(mut s, "Agent closed")
     }
     tui.Action.Redraw
 }
 
 priv fn agent_follow_toggle(mut s: fiveed.app.state.State) -> tui.Action {
-    // Follow is global (docs/agents.md): read config once, flip it, sync panes.
+    // Follow is global (docs/agents.md): read config once, flip it.
     fiveed.app.agent_panel.ensure_config(mut s)
     fiveed.app.agent_panel.toggle_follow(mut s)
     tui.Action.Redraw
-}
-
-priv fn agent_scroll(mut s: fiveed.app.state.State, down: bool) -> tui.Action {
-    match s.agents.active {
-        .Some(ix) => {
-            if ix < s.agents.panes.len() {
-                let total = s.agents.panes[ix].lines.len()
-                let cur = s.agents.panes[ix].scroll
-                let rows = s.agents.panes[ix].rows
-                let page: u64 = if rows > 1u16 { rows.to_u64() - 1u64 } else { 1u64 }
-                let next = if down {
-                    let want = cur + page
-                    if want > total { total } else { want }
-                } else {
-                    if cur <= page { 0u64 } else { cur - page }
-                }
-                s.agents.panes[ix].scroll = next
-                tui.Action.Redraw
-            } else {
-                tui.Action.None
-            }
-        }
-        .None => tui.Action.None,
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -2611,6 +2570,7 @@ pub fn apply(mut s: fiveed.app.state.State, cmd: fiveed.config.commands.Command)
         .ProjectCommandLister => open_project_lister(mut s),
         .InteractiveSwitchBuffer | .InteractiveKillBuffer => open_buffer_lister(mut s),
         .AgentOpen => open_agent_lister(mut s),
+        .AgentMessage => open_prompt(mut s, fiveed.app.prompt.PromptKind.AgentMessage, "Message agent"),
         .ViewJumpListWithLister => {
             if fiveed.app.jumps.jump_lister(mut s) { tui.Action.Redraw } else { tui.Action.None }
         }
@@ -2654,24 +2614,6 @@ pub fn apply(mut s: fiveed.app.state.State, cmd: fiveed.config.commands.Command)
         .AgentOpen4 => open_agent_at(mut s, 3u64),
         .AgentClose => close_agent_panel(mut s),
         .AgentFollowToggle => agent_follow_toggle(mut s),
-        .AgentScrollPageUp => agent_scroll(mut s, false),
-        .AgentScrollPageDown => agent_scroll(mut s, true),
-        .AgentCopyScreen => {
-            if agent_active_valid(s) {
-                s.agent_input.push(fiveed.app.state.AgentInput.Copy)
-                tui.Action.Redraw
-            } else {
-                tui.Action.None
-            }
-        }
-        .AgentPaste => {
-            if s.clipboard.len() > 0u64 && agent_active_valid(s) {
-                s.agent_input.push(fiveed.app.state.AgentInput.Paste(s.clipboard.clone()))
-                tui.Action.Redraw
-            } else {
-                tui.Action.None
-            }
-        }
 
         // --- keyboard macros (`*keyboard*`, docs/using.md) --------------------
         .KeyboardMacroStartRecording => {
@@ -3290,8 +3232,6 @@ pub fn on_key(mut s: fiveed.app.state.State, ev: terminal.Event) -> tui.Action {
 
 /// Like `on_key`, also reporting whether the key resolved to a command.
 ///
-/// The agent pane routes `keys_agent` first: a chord bound there belongs to
-/// 5ed even when its command is a no-op (it must not reach the program).
 /// The character a key press types: a printable scalar with no Control, Alt,
 /// Super or Hyper/Meta modifier (Shift and CapsLock are already folded into
 /// `code` by the decoder). Same predicate as `TextInputState.handle_key`.
@@ -3371,13 +3311,14 @@ priv fn plain_space(ev: terminal.Event) -> bool {
     }
 }
 
-/// No editor pane is read-only in the Blood shell yet (`*messages*` and the
-/// build output live in the build panel, whose `handle_key` owns Return), so
-/// Command-mode Enter always enters Insert mode here; a read-only pane would
-/// keep its `if_read_only_goto_position` binding instead.
+/// The `*agent*` output buffer is read-only: Command-mode Enter keeps its
+/// `if_read_only_goto_position` binding and typed text does not edit it.
 priv fn active_read_only(s: fiveed.app.state.State) -> bool {
-    let _ = s
-    false
+    let i = active_ix(s)
+    if i >= s.panels.len() {
+        return false
+    }
+    s.panels[i].read_only
 }
 
 pub fn on_key_matched(mut s: fiveed.app.state.State, ev: terminal.Event) -> (bool, tui.Action) {

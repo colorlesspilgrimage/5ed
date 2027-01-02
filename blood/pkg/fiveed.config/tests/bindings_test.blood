@@ -392,10 +392,9 @@ test "shipped bindings golden check" {
             keys.resolve("keys_file", "S", CONTROL | SHIFT),
             fiveed.config.commands.Command.SaveAllDirtyBuffers,
         )
-        assert keys.resolve("keys_agent", "S", CONTROL) is .None
         assert is_cmd(
-            keys.resolve("keys_agent", "W", CONTROL | SHIFT),
-            fiveed.config.commands.Command.AgentClose,
+            keys.resolve("keys_space", "T", 0u8),
+            fiveed.config.commands.Command.AgentMessage,
         )
         assert is_cmd(
             keys.resolve("keys_git", "X", ALT),

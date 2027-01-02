@@ -22,6 +22,8 @@ pub enum PromptKind {
     GitReword,
     /// `execute_any_cli`: output buffer name then shell command.
     ExecuteCli,
+    /// `agent_message`: one line sent to the active agent's stdin.
+    AgentMessage,
     /// `multi_paste_interactive_quick`: "How many slots to paste".
     MultiPasteCount,
 }
@@ -194,7 +196,13 @@ pub fn draw(mut s: fiveed.app.state.State, mut v: tui.View<fiveed.app.state.Msg>
                 let two = needs_second(s.prompt.kind)
                 let height: tui.Sizing = if two { tui.Sizing.fixed(7u16) } else { tui.Sizing.fixed(5u16) }
                 tui.kit.modal(mut v, "prompt", title, width: .fixed(60), height: height, border: .Rounded, padding: .x(1)) { v =>
-                    let first_placeholder: str = if s.prompt.kind is .ExecuteCli { "buffer name".clone() } else { "".clone() }
+                    let first_placeholder: str = if s.prompt.kind is .ExecuteCli {
+                        "buffer name".clone()
+                    } else if s.prompt.kind is .AgentMessage {
+                        "message".clone()
+                    } else {
+                        "".clone()
+                    }
                     tui.text_input(mut v, "prompt-input", mut s.prompt.input, first_placeholder, tui.TextInputOptions {})
                     if two {
                         let placeholder: str = if s.prompt.kind is .Replace {

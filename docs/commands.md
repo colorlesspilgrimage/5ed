@@ -5,21 +5,18 @@ The test `check-docs` fails when it is out of date.
 
 Every command can be run by name from the command lister (`Alt+X`). The third column shows its keys in the shipped `bindings.5ed`.
 
-225 commands.
+222 commands.
 
 | Command | Default keys | What it does |
 | --- | --- | --- |
-| `agent_close` | `Control+Shift+W` | Closes the agent pane that is active: ends its program and closes its panel and buffer. |
-| `agent_copy_screen` | `Control+Shift+C` | In an agent pane, copies the text you selected with the mouse to the clipboard. With no selection it copies the text on the screen: the lines you see, which is the history if you scrolled back. |
-| `agent_follow_toggle` | `Control+Shift+F` | Turns follow mode on or off. With follow on, the editor panel shows the file an agent changed last, at the change, until you press a key or click in an editor panel. |
-| `agent_open` | `Alt+A`, `Alt+A`, `Alt+A`, `T` | Opens an interactive list of the agents in config.5ed and starts the one you choose in a panel on the right. An agent that is already running is shown again, not started twice. |
-| `agent_open_1` |  | Opens the first agent of config.5ed in a panel, as agent_open does, without the list. |
-| `agent_open_2` |  | Opens the second agent of config.5ed in a panel, as agent_open does, without the list. |
-| `agent_open_3` |  | Opens the third agent of config.5ed in a panel, as agent_open does, without the list. |
-| `agent_open_4` |  | Opens the fourth agent of config.5ed in a panel, as agent_open does, without the list. |
-| `agent_paste` | `Control+Shift+V`, `Shift+Insert` | In an agent pane, pastes the clipboard to the program. The program gets it as a paste if it asked for that. |
-| `agent_scroll_page_down` | `Shift+PageDown` | In an agent pane, scrolls the output one screen toward the newest line. |
-| `agent_scroll_page_up` | `Shift+PageUp` | In an agent pane, scrolls the output one screen back into its history. |
+| `agent_close` |  | Stops the active agent: ends its program and clears its status from the status bar. |
+| `agent_follow_toggle` |  | Turns follow mode on or off. With follow on, the editor panel shows the file the agent changed last, at the change, until you press a key or click in an editor panel. |
+| `agent_message` | `T` | Opens the Message agent prompt. The text you type is written to the active agent's input, followed by Return; when no agent is running the first configured agent is started first. Output appears in the read-only *agent* buffer. |
+| `agent_open` | `Alt+A`, `Alt+A` | Opens an interactive list of the agents in config.5ed. The one you choose becomes the active agent, starts in the background and asks for a message to send it. |
+| `agent_open_1` |  | Selects the first agent of config.5ed in the background, as agent_open does, without the list, and asks for a message to send it. |
+| `agent_open_2` |  | Selects the second agent of config.5ed in the background, as agent_open does, without the list, and asks for a message to send it. |
+| `agent_open_3` |  | Selects the third agent of config.5ed in the background, as agent_open does, without the list, and asks for a message to send it. |
+| `agent_open_4` |  | Selects the fourth agent of config.5ed in the background, as agent_open does, without the list, and asks for a message to send it. |
 | `allow_mouse` |  | Shows the mouse and causes all mouse input to be processed normally. |
 | `auto_indent_line_at_cursor` | `Shift+Tab` | Auto-indents the line on which the cursor sits. |
 | `auto_indent_range` | `Control+Tab` | Auto-indents the range between the cursor and the mark. |
@@ -30,8 +27,8 @@ Every command can be run by name from the command lister (`Alt+X`). The third co
 | `build_in_build_panel` | `Alt+M` | Looks for a build.sh or makefile in the current and parent directories.  Runs the first that it finds and prints the output to *compilation*.  Puts the *compilation* buffer in a panel at the footer of the current view. |
 | `build_search` |  | Looks for a build.sh or makefile in the current and parent directories.  Runs the first that it finds and prints the output to *compilation*. |
 | `center_view` | `Control+E` | Centers the view vertically on the line on which the cursor sits. |
-| `change_active_panel` | `Control+Comma`, `Control+Comma`, `Control+Comma`, `W` | Change the currently active panel, moving to the panel with the next highest view_id. |
-| `change_active_panel_backwards` | `Control+Shift+Comma`, `Control+Shift+Comma`, `Control+Shift+Comma` | Change the currently active panel, moving to the panel with the next lowest view_id. |
+| `change_active_panel` | `Control+Comma`, `Control+Comma`, `W` | Change the currently active panel, moving to the panel with the next highest view_id. |
+| `change_active_panel_backwards` | `Control+Shift+Comma`, `Control+Shift+Comma` | Change the currently active panel, moving to the panel with the next lowest view_id. |
 | `change_to_build_panel` | `Alt+Period` | If the special build panel is open, makes the build panel the active panel. |
 | `clean_all_lines` |  | Removes trailing whitespace from all lines and removes all blank lines in the current buffer. |
 | `clean_trailing_whitespace` |  | Removes trailing whitespace from all lines in the current buffer. |
@@ -39,7 +36,7 @@ Every command can be run by name from the command lister (`Alt+X`). The third co
 | `close_all_code` |  | Closes any buffer with a filename ending with an extension configured to be recognized as a code file type. |
 | `close_build_panel` | `Alt+Comma` | If the special build panel is open, closes it. |
 | `close_panel` |  | Closes the currently active panel if it is not the only panel open. |
-| `command_lister` | `Alt+X`, `Alt+X`, `Alt+X`, `X` | Opens an interactive list of all registered commands. |
+| `command_lister` | `Alt+X`, `Alt+X`, `X` | Opens an interactive list of all registered commands. |
 | `comment_line` |  | Insert '//' at the beginning of the line after leading whitespace. |
 | `comment_line_toggle` | `Control+Semicolon` | Turns uncommented lines into commented lines and vice versa for comments starting with '//'. |
 | `copy` | `Control+C` | Copy the text in the range from the cursor to the mark onto the clipboard. |
@@ -48,7 +45,7 @@ Every command can be run by name from the command lister (`Alt+X`). The third co
 | `default_file_externally_modified` |  | Responds to a file that changed on disk: reloads its buffer when the buffer has no unsaved changes and reload_changed_files is true, and otherwise prints a message. |
 | `default_startup` |  | Runs when 5ed starts: loads the themes, opens the files named on the command line in two panels, and loads the project of the hot directory when automatically_load_project is true. |
 | `default_try_exit` |  | Runs when the window is closed: asks first when a buffer has unsaved changes, then exits. |
-| `default_view_input_handler` |  | Runs for each view. Reads the keys, the mouse and the typed text and runs the command bound to them. In an agent pane it sends them to the program. |
+| `default_view_input_handler` |  | Runs for each view. Reads the keys, the mouse and the typed text and runs the command bound to them. |
 | `delete_alpha_numeric_boundary` | `Control+Delete` | Delete characters between the cursor position and the first alphanumeric boundary to the right. |
 | `delete_char` | `Delete` | Deletes the character to the right of the cursor. |
 | `delete_current_scope` | `Alt+Minus` | Deletes the braces surrounding the currently selected scope.  Leaves the contents within the scope. |
@@ -58,8 +55,8 @@ Every command can be run by name from the command lister (`Alt+X`). The third co
 | `duplicate_line` | `Control+L` | Create a copy of the line on which the cursor sits. |
 | `execute_any_cli` | `Alt+Z`, `E` | Queries for an output buffer name and system command, runs the system command as a CLI and prints the output to the specified buffer. |
 | `execute_previous_cli` | `Alt+Shift+Z` | If the command execute_any_cli has already been used, this will execute a CLI reusing the most recent buffer name and command. |
-| `exit_5ed` | `Alt+F4`, `Alt+F4`, `Alt+F4` | Attempts to close 5ed. |
-| `git_open` | `Alt+G`, `Alt+G`, `Alt+G`, `G` | Opens the git panel for the repository that holds the file you are editing (or the project directory), in a panel on the right: boxes for the status, files, branches, commits and stashes, and the diff or log of the selected line. j and k move, Tab and 1 to 5 change box, Enter opens a file, R reads the repository again, ? lists the keys and q closes it. Used in the panel, it closes it. |
+| `exit_5ed` | `Alt+F4`, `Alt+F4` | Attempts to close 5ed. |
+| `git_open` | `Alt+G`, `Alt+G`, `G` | Opens the git panel for the repository that holds the file you are editing (or the project directory), in a panel on the right: boxes for the status, files, branches, commits and stashes, and the diff or log of the selected line. j and k move, Tab and 1 to 5 change box, Enter opens a file, R reads the repository again, ? lists the keys and q closes it. Used in the panel, it closes it. |
 | `go_to_user_directory` |  | Makes the 5ed config directory the hot directory. Creates the directory when it is missing. |
 | `goto_beginning_of_file` | `Control+PageUp` | Sets the cursor to the beginning of the file. |
 | `goto_end_of_file` | `Control+PageDown` | Sets the cursor to the end of the file. |
@@ -135,7 +132,7 @@ Every command can be run by name from the command lister (`Alt+X`). The third co
 | `open_all_code` |  | Opens all code files in the hot directory. A file is code when its extension is listed in treat_as_code in config.5ed. |
 | `open_all_code_recursive` |  | Works as open_all_code but also runs in all subdirectories. |
 | `open_file_in_quotes` | `Alt+1` | Reads a filename from surrounding '"' characters and attempts to open the corresponding file. |
-| `open_in_other` | `Alt+O`, `Alt+O`, `Alt+O` | Interactively opens a file in the other panel. |
+| `open_in_other` | `Alt+O`, `Alt+O` | Interactively opens a file in the other panel. |
 | `open_long_braces` | `Control+LeftBracket` | At the cursor, insert a '{' and '}' separated by a blank line. |
 | `open_long_braces_break` | `Control+Shift+RightBracket` | At the cursor, insert a '{' and '}break;' separated by a blank line. |
 | `open_long_braces_semicolon` | `Control+Shift+LeftBracket` | At the cursor, insert a '{' and '};' separated by a blank line. |
@@ -165,14 +162,14 @@ Every command can be run by name from the command lister (`Alt+X`). The third co
 | `project_command_F7` |  | Runs the command that fkey_command names for F7, in the project file or in config.5ed. An fkey_command_override for your user_name wins. |
 | `project_command_F8` |  | Runs the command that fkey_command names for F8, in the project file or in config.5ed. An fkey_command_override for your user_name wins. |
 | `project_command_F9` |  | Runs the command that fkey_command names for F9, in the project file or in config.5ed. An fkey_command_override for your user_name wins. |
-| `project_command_lister` | `Alt+Shift+X`, `Alt+Shift+X`, `Alt+Shift+X`, `P` | Open a lister of all commands in the currently loaded project. |
+| `project_command_lister` | `Alt+Shift+X`, `Alt+Shift+X`, `P` | Open a lister of all commands in the currently loaded project. |
 | `project_fkey_command` | `F1`, `F2`, `F3`, `F4`, `F5`, `F6`, `F7`, `F8`, `F9`, `F10`, `F11`, `F12`, `F13`, `F14`, `F15`, `F16` | Run an 'fkey command' configured in a project.5ed file.  Determines the index of the 'fkey command' by which function key or numeric key was pressed to trigger the command. |
 | `project_go_to_root_directory` | `Control+H` | Changes 5ed's hot directory to the root directory of the currently loaded project. With no loaded project nothing happens. |
 | `project_reprint` |  | Prints the current project to the file it was loaded from; prints in the most recent project file version |
 | `query_replace` | `Control+Q`, `R` | Queries the user for two strings, and incrementally replaces every occurrence of the first string with the second string. |
 | `query_replace_identifier` | `Control+Shift+Q` | Queries the user for a string, and incrementally replace every occurrence of the word or token found at the cursor with the specified string. |
 | `query_replace_selection` | `Alt+Q` | Queries the user for a string, and incrementally replace every occurrence of the string found in the selected range with the specified string. |
-| `quick_swap_buffer` | `Alt+BackwardSlash`, `Alt+BackwardSlash`, `Alt+BackwardSlash` | Change to the most recently used buffer in this view - or to the top of the buffer stack if the most recent doesn't exist anymore |
+| `quick_swap_buffer` | `Alt+BackwardSlash`, `Alt+BackwardSlash` | Change to the most recently used buffer in this view - or to the top of the buffer stack if the most recent doesn't exist anymore |
 | `redo` | `Control+Y` | Advances forwards through the undo history of the current buffer. |
 | `redo_all_buffers` |  | Advances forward through the undo history in the buffer containing the most recent regular edit. |
 | `rename_file_query` |  | Queries the user for a new name and renames the file of the current buffer, altering the buffer's name too. |
