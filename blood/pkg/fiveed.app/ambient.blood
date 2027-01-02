@@ -31,6 +31,14 @@ pub fn parse(name: str) -> Effect {
     Effect.Dither
 }
 
+/// The configured ambience (`ambient_effect`, default `dither`).
+pub fn configured(s: fiveed.app.state.State) -> Effect {
+    match s.config.string("ambient_effect") {
+        .Some(v) => parse(v.to_owned()),
+        .None => Effect.Dither,
+    }
+}
+
 pub fn name_of(e: Effect) -> str {
     match e {
         .Dither => "dither",

@@ -112,7 +112,7 @@ pub fn draw(mut s: fiveed.app.state.State, mut v: tui.View<fiveed.app.state.Msg>
     match s.toast {
         .Some(t) => {
             let th = v.theme()
-            let pal = fiveed.app.theme.palette(fiveed.app.theme.parse(s.theme.theme_name))
+            let pal = fiveed.app.theme.palette(fiveed.app.theme.configured(s))
             let now_ns: u64 = s.agents.clock_ns
             let age: u64 = if now_ns > s.toast_ns { now_ns - s.toast_ns } else { 0u64 }
             // Pop: two bright frames before it settles on the raised bar.

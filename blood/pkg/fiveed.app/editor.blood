@@ -477,9 +477,9 @@ priv fn draw_pane_body(
     let insert = active && s.edit_mode is fiveed.app.state.EditMode.Insert
     // Ambience: one pixel per cell, painted as the cell background so the
     // code stays on top. Insert mode warms the tint to amber.
-    let pal = fiveed.app.theme.palette(fiveed.app.theme.parse(s.theme.theme_name))
+    let pal = fiveed.app.theme.palette(fiveed.app.theme.configured(s))
     let amb = fiveed.app.ambient.field(
-        fiveed.app.ambient.parse(s.theme.ambient_effect),
+        fiveed.app.ambient.configured(s),
         s.edit_mode is fiveed.app.state.EditMode.Insert,
         s.agents.clock_ns,
         content_w,

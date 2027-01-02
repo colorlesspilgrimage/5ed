@@ -211,7 +211,7 @@ priv fn key_hint_item(
 /// focus name and file are left out, rather than truncating.
 priv fn draw_status(s: fiveed.app.state.State, mut v: tui.View<fiveed.app.state.Msg>) {
     let th = v.theme()
-    let pal = fiveed.app.theme.palette(fiveed.app.theme.parse(s.theme.theme_name))
+    let pal = fiveed.app.theme.palette(fiveed.app.theme.configured(s))
     let cols: u64 = v.width().to_u64()
     let now_ns: u64 = s.agents.clock_ns
     let tk: u64 = fiveed.app.pixels.tick(now_ns)
