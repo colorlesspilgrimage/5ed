@@ -36,9 +36,7 @@ pub struct Build {
 pub fn Build.discover(
     dir: str,
     save: bool,
-) -> Build needs {
-    std.sys.Fs, std.mem.Arena, fiveed.project.project.TrustSys
-} fails { fiveed.project.project.ProjectError } {
+) -> Build needs { fiveed.project.project.ProjectSys } fails { fiveed.project.project.ProjectError } {
     let files: [str; 2] = ["build.sh", "Makefile"]
     for file in files {
         let found: Option<str> = fiveed.project.project.discover(dir, file)?

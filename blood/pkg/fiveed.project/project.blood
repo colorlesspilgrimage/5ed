@@ -31,6 +31,9 @@ pub shareable extern service TrustSys {
     fn stat(path: std.ffi.CStr, mut st: std.sys.CStat) -> i32 fails { std.os.Errno } = "stat";
 }
 
+/// Capabilities the project file reader and its trust checks need.
+pub layer ProjectSys = { std.sys.Fs, std.mem.Arena, TrustSys }
+
 /// Coarse error class matching Rust `io::ErrorKind` checks in the ported tests.
 @derive(Copy, Eq, Show)
 pub enum ProjectErrorKind {
@@ -391,7 +394,7 @@ priv fn read_source(path: str) -> str needs { std.sys.Fs } fails { ProjectError 
 pub fn Project.load(
     from: str,
     settings: fiveed.config.parse.Config,
-) -> Project needs { std.sys.Fs, std.mem.Arena, TrustSys } fails { ProjectError } {
+) -> Project needs { ProjectSys } fails { ProjectError } {
     let found: Option<str> = discover(from, "project.5ed")?
     let path: str = match found {
         .Some(p) => p,
@@ -521,7 +524,7 @@ pub fn Project.path(p: Project) -> str {
 /// edits are never overwritten. Reference: `Project::reprint`.
 pub fn Project.reprint(
     p: Project,
-) -> str needs { std.sys.Fs, std.mem.Arena, TrustSys } fails { ProjectError } {
+) -> str needs { ProjectSys } fails { ProjectError } {
     let path: str = Project.path(p)
     match untrusted_reason(path) {
         .Some(reason) => fail ProjectError.PermissionDenied {
@@ -551,7 +554,7 @@ pub fn Project.rewritten(mut p: Project, text: str) {
 pub fn Project.command(
     p: Project,
     name: str,
-) -> fiveed.project.jobs.Build needs { std.sys.Fs, std.mem.Arena, TrustSys } fails { ProjectError } {
+) -> fiveed.project.jobs.Build needs { ProjectSys } fails { ProjectError } {
     if !p.approved {
         fail ProjectError.PermissionDenied { message: "Project commands need approval" }
     }
@@ -653,7 +656,7 @@ priv fn acl_allows_write(
 
 /// Why a project file or build script must not be used, matching the reference
 /// editor's wording. Every check failure fails closed (returns `Some`).
-pub fn untrusted_reason(path: str) -> Option<str> needs { std.sys.Fs, std.mem.Arena, TrustSys } {
+pub fn untrusted_reason(path: str) -> Option<str> needs { ProjectSys } {
     let cpath: std.ffi.CStr = try {
         std.ffi.CStr.from_str(path)?
     } catch {
@@ -735,7 +738,7 @@ pub fn untrusted_reason(path: str) -> Option<str> needs { std.sys.Fs, std.mem.Ar
 }
 
 /// Refuse `path` when it is untrusted, with the Rust message shape.
-pub fn trusted(path: str) -> () needs { std.sys.Fs, std.mem.Arena, TrustSys } fails { ProjectError } {
+pub fn trusted(path: str) -> () needs { ProjectSys } fails { ProjectError } {
     match untrusted_reason(path) {
         .None => (),
         .Some(reason) => fail ProjectError.PermissionDenied {
@@ -749,7 +752,7 @@ pub fn trusted(path: str) -> () needs { std.sys.Fs, std.mem.Arena, TrustSys } fa
 pub fn discover(
     from: str,
     name: str,
-) -> Option<str> needs { std.sys.Fs, std.mem.Arena, TrustSys } fails { ProjectError } {
+) -> Option<str> needs { ProjectSys } fails { ProjectError } {
     let resolved: Result<str, std.sys.IoError> = try std.path.resolve(from)
     let dir: str = match resolved {
         .Ok(value) => value,
