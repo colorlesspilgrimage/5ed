@@ -753,14 +753,23 @@ pub fn apply_reply(
             true
         }
         .GitWrite { message, error } => {
+            s.git.stage_open = false
+            s.git.menu_open = false
             if error.len() == 0u64 {
                 fiveed.app.git_panel.record(mut s, message.clone())
                 fiveed.app.state.State.note(mut s, message)
                 s.git.stopped = false
+                s.git.running = Option.None
             } else {
                 fiveed.app.git_panel.record(mut s, "git failed: ${error}")
                 fiveed.app.state.State.note(mut s, "git failed: ${error}")
                 s.git.stopped = true
+                let running = s.git.running.clone()
+                s.git.running = Option.None
+                match running {
+                    .Some(action) => fiveed.app.git_panel.failed(mut s, action, error.clone()),
+                    .None => (),
+                }
             }
             let _ = finish_slot(mut s, slot)
             // Read the repository again so the boxes show the result (or the

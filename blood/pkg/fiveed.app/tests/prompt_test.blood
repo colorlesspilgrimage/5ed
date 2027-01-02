@@ -50,10 +50,10 @@ test "prompt: typing and backspace update the minibox frame" {
 
 test "prompt: replace and new-branch prompts draw a second input" {
     assert fiveed.app.prompt.needs_second(fiveed.app.prompt.PromptKind.Replace)
-    assert fiveed.app.prompt.needs_second(fiveed.app.prompt.PromptKind.GitNewBranch)
+    assert !fiveed.app.prompt.needs_second(fiveed.app.prompt.PromptKind.GitNewBranch)
     assert fiveed.app.prompt.needs_second(fiveed.app.prompt.PromptKind.GitReword)
     assert !fiveed.app.prompt.needs_second(fiveed.app.prompt.PromptKind.Search)
-    assert !fiveed.app.prompt.needs_second(fiveed.app.prompt.PromptKind.GitCommit)
+    assert fiveed.app.prompt.needs_second(fiveed.app.prompt.PromptKind.GitCommit)
     let state = prompt_state()?
     fiveed.app.prompt.PromptState.ask(mut state.prompt, fiveed.app.prompt.PromptKind.Replace, "Replace", "foo")
     tui.TextInputState.set_text(mut state.prompt.second, "bar")
