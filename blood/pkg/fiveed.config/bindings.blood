@@ -89,9 +89,8 @@ priv fn resolve_at(
 ) -> Option<fiveed.config.parse.Value> {
     let current = lookup_at(index, key, at)
     for _ in 0..fiveed.config.parse.MAX_REF_HOPS {
-        let value = match current {
-            .Some(v) => v,
-            .None => return Option.None,
+        let .Some(value) = current else {
+            return Option.None
         }
         match value {
             .Reference(name, idx) => {
@@ -138,9 +137,8 @@ pub fn Bindings.load(cfg: fiveed.config.parse.Config) -> (Bindings, Vec<str>) {
     let names = binding_map_names(cfg)
     let index = index_config(cfg)
     for name in names {
-        let value = match config_value(index, name.clone()) {
-            .Some(v) => v,
-            .None => continue,
+        let .Some(value) = config_value(index, name.clone()) else {
+            continue
         }
         let list = match value {
             .List(entries) => entries,
@@ -177,12 +175,9 @@ pub fn Bindings.load(cfg: fiveed.config.parse.Config) -> (Bindings, Vec<str>) {
                 errors.push("${name}: missing key")
                 continue
             }
-            let key = match fields[1].1.string() {
-                .Some(k) => k,
-                .None => {
-                    errors.push("${name}: missing key")
-                    continue
-                }
+            let .Some(key) = fields[1].1.string() else {
+                errors.push("${name}: missing key")
+                continue
             }
             let mods: u8 = 0
             let bad_mod = false
@@ -208,10 +203,7 @@ pub fn Bindings.load(cfg: fiveed.config.parse.Config) -> (Bindings, Vec<str>) {
                 errors.push("${name}: invalid modifier")
                 continue
             }
-            let chords = match key_map.lookup_str(key) {
-                .Some(v) => v,
-                .None => Vec.new(),
-            }
+            let chords = key_map.lookup_str(key) ?? Vec.new()
             let replaced = false
             for j in 0..chords.len() {
                 if chords[j].0 == mods {
@@ -244,9 +236,8 @@ priv fn Bindings.build_index(mut b: Bindings) {
         let keys: Map<fiveed.config.commands.Command, (str, u8)> = Map.new()
         let chords: Map<fiveed.config.commands.Command, Vec<(str, u8)>> = Map.new()
         for name in chain(map) {
-            let order = match b.order.lookup_str(name) {
-                .Some(v) => v,
-                .None => continue,
+            let .Some(order) = b.order.lookup_str(name) else {
+                continue
             }
             for (id, chord) in order {
                 if b.resolve(map, chord.0, chord.1) is .Some(resolved) && resolved == id {
@@ -257,19 +248,15 @@ priv fn Bindings.build_index(mut b: Bindings) {
             }
         }
         for name in chain(map) {
-            let chord_map = match b.maps.lookup_str(name) {
-                .Some(v) => v,
-                .None => continue,
+            let .Some(chord_map) = b.maps.lookup_str(name) else {
+                continue
             }
             let found: Map<fiveed.config.commands.Command, Vec<(str, u8)>> = Map.new()
             for (key, entries) in chord_map.entries() {
                 for entry in entries {
                     let mods = entry.0
                     let id = entry.1
-                    let list = match found.lookup(id) {
-                        .Some(v) => v,
-                        .None => Vec.new(),
-                    }
+                    let list = found.lookup(id) ?? Vec.new()
                     list.push((key.clone(), mods))
                     found.insert(id, list)
                 }
@@ -278,10 +265,7 @@ priv fn Bindings.build_index(mut b: Bindings) {
             for (id, list) in move found_entries {
                 let sorted = list
                 sorted.sort_by_key { chord => (std.u8.popcount(chord.1), chord.1, chord.0.clone()) }
-                let entry = match chords.lookup(id) {
-                    .Some(v) => v,
-                    .None => Vec.new(),
-                }
+                let entry = chords.lookup(id) ?? Vec.new()
                 for chord in sorted {
                     let key = chord.0.clone()
                     let mods = chord.1
@@ -314,21 +298,18 @@ pub fn Bindings.resolve(
     key: str,
     mods: u8,
 ) -> Option<fiveed.config.commands.Command> {
-    match lookup_chord(b, map, key, mods) {
-        .Some(cmd) => Option.Some(cmd),
-        .None => {
-            // A letter key name is already the uppercase letter, so a
-            // Kitty-protocol terminal that reports Shift as a modifier bit on
-            // a shifted letter (`{ "open_panel_vsplit", "V" }` carries no
-            // Shift) still resolves: retry the chord without Shift.
-            let letter = key.len() == 1u64 && key.byte(0u64) >= 65u8 && key.byte(0u64) <= 90u8
-            if letter && (mods & fiveed.config.bindings.SHIFT) != 0u8 {
-                lookup_chord(b, map, key, mods - fiveed.config.bindings.SHIFT)
-            } else {
-                Option.None
-            }
-        },
+    let .Some(cmd) = lookup_chord(b, map, key, mods) else {
+        // A letter key name is already the uppercase letter, so a
+        // Kitty-protocol terminal that reports Shift as a modifier bit on
+        // a shifted letter (`{ "open_panel_vsplit", "V" }` carries no
+        // Shift) still resolves: retry the chord without Shift.
+        let letter = key.len() == 1u64 && key.byte(0u64) >= 65u8 && key.byte(0u64) <= 90u8
+        if letter && (mods & fiveed.config.bindings.SHIFT) != 0u8 {
+            return lookup_chord(b, map, key, mods - fiveed.config.bindings.SHIFT)
+        }
+        return Option.None
     }
+    Option.Some(cmd)
 }
 
 /// The chord bound to exactly `key` + `mods` in `map` or a fallback map.
@@ -339,13 +320,11 @@ priv fn lookup_chord(
     mods: u8,
 ) -> Option<fiveed.config.commands.Command> {
     for name in chain(map) {
-        let chord_map = match b.maps.lookup_str(name) {
-            .Some(v) => v,
-            .None => continue,
+        let .Some(chord_map) = b.maps.lookup_str(name) else {
+            continue
         }
-        let entries = match chord_map.lookup_str(key) {
-            .Some(v) => v,
-            .None => continue,
+        let .Some(entries) = chord_map.lookup_str(key) else {
+            continue
         }
         for entry in entries {
             if entry.0 == mods {
@@ -362,13 +341,10 @@ pub fn Bindings.key_for(
     map: str,
     command: fiveed.config.commands.Command,
 ) -> Option<(str, u8)> {
-    match b.key_index.lookup_str(map) {
-        .Some(commands) => match commands.lookup(command) {
-            .Some(chord) => Option.Some(chord),
-            .None => Option.None,
-        },
-        .None => Option.None,
+    if b.key_index.lookup_str(map) is .Some(commands) {
+        return commands.lookup(command)
     }
+    Option.None
 }
 
 /// Every loaded map name, in config order.
@@ -386,10 +362,7 @@ pub fn Bindings.map_entries(
     b: Bindings,
     map: str,
 ) -> Vec<(fiveed.config.commands.Command, (str, u8))> {
-    match b.order.lookup_str(map) {
-        .Some(v) => v,
-        .None => Vec.new(),
-    }
+    b.order.lookup_str(map) ?? Vec.new()
 }
 
 /// The chords that run `cmd` from `map`, the map's own before its fallbacks.
@@ -398,11 +371,8 @@ pub fn Bindings.chords(
     map: str,
     cmd: fiveed.config.commands.Command,
 ) -> Vec<(str, u8)> {
-    match b.chord_index.lookup_str(map) {
-        .Some(commands) => match commands.lookup(cmd) {
-            .Some(chords) => chords,
-            .None => Vec.new(),
-        },
-        .None => Vec.new(),
+    if b.chord_index.lookup_str(map) is .Some(commands) {
+        return commands.lookup(cmd) ?? Vec.new()
     }
+    Vec.new()
 }
