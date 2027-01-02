@@ -307,11 +307,13 @@ pub struct ThemeConfig {
     pub virtual_whitespace_regular_indent: u32,
     pub enable_code_wrapping: bool,
     pub show_whitespace: bool,
+    /// `ambient_effect` (`dither` default, `stars`, `lattice`, `off`).
+    pub ambient_effect: str,
 }
 
 /// Read the theme/font keys from `config` with the `docs/config.md` defaults.
 pub fn ThemeConfig.from_config(config: fiveed.config.parse.Config) -> ThemeConfig {
-    let theme_name = text_or(config, "default_theme_name", "command-deck")
+    let theme_name = text_or(config, "default_theme_name", "ink")
     let font_name = text_or(config, "default_font_name", "adwaita-mono.ttf")
     let ui_font_name = text_or(config, "ui_font_name", "Inter-SemiBold.ttf")
     let font_aa_mode = text_or(config, "default_font_aa_mode", "8bit")
@@ -347,6 +349,7 @@ pub fn ThemeConfig.from_config(config: fiveed.config.parse.Config) -> ThemeConfi
         virtual_whitespace_regular_indent: number_or(config, "virtual_whitespace_regular_indent", 4u32),
         enable_code_wrapping: config.flag("enable_code_wrapping", true),
         show_whitespace: config.flag("show_whitespace", false),
+        ambient_effect: text_or(config, "ambient_effect", "dither"),
     }
 }
 
@@ -409,6 +412,14 @@ pub struct State {
     pub edit_mode: EditMode,
     /// True while the Command-mode space leader waits for its second key.
     pub space_pending: bool,
+    /// Clock stamps for the stepped motion: when the mode changed, when the
+    /// space leader opened, when the last save landed, when the lister opened
+    /// and when the toast appeared (0 = never).
+    pub mode_ns: u64,
+    pub leader_ns: u64,
+    pub saved_ns: u64,
+    pub lister_ns: u64,
+    pub toast_ns: u64,
     /// Editor panes, left then right. Always at least one.
     pub panels: Vec<fiveed.app.editor.EditorPane>,
     /// Index of the active editor pane.
@@ -514,6 +525,11 @@ pub fn State.new(config: fiveed.config.parse.Config) -> State {
         edit_style: EditStyle.Fiveed,
         edit_mode: EditMode.Command,
         space_pending: false,
+        mode_ns: 0u64,
+        leader_ns: 0u64,
+        saved_ns: 0u64,
+        lister_ns: 0u64,
+        toast_ns: 0u64,
         panels,
         active: 0u64,
         focus: Focus.Editor,
@@ -615,6 +631,16 @@ pub fn State.active_index(s: State) -> u64 {
 /// Record a line in the message line (`*messages*`), sanitized for display.
 pub fn State.note(mut s: State, text: str) {
     s.message = safe_text(text)
+}
+
+/// Show a transient toast for `ms` milliseconds from the shell clock.
+pub fn State.toast(mut s: State, kind: tui.kit.ToastKind, text: str, ms: u64) {
+    s.toast = Option.Some(fiveed.app.prompt.Toast {
+        kind,
+        text: safe_text(text),
+        until_ns: s.agents.clock_ns + ms * 1_000_000u64,
+    })
+    s.toast_ns = s.agents.clock_ns
 }
 
 /// Hand out the next id.

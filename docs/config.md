@@ -61,7 +61,8 @@ The state of a few settings can also be toggled while 5ed runs with the commands
 
 | Key | Shipped value | Meaning |
 | --- | --- | --- |
-| `default_theme_name` | `"command-deck"` | The theme to start with. It is the file name of a theme in a `themes/` folder, without `.5ed`. `"navy"` and `"theme-navy"` both find `themes/theme-navy.5ed`. When no theme has that name, 5ed keeps its built-in colors. |
+| `default_theme_name` | `"ink"` | The built-in palette: `"ink"` (near-black ground, bone accent, amber in insert mode), `"slate"` (lighter blue-grey ground) or `"paper"` (light ground for bright rooms). An unknown name uses `"ink"`. |
+| `ambient_effect` | `"dither"` | The ambience behind the text, painted into cell backgrounds and kept below the text: `"dither"` (ordered-dither fog rising from the bottom edge), `"stars"` (sparse twinkling field), `"lattice"` (faint grid) or `"off"`. The ambience steps at about 12 frames a second and warms to amber in insert mode. An unknown name uses `"dither"`. |
 | `default_font_name` | `"MartianMono-Condensed.ttf"` | The font file. 5ed looks for it as a path, then in the `fonts/` folder of the places in [Getting started](getting-started.md#where-files-live). Without a config file, 5ed uses `adwaita-mono.ttf`. |
 | `default_font_size` | `13` | Size in points. |
 | `default_font_hinting` | `false` | Use font hinting. |

@@ -949,6 +949,7 @@ pub fn apply_reply(
         .Search { items } => {
             let count = items.len()
             s.listers.set_items(fiveed.app.listers.ListerKind.Locations, move items)
+            s.lister_ns = s.agents.clock_ns
             s.focus = fiveed.app.state.Focus.Lister
             fiveed.app.state.State.note(mut s, "${count} matches")
             let _ = finish_slot(mut s, slot)

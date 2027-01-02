@@ -1,0 +1,160 @@
+//! The Ink look: palettes and the `tui.Theme` the shell draws with.
+//!
+//! `default_theme_name` picks a palette — `ink` (the default), `slate` or
+//! `paper`; anything else falls back to `ink`. Insert mode swaps the accent
+//! for the amber `accent2` so the mode change reads in the cursor, the status
+//! pill and the ambient tint.
+namespace fiveed.app.theme
+
+@derive(std.Eq, std.Hash, std.Show, Copy)
+pub enum Name {
+    Ink,
+    Slate,
+    Paper,
+}
+
+/// The palette named by `name`; unknown names are Ink.
+pub fn parse(name: str) -> Name {
+    if name == "slate" {
+        return Name.Slate
+    }
+    if name == "paper" {
+        return Name.Paper
+    }
+    Name.Ink
+}
+
+/// One palette, as 24-bit RGB. `bg` is the root ground, `panel` the pane
+/// body, `panel2` the status bar; `accent` is the command-mode accent and
+/// `accent2` the insert-mode one.
+@derive(std.Eq, std.Hash, std.Show, Copy)
+pub struct Palette {
+    pub bg: u32 = 0x0d0e10u32,
+    pub panel: u32 = 0x131519u32,
+    pub panel2: u32 = 0x171a1fu32,
+    pub border: u32 = 0x22262cu32,
+    pub border2: u32 = 0x2e333bu32,
+    pub text: u32 = 0xe8e6e0u32,
+    pub dim: u32 = 0x8a8f97u32,
+    pub accent: u32 = 0xdfe4eau32,
+    pub accent2: u32 = 0xf2b35fu32,
+    pub hot: u32 = 0xf28c6bu32,
+    pub ok: u32 = 0x8fcaa8u32,
+    pub warn: u32 = 0xe6c07bu32,
+    pub err: u32 = 0xe8827cu32,
+    pub kw: u32 = 0xc9b8e8u32,
+    pub fnc: u32 = 0x9fc4d8u32,
+    pub str_: u32 = 0xb5c9a0u32,
+    pub num: u32 = 0xd9ab8au32,
+    pub com: u32 = 0x6e747du32,
+    pub ty: u32 = 0xcbb7d6u32,
+    pub on_accent: u32 = 0x0b0d10u32,
+    pub light: bool = false,
+}
+
+/// The palette for `n`.
+pub fn palette(n: Name) -> Palette {
+    match n {
+        .Slate => Palette {
+            bg: 0x0b0f14u32,
+            panel: 0x11161du32,
+            panel2: 0x151c24u32,
+            border: 0x1e2731u32,
+            border2: 0x2a3542u32,
+            text: 0xe4e9efu32,
+            dim: 0x86929fu32,
+            accent: 0xd7e2eeu32,
+            accent2: 0x7fc7e8u32,
+            hot: 0xf0896bu32,
+            ok: 0x8fc9a8u32,
+            warn: 0xe3c07bu32,
+            err: 0xe87f7cu32,
+            kw: 0xb9c6eau32,
+            fnc: 0x9cc6d8u32,
+            str_: 0xa9c7b4u32,
+            num: 0xd6b08fu32,
+            com: 0x66727fu32,
+            ty: 0xc0b9ddu32,
+            on_accent: 0x08101au32,
+            light: false,
+        },
+        .Paper => Palette {
+            bg: 0xf4f1eau32,
+            panel: 0xefebe2u32,
+            panel2: 0xe8e3d8u32,
+            border: 0xd3cdc0u32,
+            border2: 0xbcb5a6u32,
+            text: 0x2b2a27u32,
+            dim: 0x54575cu32,
+            accent: 0x3c3a36u32,
+            accent2: 0xb4602fu32,
+            hot: 0xc0563au32,
+            ok: 0x3f7d5au32,
+            warn: 0x8a6a1fu32,
+            err: 0xb4403au32,
+            kw: 0x6b4fa0u32,
+            fnc: 0x2f6d86u32,
+            str_: 0x4a7a3cu32,
+            num: 0x9a5a2eu32,
+            com: 0x69655eu32,
+            ty: 0x7a4a86u32,
+            on_accent: 0xf7f4eeu32,
+            light: true,
+        },
+        .Ink => Palette {},
+    }
+}
+
+/// The accent a mode draws with: bone in command mode, amber in insert.
+pub fn accent_for(p: Palette, insert: bool) -> u32 {
+    if insert {
+        p.accent2
+    } else {
+        p.accent
+    }
+}
+
+/// Build the `tui.Theme` for `n` at `depth`. `insert` swaps the accent to
+/// the amber insert accent.
+pub fn tui_theme(n: Name, insert: bool, depth: std.sys.ColorDepth) -> tui.Theme {
+    let p = palette(n)
+    let accent = accent_for(p, insert)
+    let accent_col = ui.tokens.PackedColor.hex(accent)
+    let panel_col = ui.tokens.PackedColor.hex(p.panel)
+    let selected = panel_col.tint(accent_col, 38u8)
+    let text_col = ui.tokens.PackedColor.hex(p.text)
+    let mode: ui.tokens.Theme = if p.light { ui.tokens.Theme.Light } else { ui.tokens.Theme.Dark }
+    tui.Theme {
+        sunken: ui.tokens.PackedColor.hex(p.bg),
+        base: ui.tokens.PackedColor.hex(p.bg),
+        raised: panel_col,
+        overlay: ui.tokens.PackedColor.hex(p.panel2),
+        selected,
+        text: tui.InkPen { foreground: text_col, attributes: 0u16 },
+        title: tui.InkPen { foreground: text_col, attributes: ui.tokens.ATTR_BOLD },
+        quiet: tui.InkPen { foreground: ui.tokens.PackedColor.hex(p.dim), attributes: 0u16 },
+        faint: tui.InkPen { foreground: ui.tokens.PackedColor.hex(p.com), attributes: 0u16 },
+        accent: tui.InkPen { foreground: accent_col, attributes: 0u16 },
+        link: tui.InkPen { foreground: ui.tokens.PackedColor.hex(p.fnc), attributes: 0u16 },
+        ok: tui.InkPen { foreground: ui.tokens.PackedColor.hex(p.ok), attributes: 0u16 },
+        warn: tui.InkPen { foreground: ui.tokens.PackedColor.hex(p.warn), attributes: 0u16 },
+        danger: tui.InkPen { foreground: ui.tokens.PackedColor.hex(p.err), attributes: 0u16 },
+        border: ui.tokens.PackedColor.hex(p.border),
+        border_focus: ui.tokens.PackedColor.hex(p.border2),
+        depth,
+        mode,
+    }
+}
+
+/// The theme for the shell's current state: the configured palette, with the
+/// insert accent when the editor is in insert mode.
+pub fn active(s: fiveed.app.state.State, depth: std.sys.ColorDepth) -> tui.Theme {
+    let n = parse(s.theme.theme_name)
+    let insert = s.edit_mode is fiveed.app.state.EditMode.Insert
+    tui_theme(n, insert, depth)
+}
+
+/// The palette for the shell's current state.
+pub fn active_palette(s: fiveed.app.state.State) -> Palette {
+    palette(parse(s.theme.theme_name))
+}

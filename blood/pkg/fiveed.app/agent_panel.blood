@@ -372,12 +372,43 @@ priv fn draw_row(mut v: tui.View<fiveed.app.state.Msg>, p: AgentPane, row: u16, 
 }
 
 /// Draw one pane's rows and footer into the panel body.
-priv fn draw_pane(mut v: tui.View<fiveed.app.state.Msg>, p: AgentPane) {
+priv fn draw_pane(s: fiveed.app.state.State, mut v: tui.View<fiveed.app.state.Msg>, p: AgentPane) {
+    let th = v.theme()
+    let now_ns: u64 = s.agents.clock_ns
+    let working: bool = fiveed.app.agent_panel.pane_working(p, now_ns)
+    // The footer rows take the last rows of the pane; drop that many log
+    // rows so the footer stays visible when the screen is full.
+    let foot_rows: u64 = if working { 2u64 } else { 1u64 }
     let n = p.lines.len()
-    for i in 0..n {
+    // The terminal screen fills the pane, so the footer overlays its last
+    // rows; tiny panes (a handful of rows) keep every line and add the
+    // footer below them instead.
+    let shown: u64 = if n >= 4u64 { n - foot_rows } else { n }
+    for i in 0..shown {
         draw_row(mut v, p, i.to_u16(), p.lines[i])
     }
-    v.text_untrusted(status_line(p), tui.TextOptions { dim: true })
+    if working {
+        // Working: a 5x4 pixel orbit (two rows of half blocks) with the
+        // shimmering `working` label on the top row and the pane status on
+        // the bottom row.
+        let tk = fiveed.app.pixels.tick(now_ns)
+        v.row(tui.Box { width: .Fill, height: .fixed(1) }) { mut v =>
+            v.rich { mut v =>
+                fiveed.app.pixels.draw_orbit_big_row(mut v, th, tk, th.raised, 0u64)
+                v.span("  ", tui.Style { foreground: th.quiet.foreground })
+                fiveed.app.pixels.draw_shimmer(mut v, th, "working", tk)
+            }
+        }
+        v.row(tui.Box { width: .Fill, height: .fixed(1) }) { mut v =>
+            v.rich { mut v =>
+                fiveed.app.pixels.draw_orbit_big_row(mut v, th, tk, th.raised, 1u64)
+                v.span("  ", tui.Style { foreground: th.quiet.foreground })
+                v.span(status_line(p), tui.Style { foreground: th.quiet.foreground })
+            }
+        }
+    } else {
+        v.text_untrusted(status_line(p), tui.TextOptions { dim: true })
+    }
 }
 
 /// Draw the agent panel: the pane's rendered terminal rows and the input line.
@@ -389,10 +420,11 @@ pub fn draw(s: fiveed.app.state.State, mut v: tui.View<fiveed.app.state.Msg>) {
         },
         .None => "Agent".clone(),
     }
-    tui.kit.panel(mut v, "agent-panel", title, tui.Box { width: .Fill, height: .Fill }) { v =>
+    let th = v.theme()
+    tui.kit.panel(mut v, "agent-panel", title, tui.Box { width: .Fill, height: .Fill, background: th.raised }) { v =>
         match s.agents.active {
             .Some(ix) => match s.agents.panes.get_view(ix) {
-                .Some(p) => draw_pane(mut v, p),
+                .Some(p) => draw_pane(s, mut v, p),
                 .None => v.text_untrusted("No agent pane", tui.TextOptions { dim: true }),
             },
             .None => v.text_untrusted("No agent pane", tui.TextOptions { dim: true }),

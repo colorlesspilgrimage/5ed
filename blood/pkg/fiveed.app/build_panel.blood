@@ -162,9 +162,21 @@ pub fn status_text(s: BuildPanelState) -> str {
 /// Draw the build panel: status line plus the visible output rows.
 pub fn draw(s: fiveed.app.state.State, mut v: tui.View<fiveed.app.state.Msg>) {
     let title = fiveed.app.state.safe_text(s.build.target.clone())
-    tui.kit.panel(mut v, "build-panel", title, tui.Box { width: .Fill, height: .Fill }) { v =>
+    let panel_th = v.theme()
+    tui.kit.panel(mut v, "build-panel", title, tui.Box { width: .Fill, height: .Fill, background: panel_th.raised }) { v =>
         let view_h = v.height().to_u64()
-        v.text(fiveed.app.build_panel.status_text(s.build), .{ dim: true })
+        let running: bool = s.build.status is .Running
+        let th = v.theme()
+        if running {
+            let tk = fiveed.app.pixels.tick(s.agents.clock_ns)
+            v.rich { mut v =>
+                fiveed.app.pixels.draw_barber(mut v, th, tk, 10u64)
+                v.span(" ", tui.Style { foreground: th.quiet.foreground })
+                v.span(fiveed.app.build_panel.status_text(s.build), tui.Style { foreground: th.accent.foreground, bold: true })
+            }
+        } else {
+            v.text(fiveed.app.build_panel.status_text(s.build), .{ dim: true })
+        }
         let lines = s.build.output
         let n = lines.len()
         let rows_h = if view_h > 5u64 { view_h - 5u64 } else { 1u64 }

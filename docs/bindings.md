@@ -52,7 +52,7 @@ The editor has two keyboard modes. It starts in **command** mode:
 - `Escape` in insert mode returns to command mode. `Escape` is handled in code and is not in `bindings.5ed`.
 - In command mode, `Space` opens the **space leader**: the next key is looked up in `keys_space` instead of the normal map. `Escape`, an unbound key or a focus change cancels the pending leader without running anything. A hint overlay lists the shipped `keys_space` keys while it waits.
 
-The mode is per application, not per pane. Prompts, listers, the git panel, the build panel and agent panes keep their own key handling and are not affected by the mode; leaving a prompt or lister for the editor keeps the current mode. The status bar shows `[command]` or `[insert]` while the editor has focus, and insert mode draws a bar cursor instead of a block.
+The mode is per application, not per pane. Prompts, listers, the git panel, the build panel and agent panes keep their own key handling and are not affected by the mode; leaving a prompt or lister for the editor keeps the current mode. The status bar shows a `5ED` pill with the mode beside it: `insert` on an amber pill in insert mode, `command` in quiet text in command mode. Insert mode also draws a bar cursor instead of a block, and the background ambience warms to amber.
 
 A read-only buffer keeps `Return` on its `if_read_only_goto_position` binding instead of entering insert mode. (The Blood shell has no read-only editor pane yet; the build output lives in the build panel.)
 

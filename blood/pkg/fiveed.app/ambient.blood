@@ -1,0 +1,230 @@
+//! The pixel ambience behind the editor panes: an ordered-dither fog that
+//! rises from the bottom edge (`dither`, the default), a drifting star field
+//! (`stars`), a breathing grid (`lattice`) or nothing (`off`).
+//!
+//! Every cell of a pane body is one pixel. `Field.bg` returns the background
+//! colour for cell `(x, y)`; the renderer paints it under the text so the
+//! code stays on top. Time is quantised to 80 ms steps so the ambience moves
+//! at ~12.5 fps and identical frames encode to nothing. All of it is a pure
+//! function of `(effect, x, y, w, h, step, insert)`, so tests can pin it.
+namespace fiveed.app.ambient
+
+@derive(std.Eq, std.Hash, std.Show, Copy)
+pub enum Effect {
+    Dither,
+    Stars,
+    Lattice,
+    Off,
+}
+
+/// `ambient_effect` config value; unknown names are `dither`.
+pub fn parse(name: str) -> Effect {
+    if name == "stars" {
+        return Effect.Stars
+    }
+    if name == "lattice" {
+        return Effect.Lattice
+    }
+    if name == "off" {
+        return Effect.Off
+    }
+    Effect.Dither
+}
+
+pub fn name_of(e: Effect) -> str {
+    match e {
+        .Dither => "dither",
+        .Stars => "stars",
+        .Lattice => "lattice",
+        .Off => "off",
+    }
+}
+
+/// Ambience steps every 80 ms (~12.5 fps).
+pub const STEP_NS: u64 = 80_000_000u64
+
+pub fn step(now_ns: u64) -> u64 {
+    now_ns / STEP_NS
+}
+
+/// Seconds for a quantised step index.
+pub fn seconds(t: u64) -> f64 {
+    t.to_f64() * 0.08
+}
+
+const BAYER: [u64; 16] = [0u64, 8u64, 2u64, 10u64, 12u64, 4u64, 14u64, 6u64, 3u64, 11u64, 1u64, 9u64, 15u64, 7u64, 13u64, 5u64]
+
+priv fn bayer(x: u64, y: u64) -> u64 {
+    BAYER[(y & 3u64) * 4u64 + (x & 3u64)]
+}
+
+/// Deterministic 0..1 hash of a cell (no overflow: inputs are masked).
+pub fn hash2(x: u64, y: u64) -> f64 {
+    let a = (((x & 255u64) * 73u64 + (y & 255u64) * 151u64) + 17u64) & 0xffffu64
+    let b = (a * 2654435761u64) & 0xffff_ffffu64
+    let c = (b ^ (b >> 16u64)) & 0xffffu64
+    c.to_f64() / 65536.0
+}
+
+/// Alpha (0..=255) for a 0..1 coverage value.
+priv fn alpha_of(a: f64) -> u8 {
+    let q = a * 255.0
+    if q <= 0.0 {
+        return 0u8
+    }
+    if q >= 255.0 {
+        return 255u8
+    }
+    q.to_u8()
+}
+
+/// Ordered-dither fog: density ramps from zero at 40% height to the bottom
+/// edge, with two slow waves and a breath so the field never sits still.
+pub fn dither_alpha(x: u64, y: u64, w: u64, h: u64, t: u64) -> u8 {
+    if w == 0u64 || h == 0u64 {
+        return 0u8
+    }
+    let tf = seconds(t)
+    let yn = y.to_f64() / h.to_f64()
+    let breathe = 0.07 * std.f64.sin(tf * 0.9)
+    let ramp = (yn - 0.40 + breathe) / 0.60
+    if ramp <= 0.0 {
+        return 0u8
+    }
+    let wx = x.to_f64()
+    let wave = std.f64.sin(wx * 0.05 + tf * 0.9) * 0.03 + std.f64.sin(wx * 0.021 - tf * 0.6 + y.to_f64() * 0.04) * 0.05
+    let v = ramp * ramp * 1.05 + wave * ramp
+    if v <= 0.0 {
+        return 0u8
+    }
+    if v > 0.9 {
+        v = 0.9
+    }
+    let shimmer = std.f64.sin((wx * 0.7 + y.to_f64() * 1.1) * 0.03 + tf * 1.7)
+    let th = (bayer(x, y).to_f64() + 0.5 + shimmer * 2.2) / 16.0
+    if v > th {
+        return alpha_of(0.06 + v * 0.07)
+    }
+    0u8
+}
+
+/// A sparse star field: ~0.65% of cells twinkle on their own phase, plus a
+/// shooting pixel that crosses the pane on a diagonal every 2.4 s.
+pub fn stars_alpha(x: u64, y: u64, w: u64, h: u64, t: u64) -> u8 {
+    if w == 0u64 || h == 0u64 {
+        return 0u8
+    }
+    let tf = seconds(t)
+    let a = 0.0
+    if hash2(x, y) > 0.9935 {
+        let phase = hash2(x + 7u64, y + 13u64) * 6.283
+        let rate = 2.0 + hash2(x + 3u64, y + 5u64) * 3.2
+        let tw = std.f64.sin(tf * rate + phase)
+        if tw > 0.15 {
+            a = 0.16 + (tw - 0.15) * 0.6
+            if a > 0.85 {
+                a = 0.85
+            }
+        }
+    }
+    let cyc = tf % 2.4
+    let u = cyc / 0.5
+    if u < 1.0 {
+        let seg = std.f64.floor(tf / 2.4).to_u64()
+        let sx0 = (0.12 + hash2(seg, 22u64) * 0.45) * w.to_f64()
+        let sy0 = (0.10 + hash2(seg, 44u64) * 0.30) * h.to_f64()
+        let hx = std.f64.floor(sx0 + u * w.to_f64() * 0.42 + 0.5).to_u64()
+        let hy = std.f64.floor(sy0 + u * h.to_f64() * 0.30 + 0.5).to_u64()
+        let q = 0u64
+        while q < 5u64 {
+            if q <= hx && q <= hy && x == hx - q && y == hy - q {
+                let qa = 0.9 * (1.0 - q.to_f64() / 5.0) * (1.0 - u * 0.3)
+                if qa > a {
+                    a = qa
+                }
+            }
+            q += 1u64
+        }
+    }
+    alpha_of(a)
+}
+
+/// A faint grid on every 8th column and 6th row with a diagonal pulse, plus
+/// rare lone pixels between the lines.
+pub fn lattice_alpha(x: u64, y: u64, w: u64, h: u64, t: u64) -> u8 {
+    if w == 0u64 || h == 0u64 {
+        return 0u8
+    }
+    let tf = seconds(t)
+    let on_v = x % 8u64 == 0u64
+    let on_h = y % 6u64 == 0u64
+    let wave = std.f64.sin((x + y).to_f64() * 0.05 - tf * 1.5) * 0.5 + 0.5
+    let a = if on_v || on_h {
+        0.04 + wave * 0.09
+    } else if hash2(x, y) > 0.994 {
+        0.08 + wave * 0.07
+    } else {
+        0.0
+    }
+    alpha_of(a)
+}
+
+/// A per-frame ambience field for one pane body.
+@derive(std.Eq, std.Hash, std.Show, Copy)
+pub struct Field {
+    pub effect: Effect = Effect.Off,
+    pub insert: bool = false,
+    pub t: u64 = 0u64,
+    pub w: u64 = 0u64,
+    pub h: u64 = 0u64,
+    pub base: ui.tokens.PackedColor = ui.tokens.PackedColor.default(),
+    pub tint: ui.tokens.PackedColor = ui.tokens.PackedColor.default(),
+    /// Percent scale on the alpha; insert mode runs a little warmer.
+    pub gain: u8 = 100u8,
+}
+
+/// Build the field for a `w`×`h` pane body at `now_ns`. `accent` is the
+/// command-mode tint (bone) and `accent2` the insert-mode tint (amber).
+pub fn field(
+    effect: Effect,
+    insert: bool,
+    now_ns: u64,
+    w: u64,
+    h: u64,
+    base: ui.tokens.PackedColor,
+    accent: ui.tokens.PackedColor,
+    accent2: ui.tokens.PackedColor,
+) -> Field {
+    Field {
+        effect,
+        insert,
+        t: step(now_ns),
+        w,
+        h,
+        base,
+        tint: if insert { accent2 } else { accent },
+        gain: if insert { 135u8 } else { 100u8 },
+    }
+}
+
+pub fn Field.on(f: Field) -> bool {
+    !(f.effect is Effect.Off)
+}
+
+/// The background colour for cell `(x, y)`.
+pub fn Field.bg(f: Field, x: u64, y: u64) -> ui.tokens.PackedColor {
+    if f.effect is Effect.Off {
+        return f.base
+    }
+    let a: u8 = match f.effect {
+        .Dither => dither_alpha(x, y, f.w, f.h, f.t),
+        .Stars => stars_alpha(x, y, f.w, f.h, f.t),
+        .Lattice => lattice_alpha(x, y, f.w, f.h, f.t),
+        .Off => 0u8,
+    }
+    if a == 0u8 {
+        return f.base
+    }
+    let scaled = ((a.to_u32() * f.gain.to_u32()) / 100u32).to_u8()
+    f.base.tint(f.tint, scaled)
+}
