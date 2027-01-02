@@ -61,6 +61,12 @@ pub enum Msg {
     JobReady(u64),
     /// The disk check found a changed file for document `id`.
     DiskChanged(u64),
+    /// Queued by `apply` for `ProjectReprint`: `handle_msg` submits the
+    /// reprint job (it needs `std.sys.Fs`/`Arena`, which `apply` cannot hold).
+    ProjectReprint,
+    /// Queued by `apply` for `ExecutePreviousCli`: `handle_msg` re-submits the
+    /// last `execute_any_cli` shell command.
+    ExecutePreviousCli,
 }
 
 /// Background job kinds that run off the UI thread.
@@ -73,6 +79,222 @@ pub enum JobKind {
     Syntax,
     AgentRead,
     DiskCheck,
+    /// `execute_any_cli` / `execute_previous_cli` shell command.
+    Shell,
+    /// `project_reprint` job.
+    ProjectPrint,
+}
+
+/// One snippet row: a name, its expansion text and the cursor and mark
+/// offsets (byte positions into `text`) that expansion puts the view at.
+/// Reference: `SNIPPETS` in the deleted `crates/fiveed-ui/src/completion.rs`.
+@derive(Eq, Show)
+pub struct Snippet {
+    pub name: str,
+    pub text: str,
+    pub cursor: u64,
+    pub mark: u64,
+}
+
+/// The built-in snippets from the reference (`completion.rs::SNIPPETS`).
+/// `docs/config.md` defines no `snippets` key; a config that does carry a
+/// named `snippets = [ { text = "..."; cursor = N; mark = N; } ]` list replaces
+/// this table (see `snippets_for`).
+pub fn builtin_snippets() -> Vec<Snippet> {
+    let out = Vec.new<Snippet>()
+    out.push(snippet("if", "if (){\n\n}\n", 4u64, 7u64))
+    out.push(snippet("ifelse", "if (){\n\n}\nelse{\n\n}", 4u64, 7u64))
+    out.push(snippet("forn", "for (node = ;\nnode != 0;\nnode = node->next){\n\n}\n", 5u64, 38u64))
+    out.push(snippet("fori", "for (i = 0; i < ; i += 1){\n\n}\n", 5u64, 16u64))
+    out.push(snippet("forj", "for (j = 0; j < ; j += 1){\n\n}\n", 5u64, 16u64))
+    out.push(snippet("fork", "for (k = 0; k < ; k += 1){\n\n}\n", 5u64, 16u64))
+    out.push(snippet("for", "for (;;){\n\n}\n", 5u64, 10u64))
+    out.push(snippet("///", "////////////////////////////////", 32u64, 32u64))
+    out.push(snippet("#guard", "#if !defined(Z)\n#define Z\n#endif\n", 0u64, 26u64))
+    out.push(snippet("op+", "Z\noperator+(Z a, Z b){\n,\n}\n", 0u64, 23u64))
+    out.push(snippet("op-", "Z\noperator-(Z a, Z b){\n,\n}\n", 0u64, 23u64))
+    out.push(snippet("op*", "Z\noperator*(Z a, Z b){\n,\n}\n", 0u64, 23u64))
+    out.push(snippet("op/", "Z\noperator/(Z a, Z b){\n,\n}\n", 0u64, 23u64))
+    out.push(snippet("op+=", "Z&\noperator+=(Z &a, Z b){\n,\n}\n", 0u64, 26u64))
+    out.push(snippet("op-=", "Z&\noperator-=(Z &a, Z b){\n,\n}\n", 0u64, 26u64))
+    out.push(snippet("op*=", "Z&\noperator*=(Z &a, Z b){\n,\n}\n", 0u64, 26u64))
+    out.push(snippet("op/=", "Z&\noperator/=(Z &a, Z b){\n,\n}\n", 0u64, 26u64))
+    out.push(snippet("4command", "CUSTOM_COMMAND_SIG()\n{\n\n}\n", 19u64, 19u64))
+    out.push(snippet("4app", "Application_Links *app", 22u64, 22u64))
+    out
+}
+
+priv fn snippet(name: str, text: str, cursor: u64, mark: u64) -> Snippet {
+    Snippet {
+        name: name.clone(),
+        text: text.clone(),
+        cursor,
+        mark,
+    }
+}
+
+/// Snippets for a shell: the config's named `snippets` list when present and
+/// non-empty, otherwise the built-in table.
+pub fn snippets_for(config: fiveed.config.parse.Config) -> Vec<Snippet> {
+    let out = Vec.new<Snippet>()
+    match config.get("snippets") {
+        .Some(v) => match v {
+            .List(entries) => {
+                for (name_opt, value) in entries {
+                    let name: str = match name_opt {
+                        .Some(n) => n.clone(),
+                        .None => continue,
+                    }
+                    let entry: fiveed.config.parse.Value = value.clone()
+                    let text: str = match fiveed.config.parse.Value.field(entry, "text") {
+                        .Some(v) => match v.string() {
+                            .Some(s) => s.to_owned(),
+                            .None => continue,
+                        },
+                        .None => continue,
+                    }
+                    let len = text.len()
+                    let cursor: u64 = match fiveed.config.parse.Value.field(entry, "cursor") {
+                        .Some(v) => match v {
+                            .Int(n) => if n.to_u64() > len { len } else { n.to_u64() },
+                            _ => len,
+                        },
+                        .None => len,
+                    }
+                    let mark: u64 = match fiveed.config.parse.Value.field(entry, "mark") {
+                        .Some(v) => match v {
+                            .Int(n) => if n.to_u64() > len { len } else { n.to_u64() },
+                            _ => len,
+                        },
+                        .None => len,
+                    }
+                    out.push(Snippet { name, text, cursor, mark })
+                }
+            }
+            _ => (),
+        },
+        .None => (),
+    }
+    if out.len() == 0u64 {
+        return builtin_snippets()
+    }
+    out
+}
+
+/// The last `execute_any_cli` invocation, reused by `execute_previous_cli`.
+@derive(Eq, Show)
+pub struct CliSpec {
+    /// Output buffer name (`*dump*` when the prompt was left empty).
+    pub out: str,
+    /// Shell command passed to `/bin/sh -c` in the project root.
+    pub command: str,
+}
+
+/// Theme, font and interface settings read once from `config.5ed`
+/// (`docs/config.md` §Interface, §Code, §Theme and font).
+///
+/// A terminal UI can honour the text-level flags (`use_file_bars`,
+/// `hide_file_bar_in_ui`, `enable_virtual_whitespace`, `use_paren_helper`,
+/// `use_comment_keywords`, the `toggle_*` commands below flip these fields);
+/// the renderer hooks live in `editor.blood` / `draw.blood` (another stream).
+/// The pixel-level keys (`cursor_roundness`, `mark_thickness`,
+/// `lister_roundness`, `default_font_*`, `ui_font_*`, `default_font_aa_mode`,
+/// `animation_idle_timeout`) and `default_theme_name` are stored so `State`
+/// carries the whole config; they are terminal no-ops because a terminal cell
+/// has no corner radius, pixel thickness, font face or theme animation, and
+/// the terminal palette is `ui.tokens.Theme.Dark`.
+pub struct ThemeConfig {
+    pub theme_name: str,
+    pub font_name: str,
+    pub font_size: u32,
+    pub font_hinting: bool,
+    pub ui_font_name: str,
+    pub ui_font_size: u32,
+    pub font_aa_mode: str,
+    pub animation_idle_timeout: u32,
+    pub cursor_roundness: u32,
+    pub mark_thickness: u32,
+    pub lister_roundness: u32,
+    pub use_file_bars: bool,
+    pub hide_file_bar_in_ui: bool,
+    pub use_error_highlight: bool,
+    pub use_jump_highlight: bool,
+    pub use_scope_highlight: bool,
+    pub use_paren_helper: bool,
+    pub use_comment_keywords: bool,
+    pub highlight_line_at_cursor: bool,
+    pub show_line_number_margins: bool,
+    pub enable_output_wrapping: bool,
+    pub enable_undo_fade_out: bool,
+    pub enable_virtual_whitespace: bool,
+    pub virtual_whitespace_regular_indent: u32,
+    pub enable_code_wrapping: bool,
+    pub show_whitespace: bool,
+}
+
+/// Read the theme/font keys from `config` with the `docs/config.md` defaults.
+pub fn ThemeConfig.from_config(config: fiveed.config.parse.Config) -> ThemeConfig {
+    let theme_name = text_or(config, "default_theme_name", "command-deck")
+    let font_name = text_or(config, "default_font_name", "adwaita-mono.ttf")
+    let ui_font_name = text_or(config, "ui_font_name", "Inter-SemiBold.ttf")
+    let font_aa_mode = text_or(config, "default_font_aa_mode", "8bit")
+    let comment_keywords = if config.flag("use_comment_keywords", false) {
+        true
+    } else {
+        config.flag("use_comment_keyword", true)
+    }
+    ThemeConfig {
+        theme_name,
+        font_name,
+        font_size: number_or(config, "default_font_size", 13u32),
+        font_hinting: config.flag("default_font_hinting", false),
+        ui_font_name,
+        ui_font_size: number_or(config, "ui_font_size", 12u32),
+        font_aa_mode,
+        animation_idle_timeout: number_or(config, "animation_idle_timeout", 120u32),
+        cursor_roundness: clamp(number_or(config, "cursor_roundness", 45u32), 0u32, 50u32),
+        mark_thickness: number_or(config, "mark_thickness", 2u32),
+        lister_roundness: clamp(number_or(config, "lister_roundness", 12u32), 0u32, 50u32),
+        use_file_bars: config.flag("use_file_bars", true),
+        hide_file_bar_in_ui: config.flag("hide_file_bar_in_ui", true),
+        use_error_highlight: config.flag("use_error_highlight", true),
+        use_jump_highlight: config.flag("use_jump_highlight", true),
+        use_scope_highlight: config.flag("use_scope_highlight", true),
+        use_paren_helper: config.flag("use_paren_helper", true),
+        use_comment_keywords: comment_keywords,
+        highlight_line_at_cursor: config.flag("highlight_line_at_cursor", false),
+        show_line_number_margins: config.flag("show_line_number_margins", true),
+        enable_output_wrapping: config.flag("enable_output_wrapping", false),
+        enable_undo_fade_out: config.flag("enable_undo_fade_out", true),
+        enable_virtual_whitespace: config.flag("enable_virtual_whitespace", true),
+        virtual_whitespace_regular_indent: number_or(config, "virtual_whitespace_regular_indent", 4u32),
+        enable_code_wrapping: config.flag("enable_code_wrapping", true),
+        show_whitespace: config.flag("show_whitespace", false),
+    }
+}
+
+priv fn text_or(config: fiveed.config.parse.Config, key: str, fallback: str) -> str {
+    match config.string(key) {
+        .Some(v) => v.to_owned(),
+        .None => fallback.clone(),
+    }
+}
+
+priv fn number_or(config: fiveed.config.parse.Config, key: str, fallback: u32) -> u32 {
+    match config.number(key) {
+        .Some(v) => v,
+        .None => fallback,
+    }
+}
+
+priv fn clamp(v: u32, lo: u32, hi: u32) -> u32 {
+    if v < lo {
+        lo
+    } else if v > hi {
+        hi
+    } else {
+        v
+    }
 }
 
 /// One background job slot, shown as `Running: <label>` in the status bar.
@@ -113,6 +335,21 @@ pub struct State {
     pub quit: bool,
     /// Next document / pane id handed out.
     pub next_id: u64,
+    /// Theme, font and interface settings from `config.5ed`.
+    pub theme: ThemeConfig,
+    /// Snippet table (config `snippets` or the built-in set).
+    pub snippets: Vec<Snippet>,
+    /// `*keyboard*`: command names recorded by a keyboard macro, one per line.
+    pub keyboard: Vec<str>,
+    /// True while `keyboard_macro_start_recording` is active.
+    pub macro_recording: bool,
+    /// Work queued by `apply` (which has no capabilities) for `handle_msg` to
+    /// submit: `Msg.ProjectReprint`, `Msg.ExecutePreviousCli`.
+    pub pending: Vec<Msg>,
+    /// The last `execute_any_cli` buffer name and command.
+    pub last_cli: Option<CliSpec>,
+    /// The loaded `project.5ed`, when one was found at startup.
+    pub project: Option<fiveed.project.project.Project>,
 }
 
 /// A fresh shell with one scratch pane and the bindings loaded from `config`.
@@ -122,6 +359,8 @@ pub fn State.new(config: fiveed.config.parse.Config) -> State {
     let _ = loaded.1
     let panels = Vec.new<fiveed.app.editor.EditorPane>()
     panels.push(fiveed.app.editor.EditorPane.new(1u64))
+    let theme = fiveed.app.state.ThemeConfig.from_config(config)
+    let snippets = fiveed.app.state.snippets_for(config)
     State {
         root: ".".clone(),
         config: config.clone(),
@@ -141,6 +380,13 @@ pub fn State.new(config: fiveed.config.parse.Config) -> State {
         jobs: Vec.new<JobSlot>(),
         quit: false,
         next_id: 2u64,
+        theme,
+        snippets,
+        keyboard: Vec.new<str>(),
+        macro_recording: false,
+        pending: Vec.new<Msg>(),
+        last_cli: Option.None,
+        project: Option.None,
     }
 }
 

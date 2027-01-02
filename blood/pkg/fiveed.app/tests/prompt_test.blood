@@ -164,3 +164,21 @@ test "prompt: ask sanitizes a hazardous title" {
     assert app.contains("Go red")
     assert !app.contains("[31m")
 }
+
+test "prompt: execute_any_cli asks for the buffer name and the command" {
+    assert fiveed.app.prompt.needs_second(fiveed.app.prompt.PromptKind.ExecuteCli)
+    let state = prompt_state()?
+    fiveed.app.prompt.PromptState.ask(mut state.prompt, fiveed.app.prompt.PromptKind.ExecuteCli, "Output buffer", "*dump*")
+    tui.TextInputState.set_text(mut state.prompt.second, "ls -la")
+    assert fiveed.app.prompt.PromptState.text(state.prompt) == "*dump*"
+    assert fiveed.app.prompt.PromptState.second_text(state.prompt) == "ls -la"
+    let app = tui.TestApp.new<fiveed.app.state.Msg>(60, 14)
+    let _ = app.draw { mut v => fiveed.app.draw.draw(mut state, mut v) }
+    assert app.contains("Output buffer")
+    assert app.contains("*dump*")
+    assert app.contains("ls -la")
+    // Closing clears both inputs.
+    fiveed.app.prompt.PromptState.close(mut state.prompt)
+    assert fiveed.app.prompt.PromptState.text(state.prompt) == ""
+    assert fiveed.app.prompt.PromptState.second_text(state.prompt) == ""
+}

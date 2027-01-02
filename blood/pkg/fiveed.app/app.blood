@@ -46,6 +46,51 @@ pub fn on_msg(mut s: fiveed.app.state.State, msg: fiveed.app.state.Msg) -> tui.A
             s.focus = fiveed.app.state.Focus.Editor
             tui.Action.Redraw
         }
+        .ListerPick(target) => {
+            if !s.listers.open {
+                return tui.Action.None
+            }
+            let kind = s.listers.kind
+            fiveed.app.listers.ListerState.close(mut s.listers)
+            s.focus = fiveed.app.state.Focus.Editor
+            match kind {
+                .Snippets => {
+                    let _ = fiveed.app.keys.expand_snippet(mut s, target)
+                    tui.Action.Redraw
+                }
+                .Commands => {
+                    let n = fiveed.config.commands.COMMANDS.len()
+                    if target < n {
+                        let act = fiveed.app.keys.apply(
+                            mut s,
+                            fiveed.config.commands.COMMANDS[target].id,
+                        )
+                        if act is .Quit { tui.Action.Quit } else { tui.Action.Redraw }
+                    } else {
+                        tui.Action.Redraw
+                    }
+                }
+                .Buffers => {
+                    let n = s.panels.len()
+                    for i in 0..n {
+                        if s.panels[i].id == target {
+                            s.active = i
+                        }
+                    }
+                    tui.Action.Redraw
+                }
+                .Agents => {
+                    if target < s.agents.panes.len() {
+                        s.agents.active = Option.Some(target)
+                        s.agents.open = true
+                        s.overlay = Option.Some(fiveed.app.state.Panel.Agent)
+                        s.focus = fiveed.app.state.Focus.Agent
+                    }
+                    tui.Action.Redraw
+                }
+                _ => tui.Action.Redraw,
+            }
+        }
         .PromptCancel => {
             fiveed.app.prompt.PromptState.close(mut s.prompt)
             s.focus = fiveed.app.state.Focus.Editor
@@ -226,7 +271,8 @@ pub fn load_state() -> fiveed.app.state.State needs {
     }
     match (try fiveed.project.project.Project.load(cwd, s.config)) {
         .Ok(project) => {
-            let path = fiveed.project.project.Project.path(project)
+            let path = fiveed.project.project.Project.path(project.clone())
+            s.project = Option.Some(project)
             match (try std.path.parent(path)) {
                 .Ok(root) => s.root = root,
                 .Err(_) => (),
@@ -280,6 +326,7 @@ pub fn run(
         let is2 = std.sync.Sink.share(jobs.inbox)
         let rsd = std.sync.Sink.share(jobs.result_sink)
         let isd = std.sync.Sink.share(jobs.inbox)
+        let ev_inbox = std.sync.Sink.share(jobs.inbox)
         let t1 = fork { fiveed.app.jobs.worker_loop(requests, rs1, is1, waker) }
         let t2 = fork { fiveed.app.jobs.worker_loop(requests, rs2, is2, waker) }
         let td = fork { fiveed.app.jobs.disk_loop(disk_req, rsd, isd, waker) }
@@ -294,7 +341,16 @@ pub fn run(
                 fiveed.app.draw_frame(mut s, mut v)
             } },
             { mut s, move msg => handle_msg(mut s, mut jobs, msg) },
-            { mut s, ev, bytes => fiveed.app.on_event(mut s, ev, bytes) },
+            { mut s, ev, bytes => {
+                let act = fiveed.app.on_event(mut s, ev, bytes)
+                // A key binding can queue work in `s.pending` (project_reprint,
+                // execute_previous_cli); post a no-op so the loop runs
+                // `handle_msg` and submits the job.
+                if s.pending.len() > 0u64 {
+                    let _ = std.sync.Sink.try_send(ev_inbox, fiveed.app.state.Msg.Noop)
+                }
+                act
+            } },
         )
         std.sync.Channel.close(requests)
         std.sync.Channel.close(disk_req)
@@ -307,6 +363,7 @@ pub fn run(
         std.sync.Sink.release(move is2)
         std.sync.Sink.release(move rsd)
         std.sync.Sink.release(move isd)
+        std.sync.Sink.release(move ev_inbox)
         st
     }
     fiveed.app.jobs.Ticker.close(move ticker)
@@ -322,7 +379,7 @@ pub fn handle_msg(
     mut jobs: fiveed.app.jobs.Jobs,
     move msg: fiveed.app.state.Msg,
 ) -> tui.Action {
-    match msg {
+    let action: tui.Action = match msg {
         .JobReady(slot) => {
             let a = fiveed.app.jobs.on_ready(mut s, mut jobs, slot)
             match a {
@@ -352,8 +409,97 @@ pub fn handle_msg(
                 }
                 return tui.Action.Redraw
             }
+            if s.prompt.open && s.prompt.kind == fiveed.app.prompt.PromptKind.ExecuteCli {
+                let out = fiveed.app.prompt.PromptState.text(s.prompt)
+                let command = fiveed.app.prompt.PromptState.second_text(s.prompt)
+                fiveed.app.prompt.PromptState.close(mut s.prompt)
+                s.focus = fiveed.app.state.Focus.Editor
+                if command.len() > 0u64 {
+                    let name = if out.len() > 0u64 { out.clone() } else { "*dump*".clone() }
+                    s.last_cli = Option.Some(fiveed.app.state.CliSpec {
+                        out: name.clone(),
+                        command: command.clone(),
+                    })
+                    let _ = fiveed.app.jobs.submit_cli(mut s, mut jobs, name, command)
+                } else {
+                    fiveed.app.state.State.note(mut s, "No command")
+                }
+                return tui.Action.Redraw
+            }
             fiveed.app.on_msg(mut s, msg)
+        }
+        .ProjectReprint => {
+            let _ = fiveed.app.on_msg(mut s, msg)
+            let _ = fiveed.app.jobs.submit_reprint(mut s, mut jobs)
+            tui.Action.Redraw
+        }
+        .ExecutePreviousCli => {
+            let _ = fiveed.app.on_msg(mut s, msg)
+            let _ = submit_previous_cli(mut s, mut jobs)
+            tui.Action.Redraw
         }
         _ => fiveed.app.on_msg(mut s, msg),
     }
+    // `apply` has no capabilities, so commands that need a job (picked from
+    // the command lister inside `on_msg`) queue the work in `s.pending`; run
+    // it now that `jobs` is in hand.
+    if drain_pending(mut s, mut jobs) {
+        return tui.Action.Redraw
+    }
+    action
+}
+
+/// Re-submit the last `execute_any_cli` buffer name and command.
+priv fn submit_previous_cli(
+    mut s: fiveed.app.state.State,
+    mut jobs: fiveed.app.jobs.Jobs,
+) -> Option<u64> {
+    match s.last_cli {
+        .Some(spec) => {
+            let out = spec.out.clone()
+            let command = spec.command.clone()
+            fiveed.app.jobs.submit_cli(mut s, mut jobs, out, command)
+        }
+        .None => Option.None,
+    }
+}
+
+priv fn run_queued(
+    mut s: fiveed.app.state.State,
+    mut jobs: fiveed.app.jobs.Jobs,
+    queued: fiveed.app.state.Msg,
+) -> bool {
+    match queued {
+        .ProjectReprint => match (fiveed.app.jobs.submit_reprint(mut s, mut jobs)) {
+            .Some(_) => true,
+            .None => false,
+        },
+        .ExecutePreviousCli => match (submit_previous_cli(mut s, mut jobs)) {
+            .Some(_) => true,
+            .None => false,
+        },
+        _ => false,
+    }
+}
+
+/// Drain work `apply` queued in `s.pending`; true when a job was submitted.
+priv fn drain_pending(
+    mut s: fiveed.app.state.State,
+    mut jobs: fiveed.app.jobs.Jobs,
+) -> bool {
+    let any = false
+    loop {
+        if s.pending.len() == 0u64 {
+            break
+        }
+        match s.pending.try_remove(0u64) {
+            .Some(queued) => {
+                if run_queued(mut s, mut jobs, queued) {
+                    any = true
+                }
+            }
+            .None => break,
+        }
+    }
+    any
 }
