@@ -198,13 +198,6 @@ snippet_lister	true	Opens a snippet lister for inserting whole pre-written snipp
 swap_panels	false	Swaps the active panel with its sibling.
 to_lowercase	false	Converts all ascii text in the range between the cursor and the mark to lowercase.
 to_uppercase	false	Converts all ascii text in the range between the cursor and the mark to uppercase.
-toggle_highlight_enclosing_scopes	false	In code files scopes surrounding the cursor are highlighted with distinguishing colors.
-toggle_highlight_line_at_cursor	false	Toggles the line highlight at the cursor.
-toggle_line_numbers	false	Toggles the left margin line numbers.
-toggle_line_wrap	false	Toggles the line wrap setting on this buffer.
-toggle_paren_matching_helper	false	In code files matching parentheses pairs are colored with distinguishing colors.
-toggle_show_whitespace	false	Toggles the current buffer's whitespace visibility status.
-toggle_virtual_whitespace	false	Toggles virtual whitespace for all files.
 uncomment_line	false	If present, delete '//' at the beginning of the line after leading whitespace.
 undo	false	Advances backwards through the undo history of the current buffer.
 undo_all_buffers	false	Advances backward through the undo history in the buffer containing the most recent regular edit.

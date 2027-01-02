@@ -799,7 +799,8 @@ test "keys: Insert mode Escape returns to command and v types" {
 
 test "keys: every COMMANDS entry has an apply arm" {
     let n = fiveed.config.commands.COMMANDS.len()
-    assert n == 222u64
+    // 215 after CLN-07 deleted the 7 inert Toggle* commands.
+    assert n == 215u64
     for entry in fiveed.config.commands.COMMANDS {
         let state = keys_empty_state()?
         let _act = fiveed.app.keys.apply(mut state, entry.id)
@@ -1368,17 +1369,11 @@ test "keys: theme and font config keys are parsed and stored" {
     assert s.theme.animation_idle_timeout == 0u32
     assert !s.theme.use_file_bars
     assert !s.theme.hide_file_bar_in_ui
-    assert !s.theme.enable_virtual_whitespace
     assert s.theme.virtual_whitespace_regular_indent == 2u32
     assert !s.theme.enable_undo_fade_out
-    assert !s.theme.use_paren_helper
     assert !s.theme.use_comment_keywords
-    assert !s.theme.show_line_number_margins
-    assert s.theme.enable_output_wrapping
-    assert s.theme.highlight_line_at_cursor
     assert !s.theme.use_error_highlight
     assert !s.theme.use_jump_highlight
-    assert !s.theme.use_scope_highlight
 
     // Roundness clamps to 0..50 per docs/config.md.
     let clamped = fiveed.config.parse.Config.parse(
@@ -1401,32 +1396,25 @@ test "keys: theme and font config keys are parsed and stored" {
     assert d.theme.theme_name == "ink"
     assert d.theme.use_file_bars
     assert d.theme.hide_file_bar_in_ui
-    assert d.theme.enable_virtual_whitespace
     assert d.theme.virtual_whitespace_regular_indent == 4u32
     assert d.theme.enable_undo_fade_out
-    assert d.theme.use_paren_helper
     assert d.theme.use_comment_keywords
-    assert d.theme.show_line_number_margins
-    assert !d.theme.enable_output_wrapping
-    assert !d.theme.highlight_line_at_cursor
 
-    // The toggle commands flip the stored State fields.
-    let t = keys_empty_state()?
-    let _ = fiveed.app.keys.apply(mut t, fiveed.config.commands.Command.ToggleVirtualWhitespace)
-    assert !t.theme.enable_virtual_whitespace
-    let _ = fiveed.app.keys.apply(mut t, fiveed.config.commands.Command.ToggleParenMatchingHelper)
-    assert !t.theme.use_paren_helper
-    let _ = fiveed.app.keys.apply(mut t, fiveed.config.commands.Command.ToggleLineNumbers)
-    assert !t.theme.show_line_number_margins
-    let _ = fiveed.app.keys.apply(mut t, fiveed.config.commands.Command.ToggleHighlightLineAtCursor)
-    assert t.theme.highlight_line_at_cursor
-    let _ = fiveed.app.keys.apply(mut t, fiveed.config.commands.Command.ToggleHighlightEnclosingScopes)
-    assert !t.theme.use_scope_highlight
-    let _ = fiveed.app.keys.apply(mut t, fiveed.config.commands.Command.ToggleShowWhitespace)
-    assert t.theme.show_whitespace
-    let _ = fiveed.app.keys.apply(mut t, fiveed.config.commands.Command.ToggleLineWrap)
-    assert t.theme.enable_output_wrapping
-    check_invariants(t)
+    // CLN-07: the 7 inert Toggle* commands were deleted; the command table
+    // must no longer name any of them.
+    let gone = [
+        "toggle_highlight_enclosing_scopes",
+        "toggle_highlight_line_at_cursor",
+        "toggle_line_numbers",
+        "toggle_line_wrap",
+        "toggle_paren_matching_helper",
+        "toggle_show_whitespace",
+        "toggle_virtual_whitespace",
+    ]
+    for name in gone {
+        assert fiveed.app.keys.command_by_name(name) is .None
+    }
+    check_invariants(d)
 }
 
 // ---------------------------------------------------------------------------

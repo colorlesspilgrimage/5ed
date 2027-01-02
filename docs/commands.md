@@ -5,7 +5,7 @@ The test `check-docs` fails when it is out of date.
 
 Every command can be run by name from the command lister (`Space x`). The third column shows its keys in the shipped `bindings.5ed`.
 
-222 commands.
+215 commands.
 
 | Command | Default keys | What it does |
 | --- | --- | --- |
@@ -209,13 +209,6 @@ Every command can be run by name from the command lister (`Space x`). The third 
 | `swap_panels` | `W` | Swaps the active panel with its sibling. |
 | `to_lowercase` |  | Converts all ascii text in the range between the cursor and the mark to lowercase. |
 | `to_uppercase` |  | Converts all ascii text in the range between the cursor and the mark to uppercase. |
-| `toggle_highlight_enclosing_scopes` |  | In code files scopes surrounding the cursor are highlighted with distinguishing colors. |
-| `toggle_highlight_line_at_cursor` |  | Toggles the line highlight at the cursor. |
-| `toggle_line_numbers` |  | Toggles the left margin line numbers. |
-| `toggle_line_wrap` |  | Toggles the line wrap setting on this buffer. |
-| `toggle_paren_matching_helper` |  | In code files matching parentheses pairs are colored with distinguishing colors. |
-| `toggle_show_whitespace` |  | Toggles the current buffer's whitespace visibility status. |
-| `toggle_virtual_whitespace` |  | Toggles virtual whitespace for all files. |
 | `uncomment_line` |  | If present, delete '//' at the beginning of the line after leading whitespace. |
 | `undo` |  | Advances backwards through the undo history of the current buffer. |
 | `undo_all_buffers` |  | Advances backward through the undo history in the buffer containing the most recent regular edit. |

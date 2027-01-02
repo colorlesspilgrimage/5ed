@@ -2971,38 +2971,6 @@ pub fn apply(mut s: fiveed.app.state.State, cmd: fiveed.config.commands.Command)
         // --- git panel actions live in git_panel.handle_key (M6.3) -----------
         // (no command variants here; history rewrites run from the panel)
 
-        // --- interface toggles: flip the stored `State.theme` field ----------
-        // The terminal renderer hook lives in editor.blood / draw.blood; these
-        // arms keep the state in step so the toggle commands are real.
-        .ToggleHighlightEnclosingScopes => {
-            s.theme.use_scope_highlight = !s.theme.use_scope_highlight
-            tui.Action.Redraw
-        }
-        .ToggleHighlightLineAtCursor => {
-            s.theme.highlight_line_at_cursor = !s.theme.highlight_line_at_cursor
-            tui.Action.Redraw
-        }
-        .ToggleLineNumbers => {
-            s.theme.show_line_number_margins = !s.theme.show_line_number_margins
-            tui.Action.Redraw
-        }
-        .ToggleLineWrap => {
-            s.theme.enable_output_wrapping = !s.theme.enable_output_wrapping
-            tui.Action.Redraw
-        }
-        .ToggleParenMatchingHelper => {
-            s.theme.use_paren_helper = !s.theme.use_paren_helper
-            tui.Action.Redraw
-        }
-        .ToggleShowWhitespace => {
-            s.theme.show_whitespace = !s.theme.show_whitespace
-            tui.Action.Redraw
-        }
-        .ToggleVirtualWhitespace => {
-            s.theme.enable_virtual_whitespace = !s.theme.enable_virtual_whitespace
-            tui.Action.Redraw
-        }
-
         // --- default handlers and mouse (`docs/commands.md`) ------------------
         .AllowMouse => {
             s.mouse = true
