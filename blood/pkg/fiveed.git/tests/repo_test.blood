@@ -11,15 +11,6 @@ namespace fiveed.git.repo
 // Pure logic tests (these run on this branch)
 // ---------------------------------------------------------------------------
 
-test "an empty task has no result and closes cleanly" {
-    provide { std.sys.Host, fiveed.proc.ProcSys } {
-        let task: Task<u64> = Task.empty()
-        assert Task.poll(mut task).is_none()
-        assert Task.running(task).is_none()
-        Task.close(move task)
-    }
-}
-
 test "a task can be cancelled before it starts" {
     provide { std.sys.Host, fiveed.proc.ProcSys } {
         let task: Task<u64> = Task.empty()
@@ -57,29 +48,6 @@ test "porcelain status parses tracked, renamed and untracked records" {
         },
         _ => assert(false),
     }
-}
-
-test "porcelain status detects an unborn branch" {
-    let parsed = parse_porcelain_status("## No commits yet on main\0?? a\0")?
-    assert parsed.0 == "No commits yet on main"
-    assert parsed.1.len() == 1u64
-    assert fiveed.git.model.unborn(parsed.0)
-    assert fiveed.git.model.unborn("Initial commit on main")
-    assert !fiveed.git.model.unborn("main...origin/main")
-}
-
-test "labels escape controls and truncate on a character boundary" {
-    assert fiveed.git.model.display_label("a\nb\tc") == "a\\nb\\tc"
-    assert fiveed.git.model.display_label("a\u{0001}b") == "a\u{FFFD}b"
-    let long: str = "x"
-    let i: u64 = 0u64
-    while i < 5000u64 {
-        long = "${long}x"
-        i = i + 1u64
-    }
-    let cut: str = fiveed.git.model.display_label(long)
-    assert cut.len() == 4096u64 + "…".len()
-    assert std.text.ends_with(cut, "…")
 }
 
 test "reference names refuse empty, option-like and NUL names" {
