@@ -53,19 +53,29 @@ priv fn command_named(name: str) -> Option<fiveed.config.commands.Command> {
     Option.None
 }
 
-/// Last assignment of `(key, index)` in file order, cloned. This reads the
-/// frozen `Config.iter` view directly so binding loading does not depend on
-/// `Config.get` resolving anything for us.
+/// One-pass index of `Config.iter`: `key -> [(index, value)]` in file order.
+/// Building it once keeps binding load linear in the number of assignments
+/// instead of scanning every assignment per lookup.
+priv fn index_config(cfg: fiveed.config.parse.Config) -> Map<str, Vec<(u32, fiveed.config.parse.Value)>> {
+    let index: Map<str, Vec<(u32, fiveed.config.parse.Value)>> = Map.new()
+    for (k, i, value) in cfg.iter() {
+        index.push_entry(k.clone(), (i, value.clone()))
+    }
+    index
+}
+
+/// Last assignment of `(key, index)` in file order, cloned.
 priv fn lookup_at(
-    cfg: fiveed.config.parse.Config,
+    index: Map<str, Vec<(u32, fiveed.config.parse.Value)>>,
     key: str,
-    index: u32,
+    at: u32,
 ) -> Option<fiveed.config.parse.Value> {
-    let entries = cfg.iter()
     let found: Option<fiveed.config.parse.Value> = Option.None
-    for (k, i, value) in entries {
-        if i == index && k == key {
-            found = Option.Some(value.clone())
+    if index.lookup_str(key) is .Some(slots) {
+        for (i, value) in slots {
+            if i == at {
+                found = Option.Some(value.clone())
+            }
         }
     }
     found
@@ -73,11 +83,11 @@ priv fn lookup_at(
 
 /// Follow `Value.Reference` hops exactly as `Config.get` does.
 priv fn resolve_at(
-    cfg: fiveed.config.parse.Config,
+    index: Map<str, Vec<(u32, fiveed.config.parse.Value)>>,
     key: str,
-    index: u32,
+    at: u32,
 ) -> Option<fiveed.config.parse.Value> {
-    let current = lookup_at(cfg, key, index)
+    let current = lookup_at(index, key, at)
     for _ in 0..fiveed.config.parse.MAX_REF_HOPS {
         let value = match current {
             .Some(v) => v,
@@ -85,7 +95,7 @@ priv fn resolve_at(
         }
         match value {
             .Reference(name, idx) => {
-                current = lookup_at(cfg, name, idx)
+                current = lookup_at(index, name, idx)
             }
             other => return Option.Some(other),
         }
@@ -94,30 +104,26 @@ priv fn resolve_at(
 }
 
 priv fn config_value(
-    cfg: fiveed.config.parse.Config,
+    index: Map<str, Vec<(u32, fiveed.config.parse.Value)>>,
     key: str,
 ) -> Option<fiveed.config.parse.Value> {
-    resolve_at(cfg, key, 0u32)
+    resolve_at(index, key, 0u32)
 }
 
 /// Every `keys_*` map name in `cfg` at index 0, in file order, deduplicated.
 priv fn binding_map_names(cfg: fiveed.config.parse.Config) -> Vec<str> {
     let out = Vec.new<str>()
+    let seen: Map<str, bool> = Map.new()
     for entry in cfg.iter() {
         let (name, index, _value) = entry
         if index != 0u32 || !name.starts_with("keys_") {
             continue
         }
-        let exists = false
-        for seen in out {
-            if seen == name {
-                exists = true
-                break
-            }
+        if seen.contains_str(name) {
+            continue
         }
-        if !exists {
-            out.push(name.clone())
-        }
+        seen.insert_str_view(name, true)
+        out.push(name.clone())
     }
     out
 }
@@ -130,8 +136,9 @@ pub fn Bindings.load(cfg: fiveed.config.parse.Config) -> (Bindings, Vec<str>) {
     let b = empty_bindings()
     let errors = Vec.new<str>()
     let names = binding_map_names(cfg)
+    let index = index_config(cfg)
     for name in names {
-        let value = match config_value(cfg, name.clone()) {
+        let value = match config_value(index, name.clone()) {
             .Some(v) => v,
             .None => continue,
         }
